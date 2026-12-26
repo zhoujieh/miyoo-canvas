@@ -506,19 +506,19 @@ html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
   justify-content: center;
 }
 
-/* 左侧 + 与右侧语音走组件库 size="sm" 尺寸，零硬编码像素宽高（严格复用语义 Token，双主题对称） */
+/* 左侧 + 与右侧语音/删除走组件库 size="sm" 圆形浅底按钮，零硬编码颜色与边框，双主题对称 */
 .companion-capsule .companion-capsule-icon-btn.ui-icon-button,
 .companion-capsule-icon-btn {
   padding: 0;
   color: color-mix(in srgb, var(--colors-text) 82%, transparent);
-  background: transparent;
+  background: color-mix(in srgb, var(--colors-text) 6%, transparent);
   border: 0;
   border-radius: var(--rounded-full);
 }
 
 .companion-capsule .companion-capsule-icon-btn.ui-icon-button:not(:disabled, [aria-disabled="true"]):hover,
 .companion-capsule-icon-btn:not(:disabled, [aria-disabled="true"]):hover {
-  background: var(--fill-hover);
+  background: color-mix(in srgb, var(--colors-text) 11%, transparent);
   color: var(--colors-text);
 }
 
@@ -526,7 +526,7 @@ html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
 .companion-capsule-icon-btn:not(:disabled, [aria-disabled="true"]):active,
 .companion-capsule .companion-capsule-icon-btn.ui-icon-button[aria-expanded="true"],
 .companion-capsule-icon-btn[aria-expanded="true"] {
-  background: var(--fill-selected);
+  background: color-mix(in srgb, var(--colors-text) 15%, transparent);
   color: var(--colors-text);
 }
 
@@ -584,8 +584,69 @@ html[data-input-modality="keyboard"] .companion-capsule-icon-btn:focus-visible {
   align-items: center;
   justify-self: end;
   align-self: center;
-  gap: var(--spacing-xs);
+  gap: var(--spacing-sm);
   flex: none;
+}
+
+.companion-capsule-drawer-wrap {
+  --_chat-composer-radius: var(--rounded-composer-multiline);
+  --color-background-muted: color-mix(in srgb, var(--colors-text) 4%, transparent);
+  display: flex;
+  flex-direction: column;
+}
+
+.empty-canvas-chat-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--spacing-xl);
+  pointer-events: none;
+}
+
+.empty-canvas-chat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--spacing-lg);
+  inline-size: min(560px, 100%);
+  pointer-events: auto;
+}
+
+.empty-canvas-chat-header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--spacing-xs);
+  text-align: center;
+}
+
+.empty-canvas-chat-title {
+  margin: 0;
+  color: var(--colors-text);
+  font: var(--typography-heading-md);
+  letter-spacing: -0.02em;
+}
+
+.empty-canvas-chat-subtitle {
+  margin: 0;
+  color: var(--colors-text-secondary);
+  font: var(--typography-body-sm);
+}
+
+.empty-canvas-chat-composer {
+  inline-size: 100%;
+  padding: var(--spacing-sm);
+  border: 0;
+  border-radius: var(--rounded-composer-multiline);
+  background: var(--colors-surface);
+  box-shadow: var(--elevation-lg);
+}
+
+.empty-canvas-chat-composer .companion-capsule {
+  inline-size: 100%;
 }
 
 .companion-voice-pill {

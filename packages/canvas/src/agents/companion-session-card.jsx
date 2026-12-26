@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Button,
-  ChatComposerDrawer,
   ChatLayout,
   ChatMessage,
   ChatMessageBubble,
@@ -13,12 +12,12 @@ import {
   LibraryEmptyState,
   Markdown,
   Text,
-  Token,
 } from '../ui/controls';
 import { Glyph } from '../ui/icons';
 import { VoicePill } from '../ui/voice-pill';
 import {
   CAPSULE_SINGLE_LINE_HEIGHT,
+  CompanionContextDrawer,
   renderCompanionComposerBody,
   useComposerMultiline,
 } from '../ui/companion-composer';
@@ -416,74 +415,20 @@ export function CompanionSessionCard({
         className="csc-composer-stack"
         data-multiline={composerMultiline ? 'true' : undefined}
       >
-        {showContextDrawer && (
-          <ChatComposerDrawer
-            data-testid="companion-card-context-drawer"
-            className="csc-composer-drawer"
-            count={contextItemCount}
-            label={drawerLabel}
-            defaultIsCollapsed
-          >
-            {hasStyleDiffs && (
-              <span className="csc-drawer-group" data-testid="companion-style-diffs">
-                {normalizedStyleDiffs.map((diff, idx) => {
-                  const diffLabel = diff.before
-                    ? `${diff.label}: ${diff.before} → ${diff.after}`
-                    : `${diff.label}: ${diff.after}`;
-                  const singleRemovable = normalizedStyleDiffs.length === 1 && Boolean(onUndoPendingStyles);
-                  return (
-                    <Token
-                      key={`${diff.label}-${idx}`}
-                      size="sm"
-                      label={diffLabel}
-                      data-testid={singleRemovable ? 'companion-style-undo' : 'companion-style-diff-item'}
-                      isDisabled={sending}
-                      onRemove={singleRemovable ? () => { void onUndoPendingStyles(); } : undefined}
-                    />
-                  );
-                })}
-                {normalizedStyleDiffs.length > 1 && onUndoPendingStyles && (
-                  <Token
-                    size="sm"
-                    label="撤销"
-                    data-testid="companion-style-undo"
-                    isDisabled={sending}
-                    onClick={() => { void onUndoPendingStyles(); }}
-                  />
-                )}
-              </span>
-            )}
-            {hasStyleSummaryOnly && (
-              <Token
-                size="sm"
-                label={styleSummary}
-                data-testid={onUndoPendingStyles ? 'companion-style-undo' : undefined}
-                isDisabled={sending}
-                onRemove={onUndoPendingStyles ? () => { void onUndoPendingStyles(); } : undefined}
-              />
-            )}
-            {hasSelectedCaps && (
-              <span className="csc-drawer-group" data-testid="companion-card-active-chips">
-                {selectedSkills.map(id => (
-                  <Token
-                    key={`skill:${id}`}
-                    size="sm"
-                    label={`/${id}`}
-                    onRemove={onRemoveSkill ? () => onRemoveSkill(id) : undefined}
-                  />
-                ))}
-                {selectedMcps.map(id => (
-                  <Token
-                    key={`mcp:${id}`}
-                    size="sm"
-                    label={`MCP: ${id}`}
-                    onRemove={onRemoveMcp ? () => onRemoveMcp(id) : undefined}
-                  />
-                ))}
-              </span>
-            )}
-          </ChatComposerDrawer>
-        )}
+        <CompanionContextDrawer
+          testId="companion-card-context-drawer"
+          className="csc-composer-drawer"
+          styleDiffs={styleDiffs}
+          styleSummary={styleSummary}
+          selectedSkills={selectedSkills}
+          selectedMcps={selectedMcps}
+          disabled={sending}
+          defaultIsCollapsed
+          onUndoPendingStyles={onUndoPendingStyles}
+          onRemoveSkill={onRemoveSkill}
+          onRemoveMcp={onRemoveMcp}
+          activeChipsTestId="companion-card-active-chips"
+        />
         <div
           ref={composerShellRef}
           className="csc-composer-shell"

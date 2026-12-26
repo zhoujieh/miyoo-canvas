@@ -1,0 +1,244 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, MOTION_DURATION, MOTION_EASE, motion, useReducedMotion } from '../ui/motion';
+import { MiyooAvatar } from '../ui/miyoo-avatar';
+import { CompanionCapsule } from './companion-capsule';
+import { resolveSubmitOutcome } from './companion-inline-error';
+import { COMPANION_ANCHOR_KINDS, shouldPromptAgentPickOnSubmit } from './companion-entry-model.mjs';
+import { SLASH_ITEM_KINDS } from './slash-command-model.mjs';
+import { companionStreamStore, useCompanionStreamStore } from './companion-stream-store.mjs';
+import '../ui/companion-entry.css';
+
+const EMPTY = Object.freeze([]);
+
+/**
+ * 判断是否应在画布中央展示首次启动/空画布全局 Chat 入口：
+ * - 公网评审或无协作权限（只读）时严禁渲染可写输入框；
+ * - 0 场景（entries.length === 0）或当前场景无画板且无自由元素时展示；
+ * - 一旦画布存在任意画板（含 building 占位板）或元素，自动退场交回正常画布随行入口。
+ */
+export function shouldShowEmptyCanvasChat({
+  entries = EMPTY,
+  scene = null,
+  canCollaborateAgent = true,
+  isPublicReview = false,
+} = {}) {
+  if (!canCollaborateAgent || isPublicReview) return false;
+  if (!Array.isArray(entries) || entries.length === 0) return true;
+  const boardCount = Array.isArray(scene?.boards) ? scene.boards.length : 0;
+  const elementCount = Array.isArray(scene?.elements) ? scene.elements.length : 0;
+  return boardCount === 0 && elementCount === 0;
+}
+
+/**
+ * 空画布 / 新用户首次启动居中全局 Chat 入口（参考 Astryx ai-chat-landing 结构）：
+ * - 直接复用 `CompanionCapsule` 与同一套 `onSubmitPrompt` / `AgentPickerPopover` / `SlashCommandMenu` / 语音 / 就地报错，零重复实现；
+ * - 无边框、双主题对称、默认不堆花哨提示词卡片。
+ */
+export function EmptyCanvasChatLanding({
+  visible = false,
+  sceneId = null,
+  sceneTitle = '',
+  canCollaborateAgent = true,
+  isPublicReview = false,
+  agents = EMPTY,
+  targetAgent = null,
+  launchState = null,
+  storage = null,
+  voice = null,
+  promptVoiceResult = null,
+  onSelectSession = null,
+  onConfirmLaunch = null,
+  onSubmitPrompt = null,
+  store = companionStreamStore,
+}) {
+  const reduced = Boolean(useReducedMotion());
+  const [text, setText] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState(null);
+  const [selectedSkills, setSelectedSkills] = useState([]);
+  const [selectedMcps, setSelectedMcps] = useState([]);
+  const [agentPickerOpen, setAgentPickerOpen] = useState(false);
+  const [agentPickerView, setAgentPickerView] = useState('sessions');
+  const pendingSubmitRef = useRef(null);
+  const lastFailedSubmitRef = useRef(null);
+  const lastVoiceNonceRef = useRef(0);
+
+  const capabilities = useCompanionStreamStore(s => s.capabilities, store);
+  const skills = capabilities?.skills ?? EMPTY;
+  const mcps = capabilities?.mcps ?? EMPTY;
+  const slashCandidates = capabilities?.slashCandidates ?? null;
+  const isPromptVoice = voice?.state?.targetKind === 'prompt';
+  const promptVoicePhase = isPromptVoice ? (voice?.state?.phase ?? 'idle') : 'idle';
+
+  useEffect(() => {
+    if (!promptVoiceResult || promptVoiceResult.target !== 'composer' || !promptVoiceResult.nonce) return;
+    if (promptVoiceResult.nonce === lastVoiceNonceRef.current) return;
+    lastVoiceNonceRef.current = promptVoiceResult.nonce;
+    const incoming = String(promptVoiceResult.text ?? '').trim();
+    if (!incoming) return;
+    setText(prev => (prev.trim() ? `${prev.trim()} ${incoming}` : incoming));
+  }, [promptVoiceResult]);
+
+  const selectedSlashIds = useMemo(() => new Set([
+    ...selectedSkills.map(id => `${SLASH_ITEM_KINDS.SKILL}:${id}`),
+    ...selectedMcps.map(id => `${SLASH_ITEM_KINDS.MCP}:${id}`),
+  ]), [selectedSkills, selectedMcps]);
+
+  const sceneSessions = useMemo(() => {
+    if (!sceneId || String(sceneId).startsWith(':')) return agents;
+    const bound = agents.filter(item => Array.isArray(item?.groupIds) && item.groupIds.includes(sceneId));
+    return bound.length ? bound : agents;
+  }, [agents, sceneId]);
+
+  const handleToggleSkill = useCallback(id => setSelectedSkills(p => (p.includes(id) ? p.filter(x => x !== id) : [...p, id])), []);
+  const handleToggleMcp = useCallback(id => setSelectedMcps(p => (p.includes(id) ? p.filter(x => x !== id) : [...p, id])), []);
+  const handleAddCapabilityItem = useCallback(item => {
+    if (!item) return;
+    const setter = item.kind === SLASH_ITEM_KINDS.MCP ? setSelectedMcps : setSelectedSkills;
+    setter(prev => (prev.includes(item.id) ? prev : [...prev, item.id]));
+  }, []);
+
+  const handleAgentPickerOpenChange = useCallback(nextOpen => {
+    const isOpen = Boolean(nextOpen);
+    if (!isOpen) pendingSubmitRef.current = null;
+    setAgentPickerOpen(isOpen);
+  }, []);
+
+  const handleToggleVoice = useCallback(() => {
+    if (!voice) return;
+    if (voice.state?.phase === 'recording' && voice.state?.targetKind === 'prompt') {
+      void voice.stopAndSummarize?.();
+      return;
+    }
+    void voice.startCaptureSession?.({ id: `companion:composer:${Date.now()}`, targetKind: 'prompt', sceneTabId: sceneId, draftText: text });
+  }, [voice, sceneId, text]);
+
+  const handleSubmit = async (submittedValue = text, options = null) => {
+    const resolvedText = String(submittedValue ?? text ?? '').trim();
+    if (submitting || !resolvedText || !onSubmitPrompt) return;
+    const overrideAgentId = options?.targetAgentId ?? null;
+    if (!overrideAgentId && shouldPromptAgentPickOnSubmit({ targetAgent, agents, launchState })) {
+      pendingSubmitRef.current = resolvedText;
+      setAgentPickerView(Array.isArray(agents) && agents.some(a => Boolean(a?.canWake)) ? 'sessions' : 'create');
+      setAgentPickerOpen(true);
+      return;
+    }
+    setSubmitting(true);
+    setSubmitError(null);
+    let capturedError = null;
+    try {
+      const anchor = { kind: COMPANION_ANCHOR_KINDS.EMPTY_SCENE, sceneId: sceneId ?? ':overview' };
+      const result = await onSubmitPrompt({
+        text: resolvedText,
+        skills: selectedSkills,
+        preferredMcps: selectedMcps,
+        targetAgentId: overrideAgentId ?? targetAgent?.agentId ?? null,
+        anchor,
+        onError: err => { capturedError = err; },
+      });
+      const outcome = resolveSubmitOutcome(result, capturedError);
+      if (outcome.ok) {
+        lastFailedSubmitRef.current = null;
+        setSubmitError(null);
+        setText('');
+      } else {
+        lastFailedSubmitRef.current = { value: resolvedText, options };
+        setSubmitError({ message: outcome.message, code: outcome.code });
+      }
+    } catch (err) {
+      lastFailedSubmitRef.current = { value: resolvedText, options };
+      setSubmitError({ message: err?.message || '发送失败，请稍后重试', code: err?.code ?? null });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (!canCollaborateAgent || isPublicReview) return null;
+
+  const enterTransition = reduced
+    ? { duration: MOTION_DURATION.reduced, ease: MOTION_EASE.out }
+    : { duration: MOTION_DURATION.base, ease: MOTION_EASE.out };
+  const exitTransition = { duration: reduced ? MOTION_DURATION.reduced : MOTION_DURATION.exit, ease: MOTION_EASE.in };
+
+  return (
+    <AnimatePresence>
+      {visible && (
+        <motion.div
+          key="empty-canvas-chat-landing"
+          className="empty-canvas-chat-layer"
+          data-testid="empty-canvas-chat-landing"
+          initial={reduced ? { opacity: 1 } : { opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0, transition: enterTransition }}
+          exit={reduced ? { opacity: 0, transition: exitTransition } : { opacity: 0, y: 6, transition: exitTransition }}
+        >
+          <div className="empty-canvas-chat">
+            <div className="empty-canvas-chat-header">
+              <MiyooAvatar size={40} status="idle" breathing label="MiYoo AI" />
+              <h2 className="empty-canvas-chat-title">想在画布里构建什么？</h2>
+              <p className="empty-canvas-chat-subtitle">直接描述页面或修改需求，回车即可开始</p>
+            </div>
+            <div className="empty-canvas-chat-composer ui-glass" data-testid="empty-canvas-chat-composer">
+              <CompanionCapsule
+                text={text}
+                onChangeText={next => { setText(next); if (submitError) setSubmitError(null); }}
+                placeholder="描述想生成的页面，/ 选工具"
+                submitting={submitting}
+                canSubmit={!submitting && Boolean(text.trim())}
+                selectedSkills={selectedSkills}
+                selectedMcps={selectedMcps}
+                selectedSlashIds={selectedSlashIds}
+                skills={skills}
+                mcps={mcps}
+                slashCandidates={slashCandidates}
+                agents={agents}
+                sceneSessions={sceneSessions}
+                targetAgent={targetAgent}
+                launchState={launchState}
+                sceneId={sceneId}
+                sceneTitle={sceneTitle}
+                storage={storage}
+                voice={voice}
+                promptVoicePhase={promptVoicePhase}
+                activeDraftId="empty-canvas-chat"
+                autoFocus={false}
+                reduced={reduced}
+                agentPickerOpen={agentPickerOpen}
+                agentPickerView={agentPickerView}
+                onAgentPickerViewChange={setAgentPickerView}
+                onAgentPickerOpenChange={handleAgentPickerOpenChange}
+                onSelectSession={agent => {
+                  onSelectSession?.(agent);
+                  const pending = pendingSubmitRef.current;
+                  pendingSubmitRef.current = null;
+                  if (pending !== null) void handleSubmit(pending, { targetAgentId: agent?.agentId ?? null });
+                }}
+                onConfirmLaunch={onConfirmLaunch ? async cfg => {
+                  const pending = pendingSubmitRef.current;
+                  const res = await onConfirmLaunch(cfg);
+                  if (res?.ok && pending !== null) {
+                    pendingSubmitRef.current = null;
+                    const launchedId = res.agentId ?? res.agent?.agentId ?? res.session?.agentId ?? null;
+                    void handleSubmit(pending, { targetAgentId: launchedId });
+                  }
+                  return res;
+                } : null}
+                onToggleSkill={handleToggleSkill}
+                onToggleMcp={handleToggleMcp}
+                onSelectSlashItem={handleAddCapabilityItem}
+                onToggleVoice={handleToggleVoice}
+                onSubmit={val => { void handleSubmit(val); }}
+                submitError={submitError?.message || ''}
+                submitErrorCode={submitError?.code ?? null}
+                onRetrySubmit={() => {
+                  const last = lastFailedSubmitRef.current;
+                  void handleSubmit(last?.value ?? text, last?.options ?? null);
+                }}
+                onClearSubmitError={() => { lastFailedSubmitRef.current = null; setSubmitError(null); }}
+              />
+            </div>
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}

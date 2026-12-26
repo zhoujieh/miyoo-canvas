@@ -9,11 +9,10 @@ import {
   CAPSULE_COLLAPSE_HYSTERESIS_RATIO,
   CAPSULE_MAX_HEIGHT,
   CAPSULE_SINGLE_LINE_HEIGHT,
+  CompanionContextDrawer,
   estimateCapsuleTextWidthPx,
   measureCapsuleTextareaHeight,
-  renderCompanionActiveCapabilityChips,
   renderCompanionComposerBody,
-  renderCompanionStyleDiffBar,
   resolveCapsuleMultilineState,
   shouldInitialComposerMultiline,
   useComposerMultiline,
@@ -435,20 +434,21 @@ export function CompanionCapsule({
             onDismiss={onClearSubmitError}
           />
           {hasContextBar && (
-            <div className="companion-capsule-context">
-              {hasStyleBar && renderCompanionStyleDiffBar({
-                styleDiffs,
-                summaryText: styleSummary,
-                disabled: submitting,
-                onUndo: onUndoPendingStyles,
-              })}
-              {hasActiveTags && renderCompanionActiveCapabilityChips({
-                testId: 'companion-active-chips',
-                selectedSkills,
-                selectedMcps,
-                onRemoveSkill: onToggleSkill,
-                onRemoveMcp: onToggleMcp,
-              })}
+            <div className="companion-capsule-drawer-wrap">
+              <CompanionContextDrawer
+                testId={hasStyleBar ? 'companion-style-summary' : 'companion-capsule-context-drawer'}
+                className="csc-composer-drawer companion-capsule-drawer"
+                styleDiffs={styleDiffs}
+                styleSummary={styleSummary}
+                selectedSkills={selectedSkills}
+                selectedMcps={selectedMcps}
+                disabled={submitting}
+                defaultIsCollapsed={false}
+                onUndoPendingStyles={onUndoPendingStyles}
+                onRemoveSkill={onToggleSkill}
+                onRemoveMcp={onToggleMcp}
+                activeChipsTestId="companion-active-chips"
+              />
             </div>
           )}
 

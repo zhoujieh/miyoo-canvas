@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ChatComposerDrawer, Token } from './controls';
 import { Glyph } from './icons';
 import { MOTION_DURATION, MOTION_EASE, motion } from './motion';
 
@@ -411,6 +412,110 @@ export function renderCompanionActiveCapabilityChips({
 }
 
 export const CompanionActiveCapabilityChips = renderCompanionActiveCapabilityChips;
+
+/**
+ * 随行 AI 胶囊与完整会话卡共用的原生 `ChatComposerDrawer` 上下文抽屉（基于 @astryxdesign/core `ChatComposerDrawer` + `Token`）。
+ * 统一承载待发送样式改动明细/一键撤销与已选 Skill / MCP 标签，严禁在胶囊态另写手搓提示条。
+ */
+export function CompanionContextDrawer({
+  testId = 'companion-context-drawer',
+  className = 'csc-composer-drawer',
+  styleDiffs = [],
+  styleSummary = null,
+  selectedSkills = [],
+  selectedMcps = [],
+  disabled = false,
+  defaultIsCollapsed = true,
+  onUndoPendingStyles = null,
+  onRemoveSkill = null,
+  onRemoveMcp = null,
+  activeChipsTestId = 'companion-active-chips',
+}) {
+  const normalizedStyleDiffs = Array.isArray(styleDiffs) ? styleDiffs.filter(Boolean) : [];
+  const hasStyleDiffs = normalizedStyleDiffs.length > 0;
+  const hasStyleSummaryOnly = !hasStyleDiffs && Boolean(styleSummary);
+  const hasStyleContext = hasStyleDiffs || hasStyleSummaryOnly;
+  const hasSelectedCaps = selectedSkills.length > 0 || selectedMcps.length > 0;
+  const contextItemCount = (hasStyleDiffs ? normalizedStyleDiffs.length : (hasStyleSummaryOnly ? 1 : 0))
+    + selectedSkills.length
+    + selectedMcps.length;
+  if (contextItemCount === 0) return null;
+
+  const categories = [
+    hasStyleContext ? '项样式改动' : null,
+    hasSelectedCaps ? '项已选能力' : null,
+  ].filter(Boolean);
+  const drawerLabel = categories.length === 1 ? categories[0] : '项上下文';
+
+  return (
+    <ChatComposerDrawer
+      data-testid={testId}
+      className={className}
+      count={contextItemCount}
+      label={drawerLabel}
+      defaultIsCollapsed={defaultIsCollapsed}
+    >
+      {hasStyleDiffs && (
+        <span className="csc-drawer-group" data-testid="companion-style-diffs">
+          {normalizedStyleDiffs.map((diff, idx) => {
+            const diffLabel = diff.before
+              ? `${diff.label}: ${diff.before} → ${diff.after}`
+              : `${diff.label}: ${diff.after}`;
+            const singleRemovable = normalizedStyleDiffs.length === 1 && Boolean(onUndoPendingStyles);
+            return (
+              <Token
+                key={`${diff.label}-${idx}`}
+                size="sm"
+                label={diffLabel}
+                data-testid={singleRemovable ? 'companion-style-undo' : 'companion-style-diff-item'}
+                isDisabled={disabled}
+                onRemove={singleRemovable ? () => { void onUndoPendingStyles(); } : undefined}
+              />
+            );
+          })}
+          {normalizedStyleDiffs.length > 1 && onUndoPendingStyles && (
+            <Token
+              size="sm"
+              label="撤销"
+              data-testid="companion-style-undo"
+              isDisabled={disabled}
+              onClick={() => { void onUndoPendingStyles(); }}
+            />
+          )}
+        </span>
+      )}
+      {hasStyleSummaryOnly && (
+        <Token
+          size="sm"
+          label={styleSummary}
+          data-testid={onUndoPendingStyles ? 'companion-style-undo' : undefined}
+          isDisabled={disabled}
+          onRemove={onUndoPendingStyles ? () => { void onUndoPendingStyles(); } : undefined}
+        />
+      )}
+      {hasSelectedCaps && (
+        <span className="csc-drawer-group" data-testid={activeChipsTestId}>
+          {selectedSkills.map(id => (
+            <Token
+              key={`skill:${id}`}
+              size="sm"
+              label={`/${id}`}
+              onRemove={onRemoveSkill ? () => onRemoveSkill(id) : undefined}
+            />
+          ))}
+          {selectedMcps.map(id => (
+            <Token
+              key={`mcp:${id}`}
+              size="sm"
+              label={`MCP: ${id}`}
+              onRemove={onRemoveMcp ? () => onRemoveMcp(id) : undefined}
+            />
+          ))}
+        </span>
+      )}
+    </ChatComposerDrawer>
+  );
+}
 
 /**
  * 实时测量形变表面内部自然高度（避免 Motion 在 `height: 'auto'` ⇄ `'auto'` 切换时丢失高度动画）。

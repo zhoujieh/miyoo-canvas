@@ -39,6 +39,7 @@ export function useCompanionWorkspace({
   mode = 'preview', current, scene, model, bridges, styles, review, changeSheet, mergedAgents = [],
   activeAgents = [], suppressedBoardIds = null, targetAgent = null, agentLaunch = null, storage = null,
   voice = null, selectedBoardIds = [], selectedSection = null, editingSceneId = null, isSceneWorking = false,
+  suppressEmptySceneEntry = false,
   settledSceneIds = null, dispatchTargetItems, handleSelectTargetAgent, handleLaunchedSession, handleVerifyItem,
   locateBoard, cameraControlRef = null, showTransientStatus,
   anchorStore = canvasAnchorStore, cameraStore = canvasCameraStore,
@@ -274,7 +275,7 @@ export function useCompanionWorkspace({
   syncInputsRef.current = {
     currentSceneId: current?.id ?? null, sceneBoards: scene?.boards ?? [], selectedBoardIds, selectedSection,
     styles, review, freeCanvasDraft, hasActiveElementPin, hasActiveElementBoardPin, hasActiveSectionPin, hasActiveBoardPin, hasActiveScenePin,
-    bridges, recentlyCreatedSceneId, sceneEntryVisible,
+    bridges, recentlyCreatedSceneId, sceneEntryVisible, suppressEmptySceneEntry,
     canCollaborateAgent, mode, anchorStore, cameraStore, planeRect: cachedPlaneRect,
   };
 
@@ -477,7 +478,7 @@ export function useCompanionWorkspace({
     selectedBoardsKey, selectedSection, styleSelector, styleAnchorX, styleAnchorY,
     hasActiveElementPin, hasActiveElementBoardPin, hasActiveSectionPin, hasActiveBoardPin, hasActiveScenePin,
     draftId, draftType, draftScene, draftPointX, draftPointY,
-    freeDraftId, recentlyCreatedSceneId, sceneEntryVisible, state.focusPinId,
+    freeDraftId, recentlyCreatedSceneId, sceneEntryVisible, suppressEmptySceneEntry, state.focusPinId,
   ]);
 
   useEffect(() => {
@@ -795,5 +796,5 @@ export function useCompanionWorkspace({
     />
   ) : null;
 
-  return { worldPinLayer, parkedDraftHandlers, overlay, unifiedPins, openFreeCanvasChat, focusChangeItem, handleResumeInterruptedBoard, handlePromptVoiceResult, activateSceneEntry, dismissSceneEntry };
+  return { worldPinLayer, parkedDraftHandlers, overlay, unifiedPins, openFreeCanvasChat, focusChangeItem, handleResumeInterruptedBoard, handlePromptVoiceResult, activateSceneEntry, dismissSceneEntry, handleSubmitPrompt, sceneBoundAgent, promptVoiceResult };
 }

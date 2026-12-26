@@ -259,6 +259,7 @@
 - `packages/canvas/src/agents/agent-target.mjs`
 - `packages/canvas/src/agents/agent-activity-selector.mjs`
 - `packages/canvas/src/agents/scene-working-ring.jsx`
+- `packages/canvas/src/agents/empty-canvas-chat.jsx`
 - `packages/canvas/src/agents/empty-scene-agent-banner.jsx`
 - `packages/canvas/src/agents/companion-anchor-dom.mjs`
 - `packages/canvas/src/agents/companion-entry-model.mjs`
