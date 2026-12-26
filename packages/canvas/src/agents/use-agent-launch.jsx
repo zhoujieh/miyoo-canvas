@@ -1,11 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { defaultAgentCatalogAdapter } from './agent-catalog-adapter.mjs';
-import {
-  filterLaunchableAgents,
-  loadAgentLaunchPreference,
-  resolveSelectedLaunchAgent,
-  saveAgentLaunchPreference,
-} from './agent-launch-model.mjs';
+import { saveAgentLaunchPreference } from './agent-launch-model.mjs';
 
 export function generateClientLaunchId() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -44,6 +39,19 @@ export function useAgentLaunch({
   const fetchCatalog = useCallback(async ({ force = false } = {}) => {
     const next = await adapter.fetchCatalog({ force });
     setCatalog(next);
+    const bundled = next?.modelsByAgent && typeof next.modelsByAgent === 'object' ? next.modelsByAgent : null;
+    if (bundled) {
+      const nextMap = {};
+      for (const [id, list] of Object.entries(bundled)) {
+        if (Array.isArray(list) && list.length > 0) {
+          modelsCacheRef.current.set(id, list);
+          nextMap[id] = list;
+        }
+      }
+      if (Object.keys(nextMap).length > 0) {
+        setModelsByAgent(prev => ({ ...prev, ...nextMap }));
+      }
+    }
     return next;
   }, [adapter]);
 
@@ -61,14 +69,8 @@ export function useAgentLaunch({
     const promise = (async () => {
       try {
         const result = await adapter.fetchModels(agentId, { force });
-const UNAVAILABLE_AGENT_ERROR_RE = /signed\s*out|logged\s*out|not\s+logged\s*in|not\s+signed\s*in|not\s+installed|not\s+found|enoent|no\s+such\s+file|unauthenticated|auth\s+login|login\s+required/i;
-
         if (!result.ok) {
-          const isExplicitUnavailable = Boolean(
-            result.unsupported
-            || UNAVAILABLE_AGENT_ERROR_RE.test(String(result.message || result.error || '')),
-          );
-          if (isExplicitUnavailable) {
+          if (result.unsupported) {
             setCatalog(prev => {
               const nextAgents = (prev.agents ?? []).filter(item => item?.id !== agentId);
               const nextDefault = prev.defaultAgentId && nextAgents.some(item => item.id === prev.defaultAgentId)
@@ -101,27 +103,9 @@ const UNAVAILABLE_AGENT_ERROR_RE = /signed\s*out|logged\s*out|not\s+logged\s*in|
   }, [adapter]);
 
   useEffect(() => {
-    if (!connected || !enabled) return undefined;
-    let cancelled = false;
-    void (async () => {
-      const next = await fetchCatalog({ force: false });
-      if (cancelled || !next?.available) return;
-      const launchable = filterLaunchableAgents(next.agents ?? []);
-      if (!launchable.length) return;
-      const pref = loadAgentLaunchPreference(storage);
-      const primary = resolveSelectedLaunchAgent(launchable, pref, next.defaultAgentId);
-      const primaryId = primary?.id ?? null;
-      if (primaryId) await ensureModels(primaryId, { force: false });
-      if (cancelled) return;
-      for (const agent of launchable) {
-        if (cancelled) break;
-        if (agent?.id && agent.id !== primaryId) {
-          void ensureModels(agent.id, { force: false });
-        }
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [connected, enabled, fetchCatalog, ensureModels, storage]);
+    if (!connected || !enabled) return;
+    void fetchCatalog({ force: false });
+  }, [connected, enabled, fetchCatalog]);
 
   const launchSession = useCallback(async ({
     agent,

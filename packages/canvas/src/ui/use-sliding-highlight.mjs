@@ -31,42 +31,57 @@ export function useSlidingHighlightPill({
     if (trackRef.current.resetKey !== resetKey) {
       trackRef.current = { index: null, top: null, scrollTop: Number.isFinite(listEl?.scrollTop) ? listEl.scrollTop : 0, resetKey };
     }
+    const clearPill = scrollTop => {
+      opacity.jump(0);
+      if (listEl?.dataset) delete listEl.dataset.hasPill;
+      trackRef.current = { index: null, top: null, scrollTop, resetKey };
+    };
     if (!visible || !listEl || itemCount <= 0) {
-      opacity.jump(0);
+      clearPill(Number.isFinite(listEl?.scrollTop) ? listEl.scrollTop : 0);
       return undefined;
     }
-    const { prevScrollTop, nextScrollTop } = scrollListActiveItemIntoView(listEl, activeIndex, { selector, pad });
-    const activeEl = listEl.querySelector?.(selector);
-    if (!activeEl || activeEl.offsetParent !== listEl || !(activeEl.offsetHeight > 0)) {
-      opacity.jump(0);
-      trackRef.current = { index: null, top: null, scrollTop: nextScrollTop, resetKey };
-      return undefined;
-    }
-    listEl.dataset.hasPill = 'true';
-    const nextTop = activeEl.offsetTop;
-    const nextHeight = activeEl.offsetHeight;
-    const nextLeft = Number.isFinite(activeEl.offsetLeft) ? activeEl.offsetLeft : 0;
-    const nextWidth = Number.isFinite(activeEl.offsetWidth) && activeEl.offsetWidth > 0 ? activeEl.offsetWidth : 0;
-    const prev = trackRef.current;
-    const jump = shouldJumpHighlightPill({
-      prevIndex: prev.index,
-      nextIndex: activeIndex,
-      prevTop: prev.top,
-      nextTop,
-      prevScrollTop,
-      nextScrollTop,
-      reduced,
-    });
-    trackRef.current = { index: activeIndex, top: nextTop, scrollTop: nextScrollTop, resetKey };
-    if (nextWidth > 0) { x.jump(nextLeft); w.jump(nextWidth); }
-    h.jump(nextHeight);
-    opacity.jump(1);
-    if (jump) {
-      y.jump(nextTop);
-      return undefined;
-    }
-    const anim = animateMotionValue(y, nextTop, PILL_SPRING);
-    return () => anim?.stop?.();
+    let activeAnim = null;
+    const measure = allowAnimate => {
+      const { prevScrollTop, nextScrollTop } = scrollListActiveItemIntoView(listEl, activeIndex, { selector, pad });
+      const activeEl = listEl.querySelector?.(selector);
+      if (!activeEl || activeEl.offsetParent !== listEl || !(activeEl.offsetHeight > 0)) {
+        clearPill(nextScrollTop);
+        return;
+      }
+      if (listEl.dataset) listEl.dataset.hasPill = 'true';
+      const nextTop = activeEl.offsetTop;
+      const nextHeight = activeEl.offsetHeight;
+      const nextLeft = Number.isFinite(activeEl.offsetLeft) ? activeEl.offsetLeft : 0;
+      const nextWidth = Number.isFinite(activeEl.offsetWidth) && activeEl.offsetWidth > 0 ? activeEl.offsetWidth : 0;
+      const prev = trackRef.current;
+      const jump = !allowAnimate || shouldJumpHighlightPill({
+        prevIndex: prev.index,
+        nextIndex: activeIndex,
+        prevTop: prev.top,
+        nextTop,
+        prevScrollTop,
+        nextScrollTop,
+        reduced,
+      });
+      trackRef.current = { index: activeIndex, top: nextTop, scrollTop: nextScrollTop, resetKey };
+      if (nextWidth > 0) { x.jump(nextLeft); w.jump(nextWidth); }
+      h.jump(nextHeight);
+      opacity.jump(1);
+      activeAnim?.stop?.();
+      activeAnim = null;
+      if (jump) {
+        y.jump(nextTop);
+      } else {
+        activeAnim = animateMotionValue(y, nextTop, PILL_SPRING);
+      }
+    };
+    measure(true);
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => measure(false)) : null;
+    ro?.observe(listEl);
+    return () => {
+      ro?.disconnect?.();
+      activeAnim?.stop?.();
+    };
   }, [listRef, activeIndex, itemCount, selector, pad, reduced, resetKey, visible, x, y, w, h, opacity]);
 
   return { x, y, width: w, height: h, opacity };

@@ -193,6 +193,9 @@ export function createAgentLaunchHandlers({
         ...(result?.message ? { message: result.message } : {}),
         agents: Array.isArray(result?.agents) ? result.agents : [],
         defaultAgentId: result?.defaultAgentId ?? null,
+        modelsByAgent: (result?.modelsByAgent && typeof result.modelsByAgent === 'object' && !Array.isArray(result.modelsByAgent))
+          ? result.modelsByAgent
+          : {},
       },
     };
   }

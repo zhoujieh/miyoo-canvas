@@ -4,16 +4,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createOrcaHostAdapter } from '../src/host-wakeup.mjs';
-import { isAgentUnavailableForLaunch } from '../src/orca-launch.mjs';
 
-test('[业务] orca-launch：isAgentUnavailableForLaunch 与 getLaunchCapability 自动过滤未登录/未安装 Agent', async () => {
-  assert.equal(isAgentUnavailableForLaunch({ ok: false, message: 'codex: The provider account is signed out.' }), true);
-  assert.equal(isAgentUnavailableForLaunch({ ok: false, message: 'agent is not installed' }), true);
-  assert.equal(isAgentUnavailableForLaunch({ ok: false, unsupported: true, message: 'unsupported' }), true);
-  assert.equal(isAgentUnavailableForLaunch({ ok: false, message: 'temporary timeout' }), false);
-  assert.equal(isAgentUnavailableForLaunch({ ok: true, models: [{ id: 'm1' }] }), false);
-
-  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-orca-signedout-')));
+test('[业务] orca-launch：正向实证准入（仅 ok===true 且非空模型入列）并随 getLaunchCapability 直接返回 modelsByAgent', async () => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-orca-positive-')));
   const repoDir = path.join(root, 'repo');
   await mkdir(repoDir, { recursive: true });
   const execFileImpl = async (_bin, args) => {
@@ -29,6 +22,8 @@ test('[业务] orca-launch：isAgentUnavailableForLaunch 与 getLaunchCapability
               { id: 'claude', name: 'Claude', default: false },
               { id: 'codex', name: 'Codex', default: true },
               { id: 'gemini', name: 'Gemini', default: false },
+              { id: 'unknown-zh', name: '未知中文报错', default: false },
+              { id: 'empty-ok', name: '空模型', default: false },
             ],
           },
         }),
@@ -43,10 +38,18 @@ test('[业务] orca-launch：isAgentUnavailableForLaunch 与 getLaunchCapability
       }
       if (agentId === 'gemini') {
         const err = new Error('Command failed: orca agent models --agent gemini --json');
-        err.stdout = JSON.stringify({ ok: false, error: { code: 'not_found', message: 'gemini not installed (ENOENT)' } });
+        err.stdout = JSON.stringify({ ok: false, error: { code: 'mystery', message: 'arbitrary failure' } });
         throw err;
       }
-      return { stdout: JSON.stringify({ ok: true, result: { agent: agentId, models: [{ id: `${agentId}-m1`, label: 'Claude M1', isDefault: true, efforts: [] }] } }) };
+      if (agentId === 'unknown-zh') {
+        const err = new Error('Command failed: orca agent models --agent unknown-zh --json');
+        err.stdout = JSON.stringify({ ok: false, error: { code: 'custom', message: '账号异常无法拉取' } });
+        throw err;
+      }
+      if (agentId === 'empty-ok') {
+        return { stdout: JSON.stringify({ ok: true, result: { agent: agentId, models: [] } }) };
+      }
+      return { stdout: JSON.stringify({ ok: true, result: { agent: agentId, models: [{ id: 'claude-m1', label: 'Claude M1', isDefault: true, efforts: [] }] } }) };
     }
     throw new Error(`unexpected cli call: ${args.join(' ')}`);
   };
@@ -55,8 +58,11 @@ test('[业务] orca-launch：isAgentUnavailableForLaunch 与 getLaunchCapability
     const adapter = createOrcaHostAdapter({ execFileImpl });
     const cap = await adapter.getLaunchCapability({ projectDir: repoDir });
     assert.equal(cap.available, true);
-    assert.deepEqual(cap.agents.map(a => a.id), ['claude'], '未登录的 codex 与未安装的 gemini 应自动隐藏');
+    assert.deepEqual(cap.agents.map(a => a.id), ['claude'], '任何 ok:false 或空模型 Agent 不论中英文报错一律过滤');
     assert.equal(cap.defaultAgentId, 'claude');
+    assert.deepEqual(cap.modelsByAgent, {
+      claude: [{ id: 'claude-m1', label: 'Claude M1', description: null, isDefault: true, efforts: [], defaultEffort: null }],
+    });
   } finally {
     await rm(root, { recursive: true, force: true });
   }

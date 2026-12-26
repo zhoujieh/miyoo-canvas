@@ -61,6 +61,7 @@ export function AgentPickerPanel({
   onClose = null,
   onSelectionChange = null,
   matchAnchorWidth = false,
+  open = true,
 }) {
   const installedAgents = useMemo(
     () => filterLaunchableAgents(launchState?.agents ?? []),
@@ -228,8 +229,8 @@ export function AgentPickerPanel({
   const navCount = labeledSessions.length + (canCreate ? 1 : 0) + (hasActions ? 1 : 0);
   const safeSessionIdx = navCount > 0 ? Math.max(0, Math.min(activeSessionIdx, navCount - 1)) : 0;
   const activeModelIdx = Math.max(0, currentModels.findIndex(m => m.id === activeModelId));
-  const sessionPill = useSlidingHighlightPill({ listRef: sessionListRef, activeIndex: safeSessionIdx, itemCount: navCount, selector: '[data-active="true"]', reduced, visible: activeView === 'sessions' });
-  const modelPill = useSlidingHighlightPill({ listRef: modelListRef, activeIndex: activeModelIdx, itemCount: currentModels.length, selector: '[data-model-active="true"]', reduced, resetKey: pickedAgentId ?? '', visible: activeView === 'create' && currentModels.length > 0 });
+  const sessionPill = useSlidingHighlightPill({ listRef: sessionListRef, activeIndex: safeSessionIdx, itemCount: navCount, selector: '[data-active="true"]', reduced, visible: open && activeView === 'sessions' });
+  const modelPill = useSlidingHighlightPill({ listRef: modelListRef, activeIndex: activeModelIdx, itemCount: currentModels.length, selector: '[data-model-active="true"]', reduced, resetKey: `${open ? '1' : '0'}:${pickedAgentId ?? ''}`, visible: open && activeView === 'create' && currentModels.length > 0 });
   useEffect(() => {
     if (activeView !== 'sessions' || navCount <= 0 || typeof document === 'undefined') return undefined;
     const onKeyDown = event => handleSessionListKeyDown(event, { activeIndex: safeSessionIdx, sessions: labeledSessions, canCreate, hasActions, onMove: idx => { sessionKbNavRef.current = true; setActiveSessionIdx(idx); }, onSelectSession, onCreate: () => { setLinkOpen(false); onViewChange?.('create'); }, onOpenLink: () => { setLinkOpen(true); void sessionActions.fetchCandidates(); } });
@@ -788,7 +789,7 @@ export function AgentPickerPopover({
           data-agent-picker-surface={themeMode}
           data-match-anchor-width={matchAnchorWidth ? 'true' : undefined}
         >
-          <AgentPickerPanel {...panelProps} matchAnchorWidth={matchAnchorWidth} onClose={onClose} />
+          <AgentPickerPanel {...panelProps} open={open} matchAnchorWidth={matchAnchorWidth} onClose={onClose} />
         </div>
       </Presence>
     </MiYooProvider>,

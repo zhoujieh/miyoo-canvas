@@ -322,11 +322,7 @@ test('[业务] 0 会话传入 view=sessions 时 resolveEffectivePickerView 统�
   assert.match(html, /Opus 4/);
 });
 
-test('[业务] useAgentLaunch 挂载即非阻塞预热首选与其余可启动 Agent 模型清单，后续命中缓存不重复请求', async () => {
-  const { useAgentLaunch } = await loadBundledModule('src/agents/use-agent-launch.jsx', {
-    shimReactDom: true,
-    jsx: 'automatic',
-  });
+test('[业务] useAgentLaunch 单次 fetchCatalog 直接水合 modelsByAgent，零二次 fetchModels 请求', async () => {
   const modelCalls = [];
   let catalogCalls = 0;
   const adapter = {
@@ -337,10 +333,8 @@ test('[业务] useAgentLaunch 挂载即非阻塞预热首选与其余可启动 A
         loaded: true,
         available: true,
         defaultAgentId: 'claude',
-        agents: [
-          { id: 'claude', name: 'Claude', brand: 'claude' },
-          { id: 'codex', name: 'Codex', brand: 'codex' },
-        ],
+        agents: [{ id: 'claude', name: 'Claude', brand: 'claude' }],
+        modelsByAgent: { claude: [{ id: 'claude-m1', label: 'Claude M1' }] },
       };
     },
     fetchModels: async agentId => {
@@ -350,7 +344,6 @@ test('[业务] useAgentLaunch 挂载即非阻塞预热首选与其余可启动 A
     launchSession: async () => ({ ok: true }),
   };
 
-  // 用轻量 fake hook 环境执行 useAgentLaunch 并冲洗 effect，验证自动预热顺序与缓存去重
   const { buildAndStop } = await import('../helpers/esbuild-test-helper.mjs');
   const path = await import('node:path');
   const { fileURLToPath } = await import('node:url');
@@ -377,23 +370,19 @@ test('[业务] useAgentLaunch 挂载即非阻塞预热首选与其余可启动 A
       }],
     });
     const mod = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);
-    const { AGENT_LAUNCH_PREF_KEY } = await import('../../src/agents/agent-launch-model.mjs');
-    const storage = { getItem: key => (key === AGENT_LAUNCH_PREF_KEY ? JSON.stringify({ agentId: 'codex' }) : null), setItem() {} };
-    const api = mod.useAgentLaunch({ connected: true, enabled: true, storage, adapter });
+    const api = mod.useAgentLaunch({ connected: true, enabled: true, adapter });
     const cleanups = effects.map(fn => fn());
     await new Promise(resolve => setTimeout(resolve, 20));
     assert.equal(catalogCalls, 1);
-    assert.deepEqual(modelCalls, ['codex', 'claude'], '应优先预热偏好 Agent（codex），再预热其余可启动 Agent（claude）');
+    assert.deepEqual(modelCalls, [], 'fetchCatalog 已带回 modelsByAgent 时不应再额外发 fetchModels');
 
-    // 二次调用 ensureModels 直接命中缓存，不重复请求
-    const cached = await api.ensureModels('codex');
-    assert.equal(cached[0]?.id, 'codex-m1');
-    assert.equal(modelCalls.length, 2);
+    const cached = await api.ensureModels('claude');
+    assert.equal(cached[0]?.id, 'claude-m1');
+    assert.equal(modelCalls.length, 0);
     for (const c of cleanups) if (typeof c === 'function') c();
   } finally {
     delete globalThis.__FAKE_LAUNCH_HOOK__;
   }
-  assert.equal(typeof useAgentLaunch, 'function');
 });
 
 test('[业务] create 视图按 Enter：showSubmitButton=false 关闭面板回输入框不误发，showSubmitButton=true 直接触发新建会话', async () => {
