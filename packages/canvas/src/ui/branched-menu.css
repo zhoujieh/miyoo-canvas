@@ -1,8 +1,3 @@
-.workspace-scene-surface,
-.workspace-scene-drawer-content {
-  padding-block-start: var(--spacing-sm);
-}
-
 .workspace-scene-surface > .ui-panel-body,
 .workspace-scene-drawer-content > .ui-panel-body {
   margin-block-start: 0;

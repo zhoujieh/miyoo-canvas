@@ -824,7 +824,7 @@ async function runDesignSession(output, inspect, selected, {
                 localStorage.removeItem('miyoo-scene-groups');
                 localStorage.removeItem('miyoo-inspector-groups');
                 localStorage.removeItem('miyoo-board-property-groups');
-                localStorage.removeItem('miyoo-inspector-pinned');
+                localStorage.removeItem('miyoo-inspector-pinned-v2');
                 localStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(JSON.stringify(camera))});
                 if (${state === 'S19' || reboundChecks}) {
                   window.EventSource = class extends EventSource {

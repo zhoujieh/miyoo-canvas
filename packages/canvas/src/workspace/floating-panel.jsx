@@ -2,7 +2,7 @@ import { useLayoutEffect } from 'react';
 import { floatingPanelPosition, nextFloatingHidden, visibilityRatio } from './floating-panel.mjs';
 import { viewportObstacle, visibleViewport } from './viewport-insets.mjs';
 
-export const inspectorPinKey = 'miyoo-inspector-pinned';
+export const inspectorPinKey = 'miyoo-inspector-pinned-v2';
 
 function hasOpenPopup(panel) {
   if (panel.querySelector('[role="combobox"][aria-expanded="true"], [aria-haspopup][aria-expanded="true"]')) {

@@ -10,7 +10,7 @@ export function readInspectorPinned(storage, key) {
   }
 }
 
-export function initialInspectorState({ pinned = false, hasBoard = false } = {}) {
+export function initialInspectorState({ pinned = true, hasBoard = false } = {}) {
   const isPinned = Boolean(pinned);
   const open = isPinned && Boolean(hasBoard);
   return { pinned: isPinned, open, showingBoard: open };

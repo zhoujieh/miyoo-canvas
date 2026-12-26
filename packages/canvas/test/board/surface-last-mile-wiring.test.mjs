@@ -204,7 +204,8 @@ test('[业务] StyleInspector 渲染离线控件树节点时不依赖真实 ifra
       }),
     ),
   );
-  assert.ok(html.includes('Text'));
+  assert.ok(html.includes('直接修改样式'));
+  assert.equal(html.includes('Text · '), false);
   assert.ok(html.includes('rpx'));
   assert.ok(html.includes('32'));
 });
