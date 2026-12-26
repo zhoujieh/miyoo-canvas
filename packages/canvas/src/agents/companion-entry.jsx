@@ -16,6 +16,7 @@ import { COMPANION_CHROME_SELECTORS, readCompanionChromeRects } from './companio
 import { AgentTargetIcon } from './agent-status-pill';
 import { CAPSULE_EXPANDED_WIDTH, CompanionCapsule, resolveLeadingIconMorph } from './companion-capsule';
 import { CompanionSessionCard } from './companion-session-card';
+import { resolveSubmitOutcome, runCompanionFollowUpSubmit } from './companion-inline-error';
 import { SLASH_ITEM_KINDS } from './slash-command-model.mjs';
 import { companionStreamStore, isAskVisibleForScene, useCompanionStreamStore } from './companion-stream-store.mjs';
 import {
@@ -73,6 +74,7 @@ export function CompanionEntrySurface({
   const [capsuleInputFocused, setCapsuleInputFocused] = useState(false);
   const [composing, setComposing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState(null);
   const [selectedSkills, setSelectedSkills] = useState([]);
   const [selectedMcps, setSelectedMcps] = useState([]);
   const [submenuOpen, setSubmenuOpen] = useState(false);
@@ -85,6 +87,7 @@ export function CompanionEntrySurface({
 
   const armTimerRef = useRef(null), leaveTimerRef = useRef(null), portalRef = useRef(null);
   const submenuOpenRef = useRef(false), slashOpenRef = useRef(false), prevPlacementRef = useRef(null);
+  const lastFailedSubmitRef = useRef(null);
   const dirtyLockedRef = useRef(isCompanionDirtyLocked(state.dirty));
   dirtyLockedRef.current = isCompanionDirtyLocked(state.dirty);
   const placementSideRef = useRef(state.placementSide ?? 'bottom');
@@ -388,22 +391,28 @@ export function CompanionEntrySurface({
     const resolvedText = String(submittedValue ?? text ?? '').trim();
     if (submitting || (!resolvedText && !hasPendingStylesToSend) || !onSubmitPrompt) return;
     const overrideAgentId = options?.targetAgentId ?? null;
-    const effectiveTarget = overrideAgentId ? { agentId: overrideAgentId } : targetAgent;
-    if (!overrideAgentId && shouldPromptAgentPickOnSubmit({ targetAgent: effectiveTarget, agents, launchState })) {
+    if (!overrideAgentId && shouldPromptAgentPickOnSubmit({ targetAgent, agents, launchState })) {
       pendingSubmitRef.current = resolvedText;
       setAgentPickerView(Array.isArray(agents) && agents.some(a => Boolean(a?.canWake)) ? 'sessions' : 'create');
       handleAgentPickerOpenChange(true);
       return;
     }
-    setSubmitting(true);
+    setSubmitting(true); setSubmitError(null);
+    let capturedError = null;
     try {
-      const ok = await onSubmitPrompt({
-        text: resolvedText, skills: selectedSkills, preferredMcps: selectedMcps,
-        targetAgentId: overrideAgentId ?? targetAgent?.agentId ?? null, anchor: state.anchor,
-        pendingStyleItemIds: state.pendingStyleItemIds ?? EMPTY,
-      });
-      if (ok !== false) { setText(''); latestFreeDraftTextRef.current = ''; dispatch({ type: 'SUBMIT_SUCCESS' }); }
-    } catch { /* 错误提示由上层 onSubmitPrompt 统一展示 */ } finally { setSubmitting(false); }
+      const result = await onSubmitPrompt({ text: resolvedText, skills: selectedSkills, preferredMcps: selectedMcps, targetAgentId: overrideAgentId ?? targetAgent?.agentId ?? null, anchor: state.anchor, pendingStyleItemIds: state.pendingStyleItemIds ?? EMPTY, onError: err => { capturedError = err; } });
+      const outcome = resolveSubmitOutcome(result, capturedError);
+      if (outcome.ok) {
+        lastFailedSubmitRef.current = null; setSubmitError(null); setText(''); latestFreeDraftTextRef.current = '';
+        if (pendingAskCount === 0) dispatch({ type: 'SUBMIT_SUCCESS' });
+      } else {
+        lastFailedSubmitRef.current = { kind: 'composer', value: resolvedText, options };
+        setSubmitError({ message: outcome.message, code: outcome.code });
+      }
+    } catch (err) {
+      lastFailedSubmitRef.current = { kind: 'composer', value: resolvedText, options };
+      setSubmitError({ message: err?.message || '发送失败，请稍后重试', code: err?.code ?? null });
+    } finally { setSubmitting(false); }
   };
 
   const handleCapsuleSelectSession = agent => {
@@ -427,21 +436,18 @@ export function CompanionEntrySurface({
     : null;
 
   const handleChangeComposerText = useCallback(nextValue => {
-    setText(nextValue);
-    latestFreeDraftTextRef.current = nextValue;
+    setText(nextValue); latestFreeDraftTextRef.current = nextValue;
+    if (submitError) setSubmitError(null);
     if (isHoverPreviewDraft) onLockFreeDraft?.();
     if (isCommentDraft) onChangeDraftText?.(nextValue);
-    if (isParkedPinDraft && state.anchor?.draftId) {
-      onChangeFreeDraftText?.(state.anchor.draftId, nextValue);
-    }
-  }, [isCommentDraft, isHoverPreviewDraft, isParkedPinDraft, state.anchor?.draftId, onChangeDraftText, onChangeFreeDraftText, onLockFreeDraft]);
+    if (isParkedPinDraft && state.anchor?.draftId) onChangeFreeDraftText?.(state.anchor.draftId, nextValue);
+  }, [isCommentDraft, isHoverPreviewDraft, isParkedPinDraft, state.anchor?.draftId, submitError, onChangeDraftText, onChangeFreeDraftText, onLockFreeDraft]);
 
   const handleChangeCardFollowUpText = useCallback(nextValue => {
     latestFreeDraftTextRef.current = nextValue;
-    if (isParkedPinDraft && state.anchor?.draftId) {
-      onChangeFreeDraftText?.(state.anchor.draftId, nextValue);
-    }
-  }, [isParkedPinDraft, state.anchor?.draftId, onChangeFreeDraftText]);
+    if (submitError) setSubmitError(null);
+    if (isParkedPinDraft && state.anchor?.draftId) onChangeFreeDraftText?.(state.anchor.draftId, nextValue);
+  }, [isParkedPinDraft, state.anchor?.draftId, submitError, onChangeFreeDraftText]);
 
   const isSceneEntryAnchor = Boolean(
     state.anchor?.kind === COMPANION_ANCHOR_KINDS.EMPTY_SCENE || state.anchor?.kind === COMPANION_ANCHOR_KINDS.SCENE_CREATED,
@@ -658,6 +664,9 @@ export function CompanionEntrySurface({
           onSelectSession={handleCapsuleSelectSession} onConfirmLaunch={handleCapsuleConfirmLaunch}
           onToggleSkill={handleToggleSkill} onToggleMcp={handleToggleMcp} onSelectSlashItem={handleAddCapabilityItem}
           onToggleVoice={() => handleTogglePromptVoice('composer')} onSubmit={val => { void handleSubmit(val); }} onDismiss={handleDismiss}
+          submitError={submitError?.message || ''} submitErrorCode={submitError?.code ?? null}
+          onRetrySubmit={() => { const last = lastFailedSubmitRef.current; void handleSubmit(last?.kind === 'composer' ? last.value : text, last?.kind === 'composer' ? last.options : null); }}
+          onClearSubmitError={() => { lastFailedSubmitRef.current = null; setSubmitError(null); }}
         />
       )}
 
@@ -674,16 +683,11 @@ export function CompanionEntrySurface({
             canCollaborateAgent={canCollaborateAgent} voice={voice} voiceVisible={Boolean(voice?.availability?.visible)}
             voicePhase={promptVoicePhase} voiceElapsedMs={voice?.state?.elapsedMs ?? 0} promptVoiceResult={promptVoiceResult}
             onToggleVoice={voice ? () => handleTogglePromptVoice('followup') : null} onSelectSession={onSelectSession} onCreateSession={onConfirmLaunch}
-            onSendFollowUp={onSendFollowUp ? async followText => {
-              const ok = await onSendFollowUp(followText, { skills: selectedSkills, preferredMcps: selectedMcps, pendingStyleItemIds: state.pendingStyleItemIds ?? EMPTY });
-              const hasDraftAnchorFields = Boolean(isPinAnchor && (isParkedPinDraft || state.anchor?.commentItemId || state.anchor?.isUnsentDraft));
-              if (ok !== false && (hasDraftAnchorFields || state.styleSummary || state.styleDiffs?.length || state.pendingStyleItemIds?.length)) {
-                latestFreeDraftTextRef.current = '';
-                const { freeCanvas: _fc, parkedBoardDraft: _pbd, parkedEntry: _pe, draftId: _did, draftText: _dt, commentItemId: _cid, isUnsentDraft: _ud, ...restAnchor } = state.anchor ?? {};
-                dispatch({ type: 'OPEN_SESSION_CARD', ...(hasDraftAnchorFields ? { anchor: restAnchor, pinId: state.focusPinId, turnId: state.focusTurnId, locked: state.pinLocked, side: state.lockedSide } : null), styleSummary: null, styleDiffs: [], pendingStyleItemIds: [] });
-              }
-              return ok;
-            } : null}
+            submitError={submitError?.message || ''} submitErrorCode={submitError?.code ?? null}
+            onRetrySubmit={() => { const last = lastFailedSubmitRef.current; if (last?.kind === 'followup' && onSendFollowUp) void runCompanionFollowUpSubmit({ followText: last.value, onSendFollowUp, selectedSkills, selectedMcps, state, isPinAnchor, isParkedPinDraft, pendingAskCount, lastFailedSubmitRef, setSubmitError, latestFreeDraftTextRef, dispatch, emptyList: EMPTY }); }}
+            onClearSubmitError={() => { lastFailedSubmitRef.current = null; setSubmitError(null); }}
+            onAskUserAnswered={(askId, _res, visibleAsks) => { if (!visibleAsks?.some?.(a => a?.askId && a.askId !== askId && a.status === 'pending')) dispatch({ type: 'SUBMIT_SUCCESS' }); }}
+            onSendFollowUp={onSendFollowUp ? followText => runCompanionFollowUpSubmit({ followText, onSendFollowUp, selectedSkills, selectedMcps, state, isPinAnchor, isParkedPinDraft, pendingAskCount, lastFailedSubmitRef, setSubmitError, latestFreeDraftTextRef, dispatch, emptyList: EMPTY }) : null}
             onRestoreAnchor={onRestoreAnchor} restoreNotice={restoreNotice} onVerifyItem={onVerifyItem}
             onCollapseToComposer={() => {
               if (isParkedPinDraft) setText(latestFreeDraftTextRef.current);

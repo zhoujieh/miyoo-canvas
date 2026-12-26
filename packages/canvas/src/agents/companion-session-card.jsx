@@ -28,6 +28,7 @@ import { AnimatePresence } from '../ui/motion';
 import { AgentPickerPopover } from './agent-picker-popover';
 import { AgentTargetIcon } from './agent-status-pill';
 import { CompanionAskUserCard } from './companion-ask-user-card';
+import { ChangeItemActionRow, CompanionInlineError } from './companion-inline-error';
 import { SlashCommandMenu, useSlashCommandTrigger } from './slash-command-menu';
 import { companionStreamStore, isAskVisibleForScene, useCompanionStreamStore } from './companion-stream-store.mjs';
 import {
@@ -142,6 +143,8 @@ export function CompanionSessionCard({
   skills = EMPTY, mcps = EMPTY, slashCandidates = null,
   onRemoveSkill = null, onRemoveMcp = null, onSelectSlashItem = null, onSlashOpenChange = null,
   slashMenu = null, renderSlashMenu = null, onInputKeyDown = null, inputCaretChange = null,
+  submitError = '', submitErrorCode = null, onRetrySubmit = null, onClearSubmitError = null,
+  onAskUserAnswered = null,
   store = companionStreamStore,
 }) {
   const [followUpText, setFollowUpText] = useState(() => String(initialFollowUpText ?? ''));
@@ -150,6 +153,7 @@ export function CompanionSessionCard({
   const [sending, setSending] = useState(false);
   const [composerPickerOpen, setComposerPickerOpen] = useState(false);
   const [composerPickerView, setComposerPickerView] = useState('sessions');
+  const [verifiedItemIds, setVerifiedItemIds] = useState(() => new Set());
   const layoutRef = useRef(null);
   const inputRef = useRef(null);
   const composerShellRef = useRef(null);
@@ -274,17 +278,34 @@ export function CompanionSessionCard({
     const map = new Map();
     for (const item of changeItems ?? EMPTY) {
       if (!item?.turnId) continue;
+      if (item.status === 'verified' || verifiedItemIds.has(item.id)) continue;
       const list = map.get(item.turnId) ?? [];
       list.push(item);
       map.set(item.turnId, list);
     }
     return map;
-  }, [changeItems]);
+  }, [changeItems, verifiedItemIds]);
 
   const fallbackFocusItems = useMemo(() => {
     if (focusTurnId && turns.some(t => t.turnId === focusTurnId)) return EMPTY;
-    return Array.isArray(focusItems) ? focusItems.filter(Boolean) : EMPTY;
-  }, [focusItems, focusTurnId, turns]);
+    return Array.isArray(focusItems)
+      ? focusItems.filter(item => item && item.status !== 'verified' && !verifiedItemIds.has(item.id))
+      : EMPTY;
+  }, [focusItems, focusTurnId, turns, verifiedItemIds]);
+
+  const handleVerifyItemWithHide = useCallback(async item => {
+    if (!item?.id || !onVerifyItem) return false;
+    const ok = await onVerifyItem(item);
+    if (ok !== false) {
+      setVerifiedItemIds(prev => {
+        if (prev.has(item.id)) return prev;
+        const next = new Set(prev);
+        next.add(item.id);
+        return next;
+      });
+    }
+    return ok;
+  }, [onVerifyItem]);
 
   const isAnyStreaming = useMemo(() => {
     const lastTurn = turns[turns.length - 1];
@@ -384,6 +405,13 @@ export function CompanionSessionCard({
       onCompositionEnd={() => setComposing(false)}
     >
       {resolvedSlashMenu}
+      <CompanionInlineError
+        message={submitError}
+        code={submitErrorCode}
+        disabled={sending}
+        onRetry={onRetrySubmit}
+        onDismiss={onClearSubmitError}
+      />
       <div
         className="csc-composer-stack"
         data-multiline={composerMultiline ? 'true' : undefined}
@@ -708,7 +736,7 @@ export function CompanionSessionCard({
                               key={item.id}
                               item={item}
                               onRestoreAnchor={onRestoreAnchor}
-                              onVerifyItem={onVerifyItem}
+                              onVerifyItem={onVerifyItem ? handleVerifyItemWithHide : null}
                             />
                           ))}
                         </div>
@@ -728,14 +756,19 @@ export function CompanionSessionCard({
                         key={item.id}
                         item={item}
                         onRestoreAnchor={onRestoreAnchor}
-                        onVerifyItem={onVerifyItem}
+                        onVerifyItem={onVerifyItem ? handleVerifyItemWithHide : null}
                       />
                     ))}
                   </div>
                 )}
 
                 {visibleAsks.map(ask => (
-                  <CompanionAskUserCard key={ask.askId} ask={ask} store={store} />
+                  <CompanionAskUserCard
+                    key={ask.askId}
+                    ask={ask}
+                    store={store}
+                    onAnswered={onAskUserAnswered ? (askId, res) => onAskUserAnswered(askId, res, visibleAsks) : null}
+                  />
                 ))}
               </div>
             )}
@@ -744,53 +777,5 @@ export function CompanionSessionCard({
         </ChatLayout>
       </div>
     </section>
-  );
-}
-
-const VERIFY_CONFIRM_COPY = '请确认此改动是否验收通过？';
-
-function ChangeItemActionRow({ item, onRestoreAnchor, onVerifyItem }) {
-  const [verifying, setVerifying] = useState(false);
-  const isDone = item.status === 'done' || item.status === 'replied';
-  return (
-    <div className="csc-change-row" data-change-item-id={item.id} data-status={item.status}>
-      <span className="csc-change-label">
-        {VERIFY_CONFIRM_COPY}
-      </span>
-      <span className="csc-change-actions">
-        {onRestoreAnchor && (item.anchor || item.selector) && (
-          <IconButton
-            size="sm"
-            variant="ghost"
-            className="csc-change-restore-btn"
-            label="回到现场"
-            tooltip="回到现场"
-            data-testid="companion-restore-anchor"
-            icon={<Glyph name="Crosshair" size={13} />}
-            onClick={() => onRestoreAnchor(item)}
-          />
-        )}
-        {isDone && onVerifyItem && (
-          <Button
-            size="sm"
-            variant="secondary"
-            className="csc-change-verify-btn"
-            label="验收通过"
-            isLoading={verifying}
-            data-testid="companion-verify-item"
-            onClick={async event => {
-              event.stopPropagation();
-              if (verifying) return;
-              setVerifying(true);
-              try {
-                await onVerifyItem(item);
-              } finally {
-                setVerifying(false);
-              }
-            }}
-          />
-        )}
-      </span>
-    </div>
   );
 }

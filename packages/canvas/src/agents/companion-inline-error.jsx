@@ -1,0 +1,255 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { Button, IconButton } from '../ui/controls';
+import { Glyph } from '../ui/icons';
+import { companionStreamStore } from './companion-stream-store.mjs';
+
+const TERMINAL_BATCH_STATUSES = new Set([
+  'replied', 'done', 'delivery_failed', 'failed', 'error', 'cancelled', 'timeout',
+]);
+
+/**
+ * 统一判断是否为页面令牌无效/缺失错误码。
+ */
+export function isPageTokenErrorCode(code) {
+  return code === 'PAGE_TOKEN_INVALID' || code === 'PAGE_TOKEN_REQUIRED';
+}
+
+/**
+ * 归一化发送回调返回值与捕获异常为 `{ ok, message, code }`。
+ */
+export function resolveSubmitOutcome(result, capturedError = null, fallbackMessage = '发送失败，请稍后重试') {
+  const ok = typeof result === 'object' && result !== null ? result.ok !== false : result !== false;
+  if (ok) return { ok: true, message: '', code: null };
+  return {
+    ok: false,
+    message: (typeof result === 'object' && result?.message) || capturedError?.message || fallbackMessage,
+    code: (typeof result === 'object' && result?.code) || capturedError?.code || null,
+  };
+}
+
+/**
+ * 执行一次随行 AI 追问提交并统一处理错误状态、草稿字段剥离与发送后收起逻辑。
+ */
+export async function runCompanionFollowUpSubmit({
+  followText,
+  onSendFollowUp,
+  selectedSkills,
+  selectedMcps,
+  state,
+  isPinAnchor,
+  isParkedPinDraft,
+  pendingAskCount,
+  lastFailedSubmitRef,
+  setSubmitError,
+  latestFreeDraftTextRef,
+  dispatch,
+  emptyList = [],
+}) {
+  setSubmitError(null);
+  let capturedError = null;
+  let result = false;
+  try {
+    result = await onSendFollowUp(followText, {
+      skills: selectedSkills,
+      preferredMcps: selectedMcps,
+      pendingStyleItemIds: state.pendingStyleItemIds ?? emptyList,
+      onError: err => { capturedError = err; },
+    });
+  } catch (err) {
+    capturedError = err;
+    result = false;
+  }
+  const outcome = resolveSubmitOutcome(result, capturedError);
+  if (!outcome.ok) {
+    lastFailedSubmitRef.current = { kind: 'followup', value: followText };
+    setSubmitError({ message: outcome.message, code: outcome.code });
+    return false;
+  }
+  lastFailedSubmitRef.current = null;
+  setSubmitError(null);
+  latestFreeDraftTextRef.current = '';
+  if (pendingAskCount === 0) {
+    dispatch({ type: 'SUBMIT_SUCCESS' });
+    return true;
+  }
+  const hasDraftAnchorFields = Boolean(isPinAnchor && (isParkedPinDraft || state.anchor?.commentItemId || state.anchor?.isUnsentDraft));
+  if (hasDraftAnchorFields || state.styleSummary || state.styleDiffs?.length || state.pendingStyleItemIds?.length) {
+    const {
+      freeCanvas: _fc,
+      parkedBoardDraft: _pbd,
+      parkedEntry: _pe,
+      draftId: _did,
+      draftText: _dt,
+      commentItemId: _cid,
+      isUnsentDraft: _ud,
+      ...restAnchor
+    } = state.anchor ?? {};
+    dispatch({
+      type: 'OPEN_SESSION_CARD',
+      ...(hasDraftAnchorFields
+        ? { anchor: restAnchor, pinId: state.focusPinId, turnId: state.focusTurnId, locked: state.pinLocked, side: state.lockedSide }
+        : null),
+      styleSummary: null,
+      styleDiffs: [],
+      pendingStyleItemIds: [],
+    });
+  }
+  return true;
+}
+
+/**
+ * 随行 AI 胶囊与完整会话卡共用的无边框就地持久错误条。
+ * - 发送失败/续签失败时留在操作处，绝不自动消失；
+ * - 支持「重试」、令牌失效时的「刷新页面」以及手动关闭。
+ */
+export function CompanionInlineError({
+  message = '',
+  code = null,
+  disabled = false,
+  stopPointerDown = false,
+  onRetry = null,
+  onDismiss = null,
+}) {
+  if (!message) return null;
+  const handlePointerDown = stopPointerDown ? event => event.stopPropagation() : undefined;
+  const handleActionClick = fn => event => {
+    if (stopPointerDown) event.stopPropagation();
+    fn();
+  };
+  return (
+    <div className="companion-inline-error" role="alert" data-testid="companion-inline-error">
+      <span className="companion-inline-error-body">
+        <Glyph name="Info" size={14} className="companion-inline-error-icon" />
+        <span className="companion-inline-error-text">{message}</span>
+      </span>
+      <span className="companion-inline-error-actions">
+        {onRetry && (
+          <Button
+            size="sm"
+            variant="ghost"
+            label="重试"
+            data-testid="companion-inline-error-retry"
+            isDisabled={disabled}
+            onPointerDown={handlePointerDown}
+            onClick={handleActionClick(onRetry)}
+          />
+        )}
+        {isPageTokenErrorCode(code) && (
+          <Button
+            size="sm"
+            variant="ghost"
+            label="刷新页面"
+            data-testid="companion-inline-error-refresh"
+            onPointerDown={handlePointerDown}
+            onClick={handleActionClick(() => {
+              if (typeof window !== 'undefined' && window.location?.reload) window.location.reload();
+            })}
+          />
+        )}
+        {onDismiss && (
+          <IconButton
+            size="sm"
+            variant="ghost"
+            label="关闭错误提示"
+            data-testid="companion-inline-error-dismiss"
+            icon={<Glyph name="X" size={13} />}
+            onPointerDown={handlePointerDown}
+            onClick={handleActionClick(onDismiss)}
+          />
+        )}
+      </span>
+    </div>
+  );
+}
+
+/**
+ * SSE `thread-stream` 终态事件偶发丢失时，借 `changes` 批次落终态自动回拉快照对齐并清理残留转圈。
+ */
+export function useTerminalBatchStreamSync({
+  batches,
+  sceneId,
+  agentId = null,
+  isPublicReview = false,
+  canCollaborateAgent = true,
+  store = companionStreamStore,
+}) {
+  const terminalBatchTurnKey = useMemo(() => {
+    const list = Array.isArray(batches) ? batches : [];
+    return list
+      .filter(b => b?.turnId && TERMINAL_BATCH_STATUSES.has(b.status))
+      .map(b => `${b.turnId}:${b.status}`)
+      .sort()
+      .join('|');
+  }, [batches]);
+
+  useEffect(() => {
+    if (isPublicReview || !canCollaborateAgent || !sceneId || !terminalBatchTurnKey) return;
+    const streaming = store.getSnapshot().streamingByTurn ?? {};
+    const streamingTurnIds = Object.keys(streaming);
+    if (!streamingTurnIds.length) return;
+    const terminalIds = new Set(terminalBatchTurnKey.split('|').map(entry => entry.split(':')[0]).filter(Boolean));
+    const matched = streamingTurnIds.filter(id => terminalIds.has(id));
+    if (!matched.length) return;
+    for (const turnId of matched) {
+      void store.loadSceneThreads({
+        sceneId,
+        agentId,
+        turnId,
+        isPublicReview,
+      }).finally(() => {
+        store.clearStreamTurn(turnId);
+      });
+    }
+  }, [terminalBatchTurnKey, sceneId, agentId, canCollaborateAgent, isPublicReview, store]);
+}
+
+const VERIFY_CONFIRM_COPY = '请确认此改动是否验收通过？';
+
+/**
+ * 会话卡内单条改动项的「回到现场 / 验收通过」操作行。
+ */
+export function ChangeItemActionRow({ item, onRestoreAnchor, onVerifyItem }) {
+  const [verifying, setVerifying] = useState(false);
+  const isDone = item.status === 'done' || item.status === 'replied';
+  return (
+    <div className="csc-change-row" data-change-item-id={item.id} data-status={item.status}>
+      <span className="csc-change-label">
+        {VERIFY_CONFIRM_COPY}
+      </span>
+      <span className="csc-change-actions">
+        {onRestoreAnchor && (item.anchor || item.selector) && (
+          <IconButton
+            size="sm"
+            variant="ghost"
+            className="csc-change-restore-btn"
+            label="回到现场"
+            tooltip="回到现场"
+            data-testid="companion-restore-anchor"
+            icon={<Glyph name="Crosshair" size={13} />}
+            onClick={() => onRestoreAnchor(item)}
+          />
+        )}
+        {isDone && onVerifyItem && (
+          <Button
+            size="sm"
+            variant="secondary"
+            className="csc-change-verify-btn"
+            label="验收通过"
+            isLoading={verifying}
+            data-testid="companion-verify-item"
+            onClick={async event => {
+              event.stopPropagation();
+              if (verifying) return;
+              setVerifying(true);
+              try {
+                await onVerifyItem(item);
+              } finally {
+                setVerifying(false);
+              }
+            }}
+          />
+        )}
+      </span>
+    </div>
+  );
+}

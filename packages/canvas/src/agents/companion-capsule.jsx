@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChatSendButton, IconButton, Text } from '../ui/controls';
+import { CompanionInlineError } from './companion-inline-error';
 import { Glyph } from '../ui/icons';
 import { MiyooAvatar } from '../ui/miyoo-avatar';
 import { VoicePill } from '../ui/voice-pill';
@@ -121,6 +122,10 @@ export function CompanionCapsule({
   onToggleVoice = null,
   onSubmit = null,
   onDismiss = null,
+  submitError = '',
+  submitErrorCode = null,
+  onRetrySubmit = null,
+  onClearSubmitError = null,
 }) {
   const [internalPickerView, setInternalPickerView] = useState('sessions');
   const agentPickerView = agentPickerViewProp ?? internalPickerView;
@@ -420,6 +425,14 @@ export function CompanionCapsule({
         onAnimationComplete={() => setHeightAnimating(false)}
       >
         <div ref={innerRef} className="companion-capsule-inner">
+          <CompanionInlineError
+            message={submitError}
+            code={submitErrorCode}
+            disabled={submitting}
+            stopPointerDown
+            onRetry={onRetrySubmit}
+            onDismiss={onClearSubmitError}
+          />
           {hasContextBar && (
             <div className="companion-capsule-context">
               {hasStyleBar && renderCompanionStyleDiffBar({

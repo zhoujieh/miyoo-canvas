@@ -143,3 +143,56 @@ test('[业务] companion-stream-store：能力清单预热缓存与公网评审�
   assert.equal(turns.length, 1);
   assert.equal(turns[0].turnId, 'turn_99');
 });
+
+test('[业务] companion-stream-store：SSE 终态丢失后快照同步退出转圈，且残留 rAF 流增量不会复活终态轮次', async () => {
+  const scheduled = [];
+  const store = createCompanionStreamStore({
+    scheduleFrame: cb => {
+      scheduled.push(cb);
+      return scheduled.length;
+    },
+    cancelFrame: () => {},
+    fetchImpl: async () => ({
+      ok: true,
+      json: async () => ({
+        ok: true,
+        turn: {
+          turnId: 'turn_stuck',
+          status: 'replied',
+          replyExcerpt: '已按要求修改完成',
+          createdAt: '2026-12-25T10:00:00.000Z',
+        },
+      }),
+    }),
+    urlBuilder: p => p,
+    headerBuilder: h => h,
+  });
+
+  // 1) 模拟收到 streaming 增量后 SSE 终态事件丢失
+  store.applyThreadStreamEvent({
+    turnId: 'turn_stuck',
+    sceneGroupId: 'scene-1',
+    status: 'streaming',
+    text: '正在生成…',
+  });
+  scheduled.shift()?.();
+  assert.equal(store.getSnapshot().streamingByTurn.turn_stuck?.status, 'streaming');
+
+  // 2) 通过快照同步（loadSceneThreads）拿到 replied 终态，立即清理 streamingByTurn
+  await store.loadSceneThreads({ sceneId: 'scene-1', turnId: 'turn_stuck' });
+  assert.equal(store.getSnapshot().streamingByTurn.turn_stuck, undefined);
+  assert.equal(store.getSnapshot().turnsByScene['scene-1'][0].status, 'replied');
+  assert.equal(store.getSnapshot().turnsByScene['scene-1'][0].replyExcerpt, '已按要求修改完成');
+
+  // 3) 即使随后又到达滞后的 streaming rAF 增量，flushPendingStream 也绝不复活已终态轮次
+  store.pushStreamDelta('turn_stuck', { replaceText: '滞后的旧流', status: 'streaming' });
+  scheduled.shift()?.();
+  assert.equal(store.getSnapshot().streamingByTurn.turn_stuck, undefined);
+
+  // 4) applyThreadStreamEvent 收到 delivery_failed 等扩展终态同样直接清理
+  store.pushStreamDelta('turn_fail', { replaceText: '发送中', status: 'streaming' });
+  scheduled.shift()?.();
+  assert.equal(store.getSnapshot().streamingByTurn.turn_fail?.status, 'streaming');
+  store.applyThreadStreamEvent({ turnId: 'turn_fail', sceneGroupId: 'scene-1', status: 'delivery_failed', text: '投递失败' });
+  assert.equal(store.getSnapshot().streamingByTurn.turn_fail, undefined);
+});

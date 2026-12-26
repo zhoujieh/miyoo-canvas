@@ -88,13 +88,16 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
   }, []);
   const showTransientStatus = useCallback((message, durationMs = 3000) => {
     clearTimeout(statusTimerRef.current);
-    setBrowserStatus(message);
-    if (message && durationMs > 0) {
+    const normalized = (durationMs === 0 && typeof message === 'string' && message)
+      ? { text: message, kind: 'error', onClose: clearBrowserStatus }
+      : message;
+    setBrowserStatus(normalized);
+    if (normalized && durationMs > 0) {
       statusTimerRef.current = setTimeout(() => {
-        setBrowserStatus(prev => (prev === message ? '' : prev));
+        setBrowserStatus(prev => (prev === normalized ? '' : prev));
       }, durationMs);
     }
-  }, []);
+  }, [clearBrowserStatus]);
 
   const tabs = useWorkspaceTabs(TabRegistry);
   const canvasActive = tabs.active === canvasTabId;

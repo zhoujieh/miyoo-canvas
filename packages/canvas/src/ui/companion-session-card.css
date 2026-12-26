@@ -339,6 +339,45 @@
   color: var(--colors-text-tertiary);
 }
 
+.companion-inline-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--colors-danger) 12%, transparent);
+  color: color-mix(in srgb, var(--colors-danger) 82%, var(--colors-text));
+  font: var(--typography-body-sm);
+  line-height: 1.4;
+}
+
+.companion-inline-error-body {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-inline-size: 0;
+  flex: 1 1 auto;
+}
+
+.companion-inline-error-icon {
+  flex: none;
+  color: color-mix(in srgb, var(--colors-danger) 85%, var(--colors-text));
+}
+
+.companion-inline-error-text {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.companion-inline-error-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xxs);
+  flex: none;
+}
+
 .csc-composer-input:disabled {
   color: var(--colors-text-disabled);
   cursor: not-allowed;

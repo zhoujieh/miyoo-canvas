@@ -269,6 +269,7 @@
 - `packages/canvas/src/agents/companion-ask-user-card.jsx`
 - `packages/canvas/src/agents/companion-session-card.jsx`
 - `packages/canvas/src/agents/companion-entry.jsx`
+- `packages/canvas/src/agents/companion-inline-error.jsx`
 - `packages/canvas/src/agents/use-companion-pill-interaction.jsx`
 - `packages/canvas/src/agents/use-companion-workspace.jsx`
 - `packages/canvas/src/agents/slash-command-model.mjs`

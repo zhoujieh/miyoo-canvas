@@ -11,6 +11,7 @@ import { WorldAvatarPinLayer, clearDoneStyleRulesOnBridges, undoPendingStyleItem
 import { buildAnchorRestoreHint, deriveUnifiedAvatarPins } from '../review/unified-avatar-pin-model.mjs';
 import { PIN_HOVER_ARM_DELAY_MS, resolvePinMatrixInteraction, restoreAnchorWithCrossRouteReplay as replayAnchorCrossRoute } from '../review/pin-interaction-matrix.mjs';
 import { CompanionEntryPortal } from './companion-entry';
+import { useTerminalBatchStreamSync } from './companion-inline-error';
 import { companionStreamStore, useCompanionStreamStore } from './companion-stream-store.mjs';
 import { buildParkedBoardDraftAnchor, deleteCompanionDraftPin, submitCompanionPromptAction, usePinVerifyAutoDismiss } from './use-companion-pill-interaction';
 import {
@@ -498,6 +499,8 @@ export function useCompanionWorkspace({
     });
   }, [state.phase, state.focusTurnId, state.anchor?.anchorId, current?.id, sceneBoundAgent?.agentId, sceneBoundAgent?.sessionId, canCollaborateAgent, isPublicReview]);
 
+  useTerminalBatchStreamSync({ batches: changeSheet?.state?.batches, sceneId: current?.id, agentId: sceneBoundAgent?.agentId ?? null, isPublicReview, canCollaborateAgent });
+
   const executeRestoreAnchor = useCallback(async (anchorOrItem, { boardId = null, route = null, stepMode = 'full' } = {}) => {
     const targetRoute = route ?? anchorOrItem?.route ?? null;
     const anchor = anchorOrItem?.anchor ?? (anchorOrItem?.topology || anchorOrItem?.element ? anchorOrItem : (targetRoute ? { route: targetRoute, topology: { route: targetRoute } } : null));
@@ -625,11 +628,11 @@ export function useCompanionWorkspace({
   }, [canCollaborateAgent, unifiedPins, anchorStore, cameraStore, bridges, handlePinInteraction]);
 
   const handleSubmitPrompt = useCallback(async ({
-    text = '', skills = [], preferredMcps = [], targetAgentId = null, anchor = null, pendingStyleItemIds = [],
+    text = '', skills = [], preferredMcps = [], targetAgentId = null, anchor = null, pendingStyleItemIds = [], onError = null,
   }) => {
     if (!canCollaborateAgent) return false;
     return submitCompanionPromptAction({
-      text, skills, preferredMcps, targetAgentId, anchor, pendingStyleItemIds,
+      text, skills, preferredMcps, targetAgentId, anchor, pendingStyleItemIds, onError,
       current, review, selectedBoardIds, styles, changeSheet,
       boards: model?.boards, sceneBoundAgent, targetAgent, dispatchTargetItems, showTransientStatus,
       onResetFreeDraft: () => {
@@ -785,6 +788,7 @@ export function useCompanionWorkspace({
       onSendFollowUp={(text, opts = {}) => handleSubmitPrompt({
         text, skills: opts?.skills ?? [], preferredMcps: opts?.preferredMcps ?? [],
         anchor: state.anchor, pendingStyleItemIds: opts?.pendingStyleItemIds ?? state.pendingStyleItemIds ?? [],
+        onError: opts?.onError ?? null,
       })}
       onRestoreAnchor={item => { void executeRestoreAnchor(item); }} onVerifyItem={handleVerifyCompanionItem}
       onUndoPendingStyles={handleUndoPendingStyles}
