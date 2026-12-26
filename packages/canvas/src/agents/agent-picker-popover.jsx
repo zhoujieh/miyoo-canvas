@@ -14,6 +14,7 @@ import {
   handleSessionListKeyDown,
   loadAgentLaunchPreference,
   normalizeLaunchGroupTarget,
+  resolveEffectivePickerView,
   resolveInstalledAgentVisual,
   resolveSelectedLaunchAgent,
   resolveSelectedLaunchEffort,
@@ -109,10 +110,12 @@ export function AgentPickerPanel({
     setPickedAgentId(resolved?.id ?? null);
   }, [installedAgents, pickedAgentId, defaultAgentId, storage]);
 
+  const hasActions = Boolean(sessionActions);
+  const activeView = resolveEffectivePickerView({ view, linkOpen, hasActions, sessionCount: labeledSessions.length, canCreate });
   useEffect(() => {
-    if (view !== 'create' || !pickedAgentId) return;
+    if (activeView !== 'create' || !pickedAgentId) return;
     void launchState?.ensureModels?.(pickedAgentId, { force: false });
-  }, [view, pickedAgentId, launchState?.ensureModels]);
+  }, [activeView, pickedAgentId, launchState?.ensureModels]);
 
   const currentModels = useMemo(
     () => (pickedAgentId ? (launchState?.modelsByAgent?.[pickedAgentId] ?? []) : []),
@@ -219,8 +222,6 @@ export function AgentPickerPanel({
     () => (agents ?? []).map(item => item?.agentId).filter(Boolean),
     [agents],
   );
-  const hasActions = Boolean(sessionActions);
-  const activeView = view === 'link' || (linkOpen && hasActions) ? 'link' : (view === 'sessions' && labeledSessions.length === 0 && canCreate ? 'create' : view);
   const prevActiveViewRef = useRef(activeView), viewChanged = prevActiveViewRef.current !== activeView;
   if (viewChanged) prevActiveViewRef.current = activeView;
   const navCount = labeledSessions.length + (canCreate ? 1 : 0) + (hasActions ? 1 : 0);
@@ -285,7 +286,7 @@ export function AgentPickerPanel({
     const observer = new ResizeObserver(sync);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [activeView, reduced]);
+  }, [activeView, reduced, currentModels.length, loadingModels, modelsError, effortOptions.length]);
 
   return (
     <motion.div
@@ -690,23 +691,13 @@ export function AgentPickerPopover({
   );
   const themeMode = themeSnapshot?.mode === 'dark' ? 'dark' : 'light';
 
+  const effectiveView = resolveEffectivePickerView({ view: panelProps.view, sessionCount: panelProps.agents?.length ?? 0, canCreate: panelProps.canCreate !== false });
   const updatePosition = useCallback(() => {
     if (!anchorRef?.current || typeof window === 'undefined') return;
     const anchorRect = anchorRef.current.getBoundingClientRect();
-    const estimatedWidth = panelProps.view === 'create' || panelProps.view === 'link' ? 360 : 280;
-    const estimatedHeight = panelProps.view === 'create' || panelProps.view === 'link' ? 316 : 240;
-    const result = computeAnchoredPopoverStyle(anchorRect, {
-      placement,
-      alignment,
-      popoverWidth: estimatedWidth,
-      popoverHeight: estimatedHeight,
-      viewportWidth: window.innerWidth,
-      viewportHeight: window.innerHeight,
-      gap: 8,
-      margin: 8,
-      anchorEdges: true,
-      matchAnchorWidth,
-    });
+    const estimatedWidth = effectiveView === 'create' || effectiveView === 'link' ? 360 : 280;
+    const estimatedHeight = effectiveView === 'create' || effectiveView === 'link' ? 316 : 240;
+    const result = computeAnchoredPopoverStyle(anchorRect, { placement, alignment, popoverWidth: estimatedWidth, popoverHeight: estimatedHeight, viewportWidth: window.innerWidth, viewportHeight: window.innerHeight, gap: 8, margin: 8, anchorEdges: true, matchAnchorWidth });
     if (!result) return;
     setPositioned(prev => (
       prev
@@ -719,7 +710,7 @@ export function AgentPickerPopover({
         ? prev
         : result
     ));
-  }, [anchorRef, placement, alignment, matchAnchorWidth, panelProps.view]);
+  }, [anchorRef, placement, alignment, matchAnchorWidth, effectiveView]);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -728,10 +719,10 @@ export function AgentPickerPopover({
 
   useEffect(() => {
     if (!open) return;
-    if (panelProps.view === 'sessions' && (panelProps.agents?.length ?? 0) > 0) {
+    if (effectiveView === 'sessions' && (panelProps.agents?.length ?? 0) > 0) {
       triggerAgentTitlesRefresh();
     }
-  }, [open, panelProps.view, panelProps.agents?.length]);
+  }, [open, effectiveView, panelProps.agents?.length]);
 
   useEffect(() => {
     if (!open || !focusNonce || typeof requestAnimationFrame !== 'function') return;
@@ -742,7 +733,7 @@ export function AgentPickerPopover({
       target?.focus?.({ preventScroll: true });
     });
     return () => cancelAnimationFrame(raf);
-  }, [open, focusNonce, panelProps.view]);
+  }, [open, focusNonce, effectiveView]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -771,7 +762,7 @@ export function AgentPickerPopover({
         style={positioned?.style ?? { position: 'fixed', left: '-9999px', top: '-9999px', zIndex: 420 }}
         data-testid={testId}
         data-agent-picker-popover=""
-        data-agent-picker-view={panelProps.view}
+        data-agent-picker-view={effectiveView}
         data-placement={positioned?.resolvedPlacement ?? placement}
         onMouseEnter={event => {
           event.stopPropagation();

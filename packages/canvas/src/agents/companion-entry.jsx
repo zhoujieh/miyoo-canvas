@@ -365,6 +365,7 @@ export function CompanionEntrySurface({
   const handleAgentPickerOpenChange = useCallback(nextOpen => {
     const isOpen = Boolean(nextOpen);
     if (!isOpen) pendingSubmitRef.current = null;
+    else if (agents.length === 0 && launchState?.available) setAgentPickerView('create');
     submenuOpenRef.current = isOpen; setAgentPickerOpen(isOpen); setSubmenuOpen(isOpen);
     if (isOpen && !dirtyLockedRef.current) {
       dirtyLockedRef.current = true;

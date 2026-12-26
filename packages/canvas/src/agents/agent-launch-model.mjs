@@ -484,6 +484,22 @@ export function scrollListActiveItemIntoView(listEl, activeIndex = 0, { selector
 }
 
 /**
+ * 统一解析 AgentPickerPopover / AgentPickerPanel 的实际生效视图：
+ * 0 会话且允许新建时自动直进 `create`，避免原始 `view="sessions"` 与 `activeView="create"` 失配。
+ */
+export function resolveEffectivePickerView({
+  view = 'create',
+  linkOpen = false,
+  hasActions = false,
+  sessionCount = 0,
+  canCreate = true,
+} = {}) {
+  if (view === 'link' || (linkOpen && hasActions)) return 'link';
+  if (view === 'sessions' && sessionCount === 0 && canCreate) return 'create';
+  return view;
+}
+
+/**
  * 统一处理 Agent 会话选择列表的键盘导航（ArrowDown / ArrowUp 循环切换，Enter 确认当前项）。
  */
 export function handleSessionListKeyDown(event, {

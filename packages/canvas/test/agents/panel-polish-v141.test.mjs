@@ -285,3 +285,38 @@ test('[业务] pendingLaunchConfig 闭环：拉起新会话携带 model/effort �
   const noop = await launchPendingConfigIfNeeded({ pendingLaunchConfig: null, onConfirmLaunch: async () => ({ ok: true }) });
   assert.equal(noop.needed, false);
 });
+
+test('[业务] 0 会话传入 view=sessions 时 resolveEffectivePickerView 统一解析为 create 且真实触发 ensureModels 渲染模型列表', async () => {
+  const { resolveEffectivePickerView } = await import('../../src/agents/agent-launch-model.mjs');
+  assert.equal(resolveEffectivePickerView({ view: 'sessions', sessionCount: 0, canCreate: true }), 'create');
+  assert.equal(resolveEffectivePickerView({ view: 'sessions', sessionCount: 2, canCreate: true }), 'sessions');
+  assert.equal(resolveEffectivePickerView({ view: 'sessions', sessionCount: 0, canCreate: false }), 'sessions');
+  assert.equal(resolveEffectivePickerView({ view: 'sessions', linkOpen: true, hasActions: true, sessionCount: 2, canCreate: true }), 'link');
+
+  const { AgentPickerPanel } = await loadBundledModule('src/agents/agent-picker-popover.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const models = [{ id: 'sonnet-4', label: 'Sonnet 4' }, { id: 'opus-4', label: 'Opus 4' }];
+  const ensured = [];
+  const launchState = {
+    available: true,
+    agents: [{ id: 'claude', name: 'Claude', brand: 'claude' }],
+    modelsByAgent: { claude: models },
+    modelsLoadingByAgent: {},
+    modelsErrorByAgent: {},
+    ensureModels: agentId => { ensured.push(agentId); },
+  };
+  const html = renderToStaticMarkup(React.createElement(AgentPickerPanel, {
+    view: 'sessions',
+    agents: [],
+    canCreate: true,
+    launchState,
+    confirmLabel: '新建会话',
+    onConfirmLaunch: async () => ({ ok: true }),
+  }));
+  assert.match(html, /data-agent-picker-active-view="create"/);
+  assert.match(html, /data-testid="agent-launch-models"/);
+  assert.match(html, /Sonnet 4/);
+  assert.match(html, /Opus 4/);
+});

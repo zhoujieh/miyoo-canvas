@@ -485,7 +485,7 @@ export function CompanionSessionCard({
                 if (event.detail > 0) event.currentTarget?.blur?.();
                 setComposerPickerOpen(prev => {
                   const next = !prev;
-                  if (next) setComposerPickerView('sessions');
+                  if (next) setComposerPickerView(agents.length > 0 ? 'sessions' : 'create');
                   return next;
                 });
               }}

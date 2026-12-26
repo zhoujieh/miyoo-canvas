@@ -102,8 +102,9 @@ export function EmptyCanvasChatLanding({
   const handleAgentPickerOpenChange = useCallback(nextOpen => {
     const isOpen = Boolean(nextOpen);
     if (!isOpen) pendingSubmitRef.current = null;
+    else if (agents.length === 0 && launchState?.available) setAgentPickerView('create');
     setAgentPickerOpen(isOpen);
-  }, []);
+  }, [agents.length, launchState?.available]);
 
   const handleToggleVoice = useCallback(() => {
     if (!voice) return;
