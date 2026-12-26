@@ -1090,6 +1090,7 @@ html[data-input-modality="keyboard"] .agent-picker-provider-btn:focus-visible {
   overflow: hidden;
 }
 .agent-picker-models-list {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -1098,7 +1099,18 @@ html[data-input-modality="keyboard"] .agent-picker-provider-btn:focus-visible {
   flex: 1 1 auto;
   min-block-size: 0;
 }
+.agent-picker-model-pill {
+  position: absolute;
+  inset: 0 6px auto 6px;
+  border-radius: calc(var(--rounded-panel) - 6px);
+  background: var(--fill-hover);
+  pointer-events: none;
+  z-index: 0;
+  will-change: transform;
+}
 .agent-picker-model-item {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1107,7 +1119,7 @@ html[data-input-modality="keyboard"] .agent-picker-provider-btn:focus-visible {
   min-block-size: 30px;
   padding: 5px 8px;
   border: 0;
-  border-radius: var(--rounded-md);
+  border-radius: calc(var(--rounded-panel) - 6px);
   background: transparent;
   color: var(--colors-text);
   font: var(--typography-body-sm);
@@ -1118,6 +1130,9 @@ html[data-input-modality="keyboard"] .agent-picker-provider-btn:focus-visible {
 .agent-picker-model-item:hover:not(:disabled) {
   background: var(--fill-hover);
   color: var(--colors-text);
+}
+.agent-picker-models-list[data-has-pill="true"] .agent-picker-model-item:hover:not(:disabled, [data-selected="true"]) {
+  background: transparent;
 }
 .agent-picker-model-item[data-selected="true"] {
   background: var(--fill-selected);

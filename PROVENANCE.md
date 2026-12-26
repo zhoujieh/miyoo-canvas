@@ -354,6 +354,7 @@
 - `packages/canvas/src/lib/request-json.mjs`
 - `packages/canvas/src/ui/overlay-dismiss.mjs`
 - `packages/canvas/src/ui/use-overlay-dismiss.jsx`
+- `packages/canvas/src/ui/use-sliding-highlight.mjs`
 - `packages/canvas/src/canvas/use-board-drag.jsx`
 - `packages/canvas/src/canvas/use-canvas-viewport-input.jsx`
 - `packages/canvas/src/canvas/canvas-zoom-tool.mjs`

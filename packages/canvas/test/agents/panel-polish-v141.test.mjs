@@ -112,3 +112,60 @@ test('[业务] 评论光标 CommentPointerAvatar 使用独立内层 GPU 过渡�
   }));
   assert.equal(hiddenHtml, '');
 });
+
+test('[业务] #241 返修 #4：create 视图模型列表键盘上下切换、滑杆不误拦及左侧场景菜单栏滑动高亮/焦点内导航', async () => {
+  const { collectVisibleNavSceneIds, handleModelListKeyDown, handleSceneNavKeyDown } = await loadBundledModule('src/ui/use-sliding-highlight.mjs', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const { AgentPickerPanel } = await loadBundledModule('src/agents/agent-picker-popover.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+
+  // 1) create 视图模型列表 ArrowDown/ArrowUp 循环切换，绝不拦截 EffortElasticSlider 左右键与滑杆焦点
+  const models = [{ id: 'm1', label: 'Model 1' }, { id: 'm2', label: 'Model 2' }, { id: 'm3', label: 'Model 3' }];
+  let movedModel = null;
+  assert.equal(handleModelListKeyDown({ key: 'ArrowDown', preventDefault() {}, stopPropagation() {} }, { models, activeIndex: 2, onMove: i => { movedModel = i; } }), true);
+  assert.equal(movedModel, 0, '末尾按 ArrowDown 应循环回首项');
+  assert.equal(handleModelListKeyDown({ key: 'ArrowUp', preventDefault() {}, stopPropagation() {} }, { models, activeIndex: 0, onMove: i => { movedModel = i; } }), true);
+  assert.equal(movedModel, 2, '首项按 ArrowUp 应循环到末项');
+  assert.equal(handleModelListKeyDown({ key: 'ArrowLeft' }, { models, activeIndex: 1 }), false, '不得拦截滑杆左右键');
+  assert.equal(handleModelListKeyDown({ key: 'ArrowDown', target: { closest: sel => (sel.includes('slider') ? {} : null) } }, { models, activeIndex: 1 }), false, '滑杆聚焦时不抢上下键');
+
+  const createHtml = renderToStaticMarkup(React.createElement(AgentPickerPanel, {
+    view: 'create',
+    agents: [],
+    launchState: {
+      available: true,
+      agents: [{ id: 'claude', name: 'Claude', brand: 'claude' }],
+      modelsByAgent: { claude: models },
+      modelsLoadingByAgent: {},
+      modelsErrorByAgent: {},
+    },
+    confirmLabel: '新建会话',
+    onConfirmLaunch: async () => ({ ok: true }),
+  }));
+  assert.match(createHtml, /data-testid="agent-picker-model-pill"/);
+  assert.match(createHtml, /data-model-active="true"/);
+
+  // 2) 左侧场景菜单栏可见场景展开收集与焦点内 ArrowUp/ArrowDown/Enter（绝不拦截 Alt+Arrow 排序与编辑态）
+  const groups = [
+    { id: 'g1', title: '组1', items: [{ id: 's1' }, { id: 's2' }] },
+    { id: 'g2', title: '折叠组', items: [{ id: 's3' }] },
+    { id: 'g3', title: '组3', items: [{ id: 's4' }] },
+  ];
+  const visibleIds = collectVisibleNavSceneIds(groups, ['g2']);
+  assert.deepEqual(visibleIds, ['s1', 's2', 's4'], '折叠分组内的场景不参与上下键遍历');
+
+  let movedNav = null;
+  let switchedId = null;
+  const navOpts = { visibleIds, activeIndex: 1, editing: false, onMove: (idx, id) => { movedNav = { idx, id }; }, onSwitch: id => { switchedId = id; } };
+  assert.equal(handleSceneNavKeyDown({ key: 'ArrowDown', altKey: true }, navOpts), false, 'Alt+ArrowDown 排序快捷键不得被拦截');
+  assert.equal(handleSceneNavKeyDown({ key: 'ArrowDown' }, { ...navOpts, editing: true }), false, '行内重命名态不得拦截方向键');
+  assert.equal(handleSceneNavKeyDown({ key: 'ArrowDown', target: { closest: sel => (sel.includes('input') ? {} : null) } }, navOpts), false);
+  assert.equal(handleSceneNavKeyDown({ key: 'ArrowDown', preventDefault() {} }, navOpts), true);
+  assert.deepEqual(movedNav, { idx: 2, id: 's4' }, '跨分组循环切换至下一展开组首项');
+  assert.equal(handleSceneNavKeyDown({ key: 'Enter', target: { closest: sel => (sel === '.bm-item-row' ? {} : null) }, preventDefault() {} }, { ...navOpts, activeIndex: 2 }), true);
+  assert.equal(switchedId, 's4');
+});

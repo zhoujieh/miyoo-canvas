@@ -343,6 +343,11 @@ test('SceneEntry 提交改名后立即乐观展示新标题不闪回，服务端
           plugin.onLoad({ filter: /.*/, namespace: 'mock-ui' }, () => ({
             contents: `
               export const Glyph = () => null;
+              export const animateMotionValue = () => ({ stop: () => {} });
+              export const useMotionValue = init => ({ get: () => init, set: () => {}, jump: () => {} });
+              export const collectVisibleNavSceneIds = () => [];
+              export const handleSceneNavKeyDown = () => false;
+              export const shouldJumpHighlightPill = () => true;
               export const SceneWorkingArcSvg = props => ({ type: 'SceneWorkingArcSvg', props });
               export const MiyooStatusRing = props => ({ type: 'MiyooStatusRing', props });
               export const preloadLucideIcons = () => Promise.resolve({ loaded: false, icons: null, names: [] });

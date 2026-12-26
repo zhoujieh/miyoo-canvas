@@ -206,9 +206,25 @@ html[data-input-modality="keyboard"] .bm-section-head:focus-visible {
   transition: stroke-dashoffset var(--bm-draw) var(--bm-ease);
 }
 
+.bm-hover-pill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  border-radius: var(--rounded-md);
+  background: color-mix(in srgb, var(--bm-ink) 5.5%, transparent);
+  pointer-events: none;
+  will-change: transform;
+}
+
+.bm-nav[data-has-pill="true"] .bm-item-row:hover::before {
+  opacity: 0;
+}
+
 /* 二级场景行：干净横向 flex 布局（固定图标槽 + gap + 文本/行内输入），彻底杜绝重叠 */
 .bm-item-row {
   position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 6px;

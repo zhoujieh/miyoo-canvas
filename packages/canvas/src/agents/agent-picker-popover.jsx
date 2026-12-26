@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { createPortal } from 'react-dom';
 import { Button, IconButton, MiYooProvider, Text, Tooltip, canvasTheme } from '../ui/controls';
 import { themeStore } from '../workspace/theme.mjs';
-import { AnimatePresence, MOTION_DURATION, MOTION_EASE, Presence, animateMotionValue, motion, useMotionValue, useReducedMotion } from '../ui/motion';
+import { AnimatePresence, MOTION_DURATION, MOTION_EASE, Presence, motion, useReducedMotion } from '../ui/motion';
+import { handleModelListKeyDown, useSlidingHighlightPill } from '../ui/use-sliding-highlight.mjs';
 import { AgentBrandGlyph, Glyph } from '../ui/icons';
 import { formatAgentSessionLabels } from './agent-target.mjs';
 import {
@@ -17,8 +18,6 @@ import {
   resolveSelectedLaunchAgent,
   resolveSelectedLaunchEffort,
   resolveSelectedLaunchModel,
-  scrollListActiveItemIntoView,
-  shouldJumpHighlightPill,
 } from './agent-launch-model.mjs';
 import { EffortElasticSlider } from './effort-elastic-slider';
 import { generateClientLaunchId } from './use-agent-launch';
@@ -92,9 +91,9 @@ export function AgentPickerPanel({
   const [linkOpen, setLinkOpen] = useState(false);
   const reduced = Boolean(useReducedMotion());
   const [viewportSize, setViewportSize] = useState(null);
-  const activeViewRef = useRef(null), sessionListRef = useRef(null), launchKeyRef = useRef(generateClientLaunchId());
-  const sessionKbNavRef = useRef(false), sessionLastPtrRef = useRef({ x: null, y: null }), sessionPillRef = useRef({ index: null, top: null, scrollTop: 0 });
-  const sessionPillY = useMotionValue(0), sessionPillH = useMotionValue(0), sessionPillOpacity = useMotionValue(0);
+  const activeViewRef = useRef(null), sessionListRef = useRef(null), modelListRef = useRef(null), launchKeyRef = useRef(generateClientLaunchId());
+  const sessionKbNavRef = useRef(false), sessionLastPtrRef = useRef({ x: null, y: null });
+  const modelKbNavRef = useRef(false), modelLastPtrRef = useRef({ x: null, y: null });
   const [activeSessionIdx, setActiveSessionIdx] = useState(() => { const i = labeledSessions.findIndex(a => selectedAgentId && a.agentId === selectedAgentId); return i >= 0 ? i : 0; });
 
   useEffect(() => {
@@ -222,27 +221,21 @@ export function AgentPickerPanel({
   const hasActions = Boolean(sessionActions), activeView = view === 'link' || (linkOpen && hasActions) ? 'link' : view;
   const navCount = labeledSessions.length + (canCreate ? 1 : 0) + (hasActions ? 1 : 0);
   const safeSessionIdx = navCount > 0 ? Math.max(0, Math.min(activeSessionIdx, navCount - 1)) : 0;
+  const activeModelIdx = Math.max(0, currentModels.findIndex(m => m.id === activeModelId));
+  const sessionPill = useSlidingHighlightPill({ listRef: sessionListRef, activeIndex: safeSessionIdx, itemCount: navCount, selector: '[data-active="true"]', reduced, visible: activeView === 'sessions' });
+  const modelPill = useSlidingHighlightPill({ listRef: modelListRef, activeIndex: activeModelIdx, itemCount: currentModels.length, selector: '[data-model-active="true"]', reduced, resetKey: pickedAgentId ?? '', visible: activeView === 'create' && currentModels.length > 0 });
   useEffect(() => {
     if (activeView !== 'sessions' || navCount <= 0 || typeof document === 'undefined') return undefined;
     const onKeyDown = event => handleSessionListKeyDown(event, { activeIndex: safeSessionIdx, sessions: labeledSessions, canCreate, hasActions, onMove: idx => { sessionKbNavRef.current = true; setActiveSessionIdx(idx); }, onSelectSession, onCreate: () => { setLinkOpen(false); onViewChange?.('create'); }, onOpenLink: () => { setLinkOpen(true); void sessionActions.fetchCandidates(); } });
     document.addEventListener('keydown', onKeyDown, true); return () => document.removeEventListener('keydown', onKeyDown, true);
   }, [activeView, navCount, safeSessionIdx, labeledSessions, canCreate, hasActions, onSelectSession, onViewChange, sessionActions]);
-  useLayoutEffect(() => {
-    const listEl = sessionListRef.current; if (activeView !== 'sessions' || !listEl) return undefined;
-    const { prevScrollTop, nextScrollTop } = scrollListActiveItemIntoView(listEl, safeSessionIdx, { selector: '[data-active="true"]', pad: 4 });
-    const activeEl = listEl.querySelector?.('[data-active="true"]');
-    if (!activeEl || activeEl.offsetParent !== listEl || !(activeEl.offsetHeight > 0)) { sessionPillOpacity.jump(0); sessionPillRef.current = { index: null, top: null, scrollTop: nextScrollTop }; return undefined; }
-    listEl.dataset.hasPill = 'true'; const nextTop = activeEl.offsetTop, nextHeight = activeEl.offsetHeight, prev = sessionPillRef.current;
-    const jump = shouldJumpHighlightPill({ prevIndex: prev.index, nextIndex: safeSessionIdx, prevTop: prev.top, nextTop, prevScrollTop, nextScrollTop, reduced });
-    sessionPillRef.current = { index: safeSessionIdx, top: nextTop, scrollTop: nextScrollTop }; sessionPillH.jump(nextHeight); sessionPillOpacity.jump(1);
-    if (jump) { sessionPillY.jump(nextTop); return undefined; }
-    const anim = animateMotionValue(sessionPillY, nextTop, { type: 'spring', stiffness: 580, damping: 42, mass: 0.45 }); return () => anim?.stop?.();
-  }, [activeView, safeSessionIdx, labeledSessions.length, reduced, sessionPillY, sessionPillH, sessionPillOpacity]);
-  const handleSessionHover = (idx, e) => {
-    const x = e?.clientX, y = e?.clientY, p = sessionLastPtrRef.current; if (p.x === x && p.y === y) return;
-    const hadPrev = p.x !== null && p.y !== null; sessionLastPtrRef.current = { x, y };
-    if (sessionKbNavRef.current && !hadPrev) return; sessionKbNavRef.current = false; setActiveSessionIdx(idx);
-  };
+  useEffect(() => {
+    if (activeView !== 'create' || !currentModels.length || typeof document === 'undefined') return undefined;
+    const onKeyDown = event => handleModelListKeyDown(event, { models: currentModels, activeIndex: activeModelIdx, onMove: idx => { modelKbNavRef.current = true; setPickedModelId(currentModels[idx]?.id ?? null); setSubmitError(''); } });
+    document.addEventListener('keydown', onKeyDown, true); return () => document.removeEventListener('keydown', onKeyDown, true);
+  }, [activeView, currentModels, activeModelIdx]);
+  const handleSessionHover = (idx, e) => { const x = e?.clientX, y = e?.clientY, p = sessionLastPtrRef.current; if (p.x === x && p.y === y) return; const hadPrev = p.x !== null && p.y !== null; sessionLastPtrRef.current = { x, y }; if (sessionKbNavRef.current && !hadPrev) return; sessionKbNavRef.current = false; setActiveSessionIdx(idx); };
+  const handleModelHover = (idx, e) => { const x = e?.clientX, y = e?.clientY, p = modelLastPtrRef.current; if (p.x === x && p.y === y) return; const hadPrev = p.x !== null && p.y !== null; modelLastPtrRef.current = { x, y }; if (modelKbNavRef.current && !hadPrev) return; modelKbNavRef.current = false; const next = currentModels[idx]; if (next?.id && next.id !== activeModelId) { setPickedModelId(next.id); setSubmitError(''); } };
   const showSecondarySwitch = allowSessionSwitch && labeledSessions.length > 0 && Boolean(onViewChange);
   const renderedSlot = typeof footerSlot === 'function'
     ? footerSlot({
@@ -312,7 +305,7 @@ export function AgentPickerPanel({
           >
             <div className="agent-picker-sessions" data-testid="agent-session-list">
               <div ref={sessionListRef} className="agent-picker-session-rows" role="menu" aria-label="已连接会话">
-                {labeledSessions.length > 0 && <motion.div className="agent-picker-active-pill" data-testid="agent-picker-active-pill" aria-hidden="true" style={{ y: sessionPillY, height: sessionPillH, opacity: sessionPillOpacity }} />}
+                {labeledSessions.length > 0 && <motion.div className="agent-picker-active-pill" data-testid="agent-picker-active-pill" aria-hidden="true" style={sessionPill} />}
                 {labeledSessions.map((agent, rowIdx) => {
                   const title = agent.sessionTitle || agent.displayName || agent.brandLabel;
                   const working = Boolean(agent.working || agent.launching);
@@ -507,7 +500,8 @@ export function AgentPickerPanel({
                   </div>
 
                   <div className="agent-picker-models-pane">
-                    <div className="agent-picker-models-list" role="listbox" aria-label="选择模型" data-testid="agent-launch-models">
+                    <div ref={modelListRef} className="agent-picker-models-list" role="listbox" aria-label="选择模型" data-testid="agent-launch-models">
+                      {currentModels.length > 0 && <motion.div className="agent-picker-model-pill" data-testid="agent-picker-model-pill" aria-hidden="true" style={modelPill} />}
                       {loadingModels && currentModels.length === 0 ? (
                         <div className="agent-picker-models-state" data-testid="agent-launch-models-loading">
                           <Text type="caption" color="tertiary">加载模型…</Text>
@@ -527,7 +521,7 @@ export function AgentPickerPanel({
                           <Text type="caption" color="tertiary">默认模型</Text>
                         </div>
                       ) : (
-                        currentModels.map(model => {
+                        currentModels.map((model, modelIdx) => {
                           const selected = model.id === activeModelId;
                           return (
                             <button
@@ -539,6 +533,8 @@ export function AgentPickerPanel({
                               data-testid="agent-launch-model"
                               data-model-id={model.id}
                               data-selected={selected ? 'true' : undefined}
+                              data-model-active={selected ? 'true' : undefined}
+                              onMouseMove={e => handleModelHover(modelIdx, e)}
                               disabled={busy}
                               onClick={() => {
                                 setPickedModelId(model.id);

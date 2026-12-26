@@ -1,0 +1,130 @@
+import { useLayoutEffect, useRef } from 'react';
+import { animateMotionValue, useMotionValue } from './motion';
+import { resolveNextListIndex, scrollListActiveItemIntoView, shouldJumpHighlightPill } from '../agents/agent-launch-model.mjs';
+
+export { resolveNextListIndex, scrollListActiveItemIntoView, shouldJumpHighlightPill };
+
+const PILL_SPRING = Object.freeze({ type: 'spring', stiffness: 580, damping: 42, mass: 0.45 });
+
+/**
+ * 列表平滑滑动高亮背景胶囊 Hook（复用 `shouldJumpHighlightPill` 边缘滚动与首尾回绕直接 jump 防抖）。
+ */
+export function useSlidingHighlightPill({
+  listRef,
+  activeIndex = 0,
+  itemCount = 0,
+  selector = '[data-active="true"]',
+  pad = 4,
+  reduced = false,
+  resetKey = '',
+  visible = true,
+}) {
+  const y = useMotionValue(0);
+  const h = useMotionValue(0);
+  const opacity = useMotionValue(0);
+  const trackRef = useRef({ index: null, top: null, scrollTop: 0, resetKey });
+
+  useLayoutEffect(() => {
+    const listEl = listRef?.current;
+    if (trackRef.current.resetKey !== resetKey) {
+      trackRef.current = { index: null, top: null, scrollTop: Number.isFinite(listEl?.scrollTop) ? listEl.scrollTop : 0, resetKey };
+    }
+    if (!visible || !listEl || itemCount <= 0) {
+      opacity.jump(0);
+      return undefined;
+    }
+    const { prevScrollTop, nextScrollTop } = scrollListActiveItemIntoView(listEl, activeIndex, { selector, pad });
+    const activeEl = listEl.querySelector?.(selector);
+    if (!activeEl || activeEl.offsetParent !== listEl || !(activeEl.offsetHeight > 0)) {
+      opacity.jump(0);
+      trackRef.current = { index: null, top: null, scrollTop: nextScrollTop, resetKey };
+      return undefined;
+    }
+    listEl.dataset.hasPill = 'true';
+    const nextTop = activeEl.offsetTop;
+    const nextHeight = activeEl.offsetHeight;
+    const prev = trackRef.current;
+    const jump = shouldJumpHighlightPill({
+      prevIndex: prev.index,
+      nextIndex: activeIndex,
+      prevTop: prev.top,
+      nextTop,
+      prevScrollTop,
+      nextScrollTop,
+      reduced,
+    });
+    trackRef.current = { index: activeIndex, top: nextTop, scrollTop: nextScrollTop, resetKey };
+    h.jump(nextHeight);
+    opacity.jump(1);
+    if (jump) {
+      y.jump(nextTop);
+      return undefined;
+    }
+    const anim = animateMotionValue(y, nextTop, PILL_SPRING);
+    return () => anim?.stop?.();
+  }, [listRef, activeIndex, itemCount, selector, pad, reduced, resetKey, visible, y, h, opacity]);
+
+  return { y, height: h, opacity };
+}
+
+/**
+ * 收集左侧场景导航栏中当前展开的可见场景 ID（按视觉顺序平铺）。
+ */
+export function collectVisibleNavSceneIds(groups = [], collapsed = []) {
+  const collapsedSet = new Set(Array.isArray(collapsed) ? collapsed : []);
+  const ids = [];
+  for (const group of Array.isArray(groups) ? groups : []) {
+    if (!group || collapsedSet.has(group.id)) continue;
+    for (const item of Array.isArray(group.items) ? group.items : []) {
+      if (item?.id) ids.push(item.id);
+    }
+  }
+  return ids;
+}
+
+/**
+ * 处理 `create` 视图模型列表键盘上下循环切换（不拦截 `EffortElasticSlider` 左右键与 `Enter` 表单提交）。
+ */
+export function handleModelListKeyDown(event, { models = [], activeIndex = 0, onMove = null } = {}) {
+  if (!event || event.metaKey || event.ctrlKey || event.altKey || !models.length) return false;
+  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return false;
+  if (event.target?.closest?.('[role="slider"], input, textarea, select')) return false;
+  event.preventDefault?.();
+  event.stopPropagation?.();
+  onMove?.(resolveNextListIndex(activeIndex, event.key, models.length));
+  return true;
+}
+
+/**
+ * 仅在左侧场景导航栏 `.bm-nav` 焦点范围内处理 ArrowUp/ArrowDown/Enter（绝不拦截 Alt+Arrow 排序与输入框编辑）。
+ */
+export function handleSceneNavKeyDown(event, {
+  visibleIds = [],
+  activeIndex = 0,
+  editing = false,
+  onMove = null,
+  onSwitch = null,
+} = {}) {
+  if (!event || editing || event.defaultPrevented || event.nativeEvent?.isComposing || event.keyCode === 229) return false;
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
+  if (event.target?.closest?.('input, textarea, select, [contenteditable="true"]')) return false;
+  if (!Array.isArray(visibleIds) || visibleIds.length === 0) return false;
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault?.();
+    const nextIdx = resolveNextListIndex(activeIndex, event.key, visibleIds.length);
+    onMove?.(nextIdx, visibleIds[nextIdx]);
+    return true;
+  }
+  if (event.key === 'Enter') {
+    const row = event.target?.closest?.('.bm-item-row');
+    if (!row) return false;
+    const safeIdx = Math.max(0, Math.min(activeIndex, visibleIds.length - 1));
+    const targetId = visibleIds[safeIdx];
+    if (targetId && onSwitch) {
+      event.preventDefault?.();
+      onSwitch(targetId);
+      return true;
+    }
+  }
+  return false;
+}
