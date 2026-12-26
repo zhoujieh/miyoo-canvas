@@ -26,11 +26,19 @@ export function createOrcaAgentCatalogAdapter({
         const defaultAgentId = rawDefault && agents.some(item => item.id === rawDefault)
           ? rawDefault
           : ((agents.find(item => item.isDefault) ?? agents[0])?.id ?? null);
+        const rawModels = data?.modelsByAgent && typeof data.modelsByAgent === 'object' && !Array.isArray(data.modelsByAgent)
+          ? data.modelsByAgent
+          : {};
+        const modelsByAgent = {};
+        for (const item of agents) {
+          if (item?.id && Array.isArray(rawModels[item.id])) modelsByAgent[item.id] = rawModels[item.id];
+        }
         return {
           loaded: true,
           available: Boolean(response.ok && data?.ok !== false && data?.available && agents.length > 0),
           agents,
           defaultAgentId,
+          modelsByAgent,
           reason: data?.reason ?? null,
           message: data?.message ?? '',
         };

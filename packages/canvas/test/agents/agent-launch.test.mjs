@@ -387,3 +387,116 @@ test('#133 统一轻量悬浮面板 AgentPickerPanel、Adapter 抽象、视口�
     'Claude · MiYoo · 异常与边界 · 修改中',
   );
 });
+
+test('[业务] #240 小修 #12：AgentPickerPopover 解耦 anchorRef 与 triggerSelector，点击输入框/外部/右键/失焦/iframe/滚轮主动关闭且不阻止聚焦', async () => {
+  const { bindAgentPickerDismissListeners, isAgentPickerTargetInside } = await import('../../src/agents/agent-launch-model.mjs');
+
+  const makeTarget = ({ name, inPopover = false, inAnchor = false, inTrigger = false, inTooltip = false } = {}) => ({
+    name,
+    closest: selector => {
+      if (selector === '[role="tooltip"]' && inTooltip) return {};
+      if (selector === '[data-testid="companion-agent-trigger"]' && inTrigger) return {};
+      return null;
+    },
+    _inPopover: inPopover,
+    _inAnchor: inAnchor,
+    _inTrigger: inTrigger,
+  });
+
+  const popoverEl = { contains: t => Boolean(t?._inPopover) };
+  const anchorEl = { contains: t => Boolean(t?._inAnchor) };
+  const triggerEl = { contains: t => Boolean(t?._inTrigger) };
+  const chatInput = makeTarget({ name: 'chat-input', inAnchor: true });
+  const voiceBtn = makeTarget({ name: 'voice-btn', inAnchor: true });
+  const triggerBtn = makeTarget({ name: 'trigger-btn', inAnchor: true, inTrigger: true });
+  const popoverOption = makeTarget({ name: 'popover-option', inPopover: true });
+  const canvasBlank = makeTarget({ name: 'canvas-blank' });
+  const tooltipEl = makeTarget({ name: 'tooltip', inTooltip: true });
+
+  // 1) 传入 triggerSelector 时，输入框/语音按钮虽在 anchorEl 内，仍判定为外部；仅 triggerBtn 与弹窗自身为内部
+  const selectorCtx = { popoverEl, anchorEl, triggerSelector: '[data-testid="companion-agent-trigger"]' };
+  assert.equal(isAgentPickerTargetInside(chatInput, selectorCtx), false);
+  assert.equal(isAgentPickerTargetInside(voiceBtn, selectorCtx), false);
+  assert.equal(isAgentPickerTargetInside(triggerBtn, selectorCtx), true);
+  assert.equal(isAgentPickerTargetInside(popoverOption, selectorCtx), true);
+  assert.equal(isAgentPickerTargetInside(tooltipEl, selectorCtx), true);
+  assert.equal(isAgentPickerTargetInside(canvasBlank, selectorCtx), false);
+
+  // 传入 triggerRef 时同样精确豁免触发按钮
+  assert.equal(isAgentPickerTargetInside(chatInput, { popoverEl, anchorEl, triggerEl }), false);
+  assert.equal(isAgentPickerTargetInside(triggerBtn, { popoverEl, anchorEl, triggerEl }), true);
+
+  // 2) 事件监听闭环：点击输入框立刻关闭且不 preventDefault/stopPropagation（保障立即聚焦打字）
+  const createBus = () => {
+    const map = new Map();
+    return {
+      addEventListener(type, fn) {
+        const list = map.get(type) ?? [];
+        list.push(fn);
+        map.set(type, list);
+      },
+      removeEventListener(type, fn) {
+        const list = map.get(type) ?? [];
+        map.set(type, list.filter(item => item !== fn));
+      },
+      emit(type, event = {}) {
+        for (const fn of map.get(type) ?? []) fn(event);
+      },
+    };
+  };
+  const doc = createBus();
+  const win = createBus();
+  const reasons = [];
+  const dispose = bindAgentPickerDismissListeners({
+    doc,
+    win,
+    anchorRef: { current: anchorEl },
+    triggerSelector: '[data-testid="companion-agent-trigger"]',
+    popoverRef: { current: popoverEl },
+    trapOutsideClick: false,
+    onClose: reason => reasons.push(reason),
+  });
+
+  // 弹窗内部选项 & 触发按钮不误关
+  doc.emit('pointerdown', { type: 'pointerdown', target: popoverOption });
+  doc.emit('pointerdown', { type: 'pointerdown', target: triggerBtn });
+  assert.deepEqual(reasons, []);
+
+  // 点击 Chat 输入框：立刻触发 outside 关闭，且绝不吃掉事件阻止聚焦
+  let prevented = false;
+  let stopped = false;
+  doc.emit('pointerdown', {
+    type: 'pointerdown',
+    target: chatInput,
+    preventDefault() { prevented = true; },
+    stopPropagation() { stopped = true; },
+  });
+  assert.deepEqual(reasons, ['outside']);
+  assert.equal(prevented, false);
+  assert.equal(stopped, false);
+
+  // 外部右键、focusin 外部输入、window blur（点击 iframe）、画布 wheel 均主动关闭；弹窗内 wheel 不误关
+  reasons.length = 0;
+  doc.emit('contextmenu', { type: 'contextmenu', target: canvasBlank });
+  assert.deepEqual(reasons, ['outside']);
+
+  reasons.length = 0;
+  doc.emit('focusin', { target: chatInput });
+  assert.deepEqual(reasons, ['outside']);
+
+  reasons.length = 0;
+  win.emit('blur', {});
+  assert.deepEqual(reasons, ['outside']);
+
+  reasons.length = 0;
+  win.emit('wheel', { target: popoverOption });
+  assert.deepEqual(reasons, []);
+  win.emit('wheel', { target: canvasBlank });
+  assert.deepEqual(reasons, ['outside']);
+
+  dispose();
+  reasons.length = 0;
+  doc.emit('pointerdown', { type: 'pointerdown', target: chatInput });
+  win.emit('blur', {});
+  assert.deepEqual(reasons, [], '卸载后必须完整清理监听');
+});

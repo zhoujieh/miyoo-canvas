@@ -59,10 +59,6 @@ html:not([data-input-modality="keyboard"]) .ui-spotlight-close:is(:focus, :focus
   outline: none;
 }
 
-html[data-input-modality="keyboard"] .ui-spotlight-close:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-}
 
 @media (prefers-reduced-motion: reduce) {
   .ui-spotlight-ring,

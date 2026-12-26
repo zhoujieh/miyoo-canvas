@@ -377,9 +377,8 @@ export function StyleInspector({
   const target = elementDraft(styles.drafts, selectedPage.sceneId, element.selector, selectedPage.route);
   const canExpand = Boolean(element.expandable && onExpandElement);
   const surfaceUnit = element.unit ?? selectedPage?.unit ?? 'px';
-  const subtitle = [element.tag, element.selector, surfaceUnit !== 'px' ? surfaceUnit : null].filter(Boolean).join(' · ');
 
-  return <InspectorPanel title={STYLE_INSPECTOR_TITLE} subtitle={subtitle}
+  return <InspectorPanel title={STYLE_INSPECTOR_TITLE}
     className="canvas-style-inspector" notice={notice} actions={
     (styles.sharedCount > 1 || canExpand) && (
       <HStack gap={0.5} align="center">

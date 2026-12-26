@@ -224,7 +224,7 @@ export function installInputModalityListeners(doc = typeof document !== 'undefin
     );
     const isShiftTab = event.key === 'Tab' && event.shiftKey;
     if (isTextEntry && !isShiftTab) return;
-    if (isShiftTab || ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
+    if (event.key === 'Tab') {
       doc.documentElement.dataset.inputModality = 'keyboard';
     }
   }, true);

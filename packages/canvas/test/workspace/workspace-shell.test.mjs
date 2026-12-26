@@ -343,6 +343,11 @@ test('SceneEntry 提交改名后立即乐观展示新标题不闪回，服务端
           plugin.onLoad({ filter: /.*/, namespace: 'mock-ui' }, () => ({
             contents: `
               export const Glyph = () => null;
+              export const animateMotionValue = () => ({ stop: () => {} });
+              export const useMotionValue = init => ({ get: () => init, set: () => {}, jump: () => {} });
+              export const collectVisibleNavSceneIds = () => [];
+              export const handleSceneNavKeyDown = () => false;
+              export const shouldJumpHighlightPill = () => true;
               export const SceneWorkingArcSvg = props => ({ type: 'SceneWorkingArcSvg', props });
               export const MiyooStatusRing = props => ({ type: 'MiyooStatusRing', props });
               export const preloadLucideIcons = () => Promise.resolve({ loaded: false, icons: null, names: [] });
@@ -547,8 +552,9 @@ test('毛玻璃首帧直出与全局 .ui-glass 复用、右侧工具栏 hover �
   assert.match(pickerJsx, /className=\{\['agent-picker-popover',\s*'ui-glass',\s*popoverClassName\]\.filter\(Boolean\)\.join\(' '\)\}/);
   assert.match(statusPillJsx, /agent-avatar-popover agent-avatar-popover--end ui-glass/);
 
-  const pickerRule = agentCss.match(/\.agent-picker-popover\s*\{([^}]*)\}/)?.[1] ?? '';
+  const pickerRule = agentCss.match(/\.agent-picker-popover(?:,\s*\.agent-picker-popover\.ui-glass)?\s*\{([^}]*)\}/)?.[1] ?? '';
   assert.ok(pickerRule, '应存在 .agent-picker-popover 规则');
+  assert.match(pickerRule, /border-radius:\s*var\(--rounded-panel\);/);
   assert.doesNotMatch(pickerRule, /\b(border|background|background-color|box-shadow)\s*:/);
 
   const avatarPopoverRule = agentCss.match(/\.agent-avatar-popover\s*\{([^}]*)\}/)?.[1] ?? '';

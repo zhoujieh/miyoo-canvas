@@ -460,7 +460,7 @@ export function usePinVerifyAutoDismiss({
     const ok = await handleVerifyItem?.(item.id);
     if (ok === false) {
       const errMsg = getLastError?.();
-      showTransientStatus?.(errMsg || '验收未生效，请刷新页面后重试', 4000);
+      showTransientStatus?.(errMsg || '验收未生效，请刷新页面后重试', 0);
       return false;
     }
     if (shouldDismissPinAfterVerify({ state: stateRef.current, focusPin: activeFocusPin, verifiedItemId: item.id })) {
@@ -683,8 +683,14 @@ export async function submitCompanionPromptAction({
   text = '', skills = [], preferredMcps = [], targetAgentId = null, anchor = null, pendingStyleItemIds = [],
   current = null, review = null, selectedBoardIds = EMPTY_LIST, styles = null, changeSheet = null,
   boards = null, sceneBoundAgent = null, targetAgent = null, dispatchTargetItems = null,
-  showTransientStatus = null, onResetFreeDraft = null,
+  showTransientStatus = null, onResetFreeDraft = null, onError = null,
 } = {}) {
+  const reportError = (errOrMessage, fallback = '指令保存失败，请重试') => {
+    const message = (typeof errOrMessage === 'string' ? errOrMessage : errOrMessage?.message) || fallback;
+    const code = typeof errOrMessage === 'object' && errOrMessage !== null ? (errOrMessage.code ?? null) : null;
+    if (typeof onError === 'function') onError({ message, code });
+    else showTransientStatus?.(message, 0);
+  };
   const trimmed = String(text ?? '').trim();
   const resolvedTargetId = targetAgentId ?? sceneBoundAgent?.agentId ?? targetAgent?.agentId ?? null;
 
@@ -695,10 +701,10 @@ export async function submitCompanionPromptAction({
     });
     let created = null;
     try { created = await changeSheet?.upsertPrompt?.(payload); } catch (err) {
-      showTransientStatus?.(err?.message || '指令保存失败，请重试');
+      reportError(err, '指令保存失败，请重试');
       return false;
     }
-    if (!created?.id) { showTransientStatus?.('指令保存失败，请重试'); return false; }
+    if (!created?.id) { reportError(changeSheet?.getLastError?.() || '指令保存失败，请重试'); return false; }
     const ok = await dispatchTargetItems?.({ itemIds: [created.id], boardId: null, refreshFirst: false, targetAgentId: resolvedTargetId });
     review?.discardFreeDraft?.(anchor.draftId ?? null);
     onResetFreeDraft?.();
@@ -776,10 +782,10 @@ export async function submitCompanionPromptAction({
       point: normalizedPt, anchor: fullAnchor, anchorId, targetType, skills, preferredMcps,
     });
   } catch (err) {
-    showTransientStatus?.(err?.message || '指令保存失败，请重试');
+    reportError(err, '指令保存失败，请重试');
     return false;
   }
-  if (!created?.id) { showTransientStatus?.('指令保存失败，请重试'); return false; }
+  if (!created?.id) { reportError(changeSheet?.getLastError?.() || '指令保存失败，请重试'); return false; }
   ensureAnchorCropAttached({ anchorId, created, store: companionStreamStore, attachAnchorCrop: changeSheet?.attachAnchorCrop });
   itemIds.push(created.id);
   return Boolean(await dispatchTargetItems?.({ itemIds, boardId, refreshFirst: false, targetAgentId: resolvedTargetId }));

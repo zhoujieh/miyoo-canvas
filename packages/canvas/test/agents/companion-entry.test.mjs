@@ -718,12 +718,14 @@ test('[业务] companion-entry（#130N）：待发样式明细前后值渲染（
   assert.deepEqual(plan.styleDiffs, diffs);
   assert.deepEqual(plan.pendingStyleItemIds, ['s1', 's2', 's3']);
 
-  // 2) CompanionCapsule 展示前 2 条明细 + 等 3 项 + 撤销按钮，无生硬「回车直发」；无 before 项仅渲染 label: after
+  // 2) CompanionCapsule 统一复用原生 ChatComposerDrawer + Token 展示样式明细 + 撤销按钮，无生硬「回车直发」；无 before 项仅渲染 label: after
   let undoCalled = 0;
   let capturedUndoBtn = null;
   function CapsuleProbe(props) {
     const tree = CompanionCapsule(props);
-    capturedUndoBtn = findElementInTree(tree, el => el?.props?.['data-testid'] === 'companion-style-undo');
+    const drawerEl = findElementInTree(tree, el => typeof el?.type === 'function' && el?.props?.testId === 'companion-style-summary');
+    const drawerTree = drawerEl ? drawerEl.type(drawerEl.props) : tree;
+    capturedUndoBtn = findElementInTree(drawerTree, el => el?.props?.['data-testid'] === 'companion-style-undo');
     return tree;
   }
   const capsuleHtml = renderToStaticMarkup(React.createElement(CapsuleProbe, {
@@ -732,12 +734,10 @@ test('[业务] companion-entry（#130N）：待发样式明细前后值渲染（
     styleDiffs: diffs,
     onUndoPendingStyles: () => { undoCalled += 1; },
   }));
+  assert.match(capsuleHtml, /data-testid="companion-style-summary"/);
   assert.match(capsuleHtml, /data-testid="companion-style-diffs"/);
-  assert.match(capsuleHtml, /对齐:/);
-  assert.match(capsuleHtml, /companion-style-diff-before">start</);
-  assert.match(capsuleHtml, /companion-style-diff-after">center</);
-  assert.match(capsuleHtml, /圆角:/);
-  assert.match(capsuleHtml, /companion-style-diff-more">等 3 项</);
+  assert.match(capsuleHtml, /对齐: start → center/);
+  assert.match(capsuleHtml, /圆角: 8px → 16px/);
   assert.match(capsuleHtml, /data-testid="companion-style-undo"/);
   assert.doesNotMatch(capsuleHtml, /回车直发/);
   assert.ok(capturedUndoBtn, 'expected companion-style-undo button');
@@ -748,9 +748,8 @@ test('[业务] companion-entry（#130N）：待发样式明细前后值渲染（
     text: '',
     styleDiffs: [{ label: '内边距', before: null, after: '12px' }],
   }));
-  assert.match(singleNoBeforeHtml, /内边距:/);
-  assert.match(singleNoBeforeHtml, /companion-style-diff-after">12px</);
-  assert.doesNotMatch(singleNoBeforeHtml, /companion-style-diff-before/);
+  assert.match(singleNoBeforeHtml, /内边距: 12px/);
+  assert.doesNotMatch(singleNoBeforeHtml, /→/);
 
   const cardHtml = renderToStaticMarkup(React.createElement(CompanionSessionCard, {
     sceneId: 'scene-1',

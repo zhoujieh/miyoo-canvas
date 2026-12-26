@@ -4,7 +4,8 @@ import { DndContext, DragOverlay, MeasuringStrategy, MouseSensor, TouchSensor, p
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { Glyph } from '../ui/icons';
 import { ContextMenu, Tooltip } from '../ui/controls';
-import { LayoutGroup, motion, reducedMotion } from '../ui/motion';
+import { LayoutGroup, animateMotionValue, motion, reducedMotion, useMotionValue } from '../ui/motion';
+import { collectVisibleNavSceneIds, handleSceneNavKeyDown, shouldJumpHighlightPill } from '../ui/use-sliding-highlight.mjs';
 import { BranchedTreeSvg } from '../ui/branched-tree';
 import { usePanelState } from '../ui/use-panel-state';
 import { SceneWorkingRing, useDebouncedActivityMap } from '../agents/scene-working-ring';
@@ -440,6 +441,53 @@ export function Scenes({
   const activeSection = renderedGroups.find(group => group.items.some(item => item.id === current?.id)) ?? null;
   const markerShown = Boolean(activeSection && !collapsed.includes(activeSection.id));
   const isReduced = reducedMotion();
+  const visibleSceneIds = useMemo(() => collectVisibleNavSceneIds(renderedGroups, collapsed), [renderedGroups, collapsed]);
+  const [hoverSceneId, setHoverSceneId] = useState(null);
+  const [navFocused, setNavFocused] = useState(false);
+  const pillX = useMotionValue(0), pillY = useMotionValue(0), pillW = useMotionValue(0), pillH = useMotionValue(0), pillOpacity = useMotionValue(0);
+  const pillTrackRef = useRef({ index: null, top: null, scrollTop: 0 });
+  const navPillSuppressed = Boolean(activeDrag || editingId || editingCategoryId);
+  const activeNavSceneId = hoverSceneId && visibleSceneIds.includes(hoverSceneId) ? hoverSceneId : (navFocused && current?.id ? current.id : null);
+  const activeNavIdx = activeNavSceneId ? visibleSceneIds.indexOf(activeNavSceneId) : -1;
+  useLayoutEffect(() => {
+    const nav = navRef.current;
+    const menuOpen = Boolean(nav?.querySelector?.('[aria-expanded="true"][aria-haspopup="menu"], [data-context-menu-open="true"]'));
+    if (!nav || navPillSuppressed || menuOpen || activeNavIdx < 0 || !activeNavSceneId) {
+      pillOpacity.jump(0); pillTrackRef.current = { index: null, top: null, scrollTop: nav?.scrollTop ?? 0 };
+      if (nav) delete nav.dataset.hasPill;
+      return undefined;
+    }
+    const row = [...nav.querySelectorAll('.bm-item-row')].find(el => el.getAttribute('data-scene-order-id') === activeNavSceneId);
+    if (!row) { pillOpacity.jump(0); return undefined; }
+    const navRect = nav.getBoundingClientRect(), rowRect = row.getBoundingClientRect();
+    if (!(rowRect.width > 0 && rowRect.height > 0)) { pillOpacity.jump(0); return undefined; }
+    const prevScrollTop = pillTrackRef.current.scrollTop, nextScrollTop = nav.scrollTop ?? 0;
+    const nextX = rowRect.left - navRect.left + (nav.scrollLeft ?? 0), nextTop = rowRect.top - navRect.top + nextScrollTop;
+    const prev = pillTrackRef.current;
+    const jump = shouldJumpHighlightPill({ prevIndex: prev.index, nextIndex: activeNavIdx, prevTop: prev.top, nextTop, prevScrollTop, nextScrollTop, reduced: isReduced });
+    pillTrackRef.current = { index: activeNavIdx, top: nextTop, scrollTop: nextScrollTop };
+    nav.dataset.hasPill = 'true';
+    pillX.jump(nextX); pillW.jump(rowRect.width); pillH.jump(rowRect.height); pillOpacity.jump(1);
+    if (jump) { pillY.jump(nextTop); return undefined; }
+    const anim = animateMotionValue(pillY, nextTop, { type: 'spring', stiffness: 580, damping: 42, mass: 0.45 });
+    return () => anim?.stop?.();
+  }, [activeNavSceneId, activeNavIdx, navPillSuppressed, isReduced, renderedGroups, collapsed, pillX, pillY, pillW, pillH, pillOpacity]);
+  const handleNavKeyDown = event => {
+    handleSceneNavKeyDown(event, {
+      visibleIds: visibleSceneIds,
+      activeIndex: activeNavIdx >= 0 ? activeNavIdx : Math.max(0, visibleSceneIds.indexOf(current?.id)),
+      editing: Boolean(editingId || editingCategoryId),
+      onMove: (_idx, nextId) => {
+        setHoverSceneId(nextId);
+        const row = [...(navRef.current?.querySelectorAll?.('.bm-item-row') ?? [])].find(el => el.getAttribute('data-scene-order-id') === nextId);
+        row?.querySelector?.('button.bm-item')?.focus?.({ preventScroll: true });
+      },
+      onSwitch: nextId => {
+        const target = renderedGroups.flatMap(g => g.items).find(item => item.id === nextId);
+        if (target) onSwitch?.(target);
+      },
+    });
+  };
   const layoutTransition = useMemo(
     () => (isReduced ? { duration: 0 } : { duration: 0.24, ease: [0.23, 1, 0.32, 1] }),
     [isReduced],
@@ -601,7 +649,17 @@ export function Scenes({
   );
   return (
     <nav ref={navRef} className="bm-nav scene-nav" aria-label="场景列表"
+      onKeyDown={handleNavKeyDown}
+      onFocus={() => setNavFocused(true)}
+      onBlur={event => { if (!navRef.current?.contains?.(event.relatedTarget)) { setNavFocused(false); setHoverSceneId(null); } }}
+      onPointerMove={event => {
+        const row = event.target?.closest?.('.bm-item-row[data-scene-order-id]');
+        const id = row?.getAttribute?.('data-scene-order-id') || null;
+        if (id !== hoverSceneId) setHoverSceneId(id);
+      }}
+      onPointerLeave={() => setHoverSceneId(null)}
       onTransitionEnd={event => { if (event.propertyName === 'grid-template-rows') placeMarker(false); }}>
+      <motion.div className="bm-hover-pill" data-testid="bm-hover-pill" aria-hidden="true" style={{ x: pillX, y: pillY, width: pillW, height: pillH, opacity: pillOpacity }} />
       <span ref={markerRef} className="bm-marker" aria-hidden="true" />
       <DndContext sensors={sensors} collisionDetection={sceneNavCollisionDetection}
         measuring={{ droppable: { strategy: MeasuringStrategy.Always } }}

@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChatSendButton, IconButton, Text } from '../ui/controls';
+import { CompanionInlineError } from './companion-inline-error';
 import { Glyph } from '../ui/icons';
 import { MiyooAvatar } from '../ui/miyoo-avatar';
 import { VoiceInlineTextEditor } from '../ui/voice-inline-editor';
@@ -10,11 +11,10 @@ import {
   CAPSULE_COLLAPSE_HYSTERESIS_RATIO,
   CAPSULE_MAX_HEIGHT,
   CAPSULE_SINGLE_LINE_HEIGHT,
+  CompanionContextDrawer,
   estimateCapsuleTextWidthPx,
   measureCapsuleTextareaHeight,
-  renderCompanionActiveCapabilityChips,
   renderCompanionComposerBody,
-  renderCompanionStyleDiffBar,
   resolveCapsuleMultilineState,
   shouldInitialComposerMultiline,
   useComposerMultiline,
@@ -108,8 +108,11 @@ export function CompanionCapsule({
   morphSeq = 0,
   agentPickerOpen = false,
   agentPickerView: agentPickerViewProp = null,
+  hasPendingSubmit = false,
+  selectedLaunchConfig = null,
   onAgentPickerViewChange = null,
   onAgentPickerOpenChange = null,
+  onSelectionChange = null,
   onSlashOpenChange = null,
   onMultilineChange = null,
   onComposingChange = null,
@@ -123,6 +126,10 @@ export function CompanionCapsule({
   onToggleVoice = null,
   onSubmit = null,
   onDismiss = null,
+  submitError = '',
+  submitErrorCode = null,
+  onRetrySubmit = null,
+  onClearSubmitError = null,
 }) {
   const [internalPickerView, setInternalPickerView] = useState('sessions');
   const agentPickerView = agentPickerViewProp ?? internalPickerView;
@@ -311,6 +318,7 @@ export function CompanionCapsule({
       }}
       onClick={event => {
         event.stopPropagation();
+        if (event.detail > 0) event.currentTarget?.blur?.();
         onAgentPickerOpenChange?.(!agentPickerOpen);
       }}
     />
@@ -385,6 +393,7 @@ export function CompanionCapsule({
             key="slash-menu"
             ref={slash.menuRef}
             anchorRef={capsuleRef}
+            inputRef={inputRef}
             items={slash.slashItems}
             selectedIds={selectedSlashIds}
             query={slash.query}
@@ -400,6 +409,10 @@ export function CompanionCapsule({
         <AgentPickerPopover
           open={agentPickerOpen}
           anchorRef={capsuleRef}
+          triggerSelector='[data-testid="companion-agent-trigger"]'
+          showSubmitButton={false}
+          hasPendingSubmit={hasPendingSubmit}
+          selectedLaunchConfig={selectedLaunchConfig}
           placement="above"
           alignment="start"
           matchAnchorWidth
@@ -414,6 +427,7 @@ export function CompanionCapsule({
           currentGroupTitle={sceneTitle}
           storage={storage}
           confirmLabel="新建并设为当前"
+          onSelectionChange={onSelectionChange}
           onSelectSession={agent => {
             onSelectSession?.(agent);
             onAgentPickerOpenChange?.(false);
@@ -423,7 +437,12 @@ export function CompanionCapsule({
             if (res?.ok) onAgentPickerOpenChange?.(false);
             return res;
           } : null}
-          onClose={() => onAgentPickerOpenChange?.(false)}
+          onClose={reason => {
+            onAgentPickerOpenChange?.(false, reason);
+            if (reason === 'confirmed' && typeof requestAnimationFrame === 'function') {
+              requestAnimationFrame(() => inputRef.current?.focus?.({ preventScroll: true }));
+            }
+          }}
         />
       )}
 
@@ -436,21 +455,30 @@ export function CompanionCapsule({
         onAnimationComplete={() => setHeightAnimating(false)}
       >
         <div ref={innerRef} className="companion-capsule-inner">
+          <CompanionInlineError
+            message={submitError}
+            code={submitErrorCode}
+            disabled={submitting}
+            stopPointerDown
+            onRetry={onRetrySubmit}
+            onDismiss={onClearSubmitError}
+          />
           {hasContextBar && (
-            <div className="companion-capsule-context">
-              {hasStyleBar && renderCompanionStyleDiffBar({
-                styleDiffs,
-                summaryText: styleSummary,
-                disabled: submitting,
-                onUndo: onUndoPendingStyles,
-              })}
-              {hasActiveTags && renderCompanionActiveCapabilityChips({
-                testId: 'companion-active-chips',
-                selectedSkills,
-                selectedMcps,
-                onRemoveSkill: onToggleSkill,
-                onRemoveMcp: onToggleMcp,
-              })}
+            <div className="companion-capsule-drawer-wrap">
+              <CompanionContextDrawer
+                testId={hasStyleBar ? 'companion-style-summary' : 'companion-capsule-context-drawer'}
+                className="csc-composer-drawer companion-capsule-drawer"
+                styleDiffs={styleDiffs}
+                styleSummary={styleSummary}
+                selectedSkills={selectedSkills}
+                selectedMcps={selectedMcps}
+                disabled={submitting}
+                defaultIsCollapsed={false}
+                onUndoPendingStyles={onUndoPendingStyles}
+                onRemoveSkill={onToggleSkill}
+                onRemoveMcp={onToggleMcp}
+                activeChipsTestId="companion-active-chips"
+              />
             </div>
           )}
 

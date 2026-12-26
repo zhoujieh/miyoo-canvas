@@ -99,6 +99,11 @@ async function loadMockedSceneModule(entry) {
         plugin.onLoad({ filter: /.*/, namespace: 'mock-ui' }, () => ({
           contents: `
             export const Glyph = props => ({ type: 'Glyph', props });
+            export const animateMotionValue = () => ({ stop: () => {} });
+            export const useMotionValue = init => ({ get: () => init, set: () => {}, jump: () => {} });
+            export const collectVisibleNavSceneIds = () => [];
+            export const handleSceneNavKeyDown = () => false;
+            export const shouldJumpHighlightPill = () => true;
             export const SceneWorkingArcSvg = props => ({ type: 'SceneWorkingArcSvg', props });
             export const preloadLucideIcons = () => Promise.resolve({ loaded: false, icons: null, names: [] });
             export const useLucideIcons = () => ({ loaded: false, icons: null, names: [] });

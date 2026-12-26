@@ -39,13 +39,21 @@ export function useAgentLaunch({
   const fetchCatalog = useCallback(async ({ force = false } = {}) => {
     const next = await adapter.fetchCatalog({ force });
     setCatalog(next);
+    const bundled = next?.modelsByAgent && typeof next.modelsByAgent === 'object' ? next.modelsByAgent : null;
+    if (bundled) {
+      const nextMap = {};
+      for (const [id, list] of Object.entries(bundled)) {
+        if (Array.isArray(list) && list.length > 0) {
+          modelsCacheRef.current.set(id, list);
+          nextMap[id] = list;
+        }
+      }
+      if (Object.keys(nextMap).length > 0) {
+        setModelsByAgent(prev => ({ ...prev, ...nextMap }));
+      }
+    }
     return next;
   }, [adapter]);
-
-  useEffect(() => {
-    if (!connected || !enabled) return;
-    void fetchCatalog({ force: false });
-  }, [connected, enabled, fetchCatalog]);
 
   const ensureModels = useCallback(async (agentId, { force = false } = {}) => {
     if (!agentId) return [];
@@ -93,6 +101,11 @@ export function useAgentLaunch({
     modelsInflightRef.current.set(agentId, promise);
     return promise;
   }, [adapter]);
+
+  useEffect(() => {
+    if (!connected || !enabled) return;
+    void fetchCatalog({ force: false });
+  }, [connected, enabled, fetchCatalog]);
 
   const launchSession = useCallback(async ({
     agent,

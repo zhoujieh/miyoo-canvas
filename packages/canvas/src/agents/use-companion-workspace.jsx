@@ -11,6 +11,7 @@ import { WorldAvatarPinLayer, clearDoneStyleRulesOnBridges, undoPendingStyleItem
 import { buildAnchorRestoreHint, deriveUnifiedAvatarPins } from '../review/unified-avatar-pin-model.mjs';
 import { PIN_HOVER_ARM_DELAY_MS, resolvePinMatrixInteraction, restoreAnchorWithCrossRouteReplay as replayAnchorCrossRoute } from '../review/pin-interaction-matrix.mjs';
 import { CompanionEntryPortal } from './companion-entry';
+import { useTerminalBatchStreamSync } from './companion-inline-error';
 import { companionStreamStore, useCompanionStreamStore } from './companion-stream-store.mjs';
 import { buildParkedBoardDraftAnchor, deleteCompanionDraftPin, submitCompanionPromptAction, usePinVerifyAutoDismiss } from './use-companion-pill-interaction';
 import {
@@ -38,6 +39,7 @@ export function useCompanionWorkspace({
   mode = 'preview', current, scene, model, bridges, styles, review, changeSheet, mergedAgents = [],
   activeAgents = [], suppressedBoardIds = null, targetAgent = null, agentLaunch = null, storage = null,
   voice = null, selectedBoardIds = [], selectedSection = null, editingSceneId = null, isSceneWorking = false,
+  suppressEmptySceneEntry = false,
   settledSceneIds = null, dispatchTargetItems, handleSelectTargetAgent, handleLaunchedSession, handleVerifyItem,
   locateBoard, cameraControlRef = null, showTransientStatus,
   anchorStore = canvasAnchorStore, cameraStore = canvasCameraStore,
@@ -266,7 +268,7 @@ export function useCompanionWorkspace({
   syncInputsRef.current = {
     currentSceneId: current?.id ?? null, sceneBoards: scene?.boards ?? [], selectedBoardIds, selectedSection,
     styles, review, freeCanvasDraft, hasActiveElementPin, hasActiveElementBoardPin, hasActiveSectionPin, hasActiveBoardPin, hasActiveScenePin,
-    bridges, recentlyCreatedSceneId, sceneEntryVisible,
+    bridges, recentlyCreatedSceneId, sceneEntryVisible, suppressEmptySceneEntry,
     canCollaborateAgent, mode, anchorStore, cameraStore, planeRect: cachedPlaneRect,
   };
 
@@ -469,7 +471,7 @@ export function useCompanionWorkspace({
     selectedBoardsKey, selectedSection, styleSelector, styleAnchorX, styleAnchorY,
     hasActiveElementPin, hasActiveElementBoardPin, hasActiveSectionPin, hasActiveBoardPin, hasActiveScenePin,
     draftId, draftType, draftScene, draftPointX, draftPointY,
-    freeDraftId, recentlyCreatedSceneId, sceneEntryVisible, state.focusPinId,
+    freeDraftId, recentlyCreatedSceneId, sceneEntryVisible, suppressEmptySceneEntry, state.focusPinId,
   ]);
 
   useEffect(() => {
@@ -490,6 +492,8 @@ export function useCompanionWorkspace({
       turnId: state.focusTurnId ?? null, anchorId, isPublicReview,
     });
   }, [state.phase, state.focusTurnId, state.anchor?.anchorId, current?.id, sceneBoundAgent?.agentId, sceneBoundAgent?.sessionId, canCollaborateAgent, isPublicReview]);
+
+  useTerminalBatchStreamSync({ batches: changeSheet?.state?.batches, sceneId: current?.id, agentId: sceneBoundAgent?.agentId ?? null, isPublicReview, canCollaborateAgent });
 
   const executeRestoreAnchor = useCallback(async (anchorOrItem, { boardId = null, route = null, stepMode = 'full' } = {}) => {
     const targetRoute = route ?? anchorOrItem?.route ?? null;
@@ -618,11 +622,11 @@ export function useCompanionWorkspace({
   }, [canCollaborateAgent, unifiedPins, anchorStore, cameraStore, bridges, handlePinInteraction]);
 
   const handleSubmitPrompt = useCallback(async ({
-    text = '', skills = [], preferredMcps = [], targetAgentId = null, anchor = null, pendingStyleItemIds = [],
+    text = '', skills = [], preferredMcps = [], targetAgentId = null, anchor = null, pendingStyleItemIds = [], onError = null,
   }) => {
     if (!canCollaborateAgent) return false;
     return submitCompanionPromptAction({
-      text, skills, preferredMcps, targetAgentId, anchor, pendingStyleItemIds,
+      text, skills, preferredMcps, targetAgentId, anchor, pendingStyleItemIds, onError,
       current, review, selectedBoardIds, styles, changeSheet,
       boards: model?.boards, sceneBoundAgent, targetAgent, dispatchTargetItems, showTransientStatus,
       onResetFreeDraft: () => {
@@ -778,21 +782,15 @@ export function useCompanionWorkspace({
         if (syncInputsRef.current) outsideDismissSigRef.current = companionAnchorSignature(measureDomAnchor(syncInputsRef.current));
       }}
       onDismissCommentDraft={draftText => {
-        cancelPinHoverArm();
-        lastAnchorSigRef.current = ''; autoExpandedKeyRef.current = '';
-        if (review?.draft?.type === 'add') {
-          if (typeof review.closeDraft === 'function') review.closeDraft({ text: draftText });
-          else review.leave?.();
-        } else review?.dismissExpanded?.();
+        cancelPinHoverArm(); lastAnchorSigRef.current = ''; autoExpandedKeyRef.current = '';
+        if (review?.draft?.type === 'add') (typeof review.closeDraft === 'function' ? review.closeDraft({ text: draftText }) : review.leave?.());
+        else review?.dismissExpanded?.();
       }}
-      onSendFollowUp={(text, opts = {}) => handleSubmitPrompt({
-        text, skills: opts?.skills ?? [], preferredMcps: opts?.preferredMcps ?? [],
-        anchor: state.anchor, pendingStyleItemIds: opts?.pendingStyleItemIds ?? state.pendingStyleItemIds ?? [],
-      })}
+      onSendFollowUp={(text, opts = {}) => handleSubmitPrompt({ text, skills: opts?.skills ?? [], preferredMcps: opts?.preferredMcps ?? [], anchor: state.anchor, pendingStyleItemIds: opts?.pendingStyleItemIds ?? state.pendingStyleItemIds ?? [], onError: opts?.onError ?? null })}
       onRestoreAnchor={item => { void executeRestoreAnchor(item); }} onVerifyItem={handleVerifyCompanionItem}
       onUndoPendingStyles={handleUndoPendingStyles}
     />
   ) : null;
 
-  return { worldPinLayer, parkedDraftHandlers, overlay, unifiedPins, openFreeCanvasChat, focusChangeItem, handleResumeInterruptedBoard, handlePromptVoiceResult, activateSceneEntry, dismissSceneEntry };
+  return { worldPinLayer, parkedDraftHandlers, overlay, unifiedPins, openFreeCanvasChat, focusChangeItem, handleResumeInterruptedBoard, handlePromptVoiceResult, activateSceneEntry, dismissSceneEntry, handleSubmitPrompt, sceneBoundAgent, promptVoiceResult };
 }

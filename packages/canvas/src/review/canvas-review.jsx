@@ -7,7 +7,7 @@ import { themeStore } from '../workspace/theme.mjs';
 import { writeMessage } from '../canvas/canvas-data';
 import { contentSize, shouldRunReviewProjection, useReviewProjection } from './review-position';
 import { attachmentsOf, submitAttachments, useReplyDrafts } from './review-attachments';
-import { PIN_SIZE, createFreeCanvasDraft, filterVisibleReviewItems, markerCameraShift, parkDraftEntry, waitForFrame } from './review-geometry.mjs';
+import { PIN_SIZE, createFreeCanvasDraft, filterVisibleReviewItems, isClientPointInCommentSafeZone, markerCameraShift, parkDraftEntry, waitForFrame } from './review-geometry.mjs';
 export { filterVisibleReviewItems, waitForFrame };
 import { InlineReviewOverlay } from './inline-review';
 import {
@@ -351,8 +351,7 @@ export function useCanvasReview({
     function finishPress(clientX, clientY) {
       const start = press;
       cancelPress();
-      if (!start || Math.hypot(clientX - start.x, clientY - start.y) >= 4 ||
-          !hitsFrame(start.target, clientX, clientY)) return;
+      if (!start || Math.hypot(clientX - start.x, clientY - start.y) >= 4 || !hitsFrame(start.target, clientX, clientY) || isClientPointInCommentSafeZone({ x: clientX, y: clientY })) return;
       const box = start.target.getBoundingClientRect();
       const x = (clientX - box.left) / box.width;
       const y = (clientY - box.top) / box.height;

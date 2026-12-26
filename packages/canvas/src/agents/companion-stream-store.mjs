@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
+import { isPageTokenError, projectUrl, refreshPageToken, withPageTokenHeaders } from '../canvas/project-path.mjs';
 import { prepareSlashCandidates } from './slash-command-model.mjs';
 
 const EMPTY_TURNS = Object.freeze([]);
@@ -65,11 +65,29 @@ export function createCompanionStreamStore({
     emit();
   }
 
+  function isTurnAlreadyTerminal(turnId) {
+    if (!turnId) return false;
+    for (const turns of Object.values(snapshot.turnsByScene)) {
+      if (!Array.isArray(turns)) continue;
+      const found = turns.find(t => t?.turnId === turnId);
+      if (found && TERMINAL_TURN_STATUSES.has(found.status)) return true;
+    }
+    return false;
+  }
+
   function flushPendingStream() {
     rafHandle = null;
     if (!pendingStreamDeltas.size) return;
     const nextStreaming = { ...snapshot.streamingByTurn };
+    let changed = false;
     for (const [turnId, patch] of pendingStreamDeltas.entries()) {
+      if (TERMINAL_TURN_STATUSES.has(patch.status) || isTurnAlreadyTerminal(turnId)) {
+        if (Object.hasOwn(nextStreaming, turnId)) {
+          delete nextStreaming[turnId];
+          changed = true;
+        }
+        continue;
+      }
       const prev = nextStreaming[turnId] ?? { text: '', progress: '', updatedAt: 0 };
       nextStreaming[turnId] = {
         text: patch.replace ? patch.text : (prev.text + patch.text),
@@ -77,8 +95,10 @@ export function createCompanionStreamStore({
         status: patch.status !== undefined ? patch.status : (prev.status ?? 'streaming'),
         updatedAt: patch.updatedAt ?? Date.now(),
       };
+      changed = true;
     }
     pendingStreamDeltas = new Map();
+    if (!changed) return;
     setSnapshot({
       ...snapshot,
       streamingByTurn: nextStreaming,
@@ -135,7 +155,7 @@ export function createCompanionStreamStore({
     }
     const sorted = [...byId.values()].sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')));
     let nextStreaming = snapshot.streamingByTurn;
-    for (const t of incoming) {
+    for (const t of sorted) {
       if (!t?.turnId || !TERMINAL_TURN_STATUSES.has(t.status)) continue;
       pendingStreamDeltas.delete(t.turnId);
       if (Object.hasOwn(nextStreaming, t.turnId)) {
@@ -215,11 +235,11 @@ export function createCompanionStreamStore({
     if (!turnId) return;
     const text = typeof event.text === 'string' ? event.text : '';
     const status = typeof event.status === 'string' && event.status.trim() ? event.status.trim() : 'streaming';
-    const isTerminal = status === 'done' || status === 'failed' || status === 'error' || status === 'cancelled';
+    const isTerminal = TERMINAL_TURN_STATUSES.has(status);
     const progress = typeof event.progress === 'string'
       ? event.progress
       : (status === 'streaming' ? '正在生成回复…' : '');
-    if (!isTerminal) {
+    if (!isTerminal && !isTurnAlreadyTerminal(turnId)) {
       pushStreamDelta(turnId, { replaceText: text, progress, status });
     }
 
@@ -321,7 +341,7 @@ export function createCompanionStreamStore({
     setSnapshot({ ...snapshot, askUserQueue: nextQueue });
   }
 
-  async function submitAskUserAnswer(askId, { selectedIds = [], customText = '', cancelled = false } = {}) {
+  async function submitAskUserAnswer(askId, { selectedIds = [], customText = '', cancelled = false } = {}, _retried = false) {
     if (!askId) return { ok: false, message: '缺少拍板 ID' };
     setSnapshot({
       ...snapshot,
@@ -336,6 +356,12 @@ export function createCompanionStreamStore({
         body: JSON.stringify({ selectedIds, customText, cancelled }),
       });
       const data = await response.json().catch(() => ({}));
+      if (!_retried && isPageTokenError(response.status, data)) {
+        const refreshed = await refreshPageToken({ fetchImpl: doFetch });
+        if (refreshed) {
+          return submitAskUserAnswer(askId, { selectedIds, customText, cancelled }, true);
+        }
+      }
       if (!response.ok || data.ok === false) {
         const message = data?.message || '提交拍板结果失败';
         setSnapshot({

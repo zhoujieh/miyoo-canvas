@@ -142,7 +142,8 @@ test('[业务] StyleInspector 在小程序与原生端自动展示对应逻辑�
         restore: () => {},
       },
     }));
-    assert.ok(html.includes('text · .price · rpx'));
+    assert.ok(html.includes('直接修改样式'));
+    assert.equal(html.includes('text · .price · rpx'), false);
     assert.ok(html.includes('value="32"'));
     assert.ok(html.includes('value="16"'));
     assert.ok(html.includes('>rpx<'));

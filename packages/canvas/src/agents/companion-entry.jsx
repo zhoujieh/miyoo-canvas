@@ -14,8 +14,10 @@ import { PIN_LIFECYCLES } from '../review/unified-avatar-pin-model.mjs';
 import { themeStore } from '../workspace/theme.mjs';
 import { COMPANION_CHROME_SELECTORS, readCompanionChromeRects } from './companion-anchor-dom.mjs';
 import { AgentTargetIcon } from './agent-status-pill';
+import { isSameLaunchConfig, resolveInitialPickerView } from './agent-launch-model.mjs';
 import { CAPSULE_EXPANDED_WIDTH, CompanionCapsule, resolveLeadingIconMorph } from './companion-capsule';
 import { CompanionSessionCard } from './companion-session-card';
+import { buildPendingLaunchDisplayAgent, launchPendingConfigIfNeeded, resolveSubmitOutcome, runCompanionFollowUpSubmit } from './companion-inline-error';
 import { SLASH_ITEM_KINDS } from './slash-command-model.mjs';
 import { companionStreamStore, isAskVisibleForScene, useCompanionStreamStore } from './companion-stream-store.mjs';
 import {
@@ -69,11 +71,12 @@ export function CompanionEntrySurface({
   const [capsuleInputFocused, setCapsuleInputFocused] = useState(false);
   const [composing, setComposing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState(null);
   const [selectedSkills, setSelectedSkills] = useState([]);
   const [selectedMcps, setSelectedMcps] = useState([]);
   const [submenuOpen, setSubmenuOpen] = useState(false);
-  const [agentPickerOpen, setAgentPickerOpen] = useState(false);
-  const [agentPickerView, setAgentPickerView] = useState('sessions');
+  const [agentPickerOpen, setAgentPickerOpen] = useState(false), [agentPickerView, setAgentPickerView] = useState('sessions');
+  const [pendingLaunchConfig, setPendingLaunchConfig] = useState(null), [hasPendingSubmit, setHasPendingSubmit] = useState(false);
   const [pillHovered, setPillHovered] = useState(false);
   const [capsuleMultiline, setCapsuleMultiline] = useState(false);
   const [morphing, setMorphing] = useState(false);
@@ -81,6 +84,7 @@ export function CompanionEntrySurface({
 
   const armTimerRef = useRef(null), leaveTimerRef = useRef(null), portalRef = useRef(null);
   const submenuOpenRef = useRef(false), slashOpenRef = useRef(false), prevPlacementRef = useRef(null);
+  const lastFailedSubmitRef = useRef(null);
   const dirtyLockedRef = useRef(isCompanionDirtyLocked(state.dirty));
   dirtyLockedRef.current = isCompanionDirtyLocked(state.dirty);
   const placementSideRef = useRef(state.placementSide ?? 'bottom');
@@ -342,12 +346,15 @@ export function CompanionEntrySurface({
     (item.kind === SLASH_ITEM_KINDS.MCP ? setSelectedMcps : setSelectedSkills)(prev => (prev.includes(item.id) ? prev : [...prev, item.id]));
   }, []);
   const handleSlashOpenChange = useCallback(nextOpen => { slashOpenRef.current = Boolean(nextOpen); }, []);
-  const handleAgentPickerOpenChange = useCallback(nextOpen => {
+  const handleAgentPickerOpenChange = useCallback((nextOpen, opts = null) => {
     const isOpen = Boolean(nextOpen);
-    if (!isOpen) pendingSubmitRef.current = null;
+    if (!isOpen) { pendingSubmitRef.current = null; setHasPendingSubmit(false); }
+    else setAgentPickerView(opts?.view || resolveInitialPickerView({ agents, launchAvailable: Boolean(launchState?.available), pendingLaunchConfig }));
     submenuOpenRef.current = isOpen; setAgentPickerOpen(isOpen); setSubmenuOpen(isOpen);
     if (isOpen && !dirtyLockedRef.current) { dirtyLockedRef.current = true; dispatch({ type: 'SET_DIRTY', patch: { hasOpenSubmenu: true } }); }
-  }, [dispatch]);
+  }, [dispatch, agents, launchState?.available, pendingLaunchConfig]);
+  const handleAgentPickerViewChange = useCallback(nextView => { if (nextView === 'sessions') setPendingLaunchConfig(null); setAgentPickerView(nextView); }, []);
+  const handleLaunchSelectionChange = useCallback(cfg => { if (cfg?.agent) setPendingLaunchConfig(prev => (isSameLaunchConfig(prev, cfg) ? prev : cfg)); }, []);
   const handleCardDirtyChange = useCallback(patch => {
     if (patch && Object.prototype.hasOwnProperty.call(patch, 'hasOpenSubmenu')) submenuOpenRef.current = Boolean(patch.hasOpenSubmenu);
     const fullPatch = { hasInputFocus: false, isRecording: false, ...patch };
@@ -378,34 +385,38 @@ export function CompanionEntrySurface({
     let resolvedText = String(submittedValue ?? text ?? '').trim();
     const shouldFinalizeVoice = Boolean(voice?.inlineVoiceEnabled && (isVoiceRecording || voice.live?.hasContent));
     if (submitting || (!resolvedText && !hasPendingStylesToSend && !shouldFinalizeVoice) || !onSubmitPrompt) return;
-    const overrideAgentId = options?.targetAgentId ?? null;
+    let overrideAgentId = options?.targetAgentId ?? null;
     const effectiveTarget = overrideAgentId ? { agentId: overrideAgentId } : targetAgent;
-    if (!overrideAgentId && shouldPromptAgentPickOnSubmit({ targetAgent: effectiveTarget, agents, launchState })) {
-      pendingSubmitRef.current = resolvedText;
-      setAgentPickerView(Array.isArray(agents) && agents.some(a => Boolean(a?.canWake)) ? 'sessions' : 'create');
-      handleAgentPickerOpenChange(true);
-      return;
+    if (!overrideAgentId && pendingLaunchConfig?.agent && onConfirmLaunch) {
+      setSubmitting(true); setSubmitError(null);
+      try {
+        const launched = await launchPendingConfigIfNeeded({ pendingLaunchConfig, onConfirmLaunch, groupId: sceneId, groupTitle: sceneTitle });
+        if (!launched.ok) { lastFailedSubmitRef.current = { kind: 'composer', value: resolvedText, options }; setSubmitError({ message: launched.message, code: launched.code }); setSubmitting(false); return; }
+        overrideAgentId = launched.agentId; setPendingLaunchConfig(null); handleAgentPickerOpenChange(false);
+      } catch (err) { setSubmitError({ message: err?.message || '拉起新会话失败，请重试', code: err?.code ?? null }); setSubmitting(false); return; }
+    } else if (!overrideAgentId && shouldPromptAgentPickOnSubmit({ targetAgent: effectiveTarget, agents, launchState })) {
+      pendingSubmitRef.current = resolvedText; setHasPendingSubmit(true);
+      handleAgentPickerOpenChange(true, { view: Array.isArray(agents) && agents.some(a => Boolean(a?.canWake)) ? 'sessions' : 'create' }); return;
     }
-    setSubmitting(true);
+    setSubmitting(true); setSubmitError(null); let capturedError = null;
     try {
       if (shouldFinalizeVoice) {
         const finalized = await voice.finalizeForSend?.(resolvedText);
         resolvedText = String(finalized?.text ?? resolvedText).trim();
       }
       if (!resolvedText && !hasPendingStylesToSend) return;
-      const ok = await onSubmitPrompt({
-        text: resolvedText, skills: selectedSkills, preferredMcps: selectedMcps,
-        targetAgentId: overrideAgentId ?? targetAgent?.agentId ?? null, anchor: state.anchor,
-        pendingStyleItemIds: state.pendingStyleItemIds ?? EMPTY,
-      });
-      if (ok !== false) { setText(''); latestFreeDraftTextRef.current = ''; dispatch({ type: 'SUBMIT_SUCCESS' }); }
-    } catch { /* 错误提示由上层 onSubmitPrompt 统一展示 */ } finally { setSubmitting(false); }
+      const result = await onSubmitPrompt({ text: resolvedText, skills: selectedSkills, preferredMcps: selectedMcps, targetAgentId: overrideAgentId ?? targetAgent?.agentId ?? null, anchor: state.anchor, pendingStyleItemIds: state.pendingStyleItemIds ?? EMPTY, onError: err => { capturedError = err; } });
+      const outcome = resolveSubmitOutcome(result, capturedError);
+      if (outcome.ok) {
+        lastFailedSubmitRef.current = null; setSubmitError(null); setText(''); latestFreeDraftTextRef.current = '';
+        if (pendingAskCount === 0) dispatch({ type: 'SUBMIT_SUCCESS' });
+      } else { lastFailedSubmitRef.current = { kind: 'composer', value: resolvedText, options }; setSubmitError({ message: outcome.message, code: outcome.code }); }
+    } catch (err) { lastFailedSubmitRef.current = { kind: 'composer', value: resolvedText, options }; setSubmitError({ message: err?.message || '发送失败，请稍后重试', code: err?.code ?? null }); } finally { setSubmitting(false); }
   };
 
   const handleCapsuleSelectSession = agent => {
-    onSelectSession?.(agent);
-    const pendingText = pendingSubmitRef.current;
-    pendingSubmitRef.current = null;
+    setPendingLaunchConfig(null); onSelectSession?.(agent);
+    const pendingText = pendingSubmitRef.current; pendingSubmitRef.current = null; setHasPendingSubmit(false);
     if (pendingText !== null) void handleSubmit(pendingText, { targetAgentId: agent?.agentId ?? null });
   };
 
@@ -413,7 +424,7 @@ export function CompanionEntrySurface({
     const pendingText = pendingSubmitRef.current;
     const res = await onConfirmLaunch(cfg);
     if (res?.ok && pendingText !== null) {
-      pendingSubmitRef.current = null;
+      pendingSubmitRef.current = null; setHasPendingSubmit(false);
       void handleSubmit(pendingText, { targetAgentId: res.agentId ?? res.agent?.agentId ?? res.session?.agentId ?? null });
     }
     return res;
@@ -421,15 +432,17 @@ export function CompanionEntrySurface({
 
   const handleChangeComposerText = useCallback(nextValue => {
     setText(nextValue); latestFreeDraftTextRef.current = nextValue;
+    if (submitError) setSubmitError(null);
     if (isHoverPreviewDraft) onLockFreeDraft?.();
     if (isCommentDraft) onChangeDraftText?.(nextValue);
     if (isParkedPinDraft && state.anchor?.draftId) onChangeFreeDraftText?.(state.anchor.draftId, nextValue);
-  }, [isCommentDraft, isHoverPreviewDraft, isParkedPinDraft, state.anchor?.draftId, onChangeDraftText, onChangeFreeDraftText, onLockFreeDraft]);
+  }, [isCommentDraft, isHoverPreviewDraft, isParkedPinDraft, state.anchor?.draftId, submitError, onChangeDraftText, onChangeFreeDraftText, onLockFreeDraft]);
 
   const handleChangeCardFollowUpText = useCallback(nextValue => {
     latestFreeDraftTextRef.current = nextValue;
+    if (submitError) setSubmitError(null);
     if (isParkedPinDraft && state.anchor?.draftId) onChangeFreeDraftText?.(state.anchor.draftId, nextValue);
-  }, [isParkedPinDraft, state.anchor?.draftId, onChangeFreeDraftText]);
+  }, [isParkedPinDraft, state.anchor?.draftId, submitError, onChangeFreeDraftText]);
 
   const isSceneEntryAnchor = Boolean(
     state.anchor?.kind === COMPANION_ANCHOR_KINDS.EMPTY_SCENE || state.anchor?.kind === COMPANION_ANCHOR_KINDS.SCENE_CREATED,
@@ -626,18 +639,21 @@ export function CompanionEntrySurface({
           styleSummary={state.styleSummary} styleDiffs={state.styleDiffs}
           onUndoPendingStyles={handleUndoStyles} onDeleteDraft={handleDeleteDraft}
           selectedSkills={selectedSkills} selectedMcps={selectedMcps} selectedSlashIds={selectedSlashIds}
-          skills={skills} mcps={mcps} slashCandidates={slashCandidates} agents={agents} sceneSessions={sceneSessions} targetAgent={targetAgent}
+          skills={skills} mcps={mcps} slashCandidates={slashCandidates} agents={agents} sceneSessions={sceneSessions} targetAgent={pendingLaunchConfig?.agent ? buildPendingLaunchDisplayAgent(pendingLaunchConfig, launchState) : targetAgent}
           launchState={launchState} sceneId={sceneId} sceneTitle={sceneTitle} storage={storage}
           voice={voice} promptVoicePhase={promptVoicePhase} activeDraftId={activeDraftId}
           autoFocus={!isHoverPreviewDraft && !isUnlockedPinHover} reduced={reduced}
           morphFromPill={!isPinPopover && iconMorph.direction === 'pill-to-plus'} morphSeq={stageTransition.seq}
-          agentPickerOpen={agentPickerOpen} agentPickerView={agentPickerView}
-          onAgentPickerViewChange={setAgentPickerView} onAgentPickerOpenChange={handleAgentPickerOpenChange}
+          agentPickerOpen={agentPickerOpen} agentPickerView={agentPickerView} hasPendingSubmit={hasPendingSubmit} selectedLaunchConfig={pendingLaunchConfig}
+          onAgentPickerViewChange={handleAgentPickerViewChange} onAgentPickerOpenChange={handleAgentPickerOpenChange} onSelectionChange={handleLaunchSelectionChange}
           onSlashOpenChange={handleSlashOpenChange} onMultilineChange={setCapsuleMultiline}
           onComposingChange={setComposing} onInputFocusChange={handleCapsuleInputFocusChange}
           onSelectSession={handleCapsuleSelectSession} onConfirmLaunch={handleCapsuleConfirmLaunch}
           onToggleSkill={handleToggleSkill} onToggleMcp={handleToggleMcp} onSelectSlashItem={handleAddCapabilityItem}
           onToggleVoice={() => handleTogglePromptVoice('composer')} onSubmit={val => { void handleSubmit(val); }} onDismiss={handleDismiss}
+          submitError={submitError?.message || ''} submitErrorCode={submitError?.code ?? null}
+          onRetrySubmit={() => { const last = lastFailedSubmitRef.current; void handleSubmit(last?.kind === 'composer' ? last.value : text, last?.kind === 'composer' ? last.options : null); }}
+          onClearSubmitError={() => { lastFailedSubmitRef.current = null; setSubmitError(null); }}
         />
       )}
 
@@ -654,19 +670,23 @@ export function CompanionEntrySurface({
             canCollaborateAgent={canCollaborateAgent} voice={voice} voiceVisible={Boolean(voice?.availability?.visible)}
             voicePhase={promptVoicePhase} voiceElapsedMs={voice?.state?.elapsedMs ?? 0} promptVoiceResult={promptVoiceResult}
             onToggleVoice={voice ? () => handleTogglePromptVoice('followup') : null} onSelectSession={onSelectSession} onCreateSession={onConfirmLaunch}
-            onSendFollowUp={onSendFollowUp ? async followText => {
+            submitError={submitError?.message || ''} submitErrorCode={submitError?.code ?? null}
+            onRetrySubmit={() => { const last = lastFailedSubmitRef.current; if (last?.kind === 'followup' && onSendFollowUp) void runCompanionFollowUpSubmit({ followText: last.value, onSendFollowUp, selectedSkills, selectedMcps, state, isPinAnchor, isParkedPinDraft, pendingAskCount, lastFailedSubmitRef, setSubmitError, latestFreeDraftTextRef, dispatch, emptyList: EMPTY }); }}
+            onClearSubmitError={() => { lastFailedSubmitRef.current = null; setSubmitError(null); }}
+            onAskUserAnswered={(askId, _res, visibleAsks) => { if (!visibleAsks?.some?.(a => a?.askId && a.askId !== askId && a.status === 'pending')) dispatch({ type: 'SUBMIT_SUCCESS' }); }}
+            onSendFollowUp={onSendFollowUp ? async (followText, extra) => {
               let sendText = String(followText ?? '').trim();
               if (voice?.inlineVoiceEnabled && (isVoiceRecording || voice.live?.hasContent)) {
-                const fin = await voice.finalizeForSend?.(sendText); sendText = String(fin?.text ?? sendText).trim();
+                const fin = await voice.finalizeForSend?.(sendText);
+                sendText = String(fin?.text ?? sendText).trim();
               }
               if (!sendText && !hasPendingStylesToSend) return false;
-              const ok = await onSendFollowUp(sendText, { skills: selectedSkills, preferredMcps: selectedMcps, pendingStyleItemIds: state.pendingStyleItemIds ?? EMPTY });
-              if (ok !== false) { setText(''); latestFreeDraftTextRef.current = ''; }
-              const hasDraftAnchorFields = Boolean(isPinAnchor && (isParkedPinDraft || state.anchor?.commentItemId || state.anchor?.isUnsentDraft));
-              if (ok !== false && (hasDraftAnchorFields || state.styleSummary || state.styleDiffs?.length || state.pendingStyleItemIds?.length)) {
-                const { freeCanvas: _fc, parkedBoardDraft: _pbd, parkedEntry: _pe, draftId: _did, draftText: _dt, commentItemId: _cid, isUnsentDraft: _ud, ...restAnchor } = state.anchor ?? {};
-                dispatch({ type: 'OPEN_SESSION_CARD', ...(hasDraftAnchorFields ? { anchor: restAnchor, pinId: state.focusPinId, turnId: state.focusTurnId, locked: state.pinLocked, side: state.lockedSide } : null), styleSummary: null, styleDiffs: [], pendingStyleItemIds: [] });
-              }
+              const ok = await runCompanionFollowUpSubmit({
+                followText: sendText, targetAgentId: extra?.targetAgentId ?? null,
+                onSendFollowUp, selectedSkills, selectedMcps, state, isPinAnchor, isParkedPinDraft,
+                pendingAskCount, lastFailedSubmitRef, setSubmitError, latestFreeDraftTextRef, dispatch, emptyList: EMPTY,
+              });
+              if (ok !== false) setText('');
               return ok;
             } : null}
             onRestoreAnchor={onRestoreAnchor} restoreNotice={restoreNotice} onVerifyItem={onVerifyItem}

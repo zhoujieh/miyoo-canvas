@@ -255,6 +255,7 @@
 - `packages/canvas/src/agents/agent-catalog-adapter.mjs`
 - `packages/canvas/src/agents/agent-launch-model.mjs`
 - `packages/canvas/src/agents/agent-picker-popover.jsx`
+- `packages/canvas/src/agents/agent-picker-views.jsx`
 - `packages/canvas/src/agents/agent-send-picker.jsx`
 - `packages/canvas/src/agents/agent-toolbar-entry.jsx`
 - `packages/canvas/src/agents/effort-elastic-slider.jsx`
@@ -263,6 +264,7 @@
 - `packages/canvas/src/agents/agent-target.mjs`
 - `packages/canvas/src/agents/agent-activity-selector.mjs`
 - `packages/canvas/src/agents/scene-working-ring.jsx`
+- `packages/canvas/src/agents/empty-canvas-chat.jsx`
 - `packages/canvas/src/agents/empty-scene-agent-banner.jsx`
 - `packages/canvas/src/agents/companion-anchor-dom.mjs`
 - `packages/canvas/src/agents/companion-entry-model.mjs`
@@ -273,6 +275,7 @@
 - `packages/canvas/src/agents/companion-ask-user-card.jsx`
 - `packages/canvas/src/agents/companion-session-card.jsx`
 - `packages/canvas/src/agents/companion-entry.jsx`
+- `packages/canvas/src/agents/companion-inline-error.jsx`
 - `packages/canvas/src/agents/use-companion-pill-interaction.jsx`
 - `packages/canvas/src/agents/use-companion-workspace.jsx`
 - `packages/canvas/src/agents/slash-command-model.mjs`
@@ -356,6 +359,7 @@
 - `packages/canvas/src/lib/request-json.mjs`
 - `packages/canvas/src/ui/overlay-dismiss.mjs`
 - `packages/canvas/src/ui/use-overlay-dismiss.jsx`
+- `packages/canvas/src/ui/use-sliding-highlight.mjs`
 - `packages/canvas/src/canvas/use-board-drag.jsx`
 - `packages/canvas/src/canvas/use-canvas-viewport-input.jsx`
 - `packages/canvas/src/canvas/canvas-zoom-tool.mjs`

@@ -708,15 +708,33 @@ test('[业务] #130Z 返修回归：FREE_CANVAS_PARKED 展开抑制、发送后�
   assert.equal(cardEl.props.initialFollowUpText, '把这里做成深色卡片');
   assert.equal(await cardEl.props.onSendFollowUp('把这里做成深色卡片'), true);
   assert.equal(dispatched.length, 1);
-  assert.equal('freeCanvas' in dispatched[0].anchor, false);
-  assert.equal('draftId' in dispatched[0].anchor, false);
-  assert.equal('draftText' in dispatched[0].anchor, false);
-  entryState = reduceCompanionEntry(entryState, dispatched[0]);
+  assert.equal(dispatched[0].type, 'SUBMIT_SUCCESS', '无待拍板提问时发送成功应主动收起面板');
+
+  const askFreeStore = createCompanionStreamStore();
+  askFreeStore.applyAskUserEvent({
+    type: 'created',
+    ask: { askId: 'ask-free-1', sceneId: 'scene-free', question: '请选择配色', options: [{ id: 'dark', label: '深色' }] },
+  });
+  const askDispatched = [];
+  let askCardEl = null;
+  function AskEntryProbe(props) {
+    const tree = CompanionEntrySurface(props);
+    askCardEl = findElement(tree, el => el?.props && typeof el.props.onSendFollowUp === 'function' && 'initialFollowUpText' in el.props);
+    return tree;
+  }
+  renderToStaticMarkup(React.createElement(AskEntryProbe, { state: entryState, dispatch: a => askDispatched.push(a), sceneId: 'scene-free', viewportRect: { left: 0, top: 0, width: 1280, height: 800 }, onSendFollowUp: async () => true, onDeleteDraftPin: async () => true, store: askFreeStore }));
+  assert.equal(await askCardEl.props.onSendFollowUp('把这里做成深色卡片'), true);
+  assert.equal(askDispatched.length, 1);
+  assert.equal(askDispatched[0].type, 'OPEN_SESSION_CARD');
+  assert.equal('freeCanvas' in askDispatched[0].anchor, false);
+  assert.equal('draftId' in askDispatched[0].anchor, false);
+  assert.equal('draftText' in askDispatched[0].anchor, false);
+  entryState = reduceCompanionEntry(entryState, askDispatched[0]);
   assert.equal(entryState.focusPinId, 'free-park-1');
   assert.equal(entryState.pinLocked, true);
   assert.equal(entryState.lockedSide, 'right');
   cardEl = null;
-  const afterSendHtml = renderToStaticMarkup(React.createElement(EntryProbe, { state: entryState, dispatch: () => {}, sceneId: 'scene-free', viewportRect: { left: 0, top: 0, width: 1280, height: 800 }, onSendFollowUp: async () => true, onDeleteDraftPin: async () => true, store }));
+  const afterSendHtml = renderToStaticMarkup(React.createElement(EntryProbe, { state: entryState, dispatch: () => {}, sceneId: 'scene-free', viewportRect: { left: 0, top: 0, width: 1280, height: 800 }, onSendFollowUp: async () => true, onDeleteDraftPin: async () => true, store: askFreeStore }));
   assert.doesNotMatch(afterSendHtml, /data-testid="companion-card-delete-draft"/, '完整态不渲染草稿删除按钮');
   assert.equal(cardEl.props.onDeleteDraft, null, '发送转正式会话后剥离草稿删除回调');
   assert.equal(cardEl.props.initialFollowUpText, '');

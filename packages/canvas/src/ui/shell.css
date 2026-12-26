@@ -1,3 +1,11 @@
+*:focus,
+*:focus-visible {
+  outline: none;
+}
+html:is([data-input-modality="keyboard"], [data-a11y="true"]) :is(button, a, summary, [tabindex], [role="button"], [role="tab"], [role="slider"]):not([role="menuitem"], [role="option"], [role="treeitem"], .bm-item, .bm-item-row, .bm-section-head, .scene-nav-icon-trigger, .slash-command-item, .agent-picker-model-item, .agent-picker-session-row, .agent-picker-footer-action):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
 .ui-stack { display: flex; min-inline-size: 0; }
 .ui-stack[data-direction="column"] { flex-direction: column; }
 .ui-stack[data-align="center"] { align-items: center; }
@@ -819,8 +827,7 @@ html[data-input-modality="keyboard"] :is(.ui-field, .ui-input, .canvas-token-sea
   color: var(--colors-text);
 }
 html[data-input-modality="keyboard"] .scene-nav-icon-trigger:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
+  outline: none;
 }
 .scene-icon-picker-grid {
   display: grid;
@@ -1379,6 +1386,7 @@ html[data-input-modality="keyboard"] .global-settings-profile-summary:focus-visi
 /* 标题栏：48px 定高 + 底部分割线，左右 16px 与内容区对齐。 */
 .global-settings-drawer .ui-panel-header {
   block-size: var(--panel-header-height);
+  padding-block: 0;
   padding-inline: var(--spacing-lg);
   box-shadow: 0 1px 0 var(--colors-border);
 }

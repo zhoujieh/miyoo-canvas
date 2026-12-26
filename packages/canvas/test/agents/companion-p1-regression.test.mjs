@@ -231,21 +231,45 @@ test('[业务] #130 P1 回归：DRAFT_COMMENT / DRAFT_STYLE 完整 Chat 发送�
   assert.equal(typeof commentCard.props.onDeleteDraft, 'function');
   assert.equal(await commentCard.props.onSendFollowUp('改个按钮文案'), true);
   assert.equal(commentDispatched.length, 1);
-  assert.equal('commentItemId' in commentDispatched[0].anchor, false);
-  assert.equal('isUnsentDraft' in commentDispatched[0].anchor, false);
-  assert.equal('draftId' in commentDispatched[0].anchor, false);
-  assert.equal('draftText' in commentDispatched[0].anchor, false);
-  assert.equal('freeCanvas' in commentDispatched[0].anchor, false);
-  assert.equal(commentDispatched[0].pinId, 'pin-comment-1');
-  assert.equal(commentDispatched[0].turnId, 'turn-1');
-  assert.equal(commentDispatched[0].locked, true);
-  assert.equal(commentDispatched[0].side, 'right');
+  assert.equal(commentDispatched[0].type, 'SUBMIT_SUCCESS', '无待拍板提问时发送成功应主动收起面板');
+  const closedCommentState = reduceCompanionEntry(commentState, commentDispatched[0]);
+  assert.equal(closedCommentState.phase, 'hidden');
 
-  commentState = reduceCompanionEntry(commentState, commentDispatched[0]);
+  // 存在待拍板 ask-user 时保持打开并剥离草稿字段、隐藏删除按钮且二次追问不覆盖旧草稿
+  const askStore = createCompanionStreamStore();
+  askStore.applyAskUserEvent({
+    type: 'created',
+    ask: { askId: 'ask-keep-1', sceneId: 'scene-1', turnId: 'turn-1', question: '请选择方案', options: [{ id: 'a', label: 'A' }] },
+  });
+  const commentAskDispatched = [];
+  let commentAskCard = null;
+  function CommentAskProbe(props) {
+    const tree = CompanionEntrySurface(props);
+    commentAskCard = findElement(tree, el => el?.props && typeof el.props.onSendFollowUp === 'function' && 'initialFollowUpText' in el.props);
+    return tree;
+  }
+  renderToStaticMarkup(React.createElement(CommentAskProbe, {
+    state: commentState, dispatch: a => commentAskDispatched.push(a), sceneId: 'scene-1', viewportRect: vp,
+    onSendFollowUp: async () => true, onDeleteDraftPin: async () => true, store: askStore,
+  }));
+  assert.equal(await commentAskCard.props.onSendFollowUp('改个按钮文案'), true);
+  assert.equal(commentAskDispatched.length, 1);
+  assert.equal(commentAskDispatched[0].type, 'OPEN_SESSION_CARD');
+  assert.equal('commentItemId' in commentAskDispatched[0].anchor, false);
+  assert.equal('isUnsentDraft' in commentAskDispatched[0].anchor, false);
+  assert.equal('draftId' in commentAskDispatched[0].anchor, false);
+  assert.equal('draftText' in commentAskDispatched[0].anchor, false);
+  assert.equal('freeCanvas' in commentAskDispatched[0].anchor, false);
+  assert.equal(commentAskDispatched[0].pinId, 'pin-comment-1');
+  assert.equal(commentAskDispatched[0].turnId, 'turn-1');
+  assert.equal(commentAskDispatched[0].locked, true);
+  assert.equal(commentAskDispatched[0].side, 'right');
+
+  commentState = reduceCompanionEntry(commentState, commentAskDispatched[0]);
   commentCard = null;
   const commentAfterHtml = renderToStaticMarkup(React.createElement(CommentProbe, {
     state: commentState, dispatch: () => {}, sceneId: 'scene-1', viewportRect: vp,
-    onSendFollowUp: async () => true, onDeleteDraftPin: async () => true, store,
+    onSendFollowUp: async () => true, onDeleteDraftPin: async () => true, store: askStore,
   }));
   assert.doesNotMatch(commentAfterHtml, /data-testid="companion-card-delete-draft"/);
   assert.equal(commentCard.props.onDeleteDraft, null);
@@ -296,22 +320,43 @@ test('[业务] #130 P1 回归：DRAFT_COMMENT / DRAFT_STYLE 完整 Chat 发送�
   assert.equal(typeof styleCard.props.onDeleteDraft, 'function');
   assert.equal(await styleCard.props.onSendFollowUp('按新圆角继续优化'), true);
   assert.equal(styleDispatched.length, 1);
-  assert.equal('isUnsentDraft' in styleDispatched[0].anchor, false);
-  assert.equal('freeCanvas' in styleDispatched[0].anchor, false);
-  assert.equal('commentItemId' in styleDispatched[0].anchor, false);
-  assert.equal(styleDispatched[0].styleSummary, null);
-  assert.deepEqual(styleDispatched[0].styleDiffs, []);
-  assert.deepEqual(styleDispatched[0].pendingStyleItemIds, []);
-  assert.equal(styleDispatched[0].pinId, 'pin-style-1');
-  assert.equal(styleDispatched[0].turnId, 'turn-s1');
-  assert.equal(styleDispatched[0].locked, true);
-  assert.equal(styleDispatched[0].side, 'left');
+  assert.equal(styleDispatched[0].type, 'SUBMIT_SUCCESS', '无待拍板提问时发送成功应主动收起面板');
 
-  styleState = reduceCompanionEntry(styleState, styleDispatched[0]);
+  const styleAskStore = createCompanionStreamStore();
+  styleAskStore.applyAskUserEvent({
+    type: 'created',
+    ask: { askId: 'ask-style-1', sceneId: 'scene-1', turnId: 'turn-s1', question: '确认圆角？', options: [{ id: 'a', label: '16px' }] },
+  });
+  const styleAskDispatched = [];
+  let styleAskCard = null;
+  function StyleAskProbe(props) {
+    const tree = CompanionEntrySurface(props);
+    styleAskCard = findElement(tree, el => el?.props && typeof el.props.onSendFollowUp === 'function' && 'initialFollowUpText' in el.props);
+    return tree;
+  }
+  renderToStaticMarkup(React.createElement(StyleAskProbe, {
+    state: styleState, dispatch: a => styleAskDispatched.push(a), sceneId: 'scene-1', viewportRect: vp,
+    onSendFollowUp: async () => true, onDeleteDraftPin: async () => true, store: styleAskStore,
+  }));
+  assert.equal(await styleAskCard.props.onSendFollowUp('按新圆角继续优化'), true);
+  assert.equal(styleAskDispatched.length, 1);
+  assert.equal(styleAskDispatched[0].type, 'OPEN_SESSION_CARD');
+  assert.equal('isUnsentDraft' in styleAskDispatched[0].anchor, false);
+  assert.equal('freeCanvas' in styleAskDispatched[0].anchor, false);
+  assert.equal('commentItemId' in styleAskDispatched[0].anchor, false);
+  assert.equal(styleAskDispatched[0].styleSummary, null);
+  assert.deepEqual(styleAskDispatched[0].styleDiffs, []);
+  assert.deepEqual(styleAskDispatched[0].pendingStyleItemIds, []);
+  assert.equal(styleAskDispatched[0].pinId, 'pin-style-1');
+  assert.equal(styleAskDispatched[0].turnId, 'turn-s1');
+  assert.equal(styleAskDispatched[0].locked, true);
+  assert.equal(styleAskDispatched[0].side, 'left');
+
+  styleState = reduceCompanionEntry(styleState, styleAskDispatched[0]);
   styleCard = null;
   const styleAfterHtml = renderToStaticMarkup(React.createElement(StyleProbe, {
     state: styleState, dispatch: () => {}, sceneId: 'scene-1', viewportRect: vp,
-    onSendFollowUp: async () => true, onDeleteDraftPin: async () => true, store,
+    onSendFollowUp: async () => true, onDeleteDraftPin: async () => true, store: styleAskStore,
   }));
   assert.doesNotMatch(styleAfterHtml, /data-testid="companion-card-delete-draft"/);
   assert.equal(styleCard.props.onDeleteDraft, null);

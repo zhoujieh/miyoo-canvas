@@ -4,10 +4,6 @@ html:not([data-input-modality="keyboard"]) {
   --focus-outline-width: 0px;
   --focus-outline-style: none;
 }
-html[data-input-modality="keyboard"] :where(button, a, input, textarea, select, [tabindex]):focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: var(--focus-outline-offset, 2px);
-}
 /* The Selector draws its own ring on the wrapper; keep only that ring. */
 .astryx-selector [role="combobox"]:focus-visible { outline: none !important; }
 html:not([data-input-modality="keyboard"]) :where(button, a, input, textarea, select, [tabindex], [role="button"], [role="tab"], [role="menuitem"], [role="option"]):is(:focus, :focus-visible) { outline: none !important; }
@@ -176,10 +172,6 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
 }
 .board-hit-target { position: absolute; inset: 0; border: 0; background: transparent; cursor: pointer; }
 .board-multi-drag-layer { z-index: 2; }
-html[data-input-modality="keyboard"] .board-surface:has(.board-hit-target:focus-visible) {
-  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
-  outline-offset: var(--focus-outline-offset);
-}
 @media (forced-colors: active) {
   html[data-input-modality="keyboard"] .board-surface:has(.board-hit-target:focus-visible) {
     outline-color: Highlight;
@@ -213,7 +205,6 @@ html[data-input-modality="keyboard"] .board-surface:has(.board-hit-target:focus-
   cursor: pointer; font: inherit;
 }
 .device-tab[data-tab-active="true"] { color: var(--colors-review); }
-html[data-input-modality="keyboard"] .device-tab:focus-visible { outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color); outline-offset: -2px; }
 .device-tab-label { font: 500 calc(10px * var(--ui-font-scale, 1))/calc(12px * var(--ui-font-scale, 1)) var(--typography-family); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .board-live-frame { display: block; width: 100%; height: 100%; border: 0; }
 .board-live-frame[data-interactive="false"], .canvas-plane[data-space-pan] .board-live-frame { pointer-events: none; }
@@ -377,7 +368,6 @@ html[data-input-modality="keyboard"] .workspace-tab > button:focus-visible { out
   block-size: 1px;
   clip-path: inset(50%);
 }
-html[data-input-modality="keyboard"] .workspace-file:focus-within { outline: 2px solid currentColor; }
 .workspace-webpage { display: flex; flex-direction: column; min-block-size: 100%; }
 .workspace-webpage iframe { flex: 1; inline-size: 100%; min-block-size: 240px; border: 0; }
 .workspace-external-link { color: var(--color-text-info); }
@@ -596,7 +586,6 @@ html[data-input-modality="keyboard"] .workspace-file:focus-within { outline: 2px
 .canvas-pin-layer { position:fixed; inset:0; z-index:999; pointer-events:none; }
 .canvas-screen-pin { color: var(--colors-text); font: var(--typography-label-strong); }
 .canvas-screen-pin[aria-pressed="true"] { z-index: 1; }
-html[data-input-modality="keyboard"] .canvas-screen-pin:focus-visible { outline: 3px solid var(--colors-inspect); outline-offset: 2px; }
 .review-scroll {
   min-block-size: 0;
   overflow: auto;
@@ -750,8 +739,7 @@ html:not([data-input-modality="keyboard"]) .astryx-context-menu[aria-label="画�
   background-color: transparent !important;
 }
 html[data-input-modality="keyboard"] .astryx-context-menu[aria-label="画板操作"] [role="menuitem"]:focus {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: calc(-1 * var(--focus-outline-width));
+  outline: none;
 }
 
 /* Guides stay in viewport coordinates and use one physical pixel. */
@@ -841,9 +829,6 @@ html[data-input-modality="keyboard"] .astryx-context-menu[aria-label="画板操�
   display: inline-flex;
   align-items: center;
   justify-content: center;
-}
-html[data-input-modality="keyboard"] .scene-edge-trigger:focus-visible .scene-edge-mark {
-  outline: 2px solid var(--focus-ring);
 }
 .scene-edge-trigger:focus-visible { outline: none; }
 

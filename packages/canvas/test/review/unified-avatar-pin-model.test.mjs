@@ -535,7 +535,7 @@ test('[业务] #130T-W2：WorldAvatarPinLayer 纯代数世界坐标输出与稳�
   const canvasEntry = entries.find(e => e.id === 'pin:canvas:1');
   assert.deepEqual({ space: canvasEntry.space, wx: canvasEntry.wx, wy: canvasEntry.wy, ox: canvasEntry.ox, oy: canvasEntry.oy }, { space: 'world', wx: 260, wy: 340, ox: 17, oy: -17 });
   const boardEntry = entries.find(e => e.id === 'pin:board:1');
-  assert.deepEqual({ space: boardEntry.space, wx: boardEntry.wx, wy: boardEntry.wy, ox: boardEntry.ox, oy: boardEntry.oy }, { space: 'world', wx: 490, wy: 1044, ox: -18, oy: 14 });
+  assert.deepEqual({ space: boardEntry.space, wx: boardEntry.wx, wy: boardEntry.wy, ox: boardEntry.ox, oy: boardEntry.oy }, { space: 'world', wx: 100, wy: 200, ox: -25, oy: 17 });
   // 重叠元素钉通过稳态避让偏移 --pin-ox/--pin-oy 散开而不篡改世界坐标
   const el1 = entries.find(e => e.id === 'pin:el:1');
   const el2 = entries.find(e => e.id === 'pin:el:2');

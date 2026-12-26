@@ -512,10 +512,6 @@ dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
 .ui-board-swap-handle:active {
   cursor: grabbing;
 }
-html[data-input-modality="keyboard"] .ui-board-swap-handle:focus-visible {
-  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
-  outline-offset: var(--focus-outline-offset);
-}
 .canvas-plane[data-board-moving]:not([data-board-swapping]) .ui-board-swap-handle,
 .canvas-plane[data-space-pan] .ui-board-swap-handle {
   opacity: 0;
