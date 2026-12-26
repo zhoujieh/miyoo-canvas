@@ -1,0 +1,33 @@
+#!/bin/sh
+# 仓内 Git commit-msg Hook（全通道生效）：硬拦过程提交误写 Closes/Fixes/Resolves #n。
+# 白名单：封板 release: 提交，或显式设置环境变量 ALLOW_CLOSE_ISSUE=1。
+set -eu
+
+MSG_FILE="${1:-}"
+if [ -z "$MSG_FILE" ] || [ ! -f "$MSG_FILE" ]; then
+  exit 0
+fi
+
+# 显式环境变量白名单
+if [ "${ALLOW_CLOSE_ISSUE:-}" = "1" ]; then
+  exit 0
+fi
+
+# 剔除 Git 注释行
+CLEAN_MSG=$(grep -v '^#' "$MSG_FILE" || true)
+[ -n "$CLEAN_MSG" ] || exit 0
+
+# 封板 release: 提交豁免
+SUBJECT=$(printf '%s\n' "$CLEAN_MSG" | grep -m1 -v '^[[:space:]]*$' || true)
+if printf '%s\n' "$SUBJECT" | grep -Eq '^release:'; then
+  exit 0
+fi
+
+# 硬拦 Closes/Fixes/Resolves #n（忽略大小写）
+if printf '%s\n' "$CLEAN_MSG" | grep -Eiq '(closes|fixes|resolves)[[:space:]]+#[0-9]+'; then
+  echo "已拦截：过程提交严禁使用 Closes/Fixes/Resolves #n（防未验收自动关单），请改用 Refs #n。" >&2
+  echo "如确需封板/放行，请使用 release: 前缀或显式设置 ALLOW_CLOSE_ISSUE=1。" >&2
+  exit 1
+fi
+
+exit 0

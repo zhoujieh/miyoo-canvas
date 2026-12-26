@@ -1,4 +1,5 @@
 import { buildSync } from 'esbuild';
+import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { builtinModules } from 'node:module';
 import path from 'node:path';
@@ -28,6 +29,126 @@ const READ_SRC_CALL_RE = /\breadFile(?:Sync)?\s*\([^;\n)]*(?:src\/|\.\.\/(?:pack
 const REGEX_ASSERT_RE = /assert\.(?:match|doesNotMatch)\s*\(|\.match\s*\(|\.test\s*\(/;
 const SKIP_ONLY_RE = /\b(?:test|it|describe)\s*\.\s*(?:skip|only)\s*\(/;
 const EXEMPT_SOURCE_READ_BASENAMES = new Set(['design-tokens.test.mjs']);
+const DIFF_SOURCE_EXT_RE = /\.(?:css|scss|less|jsx|tsx|js|mjs|ts)$/;
+const DIFF_ABS_PATH_EXT_RE = /\.(?:mjs|js|jsx|ts|tsx|css|scss|less|json|sh)$/;
+const CANVAS_SRC_PREFIX = 'packages/canvas/src/';
+const CANVAS_TOKEN_OR_FIXTURE_RE = /(?:^|\/)(?:tokens|theme|fixture|fixtures)(?:[.-][^/]*)?\.(?:css|mjs|js|jsx|ts|tsx)$|\/fixtures?\//i;
+const ASTRYX_OVERRIDE_RE = /\.astryx-[a-zA-Z0-9_-]+/;
+const FIXED_PREVIEW_PORT_RE = new RegExp('(?<![0-9])(?:' + '476' + '31|' + '476' + '32)(?![0-9])');
+const FORBIDDEN_HOME_PREFIX = '/' + 'Users' + '/';
+const FORBIDDEN_PRIV_TMP_PREFIX = '/' + 'private' + '/tmp/';
+const BARE_HEX_COLOR_RE = /(?<![\w&/-])#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b/;
+const BORDER_RADIUS_PX_RE = /\bborder-radius\s*:\s*(?!0(?:\.0+)?px\b)\d+(?:\.\d+)?px\b/i;
+const JSX_BORDER_RADIUS_PX_RE = /\bborderRadius\s*:\s*['"](?!0(?:\.0+)?px\b)\d+(?:\.\d+)?px['"]/i;
+const PROMPT_FIELD_LEAK_RE = /(?:['"`][^'"`]*\bprompt\s*:|>\s*[^<{]*\bprompt\s*:)/i;
+const LONG_HASH_LEAK_RE = /(?<![0-9a-zA-Z_])[0-9a-f]{16,}(?![0-9a-zA-Z_])/i;
+const PURE_COMMENT_LINE_RE = /^\s*(?:\/\/|\/\*|\*)/;
+
+function isTestFilePath(file) {
+  return /(?:^|\/)[^/]+\.test\.mjs$/.test(file);
+}
+
+/**
+ * Scan unified=0 git diff text and check ONLY added (`+`) lines for incremental rules:
+ * 1) `.astryx-*` private style overrides in style/frontend source
+ * 2) Hardcoded preview ports 47631 / 47632 in `*.test.mjs`
+ * 3) Local absolute paths (user home or private temp prefixes) in source/tests
+ * 4) Bare #hex colors, hardcoded pixel border-radius, and exposed `prompt:` / long hash IDs
+ *    in `packages/canvas/src/` (excluding tokens.css and explicit token/fixture files)
+ */
+export function checkAddedDiffRules(diffText) {
+  if (!diffText || typeof diffText !== 'string') return [];
+  const errors = new Set();
+  let currentFile = '';
+  let nextLineNo = 0;
+
+  for (const rawLine of diffText.split(/\r?\n/)) {
+    if (rawLine.startsWith('+++ ')) {
+      const target = rawLine.slice(4).trim();
+      currentFile = target === '/dev/null' ? '' : target.replace(/^b\//, '');
+      nextLineNo = 0;
+      continue;
+    }
+    if (rawLine.startsWith('@@ ')) {
+      const hunkMatch = /\+(\d+)(?:,\d+)?\s+@@/.exec(rawLine);
+      nextLineNo = hunkMatch ? Number(hunkMatch[1]) : 0;
+      continue;
+    }
+    if (!rawLine.startsWith('+') || rawLine.startsWith('+++') || !currentFile) continue;
+
+    const line = rawLine.slice(1);
+    const loc = nextLineNo > 0 ? `${currentFile}:${nextLineNo}` : currentFile;
+    if (nextLineNo > 0) nextLineNo += 1;
+
+    const isTest = isTestFilePath(currentFile);
+    const isComment = PURE_COMMENT_LINE_RE.test(line);
+
+    // 1) `.astryx-*` private style override in style/frontend source
+    if (
+      !isTest
+      && !isComment
+      && !currentFile.startsWith('scripts/')
+      && !currentFile.includes('/audit/')
+      && DIFF_SOURCE_EXT_RE.test(currentFile)
+      && ASTRYX_OVERRIDE_RE.test(line)
+    ) {
+      errors.add(`[私有样式覆盖] 禁止新增 .astryx-* 私有样式覆盖：${loc}`);
+    }
+
+    // 2) Fixed preview ports 47631 / 47632 in *.test.mjs
+    if (isTest && !isComment && FIXED_PREVIEW_PORT_RE.test(line)) {
+      errors.add(`[固定预览端口] 测试文件禁止新增固定预览端口 47631/47632 占用，请改用临时端口：${loc}`);
+    }
+
+    // 3) Local absolute paths in source/tests
+    if (
+      DIFF_ABS_PATH_EXT_RE.test(currentFile)
+      && (line.includes(FORBIDDEN_HOME_PREFIX) || line.includes(FORBIDDEN_PRIV_TMP_PREFIX))
+    ) {
+      errors.add(`[本机绝对路径] 禁止新增本机绝对路径（用户目录或临时目录）：${loc}`);
+    }
+
+    // 4) Canvas UI source visual & internal-field rules
+    if (
+      currentFile.startsWith(CANVAS_SRC_PREFIX)
+      && !isTest
+      && !isComment
+      && DIFF_SOURCE_EXT_RE.test(currentFile)
+      && !CANVAS_TOKEN_OR_FIXTURE_RE.test(currentFile)
+    ) {
+      if (BARE_HEX_COLOR_RE.test(line)) {
+        errors.add(`[画布硬编码色值] packages/canvas/src/ 禁止新增裸 #hex 色值，请改用语义 Token：${loc}`);
+      }
+      if (BORDER_RADIUS_PX_RE.test(line) || JSX_BORDER_RADIUS_PX_RE.test(line)) {
+        errors.add(`[画布硬编码圆角] packages/canvas/src/ 禁止新增像素圆角 border-radius: Npx，请改用 var(--radius-...)：${loc}`);
+      }
+      if (PROMPT_FIELD_LEAK_RE.test(line)) {
+        errors.add(`[内部字段裸露] UI 渲染层禁止直接裸露内部字段 prompt:：${loc}`);
+      }
+      if (LONG_HASH_LEAK_RE.test(line)) {
+        errors.add(`[内部字段裸露] UI 渲染层禁止直接展示长哈希 ID：${loc}`);
+      }
+    }
+  }
+
+  return [...errors].sort();
+}
+
+export function readIncrementalDiff(rootDir = defaultRoot) {
+  const chunks = [];
+  for (const args of [
+    ['diff', '--cached', '--unified=0', '--no-color'],
+    ['diff', 'HEAD', '--unified=0', '--no-color'],
+  ]) {
+    const res = spawnSync('git', args, {
+      cwd: rootDir,
+      encoding: 'utf8',
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    if (res.status === 0 && res.stdout) chunks.push(res.stdout);
+  }
+  return chunks.join('\n');
+}
 
 function collectPackageSrcFiles(rootDir, pkg) {
   const srcDir = path.join(rootDir, 'packages', pkg, 'src');
@@ -363,16 +484,19 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const update = args.includes('--update') || args.includes('--write');
   const allowNewExemption = args.includes('--allow-new-exemption');
   const rootArg = args.find(arg => !arg.startsWith('--'));
-  const result = checkCodeRules(rootArg || defaultRoot, { update, allowNewExemption });
+  const targetRoot = rootArg || defaultRoot;
+  const result = checkCodeRules(targetRoot, { update, allowNewExemption });
+  const diffErrors = checkAddedDiffRules(readIncrementalDiff(targetRoot));
+  const allErrors = [...result.errors, ...diffErrors];
   if (update && result.changed) {
     console.log('已更新代码规则基线');
   }
-  if (result.errors.length > 0) {
-    console.error(result.errors.join('\n'));
+  if (allErrors.length > 0) {
+    console.error(allErrors.join('\n'));
     process.exitCode = 1;
   } else {
     console.log(
-      `实测 代码规则门禁通过（跨包深链基线 ${result.stats.deepImports} 处，超长单测基线 ${result.stats.oversizedTests} 个，源码读取正则测试基线 ${result.stats.sourceReadTests} 个）`,
+      `实测 代码规则门禁通过（跨包深链基线 ${result.stats.deepImports} 处，超长单测基线 ${result.stats.oversizedTests} 个，源码读取正则测试基线 ${result.stats.sourceReadTests} 个，增量 diff 规则 0 违规）`,
     );
   }
 }
