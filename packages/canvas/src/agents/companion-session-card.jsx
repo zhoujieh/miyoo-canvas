@@ -459,7 +459,12 @@ export function CompanionSessionCard({
           onSelectionChange={cfg => { if ((composerPickerView === 'create' || (!agents?.some?.(a => a?.canWake) && launchState?.available)) && cfg?.agent) setPendingLaunchConfig(cfg); }}
           onSelectSession={agent => { setPendingLaunchConfig(null); onSelectSession?.(agent); setComposerPickerOpen(false); }}
           onConfirmLaunch={onCreateSession ? async cfg => { const res = await onCreateSession(cfg); if (res?.ok) setComposerPickerOpen(false); return res; } : null}
-          onClose={() => setComposerPickerOpen(false)}
+          onClose={reason => {
+            setComposerPickerOpen(false);
+            if (reason === 'confirmed' && typeof requestAnimationFrame === 'function') {
+              requestAnimationFrame(() => inputRef.current?.focus?.({ preventScroll: true }));
+            }
+          }}
         />
         {renderCompanionComposerBody({
           className: 'csc-composer-grid',

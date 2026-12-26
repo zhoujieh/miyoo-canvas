@@ -417,7 +417,12 @@ export function CompanionCapsule({
             if (res?.ok) onAgentPickerOpenChange?.(false);
             return res;
           } : null}
-          onClose={() => onAgentPickerOpenChange?.(false)}
+          onClose={reason => {
+            onAgentPickerOpenChange?.(false);
+            if (reason === 'confirmed' && typeof requestAnimationFrame === 'function') {
+              requestAnimationFrame(() => inputRef.current?.focus?.({ preventScroll: true }));
+            }
+          }}
         />
       )}
 

@@ -98,8 +98,32 @@ export function handleModelListKeyDown(event, {
   effortOptions = [],
   effortValue = null,
   onEffortChange = null,
+  showSubmitButton = true,
+  hasPendingSubmit = false,
+  canConfirm = false,
+  onConfirm = null,
+  onConfirmClose = null,
 } = {}) {
-  if (!event || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return false;
+  if (!event || event.defaultPrevented || event.isComposing || event.nativeEvent?.isComposing || event.keyCode === 229) return false;
+  if (event.metaKey || event.ctrlKey || event.altKey) return false;
+  if (event.key === 'Enter' && !event.shiftKey) {
+    if (event.target?.closest?.('[data-testid="agent-picker-switch-sessions"], [data-testid="agent-link-existing-trigger"]')) return false;
+    if (event.target?.closest?.('input, textarea, select') && !onConfirm && !onConfirmClose) return false;
+    if (showSubmitButton || hasPendingSubmit) {
+      if (!canConfirm || busy || typeof onConfirm !== 'function') return false;
+      event.preventDefault?.();
+      event.stopPropagation?.();
+      onConfirm();
+      return true;
+    }
+    if (typeof onConfirmClose === 'function') {
+      event.preventDefault?.();
+      event.stopPropagation?.();
+      onConfirmClose();
+      return true;
+    }
+    return false;
+  }
   if (event.target?.closest?.('[role="slider"], .effort-elastic-track-hit, input, textarea, select')) return false;
   if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && models.length) {
     event.preventDefault?.();

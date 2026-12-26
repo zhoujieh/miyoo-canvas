@@ -61,8 +61,14 @@ export function useAgentLaunch({
     const promise = (async () => {
       try {
         const result = await adapter.fetchModels(agentId, { force });
+const UNAVAILABLE_AGENT_ERROR_RE = /signed\s*out|logged\s*out|not\s+logged\s*in|not\s+signed\s*in|not\s+installed|not\s+found|enoent|no\s+such\s+file|unauthenticated|auth\s+login|login\s+required/i;
+
         if (!result.ok) {
-          if (result.unsupported) {
+          const isExplicitUnavailable = Boolean(
+            result.unsupported
+            || UNAVAILABLE_AGENT_ERROR_RE.test(String(result.message || result.error || '')),
+          );
+          if (isExplicitUnavailable) {
             setCatalog(prev => {
               const nextAgents = (prev.agents ?? []).filter(item => item?.id !== agentId);
               const nextDefault = prev.defaultAgentId && nextAgents.some(item => item.id === prev.defaultAgentId)

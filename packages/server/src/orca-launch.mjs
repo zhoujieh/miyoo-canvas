@@ -17,6 +17,21 @@ export const VALID_ORCA_MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$/;
 export const VALID_ORCA_EFFORT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
 export const VALID_ORCA_OPERATION_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 export const EXCLUDED_LAUNCH_AGENT_IDS = new Set(['claude-agent-teams']);
+const UNAVAILABLE_AGENT_ERROR_RE = /signed\s*out|logged\s*out|not\s+logged\s*in|not\s+signed\s*in|not\s+installed|not\s+found|enoent|no\s+such\s+file|unauthenticated|auth\s+login|login\s+required/i;
+
+/**
+ * 判断 `listAgentModels` 返回结果是否明确表示该 Agent 已卸载、未登录或不可启动。
+ */
+export function isAgentUnavailableForLaunch(modelsRes) {
+  if (!modelsRes) return false;
+  if (modelsRes.unsupported === true) return true;
+  if (modelsRes.ok === true && Array.isArray(modelsRes.models) && modelsRes.models.length === 0) return true;
+  if (modelsRes.ok === false) {
+    const msg = String(modelsRes.message || modelsRes.error || modelsRes.reason || '');
+    if (UNAVAILABLE_AGENT_ERROR_RE.test(msg)) return true;
+  }
+  return false;
+}
 
 export function isLaunchAgentExcluded(agentId) {
   return typeof agentId === 'string' && EXCLUDED_LAUNCH_AGENT_IDS.has(agentId.trim().toLowerCase());
@@ -480,19 +495,22 @@ export function createOrcaLaunchOps({
       };
     }
 
-    const probedAgents = await Promise.all(installed.agents.map(async agent => {
-      if (isLaunchAgentExcluded(agent.id)) return null;
+    const probeResults = await Promise.all(installed.agents.map(async agent => {
+      if (isLaunchAgentExcluded(agent.id)) return { agent, excluded: true, unavailable: true, ok: false };
       const modelsRes = await listAgentModels({
         agentId: agent.id,
         worktreeSelector: wt.selector,
         environment,
         force,
       }).catch(() => null);
-      if (modelsRes?.unsupported) return null;
-      if (modelsRes?.ok && Array.isArray(modelsRes.models) && modelsRes.models.length === 0) return null;
-      return agent;
+      const unavailable = isAgentUnavailableForLaunch(modelsRes);
+      return { agent, excluded: false, unavailable, ok: Boolean(modelsRes?.ok) };
     }));
-    const launchableAgents = probedAgents.filter(Boolean);
+    const validProbes = probeResults.filter(item => !item.excluded && !item.unavailable);
+    const hasHealthyAgent = validProbes.some(item => item.ok);
+    const launchableAgents = hasHealthyAgent
+      ? validProbes.filter(item => item.ok).map(item => item.agent)
+      : validProbes.map(item => item.agent);
     if (!launchableAgents.length) {
       return {
         ok: true,

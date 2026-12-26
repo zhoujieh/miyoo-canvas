@@ -395,3 +395,54 @@ test('[业务] useAgentLaunch 挂载即非阻塞预热首选与其余可启动 A
   }
   assert.equal(typeof useAgentLaunch, 'function');
 });
+
+test('[业务] create 视图按 Enter：showSubmitButton=false 关闭面板回输入框不误发，showSubmitButton=true 直接触发新建会话', async () => {
+  const { handleModelListKeyDown } = await loadBundledModule('src/ui/use-sliding-highlight.mjs', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  let confirmed = 0;
+  let closed = 0;
+  let prevented = 0;
+  let stopped = 0;
+  const makeEnter = () => ({ key: 'Enter', preventDefault() { prevented += 1; }, stopPropagation() { stopped += 1; } });
+
+  // 1) 带宿主发送钮场景（showSubmitButton=false，无 pendingSubmit）：关闭面板并消费事件，不触发新建或误发
+  assert.equal(handleModelListKeyDown(makeEnter(), {
+    showSubmitButton: false,
+    hasPendingSubmit: false,
+    canConfirm: true,
+    onConfirm: () => { confirmed += 1; },
+    onConfirmClose: () => { closed += 1; },
+  }), true);
+  assert.equal(closed, 1);
+  assert.equal(confirmed, 0);
+  assert.equal(prevented, 1);
+  assert.equal(stopped, 1);
+
+  // 2) 无宿主发送钮场景（showSubmitButton=true）：直接触发新建会话
+  assert.equal(handleModelListKeyDown(makeEnter(), {
+    showSubmitButton: true,
+    hasPendingSubmit: false,
+    canConfirm: true,
+    onConfirm: () => { confirmed += 1; },
+    onConfirmClose: () => { closed += 1; },
+  }), true);
+  assert.equal(confirmed, 1);
+  assert.equal(closed, 1);
+
+  // 3) 带宿主发送钮但存在待续发消息（hasPendingSubmit=true）：直接触发新建并续发
+  assert.equal(handleModelListKeyDown(makeEnter(), {
+    showSubmitButton: false,
+    hasPendingSubmit: true,
+    canConfirm: true,
+    onConfirm: () => { confirmed += 1; },
+    onConfirmClose: () => { closed += 1; },
+  }), true);
+  assert.equal(confirmed, 2);
+
+  // 4) IME 组词态或 Shift+Enter 不拦截
+  assert.equal(handleModelListKeyDown({ key: 'Enter', isComposing: true }, { showSubmitButton: true, canConfirm: true, onConfirm: () => { confirmed += 1; } }), false);
+  assert.equal(handleModelListKeyDown({ key: 'Enter', shiftKey: true }, { showSubmitButton: true, canConfirm: true, onConfirm: () => { confirmed += 1; } }), false);
+  assert.equal(confirmed, 2);
+});
