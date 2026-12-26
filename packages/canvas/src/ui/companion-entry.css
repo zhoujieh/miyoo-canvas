@@ -299,7 +299,7 @@
   display: flex;
   flex-direction: column;
   padding: var(--spacing-sm);
-  gap: var(--spacing-xs);
+  gap: var(--spacing-sm);
 }
 
 .companion-capsule[data-multiline="true"] .companion-capsule-inner {
@@ -481,8 +481,6 @@
 }
 
 html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
-  outline: 2px solid var(--colors-danger);
-  outline-offset: 2px;
   color: var(--colors-danger);
 }
 
@@ -506,28 +504,56 @@ html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
   justify-content: center;
 }
 
-/* 左侧 + 与右侧语音走组件库 size="sm" 尺寸，零硬编码像素宽高（严格复用语义 Token，双主题对称） */
+/* 左侧 + 与右侧语音/删除走组件库 size="sm" 圆形浅底按钮，零硬编码颜色与边框，双主题对称 */
 .companion-capsule .companion-capsule-icon-btn.ui-icon-button,
 .companion-capsule-icon-btn {
   padding: 0;
   color: color-mix(in srgb, var(--colors-text) 82%, transparent);
-  background: transparent;
+  background: color-mix(in srgb, var(--colors-text) 6%, transparent);
   border: 0;
   border-radius: var(--rounded-full);
 }
 
+:root[data-theme="dark"] .companion-capsule .companion-capsule-icon-btn.ui-icon-button,
+:root[data-theme="dark"] .companion-capsule-icon-btn {
+  background: color-mix(in srgb, var(--colors-text) 9%, transparent);
+}
+
 .companion-capsule .companion-capsule-icon-btn.ui-icon-button:not(:disabled, [aria-disabled="true"]):hover,
 .companion-capsule-icon-btn:not(:disabled, [aria-disabled="true"]):hover {
-  background: var(--fill-hover);
+  background: color-mix(in srgb, var(--colors-text) 11%, transparent);
   color: var(--colors-text);
+}
+
+:root[data-theme="dark"] .companion-capsule .companion-capsule-icon-btn.ui-icon-button:not(:disabled, [aria-disabled="true"]):hover,
+:root[data-theme="dark"] .companion-capsule-icon-btn:not(:disabled, [aria-disabled="true"]):hover {
+  background: color-mix(in srgb, var(--colors-text) 14%, transparent);
 }
 
 .companion-capsule .companion-capsule-icon-btn.ui-icon-button:not(:disabled, [aria-disabled="true"]):active,
 .companion-capsule-icon-btn:not(:disabled, [aria-disabled="true"]):active,
 .companion-capsule .companion-capsule-icon-btn.ui-icon-button[aria-expanded="true"],
 .companion-capsule-icon-btn[aria-expanded="true"] {
-  background: var(--fill-selected);
+  background: color-mix(in srgb, var(--colors-text) 15%, transparent);
   color: var(--colors-text);
+}
+
+:root[data-theme="dark"] .companion-capsule .companion-capsule-icon-btn.ui-icon-button:not(:disabled, [aria-disabled="true"]):active,
+:root[data-theme="dark"] .companion-capsule-icon-btn:not(:disabled, [aria-disabled="true"]):active,
+:root[data-theme="dark"] .companion-capsule .companion-capsule-icon-btn.ui-icon-button[aria-expanded="true"],
+:root[data-theme="dark"] .companion-capsule-icon-btn[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--colors-text) 18%, transparent);
+}
+
+.companion-capsule .companion-capsule-icon-btn.ui-icon-button:is(:disabled, [aria-disabled="true"]),
+.companion-capsule-icon-btn:is(:disabled, [aria-disabled="true"]) {
+  background: color-mix(in srgb, var(--colors-text) 4%, transparent);
+  color: var(--colors-text-disabled);
+  cursor: not-allowed;
+}
+
+.companion-send-btn {
+  color: var(--colors-on-primary);
 }
 
 .companion-capsule-icon-btn svg[data-glyph],
@@ -537,10 +563,6 @@ html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
   stroke-width: 2.1;
 }
 
-html[data-input-modality="keyboard"] .companion-capsule-icon-btn:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-}
 
 .companion-composer-field,
 .companion-capsule-field {
@@ -584,8 +606,81 @@ html[data-input-modality="keyboard"] .companion-capsule-icon-btn:focus-visible {
   align-items: center;
   justify-self: end;
   align-self: center;
-  gap: var(--spacing-xs);
+  gap: var(--spacing-sm);
   flex: none;
+}
+
+.companion-capsule-drawer-wrap {
+  --_chat-composer-radius: var(--rounded-lg);
+  --color-background-muted: color-mix(in srgb, var(--colors-text) 5%, transparent);
+  display: flex;
+  flex-direction: column;
+}
+
+.companion-capsule-drawer-wrap > .companion-capsule-drawer {
+  margin-block-end: 0;
+  padding-block-end: var(--spacing-sm);
+  border-radius: var(--rounded-lg);
+  background-color: transparent;
+}
+
+.empty-canvas-chat-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--spacing-xl);
+  pointer-events: none;
+}
+
+.empty-canvas-chat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--spacing-lg);
+  inline-size: min(560px, 100%);
+  pointer-events: auto;
+}
+
+.empty-canvas-chat-header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--spacing-sm);
+  text-align: center;
+}
+
+.empty-canvas-chat-title {
+  margin: 0;
+  color: var(--colors-text);
+  font-family: var(--typography-family);
+  font-size: var(--text-heading-2-size);
+  font-weight: var(--text-heading-2-weight);
+  line-height: var(--text-heading-2-leading);
+  letter-spacing: -0.02em;
+}
+
+.empty-canvas-chat-subtitle {
+  margin: 0;
+  color: var(--colors-text-secondary);
+  font: var(--typography-body-sm);
+}
+
+.empty-canvas-chat-composer {
+  inline-size: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--rounded-panel);
+}
+
+.empty-canvas-chat-composer.ui-glass {
+  box-shadow: var(--liquid-glass-shadow);
+}
+
+.empty-canvas-chat-composer .companion-capsule {
+  inline-size: 100%;
 }
 
 .companion-voice-pill {
@@ -742,11 +837,6 @@ html[data-input-modality="keyboard"] .companion-capsule-icon-btn:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
-/* 键盘导航专属焦点环（鼠标点击与自动聚焦绝不弹 focus ring） */
-html[data-input-modality="keyboard"] :is(.companion-pill-btn, .companion-active-chip, .companion-style-undo-btn, .companion-ask-option, .companion-pin-avatar-trigger, .unified-avatar-pin):focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-}
 
 @media (prefers-reduced-motion: reduce) {
   .unified-avatar-pin:hover:not([data-pin-expanded="true"]) > .unified-avatar-pin-avatar {

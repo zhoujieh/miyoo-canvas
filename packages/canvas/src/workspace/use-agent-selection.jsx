@@ -191,7 +191,7 @@ export function useAgentSelection({
         const notice = changeSheet.getLastNotice?.();
         if (notice) showTransientStatus(notice, 3500);
       } else if (itemIds?.length) {
-        showTransientStatus(changeSheet.getLastError?.() || '派单失败，修改已保留在修改单');
+        showTransientStatus(changeSheet.getLastError?.() || '派单失败，修改已保留在修改单', 0);
       }
       return ok;
     }
@@ -200,7 +200,7 @@ export function useAgentSelection({
       setPendingTargetPick(null);
       const ok = await changeSheet.notifyAgent({ itemIds, serviceId });
       if (!ok && itemIds?.length) {
-        showTransientStatus(changeSheet.getLastError?.() || '派单失败，修改已保留在修改单');
+        showTransientStatus(changeSheet.getLastError?.() || '派单失败，修改已保留在修改单', 0);
       }
       return ok;
     }
@@ -343,7 +343,7 @@ export function useAgentSelection({
         serviceId: pending.serviceId ?? null,
       }).then(ok => {
         if (!ok && pending.itemIds?.length) {
-          showTransientStatus(changeSheet.getLastError?.() || '派单失败，修改已保留在修改单');
+          showTransientStatus(changeSheet.getLastError?.() || '派单失败，修改已保留在修改单', 0);
         }
       });
     }

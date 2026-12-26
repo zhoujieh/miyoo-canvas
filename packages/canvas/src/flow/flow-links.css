@@ -168,11 +168,6 @@
   color: var(--colors-danger);
   box-shadow: none;
 }
-html[data-input-modality="keyboard"] .flow-link-label:focus-visible,
-html[data-input-modality="keyboard"] .flow-link-delete:focus-visible {
-  outline: var(--flow-link-focus) solid var(--canvas-highlight);
-  outline-offset: var(--flow-link-focus);
-}
 [data-compact-link]:not(:hover):not(:focus-within) .flow-link-label-frame {
   opacity: 0;
   pointer-events: none;

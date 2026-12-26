@@ -480,7 +480,7 @@ export function createOrcaLaunchOps({
       };
     }
 
-    const probedAgents = await Promise.all(installed.agents.map(async agent => {
+    const probeResults = await Promise.all(installed.agents.map(async agent => {
       if (isLaunchAgentExcluded(agent.id)) return null;
       const modelsRes = await listAgentModels({
         agentId: agent.id,
@@ -488,11 +488,13 @@ export function createOrcaLaunchOps({
         environment,
         force,
       }).catch(() => null);
-      if (modelsRes?.unsupported) return null;
-      if (modelsRes?.ok && Array.isArray(modelsRes.models) && modelsRes.models.length === 0) return null;
-      return agent;
+      // 正向实证准入：仅 ok===true 且返回非空模型的 Agent 允许展示
+      if (modelsRes?.ok !== true || !Array.isArray(modelsRes.models) || modelsRes.models.length === 0) return null;
+      return { agent, models: modelsRes.models };
     }));
-    const launchableAgents = probedAgents.filter(Boolean);
+    const validProbes = probeResults.filter(Boolean);
+    const launchableAgents = validProbes.map(item => item.agent);
+    const modelsByAgent = Object.fromEntries(validProbes.map(item => [item.agent.id, item.models]));
     if (!launchableAgents.length) {
       return {
         ok: true,
@@ -502,11 +504,12 @@ export function createOrcaLaunchOps({
         worktreeId: wt.selector,
         agents: [],
         defaultAgentId: null,
+        modelsByAgent: {},
       };
     }
 
     const defaultAgentId = (launchableAgents.find(a => a.isDefault) ?? launchableAgents[0])?.id ?? null;
-    if (prewarm && defaultAgentId) {
+    if (prewarm && defaultAgentId && !modelsByAgent[defaultAgentId]) {
       prewarmModels({ agentId: defaultAgentId, worktreeSelector: wt.selector, environment });
     }
 
@@ -516,6 +519,7 @@ export function createOrcaLaunchOps({
       worktreeId: wt.selector,
       agents: launchableAgents,
       defaultAgentId,
+      modelsByAgent,
     };
   }
 

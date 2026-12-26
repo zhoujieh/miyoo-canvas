@@ -6,7 +6,7 @@ import { companionStreamStore } from './companion-stream-store.mjs';
  * 画布内 `miyoo_ask_user` SSE 拍板选项卡片：
  * 支持单选、多选与自定义回复文本，经 POST /api/ask-user/:id/answer 实时回传 Agent。
  */
-export function CompanionAskUserCard({ ask, store = companionStreamStore }) {
+export function CompanionAskUserCard({ ask, store = companionStreamStore, onAnswered = null }) {
   const [selectedIds, setSelectedIds] = useState([]);
   const [customText, setCustomText] = useState('');
 
@@ -27,15 +27,17 @@ export function CompanionAskUserCard({ ask, store = companionStreamStore }) {
 
   const handleSubmit = async () => {
     if (!canSubmit) return;
-    await store.submitAskUserAnswer(ask.askId, {
+    const res = await store.submitAskUserAnswer(ask.askId, {
       selectedIds,
       customText: customText.trim(),
     });
+    if (res?.ok) onAnswered?.(ask.askId, res);
   };
 
   const handleCancel = async () => {
     if (!isPending || isSubmitting) return;
-    await store.submitAskUserAnswer(ask.askId, { cancelled: true });
+    const res = await store.submitAskUserAnswer(ask.askId, { cancelled: true });
+    if (res?.ok) onAnswered?.(ask.askId, res);
   };
 
   return (

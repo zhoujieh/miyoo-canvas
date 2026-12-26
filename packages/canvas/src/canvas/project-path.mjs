@@ -14,8 +14,89 @@ export function projectUrl(targetPath, pathname) {
   return projectBasePath(pathname) + clean;
 }
 
+const PAGE_TOKEN_META_RE = /<meta\s+name=["']miyoo-page-token["']\s+content=["']([^"']+)["']/i;
+let cachedPageToken = '';
+let inflightTokenRefresh = null;
+
+function isDefaultGlobalDoc(doc) {
+  return typeof document !== 'undefined' && doc === document;
+}
+
 export function readPageToken(doc = typeof document !== 'undefined' ? document : null) {
-  return doc?.querySelector?.('meta[name="miyoo-page-token"]')?.getAttribute?.('content') || '';
+  if (doc && !isDefaultGlobalDoc(doc)) {
+    return doc?.querySelector?.('meta[name="miyoo-page-token"]')?.getAttribute?.('content') || '';
+  }
+  return cachedPageToken
+    || doc?.querySelector?.('meta[name="miyoo-page-token"]')?.getAttribute?.('content')
+    || '';
+}
+
+export function setPageToken(token, doc = typeof document !== 'undefined' ? document : null) {
+  const next = typeof token === 'string' ? token.trim() : '';
+  if (!next) return '';
+  if (!doc || isDefaultGlobalDoc(doc)) {
+    cachedPageToken = next;
+  }
+  const meta = doc?.querySelector?.('meta[name="miyoo-page-token"]');
+  if (meta && typeof meta.setAttribute === 'function') {
+    meta.setAttribute('content', next);
+  }
+  return next;
+}
+
+export function extractPageTokenFromHtml(html) {
+  if (typeof html !== 'string' || !html) return '';
+  const match = PAGE_TOKEN_META_RE.exec(html);
+  return match?.[1]?.trim() || '';
+}
+
+export function isPageTokenError(status, payload) {
+  if (status !== 403) return false;
+  const code = payload?.code;
+  return code === 'PAGE_TOKEN_INVALID' || code === 'PAGE_TOKEN_REQUIRED';
+}
+
+/**
+ * 静默向同源项目根路径拉取最新 HTML 壳以续签 `miyoo-page-token`（并发去重、失败闭环）。
+ * 严格保持同源与现有服务端鉴权边界，绝不引入免鉴权令牌接口。
+ */
+export async function refreshPageToken({
+  fetchImpl = typeof fetch === 'function' ? fetch : null,
+  pathname,
+  doc = typeof document !== 'undefined' ? document : null,
+} = {}) {
+  if (typeof fetchImpl !== 'function') return '';
+  const useSharedInflight = fetchImpl === (typeof fetch === 'function' ? fetch : null) && (!doc || isDefaultGlobalDoc(doc));
+  if (useSharedInflight && inflightTokenRefresh) {
+    return inflightTokenRefresh;
+  }
+  const task = (async () => {
+    try {
+      const response = await fetchImpl(projectUrl('/', pathname), {
+        method: 'GET',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { Accept: 'text/html' },
+      });
+      if (!response?.ok) return '';
+      if (response.redirected && typeof window !== 'undefined' && response.url) {
+        try {
+          if (new URL(response.url, window.location.href).origin !== window.location.origin) return '';
+        } catch {
+          return '';
+        }
+      }
+      const html = await response.text();
+      const nextToken = extractPageTokenFromHtml(html);
+      return nextToken ? setPageToken(nextToken, doc) : '';
+    } catch {
+      return '';
+    } finally {
+      if (useSharedInflight) inflightTokenRefresh = null;
+    }
+  })();
+  if (useSharedInflight) inflightTokenRefresh = task;
+  return task;
 }
 
 export function withPageTokenHeaders(headers = {}, doc) {

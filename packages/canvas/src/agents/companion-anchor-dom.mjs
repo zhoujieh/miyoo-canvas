@@ -277,6 +277,7 @@ export function measureDomAnchor({
   bridges = null,
   recentlyCreatedSceneId = null,
   sceneEntryVisible = false,
+  suppressEmptySceneEntry = false,
   canCollaborateAgent = true,
   mode = 'preview',
   anchorStore = null,
@@ -424,9 +425,10 @@ export function measureDomAnchor({
     }
   }
 
-  // 6) 0 画板空场景、刚新建场景失焦、或显式激活的场景级入口（当前场景已有场景级头像气泡时让位不重叠）
+  // 6) 0 画板空场景、刚新建场景失焦、或显式激活的场景级入口（当前场景已有场景级头像气泡或已展示居中全局 Chat 时让位不重叠）
   if (currentSceneId && !String(currentSceneId).startsWith(':') && (sceneBoards.length === 0 || sceneEntryVisible)) {
     if (hasActiveScenePin) return null;
+    if (suppressEmptySceneEntry && sceneBoards.length === 0) return null;
     const sceneNavItemRect = measureSceneNavItemRect(currentSceneId);
     const hasBoards = sceneBoards.length > 0;
     return {

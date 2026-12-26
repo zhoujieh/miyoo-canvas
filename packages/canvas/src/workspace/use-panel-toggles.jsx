@@ -129,10 +129,6 @@ export function usePanelToggles({
     setInspectorOpen(next.open);
     setShowingBoard(next.showingBoard);
     setTitleFocusRequest(null);
-    if (inspectorPinned) {
-      setInspectorPinned(next.pinned);
-      try { storage?.setItem(inspectorPinKey, 'false'); } catch { /* 本机存储不可写时沿用会话状态。 */ }
-    }
     document.querySelector('.canvas-plane')?.focus({ preventScroll: true });
   }
 

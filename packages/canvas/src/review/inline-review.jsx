@@ -1,7 +1,7 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Glyph } from '../ui/icons';
 import { DropdownMenu, IconButton, Text, VStack } from '../ui/controls';
-import { ExpandingSurface, MotionList, Presence, useArrival, usePinLanding, usePointerMotion } from '../ui/motion';
+import { AnimatePresence, ExpandingSurface, MOTION_EASE, MotionList, Presence, motion, useArrival, usePinLanding, usePointerMotion, useReducedMotion } from '../ui/motion';
 import { PanelAlertDialog } from '../ui';
 import { useEscapeDismiss, useHoverIntent } from '../ui/use-overlay-dismiss';
 import { canVerifyItem } from '../inspector/change-sheet-model.mjs';
@@ -33,18 +33,16 @@ const repliesOf = note => (Array.isArray(note?.['x-replies'])
  * 评论工具激活时跟随指针的头像提示，固定屏幕尺寸且不遮挡落点本身。
  */
 export function CommentPointerAvatar({ visible, point, authorProfile }) {
-  const shellRef = useRef(null);
+  const shellRef = useRef(null), lastPointRef = useRef(null), reduced = Boolean(useReducedMotion());
   const active = Boolean(visible && point && Number.isFinite(point.x) && Number.isFinite(point.y));
+  if (active) lastPointRef.current = point;
+  const renderPoint = active ? point : lastPointRef.current;
   usePointerMotion(shellRef, active ? point : null, active);
-  if (!active) return null;
   const author = resolveAuthorIdentity({ author: authorProfile?.name }, authorProfile);
-  return <div className="canvas-screen-pin-pointer canvas-comment-pointer-avatar" aria-hidden="true"
-    data-testid="comment-pointer-avatar"
-    style={{ translate: `${point.x}px ${point.y}px` }}>
-    <div ref={shellRef} className="canvas-comment-pointer-shell">
-      <ReviewAvatar name={author.name} avatar={author.avatar} src={author.src} size={PIN_SIZE - 4} />
-    </div>
-  </div>;
+  const motionProps = reduced
+    ? { initial: { opacity: 0 }, animate: { opacity: 1, transition: { duration: 0.06 } }, exit: { opacity: 0, transition: { duration: 0.06 } } }
+    : { initial: { opacity: 0, scale: 0.76 }, animate: { opacity: 1, scale: 1, transition: { duration: 0.15, ease: MOTION_EASE.out } }, exit: { opacity: 0, scale: 0.82, transition: { duration: 0.11, ease: MOTION_EASE.in } } };
+  return <AnimatePresence>{active && renderPoint && <div key="comment-pointer-avatar" className="canvas-screen-pin-pointer canvas-comment-pointer-avatar" aria-hidden="true" data-testid="comment-pointer-avatar" style={{ translate: `${renderPoint.x}px ${renderPoint.y}px` }}><motion.div className="canvas-comment-pointer-motion" {...motionProps}><div ref={shellRef} className="canvas-comment-pointer-shell"><ReviewAvatar name={author.name} avatar={author.avatar} src={author.src} size={PIN_SIZE - 4} /></div></motion.div></div>}</AnimatePresence>;
 }
 
 /**

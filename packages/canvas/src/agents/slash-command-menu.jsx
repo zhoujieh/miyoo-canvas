@@ -21,6 +21,7 @@ import {
   prepareSlashCandidates,
   SLASH_ITEM_KINDS,
 } from './slash-command-model.mjs';
+import { scrollListActiveItemIntoView, shouldJumpHighlightPill } from './agent-launch-model.mjs';
 import '../ui/slash-command-menu.css';
 
 const EMPTY = Object.freeze([]);
@@ -34,56 +35,7 @@ export { handleSlashKeyDown };
  * 优先走滚动内容坐标系（offsetTop / offsetHeight / clientHeight），零 getBoundingClientRect 强制回流且天然免疫入场缩放。
  */
 export function scrollSlashActiveItemIntoView(listEl, activeIndex = 0) {
-  if (!listEl) return false;
-  if (activeIndex <= 0) {
-    if (listEl.scrollTop !== 0) listEl.scrollTop = 0;
-    return true;
-  }
-  const activeEl = listEl.querySelector?.('[data-active="true"]');
-  if (!activeEl) return false;
-  if (
-    activeEl.offsetParent === listEl
-    && Number.isFinite(activeEl.offsetTop)
-    && Number.isFinite(activeEl.offsetHeight)
-    && activeEl.offsetHeight > 0
-    && Number.isFinite(listEl.clientHeight)
-    && listEl.clientHeight > 0
-  ) {
-    const pad = 4;
-    const itemTop = activeEl.offsetTop;
-    const itemBottom = itemTop + activeEl.offsetHeight;
-    if (itemTop < listEl.scrollTop + pad) {
-      listEl.scrollTop = Math.max(0, itemTop - pad);
-      return true;
-    }
-    if (itemBottom > listEl.scrollTop + listEl.clientHeight - pad) {
-      listEl.scrollTop = itemBottom - listEl.clientHeight + pad;
-      return true;
-    }
-    return false;
-  }
-  const listRect = listEl.getBoundingClientRect?.();
-  const itemRect = activeEl.getBoundingClientRect?.();
-  if (listRect && itemRect && listRect.height > 0 && itemRect.height > 0) {
-    const scale = (Number.isFinite(listEl.clientHeight) && listEl.clientHeight > 0)
-      ? (listRect.height / listEl.clientHeight)
-      : 1;
-    const pad = 4 * scale;
-    if (itemRect.top < listRect.top + pad) {
-      listEl.scrollTop -= (listRect.top + pad - itemRect.top) / scale;
-      return true;
-    }
-    if (itemRect.bottom > listRect.bottom - pad) {
-      listEl.scrollTop += (itemRect.bottom - (listRect.bottom - pad)) / scale;
-      return true;
-    }
-    return false;
-  }
-  if (typeof activeEl.scrollIntoView === 'function') {
-    activeEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    return true;
-  }
-  return false;
+  return scrollListActiveItemIntoView(listEl, activeIndex, { selector: '[data-active="true"]', pad: 4 }).scrolled;
 }
 
 /**
@@ -92,14 +44,15 @@ export function scrollSlashActiveItemIntoView(listEl, activeIndex = 0) {
 export function computeSlashMenuPortalPosition(
   anchorRect,
   viewport = { width: 1280, height: 720 },
-  { preferredPlacement = 'top', gap = 6, maxWidth = 320, minWidth = 240, viewportPadding = 12, flipThreshold = 240 } = {},
+  { preferredPlacement = 'top', gap = 6, maxWidth = Infinity, minWidth = 240, viewportPadding = 12, flipThreshold = 240 } = {},
 ) {
   if (!anchorRect || !Number.isFinite(anchorRect.left) || !Number.isFinite(anchorRect.top)) return null;
   const vpW = Number.isFinite(viewport?.width) && viewport.width > 0 ? viewport.width : 1280;
   const vpH = Number.isFinite(viewport?.height) && viewport.height > 0 ? viewport.height : 720;
-  const anchorWidth = Number.isFinite(anchorRect.width) && anchorRect.width > 0 ? anchorRect.width : maxWidth;
+  const resolvedMax = Number.isFinite(maxWidth) && maxWidth > 0 ? maxWidth : Infinity;
+  const anchorWidth = Number.isFinite(anchorRect.width) && anchorRect.width > 0 ? anchorRect.width : minWidth;
   const anchorBottom = Number.isFinite(anchorRect.bottom) ? anchorRect.bottom : anchorRect.top + (anchorRect.height || 0);
-  const width = Math.round(Math.min(maxWidth, Math.max(minWidth, anchorWidth), Math.max(160, vpW - viewportPadding * 2)));
+  const width = Math.round(Math.min(resolvedMax, Math.max(minWidth, anchorWidth), Math.max(160, vpW - viewportPadding * 2)));
   const spaceAbove = anchorRect.top - viewportPadding;
   const spaceBelow = vpH - anchorBottom - viewportPadding;
   let placement = preferredPlacement === 'bottom' ? 'bottom' : 'top';
@@ -302,6 +255,57 @@ export function useSlashCommandTrigger({
  *   连续长按 `ArrowUp` / `ArrowDown` 或鼠标悬停仅重绘受影响的两个菜单项，绝不触发父级胶囊/会话卡重渲染；
  * - 当传入 `anchorRef` 且运行于浏览器环境时，通过 `createPortal(..., document.body)` 脱离父层毛玻璃嵌套。
  */
+/**
+ * 统一绑定 `/` 斜杠命令菜单的关闭监听（对齐 `AgentPickerPopover`）：
+ * - 菜单外部 `pointerdown` / `contextmenu`（含点击回到输入框本体）立即关闭，且绝不 `preventDefault` 吞掉聚焦；
+ * - `focusin` 移出菜单与输入框、`window blur`（点击画板 iframe）、非菜单区 `wheel` 缩放/平移、`Escape` 均立即关闭。
+ */
+export function bindSlashMenuDismissListeners({
+  doc = typeof document !== 'undefined' ? document : null,
+  win = typeof window !== 'undefined' ? window : null,
+  menuRef = null,
+  inputRef = null,
+  onClose = null,
+} = {}) {
+  if (!doc || !win || typeof onClose !== 'function') return () => {};
+  const inMenu = target => Boolean(target && menuRef?.current?.contains?.(target));
+  const inInput = target => Boolean(target && inputRef?.current?.contains?.(target));
+  const onOutsidePointer = event => {
+    if (inMenu(event?.target)) return;
+    onClose('outside');
+  };
+  const onFocusIn = event => {
+    if (inMenu(event?.target) || inInput(event?.target)) return;
+    onClose('outside');
+  };
+  const onWindowBlur = () => onClose('outside');
+  const onWheel = event => {
+    if (inMenu(event?.target)) return;
+    onClose('outside');
+  };
+  const onKeyDown = event => {
+    if (event?.key === 'Escape') {
+      event.preventDefault?.();
+      event.stopPropagation?.();
+      onClose('escape');
+    }
+  };
+  doc.addEventListener('pointerdown', onOutsidePointer, true);
+  doc.addEventListener('contextmenu', onOutsidePointer, true);
+  doc.addEventListener('focusin', onFocusIn, true);
+  doc.addEventListener('keydown', onKeyDown, true);
+  win.addEventListener('blur', onWindowBlur);
+  win.addEventListener('wheel', onWheel, true);
+  return () => {
+    doc.removeEventListener('pointerdown', onOutsidePointer, true);
+    doc.removeEventListener('contextmenu', onOutsidePointer, true);
+    doc.removeEventListener('focusin', onFocusIn, true);
+    doc.removeEventListener('keydown', onKeyDown, true);
+    win.removeEventListener('blur', onWindowBlur);
+    win.removeEventListener('wheel', onWheel, true);
+  };
+}
+
 export const SlashCommandMenu = forwardRef(function SlashCommandMenu({
   items = EMPTY,
   activeIndex: controlledActiveIndex,
@@ -315,9 +319,11 @@ export const SlashCommandMenu = forwardRef(function SlashCommandMenu({
   emptyLabel = '未找到匹配的 Skill 或 MCP',
   className = '',
   anchorRef = null,
+  inputRef = null,
   portal = true,
 }, ref) {
   const reduced = Boolean(useReducedMotion());
+  const menuRootRef = useRef(null);
   const listRef = useRef(null);
   const lastPointerPosRef = useRef({ x: null, y: null });
   const keyboardNavRef = useRef(false);
@@ -337,7 +343,7 @@ export const SlashCommandMenu = forwardRef(function SlashCommandMenu({
   const highlightY = useMotionValue(0);
   const highlightH = useMotionValue(0);
   const highlightOpacity = useMotionValue(0);
-  const highlightPositionedRef = useRef(false);
+  const highlightTrackRef = useRef({ index: null, top: null, scrollTop: 0 });
   const readAnchorPosition = useCallback(() => {
     if (!usePortal) return null;
     const el = anchorRef?.current;
@@ -447,25 +453,33 @@ export const SlashCommandMenu = forwardRef(function SlashCommandMenu({
 
   useIsomorphicLayoutEffect(() => {
     const listEl = listRef.current;
-    scrollSlashActiveItemIntoView(listEl, safeActiveIndex);
+    const { prevScrollTop, nextScrollTop } = scrollListActiveItemIntoView(listEl, safeActiveIndex, { selector: '[data-active="true"]', pad: 4 });
     const activeEl = listEl?.querySelector?.('[data-active="true"]');
     if (!listEl || !activeEl || activeEl.offsetParent !== listEl || !(activeEl.offsetHeight > 0)) {
       highlightOpacity.jump(0);
-      highlightPositionedRef.current = false;
+      highlightTrackRef.current = { index: null, top: null, scrollTop: nextScrollTop };
       return undefined;
     }
     listEl.dataset.hasPill = 'true';
     const nextTop = activeEl.offsetTop;
     const nextHeight = activeEl.offsetHeight;
-    if (!highlightPositionedRef.current || reduced) {
-      highlightPositionedRef.current = true;
-      highlightY.jump(nextTop);
-      highlightH.jump(nextHeight);
-      highlightOpacity.jump(1);
-      return undefined;
-    }
+    const prev = highlightTrackRef.current;
+    const shouldJump = shouldJumpHighlightPill({
+      prevIndex: prev.index,
+      nextIndex: safeActiveIndex,
+      prevTop: prev.top,
+      nextTop,
+      prevScrollTop,
+      nextScrollTop,
+      reduced,
+    });
+    highlightTrackRef.current = { index: safeActiveIndex, top: nextTop, scrollTop: nextScrollTop };
     highlightH.jump(nextHeight);
     highlightOpacity.jump(1);
+    if (shouldJump) {
+      highlightY.jump(nextTop);
+      return undefined;
+    }
     const anim = animateMotionValue(highlightY, nextTop, SLASH_HIGHLIGHT_SPRING);
     return () => anim?.stop?.();
   }, [safeActiveIndex, items, reduced, highlightY, highlightH, highlightOpacity]);
@@ -501,8 +515,18 @@ export const SlashCommandMenu = forwardRef(function SlashCommandMenu({
     ? { duration: MOTION_DURATION.reduced, ease: MOTION_EASE.out }
     : { duration: MOTION_DURATION.fast, ease: MOTION_EASE.out };
 
+  useEffect(() => {
+    if (!onClose) return undefined;
+    return bindSlashMenuDismissListeners({
+      menuRef: menuRootRef,
+      inputRef,
+      onClose: () => liveRef.current.onClose?.(),
+    });
+  }, [onClose, inputRef]);
+
   const menuNode = (
     <motion.div
+      ref={menuRootRef}
       className={['slash-command-menu', 'ui-glass', usePortal ? 'slash-command-menu--portal' : '', className].filter(Boolean).join(' ')}
       data-testid="slash-command-menu"
       data-placement={normalizedPlacement}

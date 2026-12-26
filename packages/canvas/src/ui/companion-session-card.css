@@ -249,6 +249,7 @@
   position: relative;
   display: flex;
   flex-direction: column;
+  gap: var(--spacing-sm);
   margin-inline: calc(-1 * var(--spacing-sm));
   margin-block-end: calc(-1 * var(--spacing-sm));
   padding: var(--spacing-sm) var(--spacing-lg) var(--spacing-lg);
@@ -338,6 +339,115 @@
 .csc-composer-input::placeholder {
   color: var(--colors-text-tertiary);
 }
+
+.companion-inline-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-xs) var(--spacing-sm) var(--spacing-xs) var(--spacing-md);
+  border: 0;
+  border-radius: var(--rounded-lg);
+  background: color-mix(in srgb, var(--colors-danger) 10%, transparent);
+  color: color-mix(in srgb, var(--colors-danger) 82%, var(--colors-text));
+  font: var(--typography-body-sm);
+  line-height: 1.4;
+}
+
+:root[data-theme="dark"] .companion-inline-error {
+  background: color-mix(in srgb, var(--colors-danger) 12%, transparent);
+  color: color-mix(in srgb, var(--colors-danger) 70%, var(--colors-text));
+}
+
+.companion-inline-error-body {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--spacing-xs);
+  min-inline-size: 0;
+  flex: 1 1 auto;
+}
+
+.companion-inline-error-icon {
+  flex: none;
+  margin-block-start: 2px;
+  color: inherit;
+}
+
+.companion-inline-error-text {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.companion-inline-error-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  flex: none;
+}
+
+.companion-inline-error .companion-inline-error-btn.ui-button {
+  border: 0;
+  padding-inline: var(--spacing-sm);
+  background-color: color-mix(in srgb, var(--colors-danger) 14%, transparent);
+  color: color-mix(in srgb, var(--colors-danger) 84%, var(--colors-text));
+}
+
+.companion-inline-error .companion-inline-error-btn.ui-button:not(:disabled, [aria-disabled="true"]):hover {
+  background-color: color-mix(in srgb, var(--colors-danger) 22%, transparent);
+  color: color-mix(in srgb, var(--colors-danger) 90%, var(--colors-text));
+}
+
+.companion-inline-error .companion-inline-error-btn.ui-button:not(:disabled, [aria-disabled="true"]):active {
+  background-color: color-mix(in srgb, var(--colors-danger) 28%, transparent);
+  color: color-mix(in srgb, var(--colors-danger) 92%, var(--colors-text));
+}
+
+.companion-inline-error .companion-inline-error-btn.ui-button:is(:disabled, [aria-disabled="true"]) {
+  background-color: color-mix(in srgb, var(--colors-danger) 8%, transparent);
+  color: color-mix(in srgb, var(--colors-danger) 42%, var(--colors-text-disabled));
+  cursor: not-allowed;
+}
+
+.companion-inline-error .companion-inline-error-dismiss.ui-icon-button {
+  border: 0;
+  background-color: transparent;
+  color: color-mix(in srgb, var(--colors-danger) 76%, var(--colors-text));
+}
+
+.companion-inline-error .companion-inline-error-dismiss.ui-icon-button:not(:disabled, [aria-disabled="true"]):hover {
+  background-color: color-mix(in srgb, var(--colors-danger) 14%, transparent);
+  color: color-mix(in srgb, var(--colors-danger) 88%, var(--colors-text));
+}
+
+.companion-inline-error .companion-inline-error-dismiss.ui-icon-button:not(:disabled, [aria-disabled="true"]):active {
+  background-color: color-mix(in srgb, var(--colors-danger) 22%, transparent);
+  color: color-mix(in srgb, var(--colors-danger) 92%, var(--colors-text));
+}
+
+:root[data-theme="dark"] .companion-inline-error .companion-inline-error-btn.ui-button {
+  background-color: color-mix(in srgb, var(--colors-danger) 14%, transparent);
+  color: color-mix(in srgb, var(--colors-danger) 74%, var(--colors-text));
+}
+
+:root[data-theme="dark"] .companion-inline-error .companion-inline-error-btn.ui-button:not(:disabled, [aria-disabled="true"]):hover {
+  background-color: color-mix(in srgb, var(--colors-danger) 22%, transparent);
+  color: color-mix(in srgb, var(--colors-danger) 82%, var(--colors-text));
+}
+
+:root[data-theme="dark"] .companion-inline-error .companion-inline-error-btn.ui-button:not(:disabled, [aria-disabled="true"]):active {
+  background-color: color-mix(in srgb, var(--colors-danger) 28%, transparent);
+  color: color-mix(in srgb, var(--colors-danger) 86%, var(--colors-text));
+}
+
+:root[data-theme="dark"] .companion-inline-error .companion-inline-error-dismiss.ui-icon-button {
+  color: color-mix(in srgb, var(--colors-danger) 68%, var(--colors-text));
+}
+
+:root[data-theme="dark"] .companion-inline-error .companion-inline-error-dismiss.ui-icon-button:not(:disabled, [aria-disabled="true"]):hover {
+  background-color: color-mix(in srgb, var(--colors-danger) 16%, transparent);
+  color: color-mix(in srgb, var(--colors-danger) 80%, var(--colors-text));
+}
+
 
 .csc-composer-input:disabled {
   color: var(--colors-text-disabled);

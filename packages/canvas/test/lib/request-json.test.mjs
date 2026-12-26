@@ -111,3 +111,68 @@ test('[鉴权] request-json：requestJson 与 requestJsonResponse 正确拼装�
     err => err.status === 422 && err.message === '字段缺失',
   );
 });
+
+test('[鉴权] request-json：403 PAGE_TOKEN_INVALID/REQUIRED 时自动静默续签令牌并重放 1 次，失败不死循环', async () => {
+  const makeMutableDoc = initial => {
+    let value = initial;
+    return {
+      getToken: () => value,
+      querySelector: selector => (selector === 'meta[name="miyoo-page-token"]'
+        ? {
+            getAttribute: name => (name === 'content' ? value : null),
+            setAttribute: (name, next) => { if (name === 'content') value = next; },
+          }
+        : null),
+    };
+  };
+
+  // 1) 第一次返回 PAGE_TOKEN_INVALID，静默拉取根 HTML 续签并无缝重放成功
+  const doc1 = makeMutableDoc('stale-token');
+  const calls1 = [];
+  const res1 = await requestJson('/api/changes/notify', {
+    method: 'POST',
+    pathname: '/shop-a/',
+    withPageToken: true,
+    doc: doc1,
+    body: { itemIds: ['it-1'] },
+    fetchImpl: async (url, init) => {
+      calls1.push({ url, method: init?.method, token: init?.headers?.['X-Miyoo-Page-Token'] });
+      if (url === '/shop-a/' && init?.method === 'GET') {
+        return { ok: true, status: 200, text: async () => '<html><head><meta name="miyoo-page-token" content="fresh-token-1"></head></html>' };
+      }
+      if (calls1.length === 1) {
+        return { ok: false, status: 403, json: async () => ({ code: 'PAGE_TOKEN_INVALID', message: '令牌过期' }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true, replayed: true }) };
+    },
+  });
+  assert.deepEqual(res1, { ok: true, replayed: true });
+  assert.equal(doc1.getToken(), 'fresh-token-1');
+  assert.deepEqual(calls1, [
+    { url: '/shop-a/api/changes/notify', method: 'POST', token: 'stale-token' },
+    { url: '/shop-a/', method: 'GET', token: undefined },
+    { url: '/shop-a/api/changes/notify', method: 'POST', token: 'fresh-token-1' },
+  ]);
+
+  // 2) 续签后仍返回 PAGE_TOKEN_REQUIRED，仅重试 1 次即抛出错误，绝不死循环
+  const doc2 = makeMutableDoc('');
+  let postCount = 0;
+  await assert.rejects(
+    () => requestJson('/api/changes/notify', {
+      method: 'POST',
+      pathname: '/',
+      withPageToken: true,
+      doc: doc2,
+      body: { itemIds: ['it-2'] },
+      fetchImpl: async (url, init) => {
+        if (url === '/' && init?.method === 'GET') {
+          return { ok: true, status: 200, text: async () => '<meta name="miyoo-page-token" content="still-bad">' };
+        }
+        postCount += 1;
+        return { ok: false, status: 403, json: async () => ({ code: 'PAGE_TOKEN_REQUIRED', message: '缺少令牌' }) };
+      },
+    }),
+    err => err.status === 403 && err.code === 'PAGE_TOKEN_REQUIRED',
+  );
+  assert.equal(postCount, 2);
+});

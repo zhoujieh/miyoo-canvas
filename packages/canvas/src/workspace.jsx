@@ -11,6 +11,7 @@ import { createBoardMoveCommand } from './history/canvas-commands.mjs';
 import { pruneDeliveredSheetCommands } from './history/comment-commands.mjs';
 import { mergeConnectedAndPresence } from './agents/agent-target.mjs';
 import { deriveWorkspaceAgentActivity } from './agents/agent-activity-selector.mjs';
+import { EmptyCanvasChatLanding, shouldShowEmptyCanvasChat } from './agents/empty-canvas-chat';
 import { EmptySceneAgentBanner } from './agents/empty-scene-agent-banner';
 import { useAgentSessionActions } from './agents/agent-session-manager';
 import { useAgentLaunch } from './agents/use-agent-launch';
@@ -88,13 +89,16 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
   }, []);
   const showTransientStatus = useCallback((message, durationMs = 3000) => {
     clearTimeout(statusTimerRef.current);
-    setBrowserStatus(message);
-    if (message && durationMs > 0) {
+    const normalized = (durationMs === 0 && typeof message === 'string' && message)
+      ? { text: message, kind: 'error', onClose: clearBrowserStatus }
+      : message;
+    setBrowserStatus(normalized);
+    if (normalized && durationMs > 0) {
       statusTimerRef.current = setTimeout(() => {
-        setBrowserStatus(prev => (prev === message ? '' : prev));
+        setBrowserStatus(prev => (prev === normalized ? '' : prev));
       }, durationMs);
     }
-  }, []);
+  }, [clearBrowserStatus]);
 
   const tabs = useWorkspaceTabs(TabRegistry);
   const canvasActive = tabs.active === canvasTabId;
@@ -484,6 +488,12 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
 
   const expandBoard = useExpandBoard({ data, model, scene, styles, history, patchDocument, locateBoard, changeMode, showTransientStatus });
   const companionSuppressedBoardIds = useMemo(() => new Set([...refreshingBoardIds, ...workspaceActivity.activeGlowBoardIds]), [refreshingBoardIds, workspaceActivity.activeGlowBoardIds]);
+  const showEmptyCanvasChat = shouldShowEmptyCanvasChat({
+    entries,
+    scene,
+    canCollaborateAgent: capabilities.canCollaborateAgent,
+    isPublicReview,
+  });
   const companion = useCompanionWorkspace({
     canvasActive, overlays, connected, canCollaborateAgent: capabilities.canCollaborateAgent, isPublicReview, mode,
     current, scene, model, bridges, styles, review, changeSheet, mergedAgents,
@@ -491,6 +501,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     targetAgent: inspectorTargetAgent ?? commentTargetAgent,
     agentLaunch, storage: storage(), voice, selectedBoardIds, selectedSection,
     editingSceneId: sceneActions.editingSceneId, isSceneWorking: Boolean(workspaceActivity.sceneActivityById[current.id]?.active),
+    suppressEmptySceneEntry: showEmptyCanvasChat,
     settledSceneIds: workspaceActivity.settledSceneIds,
     dispatchTargetItems, handleSelectTargetAgent, handleLaunchedSession, handleVerifyItem, locateBoard, cameraControlRef, showTransientStatus,
   });
@@ -525,6 +536,26 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
         inert={!canvasActive}>
         {voice.shouldShowBeacon(review.active) && <VoiceRecordingBeacon elapsedMs={voice.state.elapsedMs} onJumpBack={voice.jumpBack} />}
         {capabilities.canCollaborateAgent && <EmptySceneAgentBanner scene={scene} agents={workspaceActivity.emptySceneAgentsById[current.id]} canCollaborateAgent={capabilities.canCollaborateAgent} />}
+        <EmptyCanvasChatLanding
+          visible={showEmptyCanvasChat && canvasActive}
+          sceneId={current.id}
+          sceneTitle={current.title}
+          canCollaborateAgent={capabilities.canCollaborateAgent}
+          isPublicReview={isPublicReview}
+          agents={mergedAgents}
+          targetAgent={companion.sceneBoundAgent ?? inspectorTargetAgent ?? commentTargetAgent}
+          launchState={agentLaunch}
+          storage={storage()}
+          voice={voice}
+          promptVoiceResult={companion.promptVoiceResult}
+          onSelectSession={agent => handleSelectTargetAgent?.(agent, null)}
+          onConfirmLaunch={agentLaunch?.launchSession ? async cfg => {
+            const res = await agentLaunch.launchSession({ ...cfg, boardId: null, groupId: current?.id && !String(current.id).startsWith(':') ? current.id : null, groupTitle: current?.title ?? null });
+            if (res?.ok) handleLaunchedSession?.(res, null);
+            return res;
+          } : null}
+          onSubmitPrompt={companion.handleSubmitPrompt}
+        />
         <Canvas data={data} model={model} onChooseScene={chooseScene} scene={scene} agents={agents} connectedAgents={connectedAgents} derivedAgents={workspaceActivity.effectiveAgents} activeGlowBoardIds={workspaceActivity.activeGlowBoardIds}
             changeItems={changeSheet.state.items} changeBatches={workspaceActivity.effectiveChangeBatches} selected={selectedList}
             inspectedBoardId={inspectorOpen && showingBoard ? (selectedList.length >= 2 ? selectedList : (selected ?? selectedSection)) : null}

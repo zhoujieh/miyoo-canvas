@@ -199,26 +199,31 @@ test('#156 v 模式未选中元素或元素失焦时绝不自动弹出画板属�
 });
 
 test('[业务] #130L 属性面板默认固定右侧、加大与右上角工具栏间距，且样式检查器标题固定为「直接修改样式」', async () => {
-  // 1) 未手动取消固定时默认固定右侧，仅显式存储 'false' 时取消固定
-  const store = new Map();
+  // 1) 未手动取消固定时默认固定右侧，升级存储键避免老缓存 'miyoo-inspector-pinned=false' 污染，仅显式存储 v2='false' 时取消固定
+  assert.deepEqual(initialInspectorState({ hasBoard: true }), { pinned: true, open: true, showingBoard: true });
+  const floatingSource = readFileSync(path.join(canvasRoot, 'src/workspace/floating-panel.jsx'), 'utf8');
+  assert.ok(floatingSource.includes("export const inspectorPinKey = 'miyoo-inspector-pinned-v2';"));
+  const store = new Map([['miyoo-inspector-pinned', 'false']]);
   const storage = { getItem: k => (store.has(k) ? store.get(k) : null) };
-  assert.equal(readInspectorPinned(undefined, 'miyoo-inspector-pinned'), true);
-  assert.equal(readInspectorPinned(storage, 'miyoo-inspector-pinned'), true);
-  store.set('miyoo-inspector-pinned', 'true');
-  assert.equal(readInspectorPinned(storage, 'miyoo-inspector-pinned'), true);
-  store.set('miyoo-inspector-pinned', 'false');
-  assert.equal(readInspectorPinned(storage, 'miyoo-inspector-pinned'), false);
-  assert.equal(readInspectorPinned({ getItem() { throw new Error('denied'); } }, 'miyoo-inspector-pinned'), true);
+  assert.equal(readInspectorPinned(undefined, 'miyoo-inspector-pinned-v2'), true);
+  assert.equal(readInspectorPinned(storage, 'miyoo-inspector-pinned-v2'), true);
+  store.set('miyoo-inspector-pinned-v2', 'true');
+  assert.equal(readInspectorPinned(storage, 'miyoo-inspector-pinned-v2'), true);
+  store.set('miyoo-inspector-pinned-v2', 'false');
+  assert.equal(readInspectorPinned(storage, 'miyoo-inspector-pinned-v2'), false);
+  assert.equal(readInspectorPinned({ getItem() { throw new Error('denied'); } }, 'miyoo-inspector-pinned-v2'), true);
 
   const togglesSource = readFileSync(path.join(canvasRoot, 'src/workspace/use-panel-toggles.jsx'), 'utf8');
   assert.ok(togglesSource.includes('readInspectorPinned(storage, inspectorPinKey)'));
+  const closeBody = togglesSource.match(/function closeInspector\(\) \{([\s\S]*?)\n  \}/)?.[1] ?? '';
+  assert.equal(closeBody.includes('inspectorPinKey'), false, '关闭面板不应覆盖已固定的偏好');
 
   // 2) 右侧固定属性面板顶边与右侧均相对工具栏加大留白（--spacing-lg）
   const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');
   assert.match(workspaceCss, /\.desktop-panel--right\s*\{[^}]*--right-panel-top:\s*calc\(var\(--workspace-panel-start\)\s*\+\s*var\(--spacing-lg\)\)/);
   assert.match(workspaceCss, /\.desktop-panel--right\s*\{[^}]*right:\s*calc\(var\(--workspace-gutter\)\s*\+\s*var\(--spacing-lg\)\s*\+\s*var\(--workspace-toolbar-width\)/);
 
-  // 3) StyleInspector 标题固定显示「直接修改样式」，不再拼接选中元素长文本
+  // 3) StyleInspector 标题固定显示「直接修改样式」，不再拼接选中元素长文本或 tag/selector 副标题
   const { StyleInspector, STYLE_INSPECTOR_TITLE } = await loadBundledModule('src/inspector/style-inspector.jsx');
   assert.equal(STYLE_INSPECTOR_TITLE, '直接修改样式');
   const longText = '微信一键登录 手机号登录 邮箱登录 忘记密码 注册新账号';
@@ -237,5 +242,5 @@ test('[业务] #130L 属性面板默认固定右侧、加大与右上角工具�
   }));
   assert.ok(html.includes('直接修改样式'));
   assert.equal(html.includes(longText), false);
-  assert.ok(html.includes('div · .auth-box'));
+  assert.equal(html.includes('div · .auth-box'), false);
 });

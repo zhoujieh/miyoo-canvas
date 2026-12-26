@@ -137,6 +137,8 @@ export function createAgentLaunchHandlers({
   SessionApiError,
 }) {
   const inflightByClientKey = new Map();
+  let inflightCatalog = null;
+  const inflightModelsByAgent = new Map();
   const completedByClientKey = new Map();
   const launchedByClientKey = new Map();
 
@@ -169,7 +171,19 @@ export function createAgentLaunchHandlers({
     }
     const url = new URL(request.url || '/api/agents/orca-catalog', 'http://localhost');
     const force = url.searchParams.get('force') === '1' || url.searchParams.get('force') === 'true';
-    const result = await hostAdapter.getLaunchCapability({ projectDir, force, prewarm: true });
+    const runCatalog = () => hostAdapter.getLaunchCapability({ projectDir, force, prewarm: true });
+    let result;
+    if (!force && inflightCatalog) {
+      result = await inflightCatalog;
+    } else {
+      const pending = runCatalog();
+      if (!force) inflightCatalog = pending;
+      try {
+        result = await pending;
+      } finally {
+        if (inflightCatalog === pending) inflightCatalog = null;
+      }
+    }
     return {
       status: 200,
       body: {
@@ -179,6 +193,9 @@ export function createAgentLaunchHandlers({
         ...(result?.message ? { message: result.message } : {}),
         agents: Array.isArray(result?.agents) ? result.agents : [],
         defaultAgentId: result?.defaultAgentId ?? null,
+        modelsByAgent: (result?.modelsByAgent && typeof result.modelsByAgent === 'object' && !Array.isArray(result.modelsByAgent))
+          ? result.modelsByAgent
+          : {},
       },
     };
   }
@@ -205,7 +222,19 @@ export function createAgentLaunchHandlers({
       };
     }
     const force = url.searchParams.get('force') === '1' || url.searchParams.get('force') === 'true';
-    const result = await hostAdapter.listAgentModels({ agentId: agent, projectDir, force });
+    const modelKey = `${projectDir ?? ''}::${agent}`;
+    let result;
+    if (!force && inflightModelsByAgent.has(modelKey)) {
+      result = await inflightModelsByAgent.get(modelKey);
+    } else {
+      const pending = hostAdapter.listAgentModels({ agentId: agent, projectDir, force });
+      if (!force) inflightModelsByAgent.set(modelKey, pending);
+      try {
+        result = await pending;
+      } finally {
+        if (inflightModelsByAgent.get(modelKey) === pending) inflightModelsByAgent.delete(modelKey);
+      }
+    }
     return {
       status: 200,
       body: {

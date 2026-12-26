@@ -1,4 +1,6 @@
-import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
+import { isPageTokenError, projectUrl, refreshPageToken, withPageTokenHeaders } from '../canvas/project-path.mjs';
+
+export { isPageTokenError };
 
 /**
  * 组装 JSON 请求头：按需附带 Content-Type、If-Match 与 X-Miyoo-Page-Token。
@@ -54,10 +56,12 @@ export async function requestJsonResponse(targetPath, {
   body,
   etag,
   withPageToken = false,
+  autoRefreshPageToken = true,
   signal,
   doc,
   pathname,
   fetchImpl = fetch,
+  _pageTokenRetried = false,
 } = {}) {
   const hasJsonBody = body !== undefined;
   const resolvedHeaders = buildJsonHeaders({ headers, etag, hasJsonBody, withPageToken, doc });
@@ -76,6 +80,29 @@ export async function requestJsonResponse(targetPath, {
         ...(signal ? { signal } : {}),
       });
   const payload = await response.json().catch(() => ({}));
+  if (
+    withPageToken
+    && autoRefreshPageToken
+    && !_pageTokenRetried
+    && isPageTokenError(response.status, payload)
+  ) {
+    const refreshed = await refreshPageToken({ fetchImpl, pathname, doc });
+    if (refreshed) {
+      return requestJsonResponse(targetPath, {
+        method,
+        headers: { ...headers, 'X-Miyoo-Page-Token': refreshed },
+        body,
+        etag,
+        withPageToken,
+        autoRefreshPageToken,
+        signal,
+        doc,
+        pathname,
+        fetchImpl,
+        _pageTokenRetried: true,
+      });
+    }
+  }
   return { response, payload, ok: response.ok, status: response.status };
 }
 

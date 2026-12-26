@@ -117,7 +117,10 @@ test('[业务] preferences：键盘模态切换 → Space/Enter/Esc 不切 keybo
   assert.equal(doc.documentElement.dataset.inputModality, 'pointer', '文本输入内方向键不应触发 keyboard 模态');
 
   keydown({ key: 'Tab', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, target: { tagName: 'DIV' } });
-  assert.equal(doc.documentElement.dataset.inputModality, 'pointer', '全局收放面板纯 Tab 不应触发 keyboard 模态（#216）');
+  assert.equal(doc.documentElement.dataset.inputModality, 'keyboard', 'Tab 显式导航应触发 keyboard 模态');
+
+  markPointerModality(doc);
+  assert.equal(doc.documentElement.dataset.inputModality, 'pointer');
 
   keydown({ key: 'Tab', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, target: { tagName: 'TEXTAREA' } });
   assert.equal(doc.documentElement.dataset.inputModality, 'pointer', '输入框内纯 Tab 不应触发 keyboard 模态（#216）');
@@ -129,7 +132,7 @@ test('[业务] preferences：键盘模态切换 → Space/Enter/Esc 不切 keybo
   assert.equal(doc.documentElement.dataset.inputModality, 'pointer');
 
   keydown({ key: 'ArrowRight', metaKey: false, ctrlKey: false, altKey: false, target: { tagName: 'BUTTON' } });
-  assert.equal(doc.documentElement.dataset.inputModality, 'keyboard');
+  assert.equal(doc.documentElement.dataset.inputModality, 'pointer', '方向键不再切换为 keyboard 模态');
 
   pointerdown();
   assert.equal(doc.documentElement.dataset.inputModality, 'pointer');

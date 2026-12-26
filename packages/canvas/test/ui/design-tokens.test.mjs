@@ -78,15 +78,18 @@ test('组件真实选择器沿用尺寸变量，拒绝写死或脱离栅格', ()
   }
 });
 
-test('面板头实际高度和工作区起始偏移是两个不同尺寸', () => {
+test('面板头高度为最小 48px 并保留舒适上下留白，工作区起始偏移沿用 --panel-header-height', () => {
   const workspace = css('workspace.css');
   function verify(ui, tokens, shell) {
-    assert.equal(declarations(ui, '.ui-panel-header').get('block-size'), '40px');
+    const header = declarations(ui, '.ui-panel-header');
+    assert.equal(header.get('block-size'), undefined);
+    assert.equal(header.get('min-block-size'), '48px');
+    assert.equal(header.get('padding-block'), 'var(--spacing-lg) var(--spacing-sm)');
     assert.equal(declarations(tokens, ':root').get('--panel-header-height'), '48px');
     assert.match(shell, /--workspace-panel-start:\s*calc\([^;]*var\(--panel-header-height\)/);
   }
   verify(primitives, source, workspace);
-  assert.throws(() => verify(primitives + '.ui-panel-header{block-size:48px}', source, workspace));
+  assert.throws(() => verify(primitives + '.ui-panel-header{block-size:40px}', source, workspace));
   assert.throws(() => verify(primitives, source.replace('--panel-header-height: 48px', '--panel-header-height: 40px'), workspace));
 });
 

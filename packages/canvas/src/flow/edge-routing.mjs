@@ -245,6 +245,39 @@ function spreadPortsAlongSpan(entries, minPos, maxPos, spacing = PORT_SPACING) {
     return;
   }
 
+  const pinnedEntries = entries.filter(e => e.pinned);
+  if (pinnedEntries.length > 0 && pinnedEntries.length < entries.length) {
+    const pinnedCoords = pinnedEntries.map(e => clampValue(e.desired, minPos, maxPos));
+    const pinnedWellSpaced = pinnedCoords.every((c, i) => i === 0 || c - pinnedCoords[i - 1] >= gap - 0.5);
+    if (pinnedWellSpaced) {
+      const taken = [...pinnedCoords];
+      for (const entry of entries) {
+        if (entry.pinned) {
+          entry.assigned = roundCoord(clampValue(entry.desired, minPos, maxPos));
+          continue;
+        }
+        const base = clampValue(entry.desired, minPos, maxPos);
+        const preferDown = entry.sortKey >= entry.desired;
+        let chosen = null;
+        const dirs = preferDown ? [1, -1] : [-1, 1];
+        for (const dir of dirs) {
+          for (let step = 0; step <= taken.length + 1; step++) {
+            const cand = roundCoord(base + dir * step * gap);
+            if (cand < minPos || cand > maxPos) break;
+            if (taken.every(t => Math.abs(cand - t) >= gap - 0.5)) {
+              chosen = cand;
+              break;
+            }
+          }
+          if (chosen !== null) break;
+        }
+        entry.assigned = chosen ?? roundCoord(base);
+        taken.push(entry.assigned);
+      }
+      return;
+    }
+  }
+
   const mean = entries.reduce((sum, item) => sum + item.desired, 0) / entries.length;
   const totalSpan = gap * (entries.length - 1);
   const start = clampValue(mean - totalSpan / 2, minPos, Math.max(minPos, maxPos - totalSpan));
@@ -405,6 +438,18 @@ function spreadSideBuckets(endpoints) {
     const item = endpoints[i];
     pushPort(item.source, item.sourceSide, item, true);
     pushPort(item.target, item.targetSide, item, false);
+  }
+  for (const bucket of sideBuckets.values()) {
+    for (const entry of bucket) {
+      const { item, isSource, verticalEdge } = entry;
+      if (!item.alignedParallel || item.corridor || item.source.id === item.target.id) continue;
+      const otherKey = isSource ? `${item.target.id}:${item.targetSide}` : `${item.source.id}:${item.sourceSide}`;
+      const otherBucket = sideBuckets.get(otherKey);
+      const axisAligned = verticalEdge
+        ? Math.abs(item.start.y - item.end.y) < 1
+        : Math.abs(item.start.x - item.end.x) < 1;
+      if (axisAligned && otherBucket?.length === 1) entry.pinned = true;
+    }
   }
   for (const bucket of sideBuckets.values()) finalizeBucket(bucket);
   for (let i = 0; i < endpoints.length; i++) rebuildAnchorLead(endpoints[i]);

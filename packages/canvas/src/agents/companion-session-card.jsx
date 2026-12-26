@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Button,
-  ChatComposerDrawer,
   ChatLayout,
   ChatMessage,
   ChatMessageBubble,
@@ -13,12 +12,12 @@ import {
   LibraryEmptyState,
   Markdown,
   Text,
-  Token,
 } from '../ui/controls';
 import { Glyph } from '../ui/icons';
 import { VoicePill } from '../ui/voice-pill';
 import {
   CAPSULE_SINGLE_LINE_HEIGHT,
+  CompanionContextDrawer,
   renderCompanionComposerBody,
   useComposerMultiline,
 } from '../ui/companion-composer';
@@ -26,8 +25,10 @@ import { isImeComposingKeyEvent } from '../review/annotation-input';
 import { relativeAnnotationTime } from '../review/annotation-time.mjs';
 import { AnimatePresence } from '../ui/motion';
 import { AgentPickerPopover } from './agent-picker-popover';
+import { isSameLaunchConfig, resolveInitialPickerView } from './agent-launch-model.mjs';
 import { AgentTargetIcon } from './agent-status-pill';
 import { CompanionAskUserCard } from './companion-ask-user-card';
+import { ChangeItemActionRow, CompanionInlineError, buildPendingLaunchDisplayAgent, launchPendingConfigIfNeeded } from './companion-inline-error';
 import { SlashCommandMenu, useSlashCommandTrigger } from './slash-command-menu';
 import { companionStreamStore, isAskVisibleForScene, useCompanionStreamStore } from './companion-stream-store.mjs';
 import {
@@ -142,6 +143,8 @@ export function CompanionSessionCard({
   skills = EMPTY, mcps = EMPTY, slashCandidates = null,
   onRemoveSkill = null, onRemoveMcp = null, onSelectSlashItem = null, onSlashOpenChange = null,
   slashMenu = null, renderSlashMenu = null, onInputKeyDown = null, inputCaretChange = null,
+  submitError = '', submitErrorCode = null, onRetrySubmit = null, onClearSubmitError = null,
+  onAskUserAnswered = null,
   store = companionStreamStore,
 }) {
   const [followUpText, setFollowUpText] = useState(() => String(initialFollowUpText ?? ''));
@@ -150,6 +153,8 @@ export function CompanionSessionCard({
   const [sending, setSending] = useState(false);
   const [composerPickerOpen, setComposerPickerOpen] = useState(false);
   const [composerPickerView, setComposerPickerView] = useState('sessions');
+  const [pendingLaunchConfig, setPendingLaunchConfig] = useState(null);
+  const [verifiedItemIds, setVerifiedItemIds] = useState(() => new Set());
   const layoutRef = useRef(null);
   const inputRef = useRef(null);
   const composerShellRef = useRef(null);
@@ -274,17 +279,34 @@ export function CompanionSessionCard({
     const map = new Map();
     for (const item of changeItems ?? EMPTY) {
       if (!item?.turnId) continue;
+      if (item.status === 'verified' || verifiedItemIds.has(item.id)) continue;
       const list = map.get(item.turnId) ?? [];
       list.push(item);
       map.set(item.turnId, list);
     }
     return map;
-  }, [changeItems]);
+  }, [changeItems, verifiedItemIds]);
 
   const fallbackFocusItems = useMemo(() => {
     if (focusTurnId && turns.some(t => t.turnId === focusTurnId)) return EMPTY;
-    return Array.isArray(focusItems) ? focusItems.filter(Boolean) : EMPTY;
-  }, [focusItems, focusTurnId, turns]);
+    return Array.isArray(focusItems)
+      ? focusItems.filter(item => item && item.status !== 'verified' && !verifiedItemIds.has(item.id))
+      : EMPTY;
+  }, [focusItems, focusTurnId, turns, verifiedItemIds]);
+
+  const handleVerifyItemWithHide = useCallback(async item => {
+    if (!item?.id || !onVerifyItem) return false;
+    const ok = await onVerifyItem(item);
+    if (ok !== false) {
+      setVerifiedItemIds(prev => {
+        if (prev.has(item.id)) return prev;
+        const next = new Set(prev);
+        next.add(item.id);
+        return next;
+      });
+    }
+    return ok;
+  }, [onVerifyItem]);
 
   const isAnyStreaming = useMemo(() => {
     const lastTurn = turns[turns.length - 1];
@@ -312,7 +334,15 @@ export function CompanionSessionCard({
     if ((!trimmed && !hasPendingStyles) || sending || !onSendFollowUp) return;
     setSending(true);
     try {
-      const ok = await onSendFollowUp(trimmed);
+      let targetAgentId = null;
+      if (pendingLaunchConfig?.agent && onCreateSession) {
+        const launched = await launchPendingConfigIfNeeded({ pendingLaunchConfig, onConfirmLaunch: onCreateSession, groupId: sceneId, groupTitle: sceneTitle });
+        if (!launched.ok) return;
+        targetAgentId = launched.agentId;
+        setPendingLaunchConfig(null);
+        setComposerPickerOpen(false);
+      }
+      const ok = await onSendFollowUp(trimmed, targetAgentId ? { targetAgentId } : undefined);
       if (ok !== false) {
         setFollowUpText('');
         inputCaretChange?.(0, '');
@@ -349,7 +379,7 @@ export function CompanionSessionCard({
       <AnimatePresence>
         {slash.slashOpen && (
           <SlashCommandMenu
-            key="slash-menu" ref={slash.menuRef} anchorRef={composerShellRef} items={slash.slashItems} selectedIds={selectedSlashIds}
+            key="slash-menu" ref={slash.menuRef} anchorRef={composerShellRef} inputRef={inputRef} items={slash.slashItems} selectedIds={selectedSlashIds}
             query={slash.query} resetKey={slash.slashSig} placement="top" onSelect={slash.handleChooseSlashItem} onClose={slash.closeSlashMenu}
           />
         )}
@@ -373,9 +403,21 @@ export function CompanionSessionCard({
     return categories.length === 1 ? categories[0] : '项上下文';
   }, [hasStyleContext, hasSelectedCaps]);
 
-  const linkedSession = activeSession && (activeSession.agentId || activeSession.brand || activeSession.name || activeSession.displayName)
-    ? activeSession
-    : null;
+  const handleComposerPickerViewChange = useCallback(nextView => {
+    if (nextView === 'sessions') setPendingLaunchConfig(null);
+    setComposerPickerView(nextView);
+  }, []);
+
+  const handleLaunchSelectionChange = useCallback(cfg => {
+    if (!cfg?.agent) return;
+    setPendingLaunchConfig(prev => (isSameLaunchConfig(prev, cfg) ? prev : cfg));
+  }, []);
+
+  const linkedSession = pendingLaunchConfig?.agent
+    ? buildPendingLaunchDisplayAgent(pendingLaunchConfig, launchState)
+    : (activeSession && (activeSession.agentId || activeSession.brand || activeSession.name || activeSession.displayName)
+      ? activeSession
+      : null);
 
   const followUpComposer = canCollaborateAgent && onSendFollowUp ? (
     <div
@@ -384,78 +426,31 @@ export function CompanionSessionCard({
       onCompositionEnd={() => setComposing(false)}
     >
       {resolvedSlashMenu}
+      <CompanionInlineError
+        message={submitError}
+        code={submitErrorCode}
+        disabled={sending}
+        onRetry={onRetrySubmit}
+        onDismiss={onClearSubmitError}
+      />
       <div
         className="csc-composer-stack"
         data-multiline={composerMultiline ? 'true' : undefined}
       >
-        {showContextDrawer && (
-          <ChatComposerDrawer
-            data-testid="companion-card-context-drawer"
-            className="csc-composer-drawer"
-            count={contextItemCount}
-            label={drawerLabel}
-            defaultIsCollapsed
-          >
-            {hasStyleDiffs && (
-              <span className="csc-drawer-group" data-testid="companion-style-diffs">
-                {normalizedStyleDiffs.map((diff, idx) => {
-                  const diffLabel = diff.before
-                    ? `${diff.label}: ${diff.before} → ${diff.after}`
-                    : `${diff.label}: ${diff.after}`;
-                  const singleRemovable = normalizedStyleDiffs.length === 1 && Boolean(onUndoPendingStyles);
-                  return (
-                    <Token
-                      key={`${diff.label}-${idx}`}
-                      size="sm"
-                      label={diffLabel}
-                      data-testid={singleRemovable ? 'companion-style-undo' : 'companion-style-diff-item'}
-                      isDisabled={sending}
-                      onRemove={singleRemovable ? () => { void onUndoPendingStyles(); } : undefined}
-                    />
-                  );
-                })}
-                {normalizedStyleDiffs.length > 1 && onUndoPendingStyles && (
-                  <Token
-                    size="sm"
-                    label="撤销"
-                    data-testid="companion-style-undo"
-                    isDisabled={sending}
-                    onClick={() => { void onUndoPendingStyles(); }}
-                  />
-                )}
-              </span>
-            )}
-            {hasStyleSummaryOnly && (
-              <Token
-                size="sm"
-                label={styleSummary}
-                data-testid={onUndoPendingStyles ? 'companion-style-undo' : undefined}
-                isDisabled={sending}
-                onRemove={onUndoPendingStyles ? () => { void onUndoPendingStyles(); } : undefined}
-              />
-            )}
-            {hasSelectedCaps && (
-              <span className="csc-drawer-group" data-testid="companion-card-active-chips">
-                {selectedSkills.map(id => (
-                  <Token
-                    key={`skill:${id}`}
-                    size="sm"
-                    label={`/${id}`}
-                    onRemove={onRemoveSkill ? () => onRemoveSkill(id) : undefined}
-                  />
-                ))}
-                {selectedMcps.map(id => (
-                  <Token
-                    key={`mcp:${id}`}
-                    size="sm"
-                    label={`MCP: ${id}`}
-                    onRemove={onRemoveMcp ? () => onRemoveMcp(id) : undefined}
-                  />
-                ))}
-              </span>
-            )}
-          </ChatComposerDrawer>
-        )}
+        <CompanionContextDrawer
+          testId="companion-card-context-drawer"
+          className="csc-composer-drawer"
+          styleDiffs={styleDiffs}
+          styleSummary={styleSummary}
+          selectedSkills={selectedSkills}
+          selectedMcps={selectedMcps}
+          disabled={sending}
+          defaultIsCollapsed
+          onUndoPendingStyles={onUndoPendingStyles}
+          onRemoveSkill={onRemoveSkill}
+          onRemoveMcp={onRemoveMcp}
+          activeChipsTestId="companion-card-active-chips"
+        />
         <div
           ref={composerShellRef}
           className="csc-composer-shell"
@@ -467,14 +462,20 @@ export function CompanionSessionCard({
           }}
         >
         <AgentPickerPopover
-          open={composerPickerOpen} anchorRef={composerShellRef} placement="above" alignment="start" matchAnchorWidth
+          open={composerPickerOpen} anchorRef={composerShellRef} triggerSelector='[data-testid="companion-followup-agent-trigger"]' showSubmitButton={false} placement="above" alignment="start" matchAnchorWidth
           testId="companion-followup-agent-popover" popoverClassName="companion-agent-popover"
-          view={composerPickerView} onViewChange={setComposerPickerView} launchState={launchState}
-          agents={agents} selectedAgentId={activeSession?.agentId ?? null} currentGroupId={sceneId} currentGroupTitle={sceneTitle}
+          view={composerPickerView} onViewChange={handleComposerPickerViewChange} launchState={launchState}
+          agents={agents} selectedAgentId={activeSession?.agentId ?? null} selectedLaunchConfig={pendingLaunchConfig} currentGroupId={sceneId} currentGroupTitle={sceneTitle}
           storage={storage} confirmLabel="开本场景新会话"
-          onSelectSession={agent => { onSelectSession?.(agent); setComposerPickerOpen(false); }}
+          onSelectionChange={handleLaunchSelectionChange}
+          onSelectSession={agent => { setPendingLaunchConfig(null); onSelectSession?.(agent); setComposerPickerOpen(false); }}
           onConfirmLaunch={onCreateSession ? async cfg => { const res = await onCreateSession(cfg); if (res?.ok) setComposerPickerOpen(false); return res; } : null}
-          onClose={() => setComposerPickerOpen(false)}
+          onClose={reason => {
+            setComposerPickerOpen(false);
+            if (reason === 'confirmed' && typeof requestAnimationFrame === 'function') {
+              requestAnimationFrame(() => inputRef.current?.focus?.({ preventScroll: true }));
+            }
+          }}
         />
         {renderCompanionComposerBody({
           className: 'csc-composer-grid',
@@ -497,9 +498,10 @@ export function CompanionSessionCard({
               onPointerDown={event => event.stopPropagation()}
               onClick={event => {
                 event.stopPropagation();
+                if (event.detail > 0) event.currentTarget?.blur?.();
                 setComposerPickerOpen(prev => {
                   const next = !prev;
-                  if (next) setComposerPickerView('sessions');
+                  if (next) setComposerPickerView(resolveInitialPickerView({ agents, launchAvailable: Boolean(launchState?.available), pendingLaunchConfig }));
                   return next;
                 });
               }}
@@ -708,7 +710,7 @@ export function CompanionSessionCard({
                               key={item.id}
                               item={item}
                               onRestoreAnchor={onRestoreAnchor}
-                              onVerifyItem={onVerifyItem}
+                              onVerifyItem={onVerifyItem ? handleVerifyItemWithHide : null}
                             />
                           ))}
                         </div>
@@ -728,14 +730,19 @@ export function CompanionSessionCard({
                         key={item.id}
                         item={item}
                         onRestoreAnchor={onRestoreAnchor}
-                        onVerifyItem={onVerifyItem}
+                        onVerifyItem={onVerifyItem ? handleVerifyItemWithHide : null}
                       />
                     ))}
                   </div>
                 )}
 
                 {visibleAsks.map(ask => (
-                  <CompanionAskUserCard key={ask.askId} ask={ask} store={store} />
+                  <CompanionAskUserCard
+                    key={ask.askId}
+                    ask={ask}
+                    store={store}
+                    onAnswered={onAskUserAnswered ? (askId, res) => onAskUserAnswered(askId, res, visibleAsks) : null}
+                  />
                 ))}
               </div>
             )}
@@ -744,53 +751,5 @@ export function CompanionSessionCard({
         </ChatLayout>
       </div>
     </section>
-  );
-}
-
-const VERIFY_CONFIRM_COPY = '请确认此改动是否验收通过？';
-
-function ChangeItemActionRow({ item, onRestoreAnchor, onVerifyItem }) {
-  const [verifying, setVerifying] = useState(false);
-  const isDone = item.status === 'done' || item.status === 'replied';
-  return (
-    <div className="csc-change-row" data-change-item-id={item.id} data-status={item.status}>
-      <span className="csc-change-label">
-        {VERIFY_CONFIRM_COPY}
-      </span>
-      <span className="csc-change-actions">
-        {onRestoreAnchor && (item.anchor || item.selector) && (
-          <IconButton
-            size="sm"
-            variant="ghost"
-            className="csc-change-restore-btn"
-            label="回到现场"
-            tooltip="回到现场"
-            data-testid="companion-restore-anchor"
-            icon={<Glyph name="Crosshair" size={13} />}
-            onClick={() => onRestoreAnchor(item)}
-          />
-        )}
-        {isDone && onVerifyItem && (
-          <Button
-            size="sm"
-            variant="secondary"
-            className="csc-change-verify-btn"
-            label="验收通过"
-            isLoading={verifying}
-            data-testid="companion-verify-item"
-            onClick={async event => {
-              event.stopPropagation();
-              if (verifying) return;
-              setVerifying(true);
-              try {
-                await onVerifyItem(item);
-              } finally {
-                setVerifying(false);
-              }
-            }}
-          />
-        )}
-      </span>
-    </div>
   );
 }

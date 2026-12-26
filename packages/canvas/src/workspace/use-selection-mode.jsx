@@ -207,7 +207,7 @@ export function useSelectionMode({
       });
       if (!result?.ok) {
         setDirectPrompt(prev => (prev && prev.boardId === prompt.boardId ? { ...prev, busy: false } : prev));
-        showTransientStatus(result?.message || result?.error || '接入画布代理失败，请检查本机服务后重试', 4000);
+        showTransientStatus(result?.message || result?.error || '接入画布代理失败，请检查本机服务后重试', 0);
         return;
       }
       const proxyOrigin = result.service?.proxyOrigin;
@@ -229,7 +229,7 @@ export function useSelectionMode({
       actionsRef.current.setInspectorOpen?.(false);
     } catch {
       setDirectPrompt(prev => (prev && prev.boardId === prompt.boardId ? { ...prev, busy: false } : prev));
-      showTransientStatus('接入画布代理失败，请检查画板服务连接', 4000);
+      showTransientStatus('接入画布代理失败，请检查画板服务连接', 0);
     }
   }, [cameraSession, data.scope, initialCspFrameOrigins, refreshData, sessionStorage, showTransientStatus]);
 
