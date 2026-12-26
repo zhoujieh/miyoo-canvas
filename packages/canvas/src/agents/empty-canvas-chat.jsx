@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, MOTION_DURATION, MOTION_EASE, motion, useReducedMotion } from '../ui/motion';
 import { MiyooAvatar } from '../ui/miyoo-avatar';
 import { CompanionCapsule } from './companion-capsule';
-import { resolveSubmitOutcome } from './companion-inline-error';
+import { buildPendingLaunchDisplayAgent, launchPendingConfigIfNeeded, resolveSubmitOutcome } from './companion-inline-error';
 import { COMPANION_ANCHOR_KINDS, shouldPromptAgentPickOnSubmit } from './companion-entry-model.mjs';
 import { SLASH_ITEM_KINDS } from './slash-command-model.mjs';
 import { companionStreamStore, useCompanionStreamStore } from './companion-stream-store.mjs';
@@ -59,6 +59,7 @@ export function EmptyCanvasChatLanding({
   const [selectedMcps, setSelectedMcps] = useState([]);
   const [agentPickerOpen, setAgentPickerOpen] = useState(false);
   const [agentPickerView, setAgentPickerView] = useState('sessions');
+  const [pendingLaunchConfig, setPendingLaunchConfig] = useState(null);
   const pendingSubmitRef = useRef(null);
   const lastFailedSubmitRef = useRef(null);
   const lastVoiceNonceRef = useRef(0);
@@ -116,8 +117,25 @@ export function EmptyCanvasChatLanding({
   const handleSubmit = async (submittedValue = text, options = null) => {
     const resolvedText = String(submittedValue ?? text ?? '').trim();
     if (submitting || !resolvedText || !onSubmitPrompt) return;
-    const overrideAgentId = options?.targetAgentId ?? null;
-    if (!overrideAgentId && shouldPromptAgentPickOnSubmit({ targetAgent, agents, launchState })) {
+    let overrideAgentId = options?.targetAgentId ?? null;
+    if (!overrideAgentId && pendingLaunchConfig?.agent && onConfirmLaunch) {
+      setSubmitting(true);
+      setSubmitError(null);
+      try {
+        const launched = await launchPendingConfigIfNeeded({ pendingLaunchConfig, onConfirmLaunch, groupId: sceneId, groupTitle: sceneTitle });
+        if (!launched.ok) {
+          lastFailedSubmitRef.current = { value: resolvedText, options };
+          setSubmitError({ message: launched.message, code: launched.code });
+          return;
+        }
+        overrideAgentId = launched.agentId;
+        setPendingLaunchConfig(null);
+        setAgentPickerOpen(false);
+      } catch (err) {
+        setSubmitError({ message: err?.message || '拉起新会话失败，请重试', code: err?.code ?? null });
+        return;
+      }
+    } else if (!overrideAgentId && shouldPromptAgentPickOnSubmit({ targetAgent, agents, launchState })) {
       pendingSubmitRef.current = resolvedText;
       setAgentPickerView(Array.isArray(agents) && agents.some(a => Boolean(a?.canWake)) ? 'sessions' : 'create');
       setAgentPickerOpen(true);
@@ -192,7 +210,7 @@ export function EmptyCanvasChatLanding({
                 slashCandidates={slashCandidates}
                 agents={agents}
                 sceneSessions={sceneSessions}
-                targetAgent={targetAgent}
+                targetAgent={pendingLaunchConfig?.agent ? buildPendingLaunchDisplayAgent(pendingLaunchConfig, launchState) : targetAgent}
                 launchState={launchState}
                 sceneId={sceneId}
                 sceneTitle={sceneTitle}
@@ -206,7 +224,9 @@ export function EmptyCanvasChatLanding({
                 agentPickerView={agentPickerView}
                 onAgentPickerViewChange={setAgentPickerView}
                 onAgentPickerOpenChange={handleAgentPickerOpenChange}
+                onSelectionChange={cfg => { if ((agentPickerView === 'create' || (!agents?.some?.(a => a?.canWake) && launchState?.available)) && cfg?.agent) setPendingLaunchConfig(cfg); }}
                 onSelectSession={agent => {
+                  setPendingLaunchConfig(null);
                   onSelectSession?.(agent);
                   const pending = pendingSubmitRef.current;
                   pendingSubmitRef.current = null;

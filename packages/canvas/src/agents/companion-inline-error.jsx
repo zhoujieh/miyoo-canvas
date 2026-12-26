@@ -28,10 +28,54 @@ export function resolveSubmitOutcome(result, capturedError = null, fallbackMessa
 }
 
 /**
+ * 从 `pendingLaunchConfig`（AgentPickerPopover `create` 视图实时选型）构建带 brand/name 的展示对象。
+ */
+export function buildPendingLaunchDisplayAgent(pendingLaunchConfig, launchState) {
+  if (!pendingLaunchConfig?.agent) return null;
+  const found = (launchState?.agents ?? []).find(a => a?.id === pendingLaunchConfig.agent);
+  return {
+    agentId: null,
+    brand: found?.brand ?? pendingLaunchConfig.agent,
+    displayName: found?.displayName || found?.name || pendingLaunchConfig.agent,
+    name: found?.name || found?.displayName || pendingLaunchConfig.agent,
+  };
+}
+
+/**
+ * 若存在有效的待拉起配置 `pendingLaunchConfig`，先拉起新会话并返回新 `agentId`（失败返回错误对象）。
+ */
+export async function launchPendingConfigIfNeeded({
+  pendingLaunchConfig,
+  onConfirmLaunch,
+  groupId = null,
+  groupTitle = null,
+} = {}) {
+  if (!pendingLaunchConfig?.agent || typeof onConfirmLaunch !== 'function') {
+    return { needed: false, ok: true, agentId: null };
+  }
+  const res = await onConfirmLaunch({
+    agent: pendingLaunchConfig.agent,
+    model: pendingLaunchConfig.model ?? null,
+    effort: pendingLaunchConfig.effort ?? null,
+    groupId: groupId && !String(groupId).startsWith(':') ? groupId : null,
+    groupTitle: groupTitle ?? null,
+  });
+  if (!res?.ok) {
+    return { needed: true, ok: false, message: res?.message || '拉起新会话失败，请重试', code: res?.code ?? null };
+  }
+  return {
+    needed: true,
+    ok: true,
+    agentId: res.agentId ?? res.agent?.agentId ?? res.session?.agentId ?? null,
+  };
+}
+
+/**
  * 执行一次随行 AI 追问提交并统一处理错误状态、草稿字段剥离与发送后收起逻辑。
  */
 export async function runCompanionFollowUpSubmit({
   followText,
+  targetAgentId = null,
   onSendFollowUp,
   selectedSkills,
   selectedMcps,
@@ -53,6 +97,7 @@ export async function runCompanionFollowUpSubmit({
       skills: selectedSkills,
       preferredMcps: selectedMcps,
       pendingStyleItemIds: state.pendingStyleItemIds ?? emptyList,
+      ...(targetAgentId ? { targetAgentId } : {}),
       onError: err => { capturedError = err; },
     });
   } catch (err) {

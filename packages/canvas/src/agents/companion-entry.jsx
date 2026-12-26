@@ -16,7 +16,7 @@ import { COMPANION_CHROME_SELECTORS, readCompanionChromeRects } from './companio
 import { AgentTargetIcon } from './agent-status-pill';
 import { CAPSULE_EXPANDED_WIDTH, CompanionCapsule, resolveLeadingIconMorph } from './companion-capsule';
 import { CompanionSessionCard } from './companion-session-card';
-import { resolveSubmitOutcome, runCompanionFollowUpSubmit } from './companion-inline-error';
+import { buildPendingLaunchDisplayAgent, launchPendingConfigIfNeeded, resolveSubmitOutcome, runCompanionFollowUpSubmit } from './companion-inline-error';
 import { SLASH_ITEM_KINDS } from './slash-command-model.mjs';
 import { companionStreamStore, isAskVisibleForScene, useCompanionStreamStore } from './companion-stream-store.mjs';
 import {
@@ -78,8 +78,8 @@ export function CompanionEntrySurface({
   const [selectedSkills, setSelectedSkills] = useState([]);
   const [selectedMcps, setSelectedMcps] = useState([]);
   const [submenuOpen, setSubmenuOpen] = useState(false);
-  const [agentPickerOpen, setAgentPickerOpen] = useState(false);
-  const [agentPickerView, setAgentPickerView] = useState('sessions');
+  const [agentPickerOpen, setAgentPickerOpen] = useState(false), [agentPickerView, setAgentPickerView] = useState('sessions');
+  const [pendingLaunchConfig, setPendingLaunchConfig] = useState(null);
   const [pillHovered, setPillHovered] = useState(false);
   const [capsuleMultiline, setCapsuleMultiline] = useState(false);
   const [morphing, setMorphing] = useState(false);
@@ -390,35 +390,33 @@ export function CompanionEntrySurface({
   const handleSubmit = async (submittedValue = text, options = null) => {
     const resolvedText = String(submittedValue ?? text ?? '').trim();
     if (submitting || (!resolvedText && !hasPendingStylesToSend) || !onSubmitPrompt) return;
-    const overrideAgentId = options?.targetAgentId ?? null;
-    if (!overrideAgentId && shouldPromptAgentPickOnSubmit({ targetAgent, agents, launchState })) {
+    let overrideAgentId = options?.targetAgentId ?? null;
+    if (!overrideAgentId && pendingLaunchConfig?.agent && onConfirmLaunch) {
+      setSubmitting(true); setSubmitError(null);
+      try {
+        const launched = await launchPendingConfigIfNeeded({ pendingLaunchConfig, onConfirmLaunch, groupId: sceneId, groupTitle: sceneTitle });
+        if (!launched.ok) { lastFailedSubmitRef.current = { kind: 'composer', value: resolvedText, options }; setSubmitError({ message: launched.message, code: launched.code }); return; }
+        overrideAgentId = launched.agentId; setPendingLaunchConfig(null); handleAgentPickerOpenChange(false);
+      } catch (err) { setSubmitError({ message: err?.message || '拉起新会话失败，请重试', code: err?.code ?? null }); return; }
+    } else if (!overrideAgentId && shouldPromptAgentPickOnSubmit({ targetAgent, agents, launchState })) {
       pendingSubmitRef.current = resolvedText;
       setAgentPickerView(Array.isArray(agents) && agents.some(a => Boolean(a?.canWake)) ? 'sessions' : 'create');
-      handleAgentPickerOpenChange(true);
-      return;
+      handleAgentPickerOpenChange(true); return;
     }
-    setSubmitting(true); setSubmitError(null);
-    let capturedError = null;
+    setSubmitting(true); setSubmitError(null); let capturedError = null;
     try {
       const result = await onSubmitPrompt({ text: resolvedText, skills: selectedSkills, preferredMcps: selectedMcps, targetAgentId: overrideAgentId ?? targetAgent?.agentId ?? null, anchor: state.anchor, pendingStyleItemIds: state.pendingStyleItemIds ?? EMPTY, onError: err => { capturedError = err; } });
       const outcome = resolveSubmitOutcome(result, capturedError);
       if (outcome.ok) {
         lastFailedSubmitRef.current = null; setSubmitError(null); setText(''); latestFreeDraftTextRef.current = '';
         if (pendingAskCount === 0) dispatch({ type: 'SUBMIT_SUCCESS' });
-      } else {
-        lastFailedSubmitRef.current = { kind: 'composer', value: resolvedText, options };
-        setSubmitError({ message: outcome.message, code: outcome.code });
-      }
-    } catch (err) {
-      lastFailedSubmitRef.current = { kind: 'composer', value: resolvedText, options };
-      setSubmitError({ message: err?.message || '发送失败，请稍后重试', code: err?.code ?? null });
-    } finally { setSubmitting(false); }
+      } else { lastFailedSubmitRef.current = { kind: 'composer', value: resolvedText, options }; setSubmitError({ message: outcome.message, code: outcome.code }); }
+    } catch (err) { lastFailedSubmitRef.current = { kind: 'composer', value: resolvedText, options }; setSubmitError({ message: err?.message || '发送失败，请稍后重试', code: err?.code ?? null }); } finally { setSubmitting(false); }
   };
 
   const handleCapsuleSelectSession = agent => {
-    onSelectSession?.(agent);
-    const pendingText = pendingSubmitRef.current;
-    pendingSubmitRef.current = null;
+    setPendingLaunchConfig(null); onSelectSession?.(agent);
+    const pendingText = pendingSubmitRef.current; pendingSubmitRef.current = null;
     if (pendingText !== null) void handleSubmit(pendingText, { targetAgentId: agent?.agentId ?? null });
   };
 
@@ -652,13 +650,14 @@ export function CompanionEntrySurface({
           styleSummary={state.styleSummary} styleDiffs={state.styleDiffs}
           onUndoPendingStyles={handleUndoStyles} onDeleteDraft={handleDeleteDraft}
           selectedSkills={selectedSkills} selectedMcps={selectedMcps} selectedSlashIds={selectedSlashIds}
-          skills={skills} mcps={mcps} slashCandidates={slashCandidates} agents={agents} sceneSessions={sceneSessions} targetAgent={targetAgent}
+          skills={skills} mcps={mcps} slashCandidates={slashCandidates} agents={agents} sceneSessions={sceneSessions} targetAgent={pendingLaunchConfig?.agent ? buildPendingLaunchDisplayAgent(pendingLaunchConfig, launchState) : targetAgent}
           launchState={launchState} sceneId={sceneId} sceneTitle={sceneTitle} storage={storage}
           voice={voice} promptVoicePhase={promptVoicePhase} activeDraftId={activeDraftId}
           autoFocus={!isHoverPreviewDraft && !isUnlockedPinHover} reduced={reduced}
           morphFromPill={!isPinPopover && iconMorph.direction === 'pill-to-plus'} morphSeq={stageTransition.seq}
           agentPickerOpen={agentPickerOpen} agentPickerView={agentPickerView}
           onAgentPickerViewChange={setAgentPickerView} onAgentPickerOpenChange={handleAgentPickerOpenChange}
+          onSelectionChange={cfg => { if ((agentPickerView === 'create' || (!agents?.some?.(a => a?.canWake) && launchState?.available)) && cfg?.agent) setPendingLaunchConfig(cfg); }}
           onSlashOpenChange={handleSlashOpenChange} onMultilineChange={setCapsuleMultiline}
           onComposingChange={setComposing} onInputFocusChange={handleCapsuleInputFocusChange}
           onSelectSession={handleCapsuleSelectSession} onConfirmLaunch={handleCapsuleConfirmLaunch}
@@ -687,7 +686,7 @@ export function CompanionEntrySurface({
             onRetrySubmit={() => { const last = lastFailedSubmitRef.current; if (last?.kind === 'followup' && onSendFollowUp) void runCompanionFollowUpSubmit({ followText: last.value, onSendFollowUp, selectedSkills, selectedMcps, state, isPinAnchor, isParkedPinDraft, pendingAskCount, lastFailedSubmitRef, setSubmitError, latestFreeDraftTextRef, dispatch, emptyList: EMPTY }); }}
             onClearSubmitError={() => { lastFailedSubmitRef.current = null; setSubmitError(null); }}
             onAskUserAnswered={(askId, _res, visibleAsks) => { if (!visibleAsks?.some?.(a => a?.askId && a.askId !== askId && a.status === 'pending')) dispatch({ type: 'SUBMIT_SUCCESS' }); }}
-            onSendFollowUp={onSendFollowUp ? followText => runCompanionFollowUpSubmit({ followText, onSendFollowUp, selectedSkills, selectedMcps, state, isPinAnchor, isParkedPinDraft, pendingAskCount, lastFailedSubmitRef, setSubmitError, latestFreeDraftTextRef, dispatch, emptyList: EMPTY }) : null}
+            onSendFollowUp={onSendFollowUp ? (followText, extra) => runCompanionFollowUpSubmit({ followText, targetAgentId: extra?.targetAgentId ?? null, onSendFollowUp, selectedSkills, selectedMcps, state, isPinAnchor, isParkedPinDraft, pendingAskCount, lastFailedSubmitRef, setSubmitError, latestFreeDraftTextRef, dispatch, emptyList: EMPTY }) : null}
             onRestoreAnchor={onRestoreAnchor} restoreNotice={restoreNotice} onVerifyItem={onVerifyItem}
             onCollapseToComposer={() => {
               if (isParkedPinDraft) setText(latestFreeDraftTextRef.current);

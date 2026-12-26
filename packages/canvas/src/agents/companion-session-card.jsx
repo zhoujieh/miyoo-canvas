@@ -27,7 +27,7 @@ import { AnimatePresence } from '../ui/motion';
 import { AgentPickerPopover } from './agent-picker-popover';
 import { AgentTargetIcon } from './agent-status-pill';
 import { CompanionAskUserCard } from './companion-ask-user-card';
-import { ChangeItemActionRow, CompanionInlineError } from './companion-inline-error';
+import { ChangeItemActionRow, CompanionInlineError, buildPendingLaunchDisplayAgent, launchPendingConfigIfNeeded } from './companion-inline-error';
 import { SlashCommandMenu, useSlashCommandTrigger } from './slash-command-menu';
 import { companionStreamStore, isAskVisibleForScene, useCompanionStreamStore } from './companion-stream-store.mjs';
 import {
@@ -152,6 +152,7 @@ export function CompanionSessionCard({
   const [sending, setSending] = useState(false);
   const [composerPickerOpen, setComposerPickerOpen] = useState(false);
   const [composerPickerView, setComposerPickerView] = useState('sessions');
+  const [pendingLaunchConfig, setPendingLaunchConfig] = useState(null);
   const [verifiedItemIds, setVerifiedItemIds] = useState(() => new Set());
   const layoutRef = useRef(null);
   const inputRef = useRef(null);
@@ -332,7 +333,15 @@ export function CompanionSessionCard({
     if ((!trimmed && !hasPendingStyles) || sending || !onSendFollowUp) return;
     setSending(true);
     try {
-      const ok = await onSendFollowUp(trimmed);
+      let targetAgentId = null;
+      if (pendingLaunchConfig?.agent && onCreateSession) {
+        const launched = await launchPendingConfigIfNeeded({ pendingLaunchConfig, onConfirmLaunch: onCreateSession, groupId: sceneId, groupTitle: sceneTitle });
+        if (!launched.ok) return;
+        targetAgentId = launched.agentId;
+        setPendingLaunchConfig(null);
+        setComposerPickerOpen(false);
+      }
+      const ok = await onSendFollowUp(trimmed, targetAgentId ? { targetAgentId } : undefined);
       if (ok !== false) {
         setFollowUpText('');
         inputCaretChange?.(0, '');
@@ -393,9 +402,11 @@ export function CompanionSessionCard({
     return categories.length === 1 ? categories[0] : '项上下文';
   }, [hasStyleContext, hasSelectedCaps]);
 
-  const linkedSession = activeSession && (activeSession.agentId || activeSession.brand || activeSession.name || activeSession.displayName)
-    ? activeSession
-    : null;
+  const linkedSession = pendingLaunchConfig?.agent
+    ? buildPendingLaunchDisplayAgent(pendingLaunchConfig, launchState)
+    : (activeSession && (activeSession.agentId || activeSession.brand || activeSession.name || activeSession.displayName)
+      ? activeSession
+      : null);
 
   const followUpComposer = canCollaborateAgent && onSendFollowUp ? (
     <div
@@ -445,7 +456,8 @@ export function CompanionSessionCard({
           view={composerPickerView} onViewChange={setComposerPickerView} launchState={launchState}
           agents={agents} selectedAgentId={activeSession?.agentId ?? null} currentGroupId={sceneId} currentGroupTitle={sceneTitle}
           storage={storage} confirmLabel="开本场景新会话"
-          onSelectSession={agent => { onSelectSession?.(agent); setComposerPickerOpen(false); }}
+          onSelectionChange={cfg => { if ((composerPickerView === 'create' || (!agents?.some?.(a => a?.canWake) && launchState?.available)) && cfg?.agent) setPendingLaunchConfig(cfg); }}
+          onSelectSession={agent => { setPendingLaunchConfig(null); onSelectSession?.(agent); setComposerPickerOpen(false); }}
           onConfirmLaunch={onCreateSession ? async cfg => { const res = await onCreateSession(cfg); if (res?.ok) setComposerPickerOpen(false); return res; } : null}
           onClose={() => setComposerPickerOpen(false)}
         />

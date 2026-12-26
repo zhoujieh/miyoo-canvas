@@ -108,6 +108,7 @@ export function CompanionCapsule({
   agentPickerView: agentPickerViewProp = null,
   onAgentPickerViewChange = null,
   onAgentPickerOpenChange = null,
+  onSelectionChange = null,
   onSlashOpenChange = null,
   onMultilineChange = null,
   onComposingChange = null,
@@ -406,6 +407,7 @@ export function CompanionCapsule({
           currentGroupTitle={sceneTitle}
           storage={storage}
           confirmLabel="新建并设为当前"
+          onSelectionChange={onSelectionChange}
           onSelectSession={agent => {
             onSelectSession?.(agent);
             onAgentPickerOpenChange?.(false);

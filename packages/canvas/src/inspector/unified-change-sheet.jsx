@@ -114,6 +114,7 @@ export function UnifiedChangeSheet({
   const [confirmClear, setConfirmClear] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerView, setPickerView] = useState('sessions');
+  const [pendingLaunchConfig, setPendingLaunchConfig] = useState(null);
   const [pickerFocusNonce, setPickerFocusNonce] = useState(0);
   const sessionTriggerRef = useRef(null);
 
@@ -224,7 +225,6 @@ export function UnifiedChangeSheet({
           <AgentPickerPopover
             open={pickerOpen}
             anchorRef={sessionTriggerRef}
-            showSubmitButton={false}
             placement="above"
             alignment="start"
             matchAnchorWidth
@@ -292,7 +292,15 @@ export function UnifiedChangeSheet({
             aria-label="发送"
             sendIcon={<Glyph name="ArrowUp" size={18} />}
             isDisabled={Boolean(delivery.inFlight)}
-            onSend={() => handleDispatchToAgent(activeDispatchAgent, 'initial')}
+            onSend={() => {
+              if (pendingLaunchConfig?.agent && canLaunchInline) {
+                const cfg = pendingLaunchConfig;
+                setPendingLaunchConfig(null);
+                void handleLaunchAndDispatch({ agent: cfg.agent, model: cfg.model ?? null, effort: cfg.effort ?? null, groupId: currentGroupId, groupTitle: currentGroupTitle });
+              } else {
+                handleDispatchToAgent(activeDispatchAgent, 'initial');
+              }
+            }}
           />
         </Tooltip>
         <AgentPickerPopover
@@ -314,7 +322,9 @@ export function UnifiedChangeSheet({
           storage={storage}
           confirmLabel="新建并发送"
           canCreate={canLaunchInline}
+          onSelectionChange={cfg => { if (pickerView === 'create' && cfg?.agent) setPendingLaunchConfig(cfg); }}
           onSelectSession={agent => {
+            setPendingLaunchConfig(null);
             onSelectTargetAgent?.(agent);
             setPickerOpen(false);
           }}

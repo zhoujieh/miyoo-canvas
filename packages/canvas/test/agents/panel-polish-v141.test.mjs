@@ -255,3 +255,33 @@ test('[业务] #241 终极收口：键盘模态仅 Tab 触发、0 会话直进 c
   assert.match(toolbarHtml, /data-agent-picker-active-view="create"/);
   assert.match(toolbarHtml, /data-testid="agent-launch-submit"/);
 });
+
+test('[业务] pendingLaunchConfig 闭环：拉起新会话携带 model/effort 并返回新 agentId，且生成触发钮品牌展示', async () => {
+  const { buildPendingLaunchDisplayAgent, launchPendingConfigIfNeeded } = await loadBundledModule('src/agents/companion-inline-error.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const launchState = { agents: [{ id: 'claude', name: 'Claude Code', brand: 'claude' }] };
+  const cfg = { agent: 'claude', model: 'sonnet-4', effort: 'high' };
+
+  const display = buildPendingLaunchDisplayAgent(cfg, launchState);
+  assert.equal(display.brand, 'claude');
+  assert.equal(display.displayName, 'Claude Code');
+  assert.equal(buildPendingLaunchDisplayAgent(null, launchState), null);
+
+  const calls = [];
+  const res = await launchPendingConfigIfNeeded({
+    pendingLaunchConfig: cfg,
+    groupId: 'scene-1',
+    groupTitle: '首页',
+    onConfirmLaunch: async payload => {
+      calls.push(payload);
+      return { ok: true, agentId: 'sess-new-1' };
+    },
+  });
+  assert.deepEqual(calls, [{ agent: 'claude', model: 'sonnet-4', effort: 'high', groupId: 'scene-1', groupTitle: '首页' }]);
+  assert.deepEqual(res, { needed: true, ok: true, agentId: 'sess-new-1' });
+
+  const noop = await launchPendingConfigIfNeeded({ pendingLaunchConfig: null, onConfirmLaunch: async () => ({ ok: true }) });
+  assert.equal(noop.needed, false);
+});
