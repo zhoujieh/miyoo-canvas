@@ -199,17 +199,19 @@ test('#156 v 模式未选中元素或元素失焦时绝不自动弹出画板属�
 });
 
 test('[业务] #130L 属性面板默认固定右侧、加大与右上角工具栏间距，且样式检查器标题固定为「直接修改样式」', async () => {
-  // 1) 未手动取消固定时默认固定右侧，仅显式存储 'false' 时取消固定
+  // 1) 未手动取消固定时默认固定右侧，升级存储键避免老缓存 'miyoo-inspector-pinned=false' 污染，仅显式存储 v2='false' 时取消固定
   assert.deepEqual(initialInspectorState({ hasBoard: true }), { pinned: true, open: true, showingBoard: true });
-  const store = new Map();
+  const floatingSource = readFileSync(path.join(canvasRoot, 'src/workspace/floating-panel.jsx'), 'utf8');
+  assert.ok(floatingSource.includes("export const inspectorPinKey = 'miyoo-inspector-pinned-v2';"));
+  const store = new Map([['miyoo-inspector-pinned', 'false']]);
   const storage = { getItem: k => (store.has(k) ? store.get(k) : null) };
-  assert.equal(readInspectorPinned(undefined, 'miyoo-inspector-pinned'), true);
-  assert.equal(readInspectorPinned(storage, 'miyoo-inspector-pinned'), true);
-  store.set('miyoo-inspector-pinned', 'true');
-  assert.equal(readInspectorPinned(storage, 'miyoo-inspector-pinned'), true);
-  store.set('miyoo-inspector-pinned', 'false');
-  assert.equal(readInspectorPinned(storage, 'miyoo-inspector-pinned'), false);
-  assert.equal(readInspectorPinned({ getItem() { throw new Error('denied'); } }, 'miyoo-inspector-pinned'), true);
+  assert.equal(readInspectorPinned(undefined, 'miyoo-inspector-pinned-v2'), true);
+  assert.equal(readInspectorPinned(storage, 'miyoo-inspector-pinned-v2'), true);
+  store.set('miyoo-inspector-pinned-v2', 'true');
+  assert.equal(readInspectorPinned(storage, 'miyoo-inspector-pinned-v2'), true);
+  store.set('miyoo-inspector-pinned-v2', 'false');
+  assert.equal(readInspectorPinned(storage, 'miyoo-inspector-pinned-v2'), false);
+  assert.equal(readInspectorPinned({ getItem() { throw new Error('denied'); } }, 'miyoo-inspector-pinned-v2'), true);
 
   const togglesSource = readFileSync(path.join(canvasRoot, 'src/workspace/use-panel-toggles.jsx'), 'utf8');
   assert.ok(togglesSource.includes('readInspectorPinned(storage, inspectorPinKey)'));
