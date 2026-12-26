@@ -230,10 +230,10 @@ export function AgentPickerPanel({
     document.addEventListener('keydown', onKeyDown, true); return () => document.removeEventListener('keydown', onKeyDown, true);
   }, [activeView, navCount, safeSessionIdx, labeledSessions, canCreate, hasActions, onSelectSession, onViewChange, sessionActions]);
   useEffect(() => {
-    if (activeView !== 'create' || !currentModels.length || typeof document === 'undefined') return undefined;
-    const onKeyDown = event => handleModelListKeyDown(event, { models: currentModels, activeIndex: activeModelIdx, onMove: idx => { modelKbNavRef.current = true; setPickedModelId(currentModels[idx]?.id ?? null); setSubmitError(''); } });
+    if (activeView !== 'create' || (!currentModels.length && effortOptions.length <= 1) || typeof document === 'undefined') return undefined;
+    const onKeyDown = event => handleModelListKeyDown(event, { models: currentModels, activeIndex: activeModelIdx, onMove: idx => { modelKbNavRef.current = true; setPickedModelId(currentModels[idx]?.id ?? null); setSubmitError(''); }, busy, effortOptions, effortValue: resolvedEffort, onEffortChange: val => { setPickedEffort(val); setSubmitError(''); } });
     document.addEventListener('keydown', onKeyDown, true); return () => document.removeEventListener('keydown', onKeyDown, true);
-  }, [activeView, currentModels, activeModelIdx]);
+  }, [activeView, currentModels, activeModelIdx, busy, effortOptions, resolvedEffort]);
   const handleSessionHover = (idx, e) => { const x = e?.clientX, y = e?.clientY, p = sessionLastPtrRef.current; if (p.x === x && p.y === y) return; const hadPrev = p.x !== null && p.y !== null; sessionLastPtrRef.current = { x, y }; if (sessionKbNavRef.current && !hadPrev) return; sessionKbNavRef.current = false; setActiveSessionIdx(idx); };
   const handleModelHover = (idx, e) => { const x = e?.clientX, y = e?.clientY, p = modelLastPtrRef.current; if (p.x === x && p.y === y) return; const hadPrev = p.x !== null && p.y !== null; modelLastPtrRef.current = { x, y }; if (modelKbNavRef.current && !hadPrev) return; modelKbNavRef.current = false; const next = currentModels[idx]; if (next?.id && next.id !== activeModelId) { setPickedModelId(next.id); setSubmitError(''); } };
   const showSecondarySwitch = allowSessionSwitch && labeledSessions.length > 0 && Boolean(onViewChange);

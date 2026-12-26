@@ -28,6 +28,21 @@ const READ_SRC_CALL_RE = /\breadFile(?:Sync)?\s*\([^;\n)]*(?:src\/|\.\.\/(?:pack
 const REGEX_ASSERT_RE = /assert\.(?:match|doesNotMatch)\s*\(|\.match\s*\(|\.test\s*\(/;
 const SKIP_ONLY_RE = /\b(?:test|it|describe)\s*\.\s*(?:skip|only)\s*\(/;
 const EXEMPT_SOURCE_READ_BASENAMES = new Set(['design-tokens.test.mjs']);
+const BARE_TAG_SELECTOR_RE = /^(?:button|a|input|span|div)$/i;
+const QUERY_FOCUS_CALL_RE = /\bquerySelector(?:All)?(?:\?\.)?\s*\(\s*(['"`])([^'"`]+)\1\s*\)[^;\n]{0,40}\.focus(?:\?\.)?\s*\(/g;
+
+export function findBareQueryFocusViolations(code, rel) {
+  const clean = code.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, ' ');
+  const found = [];
+  for (const match of clean.matchAll(QUERY_FOCUS_CALL_RE)) {
+    const rawSel = match[2];
+    const parts = rawSel.split(',').map(p => p.trim()).filter(Boolean);
+    if (parts.some(p => BARE_TAG_SELECTOR_RE.test(p))) {
+      found.push(`[J1 精确聚焦] 禁止 querySelector(...).focus() 使用裸标签或逗号回退到裸标签：${rel} -> "${rawSel}"`);
+    }
+  }
+  return found;
+}
 
 function collectPackageSrcFiles(rootDir, pkg) {
   const srcDir = path.join(rootDir, 'packages', pkg, 'src');
@@ -175,6 +190,9 @@ export function checkCodeRules(
     const declaredDeps = readDeclaredDeps(rootDir, pkg);
     for (const rel of collectPackageSrcFiles(rootDir, pkg)) {
       const code = readFileSync(path.join(rootDir, rel), 'utf8');
+      if (pkg === 'canvas' && /\.[cm]?[jt]sx?$/.test(rel)) {
+        errors.push(...findBareQueryFocusViolations(code, rel));
+      }
       let specs;
       try {
         specs = extractImportSpecifiers(code, rel);

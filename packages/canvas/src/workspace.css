@@ -750,8 +750,7 @@ html:not([data-input-modality="keyboard"]) .astryx-context-menu[aria-label="画�
   background-color: transparent !important;
 }
 html[data-input-modality="keyboard"] .astryx-context-menu[aria-label="画板操作"] [role="menuitem"]:focus {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: calc(-1 * var(--focus-outline-width));
+  outline: none;
 }
 
 /* Guides stay in viewport coordinates and use one physical pixel. */

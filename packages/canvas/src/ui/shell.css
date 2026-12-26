@@ -819,8 +819,7 @@ html[data-input-modality="keyboard"] :is(.ui-field, .ui-input, .canvas-token-sea
   color: var(--colors-text);
 }
 html[data-input-modality="keyboard"] .scene-nav-icon-trigger:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
+  outline: none;
 }
 .scene-icon-picker-grid {
   display: grid;

@@ -115,8 +115,7 @@
 }
 
 html[data-input-modality="keyboard"] .bm-section-head:focus-visible {
-  outline: 1px solid color-mix(in srgb, var(--bm-ink) 40%, transparent);
-  outline-offset: -1px;
+  outline: none;
 }
 
 .bm-section-title {
@@ -333,9 +332,9 @@ html[data-input-modality="keyboard"] .bm-section-head:focus-visible {
   cursor: pointer;
 }
 
-html[data-input-modality="keyboard"] .bm-item:focus-visible {
-  outline: 1px solid color-mix(in srgb, var(--bm-ink) 40%, transparent);
-  outline-offset: 1px;
+html[data-input-modality="keyboard"] .bm-item:focus-visible,
+html[data-input-modality="keyboard"] .bm-item-icon-slot .scene-nav-icon-trigger:focus-visible {
+  outline: none;
 }
 
 .bm-item-label {

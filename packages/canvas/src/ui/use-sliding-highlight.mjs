@@ -83,16 +83,35 @@ export function collectVisibleNavSceneIds(groups = [], collapsed = []) {
 }
 
 /**
- * 处理 `create` 视图模型列表键盘上下循环切换（不拦截 `EffortElasticSlider` 左右键与 `Enter` 表单提交）。
+ * 处理 `create` 视图模型列表键盘上下循环切换及左右键推理等级切换（不拦截滑杆焦点与 `Enter` 表单提交）。
  */
-export function handleModelListKeyDown(event, { models = [], activeIndex = 0, onMove = null } = {}) {
-  if (!event || event.metaKey || event.ctrlKey || event.altKey || !models.length) return false;
-  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return false;
-  if (event.target?.closest?.('[role="slider"], input, textarea, select')) return false;
-  event.preventDefault?.();
-  event.stopPropagation?.();
-  onMove?.(resolveNextListIndex(activeIndex, event.key, models.length));
-  return true;
+export function handleModelListKeyDown(event, {
+  models = [],
+  activeIndex = 0,
+  onMove = null,
+  busy = false,
+  effortOptions = [],
+  effortValue = null,
+  onEffortChange = null,
+} = {}) {
+  if (!event || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return false;
+  if (event.target?.closest?.('[role="slider"], .effort-elastic-track-hit, input, textarea, select')) return false;
+  if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && models.length) {
+    event.preventDefault?.();
+    event.stopPropagation?.();
+    onMove?.(resolveNextListIndex(activeIndex, event.key, models.length));
+    return true;
+  }
+  if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && !busy && effortOptions.length > 1 && typeof onEffortChange === 'function') {
+    event.preventDefault?.();
+    event.stopPropagation?.();
+    const cur = effortOptions.findIndex(opt => opt?.value === effortValue);
+    const safeCur = cur >= 0 ? cur : 0;
+    const next = Math.max(0, Math.min(effortOptions.length - 1, safeCur + (event.key === 'ArrowRight' ? 1 : -1)));
+    if (next !== safeCur) onEffortChange(effortOptions[next].value);
+    return true;
+  }
+  return false;
 }
 
 /**

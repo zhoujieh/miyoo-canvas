@@ -480,7 +480,7 @@ export function Scenes({
       onMove: (_idx, nextId) => {
         setHoverSceneId(nextId);
         const row = [...(navRef.current?.querySelectorAll?.('.bm-item-row') ?? [])].find(el => el.getAttribute('data-scene-order-id') === nextId);
-        row?.querySelector?.('button.bm-item-label, button')?.focus?.();
+        row?.querySelector?.('button.bm-item')?.focus?.({ preventScroll: true });
       },
       onSwitch: nextId => {
         const target = renderedGroups.flatMap(g => g.items).find(item => item.id === nextId);

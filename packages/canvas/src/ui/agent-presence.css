@@ -1139,9 +1139,11 @@ html[data-input-modality="keyboard"] .agent-picker-provider-btn:focus-visible {
   color: var(--colors-text);
   font-weight: 500;
 }
+.agent-picker-models-list[data-has-pill="true"] .agent-picker-model-item[data-selected="true"] {
+  background: transparent;
+}
 html[data-input-modality="keyboard"] .agent-picker-model-item:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -1px;
+  outline: none;
 }
 .agent-picker-model-label {
   min-inline-size: 0;
@@ -1373,7 +1375,8 @@ html[data-input-modality="keyboard"] .effort-elastic-track-hit:focus-visible {
 .agent-picker-session-row-wrap:hover {
   background: var(--fill-hover);
 }
-.agent-picker-session-rows[data-has-pill="true"] .agent-picker-session-row-wrap:hover:not([data-target-selected="true"]) {
+.agent-picker-session-rows[data-has-pill="true"] .agent-picker-session-row-wrap:hover:not([data-target-selected="true"]),
+.agent-picker-session-rows[data-has-pill="true"] .agent-picker-session-row-wrap[data-target-selected="true"] {
   background: transparent;
 }
 .agent-picker-session-row-wrap[data-target-selected="true"] {
@@ -1397,6 +1400,9 @@ html[data-input-modality="keyboard"] .effort-elastic-track-hit:focus-visible {
 }
 .agent-picker-session-row-wrap .agent-picker-session-row:is(:hover, :focus-visible, [data-highlighted], [data-target-selected="true"]) {
   background: transparent;
+}
+html[data-input-modality="keyboard"] .agent-picker-session-row:focus-visible {
+  outline: none;
 }
 .agent-picker-session-main {
   display: flex;
@@ -1493,8 +1499,7 @@ html[data-input-modality="keyboard"] .effort-elastic-track-hit:focus-visible {
   background: var(--fill-hover);
 }
 html[data-input-modality="keyboard"] .agent-picker-footer-action:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -1px;
+  outline: none;
 }
 .agent-picker-footer-action-icon {
   display: inline-flex;

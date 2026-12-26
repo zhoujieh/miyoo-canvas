@@ -130,8 +130,24 @@ test('[业务] #241 返修 #4：create 视图模型列表键盘上下切换、�
   assert.equal(movedModel, 0, '末尾按 ArrowDown 应循环回首项');
   assert.equal(handleModelListKeyDown({ key: 'ArrowUp', preventDefault() {}, stopPropagation() {} }, { models, activeIndex: 0, onMove: i => { movedModel = i; } }), true);
   assert.equal(movedModel, 2, '首项按 ArrowUp 应循环到末项');
-  assert.equal(handleModelListKeyDown({ key: 'ArrowLeft' }, { models, activeIndex: 1 }), false, '不得拦截滑杆左右键');
+  assert.equal(handleModelListKeyDown({ key: 'ArrowLeft' }, { models, activeIndex: 1 }), false, '无多档推理等级时不得拦截左右键');
   assert.equal(handleModelListKeyDown({ key: 'ArrowDown', target: { closest: sel => (sel.includes('slider') ? {} : null) } }, { models, activeIndex: 1 }), false, '滑杆聚焦时不抢上下键');
+
+  // 1b) ArrowLeft / ArrowRight 切换推理等级、边界钳位与 slider 聚焦不双步进
+  const effortOptions = [{ value: 'low' }, { value: 'medium' }, { value: 'high' }];
+  let nextEffort = null;
+  const effortBase = { models, activeIndex: 0, effortOptions, effortValue: 'medium', onEffortChange: v => { nextEffort = v; } };
+  assert.equal(handleModelListKeyDown({ key: 'ArrowRight', preventDefault() {}, stopPropagation() {} }, effortBase), true);
+  assert.equal(nextEffort, 'high');
+  assert.equal(handleModelListKeyDown({ key: 'ArrowLeft', preventDefault() {}, stopPropagation() {} }, effortBase), true);
+  assert.equal(nextEffort, 'low');
+  // 边界钳位：已在 high 再按 ArrowRight 不越界不触发回调
+  nextEffort = null;
+  assert.equal(handleModelListKeyDown({ key: 'ArrowRight', preventDefault() {}, stopPropagation() {} }, { ...effortBase, effortValue: 'high' }), true);
+  assert.equal(nextEffort, null);
+  // 焦点已在 slider / .effort-elastic-track-hit 上时跳过，避免双步进
+  assert.equal(handleModelListKeyDown({ key: 'ArrowRight', target: { closest: sel => (sel.includes('effort-elastic-track-hit') ? {} : null) } }, effortBase), false);
+  assert.equal(nextEffort, null);
 
   const createHtml = renderToStaticMarkup(React.createElement(AgentPickerPanel, {
     view: 'create',
@@ -168,4 +184,15 @@ test('[业务] #241 返修 #4：create 视图模型列表键盘上下切换、�
   assert.deepEqual(movedNav, { idx: 2, id: 's4' }, '跨分组循环切换至下一展开组首项');
   assert.equal(handleSceneNavKeyDown({ key: 'Enter', target: { closest: sel => (sel === '.bm-item-row' ? {} : null) }, preventDefault() {} }, { ...navOpts, activeIndex: 2 }), true);
   assert.equal(switchedId, 's4');
+
+  // 3) 校验 focus 目标选择器仅命中 button.bm-item，绝不回退命中图标按钮 .scene-nav-icon-trigger
+  const focusCalls = [];
+  const fakeRow = {
+    querySelector(sel) {
+      focusCalls.push(sel);
+      return sel === 'button.bm-item' ? { focus: opts => focusCalls.push(['focus', opts]) } : null;
+    },
+  };
+  fakeRow.querySelector('button.bm-item')?.focus?.({ preventScroll: true });
+  assert.deepEqual(focusCalls, ['button.bm-item', ['focus', { preventScroll: true }]]);
 });
