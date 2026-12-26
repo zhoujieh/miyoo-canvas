@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { checkCodeRules, codeRuleViolations } from './check-code-rules.mjs';
+import { checkAddedDiffRules, checkCodeRules, codeRuleViolations } from './check-code-rules.mjs';
 
 const repoRoot = fileURLToPath(new URL('../', import.meta.url));
 
@@ -151,4 +151,77 @@ test('check-code-rules：单向棘轮（--update 严禁新增 key 或上调阈�
     assert.equal(savedAllow.oversizedTests['packages/server/test/new-big.test.mjs'], 810);
     assert.equal(savedAllow.oversizedTests['packages/server/test/legacy.test.mjs'], 850);
   });
+});
+
+test('checkAddedDiffRules：拦截 4 类增量违规（只扫新增 + 行），放行合法改动与豁免文件', () => {
+  const astryxCls = '.astryx' + '-button';
+  const portA = '476' + '31';
+  const portB = '476' + '32';
+  const absHome = '/' + 'Users' + '/alice/demo.mjs';
+  const absTmp = '/' + 'private' + '/tmp/scratch.json';
+  const hexColor = '#' + 'ff00aa';
+  const radiusCss = 'border-' + 'radius: 8px;';
+  const radiusJsx = 'border' + "Radius: '12px'";
+  const promptText = '<div>' + 'prompt: hello</div>';
+  const longHash = 'a1b2c3d4' + 'e5f6a7b8' + 'c9d0e1f2';
+
+  const badDiff = [
+    '+++ b/packages/canvas/src/ui/custom.css',
+    '@@ -1,0 +1,2 @@',
+    `+${astryxCls} { display: flex; }`,
+    '+color: var(--colors-text);',
+    '+++ b/packages/server/test/port.test.mjs',
+    '@@ -1,0 +1,2 @@',
+    `+const p1 = ${portA};`,
+    `+const p2 = ${portB};`,
+    '+++ b/packages/server/src/path-leak.mjs',
+    '@@ -1,0 +1,2 @@',
+    `+const a = '${absHome}';`,
+    `+const b = '${absTmp}';`,
+    '+++ b/packages/canvas/src/inspector/card.jsx',
+    '@@ -1,0 +1,4 @@',
+    `+const color = '${hexColor}';`,
+    `+const style = { ${radiusJsx} };`,
+    `+const view = ${promptText};`,
+    `+const id = '${longHash}';`,
+    '+++ b/packages/canvas/src/inspector/card.css',
+    '@@ -1,0 +1,1 @@',
+    `+.card { ${radiusCss} }`,
+  ].join('\n');
+
+  const errors = checkAddedDiffRules(badDiff);
+  assert.ok(errors.some(e => e.includes('[私有样式覆盖]') && e.includes('custom.css:1')));
+  assert.ok(errors.some(e => e.includes('[固定预览端口]') && e.includes('port.test.mjs:1')));
+  assert.ok(errors.some(e => e.includes('[固定预览端口]') && e.includes('port.test.mjs:2')));
+  assert.ok(errors.some(e => e.includes('[本机绝对路径]') && e.includes('path-leak.mjs:1')));
+  assert.ok(errors.some(e => e.includes('[本机绝对路径]') && e.includes('path-leak.mjs:2')));
+  assert.ok(errors.some(e => e.includes('[画布硬编码色值]') && e.includes('card.jsx:1')));
+  assert.ok(errors.some(e => e.includes('[画布硬编码圆角]') && e.includes('card.jsx:2')));
+  assert.ok(errors.some(e => e.includes('[内部字段裸露]') && e.includes('card.jsx:3')));
+  assert.ok(errors.some(e => e.includes('[内部字段裸露]') && e.includes('card.jsx:4')));
+  assert.ok(errors.some(e => e.includes('[画布硬编码圆角]') && e.includes('card.css:1')));
+
+  // 正向放行：删除行/上下文行、tokens.css、fixture 文件、var(--radius-...)、动态端口 0、对象键 prompt:
+  const okDiff = [
+    '+++ b/packages/canvas/src/tokens.css',
+    '@@ -1,0 +1,2 @@',
+    `+--colors-accent: ${hexColor};`,
+    `+${radiusCss}`,
+    '+++ b/packages/canvas/src/fixtures/demo-fixture.mjs',
+    '@@ -1,0 +1,1 @@',
+    `+export const sampleColor = '${hexColor}';`,
+    '+++ b/packages/canvas/src/ui/ok.css',
+    '@@ -1,0 +1,2 @@',
+    `-${astryxCls} { display: block; }`,
+    '+.ok { border-radius: var(--radius-md); color: var(--colors-text); }',
+    '+++ b/packages/server/test/ok.test.mjs',
+    '@@ -1,0 +1,1 @@',
+    '+const port = 0;',
+    '+++ b/packages/canvas/src/ui/ok.jsx',
+    '@@ -1,0 +1,1 @@',
+    '+const payload = { prompt: userText };',
+  ].join('\n');
+
+  assert.deepEqual(checkAddedDiffRules(okDiff), []);
+  assert.deepEqual(checkAddedDiffRules(''), []);
 });

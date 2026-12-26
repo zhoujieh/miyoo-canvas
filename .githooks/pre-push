@@ -1,0 +1,36 @@
+#!/bin/sh
+# 仓内 Git pre-push Hook（全通道生效）：硬拦直推 main 与强推/非快进推送。
+set -eu
+
+ZERO_SHA="0000000000000000000000000000000000000000"
+
+# 1) 兼容直接传入 --force / -f / --force-with-lease 的调用或脚本实测
+for arg in "$@"; do
+  case "$arg" in
+    --force|--force-with-lease|-f)
+      echo "已拦截：禁止对仓库执行 git push --force / -f / --force-with-lease 强推。" >&2
+      exit 1
+      ;;
+  esac
+done
+
+# 2) 按 git pre-push 协议逐行读取 stdin：<local ref> <local sha> <remote ref> <remote sha>
+while read -r _local_ref local_sha remote_ref remote_sha; do
+  [ -n "${remote_ref:-}" ] || continue
+
+  # 硬拦直推或删除 main 分支
+  if [ "$remote_ref" = "refs/heads/main" ]; then
+    echo "已拦截：严禁直推 main 分支，请推送至短分支后合入。" >&2
+    exit 1
+  fi
+
+  # 硬拦非快进（force push / history rewrite）更新
+  if [ "${remote_sha:-$ZERO_SHA}" != "$ZERO_SHA" ] && [ "${local_sha:-$ZERO_SHA}" != "$ZERO_SHA" ]; then
+    if ! git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; then
+      echo "已拦截：检测到非快进更新（强推/改写历史），请改用快进推送或新开短分支。" >&2
+      exit 1
+    fi
+  fi
+done
+
+exit 0
