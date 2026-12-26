@@ -396,15 +396,16 @@ export function installAnchorsModule(ctx) {
         }
         const legacyTarget = anchor?.target ?? (anchor?.element ? { css: anchor.element.selector, tag: anchor.element.tag, text: anchor.element.text } : null);
         const el = resolve(legacyTarget) ?? ctx.resolveByFingerprint?.(anchor, { allowHidden: false }) ?? null;
+        const hasDeepDisclosure = Boolean(anchor?.overlay || anchor?.trail?.some(step => step?.replayable === true));
         if (!el) {
           // 仅明确属于未打开弹窗/深层步骤的元素上报 null（聚合到左上角待下钻）；普通当前页元素未命中时保留静态回退落点，避免抢占跨页下钻入口
-          const hasDeepDisclosure = Boolean(anchor?.overlay || anchor?.trail?.some(step => step?.replayable === true));
           if (hasDeepDisclosure) points[id] = null;
           continue;
         }
         const ptAnchor = anchor?.element?.point ?? anchor;
         const visiblePoint = point(el, ptAnchor);
-        points[id] = visiblePoint ? { x: visiblePoint.x, y: visiblePoint.y, width: innerWidth, height: innerHeight } : null;
+        if (visiblePoint) points[id] = { x: visiblePoint.x, y: visiblePoint.y, width: innerWidth, height: innerHeight };
+        else if (hasDeepDisclosure) points[id] = null;
       }
       const signature = `${route}::${JSON.stringify(points)}`;
       if (signature !== anchorSignature) {
