@@ -18,6 +18,7 @@ export function useSlidingHighlightPill({
   reduced = false,
   resetKey = '',
   visible = true,
+  autoScroll = true,
 }) {
   const x = useMotionValue(0);
   const y = useMotionValue(0);
@@ -41,10 +42,13 @@ export function useSlidingHighlightPill({
       return undefined;
     }
     let activeAnim = null;
-    const measure = allowAnimate => {
-      const { prevScrollTop, nextScrollTop } = scrollListActiveItemIntoView(listEl, activeIndex, { selector, pad });
+    const measure = (allowAnimate, allowScroll) => {
+      const currentScrollTop = Number.isFinite(listEl.scrollTop) ? listEl.scrollTop : 0;
+      const { prevScrollTop, nextScrollTop } = (autoScroll && allowScroll)
+        ? scrollListActiveItemIntoView(listEl, activeIndex, { selector, pad })
+        : { prevScrollTop: currentScrollTop, nextScrollTop: currentScrollTop };
       const activeEl = listEl.querySelector?.(selector);
-      if (!activeEl || activeEl.offsetParent !== listEl || !(activeEl.offsetHeight > 0)) {
+      if (!activeEl || activeEl.offsetParent !== listEl || !(activeEl.offsetHeight > 0) || !(activeEl.offsetWidth > 0)) {
         clearPill(nextScrollTop);
         return;
       }
@@ -52,7 +56,7 @@ export function useSlidingHighlightPill({
       const nextTop = activeEl.offsetTop;
       const nextHeight = activeEl.offsetHeight;
       const nextLeft = Number.isFinite(activeEl.offsetLeft) ? activeEl.offsetLeft : 0;
-      const nextWidth = Number.isFinite(activeEl.offsetWidth) && activeEl.offsetWidth > 0 ? activeEl.offsetWidth : 0;
+      const nextWidth = activeEl.offsetWidth;
       const prev = trackRef.current;
       const jump = !allowAnimate || shouldJumpHighlightPill({
         prevIndex: prev.index,
@@ -64,7 +68,8 @@ export function useSlidingHighlightPill({
         reduced,
       });
       trackRef.current = { index: activeIndex, top: nextTop, scrollTop: nextScrollTop, resetKey };
-      if (nextWidth > 0) { x.jump(nextLeft); w.jump(nextWidth); }
+      x.jump(nextLeft);
+      w.jump(nextWidth);
       h.jump(nextHeight);
       opacity.jump(1);
       activeAnim?.stop?.();
@@ -75,14 +80,14 @@ export function useSlidingHighlightPill({
         activeAnim = animateMotionValue(y, nextTop, PILL_SPRING);
       }
     };
-    measure(true);
-    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => measure(false)) : null;
+    measure(true, true);
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => measure(false, false)) : null;
     ro?.observe(listEl);
     return () => {
       ro?.disconnect?.();
       activeAnim?.stop?.();
     };
-  }, [listRef, activeIndex, itemCount, selector, pad, reduced, resetKey, visible, x, y, w, h, opacity]);
+  }, [listRef, activeIndex, itemCount, selector, pad, reduced, resetKey, visible, autoScroll, x, y, w, h, opacity]);
 
   return { x, y, width: w, height: h, opacity };
 }
@@ -122,7 +127,7 @@ export function handleModelListKeyDown(event, {
   if (!event || event.defaultPrevented || event.isComposing || event.nativeEvent?.isComposing || event.keyCode === 229) return false;
   if (event.metaKey || event.ctrlKey || event.altKey) return false;
   if (event.key === 'Enter' && !event.shiftKey) {
-    if (event.target?.closest?.('[data-testid="agent-picker-switch-sessions"], [data-testid="agent-link-existing-trigger"]')) return false;
+    if (event.target?.closest?.('[data-testid="agent-picker-switch-sessions"], [data-testid="agent-link-existing-trigger"], [data-testid="agent-launch-retry"], [data-testid="agent-launch-models-error"]')) return false;
     if (event.target?.closest?.('input, textarea, select') && !onConfirm && !onConfirmClose) return false;
     if (showSubmitButton || hasPendingSubmit) {
       if (!canConfirm || busy || typeof onConfirm !== 'function') return false;
@@ -131,7 +136,7 @@ export function handleModelListKeyDown(event, {
       onConfirm();
       return true;
     }
-    if (typeof onConfirmClose === 'function') {
+    if (canConfirm && !busy && typeof onConfirmClose === 'function') {
       event.preventDefault?.();
       event.stopPropagation?.();
       onConfirmClose();

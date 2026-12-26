@@ -251,6 +251,7 @@
 - `packages/canvas/src/agents/agent-catalog-adapter.mjs`
 - `packages/canvas/src/agents/agent-launch-model.mjs`
 - `packages/canvas/src/agents/agent-picker-popover.jsx`
+- `packages/canvas/src/agents/agent-picker-views.jsx`
 - `packages/canvas/src/agents/agent-send-picker.jsx`
 - `packages/canvas/src/agents/agent-toolbar-entry.jsx`
 - `packages/canvas/src/agents/effort-elastic-slider.jsx`

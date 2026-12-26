@@ -106,6 +106,8 @@ export function CompanionCapsule({
   morphSeq = 0,
   agentPickerOpen = false,
   agentPickerView: agentPickerViewProp = null,
+  hasPendingSubmit = false,
+  selectedLaunchConfig = null,
   onAgentPickerViewChange = null,
   onAgentPickerOpenChange = null,
   onSelectionChange = null,
@@ -393,6 +395,8 @@ export function CompanionCapsule({
           anchorRef={capsuleRef}
           triggerSelector='[data-testid="companion-agent-trigger"]'
           showSubmitButton={false}
+          hasPendingSubmit={hasPendingSubmit}
+          selectedLaunchConfig={selectedLaunchConfig}
           placement="above"
           alignment="start"
           matchAnchorWidth
@@ -418,7 +422,7 @@ export function CompanionCapsule({
             return res;
           } : null}
           onClose={reason => {
-            onAgentPickerOpenChange?.(false);
+            onAgentPickerOpenChange?.(false, reason);
             if (reason === 'confirmed' && typeof requestAnimationFrame === 'function') {
               requestAnimationFrame(() => inputRef.current?.focus?.({ preventScroll: true }));
             }

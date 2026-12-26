@@ -25,6 +25,7 @@ import { isImeComposingKeyEvent } from '../review/annotation-input';
 import { relativeAnnotationTime } from '../review/annotation-time.mjs';
 import { AnimatePresence } from '../ui/motion';
 import { AgentPickerPopover } from './agent-picker-popover';
+import { isSameLaunchConfig, resolveInitialPickerView } from './agent-launch-model.mjs';
 import { AgentTargetIcon } from './agent-status-pill';
 import { CompanionAskUserCard } from './companion-ask-user-card';
 import { ChangeItemActionRow, CompanionInlineError, buildPendingLaunchDisplayAgent, launchPendingConfigIfNeeded } from './companion-inline-error';
@@ -402,6 +403,16 @@ export function CompanionSessionCard({
     return categories.length === 1 ? categories[0] : '项上下文';
   }, [hasStyleContext, hasSelectedCaps]);
 
+  const handleComposerPickerViewChange = useCallback(nextView => {
+    if (nextView === 'sessions') setPendingLaunchConfig(null);
+    setComposerPickerView(nextView);
+  }, []);
+
+  const handleLaunchSelectionChange = useCallback(cfg => {
+    if (!cfg?.agent) return;
+    setPendingLaunchConfig(prev => (isSameLaunchConfig(prev, cfg) ? prev : cfg));
+  }, []);
+
   const linkedSession = pendingLaunchConfig?.agent
     ? buildPendingLaunchDisplayAgent(pendingLaunchConfig, launchState)
     : (activeSession && (activeSession.agentId || activeSession.brand || activeSession.name || activeSession.displayName)
@@ -453,10 +464,10 @@ export function CompanionSessionCard({
         <AgentPickerPopover
           open={composerPickerOpen} anchorRef={composerShellRef} triggerSelector='[data-testid="companion-followup-agent-trigger"]' showSubmitButton={false} placement="above" alignment="start" matchAnchorWidth
           testId="companion-followup-agent-popover" popoverClassName="companion-agent-popover"
-          view={composerPickerView} onViewChange={setComposerPickerView} launchState={launchState}
-          agents={agents} selectedAgentId={activeSession?.agentId ?? null} currentGroupId={sceneId} currentGroupTitle={sceneTitle}
+          view={composerPickerView} onViewChange={handleComposerPickerViewChange} launchState={launchState}
+          agents={agents} selectedAgentId={activeSession?.agentId ?? null} selectedLaunchConfig={pendingLaunchConfig} currentGroupId={sceneId} currentGroupTitle={sceneTitle}
           storage={storage} confirmLabel="开本场景新会话"
-          onSelectionChange={cfg => { if ((composerPickerView === 'create' || (!agents?.some?.(a => a?.canWake) && launchState?.available)) && cfg?.agent) setPendingLaunchConfig(cfg); }}
+          onSelectionChange={handleLaunchSelectionChange}
           onSelectSession={agent => { setPendingLaunchConfig(null); onSelectSession?.(agent); setComposerPickerOpen(false); }}
           onConfirmLaunch={onCreateSession ? async cfg => { const res = await onCreateSession(cfg); if (res?.ok) setComposerPickerOpen(false); return res; } : null}
           onClose={reason => {
@@ -490,7 +501,7 @@ export function CompanionSessionCard({
                 if (event.detail > 0) event.currentTarget?.blur?.();
                 setComposerPickerOpen(prev => {
                   const next = !prev;
-                  if (next) setComposerPickerView(agents.length > 0 ? 'sessions' : 'create');
+                  if (next) setComposerPickerView(resolveInitialPickerView({ agents, launchAvailable: Boolean(launchState?.available), pendingLaunchConfig }));
                   return next;
                 });
               }}

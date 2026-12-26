@@ -14,6 +14,7 @@ import { PIN_LIFECYCLES } from '../review/unified-avatar-pin-model.mjs';
 import { themeStore } from '../workspace/theme.mjs';
 import { COMPANION_CHROME_SELECTORS, readCompanionChromeRects } from './companion-anchor-dom.mjs';
 import { AgentTargetIcon } from './agent-status-pill';
+import { isSameLaunchConfig, resolveInitialPickerView } from './agent-launch-model.mjs';
 import { CAPSULE_EXPANDED_WIDTH, CompanionCapsule, resolveLeadingIconMorph } from './companion-capsule';
 import { CompanionSessionCard } from './companion-session-card';
 import { buildPendingLaunchDisplayAgent, launchPendingConfigIfNeeded, resolveSubmitOutcome, runCompanionFollowUpSubmit } from './companion-inline-error';
@@ -79,7 +80,7 @@ export function CompanionEntrySurface({
   const [selectedMcps, setSelectedMcps] = useState([]);
   const [submenuOpen, setSubmenuOpen] = useState(false);
   const [agentPickerOpen, setAgentPickerOpen] = useState(false), [agentPickerView, setAgentPickerView] = useState('sessions');
-  const [pendingLaunchConfig, setPendingLaunchConfig] = useState(null);
+  const [pendingLaunchConfig, setPendingLaunchConfig] = useState(null), [hasPendingSubmit, setHasPendingSubmit] = useState(false);
   const [pillHovered, setPillHovered] = useState(false);
   const [capsuleMultiline, setCapsuleMultiline] = useState(false);
   const [morphing, setMorphing] = useState(false);
@@ -362,16 +363,15 @@ export function CompanionEntrySurface({
   const handleSlashOpenChange = useCallback(nextOpen => {
     slashOpenRef.current = Boolean(nextOpen);
   }, []);
-  const handleAgentPickerOpenChange = useCallback(nextOpen => {
+  const handleAgentPickerOpenChange = useCallback((nextOpen, opts = null) => {
     const isOpen = Boolean(nextOpen);
-    if (!isOpen) pendingSubmitRef.current = null;
-    else if (agents.length === 0 && launchState?.available) setAgentPickerView('create');
+    if (!isOpen) { pendingSubmitRef.current = null; setHasPendingSubmit(false); }
+    else setAgentPickerView(opts?.view || resolveInitialPickerView({ agents, launchAvailable: Boolean(launchState?.available), pendingLaunchConfig }));
     submenuOpenRef.current = isOpen; setAgentPickerOpen(isOpen); setSubmenuOpen(isOpen);
-    if (isOpen && !dirtyLockedRef.current) {
-      dirtyLockedRef.current = true;
-      dispatch({ type: 'SET_DIRTY', patch: { hasOpenSubmenu: true } });
-    }
-  }, [dispatch]);
+    if (isOpen && !dirtyLockedRef.current) { dirtyLockedRef.current = true; dispatch({ type: 'SET_DIRTY', patch: { hasOpenSubmenu: true } }); }
+  }, [dispatch, agents, launchState?.available, pendingLaunchConfig]);
+  const handleAgentPickerViewChange = useCallback(nextView => { if (nextView === 'sessions') setPendingLaunchConfig(null); setAgentPickerView(nextView); }, []);
+  const handleLaunchSelectionChange = useCallback(cfg => { if (cfg?.agent) setPendingLaunchConfig(prev => (isSameLaunchConfig(prev, cfg) ? prev : cfg)); }, []);
   const handleCardDirtyChange = useCallback(patch => {
     if (patch && Object.prototype.hasOwnProperty.call(patch, 'hasOpenSubmenu')) submenuOpenRef.current = Boolean(patch.hasOpenSubmenu);
     const fullPatch = { hasInputFocus: false, isRecording: false, ...patch };
@@ -396,13 +396,12 @@ export function CompanionEntrySurface({
       setSubmitting(true); setSubmitError(null);
       try {
         const launched = await launchPendingConfigIfNeeded({ pendingLaunchConfig, onConfirmLaunch, groupId: sceneId, groupTitle: sceneTitle });
-        if (!launched.ok) { lastFailedSubmitRef.current = { kind: 'composer', value: resolvedText, options }; setSubmitError({ message: launched.message, code: launched.code }); return; }
+        if (!launched.ok) { lastFailedSubmitRef.current = { kind: 'composer', value: resolvedText, options }; setSubmitError({ message: launched.message, code: launched.code }); setSubmitting(false); return; }
         overrideAgentId = launched.agentId; setPendingLaunchConfig(null); handleAgentPickerOpenChange(false);
-      } catch (err) { setSubmitError({ message: err?.message || '拉起新会话失败，请重试', code: err?.code ?? null }); return; }
+      } catch (err) { setSubmitError({ message: err?.message || '拉起新会话失败，请重试', code: err?.code ?? null }); setSubmitting(false); return; }
     } else if (!overrideAgentId && shouldPromptAgentPickOnSubmit({ targetAgent, agents, launchState })) {
-      pendingSubmitRef.current = resolvedText;
-      setAgentPickerView(Array.isArray(agents) && agents.some(a => Boolean(a?.canWake)) ? 'sessions' : 'create');
-      handleAgentPickerOpenChange(true); return;
+      pendingSubmitRef.current = resolvedText; setHasPendingSubmit(true);
+      handleAgentPickerOpenChange(true, { view: Array.isArray(agents) && agents.some(a => Boolean(a?.canWake)) ? 'sessions' : 'create' }); return;
     }
     setSubmitting(true); setSubmitError(null); let capturedError = null;
     try {
@@ -417,7 +416,7 @@ export function CompanionEntrySurface({
 
   const handleCapsuleSelectSession = agent => {
     setPendingLaunchConfig(null); onSelectSession?.(agent);
-    const pendingText = pendingSubmitRef.current; pendingSubmitRef.current = null;
+    const pendingText = pendingSubmitRef.current; pendingSubmitRef.current = null; setHasPendingSubmit(false);
     if (pendingText !== null) void handleSubmit(pendingText, { targetAgentId: agent?.agentId ?? null });
   };
 
@@ -426,9 +425,8 @@ export function CompanionEntrySurface({
       const pendingText = pendingSubmitRef.current;
       const res = await onConfirmLaunch(cfg);
       if (res?.ok && pendingText !== null) {
-        pendingSubmitRef.current = null;
-        const launchedAgentId = res.agentId ?? res.agent?.agentId ?? res.session?.agentId ?? null;
-        void handleSubmit(pendingText, { targetAgentId: launchedAgentId });
+        pendingSubmitRef.current = null; setHasPendingSubmit(false);
+        void handleSubmit(pendingText, { targetAgentId: res.agentId ?? res.agent?.agentId ?? res.session?.agentId ?? null });
       }
       return res;
     }
@@ -656,9 +654,8 @@ export function CompanionEntrySurface({
           voice={voice} promptVoicePhase={promptVoicePhase} activeDraftId={activeDraftId}
           autoFocus={!isHoverPreviewDraft && !isUnlockedPinHover} reduced={reduced}
           morphFromPill={!isPinPopover && iconMorph.direction === 'pill-to-plus'} morphSeq={stageTransition.seq}
-          agentPickerOpen={agentPickerOpen} agentPickerView={agentPickerView}
-          onAgentPickerViewChange={setAgentPickerView} onAgentPickerOpenChange={handleAgentPickerOpenChange}
-          onSelectionChange={cfg => { if ((agentPickerView === 'create' || (!agents?.some?.(a => a?.canWake) && launchState?.available)) && cfg?.agent) setPendingLaunchConfig(cfg); }}
+          agentPickerOpen={agentPickerOpen} agentPickerView={agentPickerView} hasPendingSubmit={hasPendingSubmit} selectedLaunchConfig={pendingLaunchConfig}
+          onAgentPickerViewChange={handleAgentPickerViewChange} onAgentPickerOpenChange={handleAgentPickerOpenChange} onSelectionChange={handleLaunchSelectionChange}
           onSlashOpenChange={handleSlashOpenChange} onMultilineChange={setCapsuleMultiline}
           onComposingChange={setComposing} onInputFocusChange={handleCapsuleInputFocusChange}
           onSelectSession={handleCapsuleSelectSession} onConfirmLaunch={handleCapsuleConfirmLaunch}

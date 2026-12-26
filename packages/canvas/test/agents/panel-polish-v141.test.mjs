@@ -317,7 +317,8 @@ test('[业务] 0 会话传入 view=sessions 时 resolveEffectivePickerView 统�
   }));
   assert.match(html, /data-agent-picker-active-view="create"/);
   assert.match(html, /data-testid="agent-launch-models"/);
-  assert.match(html, /data-testid="agent-picker-model-pill"[^>]*>[\s\S]*?data-glyph="Check"/, '滑动胶囊内应承载右侧选中对勾图标确保同帧同步');
+  assert.match(html, /data-testid="agent-picker-model-pill"[^>]*data-selected="true"[^>]*><\/div>/, '滑动胶囊仅承载背景高亮，绝不内置选中对勾');
+  assert.match(html, /data-model-id="sonnet-4"[^>]*data-selected="true"[^>]*>[\s\S]*?data-glyph="Check"/, '选中对勾应稳定渲染在已选模型行右侧');
   assert.match(html, /Sonnet 4/);
   assert.match(html, /Opus 4/);
 });

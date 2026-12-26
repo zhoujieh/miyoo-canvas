@@ -500,7 +500,81 @@ export function resolveEffectivePickerView({
 }
 
 /**
- * 统一处理 Agent 会话选择列表的键盘导航（ArrowDown / ArrowUp 循环切换，Enter 确认当前项）。
+ * 统一解析打开 Agent 选择面板时的初始视图：
+ * 0 会话且支持新建、或已暂存待拉起配置时进入 `create`，其余默认进入 `sessions`。
+ */
+export function resolveInitialPickerView({
+  agents = [],
+  launchAvailable = false,
+  pendingLaunchConfig = null,
+} = {}) {
+  if (pendingLaunchConfig?.agent) return 'create';
+  if ((!Array.isArray(agents) || agents.length === 0) && launchAvailable) return 'create';
+  return 'sessions';
+}
+
+/**
+ * 值语义比较两份新建会话配置是否一致，避免重复写入引起无意义重渲染。
+ */
+export function isSameLaunchConfig(a, b) {
+  return (a?.agent ?? null) === (b?.agent ?? null)
+    && (a?.model ?? null) === (b?.model ?? null)
+    && (a?.effort ?? null) === (b?.effort ?? null);
+}
+
+/**
+ * 统一解析某 Agent 下的生效模型与思考深度（兼顾显式选中、已暂存配置与本地偏好）。
+ */
+export function resolveCommittedLaunchSelection({
+  agentId = null,
+  modelId = null,
+  effort = null,
+  models = [],
+  preference = null,
+} = {}) {
+  const list = Array.isArray(models) ? models.filter(item => item?.id) : [];
+  const resolvedModel = (modelId ? list.find(item => item.id === modelId) : null)
+    ?? resolveSelectedLaunchModel(list, preference, agentId);
+  const activeModelId = resolvedModel?.id ?? null;
+  const effortOptions = (resolvedModel?.efforts ?? []).map(item => ({
+    value: item.value,
+    label: formatEffortLabel(item),
+  }));
+  let resolvedEffort = null;
+  if (effortOptions.length > 0) {
+    resolvedEffort = effort && effortOptions.some(item => item.value === effort)
+      ? effort
+      : resolveSelectedLaunchEffort(resolvedModel, preference, agentId);
+  }
+  return {
+    agent: agentId ?? null,
+    model: activeModelId,
+    effort: resolvedEffort,
+    resolvedModel: resolvedModel ?? null,
+    effortOptions,
+  };
+}
+
+/**
+ * 处理列表鼠标悬停与键盘导航交接去重：
+ * 忽略键盘滚屏在静止指针下合成的同坐标 mousemove，仅在真实指针移动时接管 hover。
+ */
+export function resolveListPointerHover(prevPtr, nextPtr, kbNav = false) {
+  const x = nextPtr?.x ?? null;
+  const y = nextPtr?.y ?? null;
+  if (prevPtr && prevPtr.x === x && prevPtr.y === y) {
+    return { ignore: true, nextPtr: prevPtr, clearKbNav: false };
+  }
+  const hadPrev = Boolean(prevPtr && prevPtr.x !== null && prevPtr.y !== null);
+  const updated = { x, y };
+  if (kbNav && !hadPrev) {
+    return { ignore: true, nextPtr: updated, clearKbNav: false };
+  }
+  return { ignore: false, nextPtr: updated, clearKbNav: true };
+}
+
+/**
+ * 统一处理 Agent 会话选择列表的键盘导航（ArrowDown / ArrowUp 循环切换，Enter 确认当前高亮项）。
  */
 export function handleSessionListKeyDown(event, {
   activeIndex = 0,
@@ -512,7 +586,8 @@ export function handleSessionListKeyDown(event, {
   onCreate = null,
   onOpenLink = null,
 } = {}) {
-  if (!event || event.metaKey || event.ctrlKey || event.altKey) return false;
+  if (!event || event.defaultPrevented || event.isComposing || event.nativeEvent?.isComposing || event.keyCode === 229) return false;
+  if (event.metaKey || event.ctrlKey || event.altKey) return false;
   const navCount = sessions.length + (canCreate ? 1 : 0) + (hasActions ? 1 : 0);
   if (navCount <= 0) return false;
   if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -522,7 +597,6 @@ export function handleSessionListKeyDown(event, {
     return true;
   }
   if (event.key === 'Enter' && !event.shiftKey) {
-    if (event.target?.tagName === 'BUTTON' && event.target.closest?.('[data-agent-picker-popover]')) return false;
     event.preventDefault?.();
     event.stopPropagation?.();
     const safeIdx = Math.max(0, Math.min(activeIndex, navCount - 1));

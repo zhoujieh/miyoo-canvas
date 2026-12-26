@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { Glyph } from '../ui/icons';
 import {
   Button,
@@ -13,6 +13,7 @@ import { PanelAlertDialog, PanelShell, ToolButton } from '../ui';
 import { Collapse, MotionList, useAnimatedPanelHeight } from '../ui/motion';
 import { AgentTargetIcon } from '../agents/agent-status-pill';
 import { AgentPickerPopover } from '../agents/agent-picker-popover';
+import { isSameLaunchConfig, resolveInitialPickerView } from '../agents/agent-launch-model.mjs';
 import { agentDisplayColor } from '../agents/agent-palette.mjs';
 import {
   CHANGE_STATUS,
@@ -117,6 +118,16 @@ export function UnifiedChangeSheet({
   const [pendingLaunchConfig, setPendingLaunchConfig] = useState(null);
   const [pickerFocusNonce, setPickerFocusNonce] = useState(0);
   const sessionTriggerRef = useRef(null);
+
+  const handlePickerViewChange = useCallback(nextView => {
+    if (nextView === 'sessions') setPendingLaunchConfig(null);
+    setPickerView(nextView);
+  }, []);
+
+  const handleLaunchSelectionChange = useCallback(cfg => {
+    if (!cfg?.agent) return;
+    setPendingLaunchConfig(prev => (isSameLaunchConfig(prev, cfg) ? prev : cfg));
+  }, []);
 
   const summary = useMemo(() => deriveSheetSummary(state), [state]);
   const panelRef = useRef(null);
@@ -269,7 +280,7 @@ export function UnifiedChangeSheet({
             disabled={Boolean(delivery.inFlight)}
             style={{ '--agent-color': agentDisplayColor(activeDispatchAgent) }}
             onClick={() => {
-              setPickerView('sessions');
+              setPickerView(resolveInitialPickerView({ agents: dispatchAgents, launchAvailable: canLaunchInline, pendingLaunchConfig }));
               setPickerFocusNonce(n => n + 1);
               setPickerOpen(prev => !prev);
             }}
@@ -313,16 +324,17 @@ export function UnifiedChangeSheet({
           testId="change-sheet-agent-picker"
           focusNonce={pickerFocusNonce}
           view={pickerView}
-          onViewChange={setPickerView}
+          onViewChange={handlePickerViewChange}
           launchState={launchState}
           agents={dispatchAgents}
           selectedAgentId={activeDispatchAgent.agentId}
+          selectedLaunchConfig={pendingLaunchConfig}
           currentGroupId={currentGroupId}
           currentGroupTitle={currentGroupTitle}
           storage={storage}
           confirmLabel="新建并发送"
           canCreate={canLaunchInline}
-          onSelectionChange={cfg => { if (pickerView === 'create' && cfg?.agent) setPendingLaunchConfig(cfg); }}
+          onSelectionChange={handleLaunchSelectionChange}
           onSelectSession={agent => {
             setPendingLaunchConfig(null);
             onSelectTargetAgent?.(agent);
