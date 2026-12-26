@@ -1058,7 +1058,7 @@ function recordRecentProject({ projectDir, profileDir = null, projectId, slug, t
 }
 
 // ../server/src/version.mjs
-var RUNTIME_VERSION = "0.14.0";
+var RUNTIME_VERSION = "0.14.1";
 
 // ../server/src/control.mjs
 var LEGACY_CANVAS_HOSTNAME = "canvas.localhost";
