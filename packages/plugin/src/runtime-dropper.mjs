@@ -184,6 +184,9 @@ export async function ensureRuntimeDropped(pluginRoot = PLUGIN_ROOT, options = {
   const manifestPath = path.join(mcpDist, 'runtime-manifest.json');
   const manifest = await readFile(manifestPath, 'utf8').then(JSON.parse).catch(() => null);
   const targetVersion = options.version ?? manifest?.version ?? RUNTIME_VERSION;
+  const force = options.force === true;
+  const source = typeof options.source === 'string' && options.source.trim() ? options.source.trim() : null;
+  const commit = typeof options.commit === 'string' && options.commit.trim() ? options.commit.trim() : null;
   const keepReleases = options.keepReleases ?? DEFAULT_KEEP_RELEASES;
   const releaseMaxAgeMs = options.releaseMaxAgeMs ?? DEFAULT_RELEASE_MAX_AGE_MS;
 
@@ -211,7 +214,7 @@ export async function ensureRuntimeDropped(pluginRoot = PLUGIN_ROOT, options = {
   const allPresent = hasSchemaFiles && hasServerSchemaFiles &&
     Boolean(currentStat?.isSymbolicLink()) &&
     (await Promise.all(requiredRelatives.map(rel => existsNonEmptyReadable(path.join(runtime, rel))))).every(Boolean);
-  if (installedVersion === targetVersion && allPresent) {
+  if (!force && installedVersion === targetVersion && allPresent) {
     return { runtime, updated: false, version: targetVersion };
   }
 
@@ -246,9 +249,16 @@ export async function ensureRuntimeDropped(pluginRoot = PLUGIN_ROOT, options = {
     }
 
     // 所有文件写完并校验通过后，最后写入 version.json（含 pluginRoot 供安装版运行时识别自带示例）。
+    const versionPayload = {
+      version: targetVersion,
+      release: releaseName,
+      pluginRoot: path.resolve(pluginRoot),
+      ...(source ? { source } : {}),
+      ...(commit ? { commit } : {}),
+    };
     await writeFile(
       path.join(stagingDir, 'version.json'),
-      JSON.stringify({ version: targetVersion, release: releaseName, pluginRoot: path.resolve(pluginRoot) }, null, 2) + '\n',
+      JSON.stringify(versionPayload, null, 2) + '\n',
       'utf8',
     );
 

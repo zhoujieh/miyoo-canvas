@@ -38,7 +38,8 @@
     "generate:guide": "node scripts/mcp-guide.mjs --write",
     "release:bump": "node scripts/release-bump.mjs",
     "release:branch": "node scripts/release-branch.mjs",
-    "release:publish": "node scripts/check-node-version.mjs && node scripts/release-publish.mjs"
+    "release:publish": "node scripts/check-node-version.mjs && node scripts/release-publish.mjs",
+    "runtime:sync": "node scripts/check-node-version.mjs && node scripts/runtime-sync.mjs"
   },
   "devDependencies": {
     "@astryxdesign/cli": "0.7.28",

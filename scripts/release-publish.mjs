@@ -13,7 +13,7 @@ export const ALLOWED_PREPARE_DIRTY_FILES = new Set([
   'docs/release/未发布变更.md',
 ]);
 
-export const USAGE = '用法：npm run release:publish -- <x.y.z> [--stage prepare|publish|all] [--from <branch>] [--no-push] [--dry-run] [--json] [--root <dir>] [--help]';
+export const USAGE = '用法：npm run release:publish -- <x.y.z> [--stage prepare|publish|all] [--from <branch>] [--no-push] [--no-main-push] [--dry-run] [--json] [--root <dir>] [--help]';
 
 function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -309,6 +309,7 @@ export function runPublishStage({
   rootDir = defaultRoot,
   from = null,
   push = true,
+  pushMain = true,
   dryRun = false,
   quiet = false,
   skipVersionCheck = false,
@@ -355,13 +356,14 @@ export function runPublishStage({
     }
   }
 
+  const plannedPushRefs = pushMain ? ['main', tagState.tagName, releaseBranch] : [tagState.tagName, releaseBranch];
   const plan = [
     ...(from ? [`git merge --no-ff ${from} -m "Merge ${from}: release v${version}"`] : []),
     `verify package.json version === ${version}`,
     'npm run build',
     `buildReleaseBranch(${releaseBranch})`,
     `git tag ${tagState.tagName} <${releaseBranch}-commit> (idempotent if ${releaseBranch} commit matches)`,
-    ...(push ? [`git push origin main ${tagState.tagName} ${releaseBranch}`] : []),
+    ...(push ? [`git push origin ${plannedPushRefs.join(' ')}`] : []),
   ];
 
   if (dryRun) {
@@ -373,6 +375,7 @@ export function runPublishStage({
       from,
       dryRun: true,
       push,
+      pushMain,
       tagName: tagState.tagName,
       tagReused: tagState.exists && tagState.matchesTarget,
       plan,
@@ -414,7 +417,10 @@ export function runPublishStage({
   }
 
   if (push) {
-    runGit(resolvedRoot, ['push', 'origin', 'main', postTagState.tagName, releaseBranch]);
+    const pushRefs = pushMain
+      ? ['main', postTagState.tagName, releaseBranch]
+      : [postTagState.tagName, releaseBranch];
+    runGit(resolvedRoot, ['push', 'origin', ...pushRefs]);
   }
 
   const commitSha = runGit(resolvedRoot, ['rev-parse', 'HEAD']).trim();
@@ -427,6 +433,7 @@ export function runPublishStage({
     merged,
     dryRun: false,
     push,
+    pushMain,
     commitSha,
     tagName: postTagState.tagName,
     tagReused,
@@ -440,6 +447,7 @@ export function runReleasePublish({
   stage = 'all',
   from = null,
   push = true,
+  pushMain = true,
   dryRun = false,
   quiet = false,
   rootDir = defaultRoot,
@@ -466,6 +474,7 @@ export function runReleasePublish({
       rootDir: resolvedRoot,
       from,
       push,
+      pushMain,
       dryRun,
       quiet,
       releaseBranch,
@@ -497,6 +506,7 @@ export function runReleasePublish({
       rootDir: resolvedRoot,
       from: null,
       push,
+      pushMain,
       dryRun,
       quiet,
       skipVersionCheck: dryRun,
@@ -562,6 +572,7 @@ export function runReleasePublish({
     rootDir: resolvedRoot,
     from: currentBranch,
     push,
+    pushMain,
     dryRun: false,
     quiet,
     releaseBranch,
@@ -590,6 +601,7 @@ export function parseCliArgs(argv) {
     stage: 'all',
     from: null,
     push: true,
+    pushMain: true,
     dryRun: false,
     json: false,
     rootDir: defaultRoot,
@@ -603,6 +615,8 @@ export function parseCliArgs(argv) {
     }
     if (arg === '--no-push') {
       parsed.push = false;
+    } else if (arg === '--no-main-push') {
+      parsed.pushMain = false;
     } else if (arg === '--dry-run') {
       parsed.dryRun = true;
     } else if (arg === '--json') {
@@ -692,6 +706,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
         stage: opts.stage,
         from: opts.from,
         push: opts.push,
+        pushMain: opts.pushMain,
         dryRun: opts.dryRun,
         quiet: opts.json,
         rootDir: opts.rootDir,

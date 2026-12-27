@@ -130,6 +130,7 @@ test('parseCliArgs 解析全部支持的参数并校验非法输入', () => {
     stage: 'all',
     from: null,
     push: true,
+    pushMain: true,
     dryRun: false,
     json: false,
     rootDir: path.resolve(repoRoot),
@@ -140,6 +141,7 @@ test('parseCliArgs 解析全部支持的参数并校验非法输入', () => {
     '--stage=prepare',
     '--from', 'version/v0.10.2',
     '--no-push',
+    '--no-main-push',
     '--dry-run',
     '--json',
     '--root', 'tmp-dir',
@@ -148,6 +150,7 @@ test('parseCliArgs 解析全部支持的参数并校验非法输入', () => {
   assert.equal(parsed.stage, 'prepare');
   assert.equal(parsed.from, 'version/v0.10.2');
   assert.equal(parsed.push, false);
+  assert.equal(parsed.pushMain, false);
   assert.equal(parsed.dryRun, true);
   assert.equal(parsed.json, true);
   assert.equal(parsed.rootDir, path.resolve('tmp-dir'));
@@ -431,6 +434,49 @@ test('validateChangelogSection 校验分组、8 条上限与单条 35 字正文�
     `- **刚好**：${'字'.repeat(35)}（#99）。`,
   ].join('\n');
   assert.deepEqual(validateChangelogSection(ok, '1.2.3'), []);
+});
+
+test('publish 阶段：--no-main-push 仅推送 tag 和 release 分支，不推 main', () => {
+  const env = createIsolatedGitEnv();
+  try {
+    const dryRes = runPublishStage({
+      version: '1.0.0',
+      rootDir: env.workDir,
+      push: true,
+      pushMain: false,
+      dryRun: true,
+    });
+    assert.equal(dryRes.pushMain, false);
+    assert.ok(dryRes.plan.includes('git push origin v1.0.0 release'));
+    assert.ok(!dryRes.plan.some(step => step.includes('git push origin main')));
+
+    const gitCalls = [];
+    const realGit = (cwd, args) => {
+      gitCalls.push(args);
+      return execFileSync('git', args, {
+        cwd,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    };
+
+    const pubRes = runPublishStage({
+      version: '1.0.0',
+      rootDir: env.workDir,
+      push: true,
+      pushMain: false,
+      runGit: realGit,
+      runCommand: () => {},
+      buildBranch: makeFakeReleaseBranch,
+    });
+    assert.equal(pubRes.pushMain, false);
+    const pushCall = gitCalls.find(args => args[0] === 'push');
+    assert.deepEqual(pushCall, ['push', 'origin', 'v1.0.0', 'release']);
+    assert.equal(git(env.remoteDir, ['rev-parse', 'refs/tags/v1.0.0']).trim(), pubRes.releaseCommitSha);
+    assert.equal(git(env.remoteDir, ['rev-parse', 'refs/heads/release']).trim(), pubRes.releaseCommitSha);
+  } finally {
+    env.cleanup();
+  }
 });
 
 test('CLI --help 正常退出并输出用法', () => {
