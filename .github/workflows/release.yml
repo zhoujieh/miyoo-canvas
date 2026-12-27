@@ -98,6 +98,19 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
+      - name: Fetch existing release branch
+        run: |
+          if git ls-remote --exit-code --heads origin release >/dev/null 2>&1; then
+            git fetch origin refs/heads/release:refs/heads/release
+          else
+            status=$?
+            if [ "$status" -ne 2 ]; then
+              echo "git ls-remote failed with exit code $status" >&2
+              exit "$status"
+            fi
+            echo "origin/release does not exist yet; a new release branch will be created"
+          fi
+
       - name: Publish release branch and tag (without pushing main)
         env:
           RELEASE_VERSION: ${{ steps.meta.outputs.version }}
