@@ -1,3 +1,4 @@
+// @ts-check
 import React, { useMemo } from 'react';
 import { AgentPlaceholderGlyph, Glyph } from '../ui/icons';
 import { Button, Tooltip } from '../ui/controls';
@@ -5,7 +6,7 @@ import { Pill } from '../ui';
 import { AgentAvatarStack, formatAgentsSummary } from '../agents/agent-status-pill';
 import { formatAgentSessionLabels } from '../agents/agent-target.mjs';
 
-function agentRecencyScore(agent) {
+function agentRecencyScore(/** @type {any} */ agent) {
   for (const field of ['lastActiveAt', 'lastSeenAt', 'updatedAt', 'connectedAt']) {
     const ts = agent?.[field] ? Date.parse(agent[field]) : NaN;
     if (Number.isFinite(ts)) return ts;
@@ -14,10 +15,10 @@ function agentRecencyScore(agent) {
 }
 
 /** 从已标注会话的 Agent 列表中选出最近使用（优先当前目标，其次正在工作或最近活跃）的单个 Agent。 */
-export function selectRecentAgent(agents = [], preferredAgentId = null) {
+export function selectRecentAgent(/** @type {any} */ agents = [], /** @type {any} */ preferredAgentId = null) {
   if (!agents.length) return null;
   if (preferredAgentId) {
-    const preferred = agents.find(agent => agent?.agentId === preferredAgentId);
+    const preferred = agents.find((/** @type {any} */ agent) => agent?.agentId === preferredAgentId);
     if (preferred) return preferred;
   }
   let best = agents[0];
@@ -40,7 +41,7 @@ export function selectRecentAgent(agents = [], preferredAgentId = null) {
  * 右侧工具栏首分组内按需显示的独立「修改单」入口按钮（位于 Agent 入口正下方）。
  * count === 0 时由调用方不渲染（完全隐藏），存在未发送/失败回退条目时展示图标与数量角标。
  */
-export function ChangeSheetToolbarButton({
+export function ChangeSheetToolbarButton(/** @type {any} */ {
   count = 0,
   open = false,
   hasError = false,
@@ -81,7 +82,7 @@ export function ChangeSheetToolbarButton({
 
 /** 兼容旧版胶囊/测试的修改单与 Agent 状态触发按钮。 */
 /** @public */
-export function ChangeSheetTriggerPill({
+export function ChangeSheetTriggerPill(/** @type {any} */ {
   connected = true,
   agents = [],
   count = 0,

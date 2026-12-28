@@ -1,10 +1,11 @@
+// @ts-check
 import { useCallback } from 'react';
 import { canReplyToItem, canVerifyItem, nextUnverifiedItemId, sameReviewVersion } from './change-sheet-model.mjs';
 import { serializeAvatarExtension } from '../review/review-author.mjs';
 import { requestJson, requestJsonResponse } from '../lib/request-json.mjs';
 import { safeRandomUUID } from '@miyoo/schema/uuid';
 
-export function useChangeSheetDeliveryActions({
+export function useChangeSheetDeliveryActions(/** @type {any} */ {
   enqueue,
   fetchChanges,
   applyServerPayload,
@@ -21,7 +22,7 @@ export function useChangeSheetDeliveryActions({
   patchDocument,
   annotationsEtag,
 }) {
-  const notifyAgent = useCallback(async (targetOrOptions = null) => {
+  const notifyAgent = useCallback(async (/** @type {any} */ targetOrOptions = null) => {
     const options = targetOrOptions && typeof targetOrOptions === 'object' && !Array.isArray(targetOrOptions)
       ? targetOrOptions
       : { targetAgentId: targetOrOptions };
@@ -56,11 +57,12 @@ export function useChangeSheetDeliveryActions({
         return true;
       });
     } catch (err) {
-      if (err?.payload?.data) {
-        applyServerPayload({ ...(payloadRef.current ?? {}), ...err.payload });
+      const e = /** @type {any} */ (err);
+      if (e?.payload?.data) {
+        applyServerPayload({ ...(payloadRef.current ?? {}), ...e.payload });
       }
-      reportError(err.message);
-      await enqueue(() => fetchChanges().catch(() => {}));
+      reportError(e.message);
+      await enqueue(() => fetchChanges().catch((/** @type {unknown} */ err) => { console.debug?.("[change-sheet-actions] refresh", err); }));
       return false;
     } finally {
       notifyDepthRef.current = Math.max(0, notifyDepthRef.current - 1);
@@ -71,7 +73,7 @@ export function useChangeSheetDeliveryActions({
     }
   }, [enqueue, fetchChanges, applyServerPayload, inFlightRef, notifyDepthRef, noticeRef, payloadRef, reportError, setInFlight]);
 
-  const recallItems = useCallback(async itemIds => {
+  const recallItems = useCallback(async (/** @type {any} */ itemIds) => {
     const ids = Array.isArray(itemIds) ? itemIds.filter(Boolean) : [itemIds].filter(Boolean);
     if (!ids.length) return false;
     return enqueue(async () => {
@@ -94,31 +96,33 @@ export function useChangeSheetDeliveryActions({
         applyServerPayload({ ...(payloadRef.current ?? {}), ...result });
         return true;
       } catch (err) {
-        if (err?.status === 409 && err?.code === 'ETAG_CONFLICT') {
+        const e = /** @type {any} */ (err);
+        if (e?.status === 409 && e?.code === 'ETAG_CONFLICT') {
           try {
             await fetchChanges();
             const retried = await execute();
             applyServerPayload({ ...(payloadRef.current ?? {}), ...retried });
             return true;
           } catch (retryErr) {
-            if (retryErr?.payload?.data) {
-              applyServerPayload({ ...(payloadRef.current ?? {}), ...retryErr.payload });
+            const re = /** @type {any} */ (retryErr);
+            if (re?.payload?.data) {
+              applyServerPayload({ ...(payloadRef.current ?? {}), ...re.payload });
             }
-            setError(retryErr.message);
+            setError(re.message);
             return false;
           }
         }
-        if (err?.payload?.data) {
-          applyServerPayload({ ...(payloadRef.current ?? {}), ...err.payload });
+        if (e?.payload?.data) {
+          applyServerPayload({ ...(payloadRef.current ?? {}), ...e.payload });
         }
-        setError(err.message);
-        await fetchChanges().catch(() => {});
+        setError(e.message);
+        await fetchChanges().catch((/** @type {unknown} */ err) => { console.debug?.("[change-sheet-actions] refresh", err); });
         return false;
       }
     });
   }, [enqueue, fetchChanges, applyServerPayload, etagRef, payloadRef, setError]);
 
-  const retryBatch = useCallback(async batchId => {
+  const retryBatch = useCallback(async (/** @type {any} */ batchId) => {
     if (!batchId || inFlightRef.current) return false;
     inFlightRef.current = true;
     setInFlight(true);
@@ -135,8 +139,8 @@ export function useChangeSheetDeliveryActions({
         return result;
       });
     } catch (err) {
-      setError(err.message);
-      await enqueue(() => fetchChanges().catch(() => {}));
+      setError(/** @type {any} */ (err).message);
+      await enqueue(() => fetchChanges().catch((/** @type {unknown} */ err) => { console.debug?.("[change-sheet-actions] refresh", err); }));
       return false;
     } finally {
       inFlightRef.current = false;
@@ -144,7 +148,7 @@ export function useChangeSheetDeliveryActions({
     }
   }, [enqueue, fetchChanges, inFlightRef, payloadRef, setError, setInFlight]);
 
-  const supersedeBatch = useCallback(async batchId => {
+  const supersedeBatch = useCallback(async (/** @type {any} */ batchId) => {
     if (!batchId || inFlightRef.current) return false;
     inFlightRef.current = true;
     setInFlight(true);
@@ -168,11 +172,12 @@ export function useChangeSheetDeliveryActions({
         return true;
       });
     } catch (err) {
-      if (err?.payload?.data) {
-        applyServerPayload({ ...(payloadRef.current ?? {}), ...err.payload });
+      const e = /** @type {any} */ (err);
+      if (e?.payload?.data) {
+        applyServerPayload({ ...(payloadRef.current ?? {}), ...e.payload });
       }
-      setError(err.message);
-      await enqueue(() => fetchChanges().catch(() => {}));
+      setError(e.message);
+      await enqueue(() => fetchChanges().catch((/** @type {unknown} */ err) => { console.debug?.("[change-sheet-actions] refresh", err); }));
       return false;
     } finally {
       inFlightRef.current = false;
@@ -180,16 +185,16 @@ export function useChangeSheetDeliveryActions({
     }
   }, [enqueue, fetchChanges, applyServerPayload, etagRef, inFlightRef, payloadRef, setError, setInFlight]);
 
-  const verifyItems = useCallback(async (itemIds, { allowPending = false } = {}) => {
+  const verifyItems = useCallback(async (/** @type {any} */ itemIds, /** @type {any} */ { allowPending = false } = {}) => {
     const ids = Array.isArray(itemIds) ? itemIds.filter(Boolean) : [itemIds].filter(Boolean);
     if (!ids.length) return false;
-    const reviewed = ids.map(id => ({ id, item: stateItems.find(item => item.id === id) }));
+    const reviewed = ids.map(id => ({ id, item: stateItems.find((/** @type {any} */ item) => item.id === id) }));
     return enqueue(async () => {
       reportError('');
       const executeVerify = async () => {
         // MCP 的分项回报可能早于 SSE。只在用户刚核对的版本仍有效时使用最新整单 ETag。
         const current = await fetchChanges();
-        const latestById = new Map((current.data?.items ?? []).map(entry => [entry.id, entry]));
+        const latestById = new Map((current.data?.items ?? []).map((/** @type {any} */ entry) => [entry.id, entry]));
         if (ids.every(id => latestById.get(id)?.status === 'verified')) {
           return { alreadyVerified: true };
         }
@@ -219,7 +224,8 @@ export function useChangeSheetDeliveryActions({
         try {
           result = await executeVerify();
         } catch (err) {
-          if (err?.status === 409 && err?.code === 'ETAG_CONFLICT') {
+          const e = /** @type {any} */ (err);
+          if (e?.status === 409 && e?.code === 'ETAG_CONFLICT') {
             result = await executeVerify();
           } else {
             throw err;
@@ -229,7 +235,7 @@ export function useChangeSheetDeliveryActions({
         const nextFocus = nextUnverifiedItemId(result.data?.items ?? [], ids[0]);
         applyServerPayload({ ...(payloadRef.current ?? {}), ...result });
         if (nextFocus && result.data) {
-          const selectRes = await requestJsonResponse('/api/changes', {
+          const selectRes = await requestJsonResponse('/api/changes', /** @type {any} */ ({
             method: 'PATCH',
             etag: etagRef.current ?? 'missing',
             withPageToken: true,
@@ -238,21 +244,21 @@ export function useChangeSheetDeliveryActions({
               projectId: result.projectId,
               selectedItemId: nextFocus,
             },
-          }).catch(() => null);
+          })).catch((/** @type {unknown} */ err) => { console.debug?.("[change-sheet-actions]", err); return null; });
           if (selectRes?.ok && selectRes.payload) {
             applyServerPayload({ ...(payloadRef.current ?? {}), ...selectRes.payload });
           }
         }
         return true;
       } catch (err) {
-        reportError(err.message);
-        await fetchChanges().catch(() => {});
+        reportError(/** @type {any} */ (err).message);
+        await fetchChanges().catch((/** @type {unknown} */ err) => { console.debug?.("[change-sheet-actions] refresh", err); });
         return false;
       }
     });
   }, [enqueue, fetchChanges, applyServerPayload, etagRef, payloadRef, reportError, stateItems]);
 
-  const markHandled = useCallback(async itemIds => {
+  const markHandled = useCallback(async (/** @type {any} */ itemIds) => {
     const ids = Array.isArray(itemIds) ? itemIds.filter(Boolean) : [itemIds].filter(Boolean);
     if (!ids.length) return false;
     return enqueue(async () => {
@@ -269,18 +275,18 @@ export function useChangeSheetDeliveryActions({
         applyServerPayload({ ...(payloadRef.current ?? {}), ...result });
         return true;
       } catch (err) {
-        setError(err.message);
-        await fetchChanges().catch(() => {});
+        setError(/** @type {any} */ (err).message);
+        await fetchChanges().catch((/** @type {unknown} */ err) => { console.debug?.("[change-sheet-actions] refresh", err); });
         return false;
       }
     });
   }, [enqueue, fetchChanges, applyServerPayload, etagRef, payloadRef, setError]);
 
-  const addFollowUpReply = useCallback(async (itemOrId, text, authorProfile) => {
+  const addFollowUpReply = useCallback(async (/** @type {any} */ itemOrId, /** @type {any} */ text, /** @type {any} */ authorProfile) => {
     const trimmed = String(text ?? '').trim();
     if (!trimmed) return false;
     const item = typeof itemOrId === 'string'
-      ? (payloadRef.current?.data?.items ?? []).find(entry => entry.id === itemOrId)
+      ? (payloadRef.current?.data?.items ?? []).find((/** @type {any} */ entry) => entry.id === itemOrId)
       : itemOrId;
     if (!item) return false;
 
@@ -298,14 +304,14 @@ export function useChangeSheetDeliveryActions({
         setError(res?.diagnostics?.[0]?.message || '补充评论保存失败');
         return false;
       }
-      await enqueue(() => fetchChanges().catch(() => {}));
+      await enqueue(() => fetchChanges().catch((/** @type {unknown} */ err) => { console.debug?.("[change-sheet-actions] refresh", err); }));
       return true;
     }
 
     if (item.kind === 'style') {
-      const saved = await mutateDraftWithRetry(current => {
+      const saved = await mutateDraftWithRetry((/** @type {any} */ current) => {
         // 初次提交和 409 重试均从与 If-Match 同版的数据生成补丁。
-        const latest = current.data?.items?.find(entry => entry.id === item.id);
+        const latest = current.data?.items?.find((/** @type {any} */ entry) => entry.id === item.id);
         if (latest?.kind !== 'style' || latest.createdAt !== item.createdAt ||
             (item.projectId && item.projectId !== current.projectId) || !canReplyToItem(latest)) {
           throw new Error('原属性已失效，补评未保存');
@@ -320,7 +326,7 @@ export function useChangeSheetDeliveryActions({
           changes: [{ prop: latest.prop, before: latest.before, after: latest.after, token: latest.token }],
           note: latest.note ? `${latest.note}\n${trimmed}` : trimmed,
         };
-      }).catch(err => {
+      }).catch((/** @type {any} */ err) => {
         setError(err.message);
         return null;
       });

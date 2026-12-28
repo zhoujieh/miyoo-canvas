@@ -1,12 +1,13 @@
+// @ts-check
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
 import { pageDraft, stylePageKey, stylePropertyLabel } from './style-handoff-model.mjs';
 
 // 回放只面向当前路由。清理和历史操作还需找到压栈后仍持有内联预览的下层文档。
-export function activeDraftPage(drafts, id, frame) {
+export function activeDraftPage(/** @type {any} */ drafts, /** @type {any} */ id, /** @type {any} */ frame) {
   return frame?.ready ? pageDraft(drafts, id, frame.state.route) : undefined;
 }
 
-export function mountedFrames(bridges, id) {
+export function mountedFrames(/** @type {any} */ bridges, /** @type {any} */ id) {
   const frames = new Set([bridges.get(id)]);
   for (const layer of bridges.getStack(id)?.layers ?? []) {
     frames.add(bridges.getLayer(id, layer.id));
@@ -14,7 +15,7 @@ export function mountedFrames(bridges, id) {
   return [...frames].filter(frame => frame?.ready);
 }
 
-export function historyFrame(bridges, page, owner, appliedKey) {
+export function historyFrame(/** @type {any} */ bridges, /** @type {any} */ page, /** @type {any} */ owner, /** @type {any} */ appliedKey) {
   const active = bridges.get(page.sceneId);
   // 下层若已刷新或重建，旧记录只更新模型，不能向新文档补写旧预览。
   return mountedFrames(bridges, page.sceneId).find(frame =>
@@ -22,14 +23,14 @@ export function historyFrame(bridges, page, owner, appliedKey) {
     (frame === active || frame.documentKey === appliedKey));
 }
 
-export async function resetBoardStyles(bridges, id) {
+export async function resetBoardStyles(/** @type {any} */ bridges, /** @type {any} */ id) {
   const results = await Promise.allSettled(mountedFrames(bridges, id).map(frame => frame.request(BRIDGE_COMMANDS.RESET_ALL_STYLES)));
   const failed = results.find(result => result.status === 'rejected');
   if (failed) throw failed.reason;
   return id;
 }
 
-export function isOverlayableStyleItem(item) {
+export function isOverlayableStyleItem(/** @type {any} */ item) {
   if (!item || item.kind !== 'style') return false;
   if (item.removedFromSource || item.legacyResolved) return false;
   if (!item.sceneId || !item.selector || !item.prop) return false;
@@ -41,30 +42,30 @@ export function isOverlayableStyleItem(item) {
   return item.status === 'pending' || item.status === 'notified' || item.status === 'acked';
 }
 
-export function styleItemDraftKey(item) {
+export function styleItemDraftKey(/** @type {any} */ item) {
   return JSON.stringify([item.sceneId, item.route || '/', item.selector, item.prop]);
 }
 
-export function listBoards(boards) {
+export function listBoards(/** @type {any} */ boards) {
   if (!boards) return [];
   if (Array.isArray(boards)) return boards;
   if (boards instanceof Map) return [...boards.values()];
   return Object.values(boards);
 }
 
-export function lookupBoard(boards, sceneId) {
+export function lookupBoard(/** @type {any} */ boards, /** @type {any} */ sceneId) {
   if (!boards || !sceneId) return null;
   if (Array.isArray(boards)) return boards.find(b => b?.id === sceneId) ?? null;
   if (boards instanceof Map) return boards.get(sceneId) ?? null;
   return boards[sceneId] ?? null;
 }
 
-export function hydrateDraftsFromSheet(items = [], boards = null, suppressed = null) {
+export function hydrateDraftsFromSheet(/** @type {any} */ items = [], /** @type {any} */ boards = null, /** @type {any} */ suppressed = null) {
   const drafts = new Map();
   const noteTimes = new WeakMap();
   const allBoards = listBoards(boards);
 
-  function addEntryToPage(sceneId, route, board, item, change, noteTime) {
+  function addEntryToPage(/** @type {any} */ sceneId, /** @type {any} */ route, /** @type {any} */ board, /** @type {any} */ item, /** @type {any} */ change, /** @type {any} */ noteTime) {
     let routes = drafts.get(sceneId);
     if (!routes) {
       routes = new Map();
@@ -83,7 +84,7 @@ export function hydrateDraftsFromSheet(items = [], boards = null, suppressed = n
       };
       routes.set(route, page);
     }
-    let element = page.elements.find(entry => entry.selector === item.selector);
+    let element = page.elements.find((/** @type {any} */ entry) => entry.selector === item.selector);
     if (!element) {
       element = {
         id: item.selector,
@@ -99,7 +100,7 @@ export function hydrateDraftsFromSheet(items = [], boards = null, suppressed = n
       element.note = item.note;
       noteTimes.set(element, noteTime);
     }
-    const existingIndex = element.changes.findIndex(entry => entry.prop === change.prop);
+    const existingIndex = element.changes.findIndex((/** @type {any} */ entry) => entry.prop === change.prop);
     if (existingIndex >= 0) element.changes[existingIndex] = change;
     else element.changes.push(change);
   }
@@ -149,18 +150,18 @@ export function hydrateDraftsFromSheet(items = [], boards = null, suppressed = n
   return drafts;
 }
 
-function patchSignature(element) {
-  return JSON.stringify((element?.changes ?? []).map(change => [
+function patchSignature(/** @type {any} */ element) {
+  return JSON.stringify((element?.changes ?? []).map((/** @type {any} */ change) => [
     change.prop,
     change.value ?? '',
     change.token?.reference ?? null,
   ]));
 }
 
-function elementSignature(element) {
+function elementSignature(/** @type {any} */ element) {
   return JSON.stringify([
     element?.note ?? '',
-    (element?.changes ?? []).map(change => [
+    (element?.changes ?? []).map((/** @type {any} */ change) => [
       change.prop,
       change.before ?? '',
       change.after ?? '',
@@ -170,7 +171,7 @@ function elementSignature(element) {
   ]);
 }
 
-export function diffDrafts(prevDrafts, nextDrafts) {
+export function diffDrafts(/** @type {any} */ prevDrafts, /** @type {any} */ nextDrafts) {
   let changed = false;
   const removedByPage = [];
   const updatedPages = new Set();
@@ -181,11 +182,11 @@ export function diffDrafts(prevDrafts, nextDrafts) {
       const removedSelectors = new Map();
       const removedGroups = [];
       for (const prevEl of prevPage.elements ?? []) {
-        const nextEl = nextPage?.elements?.find(entry => entry.selector === prevEl.selector);
-        const nextProps = new Set((nextEl?.changes ?? []).map(change => change.prop));
-        const removedChanges = (prevEl.changes ?? []).filter(change => !nextProps.has(change.prop));
+        const nextEl = nextPage?.elements?.find((/** @type {any} */ entry) => entry.selector === prevEl.selector);
+        const nextProps = new Set((nextEl?.changes ?? []).map((/** @type {any} */ change) => change.prop));
+        const removedChanges = (prevEl.changes ?? []).filter((/** @type {any} */ change) => !nextProps.has(change.prop));
         if (removedChanges.length) {
-          removedSelectors.set(prevEl.selector, removedChanges.map(change => change.prop));
+          removedSelectors.set(prevEl.selector, removedChanges.map((/** @type {any} */ change) => change.prop));
           const groups = new Map();
           for (const change of removedChanges) {
             const key = `${change.ruleSelector ?? ''}\0${change.fallbackSignature ?? ''}`;
@@ -224,7 +225,7 @@ export function diffDrafts(prevDrafts, nextDrafts) {
         updatedPages.add(pageKey);
         continue;
       }
-      const prevBySelector = new Map((prevPage.elements ?? []).map(element => [element.selector, element]));
+      const prevBySelector = new Map((prevPage.elements ?? []).map((/** @type {any} */ element) => [element.selector, element]));
       let pagePatchChanged = false;
       let pageMetaChanged = false;
       for (const nextEl of nextPage.elements ?? []) {
@@ -249,7 +250,7 @@ export function diffDrafts(prevDrafts, nextDrafts) {
   return { changed, removedByPage, updatedPages };
 }
 
-export function nextPlayback(previous, id, frame, drafts, owners, applied) {
+export function nextPlayback(/** @type {any} */ previous, /** @type {any} */ id, /** @type {any} */ frame, /** @type {any} */ drafts, /** @type {any} */ owners, /** @type {any} */ applied) {
   if (!frame?.ready) return;
   const key = frame.documentKey;
   const route = frame.state.route;
@@ -273,12 +274,12 @@ export function nextPlayback(previous, id, frame, drafts, owners, applied) {
 }
 
 // 刷新验收后只保留仍未发送的草稿。按 路由 + 选择器 + 属性 匹配，同一画板的其他页面互不影响。
-export function unsentDraftMatcher(sceneId, unsentDrafts = []) {
-  const keep = new Set(unsentDrafts.map(item => JSON.stringify([item.sceneId ?? sceneId, item.route || '/', item.selector, item.prop])));
-  return (route, selector, prop) => keep.has(JSON.stringify([sceneId, route || '/', selector, prop]));
+export function unsentDraftMatcher(/** @type {any} */ sceneId, /** @type {any} */ unsentDrafts = []) {
+  const keep = new Set(unsentDrafts.map((/** @type {any} */ item) => JSON.stringify([item.sceneId ?? sceneId, item.route || '/', item.selector, item.prop])));
+  return (/** @type {any} */ route, /** @type {any} */ selector, /** @type {any} */ prop) => keep.has(JSON.stringify([sceneId, route || '/', selector, prop]));
 }
 
-export function pruneDeliveredDrafts(drafts, sceneId, unsentDrafts = []) {
+export function pruneDeliveredDrafts(/** @type {any} */ drafts, /** @type {any} */ sceneId, /** @type {any} */ unsentDrafts = []) {
   const kept = unsentDraftMatcher(sceneId, unsentDrafts);
   const routes = drafts.get(sceneId);
   const retained = [];
@@ -287,7 +288,7 @@ export function pruneDeliveredDrafts(drafts, sceneId, unsentDrafts = []) {
   for (const [route, page] of routes ?? []) {
     const elements = [];
     for (const element of page.elements ?? []) {
-      const changes = (element.changes ?? []).filter(change => kept(page.route, element.selector, change.prop));
+      const changes = (element.changes ?? []).filter((/** @type {any} */ change) => kept(page.route, element.selector, change.prop));
       if (changes.length) elements.push({ ...element, changes });
     }
     if (elements.length) {
@@ -303,7 +304,7 @@ export function pruneDeliveredDrafts(drafts, sceneId, unsentDrafts = []) {
   return { drafts: next, retained, dropped, kept };
 }
 
-export function collectDraftSnapshots(drafts) {
+export function collectDraftSnapshots(/** @type {any} */ drafts) {
   const snapshots = [];
   for (const pageMap of drafts?.values?.() ?? []) {
     for (const page of pageMap.values()) {
@@ -317,7 +318,7 @@ export function collectDraftSnapshots(drafts) {
   return snapshots;
 }
 
-export function clearDeletedStylePreview({ bridges, boards, item }) {
+export function clearDeletedStylePreview(/** @type {any} */ { bridges, boards, item }) {
   if (!item?.sceneId || !item.selector || !item.prop) return;
   const isShared = (item.scopeMode === 'rule' || item.scopeMode === 'fallback')
     && Boolean(item.ruleSelector || item.fallbackSignature);
@@ -333,7 +334,7 @@ export function clearDeletedStylePreview({ bridges, boards, item }) {
       route: targetFrame.state?.route ?? item.route,
       patch: { [item.prop]: null },
       ...sharedPayload,
-    }).catch(() => {});
+    }).catch((/** @type {unknown} */ err) => { console.debug?.("[draft-playback]", err); });
   }
   if (isShared) {
     const originBoard = lookupBoard(boards, item.sceneId);
@@ -348,7 +349,7 @@ export function clearDeletedStylePreview({ bridges, boards, item }) {
         patch: { [item.prop]: null },
         ...sharedPayload,
         highlightShared: false,
-      }).catch(() => {});
+      }).catch((/** @type {unknown} */ err) => { console.debug?.("[draft-playback]", err); });
     }
   }
 }

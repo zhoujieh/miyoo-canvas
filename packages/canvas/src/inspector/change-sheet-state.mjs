@@ -1,3 +1,4 @@
+// @ts-check
 import { AGENT_BRAND_RULES } from '../agents/agent-target.mjs';
 
 export const CHANGE_STATUS = Object.freeze({
@@ -25,7 +26,7 @@ export const UNIFIED_STATE_LABELS = Object.freeze({
   [UNIFIED_CHANGE_STATE.VERIFIED]: '已验证',
 });
 
-function inferUnifiedAgentBrand(agent) {
+function inferUnifiedAgentBrand(/** @type {any} */ agent) {
   if (typeof agent?.brand === 'string' && agent.brand.trim()) {
     const rawBrand = agent.brand.trim().toLowerCase();
     if (AGENT_BRAND_RULES.some(entry => entry.brand === rawBrand)) return rawBrand;
@@ -39,11 +40,12 @@ function inferUnifiedAgentBrand(agent) {
   return null;
 }
 
-export function resolveUnifiedChangeItemState(item, { batchesById = null, lastBatchByItemId = null, agentsById = null } = {}) {
+export function resolveUnifiedChangeItemState(/** @type {any} */ item, /** @type {any} */ { batchesById = null, lastBatchByItemId = null, agentsById = null } = {}) {
   if (!item || typeof item !== 'object') return null;
   const activeBatch = item.activeBatchId && batchesById ? (batchesById.get(item.activeBatchId) ?? null) : null;
   const lastBatch = activeBatch ?? (lastBatchByItemId ? (lastBatchByItemId.get(item.id) ?? null) : null);
 
+  /** @type {string} */
   let unifiedState = UNIFIED_CHANGE_STATE.PENDING;
   if (item.status === CHANGE_STATUS.VERIFIED) {
     unifiedState = UNIFIED_CHANGE_STATE.VERIFIED;
@@ -108,7 +110,7 @@ export function resolveUnifiedChangeItemState(item, { batchesById = null, lastBa
     unifiedState,
     unifiedLabel: unifiedState === UNIFIED_CHANGE_STATE.AWAITING_VERIFY && item.status === CHANGE_STATUS.REPLIED
       ? 'AI 已回复，待你验收'
-      : (UNIFIED_STATE_LABELS[unifiedState] ?? '待发送'),
+      : (/** @type {Record<string, string>} */ (UNIFIED_STATE_LABELS)[unifiedState] ?? '待发送'),
     boardId,
     anchorInfo: item.anchorInfo ?? {
       boardId,
@@ -134,10 +136,10 @@ export function resolveUnifiedChangeItemState(item, { batchesById = null, lastBa
   };
 }
 
-export function resolveUnifiedChangeState(item, batches = []) {
+export function resolveUnifiedChangeState(/** @type {any} */ item, /** @type {any} */ batches = []) {
   if (!item) return UNIFIED_CHANGE_STATE.PENDING;
-  const batchesById = batches?.length ? new Map(batches.map(b => [b.batchId, b])) : null;
-  return resolveUnifiedChangeItemState(item, { batchesById }).unifiedState;
+  const batchesById = batches?.length ? new Map(batches.map((/** @type {any} */ b) => [b.batchId, b])) : null;
+  return /** @type {any} */ (resolveUnifiedChangeItemState(item, { batchesById })).unifiedState;
 }
 
 export const DELIVERY_PHASE = Object.freeze({
@@ -150,14 +152,14 @@ export const DELIVERY_PHASE = Object.freeze({
   ERROR: 'error',
 });
 
-const KIND_DESCRIPTORS = Object.freeze({
+const KIND_DESCRIPTORS = /** @type {Record<string, any>} */ (Object.freeze({
   style: Object.freeze({ kind: 'style', badgeLabel: '属性', iconName: 'PaintbrushVertical' }),
   comment: Object.freeze({ kind: 'comment', badgeLabel: '评论', iconName: 'MessageSquare' }),
   layout: Object.freeze({ kind: 'layout', badgeLabel: '布局', iconName: 'Layers' }),
   content: Object.freeze({ kind: 'content', badgeLabel: '文案', iconName: 'FileText' }),
-});
+}));
 
-export function describeChangeKind(kind, customLabel) {
+export function describeChangeKind(/** @type {any} */ kind, /** @type {any} */ customLabel) {
   const known = KIND_DESCRIPTORS[kind];
   if (known) return known;
   return {
@@ -167,9 +169,9 @@ export function describeChangeKind(kind, customLabel) {
   };
 }
 
-export const styleItemKey = (sceneId, selector, prop) => `style:${sceneId}::${selector}::${prop}`;
+export const styleItemKey = (/** @type {any} */ sceneId, /** @type {any} */ selector, /** @type {any} */ prop) => `style:${sceneId}::${selector}::${prop}`;
 
-export const itemRoute = route => route || '/';
+export const itemRoute = (/** @type {any} */ route) => route || '/';
 
 /**
  * 样式草稿按 画板 + 完整路由 + 选择器 + 属性 区分。
@@ -177,16 +179,16 @@ export const itemRoute = route => route || '/';
  * id 追加路由后缀。服务端使用同一规则，保证两端 id 一致。
  */
 // 样式条目属于完整路由。其他页面的草稿不能当作当前页面的已有条目。
-export function sameStyleRoute(item, route) {
+export function sameStyleRoute(/** @type {any} */ item, /** @type {any} */ route) {
   return itemRoute(item?.route) === itemRoute(route);
 }
 
 // 定位样式条目前核对当前预览页面，条目没有记录路由或页面尚未上报路由时不拦截。
-export function styleItemOnOtherPage(item, frameRoute) {
+export function styleItemOnOtherPage(/** @type {any} */ item, /** @type {any} */ frameRoute) {
   return item?.kind === 'style' && Boolean(item.route) && Boolean(frameRoute) && item.route !== frameRoute;
 }
 
-export function resolveStyleItemId(items, {
+export function resolveStyleItemId(/** @type {any} */ items, /** @type {any} */ {
   sceneId,
   selector,
   prop,
@@ -197,7 +199,7 @@ export function resolveStyleItemId(items, {
   fallbackSignature = null,
 }) {
   if (scopeMode === 'rule' || scopeMode === 'fallback' || ruleSelector || fallbackSignature) {
-    const sharedIdx = items.findIndex(item => {
+    const sharedIdx = items.findIndex((/** @type {any} */ item) => {
       if (item?.kind !== 'style' || item.prop !== prop) return false;
       if ((item.serviceId ?? null) !== (serviceId ?? null)) return false;
       if (ruleSelector) return item.ruleSelector === ruleSelector;
@@ -208,44 +210,44 @@ export function resolveStyleItemId(items, {
   }
   const base = styleItemKey(sceneId, selector, prop);
   const wanted = itemRoute(route);
-  const legacy = items.findIndex(item => item.id === base);
+  const legacy = items.findIndex((/** @type {any} */ item) => item.id === base);
   if (legacy >= 0 && itemRoute(items[legacy].route) === wanted) return { id: base, index: legacy };
   const suffixed = `${base}@${wanted}`;
-  const index = items.findIndex(item => item.id === suffixed);
+  const index = items.findIndex((/** @type {any} */ item) => item.id === suffixed);
   if (index >= 0) return { id: suffixed, index };
   return { id: legacy < 0 ? base : suffixed, index: -1 };
 }
-export const commentItemKey = annotationId => `comment:${annotationId}`;
+export const commentItemKey = (/** @type {any} */ annotationId) => `comment:${annotationId}`;
 
-export function isOpenChangeItem(item) {
+export function isOpenChangeItem(/** @type {any} */ item) {
   if (!item || item.legacyResolved || item.removedFromSource) return false;
   if (item.anchorState === 'orphaned' && item.status === CHANGE_STATUS.PENDING) return false;
   return item.status !== CHANGE_STATUS.VERIFIED;
 }
 
-export function canVerifyItem(item) {
+export function canVerifyItem(/** @type {any} */ item) {
   if (!item || item.legacyResolved || item.removedFromSource) return false;
   return (item.status === CHANGE_STATUS.DONE || item.status === CHANGE_STATUS.REPLIED)
     && !item.hasUnverifiedFollowUp
     && (item.revision ?? 1) <= (item.deliveredRevision ?? 0);
 }
 
-export function sameReviewVersion(item, latest) {
+export function sameReviewVersion(/** @type {any} */ item, /** @type {any} */ latest) {
   return canVerifyItem(item) && canVerifyItem(latest) && item.id === latest.id
     && item.projectId === latest.projectId && item.createdAt === latest.createdAt
     && item.revision === latest.revision && item.deliveredRevision === latest.deliveredRevision
     && item.updatedAt === latest.updatedAt;
 }
 
-export const styleReplyKey = item => JSON.stringify([item.id, item.createdAt]);
+export const styleReplyKey = (/** @type {any} */ item) => JSON.stringify([item.id, item.createdAt]);
 
-export function canReplyToItem(item) {
+export function canReplyToItem(/** @type {any} */ item) {
   return item && !item.legacyResolved && !item.removedFromSource && item.status !== CHANGE_STATUS.VERIFIED
     && (item.kind !== 'style' || !['missing', 'orphaned'].includes(item.anchorState))
     && ((item.deliveredRevision ?? 0) > 0 || item.status === CHANGE_STATUS.DONE || item.status === CHANGE_STATUS.REPLIED || item.hasUnverifiedFollowUp);
 }
 
-export function createChangeSheetState({
+export function createChangeSheetState(/** @type {any} */ {
   projectId,
   items = [],
   delivery = null,
@@ -257,7 +259,7 @@ export function createChangeSheetState({
   return {
     schema: 'miyoo-unified-change-sheet/1',
     projectId,
-    items: items.map(item => ({ ...item })),
+    items: items.map((/** @type {any} */ item) => ({ ...item })),
     selectedItemId,
     delivery: delivery ?? {
       phase: DELIVERY_PHASE.IDLE,
