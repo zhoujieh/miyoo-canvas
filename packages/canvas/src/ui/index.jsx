@@ -1,3 +1,4 @@
+// @ts-check
 import React, { useId, useState } from 'react';
 import {
   AnchoredPanel,
@@ -20,7 +21,7 @@ import { Button, Dialog, HStack, IconButton, Text } from './controls';
 import { StateView } from './state-view';
 import './primitives.css';
 
-const classes = (base, extra) => extra ? `${base} ${extra}` : base;
+const classes = (/** @type {any} */ base, /** @type {any} */ extra) => extra ? `${base} ${extra}` : base;
 
 export {
   AnchoredPanel,
@@ -36,14 +37,14 @@ export {
   ToolCapsule,
 };
 
-export function PanelHeader({ renderCloseButton, ...props }) {
+export function PanelHeader(/** @type {any} */ { renderCloseButton, ...props }) {
   return <MiyooPanelHeader
     renderCloseButton={renderCloseButton ?? (onClose => <ToolButton label="关闭" icon="X" size={16} onClick={onClose} />)}
     {...props}
   />;
 }
 
-export function PanelAlertDialog({ isOpen, onOpenChange, title, description, actionLabel, isActionLoading, onAction }) {
+export function PanelAlertDialog(/** @type {any} */ { isOpen, onOpenChange, title, description, actionLabel, isActionLoading, onAction }) {
   const titleId = useId();
   const descriptionId = useId();
   return <Dialog isOpen={isOpen} onOpenChange={onOpenChange} purpose="form" role="alertdialog"
@@ -58,14 +59,14 @@ export function PanelAlertDialog({ isOpen, onOpenChange, title, description, act
   </Dialog>;
 }
 
-export function SectionHeader({ renderChevron, ...props }) {
+export function SectionHeader(/** @type {any} */ { renderChevron, ...props }) {
   return <MiyooSectionHeader
     renderChevron={renderChevron ?? (expanded => <MorphGlyph kind="disclosure" name={expanded ? 'ChevronDown' : 'ChevronRight'} />)}
     {...props}
   />;
 }
 
-export function Field({ icon, unit, changed, className, children, ...props }) {
+export function Field(/** @type {any} */ { icon, unit, changed, className, children, ...props }) {
   return <span className={classes('ui-field', className)} data-changed={changed || undefined}>
     {icon && <span className="ui-field-prefix" aria-hidden="true">{icon}</span>}
     {children ?? <input {...props} />}
@@ -73,21 +74,21 @@ export function Field({ icon, unit, changed, className, children, ...props }) {
   </span>;
 }
 
-export function Pill({ as: Element = 'span', className, children, disabled, label, ...props }) {
+export function Pill(/** @type {any} */ { as: Element = 'span', className, children, disabled, label, ...props }) {
   if (Element === 'button') return <Button size="sm" variant="ghost" isDisabled={disabled}
     label={label ?? props['aria-label']}
     className={classes('ui-pill', className)} {...props}>{children}</Button>;
   return <Element className={classes('ui-pill', className)} {...props}>{children}</Element>;
 }
 
-export function EdgeLabel({ text, className, ...props }) {
+export function EdgeLabel(/** @type {any} */ { text, className, ...props }) {
   return <button type="button" title={text} className={classes('ui-pill ui-edge-label', className)} {...props}>{text}</button>;
 }
 
-export function ToolButton({ label, icon, morph, pathAnimate = false, animateState, size = 20, selected, className, onPointerEnter, ...props }) {
+export function ToolButton(/** @type {any} */ { label, icon, morph, pathAnimate = false, animateState, size = 20, selected, className, onPointerEnter, ...props }) {
   const [hoverTick, setHoverTick] = useState(0);
   const disabled = Boolean(props.disabled || props['aria-disabled']);
-  const handlePointerEnter = event => {
+  const handlePointerEnter = (/** @type {any} */ event) => {
     onPointerEnter?.(event);
     if (pathAnimate && !disabled && event.pointerType !== 'touch') {
       setHoverTick(count => count + 1);
@@ -103,7 +104,7 @@ export function ToolButton({ label, icon, morph, pathAnimate = false, animateSta
     icon={glyph} onPointerEnter={pathAnimate || onPointerEnter ? handlePointerEnter : undefined} {...props} />;
 }
 
-export function Segmented({ renderIcon, ...props }) {
+export function Segmented(/** @type {any} */ { renderIcon, ...props }) {
   return <MiyooSegmented
     renderIcon={renderIcon ?? (icon => typeof icon === 'string' ? <Glyph name={icon} /> : icon)}
     {...props}
@@ -112,7 +113,7 @@ export function Segmented({ renderIcon, ...props }) {
 
 export { StateView };
 
-export function EmptyState({ title, hint, action, onAction }) {
+export function EmptyState(/** @type {any} */ { title, hint, action, onAction }) {
   return <StateView
     title={title}
     description={action ? undefined : hint}

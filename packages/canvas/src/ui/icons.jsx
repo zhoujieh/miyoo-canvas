@@ -1,3 +1,4 @@
+// @ts-check
 import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Icon } from '@astryxdesign/core/Icon';
 import { canvasTheme as baseCanvasTheme } from '@zhoujieh/miyoo-design/themes/canvas';
@@ -47,19 +48,19 @@ export const canvasUiTheme = {
   icons: { ...baseCanvasTheme.icons, 'numberInput:stepperDown': <StepperChevron size="1em" aria-hidden="true" /> },
 };
 
-const morphIcons = {
+const morphIcons = /** @type {Record<string, any>} */ ({
   Check, ChevronDown, ChevronRight, ChevronsLeft: ChevronsLeftData, ChevronsRight: ChevronsRightData,
   Copy, Eye: EyeData, EyeOff, Maximize2: Maximize2Data, Menu, Minimize2: Minimize2Data,
   Monitor: MonitorData, Moon: MoonData, Pencil: PencilData,
   Pin: PinData, PinOff: PinOffData, RectangleHorizontal: RectangleHorizontalData,
   RectangleVertical: RectangleVerticalData, Sun: SunData, X,
-};
+});
 
 const LUCIDE_CHUNK_URL = '/ui/lucide-icons-chunk.js';
 const DYNAMIC_LUCIDE_NAME_RE = /^[A-Z][A-Za-z0-9]*$/;
-const EMPTY_LUCIDE_NAMES = Object.freeze([]);
+const EMPTY_LUCIDE_NAMES = /** @type {readonly any[]} */ (Object.freeze([]));
 const dynamicIconComponentCache = new Map();
-let lucideLoadPromise = null;
+let lucideLoadPromise = /** @type {any} */ (null);
 let lucideSnapshot = { loaded: false, icons: null, names: EMPTY_LUCIDE_NAMES };
 const lucideListeners = new Set();
 
@@ -67,7 +68,7 @@ function notifyLucideListeners() {
   for (const listener of lucideListeners) listener();
 }
 
-function subscribeLucideIcons(listener) {
+function subscribeLucideIcons(/** @type {any} */ listener) {
   lucideListeners.add(listener);
   return () => lucideListeners.delete(listener);
 }
@@ -76,7 +77,7 @@ function getLucideSnapshot() {
   return lucideSnapshot;
 }
 
-function resolveDynamicLucideComponent(name) {
+function resolveDynamicLucideComponent(/** @type {any} */ name) {
   const cached = dynamicIconComponentCache.get(name);
   if (cached) return cached;
   const raw = lucideSnapshot.icons?.[name];
@@ -110,14 +111,16 @@ export function useLucideIcons() {
   return useSyncExternalStore(subscribeLucideIcons, getLucideSnapshot, getLucideSnapshot);
 }
 
-function GlyphPlaceholder({ name, size, className, ref }) {
+function GlyphPlaceholder(/** @type {any} */ { name, size, className, ref }) {
   return <span ref={ref} className={className} data-glyph={name} data-glyph-size={size} aria-hidden="true" />;
 }
 
-function LazyGlyph({ name, size, className, ref }) {
+function LazyGlyph(/** @type {any} */ { name, size, className, ref }) {
   const snapshot = useLucideIcons();
   useEffect(() => {
-    if (!snapshot.loaded) void preloadLucideIcons().catch(() => {});
+    if (!snapshot.loaded) void preloadLucideIcons().catch((/** @type {unknown} */ err) => {
+      console.debug?.('[icons] 预加载 lucide 图标失败', err);
+    });
   }, [snapshot.loaded]);
   const resolved = snapshot.loaded ? resolveDynamicLucideComponent(name) : undefined;
   if (!resolved) {
@@ -127,10 +130,11 @@ function LazyGlyph({ name, size, className, ref }) {
     className={className} data-glyph={name} data-glyph-size={size} />;
 }
 
-const uiOnlyIcons = Object.freeze({ Mic, Pause, Play });
+const uiOnlyIcons = /** @type {Record<string, any>} */ (Object.freeze({ Mic, Pause, Play }));
 
-export function Glyph({ name, size = 16, className, ref }) {
-  const staticIcon = icons[name] ?? uiOnlyIcons[name];
+/** @param {any} props */
+export function Glyph(/** @type {any} */ { name, size = 16, className, ref }) {
+  const staticIcon = /** @type {Record<string, any>} */ (icons)[name] ?? uiOnlyIcons[name];
   if (staticIcon !== undefined) {
     return <Icon icon={staticIcon} size={size >= 20 ? 'md' : 'sm'} color="inherit" ref={ref}
       className={className} data-glyph={name} data-glyph-size={size} />;
@@ -152,7 +156,7 @@ export function Glyph({ name, size = 16, className, ref }) {
 /**
  * Figma / Kibo 风格协作光标指针 SVG（尖端精准对齐左上角坐标原点，供 AgentCursorsLayer 使用）。
  */
-export function AgentCursorPointer({ size = 22, className, ref }) {
+export function AgentCursorPointer(/** @type {any} */ { size = 22, className, ref }) {
   return (
     <svg
       ref={ref}
@@ -175,17 +179,17 @@ export function AgentCursorPointer({ size = 22, className, ref }) {
 }
 
 const motionQuery = '(prefers-reduced-motion: reduce)';
-function subscribeMotion(listener) {
+function subscribeMotion(/** @type {any} */ listener) {
   const media = matchMedia(motionQuery);
   media.addEventListener('change', listener);
   return () => media.removeEventListener('change', listener);
 }
 
-function AnimatedGlyph({ name, size }) {
+function AnimatedGlyph(/** @type {any} */ { name, size }) {
   const target = morphIcons[name];
   const initial = useRef(target);
   const previous = useRef(target);
-  const morph = useRef(null);
+  const morph = useRef(/** @type {any} */ (null));
   const [animating, setAnimating] = useState(false);
 
   useLayoutEffect(() => {
@@ -208,7 +212,7 @@ function AnimatedGlyph({ name, size }) {
   </>;
 }
 
-export function MorphGlyph({ name, kind, size = 16 }) {
+export function MorphGlyph(/** @type {any} */ { name, kind, size = 16 }) {
   const reduced = useSyncExternalStore(subscribeMotion, () => matchMedia(motionQuery).matches, () => true);
   return <span className="ui-morph-glyph" data-morph={kind || undefined} data-motion={reduced ? 'reduce' : 'animate'}
     aria-hidden="true">
@@ -218,7 +222,7 @@ export function MorphGlyph({ name, kind, size = 16 }) {
 
 const pathSelector = 'svg:not([data-morph-frame]) :is(path, circle, rect, line, polyline, polygon)';
 
-function clearPathStyles(root) {
+function clearPathStyles(/** @type {any} */ root) {
   if (!root) return;
   for (const shape of root.querySelectorAll(pathSelector)) {
     shape.removeAttribute('pathLength');
@@ -227,15 +231,15 @@ function clearPathStyles(root) {
   }
 }
 
-export function PathGlyph({ name, size = 16, morph = false, morphKind, active = false, trigger = 0, className }) {
+export function PathGlyph(/** @type {any} */ { name, size = 16, morph = false, morphKind, active = false, trigger = 0, className }) {
   const reduced = useSyncExternalStore(subscribeMotion, () => matchMedia(motionQuery).matches, () => true);
-  const hostRef = useRef(null);
+  const hostRef = useRef(/** @type {any} */ (null));
   const mounted = useRef(false);
   const prevName = useRef(name);
   const prevActive = useRef(active);
   const prevTrigger = useRef(trigger);
   const runIdRef = useRef(0);
-  const animationsRef = useRef([]);
+  const animationsRef = useRef(/** @type {any[]} */ ([]));
   const canMorph = Boolean(morph && morphIcons[name]);
 
   const stopAnimations = useCallback(() => {
@@ -282,7 +286,7 @@ export function PathGlyph({ name, size = 16, morph = false, morphKind, active = 
     const runId = ++runIdRef.current;
     stopAnimations();
 
-    const started = [];
+    const started = /** @type {any[]} */ ([]);
     shapes.forEach((shape, index) => {
       shape.setAttribute('pathLength', '1');
       shape.style.strokeDasharray = '1.05 1.05';
@@ -291,7 +295,7 @@ export function PathGlyph({ name, size = 16, morph = false, morphKind, active = 
         started.push(animate(
           shape,
           { strokeDashoffset: ['1.05', '0'] },
-          { duration: 0.26, delay: index * 0.024, ease: [0.2, 0.8, 0.2, 1] },
+          { duration: 0.26, delay: index * 0.024, ease: /** @type {[number, number, number, number]} */ ([0.2, 0.8, 0.2, 1]) },
         ));
       } catch {
         shape.removeAttribute('pathLength');
@@ -316,18 +320,18 @@ export function PathGlyph({ name, size = 16, morph = false, morphKind, active = 
 }
 
 // This SVG hosts canvas geometry, with no icon path or size variant.
-export function AlignmentLayer({ children }) {
+export function AlignmentLayer(/** @type {any} */ { children }) {
   return <svg className="ui-alignment-layer" aria-hidden="true">{children}</svg>;
 }
 
 // This SVG hosts board-local link lead geometry, with no icon path or size variant.
-export function LinkLeadLayer({ width, height, children }) {
+export function LinkLeadLayer(/** @type {any} */ { width, height, children }) {
   return <svg className="flow-link-leads" width={width} height={height}
     viewBox={`0 0 ${width} ${height}`} aria-hidden="true">{children}</svg>;
 }
 
 // This SVG hosts board-local target arrival border glow geometry, with no icon path or size variant.
-export function BoardArrivalLayer({ width, height, linkId, start, end, children }) {
+export function BoardArrivalLayer(/** @type {any} */ { width, height, linkId, start, end, children }) {
   return <svg className="ui-board-arrival-glow" data-board-arrival-glow={linkId}
     data-arrival-start={`${start.x},${start.y}`} data-arrival-end={`${end.x},${end.y}`}
     width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-hidden="true">{children}</svg>;
@@ -348,7 +352,7 @@ export function LiquidGlassDefs() {
 
 function AntigravityBrandArtwork() {
   const uid = useId().replace(/:/g, '');
-  const id = index => `${uid}-antigravity-${index}`;
+  const id = (/** @type {any} */ index) => `${uid}-antigravity-${index}`;
   return <>
     <mask height="23" id={id(0)} maskUnits="userSpaceOnUse" width="24" x="0" y="1">
       <path d="M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z" fill="#fff" />
@@ -448,7 +452,7 @@ function AntigravityBrandArtwork() {
   </>;
 }
 
-const brandPaths = {
+const brandPaths = /** @type {Record<string, any>} */ ({
   // 来自 @lobehub/icons-static-svg (MIT): claude-color.svg
   claude: () => <path d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z" fill="#D97757" fillRule="nonzero" />,
   // 来自 @lobehub/icons-static-svg (MIT): antigravity-color.svg
@@ -467,9 +471,9 @@ const brandPaths = {
   </>,
   // Pi Coding Agent 单色 π 标志（适配浅/深双主题）
   pi: () => <path d="M4.25 6.5C4.25 5.67 4.92 5 5.75 5h12.5a1.25 1.25 0 110 2.5H16.5v8.2c0 1.06.42 1.55 1.18 1.55.34 0 .64-.08.92-.22a1.1 1.1 0 111.02 1.95c-.62.33-1.35.52-2.18.52-2.06 0-3.44-1.32-3.44-3.72V7.5H10v7.9c0 1.46-.45 2.75-1.36 3.74a1.2 1.2 0 11-1.78-1.62c.44-.48.64-1.15.64-2.12V7.5H5.75A1.5 1.5 0 014.25 6.5z" fill="currentColor" />,
-};
+});
 
-export function AgentBrandGlyph({ brand, size = 13 }) {
+export function AgentBrandGlyph(/** @type {any} */ { brand, size = 13 }) {
   const Artwork = brandPaths[brand];
   if (!Artwork) return null;
   return <svg className="agent-brand-svg" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
@@ -477,7 +481,7 @@ export function AgentBrandGlyph({ brand, size = 13 }) {
   </svg>;
 }
 
-export function AgentPlaceholderGlyph({ size = 22, className }) {
+export function AgentPlaceholderGlyph(/** @type {any} */ { size = 22, className }) {
   return <svg className={className ? `agent-placeholder-svg ${className}` : 'agent-placeholder-svg'}
     width={size} height={size} viewBox="0 0 22 22" fill="none" aria-hidden="true">
     <circle cx="11" cy="11" r="9.25" stroke="currentColor" strokeWidth="1.25"
@@ -489,7 +493,7 @@ export function AgentPlaceholderGlyph({ size = 22, className }) {
  * Pure frontend vector SVG cover illustrating staggered device boards and canvas grid.
  * Automatically adapts to light/dark themes via CSS design tokens.
  */
-export function ProjectBoardCover({ boardCount = 0, loaded = false }) {
+export function ProjectBoardCover(/** @type {any} */ { boardCount = 0, loaded = false }) {
   const patternId = useId();
   const layout = buildBoardCoverLayout(boardCount, loaded);
   const accentColor = layout.loaded ? 'var(--colors-success)' : 'var(--colors-border-strong)';
@@ -643,7 +647,7 @@ export function ProjectBoardCover({ boardCount = 0, loaded = false }) {
 }
 
 /** 14×14 纤细渐隐弧 Spinner SVG 原语（底轨圆 + 270° 线性渐变渐隐弧，供 SceneWorkingRing 复用）。 */
-export function SceneWorkingArcSvg({ size = 14 }) {
+export function SceneWorkingArcSvg(/** @type {any} */ { size = 14 }) {
   const gradientId = useId();
   return (
     <svg

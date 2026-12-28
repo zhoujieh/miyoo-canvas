@@ -1,3 +1,4 @@
+// @ts-check
 import React, { useEffect, useRef, useState } from 'react';
 import { Button, LibraryEmptyState, MiYooProvider, canvasTheme } from './controls';
 import { Glyph } from './icons';
@@ -9,7 +10,7 @@ import {
 } from './state-view-model.mjs';
 import './state-view.css';
 
-export function StateView({
+export function StateView(/** @type {any} */ {
   kind,
   title: titleProp,
   description: descriptionProp,
@@ -26,7 +27,7 @@ export function StateView({
   onBackToProjects,
 }) {
   const [copied, setCopied] = useState(false);
-  const timerRef = useRef(null);
+  const timerRef = useRef(/** @type {any} */ (null));
   useEffect(() => () => clearTimeout(timerRef.current), []);
 
   const publicMode = isPublicReview ?? detectPublicReviewFromDocument();

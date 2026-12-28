@@ -1,3 +1,4 @@
+// @ts-check
 import React from 'react';
 import { Center } from './controls';
 import { StateView } from './state-view';
@@ -5,7 +6,7 @@ import { sanitizeDiagnosticText } from './state-view-model.mjs';
 
 const LOCAL_PATH_RE = /(?:file:\/\/)?\/(?:Users|home|var|private|tmp|opt|etc)\/[^\s):,"']+/gi;
 
-function sanitizeRenderError(error) {
+function sanitizeRenderError(/** @type {any} */ error) {
   const raw = error instanceof Error
     ? [error.name, error.message].filter(Boolean).join(': ')
     : String(error ?? '');
@@ -13,23 +14,25 @@ function sanitizeRenderError(error) {
 }
 
 export class ErrorBoundary extends React.Component {
-  constructor(props) {
+  constructor(/** @type {any} */ props) {
     super(props);
     this.state = { hasError: false, summary: '' };
   }
 
-  static getDerivedStateFromError(error) {
+  static getDerivedStateFromError(/** @type {any} */ error) {
     return {
       hasError: true,
       summary: sanitizeRenderError(error),
     };
   }
 
-  componentDidCatch(error) {
+  /** @override */
+  componentDidCatch(/** @type {any} */ error) {
     const summary = sanitizeRenderError(error);
     console.error(`[miyoo-canvas] 界面渲染异常：${summary || '未知错误'}`);
   }
 
+  /** @override */
   render() {
     if (!this.state.hasError) return this.props.children;
     const {

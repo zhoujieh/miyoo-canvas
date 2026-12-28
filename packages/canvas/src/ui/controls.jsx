@@ -1,3 +1,4 @@
+// @ts-check
 import React from 'react';
 import '@astryxdesign/core/reset.css';
 import '@astryxdesign/core/astryx.css';
@@ -71,8 +72,9 @@ export { MiYooProvider, OverlayPortal, useMiYooTheme } from '@zhoujieh/miyoo-des
 export { SizeProvider } from '@astryxdesign/core/SizeContext';
 export { canvasUiTheme as canvasTheme } from './icons';
 
+/** @param {any} Component @param {string} base @param {boolean} [control] @returns {React.ComponentType<any>} */
 function skin(Component, base, control = false) {
-  return function Control({ className, disabled, isDisabled, ...props }) {
+  return function Control(/** @type {any} */ { className, disabled, isDisabled, ...props }) {
     const merged = [base, className].filter(Boolean).join(' ');
     const normalizedDisabled = isDisabled ?? disabled;
     return <Component
@@ -86,7 +88,8 @@ function skin(Component, base, control = false) {
 export const Button = skin(AstryxButton, 'ui-button');
 const StyledIconButton = skin(AstryxIconButton, 'ui-icon-button');
 
-export function IconButton({ tool, className, icon, label, ...props }) {
+/** @param {any} props */
+export function IconButton(/** @type {any} */ { tool, className, icon, label, ...props }) {
   if (tool) return <button type="button" className={['ui-tool-button', className].filter(Boolean).join(' ')}
     aria-label={label} {...props}>{icon}</button>;
   return <StyledIconButton className={className} icon={icon} label={label} {...props} />;
@@ -98,7 +101,7 @@ export const Selector = skin(AstryxSelector, 'ui-input', true);
 export const Dialog = skin(AstryxDialog, 'ui-dialog');
 export const Drawer = skin(AstryxDrawer, 'ui-drawer');
 
-function hideNestedPopovers(root) {
+function hideNestedPopovers(/** @type {any} */ root) {
   if (!root) return;
   const flyouts = [...root.querySelectorAll('[popover]')].reverse();
   for (const flyout of flyouts) {
@@ -113,7 +116,7 @@ function hideNestedPopovers(root) {
   }
 }
 
-function sweepContextMenuFlyouts({ onlyWhenRootClosed = true } = {}) {
+function sweepContextMenuFlyouts(/** @type {any} */ { onlyWhenRootClosed = true } = {}) {
   if (typeof document === 'undefined') return;
   for (const menu of document.querySelectorAll('.astryx-context-menu')) {
     const rootPopover = menu.closest('[popover]');
@@ -125,39 +128,49 @@ function sweepContextMenuFlyouts({ onlyWhenRootClosed = true } = {}) {
 /**
  * 兜底清扫 ContextMenu 关闭或重开时残留的嵌套 [popover] 子菜单，
  * 避免 keepsMountAfterShow 复用 DOM 时子菜单锚点失效错位到视口左上角。
+ * @param {any} props
  */
-export function ContextMenu({ onOpenChange, onContextMenu, ...props }) {
-  const handleOpenChange = React.useCallback(nextOpen => {
+export function ContextMenu(/** @type {any} */ { onOpenChange, onContextMenu, ...props }) {
+  const handleOpenChange = React.useCallback((/** @type {any} */ nextOpen) => {
     if (!nextOpen) sweepContextMenuFlyouts({ onlyWhenRootClosed: true });
     onOpenChange?.(nextOpen);
   }, [onOpenChange]);
-  const handleContextMenu = React.useCallback(event => {
+  const handleContextMenu = React.useCallback((/** @type {any} */ event) => {
     sweepContextMenuFlyouts({ onlyWhenRootClosed: false });
     onContextMenu?.(event);
   }, [onContextMenu]);
   return <AstryxContextMenu {...props} onOpenChange={handleOpenChange} onContextMenu={handleContextMenu} />;
 }
 
+/** @type {Record<number, string>} */
 const gapValue = { 0: 'none', 0.5: 'xs', 1: 'sm', 1.5: 'md', 2: 'lg', 3: 'xl' };
+/** @type {Record<string, string>} */
 const alignment = { start: 'start', end: 'end', center: 'center', baseline: 'baseline', between: 'space-between' };
 
-function Stack({ direction, gap, padding, align, vAlign, justify, wrap, width, className, ...props }) {
+/** @param {any} props */
+function Stack(/** @type {any} */ { direction, gap, padding, align, vAlign, justify, wrap, width, className, ...props }) {
   return <div className={['ui-stack', className].filter(Boolean).join(' ')} data-direction={direction}
     data-gap={gapValue[gap]} data-padding={gapValue[padding]} data-align={alignment[align ?? vAlign]}
     data-justify={alignment[justify]} data-wrap={wrap || undefined} data-fill={width === '100%' || undefined} {...props} />;
 }
+/** @param {any} props */
 export const HStack = props => <Stack direction="row" {...props} />;
+/** @param {any} props */
 export const VStack = props => <Stack direction="column" {...props} />;
-export const StackItem = ({ size, ...props }) => <div className={size === 'fill' ? 'ui-stack-fill' : undefined} {...props} />;
+/** @param {any} props */
+export const StackItem = (/** @type {any} */ { size, ...props }) => <div className={size === 'fill' ? 'ui-stack-fill' : undefined} {...props} />;
 
-export function Text({ as: Element = 'span', className, type, size, weight, color, maxLines, ...props }) {
+/** @param {any} props */
+export function Text(/** @type {any} */ { as: Element = 'span', className, type, size, weight, color, maxLines, ...props }) {
   const tone = color === 'secondary' ? 'secondary' : color === 'tertiary' ? 'tertiary' : color === 'danger' ? 'danger' : undefined;
   return <Element className={['ui-text', className].filter(Boolean).join(' ')} data-tone={tone}
     data-type={type ?? (size === 'sm' ? 'body-sm' : undefined)} data-weight={weight} data-lines={maxLines} {...props} />;
 }
-export const Heading = ({ level = 2, ...props }) => <Text as={'h' + level} type="title" {...props} />;
-/** @public */
+/** @param {any} props */
+export const Heading = (/** @type {any} */ { level = 2, ...props }) => <Text as={'h' + level} type="title" {...props} />;
+/** @public @param {any} props */
 export const Code = props => <Text as="code" type="mono" {...props} />;
+/** @type {Record<string, string>} */
 const keyNames = {
   '⌘': 'Command', '⇧': 'Shift', '⌥': 'Option', '⌃': 'Control',
   '⌫': '退格', '⏎': '回车', '⎋': 'Escape', '⇥': 'Tab', '␣': '空格',
@@ -167,20 +180,25 @@ const keyNames = {
 export const undoKeys = [['⌘', 'Z'], ['⌃', 'Z']];
 export const redoKeys = [['⌘', '⇧', 'Z'], ['⌃', '⇧', 'Z']];
 
-export function Kbd({ children }) {
+/** @param {any} props */
+export function Kbd(/** @type {any} */ { children }) {
   return <kbd className="ui-shortcut-key" aria-hidden="true">{children}</kbd>;
 }
 
-export function KbdCombo({ keys }) {
+/** @param {any} props */
+export function KbdCombo(/** @type {any} */ { keys }) {
   const combinations = Array.isArray(keys[0]) ? keys : [keys];
-  const label = combinations.map(combo => combo.map(key => keyNames[key] ?? key).join(' ')).join(' 或 ');
+  const label = combinations.map((/** @type {string[]} */ combo) => combo.map(key => keyNames[key] ?? key).join(' ')).join(' 或 ');
   return <span className="ui-shortcut-keys" role="group" aria-label={label}>
-    {combinations.map((combo, index) => <React.Fragment key={combo.join(' ')}>
+    {combinations.map((/** @type {string[]} */ combo, /** @type {number} */ index) => <React.Fragment key={combo.join(' ')}>
       {index > 0 && <span aria-hidden="true">/</span>}
       {combo.map((key, i) => <Kbd key={i}>{key}</Kbd>)}
     </React.Fragment>)}
   </span>;
 }
-export const Card = ({ className, padding, ...props }) => <VStack className={['ui-card', className].filter(Boolean).join(' ')} padding={padding} {...props} />;
-export const Divider = ({ className } = {}) => <hr className={['ui-divider astryx-divider', className].filter(Boolean).join(' ')} data-orientation="horizontal" />;
-export const Center = ({ axis, minHeight, padding, ...props }) => <VStack className="ui-loading" align="center" justify="center" padding={padding} {...props} />;
+/** @param {any} props */
+export const Card = (/** @type {any} */ { className, padding, ...props }) => <VStack className={['ui-card', className].filter(Boolean).join(' ')} padding={padding} {...props} />;
+/** @param {any} [props] */
+export const Divider = (/** @type {any} */ { className } = {}) => <hr className={['ui-divider astryx-divider', className].filter(Boolean).join(' ')} data-orientation="horizontal" />;
+/** @param {any} props */
+export const Center = (/** @type {any} */ { axis: _axis, minHeight: _minHeight, padding, ...props }) => <VStack className="ui-loading" align="center" justify="center" padding={padding} {...props} />;

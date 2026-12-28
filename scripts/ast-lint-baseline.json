@@ -2,35 +2,12 @@
   "version": 1,
   "description": "Oxlint AST 与静默吞错单向棘轮基线：只降不增，新文件上限为 0",
   "totals": {
-    "silent-promise-catch": 115,
-    "no-unused-vars": 51,
-    "react/exhaustive-deps": 45,
+    "silent-promise-catch": 68,
+    "react/exhaustive-deps": 22,
+    "no-unused-vars": 33,
     "no-empty": 1
   },
   "files": {
-    "packages/canvas/src/agents/agent-catalog-adapter.mjs": {
-      "silent-promise-catch": 5
-    },
-    "packages/canvas/src/agents/agent-cursors.jsx": {
-      "no-unused-vars": 1,
-      "silent-promise-catch": 1
-    },
-    "packages/canvas/src/agents/agent-picker-popover.jsx": {
-      "react/exhaustive-deps": 1,
-      "silent-promise-catch": 1
-    },
-    "packages/canvas/src/agents/agent-session-manager.jsx": {
-      "silent-promise-catch": 4
-    },
-    "packages/canvas/src/agents/agent-status-pill.jsx": {
-      "silent-promise-catch": 1
-    },
-    "packages/canvas/src/agents/companion-session-card.jsx": {
-      "no-unused-vars": 7
-    },
-    "packages/canvas/src/agents/companion-stream-store.mjs": {
-      "silent-promise-catch": 3
-    },
     "packages/canvas/src/board/board-bridge-connect.mjs": {
       "silent-promise-catch": 2
     },
@@ -122,31 +99,6 @@
     "packages/canvas/src/history/use-canvas-history.jsx": {
       "silent-promise-catch": 2
     },
-    "packages/canvas/src/inspector/canvas-inspector-controls.jsx": {
-      "react/exhaustive-deps": 2
-    },
-    "packages/canvas/src/inspector/change-sheet-projection.mjs": {
-      "no-unused-vars": 1
-    },
-    "packages/canvas/src/inspector/draft-playback.mjs": {
-      "silent-promise-catch": 2
-    },
-    "packages/canvas/src/inspector/style-draft-helpers.mjs": {
-      "silent-promise-catch": 2
-    },
-    "packages/canvas/src/inspector/style-drafts.jsx": {
-      "react/exhaustive-deps": 10,
-      "silent-promise-catch": 5
-    },
-    "packages/canvas/src/inspector/unified-change-sheet.jsx": {
-      "no-unused-vars": 1
-    },
-    "packages/canvas/src/inspector/use-change-sheet-actions.mjs": {
-      "silent-promise-catch": 8
-    },
-    "packages/canvas/src/inspector/use-change-sheet.jsx": {
-      "silent-promise-catch": 2
-    },
     "packages/canvas/src/lib/request-json.mjs": {
       "no-unused-vars": 1,
       "silent-promise-catch": 2
@@ -158,48 +110,6 @@
       "react/exhaustive-deps": 1
     },
     "packages/canvas/src/requirement-board/use-requirement-board-workspace.jsx": {
-      "react/exhaustive-deps": 1
-    },
-    "packages/canvas/src/review/canvas-review.jsx": {
-      "react/exhaustive-deps": 4,
-      "silent-promise-catch": 1
-    },
-    "packages/canvas/src/review/comment-components.jsx": {
-      "no-unused-vars": 5
-    },
-    "packages/canvas/src/review/inline-review.jsx": {
-      "no-unused-vars": 1,
-      "react/exhaustive-deps": 3
-    },
-    "packages/canvas/src/review/use-voice-comment.jsx": {
-      "react/exhaustive-deps": 2,
-      "silent-promise-catch": 1
-    },
-    "packages/canvas/src/review/use-voice-inline-session.jsx": {
-      "silent-promise-catch": 1
-    },
-    "packages/canvas/src/review/voice-audio.mjs": {
-      "silent-promise-catch": 2
-    },
-    "packages/canvas/src/review/voice-browser-stt-worker.mjs": {
-      "silent-promise-catch": 1
-    },
-    "packages/canvas/src/review/voice-browser-stt.mjs": {
-      "silent-promise-catch": 1
-    },
-    "packages/canvas/src/review/voice-companion-model.mjs": {
-      "silent-promise-catch": 1
-    },
-    "packages/canvas/src/review/voice-local-stream-client.mjs": {
-      "silent-promise-catch": 4
-    },
-    "packages/canvas/src/ui/controls.jsx": {
-      "no-unused-vars": 2
-    },
-    "packages/canvas/src/ui/icons.jsx": {
-      "silent-promise-catch": 1
-    },
-    "packages/canvas/src/ui/motion/index.jsx": {
       "react/exhaustive-deps": 1
     },
     "packages/canvas/src/workspace.jsx": {

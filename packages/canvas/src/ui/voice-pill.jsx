@@ -1,3 +1,4 @@
+// @ts-check
 import React, { useEffect, useRef, useState } from 'react';
 import { IconButton } from './controls';
 import { Glyph } from './icons';
@@ -14,17 +15,17 @@ const ATTACK_MS = 40;
 const RELEASE_MS = 240;
 const FADE_ZONE_RATIO = 0.55;
 const SWIPE_CANCEL_THRESHOLD = 36;
-const VOICE_ENTER_EASE = [0.23, 1, 0.32, 1];
+const VOICE_ENTER_EASE = /** @type {[number, number, number, number]} */ ([0.23, 1, 0.32, 1]);
 const DEFAULT_LEVELS = Object.freeze(new Array(BAR_COUNT).fill(0.18));
 
-export function formatVoiceClock(ms) {
+export function formatVoiceClock(/** @type {any} */ ms) {
   const safe = Number.isFinite(ms) && ms > 0 ? Math.floor(ms / 1000) : 0;
   const mins = Math.floor(safe / 60);
   const secs = safe % 60;
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
-function readWaveColors(node) {
+function readWaveColors(/** @type {any} */ node) {
   if (!node || typeof getComputedStyle !== 'function') {
     return { active: 'currentColor', rest: 'currentColor' };
   }
@@ -34,7 +35,7 @@ function readWaveColors(node) {
   return { active, rest };
 }
 
-function computePeakLevel(levels) {
+function computePeakLevel(/** @type {any} */ levels) {
   if (!Array.isArray(levels) || !levels.length) return 0.12;
   let peak = 0;
   for (let i = 0; i < levels.length; i += 1) {
@@ -44,7 +45,7 @@ function computePeakLevel(levels) {
   return Math.max(0.08, Math.min(1, peak));
 }
 
-function drawRoundedBar(ctx, x, y, w, h, r) {
+function drawRoundedBar(/** @type {any} */ ctx, /** @type {any} */ x, /** @type {any} */ y, /** @type {any} */ w, /** @type {any} */ h, /** @type {any} */ r) {
   const radius = Math.min(r, w / 2, h / 2);
   ctx.beginPath();
   if (typeof ctx.roundRect === 'function') {
@@ -64,8 +65,8 @@ function drawRoundedBar(ctx, x, y, w, h, r) {
   ctx.fill();
 }
 
-function VoiceRollingWave({ levels, reduced }) {
-  const canvasRef = useRef(null);
+function VoiceRollingWave(/** @type {any} */ { levels, reduced }) {
+  const canvasRef = useRef(/** @type {any} */ (null));
   const levelsRef = useRef(levels);
   levelsRef.current = levels;
 
@@ -82,7 +83,7 @@ function VoiceRollingWave({ levels, reduced }) {
     let env = 0.14;
     let sampleAcc = 0;
     let lastTime = 0;
-    let history = [];
+    let history = /** @type {any[]} */ ([]);
     let colors = readWaveColors(canvas);
 
     function syncSize() {
@@ -105,7 +106,7 @@ function VoiceRollingWave({ levels, reduced }) {
       }
     }
 
-    function renderBars(phaseOffset) {
+    function renderBars(/** @type {any} */ phaseOffset) {
       ctx.clearRect(0, 0, width, height);
       const fadeZone = width * FADE_ZONE_RATIO;
       const minBarHeight = 2.5;
@@ -137,7 +138,7 @@ function VoiceRollingWave({ levels, reduced }) {
       return undefined;
     }
 
-    function tick(now) {
+    function tick(/** @type {any} */ now) {
       if (!lastTime) lastTime = now;
       const dt = Math.max(0, Math.min(100, now - lastTime));
       lastTime = now;
@@ -199,7 +200,7 @@ function VoiceRollingWave({ levels, reduced }) {
  * - 流式滚动波形 canvas + 计时 + 圆角停止方块 + 左滑取消微交互；
  * - 动效统一经 ui/motion 驱动，颜色全部绑定主题令牌。
  */
-export function VoicePill({
+export function VoicePill(/** @type {any} */ {
   elapsedMs = 0,
   levels = DEFAULT_LEVELS,
   warned = false,
@@ -213,23 +214,23 @@ export function VoicePill({
   testId = 'voice-pill',
 }) {
   const reduced = Boolean(useReducedMotion());
-  const dragStartX = useRef(null);
+  const dragStartX = useRef(/** @type {any} */ (null));
   const [dragOffset, setDragOffset] = useState(0);
   const dragProgress = Math.max(0, Math.min(1, Math.abs(dragOffset) / SWIPE_CANCEL_THRESHOLD));
 
-  function handlePointerDown(event) {
+  function handlePointerDown(/** @type {any} */ event) {
     if (confirmCancel || event.button !== 0 || event.target.closest('button')) return;
     dragStartX.current = event.clientX;
     event.currentTarget.setPointerCapture?.(event.pointerId);
   }
 
-  function handlePointerMove(event) {
+  function handlePointerMove(/** @type {any} */ event) {
     if (dragStartX.current === null) return;
     const dx = Math.min(0, Math.max(-56, event.clientX - dragStartX.current));
     setDragOffset(dx);
   }
 
-  function handlePointerUp(event) {
+  function handlePointerUp(/** @type {any} */ event) {
     if (dragStartX.current === null) return;
     const dx = event.clientX - dragStartX.current;
     dragStartX.current = null;
@@ -340,8 +341,8 @@ export function VoicePill({
 /**
  * 评论/回复顶部操作区紧凑音频回听图标按钮（支持 durationMs 兜底 Chrome WebM Infinity 时长，卸载或切换时自动停播）。
  */
-export function VoiceAudioButton({ src, durationMs = null, label = '播放原声' }) {
-  const audioRef = useRef(null);
+export function VoiceAudioButton(/** @type {any} */ { src, durationMs = null, label = '播放原声' }) {
+  const audioRef = useRef(/** @type {any} */ (null));
   const [playing, setPlaying] = useState(false);
   const [resolvedDurationMs, setResolvedDurationMs] = useState(
     Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 0,
@@ -359,14 +360,17 @@ export function VoiceAudioButton({ src, durationMs = null, label = '播放原声
     };
   }, [src, durationMs]);
 
-  function togglePlay(event) {
+  function togglePlay(/** @type {any} */ event) {
     event?.stopPropagation?.();
     const audio = audioRef.current;
     if (!audio) return;
     if (playing) {
       audio.pause();
     } else {
-      void audio.play().catch(() => setPlaying(false));
+      void audio.play().catch((/** @type {unknown} */ err) => {
+        console.debug?.('[voice-pill] 播放音频失败', err);
+        setPlaying(false);
+      });
     }
   }
 
@@ -410,7 +414,7 @@ export function VoiceAudioButton({ src, durationMs = null, label = '播放原声
 /**
  * 完整会话卡音字同框专用紧凑动态波浪声波条（仅保留滚动声波与计时，不重复放停止/取消按钮）。
  */
-export function VoiceWaveStrip({
+export function VoiceWaveStrip(/** @type {any} */ {
   elapsedMs = 0,
   levels = DEFAULT_LEVELS,
   warned = false,
@@ -445,7 +449,7 @@ const VOICE_MIC_CENTER_Y = 12;
  * - 录音态：通过 Motion 弹簧平滑变形为 4 根音量驱动动态竖条 `<motion.svg>`（静音收拢为极短呼吸点，高音量中间两柱点亮鸢尾紫）；
  * - 严格遵守 prefers-reduced-motion 自动降级为静态声纹竖条。
  */
-export function VoiceMicIcon({ active = false, size = 18, levels = null }) {
+export function VoiceMicIcon(/** @type {any} */ { active = false, size = 18, levels = null }) {
   const reduced = Boolean(useReducedMotion());
   const barsModel = active
     ? computeVoiceBars({
@@ -512,7 +516,7 @@ export function VoiceMicIcon({ active = false, size = 18, levels = null }) {
 /**
  * 切去其他场景时的顶角极克制迷你呼吸入口：点击一键跳回原录音落点并展开。
  */
-export function VoiceRecordingBeacon({ elapsedMs = 0, onJumpBack }) {
+export function VoiceRecordingBeacon(/** @type {any} */ { elapsedMs = 0, onJumpBack }) {
   const reduced = Boolean(useReducedMotion());
   return (
     <motion.button

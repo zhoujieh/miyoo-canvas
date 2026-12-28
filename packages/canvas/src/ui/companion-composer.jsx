@@ -1,3 +1,4 @@
+// @ts-check
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Token } from './controls';
 import { MOTION_DURATION, MOTION_EASE, motion } from './motion';
@@ -17,21 +18,21 @@ export const PIN_EXPAND_SPRING = Object.freeze({
 
 export const PIN_STAGE_MORPH_SPRING = Object.freeze({
   duration: 0.22,
-  ease: [0.22, 1, 0.36, 1],
+  ease: /** @type {[number, number, number, number]} */ ([0.22, 1, 0.36, 1]),
 });
 
 export const PIN_RETRACT_TRANSITION = Object.freeze({
   duration: 0.19,
-  ease: [0.32, 0.72, 0, 1],
+  ease: /** @type {[number, number, number, number]} */ ([0.32, 0.72, 0, 1]),
 });
 
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
-let cachedMeasureCanvasCtx = null;
+let cachedMeasureCanvasCtx = /** @type {any} */ (null);
 
 /**
  * 估算纯文本在给定字号下的单行渲染像素宽度（供首帧同步多行初始化与无 Canvas 的 SSR / 单测滞回判定使用）。
  */
-export function estimateComposerTextWidthPx(text, fontSizePx = 14) {
+export function estimateComposerTextWidthPx(/** @type {any} */ text, fontSizePx = 14) {
   const raw = typeof text === 'string' ? text : '';
   if (!raw) return 0;
   const size = Number.isFinite(fontSizePx) && fontSizePx > 0 ? fontSizePx : 14;
@@ -55,7 +56,7 @@ export function estimateComposerTextWidthPx(text, fontSizePx = 14) {
 
 export const estimateCapsuleTextWidthPx = estimateComposerTextWidthPx;
 
-export function measureTextareaTextWidthPx(el, text) {
+export function measureTextareaTextWidthPx(/** @type {any} */ el, /** @type {any} */ text) {
   const raw = typeof text === 'string' ? text : '';
   if (!raw) return 0;
   let fontSizePx = 14;
@@ -85,7 +86,7 @@ export function measureTextareaTextWidthPx(el, text) {
  * 首帧同步判定输入框是否应直接以多行布局（操作栏独占底行）挂载：
  * 不仅识别显式换行符 `\n`，同时对无 `\n` 但超出单行可用宽度的长文本首帧立即切入多行态，杜绝首帧挤压或 `+` 错位。
  */
-export function shouldInitialComposerMultiline(text, singleLineBudgetPx = 220) {
+export function shouldInitialComposerMultiline(/** @type {any} */ text, singleLineBudgetPx = 220) {
   const raw = typeof text === 'string' ? text : '';
   if (!raw) return false;
   if (raw.includes('\n')) return true;
@@ -99,9 +100,9 @@ export function shouldInitialComposerMultiline(text, singleLineBudgetPx = 220) {
  * - 非空文本时按当前实际宽度重测 `scrollHeight`，并在 `[singleLineHeight, maxHeight]` 间自然撑高。
  */
 export function measureComposerTextareaHeight(
-  el,
-  text,
-  { singleLineHeight = CAPSULE_SINGLE_LINE_HEIGHT, maxHeight = CAPSULE_MAX_HEIGHT } = {},
+  /** @type {any} */ el,
+  /** @type {any} */ text,
+  /** @type {any} */ { singleLineHeight = CAPSULE_SINGLE_LINE_HEIGHT, maxHeight = CAPSULE_MAX_HEIGHT } = {},
 ) {
   if (!el) return { height: singleLineHeight, multiline: false };
   const raw = typeof text === 'string' ? text : '';
@@ -119,7 +120,7 @@ export function measureComposerTextareaHeight(
   return { height: nextHeight, multiline };
 }
 
-export function measureCapsuleTextareaHeight(el, text) {
+export function measureCapsuleTextareaHeight(/** @type {any} */ el, /** @type {any} */ text) {
   return measureComposerTextareaHeight(el, text, {
     singleLineHeight: CAPSULE_SINGLE_LINE_HEIGHT,
     maxHeight: CAPSULE_MAX_HEIGHT,
@@ -131,7 +132,7 @@ export function measureCapsuleTextareaHeight(el, text) {
  * - 空文本立刻回到单行；含换行符或实测折行立即进入/保持多行；
  * - 已处于多行态且无换行、在全宽下仅占 1 行时，仅当文本宽度显著低于单行有效宽度阈值才回退单行，根治临界跳帧震荡。
  */
-export function resolveComposerMultilineState({
+export function resolveComposerMultilineState(/** @type {any} */ {
   prevMultiline = false,
   text = '',
   measuredMulti = false,
@@ -157,7 +158,7 @@ export const resolveCapsuleMultilineState = resolveComposerMultilineState;
 /**
  * 共享多行测量 Hook（`CompanionCapsule` 与 `CompanionSessionCard` 统一复用同一套测量与滞回逻辑）。
  */
-export function useComposerMultiline({
+export function useComposerMultiline(/** @type {any} */ {
   inputRef,
   text = '',
   singleLineBudgetPx = 220,
@@ -246,7 +247,7 @@ export function useComposerMultiline({
  * - 单行态（`data-layout="single"`）：`[ 左侧触发/加号 ] [ 单行输入框 ] [ 右侧操作组 ]` 水平一行垂直居中；
  * - 多行态（`data-layout="multiline"`）：第一行输入框占满整行宽度，第二行操作栏独占一行（左 `+` 严格落左下角，右语音+发送严格落右下角）。
  */
-export function renderCompanionComposerBody({
+export function renderCompanionComposerBody(/** @type {any} */ {
   className = '',
   testId,
   leadingTestId,
@@ -310,7 +311,7 @@ export function renderCompanionComposerBody({
  * 统一承载待发送样式改动明细/一键撤销与已选 Skill / MCP 标签，默认收起，避免 `ChatComposerDrawer`
  * 内置 StyleX 间距与粗大顶部横条破坏紧凑输入体验。
  */
-export function CompanionContextDrawer({
+export function CompanionContextDrawer(/** @type {any} */ {
   testId = 'companion-context-drawer',
   className = 'csc-composer-drawer',
   styleDiffs = [],
@@ -354,7 +355,7 @@ export function CompanionContextDrawer({
     onCollapsedChange?.(next);
   };
 
-  const handleToggleKeyDown = event => {
+  const handleToggleKeyDown = (/** @type {any} */ event) => {
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
       toggle();
@@ -436,7 +437,7 @@ export function CompanionContextDrawer({
           )}
           {hasSelectedCaps && (
             <span className="csc-drawer-group" data-testid={activeChipsTestId}>
-              {selectedSkills.map(id => (
+              {selectedSkills.map((/** @type {any} */ id) => (
                 <Token
                   key={`skill:${id}`}
                   size="sm"
@@ -444,7 +445,7 @@ export function CompanionContextDrawer({
                   onRemove={onRemoveSkill ? () => onRemoveSkill(id) : undefined}
                 />
               ))}
-              {selectedMcps.map(id => (
+              {selectedMcps.map((/** @type {any} */ id) => (
                 <Token
                   key={`mcp:${id}`}
                   size="sm"
@@ -464,9 +465,9 @@ export function CompanionContextDrawer({
  * 实时测量形变表面内部自然高度（避免 Motion 在 `height: 'auto'` ⇄ `'auto'` 切换时丢失高度动画）。
  * - 仅在启用且非 `reduced` 模式下观测 `ResizeObserver`，SSR 或未挂载时返回 `null` 回退 `'auto'`。
  */
-export function useMeasuredMorphHeight(ref, { enabled = true, depsKey = '' } = {}) {
-  const [measuredHeight, setMeasuredHeight] = useState(null);
-  const lastHeightRef = useRef(null);
+export function useMeasuredMorphHeight(/** @type {any} */ ref, /** @type {any} */ { enabled = true, depsKey = '' } = {}) {
+  const [measuredHeight, setMeasuredHeight] = useState(/** @type {any} */ (null));
+  const lastHeightRef = useRef(/** @type {any} */ (null));
 
   useIsomorphicLayoutEffect(() => {
     const el = ref?.current;
@@ -497,7 +498,7 @@ export function useMeasuredMorphHeight(ref, { enabled = true, depsKey = '' } = {
  * - Enter：从头像圆形精确屏幕矩形（`PIN_SIZE × PIN_SIZE`、`border-radius: 50%`）弹簧展开为 368px 胶囊或 420px 会话卡；
  * - Exit / Retract：平滑反向回缩至原始头像圆形尺寸、坐标与 `50%` 圆角后再卸载，无缝交还底层头像钉显示。
  */
-export function renderPinMorphSurface({
+export function renderPinMorphSurface(/** @type {any} */ {
   surfaceKey,
   portalRef,
   innerRef = null,

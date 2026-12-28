@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * 语音声纹竖条纯数据模型（供 MiyooAvatar 5 条声纹与 VoiceMicIcon 4 条声纹共用）。
  * 严格遵循纯函数、零副作用、异常值兜底与 prefers-reduced-motion 静态降级。
@@ -6,20 +7,20 @@
 export const VOICE_SILENCE_THRESHOLD = 0.24;
 export const VOICE_HIGH_THRESHOLD = 0.58;
 
-export const VOICE_BAR_WEIGHTS = Object.freeze({
+export const VOICE_BAR_WEIGHTS = /** @type {Record<string, any>} */ (Object.freeze({
   4: Object.freeze([0.58, 1.0, 0.92, 0.56]),
   5: Object.freeze([0.46, 0.78, 1.0, 0.78, 0.46]),
-});
+}));
 
-export const VOICE_READY_RATIOS = Object.freeze({
+export const VOICE_READY_RATIOS = /** @type {Record<string, any>} */ (Object.freeze({
   4: Object.freeze([0.38, 0.76, 0.62, 0.34]),
   5: Object.freeze([0.26, 0.49, 0.64, 0.44, 0.24]),
-});
+}));
 
-export const VOICE_READY_OPACITIES = Object.freeze({
+export const VOICE_READY_OPACITIES = /** @type {Record<string, any>} */ (Object.freeze({
   4: Object.freeze([1, 1, 1, 1]),
   5: Object.freeze([1, 1, 1, 1, 1]),
-});
+}));
 
 export const VOICE_BAR_TRANSITIONS = Object.freeze({
   morphIn: Object.freeze({ type: 'spring', stiffness: 400, damping: 26, mass: 0.62 }),
@@ -27,20 +28,20 @@ export const VOICE_BAR_TRANSITIONS = Object.freeze({
   reduced: Object.freeze({ duration: 0 }),
 });
 
-function clampUnit(value) {
+function clampUnit(/** @type {any} */ value) {
   const num = Number(value);
   if (!Number.isFinite(num)) return 0;
   return Math.max(0, Math.min(1, num));
 }
 
-function round2(value) {
+function round2(/** @type {any} */ value) {
   return Math.round(value * 100) / 100;
 }
 
 /**
  * 归一化音频电平数组：空值或非数组统一返回空数组，异常元素收敛到 [0, 1]。
  */
-export function normalizeVoiceLevels(levels) {
+export function normalizeVoiceLevels(/** @type {any} */ levels) {
   if (!Array.isArray(levels) || levels.length === 0) return [];
   const out = new Array(levels.length);
   for (let i = 0; i < levels.length; i += 1) {
@@ -52,7 +53,7 @@ export function normalizeVoiceLevels(levels) {
 /**
  * 将实时音频电平数组分类为静音等待 / 轻声说话 / 正常或高音量三档能量态。
  */
-export function classifyVoiceEnergy(levels) {
+export function classifyVoiceEnergy(/** @type {any} */ levels) {
   const normalized = normalizeVoiceLevels(levels);
   if (normalized.length === 0) {
     return { mode: 'silent', peak: 0, avg: 0, energy: 0, isSilent: true, isHigh: false };
@@ -80,7 +81,7 @@ export function classifyVoiceEnergy(levels) {
   };
 }
 
-function getBandWeight(barCount, index) {
+function getBandWeight(/** @type {any} */ barCount, /** @type {any} */ index) {
   const preset = VOICE_BAR_WEIGHTS[barCount];
   if (preset && index < preset.length) return preset[index];
   const mid = (barCount - 1) / 2;
@@ -88,19 +89,19 @@ function getBandWeight(barCount, index) {
   return round2(1 - dist * 0.52);
 }
 
-function getReadyRatio(barCount, index) {
+function getReadyRatio(/** @type {any} */ barCount, /** @type {any} */ index) {
   const preset = VOICE_READY_RATIOS[barCount];
   if (preset && index < preset.length) return preset[index];
   return getBandWeight(barCount, index) * 0.78;
 }
 
-function getReadyOpacity(barCount, index) {
+function getReadyOpacity(/** @type {any} */ barCount, /** @type {any} */ index) {
   const preset = VOICE_READY_OPACITIES[barCount];
   if (preset && index < preset.length) return preset[index];
   return index === Math.floor(barCount / 2) ? 1 : 0.72;
 }
 
-function sampleBandLevel(normalized, barCount, index, fallbackPeak) {
+function sampleBandLevel(/** @type {any} */ normalized, /** @type {any} */ barCount, /** @type {any} */ index, /** @type {any} */ fallbackPeak) {
   if (normalized.length === 0) return fallbackPeak;
   const start = Math.floor((index * normalized.length) / barCount);
   const end = Math.max(start + 1, Math.floor(((index + 1) * normalized.length) / barCount));
@@ -111,7 +112,7 @@ function sampleBandLevel(normalized, barCount, index, fallbackPeak) {
   return maxVal * 0.45 + fallbackPeak * 0.55;
 }
 
-function isBarAccented({ barCount, index, mode }) {
+function isBarAccented(/** @type {any} */ { barCount, index, mode }) {
   if (mode === 'ready') {
     return index === Math.floor(barCount / 2);
   }
@@ -136,7 +137,7 @@ function isBarAccented({ barCount, index, mode }) {
  * @param {number} [options.barWidth=26] 竖条宽度
  * @param {boolean} [options.reduced=false] 是否开启 prefers-reduced-motion 减敏降级
  */
-export function computeVoiceBars({
+export function computeVoiceBars(/** @type {any} */ {
   barCount = 5,
   mode = 'recording',
   levels = null,
