@@ -1,3 +1,4 @@
+// @ts-check
 /** 画布背景预设色板（浅色与深色统一 6 套预设，对应 tokens.css 三面色阶变量；旧 charcoal 自动回退 default）。 */
 export const LIGHT_CANVAS_BG_PRESETS = Object.freeze([
   Object.freeze({ id: 'default', label: '默认' }),
@@ -27,7 +28,9 @@ export function getCanvasBgPresetsForMode(mode = 'light') {
   return mode === 'dark' ? DARK_CANVAS_BG_PRESETS : LIGHT_CANVAS_BG_PRESETS;
 }
 
+/** @param {string} [canvasBg] @param {string} [mode] */
 export function resolveCanvasBgForMode(canvasBg = 'default', mode = 'light') {
+  /** @type {readonly string[]} */
   const allowed = mode === 'dark' ? darkCanvasBgIds : lightCanvasBgIds;
   return allowed.includes(canvasBg) ? canvasBg : 'default';
 }

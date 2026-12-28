@@ -1,11 +1,14 @@
+// @ts-check
 // 颜色解析、Alpha 合成与 WCAG 2.x 相对亮度计算（浏览器与纯 Node 通用）。
 
+/** @type {Record<string, [number, number, number, number]>} */
 const namedColors = {
   white: [255, 255, 255, 1],
   black: [0, 0, 0, 1],
   transparent: [0, 0, 0, 0],
 };
 
+/** @param {string | null | undefined} raw */
 function parseAlpha(raw) {
   if (raw == null) return 1;
   const text = raw.trim();
@@ -21,12 +24,12 @@ function parseAlpha(raw) {
 export function parseCssColor(value) {
   if (!value || typeof value !== 'string') return null;
   const text = value.trim().toLowerCase();
-  if (namedColors[text]) return [...namedColors[text]];
+  if (namedColors[text]) return /** @type {[number, number, number, number]} */ ([...namedColors[text]]);
   const hex = /^#([\da-f]+)$/.exec(text);
   if (hex) {
     const digits = hex[1];
     if (digits.length === 3 || digits.length === 4) {
-      const [r, g, b, a = 'f'] = [...digits].map(ch => parseInt(ch + ch, 16));
+      const [r, g, b, a = 255] = [...digits].map(ch => parseInt(ch + ch, 16));
       return [r, g, b, (digits.length === 4 ? a : 255) / 255];
     }
     if (digits.length === 6 || digits.length === 8) {
@@ -45,6 +48,7 @@ export function parseCssColor(value) {
     ? body.split(',').map(part => part.trim())
     : body.replace(/\s*\/\s*/, ' / ').split(/\s+/);
   if (parts.length < 3) return null;
+  /** @param {string} part */
   const channel = part => part.endsWith('%') ? Math.round(parseFloat(part) * 2.55) : parseFloat(part);
   const r = channel(parts[0]);
   const g = channel(parts[1]);
@@ -72,6 +76,7 @@ export function compositeOver(fg, bg) {
   ];
 }
 
+/** @param {[number, number, number, number?]} rgb */
 export function relativeLuminance([r, g, b]) {
   const linear = [r, g, b].map(channel => {
     const s = channel / 255;
@@ -80,6 +85,7 @@ export function relativeLuminance([r, g, b]) {
   return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
 }
 
+/** @param {[number, number, number, number?]} colorA @param {[number, number, number, number?]} colorB */
 export function contrastRatio(colorA, colorB) {
   const la = relativeLuminance(colorA);
   const lb = relativeLuminance(colorB);

@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * 画板工作区「画板刷新与标注同步抑制」领域的纯逻辑函数（零读写副作用）。
  */
@@ -6,6 +7,8 @@ export const ACTIVE_AGENT_ACTIONS = new Set(['thinking', 'editing', 'generating'
 
 /**
  * 向集合中不可变添加画板 ID；已存在时原样返回以保持引用稳定。
+ * @param {Set<string>} prevSet
+ * @param {string} boardId
  */
 export function addBoardIdToSet(prevSet, boardId) {
   if (prevSet.has(boardId)) return prevSet;
@@ -16,6 +19,8 @@ export function addBoardIdToSet(prevSet, boardId) {
 
 /**
  * 从集合中不可变移除画板 ID；不存在时原样返回以保持引用稳定。
+ * @param {Set<string>} prevSet
+ * @param {string} boardId
  */
 export function removeBoardIdFromSet(prevSet, boardId) {
   if (!prevSet.has(boardId)) return prevSet;
@@ -26,6 +31,7 @@ export function removeBoardIdFromSet(prevSet, boardId) {
 
 /**
  * 汇总在刷新中、Agent 正在处理中或修改单条目已派发/接单时应暂隐标注的画板 ID 集合。
+ * @param {{ refreshingBoardIds?: Iterable<string>, agents?: any[], changeItems?: any[] }} [options]
  */
 export function collectSuppressedAnnotationBoardIds({
   refreshingBoardIds = [],
@@ -50,6 +56,7 @@ export function collectSuppressedAnnotationBoardIds({
 /**
  * 选择手动刷新当前页的目标画板 ID：
  * 优先当前选中画板，其次当前场景中有已完成待验证条目的画板，最后回退当前场景第一块画板。
+ * @param {{ boardId?: string | null, sceneBoards?: any[], changeItems?: any[] }} [options]
  */
 export function pickRefreshTargetSceneId({
   boardId = null,
@@ -65,6 +72,8 @@ export function pickRefreshTargetSceneId({
 
 /**
  * 过滤指定画板上除当前条目外仍处于待发送状态的样式草稿，用于完结/删除后裁剪已送达态。
+ * @param {any[]} [items]
+ * @param {{ sceneId?: string | null, excludedItemId?: string | null }} [options]
  */
 export function filterRemainingPendingStyleItems(items = [], { sceneId, excludedItemId = null } = {}) {
   return (items ?? []).filter(entry =>
@@ -76,6 +85,7 @@ export function filterRemainingPendingStyleItems(items = [], { sceneId, excluded
   );
 }
 
+/** @param {any} boards @returns {any[]} */
 function normalizeBoardEntries(boards) {
   if (!boards) return [];
   if (boards instanceof Map) return [...boards.values()].filter(Boolean);
@@ -83,6 +93,7 @@ function normalizeBoardEntries(boards) {
   return [];
 }
 
+/** @param {any} item */
 function shouldExpandSameServiceRefresh(item) {
   if (!item) return false;
   if (item.kind === 'comment') return true;
@@ -95,6 +106,7 @@ function shouldExpandSameServiceRefresh(item) {
  * - 若条目为 comment 或共享样式（rule / fallback），解析其 serviceId（优先 item.serviceId，回退画板 source.service）：
  *   1) 当前场景（sceneBoards）中同 serviceId 的画板纳入静默刷新（refreshBoardIds）；
  *   2) 项目内其他场景（allBoards）中同 serviceId 的画板仅使缩略图缓存失效（invalidateSnapshotBoardIds）。
+ * @param {{ newlyDoneItems?: any[], sceneBoards?: any, allBoards?: any }} [options]
  */
 export function collectAutoRefreshTargets({
   newlyDoneItems = [],
@@ -103,6 +115,7 @@ export function collectAutoRefreshTargets({
 } = {}) {
   const currentBoards = normalizeBoardEntries(sceneBoards);
   const projectBoards = normalizeBoardEntries(allBoards);
+  /** @type {Map<string, any>} */
   const boardById = new Map();
   for (const entry of projectBoards) {
     if (entry?.id) boardById.set(entry.id, entry);
@@ -112,8 +125,11 @@ export function collectAutoRefreshTargets({
   }
 
   const currentSceneBoardIds = new Set(currentBoards.map(entry => entry.id).filter(Boolean));
+  /** @type {Set<string>} */
   const refreshBoardIds = new Set();
+  /** @type {Set<string>} */
   const invalidateSnapshotBoardIds = new Set();
+  /** @type {Set<string>} */
   const affectedServiceIds = new Set();
 
   for (const item of newlyDoneItems ?? []) {
@@ -157,6 +173,7 @@ export function collectAutoRefreshTargets({
  * - 当前场景内已挂载就绪的画板（bridges.get(id)?.ready）纳入静默刷新（refreshBoardIds）；
  * - 当前场景内未挂载/未就绪的画板纳入缩略图缓存失效（invalidateSnapshotBoardIds）；
  * - 不触及无关场景。
+ * @param {{ sceneBoards?: any, bridges?: any }} [options]
  */
 export function collectCurrentSceneRefreshTargets({
   sceneBoards = [],

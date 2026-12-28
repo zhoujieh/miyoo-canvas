@@ -1,3 +1,4 @@
+// @ts-check
 export const ALL_CAPABILITIES = Object.freeze([
   'canvas:view',
   'canvas:edit',
@@ -16,6 +17,7 @@ export const COMMENTER_CAPABILITIES = Object.freeze(['canvas:view', 'annotation:
 /**
  * 基于 `/<slug>/api/canvas` 下发的 `runtime` 创建前端统一能力门控。
  * 当 `runtime?.capabilities` 为 `undefined` 时，按本机全量 7 项能力回退，保证旧环境与存量测试零回归。
+ * @param {any} [runtime]
  */
 export function createCapabilityGate(runtime = null) {
   const serverMode = runtime?.serverMode === 'public-review' ? 'public-review' : 'local';
@@ -24,10 +26,10 @@ export function createCapabilityGate(runtime = null) {
     : null;
   const rawList = runtime?.capabilities === undefined
     ? ALL_CAPABILITIES
-    : (Array.isArray(runtime.capabilities) ? runtime.capabilities.filter(cap => typeof cap === 'string') : []);
+    : (Array.isArray(runtime.capabilities) ? runtime.capabilities.filter((/** @type {any} */ cap) => typeof cap === 'string') : []);
   const capabilities = new Set(rawList);
   const list = Object.freeze([...capabilities]);
-  const has = cap => capabilities.has(cap);
+  const has = (/** @type {string} */ cap) => capabilities.has(cap);
 
   const canViewCanvas = has('canvas:view');
   const canEditCanvas = has('canvas:edit');
@@ -38,12 +40,13 @@ export function createCapabilityGate(runtime = null) {
   const canManageScenarios = has('scenarios:manage');
   const canUseDocsBrowser = serverMode !== 'public-review' && has('docs:browser');
 
-  const isOwnAnnotation = entry => Boolean(
+  const isOwnAnnotation = (/** @type {any} */ entry) => Boolean(
     viewerAuthorId && typeof entry?.['x-reviewer-id'] === 'string' && entry['x-reviewer-id'] === viewerAuthorId,
   );
-  const canEditAnnotation = entry => canWriteAnnotation && (canManageAnnotation || isOwnAnnotation(entry));
-  const canDeleteAnnotation = entry => canEditAnnotation(entry);
+  const canEditAnnotation = (/** @type {any} */ entry) => canWriteAnnotation && (canManageAnnotation || isOwnAnnotation(entry));
+  const canDeleteAnnotation = (/** @type {any} */ entry) => canEditAnnotation(entry);
 
+  /** @param {string} targetMode */
   function canChangeMode(targetMode) {
     if (targetMode === 'preview' || targetMode === 'zoom') return true;
     if (targetMode === 'edit' || targetMode === 'text' || targetMode === 'section') return canEditCanvas;
@@ -51,6 +54,7 @@ export function createCapabilityGate(runtime = null) {
     return false;
   }
 
+  /** @param {string} docName */
   function isPatchAllowed(docName) {
     if (docName === 'canvas' || docName === 'layout') return canEditCanvas;
     if (docName === 'annotations') return canWriteAnnotation;
@@ -103,6 +107,8 @@ const UNDO_SHORTCUT_LABELS = new Set(['撤销', '重做']);
 
 /**
  * 按能力门控过滤快捷键指南条目，避免在无权限模式下展示已禁用的操作。
+ * @param {Array<[string, any[]]>} groups
+ * @param {any} gate
  */
 export function filterShortcutGroups(groups, gate) {
   if (!gate) return groups;

@@ -1,3 +1,4 @@
+// @ts-check
 import { canvasBgIds, resolveCanvasBgForMode } from './canvas-background.mjs';
 
 const fontSizeStorageKey = 'miyoo-font-size';
@@ -9,17 +10,21 @@ const voiceApiConfigStorageKey = 'miyoo-voice-api-config';
 const voiceAutoPolishStorageKey = 'miyoo-voice-auto-polish';
 const voiceAutoStructureStorageKey = 'miyoo-voice-auto-structure';
 const fontSizes = ['standard', 'large', 'xlarge'];
+/** @type {Readonly<Record<string, number>>} */
 export const FONT_SIZE_SCALES = Object.freeze({
   standard: 1,
   large: 1.15,
   xlarge: 1.3,
 });
+/** @param {string | null | undefined} fontSize */
 export function resolveFontScale(fontSize) {
-  return FONT_SIZE_SCALES[fontSize] ?? 1;
+  return (fontSize ? FONT_SIZE_SCALES[fontSize] : undefined) ?? 1;
 }
+/** @type {readonly string[]} */
 export const COMMENT_INPUT_MODES = Object.freeze(['text', 'voice']);
 const EMPTY_VOICE_API_CONFIG = Object.freeze({ apiBaseUrl: '', apiKey: '', model: '' });
 
+/** @param {any} raw */
 export function normalizeVoiceApiConfig(raw) {
   if (!raw || typeof raw !== 'object') return { ...EMPTY_VOICE_API_CONFIG };
   return {
@@ -29,6 +34,7 @@ export function normalizeVoiceApiConfig(raw) {
   };
 }
 
+/** @param {any} config */
 export function hasPersonalVoiceApiConfig(config) {
   const normalized = normalizeVoiceApiConfig(config);
   if (normalized.apiKey) return true;
@@ -41,7 +47,9 @@ export function hasPersonalVoiceApiConfig(config) {
   }
 }
 
+/** @param {any} browser */
 export function createPreferencesStore(browser) {
+  /** @type {Set<() => void>} */
   const listeners = new Set();
   let fontSize = 'standard';
   let canvasBg = 'default';
@@ -54,9 +62,9 @@ export function createPreferencesStore(browser) {
 
   try {
     const savedFontSize = browser.localStorage.getItem(fontSizeStorageKey);
-    if (fontSizes.includes(savedFontSize)) fontSize = savedFontSize;
+    if (savedFontSize && fontSizes.includes(savedFontSize)) fontSize = savedFontSize;
     const savedCanvasBg = browser.localStorage.getItem(canvasBgStorageKey);
-    if (canvasBgIds.includes(savedCanvasBg)) canvasBg = savedCanvasBg;
+    if (savedCanvasBg && canvasBgIds.includes(savedCanvasBg)) canvasBg = savedCanvasBg;
     const savedHideDeviceNotch = browser.localStorage.getItem(hideDeviceNotchStorageKey);
     if (savedHideDeviceNotch === 'true' || savedHideDeviceNotch === 'false') {
       hideDeviceNotch = savedHideDeviceNotch === 'true';
@@ -66,7 +74,7 @@ export function createPreferencesStore(browser) {
       localVoiceEnabled = savedLocalVoiceEnabled === 'true';
     }
     const savedCommentInput = browser.localStorage.getItem(commentDefaultInputStorageKey);
-    if (COMMENT_INPUT_MODES.includes(savedCommentInput)) {
+    if (savedCommentInput && COMMENT_INPUT_MODES.includes(savedCommentInput)) {
       commentDefaultInput = savedCommentInput;
     }
     const savedVoiceApiRaw = browser.localStorage.getItem(voiceApiConfigStorageKey);
@@ -85,6 +93,7 @@ export function createPreferencesStore(browser) {
     // 存储不可用或损坏时仍可使用默认偏好。
   }
 
+  /** @type {any} */
   let snapshot;
   function apply() {
     const root = browser.document.documentElement;
@@ -124,6 +133,7 @@ export function createPreferencesStore(browser) {
   apply();
   return {
     getSnapshot: () => snapshot,
+    /** @param {() => void} listener */
     subscribe(listener) {
       listeners.add(listener);
       apply();
@@ -131,6 +141,7 @@ export function createPreferencesStore(browser) {
         listeners.delete(listener);
       };
     },
+    /** @param {string} next */
     setFontSize(next) {
       if (!fontSizes.includes(next) || fontSize === next) return;
       fontSize = next;
@@ -141,8 +152,9 @@ export function createPreferencesStore(browser) {
       }
       apply();
     },
+    /** @param {string} next */
     setCanvasBg(next) {
-      if (!canvasBgIds.includes(next)) return;
+      if (!/** @type {readonly string[]} */ (canvasBgIds).includes(next)) return;
       const activeMode = browser.document?.documentElement?.dataset?.theme;
       const resolved = activeMode === 'light' || activeMode === 'dark'
         ? resolveCanvasBgForMode(next, activeMode)
@@ -156,6 +168,7 @@ export function createPreferencesStore(browser) {
       }
       apply();
     },
+    /** @param {string} mode */
     reconcileThemeMode(mode) {
       const resolved = resolveCanvasBgForMode(canvasBg, mode === 'dark' ? 'dark' : 'light');
       if (resolved === canvasBg) return;
@@ -167,6 +180,7 @@ export function createPreferencesStore(browser) {
       }
       apply();
     },
+    /** @param {boolean} next */
     setHideDeviceNotch(next) {
       const value = Boolean(next);
       if (hideDeviceNotch === value) return;
@@ -178,6 +192,7 @@ export function createPreferencesStore(browser) {
       }
       apply();
     },
+    /** @param {boolean} next */
     setLocalVoiceEnabled(next) {
       const value = Boolean(next);
       if (localVoiceEnabled === value) return;
@@ -189,6 +204,7 @@ export function createPreferencesStore(browser) {
       }
       apply();
     },
+    /** @param {string} next */
     setCommentDefaultInput(next) {
       if (!COMMENT_INPUT_MODES.includes(next) || commentDefaultInput === next) return;
       commentDefaultInput = next;
@@ -199,6 +215,7 @@ export function createPreferencesStore(browser) {
       }
       apply();
     },
+    /** @param {any} patch */
     setVoiceApiConfig(patch) {
       const merged = normalizeVoiceApiConfig({ ...voiceApiConfig, ...(patch ?? {}) });
       if (
@@ -218,6 +235,7 @@ export function createPreferencesStore(browser) {
       }
       apply();
     },
+    /** @param {boolean} next */
     setVoiceAutoPolish(next) {
       const value = Boolean(next);
       if (voiceAutoPolish === value) return;
@@ -229,6 +247,7 @@ export function createPreferencesStore(browser) {
       }
       apply();
     },
+    /** @param {boolean} next */
     setVoiceAutoStructure(next) {
       const value = Boolean(next);
       if (voiceAutoStructure === value) return;
@@ -258,7 +277,7 @@ export function installInputModalityListeners(doc = typeof document !== 'undefin
   doc.addEventListener('pointerdown', () => { markPointerModality(doc); }, true);
   doc.addEventListener('keydown', event => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
-    const target = event.target;
+    const target = /** @type {any} */ (event.target);
     const tag = target?.tagName;
     const isTextEntry = Boolean(tag) && (
       tag === 'TEXTAREA'

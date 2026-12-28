@@ -1,3 +1,4 @@
+// @ts-check
 import {
   filterSceneIcons,
   isValidSceneNavIcon,
@@ -7,15 +8,18 @@ import {
   SCENE_ICON_NAME_SET,
 } from '@miyoo/schema/layout';
 
+/** @type {Record<string, string>} */
 const defaultIcons = { flow: 'Workflow', page: 'FileText', section: 'Folder' };
 
 export const sceneNavIcons = LEGACY_SCENE_NAV_ICONS;
 export { filterSceneIcons, isValidSceneNavIcon, resolveSceneNavIcon, SCENE_ICON_CATALOG, SCENE_ICON_NAME_SET };
 
+/** @param {string} name */
 function formatLucideKeywords(name) {
   return name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').toLowerCase();
 }
 
+/** @param {string[]} lucideNames */
 export function buildFullSceneIconCatalog(lucideNames) {
   if (!Array.isArray(lucideNames) || lucideNames.length === 0) return SCENE_ICON_CATALOG;
   const extras = [];
@@ -31,6 +35,7 @@ export function buildFullSceneIconCatalog(lucideNames) {
   return [...SCENE_ICON_CATALOG, ...extras];
 }
 
+/** @type {Array<[RegExp, string]>} */
 const semanticIcons = [
   [/购物|商城|商品|加购|结账|结算|支付|买|cart|shop|store|checkout|pay|product/i, 'ShoppingBag'],
   [/订单|任务|审批|清单|表单|验收|待办|order|task|todo|form|check/i, 'ClipboardCheck'],
@@ -55,6 +60,7 @@ const semanticIcons = [
   [/预览|展示|preview|view/i, 'Eye'],
 ];
 
+/** @param {any} scene */
 function matchSemanticIcon(scene) {
   const text = typeof scene === 'string'
     ? scene
@@ -66,6 +72,7 @@ function matchSemanticIcon(scene) {
   return null;
 }
 
+/** @param {string} kind @param {any} configuredIcon @param {any} [scene] */
 export function sceneNavGlyph(kind, configuredIcon, scene) {
   const resolved = resolveSceneNavIcon(configuredIcon);
   if (resolved) return resolved;
@@ -76,6 +83,7 @@ export const DEFAULT_CATEGORY_NAV_ICON = 'Folder';
 
 /**
  * 解析一级分组左侧图标：命中合法 Lucide 白名单时返回自定义图标，否则回退克制默认 Folder。
+ * @param {any} configuredIcon
  */
 export function resolveCategoryNavIcon(configuredIcon) {
   return resolveSceneNavIcon(configuredIcon) ?? DEFAULT_CATEGORY_NAV_ICON;
@@ -83,8 +91,12 @@ export function resolveCategoryNavIcon(configuredIcon) {
 
 /**
  * 规范化并更新一级分组自定义图标映射（项目级本地持久化，传入 null/空值即恢复默认）。
+ * @param {Record<string, string> | null | undefined} currentMap
+ * @param {string} groupId
+ * @param {string | null | undefined} nextIcon
  */
 export function updateCategoryIconMap(currentMap, groupId, nextIcon) {
+  /** @type {Record<string, string>} */
   const base = currentMap && typeof currentMap === 'object' ? { ...currentMap } : {};
   const key = typeof groupId === 'string' ? groupId.trim() : '';
   if (!key) return base;
@@ -100,6 +112,9 @@ export function updateCategoryIconMap(currentMap, groupId, nextIcon) {
 
 /**
  * 一级分组重命名后同步迁移本地自定义图标键（category:<oldTitle> → category:<newTitle>）。
+ * @param {Record<string, string> | null | undefined} currentMap
+ * @param {string} oldGroupId
+ * @param {string} nextTitle
  */
 export function migrateCategoryIconKey(currentMap, oldGroupId, nextTitle) {
   if (!currentMap || typeof currentMap !== 'object') return currentMap ?? {};
