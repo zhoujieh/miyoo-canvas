@@ -359,6 +359,8 @@
 - `packages/canvas/src/workspace/service-login-model.mjs`
 - `packages/canvas/src/workspace/use-service-login.jsx`
 - `packages/canvas/src/lib/request-json.mjs`
+- `packages/canvas/src/lib/create-store.mjs`
+- `packages/canvas/src/lib/command-bus.mjs`
 - `packages/canvas/src/ui/overlay-dismiss.mjs`
 - `packages/canvas/src/ui/use-overlay-dismiss.jsx`
 - `packages/canvas/src/ui/use-sliding-highlight.mjs`
