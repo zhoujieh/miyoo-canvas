@@ -1,19 +1,21 @@
+// @ts-check
 import { useEffect } from 'react';
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
+import { disposeQuietly } from '@miyoo/schema/errors';
 import { composingEvent, dispatchCanvasDeleteKeydown, editingEvent, openLayer } from '../review/review-tools';
 import { bindCanvasZoom } from './canvas-zoom-input.mjs';
 import { dispatchCanvasSelectAllKeydown } from './top-level-selection.mjs';
 
-export const isSpaceKey = event => event.code === 'Space' || event.key === ' ';
+export const isSpaceKey = (/** @type {any} */ event) => event.code === 'Space' || event.key === ' ';
 
-export function broadcastBridgeCommand(bridges, cmd, payload, excludeFrame = null) {
+export function broadcastBridgeCommand(/** @type {any} */ bridges, /** @type {any} */ cmd, /** @type {any} */ payload = undefined, /** @type {any} */ excludeFrame = null) {
   for (const [, targetFrame] of bridges.entries()) {
     if (!targetFrame?.ready || targetFrame === excludeFrame) continue;
-    void targetFrame.request(cmd, payload).catch(() => {});
+    void disposeQuietly(targetFrame.request(cmd, payload));
   }
 }
 
-export function commandZoom(event) {
+export function commandZoom(/** @type {any} */ event) {
   if (!event.metaKey || event.ctrlKey || event.altKey) return;
   if (event.key === '0') return 'zoom-fit';
   if (event.key === '-' || event.key === '−') return 'zoom-out';
@@ -23,7 +25,7 @@ export function commandZoom(event) {
 /**
  * 绑定画布视口级键盘快捷键、空格平移、Cmd/Ctrl 拾取、指针跟踪与滚轮/双指缩放。
  */
-export function useCanvasViewportInput({
+export function useCanvasViewportInput(/** @type {any} */ {
   active,
   area,
   bridges,
@@ -74,7 +76,7 @@ export function useCanvasViewportInput({
     const getOnDeleteSelected = () => latestRef?.current?.onDeleteSelected ?? onDeleteSelectedRef?.current;
     const getRestore = () => latestRef?.current?.restoreCanvas ?? restore?.current;
     const getZoomTool = () => latestRef?.current?.zoomTool ?? zoomToolRef?.current;
-    window.addEventListener('keydown', event => {
+    window.addEventListener('keydown', (/** @type {any} */ event) => {
       if (event.defaultPrevented || composingEvent(event) || editingEvent(event) ||
         document.querySelector('dialog[open]') || event.target.closest?.('[role="menu"]')) return;
       if (event.key === 'Escape') {
@@ -119,16 +121,16 @@ export function useCanvasViewportInput({
         selectedList: getSelectedList(),
         scene: getScene(),
         model: getModel(),
-        onSelectAll: nextIds => getOnSelectAll()?.(nextIds),
+        onSelectAll: (/** @type {any} */ nextIds) => getOnSelectAll()?.(nextIds),
       })) return;
       if (canMoveBoards && dispatchCanvasDeleteKeydown(event, {
         active,
         mode: viewport.dataset.mode,
         hasGuideSelection: Boolean(getGuides()?.selected),
         selectedCount: getSelectedList().length,
-        canDeleteSingle: getSelectedList().some(id =>
-          getScene()?.boards?.some(board => board.id === id) ||
-          getScene()?.elements?.some(el => el.id === id) ||
+        canDeleteSingle: getSelectedList().some((/** @type {any} */ id) =>
+          getScene()?.boards?.some((/** @type {any} */ board) => board.id === id) ||
+          getScene()?.elements?.some((/** @type {any} */ el) => el.id === id) ||
           getSections()?.hasSection(id)),
         onDelete: () => getOnDeleteSelected()?.(),
       })) return;
@@ -156,14 +158,14 @@ export function useCanvasViewportInput({
       releaseModPick();
       setSpacePan(true);
     }, options);
-    window.addEventListener('keyup', event => {
+    window.addEventListener('keyup', (/** @type {any} */ event) => {
       if (isSpaceKey(event)) releaseSpace();
       if (event.key === 'Meta' || event.key === 'Control') releaseModPick();
       getZoomTool()?.handleKeyUp?.(event);
     }, options);
     window.addEventListener('blur', () => { releaseSpace(); releaseModPick(); getZoomTool()?.handleBlur?.(); }, options);
     document.addEventListener('visibilitychange', () => { if (document.hidden) { releaseSpace(); releaseModPick(); getZoomTool()?.handleBlur?.(); } }, options);
-    viewport.addEventListener('pointermove', event => {
+    viewport.addEventListener('pointermove', (/** @type {any} */ event) => {
       const point = { x: event.clientX, y: event.clientY };
       if (gestureController) gestureController.updatePointer(point);
       else lastPointer.current = point;
@@ -173,18 +175,18 @@ export function useCanvasViewportInput({
       else lastPointer.current = null;
     }, options);
     const stopZoom = bindCanvasZoom(viewport, {
-      pointAt(x, y, event) {
+      pointAt(/** @type {any} */ x, /** @type {any} */ y, /** @type {any} */ event) {
         if (getBoardDrag()?.gestureRef.current?.dragging && event.type !== 'touchstart') return;
         if (event.target.closest?.('[data-canvas-controls]')) return;
         const point = Number.isFinite(x) && Number.isFinite(y) ? { x, y } : lastPointer.current;
         const hit = point && document.elementFromPoint(point.x, point.y);
         if (hit && viewport.contains(hit) && !hit.closest('[data-canvas-controls]')) return point;
       },
-      zoom({ x, y, factor, dx, dy }) {
+      zoom(/** @type {any} */ { x, y, factor, dx, dy }) {
         stopCamera();
         broadcastBridgeCommand(bridges, BRIDGE_COMMANDS.CLEAR_HOVER);
         const rect = viewport.getBoundingClientRect();
-        zoomAt(previous => previous * factor, x - rect.left, y - rect.top, dx, dy);
+        zoomAt((/** @type {any} */ previous) => previous * factor, x - rect.left, y - rect.top, dx, dy);
       },
       pageHeight: () => viewport.clientHeight,
       onTouchStart() {
@@ -201,7 +203,7 @@ export function useCanvasViewportInput({
           if (current && viewport.hasPointerCapture(current.id)) viewport.releasePointerCapture(current.id);
         }
       },
-      onOtherWheel(event) {
+      onOtherWheel(/** @type {any} */ event) {
         if (event.target.closest?.('[data-canvas-controls], [data-native-live-active="true"]') || event.metaKey || event.ctrlKey) return;
         event.preventDefault();
         if (viewport.hasAttribute('data-space-pan')) return;

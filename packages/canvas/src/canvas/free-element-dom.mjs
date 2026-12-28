@@ -1,3 +1,4 @@
+// @ts-check
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { editingEvent } from '../review/review-tools';
 import { overviewId } from '../workspace/scene-model.mjs';
@@ -27,8 +28,8 @@ export function openLayerPresent() {
   return Boolean(document.querySelector('dialog[open], [popover]:popover-open' + role + ', [popover]:popover-open ' + role));
 }
 
-export function measureImageFile(file) {
-  return new Promise(resolve => {
+export function measureImageFile(/** @type {any} */ file) {
+  return new Promise((/** @type {any} */ resolve) => {
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
@@ -43,20 +44,20 @@ export function measureImageFile(file) {
   });
 }
 
-export async function uploadPastedImage(file) {
+export async function uploadPastedImage(/** @type {any} */ file) {
   const response = await fetch(projectUrl('/api/assets'), {
     method: 'POST',
     headers: { 'Content-Type': file.type || 'image/png' },
     body: file,
   });
   if (!response.ok) {
-    const payload = await response.json().catch(() => null);
+    const payload = await response.json().then((/** @type {any} */ v) => v, () => null);
     throw new Error(payload?.message || '图片上传失败');
   }
   return response.json();
 }
 
-export function measureTextBoxHeight(text, width, fontSize = 16, container = null) {
+export function measureTextBoxHeight(/** @type {any} */ text, /** @type {any} */ width, fontSize = 16, /** @type {any} */ container = null) {
   if (typeof document === 'undefined' || !document.body) {
     return initialTextSize(text, fontSize).h;
   }
@@ -86,17 +87,18 @@ export function measureTextBoxHeight(text, width, fontSize = 16, container = nul
   return computeAutoTextHeight(measured, { minH: oneLineTextHeight(fontSize) });
 }
 
-export function measureTextLayout(text, maxWidth, fontSize = 16, container = null) {
+export function measureTextLayout(/** @type {any} */ text, /** @type {any} */ maxWidth, fontSize = 16, /** @type {any} */ container = null) {
   const width = renderedTextWidth(measureFreeTextNatural(text, fontSize), maxWidth);
   return { w: width, h: measureTextBoxHeight(text, width, fontSize, container) };
 }
 
-export function useMeasuredTextScene(scene) {
+export function useMeasuredTextScene(/** @type {any} */ scene) {
   const [measureEpoch, setMeasureEpoch] = useState(0);
   const remeasures = useRef(0);
   const { measured, estimated } = useMemo(() => {
+    void measureEpoch;
     let usedEstimate = false;
-    const next = withMeasuredScene(scene, el =>
+    const next = withMeasuredScene(scene, (/** @type {any} */ el) =>
       measureFreeTextNatural(el.text, el.fontSize ?? 16, { onEstimate: () => { usedEstimate = true; } }),
     );
     return { measured: next, estimated: usedEstimate };
@@ -108,13 +110,13 @@ export function useMeasuredTextScene(scene) {
     }
     if (remeasures.current < 3 && hasLaidOutWorkspace()) {
       remeasures.current += 1;
-      setMeasureEpoch(epoch => epoch + 1);
+      setMeasureEpoch((/** @type {any} */ epoch) => epoch + 1);
     }
   }, [measured, estimated]);
   return measured;
 }
 
-export async function handleFreeElementPasteEvent(event, current, setPasteNotice) {
+export async function handleFreeElementPasteEvent(/** @type {any} */ event, /** @type {any} */ current, /** @type {any} */ setPasteNotice) {
   if (!current.canEditCanvas || !canHandleCanvasPaste(event, {
     active: current.active,
     hasOpenLayer: openLayerPresent(),
@@ -157,7 +159,7 @@ export async function handleFreeElementPasteEvent(event, current, setPasteNotice
       if (outcome?.ok) current.onSelect?.(id, true);
       else if (outcome) current.history.report(outcome);
     } catch (error) {
-      setPasteNotice(error?.message || '粘贴图片失败');
+      setPasteNotice(/** @type {any} */ (error)?.message || '粘贴图片失败');
     }
     return;
   }

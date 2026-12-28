@@ -1,3 +1,4 @@
+// @ts-check
 import { computeLayoutAvoidance } from './board-avoidance.mjs';
 import { commitLayoutOrRollback, commitLayoutWithRetry, runExtraCanvasSteps, withDeferredDualWrite } from './dual-write.mjs';
 import { isSectionHistoryEntry, mergeSectionAutoExpand, planSectionRestore, restoredSectionIds } from './section-history.mjs';
@@ -19,33 +20,33 @@ import { sameJson as same } from './shared-utils.mjs';
 
 export { executeAddElement, executeAddLink, executeAddScene, executeDeleteElements, executeDeleteLinks, executeDeleteMixed, executeDeleteTopLevel, executeUpdateElement };
 
-const plainObject = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+const plainObject = (/** @type {any} */ value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
-export const targetOf = (canvas, target) => {
+export const targetOf = (/** @type {any} */ canvas, /** @type {any} */ target) => {
   if (!target) return null;
   return target.scene
-    ? canvas.scenes?.find(item => item.id === target.scene)
-    : canvas.links?.find(item => item.id === target.link);
+    ? canvas.scenes?.find((/** @type {any} */ item) => item.id === target.scene)
+    : canvas.links?.find((/** @type {any} */ item) => item.id === target.link);
 };
 
-const coordinateOf = node => (node && Number.isFinite(node.x) && Number.isFinite(node.y) ? { x: node.x, y: node.y } : null);
+const coordinateOf = (/** @type {any} */ node) => (node && Number.isFinite(node.x) && Number.isFinite(node.y) ? { x: node.x, y: node.y } : null);
 
-const rectOf = node => (node && Number.isFinite(node.x) && Number.isFinite(node.y)
+const rectOf = (/** @type {any} */ node) => (node && Number.isFinite(node.x) && Number.isFinite(node.y)
   ? { x: node.x, y: node.y, ...(Number.isFinite(node.w) ? { w: node.w } : {}), ...(Number.isFinite(node.h) ? { h: node.h } : {}) }
   : null);
 
-function deviceRestoreDiff(nextDevice, currentDevice) {
+function deviceRestoreDiff(/** @type {any} */ nextDevice, /** @type {any} */ currentDevice) {
   if (plainObject(nextDevice) && plainObject(currentDevice)) {
     // 旧设备对象里的未知键会在服务端合并时保留，无需重新送入白名单校验。
-    return Object.fromEntries(Object.entries(nextDevice).filter(([key, value]) =>
+    return Object.fromEntries(Object.entries(nextDevice).filter((/** @type {any} */ [key, value]) =>
       key === 'w' || key === 'h' || key.startsWith('x-') || !same(value, currentDevice[key])));
   }
   return nextDevice;
 }
 
-function contextRestoreDiff(nextContext, currentContext) {
+function contextRestoreDiff(/** @type {any} */ nextContext, /** @type {any} */ currentContext) {
   if (plainObject(nextContext) && plainObject(currentContext)) {
-    const merged = {};
+    const merged = /** @type {Record<string, any>} */ ({});
     for (const [key, value] of Object.entries(nextContext)) {
       if (!same(value, currentContext[key])) merged[key] = value;
     }
@@ -57,13 +58,13 @@ function contextRestoreDiff(nextContext, currentContext) {
   return nextContext;
 }
 
-export function restoredSceneIds(entry, redo = false) {
+export function restoredSceneIds(/** @type {any} */ entry, redo = false) {
   if (!entry) return [];
   if (isSectionHistoryEntry(entry)) return restoredSectionIds(entry, redo);
   if (entry.kind === 'deleteTopLevel') return restoredTopLevelIds(entry, redo);
-  if (entry.kind === 'batchUpdate') return (entry.items ?? []).map(item => item.id).filter(Boolean);
+  if (entry.kind === 'batchUpdate') return (entry.items ?? []).map((/** @type {any} */ item) => item.id).filter(Boolean);
   if (entry.kind === 'deleteScenes' || entry.kind === 'deleteMixed') {
-    return redo ? [] : (entry.scenes ?? []).map(item => item?.item?.id).filter(Boolean);
+    return redo ? [] : (entry.scenes ?? []).map((/** @type {any} */ item) => item?.item?.id).filter(Boolean);
   }
   if (entry.kind === 'addScene') return redo ? (entry.scene?.id ? [entry.scene.id] : []) : [];
   return entry.target?.scene ? [entry.target.scene] : [];
@@ -72,11 +73,11 @@ export function restoredSceneIds(entry, redo = false) {
 /**
  * 校验并规划属性面板修改的撤销/重做补丁，同步还原 canvas.json 与避让/删除产生的 layout.json 变更。
  */
-function defaultsHolderOf(canvas, defaultsGroup) {
-  return defaultsGroup ? (canvas?.groups ?? []).find(item => item?.id === defaultsGroup) ?? null : canvas;
+function defaultsHolderOf(/** @type {any} */ canvas, /** @type {any} */ defaultsGroup) {
+  return defaultsGroup ? (canvas?.groups ?? []).find((/** @type {any} */ item) => item?.id === defaultsGroup) ?? null : canvas;
 }
 
-export function planPropertyRestore(entry, data, redo = false) {
+export function planPropertyRestore(/** @type {any} */ entry, /** @type {any} */ data, redo = false) {
   if (!entry) return { ok: false, reason: 'missing' };
   if (isSectionHistoryEntry(entry)) return planSectionRestore(entry, data, redo);
   if (entry.kind === 'deleteTopLevel') return planDeleteTopLevelRestore(entry, data, redo);
@@ -102,7 +103,7 @@ export function planPropertyRestore(entry, data, redo = false) {
     for (const item of entry.items) {
       const currentTarget = targetOf(data.canvas ?? {}, { scene: item.id });
       const expectedTarget = redo ? item.before : item.after;
-      if (!currentTarget || Object.entries(expectedTarget).some(([key, value]) => !same(value, currentTarget[key] ?? null))) {
+      if (!currentTarget || Object.entries(expectedTarget).some((/** @type {any} */ [key, value]) => !same(value, currentTarget[key] ?? null))) {
         return { ok: false, reason: 'stale' };
       }
       const changes = { ...(redo ? item.after : item.before) };
@@ -125,19 +126,19 @@ export function planPropertyRestore(entry, data, redo = false) {
 
   if (entry.kind === 'deleteScenes') {
     if (!Array.isArray(entry.scenes) || !entry.scenes.length) return { ok: false, reason: 'missing' };
-    const sceneIds = new Set((data.canvas?.scenes ?? []).map(item => item?.id).filter(Boolean));
-    const linkIds = new Set((data.canvas?.links ?? []).map(item => item?.id).filter(Boolean));
-    const deletedIds = entry.scenes.map(item => item?.item?.id).filter(Boolean);
+    const sceneIds = new Set((data.canvas?.scenes ?? []).map((/** @type {any} */ item) => item?.id).filter(Boolean));
+    const linkIds = new Set((data.canvas?.links ?? []).map((/** @type {any} */ item) => item?.id).filter(Boolean));
+    const deletedIds = entry.scenes.map((/** @type {any} */ item) => item?.item?.id).filter(Boolean);
     if (redo) {
-      const scenesById = new Map((data.canvas?.scenes ?? []).map(item => [item?.id, item]));
-      if (entry.scenes.some(saved => !same(scenesById.get(saved?.item?.id), saved?.item))) {
+      const scenesById = new Map((data.canvas?.scenes ?? []).map((/** @type {any} */ item) => [item?.id, item]));
+      if (entry.scenes.some((/** @type {any} */ saved) => !same(scenesById.get(saved?.item?.id), saved?.item))) {
         return { ok: false, reason: 'stale' };
       }
       return { ok: true, canvasBody: { op: 'deleteScenes', ids: deletedIds }, layoutNodes };
     }
-    if (deletedIds.some(id => sceneIds.has(id))) return { ok: false, reason: 'stale' };
-    if ((entry.links ?? []).some(link => linkIds.has(link?.item?.id))) return { ok: false, reason: 'stale' };
-    if ((entry.variants ?? []).some(variant => !sceneIds.has(variant.id))) return { ok: false, reason: 'stale' };
+    if (deletedIds.some((/** @type {any} */ id) => sceneIds.has(id))) return { ok: false, reason: 'stale' };
+    if ((entry.links ?? []).some((/** @type {any} */ link) => linkIds.has(link?.item?.id))) return { ok: false, reason: 'stale' };
+    if ((entry.variants ?? []).some((/** @type {any} */ variant) => !sceneIds.has(variant.id))) return { ok: false, reason: 'stale' };
     return {
       ok: true,
       canvasBody: {
@@ -160,16 +161,17 @@ export function planPropertyRestore(entry, data, redo = false) {
     }
   }
 
+  /** @type {any} */
   let currentTarget = null;
   if (entry.target) {
     currentTarget = targetOf(data.canvas ?? {}, entry.target);
     const expectedTarget = redo ? entry.before : entry.after;
-    if (!currentTarget || Object.entries(expectedTarget).some(([key, value]) => !same(value, currentTarget[key] ?? null))) {
+    if (!currentTarget || Object.entries(expectedTarget).some((/** @type {any} */ [key, value]) => !same(value, currentTarget[key] ?? null))) {
       return { ok: false, reason: 'stale' };
     }
   }
 
-  const canvasBody = {};
+  const canvasBody = /** @type {Record<string, any>} */ ({});
   if (entry.defaults) {
     const defaultsHolder = defaultsHolderOf(data.canvas, entry.defaultsGroup);
     const nextDefaults = { ...(redo ? entry.defaults.after : entry.defaults.before) };
@@ -191,7 +193,7 @@ export function planPropertyRestore(entry, data, redo = false) {
   return { ok: true, canvasBody, layoutNodes };
 }
 
-export function commitPropertyHistory(history, entry, redo, undoneOrder) {
+export function commitPropertyHistory(/** @type {any} */ history, /** @type {any} */ entry, /** @type {any} */ redo, /** @type {any} */ undoneOrder) {
   const { past, future } = history;
   if (redo === undefined) return { past: [...past, entry], future: [] };
   return redo
@@ -199,7 +201,7 @@ export function commitPropertyHistory(history, entry, redo, undoneOrder) {
     : { past: past.slice(0, -1), future: [...future, { ...entry, undone: undoneOrder }] };
 }
 
-async function commitAtomicLayout({
+async function commitAtomicLayout(/** @type {any} */ {
   afterPatch,
   beforePatch,
   layoutEtag,
@@ -229,7 +231,7 @@ async function commitAtomicLayout({
 /**
  * 提交画板属性或全局默认设备变更，并在画板变大时自动计算及写入相邻画板局部避让位移。
  */
-export async function executePropertyCommit({
+export async function executePropertyCommit(/** @type {any} */ {
   data,
   patchDocument,
   target = null,
@@ -248,11 +250,11 @@ export async function executePropertyCommit({
   const layoutEtag = data.etags?.layout;
   const beforeDefaultsHolder = defaultsHolderOf(beforeCanvas, defaultsGroup);
   const beforeDefaults = defaultsPatch
-    ? Object.fromEntries(Object.keys(defaultsPatch).map(key => [key, beforeDefaultsHolder?.defaults?.[key] ?? null]))
+    ? Object.fromEntries(Object.keys(defaultsPatch).map((/** @type {any} */ key) => [key, beforeDefaultsHolder?.defaults?.[key] ?? null]))
     : null;
   const baseTargetItem = target ? (base.item ?? targetOf(beforeCanvas, target) ?? {}) : null;
   const beforeTarget = target && changes
-    ? Object.fromEntries(Object.keys(changes).map(key => [key, baseTargetItem[key] ?? null]))
+    ? Object.fromEntries(Object.keys(changes).map((/** @type {any} */ key) => [key, baseTargetItem[key] ?? null]))
     : null;
 
   const body = {
@@ -275,11 +277,11 @@ export async function executePropertyCommit({
 
     const afterDefaultsHolder = defaultsHolderOf(result.data, defaultsGroup);
     const afterDefaults = defaultsPatch
-      ? Object.fromEntries(Object.keys(defaultsPatch).map(key => [key, afterDefaultsHolder?.defaults?.[key] ?? null]))
+      ? Object.fromEntries(Object.keys(defaultsPatch).map((/** @type {any} */ key) => [key, afterDefaultsHolder?.defaults?.[key] ?? null]))
       : null;
     const savedTarget = target ? targetOf(result.data, target) : null;
     const afterTarget = target && changes
-      ? Object.fromEntries(Object.keys(changes).map(key => [key, savedTarget?.[key] ?? null]))
+      ? Object.fromEntries(Object.keys(changes).map((/** @type {any} */ key) => [key, savedTarget?.[key] ?? null]))
       : null;
 
     const avoidance = skipAvoidance
@@ -344,7 +346,7 @@ export async function executePropertyCommit({
 /**
  * 批量提交多个画板属性变更（如批量修改设备尺寸），自动触发多画板局部避让并生成单条撤销记录。
  */
-export async function executeBatchPropertyCommit({
+export async function executeBatchPropertyCommit(/** @type {any} */ {
   data,
   patchDocument,
   updates,
@@ -352,7 +354,7 @@ export async function executeBatchPropertyCommit({
   avoidanceOptions,
   getLayoutEtag = null,
 }) {
-  const validUpdates = (updates ?? []).filter(item => item?.scene && item?.changes && Object.keys(item.changes).length > 0);
+  const validUpdates = (updates ?? []).filter((/** @type {any} */ item) => item?.scene && item?.changes && Object.keys(item.changes).length > 0);
   if (!validUpdates.length) return { ok: true, entry: null };
 
   const beforeCanvas = structuredClone(data.canvas);
@@ -361,7 +363,7 @@ export async function executeBatchPropertyCommit({
   const beforeById = new Map();
   for (const { scene, changes } of validUpdates) {
     const baseItem = targetOf(beforeCanvas, { scene }) ?? {};
-    beforeById.set(scene, Object.fromEntries(Object.keys(changes).map(key => [key, baseItem[key] ?? null])));
+    beforeById.set(scene, Object.fromEntries(Object.keys(changes).map((/** @type {any} */ key) => [key, baseItem[key] ?? null])));
   }
 
   return withDeferredDualWrite(patchDocument, true, async () => {
@@ -379,7 +381,7 @@ export async function executeBatchPropertyCommit({
     const items = [];
     for (const { scene, changes } of validUpdates) {
       const saved = targetOf(result.data, { scene });
-      const after = Object.fromEntries(Object.keys(changes).map(key => [key, saved?.[key] ?? null]));
+      const after = Object.fromEntries(Object.keys(changes).map((/** @type {any} */ key) => [key, saved?.[key] ?? null]));
       const before = beforeById.get(scene) ?? {};
       if (!same(before, after)) items.push({ id: scene, before, after });
     }
@@ -398,7 +400,7 @@ export async function executeBatchPropertyCommit({
       beforePatch: expanded.before,
       layoutEtag,
       canvasEtag: result.etag ?? null,
-      rollbackBody: { scenes: validUpdates.map(({ scene }) => ({ scene, changes: beforeById.get(scene) ?? {} })) },
+      rollbackBody: { scenes: validUpdates.map((/** @type {any} */ { scene }) => ({ scene, changes: beforeById.get(scene) ?? {} })) },
       patchDocument,
       getLayoutEtag,
       failureMessage: '无法保存相邻画板避让位置',
@@ -418,7 +420,7 @@ export async function executeBatchPropertyCommit({
 /**
  * 批量删除多个画板并清理其关联连线与显式布局坐标，生成可一步完整撤销的记录。
  */
-export async function executeBatchDelete({ data, patchDocument, ids, order, getLayoutEtag = null }) {
+export async function executeBatchDelete(/** @type {any} */ { data, patchDocument, ids, order, getLayoutEtag = null }) {
   const uniqueIds = [...new Set((ids ?? []).filter(Boolean))];
   if (!uniqueIds.length) {
     return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '请选择要删除的画板。' }] } };
@@ -430,21 +432,21 @@ export async function executeBatchDelete({ data, patchDocument, ids, order, getL
   const idSet = new Set(uniqueIds);
 
   const scenes = (beforeCanvas.scenes ?? [])
-    .map((item, index) => ({ item, index }))
-    .filter(({ item }) => idSet.has(item?.id));
+    .map((/** @type {any} */ item, /** @type {any} */ index) => ({ item, index }))
+    .filter((/** @type {any} */ { item }) => idSet.has(item?.id));
   if (!scenes.length) {
     return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '找不到可删除的画板。' }] } };
   }
 
   const links = (beforeCanvas.links ?? [])
-    .map((item, index) => ({ item, index }))
-    .filter(({ item }) => idSet.has(item?.from) || idSet.has(item?.to));
+    .map((/** @type {any} */ item, /** @type {any} */ index) => ({ item, index }))
+    .filter((/** @type {any} */ { item }) => idSet.has(item?.from) || idSet.has(item?.to));
   const variants = (beforeCanvas.scenes ?? [])
-    .filter(item => item && !idSet.has(item.id) && idSet.has(item.variantOf))
-    .map(item => ({ id: item.id, variantOf: item.variantOf }));
+    .filter((/** @type {any} */ item) => item && !idSet.has(item.id) && idSet.has(item.variantOf))
+    .map((/** @type {any} */ item) => ({ id: item.id, variantOf: item.variantOf }));
 
-  const beforeNodes = {};
-  const afterNodes = {};
+  const beforeNodes = /** @type {Record<string, any>} */ ({});
+  const afterNodes = /** @type {Record<string, any>} */ ({});
   const existingNodes = beforeLayout?.nodes ?? {};
   for (const { item } of scenes) {
     const coord = coordinateOf(existingNodes[item.id]);
@@ -460,7 +462,7 @@ export async function executeBatchDelete({ data, patchDocument, ids, order, getL
     try {
       result = await patchDocument(
         'canvas',
-        { op: 'deleteScenes', ids: scenes.map(entry => entry.item.id) },
+        { op: 'deleteScenes', ids: scenes.map((/** @type {any} */ entry) => entry.item.id) },
         data.etags?.canvas,
         hasLayout ? { deferRefresh: true } : undefined,
       );
@@ -502,7 +504,8 @@ export async function executeBatchDelete({ data, patchDocument, ids, order, getL
 /**
  * 一步还原属性修改及连带发生的局部避让位移；写 layout 时改用最新 layout etag，支持 409 重试与分组失败回滚。
  */
-export async function executePropertyRestore({ entry, data, patchDocument, redo = false, getLayoutEtag = null }) {
+export async function executePropertyRestore(/** @type {any} */ { entry, data, patchDocument, redo = false, getLayoutEtag = null }) {
+  /** @type {any} */
   const plan = planPropertyRestore(entry, data, redo);
   if (!plan.ok) return plan;
   const extraBodies = plan.extraCanvasBodies ?? [];
@@ -531,6 +534,7 @@ export async function executePropertyRestore({ entry, data, patchDocument, redo 
       appliedRollbacks = extraOutcome.rollbacks;
     }
     if (plan.layoutNodes) {
+      /** @type {any} */
       const outcome = appliedRollbacks.length > 0
         ? await commitLayoutOrRollback({
             afterPatch: plan.layoutNodes, initialLayoutEtag: data.etags?.layout, getLayoutEtag,

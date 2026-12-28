@@ -1,10 +1,11 @@
+// @ts-check
 import React, { memo } from 'react';
 import { IconButton } from '../ui/controls';
 import { Glyph } from '../ui/icons';
 import { ResizeHandles } from './resize-handles';
 import { SECTION_DEFAULT_RADIUS } from './section-model.mjs';
 
-function showTruncatedSectionTitle(event) {
+function showTruncatedSectionTitle(/** @type {any} */ event) {
   const button = event.currentTarget;
   const label = button.querySelector('.section-title-label');
   if (label && label.scrollWidth > label.clientWidth) button.title = label.textContent;
@@ -17,7 +18,7 @@ function showTruncatedSectionTitle(event) {
  * - 左上角外置无框标题（与画板标题高度、字号及右侧信息图标对齐一致），不同缩放比例下反向缩放保持清晰可读。
  * - 整组拖动由顶部标题及分组内部空白区承载；四边与四角用于 8 向自由缩放，双击四边自适应贴合组内画板。
  */
-export const SectionNode = memo(function SectionNode({
+export const SectionNode = memo(function SectionNode(/** @type {any} */ {
   id,
   data: section,
   selected = false,
@@ -55,11 +56,11 @@ export const SectionNode = memo(function SectionNode({
             aria-pressed={selected}
             onPointerEnter={showTruncatedSectionTitle}
             onFocus={showTruncatedSectionTitle}
-            onClick={event => {
+            onClick={(/** @type {any} */ event) => {
               event.stopPropagation();
               onSelect?.(id, true, { shiftKey: event.shiftKey });
             }}
-            onDoubleClick={event => {
+            onDoubleClick={(/** @type {any} */ event) => {
               event.stopPropagation();
               onInspectSection?.(id, { keepOpen: true, focusTitle: true });
             }}
@@ -69,6 +70,7 @@ export const SectionNode = memo(function SectionNode({
           {onInspectSection && (
             <div className="section-title-actions">
               <IconButton
+                tool={undefined}
                 className="section-title-info nodrag"
                 size="sm"
                 variant="ghost"
@@ -76,9 +78,9 @@ export const SectionNode = memo(function SectionNode({
                 title="分组信息"
                 data-testid="section-title-info"
                 aria-pressed={inspected}
-                icon={<Glyph name="Info" />}
-                onPointerDown={event => event.stopPropagation()}
-                onClick={event => {
+                icon={<Glyph name="Info" className="" ref={undefined} />}
+                onPointerDown={(/** @type {any} */ event) => event.stopPropagation()}
+                onClick={(/** @type {any} */ event) => {
                   event.stopPropagation();
                   onInspectSection(id);
                 }}
@@ -92,7 +94,7 @@ export const SectionNode = memo(function SectionNode({
         className="section-surface"
         data-section-surface=""
         data-section-move-handle={canMove ? 'surface' : undefined}
-        onClick={event => {
+        onClick={(/** @type {any} */ event) => {
           event.stopPropagation();
           onSelect?.(id, true, { shiftKey: event.shiftKey });
         }}
@@ -105,11 +107,11 @@ export const SectionNode = memo(function SectionNode({
           showCorners={selected}
           className="section-resize-handles"
           ariaLabelPrefix="调整分组大小"
-          onHandleClick={event => {
+          onHandleClick={(/** @type {any} */ event) => {
             event.stopPropagation();
             onSelect?.(id, true, { shiftKey: event.shiftKey });
           }}
-          onHandleDoubleClick={onFitSection ? (event, handle) => {
+          onHandleDoubleClick={onFitSection ? (/** @type {any} */ event, /** @type {any} */ handle) => {
             if (handle !== 'n' && handle !== 's' && handle !== 'e' && handle !== 'w') return;
             event.stopPropagation();
             onFitSection(id);

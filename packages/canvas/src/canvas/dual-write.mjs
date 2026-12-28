@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * 两步文档写盘（canvas + layout）的 etag 获取、409 自动重试与失败自动回滚辅助模块。
  */
@@ -8,13 +9,13 @@ const DEFAULT_MAX_ROLLBACK_RETRIES = 1;
 /**
  * 在两步写盘（canvas + layout）期间暂缓中间刷新，待全部写入完成后合并为单次刷新，避免暴露未落位的半提交态。
  */
-export function withDeferredDualWrite(patchDocument, hasDualWrite, fn) {
+export function withDeferredDualWrite(/** @type {any} */ patchDocument, /** @type {any} */ hasDualWrite, /** @type {any} */ fn) {
   return hasDualWrite && typeof patchDocument?.withDeferredRefresh === 'function'
     ? patchDocument.withDeferredRefresh(fn)
     : fn();
 }
 
-export async function resolveLatestEtag({
+export async function resolveLatestEtag(/** @type {any} */ {
   getEtag = null,
   patchDocument = null,
   name,
@@ -22,7 +23,7 @@ export async function resolveLatestEtag({
   preferFetch = false,
 } = {}) {
   if (preferFetch && typeof patchDocument?.fetchLatestEtag === 'function') {
-    const fetched = await patchDocument.fetchLatestEtag(name).catch(() => null);
+    const fetched = await patchDocument.fetchLatestEtag(name).then((/** @type {any} */ v) => v, () => null);
     if (fetched) return fetched;
   }
   if (typeof patchDocument?.getLatestEtag === 'function') {
@@ -32,7 +33,7 @@ export async function resolveLatestEtag({
   const fromGetter = typeof getEtag === 'function' ? getEtag() : null;
   if (fromGetter) return fromGetter;
   if (!preferFetch && typeof patchDocument?.fetchLatestEtag === 'function') {
-    const fetched = await patchDocument.fetchLatestEtag(name).catch(() => null);
+    const fetched = await patchDocument.fetchLatestEtag(name).then((/** @type {any} */ v) => v, () => null);
     if (fetched) return fetched;
   }
   return fallback ?? null;
@@ -43,7 +44,7 @@ export async function resolveLatestEtag({
  * - 自动读取最新 layout etag（不再依赖旧闭包）；
  * - 遇 409 / etag 过期时自动拉取最新 layout etag 有限次重试，避免死循环。
  */
-export async function commitLayoutWithRetry({
+export async function commitLayoutWithRetry(/** @type {any} */ {
   afterPatch,
   beforePatch = null,
   initialEtag = null,
@@ -107,7 +108,7 @@ export async function commitLayoutWithRetry({
 /**
  * 第 2 步 layout 写入失败后回滚第 1 步 canvas 改动（拉取最新 canvas etag，遇 409 最多重试 1 次）。
  */
-export async function rollbackCanvasPatch({
+export async function rollbackCanvasPatch(/** @type {any} */ {
   rollbackBody,
   initialCanvasEtag = null,
   getCanvasEtag = null,
@@ -153,7 +154,7 @@ export async function rollbackCanvasPatch({
  * 按顺序回滚多步 canvas 改动（用于 reparentScenes + x-origin-parents 等组合写盘），
  * 每步串联最新 etag 并返回是否全部回滚成功。
  */
-export async function rollbackCanvasSequence({
+export async function rollbackCanvasSequence(/** @type {any} */ {
   rollbackBodies = [],
   initialCanvasEtag = null,
   getCanvasEtag = null,
@@ -184,7 +185,7 @@ export async function rollbackCanvasSequence({
  * 顺序执行附加 canvas 写盘步骤（如 reparentScenes 后同步更新 x-origin-parents）；
  * 任一步失败时按逆序回滚已生效的 canvas 步骤。
  */
-export async function runExtraCanvasSteps({
+export async function runExtraCanvasSteps(/** @type {any} */ {
   steps = [],
   initialCanvasEtag = null,
   fallbackCanvasEtag = null,
@@ -244,7 +245,7 @@ export async function runExtraCanvasSteps({
 /**
  * 执行两步写盘的第 2 步 layout 写入；若 409 重试后仍失败或断网，自动回滚第 1 步（或多步）canvas 并返回明确错误提示。
  */
-export async function commitLayoutOrRollback({
+export async function commitLayoutOrRollback(/** @type {any} */ {
   afterPatch,
   beforePatch = null,
   initialLayoutEtag = null,
@@ -287,7 +288,7 @@ export async function commitLayoutOrRollback({
 
   const baseReason = layoutOutcome.result?.status === 409
     ? `${failureMessage}（布局文件版本冲突）`
-    : (layoutOutcome.result?.diagnostics?.find(item => item?.level === 'error')?.message ?? failureMessage);
+    : (layoutOutcome.result?.diagnostics?.find((/** @type {any} */ item) => item?.level === 'error')?.message ?? failureMessage);
   const cleanReason = String(baseReason).replace(/[。！!]+$/, '');
   const message = rollbackOutcome.ok
     ? `${cleanReason}，已自动回滚${rollbackTargetLabel}，请重试。`

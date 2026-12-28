@@ -1,3 +1,4 @@
+// @ts-check
 import { useCallback, useEffect, useRef } from 'react';
 import {
   CUSTOM_BOARD_MAX_SIZE,
@@ -7,7 +8,7 @@ import {
 } from './section-model.mjs';
 import { boardLocalPosition } from './canvas-guides.mjs';
 
-const coordOf = node => (node && Number.isFinite(node.x) && Number.isFinite(node.y)
+const coordOf = (/** @type {any} */ node) => (node && Number.isFinite(node.x) && Number.isFinite(node.y)
   ? { x: node.x, y: node.y }
   : null);
 
@@ -16,7 +17,7 @@ const coordOf = node => (node && Number.isFinite(node.x) && Number.isFinite(node
  * - 严格仅对 `board.device.isCustomSize === true` 的自定义画板生效；固定设备预设画板不可拖动缩放；
  * - 拖动过程实时更新宽高与坐标预览，松手原子写盘 `canvas.json`（device）与 `layout.json`（位移/Section 自动外扩）并接入单步撤销栈。
  */
-export function useBoardResize({
+export function useBoardResize(/** @type {any} */ {
   active,
   data,
   model,
@@ -30,14 +31,14 @@ export function useBoardResize({
   onPreview,
   onStopCamera,
 }) {
-  const gestureRef = useRef(null);
-  const stateRef = useRef(null);
+  const gestureRef = useRef(/** @type {any} */ (null));
+  const stateRef = useRef(/** @type {any} */ (null));
   stateRef.current = {
     active, data, model, scene, mode, area, camera, canMoveBoards,
     propertyHistory, suppressBoardClick, onPreview, onStopCamera,
   };
 
-  const stopGesture = useCallback(({ keepPreview = false } = {}) => {
+  const stopGesture = useCallback((/** @type {any} */ { keepPreview = false } = {}) => {
     const drag = gestureRef.current;
     if (!drag) return null;
     gestureRef.current = null;
@@ -57,7 +58,7 @@ export function useBoardResize({
     return () => { stopGesture(); };
   }, [active, stopGesture]);
 
-  const computeNextRect = useCallback(drag => {
+  const computeNextRect = useCallback((/** @type {any} */ drag) => {
     const zoom = drag.zoom > 0 ? drag.zoom : 1;
     const rawDx = (drag.point.x - drag.origin.x) / zoom;
     const rawDy = (drag.point.y - drag.origin.y) / zoom;
@@ -70,7 +71,7 @@ export function useBoardResize({
     });
   }, []);
 
-  const schedulePreview = useCallback(drag => {
+  const schedulePreview = useCallback((/** @type {any} */ drag) => {
     if (drag.frame) return;
     drag.frame = requestAnimationFrame(() => {
       drag.frame = 0;
@@ -88,14 +89,14 @@ export function useBoardResize({
     });
   }, [computeNextRect]);
 
-  const handlePointerDown = useCallback((event, space) => {
+  const handlePointerDown = useCallback((/** @type {any} */ event, /** @type {any} */ space) => {
     const current = stateRef.current;
     if (!current.canMoveBoards || current.mode !== 'preview' || space || gestureRef.current) return false;
     if (!event.isPrimary || event.button !== 0) return false;
     const handleNode = event.target.closest?.('[data-board-resize-handle]');
     if (!handleNode) return false;
     const id = handleNode.dataset.boardId ?? handleNode.closest?.('[data-board]')?.dataset?.board;
-    const board = id ? current.scene?.boards?.find(item => item.id === id) : null;
+    const board = id ? current.scene?.boards?.find((/** @type {any} */ item) => item.id === id) : null;
     if (!board || !board.device?.isCustomSize) return false;
 
     const point = { x: event.clientX, y: event.clientY };
@@ -119,7 +120,7 @@ export function useBoardResize({
     return true;
   }, []);
 
-  const handlePointerMove = useCallback(event => {
+  const handlePointerMove = useCallback((/** @type {any} */ event) => {
     const drag = gestureRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     if (event.pointerType === 'mouse' && event.buttons === 0) {
@@ -139,7 +140,7 @@ export function useBoardResize({
     schedulePreview(drag);
   }, [schedulePreview, stopGesture]);
 
-  const handlePointerUp = useCallback(async event => {
+  const handlePointerUp = useCallback(async (/** @type {any} */ event) => {
     if (gestureRef.current?.pointerId !== event.pointerId) return;
     const drag = stopGesture({ keepPreview: true });
     if (!drag?.dragging) {
@@ -158,7 +159,7 @@ export function useBoardResize({
     }
 
     const current = stateRef.current;
-    const rawScene = (current.data?.canvas?.scenes ?? []).find(item => item.id === board.id);
+    const rawScene = (current.data?.canvas?.scenes ?? []).find((/** @type {any} */ item) => item.id === board.id);
     if (!rawScene || current.propertyHistory?.pending) {
       current.onPreview?.(null);
       return;
@@ -194,7 +195,7 @@ export function useBoardResize({
     }
   }, [computeNextRect, stopGesture]);
 
-  const handleKeyDown = useCallback(event => {
+  const handleKeyDown = useCallback((/** @type {any} */ event) => {
     if (event.key === 'Escape' && gestureRef.current) {
       stopGesture();
       event.preventDefault();
@@ -203,7 +204,7 @@ export function useBoardResize({
     return false;
   }, [stopGesture]);
 
-  const isRecapturable = useCallback(pointerId => Boolean(
+  const isRecapturable = useCallback((/** @type {any} */ pointerId) => Boolean(
     gestureRef.current?.pointerId === pointerId && gestureRef.current.dragging,
   ), []);
 

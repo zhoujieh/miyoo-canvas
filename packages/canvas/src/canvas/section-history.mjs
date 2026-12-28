@@ -1,7 +1,7 @@
+// @ts-check
 import {
   collectDirectChildren,
   collectSectionBoards,
-  computeSectionExpandItems,
   createSceneModel,
   mergeSectionAutoExpand,
   nodeRectOf,
@@ -50,34 +50,34 @@ const SECTION_HISTORY_KINDS = new Set([
   'moveSceneToCategory',
 ]);
 
-export function isSectionHistoryEntry(entry) {
+export function isSectionHistoryEntry(/** @type {any} */ entry) {
   return Boolean(entry && SECTION_HISTORY_KINDS.has(entry.kind));
 }
 
-export function restoredSectionIds(entry, redo = false) {
+export function restoredSectionIds(/** @type {any} */ entry, redo = false) {
   if (!entry) return [];
   if (entry.kind === 'addGroup') return redo ? (entry.group?.id ? [entry.group.id] : []) : (entry.sceneIds ?? []);
   if (entry.kind === 'updateGroup') return entry.id ? [entry.id] : [];
   if (entry.kind === 'deleteGroup') return redo ? [] : (entry.group?.item?.id ? [entry.group.item.id] : []);
   if (entry.kind === 'dissolveGroup') return redo ? (entry.sceneIds ?? []) : (entry.group?.item?.id ? [entry.group.item.id] : []);
-  if (entry.kind === 'reparentScenes') return (entry.afterItems ?? []).map(item => item.id).filter(Boolean);
+  if (entry.kind === 'reparentScenes') return (entry.afterItems ?? []).map((/** @type {any} */ item) => item.id).filter(Boolean);
   if (entry.kind === 'reorderGroups' || entry.kind === 'renameCategory' || entry.kind === 'moveSceneToCategory') return [];
   // P2 收口：整组恢复 ≥2 个场景时不置位 inspectorOpen（单场景仍保持原有恢复选中行为）。
   if (entry.kind === 'deleteCategory') return redo || (entry.rootIds?.length ?? 0) >= 2 ? [] : (entry.rootIds ?? []);
   return [];
 }
 
-function withPreservedSize(existingNode, x, y) {
+function withPreservedSize(/** @type {any} */ existingNode, /** @type {any} */ x, /** @type {any} */ y) {
   const prev = nodeRectOf(existingNode);
   return {
     x: Math.round(x),
     y: Math.round(y),
-    ...(Number.isFinite(prev?.w) ? { w: prev.w } : {}),
-    ...(Number.isFinite(prev?.h) ? { h: prev.h } : {}),
+    ...(prev && Number.isFinite(prev.w) ? { w: prev.w } : {}),
+    ...(prev && Number.isFinite(prev.h) ? { h: prev.h } : {}),
   };
 }
 
-function toNodePatch(target, previous) {
+function toNodePatch(/** @type {any} */ target, /** @type {any} */ previous) {
   if (!target) return null;
   if (!previous) return target;
   const clearW = Number.isFinite(previous.w) && !Number.isFinite(target.w);
@@ -88,12 +88,12 @@ function toNodePatch(target, previous) {
   return target;
 }
 
-function layoutPatchForDirection(layoutDiff, redo, frozenLayoutIds = null) {
+function layoutPatchForDirection(/** @type {any} */ layoutDiff, /** @type {any} */ redo, /** @type {any} */ frozenLayoutIds = null) {
   if (!layoutDiff) return null;
   const frozenSet = frozenLayoutIds?.length ? new Set(frozenLayoutIds) : null;
   const target = redo ? layoutDiff.after : layoutDiff.before;
   const previous = redo ? layoutDiff.before : layoutDiff.after;
-  const patch = {};
+  const patch = /** @type {Record<string, any>} */ ({});
   for (const [id, value] of Object.entries(target ?? {})) {
     if (!redo && frozenSet?.has(id) && value === null) continue;
     patch[id] = toNodePatch(value, previous?.[id] ?? null);
@@ -101,7 +101,7 @@ function layoutPatchForDirection(layoutDiff, redo, frozenLayoutIds = null) {
   return Object.keys(patch).length ? patch : null;
 }
 
-function checkLayoutBaseline(layoutDiff, nodes, redo, frozenLayoutIds = null) {
+function checkLayoutBaseline(/** @type {any} */ layoutDiff, /** @type {any} */ nodes, /** @type {any} */ redo, /** @type {any} */ frozenLayoutIds = null) {
   if (!layoutDiff) return true;
   const frozenSet = frozenLayoutIds?.length ? new Set(frozenLayoutIds) : null;
   const expected = redo ? layoutDiff.before : layoutDiff.after;
@@ -112,7 +112,7 @@ function checkLayoutBaseline(layoutDiff, nodes, redo, frozenLayoutIds = null) {
   return true;
 }
 
-function runAtomicDualWrite(patchDocument, hasLayoutPatch, fn) {
+function runAtomicDualWrite(/** @type {any} */ patchDocument, /** @type {any} */ hasLayoutPatch, /** @type {any} */ fn) {
   if (hasLayoutPatch && typeof patchDocument?.withDeferredRefresh === 'function') {
     return patchDocument.withDeferredRefresh(fn);
   }
@@ -122,7 +122,7 @@ function runAtomicDualWrite(patchDocument, hasLayoutPatch, fn) {
 /**
  * 新建空分组或将选中画板打组为 Section，同步写入 Section 节点与子画板相对坐标。
  */
-export async function executeAddGroup({
+export async function executeAddGroup(/** @type {any} */ {
   data,
   patchDocument,
   group,
@@ -137,12 +137,13 @@ export async function executeAddGroup({
   const existingNodes = beforeLayout?.nodes ?? {};
   const model = createSceneModel(data.view ?? beforeCanvas, beforeLayout, data.devices ?? {});
   const uniqueSceneIds = [...new Set((sceneIds ?? []).filter(Boolean))];
-  const sceneById = new Map((beforeCanvas.scenes ?? []).map(item => [item.id, item]));
-  const pageIdSet = new Set((beforeCanvas.pages ?? []).map(item => item?.id).filter(Boolean));
+  const sceneById = new Map((beforeCanvas.scenes ?? []).map((/** @type {any} */ item) => [item.id, item]));
+  const pageIdSet = new Set((beforeCanvas.pages ?? []).map((/** @type {any} */ item) => item?.id).filter(Boolean));
+  /** @type {any[]} */
   const beforeSceneParents = [];
   const originParentMap = readPersistedOriginParents(group);
-  const afterNodes = {};
-  const beforeNodes = {};
+  const afterNodes = /** @type {Record<string, any>} */ ({});
+  const beforeNodes = /** @type {Record<string, any>} */ ({});
   const scopeParents = new Set([group.parent ?? null]);
 
   const targetFrame = {
@@ -280,13 +281,13 @@ export async function executeAddGroup({
 /**
  * 更新分组标题或类型。
  */
-export async function executeUpdateGroup({ data, patchDocument, id, changes, order }) {
-  const current = (data.canvas?.groups ?? []).find(item => item?.id === id);
+export async function executeUpdateGroup(/** @type {any} */ { data, patchDocument, id, changes, order }) {
+  const current = (data.canvas?.groups ?? []).find((/** @type {any} */ item) => item?.id === id);
   if (!current) {
     return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '分组已不存在。' }] } };
   }
-  const before = Object.fromEntries(Object.keys(changes).map(key => [key, current[key] ?? null]));
-  const after = Object.fromEntries(Object.entries(changes).map(([key, val]) => [key, val ?? null]));
+  const before = Object.fromEntries(Object.keys(changes).map((/** @type {any} */ key) => [key, current[key] ?? null]));
+  const after = Object.fromEntries(Object.entries(changes).map((/** @type {any} */ [key, val]) => [key, val ?? null]));
   if (same(before, after)) return { ok: true, entry: null };
 
   let result;
@@ -306,27 +307,27 @@ export async function executeUpdateGroup({ data, patchDocument, id, changes, ord
 /**
  * 解散分组：仅移除 Section 外框，组内直接子画板/子页面保持原世界坐标留在画布上（转为未分组）。
  */
-export async function executeDissolveGroup({ data, patchDocument, id, getLayoutEtag, order }) {
+export async function executeDissolveGroup(/** @type {any} */ { data, patchDocument, id, getLayoutEtag, order }) {
   const beforeCanvas = structuredClone(data.canvas);
   const beforeLayout = structuredClone(data.layout);
   const existingNodes = beforeLayout?.nodes ?? {};
   const devices = data.devices ?? {};
-  const groupIndex = (beforeCanvas.groups ?? []).findIndex(item => item?.id === id);
+  const groupIndex = (beforeCanvas.groups ?? []).findIndex((/** @type {any} */ item) => item?.id === id);
   const groupItem = beforeCanvas.groups?.[groupIndex];
   if (!groupItem) {
     return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '分组已不存在。' }] } };
   }
 
   const beforeModel = createSceneModel(data.view ?? beforeCanvas, beforeLayout, devices);
-  const directScenes = (beforeCanvas.scenes ?? []).filter(item => item?.parent === id);
-  const directPages = (beforeCanvas.pages ?? []).filter(item => item?.parent === id);
-  const sceneIds = directScenes.map(item => item.id);
-  const pageIds = directPages.map(item => item.id);
-  const pagesById = new Map((beforeCanvas.pages ?? []).map(item => [item?.id, item]));
+  const directScenes = (beforeCanvas.scenes ?? []).filter((/** @type {any} */ item) => item?.parent === id);
+  const directPages = (beforeCanvas.pages ?? []).filter((/** @type {any} */ item) => item?.parent === id);
+  const sceneIds = directScenes.map((/** @type {any} */ item) => item.id);
+  const pageIds = directPages.map((/** @type {any} */ item) => item.id);
+  const pagesById = new Map((beforeCanvas.pages ?? []).map((/** @type {any} */ item) => [item?.id, item]));
   const originParentMap = readOriginParentMap(id, groupItem);
 
-  const beforeNodes = {};
-  const afterNodes = {};
+  const beforeNodes = /** @type {Record<string, any>} */ ({});
+  const afterNodes = /** @type {Record<string, any>} */ ({});
   const groupRect = nodeRectOf(existingNodes[id]);
   if (groupRect) {
     beforeNodes[id] = groupRect;
@@ -336,6 +337,7 @@ export async function executeDissolveGroup({ data, patchDocument, id, getLayoutE
   // 解散后子元素优先回到原归属页面（若原页面仍存在），否则回到 groupItem.parent（父场景或顶层 `:ungrouped`），
   // 均按目标父容器世界原点换算局部坐标以保持原世界坐标严格不变。
   const parentOrigin = sectionParentOrigin(beforeModel, groupItem);
+  /** @type {any[]} */
   const restoreSceneParents = [];
   const scopeParents = new Set([groupItem.parent ?? null]);
 
@@ -432,21 +434,23 @@ export async function executeDissolveGroup({ data, patchDocument, id, getLayoutE
  * 批量变更画板的分组归属（拖入/拖出 Section），保持目标世界坐标不变并自动外扩目标 Section。
  * `moves`: `[{ id, parent, world: { x, y } }]`（`parent` 为 null 表示未分组）。
  */
-export async function executeReparentScenes({ data, patchDocument, moves, getLayoutEtag, order }) {
+export async function executeReparentScenes(/** @type {any} */ { data, patchDocument, moves, getLayoutEtag, order }) {
   if (!Array.isArray(moves) || !moves.length) return { ok: true, entry: null };
   const beforeCanvas = structuredClone(data.canvas);
   const beforeLayout = structuredClone(data.layout);
   const existingNodes = beforeLayout?.nodes ?? {};
   const devices = data.devices ?? {};
   const beforeModel = createSceneModel(data.view ?? beforeCanvas, beforeLayout, devices);
-  const sceneById = new Map((beforeCanvas.scenes ?? []).map(item => [item.id, item]));
+  const sceneById = new Map((beforeCanvas.scenes ?? []).map((/** @type {any} */ item) => [item.id, item]));
 
+  /** @type {any[]} */
   const beforeItems = [];
+  /** @type {any[]} */
   const afterItems = [];
   const affectedSections = new Map();
   const scopeParents = new Set();
-  const groupsById = new Map((beforeCanvas.groups ?? []).map(item => [item?.id, item]));
-  const pageIdSet = new Set((beforeCanvas.pages ?? []).map(item => item?.id).filter(Boolean));
+  const groupsById = new Map((beforeCanvas.groups ?? []).map((/** @type {any} */ item) => [item?.id, item]));
+  const pageIdSet = new Set((beforeCanvas.pages ?? []).map((/** @type {any} */ item) => item?.id).filter(Boolean));
   for (const move of moves) {
     const scene = sceneById.get(move.id);
     if (!scene) continue;
@@ -471,8 +475,8 @@ export async function executeReparentScenes({ data, patchDocument, moves, getLay
     moves, sceneById, groupsById, pageIdSet, same,
   });
 
-  const beforeNodes = {};
-  const afterNodes = {};
+  const beforeNodes = /** @type {Record<string, any>} */ ({});
+  const afterNodes = /** @type {Record<string, any>} */ ({});
 
   // 先对目标 Section 计算是否需要外扩（含即将移入的画板）。
   const sectionOrigins = new Map();
@@ -480,15 +484,16 @@ export async function executeReparentScenes({ data, patchDocument, moves, getLay
     const section = beforeModel.sections?.get(sectionId);
     if (!section?.frame) continue;
     const incomingBoards = incoming
-      .map(move => {
+      .map((/** @type {any} */ move) => {
         const board = beforeModel.boards.get(move.id);
         return board ? { ...board, x: move.world.x, y: move.world.y } : null;
       })
       .filter(Boolean);
-    const movingIds = new Set(incoming.map(move => move.id));
-    const existingBoards = collectSectionBoards(beforeModel, sectionId).filter(b => !movingIds.has(b.id));
+    const movingIds = new Set(incoming.map((/** @type {any} */ move) => move.id));
+    const existingBoards = collectSectionBoards(beforeModel, sectionId).filter((/** @type {any} */ b) => !movingIds.has(b.id));
     const allBoards = [...existingBoards, ...incomingBoards];
     const content = sectionContentBounds(allBoards, { includeHeading: false });
+    if (!content) continue;
     const currentFrame = section.frame;
     const left = Math.min(currentFrame.x, content.x);
     const top = Math.min(currentFrame.y, content.y);
@@ -554,7 +559,7 @@ export async function executeReparentScenes({ data, patchDocument, moves, getLay
     let appliedRollbacks = [{ op: 'reparentScenes', items: beforeItems }];
     if (originGroupUpdates.length > 0) {
       const originOutcome = await runExtraCanvasSteps({
-        steps: originGroupUpdates.map(update => ({
+        steps: originGroupUpdates.map((/** @type {any} */ update) => ({
           body: { op: 'updateGroup', id: update.id, changes: { [ORIGIN_PARENTS_FIELD]: update.after } },
           rollbackBody: { op: 'updateGroup', id: update.id, changes: { [ORIGIN_PARENTS_FIELD]: update.before } },
         })),
@@ -604,9 +609,9 @@ export async function executeReparentScenes({ data, patchDocument, moves, getLay
 /**
  * 规划分组历史条目的撤销/重做补丁，并执行陈旧性校验。
  */
-export function planSectionRestore(entry, data, redo = false) {
+export function planSectionRestore(/** @type {any} */ entry, /** @type {any} */ data, redo = false) {
   const groups = data.canvas?.groups ?? [];
-  const groupIds = new Set(groups.map(item => item?.id).filter(Boolean));
+  const groupIds = new Set(groups.map((/** @type {any} */ item) => item?.id).filter(Boolean));
   const nodes = data.layout?.nodes ?? {};
   if (!checkLayoutBaseline(entry.layout, nodes, redo, entry.frozenLayoutIds)) return { ok: false, reason: 'stale' };
   const layoutNodes = layoutPatchForDirection(entry.layout, redo, entry.frozenLayoutIds);
@@ -628,15 +633,15 @@ export function planSectionRestore(entry, data, redo = false) {
       if (groupIds.has(id)) return { ok: false, reason: 'stale' };
       return { ok: true, canvasBody: redoBody, rollbackCanvasBody: undoBody, layoutNodes };
     }
-    const existing = groups.find(item => item?.id === id);
+    const existing = groups.find((/** @type {any} */ item) => item?.id === id);
     if (!existing || !same(existing, entry.group)) return { ok: false, reason: 'stale' };
     return { ok: true, canvasBody: undoBody, rollbackCanvasBody: redoBody, layoutNodes };
   }
 
   if (entry.kind === 'updateGroup') {
-    const current = groups.find(item => item?.id === entry.id);
+    const current = groups.find((/** @type {any} */ item) => item?.id === entry.id);
     const expected = redo ? entry.before : entry.after;
-    if (!current || Object.entries(expected ?? {}).some(([key, val]) => !same(val, current[key] ?? null))) {
+    if (!current || Object.entries(expected ?? {}).some((/** @type {any} */ [key, val]) => !same(val, current[key] ?? null))) {
       return { ok: false, reason: 'stale' };
     }
     return {
@@ -674,7 +679,7 @@ export function planSectionRestore(entry, data, redo = false) {
   }
 
   if (entry.kind === 'reparentScenes') {
-    const scenesById = new Map((data.canvas?.scenes ?? []).map(item => [item?.id, item]));
+    const scenesById = new Map((data.canvas?.scenes ?? []).map((/** @type {any} */ item) => [item?.id, item]));
     const expectedItems = redo ? entry.beforeItems : entry.afterItems;
     for (const item of expectedItems ?? []) {
       const current = scenesById.get(item.id);
@@ -682,7 +687,7 @@ export function planSectionRestore(entry, data, redo = false) {
         return { ok: false, reason: 'stale' };
       }
     }
-    const groupsById = new Map(groups.map(item => [item?.id, item]));
+    const groupsById = new Map(groups.map((/** @type {any} */ item) => [item?.id, item]));
     const extraCanvasBodies = [];
     for (const update of entry.originGroupUpdates ?? []) {
       const currentGroup = groupsById.get(update.id);

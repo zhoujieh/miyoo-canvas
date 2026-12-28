@@ -1,3 +1,4 @@
+// @ts-check
 import {
   arrowPathOf,
   buildRoundedOrthogonal,
@@ -61,7 +62,7 @@ const CORNER_RADIUS = 24;
 const MIN_L_LEG = 8;
 const BEND_COST = 120;
 
-function buildBoardContext(boards, existingIndex = null) {
+function buildBoardContext(/** @type {any} */ boards, /** @type {any} */ existingIndex = null) {
   const byId = new Map();
   for (let i = 0; i < boards.length; i++) {
     byId.set(boards[i].id, boards[i]);
@@ -70,18 +71,18 @@ function buildBoardContext(boards, existingIndex = null) {
   return { boards, byId, index };
 }
 
-function makeExcludePair(idA, idB) {
+function makeExcludePair(/** @type {any} */ idA, /** @type {any} */ idB) {
   return idA === idB ? new Set([idA]) : new Set([idA, idB]);
 }
 
-function defaultPortCoord(board, side, anchorPoint) {
+function defaultPortCoord(/** @type {any} */ board, /** @type {any} */ side, /** @type {any} */ anchorPoint) {
   if (side === 'top') return point(board.x + board.w * (anchorPoint?.x ?? 0.5), board.y);
   if (side === 'bottom') return point(board.x + board.w * (anchorPoint?.x ?? 0.5), board.y + board.h);
   if (side === 'left') return point(board.x, board.y + board.h * (anchorPoint?.y ?? 0.5));
   return point(board.x + board.w, board.y + board.h * (anchorPoint?.y ?? 0.5));
 }
 
-function polylineMetrics(rawPoints) {
+function polylineMetrics(/** @type {any} */ rawPoints) {
   const pts = simplifyOrthogonal(rawPoints);
   let length = 0;
   let bends = 0;
@@ -103,15 +104,15 @@ function polylineMetrics(rawPoints) {
   return { pts, length, bends };
 }
 
-function isHorizontalSide(side) {
+function isHorizontalSide(/** @type {any} */ side) {
   return side === 'left' || side === 'right';
 }
 
-function isVerticalSide(side) {
+function isVerticalSide(/** @type {any} */ side) {
   return side === 'top' || side === 'bottom';
 }
 
-function buildPatternPolyline(plan, start, end, source) {
+function buildPatternPolyline(/** @type {any} */ plan, /** @type {any} */ start, /** @type {any} */ end, /** @type {any} */ source, /** @type {any} */ _target = undefined) {
   const pattern = plan.routePattern;
   if (pattern === 'self' && source) {
     const lead = 36;
@@ -171,7 +172,7 @@ function buildPatternPolyline(plan, start, end, source) {
   return Math.abs(start.x - end.x) < 1 ? [start, end] : [start, point(start.x, y), point(end.x, y), end];
 }
 
-function titleCrossingPenalty(sourceSide, targetSide, routePattern) {
+function titleCrossingPenalty(/** @type {any} */ sourceSide, /** @type {any} */ targetSide, /** @type {any} */ routePattern) {
   // 垂直相邻直连/Z 形正对进入，不与走廊/斜向侧出争夺
   if (routePattern === 'straight-v' || routePattern === 'z-v') return 0;
   let penalty = 0;
@@ -180,7 +181,7 @@ function titleCrossingPenalty(sourceSide, targetSide, routePattern) {
   return penalty;
 }
 
-function inBoardCrossSeverity(exitSide, leadLength, source, hasElemRect) {
+function inBoardCrossSeverity(/** @type {any} */ exitSide, /** @type {any} */ leadLength, /** @type {any} */ source, /** @type {any} */ hasElemRect) {
   if (!hasElemRect) return 0;
   if (isVerticalSide(exitSide)) {
     return leadLength > Math.max(260, source.h * 0.52) ? 1 : 0;
@@ -188,7 +189,7 @@ function inBoardCrossSeverity(exitSide, leadLength, source, hasElemRect) {
   return leadLength > Math.max(260, source.w * 0.78) ? 1 : 0;
 }
 
-function compareCandidateScores(a, b) {
+function compareCandidateScores(/** @type {any} */ a, /** @type {any} */ b) {
   if (a.collisions !== b.collisions) return a.collisions - b.collisions;
   if (a.titlePenalty !== b.titlePenalty) return a.titlePenalty - b.titlePenalty;
   if (a.corridorPrefRank !== b.corridorPrefRank) return a.corridorPrefRank - b.corridorPrefRank;
@@ -201,7 +202,7 @@ function compareCandidateScores(a, b) {
   return a.tieBreak - b.tieBreak;
 }
 
-function isValidLShape(sourceSide, targetSide, start, end) {
+function isValidLShape(/** @type {any} */ sourceSide, /** @type {any} */ targetSide, /** @type {any} */ start, /** @type {any} */ end) {
   if (isHorizontalSide(sourceSide) && isVerticalSide(targetSide)) {
     const hOk = sourceSide === 'right' ? end.x - start.x >= MIN_L_LEG : start.x - end.x >= MIN_L_LEG;
     const vOk = targetSide === 'top' ? end.y - start.y >= MIN_L_LEG : start.y - end.y >= MIN_L_LEG;
@@ -222,7 +223,7 @@ function isValidLShape(sourceSide, targetSide, start, end) {
  * - 8 种斜向 1 弯 L 形
  * - 上/下走廊：板外间隙侧出侧入 (`corridor-side`)、垂直直出直入 (`corridor-v`)、单侧混合 (`corridor-hybrid-*`)
  */
-function selectUnifiedRoutePlan(source, target, ctx, {
+function selectUnifiedRoutePlan(/** @type {any} */ source, /** @type {any} */ target, /** @type {any} */ ctx, /** @type {any} */ {
   elemRect = null,
   preferredSide = undefined,
   anchorPoint = undefined,
@@ -274,7 +275,7 @@ function selectUnifiedRoutePlan(source, target, ctx, {
   const horizAligned = Math.abs((source.y + source.h / 2) - (target.y + target.h / 2)) < 4;
 
   const leadCache = new Map();
-  const getSourceEndpoint = sSide => {
+  const getSourceEndpoint = (/** @type {any} */ sSide) => {
     if (leadCache.has(sSide)) return leadCache.get(sSide);
     const sBack = sSide === 'left' || (isVerticalSide(sSide) && back);
     let result;
@@ -296,10 +297,11 @@ function selectUnifiedRoutePlan(source, target, ctx, {
     return result;
   };
 
+  /** @type {any[]} */
   const candidates = [];
   let tieCounter = 0;
 
-  const pushCandidate = (spec, pts, hitOpts = { excludeIds }) => {
+  const pushCandidate = (/** @type {any} */ spec, /** @type {any} */ pts, /** @type {any} */ hitOpts = { excludeIds }) => {
     const srcInfo = getSourceEndpoint(spec.sourceSide);
     const { length: outerLen, bends: outerBends } = polylineMetrics(pts);
     const collisions = polylineHitsSpatialIndex(ctx.index, pts, CLEARANCE, hitOpts) ? 1 : 0;
@@ -437,7 +439,7 @@ function selectUnifiedRoutePlan(source, target, ctx, {
   const sideExitSrc = getSourceEndpoint(sideToTarget).start;
   const sideEntryTgt = defaultPortCoord(target, targetFromSource, null);
 
-  for (const dir of ['bottom', 'top']) {
+  for (const dir of /** @type {const} */ (['bottom', 'top'])) {
     const baseY = baseCorridors[dir].y;
     const vSrc = getSourceEndpoint(dir).start;
     const vEnd = defaultPortCoord(target, dir, null);
@@ -498,7 +500,7 @@ function selectUnifiedRoutePlan(source, target, ctx, {
   return candidates[0];
 }
 
-export function edgeEndpoints(source, target, anchor, boards = null) {
+export function edgeEndpoints(/** @type {any} */ source, /** @type {any} */ target, /** @type {any} */ anchor, /** @type {any} */ boards = null) {
   const list = boards ?? (source.id === target.id ? [source] : [source, target]);
   const ctx = buildBoardContext(list);
   const plan = selectUnifiedRoutePlan(source, target, ctx, { anchorPoint: anchor });
@@ -516,7 +518,7 @@ export function edgeEndpoints(source, target, anchor, boards = null) {
   };
 }
 
-function computeEndpointItem(edge, idx, source, target, ctx, resolvedAnchors, { alignParallel, pairDirections, pairCorridorUsed }) {
+function computeEndpointItem(/** @type {any} */ edge, /** @type {any} */ idx, /** @type {any} */ source, /** @type {any} */ target, /** @type {any} */ ctx, /** @type {any} */ resolvedAnchors, /** @type {any} */ { alignParallel, pairDirections, pairCorridorUsed }) {
   const elemRect = boardElementRect(source, lookupAnchorFrom(resolvedAnchors, edge.id));
   const pairKey = edge.from < edge.to ? `${edge.from}|${edge.to}` : `${edge.to}|${edge.from}`;
   const isBidirectional = (pairDirections.get(pairKey)?.size ?? 0) > 1;
@@ -564,7 +566,7 @@ function computeEndpointItem(edge, idx, source, target, ctx, resolvedAnchors, { 
   };
 }
 
-function rebuildAnchorLead(endpoint) {
+function rebuildAnchorLead(/** @type {any} */ endpoint) {
   if (!endpoint.elemRect) return;
   const lead = buildAnchorLead({
     elemRect: endpoint.elemRect,
@@ -581,11 +583,11 @@ function rebuildAnchorLead(endpoint) {
   };
 }
 
-export function allocateEdgeEndpoints(boards, edges, resolvedAnchors = null, { alignParallel = true } = {}) {
+export function allocateEdgeEndpoints(/** @type {any} */ boards, /** @type {any} */ edges, /** @type {any} */ resolvedAnchors = null, /** @type {any} */ { alignParallel = true } = {}) {
   const ctx = buildBoardContext(boards);
   const pairDirections = buildPairDirections(edges);
   const pairCorridorUsed = new Map();
-  const endpoints = edges.map((edge, idx) => computeEndpointItem(
+  const endpoints = edges.map((/** @type {any} */ edge, /** @type {any} */ idx) => computeEndpointItem(
     edge, idx, ctx.byId.get(edge.from), ctx.byId.get(edge.to),
     ctx, resolvedAnchors, { alignParallel, pairDirections, pairCorridorUsed },
   ));
@@ -593,7 +595,7 @@ export function allocateEdgeEndpoints(boards, edges, resolvedAnchors = null, { a
   return endpoints;
 }
 
-function makeRoute(polyline, mode, targetDir, radius = CORNER_RADIUS) {
+function makeRoute(/** @type {any} */ polyline, /** @type {any} */ mode, /** @type {any} */ targetDir, /** @type {any} */ radius = CORNER_RADIUS) {
   const geom = buildRoundedOrthogonal(polyline, radius, { fallbackDirection: targetDir });
   const midpoint = pointAtLength(geom, geom.length / 2);
   return { ...geom, mode, midpoint };
@@ -602,7 +604,7 @@ function makeRoute(polyline, mode, targetDir, radius = CORNER_RADIUS) {
 /**
  * 拖动画板时的轻量正交折线预览（O(1)，与静态路由共用同一套选边与 pattern 构线逻辑）。
  */
-export function previewEdge(params) {
+export function previewEdge(/** @type {any} */ params) {
   const {
     from, to, edge, start, end, source, target, back,
     sourceSide, targetSide, corridor, corridorY, corridorX1, corridorX2,
@@ -629,7 +631,7 @@ export function previewEdge(params) {
   return makeRoute(poly, 'preview', targetDir);
 }
 
-function routeEdgeWithContext(params, ctx) {
+function routeEdgeWithContext(/** @type {any} */ params, /** @type {any} */ ctx) {
   const {
     from, to, start, end, back = end.x < start.x,
     sourceSide, targetSide, corridor = null, corridorY, corridorX1, corridorX2,
@@ -741,7 +743,7 @@ function routeEdgeWithContext(params, ctx) {
   return makeRoute([start, point(fallbackMidX, start.y), point(fallbackMidX, end.y), end], 'fallback', targetDir);
 }
 
-export function routeEdge(params) {
+export function routeEdge(/** @type {any} */ params) {
   return routeEdgeWithContext(params, buildBoardContext(params.boards));
 }
 
@@ -758,7 +760,7 @@ const routingHelpers = {
  * - 基于 `@miyoo/schema/layout` 空间网格索引 + 最小二叉堆 A*；
  * - 帧间签名缓存 + 脏边局部增量重算，`moving: true` 与静止态共用选边/走廊/分道确保松手不跳变。
  */
-export function routeAllEdges(boards, edges, resolvedAnchors = null, { moving = false } = {}) {
+export function routeAllEdges(/** @type {any} */ boards, /** @type {any} */ edges, /** @type {any} */ resolvedAnchors = null, /** @type {any} */ { moving = false } = {}) {
   if (!edges.length) return [];
   return routeAllEdgesCached(boards, edges, resolvedAnchors, Boolean(moving), routingHelpers);
 }

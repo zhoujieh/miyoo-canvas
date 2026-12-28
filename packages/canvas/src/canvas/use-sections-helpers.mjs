@@ -1,3 +1,4 @@
+// @ts-check
 import { overviewId } from '../workspace/scene-model.mjs';
 import { writeMessage } from './canvas-data';
 import { boardLocalPosition } from './canvas-guides.mjs';
@@ -18,7 +19,7 @@ export function openLayerPresent() {
   return Boolean(document.querySelector('dialog[open], [popover]:popover-open' + role + ', [popover]:popover-open ' + role));
 }
 
-export function collectExistingIds(canvas) {
+export function collectExistingIds(/** @type {any} */ canvas) {
   const ids = new Set();
   for (const key of ['groups', 'pages', 'scenes', 'links', 'elements']) {
     for (const item of canvas?.[key] ?? []) {
@@ -28,17 +29,17 @@ export function collectExistingIds(canvas) {
   return ids;
 }
 
-export function isSceneContainer(model, sceneId) {
+export function isSceneContainer(/** @type {any} */ model, /** @type {any} */ sceneId) {
   return Boolean(sceneId && sceneId !== overviewId && !sceneId.startsWith(':') && !model?.sections?.has?.(sceneId));
 }
 
-export function ownerSceneForBoard(model, sceneId, boardId) {
+export function ownerSceneForBoard(/** @type {any} */ model, /** @type {any} */ sceneId, /** @type {any} */ boardId) {
   if (isSceneContainer(model, sceneId)) return sceneId;
   const groupId = model?.groupOf?.(boardId);
   return isSceneContainer(model, groupId) ? groupId : null;
 }
 
-export function candidateSectionsForBoard(model, ownerSceneId) {
+export function candidateSectionsForBoard(/** @type {any} */ model, /** @type {any} */ ownerSceneId) {
   const list = [];
   for (const section of model?.sections?.values?.() ?? []) {
     if ((section.parent ?? null) === ownerSceneId) list.push(section);
@@ -46,7 +47,7 @@ export function candidateSectionsForBoard(model, ownerSceneId) {
   return list;
 }
 
-export function computeSectionDrawGeometry(drag, current) {
+export function computeSectionDrawGeometry(/** @type {any} */ drag, /** @type {any} */ current) {
   const rect = drag.viewport?.getBoundingClientRect?.();
   const cam = current?.adapter?.getCamera?.() ?? { x: 0, y: 0, s: 1 };
   const zoom = cam.s > 0 ? cam.s : 1;
@@ -74,11 +75,11 @@ export function computeSectionDrawGeometry(drag, current) {
   return {
     box,
     worldRect,
-    capturedIds: capture.eligible.map(board => board.id),
+    capturedIds: capture.eligible.map((/** @type {any} */ board) => board.id),
   };
 }
 
-export function resolveSectionCreationFrame({ explicitFrame, pickedBoards, worldPoint, current }) {
+export function resolveSectionCreationFrame(/** @type {any} */ { explicitFrame, pickedBoards, worldPoint, current }) {
   if (explicitFrame) return explicitFrame;
   if (pickedBoards.length > 0) {
     return sectionContentBounds(pickedBoards, { includeHeading: false });
@@ -104,7 +105,7 @@ export function resolveSectionCreationFrame({ explicitFrame, pickedBoards, world
   };
 }
 
-export async function runCommitBoardDrop(current, { boards, positionsById, beforeMap, etag }, showNotice) {
+export async function runCommitBoardDrop(/** @type {any} */ current, /** @type {any} */ { boards, positionsById, beforeMap, etag }, /** @type {any} */ showNotice) {
   if (!current.canMoveBoards || !current.model || !current.data || !boards?.length) return false;
   const existingNodes = current.data.layout?.nodes ?? {};
 
@@ -138,8 +139,8 @@ export async function runCommitBoardDrop(current, { boards, positionsById, befor
 
   const movedIds = new Set();
   const touchedSectionIds = new Set();
-  const baseBeforeNodes = {};
-  const baseAfterNodes = {};
+  const baseBeforeNodes = /** @type {Record<string, any>} */ ({});
+  const baseAfterNodes = /** @type {Record<string, any>} */ ({});
   for (const board of boards) {
     const target = positionsById[board.id];
     if (!target) continue;
@@ -159,9 +160,9 @@ export async function runCommitBoardDrop(current, { boards, positionsById, befor
     beforeNodes: baseBeforeNodes,
     devices: current.data.devices,
   });
-  const extraIds = Object.keys(expanded.after).filter(id => !movedIds.has(id));
+  const extraIds = Object.keys(expanded.after).filter((/** @type {any} */ id) => !movedIds.has(id));
   if (!extraIds.length) return false;
-  const items = Object.entries(expanded.after).map(([id, after]) => ({
+  const items = Object.entries(expanded.after).map((/** @type {any} */ [id, after]) => ({
     id,
     before: expanded.before[id] ?? nodeRectOf(existingNodes[id]),
     after,
@@ -170,10 +171,10 @@ export async function runCommitBoardDrop(current, { boards, positionsById, befor
   return true;
 }
 
-export async function runAutoArrange(current, scopeOverride = null) {
+export async function runAutoArrange(/** @type {any} */ current, /** @type {any} */ scopeOverride = null) {
   if (!current?.canMoveBoards || !current?.model || !current?.boardMoves) return { ok: false, movedCount: 0 };
-  const selectedBoards = (current.selectedList ?? []).filter(id => current.model.boards?.has(id));
-  const selectedSections = (current.selectedList ?? []).filter(id => current.model.sections?.has(id));
+  const selectedBoards = (current.selectedList ?? []).filter((/** @type {any} */ id) => current.model.boards?.has(id));
+  const selectedSections = (current.selectedList ?? []).filter((/** @type {any} */ id) => current.model.sections?.has(id));
   let scope = scopeOverride;
   if (!scope) {
     if (selectedBoards.length >= 2) {

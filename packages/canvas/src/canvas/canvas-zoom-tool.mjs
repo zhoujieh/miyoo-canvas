@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Figma 风格 `Z` 键框选放大 / 单击定点缩放纯逻辑与状态机（零 DOM 依赖）。
  */
@@ -6,12 +7,12 @@ export const ZOOM_DRAG_THRESHOLD_PX = 6;
 export const ZOOM_CLICK_FACTOR = 1.6;
 export const ZOOM_BOX_PADDING_PX = 24;
 
-const defaultClampZoom = zoom => Math.min(5, Math.max(0.02, zoom));
+const defaultClampZoom = (/** @type {any} */ zoom) => Math.min(5, Math.max(0.02, zoom));
 
 /**
  * 判定 keydown 事件是否为单按 `Z`（允许 `Option/Alt+Z`，严格排除 `Cmd/Ctrl/Shift` 组合与长按 repeat）。
  */
-export function isZoomToolKeyDown(event) {
+export function isZoomToolKeyDown(/** @type {any} */ event) {
   if (!event || event.repeat || event.metaKey || event.ctrlKey || event.shiftKey) return false;
   const key = String(event.key ?? '').toLowerCase();
   return key === 'z' || (Boolean(event.altKey) && event.code === 'KeyZ');
@@ -20,7 +21,7 @@ export function isZoomToolKeyDown(event) {
 /**
  * 判定 keyup 事件是否为释放 `Z` 键。
  */
-export function isZoomToolKeyUp(event) {
+export function isZoomToolKeyUp(/** @type {any} */ event) {
   if (!event) return false;
   return String(event.key ?? '').toLowerCase() === 'z' || event.code === 'KeyZ';
 }
@@ -28,7 +29,7 @@ export function isZoomToolKeyUp(event) {
 /**
  * 判定缩放指针手势是否超过框选阈值（移动距离 > 6px 为框选放大，<= 6px 为单击定点缩放）。
  */
-export function isZoomDragGesture(start, end, threshold = ZOOM_DRAG_THRESHOLD_PX) {
+export function isZoomDragGesture(/** @type {any} */ start, /** @type {any} */ end, /** @type {any} */ threshold = ZOOM_DRAG_THRESHOLD_PX) {
   if (!start || !end) return false;
   return Math.hypot((end.x ?? 0) - (start.x ?? 0), (end.y ?? 0) - (start.y ?? 0)) > threshold;
 }
@@ -36,7 +37,7 @@ export function isZoomDragGesture(start, end, threshold = ZOOM_DRAG_THRESHOLD_PX
 /**
  * 计算单击定点缩放目标相机：保持 `(anchorX, anchorY)` 下方的世界坐标不动，按 `factor` 放大或缩小。
  */
-export function computeClickZoomCamera({
+export function computeClickZoomCamera(/** @type {any} */ {
   camera,
   anchorX,
   anchorY,
@@ -60,7 +61,7 @@ export function computeClickZoomCamera({
 /**
  * 计算拖拽框选放大目标相机：将视口局部矩形 `box` 对应的世界区域居中缩放到充满可见视口 `viewportLocal`。
  */
-export function computeBoxZoomCamera({
+export function computeBoxZoomCamera(/** @type {any} */ {
   camera,
   box,
   viewportLocal,
@@ -102,7 +103,7 @@ export function createZoomKeySession() {
   let pendingExitAfterDrag = false;
 
   return {
-    onKeyDown({ mode }) {
+    onKeyDown(/** @type {any} */ { mode }) {
       zKeyDown = true;
       usedWhileZDown = false;
       pendingExitAfterDrag = false;
@@ -132,7 +133,7 @@ export function createZoomKeySession() {
       if (shouldExit) usedWhileZDown = false;
       return { exitToPreview: shouldExit };
     },
-    onKeyUp({ mode }) {
+    onKeyUp(/** @type {any} */ { mode }) {
       if (!zKeyDown) return { exitToPreview: false };
       zKeyDown = false;
       if (mode !== 'zoom' || !usedWhileZDown) {

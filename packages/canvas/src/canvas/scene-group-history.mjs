@@ -1,9 +1,10 @@
+// @ts-check
 import { createSceneModel, nodeRectOf } from '@miyoo/schema/layout';
 import { commitLayoutOrRollback } from './dual-write.mjs';
 import { clearSessionOriginParents, freezeUnplacedScopeNodes } from './section-scope-freeze.mjs';
 import { sameJson as same } from './shared-utils.mjs';
 
-function runAtomicDualWrite(patchDocument, hasLayoutPatch, fn) {
+function runAtomicDualWrite(/** @type {any} */ patchDocument, /** @type {any} */ hasLayoutPatch, /** @type {any} */ fn) {
   if (hasLayoutPatch && typeof patchDocument?.withDeferredRefresh === 'function') {
     return patchDocument.withDeferredRefresh(fn);
   }
@@ -13,15 +14,15 @@ function runAtomicDualWrite(patchDocument, hasLayoutPatch, fn) {
 /**
  * 持久化调整左侧场景（groups）顺序到 canvas/canvas.json，并记录撤销/重做历史。
  */
-export async function executeReorderGroups({ data, patchDocument, ids, order }) {
-  const existing = (data.canvas?.groups ?? []).map(item => item?.id).filter(Boolean);
+export async function executeReorderGroups(/** @type {any} */ { data, patchDocument, ids, order }) {
+  const existing = (data.canvas?.groups ?? []).map((/** @type {any} */ item) => item?.id).filter(Boolean);
   if (!Array.isArray(ids) || !ids.length || existing.length < 2) return { ok: true, entry: null };
   const targetSet = new Set(ids);
-  if (ids.some(id => !existing.includes(id)) || targetSet.size !== ids.length) {
+  if (ids.some((/** @type {any} */ id) => !existing.includes(id)) || targetSet.size !== ids.length) {
     return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '场景排序参数无效。' }] } };
   }
   let cursor = 0;
-  const afterIds = existing.map(id => (targetSet.has(id) ? ids[cursor++] : id));
+  const afterIds = existing.map((/** @type {any} */ id) => (targetSet.has(id) ? ids[cursor++] : id));
   if (same(existing, afterIds)) return { ok: true, entry: null };
 
   let result;
@@ -41,8 +42,8 @@ export async function executeReorderGroups({ data, patchDocument, ids, order }) 
 /**
  * 规划 reorderGroups 历史条目的撤销/重做补丁并校验顺序基线。
  */
-export function planReorderGroupsRestore(entry, data, redo = false) {
-  const currentIds = (data.canvas?.groups ?? []).map(item => item?.id).filter(Boolean);
+export function planReorderGroupsRestore(/** @type {any} */ entry, /** @type {any} */ data, redo = false) {
+  const currentIds = (data.canvas?.groups ?? []).map((/** @type {any} */ item) => item?.id).filter(Boolean);
   const expected = redo ? entry.beforeIds : entry.afterIds;
   if (!Array.isArray(expected) || !same(currentIds, expected)) {
     return { ok: false, reason: 'stale' };
@@ -56,7 +57,7 @@ export function planReorderGroupsRestore(entry, data, redo = false) {
   };
 }
 
-function collectCascadeGroupIds(groups = [], rootIds) {
+function collectCascadeGroupIds(/** @type {any} */ groups = [], /** @type {any} */ rootIds) {
   const deletedGroupIds = new Set(Array.isArray(rootIds) ? rootIds : [rootIds]);
   let expanded = true;
   while (expanded) {
@@ -71,38 +72,38 @@ function collectCascadeGroupIds(groups = [], rootIds) {
   return deletedGroupIds;
 }
 
-function collectCascadeSnapshot(beforeCanvas, deletedGroupIds) {
+function collectCascadeSnapshot(/** @type {any} */ beforeCanvas, /** @type {any} */ deletedGroupIds) {
   const pages = (beforeCanvas.pages ?? [])
-    .map((item, index) => ({ item, index }))
-    .filter(({ item }) => deletedGroupIds.has(item?.parent));
-  const pageIds = new Set(pages.map(entry => entry.item.id));
+    .map((/** @type {any} */ item, /** @type {any} */ index) => ({ item, index }))
+    .filter((/** @type {any} */ { item }) => deletedGroupIds.has(item?.parent));
+  const pageIds = new Set(pages.map((/** @type {any} */ entry) => entry.item.id));
   const scenes = (beforeCanvas.scenes ?? [])
-    .map((item, index) => ({ item, index }))
-    .filter(({ item }) => deletedGroupIds.has(item?.parent) || pageIds.has(item?.parent));
-  const sceneIds = new Set(scenes.map(entry => entry.item.id));
+    .map((/** @type {any} */ item, /** @type {any} */ index) => ({ item, index }))
+    .filter((/** @type {any} */ { item }) => deletedGroupIds.has(item?.parent) || pageIds.has(item?.parent));
+  const sceneIds = new Set(scenes.map((/** @type {any} */ entry) => entry.item.id));
   const elements = (beforeCanvas.elements ?? [])
-    .map((item, index) => ({ item, index }))
-    .filter(({ item }) => item?.scene && deletedGroupIds.has(item.scene));
-  const elementIds = new Set(elements.map(entry => entry.item.id));
+    .map((/** @type {any} */ item, /** @type {any} */ index) => ({ item, index }))
+    .filter((/** @type {any} */ { item }) => item?.scene && deletedGroupIds.has(item.scene));
+  const elementIds = new Set(elements.map((/** @type {any} */ entry) => entry.item.id));
   const links = (beforeCanvas.links ?? [])
-    .map((item, index) => ({ item, index }))
-    .filter(({ item }) =>
+    .map((/** @type {any} */ item, /** @type {any} */ index) => ({ item, index }))
+    .filter((/** @type {any} */ { item }) =>
       sceneIds.has(item?.from) || sceneIds.has(item?.to)
       || pageIds.has(item?.from) || pageIds.has(item?.to)
       || deletedGroupIds.has(item?.from) || deletedGroupIds.has(item?.to),
     );
   const variants = (beforeCanvas.scenes ?? [])
-    .filter(item => item && !sceneIds.has(item.id) && sceneIds.has(item.variantOf))
-    .map(item => ({ id: item.id, variantOf: item.variantOf }));
+    .filter((/** @type {any} */ item) => item && !sceneIds.has(item.id) && sceneIds.has(item.variantOf))
+    .map((/** @type {any} */ item) => ({ id: item.id, variantOf: item.variantOf }));
   return { pages, pageIds, scenes, sceneIds, elements, elementIds, links, variants };
 }
 
 /**
  * 批量重命名左侧一级分组（原子更新组内所有导航场景的 category，支持 ⌘Z 还原原 category/未分类态）。
  */
-export async function executeRenameCategory({ data, patchDocument, items, order }) {
+export async function executeRenameCategory(/** @type {any} */ { data, patchDocument, items, order }) {
   if (!Array.isArray(items) || !items.length) return { ok: true, entry: null };
-  const byId = new Map((data.canvas?.groups ?? []).map(item => [item?.id, item]));
+  const byId = new Map((data.canvas?.groups ?? []).map((/** @type {any} */ item) => [item?.id, item]));
   const beforeItems = [];
   const afterItems = [];
   for (const entry of items) {
@@ -128,8 +129,8 @@ export async function executeRenameCategory({ data, patchDocument, items, order 
 /**
  * 规划 renameCategory 历史条目的撤销/重做补丁并校验每个场景当前的 category 基线。
  */
-export function planRenameCategoryRestore(entry, data, redo = false) {
-  const byId = new Map((data.canvas?.groups ?? []).map(item => [item?.id, item]));
+export function planRenameCategoryRestore(/** @type {any} */ entry, /** @type {any} */ data, redo = false) {
+  const byId = new Map((data.canvas?.groups ?? []).map((/** @type {any} */ item) => [item?.id, item]));
   const expected = redo ? entry.beforeItems : entry.afterItems;
   const target = redo ? entry.afterItems : entry.beforeItems;
   if (!Array.isArray(expected) || !Array.isArray(target) || !expected.length) return { ok: false, reason: 'missing' };
@@ -150,21 +151,21 @@ export function planRenameCategoryRestore(entry, data, redo = false) {
 /**
  * 原子跨分组移动单个二级场景（同步更新 category 与 groups[] 顺序，支持一步 ⌘Z 撤销与重做）。
  */
-export async function executeMoveSceneToCategory({ data, patchDocument, id, category, ids, order }) {
+export async function executeMoveSceneToCategory(/** @type {any} */ { data, patchDocument, id, category, ids, order }) {
   const groups = data.canvas?.groups ?? [];
-  const target = groups.find(item => item?.id === id);
+  const target = groups.find((/** @type {any} */ item) => item?.id === id);
   if (!target) return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '目标场景不存在。' }] } };
-  const existingIds = groups.map(item => item?.id).filter(Boolean);
+  const existingIds = groups.map((/** @type {any} */ item) => item?.id).filter(Boolean);
   const beforeCategory = target.category ?? null;
   const afterCategory = category ?? null;
   let afterIds = existingIds;
   if (Array.isArray(ids) && ids.length) {
     const targetSet = new Set(ids);
-    if (ids.some(gid => !existingIds.includes(gid)) || targetSet.size !== ids.length) {
+    if (ids.some((/** @type {any} */ gid) => !existingIds.includes(gid)) || targetSet.size !== ids.length) {
       return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '场景排序参数无效。' }] } };
     }
     let cursor = 0;
-    afterIds = existingIds.map(gid => (targetSet.has(gid) ? ids[cursor++] : gid));
+    afterIds = existingIds.map((/** @type {any} */ gid) => (targetSet.has(gid) ? ids[cursor++] : gid));
   }
   if (beforeCategory === afterCategory && same(existingIds, afterIds)) return { ok: true, entry: null };
 
@@ -189,10 +190,10 @@ export async function executeMoveSceneToCategory({ data, patchDocument, id, cate
 /**
  * 规划 moveSceneToCategory 历史条目的撤销/重做补丁并校验 category 与顺序基线。
  */
-export function planMoveSceneToCategoryRestore(entry, data, redo = false) {
+export function planMoveSceneToCategoryRestore(/** @type {any} */ entry, /** @type {any} */ data, redo = false) {
   const groups = data.canvas?.groups ?? [];
-  const current = groups.find(item => item?.id === entry.id);
-  const currentIds = groups.map(item => item?.id).filter(Boolean);
+  const current = groups.find((/** @type {any} */ item) => item?.id === entry.id);
+  const currentIds = groups.map((/** @type {any} */ item) => item?.id).filter(Boolean);
   const expectedCat = redo ? entry.beforeCategory : entry.afterCategory;
   const targetCat = redo ? entry.afterCategory : entry.beforeCategory;
   const expectedIds = redo ? entry.beforeIds : entry.afterIds;
@@ -211,7 +212,7 @@ export function planMoveSceneToCategoryRestore(entry, data, redo = false) {
 /**
  * 整组删除左侧一级分组（原子级联清理组内全部场景、子 Section、画板/页面、连线、归属自由元素与布局节点）。
  */
-export async function executeDeleteCategory({ data, patchDocument, ids, activeSceneId = null, getLayoutEtag, order }) {
+export async function executeDeleteCategory(/** @type {any} */ { data, patchDocument, ids, activeSceneId = null, getLayoutEtag, order }) {
   const rootIds = [...new Set((ids ?? []).filter(Boolean))];
   if (!rootIds.length) return { ok: true, entry: null };
   const beforeCanvas = structuredClone(data.canvas);
@@ -219,16 +220,16 @@ export async function executeDeleteCategory({ data, patchDocument, ids, activeSc
   const existingNodes = beforeLayout?.nodes ?? {};
   const allGroups = beforeCanvas.groups ?? [];
   const rootSet = new Set(rootIds);
-  if (rootIds.some(id => !allGroups.some(item => item?.id === id))) {
+  if (rootIds.some((/** @type {any} */ id) => !allGroups.some((/** @type {any} */ item) => item?.id === id))) {
     return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '分组内部分场景已不存在。' }] } };
   }
 
   const deletedGroupIds = collectCascadeGroupIds(allGroups, rootIds);
-  const groups = allGroups.map((item, index) => ({ item, index })).filter(({ item }) => deletedGroupIds.has(item?.id));
+  const groups = allGroups.map((/** @type {any} */ item, /** @type {any} */ index) => ({ item, index })).filter((/** @type {any} */ { item }) => deletedGroupIds.has(item?.id));
   const snap = collectCascadeSnapshot(beforeCanvas, deletedGroupIds);
   const beforeModel = createSceneModel(data.view ?? beforeCanvas, beforeLayout, data.devices ?? {});
-  const beforeNodes = {};
-  const afterNodes = {};
+  const beforeNodes = /** @type {Record<string, any>} */ ({});
+  const afterNodes = /** @type {Record<string, any>} */ ({});
   const deletedNodeIds = new Set([...deletedGroupIds, ...snap.pageIds, ...snap.sceneIds, ...snap.elementIds]);
   for (const nodeId of deletedNodeIds) {
     const rect = nodeRectOf(existingNodes[nodeId]);
@@ -237,7 +238,7 @@ export async function executeDeleteCategory({ data, patchDocument, ids, activeSc
       afterNodes[nodeId] = null;
     }
   }
-  const scopeParents = new Set(groups.filter(({ item }) => rootSet.has(item.id)).map(({ item }) => item.parent ?? null));
+  const scopeParents = new Set(groups.filter((/** @type {any} */ { item }) => rootSet.has(item.id)).map((/** @type {any} */ { item }) => item.parent ?? null));
   const frozenLayoutIds = freezeUnplacedScopeNodes({
     model: beforeModel,
     canvas: beforeCanvas,
@@ -309,9 +310,9 @@ export async function executeDeleteCategory({ data, patchDocument, ids, activeSc
 /**
  * 规划 deleteCategory 历史条目的撤销/重做补丁并校验基线。
  */
-export function planDeleteCategoryRestore(entry, data, redo, layoutNodes) {
+export function planDeleteCategoryRestore(/** @type {any} */ entry, /** @type {any} */ data, /** @type {any} */ redo, /** @type {any} */ layoutNodes) {
   const existingGroups = data.canvas?.groups ?? [];
-  const groupById = new Map(existingGroups.map(item => [item?.id, item]));
+  const groupById = new Map(existingGroups.map((/** @type {any} */ item) => [item?.id, item]));
   const rootIds = entry.rootIds ?? [];
   const groups = entry.groups ?? [];
   if (!rootIds.length || !groups.length) return { ok: false, reason: 'missing' };
@@ -332,22 +333,22 @@ export function planDeleteCategoryRestore(entry, data, redo, layoutNodes) {
     }
     return { ok: true, canvasBody: redoBody, rollbackCanvasBody: undoBody, layoutNodes };
   }
-  if (groups.some(saved => groupById.has(saved?.item?.id))) return { ok: false, reason: 'stale' };
-  const sceneIds = new Set((data.canvas?.scenes ?? []).map(item => item?.id).filter(Boolean));
-  if ((entry.scenes ?? []).some(saved => sceneIds.has(saved?.item?.id))) return { ok: false, reason: 'stale' };
-  const elementIds = new Set((data.canvas?.elements ?? []).map(item => item?.id).filter(Boolean));
-  if ((entry.elements ?? []).some(saved => elementIds.has(saved?.item?.id))) return { ok: false, reason: 'stale' };
+  if (groups.some((/** @type {any} */ saved) => groupById.has(saved?.item?.id))) return { ok: false, reason: 'stale' };
+  const sceneIds = new Set((data.canvas?.scenes ?? []).map((/** @type {any} */ item) => item?.id).filter(Boolean));
+  if ((entry.scenes ?? []).some((/** @type {any} */ saved) => sceneIds.has(saved?.item?.id))) return { ok: false, reason: 'stale' };
+  const elementIds = new Set((data.canvas?.elements ?? []).map((/** @type {any} */ item) => item?.id).filter(Boolean));
+  if ((entry.elements ?? []).some((/** @type {any} */ saved) => elementIds.has(saved?.item?.id))) return { ok: false, reason: 'stale' };
   return { ok: true, canvasBody: undoBody, rollbackCanvasBody: redoBody, layoutNodes };
 }
 
 /**
  * 删除分组（连同子 Section、组内子页面/画板、归属自由元素及关联连线），同步清理 layout.json。
  */
-export async function executeDeleteGroup({ data, patchDocument, id, getLayoutEtag, order }) {
+export async function executeDeleteGroup(/** @type {any} */ { data, patchDocument, id, getLayoutEtag, order }) {
   const beforeCanvas = structuredClone(data.canvas);
   const beforeLayout = structuredClone(data.layout);
   const existingNodes = beforeLayout?.nodes ?? {};
-  const groupIndex = (beforeCanvas.groups ?? []).findIndex(item => item?.id === id);
+  const groupIndex = (beforeCanvas.groups ?? []).findIndex((/** @type {any} */ item) => item?.id === id);
   const groupItem = beforeCanvas.groups?.[groupIndex];
   if (!groupItem) {
     return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '分组已不存在。' }] } };
@@ -355,34 +356,34 @@ export async function executeDeleteGroup({ data, patchDocument, id, getLayoutEta
 
   const deletedGroupIds = collectCascadeGroupIds(beforeCanvas.groups, id);
   const subGroups = (beforeCanvas.groups ?? [])
-    .map((item, index) => ({ item, index }))
-    .filter(({ item }) => item?.id !== id && deletedGroupIds.has(item?.id));
+    .map((/** @type {any} */ item, /** @type {any} */ index) => ({ item, index }))
+    .filter((/** @type {any} */ { item }) => item?.id !== id && deletedGroupIds.has(item?.id));
   const pages = (beforeCanvas.pages ?? [])
-    .map((item, index) => ({ item, index }))
-    .filter(({ item }) => deletedGroupIds.has(item?.parent));
-  const pageIds = new Set(pages.map(entry => entry.item.id));
+    .map((/** @type {any} */ item, /** @type {any} */ index) => ({ item, index }))
+    .filter((/** @type {any} */ { item }) => deletedGroupIds.has(item?.parent));
+  const pageIds = new Set(pages.map((/** @type {any} */ entry) => entry.item.id));
   const scenes = (beforeCanvas.scenes ?? [])
-    .map((item, index) => ({ item, index }))
-    .filter(({ item }) => deletedGroupIds.has(item?.parent) || pageIds.has(item?.parent));
-  const sceneIds = new Set(scenes.map(entry => entry.item.id));
+    .map((/** @type {any} */ item, /** @type {any} */ index) => ({ item, index }))
+    .filter((/** @type {any} */ { item }) => deletedGroupIds.has(item?.parent) || pageIds.has(item?.parent));
+  const sceneIds = new Set(scenes.map((/** @type {any} */ entry) => entry.item.id));
   const elements = (beforeCanvas.elements ?? [])
-    .map((item, index) => ({ item, index }))
-    .filter(({ item }) => item?.scene && deletedGroupIds.has(item.scene));
-  const elementIds = new Set(elements.map(entry => entry.item.id));
+    .map((/** @type {any} */ item, /** @type {any} */ index) => ({ item, index }))
+    .filter((/** @type {any} */ { item }) => item?.scene && deletedGroupIds.has(item.scene));
+  const elementIds = new Set(elements.map((/** @type {any} */ entry) => entry.item.id));
   const links = (beforeCanvas.links ?? [])
-    .map((item, index) => ({ item, index }))
-    .filter(({ item }) =>
+    .map((/** @type {any} */ item, /** @type {any} */ index) => ({ item, index }))
+    .filter((/** @type {any} */ { item }) =>
       sceneIds.has(item?.from) || sceneIds.has(item?.to)
       || pageIds.has(item?.from) || pageIds.has(item?.to)
       || deletedGroupIds.has(item?.from) || deletedGroupIds.has(item?.to),
     );
   const variants = (beforeCanvas.scenes ?? [])
-    .filter(item => item && !sceneIds.has(item.id) && sceneIds.has(item.variantOf))
-    .map(item => ({ id: item.id, variantOf: item.variantOf }));
+    .filter((/** @type {any} */ item) => item && !sceneIds.has(item.id) && sceneIds.has(item.variantOf))
+    .map((/** @type {any} */ item) => ({ id: item.id, variantOf: item.variantOf }));
 
   const beforeModel = createSceneModel(data.view ?? beforeCanvas, beforeLayout, data.devices ?? {});
-  const beforeNodes = {};
-  const afterNodes = {};
+  const beforeNodes = /** @type {Record<string, any>} */ ({});
+  const afterNodes = /** @type {Record<string, any>} */ ({});
   const deletedNodeIds = new Set([...deletedGroupIds, ...pageIds, ...sceneIds, ...elementIds]);
   for (const nodeId of deletedNodeIds) {
     const rect = nodeRectOf(existingNodes[nodeId]);
@@ -464,9 +465,9 @@ export async function executeDeleteGroup({ data, patchDocument, id, getLayoutEta
 /**
  * 规划 deleteGroup 历史条目的撤销/重做补丁并校验基线。
  */
-export function planDeleteGroupRestore(entry, data, redo, layoutNodes) {
+export function planDeleteGroupRestore(/** @type {any} */ entry, /** @type {any} */ data, /** @type {any} */ redo, /** @type {any} */ layoutNodes) {
   const groups = data.canvas?.groups ?? [];
-  const groupIds = new Set(groups.map(item => item?.id).filter(Boolean));
+  const groupIds = new Set(groups.map((/** @type {any} */ item) => item?.id).filter(Boolean));
   const id = entry.group?.item?.id;
   if (!id) return { ok: false, reason: 'missing' };
   const redoBody = { op: 'deleteGroup', id };
@@ -481,15 +482,15 @@ export function planDeleteGroupRestore(entry, data, redo, layoutNodes) {
     ...(entry.elements?.length ? { elements: entry.elements } : {}),
   };
   if (redo) {
-    const current = groups.find(item => item?.id === id);
+    const current = groups.find((/** @type {any} */ item) => item?.id === id);
     if (!current || !same(current, entry.group.item)) return { ok: false, reason: 'stale' };
     return { ok: true, canvasBody: redoBody, rollbackCanvasBody: undoBody, layoutNodes };
   }
   if (groupIds.has(id)) return { ok: false, reason: 'stale' };
-  if ((entry.subGroups ?? []).some(saved => groupIds.has(saved?.item?.id))) return { ok: false, reason: 'stale' };
-  const sceneIds = new Set((data.canvas?.scenes ?? []).map(item => item?.id).filter(Boolean));
-  if ((entry.scenes ?? []).some(saved => sceneIds.has(saved?.item?.id))) return { ok: false, reason: 'stale' };
-  const elementIds = new Set((data.canvas?.elements ?? []).map(item => item?.id).filter(Boolean));
-  if ((entry.elements ?? []).some(saved => elementIds.has(saved?.item?.id))) return { ok: false, reason: 'stale' };
+  if ((entry.subGroups ?? []).some((/** @type {any} */ saved) => groupIds.has(saved?.item?.id))) return { ok: false, reason: 'stale' };
+  const sceneIds = new Set((data.canvas?.scenes ?? []).map((/** @type {any} */ item) => item?.id).filter(Boolean));
+  if ((entry.scenes ?? []).some((/** @type {any} */ saved) => sceneIds.has(saved?.item?.id))) return { ok: false, reason: 'stale' };
+  const elementIds = new Set((data.canvas?.elements ?? []).map((/** @type {any} */ item) => item?.id).filter(Boolean));
+  if ((entry.elements ?? []).some((/** @type {any} */ saved) => elementIds.has(saved?.item?.id))) return { ok: false, reason: 'stale' };
   return { ok: true, canvasBody: undoBody, rollbackCanvasBody: redoBody, layoutNodes };
 }

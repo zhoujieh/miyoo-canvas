@@ -1,3 +1,4 @@
+// @ts-check
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BRIDGE_COMMANDS, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 import { disposeQuietly } from '@miyoo/schema/errors';
@@ -24,7 +25,7 @@ import {
 } from '../board/native-live-model.mjs';
 import { boardLocalPosition } from './canvas-guides.mjs';
 
-export function useCanvasLiveRuntime({
+export function useCanvasLiveRuntime(/** @type {any} */ {
   active,
   scene,
   model,
@@ -39,17 +40,17 @@ export function useCanvasLiveRuntime({
   camera,
 }) {
   const sources = useMemo(() => buildAllBoardSources({ model, scene, runtime, previews }), [model, scene, runtime, previews]);
-  const sceneBoardIds = useMemo(() => new Set(scene.boards.map(board => board.id)), [scene.boards]);
+  const sceneBoardIds = useMemo(() => new Set(scene.boards.map((/** @type {any} */ board) => board.id)), [scene.boards]);
   const policy = runtime?.policy.liveBudget;
   const ceiling = capacity(navigator, policy);
   const [live, setLive] = useState(() => new Map());
-  const scheduler = useRef(null);
+  const scheduler = useRef(/** @type {any} */ (null));
   const schedulerLimitRef = useRef(0);
-  const wake = useRef(null);
+  const wake = useRef(/** @type {any} */ (null));
   const throttledRef = useRef(false);
   const hasParkedRef = useRef(false);
   const snapVersionRef = useRef(0);
-  const updateLiveRef = useRef(null);
+  const updateLiveRef = useRef(/** @type {any} */ (null));
 
   useLayoutEffect(() => {
     const origin = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
@@ -68,14 +69,14 @@ export function useCanvasLiveRuntime({
       scheduler.current = null;
       throttledRef.current = false;
       hasParkedRef.current = false;
-      setLive(previous => (previous.size ? new Map() : previous));
+      setLive((/** @type {any} */ previous) => (previous.size ? new Map() : previous));
       return;
     }
     if (!active) {
       scheduler.current = null;
       throttledRef.current = false;
       hasParkedRef.current = false;
-      setLive(previous => pauseLiveDisplays({ previous, sceneBoardIds, sources }));
+      setLive((/** @type {any} */ previous) => pauseLiveDisplays({ previous, sceneBoardIds, sources }));
       return;
     }
     const maxUnboundTotal = isPublicReview ? PUBLIC_MAX_UNBOUND_TOTAL : MAX_UNBOUND_TOTAL;
@@ -96,16 +97,16 @@ export function useCanvasLiveRuntime({
       selection: primarySelected,
       drafts,
       budget: { areaRatio: policy?.areaRatio, maxFrames: ceiling },
-      settled: id => Boolean(bridges?.get?.(id)?.settled),
-      snapshotRevision: id => bridges?.snapshotRevision?.(id) ?? 0,
-      hasSnapshot: id => Boolean(bridges?.hasSnapshot?.(id) || model?.boards?.get(id)?.poster),
-      hasGoodSnapshot: id => Boolean(bridges?.hasGoodSnapshot?.(id) || model?.boards?.get(id)?.poster),
-      hasFreshSnapshot: id => Boolean(bridges?.hasFreshSnapshot?.(id) || model?.boards?.get(id)?.poster),
+      settled: (/** @type {any} */ id) => Boolean(bridges?.get?.(id)?.settled),
+      snapshotRevision: (/** @type {any} */ id) => bridges?.snapshotRevision?.(id) ?? 0,
+      hasSnapshot: (/** @type {any} */ id) => Boolean(bridges?.hasSnapshot?.(id) || model?.boards?.get(id)?.poster),
+      hasGoodSnapshot: (/** @type {any} */ id) => Boolean(bridges?.hasGoodSnapshot?.(id) || model?.boards?.get(id)?.poster),
+      hasFreshSnapshot: (/** @type {any} */ id) => Boolean(bridges?.hasFreshSnapshot?.(id) || model?.boards?.get(id)?.poster),
     }, now);
     throttledRef.current = Boolean(throttled);
-    hasParkedRef.current = [...next].some(([id, display]) => display === 'warm' && !sceneBoardIds.has(id));
+    hasParkedRef.current = [...next].some((/** @type {any} */ [id, display]) => display === 'warm' && !sceneBoardIds.has(id));
     if (Number.isFinite(deadline)) wake.current = setTimeout(() => updateLiveRef.current(), Math.ceil(deadline - now));
-    setLive(previous => (previous.size === next.size && [...next].every(([id, display]) => previous.get(id) === display) ? previous : next));
+    setLive((/** @type {any} */ previous) => (previous.size === next.size && [...next].every((/** @type {any} */ [id, display]) => previous.get(id) === display) ? previous : next));
   }, [active, bridges, ceiling, isPublicReview, model, policy?.areaRatio, scene, sceneBoardIds, primarySelected, sources, drafts, area, camera]);
 
   const parkedBoards = useMemo(() => collectParkedBoards({ scene, live, allBoards: model?.boards }), [scene, live, model]);
@@ -130,7 +131,7 @@ export function useCanvasLiveRuntime({
   return { sources, live, parkedBoards, boardOrder, updateLive, updateLiveRef };
 }
 
-export function useCanvasBridgeSubscriptions({
+export function useCanvasBridgeSubscriptions(/** @type {any} */ {
   active,
   bridges,
   area,
@@ -145,14 +146,14 @@ export function useCanvasBridgeSubscriptions({
 }) {
   useEffect(() => {
     if (!active) return;
-    return subscribeAllBridgeInspections(bridges, (boardId, frame, message) => {
+    return subscribeAllBridgeInspections(bridges, (/** @type {any} */ boardId, /** @type {any} */ frame, /** @type {any} */ message) => {
       const current = latestRef?.current?.canvasBridge ?? canvasBridgeRef?.current;
       const viewport = area.current;
       const currentScene = latestRef?.current?.scene ?? sceneRef?.current;
       const selectedList = latestRef?.current?.selectedList ?? selectedListRef?.current ?? [];
       const zoomTool = latestRef?.current?.zoomTool ?? zoomToolRef?.current;
       const flowLinks = latestRef?.current?.flowLinks ?? flowLinksRef?.current;
-      if (!current || !viewport || !currentScene?.boards?.some(board => board.id === boardId)) return;
+      if (!current || !viewport || !currentScene?.boards?.some((/** @type {any} */ board) => board.id === boardId)) return;
       if (message.type === BRIDGE_PAGE_TYPES.SHORTCUT && ['zoom-fit', 'zoom-in', 'zoom-out'].includes(message.key)) {
         current.runZoomCommand(message.key);
       } else if (message.type === BRIDGE_PAGE_TYPES.SHORTCUT && (message.key === 'z' || message.key === 'z-up')) {
@@ -182,11 +183,11 @@ export function useCanvasBridgeSubscriptions({
         current.stopCamera();
         broadcastBridgeCommand(bridges, BRIDGE_COMMANDS.CLEAR_HOVER, undefined, frame);
         const rect = viewport.getBoundingClientRect();
-        current.zoomAt(previous => previous * factor, sanitized.x - rect.left, sanitized.y - rect.top, sanitized.dx, sanitized.dy);
+        current.zoomAt((/** @type {any} */ previous) => previous * factor, sanitized.x - rect.left, sanitized.y - rect.top, sanitized.dx, sanitized.dy);
       } else if (message.type === BRIDGE_PAGE_TYPES.FOLLOW_LINK && typeof message.edgeId === 'string') {
         if (current.mode !== 'preview' || viewport.hasAttribute('data-space-pan')) return;
         flowLinks?.setHoveredAnchorLinkId(null);
-        const edge = current.edges.find(item => item.id === message.edgeId && item.from === boardId);
+        const edge = current.edges.find((/** @type {any} */ item) => item.id === message.edgeId && item.from === boardId);
         if (edge) (flowLinks ? flowLinks.triggerLinkFollow({ linkId: edge.id, targetBoardId: edge.to }) : current.follow(edge.to));
       } else if (message.type === BRIDGE_PAGE_TYPES.LINK_ANCHOR_HOVER) {
         const nextId = current.mode === 'preview' && typeof message.edgeId === 'string' && message.edgeId ? message.edgeId : null;
@@ -210,7 +211,7 @@ export function useCanvasBridgeSubscriptions({
   }, [active, bridges, area, gestureController, latestRef, sceneRef, selectedListRef, zoomToolRef, flowLinksRef, gesture, canvasBridgeRef]);
 }
 
-export function useCanvasNativeLive({
+export function useCanvasNativeLive(/** @type {any} */ {
   active,
   isPublicReview,
   scene,
@@ -221,7 +222,7 @@ export function useCanvasNativeLive({
   select,
 }) {
   const prewarmedBoardsRef = useRef(new Set());
-  const [pendingNativePrompt, setPendingNativePrompt] = useState(null);
+  const [pendingNativePrompt, setPendingNativePrompt] = useState(/** @type {any} */ (null));
   const [expandingNative, setExpandingNative] = useState(false);
 
   useEffect(() => {
@@ -243,7 +244,7 @@ export function useCanvasNativeLive({
     }));
   }, [active, isPublicReview, scene]);
 
-  const dispatchNativeLaunch = useCallback((boardId, payload) => {
+  const dispatchNativeLaunch = useCallback((/** @type {any} */ boardId, /** @type {any} */ payload) => {
     const launchDetail = {
       boardId,
       ...(payload?.route ? { overrideRoute: payload.route } : {}),
@@ -259,10 +260,10 @@ export function useCanvasNativeLive({
 
   useEffect(() => {
     if (!active || isPublicReview || typeof bridges?.onOpenNative !== 'function') return undefined;
-    return bridges.onOpenNative((sourceBoardId, payload) => {
+    return bridges.onOpenNative((/** @type {any} */ sourceBoardId, /** @type {any} */ payload) => {
       const currentScene = latestRef.current?.scene;
-      if (!currentScene?.boards?.some(b => b.id === sourceBoardId)) return;
-      const target = findMatchingNativeBoard({
+      if (!currentScene?.boards?.some((/** @type {any} */ b) => b.id === sourceBoardId)) return;
+      const target = /** @type {any} */ (findMatchingNativeBoard)({
         sourceBoardId,
         boards: currentScene.boards,
         edges: currentScene.edges,
@@ -283,12 +284,12 @@ export function useCanvasNativeLive({
     const { sourceBoardId, payload } = pendingNativePrompt;
     const currentScene = latestRef.current?.scene;
     const currentModel = latestRef.current?.model;
-    const sourceBoard = currentScene?.boards?.find(b => b.id === sourceBoardId)
+    const sourceBoard = currentScene?.boards?.find((/** @type {any} */ b) => b.id === sourceBoardId)
       ?? currentModel?.boards?.get?.(sourceBoardId)
       ?? null;
     if (!sourceBoard) { setPendingNativePrompt(null); return; }
     const latestData = latestRef.current?.data;
-    const rawSourceScene = (latestData?.canvas?.scenes ?? []).find(item => item?.id === sourceBoardId) ?? null;
+    const rawSourceScene = (latestData?.canvas?.scenes ?? []).find((/** @type {any} */ item) => item?.id === sourceBoardId) ?? null;
     const existingIds = new Set();
     for (const key of ['scenes', 'groups', 'pages', 'links', 'elements']) {
       for (const item of latestData?.canvas?.[key] ?? []) {
@@ -324,9 +325,9 @@ export function useCanvasNativeLive({
   return { pendingNativePrompt, setPendingNativePrompt, expandingNative, handleExpandNativeBoard };
 }
 
-export function useCanvasViewportObserver({ active, mobile, area, behavior, fitView, updateLive }) {
+export function useCanvasViewportObserver(/** @type {any} */ { active, mobile, area, behavior, fitView, updateLive }) {
   const fitRef = useRef(fitView);
-  const measured = useRef(null);
+  const measured = useRef(/** @type {any} */ (null));
   useLayoutEffect(() => { fitRef.current = fitView; }, [fitView]);
   useLayoutEffect(() => {
     if (!active) return;
@@ -349,8 +350,8 @@ export function useCanvasViewportObserver({ active, mobile, area, behavior, fitV
   }, [active, mobile, area, behavior, updateLive]);
 }
 
-export function useCanvasCameraActions({ area, adapter, behavior, clusterZoom, fitCeiling, fitView, stopCamera, zoomStep }) {
-  const zoomAt = useCallback((resolveZoom, x, y, dx = 0, dy = 0) => {
+export function useCanvasCameraActions(/** @type {any} */ { area, adapter, behavior, clusterZoom: _clusterZoom, fitCeiling, fitView, stopCamera, zoomStep }) {
+  const zoomAt = useCallback((/** @type {any} */ resolveZoom, /** @type {any} */ x, /** @type {any} */ y, dx = 0, dy = 0) => {
     behavior.current = 'free';
     const previous = adapter.getCamera();
     const s = Math.min(5, Math.max(0.02, resolveZoom(previous.s)));
@@ -361,27 +362,27 @@ export function useCanvasCameraActions({ area, adapter, behavior, clusterZoom, f
     });
   }, [adapter, behavior]);
 
-  const zoomAroundCenter = useCallback(resolveZoom => {
+  const zoomAroundCenter = useCallback((/** @type {any} */ resolveZoom) => {
     stopCamera();
     const { local } = measureViewport(area.current);
     zoomAt(resolveZoom, (local.left + local.right) / 2, (local.top + local.bottom) / 2);
   }, [area, stopCamera, zoomAt]);
 
-  const runZoomCommand = useCallback(action => {
+  const runZoomCommand = useCallback((/** @type {any} */ action) => {
     if (action === 'zoom-fit') {
       stopCamera();
       fitCeiling.current = 0.9;
       fitView('fit', undefined, true);
-    } else if (action === 'zoom-out') zoomAroundCenter(previous => previous / zoomStep);
-    else if (action === 'zoom-in') zoomAroundCenter(previous => previous * zoomStep);
+    } else if (action === 'zoom-out') zoomAroundCenter((/** @type {any} */ previous) => previous / zoomStep);
+    else if (action === 'zoom-in') zoomAroundCenter((/** @type {any} */ previous) => previous * zoomStep);
   }, [fitCeiling, fitView, stopCamera, zoomAroundCenter, zoomStep]);
 
   return { zoomAt, zoomAroundCenter, runZoomCommand };
 }
 
-const fitEntries = (view, entries, ceiling) => fitSceneCamera(view, entries, ceiling, clampZoom);
+const fitEntries = (/** @type {any} */ view, /** @type {any} */ entries, /** @type {any} */ ceiling) => fitSceneCamera(view, entries, ceiling, clampZoom);
 
-export function useCanvasCameraController({
+export function useCanvasCameraController(/** @type {any} */ {
   area,
   scene,
   primarySelected,
@@ -435,7 +436,7 @@ export function useCanvasCameraController({
     };
   }, [area, cameraStore]);
 
-  const adapter = useFlowAdapter(initialCamera, viewport => {
+  const adapter = useFlowAdapter(initialCamera, (/** @type {any} */ viewport) => {
     if (!area.current) return;
     camera.current = viewport;
     const titleGeom = titleGeometry(viewport.zoom);
@@ -461,8 +462,8 @@ export function useCanvasCameraController({
     if (!sceneEntering.current) cameraSession.update(latestRef.current.scene.id, viewport);
   }, { planeRef: area, cameraStore });
 
-  const fitView = useCallback((which, id = primarySelected, animate = false, onComplete) => {
-    const target = scene.boards.find(board => board.id === id) ?? scene.boards[0];
+  const fitView = useCallback((/** @type {any} */ which, /** @type {any} */ id = primarySelected, animate = false, /** @type {any} */ onComplete) => {
+    const target = scene.boards.find((/** @type {any} */ board) => board.id === id) ?? scene.boards[0];
     const focus = which === 'focus' && Boolean(target);
     behavior.current = focus ? 'focus' : 'fit';
     const next = fitEntries(area.current, focus ? [target] : [...scene.boards, ...scene.captions], focus ? 1 : fitCeiling.current);
@@ -476,7 +477,7 @@ export function useCanvasCameraController({
     area, adapter, behavior, clusterZoom, fitCeiling, fitView, stopCamera, zoomStep,
   });
 
-  const expandCluster = useCallback(({ x, y }) => {
+  const expandCluster = useCallback((/** @type {any} */ { x, y }) => {
     const bounds = area.current.getBoundingClientRect();
     const previous = adapter.getCamera();
     const target = Math.max(1, Math.min(1.5, previous.s * 2));
@@ -490,7 +491,7 @@ export function useCanvasCameraController({
     }, clusterZoom, area.current);
   }, [adapter, area]);
 
-  const positionMarker = useCallback((dx, dy) => {
+  const positionMarker = useCallback((/** @type {any} */ dx, /** @type {any} */ dy) => {
     stopCamera();
     behavior.current = 'free';
     if (!dx && !dy) return;
@@ -498,7 +499,7 @@ export function useCanvasCameraController({
     animateCamera(adapter, { x: x - dx / s, y: y - dy / s, s }, clusterZoom, area.current);
   }, [adapter, area, stopCamera]);
 
-  const pan = useCallback((dx, dy) => {
+  const pan = useCallback((/** @type {any} */ dx, /** @type {any} */ dy) => {
     stopCamera();
     behavior.current = 'free';
     const previous = adapter.getCamera();
@@ -538,7 +539,7 @@ export function useCanvasCameraController({
   };
 }
 
-export function useCanvasCommentPointer({
+export function useCanvasCommentPointer(/** @type {any} */ {
   active,
   mode,
   area,
@@ -559,16 +560,16 @@ export function useCanvasCommentPointer({
     if (!active || mode !== 'comment') return;
     const clear = () => setPointer(null);
     window.addEventListener('blur', clear);
-    const unsubscribe = selectedDocument && selectedFrame.subscribeInspection(message => {
+    const unsubscribe = selectedDocument && selectedFrame.subscribeInspection((/** @type {any} */ message) => {
       if (message.type !== BRIDGE_PAGE_TYPES.COMMENT_POINTER || bridges.get(primarySelected) !== selectedFrame ||
           selectedFrame.documentKey !== selectedDocument || (message.point && area.current?.hasAttribute('data-space-pan'))) return;
       if (message.point && !isClientPointInCommentSafeZone(message.point)) setPointer({ ...message.point, frame: selectedDocument });
-      else setPointer(previous => previous?.frame === selectedDocument ? null : previous);
+      else setPointer((/** @type {any} */ previous) => previous?.frame === selectedDocument ? null : previous);
     });
     return () => { window.removeEventListener('blur', clear); unsubscribe?.(); };
   }, [active, mode, selectedFrame, selectedDocument, primarySelected, bridges, area, setPointer]);
 
-  const handleCommentPointerMove = useCallback(event => {
+  const handleCommentPointerMove = useCallback((/** @type {any} */ event) => {
     if (mode !== 'comment') return;
     const inSafeZone = isClientPointInCommentSafeZone({ x: event.clientX, y: event.clientY });
     const overInteractiveControl = Boolean(inSafeZone || event.target.closest?.('[data-canvas-controls], .board-heading, .board-title-actions, .section-title-capsule, .canvas-guide, .companion-entry-portal, .unified-pin-layer, .canvas-pin-layer, .canvas-inline-surface, button:not(.board-hit-target), a, input, textarea, select, [contenteditable], [role="dialog"], [role="menu"]'));

@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * 画布相机单一真源外部 Store（`useSyncExternalStore` 兼容）与同帧 DOM 同步原语。
  *
@@ -18,11 +19,11 @@ export const DEFAULT_CAMERA_SNAPSHOT = Object.freeze({
   moving: false,
 });
 
-function finiteNumber(value, fallback) {
+function finiteNumber(/** @type {any} */ value, /** @type {any} */ fallback) {
   return Number.isFinite(value) ? value : fallback;
 }
 
-export function normalizeCameraSnapshot(raw, fallback = DEFAULT_CAMERA_SNAPSHOT) {
+export function normalizeCameraSnapshot(/** @type {any} */ raw, /** @type {any} */ fallback = DEFAULT_CAMERA_SNAPSHOT) {
   const base = fallback && typeof fallback === 'object' ? fallback : DEFAULT_CAMERA_SNAPSHOT;
   if (!raw || typeof raw !== 'object') {
     return Object.freeze({
@@ -43,13 +44,13 @@ export function normalizeCameraSnapshot(raw, fallback = DEFAULT_CAMERA_SNAPSHOT)
   });
 }
 
-export function sameCameraSnapshot(a, b) {
+export function sameCameraSnapshot(/** @type {any} */ a, /** @type {any} */ b) {
   if (a === b) return true;
   if (!a || !b) return false;
   return a.x === b.x && a.y === b.y && a.zoom === b.zoom && a.moving === b.moving;
 }
 
-export function formatViewportTransform(viewport) {
+export function formatViewportTransform(/** @type {any} */ viewport) {
   const normalized = normalizeCameraSnapshot(viewport);
   return `translate(${normalized.x}px,${normalized.y}px) scale(${normalized.zoom})`;
 }
@@ -58,7 +59,7 @@ export function formatViewportTransform(viewport) {
  * 在当前帧同步写入 `.canvas-plane` 的 `--miyoo-camera-x/y/zoom` CSS 变量，
  * 并在存在 `.react-flow__viewport` 时同帧对齐其 `style.transform`，确保画板画面与世界锚点层 0 帧相位差。
  */
-export function syncPlaneCameraVars(plane, viewport, { syncFlowViewport = true } = {}) {
+export function syncPlaneCameraVars(/** @type {any} */ plane, /** @type {any} */ viewport, /** @type {any} */ { syncFlowViewport = true } = {}) {
   if (!plane || !viewport) return null;
   const normalized = normalizeCameraSnapshot(viewport);
   const style = plane.style;
@@ -82,7 +83,7 @@ export function syncPlaneCameraVars(plane, viewport, { syncFlowViewport = true }
 /**
  * 纯代数世界点 → 屏幕坐标投影（保留亚像素浮点精度，零 `getBoundingClientRect` 回流）。
  */
-export function worldToScreen(worldPt, camera, planeRect = null, offset = null) {
+export function worldToScreen(/** @type {any} */ worldPt, /** @type {any} */ camera, /** @type {any} */ planeRect = null, /** @type {any} */ offset = null) {
   if (!worldPt || !Number.isFinite(worldPt.x) || !Number.isFinite(worldPt.y)) return null;
   const cam = normalizeCameraSnapshot(camera);
   const planeLeft = finiteNumber(planeRect?.left ?? planeRect?.x, 0);
@@ -98,7 +99,7 @@ export function worldToScreen(worldPt, camera, planeRect = null, offset = null) 
 /**
  * 纯代数世界矩形 → 屏幕矩形投影。
  */
-export function worldRectToScreen(worldRect, camera, planeRect = null) {
+export function worldRectToScreen(/** @type {any} */ worldRect, /** @type {any} */ camera, /** @type {any} */ planeRect = null) {
   if (!worldRect || typeof worldRect !== 'object') return null;
   const wx = Number(worldRect.x ?? worldRect.left);
   const wy = Number(worldRect.y ?? worldRect.top);
@@ -125,7 +126,7 @@ export function worldRectToScreen(worldRect, camera, planeRect = null) {
 /**
  * 纯代数屏幕点 → 世界坐标反投影。
  */
-export function screenToWorld(screenPt, camera, planeRect = null) {
+export function screenToWorld(/** @type {any} */ screenPt, /** @type {any} */ camera, /** @type {any} */ planeRect = null) {
   if (!screenPt || !Number.isFinite(screenPt.x) || !Number.isFinite(screenPt.y)) return null;
   const cam = normalizeCameraSnapshot(camera);
   const planeLeft = finiteNumber(planeRect?.left ?? planeRect?.x, 0);
@@ -140,16 +141,18 @@ export function screenToWorld(screenPt, camera, planeRect = null) {
  * 创建画布相机外部 Store，支持注入定时器与时钟以便单测确定性验证停稳与节流语义。
  */
 export function createCanvasCameraStore(
-  initial = DEFAULT_CAMERA_SNAPSHOT,
-  {
+  /** @type {any} */ initial = DEFAULT_CAMERA_SNAPSHOT,
+  /** @type {any} */ {
     settleDelayMs = CAMERA_SETTLE_DELAY_MS,
-    setTimer = (fn, ms) => setTimeout(fn, ms),
-    clearTimer = id => clearTimeout(id),
+    setTimer = (/** @type {any} */ fn, /** @type {any} */ ms) => setTimeout(fn, ms),
+    clearTimer = (/** @type {any} */ id) => clearTimeout(id),
     now = () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now()),
   } = {},
 ) {
   let snapshot = normalizeCameraSnapshot(initial, DEFAULT_CAMERA_SNAPSHOT);
+  /** @type {any} */
   let boundPlane = null;
+  /** @type {any} */
   let settleTimer = null;
   const listeners = new Set();
   const settledListeners = new Set();
@@ -191,7 +194,7 @@ export function createCanvasCameraStore(
     return snapshot;
   }
 
-  function subscribe(listener) {
+  function subscribe(/** @type {any} */ listener) {
     if (typeof listener !== 'function') return () => {};
     listeners.add(listener);
     return () => {
@@ -199,7 +202,7 @@ export function createCanvasCameraStore(
     };
   }
 
-  function subscribeSelector(selector, listener, equalityFn = Object.is) {
+  function subscribeSelector(/** @type {any} */ selector, /** @type {any} */ listener, /** @type {any} */ equalityFn = Object.is) {
     if (typeof selector !== 'function' || typeof listener !== 'function') return () => {};
     let previous = selector(snapshot);
     return subscribe(() => {
@@ -211,10 +214,11 @@ export function createCanvasCameraStore(
     });
   }
 
-  function subscribeThrottled(listener, { intervalMs = 50, leading = true, trailing = true } = {}) {
+  function subscribeThrottled(/** @type {any} */ listener, /** @type {any} */ { intervalMs = 50, leading = true, trailing = true } = {}) {
     if (typeof listener !== 'function') return () => {};
     const interval = Number.isFinite(intervalMs) && intervalMs > 0 ? intervalMs : 50;
     let lastCalled = -Infinity;
+    /** @type {any} */
     let pendingTimer = null;
     let hasTrailing = false;
 
@@ -258,7 +262,7 @@ export function createCanvasCameraStore(
     };
   }
 
-  function subscribeSettled(listener, { delayMs = null } = {}) {
+  function subscribeSettled(/** @type {any} */ listener, /** @type {any} */ { delayMs = null } = {}) {
     if (typeof listener !== 'function') return () => {};
     if (delayMs === null || delayMs === resolvedSettleDelay) {
       settledListeners.add(listener);
@@ -267,6 +271,7 @@ export function createCanvasCameraStore(
       };
     }
     const customDelay = Number.isFinite(delayMs) && delayMs >= 0 ? delayMs : resolvedSettleDelay;
+    /** @type {any} */
     let timer = null;
     let lastCoords = { x: snapshot.x, y: snapshot.y, zoom: snapshot.zoom };
     const unsub = subscribe(() => {
@@ -293,15 +298,15 @@ export function createCanvasCameraStore(
     };
   }
 
-  function bindPlane(plane) {
+  function bindPlane(/** @type {any} */ plane) {
     boundPlane = plane ?? null;
   }
 
-  function unbindPlane(plane) {
+  function unbindPlane(/** @type {any} */ plane) {
     if (!plane || boundPlane === plane) boundPlane = null;
   }
 
-  function update(viewport, { plane = undefined, moving = undefined, syncDom = true, syncFlowViewport = true } = {}) {
+  function update(/** @type {any} */ viewport, /** @type {any} */ { plane = undefined, moving = undefined, syncDom = true, syncFlowViewport = true } = {}) {
     const targetPlane = plane !== undefined ? plane : boundPlane;
     const base = normalizeCameraSnapshot(viewport, snapshot);
     const coordsChanged = base.x !== snapshot.x || base.y !== snapshot.y || base.zoom !== snapshot.zoom;
@@ -341,7 +346,7 @@ export function createCanvasCameraStore(
     return snapshot;
   }
 
-  function setMoving(moving) {
+  function setMoving(/** @type {any} */ moving) {
     const nextMoving = Boolean(moving);
     if (nextMoving) {
       if (!snapshot.moving) {
@@ -359,7 +364,7 @@ export function createCanvasCameraStore(
     return snapshot;
   }
 
-  function reset(next = DEFAULT_CAMERA_SNAPSHOT) {
+  function reset(/** @type {any} */ next = DEFAULT_CAMERA_SNAPSHOT) {
     clearSettleTimer();
     const normalized = normalizeCameraSnapshot({ ...next, moving: false }, DEFAULT_CAMERA_SNAPSHOT);
     if (sameCameraSnapshot(snapshot, normalized)) return snapshot;
