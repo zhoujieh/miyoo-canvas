@@ -13,11 +13,11 @@ import {
 } from './inspector-state.mjs';
 import {
   dispatchBridgeShortcut,
-  resolveCanvasRestoreTarget,
   resolveEscapeInspectorPlan,
   resolveOverlayVisibilityAction,
   resolveScenePanelToggle,
 } from './panel-toggles-model.mjs';
+import { WORKSPACE_COMMANDS } from './workspace-store.mjs';
 import { initialWorkspaceVisibility, workspaceVisibility } from './workspace-visibility.mjs';
 
 const matchDrawerLayout = '(max-width: 600px), (pointer: coarse) and (hover: none), (any-pointer: coarse) and (any-hover: none)';
@@ -27,6 +27,7 @@ const sidebarWidths = {
   inspector: { defaultSize: 280, minSize: 240, maxSize: percent(100, { max: pixel(400) }) },
 };
 
+/** @param {string} query */
 function useMediaQuery(query) {
   const [matches, setMatches] = useState(() => matchMedia(query).matches);
   useEffect(() => {
@@ -39,6 +40,7 @@ function useMediaQuery(query) {
   return matches;
 }
 
+/** @param {Storage | null | undefined} storage */
 function readScenePanelExpanded(storage) {
   try {
     const raw = storage?.getItem(scenePanelExpandedKey);
@@ -50,6 +52,15 @@ function readScenePanelExpanded(storage) {
 
 /**
  * 画板工作区「面板开关与快捷键」状态领域 hook：管理侧栏、浮层、检查器钉住/显隐与页面内快捷键。
+ * @param {{
+ *   storage: Storage | null | undefined,
+ *   resumeEdit: boolean,
+ *   hasInitialBoard: boolean,
+ *   bridges: any,
+ *   canvasActive: boolean,
+ *   workspaceStore?: import('../lib/create-store.mjs').ExternalStore<import('./workspace-store.mjs').WorkspaceStoreState> | null,
+ *   commandBus?: import('../lib/command-bus.mjs').CommandBus | null,
+ * }} params
  */
 export function usePanelToggles({
   storage,
@@ -57,6 +68,8 @@ export function usePanelToggles({
   hasInitialBoard,
   bridges,
   canvasActive,
+  workspaceStore = null,
+  commandBus = null,
 }) {
   const [{ overlays }, dispatchVisibility] = useReducer(workspaceVisibility, initialWorkspaceVisibility);
   const [scenesExpanded, setScenesExpandedState] = useState(() => readScenePanelExpanded(storage));
@@ -65,6 +78,7 @@ export function usePanelToggles({
   const [temporaryScenes, setTemporaryScenes] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [floatingHidden, setFloatingHidden] = useState(false);
+  /** @type {[{ id: string, seq: number } | null, import('react').Dispatch<import('react').SetStateAction<{ id: string, seq: number } | null>>]} */
   const [titleFocusRequest, setTitleFocusRequest] = useState(null);
   const [inspectorPinned, setInspectorPinned] = useState(() => readInspectorPinned(storage, inspectorPinKey));
   const [inspectorOpen, setInspectorOpen] = useState(() => (
@@ -73,13 +87,14 @@ export function usePanelToggles({
   const [showingBoard, setShowingBoard] = useState(() => (
     resumeEdit ? false : initialInspectorState({ pinned: inspectorPinned, hasBoard: hasInitialBoard }).showingBoard
   ));
+  /** @type {import('react').MutableRefObject<HTMLElement | null>} */
   const inspectorRef = useRef(null);
   const [inspectorMotion] = useState(createPositionTransition);
   const drawerLayout = useMediaQuery(matchDrawerLayout);
   const scenePanel = useResizable({ ...sidebarWidths.scene, autoSaveId: 'miyoo-canvas-scene-panel' });
   const editorPanel = useResizable({ ...sidebarWidths.inspector, autoSaveId: 'miyoo-canvas-editor-panel' });
-  const actionsRef = useRef({});
 
+  /** @param {boolean} next */
   function setSceneExpanded(next) {
     setScenesExpandedState(next);
     try { storage?.setItem(scenePanelExpandedKey, String(next)); } catch { /* 本机存储不可写时沿用会话状态。 */ }
@@ -115,8 +130,7 @@ export function usePanelToggles({
 
   function togglePanels() {
     if (drawerLayout) return toggleScenePanel();
-    if (actionsRef.current.toggleCanvasFullscreen) {
-      actionsRef.current.toggleCanvasFullscreen();
+    if (commandBus?.dispatch(WORKSPACE_COMMANDS.TOGGLE_CANVAS_FULLSCREEN)) {
       return true;
     }
     setTemporaryScenes(false);
@@ -135,14 +149,22 @@ export function usePanelToggles({
     setInspectorOpen(next.open);
     setShowingBoard(next.showingBoard);
     setTitleFocusRequest(null);
-    document.querySelector('.canvas-plane')?.focus({ preventScroll: true });
+    /** @type {HTMLElement | null} */ (document.querySelector('.canvas-plane'))?.focus({ preventScroll: true });
   }
 
+  /**
+   * @param {string} id
+   * @param {{ keepOpen?: boolean, focusTitle?: boolean }} [options]
+   */
   function inspectBoard(id, { keepOpen = false, focusTitle = false } = {}) {
-    const { mode, selected, selectBoard, changeMode, styles } = actionsRef.current;
-    if (mode === 'comment') changeMode('preview');
-    else if (focusTitle && mode === 'edit' && styles?.element) styles.dismissSelection();
-    if (id !== selected) selectBoard(id);
+    const state = workspaceStore?.getState();
+    const mode = state?.mode ?? 'preview';
+    const selected = state?.selected ?? null;
+    if (mode === 'comment') commandBus?.dispatch(WORKSPACE_COMMANDS.CHANGE_MODE, 'preview');
+    else if (focusTitle && mode === 'edit' && state?.hasStyleElement) {
+      commandBus?.dispatch(WORKSPACE_COMMANDS.DISMISS_STYLE_SELECTION);
+    }
+    if (id !== selected) commandBus?.dispatch(WORKSPACE_COMMANDS.SELECT_BOARD, id);
     const next = inspectBoardInspectorState(
       { pinned: inspectorPinned, open: inspectorOpen && showingBoard, showingBoard },
       { id, prevSelected: selected, keepOpen },
@@ -154,28 +176,20 @@ export function usePanelToggles({
   }
 
   function escapeInspector() {
-    const {
-      changeSheet,
-      clearSelectedChangeItem,
-      mode,
-      selectedListLength,
-      clearMultiSelection,
-      selectBoard,
-      changeMode,
-    } = actionsRef.current;
+    const state = workspaceStore?.getState();
     const plan = resolveEscapeInspectorPlan({
-      changeSheetOpen: changeSheet?.open,
-      mode,
-      selectedCount: selectedListLength,
+      changeSheetOpen: Boolean(state?.changeSheetOpen),
+      mode: state?.mode ?? 'preview',
+      selectedCount: state?.selectedListLength ?? 0,
       inspectorOpen,
     });
     if (plan.action === 'close-change-sheet') {
-      clearSelectedChangeItem?.();
-      changeSheet.setOpen(false);
+      commandBus?.dispatch(WORKSPACE_COMMANDS.CLEAR_SELECTED_CHANGE_ITEM);
+      commandBus?.dispatch(WORKSPACE_COMMANDS.CLOSE_CHANGE_SHEET);
       return true;
     }
     if (plan.action === 'clear-multi-selection') {
-      clearMultiSelection?.();
+      commandBus?.dispatch(WORKSPACE_COMMANDS.CLEAR_MULTI_SELECTION);
       setShowingBoard(false);
       setInspectorOpen(false);
       return true;
@@ -185,53 +199,38 @@ export function usePanelToggles({
       return true;
     }
     if (plan.action === 'exit-non-preview-mode') {
-      if (plan.clearBoard) selectBoard?.(null);
-      changeMode?.('preview');
+      if (plan.clearBoard) commandBus?.dispatch(WORKSPACE_COMMANDS.SELECT_BOARD, null);
+      commandBus?.dispatch(WORKSPACE_COMMANDS.CHANGE_MODE, 'preview');
       return true;
     }
     return false;
   }
 
+  /** @param {boolean} [redo] */
   function restoreCanvas(redo) {
-    const { canvasHistory, history, boardMoves, styles, mode } = actionsRef.current;
-    if (canvasHistory) {
-      void canvasHistory.restore(Boolean(redo));
-      return true;
-    }
-    const order = redo ? 'redoOrder' : 'undoOrder';
-    const target = resolveCanvasRestoreTarget({
-      historyPending: history.pending,
-      boardMovesPending: boardMoves.pending,
-      stylePending: styles.pending,
-      boardMovesOrder: boardMoves[order],
-      historyOrder: history[order],
-      styleOrder: styles[order],
-      hasStyleElement: Boolean(styles.element),
-      mode,
-    });
-    if (target === 'busy') return true;
-    if (target === 'styles') return styles.restore(redo);
-    if (target === 'boardMoves') return boardMoves.restore(redo);
-    return history.restore(redo);
+    return Boolean(commandBus?.dispatch(WORKSPACE_COMMANDS.RESTORE_CANVAS, { redo: Boolean(redo) }));
   }
 
+  /** @type {import('react').MutableRefObject<((key: string, redo?: boolean) => any) | null>} */
   const frameShortcut = useRef(null);
   frameShortcut.current = function runShortcut(key, redo) {
-    const { mode, clearSelectedChangeItem, styles, review, changeMode } = actionsRef.current;
+    const state = workspaceStore?.getState();
     return dispatchBridgeShortcut(key, redo, {
       canvasActive,
-      mode,
+      mode: state?.mode ?? 'preview',
       togglePanels,
       restoreCanvas,
-      dismissExpanded: () => clearSelectedChangeItem?.() || review.voice?.handleEscape?.() || styles.dismissSelection() || review.dismissExpanded(),
+      dismissExpanded: () => Boolean(commandBus?.dispatch(WORKSPACE_COMMANDS.ESCAPE_DISMISS_EXPANDED)),
       escapeInspector,
-      changeMode,
+      changeMode: (/** @type {string} */ next) => {
+        commandBus?.dispatch(WORKSPACE_COMMANDS.CHANGE_MODE, next);
+      },
     });
   };
   useEffect(() => {
-    if (!canvasActive) return;
-    return subscribeAllBridgeInspections(bridges, (_boardId, _frame, message) => {
-      if (message.type === BRIDGE_PAGE_TYPES.SHORTCUT) frameShortcut.current(message.key, message.redo);
+    if (!canvasActive) return undefined;
+    return subscribeAllBridgeInspections(bridges, (/** @type {any} */ _boardId, /** @type {any} */ _frame, /** @type {any} */ message) => {
+      if (message.type === BRIDGE_PAGE_TYPES.SHORTCUT) frameShortcut.current?.(message.key, message.redo);
     });
   }, [bridges, canvasActive]);
 
@@ -270,8 +269,5 @@ export function usePanelToggles({
     inspectBoard,
     escapeInspector,
     restoreCanvas,
-    bindPanelActions(actions) {
-      actionsRef.current = actions;
-    },
   };
 }

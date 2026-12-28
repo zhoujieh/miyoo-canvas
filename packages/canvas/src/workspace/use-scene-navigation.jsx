@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createCameraSession } from '../canvas/camera-session.mjs';
 import { SECTION_DEFAULT_HEIGHT, SECTION_DEFAULT_WIDTH, createSectionId } from '../canvas/section-model.mjs';
 import { createSceneModel, overviewId } from './scene-model.mjs';
+import { WORKSPACE_COMMANDS } from './workspace-store.mjs';
 import {
   nextCategoryTitle,
   nextSceneTitle,
@@ -15,10 +16,17 @@ import {
 
 /**
  * 画板工作区「场景导航」状态领域 hook：管理场景模型、相机会话、场景切换与画板定位。
+ * @param {{
+ *   data: any,
+ *   storage: Storage | null | undefined,
+ *   connectResume: any,
+ *   commandBus?: import('../lib/command-bus.mjs').CommandBus | null,
+ *   onActivateCanvas?: (() => void) | null,
+ * }} params
  */
-export function useSceneNavigation({ data, storage, connectResume, onActivateCanvas = null }) {
-  const model = useMemo(() => createSceneModel(data.view, data.layout, data.devices), [data]);
-  const entries = useMemo(() => model.navigation.flatMap(group => group.items), [model]);
+export function useSceneNavigation({ data, storage, connectResume, commandBus = null, onActivateCanvas = null }) {
+  const model = useMemo(() => createSceneModel(data.view, data.layout, data.devices), [data.view, data.layout, data.devices]);
+  const entries = useMemo(() => model.navigation.flatMap((/** @type {any} */ group) => group.items), [model]);
   const [cameraSession] = useState(() => createCameraSession(data.scope, [...entries, { id: overviewId }], storage));
   const resumeBoardId = connectResume?.boardId && model.boards.has(connectResume.boardId)
     ? connectResume.boardId
@@ -33,11 +41,12 @@ export function useSceneNavigation({ data, storage, connectResume, onActivateCan
   }));
   const current = sceneId === overviewId
     ? { id: overviewId, title: '全部场景' }
-    : (entries.find(item => item.id === sceneId) ?? entries[0] ?? { id: overviewId, title: '全部场景' });
+    : (entries.find((/** @type {any} */ item) => item.id === sceneId) ?? entries[0] ?? { id: overviewId, title: '全部场景' });
   const scene = useMemo(() => model.scene(current.id), [current, model]);
+  /** @type {import('react').MutableRefObject<{ sceneId: string } | null>} */
   const cameraOrigin = useRef(null);
+  /** @type {import('react').MutableRefObject<any>} */
   const cameraControlRef = useRef(null);
-  const actionsRef = useRef({});
 
   useEffect(() => {
     cameraSession.select(current.id);
@@ -45,34 +54,46 @@ export function useSceneNavigation({ data, storage, connectResume, onActivateCan
     return () => window.removeEventListener('pagehide', cameraSession.flush);
   }, [cameraSession, current.id]);
 
+  /** @param {any} item */
   function firstBoard(item) {
     return resolveFirstBoardId(item, data.layout?.view?.focus);
   }
 
+  function activateCanvas() {
+    if (onActivateCanvas) onActivateCanvas();
+    else commandBus?.dispatch(WORKSPACE_COMMANDS.ACTIVATE_CANVAS);
+  }
+
+  /** @param {{ id: string, title?: string }} next */
   function chooseScene(next) {
-    onActivateCanvas?.();
-    actionsRef.current.closeNavigationDrawers?.();
+    activateCanvas();
+    commandBus?.dispatch(WORKSPACE_COMMANDS.CLOSE_NAVIGATION_DRAWERS);
     if (next.id === current.id) return;
-    actionsRef.current.onLeaveReview?.();
+    commandBus?.dispatch(WORKSPACE_COMMANDS.LEAVE_REVIEW);
     cameraOrigin.current = { sceneId: next.id };
     cameraSession.flush();
     cameraSession.select(next.id);
-    actionsRef.current.onSwitchSceneBoard?.(null);
+    commandBus?.dispatch(WORKSPACE_COMMANDS.SWITCH_SCENE_BOARD, null);
     setSceneId(next.id);
   }
 
+  /**
+   * @param {string} id
+   * @param {boolean} [animate]
+   */
   function locateBoard(id, animate = false) {
     if (!model.boards.has(id)) return false;
-    onActivateCanvas?.();
-    if (!scene.boards.some(item => item.id === id)) {
-      const group = entries.find(item => item.id === model.groupOf(id));
+    activateCanvas();
+    if (!scene.boards.some((/** @type {any} */ item) => item.id === id)) {
+      const group = entries.find((/** @type {any} */ item) => item.id === model.groupOf(id));
       if (!group) return false;
       chooseScene(group);
     }
-    actionsRef.current.onLocateBoard?.(id, animate);
+    commandBus?.dispatch(WORKSPACE_COMMANDS.LOCATE_BOARD, { id, animate });
     return true;
   }
 
+  /** @param {any} agent */
   function agentScene(agent) {
     return resolveAgentScene(agent, entries, model);
   }
@@ -91,9 +112,6 @@ export function useSceneNavigation({ data, storage, connectResume, onActivateCan
     chooseScene,
     locateBoard,
     agentScene,
-    bindNavigationActions(actions) {
-      actionsRef.current = actions;
-    },
   };
 }
 

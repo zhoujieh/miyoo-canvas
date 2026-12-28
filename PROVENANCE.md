@@ -310,6 +310,8 @@
 - `packages/canvas/src/workspace/use-panel-toggles.jsx`
 - `packages/canvas/src/workspace/use-agent-selection.jsx`
 - `packages/canvas/src/workspace/use-board-refresh.jsx`
+- `packages/canvas/src/workspace/workspace-store.mjs`
+- `packages/canvas/src/workspace/use-workspace-bus-wiring.jsx`
 - `packages/canvas/src/canvas/board-avoidance.mjs`
 - `packages/canvas/src/canvas/board-selection.mjs`
 - `packages/canvas/src/canvas/board-swap.mjs`

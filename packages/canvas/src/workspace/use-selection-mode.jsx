@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
+import { disposeQuietly } from '@miyoo/schema/errors';
 import { groupBounds, selectSingleBoard } from '../canvas/board-selection.mjs';
 import {
   buildDirectConnectPrompt,
@@ -9,6 +10,7 @@ import {
 } from '../board/direct-board-connect.mjs';
 import { selectBoardInspectorState } from './inspector-state.mjs';
 import { createCapabilityGate } from './capabilities.mjs';
+import { WORKSPACE_COMMANDS } from './workspace-store.mjs';
 import {
   collectCspFrameOrigins,
   resolveDirectPromptNext,
@@ -18,21 +20,36 @@ import {
 
 /**
  * 画板工作区「选中与模式」状态领域 hook：管理画板多选、交互模式、直连代理提示与批量删除。
+ * @param {{
+ *   data: any,
+ *   model: any,
+ *   scene: any,
+ *   resumeBoardId: string | null,
+ *   resumeEdit: boolean,
+ *   bridges: any,
+ *   cameraSession: any,
+ *   refreshData?: (() => Promise<any>) | null,
+ *   sessionStorage: Storage | null | undefined,
+ *   showTransientStatus: (msg: any, durationMs?: number) => void,
+ *   capabilities?: any,
+ *   workspaceStore?: import('../lib/create-store.mjs').ExternalStore<import('./workspace-store.mjs').WorkspaceStoreState> | null,
+ *   commandBus?: import('../lib/command-bus.mjs').CommandBus | null,
+ * }} params
  */
 export function useSelectionMode({
   data,
   model,
   scene,
-  firstBoard,
   resumeBoardId,
   resumeEdit,
   bridges,
   cameraSession,
   refreshData,
   sessionStorage,
-  canvasActive,
   showTransientStatus,
   capabilities: capabilitiesProp,
+  workspaceStore = null,
+  commandBus = null,
 }) {
   const capabilities = useMemo(
     () => capabilitiesProp ?? createCapabilityGate(data?.runtime),
@@ -51,16 +68,21 @@ export function useSelectionMode({
   useEffect(() => {
     if (!capabilities.canChangeMode(mode)) setMode('preview');
   }, [capabilities, mode]);
+  /** @type {[any, import('react').Dispatch<import('react').SetStateAction<any>>]} */
   const [boardFocus, setBoardFocus] = useState(null);
+  /** @type {[any, import('react').Dispatch<import('react').SetStateAction<any>>]} */
   const [directPrompt, setDirectPrompt] = useState(null);
   const runtimeServices = useMemo(
-    () => new Map((data.runtime?.services ?? []).map(service => [service.id, service])),
+    () => new Map((data.runtime?.services ?? []).map((/** @type {any} */ service) => [service.id, service])),
     [data.runtime?.services],
   );
   const [initialCspFrameOrigins] = useState(() => collectCspFrameOrigins(data.runtime?.services));
-  const actionsRef = useRef({});
 
-  const selectBoard = useCallback(id => {
+  const setInspectorVisibility = useCallback((/** @type {{ open?: boolean, showingBoard?: boolean }} */ patch) => {
+    commandBus?.dispatch(WORKSPACE_COMMANDS.SET_INSPECTOR_VISIBILITY, patch);
+  }, [commandBus]);
+
+  const selectBoard = useCallback((/** @type {any} */ id) => {
     setSelectedIds(resolveNextSelectedBoardIds(id));
     setBoardFocus(null);
   }, []);
@@ -81,77 +103,73 @@ export function useSelectionMode({
     return board;
   }, [selectedBoardIds, model.boards, board, sectionItem]);
 
-  const handleRestoreProperty = useCallback((restoredIds, entry, redo) => {
+  const handleRestoreProperty = useCallback((/** @type {string[]} */ restoredIds, /** @type {any} */ entry, /** @type {boolean} */ redo) => {
     const restorable = ['deleteScenes', 'deleteMixed', 'deleteTopLevel', 'addScene', 'addGroup', 'deleteGroup', 'deleteCategory', 'dissolveGroup', 'reparentScenes'];
     if (!restorable.includes(entry?.kind)) return;
-    const { inspectorPinned, inspectorOpen, showingBoard, setInspectorOpen, setShowingBoard } = actionsRef.current;
+    const snapshot = workspaceStore?.getState();
     setSelectedIds(restoredIds);
     setBoardFocus(null);
     if (mode === 'preview') {
       const next = selectBoardInspectorState(
-        { pinned: inspectorPinned, open: inspectorOpen, showingBoard },
+        {
+          pinned: Boolean(snapshot?.inspectorPinned),
+          open: Boolean(snapshot?.inspectorOpen),
+          showingBoard: Boolean(snapshot?.showingBoard),
+        },
         { id: restoredIds.length === 1 ? restoredIds[0] : null, count: restoredIds.length, mode, user: true },
       );
-      setShowingBoard?.(next.showingBoard);
-      setInspectorOpen?.(next.open);
+      setInspectorVisibility({ showingBoard: next.showingBoard, open: next.open });
     }
     if (!restoredIds.length && (redo || entry?.kind === 'addScene')) {
-      setShowingBoard?.(false);
-      setInspectorOpen?.(false);
+      setInspectorVisibility({ showingBoard: false, open: false });
     }
-  }, [mode]);
+  }, [mode, setInspectorVisibility, workspaceStore]);
 
+  /** @param {{ boardId?: string | null, enterEdit?: boolean }} [params] */
   function handlePickElement({ boardId: pickedBoardId, enterEdit } = {}) {
     if (!capabilities.canEditCanvas) return;
-    const { review, setShowingBoard, setInspectorOpen } = actionsRef.current;
     if (pickedBoardId && pickedBoardId !== selected) {
-      if (selected) bridges.get(selected)?.request?.(BRIDGE_COMMANDS.CLEAR_SELECTION).catch(() => {});
+      if (selected) void disposeQuietly(bridges.get(selected)?.request?.(BRIDGE_COMMANDS.CLEAR_SELECTION));
       selectBoard(pickedBoardId);
     }
     if (enterEdit || mode !== 'edit') {
-      review?.leave();
-      setShowingBoard?.(false);
+      commandBus?.dispatch(WORKSPACE_COMMANDS.LEAVE_REVIEW);
+      setInspectorVisibility({ showingBoard: false });
       setMode('edit');
     }
-    setInspectorOpen?.(true);
+    setInspectorVisibility({ open: true });
   }
 
+  /** @param {string} next */
   function changeMode(next) {
     if (!capabilities.canChangeMode(next)) return;
-    const { review, styles, drawerLayout, setShowingBoard, setInspectorOpen } = actionsRef.current;
     if (next !== mode) {
-      review?.leave();
-      styles?.dismissSelection();
+      commandBus?.dispatch(WORKSPACE_COMMANDS.LEAVE_REVIEW);
+      commandBus?.dispatch(WORKSPACE_COMMANDS.DISMISS_STYLE_SELECTION);
     }
     if (next === 'edit') {
-      setShowingBoard?.(false);
-      setInspectorOpen?.(false);
+      setInspectorVisibility({ showingBoard: false, open: false });
       const editPrompt = board ? buildDirectConnectPrompt(board, runtimeServices, 'edit') : null;
-      setDirectPrompt(prev => resolveDirectPromptNext({
+      setDirectPrompt((/** @type {any} */ prev) => resolveDirectPromptNext({
         prevPrompt: prev,
         nextPrompt: editPrompt,
         boardId: board?.id,
       }));
     } else {
-      setShowingBoard?.(false);
-      setInspectorOpen?.(false);
+      setInspectorVisibility({ showingBoard: false, open: false });
       setDirectPrompt(null);
     }
     setMode(next);
   }
 
+  /**
+   * @param {any} nextOrId
+   * @param {boolean} [user]
+   * @param {{ shiftKey?: boolean }} [options]
+   */
   function handleSelectBoard(nextOrId, user = true, options = {}) {
-    const {
-      styles,
-      inspectorPinned,
-      inspectorOpen,
-      showingBoard,
-      setShowingBoard,
-      setInspectorOpen,
-    } = actionsRef.current;
-    if (!nextOrId && styles?.dismissSelection() && mode === 'edit') {
-      setShowingBoard?.(false);
-      setInspectorOpen?.(false);
+    if (!nextOrId && commandBus?.dispatch(WORKSPACE_COMMANDS.DISMISS_STYLE_SELECTION) && mode === 'edit') {
+      setInspectorVisibility({ showingBoard: false, open: false });
       return;
     }
     const nextIds = resolveNextSelectedBoardIds(nextOrId, {
@@ -165,7 +183,7 @@ export function useSelectionMode({
     if (mode === 'edit') {
       const nextBoard = singleId ? model.boards.get(singleId) : null;
       const nextPrompt = nextBoard ? buildDirectConnectPrompt(nextBoard, runtimeServices, 'edit') : null;
-      setDirectPrompt(prev => resolveDirectPromptNext({
+      setDirectPrompt((/** @type {any} */ prev) => resolveDirectPromptNext({
         prevPrompt: prev,
         nextPrompt,
         boardId: singleId,
@@ -174,39 +192,43 @@ export function useSelectionMode({
       setDirectPrompt(null);
     }
     if (mode === 'preview') {
+      const snapshot = workspaceStore?.getState();
       const inspectableSingleId = singleId && (model.boards.has(singleId) || model.sections?.has(singleId)) ? singleId : null;
       const next = selectBoardInspectorState(
-        { pinned: inspectorPinned, open: inspectorOpen, showingBoard },
+        {
+          pinned: Boolean(snapshot?.inspectorPinned),
+          open: Boolean(snapshot?.inspectorOpen),
+          showingBoard: Boolean(snapshot?.showingBoard),
+        },
         { id: inspectableSingleId, count: inspectableSingleId ? 1 : nextIds.length, mode, user },
       );
-      setShowingBoard?.(next.showingBoard);
-      setInspectorOpen?.(next.open);
+      setInspectorVisibility({ showingBoard: next.showingBoard, open: next.open });
     }
   }
 
-  const handleUnbridgedEditAttempt = useCallback((targetBoardId, trigger = 'edit') => {
+  const handleUnbridgedEditAttempt = useCallback((/** @type {string} */ targetBoardId, trigger = 'edit') => {
     if (!capabilities.canEditCanvas) return;
     const targetBoard = model.boards.get(targetBoardId);
     if (!targetBoard) return;
     const prompt = buildDirectConnectPrompt(targetBoard, runtimeServices, trigger);
     if (!prompt) return;
-    setDirectPrompt(prev => resolveDirectPromptNext({
+    setDirectPrompt((/** @type {any} */ prev) => resolveDirectPromptNext({
       prevPrompt: prev,
       nextPrompt: prompt,
       boardId: targetBoardId,
     }));
   }, [capabilities.canEditCanvas, model.boards, runtimeServices]);
 
-  const handleConnectDirectBoard = useCallback(async prompt => {
+  const handleConnectDirectBoard = useCallback(async (/** @type {any} */ prompt) => {
     if (!prompt?.boardId || !prompt?.origin) return;
-    setDirectPrompt(prev => (prev && prev.boardId === prompt.boardId ? { ...prev, busy: true } : prev));
+    setDirectPrompt((/** @type {any} */ prev) => (prev && prev.boardId === prompt.boardId ? { ...prev, busy: true } : prev));
     try {
       const result = await connectBoardProxy({
         boardId: prompt.boardId,
         origin: prompt.origin,
       });
       if (!result?.ok) {
-        setDirectPrompt(prev => (prev && prev.boardId === prompt.boardId ? { ...prev, busy: false } : prev));
+        setDirectPrompt((/** @type {any} */ prev) => (prev && prev.boardId === prompt.boardId ? { ...prev, busy: false } : prev));
         showTransientStatus(result?.message || result?.error || '接入画布代理失败，请检查本机服务后重试', 0);
         return;
       }
@@ -224,14 +246,13 @@ export function useSelectionMode({
       await refreshData?.();
       setDirectPrompt(null);
       setSelectedIds(selectSingleBoard(prompt.boardId));
-      actionsRef.current.setShowingBoard?.(false);
       setMode('edit');
-      actionsRef.current.setInspectorOpen?.(false);
+      setInspectorVisibility({ showingBoard: false, open: false });
     } catch {
-      setDirectPrompt(prev => (prev && prev.boardId === prompt.boardId ? { ...prev, busy: false } : prev));
+      setDirectPrompt((/** @type {any} */ prev) => (prev && prev.boardId === prompt.boardId ? { ...prev, busy: false } : prev));
       showTransientStatus('接入画布代理失败，请检查画板服务连接', 0);
     }
-  }, [cameraSession, data.scope, initialCspFrameOrigins, refreshData, sessionStorage, showTransientStatus]);
+  }, [cameraSession, data.scope, initialCspFrameOrigins, refreshData, sessionStorage, setInspectorVisibility, showTransientStatus]);
 
   const directPromptToast = useMemo(() => (
     directPrompt
@@ -242,9 +263,12 @@ export function useSelectionMode({
       : null
   ), [directPrompt, handleConnectDirectBoard]);
 
-  async function handleDeleteSelectedBoards(explicitBoardIds = null) {
+  /**
+   * @param {any} history
+   * @param {string[] | null} [explicitBoardIds]
+   */
+  async function handleDeleteSelectedBoards(history, explicitBoardIds = null) {
     if (!capabilities.canEditCanvas) return;
-    const { history } = actionsRef.current;
     if (history?.pending) return;
     if (Array.isArray(explicitBoardIds) && explicitBoardIds.length) {
       const targetBoardIds = [...new Set(explicitBoardIds)].filter(id => model.boards.has(id));
@@ -324,8 +348,5 @@ export function useSelectionMode({
     handleRestoreProperty,
     handleDeleteSelectedBoards,
     directPromptToast,
-    bindSelectionActions(actions) {
-      actionsRef.current = actions;
-    },
   };
 }
