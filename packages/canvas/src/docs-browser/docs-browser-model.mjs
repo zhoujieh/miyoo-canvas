@@ -1,3 +1,4 @@
+// @ts-check
 const LINKS_STORAGE_PREFIX = 'miyoo-docs-browser-links-v1:';
 const MAX_SAVED_LINKS = 15;
 
@@ -8,6 +9,8 @@ export const DOCS_BROWSER_DEFAULT_TITLE = '网页文档';
  * 规范化用户输入的网页地址：
  * - 自动补齐 https://（localhost / 127.0.0.1 默认补齐 http://）；
  * - 拒绝非 http(s) 危险协议（如 javascript:、file:、data:）。
+ * @param {unknown} rawInput
+ * @returns {string | null}
  */
 export function normalizeBrowserUrl(rawInput) {
   if (typeof rawInput !== 'string') return null;
@@ -35,6 +38,10 @@ export function normalizeBrowserUrl(rawInput) {
 
 /**
  * 按页面真实标题或域名派生右侧 Tab 标题。
+ * @param {unknown} title
+ * @param {unknown} url
+ * @param {string} [fallback]
+ * @returns {string}
  */
 export function deriveTabTitle(title, url, fallback = DOCS_BROWSER_DEFAULT_TITLE) {
   const cleanTitle = typeof title === 'string' ? title.trim() : '';
@@ -53,11 +60,14 @@ export function deriveTabTitle(title, url, fallback = DOCS_BROWSER_DEFAULT_TITLE
 
 /**
  * 按当前项目 slug 在 localStorage 持久化记住最近/常用网页链接（如飞书 PRD / 接口文档）。
+ * @param {Storage | null | undefined} storage
+ * @param {string} [projectSlug]
  */
 export function createProjectLinksStore(storage, projectSlug = 'default') {
   const slug = typeof projectSlug === 'string' && projectSlug.trim() ? projectSlug.trim() : 'default';
   const key = `${LINKS_STORAGE_PREFIX}${slug}`;
 
+  /** @returns {Array<{ url: string, title: string, updatedAt: number }>} */
   function list() {
     if (!storage || typeof storage.getItem !== 'function') return [];
     try {
@@ -68,7 +78,7 @@ export function createProjectLinksStore(storage, projectSlug = 'default') {
       return parsed
         .filter(item => item && typeof item.url === 'string' && normalizeBrowserUrl(item.url))
         .map(item => ({
-          url: normalizeBrowserUrl(item.url),
+          url: /** @type {string} */ (normalizeBrowserUrl(item.url)),
           title: typeof item.title === 'string' && item.title.trim() ? item.title.trim() : deriveTabTitle('', item.url),
           updatedAt: Number(item.updatedAt) || 0,
         }))
@@ -78,6 +88,7 @@ export function createProjectLinksStore(storage, projectSlug = 'default') {
     }
   }
 
+  /** @param {Array<{ url: string, title: string, updatedAt: number }>} entries */
   function save(entries) {
     if (!storage || typeof storage.setItem !== 'function') return;
     try {
@@ -87,6 +98,7 @@ export function createProjectLinksStore(storage, projectSlug = 'default') {
     }
   }
 
+  /** @param {{ url: string, title?: string }} entry */
   function record({ url, title = '' }) {
     const safeUrl = normalizeBrowserUrl(url);
     if (!safeUrl) return list();
@@ -103,6 +115,7 @@ export function createProjectLinksStore(storage, projectSlug = 'default') {
     return next;
   }
 
+  /** @param {string} url */
   function remove(url) {
     const safeUrl = normalizeBrowserUrl(url) || url;
     const next = list().filter(item => item.url !== safeUrl);
@@ -115,6 +128,7 @@ export function createProjectLinksStore(storage, projectSlug = 'default') {
 
 /**
  * 计算 CDP 修饰键位掩码（Alt=1, Ctrl=2, Meta=4, Shift=8）。
+ * @param {{ altKey?: boolean, ctrlKey?: boolean, metaKey?: boolean, shiftKey?: boolean } | null | undefined} event
  */
 export function computeCdpModifiers(event) {
   let modifiers = 0;
@@ -128,6 +142,8 @@ export function computeCdpModifiers(event) {
 /**
  * 将 DOM WheelEvent 映射为 CDP Input.dispatchMouseEvent(mouseWheel) 载荷，
  * 保留 macOS 触控板双指滚动的细腻像素增量并处理行/页模式。
+ * @param {any} event
+ * @param {{ left?: number, top?: number, height?: number } | null | undefined} rect
  */
 export function mapWheelEventToCdp(event, rect) {
   const factor = event?.deltaMode === 1 ? 32 : (event?.deltaMode === 2 ? Math.max(240, rect?.height || 600) : 1);
@@ -143,6 +159,7 @@ export function mapWheelEventToCdp(event, rect) {
   };
 }
 
+/** @type {Readonly<Record<string, number>>} */
 const KEY_CODE_MAP = Object.freeze({
   Backspace: 8,
   Tab: 9,
@@ -161,6 +178,7 @@ const KEY_CODE_MAP = Object.freeze({
   Delete: 46,
 });
 
+/** @type {Readonly<Record<string, string>>} */
 const MAC_EDIT_COMMANDS = Object.freeze({
   a: 'selectAll',
   c: 'copy',
@@ -172,6 +190,8 @@ const MAC_EDIT_COMMANDS = Object.freeze({
 /**
  * 将 DOM KeyboardEvent 映射为 CDP Input.dispatchKeyEvent 载荷，
  * 支持 macOS Cmd+C/V/A/Z/X 编辑命令透传与常规控制键。
+ * @param {any} event
+ * @param {string} [type]
  */
 export function mapKeyEventToCdp(event, type = 'rawKeyDown') {
   const key = typeof event?.key === 'string' ? event.key : '';
@@ -206,6 +226,7 @@ export function mapKeyEventToCdp(event, type = 'rawKeyDown') {
 
 /**
  * 将鼠标按钮编号映射为 CDP button 名称。
+ * @param {number} button
  */
 export function mapMouseButtonToCdp(button) {
   if (button === 1) return 'middle';

@@ -1,17 +1,28 @@
+// @ts-check
+import { disposeQuietly, formatErrorMessage } from '@miyoo/schema/errors';
 import { formatConflictMessage } from './footprint.mjs';
 
 export const MAX_HISTORY_STEPS = 100;
 export const DEFAULT_COALESCE_WINDOW_MS = 1500;
 
+/** @param {unknown} value */
 function normalizeActorKind(value) {
   return value === 'agent' ? 'agent' : 'human';
 }
 
+/**
+ * @param {any} command
+ * @param {string | undefined} actorFilter
+ */
 function matchesActor(command, actorFilter) {
   if (!actorFilter || actorFilter === 'all') return true;
   return normalizeActorKind(command?.actorKind) === actorFilter;
 }
 
+/**
+ * @param {any[]} stack
+ * @param {string | undefined} actorFilter
+ */
 function findLastMatchingIndex(stack, actorFilter) {
   for (let i = stack.length - 1; i >= 0; i -= 1) {
     if (matchesActor(stack[i], actorFilter)) return i;
@@ -19,6 +30,12 @@ function findLastMatchingIndex(stack, actorFilter) {
   return -1;
 }
 
+/**
+ * @template T
+ * @param {T[]} list
+ * @param {number} idx
+ * @returns {T[]}
+ */
 function removeAt(list, idx) {
   return [...list.slice(0, idx), ...list.slice(idx + 1)];
 }
@@ -29,6 +46,15 @@ function removeAt(list, idx) {
  * - 支持命令级 `actorKind: 'human' | 'agent'`（默认 `'human'`）：人类撤销/重做自动跳过并保留交错的 Agent 操作；
  * - 非重入 FIFO 串行队列：保存中触发撤销/重做按序串行执行；
  * - 实体+字段级精确足迹校验：真冲突时弹出已失效步骤；外部 Agent 修改无关节点时跳过冲突、保留 Agent 成果。
+ * @param {{
+ *   maxSteps?: number,
+ *   coalesceWindowMs?: number,
+ *   getSnapshot?: () => any,
+ *   onEvict?: ((evicted: any[], remaining: { past: any[], future: any[] }) => void) | null,
+ *   onAfterRestore?: ((command: any, meta: { redo: boolean, result: any }) => any) | null,
+ *   onNotice?: ((message: string, meta?: any) => void) | null,
+ *   now?: () => number,
+ * }} [options]
  */
 export function createHistoryEngine({
   maxSteps = MAX_HISTORY_STEPS,
@@ -39,10 +65,14 @@ export function createHistoryEngine({
   onNotice = null,
   now = () => Date.now(),
 } = {}) {
+  /** @type {any[]} */
   let past = [];
+  /** @type {any[]} */
   let future = [];
   let pendingCount = 0;
+  /** @type {Promise<void>} */
   let queue = Promise.resolve();
+  /** @type {Set<(state: any) => void>} */
   const listeners = new Set();
 
   const buildState = () => {
@@ -75,6 +105,7 @@ export function createHistoryEngine({
     }
   };
 
+  /** @param {any[]} entries */
   const notifyEvict = entries => {
     if (!entries?.length || typeof onEvict !== 'function') return;
     try {
@@ -86,6 +117,11 @@ export function createHistoryEngine({
     return cachedState;
   }
 
+  /**
+   * @template T
+   * @param {() => Promise<T> | T} task
+   * @returns {Promise<T>}
+   */
   function enqueue(task) {
     pendingCount += 1;
     emit();
@@ -97,16 +133,20 @@ export function createHistoryEngine({
         emit();
       }
     });
-    queue = run.catch(() => {});
+    queue = Promise.resolve(disposeQuietly(run));
     return run;
   }
 
+  /**
+   * @param {any} command
+   * @param {{ actorKind?: string, coalesceKey?: string | null, coalesceWindowMs?: number }} [options]
+   */
   function push(command, options = {}) {
     if (!command || typeof command !== 'object') return false;
     const ts = Number.isFinite(command.timestamp) ? command.timestamp : now();
     const actorKind = normalizeActorKind(options.actorKind ?? command.actorKind);
     const coalesceKey = options.coalesceKey ?? command.coalesceKey ?? null;
-    const windowMs = Number.isFinite(options.coalesceWindowMs) ? options.coalesceWindowMs : coalesceWindowMs;
+    const windowMs = Number.isFinite(options.coalesceWindowMs) ? Number(options.coalesceWindowMs) : coalesceWindowMs;
     const normalized = { ...command, actorKind, timestamp: ts, ...(coalesceKey ? { coalesceKey } : {}) };
 
     const droppedFuture = future.length ? future.filter(item => matchesActor(item, actorKind)) : [];
@@ -145,6 +185,8 @@ export function createHistoryEngine({
 
   /**
    * 将「提交写入 + 入栈」封装到同一个 FIFO 串行队列内，确保保存期间触发的 ⌘Z 严格排在保存完成后执行。
+   * @param {(snapshot: any) => Promise<any> | any} executor
+   * @param {{ actorKind?: string, coalesceKey?: string | null, coalesceWindowMs?: number }} [options]
    */
   function runAndPush(executor, options = {}) {
     return enqueue(async () => {
@@ -160,6 +202,10 @@ export function createHistoryEngine({
     });
   }
 
+  /**
+   * @param {boolean} [redo]
+   * @param {{ actorKind?: string }} [options]
+   */
   function step(redo = false, options = {}) {
     const actorFilter = options?.actorKind === 'all' ? 'all' : normalizeActorKind(options?.actorKind);
     return enqueue(async () => {
@@ -205,7 +251,7 @@ export function createHistoryEngine({
       try {
         result = await runner({ snapshot, getSnapshot, redo, actorKind: actorFilter, hasInterleavedAgent });
       } catch (error) {
-        const message = error?.message || (redo ? '重做失败，请检查画板服务连接。' : '撤销失败，请检查画板服务连接。');
+        const message = formatErrorMessage(error, redo ? '重做失败，请检查画板服务连接。' : '撤销失败，请检查画板服务连接。');
         onNotice?.(message, { kind: 'error', command, redo });
         return { ok: false, reason: 'network', message, command };
       }
@@ -239,6 +285,7 @@ export function createHistoryEngine({
     });
   }
 
+  /** @param {(cmd: any) => boolean} predicate */
   function pruneWhere(predicate) {
     if (typeof predicate !== 'function') return [];
     const removed = [];
@@ -269,9 +316,10 @@ export function createHistoryEngine({
     notifyEvict(removed);
   }
 
+  /** @param {(state: any) => void} listener */
   function subscribe(listener) {
     listeners.add(listener);
-    return () => listeners.delete(listener);
+    return () => { listeners.delete(listener); };
   }
 
   return {
@@ -280,8 +328,11 @@ export function createHistoryEngine({
     enqueue,
     push,
     runAndPush,
+    /** @param {{ actorKind?: string }} [options] */
     undo: options => step(false, options),
+    /** @param {{ actorKind?: string }} [options] */
     redo: options => step(true, options),
+    /** @param {boolean} [redo] @param {{ actorKind?: string }} [options] */
     restore: (redo, options) => step(Boolean(redo), options),
     pruneWhere,
     clear,
