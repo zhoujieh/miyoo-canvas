@@ -1,3 +1,4 @@
+// @ts-check
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   buildSurfaceNodePayload,
@@ -8,7 +9,7 @@ import {
 } from './surface-tree-overlay-model.mjs';
 import '../board/surface-chrome.css';
 
-function pointerToLogicalPoint(event, container, viewport) {
+function pointerToLogicalPoint(/** @type {any} */ event, /** @type {any} */ container, /** @type {any} */ viewport) {
   if (!container) return null;
   const rect = container.getBoundingClientRect();
   if (!(rect.width > 0) || !(rect.height > 0)) return null;
@@ -20,7 +21,7 @@ function pointerToLogicalPoint(event, container, viewport) {
   };
 }
 
-function HighlightBox({ hit, unit, state, testId }) {
+function HighlightBox(/** @type {any} */ { hit, unit, state, testId }) {
   if (!hit?.node || !hit.rectPx) return null;
   const { x, y, w, h } = hit.rectPx;
   const badgeTop = y >= 22 ? y - 20 : y + h + 2;
@@ -51,7 +52,7 @@ function HighlightBox({ hit, unit, state, testId }) {
  * 原生 App / 小程序离线控件树零开销交互叠加层（零 iframe、零模拟器开销）。
  * 在真机快照上提供悬停高亮框与点击拾取，输出携带 `surfaceKind` / `unit` / `nativeLocator` / `sourceRef` 的标准化载荷。
  */
-export function SurfaceTreeOverlay({
+export function SurfaceTreeOverlay(/** @type {any} */ {
   board,
   uiTree = null,
   viewport = null,
@@ -60,9 +61,9 @@ export function SurfaceTreeOverlay({
   onHoverNode = null,
   onSelectNode = null,
 }) {
-  const containerRef = useRef(null);
-  const [hoveredHit, setHoveredHit] = useState(null);
-  const [internalSelectedId, setInternalSelectedId] = useState(null);
+  const containerRef = useRef(/** @type {any} */ (null));
+  const [hoveredHit, setHoveredHit] = useState(/** @type {any} */ (null));
+  const [internalSelectedId, setInternalSelectedId] = useState(/** @type {any} */ (null));
   const isControlled = selectedNodeId !== undefined;
 
   const session = useMemo(
@@ -77,17 +78,17 @@ export function SurfaceTreeOverlay({
   const effectiveSelectedId = isControlled ? (selectedNodeId || null) : internalSelectedId;
   const selectedHit = useMemo(() => {
     if (!session || !effectiveSelectedId) return null;
-    const node = session.tree.nodes.find(item => item.nodeId === effectiveSelectedId);
+    const node = session.tree.nodes.find((/** @type {any} */ item) => item.nodeId === effectiveSelectedId);
     if (!node) return null;
     return { node, rectPx: toViewportPxRect(node.bounds, node.unit || session.unit, session.viewport) };
   }, [session, effectiveSelectedId]);
 
-  const handlePointerMove = useCallback(event => {
+  const handlePointerMove = useCallback((/** @type {any} */ event) => {
     if (!interactive || !session) return;
     const pt = pointerToLogicalPoint(event, containerRef.current, session.viewport);
     if (!pt) return;
     const hit = hitTestSurfacePoint(session, pt.x, pt.y);
-    setHoveredHit(prev => (prev?.node?.nodeId === hit?.node?.nodeId ? prev : hit));
+    setHoveredHit((/** @type {any} */ prev) => (prev?.node?.nodeId === hit?.node?.nodeId ? prev : hit));
     onHoverNode?.(hit ? buildSurfaceNodePayload(session, hit.node, { sceneTitle: board?.title, pointPx: pt }) : null, hit?.node ?? null);
   }, [interactive, session, onHoverNode, board?.title]);
 
@@ -96,7 +97,7 @@ export function SurfaceTreeOverlay({
     onHoverNode?.(null, null);
   }, [onHoverNode]);
 
-  const handleClick = useCallback(event => {
+  const handleClick = useCallback((/** @type {any} */ event) => {
     if (!interactive || !session) return;
     const pt = pointerToLogicalPoint(event, containerRef.current, session.viewport);
     if (!pt) return;

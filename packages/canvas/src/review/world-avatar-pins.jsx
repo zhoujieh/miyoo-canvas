@@ -1,3 +1,4 @@
+// @ts-check
 import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { BOARD_CORNER_PIN_OFFSET, canvasAnchorStore } from '../canvas/canvas-anchor-store.mjs';
 import { canvasCameraStore, worldToScreen } from '../canvas/canvas-camera-store.mjs';
@@ -14,29 +15,29 @@ import { PIN_LIFECYCLES, PIN_PLACEMENTS, derivePinVisualState } from './unified-
 import { aggregateOffscreenBoardEntries, formatOffscreenPinHint } from './pin-interaction-matrix.mjs';
 import '../ui/companion-entry.css';
 
-const EMPTY = Object.freeze([]);
+const EMPTY = /** @type {readonly any[]} */ (Object.freeze([]));
 const NOOP_SUBSCRIBE = () => () => {};
 const PIN_AVOID_SPACING = PIN_SIZE + 2;
 const ZOOM_SETTLE_EPSILON = 0.005;
 
-function escapeAttr(value) {
+function escapeAttr(/** @type {any} */ value) {
   const str = String(value ?? '');
   return typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
     ? CSS.escape(str)
     : str.replace(/"/g, '\\"');
 }
 
-function isSceneLevelPin(pin) {
+function isSceneLevelPin(/** @type {any} */ pin) {
   return Boolean(
     pin?.targetType === 'scene'
-    || pin?.items?.some?.(item => item?.targetType === 'scene'),
+    || pin?.items?.some?.((/** @type {any} */ item) => item?.targetType === 'scene'),
   );
 }
 
 /**
  * 撤除指定 `done` 态样式条目在画板内桥上的 `APPLY_STYLES` 临时草稿规则，确保 100% 呈现真代码编译效果。
  */
-export function clearDoneStyleRulesOnBridges({ bridges, boards, items = [] }) {
+export function clearDoneStyleRulesOnBridges(/** @type {any} */ { bridges, boards, items = [] }) {
   if (!bridges || !Array.isArray(items) || !items.length) return 0;
   let cleared = 0;
   for (const item of items) {
@@ -50,15 +51,15 @@ export function clearDoneStyleRulesOnBridges({ bridges, boards, items = [] }) {
 /**
  * 原地撤销待发样式气泡：从修改单删除全部关联待发样式条目，并同步清除画板 iframe 内已应用的临时预览样式。
  */
-export async function undoPendingStyleItems({ itemIds = [], pinId = null, changeSheet = null, styles = null, bridges = null, boards = null, unifiedPins = [] } = {}) {
+export async function undoPendingStyleItems(/** @type {any} */ { itemIds = [], pinId = null, changeSheet = null, styles = null, bridges = null, boards = null, unifiedPins = [] } = {}) {
   await styles?.flush?.();
   const allItems = changeSheet?.getLatestItems?.() ?? changeSheet?.state?.items ?? [];
   const idSet = new Set(Array.isArray(itemIds) ? itemIds.filter(Boolean) : []);
-  const pinItems = pinId ? (unifiedPins.find(p => p.id === pinId)?.items ?? []) : [];
+  const pinItems = pinId ? (unifiedPins.find((/** @type {any} */ p) => p.id === pinId)?.items ?? []) : [];
   const matched = idSet.size
-    ? allItems.filter(item => item?.kind === 'style' && idSet.has(item.id))
-    : pinItems.filter(item => item?.kind === 'style' && item.status === 'pending');
-  const targets = matched.length ? matched : pinItems.filter(item => item?.kind === 'style' && (!idSet.size || idSet.has(item.id)));
+    ? allItems.filter((/** @type {any} */ item) => item?.kind === 'style' && idSet.has(item.id))
+    : pinItems.filter((/** @type {any} */ item) => item?.kind === 'style' && item.status === 'pending');
+  const targets = matched.length ? matched : pinItems.filter((/** @type {any} */ item) => item?.kind === 'style' && (!idSet.size || idSet.has(item.id)));
   const removedIds = new Set();
   const touchedScenes = new Set();
   for (const item of targets) {
@@ -75,7 +76,7 @@ export async function undoPendingStyleItems({ itemIds = [], pinId = null, change
   if (touchedScenes.size) {
     const latest = changeSheet?.getLatestItems?.() ?? changeSheet?.state?.items ?? [];
     for (const sid of touchedScenes) {
-      const remaining = latest.filter(e => e?.kind === 'style' && e.sceneId === sid && !removedIds.has(e.id) && e.status === 'pending' && !(e.deliveredRevision > 0));
+      const remaining = latest.filter((/** @type {any} */ e) => e?.kind === 'style' && e.sceneId === sid && !removedIds.has(e.id) && e.status === 'pending' && !(e.deliveredRevision > 0));
       styles?.pruneDeliveredForScene?.(sid, remaining, { preserveDeleteHistory: true });
     }
   }
@@ -88,11 +89,11 @@ export async function undoPendingStyleItems({ itemIds = [], pinId = null, change
  * - 仅在外部脏事件到来时合并调度 1 帧，画面静止时主线程 CPU 占用 0%。
  */
 /** @public */
-export function createEventDrivenPinScheduler(measure, {
-  scheduleFrame = cb => requestAnimationFrame(cb),
-  cancelFrame = id => cancelAnimationFrame(id),
+export function createEventDrivenPinScheduler(/** @type {any} */ measure, /** @type {any} */ {
+  scheduleFrame = (/** @type {any} */ cb) => requestAnimationFrame(cb),
+  cancelFrame = (/** @type {any} */ id) => cancelAnimationFrame(id),
 } = {}) {
-  let rafId = null;
+  let rafId = /** @type {any} */ (null);
   let disposed = false;
 
   const schedule = () => {
@@ -118,7 +119,7 @@ export function createEventDrivenPinScheduler(measure, {
  * 场景级需求（`targetType: 'scene', point: null`）兜底屏幕坐标解析：
  * 优先贴左侧场景菜单当前项右缘外侧，左侧栏折叠时回退画布左上安全区（绝不抢占画板右下角）。
  */
-function resolveSceneDockScreenPoint(pin, area, doc, { planeRect = null } = {}) {
+function resolveSceneDockScreenPoint(/** @type {any} */ pin, /** @type {any} */ area, /** @type {any} */ doc, /** @type {any} */ { planeRect = null } = {}) {
   const navRect = measureSceneNavItemRect(pin.sceneId, doc);
   if (navRect) {
     const panel = doc?.querySelector?.('#desktop-scenes:not([inert]):not([hidden])')
@@ -147,11 +148,11 @@ function resolveSceneDockScreenPoint(pin, area, doc, { planeRect = null } = {}) 
  */
 /** @public */
 export function projectUnifiedPinToScreen(
-  pin,
-  area,
-  bridges,
+  /** @type {any} */ pin,
+  /** @type {any} */ area,
+  /** @type {any} */ bridges,
   doc = typeof document !== 'undefined' ? document : null,
-  { anchorStore = canvasAnchorStore, cameraStore = canvasCameraStore, planeRect = null } = {},
+  /** @type {any} */ { anchorStore = canvasAnchorStore, cameraStore = canvasCameraStore, planeRect = null } = {},
 ) {
   if (!pin) return null;
   const resolvedPlaneRect = planeRect ?? area?.getBoundingClientRect?.() ?? null;
@@ -194,7 +195,7 @@ export function projectUnifiedPinToScreen(
  * 纯代数构建世界空间气泡渲染列表，并按稳态 `settledZoom` 计算一次密集避让偏移 `(avoidOx, avoidOy)`。
  * 平移或连续缩放期间不重算，彻底消灭缩放中途螺旋跳变。
  */
-export function computeWorldPinEntries({
+export function computeWorldPinEntries(/** @type {any} */ {
   pins = EMPTY,
   anchorStore = null,
   bridges = null,
@@ -277,7 +278,7 @@ export function computeWorldPinEntries({
   return { entries, avoidOffsets, planeDocked };
 }
 
-function buildFallbackStageEntries(pins, projectedPoints, zoom, activePinId) {
+function buildFallbackStageEntries(/** @type {any} */ pins, /** @type {any} */ projectedPoints, /** @type {any} */ zoom, /** @type {any} */ activePinId) {
   const positioned = [];
   for (const pin of pins ?? EMPTY) {
     if (!pin?.id) continue;
@@ -309,7 +310,7 @@ function buildFallbackStageEntries(pins, projectedPoints, zoom, activePinId) {
     activeId: activePinId,
     clusterZoomThreshold: 0,
   });
-  return layouts.map(layout => {
+  return layouts.map((/** @type {any} */ layout) => {
     const item = layout.lead;
     if (item.space === 'world') {
       return {
@@ -336,7 +337,7 @@ function buildFallbackStageEntries(pins, projectedPoints, zoom, activePinId) {
   });
 }
 
-function pinCssVars(wx, wy, ox, oy, agentColor = null) {
+function pinCssVars(/** @type {any} */ wx, /** @type {any} */ wy, /** @type {any} */ ox, /** @type {any} */ oy, /** @type {any} */ agentColor = null) {
   return {
     '--pin-wx': `${wx}px`,
     '--pin-wy': `${wy}px`,
@@ -352,7 +353,7 @@ function pinCssVars(wx, wy, ox, oy, agentColor = null) {
  * - 展开对应 Chat 时原位保留气泡并标 `data-pin-expanded="true"` 高亮，绝不卸载重挂或弹簧飞移；
  * - 完整保留 34px 亮白光学隔离气泡、`MiyooStatusRing` 丝绸光效、`ReviewAvatar size={30}` 与 `MiyooAvatar size={26}`。
  */
-export function WorldAvatarPinStage({
+export function WorldAvatarPinStage(/** @type {any} */ {
   entries = null,
   pins = EMPTY,
   projectedPoints = null,
@@ -413,26 +414,26 @@ export function WorldAvatarPinStage({
     return list;
   }, [parkedFreeDrafts, projectedPoints]);
 
-  const freeDraftPinRef = useRef(null);
+  const freeDraftPinRef = useRef(/** @type {any} */ (null));
   usePinLanding(freeDraftPinRef, freeDraftAnchor && freeCanvasDraft?.id);
 
   if (!resolvedEntries.length && !freeDraftAnchor && !resolvedParkedFree.length) return null;
 
-  const screenPointOf = entry => {
+  const screenPointOf = (/** @type {any} */ entry) => {
     if (typeof resolveEventScreenPoint === 'function') {
       const pt = resolveEventScreenPoint(entry);
       if (pt) return pt;
     }
     return { x: Math.round(entry.ox), y: Math.round(entry.oy) };
   };
-  const dropPinCenterOf = entry => {
+  const dropPinCenterOf = (/** @type {any} */ entry) => {
     const pt = screenPointOf(entry);
     return { x: pt.x + PIN_SIZE / 2, y: pt.y - PIN_SIZE / 2 };
   };
 
   return (
     <div className="world-anchor-layer unified-pin-layer" data-testid="unified-avatar-pin-layer" aria-label="统一协作头像钉">
-      {resolvedEntries.map(entry => {
+      {resolvedEntries.map((/** @type {any} */ entry) => {
         const pin = entry.pin;
         if (!pin) return null;
         const isWorking = pin.lifecycle === PIN_LIFECYCLES.WORKING;
@@ -476,7 +477,7 @@ export function WorldAvatarPinStage({
             data-pin-expanded={isExpanded ? 'true' : undefined}
             data-pin-morphed={isMorphed ? 'true' : undefined}
             aria-label={offscreenHint ?? `${pin.unverifiedCount} 条待处理修改（${statusLabel}）`}
-            style={pinCssVars(entry.wx, entry.wy, entry.ox, entry.oy, pin.agentColor)}
+            style={/** @type {any} */ (pinCssVars(entry.wx, entry.wy, entry.ox, entry.oy, pin.agentColor))}
             onPointerEnter={isOffscreen ? undefined : (event => onHoverPin?.(pin, screenPointOf(entry), entry.anchorVisible, event))}
             onPointerLeave={isOffscreen ? undefined : (event => onLeavePin?.(pin, screenPointOf(entry), event))}
             onPointerDown={event => {
@@ -529,7 +530,7 @@ export function WorldAvatarPinStage({
           data-testid="free-canvas-draft-pin"
           data-selected="true"
           data-hover-preview={freeCanvasDraft.hoverPreview ? 'true' : undefined}
-          style={pinCssVars(freeDraftAnchor.wx, freeDraftAnchor.wy, freeDraftAnchor.ox, freeDraftAnchor.oy)}
+          style={/** @type {any} */ (pinCssVars(freeDraftAnchor.wx, freeDraftAnchor.wy, freeDraftAnchor.ox, freeDraftAnchor.oy))}
           onPointerEnter={() => onEnterFreeDraft?.(freeCanvasDraft)}
           onPointerLeave={() => onLeaveFreeDraft?.(freeCanvasDraft)}
           onPointerDown={event => {
@@ -545,7 +546,7 @@ export function WorldAvatarPinStage({
           <ReviewAvatar name={currentIdentity.name} avatar={currentIdentity.avatar} src={currentIdentity.src} size={PIN_SIZE - 4} />
         </span>
       )}
-      {resolvedParkedFree.map(({ entry, space, wx, wy, ox, oy }) => {
+      {resolvedParkedFree.map((/** @type {any} */ { entry, space, wx, wy, ox, oy }) => {
         const parkedEntry = { space, wx, wy, ox, oy };
         const isExpanded = expandedPinId === entry.id;
         const isMorphed = Boolean(isExpanded || (morphedPinId && morphedPinId === entry.id));
@@ -560,7 +561,7 @@ export function WorldAvatarPinStage({
             data-pin-morphed={isMorphed ? 'true' : undefined}
             aria-label="恢复未发送评论"
             data-testid="free-canvas-parked-pin"
-            style={pinCssVars(wx, wy, ox, oy)}
+            style={/** @type {any} */ (pinCssVars(wx, wy, ox, oy))}
             onPointerEnter={event => onHoverFreeDraft?.(entry, dropPinCenterOf(parkedEntry), event)}
             onPointerLeave={event => onLeaveFreeDraft?.(entry, event)}
             onPointerDown={event => {
@@ -580,7 +581,7 @@ export function WorldAvatarPinStage({
   );
 }
 
-function buildElementAnchorsSignature(pins, anchorStore, bridges) {
+function buildElementAnchorsSignature(/** @type {any} */ pins, /** @type {any} */ anchorStore, /** @type {any} */ bridges) {
   let sig = '';
   for (const pin of pins) {
     if (pin.placement !== PIN_PLACEMENTS.ELEMENT) continue;
@@ -596,7 +597,7 @@ function buildElementAnchorsSignature(pins, anchorStore, bridges) {
  * - 仅在缩放停稳（160ms idle）且存在多枚气泡时刷新一次避让偏移 `--pin-ox / --pin-oy`；
  * - 通过唯一 `BridgeAnchorHub` 同步元素级 `ElementAnchorV2` 锚点，卸载 live iframe 时稳守最后有效归一化坐标。
  */
-export const WorldAvatarPinLayer = memo(function WorldAvatarPinLayer({
+export const WorldAvatarPinLayer = memo(function WorldAvatarPinLayer(/** @type {any} */ {
   visible = true,
   anchorStore = canvasAnchorStore,
   cameraStore = canvasCameraStore,
@@ -627,7 +628,7 @@ export const WorldAvatarPinLayer = memo(function WorldAvatarPinLayer({
   );
   const filteredPins = useMemo(() => {
     if (!suppressedBoards?.size) return pins;
-    return (pins ?? EMPTY).filter(pin => (
+    return (pins ?? EMPTY).filter((/** @type {any} */ pin) => (
       pin.hasPendingAsk
       || pin.placement === PIN_PLACEMENTS.CANVAS
       || pin.targetType === 'scene'
@@ -638,11 +639,11 @@ export const WorldAvatarPinLayer = memo(function WorldAvatarPinLayer({
 
   const hasAnyPins = Boolean(filteredPins.length || freeCanvasDraft?.id || (parkedFreeDrafts?.length ?? 0) > 0);
   const hasElementPins = useMemo(
-    () => filteredPins.some(pin => pin?.placement === PIN_PLACEMENTS.ELEMENT),
+    () => filteredPins.some((/** @type {any} */ pin) => pin?.placement === PIN_PLACEMENTS.ELEMENT),
     [filteredPins],
   );
   const hasSectionPins = useMemo(
-    () => filteredPins.some(pin => pin?.placement === PIN_PLACEMENTS.SECTION),
+    () => filteredPins.some((/** @type {any} */ pin) => pin?.placement === PIN_PLACEMENTS.SECTION),
     [filteredPins],
   );
 
@@ -662,7 +663,7 @@ export const WorldAvatarPinLayer = memo(function WorldAvatarPinLayer({
   // 仅在缩放停稳（160ms idle）且存在多枚重叠风险气泡时刷新一次避让缩放系数
   useEffect(() => {
     if (!visible || !hasAnyPins || !cameraStore?.subscribeSettled) return undefined;
-    return cameraStore.subscribeSettled(snap => {
+    return cameraStore.subscribeSettled((/** @type {any} */ snap) => {
       const nextZoom = snap?.zoom ?? 1;
       if (pinCountRef.current <= 1) return;
       if (Math.abs(nextZoom - settledZoomRef.current) > ZOOM_SETTLE_EPSILON) {
@@ -743,7 +744,7 @@ export const WorldAvatarPinLayer = memo(function WorldAvatarPinLayer({
 
   useEffect(() => () => { anchorStore?.setVisiblePinEntries?.([]); }, [anchorStore]);
 
-  const resolveEventScreenPoint = useMemo(() => entry => {
+  const resolveEventScreenPoint = useMemo(() => (/** @type {any} */ entry) => {
     const curPlaneRect = planeRectRef.current
       ?? cameraStore?.getPlane?.()?.getBoundingClientRect?.()
       ?? (typeof document !== 'undefined' ? document.querySelector('.canvas-plane')?.getBoundingClientRect?.() : null)
@@ -752,7 +753,7 @@ export const WorldAvatarPinLayer = memo(function WorldAvatarPinLayer({
       return { x: Math.round((curPlaneRect.left ?? 0) + entry.ox), y: Math.round((curPlaneRect.top ?? 0) + entry.oy) };
     }
     const cam = cameraStore?.getSnapshot?.() ?? { x: 0, y: 0, zoom: 1 };
-    const pt = worldToScreen({ x: entry.wx, y: entry.wy }, cam, curPlaneRect, { ox: entry.ox, oy: entry.oy });
+    const pt = worldToScreen({ x: entry.wx, y: entry.wy }, cam, curPlaneRect, /** @type {any} */ ({ ox: entry.ox, oy: entry.oy }));
     return pt ? { x: Math.round(pt.x), y: Math.round(pt.y) } : null;
   }, [cameraStore]);
 

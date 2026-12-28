@@ -1,3 +1,4 @@
+// @ts-check
 import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
 import { VOICE_WAVE_BARS } from './voice-audio.mjs';
 import { VOICE_STREAM_DEFAULT_CHUNK_MS, VOICE_STREAM_SAMPLE_RATE } from './voice-local-stream-client.mjs';
@@ -11,7 +12,7 @@ const CJK_RE = /[\u3400-\u9fff\uf900-\ufaff]/;
 const LEADING_PUNCT_RE = /^[，。、；：！？,.;:!?)）\]】…]/;
 const SENTENCE_BOUNDARY_RE = /[。！？!?；;\n]/;
 
-function needsSpaceBetween(left, right) {
+function needsSpaceBetween(/** @type {any} */ left, /** @type {any} */ right) {
   if (!left || !right) return false;
   if (/\s$/.test(left) || /^\s/.test(right)) return false;
   if (LEADING_PUNCT_RE.test(right)) return false;
@@ -25,7 +26,7 @@ function needsSpaceBetween(left, right) {
 /**
  * 判断本地语音运行时状态是否需要后台静默触发 `prepare` 下载（兼容 `#234` 的 `idle`+`!offlineReady` 与 `#235` 的 `not_installed`）。
  */
-export function shouldTriggerRuntimePrepare(status) {
+export function shouldTriggerRuntimePrepare(/** @type {any} */ status) {
   if (!status || typeof status !== 'object') return false;
   if (status.supported === false || status.state === 'unsupported') return false;
   if (status.state === 'not_installed') return true;
@@ -64,7 +65,7 @@ export function mergeConfirmedAndDraft(confirmedText = '', activeClause = '') {
 /**
  * 在指定光标偏移处插入语音听写文本（缺省或越界时自动追加到末尾）。
  */
-export function insertTextAtOffset(baseText = '', insertText = '', offset = null) {
+export function insertTextAtOffset(baseText = '', insertText = '', /** @type {any} */ offset = null) {
   const base = typeof baseText === 'string' ? baseText : '';
   const incoming = typeof insertText === 'string' ? insertText : '';
   if (!incoming) {
@@ -82,7 +83,7 @@ export function insertTextAtOffset(baseText = '', insertText = '', offset = null
 /**
  * 构建音字同框双色渲染模型（支持光标位置中段续录时保留后文）。
  */
-export function splitTextForInlineRender(finalText = '', activeClause = '', insertOffset = null) {
+export function splitTextForInlineRender(finalText = '', activeClause = '', /** @type {any} */ insertOffset = null) {
   const base = typeof finalText === 'string' ? finalText : '';
   const draft = typeof activeClause === 'string' ? activeClause : '';
   if (!draft) {
@@ -109,7 +110,7 @@ export function splitTextForInlineRender(finalText = '', activeClause = '', inse
  * 从前后文本差异中提取用户手动编辑的片段并加入 `lockedSegments`，
  * 确保后续停顿顺句或提交整理绝不覆盖用户的手改内容。
  */
-export function extractLockedSegmentOnManualEdit(prevText = '', nextText = '', existingLocked = []) {
+export function extractLockedSegmentOnManualEdit(prevText = '', nextText = '', /** @type {any} */ existingLocked = []) {
   const prev = typeof prevText === 'string' ? prevText : '';
   const next = typeof nextText === 'string' ? nextText : '';
   const baseList = Array.isArray(existingLocked) ? existingLocked.filter(s => typeof s === 'string' && s.trim()) : [];
@@ -158,7 +159,7 @@ const NON_EDIT_KEYS = new Set([
 /**
  * 判断录音期间按键是否属于用户主动改字意图（命中即自动暂停收音，Enter/Esc/方向键不误停）。
  */
-export function shouldAutoPauseOnKeyDown(event) {
+export function shouldAutoPauseOnKeyDown(/** @type {any} */ event) {
   if (!event || event.defaultPrevented) return false;
   const key = String(event.key ?? '');
   if (!key || NON_EDIT_KEYS.has(key)) return false;
@@ -175,7 +176,7 @@ export function shouldAutoPauseOnKeyDown(event) {
 /**
  * 将任意采样率 Float32 PCM 线性重采样为目标采样率（默认 16kHz）。
  */
-export function resamplePcmLinear(samples, sourceRate, targetRate = VOICE_STREAM_SAMPLE_RATE) {
+export function resamplePcmLinear(/** @type {any} */ samples, /** @type {any} */ sourceRate, targetRate = VOICE_STREAM_SAMPLE_RATE) {
   const src = samples instanceof Float32Array ? samples : Float32Array.from(samples || []);
   if (!src.length || !Number.isFinite(sourceRate) || sourceRate <= 0 || sourceRate === targetRate) {
     return src;
@@ -200,7 +201,7 @@ export function resamplePcmLinear(samples, sourceRate, targetRate = VOICE_STREAM
  * - 未安装时在后台静默触发 `prepare`，绝不阻塞用户也绝不弹报错；
  * - 公网评审模式完全禁用，直接返回 `unavailable`。
  */
-export function createVoiceRuntimeCoordinator({
+export function createVoiceRuntimeCoordinator(/** @type {any} */ {
   fetchImpl = () => globalThis.fetch,
   doc = undefined,
   baseUrl = '',
@@ -209,13 +210,13 @@ export function createVoiceRuntimeCoordinator({
   now = () => Date.now(),
 } = {}) {
   const resolveFetch = () => (typeof fetchImpl === 'function' ? fetchImpl() : fetchImpl);
-  const resolveUrl = subpath => (baseUrl ? `${baseUrl.replace(/\/+$/, '')}${subpath}` : projectUrl(subpath));
-  const state = {
+  const resolveUrl = (/** @type {any} */ subpath) => (baseUrl ? `${baseUrl.replace(/\/+$/, '')}${subpath}` : projectUrl(subpath));
+  const state = /** @type {Record<string, any>} */ ({
     stream: { status: null, fetchedAt: 0, prepareSent: false, inflight: null },
     polish: { status: null, fetchedAt: 0, prepareSent: false, inflight: null },
-  };
+  });
 
-  async function requestJson(subpath, { method = 'GET', body, signal } = {}) {
+  async function requestJson(/** @type {any} */ subpath, /** @type {any} */ { method = 'GET', body, signal } = {}) {
     const fn = resolveFetch();
     if (typeof fn !== 'function') return null;
     const headers = withPageTokenHeaders(
@@ -234,7 +235,7 @@ export function createVoiceRuntimeCoordinator({
     return payload;
   }
 
-  function triggerPrepareSilently(kind, subpath) {
+  function triggerPrepareSilently(/** @type {any} */ kind, /** @type {any} */ subpath) {
     const slot = state[kind];
     if (slot.prepareSent || isPublicReview) return;
     slot.prepareSent = true;
@@ -251,7 +252,7 @@ export function createVoiceRuntimeCoordinator({
       });
   }
 
-  async function checkStatus(kind, statusPath, preparePath, { force = false, autoPrepare = true } = {}) {
+  async function checkStatus(/** @type {any} */ kind, /** @type {any} */ statusPath, /** @type {any} */ preparePath, /** @type {any} */ { force = false, autoPrepare = true } = {}) {
     if (isPublicReview) return { state: 'unavailable', supported: false };
     const slot = state[kind];
     const age = now() - slot.fetchedAt;
@@ -272,20 +273,20 @@ export function createVoiceRuntimeCoordinator({
         }
         return next;
       })
-      .catch(() => ({ state: 'unavailable', supported: false }))
+      .catch((/** @type {unknown} */ err) => { console.debug?.("[voice-companion] probe", err); return { state: 'unavailable', supported: false }; })
       .finally(() => { slot.inflight = null; });
     return slot.inflight;
   }
 
-  async function checkAndPrepareStream(opts) {
+  async function checkAndPrepareStream(/** @type {any} */ opts) {
     return checkStatus('stream', '/api/voice/stream/status', '/api/voice/stream/prepare', opts);
   }
 
-  async function checkAndPreparePolish(opts) {
+  async function checkAndPreparePolish(/** @type {any} */ opts) {
     return checkStatus('polish', '/api/voice/polish/status', '/api/voice/polish/prepare', opts);
   }
 
-  async function requestPolish({ mode = 'pause', text = '', hotwords = [], lockedSegments = [], signal } = {}) {
+  async function requestPolish(/** @type {any} */ { mode = 'pause', text = '', hotwords = [], lockedSegments = [], signal } = {}) {
     const raw = typeof text === 'string' ? text.trim() : '';
     if (!raw) return { ok: false, text: '', source: 'empty', degraded: true, runtimeState: 'idle' };
     if (isPublicReview) return { ok: false, text: raw, source: 'disabled', degraded: true, runtimeState: 'unavailable' };
@@ -342,7 +343,7 @@ export function createVoiceRuntimeCoordinator({
  * - 带 `editVersion` 版本号保护，手动编辑/新语音到达后丢弃过期顺句回包，绝不覆盖用户改字；
  * - 顺句不可用或失败时仍将未定稿半句柔和转正定稿，确保体验连续顺畅。
  */
-export function createPausePolishController({
+export function createPausePolishController(/** @type {any} */ {
   delayMs = VOICE_PAUSE_POLISH_MS,
   polishFn = null,
   getContext = () => ({}),
@@ -351,7 +352,7 @@ export function createPausePolishController({
   setTimer = setTimeout,
   clearTimer = clearTimeout,
 } = {}) {
-  let timer = null;
+  let timer = /** @type {any} */ (null);
   let editVersion = 0;
   let pendingClause = '';
   let pendingRawSnapshot = '';
@@ -371,7 +372,7 @@ export function createPausePolishController({
     onPolishingChange?.(false);
   }
 
-  function schedule(clause, rawSnapshot = '') {
+  function schedule(/** @type {any} */ clause, rawSnapshot = '') {
     const trimmed = typeof clause === 'string' ? clause.trim() : '';
     clearPendingTimer();
     pendingClause = trimmed;
@@ -433,7 +434,7 @@ export function createPausePolishController({
  * 启动 16kHz 单声道 PCM 实时采集（供本地 Zipformer 流式听写 + 声波可视化共用同一麦克风流）。
  * 通过静音 GainNode 驱动 ScriptProcessorNode，零回声啸叫；停止或取消时幂等释放全部音轨与 AudioContext。
  */
-export async function startLocalStreamPcmCapture({
+export async function startLocalStreamPcmCapture(/** @type {any} */ {
   onChunk,
   onLevels,
   onTrackEnded,
@@ -444,21 +445,21 @@ export async function startLocalStreamPcmCapture({
   if (!nav?.mediaDevices?.getUserMedia) {
     throw new Error('当前浏览器不支持麦克风采集');
   }
-  const AudioCtx = typeof AudioContext !== 'undefined' ? AudioContext : globalThis.webkitAudioContext;
+  const AudioCtx = typeof AudioContext !== 'undefined' ? AudioContext : /** @type {any} */ (globalThis).webkitAudioContext;
   if (!AudioCtx) {
     throw new Error('当前浏览器不支持 AudioContext');
   }
 
   const stream = await nav.mediaDevices.getUserMedia({ audio: true });
-  let audioCtx = null;
-  let source = null;
-  let processor = null;
-  let mutedGain = null;
-  let rafId = null;
+  let audioCtx = /** @type {any} */ (null);
+  let source = /** @type {any} */ (null);
+  let processor = /** @type {any} */ (null);
+  let mutedGain = /** @type {any} */ (null);
+  let rafId = /** @type {any} */ (null);
   let disposed = false;
 
   const chunkSamples = Math.max(160, Math.round((targetSampleRate * chunkMs) / 1000));
-  let pcmQueue = [];
+  let pcmQueue = /** @type {any[]} */ ([]);
   let pcmQueueLen = 0;
 
   function flushQueue(forceAll = false) {
@@ -515,7 +516,7 @@ export async function startLocalStreamPcmCapture({
     if (audioCtx) {
       const ctx = audioCtx;
       audioCtx = null;
-      void ctx.close().catch(() => {});
+      void ctx.close().catch((/** @type {unknown} */ err) => { console.debug?.("[voice-companion] close", err); });
     }
   }
 
@@ -550,7 +551,7 @@ export async function startLocalStreamPcmCapture({
       processor = audioCtx.createScriptProcessor(2048, 1, 1);
       mutedGain = audioCtx.createGain();
       mutedGain.gain.value = 0;
-      processor.onaudioprocess = event => {
+      processor.onaudioprocess = (/** @type {any} */ event) => {
         if (disposed) return;
         const input = event?.inputBuffer?.getChannelData?.(0);
         if (!input || !input.length) return;

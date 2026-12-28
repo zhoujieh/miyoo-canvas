@@ -1,3 +1,4 @@
+// @ts-check
 import { normalizeAnchorRouteKey } from '@miyoo/schema/element-anchor';
 
 export const PIN_SIZE = 34;
@@ -19,7 +20,7 @@ export const COMMENT_SAFE_ZONE_SELECTORS = [
 /**
  * 判断视口坐标是否落在任一矩形外扩 `margin` 像素后的安全缓冲区内。
  */
-export function isPointInCommentSafeZone(point, rects = [], margin = COMMENT_CURSOR_SAFE_MARGIN_PX) {
+export function isPointInCommentSafeZone(/** @type {any} */ point, /** @type {any} */ rects = [], margin = COMMENT_CURSOR_SAFE_MARGIN_PX) {
   if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return false;
   if (!Array.isArray(rects) || rects.length === 0) return false;
   const pad = Number.isFinite(margin) && margin >= 0 ? margin : COMMENT_CURSOR_SAFE_MARGIN_PX;
@@ -56,7 +57,7 @@ export function collectCommentSafeZoneRects(doc = typeof document !== 'undefined
  * 便捷判定：给定视口坐标是否处于评论模式安全缓冲区内。
  */
 export function isClientPointInCommentSafeZone(
-  point,
+  /** @type {any} */ point,
   doc = typeof document !== 'undefined' ? document : null,
   margin = COMMENT_CURSOR_SAFE_MARGIN_PX,
 ) {
@@ -68,13 +69,13 @@ export const VOICE_COMPOSER_WIDTH = 220;
 export const COMPOSER_MIN_HEIGHT = 44;
 export const CARD_WIDTH = 320;
 
-export const clamp = (value, low, high) => {
+export const clamp = (/** @type {any} */ value, /** @type {any} */ low, /** @type {any} */ high) => {
   if (high < low) return low;
   return Math.max(low, Math.min(value, high));
 };
 
 // 所有量均为屏幕 CSS 像素。返回一次性平移量，绝不修改画板坐标或缩放。
-export function markerCameraShift(point, bounds) {
+export function markerCameraShift(/** @type {any} */ point, /** @type {any} */ bounds) {
   const { left, right, top, bottom } = bounds;
   const w = right - left, h = bottom - top;
   const last = right - 8 - (PIN_SIZE / 2 + 10) - COMPOSER_WIDTH;
@@ -85,7 +86,7 @@ export function markerCameraShift(point, bounds) {
   return { dx: inX ? 0 : goal - point.x, dy: Math.abs(dy) <= h * .15 ? 0 : dy };
 }
 
-function rectOverlapArea(a, b) {
+function rectOverlapArea(/** @type {any} */ a, /** @type {any} */ b) {
   if (!a || !b) return 0;
   const xOverlap = Math.max(0, Math.min(a.left + a.width, b.left + b.width) - Math.max(a.left, b.left));
   const yOverlap = Math.max(0, Math.min(a.top + a.height, b.top + b.height) - Math.max(a.top, b.top));
@@ -95,7 +96,7 @@ function rectOverlapArea(a, b) {
 /**
  * 为落点旁的输入条或评论卡片计算最小平移/翻转位置，避免遮挡目标元素与视口边界。
  */
-export function computeInlineSurfacePosition({
+export function computeInlineSurfacePosition(/** @type {any} */ {
   point,
   bounds,
   surfaceWidth = COMPOSER_WIDTH,
@@ -150,6 +151,7 @@ export function computeInlineSurfacePosition({
     },
   ];
 
+  /** @type {any} */
   let best = null;
   for (let index = 0; index < candidates.length; index += 1) {
     const candidate = candidates[index];
@@ -191,7 +193,8 @@ export function computeInlineSurfacePosition({
  * - 低缩放（zoom < clusterZoomThreshold）时将邻近非激活标记聚簇，保持可读性；
  * - 常规缩放下对距离过近的头像标记计算确定性径向避让偏移，避免完全重叠遮盖。
  */
-export function resolveDensePinLayouts(pins, {
+/** @returns {any} */
+export function resolveDensePinLayouts(/** @type {any} */ pins, /** @type {any} */ {
   pinSize = PIN_SIZE,
   minSpacing = 32,
   zoom = 1,
@@ -237,14 +240,14 @@ export function resolveDensePinLayouts(pins, {
         id: group.key, x: group.x, y: group.y,
       })), { minSpacing, pinSize, activeId, zoom: 1 });
       const byKey = new Map(groups.map(group => [group.key, group]));
-      return positions.map(({ key, displayX, displayY, avoided }) => ({
+      return positions.map((/** @type {any} */ { key, displayX, displayY, avoided }) => ({
         ...byKey.get(key), displayX, displayY, avoided,
       }));
     }
     return groups;
   }
 
-  const placed = [];
+  const placed = /** @type {any[]} */ ([]);
   const sorted = [...pins].sort((a, b) => {
     if (a.id === activeId) return -1;
     if (b.id === activeId) return 1;
@@ -257,7 +260,7 @@ export function resolveDensePinLayouts(pins, {
     let avoided = false;
 
     if (pin.id !== activeId) {
-      const collides = (cx, cy) => placed.some(other => Math.hypot(other.displayX - cx, other.displayY - cy) < minSpacing);
+      const collides = (/** @type {any} */ cx, /** @type {any} */ cy) => placed.some(other => Math.hypot(other.displayX - cx, other.displayY - cy) < minSpacing);
       if (collides(displayX, displayY)) {
         const goldenAngle = 2.399963229728653;
         for (let step = 1; step <= 12 * placed.length + 24; step += 1) {
@@ -292,7 +295,7 @@ export function resolveDensePinLayouts(pins, {
 }
 
 // 只覆盖头像与卡片之间的缝隙，和两端重叠 1px，避免斜向移动穿透画板。
-export function hoverBridge(point, pos, height) {
+export function hoverBridge(/** @type {any} */ point, /** @type {any} */ pos, /** @type {any} */ height) {
   const edge = PIN_SIZE / 2;
   const x = point.x - pos.left, y = point.y - pos.top;
   if (pos.placement === 'right' || pos.placement === 'left') {
@@ -317,7 +320,7 @@ export function hoverBridge(point, pos, height) {
   return { top: start, height: end - start, left: Math.min(0, x - edge), right: Math.min(0, pos.width - x - edge) };
 }
 
-export function waitForFrame(bridges, scene, route, previousKey) {
+export function waitForFrame(/** @type {any} */ bridges, /** @type {any} */ scene, /** @type {any} */ route, /** @type {any} */ previousKey) {
   const normalizedTarget = route ? normalizeAnchorRouteKey(route) : '';
   function ready() {
     const frame = bridges.get(scene);
@@ -332,7 +335,7 @@ export function waitForFrame(bridges, scene, route, previousKey) {
   const frame = ready();
   if (frame) return Promise.resolve(frame);
   return new Promise(resolve => {
-    function finish(resolvedFrame) {
+    function finish(/** @type {any} */ resolvedFrame) {
       clearTimeout(timer);
       unsubscribe();
       resolve(resolvedFrame);
@@ -345,8 +348,8 @@ export function waitForFrame(bridges, scene, route, previousKey) {
   });
 }
 
-export function filterVisibleReviewItems(stored = [], changeItemsByAnnotationId = null) {
-  return (stored ?? []).filter(item => {
+export function filterVisibleReviewItems(/** @type {any} */ stored = [], /** @type {any} */ changeItemsByAnnotationId = null) {
+  return (stored ?? []).filter((/** @type {any} */ item) => {
     const sheetItem = changeItemsByAnnotationId?.get(item.id);
     if (sheetItem) {
       if (sheetItem.status === 'verified' || sheetItem.removedFromSource) return false;
@@ -357,18 +360,18 @@ export function filterVisibleReviewItems(stored = [], changeItemsByAnnotationId 
   });
 }
 
-export function parkDraftEntry(prevParked = [], draftEntry, resolvedText, { savedId = null, stored = [] } = {}) {
+export function parkDraftEntry(/** @type {any} */ prevParked = [], /** @type {any} */ draftEntry, /** @type {any} */ resolvedText, /** @type {any} */ { savedId = null, stored = [] } = {}) {
   if (!draftEntry?.id || draftEntry.type !== 'add' || !String(resolvedText ?? '').trim()) return prevParked;
-  if (draftEntry.id === savedId || stored.some(item => item.id === draftEntry.id)) return prevParked;
+  if (draftEntry.id === savedId || stored.some((/** @type {any} */ item) => item.id === draftEntry.id)) return prevParked;
   const { hoverPreview: _hp, ...rest } = draftEntry;
   const nextEntry = { ...rest, targetKind: draftEntry.targetKind === 'free-canvas' ? 'free-canvas' : 'board-element', text: resolvedText };
-  return prevParked.some(item => item.id === nextEntry.id)
-    ? prevParked.map(item => (item.id === nextEntry.id ? nextEntry : item))
+  return prevParked.some((/** @type {any} */ item) => item.id === nextEntry.id)
+    ? prevParked.map((/** @type {any} */ item) => (item.id === nextEntry.id ? nextEntry : item))
     : [...prevParked, nextEntry];
 }
 
-export function createFreeCanvasDraft({ worldPoint = null, clientPoint = null, sceneId = null, fallbackSceneId = null, text = '' } = {}) {
-  const roundPt = pt => (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y) ? { x: Math.round(pt.x), y: Math.round(pt.y) } : null);
+export function createFreeCanvasDraft(/** @type {any} */ { worldPoint = null, clientPoint = null, sceneId = null, fallbackSceneId = null, text = '' } = {}) {
+  const roundPt = (/** @type {any} */ pt) => (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y) ? { x: Math.round(pt.x), y: Math.round(pt.y) } : null);
   return {
     type: 'add',
     targetKind: 'free-canvas',

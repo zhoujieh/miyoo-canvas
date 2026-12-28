@@ -1,3 +1,4 @@
+// @ts-check
 import { VOICE_MIN_DURATION_MS } from './voice-audio.mjs';
 
 /**
@@ -9,7 +10,7 @@ import { VOICE_MIN_DURATION_MS } from './voice-audio.mjs';
 
 export function getSpeechRecognitionCtor(win = typeof window !== 'undefined' ? window : null) {
   if (!win || typeof win !== 'object') return null;
-  const ctor = win.SpeechRecognition || win.webkitSpeechRecognition;
+  const ctor = /** @type {any} */ (win).SpeechRecognition || /** @type {any} */ (win).webkitSpeechRecognition;
   return typeof ctor === 'function' ? ctor : null;
 }
 
@@ -17,7 +18,7 @@ export function isBrowserDictationSupported(win = typeof window !== 'undefined' 
   return Boolean(getSpeechRecognitionCtor(win));
 }
 
-export function dictationErrorMessage(code) {
+export function dictationErrorMessage(/** @type {any} */ code) {
   const normalized = String(code || '').trim().toLowerCase();
   if (normalized === 'not-allowed' || normalized === 'service-not-allowed' || normalized === 'audio-capture') {
     return '无法访问麦克风，已切换文本输入';
@@ -25,7 +26,7 @@ export function dictationErrorMessage(code) {
   return '浏览器语音识别不可用，已切换文本输入';
 }
 
-function collectTranscript(results) {
+function collectTranscript(/** @type {any} */ results) {
   if (!results || typeof results.length !== 'number') {
     return { text: '', finalText: '', interimText: '' };
   }
@@ -42,11 +43,11 @@ function collectTranscript(results) {
   return { text, finalText: finalText.trim(), interimText: interimText.trim() };
 }
 
-export function shouldAutoFinalizeDictationOnEnd(state) {
+export function shouldAutoFinalizeDictationOnEnd(/** @type {any} */ state) {
   return Boolean(state && state.phase === 'recording' && !state.confirmCancel);
 }
 
-export function handleBrowserDictationError({
+export function handleBrowserDictationError(/** @type {any} */ {
   snapshot,
   message,
   cleanupCapture,
@@ -62,7 +63,7 @@ export function handleBrowserDictationError({
   onStatus?.(message || '浏览器语音识别不可用，已切换文本输入');
 }
 
-export function startBrowserDictation({
+export function startBrowserDictation(/** @type {any} */ {
   win = typeof window !== 'undefined' ? window : null,
   lang,
   onTranscript,
@@ -88,8 +89,8 @@ export function startBrowserDictation({
   let stopping = false;
   let fatalError = false;
   let restartCount = 0;
-  let stopTimer = null;
-  let resolveStop = null;
+  let stopTimer = /** @type {any} */ (null);
+  let resolveStop = /** @type {any} */ (null);
 
   const getCombinedText = () => `${committedText}${currentSegmentText}`.trim();
 
@@ -100,7 +101,7 @@ export function startBrowserDictation({
     currentSegmentText = '';
   };
 
-  const finishStop = text => {
+  const finishStop = (/** @type {any} */ text) => {
     if (stopTimer) {
       clearTimeout(stopTimer);
       stopTimer = null;
@@ -110,14 +111,14 @@ export function startBrowserDictation({
     resolver?.({ text });
   };
 
-  recognition.onresult = event => {
+  recognition.onresult = (/** @type {any} */ event) => {
     if (cancelled) return;
     const collected = collectTranscript(event?.results);
     currentSegmentText = collected.text;
     onTranscript?.({ ...collected, text: getCombinedText() });
   };
 
-  recognition.onerror = event => {
+  recognition.onerror = (/** @type {any} */ event) => {
     if (cancelled) return;
     const code = String(event?.error || 'unknown');
     if (code === 'no-speech' || code === 'aborted') return;
@@ -203,7 +204,7 @@ export function startBrowserDictation({
 /**
  * 原生听写停录收尾：不调 /api/voice/summarize、不上传音频附件，直接落盘纯文本或静默退回。
  */
-export async function finalizeBrowserDictation({
+export async function finalizeBrowserDictation(/** @type {any} */ {
   dictation,
   snapshot,
   durationMs,

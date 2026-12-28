@@ -1,3 +1,4 @@
+// @ts-check
 import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
 
 export const VOICE_STREAM_SAMPLE_RATE = 16_000;
@@ -6,9 +7,9 @@ export const VOICE_STREAM_DEFAULT_CHUNK_SAMPLES = Math.round((VOICE_STREAM_SAMPL
 // 默认最多在内存保留 5 分钟 16kHz 单声道原音，直至发送成功或显式清空
 const DEFAULT_MAX_RETAINED_SAMPLES = VOICE_STREAM_SAMPLE_RATE * 60 * 5;
 
-function bytesToBase64(bytes) {
-  if (typeof Buffer === 'function') {
-    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
+function bytesToBase64(/** @type {any} */ bytes) {
+  if (typeof (/** @type {any} */ (globalThis).Buffer) === 'function') {
+    return (/** @type {any} */ (globalThis).Buffer).from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
   }
   let binary = '';
   const step = 0x8000;
@@ -18,17 +19,17 @@ function bytesToBase64(bytes) {
   return btoa(binary);
 }
 
-export function float32ToBase64(samples) {
+export function float32ToBase64(/** @type {any} */ samples) {
   const src = samples instanceof Float32Array ? samples : Float32Array.from(samples || []);
   return bytesToBase64(new Uint8Array(src.buffer, src.byteOffset, src.byteLength));
 }
 
-export function int16ToBase64(samples) {
+export function int16ToBase64(/** @type {any} */ samples) {
   const src = samples instanceof Int16Array ? samples : Int16Array.from(samples || []);
   return bytesToBase64(new Uint8Array(src.buffer, src.byteOffset, src.byteLength));
 }
 
-export function encodeSamplesToBase64(samples, format = 'pcm_f32le') {
+export function encodeSamplesToBase64(/** @type {any} */ samples, format = 'pcm_f32le') {
   if (format === 'pcm_s16le') {
     if (samples instanceof Int16Array) return int16ToBase64(samples);
     const out = new Int16Array(samples.length);
@@ -41,7 +42,7 @@ export function encodeSamplesToBase64(samples, format = 'pcm_f32le') {
   return float32ToBase64(samples);
 }
 
-async function requestStreamApi(subpath, {
+async function requestStreamApi(/** @type {any} */ subpath, /** @type {any} */ {
   method = 'GET',
   body,
   fetchImpl = globalThis.fetch,
@@ -67,7 +68,7 @@ async function requestStreamApi(subpath, {
     payload = null;
   }
   if (!res.ok) {
-    const err = new Error(payload?.message || `本地流式语音请求失败（HTTP ${res.status}）`);
+    const err = /** @type {any} */ (new Error(payload?.message || `本地流式语音请求失败（HTTP ${res.status}）`));
     err.status = res.status;
     err.code = payload?.code || 'ASR_REQUEST_FAILED';
     throw err;
@@ -75,11 +76,11 @@ async function requestStreamApi(subpath, {
   return payload;
 }
 
-export function fetchVoiceStreamStatus(opts) {
+export function fetchVoiceStreamStatus(/** @type {any} */ opts) {
   return requestStreamApi('/api/voice/stream/status', { ...opts, method: 'GET' });
 }
 
-export function prepareVoiceStreamRuntime(opts) {
+export function prepareVoiceStreamRuntime(/** @type {any} */ opts) {
   return requestStreamApi('/api/voice/stream/prepare', { ...opts, method: 'POST', body: {} });
 }
 
@@ -88,7 +89,7 @@ export function prepareVoiceStreamRuntime(opts) {
  * - 增量推送 PCM 音频分片，在 0.2s 级节奏持续回调 `onPartial(text)` / `onFinal(text)`；
  * - 最近一次录音原音始终保留在内存中直至调用 `confirmSent()`，遇瞬态异常可调用 `retryLast()` 重转避免用户重说。
  */
-export function createVoiceLocalStreamClient({
+export function createVoiceLocalStreamClient(/** @type {any} */ {
   fetchImpl = globalThis.fetch,
   doc = undefined,
   baseUrl = '',
@@ -101,15 +102,15 @@ export function createVoiceLocalStreamClient({
   onError = undefined,
   onStatus = undefined,
 } = {}) {
-  let activeSessionId = null;
-  let lastFailedSessionId = null;
+  let activeSessionId = /** @type {any} */ (null);
+  let lastFailedSessionId = /** @type {any} */ (null);
   let lastPartialText = '';
-  let retainedChunks = [];
+  let retainedChunks = /** @type {any[]} */ ([]);
   let retainedSampleCount = 0;
   let isStreaming = false;
   let pendingChain = Promise.resolve();
 
-  function setStreaming(next) {
+  function setStreaming(/** @type {any} */ next) {
     isStreaming = next;
     onStatus?.(next ? 'listening' : 'idle');
   }
@@ -119,7 +120,7 @@ export function createVoiceLocalStreamClient({
     retainedSampleCount = 0;
   }
 
-  function toTypedSamples(samples) {
+  function toTypedSamples(/** @type {any} */ samples) {
     if (chunkFormat === 'pcm_s16le') {
       if (samples instanceof Int16Array) return new Int16Array(samples);
       const src = samples || [];
@@ -133,7 +134,7 @@ export function createVoiceLocalStreamClient({
     return samples instanceof Float32Array ? new Float32Array(samples) : Float32Array.from(samples || []);
   }
 
-  function retainSamples(samples) {
+  function retainSamples(/** @type {any} */ samples) {
     const arr = toTypedSamples(samples);
     if (arr.length === 0) return arr;
     if (retainedSampleCount + arr.length > maxRetainedSamples) {
@@ -171,9 +172,9 @@ export function createVoiceLocalStreamClient({
     lastPartialText = '';
   }
 
-  async function start({ clearRetained = true, signal } = {}) {
+  async function start(/** @type {any} */ { clearRetained = true, signal } = {}) {
     if (activeSessionId) {
-      await cancel().catch(() => {});
+      await cancel().catch((/** @type {unknown} */ err) => { console.debug?.("[voice-stream]", err); });
     } else if (lastFailedSessionId) {
       const staleId = lastFailedSessionId;
       lastFailedSessionId = null;
@@ -183,7 +184,7 @@ export function createVoiceLocalStreamClient({
         fetchImpl,
         doc,
         baseUrl,
-      }).catch(() => {});
+      }).catch((/** @type {unknown} */ err) => { console.debug?.("[voice-stream]", err); });
     }
     if (clearRetained) {
       resetRetainedBuffer();
@@ -203,7 +204,7 @@ export function createVoiceLocalStreamClient({
     return data;
   }
 
-  function pushAudioChunk(samples, { record = true, signal } = {}) {
+  function pushAudioChunk(/** @type {any} */ samples, /** @type {any} */ { record = true, signal } = {}) {
     const copy = record ? retainSamples(samples) : (samples instanceof Float32Array ? samples : Float32Array.from(samples || []));
     const task = pendingChain.then(async () => {
       if (!activeSessionId) {
@@ -232,11 +233,11 @@ export function createVoiceLocalStreamClient({
       onError?.(err, { canRetry: hasRetryableAudio() });
       throw err;
     });
-    pendingChain = task.catch(() => {});
+    pendingChain = task.catch((/** @type {unknown} */ err) => { console.debug?.("[voice-stream]", err); });
     return task;
   }
 
-  async function finish({ signal } = {}) {
+  async function finish(/** @type {any} */ { signal } = {}) {
     await pendingChain;
     const sessionId = activeSessionId;
     if (!sessionId) {
@@ -284,10 +285,10 @@ export function createVoiceLocalStreamClient({
       fetchImpl,
       doc,
       baseUrl,
-    }).catch(() => ({ status: 'cancelled', empty: true, text: '' }));
+    }).catch((/** @type {unknown} */ err) => { console.debug?.("[voice-stream] cancel", err); return { status: 'cancelled', empty: true, text: '' }; });
   }
 
-  async function retryLast({ chunkSize = VOICE_STREAM_DEFAULT_CHUNK_SAMPLES, signal } = {}) {
+  async function retryLast(/** @type {any} */ { chunkSize = VOICE_STREAM_DEFAULT_CHUNK_SAMPLES, signal } = {}) {
     const snapshot = getRetainedAudio();
     if (!snapshot || snapshot.length === 0) {
       throw new Error('没有可重转的暂存录音');
@@ -301,7 +302,7 @@ export function createVoiceLocalStreamClient({
       }
       return await finish({ signal });
     } catch (err) {
-      await cancel().catch(() => {});
+      await cancel().catch((/** @type {unknown} */ err) => { console.debug?.("[voice-stream]", err); });
       throw err;
     }
   }

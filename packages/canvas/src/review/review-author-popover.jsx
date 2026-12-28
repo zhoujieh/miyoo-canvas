@@ -1,3 +1,4 @@
+// @ts-check
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Glyph } from '../ui/icons';
 import { Button, FormField, FormLayout, HStack, IconButton, Text, TextInput, VStack } from '../ui/controls';
@@ -5,7 +6,7 @@ import { PRESET_PORTRAITS } from './review-portraits.mjs';
 import { AVATAR_ACCEPT, avatarSourceOf, normalizeAuthorName } from './review-author.mjs';
 import { agentDisplayColor } from '../agents/agent-palette.mjs';
 
-export function ReviewAvatar({ name = '我', avatar, src, size = 28, className, title }) {
+export function ReviewAvatar(/** @type {any} */ { name = '我', avatar, src, size = 28, className, title }) {
   const resolvedSrc = src ?? avatarSourceOf(avatar, name);
   const [broken, setBroken] = useState(false);
 
@@ -31,7 +32,7 @@ export function ReviewAvatar({ name = '我', avatar, src, size = 28, className, 
     style={style} title={title ?? name} onError={() => setBroken(true)} />;
 }
 
-export function ReviewAuthorEditor({
+export function ReviewAuthorEditor(/** @type {any} */ {
   profile,
   onChangeName,
   onSelectPreset,
@@ -46,7 +47,7 @@ export function ReviewAuthorEditor({
 }) {
   const [internalError, setInternalError] = useState('');
   const [uploading, setUploading] = useState(false);
-  const fileInputRef = useRef(null);
+  const fileInputRef = useRef(/** @type {any} */ (null));
   const avatarGroupId = useId();
   const name = normalizeAuthorName(profile?.name, defaultName);
   const avatar = profile?.avatar;
@@ -54,7 +55,7 @@ export function ReviewAuthorEditor({
   const error = controlledError !== undefined ? controlledError : internalError;
   const setError = onErrorChange ?? setInternalError;
 
-  async function handleFileChange(event) {
+  async function handleFileChange(/** @type {any} */ event) {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file || !onUploadFile) return;
@@ -63,7 +64,7 @@ export function ReviewAuthorEditor({
     try {
       await onUploadFile(file);
     } catch (failure) {
-      setError(failure?.message || '头像上传失败');
+      setError(/** @type {any} */ (failure)?.message || '头像上传失败');
     } finally {
       setUploading(false);
     }
@@ -113,7 +114,7 @@ export function ReviewAuthorEditor({
           <span className="global-settings-field-label">昵称</span>
           <TextInput size="lg" width="100%" label="昵称" isLabelHidden
             value={nameValue} placeholder={defaultName} isDisabled={disabled}
-            onChange={value => onChangeName?.(value)} />
+            onChange={(/** @type {any} */ value) => onChangeName?.(value)} />
         </div>
         <div className="global-settings-row global-settings-row--avatar">
           <span className="global-settings-field-label">头像</span>
@@ -127,7 +128,7 @@ export function ReviewAuthorEditor({
       <FormLayout>
         <TextInput size="lg" width="100%" label="昵称"
           value={nameValue} placeholder={defaultName} isDisabled={disabled}
-          onChange={value => onChangeName?.(value)} />
+          onChange={(/** @type {any} */ value) => onChangeName?.(value)} />
         <FormField label="头像" inputID={avatarGroupId} isGroupLabel width="100%"
           status={error ? { type: 'error', message: error } : undefined}>
           {portraitGrid}
