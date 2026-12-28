@@ -1,6 +1,16 @@
+// @ts-check
 import React, { useState } from 'react';
-import { Badge, Button, IconButton, SegmentedControl, SegmentedControlItem, TextArea, TextInput, Tooltip } from '../ui/controls';
-import { Glyph } from '../ui/icons';
+import {
+  Badge as RawBadge,
+  Button as RawButton,
+  IconButton as RawIconButton,
+  SegmentedControl,
+  SegmentedControlItem,
+  TextArea as RawTextArea,
+  TextInput as RawTextInput,
+  Tooltip,
+} from '../ui/controls';
+import { Glyph as RawGlyph } from '../ui/icons';
 import {
   SCOPE_STATUS_LABELS,
   STAGE_LABELS,
@@ -8,11 +18,25 @@ import {
   draftFromBoard,
 } from './requirement-board-model.mjs';
 
+const Badge = /** @type {import('react').ComponentType<any>} */ (RawBadge);
+const Button = /** @type {import('react').ComponentType<any>} */ (RawButton);
+const IconButton = /** @type {import('react').ComponentType<any>} */ (RawIconButton);
+const TextArea = /** @type {import('react').ComponentType<any>} */ (RawTextArea);
+const TextInput = /** @type {import('react').ComponentType<any>} */ (RawTextInput);
+const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
+
 const STAGE_KEYS = Object.keys(STAGE_LABELS);
 const SCOPE_STATUS_KEYS = Object.keys(SCOPE_STATUS_LABELS);
 
 /**
  * 需求看板轻量就地编辑器：维护标题、迭代、阶段、摘要、背景及范围项。
+ * @param {{
+ *   board?: any,
+ *   fallbackTitle?: string,
+ *   saving?: boolean,
+ *   onSave?: ((payload: any) => Promise<any>) | null,
+ *   onCancel?: (() => void) | null,
+ * }} props
  */
 export function RequirementBoardEditor({
   board = null,
@@ -24,15 +48,17 @@ export function RequirementBoardEditor({
   const [draft, setDraft] = useState(() => draftFromBoard(board, fallbackTitle));
   const [formError, setFormError] = useState('');
 
+  /** @param {string} key @param {any} value */
   const updateField = (key, value) => {
     setDraft(prev => ({ ...prev, [key]: value }));
     if (formError) setFormError('');
   };
 
+  /** @param {number} index @param {Record<string, any>} patch */
   const updateScopeItem = (index, patch) => {
     setDraft(prev => ({
       ...prev,
-      scopeItems: prev.scopeItems.map((item, idx) => (idx === index ? { ...item, ...patch } : item)),
+      scopeItems: prev.scopeItems.map((/** @type {any} */ item, /** @type {number} */ idx) => (idx === index ? { ...item, ...patch } : item)),
     }));
   };
 
@@ -46,13 +72,15 @@ export function RequirementBoardEditor({
     }));
   };
 
+  /** @param {number} index */
   const removeScopeItem = index => {
     setDraft(prev => ({
       ...prev,
-      scopeItems: prev.scopeItems.filter((_, idx) => idx !== index),
+      scopeItems: prev.scopeItems.filter((/** @type {any} */ _, /** @type {number} */ idx) => idx !== index),
     }));
   };
 
+  /** @param {any} event */
   const handleSubmit = async event => {
     event?.preventDefault?.();
     if (!String(draft.title ?? '').trim()) {
@@ -75,7 +103,7 @@ export function RequirementBoardEditor({
           width="100%"
           value={draft.title}
           placeholder="例如：订单详情页改版"
-          onChange={value => updateField('title', value)}
+          onChange={(/** @type {string} */ value) => updateField('title', value)}
         />
         <TextInput
           label="迭代"
@@ -83,7 +111,7 @@ export function RequirementBoardEditor({
           width="100%"
           value={draft.iteration}
           placeholder="例如：v0.18"
-          onChange={value => updateField('iteration', value)}
+          onChange={(/** @type {string} */ value) => updateField('iteration', value)}
         />
       </div>
 
@@ -93,7 +121,7 @@ export function RequirementBoardEditor({
           size="sm"
           label="选择需求阶段"
           value={draft.stage}
-          onChange={value => updateField('stage', value)}
+          onChange={(/** @type {string} */ value) => updateField('stage', value)}
         >
           {STAGE_KEYS.map(key => (
             <SegmentedControlItem key={key} value={key} label={STAGE_LABELS[key].label} />
@@ -107,7 +135,7 @@ export function RequirementBoardEditor({
         width="100%"
         value={draft.summary}
         placeholder="一句话说明核心目标"
-        onChange={value => updateField('summary', value)}
+        onChange={(/** @type {string} */ value) => updateField('summary', value)}
       />
 
       <TextArea
@@ -117,7 +145,7 @@ export function RequirementBoardEditor({
         rows={3}
         value={draft.background}
         placeholder="背景、痛点或关键约束"
-        onChange={value => updateField('background', value)}
+        onChange={(/** @type {string} */ value) => updateField('background', value)}
       />
 
       <div className="req-board-section">
@@ -130,7 +158,7 @@ export function RequirementBoardEditor({
             onClick={addScopeItem}
           />
         </div>
-        {draft.scopeItems.map((item, idx) => (
+        {draft.scopeItems.map((/** @type {any} */ item, /** @type {number} */ idx) => (
           <div key={item.id ?? idx} className="req-board-editor-scope-item">
             <div className="req-board-editor-scope-head">
               <div className="req-board-editor-scope-input">
@@ -141,7 +169,7 @@ export function RequirementBoardEditor({
                   width="100%"
                   value={item.title}
                   placeholder="范围标题"
-                  onChange={value => updateScopeItem(idx, { title: value })}
+                  onChange={(/** @type {string} */ value) => updateScopeItem(idx, { title: value })}
                 />
               </div>
               <Tooltip content="移除" placement="above" alignment="end" hasHoverIndication={false}>
@@ -161,13 +189,13 @@ export function RequirementBoardEditor({
               width="100%"
               value={item.summary}
               placeholder="简短说明（可选）"
-              onChange={value => updateScopeItem(idx, { summary: value })}
+              onChange={(/** @type {string} */ value) => updateScopeItem(idx, { summary: value })}
             />
             <SegmentedControl
               size="sm"
               label={`范围 ${idx + 1} 状态`}
               value={item.status || 'planned'}
-              onChange={value => updateScopeItem(idx, { status: value })}
+              onChange={(/** @type {string} */ value) => updateScopeItem(idx, { status: value })}
             >
               {SCOPE_STATUS_KEYS.map(key => (
                 <SegmentedControlItem key={key} value={key} label={SCOPE_STATUS_LABELS[key].label} />

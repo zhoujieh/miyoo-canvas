@@ -1,5 +1,6 @@
+// @ts-check
 import React, { useState } from 'react';
-import { Badge, StatusDot } from '../ui/controls';
+import { Badge as RawBadge, StatusDot as RawStatusDot } from '../ui/controls';
 import { AnimatePresence, MOTION_DURATION, MOTION_EASE, motion, useReducedMotion } from '../ui/motion';
 import {
   REFERENCE_KIND_LABELS,
@@ -8,12 +9,16 @@ import {
   toDotVariant,
 } from './requirement-board-model.mjs';
 
+const Badge = /** @type {import('react').ComponentType<any>} */ (RawBadge);
+const StatusDot = /** @type {import('react').ComponentType<any>} */ (RawStatusDot);
+
+/** @param {{ item: any }} props */
 function TrackingItemRow({ item }) {
   const [expanded, setExpanded] = useState(false);
   const reduced = Boolean(useReducedMotion());
-  const transition = reduced
+  const transition = /** @type {any} */ (reduced
     ? { duration: MOTION_DURATION.reduced }
-    : { duration: expanded ? MOTION_DURATION.base : MOTION_DURATION.exit, ease: expanded ? MOTION_EASE.inOut : MOTION_EASE.in };
+    : { duration: expanded ? MOTION_DURATION.base : MOTION_DURATION.exit, ease: expanded ? MOTION_EASE.inOut : MOTION_EASE.in });
 
   return (
     <article className="req-board-item-card" data-testid={`req-tracking-${item.id}`}>
@@ -55,12 +60,13 @@ function TrackingItemRow({ item }) {
 
 /**
  * 需求看板「埋点与资料」视图：埋点按状态分组可展开口径明细，资料链接优先内置网页文档打开。
+ * @param {{ board: any, canUseDocsBrowser?: boolean, onOpenReference?: ((url: string, title?: string) => void) | null }} props
  */
 export function RequirementBoardTracking({ board, onOpenReference }) {
   const groups = groupTrackingByStatus(board?.tracking ?? []);
   const references = (Array.isArray(board?.references) ? board.references : [])
-    .map(ref => ({ ...ref, safeUrl: safeReferenceUrl(ref.url) }))
-    .filter(ref => Boolean(ref.safeUrl));
+    .map((/** @type {any} */ ref) => ({ ...ref, safeUrl: safeReferenceUrl(ref.url) }))
+    .filter((/** @type {any} */ ref) => Boolean(ref.safeUrl));
 
   return (
     <div className="req-board-body" data-testid="req-board-tracking">
@@ -73,7 +79,7 @@ export function RequirementBoardTracking({ board, onOpenReference }) {
               <span className="req-board-meta">{group.items.length}</span>
             </div>
             <div className="req-board-tracking-list">
-              {group.items.map(item => <TrackingItemRow key={item.id} item={item} />)}
+              {group.items.map((/** @type {any} */ item) => <TrackingItemRow key={item.id} item={item} />)}
             </div>
           </section>
         ))}
@@ -82,7 +88,7 @@ export function RequirementBoardTracking({ board, onOpenReference }) {
           <section className="req-board-section">
             <h3 className="req-board-section-title">关联资料</h3>
             <div className="req-board-ref-list">
-              {references.map(ref => (
+              {references.map((/** @type {any} */ ref) => (
                 <button
                   key={ref.id}
                   type="button"

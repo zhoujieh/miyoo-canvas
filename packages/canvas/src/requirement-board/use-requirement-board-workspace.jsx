@@ -1,3 +1,4 @@
+// @ts-check
 import React, { useCallback, useMemo } from 'react';
 import { DOCS_BROWSER_PANE_KIND } from '../docs-browser/docs-browser-model.mjs';
 import { registerDocsBrowserExtension, resolveAddablePaneItems } from '../docs-browser/register-docs-browser';
