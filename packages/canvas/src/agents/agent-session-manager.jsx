@@ -1,3 +1,4 @@
+// @ts-check
 import React, { useCallback, useMemo, useState } from 'react';
 import { Button, IconButton, Text, Tooltip } from '../ui/controls';
 import { Glyph } from '../ui/icons';
@@ -5,7 +6,7 @@ import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
 
 const UNGROUPED_LABEL = '项目默认';
 
-export function connectionModeLabel(agent) {
+export function connectionModeLabel(/** @type {any} */ agent) {
   if (agent?.launching) return agent.action === 'thinking' ? '思考中' : '启动中';
   if (agent?.working && agent.action !== 'done' && agent.action !== 'idle') return '修改中';
   return '';
@@ -18,8 +19,8 @@ export function connectionModeLabel(agent) {
  * - `bindGroup`: 改绑指定场景（或项目默认）到已有会话；
  * - `unlinkSession`: 从画布断开/移除（仅解绑，不删 Orca 聊天）。
  */
-export function useAgentSessionActions({ onNotify = null } = {}) {
-  const [candidates, setCandidates] = useState([]);
+export function useAgentSessionActions(/** @type {any} */ { onNotify = null } = {}) {
+  const [candidates, setCandidates] = useState(/** @type {any[]} */ ([]));
   const [loadingCandidates, setLoadingCandidates] = useState(false);
   const [candidatesError, setCandidatesError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -29,7 +30,7 @@ export function useAgentSessionActions({ onNotify = null } = {}) {
     setCandidatesError('');
     try {
       const response = await fetch(projectUrl('/api/agents/orca-candidates'));
-      const data = await response.json().catch(() => ({}));
+      const data = await response.json().catch((/** @type {unknown} */ err) => { console.debug?.('[agent-session] 解析 JSON 失败', err); return {}; });
       if (!response.ok || data.ok === false) {
         setCandidates([]);
         setCandidatesError(data.message || '无法读取本机 Orca 会话列表');
@@ -47,7 +48,7 @@ export function useAgentSessionActions({ onNotify = null } = {}) {
     }
   }, []);
 
-  const linkSessions = useCallback(async ({ agentIds = [], groupId = null } = {}) => {
+  const linkSessions = useCallback(async (/** @type {any} */ { agentIds = [], groupId = null } = {}) => {
     if (!agentIds.length) return false;
     setBusy(true);
     try {
@@ -56,7 +57,7 @@ export function useAgentSessionActions({ onNotify = null } = {}) {
         headers: withPageTokenHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ agentIds, groupId }),
       });
-      const data = await response.json().catch(() => ({}));
+      const data = await response.json().catch((/** @type {unknown} */ err) => { console.debug?.('[agent-session] 解析 JSON 失败', err); return {}; });
       if (!response.ok || data.ok === false) {
         onNotify?.(data.message || '关联会话失败');
         return false;
@@ -71,7 +72,7 @@ export function useAgentSessionActions({ onNotify = null } = {}) {
     }
   }, [onNotify]);
 
-  const bindGroup = useCallback(async ({ agentId = null, groupId = null } = {}) => {
+  const bindGroup = useCallback(async (/** @type {any} */ { agentId = null, groupId = null } = {}) => {
     setBusy(true);
     try {
       const response = await fetch(projectUrl('/api/agents/sessions/bind'), {
@@ -79,7 +80,7 @@ export function useAgentSessionActions({ onNotify = null } = {}) {
         headers: withPageTokenHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ agentId, groupId }),
       });
-      const data = await response.json().catch(() => ({}));
+      const data = await response.json().catch((/** @type {unknown} */ err) => { console.debug?.('[agent-session] 解析 JSON 失败', err); return {}; });
       if (!response.ok || data.ok === false) {
         onNotify?.(data.message || '改绑场景失败');
         return false;
@@ -94,7 +95,7 @@ export function useAgentSessionActions({ onNotify = null } = {}) {
     }
   }, [onNotify]);
 
-  const unlinkSession = useCallback(async agentId => {
+  const unlinkSession = useCallback(async (/** @type {any} */ agentId) => {
     if (!agentId) return false;
     setBusy(true);
     try {
@@ -103,7 +104,7 @@ export function useAgentSessionActions({ onNotify = null } = {}) {
         headers: withPageTokenHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ agentId }),
       });
-      const data = await response.json().catch(() => ({}));
+      const data = await response.json().catch((/** @type {unknown} */ err) => { console.debug?.('[agent-session] 解析 JSON 失败', err); return {}; });
       if (!response.ok || data.ok === false) {
         onNotify?.(data.message || '断开会话失败');
         return false;
@@ -134,7 +135,7 @@ export function useAgentSessionActions({ onNotify = null } = {}) {
  * 场景改绑行内选择器：展示可选场景及「项目默认」，点击直接改绑该会话到对应场景。
  */
 /** @public */
-export function AgentGroupBindMenu({
+export function AgentGroupBindMenu(/** @type {any} */ {
   agent,
   groups = [],
   busy = false,
@@ -143,7 +144,7 @@ export function AgentGroupBindMenu({
 }) {
   const boundSet = new Set(Array.isArray(agent?.groupIds) ? agent.groupIds : []);
   const options = [
-    ...groups.filter(g => g?.id && !String(g.id).startsWith(':')).map(g => ({ id: g.id, title: g.title || g.id })),
+    ...groups.filter((/** @type {any} */ g) => g?.id && !String(g.id).startsWith(':')).map((/** @type {any} */ g) => ({ id: g.id, title: g.title || g.id })),
     { id: null, title: UNGROUPED_LABEL },
   ];
   return (
@@ -178,10 +179,10 @@ export function AgentGroupBindMenu({
 /**
  * 过滤掉已关联（alreadyLinked === true）或已存在于当前画布已连接列表中的候选会话。
  */
-export function filterLinkableCandidates(candidates = [], linkedAgentIds = []) {
+export function filterLinkableCandidates(/** @type {any} */ candidates = [], /** @type {any} */ linkedAgentIds = []) {
   const linkedSet = new Set((linkedAgentIds ?? []).filter(Boolean));
   return (candidates ?? []).filter(
-    item => item?.agentId && item.alreadyLinked !== true && !linkedSet.has(item.agentId),
+    (/** @type {any} */ item) => item?.agentId && item.alreadyLinked !== true && !linkedSet.has(item.agentId),
   );
 }
 
@@ -189,7 +190,7 @@ export function filterLinkableCandidates(candidates = [], linkedAgentIds = []) {
  * 二级视图「关联已有会话」面板：与「选择模型」保持一致的二级交互，
  * 严格过滤已关联会话、去掉底层模式文案、单选确认绑定到当前场景。
  */
-export function AgentLinkSessionsPanel({
+export function AgentLinkSessionsPanel(/** @type {any} */ {
   candidates = [],
   linkedAgentIds = [],
   loading = false,
@@ -200,7 +201,7 @@ export function AgentLinkSessionsPanel({
   onLink,
   onClose,
 }) {
-  const [selectedId, setSelectedId] = useState(null);
+  const [selectedId, setSelectedId] = useState(/** @type {any} */ (null));
   const normalizedTargetGroup = currentGroupId && !String(currentGroupId).startsWith(':') ? currentGroupId : null;
   const targetLabel = normalizedTargetGroup ? (currentGroupTitle || normalizedTargetGroup) : UNGROUPED_LABEL;
 
@@ -208,7 +209,7 @@ export function AgentLinkSessionsPanel({
     () => filterLinkableCandidates(candidates, linkedAgentIds),
     [candidates, linkedAgentIds],
   );
-  const effectiveSelectedId = selectedId && availableCandidates.some(item => item.agentId === selectedId)
+  const effectiveSelectedId = selectedId && availableCandidates.some((/** @type {any} */ item) => item.agentId === selectedId)
     ? selectedId
     : null;
 
@@ -247,7 +248,7 @@ export function AgentLinkSessionsPanel({
           </div>
         ) : (
           <div className="agent-link-panel-list" role="radiogroup" aria-label="可关联的 Orca 会话">
-            {availableCandidates.map(item => {
+            {availableCandidates.map((/** @type {any} */ item) => {
               const selected = effectiveSelectedId === item.agentId;
               const title = item.title || item.provider || item.agentId;
               const subtitle = [

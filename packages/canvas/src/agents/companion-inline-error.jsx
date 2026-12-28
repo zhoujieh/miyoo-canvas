@@ -1,3 +1,4 @@
+// @ts-check
 import React, { useEffect, useMemo, useState } from 'react';
 import { Button, IconButton } from '../ui/controls';
 import { Glyph } from '../ui/icons';
@@ -18,14 +19,14 @@ const TERMINAL_BATCH_STATUSES = new Set([
 /**
  * 统一判断是否为页面令牌无效/缺失错误码。
  */
-export function isPageTokenErrorCode(code) {
+export function isPageTokenErrorCode(/** @type {any} */ code) {
   return code === 'PAGE_TOKEN_INVALID' || code === 'PAGE_TOKEN_REQUIRED';
 }
 
 /**
  * 归一化发送回调返回值与捕获异常为 `{ ok, message, code }`。
  */
-export function resolveSubmitOutcome(result, capturedError = null, fallbackMessage = '发送失败，请稍后重试') {
+export function resolveSubmitOutcome(/** @type {any} */ result, /** @type {any} */ capturedError = null, fallbackMessage = '发送失败，请稍后重试') {
   if (typeof result === 'function') throw new TypeError('resolveSubmitOutcome 须传入已 await 的结果而非函数回调');
   const ok = typeof result === 'object' && result !== null ? result.ok !== false : result !== false;
   if (ok) return { ok: true, message: '', code: null };
@@ -39,9 +40,9 @@ export function resolveSubmitOutcome(result, capturedError = null, fallbackMessa
 /**
  * 从 `pendingLaunchConfig`（AgentPickerPopover `create` 视图实时选型）构建带 brand/name 的展示对象。
  */
-export function buildPendingLaunchDisplayAgent(pendingLaunchConfig, launchState) {
+export function buildPendingLaunchDisplayAgent(/** @type {any} */ pendingLaunchConfig, /** @type {any} */ launchState) {
   if (!pendingLaunchConfig?.agent) return null;
-  const found = (launchState?.agents ?? []).find(a => a?.id === pendingLaunchConfig.agent);
+  const found = (launchState?.agents ?? []).find((/** @type {any} */ a) => a?.id === pendingLaunchConfig.agent);
   return {
     agentId: null,
     brand: found?.brand ?? pendingLaunchConfig.agent,
@@ -53,7 +54,7 @@ export function buildPendingLaunchDisplayAgent(pendingLaunchConfig, launchState)
 /**
  * 从 BotDescriptor 构造输入框触发按钮与派发链路共用的目标对象（`agentId` 与服务端 `bot.id` 对齐）。
  */
-export function buildSelectedBotDisplayAgent(bot, { pathname } = {}) {
+export function buildSelectedBotDisplayAgent(/** @type {any} */ bot, /** @type {any} */ { pathname } = {}) {
   if (!bot || typeof bot !== 'object') return null;
   const id = typeof (bot.botId ?? bot.id) === 'string' ? String(bot.botId ?? bot.id).trim() : '';
   if (!id) return null;
@@ -78,7 +79,7 @@ export function buildSelectedBotDisplayAgent(bot, { pathname } = {}) {
 /**
  * 解析当前场景的默认在线 Bot 展示对象与在线 Bot 数量（受控关闭时跳过默认回退）。
  */
-export function useDefaultBotTarget({ launchState = null, storage = null, sceneId = null, enabled = true } = {}) {
+export function useDefaultBotTarget(/** @type {any} */ { launchState = null, storage = null, sceneId = null, enabled = true } = {}) {
   const botGroupId = sceneId && !String(sceneId).startsWith(':') ? sceneId : null;
   const botScopeKey = useMemo(() => resolveBotScopeKey(null, botGroupId), [botGroupId]);
   const onlineBotCount = useMemo(
@@ -102,7 +103,7 @@ export function useDefaultBotTarget({ launchState = null, storage = null, sceneI
 /**
  * 若存在有效的待拉起配置 `pendingLaunchConfig`，先拉起新会话并返回新 `agentId`（失败返回错误对象）。
  */
-export async function launchPendingConfigIfNeeded({
+export async function launchPendingConfigIfNeeded(/** @type {any} */ {
   pendingLaunchConfig,
   onConfirmLaunch,
   groupId = null,
@@ -131,7 +132,7 @@ export async function launchPendingConfigIfNeeded({
 /**
  * 执行一次随行 AI 追问提交并统一处理错误状态、草稿字段剥离与发送后收起逻辑。
  */
-export async function runCompanionFollowUpSubmit({
+export async function runCompanionFollowUpSubmit(/** @type {any} */ {
   followText,
   targetAgentId = null,
   onSendFollowUp,
@@ -156,7 +157,7 @@ export async function runCompanionFollowUpSubmit({
       preferredMcps: selectedMcps,
       pendingStyleItemIds: state.pendingStyleItemIds ?? emptyList,
       ...(targetAgentId ? { targetAgentId } : {}),
-      onError: err => { capturedError = err; },
+      onError: (/** @type {any} */ err) => { capturedError = err; },
     });
   } catch (err) {
     capturedError = err;
@@ -205,7 +206,7 @@ export async function runCompanionFollowUpSubmit({
  * - 发送失败/续签失败时留在操作处，绝不自动消失；
  * - 支持「重试」、令牌失效时的「刷新页面」以及手动关闭。
  */
-export function CompanionInlineError({
+export function CompanionInlineError(/** @type {any} */ {
   message = '',
   code = null,
   disabled = false,
@@ -214,8 +215,8 @@ export function CompanionInlineError({
   onDismiss = null,
 }) {
   if (!message) return null;
-  const handlePointerDown = stopPointerDown ? event => event.stopPropagation() : undefined;
-  const handleActionClick = fn => event => {
+  const handlePointerDown = stopPointerDown ? (/** @type {any} */ event) => event.stopPropagation() : undefined;
+  const handleActionClick = (/** @type {any} */ fn) => (/** @type {any} */ event) => {
     if (stopPointerDown) event.stopPropagation();
     fn();
   };
@@ -271,7 +272,7 @@ export function CompanionInlineError({
 /**
  * SSE `thread-stream` 终态事件偶发丢失时，借 `changes` 批次落终态自动回拉快照对齐并清理残留转圈。
  */
-export function useTerminalBatchStreamSync({
+export function useTerminalBatchStreamSync(/** @type {any} */ {
   batches,
   sceneId,
   agentId = null,
@@ -314,7 +315,7 @@ const VERIFY_CONFIRM_COPY = '请确认此改动是否验收通过？';
 /**
  * 会话卡内单条改动项的「回到现场 / 验收通过」操作行。
  */
-export function ChangeItemActionRow({ item, onRestoreAnchor, onVerifyItem }) {
+export function ChangeItemActionRow(/** @type {any} */ { item, onRestoreAnchor, onVerifyItem }) {
   const [verifying, setVerifying] = useState(false);
   const isDone = item.status === 'done' || item.status === 'replied';
   return (
@@ -343,7 +344,7 @@ export function ChangeItemActionRow({ item, onRestoreAnchor, onVerifyItem }) {
             label="验收通过"
             isLoading={verifying}
             data-testid="companion-verify-item"
-            onClick={async event => {
+            onClick={async (/** @type {any} */ event) => {
               event.stopPropagation();
               if (verifying) return;
               setVerifying(true);

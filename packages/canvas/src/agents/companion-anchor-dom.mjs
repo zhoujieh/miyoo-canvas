@@ -1,3 +1,4 @@
+// @ts-check
 import { deriveBoardPointFromAnchor } from '@miyoo/schema/element-anchor';
 import { PIN_DROP_CENTER_OFFSET, canvasAnchorStore, projectBoardRectToScreen } from '../canvas/canvas-anchor-store.mjs';
 import { canvasCameraStore, worldRectToScreen, worldToScreen } from '../canvas/canvas-camera-store.mjs';
@@ -5,12 +6,12 @@ import { COMPANION_ANCHOR_KINDS, isSceneLevelAvatarPin, resolveActiveTargetPinSu
 /** @public */
 export { isSceneLevelAvatarPin, resolveActiveTargetPinSuppression };
 
-function escapeAttr(value) {
+function escapeAttr(/** @type {any} */ value) {
   const str = String(value ?? '');
   return typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(str) : str.replace(/"/g, '\\"');
 }
 
-function toPlainRect(rect) {
+function toPlainRect(/** @type {any} */ rect) {
   if (!rect || typeof rect !== 'object') return null;
   const left = Number(rect.left ?? rect.x);
   const top = Number(rect.top ?? rect.y);
@@ -20,7 +21,7 @@ function toPlainRect(rect) {
   return { left, top, right: left + width, bottom: top + height, width, height };
 }
 
-function unionRects(rects) {
+function unionRects(/** @type {any} */ rects) {
   let left = Infinity;
   let top = Infinity;
   let right = -Infinity;
@@ -37,11 +38,11 @@ function unionRects(rects) {
   return { left, top, right, bottom, width: right - left, height: bottom - top };
 }
 
-function createCoalescedFrame(callback, {
-  scheduleFrame = cb => requestAnimationFrame(cb),
-  cancelFrame = id => cancelAnimationFrame(id),
+function createCoalescedFrame(/** @type {any} */ callback, /** @type {any} */ {
+  scheduleFrame = (/** @type {any} */ cb) => requestAnimationFrame(cb),
+  cancelFrame = (/** @type {any} */ id) => cancelAnimationFrame(id),
 } = {}) {
-  let rafId = null;
+  let rafId = /** @type {any} */ (null);
   let disposed = false;
   return {
     schedule() {
@@ -65,9 +66,9 @@ function createCoalescedFrame(callback, {
  * 将画布世界坐标 `(worldX, worldY)` 通过相机 Store 或 `.canvas-plane` CSS 变量投影到屏幕坐标。
  */
 export function projectWorldPointToScreen(
-  worldPoint,
+  /** @type {any} */ worldPoint,
   plane = typeof document !== 'undefined' ? document.querySelector('.canvas-plane') : null,
-  { camera = null, planeRect = null } = {},
+  /** @type {any} */ { camera = null, planeRect = null } = {},
 ) {
   if (!worldPoint || !Number.isFinite(worldPoint.x) || !Number.isFinite(worldPoint.y)) return null;
   const rect = planeRect ?? plane?.getBoundingClientRect?.() ?? null;
@@ -77,16 +78,16 @@ export function projectWorldPointToScreen(
     return pt ? { x: Math.round(pt.x), y: Math.round(pt.y) } : null;
   }
   if (!plane) return null;
-  const camX = parseFloat(plane.style?.getPropertyValue?.('--miyoo-camera-x')) || 0;
-  const camY = parseFloat(plane.style?.getPropertyValue?.('--miyoo-camera-y')) || 0;
-  const zoom = parseFloat(plane.style?.getPropertyValue?.('--miyoo-camera-zoom')) || 1;
+  const camX = parseFloat(/** @type {HTMLElement} */ (plane).style?.getPropertyValue?.('--miyoo-camera-x')) || 0;
+  const camY = parseFloat(/** @type {HTMLElement} */ (plane).style?.getPropertyValue?.('--miyoo-camera-y')) || 0;
+  const zoom = parseFloat(/** @type {HTMLElement} */ (plane).style?.getPropertyValue?.('--miyoo-camera-zoom')) || 1;
   return {
     x: Math.round(rect.left + camX + worldPoint.x * zoom),
     y: Math.round(rect.top + camY + worldPoint.y * zoom),
   };
 }
 
-function measureCommentDraftPoint(draft, bridges, { anchorStore = null, camera = null, planeRect = null } = {}) {
+function measureCommentDraftPoint(/** @type {any} */ draft, /** @type {any} */ bridges, /** @type {any} */ { anchorStore = null, camera = null, planeRect = null } = {}) {
   const boardId = draft?.anchor?.scene;
   if (!boardId) return null;
   const anchored = bridges?.get?.(boardId)?.anchorPoints?.[draft.id];
@@ -127,11 +128,11 @@ function measureCommentDraftPoint(draft, bridges, { anchorStore = null, camera =
  * 采集左侧场景菜单中当前场景行的可见 DOM 矩形（优先按 data-scene-order-id 命中，回退 aria-current="true"），
  * 并校验在 `#desktop-scenes` 可见范围内。
  */
-export function measureSceneNavItemRect(sceneId, doc = typeof document !== 'undefined' ? document : null) {
+export function measureSceneNavItemRect(/** @type {any} */ sceneId, doc = typeof document !== 'undefined' ? document : null) {
   if (!doc) return null;
-  const panel = doc.querySelector?.('#desktop-scenes:not([inert]):not([hidden])')
+  const panel = /** @type {any} */ (doc.querySelector?.('#desktop-scenes:not([inert]):not([hidden])')
     ?? doc.querySelector?.('.desktop-panel--left:not([inert]):not([hidden])')
-    ?? null;
+    ?? null);
   if (!panel || panel.inert || panel.hidden || panel.hasAttribute?.('inert') || panel.hasAttribute?.('hidden')) {
     return null;
   }
@@ -174,10 +175,10 @@ export function measureSceneNavItemRect(sceneId, doc = typeof document !== 'unde
 /**
  * 生成锚点几何签名，避免坐标未变化时重复派发 SET_ANCHOR。
  */
-export function companionAnchorSignature(anchor) {
+export function companionAnchorSignature(/** @type {any} */ anchor) {
   if (!anchor || typeof anchor !== 'object') return '';
-  const fmtRect = r => (r ? `${Math.round(r.left ?? 0)},${Math.round(r.top ?? 0)},${Math.round(r.width ?? 0)},${Math.round(r.height ?? 0)}` : '');
-  const fmtPt = p => (p ? `${Math.round(p.x ?? 0)},${Math.round(p.y ?? 0)}` : '');
+  const fmtRect = (/** @type {any} */ r) => (r ? `${Math.round(r.left ?? 0)},${Math.round(r.top ?? 0)},${Math.round(r.width ?? 0)},${Math.round(r.height ?? 0)}` : '');
+  const fmtPt = (/** @type {any} */ p) => (p ? `${Math.round(p.x ?? 0)},${Math.round(p.y ?? 0)}` : '');
   return [
     anchor.kind ?? '',
     anchor.sceneId ?? '',
@@ -198,7 +199,7 @@ export function companionAnchorSignature(anchor) {
 /**
  * 判断是否需要派发 SET_ANCHOR（仅在签名真正变化时派发，严禁因 autoExpand 恒为 true 反复派发导致 React #185）。
  */
-export function shouldSyncCompanionAnchor({
+export function shouldSyncCompanionAnchor(/** @type {any} */ {
   nextSig = '',
   lastSig = '',
   anchor = null,
@@ -228,7 +229,7 @@ export function shouldSyncCompanionAnchor({
   };
 }
 
-function normalizeElementPoint(rect, viewport) {
+function normalizeElementPoint(/** @type {any} */ rect, /** @type {any} */ viewport) {
   if (!rect || !viewport || !(viewport.w > 0) || !(viewport.h > 0)) return null;
   if (![rect.x, rect.y, rect.w, rect.h].every(Number.isFinite)) return null;
   return {
@@ -240,7 +241,7 @@ function normalizeElementPoint(rect, viewport) {
 /**
  * 判断给定屏幕坐标是否位于任意统一头像钉中心 `radius` 像素范围内。
  */
-export function isPointNearUnifiedPin(point, pinPoints = [], radius = 48) {
+export function isPointNearUnifiedPin(/** @type {any} */ point, /** @type {any} */ pinPoints = [], radius = 48) {
   if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return false;
   if (!Array.isArray(pinPoints) || !pinPoints.length) return false;
   for (const pin of pinPoints) {
@@ -262,7 +263,7 @@ export function isPointNearUnifiedPin(point, pinPoints = [], radius = 48) {
  * ⑤ 新建场景失焦、0 画板空场景或显式场景入口（SCENE_CREATED / EMPTY_SCENE）；
  * 其余情况返回 null 优雅隐藏。
  */
-export function measureDomAnchor({
+export function measureDomAnchor(/** @type {any} */ {
   currentSceneId,
   sceneBoards = [],
   selectedBoardIds = [],
@@ -406,7 +407,7 @@ export function measureDomAnchor({
   // 5) 选中单块或多块画板：所选画板均已有画板级头像气泡时让位不重叠
   if (selectedBoardIds.length > 0) {
     if (hasActiveBoardPin) return null;
-    const rects = selectedBoardIds.map(id => {
+    const rects = selectedBoardIds.map((/** @type {any} */ id) => {
       if (anchorStore && camera && resolvedPlaneRect) {
         const projected = anchorStore.projectBoardToScreen(id, camera, resolvedPlaneRect);
         if (projected) return projected;
@@ -457,7 +458,7 @@ export function readCompanionViewportRect() {
   return { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
 }
 
-function readChromeElementRect(selector, doc) {
+function readChromeElementRect(/** @type {any} */ selector, /** @type {any} */ doc) {
   if (!doc) return null;
   const node = doc.querySelector(selector);
   if (!node) return null;
@@ -482,7 +483,7 @@ export function readCompanionChromeRects(doc = typeof document !== 'undefined' ?
  * - 优先使用 `canvasAnchorStore` + `camera` + `planeRect` 纯代数投影（**零 `querySelectorAll` / 零 Reflow**）；
  * - 仅在未传入或未同步 `anchorStore` 时回退 DOM 查询（供纯 DOM 单测兼容）。
  */
-export function collectCompanionLiveObstacles(anchor = null, docOrOptions = typeof document !== 'undefined' ? document : null) {
+export function collectCompanionLiveObstacles(/** @type {any} */ anchor = null, /** @type {any} */ docOrOptions = typeof document !== 'undefined' ? document : null) {
   const isOptionsObj = Boolean(
     docOrOptions && typeof docOrOptions === 'object'
     && ('anchorStore' in docOrOptions || 'camera' in docOrOptions || 'planeRect' in docOrOptions || 'doc' in docOrOptions),
@@ -496,7 +497,7 @@ export function collectCompanionLiveObstacles(anchor = null, docOrOptions = type
 
   const activeBoardIds = new Set();
   if (anchor?.boardId) activeBoardIds.add(anchor.boardId);
-  if (Array.isArray(anchor?.boardIds)) anchor.boardIds.forEach(id => { if (id) activeBoardIds.add(id); });
+  if (Array.isArray(anchor?.boardIds)) anchor.boardIds.forEach((/** @type {any} */ id) => { if (id) activeBoardIds.add(id); });
 
   const sceneBoards = anchorStore?.getSceneBoardRects?.() ?? [];
   if (anchorStore && camera && planeRect && sceneBoards.length > 0) {
@@ -545,8 +546,8 @@ export function collectCompanionLiveObstacles(anchor = null, docOrOptions = type
  * 组装单帧只读布局快照（复用缓存 `planeRect` / `chromeRects` + `canvasAnchorStore` 纯代数避障，相机移动期 0 Reflow）。
  */
 export function measureCompanionLayoutSnapshot(
-  anchor = null,
-  {
+  /** @type {any} */ anchor = null,
+  /** @type {any} */ {
     doc = typeof document !== 'undefined' ? document : null,
     plane = null,
     planeRect = null,
@@ -575,9 +576,9 @@ export function measureCompanionLayoutSnapshot(
   };
 }
 
-export function companionLayoutSnapshotSignature(snapshot) {
+export function companionLayoutSnapshotSignature(/** @type {any} */ snapshot) {
   if (!snapshot) return '';
-  const fmt = r => (r ? `${Math.round(r.left ?? 0)},${Math.round(r.top ?? 0)},${Math.round(r.width ?? 0)},${Math.round(r.height ?? 0)}` : '');
+  const fmt = (/** @type {any} */ r) => (r ? `${Math.round(r.left ?? 0)},${Math.round(r.top ?? 0)},${Math.round(r.width ?? 0)},${Math.round(r.height ?? 0)}` : '');
   const chrome = snapshot.chromeRects ?? {};
   return JSON.stringify([
     fmt(snapshot.viewportRect),
@@ -587,7 +588,7 @@ export function companionLayoutSnapshotSignature(snapshot) {
     fmt(chrome.leftPanelRect),
     fmt(chrome.bottomBarRect),
     snapshot.cameraMoving ? 1 : 0,
-    (snapshot.liveObstacles ?? []).map(o => `${o.kind}:${o.boardId ?? ''}:${fmt(o)}`),
+    (snapshot.liveObstacles ?? []).map((/** @type {any} */ o) => `${o.kind}:${o.boardId ?? ''}:${fmt(o)}`),
   ]);
 }
 
@@ -597,7 +598,7 @@ export function companionLayoutSnapshotSignature(snapshot) {
  * - 仅通过 `cameraStore` 订阅相机移动/停稳状态，严禁监听 `.canvas-plane` `style` 或 `.react-flow__viewport`；
  * - 相机平移/缩放热路径 0 次 `getBoundingClientRect`、0 次 `querySelectorAll`。
  */
-export function observeWorkspaceChrome({
+export function observeWorkspaceChrome(/** @type {any} */ {
   plane,
   doc = typeof document !== 'undefined' ? document : null,
   win = typeof window !== 'undefined' ? window : null,
@@ -679,7 +680,7 @@ export function observeWorkspaceChrome({
 
   let mutObserver = null;
   if (MutationObserverCtor) {
-    mutObserver = new MutationObserverCtor(records => {
+    mutObserver = new MutationObserverCtor((/** @type {any} */ records) => {
       let chromeToggled = false;
       for (const rec of records ?? []) {
         if (rec?.target && rec.target !== plane) chromeToggled = true;
@@ -710,7 +711,7 @@ export function observeWorkspaceChrome({
   }
 
   const unsubCameraMoving = cameraStore?.subscribeSelector?.(
-    snap => Boolean(snap?.moving),
+    (/** @type {any} */ snap) => Boolean(snap?.moving),
     () => {
       if (!notifyBusy()) scheduleAlgebraicRemeasure(true);
     },

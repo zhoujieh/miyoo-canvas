@@ -1,16 +1,17 @@
+// @ts-check
 import React from 'react';
 import { AgentBrandGlyph } from '../ui/icons';
 import { AnimatePresence, MOTION_DURATION, MOTION_EASE, motion, useReducedMotion } from '../ui/motion';
 import { SceneWorkingRing } from './scene-working-ring';
 import '../ui/branched-menu.css';
 
-const EMPTY_AGENTS = Object.freeze([]);
+const EMPTY_AGENTS = /** @type {readonly any[]} */ (Object.freeze([]));
 
 /**
  * 0 画板空场景非侵入式 AI 准备胶囊：
  * 仅在当前场景无画板且有活跃 Agent 命中该场景时渲染；一旦 AI 写入占位板（scene.boards.length > 0），立即退场。
  */
-export function EmptySceneAgentBanner({
+export function EmptySceneAgentBanner(/** @type {any} */ {
   scene = null,
   agents = EMPTY_AGENTS,
   canCollaborateAgent = true,
@@ -60,7 +61,7 @@ export function EmptySceneAgentBanner({
                   className="empty-scene-agent-chip"
                   data-agent-id={agent.agentId}
                   data-agent-brand={agent.brand || 'fallback'}
-                  style={agent.color ? { '--agent-color': agent.color } : undefined}
+                  style={agent.color ? /** @type {any} */ ({ '--agent-color': agent.color }) : undefined}
                 >
                   <SceneWorkingRing size={14} color={agent.color} />
                   {agent.brand && (

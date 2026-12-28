@@ -1,3 +1,4 @@
+// @ts-check
 export const AGENT_BRAND_RULES = Object.freeze([
   Object.freeze({ brand: 'claude', label: 'Claude', pattern: /claude|anthropic/i }),
   Object.freeze({ brand: 'antigravity', label: 'Antigravity', pattern: /antigravity|\bagy\b/i }),
@@ -10,12 +11,12 @@ export const AGENT_BRAND_RULES = Object.freeze([
 
 const BRAND_RULES = AGENT_BRAND_RULES;
 
-function sanitizeAgentLabel(raw) {
+function sanitizeAgentLabel(/** @type {any} */ raw) {
   if (typeof raw !== 'string') return '';
   return raw.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
 }
 
-function sanitizeSessionTitle(raw, maxLen = 60) {
+function sanitizeSessionTitle(/** @type {any} */ raw, maxLen = 60) {
   const cleaned = sanitizeAgentLabel(raw).replace(/\s+/g, ' ');
   if (!cleaned) return null;
   return [...cleaned].slice(0, maxLen).join('');
@@ -24,7 +25,7 @@ function sanitizeSessionTitle(raw, maxLen = 60) {
 /**
  * 根据 MCP clientInfo.name / agentType / name 识别 Agent 品牌，认不出时返回清洗后的名称兜底。
  */
-export function resolveAgentBrand(agent) {
+export function resolveAgentBrand(/** @type {any} */ agent) {
   const candidates = [
     agent?.clientInfo?.name,
     agent?.agentType,
@@ -42,7 +43,7 @@ export function resolveAgentBrand(agent) {
   return { brand: null, label: fallback };
 }
 
-function collectIdSet(primary, extraList) {
+function collectIdSet(/** @type {any} */ primary, /** @type {any} */ extraList) {
   const set = new Set();
   if (primary) set.add(primary);
   if (Array.isArray(extraList)) {
@@ -53,7 +54,7 @@ function collectIdSet(primary, extraList) {
   return set;
 }
 
-function setsIntersect(a, b) {
+function setsIntersect(/** @type {any} */ a, /** @type {any} */ b) {
   for (const value of a) {
     if (b.has(value)) return true;
   }
@@ -66,7 +67,7 @@ function setsIntersect(a, b) {
  * 若跨分组条目分别命中多个已绑定会话，则返回 mode: 'split' 由服务端自动拆批派发；
  * 若无可用连接且未配置传统 agentBindings，则降级为「复制修改说明」。
  */
-export function selectChangeSheetTarget({
+export function selectChangeSheetTarget(/** @type {any} */ {
   agents = [],
   items = [],
   bindingSummary = null,
@@ -79,7 +80,7 @@ export function selectChangeSheetTarget({
   if (bindingSummary?.explicitConflict) {
     return { mode: 'legacy_binding', agentId: null, candidates: [] };
   }
-  const wakeable = agents.filter(agent => agent && agent.canWake);
+  const wakeable = agents.filter((/** @type {any} */ agent) => agent && agent.canWake);
   if (!wakeable.length) {
     if (bindingSummary?.bound) {
       return { mode: 'legacy_binding', agentId: null, candidates: [] };
@@ -93,7 +94,7 @@ export function selectChangeSheetTarget({
     for (const item of items) {
       const rawGroup = item?.sceneId ? groupOf(item.sceneId) : null;
       const normalizedGroup = !rawGroup || rawGroup === ':ungrouped' || rawGroup === ':overview' ? null : rawGroup;
-      const hit = wakeable.find(agent => Array.isArray(agent.groupIds) && agent.groupIds.includes(normalizedGroup));
+      const hit = wakeable.find((/** @type {any} */ agent) => Array.isArray(agent.groupIds) && agent.groupIds.includes(normalizedGroup));
       if (hit) matchedGroupAgents.set(hit.agentId, hit);
       else allMatched = false;
     }
@@ -106,10 +107,10 @@ export function selectChangeSheetTarget({
     }
   }
 
-  const itemSceneIds = new Set(items.map(item => item.sceneId).filter(Boolean));
-  const itemBoardIds = new Set(items.map(item => item.boardId ?? item.sceneId).filter(Boolean));
+  const itemSceneIds = new Set(items.map((/** @type {any} */ item) => item.sceneId).filter(Boolean));
+  const itemBoardIds = new Set(items.map((/** @type {any} */ item) => item.boardId ?? item.sceneId).filter(Boolean));
 
-  const workingMatch = wakeable.filter(agent =>
+  const workingMatch = wakeable.filter((/** @type {any} */ agent) =>
     agent.working && (
       (agent.boardId && itemBoardIds.has(agent.boardId))
       || (agent.sceneId && itemSceneIds.has(agent.sceneId))
@@ -127,13 +128,13 @@ export function selectChangeSheetTarget({
       if (ownerAgentId) ownerIds.add(ownerAgentId);
       if (typeof owner === 'object' && owner?.sessionAgentId) ownerIds.add(owner.sessionAgentId);
     }
-    const persistedMatches = wakeable.filter(agent => ownerIds.has(agent.agentId));
+    const persistedMatches = wakeable.filter((/** @type {any} */ agent) => ownerIds.has(agent.agentId));
     if (persistedMatches.length === 1) {
       return { mode: 'auto', agentId: persistedMatches[0].agentId, agent: persistedMatches[0], candidates: wakeable };
     }
   }
 
-  const ownedMatch = wakeable.filter(agent =>
+  const ownedMatch = wakeable.filter((/** @type {any} */ agent) =>
     setsIntersect(collectIdSet(null, agent.ownedBoardIds), itemBoardIds)
     || setsIntersect(collectIdSet(null, agent.ownedSceneIds), itemSceneIds),
   );
@@ -141,7 +142,7 @@ export function selectChangeSheetTarget({
     return { mode: 'auto', agentId: ownedMatch[0].agentId, agent: ownedMatch[0], candidates: wakeable };
   }
 
-  const lastMatch = wakeable.filter(agent =>
+  const lastMatch = wakeable.filter((/** @type {any} */ agent) =>
     setsIntersect(collectIdSet(agent.lastBoardId, agent.recentBoardIds), itemBoardIds)
     || setsIntersect(collectIdSet(agent.lastSceneId, agent.recentSceneIds), itemSceneIds),
   );
@@ -153,14 +154,14 @@ export function selectChangeSheetTarget({
     const only = wakeable[0];
     const hasExplicitGroups = Array.isArray(only.groupIds) && only.groupIds.length > 0;
     if (typeof groupOf === 'function' && items.length > 0) {
-      const normalizedItemGroups = items.map(item => {
+      const normalizedItemGroups = items.map((/** @type {any} */ item) => {
         const raw = item?.sceneId ? groupOf(item.sceneId) : null;
         return !raw || raw === ':ungrouped' || raw === ':overview' ? null : raw;
       });
       const boundToOtherScene = hasExplicitGroups
-        && normalizedItemGroups.some(group => !only.groupIds.includes(group));
-      const hasUnboundNamedScene = normalizedItemGroups.some(group => group !== null)
-        && (!hasExplicitGroups || normalizedItemGroups.some(group => !only.groupIds.includes(group)));
+        && normalizedItemGroups.some((/** @type {any} */ group) => !only.groupIds.includes(group));
+      const hasUnboundNamedScene = normalizedItemGroups.some((/** @type {any} */ group) => group !== null)
+        && (!hasExplicitGroups || normalizedItemGroups.some((/** @type {any} */ group) => !only.groupIds.includes(group)));
       if (boundToOtherScene || hasUnboundNamedScene) {
         return { mode: 'pick', agentId: null, candidates: wakeable };
       }
@@ -174,7 +175,7 @@ export function selectChangeSheetTarget({
 /**
  * 解析当前明确将接单的 Agent（含品牌与会话序号展示信息）；未知或需多选时返回 null。
  */
-export function resolveDispatchTargetAgent({
+export function resolveDispatchTargetAgent(/** @type {any} */ {
   agents = [],
   items = [],
   bindingSummary = null,
@@ -188,7 +189,7 @@ export function resolveDispatchTargetAgent({
   const findOrSynthesizeBound = () => {
     if (!bindingSummary?.bound) return null;
     if (bindingSummary.agentId) {
-      const matched = labeledAgents.find(agent => agent.agentId === bindingSummary.agentId);
+      const matched = labeledAgents.find((/** @type {any} */ agent) => agent.agentId === bindingSummary.agentId);
       if (matched) return matched;
     }
     if (!bindingSummary.agentId && !bindingSummary.label && !bindingSummary.agentLabel) return null;
@@ -206,9 +207,9 @@ export function resolveDispatchTargetAgent({
     return null;
   }
 
-  const wakeable = labeledAgents.filter(agent => agent && agent.canWake);
+  const wakeable = labeledAgents.filter((/** @type {any} */ agent) => agent && agent.canWake);
   if (selectedAgentId) {
-    const selected = wakeable.find(agent => agent.agentId === selectedAgentId);
+    const selected = wakeable.find((/** @type {any} */ agent) => agent.agentId === selectedAgentId);
     if (selected) return selected;
   }
 
@@ -234,8 +235,8 @@ export function resolveDispatchTargetAgent({
 /**
  * 合并已连接 Agent 登记列表与实时在场光标状态。
  */
-export function mergeConnectedAndPresence(connectedAgents = [], presenceAgents = []) {
-  const presenceById = new Map(presenceAgents.map(agent => [agent.agentId, agent]));
+export function mergeConnectedAndPresence(/** @type {any} */ connectedAgents = [], /** @type {any} */ presenceAgents = []) {
+  const presenceById = new Map(presenceAgents.map((/** @type {any} */ agent) => [agent.agentId, agent]));
   const seen = new Set();
   const merged = [];
 
@@ -274,14 +275,14 @@ export function mergeConnectedAndPresence(connectedAgents = [], presenceAgents =
 /**
  * 为同品牌多会话 Agent 补充区分用序号，并保留品牌名、会话标题与精简画板/状态目标。
  */
-export function formatAgentSessionLabels(agents = []) {
-  const resolved = agents.map(agent => resolveAgentBrand(agent));
+export function formatAgentSessionLabels(/** @type {any} */ agents = []) {
+  const resolved = agents.map((/** @type {any} */ agent) => resolveAgentBrand(agent));
   const labelCounts = new Map();
   for (const item of resolved) {
     labelCounts.set(item.label, (labelCounts.get(item.label) ?? 0) + 1);
   }
   const seen = new Map();
-  return agents.map((agent, index) => {
+  return agents.map((/** @type {any} */ agent, /** @type {any} */ index) => {
     const { brand, label } = resolved[index];
     const count = labelCounts.get(label) ?? 0;
     const nextIndex = (seen.get(label) ?? 0) + 1;
@@ -306,7 +307,7 @@ export function formatAgentSessionLabels(agents = []) {
 /**
  * 提取头像显示用的类型首字母（不使用第三方品牌 Logo）。
  */
-export function agentAvatarInitial(agent) {
+export function agentAvatarInitial(/** @type {any} */ agent) {
   const source = (agent?.agentType || agent?.name || agent?.agentId || 'A').trim();
   const match = /[A-Za-z0-9\u4e00-\u9fa5]/.exec(source);
   return match ? match[0].toUpperCase() : 'A';
@@ -315,12 +316,12 @@ export function agentAvatarInitial(agent) {
 /**
  * 生成任何 Agent 都能直接看懂并执行的完整修改说明文本。
  */
-export function formatChangeSheetCopyText({
+export function formatChangeSheetCopyText(/** @type {any} */ {
   projectName = '',
   projectId = '',
   items = [],
 } = {}) {
-  const activeItems = items.filter(item =>
+  const activeItems = items.filter((/** @type {any} */ item) =>
     !item.removedFromSource
     && !item.legacyResolved
     && item.status !== 'verified',
@@ -342,7 +343,7 @@ export function formatChangeSheetCopyText({
     const [sceneTitle, route] = key.split('|');
     lines.push('');
     lines.push(`## 画板：${sceneTitle}${route ? ` (${route})` : ''}`);
-    group.forEach((item, index) => {
+    group.forEach((/** @type {any} */ item, /** @type {any} */ index) => {
       const target = item.elementText || item.selector || '页面元素';
       if (item.kind === 'style') {
         const tokenPart = item.token ? ` [token: ${item.token.reference ?? item.token}]` : '';
@@ -353,7 +354,7 @@ export function formatChangeSheetCopyText({
         const notePart = item.note ? `；说明：${item.note}` : '';
         lines.push(`${index + 1}. [样式] ${target} (${item.selector || '-'})：${item.label || item.prop} ${item.before ?? '—'} → ${item.after ?? '—'}${tokenPart}${sharedPart}${notePart}`);
       } else if (item.kind === 'comment') {
-        const replies = (item.replies ?? []).map(r => r.text).filter(Boolean);
+        const replies = (item.replies ?? []).map((/** @type {any} */ r) => r.text).filter(Boolean);
         const replyPart = replies.length ? `（补充：${replies.join(' / ')}）` : '';
         lines.push(`${index + 1}. [评论] ${target}：${item.text || ''}${replyPart}`);
       } else {

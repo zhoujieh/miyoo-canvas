@@ -1,3 +1,4 @@
+// @ts-check
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { deriveBoardPointFromAnchor } from '@miyoo/schema/element-anchor';
 import { canvasCameraStore, worldToScreen } from '../canvas/canvas-camera-store.mjs';
@@ -38,10 +39,10 @@ export const PILL_DRAG_TRANSITION = Object.freeze({
 });
 
 const ZERO_LOOK = Object.freeze({ x: 0, y: 0 });
-const clamp = (value, min, max) => (max < min ? min : Math.max(min, Math.min(value, max)));
+const clamp = (/** @type {any} */ value, /** @type {any} */ min, /** @type {any} */ max) => (max < min ? min : Math.max(min, Math.min(value, max)));
 
 /** 推导随行入口阶段 ① 悬浮球的 MiYoo IP 实时状态。 */
-export function resolveCompanionPillAvatarStatus({ pendingAskCount = 0, isSceneWorking = false, isHovering = false, isDragging = false, voiceReady = false, isVoiceRecording = false } = {}) {
+export function resolveCompanionPillAvatarStatus(/** @type {any} */ { pendingAskCount = 0, isSceneWorking = false, isHovering = false, isDragging = false, voiceReady = false, isVoiceRecording = false } = {}) {
   if (isDragging) return 'dragging';
   if (isVoiceRecording) return 'voice-recording';
   if (pendingAskCount > 0) return 'needs-you';
@@ -52,7 +53,7 @@ export function resolveCompanionPillAvatarStatus({ pendingAskCount = 0, isSceneW
 }
 
 /** 推导随行入口统一光效环（MiyooStatusRing）的受控状态。 */
-export function resolveCompanionRingStatus({
+export function resolveCompanionRingStatus(/** @type {any} */ {
   connected = true,
   pendingAskCount = 0,
   isSceneWorking = false,
@@ -73,7 +74,7 @@ export function resolveCompanionRingStatus({
 /**
  * 追踪随行入口的原位方向入场重播计数（目标切换或同阶段跳变 > 36px 递增；原地展开/拖拽停驻绝不重播）。
  */
-export function useCompanionEntryNonce({
+export function useCompanionEntryNonce(/** @type {any} */ {
   isVisible, anchorTargetKey, stageName, anchorX, roundedY, pillX, pillY, side = null,
   hostRect = null, obstacles = EMPTY_LIST,
   reduced, isPinSurfaceShared, isCommentDraft, isDraggedOnCurrentTarget, isMorphing = false,
@@ -81,7 +82,7 @@ export function useCompanionEntryNonce({
   const rx = Number.isFinite(pillX) ? Math.round(pillX) : anchorX;
   const ry = Number.isFinite(pillY) ? Math.round(pillY) : roundedY;
   const inputSig = isVisible ? `1|${anchorTargetKey}|${stageName}|${anchorX}|${roundedY}|${rx}|${ry}|${side ?? ''}` : '0';
-  const trackRef = useRef(null);
+  const trackRef = useRef(/** @type {any} */ (null));
   if (!trackRef.current) {
     trackRef.current = {
       sig: inputSig, nonce: 0, visible: isVisible, targetKey: isVisible ? anchorTargetKey : '',
@@ -111,7 +112,7 @@ export function useCompanionEntryNonce({
 }
 
 /** 阶段 ① 44×44 品牌微光悬浮球内层按钮（统一由外层 MiyooStatusRing 驱动光效 + 28px MiYoo IP / 原生声纹竖条变形）。 */
-export function CompanionPillButton({
+export function CompanionPillButton(/** @type {any} */ {
   pendingAskCount, connected, pillAvatarStatus, voiceReady = false,
   isVoiceRecording = false, voiceLevels = null,
   lookOffset, dragTilt, settleBlinkNonce, contentFadeTransition,
@@ -168,7 +169,7 @@ export function computePillDragTilt(velocityX = 0) {
  * 2) Motion 原生自由拖动 + 惯性停稳释放停驻（绑定 `anchorTargetKey`，切新目标自动清空回到 `#130H` 定位）；
  * 3) 防误触（位移 > 4px 立刻取消蓄力并屏蔽本次点击展开，停稳触发 Q 弹回正与单次眨眼）。
  */
-export function useCompanionPillInteraction({
+export function useCompanionPillInteraction(/** @type {any} */ {
   isPill = false, isVisible = false, canDragPill = false, anchorTargetKey = '', pointerKey = '',
   baseX = 0, baseY = 0, safeViewport = null, reduced = false, onDragThresholdCrossed = null,
 } = {}) {
@@ -177,15 +178,15 @@ export function useCompanionPillInteraction({
 
   const [isDragging, setIsDragging] = useState(false);
   const [dragTilt, setDragTilt] = useState(0);
-  const [draggedPos, setDraggedPos] = useState(null);
+  const [draggedPos, setDraggedPos] = useState(/** @type {any} */ (null));
   const [settleBlinkNonce, setSettleBlinkNonce] = useState(0);
   const [lookOffset, setLookOffset] = useState(ZERO_LOOK);
 
   const dragMovedRef = useRef(false);
   const awaitingSettleRef = useRef(false);
   const suppressClickRef = useRef(false);
-  const suppressTimerRef = useRef(null);
-  const settleTimerRef = useRef(null);
+  const suppressTimerRef = useRef(/** @type {any} */ (null));
+  const settleTimerRef = useRef(/** @type {any} */ (null));
   const pendingJumpResetRef = useRef(false);
   const seqRef = useRef(0);
 
@@ -204,7 +205,7 @@ export function useCompanionPillInteraction({
   if (Number.isFinite(baseY) && baseY !== 0) liveRef.current.baseY = baseY;
   if (safeViewport) liveRef.current.safeViewport = safeViewport;
 
-  const syncGeometry = useCallback(({ baseX: bx, baseY: by, safeViewport: safe } = {}) => {
+  const syncGeometry = useCallback((/** @type {any} */ { baseX: bx, baseY: by, safeViewport: safe } = {}) => {
     if (Number.isFinite(bx)) liveRef.current.baseX = bx;
     if (Number.isFinite(by)) liveRef.current.baseY = by;
     if (safe) liveRef.current.safeViewport = safe;
@@ -276,7 +277,7 @@ export function useCompanionPillInteraction({
     awaitingSettleRef.current = false;
   }, []);
 
-  const handleDrag = useCallback((_event, info) => {
+  const handleDrag = useCallback((/** @type {any} */ _event, /** @type {any} */ info) => {
     const ox = Number.isFinite(info?.offset?.x) ? info.offset.x : dragX.get();
     const oy = Number.isFinite(info?.offset?.y) ? info.offset.y : dragY.get();
     const dist = Math.hypot(ox, oy);
@@ -293,7 +294,7 @@ export function useCompanionPillInteraction({
     }
   }, [dragX, dragY]);
 
-  const handleDragEnd = useCallback((_event, info) => {
+  const handleDragEnd = useCallback((/** @type {any} */ _event, /** @type {any} */ info) => {
     const ox = Number.isFinite(info?.offset?.x) ? info.offset.x : dragX.get();
     const oy = Number.isFinite(info?.offset?.y) ? info.offset.y : dragY.get();
     const dist = Math.hypot(ox, oy);
@@ -338,7 +339,7 @@ export function useCompanionPillInteraction({
       return undefined;
     }
     let rafId = 0;
-    let pendingPoint = null;
+    let pendingPoint = /** @type {any} */ (null);
     const flush = () => {
       rafId = 0;
       const pt = pendingPoint;
@@ -349,13 +350,13 @@ export function useCompanionPillInteraction({
         y: liveRef.current.baseY + COMPANION_PILL_SIZE / 2 + dragY.get(),
       };
       const next = computeAvatarLookOffset({ pointer: pt, center, radius: AVATAR_LOOK_RADIUS_PX, reduced: liveRef.current.reduced });
-      setLookOffset(prev => {
+      setLookOffset((/** @type {any} */ prev) => {
         if (!next.active && prev.x === 0 && prev.y === 0) return prev;
         if (Math.abs(prev.x - next.x) < 0.02 && Math.abs(prev.y - next.y) < 0.02) return prev;
-        return next.active ? { x: next.x, y: next.y } : ZERO_LOOK;
+        return /** @type {any} */ (next.active ? { x: next.x, y: next.y } : ZERO_LOOK);
       });
     };
-    const onPointerMove = event => {
+    const onPointerMove = (/** @type {any} */ event) => {
       if (!Number.isFinite(event?.clientX) || !Number.isFinite(event?.clientY)) return;
       pendingPoint = { x: event.clientX, y: event.clientY };
       if (!rafId) rafId = window.requestAnimationFrame(flush);
@@ -382,9 +383,9 @@ export function useCompanionPillInteraction({
 }
 
 const DEFAULT_VIEWPORT_RECT = Object.freeze({ left: 0, top: 0, width: 1280, height: 720 });
-const EMPTY_LIST = Object.freeze([]);
+const EMPTY_LIST = /** @type {readonly any[]} */ (Object.freeze([]));
 
-function projectBoardDraftPoint(anchor, { anchorStore, camera, planeRect, bridges }) {
+function projectBoardDraftPoint(/** @type {any} */ anchor, /** @type {any} */ { anchorStore, camera, planeRect, bridges }) {
   const contentWorld = anchorStore?.getBoardContentRect?.(anchor.boardId, bridges) ?? null;
   if (!contentWorld) return null;
   const anchored = anchor.draftId ? bridges?.get?.(anchor.boardId)?.anchorPoints?.[anchor.draftId] : null;
@@ -397,7 +398,7 @@ function projectBoardDraftPoint(anchor, { anchorStore, camera, planeRect, bridge
 }
 
 /** 构建画板内停泊评论草稿的统一 PIN 锚点对象（供 Hover / Click 复用 PinMorphSurface）。 */
-export function buildParkedBoardDraftAnchor(entry, screenPoint, sceneId = null) {
+export function buildParkedBoardDraftAnchor(/** @type {any} */ entry, /** @type {any} */ screenPoint, /** @type {any} */ sceneId = null) {
   const pt = screenPoint ?? (Number.isFinite(entry?.x) && Number.isFinite(entry?.y)
     ? { x: entry.x + PIN_SIZE / 2, y: entry.y - PIN_SIZE / 2 }
     : { x: 640, y: 360 });
@@ -412,7 +413,7 @@ export function buildParkedBoardDraftAnchor(entry, screenPoint, sceneId = null) 
 }
 
 /** 构建气泡形变顶层头像节点（收缩时固定置于形变背景之上，与真实头像钉 1:1 一致）。 */
-export function renderPinMorphAvatar({ isPinPopover, focusPin, isParkedPinDraft = false, authorProfile }) {
+export function renderPinMorphAvatar(/** @type {any} */ { isPinPopover, focusPin, isParkedPinDraft = false, authorProfile }) {
   if (!isPinPopover || (!focusPin && !isParkedPinDraft)) return null;
   const visual = focusPin ? derivePinVisualState(focusPin) : { mode: 'avatar', status: null };
   if (visual.mode === 'avatar-ip') {
@@ -428,11 +429,11 @@ export function renderPinMorphAvatar({ isPinPopover, focusPin, isParkedPinDraft 
 /**
  * 点击「通过」核验气泡条目（或当前气泡从画布消失）时，立即关闭完整会话面板并清理悬停状态。
  */
-export function usePinVerifyAutoDismiss({
+export function usePinVerifyAutoDismiss(/** @type {any} */ {
   state, stateRef, activeFocusPin, handleVerifyItem, cancelPinHoverArm, setRestoreNotice, lastAnchorSigRef, dispatch,
   showTransientStatus = null, getLastError = null,
 }) {
-  const hadFocusPinIdRef = useRef(null);
+  const hadFocusPinIdRef = useRef(/** @type {any} */ (null));
   const dismissVerifiedPin = useCallback(() => {
     hadFocusPinIdRef.current = null;
     cancelPinHoverArm?.();
@@ -459,7 +460,7 @@ export function usePinVerifyAutoDismiss({
     }
   }, [state.anchor, state.focusPinId, activeFocusPin, dismissVerifiedPin]);
 
-  return useCallback(async item => {
+  return useCallback(async (/** @type {any} */ item) => {
     if (!item?.id) return false;
     const ok = await handleVerifyItem?.(item.id);
     if (ok === false) {
@@ -478,10 +479,10 @@ export function usePinVerifyAutoDismiss({
  * 胶囊输入框失焦立刻收起守卫：捕获胶囊内部 pointerdown 防止点击左侧 Agent 图标/语音/发送/删除时误收起，
  * 外部失焦（含点进画板 iframe、点空白、点侧栏或 Tab 切出）立刻触发 dismissRef。
  */
-export function useCapsuleBlurDismiss({
+export function useCapsuleBlurDismiss(/** @type {any} */ {
   isComposerActive = true, setCapsuleInputFocused, portalRef, submenuOpenRef, anySubmenuOpen, submitting, composing, voiceActive, dismissRef,
 }) {
-  const internalPointerRef = useRef({ down: false, timer: null });
+  const internalPointerRef = useRef(/** @type {any} */ ({ down: false, timer: null }));
   const activeRef = useRef(isComposerActive);
   activeRef.current = isComposerActive;
   useEffect(() => () => clearTimeout(internalPointerRef.current.timer), []);
@@ -490,7 +491,7 @@ export function useCapsuleBlurDismiss({
     clearTimeout(internalPointerRef.current.timer);
     internalPointerRef.current.timer = setTimeout(() => { internalPointerRef.current.down = false; }, 50);
   }, []);
-  const handleCapsuleInputFocusChange = useCallback((focused, event = null) => {
+  const handleCapsuleInputFocusChange = useCallback((/** @type {any} */ focused, /** @type {any} */ event = null) => {
     setCapsuleInputFocused(focused);
     if (!focused && activeRef.current && shouldDismissComposerOnBlur({
       relatedTarget: event?.relatedTarget ?? null,
@@ -509,7 +510,7 @@ export function useCapsuleBlurDismiss({
 }
 
 /** 统一求解随行 AI 悬浮球与头像钉容器本体形变落点。 */
-export function useCompanionPlacementSolver({
+export function useCompanionPlacementSolver(/** @type {any} */ {
   state, isPinPopover, isCommentDraft, isPill, focusPin, anchorStore, liveCamera, liveAnchorSnap, bridges,
   anchorTargetKey, activeDraggedPos, layoutSnapshot, viewportRect, placementPhase, rawTargetWidth,
   keepExpandLock, layoutVersion, pointerKey, obstacles, lastPointerPoint,
@@ -587,7 +588,7 @@ export function useCompanionPlacementSolver({
       };
     }
     const lockedExpandDir = keepExpandLock ? pinnedSideRef.current.expandDir : null;
-    const collidesVisiblePin = box => {
+    const collidesVisiblePin = (/** @type {any} */ box) => {
       if (!box || !isPill || isCommentDraft || !anchorStore?.projectVisiblePinPoints || !layoutSnapshot?.planeRect) return false;
       const pinPoints = anchorStore.projectVisiblePinPoints(liveCamera ?? canvasCameraStore.getSnapshot(), layoutSnapshot.planeRect);
       return isPointNearUnifiedPin({ x: box.x + COMPANION_PILL_SIZE / 2, y: box.y + COMPANION_PILL_SIZE / 2 }, pinPoints, 48);
@@ -654,7 +655,7 @@ export function useCompanionPlacementSolver({
 }
 
 /** 统一执行孤儿自由草稿与未发送草稿气泡删除。 */
-export async function deleteCompanionDraftPin({
+export async function deleteCompanionDraftPin(/** @type {any} */ {
   anchor = null, pinId = null, autoReclaimEmpty = false,
   review = null, unifiedPins = EMPTY_LIST, changeSheet = null, styles = null, bridges = null, boards = null,
 } = {}) {
@@ -669,13 +670,13 @@ export async function deleteCompanionDraftPin({
   }
   if (autoReclaimEmpty) return false;
 
-  const targetPin = pinId ? unifiedPins.find(p => p.id === pinId) : null;
+  const targetPin = pinId ? unifiedPins.find((/** @type {any} */ p) => p.id === pinId) : null;
   if (!targetPin || targetPin.lifecycle !== PIN_LIFECYCLES.DRAFT) return false;
-  const styleIds = (targetPin.items ?? []).filter(it => it?.kind === 'style' && it.status === 'pending').map(it => it.id).filter(Boolean);
+  const styleIds = (targetPin.items ?? []).filter((/** @type {any} */ it) => it?.kind === 'style' && it.status === 'pending').map((/** @type {any} */ it) => it.id).filter(Boolean);
   if (styleIds.length > 0) {
     await undoPendingStyleItems({ itemIds: styleIds, pinId: targetPin.id, changeSheet, styles, bridges, boards, unifiedPins });
   }
-  const commentItems = (targetPin.items ?? []).filter(it => it?.kind === 'comment' && it.status === 'pending' && it.annotationId);
+  const commentItems = (targetPin.items ?? []).filter((/** @type {any} */ it) => it?.kind === 'comment' && it.status === 'pending' && it.annotationId);
   for (const item of commentItems) {
     await review?.deleteDraftAnnotation?.(item.annotationId);
   }
@@ -683,13 +684,13 @@ export async function deleteCompanionDraftPin({
 }
 
 /** 统一执行随行指令、自由画布草稿与未发评论/样式气泡直发。 */
-export async function submitCompanionPromptAction({
+export async function submitCompanionPromptAction(/** @type {any} */ {
   text = '', skills = [], preferredMcps = [], targetAgentId = null, anchor = null, pendingStyleItemIds = [],
   current = null, review = null, selectedBoardIds = EMPTY_LIST, styles = null, changeSheet = null,
   boards = null, sceneBoundAgent = null, targetAgent = null, dispatchTargetItems = null,
   showTransientStatus = null, onResetFreeDraft = null, onError = null,
 } = {}) {
-  const reportError = (errOrMessage, fallback = '指令保存失败，请重试') => {
+  const reportError = (/** @type {any} */ errOrMessage, fallback = '指令保存失败，请重试') => {
     const message = (typeof errOrMessage === 'string' ? errOrMessage : errOrMessage?.message) || fallback;
     const code = typeof errOrMessage === 'object' && errOrMessage !== null ? (errOrMessage.code ?? null) : null;
     if (typeof onError === 'function') onError({ message, code });
@@ -757,9 +758,9 @@ export async function submitCompanionPromptAction({
   const itemIds = [...(Array.isArray(pendingStyleItemIds) ? pendingStyleItemIds.filter(Boolean) : [])];
   if (isElementTarget && boardId && anchor?.selector && !itemIds.length) {
     await styles?.flush?.();
-    itemIds.push(...selectElementDeliverableItemIds({
+    itemIds.push(...selectElementDeliverableItemIds(/** @type {any} */ ({
       items: changeSheet?.getLatestItems?.() ?? [], sceneId: boardId, selector: anchor.selector, route: anchor.route,
-    }));
+    })));
   }
 
   if (!trimmed && itemIds.length > 0) {
