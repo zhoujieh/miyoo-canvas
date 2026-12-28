@@ -397,6 +397,7 @@
 - `packages/canvas/src/ui/companion-composer.jsx`
 - `packages/canvas/src/board/board-bridge-connect.mjs`
 - `packages/canvas/src/board/board-bridge-hooks.mjs`
+- `packages/canvas/src/canvas/gesture-controller.mjs`
 - `packages/canvas/src/board/board-content-layers.jsx`
 - `packages/canvas/src/board/board-live-content.jsx`
 - `packages/canvas/src/board/board-property-form.jsx`
