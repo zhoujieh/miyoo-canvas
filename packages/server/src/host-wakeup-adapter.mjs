@@ -244,6 +244,7 @@ export function resolveHostAdapter(hostAdapter) {
         return hostAdapter.sendToBot({
           botId: routing.botId ?? null,
           targetAddress: routing.targetAddress ?? null,
+          sessionId: routing.sessionId ?? null,
           subject,
           text,
           type,
@@ -264,6 +265,6 @@ export function resolveHostAdapter(hostAdapter) {
     canWaitForRequest: typeof hostAdapter?.waitForRequest === 'function',
     canReadSession: typeof hostAdapter?.readSession === 'function',
     canLaunchSession: typeof hostAdapter?.launchSession === 'function',
-    ...Object.fromEntries(['waitForRequest', 'readSession', 'listSessions', 'listProjectSessions', 'resolveWorktree', 'getLaunchCapability', 'listInstalledAgents', 'listAgentModels', 'launchSession', 'renameChatSession', 'listBots', 'getBotAvatar', 'sendToBot', 'ensureBotTools', 'notifyAcceptance', 'buildCoordinatorHint', 'createCheckpoint', 'rollbackCheckpoint', 'cleanupCheckpoint'].map(fn => [fn, typeof hostAdapter?.[fn] === 'function' ? hostAdapter[fn].bind(hostAdapter) : null])),
+    ...Object.fromEntries(['waitForRequest', 'readSession', 'listSessions', 'listProjectSessions', 'resolveWorktree', 'getLaunchCapability', 'listInstalledAgents', 'listAgentModels', 'launchSession', 'renameChatSession', 'listBots', 'getBotAvatar', 'resolveBotHomeChatSession', 'sendToBot', 'ensureBotTools', 'notifyAcceptance', 'buildCoordinatorHint', 'createCheckpoint', 'rollbackCheckpoint', 'cleanupCheckpoint'].map(fn => [fn, typeof hostAdapter?.[fn] === 'function' ? hostAdapter[fn].bind(hostAdapter) : null])),
   };
 }
