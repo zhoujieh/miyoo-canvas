@@ -257,6 +257,7 @@ async function runChangeSheetBoundaryCheck() {
     ['popover-overflow-wrap', /overflow-wrap:\s*anywhere/.test(popoverBlock)],
     ['narrow-excludes-embedded', /\.change-sheet-popover:not\(\.change-sheet-popover--embedded\)/.test(sheetCss)],
     ['embedded-full-width', /inline-size:\s*100%/.test(embeddedBlock) && /max-inline-size:\s*none/.test(embeddedBlock)],
+    ['embedded-resets-fixed-position', /position:\s*static/.test(embeddedBlock) && /translate:\s*none/.test(embeddedBlock)],
   ];
   const failed = checks.filter(([, ok]) => !ok).map(([name]) => name);
   if (failed.length) {

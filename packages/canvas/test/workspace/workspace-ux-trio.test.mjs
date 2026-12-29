@@ -37,6 +37,8 @@ test('[业务] #269 修改单悬浮浮层扣除左栏/工具条/Dock 宽度并�
   assert.match(popoverBlock, /overflow-wrap:\s*anywhere/);
 
   assert.match(sheetCss, /\.change-sheet-popover:not\(\.change-sheet-popover--embedded\)/);
+  assert.match(embeddedBlock, /position:\s*static/);
+  assert.match(embeddedBlock, /translate:\s*none/);
   assert.match(embeddedBlock, /inline-size:\s*100%/);
   assert.match(embeddedBlock, /max-inline-size:\s*none/);
 });
