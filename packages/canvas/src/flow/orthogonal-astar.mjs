@@ -439,31 +439,66 @@ export function evaluateVerticalCorridors(/** @type {any} */ source, /** @type {
   const minY = Math.min(source.y - TITLE_BAND, target.y - TITLE_BAND, sy, ty);
   const maxY = Math.max(source.y + source.h, target.y + target.h, sy, ty);
   const spanBoards = queryAabb(ctx.index, {
-    minX: Math.min(source.x, target.x) - 200,
+    minX: Math.min(source.x, target.x) - DEFAULT_CLEARANCE,
     minY: minY - DEFAULT_CLEARANCE,
-    maxX: Math.max(source.x + source.w, target.x + target.w) + 200,
+    maxX: Math.max(source.x + source.w, target.x + target.w) + DEFAULT_CLEARANCE,
     maxY: maxY + DEFAULT_CLEARANCE,
   }, { strict: true });
 
-  let minLeft = Math.min(source.x, target.x);
-  let maxRight = Math.max(source.x + source.w, target.x + target.w);
+  let colLeft = Math.min(source.x, target.x);
+  let colRight = Math.max(source.x + source.w, target.x + target.w);
   for (let i = 0; i < spanBoards.length; i++) {
     const b = spanBoards[i];
-    if (b.x < minLeft) minLeft = b.x;
-    if (b.x + b.w > maxRight) maxRight = b.x + b.w;
+    if (b.x < colLeft) colLeft = b.x;
+    if (b.x + b.w > colRight) colRight = b.x + b.w;
   }
 
   const excludeIds = source.id === target.id ? new Set([source.id]) : new Set([source.id, target.id]);
+  const searchSpan = 160;
   const findClearX = (/** @type {any} */ dir) => {
-    let x = dir === 'left' ? minLeft - CORRIDOR_MARGIN : maxRight + CORRIDOR_MARGIN;
+    const isRight = dir === 'right';
+    const edgeX = isRight ? colRight : colLeft;
+    const nearby = queryAabb(ctx.index, {
+      minX: isRight ? edgeX : edgeX - searchSpan,
+      minY: minY - DEFAULT_CLEARANCE,
+      maxX: isRight ? edgeX + searchSpan : edgeX,
+      maxY: maxY + DEFAULT_CLEARANCE,
+    }, { strict: true, excludeIds });
+
+    let nearestEdge = null;
+    for (let i = 0; i < nearby.length; i++) {
+      const b = nearby[i];
+      if (isRight) {
+        if (b.x + b.w <= edgeX || b.x < edgeX) continue;
+        if (nearestEdge === null || b.x < nearestEdge) nearestEdge = b.x;
+      } else {
+        const right = b.x + b.w;
+        if (b.x >= edgeX || right > edgeX) continue;
+        if (nearestEdge === null || right > nearestEdge) nearestEdge = right;
+      }
+    }
+
+    let x;
+    if (nearestEdge === null) {
+      x = isRight ? edgeX + CORRIDOR_MARGIN : edgeX - CORRIDOR_MARGIN;
+    } else {
+      const gapWidth = isRight ? nearestEdge - edgeX : edgeX - nearestEdge;
+      if (gapWidth >= DEFAULT_CLEARANCE * 2 + 2) {
+        const step = clampValue(gapWidth / 2, DEFAULT_CLEARANCE + 1, 48);
+        x = isRight ? edgeX + step : edgeX - step;
+      } else {
+        x = isRight ? edgeX + CORRIDOR_MARGIN : edgeX - CORRIDOR_MARGIN;
+      }
+    }
+
     for (let guard = 0; guard < 12; guard++) {
       const hit = firstSegmentHitInSpatialIndex(ctx.index, point(x, sy), point(x, ty), DEFAULT_CLEARANCE, excludeIds);
       if (!hit) break;
       const box = boardBounds(hit, DEFAULT_CLEARANCE);
-      x = dir === 'left' ? box.left - CORRIDOR_MARGIN : box.right + CORRIDOR_MARGIN;
+      x = isRight ? box.right + CORRIDOR_MARGIN : box.left - CORRIDOR_MARGIN;
     }
-    const startPt = point(dir === 'left' ? source.x : source.x + source.w, sy);
-    const endPt = point(dir === 'left' ? target.x : target.x + target.w, ty);
+    const startPt = point(isRight ? source.x + source.w : source.x, sy);
+    const endPt = point(isRight ? target.x + target.w : target.x, ty);
     const pts = [startPt, point(x, sy), point(x, ty), endPt];
     const clear = !polylineHitsSpatialIndex(ctx.index, pts, DEFAULT_CLEARANCE, { skipFirstId: source.id, skipLastId: target.id });
     return { dir, x: roundCoord(x), clear };

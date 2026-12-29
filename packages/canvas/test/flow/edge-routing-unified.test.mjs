@@ -384,3 +384,31 @@ test('[回归 #310] 垂直跨板多线分道按 LANE_SPACING 错开且拖动预�
   assertNoTitleBandCrossing(settled[0], boards);
   assertNoTitleBandCrossing(settled[1], boards);
 });
+
+test('[回归 #310] 3×3 多列网格同列跨板：优先利用 120px 列间隙走 corridor-h（2 弯、零碰撞）', () => {
+  const s = board('g-s', 1550, -84, 390, 844);
+  const mid = board('g-mid', 1550, 924, 390, 844);
+  const t = board('g-t', 1550, 1932, 390, 844);
+  const leftCol = [
+    board('g-l1', 1040, -84, 390, 844),
+    board('g-l2', 1040, 924, 390, 844),
+    board('g-l3', 1040, 1932, 390, 844),
+  ];
+  const rightCol = [
+    board('g-r1', 2060, -84, 390, 844),
+    board('g-r2', 2060, 924, 390, 844),
+    board('g-r3', 2060, 1932, 390, 844),
+  ];
+  const boards = [s, mid, t, ...leftCol, ...rightCol];
+  const [r] = routeAllEdges(boards, [{ id: 'g-e', from: 'g-s', to: 'g-t' }]);
+  assert.equal(r.routePattern, 'corridor-h');
+  assert.ok(r.corridor === 'right' || r.corridor === 'left', `期望 left/right 垂直走廊，实际 ${r.corridor}`);
+  assert.equal(r.route.corners.length, 2);
+  if (r.corridor === 'right') {
+    assert.ok(r.corridorX > 1550 + 390 && r.corridorX < 2060, `right corridorX=${r.corridorX} 须落在 [1940, 2060] 列间隙内`);
+  } else {
+    assert.ok(r.corridorX > 1040 + 390 && r.corridorX < 1550, `left corridorX=${r.corridorX} 须落在 [1430, 1550] 列间隙内`);
+  }
+  assertClearOfObstacles(r.route, [mid, ...leftCol, ...rightCol]);
+  assertNoTitleBandCrossing(r, boards);
+});
