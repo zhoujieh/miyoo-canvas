@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import React from 'react';
+import { nestedHasViolations } from '../../audit/ui-boundary.mjs';
 import { distCssDeclarations, loadDistCss } from '../helpers/dist-css-contract.mjs';
 import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 import { mountHook } from '../helpers/react-hook-harness.mjs';
@@ -94,4 +97,61 @@ test('状态栏三类 Popover 关闭态不短路卸载 content 以保留完整�
   const agentPopover = agentConnHook.result.type(agentConnHook.result.props);
   assert.ok(agentPopover.props.content, 'AgentConnectionMenu 关闭态也应保留 content 节点以完成退场动画');
   agentConnHook.unmount();
+});
+
+test('编译产物无非法嵌套 :has() 且 .ui-popover-motion 贯穿透明壳、入退场与外壳排除', () => {
+  const distCss = loadDistCss();
+  assert.deepEqual(
+    nestedHasViolations(distCss, 'dist/workspace.css'),
+    [],
+    '编译后的 dist/workspace.css 不应包含任何非法嵌套 :has() 选择器',
+  );
+  assert.match(
+    distCss,
+    /\[popover\]:has\(>\s*:is\(\.ui-popover-motion,[^)]*\)\)\{[^}]*opacity:1[^}]*transform:none/,
+    '透明定位壳选择器应包含 .ui-popover-motion 并保持 opacity:1 / transform:none',
+  );
+  assert.match(
+    distCss,
+    /\[popover\]:popover-open:has\(>\s*:is\(\.ui-popover-motion,[^)]*\)\)\s*>\s*:is\(\.ui-popover-motion,/,
+    '[popover]:popover-open 打开态内层表面规则应包含 .ui-popover-motion',
+  );
+  assert.match(
+    distCss,
+    /@starting-style\{[^}]*\[popover\]:popover-open:has\(>\s*:is\(\.ui-popover-motion,/,
+    '@starting-style 首帧规则应包含 .ui-popover-motion',
+  );
+  assert.match(
+    distCss,
+    /\[popover\]:not\(:has\(>\s*:is\(\.ui-popover-motion,/,
+    '裸 [popover] 兜底选择器应排除 .ui-popover-motion',
+  );
+  for (const rel of ['../../src/ui/shell-workbench.css', '../../src/ui/primitives.css']) {
+    const src = readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
+    assert.deepEqual(nestedHasViolations(src, rel), [], `${rel} 不应包含非法嵌套 :has()`);
+    assert.match(
+      src,
+      /\[popover\]:not\(:has\(>\s*:is\(\.ui-popover-motion,/,
+      `${rel} 裸 [popover] 兜底规则应排除 .ui-popover-motion`,
+    );
+  }
+});
+
+test('ui-boundary 嵌套 :has() 门禁：放行合法 :not(:has(...)) 与注释/字符串，拦截非法 :has(...:has(...))', () => {
+  const validCss = [
+    '/* [popover]:has(> div:not(:has(> [role="listbox"]))) */',
+    '.ok::before { content: ":has(:has(a))"; }',
+    '[popover]:not(:has(> :is(.ui-popover-motion, [role="menu"], [role="dialog"], [role="tooltip"]))) { opacity: 1; }',
+    '[popover]:has(> :is(.ui-popover-motion, [role="menu"])) > :is(.ui-popover-motion, [role="menu"]) { opacity: 0; }',
+  ].join('\n');
+  assert.deepEqual(nestedHasViolations(validCss, 'valid.css'), []);
+
+  const invalidCss = [
+    '.ok { color: inherit; }',
+    '[popover]:has(> :is([role="menu"], div:not(:has(> [role="listbox"])))) { opacity: 1; }',
+  ].join('\n');
+  const violations = nestedHasViolations(invalidCss, 'invalid.css');
+  assert.equal(violations.length, 1);
+  assert.match(violations[0], /invalid\.css:2/);
+  assert.match(violations[0], /非法嵌套 :has\(\)/);
 });

@@ -145,17 +145,17 @@
     display var(--motion-exit) allow-discrete, overlay var(--motion-exit) allow-discrete;
 }
 /* Astryx 透明定位壳不单独施加 opacity < 1 或关键帧动画，避免隔离内层 .astryx-popover / .astryx-context-menu / .astryx-dropdown-menu / [role="tooltip"] 的 backdrop-filter。 */
-[popover]:has(> :is([role="menu"], [role="dialog"], [role="tooltip"], div:not([role="listbox"]):not(:has(> [role="listbox"])))) {
+[popover]:has(> :is(.ui-popover-motion, [role="menu"], [role="dialog"], [role="tooltip"])) {
   opacity: 1;
   transform: none;
   animation: none;
   transition: display var(--motion-exit) allow-discrete, overlay var(--motion-exit) allow-discrete;
 }
-:where([popover]:has(> :is([role="menu"], [role="dialog"], [role="tooltip"], div:not([role="listbox"]):not(:has(> [role="listbox"])))) > :is([role="menu"], [role="dialog"], [role="tooltip"], div:not([role="listbox"]):not(:has(> [role="listbox"])))) {
+:where([popover]:has(> :is(.ui-popover-motion, [role="menu"], [role="dialog"], [role="tooltip"])) > :is(.ui-popover-motion, [role="menu"], [role="dialog"], [role="tooltip"])) {
   --motion-from: scale(.96);
   --motion-to: translateZ(0);
 }
-[popover]:has(> :is([role="menu"], [role="dialog"], [role="tooltip"], div:not([role="listbox"]):not(:has(> [role="listbox"])))) > :is([role="menu"], [role="dialog"], [role="tooltip"], div:not([role="listbox"]):not(:has(> [role="listbox"]))) {
+[popover]:has(> :is(.ui-popover-motion, [role="menu"], [role="dialog"], [role="tooltip"])) > :is(.ui-popover-motion, [role="menu"], [role="dialog"], [role="tooltip"]) {
   opacity: 0;
   transform: var(--motion-from);
   transform-origin: var(--motion-origin, center top);
@@ -205,7 +205,7 @@
 [popover] > div:has(> [role="listbox"]) {
   animation: none;
 }
-[popover]:popover-open:has(> :is([role="menu"], [role="dialog"], [role="tooltip"], div:not([role="listbox"]):not(:has(> [role="listbox"])))) > :is([role="menu"], [role="dialog"], [role="tooltip"], div:not([role="listbox"]):not(:has(> [role="listbox"]))) {
+[popover]:popover-open:has(> :is(.ui-popover-motion, [role="menu"], [role="dialog"], [role="tooltip"])) > :is(.ui-popover-motion, [role="menu"], [role="dialog"], [role="tooltip"]) {
   opacity: 1;
   transform: var(--motion-to);
   transition: transform var(--motion-base) var(--ease-out);
@@ -262,7 +262,7 @@ dialog.ui-dialog.ui-shortcut-guide[data-state="closing"]::backdrop {
   pointer-events: auto;
   transition: transform var(--motion-base) var(--ease-out);
 }
-[popover]:popover-open:has(> :is([role="menu"], [role="dialog"], [role="tooltip"], div:not([role="listbox"]):not(:has(> [role="listbox"])))) {
+[popover]:popover-open:has(> :is(.ui-popover-motion, [role="menu"], [role="dialog"], [role="tooltip"])) {
   opacity: 1;
   transform: none;
   animation: none;
@@ -286,8 +286,8 @@ dialog.ui-dialog.ui-shortcut-guide[data-state="closing"]::backdrop {
     overlay var(--motion-base) allow-discrete;
 }
 @starting-style {
-  :is([popover]:popover-open:not(:has(> :is([role="menu"], [role="dialog"], [role="tooltip"], div:not([role="listbox"]):not(:has(> [role="listbox"]))))), dialog.ui-dialog[open], dialog.ui-drawer[open]),
-  [popover]:popover-open:has(> :is([role="menu"], [role="dialog"], [role="tooltip"], div:not([role="listbox"]):not(:has(> [role="listbox"])))) > :is([role="menu"], [role="dialog"], [role="tooltip"], div:not([role="listbox"]):not(:has(> [role="listbox"]))) {
+  :is([popover]:popover-open:not(:has(> :is(.ui-popover-motion, [role="menu"], [role="dialog"], [role="tooltip"]))), dialog.ui-dialog[open], dialog.ui-drawer[open]),
+  [popover]:popover-open:has(> :is(.ui-popover-motion, [role="menu"], [role="dialog"], [role="tooltip"])) > :is(.ui-popover-motion, [role="menu"], [role="dialog"], [role="tooltip"]) {
     opacity: 1;
     transform: var(--motion-from);
   }
@@ -347,10 +347,10 @@ dialog.ui-dialog.ui-shortcut-guide[data-state="closing"]::backdrop {
   .desktop-panel, .desktop-panel[inert],
   :is(.change-sheet-popover-layer, .agent-picker-popover-layer) > :is(.change-sheet-popover, .agent-picker-popover),
   :is(.change-sheet-popover-layer, .agent-picker-popover-layer)[data-motion-exit] > :is(.change-sheet-popover, .agent-picker-popover),
-  :is([popover]:not(:has(> :is([role="menu"], [role="dialog"], [role="tooltip"], div:not([role="listbox"]):not(:has(> [role="listbox"]))))), dialog.ui-dialog, dialog.ui-drawer),
-  :is([popover]:popover-open:not(:has(> :is([role="menu"], [role="dialog"], [role="tooltip"], div:not([role="listbox"]):not(:has(> [role="listbox"]))))), dialog.ui-dialog[open], dialog.ui-drawer[open]),
-  [popover]:has(> :is([role="menu"], [role="dialog"], [role="tooltip"], div:not([role="listbox"]):not(:has(> [role="listbox"])))) > :is([role="menu"], [role="dialog"], [role="tooltip"], div:not([role="listbox"]):not(:has(> [role="listbox"]))),
-  [popover]:popover-open:has(> :is([role="menu"], [role="dialog"], [role="tooltip"], div:not([role="listbox"]):not(:has(> [role="listbox"])))) > :is([role="menu"], [role="dialog"], [role="tooltip"], div:not([role="listbox"]):not(:has(> [role="listbox"]))),
+  :is([popover]:not(:has(> :is(.ui-popover-motion, [role="menu"], [role="dialog"], [role="tooltip"]))), dialog.ui-dialog, dialog.ui-drawer),
+  :is([popover]:popover-open:not(:has(> :is(.ui-popover-motion, [role="menu"], [role="dialog"], [role="tooltip"]))), dialog.ui-dialog[open], dialog.ui-drawer[open]),
+  [popover]:has(> :is(.ui-popover-motion, [role="menu"], [role="dialog"], [role="tooltip"])) > :is(.ui-popover-motion, [role="menu"], [role="dialog"], [role="tooltip"]),
+  [popover]:popover-open:has(> :is(.ui-popover-motion, [role="menu"], [role="dialog"], [role="tooltip"])) > :is(.ui-popover-motion, [role="menu"], [role="dialog"], [role="tooltip"]),
   [data-motion-collapse], [data-motion-collapsed] {
     --motion-from: none;
     --motion-to: none;
