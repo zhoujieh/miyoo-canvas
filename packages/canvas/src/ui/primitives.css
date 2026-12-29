@@ -1689,7 +1689,8 @@ dialog.ui-drawer .ui-panel {
   box-shadow: none;
 }
 .workspace-status-sim,
-.workspace-status-voice {
+.workspace-status-voice,
+.workspace-status-connection {
   border-radius: var(--rounded-sm);
 }
 .workspace-rail-scenes-surface {

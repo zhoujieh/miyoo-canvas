@@ -62,7 +62,8 @@ html[data-input-modality="keyboard"] .scene-icon-picker-item:focus-visible {
   background: transparent;
 }
 html[data-input-modality="keyboard"] .workspace-status-sim:focus-visible,
-html[data-input-modality="keyboard"] .workspace-status-voice:focus-visible {
+html[data-input-modality="keyboard"] .workspace-status-voice:focus-visible,
+html[data-input-modality="keyboard"] .workspace-status-connection:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }
