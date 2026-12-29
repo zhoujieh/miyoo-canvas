@@ -330,18 +330,58 @@ export function useTerminalBatchStreamSync({
 const VERIFY_CONFIRM_COPY = '请确认此改动是否验收通过？';
 
 /**
- * 会话卡内单条改动项的「回到现场 / 验收通过」操作行。
+ * 兜底清除非待验态或孤立改动项（评论走删除、样式走删草稿/已交付、其余走验收消除）。
  */
-export function ChangeItemActionRow({ item, onRestoreAnchor, onVerifyItem }) {
-  const [verifying, setVerifying] = useState(false);
-  const isDone = item.status === 'done' || item.status === 'replied';
+export async function dismissCompanionItem(item, {
+  review = null, changeSheet = null, stateRef = null, activeFocusPin = null,
+  shouldDismissAfterVerify = null, onDismissPin = null, onFallbackVerify = null,
+} = {}) {
+  if (!item?.id) return false;
+  if (item.kind === 'comment' && item.annotationId && review?.requestDelete) {
+    review.requestDelete({ id: item.annotationId });
+    return true;
+  }
+  if (item.kind === 'style' && changeSheet?.deleteStyleItem) {
+    const allowDelivered = Boolean((item.deliveredRevision ?? 0) > 0 || item.status !== 'pending');
+    const ok = await changeSheet.deleteStyleItem(item.id, { allowDelivered });
+    if (ok && shouldDismissAfterVerify?.({ state: stateRef?.current, focusPin: activeFocusPin, verifiedItemId: item.id })) {
+      onDismissPin?.();
+    }
+    return ok;
+  }
+  return onFallbackVerify ? onFallbackVerify(item) : false;
+}
+
+const IN_FLIGHT_ACTION_STATUSES = new Set(['notified', 'acked', 'queued', 'processing']);
+const FAILED_ACTION_STATUSES = new Set(['error', 'failed', 'delivery_failed', 'returned', 'rejected']);
+
+export function resolveChangeItemActionCopy(item, { canVerify = false } = {}) {
+  if (canVerify) return VERIFY_CONFIRM_COPY;
+  const status = item?.status ?? 'pending';
+  if (status === 'pending' || status === 'draft') return '待发送修改';
+  if (IN_FLIGHT_ACTION_STATUSES.has(status)) return '处理中，暂不可验收';
+  if (FAILED_ACTION_STATUSES.has(status)) return '处理未完成，可清除';
+  return '此改动项已孤立，可清除';
+}
+
+/**
+ * 会话卡内单条改动项的「回到现场 / 验收通过 / 清除」操作行。
+ * 仅在确处待验收态（done/replied 且具备 onVerifyItem）时显示验收提示，其余状态提供准确文案与可清除兜底出口。
+ */
+export function ChangeItemActionRow({ item, onRestoreAnchor, onVerifyItem, onDismissItem = null }) {
+  const [pending, setPending] = useState(false);
+  const status = item?.status ?? 'pending';
+  const isDone = status === 'done' || status === 'replied';
+  const canVerify = Boolean(isDone && onVerifyItem);
+  const canDismiss = Boolean(!canVerify && onDismissItem);
+  const labelText = resolveChangeItemActionCopy(item, { canVerify });
   return (
-    <div className="csc-change-row" data-change-item-id={item.id} data-status={item.status}>
+    <div className="csc-change-row" data-change-item-id={item?.id} data-status={status}>
       <span className="csc-change-label">
-        {VERIFY_CONFIRM_COPY}
+        {labelText}
       </span>
       <span className="csc-change-actions">
-        {onRestoreAnchor && (item.anchor || item.selector) && (
+        {onRestoreAnchor && (item?.anchor || item?.selector) && (
           <IconButton
             size="sm"
             variant="ghost"
@@ -353,22 +393,42 @@ export function ChangeItemActionRow({ item, onRestoreAnchor, onVerifyItem }) {
             onClick={() => onRestoreAnchor(item)}
           />
         )}
-        {isDone && onVerifyItem && (
+        {canVerify && (
           <Button
             size="sm"
             variant="secondary"
             className="csc-change-verify-btn"
             label="验收通过"
-            isLoading={verifying}
+            isLoading={pending}
             data-testid="companion-verify-item"
             onClick={async event => {
               event.stopPropagation();
-              if (verifying) return;
-              setVerifying(true);
+              if (pending) return;
+              setPending(true);
               try {
                 await onVerifyItem(item);
               } finally {
-                setVerifying(false);
+                setPending(false);
+              }
+            }}
+          />
+        )}
+        {canDismiss && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="csc-change-verify-btn"
+            label="清除"
+            isLoading={pending}
+            data-testid="companion-dismiss-item"
+            onClick={async event => {
+              event.stopPropagation();
+              if (pending) return;
+              setPending(true);
+              try {
+                await onDismissItem(item);
+              } finally {
+                setPending(false);
               }
             }}
           />

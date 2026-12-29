@@ -138,6 +138,7 @@ export function CompanionSessionCard({
   onRestoreAnchor = null,
   restoreNotice = null,
   onVerifyItem = null,
+  onDismissItem = null,
   onCollapseToComposer = null,
   onClose = null,
   onDirtyChange = null,
@@ -308,19 +309,14 @@ export function CompanionSessionCard({
       : EMPTY;
   }, [focusItems, focusTurnId, turns, verifiedItemIds]);
 
-  const handleVerifyItemWithHide = useCallback(async item => {
-    if (!item?.id || !onVerifyItem) return false;
-    const ok = await onVerifyItem(item);
-    if (ok !== false) {
-      setVerifiedItemIds(prev => {
-        if (prev.has(item.id)) return prev;
-        const next = new Set(prev);
-        next.add(item.id);
-        return next;
-      });
-    }
+  const runItemActionWithHide = useCallback(async (item, handler) => {
+    if (!item?.id || !handler) return false;
+    const ok = await handler(item);
+    if (ok !== false) setVerifiedItemIds(prev => (prev.has(item.id) ? prev : new Set([...prev, item.id])));
     return ok;
-  }, [onVerifyItem]);
+  }, []);
+  const handleVerifyItemWithHide = useCallback(item => runItemActionWithHide(item, onVerifyItem), [runItemActionWithHide, onVerifyItem]);
+  const handleDismissItemWithHide = useCallback(item => runItemActionWithHide(item, onDismissItem), [runItemActionWithHide, onDismissItem]);
 
   const isAnyStreaming = useMemo(() => {
     const lastTurn = turns[turns.length - 1];
@@ -751,12 +747,7 @@ export function CompanionSessionCard({
                       {turnItems.length > 0 && (
                         <div className="csc-change-list">
                           {turnItems.map(item => (
-                            <ChangeItemActionRow
-                              key={item.id}
-                              item={item}
-                              onRestoreAnchor={onRestoreAnchor}
-                              onVerifyItem={onVerifyItem ? handleVerifyItemWithHide : null}
-                            />
+                            <ChangeItemActionRow key={item.id} item={item} onRestoreAnchor={onRestoreAnchor} onVerifyItem={onVerifyItem ? handleVerifyItemWithHide : null} onDismissItem={onDismissItem ? handleDismissItemWithHide : null} />
                           ))}
                         </div>
                       )}
@@ -771,12 +762,7 @@ export function CompanionSessionCard({
                 {fallbackFocusItems.length > 0 && (
                   <div className="csc-change-list">
                     {fallbackFocusItems.map(item => (
-                      <ChangeItemActionRow
-                        key={item.id}
-                        item={item}
-                        onRestoreAnchor={onRestoreAnchor}
-                        onVerifyItem={onVerifyItem ? handleVerifyItemWithHide : null}
-                      />
+                      <ChangeItemActionRow key={item.id} item={item} onRestoreAnchor={onRestoreAnchor} onVerifyItem={onVerifyItem ? handleVerifyItemWithHide : null} onDismissItem={onDismissItem ? handleDismissItemWithHide : null} />
                     ))}
                   </div>
                 )}

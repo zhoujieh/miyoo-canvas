@@ -92,6 +92,12 @@ export function createContainerModule(env, state, deps = {}) {
     try {
       window.__MIYOO_SAFE_AREA__ = Object.freeze({ ...state.currentSafeArea });
     } catch { /* 只读属性场景跳过。 */ }
+    if (script?.dataset) {
+      if (state.safeAreaMode === 'inset' || state.safeAreaMode === 'cover') {
+        script.dataset.miyooSafeAreaMode = state.safeAreaMode;
+      }
+      script.dataset.miyooSafeArea = JSON.stringify(state.currentSafeArea);
+    }
     if (state.safeAreaMode === 'cover') ensureViewportCover();
     else if (state.safeAreaMode === 'inset') restoreViewportMeta();
     virtualScrollbar.sync();

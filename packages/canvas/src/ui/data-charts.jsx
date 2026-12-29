@@ -92,8 +92,8 @@ function ChartTooltip({ active }) {
   if (!active) return null;
   const xPct = Math.max(4, Math.min(96, Number.isFinite(active.xPct) ? active.xPct : 50));
   const yPct = Math.max(4, Math.min(96, Number.isFinite(active.yPct) ? active.yPct : 30));
-  const alignX = xPct < 26 ? 'start' : xPct > 74 ? 'end' : 'center';
-  const placeY = yPct < 34 ? 'below' : 'above';
+  const alignX = xPct < 30 ? 'start' : xPct > 70 ? 'end' : 'center';
+  const placeY = yPct < 36 ? 'below' : 'above';
 
   return (
     <div
@@ -148,9 +148,9 @@ function ChartDetailTable({ rows }) {
 }
 
 function ComparisonBarSvg({ categories, series, title, onHover }) {
-  const w = 520;
-  const h = 212;
-  const pad = { top: 16, right: 12, bottom: 32, left: 40 };
+  const w = 440;
+  const h = 192;
+  const pad = { top: 14, right: 10, bottom: 28, left: 36 };
   const plotW = w - pad.left - pad.right;
   const plotH = h - pad.top - pad.bottom;
   const allValues = series.flatMap(s => (Array.isArray(s.values) ? s.values : []));
@@ -159,8 +159,8 @@ function ComparisonBarSvg({ categories, series, title, onHover }) {
   const seriesCount = Math.max(series.length, 1);
   const groupW = plotW / groupCount;
   const barGap = 4;
-  const innerW = Math.max(12, groupW * 0.62);
-  const barW = Math.max(8, Math.min(24, (innerW - barGap * (seriesCount - 1)) / seriesCount));
+  const innerW = Math.max(12, groupW * 0.58);
+  const barW = Math.max(8, Math.min(22, (innerW - barGap * (seriesCount - 1)) / seriesCount));
 
   return (
     <svg className="ui-chart-svg" viewBox={`0 0 ${w} ${h}`} role="img" aria-label={title} data-chart-kind="comparison-bar">
@@ -218,9 +218,9 @@ function ComparisonBarSvg({ categories, series, title, onHover }) {
 }
 
 function TrendLineSvg({ categories, series, launchMarker, title, onHover }) {
-  const w = 520;
-  const h = 216;
-  const pad = { top: 28, right: 16, bottom: 32, left: 40 };
+  const w = 440;
+  const h = 196;
+  const pad = { top: 26, right: 14, bottom: 28, left: 38 };
   const plotW = w - pad.left - pad.right;
   const plotH = h - pad.top - pad.bottom;
   const allValues = series.flatMap(s => (Array.isArray(s.values) ? s.values : []));
@@ -320,10 +320,10 @@ function TrendLineSvg({ categories, series, launchMarker, title, onHover }) {
 
 function DistributionBarSvg({ items, title, onHover }) {
   const rowH = 34;
-  const w = 520;
+  const w = 440;
   const h = Math.max(52, items.length * rowH + 12);
-  const labelW = estimateLabelWidth(items.map(item => item.label), 76, 108);
-  const rightW = 92;
+  const labelW = estimateLabelWidth(items.map(item => item.label), 68, 96);
+  const rightW = 88;
   const barAreaW = w - labelW - rightW;
   const { maxVal } = niceScale(items.flatMap(item => [item.value, item.baselineValue].filter(v => Number.isFinite(v))));
 
@@ -384,11 +384,11 @@ function DistributionBarSvg({ items, title, onHover }) {
 }
 
 function FunnelSvg({ items, title, onHover }) {
-  const rowH = 38;
-  const w = 520;
+  const rowH = 36;
+  const w = 440;
   const h = Math.max(60, items.length * rowH + 12);
-  const labelW = estimateLabelWidth(items.map(item => item.label), 84, 108);
-  const rightW = 108;
+  const labelW = estimateLabelWidth(items.map(item => item.label), 72, 96);
+  const rightW = 98;
   const stageMaxW = w - labelW - rightW;
   const centerX = labelW + stageMaxW / 2;
   const maxVal = Math.max(...items.map(item => Math.max(0, item.value)), 1);
@@ -452,7 +452,7 @@ function FunnelSvg({ items, title, onHover }) {
 /**
  * 受控通用原生 SVG 数据图表组件（唯一允许内联 SVG 图表图元的 UI 出口，不含任何手写图标）。
  */
-export function DataChart({ chart }) {
+export function DataChart({ chart, showSubtitle = true }) {
   const [hoverInfo, setHoverInfo] = useState(null);
   const [showTable, setShowTable] = useState(false);
   const reduced = Boolean(useReducedMotion());
@@ -488,7 +488,7 @@ export function DataChart({ chart }) {
       <header className="ui-chart-header">
         <div className="ui-chart-title-group">
           <h4 className="ui-chart-title">{chart.title}</h4>
-          {chart.subtitle && <p className="ui-chart-subtitle">{chart.subtitle}</p>}
+          {showSubtitle && chart.subtitle && <p className="ui-chart-subtitle">{chart.subtitle}</p>}
         </div>
         {detailRows.length > 0 && (
           <button
