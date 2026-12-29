@@ -14,7 +14,7 @@ function loadComponent(entry) {
 
 test('全局 Popover 按 placement/alignment 绑定方向动效类且编译产物规则不被基础权重压死', async () => {
   const distCss = loadDistCss();
-  assert.match(distCss, /:where\(\[popover\]:has\(>/, '基础 --motion-from/--motion-to 默认规则应包在 :where() 内以免压死分方向规则');
+  assert.match(distCss, /:where\(\[popover\]:not\(\[role=tooltip\]\)>/, '基础 --motion-from/--motion-to 默认规则应包在 :where() 内以免压死分方向规则');
   const expectedRules = [
     ['[popover]>.ui-popover-motion--above', '--motion-from:translateY(6px) scale(.96)', '--motion-origin:bottom center'],
     ['[popover]>.ui-popover-motion--above.ui-popover-motion--align-start', '--motion-origin:bottom left'],
@@ -99,40 +99,55 @@ test('状态栏三类 Popover 关闭态不短路卸载 content 以保留完整�
   agentConnHook.unmount();
 });
 
-test('编译产物无非法嵌套 :has() 且 .ui-popover-motion 贯穿透明壳、入退场与外壳排除', () => {
+test('编译产物无非法嵌套 :has() 且非 Tooltip [popover] 透明壳与单层绘制表面统一收口', () => {
   const distCss = loadDistCss();
   assert.deepEqual(
     nestedHasViolations(distCss, 'dist/workspace.css'),
     [],
     '编译后的 dist/workspace.css 不应包含任何非法嵌套 :has() 选择器',
   );
+  // 1) 非 Tooltip 透明定位壳不承载毛玻璃、阴影、圆角与 transform 过渡
   assert.match(
     distCss,
-    /\[popover\]:has\(>\s*:is\(\.ui-popover-motion,[^)]*\)\)\{[^}]*opacity:1[^}]*transform:none/,
-    '透明定位壳选择器应包含 .ui-popover-motion 并保持 opacity:1 / transform:none',
+    /\[popover\]:not\(\[role=tooltip\]\)\{[^}]*opacity:1[^}]*transform:none[^}]*animation:none/,
+    '透明定位壳选择器应保持 opacity:1 / transform:none / animation:none',
+  );
+  assert.doesNotMatch(
+    distCss,
+    /\[popover\]:not\(:has\(>/,
+    '编译产物不应再残留 [popover]:not(:has(> ...)) 兜底刷壳规则',
   );
   assert.match(
     distCss,
-    /\[popover\]:popover-open:has\(>\s*:is\(\.ui-popover-motion,[^)]*\)\)\s*>\s*:is\(\.ui-popover-motion,/,
-    '[popover]:popover-open 打开态内层表面规则应包含 .ui-popover-motion',
+    /\[popover\]:not\(\[role=tooltip\]\):popover-open>:is\(div,\[role=menu\],\[role=dialog\],\[role=listbox\]\)/,
+    '打开态 Depth 1 表面规则应统一覆盖 div / menu / dialog / listbox',
   );
   assert.match(
     distCss,
-    /@starting-style\{[^}]*\[popover\]:popover-open:has\(>\s*:is\(\.ui-popover-motion,/,
-    '@starting-style 首帧规则应包含 .ui-popover-motion',
+    /@starting-style\{[^}]*\[popover\]:not\(\[role=tooltip\]\):popover-open>:is\(div,\[role=menu\],\[role=dialog\],\[role=listbox\]\)/,
+    '@starting-style 首帧规则应统一挂在 Depth 1 表面',
   );
-  assert.match(
-    distCss,
-    /\[popover\]:not\(:has\(>\s*:is\(\.ui-popover-motion,/,
-    '裸 [popover] 兜底选择器应排除 .ui-popover-motion',
+  // 2) Depth 1 表面统一承载毛玻璃、圆角与阴影
+  const depth1Surface = '[popover]:not([role="tooltip"]) > :is(div, [role="menu"], [role="dialog"], [role="listbox"]):not([hidden])';
+  assert.equal(distCssDeclarations(depth1Surface).get('backdrop-filter'), 'var(--glass-filter)');
+  assert.equal(distCssDeclarations(depth1Surface).get('box-shadow'), 'var(--elevation-float)');
+  assert.equal(
+    distCssDeclarations('[popover]:not([role="tooltip"]) > :is(div, [role="menu"], [role="dialog"], [role="listbox"])').get('border-radius'),
+    'var(--rounded-lg)',
   );
-  for (const rel of ['../../src/ui/shell-workbench.css', '../../src/ui/primitives.css']) {
+  // 3) Depth 2 嵌套菜单/列表清零重复毛玻璃与阴影
+  const depth2Reset = distCssDeclarations('[popover]:not([role="tooltip"]) > * :is([role="menu"], [role="listbox"])');
+  assert.equal(depth2Reset.get('background-color'), 'transparent');
+  assert.equal(depth2Reset.get('backdrop-filter'), 'none');
+  assert.equal(depth2Reset.get('box-shadow'), 'none');
+  // 4) 源码层无非法嵌套 :has() 且无 :not(:has(> 兜底
+  for (const rel of ['../../src/ui/shell-workbench.css', '../../src/ui/primitives.css', '../../src/ui/shell-overlays.css', '../../src/ui/motion/motion.css']) {
     const src = readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
     assert.deepEqual(nestedHasViolations(src, rel), [], `${rel} 不应包含非法嵌套 :has()`);
-    assert.match(
+    assert.doesNotMatch(
       src,
-      /\[popover\]:not\(:has\(>\s*:is\(\.ui-popover-motion,/,
-      `${rel} 裸 [popover] 兜底规则应排除 .ui-popover-motion`,
+      /\[popover\]:not\(:has\(>/,
+      `${rel} 不应再包含 [popover]:not(:has(> ...)) 兜底刷壳规则`,
     );
   }
 });

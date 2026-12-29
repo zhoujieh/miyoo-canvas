@@ -690,7 +690,11 @@ test('删除评论与删除回复确认弹窗在 pointer-events: none 舞台内�
   assert.match(replyDialogHtml, /删除回复？/);
 
   assert.equal(
-    distCssDeclarations(':is([popover]:popover-open, dialog.ui-dialog[open], dialog.ui-drawer[open])').get('pointer-events'),
+    distCssDeclarations(':is([popover][role="tooltip"]:popover-open, dialog.ui-dialog[open], dialog.ui-drawer[open])').get('pointer-events'),
+    'auto',
+  );
+  assert.equal(
+    distCssDeclarations('[popover]:not([role="tooltip"]):popover-open').get('pointer-events'),
     'auto',
   );
 });

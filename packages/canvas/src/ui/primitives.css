@@ -1428,7 +1428,7 @@ html:not([data-input-modality="keyboard"]) .ui-input:not(:has([role="spinbutton"
 .ui-dialog, .ui-drawer {
   border-radius: var(--rounded-panel);
 }
-[popover] > :is(.ui-popover-motion, [role="menu"], [role="dialog"]) {
+[popover]:not([role="tooltip"]) > :is(div, [role="menu"], [role="dialog"], [role="listbox"]) {
   border-radius: var(--rounded-lg);
 }
 [popover] [role="menu"] [role="menuitem"],
@@ -1492,9 +1492,11 @@ dialog.ui-shortcut-guide {
 .workspace :is(.workspace-topbar, .workspace-pill, .workspace-connection, .ui-tool-capsule),
 .ui-panel:not(dialog .ui-panel, .desktop-panel .ui-panel, .change-sheet-popover--embedded),
 :is(dialog, [role="tooltip"]):not([hidden]),
-[popover] > :is(.ui-popover-motion, [role="menu"], [role="dialog"]):not([hidden]),
-[popover]:not(:has(> :is(.ui-popover-motion, [role="menu"], [role="dialog"], [role="tooltip"]))) {
+[popover]:not([role="tooltip"]) > :is(div, [role="menu"], [role="dialog"], [role="listbox"]):not([hidden]) {
   box-shadow: var(--elevation-float);
+}
+[popover]:not([role="tooltip"]) > * :is([role="menu"], [role="listbox"]) {
+  box-shadow: none;
 }
 .desktop-panel {
   border-radius: var(--rounded-panel);

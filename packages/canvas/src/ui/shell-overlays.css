@@ -254,7 +254,7 @@ html[data-input-modality="keyboard"] :is(.ui-button, .ui-icon-button)[data-varia
 .ui-dialog, .ui-drawer {
   color: var(--colors-text);
 }
-[popover] > :is(.ui-popover-motion, [role="menu"], [role="dialog"]) {
+[popover]:not([role="tooltip"]) > :is(div, [role="menu"], [role="dialog"], [role="listbox"]) {
   color: var(--colors-text);
 }
 [popover] > [role="menu"] {
