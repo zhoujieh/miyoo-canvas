@@ -46,7 +46,7 @@ function mergeRefs(...refs) {
  */
 async function postServiceLoginConfig(serviceId, patch, { isPublicReview, onConfigSaved, onStatus }) {
   if (isPublicReview || !serviceId) {
-    return { ok: false, message: '公网评审模式不可修改登录检测配置' };
+    return { ok: false, message: '公网评审模式不可修改登录检测设置' };
   }
   const pageToken = readPageToken();
   const response = await fetch(projectUrl(`/api/services/${encodeURIComponent(serviceId)}/login-config`), {
@@ -60,11 +60,11 @@ async function postServiceLoginConfig(serviceId, patch, { isPublicReview, onConf
     payload = await response.json();
   } catch (error) {
     if (!(error instanceof SyntaxError)) {
-      return { ok: false, code: 'SAVE_FAILED', message: '读取响应失败，请刷新主画布后重试' };
+      return { ok: false, code: 'SAVE_FAILED', message: '读取响应失败，请刷新画布后重试' };
     }
   }
   if (!response.ok || !payload?.ok) {
-    return { ok: false, code: payload?.code ?? 'SAVE_FAILED', message: payload?.message || '保存失败，请刷新主画布后重试' };
+    return { ok: false, code: payload?.code ?? 'SAVE_FAILED', message: payload?.message || '保存失败，请刷新画布后重试' };
   }
   await onConfigSaved?.();
   onStatus?.('已保存登录检测设置');
@@ -77,16 +77,16 @@ function renderLoginHeaderAction(loginableServices, loginButtonRef, openLoginMod
   if (loginableServices.length === 1) {
     const only = loginableServices[0];
     return (
-      <Tooltip focusTrigger="always" hasHoverIndication={false} placement="below" alignment="center" content="登录服务账号">
+      <Tooltip focusTrigger="always" hasHoverIndication={false} placement="above" alignment="center" content="登录服务账号">
         <ToolButton ref={loginButtonRef} label="登录服务账号" title={undefined} icon="LockKeyhole" size={16}
           data-testid="service-login-trigger" onClick={() => openLoginModal(only.id)} />
       </Tooltip>
     );
   }
   return (
-    <DropdownMenu placement="below" alignment="end" presentation="popover" hasChevron={false} menuWidth={180}
+    <DropdownMenu placement="above" alignment="start" presentation="popover" hasChevron={false} menuWidth={180}
       renderTrigger={props => (
-        <Tooltip focusTrigger="always" hasHoverIndication={false} placement="below" alignment="center" content="登录服务账号">
+        <Tooltip focusTrigger="always" hasHoverIndication={false} placement="above" alignment="center" content="登录服务账号">
           <ToolButton {...props} ref={mergeRefs(props.ref, loginButtonRef)} label="登录服务账号" title={undefined}
             icon="LockKeyhole" size={16} data-testid="service-login-trigger" />
         </Tooltip>

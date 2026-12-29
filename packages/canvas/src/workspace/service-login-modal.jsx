@@ -196,7 +196,8 @@ export function ServiceLoginModal({
               className="service-login-iframe" data-testid="service-login-iframe" allow="clipboard-read; clipboard-write"
               onLoad={() => { stateRef.current.interacted = true; requestIframeAuthState(); }} />
             {canSaveConfig && (
-              <ServiceLoginFooter service={service} latestRoute={latestRoute} onComplete={completeOnce} onSaveLoginConfig={onSaveLoginConfig} />
+              <ServiceLoginFooter service={service} latestRoute={latestRoute} reduced={reduced}
+                onComplete={completeOnce} onSaveLoginConfig={onSaveLoginConfig} />
             )}
           </div>
         </PanelShell>
