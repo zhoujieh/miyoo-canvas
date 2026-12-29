@@ -40,7 +40,7 @@ import {
   lockFilePath,
 } from './project-location.mjs';
 import { redactHeadersAndSecrets } from './public-redaction.mjs';
-import { resolveSafeCwd } from './runtime-utils.mjs';
+import { resolveNeutralCwd } from './runtime-utils.mjs';
 import { RUNTIME_VERSION } from './version.mjs';
 
 const CONTROL_STDERR_TAIL_LIMIT = 2000;
@@ -391,7 +391,9 @@ export async function ensureProjectServer({
     hadRunningServer = true;
   }
 
-  const node = findSystemNode();
+  const serverScriptDir = serverScript ? path.dirname(path.resolve(String(serverScript))) : undefined;
+  const safeCwd = resolveNeutralCwd([serverScriptDir, miyooHomeDir], { excludeDir: projectDir });
+  const node = findSystemNode({ cwd: safeCwd });
   /** @type {Record<string, string | undefined>} */
   const env = buildSanitizedOrcaEnv({ ...process.env, ...extraEnv, ...node.env });
   if (!node.env.ELECTRON_RUN_AS_NODE) delete env.ELECTRON_RUN_AS_NODE;
@@ -401,7 +403,6 @@ export async function ensureProjectServer({
   const args = [String(serverScript), '--project', projectDir, '--port', String(port), '--lock'];
   if (profileDir) args.push('--profile', profileDir);
 
-  const safeCwd = resolveSafeCwd(projectDir);
   const stderrLogPath = path.join(os.tmpdir(), `miyoo-srv-boot-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.log`);
   const stderrFd = openSync(stderrLogPath, 'w+', 0o600);
   const readStderrTail = () => ignoreExpectedError(() => {
@@ -409,6 +410,11 @@ export async function ensureProjectServer({
     return redactHeadersAndSecrets(text.length > CONTROL_STDERR_TAIL_LIMIT ? text.slice(-CONTROL_STDERR_TAIL_LIMIT) : text);
   }, ['ENOENT'], '');
   let spawnFailure = '';
+  /** @type {(() => void) | null} */
+  let notifyEarlyExit = null;
+  const earlyExitSignal = new Promise(resolve => {
+    notifyEarlyExit = () => resolve(undefined);
+  });
   let child;
   try {
     child = spawn(node.cmd, args, { detached: true, stdio: ['ignore', 'ignore', stderrFd], env, ...(safeCwd ? { cwd: safeCwd } : {}) });
@@ -417,9 +423,15 @@ export async function ensureProjectServer({
     disposeQuietly(() => ignoreExpectedError(() => unlinkSync(stderrLogPath), ['ENOENT', 'EBUSY', 'EPERM']));
     throw error;
   }
-  const onError = (/** @type {unknown} */ error) => { spawnFailure = redactHeadersAndSecrets(formatErrorMessage(error)); };
+  const onError = (/** @type {unknown} */ error) => {
+    spawnFailure = redactHeadersAndSecrets(formatErrorMessage(error));
+    notifyEarlyExit?.();
+  };
   const onExit = (/** @type {number | null} */ code, /** @type {NodeJS.Signals | null} */ signal) => {
-    if (!spawnFailure && code !== 0) spawnFailure = `进程提前退出（code=${code ?? 'null'}, signal=${signal ?? 'none'}）`;
+    if (!spawnFailure) {
+      spawnFailure = `进程提前退出（code=${code ?? 'null'}, signal=${signal ?? 'none'}）`;
+    }
+    notifyEarlyExit?.();
   };
   child.once?.('error', onError);
   child.once?.('exit', onExit);
@@ -429,6 +441,15 @@ export async function ensureProjectServer({
     const deadline = performance.now() + 6000;
     while (performance.now() < deadline) {
       if (spawnFailure) {
+        const finalCheck = await fetchServerStatus(origin, { timeoutMs: 300 });
+        if (finalCheck?.ok) {
+          return {
+            action: hadRunningServer ? 'repointed' : 'started',
+            status: finalCheck,
+            origin,
+            ...(registryWarning && { registryWarning }),
+          };
+        }
         const tail = readStderrTail();
         throw new Error(`启动画布服务失败：${origin}（${spawnFailure}${tail ? `，stderr: ${tail}` : ''}）`);
       }
@@ -441,7 +462,8 @@ export async function ensureProjectServer({
           ...(registryWarning && { registryWarning }),
         };
       }
-      await delay(50);
+      if (spawnFailure) continue;
+      await Promise.race([delay(50, undefined, { ref: false }), earlyExitSignal]);
     }
     const tail = readStderrTail();
     throw new Error(`启动画布服务超时：${origin}${tail ? `（stderr: ${tail}）` : ''}`);

@@ -154,6 +154,9 @@ export function repoConventionViolations(rootDir = defaultRoot, { checkDist = fa
       const expectedName = '@miyoo/' + path.basename(wsDir);
       if (wsPkg.name !== expectedName) errors.push(`${wsDir}/package.json 包名必须为 ${expectedName}，实际为 ${wsPkg.name}`);
       if (wsPkg.type !== 'module') errors.push(`${wsDir}/package.json 必须设置 "type": "module"`);
+      if (rootPkg.engines?.node && wsPkg.engines?.node !== rootPkg.engines.node) {
+        errors.push(`${wsDir}/package.json engines.node (${wsPkg.engines?.node ?? '缺失'}) 与根 package.json (${rootPkg.engines.node}) 不一致`);
+      }
       if (typeof wsPkg.version === 'string' && wsPkg.version) {
         versionEntries.push({ label: `${wsDir}/package.json version`, version: wsPkg.version });
       } else {
@@ -232,11 +235,25 @@ export function repoConventionViolations(rootDir = defaultRoot, { checkDist = fa
     }
   }
   if (existsSync(versionJsPath)) {
-    const vMatch = /RUNTIME_VERSION\s*=\s*['"]([^'"]+)['"]/.exec(readFileSync(versionJsPath, 'utf8'));
+    const versionText = readFileSync(versionJsPath, 'utf8');
+    const vMatch = /RUNTIME_VERSION\s*=\s*['"]([^'"]+)['"]/.exec(versionText);
     if (vMatch) {
       versionEntries.push({ label: 'packages/server/src/version.mjs (RUNTIME_VERSION)', version: vMatch[1] });
     } else {
       errors.push('packages/server/src/version.mjs 缺少有效的 RUNTIME_VERSION 常量');
+    }
+    const minNodeMatch = /MIN_NODE_VERSION\s*=\s*['"]([^'"]+)['"]/.exec(versionText);
+    if (minNodeMatch && rootPkg?.engines?.node && `>=${minNodeMatch[1]}` !== rootPkg.engines.node) {
+      errors.push(`packages/server/src/version.mjs MIN_NODE_VERSION (${minNodeMatch[1]}) 与根 package.json engines.node (${rootPkg.engines.node}) 不一致`);
+    }
+  }
+  const checkNodePath = path.join(rootDir, 'scripts/check-node-version.mjs');
+  if (rootPkg?.engines?.node && existsSync(checkNodePath)) {
+    const checkNodeText = readFileSync(checkNodePath, 'utf8');
+    const majorMatch = /MIN_NODE_MAJOR\s*=\s*(\d+)/.exec(checkNodeText);
+    const minorMatch = /MIN_NODE_MINOR\s*=\s*(\d+)/.exec(checkNodeText);
+    if (majorMatch && minorMatch && `>=${majorMatch[1]}.${minorMatch[1]}.0` !== rootPkg.engines.node) {
+      errors.push(`scripts/check-node-version.mjs 最低版本 (>=${majorMatch[1]}.${minorMatch[1]}.0) 与根 package.json engines.node (${rootPkg.engines.node}) 不一致`);
     }
   }
 

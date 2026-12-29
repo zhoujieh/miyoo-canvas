@@ -554,7 +554,7 @@ test('miyoo.runUpdate：Bun AOT 宿主（orca-runtime）走系统 node 启动 up
     const fakeBinDir = path.join(tmp, 'bin');
     await mkdir(fakeBinDir, { recursive: true });
     const fakeNode = path.join(fakeBinDir, 'node');
-    await writeFile(fakeNode, '#!/bin/sh\n', 'utf8');
+    await writeFile(fakeNode, '#!/bin/sh\necho v24.1.0\n', 'utf8');
     execFileSync('chmod', ['+x', fakeNode]);
 
     const orcaRuntime = '/Applications/Orca.app/Contents/Resources/runtime/bun-aot/orca-runtime';
