@@ -40,12 +40,12 @@ test('[代理] proxy-html-inject：auto 与 inset 模式不强塞 viewport-fit=c
   assert.match(explicitInset, /data-miyoo-safe-area-mode="inset"/);
   assert.match(explicitInset, /id="miyoo-safe-style">[^<]*--miyoo-safe-top:0px;--miyoo-safe-right:0px;--miyoo-safe-bottom:0px;--miyoo-safe-left:0px;/);
 
-  // 显式 cover 强制普通页面进入沉浸 → 注入 viewport-fit=cover 并保留原始 viewportFit='auto' 上报
+  // 显式 cover 强制普通页面进入沉浸 → 不篡改业务 DOM 的 viewport meta，保留原始 viewportFit='auto' 上报
   const explicitCover = injectBridge(PLAIN_HTML, null, 'http://canvas.local', false, {
     safeArea,
     safeAreaMode: 'cover',
   });
-  assert.match(explicitCover, /viewport-fit=cover/);
+  assert.doesNotMatch(explicitCover, /viewport-fit=cover/);
   assert.match(explicitCover, /data-miyoo-safe-area-mode="cover"/);
   assert.match(explicitCover, /data-miyoo-viewport-fit="auto"/);
   assert.match(explicitCover, /id="miyoo-safe-style">[^<]*--miyoo-safe-top:62px;--miyoo-safe-right:0px;--miyoo-safe-bottom:34px;--miyoo-safe-left:0px;/);

@@ -1,11 +1,19 @@
 // @ts-check
-import { randomBytes } from 'node:crypto';
 import { disposeQuietly } from '@miyoo/schema/errors';
+import {
+  entryMatchesLeaseToken,
+  getEntryActiveSessionIds,
+  isBotAgentId,
+  parseCustomSessionAuth,
+  prepareRegistrationLease,
+  pruneEntrySessions,
+  removeBotSessionLease,
+} from './bot-session-leases.mjs';
 import { expectedOrcaAgentId, ORCA_SESSION_ID_RE, sanitizeSessionTitle } from './host-wakeup.mjs';
 import { sanitizeDisplayName, validAgentId } from './presence.mjs';
-import { readJsonBody, safeEqualText } from './runtime-utils.mjs';
+import { readJsonBody } from './runtime-utils.mjs';
 
-export { expectedOrcaAgentId };
+export { expectedOrcaAgentId, isBotAgentId };
 
 export const AGENT_DEFAULT_TTL_MS = 60_000;
 const MAX_AGENTS = 32;
@@ -25,9 +33,43 @@ function chars(/** @type {unknown} */ value, /** @type {number} */ min, /** @typ
   return typeof value === 'string' && [...value].length >= min && [...value].length <= max;
 }
 
-function validLeaseToken(/** @type {any} */ provided, /** @type {any} */ expected) {
-  if (!provided) return false;
-  return safeEqualText(provided, expected);
+/** @param {any} entry @param {number} now */
+function toRoutingCandidate(entry, now) {
+  return {
+    agentId: entry.agentId,
+    agentType: entry.agentType,
+    name: entry.name,
+    color: entry.color,
+    sessionId: entry.sessionId,
+    activeSessionIds: getEntryActiveSessionIds(entry, now),
+    sessionTitle: entry.sessionTitle ?? null,
+    lastBoardId: entry.lastBoardId ?? null,
+    lastSceneId: entry.lastSceneId ?? null,
+    recentBoardIds: Array.isArray(entry.recentBoardIds) ? [...entry.recentBoardIds] : [],
+    recentSceneIds: Array.isArray(entry.recentSceneIds) ? [...entry.recentSceneIds] : [],
+    connectedAt: entry.connectedAt,
+  };
+}
+
+/** @param {any} validated @param {any} existing @param {any} lease @param {string | null} cachedTitle @param {number} now */
+function buildAgentEntry(validated, existing, lease, cachedTitle, now) {
+  return {
+    agentId: validated.agentId,
+    agentType: lease.effectiveAgentType,
+    name: lease.effectiveName,
+    ...(lease.resolvedAuthName ? { authoritativeName: lease.resolvedAuthName } : {}),
+    color: existing?.color ?? pickColor(validated.agentId),
+    sessionId: validated.sessionId,
+    ...(lease.activeSessions ? { activeSessions: lease.activeSessions } : {}),
+    sessionTitle: validated.sessionTitle ?? existing?.sessionTitle ?? cachedTitle ?? null,
+    lastBoardId: existing?.lastBoardId ?? null,
+    lastSceneId: existing?.lastSceneId ?? null,
+    recentBoardIds: Array.isArray(existing?.recentBoardIds) ? [...existing.recentBoardIds] : [],
+    recentSceneIds: Array.isArray(existing?.recentSceneIds) ? [...existing.recentSceneIds] : [],
+    connectedAt: existing?.connectedAt ?? new Date(now).toISOString(),
+    expiresAt: lease.nextExpiresAt,
+    leaseToken: existing?.leaseToken ?? lease.nextLeaseToken,
+  };
 }
 
 function pickColor(/** @type {string} */ agentId) {
@@ -161,6 +203,18 @@ export function createAgentRegistry(broadcast = () => {}, {
   function prune(now = Date.now()) {
     let changed = false;
     for (const [id, entry] of agents) {
+      if (entry?.activeSessions instanceof Map) {
+        const res = pruneEntrySessions(entry, now);
+        if (res.empty) {
+          if (agents.delete(id)) {
+            changed = true;
+            onRemove?.(id);
+          }
+        } else if (res.changed) {
+          changed = true;
+        }
+        continue;
+      }
       if (entry.expiresAt <= now) {
         if (agents.delete(id)) {
           changed = true;
@@ -268,8 +322,8 @@ export function createAgentRegistry(broadcast = () => {}, {
     return deleted;
   }
 
-  /** @param {any} input @param {{ leaseToken?: string | null, requireLease?: boolean, allowCustomSession?: boolean, boundAgent?: any }} [opts] */
-  function register(input, { leaseToken = null, requireLease = false, allowCustomSession = false, boundAgent = null } = {}) {
+  /** @param {any} input @param {{ leaseToken?: string | null, requireLease?: boolean, allowCustomSession?: boolean, boundAgent?: any, authoritativeName?: string | null, authoritativeAgentType?: string | null }} [opts] */
+  function register(input, { leaseToken = null, requireLease = false, allowCustomSession = false, boundAgent = null, authoritativeName = null, authoritativeAgentType = null } = {}) {
     const validated = validateAgentInput(input, expectedProjectId);
     const now = Date.now();
     const pruned = prune(now);
@@ -278,6 +332,7 @@ export function createAgentRegistry(broadcast = () => {}, {
       throw new AgentRegistryError(status, message);
     };
 
+    const isBotPrincipal = isBotAgentId(validated.agentId);
     let customSessionAllowed = Boolean(allowCustomSession);
     if (boundAgent) {
       if (!boundAgent.ok) {
@@ -296,7 +351,10 @@ export function createAgentRegistry(broadcast = () => {}, {
         fail(403, '会话型 Agent ID 与 Orca 会话身份不匹配');
       }
       for (const [id, entry] of agents) {
-        if (id !== validated.agentId && entry.sessionId && entry.sessionId === validated.sessionId) {
+        if (id === validated.agentId) continue;
+        const holdsSession = entry.sessionId === validated.sessionId
+          || (entry.activeSessions instanceof Map && entry.activeSessions.has(validated.sessionId));
+        if (holdsSession) {
           fail(409, '该 Orca 会话已被其他 Agent 占用');
         }
       }
@@ -306,52 +364,27 @@ export function createAgentRegistry(broadcast = () => {}, {
 
     let evicted = false;
     const existing = agents.get(validated.agentId);
-    if (existing) {
-      if (existing.sessionId !== validated.sessionId) {
-        fail(409, '已存在且未过期的 Agent 不允许更换 Orca 会话，请先注销或等待过期');
-      }
-      if ((requireLease || leaseToken !== null) && !validLeaseToken(leaseToken, existing.leaseToken)) {
-        fail(403, 'Agent 租约令牌缺失或无效');
-      }
-    } else if (agents.size >= MAX_AGENTS) {
+    if (!existing && agents.size >= MAX_AGENTS) {
       if (validated.sessionId && evictSessionless()) {
         evicted = true;
       } else {
         fail(429, '已连接 Agent 已达上限');
       }
     }
-
-    const nextLeaseToken = existing?.leaseToken ?? randomBytes(24).toString('hex');
     const cachedTitle = validated.sessionId ? (sessionTitleCache.get(validated.sessionId)?.title ?? null) : null;
-    const next = {
-      agentId: validated.agentId,
-      agentType: validated.agentType ?? existing?.agentType ?? null,
-      name: validated.name,
-      color: existing?.color ?? pickColor(validated.agentId),
-      sessionId: validated.sessionId,
-      sessionTitle: validated.sessionTitle ?? existing?.sessionTitle ?? cachedTitle ?? null,
-      lastBoardId: existing?.lastBoardId ?? null,
-      lastSceneId: existing?.lastSceneId ?? null,
-      recentBoardIds: Array.isArray(existing?.recentBoardIds) ? [...existing.recentBoardIds] : [],
-      recentSceneIds: Array.isArray(existing?.recentSceneIds) ? [...existing.recentSceneIds] : [],
-      connectedAt: existing?.connectedAt ?? new Date(now).toISOString(),
-      expiresAt: now + validated.ttlMs,
-      leaseToken: nextLeaseToken,
-    };
+    const lease = prepareRegistrationLease({
+      existing, validated, isBotPrincipal, customSessionAllowed, leaseToken, requireLease,
+      authoritativeName, authoritativeAgentType, cachedTitle, now, fail,
+    });
+    const next = buildAgentEntry(validated, existing, lease, cachedTitle, now);
     agents.set(validated.agentId, next);
     onHeartbeat?.({ agentId: validated.agentId, sessionId: validated.sessionId });
-    const changed = pruned
-      || evicted
-      || !existing
-      || existing.name !== next.name
-      || existing.agentType !== next.agentType
-      || (existing.sessionTitle ?? null) !== (next.sessionTitle ?? null)
+    const changed = pruned || evicted || !existing || existing.name !== next.name
+      || existing.agentType !== next.agentType || (existing.sessionTitle ?? null) !== (next.sessionTitle ?? null)
       || Boolean(existing.sessionId) !== Boolean(next.sessionId);
     if (changed) broadcast(snapshot());
-    if (validated.sessionId && !validated.sessionTitle) {
-      scheduleSessionTitleLookup(validated.agentId, validated.sessionId);
-    }
-    return { agent: toPublicAgent(next), leaseToken: nextLeaseToken };
+    if (validated.sessionId && !validated.sessionTitle) scheduleSessionTitleLookup(validated.agentId, validated.sessionId);
+    return { agent: toPublicAgent(next), leaseToken: lease.nextLeaseToken };
   }
 
   return {
@@ -359,19 +392,13 @@ export function createAgentRegistry(broadcast = () => {}, {
     prune,
     listRoutingCandidates() {
       const now = Date.now();
-      return [...agents.values()].filter(entry => entry.expiresAt > now).map(entry => ({
-        agentId: entry.agentId,
-        agentType: entry.agentType,
-        name: entry.name,
-        color: entry.color,
-        sessionId: entry.sessionId,
-        sessionTitle: entry.sessionTitle ?? null,
-        lastBoardId: entry.lastBoardId ?? null,
-        lastSceneId: entry.lastSceneId ?? null,
-        recentBoardIds: Array.isArray(entry.recentBoardIds) ? [...entry.recentBoardIds] : [],
-        recentSceneIds: Array.isArray(entry.recentSceneIds) ? [...entry.recentSceneIds] : [],
-        connectedAt: entry.connectedAt,
-      }));
+      return [...agents.values()].filter(entry => entry.expiresAt > now).map(entry => toRoutingCandidate(entry, now));
+    },
+    getActiveSessionIds(/** @type {string} */ agentId) {
+      const now = Date.now();
+      const entry = agents.get(agentId);
+      if (!entry || entry.expiresAt <= now) return [];
+      return getEntryActiveSessionIds(entry, now);
     },
     getRoutingCandidate(/** @type {string} */ agentId) {
       const now = Date.now();
@@ -383,7 +410,7 @@ export function createAgentRegistry(broadcast = () => {}, {
       if (typeof leaseToken !== 'string' || !leaseToken) return null;
       const now = Date.now();
       for (const entry of agents.values()) {
-        if (entry.expiresAt > now && validLeaseToken(leaseToken, entry.leaseToken)) {
+        if (entry.expiresAt > now && entryMatchesLeaseToken(entry, leaseToken, now)) {
           return toPublicAgent(entry);
         }
       }
@@ -416,18 +443,21 @@ export function createAgentRegistry(broadcast = () => {}, {
     },
     /** @param {string} id @param {{ leaseToken?: string | null, requireLease?: boolean }} [opts] */
     remove(id, { leaseToken = null, requireLease = false } = {}) {
-      if (!validAgentId(id)) {
-        throw new AgentRegistryError(422, 'Agent ID 无效');
-      }
-      const pruned = prune(Date.now());
+      if (!validAgentId(id)) throw new AgentRegistryError(422, 'Agent ID 无效');
+      const now = Date.now();
+      const pruned = prune(now);
       const existing = agents.get(id);
       if (!existing) {
         if (pruned) broadcast(snapshot());
         return false;
       }
-      if ((requireLease || leaseToken !== null) && !validLeaseToken(leaseToken, existing.leaseToken)) {
+      if ((requireLease || leaseToken !== null) && !entryMatchesLeaseToken(existing, leaseToken ?? '', now)) {
         if (pruned) broadcast(snapshot());
         throw new AgentRegistryError(403, 'Agent 租约令牌缺失或无效');
+      }
+      if (removeBotSessionLease(existing, leaseToken, now).partialRemoved) {
+        broadcast(snapshot());
+        return true;
       }
       const existed = agents.delete(id);
       if (existed) onRemove?.(id);
@@ -474,14 +504,17 @@ export async function handleAgents(registry, request, pathname, origin, { allowC
       const boundAgent = typeof body?.agentId === 'string' && typeof resolveBoundAgent === 'function'
         ? await resolveBoundAgent(body.agentId)
         : null;
-      const allowed = body?.sessionId && typeof allowCustomSession === 'function'
-        ? Boolean(await allowCustomSession(body?.agentId, body?.sessionId))
+      const authResult = body?.sessionId && typeof allowCustomSession === 'function'
+        ? await allowCustomSession(body?.agentId, body?.sessionId)
         : false;
+      const { allowed, authoritativeName, authoritativeAgentType } = parseCustomSessionAuth(authResult);
       const { agent, leaseToken: issuedToken } = registry.register(body, {
         leaseToken,
         requireLease: true,
         allowCustomSession: allowed,
         boundAgent,
+        authoritativeName,
+        authoritativeAgentType,
       });
       return { status: 200, body: { ok: true, agent, leaseToken: issuedToken } };
     }

@@ -182,6 +182,13 @@ button.ui-section-header {
 .ui-list-row:hover {
   background: var(--fill-hover);
 }
+.ui-list-row:is(:disabled, [aria-disabled="true"]) {
+  color: var(--colors-text-disabled);
+  cursor: not-allowed;
+}
+.ui-list-row:is(:disabled, [aria-disabled="true"]):hover {
+  background: transparent;
+}
 .ui-list-row[data-selected] {
   background: var(--fill-selected);
   box-shadow: none;
@@ -1668,8 +1675,13 @@ dialog.ui-drawer .ui-panel {
   box-shadow: none;
 }
 .workspace-status-sim,
-.workspace-status-voice {
+.workspace-status-voice,
+.workspace-status-connection {
   border-radius: var(--rounded-sm);
+}
+.workspace-status-avatar {
+  border-radius: var(--rounded-full);
+  box-shadow: 0 0 0 1.5px var(--workspace-shell-bg);
 }
 .workspace-rail-scenes-surface {
   border-radius: var(--rounded-lg);

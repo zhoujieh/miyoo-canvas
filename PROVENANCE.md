@@ -178,6 +178,7 @@
 - `packages/canvas/assets/icon-512.png`
 - `assets/icon-512.png`
 - `packages/canvas/src/workspace/status-bar-connection.jsx`
+- `packages/canvas/src/workspace/status-bar-menus.jsx`
 - `packages/canvas/src/workspace/status-bar.jsx`
 - `packages/canvas/src/workspace/viewport-insets.mjs`
 - `packages/canvas/src/workspace/workspace-registry.mjs`
@@ -350,7 +351,6 @@
 - `packages/server/src/bridge/nested.js`
 - `packages/server/src/bridge/phishing-hint.js`
 - `packages/server/src/bridge/replay-write-guard.js`
-- `packages/server/src/bridge/safe-area-probe.js`
 - `packages/server/src/bridge/safe-area-wait.js`
 - `packages/server/src/bridge/selection.js`
 - `packages/server/src/bridge/snapshot.js`

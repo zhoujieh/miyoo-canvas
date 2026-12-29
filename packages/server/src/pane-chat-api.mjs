@@ -8,13 +8,8 @@ import { readComponentLibraryState, readLocalMount } from './component-library-s
 import { resolveHostAdapter } from './host-wakeup.mjs';
 import { defaultOrcaDirectManager, dispatchWithMode, normalizeDeliveryMode } from './orca-direct.mjs';
 import { expectedOrcaAgentId } from './runtime-utils.mjs';
-import {
-  computeMessageCursor,
-  extractSessionMessages,
-  extractTurnReplyExcerpt,
-  saveThreadTurn,
-  sliceIncrementalMessages,
-} from './thread-store.mjs';
+import { readPaneSessionDelta as readSessionDelta } from './pane-chat-slicer.mjs';
+import { extractTurnReplyExcerpt, saveThreadTurn } from './thread-store.mjs';
 import { resolveDispatchRouting } from './wakeup-message.mjs';
 
 export const PANE_THREAD_KEY_RE = /^@pane:(component-library|requirement-board)$/;
@@ -254,38 +249,6 @@ export async function resolvePaneTargetRouting({ rt, meta, profileDir, targetAge
   };
 }
 
-/**
- * 游标缺失时，仅截取命中本次用户 prompt 之后的新消息，防止 Bot Home Chat 旧历史串台。
- * @param {any[]} allMessages
- * @param {string | null} promptText
- */
-function sliceAfterUserPrompt(allMessages, promptText) {
-  const needle = typeof promptText === 'string' ? promptText.trim() : '';
-  if (!needle) return [];
-  for (let i = allMessages.length - 1; i >= 0; i -= 1) {
-    const msg = allMessages[i];
-    const role = String(msg?.role ?? '').toLowerCase();
-    const text = String(msg?.text ?? '').trim();
-    if ((role === 'user' || !role) && text && (text === needle || text.includes(needle))) {
-      return allMessages.slice(i + 1);
-    }
-  }
-  return [];
-}
-
-/** @param {Record<string, any>} ctx */
-async function readSessionDelta(ctx) {
-  if (!ctx.sessionId || typeof ctx.adapter.readSession !== 'function') return null;
-  const readRes = await ctx.adapter.readSession({ sessionId: ctx.sessionId, limit: 40 });
-  if (!readRes?.ok) return null;
-  const allMessages = extractSessionMessages(readRes.raw ?? readRes);
-  const cursorAfter = allMessages.length ? computeMessageCursor(allMessages) : null;
-  const deltaMessages = ctx.observerCursor
-    ? sliceIncrementalMessages(allMessages, ctx.observerCursor)
-    : sliceAfterUserPrompt(allMessages, ctx.promptText ?? ctx.userMessage?.text ?? null);
-  return { deltaMessages, cursorAfter };
-}
-
 /** @param {Record<string, any>} ctx @param {{ status: string, text: string, delta?: any[], includeUser?: boolean }} update */
 async function persistAndEmitPaneTurn(ctx, { status, text, delta = undefined, includeUser = false }) {
   const now = new Date().toISOString();
@@ -325,14 +288,21 @@ function startPaneReplyWatcher(params) {
   const { adapter, routing, requestId, cursorBefore, rt } = params;
   if (!adapter || typeof adapter.waitForRequest !== 'function' || !requestId) return;
   const effectiveSessionId = params.sessionId ?? routing?.sessionId ?? null;
-  const ctx = { ...params, sessionId: effectiveSessionId, agentId: routing?.agentId ?? null, observerCursor: cursorBefore };
+  const ctx = {
+    ...params,
+    sessionId: effectiveSessionId,
+    agentId: routing?.agentId ?? null,
+    cursorBefore,
+    anchoredCursor: /** @type {any} */ (null),
+    promptAnchored: false,
+  };
   let stopped = false;
   /** @type {ReturnType<typeof setTimeout> | null} */
   let observerTimer = null;
   let observerStep = 0;
   let lastText = '';
   /** @type {any[]} */
-  const accMessages = [];
+  let accMessages = [];
 
   const scheduleObserver = () => {
     if (stopped || !ctx.sessionId || typeof adapter.readSession !== 'function') return;
@@ -343,11 +313,11 @@ function startPaneReplyWatcher(params) {
       if (stopped) return;
       let gotSlice = false;
       try {
-        const obs = await readSessionDelta(ctx);
+        const obs = await readSessionDelta(ctx, { isFinal: false });
         if (obs && obs.deltaMessages.length > 0) {
           gotSlice = true;
-          ctx.observerCursor = obs.cursorAfter ?? ctx.observerCursor;
-          accMessages.push(...obs.deltaMessages);
+          ctx.anchoredCursor = obs.cursorAfter ?? ctx.anchoredCursor;
+          accMessages = Array.isArray(obs.turnMessages) ? obs.turnMessages : [...accMessages, ...obs.deltaMessages];
           const text = extractTurnReplyExcerpt(accMessages, 4000);
           if (text !== lastText) {
             lastText = text;
@@ -368,8 +338,12 @@ function startPaneReplyWatcher(params) {
       stopped = true;
       if (observerTimer) clearTimeout(observerTimer);
       const ok = Boolean(waitRes?.ok && (waitRes.state === 'done' || waitRes.state === 'shared'));
-      const obs = (ok && ctx.sessionId) ? await readSessionDelta(ctx).catch(error => { logPaneChatWarning('final-read', error); return null; }) : null;
-      if (obs?.deltaMessages?.length) accMessages.push(...obs.deltaMessages);
+      const obs = (ok && ctx.sessionId) ? await readSessionDelta(ctx, { isFinal: true }).catch(error => { logPaneChatWarning('final-read', error); return null; }) : null;
+      if (obs && Array.isArray(obs.turnMessages)) {
+        accMessages = obs.turnMessages;
+      } else if (obs?.deltaMessages?.length) {
+        accMessages = [...accMessages, ...obs.deltaMessages];
+      }
       const finalText = ok
         ? (extractTurnReplyExcerpt(accMessages, 4000) || lastText || String(waitRes?.summary ?? '').trim())
         : (String(waitRes?.message ?? '').trim() || '发送超时或执行失败，请重试');
@@ -402,7 +376,9 @@ async function parsePaneRequest(request, readJsonBody) {
     threadKey,
     displayText,
     contextEnvelope: body?.contextEnvelope ?? null,
-    deliveryMode: normalizeDeliveryMode(body?.deliveryMode),
+    deliveryMode: body?.deliveryMode === undefined || body?.deliveryMode === null
+      ? 'steer'
+      : normalizeDeliveryMode(body.deliveryMode),
     selectedSkills: cleanStringIds(body?.selectedSkills),
     selectedMcps: cleanStringIds(body?.selectedMcps),
     targetAgentId: typeof body?.targetAgentId === 'string' && body.targetAgentId.trim() ? body.targetAgentId.trim() : null,

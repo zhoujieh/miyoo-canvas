@@ -13,9 +13,7 @@ import { summarizeIdentities } from './identities.mjs';
 import { flatServiceSubdomainLabel } from '@miyoo/schema/board-subdomain';
 import { isLiveWebLikeSource } from '@miyoo/schema/surface-model';
 import {
-  bindPath,
-  bridgePath,
-  containerPayload,
+  bindPath, bridgePath, containerPayload, detectViewportFitFromHtml,
   directive,
   finishFrame,
   injectBridge,
@@ -634,7 +632,7 @@ export function proxyRequest(request, response, service, runtime, boardContext =
           directive(item) === 'sandbox' && !item.toLowerCase().split(/\s+/).includes('allow-same-origin')));
         const frame = !isWxaWebviewFrame && boardContext.canBind && !opaque && request.headers['sec-fetch-dest'] === 'iframe' &&
           !(status >= 300 && status < 400 && headers.location) &&
-          boardContext.frames.issue(service.proxyOrigin);
+          boardContext.frames.issue(service.proxyOrigin, { pageViewportFit: detectViewportFitFromHtml(rewritten) });
         if (frame) headers['cache-control'] = 'no-store';
         const effectiveContainer = containerPayload(service, boardContext.context, isPc, boardContext.device);
         const body = injectBridge(rewritten, headers['content-security-policy'], runtime.canvasOrigin, status >= 400,

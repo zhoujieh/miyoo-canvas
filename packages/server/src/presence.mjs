@@ -1,5 +1,6 @@
 // @ts-check
 import { disposeQuietly } from '@miyoo/schema/errors';
+import { deriveAggregatedBatchPresence } from './presence-batch.mjs';
 import {
   ANNOUNCE_WRITE_TTL_MS,
   BUILDING_LEASE_MAX_AGE_MS,
@@ -32,6 +33,7 @@ export {
   DONE_LINGER_TTL_MS,
   PRESENCE_MAX_TARGETS,
   PRESENCE_MAX_TTL_MS,
+  deriveAggregatedBatchPresence,
   deriveTargetKey,
   sanitizeDisplayName,
   validAgentId,
@@ -255,20 +257,18 @@ export function createPresenceHub(broadcast = () => {}) {
         ? (activeMergedTarget ?? nextTargets[0])
         : null;
 
+      const preserveAction = preserveChangeContext && existing.batchId && isActiveTargetAction(existing.action);
+      const preserveName = preserveChangeContext && existing.name && existing.name !== existing.agentId && (existing.agentId.startsWith('bot:') || state.name === state.agentId);
       /** @type {Record<string, any>} */
       const agent = preserveChangeContext
         ? {
             ...state,
-            ...(existing.boardId && !state.boardId ? { boardId: existing.boardId } : {}),
-            ...(existing.sceneId && !state.sceneId ? { sceneId: existing.sceneId } : {}),
-            ...(existing.batchId ? { batchId: existing.batchId } : {}),
-            ...(existing.itemId ? { itemId: existing.itemId } : {}),
-            ...(existing.selector ? { selector: existing.selector } : {}),
-            ...(state.anchor ?? existing.anchor ? { anchor: state.anchor ?? existing.anchor } : {}),
-            ...(state.route ?? existing.route ? { route: state.route ?? existing.route } : {}),
-            ...(Array.isArray(nextTargets) ? { targets: nextTargets } : {}),
-            ttlMs: finalTtlMs,
-            expiresAt: finalExpiresAt,
+            ...(preserveName ? { name: existing.name } : {}), ...(preserveAction ? { action: existing.action } : {}),
+            ...(existing.boardId && !state.boardId ? { boardId: existing.boardId } : {}), ...(existing.sceneId && !state.sceneId ? { sceneId: existing.sceneId } : {}),
+            ...(existing.batchId ? { batchId: existing.batchId } : {}), ...(existing.itemId ? { itemId: existing.itemId } : {}),
+            ...(existing.selector ? { selector: existing.selector } : {}), ...(state.anchor ?? existing.anchor ? { anchor: state.anchor ?? existing.anchor } : {}),
+            ...(state.route ?? existing.route ? { route: state.route ?? existing.route } : {}), ...(Array.isArray(nextTargets) ? { targets: nextTargets } : {}),
+            ttlMs: finalTtlMs, expiresAt: finalExpiresAt,
           }
         : {
             ...(primaryMerged ? { ...stripTopLevelTargetFields(state), ...pickTopLevelTargetFields(primaryMerged) } : state),
@@ -610,25 +610,17 @@ export function reconcileZombiePresence(hub, doc) {
       }
     }
 
-    const nextActive = batches.find(/** @param {any} entry */ entry => entry?.agentId === live.agentId && entry.status === 'acked')
-      ?? batches.find(/** @param {any} entry */ entry => entry?.agentId === live.agentId && entry.status === 'notified');
-    if (nextActive) {
-      const batchItems = (nextActive.frozenItems ?? [])
-        .map(/** @param {any} fi */ fi => itemById.get(fi.id) ?? fi)
-        .filter(Boolean);
-      const derived = deriveBatchPresence({
-        agentId: live.agentId,
-        name: live.name,
-        color: live.color,
-        agentType: live.agentType,
-        batchId: nextActive.batchId,
-        items: batchItems,
-        action: nextActive.status === 'acked' ? 'editing' : 'thinking',
-      });
-      if (derived.mode === 'active') {
-        disposeQuietly(() => hub.upsert?.(derived.payload));
-        continue;
-      }
+    const derived = deriveAggregatedBatchPresence({
+      agentId: live.agentId,
+      name: live.name,
+      color: live.color,
+      agentType: live.agentType,
+      doc,
+      preferredBatchId: live.batchId,
+    });
+    if (derived.mode === 'active') {
+      disposeQuietly(() => hub.upsert?.(derived.payload));
+      continue;
     }
     disposeQuietly(() => hub.removeIfPresent?.(live.agentId));
   }

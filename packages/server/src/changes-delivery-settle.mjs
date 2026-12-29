@@ -24,6 +24,11 @@ import {
 } from './thread-store.mjs';
 import { formatWakeupBatchMessage } from './wakeup-message.mjs';
 
+function resolveReceiptSessionId(/** @type {any} */ hostResult, /** @type {any} */ activeRouting, /** @type {any} */ targetFields, /** @type {any} */ existingReceipt) {
+  if (typeof hostResult?.sessionId === 'string' && hostResult.sessionId.trim()) return hostResult.sessionId.trim();
+  return activeRouting?.sessionId ?? targetFields.sessionId ?? existingReceipt?.sessionId ?? null;
+}
+
 export function createHostDeliverySettler(/** @type {any} */ deps) {
   const {
     CHANGE_STATUS,
@@ -286,20 +291,15 @@ export function createHostDeliverySettler(/** @type {any} */ deps) {
 
       const settleNow = now || new Date().toISOString();
       async function saveHostResult() {
+        const targetFields = adapter.buildReceiptTarget(activeRouting);
         const receipt = {
-          ...(existingReceipt ?? {}),
-          ...receiptMeta,
-          batchId,
-          caller,
-          ...adapter.buildReceiptTarget(activeRouting),
+          ...(existingReceipt ?? {}), ...receiptMeta, batchId, caller, ...targetFields,
+          sessionId: resolveReceiptSessionId(hostResult, activeRouting, targetFields, existingReceipt),
           cursorBefore: directCursorBefore ?? existingReceipt?.cursorBefore ?? null,
           sceneGroupId: activeRouting.groupId ?? receiptMeta.sceneGroupId,
           agentId: activeRouting.agentId ?? receiptMeta.agentId,
-          payloadHash,
-          textHash: activeTextHash,
-          messageText: activeMessageText,
-          createdAt: existingReceipt?.createdAt ?? settleNow,
-          updatedAt: settleNow,
+          payloadHash, textHash: activeTextHash, messageText: activeMessageText,
+          createdAt: existingReceipt?.createdAt ?? settleNow, updatedAt: settleNow,
         };
         if (hostResult.ok) {
           receipt.requestId = hostResult.requestId;

@@ -89,14 +89,12 @@ export function createMessagingModule(env, state, modules = {}) {
     const root = document.documentElement;
     const transparentBackground = hasTransparentBackground();
     const viewportFit = typeof container.detectViewportFit === 'function' ? container.detectViewportFit() : undefined;
-    const topCollision = typeof container.getTopCollision === 'function' ? container.getTopCollision() : false;
     return {
       url: location.href, route: location.pathname + location.search + location.hash,
       ...(loadFailed && { loadFailed }),
       ...(loadFailed && loadError && { loadError }),
       ...(transparentBackground && { transparentBackground }),
       ...(viewportFit && { viewportFit }),
-      ...(topCollision && { topCollision: true }),
       title: document.title, scrollX: window.scrollX, scrollY: window.scrollY,
       viewport: { w: window.innerWidth, h: window.innerHeight },
       documentSize: { w: root.scrollWidth, h: root.scrollHeight }, sandboxed,
@@ -148,7 +146,6 @@ export function createMessagingModule(env, state, modules = {}) {
       // 跨页切路由不清空 trail，改为记录路由迁移步进
       anchorReplay.recordRouteTransition?.(state.lastRoute, nextRoute);
       state.lastRoute = nextRoute;
-      container.syncSafeAreaProbeRoute?.();
       snapshotMod.markSnapshotDirty?.('route');
       if (styles.hasStyleEntries?.()) styles.reconcileStyles?.();
     }
@@ -158,7 +155,6 @@ export function createMessagingModule(env, state, modules = {}) {
     selection.renderOverlay?.();
     styles.repositionSharedOutlines?.();
     container.scheduleStatusSample?.();
-    container.scheduleSafeAreaProbe?.();
     if (styles.hasStyleEntries?.()) styles.scheduleStyles?.();
     anchors.refreshLinkAnchors?.();
     for (const record of getNestedFrames().values()) {
@@ -298,7 +294,6 @@ export function createMessagingModule(env, state, modules = {}) {
       publishFallbackTimer = 0;
     }
     scheduled = false;
-    container.cancelSafeAreaProbe?.();
     state.modifierPickPress = false;
     selection.setCanvasPick?.(false);
     releaseSpace('hidden');
@@ -492,7 +487,6 @@ export function createMessagingModule(env, state, modules = {}) {
         navigation.publishNavigationState?.();
         container.flushNativeCalls?.();
         container.scheduleStatusSample?.();
-        container.scheduleSafeAreaProbe?.();
         loginMonitor.notifyPendingAuthRequired?.();
       };
       if (hasInitialSafeArea && !state.isPc && typeof requestAnimationFrame === 'function') {
@@ -531,6 +525,5 @@ export function createMessagingModule(env, state, modules = {}) {
     send,
     signal,
     updatePage,
-    onTopCollisionChange: () => publish(),
   };
 }

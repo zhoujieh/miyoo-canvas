@@ -79,16 +79,35 @@ export async function handleChangeTool(toolName, args, ctx) {
     /** @param {Record<string, any>} info */
     const syncPresence = async info => {
       const effectiveId = ctx.registeredAgentId ?? info.agentId;
-      const derived = /** @type {any} */ (deriveBatchPresence)({
+      const isBotIdentity = typeof effectiveId === 'string' && effectiveId.startsWith('bot:');
+      const infoName = typeof info.name === 'string' ? info.name.trim() : '';
+      const hasAuthoritativeName = Boolean(
+        infoName
+        && infoName !== effectiveId
+        && (isBotIdentity || infoName !== info.agentId),
+      );
+      const preferredName = hasAuthoritativeName
+        ? infoName
+        : (ctx.getClientDisplayName?.() ?? (infoName || effectiveId.slice(0, 40)));
+      const preferredType = isBotIdentity
+        ? (info.agentType ?? ctx.getClientType?.())
+        : (ctx.getClientType?.() ?? info.agentType);
+      const derived = info.derived ?? /** @type {any} */ (deriveBatchPresence)({
         ...info,
         agentId: effectiveId,
-        name: ctx.getClientDisplayName?.() ?? info.name ?? effectiveId.slice(0, 40),
-        agentType: ctx.getClientType?.() ?? info.agentType,
+        name: preferredName,
+        agentType: preferredType,
       });
       if (derived.mode === 'clear') {
         await ctx.enqueuePresence(() => ctx.report({ agentId: effectiveId }, true)).catch((/** @type {unknown} */ err) => { logMcpStderr('清理变更光标失败', err); });
       } else if (derived.payload) {
-        await ctx.enqueuePresence(() => ctx.report(derived.payload, false)).catch((/** @type {unknown} */ err) => { logMcpStderr('上报变更光标失败', err); });
+        const payload = {
+          ...derived.payload,
+          agentId: effectiveId,
+          name: preferredName,
+          ...(preferredType ? { agentType: preferredType } : {}),
+        };
+        await ctx.enqueuePresence(() => ctx.report(payload, false)).catch((/** @type {unknown} */ err) => { logMcpStderr('上报变更光标失败', err); });
       }
     };
     if (toolName === 'miyoo_ack_changes') {

@@ -113,6 +113,25 @@ function classifyOrcaError(error, { phase = 'send', isReplay = false, payload = 
   });
 }
 
+/** @param {any} adapter @param {any} routing */
+async function inspectBotTarget(adapter, routing) {
+  const directSessionId = typeof routing.sessionId === 'string' && routing.sessionId.trim() ? routing.sessionId.trim() : null;
+  let sessionId = directSessionId;
+  if (!sessionId) {
+    const resolved = await adapter.resolveBotHomeChatSession({
+      botId: routing.botId ?? null,
+      targetAddress: routing.targetAddress ?? null,
+      environment: routing.environment ?? null,
+    });
+    if (!resolved?.ok || !resolved.sessionId) {
+      return { ok: false, definiteNotSent: resolved?.definiteNotSent !== false, unconfirmed: false, kind: 'bot', reason: resolved?.reason ?? 'bot_chat_not_found', message: resolved?.message ?? '未找到目标总管的可用会话' };
+    }
+    sessionId = resolved.sessionId;
+  }
+  const inspected = await adapter.inspectSession({ sessionId, environment: routing?.environment ?? null });
+  return { ...inspected, kind: 'bot', sessionId };
+}
+
 /** @param {Record<string, any>} [opts] */
 export function createOrcaHostAdapter({
   execFileImpl = execFileAsync,
@@ -272,13 +291,8 @@ export function createOrcaHostAdapter({
       }
     },
     inspectTarget(/** @type {any} */ routing) {
-      if (routing?.kind === 'bot') {
-        return Promise.resolve({ ok: true, verified: false, kind: 'bot' });
-      }
-      return adapter.inspectSession({
-        sessionId: routing?.targetAddress ?? routing?.sessionId,
-        environment: routing?.environment,
-      });
+      if (routing?.kind === 'bot') return inspectBotTarget(adapter, routing);
+      return adapter.inspectSession({ sessionId: routing?.targetAddress ?? routing?.sessionId, environment: routing?.environment });
     },
     /** @param {any} routing @param {{ text?: string, retryRequestId?: string | null, mode?: string, subject?: string, type?: string }} [opts] */
     sendToTarget(routing, { text, retryRequestId = null, mode = undefined, subject = undefined, type = undefined } = {}) {

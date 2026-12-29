@@ -1012,8 +1012,21 @@ dialog:is(.ui-dialog, .ui-drawer):not([open])::backdrop {
   transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
 }
 .workspace-status-sim,
-.workspace-status-voice {
+.workspace-status-voice,
+.workspace-status-connection {
   transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
+}
+@keyframes status-icon-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+.workspace-status-icon[data-status-pulsing="true"] {
+  animation: status-icon-pulse 1.6s var(--ease-in-out) infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .workspace-status-icon[data-status-pulsing="true"] {
+    animation: none;
+  }
 }
 .workspace-left-resizer::after,
 .workspace-split-resizer::after {

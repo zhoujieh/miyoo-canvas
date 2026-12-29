@@ -1,7 +1,7 @@
 // @ts-check
 import { disposeQuietly, formatErrorMessage } from '@miyoo/schema/errors';
 import { readAgentSessions } from './agent-sessions.mjs';
-import { applyBatchPresence, deriveBatchPresence, PRESENCE_MAX_TTL_MS } from './presence.mjs';
+import { deriveAggregatedBatchPresence, PRESENCE_MAX_TTL_MS } from './presence.mjs';
 import { redactHeadersAndSecrets } from './public-proxy-policy.mjs';
 import {
   isRecoverableSessionOfflineError,
@@ -19,12 +19,8 @@ export function applyNotifiedBatchPresenceHelper({ presenceHub, doc, batch, conn
     || (accepted && batch?.status === BATCH_STATUS.UNCONFIRMED);
   if (!presenceHub || !batch || !canShowThinking || !batch.agentId) return;
   try {
-    const hasAckedBatch = (doc?.batches ?? []).some(
-      (/** @type {any} */ b) => b.agentId === batch.agentId && b.batchId !== batch.batchId && b.status === BATCH_STATUS.ACKED,
-    );
-    if (hasAckedBatch) return;
     const live = presenceHub.snapshot?.()?.agents?.find((/** @type {any} */ a) => a.agentId === batch.agentId);
-    if (live && live.batchId !== batch.batchId && ['editing', 'generating', 'reviewing'].includes(live.action)) {
+    if (live && live.batchId !== batch.batchId && ['generating', 'reviewing'].includes(live.action)) {
       return;
     }
     const liveById = new Map((doc?.items ?? []).map((/** @type {any} */ item) => [item.id, item]));
@@ -37,16 +33,21 @@ export function applyNotifiedBatchPresenceHelper({ presenceHub, doc, batch, conn
       };
     });
     const conn = connectedAgents.find((/** @type {any} */ a) => a.agentId === batch.agentId);
-    applyBatchPresence(presenceHub, {
+    const derived = deriveAggregatedBatchPresence({
       agentId: batch.agentId,
-      name: conn?.name || batch.agentLabel || batch.agentId,
-      agentType: conn?.agentType ?? undefined,
-      color: conn?.color ?? undefined,
-      batchId: batch.batchId,
-      items: batchItems,
-      action: 'thinking',
+      name: conn?.name || batch.agentLabel || live?.name || batch.agentId,
+      agentType: conn?.agentType ?? live?.agentType ?? undefined,
+      color: conn?.color ?? live?.color ?? undefined,
+      doc,
+      preferredBatchId: batch.batchId,
+      preferredAccepted: accepted,
+      fallbackBatchId: batch.batchId,
+      fallbackItems: batchItems,
       ttlMs: PRESENCE_MAX_TTL_MS,
     });
+    if (derived.mode === 'active') {
+      presenceHub.upsert?.(derived.payload);
+    }
   } catch (error) {
     logQueueError('applyNotifiedBatchPresence', error);
   }
@@ -55,27 +56,15 @@ export function applyNotifiedBatchPresenceHelper({ presenceHub, doc, batch, conn
 /** @param {{ presenceHub?: any, agentId?: any, doc?: any }} opts */
 export function settleDirectPresence({ presenceHub, agentId, doc }) {
   if (!presenceHub || !agentId) return;
-  const batches = Array.isArray(doc?.batches) ? doc.batches : [];
-  const nextActive = batches.find((/** @type {any} */ entry) => entry?.agentId === agentId && entry.status === 'acked')
-    ?? batches.find((/** @type {any} */ entry) => entry?.agentId === agentId && entry.status === 'notified');
-  if (!nextActive) {
-    disposeQuietly(() => presenceHub.removeIfPresent?.(agentId), error => logQueueError('settleDirectPresence-remove', error));
-    return;
-  }
   const live = presenceHub.snapshot?.()?.agents?.find((/** @type {any} */ agent) => agent?.agentId === agentId);
-  const items = Array.isArray(doc?.items) ? doc.items : [];
-  const itemById = new Map(items.filter(Boolean).map((/** @type {any} */ item) => [item.id, item]));
-  const batchItems = (nextActive.frozenItems ?? [])
-    .map((/** @type {any} */ fi) => itemById.get(fi.id) ?? fi)
-    .filter(Boolean);
-  const derived = deriveBatchPresence(/** @type {any} */ ({
+  const batches = Array.isArray(doc?.batches) ? doc.batches : [];
+  const anyActive = batches.find((/** @type {any} */ entry) => entry?.agentId === agentId && (entry.status === 'acked' || entry.status === 'notified'));
+  const derived = deriveAggregatedBatchPresence(/** @type {any} */ ({
     agentId,
-    name: live?.name || nextActive.agentLabel || agentId,
+    name: live?.name || anyActive?.agentLabel || agentId,
     color: live?.color,
     agentType: live?.agentType,
-    batchId: nextActive.batchId,
-    items: batchItems,
-    action: nextActive.status === 'acked' ? 'editing' : 'thinking',
+    doc,
   }));
   if (derived.mode === 'active') {
     disposeQuietly(() => presenceHub.upsert?.(derived.payload), error => logQueueError('settleDirectPresence-upsert', error));

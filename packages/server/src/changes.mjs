@@ -298,6 +298,7 @@ export async function verifyChangeItems({
   const canvas = canvasRes?.data ?? null;
   const idSet = new Set(itemIds);
   /** @type {string[]} */ const verifiedIds = [];
+  /** @type {string[]} */ const newlyVerifiedIds = [];
   /** @type {Set<string>} */ const verifiedAnnotationIds = new Set();
 
   const result = await saveChangesWithEtag({
@@ -306,6 +307,7 @@ export async function verifyChangeItems({
     expectedEtag,
     mutator: (/** @type {any} */ current) => {
       verifiedIds.length = 0;
+      newlyVerifiedIds.length = 0;
       verifiedAnnotationIds.clear();
       const synced = syncDocumentWithAnnotations(current, { projectId, canvas, annotations, now });
       const byId = new Map(synced.items.map((/** @type {any} */ item) => [item.id, item]));
@@ -325,7 +327,10 @@ export async function verifyChangeItems({
       }
       const nextItems = synced.items.map((/** @type {any} */ item) => {
         if (!idSet.has(item.id)) return item;
+        const wasVerified = item.status === CHANGE_STATUS.VERIFIED;
         verifiedIds.push(item.id);
+        if (!wasVerified && !allowPending) newlyVerifiedIds.push(item.id);
+        if (wasVerified) return item;
         return {
           ...item,
           status: CHANGE_STATUS.VERIFIED,
@@ -363,23 +368,17 @@ export async function verifyChangeItems({
   }
 
   /** @type {any[]} */ let acceptanceNotifications = [];
-  if (verifiedIds.length > 0) {
+  if (newlyVerifiedIds.length > 0) {
     try {
       const deliveries = await readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(error => {
         logChangesError('verifyChangeItems-receipts', error);
         return {};
       });
-      const verifiedItems = (result.data.items ?? []).filter((/** @type {any} */ item) => verifiedIds.includes(item.id));
+      const newlyVerifiedSet = new Set(newlyVerifiedIds);
+      const verifiedItems = (result.data.items ?? []).filter((/** @type {any} */ item) => newlyVerifiedSet.has(item.id));
       const acceptanceRes = await handleAcceptanceVerified(/** @type {any} */ ({
-        projectDir: projectReal,
-        profileDir,
-        projectId,
-        verifiedItems,
-        batches: result.data.batches ?? [],
-        deliveries,
-        hostAdapter: resolveHostAdapter(hostAdapter),
-        askUserHub,
-        now,
+        projectDir: projectReal, profileDir, projectId, verifiedItems, allItems: result.data.items ?? [],
+        canvas, batches: result.data.batches ?? [], deliveries, hostAdapter: resolveHostAdapter(hostAdapter), askUserHub, now,
       }));
       acceptanceNotifications = acceptanceRes?.notifications ?? [];
     } catch (error) {

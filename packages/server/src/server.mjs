@@ -30,7 +30,7 @@ import {
   verifySameOriginAndPageToken,
 } from './security-gateway.mjs';
 import { createProjectRequestHandler } from './server-project-routes.mjs';
-import { acquireLock, createProjectRegistryManager } from './server-registry.mjs';
+import { acquireLock, createProjectRegistryManager, handleRegisterProject } from './server-registry.mjs';
 import { appendOpLog, closeAllLedgers, getOpLogSince, listOpLog } from './sqlite-ledger.mjs';
 import { buildProjectsListPayload, readJsonBodyLimited as readJsonBody } from './v14-routes.mjs';
 import { RUNTIME_VERSION } from './version.mjs';
@@ -131,6 +131,7 @@ export async function start(options = {}) {
   let host;
   /** @type {any} */
   let boundNetwork;
+  let boundPort = port;
   /** @type {NodeJS.Timeout | undefined} */
   let idleTimer;
   /** @type {http.Server} */
@@ -430,42 +431,11 @@ export async function start(options = {}) {
         return json(response, 200, { ok: true, projects: await listProjectsPayload() });
       }
       if (pathname === '/api/projects/register') {
-        if (request.method !== 'POST') return send(response, 405, '请求方法不受支持', { Allow: 'POST' });
-        if (request.headers.origin !== undefined || request.headers['sec-fetch-site'] !== undefined) {
-          return json(response, 403, { message: '禁止浏览器来源调用项目登记接口' });
-        }
-        if (lock && !validControlToken(request.headers['x-miyoo-control-token'], controlToken)) {
-          return json(response, 403, { message: '控制令牌无效' });
-        }
-        const body = await readJsonBody(request);
-        if (!body?.projectDir || typeof body.projectDir !== 'string') {
-          return json(response, 400, { message: '缺少 projectDir' });
-        }
-        let meta;
-        try {
-          meta = await registerMeta({
-            projectDir: body.projectDir,
-            profileDir: body.profileDir ?? null,
-            slug: body.slug,
-            title: body.title,
-          });
-        } catch (error) {
-          if (/** @type {any} */ (error)?.code === 'SLUG_CONFLICT') {
-            return json(response, 409, { ok: false, code: 'SLUG_CONFLICT', message: /** @type {any} */ (error).message });
-          }
-          throw error;
-        }
-        await reconcileProject(meta);
-        return json(response, 200, {
-          ok: true,
-          project: {
-            slug: meta.slug,
-            projectId: meta.projectId,
-            projectDir: meta.projectDir,
-            profileDir: meta.profileDir,
-            title: meta.title,
-            url: `/${meta.slug}/`,
-          },
+        return await handleRegisterProject({
+          request, response, send, json, readJsonBody,
+          lock, controlToken, validControlToken,
+          boundPort, capturedMiyooHome, runtimeVersion: RUNTIME_VERSION,
+          primaryMeta, projectsBySlug, syncRegistry, registerMeta, reconcileProject,
         });
       }
 
@@ -575,7 +545,7 @@ export async function start(options = {}) {
       server.listen(port, network.bindHost, () => resolve(undefined));
     });
     const addr = server.address();
-    const boundPort = addr && typeof addr === 'object' ? addr.port : port;
+    boundPort = addr && typeof addr === 'object' ? addr.port : port;
     boundNetwork = network.bind(boundPort);
     host = boundNetwork.host;
     release = lock

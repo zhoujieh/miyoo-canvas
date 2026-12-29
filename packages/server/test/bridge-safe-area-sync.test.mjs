@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { createContainerModule } from '../src/bridge/container.js';
-import { createSafeAreaProbe } from '../src/bridge/safe-area-probe.js';
+import { createFrameContexts } from '../src/frame-context.mjs';
+import { serveScript } from '../src/proxy-html-inject.mjs';
 
 test('[业务] bridge/container：cover→inset→cover 切换完整同步 script.dataset、#miyoo-safe-style、全局安全区与 storage', () => {
   const savedWindow = globalThis.window;
@@ -99,75 +101,78 @@ test('[业务] bridge/container：cover→inset→cover 切换完整同步 scrip
   }
 });
 
-test('[业务] bridge/safe-area-probe：连续每 100ms 调度防抖不饥饿，在最大等待上限内触发探测', () => {
-  const savedWindow = globalThis.window;
-  const savedDoc = globalThis.document;
-  const savedLoc = globalThis.location;
-  let clock = 0;
-  let nextTimerId = 1;
-  const timers = new Map();
-  let probeHits = 0;
-  globalThis.location = { pathname: '/qrcode', search: '', hash: '' };
-  globalThis.window = {
-    innerWidth: 390,
-    innerHeight: 844,
-    addEventListener() {},
-    getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1', pointerEvents: 'auto', cursor: 'default' }),
-  };
-  globalThis.document = {
-    body: {
-      nodeType: 1,
-      localName: 'body',
-      tagName: 'BODY',
-      childNodes: [{
-        nodeType: 3,
-        nodeValue: '顶栏标题',
-        parentElement: null,
-      }],
-      getAttribute: () => null,
-      getBoundingClientRect: () => ({ top: 0, left: 0, right: 390, bottom: 44, width: 390, height: 44 }),
-    },
-    createRange: () => ({
-      selectNodeContents() {},
-      getClientRects: () => [{ top: 8, left: 20, right: 120, bottom: 28, width: 100, height: 20 }],
-    }),
-    addEventListener() {},
-  };
-  try {
-    const ctx = {
-      isPc: false,
-      safeAreaMode: 'cover',
-      currentSafeArea: { top: 47, right: 0, bottom: 34, left: 0 },
-      later: (fn, ms) => {
-        const id = nextTimerId++;
-        timers.set(id, { fn, at: clock + ms });
-        return id;
-      },
-      unlater: id => { timers.delete(id); },
-      onTopCollisionChange: payload => { if (payload.topCollision) probeHits += 1; },
-    };
-    const probe = createSafeAreaProbe(ctx, {
-      debounceMs: 180,
-      maxDelayMs: 600,
-      now: () => clock,
-      raf: fn => { fn(); return 0; },
-      cancelRaf: () => {},
-    });
-    for (let t = 0; t <= 1000; t += 100) {
-      clock = t;
-      for (const [id, entry] of [...timers.entries()]) {
-        if (entry.at <= clock) {
-          timers.delete(id);
-          entry.fn();
-        }
+test('[业务] proxy-html-inject/serveScript：CSP 外联分支按 pageViewportFit 直接决议二值，非全屏首帧安全区为 0', async () => {
+  const frames = createFrameContexts();
+  const proxyOrigin = 'http://web.demo.127.0.0.1.nip.io:49001';
+  const canvasOrigin = 'http://127.0.0.1:49002';
+  const service = { proxyOrigin, safeAreaMode: undefined, safeAreaRewrite: true, container: null };
+  const boardContext = {
+    frames,
+    resolveFrame: id => (id === 'b-plain' || id === 'b-cover'
+      ? {
+        boardId: id,
+        isPc: false,
+        surfaceKind: 'web',
+        safeArea: { top: 47, right: 0, bottom: 34, left: 0 },
+        context: {},
+        container: null,
+        stack: false,
       }
-      probe.schedule();
-    }
-    assert.equal(probeHits, 1);
-    assert.equal(probe.getTopCollision(), true);
-  } finally {
-    globalThis.window = savedWindow;
-    globalThis.document = savedDoc;
-    globalThis.location = savedLoc;
+      : null),
+  };
+
+  async function requestExternalBridge(boardId, pageViewportFit) {
+    const issued = frames.issue(proxyOrigin, { pageViewportFit });
+    assert.ok(issued);
+    assert.equal(
+      frames.bind(
+        {
+          method: 'POST',
+          headers: {
+            origin: canvasOrigin,
+            'sec-fetch-site': 'same-origin',
+            'x-miyoo-frame': issued.nonce,
+            'x-miyoo-origin': proxyOrigin,
+            'x-miyoo-board': boardId,
+          },
+        },
+        canvasOrigin,
+      ),
+      204,
+    );
+    let body = '';
+    const response = Object.assign(new EventEmitter(), {
+      destroyed: false,
+      writeHead() { return this; },
+      end(chunk) { body += String(chunk ?? ''); return this; },
+    });
+    await serveScript(
+      {
+        method: 'GET',
+        url: `/__miyoo/bridge.js?frame=${issued.nonce}`,
+        headers: { 'sec-fetch-site': 'same-origin', 'sec-fetch-dest': 'script' },
+      },
+      response,
+      '/__miyoo/bridge.js',
+      service,
+      boardContext,
+    );
+    const match = /Object\.assign\(document\.currentScript\.dataset,(\{[\s\S]*?\})\);/.exec(body);
+    assert.ok(match, 'serveScript 应输出 dataset 初始化语句');
+    return JSON.parse(match[1]);
   }
+
+  // 非全屏普通页面（viewport-fit=auto）：首帧即产出 inset + 全 0 安全区，不出现 47px->0px 抖动
+  const plainDataset = await requestExternalBridge('b-plain', 'auto');
+  assert.equal(plainDataset.miyooSafeAreaMode, 'inset');
+  assert.equal(plainDataset.miyooViewportFit, 'auto');
+  assert.deepEqual(JSON.parse(plainDataset.miyooSafeArea), { top: 0, right: 0, bottom: 0, left: 0 });
+
+  // 原生声明 viewport-fit=cover 页面：首帧即产出 cover + 真实安全区
+  const coverDataset = await requestExternalBridge('b-cover', 'cover');
+  assert.equal(coverDataset.miyooSafeAreaMode, 'cover');
+  assert.equal(coverDataset.miyooViewportFit, 'cover');
+  assert.deepEqual(JSON.parse(coverDataset.miyooSafeArea), { top: 47, right: 0, bottom: 34, left: 0 });
+
+  frames.close();
 });

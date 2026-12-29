@@ -1,23 +1,21 @@
 // @ts-check
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Glyph as RawGlyph } from '../ui/icons';
-import { Button as RawButton, HStack, IconButton as RawIconButton, Popover as RawPopover, StatusDot as RawStatusDot, Text as RawText, VStack } from '../ui/controls';
+import { Button as RawButton, IconButton as RawIconButton } from '../ui/controls';
 import { ConnectionStatus } from './status-bar-connection';
+import { SimulatorStatusItem, VoiceStatusItem } from './status-bar-menus';
 import { WorkspaceSlot } from './workspace-slots';
 import { Presence as RawPresence } from '../ui/motion';
 import { Pill as RawPill } from '../ui';
 import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
 import { preferencesStore } from './preferences.mjs';
-import { useLocalVoiceStatus } from './global-settings-runtime.mjs';
+import { prepareLocalVoiceShared, useLocalVoiceStatus } from './global-settings-runtime.mjs';
 
 export { ConnectionStatus };
 
 const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
 const Button = /** @type {import('react').ComponentType<any>} */ (RawButton);
 const IconButton = /** @type {import('react').ComponentType<any>} */ (RawIconButton);
-const Popover = /** @type {import('react').ComponentType<any>} */ (RawPopover);
-const StatusDot = /** @type {import('react').ComponentType<any>} */ (RawStatusDot);
-const Text = /** @type {import('react').ComponentType<any>} */ (RawText);
 const Presence = /** @type {import('react').ComponentType<any>} */ (RawPresence);
 const Pill = /** @type {import('react').ComponentType<any>} */ (RawPill);
 
@@ -42,7 +40,7 @@ const SIM_PLATFORM_LABELS = {
 const SIM_PLATFORM_ORDER = ['ios', 'android', 'harmony'];
 const ANDROID_EMULATOR_ID_RE = /^emulator-\d+$/;
 
-const defaultVoicePrefSnapshot = { localVoiceEnabled: true };
+const defaultVoicePrefSnapshot = { localVoiceEnabled: true, commentDefaultInput: 'text' };
 /** @param {() => void} listener */
 const subscribeVoicePref = listener => (preferencesStore ? preferencesStore.subscribe(listener) : () => {});
 const getVoicePrefSnapshot = () => (preferencesStore ? preferencesStore.getSnapshot() : defaultVoicePrefSnapshot);
@@ -198,119 +196,20 @@ export function formatSimulatorStatusItems(simStatus = null) {
   return items;
 }
 
-/** @param {any} props */
-function SimulatorStatusItem({
-  item,
-  busyAction,
-  actionError,
-  onRefresh,
-  onAction,
-  onOpen,
-}) {
-  const [open, setOpen] = useState(false);
-  const busy = Boolean(busyAction);
-
-  const handleOpenChange = (/** @type {boolean} */ nextOpen) => {
-    setOpen(nextOpen);
-    if (nextOpen) onOpen?.();
-  };
-
-  const statusPriority = item.state === 'booting' || item.error ? 'normal' : 'low';
-  const detailLine = item.phaseMessage
-    || (item.state === 'booted' && item.primaryDevice
-      ? item.primaryDevice
-      : (item.availableCount > 0 ? `可用设备 ${item.availableCount} 台` : '暂无可用模拟器'));
-
-  return (
-    <Popover
-      label={`${item.label} 模拟器控制`}
-      placement="above"
-      alignment="end"
-      width={260}
-      padding={2}
-      isOpen={open}
-      onOpenChange={handleOpenChange}
-      content={open && (
-        <VStack gap={2} className="workspace-sim-popover" data-testid={`workspace-sim-popover-${item.key}`}>
-          <HStack align="center" justify="between" gap={2}>
-            <HStack align="center" gap={1.5}>
-              <StatusDot variant={item.variant} isPulsing={item.pulsing} label={item.stateText} />
-              <Text size="sm" weight="medium">{item.label}</Text>
-              <Text size="xs" color="secondary">{item.stateText}</Text>
-            </HStack>
-            <IconButton
-              size="sm"
-              variant="ghost"
-              label={`刷新 ${item.label} 状态`}
-              isDisabled={busy}
-              icon={<Glyph name="RefreshCw" size={13} />}
-              data-testid={`workspace-sim-refresh-${item.key}`}
-              onClick={() => onRefresh?.(true)}
-            />
-          </HStack>
-          <VStack gap={1}>
-            <Text size="xs" color="secondary">{detailLine}</Text>
-            {item.hasOnlyPhysicalAndroid && (
-              <Text size="xs" color="secondary">当前为 USB 真机，状态栏不会停止真机</Text>
-            )}
-            {(item.error || actionError) && (
-              <div className="workspace-sim-error" role="alert">
-                {actionError || item.error}
-              </div>
-            )}
-          </VStack>
-          <HStack gap={1.5} wrap="wrap">
-            {item.canStart && (
-              <Button
-                size="sm"
-                variant="secondary"
-                label="启动"
-                isLoading={busyAction === `${item.key}:start`}
-                isDisabled={busy}
-                data-testid={`workspace-sim-start-${item.key}`}
-                onClick={() => onAction?.(item.key, 'start')}
-              />
-            )}
-            {item.canStop && (
-              <Button
-                size="sm"
-                variant="ghost"
-                label="停止"
-                isLoading={busyAction === `${item.key}:stop`}
-                isDisabled={busy}
-                data-testid={`workspace-sim-stop-${item.key}`}
-                onClick={() => onAction?.(item.key, 'stop')}
-              />
-            )}
-            {item.canOpenWindow && (
-              <Button
-                size="sm"
-                variant="ghost"
-                label="打开窗口"
-                isLoading={busyAction === `${item.key}:open-window`}
-                isDisabled={busy}
-                data-testid={`workspace-sim-open-window-${item.key}`}
-                onClick={() => onAction?.(item.key, 'open-window')}
-              />
-            )}
-          </HStack>
-        </VStack>
-      )}
-    >
-      <button
-        type="button"
-        className="workspace-status-sim"
-        data-testid={`workspace-status-sim-${item.key}`}
-        data-sim-state={item.state}
-        data-status-priority={statusPriority}
-        title={item.title}
-        aria-expanded={open}
-      >
-        <StatusDot variant={item.variant} isPulsing={item.pulsing} label={item.title} />
-        <span className="workspace-status-sim-text">{item.label}</span>
-      </button>
-    </Popover>
-  );
+/** @param {{ isPublicReview: boolean, projectId: string | null }} options */
+function useVoiceMenuActions({ isPublicReview, projectId }) {
+  const handlePrepareVoice = useCallback(() => {
+    if (isPublicReview) return;
+    void prepareLocalVoiceShared(String(projectId || 'default'));
+  }, [isPublicReview, projectId]);
+  const handleToggleLocalVoice = useCallback((/** @type {boolean} */ checked) => {
+    preferencesStore?.setLocalVoiceEnabled(checked);
+    if (checked && !isPublicReview) handlePrepareVoice();
+  }, [isPublicReview, handlePrepareVoice]);
+  const handleToggleCommentVoice = useCallback((/** @type {boolean} */ checked) => {
+    preferencesStore?.setCommentDefaultInput(checked ? 'voice' : 'text');
+  }, []);
+  return { handlePrepareVoice, handleToggleLocalVoice, handleToggleCommentVoice };
 }
 
 /**
@@ -332,12 +231,14 @@ export function StatusBar({
   onOpenVoiceSettings = null,
   hidden = false,
 } = {}) {
-  const { localVoiceEnabled } = useSyncExternalStore(
+  const voicePrefs = useSyncExternalStore(
     subscribeVoicePref,
     getVoicePrefSnapshot,
     getServerVoicePrefSnapshot,
   );
-  const autoVoiceEnabled = Boolean(!hidden && !isPublicReview && projectId && voiceStatus === undefined && localVoiceEnabled !== false);
+  const localVoiceEnabled = voicePrefs?.localVoiceEnabled !== false;
+  const commentDefaultInput = voicePrefs?.commentDefaultInput ?? 'text';
+  const autoVoiceEnabled = Boolean(!hidden && !isPublicReview && projectId && voiceStatus === undefined && localVoiceEnabled);
   const localVoiceRuntime = useLocalVoiceStatus({
     enabled: autoVoiceEnabled,
     isPublicReview: isPublicReview || !autoVoiceEnabled,
@@ -347,11 +248,15 @@ export function StatusBar({
     () => (voiceStatus !== undefined
       ? voiceStatus
       : formatVoiceStatusBarSummary(localVoiceRuntime.voiceSummary, {
-        localVoiceEnabled: localVoiceEnabled !== false,
+        localVoiceEnabled,
         loaded: localVoiceRuntime.loaded,
       })),
     [voiceStatus, localVoiceRuntime.voiceSummary, localVoiceRuntime.loaded, localVoiceEnabled],
   );
+  const { handlePrepareVoice, handleToggleLocalVoice, handleToggleCommentVoice } = useVoiceMenuActions({
+    isPublicReview,
+    projectId,
+  });
 
   const autoSimEnabled = Boolean(!hidden && !isPublicReview && projectId && simulatorStatus === undefined);
   const [fetchedSimStatus, setFetchedSimStatus] = useState(/** @type {any} */ (null));
@@ -481,7 +386,9 @@ export function StatusBar({
       <WorkspaceSlot name="status-right" registry={registry} className="workspace-status-segment workspace-status-segment--right">
         {agentSummary && !showMergedAgentConnection && (
           <span className="workspace-status-agent" data-active={agentSummary.active ? 'true' : undefined} data-status-priority={agentSummary.active ? 'normal' : 'low'} title={agentSummary.text}>
-            <StatusDot variant={agentSummary.active ? 'accent' : 'neutral'} isPulsing={agentSummary.active} label={agentSummary.text} />
+            <span className="workspace-status-icon" data-status-tone={agentSummary.active ? 'accent' : 'neutral'} data-status-pulsing={agentSummary.active ? 'true' : undefined}>
+              <Glyph name="Cpu" size={13} />
+            </span>
             <span className="workspace-status-agent-text">{agentSummary.text}</span>
           </span>
         )}
@@ -497,22 +404,15 @@ export function StatusBar({
           />
         ))}
         {voiceBadge && (
-          <button
-            type="button"
-            className="workspace-status-voice"
-            data-testid="workspace-status-voice"
-            data-voice-state={voiceBadge.state}
-            data-status-priority={voiceBadge.state === 'downloading' || voiceBadge.state === 'error' ? 'normal' : 'low'}
-            title={voiceBadge.title}
-            onClick={() => onOpenVoiceSettings?.()}
-          >
-            <StatusDot
-              variant={voiceBadge.variant}
-              isPulsing={voiceBadge.pulsing}
-              label={voiceBadge.text}
-            />
-            <span className="workspace-status-voice-text">{voiceBadge.text}</span>
-          </button>
+          <VoiceStatusItem
+            voiceBadge={voiceBadge}
+            localVoiceEnabled={localVoiceEnabled}
+            commentDefaultInput={commentDefaultInput}
+            onToggleLocalVoice={handleToggleLocalVoice}
+            onToggleCommentVoice={handleToggleCommentVoice}
+            onPrepareVoice={handlePrepareVoice}
+            onOpenVoiceSettings={onOpenVoiceSettings}
+          />
         )}
         {showConnectionStatus && <ConnectionStatus connected={connected} hasAgents={hasAgents || effectiveConnectedAgents.length > 0} agents={effectiveConnectedAgents} activeCount={activeAgentCount} />}
       </WorkspaceSlot>

@@ -416,3 +416,90 @@ test('POST /api/threads (#292): 发前游标缺失时仅截取本次 prompt 之�
   assert.equal(replied.text, '本次真实回复');
   assert.ok(!replied.text.includes('历史旧回复绝不能串台'));
 });
+
+test('POST /api/threads (#301): 默认走 steer、显式 enqueue 仍尊重，且忙时旧任务输出位于 cursorBefore 之后绝不串台', async t => {
+  const ws = await createTempWorkspace();
+  t.after(() => rm(ws.root, { recursive: true, force: true }));
+
+  const BOT_ID = '36ca9738-6d26-4889-b010-55084598b9a2';
+  const BOT_SESSION_ID = 'orca_session_id:bot-home-busy';
+  const availableBots = [{ id: BOT_ID, host: 'orca', name: 'WEGO', status: 'available', targetAddress: 'bot:WEGO' }];
+
+  // 1) 未传 deliveryMode 默认 steer；显式传 enqueue 尊重 enqueue
+  const modes = [];
+  for (const reqMode of [undefined, 'enqueue']) {
+    const streamed = [];
+    let sessionMessages = [
+      { id: 'old-u', role: 'user', text: '旧画板修改单' },
+      { id: 'old-a-1', role: 'assistant', text: '正在改旧画板...' },
+    ];
+    let resolveWait;
+    const waitPromise = new Promise(resolve => { resolveWait = resolve; });
+    const rt = makeFakeRt(ws.descDir, { agents: [], onStream: ev => streamed.push(ev) });
+    let capturedPrompt = '';
+
+    const hostAdapter = {
+      name: 'orca',
+      defaultHost: 'orca',
+      canListBots: true,
+      canSendToBot: true,
+      listBots: async () => ({ ok: true, bots: availableBots }),
+      resolveBotHomeChatSession: async () => ({ ok: true, sessionId: BOT_SESSION_ID, selector: 'WEGO' }),
+      sendToBot: async args => {
+        modes.push(args.mode);
+        capturedPrompt = args.text;
+        // 模拟：Bot 正忙于旧任务，在 cursorBefore 之后先输出旧任务总结（此时我们的 user prompt 尚未落盘）
+        sessionMessages = [
+          ...sessionMessages,
+          { id: 'old-a-2', role: 'assistant', text: '旧任务最终总结绝不能串台' },
+        ];
+        return { ok: true, accepted: true, status: 'accepted', mode: args.mode, targetAddress: 'bot:WEGO', sessionId: BOT_SESSION_ID, requestId: `req-301-${modes.length}` };
+      },
+      waitForRequest: async () => waitPromise,
+      readSession: async () => ({ ok: true, raw: { messages: sessionMessages } }),
+    };
+
+    const postRes = await handleV14ProjectRoute(
+      makeFakeRequest('POST', '/api/threads'),
+      '/api/threads',
+      {
+        origin: ORIGIN,
+        meta: { projectDir: ws.projectDir, projectId: 'proj-301' },
+        rt,
+        profileDir: ws.profileDir,
+        miyooHomeDir: ws.miyooHomeDir,
+        isPublicReview: false,
+        hostAdapter,
+        directManager: {
+          captureSessionCursor: async () => ({ count: sessionMessages.length, lastId: 'old-a-1', lastFingerprint: null }),
+        },
+        readJsonBody: async () => ({
+          threadKey: '@pane:requirement-board',
+          displayText: '帮我看下需求状态',
+          targetBotId: BOT_ID,
+          ...(reqMode !== undefined ? { deliveryMode: reqMode } : {}),
+        }),
+      },
+    );
+    assert.equal(postRes.status, 200);
+
+    // 等待超过一次 streaming observer 轮询（2s+）前不出现旧任务总结串台
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(streamed.some(ev => String(ev.text ?? '').includes('旧任务最终总结绝不能串台')), false);
+
+    // 现在模拟我们的 user prompt + 助手真实回复落盘，随后 waitForRequest 完成
+    sessionMessages = [
+      ...sessionMessages,
+      { id: 'new-u', role: 'user', text: capturedPrompt },
+      { id: 'new-a', role: 'assistant', text: `纯净面板回复-${modes.length}` },
+    ];
+    resolveWait({ ok: true, state: 'done', summary: '兜底' });
+    await new Promise(resolve => setTimeout(resolve, 40));
+
+    const replied = streamed.find(ev => ev.status === 'replied');
+    assert.ok(replied);
+    assert.equal(replied.text, `纯净面板回复-${modes.length}`);
+    assert.equal(replied.text.includes('旧任务最终总结绝不能串台'), false);
+  }
+  assert.deepEqual(modes, ['steer', 'enqueue']);
+});

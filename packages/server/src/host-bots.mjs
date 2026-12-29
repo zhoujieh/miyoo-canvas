@@ -19,7 +19,16 @@ const BOT_STATUS_SET = new Set(['available', 'busy', 'paused', 'offline']);
 const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
 const SAFE_HTTP_URL_RE = /^https?:\/\/[^\s"'<>]+$/i;
 const SAFE_BOT_AVATAR_API_RE = /^\/api\/agents\/bots\/avatar\?[A-Za-z0-9_%=&.:-]+$/;
+const SAFE_CODE_WORK_RE = /^[a-z][a-z0-9_-]{0,31}$/;
+const BOT_HOME_CHAT_CACHE_TTL_MS = 2500;
 const ABSOLUTE_FS_PATH_RE = /(?:\/(?:Users|home|var|tmp|private|opt|etc|Volumes|mnt|root|srv)\/[^\s"'`<>)]+|[A-Za-z]:\\[^\s"'`<>)]+)/g;
+
+export function normalizeBotCodeWork(/** @type {unknown} */ raw) {
+  if (typeof raw !== 'string') return 'inline';
+  const cleaned = raw.trim().toLowerCase();
+  if (!cleaned || hasAbsoluteFsPath(cleaned) || !SAFE_CODE_WORK_RE.test(cleaned)) return 'inline';
+  return cleaned;
+}
 
 const AVATAR_CANDIDATES = Object.freeze([
   { filename: 'avatar.png', mimeType: 'image/png' },
@@ -108,6 +117,7 @@ export function normalizeBotDescriptor(/** @type {any} */ raw, { defaultHost = '
   const description = sanitizeBotDescription(raw.description ?? raw.specialty ?? '', 200);
   const status = normalizeBotStatus(raw.status, { paused: raw.paused === true });
   const avatarUrl = sanitizeBotAvatarUrl(raw.avatarUrl ?? null);
+  const codeWork = normalizeBotCodeWork(raw.choices?.codeWork ?? raw.codeWork);
   return {
     id: rawId,
     host: rawHost,
@@ -115,6 +125,7 @@ export function normalizeBotDescriptor(/** @type {any} */ raw, { defaultHost = '
     avatarUrl,
     description,
     status,
+    codeWork,
     targetAddress: rawTarget,
   };
 }
@@ -175,6 +186,7 @@ export function resolveBotRoutingTarget(botOrSelection, {
 
   const targetAddress = descriptor?.targetAddress ?? asSelection?.targetAddress;
   const name = descriptor?.name ?? botId;
+  const codeWork = normalizeBotCodeWork(descriptor?.codeWork ?? descriptor?.choices?.codeWork);
   return {
     ok: true,
     kind: 'bot',
@@ -185,6 +197,7 @@ export function resolveBotRoutingTarget(botOrSelection, {
     targetAddress,
     sessionId: null,
     environment: 'local',
+    codeWork,
     now: normalizedMode === 'steer',
     mode: normalizedMode,
     connectionMode: 'bot',
@@ -438,7 +451,10 @@ export function createOrcaBotOps({
   botsRoot = path.join(homedir(), '.orca', 'bots'),
   timeoutMs = 8000,
   maxAvatarBytes = DEFAULT_BOT_AVATAR_MAX_BYTES,
+  homeChatCacheTtlMs = BOT_HOME_CHAT_CACHE_TTL_MS,
 } = {}) {
+  /** @type {Map<string, { value: { ok: true, sessionId: string, selector: string, raw: any }, expiresAt: number }>} */
+  const homeChatCache = new Map();
   /** @param {{ environment?: any, force?: boolean }} [opts] */
   async function listBots({ environment = null, force = false } = {}) {
     const cacheKey = `bots:${environment ?? 'default'}`;
@@ -493,6 +509,7 @@ export function createOrcaBotOps({
           description,
           paused: item.paused === true,
           status: item.status,
+          codeWork: item.choices?.codeWork ?? item.codeWork,
           targetAddress,
         }, { defaultHost: 'orca' });
         if (normalized) bots.push(normalized);
@@ -526,12 +543,18 @@ export function createOrcaBotOps({
     return avatar;
   }
 
-  /** @param {{ botId?: any, targetAddress?: any, environment?: any }} [opts] @returns {Promise<{ ok: true, sessionId: string, selector: string, raw: any } | { ok: false, definiteNotSent: boolean, unconfirmed: boolean, reason: string, message: string }>} */
-  async function resolveBotHomeChatSession({ botId = null, targetAddress = null, environment = null } = {}) {
+  const homeChatCacheKey = (/** @type {any} */ environment, /** @type {string} */ selector) => `${environment && environment !== 'local' ? String(environment) : 'local'}:${selector}`;
+  /** @param {{ botId?: any, targetAddress?: any, environment?: any, force?: boolean }} [opts] @returns {Promise<{ ok: true, sessionId: string, selector: string, raw: any } | { ok: false, definiteNotSent: boolean, unconfirmed: boolean, reason: string, message: string }>} */
+  async function resolveBotHomeChatSession({ botId = null, targetAddress = null, environment = null, force = false } = {}) {
     const rawTarget = typeof targetAddress === 'string' && targetAddress.trim() ? targetAddress.trim() : (typeof botId === 'string' ? botId.trim() : '');
     const selector = stripBotAddressPrefix(rawTarget);
     if (!selector || selector.length > 160 || hasAbsoluteFsPath(selector)) {
       return { ok: false, definiteNotSent: true, unconfirmed: false, reason: 'invalid_bot_target', message: '总管目标地址无效' };
+    }
+    const cacheKey = homeChatCacheKey(environment, selector);
+    const cached = !force ? homeChatCache.get(cacheKey) : null;
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.value;
     }
     const args = ['bot', 'chats', '--bot', selector, '--json', ...(environment && environment !== 'local' ? ['--environment', environment] : [])];
     let parsed = null;
@@ -554,7 +577,11 @@ export function createOrcaBotOps({
       ?? null;
     if (!chosen) return { ok: false, definiteNotSent: true, unconfirmed: false, reason: 'bot_chat_not_found', message: '未找到目标总管的可用会话' };
     const rawId = chosen.id.trim();
-    return { ok: true, sessionId: rawId.startsWith('orca_session_id:') ? rawId : `orca_session_id:${rawId}`, selector, raw: parsed };
+    const result = { ok: /** @type {const} */ (true), sessionId: rawId.startsWith('orca_session_id:') ? rawId : `orca_session_id:${rawId}`, selector, raw: parsed };
+    if (homeChatCacheTtlMs > 0) {
+      homeChatCache.set(cacheKey, { value: result, expiresAt: Date.now() + homeChatCacheTtlMs });
+    }
+    return result;
   }
   /** @param {Record<string, any>} [opts] @returns {Promise<{ ok: true, accepted: boolean, status: any, mode: string, targetAddress: string, sessionId: string, requestId: string | null, raw: any } | { ok: false, definiteNotSent: boolean, unconfirmed: boolean, reason: string, message: string }>} */
   async function sendToBot({ botId = null, targetAddress = null, sessionId = null, text = '', mode = 'enqueue', retryRequestId = null, environment = null } = {}) {
@@ -570,12 +597,22 @@ export function createOrcaBotOps({
       const { stdout } = await cli.runExec(args, { timeout: timeoutMs });
       const parsed = tryParseOrcaJson(stdout);
       const result = parsed && isObject(parsed.result) ? parsed.result : parsed;
-      if (parsed && parsed.ok === false) return classifyOrcaBotError(new Error(parsed.error?.message ?? parsed.message ?? 'Orca bot send failed'), parsed);
+      if (parsed && parsed.ok === false) {
+        const classified = classifyOrcaBotError(new Error(parsed.error?.message ?? parsed.message ?? 'Orca bot send failed'), parsed);
+        if (classified.reason === 'offline' || classified.reason === 'bot_chat_not_found') {
+          homeChatCache.delete(homeChatCacheKey(environment, resolved.selector));
+        }
+        return classified;
+      }
       const ridRaw = result?.requestId ?? result?.request_id ?? result?.messageId ?? result?.id;
       return { ok: true, accepted: true, status: typeof result?.status === 'string' ? result.status : 'accepted', mode: normalizedMode, targetAddress: `bot:${resolved.selector}`, sessionId: resolved.sessionId, requestId: typeof ridRaw === 'string' ? ridRaw.trim() : null, raw: parsed };
     } catch (error) {
       const err = /** @type {any} */ (error);
-      return classifyOrcaBotError(error, tryParseOrcaJson(err?.stdout) ?? tryParseOrcaJson(err?.stderr));
+      const classified = classifyOrcaBotError(error, tryParseOrcaJson(err?.stdout) ?? tryParseOrcaJson(err?.stderr));
+      if (classified.reason === 'offline' || classified.reason === 'bot_chat_not_found') {
+        homeChatCache.delete(homeChatCacheKey(environment, resolved.selector));
+      }
+      return classified;
     }
   }
 
@@ -619,39 +656,15 @@ export function createOrcaBotOps({
     }
 
     if (toolNames.some(name => matchesMcpServerName(name, safeServerName))) {
-      return {
-        ok: true,
-        supported: true,
-        ensured: true,
-        added: false,
-        alreadyPresent: true,
-        serverName: safeServerName,
-        botId: resolvedBotId,
-      };
+      return { ok: true, supported: true, ensured: true, added: false, alreadyPresent: true, serverName: safeServerName, botId: resolvedBotId };
     }
 
     const command = typeof mcpCommand === 'string' ? mcpCommand.trim() : '';
     if (!command) {
-      return {
-        ok: true,
-        supported: true,
-        ensured: false,
-        added: false,
-        alreadyPresent: false,
-        serverName: safeServerName,
-        botId: resolvedBotId,
-        reason: 'mcp_command_missing',
-        message: '未提供画布 MCP 启动命令，暂未自动挂载工具',
-      };
+      return { ok: true, supported: true, ensured: false, added: false, alreadyPresent: false, serverName: safeServerName, botId: resolvedBotId, reason: 'mcp_command_missing', message: '未提供画布 MCP 启动命令，暂未自动挂载工具' };
     }
 
-    const addArgs = [
-      'bot', 'tools', 'add', command,
-      '--name', safeServerName,
-      ...(selector ? ['--bot', selector] : []),
-      '--json',
-      ...envArgs,
-    ];
+    const addArgs = ['bot', 'tools', 'add', command, '--name', safeServerName, ...(selector ? ['--bot', selector] : []), '--json', ...envArgs];
     try {
       const { stdout } = await cli.runExec(addArgs, { timeout: timeoutMs });
       const parsed = tryParseOrcaJson(stdout);
@@ -659,15 +672,7 @@ export function createOrcaBotOps({
         const classified = classifyOrcaBotError(new Error(parsed.error?.message ?? parsed.message ?? 'Orca bot tools add failed'), parsed);
         return { ok: false, supported: true, ensured: false, added: false, alreadyPresent: false, serverName: safeServerName, botId: resolvedBotId, reason: classified.reason, message: classified.message };
       }
-      return {
-        ok: true,
-        supported: true,
-        ensured: true,
-        added: true,
-        alreadyPresent: false,
-        serverName: safeServerName,
-        botId: resolvedBotId,
-      };
+      return { ok: true, supported: true, ensured: true, added: true, alreadyPresent: false, serverName: safeServerName, botId: resolvedBotId };
     } catch (error) {
       const err = /** @type {any} */ (error);
       const parsed = tryParseOrcaJson(err?.stdout) ?? tryParseOrcaJson(err?.stderr);
@@ -682,15 +687,10 @@ export function createOrcaBotOps({
    */
   /** @param {Record<string, any>} [opts] */
   async function notifyAcceptance({
-    bot = null,
-    botId = null,
-    targetAddress = null,
-    /** @type {any} */ projectId = null,
-    /** @type {any} */ boardId = null,
-    /** @type {any} */ previewId = null,
-    itemIds = [],
-    fallbackConflictAction = 'ask_user',
-    environment = null,
+    bot = null, botId = null, targetAddress = null,
+    /** @type {any} */ projectId = null, /** @type {any} */ boardId = null,
+    /** @type {any} */ previewId = null, /** @type {any} */ isolatedWorktree = null,
+    itemIds = [], fallbackConflictAction = 'ask_user', environment = null,
   } = {}) {
     const resolvedBotId = typeof (bot?.botId ?? bot?.id ?? botId) === 'string'
       ? String(bot?.botId ?? bot?.id ?? botId).trim()
@@ -699,18 +699,14 @@ export function createOrcaBotOps({
       ? String(bot?.targetAddress ?? targetAddress).trim()
       : (resolvedBotId ? `bot:${resolvedBotId}` : '');
     if (!resolvedTarget) {
-      return {
-        ok: false,
-        supported: true,
-        notified: false,
-        conflict: false,
-        fallbackAction: fallbackConflictAction,
-        reason: 'invalid_bot_target',
-        message: '缺少目标总管地址，无法通知合入',
-      };
+      return { ok: false, supported: true, notified: false, conflict: false, fallbackAction: fallbackConflictAction, reason: 'invalid_bot_target', message: '缺少目标总管地址，无法通知合入' };
     }
+    const safeWorktree = typeof isolatedWorktree === 'string' && isolatedWorktree.trim()
+      ? scrubBotTextPaths(isolatedWorktree.trim()).slice(0, 80)
+      : null;
     const targetDesc = [
       previewId ? `预览 ${previewId}` : null,
+      safeWorktree ? `子工作区 ${safeWorktree}` : null,
       boardId ? `画板 ${boardId}` : null,
       Array.isArray(itemIds) && itemIds.length ? `条目 ${itemIds.length} 项` : null,
     ].filter(Boolean).join('、') || (projectId ? `项目 ${projectId}` : '本次改动');
@@ -763,7 +759,7 @@ export function createOrcaBotOps({
     const previewPart = typeof previewId === 'string' && previewId.trim()
       ? `（当前预览标识：${previewId.trim().slice(0, 64)}）`
       : '';
-    return `【Orca 宿主执行指引】由常驻总管「${label}」统筹${scope ? `「${scope}」` : ''}：独立跨画板需求优先创建隔离 child worktree / 短分支开发并绑定对应画板 previewId${previewPart}；未验收前保持主工作区干净，勿修改用户 SOUL.md；改完简洁汇报改动摘要等待用户点击「已验证」。`;
+    return `【Orca 宿主执行指引】由常驻总管「${label}」统筹${scope ? `「${scope}」` : ''}：默认在当前项目主工作区顺改；仅明确需要跨分支并行隔离时才创建子工作区并显式绑定画板 previewId${previewPart}；勿修改用户 SOUL.md，改完简洁汇报改动摘要等待用户点击「已验证」。`;
   }
 
   return {
