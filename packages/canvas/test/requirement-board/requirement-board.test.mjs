@@ -400,7 +400,7 @@ test('requirement-board empty: 点击快捷芯片真实调用 onSubmitPrompt、�
         }));
         plugin.onResolve({ filter: /ui\/controls$/ }, () => ({ path: 'mock-controls', namespace: 'mock-controls' }));
         plugin.onLoad({ filter: /.*/, namespace: 'mock-controls' }, () => ({
-          contents: 'export function Button(props) { return { type: "Button", props }; } export function IconButton(props) { return { type: "IconButton", props }; }',
+          contents: 'export function Button(props) { return { type: "Button", props }; } export function IconButton(props) { return { type: "IconButton", props }; } export function Card(props) { return { type: "Card", props }; } export function HStack(props) { return { type: "HStack", props }; } export function Text(props) { return { type: "Text", props }; }',
           loader: 'js',
         }));
         plugin.onResolve({ filter: /ui\/icons$/ }, () => ({ path: 'mock-icons', namespace: 'mock-icons' }));
@@ -638,11 +638,14 @@ test('requirement-board pane: AI 工作四周光效点亮、返回熄灭与 SSE 
           contents: `
             export function Badge(props) { return { type: 'Badge', props }; }
             export function Button(props) { return { type: 'Button', props }; }
+            export function Card(props) { return { type: 'Card', props }; }
             export function DropdownMenu(props) { return { type: 'DropdownMenu', props }; }
+            export function HStack(props) { return { type: 'HStack', props }; }
             export function IconButton(props) { return { type: 'IconButton', props }; }
             export function StatusDot(props) { return { type: 'StatusDot', props }; }
             export function Tab(props) { return { type: 'Tab', props }; }
             export function TabList(props) { return { type: 'TabList', props }; }
+            export function Text(props) { return { type: 'Text', props }; }
             export function Tooltip(props) { return { type: 'Tooltip', props }; }
           `,
           loader: 'js',

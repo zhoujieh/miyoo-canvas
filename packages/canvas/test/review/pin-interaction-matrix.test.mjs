@@ -359,11 +359,11 @@ test('[业务] companion-session-card：失败/退回消息严禁显示 Delivere
     store,
   }));
   assert.match(html, /data-bubble-tone="user"/);
-  assert.match(html, /csc-bubble--user/);
+  assert.doesNotMatch(html, /csc-bubble--user/);
   assert.match(html, /把顶栏高度改到 48px/);
   assert.doesNotMatch(html, /\[page-index\]/, '用户气泡不得裸露内部 [page-index]');
   assert.match(html, /data-bubble-tone="error"/);
-  assert.match(html, /csc-bubble--error/);
+  assert.doesNotMatch(html, /csc-bubble--error/);
   assert.match(html, /data-testid="csc-error-notice"/);
   assert.match(html, /发送超时未响应，已退回待发送，请换个会话重试/);
   assert.doesNotMatch(html, /data-testid="csc-turn-error-status"/, '不再重复渲染下方红字状态行');
@@ -592,6 +592,7 @@ test('[业务] #130Z 返修回归：FREE_CANVAS_PARKED 展开抑制、发送后�
               export const TextArea = props => ({ type: 'textarea', props }); export const TextInput = props => ({ type: 'input', props });
               export const FormField = ({ children }) => children; export const FormLayout = ({ children }) => children;
               export const HStack = ({ children }) => children; export const VStack = ({ children }) => children;
+              export const Card = ({ children }) => children;
               export const Text = ({ children }) => children;
               export const Glyph = props => ({ type: 'span', props }); export const MiyooStatusRing = props => ({ type: 'span', props });
               export const MiyooAvatar = props => ({ type: 'span', props }); export const AVATAR_LOOK_RADIUS_PX = 3;

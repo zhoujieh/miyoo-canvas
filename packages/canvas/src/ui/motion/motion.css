@@ -908,9 +908,6 @@ dialog:is(.ui-dialog, .ui-drawer):not([open])::backdrop {
 .companion-pin-avatar-trigger {
   transition: background-color var(--motion-fast) var(--ease-out), transform var(--motion-fast) var(--ease-out);
 }
-.companion-ask-option {
-  transition: background-color var(--motion-fast) var(--ease-out);
-}
 .unified-avatar-pin {
   transition: box-shadow var(--motion-fast) var(--ease-out);
 }
@@ -919,12 +916,6 @@ dialog:is(.ui-dialog, .ui-drawer):not([open])::backdrop {
 }
 
 /* 收口自 ui/companion-session-card.css */
-.csc-turn {
-  transition: background-color var(--motion-fast) var(--ease-out);
-}
-.csc-change-row {
-  transition: background-color var(--motion-fast) var(--ease-out);
-}
 .companion-context-drawer {
   transition:
     padding-block var(--motion-fast) var(--ease-out),

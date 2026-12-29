@@ -141,4 +141,6 @@ test('[业务] #271 孤儿僵尸项不派生空白头像钉，ChangeItemActionRo
   }));
   assert.ok(verifiableHtml.includes('请确认此改动是否验收通过？'));
   assert.ok(verifiableHtml.includes('companion-verify-item'));
+  assert.ok(verifiableHtml.includes('ui-card csc-change-row'), 'ChangeItemActionRow 须使用标准 Card');
+  assert.ok(verifiableHtml.includes('ui-button'), 'ChangeItemActionRow 须使用标准 Button');
 });

@@ -1288,12 +1288,6 @@ button.agent-avatar-button:hover {
 .empty-canvas-chat-composer.ui-glass {
   box-shadow: var(--liquid-glass-shadow);
 }
-.companion-ask-card {
-  border-radius: var(--rounded-lg);
-}
-.companion-ask-option {
-  border-radius: var(--rounded-hover-card-item);
-}
 .unified-avatar-pin {
   border-radius: var(--rounded-full);
   box-shadow: var(--pin-elevation);
@@ -1309,18 +1303,6 @@ button.agent-avatar-button:hover {
 /* 收口自 ui/companion-session-card.css */
 .companion-session-card.csc-root {
   border-radius: inherit;
-}
-.csc-turn {
-  border-radius: var(--rounded-md);
-}
-.csc-change-row {
-  border-radius: var(--rounded-hover-card-item);
-}
-.csc-aux-stack .companion-ask-card {
-  border-radius: var(--rounded-lg);
-}
-.csc-aux-stack .companion-ask-option {
-  border-radius: var(--rounded-hover-card-item);
 }
 .companion-context-drawer {
   border-start-start-radius: var(--_chat-composer-radius, var(--rounded-composer-multiline));
