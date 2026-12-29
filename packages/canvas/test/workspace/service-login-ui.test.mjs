@@ -315,8 +315,10 @@ test('[业务] 服务登录入口统一使用 LogIn 图标且 icons 保留 LockK
     loader: { '.jsx': 'jsx', '.css': 'empty', '.svg': 'dataurl' },
   });
   const iconsMod = await import(`data:text/javascript;base64,${Buffer.from(iconsRes.outputFiles[0].text, 'utf8').toString('base64')}`);
-  assert.ok(iconsMod.icons.LogIn, 'icons.LogIn 必须导出');
   assert.ok(iconsMod.icons.LockKeyhole, 'icons.LockKeyhole 必须保留供 scene-nav-icons 使用');
+  assert.equal(iconsMod.icons.LogIn, undefined, 'LogIn 仅置于 uiOnlyIcons，避免污染 tab iconNames');
+  const loginGlyph = iconsMod.Glyph({ name: 'LogIn', size: 14 });
+  assert.equal(loginGlyph.props['data-glyph'], 'LogIn', 'Glyph 应静态命中 uiOnlyIcons.LogIn');
 
   const hookRes = await buildAndStop({
     absWorkingDir: canvasRoot,

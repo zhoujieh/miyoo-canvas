@@ -35,7 +35,7 @@ export const icons = Object.freeze({
   ChevronDown: 'chevronDown', ChevronRight: 'chevronRight', ChevronsLeft, ChevronsRight, CircleHelp, ClipboardCheck, Clock: 'clock', Cloud, Code, Compass, Cpu, CreditCard,
   Copy: 'copy', Crosshair, Database, Download, Ellipsis: 'moreHorizontal', Eraser, ExternalLink: 'externalLink', Eye,
   EyeOff: 'eyeSlash', FileText, Film, Flag, Focus, Folder, FolderOpen, Gift, Globe, Hand, Heart, Home, ImagePlus, Info, Layers, LayoutGrid, Link, Link2, List, ListTodo,
-  LockKeyhole, LogIn, Mail, MapPin, Maximize2, Menu: 'menu', MessageSquare, MessageSquarePlus, MessagesSquare, Minimize2, Minus, Monitor, Moon,
+  LockKeyhole, Mail, MapPin, Maximize2, Menu: 'menu', MessageSquare, MessageSquarePlus, MessagesSquare, Minimize2, Minus, Monitor, Moon,
   MousePointer2, Music, Navigation, Package, PaintbrushVertical, PaintBucket, Palette, PanelLeft, PanelLeftClose, PanelLeftOpen, PanelRight, Paperclip, Phone, PictureInPicture2,
   Pencil, Pin, PinOff, Plug, Plus, RectangleHorizontal, RectangleVertical, Redo2, RefreshCw, Rocket, RotateCcw, Scan, Search: 'search', SendHorizontal,
   SeparatorHorizontal, SeparatorVertical, Settings, Share, Shield, ShoppingBag, ShoppingCart, SlidersHorizontal, Smartphone, Sparkles, Square: 'stop', SquareDashed, SquareSquare, Star, Store, Sun,
@@ -130,7 +130,7 @@ function LazyGlyph(/** @type {any} */ { name, size, className, ref }) {
     className={className} data-glyph={name} data-glyph-size={size} />;
 }
 
-const uiOnlyIcons = /** @type {Record<string, any>} */ (Object.freeze({ Mic, MicOff, Pause, Play, WifiOff }));
+const uiOnlyIcons = /** @type {Record<string, any>} */ (Object.freeze({ LogIn, Mic, MicOff, Pause, Play, WifiOff }));
 
 /** @param {any} props */
 export function Glyph(/** @type {any} */ { name, size = 16, className, ref }) {
