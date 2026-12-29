@@ -178,3 +178,37 @@ test('[业务] #241 胶囊态与会话卡共享原生语义 CompanionContextDraw
   assert.deepEqual(removedMcps, ['figma']);
   assert.equal(undoCount, 1);
 });
+
+test('[业务] 空画布双空态叠加回归：EmptyCanvasChatLanding 与 Canvas 内置 EmptyState 互斥', async () => {
+  const { shouldShowEmptyCanvasChat, EmptyCanvasChatLanding } = await loadBundledModule('src/agents/empty-canvas-chat.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const emptyOverview = { id: ':overview', boards: [], captions: [], elements: [] };
+  const store = createCompanionStreamStore();
+
+  // 可协作场景：showEmptyCanvasChat=true，渲染 EmptyCanvasChatLanding，同时 Workspace 将其作为 suppressEmptyState 传入 Canvas
+  const showLanding = shouldShowEmptyCanvasChat({ entries: [], scene: emptyOverview, canCollaborateAgent: true, isPublicReview: false });
+  assert.equal(showLanding, true);
+  const landingHtml = renderToStaticMarkup(React.createElement(EmptyCanvasChatLanding, {
+    visible: showLanding,
+    sceneId: emptyOverview.id,
+    sceneTitle: '全部',
+    canCollaborateAgent: true,
+    isPublicReview: false,
+    store,
+  }));
+  assert.match(landingHtml, /data-testid="empty-canvas-chat-landing"/);
+
+  // 公网只读场景：showEmptyCanvasChat=false，不渲染 EmptyCanvasChatLanding，保留 Canvas 内置空态
+  const hideLanding = shouldShowEmptyCanvasChat({ entries: [], scene: emptyOverview, canCollaborateAgent: false, isPublicReview: true });
+  assert.equal(hideLanding, false);
+  const readonlyHtml = renderToStaticMarkup(React.createElement(EmptyCanvasChatLanding, {
+    visible: hideLanding,
+    sceneId: emptyOverview.id,
+    canCollaborateAgent: false,
+    isPublicReview: true,
+    store,
+  }));
+  assert.equal(readonlyHtml, '');
+});

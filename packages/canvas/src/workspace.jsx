@@ -432,7 +432,7 @@ function Workspace({
         onUnbridgedEditAttempt={handleUnbridgedEditAttempt}
         onDeleteSelected={(/** @type {string[] | null} */ explicitIds) => handleDeleteSelectedBoards(history, explicitIds)}
         onInspectBoard={capabilities.canEditCanvas || capabilities.canManageScenarios ? inspectBoard : undefined} title={current.title}
-        active={canvasActive} overlays={overlays} onToggleOverlays={toggleOverlays}
+        active={canvasActive} suppressEmptyState={showEmptyCanvasChat} overlays={overlays} onToggleOverlays={toggleOverlays}
         isPublicReview={capabilities.serverMode === 'public-review'} suppressedBoardIds={suppressedAnnotationBoardIds}
         mode={mode} onMode={changeMode} review={review} bridges={bridges} runtime={data.runtime} previews={previews}
         inspecting={styles.inspecting} selectedNodeId={styles.selectedNodeId} onPickSurfaceNode={styles.selectSurfaceNode} boardFocus={boardFocus}
