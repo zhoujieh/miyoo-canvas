@@ -68,3 +68,33 @@ export function validateServiceLoginFields(fields, pointerPrefix = '') {
     }
   }
 }
+
+const FAST_TRACK_LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
+
+/** @param {unknown} raw */
+function isLoopbackHttpOriginWithPort(raw) {
+  if (typeof raw !== 'string') return false;
+  const parsed = URL.parse(raw);
+  if (!parsed || parsed.protocol !== 'http:') return false;
+  if (!FAST_TRACK_LOOPBACK_HOSTS.has(parsed.hostname)) return false;
+  if (!parsed.port) return false;
+  const port = Number(parsed.port);
+  return Number.isInteger(port) && port >= 1 && port <= 65535;
+}
+
+/**
+ * 纯新增本机回环 HTTP 服务（带显式端口、无 container、未显式传入 diffHash）允许单步 confirm: true 落盘。
+ * @param {Record<string, any>} args
+ * @param {string} action
+ */
+export function canFastTrackCreateLoopbackService(args, action) {
+  if (action !== 'create') return false;
+  if (args.diffHash !== undefined) return false;
+  if (args.container !== undefined && args.container !== null) return false;
+  if (!isLoopbackHttpOriginWithPort(args.origin)) return false;
+  if (args.aliases !== undefined && args.aliases !== null) {
+    if (!Array.isArray(args.aliases)) return false;
+    if (!args.aliases.every(isLoopbackHttpOriginWithPort)) return false;
+  }
+  return true;
+}

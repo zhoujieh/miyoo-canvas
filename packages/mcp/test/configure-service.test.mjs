@@ -85,10 +85,11 @@ test('[持久化] #32 允许字段预览确认、原子落盘与清除，且不�
   assert.ok(preview.diffHash);
   assert.equal(await readFile(f.profileFile, 'utf8'), beforeRaw, '预览阶段不得写入 profile.json');
 
-  // 2) confirm: true 但缺少 diffHash 或 diffHash 不匹配时拒绝落盘，并返回最新差异与 diffHash
+  // 2) 非回环免审场景（如包含 container）confirm: true 但缺少 diffHash 或 diffHash 不匹配时拒绝落盘，并返回最新差异与 diffHash
   const missingHash = await call('miyoo_configure_service', {
     serviceId: 'mobile',
     origin: 'http://127.0.0.1:5174',
+    container: { kind: 'app' },
     confirm: true,
   });
   assert.equal(missingHash.ok, false);

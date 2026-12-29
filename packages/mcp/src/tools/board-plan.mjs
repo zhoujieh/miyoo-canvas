@@ -96,7 +96,7 @@ export function createPlanBoardsTool({ deviceSchema, radiusSchema, contextSchema
   };
   return tool(
     'miyoo_plan_boards',
-    '新做或重做多页前，一次性批量先摆好全部空画板（placeholder + x-agent-status: "building"）并自动整齐排布不重叠。排版铁律：第一排（row: 0）固定定位核心主线流程从左往右排布；分支流程、弹窗/二级子页、异常/辅助状态页必须通过 branchOf 或 row: 1, 2... 往下分多行排布，禁止把所有页面无脑排成一长排（未传行号且单行超 5 块将自动折行）。串行逐页做选 mode="sequential"（默认，先点亮第 1 块，每写完 1 页调 miyoo_upsert_board 点亮后光标自动接力下一块）；并行一起做选 mode="parallel"（一次同时点亮全部流光与光标，各页写完各自点亮）。已有真实画板不会被覆盖 source 与坐标。',
+    '仅在从零编写或大改多页新代码、需要展示逐页编码进度时使用：一次性批量先摆好全部空画板（placeholder + x-agent-status: "building"）并自动整齐排布不重叠。严禁对项目代码中已存在的页面先铺空占位板，也严禁在等待用户确认服务期间先落空板（已有页面必须先落盘本机服务，再用 miyoo_batch_mutate 或 miyoo_upsert_board 直接写入真实 source）。排版铁律：从真实上游入口页起排，第一排（row: 0）固定定位核心主线流程从左往右排布；分支流程、弹窗/二级子页、异常/辅助状态页必须通过 branchOf 或 row: 1, 2... 往下分多行排布，禁止把所有页面无脑排成一长排（未传行号且单行超 5 块将自动折行）。串行逐页做选 mode="sequential"（默认，先点亮第 1 块，每写完 1 页调 miyoo_upsert_board 点亮后光标自动接力下一块）；并行一起做选 mode="parallel"（一次同时点亮全部流光与光标，各页写完各自点亮）。已有真实画板不会被覆盖 source 与坐标。',
     {
       parent: { ...boardId, description: '推荐。目标顶层左侧导航场景（role="scene"）、子分组 Section 或页面 ID；无匹配时搭配 parentTitle 自动新建顶层场景。' },
       parentTitle: { ...title, description: '当 parent 不存在时，用于自动新建顶层导航场景（nav: true）的标题。' },

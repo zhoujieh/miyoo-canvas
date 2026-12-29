@@ -28,6 +28,7 @@ import {
   tool,
   updatePosition,
 } from './common.mjs';
+import { appendFastpathImageBoardWarnings, createWebProjectImageBoardWarning } from './web-image-guard.mjs';
 
 const MAX_BATCH_OPS = 64;
 const ALLOWED_LINK_KINDS = new Set(['navigate', 'state', 'data', 'event']);
@@ -250,8 +251,8 @@ function buildOfflineBatchDraft({ priorCanvas, priorLayout, ops, profile, device
         delete board['x-agent-interrupted'];
         delete board['x-agent-owner'];
       }
-      if (idx < 0) draftCanvas.scenes.push(board);
-      else draftCanvas.scenes[idx] = board;
+      if (idx < 0) draftCanvas.scenes.push(board); else draftCanvas.scenes[idx] = board;
+      warnings.push(...[createWebProjectImageBoardWarning(board, profile, `/canvas.json/scenes/${idx < 0 ? draftCanvas.scenes.length - 1 : idx}`)].filter(Boolean));
 
       const parentChanged = effectiveFields.parent !== undefined && effectiveFields.parent !== existing?.parent;
       const existingPos = Object.hasOwn(draftLayout.nodes, id) ? draftLayout.nodes[id] : null;
@@ -534,9 +535,9 @@ export const batchTools = [
  * @param {import('../mcp-types.mjs').McpToolContext} ctx */
 export async function handleBatchTool(toolName, args, ctx) {
   if (toolName !== 'miyoo_batch_mutate') throw new Error('未知工具：' + toolName);
-  collectBatchOps(args);
+  const ops = collectBatchOps(args);
   // 预先在客户端校验所有 uiTree（在线离线统一拦截非法树）
-  for (const op of collectBatchOps(args)) {
+  for (const op of ops) {
     const norm = op.tool.startsWith('miyoo_') ? op.tool : `miyoo_${op.tool}`;
     if (norm === 'miyoo_upsert_board' && op.args?.source !== undefined) {
       validateSourceUiTree(op.args.source, op.args.boardId ?? '?');
@@ -554,7 +555,7 @@ export async function handleBatchTool(toolName, args, ctx) {
       ...(args.agentName ? { agentName: args.agentName } : {}),
       ...(args.label ? { label: args.label } : {}),
     }, ctx);
-    if (fp.hit) return fp.data;
+    if (fp.hit) return appendFastpathImageBoardWarnings(fp.data, ops, ctx);
     const file = await projectFiles(ctx.project);
     return applyBatchMutateOffline(file, args, ctx.profile, ctx.miyooHomeDir);
   });

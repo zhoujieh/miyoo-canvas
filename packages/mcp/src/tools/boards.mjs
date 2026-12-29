@@ -32,6 +32,7 @@ import {
   themeSchema,
 } from './board-plan.mjs';
 import { validateSourceUiTree } from './batch.mjs';
+import { createWebProjectImageBoardWarning } from './web-image-guard.mjs';
 import {
   agentId,
   boardId,
@@ -308,7 +309,7 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten 
           message: '画板位置由用户掌控，已忽略对已有画板传入的位置参数（x/y/after）',
         });
       }
-      if (normalizedWarning) collected.push(normalizedWarning);
+      collected.push(...[normalizedWarning, createWebProjectImageBoardWarning(board, profile, scenePath)].filter(Boolean));
       for (const item of diagnostics) {
         if (item.level !== 'warning') continue;
         if (item.path !== scenePath && !item.path.startsWith(scenePath + '/')) continue;
