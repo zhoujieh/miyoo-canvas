@@ -46,14 +46,13 @@ const getVoicePrefSnapshot = () => (preferencesStore ? preferencesStore.getSnaps
 const getServerVoicePrefSnapshot = () => defaultVoicePrefSnapshot;
 
 /** @param {{ connected?: boolean, hasAgents?: boolean }} props */
-export function ConnectionStatus({ connected, hasAgents = false }) {
+export function ConnectionStatus({ connected, hasAgents: _hasAgents = false }) {
   const isConnected = Boolean(connected);
-  const label = !isConnected
-    ? '服务连接中断'
-    : (hasAgents ? '已连接' : '服务已就绪');
+  const label = isConnected ? '服务正常' : '服务断开';
+  const title = isConnected ? '本地画布服务正常' : '本地画布服务断开';
   return (
     <span className="workspace-status-connection" data-connected={isConnected ? 'true' : 'false'}
-      role="status" aria-label={label}>
+      role="status" aria-label={label} title={title}>
       <StatusDot variant={isConnected ? 'success' : 'error'} label={label} />
       <span className="workspace-status-label">{label}</span>
     </span>
@@ -99,7 +98,7 @@ export function formatVoiceStatusBarSummary(voiceSummary = null, { localVoiceEna
       state: 'downloading',
       variant: 'accent',
       pulsing: true,
-      text: pct > 0 ? `语音模型准备中 ${pct}%` : '语音模型准备中…',
+      text: pct > 0 ? `语音准备中 ${pct}%` : '语音准备中…',
       title: voiceSummary.detail || voiceSummary.label || '正在准备本地语音模型',
     };
   }
@@ -117,7 +116,7 @@ export function formatVoiceStatusBarSummary(voiceSummary = null, { localVoiceEna
       state: 'error',
       variant: 'error',
       pulsing: false,
-      text: '语音准备失败',
+      text: '语音失败',
       title: voiceSummary.detail || voiceSummary.label || '本地语音模型准备失败',
     };
   }

@@ -67,24 +67,32 @@ test('右列底部状态栏收窄至 22px、垂直居中、已连接移至右侧
   assert.equal(statusbar.get('align-items'), 'center');
   assert.equal(statusbar.get('justify-content'), 'space-between');
 
-  const { StatusBar, formatVoiceStatusBarSummary } = await loadComponent('src/workspace/status-bar.jsx');
+  const { StatusBar, ConnectionStatus, formatVoiceStatusBarSummary } = await loadComponent('src/workspace/status-bar.jsx');
   assert.equal(formatVoiceStatusBarSummary({ state: 'ready', detail: 'ok' }, { localVoiceEnabled: true, loaded: true })?.text, '语音就绪');
-  assert.equal(formatVoiceStatusBarSummary({ state: 'downloading', progressPercent: 45 }, { localVoiceEnabled: true, loaded: true })?.text, '语音模型准备中 45%');
+  assert.equal(formatVoiceStatusBarSummary({ state: 'downloading', progressPercent: 45 }, { localVoiceEnabled: true, loaded: true })?.text, '语音准备中 45%');
+  assert.equal(formatVoiceStatusBarSummary({ state: 'downloading', progressPercent: 0 }, { localVoiceEnabled: true, loaded: true })?.text, '语音准备中…');
+  assert.equal(formatVoiceStatusBarSummary({ state: 'error', detail: 'boom' }, { localVoiceEnabled: true, loaded: true })?.text, '语音失败');
+  assert.equal(formatVoiceStatusBarSummary({ state: 'partial' }, { localVoiceEnabled: true, loaded: true })?.text, '语音待补全');
   assert.equal(formatVoiceStatusBarSummary({ state: 'idle' }, { localVoiceEnabled: true, loaded: true })?.text, '语音待准备');
   assert.equal(formatVoiceStatusBarSummary({ state: 'unsupported', isUnsupported: true }, { localVoiceEnabled: true, loaded: true }), null);
   assert.equal(formatVoiceStatusBarSummary({ state: 'ready' }, { localVoiceEnabled: false, loaded: true }), null);
+
+  assert.match(renderToStaticMarkup(React.createElement(ConnectionStatus, { connected: true, hasAgents: true })), /服务正常/);
+  assert.match(renderToStaticMarkup(React.createElement(ConnectionStatus, { connected: true, hasAgents: false })), /服务正常/);
+  assert.match(renderToStaticMarkup(React.createElement(ConnectionStatus, { connected: false, hasAgents: true })), /服务断开/);
+  assert.match(renderToStaticMarkup(React.createElement(ConnectionStatus, { connected: false, hasAgents: false })), /服务断开/);
 
   const markup = renderToStaticMarkup(React.createElement(StatusBar, {
     connected: true,
     hasAgents: true,
     agents: [{ agentId: 'a1', displayName: 'Claude', status: 'working' }],
-    voiceStatus: { state: 'downloading', variant: 'accent', pulsing: true, text: '语音模型准备中 45%', title: '下载进度 45%' },
+    voiceStatus: { state: 'downloading', variant: 'accent', pulsing: true, text: '语音准备中 45%', title: '下载进度 45%' },
     registry: { entries: () => [] },
     message: { text: '已存到修改单', action: { label: '去连接', onClick: () => {} } },
   }));
   assert.match(markup, /data-slot="status-left"/);
-  assert.match(markup, /data-slot="status-right"[\s\S]*Claude 正在处理…[\s\S]*data-testid="workspace-status-voice"[\s\S]*语音模型准备中 45%[\s\S]*workspace-status-connection[\s\S]*已连接/);
-  assert.doesNotMatch(markup, /data-slot="status-left"[^>]*>[\s\S]*workspace-status-connection[\s\S]*data-slot="status-right"/, '已连接必须位于右侧段而非左侧段');
+  assert.match(markup, /data-slot="status-right"[\s\S]*Claude 正在处理…[\s\S]*data-testid="workspace-status-voice"[\s\S]*语音准备中 45%[\s\S]*workspace-status-connection[\s\S]*服务正常/);
+  assert.doesNotMatch(markup, /data-slot="status-left"[^>]*>[\s\S]*workspace-status-connection[\s\S]*data-slot="status-right"/, '服务正常必须位于右侧段而非左侧段');
   assert.match(markup, /data-testid="workspace-toast"/);
 
   const publicMarkup = renderToStaticMarkup(React.createElement(StatusBar, {
