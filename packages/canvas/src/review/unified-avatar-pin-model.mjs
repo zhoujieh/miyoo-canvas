@@ -456,7 +456,7 @@ export function deriveUnifiedAvatarPins(/** @type {any} */ {
       ? 'scene'
       : (placement === PIN_PLACEMENTS.BOARD && latest.targetType === 'element' ? 'board' : (latest.targetType ?? null));
     const isSceneTarget = Boolean(effectiveTargetType === 'scene' && placement !== PIN_PLACEMENTS.CANVAS);
-    if ((placement === PIN_PLACEMENTS.CANVAS || isSceneTarget) && !isOverviewCanvas && currentSceneId && !String(currentSceneId).startsWith(':') && resolvedSceneId !== currentSceneId) {
+    if ((isSceneTarget && isOverviewCanvas) || ((placement === PIN_PLACEMENTS.CANVAS || isSceneTarget) && !isOverviewCanvas && currentSceneId && !String(currentSceneId).startsWith(':') && resolvedSceneId !== currentSceneId)) {
       continue;
     }
     const resolvedAgentId = workingAgent?.agentId ?? latest.handledBy ?? latest.agentId ?? null;
