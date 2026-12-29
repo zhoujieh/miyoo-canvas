@@ -249,7 +249,6 @@ test('requirement-board ui: 概览、数据看板、埋点与空态/有数状态
 
   const trackingHtml = renderToStaticMarkup(React.createElement(RequirementBoardTracking, {
     board,
-    canUseDocsBrowser: true,
     onOpenReference: () => {},
   }));
   assert.ok(trackingHtml.includes('card_click'));

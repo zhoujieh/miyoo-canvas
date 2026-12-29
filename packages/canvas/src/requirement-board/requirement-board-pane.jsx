@@ -63,7 +63,6 @@ export function RequirementBoardPane({
   projectTitle = '',
   isPublicReview = false,
   canCollaborateAgent = false,
-  canUseDocsBrowser = false,
   agents = [],
   targetAgent = null,
   launchState = null,
@@ -358,7 +357,6 @@ export function RequirementBoardPane({
             ) : activeTab === 'tracking' ? (
               <RequirementBoardTracking
                 board={board}
-                canUseDocsBrowser={canUseDocsBrowser}
                 onOpenReference={onOpenReference}
               />
             ) : (

@@ -9,8 +9,6 @@ import { parseArgs } from 'node:util';
 import { disposeQuietly } from '@miyoo/schema/errors';
 import { assertValidPublicSessionSecret, loadCloudConfig } from './cloud-config.mjs';
 import { cleanRecentProjects, isBuiltinExampleProject } from './control.mjs';
-import { createDocsBrowserEngine } from './docs-browser-engine.mjs';
-import { resolveAndUpgradeDocsBrowserWs } from './docs-browser-routes.mjs';
 import { createFrameContexts } from './frame-context.mjs';
 import { createOrcaHostAdapter } from './host-wakeup.mjs';
 import { createOrcaDirectManager } from './orca-direct.mjs';
@@ -123,9 +121,6 @@ export async function start(options = {}) {
   const capturedMiyooHome = miyooHome(options.miyooHome);
   const voiceSummarizer = createVoiceSummarizer({ miyooHomeDir: capturedMiyooHome, ...options.voiceSummarizerOptions });
   const browserSttManager = createBrowserSttManager({ miyooHomeDir: capturedMiyooHome, ...options.browserSttOptions });
-  const docsBrowserEngine = network.isPublicReview
-    ? null
-    : (options.docsBrowserEngine ?? createDocsBrowserEngine({ miyooHomeDir: capturedMiyooHome, ...options.docsBrowserOptions }));
   const explicitProjectProvided = options.project !== undefined;
   const dist = options.dist ?? resolveCanvasDist();
   const controlToken = randomBytes(32).toString('hex');
@@ -241,7 +236,6 @@ export async function start(options = {}) {
       directManager,
       voiceSummarizer,
       browserSttManager,
-      docsBrowserEngine,
       frames,
       wsRegistry,
     },
@@ -309,7 +303,7 @@ export async function start(options = {}) {
     }
     if (!isMainHost) {
       lastActivity = Date.now();
-      if (/^\/api\/(?:annotations\/media|open-external|board-snapshot|snapshot-(?:image|asset)|status|shutdown)$|^\/api\/(?:projects|changes|previews|boards|identities|mocks|docs-browser|component-library|requirement-board)(?:\/|$)|^\/[a-z0-9-]+\/api\/(?:boards\/|identities(?:\/|$)|mocks(?:\/|$)|docs-browser(?:\/|$)|component-library(?:\/|$)|requirement-board(?:\/|$)|snapshot-(?:image|asset)$|project-icon$)/.test(pathname)) {
+      if (/^\/api\/(?:annotations\/media|open-external|board-snapshot|snapshot-(?:image|asset)|status|shutdown)$|^\/api\/(?:projects|changes|previews|boards|identities|mocks|component-library|requirement-board)(?:\/|$)|^\/[a-z0-9-]+\/api\/(?:boards\/|identities(?:\/|$)|mocks(?:\/|$)|component-library(?:\/|$)|requirement-board(?:\/|$)|snapshot-(?:image|asset)$|project-icon$)/.test(pathname)) {
         return send(response, 421, `Host 不匹配，请使用 ${boundNetwork.origin}`);
       }
       if (hostMatch.kind === 'legacy-proxy') {
@@ -534,23 +528,7 @@ export async function start(options = {}) {
     }
   });
   const upgrades = new Set();
-  /** @type {Map<string, number>} */
-  const docsBrowserWsCounts = new Map();
   server.on('upgrade', (request, socket, head) => {
-    const rawUrl = typeof request.url === 'string' ? request.url : '';
-    const upgradePath = rawUrl.split('?', 1)[0];
-    const docsWsMatch = /^(?:\/([^/]+))?\/api\/docs-browser\/ws$/.exec(upgradePath);
-    if (docsWsMatch) {
-      const hostMatch = boundNetwork ? boundNetwork.matchHost(request.headers.host ?? '') : { kind: 'invalid' };
-      if (!release || hostMatch.kind !== 'main') return void socket.destroy();
-      void resolveAndUpgradeDocsBrowserWs({
-        request, socket, head, rawSlug: docsWsMatch[1] || null, origin: boundNetwork.origin,
-        isPublicReview: network.isPublicReview, projectsBySlug, syncRegistry, getOrLoadRuntime,
-        engine: docsBrowserEngine, upgrades, docsBrowserWsCounts, isClosing: () => closing,
-        touchGlobalActivity: (/** @type {number} */ now) => { lastActivity = now; },
-      });
-      return;
-    }
     void handleWsUpgradeRequest({
       request,
       socket,
@@ -573,7 +551,6 @@ export async function start(options = {}) {
     closing = true;
     clearInterval(idleTimer);
     handleProjectRequest.dispose?.();
-    await disposeQuietly(() => docsBrowserEngine?.dispose?.());
     directManager.close();
     await disposeQuietly(() => browserSttManager.cancelDownload());
     for (const rt of runtimes.values()) {
@@ -617,8 +594,7 @@ export async function start(options = {}) {
     idleTimer = setInterval(() => {
       const now = Date.now();
       for (const [slug, rt] of runtimes) {
-        const docsClients = docsBrowserWsCounts.get(slug) ?? 0;
-        if (rt.events.clientCount() + docsClients === 0 && now - rt.lastActivity > projectIdleMs) {
+        if (rt.events.clientCount() === 0 && now - rt.lastActivity > projectIdleMs) {
           runtimes.delete(slug);
           void disposeQuietly(() => rt.close());
         }
@@ -626,14 +602,12 @@ export async function start(options = {}) {
       if (Number.isFinite(idleMs) && idleMs > 0) {
         let totalClients = 0;
         for (const rt of runtimes.values()) totalClients += rt.events.clientCount();
-        for (const count of docsBrowserWsCounts.values()) totalClients += count;
         if (totalClients === 0 && now - lastActivity > idleMs) void close();
       }
     }, interval).unref();
   } catch (error) {
     clearInterval(idleTimer);
     handleProjectRequest.dispose?.();
-    await disposeQuietly(() => docsBrowserEngine?.dispose?.());
     directManager.close();
     for (const rt of runtimes.values()) {
       await disposeQuietly(() => rt.close());

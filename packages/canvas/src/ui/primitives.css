@@ -1402,9 +1402,6 @@ button.agent-avatar-button:hover {
 html:not([data-input-modality="keyboard"]) .ui-input:not(:has([role="spinbutton"])):not(:is(.canvas-inspector-field, .canvas-annotation-overlay) .ui-input):focus-within {
   box-shadow: none;
 }
-.docs-browser-url-field .ui-input {
-  border-radius: var(--rounded-md);
-}
 .canvas-inspector-field :is(.ui-input, .ui-input input, .ui-input textarea, .ui-input [role="combobox"]) {
   border-radius: var(--rounded-sm);
 }

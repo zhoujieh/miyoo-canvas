@@ -38,9 +38,6 @@
   background: var(--workspace-canvas-background);
   background-image: none;
 }
-.workspace-right-tabpanel[data-tab-kind="docs-browser"] {
-  overflow: hidden;
-}
 .workspace-right-tabpanel[data-tab-kind="changes"] {
   overflow: hidden;
 }

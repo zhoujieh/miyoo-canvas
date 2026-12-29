@@ -1,7 +1,5 @@
 // @ts-check
 import React, { useCallback, useMemo } from 'react';
-import { DOCS_BROWSER_PANE_KIND } from '../docs-browser/docs-browser-model.mjs';
-import { registerDocsBrowserExtension, resolveAddablePaneItems } from '../docs-browser/register-docs-browser';
 import { useComponentLibraryWorkspace } from '../component-library/use-component-library-workspace';
 import {
   REQUIREMENT_BOARD_MENU_ITEM,
@@ -16,12 +14,12 @@ import { createBuiltinRightPaneRegistry } from './workspace-shell';
 import { WORKSPACE_COMMANDS } from './workspace-store.mjs';
 
 /** @param {any} props */
-function ConnectedRequirementBoardPane({ workspaceStore, commandBus, reqBoard, projectTitle, isPublicReview, canCollaborateAgent, canUseDocsBrowser, storage, showTransientStatus, onLocateBoard, onOpenReference }) {
+function ConnectedRequirementBoardPane({ workspaceStore, commandBus, reqBoard, projectTitle, isPublicReview, canCollaborateAgent, storage, showTransientStatus, onLocateBoard, onOpenReference }) {
   const ctx = workspaceStore.getPaneContext?.(REQUIREMENT_BOARD_PANE_KIND) ?? workspaceStore.getReqBoardContext?.() ?? null;
   return (
     <RequirementBoardPaneContainer
       board={reqBoard.board} metrics={reqBoard.metrics} loading={reqBoard.loading} saving={reqBoard.saving} error={reqBoard.error}
-      projectTitle={projectTitle} isPublicReview={isPublicReview} canCollaborateAgent={canCollaborateAgent} canUseDocsBrowser={canUseDocsBrowser}
+      projectTitle={projectTitle} isPublicReview={isPublicReview} canCollaborateAgent={canCollaborateAgent}
       agents={ctx?.agents ?? []} targetAgent={ctx?.targetAgent ?? null} launchState={ctx?.launchState ?? null}
       sceneId={ctx?.current?.id ?? null} sceneTitle={ctx?.current?.title ?? ''} storage={storage}
       voice={ctx?.voice ?? null} promptVoiceResult={ctx?.promptVoiceResult ?? null} selectedBot={ctx?.selectedBot}
@@ -46,8 +44,13 @@ function buildExtensionLeftTopSlots({ leftTopSlots, activeTabKind, isPublicRevie
 }
 
 /** @param {any} params */
-function buildExtensionAddableItems({ newMenu, rightPaneRegistry, canUseDocsBrowser, isPublicReview, reqBoardHidden, setReqBoardHidden, commandBus, compLibRestoreItem }) {
-  const base = resolveAddablePaneItems({ newMenu, rightPaneRegistry, canUseDocsBrowser });
+function buildExtensionAddableItems({ newMenu, rightPaneRegistry, isPublicReview, reqBoardHidden, setReqBoardHidden, commandBus, compLibRestoreItem }) {
+  const fromMenu = newMenu?.paneItems?.() ?? [];
+  const registeredIds = new Set(fromMenu.map((/** @type {any} */ item) => item.paneKind ?? item.kind ?? item.id));
+  const fromPanes = rightPaneRegistry.addable()
+    .filter((/** @type {any} */ type) => !registeredIds.has(type.kind))
+    .map((/** @type {any} */ type) => ({ id: type.kind, kind: type.kind, paneKind: type.kind, label: type.label, icon: type.icon }));
+  const base = [...fromMenu, ...fromPanes];
   /** @type {any[]} */
   const restores = [];
   if (!isPublicReview && reqBoardHidden && !base.some(item => item.id === REQUIREMENT_BOARD_PANE_KIND)) {
@@ -58,7 +61,7 @@ function buildExtensionAddableItems({ newMenu, rightPaneRegistry, canUseDocsBrow
 }
 
 /**
- * 统一装配工作台三个对等右栏扩展（RequirementBoard / ComponentLibrary / DocsBrowser）。
+ * 统一装配工作台右栏扩展（RequirementBoard / ComponentLibrary）。
  * @param {any} params
  */
 export function useWorkspaceExtensions({
@@ -70,15 +73,11 @@ export function useWorkspaceExtensions({
   const handleLocateBoard = useCallback((/** @type {string | null} */ sceneId, /** @type {string | null} */ boardId) => {
     commandBus?.dispatch(WORKSPACE_COMMANDS.LOCATE_REQUIREMENT_BOARD, { sceneId, boardId });
   }, [commandBus]);
-  const handleOpenReference = useCallback((/** @type {string} */ rawUrl, /** @type {string | undefined} */ refTitle) => {
+  const handleOpenReference = useCallback((/** @type {string} */ rawUrl) => {
     const safeUrl = safeReferenceUrl(rawUrl);
     if (!safeUrl) { showTransientStatus?.('仅支持打开 http/https 链接'); return; }
-    if (capabilities.canUseDocsBrowser) {
-      commandBus?.dispatch(WORKSPACE_COMMANDS.OPEN_RIGHT_TAB, { kind: DOCS_BROWSER_PANE_KIND, options: { initialUrl: safeUrl, title: refTitle || undefined } });
-      return;
-    }
     if (typeof window !== 'undefined') window.open(safeUrl, '_blank', 'noopener,noreferrer');
-  }, [capabilities.canUseDocsBrowser, commandBus, showTransientStatus]);
+  }, [showTransientStatus]);
 
   const compLibWs = useComponentLibraryWorkspace({
     capabilities, isPublicReview, data, storage, sessionStorage,
@@ -88,22 +87,17 @@ export function useWorkspaceExtensions({
   const reqPropsRef = useMemo(() => ({ current: /** @type {any} */ (null) }), []);
   reqPropsRef.current = {
     reqBoard, projectTitle, isPublicReview, canCollaborateAgent: capabilities.canCollaborateAgent,
-    canUseDocsBrowser: capabilities.canUseDocsBrowser, storage, showTransientStatus,
+    storage, showTransientStatus,
     onLocateBoard: handleLocateBoard, onOpenReference: handleOpenReference,
   };
   const rightPaneRegistry = useMemo(() => {
     const registry = createBuiltinRightPaneRegistry(rightPanes);
-    registerDocsBrowserExtension({
-      rightPanes: registry, enabled: capabilities.canUseDocsBrowser, projectSlug: data.scope, storage,
-      onRenameTab: (/** @type {string} */ id, /** @type {string} */ nextTitle) => commandBus?.dispatch(WORKSPACE_COMMANDS.RENAME_RIGHT_TAB, { tabId: id, title: nextTitle }),
-      onNotify: showTransientStatus,
-    });
     registry.register(createRequirementBoardPaneDefinition({
       renderPane: () => <ConnectedRequirementBoardPane workspaceStore={workspaceStore} commandBus={commandBus} {...reqPropsRef.current} />,
     }));
     registry.register(compLibWs.paneDefinition);
     return registry;
-  }, [rightPanes, capabilities.canUseDocsBrowser, data.scope, storage, showTransientStatus, commandBus, workspaceStore, reqPropsRef, compLibWs.paneDefinition]);
+  }, [rightPanes, commandBus, workspaceStore, reqPropsRef, compLibWs.paneDefinition]);
 
   const resolveLeftTopSlots = (/** @type {string | undefined} */ activeTabKind) => buildExtensionLeftTopSlots({
     leftTopSlots, activeTabKind, isPublicReview, reqBoard, compLibWs, commandBus,
@@ -111,9 +105,9 @@ export function useWorkspaceExtensions({
   const { hidden: reqBoardHidden, setHidden: setReqBoardHidden } = reqBoard;
   const compLibRestoreItem = compLibWs.restoreMenuItem;
   const addablePaneItems = useMemo(() => buildExtensionAddableItems({
-    newMenu, rightPaneRegistry, canUseDocsBrowser: capabilities.canUseDocsBrowser,
+    newMenu, rightPaneRegistry,
     isPublicReview, reqBoardHidden, setReqBoardHidden, commandBus, compLibRestoreItem,
-  }), [newMenu, rightPaneRegistry, capabilities.canUseDocsBrowser, isPublicReview, reqBoardHidden, setReqBoardHidden, commandBus, compLibRestoreItem]);
+  }), [newMenu, rightPaneRegistry, isPublicReview, reqBoardHidden, setReqBoardHidden, commandBus, compLibRestoreItem]);
 
   return { reqBoard, compLib: compLibWs.compLib, rightPaneRegistry, resolveLeftTopSlots, addablePaneItems };
 }

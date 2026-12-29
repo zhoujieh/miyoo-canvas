@@ -52,7 +52,6 @@ function normalizeProjectRouteDeps(raw) {
       directManager: raw.directManager,
       voiceSummarizer: raw.voiceSummarizer,
       browserSttManager: raw.browserSttManager,
-      docsBrowserEngine: raw.docsBrowserEngine,
       frames: raw.frames,
       wsRegistry: raw.wsRegistry,
     },

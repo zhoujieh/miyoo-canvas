@@ -59,8 +59,8 @@ function TrackingItemRow({ item }) {
 }
 
 /**
- * 需求看板「埋点与资料」视图：埋点按状态分组可展开口径明细，资料链接优先内置网页文档打开。
- * @param {{ board: any, canUseDocsBrowser?: boolean, onOpenReference?: ((url: string, title?: string) => void) | null }} props
+ * 需求看板「埋点与资料」视图：埋点按状态分组可展开口径明细，资料链接通过新标签页打开。
+ * @param {{ board: any, onOpenReference?: ((url: string, title?: string) => void) | null }} props
  */
 export function RequirementBoardTracking({ board, onOpenReference }) {
   const groups = groupTrackingByStatus(board?.tracking ?? []);

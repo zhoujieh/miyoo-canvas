@@ -9,7 +9,6 @@ import {
   ensureProjectServer,
   readRecentProjects,
 } from '../src/control.mjs';
-import { createDocsBrowserEngine } from '../src/docs-browser-engine.mjs';
 import { createIdbCompanionPool } from '../src/idb-companion-client.mjs';
 import { createMiniappRuntimeManager } from '../src/miniapp-runtime.mjs';
 import { createNativeLiveSessionManager } from '../src/native-live-session.mjs';
@@ -55,34 +54,7 @@ test('[Server] runtime dispose/close 幂等且清理异常不抛出未捕获异�
   assert.ok(liveLines.some(l => l.includes('[miyoo-native-live]') && l.includes('[REDACTED]')));
   assert.ok(!liveLines.some(l => l.includes('sk-live-secret-9999')));
 
-  // 2) docs-browser-engine: session.close 抛错仍安全完成，重复 dispose 幂等
-  let closeCalls = 0;
-  const engine = createDocsBrowserEngine({
-    miyooHomeDir: tmp,
-    detectChrome: async () => ({ ok: true, executable: '/fake/chrome' }),
-    launchSession: async () => ({
-      pid: 4242,
-      closed: false,
-      onEvent: () => () => {},
-      call: async method => (method === 'Target.createTarget' ? { targetId: 't1' } : { sessionId: 's1' }),
-      close: async () => {
-        closeCalls += 1;
-        throw new Error('browser close boom Authorization: Bearer jwt-secret-1234');
-      },
-    }),
-  });
-  await engine.openTab({ tabId: 'tab-1', url: 'http://127.0.0.1:8080' });
-  const { lines: docsLines } = await captureConsoleErrors(async () => {
-    await Promise.all([engine.dispose(), engine.dispose()]);
-    await engine.dispose();
-  });
-  assert.equal(closeCalls, 1, '并发/重复 dispose 必须仅关闭一次会话');
-  assert.ok(docsLines.some(l => l.includes('[miyoo-docs-browser]') && l.includes('[REDACTED]')));
-  assert.ok(!docsLines.some(l => l.includes('jwt-secret-1234')));
-  assert.equal(engine.getTabCount(), 0);
-  assert.equal(engine.isRunning(), false);
-
-  // 3) idb-companion-client: 重复 dispose 幂等
+  // 2) idb-companion-client: 重复 dispose 幂等
   const pool = createIdbCompanionPool({ env: { PATH: '' }, companionBinary: '/nonexistent/idb_companion' });
   pool.dispose();
   pool.dispose();

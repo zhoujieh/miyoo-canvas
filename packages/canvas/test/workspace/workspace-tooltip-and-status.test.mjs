@@ -56,10 +56,6 @@ test('右列底部状态栏收窄至 22px、垂直居中、已连接移至右侧
   assert.equal(cardBlock.get('box-shadow'), 'none', '去掉画布四周外阴影');
   assert.equal(cardBlock.get('border-radius'), 'var(--rounded-lg)', '画布主区统一四角圆角');
 
-  const docsHost = distCssDeclarations('.docs-browser-viewport-host > div');
-  assert.equal(docsHost.get('flex'), '1 1 0');
-  assert.equal(docsHost.get('block-size'), '100%');
-
   const statusbar = distCssDeclarations('.workspace-statusbar');
   assert.equal(statusbar.get('min-block-size'), 'var(--workspace-status-height)');
   assert.equal(statusbar.get('gap'), 'var(--spacing-lg)');

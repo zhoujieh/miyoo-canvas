@@ -253,9 +253,9 @@ test('[业务] WorkspaceLeftNav：topSlot 无挂载不占高度、有挂载适�
   const merged = buildLeftNewMenuItems({
     onCreateScene: () => {},
     onCreateCategory: () => {},
-    paneItems: [{ id: 'browser', kind: 'browser', label: '内置浏览器', icon: 'Globe' }],
+    paneItems: [{ id: 'component-library', kind: 'component-library', label: '组件库', icon: 'Layers' }],
   });
-  assert.deepEqual(merged.map(item => item.id ?? item.type), ['create-scene', 'create-category', 'divider', 'open-pane:browser']);
+  assert.deepEqual(merged.map(item => item.id ?? item.type), ['create-scene', 'create-category', 'divider', 'open-pane:component-library']);
 
   // topSlot 空时不渲染、不占高度
   const emptyTopSlot = createLeftTopSlotRegistry();
@@ -496,7 +496,7 @@ test('[持久化] 右侧分屏按项目 scope 跨刷新保活：恢复 tabs/acti
   const fullRegistry = createRightPaneRegistry([
     { kind: 'inspector', label: '属性', singleton: true, render: () => null },
     { kind: 'requirement-board', label: '需求看板', singleton: true, render: () => null },
-    { kind: 'docs-browser', label: '网页资料', singleton: false, render: () => null },
+    { kind: 'notes', label: '网页资料', singleton: false, render: () => null },
     { kind: 'changes', label: '修改单', singleton: true, render: () => null },
   ]);
   const publicRegistry = createRightPaneRegistry([
@@ -505,25 +505,25 @@ test('[持久化] 右侧分屏按项目 scope 跨刷新保活：恢复 tabs/acti
 
   let state = createInitialRightPaneState();
   state = openRightTab(state, fullRegistry, 'requirement-board', { title: '需求看板' });
-  state = openRightTab(state, fullRegistry, 'docs-browser', { seq: 3, title: 'PRD 文档', initialUrl: 'https://example.com/prd' });
+  state = openRightTab(state, fullRegistry, 'notes', { seq: 3, title: 'PRD 文档', initialUrl: 'https://example.com/prd' });
   state = openRightTab(state, fullRegistry, 'inspector', { title: '属性' });
   state = toggleRightPaneFullscreen(state);
   state = setRightPaneCollapsed(state, true);
   writeRightPaneState(storage, 'proj-a', state);
 
-  // 完整恢复：保留 requirement-board 和 docs-browser（含 initialUrl），排除 inspector，fullscreen 强制 false
+  // 完整恢复：保留 requirement-board 和 notes（含 initialUrl），排除 inspector，fullscreen 强制 false
   const restoredA = readRightPaneState(storage, 'proj-a', fullRegistry);
   assert.equal(restoredA.tabs.length, 2);
   assert.deepEqual(restoredA.tabs.map(t => ({ id: t.id, kind: t.kind, title: t.title, initialUrl: t.initialUrl })), [
     { id: 'requirement-board', kind: 'requirement-board', title: '需求看板', initialUrl: undefined },
-    { id: 'docs-browser-3', kind: 'docs-browser', title: 'PRD 文档', initialUrl: 'https://example.com/prd' },
+    { id: 'notes-3', kind: 'notes', title: 'PRD 文档', initialUrl: 'https://example.com/prd' },
   ]);
   assert.equal(restoredA.activeTabId, 'requirement-board', '原 activeTab 为 inspector 被剔除后回退首个合法 Tab');
   assert.equal(restoredA.collapsed, true);
   assert.equal(restoredA.fullscreen, false);
   assert.equal(extractMaxRightTabSeq(restoredA.tabs), 3);
 
-  // 公网模式注册表不含 docs-browser 时自动过滤
+  // 公网模式注册表不含 notes 时自动过滤
   const restoredPublic = readRightPaneState(storage, 'proj-a', publicRegistry);
   assert.deepEqual(restoredPublic.tabs.map(t => t.kind), ['requirement-board']);
   assert.equal(restoredPublic.activeTabId, 'requirement-board');
@@ -546,14 +546,14 @@ test('[回归] 右侧分屏统一固定宽度：切 Tab 恒为 440px 不跳宽�
     { kind: 'inspector', label: '属性', singleton: true, defaultWidth: 300, minWidth: 260, maxWidth: 460, render: () => null },
     { kind: 'changes', label: '变更清单', singleton: true, defaultWidth: 360, minWidth: 300, maxWidth: 560, render: () => null },
     { kind: 'requirement-board', label: '需求看板', singleton: true, defaultWidth: 680, minWidth: 360, maxWidth: 960, render: () => null },
-    { kind: 'docs-browser', label: '网页文档', singleton: false, defaultWidth: 560, minWidth: 360, maxWidth: 960, render: () => null },
+    { kind: 'notes', label: '参考资料', singleton: false, defaultWidth: 560, minWidth: 360, maxWidth: 960, render: () => null },
   ]);
 
   let state = createInitialRightPaneState();
   state = openRightTab(state, registry, 'inspector');
   state = openRightTab(state, registry, 'changes');
   state = openRightTab(state, registry, 'requirement-board');
-  state = openRightTab(state, registry, 'docs-browser', { seq: 1 });
+  state = openRightTab(state, registry, 'notes', { seq: 1 });
 
   // 1) 未持久化时，切换任意 Tab 默认宽度恒为 440px
   for (const tab of state.tabs) {
