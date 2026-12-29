@@ -53,7 +53,7 @@ function parseViewportFitFromContent(content) {
 }
 
 /**
- * 安全区 CSS 改写、viewport-fit 检测与 viewport meta 切换控制器。
+ * 安全区 CSS 改写与只读 viewport-fit 检测控制器。
  * @param {{ script?: any, miyooOverlaySelector: string, rewriteEnabled: boolean }} env
  * @param {{ isPc: boolean }} state
  */
@@ -63,15 +63,6 @@ export function createSafeAreaCssController(env, state) {
   const proxyDetectedViewportFit = (rawProxyViewportFit === 'cover' || rawProxyViewportFit === 'contain' || rawProxyViewportFit === 'auto')
     ? rawProxyViewportFit
     : null;
-  /** @type {any} */
-  const initialViewportMeta = typeof document?.querySelector === 'function'
-    ? document.querySelector('meta[name="viewport" i]')
-    : null;
-  const initialViewportMetaContent = initialViewportMeta
-    ? (initialViewportMeta.getAttribute?.('content') || initialViewportMeta.content || '')
-    : '';
-  /** @type {{ meta: any, created: boolean, originalContent: string | null, injectedContent: string } | null} */
-  let savedViewportMeta = null;
 
   /** @returns {'cover' | 'contain' | 'auto'} */
   function detectViewportFit() {
@@ -80,62 +71,10 @@ export function createSafeAreaCssController(env, state) {
       const meta = document.querySelector('meta[name="viewport" i]');
       if (meta) {
         const content = meta.getAttribute?.('content') || meta.content || '';
-        if (savedViewportMeta && savedViewportMeta.meta === meta && content === savedViewportMeta.injectedContent) {
-          return savedViewportMeta.created
-            ? (proxyDetectedViewportFit ?? 'auto')
-            : parseViewportFitFromContent(savedViewportMeta.originalContent);
-        }
-        if (proxyDetectedViewportFit && !savedViewportMeta && meta === initialViewportMeta && content === initialViewportMetaContent) {
-          return proxyDetectedViewportFit;
-        }
         return parseViewportFitFromContent(content);
       }
     }
     return proxyDetectedViewportFit ?? 'auto';
-  }
-
-  function restoreViewportMeta() {
-    if (!savedViewportMeta) return;
-    const { meta, created, originalContent, injectedContent } = savedViewportMeta;
-    savedViewportMeta = null;
-    try {
-      const currentContent = meta.getAttribute?.('content') || meta.content || '';
-      if (currentContent !== injectedContent) return;
-      if (created) {
-        meta.remove?.();
-      } else if (originalContent !== null) {
-        meta.setAttribute?.('content', originalContent);
-      }
-    } catch { /* 忽略只读节点异常。 */ }
-  }
-
-  function ensureViewportCover() {
-    if (state.isPc || typeof document?.querySelector !== 'function') return;
-    const head = document.head || document.documentElement;
-    if (!head) return;
-    const existing = document.querySelector('meta[name="viewport" i]');
-    if (existing) {
-      const content = existing.getAttribute?.('content') || '';
-      if (!/\bviewport-fit\s*=\s*cover\b/i.test(content)) {
-        const next = /\bviewport-fit\s*=/i.test(content)
-          ? content.replace(/\bviewport-fit\s*=\s*[^\s,;]+/gi, 'viewport-fit=cover')
-          : (content.trim() ? content.trim() + ', viewport-fit=cover' : 'width=device-width, initial-scale=1, viewport-fit=cover');
-        if (!savedViewportMeta) {
-          savedViewportMeta = { meta: existing, created: false, originalContent: content, injectedContent: next };
-        } else if (savedViewportMeta.meta === existing) {
-          savedViewportMeta.injectedContent = next;
-        }
-        existing.setAttribute?.('content', next);
-      }
-      return;
-    }
-    const meta = document.createElement?.('meta');
-    if (!meta) return;
-    const next = 'width=device-width, initial-scale=1, viewport-fit=cover';
-    meta.name = 'viewport';
-    meta.content = next;
-    savedViewportMeta = { meta, created: true, originalContent: null, injectedContent: next };
-    (head.appendChild || head.append)?.call(head, meta);
   }
 
   /**
@@ -259,8 +198,6 @@ export function createSafeAreaCssController(env, state) {
 
   return {
     detectViewportFit,
-    restoreViewportMeta,
-    ensureViewportCover,
     rewriteDomCssNode,
     installCssomHooks,
   };

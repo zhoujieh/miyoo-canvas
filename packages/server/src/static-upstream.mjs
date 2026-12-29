@@ -7,6 +7,7 @@ import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import { createGzip, gzip as gzipCallback } from 'node:zlib';
 import { within } from './project-location.mjs';
+import { detectViewportFitFromHtml } from './proxy-html-inject.mjs';
 
 const gzipAsync = promisify(gzipCallback);
 
@@ -698,9 +699,7 @@ export async function serveStaticUpstream(request, response, service, runtime, b
     const text = rawBuffer.toString('utf8');
     const rewritten = rewriteEnabled ? helpers.rewriteSafeAreaHtml(text) : text;
     const themeParam = service.themeVia === 'query' && service.themeParam ? service.themeParam : '';
-    const frame = boardContext.canBind && request.headers['sec-fetch-dest'] === 'iframe'
-      ? boardContext.frames.issue(service.proxyOrigin)
-      : null;
+    const frame = boardContext.canBind && request.headers['sec-fetch-dest'] === 'iframe' ? boardContext.frames.issue(service.proxyOrigin, { pageViewportFit: detectViewportFitFromHtml(rewritten) }) : null;
     const body = helpers.injectBridge(rewritten, null, runtime.canvasOrigin, false, {
       safeArea,
       safeAreaMode: boardContext.context?.safeAreaMode,

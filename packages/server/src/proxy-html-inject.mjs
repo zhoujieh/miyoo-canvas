@@ -111,17 +111,22 @@ export async function serveScript(request, response, pathname, service, boardCon
     let setup = '';
     if (localScript) {
       headers['cross-origin-resource-policy'] = 'same-origin';
+      const pageViewportFit = boardContext.frames.peekViewportFit?.(nonce, service.proxyOrigin) ?? 'auto';
       const id = await boardContext.frames.take(nonce, service.proxyOrigin, response);
       if (response.destroyed) return;
       const bound = confirmedFrame(service, boardContext, id);
       if (!bound) return response.writeHead(200, headers).end(deferredTools);
       const isFullscreen = isAppFullscreenActive(bound.container, bound.context);
-      const declared = bound.declaredSafeAreaMode ?? 'auto';
       const externalMode = bound.isPc
         ? null
-        : (bound.surfaceKind === 'miniapp' || declared === 'cover' || (declared === 'auto' && isFullscreen)
-          ? 'cover'
-          : (declared === 'inset' ? 'inset' : 'auto'));
+        : resolveEffectiveSafeAreaMode({
+          boardMode: bound.context?.safeAreaMode,
+          serviceMode: bound.serviceSafeAreaMode,
+          pageViewportFit,
+          isAppFullscreen: isFullscreen,
+          isPc: bound.isPc,
+          surfaceKind: bound.surfaceKind ?? 'web',
+        });
       const externalSafeArea = externalMode === 'inset' ? { ...ZERO_SAFE_AREA } : bound.safeArea;
       const payload = {
         miyooBoard: bound.boardId,
@@ -131,6 +136,7 @@ export async function serveScript(request, response, pathname, service, boardCon
         miyooContainer: JSON.stringify(bound.container),
         miyooStack: String(bound.stack === true),
         ...(externalMode ? { miyooSafeAreaMode: externalMode } : {}),
+        ...(!bound.isPc ? { miyooViewportFit: pageViewportFit } : {}),
         ...(bound.surfaceKind === 'miniapp' ? { miyooSurface: 'miniapp' } : {}),
         ...(bound.capsuleSafeArea?.enabled ? { miyooCapsule: JSON.stringify(bound.capsuleSafeArea) } : {}),
       };
@@ -193,27 +199,6 @@ export function detectViewportFitFromHtml(html) {
     }
   }
   return detected;
-}
-
-/** @param {string} html */
-export function viewportWithCover(html) {
-  let updated = false;
-  const result = html.replace(/<meta\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi, tag => {
-    if (!/\bname\s*=\s*(?:"viewport"|'viewport'|viewport\b)/i.test(tag)) return tag;
-    updated = true;
-    if (/\bcontent\s*=\s*("([^"]*)"|'([^']*)')/i.test(tag)) {
-      return tag.replace(/\bcontent\s*=\s*("([^"]*)"|'([^']*)')/i, (_, _q, dq, sq) => {
-        const quote = dq !== undefined ? '"' : "'";
-        const content = dq !== undefined ? dq : sq;
-        const next = /\bviewport-fit\s*=/i.test(content)
-          ? content.replace(/\bviewport-fit\s*=\s*[^\s,;]+/gi, 'viewport-fit=cover')
-          : (content.trim() ? content.trim() + ', viewport-fit=cover' : 'viewport-fit=cover');
-        return 'content=' + quote + next + quote;
-      });
-    }
-    return tag.replace(/\/?>$/, ' content="width=device-width, initial-scale=1, viewport-fit=cover"$&');
-  });
-  return { html: result, updated };
 }
 
 /**
@@ -399,12 +384,6 @@ export function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) 
     if (plan.pc) return restHtml;
     let output = restHtml;
     const headExtras = [];
-    // 仅在显式配置或解析需要强制 cover 时补充 viewport-fit=cover；auto 模式不篡改原始 HTML 的 viewport-fit。
-    if (plan.declaredMode === 'cover') {
-      const vp = viewportWithCover(output);
-      output = vp.html;
-      if (!vp.updated) headExtras.push('<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">');
-    }
     if (includeSafeStyle && styleInlineAllowed) {
       if (plan.effectiveArea) headExtras.push(safeAreaStyleTag(plan.effectiveArea, styleNonce));
       if (plan.effectiveCapsule?.enabled) headExtras.push(capsuleStyleTag(plan.effectiveCapsule, styleNonce));

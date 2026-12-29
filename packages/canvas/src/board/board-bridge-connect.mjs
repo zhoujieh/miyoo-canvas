@@ -126,9 +126,6 @@ export function connect(/** @type {any} */ iframe, /** @type {any} */ source, /*
   let appliedSafeAreaSig = '';
   /** @type {any} */
   let detectedViewportFit = null;
-  let detectedTopCollision = false;
-  /** @type {any} */
-  let detectedCollisionRoute = null;
   const plane = iframe.closest('.canvas-plane');
   function setSpace(/** @type {any} */ active) {
     if (active || space) plane?.toggleAttribute('data-space-pan', active);
@@ -157,8 +154,6 @@ export function connect(/** @type {any} */ iframe, /** @type {any} */ source, /*
     appliedTheme = undefined;
     appliedSafeAreaSig = '';
     detectedViewportFit = null;
-    detectedTopCollision = false;
-    detectedCollisionRoute = null;
     anchorCtrl.reset();
     linkAnchors = {};
     updateShell(null);
@@ -206,7 +201,6 @@ export function connect(/** @type {any} */ iframe, /** @type {any} */ source, /*
     let initSafeArea = desiredSafeArea;
     if (
       normalizedFit === 'cover'
-      && !detectedTopCollision
       && desiredDeclaredMode === 'auto'
       && desiredSafeArea
       && !desiredSafeArea.isPc
@@ -353,17 +347,6 @@ export function connect(/** @type {any} */ iframe, /** @type {any} */ source, /*
       if (state.viewportFit === 'cover' || state.viewportFit === 'contain' || state.viewportFit === 'auto') {
         detectedViewportFit = state.viewportFit;
       }
-      if (prevRoute && prevRoute !== state.route && detectedCollisionRoute && detectedCollisionRoute !== state.route) {
-        detectedTopCollision = false;
-        detectedCollisionRoute = null;
-      }
-      if (state.topCollision === true) {
-        detectedTopCollision = true;
-        detectedCollisionRoute = state.route;
-      } else if (state.topCollision === false && (!detectedCollisionRoute || detectedCollisionRoute === state.route)) {
-        detectedTopCollision = false;
-        detectedCollisionRoute = null;
-      }
       if (prevRoute && prevRoute !== state.route) anchorCtrl.onRouteChange(state.route);
       onStatus('ready');
       iframe.dataset.miyooBridge = state.sandboxed ? 'sandboxed' : 'ready';
@@ -464,8 +447,6 @@ export function connect(/** @type {any} */ iframe, /** @type {any} */ source, /*
     get documentKey() { return state ? binding.token : undefined; },
     get shellState() { return shellSnapshot; },
     get viewportFit() { return state?.viewportFit ?? detectedViewportFit; },
-    get topCollision() { return Boolean(detectedTopCollision && (!detectedCollisionRoute || state?.route === detectedCollisionRoute)); },
-    get collisionRoute() { return detectedCollisionRoute; },
     supportsInspection: Boolean(source.bridgeOrigin),
     get contentRevision() { return contentRevision; },
     subscribeContentChange(/** @type {any} */ listener) {
