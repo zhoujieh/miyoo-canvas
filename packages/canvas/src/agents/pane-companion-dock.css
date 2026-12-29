@@ -1,0 +1,83 @@
+/* 公共底部悬浮 Chat 槽位（ComponentLibrary & RequirementBoard 复用，零边框无线条 + CSS Token） */
+.pane-dock-root {
+  position: absolute;
+  inset-inline: var(--spacing-lg);
+  inset-block-end: var(--spacing-md);
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--spacing-sm);
+  pointer-events: none;
+}
+
+.pane-dock-root > * {
+  pointer-events: auto;
+}
+
+.pane-dock-card {
+  display: flex;
+  flex-direction: column;
+  inline-size: 100%;
+  max-inline-size: 560px;
+  max-block-size: min(50vh, 400px);
+  background: var(--colors-surface);
+  overflow: hidden;
+}
+
+.pane-dock-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-xs) var(--spacing-md);
+  background: var(--fill-control);
+  flex: none;
+}
+
+.pane-dock-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  font: var(--typography-caption);
+  font-weight: var(--font-weight-medium);
+  color: var(--colors-text-secondary);
+}
+
+.pane-dock-card-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-block-size: 0;
+  overflow: hidden;
+}
+
+.pane-dock-capsule-wrap {
+  display: flex;
+  justify-content: center;
+  inline-size: 100%;
+  max-inline-size: 560px;
+}
+
+.pane-dock-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-xs) var(--spacing-md) var(--spacing-sm);
+}
+
+.pane-dock-comp-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xxs);
+  padding: 2px var(--spacing-sm);
+  background: color-mix(in srgb, var(--colors-inspect) 10%, var(--colors-surface));
+  color: var(--colors-inspect);
+  font: var(--typography-caption);
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+}
+
+.pane-dock-comp-chip:hover {
+  background: color-mix(in srgb, var(--colors-inspect) 18%, var(--colors-surface));
+}

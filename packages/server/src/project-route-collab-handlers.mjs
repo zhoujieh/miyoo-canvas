@@ -121,9 +121,12 @@ async function handleV14(ctx) {
     meta,
     rt,
     profileDir: deps.runtime.resolveEffectiveProfileDir(meta),
+    miyooHomeDir: deps.runtime.capturedMiyooHome,
     isPublicReview: deps.network.isPublicReview,
     readJsonBody,
     verifyControlToken: (/** @type {any} */ token) => deps.security.validControlToken(token, deps.security.controlToken),
+    hostAdapter: deps.services.hostAdapter,
+    directManager: deps.services.directManager,
   }));
   if (!v14Result) return ROUTE_PASS_THROUGH;
   return deps.http.json(response, v14Result.status, v14Result.body, v14Result.headers);

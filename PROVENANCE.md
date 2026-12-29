@@ -449,7 +449,6 @@
 - `packages/canvas/src/requirement-board/requirement-board-overview.jsx`
 - `packages/canvas/src/requirement-board/requirement-board-pane.jsx`
 - `packages/canvas/src/requirement-board/requirement-board-tracking.jsx`
-- `packages/canvas/src/requirement-board/use-requirement-board-workspace.jsx`
 - `packages/canvas/src/requirement-board/use-requirement-board.jsx`
 - `packages/canvas/src/env.d.ts`
 - `packages/server/src/bridge/tsconfig.json`
@@ -478,6 +477,20 @@
 - `packages/canvas/src/ui/shell-controls.css`
 - `packages/canvas/src/ui/shell-overlays.css`
 - `packages/canvas/src/ui/shell-workbench.css`
+- `packages/canvas/src/agents/pane-companion-dock.css`
+- `packages/canvas/src/agents/pane-companion-dock.jsx`
+- `packages/canvas/src/component-library/component-demo-frame.jsx`
+- `packages/canvas/src/component-library/component-library-catalog.jsx`
+- `packages/canvas/src/component-library/component-library-detail.jsx`
+- `packages/canvas/src/component-library/component-library-empty.jsx`
+- `packages/canvas/src/component-library/component-library-entry.jsx`
+- `packages/canvas/src/component-library/component-library-model.mjs`
+- `packages/canvas/src/component-library/component-library-pane.jsx`
+- `packages/canvas/src/component-library/component-library.css`
+- `packages/canvas/src/component-library/register-component-library.jsx`
+- `packages/canvas/src/component-library/use-component-library-workspace.jsx`
+- `packages/canvas/src/component-library/use-component-library.jsx`
+- `packages/canvas/src/workspace/use-workspace-extensions.jsx`
 
 服务端图片二进制尺寸校验和 MP4 容器、引用与回收逻辑参考来源 `src/review-storage/review-images.mjs` 与 `src/review-storage/review-videos.mjs`，实现于 `packages/server/src/review-media.mjs`。本仓的评注坐标投影使用页面桥状态，固定水滴钉和悬浮卡结构参考来源 `src/review-tools.jsx`。修改单把本仓 Astryx 差异卡和交接弹窗接到原面板的标题栏和固定底栏。端到端测试使用本机生成的六帧 H.264 视频。
 

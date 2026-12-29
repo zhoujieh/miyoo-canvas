@@ -673,6 +673,8 @@ test('requirement-board pane: AI 工作四周光效点亮、返回熄灭与 SSE 
           contents: 'export function RequirementBoardEmpty(props) { return { type: "RequirementBoardEmpty", props }; }',
           loader: 'js',
         }));
+        plugin.onResolve({ filter: /pane-companion-dock$/ }, () => ({ path: 'mock-dock', namespace: 'mock-dock' }));
+        plugin.onLoad({ filter: /.*/, namespace: 'mock-dock' }, () => ({ contents: 'export function PaneCompanionDock() { return null; }', loader: 'js' }));
         plugin.onResolve({ filter: /requirement-board-(editor|metrics|overview|tracking)$/ }, args => ({ path: args.path, namespace: 'mock-sub' }));
         plugin.onLoad({ filter: /.*/, namespace: 'mock-sub' }, () => ({
           contents: 'export function RequirementBoardEditor() { return null; } export function RequirementBoardMetrics() { return null; } export function RequirementBoardOverview() { return null; } export function RequirementBoardTracking() { return null; }',

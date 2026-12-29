@@ -1,0 +1,472 @@
+// @ts-check
+import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { readAgentSessions } from './agent-sessions.mjs';
+import { readComponentLibraryState, readLocalMount } from './component-library-store.mjs';
+import { resolveHostAdapter } from './host-wakeup.mjs';
+import { defaultOrcaDirectManager, dispatchWithMode, normalizeDeliveryMode } from './orca-direct.mjs';
+import { expectedOrcaAgentId } from './runtime-utils.mjs';
+import {
+  computeMessageCursor,
+  extractSessionMessages,
+  extractTurnReplyExcerpt,
+  saveThreadTurn,
+  sliceIncrementalMessages,
+} from './thread-store.mjs';
+import { resolveDispatchRouting } from './wakeup-message.mjs';
+
+export const PANE_THREAD_KEY_RE = /^@pane:(component-library|requirement-board)$/;
+const MAX_DISPLAY_TEXT_CHARS = 4000;
+const MAX_CONTEXT_TEXT_CHARS = 2400;
+const MAX_WAIT_SEC = 600;
+const OBSERVER_BACKOFF_MS = Object.freeze([2000, 4000, 8000, 15000]);
+
+/** @param {unknown} raw */
+export function isAllowedPaneThreadKey(raw) {
+  return typeof raw === 'string' && PANE_THREAD_KEY_RE.test(raw.trim());
+}
+
+/** @param {string} scope @param {unknown} error */
+function logPaneChatWarning(scope, error) {
+  console.warn(`[miyoo-pane-chat] ${scope}: ${error instanceof Error ? error.message : String(error)}`);
+}
+
+/** @param {unknown} list */
+function cleanStringIds(list, maxItems = 12) {
+  if (!Array.isArray(list)) return [];
+  /** @type {string[]} */
+  const out = [];
+  const seen = new Set();
+  for (const item of list) {
+    if (out.length >= maxItems) break;
+    const text = typeof item === 'string' ? item.trim().slice(0, 80) : '';
+    if (!text || seen.has(text)) continue;
+    seen.add(text);
+    out.push(text);
+  }
+  return out;
+}
+
+/** @param {string} raw @param {number} maxLen */
+function clipText(raw, maxLen) {
+  const text = String(raw ?? '').replace(/\u0000/g, '').trim();
+  return text.length <= maxLen ? text : `${text.slice(0, maxLen - 1)}…`;
+}
+
+/**
+ * 仅在服务端安全读取可选的本机 `repoPath` 与目标组件文件路径，绝不接受客户端传入宿主机路径。
+ * @param {{
+ *   threadKey: string,
+ *   displayText: string,
+ *   contextEnvelope?: any,
+ *   selectedSkills?: string[],
+ *   selectedMcps?: string[],
+ *   descDir?: string | null,
+ *   profileDir?: string | null,
+ *   miyooHomeDir?: string,
+ * }} input
+ */
+export async function buildPanePromptEnvelope({
+  threadKey,
+  displayText,
+  contextEnvelope = null,
+  selectedSkills = [],
+  selectedMcps = [],
+  descDir = null,
+  profileDir = null,
+  miyooHomeDir = undefined,
+}) {
+  const env = contextEnvelope && typeof contextEnvelope === 'object' && !Array.isArray(contextEnvelope)
+    ? contextEnvelope
+    : null;
+  const headerLines = [
+    `[MiYoo 面板直连会话 · ${threadKey}]`,
+    '说明：本消息来自右侧功能面板底部对话，请直接回复用户（勿写入 canvas/changes.json 或画布大头针）',
+  ];
+
+  if (threadKey === '@pane:component-library') {
+    const view = typeof env?.view === 'string' ? clipText(env.view, 40) : '';
+    const componentId = typeof env?.componentId === 'string' ? clipText(env.componentId, 80) : '';
+    const componentName = typeof env?.componentName === 'string' ? clipText(env.componentName, 120) : '';
+    const category = typeof env?.category === 'string' ? clipText(env.category, 80) : '';
+    if (view) headerLines.push(`当前视图：${view}`);
+    if (category) headerLines.push(`当前分类：${category}`);
+    if (componentId || componentName) {
+      headerLines.push(`当前聚焦组件：${[componentName, componentId ? `(${componentId})` : ''].filter(Boolean).join(' ')}`);
+    }
+
+    const mount = profileDir ? await readLocalMount(profileDir).catch((/** @type {unknown} */ error) => { logPaneChatWarning('async-op', error); return null; }) : null;
+    if (mount?.repoPath) {
+      headerLines.push(`组件库源码仓路径：${mount.repoPath}`);
+      if (descDir && componentId) {
+        const state = await readComponentLibraryState({
+          descDir,
+          profileDir,
+          miyooHomeDir,
+          isPublicReview: false,
+        }).catch((/** @type {unknown} */ error) => { logPaneChatWarning('async-op', error); return null; });
+        const comp = state?.library?.components?.find((/** @type {any} */ c) => c?.id === componentId) ?? null;
+        if (comp?.sourceFile) headerLines.push(`目标组件源码：${comp.sourceFile}`);
+        if (comp?.docFile) headerLines.push(`目标组件文档：${comp.docFile}`);
+      }
+    }
+  } else if (threadKey === '@pane:requirement-board') {
+    const boardTitle = typeof env?.boardTitle === 'string' ? clipText(env.boardTitle, 120) : '';
+    const tab = typeof env?.tab === 'string' ? clipText(env.tab, 40) : '';
+    const sceneTitle = typeof env?.sceneTitle === 'string' ? clipText(env.sceneTitle, 120) : '';
+    const sceneId = typeof env?.sceneId === 'string' ? clipText(env.sceneId, 80) : '';
+    if (boardTitle) headerLines.push(`当前需求看板：${boardTitle}`);
+    if (tab) headerLines.push(`当前页签：${tab}`);
+    if (sceneTitle || sceneId) {
+      headerLines.push(`当前画布场景：${[sceneTitle, sceneId ? `(${sceneId})` : ''].filter(Boolean).join(' ')}`);
+    }
+  }
+
+  if (typeof env?.summary === 'string' && env.summary.trim()) {
+    headerLines.push(`上下文摘要：${clipText(env.summary, MAX_CONTEXT_TEXT_CHARS)}`);
+  }
+  if (selectedSkills.length) headerLines.push(`用户指定技能：${selectedSkills.join(', ')}`);
+  if (selectedMcps.length) headerLines.push(`用户指定 MCP：${selectedMcps.join(', ')}`);
+
+  return `${headerLines.join('\n')}\n\n用户请求：\n${displayText}`;
+}
+
+/** @param {string} projectDir */
+async function readSafeProfileJson(projectDir) {
+  try {
+    return JSON.parse(await readFile(path.join(projectDir, 'canvas', 'profile.json'), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+/** @param {any} rt */
+function findConnectedAgents(rt) {
+  const fromAgents = rt?.events?.agents?.snapshot?.()?.agents;
+  const fromBridge = rt?.events?.sessionsBridge?.snapshot?.()?.agents;
+  return Array.isArray(fromBridge) ? fromBridge : (Array.isArray(fromAgents) ? fromAgents : []);
+}
+
+/**
+ * 解析面板直连的目标 Agent / Bot 路由。
+ * @param {{ rt: any, meta: any, profileDir?: string | null, targetAgentId?: string | null, deliveryMode?: string, hostAdapter?: any }} params
+ */
+async function resolvePaneTargetRouting({ rt, meta, profileDir, targetAgentId, deliveryMode, hostAdapter }) {
+  const connectedAgents = findConnectedAgents(rt);
+  const agentSessions = profileDir
+    ? await readAgentSessions({ projectDir: meta?.projectDir, profileDir, projectId: meta?.projectId }).catch((/** @type {unknown} */ error) => { logPaneChatWarning('async-op', error); return null; })
+    : (rt?.events?.sessionsBridge?.getSessionDoc?.() ?? null);
+  const profile = meta?.projectDir ? await readSafeProfileJson(meta.projectDir) : null;
+  const availableBots = Array.isArray(rt?.events?.agents?.snapshot?.()?.bots)
+    ? rt.events.agents.snapshot().bots
+    : null;
+  const normalizedTarget = typeof targetAgentId === 'string' && targetAgentId.trim() ? targetAgentId.trim() : null;
+  const targetBotId = normalizedTarget?.startsWith('bot:') ? normalizedTarget.split(':').slice(2).join(':') : null;
+
+  const routing = resolveDispatchRouting({
+    profile,
+    projectId: meta?.projectId ?? null,
+    items: [{ id: 'pane-chat', sceneId: ':overview' }],
+    agentSessions,
+    targetAgentId: targetBotId ? null : normalizedTarget,
+    targetBotId,
+    availableBots,
+    mode: deliveryMode,
+    connectedAgents,
+    hostAdapter,
+  });
+  if (routing?.ok) return routing;
+
+  if (normalizedTarget && rt?.events?.agents?.getRoutingCandidate) {
+    const candidate = rt.events.agents.getRoutingCandidate(normalizedTarget);
+    if (candidate?.sessionId) {
+      return {
+        ok: true,
+        kind: 'session',
+        connectionMode: 'orca-direct',
+        agentId: candidate.agentId ?? expectedOrcaAgentId(candidate.sessionId),
+        sessionId: candidate.sessionId,
+        mode: deliveryMode,
+      };
+    }
+  }
+
+  return {
+    ok: false,
+    reason: routing?.reason || 'no_target',
+    message: routing?.message || '当前没有可用的 Agent 或 Bot，请先连接会话后再发送',
+  };
+}
+
+/** @param {Record<string, any>} ctx */
+async function readSessionDelta(ctx) {
+  if (typeof ctx.adapter.readSession !== 'function') return null;
+  const readRes = await ctx.adapter.readSession({ sessionId: ctx.sessionId, limit: 40 });
+  if (!readRes?.ok) return null;
+  const allMessages = extractSessionMessages(readRes.raw ?? readRes);
+  const cursorAfter = allMessages.length ? computeMessageCursor(allMessages) : null;
+  const deltaMessages = ctx.observerCursor ? sliceIncrementalMessages(allMessages, ctx.observerCursor) : allMessages;
+  return { deltaMessages, cursorAfter };
+}
+
+/** @param {Record<string, any>} ctx @param {{ status: string, text: string, delta?: any[], includeUser?: boolean }} update */
+async function persistAndEmitPaneTurn(ctx, { status, text, delta = undefined, includeUser = false }) {
+  const now = new Date().toISOString();
+  await saveThreadTurn({
+    projectDir: ctx.meta?.projectDir,
+    profileDir: ctx.profileDir,
+    projectId: ctx.meta?.projectId ?? null,
+    turn: {
+      turnId: ctx.turnId,
+      sessionId: ctx.sessionId,
+      agentId: ctx.agentId,
+      anchorIds: [ctx.threadKey],
+      replyExcerpt: text.slice(0, 600),
+      status,
+      source: 'pane-direct',
+      ...(includeUser && text ? { messages: [...(ctx.userMessage ? [ctx.userMessage] : []), { index: ctx.userMessage ? 1 : 0, id: null, role: 'assistant', kind: 'message', text, ts: now }] } : {}),
+    },
+  }).catch(error => { logPaneChatWarning('persist-turn', error); return null; });
+  ctx.emitStream({
+    sceneGroupId: ctx.threadKey,
+    anchorId: ctx.threadKey,
+    turnId: ctx.turnId,
+    agentId: ctx.agentId,
+    sessionId: ctx.sessionId,
+    text,
+    status,
+    updatedAt: now,
+    ...(delta ? { delta } : {}),
+  });
+}
+
+/**
+ * 后台非阻塞等待直连回复并按游标增量推送 `event: thread-stream`，绝不写入 `changes.json`。
+ * @param {Record<string, any>} params
+ */
+function startPaneReplyWatcher(params) {
+  const { adapter, routing, requestId, cursorBefore, rt } = params;
+  if (!adapter || typeof adapter.waitForRequest !== 'function' || !requestId || !routing?.sessionId) return;
+  const ctx = { ...params, sessionId: routing.sessionId, agentId: routing.agentId ?? null, observerCursor: cursorBefore };
+  let stopped = false;
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let observerTimer = null;
+  let observerStep = 0;
+  let lastText = '';
+  /** @type {any[]} */
+  const accMessages = [];
+
+  const scheduleObserver = () => {
+    if (stopped || typeof adapter.readSession !== 'function') return;
+    if (typeof rt?.events?.clientCount === 'function' && rt.events.clientCount() <= 0) return;
+    const delayMs = OBSERVER_BACKOFF_MS[Math.min(observerStep, OBSERVER_BACKOFF_MS.length - 1)];
+    observerTimer = setTimeout(async () => {
+      observerTimer = null;
+      if (stopped) return;
+      let gotSlice = false;
+      try {
+        const obs = await readSessionDelta(ctx);
+        if (obs && obs.deltaMessages.length > 0) {
+          gotSlice = true;
+          ctx.observerCursor = obs.cursorAfter ?? ctx.observerCursor;
+          accMessages.push(...obs.deltaMessages);
+          const text = extractTurnReplyExcerpt(accMessages, 4000);
+          if (text !== lastText) {
+            lastText = text;
+            await persistAndEmitPaneTurn(ctx, { status: 'streaming', text, delta: obs.deltaMessages });
+          }
+        }
+      } catch { /* 忽略瞬态观测失败 */ }
+      observerStep = gotSlice ? 0 : Math.min(observerStep + 1, OBSERVER_BACKOFF_MS.length - 1);
+      scheduleObserver();
+    }, delayMs);
+    observerTimer.unref?.();
+  };
+
+  scheduleObserver();
+  void Promise.resolve().then(async () => {
+    try {
+      const waitRes = await adapter.waitForRequest({ requestId, timeoutSec: MAX_WAIT_SEC });
+      stopped = true;
+      if (observerTimer) clearTimeout(observerTimer);
+      const ok = Boolean(waitRes?.ok && (waitRes.state === 'done' || waitRes.state === 'shared'));
+      const obs = ok ? await readSessionDelta(ctx).catch(error => { logPaneChatWarning('final-read', error); return null; }) : null;
+      if (obs?.deltaMessages?.length) accMessages.push(...obs.deltaMessages);
+      const finalText = ok
+        ? (extractTurnReplyExcerpt(accMessages, 4000) || lastText || String(waitRes?.summary ?? '').trim())
+        : (String(waitRes?.message ?? '').trim() || '发送超时或执行失败，请重试');
+      await persistAndEmitPaneTurn(ctx, { status: ok ? 'replied' : 'failed', text: finalText, includeUser: true });
+    } catch (error) {
+      stopped = true;
+      if (observerTimer) clearTimeout(observerTimer);
+      await persistAndEmitPaneTurn(ctx, { status: 'failed', text: error instanceof Error ? error.message : '面板会话等待异常' });
+    }
+  });
+}
+
+/** @param {any} request @param {any} readJsonBody */
+async function parsePaneRequest(request, readJsonBody) {
+  let body;
+  try {
+    body = await readJsonBody(request, 64 * 1024);
+  } catch (error) {
+    return { error: /** @type {any} */ (error)?.status === 413
+      ? { status: 413, body: { code: 'PAYLOAD_TOO_LARGE', message: '请求体过大' } }
+      : { status: 400, body: { code: 'INVALID_JSON', message: '请求体不是有效 JSON' } } };
+  }
+  const threadKey = typeof body?.threadKey === 'string' ? body.threadKey.trim() : '';
+  if (!isAllowedPaneThreadKey(threadKey)) {
+    return { error: { status: 400, body: { code: 'INVALID_THREAD_KEY', message: '仅支持面板直连会话键 @pane:component-library 或 @pane:requirement-board' } } };
+  }
+  const displayText = clipText(body?.displayText, MAX_DISPLAY_TEXT_CHARS);
+  if (!displayText) return { error: { status: 400, body: { code: 'EMPTY_PROMPT', message: '请输入发送内容' } } };
+  return {
+    threadKey,
+    displayText,
+    contextEnvelope: body?.contextEnvelope ?? null,
+    deliveryMode: normalizeDeliveryMode(body?.deliveryMode),
+    selectedSkills: cleanStringIds(body?.selectedSkills),
+    selectedMcps: cleanStringIds(body?.selectedMcps),
+    targetAgentId: typeof body?.targetAgentId === 'string' && body.targetAgentId.trim() ? body.targetAgentId.trim() : null,
+  };
+}
+
+/**
+ * 处理 `POST /api/threads` 面板直连会话请求（零污染 `canvas/changes.json`）。
+ * @param {{
+ *   request: any,
+ *   meta: any,
+ *   rt: any,
+ *   profileDir?: string | null,
+ *   miyooHomeDir?: string,
+ *   readJsonBody: (req: any, maxBytes?: number) => Promise<any>,
+ *   hostAdapter?: any,
+ *   directManager?: any,
+ * }} options
+ */
+export async function handlePostPaneThread({
+  request, meta, rt, profileDir = null, miyooHomeDir = undefined, readJsonBody, hostAdapter = null, directManager = null,
+}) {
+  const parsed = await parsePaneRequest(request, readJsonBody);
+  if (parsed.error) return parsed.error;
+  const { threadKey, displayText, contextEnvelope, deliveryMode, selectedSkills, selectedMcps, targetAgentId } = parsed;
+
+  const adapter = resolveHostAdapter(hostAdapter);
+  const manager = directManager ?? defaultOrcaDirectManager;
+  const routing = await resolvePaneTargetRouting({ rt, meta, profileDir, targetAgentId, deliveryMode, hostAdapter: adapter });
+  if (!routing?.ok) {
+    return {
+      status: 409,
+      body: { code: 'TARGET_UNAVAILABLE', reason: routing?.reason || 'no_target', message: routing?.message || '当前没有可用的 Agent 或 Bot' },
+    };
+  }
+
+  const promptText = await buildPanePromptEnvelope({
+    threadKey,
+    displayText,
+    contextEnvelope,
+    selectedSkills,
+    selectedMcps,
+    descDir: rt?.descDir ?? (meta?.projectDir ? path.join(meta.projectDir, 'canvas') : null),
+    profileDir,
+    miyooHomeDir,
+  });
+
+  const turnId = `turn_pane_${randomUUID().slice(0, 10)}`;
+  const now = new Date().toISOString();
+  const agentId = routing.agentId ?? null;
+  const sessionId = routing.sessionId ?? null;
+  const emitStream = (/** @type {any} */ payload) => rt?.events?.emitThreadStream?.(payload);
+
+  const cursorBefore = (routing.sessionId && typeof manager?.captureSessionCursor === 'function')
+    ? await manager.captureSessionCursor({ adapter, sessionId: routing.sessionId }).catch((/** @type {unknown} */ error) => { logPaneChatWarning('async-op', error); return null; })
+    : null;
+
+  const userMessage = { index: 0, id: null, role: 'user', kind: 'message', text: displayText, ts: now };
+  await saveThreadTurn({
+    projectDir: meta?.projectDir,
+    profileDir,
+    projectId: meta?.projectId ?? null,
+    turn: {
+      turnId,
+      sessionId,
+      agentId,
+      anchorIds: [threadKey],
+      cursorBefore,
+      messages: [userMessage],
+      replyExcerpt: '',
+      status: 'running',
+      source: 'pane-direct',
+      createdAt: now,
+    },
+  });
+
+  emitStream({
+    sceneGroupId: threadKey,
+    anchorId: threadKey,
+    turnId,
+    agentId,
+    sessionId,
+    text: '',
+    status: 'running',
+    updatedAt: now,
+  });
+
+  const sendFn = typeof manager?.sendWithMode === 'function'
+    ? () => manager.sendWithMode({ adapter, routing, text: promptText, mode: deliveryMode })
+    : () => dispatchWithMode({ adapter, routing, text: promptText, mode: deliveryMode });
+
+  let sendRes;
+  try {
+    sendRes = await sendFn();
+  } catch (error) {
+    const errMsg = error instanceof Error ? error.message : '发送至 Agent 失败';
+    await saveThreadTurn({
+      projectDir: meta?.projectDir,
+      profileDir,
+      projectId: meta?.projectId ?? null,
+      turn: { turnId, sessionId, agentId, anchorIds: [threadKey], replyExcerpt: errMsg.slice(0, 600), status: 'failed', source: 'pane-direct' },
+    }).catch((/** @type {unknown} */ error) => { logPaneChatWarning('async-op', error); return null; });
+    emitStream({ sceneGroupId: threadKey, anchorId: threadKey, turnId, agentId, sessionId, text: errMsg, status: 'failed', updatedAt: new Date().toISOString() });
+    return { status: 502, body: { code: 'DISPATCH_FAILED', message: errMsg, turnId } };
+  }
+
+  if (!sendRes?.ok) {
+    const errMsg = sendRes?.message || 'Agent 未接收本次请求，请重试';
+    await saveThreadTurn({
+      projectDir: meta?.projectDir,
+      profileDir,
+      projectId: meta?.projectId ?? null,
+      turn: { turnId, sessionId, agentId, anchorIds: [threadKey], replyExcerpt: errMsg.slice(0, 600), status: 'failed', source: 'pane-direct' },
+    }).catch((/** @type {unknown} */ error) => { logPaneChatWarning('async-op', error); return null; });
+    emitStream({ sceneGroupId: threadKey, anchorId: threadKey, turnId, agentId, sessionId, text: errMsg, status: 'failed', updatedAt: new Date().toISOString() });
+    return { status: 502, body: { code: 'DISPATCH_REJECTED', reason: sendRes?.reason || 'rejected', message: errMsg, turnId } };
+  }
+
+  startPaneReplyWatcher({
+    adapter,
+    routing,
+    turnId,
+    threadKey,
+    requestId: sendRes.requestId ?? null,
+    cursorBefore,
+    userMessage,
+    meta,
+    profileDir,
+    rt,
+    emitStream,
+  });
+
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      turnId,
+      threadKey,
+      agentId,
+      requestId: sendRes.requestId ?? null,
+      status: 'running',
+    },
+  };
+}

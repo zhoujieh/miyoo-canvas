@@ -302,7 +302,7 @@ export const PROJECT_ROUTE_REGISTRY = Object.freeze([
 
   // ── v14 零信任协作接口 ──
   defineProjectRoute({ id: 'v14-ask-user', methods: ['GET', 'POST'], pattern: { basePrefix: '/api/ask-user' }, publicPolicy: 'deny' }),
-  defineProjectRoute({ id: 'v14-threads', methods: ['GET'], pattern: '/api/threads', publicPolicy: 'deny' }),
+  defineProjectRoute({ id: 'v14-threads', methods: ['GET', 'POST'], pattern: '/api/threads', publicPolicy: 'deny' }),
   defineProjectRoute({ id: 'v14-agent-capabilities', methods: ['GET'], pattern: { basePrefix: '/api/agent-capabilities' }, publicPolicy: 'deny' }),
 
   // ── 多端 Surface、运行时、外部布局守卫与 MCP 快路径 ──

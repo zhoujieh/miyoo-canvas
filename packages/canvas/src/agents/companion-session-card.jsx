@@ -88,6 +88,7 @@ export function CompanionSessionCard(/** @type {any} */ {
   onAskUserAnswered = null,
   selectedBot = undefined,
   onSelectBot = null,
+  renderInlineChips = null,
   store = companionStreamStore,
 }) {
   const [ui, dispatchUi] = useReducer(
@@ -129,6 +130,7 @@ export function CompanionSessionCard(/** @type {any} */ {
 
   useEffect(() => {
     if (!promptVoiceResult || promptVoiceResult.target !== 'followup' || !promptVoiceResult.nonce) return;
+    if (typeof promptVoiceResult.captureId === 'string' && promptVoiceResult.captureId.startsWith('pane:')) return;
     if (promptVoiceResult.nonce === lastVoiceNonceRef.current) return;
     lastVoiceNonceRef.current = promptVoiceResult.nonce;
     const incoming = String(promptVoiceResult.text ?? '').trim();
@@ -339,6 +341,7 @@ export function CompanionSessionCard(/** @type {any} */ {
               fallbackFocusItems={fallbackFocusItems} visibleAsks={visibleAsks} store={store}
               onRestoreAnchor={onRestoreAnchor} onVerifyItem={onVerifyItem ? handleVerifyItemWithHide : null} onDismissItem={onDismissItem ? handleDismissItemWithHide : null}
               onAskUserAnswered={onAskUserAnswered}
+              renderInlineChips={renderInlineChips}
             />
           ) : null}
         </ChatLayout>

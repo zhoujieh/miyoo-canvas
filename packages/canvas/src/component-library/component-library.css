@@ -1,0 +1,619 @@
+/* 项目组件库三态侧边栏样式（无边框无线条 + 同色相融合 + 亮暗双主题 CSS Token） */
+.comp-lib-shell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  inline-size: 100%;
+  block-size: 100%;
+  min-block-size: 0;
+  min-inline-size: 0;
+  overflow: hidden;
+  background: var(--workspace-canvas-background);
+}
+
+.comp-lib-pane {
+  container-type: inline-size;
+  container-name: comp-lib;
+  --comp-lib-pad-x: var(--spacing-xxl);
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  inline-size: 100%;
+  block-size: 100%;
+  min-block-size: 0;
+  min-inline-size: 0;
+  background: var(--workspace-canvas-background);
+  color: var(--colors-text);
+  overflow: hidden;
+}
+
+.comp-lib-header {
+  flex: none;
+  padding: var(--spacing-lg) var(--comp-lib-pad-x) var(--spacing-sm);
+  background: var(--workspace-canvas-background);
+}
+
+.comp-lib-header-inner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  min-inline-size: 0;
+}
+
+.comp-lib-header-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-md);
+  min-inline-size: 0;
+}
+
+.comp-lib-title-group {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  min-inline-size: 0;
+  flex: 1 1 0;
+}
+
+.comp-lib-title {
+  margin: 0;
+  font: var(--typography-page-title);
+  letter-spacing: -0.02em;
+  color: var(--colors-text);
+  min-inline-size: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.comp-lib-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-sm);
+  min-inline-size: 0;
+}
+
+.comp-lib-meta {
+  font: var(--typography-caption);
+  color: var(--colors-text-tertiary);
+  font-variant-numeric: tabular-nums lining-nums;
+  white-space: nowrap;
+}
+
+.comp-lib-status-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  font: var(--typography-caption);
+  color: var(--colors-text-secondary);
+  white-space: nowrap;
+  flex: none;
+}
+
+.comp-lib-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  flex: none;
+}
+
+.comp-lib-alert-bar {
+  flex: none;
+  padding: 0 var(--comp-lib-pad-x) var(--spacing-sm);
+}
+
+.comp-lib-scroll {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-block-size: 0;
+  min-inline-size: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: var(--spacing-md) var(--comp-lib-pad-x) calc(var(--pane-dock-height, 76px) + var(--spacing-xl));
+}
+
+.comp-lib-scroll--no-dock {
+  padding-block-end: var(--spacing-xxl);
+}
+
+.comp-lib-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xl);
+  min-inline-size: 0;
+}
+
+/* 空态 */
+.comp-lib-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 0;
+  min-block-size: 0;
+  padding: var(--spacing-xxl) var(--spacing-xl) calc(var(--pane-dock-height, 76px) + var(--spacing-xxl));
+  text-align: center;
+}
+
+.comp-lib-empty--no-dock {
+  padding-block-end: var(--spacing-xxl);
+}
+
+.comp-lib-empty-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 40px;
+  block-size: 40px;
+  background: var(--fill-control);
+  color: var(--colors-text-secondary);
+  margin-block-end: var(--spacing-md);
+}
+
+.comp-lib-empty-title {
+  margin: 0 0 var(--spacing-xs);
+  font: var(--typography-title);
+  font-weight: var(--font-weight-semibold);
+  color: var(--colors-text);
+}
+
+.comp-lib-empty-desc {
+  margin: 0 0 var(--spacing-xl);
+  max-inline-size: 360px;
+  font: var(--typography-body-sm);
+  color: var(--colors-text-secondary);
+}
+
+.comp-lib-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--spacing-sm);
+}
+
+/* AI 瞬态选型推荐高亮条 */
+.comp-lib-rec-banner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-md) var(--spacing-lg);
+  background: color-mix(in srgb, var(--colors-inspect) 7%, var(--colors-surface));
+}
+
+.comp-lib-rec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+}
+
+.comp-lib-rec-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  font: var(--typography-body-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--colors-inspect);
+  min-inline-size: 0;
+}
+
+.comp-lib-rec-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--spacing-sm);
+}
+
+.comp-lib-rec-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--spacing-xxs);
+  padding: var(--spacing-sm) var(--spacing-md);
+  background: color-mix(in srgb, var(--colors-inspect) 6%, var(--colors-surface));
+  color: var(--colors-text);
+  text-align: start;
+  cursor: pointer;
+}
+
+.comp-lib-rec-item:hover {
+  background: color-mix(in srgb, var(--colors-inspect) 12%, var(--colors-surface));
+}
+
+.comp-lib-rec-name {
+  font: var(--typography-body-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--colors-text);
+}
+
+.comp-lib-rec-reason {
+  font: var(--typography-caption);
+  color: var(--colors-text-secondary);
+}
+
+/* 分类胶囊条 */
+.comp-lib-cats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+
+.comp-lib-cat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-xs) var(--spacing-md);
+  background: var(--fill-control);
+  color: var(--colors-text-secondary);
+  font: var(--typography-caption);
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+}
+
+.comp-lib-cat-pill:hover {
+  background: var(--fill-hover);
+  color: var(--colors-text);
+}
+
+.comp-lib-cat-pill[data-active="true"] {
+  background: var(--colors-primary);
+  color: var(--colors-on-primary);
+}
+
+.comp-lib-cat-count {
+  opacity: 0.72;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 2 列组件卡片网格 */
+.comp-lib-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--spacing-md);
+}
+
+.comp-lib-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: var(--colors-surface);
+  overflow: hidden;
+}
+
+.comp-lib-card:hover {
+  background: var(--fill-hover);
+}
+
+.comp-lib-card-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  inline-size: 100%;
+  text-align: start;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.comp-lib-card-thumb {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 100%;
+  aspect-ratio: 16 / 9;
+  background: var(--fill-control);
+  overflow: hidden;
+}
+
+.comp-lib-card-thumb-img {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.comp-lib-card-thumb-placeholder {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--colors-text-tertiary);
+}
+
+.comp-lib-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xxs);
+  padding: var(--spacing-md);
+  min-inline-size: 0;
+}
+
+.comp-lib-card-name {
+  margin: 0;
+  font: var(--typography-body-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--colors-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.comp-lib-card-sub {
+  font: var(--typography-caption);
+  color: var(--colors-text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.comp-lib-card-summary {
+  margin: var(--spacing-xxs) 0 0;
+  font: var(--typography-caption);
+  color: var(--colors-text-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.comp-lib-card-copy {
+  position: absolute;
+  inset-block-start: var(--spacing-sm);
+  inset-inline-end: var(--spacing-sm);
+  z-index: 2;
+}
+
+/* 详情页 */
+.comp-lib-detail-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  min-inline-size: 0;
+}
+
+.comp-lib-detail-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  flex-wrap: wrap;
+}
+
+.comp-lib-detail-titles {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xxs);
+  min-inline-size: 0;
+}
+
+.comp-lib-detail-name {
+  margin: 0;
+  font: var(--typography-doc-h2);
+  color: var(--colors-text);
+  letter-spacing: -0.015em;
+}
+
+.comp-lib-detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-sm);
+  font: var(--typography-caption);
+  color: var(--colors-text-tertiary);
+}
+
+.comp-lib-source-code {
+  font: var(--typography-caption);
+  color: var(--colors-text-secondary);
+  background: var(--fill-control);
+  padding: var(--spacing-xxs) var(--spacing-xs);
+}
+
+.comp-lib-copy-split {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xxs);
+  flex: none;
+}
+
+/* Demo 预览框 */
+.comp-lib-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-md);
+  background: var(--colors-surface);
+}
+
+.comp-lib-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+}
+
+.comp-lib-section-label {
+  margin: 0;
+  font: var(--typography-section-title);
+  color: var(--colors-text);
+}
+
+.comp-lib-preview-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-sm) var(--spacing-md);
+  background: color-mix(in srgb, var(--colors-warning) 10%, var(--colors-surface));
+  color: var(--colors-text);
+  font: var(--typography-caption);
+}
+
+.comp-lib-iframe-wrap {
+  position: relative;
+  inline-size: 100%;
+  aspect-ratio: 16 / 9;
+  background: var(--fill-control);
+  overflow: hidden;
+}
+
+.comp-lib-iframe {
+  inline-size: 100%;
+  block-size: 100%;
+  display: block;
+  background: var(--colors-surface);
+}
+
+.comp-lib-gallery {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+}
+
+.comp-lib-gallery-stage {
+  inline-size: 100%;
+  aspect-ratio: 16 / 9;
+  background: var(--fill-control);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.comp-lib-gallery-img {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.comp-lib-gallery-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs);
+}
+
+.comp-lib-gallery-chip {
+  padding: var(--spacing-xs) var(--spacing-sm);
+  background: var(--fill-control);
+  color: var(--colors-text-secondary);
+  font: var(--typography-caption);
+  cursor: pointer;
+}
+
+.comp-lib-gallery-chip[data-active="true"] {
+  background: var(--colors-primary);
+  color: var(--colors-on-primary);
+}
+
+/* 适用 / 避坑双栏 */
+.comp-lib-decision-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--spacing-md);
+}
+
+.comp-lib-decision-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-md) var(--spacing-lg);
+  background: var(--colors-surface);
+}
+
+.comp-lib-decision-list {
+  margin: 0;
+  padding-inline-start: var(--spacing-lg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  font: var(--typography-body-sm);
+  color: var(--colors-text-secondary);
+}
+
+/* 用法与 Props */
+.comp-lib-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  min-inline-size: 0;
+}
+
+.comp-lib-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+}
+
+.comp-lib-props-table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  background: var(--colors-surface);
+  overflow: hidden;
+  font: var(--typography-caption);
+}
+
+.comp-lib-props-table th,
+.comp-lib-props-table td {
+  padding: var(--spacing-sm) var(--spacing-md);
+  text-align: start;
+  vertical-align: top;
+}
+
+.comp-lib-props-table th {
+  color: var(--colors-text-tertiary);
+  font-weight: var(--font-weight-medium);
+  background: var(--fill-control);
+}
+
+.comp-lib-props-table td {
+  color: var(--colors-text-secondary);
+}
+
+.comp-lib-props-name {
+  color: var(--colors-text);
+  font-weight: var(--font-weight-medium);
+}
+
+.comp-lib-doc-box {
+  padding: var(--spacing-md) var(--spacing-lg);
+  background: var(--colors-surface);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.comp-lib-entry-wrap {
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.comp-lib-entry-wrap--rail {
+  inline-size: 100%;
+  display: flex;
+  justify-content: center;
+}
+
+.comp-lib-entry-rail {
+  justify-content: center;
+}
+
+@container comp-lib (max-width: 520px) {
+  .comp-lib-header,
+  .comp-lib-alert-bar,
+  .comp-lib-scroll {
+    --comp-lib-pad-x: var(--spacing-lg);
+  }
+
+  .comp-lib-grid,
+  .comp-lib-rec-list,
+  .comp-lib-decision-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+

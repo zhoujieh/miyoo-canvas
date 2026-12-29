@@ -1,0 +1,135 @@
+// @ts-check
+import React, { useMemo } from 'react';
+import { ClickableCard as RawClickableCard, IconButton as RawIconButton, Tooltip as RawTooltip } from '../ui/controls';
+import { Glyph as RawGlyph } from '../ui/icons';
+import { buildCategoryCounts, resolveComponentPreviewImageSrc } from './component-library-model.mjs';
+
+const ClickableCard = /** @type {import('react').ComponentType<any>} */ (RawClickableCard);
+const IconButton = /** @type {import('react').ComponentType<any>} */ (RawIconButton);
+const Tooltip = /** @type {import('react').ComponentType<any>} */ (RawTooltip);
+const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
+
+/** @param {{ query: string, entries: any[], onSelectComponent: any, onClearRecommendation: any }} props */
+function ComponentRecommendationBanner({ query, entries, onSelectComponent, onClearRecommendation }) {
+  if (entries.length === 0) return null;
+  return (
+    <section className="comp-lib-rec-banner" data-testid="comp-lib-rec-banner">
+      <div className="comp-lib-rec-head">
+        <span className="comp-lib-rec-title">
+          <Glyph name="Sparkles" size={14} />
+          <span>AI 选型推荐 · {query || '匹配组件'}</span>
+        </span>
+        {typeof onClearRecommendation === 'function' && (
+          <Tooltip content="清除推荐" placement="below" alignment="end" hasHoverIndication={false}>
+            <IconButton size="sm" variant="ghost" data-testid="comp-lib-clear-rec-btn" label="清除推荐" icon={<Glyph name="X" size={14} />} onClick={() => onClearRecommendation()} />
+          </Tooltip>
+        )}
+      </div>
+      <div className="comp-lib-rec-list">
+        {entries.map(entry => (
+          <button key={entry.component.id} type="button" className="comp-lib-rec-item" data-testid={`comp-lib-rec-item-${entry.component.id}`} onClick={() => onSelectComponent?.(entry.component)}>
+            <span className="comp-lib-rec-name">
+              {entry.component.zhName || entry.component.name}
+              {entry.component.zhName && entry.component.name && entry.component.zhName !== entry.component.name ? ` · ${entry.component.name}` : ''}
+            </span>
+            {entry.reason && <span className="comp-lib-rec-reason">{entry.reason}</span>}
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/** @param {{ comp: any, onSelectComponent: any, onCopyComponent: any }} props */
+function ComponentCatalogCard({ comp, onSelectComponent, onCopyComponent }) {
+  const firstImg = Array.isArray(comp.previewImages) && comp.previewImages[0]?.url
+    ? resolveComponentPreviewImageSrc(comp.previewImages[0].url)
+    : null;
+  return (
+    <div className="comp-lib-card" data-testid={`comp-lib-card-${comp.id}`}>
+      <ClickableCard className="comp-lib-card-main" onClick={() => onSelectComponent?.(comp)}>
+        <div className="comp-lib-card-thumb">
+          {firstImg
+            ? <img className="comp-lib-card-thumb-img" src={firstImg} alt={comp.zhName || comp.name} loading="lazy" />
+            : <span className="comp-lib-card-thumb-placeholder" aria-hidden="true"><Glyph name="Layers" size={20} /></span>}
+        </div>
+        <div className="comp-lib-card-body">
+          <h4 className="comp-lib-card-name">{comp.zhName || comp.name}</h4>
+          {comp.zhName && comp.name && comp.zhName !== comp.name && <span className="comp-lib-card-sub">{comp.name}</span>}
+          {comp.summary && <p className="comp-lib-card-summary">{comp.summary}</p>}
+        </div>
+      </ClickableCard>
+      {typeof onCopyComponent === 'function' && (
+        <div className="comp-lib-card-copy">
+          <Tooltip content="一键复制给 Agent" placement="below" alignment="end" hasHoverIndication={false}>
+            <IconButton
+              size="sm"
+              variant="secondary"
+              data-testid={`comp-lib-card-copy-${comp.id}`}
+              label={`复制 ${comp.zhName || comp.name} 给 Agent`}
+              icon={<Glyph name="Copy" size={14} />}
+              onClick={(/** @type {any} */ event) => { event?.stopPropagation?.(); onCopyComponent(comp, 'summary'); }}
+            />
+          </Tooltip>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * 组件库目录页：无搜索框，支持顶部 AI 推荐条、分类计数胶囊与 2 列组件卡片网格。
+ * @param {any} props
+ */
+export function ComponentLibraryCatalog({
+  library,
+  selectedCategory = 'all',
+  recommendation = null,
+  onSelectCategory = null,
+  onSelectComponent = null,
+  onCopyComponent = null,
+  onClearRecommendation = null,
+}) {
+  const categories = useMemo(() => (Array.isArray(library?.categories) ? library.categories : []), [library?.categories]);
+  const components = useMemo(() => (Array.isArray(library?.components) ? library.components : []), [library?.components]);
+  const categoryItems = useMemo(() => buildCategoryCounts(components, categories), [components, categories]);
+  const recommendedEntries = useMemo(() => {
+    if (!recommendation || !Array.isArray(recommendation.items)) return [];
+    const byId = new Map(components.filter((/** @type {any} */ c) => c?.id).map((/** @type {any} */ c) => [c.id, c]));
+    return recommendation.items
+      .map((/** @type {any} */ item) => {
+        const comp = byId.get(item.componentId);
+        return comp ? { component: comp, reason: item.reason || comp.summary || '' } : null;
+      })
+      .filter(Boolean);
+  }, [recommendation, components]);
+  const visibleComponents = useMemo(
+    () => (!selectedCategory || selectedCategory === 'all' ? components : components.filter((/** @type {any} */ c) => c?.category === selectedCategory)),
+    [components, selectedCategory],
+  );
+
+  return (
+    <div className="comp-lib-stack" data-testid="component-library-catalog">
+      <ComponentRecommendationBanner query={recommendation?.query || ''} entries={recommendedEntries} onSelectComponent={onSelectComponent} onClearRecommendation={onClearRecommendation} />
+      {categoryItems.length > 1 && (
+        <div className="comp-lib-cats" role="tablist" aria-label="组件分类" data-testid="comp-lib-categories">
+          {categoryItems.map(item => (
+            <button key={item.id} type="button" role="tab" aria-selected={selectedCategory === item.id} data-active={selectedCategory === item.id ? 'true' : undefined} data-testid={`comp-lib-cat-${item.id}`} className="comp-lib-cat-pill" onClick={() => onSelectCategory?.(item.id)}>
+              <span>{item.label}</span>
+              <span className="comp-lib-cat-count">{item.count}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {visibleComponents.length === 0
+        ? <div className="comp-lib-meta">该分类下暂无组件</div>
+        : (
+          <div className="comp-lib-grid" data-testid="comp-lib-grid">
+            {visibleComponents.map((/** @type {any} */ comp) => (
+              <ComponentCatalogCard key={comp.id} comp={comp} onSelectComponent={onSelectComponent} onCopyComponent={onCopyComponent} />
+            ))}
+          </div>
+        )}
+    </div>
+  );
+}

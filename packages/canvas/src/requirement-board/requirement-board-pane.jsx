@@ -2,6 +2,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { COMPANION_ANCHOR_KINDS } from '../agents/companion-entry-model.mjs';
 import { resolveSubmitOutcome } from '../agents/companion-inline-error';
+import { PaneCompanionDock as RawPaneCompanionDock } from '../agents/pane-companion-dock';
 import { Badge as RawBadge, DropdownMenu, IconButton as RawIconButton, StatusDot as RawStatusDot, Tab, TabList, Tooltip } from '../ui/controls';
 import { Glyph as RawGlyph, MorphGlyph as RawMorphGlyph } from '../ui/icons';
 import { AnimatePresence, MOTION_DURATION, MOTION_EASE, motion, useReducedMotion } from '../ui/motion';
@@ -27,6 +28,27 @@ const IconButton = /** @type {import('react').ComponentType<any>} */ (RawIconBut
 const StatusDot = /** @type {import('react').ComponentType<any>} */ (RawStatusDot);
 const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
 const MorphGlyph = /** @type {import('react').ComponentType<any>} */ (RawMorphGlyph);
+const PaneCompanionDock = /** @type {import('react').ComponentType<any>} */ (RawPaneCompanionDock);
+const REQUIREMENT_BOARD_THREAD_KEY = '@pane:requirement-board';
+
+/** @param {any} props */
+function RequirementBoardDock({ boardTitle, activeTab, ...rest }) {
+  const dockContext = useMemo(() => ({
+    boardTitle: boardTitle || REQUIREMENT_BOARD_TITLE,
+    tab: activeTab,
+    ...(rest.sceneId ? { sceneId: rest.sceneId } : null),
+    ...(rest.sceneTitle ? { sceneTitle: rest.sceneTitle } : null),
+  }), [boardTitle, activeTab, rest.sceneId, rest.sceneTitle]);
+  return (
+    <PaneCompanionDock
+      threadKey={REQUIREMENT_BOARD_THREAD_KEY}
+      title="需求看板助手"
+      placeholder="问需求或改看板，/ 选工具"
+      contextEnvelope={dockContext}
+      {...rest}
+    />
+  );
+}
 
 /**
  * 需求看板主面板：有数直看、空态引导、模块快捷切换（概览 / 数据看板 / 埋点与资料）、AI 更新与轻量编辑。
@@ -51,6 +73,7 @@ export function RequirementBoardPane({
   voice = null,
   promptVoiceResult = null,
   selectedBot = undefined,
+  commandBus = null,
   onSelectBot = null,
   onSelectSession = null,
   onConfirmLaunch = null,
@@ -161,22 +184,15 @@ export function RequirementBoardPane({
     return res;
   };
 
-  const glowEnterDuration = reduced ? MOTION_DURATION.reduced : 0.34;
-  const glowExitDuration = reduced ? MOTION_DURATION.reduced : 0.22;
-  const stageDuration = reduced ? MOTION_DURATION.reduced : MOTION_DURATION.base;
-  const stageTransition = /** @type {any} */ ({ duration: stageDuration, ease: MOTION_EASE.out });
-  const glowEnterTransition = /** @type {any} */ ({ duration: glowEnterDuration, ease: MOTION_EASE.out });
-  const glowExitTransition = /** @type {any} */ ({ duration: glowExitDuration, ease: MOTION_EASE.in });
+  const glowEnterDuration = reduced ? MOTION_DURATION.reduced : 0.34; const glowExitDuration = reduced ? MOTION_DURATION.reduced : 0.22;
+  const stageTransition = /** @type {any} */ ({ duration: reduced ? MOTION_DURATION.reduced : MOTION_DURATION.base, ease: MOTION_EASE.out });
+  const glowEnterTransition = /** @type {any} */ ({ duration: glowEnterDuration, ease: MOTION_EASE.out }); const glowExitTransition = /** @type {any} */ ({ duration: glowExitDuration, ease: MOTION_EASE.in });
+  const paneKey = (loading && !hasContent) ? 'loading' : (!hasContent && !editing) ? 'empty' : 'content';
 
-  const paneKey = (loading && !hasContent)
-    ? 'loading'
-    : (!hasContent && !editing)
-      ? 'empty'
-      : 'content';
-
+  const hasDock = paneKey === 'content' && !isPublicReview && canCollaborateAgent;
   return (
     <div
-      className="req-board-shell"
+      className={['req-board-shell', hasDock && 'req-board-shell--with-dock'].filter(Boolean).join(' ')}
       data-testid="requirement-board-shell"
       data-ai-working={aiWorking ? 'true' : undefined}
     >
@@ -354,6 +370,8 @@ export function RequirementBoardPane({
           </motion.div>
         )}
       </AnimatePresence>
+
+      {hasDock && <RequirementBoardDock boardTitle={board?.title} activeTab={activeTab} isPublicReview={isPublicReview} canCollaborateAgent={canCollaborateAgent} agents={agents} targetAgent={targetAgent} launchState={launchState} sceneId={sceneId} sceneTitle={sceneTitle} storage={storage} voice={voice} promptVoiceResult={promptVoiceResult} selectedBot={selectedBot} commandBus={commandBus} onSelectBot={onSelectBot} onSelectSession={onSelectSession} onConfirmLaunch={onConfirmLaunch} onNotify={onNotify} />}
 
       <AnimatePresence>
         {aiWorking && (

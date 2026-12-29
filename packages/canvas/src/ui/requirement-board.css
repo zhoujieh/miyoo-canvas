@@ -166,6 +166,10 @@
   padding: var(--spacing-md) var(--req-board-pad-x) var(--spacing-xxl);
 }
 
+.req-board-shell--with-dock .req-board-body {
+  padding-block-end: calc(var(--pane-dock-height, 76px) + var(--spacing-xl));
+}
+
 .req-board-section {
   display: flex;
   flex-direction: column;
