@@ -1,4 +1,5 @@
-export function formatAnnotationTime(value, now = new Date()) {
+// @ts-check
+export function formatAnnotationTime(/** @type {any} */ value, now = new Date()) {
   if (!value) return '';
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return '';
@@ -9,12 +10,13 @@ export function formatAnnotationTime(value, now = new Date()) {
 
 const relative = new Intl.RelativeTimeFormat('zh-CN', { numeric: 'auto' });
 
-export function relativeAnnotationTime(value, now = Date.now()) {
+export function relativeAnnotationTime(/** @type {any} */ value, now = Date.now()) {
   const difference = Date.parse(value) - now;
   if (!Number.isFinite(difference)) return '';
   const seconds = difference / 1000;
   if (Math.abs(seconds) < 60) return '刚刚';
   const units = [[31536000, 'year'], [2592000, 'month'], [86400, 'day'], [3600, 'hour'], [60, 'minute']];
-  const [scale, unit] = units.find(([scale]) => Math.abs(seconds) >= scale);
+  const found = units.find((/** @type {any} */ [scale]) => Math.abs(seconds) >= scale);
+  const [scale, unit] = /** @type {[number, Intl.RelativeTimeFormatUnit]} */ (found ?? units[units.length - 1]);
   return relative.format(Math.trunc(seconds / scale), unit);
 }

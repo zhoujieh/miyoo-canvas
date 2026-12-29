@@ -1,3 +1,4 @@
+// @ts-check
 import { safeRandomUUID } from '@miyoo/schema/uuid';
 import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
 
@@ -7,13 +8,13 @@ const MAX_CROP_BYTES = 16 * 1024;
 /**
  * 将桥端采集的 `data:image/webp;base64,...` 裁剪小图解码为二进制字节，供上传至 `/api/annotations/media`。
  */
-export function decodeCropDataUrlToBytes(dataUrl) {
+export function decodeCropDataUrlToBytes(/** @type {any} */ dataUrl) {
   if (typeof dataUrl !== 'string' || !dataUrl.startsWith(WEBP_DATA_URL_PREFIX)) return null;
   const b64 = dataUrl.slice(WEBP_DATA_URL_PREFIX.length);
   if (!b64) return null;
   try {
-    if (typeof Buffer !== 'undefined') {
-      const buf = Buffer.from(b64, 'base64');
+    if (typeof (/** @type {any} */ (globalThis).Buffer) !== 'undefined') {
+      const buf = (/** @type {any} */ (globalThis).Buffer).from(b64, 'base64');
       if (!buf.length || buf.length > MAX_CROP_BYTES) return null;
       return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
     }
@@ -33,7 +34,7 @@ export function decodeCropDataUrlToBytes(dataUrl) {
 /**
  * 异步上传落点裁剪小图至 `/<slug>/api/annotations/media?id=<uuid>` 并返回规范化 `cropRef`。
  */
-export async function uploadAnchorCrop({
+export async function uploadAnchorCrop(/** @type {any} */ {
   crop,
   fetchImpl = null,
   urlBuilder = projectUrl,
@@ -69,7 +70,7 @@ export async function uploadAnchorCrop({
  * 统一解析 `cropRef` 的可展示图片 URL：
  * 优先使用服务端落盘媒体地址 `cropRef.url`，其次按 `cropRef.id` 拼装 `/api/annotations/media?id=`，最后兼容回退旧 `dataUrl`。
  */
-export function resolveCropRefUrl(cropRef, urlBuilder = projectUrl) {
+export function resolveCropRefUrl(/** @type {any} */ cropRef, urlBuilder = projectUrl) {
   if (!cropRef || typeof cropRef !== 'object') return null;
   if (typeof cropRef.url === 'string' && cropRef.url.trim()) {
     return cropRef.url.trim();

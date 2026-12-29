@@ -1,3 +1,4 @@
+// @ts-check
 import {
   CHANGE_STATUS,
   DELIVERY_PHASE,
@@ -15,7 +16,7 @@ import {
  * 按画板成组。同一画板在不同页面各有样式草稿时，样式按完整路由各自成组，
  * 评论等其他条目挂到路由相同的一组，没有对应路由时挂到该画板第一个样式页面。
  */
-export function groupChangeItems(items = []) {
+export function groupChangeItems(/** @type {any} */ items = []) {
   const styleRoutes = new Map();
   for (const item of items) {
     if (item.kind !== 'style') continue;
@@ -23,7 +24,7 @@ export function groupChangeItems(items = []) {
     const routes = styleRoutes.get(item.sceneId);
     if (!routes.includes(itemRoute(item.route))) routes.push(itemRoute(item.route));
   }
-  const groupKey = item => {
+  const groupKey = (/** @type {any} */ item) => {
     const routes = styleRoutes.get(item.sceneId);
     if (!routes || routes.length < 2) return JSON.stringify([item.sceneId]);
     const route = routes.includes(itemRoute(item.route)) ? itemRoute(item.route) : routes[0];
@@ -64,22 +65,22 @@ export function groupChangeItems(items = []) {
     page.elementsMap.get(elKey).items.push(item);
   }
 
-  return [...pageMap.values()].map(({ elementsMap, styleRoute, ...page }) => ({
+  return [...pageMap.values()].map((/** @type {any} */ { elementsMap, styleRoute: _styleRoute, ...page }) => ({
     ...page,
     elements: [...elementsMap.values()],
   }));
 }
 
-export function deriveSheetSummary(state) {
+export function deriveSheetSummary(/** @type {any} */ state) {
   const items = state?.items ?? [];
-  const activeItems = items.filter(item =>
+  const activeItems = items.filter((/** @type {any} */ item) =>
     !item.legacyResolved
     && !item.removedFromSource
     && !(item.anchorState === 'orphaned' && item.status === CHANGE_STATUS.PENDING));
-  const legacyItems = items.filter(item =>
+  const legacyItems = items.filter((/** @type {any} */ item) =>
     item.legacyResolved && !item.removedFromSource && item.status !== CHANGE_STATUS.VERIFIED);
-  const openItems = activeItems.filter(item => item.status !== CHANGE_STATUS.VERIFIED);
-  const verifiedItems = activeItems.filter(item => item.status === CHANGE_STATUS.VERIFIED);
+  const openItems = activeItems.filter((/** @type {any} */ item) => item.status !== CHANGE_STATUS.VERIFIED);
+  const verifiedItems = activeItems.filter((/** @type {any} */ item) => item.status === CHANGE_STATUS.VERIFIED);
 
   const counts = {
     total: activeItems.length,
@@ -90,9 +91,9 @@ export function deriveSheetSummary(state) {
     done: 0,
     verified: verifiedItems.length,
     legacy: legacyItems.length,
-    orphaned: items.filter(item => item.anchorState === 'orphaned' && !item.removedFromSource).length,
-    missing: items.filter(item => item.anchorState === 'missing' && !item.removedFromSource).length,
-    removed: items.filter(item => item.removedFromSource === true).length,
+    orphaned: items.filter((/** @type {any} */ item) => item.anchorState === 'orphaned' && !item.removedFromSource).length,
+    missing: items.filter((/** @type {any} */ item) => item.anchorState === 'missing' && !item.removedFromSource).length,
+    removed: items.filter((/** @type {any} */ item) => item.removedFromSource === true).length,
   };
 
   for (const item of openItems) {
@@ -103,7 +104,7 @@ export function deriveSheetSummary(state) {
   }
 
   const batchesById = Array.isArray(state?.batches)
-    ? new Map(state.batches.map(batch => [batch.batchId, batch]))
+    ? new Map(state.batches.map((/** @type {any} */ batch) => [batch.batchId, batch]))
     : null;
   const unifiedCounts = {
     pending: 0,
@@ -113,7 +114,7 @@ export function deriveSheetSummary(state) {
     verified: verifiedItems.length,
   };
   for (const item of openItems) {
-    const unified = item.unifiedState ?? resolveUnifiedChangeItemState(item, { batchesById }).unifiedState;
+    const unified = item.unifiedState ?? /** @type {any} */ (resolveUnifiedChangeItemState(item, { batchesById })).unifiedState;
     if (unified === UNIFIED_CHANGE_STATE.QUEUED) unifiedCounts.queued += 1;
     else if (unified === UNIFIED_CHANGE_STATE.PROCESSING) unifiedCounts.processing += 1;
     else if (unified === UNIFIED_CHANGE_STATE.AWAITING_VERIFY) unifiedCounts.awaiting_verify += 1;
@@ -121,7 +122,7 @@ export function deriveSheetSummary(state) {
   }
 
   const deliverable = selectDeliverableItems(state);
-  const hasDeliveredUnverified = openItems.some(item => (item.deliveredRevision ?? 0) > 0);
+  const hasDeliveredUnverified = openItems.some((/** @type {any} */ item) => (item.deliveredRevision ?? 0) > 0);
   const hasReworkDelta = hasDeliveredUnverified && deliverable.length > 0;
   const latestBatch = state?.latestBatch ?? state?.serverSummary?.latestBatch ?? pickEffectiveLatestBatch(state?.batches ?? []) ?? null;
   const unconfirmedBatch = latestBatch?.status === 'unconfirmed' ? latestBatch : null;
@@ -157,10 +158,10 @@ export function deriveSheetSummary(state) {
   };
 }
 
-export function hydrateServerChangeSheet(payload, local = {}) {
+export function hydrateServerChangeSheet(/** @type {any} */ payload, /** @type {any} */ local = {}) {
   const data = payload?.data ?? {};
   const batches = Array.isArray(data.batches) ? data.batches : [];
-  const batchesById = new Map(batches.map(batch => [batch.batchId, batch]));
+  const batchesById = new Map(batches.map((/** @type {any} */ batch) => [batch.batchId, batch]));
   const lastBatchByItemId = new Map();
   for (const batch of batches) {
     if (!batch || batch.status === 'delivery_failed' || batch.status === 'superseded') continue;
@@ -169,7 +170,7 @@ export function hydrateServerChangeSheet(payload, local = {}) {
     }
   }
   const rawItems = Array.isArray(data.items) ? data.items : [];
-  const items = rawItems.map(item => ({
+  const items = rawItems.map((/** @type {any} */ item) => ({
     ...item,
     ...resolveUnifiedChangeItemState(item, { batchesById, lastBatchByItemId, agentsById: local.agentsById ?? null }),
   }));
@@ -177,6 +178,7 @@ export function hydrateServerChangeSheet(payload, local = {}) {
   const inFlight = Boolean(local.inFlight) || latestBatch?.status === 'preparing' || latestBatch?.status === 'sending';
   const localError = typeof local.error === 'string' && local.error.trim() ? local.error.trim() : '';
 
+  /** @type {string} */
   let phase = DELIVERY_PHASE.IDLE;
   let message = '';
   if (inFlight) {
@@ -231,12 +233,12 @@ export function hydrateServerChangeSheet(payload, local = {}) {
  * 刷新当前页并验收前分离「待验证真实状态」与「未发送本地新草稿」，
  * 确保验收时不会被本地预览草稿样式覆盖真实修改结果，且保留同单、选中项与视口滚动位置。
  */
-export function buildRefreshAcceptanceSnapshot(state, {
+export function buildRefreshAcceptanceSnapshot(/** @type {any} */ state, /** @type {any} */ {
   sceneId,
   viewport = null,
   scroll = null,
 } = {}) {
-  const unsentDraftItems = state.items.filter(item =>
+  const unsentDraftItems = state.items.filter((/** @type {any} */ item) =>
     item.sceneId === sceneId
     && item.status === CHANGE_STATUS.PENDING
     && (item.deliveredRevision ?? 0) === 0);
@@ -250,10 +252,10 @@ export function buildRefreshAcceptanceSnapshot(state, {
     preserveSheet: true,
     // 仅清理当前页已交付待验元素的本地临时草稿样式，保留未发送新草稿记录待后续独立重放。
     suppressDraftOverlayForDelivered: true,
-    unsentDraftIds: unsentDraftItems.map(item => item.id),
+    unsentDraftIds: unsentDraftItems.map((/** @type {any} */ item) => item.id),
     // 画布按 路由 + 选择器 + 属性 匹配本地草稿，避免多页面共用同一 id 时误保留。
     unsentDrafts: unsentDraftItems
-      .filter(item => item.kind === 'style')
-      .map(item => ({ sceneId: item.sceneId, route: itemRoute(item.route), selector: item.selector, prop: item.prop })),
+      .filter((/** @type {any} */ item) => item.kind === 'style')
+      .map((/** @type {any} */ item) => ({ sceneId: item.sceneId, route: itemRoute(item.route), selector: item.selector, prop: item.prop })),
   };
 }

@@ -1,3 +1,4 @@
+// @ts-check
 import React, {
   forwardRef,
   memo,
@@ -26,7 +27,7 @@ import {
 import { scrollListActiveItemIntoView, shouldJumpHighlightPill } from './agent-launch-model.mjs';
 import '../ui/slash-command-menu.css';
 
-const EMPTY = Object.freeze([]);
+const EMPTY = /** @type {readonly any[]} */ (Object.freeze([]));
 const SLASH_HIGHLIGHT_SPRING = Object.freeze({ type: 'spring', stiffness: 580, damping: 42, mass: 0.45 });
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
@@ -37,7 +38,7 @@ export { handleSlashKeyDown };
  * 优先走滚动内容坐标系（offsetTop / offsetHeight / clientHeight），零 getBoundingClientRect 强制回流且天然免疫入场缩放。
  */
 /** @public */
-export function scrollSlashActiveItemIntoView(listEl, activeIndex = 0) {
+export function scrollSlashActiveItemIntoView(/** @type {any} */ listEl, activeIndex = 0) {
   return scrollListActiveItemIntoView(listEl, activeIndex, { selector: '[data-active="true"]', pad: 4 }).scrolled;
 }
 
@@ -45,9 +46,9 @@ export function scrollSlashActiveItemIntoView(listEl, activeIndex = 0) {
  * 计算顶层 Portal `/` 斜杠菜单的视口固定定位（支持自动上下翻转防裁切与水平钳位）。
  */
 export function computeSlashMenuPortalPosition(
-  anchorRect,
+  /** @type {any} */ anchorRect,
   viewport = { width: 1280, height: 720 },
-  { preferredPlacement = 'top', gap = 6, maxWidth = Infinity, minWidth = 240, viewportPadding = 12, flipThreshold = 240 } = {},
+  /** @type {any} */ { preferredPlacement = 'top', gap = 6, maxWidth = Infinity, minWidth = 240, viewportPadding = 12, flipThreshold = 240 } = {},
 ) {
   if (!anchorRect || !Number.isFinite(anchorRect.left) || !Number.isFinite(anchorRect.top)) return null;
   const vpW = Number.isFinite(viewport?.width) && viewport.width > 0 ? viewport.width : 1280;
@@ -72,7 +73,7 @@ export function computeSlashMenuPortalPosition(
   return { placement, left, width, style };
 }
 
-function isItemSelected(selectedIds, item) {
+function isItemSelected(/** @type {any} */ selectedIds, /** @type {any} */ item) {
   if (!selectedIds || !item) return false;
   const scopedKey = `${item.kind}:${item.id}`;
   if (selectedIds instanceof Set) {
@@ -84,7 +85,7 @@ function isItemSelected(selectedIds, item) {
   return false;
 }
 
-const SlashCommandItemRow = memo(function SlashCommandItemRow({
+const SlashCommandItemRow = memo(function SlashCommandItemRow(/** @type {any} */ {
   item,
   flatIndex,
   isActive,
@@ -128,7 +129,7 @@ const SlashCommandItemRow = memo(function SlashCommandItemRow({
  * - 无 `/` 字符时跳过光标状态同步与触发解析，常规打字零额外重绘；
  * - 键盘上下移动完全收口在 `SlashCommandMenu` 内部，父级胶囊与完整会话卡零重渲染。
  */
-export function useSlashCommandTrigger({
+export function useSlashCommandTrigger(/** @type {any} */ {
   text = '',
   skills = EMPTY,
   mcps = EMPTY,
@@ -141,7 +142,7 @@ export function useSlashCommandTrigger({
 } = {}) {
   const [caret, setCaret] = useState(() => (typeof text === 'string' ? text.length : 0));
   const [dismissedSig, setDismissedSig] = useState('');
-  const menuRef = useRef(null);
+  const menuRef = useRef(/** @type {any} */ (null));
   const hasSlashChar = Boolean(enabled && typeof text === 'string' && text.includes('/'));
 
   if (!hasSlashChar && dismissedSig !== '') {
@@ -159,9 +160,10 @@ export function useSlashCommandTrigger({
     () => (slashCandidates || (hasSlashChar ? prepareSlashCandidates({ skills, mcps }) : null)),
     [slashCandidates, hasSlashChar, skills, mcps],
   );
+  const slashQuery = slashTrigger?.query ?? null;
   const slashItems = useMemo(
-    () => (slashCandidateOpen ? filterSlashItems({ skills, mcps, candidates: preparedCandidates, query: slashTrigger.query }) : EMPTY),
-    [slashCandidateOpen, skills, mcps, preparedCandidates, slashTrigger?.query],
+    () => (slashCandidateOpen && slashQuery !== null ? filterSlashItems({ skills, mcps, candidates: preparedCandidates, query: slashQuery }) : EMPTY),
+    [slashCandidateOpen, skills, mcps, preparedCandidates, slashQuery],
   );
   const slashOpen = slashCandidateOpen && !shouldHideEmptySlashMenu(text, slashTrigger, slashItems.length);
 
@@ -183,7 +185,7 @@ export function useSlashCommandTrigger({
     }
   }, []);
 
-  const handleInputChange = useCallback((nextValue, nextCaret) => {
+  const handleInputChange = useCallback((/** @type {any} */ nextValue, /** @type {any} */ nextCaret) => {
     if (typeof nextValue === 'string' && nextValue.includes('/')) {
       const resolvedCaret = Number.isFinite(nextCaret) ? nextCaret : nextValue.length;
       setCaret(prev => (prev === resolvedCaret ? prev : resolvedCaret));
@@ -191,7 +193,7 @@ export function useSlashCommandTrigger({
     setDismissedSig(prev => (prev === '' ? prev : ''));
   }, []);
 
-  const handleInputSelect = useCallback(event => {
+  const handleInputSelect = useCallback((/** @type {any} */ event) => {
     if (!hasSlashChar) return;
     const nextCaret = event?.currentTarget?.selectionStart;
     if (Number.isFinite(nextCaret)) {
@@ -203,7 +205,7 @@ export function useSlashCommandTrigger({
     if (slashSig) setDismissedSig(slashSig);
   }, [slashSig]);
 
-  const handleChooseSlashItem = useCallback(item => {
+  const handleChooseSlashItem = useCallback((/** @type {any} */ item) => {
     if (!item) return;
     onSelectSlashItem?.(item);
     if (!slashTrigger) return;
@@ -222,7 +224,7 @@ export function useSlashCommandTrigger({
     }
   }, [onSelectSlashItem, slashTrigger, text, onChangeText, inputRef]);
 
-  const handleKeyDown = useCallback(event => {
+  const handleKeyDown = useCallback((/** @type {any} */ event) => {
     if (!slashOpen) return false;
     const handled = menuRef.current
       ? menuRef.current.handleKeyDown(event)
@@ -264,7 +266,7 @@ export function useSlashCommandTrigger({
  * - 菜单外部 `pointerdown` / `contextmenu`（含点击回到输入框本体）立即关闭，且绝不 `preventDefault` 吞掉聚焦；
  * - `focusin` 移出菜单与输入框、`window blur`（点击画板 iframe）、非菜单区 `wheel` 缩放/平移、`Escape` 均立即关闭。
  */
-export function bindSlashMenuDismissListeners({
+export function bindSlashMenuDismissListeners(/** @type {any} */ {
   doc = typeof document !== 'undefined' ? document : null,
   win = typeof window !== 'undefined' ? window : null,
   menuRef = null,
@@ -272,22 +274,22 @@ export function bindSlashMenuDismissListeners({
   onClose = null,
 } = {}) {
   if (!doc || !win || typeof onClose !== 'function') return () => {};
-  const inMenu = target => Boolean(target && menuRef?.current?.contains?.(target));
-  const inInput = target => Boolean(target && inputRef?.current?.contains?.(target));
-  const onOutsidePointer = event => {
+  const inMenu = (/** @type {any} */ target) => Boolean(target && menuRef?.current?.contains?.(target));
+  const inInput = (/** @type {any} */ target) => Boolean(target && inputRef?.current?.contains?.(target));
+  const onOutsidePointer = (/** @type {any} */ event) => {
     if (inMenu(event?.target)) return;
     onClose('outside');
   };
-  const onFocusIn = event => {
+  const onFocusIn = (/** @type {any} */ event) => {
     if (inMenu(event?.target) || inInput(event?.target)) return;
     onClose('outside');
   };
   const onWindowBlur = () => onClose('outside');
-  const onWheel = event => {
+  const onWheel = (/** @type {any} */ event) => {
     if (inMenu(event?.target)) return;
     onClose('outside');
   };
-  const onKeyDown = event => {
+  const onKeyDown = (/** @type {any} */ event) => {
     if (event?.key === 'Escape') {
       event.preventDefault?.();
       event.stopPropagation?.();
@@ -310,7 +312,7 @@ export function bindSlashMenuDismissListeners({
   };
 }
 
-export const SlashCommandMenu = forwardRef(function SlashCommandMenu({
+export const SlashCommandMenu = forwardRef(function SlashCommandMenu(/** @type {any} */ {
   items = EMPTY,
   activeIndex: controlledActiveIndex,
   selectedIds = EMPTY,
@@ -327,8 +329,8 @@ export const SlashCommandMenu = forwardRef(function SlashCommandMenu({
   portal = true,
 }, ref) {
   const reduced = Boolean(useReducedMotion());
-  const menuRootRef = useRef(null);
-  const listRef = useRef(null);
+  const menuRootRef = useRef(/** @type {any} */ (null));
+  const listRef = useRef(/** @type {any} */ (null));
   const lastPointerPosRef = useRef({ x: null, y: null });
   const keyboardNavRef = useRef(false);
 
@@ -389,7 +391,7 @@ export const SlashCommandMenu = forwardRef(function SlashCommandMenu({
     } else {
       measureAnchor();
     }
-    const onSync = event => {
+    const onSync = (/** @type {any} */ event) => {
       if (event?.type === 'scroll' && listRef.current && (event.target === listRef.current || listRef.current.contains(event.target))) {
         return;
       }
@@ -414,7 +416,7 @@ export const SlashCommandMenu = forwardRef(function SlashCommandMenu({
   const liveRef = useRef({ items, safeActiveIndex, isControlled, onSelect, onHoverIndex, onClose });
   liveRef.current = { items, safeActiveIndex, isControlled, onSelect, onHoverIndex, onClose };
 
-  const handleKeyboardMove = useCallback(nextIndex => {
+  const handleKeyboardMove = useCallback((/** @type {any} */ nextIndex) => {
     keyboardNavRef.current = true;
     if (!liveRef.current.isControlled) {
       setInternalActiveIndex(nextIndex);
@@ -422,7 +424,7 @@ export const SlashCommandMenu = forwardRef(function SlashCommandMenu({
   }, []);
 
   useImperativeHandle(ref, () => ({
-    handleKeyDown(event) {
+    handleKeyDown(/** @type {any} */ event) {
       const cur = liveRef.current;
       return handleSlashKeyDown(event, {
         items: cur.items,
@@ -434,7 +436,7 @@ export const SlashCommandMenu = forwardRef(function SlashCommandMenu({
     },
   }), [handleKeyboardMove]);
 
-  const handleHoverItem = useCallback((flatIndex, clientX, clientY) => {
+  const handleHoverItem = useCallback((/** @type {any} */ flatIndex, /** @type {any} */ clientX, /** @type {any} */ clientY) => {
     const prev = lastPointerPosRef.current;
     if (prev.x === clientX && prev.y === clientY) return;
     const hadPrevPos = prev.x !== null && prev.y !== null;
@@ -451,7 +453,7 @@ export const SlashCommandMenu = forwardRef(function SlashCommandMenu({
     }
   }, []);
 
-  const handleSelectItem = useCallback(item => {
+  const handleSelectItem = useCallback((/** @type {any} */ item) => {
     liveRef.current.onSelect?.(item);
   }, []);
 
@@ -478,7 +480,7 @@ export const SlashCommandMenu = forwardRef(function SlashCommandMenu({
       nextScrollTop,
       reduced,
     });
-    highlightTrackRef.current = { index: safeActiveIndex, top: nextTop, scrollTop: nextScrollTop };
+    highlightTrackRef.current = { index: /** @type {any} */ (safeActiveIndex), top: nextTop, scrollTop: nextScrollTop };
     highlightH.jump(nextHeight);
     highlightOpacity.jump(onSelectedRow ? 0 : 1);
     if (shouldJump) {
@@ -490,9 +492,9 @@ export const SlashCommandMenu = forwardRef(function SlashCommandMenu({
   }, [safeActiveIndex, items, reduced, highlightY, highlightH, highlightOpacity]);
 
   const groups = useMemo(() => {
-    const sections = [];
+    const sections = /** @type {any[]} */ ([]);
     const byKind = new Map();
-    items.forEach((item, flatIndex) => {
+    items.forEach((/** @type {any} */ item, /** @type {any} */ flatIndex) => {
       const kind = item?.kind === SLASH_ITEM_KINDS.MCP ? SLASH_ITEM_KINDS.MCP : SLASH_ITEM_KINDS.SKILL;
       let section = byKind.get(kind);
       if (!section) {
@@ -568,7 +570,7 @@ export const SlashCommandMenu = forwardRef(function SlashCommandMenu({
         {items.length > 0 ? groups.map(section => (
           <div key={section.kind} className="slash-command-group" role="group" aria-label={section.label}>
             <div className="slash-command-group-label">{section.label}</div>
-            {section.entries.map(({ item, flatIndex }) => (
+            {section.entries.map((/** @type {any} */ { item, flatIndex }) => (
               <SlashCommandItemRow
                 key={`${item.kind}:${item.id}`}
                 item={item}

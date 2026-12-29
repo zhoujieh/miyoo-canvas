@@ -137,13 +137,13 @@ export function resolveAssociatedBoardAgent({
     return {
       associated: true,
       reason: 'global_selected',
-      agent: wakeable.find(agent => agent.agentId === activeId) ?? null,
+      agent: wakeable.find((/** @type {any} */ agent) => agent.agentId === activeId) ?? null,
     };
   }
 
   if (boardId) {
     const workingMatches = wakeable.filter(
-      agent => agent.working && (agent.boardId === boardId || agent.sceneId === boardId),
+      (/** @type {any} */ agent) => agent.working && (agent.boardId === boardId || agent.sceneId === boardId),
     );
     if (workingMatches.length === 1) {
       return { associated: true, reason: 'working', agent: workingMatches[0] };
@@ -155,13 +155,13 @@ export function resolveAssociatedBoardAgent({
         typeof owner === 'string' ? owner : owner?.agentId,
         typeof owner === 'object' ? owner?.sessionAgentId : null,
       ].filter(Boolean));
-      const ownerMatches = wakeable.filter(agent => ownerIds.has(agent.agentId));
+      const ownerMatches = wakeable.filter((/** @type {any} */ agent) => ownerIds.has(agent.agentId));
       if (ownerMatches.length === 1) {
         return { associated: true, reason: 'board_owner', agent: ownerMatches[0] };
       }
     }
 
-    const ownedMatches = wakeable.filter(agent =>
+    const ownedMatches = wakeable.filter((/** @type {any} */ agent) =>
       (Array.isArray(agent.ownedBoardIds) && agent.ownedBoardIds.includes(boardId))
       || (Array.isArray(agent.ownedSceneIds) && agent.ownedSceneIds.includes(boardId)),
     );

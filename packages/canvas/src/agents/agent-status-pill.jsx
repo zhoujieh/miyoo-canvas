@@ -1,3 +1,4 @@
+// @ts-check
 import { MotionList, Presence } from '../ui/motion';
 import React, { useEffect, useRef, useState } from 'react';
 import { Tooltip } from '../ui/controls';
@@ -10,7 +11,7 @@ import '../ui/agent-presence.css';
 
 export const MAX_VISIBLE_AVATARS = 3;
 
-export function agentTooltipText(agent) {
+export function agentTooltipText(/** @type {any} */ agent) {
   const displayName = agent.displayName || agent.brandLabel;
   const base = agent.sessionTitle ? `${displayName} · ${agent.sessionTitle}` : displayName;
   if (!agent.working) {
@@ -22,15 +23,15 @@ export function agentTooltipText(agent) {
   return detail ? `${base} · ${detail}` : base;
 }
 
-export function formatAgentsSummary(agents = []) {
+export function formatAgentsSummary(/** @type {any} */ agents = []) {
   const labeled = formatAgentSessionLabels(agents);
-  return labeled.map(agent => {
+  return labeled.map((/** @type {any} */ agent) => {
     const name = agent.displayName || agent.brandLabel;
     return agent.sessionTitle ? `${name}（${agent.sessionTitle}）` : name;
   }).filter(Boolean).join('、');
 }
 
-function AgentAvatarFace({ agent, iconSize = 13 }) {
+function AgentAvatarFace(/** @type {any} */ { agent, iconSize = 13 }) {
   if (agent.brand) {
     return <span className="agent-avatar-brand" aria-hidden="true">
       <AgentBrandGlyph brand={agent.brand} size={iconSize} />
@@ -42,7 +43,7 @@ function AgentAvatarFace({ agent, iconSize = 13 }) {
 /**
  * 派单/发送入口按钮内的接单 Agent / Bot 图标；Bot 优先渲染圆形头像，失败或无图回退首字；未知目标时回退到默认通用图标。
  */
-export function AgentTargetIcon({ agent = null, size = 14, fallback = null }) {
+export function AgentTargetIcon(/** @type {any} */ { agent = null, size = 14, fallback = null }) {
   const isBot = Boolean(agent && (agent.kind === 'bot' || agent.connectionMode === 'bot' || agent.botId));
   const avatarUrl = isBot && typeof agent?.avatarUrl === 'string' && agent.avatarUrl.trim()
     ? agent.avatarUrl.trim()
@@ -64,7 +65,7 @@ export function AgentTargetIcon({ agent = null, size = 14, fallback = null }) {
         data-agent-kind="bot"
         data-bot-id={botId}
         data-agent-target-id={botId}
-        style={{ '--agent-target-size': `${botSize}px` }}
+        style={/** @type {any} */ ({ '--agent-target-size': `${botSize}px` })}
         aria-hidden="true"
       >
         {showImg ? (
@@ -91,10 +92,10 @@ export function AgentTargetIcon({ agent = null, size = 14, fallback = null }) {
   return <span className="agent-target-icon agent-target-icon--initial" data-agent-brand="fallback"
     data-agent-target-id={agent.agentId || undefined}
     data-agent-initial={agentAvatarInitial(agent)}
-    style={{ '--agent-color': agentDisplayColor(agent) }} aria-hidden="true" />;
+    style={/** @type {any} */ ({ '--agent-color': agentDisplayColor(agent) })} aria-hidden="true" />;
 }
 
-export function AgentAvatarStack({
+export function AgentAvatarStack(/** @type {any} */ {
   agents = [],
   maxVisible = MAX_VISIBLE_AVATARS,
   interactive = false,
@@ -102,7 +103,7 @@ export function AgentAvatarStack({
   onSelectAgent = null,
 }) {
   const [overflowOpen, setOverflowOpen] = useState(false);
-  const rootRef = useRef(null);
+  const rootRef = useRef(/** @type {any} */ (null));
   const labeledAgents = formatAgentSessionLabels(agents);
   const visible = labeledAgents.slice(0, maxVisible);
   const overflow = labeledAgents.slice(maxVisible);
@@ -115,12 +116,12 @@ export function AgentAvatarStack({
 
   useEffect(() => {
     if (!popoverOpen) return;
-    const onPointerDown = event => {
+    const onPointerDown = (/** @type {any} */ event) => {
       if (rootRef.current && !rootRef.current.contains(event.target)) {
         setOverflowOpen(false);
       }
     };
-    const onKeyDown = event => {
+    const onKeyDown = (/** @type {any} */ event) => {
       if (event.key === 'Escape') {
         setOverflowOpen(false);
       }
@@ -137,14 +138,14 @@ export function AgentAvatarStack({
 
   if (!interactive) {
     return <span className="agent-avatar-stack" data-agent-avatar-stack="" aria-hidden="true">
-      {visible.map(agent => {
+      {visible.map((/** @type {any} */ agent) => {
         const color = agentDisplayColor(agent);
         return <span key={agent.agentId} className="agent-avatar-button agent-avatar-static"
           data-agent-avatar={agent.agentId}
           data-agent-brand={agent.brand || 'fallback'}
           data-action={agent.working ? (agent.action || 'editing') : 'idle'}
           data-working={agent.working ? 'true' : undefined}
-          style={{ '--agent-color': color }}>
+          style={/** @type {any} */ ({ '--agent-color': color })}>
           <AgentAvatarFace agent={agent} iconSize={12} />
           {agent.working && <span className="agent-avatar-activity" />}
         </span>;
@@ -160,7 +161,7 @@ export function AgentAvatarStack({
   return <div ref={rootRef} className="agent-avatar-stack-wrap" data-agent-status-pill="" data-agent-avatar-stack=""
     data-interactive={canPick || undefined}>
     <div className="agent-avatar-stack">
-      <MotionList as="span" items={visible} motion="fade" animateInitial={false} itemKey={agent => agent.agentId} renderItem={agent => {
+      <MotionList as="span" items={visible} motion="fade" animateInitial={false} itemKey={(/** @type {any} */ agent) => agent.agentId} renderItem={(/** @type {any} */ agent) => {
         const tip = agentTooltipText(agent);
         const color = agentDisplayColor(agent);
         const selectable = canPick && Boolean(agent.canWake);
@@ -175,7 +176,7 @@ export function AgentAvatarStack({
             data-target-selected={selected ? 'true' : undefined}
             aria-pressed={selected}
             aria-label={tip}
-            style={{ '--agent-color': color }}
+            style={/** @type {any} */ ({ '--agent-color': color })}
             onClick={() => {
               setOverflowOpen(false);
               onSelectAgent?.(agent);
@@ -191,7 +192,7 @@ export function AgentAvatarStack({
             data-action={agent.working ? (agent.action || 'editing') : 'idle'}
             data-working={agent.working ? 'true' : undefined}
             aria-label={tip}
-            style={{ '--agent-color': color }}>
+            style={/** @type {any} */ ({ '--agent-color': color })}>
             <AgentAvatarFace agent={agent} iconSize={12} />
             {agent.working && <span className="agent-avatar-activity" aria-hidden="true" />}
           </span>
@@ -201,7 +202,7 @@ export function AgentAvatarStack({
         </Tooltip>;
       }} />
       {overflow.length > 0 && (
-        <Tooltip placement="above" focusTrigger="always" content={overflow.map(a => {
+        <Tooltip placement="above" focusTrigger="always" content={overflow.map((/** @type {any} */ a) => {
           const name = a.displayName || a.brandLabel;
           return a.sessionTitle ? `${name}（${a.sessionTitle}）` : name;
         }).join('、')}>
@@ -218,7 +219,7 @@ export function AgentAvatarStack({
 
     <Presence show={popoverOpen && overflow.length > 0} motion="fast" className="agent-avatar-popover agent-avatar-popover--end ui-glass" role="menu">
       <div className="agent-avatar-popover-list">
-        {overflow.map(agent => {
+        {overflow.map((/** @type {any} */ agent) => {
           const color = agentDisplayColor(agent);
           const displayName = agent.displayName || agent.brandLabel;
           const detailParts = [
@@ -232,7 +233,7 @@ export function AgentAvatarStack({
             data-agent-pick={agent.agentId}
             data-agent-brand={agent.brand || 'fallback'}
             data-target-selected={selected ? 'true' : undefined}
-            style={{ '--agent-color': color }}
+            style={/** @type {any} */ ({ '--agent-color': color })}
             onClick={() => {
               setOverflowOpen(false);
               if (selectable) onSelectAgent?.(agent);
@@ -263,5 +264,7 @@ export function triggerAgentTitlesRefresh(minIntervalMs = AGENT_REFRESH_THROTTLE
   const now = Date.now();
   if (now - lastAgentRefreshAt < minIntervalMs) return;
   lastAgentRefreshAt = now;
-  void fetch(projectUrl('/api/agents/refresh'), { method: 'POST' }).catch(() => {});
+  void fetch(projectUrl('/api/agents/refresh'), { method: 'POST' }).catch((/** @type {unknown} */ err) => {
+    console.debug?.('[agent-status-pill] 刷新会话标题失败', err);
+  });
 }

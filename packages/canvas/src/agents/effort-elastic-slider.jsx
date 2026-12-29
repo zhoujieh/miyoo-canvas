@@ -1,3 +1,4 @@
+// @ts-check
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { animate, motion, useMotionValue, useSpring, useTransform } from 'motion/react';
 
@@ -12,7 +13,7 @@ function readReducedMotion() {
  * 借鉴 React Bits / Build UI Elastic Slider：
  * 拖拽超出轨道左右边界时，使用双曲正切阻尼计算橡皮筋拉伸量。
  */
-export function computeElasticOverflow(clientX, rect, maxOverflow = MAX_OVERFLOW) {
+export function computeElasticOverflow(/** @type {any} */ clientX, /** @type {any} */ rect, maxOverflow = MAX_OVERFLOW) {
   if (!rect || !(rect.width > 0) || !Number.isFinite(clientX)) {
     return { region: 'middle', overflow: 0 };
   }
@@ -36,7 +37,7 @@ export function computeElasticOverflow(clientX, rect, maxOverflow = MAX_OVERFLOW
 /**
  * 将指针横坐标映射到最近的离散档位索引。
  */
-export function resolveEffortIndexFromClientX(clientX, rect, count) {
+export function resolveEffortIndexFromClientX(/** @type {any} */ clientX, /** @type {any} */ rect, /** @type {any} */ count) {
   if (!Number.isInteger(count) || count <= 1) return 0;
   if (!rect || !(rect.width > 0) || !Number.isFinite(clientX)) return 0;
   const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
@@ -46,7 +47,7 @@ export function resolveEffortIndexFromClientX(clientX, rect, count) {
 /**
  * 计算离散档位在轨道上的百分比位置（0~100）。
  */
-export function computeEffortSliderPercent(index, count) {
+export function computeEffortSliderPercent(/** @type {any} */ index, /** @type {any} */ count) {
   if (!Number.isInteger(count) || count <= 1) return 100;
   const clamped = Math.max(0, Math.min(count - 1, Number.isFinite(index) ? index : 0));
   return (clamped / (count - 1)) * 100;
@@ -59,20 +60,20 @@ export function computeEffortSliderPercent(index, count) {
  * - 拖出左右边界时轨道产生橡皮筋阻尼拉伸，松手弹簧回弹；
  * - 完整支持键盘方向键、无障碍 slider 语义与 prefers-reduced-motion。
  */
-export function EffortElasticSlider({
+export function EffortElasticSlider(/** @type {any} */ {
   options = [],
   value = null,
   isDisabled = false,
   label = '思考深度',
   onChange = null,
 }) {
-  const trackRef = useRef(null);
+  const trackRef = useRef(/** @type {any} */ (null));
   const [reduced, setReduced] = useState(readReducedMotion);
   const [dragging, setDragging] = useState(false);
   const [region, setRegion] = useState('middle');
 
   const count = options.length;
-  const rawIndex = options.findIndex(item => item.value === value);
+  const rawIndex = options.findIndex((/** @type {any} */ item) => item.value === value);
   const activeIndex = rawIndex >= 0 ? rawIndex : 0;
   const activeOption = options[activeIndex] ?? null;
   const targetPercent = computeEffortSliderPercent(activeIndex, count);
@@ -107,7 +108,7 @@ export function EffortElasticSlider({
     }
   }, [targetPercent, reduced, rawPercent, springPercent]);
 
-  const commitIndex = useCallback(nextIndex => {
+  const commitIndex = useCallback((/** @type {any} */ nextIndex) => {
     if (isDisabled || !count) return;
     const clamped = Math.max(0, Math.min(count - 1, nextIndex));
     const nextOption = options[clamped];
@@ -116,7 +117,7 @@ export function EffortElasticSlider({
     }
   }, [isDisabled, count, options, value, onChange]);
 
-  const handlePointerUpdate = useCallback(clientX => {
+  const handlePointerUpdate = useCallback((/** @type {any} */ clientX) => {
     const rect = trackRef.current?.getBoundingClientRect?.();
     if (!rect) return;
     const nextIndex = resolveEffortIndexFromClientX(clientX, rect, count);
@@ -141,7 +142,7 @@ export function EffortElasticSlider({
     }
   }, [reduced, overflow]);
 
-  const handlePointerDown = event => {
+  const handlePointerDown = (/** @type {any} */ event) => {
     if (isDisabled || event.button !== 0) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture?.(event.pointerId);
@@ -149,18 +150,18 @@ export function EffortElasticSlider({
     handlePointerUpdate(event.clientX);
   };
 
-  const handlePointerMove = event => {
+  const handlePointerMove = (/** @type {any} */ event) => {
     if (!dragging || isDisabled) return;
     handlePointerUpdate(event.clientX);
   };
 
-  const handlePointerUp = event => {
+  const handlePointerUp = (/** @type {any} */ event) => {
     if (!dragging) return;
     event.currentTarget.releasePointerCapture?.(event.pointerId);
     releaseElastic();
   };
 
-  const handleKeyDown = event => {
+  const handleKeyDown = (/** @type {any} */ event) => {
     if (isDisabled || !count) return;
     if (event.key === 'ArrowRight' || event.key === 'ArrowUp') {
       event.preventDefault();
@@ -226,7 +227,7 @@ export function EffortElasticSlider({
           />
           <div className="effort-elastic-points">
             <div className="effort-elastic-ticks" aria-hidden="true">
-              {options.map((option, idx) => (
+              {options.map((/** @type {any} */ option, /** @type {any} */ idx) => (
                 idx > 0 && idx < count - 1 ? (
                   <span
                     key={option.value}

@@ -1,3 +1,4 @@
+// @ts-check
 import React, { useEffect, useRef, useState } from 'react';
 import { SceneWorkingArcSvg } from '../ui/icons';
 import { reducedMotion } from '../ui/motion';
@@ -9,7 +10,7 @@ export const SCENE_RING_OFF_DELAY_MS = 500;
  * 紧凑 14×14 纯 SVG 纤细渐隐弧 Spinner（底轨圆 + 270° 线性渐变渐隐弧，纯 GPU 匀速旋转 1.1s）。
  * 遵循减敏规范：prefers-reduced-motion: reduce 下隐藏旋转弧，降级为居中 6px 静态柔和光点。
  */
-export function SceneWorkingRing({
+export function SceneWorkingRing(/** @type {any} */ {
   size = 14,
   color = null,
   className = '',
@@ -27,7 +28,7 @@ export function SceneWorkingRing({
   return (
     <span
       className={mergedClass}
-      style={style}
+      style={/** @type {any} */ (style)}
       role={decorative ? undefined : 'status'}
       aria-label={decorative ? undefined : label}
       aria-hidden={decorative ? 'true' : undefined}
@@ -45,12 +46,12 @@ export function SceneWorkingRing({
  * - 命中 immediateOffIds（例如明确收到 action: 'done'）时立即清除，不等防抖窗口；
  * - 仅目标短暂消失（如工具调用间隙）时延迟 offDelayMs（默认 500ms）熄灭。
  */
-export function createActivityOffDelayController({
+export function createActivityOffDelayController(/** @type {any} */ {
   initialMap = null,
   offDelayMs = SCENE_RING_OFF_DELAY_MS,
   onChange,
-  setTimer = (fn, ms) => setTimeout(fn, ms),
-  clearTimer = id => clearTimeout(id),
+  setTimer = (/** @type {any} */ fn, /** @type {any} */ ms) => setTimeout(fn, ms),
+  clearTimer = (/** @type {any} */ id) => clearTimeout(id),
 } = {}) {
   const timers = new Map();
   let current = initialMap && typeof initialMap === 'object' ? { ...initialMap } : {};
@@ -62,12 +63,12 @@ export function createActivityOffDelayController({
     timers.clear();
   }
 
-  function emit(next) {
+  function emit(/** @type {any} */ next) {
     current = next;
     onChange?.(next);
   }
 
-  function update(nextMap, { immediateOffIds = null, disabled = false } = {}) {
+  function update(/** @type {any} */ nextMap, /** @type {any} */ { immediateOffIds = null, disabled = false } = {}) {
     if (disabled) {
       clearAllTimers();
       if (Object.keys(current).length > 0) emit({});
@@ -131,11 +132,11 @@ export function createActivityOffDelayController({
  * 订阅活动映射并施加「点亮零延迟、熄灭 500ms 微防抖」，explicit `done` 立即熄灭。
  */
 export function useDebouncedActivityMap(
-  activityById,
-  { offDelayMs = SCENE_RING_OFF_DELAY_MS, immediateOffIds = null, disabled = false } = {},
+  /** @type {any} */ activityById,
+  /** @type {any} */ { offDelayMs = SCENE_RING_OFF_DELAY_MS, immediateOffIds = null, disabled = false } = {},
 ) {
   const [displayed, setDisplayed] = useState(() => (disabled ? {} : { ...(activityById || {}) }));
-  const controllerRef = useRef(null);
+  const controllerRef = useRef(/** @type {any} */ (null));
 
   if (!controllerRef.current) {
     controllerRef.current = createActivityOffDelayController({

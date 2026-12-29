@@ -1,7 +1,8 @@
+// @ts-check
 import React, { useLayoutEffect, useRef } from 'react';
 import { TextArea } from '../ui/controls';
 
-export function isImeComposingKeyEvent(event) {
+export function isImeComposingKeyEvent(/** @type {any} */ event) {
   return Boolean(event?.nativeEvent?.isComposing || event?.isComposing || event?.keyCode === 229);
 }
 
@@ -12,7 +13,7 @@ export function isImeComposingKeyEvent(event) {
  * - 未提供 onDirectSubmit（如行内编辑/回复）时：纯 Enter 提交，Shift+Enter 换行；
  * - Escape 触发就地收起。
  */
-export function handleCommentTextareaKeyDown(event, { onSubmit, onDirectSubmit, onDismiss, canSubmit = true, canDirectSubmit = true } = {}) {
+export function handleCommentTextareaKeyDown(/** @type {any} */ event, /** @type {any} */ { onSubmit, onDirectSubmit, onDismiss, canSubmit = true, canDirectSubmit = true } = {}) {
   if (!event || isImeComposingKeyEvent(event)) return false;
   if (event.target?.tagName && event.target.tagName !== 'TEXTAREA') return false;
 
@@ -52,7 +53,7 @@ export function handleCommentTextareaKeyDown(event, { onSubmit, onDirectSubmit, 
   return false;
 }
 
-export function measureAnnotationTextarea(node, value, state, { multiline: multilineProp = false } = {}) {
+export function measureAnnotationTextarea(/** @type {any} */ node, /** @type {any} */ value, /** @type {any} */ state, /** @type {any} */ { multiline: multilineProp = false } = {}) {
   const style = getComputedStyle(node);
   const line = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.5;
   const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
@@ -91,8 +92,8 @@ export function measureAnnotationTextarea(node, value, state, { multiline: multi
   return { height: Math.ceil(height), multiline, changed };
 }
 
-export function AnnotationInput({ value, className, containerClassName, onMultilineChange, multiline: multilineProp, ...props }) {
-  const input = useRef(null);
+export function AnnotationInput(/** @type {any} */ { value, className, containerClassName, onMultilineChange, multiline: multilineProp, ...props }) {
+  const input = useRef(/** @type {any} */ (null));
   const multilineCallbackRef = useRef(onMultilineChange);
   const measureStateRef = useRef({ lastMultiline: null, singleLineWidth: 0, lastWidth: 0 });
   multilineCallbackRef.current = onMultilineChange;

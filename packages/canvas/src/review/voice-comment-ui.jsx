@@ -1,3 +1,4 @@
+// @ts-check
 import React, { useSyncExternalStore } from 'react';
 import { AgentAuroraGlow } from '../agents/agent-aurora-glow';
 import { IconButton, Text } from '../ui/controls';
@@ -15,7 +16,7 @@ import {
 } from './voice-browser-stt.mjs';
 import { VOICE_MODEL_DOWNLOADING_MESSAGE } from './voice-comment-model.mjs';
 
-const subscribeBrowserStt = listener => browserSttStore.subscribe(listener);
+const subscribeBrowserStt = (/** @type {any} */ listener) => browserSttStore.subscribe(listener);
 const getBrowserSttSnapshot = () => browserSttStore.getSnapshot();
 const getServerBrowserSttSnapshot = () => INITIAL_BROWSER_STT_STATUS;
 
@@ -23,7 +24,7 @@ const getServerBrowserSttSnapshot = () => INITIAL_BROWSER_STT_STATUS;
  * 紧凑圆形下载进度指示器（替代模型下载中的重试按钮，与原图标按钮同体量）。
  * 采用 CSS conic-gradient + mask 绘制进度环，避免内联 SVG 违反 icon-source 静态审计。
  */
-function VoiceModelProgressRing({ size = 20, percent = 0 }) {
+function VoiceModelProgressRing(/** @type {any} */ { size = 20, percent = 0 }) {
   const reduced = Boolean(useReducedMotion());
   const clamped = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)));
   const visualPercent = clamped > 0 ? clamped : 4;
@@ -42,11 +43,11 @@ function VoiceModelProgressRing({ size = 20, percent = 0 }) {
       initial={false}
       animate={{ '--voice-progress': `${visualPercent}%` }}
       transition={{ duration: reduced ? MOTION_DURATION.reduced : MOTION_DURATION.base, ease: MOTION_EASE.out }}
-      style={{
+      style={/** @type {any} */ ({
         inlineSize: `${size}px`,
         blockSize: `${size}px`,
         '--voice-progress': `${visualPercent}%`,
-      }}
+      })}
     />
   );
 }
@@ -54,7 +55,7 @@ function VoiceModelProgressRing({ size = 20, percent = 0 }) {
 /**
  * 评论/回复顶部操作区紧凑音频回听图标按钮列表。
  */
-export function VoiceAudioList({ entry }) {
+export function VoiceAudioList(/** @type {any} */ { entry }) {
   const audios = audioAttachmentsOf(entry);
   if (!audios.length) return null;
   return (
@@ -76,7 +77,7 @@ export function VoiceAudioList({ entry }) {
  * - recording 态显示「正在录音」呼吸环，点击随时重新展开胶囊；
  * - summarizing / error 态保持与普通评论完全一致的选中头像 pin（无呼吸环、不消失）。
  */
-export function VoiceRecordingPin({ point, authorProfile, phase = 'recording', expanded, onExpand }) {
+export function VoiceRecordingPin(/** @type {any} */ { point, authorProfile, phase = 'recording', expanded, onExpand }) {
   if (!point) return null;
   const identity = resolveAuthorIdentity({ author: authorProfile?.name }, authorProfile);
   const isRecording = phase === 'recording';
@@ -118,7 +119,7 @@ export function VoiceRecordingPin({ point, authorProfile, phase = 'recording', e
 /**
  * 卡片外圈 AI 光晕层（与画布 .agent-board-aurora 100% 同款定位与回退，挂在卡片外层避免被裁切）。
  */
-export function VoiceCardAuroraOverlay({ active = false }) {
+export function VoiceCardAuroraOverlay(/** @type {any} */ { active = false }) {
   if (!active) return null;
   return (
     <div className="ui-voice-card-aurora" aria-hidden="true" data-testid="voice-card-aurora">
@@ -130,7 +131,7 @@ export function VoiceCardAuroraOverlay({ active = false }) {
 /**
  * 回复输入条外圈 AI 光晕层（与 VoiceCardAuroraOverlay 同源，贴合回复胶囊圆角）。
  */
-export function VoiceReplyAuroraOverlay({ active = false }) {
+export function VoiceReplyAuroraOverlay(/** @type {any} */ { active = false }) {
   if (!active) return null;
   return (
     <div className="ui-voice-reply-aurora" aria-hidden="true" data-testid="voice-reply-aurora">
@@ -145,7 +146,7 @@ export function VoiceReplyAuroraOverlay({ active = false }) {
  * - waitingForModel 态：单行提示「正在下载离线语音模型…」，右侧渲染紧凑 SVG 圆形进度条（无重试按钮、无光晕）；
  * - error 态：极简轻文案 + 小巧重试按钮原地重试，关闭即释放音频内存。
  */
-export function VoiceOptimisticCard({
+export function VoiceOptimisticCard(/** @type {any} */ {
   voiceState,
   authorProfile,
   onRetry,
@@ -240,7 +241,7 @@ export function VoiceOptimisticCard({
 /**
  * 新建评论时的语音胶囊容器（紧邻落点 VoiceRecordingPin 展开，不重复渲染头像）。
  */
-export function VoiceComposerCapsule({ voice }) {
+export function VoiceComposerCapsule(/** @type {any} */ { voice }) {
   return (
     <div className="canvas-inline-composer" data-voice-recording="true" data-testid="inline-voice-composer" onClick={e => e.stopPropagation()}>
       <VoicePill
@@ -261,7 +262,7 @@ export function VoiceComposerCapsule({ voice }) {
 /**
  * 回复输入条的语音录音 / 提炼 / 模型下载 / 重试态视图。
  */
-export function VoiceReplyBar({ voice }) {
+export function VoiceReplyBar(/** @type {any} */ { voice }) {
   const browserSttStatus = useSyncExternalStore(subscribeBrowserStt, getBrowserSttSnapshot, getServerBrowserSttSnapshot);
   if (voice.state.phase === 'recording') {
     return (

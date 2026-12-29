@@ -1,9 +1,10 @@
+// @ts-check
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Glyph } from '../ui/icons';
 import { Button, HStack, IconButton, Popover, Selector, Text, Tooltip, VStack, useCombobox } from '../ui/controls';
 import { colorProperties, isStyleValue } from './style-handoff-model.mjs';
 
-const patterns = {
+const patterns = /** @type {Record<string, any>} */ ({
   left: /left|inset|offset|position|space/,
   top: /top|inset|offset|position|space/,
   width: /size|width/,
@@ -19,7 +20,7 @@ const patterns = {
   letterSpacing: /tracking|letter[-_]?spacing/,
   textAlign: /text[-_]?align/,
   borderWidth: /border[-_]?width|stroke[-_]?width/,
-};
+});
 
 const colorGroups = [
   ['文字', /text|foreground|font/],
@@ -29,33 +30,34 @@ const colorGroups = [
   ['其他颜色', /./],
 ];
 
-export const tokenReference = token => 'var(' + token.name + ')';
+export const tokenReference = (/** @type {any} */ token) => 'var(' + token.name + ')';
 
-export function tokenGroups(tokens, properties) {
-  return Object.entries(properties).map(([property, label]) => ({
+export function tokenGroups(/** @type {any} */ tokens, /** @type {any} */ properties) {
+  return Object.entries(properties).map((/** @type {any} */ [property, label]) => ({
     property, label,
-    tokens: tokens.filter(({ name, value }) =>
+    tokens: tokens.filter((/** @type {any} */ { name, value }) =>
       /^--[a-z\d_-]+$/i.test(name) && isStyleValue(property, value) &&
       (colorProperties.has(property) ? CSS.supports('color', value) : patterns[property]?.test(name.toLowerCase()))),
   })).filter(group => group.tokens.length);
 }
 
-function TokenOptions({ group, value, heading, propertySelector, onSelect }) {
+function TokenOptions(/** @type {any} */ { group, value, heading, propertySelector, onSelect }) {
   const [query, setQuery] = useState('');
   const listboxId = useId();
-  const tokens = new Map(group.tokens.map(token => [tokenReference(token), token]));
+  const tokens = new Map(group.tokens.map((/** @type {any} */ token) => [tokenReference(token), token]));
   const color = colorProperties.has(group.property);
-  const options = group.tokens.map(token => ({
+  const options = group.tokens.map((/** @type {any} */ token) => ({
     label: token.name, value: tokenReference(token), description: token.value,
   }));
-  const sections = color ? colorGroups.map(([title], index) => ({
+  /** @type {any[]} */
+  const sections = color ? colorGroups.map((/** @type {any} */ [title], index) => ({
     title,
-    options: options.filter(option => colorGroups.findIndex(([, pattern]) => pattern.test(option.label.toLowerCase())) === index),
-  })) : [{ options }];
+    options: options.filter((/** @type {any} */ option) => colorGroups.findIndex((/** @type {any} */ [, pattern]) => pattern.test(option.label.toLowerCase())) === index),
+  })) : [{ title: '', options }];
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const results = sections.map(section => ({
     ...section,
-    options: section.options.filter(option => {
+    options: section.options.filter((/** @type {any} */ option) => {
       const searchable = [option.label, option.value, option.description, section.title].join(' ').toLowerCase();
       return terms.every(term => searchable.includes(term));
     }),
@@ -93,17 +95,17 @@ function TokenOptions({ group, value, heading, propertySelector, onSelect }) {
     {items.length ? <div {...combobox.getListboxProps()} aria-label={group.label + ' Token'} className="canvas-token-options">
       {results.map(section => <div key={section.title || group.property} role="group" aria-label={section.title}>
         {section.title && <Text type="caption" color="secondary" className="canvas-token-group">{section.title}</Text>}
-        {section.options.map(option => {
+        {section.options.map((/** @type {any} */ option) => {
           const index = indices.get(option.value);
           const selected = option.value === value;
           const name = option.label;
-          return <div key={option.value} {...combobox.getOptionProps(index)}
+          return <div key={option.value} {...combobox.getOptionProps(/** @type {number} */ (index))}
             aria-label={color && option.description ? name + ' · ' + option.description : undefined}
             aria-selected={selected} className="canvas-token-option"
             data-active={index === combobox.highlightedIndex || undefined}>
             {color && <Tooltip content={option.description} isEnabled={Boolean(option.description)} hasHoverIndication={false}>
               <span aria-hidden="true" className="canvas-token-swatch"
-                style={{ '--canvas-token-color': tokens.get(option.value)?.value }} />
+                style={/** @type {any} */ ({ '--canvas-token-color': tokens.get(option.value)?.value })} />
             </Tooltip>}
             <Text type="label" className="canvas-token-option-text" maxLines={1}>{name}</Text>
             {!color && <Text type="caption" color="secondary" maxLines={1}>{option.description}</Text>}
@@ -116,16 +118,16 @@ function TokenOptions({ group, value, heading, propertySelector, onSelect }) {
   </VStack>;
 }
 
-export function TokenPicker({ groups, title, boundName, getValue, onSelect }) {
+export function TokenPicker(/** @type {any} */ { groups, title, boundName, getValue, onSelect }) {
   const [isOpen, setOpen] = useState(false);
   const [chosenProperty, setChosenProperty] = useState('');
-  const triggerRef = useRef(null);
-  const [anchor, setAnchor] = useState(null);
-  const group = groups.find(item => item.property === chosenProperty) || groups[0];
+  const triggerRef = useRef(/** @type {any} */ (null));
+  const [anchor, setAnchor] = useState(/** @type {any} */ (null));
+  const group = groups.find((/** @type {any} */ item) => item.property === chosenProperty) || groups[0];
   if (!group) return null;
   const value = group && getValue(group.property);
   const label = '为' + title + '选择 Token';
-  function changeOpen(next) {
+  function changeOpen(/** @type {any} */ next) {
     if (next) {
       const trigger = triggerRef.current;
       const sidebar = trigger?.closest('.workspace-inspector');
@@ -138,7 +140,7 @@ export function TokenPicker({ groups, title, boundName, getValue, onSelect }) {
 
   const picker = <Popover label={label} placement="start" alignment="start" presentation="adaptive" width={240}
     className={anchor ? 'canvas-token-picker--sidebar' : undefined}
-    style={anchor ? { '--canvas-token-edge': anchor.edge + 'px', '--canvas-token-top': anchor.top + 'px' } : undefined}
+    style={anchor ? /** @type {any} */ ({ '--canvas-token-edge': anchor.edge + 'px', '--canvas-token-top': anchor.top + 'px' }) : undefined}
     isOpen={isOpen} onOpenChange={changeOpen}
     content={isOpen && (
       <TokenOptions key={group.property} group={group} value={value}
@@ -148,9 +150,9 @@ export function TokenPicker({ groups, title, boundName, getValue, onSelect }) {
             onClick={() => setOpen(false)} />
         </HStack>}
         propertySelector={groups.length > 1 && <Selector size="sm" width="100%" label="应用到属性" isLabelHidden
-          value={group.property} options={groups.map(({ property, label }) => ({ label, value: property }))}
+          value={group.property} options={groups.map((/** @type {any} */ { property, label }) => ({ label, value: property }))}
           onChange={setChosenProperty} />}
-        onSelect={token => {
+        onSelect={(/** @type {any} */ token) => {
           onSelect(group.property, token);
           setOpen(false);
         }} />)}>

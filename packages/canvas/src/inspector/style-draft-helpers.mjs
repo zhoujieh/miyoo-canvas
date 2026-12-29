@@ -1,3 +1,4 @@
+// @ts-check
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
 import {
   convertSurfaceUnit,
@@ -12,14 +13,14 @@ export const emptyHistory = () => ({ undo: [], redo: [] });
 const PX_TOKEN_RE = /(?<![\w-])(-?(?:\d+(?:\.\d+)?|\.\d+))px\b/gi;
 const SURFACE_UNIT_TOKEN_RE = /(-?(?:\d+(?:\.\d+)?|\.\d+))(rpx|pt|dp|vp)\b/gi;
 
-function roundSurfaceNumber(value) {
+function roundSurfaceNumber(/** @type {any} */ value) {
   return String(Number(Number(value).toFixed(1)));
 }
 
 /**
  * 解析画板用于单位双向换算的逻辑单位与视口参数（默认 `375×812` / `designWidth: 750`）。
  */
-export function resolveBoardUnitViewport(board) {
+export function resolveBoardUnitViewport(/** @type {any} */ board) {
   const unit = surfaceUnitForBoard(board ?? {});
   const w = Number(board?.device?.w ?? board?.w);
   const h = Number(board?.device?.h ?? board?.h);
@@ -34,7 +35,7 @@ export function resolveBoardUnitViewport(board) {
   };
 }
 
-function replacePxTokensToUnit(value, targetUnit, viewport) {
+function replacePxTokensToUnit(/** @type {any} */ value, /** @type {any} */ targetUnit, /** @type {any} */ viewport) {
   if (typeof value !== 'string' || !value || targetUnit === 'px') return value;
   return value.replace(PX_TOKEN_RE, (_match, rawNum) => {
     const num = Number(rawNum);
@@ -47,11 +48,11 @@ function replacePxTokensToUnit(value, targetUnit, viewport) {
 /**
  * 将实时 DOM 元素（如小程序预览容器 `wxa-runner` / Taro H5）的 `px` 样式转换为画板原生单位（`rpx`）。
  */
-export function adaptLiveElementForBoard(element, board) {
+export function adaptLiveElementForBoard(/** @type {any} */ element, /** @type {any} */ board) {
   if (!element || typeof element !== 'object' || element.isSurfaceNode) return element;
   const { unit, viewport } = resolveBoardUnitViewport(board);
   if (unit !== 'rpx') return element;
-  const nextStyles = {};
+  const nextStyles = /** @type {Record<string, any>} */ ({});
   if (element.styles && typeof element.styles === 'object') {
     for (const [prop, styleObj] of Object.entries(element.styles)) {
       if (!styleObj || typeof styleObj !== 'object') {
@@ -71,7 +72,7 @@ export function adaptLiveElementForBoard(element, board) {
   }
   const nextComputed = element.computed && typeof element.computed === 'object'
     ? Object.fromEntries(
-        Object.entries(element.computed).map(([prop, val]) => [
+        Object.entries(element.computed).map((/** @type {any} */ [prop, val]) => [
           prop,
           typeof val === 'string' ? replacePxTokensToUnit(val, unit, viewport) : val,
         ]),
@@ -88,10 +89,10 @@ export function adaptLiveElementForBoard(element, board) {
 /**
  * 将携带 `rpx / pt / dp / vp` 的样式补丁换算为浏览器 `CSS.supports()` 可识别的 `px`，仅用于活页预览帧。
  */
-export function adaptPatchForLiveDom(patch, board) {
+export function adaptPatchForLiveDom(/** @type {any} */ patch, /** @type {any} */ board) {
   if (!patch || typeof patch !== 'object') return patch;
   const { viewport } = resolveBoardUnitViewport(board);
-  const adapted = {};
+  const adapted = /** @type {Record<string, any>} */ ({});
   for (const [prop, rawVal] of Object.entries(patch)) {
     if (typeof rawVal !== 'string') {
       adapted[prop] = rawVal;
@@ -110,11 +111,11 @@ export function adaptPatchForLiveDom(patch, board) {
 /**
  * 将活页桥 `APPLY_STYLES` 返回的 `px` 结果还原为画板原生单位（`rpx` 等），保障修改单交付原单位给 AI。
  */
-export function restoreSurfaceUnitsInChanges(resultChanges = [], authoredPatch = {}, beforeChanges = [], board = null) {
+export function restoreSurfaceUnitsInChanges(/** @type {any} */ resultChanges = [], /** @type {any} */ authoredPatch = {}, /** @type {any} */ beforeChanges = [], /** @type {any} */ board = null) {
   const { unit, viewport } = resolveBoardUnitViewport(board);
   if (unit === 'px') return resultChanges;
-  const beforeByProp = new Map((beforeChanges ?? []).map(change => [change.prop, change]));
-  return (resultChanges ?? []).map(change => {
+  const beforeByProp = new Map((beforeChanges ?? []).map((/** @type {any} */ change) => [change.prop, change]));
+  return (resultChanges ?? []).map((/** @type {any} */ change) => {
     const hasAuthored = Object.hasOwn(authoredPatch ?? {}, change.prop) && authoredPatch[change.prop] !== null && authoredPatch[change.prop] !== '';
     const authoredValue = hasAuthored ? String(authoredPatch[change.prop]) : null;
     const prior = beforeByProp.get(change.prop);
@@ -137,11 +138,11 @@ const SURFACE_LENGTH_PROPS = new Set([
   'fontSize', 'lineHeight', 'letterSpacing',
 ]);
 
-function formatSurfaceNumber(value) {
+function formatSurfaceNumber(/** @type {any} */ value) {
   return String(Number(Number(value).toFixed(1)));
 }
 
-function normalizeSurfaceTokenValue(prop, value, unit) {
+function normalizeSurfaceTokenValue(/** @type {any} */ prop, /** @type {any} */ value, /** @type {any} */ unit) {
   if (typeof value === 'number' && Number.isFinite(value)) {
     return SURFACE_LENGTH_PROPS.has(prop) ? `${formatSurfaceNumber(value)}${unit}` : String(value);
   }
@@ -152,7 +153,7 @@ function normalizeSurfaceTokenValue(prop, value, unit) {
 /**
  * 为无 iframe 的离线 `uiTree` 控件节点构造与 `StyleInspector` 兼容的选中态载荷。
  */
-export function buildSurfaceNodeSelection(board, payload) {
+export function buildSurfaceNodeSelection(/** @type {any} */ board, /** @type {any} */ payload) {
   if (!board?.id || !payload || typeof payload !== 'object') return null;
   const surface = normalizeBoardSurface(board);
   const unit = payload.unit || surfaceUnitForBoard(board) || 'px';
@@ -162,7 +163,7 @@ export function buildSurfaceNodeSelection(board, payload) {
   if (!selector) return null;
 
   const bounds = payload.bounds && typeof payload.bounds === 'object' ? payload.bounds : null;
-  const computed = {};
+  const computed = /** @type {Record<string, any>} */ ({});
   const rawTokens = payload.styleTokens && typeof payload.styleTokens === 'object' ? payload.styleTokens : {};
   for (const [prop, rawVal] of Object.entries(rawTokens)) {
     const normalized = normalizeSurfaceTokenValue(prop, rawVal, unit);
@@ -175,7 +176,7 @@ export function buildSurfaceNodeSelection(board, payload) {
     if (Number.isFinite(bounds.h) && computed.height === undefined) computed.height = `${formatSurfaceNumber(bounds.h)}${unit}`;
   }
   const styles = Object.fromEntries(
-    Object.entries(computed).map(([prop, value]) => [prop, { inline: '', computed: value }]),
+    Object.entries(computed).map((/** @type {any} */ [prop, value]) => [prop, { inline: '', computed: value }]),
   );
   const rect = payload.rect && [payload.rect.x, payload.rect.y, payload.rect.w, payload.rect.h].every(Number.isFinite)
     ? { x: payload.rect.x, y: payload.rect.y, w: payload.rect.w, h: payload.rect.h }
@@ -213,7 +214,7 @@ export function buildSurfaceNodeSelection(board, payload) {
   };
 }
 
-export function surfacePageInfo(board, selection) {
+export function surfacePageInfo(/** @type {any} */ board, /** @type {any} */ selection) {
   const surface = normalizeBoardSurface(board ?? {});
   const unit = selection?.element?.unit || surfaceUnitForBoard(board ?? {});
   return {
@@ -229,9 +230,9 @@ export function surfacePageInfo(board, selection) {
   };
 }
 
-export function computeOfflineSurfaceChanges(beforeChanges = [], target, patch = {}, reset = false) {
+export function computeOfflineSurfaceChanges(/** @type {any} */ beforeChanges = [], /** @type {any} */ target, /** @type {any} */ patch = {}, reset = false) {
   if (reset) return [];
-  const nextMap = new Map((beforeChanges ?? []).map(change => [change.prop, change]));
+  const nextMap = new Map((beforeChanges ?? []).map((/** @type {any} */ change) => [change.prop, change]));
   for (const [prop, rawVal] of Object.entries(patch ?? {})) {
     if (rawVal === null || rawVal === undefined) {
       nextMap.delete(prop);
@@ -244,7 +245,7 @@ export function computeOfflineSurfaceChanges(beforeChanges = [], target, patch =
   return [...nextMap.values()];
 }
 
-export function pageInfo(board, frame) {
+export function pageInfo(/** @type {any} */ board, /** @type {any} */ frame) {
   const surface = normalizeBoardSurface(board ?? {});
   const unit = surfaceUnitForBoard(board ?? {});
   return {
@@ -259,7 +260,7 @@ export function pageInfo(board, frame) {
   };
 }
 
-export function selectionAt(targetFrame, targetKey, targetElement, targetBoardId, targetBoard = null) {
+export function selectionAt(/** @type {any} */ targetFrame, /** @type {any} */ targetKey, /** @type {any} */ targetElement, /** @type {any} */ targetBoardId, /** @type {any} */ targetBoard = null) {
   return {
     boardId: targetBoardId,
     key: targetKey,
@@ -270,7 +271,7 @@ export function selectionAt(targetFrame, targetKey, targetElement, targetBoardId
   };
 }
 
-export function groupChangesByRule(changes = [], fallbackPatch = {}) {
+export function groupChangesByRule(/** @type {any} */ changes = [], /** @type {any} */ fallbackPatch = {}) {
   const groups = new Map();
   for (const change of changes) {
     const key = `${change.ruleSelector ?? ''}\0${change.fallbackSignature ?? ''}`;
@@ -281,7 +282,7 @@ export function groupChangesByRule(changes = [], fallbackPatch = {}) {
   return groups;
 }
 
-export async function revertRemovedPageDrafts({
+export async function revertRemovedPageDrafts(/** @type {any} */ {
   removedByPage,
   bridges,
   boards,
@@ -297,11 +298,11 @@ export async function revertRemovedPageDrafts({
     if (appliedKey) {
       const groups = removedGroups?.length
         ? removedGroups
-        : [...removedSelectors].map(([selector, props]) => ({ selector, props, ruleSelector: null, fallbackSignature: null }));
+        : [...removedSelectors].map((/** @type {any} */ [selector, props]) => ({ selector, props, ruleSelector: null, fallbackSignature: null }));
       for (const frame of mountedFrames(bridges, page.sceneId)) {
         if (frame.state?.route !== page.route || frame.documentKey !== appliedKey) continue;
         for (const group of groups) {
-          const patch = Object.fromEntries(group.props.map(prop => [prop, null]));
+          const patch = Object.fromEntries(group.props.map((/** @type {any} */ prop) => [prop, null]));
           const isShared = Boolean(group.ruleSelector || group.fallbackSignature);
           const result = await frame.request(BRIDGE_COMMANDS.APPLY_STYLES, {
             selector: group.selector,
@@ -309,7 +310,7 @@ export async function revertRemovedPageDrafts({
             route: page.route,
             ...(group.ruleSelector ? { ruleSelector: group.ruleSelector } : {}),
             ...(group.fallbackSignature ? { fallbackSignature: group.fallbackSignature } : {}),
-          }).catch(() => null);
+          }).catch((/** @type {unknown} */ err) => { console.debug?.("[style-draft-helpers]", err); return null; });
           if (result?.element) onUpdateSelection(frame.documentKey, result.element, frame);
           if (isShared) {
             await broadcastSharedStylePatch({
@@ -336,7 +337,7 @@ export async function revertRemovedPageDrafts({
   }
 }
 
-export async function broadcastSharedStylePatch({
+export async function broadcastSharedStylePatch(/** @type {any} */ {
   bridges,
   boards,
   originSceneId,
@@ -363,8 +364,8 @@ export async function broadcastSharedStylePatch({
       ruleSelector,
       fallbackSignature,
       highlightShared: false,
-    }).catch(() => null);
-    if (collectScenes) {
+    }).catch((/** @type {unknown} */ err) => { console.debug?.("[style-draft-helpers]", err); return null; });
+    if (collectScenes && affectedScenes && openedZeroBoards) {
       if (bRes?.affectedCount > 0) {
         addedCount += bRes.affectedCount;
         affectedScenes.push(bId);
@@ -373,7 +374,7 @@ export async function broadcastSharedStylePatch({
       }
     }
   }
-  if (collectScenes) {
+  if (collectScenes && affectedScenes && openedZeroBoards) {
     // Include unopened same-service boards for delayed playback & Agent refresh
     for (const b of listBoards(boards)) {
       if (!affectedScenes.includes(b.id) && !openedZeroBoards.has(b.id) && (b.source?.service ?? null) === serviceId) {
@@ -384,10 +385,10 @@ export async function broadcastSharedStylePatch({
   return { addedCount, affectedScenes };
 }
 
-export function mergeRuleMetaIntoChanges(nextResultChanges = [], beforeChanges = [], editedProps, sharedInfo) {
+export function mergeRuleMetaIntoChanges(/** @type {any} */ nextResultChanges = [], /** @type {any} */ beforeChanges = [], /** @type {any} */ editedProps, /** @type {any} */ sharedInfo) {
   const isShared = Boolean(sharedInfo && (sharedInfo.mode === 'rule' || sharedInfo.mode === 'fallback'));
-  const priorByProp = new Map(beforeChanges.map(change => [change.prop, change]));
-  return nextResultChanges.map(change => {
+  const priorByProp = new Map(beforeChanges.map((/** @type {any} */ change) => [change.prop, change]));
+  return nextResultChanges.map((/** @type {any} */ change) => {
     if (editedProps.has(change.prop)) {
       return isShared ? {
         ...change,
@@ -404,18 +405,18 @@ export function mergeRuleMetaIntoChanges(nextResultChanges = [], beforeChanges =
   });
 }
 
-export function filterHistoryForNextDrafts(history, previousDrafts, nextDrafts) {
-  const keepStep = step => {
+export function filterHistoryForNextDrafts(/** @type {any} */ history, /** @type {any} */ previousDrafts, /** @type {any} */ nextDrafts) {
+  const keepStep = (/** @type {any} */ step) => {
     const prevEl = elementDraft(previousDrafts, step.page?.sceneId, step.target?.selector, step.page?.route);
     const nextEl = elementDraft(nextDrafts, step.page?.sceneId, step.target?.selector, step.page?.route);
     if (!prevEl && !nextEl) return true;
     const targetChanges = step.after?.changes?.length ? step.after.changes : (step.before?.changes ?? []);
-    return targetChanges.some(change => nextEl?.changes?.some(entry => entry.prop === change.prop));
+    return targetChanges.some((/** @type {any} */ change) => nextEl?.changes?.some((/** @type {any} */ entry) => entry.prop === change.prop));
   };
   return { undo: history.undo.filter(keepStep), redo: history.redo.filter(keepStep) };
 }
 
-export function buildUpdatedPageReplayList(updatedPages, bridges, appliedRef, ownersRef) {
+export function buildUpdatedPageReplayList(/** @type {any} */ updatedPages, /** @type {any} */ bridges, /** @type {any} */ appliedRef, /** @type {any} */ ownersRef) {
   const targets = [];
   for (const pageKey of updatedPages) {
     const [sceneId, route] = JSON.parse(pageKey);
@@ -430,7 +431,7 @@ export function buildUpdatedPageReplayList(updatedPages, bridges, appliedRef, ow
   return targets;
 }
 
-export async function runReplayOnFrame({
+export async function runReplayOnFrame(/** @type {any} */ {
   sceneId,
   targetFrame,
   savedRef,
@@ -450,7 +451,7 @@ export async function runReplayOnFrame({
   const documentKey = targetFrame.documentKey;
   const existingOwner = ownersRef.current.get(pageKey);
   if (existingOwner && existingOwner !== targetFrame.pageOwner) return;
-  const signature = JSON.stringify((page.elements ?? []).map(target => [target.selector, draftPatch(target)]));
+  const signature = JSON.stringify((page.elements ?? []).map((/** @type {any} */ target) => [target.selector, draftPatch(target)]));
   if (appliedRef.current.get(pageKey) === documentKey && appliedSigRef.current.get(pageKey) === signature) return;
   for (const target of page.elements) {
     if (targetFrame.documentKey !== documentKey || bridges.get(sceneId) !== targetFrame || targetFrame.state.route !== page.route) return;
@@ -476,7 +477,7 @@ export async function runReplayOnFrame({
   appliedSigRef.current.set(pageKey, signature);
 }
 
-export async function runApplyDraftState({
+export async function runApplyDraftState(/** @type {any} */ {
   page,
   target,
   value,
@@ -534,8 +535,8 @@ export async function runApplyDraftState({
         fallbackSignature: sharedMeta.fallbackSignature,
       });
     }
-    const valueByProp = new Map((value?.changes ?? []).map(change => [change.prop, change]));
-    changes = restoreSurfaceUnitsInChanges(result.changes ?? changes, patch, current?.changes ?? [], pageBoard).map(change => {
+    const valueByProp = new Map((value?.changes ?? []).map((/** @type {any} */ change) => [change.prop, change]));
+    changes = restoreSurfaceUnitsInChanges(result.changes ?? changes, patch, current?.changes ?? [], pageBoard).map((/** @type {any} */ change) => {
       const prev = valueByProp.get(change.prop);
       const ruleSelector = prev?.ruleSelector ?? sharedMeta?.ruleSelector;
       const fallbackSignature = prev?.fallbackSignature ?? sharedMeta?.fallbackSignature;

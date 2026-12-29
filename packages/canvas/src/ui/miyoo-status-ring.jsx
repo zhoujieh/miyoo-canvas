@@ -1,3 +1,4 @@
+// @ts-check
 import React from 'react';
 import { reducedMotion } from './motion';
 import './miyoo-status-ring.css';
@@ -21,11 +22,11 @@ export const STATUS_RING_VARIANTS = Object.freeze([
 const STATUS_SET = new Set(STATUS_RING_STATUSES);
 const VARIANT_SET = new Set(STATUS_RING_VARIANTS);
 
-export function normalizeStatusRingStatus(status) {
+export function normalizeStatusRingStatus(/** @type {any} */ status) {
   return STATUS_SET.has(status) ? status : 'idle';
 }
 
-export function normalizeStatusRingVariant(variant) {
+export function normalizeStatusRingVariant(/** @type {any} */ variant) {
   return VARIANT_SET.has(variant) ? variant : 'pill';
 }
 
@@ -34,7 +35,7 @@ export function normalizeStatusRingVariant(variant) {
  * 基于 `@property` 角度驱动的 4 段式丝绸 `conic-gradient` 渐变光环语言，通过粗细、4 段语义色彩与匀速流转区分状态，
  * 统一驱动悬浮球（pill）、展开容器细边（expanded）与统一头像气泡外环（pin），严禁叠加第二套光效或闪烁动画。
  */
-export function MiyooStatusRing({
+export function MiyooStatusRing(/** @type {any} */ {
   status = 'idle',
   variant = 'pill',
   size = null,

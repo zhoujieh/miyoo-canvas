@@ -1,9 +1,10 @@
+// @ts-check
 import { useSyncExternalStore } from 'react';
 import { isPageTokenError, projectUrl, refreshPageToken, withPageTokenHeaders } from '../canvas/project-path.mjs';
 import { prepareSlashCandidates } from './slash-command-model.mjs';
 
-const EMPTY_TURNS = Object.freeze([]);
-const EMPTY_LIST = Object.freeze([]);
+const EMPTY_TURNS = /** @type {readonly any[]} */ (Object.freeze([]));
+const EMPTY_LIST = /** @type {readonly any[]} */ (Object.freeze([]));
 const EMPTY_SLASH_CANDIDATES = prepareSlashCandidates();
 const TERMINAL_TURN_STATUSES = new Set([
   'replied', 'done', 'failed', 'error', 'returned', 'rejected', 'delivery_failed', 'cancelled', 'timeout',
@@ -23,7 +24,7 @@ const DEFAULT_CAPABILITIES = Object.freeze({
  * - 仅由阶段 ③ 会话卡内部消息区与拍板卡片订阅，严禁将高频流式输出放入 `<Workspace>` / `<Canvas>` 顶层 `useState`；
  * - 统一承载：`/api/threads` 场景对话流、高频流式文本增量、`miyoo_ask_user` SSE 拍板队列与 `/api/agent-capabilities` 预热缓存。
  */
-export function createCompanionStreamStore({
+export function createCompanionStreamStore(/** @type {any} */ {
   scheduleFrame = null,
   cancelFrame = null,
   fetchImpl = null,
@@ -31,6 +32,7 @@ export function createCompanionStreamStore({
   headerBuilder = withPageTokenHeaders,
 } = {}) {
   const listeners = new Set();
+  /** @type {any} */
   let snapshot = {
     turnsByScene: {},
     streamingByTurn: {},
@@ -40,17 +42,17 @@ export function createCompanionStreamStore({
     cropsByAnchorId: {},
   };
 
-  let rafHandle = null;
+  let rafHandle = /** @type {any} */ (null);
   let pendingStreamDeltas = new Map();
-  let capabilitiesPromise = null;
+  let capabilitiesPromise = /** @type {any} */ (null);
 
   const schedule = typeof scheduleFrame === 'function'
     ? scheduleFrame
-    : (cb => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(cb) : setTimeout(cb, 16)));
+    : ((/** @type {any} */ cb) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(cb) : setTimeout(cb, 16)));
   const cancel = typeof cancelFrame === 'function'
     ? cancelFrame
-    : (id => (typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame(id) : clearTimeout(id)));
-  const doFetch = (...args) => {
+    : ((/** @type {any} */ id) => (typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame(id) : clearTimeout(id)));
+  const doFetch = (/** @type {any[]} */ ...args) => {
     const fn = fetchImpl ?? (typeof globalThis.fetch === 'function' ? globalThis.fetch : null);
     if (!fn) return Promise.reject(new Error('当前环境不支持网络请求'));
     return fn(...args);
@@ -60,12 +62,12 @@ export function createCompanionStreamStore({
     for (const listener of listeners) listener();
   }
 
-  function setSnapshot(next) {
+  function setSnapshot(/** @type {any} */ next) {
     snapshot = next;
     emit();
   }
 
-  function isTurnAlreadyTerminal(turnId) {
+  function isTurnAlreadyTerminal(/** @type {any} */ turnId) {
     if (!turnId) return false;
     for (const turns of Object.values(snapshot.turnsByScene)) {
       if (!Array.isArray(turns)) continue;
@@ -78,7 +80,7 @@ export function createCompanionStreamStore({
   function flushPendingStream() {
     rafHandle = null;
     if (!pendingStreamDeltas.size) return;
-    const nextStreaming = { ...snapshot.streamingByTurn };
+    const nextStreaming = /** @type {Record<string, any>} */ ({ ...snapshot.streamingByTurn });
     let changed = false;
     for (const [turnId, patch] of pendingStreamDeltas.entries()) {
       if (TERMINAL_TURN_STATUSES.has(patch.status) || isTurnAlreadyTerminal(turnId)) {
@@ -110,7 +112,7 @@ export function createCompanionStreamStore({
     rafHandle = schedule(flushPendingStream);
   }
 
-  function pushStreamDelta(turnId, { delta = '', replaceText = null, progress, status } = {}) {
+  function pushStreamDelta(/** @type {any} */ turnId, /** @type {any} */ { delta = '', replaceText = null, progress, status } = {}) {
     if (!turnId) return;
     const existing = pendingStreamDeltas.get(turnId);
     if (replaceText !== null && replaceText !== undefined) {
@@ -133,16 +135,16 @@ export function createCompanionStreamStore({
     scheduleStreamFlush();
   }
 
-  function clearStreamTurn(turnId) {
+  function clearStreamTurn(/** @type {any} */ turnId) {
     if (!turnId) return;
     pendingStreamDeltas.delete(turnId);
     if (!Object.hasOwn(snapshot.streamingByTurn, turnId)) return;
-    const nextStreaming = { ...snapshot.streamingByTurn };
+    const nextStreaming = /** @type {Record<string, any>} */ ({ ...snapshot.streamingByTurn });
     delete nextStreaming[turnId];
     setSnapshot({ ...snapshot, streamingByTurn: nextStreaming });
   }
 
-  function upsertSceneTurns(sceneId, turns = [], { merge = false } = {}) {
+  function upsertSceneTurns(/** @type {any} */ sceneId, /** @type {any} */ turns = [], /** @type {any} */ { merge = false } = {}) {
     if (!sceneId) return;
     const incoming = Array.isArray(turns) ? turns.filter(Boolean) : [];
     const existing = merge ? (snapshot.turnsByScene[sceneId] ?? EMPTY_TURNS) : EMPTY_TURNS;
@@ -173,7 +175,7 @@ export function createCompanionStreamStore({
     });
   }
 
-  async function loadSceneThreads({
+  async function loadSceneThreads(/** @type {any} */ {
     sceneId,
     agentId = null,
     sessionId = null,
@@ -211,7 +213,7 @@ export function createCompanionStreamStore({
         headers: headerBuilder({}),
       });
       if (!response.ok) return snapshot.turnsByScene[sceneId] ?? EMPTY_TURNS;
-      const payload = await response.json().catch(() => null);
+      const payload = await response.json().catch((/** @type {unknown} */ err) => { console.debug?.('[companion-stream] 解析 JSON 失败', err); return null; });
       const turns = turnId
         ? (payload?.turn ? [payload.turn] : [])
         : (Array.isArray(payload?.turns) ? payload.turns : []);
@@ -220,7 +222,7 @@ export function createCompanionStreamStore({
     } catch {
       return snapshot.turnsByScene[sceneId] ?? EMPTY_TURNS;
     } finally {
-      const nextLoading = { ...snapshot.loadingSceneIds };
+      const nextLoading = /** @type {Record<string, any>} */ ({ ...snapshot.loadingSceneIds });
       delete nextLoading[sceneId];
       setSnapshot({ ...snapshot, loadingSceneIds: nextLoading });
     }
@@ -229,7 +231,7 @@ export function createCompanionStreamStore({
   /**
    * 消费服务端 SSE `event: thread-stream` 推送，经 rAF 合批实时驱动阶段 ③ 会话卡流式输出与进度更新。
    */
-  function applyThreadStreamEvent(event) {
+  function applyThreadStreamEvent(/** @type {any} */ event) {
     if (!event || typeof event !== 'object') return;
     const turnId = typeof event.turnId === 'string' && event.turnId.trim() ? event.turnId.trim() : null;
     if (!turnId) return;
@@ -248,7 +250,7 @@ export function createCompanionStreamStore({
       : null;
     if (sceneId) {
       const existing = snapshot.turnsByScene[sceneId] ?? EMPTY_TURNS;
-      const prevTurn = existing.find(t => t?.turnId === turnId) ?? null;
+      const prevTurn = existing.find((/** @type {any} */ t) => t?.turnId === turnId) ?? null;
       const messages = Array.isArray(event.delta) && event.delta.length
         ? event.delta
         : (prevTurn?.messages ?? EMPTY_LIST);
@@ -270,7 +272,7 @@ export function createCompanionStreamStore({
     }
   }
 
-  function setAnchorCrop(anchorId, cropRef) {
+  function setAnchorCrop(/** @type {any} */ anchorId, /** @type {any} */ cropRef) {
     if (!anchorId || !cropRef) return;
     setSnapshot({
       ...snapshot,
@@ -281,33 +283,33 @@ export function createCompanionStreamStore({
     });
   }
 
-  function getAnchorCrop(anchorId) {
+  function getAnchorCrop(/** @type {any} */ anchorId) {
     if (!anchorId) return null;
     return snapshot.cropsByAnchorId[anchorId] ?? null;
   }
 
-  function applyAskUserEvent(event) {
+  function applyAskUserEvent(/** @type {any} */ event) {
     if (!event || typeof event !== 'object') return;
     const type = event.type;
     if (type === 'snapshot') {
-      const list = Array.isArray(event.pending) ? event.pending.filter(item => item?.askId) : [];
+      const list = Array.isArray(event.pending) ? event.pending.filter((/** @type {any} */ item) => item?.askId) : [];
       setSnapshot({
         ...snapshot,
-        askUserQueue: list.map(item => ({ ...item, status: 'pending', submitting: false, error: '' })),
+        askUserQueue: list.map((/** @type {any} */ item) => ({ ...item, status: 'pending', submitting: false, error: '' })),
       });
       return;
     }
     if (type === 'created' && event.ask?.askId) {
-      const exists = snapshot.askUserQueue.some(item => item.askId === event.ask.askId);
+      const exists = snapshot.askUserQueue.some((/** @type {any} */ item) => item.askId === event.ask.askId);
       const entry = { ...event.ask, status: 'pending', submitting: false, error: '' };
       const nextQueue = exists
-        ? snapshot.askUserQueue.map(item => (item.askId === entry.askId ? { ...item, ...entry } : item))
+        ? snapshot.askUserQueue.map((/** @type {any} */ item) => (item.askId === entry.askId ? { ...item, ...entry } : item))
         : [...snapshot.askUserQueue, entry];
       setSnapshot({ ...snapshot, askUserQueue: nextQueue });
       return;
     }
     if (type === 'answered' && event.askId) {
-      const nextQueue = snapshot.askUserQueue.map(item => (
+      const nextQueue = snapshot.askUserQueue.map((/** @type {any} */ item) => (
         item.askId === event.askId
           ? {
               ...item,
@@ -325,7 +327,7 @@ export function createCompanionStreamStore({
       return;
     }
     if (type === 'expired' && event.askId) {
-      const nextQueue = snapshot.askUserQueue.map(item => (
+      const nextQueue = snapshot.askUserQueue.map((/** @type {any} */ item) => (
         item.askId === event.askId
           ? { ...item, status: 'expired', submitting: false }
           : item
@@ -334,18 +336,18 @@ export function createCompanionStreamStore({
     }
   }
 
-  function dismissAskUser(askId) {
+  function dismissAskUser(/** @type {any} */ askId) {
     if (!askId) return;
-    const nextQueue = snapshot.askUserQueue.filter(item => item.askId !== askId);
+    const nextQueue = snapshot.askUserQueue.filter((/** @type {any} */ item) => item.askId !== askId);
     if (nextQueue.length === snapshot.askUserQueue.length) return;
     setSnapshot({ ...snapshot, askUserQueue: nextQueue });
   }
 
-  async function submitAskUserAnswer(askId, { selectedIds = [], customText = '', cancelled = false } = {}, _retried = false) {
+  async function submitAskUserAnswer(/** @type {any} */ askId, /** @type {any} */ { selectedIds = [], customText = '', cancelled = false } = {}, _retried = false) {
     if (!askId) return { ok: false, message: '缺少拍板 ID' };
     setSnapshot({
       ...snapshot,
-      askUserQueue: snapshot.askUserQueue.map(item => (
+      askUserQueue: snapshot.askUserQueue.map((/** @type {any} */ item) => (
         item.askId === askId ? { ...item, submitting: true, error: '' } : item
       )),
     });
@@ -355,7 +357,7 @@ export function createCompanionStreamStore({
         headers: headerBuilder({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ selectedIds, customText, cancelled }),
       });
-      const data = await response.json().catch(() => ({}));
+      const data = await response.json().catch((/** @type {unknown} */ err) => { console.debug?.('[companion-stream] 解析 JSON 失败', err); return {}; });
       if (!_retried && isPageTokenError(response.status, data)) {
         const refreshed = await refreshPageToken({ fetchImpl: doFetch });
         if (refreshed) {
@@ -366,7 +368,7 @@ export function createCompanionStreamStore({
         const message = data?.message || '提交拍板结果失败';
         setSnapshot({
           ...snapshot,
-          askUserQueue: snapshot.askUserQueue.map(item => (
+          askUserQueue: snapshot.askUserQueue.map((/** @type {any} */ item) => (
             item.askId === askId ? { ...item, submitting: false, error: message } : item
           )),
         });
@@ -378,7 +380,7 @@ export function createCompanionStreamStore({
       const message = '网络异常，提交拍板结果失败';
       setSnapshot({
         ...snapshot,
-        askUserQueue: snapshot.askUserQueue.map(item => (
+        askUserQueue: snapshot.askUserQueue.map((/** @type {any} */ item) => (
           item.askId === askId ? { ...item, submitting: false, error: message } : item
         )),
       });
@@ -389,7 +391,7 @@ export function createCompanionStreamStore({
   /**
    * 预热本机 Skill / MCP 能力清单缓存；公网评审模式严格跳过且不发起请求。
    */
-  async function prewarmCapabilities({ isPublicReview = false, force = false } = {}) {
+  async function prewarmCapabilities(/** @type {any} */ { isPublicReview = false, force = false } = {}) {
     if (isPublicReview) {
       if (snapshot.capabilities !== DEFAULT_CAPABILITIES) {
         setSnapshot({ ...snapshot, capabilities: DEFAULT_CAPABILITIES });
@@ -410,7 +412,7 @@ export function createCompanionStreamStore({
           method: 'GET',
           headers: headerBuilder({}),
         });
-        const data = await response.json().catch(() => ({}));
+        const data = await response.json().catch((/** @type {unknown} */ err) => { console.debug?.('[companion-stream] 解析 JSON 失败', err); return {}; });
         if (!response.ok || data.ok === false) {
           const nextCaps = {
             loaded: true,
@@ -475,7 +477,7 @@ export function createCompanionStreamStore({
   }
 
   return {
-    subscribe(listener) {
+    subscribe(/** @type {any} */ listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
@@ -501,7 +503,7 @@ export function createCompanionStreamStore({
  * - 若拍板项携带 `sceneId` / `boardId` / `agentId` 任一归属字段，必须命中当前场景、场景内画板或当前活跃 Agent；
  * - 若为极简无归属拍板项（仅 `turnId`），优先按 `focusTurnId` 或当前场景已加载的 `sceneTurnIds` 对齐。
  */
-export function isAskVisibleForScene(ask, {
+export function isAskVisibleForScene(/** @type {any} */ ask, /** @type {any} */ {
   sceneId = null,
   sceneBoardIds = null,
   agentId = null,
@@ -532,7 +534,7 @@ export function isAskVisibleForScene(ask, {
 
 export const companionStreamStore = createCompanionStreamStore();
 
-export function useCompanionStreamStore(selector = state => state, store = companionStreamStore) {
+export function useCompanionStreamStore(selector = (/** @type {any} */ state) => state, store = companionStreamStore) {
   return useSyncExternalStore(
     store.subscribe,
     () => selector(store.getSnapshot()),

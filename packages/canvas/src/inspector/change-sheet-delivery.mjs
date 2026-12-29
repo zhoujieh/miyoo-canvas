@@ -1,10 +1,11 @@
+// @ts-check
 import {
   CHANGE_STATUS,
   DELIVERY_PHASE,
   isOpenChangeItem,
 } from './change-sheet-state.mjs';
 
-export function resolveTargetBinding(bindings, { projectId, serviceId = null, sceneId = null } = {}) {
+export function resolveTargetBinding(/** @type {any} */ bindings, /** @type {any} */ { projectId, serviceId = null, sceneId = null } = {}) {
   if (!bindings || typeof bindings !== 'object') {
     return { ok: false, reason: 'unbound', message: '当前项目未配置 Agent 绑定' };
   }
@@ -52,22 +53,22 @@ export function resolveTargetBinding(bindings, { projectId, serviceId = null, sc
  * - 旧「已处理」且无新增/补评的条目不误发；
  * - 返修时仅发新增待改项或 revision > deliveredRevision 的未验证返修项。
  */
-export function selectDeliverableItems(state) {
+export function selectDeliverableItems(/** @type {any} */ state) {
   const rawItems = Array.isArray(state) ? state : (state?.items ?? []);
-  const openItems = rawItems.filter(item =>
+  const openItems = rawItems.filter((/** @type {any} */ item) =>
     isOpenChangeItem(item)
     && item.anchorState !== 'orphaned'
     && item.anchorState !== 'missing');
-  const hasPriorDelivery = openItems.some(item => (item.deliveredRevision ?? 0) > 0);
+  const hasPriorDelivery = openItems.some((/** @type {any} */ item) => (item.deliveredRevision ?? 0) > 0);
   if (!hasPriorDelivery) {
-    return openItems.filter(item => {
+    return openItems.filter((/** @type {any} */ item) => {
       const rev = item.revision ?? 1;
       const pendingRev = item.pendingDeliveredRevision ?? 0;
       if (item.activeBatchId && pendingRev >= rev && !item.hasUnverifiedFollowUp) return false;
       return item.status === CHANGE_STATUS.PENDING;
     });
   }
-  return openItems.filter(item => {
+  return openItems.filter((/** @type {any} */ item) => {
     const rev = item.revision ?? 1;
     const pendingRev = item.pendingDeliveredRevision ?? 0;
     const deliveredRev = item.deliveredRevision ?? 0;
@@ -78,14 +79,14 @@ export function selectDeliverableItems(state) {
   });
 }
 
-export function buildAgentDeliveryPayload(state, { batchId, generatedAt = new Date().toISOString() } = {}) {
+export function buildAgentDeliveryPayload(/** @type {any} */ state, /** @type {any} */ { batchId, generatedAt = new Date().toISOString() } = {}) {
   const deliverable = selectDeliverableItems(state);
   return {
     schema: 'miyoo-change-batch/1',
     projectId: state.projectId,
     batchId,
     generatedAt,
-    items: deliverable.map(item => ({
+    items: deliverable.map((/** @type {any} */ item) => ({
       id: item.id,
       kind: item.kind,
       revision: item.revision ?? 1,
@@ -114,17 +115,17 @@ export function buildAgentDeliveryPayload(state, { batchId, generatedAt = new Da
         : {
             text: item.text ?? item.summary ?? '',
             author: item.author ?? null,
-            attachments: (item.attachments ?? []).map(att => ({
+            attachments: (item.attachments ?? []).map((/** @type {any} */ att) => ({
               id: att.id,
               kind: att.kind,
               name: att.name,
             })),
-            replies: (item.replies ?? []).map(reply => ({
+            replies: (item.replies ?? []).map((/** @type {any} */ reply) => ({
               id: reply.id,
               author: reply.author,
               text: reply.text,
               createdAt: reply.createdAt,
-              attachments: (reply['x-attachments'] ?? []).map(att => ({
+              attachments: (reply['x-attachments'] ?? []).map((/** @type {any} */ att) => ({
                 id: att.id,
                 kind: att.kind,
                 name: att.name,
@@ -135,7 +136,7 @@ export function buildAgentDeliveryPayload(state, { batchId, generatedAt = new Da
   };
 }
 
-export function beginAgentDelivery(state, {
+export function beginAgentDelivery(/** @type {any} */ state, /** @type {any} */ {
   projectId,
   bindings,
   batchId,
@@ -198,9 +199,9 @@ export function beginAgentDelivery(state, {
 
   const resolvedBatchId = batchId || `batch-${Date.now()}`;
   const payload = buildAgentDeliveryPayload(state, { batchId: resolvedBatchId, generatedAt: now });
-  const targetIds = new Set(deliverable.map(item => item.id));
+  const targetIds = new Set(deliverable.map((/** @type {any} */ item) => item.id));
 
-  const nextItems = state.items.map(item => (
+  const nextItems = state.items.map((/** @type {any} */ item) => (
     targetIds.has(item.id)
       ? {
           ...item,
@@ -235,7 +236,7 @@ export function beginAgentDelivery(state, {
   };
 }
 
-export function completeAgentDeliveryAttempt(state, {
+export function completeAgentDeliveryAttempt(/** @type {any} */ state, /** @type {any} */ {
   batchId,
   ok,
   reason = null,
@@ -247,7 +248,7 @@ export function completeAgentDeliveryAttempt(state, {
   }
 
   if (!ok) {
-    const rolledBack = state.items.map(item => {
+    const rolledBack = state.items.map((/** @type {any} */ item) => {
       if (item.activeBatchId !== batchId) return item;
       return {
         ...item,
@@ -286,7 +287,7 @@ export function completeAgentDeliveryAttempt(state, {
   };
 }
 
-export function applyAgentAck(state, {
+export function applyAgentAck(/** @type {any} */ state, /** @type {any} */ {
   projectId,
   batchId,
   agentId,
@@ -300,7 +301,7 @@ export function applyAgentAck(state, {
   }
 
   let ackedCount = 0;
-  const items = state.items.map(item => {
+  const items = state.items.map((/** @type {any} */ item) => {
     if (item.activeBatchId !== batchId || item.status === CHANGE_STATUS.VERIFIED) return item;
     ackedCount += 1;
     return {
@@ -332,7 +333,7 @@ export function applyAgentAck(state, {
   };
 }
 
-export function applyAgentReport(state, {
+export function applyAgentReport(/** @type {any} */ state, /** @type {any} */ {
   projectId,
   batchId,
   agentId,
@@ -340,14 +341,14 @@ export function applyAgentReport(state, {
   now = new Date().toISOString(),
 } = {}) {
   if (projectId && projectId !== state.projectId) {
-    return { ok: false, reason: 'project_mismatch', ignored: results.map(r => r.id), state };
+    return { ok: false, reason: 'project_mismatch', ignored: results.map((/** @type {any} */ r) => r.id), state };
   }
 
-  const byId = new Map(results.map(entry => [entry.id, entry]));
-  const applied = [];
-  const ignored = [];
+  const byId = new Map(results.map((/** @type {any} */ entry) => [entry.id, entry]));
+  const applied = /** @type {any[]} */ ([]);
+  const ignored = /** @type {any[]} */ ([]);
 
-  const items = state.items.map(item => {
+  const items = state.items.map((/** @type {any} */ item) => {
     const report = byId.get(item.id);
     if (!report) return item;
 
@@ -398,7 +399,7 @@ export function applyAgentReport(state, {
   return { ok: applied.length > 0, applied, ignored, state: nextState };
 }
 
-export function pickEffectiveLatestBatch(batches = []) {
+export function pickEffectiveLatestBatch(/** @type {any} */ batches = []) {
   for (let idx = batches.length - 1; idx >= 0; idx -= 1) {
     const batch = batches[idx];
     if (!batch) continue;

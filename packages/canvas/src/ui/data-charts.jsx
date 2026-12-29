@@ -1,22 +1,23 @@
+// @ts-check
 import React, { useMemo, useState } from 'react';
 import { AnimatePresence, MOTION_DURATION, MOTION_EASE, motion, useReducedMotion } from './motion';
 import './data-charts.css';
 
 const DEFAULT_TONE_ORDER = ['baseline', 'target', 'current', 'accent', 'muted'];
 
-function resolveTone(tone, index) {
+function resolveTone(/** @type {any} */ tone, /** @type {any} */ index) {
   if (typeof tone === 'string' && DEFAULT_TONE_ORDER.includes(tone)) return tone;
   return DEFAULT_TONE_ORDER[index % DEFAULT_TONE_ORDER.length];
 }
 
-function formatNum(value) {
+function formatNum(/** @type {any} */ value) {
   if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
   if (Math.abs(value) >= 1000) return value.toLocaleString('zh-CN', { maximumFractionDigits: 1 });
   return Number.isInteger(value) ? String(value) : value.toFixed(1);
 }
 
-function niceScale(values) {
-  const positives = values.filter(v => typeof v === 'number' && Number.isFinite(v) && v > 0);
+function niceScale(/** @type {any} */ values) {
+  const positives = values.filter((/** @type {any} */ v) => typeof v === 'number' && Number.isFinite(v) && v > 0);
   const raw = positives.length ? Math.max(...positives) : 1;
   const exp = Math.floor(Math.log10(raw));
   const base = 10 ** exp;
@@ -28,7 +29,7 @@ function niceScale(values) {
   return { maxVal, ticks };
 }
 
-function topRoundedRectPath(x, y, w, h, radius) {
+function topRoundedRectPath(/** @type {any} */ x, /** @type {any} */ y, /** @type {any} */ w, /** @type {any} */ h, /** @type {any} */ radius) {
   const safeH = Math.max(h, 1);
   const r = Math.min(radius, w / 2, safeH);
   const bottom = y + safeH;
@@ -44,17 +45,17 @@ function topRoundedRectPath(x, y, w, h, radius) {
   ].join(' ');
 }
 
-function estimateLabelWidth(labels, minW = 76, maxW = 112) {
-  const maxChars = labels.reduce((acc, label) => Math.max(acc, Math.min(10, String(label ?? '').length)), 4);
+function estimateLabelWidth(/** @type {any} */ labels, minW = 76, maxW = 112) {
+  const maxChars = labels.reduce((/** @type {any} */ acc, /** @type {any} */ label) => Math.max(acc, Math.min(10, String(label ?? '').length)), 4);
   return Math.max(minW, Math.min(maxW, Math.round(maxChars * 11 + 14)));
 }
 
-function deriveDetailRows(chart) {
+function deriveDetailRows(/** @type {any} */ chart) {
   if (Array.isArray(chart?.detailRows) && chart.detailRows.length > 0) {
     return chart.detailRows;
   }
   if (Array.isArray(chart?.items) && chart.items.length > 0) {
-    return chart.items.map(item => ({
+    return chart.items.map((/** @type {any} */ item) => ({
       维度: item.label,
       数值: item.value,
       ...(item.share !== undefined ? { 占比: `${formatNum(item.share)}%` } : {}),
@@ -62,8 +63,8 @@ function deriveDetailRows(chart) {
     }));
   }
   if (Array.isArray(chart?.categories) && Array.isArray(chart?.series) && chart.series.length > 0) {
-    return chart.categories.map((cat, idx) => {
-      const row = { 维度: cat };
+    return chart.categories.map((/** @type {any} */ cat, /** @type {any} */ idx) => {
+      const row = /** @type {Record<string, any>} */ ({ 维度: cat });
       for (const s of chart.series) row[s.name] = s.values?.[idx] ?? '—';
       return row;
     });
@@ -71,7 +72,7 @@ function deriveDetailRows(chart) {
   return [];
 }
 
-function ChartLegend({ series }) {
+function ChartLegend(/** @type {any} */ { series }) {
   if (!Array.isArray(series) || series.length < 2) return null;
   return (
     <div className="ui-chart-legend" role="list" aria-label="图例">
@@ -88,7 +89,7 @@ function ChartLegend({ series }) {
   );
 }
 
-function ChartTooltip({ active }) {
+function ChartTooltip(/** @type {any} */ { active }) {
   if (!active) return null;
   const xPct = Math.max(4, Math.min(96, Number.isFinite(active.xPct) ? active.xPct : 50));
   const yPct = Math.max(4, Math.min(96, Number.isFinite(active.yPct) ? active.yPct : 30));
@@ -102,7 +103,7 @@ function ChartTooltip({ active }) {
       data-testid="chart-tooltip"
       data-align-x={alignX}
       data-place-y={placeY}
-      style={{ '--chart-tip-x': `${xPct.toFixed(1)}%`, '--chart-tip-y': `${yPct.toFixed(1)}%` }}
+      style={/** @type {any} */ ({ '--chart-tip-x': `${xPct.toFixed(1)}%`, '--chart-tip-y': `${yPct.toFixed(1)}%` })}
     >
       <div className="ui-chart-tooltip-head">
         {active.tone && <span className={`ui-chart-legend-swatch ui-chart-tone-${active.tone}`} aria-hidden="true" />}
@@ -114,9 +115,9 @@ function ChartTooltip({ active }) {
   );
 }
 
-function ChartDetailTable({ rows }) {
+function ChartDetailTable(/** @type {any} */ { rows }) {
   const columns = useMemo(() => {
-    const keys = [];
+    const keys = /** @type {any[]} */ ([]);
     for (const row of rows) {
       for (const key of Object.keys(row)) {
         if (!keys.includes(key)) keys.push(key);
@@ -134,7 +135,7 @@ function ChartDetailTable({ rows }) {
           </tr>
         </thead>
         <tbody>
-          {rows.map((row, idx) => (
+          {rows.map((/** @type {any} */ row, /** @type {any} */ idx) => (
             <tr key={idx}>
               {columns.map(col => (
                 <td key={col}>{row[col] !== undefined ? String(row[col]) : '—'}</td>
@@ -147,13 +148,13 @@ function ChartDetailTable({ rows }) {
   );
 }
 
-function ComparisonBarSvg({ categories, series, title, onHover }) {
+function ComparisonBarSvg(/** @type {any} */ { categories, series, title, onHover }) {
   const w = 520;
   const h = 212;
   const pad = { top: 16, right: 12, bottom: 32, left: 40 };
   const plotW = w - pad.left - pad.right;
   const plotH = h - pad.top - pad.bottom;
-  const allValues = series.flatMap(s => (Array.isArray(s.values) ? s.values : []));
+  const allValues = series.flatMap((/** @type {any} */ s) => (Array.isArray(s.values) ? s.values : []));
   const { maxVal, ticks } = niceScale(allValues);
   const groupCount = Math.max(categories.length, 1);
   const seriesCount = Math.max(series.length, 1);
@@ -173,12 +174,12 @@ function ComparisonBarSvg({ categories, series, title, onHover }) {
           </g>
         );
       })}
-      {categories.map((cat, cIdx) => {
+      {categories.map((/** @type {any} */ cat, /** @type {any} */ cIdx) => {
         const clusterW = seriesCount * barW + (seriesCount - 1) * barGap;
         const startX = pad.left + cIdx * groupW + (groupW - clusterW) / 2;
         return (
           <g key={`${cat}-${cIdx}`}>
-            {series.map((s, sIdx) => {
+            {series.map((/** @type {any} */ s, /** @type {any} */ sIdx) => {
               const rawVal = Number(s.values?.[cIdx] ?? 0);
               const val = Number.isFinite(rawVal) ? Math.max(0, rawVal) : 0;
               const barH = (val / maxVal) * plotH;
@@ -217,19 +218,19 @@ function ComparisonBarSvg({ categories, series, title, onHover }) {
   );
 }
 
-function TrendLineSvg({ categories, series, launchMarker, title, onHover }) {
+function TrendLineSvg(/** @type {any} */ { categories, series, launchMarker, title, onHover }) {
   const w = 520;
   const h = 216;
   const pad = { top: 28, right: 16, bottom: 32, left: 40 };
   const plotW = w - pad.left - pad.right;
   const plotH = h - pad.top - pad.bottom;
-  const allValues = series.flatMap(s => (Array.isArray(s.values) ? s.values : []));
+  const allValues = series.flatMap((/** @type {any} */ s) => (Array.isArray(s.values) ? s.values : []));
   const { maxVal, ticks } = niceScale(allValues);
   const count = Math.max(categories.length, 1);
-  const xFor = idx => (count === 1 ? pad.left + plotW / 2 : pad.left + (idx / (count - 1)) * plotW);
-  const yFor = val => pad.top + plotH - (Math.max(0, Number.isFinite(val) ? val : 0) / maxVal) * plotH;
+  const xFor = (/** @type {any} */ idx) => (count === 1 ? pad.left + plotW / 2 : pad.left + (idx / (count - 1)) * plotW);
+  const yFor = (/** @type {any} */ val) => pad.top + plotH - (Math.max(0, Number.isFinite(val) ? val : 0) / maxVal) * plotH;
   const markerIdx = launchMarker
-    ? categories.findIndex(cat => cat === launchMarker || cat.includes(launchMarker))
+    ? categories.findIndex((/** @type {any} */ cat) => cat === launchMarker || cat.includes(launchMarker))
     : -1;
   const markerX = launchMarker
     ? (markerIdx >= 0 ? xFor(markerIdx) : pad.left + plotW / 2)
@@ -258,17 +259,17 @@ function TrendLineSvg({ categories, series, launchMarker, title, onHover }) {
           <text className="ui-chart-launch-label" x={markerPillX + markerLabelW / 2} y={16} textAnchor="middle">{launchMarker}</text>
         </g>
       )}
-      {series.map((s, sIdx) => {
+      {series.map((/** @type {any} */ s, /** @type {any} */ sIdx) => {
         const tone = resolveTone(s.tone, sIdx);
-        const pts = categories.map((cat, idx) => {
+        const pts = categories.map((/** @type {any} */ cat, /** @type {any} */ idx) => {
           const val = Number(s.values?.[idx] ?? 0);
           return { x: xFor(idx), y: yFor(val), val, cat };
         });
-        const d = pts.map((pt, idx) => `${idx === 0 ? 'M' : 'L'}${pt.x.toFixed(1)},${pt.y.toFixed(1)}`).join(' ');
+        const d = pts.map((/** @type {any} */ pt, /** @type {any} */ idx) => `${idx === 0 ? 'M' : 'L'}${pt.x.toFixed(1)},${pt.y.toFixed(1)}`).join(' ');
         return (
           <g key={`${s.name}-${sIdx}`}>
             {pts.length > 0 && <path className={`ui-chart-line-path ui-chart-tone-${tone}`} d={d} fill="none" />}
-            {pts.map((pt, idx) => {
+            {pts.map((/** @type {any} */ pt, /** @type {any} */ idx) => {
               const tip = {
                 title: `${pt.cat} · ${s.name}`,
                 value: formatNum(pt.val),
@@ -304,7 +305,7 @@ function TrendLineSvg({ categories, series, launchMarker, title, onHover }) {
           </g>
         );
       })}
-      {categories.map((cat, idx) => {
+      {categories.map((/** @type {any} */ cat, /** @type {any} */ idx) => {
         const isLast = idx === count - 1;
         const nearLast = !isLast && (count - 1 - idx) < Math.ceil(labelStep * 0.75);
         if (nearLast || (!isLast && idx % labelStep !== 0)) return null;
@@ -318,18 +319,18 @@ function TrendLineSvg({ categories, series, launchMarker, title, onHover }) {
   );
 }
 
-function DistributionBarSvg({ items, title, onHover }) {
+function DistributionBarSvg(/** @type {any} */ { items, title, onHover }) {
   const rowH = 34;
   const w = 520;
   const h = Math.max(52, items.length * rowH + 12);
-  const labelW = estimateLabelWidth(items.map(item => item.label), 76, 108);
+  const labelW = estimateLabelWidth(items.map((/** @type {any} */ item) => item.label), 76, 108);
   const rightW = 92;
   const barAreaW = w - labelW - rightW;
-  const { maxVal } = niceScale(items.flatMap(item => [item.value, item.baselineValue].filter(v => Number.isFinite(v))));
+  const { maxVal } = niceScale(items.flatMap((/** @type {any} */ item) => [item.value, item.baselineValue].filter(v => Number.isFinite(v))));
 
   return (
     <svg className="ui-chart-svg" viewBox={`0 0 ${w} ${h}`} role="img" aria-label={title} data-chart-kind="distribution-bar">
-      {items.map((item, idx) => {
+      {items.map((/** @type {any} */ item, /** @type {any} */ idx) => {
         const y = 6 + idx * rowH;
         const barH = 12;
         const barY = y + (rowH - barH) / 2;
@@ -383,20 +384,20 @@ function DistributionBarSvg({ items, title, onHover }) {
   );
 }
 
-function FunnelSvg({ items, title, onHover }) {
+function FunnelSvg(/** @type {any} */ { items, title, onHover }) {
   const rowH = 38;
   const w = 520;
   const h = Math.max(60, items.length * rowH + 12);
-  const labelW = estimateLabelWidth(items.map(item => item.label), 84, 108);
+  const labelW = estimateLabelWidth(items.map((/** @type {any} */ item) => item.label), 84, 108);
   const rightW = 108;
   const stageMaxW = w - labelW - rightW;
   const centerX = labelW + stageMaxW / 2;
-  const maxVal = Math.max(...items.map(item => Math.max(0, item.value)), 1);
+  const maxVal = Math.max(...items.map((/** @type {any} */ item) => Math.max(0, item.value)), 1);
   const stepOpacities = [0.94, 0.78, 0.64, 0.52, 0.42];
 
   return (
     <svg className="ui-chart-svg" viewBox={`0 0 ${w} ${h}`} role="img" aria-label={title} data-chart-kind="funnel">
-      {items.map((item, idx) => {
+      {items.map((/** @type {any} */ item, /** @type {any} */ idx) => {
         const y = 6 + idx * rowH;
         const barH = 26;
         const topRatio = Math.max(0.18, Math.max(0, item.value) / maxVal);
@@ -452,8 +453,8 @@ function FunnelSvg({ items, title, onHover }) {
 /**
  * 受控通用原生 SVG 数据图表组件（唯一允许内联 SVG 图表图元的 UI 出口，不含任何手写图标）。
  */
-export function DataChart({ chart }) {
-  const [hoverInfo, setHoverInfo] = useState(null);
+export function DataChart(/** @type {any} */ { chart }) {
+  const [hoverInfo, setHoverInfo] = useState(/** @type {any} */ (null));
   const [showTable, setShowTable] = useState(false);
   const reduced = Boolean(useReducedMotion());
   const detailRows = useMemo(() => deriveDetailRows(chart), [chart]);
@@ -463,7 +464,7 @@ export function DataChart({ chart }) {
   const categories = Array.isArray(chart.categories) ? chart.categories : [];
   const series = Array.isArray(chart.series) ? chart.series : [];
   const items = Array.isArray(chart.items) ? chart.items : [];
-  const hasSeriesData = categories.length > 0 && series.some(s => Array.isArray(s.values) && s.values.length > 0);
+  const hasSeriesData = categories.length > 0 && series.some((/** @type {any} */ s) => Array.isArray(s.values) && s.values.length > 0);
   const hasItemsData = items.length > 0;
 
   let body = null;

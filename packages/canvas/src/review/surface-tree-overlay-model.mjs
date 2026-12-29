@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * 原生 App / 小程序离线控件树叠加层纯模型（零 iframe、零模拟器开销）。
  * 基于 @miyoo/schema/ui-node-tree 空间网格索引实现悬停高亮、精准拾取与标准锚点载荷构造。
@@ -20,7 +21,7 @@ import {
 
 const treeSessionCache = new WeakMap();
 
-function resolveViewport(board, tree, explicitViewport) {
+function resolveViewport(/** @type {any} */ board, /** @type {any} */ tree, /** @type {any} */ explicitViewport) {
   const w = Number.isFinite(explicitViewport?.w ?? explicitViewport?.width)
     ? Number(explicitViewport.w ?? explicitViewport.width)
     : Number.isFinite(board?.device?.w ?? board?.w)
@@ -53,7 +54,7 @@ function resolveViewport(board, tree, explicitViewport) {
 /**
  * 将任意端单位（`px/rpx/pt/dp/vp`）的控件边界换算到画板逻辑 `px` 视口矩形。
  */
-export function toViewportPxRect(bounds, fromUnit = 'px', viewport = null) {
+export function toViewportPxRect(/** @type {any} */ bounds, fromUnit = 'px', /** @type {any} */ viewport = null) {
   if (!bounds || typeof bounds !== 'object') return { x: 0, y: 0, w: 0, h: 0 };
   const x = Number(bounds.x ?? 0);
   const y = Number(bounds.y ?? 0);
@@ -71,7 +72,7 @@ export function toViewportPxRect(bounds, fromUnit = 'px', viewport = null) {
 /**
  * 创建并缓存画板级控件树命中会话（按原始 `uiTree` 引用与视口尺寸复用空间网格索引）。
  */
-export function createSurfaceTreeSession(board, options = {}) {
+export function createSurfaceTreeSession(/** @type {any} */ board, /** @type {any} */ options = {}) {
   const rawTree = options.uiTree ?? board?.source?.uiTree ?? null;
   if (!rawTree || typeof rawTree !== 'object') return null;
 
@@ -121,7 +122,7 @@ export function createSurfaceTreeSession(board, options = {}) {
 /**
  * 基于逻辑 `px` 坐标执行零开销控件树点命中，返回命中节点与其视口逻辑 `px` 矩形。
  */
-export function hitTestSurfacePoint(session, xPx, yPx) {
+export function hitTestSurfacePoint(/** @type {any} */ session, /** @type {any} */ xPx, /** @type {any} */ yPx) {
   if (!session?.index || !Number.isFinite(xPx) || !Number.isFinite(yPx)) return null;
   const node = hitTestUiNodeTree(session.index, xPx, yPx, {
     unit: 'px',
@@ -134,7 +135,7 @@ export function hitTestSurfacePoint(session, xPx, yPx) {
   };
 }
 
-function buildFallbackSelector(node) {
+function buildFallbackSelector(/** @type {any} */ node) {
   if (node.testId) return `[data-testid="${node.testId}"]`;
   if (node.accessibilityId) return `[accessibility-id="${node.accessibilityId}"]`;
   const loc = node.nativeLocator;
@@ -148,9 +149,9 @@ function buildFallbackSelector(node) {
   return node.nodeId;
 }
 
-const clamp01 = value => sharedClamp01(value, 0);
+const clamp01 = (/** @type {any} */ value) => sharedClamp01(value, 0);
 
-function normalizeSourceRefRecord(sourceRef) {
+function normalizeSourceRefRecord(/** @type {any} */ sourceRef) {
   if (!sourceRef) return null;
   if (typeof sanitizeSourceRef === 'function') {
     const cleaned = sanitizeSourceRef(sourceRef);
@@ -162,7 +163,7 @@ function normalizeSourceRefRecord(sourceRef) {
 /**
  * 将命中控件节点转换为标准化的选中/批注载荷（含 `surfaceKind`、`unit`、`nativeLocator`、`sourceRef` 与归一化 `anchor`）。
  */
-export function buildSurfaceNodePayload(session, node, { boardId, sceneTitle, route, pointPx } = {}) {
+export function buildSurfaceNodePayload(/** @type {any} */ session, /** @type {any} */ node, /** @type {any} */ { boardId, sceneTitle, route, pointPx } = {}) {
   if (!session || !node) return null;
   const unit = node.unit || session.unit || 'px';
   const rect = toViewportPxRect(node.bounds, unit, session.viewport);
@@ -200,6 +201,7 @@ export function buildSurfaceNodePayload(session, node, { boardId, sceneTitle, ro
       sourceRef,
     },
   };
+  /** @type {any} */
   let anchor = rawAnchor;
   try {
     anchor = normalizeElementAnchor(rawAnchor) ?? rawAnchor;
@@ -241,7 +243,7 @@ export function buildSurfaceNodePayload(session, node, { boardId, sceneTitle, ro
 /**
  * 格式化控件叠加层角标文案，如 `Button · 120×44 pt · OrderView.swift:42`。
  */
-export function formatSurfaceNodeBadge(node, unit = 'px') {
+export function formatSurfaceNodeBadge(/** @type {any} */ node, unit = 'px') {
   if (!node) return '';
   const parts = [node.role || node.nodeId];
   const w = Number.isFinite(node.bounds?.w) ? Math.round(node.bounds.w * 10) / 10 : 0;

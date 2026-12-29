@@ -1,3 +1,4 @@
+// @ts-check
 import React from 'react';
 import { Button } from './controls';
 import { Glyph, SceneWorkingArcSvg } from './icons';
@@ -10,7 +11,7 @@ import './loading-overlay.css';
  * - 支持 loading / error 双态，复用 SceneWorkingArcSvg 渐隐弧 Spinner 并遵守 prefers-reduced-motion；
  * - 通过 ui/motion 的 Presence 实现平滑淡入淡出过渡，零硬编码色值、零边框线条。
  */
-export function LoadingOverlay({
+export function LoadingOverlay(/** @type {any} */ {
   visible = false,
   title = '',
   detail = '',
@@ -36,7 +37,7 @@ export function LoadingOverlay({
       data-testid={testId}
       role={isError ? 'alert' : 'status'}
       aria-live={isError ? 'assertive' : 'polite'}
-      onPointerDown={event => event.stopPropagation()}
+      onPointerDown={(/** @type {any} */ event) => event.stopPropagation()}
     >
       {isError ? (
         <span className="ui-loading-overlay-error-icon" aria-hidden="true">
@@ -45,7 +46,7 @@ export function LoadingOverlay({
       ) : (
         <span
           className="ui-loading-overlay-spinner"
-          style={{ '--loading-overlay-spinner-size': `${spinnerSize}px` }}
+          style={/** @type {any} */ ({ '--loading-overlay-spinner-size': `${spinnerSize}px` })}
           data-reduced-motion={reduced ? 'true' : undefined}
           aria-hidden="true"
         >
@@ -66,7 +67,7 @@ export function LoadingOverlay({
           className="ui-loading-overlay-action"
           label={actionLabel || '重试'}
           data-testid={`${testId}-action`}
-          onClick={event => {
+          onClick={(/** @type {any} */ event) => {
             event.stopPropagation();
             onAction(event);
           }}

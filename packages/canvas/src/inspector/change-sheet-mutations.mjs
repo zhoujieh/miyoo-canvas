@@ -1,3 +1,4 @@
+// @ts-check
 import {
   CHANGE_STATUS,
   commentItemKey,
@@ -10,7 +11,7 @@ import {
  * - 保留最早 before 与最新 after，始终仅算 1 项；
  * - 若未发送草稿被撤销/调回原值（after === before 且无 token），自动从待改草稿中移除。
  */
-export function upsertStyleChanges(state, {
+export function upsertStyleChanges(/** @type {any} */ state, /** @type {any} */ {
   page,
   element,
   changes = [],
@@ -131,12 +132,12 @@ export function upsertStyleChanges(state, {
  * - 一条评论线程只算 1 项，后续连续回复不增加计数；
  * - 旧 status === 'resolved' 保留在 legacyResolved 中，不擅自等同于人工 verified，也不自动误发。
  */
-export function syncAnnotationsIntoSheet(state, annotations = [], {
+export function syncAnnotationsIntoSheet(/** @type {any} */ state, /** @type {any} */ annotations = [], /** @type {any} */ {
   sceneLookup = new Map(),
   now = new Date().toISOString(),
 } = {}) {
-  const existingById = new Map(state.items.map(item => [item.id, item]));
-  const nonCommentItems = state.items.filter(item => item.kind !== 'comment');
+  const existingById = new Map(state.items.map((/** @type {any} */ item) => [item.id, item]));
+  const nonCommentItems = state.items.filter((/** @type {any} */ item) => item.kind !== 'comment');
   const nextComments = [];
 
   for (const note of annotations) {
@@ -209,11 +210,11 @@ export function syncAnnotationsIntoSheet(state, annotations = [], {
 /**
  * 统一扩展入口：支持未来新增变更类型按同一套归并、计数、交付与验收机制运转。
  */
-export function upsertChangeItem(state, entry, { now = new Date().toISOString() } = {}) {
+export function upsertChangeItem(/** @type {any} */ state, /** @type {any} */ entry, /** @type {any} */ { now = new Date().toISOString() } = {}) {
   if (!entry?.id || !entry?.sceneId) {
     throw new Error('变更条目缺少 id 或 sceneId');
   }
-  const index = state.items.findIndex(item => item.id === entry.id);
+  const index = state.items.findIndex((/** @type {any} */ item) => item.id === entry.id);
   const existing = index >= 0 ? state.items[index] : null;
   const nextItems = [...state.items];
 
@@ -246,13 +247,13 @@ export function upsertChangeItem(state, entry, { now = new Date().toISOString() 
 /**
  * 沿原条目补充回复（不新增条目，不自动派工）。
  */
-export function addSheetFollowUpReply(state, itemId, reply, { now = new Date().toISOString() } = {}) {
+export function addSheetFollowUpReply(/** @type {any} */ state, /** @type {any} */ itemId, /** @type {any} */ reply, /** @type {any} */ { now = new Date().toISOString() } = {}) {
   const text = String(reply?.text ?? '').trim();
   const attachments = Array.isArray(reply?.attachments) ? reply.attachments : [];
   if (!text && !attachments.length) return state;
 
   let changed = false;
-  const items = state.items.map(item => {
+  const items = state.items.map((/** @type {any} */ item) => {
     if (item.id !== itemId || item.status === CHANGE_STATUS.VERIFIED) return item;
     changed = true;
     const nextReplies = [
@@ -279,20 +280,20 @@ export function addSheetFollowUpReply(state, itemId, reply, { now = new Date().t
   return changed ? { ...state, items } : state;
 }
 
-export function nextUnverifiedItemId(items, currentId) {
+export function nextUnverifiedItemId(/** @type {any} */ items, /** @type {any} */ currentId) {
   const open = items.filter(isOpenChangeItem);
   if (!open.length) return null;
-  const idx = open.findIndex(item => item.id === currentId);
+  const idx = open.findIndex((/** @type {any} */ item) => item.id === currentId);
   if (idx >= 0 && idx + 1 < open.length) return open[idx + 1].id;
   return open[0].id;
 }
 
-export function markItemVerified(state, itemId, { now = new Date().toISOString() } = {}) {
+export function markItemVerified(/** @type {any} */ state, /** @type {any} */ itemId, /** @type {any} */ { now = new Date().toISOString() } = {}) {
   const nextFocus = nextUnverifiedItemId(
-    state.items.filter(item => item.id !== itemId),
+    state.items.filter((/** @type {any} */ item) => item.id !== itemId),
     itemId,
   );
-  const items = state.items.map(item => (
+  const items = state.items.map((/** @type {any} */ item) => (
     item.id === itemId
       ? {
           ...item,

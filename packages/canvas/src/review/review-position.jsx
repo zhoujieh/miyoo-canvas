@@ -1,9 +1,10 @@
+// @ts-check
 import { useLayoutEffect, useRef, useState } from 'react';
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
 import { measureViewport } from '../workspace/viewport-insets.mjs';
 import { clamp } from '../canvas/shared-utils.mjs';
 
-export const contentSize = ({ device }) => ({
+export const contentSize = (/** @type {any} */ { device }) => ({
   w: device.w,
   h: device.h,
 });
@@ -12,7 +13,7 @@ export const contentSize = ({ device }) => ({
  * 判断 `useReviewProjection` 是否需要启动 60fps DOM 投影循环：
  * 本地协作模式（`hidePassivePins === true`）默认休眠后台 rAF，仅在语音/激活评论/画板草稿/停驻草稿期间按需唤醒。
  */
-export function shouldRunReviewProjection({
+export function shouldRunReviewProjection(/** @type {any} */ {
   visible = false,
   hidePassivePins = false,
   hideDraftComposer = false,
@@ -26,14 +27,14 @@ export function shouldRunReviewProjection({
   const hasActiveNote = Boolean(review?.active);
   const hasBoardDraft = Boolean(review?.draft && review.draft.targetKind !== 'free-canvas');
   const hasParkedBoardDraft = Boolean(
-    overlays && Array.isArray(review?.parked) && review.parked.some(entry => entry?.targetKind !== 'free-canvas'),
+    overlays && Array.isArray(review?.parked) && review.parked.some((/** @type {any} */ entry) => entry?.targetKind !== 'free-canvas'),
   );
   return hasVoice || hasActiveNote || hasBoardDraft || hasParkedBoardDraft || (!hideDraftComposer && Boolean(review?.draft));
 }
 
-export function useReviewProjection({ scene, review, bridges, area, visible, enabled = true, voiceState = null }) {
-  const [projection, setProjection] = useState(null);
-  const latest = useRef(null);
+export function useReviewProjection(/** @type {any} */ { scene, review, bridges, area, visible, enabled = true, voiceState = null }) {
+  const [projection, setProjection] = useState(/** @type {any} */ (null));
+  const latest = useRef(/** @type {any} */ (null));
   latest.current = { scene, review, bridges, voiceState };
   // 同一标记由草稿转正文时保留投影和锚点订阅。
   const voiceTargetId = voiceState?.phase !== 'idle' && voiceState?.targetKind === 'new' ? voiceState.id : null;
@@ -44,7 +45,8 @@ export function useReviewProjection({ scene, review, bridges, area, visible, ena
       setProjection(null);
       return;
     }
-    let frame, prior;
+    /** @type {any} */ let frame;
+    /** @type {any} */ let prior;
     const synced = new Map();
     function measure() {
       const viewport = area.current;
@@ -53,23 +55,23 @@ export function useReviewProjection({ scene, review, bridges, area, visible, ena
       const { bounds } = measureViewport(viewport);
       const sheet = viewport.closest('.workspace')?.querySelector('.change-sheet-popover:not([data-viewport-edge])');
       if (sheet) bounds.bottom = Math.min(bounds.bottom, sheet.getBoundingClientRect().top);
-      const boards = new Map(scene.boards.map(board => [board.id, board]));
+      const boards = new Map(scene.boards.map((/** @type {any} */ board) => [board.id, board]));
       const geometry = new Map();
       const anchors = new Map();
-      function routeMatchesLayer(item) {
+      function routeMatchesLayer(/** @type {any} */ item) {
         const stack = bridges.getStack?.(item?.scene);
         if (!stack?.stackActive) return true;
         const activeRoute = bridges.get(item.scene)?.state?.route;
         if (!activeRoute || item.route === undefined) return true;
         return item.route === activeRoute;
       }
-      function include(item, id = item?.id) {
+      function include(/** @type {any} */ item, id = item?.id) {
         if (!item?.['x-anchor'] || !boards.has(item.scene) || !routeMatchesLayer(item)) return;
         if (!anchors.has(item.scene)) anchors.set(item.scene, []);
         anchors.get(item.scene).push({ id, anchor: item['x-anchor'] });
       }
       for (const item of review.items) include(item);
-      if (review.note && !review.items.some(item => item.id === review.note.id)) include(review.note);
+      if (review.note && !review.items.some((/** @type {any} */ item) => item.id === review.note.id)) include(review.note);
       for (const draft of review.parked) {
         if (draft?.targetKind !== 'free-canvas') include(draft.anchor, draft.id);
       }
@@ -90,7 +92,7 @@ export function useReviewProjection({ scene, review, bridges, area, visible, ena
           });
         }
       }
-      function point(item, keepOffscreen = false, id = item?.id, fallbackOnNullAnchor = false) {
+      function point(/** @type {any} */ item, keepOffscreen = false, id = item?.id, fallbackOnNullAnchor = false) {
         if (!item || !boards.has(item.scene)) return null;
         if (!keepOffscreen && !routeMatchesLayer(item)) return null;
         if (!geometry.has(item.scene)) {

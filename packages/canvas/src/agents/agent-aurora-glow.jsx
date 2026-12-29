@@ -1,3 +1,4 @@
+// @ts-check
 import React, { Component, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PulsingBorder } from '@paper-design/shaders-react';
 import '../ui/agent-presence.css';
@@ -30,7 +31,7 @@ export const OFFICIAL_PULSING_BORDER_DEFAULTS = Object.freeze({
   speed: 1,
 });
 
-let cachedWebGL2Support = null;
+let cachedWebGL2Support = /** @type {any} */ (null);
 
 export function supportsWebGL2() {
   if (cachedWebGL2Support !== null) return cachedWebGL2Support;
@@ -82,7 +83,7 @@ function recomputeWebGLPool() {
   }
 }
 
-export function acquireWebGLGlowSlot(slotId, priority = 0) {
+export function acquireWebGLGlowSlot(/** @type {any} */ slotId, priority = 0) {
   const existing = webglPoolEntries.get(slotId);
   if (existing) {
     if (existing.priority !== priority) {
@@ -96,12 +97,12 @@ export function acquireWebGLGlowSlot(slotId, priority = 0) {
   return webglPoolActive.has(slotId);
 }
 
-export function releaseWebGLGlowSlot(slotId) {
+export function releaseWebGLGlowSlot(/** @type {any} */ slotId) {
   if (!webglPoolEntries.delete(slotId)) return;
   recomputeWebGLPool();
 }
 
-export function hasWebGLGlowSlot(slotId) {
+export function hasWebGLGlowSlot(/** @type {any} */ slotId) {
   return webglPoolActive.has(slotId);
 }
 
@@ -124,8 +125,8 @@ export function resetWebGLGlowPoolForTest() {
   webglInstanceCounter = 0;
 }
 
-function useWebGLGlowSlot(enabled, priority) {
-  const slotIdRef = useRef(null);
+function useWebGLGlowSlot(/** @type {any} */ enabled, /** @type {any} */ priority) {
+  const slotIdRef = useRef(/** @type {any} */ (null));
   if (slotIdRef.current === null) {
     slotIdRef.current = `aurora-slot-${++webglInstanceCounter}`;
   }
@@ -151,9 +152,9 @@ function useWebGLGlowSlot(enabled, priority) {
 }
 
 export function computeBorderRoundness(
-  borderRadius,
-  width,
-  height,
+  /** @type {any} */ borderRadius,
+  /** @type {any} */ width,
+  /** @type {any} */ height,
   fallback = OFFICIAL_PULSING_BORDER_DEFAULTS.roundness,
 ) {
   if (!Number.isFinite(borderRadius)) return fallback;
@@ -165,7 +166,7 @@ export function computeBorderRoundness(
   return fallback;
 }
 
-export function resolvePulsingBorderPreset({
+export function resolvePulsingBorderPreset(/** @type {any} */ {
   width,
   height,
   borderRadius,
@@ -196,7 +197,7 @@ export function resolvePulsingBorderPreset({
 }
 
 class ShaderErrorBoundary extends Component {
-  constructor(props) {
+  constructor(/** @type {any} */ props) {
     super(props);
     this.state = { hasError: false };
   }
@@ -205,10 +206,12 @@ class ShaderErrorBoundary extends Component {
     return { hasError: true };
   }
 
+  /** @override */
   componentDidCatch() {
     this.props.onError?.();
   }
 
+  /** @override */
   render() {
     if (this.state.hasError) return null;
     return this.props.children;
@@ -232,7 +235,7 @@ function useReducedMotion() {
   return reduced;
 }
 
-export const AgentAuroraGlow = memo(function AgentAuroraGlow({
+export const AgentAuroraGlow = memo(function AgentAuroraGlow(/** @type {any} */ {
   active = false,
   variant = 'board',
   priority,
@@ -250,7 +253,7 @@ export const AgentAuroraGlow = memo(function AgentAuroraGlow({
   style,
   forceFallback = false,
 }) {
-  const hostRef = useRef(null);
+  const hostRef = useRef(/** @type {any} */ (null));
   const reducedMotion = useReducedMotion();
   const [webglFailed, setWebglFailed] = useState(false);
   const webglSupported = useMemo(() => (forceFallback ? false : supportsWebGL2()), [forceFallback]);
@@ -262,7 +265,7 @@ export const AgentAuroraGlow = memo(function AgentAuroraGlow({
   useEffect(() => {
     const host = hostRef.current;
     if (!hasWebGLSlot || !host) return undefined;
-    const onLost = event => {
+    const onLost = (/** @type {any} */ event) => {
       event.preventDefault();
       setWebglFailed(true);
     };

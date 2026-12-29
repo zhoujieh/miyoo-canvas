@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * 随行 MiYoo AI 入口 6 态防误触状态机、指针/锁焦规则与原位弹簧入场动效（纯函数、零 DOM 依赖）。
  * 空间避障定位求解器位于 `./companion-placement-model.mjs` 并经此统一重导出。
@@ -37,13 +38,13 @@ export const PIN_HOVER_SUPPRESS_RADIUS_PX = 48;
 export const COMPANION_ENTRY_GLIDE_MAX_PX = 220;
 export const COMPANION_ENTRY_JUMP_THRESHOLD_PX = COMPANION_ENTRY_GLIDE_MAX_PX;
 export const COMPANION_ENTRY_EASE_OUT = Object.freeze([0.2, 0.8, 0.2, 1]);
-export const COMPANION_ENTRY_GLIDE_TRANSITION = Object.freeze({ duration: 0.16, ease: [0.22, 1, 0.36, 1] });
-export const COMPANION_ENTRY_EXIT_TRANSITION = Object.freeze({ duration: 0.075, ease: [0.4, 0, 1, 1] });
+export const COMPANION_ENTRY_GLIDE_TRANSITION = Object.freeze({ duration: 0.16, ease: /** @type {[number, number, number, number]} */ ([0.22, 1, 0.36, 1]) });
+export const COMPANION_ENTRY_EXIT_TRANSITION = Object.freeze({ duration: 0.075, ease: /** @type {[number, number, number, number]} */ ([0.4, 0, 1, 1]) });
 export const COMPANION_ENTRY_SPRING = Object.freeze({ type: 'spring', stiffness: 460, damping: 28, mass: 0.7 });
 export const COMMENT_DRAFT_SPRING = Object.freeze({ type: 'spring', stiffness: 460, damping: 32, mass: 0.72 });
 
 /** 按 C 评论打点胶囊原位微弹入退场（毛玻璃首帧 opacity: 1 直出）。 */
-export function resolveCommentDraftMotion({ side = 'right', reduced = false } = {}) {
+export function resolveCommentDraftMotion(/** @type {any} */ { side = 'right', reduced = false } = {}) {
   if (reduced) {
     return {
       initial: { opacity: 1, scale: 1, x: 0, y: 0 }, animate: { opacity: 1, scale: 1, x: 0, y: 0 },
@@ -54,7 +55,7 @@ export function resolveCommentDraftMotion({ side = 'right', reduced = false } = 
   return {
     initial: { opacity: 1, scale: 0.88, ...offset },
     animate: { opacity: 1, scale: 1, x: 0, y: 0 },
-    exit: { opacity: 0, scale: 0.94, transition: { duration: 0.1, ease: [0.4, 0, 1, 1] } },
+    exit: { opacity: 0, scale: 0.94, transition: { duration: 0.1, ease: /** @type {[number, number, number, number]} */ ([0.4, 0, 1, 1]) } },
     transition: COMMENT_DRAFT_SPRING,
   };
 }
@@ -64,7 +65,7 @@ export const PIN_POPOVER_MOTION_DURATION_S = 0.19;
 export const PIN_POPOVER_MORPH_SPRING = Object.freeze({ type: 'spring', stiffness: 420, damping: 32, mass: 0.72 });
 
 /** 气泡展开浮层入退场：从原 34×34 气泡中心连续形变展开（首帧 opacity: 1 零毛玻璃闪烁），关闭时镜像回缩至原气泡中心。 */
-export function resolvePinPopoverMotion({ side = 'top', reduced = false } = {}) {
+export function resolvePinPopoverMotion(/** @type {any} */ { side = 'top', reduced = false } = {}) {
   if (reduced) {
     return {
       initial: { opacity: 1, scale: 1, x: 0, y: 0 }, animate: { opacity: 1, scale: 1, x: 0, y: 0 },
@@ -75,7 +76,7 @@ export function resolvePinPopoverMotion({ side = 'top', reduced = false } = {}) 
   return {
     initial: { opacity: 1, scale: 0.22, ...offset, borderRadius: 24 },
     animate: { opacity: 1, scale: 1, x: 0, y: 0 },
-    exit: { opacity: 0, scale: 0.22, ...offset, borderRadius: 24, transition: { duration: PIN_POPOVER_MOTION_DURATION_S, ease: [0.4, 0, 0.2, 1] } },
+    exit: { opacity: 0, scale: 0.22, ...offset, borderRadius: 24, transition: { duration: PIN_POPOVER_MOTION_DURATION_S, ease: /** @type {[number, number, number, number]} */ ([0.4, 0, 0.2, 1]) } },
     transition: PIN_POPOVER_MORPH_SPRING,
   };
 }
@@ -86,7 +87,7 @@ const PILL_STAGES = new Set([COMPANION_STATES.PILL, COMPANION_STATES.HOVER_ARMIN
  * 计算随行 AI 入口基于当前落点方向的就地轻快弹簧入退场动效参数：
  * 遵循毛玻璃红线首帧 `opacity: 1` 直出（仅 6px 方向微移与微缩，零半透明残影），退场 75ms 原位快速消失。
  */
-export function resolveCompanionEntryMotion({ side = 'center', reduced = false } = {}) {
+export function resolveCompanionEntryMotion(/** @type {any} */ { side = 'center', reduced = false } = {}) {
   if (reduced) {
     return {
       initial: { opacity: 1, scale: 1, x: 0, y: 0 },
@@ -115,7 +116,7 @@ export function resolveCompanionEntryMotion({ side = 'center', reduced = false }
  * - 两个 pill 落点距离 ≤ 220px 且滑移直线不穿越画板/对侧 → false（单实例直线轻滑）；
  * - 跨过画板或距离 > 220px → true（原位 75ms 快速隐退后新落点弹簧弹入，零残影）。
  */
-export function shouldReplayCompanionEntry({
+export function shouldReplayCompanionEntry(/** @type {any} */ {
   prev = null, next = null, reduced = false, isPinSurfaceShared = false, isCommentDraft = false,
   threshold = COMPANION_ENTRY_GLIDE_MAX_PX, hostRect = null, obstacles = [],
 } = {}) {
@@ -143,7 +144,7 @@ export function shouldReplayCompanionEntry({
 /**
  * 判断本地协作提交前是否必须弹出选择会话/模型面板（未关联可用 Agent 且存在可唤醒会话或支持新建会话）。
  */
-export function shouldPromptAgentPickOnSubmit({ targetAgent = null, agents = [], launchState = null } = {}) {
+export function shouldPromptAgentPickOnSubmit(/** @type {any} */ { targetAgent = null, agents = [], launchState = null } = {}) {
   if (targetAgent?.agentId) return false;
   const hasWakeableAgent = Array.isArray(agents) && agents.some(agent => Boolean(agent?.canWake));
   const canCreateSession = Boolean(launchState?.available);
@@ -153,7 +154,7 @@ export function shouldPromptAgentPickOnSubmit({ targetAgent = null, agents = [],
 /**
  * 计算指针瞬时移动速度（px/ms），用于防快速路过误弹。
  */
-export function computePointerSpeed(prevSample, nextSample) {
+export function computePointerSpeed(/** @type {any} */ prevSample, /** @type {any} */ nextSample) {
   if (!prevSample || !nextSample) return 0;
   const dt = Number(nextSample.t) - Number(prevSample.t);
   if (!Number.isFinite(dt) || dt <= 0) return 0;
@@ -169,7 +170,7 @@ const POPOVER_INNER_SELECTOR = '[data-testid="companion-agent-popover"], [data-t
 /**
  * 仅在用户主动操作落点（pointerdown / click）且目标不在随行 AI 入口或其子菜单内时更新 `lastPointerPoint`。
  */
-export function shouldRecordCompanionPointerEvent(event) {
+export function shouldRecordCompanionPointerEvent(/** @type {any} */ event) {
   if (!event || typeof event !== 'object') return false;
   const type = String(event.type ?? '').toLowerCase();
   if (type !== 'pointerdown' && type !== 'click') return false;
@@ -180,7 +181,7 @@ export function shouldRecordCompanionPointerEvent(event) {
 /**
  * 判断指针是否仍在随行 AI 入口本体、hoverBridge 或 Portal 弹出的 `+` 子菜单内，防止内部跨区域触发误收起。
  */
-export function isCompanionPointerInside(target, portalEl = null) {
+export function isCompanionPointerInside(/** @type {any} */ target, /** @type {any} */ portalEl = null) {
   if (!target || typeof target !== 'object') return false;
   if (portalEl?.contains?.(target)) return true;
   if (target.closest?.(PORTAL_INSIDE_SELECTOR)) return true;
@@ -194,7 +195,7 @@ const OTHER_PIN_TARGET_SELECTOR = '[data-testid="unified-avatar-pin"], .unified-
  * - 忽略胶囊内部点击、焦点移入胶囊/关联子菜单、切到其他气泡、提交/录音/IME 组词中，以及切系统窗口导致的假失焦；
  * - 其余外部失焦（含点进画板 iframe 内输入框、点画布空白、点侧栏或 Tab 切出）一律立刻收起。
  */
-export function shouldDismissComposerOnBlur({
+export function shouldDismissComposerOnBlur(/** @type {any} */ {
   relatedTarget = null,
   currentTarget = null,
   portalEl = null,
@@ -215,17 +216,17 @@ export function shouldDismissComposerOnBlur({
 }
 
 /** 判定统一头像气泡是否为场景级气泡（停靠于左侧场景行右缘，而非自由画布坐标）。 */
-export function isSceneLevelAvatarPin(pin) {
+export function isSceneLevelAvatarPin(/** @type {any} */ pin) {
   return Boolean(
     pin && pin.placement !== 'canvas' && (
       pin.targetType === 'scene'
-      || pin.items?.some?.(item => item?.targetType === 'scene')
+      || pin.items?.some?.((/** @type {any} */ item) => item?.targetType === 'scene')
     ),
   );
 }
 
 /** 全局统一判定当前聚焦目标（元素 / 分组 / 单画板 / 场景）是否已有对应头像气泡，已有则 AI 入口让位不重叠。 */
-export function resolveActiveTargetPinSuppression({
+export function resolveActiveTargetPinSuppression(/** @type {any} */ {
   unifiedPins = [],
   currentSceneId = null,
   selectedBoardIds = [],
@@ -264,12 +265,12 @@ export function resolveActiveTargetPinSuppression({
  * 判定点击「通过」核验条目后，当前打开的气泡面板是否应立即收起：
  * 只要该气泡已不存在，或移除刚通过的条目后已无剩余未核验条目（气泡随之消失），即返回 true。
  */
-export function shouldDismissPinAfterVerify({ state = null, focusPin = null, verifiedItemId = null } = {}) {
+export function shouldDismissPinAfterVerify(/** @type {any} */ { state = null, focusPin = null, verifiedItemId = null } = {}) {
   if (!state || state.anchor?.kind !== COMPANION_ANCHOR_KINDS.PIN) return false;
   if (state.anchor?.freeCanvas || state.anchor?.parkedBoardDraft) return false;
   if (!focusPin) return true;
   const items = Array.isArray(focusPin.items) ? focusPin.items : [];
-  return !items.some(entry => (
+  return !items.some((/** @type {any} */ entry) => (
     entry?.id && entry.id !== verifiedItemId && entry.status !== 'verified' && !entry.removedFromSource && !entry.legacyResolved
   ));
 }
@@ -277,7 +278,7 @@ export function shouldDismissPinAfterVerify({ state = null, focusPin = null, ver
 /**
  * 锁焦防丢稿（Dirty Lock）：输入框聚焦中、已编辑非空文本、IME 中文组词、语音录音中或子菜单打开时，指针移出绝不收起。
  */
-export function isCompanionDirtyLocked(dirty = null) {
+export function isCompanionDirtyLocked(/** @type {any} */ dirty = null) {
   if (!dirty || typeof dirty !== 'object') return false;
   return Boolean(
     dirty.hasInputFocus
@@ -289,11 +290,11 @@ export function isCompanionDirtyLocked(dirty = null) {
   );
 }
 
-export function isExpandedCompanionPhase(phase) {
+export function isExpandedCompanionPhase(/** @type {any} */ phase) {
   return phase === COMPANION_STATES.COMPOSER || phase === COMPANION_STATES.SESSION_CARD || phase === COMPANION_STATES.HOVER_LEAVING;
 }
 
-export function createCompanionEntryState(overrides = {}) {
+export function createCompanionEntryState(/** @type {any} */ overrides = {}) {
   return {
     phase: COMPANION_STATES.HIDDEN,
     returnPhase: COMPANION_STATES.COMPOSER,
@@ -321,7 +322,7 @@ export function createCompanionEntryState(overrides = {}) {
   };
 }
 
-function preserveBaseAnchor(state, nextAnchor) {
+function preserveBaseAnchor(/** @type {any} */ state, /** @type {any} */ nextAnchor) {
   if (nextAnchor?.kind !== COMPANION_ANCHOR_KINDS.PIN) return null;
   if (state.anchor && state.anchor.kind !== COMPANION_ANCHOR_KINDS.PIN && state.anchor.kind !== COMPANION_ANCHOR_KINDS.COMMENT_DRAFT) {
     return state.anchor;
@@ -329,7 +330,7 @@ function preserveBaseAnchor(state, nextAnchor) {
   return state.baseAnchor ?? null;
 }
 
-function settlePinClose(state, { forceHideAll = false } = {}) {
+function settlePinClose(/** @type {any} */ state, /** @type {any} */ { forceHideAll = false } = {}) {
   const restored = (!forceHideAll && state.anchor?.kind === COMPANION_ANCHOR_KINDS.PIN) ? (state.baseAnchor ?? null) : null;
   return {
     ...state,
@@ -347,7 +348,7 @@ function settlePinClose(state, { forceHideAll = false } = {}) {
   };
 }
 
-function isSameAnchorTarget(a, b) {
+function isSameAnchorTarget(/** @type {any} */ a, /** @type {any} */ b) {
   if (!a || !b) return false;
   return a.kind === b.kind
     && (a.sceneId ?? '') === (b.sceneId ?? '')
@@ -362,7 +363,7 @@ function isSameAnchorTarget(a, b) {
 /**
  * 随行 AI 入口 6 态纯函数状态机。
  */
-export function reduceCompanionEntry(state, event) {
+export function reduceCompanionEntry(/** @type {any} */ state, /** @type {any} */ event) {
   if (!state || !event || typeof event.type !== 'string') return state;
 
   switch (event.type) {
@@ -595,7 +596,7 @@ export function reduceCompanionEntry(state, event) {
 /**
  * 纵深解析恢复现场的信任域：公网评审态或条目/锚点自身携带 `public` 标记时一律强制 `'public'`，绝不盲目传 `'local'`。
  */
-export function resolveRestoreTrustDomain(anchorOrItem, { isPublicReview = false } = {}) {
+export function resolveRestoreTrustDomain(/** @type {any} */ anchorOrItem, /** @type {any} */ { isPublicReview = false } = {}) {
   if (isPublicReview) return 'public';
   const anchor = anchorOrItem?.anchor ?? anchorOrItem;
   const explicit = anchorOrItem?.['x-trust-domain']
@@ -610,7 +611,7 @@ export function resolveRestoreTrustDomain(anchorOrItem, { isPublicReview = false
  * 构建自由画布指令提交载荷：显式记录场景 ID 或 `:overview`（绝不借壳首块画板 ID），
  * 世界像素坐标写入独立字段 `worldPoint`（绝不污染 `[0..1]` 的 `point`）。
  */
-export function buildFreeCanvasPromptPayload({
+export function buildFreeCanvasPromptPayload(/** @type {any} */ {
   text = '',
   anchor = null,
   currentSceneId = null,
@@ -642,7 +643,7 @@ export function buildFreeCanvasPromptPayload({
 /**
  * 入单后异步 `cropRef` 兜底补发：若本地流式 Store 已缓存该锚点裁剪小图而服务端返回值尚未绑定，补发 `attachAnchorCrop`。
  */
-export function ensureAnchorCropAttached({
+export function ensureAnchorCropAttached(/** @type {any} */ {
   anchorId = null,
   created = null,
   store = null,
@@ -661,17 +662,17 @@ export function ensureAnchorCropAttached({
  * 解析修改单条目的定位目标类型（画板 / 分组 Section / 场景 Scene / 缺失），
  * 避免分组或空场景指令因仅查 `model.boards` 被误标 `missingTarget`。
  */
-export function resolveChangeItemLocateAction({ item, model, entries = [] }) {
+export function resolveChangeItemLocateAction(/** @type {any} */ { item, model, entries = [] }) {
   if (!item?.sceneId) return { kind: 'missing' };
   const id = item.sceneId;
   if (model?.boards?.has?.(id)) return { kind: 'board', boardId: id };
   if (item.targetType === 'section' || model?.sections?.has?.(id)) {
     const section = model?.sections?.get?.(id) ?? null;
     const parentSceneId = section?.parent ?? model?.groupOf?.(id) ?? null;
-    const sceneEntry = parentSceneId ? entries.find(e => e?.id === parentSceneId) ?? null : null;
+    const sceneEntry = parentSceneId ? entries.find((/** @type {any} */ e) => e?.id === parentSceneId) ?? null : null;
     return { kind: 'section', sectionId: id, sceneEntry };
   }
-  const sceneEntry = entries.find(e => e?.id === id) ?? null;
+  const sceneEntry = entries.find((/** @type {any} */ e) => e?.id === id) ?? null;
   if (item.targetType === 'scene' || sceneEntry) {
     return sceneEntry ? { kind: 'scene', sceneEntry } : { kind: 'missing' };
   }
@@ -685,7 +686,7 @@ export function resolveChangeItemLocateAction({ item, model, entries = [] }) {
  * - 空格平移画布（`[data-space-pan]` / `Space`）在拖动松手（`pointerup`）及松开空格键（`keyup`）时，
  *   将松手后的最新光标同步写入 `lastPointerPoint`，使入口停留在当前鼠标光标附近。
  */
-export function bindCompanionPointerTracker({
+export function bindCompanionPointerTracker(/** @type {any} */ {
   win = typeof window !== 'undefined' ? window : null,
   doc = typeof document !== 'undefined' ? document : null,
   getState = null,
@@ -697,10 +698,10 @@ export function bindCompanionPointerTracker({
     noop.setLatestCursor = () => {};
     return noop;
   }
-  let latestCursor = null;
+  let latestCursor = /** @type {any} */ (null);
   let spacePanActive = false;
 
-  const updateCursor = event => {
+  const updateCursor = (/** @type {any} */ event) => {
     if (Number.isFinite(event?.clientX) && Number.isFinite(event?.clientY)) {
       latestCursor = { x: Math.round(event.clientX), y: Math.round(event.clientY) };
     }
@@ -711,23 +712,23 @@ export function bindCompanionPointerTracker({
     return !state || Boolean(state.gestureSuppressed || !isExpandedCompanionPhase(state.phase));
   };
 
-  const onPointerAction = event => {
+  const onPointerAction = (/** @type {any} */ event) => {
     updateCursor(event);
     if (!shouldRecordCompanionPointerEvent(event)) return;
     onCommitPoint({ x: Math.round(event.clientX), y: Math.round(event.clientY) }, { fromSpacePan: false, eventType: event.type });
   };
-  const onPointerUp = event => {
+  const onPointerUp = (/** @type {any} */ event) => {
     updateCursor(event);
     if (!(spacePanActive || isSpacePanPlaneActive()) || !latestCursor || !canSyncAfterGesture()) return;
     onCommitPoint(latestCursor, { fromSpacePan: true, eventType: 'pointerup' });
   };
-  const onKeyDown = event => {
+  const onKeyDown = (/** @type {any} */ event) => {
     if ((event?.code === 'Space' || event?.key === ' ')
       && (isSpacePanPlaneActive() || !event?.target?.closest?.('input, textarea, [contenteditable="true"]'))) {
       spacePanActive = true;
     }
   };
-  const onKeyUp = event => {
+  const onKeyUp = (/** @type {any} */ event) => {
     if (event?.code !== 'Space' && event?.key !== ' ') return;
     const wasActive = spacePanActive || isSpacePanPlaneActive();
     spacePanActive = false;
@@ -756,7 +757,7 @@ export function bindCompanionPointerTracker({
     win.removeEventListener('blur', onBlur);
   };
   dispose.getLatestCursor = () => latestCursor;
-  dispose.setLatestCursor = pt => {
+  dispose.setLatestCursor = (/** @type {any} */ pt) => {
     if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
       latestCursor = { x: Math.round(pt.x), y: Math.round(pt.y) };
     }

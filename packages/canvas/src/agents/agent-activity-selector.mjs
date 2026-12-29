@@ -1,9 +1,10 @@
+// @ts-check
 import { agentDisplayColor, assignAgentColors } from './agent-palette.mjs';
 import { formatAgentSessionLabels, resolveAgentBrand } from './agent-target.mjs';
 
-export const noAgents = Object.freeze([]);
+export const noAgents = /** @type {readonly any[]} */ (Object.freeze([]));
 
-export const AGENT_ACTION_TEXT = Object.freeze({
+export const AGENT_ACTION_TEXT = /** @type {Record<string, any>} */ (Object.freeze({
   thinking: '思考中',
   generating: '构建中',
   editing: '修改中',
@@ -11,25 +12,25 @@ export const AGENT_ACTION_TEXT = Object.freeze({
   queued: '排队中',
   done: '已完成',
   idle: '暂歇',
-});
+}));
 
 export const EMPTY_WORKSPACE_AGENT_ACTIVITY = Object.freeze({
-  effectiveAgents: Object.freeze([]),
-  effectiveChangeBatches: Object.freeze([]),
+  effectiveAgents: /** @type {readonly any[]} */ (Object.freeze([])),
+  effectiveChangeBatches: /** @type {readonly any[]} */ (Object.freeze([])),
   sceneActivityById: Object.freeze({}),
   categoryActivityById: Object.freeze({}),
   emptySceneAgentsById: Object.freeze({}),
-  activeGlowBoardIds: Object.freeze([]),
-  activeSceneIds: Object.freeze([]),
-  activeCategoryIds: Object.freeze([]),
-  settledSceneIds: Object.freeze([]),
+  activeGlowBoardIds: /** @type {readonly any[]} */ (Object.freeze([])),
+  activeSceneIds: /** @type {readonly any[]} */ (Object.freeze([])),
+  activeCategoryIds: /** @type {readonly any[]} */ (Object.freeze([])),
+  settledSceneIds: /** @type {readonly any[]} */ (Object.freeze([])),
 });
 
-export function isWorkingAction(action) {
+export function isWorkingAction(/** @type {any} */ action) {
   return Boolean(action && action !== 'idle' && action !== 'done');
 }
 
-export function deriveCursorTargetKey(entry = {}) {
+export function deriveCursorTargetKey(/** @type {any} */ entry = {}) {
   if (typeof entry.targetKey === 'string' && entry.targetKey.trim()) return entry.targetKey.trim();
   if (entry.itemId) return `item:${entry.itemId}`;
   if (entry.boardId && entry.selector) return `selector:${entry.boardId}:${entry.selector}`;
@@ -39,7 +40,7 @@ export function deriveCursorTargetKey(entry = {}) {
   return 'default';
 }
 
-function resolveChangeAnchor(item) {
+function resolveChangeAnchor(/** @type {any} */ item) {
   const candidate = item?.point && typeof item.point === 'object' ? item.point : item?.anchor;
   if (!candidate || !Number.isFinite(candidate.x) || !Number.isFinite(candidate.y)) return undefined;
   return {
@@ -48,7 +49,7 @@ function resolveChangeAnchor(item) {
   };
 }
 
-function resolveChangeSelector(item) {
+function resolveChangeSelector(/** @type {any} */ item) {
   if (typeof item?.selector === 'string' && item.selector.trim()) return item.selector.trim();
   if (typeof item?.anchor?.selector === 'string' && item.anchor.selector.trim()) return item.anchor.selector.trim();
   if (typeof item?.anchor?.target === 'string' && item.anchor.target.trim()) return item.anchor.target.trim();
@@ -56,7 +57,7 @@ function resolveChangeSelector(item) {
   return undefined;
 }
 
-function isUnfinishedChangeItem(item) {
+function isUnfinishedChangeItem(/** @type {any} */ item) {
   return Boolean(
     item
     && item.status !== 'done'
@@ -66,7 +67,7 @@ function isUnfinishedChangeItem(item) {
   );
 }
 
-function isActiveTaskChangeItem(item) {
+function isActiveTaskChangeItem(/** @type {any} */ item) {
   if (!item || item.removedFromSource || item.legacyResolved) return false;
   return item.status === 'notified'
     || item.status === 'acked'
@@ -75,7 +76,7 @@ function isActiveTaskChangeItem(item) {
     || (item.status === 'pending' && Boolean(item.activeBatchId));
 }
 
-function stripConnectedLocatorFields(conn) {
+function stripConnectedLocatorFields(/** @type {any} */ conn) {
   if (!conn || typeof conn !== 'object') return {};
   const {
     boardId: _boardId,
@@ -98,14 +99,14 @@ function stripConnectedLocatorFields(conn) {
  * 结合实时 Presence、已连接 Agent 身份与修改单批次状态，推导画布上应展示的协作光标列表。
  * 对活跃的 orca-direct 直发批次（已收到宿主回执且尚未结算），自动补齐对应工作态光标定位。
  */
-export function deriveAgentCursors({
+export function deriveAgentCursors(/** @type {any} */ {
   presenceAgents = noAgents,
   connectedAgents = noAgents,
   changeItems = noAgents,
   changeBatches = noAgents,
 } = {}) {
-  const connectedById = new Map((connectedAgents ?? []).filter(a => a?.agentId).map(a => [a.agentId, a]));
-  const itemsById = new Map((changeItems ?? []).filter(item => item?.id).map(item => [item.id, item]));
+  const connectedById = new Map((connectedAgents ?? []).filter((/** @type {any} */ a) => a?.agentId).map((/** @type {any} */ a) => [a.agentId, a]));
+  const itemsById = new Map((changeItems ?? []).filter((/** @type {any} */ item) => item?.id).map((/** @type {any} */ item) => [item.id, item]));
   const seenAgentIds = new Set();
   const list = [];
 
@@ -117,7 +118,7 @@ export function deriveAgentCursors({
     const anchor = raw.anchor ?? resolveChangeAnchor(linkedItem);
     const selector = raw.selector ?? resolveChangeSelector(linkedItem);
     const enrichedTargets = Array.isArray(raw.targets) && raw.targets.length > 0
-      ? raw.targets.filter(Boolean).map(target => {
+      ? raw.targets.filter(Boolean).map((/** @type {any} */ target) => {
           const item = target.itemId ? itemsById.get(target.itemId) : null;
           const tAnchor = target.anchor ?? resolveChangeAnchor(item);
           const tSelector = target.selector ?? resolveChangeSelector(item);
@@ -172,7 +173,7 @@ export function deriveAgentCursors({
     const conn = connectedById.get(agentId);
     const connMeta = stripConnectedLocatorFields(conn);
     const frozenItems = Array.isArray(batch.frozenItems) ? batch.frozenItems : [];
-    const hydratedBatchItems = frozenItems.map(fi => (fi?.id ? (itemsById.get(fi.id) ?? fi) : fi)).filter(Boolean);
+    const hydratedBatchItems = frozenItems.map((/** @type {any} */ fi) => (fi?.id ? (itemsById.get(fi.id) ?? fi) : fi)).filter(Boolean);
     const unfinishedItems = hydratedBatchItems.filter(isUnfinishedChangeItem);
     const targetItem = unfinishedItems[0] ?? hydratedBatchItems[0] ?? null;
     const targetIsSceneOnly = Boolean(targetItem?.targetType === 'scene' && !targetItem?.boardId);
@@ -185,7 +186,7 @@ export function deriveAgentCursors({
     const anchor = resolveChangeAnchor(targetItem);
     const selector = resolveChangeSelector(targetItem);
     const targets = unfinishedItems.length > 0
-      ? unfinishedItems.slice(0, 20).map(item => {
+      ? unfinishedItems.slice(0, 20).map((/** @type {any} */ item) => {
           const itemIsSceneOnly = Boolean(item.targetType === 'scene' && !item.boardId);
           const tBoardId = itemIsSceneOnly ? undefined : (item.boardId ?? item.sceneId ?? boardId);
           const tSceneId = item.sceneId ?? (!tBoardId ? sceneId : undefined);
@@ -263,9 +264,9 @@ export function deriveAgentCursors({
  * 严格解析目标所属的顶层场景 ID：仅认 model.groupOf(boardId) 或显式命中 navEntries.id（含 0 画板空场景）。
  * 严禁复用 agentInScene 的 `!sceneId => true` 语义，杜绝全局无目标 Agent 点亮全部场景。
  */
-export function resolveTargetSceneGroupId(target, model = null, navEntryIdSet = null) {
+export function resolveTargetSceneGroupId(/** @type {any} */ target, /** @type {any} */ model = null, /** @type {any} */ navEntryIdSet = null) {
   if (!target || typeof target !== 'object') return null;
-  const isNavAllowed = id => Boolean(
+  const isNavAllowed = (/** @type {any} */ id) => Boolean(
     id
     && typeof id === 'string'
     && !id.startsWith(':')
@@ -289,7 +290,7 @@ export function resolveTargetSceneGroupId(target, model = null, navEntryIdSet = 
   return null;
 }
 
-function resolveBoardTitle(boardId, target, model) {
+function resolveBoardTitle(/** @type {any} */ boardId, /** @type {any} */ target, /** @type {any} */ model) {
   if (typeof target?.boardTitle === 'string' && target.boardTitle.trim()) return target.boardTitle.trim();
   if (!boardId) return null;
   const board = model?.boards?.get?.(boardId);
@@ -297,7 +298,7 @@ function resolveBoardTitle(boardId, target, model) {
   return null;
 }
 
-function pickLatestUpdated(entries) {
+function pickLatestUpdated(/** @type {any} */ entries) {
   let latest = null;
   for (const entry of entries) {
     if (!latest) {
@@ -313,7 +314,7 @@ function pickLatestUpdated(entries) {
   return latest;
 }
 
-function formatAgentSummaryLine(agent) {
+function formatAgentSummaryLine(/** @type {any} */ agent) {
   const head = `${agent.name} · ${agent.label || agent.actionLabel}`;
   if (agent.boardTitles.length > 0) {
     return `${head}（${agent.boardTitles.join('、')}）`;
@@ -321,7 +322,7 @@ function formatAgentSummaryLine(agent) {
   return head;
 }
 
-export function formatSceneActivityTooltip(activity) {
+export function formatSceneActivityTooltip(/** @type {any} */ activity) {
   if (!activity?.active) return '';
   const lines = [];
   if (Array.isArray(activity.agents)) {
@@ -336,18 +337,18 @@ export function formatSceneActivityTooltip(activity) {
   return lines.join('；');
 }
 
-function collectNavEntries(model, navGroupsOverride, navEntriesOverride) {
+function collectNavEntries(/** @type {any} */ model, /** @type {any} */ navGroupsOverride, /** @type {any} */ navEntriesOverride) {
   const groups = Array.isArray(navGroupsOverride)
     ? navGroupsOverride
     : (Array.isArray(model?.navigation) ? model.navigation : []);
   if (Array.isArray(navEntriesOverride)) {
     return { groups, entries: navEntriesOverride };
   }
-  const entries = groups.flatMap(group => (Array.isArray(group?.items) ? group.items : []));
+  const entries = groups.flatMap((/** @type {any} */ group) => (Array.isArray(group?.items) ? group.items : []));
   return { groups, entries };
 }
 
-function collectAuthoritativeAgentTargets({
+function collectAuthoritativeAgentTargets(/** @type {any} */ {
   agent,
   changeItems = noAgents,
   changeBatches = noAgents,
@@ -356,9 +357,9 @@ function collectAuthoritativeAgentTargets({
   navEntryIdSet = null,
 }) {
   const sceneIds = new Set();
-  const targets = [];
+  const targets = /** @type {any[]} */ ([]);
   const seenKeys = new Set();
-  const pushTarget = ({ boardId = null, sceneId = null, itemId = null, boardTitle = null }) => {
+  const pushTarget = (/** @type {any} */ { boardId = null, sceneId = null, itemId = null, boardTitle = null }) => {
     const groupId = resolveTargetSceneGroupId({ boardId, sceneId }, model, navEntryIdSet);
     if (!groupId) return;
     sceneIds.add(groupId);
@@ -381,7 +382,7 @@ function collectAuthoritativeAgentTargets({
     const matchesBatch = batch.agentId === agent.agentId || (agent.batchId && batch.batchId === agent.batchId);
     if (!matchesBatch) continue;
     const frozen = Array.isArray(batch.frozenItems) ? batch.frozenItems : [];
-    const hydrated = frozen.map(fi => (fi?.id ? (itemsById?.get(fi.id) ?? fi) : fi)).filter(Boolean);
+    const hydrated = frozen.map((/** @type {any} */ fi) => (fi?.id ? (itemsById?.get(fi.id) ?? fi) : fi)).filter(Boolean);
     const activeItems = hydrated.filter(isUnfinishedChangeItem);
     if (activeItems.length > 0) {
       for (const item of activeItems) {
@@ -418,7 +419,7 @@ function collectAuthoritativeAgentTargets({
   return { sceneIds, targets };
 }
 
-function expandTargetEntries(agent, {
+function expandTargetEntries(/** @type {any} */ agent, /** @type {any} */ {
   changeItems = noAgents,
   changeBatches = noAgents,
   itemsById = null,
@@ -427,7 +428,7 @@ function expandTargetEntries(agent, {
 } = {}) {
   const updatedAt = Number.isFinite(agent.updatedAt) ? agent.updatedAt : 0;
   const rawTargets = (Array.isArray(agent.targets) && agent.targets.length > 0)
-    ? agent.targets.filter(Boolean).map(target => ({
+    ? agent.targets.filter(Boolean).map((/** @type {any} */ target) => ({
         boardId: target.boardId ?? null,
         sceneId: target.currentSceneId ?? target.sceneId ?? null,
         itemId: target.itemId ?? null,
@@ -461,14 +462,14 @@ function expandTargetEntries(agent, {
   // 零 MCP 推断（orca-inferred）严禁将历史关联的 agent.groupIds 全量广播到其他空场景/新场景
   if (agent.source === 'orca-inferred') {
     if (authoritative.sceneIds.size > 0) {
-      const matched = rawTargets.filter(target => {
+      const matched = rawTargets.filter((/** @type {any} */ target) => {
         const gid = resolveTargetSceneGroupId(target, model, navEntryIdSet);
         return Boolean(gid && authoritative.sceneIds.has(gid));
       });
       return matched.length > 0 ? matched : authoritative.targets;
     }
     if (explicitCurrentSceneId) {
-      const matched = rawTargets.filter(target => resolveTargetSceneGroupId(target, model, navEntryIdSet) === explicitCurrentSceneId);
+      const matched = rawTargets.filter((/** @type {any} */ target) => resolveTargetSceneGroupId(target, model, navEntryIdSet) === explicitCurrentSceneId);
       return matched.length > 0 ? matched : [{
         boardId: null,
         sceneId: explicitCurrentSceneId,
@@ -479,14 +480,14 @@ function expandTargetEntries(agent, {
         updatedAt,
       }];
     }
-    const concreteBoardTargets = rawTargets.filter(target => Boolean(
+    const concreteBoardTargets = rawTargets.filter((/** @type {any} */ target) => Boolean(
       target.boardId && resolveTargetSceneGroupId({ boardId: target.boardId }, model, navEntryIdSet),
     ));
     if (concreteBoardTargets.length > 0) {
       return concreteBoardTargets;
     }
     const distinctSceneIds = new Set(
-      rawTargets.map(target => resolveTargetSceneGroupId(target, model, navEntryIdSet)).filter(Boolean),
+      rawTargets.map((/** @type {any} */ target) => resolveTargetSceneGroupId(target, model, navEntryIdSet)).filter(Boolean),
     );
     if (distinctSceneIds.size > 1) {
       return [];
@@ -500,14 +501,14 @@ function expandTargetEntries(agent, {
 
   if (rawTargets.length > 1) {
     if (authoritative.sceneIds.size > 0) {
-      const filtered = rawTargets.filter(target => {
+      const filtered = rawTargets.filter((/** @type {any} */ target) => {
         if (target.boardId || target.itemId) return true;
         const gid = resolveTargetSceneGroupId(target, model, navEntryIdSet);
         return Boolean(gid && authoritative.sceneIds.has(gid));
       });
       if (filtered.length > 0) return filtered;
     } else if (explicitCurrentSceneId) {
-      const filtered = rawTargets.filter(target => {
+      const filtered = rawTargets.filter((/** @type {any} */ target) => {
         if (target.boardId || target.itemId) return true;
         return resolveTargetSceneGroupId(target, model, navEntryIdSet) === explicitCurrentSceneId;
       });
@@ -518,7 +519,7 @@ function expandTargetEntries(agent, {
   return rawTargets;
 }
 
-function isEmptySceneGroup(model, groupId) {
+function isEmptySceneGroup(/** @type {any} */ model, /** @type {any} */ groupId) {
   if (!model || typeof model.scene !== 'function') return false;
   const resolved = model.scene(groupId);
   return Array.isArray(resolved?.boards) && resolved.boards.length === 0;
@@ -529,7 +530,7 @@ function isEmptySceneGroup(model, groupId) {
  * 一次性产出光标列表、画板流光集合、左侧场景 loading 环、折叠分类态与 0 画板空场景准备胶囊数据。
  * 公网评审模式（canCollaborateAgent === false）物理短路返回冻结空常量。
  */
-export function deriveWorkspaceAgentActivity({
+export function deriveWorkspaceAgentActivity(/** @type {any} */ {
   canCollaborateAgent = true,
   presenceAgents = noAgents,
   connectedAgents = noAgents,
@@ -552,14 +553,14 @@ export function deriveWorkspaceAgentActivity({
   });
 
   const { groups, entries } = collectNavEntries(model, navGroups, navEntries);
-  const navEntryIdSet = entries.length > 0 ? new Set(entries.map(item => item?.id).filter(Boolean)) : null;
-  const entryTitleById = new Map(entries.filter(item => item?.id).map(item => [item.id, item.title || item.id]));
+  const navEntryIdSet = entries.length > 0 ? new Set(entries.map((/** @type {any} */ item) => item?.id).filter(Boolean)) : null;
+  const entryTitleById = new Map(entries.filter((/** @type {any} */ item) => item?.id).map((/** @type {any} */ item) => [item.id, item.title || item.id]));
 
   const glowBoardIds = new Set();
   const workingByScene = new Map();
   const doneScenes = new Set();
   const buildingBoardsByScene = new Map();
-  const itemsById = new Map((changeItems ?? noAgents).filter(item => item?.id).map(item => [item.id, item]));
+  const itemsById = new Map((changeItems ?? noAgents).filter((/** @type {any} */ item) => item?.id).map((/** @type {any} */ item) => [item.id, item]));
   let orderSeq = 0;
 
   for (const agent of effectiveAgents) {
@@ -626,8 +627,8 @@ export function deriveWorkspaceAgentActivity({
   }
 
   const allActiveSceneIds = new Set(workingByScene.keys());
-  const sceneActivityById = {};
-  const emptySceneAgentsById = {};
+  const sceneActivityById = /** @type {Record<string, any>} */ ({});
+  const emptySceneAgentsById = /** @type {Record<string, any>} */ ({});
 
   for (const sceneId of allActiveSceneIds) {
     const rawEntries = workingByScene.get(sceneId) ?? [];
@@ -677,7 +678,7 @@ export function deriveWorkspaceAgentActivity({
       agentCount: agentsList.length,
       agents: agentsList,
       hasBuildingBoard,
-      buildingBoardTitles: buildingBoards.map(board => board.title).filter(Boolean),
+      buildingBoardTitles: buildingBoards.map((/** @type {any} */ board) => board.title).filter(Boolean),
       latestUpdatedAt: latest?.updatedAt ?? 0,
       tooltipText: '',
     };
@@ -691,7 +692,7 @@ export function deriveWorkspaceAgentActivity({
 
   const settledSceneIds = [...doneScenes].filter(sceneId => !allActiveSceneIds.has(sceneId));
 
-  const categoryActivityById = {};
+  const categoryActivityById = /** @type {Record<string, any>} */ ({});
   for (const group of groups) {
     if (!group?.id || !Array.isArray(group.items)) continue;
     const activeChildren = [];

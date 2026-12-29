@@ -19,7 +19,7 @@ function formatLucideKeywords(name) {
   return name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').toLowerCase();
 }
 
-/** @param {string[]} lucideNames */
+/** @param {readonly string[]} lucideNames */
 export function buildFullSceneIconCatalog(lucideNames) {
   if (!Array.isArray(lucideNames) || lucideNames.length === 0) return SCENE_ICON_CATALOG;
   const extras = [];
