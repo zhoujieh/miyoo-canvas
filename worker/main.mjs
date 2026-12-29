@@ -1,7 +1,7 @@
 // src/main.mjs
 import { spawn as spawn3 } from "node:child_process";
 import { mkdir as mkdir4, readFile as readFile8, writeFile as writeFile4 } from "node:fs/promises";
-import path11 from "node:path";
+import path12 from "node:path";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
 
 // ../schema/src/errors.mjs
@@ -408,9 +408,23 @@ async function hasValidCanvasProject(projectDir) {
 }
 
 // ../server/src/runtime-utils.mjs
-import { accessSync, constants, realpathSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir as homedir2 } from "node:os";
+
+// ../server/src/node-runtime.mjs
+import { execFileSync } from "node:child_process";
+import { accessSync, constants, readdirSync, realpathSync, statSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import path2 from "node:path";
+
+// ../server/src/version.mjs
+var RUNTIME_VERSION = "0.16.3";
+var MIN_NODE_VERSION = "22.13.0";
+var MIN_NODE_ENGINE = `>=${MIN_NODE_VERSION}`;
+
+// ../server/src/node-runtime.mjs
+var PROBE_TIMEOUT_MS = 1500;
+var SEMVER_VERSION_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/i;
+var HOMEBREW_NODE_DIR_RE = /^node(?:@(\d+)(?:\.(\d+))?)?$/;
 function isReadableDir(dirPath) {
   if (typeof dirPath !== "string" || !dirPath.trim()) return false;
   try {
@@ -421,20 +435,283 @@ function isReadableDir(dirPath) {
     return false;
   }
 }
+function parseNodeVersion(value) {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  const match = SEMVER_VERSION_RE.exec(trimmed);
+  if (!match) return null;
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  const patch = Number(match[3]);
+  if (!Number.isSafeInteger(major) || !Number.isSafeInteger(minor) || !Number.isSafeInteger(patch)) {
+    return null;
+  }
+  return { major, minor, patch, raw: `${major}.${minor}.${patch}` };
+}
+function compareNodeVersions(a, b) {
+  if (a.major !== b.major) return a.major - b.major;
+  if (a.minor !== b.minor) return a.minor - b.minor;
+  return a.patch - b.patch;
+}
+function isSupportedNodeVersion(version, minVersion = MIN_NODE_VERSION) {
+  const parsed = typeof version === "string" ? parseNodeVersion(version) : version ?? null;
+  const minimum = parseNodeVersion(minVersion);
+  if (!parsed || !minimum) return false;
+  return compareNodeVersions(parsed, minimum) >= 0;
+}
+function normalizeComparablePath(targetPath, platform = process.platform) {
+  const pathMod = platform === "win32" ? path2.win32 : path2.posix;
+  let normalized = pathMod.resolve(targetPath);
+  if (platform === process.platform) {
+    try {
+      normalized = realpathSync(normalized);
+    } catch {
+    }
+  }
+  return platform === "win32" ? normalized.toLowerCase() : normalized;
+}
+function isSameOrInsideDir(excludedDir, targetDir, platform = process.platform) {
+  const pathMod = platform === "win32" ? path2.win32 : path2.posix;
+  const base = normalizeComparablePath(excludedDir, platform);
+  const target = normalizeComparablePath(targetDir, platform);
+  const rel = pathMod.relative(base, target);
+  return rel === "" || !rel.startsWith("..") && !pathMod.isAbsolute(rel);
+}
+function resolveNeutralCwd(candidates = [], {
+  excludeDir = null,
+  fallbackDirs = [homedir(), tmpdir()],
+  checkDir = isReadableDir,
+  platform = process.platform
+} = {}) {
+  const allCandidates = [...candidates, ...fallbackDirs];
+  for (const candidate of allCandidates) {
+    if (typeof candidate !== "string" || !candidate.trim()) continue;
+    if (!checkDir(candidate)) continue;
+    if (excludeDir && isSameOrInsideDir(excludeDir, candidate, platform)) continue;
+    return candidate;
+  }
+  return void 0;
+}
 function isStandardNodeExecPath(execPath) {
   if (typeof execPath !== "string" || !execPath) return false;
   const base = path2.basename(execPath.replaceAll("\\", "/")).toLowerCase();
   return base === "node" || base === "node.exe";
+}
+function defaultCheckExecutable(candidate) {
+  accessSync(candidate, constants.X_OK);
+  return statSync(candidate).isFile();
+}
+function defaultListDir(dirPath) {
+  try {
+    return readdirSync(dirPath, { withFileTypes: true }).map((entry) => ({
+      name: entry.name,
+      isDirectory: entry.isDirectory() || entry.isSymbolicLink()
+    }));
+  } catch {
+    return [];
+  }
+}
+function defaultProbeNodeVersion(candidate, { cwd, env, timeoutMs = PROBE_TIMEOUT_MS } = {}) {
+  try {
+    const out = execFileSync(candidate, ["-v"], {
+      encoding: "utf8",
+      timeout: timeoutMs,
+      stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
+      ...cwd ? { cwd } : {},
+      ...env ? { env } : {}
+    });
+    return typeof out === "string" ? out.trim() : null;
+  } catch {
+    return null;
+  }
+}
+function resolveEffectiveHome(env, platform, explicitHome) {
+  if (typeof explicitHome === "string" && explicitHome.trim()) return explicitHome;
+  if (platform === "win32") {
+    return env?.USERPROFILE || env?.HOME || homedir();
+  }
+  return env?.HOME || homedir();
+}
+function uniqueNonEmptyStrings(items) {
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const item of items) {
+    if (typeof item !== "string" || !item || seen.has(item)) continue;
+    seen.add(item);
+    out.push(item);
+  }
+  return out;
+}
+function collectVersionManagerCandidates({ env, platform, homeDir, listDir }) {
+  const pathMod = platform === "win32" ? path2.win32 : path2.posix;
+  const collected = [];
+  const scanVersionDirs = (versionsRoot, manager, buildBinPath) => {
+    if (!versionsRoot) return;
+    for (const entry of listDir(versionsRoot)) {
+      if (!entry.isDirectory || entry.name.startsWith(".")) continue;
+      const hintVersion = parseNodeVersion(entry.name);
+      collected.push({
+        cmd: buildBinPath(entry.name),
+        how: `${manager}:${entry.name}`,
+        hintVersion
+      });
+    }
+  };
+  if (platform === "win32") {
+    const localAppData = env.LOCALAPPDATA || pathMod.join(homeDir, "AppData", "Local");
+    const appData = env.APPDATA || pathMod.join(homeDir, "AppData", "Roaming");
+    const voltaHome2 = env.VOLTA_HOME || pathMod.join(localAppData, "Volta");
+    scanVersionDirs(
+      pathMod.join(voltaHome2, "tools", "image", "node"),
+      "volta",
+      (ver) => pathMod.join(voltaHome2, "tools", "image", "node", ver, "node.exe")
+    );
+    const nvmHome = env.NVM_HOME || pathMod.join(appData, "nvm");
+    scanVersionDirs(nvmHome, "nvm", (ver) => pathMod.join(nvmHome, ver, "node.exe"));
+    const fnmRoots2 = uniqueNonEmptyStrings([
+      env.FNM_DIR,
+      pathMod.join(appData, "fnm"),
+      pathMod.join(localAppData, "fnm")
+    ]);
+    for (const root of fnmRoots2) {
+      scanVersionDirs(
+        pathMod.join(root, "node-versions"),
+        "fnm",
+        (ver) => pathMod.join(root, "node-versions", ver, "installation", "node.exe")
+      );
+    }
+    const miseRoots2 = uniqueNonEmptyStrings([
+      env.MISE_DATA_DIR,
+      pathMod.join(localAppData, "mise")
+    ]);
+    for (const root of miseRoots2) {
+      scanVersionDirs(
+        pathMod.join(root, "installs", "node"),
+        "mise",
+        (ver) => pathMod.join(root, "installs", "node", ver, "node.exe")
+      );
+    }
+    return collected;
+  }
+  const voltaHome = env.VOLTA_HOME || pathMod.join(homeDir, ".volta");
+  scanVersionDirs(
+    pathMod.join(voltaHome, "tools", "image", "node"),
+    "volta",
+    (ver) => pathMod.join(voltaHome, "tools", "image", "node", ver, "bin", "node")
+  );
+  const nvmDir = env.NVM_DIR || pathMod.join(homeDir, ".nvm");
+  scanVersionDirs(
+    pathMod.join(nvmDir, "versions", "node"),
+    "nvm",
+    (ver) => pathMod.join(nvmDir, "versions", "node", ver, "bin", "node")
+  );
+  const fnmRoots = uniqueNonEmptyStrings([
+    env.FNM_DIR,
+    pathMod.join(homeDir, ".local", "share", "fnm"),
+    pathMod.join(homeDir, "Library", "Application Support", "fnm"),
+    pathMod.join(homeDir, ".fnm")
+  ]);
+  for (const root of fnmRoots) {
+    scanVersionDirs(
+      pathMod.join(root, "node-versions"),
+      "fnm",
+      (ver) => pathMod.join(root, "node-versions", ver, "installation", "bin", "node")
+    );
+  }
+  const asdfDataDir = env.ASDF_DATA_DIR || pathMod.join(homeDir, ".asdf");
+  scanVersionDirs(
+    pathMod.join(asdfDataDir, "installs", "nodejs"),
+    "asdf",
+    (ver) => pathMod.join(asdfDataDir, "installs", "nodejs", ver, "bin", "node")
+  );
+  const miseRoots = uniqueNonEmptyStrings([
+    env.MISE_DATA_DIR,
+    env.XDG_DATA_HOME ? pathMod.join(env.XDG_DATA_HOME, "mise") : void 0,
+    pathMod.join(homeDir, ".local", "share", "mise")
+  ]);
+  for (const root of miseRoots) {
+    scanVersionDirs(
+      pathMod.join(root, "installs", "node"),
+      "mise",
+      (ver) => pathMod.join(root, "installs", "node", ver, "bin", "node")
+    );
+  }
+  const nodenvRoot = env.NODENV_ROOT || pathMod.join(homeDir, ".nodenv");
+  scanVersionDirs(
+    pathMod.join(nodenvRoot, "versions"),
+    "nodenv",
+    (ver) => pathMod.join(nodenvRoot, "versions", ver, "bin", "node")
+  );
+  const nPrefix = env.N_PREFIX || "/usr/local";
+  scanVersionDirs(
+    pathMod.join(nPrefix, "n", "versions", "node"),
+    "n",
+    (ver) => pathMod.join(nPrefix, "n", "versions", "node", ver, "bin", "node")
+  );
+  for (const optDir of ["/opt/homebrew/opt", "/usr/local/opt"]) {
+    for (const entry of listDir(optDir)) {
+      if (!entry.isDirectory) continue;
+      const match = HOMEBREW_NODE_DIR_RE.exec(entry.name);
+      if (!match) continue;
+      const hintVersion = match[1] ? {
+        major: Number(match[1]),
+        minor: match[2] !== void 0 ? Number(match[2]) : 999,
+        patch: 0,
+        raw: `${match[1]}.${match[2] ?? "0"}.0`
+      } : null;
+      collected.push({
+        cmd: pathMod.join(optDir, entry.name, "bin", "node"),
+        how: `homebrew:${entry.name}`,
+        hintVersion
+      });
+    }
+  }
+  return collected;
+}
+function collectSystemDirCandidates({ env, platform, homeDir }) {
+  const pathMod = platform === "win32" ? path2.win32 : path2.posix;
+  if (platform === "win32") {
+    const dirs = uniqueNonEmptyStrings([
+      pathMod.join(env.ProgramFiles || "C:\\Program Files", "nodejs"),
+      pathMod.join(env["ProgramFiles(x86)"] || "C:\\Program Files (x86)", "nodejs"),
+      env.LOCALAPPDATA ? pathMod.join(env.LOCALAPPDATA, "Programs", "nodejs") : null,
+      pathMod.join(homeDir, "scoop", "apps", "nodejs", "current"),
+      pathMod.join(homeDir, "scoop", "apps", "nodejs-lts", "current")
+    ]);
+    return dirs.map((dir) => ({
+      cmd: pathMod.join(dir, "node.exe"),
+      how: `system:${dir}`,
+      hintVersion: null
+    }));
+  }
+  return ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"].map((dir) => ({
+    cmd: pathMod.join(dir, "node"),
+    how: `system:${dir}`,
+    hintVersion: null
+  }));
+}
+function sortCandidatesByHintDesc(list) {
+  return [...list].sort((a, b) => {
+    if (a.hintVersion && b.hintVersion) {
+      return compareNodeVersions(b.hintVersion, a.hintVersion);
+    }
+    if (a.hintVersion) return -1;
+    if (b.hintVersion) return 1;
+    return a.cmd.localeCompare(b.cmd);
+  });
 }
 function findSystemNode({
   execPath = process.execPath,
   versions = process.versions,
   env = process.env,
   platform = process.platform,
-  checkExecutable = (candidate) => {
-    accessSync(candidate, constants.X_OK);
-    return statSync(candidate).isFile();
-  }
+  homeDir,
+  cwd,
+  minVersion = MIN_NODE_VERSION,
+  checkExecutable = defaultCheckExecutable,
+  probeVersion = defaultProbeNodeVersion,
+  listDir = defaultListDir
 } = {}) {
   const isElectron = Boolean(
     /** @type {any} */
@@ -444,34 +721,114 @@ function findSystemNode({
     /** @type {any} */
     versions?.bun
   );
+  const rejected = { highest: null };
+  const recordRejected = (cmd, how, parsed) => {
+    if (!rejected.highest || compareNodeVersions(parsed, rejected.highest.version) > 0) {
+      rejected.highest = { cmd, how, version: parsed };
+    }
+  };
   if (!isElectron && !isBun && isStandardNodeExecPath(execPath)) {
-    return { cmd: execPath, env: {}, how: "execPath" };
+    const rawCurrentVersion = typeof versions?.node === "string" ? versions.node : null;
+    if (!rawCurrentVersion || isSupportedNodeVersion(rawCurrentVersion, minVersion)) {
+      return { cmd: execPath, env: {}, how: "execPath" };
+    }
+    const parsedCurrent = parseNodeVersion(rawCurrentVersion);
+    if (parsedCurrent) recordRejected(execPath, "execPath", parsedCurrent);
   }
-  const dirs = (env?.PATH || "").split(path2.delimiter).filter(Boolean);
-  const candidates = platform === "win32" ? ["node.exe", "node"] : ["node"];
-  const searchDirs = platform === "win32" ? dirs : [...dirs, "/usr/local/bin", "/opt/homebrew/bin"];
-  for (const dir of searchDirs) {
-    for (const binName of candidates) {
-      const candidate = path2.join(dir, binName);
-      try {
-        if (checkExecutable(candidate)) {
-          return { cmd: candidate, env: {}, how: `PATH:${dir}` };
-        }
-      } catch {
-      }
+  const effectiveEnv = env ?? {};
+  const effectiveHome = resolveEffectiveHome(effectiveEnv, platform, homeDir);
+  const probeCwd = resolveNeutralCwd([cwd, effectiveHome], { platform });
+  const probeEnv = { ...effectiveEnv };
+  delete probeEnv.ELECTRON_RUN_AS_NODE;
+  const pathMod = platform === "win32" ? path2.win32 : path2.posix;
+  const pathDelimiter = platform === "win32" ? ";" : ":";
+  const rawPath = effectiveEnv.PATH ?? (platform === "win32" ? effectiveEnv.Path : "") ?? "";
+  const pathDirs = rawPath.split(pathDelimiter).map((dir) => dir.trim()).filter(Boolean);
+  const binNames = platform === "win32" ? ["node.exe", "node"] : ["node"];
+  const seen = /* @__PURE__ */ new Set();
+  const dedupeKey = (candidate) => {
+    const normalized = pathMod.normalize(candidate);
+    return platform === "win32" ? normalized.toLowerCase() : normalized;
+  };
+  const tryCandidate = (candidate, how) => {
+    const key = dedupeKey(candidate);
+    if (seen.has(key)) return null;
+    seen.add(key);
+    let executable = false;
+    try {
+      executable = Boolean(checkExecutable(candidate));
+    } catch {
+      executable = false;
+    }
+    if (!executable) return null;
+    const probedRaw = probeVersion(candidate, { cwd: probeCwd, env: probeEnv });
+    const parsed = parseNodeVersion(probedRaw);
+    if (!parsed) return null;
+    if (isSupportedNodeVersion(parsed, minVersion)) {
+      return { cmd: candidate, env: {}, how };
+    }
+    recordRejected(candidate, how, parsed);
+    return null;
+  };
+  for (const dir of pathDirs) {
+    for (const binName of binNames) {
+      const hit = tryCandidate(pathMod.join(dir, binName), `PATH:${dir}`);
+      if (hit) return hit;
     }
   }
+  const managerCandidates = sortCandidatesByHintDesc(
+    collectVersionManagerCandidates({ env: effectiveEnv, platform, homeDir: effectiveHome, listDir })
+  );
+  const eligibleManagers = [];
+  const belowMinManagers = [];
+  for (const item of managerCandidates) {
+    if (!item.hintVersion || isSupportedNodeVersion(item.hintVersion, minVersion)) {
+      eligibleManagers.push(item);
+    } else {
+      belowMinManagers.push(item);
+    }
+  }
+  for (const item of eligibleManagers) {
+    const hit = tryCandidate(item.cmd, item.how);
+    if (hit) return hit;
+  }
+  for (const item of collectSystemDirCandidates({ env: effectiveEnv, platform, homeDir: effectiveHome })) {
+    const hit = tryCandidate(item.cmd, item.how);
+    if (hit) return hit;
+  }
   if (isElectron) {
-    return { cmd: execPath, env: { ELECTRON_RUN_AS_NODE: "1" }, how: "execPath+ELECTRON_RUN_AS_NODE" };
+    const electronNodeVersion = typeof versions?.node === "string" ? versions.node : null;
+    if (!electronNodeVersion || isSupportedNodeVersion(electronNodeVersion, minVersion)) {
+      return { cmd: execPath, env: { ELECTRON_RUN_AS_NODE: "1" }, how: "execPath+ELECTRON_RUN_AS_NODE" };
+    }
+    const parsedElectron = parseNodeVersion(electronNodeVersion);
+    if (parsedElectron) recordRejected(execPath, "electron", parsedElectron);
+  }
+  for (const item of belowMinManagers) {
+    if (rejected.highest && item.hintVersion && compareNodeVersions(item.hintVersion, rejected.highest.version) <= 0) {
+      break;
+    }
+    const hit = tryCandidate(item.cmd, item.how);
+    if (hit) return hit;
+    if (rejected.highest && item.hintVersion && compareNodeVersions(rejected.highest.version, item.hintVersion) >= 0) {
+      break;
+    }
+  }
+  if (rejected.highest) {
+    throw new Error(
+      `\u672A\u627E\u5230\u7CFB\u7EDF node \u53EF\u6267\u884C\u6587\u4EF6\u6216\u7248\u672C\u8FC7\u4F4E\uFF1A\u5DF2\u68C0\u6D4B\u5230\u6700\u9AD8\u7248\u672C v${rejected.highest.version.raw}\uFF08${rejected.highest.cmd}\uFF09\uFF0C\u8981\u6C42 Node.js >= ${minVersion}\uFF08\u5F53\u524D\u5BBF\u4E3B ${execPath || "unknown"}\uFF09\uFF0C\u8BF7\u5B89\u88C5 Node.js >= ${minVersion} \u5E76\u786E\u4FDD node \u5728 PATH \u4E2D\u3002`
+    );
   }
   throw new Error(
-    `\u672A\u627E\u5230\u7CFB\u7EDF node \u53EF\u6267\u884C\u6587\u4EF6\uFF08\u5F53\u524D\u5BBF\u4E3B ${execPath || "unknown"} \u975E\u6807\u51C6 Node \u8FD0\u884C\u65F6\uFF09\uFF0C\u8BF7\u5B89\u88C5 Node.js >= 22.13.0 \u5E76\u786E\u4FDD node \u5728 PATH \u4E2D\u3002`
+    `\u672A\u627E\u5230\u7CFB\u7EDF node \u53EF\u6267\u884C\u6587\u4EF6\uFF08\u8981\u6C42 Node.js >= ${minVersion}\uFF0C\u5F53\u524D\u5BBF\u4E3B ${execPath || "unknown"} \u975E\u6807\u51C6 Node \u8FD0\u884C\u65F6\uFF09\uFF0C\u8BF7\u5B89\u88C5 Node.js >= ${minVersion} \u5E76\u786E\u4FDD node \u5728 PATH \u4E2D\u3002`
   );
 }
-function resolveSafeCwd(preferredDir, fallbackDir = homedir()) {
+
+// ../server/src/runtime-utils.mjs
+function resolveSafeCwd(preferredDir, fallbackDir = homedir2()) {
   if (typeof preferredDir === "string" && isReadableDir(preferredDir)) return preferredDir;
   if (isReadableDir(fallbackDir)) return fallbackDir;
-  const home = homedir();
+  const home = homedir2();
   if (isReadableDir(home)) return home;
   return void 0;
 }
@@ -1368,9 +1725,6 @@ function recordRecentProject({ projectDir, profileDir = null, projectId, slug, t
   return task;
 }
 
-// ../server/src/version.mjs
-var RUNTIME_VERSION = "0.16.2";
-
 // ../server/src/control.mjs
 var CONTROL_STDERR_TAIL_LIMIT = 2e3;
 function logUnexpected2(label, error) {
@@ -1619,14 +1973,15 @@ async function ensureProjectServer({
   } else if (await stopLegacyProbeIfPresent(origin, miyooHomeDir)) {
     hadRunningServer = true;
   }
-  const node = findSystemNode();
+  const serverScriptDir = serverScript ? path5.dirname(path5.resolve(String(serverScript))) : void 0;
+  const safeCwd = resolveNeutralCwd([serverScriptDir, miyooHomeDir], { excludeDir: projectDir });
+  const node = findSystemNode({ cwd: safeCwd });
   const env = buildSanitizedOrcaEnv({ ...process.env, ...extraEnv, ...node.env });
   if (!node.env.ELECTRON_RUN_AS_NODE) delete env.ELECTRON_RUN_AS_NODE;
   if (canvasDist) env.MIYOO_CANVAS_DIST = canvasDist;
   env.MIYOO_IDLE_MS ??= "300000";
   const args = [String(serverScript), "--project", projectDir, "--port", String(port), "--lock"];
   if (profileDir) args.push("--profile", profileDir);
-  const safeCwd = resolveSafeCwd(projectDir);
   const stderrLogPath = path5.join(os2.tmpdir(), `miyoo-srv-boot-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.log`);
   const stderrFd = openSync(stderrLogPath, "w+", 384);
   const readStderrTail = () => ignoreExpectedError(() => {
@@ -1634,6 +1989,10 @@ async function ensureProjectServer({
     return redactHeadersAndSecrets(text.length > CONTROL_STDERR_TAIL_LIMIT ? text.slice(-CONTROL_STDERR_TAIL_LIMIT) : text);
   }, ["ENOENT"], "");
   let spawnFailure = "";
+  let notifyEarlyExit = null;
+  const earlyExitSignal = new Promise((resolve) => {
+    notifyEarlyExit = () => resolve(void 0);
+  });
   let child;
   try {
     child = spawn(node.cmd, args, { detached: true, stdio: ["ignore", "ignore", stderrFd], env, ...safeCwd ? { cwd: safeCwd } : {} });
@@ -1644,9 +2003,13 @@ async function ensureProjectServer({
   }
   const onError = (error) => {
     spawnFailure = redactHeadersAndSecrets(formatErrorMessage(error));
+    notifyEarlyExit?.();
   };
   const onExit = (code, signal) => {
-    if (!spawnFailure && code !== 0) spawnFailure = `\u8FDB\u7A0B\u63D0\u524D\u9000\u51FA\uFF08code=${code ?? "null"}, signal=${signal ?? "none"}\uFF09`;
+    if (!spawnFailure) {
+      spawnFailure = `\u8FDB\u7A0B\u63D0\u524D\u9000\u51FA\uFF08code=${code ?? "null"}, signal=${signal ?? "none"}\uFF09`;
+    }
+    notifyEarlyExit?.();
   };
   child.once?.("error", onError);
   child.once?.("exit", onExit);
@@ -1655,6 +2018,15 @@ async function ensureProjectServer({
     const deadline = performance.now() + 6e3;
     while (performance.now() < deadline) {
       if (spawnFailure) {
+        const finalCheck = await fetchServerStatus(origin, { timeoutMs: 300 });
+        if (finalCheck?.ok) {
+          return {
+            action: hadRunningServer ? "repointed" : "started",
+            status: finalCheck,
+            origin,
+            ...registryWarning && { registryWarning }
+          };
+        }
         const tail2 = readStderrTail();
         throw new Error(`\u542F\u52A8\u753B\u5E03\u670D\u52A1\u5931\u8D25\uFF1A${origin}\uFF08${spawnFailure}${tail2 ? `\uFF0Cstderr: ${tail2}` : ""}\uFF09`);
       }
@@ -1667,7 +2039,8 @@ async function ensureProjectServer({
           ...registryWarning && { registryWarning }
         };
       }
-      await delay2(50);
+      if (spawnFailure) continue;
+      await Promise.race([delay2(50, void 0, { ref: false }), earlyExitSignal]);
     }
     const tail = readStderrTail();
     throw new Error(`\u542F\u52A8\u753B\u5E03\u670D\u52A1\u8D85\u65F6\uFF1A${origin}${tail ? `\uFF08stderr: ${tail}\uFF09` : ""}`);
@@ -2274,7 +2647,7 @@ import { execFile as execFile5 } from "node:child_process";
 import { createHash as createHash2 } from "node:crypto";
 import { promisify as promisify5 } from "node:util";
 var execFileAsync5 = promisify5(execFile5);
-var PROBE_TIMEOUT_MS = 8e3;
+var PROBE_TIMEOUT_MS2 = 8e3;
 var ALLOWED_TOOL_IDS = /* @__PURE__ */ new Set(["ios_idb", "android_platform_tools", "cocoapods"]);
 var AVD_NAME_RE = /^[A-Za-z0-9._-]{1,128}$/;
 var DEVICE_ID_RE2 = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -2492,14 +2865,14 @@ function resolveSurfaceStatus(key, checks, relevanceSet) {
 }
 function defaultExecFile2(cmd, args, options = {}) {
   return execFileAsync5(cmd, args, {
-    timeout: PROBE_TIMEOUT_MS,
+    timeout: PROBE_TIMEOUT_MS2,
     maxBuffer: 4 * 1024 * 1024,
     windowsHide: true,
     ...options,
     env: buildToolExecEnv(options.env ?? process.env)
   });
 }
-function runProbe(execFileImpl, cmd, args, timeout = PROBE_TIMEOUT_MS) {
+function runProbe(execFileImpl, cmd, args, timeout = PROBE_TIMEOUT_MS2) {
   const fn = execFileImpl ?? defaultExecFile2;
   return fn(cmd, args, { timeout, maxBuffer: 4 * 1024 * 1024 });
 }
@@ -3812,9 +4185,164 @@ async function ensureRuntimeDropped(pluginRoot = PLUGIN_ROOT, options = {}) {
   return { runtime, updated: true, version: targetVersion, release: releaseName };
 }
 
+// src/panel-state-helper.mjs
+import path10 from "node:path";
+function normalizeProjectSlug(raw) {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim().replace(/^\/+|\/+$/g, "");
+  if (!trimmed || trimmed === "." || trimmed === "..") return null;
+  if (trimmed.includes("/") || trimmed.includes("\\") || trimmed.includes("..") || trimmed.includes("\0")) {
+    return null;
+  }
+  return trimmed;
+}
+function normalizeServices(rawServices) {
+  if (!Array.isArray(rawServices)) return [];
+  return rawServices.filter((item) => item && typeof item === "object").map((item) => {
+    const s = (
+      /** @type {Record<string, any>} */
+      item
+    );
+    const id = typeof s.id === "string" ? s.id : typeof s.name === "string" ? s.name : "default";
+    const label = typeof s.label === "string" && s.label.trim() ? s.label.trim() : typeof s.name === "string" && s.name.trim() ? s.name.trim() : id;
+    const proxy = s.proxy !== false;
+    const origin = typeof s.origin === "string" && s.origin ? s.origin : null;
+    const proxyOrigin = typeof s.proxyOrigin === "string" && s.proxyOrigin ? s.proxyOrigin : null;
+    return {
+      id,
+      name: typeof s.name === "string" && s.name.trim() ? s.name.trim() : id,
+      label,
+      proxy,
+      status: proxy ? "proxied" : "direct",
+      origin,
+      proxyOrigin
+    };
+  });
+}
+function normalizeDiagnostics(rawDiagnostics) {
+  if (!Array.isArray(rawDiagnostics)) {
+    return { count: 0, summary: null, items: [] };
+  }
+  const items = rawDiagnostics.filter((item) => item && typeof item === "object").map((item) => {
+    const d = (
+      /** @type {Record<string, any>} */
+      item
+    );
+    return {
+      level: typeof d.level === "string" ? d.level : "warning",
+      code: typeof d.code === "string" ? d.code : "UNKNOWN",
+      path: typeof d.path === "string" ? d.path : "/",
+      message: typeof d.message === "string" ? d.message : ""
+    };
+  });
+  const firstMessage = items.find((item) => item.message)?.message ?? null;
+  return {
+    count: items.length,
+    summary: firstMessage,
+    items: items.slice(0, 5)
+  };
+}
+function normalizeProjects(rawProjects) {
+  if (!Array.isArray(rawProjects)) return [];
+  return rawProjects.filter((item) => item && typeof item === "object").map((item) => {
+    const p = (
+      /** @type {Record<string, any>} */
+      item
+    );
+    const slug = normalizeProjectSlug(p.slug);
+    const projectDir = typeof p.projectDir === "string" && p.projectDir ? p.projectDir : null;
+    const fallbackTitle = projectDir ? path10.basename(projectDir) : slug || "\u672A\u547D\u540D\u9879\u76EE";
+    return {
+      slug: slug ?? void 0,
+      title: typeof p.title === "string" && p.title.trim() ? p.title.trim() : fallbackTitle,
+      projectDir: projectDir ?? void 0,
+      boardCount: typeof p.boardCount === "number" && Number.isFinite(p.boardCount) ? p.boardCount : null,
+      loaded: typeof p.loaded === "boolean" ? p.loaded : void 0,
+      url: typeof p.url === "string" && p.url ? p.url : slug ? `/${slug}/` : "/"
+    };
+  });
+}
+async function fetchPendingChangesCount(origin, slug, { fetchImpl = fetch, timeoutMs = 1200 } = {}) {
+  const safeSlug = normalizeProjectSlug(slug);
+  if (!origin || !safeSlug) return null;
+  const base = origin.replace(/\/+$/, "");
+  const url = `${base}/${encodeURIComponent(safeSlug)}/api/changes`;
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    const res = await fetchImpl(url, {
+      method: "GET",
+      headers: {
+        Accept: "application/json",
+        Referer: `${base}/${encodeURIComponent(safeSlug)}/`
+      },
+      ...controller ? { signal: controller.signal } : {}
+    });
+    if (!res?.ok) return null;
+    const payload = await res.json();
+    const items = payload?.data?.items;
+    if (Array.isArray(items)) {
+      return items.filter((item) => item && typeof item === "object" && item.status !== "verified" && item.removedFromSource !== true && item.anchorState !== "removed" && !item.legacyResolved).length;
+    }
+    const remaining = payload?.summary?.counts?.remaining;
+    if (typeof remaining === "number" && Number.isFinite(remaining)) {
+      return Math.max(0, remaining);
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
+}
+function buildPanelStatePayload({
+  status,
+  port,
+  origin,
+  currentVersion,
+  pluginKey,
+  isDev,
+  remoteState,
+  updating,
+  receipt,
+  changelog = null,
+  pendingChangesCount = null
+}) {
+  const projects = normalizeProjects(status?.projects);
+  const slug = normalizeProjectSlug(status?.slug);
+  const projectDir = typeof status?.projectDir === "string" && status.projectDir ? status.projectDir : null;
+  const activeProject = slug ? projects.find((item) => item.slug === slug) : void 0;
+  const projectName = activeProject?.title || (projectDir ? path10.basename(projectDir) : null);
+  const boardCount = typeof status?.boardCount === "number" && Number.isFinite(status.boardCount) ? status.boardCount : typeof activeProject?.boardCount === "number" ? activeProject.boardCount : null;
+  return {
+    currentVersion,
+    pluginKey,
+    isDev: Boolean(isDev),
+    server: {
+      ok: Boolean(status?.ok),
+      port: typeof status?.port === "number" ? status.port : port,
+      origin: typeof status?.origin === "string" && status.origin ? status.origin : origin,
+      version: status?.version ?? null,
+      pid: Number.isSafeInteger(status?.pid) ? status.pid : null,
+      slug,
+      projectDir,
+      projectName,
+      boardCount,
+      pendingChangesCount: typeof pendingChangesCount === "number" && Number.isFinite(pendingChangesCount) ? Math.max(0, pendingChangesCount) : null,
+      services: normalizeServices(status?.services),
+      diagnostics: normalizeDiagnostics(status?.diagnostics),
+      projects
+    },
+    remote: { ...remoteState },
+    updating: Boolean(updating),
+    receipt,
+    ...changelog ? { changelog } : {}
+  };
+}
+
 // src/server-controller.mjs
 import { lstat as lstat7 } from "node:fs/promises";
-import path10 from "node:path";
+import path11 from "node:path";
 var SERVER_PORT = DEFAULT_SERVER_PORT;
 var MISSING_PATH_CODES2 = (
   /** @type {const} */
@@ -3824,7 +4352,7 @@ async function resolveProfileIfPresent(projectRoot, miyooHomeDir) {
   const projectId = projectIdFor(projectRoot);
   const profileDir = profileDirFor(projectId, miyooHomeDir);
   const entry = await ignoreExpectedError(
-    () => lstat7(path10.join(profileDir, "profile.json")),
+    () => lstat7(path11.join(profileDir, "profile.json")),
     MISSING_PATH_CODES2,
     null
   );
@@ -3833,7 +4361,7 @@ async function resolveProfileIfPresent(projectRoot, miyooHomeDir) {
 async function resolveEffectiveProfile(candidateProfileDir, projectRoot, miyooHomeDir) {
   if (candidateProfileDir) {
     const entry = await ignoreExpectedError(
-      () => lstat7(path10.join(candidateProfileDir, "profile.json")),
+      () => lstat7(path11.join(candidateProfileDir, "profile.json")),
       MISSING_PATH_CODES2,
       null
     );
@@ -3856,7 +4384,7 @@ async function resolveRecentRealProject(pluginRoot, miyooHomeDir) {
 }
 async function hasCanvasProject(projectRoot) {
   const entry = await ignoreExpectedError(
-    () => lstat7(path10.join(projectRoot, "canvas", "canvas.json")),
+    () => lstat7(path11.join(projectRoot, "canvas", "canvas.json")),
     MISSING_PATH_CODES2,
     null
   );
@@ -3941,9 +4469,9 @@ async function resolveInitialTarget(orca, pluginRoot, port = SERVER_PORT, miyooH
     };
   }
   for (const fallback of [
-    path10.join(pluginRoot, "assets", "starter-project"),
-    path10.join(pluginRoot, "packages", "server", "test", "fixtures", "schema-v0"),
-    path10.join(pluginRoot, "examples", "schema-v0")
+    path11.join(pluginRoot, "assets", "starter-project"),
+    path11.join(pluginRoot, "packages", "server", "test", "fixtures", "schema-v0"),
+    path11.join(pluginRoot, "examples", "schema-v0")
   ]) {
     if (await hasCanvasProject(fallback)) {
       return { projectDir: fallback, profileDir: null, workspace: ws, isExample: true };
@@ -3978,7 +4506,7 @@ function createServerController({
   getUpdateState = null
 } = {}) {
   const origin = canvasOriginFor(port);
-  const scopedHome = extraEnv.MIYOO_HOME ? path10.resolve(extraEnv.MIYOO_HOME) : miyooHome(void 0);
+  const scopedHome = extraEnv.MIYOO_HOME ? path11.resolve(extraEnv.MIYOO_HOME) : miyooHome(void 0);
   const scopedEnv = { MIYOO_HOME: scopedHome, ...extraEnv };
   async function ensureServerRunning() {
     const target = await resolveInitialTarget(orca, pluginRoot, port, scopedHome);
@@ -4007,7 +4535,7 @@ function createServerController({
   async function refreshStatusBar() {
     const status = await fetchServerStatus(origin);
     const count = Array.isArray(status?.projects) ? status.projects.length : 0;
-    const label = count > 1 ? `${count} \u4E2A\u9879\u76EE` : status?.projectDir ? path10.basename(status.projectDir) : "idle";
+    const label = count > 1 ? `${count} \u4E2A\u9879\u76EE` : status?.projectDir ? path11.basename(status.projectDir) : "idle";
     const updateState = typeof getUpdateState === "function" ? getUpdateState() : null;
     const bar = formatStatusBarState({
       status,
@@ -4038,7 +4566,7 @@ function createServerController({
 // src/main.mjs
 var CANVAS_ORIGIN = canvasOriginFor(SERVER_PORT);
 var ORCA_FALLBACK = "/Applications/Orca.app/Contents/Resources/bin/orca";
-var HERE2 = path11.dirname(fileURLToPath3(import.meta.url));
+var HERE2 = path12.dirname(fileURLToPath3(import.meta.url));
 var MISSING_PATH_CODES3 = (
   /** @type {const} */
   ["ENOENT", "ENOTDIR"]
@@ -4088,8 +4616,8 @@ async function readUpdateReceipt(receiptPath, { currentVersion = RUNTIME_VERSION
 }
 async function activate(orca) {
   const runtimeInfo = await ensureRuntimeDropped(PLUGIN_ROOT);
-  const serverScript = path11.join(runtimeInfo.runtime, "server", "server.mjs");
-  const canvasDist = path11.join(runtimeInfo.runtime, "canvas-dist");
+  const serverScript = path12.join(runtimeInfo.runtime, "server", "server.mjs");
+  const canvasDist = path12.join(runtimeInfo.runtime, "canvas-dist");
   const changelogData = await loadPluginChangelog(PLUGIN_ROOT, RUNTIME_VERSION);
   const remoteState = {
     checking: false,
@@ -4105,7 +4633,7 @@ async function activate(orca) {
   let remoteCheckPromise = null;
   let updateInFlight = false;
   let pluginInfoCache = null;
-  const receiptPath = path11.join(miyooHome(void 0), "plugin-update-receipt.json");
+  const receiptPath = path12.join(miyooHome(void 0), "plugin-update-receipt.json");
   const controller = createServerController({
     orca,
     pluginRoot: PLUGIN_ROOT,
@@ -4128,28 +4656,25 @@ async function activate(orca) {
       hasUpdate: Boolean(remoteState.hasUpdate)
     });
     const activeUpdating = updateInFlight || receipt?.status === "running";
-    return {
+    const activeSlug = status?.ok ? normalizeProjectSlug(status?.slug) : null;
+    const pendingChangesCount = activeSlug ? await fetchPendingChangesCount(CANVAS_ORIGIN, activeSlug, { timeoutMs: 1200 }) : null;
+    return buildPanelStatePayload({
+      status,
+      port: SERVER_PORT,
+      origin: CANVAS_ORIGIN,
       currentVersion: RUNTIME_VERSION,
       pluginKey: process.env.ORCA_PLUGIN_KEY?.trim() || pluginInfoCache?.pluginKey || DEFAULT_PLUGIN_KEY,
       isDev: Boolean(pluginInfoCache?.isDev),
-      server: {
-        ok: Boolean(status?.ok),
-        port: SERVER_PORT,
-        origin: CANVAS_ORIGIN,
-        version: status?.version ?? null,
-        projectDir: status?.projectDir ?? null,
-        projectName: status?.projectDir ? path11.basename(status.projectDir) : null,
-        projects: Array.isArray(status?.projects) ? status.projects : []
-      },
-      remote: { ...remoteState },
+      remoteState,
       updating: activeUpdating,
       receipt,
+      pendingChangesCount,
       changelog: {
         current: changelogData.current,
         history: changelogData.history,
         remote: remoteState.notes ? categorizeReleaseNotes(remoteState.notes) : null
       }
-    };
+    });
   }
   async function notifyPanelState(statusOverride = null) {
     if (!orca?.panels?.post) return;
@@ -4325,6 +4850,92 @@ async function activate(orca) {
     });
     orca.panels.handle("miyoo.openOrcaTab", async () => openCanvasInOrcaTab());
     orca.panels.handle("miyoo.openSystem", async () => openCanvasInSystemBrowser());
+    orca.panels.handle("miyoo.openProject", async (input) => {
+      const target = input?.target === "system" ? "system" : "orca";
+      const prep = await ensureServerForOpen({ origin: CANVAS_ORIGIN, fetchStatus: fetchServerStatus, controller });
+      if (!prep.ok) {
+        return { ok: false, error: prep.error, origin: CANVAS_ORIGIN, target };
+      }
+      const status = prep.status ?? await fetchServerStatus(CANVAS_ORIGIN);
+      const projects = Array.isArray(status?.projects) ? status.projects : [];
+      const requestedSlug = normalizeProjectSlug(input?.slug);
+      const requestedDir = typeof input?.projectDir === "string" && input.projectDir.trim() ? input.projectDir.trim() : null;
+      let resolvedSlug = null;
+      if (requestedSlug) {
+        const matched = projects.find((item) => normalizeProjectSlug(item?.slug) === requestedSlug);
+        resolvedSlug = matched?.slug ? normalizeProjectSlug(matched.slug) : requestedSlug;
+      } else if (requestedDir) {
+        for (const item of projects) {
+          if (item?.slug && item?.projectDir && await samePath(item.projectDir, requestedDir)) {
+            resolvedSlug = normalizeProjectSlug(item.slug);
+            break;
+          }
+        }
+      }
+      const workspace = await readActiveWorkspace(orca);
+      const targetUrl = resolvedSlug ? `${CANVAS_ORIGIN}/${encodeURIComponent(resolvedSlug)}/` : await resolveOpenUrl(workspace);
+      if (target === "system") {
+        const result = await openSystemUrl(targetUrl);
+        if (!result?.ok) {
+          return {
+            ok: false,
+            error: extractCliError(result, "\u65E0\u6CD5\u5524\u8D77\u7CFB\u7EDF\u6D4F\u89C8\u5668\u6253\u5F00\u753B\u5E03"),
+            origin: CANVAS_ORIGIN,
+            url: targetUrl,
+            slug: resolvedSlug,
+            target,
+            result
+          };
+        }
+        return { ok: true, origin: CANVAS_ORIGIN, url: targetUrl, slug: resolvedSlug, target, result };
+      }
+      const selector = workspace?.workspaceId || "active";
+      const res = await runOrcaCli(["tab", "create", "--url", targetUrl, "--worktree", selector, "--focus", "--json"]);
+      if (!res.ok) {
+        return {
+          ok: false,
+          error: extractCliError(res, "\u5728 Orca \u4E2D\u6253\u5F00\u753B\u5E03\u6807\u7B7E\u9875\u5931\u8D25"),
+          origin: CANVAS_ORIGIN,
+          url: targetUrl,
+          slug: resolvedSlug,
+          target,
+          workspace,
+          attempts: res.attempts
+        };
+      }
+      return { ok: true, origin: CANVAS_ORIGIN, url: targetUrl, slug: resolvedSlug, target, workspace, attempts: res.attempts };
+    });
+    orca.panels.handle("miyoo.restartServer", async () => {
+      try {
+        await stopRunningServer({
+          origin: CANVAS_ORIGIN,
+          port: SERVER_PORT,
+          miyooHomeDir: miyooHome(void 0)
+        });
+        const started = await controller.ensureServerRunning();
+        const status = await controller.refreshStatusBar();
+        if (started?.action === "skipped" || !status?.ok) {
+          return {
+            ok: false,
+            error: "\u91CD\u542F\u672C\u5730\u753B\u5E03\u670D\u52A1\u5931\u8D25\uFF1A\u672A\u627E\u5230\u53EF\u7528\u7684\u753B\u5E03\u9879\u76EE\u6216\u5185\u7F6E\u542F\u52A8\u793A\u4F8B",
+            state: await buildPanelState(status)
+          };
+        }
+        const state = await buildPanelState(status);
+        await notifyPanelState(status);
+        return { ok: true, state };
+      } catch (error) {
+        const status = await fetchServerStatus(CANVAS_ORIGIN).catch((statusError) => {
+          logPluginError("\u91CD\u542F\u5931\u8D25\u540E\u56DE\u8BFB\u753B\u5E03\u670D\u52A1\u72B6\u6001\u5931\u8D25", statusError);
+          return null;
+        });
+        return {
+          ok: false,
+          error: `\u91CD\u542F\u672C\u5730\u753B\u5E03\u670D\u52A1\u5931\u8D25\uFF1A${formatErrorMessage(error)}`,
+          state: await buildPanelState(status)
+        };
+      }
+    });
     orca.panels.handle("miyoo.copyText", async (input) => {
       const text = typeof input?.text === "string" ? input.text : "";
       return writeClipboardText(text);
@@ -4367,7 +4978,7 @@ async function activate(orca) {
       return {
         ok: true,
         checkedAt: Date.now(),
-        projectName: projectDir ? path11.basename(projectDir) : null,
+        projectName: projectDir ? path12.basename(projectDir) : null,
         surfaces: report.surfaces,
         autoActions: report.autoActions,
         consentActions: report.consentActions,
@@ -4405,7 +5016,7 @@ async function activate(orca) {
         targetVersion,
         startedAt: Date.now()
       };
-      await mkdir4(path11.dirname(receiptPath), { recursive: true });
+      await mkdir4(path12.dirname(receiptPath), { recursive: true });
       await writeFile4(receiptPath, JSON.stringify(initialReceipt, null, 2) + "\n", "utf8");
       await notifyPanelState();
       try {
@@ -4442,7 +5053,7 @@ async function activate(orca) {
 function buildUpdateRunnerLaunch({
   findNode = findSystemNode,
   baseEnv = process.env,
-  runnerScript = path11.join(HERE2, "update-runner.mjs"),
+  runnerScript = path12.join(HERE2, "update-runner.mjs"),
   pluginKey = DEFAULT_PLUGIN_KEY,
   receiptPath = "",
   fromVersion = RUNTIME_VERSION,
@@ -4488,11 +5099,14 @@ async function deactivate() {
 }
 export {
   SERVER_PORT,
+  buildPanelStatePayload,
   buildUpdateRunnerLaunch,
   createServerController,
   deactivate,
   activate as default,
   ensureRuntimeDropped,
+  fetchPendingChangesCount,
+  normalizeProjectSlug,
   parseTempRuntimeOwnerPid,
   resolveInitialTarget,
   resolvePluginRoot,

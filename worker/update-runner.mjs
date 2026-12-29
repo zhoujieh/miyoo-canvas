@@ -72,8 +72,16 @@ function formatErrorMessage(error, fallback = "\u672A\u77E5\u9519\u8BEF") {
 }
 
 // ../server/src/runtime-utils.mjs
-import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
+
+// ../server/src/node-runtime.mjs
+import { accessSync, constants, readdirSync, realpathSync, statSync } from "node:fs";
+
+// ../server/src/version.mjs
+var MIN_NODE_VERSION = "22.13.0";
+var MIN_NODE_ENGINE = `>=${MIN_NODE_VERSION}`;
+
+// ../server/src/node-runtime.mjs
 function isReadableDir(dirPath) {
   if (typeof dirPath !== "string" || !dirPath.trim()) return false;
   try {
@@ -84,6 +92,8 @@ function isReadableDir(dirPath) {
     return false;
   }
 }
+
+// ../server/src/runtime-utils.mjs
 function resolveSafeCwd(preferredDir, fallbackDir = homedir()) {
   if (typeof preferredDir === "string" && isReadableDir(preferredDir)) return preferredDir;
   if (isReadableDir(fallbackDir)) return fallbackDir;
