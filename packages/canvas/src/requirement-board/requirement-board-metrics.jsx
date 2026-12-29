@@ -3,6 +3,12 @@ import { SegmentedControl, SegmentedControlItem } from '../ui/controls';
 import { DataChart } from '../ui/data-charts';
 import { KPI_STATUS_LABELS, formatKpiValue, sortKpisByPriority } from './requirement-board-model.mjs';
 
+function resolveKpiBucket(count) {
+  if (count <= 1) return '1';
+  if (count <= 6) return String(count);
+  return 'many';
+}
+
 function KpiCard({ kpi }) {
   const statusInfo = kpi.status ? KPI_STATUS_LABELS[kpi.status] : null;
   const currentText = formatKpiValue(kpi.currentValue, kpi.unit);
@@ -56,6 +62,7 @@ export function RequirementBoardMetrics({ metrics }) {
   const active = snapshots.find(item => item.id === selectedId) ?? snapshots[snapshots.length - 1];
   const kpis = sortKpisByPriority(active?.kpis);
   const charts = Array.isArray(active?.charts) ? active.charts : [];
+  const kpiBucket = resolveKpiBucket(kpis.length);
 
   return (
     <div className="req-board-body" data-testid="req-board-metrics">
@@ -85,19 +92,24 @@ export function RequirementBoardMetrics({ metrics }) {
         )}
 
         {kpis.length > 0 && (
-          <section className="req-board-section">
-            <h3 className="req-board-section-title">核心指标</h3>
-            <div className="req-board-kpi-grid">
+          <section className="req-board-section" aria-label="核心指标">
+            <div
+              className="req-board-kpi-grid"
+              data-kpi-count={kpis.length}
+              data-kpi-bucket={kpiBucket}
+            >
               {kpis.map(kpi => <KpiCard key={kpi.id} kpi={kpi} />)}
             </div>
           </section>
         )}
 
         {charts.length > 0 && (
-          <section className="req-board-section">
-            <h3 className="req-board-section-title">图表</h3>
-            <div className="req-board-charts-list">
-              {charts.map(chart => <DataChart key={chart.id} chart={chart} />)}
+          <section className="req-board-section" aria-label="图表">
+            <div
+              className="req-board-charts-list"
+              data-chart-count={charts.length === 1 ? '1' : 'multi'}
+            >
+              {charts.map(chart => <DataChart key={chart.id} chart={chart} showSubtitle={false} />)}
             </div>
           </section>
         )}

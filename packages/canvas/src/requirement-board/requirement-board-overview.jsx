@@ -4,6 +4,35 @@ import { Glyph } from '../ui/icons';
 import { AnimatePresence, MOTION_DURATION, MOTION_EASE, motion, useReducedMotion } from '../ui/motion';
 import { SCOPE_STATUS_LABELS, toDotVariant } from './requirement-board-model.mjs';
 
+function MarkdownHeading({ level, id, children }) {
+  const safeLevel = Math.min(6, Math.max(1, Number(level) || 2));
+  const Tag = `h${safeLevel}`;
+  return (
+    <Tag id={id} className="req-board-md-heading" data-level={safeLevel}>
+      {children}
+    </Tag>
+  );
+}
+
+function MarkdownParagraph({ children }) {
+  return <p className="req-board-md-p">{children}</p>;
+}
+
+function MarkdownBlockquote({ children }) {
+  return <blockquote className="req-board-md-quote">{children}</blockquote>;
+}
+
+function MarkdownInlineCode({ children }) {
+  return <code className="req-board-md-inline-code">{children}</code>;
+}
+
+const MARKDOWN_COMPONENTS = Object.freeze({
+  heading: MarkdownHeading,
+  paragraph: MarkdownParagraph,
+  blockquote: MarkdownBlockquote,
+  inlineCode: MarkdownInlineCode,
+});
+
 function CollapseReveal({ open, testId, children }) {
   const reduced = Boolean(useReducedMotion());
   const transition = reduced
@@ -108,13 +137,16 @@ export function RequirementBoardOverview({ board, onLocateBoard }) {
       <div className="req-board-body" data-testid="req-board-overview">
         <div className="req-board-content-inner">
           <section className="req-board-markdown" data-testid="req-board-markdown">
-            <Markdown contentWidth="100%">{markdownText}</Markdown>
+            <Markdown contentWidth="100%" components={MARKDOWN_COMPONENTS}>{markdownText}</Markdown>
           </section>
 
           {linkedScopeItems.length > 0 && (
-            <section className="req-board-section">
-              <h3 className="req-board-section-title">关联画板</h3>
-              <div className="req-board-scope-list">
+            <section className="req-board-section req-board-linked-section">
+              <div className="req-board-section-head">
+                <h3 className="req-board-section-title">关联画板</h3>
+                <span className="req-board-section-meta">{linkedScopeItems.length}</span>
+              </div>
+              <div className="req-board-scope-list req-board-linked-grid" data-linked-count={linkedScopeItems.length}>
                 {linkedScopeItems.map(item => (
                   <ScopeItemCard key={item.id} item={item} onLocateBoard={onLocateBoard} />
                 ))}
