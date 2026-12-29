@@ -374,7 +374,7 @@ export function useCompanionWorkspace(/** @type {any} */ {
     const text = String(summary || transcript || '').trim();
     if (!text) return false;
     voiceNonceRef.current += 1;
-    dispatchUi({ type: 'SET_PROMPT_VOICE_RESULT', result: { nonce: voiceNonceRef.current, target: String(snapshot?.id ?? '').startsWith('companion:followup:') ? 'followup' : 'composer', text } });
+    dispatchUi({ type: 'SET_PROMPT_VOICE_RESULT', result: { nonce: voiceNonceRef.current, captureId: String(snapshot?.id ?? ''), target: String(snapshot?.id ?? '').startsWith('companion:followup:') ? 'followup' : 'composer', text } });
     return true;
   }, []);
 

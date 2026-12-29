@@ -25,7 +25,7 @@ import { useFloatingPanel } from './workspace/floating-panel.jsx';
 import { WorkspaceInspector } from './workspace/workspace-inspector';
 import { Scenes } from './workspace/scene-nav';
 import { WorkspaceShell } from './workspace/workspace-shell';
-import { useRequirementBoardWorkspace } from './requirement-board/use-requirement-board-workspace';
+import { useWorkspaceExtensions } from './workspace/use-workspace-extensions';
 import { useWorkspaceLayout } from './workspace/use-workspace-layout';
 import { workspaceLeftTopSlots, workspaceNewMenu, workspaceRightPanes, workspaceSlots } from './workspace/workspace-slots';
 import { isEmbeddedHostBrowser } from './workspace/host-browser.mjs';
@@ -78,11 +78,9 @@ function sessionStorageSafe() { try { return window.sessionStorage; } catch { re
 
 /** @param {any} props */
 function Workspace({
-  data, patchDocument, refreshData, fileError, connected,
-  changesEventKey = 0, requirementBoardEventKey = 0,
+  data, patchDocument, refreshData, fileError, connected, changesEventKey = 0, requirementBoardEventKey = 0, componentLibraryEventKey = 0, componentLibraryRecommendation = null,
   agents = [], connectedAgents = [], previews = [],
-  slots = workspaceSlots, leftTopSlots = workspaceLeftTopSlots,
-  rightPanes = workspaceRightPanes, newMenu = workspaceNewMenu,
+  slots = workspaceSlots, leftTopSlots = workspaceLeftTopSlots, rightPanes = workspaceRightPanes, newMenu = workspaceNewMenu,
 }) {
   const [workspaceStore] = useState(() => createWorkspaceStore(data.scope));
   const [commandBus] = useState(() => createCommandBus());
@@ -97,11 +95,13 @@ function Workspace({
   const [connectResume] = useState(() => consumeConnectProxyResume(sessionStorageSafe(), data.scope));
   const { browserStatus, clearBrowserStatus, showTransientStatus } = useWorkspaceTransientStatus();
 
-  const reqBoardWs = useRequirementBoardWorkspace({
-    rightPanes, leftTopSlots, newMenu, capabilities, isPublicReview, data, storage: storage(),
-    eventKey: requirementBoardEventKey, showTransientStatus, projectTitle: title, workspaceStore, commandBus,
+  const extensions = useWorkspaceExtensions({
+    rightPanes, leftTopSlots, newMenu, capabilities, isPublicReview, data,
+    storage: storage(), sessionStorage: sessionStorageSafe(),
+    requirementBoardEventKey, componentLibraryEventKey, componentLibraryRecommendation,
+    showTransientStatus, projectTitle: title, workspaceStore, commandBus,
   });
-  const { rightPaneRegistry, addablePaneItems } = reqBoardWs;
+  const { rightPaneRegistry, addablePaneItems } = extensions;
   const canvasActive = true;
   const bridges = useBoardBridges({ isPublicReview });
   useEffect(() => {
@@ -390,13 +390,13 @@ function Workspace({
       toggleScenePanel={toggleScenePanel}
       onCreateScene={capabilities.canEditCanvas ? sceneActions.createScene : null}
       onCreateCategory={capabilities.canEditCanvas ? sceneActions.createCategory : null}
-      addablePaneItems={addablePaneItems} leftTopSlots={reqBoardWs.resolveLeftTopSlots(layout.activeRightTab?.kind)}
+      addablePaneItems={addablePaneItems} leftTopSlots={extensions.resolveLeftTopSlots(layout.activeRightTab?.kind)}
       serviceLoginAction={serviceLogin.headerAction} globalSettingsTrigger={globalSettingsTrigger}
       activeSceneTitle={current.title} scenePanelContent={scenePanelContent} scenesEmpty={entries.length === 0}
       rightPaneRegistry={rightPaneRegistry} onCloseRightTab={handleCloseRightTab} renderRightTabContent={renderRightTabContent}
       hasInspector={hasInspector} inspectorOpen={inspectorOpen} setInspectorOpen={setInspectorOpen}
       inspectorClose={inspectorClose} inspector={inspector} companionOverlay={companion.overlay}
-      connected={connected} hasAgents={mergedAgents.length > 0} agents={workspaceActivity.effectiveAgents}
+      connected={connected} hasAgents={mergedAgents.length > 0} connectedAgents={mergedAgents} agents={workspaceActivity.effectiveAgents}
       slots={slots} statusToast={browserStatus || directPromptToast} projectId={data.scope}
       onOpenVoiceSettings={openVoiceSettings} canManageChanges={capabilities.canManageChanges}
       changeSheetOpen={changeSheet.open} changeSheetProps={changeSheetProps}
@@ -432,7 +432,7 @@ function Workspace({
         onUnbridgedEditAttempt={handleUnbridgedEditAttempt}
         onDeleteSelected={(/** @type {string[] | null} */ explicitIds) => handleDeleteSelectedBoards(history, explicitIds)}
         onInspectBoard={capabilities.canEditCanvas || capabilities.canManageScenarios ? inspectBoard : undefined} title={current.title}
-        active={canvasActive} overlays={overlays} onToggleOverlays={toggleOverlays}
+        active={canvasActive} suppressEmptyState={showEmptyCanvasChat} overlays={overlays} onToggleOverlays={toggleOverlays}
         isPublicReview={capabilities.serverMode === 'public-review'} suppressedBoardIds={suppressedAnnotationBoardIds}
         mode={mode} onMode={changeMode} review={review} bridges={bridges} runtime={data.runtime} previews={previews}
         inspecting={styles.inspecting} selectedNodeId={styles.selectedNodeId} onPickSurfaceNode={styles.selectSurfaceNode} boardFocus={boardFocus}
@@ -468,7 +468,7 @@ function Workspace({
 export function CanvasApp() {
   const state = /** @type {any} */ (useCanvasData());
   if (state.authRequired) return <PublicAuthGate onSubmit={state.submitAuthToken} error={state.authError} pending={state.authPending} />;
-  if (state.data) return <Workspace key={state.data.scope} data={state.data} refreshData={state.refresh} agents={state.agents} connectedAgents={state.connectedAgents} previews={state.previews} patchDocument={state.patchDocument} fileError={state.error} connected={state.connected} changesEventKey={state.changesEventKey} requirementBoardEventKey={state.requirementBoardEventKey} />;
+  if (state.data) return <Workspace key={state.data.scope} data={state.data} refreshData={state.refresh} agents={state.agents} connectedAgents={state.connectedAgents} previews={state.previews} patchDocument={state.patchDocument} fileError={state.error} connected={state.connected} changesEventKey={state.changesEventKey} requirementBoardEventKey={state.requirementBoardEventKey} componentLibraryEventKey={state.componentLibraryEventKey} componentLibraryRecommendation={state.componentLibraryRecommendation} />;
   return <Center axis="both" minHeight="100dvh" padding={4}>
     {state.error ? <StateView kind="canvas-open-failed" diagnostic={{ project: projectSlugFromLocation(), summary: state.error }} onReload={() => window.location.reload()} onBackToProjects={() => { window.location.href = '/'; }} /> : <Text role="status">正在读取场景…</Text>}
   </Center>;

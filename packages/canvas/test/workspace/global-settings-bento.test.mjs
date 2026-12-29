@@ -306,6 +306,92 @@ describe('全局设置单层面板、快捷键编排、渲染隔离与语音运�
       runner.unmount();
       mod.resetGlobalSettingsRuntimeCache();
     }
+
+    // 3) useLocalVoiceStatus 在开关已开且服务端返回 idle 时自动触发一次 prepare 并更新为 downloading
+    const idlePrepareCalls = [];
+    const idleFetch = async (url, init = {}) => {
+      const target = String(url);
+      if (init.method === 'POST' && target.includes('/prepare')) {
+        idlePrepareCalls.push(target);
+        if (target.includes('/stream/prepare')) {
+          return { ok: true, json: async () => ({ state: 'downloading', downloadedBytes: 10, totalBytes: 100 }) };
+        }
+        return { ok: true, json: async () => ({ state: 'downloading', downloadedBytes: 0, totalBytes: 100 }) };
+      }
+      if (target.includes('/api/voice/stream/status')) {
+        return { ok: true, json: async () => ({ state: 'idle' }) };
+      }
+      if (target.includes('/api/voice/polish/status')) {
+        return { ok: true, json: async () => ({ state: 'not_installed' }) };
+      }
+      return { ok: false, json: async () => ({}) };
+    };
+    const autoRunner = createHookRunner();
+    try {
+      autoRunner.render(() => mod.useLocalVoiceStatus({
+        enabled: true,
+        isPublicReview: false,
+        projectId: 'proj-auto-ok',
+        fetchImpl: idleFetch,
+      }));
+      await new Promise(resolve => setTimeout(resolve, 20));
+      autoRunner.render(() => mod.useLocalVoiceStatus({
+        enabled: true,
+        isPublicReview: false,
+        projectId: 'proj-auto-ok',
+        fetchImpl: idleFetch,
+      }));
+      await new Promise(resolve => setTimeout(resolve, 20));
+      const afterPrepare = autoRunner.render(() => mod.useLocalVoiceStatus({
+        enabled: true,
+        isPublicReview: false,
+        projectId: 'proj-auto-ok',
+        fetchImpl: idleFetch,
+      }));
+      assert.equal(idlePrepareCalls.length, 2, 'idle 状态应自动调用 stream/prepare 与 polish/prepare 各一次');
+      assert.equal(afterPrepare.voiceSummary.state, 'downloading', '自动 prepare 后应更新为 downloading 进度态');
+    } finally {
+      autoRunner.unmount();
+      mod.resetGlobalSettingsRuntimeCache();
+    }
+
+    // 4) prepare 失败时仍保持每作用域仅触发一次，不死循环重试
+    const failPrepareCalls = [];
+    const failFetch = async (url, init = {}) => {
+      const target = String(url);
+      if (init.method === 'POST' && target.includes('/prepare')) {
+        failPrepareCalls.push(target);
+        return { ok: true, json: async () => ({ state: 'error', error: 'network failed' }) };
+      }
+      if (target.includes('/api/voice/stream/status')) {
+        return { ok: true, json: async () => ({ state: 'idle' }) };
+      }
+      if (target.includes('/api/voice/polish/status')) {
+        return { ok: true, json: async () => ({ state: 'idle' }) };
+      }
+      return { ok: false, json: async () => ({}) };
+    };
+    const failRunner = createHookRunner();
+    try {
+      failRunner.render(() => mod.useLocalVoiceStatus({
+        enabled: true,
+        isPublicReview: false,
+        projectId: 'proj-auto-fail',
+        fetchImpl: failFetch,
+      }));
+      await new Promise(resolve => setTimeout(resolve, 20));
+      failRunner.render(() => mod.useLocalVoiceStatus({
+        enabled: true,
+        isPublicReview: false,
+        projectId: 'proj-auto-fail',
+        fetchImpl: failFetch,
+      }));
+      await new Promise(resolve => setTimeout(resolve, 20));
+      assert.equal(failPrepareCalls.length, 2, 'prepare 失败后不得再次自动重试');
+    } finally {
+      failRunner.unmount();
+      mod.resetGlobalSettingsRuntimeCache();
+    }
   });
 
   test('[业务] 4 个 Tab 结构一致性、在线 Bot 过滤、语音输入统一分组卡、画布色块内置标签与 localVoiceEnabled 持久化', async () => {

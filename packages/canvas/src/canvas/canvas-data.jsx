@@ -291,7 +291,8 @@ export function useCanvasData() {
   const [previews, setPreviews] = useState(noPreviews);
   const [oversizedServices, setOversizedServices] = useState(noOversized);
   const [changesEventKey, setChangesEventKey] = useState(0);
-  const [requirementBoardEventKey, setRequirementBoardEventKey] = useState(0);
+  const [extEvents, setExtEvents] = useState(/** @type {{ reqKey: number, compKey: number, compRec: any }} */ ({ reqKey: 0, compKey: 0, compRec: null }));
+  const { reqKey: requirementBoardEventKey, compKey: componentLibraryEventKey, compRec: componentLibraryRecommendation } = extEvents;
   const [state, setState] = useState(/** @type {any} */ ({}));
   // 乐观布局覆盖：id -> { token, value }，保存成功并刷新后移除；失败则回退并由调用方提示。
   const [overrides, setOverrides] = useState(/** @type {any} */ (null));
@@ -340,22 +341,12 @@ export function useCanvasData() {
     setChangesEventKey((/** @type {any} */ prev) => prev + 1);
   }, []);
 
-  const receiveAskUser = useCallback((/** @type {any} */ event) => {
-    try {
-      const payload = JSON.parse(event.data);
-      companionStreamStore.applyAskUserEvent(payload);
-    } catch { /* 忽略格式异常的拍板事件。 */ }
-  }, []);
-
-  const receiveThreadStream = useCallback((/** @type {any} */ event) => {
-    try {
-      const payload = JSON.parse(event.data);
-      companionStreamStore.applyThreadStreamEvent(payload);
-    } catch { /* 忽略格式异常的对话流式事件。 */ }
-  }, []);
-
-  const receiveRequirementBoard = useCallback(() => {
-    setRequirementBoardEventKey((/** @type {any} */ prev) => prev + 1);
+  const receiveRequirementBoard = useCallback(() => { setExtEvents(prev => ({ ...prev, reqKey: prev.reqKey + 1 })); }, []);
+  const receiveAskUser = useCallback((/** @type {any} */ event) => { try { companionStreamStore.applyAskUserEvent(JSON.parse(event.data)); } catch { /* 忽略格式异常的拍板事件。 */ } }, []);
+  const receiveThreadStream = useCallback((/** @type {any} */ event) => { try { companionStreamStore.applyThreadStreamEvent(JSON.parse(event.data)); } catch { /* 忽略格式异常的对话流式事件。 */ } }, []);
+  const receiveComponentLibrary = useCallback((/** @type {any} */ event) => {
+    let rec = null; try { const p = event?.data ? JSON.parse(event.data) : null; if (p?.kind === 'recommendation' && Array.isArray(p.items)) rec = { query: typeof p.query === 'string' ? p.query : '', items: p.items, updatedAt: typeof p.updatedAt === 'string' ? p.updatedAt : new Date().toISOString() }; } catch { /* 忽略格式异常事件 */ }
+    setExtEvents(prev => (rec ? { ...prev, compRec: rec } : { ...prev, compKey: prev.compKey + 1 }));
   }, []);
 
   const refresh = useCallback((/** @type {any} */ signal = undefined) => {
@@ -429,6 +420,7 @@ export function useCanvasData() {
     events.addEventListener('ask-user', receiveAskUser);
     events.addEventListener('thread-stream', receiveThreadStream);
     events.addEventListener('requirement-board', receiveRequirementBoard);
+    events.addEventListener('component-library', receiveComponentLibrary);
     events.onopen = () => {
       setConnected(true);
       if (deferredRefresh.current?.isDeferred()) {
@@ -463,7 +455,7 @@ export function useCanvasData() {
       controller.abort();
       events.close();
     };
-  }, [authRequired, scopeSlug, refresh, receiveAgents, receiveAskUser, receiveChanges, receivePresence, receivePreviews, receiveRequirementBoard, receiveSafeAreaStatus, receiveThreadStream, resetPresence]);
+  }, [authRequired, scopeSlug, refresh, receiveAgents, receiveAskUser, receiveChanges, receiveComponentLibrary, receivePresence, receivePreviews, receiveRequirementBoard, receiveSafeAreaStatus, receiveThreadStream, resetPresence]);
 
   const flushRefresh = useCallback(async () => {
     // An SSE refresh can supersede this request before the saved layout reaches the canvas.
@@ -610,7 +602,7 @@ export function useCanvasData() {
   return {
     ...state, data, connected, authRequired, authError, authPending, submitAuthToken,
     agents, connectedAgents, previews, oversizedServices,
-    changesEventKey, requirementBoardEventKey, patchDocument, withDeferredRefresh, refresh, getLatestSnapshot,
+    changesEventKey, requirementBoardEventKey, componentLibraryEventKey, componentLibraryRecommendation, patchDocument, withDeferredRefresh, refresh, getLatestSnapshot,
   };
 }
 

@@ -141,7 +141,7 @@ test('[业务] 窄窗挤压保底：中栏画布最小 360px，优先自动收�
 test('[业务] 右栏多标签状态机：单例去重、多开独立、按类型记忆宽度、切 Tab 保活与全屏切换（#244）', () => {
   const registry = createRightPaneRegistry([
     { kind: 'inspector', label: '属性', singleton: true, defaultWidth: 300, minWidth: 260, maxWidth: 460, render: () => null },
-    { kind: 'changes', label: '变更清单', singleton: true, defaultWidth: 360, minWidth: 300, maxWidth: 560, render: () => null },
+    { kind: 'changes', label: '修改单', singleton: true, defaultWidth: 420, minWidth: 320, maxWidth: 600, render: () => null },
     { kind: 'browser', label: '网页', singleton: false, addable: true, defaultWidth: 480, minWidth: 320, maxWidth: 640, render: () => null },
   ]);
 
@@ -201,13 +201,13 @@ test('[业务] WorkspaceRightPane 渲染 TabList、末尾 + 号、收起/全屏�
   });
   const registry = createRightPaneRegistry([
     { kind: 'inspector', label: '属性', icon: 'SlidersHorizontal', singleton: true, render: () => React.createElement('div', null, 'INSPECTOR_BODY') },
-    { kind: 'changes', label: '变更清单', icon: 'ListTodo', singleton: true, render: () => React.createElement('div', null, 'CHANGES_BODY') },
+    { kind: 'changes', label: '修改单', icon: 'ListTodo', singleton: true, render: () => React.createElement('div', null, 'CHANGES_BODY') },
     { kind: 'browser', label: '网页', icon: 'Globe', singleton: false, addable: true, render: () => React.createElement('div', null, 'BROWSER_BODY') },
   ]);
   const html = renderToStaticMarkup(React.createElement(WorkspaceRightPane, {
     tabs: [
       { id: 'inspector', kind: 'inspector', title: '属性' },
-      { id: 'changes', kind: 'changes', title: '变更清单' },
+      { id: 'changes', kind: 'changes', title: '修改单' },
     ],
     activeTabId: 'inspector',
     fullscreen: false,
@@ -497,7 +497,7 @@ test('[持久化] 右侧分屏按项目 scope 跨刷新保活：恢复 tabs/acti
     { kind: 'inspector', label: '属性', singleton: true, render: () => null },
     { kind: 'requirement-board', label: '需求看板', singleton: true, render: () => null },
     { kind: 'docs-browser', label: '网页资料', singleton: false, render: () => null },
-    { kind: 'changes', label: '变更清单', singleton: true, render: () => null },
+    { kind: 'changes', label: '修改单', singleton: true, render: () => null },
   ]);
   const publicRegistry = createRightPaneRegistry([
     { kind: 'requirement-board', label: '需求看板', singleton: true, render: () => null },

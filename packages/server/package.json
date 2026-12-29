@@ -12,6 +12,8 @@
     ".": "./src/server.mjs",
     "./agent-sessions": "./src/agent-sessions.mjs",
     "./changes": "./src/changes.mjs",
+    "./component-library-api": "./src/component-library-api.mjs",
+    "./component-library-store": "./src/component-library-store.mjs",
     "./control": "./src/control.mjs",
     "./identities": "./src/identities.mjs",
     "./layout-guard": "./src/layout-guard.mjs",

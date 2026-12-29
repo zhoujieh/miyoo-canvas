@@ -344,7 +344,7 @@ export function createCoreRouteHandlers() {
     'project-index': async ctx => {
       if (ctx.request.method !== 'GET') return ROUTE_PASS_THROUGH;
       const { routing, ...data } = await ctx.rt.load();
-      const baseSources = routing ? frameSources(data, routing) : "'none'";
+      const baseSources = await ctx.rt.events.buildFrameSources(routing ? frameSources(data, routing) : "'none'");
       const sources = ctx.boundNetwork.buildFrameSrcCsp(baseSources, ctx.meta.slug);
       const pageToken = shouldIssuePageToken(ctx.request) ? ctx.rt.issuePageToken() : null;
       return await ctx.deps.http.serveHtml(ctx.response, {

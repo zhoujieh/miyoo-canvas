@@ -363,7 +363,7 @@ export function useWorkspaceTransientStatus() {
 }
 
 /**
- * 同步右栏属性面板与变更清单页签开关状态。
+ * 同步右栏属性面板与修改单页签开关状态。
  * @param {{
  *   drawerLayout: boolean,
  *   inspectorPinned: boolean,
@@ -400,7 +400,7 @@ export function useWorkspaceRightTabSync({
         return;
       }
     }
-    if (canManageChanges && changeSheetOpen) openTab('changes', { title: '变更清单' });
+    if (canManageChanges && changeSheetOpen) openTab('changes', { title: '修改单' });
     else closeTabsByKind('changes');
   }, [drawerLayout, canManageChanges, changeSheetOpen, setChangeSheetOpen, openTab, closeTabsByKind, rightPane.tabs]);
 }

@@ -20,7 +20,7 @@ const PanelShell = /** @type {import('react').ComponentType<any>} */ (RawPanelSh
 const ToolButton = /** @type {import('react').ComponentType<any>} */ (RawToolButton);
 
 /**
- * 构建右栏多标签面板注册表：内置「属性」「变更清单」两个单例面板，并合入外部扩展注册项。
+ * 构建右栏多标签面板注册表：内置「属性」「修改单」两个单例面板，并合入外部扩展注册项。
  * @param {any} [extraRegistry]
  */
 export function createBuiltinRightPaneRegistry(extraRegistry = workspaceRightPanes) {
@@ -38,13 +38,13 @@ export function createBuiltinRightPaneRegistry(extraRegistry = workspaceRightPan
     },
     {
       kind: 'changes',
-      label: '变更清单',
+      label: '修改单',
       icon: 'ListTodo',
       singleton: true,
       addable: false,
-      defaultWidth: 360,
-      minWidth: 300,
-      maxWidth: 560,
+      defaultWidth: 420,
+      minWidth: 320,
+      maxWidth: 600,
       render: () => null,
     },
   ]);
@@ -87,6 +87,7 @@ export function WorkspaceShell({
   companionOverlay,
   connected,
   hasAgents,
+  connectedAgents,
   agents,
   slots,
   statusToast,
@@ -204,6 +205,7 @@ export function WorkspaceShell({
         <StatusBar
           connected={connected}
           hasAgents={hasAgents}
+          connectedAgents={connectedAgents}
           agents={agents}
           registry={slots}
           message={statusToast}

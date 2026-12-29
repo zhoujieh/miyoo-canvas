@@ -41,6 +41,9 @@
 .workspace-right-tabpanel[data-tab-kind="docs-browser"] {
   overflow: hidden;
 }
+.workspace-right-tabpanel[data-tab-kind="changes"] {
+  overflow: hidden;
+}
 .workspace-right-tabpanel[hidden] {
   display: none;
 }

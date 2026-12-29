@@ -24,6 +24,21 @@ const DEFAULT_CAPABILITIES = Object.freeze({
  * - 仅由阶段 ③ 会话卡内部消息区与拍板卡片订阅，严禁将高频流式输出放入 `<Workspace>` / `<Canvas>` 顶层 `useState`；
  * - 统一承载：`/api/threads` 场景对话流、高频流式文本增量、`miyoo_ask_user` SSE 拍板队列与 `/api/agent-capabilities` 预热缓存。
  */
+/** @param {any} params */
+export function buildSceneThreadsQuery({ agentId, sessionId, sceneGroupId, anchorId, itemId, turnId, limit }) {
+  const params = new URLSearchParams();
+  if (agentId) params.set('agentId', agentId);
+  if (turnId) params.set('turnId', turnId);
+  else {
+    if (sessionId) params.set('sessionId', sessionId);
+    if (sceneGroupId) params.set('sceneGroupId', sceneGroupId);
+    if (anchorId) params.set('anchorId', anchorId);
+    if (itemId) params.set('itemId', itemId);
+    if (limit) params.set('limit', String(limit));
+  }
+  return params.toString();
+}
+
 export function createCompanionStreamStore(/** @type {any} */ {
   scheduleFrame = null,
   cancelFrame = null,
@@ -177,6 +192,7 @@ export function createCompanionStreamStore(/** @type {any} */ {
 
   async function loadSceneThreads(/** @type {any} */ {
     sceneId,
+    sceneGroupId = null,
     agentId = null,
     sessionId = null,
     anchorId = null,
@@ -188,8 +204,9 @@ export function createCompanionStreamStore(/** @type {any} */ {
     if (isPublicReview || !sceneId) return EMPTY_TURNS;
     const normalizedAgentId = typeof agentId === 'string' && agentId.trim() ? agentId.trim() : null;
     const normalizedSessionId = typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : null;
+    const normalizedGroupId = typeof sceneGroupId === 'string' && sceneGroupId.trim() ? sceneGroupId.trim() : null;
     // 当前场景尚未绑定任何会话且非精确查询时返回空列表，绝不无条件拉全项目对话串台
-    if (!normalizedAgentId && !normalizedSessionId && !turnId && !anchorId && !itemId) {
+    if (!normalizedAgentId && !normalizedSessionId && !normalizedGroupId && !turnId && !anchorId && !itemId) {
       upsertSceneTurns(sceneId, EMPTY_TURNS, { merge: false });
       return EMPTY_TURNS;
     }
@@ -198,16 +215,7 @@ export function createCompanionStreamStore(/** @type {any} */ {
       loadingSceneIds: { ...snapshot.loadingSceneIds, [sceneId]: true },
     });
     try {
-      const params = new URLSearchParams();
-      if (normalizedAgentId) params.set('agentId', normalizedAgentId);
-      if (turnId) params.set('turnId', turnId);
-      else {
-        if (normalizedSessionId) params.set('sessionId', normalizedSessionId);
-        if (anchorId) params.set('anchorId', anchorId);
-        if (itemId) params.set('itemId', itemId);
-        if (limit) params.set('limit', String(limit));
-      }
-      const query = params.toString();
+      const query = buildSceneThreadsQuery({ agentId: normalizedAgentId, sessionId: normalizedSessionId, sceneGroupId: normalizedGroupId, anchorId, itemId, turnId, limit });
       const response = await doFetch(urlBuilder(`/api/threads${query ? `?${query}` : ''}`), {
         method: 'GET',
         headers: headerBuilder({}),

@@ -23,6 +23,8 @@ const runtimeCache = new Map();
 const voiceStatusListeners = new Set();
 /** @type {Map<string, Promise<{ nextStream: any, nextPolish: any }>>} */
 const voiceInFlightByScope = new Map();
+/** @type {Set<string>} */
+const autoPreparedScopes = new Set();
 
 /** @param {string} scopeKey */
 function readRuntimeCache(scopeKey) {
@@ -59,6 +61,7 @@ function writeRuntimeCache(scopeKey, patch) {
 export function resetGlobalSettingsRuntimeCache() {
   runtimeCache.clear();
   voiceInFlightByScope.clear();
+  autoPreparedScopes.clear();
 }
 
 /** @param {any} streamStatus @param {any} polishStatus */
@@ -223,6 +226,27 @@ async function fetchVoiceStatusesShared(scopeKey, { fetchImpl = undefined, useDe
 }
 
 /**
+ * 共享触发本地语音流式与顺句模型后台准备，并同步写入 runtimeCache 广播给所有订阅者。
+ * @param {string} scopeKey
+ * @param {{ fetchImpl?: typeof fetch, useDefaultCache?: boolean }} [options]
+ */
+async function prepareLocalVoiceShared(scopeKey, { fetchImpl = undefined, useDefaultCache = true } = {}) {
+  const reqFetch = fetchImpl ?? globalThis.fetch;
+  const [nextStream, nextPolish] = await Promise.all([
+    requestRuntimeJson('/api/voice/stream/prepare', { method: 'POST', body: {}, fetchImpl: reqFetch }),
+    requestRuntimeJson('/api/voice/polish/prepare', { method: 'POST', body: {}, fetchImpl: reqFetch }),
+  ]);
+  /** @type {Record<string, any>} */
+  const cachePatch = {};
+  if (nextStream && typeof nextStream === 'object') cachePatch.streamStatus = nextStream;
+  if (nextPolish && typeof nextPolish === 'object') cachePatch.polishStatus = nextPolish;
+  if (useDefaultCache && Object.keys(cachePatch).length > 0) {
+    writeRuntimeCache(scopeKey, cachePatch);
+  }
+  return { nextStream, nextPolish };
+}
+
+/**
  * 底部状态栏轻量订阅本地语音模型状态：
  * - 与全局设置共享同一份 runtimeCache 与在途请求去重，杜绝重复轮询；
  * - 仅在下载中按 1.5s 轮询，就绪/空闲/不支持/错误或关闭时零后台轮询。
@@ -290,6 +314,19 @@ export function useLocalVoiceStatus({
     () => summarizeLocalVoiceRuntime(streamStatus, polishStatus),
     [streamStatus, polishStatus],
   );
+
+  useEffect(() => {
+    if (!enabled || isPublicReview || !loaded) return;
+    if (voiceSummary.state !== 'idle' && voiceSummary.state !== 'partial') return;
+    if (autoPreparedScopes.has(scopeKey)) return;
+    autoPreparedScopes.add(scopeKey);
+    void prepareLocalVoiceShared(scopeKey, { fetchImpl, useDefaultCache }).then(({ nextStream, nextPolish }) => {
+      if (!activeRef.current) return;
+      if (nextStream && typeof nextStream === 'object') setStreamStatus(nextStream);
+      if (nextPolish && typeof nextPolish === 'object') setPolishStatus(nextPolish);
+      if (nextStream || nextPolish) setLoaded(true);
+    });
+  }, [enabled, isPublicReview, loaded, voiceSummary.state, scopeKey, fetchImpl, useDefaultCache]);
 
   return {
     loaded,
@@ -392,25 +429,13 @@ export function useGlobalSettingsRuntime({
   const prepareLocalVoice = useCallback(async () => {
     if (isPublicReview || voiceActionBusy) return;
     setVoiceActionBusy(true);
-    const reqFetch = fetchImpl ?? globalThis.fetch;
     try {
-      const [nextStream, nextPolish] = await Promise.all([
-        requestRuntimeJson('/api/voice/stream/prepare', { method: 'POST', body: {}, fetchImpl: reqFetch }),
-        requestRuntimeJson('/api/voice/polish/prepare', { method: 'POST', body: {}, fetchImpl: reqFetch }),
-      ]);
-      /** @type {Record<string, any>} */
-      const cachePatch = {};
-      if (nextStream && typeof nextStream === 'object') {
-        setStreamStatus(nextStream);
-        cachePatch.streamStatus = nextStream;
-      }
-      if (nextPolish && typeof nextPolish === 'object') {
-        setPolishStatus(nextPolish);
-        cachePatch.polishStatus = nextPolish;
-      }
-      if (useDefaultCache && Object.keys(cachePatch).length > 0) {
-        writeRuntimeCache(botScopeKey, cachePatch);
-      }
+      const { nextStream, nextPolish } = await prepareLocalVoiceShared(botScopeKey, {
+        fetchImpl,
+        useDefaultCache,
+      });
+      if (nextStream && typeof nextStream === 'object') setStreamStatus(nextStream);
+      if (nextPolish && typeof nextPolish === 'object') setPolishStatus(nextPolish);
       await refreshVoiceStatuses();
     } finally {
       setVoiceActionBusy(false);

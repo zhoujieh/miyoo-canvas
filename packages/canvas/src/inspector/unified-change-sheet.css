@@ -193,6 +193,16 @@
   align-items: center;
 }
 
+.change-sheet-header--embedded {
+  min-block-size: 0;
+  padding-block: var(--spacing-sm) var(--spacing-xxs);
+  justify-content: flex-end;
+}
+
+.change-sheet-popover--embedded .change-sheet-scroll-inner {
+  padding-block-start: var(--spacing-sm);
+}
+
 /* L1 头部以下的主体采用 Flex 列布局：可折叠区、列表独立滚动、底部操作区独立占位 */
 .change-sheet-panel-body {
   display: flex;

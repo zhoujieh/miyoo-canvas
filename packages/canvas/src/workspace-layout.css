@@ -361,6 +361,9 @@ html:not([data-input-modality="keyboard"]) :where(button, a, input, textarea, se
   opacity: 0;
 }
 .workspace-right-clip {
+  position: relative;
+  z-index: 1;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   flex: 1 1 0;

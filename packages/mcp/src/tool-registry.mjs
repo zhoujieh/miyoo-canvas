@@ -14,6 +14,7 @@ import { serviceTools, handleServiceTool } from './tools/services.mjs';
 import { scenarioTools, handleScenarioTool } from './tools/scenarios.mjs';
 import { feedbackTools, handleFeedbackTool } from './tools/feedback.mjs';
 import { askUserTools, handleAskUserTool } from './tools/ask-user.mjs';
+import { componentLibraryTools, handleComponentLibraryTool } from './tools/component-library.mjs';
 import { handleRequirementBoardTool, requirementBoardTools } from './tools/requirement-board.mjs';
 import { handleStatusTool, statusTools } from './tools/status.mjs';
 
@@ -32,6 +33,7 @@ export const toolRegistry = new Map(/** @type {Array<[string, { spec: any, handl
   ...feedbackTools.map(spec => [spec.name, { spec, handle: handleFeedbackTool }]),
   ...askUserTools.map(spec => [spec.name, { spec, handle: handleAskUserTool }]),
   ...requirementBoardTools.map(spec => [spec.name, { spec, handle: handleRequirementBoardTool }]),
+  ...componentLibraryTools.map(spec => [spec.name, { spec, handle: handleComponentLibraryTool }]),
 ]));
 
 export const TOOL_ORDER = [
@@ -63,6 +65,8 @@ export const TOOL_ORDER = [
   'miyoo_get_requirement_board',
   'miyoo_upsert_requirement_board',
   'miyoo_upsert_metrics_snapshot',
+  'miyoo_get_component_library',
+  'miyoo_upsert_component_library',
 ];
 
 export const tools = TOOL_ORDER.map(toolName => {

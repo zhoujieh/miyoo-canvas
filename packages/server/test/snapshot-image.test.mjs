@@ -296,6 +296,74 @@ test('[代理] createPageTokenStore 采用 LRU 保活活跃令牌，shouldIssueP
   assert.equal(shouldIssuePageToken({ method: 'GET', headers: { 'sec-fetch-site': 'cross-site', 'sec-fetch-dest': 'image' } }), false);
   assert.equal(shouldIssuePageToken({ method: 'GET', headers: { 'sec-fetch-site': 'same-origin', 'sec-fetch-dest': 'empty' } }), false);
   assert.equal(shouldIssuePageToken({ method: 'POST', headers: {} }), false);
+
+  // 显式携带 X-Miyoo-Token-Refresh: 1 的同源续签请求放行，跨站/错 Referer/子资源继续拦截
+  assert.equal(shouldIssuePageToken({
+    method: 'GET',
+    headers: {
+      host,
+      'x-miyoo-token-refresh': '1',
+      'sec-fetch-site': 'same-origin',
+      'sec-fetch-dest': 'empty',
+      'sec-fetch-mode': 'cors',
+      referer: `${origin}/${slug}/`,
+    },
+  }), true);
+  assert.equal(shouldIssuePageToken({
+    method: 'GET',
+    headers: {
+      'x-miyoo-token-refresh': '1',
+      'sec-fetch-site': 'same-origin',
+      'sec-fetch-dest': 'empty',
+      'sec-fetch-mode': 'same-origin',
+    },
+  }), true);
+  assert.equal(shouldIssuePageToken({
+    method: 'GET',
+    headers: {
+      'x-miyoo-token-refresh': '1',
+      'sec-fetch-dest': 'empty',
+      'sec-fetch-mode': 'cors',
+    },
+  }), true);
+  assert.equal(shouldIssuePageToken({
+    method: 'GET',
+    headers: {
+      host,
+      'x-miyoo-token-refresh': '1',
+      'sec-fetch-site': 'same-origin',
+      'sec-fetch-dest': 'empty',
+      'sec-fetch-mode': 'cors',
+      referer: 'https://evil.example/page',
+    },
+  }), false);
+  assert.equal(shouldIssuePageToken({
+    method: 'GET',
+    headers: {
+      'x-miyoo-token-refresh': '1',
+      'sec-fetch-site': 'cross-site',
+      'sec-fetch-dest': 'empty',
+      'sec-fetch-mode': 'cors',
+    },
+  }), false);
+  assert.equal(shouldIssuePageToken({
+    method: 'GET',
+    headers: {
+      'x-miyoo-token-refresh': '1',
+      'sec-fetch-site': 'same-site',
+      'sec-fetch-dest': 'empty',
+      'sec-fetch-mode': 'cors',
+    },
+  }), false);
+  assert.equal(shouldIssuePageToken({
+    method: 'GET',
+    headers: {
+      'x-miyoo-token-refresh': '1',
+      'sec-fetch-site': 'same-origin',
+      'sec-fetch-dest': 'image',
+      'sec-fetch-mode': 'no-cors',
+    },
+  }), false);
 });
 
 test('[代理] DNS Pinning 双栈回退、IP 字面量不传 TLS SNI、3xx 及时销毁及响应关闭中止上游', async () => {

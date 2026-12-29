@@ -112,3 +112,13 @@
   background: var(--workspace-canvas-background);
   background-image: none;
 }
+
+.docs-browser-reconnecting-pill {
+  position: absolute;
+  inset-block-start: var(--spacing-xs);
+  inset-inline-end: var(--spacing-xs);
+  padding: 2px var(--spacing-xs);
+  background: var(--workspace-canvas-background);
+  opacity: 0.9;
+  pointer-events: none;
+}
