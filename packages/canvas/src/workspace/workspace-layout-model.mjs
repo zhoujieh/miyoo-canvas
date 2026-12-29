@@ -3,7 +3,7 @@
  * 工作台单轨三栏+底部通栏布局的纯状态机与响应式挤压计算（零 DOM 副作用）。
  *
  * 持久化范围：
- * - 保留：左栏展开/窄条（leftCollapsed）、左栏宽度（leftWidth）、右栏各类型偏好宽度（rightWidthsByKind）
+ * - 保留：左栏展开/窄条（leftCollapsed）、左栏宽度（leftWidth）、右栏统一偏好宽度（rightWidth）
  * - 不锁死（刷新永远重置为 false）：一键全屏画布（canvasFullscreen）、右栏铺满全屏（rightFullscreen）
  */
 
@@ -12,16 +12,16 @@ export const LEFT_DEFAULT_WIDTH = 240;
 export const LEFT_MIN_WIDTH = 180;
 export const LEFT_MAX_WIDTH = 340;
 export const CANVAS_MIN_WIDTH = 360;
-export const RIGHT_DEFAULT_WIDTH = 340;
-export const RIGHT_MIN_WIDTH = 260;
-export const RIGHT_MAX_WIDTH = 640;
+export const RIGHT_DEFAULT_WIDTH = 440;
+export const RIGHT_MIN_WIDTH = 300;
+export const RIGHT_MAX_WIDTH = 960;
 export const RIGHT_STORED_MAX_WIDTH = 960;
 export const CARD_OUTER_GUTTER = 4;
 
 export const LAYOUT_STORAGE_KEYS = Object.freeze({
   leftCollapsed: 'miyoo-workspace-left-collapsed-v1',
   leftWidth: 'miyoo-workspace-left-width-v1',
-  rightWidths: 'miyoo-workspace-right-widths-v1',
+  rightWidth: 'miyoo-workspace-right-width-v1',
 });
 
 export const RIGHT_PANE_STORAGE_PREFIX = 'miyoo-workspace-right-pane-v1:';
@@ -181,11 +181,11 @@ export function resolveLeftRenderedWidth(baseWidth, fontScale = 1) {
  * @param {Storage | null | undefined} storage
  */
 export function readWorkspaceLayoutPrefs(storage) {
-  /** @type {{ leftCollapsed: boolean, leftWidth: number, rightWidthsByKind: Record<string, number> }} */
+  /** @type {{ leftCollapsed: boolean, leftWidth: number, rightWidth: number }} */
   const prefs = {
     leftCollapsed: false,
     leftWidth: LEFT_DEFAULT_WIDTH,
-    rightWidthsByKind: {},
+    rightWidth: RIGHT_DEFAULT_WIDTH,
   };
   if (!storage || typeof storage.getItem !== 'function') return prefs;
   try {
@@ -200,18 +200,11 @@ export function readWorkspaceLayoutPrefs(storage) {
         prefs.leftWidth = clamp(parsed, LEFT_MIN_WIDTH, LEFT_MAX_WIDTH);
       }
     }
-    const rawRightWidths = storage.getItem(LAYOUT_STORAGE_KEYS.rightWidths);
-    if (rawRightWidths) {
-      const parsed = JSON.parse(rawRightWidths);
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        /** @type {Record<string, number>} */
-        const sanitized = {};
-        for (const [kind, width] of Object.entries(parsed)) {
-          if (typeof kind === 'string' && kind && Number.isFinite(Number(width)) && Number(width) > 0) {
-            sanitized[kind] = clamp(Number(width), RIGHT_MIN_WIDTH, RIGHT_STORED_MAX_WIDTH);
-          }
-        }
-        prefs.rightWidthsByKind = sanitized;
+    const rawRightWidth = storage.getItem(LAYOUT_STORAGE_KEYS.rightWidth);
+    if (rawRightWidth !== null) {
+      const parsed = Number(rawRightWidth);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        prefs.rightWidth = clamp(parsed, RIGHT_MIN_WIDTH, RIGHT_STORED_MAX_WIDTH);
       }
     }
   } catch {
@@ -242,10 +235,14 @@ export function writeLeftWidthPref(storage, width) {
   }
 }
 
-/** @param {Storage | null | undefined} storage @param {Record<string, number> | null | undefined} widthsByKind */
-export function writeRightWidthsPref(storage, widthsByKind) {
+/** @param {Storage | null | undefined} storage @param {number | null | undefined} width */
+export function writeRightWidthPref(storage, width) {
   try {
-    storage?.setItem?.(LAYOUT_STORAGE_KEYS.rightWidths, JSON.stringify(widthsByKind ?? {}));
+    if (width == null) {
+      storage?.removeItem?.(LAYOUT_STORAGE_KEYS.rightWidth);
+      return;
+    }
+    storage?.setItem?.(LAYOUT_STORAGE_KEYS.rightWidth, String(clamp(width, RIGHT_MIN_WIDTH, RIGHT_STORED_MAX_WIDTH)));
   } catch {
     // 本机存储不可写时沿用会话状态。
   }
@@ -356,7 +353,7 @@ export function computeResponsiveLayout({
 }
 
 /**
- * 右栏多标签分屏状态机：支持单例/多开、切 Tab 保活、关闭回退邻居、按类型记忆宽度。
+ * 右栏多标签分屏状态机：支持单例/多开、切 Tab 保活、关闭回退邻居（所有 Tab 共享统一宽度）。
  * @returns {{ tabs: any[], activeTabId: string | null, fullscreen: boolean, collapsed: boolean }}
  */
 export function createInitialRightPaneState() {
@@ -491,13 +488,9 @@ export function toggleRightPaneFullscreen(state) {
   return { ...state, fullscreen: !state.fullscreen };
 }
 
-/** @param {any} tab @param {any} registry @param {Record<string, number>} [widthsByKind] */
-export function resolveRightTabWidth(tab, registry, widthsByKind = {}) {
-  if (!tab) return RIGHT_DEFAULT_WIDTH;
-  const def = registry?.get?.(tab.kind);
-  const minWidth = def?.minWidth ?? RIGHT_MIN_WIDTH;
-  const maxWidth = def?.maxWidth ?? RIGHT_MAX_WIDTH;
-  const defaultWidth = def?.defaultWidth ?? RIGHT_DEFAULT_WIDTH;
-  const saved = widthsByKind?.[tab.kind];
-  return clamp(saved ?? defaultWidth, minWidth, maxWidth);
+/** @param {any} _tab @param {any} _registry @param {number | null | undefined} [preferredWidth] */
+export function resolveRightTabWidth(_tab, _registry, preferredWidth = RIGHT_DEFAULT_WIDTH) {
+  const num = Number(preferredWidth);
+  if (!Number.isFinite(num) || num <= 0) return RIGHT_DEFAULT_WIDTH;
+  return clamp(num, RIGHT_MIN_WIDTH, RIGHT_MAX_WIDTH);
 }

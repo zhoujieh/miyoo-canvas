@@ -320,8 +320,8 @@ html:not([data-input-modality="keyboard"]) :where(button, a, input, textarea, se
   position: relative;
   display: flex;
   flex-direction: column;
-  flex: 0 0 var(--workspace-right-width, 340px);
-  inline-size: var(--workspace-right-width, 340px);
+  flex: 0 0 var(--workspace-right-width, 440px);
+  inline-size: var(--workspace-right-width, 440px);
   min-inline-size: 0;
   min-block-size: 0;
   box-sizing: border-box;
@@ -381,8 +381,8 @@ html:not([data-input-modality="keyboard"]) :where(button, a, input, textarea, se
   min-inline-size: 0;
 }
 .workspace-right-pane[data-collapsed="true"] .workspace-right-inner {
-  inline-size: var(--workspace-right-width, 340px);
-  min-inline-size: var(--workspace-right-width, 340px);
+  inline-size: var(--workspace-right-width, 440px);
+  min-inline-size: var(--workspace-right-width, 440px);
 }
 .workspace-right-restore {
   position: absolute;

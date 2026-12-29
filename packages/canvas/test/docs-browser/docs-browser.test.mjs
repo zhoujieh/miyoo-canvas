@@ -18,7 +18,7 @@ import {
   openRightTab,
   readWorkspaceLayoutPrefs,
   resolveRightTabWidth,
-  writeRightWidthsPref,
+  writeRightWidthPref,
 } from '../../src/workspace/workspace-layout-model.mjs';
 import { createNewMenuRegistry, createRightPaneRegistry } from '../../src/workspace/workspace-registry.mjs';
 
@@ -122,10 +122,10 @@ test('docs-browser 右栏注册支持多开 Tab 保活、宽幅 360-960 宽度�
   assert.equal(state.activeTabId, 'docs-browser-2');
 
   const storage = createMemoryStorage();
-  writeRightWidthsPref(storage, { [DOCS_BROWSER_PANE_KIND]: 820 });
+  writeRightWidthPref(storage, 820);
   const prefs = readWorkspaceLayoutPrefs(storage);
-  assert.equal(prefs.rightWidthsByKind[DOCS_BROWSER_PANE_KIND], 820);
-  assert.equal(resolveRightTabWidth(state.tabs[0], rightPanes, prefs.rightWidthsByKind), 820);
+  assert.equal(prefs.rightWidth, 820);
+  assert.equal(resolveRightTabWidth(state.tabs[0], rightPanes, prefs.rightWidth), 820);
 
   const localGate = createCapabilityGate({ serverMode: 'local' });
   const publicGate = createCapabilityGate({ serverMode: 'public-review', capabilities: ['canvas:view', 'docs:browser'] });

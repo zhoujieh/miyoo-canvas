@@ -15,6 +15,10 @@
   align-items: center;
   gap: var(--spacing-xs);
   flex: none;
+  inline-size: 100%;
+  min-inline-size: 0;
+  box-sizing: border-box;
+  overflow: hidden;
   padding: var(--spacing-xs) var(--spacing-sm);
   background: var(--workspace-canvas-background);
   background-image: none;
