@@ -7,7 +7,7 @@ import { Glyph } from '../ui/icons';
 import { MiyooAvatar } from '../ui/miyoo-avatar';
 import { VoiceInlineTextEditor } from '../ui/voice-inline-editor';
 import { VoiceMicIcon, VoicePill } from '../ui/voice-pill';
-import { shouldAutoPauseOnKeyDown } from '../review/voice-companion-model.mjs';
+import { createInlineVoiceEditorHandlers, resolveInlineVoiceFieldState } from '../review/use-inline-voice-field.mjs';
 import {
   CAPSULE_COLLAPSE_HYSTERESIS_PX, CAPSULE_COLLAPSE_HYSTERESIS_RATIO, CAPSULE_MAX_HEIGHT,
   CAPSULE_SINGLE_LINE_HEIGHT, CompanionContextDrawer, estimateCapsuleTextWidthPx,
@@ -98,6 +98,7 @@ export function CompanionCapsule(/** @type {any} */ {
   sceneTitle = '',
   storage = null,
   voice = null,
+  captureIdPrefix = '',
   promptVoicePhase = 'idle',
   activeDraftId = '',
   autoFocus = true, alwaysMultiline = false,
@@ -148,10 +149,12 @@ export function CompanionCapsule(/** @type {any} */ {
   const frameHeightRef = useRef(/** @type {any} */ (null));
 
   const isSessionFollowUp = Boolean(pinContext && onExpandSession);
-  const isInlineVoice = Boolean(voice?.inlineVoiceEnabled);
-  const isInlineListening = Boolean(isInlineVoice && promptVoicePhase === 'recording');
-  const displayComposerText = isInlineListening && voice?.live?.hasDraft ? voice.live.combinedText : text;
-  const hasVoiceTrigger = Boolean(voice?.availability?.visible && (isInlineVoice || promptVoicePhase !== 'recording'));
+  const voiceField = resolveInlineVoiceFieldState({ voice, captureIdPrefix, text, legacyVoicePhase: promptVoicePhase });
+  const isInlineVoice = voiceField.isInlineVoice;
+  const isInlineListening = voiceField.isListening;
+  const displayComposerText = voiceField.displayText;
+  const voiceHandlers = createInlineVoiceEditorHandlers({ voice, field: voiceField, onChangeText });
+  const hasVoiceTrigger = Boolean(voice?.availability?.visible && (isInlineVoice || voiceField.voicePhase !== 'recording'));
   const singleLineBudgetPx = Math.max(
     116,
     276
@@ -224,10 +227,7 @@ export function CompanionCapsule(/** @type {any} */ {
   const handleKeyDown = (/** @type {any} */ event) => {
     if (isImeComposingKeyEvent(event)) return;
     if (slash.handleKeyDown(event)) return;
-    if (isInlineListening && shouldAutoPauseOnKeyDown(event)) {
-      const el = event.currentTarget;
-      voice?.pauseForManualEdit?.(el?.value ?? displayComposerText, el?.selectionStart ?? null);
-    }
+    voiceHandlers.onKeyDown(event);
     if (event.key === 'Escape' && !event.defaultPrevented && !event.shiftKey && !event.metaKey && !event.ctrlKey) {
       event.preventDefault();
       onDismiss?.();
@@ -388,10 +388,7 @@ export function CompanionCapsule(/** @type {any} */ {
       transition={contentFadeTransition}
       onCompositionStart={() => {
         onComposingChange?.(true);
-        if (isInlineListening) {
-          const el = inputRef.current;
-          voice?.pauseForManualEdit?.(el?.value ?? displayComposerText, el?.selectionStart ?? null);
-        }
+        if (isInlineListening) voiceHandlers.pauseFromElement(inputRef.current, displayComposerText);
       }}
       onCompositionEnd={() => onComposingChange?.(false)}
     >
@@ -536,40 +533,21 @@ export function CompanionCapsule(/** @type {any} */ {
                 placeholder={isInlineListening ? '正在听写…随时改字即暂停' : placeholder}
                 disabled={submitting}
                 value={text}
-                finalText={voice?.live?.finalText ?? text}
-                activeClause={voice?.live?.activeClause ?? ''}
-                insertOffset={voice?.live?.insertOffset ?? null}
+                finalText={voiceField.finalText}
+                activeClause={voiceField.activeClause}
+                insertOffset={voiceField.insertOffset}
                 listening={isInlineListening}
                 onFocus={() => onInputFocusChange?.(true)}
                 onBlur={(/** @type {any} */ event) => onInputFocusChange?.(false, event)}
-                onPointerDown={(/** @type {any} */ event) => {
-                  if (isInlineListening && String(displayComposerText).trim()) {
-                    const el = event.currentTarget;
-                    voice?.pauseForManualEdit?.(el?.value ?? displayComposerText, el?.selectionStart ?? null);
-                  }
-                }}
-                onPaste={(/** @type {any} */ event) => {
-                  if (isInlineListening) {
-                    const el = event.currentTarget;
-                    voice?.pauseForManualEdit?.(el?.value ?? displayComposerText, el?.selectionStart ?? null);
-                  }
-                }}
-                onCut={(/** @type {any} */ event) => {
-                  if (isInlineListening) {
-                    const el = event.currentTarget;
-                    voice?.pauseForManualEdit?.(el?.value ?? displayComposerText, el?.selectionStart ?? null);
-                  }
-                }}
+                onPointerDown={voiceHandlers.onPointerDown}
+                onPaste={voiceHandlers.onPaste}
+                onCut={voiceHandlers.onCut}
                 onChange={(/** @type {any} */ event) => {
-                  const nextVal = event.target.value;
-                  const nextCaret = event.target.selectionStart ?? nextVal.length;
-                  if (isInlineListening) voice?.pauseForManualEdit?.(nextVal, nextCaret);
-                  else voice?.setInsertOffset?.(nextCaret);
-                  onChangeText?.(nextVal);
+                  const { nextVal, nextCaret } = voiceHandlers.onChange(event);
                   slash.handleInputChange(nextVal, nextCaret);
                 }}
                 onSelect={(/** @type {any} */ event) => {
-                  if (!isInlineListening) voice?.setInsertOffset?.(event.currentTarget?.selectionStart ?? null);
+                  voiceHandlers.onSelect(event);
                   slash.handleInputSelect(event);
                 }}
                 onKeyDown={handleKeyDown}

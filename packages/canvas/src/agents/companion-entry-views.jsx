@@ -4,6 +4,8 @@ import { Glyph } from '../ui/icons';
 import { MOTION_EASE, motion } from '../ui/motion';
 import { isImeComposingKeyEvent } from '../review/annotation-input';
 import { PIN_LIFECYCLES } from '../review/unified-avatar-pin-model.mjs';
+import { matchesVoiceCapture, resolveInlineVoiceFieldState, shouldFinalizeCompanionVoice, toggleCompanionPromptVoice, useInlineVoiceField } from '../review/use-inline-voice-field.mjs';
+export { matchesVoiceCapture, useInlineVoiceField };
 import { AgentTargetIcon } from './agent-status-pill';
 import { isSameLaunchConfig, resolveInitialPickerView } from './agent-launch-model.mjs';
 import { CompanionCapsule } from './companion-capsule';
@@ -105,9 +107,7 @@ export function renderCompanionSurfaceBody(/** @type {any} */ {
   sceneId,
   sceneTitle,
   sceneBoardIds,
-  storage,
-  promptVoicePhase,
-  activeDraftId,
+  storage, promptVoicePhase, composerCaptureIdPrefix = 'companion:composer:', composerVoice = null, activeDraftId,
   isHoverPreviewDraft,
   isUnlockedPinHover,
   isPinPopover,
@@ -232,6 +232,7 @@ export function renderCompanionSurfaceBody(/** @type {any} */ {
           sceneTitle={sceneTitle}
           storage={storage}
           voice={voice}
+          captureIdPrefix={composerCaptureIdPrefix}
           promptVoicePhase={promptVoicePhase}
           activeDraftId={activeDraftId}
           autoFocus={!isHoverPreviewDraft && !isUnlockedPinHover}
@@ -284,7 +285,7 @@ export function renderCompanionSurfaceBody(/** @type {any} */ {
             pendingStyleItemIds={state.pendingStyleItemIds}
             onUndoPendingStyles={handleUndoStyles}
             onDeleteDraft={handleDeleteDraft}
-            initialFollowUpText={isParkedPinDraft ? (state.anchor.draftText ?? '') : (voice?.live?.hasContent ? voice.live.combinedText : ui.text)}
+            initialFollowUpText={isParkedPinDraft ? (state.anchor.draftText ?? '') : (composerVoice?.isMyVoiceSession && composerVoice?.hasDraft ? composerVoice.displayText : ui.text)}
             initialFollowUpKey={isParkedPinDraft ? (state.anchor.draftId ?? state.focusPinId ?? '') : ''}
             onChangeFollowUpText={(/** @type {string} */ nextVal) => {
               dispatchUi({ type: 'SET_FIELD', key: 'text', value: nextVal });
@@ -297,6 +298,7 @@ export function renderCompanionSurfaceBody(/** @type {any} */ {
             storage={storage}
             canCollaborateAgent={canCollaborateAgent}
             voice={voice}
+            captureIdPrefix="companion:followup:"
             voiceVisible={Boolean(voice?.availability?.visible)}
             voicePhase={promptVoicePhase}
             voiceElapsedMs={voice?.state?.elapsedMs ?? 0}
@@ -338,10 +340,7 @@ export function renderCompanionSurfaceBody(/** @type {any} */ {
             }}
             onSendFollowUp={onSendFollowUp ? async (/** @type {string} */ followText, /** @type {any} */ extra) => {
               let sendText = String(followText ?? '').trim();
-              if (voice?.inlineVoiceEnabled && (isVoiceRecording || voice.live?.hasContent)) {
-                const fin = await voice.finalizeForSend?.(sendText);
-                sendText = String(fin?.text ?? sendText).trim();
-              }
+              if (shouldFinalizeCompanionVoice(voice, 'companion:followup:', isVoiceRecording)) sendText = String((await voice.finalizeForSend?.(sendText))?.text ?? sendText).trim();
               if (!sendText && !hasPendingStylesToSend) return false;
               const ok = await runCompanionFollowUpSubmit({
                 followText: sendText,
@@ -366,7 +365,8 @@ export function renderCompanionSurfaceBody(/** @type {any} */ {
             restoreNotice={restoreNotice}
             onVerifyItem={onVerifyItem} onDismissItem={onDismissItem}
             onCollapseToComposer={() => {
-              const carry = voice?.live?.hasContent ? voice.live.combinedText : latestFreeDraftTextRef.current;
+              const followupVoice = resolveInlineVoiceFieldState({ voice, captureIdPrefix: 'companion:followup:', text: latestFreeDraftTextRef.current, legacyVoicePhase: promptVoicePhase });
+              const carry = followupVoice.isMyVoiceSession && followupVoice.hasDraft ? followupVoice.displayText : latestFreeDraftTextRef.current;
               dispatchUi({ type: 'SET_FIELD', key: 'text', value: carry });
               const nextAnchor = isParkedPinDraft ? { ...state.anchor, draftText: carry } : state.anchor;
               dispatch({ type: 'OPEN_COMPOSER', anchor: nextAnchor, side: activeSide, locked: true });
@@ -396,7 +396,7 @@ export function renderCompanionSurfaceBody(/** @type {any} */ {
  */
 export function useCompanionSurfaceActions(/** @type {any} */ {
   ui, dispatchUi, state, dispatch, sceneId, sceneTitle, agents, launchState, onlineBotCount,
-  activeSelectedBot, targetAgent, voice, isVoiceRecording, pendingAskCount,
+  activeSelectedBot, targetAgent, voice, isVoiceRecording, pendingAskCount, composerCaptureIdPrefix = 'companion:composer:', activeDraftId = null,
   isCommentDraft, isPinAnchor, isParkedPinDraft, isExpandIntent, isPinPopover, isCard, isSceneEntryAnchor,
   focusPin, activeSide, allowEmptySubmit, hasPendingStylesToSend, isHoverPreviewDraft,
   dirtyLockedRef, submenuOpenRef, slashOpenRef, pendingSubmitRef, lastFailedSubmitRef, latestFreeDraftTextRef,
@@ -432,24 +432,17 @@ export function useCompanionSurfaceActions(/** @type {any} */ {
     dirtyLockedRef.current = nextLocked; dispatch({ type: 'SET_DIRTY', patch: fullPatch });
   }, [dispatch, submenuOpenRef, dirtyLockedRef]);
   const handleTogglePromptVoice = useCallback((/** @type {string} */ target, /** @type {any} */ opts = null) => {
-    if (!voice) return;
-    const isListeningPrompt = voice.state?.phase === 'recording' && voice.state?.targetKind === 'prompt';
-    if (isListeningPrompt && !opts?.forceStart) {
-      if (voice.inlineVoiceEnabled) voice.pauseForManualEdit?.(latestFreeDraftTextRef.current || ui.text);
-      else void voice.stopAndSummarize?.();
-      return;
-    }
-    if (isListeningPrompt) return;
-    const seedText = target === 'composer' ? ui.text : (latestFreeDraftTextRef.current || ui.text || '');
-    void voice.startCaptureSession?.({
-      id: `companion:${target}:${Date.now()}`, targetKind: 'prompt', sceneTabId: sceneId,
-      draftText: seedText, insertOffset: voice.live?.insertOffset ?? seedText.length, inlineMode: Boolean(voice.inlineVoiceEnabled),
+    const isCommentToggle = target === 'composer' && isCommentDraft && activeDraftId;
+    toggleCompanionPromptVoice({
+      voice, target, sceneId, opts, captureIdPrefix: isCommentToggle ? composerCaptureIdPrefix : `companion:${target}:`,
+      targetKind: isCommentToggle ? 'new' : 'prompt', id: isCommentToggle ? activeDraftId : null, anchor: isCommentToggle ? state.anchor : null,
+      currentText: target === 'composer' ? ui.text : (latestFreeDraftTextRef.current || ui.text || ''),
+      onApplyText: (/** @type {string} */ next) => { setText(next); latestFreeDraftTextRef.current = next; if (isCommentToggle) onChangeDraftText?.(next); if (isParkedPinDraft && state.anchor?.draftId) onChangeFreeDraftText?.(state.anchor.draftId, next); },
     });
-  }, [voice, sceneId, ui.text, latestFreeDraftTextRef]);
-
+  }, [voice, sceneId, ui.text, isCommentDraft, activeDraftId, composerCaptureIdPrefix, state.anchor, latestFreeDraftTextRef, setText, onChangeDraftText, isParkedPinDraft, onChangeFreeDraftText]);
   const handleSubmit = async (submittedValue = ui.text, options = /** @type {any} */ (null)) => {
     let resolvedText = String(submittedValue ?? ui.text ?? '').trim();
-    const shouldFinalizeVoice = Boolean(voice?.inlineVoiceEnabled && (isVoiceRecording || voice.live?.hasContent));
+    const shouldFinalizeVoice = shouldFinalizeCompanionVoice(voice, composerCaptureIdPrefix, isVoiceRecording);
     if (ui.submitting || (!allowEmptySubmit && !resolvedText && !hasPendingStylesToSend && !shouldFinalizeVoice) || !onSubmitPrompt) return;
     let overrideAgentId = options?.targetAgentId ?? null;
     const effectiveTarget = overrideAgentId ? { agentId: overrideAgentId } : (activeSelectedBot ?? targetAgent);

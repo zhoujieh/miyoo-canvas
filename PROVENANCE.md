@@ -429,8 +429,10 @@
 - `packages/server/src/bridge/gestures-zoom.js`
 - `packages/server/src/bridge/status-sampler.js`
 - `packages/server/src/bridge/virtual-scrollbar.js`
+- `packages/canvas/src/review/use-inline-voice-field.mjs`
 - `packages/canvas/src/review/use-voice-inline-session.jsx`
 - `packages/canvas/src/review/voice-companion-model.mjs`
+- `packages/canvas/src/review/voice-pause-polish.mjs`
 - `packages/canvas/src/ui/voice-bars-model.mjs`
 - `packages/canvas/src/ui/voice-bars.jsx`
 - `packages/canvas/src/ui/voice-inline-editor.jsx`

@@ -12,6 +12,7 @@ import { COMPANION_ANCHOR_KINDS, shouldPromptAgentPickOnSubmit } from '../agents
 import { isSameLaunchConfig, resolveInitialPickerView } from '../agents/agent-launch-model.mjs';
 import { SLASH_ITEM_KINDS } from '../agents/slash-command-model.mjs';
 import { companionStreamStore, useCompanionStreamStore } from '../agents/companion-stream-store.mjs';
+import { matchesVoiceCapture, useInlineVoiceField } from '../review/use-inline-voice-field.mjs';
 import { Button as RawButton } from '../ui/controls';
 import { MiyooStatusRing as RawMiyooStatusRing } from '../ui/miyoo-status-ring';
 import { AnimatePresence, MOTION_DURATION, MOTION_EASE, motion, useReducedMotion } from '../ui/motion';
@@ -95,11 +96,14 @@ export function RequirementBoardEmpty({
   const skills = capabilities?.skills ?? EMPTY;
   const mcps = capabilities?.mcps ?? EMPTY;
   const slashCandidates = capabilities?.slashCandidates ?? null;
-  const isPromptVoice = voice?.state?.targetKind === 'prompt';
-  const promptVoicePhase = isPromptVoice ? (voice?.state?.phase ?? 'idle') : 'idle';
+  const REQ_EMPTY_VOICE_PREFIX = 'requirement-board-empty:';
+  const handleChangeText = useCallback((/** @type {string} */ next) => { setText(next); if (submitError) setSubmitError(null); }, [submitError]);
+  const voiceField = useInlineVoiceField({ voice, captureIdPrefix: REQ_EMPTY_VOICE_PREFIX, targetKind: 'prompt', sceneTabId: sceneId, text, onChangeText: handleChangeText });
+  const promptVoicePhase = voiceField.voicePhase;
 
   useEffect(() => {
-    if (!promptVoiceResult || promptVoiceResult.target !== 'composer' || !promptVoiceResult.nonce || String(promptVoiceResult.captureId ?? '').startsWith('pane:')) return;
+    if (!promptVoiceResult || promptVoiceResult.target !== 'composer' || !promptVoiceResult.nonce) return;
+    if (promptVoiceResult.captureId && !matchesVoiceCapture(promptVoiceResult.captureId, REQ_EMPTY_VOICE_PREFIX)) return;
     if (promptVoiceResult.nonce === lastVoiceNonceRef.current) return;
     lastVoiceNonceRef.current = promptVoiceResult.nonce;
     const incoming = String(promptVoiceResult.text ?? '').trim();
@@ -120,19 +124,7 @@ export function RequirementBoardEmpty({
     setter(prev => (prev.includes(item.id) ? prev : [...prev, item.id]));
   }, []);
 
-  const handleToggleVoice = useCallback(() => {
-    if (!voice) return;
-    if (voice.state?.phase === 'recording' && voice.state?.targetKind === 'prompt') {
-      void voice.stopAndSummarize?.();
-      return;
-    }
-    void voice.startCaptureSession?.({
-      id: `companion:requirement-board:${Date.now()}`,
-      targetKind: 'prompt',
-      sceneTabId: sceneId,
-      draftText: text,
-    });
-  }, [voice, sceneId, text]);
+  const handleToggleVoice = voiceField.toggleVoice;
 
   const isBotControlled = controlledSelectedBot !== undefined;
   const { defaultBot, onlineBotCount } = useDefaultBotTarget({
@@ -184,8 +176,12 @@ export function RequirementBoardEmpty({
 
   /** @param {string} [submittedValue] @param {any} [options] */
   const handleSubmit = async (submittedValue = text, options = null) => {
-    const resolvedText = String(submittedValue ?? text ?? '').trim();
-    if (submitting || !resolvedText || !canCollaborateAgent || !onSubmitPrompt) return;
+    let resolvedText = String(submittedValue ?? text ?? '').trim();
+    if (submitting || (!resolvedText && !voiceField.isListening && !voiceField.hasContent) || !canCollaborateAgent || !onSubmitPrompt) return;
+    if (voiceField.isListening || voiceField.hasContent) {
+      resolvedText = await voiceField.finalizeBeforeSubmit(resolvedText);
+      if (!resolvedText) return;
+    }
     let overrideAgentId = options?.targetAgentId ?? null;
     const effectiveTarget = overrideAgentId ? { agentId: overrideAgentId } : (activeSelectedBot ?? targetAgent);
     if (!overrideAgentId && pendingLaunchConfig?.agent && onConfirmLaunch) {
@@ -393,10 +389,10 @@ export function RequirementBoardEmpty({
               <div className="empty-canvas-chat-composer req-board-empty-composer" data-testid="req-board-empty-composer">
                   <CompanionCapsule
                     text={text}
-                    onChangeText={(/** @type {string} */ next) => { setText(next); if (submitError) setSubmitError(null); }}
+                    onChangeText={handleChangeText}
                     placeholder="输入需求文档或说明，/ 选工具"
                     submitting={submitting}
-                    canSubmit={!submitting && Boolean(text.trim())}
+                    canSubmit={!submitting && Boolean(text.trim() || voiceField.isListening || voiceField.hasContent)}
                     selectedSkills={selectedSkills}
                     selectedMcps={selectedMcps}
                     selectedSlashIds={selectedSlashIds}
@@ -412,6 +408,7 @@ export function RequirementBoardEmpty({
                     sceneTitle={sceneTitle}
                     storage={storage}
                     voice={voice}
+                    captureIdPrefix={REQ_EMPTY_VOICE_PREFIX}
                     promptVoicePhase={promptVoicePhase}
                     activeDraftId="requirement-board-empty"
                     autoFocus={false} alwaysMultiline

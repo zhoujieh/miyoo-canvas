@@ -42,11 +42,11 @@ function makeFakeStream(statusCode, buf, headers = {}) {
   return stream;
 }
 
-function makeHttpMock({ method = 'POST', origin = 'http://127.0.0.1:48123', body = null, headers = {} } = {}) {
+function makeHttpMock({ method = 'POST', url = undefined, origin = 'http://127.0.0.1:48123', body = null, headers = {} } = {}) {
   const host = new URL(origin).host;
   const req = new PassThrough();
   req.method = method;
-  req.url = method === 'GET' ? '/api/voice/polish/status' : '/api/voice/polish';
+  req.url = url || (method === 'GET' ? '/api/voice/polish/status' : '/api/voice/polish');
   req.headers = {
     host,
     origin,
@@ -468,6 +468,125 @@ describe('voice-local-polish', () => {
     });
     assert.equal(polishMock.result().status, 200);
     assert.equal(polishMock.result().json().text, '把Orca的画板对齐');
+  });
+
+  test('[业务] ensureServerRunning 透出 stderr 尾行且 /prepare ready 异步预热不阻塞响应', async t => {
+    let prewarmCalled = 0;
+    const readyFakeManager = {
+      startDownload: () => ({ started: false, status: { state: 'ready', running: false } }),
+      ensureServerRunning: () => { prewarmCalled += 1; return new Promise(() => {}); },
+    };
+    const prep = makeHttpMock({ method: 'POST', url: '/api/voice/polish/prepare', body: {} });
+    await handleVoicePolishRequest(prep.req, prep.res, {
+      origin: 'http://127.0.0.1:48123',
+      verifyPageToken: tok => tok === 'valid-token',
+      manager: readyFakeManager,
+    });
+    assert.equal(prep.result().status, 200);
+    assert.equal(prewarmCalled, 1);
+
+    const home = makeTempHome(t);
+    const fake = createFakeManifest();
+    seedInstalledRuntime(home, fake);
+    const logs = [];
+    let spawnOpts = null;
+    const manager = createLocalPolishManager({
+      miyooHomeDir: home,
+      manifest: fake.manifest,
+      manifestVersion: fake.version,
+      platform: 'darwin',
+      arch: 'arm64',
+      allocatePort: async () => 50129,
+      waitReadyImpl: async () => false,
+      logger: { error: msg => logs.push(msg) },
+      spawnImpl: (_bin, _args, opts) => {
+        spawnOpts = opts;
+        const proc = new EventEmitter();
+        proc.stderr = new EventEmitter();
+        proc.stderr.resume = () => {};
+        proc.kill = () => {};
+        queueMicrotask(() => {
+          proc.stderr.emit('data', Buffer.from('X'.repeat(600) + 'metal-init-failed'));
+          proc.emit('exit', 1);
+        });
+        return proc;
+      },
+    });
+    t.after(() => manager.dispose());
+
+    const res = await manager.ensureServerRunning();
+    assert.equal(res, null);
+    assert.deepEqual(spawnOpts?.stdio, ['ignore', 'ignore', 'pipe']);
+    assert.ok(logs.some(line => line.includes('metal-init-failed') && line.length < 620));
+  });
+
+  test('[鉴权] /api/voice/polish：优先走本机个人 RFC1918 HTTP API，失败/SSRF 拦截/脱敏后平滑降级本地', async t => {
+    const home = makeTempHome(t);
+    const fake = createFakeManifest();
+    const calls = [];
+    const logs = [];
+    let failRemote = false;
+    const manager = createLocalPolishManager({
+      miyooHomeDir: home,
+      manifest: fake.manifest,
+      manifestVersion: 'v-missing',
+      autoStartDownload: false,
+      platform: 'darwin',
+      arch: 'arm64',
+      logger: { error: msg => logs.push(msg) },
+      remoteRequestImpl: async req => {
+        calls.push(req);
+        if (failRemote) throw new Error(`boom sk-lan-secret-1234`);
+        return {
+          status: 200,
+          text: JSON.stringify({ choices: [{ message: { content: '把Orca[[__LOCK_0__]]圆角改大' } }] }),
+        };
+      },
+    });
+    t.after(() => manager.dispose());
+
+    const okMock = makeHttpMock({
+      method: 'POST',
+      body: { mode: 'pause', text: '嗯把欧卡标题改大', hotwords: ['Orca'], lockedSegments: ['标题'] },
+      headers: {
+        'x-miyoo-voice-api-base-url': 'http://192.168.97.68:8787',
+        'x-miyoo-voice-api-key': 'sk-lan-secret-1234',
+        'x-miyoo-voice-model': 'qwen2.5',
+      },
+    });
+    await handleVoicePolishRequest(okMock.req, okMock.res, { origin: 'http://127.0.0.1:48123', verifyPageToken: tok => tok === 'valid-token', selfPort: 48123, manager });
+    assert.equal(okMock.result().status, 200);
+    assert.equal(okMock.result().json().source, 'custom-api');
+    assert.equal(okMock.result().json().text, '把Orca标题圆角改大');
+    assert.equal(calls[0].url.href, 'http://192.168.97.68:8787/v1/chat/completions');
+    assert.equal(calls[0].headers.Authorization, 'Bearer sk-lan-secret-1234');
+
+    // 远程失败时脱敏 apiKey 并无缝降级回确定性顺句
+    failRemote = true;
+    const fallbackMock = makeHttpMock({
+      method: 'POST',
+      body: { mode: 'pause', text: '嗯把欧卡标题改大', hotwords: ['Orca'] },
+      headers: {
+        'x-miyoo-voice-api-base-url': 'http://172.31.0.33:8787',
+        'x-miyoo-voice-api-key': 'sk-lan-secret-1234',
+      },
+    });
+    await handleVoicePolishRequest(fallbackMock.req, fallbackMock.res, { origin: 'http://127.0.0.1:48123', verifyPageToken: tok => tok === 'valid-token', selfPort: 48123, manager });
+    assert.equal(fallbackMock.result().status, 200);
+    assert.equal(fallbackMock.result().json().source, 'deterministic-fallback');
+    assert.equal(fallbackMock.result().json().text, '把Orca标题改大');
+    assert.equal(logs.some(msg => msg.includes('sk-lan-secret-1234')), false);
+
+    // SSRF 阻断（169.254.169.254）不发起请求，安全降级
+    const prevCalls = calls.length;
+    const ssrfMock = makeHttpMock({
+      method: 'POST',
+      body: { mode: 'pause', text: '嗯把欧卡标题改大', hotwords: ['Orca'] },
+      headers: { 'x-miyoo-voice-api-base-url': 'https://169.254.169.254/v1', 'x-miyoo-voice-api-key': 'sk-ssrf' },
+    });
+    await handleVoicePolishRequest(ssrfMock.req, ssrfMock.res, { origin: 'http://127.0.0.1:48123', verifyPageToken: tok => tok === 'valid-token', selfPort: 48123, manager });
+    assert.equal(calls.length, prevCalls);
+    assert.equal(ssrfMock.result().json().source, 'deterministic-fallback');
   });
 
   test('[业务] waitForPolishHealth 轮询与 POST /prepare 及未安装自动后台拉取', async t => {

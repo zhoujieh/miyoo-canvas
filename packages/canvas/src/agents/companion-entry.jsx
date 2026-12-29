@@ -35,7 +35,7 @@ import {
   resolveCompanionPortalStyle,
   resolveCompanionSurfaceFlags,
 } from './companion-entry-reducer.mjs';
-import { preloadCompanionSessionCard, renderCompanionSurfaceBody, useCompanionOutsideDismiss, useCompanionSurfaceActions } from './companion-entry-views';
+import { matchesVoiceCapture, preloadCompanionSessionCard, renderCompanionSurfaceBody, useCompanionOutsideDismiss, useCompanionSurfaceActions, useInlineVoiceField } from './companion-entry-views';
 import '../ui/companion-entry.css';
 
 const EMPTY = /** @type {readonly any[]} */ (Object.freeze([]));
@@ -122,32 +122,24 @@ export function CompanionEntrySurface(/** @type {any} */ {
   const mcps = capabilities?.mcps ?? EMPTY;
   const slashCandidates = capabilities?.slashCandidates ?? null;
 
+  const composerCaptureIdPrefix = isCommentDraft && activeDraftId ? `comment:new:${activeDraftId}:` : 'companion:composer:';
+  const activeVoiceCaptureId = voice?.live?.captureId ?? voice?.state?.captureId ?? voice?.state?.id ?? null;
+  const isMyCommentDraftVoice = Boolean(isCommentDraft && activeDraftId && voice?.state?.targetKind === 'new' && matchesVoiceCapture(activeVoiceCaptureId, composerCaptureIdPrefix));
   const isPromptVoice = voice?.state?.targetKind === 'prompt';
-  const promptVoicePhase = isPromptVoice ? (voice?.state?.phase ?? 'idle') : 'idle';
-  const isVoiceRecording = Boolean(voice?.state?.phase === 'recording');
+  const promptVoicePhase = (isPromptVoice || isMyCommentDraftVoice) ? (voice?.state?.phase ?? 'idle') : 'idle';
+  const isVoiceRecording = Boolean(voice?.state?.phase === 'recording' && (isPromptVoice || isMyCommentDraftVoice));
   const voiceReady = Boolean(voice?.commentDefaultInput === 'voice' && voice?.availability?.visible);
 
-  useEffect(() => {
-    if (!voice?.inlineVoiceEnabled || !voice?.live?.isListening) return;
-    const synced = voice.live.finalText;
-    if (typeof synced === 'string' && synced !== ui.text && !voice.live.hasDraft) {
-      setText(synced); latestFreeDraftTextRef.current = synced;
-      if (isParkedPinDraft && state.anchor?.draftId) onChangeFreeDraftText?.(state.anchor.draftId, synced);
-    }
-  }, [voice?.inlineVoiceEnabled, voice?.live?.isListening, voice?.live?.finalText, voice?.live?.hasDraft, ui.text, isParkedPinDraft, state.anchor?.draftId, onChangeFreeDraftText, setText]);
+  const syncComposerVoiceText = useCallback((/** @type {string} */ synced) => { setText(synced); latestFreeDraftTextRef.current = synced; if (isCommentDraft) onChangeDraftText?.(synced); if (isParkedPinDraft && state.anchor?.draftId) onChangeFreeDraftText?.(state.anchor.draftId, synced); }, [isCommentDraft, isParkedPinDraft, state.anchor?.draftId, onChangeDraftText, onChangeFreeDraftText, setText]);
+  const composerVoice = useInlineVoiceField({ voice, captureIdPrefix: composerCaptureIdPrefix, targetKind: isCommentDraft ? 'new' : 'prompt', anchor: isCommentDraft ? state.anchor : null, sceneTabId: sceneId, text: ui.text, onChangeText: syncComposerVoiceText, legacyVoicePhase: promptVoicePhase });
 
   useEffect(() => {
-    if (!promptVoiceResult || promptVoiceResult.target !== 'composer' || !promptVoiceResult.nonce || promptVoiceResult.nonce === lastVoiceNonceRef.current || String(promptVoiceResult.captureId ?? '').startsWith('pane:')) return;
+    if (!promptVoiceResult || promptVoiceResult.target !== 'composer' || !promptVoiceResult.nonce || promptVoiceResult.nonce === lastVoiceNonceRef.current || (promptVoiceResult.captureId && !matchesVoiceCapture(promptVoiceResult.captureId, composerCaptureIdPrefix))) return;
     lastVoiceNonceRef.current = promptVoiceResult.nonce;
     const incoming = String(promptVoiceResult.text ?? '').trim();
     if (!incoming) return;
-    setText((/** @type {string} */ prev) => {
-      const merged = prev.trim() ? `${prev.trim()} ${incoming}` : incoming;
-      latestFreeDraftTextRef.current = merged;
-      if (isParkedPinDraft && state.anchor?.draftId) onChangeFreeDraftText?.(state.anchor.draftId, merged);
-      return merged;
-    });
-  }, [promptVoiceResult, isParkedPinDraft, state.anchor?.draftId, onChangeFreeDraftText, setText]);
+    setText((/** @type {string} */ prev) => { const merged = prev.trim() ? `${prev.trim()} ${incoming}` : incoming; latestFreeDraftTextRef.current = merged; if (isCommentDraft) onChangeDraftText?.(merged); if (isParkedPinDraft && state.anchor?.draftId) onChangeFreeDraftText?.(state.anchor.draftId, merged); return merged; });
+  }, [promptVoiceResult, composerCaptureIdPrefix, isCommentDraft, isParkedPinDraft, state.anchor?.draftId, onChangeDraftText, onChangeFreeDraftText, setText]);
 
   useEffect(() => {
     if (state.phase === COMPANION_STATES.PILL || state.phase === COMPANION_STATES.HIDDEN) {
@@ -292,10 +284,10 @@ export function CompanionEntrySurface(/** @type {any} */ {
   }, [glideEnabled, reduced, glideInstant, roundedX, roundedY, entryNonce, glideX, glideY]);
 
   const allowEmptySubmit = Boolean(state.anchor?.allowEmptySubmit);
-  const canSubmitComposer = !ui.submitting && (allowEmptySubmit || Boolean(ui.text.trim()) || hasPendingStylesToSend || Boolean(voice?.inlineVoiceEnabled && isVoiceRecording));
+  const canSubmitComposer = !ui.submitting && (allowEmptySubmit || Boolean(ui.text.trim()) || hasPendingStylesToSend || Boolean(composerVoice.isListening || composerVoice.hasContent));
   const actions = useCompanionSurfaceActions({
     ui, dispatchUi, state, dispatch, sceneId, sceneTitle, agents, launchState, onlineBotCount,
-    activeSelectedBot, targetAgent, voice, isVoiceRecording, pendingAskCount,
+    activeSelectedBot, targetAgent, voice, isVoiceRecording, pendingAskCount, composerCaptureIdPrefix, activeDraftId,
     isCommentDraft, isPinAnchor, isParkedPinDraft, isExpandIntent, isPinPopover, isCard, isSceneEntryAnchor,
     focusPin, activeSide, allowEmptySubmit, hasPendingStylesToSend, isHoverPreviewDraft,
     dirtyLockedRef, submenuOpenRef, slashOpenRef, pendingSubmitRef, lastFailedSubmitRef, latestFreeDraftTextRef,
@@ -343,7 +335,7 @@ export function CompanionEntrySurface(/** @type {any} */ {
     pendingAskCount, connected, voiceReady, isVoiceRecording, voice, pillAvatarStatus, pillInteraction,
     contentFadeTransition, reduced, state, dispatch, activeSide, composerPlaceholder, canSubmitComposer, pinContext,
     isExpandIntent, selectedSlashIds, skills, mcps, slashCandidates, agents, sceneSessions, activeSelectedBot,
-    launchState, sceneId, sceneTitle, sceneBoardIds, storage, promptVoicePhase, activeDraftId, isHoverPreviewDraft,
+    launchState, sceneId, sceneTitle, sceneBoardIds, storage, promptVoicePhase, composerCaptureIdPrefix, composerVoice, activeDraftId, isHoverPreviewDraft,
     isUnlockedPinHover, isPinPopover, iconMorph, handleCapsuleInputFocusChange, lastFailedSubmitRef,
     focusItems, changeItems, isParkedPinDraft, targetAgent, canCollaborateAgent, promptVoiceResult,
     onConfirmLaunch, onSendFollowUp, isPinAnchor, hasPendingStylesToSend, latestFreeDraftTextRef,

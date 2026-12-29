@@ -304,15 +304,13 @@ export function useCanvasReview(/** @type {any} */ {
       ...(state && { route: state.route }),
     };
     if (domAnchor) anchor['x-anchor'] = domAnchor;
-    const id = newId();
-    const autoVoice = voice?.commentDefaultInput === 'voice';
-    if (autoVoice) {
-      void voice.startCaptureSession({ id, targetKind: 'new', anchor, sceneTabId: currentSceneTabId }).then((/** @type {any} */ res) => {
-        if (res?.fallbackText) setDraft({ type: 'add', targetKind: 'board-element', id, anchor, text: '' });
-      });
-    } else {
+    const id = newId(), autoVoice = voice?.commentDefaultInput === 'voice';
+    if (autoVoice && voice?.inlineVoiceEnabled) {
       setDraft({ type: 'add', targetKind: 'board-element', id, anchor, text: '' });
-    }
+      void voice.startCaptureSession({ id, captureId: `comment:new:${id}:${Date.now()}`, targetKind: 'new', anchor, draftText: '', sceneTabId: currentSceneTabId, inlineMode: true });
+    } else if (autoVoice) {
+      void voice.startCaptureSession({ id, targetKind: 'new', anchor, sceneTabId: currentSceneTabId, inlineMode: false }).then((/** @type {any} */ res) => { if (res?.fallbackText) setDraft({ type: 'add', targetKind: 'board-element', id, anchor, text: '' }); });
+    } else setDraft({ type: 'add', targetKind: 'board-element', id, anchor, text: '' });
     const targetFrame = bridges.get(board.id);
     if (!domAnchor && targetFrame?.ready) {
       void targetFrame.request(BRIDGE_COMMANDS.CAPTURE_ANCHOR, { x: point.x * state.viewport.w, y: point.y * state.viewport.h }).then((/** @type {any} */ result) => {
@@ -539,21 +537,13 @@ export function useCanvasReview(/** @type {any} */ {
     return { ok: true };
   }
 
-  function sendReply(/** @type {any} */ event) {
-    if (typeof event?.preventDefault === 'function') {
-      event.preventDefault();
-    }
+  function sendReply(/** @type {any} */ eventOrText) {
+    if (typeof eventOrText?.preventDefault === 'function') eventOrText.preventDefault();
     if (!canWriteAnnotation || !note) return Promise.resolve(false);
-    const id = note.id;
-    const { text, attachments, waiting } = replies.get(id);
+    const id = note.id, { text: draftText, attachments, waiting } = replies.get(id);
+    const text = typeof eventOrText === 'string' ? eventOrText : draftText;
     if (waiting || (!text.trim() && !attachments.length) || text.length > 2000) return Promise.resolve(false);
-    const reply = /** @type {Record<string, any>} */ ({
-      id: newId(),
-      text: text.trim(),
-      author: identity,
-      'x-author-avatar': authorProfile.avatar,
-      createdAt: timestamp(),
-    });
+    const reply = /** @type {Record<string, any>} */ ({ id: newId(), text: text.trim(), author: identity, 'x-author-avatar': authorProfile.avatar, createdAt: timestamp() });
     return update(async () => {
       if (attachments.length) reply['x-attachments'] = await submitAttachments(attachments);
       return { op: 'reply', id, reply };
@@ -566,10 +556,10 @@ export function useCanvasReview(/** @type {any} */ {
   async function sendReplyDirect(/** @type {any} */ eventOrOptions, /** @type {any} */ extraOptions = null) {
     if (!note) return { ok: false };
     const isDomEvent = typeof eventOrOptions?.preventDefault === 'function';
-    const options = extraOptions ?? (isDomEvent ? null : eventOrOptions);
-    const annotationId = note.id;
-    const boardId = note.scene ?? selected ?? null;
-    const ok = await sendReply(isDomEvent ? eventOrOptions : undefined);
+    const isTextOverride = typeof eventOrOptions === 'string';
+    const options = extraOptions ?? (isDomEvent || isTextOverride ? null : eventOrOptions);
+    const annotationId = note.id, boardId = note.scene ?? selected ?? null;
+    const ok = await sendReply(isDomEvent || isTextOverride ? eventOrOptions : undefined);
     if (!ok) return { ok: false };
     if (onDirectDispatchComment) {
       setPending(true);
@@ -615,11 +605,18 @@ export function useCanvasReview(/** @type {any} */ {
   };
   const startDraftVoice = (/** @type {any} */ currentDraft) => {
     if (!currentDraft || !voice) return;
-    void voice.startCaptureSession({ id: currentDraft.id, targetKind: 'new', anchor: currentDraft.anchor, draftText: currentDraft.text || '', sceneTabId: currentSceneTabId })
+    if (voice.inlineVoiceEnabled) {
+      void voice.startCaptureSession({ id: currentDraft.id, captureId: `comment:new:${currentDraft.id}:${Date.now()}`, targetKind: 'new', anchor: currentDraft.anchor, draftText: currentDraft.text || '', sceneTabId: currentSceneTabId, inlineMode: true });
+      return;
+    }
+    void voice.startCaptureSession({ id: currentDraft.id, targetKind: 'new', anchor: currentDraft.anchor, draftText: currentDraft.text || '', sceneTabId: currentSceneTabId, inlineMode: false })
       .then((/** @type {any} */ res) => { if (res?.ok) setDraft(null); });
   };
   const startReplyVoice = (/** @type {any} */ targetNote) => {
-    if (targetNote && voice) void voice.startCaptureSession({ id: newId(), targetKind: 'reply', replyNoteId: targetNote.id, sceneTabId: currentSceneTabId });
+    if (!targetNote || !voice) return;
+    const inline = Boolean(voice.inlineVoiceEnabled);
+    const replySessionId = newId();
+    void voice.startCaptureSession({ id: replySessionId, captureId: inline ? `comment:reply:${targetNote.id}:${Date.now()}` : replySessionId, targetKind: 'reply', replyNoteId: targetNote.id, draftText: inline ? (replies.get(targetNote.id)?.text || '') : '', sceneTabId: currentSceneTabId, inlineMode: inline });
   };
 
   return {
@@ -787,7 +784,7 @@ export function CanvasAnnotations(/** @type {any} */ {
       onSaveEdit={(/** @type {any} */ text) => review.submit(text)} onCancelEdit={review.cancelEdit} onRequestDelete={review.requestDelete}
       onConfirmDelete={review.confirmDelete} onCancelDelete={review.cancelDelete} onChangeReplyText={review.replies.text}
       onEnqueueReplyFiles={review.replies.enqueue} onRemoveReplyAttachment={review.replies.remove}
-      onSendReply={() => review.sendReply()} onSendReplyDirect={review.sendReplyDirect} onMarkVerified={(/** @type {any} */ note) => onMarkVerified?.(note)}
+      onSendReply={(/** @type {any} */ textOrEvent) => review.sendReply(textOrEvent)} onSendReplyDirect={review.sendReplyDirect} onMarkVerified={(/** @type {any} */ note) => onMarkVerified?.(note)}
       onDismiss={review.dismissExpanded} onChangeAuthorName={review.changeAuthorName} onSelectAuthorPreset={review.selectAuthorPreset}
       onUploadAuthorAvatar={review.uploadAuthorAvatar} onResetAuthorAvatar={review.resetAuthorAvatar}
       voice={voice} voicePoint={projection?.voicePoint ?? null} onStartDraftVoice={review.startDraftVoice}

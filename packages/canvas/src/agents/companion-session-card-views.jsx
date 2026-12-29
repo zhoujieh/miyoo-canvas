@@ -204,6 +204,7 @@ export function renderCompanionSessionComposerView(/** @type {any} */ {
   isInlineVoice,
   isInlineListening,
   voice,
+  voiceField,
   voicePhase,
   voiceElapsedMs,
   onToggleVoice,
@@ -223,7 +224,7 @@ export function renderCompanionSessionComposerView(/** @type {any} */ {
       className="csc-footer"
       onCompositionStart={() => {
         dispatchUi({ type: 'SET_FIELD', key: 'composing', value: true });
-        if (isInlineListening) voice?.pauseForManualEdit?.(inputRef.current?.value ?? displayFollowUpText, inputRef.current?.selectionStart ?? null);
+        if (isInlineListening) voiceField?.editorHandlers?.pauseFromElement?.(inputRef.current, displayFollowUpText);
       }}
       onCompositionEnd={() => dispatchUi({ type: 'SET_FIELD', key: 'composing', value: false })}
     >
@@ -381,33 +382,32 @@ export function renderCompanionSessionComposerView(/** @type {any} */ {
                   testId="companion-followup-input"
                   rows={1}
                   value={ui.followUpText}
-                  finalText={voice?.live?.finalText ?? ui.followUpText}
-                  activeClause={voice?.live?.activeClause ?? ''}
-                  insertOffset={voice?.live?.insertOffset ?? null}
+                  finalText={voiceField?.finalText ?? ui.followUpText}
+                  activeClause={voiceField?.activeClause ?? ''}
+                  insertOffset={voiceField?.insertOffset ?? null}
                   listening={isInlineListening}
                   placeholder={isInlineListening ? '正在听写…随时改字即暂停' : (hasStyleContext ? '补充说明，或回车直发' : '继续追问或补充要求…')}
                   ariaLabel="继续追问"
                   disabled={ui.sending}
                   onChange={(/** @type {any} */ event) => {
-                    const nextValue = event.target.value;
-                    const nextCaret = event.target.selectionStart ?? nextValue.length;
-                    if (isInlineListening) voice?.pauseForManualEdit?.(nextValue, nextCaret);
-                    else voice?.setInsertOffset?.(nextCaret);
-                    updateFollowUpText(nextValue);
+                    const { nextVal, nextCaret } = voiceField?.editorHandlers
+                      ? voiceField.editorHandlers.onChange(event)
+                      : { nextVal: event.target.value, nextCaret: event.target.selectionStart ?? event.target.value.length };
+                    if (!voiceField?.editorHandlers) updateFollowUpText(nextVal);
                     if (hasCustomSlashSlot) {
-                      if (typeof inputCaretChange === 'function') inputCaretChange(nextCaret, nextValue);
+                      if (typeof inputCaretChange === 'function') inputCaretChange(nextCaret, nextVal);
                     } else {
-                      slash.handleInputChange(nextValue, nextCaret);
+                      slash.handleInputChange(nextVal, nextCaret);
                     }
                   }}
                   onKeyDown={handleInputKeyDown}
                   onKeyUp={inputCaretChange ? emitCaretChange : undefined}
                   onPointerDown={(/** @type {any} */ event) => {
                     if (ui.composerPickerOpen) dispatchUi({ type: 'SET_FIELD', key: 'composerPickerOpen', value: false });
-                    if (isInlineListening && String(displayFollowUpText).trim()) voice?.pauseForManualEdit?.(event.currentTarget?.value ?? displayFollowUpText, event.currentTarget?.selectionStart ?? null);
+                    voiceField?.editorHandlers?.onPointerDown?.(event);
                   }}
-                  onPaste={(/** @type {any} */ event) => { if (isInlineListening) voice?.pauseForManualEdit?.(event.currentTarget?.value ?? displayFollowUpText, event.currentTarget?.selectionStart ?? null); }}
-                  onCut={(/** @type {any} */ event) => { if (isInlineListening) voice?.pauseForManualEdit?.(event.currentTarget?.value ?? displayFollowUpText, event.currentTarget?.selectionStart ?? null); }}
+                  onPaste={(/** @type {any} */ event) => voiceField?.editorHandlers?.onPaste?.(event)}
+                  onCut={(/** @type {any} */ event) => voiceField?.editorHandlers?.onCut?.(event)}
                   onClick={inputCaretChange ? emitCaretChange : undefined}
                   onFocus={(/** @type {any} */ event) => {
                     dispatchUi({ type: 'SET_FIELD', key: 'inputFocused', value: true });
@@ -416,7 +416,7 @@ export function renderCompanionSessionComposerView(/** @type {any} */ {
                   }}
                   onBlur={() => dispatchUi({ type: 'SET_FIELD', key: 'inputFocused', value: false })}
                   onSelect={(/** @type {any} */ event) => {
-                    if (!isInlineListening) voice?.setInsertOffset?.(event.currentTarget?.selectionStart ?? null);
+                    voiceField?.editorHandlers?.onSelect?.(event);
                     if (inputCaretChange) emitCaretChange(event);
                     else slash.handleInputSelect(event);
                   }}

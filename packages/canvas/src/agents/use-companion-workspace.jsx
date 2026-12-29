@@ -371,10 +371,10 @@ export function useCompanionWorkspace(/** @type {any} */ {
   useExpandBoardCompanionSync({ expandBoard, currentSceneId: current?.id ?? null, anchorStore, cameraStore, bridges, planeRectRef, state, dispatch, lastAnchorSigRef, setRestoreNotice });
 
   const handlePromptVoiceResult = useCallback((/** @type {any} */ { snapshot, summary, transcript } = /** @type {any} */ ({})) => {
-    const text = String(summary || transcript || '').trim();
+    const text = String(summary || transcript || '').trim(), captureId = String(snapshot?.captureId ?? snapshot?.id ?? '');
     if (!text) return false;
     voiceNonceRef.current += 1;
-    dispatchUi({ type: 'SET_PROMPT_VOICE_RESULT', result: { nonce: voiceNonceRef.current, captureId: String(snapshot?.id ?? ''), target: String(snapshot?.id ?? '').startsWith('companion:followup:') ? 'followup' : 'composer', text } });
+    dispatchUi({ type: 'SET_PROMPT_VOICE_RESULT', result: { nonce: voiceNonceRef.current, captureId, target: captureId.startsWith('companion:followup:') || captureId.includes(':card:') ? 'followup' : 'composer', text } });
     return true;
   }, []);
 

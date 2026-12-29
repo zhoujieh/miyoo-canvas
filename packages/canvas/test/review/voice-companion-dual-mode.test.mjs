@@ -14,15 +14,21 @@ import {
   VOICE_PAUSE_POLISH_MS,
   createPausePolishController,
   createVoiceRuntimeCoordinator,
+  deterministicPausePolishClient,
   extractLockedSegmentOnManualEdit,
   extractUnconsumedTranscriptDelta,
   insertTextAtOffset,
   mergeConfirmedAndDraft,
+  replaceFinalizedSegmentInText,
   resamplePcmLinear,
   shouldAutoPauseOnKeyDown,
   shouldTriggerRuntimePrepare,
   splitTextForInlineRender,
 } from '../../src/review/voice-companion-model.mjs';
+import {
+  matchesVoiceCapture,
+  resolveInlineVoiceFieldState,
+} from '../../src/review/use-inline-voice-field.mjs';
 
 test('[业务] voice-companion-model：文本拼接、光标续录与手改 lockedSegments 锁定规则', () => {
   assert.equal(mergeConfirmedAndDraft('把标题', '再大一点'), '把标题再大一点');
@@ -98,7 +104,12 @@ test('[业务] voice-companion-model：本地 ASR/顺句未安装静默 prepare�
     return { ok: false, json: async () => ({}) };
   };
 
-  const coord = createVoiceRuntimeCoordinator({ fetchImpl: () => fakeFetch, doc: docStub, baseUrl: 'http://127.0.0.1:40000' });
+  const coord = createVoiceRuntimeCoordinator({
+    fetchImpl: () => fakeFetch,
+    doc: docStub,
+    baseUrl: 'http://127.0.0.1:40000',
+    getVoiceApiConfig: () => ({ apiBaseUrl: 'http://192.168.97.68:8787', apiKey: 'sk-lan-test', model: 'qwen2.5' }),
+  });
   const streamStatus = await coord.checkAndPrepareStream();
   const polishStatus = await coord.checkAndPreparePolish();
   await new Promise(resolve => setTimeout(resolve, 0));
@@ -120,6 +131,9 @@ test('[业务] voice-companion-model：本地 ASR/顺句未安装静默 prepare�
   assert.equal(polishCall.body.mode, 'pause');
   assert.deepEqual(polishCall.body.hotwords, ['Orca', '圆角']);
   assert.deepEqual(polishCall.body.lockedSegments, ['标题']);
+  assert.equal(polishCall.headers['X-Miyoo-Voice-Api-Base-Url'], 'http://192.168.97.68:8787');
+  assert.equal(polishCall.headers['X-Miyoo-Voice-Api-Key'], 'sk-lan-test');
+  assert.equal(polishCall.headers['X-Miyoo-Voice-Model'], 'qwen2.5');
 
   // 网络失败时平滑降级返回原文，绝不抛异常阻断输入
   const brokenCoord = createVoiceRuntimeCoordinator({
@@ -167,16 +181,20 @@ test('[业务] voice-companion-model：本地 ASR/顺句未安装静默 prepare�
   assert.equal(publicCalls, 0);
 });
 
-test('[业务] voice-companion-model：0.9s 停顿顺句防抖与手改过期回包丢弃保护', async () => {
+test('[业务] voice-companion-model：0.9s 停顿立即确定性转正、异步顺句原地替换与手改过期回包丢弃保护', async () => {
+  assert.equal(deterministicPausePolishClient('嗯，那个，就是说把欧卡圆角改大，，，'), '把欧卡圆角改大');
+
   const timers = new Map();
   let nextId = 1;
   const finalized = [];
+  const refined = [];
   let resolveSlow = null;
   const ctrl = createPausePolishController({
     delayMs: VOICE_PAUSE_POLISH_MS,
     polishFn: () => new Promise(resolve => { resolveSlow = resolve; }),
     getContext: () => ({ hotwords: ['MiYoo'], lockedSegments: ['手动修改'] }),
     onFinalize: (text, meta) => finalized.push({ text, meta }),
+    onRefine: (text, meta) => refined.push({ text, meta }),
     setTimer: (fn, ms) => {
       const id = nextId++;
       timers.set(id, { fn, ms });
@@ -185,33 +203,67 @@ test('[业务] voice-companion-model：0.9s 停顿顺句防抖与手改过期回
     clearTimer: id => timers.delete(id),
   });
 
-  ctrl.schedule('把欧卡圆角调大');
+  ctrl.schedule('嗯，把欧卡圆角调大');
   assert.equal(timers.size, 1);
   const firstTimer = [...timers.values()][0];
   assert.equal(firstTimer.ms, 900);
   firstTimer.fn();
+  // 停顿到达时立即同步转正确定性结果，不阻塞等待模型回包
+  assert.equal(finalized.length, 1);
+  assert.equal(finalized[0].text, '把欧卡圆角调大');
+  assert.equal(finalized[0].meta.source, 'deterministic');
   assert.ok(typeof resolveSlow === 'function');
 
-  // 用户在顺句返回前手改文字，触发 invalidate()
+  // 用户在顺句返回前手改文字，触发 invalidate()，过期顺句回包被丢弃
   ctrl.invalidate();
   resolveSlow({ text: '过期顺句结果', source: 'local-llm' });
   await Promise.resolve();
-  assert.deepEqual(finalized, []);
+  assert.deepEqual(refined, []);
 
-  // 正常停顿顺句路径：失败时仍将未定稿半句柔和转正定稿
+  // 未被手改打断时，异步顺句回包触发 onRefine 原地替换，且受 lockedSegments 与原文指纹保护
+  let resolveOk = null;
+  const okFinalized = [];
+  const okRefined = [];
+  const okCtrl = createPausePolishController({
+    delayMs: VOICE_PAUSE_POLISH_MS,
+    polishFn: () => new Promise(resolve => { resolveOk = resolve; }),
+    onFinalize: (text, meta) => okFinalized.push({ text, meta }),
+    onRefine: (text, meta) => okRefined.push({ text, meta }),
+    setTimer: fn => { fn(); return 1; },
+    clearTimer: () => {},
+  });
+  okCtrl.schedule('嗯欧卡圆角');
+  assert.equal(okFinalized[0].text, '欧卡圆角');
+  resolveOk({ text: 'Orca 圆角', source: 'local-llm' });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(okRefined.length, 1);
+  assert.equal(okRefined[0].text, 'Orca 圆角');
+  assert.equal(okRefined[0].meta.segmentId, okFinalized[0].meta.segmentId);
+
+  const replaced = replaceFinalizedSegmentInText('前面。欧卡圆角。后面', { start: 3, end: 7, text: '欧卡圆角' }, 'Orca 圆角', []);
+  assert.equal(replaced.changed, true);
+  assert.equal(replaced.text, '前面。Orca 圆角。后面');
+  assert.equal(replaced.deltaOffset, 3);
+  assert.equal(replaceFinalizedSegmentInText('前面。欧卡圆角。后面', { start: 3, end: 7, text: '欧卡圆角' }, 'Orca 圆角', ['欧卡圆角']).changed, false);
+  assert.equal(replaceFinalizedSegmentInText('前面。用户手改。后面', { start: 3, end: 7, text: '欧卡圆角' }, 'Orca 圆角', []).changed, false);
+
+  // 后台顺句失败时仍保留已同步转正的确定性结果
   const fallbackFinalized = [];
+  const fallbackRefined = [];
   const fallbackCtrl = createPausePolishController({
     delayMs: VOICE_PAUSE_POLISH_MS,
     polishFn: async () => { throw new Error('timeout'); },
     onFinalize: text => fallbackFinalized.push(text),
+    onRefine: text => fallbackRefined.push(text),
     setTimer: fn => { fn(); return 1; },
     clearTimer: () => {},
   });
   fallbackCtrl.schedule('保留这段口述文字');
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.deepEqual(fallbackFinalized, ['保留这段口述文字']);
+  assert.deepEqual(fallbackRefined, []);
 
-  // 多停顿累计转写防重复：S1 定稿改写为 P1 后，S1S2 仅提取增量 S2
+  // 多停顿累计转写防重复：S1 定稿后，S1S2 仅提取增量 S2
   assert.equal(extractUnconsumedTranscriptDelta('嗯欧卡把圆角改大', '嗯欧卡'), '把圆角改大');
   assert.equal(extractUnconsumedTranscriptDelta('嗯欧卡', '嗯欧卡'), '');
   assert.equal(extractUnconsumedTranscriptDelta('嗯欧卡尔角', '嗯欧卡'), '尔角');
@@ -232,8 +284,110 @@ test('[业务] voice-companion-model：0.9s 停顿顺句防抖与手改过期回
   assert.equal(consumedRaw, '嗯欧卡');
   multiCtrl.schedule(extractUnconsumedTranscriptDelta('嗯欧卡，把留白加大', consumedRaw), '嗯欧卡，把留白加大');
   await new Promise(resolve => setTimeout(resolve, 0));
-  assert.deepEqual(multiFinalized, ['Orca', '，把留白加大']);
+  assert.deepEqual(multiFinalized, ['欧卡', '把留白加大']);
   assert.equal(extractUnconsumedTranscriptDelta('嗯欧卡，把留白加大', consumedRaw), '');
+});
+
+test('[业务] 全站 6 个语音入口 captureId 归属隔离与画布评论内联实时语音/公网降级渲染', async () => {
+  const voiceOnPane = {
+    inlineVoiceEnabled: true,
+    availability: { visible: true, canRecord: true },
+    state: { id: 'pane:req-board:123', phase: 'recording', targetKind: 'prompt', elapsedMs: 1200 },
+    levels: [0.4, 0.7, 0.6, 0.5],
+    live: {
+      captureId: 'pane:req-board:123',
+      backend: 'local-stream',
+      finalText: '右侧面板语音',
+      activeClause: '补充一句',
+      combinedText: '右侧面板语音补充一句',
+      insertOffset: 6,
+      hasDraft: true,
+      hasContent: true,
+      isListening: true,
+    },
+  };
+  assert.equal(matchesVoiceCapture('pane:req-board:123', 'pane:req-board:'), true);
+  assert.equal(matchesVoiceCapture('pane:req-board:123', 'companion:composer:'), false);
+  const prefixes = ['companion:composer:', 'companion:followup:', 'empty-canvas-chat:', 'requirement-board-empty:', 'comment:new:a1:', 'comment:reply:a2:'];
+  for (const prefix of prefixes) {
+    const other = resolveInlineVoiceFieldState({ voice: voiceOnPane, captureIdPrefix: prefix, text: '原草稿' });
+    assert.equal(other.isListening, false, `${prefix} 不得串入 pane 录音态`);
+    assert.equal(other.activeClause, '', `${prefix} 不得串入 pane 草稿`);
+    assert.equal(other.displayText, '原草稿', `${prefix} 必须保留自身草稿`);
+  }
+  const owner = resolveInlineVoiceFieldState({ voice: voiceOnPane, captureIdPrefix: 'pane:req-board:', text: '' });
+  assert.equal(owner.isListening, true);
+  assert.equal(owner.displayText, '右侧面板语音补充一句');
+
+  const { CommentComposerBar } = await loadBundledModule('src/review/comment-components.jsx', { shimReactDom: true, jsx: 'automatic' });
+  const { InlineCommentBubble, InlineReviewOverlay } = await loadBundledModule('src/review/inline-review.jsx', { shimReactDom: true, jsx: 'automatic' });
+
+  const commentVoice = {
+    inlineVoiceEnabled: true,
+    availability: { visible: true, canRecord: true },
+    state: { id: 'comment:new:d-1:99', phase: 'recording', targetKind: 'new', elapsedMs: 1500 },
+    levels: [0.5, 0.8, 0.7, 0.4],
+    live: { captureId: 'comment:new:d-1:99', backend: 'local-stream', finalText: '按钮间距', activeClause: '再大点', combinedText: '按钮间距再大点', insertOffset: 4, hasDraft: true, hasContent: true, isListening: true },
+  };
+  const inlineComposerHtml = renderToStaticMarkup(React.createElement(CommentComposerBar, {
+    value: '按钮间距',
+    testId: 'inline-comment-composer',
+    voice: commentVoice,
+    captureIdPrefix: 'comment:new:d-1:',
+    voiceVisible: true,
+    voiceTestId: 'inline-composer-voice-trigger',
+    onSubmit: () => {},
+  }));
+  assert.match(inlineComposerHtml, /data-testid="companion-voice-text-final"[^>]*>按钮间距</);
+  assert.match(inlineComposerHtml, /data-testid="companion-voice-text-draft"[^>]*>再大点</);
+  assert.match(inlineComposerHtml, /data-testid="voice-mic-bars"/);
+  assert.match(inlineComposerHtml, /data-recording="true"/);
+
+  // 新建评论处于内联听写态时保留输入框，绝不切去旧 VoiceComposerCapsule
+  const overlayInlineHtml = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
+    visible: true,
+    pins: [],
+    itemsById: new Map(),
+    draft: { type: 'add', id: 'd-1', text: '按钮间距', anchor: { scene: 'b-1', point: { x: 0.5, y: 0.5 } } },
+    draftPoint: { x: 200, y: 200 },
+    voicePoint: { x: 200, y: 200 },
+    bounds: { left: 0, top: 0, right: 1200, bottom: 800 },
+    voice: commentVoice,
+  }));
+  assert.match(overlayInlineHtml, /data-testid="inline-comment-composer"/);
+  assert.doesNotMatch(overlayInlineHtml, /data-testid="voice-pill"/);
+
+  // 回复评论处于内联听写态时保留回复输入框，绝不切去旧 VoiceReplyBar
+  const replyVoice = {
+    inlineVoiceEnabled: true,
+    availability: { visible: true, canRecord: true },
+    state: { id: 'comment:reply:n-1:88', phase: 'recording', targetKind: 'reply', replyNoteId: 'n-1', elapsedMs: 1200 },
+    levels: [0.3, 0.7, 0.6, 0.4],
+    live: { captureId: 'comment:reply:n-1:88', backend: 'local-stream', finalText: '同意这个方案', activeClause: '先改按钮', combinedText: '同意这个方案先改按钮', insertOffset: 6, hasDraft: true, hasContent: true, isListening: true },
+  };
+  const replyInlineHtml = renderToStaticMarkup(React.createElement(InlineCommentBubble, {
+    note: { id: 'n-1', text: '主评论', author: '我', createdAt: new Date().toISOString() },
+    replying: true,
+    replyDraft: { text: '同意这个方案', attachments: [], waiting: 0, error: '' },
+    voice: replyVoice,
+    onStartReplyVoice: () => {},
+    onSendReply: () => {},
+  }));
+  assert.match(replyInlineHtml, /data-testid="inline-reply-form"/);
+  assert.match(replyInlineHtml, /data-testid="companion-voice-text-draft"[^>]*>先改按钮</);
+  assert.doesNotMatch(replyInlineHtml, /data-testid="voice-reply-bar"/);
+
+  // 公网评审降级模式：不渲染内联双色镜像，保持旧输入兼容
+  const publicComposerHtml = renderToStaticMarkup(React.createElement(CommentComposerBar, {
+    value: '只读兼容',
+    testId: 'public-comment-composer',
+    voice: { ...commentVoice, inlineVoiceEnabled: false },
+    captureIdPrefix: 'comment:new:d-1:',
+    voiceVisible: false,
+    onSubmit: () => {},
+  }));
+  assert.doesNotMatch(publicComposerHtml, /companion-voice-inline-mirror/);
+  assert.doesNotMatch(publicComposerHtml, /voice-mic-bars/);
 });
 
 test('[业务] companion-entry-model：平移缩放期间录音胶囊/会话卡柔和隐身并在停稳后无损恢复', () => {
@@ -375,4 +529,125 @@ test('[业务] 胶囊极简态音字同框、完整会话卡波浪线态、小�
   const warnedStripHtml = renderToStaticMarkup(React.createElement(VoiceWaveStrip, { elapsedMs: 270_000, warned: true }));
   assert.match(warnedStripHtml, /data-warned="true"/);
   assert.match(warnedStripHtml, /04:30/);
+});
+
+test('[业务] #299 返修回归：默认语音评论落点防重、降级非流式停录不泄麦、干净 id 防 422、Pane 双框隔离与手改 lockedSegments 保稿', async () => {
+  const { createInlineVoiceEditorHandlers, shouldFinalizeCompanionVoice, toggleCompanionPromptVoice } = await import('../../src/review/use-inline-voice-field.mjs');
+  const { INITIAL_VOICE_COMMENT_STATE, buildVoiceCommitPatch, reduceVoiceComment } = await import('../../src/review/voice-comment-model.mjs');
+  const { InlineReviewOverlay } = await loadBundledModule('src/review/inline-review.jsx', { shimReactDom: true, jsx: 'automatic' });
+  const { paneCapsuleVoiceCapturePrefix, paneCardVoiceCapturePrefix, isVoiceResultForPaneCapsule } = await loadBundledModule('src/agents/pane-companion-dock.jsx', { shimReactDom: true, jsx: 'automatic' });
+
+  // P1-1：hideDraftComposer=true 且有草稿时，InlineReviewOverlay 不重复渲染录音落点与旧录音胶囊
+  const hiddenOverlayHtml = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
+    visible: true,
+    hideDraftComposer: true,
+    pins: [],
+    itemsById: new Map(),
+    draft: { type: 'add', id: 'a-draft-1', text: '', anchor: { scene: 'b-1', point: { x: 0.4, y: 0.4 } } },
+    draftPoint: { x: 180, y: 180 },
+    voicePoint: { x: 180, y: 180 },
+    bounds: { left: 0, top: 0, right: 1200, bottom: 800 },
+    voice: {
+      inlineVoiceEnabled: true,
+      availability: { visible: true, canRecord: true },
+      state: { phase: 'recording', id: 'a-draft-1', captureId: 'comment:new:a-draft-1:1', targetKind: 'new', expanded: true },
+      live: { captureId: 'comment:new:a-draft-1:1', backend: 'idle', isListening: false },
+    },
+  }));
+  assert.doesNotMatch(hiddenOverlayHtml, /data-testid="voice-recording-pin"/);
+  assert.doesNotMatch(hiddenOverlayHtml, /data-testid="inline-voice-composer"/);
+  assert.doesNotMatch(hiddenOverlayHtml, /data-testid="inline-comment-composer"/);
+
+  // P1-1：comment-draft 走 toggleCompanionPromptVoice 时使用 comment:new:<id>: 前缀并保持干净 id + 同步保稿
+  const starts = [];
+  const applied = [];
+  toggleCompanionPromptVoice({
+    voice: {
+      inlineVoiceEnabled: true,
+      state: { phase: 'idle' },
+      live: { backend: 'idle' },
+      startCaptureSession: payload => starts.push(payload),
+    },
+    target: 'composer',
+    captureIdPrefix: 'comment:new:a-clean-1:',
+    targetKind: 'new',
+    id: 'a-clean-1',
+    anchor: { scene: 'b-1', point: { x: 0.2, y: 0.3 } },
+    sceneId: 's-1',
+    currentText: '',
+    onApplyText: next => applied.push(next),
+  });
+  assert.equal(starts.length, 1);
+  assert.equal(starts[0].id, 'a-clean-1');
+  assert.match(starts[0].captureId, /^comment:new:a-clean-1:\d+$/);
+
+  // P1-2：降级非流式录音（live.backend === 'idle'）不得误判为内联听写，切换按钮必须调 stopAndSummarize
+  let pauseCalls = 0;
+  let stopCalls = 0;
+  const legacyVoice = {
+    inlineVoiceEnabled: true,
+    state: { phase: 'recording', id: 'a-legacy-1', captureId: 'comment:new:a-legacy-1:9', targetKind: 'new' },
+    live: { captureId: 'comment:new:a-legacy-1:9', backend: 'idle', isListening: false, hasContent: false },
+    pauseForManualEdit: () => { pauseCalls += 1; },
+    stopAndSummarize: () => { stopCalls += 1; },
+  };
+  const legacyField = resolveInlineVoiceFieldState({ voice: legacyVoice, captureIdPrefix: 'comment:new:a-legacy-1:', text: '' });
+  assert.equal(legacyField.isListening, false);
+  assert.equal(legacyField.isLegacyRecording, true);
+  toggleCompanionPromptVoice({
+    voice: legacyVoice,
+    target: 'composer',
+    captureIdPrefix: 'comment:new:a-legacy-1:',
+    targetKind: 'new',
+    id: 'a-legacy-1',
+    sceneId: 's-1',
+    currentText: '',
+    onApplyText: next => applied.push(next),
+  });
+  assert.equal(pauseCalls, 0);
+  assert.equal(stopCalls, 1);
+
+  // P1-2：reduceVoiceComment 区分 id 与 captureId，UPDATE_ANCHOR 命中干净 id 且提交补丁无冒号
+  let voiceState = reduceVoiceComment(INITIAL_VOICE_COMMENT_STATE, {
+    type: 'START',
+    id: 'a-clean-42',
+    captureId: 'comment:new:a-clean-42:1700000000',
+    targetKind: 'new',
+    anchor: { scene: 'b-1', point: { x: 0.5, y: 0.5 } },
+  });
+  voiceState = reduceVoiceComment(voiceState, { type: 'UPDATE_ANCHOR', id: 'a-clean-42', patch: { 'x-anchor': { selector: '#btn' } } });
+  assert.deepEqual(voiceState.anchor['x-anchor'], { selector: '#btn' });
+  const commitPatch = buildVoiceCommitPatch({ snapshot: voiceState, summary: '调整按钮间距' });
+  assert.equal(commitPatch.item.id, 'a-clean-42');
+  assert.match(commitPatch.item.id, /^[a-z][a-z0-9_-]{1,63}$/);
+
+  // P1-3：PaneCompanionDock 底部胶囊与展开卡片前缀严格隔离
+  const capPrefix = paneCapsuleVoiceCapturePrefix('req-board');
+  const cardPrefix = paneCardVoiceCapturePrefix('req-board');
+  assert.notEqual(capPrefix, cardPrefix);
+  assert.equal(capPrefix, 'pane:req-board:capsule:');
+  assert.equal(cardPrefix, 'pane:req-board:card:');
+  assert.equal(isVoiceResultForPaneCapsule({ nonce: 1, captureId: `${capPrefix}123` }, 'req-board'), true);
+  assert.equal(isVoiceResultForPaneCapsule({ nonce: 2, captureId: `${cardPrefix}123` }, 'req-board'), false);
+
+  // P1-4：暂停后再输入触发 onChange 仍须调用 syncManualEdit 保留 lockedSegments，且空框不可误判 hasContent=true
+  const syncedEdits = [];
+  const pausedVoice = {
+    inlineVoiceEnabled: true,
+    state: { phase: 'idle', captureId: 'companion:composer:1' },
+    live: { captureId: 'companion:composer:1', backend: 'idle', isListening: false, hasContent: true, finalText: '旧内容', combinedText: '旧内容', hasDraft: false },
+    syncManualEdit: (val, caret) => syncedEdits.push({ val, caret }),
+  };
+  const pausedEmptyField = resolveInlineVoiceFieldState({ voice: pausedVoice, captureIdPrefix: 'companion:composer:', text: '' });
+  assert.equal(pausedEmptyField.hasContent, false);
+  const handlers = createInlineVoiceEditorHandlers({ voice: pausedVoice, field: pausedEmptyField, onChangeText: () => {} });
+  handlers.onChange({ target: { value: '手改 Orca 文案', selectionStart: 9 } });
+  assert.deepEqual(syncedEdits, [{ val: '手改 Orca 文案', caret: 9 }]);
+  assert.equal(shouldFinalizeCompanionVoice(pausedVoice, 'companion:followup:', false), false);
+
+  // P2-3：严格前缀匹配隔离跨入口结果（同时兼容空 captureId）
+  assert.equal(matchesVoiceCapture('empty-canvas-chat:1', 'empty-canvas-chat:'), true);
+  assert.equal(matchesVoiceCapture('requirement-board-empty:1', 'empty-canvas-chat:'), false);
+  assert.equal(matchesVoiceCapture('companion:composer:1', 'requirement-board-empty:'), false);
+  assert.equal(matchesVoiceCapture('pane:req:card:1', 'companion:followup:'), false);
 });

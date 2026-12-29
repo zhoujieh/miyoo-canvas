@@ -251,6 +251,7 @@ export function createCoreRouteHandlers() {
         subpath: ctx.subpath,
         verifyPageToken: ctx.rt.verifyPageToken,
         isPublicReview: ctx.deps.network.isPublicReview,
+        selfPort: ctx.deps.runtime.getServerPort(),
         manager: ctx.shared.getLocalPolishManager(),
       });
     },

@@ -1,5 +1,5 @@
 // @ts-check
-import React, { useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { requestJsonResponse } from '../lib/request-json.mjs';
 import { ESCAPE_PRIORITIES, WORKSPACE_COMMANDS } from '../workspace/workspace-store.mjs';
 import { IconButton as RawIconButton, Tooltip as RawTooltip } from '../ui/controls';
@@ -14,6 +14,7 @@ import {
 } from './companion-inline-error';
 import { CompanionSessionCard as RawCompanionSessionCard } from './companion-session-card';
 import { companionStreamStore, useCompanionStreamStore } from './companion-stream-store.mjs';
+import { useInlineVoiceField } from '../review/use-inline-voice-field.mjs';
 import { SLASH_ITEM_KINDS } from './slash-command-model.mjs';
 import './pane-companion-dock.css';
 
@@ -27,10 +28,22 @@ const EMPTY = /** @type {readonly any[]} */ (Object.freeze([]));
 /** @param {string} threadKey */
 export const paneVoiceCapturePrefix = threadKey => `pane:${threadKey}:`;
 
+/** @param {string} threadKey */
+export const paneCapsuleVoiceCapturePrefix = threadKey => `pane:${threadKey}:capsule:`;
+
+/** @param {string} threadKey */
+export const paneCardVoiceCapturePrefix = threadKey => `pane:${threadKey}:card:`;
+
 /** @param {any} result @param {string} threadKey */
 export function isVoiceResultForPane(result, threadKey) {
   if (!result || !result.nonce) return false;
   return typeof result.captureId === 'string' && result.captureId.startsWith(paneVoiceCapturePrefix(threadKey));
+}
+
+/** @param {any} result @param {string} threadKey */
+export function isVoiceResultForPaneCapsule(result, threadKey) {
+  if (!isVoiceResultForPane(result, threadKey)) return false;
+  return !result.captureId.startsWith(paneCardVoiceCapturePrefix(threadKey));
 }
 
 const INITIAL_DOCK_STATE = Object.freeze({
@@ -91,7 +104,7 @@ function usePaneDockLifecycle({ threadKey, isPublicReview, canCollaborateAgent, 
   }, [isPublicReview, canCollaborateAgent, threadKey, store]);
 
   useEffect(() => {
-    if (!isVoiceResultForPane(promptVoiceResult, threadKey) || promptVoiceResult.nonce === lastVoiceNonceRef.current) return;
+    if (!isVoiceResultForPaneCapsule(promptVoiceResult, threadKey) || promptVoiceResult.nonce === lastVoiceNonceRef.current) return;
     lastVoiceNonceRef.current = promptVoiceResult.nonce;
     const incoming = String(promptVoiceResult.text ?? '').trim();
     if (incoming) dispatch({ type: 'APPEND_VOICE', text: incoming });
@@ -128,6 +141,21 @@ function usePaneDockLifecycle({ threadKey, isPublicReview, canCollaborateAgent, 
 
 /** @param {any} props */
 function PaneDockExpandedCard({ threadKey, title, agents, activeSession, launchState, storage, canCollaborateAgent, voice, promptVoiceResult, activeSelectedBot, onSelectBot, onSelectSession, sendDirect, renderInlineChips, store, onCollapse }) {
+  const cardVoicePrefix = paneCardVoiceCapturePrefix(threadKey);
+  const [cardText, setCardText] = useState('');
+  const [cardSyncKey, setCardSyncKey] = useState(0);
+  const handleChangeCardText = useCallback((/** @type {string} */ next) => setCardText(next), []);
+  const handleVoiceSyncCardText = useCallback((/** @type {string} */ next) => {
+    setCardText(next);
+    setCardSyncKey(k => k + 1);
+  }, []);
+  const cardVoiceField = useInlineVoiceField({
+    voice, captureIdPrefix: cardVoicePrefix, targetKind: 'prompt', sceneTabId: threadKey,
+    text: cardText, onChangeText: handleVoiceSyncCardText,
+  });
+  const scopedCardVoice = promptVoiceResult && typeof promptVoiceResult.captureId === 'string' && promptVoiceResult.captureId.startsWith(cardVoicePrefix)
+    ? promptVoiceResult
+    : null;
   return (
     <div className="pane-dock-card" data-testid={`pane-companion-card-${threadKey}`}>
       <div className="pane-dock-card-head">
@@ -139,7 +167,16 @@ function PaneDockExpandedCard({ threadKey, title, agents, activeSession, launchS
       <div className="pane-dock-card-body">
         <CompanionSessionCard
           sceneId={threadKey} sceneTitle={title} agents={agents} activeSession={activeSession} launchState={launchState}
-          storage={storage} canCollaborateAgent={canCollaborateAgent} voice={voice} promptVoiceResult={promptVoiceResult}
+          storage={storage} canCollaborateAgent={canCollaborateAgent}
+          voice={voice} captureIdPrefix={cardVoicePrefix}
+          voiceVisible={Boolean(voice?.availability?.visible)}
+          voicePhase={cardVoiceField.voicePhase}
+          voiceElapsedMs={voice?.state?.elapsedMs ?? 0}
+          promptVoiceResult={scopedCardVoice}
+          onToggleVoice={voice ? cardVoiceField.toggleVoice : null}
+          initialFollowUpText={cardText}
+          initialFollowUpKey={`${threadKey}:${cardSyncKey}`}
+          onChangeFollowUpText={handleChangeCardText}
           selectedBot={activeSelectedBot} onSelectBot={onSelectBot} onSelectSession={onSelectSession}
           onSendFollowUp={(/** @type {string} */ followUp) => sendDirect(followUp)} renderInlineChips={renderInlineChips} store={store}
         />
@@ -167,8 +204,9 @@ export function PaneCompanionDock({
   const dockRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const turns = useCompanionStreamStore((/** @type {any} */ s) => s.turnsByScene[threadKey] ?? EMPTY, store);
   const capabilities = useCompanionStreamStore((/** @type {any} */ s) => s.capabilities, store);
-  const voicePrefix = paneVoiceCapturePrefix(threadKey);
-  const isMyVoiceActive = Boolean(voice?.state?.targetKind === 'prompt' && typeof voice?.state?.id === 'string' && voice.state.id.startsWith(voicePrefix));
+  const voicePrefix = paneCapsuleVoiceCapturePrefix(threadKey);
+  const handleChangeDockText = useCallback((/** @type {string} */ next) => dispatch({ type: 'PATCH', patch: { text: next, submitError: null } }), []);
+  const voiceField = useInlineVoiceField({ voice, captureIdPrefix: voicePrefix, targetKind: 'prompt', sceneTabId: sceneId ?? threadKey, text: st.text, onChangeText: handleChangeDockText });
   const dismissCanvasOverlay = useCallback(() => {
     commandBus?.dispatch?.(WORKSPACE_COMMANDS.DISMISS_STYLE_SELECTION);
     commandBus?.dispatch?.(WORKSPACE_COMMANDS.CLEAR_SELECTED_CHANGE_ITEM);
@@ -181,11 +219,13 @@ export function PaneCompanionDock({
   const selectedSlashIds = useMemo(() => new Set([...st.selectedSkills.map((/** @type {string} */ id) => `${SLASH_ITEM_KINDS.SKILL}:${id}`), ...st.selectedMcps.map((/** @type {string} */ id) => `${SLASH_ITEM_KINDS.MCP}:${id}`)]), [st.selectedSkills, st.selectedMcps]);
 
   const sendDirect = useCallback(async (/** @type {string} */ rawValue, /** @type {any} */ options = null) => {
-    const trimmed = String(rawValue ?? '').trim();
-    if (!trimmed || st.submitting || isPublicReview) return false;
+    let trimmed = String(rawValue ?? '').trim();
+    if ((!trimmed && !voiceField.isListening && !voiceField.hasContent) || st.submitting || isPublicReview) return false;
     dispatch({ type: 'PATCH', patch: { submitting: true, submitError: null } });
     dismissCanvasOverlay();
     try {
+      trimmed = await voiceField.finalizeBeforeSubmit(rawValue);
+      if (!trimmed) return false;
       const launched = await launchPendingConfigIfNeeded({ pendingLaunchConfig: st.pendingLaunchConfig, explicitTargetAgentId: options?.targetAgentId ?? null, onConfirmLaunch, onLaunched: () => dispatch({ type: 'SELECT_SESSION' }) });
       if (!launched.ok) { dispatch({ type: 'PATCH', patch: { submitError: { message: launched.message || '启动会话失败', code: launched.code ?? null } } }); return false; }
       const { targetAgentId, targetBotId } = resolvePaneDockSubmitTarget({ launchedAgentId: launched.agentId ?? null, options, activeSelectedBot, effectiveTargetAgent });
@@ -200,15 +240,11 @@ export function PaneCompanionDock({
       dispatch({ type: 'PATCH', patch: { submitError: { message: '发送失败，请检查服务连接', code: 'NETWORK_ERROR' } } });
       return false;
     } finally { dispatch({ type: 'PATCH', patch: { submitting: false } }); }
-  }, [st.submitting, st.pendingLaunchConfig, st.selectedSkills, st.selectedMcps, isPublicReview, dismissCanvasOverlay, onConfirmLaunch, activeSelectedBot, effectiveTargetAgent, threadKey, contextEnvelope, store]);
+  }, [st.submitting, st.pendingLaunchConfig, st.selectedSkills, st.selectedMcps, isPublicReview, dismissCanvasOverlay, onConfirmLaunch, activeSelectedBot, effectiveTargetAgent, threadKey, contextEnvelope, store, voiceField]);
 
   usePaneDockLifecycle({ threadKey, isPublicReview, canCollaborateAgent, promptVoiceResult, commandBus, expanded: st.expanded, turnsLength: turns.length, quickPrompt, dispatch, sendDirect, dockRef, store });
 
-  const handleToggleVoice = useCallback(() => {
-    if (!voice) return;
-    if (isMyVoiceActive && voice.state?.phase === 'recording') { void voice.stopAndCommit?.(); return; }
-    void voice.startCaptureSession?.({ id: `${voicePrefix}${Date.now()}`, targetKind: 'prompt', sceneTabId: sceneId ?? threadKey, draftText: st.text });
-  }, [voice, isMyVoiceActive, voicePrefix, sceneId, threadKey, st.text]);
+  const handleToggleVoice = voiceField.toggleVoice;
 
   if (isPublicReview || !canCollaborateAgent) return null;
   const scopedVoice = isVoiceResultForPane(promptVoiceResult, threadKey) ? promptVoiceResult : null;
@@ -225,13 +261,13 @@ export function PaneCompanionDock({
       {st.expanded && <PaneDockExpandedCard threadKey={threadKey} title={title} agents={agents} activeSession={effectiveTargetAgent} launchState={launchState} storage={storage} canCollaborateAgent={canCollaborateAgent} voice={voice} promptVoiceResult={scopedVoice} activeSelectedBot={activeSelectedBot} onSelectBot={onSelectBot} onSelectSession={onSelectSession} sendDirect={sendDirect} renderInlineChips={renderInlineChips} store={store} onCollapse={() => dispatch({ type: 'PATCH', patch: { expanded: false } })} />}
       <div className="pane-dock-capsule-wrap ui-glass">
         <CompanionCapsule
-          text={st.text} onChangeText={(/** @type {string} */ next) => dispatch({ type: 'PATCH', patch: { text: next, submitError: null } })}
-          placeholder={placeholder} submitting={st.submitting} canSubmit={!st.submitting && Boolean(st.text.trim())}
+          text={st.text} onChangeText={handleChangeDockText}
+          placeholder={placeholder} submitting={st.submitting} canSubmit={!st.submitting && Boolean(st.text.trim() || voiceField.isListening || voiceField.hasContent)}
           selectedSkills={st.selectedSkills} selectedMcps={st.selectedMcps} selectedSlashIds={selectedSlashIds}
           skills={capabilities?.skills ?? EMPTY} mcps={capabilities?.mcps ?? EMPTY} slashCandidates={capabilities?.slashCandidates ?? null}
           agents={agents} sceneSessions={agents} targetAgent={effectiveTargetAgent} selectedBotId={activeSelectedBot?.botId ?? null}
           launchState={launchState} sceneId={sceneId ?? threadKey} sceneTitle={sceneTitle || title} storage={storage}
-          voice={voice} promptVoicePhase={isMyVoiceActive ? (voice?.state?.phase ?? 'idle') : 'idle'} activeDraftId={threadKey} autoFocus={false} alwaysMultiline
+          voice={voice} captureIdPrefix={voicePrefix} promptVoicePhase={voiceField.voicePhase} activeDraftId={threadKey} autoFocus={false} alwaysMultiline
           agentPickerOpen={st.agentPickerOpen} agentPickerView={st.agentPickerView} hasPendingSubmit={st.hasPendingSubmit} selectedLaunchConfig={st.pendingLaunchConfig}
           onInputFocusChange={(/** @type {boolean} */ f) => { if (f) { dismissCanvasOverlay(); if (turns.length > 0 && !st.expanded) dispatch({ type: 'PATCH', patch: { expanded: true } }); } }}
           onExpandSession={turns.length > 0 ? () => dispatch({ type: 'PATCH', patch: { expanded: !st.expanded } }) : null}

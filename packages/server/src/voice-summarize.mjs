@@ -28,6 +28,7 @@ import {
   resolveServerVoiceConfig,
   trimVoiceString,
 } from './voice-config.mjs';
+import { buildOpenAiChatTargetUrl, isRfc1918PrivateIpv4 } from './voice-endpoint-utils.mjs';
 import { transcribeVoiceAudio } from './voice-stt.mjs';
 
 export {
@@ -36,8 +37,10 @@ export {
   DEFAULT_VOICE_TEXT_SYSTEM_PROMPT,
   VoiceSummarizeError,
   buildGeminiTargetUrl,
+  buildOpenAiChatTargetUrl,
   getServerVoiceRuntimeInfo,
   isOpenAiCompatibleEndpoint,
+  isRfc1918PrivateIpv4,
   isServerVoiceSummarizeConfigured,
   resolveServerSttConfig,
   resolveServerVoiceConfig,
@@ -186,7 +189,8 @@ export async function validateAndPinVoiceEndpoint(rawUrl, {
   } catch {
     throw new VoiceSummarizeError(400, 'VOICE_URL_INVALID', '语音 API 地址格式无效');
   }
-  if (parsed.username || parsed.password) {
+  const rawAuthority = /^https?:\/\/([^/?#]+)/i.exec(rawUrl.trim())?.[1] ?? '';
+  if (parsed.username || parsed.password || rawAuthority.includes('@')) {
     throw new VoiceSummarizeError(400, 'VOICE_URL_INVALID', '语音 API 地址禁止携带账号密码');
   }
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
@@ -196,13 +200,16 @@ export async function validateAndPinVoiceEndpoint(rawUrl, {
   const hostname = parsed.hostname.startsWith('[') && parsed.hostname.endsWith(']')
     ? parsed.hostname.slice(1, -1).toLowerCase()
     : parsed.hostname.toLowerCase();
+  const strippedAuthorityHost = rawAuthority.startsWith('[')
+    ? rawAuthority.slice(1, rawAuthority.indexOf(']') > 0 ? rawAuthority.indexOf(']') : rawAuthority.length).toLowerCase()
+    : rawAuthority.replace(/:\d*$/, '').toLowerCase();
   const port = parsed.port ? Number(parsed.port) : (parsed.protocol === 'https:' ? 443 : 80);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new VoiceSummarizeError(400, 'VOICE_URL_INVALID', '语音 API 端口无效');
   }
   const hitsSelfPort = typeof selfPort === 'number' && Number.isInteger(selfPort) && selfPort > 0 && port === selfPort;
 
-  if (LOCAL_INFERENCE_HOSTS.has(hostname)) {
+  if (LOCAL_INFERENCE_HOSTS.has(hostname) && strippedAuthorityHost === hostname) {
     if (hitsSelfPort) {
       throw new VoiceSummarizeError(403, 'VOICE_SELF_PORT_FORBIDDEN', '禁止将语音 API 指向 MiYoo 自身监听端口');
     }
@@ -215,35 +222,27 @@ export async function validateAndPinVoiceEndpoint(rawUrl, {
     };
   }
 
-  if (isCustom && parsed.protocol !== 'https:') {
+  const ipKind = isIP(hostname);
+  const isCustomPrivateIpv4 = isCustom && ipKind === 4 && strippedAuthorityHost === hostname && isRfc1918PrivateIpv4(hostname);
+  if (isCustom && parsed.protocol !== 'https:' && !isCustomPrivateIpv4) {
     throw new VoiceSummarizeError(400, 'VOICE_HTTPS_REQUIRED', '自定义外部语音 API 必须使用 HTTPS');
   }
-
-  const ipKind = isIP(hostname);
   if (ipKind) {
     if (isCustom) {
+      if (isCustomPrivateIpv4) {
+        if (hitsSelfPort) throw new VoiceSummarizeError(403, 'VOICE_SELF_PORT_FORBIDDEN', '禁止将语音 API 指向 MiYoo 自身监听端口');
+        return { url: parsed, hostname, port, pinnedAddresses: [{ address: hostname, family: 4 }], isLocalInference: false, isPrivateLan: true };
+      }
       if (isBlockedIp(hostname)) {
         throw new VoiceSummarizeError(403, 'VOICE_SSRF_BLOCKED', '禁止访问内网或受限语音 API 地址');
       }
-      return {
-        url: parsed,
-        hostname,
-        port,
-        pinnedAddresses: [{ address: hostname, family: ipKind }],
-        isLocalInference: false,
-      };
+      return { url: parsed, hostname, port, pinnedAddresses: [{ address: hostname, family: ipKind }], isLocalInference: false };
     }
     const loopback = isLoopbackIp(hostname);
     if (loopback && hitsSelfPort) {
       throw new VoiceSummarizeError(403, 'VOICE_SELF_PORT_FORBIDDEN', '禁止将语音 API 指向 MiYoo 自身监听端口');
     }
-    return {
-      url: parsed,
-      hostname,
-      port,
-      pinnedAddresses: [{ address: hostname, family: ipKind }],
-      isLocalInference: loopback,
-    };
+    return { url: parsed, hostname, port, pinnedAddresses: [{ address: hostname, family: ipKind }], isLocalInference: loopback };
   }
 
   if (isCustom) {
@@ -301,7 +300,7 @@ function buildTextUserPrompt(transcript) {
   ].join('\n\n');
 }
 /** @param {Record<string, any>} params */
-function buildUpstreamPayload({
+export function buildUpstreamPayload({
   apiBaseUrl, apiKey, model, systemPrompt, mode = 'audio',
   audioBytes = null, audioMime = '', transcript = '', protocol: preferredProtocol = null,
 }) {
@@ -312,7 +311,7 @@ function buildUpstreamPayload({
     : systemPrompt;
 
   if (openAiMode) {
-    const targetUrl = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
+    const targetUrl = buildOpenAiChatTargetUrl(base);
     const headers = { 'Content-Type': 'application/json', ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) };
     let userContent;
     if (mode === 'text') {
@@ -679,7 +678,7 @@ export function createVoiceSummarizer({
         selfPort,
         lookupAll,
       });
-      if (!apiKey && !pinned.isLocalInference && !allowNoKey) {
+      if (!apiKey && !pinned.isLocalInference && !pinned.isPrivateLan && !allowNoKey) {
         throw new VoiceSummarizeError(503, 'VOICE_NOT_CONFIGURED', '未配置语音提炼服务凭据');
       }
 

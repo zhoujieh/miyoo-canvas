@@ -183,46 +183,18 @@ export const InlineCommentComposer = React.memo(function InlineCommentComposer(/
   onUploadAuthorAvatar: _onUploadAuthorAvatar,
   onResetAuthorAvatar: _onResetAuthorAvatar,
   placeholder,
-  defaultAuthorName: _defaultAuthorName = '我',
-  voiceVisible = false,
-  onStartVoice = null,
-  onMultilineChange = null,
+  defaultAuthorName: _defaultAuthorName = '我', voice = null, draftId = '', voiceAnchor = null, voiceSceneTabId = null, voiceVisible = false, onStartVoice = null, onMultilineChange = null,
 }) {
+  const inlineVoice = Boolean(voice?.inlineVoiceEnabled && draftId);
   return <CommentComposerBar
-    className="canvas-inline-composer"
-    testId="inline-comment-composer"
-    animateShape={false}
-    value={text}
-    onChange={onChangeText}
-    onMultilineChange={onMultilineChange}
-    placeholder={placeholder}
-    label="评论内容"
-    hasAutoFocus
-    pending={pending}
-    error={error}
-    hasWakeableAgent={hasWakeableAgent}
-    canCreateSession={canCreateSession}
-    agents={agents}
-    targetAgent={targetAgent}
-    needsAgentPick={needsAgentPick}
-    launchContext={launchContext}
-    onSelectTargetAgent={onSelectTargetAgent}
-    trailing={voiceVisible && onStartVoice ? (
-      <IconButton
-        size="sm"
-        variant="ghost"
-        label="语音评论"
-        tooltip="语音评论"
-        data-testid="inline-composer-voice-trigger"
-        icon={<Glyph name="Mic" size={14} />}
-        isDisabled={pending}
-        onClick={onStartVoice}
-      />
+    className="canvas-inline-composer" testId="inline-comment-composer" animateShape={false}
+    value={text} onChange={onChangeText} onMultilineChange={onMultilineChange} placeholder={placeholder} label="评论内容" hasAutoFocus pending={pending} error={error}
+    hasWakeableAgent={hasWakeableAgent} canCreateSession={canCreateSession} agents={agents} targetAgent={targetAgent} needsAgentPick={needsAgentPick} launchContext={launchContext} onSelectTargetAgent={onSelectTargetAgent}
+    voice={voice} captureIdPrefix={inlineVoice ? `comment:new:${draftId}:` : ''} voiceTargetKind="new" voiceAnchor={voiceAnchor} voiceSceneTabId={voiceSceneTabId} voiceVisible={voiceVisible} voiceLabel="语音评论" voiceTestId="inline-composer-voice-trigger"
+    trailing={!inlineVoice && voiceVisible && onStartVoice ? (
+      <IconButton size="sm" variant="ghost" label="语音评论" tooltip="语音评论" data-testid="inline-composer-voice-trigger" icon={<Glyph name="Mic" size={14} />} isDisabled={pending} onClick={onStartVoice} />
     ) : null}
-    onSubmit={onSubmit}
-    onDirectSubmit={onDirectSubmit}
-    onDismiss={onDismiss}
-  />;
+    onSubmit={onSubmit} onDirectSubmit={onDirectSubmit} onDismiss={onDismiss} />;
 });
 
 function CommentActionMenu(/** @type {any} */ { onEdit, onDelete, disabled }) {
@@ -325,16 +297,16 @@ export function InlineCommentBubble(/** @type {any} */ {
     onSaveEdit?.(trimmed);
   }
 
-  function submitReply() {
-    if (!canSendReply) return;
+  function submitReply(/** @type {any} */ finalText) {
+    if (!canSendReply && !voice?.inlineVoiceEnabled) return;
     field.current?.querySelector('textarea')?.focus({ preventScroll: true });
-    onSendReply?.();
+    onSendReply?.(typeof finalText === 'string' ? finalText : undefined);
   }
 
-  function submitReplyDirect(/** @type {any} */ _text, /** @type {any} */ options) {
-    if (!canSendReply || !onSendReplyDirect) return;
+  function submitReplyDirect(/** @type {any} */ finalText, /** @type {any} */ options) {
+    if ((!canSendReply && !voice?.inlineVoiceEnabled) || !onSendReplyDirect) return;
     field.current?.querySelector('textarea')?.focus({ preventScroll: true });
-    onSendReplyDirect?.(options);
+    onSendReplyDirect?.(typeof finalText === 'string' ? finalText : options, typeof finalText === 'string' ? options : undefined);
   }
 
   return <section className="canvas-inline-card" ref={body} role="dialog" aria-modal="false"
@@ -471,60 +443,28 @@ export function InlineCommentBubble(/** @type {any} */ {
     {canWriteAnnotation && replying && <>
       <AttachmentChips attachments={replyAttachments} onPreview={setPreviewAttachment}
         disabled={pending} onRemove={(/** @type {any} */ id) => onRemoveReplyAttachment?.(note.id, id)} />
-      {voice?.state?.targetKind === 'reply' && voice.state.replyNoteId === note.id && voice.state.phase !== 'idle' ? (
+      {voice?.state?.targetKind === 'reply' && voice.state.replyNoteId === note.id && voice.state.phase !== 'idle' && (!voice?.inlineVoiceEnabled || voice.state.phase !== 'recording' || voice?.live?.backend === 'idle') ? (
         <VoiceReplyBar voice={voice} authorProfile={authorProfile} />
       ) : (
         <CommentComposerBar
-          formRef={field}
-          className="canvas-inline-reply-bar"
-          testId="inline-reply-form"
-          label="回复内容"
-          placeholder="回复…"
-          value={replyText}
-          hasAutoFocus
-          pending={pending || Boolean(replyDraft?.waiting)}
-          canSubmit={canSendReply}
-          hasWakeableAgent={hasWakeableAgent}
-          canCreateSession={canCreateSession}
-          agents={agents}
-          targetAgent={targetAgent}
-          needsAgentPick={needsAgentPick}
-          launchContext={launchContext}
-          onSelectTargetAgent={onSelectTargetAgent}
-          saveLabel="仅保存回复"
-          saveTooltip="仅保存回复（⌘/Ctrl+Enter）"
-          trailing={(onEnqueueReplyFiles || (voice?.availability?.visible && onStartReplyVoice)) ? <>
+          formRef={field} className="canvas-inline-reply-bar" testId="inline-reply-form" label="回复内容" placeholder="回复…" value={replyText} hasAutoFocus
+          pending={pending || Boolean(replyDraft?.waiting)} canSubmit={canSendReply} hasWakeableAgent={hasWakeableAgent} canCreateSession={canCreateSession}
+          agents={agents} targetAgent={targetAgent} needsAgentPick={needsAgentPick} launchContext={launchContext} onSelectTargetAgent={onSelectTargetAgent}
+          saveLabel="仅保存回复" saveTooltip="仅保存回复（⌘/Ctrl+Enter）"
+          voice={voice} captureIdPrefix={voice?.inlineVoiceEnabled ? `comment:reply:${note.id}:` : ''} voiceTargetKind="reply" voiceReplyNoteId={note.id} voiceVisible={Boolean(voice?.availability?.visible)} voiceLabel="语音回复" voiceTestId="inline-reply-voice-trigger"
+          trailing={(onEnqueueReplyFiles || (!voice?.inlineVoiceEnabled && voice?.availability?.visible && onStartReplyVoice)) ? <>
             {onEnqueueReplyFiles && <>
               <input ref={fileInputRef} type="file" accept={attachmentAccept} multiple hidden
-                onChange={event => {
-                  const files = [...(event.target.files ?? [])];
-                  event.target.value = '';
-                  if (files.length) onEnqueueReplyFiles(note.id, files);
-                }} />
-              <IconButton size="sm" variant="ghost" label="添加附件" tooltip="添加附件"
-                icon={<Glyph name="Paperclip" />} isDisabled={pending}
-                onClick={() => fileInputRef.current?.click()} />
+                onChange={event => { const files = [...(event.target.files ?? [])]; event.target.value = ''; if (files.length) onEnqueueReplyFiles(note.id, files); }} />
+              <IconButton size="sm" variant="ghost" label="添加附件" tooltip="添加附件" icon={<Glyph name="Paperclip" />} isDisabled={pending} onClick={() => fileInputRef.current?.click()} />
             </>}
-            {voice?.availability?.visible && onStartReplyVoice && (
-              <IconButton size="sm" variant="ghost" label="语音回复" tooltip="语音回复"
-                data-testid="inline-reply-voice-trigger"
-                icon={<Glyph name="Mic" size={14} />} isDisabled={pending}
-                onClick={() => onStartReplyVoice(note)} />
+            {!voice?.inlineVoiceEnabled && voice?.availability?.visible && onStartReplyVoice && (
+              <IconButton size="sm" variant="ghost" label="语音回复" tooltip="语音回复" data-testid="inline-reply-voice-trigger" icon={<Glyph name="Mic" size={14} />} isDisabled={pending} onClick={() => onStartReplyVoice(note)} />
             )}
           </> : null}
           onChange={(/** @type {any} */ value) => onChangeReplyText?.(note.id, value)}
-          onPaste={(/** @type {any} */ event) => {
-            const images = [...(event.clipboardData?.files ?? [])]
-              .filter(file => ['image/png', 'image/jpeg'].includes(file.type));
-            if (images.length) {
-              event.preventDefault();
-              onEnqueueReplyFiles?.(note.id, images);
-            }
-          }}
-          onSubmit={submitReply}
-          onDirectSubmit={onSendReplyDirect ? submitReplyDirect : undefined}
-          onDismiss={onDismiss}
-        />
+          onPaste={(/** @type {any} */ event) => { const images = [...(event.clipboardData?.files ?? [])].filter(file => ['image/png', 'image/jpeg'].includes(file.type)); if (images.length) { event.preventDefault(); onEnqueueReplyFiles?.(note.id, images); } }}
+          onSubmit={submitReply} onDirectSubmit={onSendReplyDirect ? submitReplyDirect : undefined} onDismiss={onDismiss} />
       )}
     </>}
 
@@ -643,10 +583,18 @@ export function InlineReviewOverlay(/** @type {any} */ {
     [suppressedBoardIds],
   );
   const [composerMultiline, setComposerMultiline] = useState(false);
-  const isVoiceRecordingNew = Boolean(canWriteAnnotation && voice?.state?.phase === 'recording' && voice.state.targetKind === 'new' && voicePoint);
-  const isVoiceExpanded = Boolean(isVoiceRecordingNew && voice.state.expanded);
   const isVoiceOptimistic = Boolean(canWriteAnnotation && (voice?.state?.phase === 'summarizing' || voice?.state?.phase === 'error') && voice.state.targetKind === 'new' && voicePoint);
-  const hasDraftPin = Boolean(canWriteAnnotation && !isVoiceExpanded && !isVoiceOptimistic && draft?.type === 'add' && draftPoint);
+  const hasDraftPin = Boolean(canWriteAnnotation && !isVoiceOptimistic && draft?.type === 'add' && draftPoint);
+  const isVoiceRecordingNew = Boolean(
+    canWriteAnnotation
+      && !(hideDraftComposer && hasDraftPin)
+      && voice?.state?.phase === 'recording'
+      && voice.state.targetKind === 'new'
+      && voicePoint
+      && (!voice?.inlineVoiceEnabled || voice?.live?.backend === 'idle'),
+  );
+  const isVoiceExpanded = Boolean(isVoiceRecordingNew && voice.state.expanded);
+  const showVoicePin = Boolean(!hasDraftPin && (isVoiceRecordingNew || isVoiceOptimistic));
   const isAdding = !hideDraftComposer && hasDraftPin;
   const isComposeSurface = isAdding || isVoiceExpanded;
   const isDraftMultiline = Boolean(isAdding && (String(draft?.text ?? '').includes('\n') || (draft?.text && composerMultiline)));
@@ -716,7 +664,7 @@ export function InlineReviewOverlay(/** @type {any} */ {
       <InlinePinLayer pins={visiblePins} itemsById={itemsById} changeItemsByAnnotationId={changeItemsByAnnotationId}
         activeId={activeNote?.id ?? null}
         onPinLeave={leavePin} draft={canWriteAnnotation ? draft : null} draftPoint={canWriteAnnotation && !moving ? draftPoint : null} parked={visibleParked}
-        voiceState={voice?.state ?? null} voicePoint={voicePoint} onExpandVoice={voice?.expand}
+        voiceState={showVoicePin ? (voice?.state ?? null) : null} voicePoint={showVoicePin ? voicePoint : null} onExpandVoice={voice?.expand}
         zoom={zoom} authorProfile={authorProfile}
         onOpen={onOpen} onHoverChange={hoverPin} rowHighlight={rowHighlight} onZoomCluster={onZoomCluster}
         onResumeDraft={onResumeDraft} parkedDraftHandlers={parkedDraftHandlers} />
@@ -750,7 +698,7 @@ export function InlineReviewOverlay(/** @type {any} */ {
                 onRetry={voice.retry} onDismiss={voice.dismiss} />
             ) : canWriteAnnotation && isAdding ? (
               <InlineCommentComposer key={draft.id} text={draft.text} pending={pending} error={message}
-                defaultAuthorName={defaultAuthorName} voiceVisible={Boolean(voice?.availability?.visible)}
+                defaultAuthorName={defaultAuthorName} voice={voice} draftId={draft.id} voiceAnchor={draft.anchor} voiceSceneTabId={draft.anchor?.scene ?? null} voiceVisible={Boolean(voice?.availability?.visible)}
                 onStartVoice={onStartDraftVoice ? () => onStartDraftVoice(draft) : null}
                 hasWakeableAgent={hasWakeableAgent} canCreateSession={canCreateSession} agents={agents} targetAgent={targetAgent} needsAgentPick={needsAgentPick} launchContext={launchContext}
                 onSelectTargetAgent={(/** @type {any} */ agent) => onSelectTargetAgent?.(agent, draft.anchor?.scene ?? null)}
