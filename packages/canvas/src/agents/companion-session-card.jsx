@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, us
 import { Button, LibraryEmptyState } from '../ui/controls';
 import { ChatLayout } from '../ui/rich-controls';
 import { Glyph } from '../ui/icons';
-import { useInlineVoiceField } from '../review/use-inline-voice-field.mjs';
+import { matchesVoiceCapture, useInlineVoiceField } from '../review/use-inline-voice-field.mjs';
 import { CAPSULE_SINGLE_LINE_HEIGHT, useComposerMultiline } from '../ui/companion-composer';
 import { isImeComposingKeyEvent } from '../review/annotation-input';
 import { AnimatePresence } from '../ui/motion';
@@ -131,7 +131,7 @@ export function CompanionSessionCard(/** @type {any} */ {
 
   useEffect(() => {
     if (!promptVoiceResult || promptVoiceResult.target !== 'followup' || !promptVoiceResult.nonce) return;
-    if (typeof promptVoiceResult.captureId === 'string' && promptVoiceResult.captureId.startsWith('pane:')) return;
+    if (promptVoiceResult.captureId && !matchesVoiceCapture(promptVoiceResult.captureId, captureIdPrefix)) return;
     if (promptVoiceResult.nonce === lastVoiceNonceRef.current) return;
     lastVoiceNonceRef.current = promptVoiceResult.nonce;
     const incoming = String(promptVoiceResult.text ?? '').trim();
@@ -144,7 +144,7 @@ export function CompanionSessionCard(/** @type {any} */ {
         return merged;
       },
     });
-  }, [promptVoiceResult, onChangeFollowUpText]);
+  }, [promptVoiceResult, captureIdPrefix, onChangeFollowUpText]);
 
   const voiceField = useInlineVoiceField({
     voice, captureIdPrefix, targetKind: 'prompt', sceneTabId: sceneId,
@@ -211,7 +211,8 @@ export function CompanionSessionCard(/** @type {any} */ {
   const isInlineVoice = voiceField.isInlineVoice;
   const isInlineListening = voiceField.isListening;
   const displayFollowUpText = voiceField.displayText;
-  const hasVoiceTrigger = Boolean(voiceVisible && onToggleVoice && (isInlineVoice || voiceField.voicePhase !== 'recording'));
+  const effectiveToggleVoice = onToggleVoice ?? (voice ? voiceField.toggleVoice : null);
+  const hasVoiceTrigger = Boolean(voiceVisible && effectiveToggleVoice && (isInlineVoice || voiceField.voicePhase !== 'recording'));
   useComposerMultiline({ inputRef, text: displayFollowUpText, singleLineBudgetPx: hasVoiceTrigger ? 256 : 288, singleLineHeight: CAPSULE_SINGLE_LINE_HEIGHT, maxHeight: COMPOSER_MAX_HEIGHT, resetKey: initialFollowUpKey });
 
   const hasPendingStyles = Array.isArray(pendingStyleItemIds) && pendingStyleItemIds.length > 0;
@@ -303,7 +304,7 @@ export function CompanionSessionCard(/** @type {any} */ {
       sceneId, sceneTitle, storage, onlineBotCount,
       onSelectBot: handleSelectBot, onSelectSession, onCreateSession,
       hasVoiceTrigger, isInlineVoice, isInlineListening,
-      voice, voiceField, voicePhase: voiceField.voicePhase, voiceElapsedMs, onToggleVoice,
+      voice, voiceField, voicePhase: voiceField.voicePhase, voiceElapsedMs, onToggleVoice: effectiveToggleVoice,
       displayFollowUpText, hasPendingStyles, hasStyleContext,
       hasCustomSlashSlot, slash, inputCaretChange,
       emitCaretChange, updateFollowUpText,

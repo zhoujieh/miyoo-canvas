@@ -8,7 +8,7 @@ import { buildPendingLaunchDisplayAgent, buildSelectedBotDisplayAgent, launchPen
 import { COMPANION_ANCHOR_KINDS, shouldPromptAgentPickOnSubmit } from './companion-entry-model.mjs';
 import { SLASH_ITEM_KINDS } from './slash-command-model.mjs';
 import { companionStreamStore, useCompanionStreamStore } from './companion-stream-store.mjs';
-import { useInlineVoiceField } from '../review/use-inline-voice-field.mjs';
+import { matchesVoiceCapture, useInlineVoiceField } from '../review/use-inline-voice-field.mjs';
 import '../ui/companion-entry.css';
 
 const EMPTY = /** @type {readonly any[]} */ (Object.freeze([]));
@@ -82,7 +82,7 @@ export function EmptyCanvasChatLanding(/** @type {any} */ {
   const promptVoicePhase = voiceField.voicePhase;
 
   useEffect(() => {
-    if (!promptVoiceResult || promptVoiceResult.target !== 'composer' || !promptVoiceResult.nonce || String(promptVoiceResult.captureId ?? '').startsWith('pane:')) return;
+    if (!promptVoiceResult || promptVoiceResult.target !== 'composer' || !promptVoiceResult.nonce || (promptVoiceResult.captureId && !matchesVoiceCapture(promptVoiceResult.captureId, EMPTY_CHAT_VOICE_PREFIX))) return;
     if (promptVoiceResult.nonce === lastVoiceNonceRef.current) return;
     lastVoiceNonceRef.current = promptVoiceResult.nonce;
     const incoming = String(promptVoiceResult.text ?? '').trim();

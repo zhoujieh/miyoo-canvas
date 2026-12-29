@@ -583,10 +583,18 @@ export function InlineReviewOverlay(/** @type {any} */ {
     [suppressedBoardIds],
   );
   const [composerMultiline, setComposerMultiline] = useState(false);
-  const isVoiceRecordingNew = Boolean(canWriteAnnotation && voice?.state?.phase === 'recording' && voice.state.targetKind === 'new' && voicePoint && (!voice?.inlineVoiceEnabled || voice?.live?.backend === 'idle'));
-  const isVoiceExpanded = Boolean(isVoiceRecordingNew && voice.state.expanded);
   const isVoiceOptimistic = Boolean(canWriteAnnotation && (voice?.state?.phase === 'summarizing' || voice?.state?.phase === 'error') && voice.state.targetKind === 'new' && voicePoint);
-  const hasDraftPin = Boolean(canWriteAnnotation && !isVoiceExpanded && !isVoiceOptimistic && draft?.type === 'add' && draftPoint);
+  const hasDraftPin = Boolean(canWriteAnnotation && !isVoiceOptimistic && draft?.type === 'add' && draftPoint);
+  const isVoiceRecordingNew = Boolean(
+    canWriteAnnotation
+      && !(hideDraftComposer && hasDraftPin)
+      && voice?.state?.phase === 'recording'
+      && voice.state.targetKind === 'new'
+      && voicePoint
+      && (!voice?.inlineVoiceEnabled || voice?.live?.backend === 'idle'),
+  );
+  const isVoiceExpanded = Boolean(isVoiceRecordingNew && voice.state.expanded);
+  const showVoicePin = Boolean(!hasDraftPin && (isVoiceRecordingNew || isVoiceOptimistic));
   const isAdding = !hideDraftComposer && hasDraftPin;
   const isComposeSurface = isAdding || isVoiceExpanded;
   const isDraftMultiline = Boolean(isAdding && (String(draft?.text ?? '').includes('\n') || (draft?.text && composerMultiline)));
@@ -656,7 +664,7 @@ export function InlineReviewOverlay(/** @type {any} */ {
       <InlinePinLayer pins={visiblePins} itemsById={itemsById} changeItemsByAnnotationId={changeItemsByAnnotationId}
         activeId={activeNote?.id ?? null}
         onPinLeave={leavePin} draft={canWriteAnnotation ? draft : null} draftPoint={canWriteAnnotation && !moving ? draftPoint : null} parked={visibleParked}
-        voiceState={voice?.state ?? null} voicePoint={voicePoint} onExpandVoice={voice?.expand}
+        voiceState={showVoicePin ? (voice?.state ?? null) : null} voicePoint={showVoicePin ? voicePoint : null} onExpandVoice={voice?.expand}
         zoom={zoom} authorProfile={authorProfile}
         onOpen={onOpen} onHoverChange={hoverPin} rowHighlight={rowHighlight} onZoomCluster={onZoomCluster}
         onResumeDraft={onResumeDraft} parkedDraftHandlers={parkedDraftHandlers} />

@@ -217,13 +217,19 @@ export function CommentComposerBar(/** @type {any} */ {
       </div>
       <div className="canvas-inline-composer-footer">
         {trailing}
-        {showInlineMic && (
-          <IconButton size="sm" variant="ghost" label={voiceField.isListening ? '暂停语音输入' : voiceLabel}
-            tooltip={voiceField.isListening ? '暂停语音输入（可随时改字续录）' : voiceLabel}
-            data-testid={voiceTestId} data-recording={voiceField.isListening ? 'true' : undefined}
-            icon={<VoiceMicIcon active={voiceField.isListening} size={16} levels={voice?.levels} />}
-            isDisabled={busy} onClick={() => voiceField.toggleVoice()} />
-        )}
+        {showInlineMic && (() => {
+          const cleanVoiceId = voiceTargetKind === 'new' && captureIdPrefix.startsWith('comment:new:')
+            ? captureIdPrefix.slice('comment:new:'.length).replace(/:$/, '')
+            : '';
+          const micActive = Boolean(voiceField.isListening || voiceField.isLegacyRecording);
+          return (
+            <IconButton size="sm" variant="ghost" label={voiceField.isListening ? '暂停语音输入' : (voiceField.isLegacyRecording ? '结束录音' : voiceLabel)}
+              tooltip={voiceField.isListening ? '暂停语音输入（可随时改字续录）' : (voiceField.isLegacyRecording ? '结束录音' : voiceLabel)}
+              data-testid={voiceTestId} data-recording={micActive ? 'true' : undefined}
+              icon={<VoiceMicIcon active={micActive} size={16} levels={voice?.levels} />}
+              isDisabled={busy} onClick={() => voiceField.toggleVoice(cleanVoiceId ? { id: cleanVoiceId } : undefined)} />
+          );
+        })()}
         <CommentComposerActions onDirectSubmit={onDirectSubmit} onSave={handleSave} canSubmit={canSubmit}
           pending={pending} targetAgent={targetAgent} hasWakeableAgent={hasWakeableAgent} canCreateSession={canCreateSession}
           saveLabel={saveLabel} saveTooltip={saveTooltip} directLabel={directLabel} />

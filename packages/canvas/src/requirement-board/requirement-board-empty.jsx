@@ -12,7 +12,7 @@ import { COMPANION_ANCHOR_KINDS, shouldPromptAgentPickOnSubmit } from '../agents
 import { isSameLaunchConfig, resolveInitialPickerView } from '../agents/agent-launch-model.mjs';
 import { SLASH_ITEM_KINDS } from '../agents/slash-command-model.mjs';
 import { companionStreamStore, useCompanionStreamStore } from '../agents/companion-stream-store.mjs';
-import { useInlineVoiceField } from '../review/use-inline-voice-field.mjs';
+import { matchesVoiceCapture, useInlineVoiceField } from '../review/use-inline-voice-field.mjs';
 import { Button as RawButton } from '../ui/controls';
 import { MiyooStatusRing as RawMiyooStatusRing } from '../ui/miyoo-status-ring';
 import { AnimatePresence, MOTION_DURATION, MOTION_EASE, motion, useReducedMotion } from '../ui/motion';
@@ -102,7 +102,8 @@ export function RequirementBoardEmpty({
   const promptVoicePhase = voiceField.voicePhase;
 
   useEffect(() => {
-    if (!promptVoiceResult || promptVoiceResult.target !== 'composer' || !promptVoiceResult.nonce || String(promptVoiceResult.captureId ?? '').startsWith('pane:')) return;
+    if (!promptVoiceResult || promptVoiceResult.target !== 'composer' || !promptVoiceResult.nonce) return;
+    if (promptVoiceResult.captureId && !matchesVoiceCapture(promptVoiceResult.captureId, REQ_EMPTY_VOICE_PREFIX)) return;
     if (promptVoiceResult.nonce === lastVoiceNonceRef.current) return;
     lastVoiceNonceRef.current = promptVoiceResult.nonce;
     const incoming = String(promptVoiceResult.text ?? '').trim();

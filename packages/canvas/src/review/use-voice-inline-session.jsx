@@ -142,12 +142,13 @@ export function useVoiceInlineSession(/** @type {any} */ {
     pausePolishRef.current?.schedule(delta, raw);
   }, []);
 
-  const startInlinePromptCapture = useCallback(async (/** @type {any} */ { id, targetKind, replyNoteId, sceneTabId, anchor, draftText, insertOffset }) => {
+  const startInlinePromptCapture = useCallback(async (/** @type {any} */ { id, captureId = null, targetKind, replyNoteId, sceneTabId, anchor, draftText, insertOffset }) => {
     resetTracking();
+    const resolvedCaptureId = captureId ?? id ?? null;
     const seedText = typeof draftText === 'string' ? draftText : liveRef.current.finalText;
     const seedOffset = Number.isInteger(insertOffset) ? insertOffset : seedText.length;
-    const target = targetKind === 'reply' ? 'reply' : targetKind === 'new' ? 'new' : (String(id || '').includes(':followup:') ? 'followup' : 'composer');
-    const seedLive = { ...liveRef.current, captureId: id ?? null, finalText: seedText, activeClause: '', insertOffset: seedOffset, target, isPolishing: false };
+    const target = targetKind === 'reply' ? 'reply' : targetKind === 'new' ? 'new' : (String(resolvedCaptureId || '').includes(':followup:') || String(resolvedCaptureId || '').includes(':card:') ? 'followup' : 'composer');
+    const seedLive = { ...liveRef.current, captureId: resolvedCaptureId, finalText: seedText, activeClause: '', insertOffset: seedOffset, target, isPolishing: false };
     liveRef.current = seedLive; setLive(seedLive);
     const localVoiceEnabled = preferencesStore?.getSnapshot()?.localVoiceEnabled !== false;
     const streamStatus = localVoiceEnabled ? await runtimeRef.current.checkAndPrepareStream() : { state: 'disabled' };
@@ -166,8 +167,8 @@ export function useVoiceInlineSession(/** @type {any} */ {
           onTrackEnded: () => { if (ioRef.current.stream === client && stateRef.current.phase === 'recording') onStopRequested?.(); },
         });
         ioRef.current.stream = client; ioRef.current.pcm = pcm;
-        setLive((/** @type {any} */ prev) => ({ ...prev, captureId: id ?? null, backend: 'local-stream' }));
-        dispatch({ type: 'START', id, targetKind, replyNoteId, sceneTabId, anchor, draftText: seedText, startedAt: Date.now() });
+        setLive((/** @type {any} */ prev) => ({ ...prev, captureId: resolvedCaptureId, backend: 'local-stream' }));
+        dispatch({ type: 'START', id, captureId: resolvedCaptureId, targetKind, replyNoteId, sceneTabId, anchor, draftText: seedText, startedAt: Date.now() });
         return { ok: true, backend: 'local-stream' };
       } catch { cancelInlineCapture(); }
     }
@@ -188,8 +189,8 @@ export function useVoiceInlineSession(/** @type {any} */ {
           onEnd: () => { if (ioRef.current.dict === dict && shouldAutoFinalizeDictationOnEnd(stateRef.current)) onStopRequested?.(); },
         });
         ioRef.current.dict = dict; startWaveTimer();
-        setLive((/** @type {any} */ prev) => ({ ...prev, captureId: id ?? null, backend: 'browser-dictation' }));
-        dispatch({ type: 'START', id, targetKind, replyNoteId, sceneTabId, anchor, draftText: seedText, startedAt: Date.now() });
+        setLive((/** @type {any} */ prev) => ({ ...prev, captureId: resolvedCaptureId, backend: 'browser-dictation' }));
+        dispatch({ type: 'START', id, captureId: resolvedCaptureId, targetKind, replyNoteId, sceneTabId, anchor, draftText: seedText, startedAt: Date.now() });
         return { ok: true, backend: 'browser-dictation' };
       } catch { cancelInlineCapture(); }
     }
@@ -218,18 +219,41 @@ export function useVoiceInlineSession(/** @type {any} */ {
     resetLiveDraft(); dispatch({ type: 'DISMISS' }); return true;
   }, [dispatch, getCurrentHotwords, idleLevels, onCommitRef, resetLiveDraft, setLevels, stopWaveTimer]);
 
-  const pauseForManualEdit = useCallback((/** @type {any} */ nextText = null, /** @type {any} */ caretOffset = null) => {
+  const pauseForManualEdit = useCallback((/** @type {any} */ nextText = null, /** @type {any} */ caretOffset = null, /** @type {any} */ cleanupLegacy = null) => {
     const curLive = liveRef.current;
     const prevCombined = splitTextForInlineRender(curLive.finalText, curLive.activeClause, curLive.insertOffset).combinedText;
     const resolvedText = typeof nextText === 'string' ? nextText : prevCombined;
     trackingRef.current.segments.clear();
-    if (stateRef.current.phase === 'recording') { cancelInlineCapture(); setLevels(idleLevels); dispatch({ type: 'DISMISS' }); }
-    const nextLocked = typeof nextText === 'string' && nextText !== prevCombined ? extractLockedSegmentOnManualEdit(prevCombined, resolvedText, curLive.lockedSegments) : curLive.lockedSegments;
+    if (stateRef.current.phase === 'recording') { cancelInlineCapture(); cleanupLegacy?.(); setLevels(idleLevels); dispatch({ type: 'DISMISS' }); }
+    const isCleared = !resolvedText.trim();
+    if (isCleared) resetTracking();
+    const nextLocked = isCleared
+      ? []
+      : (typeof nextText === 'string' && nextText !== prevCombined ? extractLockedSegmentOnManualEdit(prevCombined, resolvedText, curLive.lockedSegments) : curLive.lockedSegments);
+    const nextOffset = isCleared ? 0 : (Number.isInteger(caretOffset) ? caretOffset : resolvedText.length);
+    const nextLive = { ...curLive, finalText: isCleared ? '' : resolvedText, activeClause: '', lockedSegments: nextLocked, insertOffset: nextOffset, backend: 'idle', isPolishing: false };
+    liveRef.current = nextLive; setLive(nextLive);
+    return { text: nextLive.finalText, lockedSegments: nextLocked, insertOffset: nextOffset };
+  }, [cancelInlineCapture, dispatch, idleLevels, setLevels, stateRef]);
+
+  const syncManualEdit = useCallback((/** @type {any} */ nextText, /** @type {any} */ caretOffset = null) => {
+    const curLive = liveRef.current;
+    const resolvedText = typeof nextText === 'string' ? nextText : '';
+    if (!resolvedText.trim()) {
+      resetTracking();
+      const cleared = { ...curLive, finalText: '', activeClause: '', lockedSegments: [], insertOffset: 0, isPolishing: false };
+      liveRef.current = cleared; setLive(cleared);
+      return { text: '', lockedSegments: [], insertOffset: 0 };
+    }
+    const prevCombined = splitTextForInlineRender(curLive.finalText, curLive.activeClause, curLive.insertOffset).combinedText;
+    const nextLocked = resolvedText !== prevCombined
+      ? extractLockedSegmentOnManualEdit(prevCombined, resolvedText, curLive.lockedSegments)
+      : curLive.lockedSegments;
     const nextOffset = Number.isInteger(caretOffset) ? caretOffset : resolvedText.length;
-    const nextLive = { ...curLive, finalText: resolvedText, activeClause: '', lockedSegments: nextLocked, insertOffset: nextOffset, backend: 'idle', isPolishing: false };
+    const nextLive = { ...curLive, finalText: resolvedText, activeClause: '', lockedSegments: nextLocked, insertOffset: nextOffset };
     liveRef.current = nextLive; setLive(nextLive);
     return { text: resolvedText, lockedSegments: nextLocked, insertOffset: nextOffset };
-  }, [cancelInlineCapture, dispatch, idleLevels, setLevels, stateRef]);
+  }, []);
 
   const setInsertOffset = useCallback((/** @type {any} */ offset) => {
     if (Number.isInteger(offset)) setLive((/** @type {any} */ prev) => (prev.insertOffset === offset ? prev : { ...prev, insertOffset: offset }));
@@ -263,11 +287,11 @@ export function useVoiceInlineSession(/** @type {any} */ {
 
   const liveView = useMemo(() => {
     const split = splitTextForInlineRender(live.finalText, live.activeClause, live.insertOffset);
-    return { ...live, combinedText: split.combinedText, hasDraft: split.hasDraft, hasContent: Boolean(split.combinedText.trim() || live.lockedSegments.length > 0) };
+    return { ...live, combinedText: split.combinedText, hasDraft: split.hasDraft, hasContent: Boolean(split.combinedText.trim()) };
   }, [live]);
   const hasActiveInlineCapture = useCallback(() => Boolean(ioRef.current.pcm || ioRef.current.stream || ioRef.current.dict), []);
   return useMemo(() => ({
     liveView, hasActiveInlineCapture, startInlinePromptCapture, stopInlineCaptureAndCommit, cancelInlineCapture,
-    pauseForManualEdit, setInsertOffset, finalizeForSend, resetLiveDraft, setHotwordsContextProvider,
-  }), [liveView, hasActiveInlineCapture, startInlinePromptCapture, stopInlineCaptureAndCommit, cancelInlineCapture, pauseForManualEdit, setInsertOffset, finalizeForSend, resetLiveDraft, setHotwordsContextProvider]);
+    pauseForManualEdit, syncManualEdit, setInsertOffset, finalizeForSend, resetLiveDraft, setHotwordsContextProvider,
+  }), [liveView, hasActiveInlineCapture, startInlinePromptCapture, stopInlineCaptureAndCommit, cancelInlineCapture, pauseForManualEdit, syncManualEdit, setInsertOffset, finalizeForSend, resetLiveDraft, setHotwordsContextProvider]);
 }

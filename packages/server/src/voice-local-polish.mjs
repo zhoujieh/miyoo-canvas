@@ -308,11 +308,14 @@ export function isShortSubmitUtterance(text) {
 export function deterministicSubmitStructure(text, { hotwords = [], lockedSegments = [] } = {}) {
   const cleaned = deterministicPausePolish(text, { hotwords, lockedSegments });
   if (!cleaned || isShortSubmitUtterance(cleaned)) return cleaned;
-  const parts = cleaned
+  const { maskedText, tokens } = splitLockedSegments(cleaned, lockedSegments);
+  const parts = maskedText
     .split(SUBMIT_SPLIT_RE)
     .map(p => p.replace(/^(?:首先|其次|再次|最后|另外|还有|以及|第一|第二|第三|第四|再就是|顺便)[，,、：:\s]*/, '').replace(/^[，,、；;：:\s-]+|[，,、；;：:\s]+$/g, '').trim())
     .filter(Boolean);
-  return parts.length <= 1 ? cleaned : parts.map(p => `- ${p}`).join('\n');
+  const joined = parts.length <= 1 ? maskedText : parts.map(p => `- ${p}`).join('\n');
+  const restored = restoreLockedTokens(joined, tokens);
+  return restored.ok ? restored.text : cleaned;
 }
 /** @param {unknown} raw */
 const stripThinkAndFences = raw => String(raw || '')
@@ -632,24 +635,26 @@ export function createLocalPolishManager({
       return meta({ text: restored.text, summary: restored.text, transcript: text, source: 'local-llm', degraded: false, guardrailTriggered: false, lockedPreserved: true });
     }
 
+    const { maskedText, tokens } = splitLockedSegments(text, lockedSegments);
     const hotwordNote = safeHotwords.length ? `\n\n专有名词参考：${safeHotwords.join('、')}` : '';
     let rawResp = null;
-    try {
-      rawResp = await callLocalChat({
-        model: modelId, temperature: 0.1, max_tokens: 512, chat_template_kwargs: { enable_thinking: false },
-        messages: [{ role: 'system', content: DEFAULT_VOICE_TEXT_SYSTEM_PROMPT }, { role: 'user', content: `以下是用户口述的 UI/UX 评审语音逐字稿：\n\n${text}${hotwordNote}` }],
-      });
-    } catch { rawResp = null; }
+    try { rawResp = await callLocalChat({ model: modelId, temperature: 0.1, max_tokens: 512, chat_template_kwargs: { enable_thinking: false }, messages: [{ role: 'system', content: DEFAULT_VOICE_TEXT_SYSTEM_PROMPT }, { role: 'user', content: `以下是用户口述的 UI/UX 评审语音逐字稿：\n\n${maskedText}${hotwordNote}` }] }); } catch { rawResp = null; }
+    let guardrailTriggered = false;
     if (rawResp) {
       try {
-        const parsed = parseVoiceSummarizeResponse(rawResp, 'openai', { mode: 'text', fallbackTranscript: text });
+        const parsed = parseVoiceSummarizeResponse(rawResp, 'openai', { mode: 'text', fallbackTranscript: maskedText });
         if (parsed.status === 'ok' && parsed.summary) {
-          return meta({ text: parsed.summary, summary: parsed.summary, transcript: parsed.transcript || text, source: 'local-llm', degraded: false, guardrailTriggered: false, lockedPreserved: true });
+          const restoredSummary = restoreLockedTokens(parsed.summary, tokens);
+          if (restoredSummary.ok) {
+            const restoredTranscript = tokens.length ? restoreLockedTokens(parsed.transcript || maskedText, tokens) : { ok: true, text: parsed.transcript || text };
+            return meta({ text: restoredSummary.text, summary: restoredSummary.text, transcript: restoredTranscript.ok ? restoredTranscript.text : text, source: 'local-llm', degraded: false, guardrailTriggered: false, lockedPreserved: true });
+          }
+          guardrailTriggered = true;
         }
       } catch { /* 模型输出异常时平滑降级到确定性分条结构化 */ }
     }
     const structured = deterministicSubmitStructure(text, { hotwords: safeHotwords, lockedSegments });
-    return meta({ text: structured, summary: structured, transcript: text, source: 'deterministic-fallback', degraded: true, guardrailTriggered: false, lockedPreserved: true });
+    return meta({ text: structured, summary: structured, transcript: text, source: 'deterministic-fallback', degraded: true, guardrailTriggered, lockedPreserved: true });
   }
 
   return { getStatus, startDownload, ensureServerRunning, shutdownProcess, polish, dispose: () => { downloadAbort?.abort(); shutdownProcess(); }, versionDir };

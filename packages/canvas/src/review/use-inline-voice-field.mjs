@@ -26,7 +26,7 @@ export function resolveInlineVoiceFieldState({
   const isInlineVoice = Boolean(voice?.inlineVoiceEnabled);
   const statePhase = voice?.state?.phase ?? 'idle';
   const rawLiveCaptureId = voice?.live?.captureId ?? null;
-  const rawStateCaptureId = voice?.state?.id ?? null;
+  const rawStateCaptureId = voice?.state?.captureId ?? voice?.state?.id ?? null;
   const activeCaptureId = rawLiveCaptureId || rawStateCaptureId || null;
   const hasExplicitId = Boolean(activeCaptureId);
   const isStrictOwner = Boolean(
@@ -40,13 +40,19 @@ export function resolveInlineVoiceFieldState({
       && (legacyVoicePhase === 'recording' || (!captureIdPrefix && voice?.live?.isListening)),
   );
   const isMyVoiceSession = Boolean(isStrictOwner || isLegacyMockOwner);
+  // 降级到非流式老录音（live.backend === 'idle' 且 !live.isListening）时不得误判为内联流式听写
+  const liveBackend = voice?.live?.backend;
+  const isInlineStreaming = liveBackend !== 'idle';
   const isMyLiveListening = Boolean(
     isInlineVoice
       && isMyVoiceSession
-      && (statePhase === 'recording' || voice?.live?.isListening),
+      && (voice?.live?.isListening || (statePhase === 'recording' && isInlineStreaming)),
   );
+  const isLegacyRecording = Boolean(isMyVoiceSession && statePhase === 'recording' && !isMyLiveListening);
   const hasDraft = Boolean(isMyLiveListening && voice?.live?.hasDraft);
-  const hasContent = Boolean(isMyVoiceSession && voice?.live?.hasContent);
+  const hasContent = Boolean(
+    isMyVoiceSession && (isMyLiveListening ? voice?.live?.hasContent : Boolean(String(text ?? '').trim())),
+  );
   const displayText = hasDraft && typeof voice?.live?.combinedText === 'string'
     ? voice.live.combinedText
     : text;
@@ -56,6 +62,7 @@ export function resolveInlineVoiceFieldState({
     isStrictOwner,
     isMyVoiceSession,
     isListening: isMyLiveListening,
+    isLegacyRecording,
     hasDraft,
     hasContent,
     voicePhase,
@@ -105,6 +112,9 @@ export function createInlineVoiceEditorHandlers({ voice, field, onChangeText = n
       if (field.isListening) {
         const paused = voice?.pauseForManualEdit?.(nextVal, nextCaret);
         onManualPause?.(paused);
+      } else if (field.isStrictOwner && voice?.live?.captureId) {
+        if (typeof voice?.syncManualEdit === 'function') voice.syncManualEdit(nextVal, nextCaret);
+        else voice?.pauseForManualEdit?.(nextVal, nextCaret);
       } else {
         voice?.setInsertOffset?.(nextCaret);
       }
@@ -158,8 +168,8 @@ export function useInlineVoiceField({
 
   const toggleVoice = useCallback((/** @type {any} */ opts = null) => {
     if (!voice) return;
-    if (field.isListening && !opts?.forceStart) {
-      if (field.isInlineVoice) {
+    if ((field.isListening || field.isLegacyRecording) && !opts?.forceStart) {
+      if (field.isListening && field.isInlineVoice) {
         const paused = voice.pauseForManualEdit?.();
         if (typeof paused?.text === 'string') {
           lastLiveFinalRef.current = paused.text;
@@ -170,7 +180,7 @@ export function useInlineVoiceField({
       }
       return;
     }
-    if (field.isListening) return;
+    if (field.isListening || field.isLegacyRecording) return;
     const seedText = typeof textRef.current === 'string' ? textRef.current : '';
     const seedOffset = field.isMyVoiceSession && Number.isInteger(voice?.live?.insertOffset)
       ? voice.live.insertOffset
@@ -178,7 +188,8 @@ export function useInlineVoiceField({
     lastLiveFinalRef.current = seedText;
     const captureId = `${captureIdPrefix}${Date.now()}`;
     void voice.startCaptureSession?.({
-      id: captureId,
+      id: opts?.id ?? captureId,
+      captureId,
       targetKind,
       replyNoteId,
       anchor,
@@ -187,20 +198,20 @@ export function useInlineVoiceField({
       insertOffset: seedOffset,
       inlineMode: field.isInlineVoice,
     });
-  }, [voice, field.isListening, field.isInlineVoice, field.isMyVoiceSession, captureIdPrefix, targetKind, replyNoteId, anchor, sceneTabId]);
+  }, [voice, field.isListening, field.isLegacyRecording, field.isInlineVoice, field.isMyVoiceSession, captureIdPrefix, targetKind, replyNoteId, anchor, sceneTabId]);
 
   const finalizeBeforeSubmit = useCallback(async (/** @type {any} */ rawText = undefined) => {
     const fallback = typeof rawText === 'string' ? rawText : field.displayText;
     let resolved = String(fallback ?? '').trim();
     const needsFinalize = Boolean(
-      field.isInlineVoice && (field.isListening || (field.isMyVoiceSession && voice?.live?.hasContent)),
+      field.isInlineVoice && (field.isListening || (field.isStrictOwner && voice?.live?.hasContent)),
     );
     if (needsFinalize) {
       const fin = await voice?.finalizeForSend?.(fallback);
       if (typeof fin?.text === 'string') resolved = fin.text.trim();
     }
     return resolved;
-  }, [voice, field.isInlineVoice, field.isListening, field.isMyVoiceSession, field.displayText]);
+  }, [voice, field.isInlineVoice, field.isListening, field.isStrictOwner, field.displayText]);
 
   const editorHandlers = useMemo(() => createInlineVoiceEditorHandlers({
     voice,
@@ -223,42 +234,63 @@ export function useInlineVoiceField({
 }
 
 /**
- * 随行入口（composer/followup）统一切换语音并回写保稿文本。
+ * 随行入口（composer/followup/comment-draft）统一切换语音并回写保稿文本。
  * @param {any} params
  */
-export function toggleCompanionPromptVoice({ voice, target, sceneId, currentText, opts = null, onApplyText = null }) {
+export function toggleCompanionPromptVoice({
+  voice,
+  target = 'composer',
+  captureIdPrefix = '',
+  targetKind = 'prompt',
+  id = null,
+  anchor = null,
+  sceneId,
+  currentText,
+  opts = null,
+  onApplyText = null,
+}) {
   if (!voice) return;
-  const prefix = `companion:${target}:`;
-  const activeCaptureId = voice.live?.captureId ?? voice.state?.id ?? null;
-  const isMyPromptListening = voice.state?.phase === 'recording' && voice.state?.targetKind === 'prompt'
+  const prefix = captureIdPrefix || `companion:${target}:`;
+  const activeCaptureId = voice.live?.captureId ?? voice.state?.captureId ?? voice.state?.id ?? null;
+  const isMyRecording = voice.state?.phase === 'recording'
+    && voice.state?.targetKind === targetKind
     && (activeCaptureId ? matchesVoiceCapture(activeCaptureId, prefix) : true);
-  if (isMyPromptListening && !opts?.forceStart) {
-    if (voice.inlineVoiceEnabled) {
+  const isInlineActive = Boolean(voice.inlineVoiceEnabled && voice.live?.backend !== 'idle');
+  if (isMyRecording && !opts?.forceStart) {
+    if (isInlineActive) {
       const paused = voice.pauseForManualEdit?.();
       if (typeof paused?.text === 'string') onApplyText?.(paused.text);
     } else void voice.stopAndSummarize?.();
     return;
   }
-  if (isMyPromptListening) return;
+  if (isMyRecording) return;
   const seedText = String(currentText ?? '');
   const seedOffset = activeCaptureId && matchesVoiceCapture(activeCaptureId, prefix) && Number.isInteger(voice.live?.insertOffset)
     ? voice.live.insertOffset
     : seedText.length;
+  const nextCaptureId = `${prefix}${Date.now()}`;
   void voice.startCaptureSession?.({
-    id: `${prefix}${Date.now()}`, targetKind: 'prompt', sceneTabId: sceneId,
-    draftText: seedText, insertOffset: seedOffset, inlineMode: Boolean(voice.inlineVoiceEnabled),
+    id: id ?? nextCaptureId,
+    captureId: nextCaptureId,
+    targetKind,
+    anchor,
+    sceneTabId: sceneId,
+    draftText: seedText,
+    insertOffset: seedOffset,
+    inlineMode: Boolean(voice.inlineVoiceEnabled),
   });
 }
 
 /**
- * 判断随行入口（composer/followup）提交前是否应冲刷语音尾句。
+ * 判断随行入口（composer/followup/comment-draft）提交前是否应冲刷语音尾句。
  * @param {any} voice
  * @param {string} prefix
  * @param {boolean} isVoiceRecording
  */
 export function shouldFinalizeCompanionVoice(voice, prefix, isVoiceRecording) {
   if (!voice?.inlineVoiceEnabled) return false;
-  const activeCaptureId = voice.live?.captureId ?? voice.state?.id ?? null;
-  const isOwner = matchesVoiceCapture(activeCaptureId, prefix) || (!activeCaptureId && isVoiceRecording);
-  return Boolean(isOwner && (isVoiceRecording || voice.live?.hasContent));
+  const activeCaptureId = voice.live?.captureId ?? voice.state?.captureId ?? voice.state?.id ?? null;
+  const matchesPrefix = matchesVoiceCapture(activeCaptureId, prefix);
+  const isOwner = matchesPrefix || (!activeCaptureId && isVoiceRecording);
+  return Boolean(isOwner && ((isVoiceRecording && voice.live?.backend !== 'idle') || (matchesPrefix && voice.live?.hasContent)));
 }

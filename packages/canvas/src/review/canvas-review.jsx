@@ -307,7 +307,7 @@ export function useCanvasReview(/** @type {any} */ {
     const id = newId(), autoVoice = voice?.commentDefaultInput === 'voice';
     if (autoVoice && voice?.inlineVoiceEnabled) {
       setDraft({ type: 'add', targetKind: 'board-element', id, anchor, text: '' });
-      void voice.startCaptureSession({ id: `comment:new:${id}:${Date.now()}`, targetKind: 'new', anchor, draftText: '', sceneTabId: currentSceneTabId, inlineMode: true });
+      void voice.startCaptureSession({ id, captureId: `comment:new:${id}:${Date.now()}`, targetKind: 'new', anchor, draftText: '', sceneTabId: currentSceneTabId, inlineMode: true });
     } else if (autoVoice) {
       void voice.startCaptureSession({ id, targetKind: 'new', anchor, sceneTabId: currentSceneTabId, inlineMode: false }).then((/** @type {any} */ res) => { if (res?.fallbackText) setDraft({ type: 'add', targetKind: 'board-element', id, anchor, text: '' }); });
     } else setDraft({ type: 'add', targetKind: 'board-element', id, anchor, text: '' });
@@ -606,7 +606,7 @@ export function useCanvasReview(/** @type {any} */ {
   const startDraftVoice = (/** @type {any} */ currentDraft) => {
     if (!currentDraft || !voice) return;
     if (voice.inlineVoiceEnabled) {
-      void voice.startCaptureSession({ id: `comment:new:${currentDraft.id}:${Date.now()}`, targetKind: 'new', anchor: currentDraft.anchor, draftText: currentDraft.text || '', sceneTabId: currentSceneTabId, inlineMode: true });
+      void voice.startCaptureSession({ id: currentDraft.id, captureId: `comment:new:${currentDraft.id}:${Date.now()}`, targetKind: 'new', anchor: currentDraft.anchor, draftText: currentDraft.text || '', sceneTabId: currentSceneTabId, inlineMode: true });
       return;
     }
     void voice.startCaptureSession({ id: currentDraft.id, targetKind: 'new', anchor: currentDraft.anchor, draftText: currentDraft.text || '', sceneTabId: currentSceneTabId, inlineMode: false })
@@ -615,7 +615,8 @@ export function useCanvasReview(/** @type {any} */ {
   const startReplyVoice = (/** @type {any} */ targetNote) => {
     if (!targetNote || !voice) return;
     const inline = Boolean(voice.inlineVoiceEnabled);
-    void voice.startCaptureSession({ id: inline ? `comment:reply:${targetNote.id}:${Date.now()}` : newId(), targetKind: 'reply', replyNoteId: targetNote.id, draftText: inline ? (replies.get(targetNote.id)?.text || '') : '', sceneTabId: currentSceneTabId, inlineMode: inline });
+    const replySessionId = newId();
+    void voice.startCaptureSession({ id: replySessionId, captureId: inline ? `comment:reply:${targetNote.id}:${Date.now()}` : replySessionId, targetKind: 'reply', replyNoteId: targetNote.id, draftText: inline ? (replies.get(targetNote.id)?.text || '') : '', sceneTabId: currentSceneTabId, inlineMode: inline });
   };
 
   return {

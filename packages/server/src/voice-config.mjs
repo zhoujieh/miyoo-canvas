@@ -6,7 +6,7 @@ import { miyooHome } from './project-location.mjs';
 export const DEFAULT_GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
 export const DEFAULT_OPENAI_BASE_URL = 'https://api.openai.com/v1';
 export const DEFAULT_VOICE_MODEL = 'gemini-2.5-flash';
-export const DEFAULT_OPENAI_VOICE_MODEL = 'gpt-4o-mini-audio-preview';
+export const DEFAULT_OPENAI_VOICE_MODEL = 'gpt-4o-mini-audio-preview', DEFAULT_OPENAI_TEXT_MODEL = 'gpt-4o-mini';
 export const DEFAULT_STT_MODEL = 'whisper-1';
 export const DEFAULT_MLX_WHISPER_MODEL = 'mlx-community/whisper-small-mlx';
 

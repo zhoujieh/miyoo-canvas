@@ -6,7 +6,7 @@ import { resolveBrowserSttPinnedAddresses } from './voice-browser-stt.mjs';
 import {
   DEFAULT_GEMINI_BASE_URL,
   DEFAULT_OPENAI_BASE_URL,
-  DEFAULT_OPENAI_VOICE_MODEL,
+  DEFAULT_OPENAI_TEXT_MODEL,
   DEFAULT_VOICE_MODEL,
   DEFAULT_VOICE_TEXT_SYSTEM_PROMPT,
   buildGeminiTargetUrl,
@@ -83,7 +83,7 @@ export async function requestRemoteCustomPolish({
   const baseUrl = rawBaseUrl || (rawModel.toLowerCase().startsWith('gpt-') ? DEFAULT_OPENAI_BASE_URL : DEFAULT_GEMINI_BASE_URL);
   const openAiMode = isOpenAiCompatibleEndpoint(baseUrl, rawModel);
   const protocol = openAiMode ? 'openai' : 'gemini';
-  const model = rawModel || (openAiMode ? DEFAULT_OPENAI_VOICE_MODEL : DEFAULT_VOICE_MODEL);
+  const model = rawModel || (openAiMode ? DEFAULT_OPENAI_TEXT_MODEL : DEFAULT_VOICE_MODEL);
   const targetUrl = openAiMode ? buildOpenAiChatTargetUrl(baseUrl) : buildGeminiTargetUrl(baseUrl, model);
 
   let pinned;
@@ -96,12 +96,12 @@ export async function requestRemoteCustomPolish({
   if (!customApi.apiKey && !pinned.isLocalInference && !pinned.isPrivateLan) return null;
 
   const isPause = mode === 'pause';
-  const { maskedText, tokens } = isPause ? splitLockedSegments(text, lockedSegments) : { maskedText: text, tokens: [] };
+  const { maskedText, tokens } = splitLockedSegments(text, lockedSegments);
   const hotwordLine = hotwords.length ? `\n${isPause ? '热词表' : '专有名词参考'}：${hotwords.join('、')}` : '';
   const systemPrompt = isPause ? pauseSystemPrompt : DEFAULT_VOICE_TEXT_SYSTEM_PROMPT;
   const userContent = isPause
     ? `待整理语音：${maskedText}${hotwordLine}`
-    : `以下是用户口述的 UI/UX 评审语音逐字稿：\n\n${text}${hotwordLine}`;
+    : `以下是用户口述的 UI/UX 评审语音逐字稿：\n\n${maskedText}${hotwordLine}`;
   const maxTokens = isPause ? 256 : 512;
   const temperature = isPause ? 0 : 0.1;
 
@@ -130,9 +130,22 @@ export async function requestRemoteCustomPolish({
       if (!restored.ok || !isWithinPauseLengthGuardrail(text, restored.text)) return null;
       return { text: restored.text, summary: restored.text, transcript: text, source: 'custom-api', degraded: false, guardrailTriggered: false, lockedPreserved: true };
     }
-    const parsed = parseVoiceSummarizeResponse(String(upstream.text || ''), protocol, { mode: 'text', fallbackTranscript: text });
+    const parsed = parseVoiceSummarizeResponse(String(upstream.text || ''), protocol, { mode: 'text', fallbackTranscript: maskedText });
     if (parsed.status === 'ok' && parsed.summary) {
-      return { text: parsed.summary, summary: parsed.summary, transcript: parsed.transcript || text, source: 'custom-api', degraded: false, guardrailTriggered: false, lockedPreserved: true };
+      const restoredSummary = restoreLockedTokens(parsed.summary, tokens);
+      if (!restoredSummary.ok) return null;
+      const restoredTranscript = tokens.length
+        ? restoreLockedTokens(parsed.transcript || maskedText, tokens)
+        : { ok: true, text: parsed.transcript || text };
+      return {
+        text: restoredSummary.text,
+        summary: restoredSummary.text,
+        transcript: restoredTranscript.ok ? restoredTranscript.text : text,
+        source: 'custom-api',
+        degraded: false,
+        guardrailTriggered: false,
+        lockedPreserved: true,
+      };
     }
     return null;
   } catch (err) {

@@ -13,8 +13,7 @@ export const VOICE_MODEL_DOWNLOADING_MESSAGE = '正在下载离线语音模型�
 export const VOICE_MODEL_DOWNLOAD_FAILED_MESSAGE = '离线语音模型下载失败';
 
 export const INITIAL_VOICE_COMMENT_STATE = Object.freeze({
-  phase: 'idle', // 'idle' | 'recording' | 'summarizing' | 'error'
-  id: null,
+  phase: 'idle', id: null, captureId: null, // 'idle' | 'recording' | 'summarizing' | 'error'
   targetKind: 'new', // 'new' | 'reply'
   replyNoteId: null,
   sceneTabId: null,
@@ -241,6 +240,7 @@ export function reduceVoiceComment(/** @type {any} */ state, /** @type {any} */ 
         ...INITIAL_VOICE_COMMENT_STATE,
         phase: 'recording',
         id: action.id,
+        captureId: action.captureId ?? action.id ?? null,
         targetKind: action.targetKind === 'reply' ? 'reply' : (action.targetKind === 'prompt' ? 'prompt' : 'new'),
         replyNoteId: action.replyNoteId ?? null,
         sceneTabId: action.sceneTabId ?? null,
@@ -255,7 +255,7 @@ export function reduceVoiceComment(/** @type {any} */ state, /** @type {any} */ 
     }
 
     case 'UPDATE_ANCHOR': {
-      if (state.phase === 'idle' || state.id !== action.id || !state.anchor) return state;
+      if (state.phase === 'idle' || (state.id !== action.id && state.captureId !== action.id) || !state.anchor) return state;
       return {
         ...state,
         anchor: { ...state.anchor, ...action.patch },

@@ -124,27 +124,23 @@ export function useVoiceComment(/** @type {any} */ {
   const handleInlineStopRequested = useCallback(() => { void stopAndSummarizeRef.current?.(); }, []);
   const {
     liveView: inlineLiveSnapshot, startInlinePromptCapture, stopInlineCaptureAndCommit, cancelInlineCapture,
-    pauseForManualEdit, setInsertOffset, finalizeForSend: finalizeInlineForSend, resetLiveDraft, setHotwordsContextProvider,
+    pauseForManualEdit: pauseInlineForManualEdit, syncManualEdit, setInsertOffset, finalizeForSend: finalizeInlineForSend, resetLiveDraft, setHotwordsContextProvider,
   } = useVoiceInlineSession({
     serverMode, currentSceneTabId, browserDictationSupported, stateRef, dispatch,
     setLevels, idleLevels: IDLE_LEVELS, onCommitRef, onFallbackRef, statusRef,
     onStopRequested: handleInlineStopRequested,
   });
 
-  const cleanupCapture = useCallback(() => {
+  const cleanupLegacyCapture = useCallback(() => {
     stopDictationWave();
-    cancelInlineCapture();
-    const cap = captureRef.current;
-    captureRef.current = null;
-    if (cap) cap.cancel();
-    const dict = dictationRef.current;
-    dictationRef.current = null;
-    if (dict) dict.cancel();
-    const companion = companionDictationRef.current;
-    companionDictationRef.current = null;
-    if (companion) companion.cancel();
-    setLevels(IDLE_LEVELS);
-  }, [cancelInlineCapture, stopDictationWave]);
+    const cap = captureRef.current; captureRef.current = null; if (cap) cap.cancel();
+    const dict = dictationRef.current; dictationRef.current = null; if (dict) dict.cancel();
+    const companion = companionDictationRef.current; companionDictationRef.current = null; if (companion) companion.cancel();
+  }, [stopDictationWave]);
+
+  const cleanupCapture = useCallback(() => {
+    cancelInlineCapture(); cleanupLegacyCapture(); setLevels(IDLE_LEVELS);
+  }, [cancelInlineCapture, cleanupLegacyCapture]);
 
   const runSummarize = useCallback(async (/** @type {any} */ snapshot) => {
     if (!snapshot?.audioBlob) return;
@@ -416,14 +412,15 @@ export function useVoiceComment(/** @type {any} */ {
     window.addEventListener('wheel', onWheel, { passive: true, capture: true });
     return () => { window.removeEventListener('wheel', onWheel, true); };
   }, [voiceExpandedActive, state.targetKind, inlineLiveSnapshot.backend]);
-  const startCaptureSession = useCallback(async (/** @type {any} */ { id, targetKind = 'new', replyNoteId = null, anchor = null, draftText = '', sceneTabId = currentSceneTabId, insertOffset = null, inlineMode = true }) => {
+  const startCaptureSession = useCallback(async (/** @type {any} */ { id, captureId = null, targetKind = 'new', replyNoteId = null, anchor = null, draftText = '', sceneTabId = currentSceneTabId, insertOffset = null, inlineMode = true }) => {
+    const resolvedCaptureId = captureId ?? id ?? null;
     if (stateRef.current.phase !== 'idle') {
       if (stateRef.current.phase === 'recording') dispatch({ type: stateRef.current.expanded ? 'COLLAPSE' : 'EXPAND' });
       statusRef.current?.('已有进行中的语音评论');
       return { ok: false, busy: true };
     }
     if (serverMode !== 'public-review' && inlineMode !== false && (targetKind === 'prompt' || targetKind === 'new' || targetKind === 'reply')) {
-      const started = await startInlinePromptCapture({ id, targetKind, replyNoteId, sceneTabId, anchor, draftText, insertOffset });
+      const started = await startInlinePromptCapture({ id, captureId: resolvedCaptureId, targetKind, replyNoteId, sceneTabId, anchor, draftText, insertOffset });
       if (started?.ok) return started;
     }
     if (!availability.canRecord) {
@@ -461,6 +458,7 @@ export function useVoiceComment(/** @type {any} */ {
         dispatch({
           type: 'START',
           id,
+          captureId: resolvedCaptureId,
           targetKind,
           replyNoteId,
           sceneTabId,
@@ -502,6 +500,7 @@ export function useVoiceComment(/** @type {any} */ {
       dispatch({
         type: 'START',
         id,
+        captureId: resolvedCaptureId,
         targetKind,
         replyNoteId,
         sceneTabId,
@@ -596,11 +595,16 @@ export function useVoiceComment(/** @type {any} */ {
     [state, currentSceneTabId],
   );
 
+  const pauseForManualEdit = useCallback(
+    (/** @type {any} */ nextText = null, /** @type {any} */ caretOffset = null) => pauseInlineForManualEdit(nextText, caretOffset, cleanupLegacyCapture),
+    [pauseInlineForManualEdit, cleanupLegacyCapture],
+  );
+
   const inlineLiveView = useMemo(() => ({
     ...inlineLiveSnapshot,
-    captureId: state.phase === 'recording' ? (state.id ?? inlineLiveSnapshot.captureId) : inlineLiveSnapshot.captureId,
+    captureId: state.phase === 'recording' ? (state.captureId ?? state.id ?? inlineLiveSnapshot.captureId) : inlineLiveSnapshot.captureId,
     isListening: state.phase === 'recording' && inlineLiveSnapshot.backend !== 'idle',
-  }), [inlineLiveSnapshot, state.phase, state.id]);
+  }), [inlineLiveSnapshot, state.phase, state.captureId, state.id]);
 
   return {
     state,
@@ -618,6 +622,7 @@ export function useVoiceComment(/** @type {any} */ {
     shouldShowBeacon,
     startCaptureSession,
     pauseForManualEdit,
+    syncManualEdit,
     setInsertOffset,
     finalizeForSend,
     resetLiveDraft,

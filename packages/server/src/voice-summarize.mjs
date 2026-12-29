@@ -189,7 +189,8 @@ export async function validateAndPinVoiceEndpoint(rawUrl, {
   } catch {
     throw new VoiceSummarizeError(400, 'VOICE_URL_INVALID', '语音 API 地址格式无效');
   }
-  if (parsed.username || parsed.password) {
+  const rawAuthority = /^https?:\/\/([^/?#]+)/i.exec(rawUrl.trim())?.[1] ?? '';
+  if (parsed.username || parsed.password || rawAuthority.includes('@')) {
     throw new VoiceSummarizeError(400, 'VOICE_URL_INVALID', '语音 API 地址禁止携带账号密码');
   }
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
@@ -199,13 +200,16 @@ export async function validateAndPinVoiceEndpoint(rawUrl, {
   const hostname = parsed.hostname.startsWith('[') && parsed.hostname.endsWith(']')
     ? parsed.hostname.slice(1, -1).toLowerCase()
     : parsed.hostname.toLowerCase();
+  const strippedAuthorityHost = rawAuthority.startsWith('[')
+    ? rawAuthority.slice(1, rawAuthority.indexOf(']') > 0 ? rawAuthority.indexOf(']') : rawAuthority.length).toLowerCase()
+    : rawAuthority.replace(/:\d*$/, '').toLowerCase();
   const port = parsed.port ? Number(parsed.port) : (parsed.protocol === 'https:' ? 443 : 80);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new VoiceSummarizeError(400, 'VOICE_URL_INVALID', '语音 API 端口无效');
   }
   const hitsSelfPort = typeof selfPort === 'number' && Number.isInteger(selfPort) && selfPort > 0 && port === selfPort;
 
-  if (LOCAL_INFERENCE_HOSTS.has(hostname)) {
+  if (LOCAL_INFERENCE_HOSTS.has(hostname) && strippedAuthorityHost === hostname) {
     if (hitsSelfPort) {
       throw new VoiceSummarizeError(403, 'VOICE_SELF_PORT_FORBIDDEN', '禁止将语音 API 指向 MiYoo 自身监听端口');
     }
@@ -219,14 +223,14 @@ export async function validateAndPinVoiceEndpoint(rawUrl, {
   }
 
   const ipKind = isIP(hostname);
-  const rawAuthorityHost = /^https?:\/\/([^/:?#]+)/i.exec(rawUrl.trim())?.[1]?.toLowerCase() ?? '';
-  const isCustomPrivateIpv4 = isCustom && ipKind === 4 && rawAuthorityHost === hostname && isRfc1918PrivateIpv4(hostname);
+  const isCustomPrivateIpv4 = isCustom && ipKind === 4 && strippedAuthorityHost === hostname && isRfc1918PrivateIpv4(hostname);
   if (isCustom && parsed.protocol !== 'https:' && !isCustomPrivateIpv4) {
     throw new VoiceSummarizeError(400, 'VOICE_HTTPS_REQUIRED', '自定义外部语音 API 必须使用 HTTPS');
   }
   if (ipKind) {
     if (isCustom) {
       if (isCustomPrivateIpv4) {
+        if (hitsSelfPort) throw new VoiceSummarizeError(403, 'VOICE_SELF_PORT_FORBIDDEN', '禁止将语音 API 指向 MiYoo 自身监听端口');
         return { url: parsed, hostname, port, pinnedAddresses: [{ address: hostname, family: 4 }], isLocalInference: false, isPrivateLan: true };
       }
       if (isBlockedIp(hostname)) {
