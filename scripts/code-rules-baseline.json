@@ -38,7 +38,6 @@
     "packages/canvas/test/workspace/inspector-state.test.mjs",
     "packages/canvas/test/workspace/scene-nav-icons.test.mjs",
     "packages/canvas/test/workspace/workspace-shell.test.mjs",
-    "packages/canvas/test/workspace/workspace-tooltip-and-status.test.mjs",
-    "packages/schema/test/bridge-messages.test.mjs"
+    "packages/canvas/test/workspace/workspace-tooltip-and-status.test.mjs"
   ]
 }
