@@ -4,45 +4,68 @@ import {
   isInternalMiyooCookieName,
   isLoginEligibleService,
   isValidLoggedInCookieName,
+  isVisitorAuthCapableService,
 } from '@miyoo/schema/service-login';
 import { boardNeedsIsolatedSubdomain } from '@miyoo/schema/board-subdomain';
 import { isProxiedServiceSource } from '@miyoo/schema/surface-model';
 import { normalizeCredentialCookies, parseCookieString } from './identities.mjs';
 
 export const AUTH_STATE_PATH = '/__miyoo/auth-state';
+export { isVisitorAuthCapableService };
 
 const DEFAULT_RELOAD_EPOCH_TTL_MS = 5_000;
 const DEFAULT_MAX_RELOAD_EPOCHS = 256;
 const NON_AUTH_NOISE_COOKIE_RE = /^(?:_ga(?:_.*)?|_gid|_gat(?:_.*)?|_gcl_.*|_fbp|_fbc|_hj.*|_ym_.*|__utm[a-z]|ajs_.*|intercom-.*|mp_.*|(?:__host-|__secure-)?(?:csrf|xsrf|x-csrf|x-xsrf|csrftoken|csrf_token|xsrf-token)(?:[_-].*)?)$/i;
 
+/** @param {unknown} name */
+export function isNonAuthNoiseCookieName(name) {
+  return typeof name === 'string' && NON_AUTH_NOISE_COOKIE_RE.test(name);
+}
+
 /**
  * 组装暴露给前端 runtime.services 的最小安全登录配置：
  * - 仅透出 loginPath 与 hasLoggedInCookieCheck 布尔标志，绝不暴露 Cookie 名或凭据配置；
- * - scenario-only 或未开启代理的服务强制不开放登录入口。
+ * - 仅配 loggedInCookie 未配 loginPath 的访客可登录服务返回 { hasLoggedInCookieCheck: true }（公网由 public-review-guard 继续按 loginPath 收口）；
+ * - scenario-only、static、defaultIdentity 或未开启代理的服务强制返回 {}。
  * @param {any} service
  */
 export function buildServiceLoginSummary(service) {
-  if (!isLoginEligibleService(service)) return {};
-  return {
-    loginPath: service.loginPath,
-    hasLoggedInCookieCheck: isValidLoggedInCookieName(service.loggedInCookie),
-  };
+  const hasCookieCheck = isValidLoggedInCookieName(service?.loggedInCookie);
+  if (isLoginEligibleService(service)) {
+    return {
+      loginPath: service.loginPath,
+      hasLoggedInCookieCheck: hasCookieCheck,
+    };
+  }
+  if (isVisitorAuthCapableService(service) && hasCookieCheck) {
+    return { hasLoggedInCookieCheck: true };
+  }
+  return {};
 }
 
 /**
  * 为已鉴权的项目 HTML 壳构建 connect-src 白名单：
- * 仅精确放行同时满足 isLoginEligibleService、hasLoggedInCookieCheck 与合法 proxyOrigin 的来源，
+ * - 公网评审模式（及默认缺省 fail-closed）：仅精确放行同时满足 isLoginEligibleService、hasLoggedInCookieCheck 与合法 proxyOrigin 的来源；
+ * - 本机模式（isPublicReview === false）：预先放行所有具备访客登录能力（isVisitorAuthCapableService || visitorAuthCapable === true）且有合法 proxyOrigin 的来源，
+ *   确保热补配 loginPath + loggedInCookie 后无需刷新顶层 HTML 即可完成 /__miyoo/auth-state 探测；
  * 去重且严禁通配符；无符合服务时返回 null（保持 default-src 'self'，不额外放宽）。
  * @param {any} routing
+ * @param {{ isPublicReview?: boolean }} [options]
  * @returns {string | null}
  */
-export function buildAuthStateConnectSrc(routing) {
+export function buildAuthStateConnectSrc(routing, { isPublicReview = true } = {}) {
   const services = routing?.summary?.services;
   if (!Array.isArray(services) || !services.length) return null;
   /** @type {Set<string>} */
   const origins = new Set();
   for (const service of services) {
-    if (!isLoginEligibleService(service) || !service.hasLoggedInCookieCheck || !service.proxyOrigin) continue;
+    if (!service?.proxyOrigin) continue;
+    const allowed = isPublicReview
+      ? (isLoginEligibleService(service) && service.hasLoggedInCookieCheck)
+      : (typeof service.visitorAuthCapable === 'boolean'
+        ? service.visitorAuthCapable
+        : isVisitorAuthCapableService(service));
+    if (!allowed) continue;
     try {
       const parsed = new URL(service.proxyOrigin);
       if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.origin.includes('*')) continue;
@@ -113,7 +136,7 @@ export function shouldNotifyAuthChanged({
 
   const relevant = (loggedInCookie || (managedSet && managedSet.size > 0))
     ? parsed.filter(entry => entry.name === loggedInCookie || Boolean(managedSet?.has(entry.name)))
-    : parsed.filter(entry => !NON_AUTH_NOISE_COOKIE_RE.test(entry.name));
+    : parsed.filter(entry => !isNonAuthNoiseCookieName(entry.name));
 
   if (!relevant.length) return false;
   if (observedChanged === false) return false;
@@ -421,7 +444,9 @@ export function handleAuthStateRequest(request, response, service, runtime, boar
     );
   }
 
-  const eligible = isLoginEligibleService(service);
+  const eligible = boardContext?.isPublicReview
+    ? isLoginEligibleService(service)
+    : isVisitorAuthCapableService(service);
   const hasCookieConfig = eligible && isValidLoggedInCookieName(service.loggedInCookie);
   const hasLoginCookie = hasCookieConfig
     ? hasCookieNamed(request.headers.cookie, service.loggedInCookie)

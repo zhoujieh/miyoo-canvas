@@ -358,6 +358,7 @@
 - `packages/canvas/src/ui/service-login.css`
 - `packages/canvas/src/ui/spotlight-guide.css`
 - `packages/canvas/src/ui/spotlight-guide.jsx`
+- `packages/canvas/src/workspace/service-login-footer.jsx`
 - `packages/canvas/src/workspace/service-login-modal.jsx`
 - `packages/canvas/src/workspace/service-login-model.mjs`
 - `packages/canvas/src/workspace/use-service-login.jsx`

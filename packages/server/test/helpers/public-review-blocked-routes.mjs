@@ -14,6 +14,7 @@ export const BLOCKED_PUBLIC_PROJECT_ROUTES = Object.freeze([
   ['GET', '/api/mocks'],
   ['POST', '/api/mocks'],
   ['POST', '/api/boards/home/connect-proxy'],
+  ['POST', '/api/services/web/login-config'],
   ['POST', '/api/assets'],
   ['POST', '/api/assets/cleanup'],
   ['POST', '/api/layout/restore'],

@@ -3,9 +3,11 @@ import test from 'node:test';
 import {
   hasCookieNamed,
   hasNavigatedAwayFromLogin,
+  hasSensitiveLoginPathParam,
   isLoginEligibleService,
   isValidLoggedInCookieName,
   isValidServiceLoginPath,
+  isVisitorAuthCapableService,
   resolveServiceLoginUrl,
   SCHEMA_VERSION,
   validateDocument,
@@ -143,4 +145,47 @@ test('[业务] service-login：hasNavigatedAwayFromLogin 过滤同页抖动并�
   assert.equal(hasNavigatedAwayFromLogin('/login', '/dashboard?tab=1'), true);
   assert.equal(hasNavigatedAwayFromLogin('/#/login', '/#/login?step=captcha'), false);
   assert.equal(hasNavigatedAwayFromLogin('/#/login', '/#/home'), true);
+});
+
+test('[隔离] service-login：isVisitorAuthCapableService 不要求 loginPath 并拦 static/scenario-only/defaultIdentity/直连', () => {
+  assert.equal(isVisitorAuthCapableService({ id: 'web', proxy: true }), true);
+  assert.equal(isVisitorAuthCapableService({ id: 'web', proxy: true, loginPath: '/login' }), true);
+  assert.equal(isVisitorAuthCapableService({ id: 'web', proxy: false }), false);
+  assert.equal(isVisitorAuthCapableService({ id: 'docs', upstreamType: 'static' }), false);
+  assert.equal(isVisitorAuthCapableService({ id: 'locked', credentialMode: 'scenario-only' }), false);
+  assert.equal(isVisitorAuthCapableService({ id: 'seeded', defaultIdentity: 'tester' }), false);
+  assert.equal(isVisitorAuthCapableService({ id: 'blank-default', defaultIdentity: '   ' }), true);
+  assert.equal(isVisitorAuthCapableService(null), false);
+  assert.equal(isVisitorAuthCapableService('web'), false);
+  assert.equal(
+    isLoginEligibleService({ id: 'web', proxy: true, loginPath: '/login' }),
+    isVisitorAuthCapableService({ id: 'web', proxy: true, loginPath: '/login' }) && isValidServiceLoginPath('/login'),
+  );
+  assert.equal(isLoginEligibleService({ id: 'web', proxy: true }), false);
+});
+
+test('[鉴权] service-login：hasSensitiveLoginPathParam 拦截 URL 编码、双编码与 hash 片段敏感参数且放行正常路由名', () => {
+  for (const bad of [
+    '/login?token=x',
+    '/login?%74oken=x',
+    '/login?access%5Ftoken=x',
+    '/login?access%255Ftoken=x',
+    '/cb#access_token=x',
+    '/cb#state=1&token=x',
+    '/static/index.html#/login?auth=1',
+    '/static/index.html#/login?token=x',
+    '/login?jsessionid=1',
+    '/login?SID=abc',
+  ]) {
+    assert.equal(hasSensitiveLoginPathParam(bad), true, `应拦截敏感参数: ${bad}`);
+  }
+  for (const good of [
+    '/login',
+    '/#/login',
+    '/auth/signin?next=/home',
+    '/static/index.html#/password_login?from=canvas',
+    '/login#sms',
+  ]) {
+    assert.equal(hasSensitiveLoginPathParam(good), false, `应放行合法路径: ${good}`);
+  }
 });

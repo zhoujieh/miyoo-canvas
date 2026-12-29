@@ -9,7 +9,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { effectiveBoardIdentityId, effectiveBoardMockId } from '@miyoo/schema/board-subdomain';
 import { deviceGeometry } from '@miyoo/schema/layout';
-import { isLoginEligibleService } from '@miyoo/schema/service-login';
+import { isLoginEligibleService, isVisitorAuthCapableService } from '@miyoo/schema/service-login';
 import { liveSource } from '@miyoo/schema/live-budget';
 import { isLiveWebLikeSource } from '@miyoo/schema/surface-model';
 
@@ -467,15 +467,21 @@ export function createBoardSnapshots({
   };
 }
 
-function isLoginGatedWithoutScenario(/** @type {any} */ board, /** @type {any} */ service) {
-  return isLoginEligibleService(service)
-    && !effectiveBoardIdentityId(board)
-    && !effectiveBoardMockId(board)
-    && board?.data?.mode !== 'mock';
+function isLoginGatedWithoutScenario(/** @type {any} */ board, /** @type {any} */ service, /** @type {{ mainCookieMirror?: any }} */ { mainCookieMirror = null } = {}) {
+  const hasScenario = Boolean(effectiveBoardIdentityId(board))
+    || Boolean(effectiveBoardMockId(board))
+    || board?.data?.mode === 'mock';
+  if (hasScenario) return false;
+  if (isLoginEligibleService(service)) return true;
+  return Boolean(
+    service?.id
+    && isVisitorAuthCapableService(service)
+    && mainCookieMirror?.hasObservedCookie?.(service.id),
+  );
 }
 
-/** @param {any} request @param {URL} url @param {string} origin @param {() => Promise<any>} load @param {any} snapshots @param {{ slug?: string }} [options] */
-export async function boardSnapshot(request, url, origin, load, snapshots, { slug } = {}) {
+/** @param {any} request @param {URL} url @param {string} origin @param {() => Promise<any>} load @param {any} snapshots @param {{ slug?: string, mainCookieMirror?: any }} [options] */
+export async function boardSnapshot(request, url, origin, load, snapshots, { slug, mainCookieMirror = null } = {}) {
   if (request.method !== 'POST') return { status: 405, headers: { Allow: 'POST' } };
   if (request.headers.origin !== origin || (request.headers['sec-fetch-site'] && request.headers['sec-fetch-site'] !== 'same-origin')) {
     return { status: 403 };
@@ -525,7 +531,7 @@ export async function boardSnapshot(request, url, origin, load, snapshots, { slu
     : null;
   const service = [...routing.services.values()].find((/** @type {any} */ item) => item.id === board.source.service);
   // 服务端无头浏览器没有访客的登录态：需要登录且画板未绑定场景身份 / 模拟方案时，只会拍到登录页或错误内容，直接不渲染。
-  if (url.searchParams.get('invalidate') !== '1' && isLoginGatedWithoutScenario(board, service)) return { status: 204 };
+  if (url.searchParams.get('invalidate') !== '1' && isLoginGatedWithoutScenario(board, service, { mainCookieMirror })) return { status: 204 };
   const upstream = preview?.origin ?? service?.origin;
   const projectSlug = slug ?? (/^\/([^/]+)\/api\/board-snapshot$/.exec(url.pathname)?.[1] || undefined);
   if (app) input.app = { origin, ...(projectSlug && { slug: projectSlug }), id, bridgeOrigin: source.bridgeOrigin,

@@ -1,8 +1,9 @@
 // @ts-check
 import React, { useEffect, useRef, useSyncExternalStore } from 'react';
-import { Selector as _Selector, Switch, Text as _Text, VStack } from '../ui/controls';
+import { Button as _Button, Selector as _Selector, Switch, Text as _Text, VStack } from '../ui/controls';
 import { Field as _Field } from '../ui';
 import { Glyph as _Glyph } from '../ui/icons';
+import { isVisitorLoginBoard } from '../workspace/service-login-model.mjs';
 import {
   categoryForDevice,
   defaultDeviceForCategory,
@@ -24,6 +25,7 @@ import {
   resolveDeclaredSafeAreaMode,
 } from './safe-area-mode.mjs';
 
+const Button = /** @type {any} */ (_Button);
 const Selector = /** @type {any} */ (_Selector);
 const Text = /** @type {any} */ (_Text);
 const Field = /** @type {any} */ (_Field);
@@ -46,7 +48,16 @@ const subscribePreferences = (/** @type {any} */ listener) => (preferencesStore 
 const getPreferencesSnapshot = () => (preferencesStore ? preferencesStore.getSnapshot() : defaultPreferencesSnapshot);
 const getServerPreferencesSnapshot = () => defaultPreferencesSnapshot;
 
-export function BoardProperties(/** @type {any} */ { data, id, boards, history, focusTitleRequest = null, canManageScenarios = false }) {
+function BoardLoginAction(/** @type {any} */ { item, canLoginService, onLoginService }) {
+  const serviceId = item.source?.service;
+  if (!isVisitorLoginBoard(item, serviceId) || !canLoginService?.(serviceId) || typeof onLoginService !== 'function') return null;
+  return (
+    <Button size="sm" variant="secondary" label="登录服务" width="100%" className="ui-panel-grid-span-2" data-testid="board-login-service"
+      icon={<Glyph name="LockKeyhole" size={14} />} onClick={() => onLoginService(serviceId)} />
+  );
+}
+
+export function BoardProperties(/** @type {any} */ { data, id, boards, history, focusTitleRequest = null, canManageScenarios = false, canLoginService = null, onLoginService = null }) {
   const [expanded, setExpanded] = /** @type {[string[], (next: any) => void]} */ (usePanelState('miyoo-board-property-groups', boardGroups));
   const preferences = useSyncExternalStore(subscribePreferences, getPreferencesSnapshot, getServerPreferencesSnapshot);
   const rootRef = useRef(/** @type {any} */ (null));
@@ -233,7 +244,7 @@ export function BoardProperties(/** @type {any} */ { data, id, boards, history, 
   return <div ref={rootRef}><VStack gap={0} className="inspector-fields ui-board-properties">
     <PropertyForm key={id} target={{ scene: id }} item={item} fields={scenesFields} etag={etag} history={history}>
       {(/** @type {any} */ { field, device, rawDevice, clearDeviceDraft, isMatchingEffectiveDefault }) => <>
-        {section('基本', <>{field('title', { span: 2 })}<div className="ui-board-dimensions ui-panel-grid-row">{field('status', { showLabel: true })}{field('theme', { showLabel: true })}</div>{canManageScenarios && <BoardScenarioFields data={data} id={id} history={history} />}</>)}
+        {section('基本', <>{field('title', { span: 2 })}<div className="ui-board-dimensions ui-panel-grid-row">{field('status', { showLabel: true })}{field('theme', { showLabel: true })}</div>{canManageScenarios && <BoardScenarioFields data={data} id={id} history={history} />}<BoardLoginAction item={item} canLoginService={canLoginService} onLoginService={onLoginService} /></>)}
         {section('设备', <>
           {device({
             board, data, followingDefault,

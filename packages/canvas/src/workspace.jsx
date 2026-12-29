@@ -252,7 +252,7 @@ function Workspace({
     setSelectedIds, mode, changeMode, drawerLayout, locateBoard, capabilities, companion, bridges, styles, cameraControlRef,
   });
   const { refreshingBoardIds, refreshingScene, refreshScene, refreshCurrentScene, handleRefreshCurrentPage, suppressedAnnotationBoardIds } = useBoardRefresh({ bridges, changeSheet, styles, board, scene, allBoards: model?.boards, agents });
-  const serviceLogin = useServiceLogin({ scope: data.scope, runtimeServices: data.runtime?.services, allBoards: model?.boards, bridges, refreshScene, reviewerEntryOpen, onStatus: showTransientStatus });
+  const serviceLogin = useServiceLogin({ scope: data.scope, runtimeServices: data.runtime?.services, allBoards: model?.boards, selectedBoard: board, isPublicReview, bridges, refreshScene, onConfigSaved: refreshData, reviewerEntryOpen, onStatus: showTransientStatus });
   const { handleVerifyItem, handleVerifyNote, handleCompleteNote } = createWorkspaceNoteHandlers({
     review, changeSheet, changeItemsByAnnotationId, clearSelectedChangeItem,
   });
@@ -342,7 +342,7 @@ function Workspace({
     {(mode === 'edit' || showingBoard) && <ToolButton size={16} label={inspectorPinned ? '改为跟随画板' : '固定到右侧'} icon={inspectorPinned ? 'PinOff' : 'Pin'} morph="pin" selected={inspectorPinned} onClick={toggleInspectorPin} />}
     {inspectorClose}
   </>;
-  const inspector = <WorkspaceInspector mode={mode} showingBoard={showingBoard} styles={styles} fileError={fileError} history={history} boardMoves={boardMoves} data={data} model={model} bridges={bridges} selected={selected} selectedBoardIds={selectedBoardIds} selectedSection={selectedSection} board={board} sectionItem={sectionItem} titleFocusRequest={titleFocusRequest} expandBoard={expandBoard} canEditCanvas={capabilities.canEditCanvas} canManageScenarios={capabilities.canManageScenarios} />;
+  const inspector = <WorkspaceInspector mode={mode} showingBoard={showingBoard} styles={styles} fileError={fileError} history={history} boardMoves={boardMoves} data={data} model={model} bridges={bridges} selected={selected} selectedBoardIds={selectedBoardIds} selectedSection={selectedSection} board={board} sectionItem={sectionItem} titleFocusRequest={titleFocusRequest} expandBoard={expandBoard} canEditCanvas={capabilities.canEditCanvas} canManageScenarios={capabilities.canManageScenarios} canLoginService={serviceLogin.canLoginService} onLoginService={serviceLogin.openLoginModal} />;
   const scenePanelContent = <div className="workspace-scene-directory">{entries.length === 0 ? <EmptyScenesGuide canEditCanvas={capabilities.canEditCanvas} onCreateScene={sceneActions.createScene} /> : scenes}</div>;
 
   /** @type {import('react').MutableRefObject<any>} */

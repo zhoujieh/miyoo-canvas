@@ -169,7 +169,7 @@ export function createCoreRouteHandlers() {
         ctx.origin,
         ctx.rt.load,
         ctx.rt.snapshots,
-        { slug: ctx.meta.slug },
+        { slug: ctx.meta.slug, mainCookieMirror: ctx.rt.mainCookieMirror },
       );
       return ctx.deps.http.send(ctx.response, status, body, headers);
     },
@@ -338,7 +338,7 @@ export function createCoreRouteHandlers() {
       return await ctx.deps.http.serveHtml(ctx.response, {
         pageToken,
         sources,
-        connectSources: routing ? buildAuthStateConnectSrc(routing) : null,
+        connectSources: routing ? buildAuthStateConnectSrc(routing, { isPublicReview: ctx.deps.network.isPublicReview }) : null,
       });
     },
   };

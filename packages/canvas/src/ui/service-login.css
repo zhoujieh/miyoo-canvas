@@ -34,14 +34,113 @@
   padding: 0;
   overflow: hidden;
   border-top: 0;
-  background: var(--colors-surface);
+  background: transparent;
 }
 .service-login-iframe {
   display: block;
   inline-size: 100%;
-  block-size: 100%;
+  flex: 1 1 auto;
+  min-block-size: 0;
   border: 0;
   background: var(--colors-surface);
+}
+.service-login-footer {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-md) var(--spacing-lg);
+  background: transparent;
+}
+.service-login-remember-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-xs) var(--spacing-xs) var(--spacing-xs) var(--spacing-sm);
+  background: var(--fill-hover);
+}
+.service-login-remember-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-inline-size: 0;
+  flex: 1 1 auto;
+}
+.service-login-remember-icon {
+  flex: none;
+  color: var(--colors-text-tertiary);
+}
+.service-login-remember-path {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.service-login-footer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  flex-wrap: wrap;
+}
+.service-login-settings-toggle {
+  margin-inline-start: calc(-1 * var(--spacing-sm));
+  padding-inline: var(--spacing-sm);
+  color: var(--colors-text-secondary);
+}
+.service-login-settings-collapse {
+  overflow: hidden;
+}
+.service-login-settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  padding-block-start: var(--spacing-xs);
+}
+.service-login-settings-row {
+  display: grid;
+  grid-template-columns: minmax(76px, calc(88px * var(--ui-font-scale, 1))) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--spacing-sm);
+  min-inline-size: 0;
+}
+.service-login-field-label {
+  white-space: nowrap;
+}
+.service-login-settings-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  padding-block-start: var(--spacing-xxs);
+}
+.service-login-feedback {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-xs);
+  min-inline-size: 0;
+  flex: 1 1 auto;
+}
+.service-login-feedback-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  block-size: var(--spacing-lg);
+}
+.service-login-feedback-icon[data-tone="danger"] {
+  color: var(--colors-danger);
+}
+.service-login-feedback-icon[data-tone="success"] {
+  color: var(--colors-success);
+}
+.service-login-feedback-text {
+  min-inline-size: 0;
+}
+.service-login-settings-save {
+  flex: none;
+  margin-inline-start: auto;
 }
 html:not([data-input-modality="keyboard"]) .service-login-dialog :is(button, a):is(:focus, :focus-visible) {
   outline: none;

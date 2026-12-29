@@ -384,12 +384,12 @@ test('[代理] proxy-auth-state：追踪/CSRF/同值 Set-Cookie 不触发 onAuth
   const baseService = {
     id: 'shop-web',
     origin: 'http://127.0.0.1:' + upstream.address().port,
-    proxyOrigin: 'http://shop-web.demo.localhost:47631',
+    proxyOrigin: 'http://shop-web.demo.localhost:47699',
     loggedInCookie: 'sid',
     shareCookies: true,
   };
-  const isolatedService = { ...baseService, proxyOrigin: 'http://b--vip.shop-web.demo.localhost:47631' };
-  const runtime = { canvasOrigin: 'http://localhost:47631', policy: {} };
+  const isolatedService = { ...baseService, proxyOrigin: 'http://b--vip.shop-web.demo.localhost:47699' };
+  const runtime = { canvasOrigin: 'http://localhost:47699', policy: {} };
   const proxyServer = http.createServer((req, res) => {
     const isIso = currentMode === 'isolated';
     proxyRequest(req, res, isIso ? isolatedService : baseService, runtime, {
@@ -431,4 +431,106 @@ test('[代理] proxy-auth-state：追踪/CSRF/同值 Set-Cookie 不触发 onAuth
     includeShared: false,
     meta: { boardId: 'vip-board', isolatedBoardId: 'vip-board' },
   });
+});
+
+test('[鉴权] proxy-auth-state：buildAuthStateConnectSrc 本机/公网双模式与 configHash 登录字段联动', () => {
+  const localRouting = proxyRuntime(
+    {
+      schema: SCHEMA_VERSION,
+      id: 'demo',
+      slug: 'demo',
+      services: [
+        { id: 'unconfigured', origin: 'http://127.0.0.1:5173', proxy: true },
+        { id: 'configured', origin: 'http://127.0.0.1:5174', proxy: true, loginPath: '/login', loggedInCookie: 'sid' },
+        { id: 'direct', origin: 'http://127.0.0.1:5175', proxy: false },
+        { id: 'locked', origin: 'http://127.0.0.1:5176', credentialMode: 'scenario-only' },
+        { id: 'seeded', origin: 'http://127.0.0.1:5177', defaultIdentity: 'tester' },
+      ],
+    },
+    'miyoo.localhost:47699',
+    [],
+    'demo',
+  );
+  const byId = new Map(localRouting.summary.services.map(s => [s.id, s]));
+  assert.equal(byId.get('unconfigured').visitorAuthCapable, true);
+  assert.equal(byId.get('configured').visitorAuthCapable, true);
+  assert.equal(byId.get('direct').visitorAuthCapable, false);
+  assert.equal(byId.get('locked').visitorAuthCapable, false);
+  assert.equal(byId.get('seeded').visitorAuthCapable, false);
+
+  assert.equal(
+    buildAuthStateConnectSrc(localRouting, { isPublicReview: false }),
+    `'self' ${byId.get('unconfigured').proxyOrigin} ${byId.get('configured').proxyOrigin}`,
+  );
+  assert.equal(
+    buildAuthStateConnectSrc(localRouting, { isPublicReview: true }),
+    `'self' ${byId.get('configured').proxyOrigin}`,
+  );
+  assert.equal(
+    buildAuthStateConnectSrc(localRouting),
+    `'self' ${byId.get('configured').proxyOrigin}`,
+    '省略 options 时默认 fail-closed',
+  );
+
+  // 公网评审响应绝不透出 visitorAuthCapable
+  const publicApi = buildCanvasApiResponse({
+    data: { canvas: { scenes: [] } },
+    routing: localRouting,
+    meta: { slug: 'demo', title: 'Demo' },
+    isPublicReview: true,
+    session: { role: 'viewer', viewerAuthorId: 'anon-1' },
+    sessionSecret: 'a-very-strong-test-secret-value-1234',
+  });
+  for (const svc of publicApi.runtime.services) {
+    assert.equal('visitorAuthCapable' in svc, false, '公网评审模式不得透出 visitorAuthCapable');
+  }
+
+  // configHash 须随 loginPath 与 loggedInCookie 变化
+  const hashOf = overrides => proxyRuntime(
+    {
+      schema: SCHEMA_VERSION,
+      id: 'demo',
+      slug: 'demo',
+      services: [{ id: 'app', origin: 'http://127.0.0.1:5173', ...overrides }],
+    },
+    'miyoo.localhost:47699',
+    [],
+    'demo',
+  ).summary.services[0].configHash;
+  const h0 = hashOf({});
+  const h1 = hashOf({ loginPath: '/login' });
+  const h2 = hashOf({ loginPath: '/login', loggedInCookie: 'sid' });
+  assert.notEqual(h0, h1);
+  assert.notEqual(h1, h2);
+});
+
+test('[鉴权] proxy-auth-state：仅配 loggedInCookie 未配 loginPath 时本机生效、公网仍返 null', () => {
+  const cookieOnly = { id: 'app', proxy: true, loggedInCookie: 'sid' };
+  assert.deepEqual(buildServiceLoginSummary(cookieOnly), { hasLoggedInCookieCheck: true });
+  assert.deepEqual(buildServiceLoginSummary({ ...cookieOnly, proxy: false }), {});
+  assert.deepEqual(buildServiceLoginSummary({ ...cookieOnly, upstreamType: 'static' }), {});
+  assert.deepEqual(buildServiceLoginSummary({ ...cookieOnly, credentialMode: 'scenario-only' }), {});
+  assert.deepEqual(buildServiceLoginSummary({ ...cookieOnly, defaultIdentity: 'tester' }), {});
+
+  const localRes = createMockResponse();
+  handleAuthStateRequest({ method: 'GET', headers: { cookie: 'sid=abc' } }, localRes, cookieOnly, baseRuntime, { isPublicReview: false });
+  assert.deepEqual(JSON.parse(localRes.snapshot().body), { ok: true, hasLoginCookie: true });
+
+  const localMiss = createMockResponse();
+  handleAuthStateRequest({ method: 'GET', headers: { cookie: 'other=1' } }, localMiss, cookieOnly, baseRuntime, { isPublicReview: false });
+  assert.deepEqual(JSON.parse(localMiss.snapshot().body), { ok: true, hasLoginCookie: false });
+
+  const publicRes = createMockResponse();
+  handleAuthStateRequest({ method: 'GET', headers: { cookie: 'sid=abc' } }, publicRes, cookieOnly, baseRuntime, { isPublicReview: true, publicSession: { role: 'viewer' } });
+  assert.deepEqual(JSON.parse(publicRes.snapshot().body), { ok: true, hasLoginCookie: null });
+
+  const routing = proxyRuntime(
+    { schema: SCHEMA_VERSION, id: 'demo', slug: 'demo', services: [{ id: 'app', origin: 'http://127.0.0.1:5173', loggedInCookie: 'sid' }] },
+    'miyoo.localhost:47699', [], 'demo',
+  );
+  const publicApi = buildCanvasApiResponse({
+    data: { canvas: { scenes: [] } }, routing, meta: { slug: 'demo', title: 'Demo' },
+    isPublicReview: true, session: { role: 'viewer', viewerAuthorId: 'anon-1' }, sessionSecret: 'a-very-strong-test-secret-value-1234',
+  });
+  assert.equal('hasLoggedInCookieCheck' in publicApi.runtime.services[0], false);
 });
