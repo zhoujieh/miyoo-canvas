@@ -131,7 +131,7 @@ export function UnifiedChangeSheet(/** @type {any} */ {
   const extraRef = useRef(/** @type {any} */ (null));
   const scrollInnerRef = useRef(/** @type {any} */ (null));
   const footerWrapRef = useRef(/** @type {any} */ (null));
-  useAnimatedPanelHeight(panelRef, [headerRef, extraRef, scrollInnerRef, footerWrapRef]);
+  useAnimatedPanelHeight(panelRef, [headerRef, extraRef, scrollInnerRef, footerWrapRef], { enabled: !embedded });
 
   const visibleItems = useMemo(() => {
     if (backlogOnly) return selectChangeSheetBacklogItems(state);
@@ -388,27 +388,17 @@ export function UnifiedChangeSheet(/** @type {any} */ {
     || footerActionNode,
   );
 
-  const mergedHeader = (
-    <header
-      ref={headerRef}
-      className="ui-panel-header change-sheet-header"
-      data-design-panel-header=""
-      data-picking={pickingTarget ? 'true' : undefined}>
-      <div className="ui-panel-heading">
-        <h2 className="ui-panel-title" data-testid="change-sheet-title">修改单</h2>
-      </div>
+  const clearActionButton = canClear ? (
+    <Tooltip content="清空内容" placement="below" alignment="center" hasHoverIndication={false}>
+      <ToolButton label="清空内容" icon="Trash2" size={16} data-testid="change-sheet-clear-btn" onClick={() => setConfirmClear(true)} />
+    </Tooltip>
+  ) : null;
+  const mergedHeader = (embedded && !clearActionButton) ? null : (
+    <header ref={headerRef} data-design-panel-header="" data-picking={pickingTarget ? 'true' : undefined}
+      className={embedded ? 'ui-panel-header change-sheet-header change-sheet-header--embedded' : 'ui-panel-header change-sheet-header'}>
+      {!embedded && <div className="ui-panel-heading"><h2 className="ui-panel-title" data-testid="change-sheet-title">修改单</h2></div>}
       <div className="ui-panel-actions change-sheet-header-actions">
-        {canClear && (
-          <Tooltip content="清空内容" placement="below" alignment="center" hasHoverIndication={false}>
-            <ToolButton
-              label="清空内容"
-              icon="Trash2"
-              size={16}
-              data-testid="change-sheet-clear-btn"
-              onClick={() => setConfirmClear(true)}
-            />
-          </Tooltip>
-        )}
+        {clearActionButton}
         {!embedded && onClose && <ToolButton label="关闭" icon="X" size={16} onClick={onClose} />}
       </div>
     </header>

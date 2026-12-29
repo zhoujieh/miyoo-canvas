@@ -34,6 +34,20 @@ test('[业务] #269 修改单悬浮浮层扣除左栏/工具条/Dock 宽度并�
   assert.equal(embeddedDecls.get('translate'), 'none');
   assert.equal(embeddedDecls.get('inline-size'), '100%');
   assert.equal(embeddedDecls.get('max-inline-size'), 'none');
+
+  // 内嵌修改单须被浮层阴影与毛玻璃规则从源头排除，且右栏容器禁止双滚动条
+  assert.ok(distCssHasRule(
+    /\.ui-panel:not\(dialog \.ui-panel,\.desktop-panel \.ui-panel,\.change-sheet-popover--embedded\)/,
+    /box-shadow:var\(--elevation-float\)/,
+  ), '浮层阴影选择器必须排除 .change-sheet-popover--embedded');
+  assert.ok(distCssHasRule(
+    /\.ui-panel:not\(dialog \.ui-panel,\.desktop-panel \.ui-panel,\.change-sheet-popover--embedded\)/,
+    /background-color:var\(--glass-surface\)/,
+  ), '浮层毛玻璃选择器必须排除 .change-sheet-popover--embedded');
+  assert.ok(distCssHasRule(
+    /\.workspace-right-tabpanel\[data-tab-kind="?changes"?\]/,
+    /overflow:hidden/,
+  ), 'changes 右栏容器须设置 overflow:hidden 避免双滚动条');
 });
 
 test('[业务] #270 SpotlightGuide 按象限智能选择弹出方向并对四边做视口安全钳位（含展开/收起/窄屏）', async () => {
