@@ -1,3 +1,4 @@
+// @ts-check
 import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { BRIDGE_COMMANDS, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 import { AppTabBar } from './app-tab-bar';
@@ -22,10 +23,10 @@ const DEPARTURE_FREEZE_TIMEOUT_MS = 800;
 const DEPARTURE_FETCH_BUDGET_MS = 450;
 
 const noopSubscribe = () => () => {};
-const useBridgeSelector = (bridges, selector) =>
+const useBridgeSelector = (/** @type {any} */ bridges, /** @type {any} */ selector) =>
   useSyncExternalStore(bridges?.subscribe ?? noopSubscribe, selector, selector);
 
-function LiveLayer({
+function LiveLayer(/** @type {any} */ {
   board, source, layer, index, isTop, isParked, exiting, stackActive, showTab, tabBar,
   activeTabId, display, interactive, mode, bridges, isPublicReview, snapshot, snapshotStatus, poster,
   fallback, onRetrySnapshot, onPosterError, onSelectTab, onClearExit,
@@ -52,7 +53,7 @@ function LiveLayer({
   const loadStatus = status;
   const layerFallback = index === 0 ? fallback : false;
   const failure = loadStatus === 'failed' && !layerFallback;
-  const handleStackEvent = useCallback(event => {
+  const handleStackEvent = useCallback((/** @type {any} */ event) => {
     // 首层返回边界对普通画板同样有效，不依赖页面栈是否启用。
     if (event.type === BRIDGE_PAGE_TYPES.BACK_BOUNDARY) {
       if (isTop) bridges.emitBackBoundary(board.id);
@@ -63,7 +64,7 @@ function LiveLayer({
     else if (event.type === BRIDGE_PAGE_TYPES.POP_PAGE) bridges.popPage(board.id);
   }, [isTop, stackActive, bridges, board.id, source]);
   const retry = () => {
-    setLiveAttempt(value => value + 1);
+    setLiveAttempt((/** @type {any} */ value) => value + 1);
     if (index === 0 && display === 'snapshot') onRetrySnapshot();
   };
   return (
@@ -76,7 +77,7 @@ function LiveLayer({
       data-stack-exiting={exiting ? 'true' : undefined}
       data-stack-parked={isParked ? 'true' : undefined}
       inert={!isTop}
-      onTransitionEnd={exiting ? event => {
+      onTransitionEnd={exiting ? (/** @type {any} */ event) => {
         if (event.target === event.currentTarget && event.propertyName === 'transform') onClearExit?.();
       } : undefined}
     >
@@ -134,21 +135,21 @@ function LiveLayer({
   );
 }
 
-export function LiveContent({
+export function LiveContent(/** @type {any} */ {
   board, source, display, interactive, mode, bridges, isPublicReview, tabBar, stackActive,
   selected = false, visible = undefined, curtainRetryNonce = 0, suppressFailureOverlay = false, onFrameStatus = null,
   effectiveSafeAreaMode = 'cover', declaredSafeAreaMode = 'auto',
 }) {
   const [attempt, setAttempt] = useState(0);
   const [liveAttempt, setLiveAttempt] = useState(0);
-  const [localSnapshot, setLocalSnapshot] = useState(null);
+  const [localSnapshot, setLocalSnapshot] = useState(/** @type {any} */ (null));
   const [snapshotStatus, setSnapshotStatus] = useState(isPublicReview ? 'empty' : 'loading');
   const [refreshing, setRefreshing] = useState(false);
   const [posterBroken, setPosterBroken] = useState(false);
   const refresh = useRef(false);
   const pendingRefreshRef = useRef(false);
-  const image = useRef(null);
-  const schedulerRef = useRef(null);
+  const image = useRef(/** @type {any} */ (null));
+  const schedulerRef = useRef(/** @type {any} */ (null));
   const captureSeqRef = useRef(0);
   const adoptedSeqRef = useRef(0);
   const warm = display === 'warm';
@@ -171,7 +172,7 @@ export function LiveContent({
   const poster = board.poster && !posterBroken ? imageUrl(board.poster) : null;
   useEffect(() => setPosterBroken(false), [board.poster]);
   const stack = useAppStackState(bridges, board.id);
-  const pages = useContext(PageRecovery);
+  const pages = /** @type {any} */ (useContext(PageRecovery));
   const entry = stack?.layers.at(-1)?.url ?? source.url;
   const basePage = matchesSnapshot(source, entry, pages?.get(stack?.activeLayerId));
   const hideDeviceNotch = useSyncExternalStore(
@@ -243,11 +244,11 @@ export function LiveContent({
         adoptedSeq: adoptedSeqRef.current, hasCurrentImage: Boolean(image.current), cancelled,
       });
       setHydratingPersistent(true);
-      void bridges.loadPersistentSnapshot(snapshotKey).then(async loaded => {
+      void bridges.loadPersistentSnapshot(snapshotKey).then(async (/** @type {any} */ loaded) => {
         if (!loaded?.blob || !canAdopt()) return;
         await decodeAndCommitSnapshotBlob(loaded.blob, {
           canCommit: canAdopt,
-          commit: url => {
+          commit: (/** @type {any} */ url) => {
             const ok = bridges.setSnapshot
               ? bridges.setSnapshot(snapshotKey, url, { capturedAt: loaded.capturedAt, quality: loaded.quality, persist: false })
               : true;
@@ -259,7 +260,10 @@ export function LiveContent({
             return true;
           },
         });
-      }).catch(() => {}).finally(() => {
+      }).then(
+        () => undefined,
+        () => undefined,
+      ).finally(() => {
         if (!cancelled && activeCaptureKeyRef.current === activeKey) setHydratingPersistent(false);
       });
     } else {
@@ -279,6 +283,8 @@ export function LiveContent({
   useLayoutEffect(() => {
     if (effectiveLive) bridges?.markLoadedLive?.(snapshotKey);
   }, [bridges, effectiveLive, snapshotKey]);
+  const effectiveWarmRef = useRef(effectiveWarm);
+  effectiveWarmRef.current = effectiveWarm;
   useEffect(() => {
     if (!canCaptureLive || !frameReady || !canCaptureNow || !frameCanCapture) {
       schedulerRef.current?.dispose();
@@ -286,7 +292,7 @@ export function LiveContent({
       return undefined;
     }
     const activeKey = `${snapshotKey}\0${snapshotRevision}\0${snapshotEpoch}`;
-    const doFreeze = async (_rev, { departure = false } = {}) => {
+    const doFreeze = async (/** @type {any} */ _rev, /** @type {any} */ { departure = false } = {}) => {
       const frame = bridges?.get?.(board.id);
       if (!frame?.ready || frame.canCaptureSnapshot === false || !basePageRef.current || activeCaptureKeyRef.current !== activeKey) {
         return false;
@@ -295,7 +301,7 @@ export function LiveContent({
       const payload = departure
         ? { scale: snapshotScale, fetchBudgetMs: DEPARTURE_FETCH_BUDGET_MS }
         : { scale: snapshotScale };
-      const frozen = await frame.request(BRIDGE_COMMANDS.CAPTURE_SNAPSHOT, payload, timeoutMs).catch(() => null);
+      const frozen = await frame.request(BRIDGE_COMMANDS.CAPTURE_SNAPSHOT, payload, timeoutMs).then((/** @type {any} */ v) => v, () => null);
       if (!frozen || activeCaptureKeyRef.current !== activeKey || !basePageRef.current) {
         return false;
       }
@@ -313,14 +319,14 @@ export function LiveContent({
       return false;
     };
     const scheduler = createSnapshotCaptureScheduler({
-      mode: effectiveWarm ? 'warm' : 'live',
+      mode: effectiveWarmRef.current ? 'warm' : 'live',
       shouldRecaptureOnResource: () => bridges?.getSnapshotQuality?.(snapshotKey) !== 'good',
       capture: doFreeze,
     });
     schedulerRef.current = scheduler;
     scheduler.markDirty('initial');
     const frame = bridges?.get?.(board.id);
-    const unsubscribe = frame?.subscribeContentChange?.(reason => scheduler.markDirty(reason));
+    const unsubscribe = frame?.subscribeContentChange?.((/** @type {any} */ reason) => scheduler.markDirty(reason));
     return () => {
       unsubscribe?.();
       scheduler.dispose();
@@ -393,7 +399,7 @@ export function LiveContent({
     const activeKey = `${snapshotKey}\0${snapshotRevision}\0${snapshotEpoch}`;
     const { useCacheOnly, startDeadline, initialStatus, forceRefresh } = plan;
     const controller = new AbortController();
-    setSnapshotStatus(initialStatus);
+    setSnapshotStatus(/** @type {any} */ (initialStatus));
     const params = new URLSearchParams({ id: board.id, hideDeviceNotch: hideDeviceNotch ? '1' : '0' });
     if (useCacheOnly) params.set('cached', '1');
     else if (forceRefresh) params.set('refresh', '1');
@@ -414,10 +420,10 @@ export function LiveContent({
       onStatus: setSnapshotStatus,
       onTimeout: () => controller.abort(),
       onEmpty: () => { if (!prefetch && !isQueued) setSnapshotStatus('empty'); },
-      onBlob: async (blob, signal) => {
+      onBlob: async (/** @type {any} */ blob, /** @type {any} */ signal) => {
         await decodeAndCommitSnapshotBlob(blob, {
           canCommit: () => !signal.aborted && activeCaptureKeyRef.current === activeKey,
-          commit: url => {
+          commit: (/** @type {any} */ url) => {
             const ok = bridges?.setSnapshot
               ? bridges.setSnapshot(snapshotKey, url, { blob, capturedAt: Date.now(), quality: 'good' })
               : true;
@@ -435,7 +441,7 @@ export function LiveContent({
       stopTimers();
       controller.abort();
     };
-  }, [display, effectiveLive, isPublicReview, board.id, bridges, cached, hasControllerSnapshots, snapshotKey, snapshotRevision, snapshotEpoch, attempt, basePage, hydratingPersistent]);
+  }, [display, effectiveLive, isPublicReview, board.id, bridges, cached, hasControllerSnapshots, snapshotKey, snapshotRevision, snapshotEpoch, attempt, basePage, hydratingPersistent, hideDeviceNotch]);
 
   useLayoutEffect(() => {
     if (appContainer) bridges.syncStack(board.id, source.url, tabBar, stackActive);
@@ -454,7 +460,7 @@ export function LiveContent({
     bridges?.clearLoadedLive?.(snapshotKey);
     refresh.current = true;
     setRefreshing(true);
-    setAttempt(value => value + 1);
+    setAttempt((/** @type {any} */ value) => value + 1);
   };
 
   // 无法验证路由或设备上下文时保留设备底色，不发起错误的入口请求，也不显示旧海报。
@@ -493,7 +499,7 @@ export function LiveContent({
     }
     return (
       <div className="device-stack">
-        {mounted.map(({ layer, index, exiting }) => {
+        {mounted.map((/** @type {any} */ { layer, index, exiting }) => {
           const isTop = !exiting && index === activeStack.layers.length - 1;
           const isParked = !exiting && index < activeStack.layers.length - 2;
           const showTab = index === 0 && Boolean(tabBar);
@@ -522,7 +528,7 @@ export function LiveContent({
               fallback={fallback}
               onRetrySnapshot={retrySnapshot}
               onPosterError={() => setPosterBroken(true)}
-              onSelectTab={item => bridges.selectTab(board.id, item, source)}
+              onSelectTab={(/** @type {any} */ item) => bridges.selectTab(board.id, item, source)}
               onClearExit={() => bridges.clearExit(board.id)}
               effectiveSafeAreaMode={effectiveSafeAreaMode}
               declaredSafeAreaMode={declaredSafeAreaMode}
@@ -536,7 +542,7 @@ export function LiveContent({
   const ready = effectiveLive && status === 'ready' && !(effectiveWarm && snapshot);
   const loadStatus = live ? status : effectiveSnapshotStatus;
   const failure = !suppressFailureOverlay && (live || display === 'snapshot') && loadStatus === 'failed' && !fallback;
-  const retry = () => { if (live) setLiveAttempt(value => value + 1); else retrySnapshot(); };
+  const retry = () => { if (live) setLiveAttempt((/** @type {any} */ value) => value + 1); else retrySnapshot(); };
   return <>
     {effectiveLive && <LiveFrame key={`${liveAttempt}:${curtainRetryNonce}`} board={board} source={source} interactive={interactive && !flushing} mode={mode} bridges={bridges}
       hidden={!ready} onStatus={liveStatus} deviceSafeArea={deviceSafeArea}

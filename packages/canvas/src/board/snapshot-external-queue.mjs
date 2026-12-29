@@ -1,3 +1,4 @@
+// @ts-check
 import {
   fontMimeFor,
   MAX_SNAPSHOT_FONT_BYTES,
@@ -21,24 +22,24 @@ export const DEFAULT_EXTERNAL_QUEUE_CONCURRENCY = 3;
 const MAX_ASSET_CSS_CHARS = 2 * 1024 * 1024;
 const MAX_ASSET_FONT_RESPONSE_BYTES = 1024 * 1024;
 
-export function resolveSnapshotTaskPriority({ selected = false, visible = false } = {}) {
+export function resolveSnapshotTaskPriority(/** @type {any} */ { selected = false, visible = false } = {}) {
   if (selected) return SNAPSHOT_PRIORITIES.SELECTED;
   if (visible) return SNAPSHOT_PRIORITIES.VISIBLE;
   return SNAPSHOT_PRIORITIES.OTHER;
 }
 
-function createSessionLruCache({ limit = 128 } = {}) {
+function createSessionLruCache(/** @type {any} */ { limit = 128 } = {}) {
   const entries = new Map();
   return {
     get size() { return entries.size; },
-    get(key) {
+    get(/** @type {any} */ key) {
       if (!entries.has(key)) return undefined;
       const value = entries.get(key);
       entries.delete(key);
       entries.set(key, value);
       return value;
     },
-    set(key, value) {
+    set(/** @type {any} */ key, /** @type {any} */ value) {
       if (!key || value === undefined) return;
       entries.delete(key);
       entries.set(key, value);
@@ -52,7 +53,7 @@ function createSessionLruCache({ limit = 128 } = {}) {
   };
 }
 
-function encodeBytesToBase64(bytes) {
+function encodeBytesToBase64(/** @type {any} */ bytes) {
   const chunkSize = 8192;
   let binary = '';
   for (let i = 0; i < bytes.length; i += chunkSize) {
@@ -62,7 +63,7 @@ function encodeBytesToBase64(bytes) {
   return btoa(binary);
 }
 
-function buildRequestHeaders(pageToken) {
+function buildRequestHeaders(/** @type {any} */ pageToken) {
   if (typeof pageToken === 'string' && pageToken) {
     return { 'Content-Type': 'application/json', 'X-Miyoo-Page-Token': pageToken };
   }
@@ -77,12 +78,12 @@ function buildRequestHeaders(pageToken) {
  * - 引用计数取消：单个调用方取消立即脱离，仅当所有等待方均取消时才中断底层网络请求；
  * - 缓存：图片 256 项 / 30 分钟，CSS 与字体按会话 LRU；公网模式按 scope（viewerScope）隔离。
  */
-export function createSnapshotExternalQueue({
+export function createSnapshotExternalQueue(/** @type {any} */ {
   concurrency = DEFAULT_EXTERNAL_QUEUE_CONCURRENCY,
   imageCache = null,
   cssCacheLimit = 128,
   fontCacheLimit = 128,
-  fetchFn = (...args) => fetch(...args),
+  fetchFn = (/** @type {any[]} */ ...args) => /** @type {any} */ (fetch)(...args),
   blobToDataUrl = defaultBlobToDataUrl,
   imageEndpoint = () => projectUrl('/api/snapshot-image'),
   assetEndpoint = () => projectUrl('/api/snapshot-asset'),
@@ -95,20 +96,21 @@ export function createSnapshotExternalQueue({
   const cssCache = createSessionLruCache({ limit: cssCacheLimit });
   const fontCache = createSessionLruCache({ limit: fontCacheLimit });
   const inflight = new Map();
+  /** @type {any[]} */
   const pending = [];
   let active = 0;
   let nextSeq = 0;
 
-  const rankOf = (priority, visible) => {
+  const rankOf = (/** @type {any} */ priority, /** @type {any} */ visible) => {
     const p = Number.isFinite(priority) ? priority : SNAPSHOT_PRIORITIES.VISIBLE;
     return p * 2 + (visible === false ? 1 : 0);
   };
 
   function sortPending() {
-    pending.sort((a, b) => a.rank - b.rank || a.seq - b.seq);
+    pending.sort((/** @type {any} */ a, /** @type {any} */ b) => a.rank - b.rank || a.seq - b.seq);
   }
 
-  function removePending(job) {
+  function removePending(/** @type {any} */ job) {
     const idx = pending.indexOf(job);
     if (idx !== -1) pending.splice(idx, 1);
   }
@@ -134,7 +136,7 @@ export function createSnapshotExternalQueue({
       Promise.resolve()
         .then(() => job.execute(job.controller.signal))
         .then(
-          result => {
+          (/** @type {any} */ result) => {
             release();
             if (job.cancelled) return;
             for (const waiter of [...job.waiters]) waiter.finish(result);
@@ -150,7 +152,7 @@ export function createSnapshotExternalQueue({
     }
   }
 
-  function enqueueShared(dedupKey, execute, { priority = SNAPSHOT_PRIORITIES.VISIBLE, visible = true, signal = null } = {}) {
+  function enqueueShared(/** @type {any} */ dedupKey, /** @type {any} */ execute, /** @type {any} */ { priority = SNAPSHOT_PRIORITIES.VISIBLE, visible = true, signal = null } = {}) {
     if (signal?.aborted) return Promise.resolve({ aborted: true });
     const rank = rankOf(priority, visible);
     let job = inflight.get(dedupKey);
@@ -174,11 +176,11 @@ export function createSnapshotExternalQueue({
       sortPending();
     }
 
-    return new Promise(resolve => {
+    return new Promise((/** @type {any} */ resolve) => {
       let settled = false;
       const waiter = {
         onAbort: null,
-        finish(value) {
+        finish(/** @type {any} */ value) {
           if (settled) return;
           settled = true;
           if (signal && waiter.onAbort) {
@@ -189,7 +191,7 @@ export function createSnapshotExternalQueue({
         },
       };
       if (signal) {
-        waiter.onAbort = () => {
+        /** @type {any} */ (waiter).onAbort = () => {
           job.waiters.delete(waiter);
           waiter.finish({ aborted: true });
           if (job.waiters.size === 0 && !job.cancelled) {
@@ -210,10 +212,10 @@ export function createSnapshotExternalQueue({
     });
   }
 
-  const scopedKey = (scope, url) => (scope ? `${scope}\0${url}` : url);
-  const resolveUrl = target => (typeof target === 'function' ? target() : target);
+  const scopedKey = (/** @type {any} */ scope, /** @type {any} */ url) => (scope ? `${scope}\0${url}` : url);
+  const resolveUrl = (/** @type {any} */ target) => (typeof target === 'function' ? target() : target);
 
-  async function fetchImage({
+  async function fetchImage(/** @type {any} */ {
     boardId, url, priority = SNAPSHOT_PRIORITIES.VISIBLE, visible = true, signal = null,
     scope = '', endpoint = imageEndpoint, pageToken, decodeBlob = blobToDataUrl, doFetch = fetchFn, cache = images,
   } = {}) {
@@ -224,7 +226,7 @@ export function createSnapshotExternalQueue({
     if (cached && VALID_DATA_IMAGE_RE.test(cached)) return { ok: true, dataUrl: cached, cached: true };
     const targetEndpoint = resolveUrl(endpoint);
     if (!targetEndpoint || typeof doFetch !== 'function') return { ok: false, dataUrl: TRANSPARENT_PIXEL };
-    const result = await enqueueShared(`img\0${cacheKey}`, async sharedSignal => {
+    const result = await enqueueShared(`img\0${cacheKey}`, async (/** @type {any} */ sharedSignal) => {
       const response = await doFetch(targetEndpoint, {
         method: 'POST', credentials: 'same-origin', signal: sharedSignal,
         headers: buildRequestHeaders(pageToken), body: JSON.stringify({ boardId, url }),
@@ -243,7 +245,7 @@ export function createSnapshotExternalQueue({
     return result;
   }
 
-  async function fetchCss({
+  async function fetchCss(/** @type {any} */ {
     boardId, url, priority = SNAPSHOT_PRIORITIES.VISIBLE, visible = true, signal = null,
     scope = '', endpoint = assetEndpoint, pageToken, doFetch = fetchFn,
   } = {}) {
@@ -254,7 +256,7 @@ export function createSnapshotExternalQueue({
     if (typeof cached === 'string') return { ok: true, css: cached, cached: true };
     const targetEndpoint = resolveUrl(endpoint);
     if (!targetEndpoint || typeof doFetch !== 'function') return { ok: false, css: null };
-    const result = await enqueueShared(`css\0${cacheKey}`, async sharedSignal => {
+    const result = await enqueueShared(`css\0${cacheKey}`, async (/** @type {any} */ sharedSignal) => {
       const response = await doFetch(targetEndpoint, {
         method: 'POST', credentials: 'same-origin', signal: sharedSignal,
         headers: buildRequestHeaders(pageToken), body: JSON.stringify({ boardId, url, kind: 'css' }),
@@ -271,7 +273,7 @@ export function createSnapshotExternalQueue({
     return result;
   }
 
-  async function fetchFont({
+  async function fetchFont(/** @type {any} */ {
     boardId, url, priority = SNAPSHOT_PRIORITIES.VISIBLE, visible = true, signal = null,
     scope = '', endpoint = assetEndpoint, pageToken, doFetch = fetchFn,
   } = {}) {
@@ -282,7 +284,7 @@ export function createSnapshotExternalQueue({
     if (cached) return { ...cached, cached: true };
     const targetEndpoint = resolveUrl(endpoint);
     if (!targetEndpoint || typeof doFetch !== 'function') return { ok: false, dataUrl: null };
-    const result = await enqueueShared(`font\0${cacheKey}`, async sharedSignal => {
+    const result = await enqueueShared(`font\0${cacheKey}`, async (/** @type {any} */ sharedSignal) => {
       const response = await doFetch(targetEndpoint, {
         method: 'POST', credentials: 'same-origin', signal: sharedSignal,
         headers: buildRequestHeaders(pageToken), body: JSON.stringify({ boardId, url, kind: 'font' }),

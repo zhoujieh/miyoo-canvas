@@ -1,3 +1,4 @@
+// @ts-check
 import React from 'react';
 import { resolveMiniappCapsuleState } from './surface-drivers.mjs';
 import './surface-chrome.css';
@@ -6,13 +7,13 @@ import './surface-chrome.css';
  * 小程序右上角官方胶囊按钮安全禁区轮廓与控件遮挡碰撞告警角标。
  * 全部外观通过 `.device-miniapp-*` 与 `tokens.css` 语义变量驱动，零硬编码色值。
  */
-export function MiniappCapsuleOverlay({ board, viewport = null, device = undefined, service = null }) {
+export function MiniappCapsuleOverlay(/** @type {any} */ { board, viewport = null, device = undefined, service = null }) {
   const state = resolveMiniappCapsuleState(board, { viewport, device, service });
   if (!state.enabled || !state.rect) return null;
 
   const { rect, collisions, hasCollision, collisionCount } = state;
   const collisionLabel = hasCollision
-    ? `胶囊禁区遮挡 ${collisionCount} 个控件：${collisions.slice(0, 3).map(item => item.text || item.nodeId).join('、')}`
+    ? `胶囊禁区遮挡 ${collisionCount} 个控件：${collisions.slice(0, 3).map((/** @type {any} */ item) => item.text || item.nodeId).join('、')}`
     : '小程序右上角胶囊安全禁区';
 
   const badgeTop = rect.y + rect.h + 4;

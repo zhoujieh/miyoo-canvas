@@ -1,3 +1,4 @@
+// @ts-check
 /** @public */
 export {
   categoryForDevice,
@@ -15,13 +16,13 @@ export {
   resolveEffectiveDefaults,
 } from '@miyoo/schema/layout';
 
-export function parseStatusBarColor(value) {
+export function parseStatusBarColor(/** @type {any} */ value) {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
   const short = /^#([0-9a-f]{3})$/i.exec(trimmed);
   if (short) {
-    const [r, g, b] = short[1].split('').map(c => parseInt(c + c, 16));
-    return { hex: '#' + short[1].split('').map(c => c + c).join('').toLowerCase(), rgb: [r, g, b] };
+    const [r, g, b] = short[1].split('').map((/** @type {any} */ c) => parseInt(c + c, 16));
+    return { hex: '#' + short[1].split('').map((/** @type {any} */ c) => c + c).join('').toLowerCase(), rgb: [r, g, b] };
   }
   const full = /^#([0-9a-f]{6})$/i.exec(trimmed);
   if (!full) return null;
@@ -32,8 +33,8 @@ export function parseStatusBarColor(value) {
   };
 }
 
-export function contrastTone(rgb) {
-  const lin = c => {
+export function contrastTone(/** @type {any} */ rgb) {
+  const lin = (/** @type {any} */ c) => {
     const s = c / 255;
     return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
   };

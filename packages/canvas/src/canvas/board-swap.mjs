@@ -1,9 +1,10 @@
+// @ts-check
 import { boardHeadingHeight } from './canvas-guides.mjs';
 
 const TWO_BOARD_HYSTERESIS = 8;
 const MULTI_BOARD_HYSTERESIS = 12;
 
-function pointInSlot(point, slot) {
+function pointInSlot(/** @type {any} */ point, /** @type {any} */ slot) {
   return (
     point.x >= slot.x &&
     point.x <= slot.x + slot.w &&
@@ -16,9 +17,9 @@ function pointInSlot(point, slot) {
  * 将选中的画板按视觉阅读序（行优先，行内按中心 X 升序）聚类并排序。
  * 同一行判定：与当前行纵向范围有明显交叠（>= min(rowH, h) * 0.35）或中心 Y 差值 <= min(rowH, h) * 0.5。
  */
-export function sortBoardsReadingOrder(boards) {
+export function sortBoardsReadingOrder(/** @type {any} */ boards) {
   if (!Array.isArray(boards) || !boards.length) return { ordered: [], rows: [] };
-  const sortedByY = [...boards].sort((a, b) => {
+  const sortedByY = [...boards].sort((/** @type {any} */ a, /** @type {any} */ b) => {
     const cyDiff = (a.y + a.h / 2) - (b.y + b.h / 2);
     if (Math.abs(cyDiff) > 1) return cyDiff;
     if (a.y !== b.y) return a.y - b.y;
@@ -44,8 +45,8 @@ export function sortBoardsReadingOrder(boards) {
       matched.top = Math.min(matched.top, bTop);
       matched.bottom = Math.max(matched.bottom, bBottom);
       const count = matched.items.length;
-      matched.avgH = matched.items.reduce((sum, item) => sum + item.h, 0) / count;
-      matched.avgCy = matched.items.reduce((sum, item) => sum + item.y + item.h / 2, 0) / count;
+      matched.avgH = matched.items.reduce((/** @type {any} */ sum, /** @type {any} */ item) => sum + item.h, 0) / count;
+      matched.avgCy = matched.items.reduce((/** @type {any} */ sum, /** @type {any} */ item) => sum + item.y + item.h / 2, 0) / count;
     } else {
       rawRows.push({
         items: [board],
@@ -57,11 +58,11 @@ export function sortBoardsReadingOrder(boards) {
     }
   }
 
-  rawRows.sort((a, b) => a.top - b.top);
+  rawRows.sort((/** @type {any} */ a, /** @type {any} */ b) => a.top - b.top);
   const rows = [];
   const ordered = [];
   for (let r = 0; r < rawRows.length; r++) {
-    const items = rawRows[r].items.sort((a, b) => {
+    const items = rawRows[r].items.sort((/** @type {any} */ a, /** @type {any} */ b) => {
       const cxDiff = (a.x + a.w / 2) - (b.x + b.w / 2);
       if (Math.abs(cxDiff) > 1) return cxDiff;
       return a.x - b.x || String(a.id).localeCompare(String(b.id));
@@ -70,16 +71,18 @@ export function sortBoardsReadingOrder(boards) {
     for (let i = 0; i < items.length - 1; i++) {
       colGaps.push(items[i + 1].x - (items[i].x + items[i].w));
     }
-    const rowTop = Math.min(...items.map(item => item.y));
-    const rowBottom = Math.max(...items.map(item => item.y + item.h));
-    rows.push({
+    const rowTop = Math.min(...items.map((/** @type {any} */ item) => item.y));
+    const rowBottom = Math.max(...items.map((/** @type {any} */ item) => item.y + item.h));
+    /** @type {any} */
+    const row = {
       startIndex: ordered.length,
       count: items.length,
       startX: items[0].x,
       topY: rowTop,
       bottomY: rowBottom,
       colGaps,
-    });
+    };
+    rows.push(row);
     ordered.push(...items);
   }
 
@@ -93,16 +96,16 @@ export function sortBoardsReadingOrder(boards) {
 /**
  * 创建多选画板换位会话（>= 2 块画板）。
  */
-export function createSwapSession(boards, activeId) {
+export function createSwapSession(/** @type {any} */ boards, /** @type {any} */ activeId) {
   if (!Array.isArray(boards) || boards.length < 2) return null;
   const { ordered, rows } = sortBoardsReadingOrder(boards);
-  const initialOrder = ordered.map(item => item.id);
+  const initialOrder = ordered.map((/** @type {any} */ item) => item.id);
   const initialIndex = initialOrder.indexOf(activeId);
   if (initialIndex < 0) return null;
 
   const first = ordered[0];
-  const uniformSize = ordered.every(item => item.w === first.w && item.h === first.h);
-  const slots = ordered.map(item => ({
+  const uniformSize = ordered.every((/** @type {any} */ item) => item.w === first.w && item.h === first.h);
+  const slots = ordered.map((/** @type {any} */ item) => ({
     x: item.x,
     y: item.y,
     w: item.w,
@@ -110,8 +113,8 @@ export function createSwapSession(boards, activeId) {
     cx: item.x + item.w / 2,
     cy: item.y + item.h / 2,
   }));
-  const boardsById = new Map(ordered.map(item => [item.id, item]));
-  const beforeWorldById = Object.fromEntries(ordered.map(item => [item.id, { x: item.x, y: item.y }]));
+  const boardsById = new Map(ordered.map((/** @type {any} */ item) => [item.id, item]));
+  const beforeWorldById = Object.fromEntries(ordered.map((/** @type {any} */ item) => [item.id, { x: item.x, y: item.y }]));
 
   return {
     activeId,
@@ -131,7 +134,7 @@ export function createSwapSession(boards, activeId) {
  * - 2 块画板：进入对方槽位区域，或沿两槽位连线越过中心中点（含滞回防抖）时直接互换；
  * - 3+ 块画板：优先命中槽位矩形（重叠时取最近中心），否则按最近槽位中心距离（含滞回防抖）切换。
  */
-export function resolveSwapTargetIndex(session, activeCenter, currentIndex = session?.initialIndex ?? 0) {
+export function resolveSwapTargetIndex(/** @type {any} */ session, /** @type {any} */ activeCenter, /** @type {any} */ currentIndex = session?.initialIndex ?? 0) {
   if (!session || !activeCenter || session.slots.length < 2) return currentIndex;
   const { slots, initialIndex } = session;
 
@@ -189,22 +192,22 @@ export function resolveSwapTargetIndex(session, activeCenter, currentIndex = ses
 /**
  * 按初始阅读序将 activeId 插入目标槽位下标，其余画板顺次前移/后移。
  */
-export function reorderSwapIds(initialOrder, activeId, targetIndex) {
+export function reorderSwapIds(/** @type {any} */ initialOrder, /** @type {any} */ activeId, /** @type {any} */ targetIndex) {
   if (!Array.isArray(initialOrder) || !initialOrder.length) return [];
-  const rest = initialOrder.filter(id => id !== activeId);
+  const rest = initialOrder.filter((/** @type {any} */ id) => id !== activeId);
   const clamped = Math.max(0, Math.min(rest.length, targetIndex));
   const next = [...rest];
   next.splice(clamped, 0, activeId);
   return next;
 }
 
-export function isSwapOrderChanged(initialOrder, nextOrder) {
+export function isSwapOrderChanged(/** @type {any} */ initialOrder, /** @type {any} */ nextOrder) {
   if (!Array.isArray(initialOrder) || !Array.isArray(nextOrder)) return false;
   if (initialOrder.length !== nextOrder.length) return true;
-  return initialOrder.some((id, index) => id !== nextOrder[index]);
+  return initialOrder.some((/** @type {any} */ id, /** @type {any} */ index) => id !== nextOrder[index]);
 }
 
-function rectsOverlap(a, b) {
+function rectsOverlap(/** @type {any} */ a, /** @type {any} */ b) {
   return (
     a.x < b.x + b.w &&
     a.x + a.w > b.x &&
@@ -213,7 +216,7 @@ function rectsOverlap(a, b) {
   );
 }
 
-function hasAnyOverlap(rects) {
+function hasAnyOverlap(/** @type {any} */ rects) {
   for (let i = 0; i < rects.length; i++) {
     for (let j = i + 1; j < rects.length; j++) {
       if (rectsOverlap(rects[i], rects[j])) return true;
@@ -227,15 +230,15 @@ function hasAnyOverlap(rects) {
  * - 同尺寸画板严格对齐原槽位左上角；
  * - 异尺寸画板优先对齐原槽位左上角，若会导致重叠则按初始行列间距自然顺移，保持原宽高且不重叠。
  */
-export function computeSwapSlotPositions(session, order) {
+export function computeSwapSlotPositions(/** @type {any} */ session, /** @type {any} */ order) {
   if (!session || !Array.isArray(order) || order.length !== session.slots.length) return {};
   if (!isSwapOrderChanged(session.initialOrder, order)) {
     return Object.fromEntries(
-      order.map(id => [id, { ...session.beforeWorldById[id] }]),
+      order.map((/** @type {any} */ id) => [id, { ...session.beforeWorldById[id] }]),
     );
   }
 
-  const direct = {};
+  const direct = /** @type {Record<string, any>} */ ({});
   const directRects = [];
   for (let i = 0; i < order.length; i++) {
     const id = order[i];
@@ -251,7 +254,7 @@ export function computeSwapSlotPositions(session, order) {
   }
 
   // 异尺寸按槽位左上角摆放发生重叠时：沿初始行结构保留原有列间距与行间距自然顺移。
-  const positions = {};
+  const positions = /** @type {Record<string, any>} */ ({});
   let cursorY = session.rows[0]?.topY ?? 0;
   for (let r = 0; r < session.rows.length; r++) {
     const row = session.rows[r];

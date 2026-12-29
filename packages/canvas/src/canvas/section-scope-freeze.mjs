@@ -1,3 +1,4 @@
+// @ts-check
 import { nodeRectOf } from '@miyoo/schema/layout';
 
 /**
@@ -14,7 +15,7 @@ const sessionOriginParents = new Map();
  * - 新格式为固定属性名对象数组 `[{ id, parent }]`（避免动态画板 ID 作为 JSON key 触发凭据校验）；
  * - 兼容读取旧版 `{ [sceneId]: pageId }` 对象格式。
  */
-export function readPersistedOriginParents(groupItem = null) {
+export function readPersistedOriginParents(/** @type {any} */ groupItem = null) {
   const map = new Map();
   const persisted = groupItem?.[ORIGIN_PARENTS_FIELD];
   if (Array.isArray(persisted)) {
@@ -36,15 +37,15 @@ export function readPersistedOriginParents(groupItem = null) {
 /**
  * 将原页面归属 Map 序列化为固定属性名的对象数组 `[{ id, parent }]`（空映射返回 null 以便删键）。
  */
-export function serializeOriginParents(map) {
+export function serializeOriginParents(/** @type {any} */ map) {
   if (!map || !(map instanceof Map) || map.size === 0) return null;
   return [...map.entries()]
-    .filter(([id, parent]) => typeof id === 'string' && typeof parent === 'string' && id && parent)
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([id, parent]) => ({ id, parent }));
+    .filter((/** @type {any} */ [id, parent]) => typeof id === 'string' && typeof parent === 'string' && id && parent)
+    .sort((/** @type {any} */ [a], /** @type {any} */ [b]) => a.localeCompare(b))
+    .map((/** @type {any} */ [id, parent]) => ({ id, parent }));
 }
 
-export function readOriginParentMap(groupId, groupItem = null) {
+export function readOriginParentMap(/** @type {any} */ groupId, /** @type {any} */ groupItem = null) {
   const merged = readPersistedOriginParents(groupItem);
   const runtime = sessionOriginParents.get(groupId);
   if (runtime) {
@@ -58,10 +59,10 @@ export function readOriginParentMap(groupId, groupItem = null) {
 /**
  * 根据 reparentScenes 迁移列表计算各 Section 需要持久化的 `x-origin-parents` 增量补丁（对象数组或 null）。
  */
-export function planReparentOriginUpdates({ moves, sceneById, groupsById, pageIdSet, same }) {
+export function planReparentOriginUpdates(/** @type {any} */ { moves, sceneById, groupsById, pageIdSet, same }) {
   const pendingOriginOps = [];
   const originMapByGroup = new Map();
-  const ensureOriginMap = groupId => {
+  const ensureOriginMap = (/** @type {any} */ groupId) => {
     let map = originMapByGroup.get(groupId);
     if (!map) {
       map = readOriginParentMap(groupId, groupsById.get(groupId));
@@ -105,14 +106,14 @@ export function planReparentOriginUpdates({ moves, sceneById, groupsById, pageId
   return { originGroupUpdates, pendingOriginOps };
 }
 
-export function deleteSessionOriginParent(groupId, sceneId) {
+export function deleteSessionOriginParent(/** @type {any} */ groupId, /** @type {any} */ sceneId) {
   const map = sessionOriginParents.get(groupId);
   if (!map) return;
   map.delete(sceneId);
   if (!map.size) sessionOriginParents.delete(groupId);
 }
 
-export function clearSessionOriginParents(groupId) {
+export function clearSessionOriginParents(/** @type {any} */ groupId) {
   if (groupId === undefined) {
     sessionOriginParents.clear();
     return;
@@ -120,7 +121,7 @@ export function clearSessionOriginParents(groupId) {
   sessionOriginParents.delete(groupId);
 }
 
-function worldOriginOfContainer(model, parentId) {
+function worldOriginOfContainer(/** @type {any} */ model, /** @type {any} */ parentId) {
   if (!parentId) return { x: 0, y: 0 };
   const node = model.groups?.get(parentId)
     ?? model.pages?.get(parentId)
@@ -131,7 +132,7 @@ function worldOriginOfContainer(model, parentId) {
   };
 }
 
-function recordFreezeNode(id, localPos, existingNodes, excludeIds, beforeNodes, afterNodes, frozenIds) {
+function recordFreezeNode(/** @type {any} */ id, /** @type {any} */ localPos, /** @type {any} */ existingNodes, /** @type {any} */ excludeIds, /** @type {any} */ beforeNodes, /** @type {any} */ afterNodes, /** @type {any} */ frozenIds) {
   if (!id || excludeIds.has(id)) return;
   if (Object.hasOwn(afterNodes, id) || nodeRectOf(existingNodes[id])) return;
   beforeNodes[id] = null;
@@ -144,7 +145,7 @@ function recordFreezeNode(id, localPos, existingNodes, excludeIds, beforeNodes, 
  * 在分组写盘前，将受影响作用域（父场景自身 + 同容器未固化兄弟；顶层为顶层未固化场景与未分组画板）
  * 的当前渲染局部坐标一并写入 afterNodes（beforeNodes 记为 null），并返回被动固化节点 ID 列表（frozenLayoutIds）。
  */
-export function freezeUnplacedScopeNodes({
+export function freezeUnplacedScopeNodes(/** @type {any} */ {
   model,
   canvas,
   existingNodes,
@@ -153,9 +154,10 @@ export function freezeUnplacedScopeNodes({
   beforeNodes,
   afterNodes,
 }) {
+  /** @type {any[]} */
   const frozenIds = [];
-  const groupsById = new Map((canvas?.groups ?? []).map(item => [item?.id, item]));
-  const pagesById = new Map((canvas?.pages ?? []).map(item => [item?.id, item]));
+  const groupsById = new Map((canvas?.groups ?? []).map((/** @type {any} */ item) => [item?.id, item]));
+  const pagesById = new Map((canvas?.pages ?? []).map((/** @type {any} */ item) => [item?.id, item]));
 
   let touchesRoot = false;
   const freezeRootScope = () => {
@@ -179,7 +181,7 @@ export function freezeUnplacedScopeNodes({
     }
   };
 
-  const freezeContainerAncestors = containerId => {
+  const freezeContainerAncestors = (/** @type {any} */ containerId) => {
     let curId = containerId;
     const seen = new Set();
     while (curId && !seen.has(curId)) {

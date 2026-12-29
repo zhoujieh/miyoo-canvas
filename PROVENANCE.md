@@ -72,7 +72,7 @@
 | `src/canvas-recording.jsx` | 3b0cb575346f9c8ee10280afe832ea2e808ca893f580f46ba9a4e2d6c77a2226 | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
 | `src/canvas-review.jsx` | 3c4ea4449093233bfd0b5f216b9a5a03429f3a702aac548c61fab9c46822fb8a | 改造 | `packages/canvas/src/review/canvas-review.jsx` | 沿用标注草稿单框、停泊和列表结构，锚点接入真实滚动坐标 | 2026-12-09 |
 | `src/canvas-toolbar.jsx` | cae653f162f526c45465ec7a64c02d25bff1a13ad7e25657c51db6383515cbea | 改造 | `packages/canvas/src/canvas/canvas-toolbar.jsx` | 恢复原工具顺序、竖分隔和窄屏标注菜单，接入本仓缩放及模式切换 | 2026-12-09 |
-| `src/canvas-zoom-input.mjs` | 629b444148db34f7ec018cb5548563c1bdf0d09edf3cf3e2bdc05731e486aaa4 | 原样 | `packages/canvas/src/canvas/canvas-zoom-input.mjs` | 修饰键滚轮和触控捏合输入 | 2026-12-09 |
+| `src/canvas-zoom-input.mjs` | 629b444148db34f7ec018cb5548563c1bdf0d09edf3cf3e2bdc05731e486aaa4 | 改造 | `packages/canvas/src/canvas/canvas-zoom-input.mjs` | 修饰键滚轮和触控捏合输入，补齐 @ts-check 与 JSDoc 类型标注 | 2026-12-28 |
 | `src/canvas-zoom-input.test.mjs` | fed97deab3a323cf71d7ea88cd27896d36bd56b22da47d6477d62011a008b523 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
 | `src/canvas.jsx` | 84dde9fbf2936479484d7524fb0b916ea64e77c93e8ecda4d2f1a2608b84f371 | 改造 | `packages/canvas/src/canvas/canvas.jsx` | 保留相机阈值、缩放、适应视图及标题比例，接入 React Flow 适配层 | 2026-12-09 |
 | `src/color-token-usage.mjs` | e679ad6f58e6d5adf21bc525a7f653718a8be956dd8ccd05fae5ed246325f929 | 未拷 | — | 样式编辑、样式检查或交接相关 | 2026-12-09 |
@@ -401,6 +401,8 @@
 - `packages/canvas/src/ui/companion-composer.jsx`
 - `packages/canvas/src/board/board-bridge-connect.mjs`
 - `packages/canvas/src/board/board-bridge-hooks.mjs`
+- `packages/canvas/src/canvas/gesture-controller.mjs`
+- `packages/canvas/src/canvas/canvas-types.d.ts`
 - `packages/canvas/src/board/board-content-layers.jsx`
 - `packages/canvas/src/board/board-live-content.jsx`
 - `packages/canvas/src/board/board-property-form.jsx`

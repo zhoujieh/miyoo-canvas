@@ -1,3 +1,4 @@
+// @ts-check
 import {
   collectDirectChildren,
   collectSectionBoards,
@@ -70,7 +71,7 @@ export const SECTION_SKIP_NESTED_NOTICE = '已跳过其他分组内的画板，�
  * - `lostpointercapture` 不覆盖已记录的合法 `drag.point`，避免终点被异常拉回 `(0, 0)`；
  * - 正常 `pointerup` 优先使用事件坐标（无效时回退 `drag.point` / `drag.origin`）。
  */
-export function resolveSectionDrawPointerPoint(drag, event, { lostCapture = false } = {}) {
+export function resolveSectionDrawPointerPoint(/** @type {any} */ drag, /** @type {any} */ event, /** @type {any} */ { lostCapture = false } = {}) {
   const prev = drag?.point ?? drag?.origin ?? null;
   const x = event?.clientX;
   const y = event?.clientY;
@@ -86,7 +87,7 @@ export function resolveSectionDrawPointerPoint(drag, event, { lostCapture = fals
 /**
  * 判断两个矩形是否严格面积重叠（排除仅边界相贴）。
  */
-export function rectsOverlapStrictly(a, b) {
+export function rectsOverlapStrictly(/** @type {any} */ a, /** @type {any} */ b) {
   if (!a || !b || !(a.w > 0) || !(a.h > 0) || !(b.w > 0) || !(b.h > 0)) return false;
   return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
 }
@@ -98,14 +99,14 @@ export function rectsOverlapStrictly(a, b) {
  * - 总览下画板全部属于同一场景时继承原场景为 `parentSceneId`，跨多个场景时阻止混编；
  * - 不再硬拦截与现有分组外框重叠（建组后由局部避让自动推开冲突分组与自由画板）。
  */
-export function resolveGroupCreationPlan({
+export function resolveGroupCreationPlan(/** @type {any} */ {
   boardIds = [],
   model = null,
   activeSceneId = null,
   source = 'select',
   blockedCount = 0,
 } = {}) {
-  const uniqueIds = [...new Set((boardIds ?? []).filter(id => id && (!model?.boards || model.boards.has(id))))];
+  const uniqueIds = [...new Set((boardIds ?? []).filter((/** @type {any} */ id) => id && (!model?.boards || model.boards.has(id))))];
   const eligibleIds = [];
   const blockedIds = [];
   for (const id of uniqueIds) {
@@ -154,7 +155,7 @@ export function resolveGroupCreationPlan({
  * - `⌘⇧G` / `Ctrl+Shift+G`（`shift: true`）：单选 Section -> 解散该分组；
  * - 其余情况返回 null。
  */
-export function resolveGroupShortcutAction({ selectedList = [], model = null, shift = false } = {}) {
+export function resolveGroupShortcutAction(/** @type {any} */ { selectedList = [], model = null, shift = false } = {}) {
   if (!model || !Array.isArray(selectedList) || !selectedList.length) return null;
   if (shift) {
     if (selectedList.length === 1 && model.sections?.has?.(selectedList[0])) {
@@ -162,7 +163,7 @@ export function resolveGroupShortcutAction({ selectedList = [], model = null, sh
     }
     return null;
   }
-  const boardIds = selectedList.filter(id => model.boards?.has?.(id));
+  const boardIds = selectedList.filter((/** @type {any} */ id) => model.boards?.has?.(id));
   if (boardIds.length >= 1) {
     return { action: 'group', boardIds };
   }
@@ -174,7 +175,7 @@ export function resolveGroupShortcutAction({ selectedList = [], model = null, sh
  * 当前视图内其他 Section 外框 + 不属于任何 Section 的自由画板。
  * 支持排除单个 Section ID 或一组 Section ID（多选整体拖动时互不磁吸）。
  */
-export function collectSectionSnapPeers(model, scene, excludeSectionIds) {
+export function collectSectionSnapPeers(/** @type {any} */ model, /** @type {any} */ scene, /** @type {any} */ excludeSectionIds) {
   const excluded = excludeSectionIds instanceof Set
     ? excludeSectionIds
     : Array.isArray(excludeSectionIds)
@@ -208,9 +209,9 @@ export function collectSectionSnapPeers(model, scene, excludeSectionIds) {
  * - 仅当当前选区非空且全部为 Section 时生效；
  * - 收集这些 Section 内的全部画板（去重保序），全部为空分组时返回 null（保持原选区不变）。
  */
-export function resolveEnterSectionBoards({ selectedList = [], model = null } = {}) {
+export function resolveEnterSectionBoards(/** @type {any} */ { selectedList = [], model = null } = {}) {
   if (!model?.sections || !Array.isArray(selectedList) || !selectedList.length) return null;
-  if (!selectedList.every(id => model.sections.has(id))) return null;
+  if (!selectedList.every((/** @type {any} */ id) => model.sections.has(id))) return null;
   const seen = new Set();
   const boardIds = [];
   for (const sectionId of selectedList) {
@@ -226,7 +227,7 @@ export function resolveEnterSectionBoards({ selectedList = [], model = null } = 
 /**
  * 将多个被选中的 Section 按同一位移 delta 整体平移，汇总为单次原子写入的 layout.nodes 补丁列表。
  */
-export function planMultiSectionMove({ sections = [], originFrames = null, delta = { x: 0, y: 0 }, model, existingNodes = {} } = {}) {
+export function planMultiSectionMove(/** @type {any} */ { sections = [], originFrames = null, delta = { x: 0, y: 0 }, model, existingNodes = {} } = {}) {
   if (!Array.isArray(sections) || !sections.length || !model) return [];
   const dx = Math.round(delta?.x ?? 0);
   const dy = Math.round(delta?.y ?? 0);
@@ -259,7 +260,7 @@ export function planMultiSectionMove({ sections = [], originFrames = null, delta
 /**
  * 计算单选或多选 Section 移动时的锁轴位移、磁吸坐标、对齐线与各分组目标 frame。
  */
-export function computeSectionMoveDrag(drag) {
+export function computeSectionMoveDrag(/** @type {any} */ drag) {
   const { dx: rawDx, dy: rawDy, axis: lockedAxis } = constrainDragDelta({
     dx: drag.point.x - drag.origin.x,
     dy: drag.point.y - drag.origin.y,
@@ -285,7 +286,7 @@ export function computeSectionMoveDrag(drag) {
     ? boardAlignment({ ...box, x: nextX, y: nextY }, drag.peers, zoom, { markers: true })
     : null;
   const framesById = drag.sections?.length > 1
-    ? Object.fromEntries(drag.sections.map(sec => {
+    ? Object.fromEntries(drag.sections.map((/** @type {any} */ sec) => {
         const base = drag.originFrames?.get?.(sec.id) ?? sec.frame;
         return [sec.id, { ...base, x: base.x + dx, y: base.y + dy }];
       }))

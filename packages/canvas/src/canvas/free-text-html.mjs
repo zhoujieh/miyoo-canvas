@@ -1,3 +1,4 @@
+// @ts-check
 // 自由文本剪贴板富文本判定、安全 URL 校验与 HTML/DOM → Markdown 序列化纯模块（零外部依赖）。
 
 const ALLOWED_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
@@ -20,12 +21,13 @@ const RICH_SEMANTIC_TAGS = /<\s*(h[1-6]|strong|b|em|i|s|del|strike|ul|ol|li|bloc
 const STRONG_SEMANTIC_TAGS = /<\s*(h[1-6]|strong|b|em|i|s|del|strike|ul|ol|li|blockquote|table|thead|tbody|tr|th|td|hr|a)\b/i;
 const INLINE_STYLE_RICH = /font-weight\s*:\s*(?:bold|bolder|[6-9]00)|font-style\s*:\s*italic|text-decoration[^;"']*line-through/i;
 
+/** @type {Record<string, string>} */
 const HTML_ENTITIES = {
   amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ',
   copy: '©', reg: '®', trade: '™', mdash: '—', ndash: '–', hellip: '…',
 };
-function decodeEntities(value) {
-  return String(value ?? '').replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (match, code) => {
+function decodeEntities(/** @type {any} */ value) {
+  return String(value ?? '').replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (/** @type {any} */ match, /** @type {any} */ code) => {
     if (code[0] === '#') {
       const cp = code[1]?.toLowerCase() === 'x'
         ? Number.parseInt(code.slice(2), 16)
@@ -39,7 +41,7 @@ function decodeEntities(value) {
 /**
  * 严格校验链接 URL：仅放行 http/https/mailto 与相对路径，拦截 javascript/data/vbscript 等危险协议。
  */
-export function sanitizeSafeUrl(rawUrl) {
+export function sanitizeSafeUrl(/** @type {any} */ rawUrl) {
   const trimmed = String(rawUrl ?? '').trim();
   if (!trimmed) return null;
   // 去掉 ASCII 控制字符与空白后再探测协议头，防止 `java\tscript:` 绕过。
@@ -60,7 +62,7 @@ export function sanitizeSafeUrl(rawUrl) {
 /**
  * 快速判断纯文本是否包含明显的 GFM Markdown 语法。
  */
-export function hasMarkdownSyntax(text) {
+export function hasMarkdownSyntax(/** @type {any} */ text) {
   const src = String(text ?? '').replace(/\r\n?/g, '\n');
   if (!src.trim()) return false;
   if (/^(?:#{1,6}[ \t]+\S| {0,3}(?:[-*_][ \t]*){3,}$|>[ \t]?\S|`{3}|~{3})/m.test(src)) return true;
@@ -74,7 +76,7 @@ export function hasMarkdownSyntax(text) {
 /**
  * 判断剪贴板 HTML 是否为真正有语义的富文本（避开代码编辑器仅用 colored span 包装的 Markdown 源码）。
  */
-export function looksLikeRichHtml(html, plainText = '') {
+export function looksLikeRichHtml(/** @type {any} */ html, plainText = '') {
   const raw = String(html ?? '');
   if (!raw.trim()) return false;
   const cleaned = raw
@@ -89,7 +91,7 @@ export function looksLikeRichHtml(html, plainText = '') {
 /**
  * 从剪贴板 text/html 与 text/plain 中选择最保真的文本结果（优先保留编辑器复制的 Markdown 源码）。
  */
-export function resolveClipboardText(clipboardData) {
+export function resolveClipboardText(/** @type {any} */ clipboardData) {
   if (!clipboardData) return null;
   const html = typeof clipboardData.getData === 'function' ? (clipboardData.getData('text/html') ?? '') : '';
   const plain = typeof clipboardData.getData === 'function' ? (clipboardData.getData('text/plain') ?? '') : '';
@@ -105,7 +107,7 @@ export function resolveClipboardText(clipboardData) {
   return null;
 }
 
-function parseHtmlToSimpleDom(html) {
+function parseHtmlToSimpleDom(/** @type {any} */ html) {
   const root = { nodeType: 1, tagName: 'BODY', attrs: {}, childNodes: [] };
   const stack = [root];
   const tokenRe = /<!--[\s\S]*?-->|<\/([a-zA-Z0-9-]+)\s*>|<([a-zA-Z0-9-]+)((?:\s+[^>"']*(?:"[^"]*"|'[^']*')?)*?)\s*(\/?)>|([^<]+)/g;
@@ -126,21 +128,22 @@ function parseHtmlToSimpleDom(html) {
       const tag = match[2].toLowerCase();
       const rawAttrs = match[3] || '';
       const selfClose = Boolean(match[4]) || VOID_TAGS.has(tag);
-      const attrs = {};
+      const attrs = /** @type {Record<string, any>} */ ({});
       const attrRe = /([a-zA-Z0-9_:-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
       let am;
       while ((am = attrRe.exec(rawAttrs))) {
         attrs[am[1].toLowerCase()] = decodeEntities(am[2] ?? am[3] ?? am[4] ?? '');
       }
+      /** @type {any} */
       const node = {
         nodeType: 1,
         tagName: tag.toUpperCase(),
         attrs,
         childNodes: [],
-        getAttribute(name) { return Object.hasOwn(this.attrs, name) ? this.attrs[name] : null; },
+        getAttribute(/** @type {any} */ name) { return Object.hasOwn(this.attrs, name) ? this.attrs[name] : null; },
       };
       if (tag === 'input' && Object.hasOwn(attrs, 'checked')) node.checked = true;
-      stack.at(-1).childNodes.push(node);
+      /** @type {any} */ (stack.at(-1)).childNodes.push(node);
       if (!selfClose) {
         if (STRIP_TAGS.has(tag)) {
           const endRe = new RegExp(`</${tag}\\s*>`, 'gi');
@@ -154,16 +157,16 @@ function parseHtmlToSimpleDom(html) {
       continue;
     }
     if (match[5]) {
-      stack.at(-1).childNodes.push({ nodeType: 3, nodeValue: decodeEntities(match[5]) });
+      /** @type {any} */ (stack.at(-1)).childNodes.push({ nodeType: 3, nodeValue: decodeEntities(match[5]) });
     }
   }
   return root;
 }
 
-const getAttr = (node, name) => (!node || node.nodeType !== 1 ? '' : (typeof node.getAttribute === 'function' ? node.getAttribute(name) ?? '' : node.attrs?.[name] ?? ''));
-const getTag = node => (node?.nodeType === 1 ? String(node.tagName || '').toLowerCase() : '');
+const getAttr = (/** @type {any} */ node, /** @type {any} */ name) => (!node || node.nodeType !== 1 ? '' : (typeof node.getAttribute === 'function' ? node.getAttribute(name) ?? '' : node.attrs?.[name] ?? ''));
+const getTag = (/** @type {any} */ node) => (node?.nodeType === 1 ? String(node.tagName || '').toLowerCase() : '');
 
-function wrapInlineMarker(text, marker) {
+function wrapInlineMarker(/** @type {any} */ text, /** @type {any} */ marker) {
   if (!text) return '';
   const lead = text.match(/^\s*/)[0];
   const trail = text.match(/\s*$/)[0];
@@ -171,15 +174,15 @@ function wrapInlineMarker(text, marker) {
   return core ? `${lead}${marker}${core}${marker}${trail}` : text;
 }
 
-function wrapInlineCode(text) {
+function wrapInlineCode(/** @type {any} */ text) {
   if (!text) return '';
-  const maxRun = (text.match(/`+/g) ?? []).reduce((max, run) => Math.max(max, run.length), 0);
+  const maxRun = (text.match(/`+/g) ?? []).reduce((/** @type {any} */ max, /** @type {any} */ run) => Math.max(max, run.length), 0);
   const fence = '`'.repeat(maxRun + 1);
   const needsPad = text.startsWith('`') || text.endsWith('`') || (text.startsWith(' ') && text.endsWith(' '));
   return `${fence}${needsPad ? ' ' : ''}${text}${needsPad ? ' ' : ''}${fence}`;
 }
 
-function applyInlineStyleFormatting(content, style) {
+function applyInlineStyleFormatting(/** @type {any} */ content, /** @type {any} */ style) {
   let out = content;
   if (!style || !out) return out;
   if (/font-weight\s*:\s*(?:bold|bolder|[6-9]00)/i.test(style)) out = wrapInlineMarker(out, '**');
@@ -188,7 +191,8 @@ function applyInlineStyleFormatting(content, style) {
   return out;
 }
 
-function textContentOf(node) {
+/** @returns {any} */
+function textContentOf(/** @type {any} */ node) {
   if (!node) return '';
   if (node.nodeType === 3) return String(node.nodeValue ?? '').replace(/\u00a0/g, ' ');
   if (node.nodeType !== 1) return '';
@@ -198,7 +202,8 @@ function textContentOf(node) {
   return [...(node.childNodes ?? [])].map(textContentOf).join('');
 }
 
-function serializeInline(node) {
+/** @returns {any} */
+function serializeInline(/** @type {any} */ node) {
   if (!node) return '';
   if (node.nodeType === 3) return String(node.nodeValue ?? '').replace(/\u00a0/g, ' ');
   if (node.nodeType !== 1) return '';
@@ -206,6 +211,7 @@ function serializeInline(node) {
   if (STRIP_TAGS.has(tag) || tag === 'input') return '';
   if (tag === 'br') return '\n';
   if (tag === 'code') return wrapInlineCode(textContentOf(node));
+  /** @type {any} */
   const inner = [...(node.childNodes ?? [])].map(serializeInline).join('');
   if (tag === 'strong' || tag === 'b') return wrapInlineMarker(inner, '**');
   if (tag === 'em' || tag === 'i') return wrapInlineMarker(inner, '*');
@@ -221,12 +227,13 @@ function serializeInline(node) {
   return inner;
 }
 
-function isEmptyBreakOnly(node) {
-  const kids = [...(node.childNodes ?? [])].filter(kid => !(kid.nodeType === 3 && !kid.nodeValue?.trim()));
+function isEmptyBreakOnly(/** @type {any} */ node) {
+  const kids = [...(node.childNodes ?? [])].filter((/** @type {any} */ kid) => !(kid.nodeType === 3 && !kid.nodeValue?.trim()));
   return kids.length === 0 || (kids.length === 1 && getTag(kids[0]) === 'br');
 }
 
-function serializeList(listNode, depth = 0) {
+/** @returns {any} */
+function serializeList(/** @type {any} */ listNode, depth = 0) {
   const ordered = getTag(listNode) === 'ol';
   const startRaw = Number.parseInt(getAttr(listNode, 'start'), 10);
   let counter = Number.isFinite(startRaw) && startRaw > 0 ? startRaw : 1;
@@ -237,7 +244,7 @@ function serializeList(listNode, depth = 0) {
     if (getTag(child) !== 'li') continue;
     let taskChecked = null;
     const dataTask = getAttr(child, 'data-task');
-    const firstEl = [...(child.childNodes ?? [])].find(n => n.nodeType === 1);
+    const firstEl = [...(child.childNodes ?? [])].find((/** @type {any} */ n) => n.nodeType === 1);
     if (firstEl && getTag(firstEl) === 'input' && (getAttr(firstEl, 'type') || '').toLowerCase() === 'checkbox') {
       if (typeof firstEl.checked === 'boolean' && !firstEl.attrs) {
         taskChecked = firstEl.checked;
@@ -276,10 +283,12 @@ function serializeList(listNode, depth = 0) {
   return lines.join('\n');
 }
 
-function serializeTable(tableNode) {
+function serializeTable(/** @type {any} */ tableNode) {
+  /** @type {any[]} */
   const rows = [];
+  /** @type {any[]} */
   const aligns = [];
-  const collectRows = container => {
+  const collectRows = (/** @type {any} */ container) => {
     for (const child of container.childNodes ?? []) {
       const tag = getTag(child);
       if (tag === 'tr') rows.push(child);
@@ -289,26 +298,28 @@ function serializeTable(tableNode) {
   collectRows(tableNode);
   if (!rows.length) return '';
 
-  const matrix = rows.map((tr, rIdx) => {
-    const cells = [...(tr.childNodes ?? [])].filter(n => getTag(n) === 'th' || getTag(n) === 'td');
+  const matrix = rows.map((/** @type {any} */ tr, /** @type {any} */ rIdx) => {
+    const cells = [...(tr.childNodes ?? [])].filter((/** @type {any} */ n) => getTag(n) === 'th' || getTag(n) === 'td');
     if (rIdx === 0) {
-      cells.forEach((cell, col) => {
+      cells.forEach((/** @type {any} */ cell, /** @type {any} */ col) => {
         const m = /text-align\s*:\s*(left|center|right)/i.exec(getAttr(cell, 'style'));
         aligns[col] = (m?.[1] || getAttr(cell, 'align') || '').toLowerCase() || null;
       });
     }
-    return cells.map(cell => [...(cell.childNodes ?? [])].map(serializeInline).join('').replace(/\n+/g, ' ').replace(/\|/g, '\\|').trim());
+    return cells.map((/** @type {any} */ cell) => [...(cell.childNodes ?? [])].map(serializeInline).join('').replace(/\n+/g, ' ').replace(/\|/g, '\\|').trim());
   });
-  const colCount = Math.max(...matrix.map(r => r.length), 1);
-  const padRow = r => `| ${Array.from({ length: colCount }, (_, c) => r[c] ?? '').join(' | ')} |`;
-  const sep = `| ${Array.from({ length: colCount }, (_, c) => (
+  const colCount = Math.max(...matrix.map((/** @type {any} */ r) => r.length), 1);
+  const padRow = (/** @type {any} */ r) => `| ${Array.from({ length: colCount }, (/** @type {any} */ _, /** @type {any} */ c) => r[c] ?? '').join(' | ')} |`;
+  const sep = `| ${Array.from({ length: colCount }, (/** @type {any} */ _, /** @type {any} */ c) => (
     aligns[c] === 'center' ? ':---:' : aligns[c] === 'right' ? '---:' : aligns[c] === 'left' ? ':---' : '---'
   )).join(' | ')} |`;
   return [padRow(matrix[0]), sep, ...matrix.slice(1).map(padRow)].join('\n');
 }
 
-function serializeContainer(container) {
+/** @returns {any} */
+function serializeContainer(/** @type {any} */ container) {
   const blocks = [];
+  /** @type {any[]} */
   let inlineBuf = [];
   const flushInline = () => {
     if (!inlineBuf.length) return;
@@ -340,7 +351,7 @@ function serializeContainer(container) {
     } else if (tag === 'hr') {
       blocks.push({ text: '---', kind: 'hr' });
     } else if (tag === 'pre') {
-      const codeEl = [...(child.childNodes ?? [])].find(n => getTag(n) === 'code') ?? child;
+      const codeEl = [...(child.childNodes ?? [])].find((/** @type {any} */ n) => getTag(n) === 'code') ?? child;
       const lang = getAttr(codeEl, 'data-lang')
         || getAttr(child, 'data-lang')
         || (/language-([a-z0-9_+-]+)/i.exec(getAttr(codeEl, 'class'))?.[1] ?? '');
@@ -348,8 +359,9 @@ function serializeContainer(container) {
       const fence = code.includes('```') ? '````' : '```';
       blocks.push({ text: `${fence}${lang}\n${code}\n${fence}`, kind: 'code' });
     } else if (tag === 'blockquote') {
+      /** @type {any} */
       const inner = serializeContainer(child);
-      blocks.push({ text: inner.split('\n').map(line => (line ? `> ${line}` : '>')).join('\n'), kind: 'quote' });
+      blocks.push({ text: inner.split('\n').map((/** @type {any} */ line) => (line ? `> ${line}` : '>')).join('\n'), kind: 'quote' });
     } else if (tag === 'ul' || tag === 'ol') {
       const listMd = serializeList(child, 0);
       if (listMd) blocks.push({ text: listMd, kind: 'list' });
@@ -357,8 +369,9 @@ function serializeContainer(container) {
       const tableMd = serializeTable(child);
       if (tableMd) blocks.push({ text: tableMd, kind: 'table' });
     } else {
-      const hasBlockKids = [...(child.childNodes ?? [])].some(kid => BLOCK_TAGS.has(getTag(kid)));
+      const hasBlockKids = [...(child.childNodes ?? [])].some((/** @type {any} */ kid) => BLOCK_TAGS.has(getTag(kid)));
       if (hasBlockKids) {
+        /** @type {any} */
         const nested = serializeContainer(child);
         if (nested) blocks.push({ text: nested, kind: tag });
       } else if (isEmptyBreakOnly(child)) {
@@ -372,6 +385,7 @@ function serializeContainer(container) {
   flushInline();
 
   if (!blocks.length) return '';
+  /** @type {any} */
   let out = blocks[0].text;
   for (let idx = 1; idx < blocks.length; idx += 1) {
     const prev = blocks[idx - 1];
@@ -387,7 +401,7 @@ function serializeContainer(container) {
 /**
  * 将 HTML 字符串（经 DOMParser 或纯 JS 解析兜底）或 DOM 元素安全序列化为干净标准 Markdown。
  */
-export function htmlToMarkdown(input) {
+export function htmlToMarkdown(/** @type {any} */ input) {
   if (!input) return '';
   if (typeof input === 'string') {
     const body = typeof DOMParser !== 'undefined'

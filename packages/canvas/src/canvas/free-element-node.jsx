@@ -1,3 +1,4 @@
+// @ts-check
 import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   computeAutoTextHeight,
@@ -17,11 +18,11 @@ import {
 import { projectUrl } from './project-path.mjs';
 import { ResizeHandles } from './resize-handles';
 
-function isComposingKey(event) {
+function isComposingKey(/** @type {any} */ event) {
   return Boolean(event.nativeEvent?.isComposing || event.keyCode === 229 || event.key === 'Process');
 }
 
-function placeCaretAtEnd(el) {
+function placeCaretAtEnd(/** @type {any} */ el) {
   if (typeof window === 'undefined' || typeof document === 'undefined' || !el) return;
   const selection = window.getSelection?.();
   if (!selection) return;
@@ -32,7 +33,7 @@ function placeCaretAtEnd(el) {
   selection.addRange(range);
 }
 
-function placeCaretInside(node, atStart = true) {
+function placeCaretInside(/** @type {any} */ node, atStart = true) {
   if (typeof window === 'undefined' || typeof document === 'undefined' || !node) return;
   const selection = window.getSelection?.();
   if (!selection) return;
@@ -43,7 +44,7 @@ function placeCaretInside(node, atStart = true) {
   selection.addRange(range);
 }
 
-function findDirectBlock(root, node) {
+function findDirectBlock(/** @type {any} */ root, /** @type {any} */ node) {
   let cur = node?.nodeType === 1 ? node : node?.parentNode;
   while (cur && cur !== root && cur.parentNode !== root) {
     cur = cur.parentNode;
@@ -51,7 +52,7 @@ function findDirectBlock(root, node) {
   return cur && cur !== root ? cur : null;
 }
 
-function tryApplySpaceShortcut(editor) {
+function tryApplySpaceShortcut(/** @type {any} */ editor) {
   if (typeof window === 'undefined' || typeof document === 'undefined' || !editor) return false;
   const selection = window.getSelection?.();
   if (!selection?.rangeCount || !selection.isCollapsed) return false;
@@ -60,18 +61,17 @@ function tryApplySpaceShortcut(editor) {
 
   const container = range.startContainer;
   if (container.nodeType !== 3) return false;
-  const rawBefore = container.nodeValue.slice(0, range.startOffset);
+  const rawBefore = (container.nodeValue ?? '').slice(0, range.startOffset);
   const shortcut = matchMarkdownShortcut(rawBefore);
   if (!shortcut) return false;
 
   const block = findDirectBlock(editor, container);
-  const insideLi = container.parentNode?.nodeType === 1 && container.parentNode.tagName === 'LI'
-    ? container.parentNode
-    : null;
+  const parentEl = container.parentNode?.nodeType === 1 ? /** @type {HTMLElement} */ (container.parentNode) : null;
+  const insideLi = parentEl?.tagName === 'LI' ? parentEl : null;
 
   // 在已有 <li> 内输入 `[ ] ` / `[x] ` 转为任务列表项
   if (shortcut.kind === 'task' && insideLi) {
-    const restText = container.nodeValue.slice(range.startOffset);
+    const restText = (container.nodeValue ?? '').slice(range.startOffset);
     container.nodeValue = restText;
     insideLi.setAttribute('data-task', 'true');
     insideLi.setAttribute('data-checked', shortcut.checked ? 'true' : 'false');
@@ -80,7 +80,7 @@ function tryApplySpaceShortcut(editor) {
     const cb = document.createElement('input');
     cb.setAttribute('type', 'checkbox');
     cb.className = 'canvas-md-checkbox';
-    cb.checked = shortcut.checked;
+    cb.checked = Boolean(shortcut.checked);
     if (shortcut.checked) cb.setAttribute('checked', '');
     insideLi.insertBefore(cb, insideLi.firstChild);
     const caretRange = document.createRange();
@@ -123,7 +123,7 @@ function tryApplySpaceShortcut(editor) {
       const cb = document.createElement('input');
       cb.setAttribute('type', 'checkbox');
       cb.className = 'canvas-md-checkbox';
-      cb.checked = shortcut.checked;
+      cb.checked = Boolean(shortcut.checked);
       if (shortcut.checked) cb.setAttribute('checked', '');
       li.appendChild(cb);
     }
@@ -153,7 +153,7 @@ function tryApplySpaceShortcut(editor) {
   return true;
 }
 
-export function ensureEmptyEditorParagraph(editor, doc = typeof document !== 'undefined' ? document : null) {
+export function ensureEmptyEditorParagraph(/** @type {any} */ editor, /** @type {any} */ doc = typeof document !== 'undefined' ? document : null) {
   if (!editor || !doc || editor.childNodes.length > 0) return null;
   const p = doc.createElement('p');
   p.appendChild(doc.createElement('br'));
@@ -161,15 +161,15 @@ export function ensureEmptyEditorParagraph(editor, doc = typeof document !== 'un
   return p;
 }
 
-function isOnlyEmptyParagraph(editor) {
+function isOnlyEmptyParagraph(/** @type {any} */ editor) {
   if (!editor || editor.childNodes.length !== 1) return false;
   const only = editor.firstChild;
   if (only?.nodeType !== 1 || only.tagName !== 'P') return false;
-  const kids = [...(only.childNodes ?? [])].filter(kid => !(kid.nodeType === 3 && !kid.nodeValue));
+  const kids = [...(only.childNodes ?? [])].filter((/** @type {any} */ kid) => !(kid.nodeType === 3 && !kid.nodeValue));
   return kids.length === 0 || (kids.length === 1 && kids[0].nodeType === 1 && kids[0].tagName === 'BR');
 }
 
-export function insertMarkdownAtCaret(editor, text, source, doc = typeof document !== 'undefined' ? document : null, win = typeof window !== 'undefined' ? window : null) {
+export function insertMarkdownAtCaret(/** @type {any} */ editor, /** @type {any} */ text, /** @type {any} */ source, /** @type {any} */ doc = typeof document !== 'undefined' ? document : null, /** @type {any} */ win = typeof window !== 'undefined' ? window : null) {
   if (!win || !doc || !editor) return false;
   const frag = createMarkdownFragment(text, doc);
   if (!frag) return false;
@@ -218,7 +218,7 @@ export function insertMarkdownAtCaret(editor, text, source, doc = typeof documen
 }
 
 /** @public */
-export function measureEditorNaturalWidth(node) {
+export function measureEditorNaturalWidth(/** @type {any} */ node) {
   if (!node) return 0;
   const prevWidth = node.style.width;
   node.style.width = 'max-content';
@@ -228,7 +228,7 @@ export function measureEditorNaturalWidth(node) {
   return naturalW;
 }
 
-export function measureEditorMetrics(node, { fixedWidth = false, elementWidth = 0, fontSize = 16 } = {}) {
+export function measureEditorMetrics(/** @type {any} */ node, /** @type {any} */ { fixedWidth = false, elementWidth = 0, fontSize = 16 } = {}) {
   if (!node) return null;
   const prevWidth = node.style.width;
   const prevHeight = node.style.height;
@@ -258,7 +258,7 @@ export function measureEditorMetrics(node, { fixedWidth = false, elementWidth = 
   return { w: nextW, h: nextH };
 }
 
-export function shouldIgnoreEditorBlur(editorEl, event) {
+export function shouldIgnoreEditorBlur(/** @type {any} */ editorEl, /** @type {any} */ event) {
   const next = event?.relatedTarget;
   if (!next) return false;
   if (editorEl?.contains?.(next)) return true;
@@ -269,7 +269,7 @@ export function shouldIgnoreEditorBlur(editorEl, event) {
   return false;
 }
 
-export function dispatchFreeTextKeyDown(event, { onFinish, onFormat, onSpaceShortcut }) {
+export function dispatchFreeTextKeyDown(/** @type {any} */ event, /** @type {any} */ { onFinish, onFormat, onSpaceShortcut }) {
   if (isComposingKey(event)) return false;
   if (event.key === 'Escape' || (event.key === 'Enter' && (event.metaKey || event.ctrlKey))) {
     event.preventDefault();
@@ -297,7 +297,7 @@ export function dispatchFreeTextKeyDown(event, { onFinish, onFormat, onSpaceShor
   return false;
 }
 
-export const FreeElementNode = memo(function FreeElementNode({
+export const FreeElementNode = memo(function FreeElementNode(/** @type {any} */ {
   id,
   data: element,
   selected,
@@ -311,7 +311,7 @@ export const FreeElementNode = memo(function FreeElementNode({
 }) {
   const [editorHeight, setEditorHeight] = useState(element.h);
   const [editorWidth, setEditorWidth] = useState(element.w);
-  const editorRef = useRef(null);
+  const editorRef = useRef(/** @type {any} */ (null));
   const committedRef = useRef(false);
   const dirtyRef = useRef(false);
   const fontSize = Number.isFinite(element.fontSize) ? element.fontSize : 16;
@@ -325,8 +325,8 @@ export const FreeElementNode = memo(function FreeElementNode({
       fontSize,
     });
     if (!metrics) return;
-    setEditorWidth(prev => (prev === metrics.w ? prev : metrics.w));
-    setEditorHeight(prev => (prev === metrics.h ? prev : metrics.h));
+    setEditorWidth((/** @type {any} */ prev) => (prev === metrics.w ? prev : metrics.w));
+    setEditorHeight((/** @type {any} */ prev) => (prev === metrics.h ? prev : metrics.h));
   }, [element, fontSize]);
 
   useLayoutEffect(() => {
@@ -399,7 +399,7 @@ export const FreeElementNode = memo(function FreeElementNode({
         ...(element.kind === 'text' ? { fontSize: `${fontSize}px` } : {}),
         ...(element.color ? { color: element.color } : {}),
       }}
-      onClick={event => {
+      onClick={(/** @type {any} */ event) => {
         if (editing) {
           event.stopPropagation();
           return;
@@ -412,7 +412,7 @@ export const FreeElementNode = memo(function FreeElementNode({
         event.stopPropagation();
         onSelect?.(id, true, { shiftKey: event.shiftKey });
       }}
-      onDoubleClick={event => {
+      onDoubleClick={(/** @type {any} */ event) => {
         if (element.kind !== 'text') return;
         event.stopPropagation();
         onStartEdit?.(id);
@@ -437,7 +437,7 @@ export const FreeElementNode = memo(function FreeElementNode({
             onCompositionEnd={() => {
               syncEditorMetrics();
             }}
-            onChange={event => {
+            onChange={(/** @type {any} */ event) => {
               const target = event.target;
               if (target?.tagName === 'INPUT' && target.type === 'checkbox') {
                 const li = target.closest?.('li');
@@ -445,8 +445,8 @@ export const FreeElementNode = memo(function FreeElementNode({
                 dirtyRef.current = true;
               }
             }}
-            onPointerDown={event => event.stopPropagation()}
-            onPaste={event => {
+            onPointerDown={(/** @type {any} */ event) => event.stopPropagation()}
+            onPaste={(/** @type {any} */ event) => {
               const resolved = resolveClipboardText(event.clipboardData);
               if (!resolved) return;
               event.preventDefault();
@@ -456,10 +456,10 @@ export const FreeElementNode = memo(function FreeElementNode({
                 syncEditorMetrics();
               }
             }}
-            onKeyDown={event => {
+            onKeyDown={(/** @type {any} */ event) => {
               dispatchFreeTextKeyDown(event, {
                 onFinish: finish,
-                onFormat: command => {
+                onFormat: (/** @type {any} */ command) => {
                   document.execCommand?.(command);
                   dirtyRef.current = true;
                   syncEditorMetrics();
@@ -472,7 +472,7 @@ export const FreeElementNode = memo(function FreeElementNode({
                 },
               });
             }}
-            onBlur={event => {
+            onBlur={(/** @type {any} */ event) => {
               if (shouldIgnoreEditorBlur(editorRef.current, event)) return;
               finish(false);
             }}
@@ -496,17 +496,17 @@ export const FreeElementNode = memo(function FreeElementNode({
           showCorners
           className="canvas-free-selection"
           ariaLabelPrefix="缩放"
-          onHandlePointerDown={(event, handle) => {
+          onHandlePointerDown={(/** @type {any} */ event, /** @type {any} */ handle) => {
             event.stopPropagation();
             onStartResize?.(event, element, handle);
           }}
-          onHandleDoubleClick={(event, handle) => {
+          onHandleDoubleClick={(/** @type {any} */ event, /** @type {any} */ handle) => {
             event.stopPropagation();
             if ((handle === 'e' || handle === 'w') && element.kind === 'text' && isFixedWidthText(element)) {
               onResetTextAutoWidth?.(id);
             }
           }}
-          onHandleClick={event => event.stopPropagation()}
+          onHandleClick={(/** @type {any} */ event) => event.stopPropagation()}
         />
       )}
     </div>

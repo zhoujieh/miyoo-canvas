@@ -1,3 +1,5 @@
+// @ts-check
+import { disposeQuietly } from '@miyoo/schema/errors';
 import { projectUrl } from '../canvas/project-path.mjs';
 import { boardIdFromSnapshotKey, createSnapshotCache } from './snapshot-cache.mjs';
 import { createExternalImageCache } from './snapshot-capture.mjs';
@@ -22,7 +24,7 @@ import {
 
 const MAX_PREWARM_CONCURRENCY = 2;
 
-async function defaultPrewarmDecode(url) {
+async function defaultPrewarmDecode(/** @type {any} */ url) {
   if (typeof Image !== 'function') return;
   const decoded = new Image();
   decoded.src = url;
@@ -35,7 +37,7 @@ async function defaultPrewarmDecode(url) {
  * - 挂载画布级冲印队列（组件卸载不取消、仅快照键失效时取消）与全局外链资源队列（≤3 并发、同 URL 合并）；
  * - 维护实例级 hasSnapshot / hasGoodSnapshot / hasFreshSnapshot（仅认 good）/ 悬停预热与 snapshotStateVersion。
  */
-export function createBoardSnapshotController({
+export function createBoardSnapshotController(/** @type {any} */ {
   isPublicReviewRef,
   changed = () => {},
   store = createSnapshotStore(),
@@ -63,15 +65,17 @@ export function createBoardSnapshotController({
   const persistedKeyMeta = new Map();
   const persistedBoardMeta = new Map();
   const prewarmingKeys = new Set();
-  const prewarmCreateUrl = prewarmOptions?.createObjectURL ?? developQueueOptions?.createObjectURL ?? (blob => URL.createObjectURL(blob));
-  const prewarmRevokeUrl = prewarmOptions?.revokeObjectURL ?? developQueueOptions?.revokeObjectURL ?? (url => URL.revokeObjectURL(url));
+  const prewarmCreateUrl = prewarmOptions?.createObjectURL ?? developQueueOptions?.createObjectURL ?? ((/** @type {any} */ blob) => URL.createObjectURL(blob));
+  const prewarmRevokeUrl = prewarmOptions?.revokeObjectURL ?? developQueueOptions?.revokeObjectURL ?? ((/** @type {any} */ url) => URL.revokeObjectURL(url));
   const prewarmDecodeImage = prewarmOptions?.decodeImage !== undefined
     ? prewarmOptions.decodeImage
     : (developQueueOptions?.decodeImage !== undefined ? developQueueOptions.decodeImage : defaultPrewarmDecode);
   let prewarmActive = 0;
+  /** @type {any[]} */
   const prewarmPending = [];
   let stateVersion = 0;
   let hydrateToken = 0;
+  /** @type {any} */
   let hydratePromise = null;
   let config = {
     origin: defaultOrigin(),
@@ -82,7 +86,7 @@ export function createBoardSnapshotController({
   };
   let configuredBucketKey = '';
 
-  const epochStorage = isPublic => (isPublic ? sessionStorage : (localStorage ?? sessionStorage));
+  const epochStorage = (/** @type {any} */ isPublic) => (isPublic ? sessionStorage : (localStorage ?? sessionStorage));
   const getCurrentContext = () => ({
     ...config,
     isPublicReview: isPublicReviewRef ? Boolean(isPublicReviewRef.current) : config.isPublicReview,
@@ -100,7 +104,7 @@ export function createBoardSnapshotController({
     changed();
   };
 
-  const clearMetaByPrefix = (map, prefix) => {
+  const clearMetaByPrefix = (/** @type {any} */ map, /** @type {any} */ prefix) => {
     for (const key of [...map.keys()]) {
       if (key.startsWith(prefix)) map.delete(key);
     }
@@ -122,7 +126,7 @@ export function createBoardSnapshotController({
     persistedBoardMeta.clear();
   };
 
-  const isBoardGood = boardId => {
+  const isBoardGood = (/** @type {any} */ boardId) => {
     if (!boardId) return false;
     if (cache.hasBoard(boardId)) {
       const meta = memoryBoardMeta.get(boardId);
@@ -132,7 +136,7 @@ export function createBoardSnapshotController({
     return Boolean(persisted && persisted.quality === 'good');
   };
 
-  const isBoardFreshAt = (boardId, nowMs) => {
+  const isBoardFreshAt = (/** @type {any} */ boardId, /** @type {any} */ nowMs) => {
     if (!boardId) return false;
     const isPublic = getCurrentContext().isPublicReview;
     if (cache.hasBoard(boardId)) {
@@ -149,7 +153,7 @@ export function createBoardSnapshotController({
     return false;
   };
 
-  const canAcceptSnapshot = (key, quality = 'good') => {
+  const canAcceptSnapshot = (/** @type {any} */ key, quality = 'good') => {
     if (!key || quality === 'bad') return false;
     const normQuality = normalizeStoredSnapshotQuality(quality);
     if (normQuality === 'good') return true;
@@ -161,10 +165,10 @@ export function createBoardSnapshotController({
     const token = ++hydrateToken;
     const ctx = getCurrentContext();
     const loader = typeof store.listSnapshotMeta === 'function'
-      ? store.listSnapshotMeta({ context: ctx }).then(entries => ({ kind: 'meta', entries }))
-      : store.listBoardStates({ context: ctx }).then(boardMap => ({ kind: 'boardMap', boardMap }));
+      ? store.listSnapshotMeta({ context: ctx }).then((/** @type {any} */ entries) => ({ kind: 'meta', entries }))
+      : store.listBoardStates({ context: ctx }).then((/** @type {any} */ boardMap) => ({ kind: 'boardMap', boardMap }));
 
-    const currentHydrate = loader.then(payload => {
+    const currentHydrate = loader.then((/** @type {any} */ payload) => {
       if (token !== hydrateToken) return;
       persistedKeyMeta.clear();
       persistedBoardMeta.clear();
@@ -189,13 +193,13 @@ export function createBoardSnapshotController({
         }
       }
       if (hasAny) bumpStateVersion();
-    }).catch(() => {}).finally(() => {
+    }).then(() => undefined, () => undefined).finally(() => {
       if (hydratePromise === currentHydrate) hydratePromise = null;
     });
     hydratePromise = currentHydrate;
   }
 
-  function findLatestPersistedKey(boardId) {
+  function findLatestPersistedKey(/** @type {any} */ boardId) {
     if (!boardId) return null;
     const prefix = boardId + '\0';
     let bestKey = null;
@@ -256,6 +260,7 @@ export function createBoardSnapshotController({
     }
   }
 
+  /** @type {any} */
   let developQueue = null;
 
   const controller = {
@@ -268,11 +273,11 @@ export function createBoardSnapshotController({
     getResourceCacheScope,
     snapshotStateVersion: () => stateVersion,
     snapshotEpoch: () => config.authEpoch,
-    peekSnapshot: key => cache.peek(key),
-    getSnapshot: key => cache.get(key),
-    getSnapshotQuality: key => memoryKeyMeta.get(key)?.quality ?? persistedKeyMeta.get(key)?.quality ?? null,
+    peekSnapshot: (/** @type {any} */ key) => cache.peek(key),
+    getSnapshot: (/** @type {any} */ key) => cache.get(key),
+    getSnapshotQuality: (/** @type {any} */ key) => memoryKeyMeta.get(key)?.quality ?? persistedKeyMeta.get(key)?.quality ?? null,
     canAcceptSnapshot,
-    setSnapshot(key, url, { blob = null, capturedAt = now(), quality = 'good', persist = true } = {}) {
+    setSnapshot(/** @type {any} */ key, /** @type {any} */ url, /** @type {any} */ { blob = null, capturedAt = now(), quality = 'good', persist = true } = {}) {
       if (!canAcceptSnapshot(key, quality)) return false;
       const normQuality = normalizeStoredSnapshotQuality(quality);
       const boardId = boardIdFromSnapshotKey(key);
@@ -290,11 +295,11 @@ export function createBoardSnapshotController({
         if (persist && blob) {
           persistedKeyMeta.set(key, { capturedAt, quality: normQuality });
           persistedBoardMeta.set(boardId, { capturedAt, quality: normQuality });
-          void store.set(key, blob, {
+          void disposeQuietly(store.set(key, blob, {
             capturedAt,
             quality: normQuality,
             context: getCurrentContext(),
-          }).catch(() => {});
+          }));
         }
         const nowGood = isBoardGood(boardId);
         const nowFresh = isBoardFreshAt(boardId, checkTime);
@@ -308,7 +313,7 @@ export function createBoardSnapshotController({
       }
       return true;
     },
-    async loadPersistentSnapshot(key) {
+    async loadPersistentSnapshot(/** @type {any} */ key) {
       const ctx = getCurrentContext();
       const loaded = await store.get(key, { context: ctx });
       if (!loaded) return null;
@@ -324,23 +329,23 @@ export function createBoardSnapshotController({
       }
       return { ...loaded, quality };
     },
-    submitFrozenSnapshot({ snapshotKey, boardId, frozen, priority } = {}) {
+    submitFrozenSnapshot(/** @type {any} */ { snapshotKey, boardId, frozen, priority } = {}) {
       const resolvedBoardId = boardId || boardIdFromSnapshotKey(snapshotKey);
       return developQueue.submit({ snapshotKey, boardId: resolvedBoardId, frozen, priority });
     },
-    updateSnapshotPriority(snapshotKey, priority) {
+    updateSnapshotPriority(/** @type {any} */ snapshotKey, /** @type {any} */ priority) {
       developQueue.updatePriority(snapshotKey, priority);
     },
-    hasSnapshot(boardId) {
+    hasSnapshot(/** @type {any} */ boardId) {
       return Boolean(boardId && (cache.hasBoard(boardId) || persistedBoardMeta.has(boardId)));
     },
-    hasGoodSnapshot(boardId) {
+    hasGoodSnapshot(/** @type {any} */ boardId) {
       return isBoardGood(boardId);
     },
-    hasFreshSnapshot(boardId, nowMs = now()) {
+    hasFreshSnapshot(/** @type {any} */ boardId, /** @type {any} */ nowMs = now()) {
       return isBoardFreshAt(boardId, nowMs);
     },
-    async prewarmBoardSnapshots(boardIds, { limit = 16 } = {}) {
+    async prewarmBoardSnapshots(/** @type {any} */ boardIds, /** @type {any} */ { limit = 16 } = {}) {
       if (!Array.isArray(boardIds) || !boardIds.length) return 0;
       const maxBoards = Number.isFinite(limit) && limit >= 1 ? Math.trunc(limit) : 16;
       if (hydratePromise && persistedKeyMeta.size === 0) {
@@ -356,7 +361,7 @@ export function createBoardSnapshotController({
         if (!key || cache.peek(key) || prewarmingKeys.has(key)) continue;
         prewarmingKeys.add(key);
         let resolveTask;
-        const promise = new Promise(resolve => { resolveTask = resolve; });
+        const promise = new Promise((/** @type {any} */ resolve) => { resolveTask = resolve; });
         prewarmPending.push({
           key,
           boardId,
@@ -371,7 +376,7 @@ export function createBoardSnapshotController({
       const results = await Promise.all(tasks);
       return results.filter(Boolean).length;
     },
-    configureSnapshotStore({ origin, projectSlug, isPublicReview, viewerScope = '' } = {}) {
+    configureSnapshotStore(/** @type {any} */ { origin, projectSlug, isPublicReview, viewerScope = '' } = {}) {
       const nextPublic = isPublicReview !== undefined
         ? Boolean(isPublicReview)
         : (isPublicReviewRef ? Boolean(isPublicReviewRef.current) : config.isPublicReview);
@@ -416,7 +421,7 @@ export function createBoardSnapshotController({
         clearAllMeta();
         loadedLive.clear();
         store.rotateSessionKey({ context: info });
-        void store.clearProject({ context: info }).catch(() => {});
+        void disposeQuietly(store.clearProject({ context: info }));
         bumpStateVersion();
         return;
       }
@@ -424,7 +429,7 @@ export function createBoardSnapshotController({
       persistedBoardMeta.clear();
       hydratePersistedIndex();
     },
-    bumpAuthEpoch({ clearStore = false } = {}) {
+    bumpAuthEpoch(/** @type {any} */ { clearStore = false } = {}) {
       const ctx = getCurrentContext();
       const info = buildPersistentSnapshotBucket(ctx);
       const nextEpoch = config.authEpoch + 1;
@@ -438,7 +443,7 @@ export function createBoardSnapshotController({
       if (clearStore) {
         externalQueue.clearCaches();
         if (info.isPublicReview) store.rotateSessionKey({ context: ctx });
-        void store.clearProject({ context: ctx }).catch(() => {});
+        void disposeQuietly(store.clearProject({ context: ctx }));
       }
       bumpStateVersion();
       return nextEpoch;
@@ -452,10 +457,10 @@ export function createBoardSnapshotController({
       cache.clear();
       clearAllMeta();
       if (info.isPublicReview) store.rotateSessionKey({ context: ctx });
-      void store.clearProject({ context: ctx }).catch(() => {});
+      void disposeQuietly(store.clearProject({ context: ctx }));
       bumpStateVersion();
     },
-    deleteSnapshot(key) {
+    deleteSnapshot(/** @type {any} */ key) {
       developQueue.cancelByKey(key);
       memoryKeyMeta.delete(key);
       const boardId = boardIdFromSnapshotKey(key);
@@ -465,8 +470,8 @@ export function createBoardSnapshotController({
       }
       return removed;
     },
-    retainSnapshot: url => cache.retain(url),
-    releaseSnapshot: url => cache.release(url),
+    retainSnapshot: (/** @type {any} */ url) => cache.retain(url),
+    releaseSnapshot: (/** @type {any} */ url) => cache.release(url),
     clearSnapshots: () => {
       clearPrewarmPending();
       developQueue.cancelAll();
@@ -475,8 +480,8 @@ export function createBoardSnapshotController({
       memoryKeyMeta.clear();
       memoryBoardMeta.clear();
     },
-    snapshotRevision: id => snapshotRevisions.get(id) ?? 0,
-    invalidateSnapshots(id) {
+    snapshotRevision: (/** @type {any} */ id) => snapshotRevisions.get(id) ?? 0,
+    invalidateSnapshots(/** @type {any} */ id) {
       developQueue.cancelByBoard(id);
       const prefix = id + '\0';
       cache.deleteByPrefix(prefix);
@@ -484,19 +489,19 @@ export function createBoardSnapshotController({
       clearMetaByPrefix(persistedKeyMeta, prefix);
       memoryBoardMeta.delete(id);
       persistedBoardMeta.delete(id);
-      void store.deleteByBoard(id, { context: getCurrentContext() }).catch(() => {});
+      void disposeQuietly(store.deleteByBoard(id, { context: getCurrentContext() }));
       snapshotRevisions.set(id, (snapshotRevisions.get(id) ?? 0) + 1);
       bumpStateVersion();
       const doFetch = fetchImpl ?? (typeof globalThis.fetch === 'function' ? globalThis.fetch : null);
       if (!getCurrentContext().isPublicReview && typeof doFetch === 'function') {
-        void doFetch(projectUrl('/api/board-snapshot?id=' + encodeURIComponent(id) + '&invalidate=1'), { method: 'POST' }).catch(() => {});
+        void disposeQuietly(doFetch(projectUrl('/api/board-snapshot?id=' + encodeURIComponent(id) + '&invalidate=1'), { method: 'POST' }));
       }
     },
-    hasLoadedLive: key => loadedLive.has(key),
-    markLoadedLive(key) {
+    hasLoadedLive: (/** @type {any} */ key) => loadedLive.has(key),
+    markLoadedLive(/** @type {any} */ key) {
       loadedLive.add(key);
     },
-    clearLoadedLive(key) {
+    clearLoadedLive(/** @type {any} */ key) {
       loadedLive.delete(key);
     },
   };

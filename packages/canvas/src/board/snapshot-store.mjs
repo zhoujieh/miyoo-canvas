@@ -1,3 +1,4 @@
+// @ts-check
 import { projectSlugFromLocation } from '../canvas/project-path.mjs';
 import { boardIdFromSnapshotKey } from './snapshot-cache.mjs';
 
@@ -11,11 +12,11 @@ export const SNAPSHOT_STORE_TTL_MS = 24 * 60 * 60 * 1000;
 export const LOCAL_SNAPSHOT_STALE_MS = 30 * 60 * 1000;
 export const PUBLIC_SNAPSHOT_STALE_MS = 6 * 60 * 60 * 1000;
 
-export function normalizeStoredSnapshotQuality(quality) {
+export function normalizeStoredSnapshotQuality(/** @type {any} */ quality) {
   return quality === 'partial' ? 'partial' : 'good';
 }
 
-function isCurrentSnapshotFormat(record) {
+function isCurrentSnapshotFormat(/** @type {any} */ record) {
   const version = Number(record?.formatVersion ?? 1);
   return Number.isFinite(version) && version >= SNAPSHOT_FORMAT_VERSION;
 }
@@ -74,13 +75,13 @@ function defaultCrypto() {
   }
 }
 
-function encodeBase64(bytes) {
+function encodeBase64(/** @type {any} */ bytes) {
   let binary = '';
   for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
   return btoa(binary);
 }
 
-function decodeBase64(text) {
+function decodeBase64(/** @type {any} */ text) {
   if (typeof text !== 'string' || !text) return null;
   try {
     const binary = atob(text);
@@ -92,7 +93,7 @@ function decodeBase64(text) {
   }
 }
 
-function toHex(buffer, maxBytes = 8) {
+function toHex(/** @type {any} */ buffer, maxBytes = 8) {
   const bytes = new Uint8Array(buffer);
   const len = Math.min(bytes.length, maxBytes);
   let hex = '';
@@ -100,7 +101,7 @@ function toHex(buffer, maxBytes = 8) {
   return hex;
 }
 
-async function blobToArrayBuffer(input) {
+async function blobToArrayBuffer(/** @type {any} */ input) {
   if (!input) return null;
   if (input instanceof ArrayBuffer) return input;
   if (ArrayBuffer.isView(input)) {
@@ -115,7 +116,7 @@ async function blobToArrayBuffer(input) {
 /**
  * 构建持久化快照分桶信息，确保跨站点、跨项目、跨模式、跨访客与跨登录代际严格隔离防串图。
  */
-export function buildPersistentSnapshotBucket({
+export function buildPersistentSnapshotBucket(/** @type {any} */ {
   origin = defaultOrigin(),
   projectSlug = defaultProjectSlug(),
   isPublicReview = false,
@@ -144,7 +145,7 @@ export function buildPersistentSnapshotBucket({
 /**
  * 构建带严格分桶前缀的持久化快照主键：`origin + projectSlug + mode + viewerScope + authEpoch + boardSnapshotKey`。
  */
-export function buildPersistentSnapshotId(context, snapshotKey) {
+export function buildPersistentSnapshotId(/** @type {any} */ context, /** @type {any} */ snapshotKey) {
   const info = buildPersistentSnapshotBucket(context);
   return `${info.bucket}\0${snapshotKey ?? ''}`;
 }
@@ -153,7 +154,7 @@ export function buildPersistentSnapshotId(context, snapshotKey) {
  * 判断持久化快照是否已超龄（本地 > 30 分钟，公网 > 6 小时）。
  * 超龄快照仍可 0ms 展示旧图，但允许画板进入视口时挂载一次活页静默刷新覆盖。
  */
-export function isSnapshotStale(capturedAt, {
+export function isSnapshotStale(/** @type {any} */ capturedAt, /** @type {any} */ {
   isPublicReview = false,
   now = Date.now(),
   staleMs,
@@ -168,7 +169,7 @@ export function isSnapshotStale(capturedAt, {
 /**
  * 异步 IDB 回填竞态守卫：仅当画板 activeCaptureKey 未漂移且尚无更新的活页截图被采纳时允许采用旧图。
  */
-export function canAdoptHydratedSnapshot({
+export function canAdoptHydratedSnapshot(/** @type {any} */ {
   activeKey,
   currentActiveKey,
   hydrateSeq,
@@ -181,7 +182,7 @@ export function canAdoptHydratedSnapshot({
   return adoptedSeq < hydrateSeq;
 }
 
-export function readStoredAuthEpoch(storage, projectKey, isPublicReview) {
+export function readStoredAuthEpoch(/** @type {any} */ storage, /** @type {any} */ projectKey, /** @type {any} */ isPublicReview) {
   if (!storage || !projectKey) return 0;
   try {
     const raw = storage.getItem(`${AUTH_EPOCH_PREFIX}${projectKey}:${isPublicReview ? 'public' : 'local'}`);
@@ -192,7 +193,7 @@ export function readStoredAuthEpoch(storage, projectKey, isPublicReview) {
   }
 }
 
-export function writeStoredAuthEpoch(storage, projectKey, isPublicReview, epoch) {
+export function writeStoredAuthEpoch(/** @type {any} */ storage, /** @type {any} */ projectKey, /** @type {any} */ isPublicReview, /** @type {any} */ epoch) {
   if (!storage || !projectKey) return;
   try {
     storage.setItem(`${AUTH_EPOCH_PREFIX}${projectKey}:${isPublicReview ? 'public' : 'local'}`, String(epoch));
@@ -201,7 +202,7 @@ export function writeStoredAuthEpoch(storage, projectKey, isPublicReview, epoch)
   }
 }
 
-export function readStoredViewerScope(storage, projectKey) {
+export function readStoredViewerScope(/** @type {any} */ storage, /** @type {any} */ projectKey) {
   if (!storage || !projectKey) return '';
   try {
     const raw = storage.getItem(`${VIEWER_SCOPE_PREFIX}${projectKey}`);
@@ -211,7 +212,7 @@ export function readStoredViewerScope(storage, projectKey) {
   }
 }
 
-export function writeStoredViewerScope(storage, projectKey, viewer) {
+export function writeStoredViewerScope(/** @type {any} */ storage, /** @type {any} */ projectKey, /** @type {any} */ viewer) {
   if (!storage || !projectKey || !viewer) return;
   try {
     storage.setItem(`${VIEWER_SCOPE_PREFIX}${projectKey}`, viewer);
@@ -223,7 +224,7 @@ export function writeStoredViewerScope(storage, projectKey, viewer) {
 /**
  * 统一清理当前项目的持久化快照与公网会话密钥（用于 401 退回口令页或换口令重登）。
  */
-export async function clearProjectPersistentSnapshots({
+export async function clearProjectPersistentSnapshots(/** @type {any} */ {
   origin = defaultOrigin(),
   projectSlug = defaultProjectSlug(),
   isPublicReview = true,
@@ -261,15 +262,15 @@ export async function clearProjectPersistentSnapshots({
   }
 }
 
-function requestPromise(request) {
-  return new Promise((resolve, reject) => {
+function requestPromise(/** @type {any} */ request) {
+  return new Promise((/** @type {any} */ resolve, /** @type {any} */ reject) => {
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error ?? new Error('IndexedDB request failed'));
   });
 }
 
-function transactionDone(tx) {
-  return new Promise((resolve, reject) => {
+function transactionDone(/** @type {any} */ tx) {
+  return new Promise((/** @type {any} */ resolve, /** @type {any} */ reject) => {
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error ?? new Error('IndexedDB transaction failed'));
     tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
@@ -284,7 +285,7 @@ function transactionDone(tx) {
  * - 容量裁剪：LRU 上限 150 张 / 总字节 <= 80MB，写入时自动清理过期（>24h）与最久未读记录；
  * - 任何环境不支持或存储被禁用时静默降级为无持久化（零报错）。
  */
-export function createSnapshotStore({
+export function createSnapshotStore(/** @type {any} */ {
   indexedDB = defaultIndexedDB(),
   crypto = defaultCrypto(),
   sessionStorage = defaultSessionStorage(),
@@ -294,6 +295,7 @@ export function createSnapshotStore({
   maxBytes = SNAPSHOT_STORE_MAX_BYTES,
   ttlMs = SNAPSHOT_STORE_TTL_MS,
 } = {}) {
+  /** @type {any} */
   let dbPromise = null;
   let dbDisabled = false;
   const cachedKeys = new Map();
@@ -302,7 +304,7 @@ export function createSnapshotStore({
   function openDb() {
     if (dbDisabled || !indexedDB || typeof indexedDB.open !== 'function') return Promise.resolve(null);
     if (dbPromise) return dbPromise;
-    dbPromise = new Promise(resolve => {
+    dbPromise = new Promise((/** @type {any} */ resolve) => {
       try {
         const req = indexedDB.open(dbName, SNAPSHOT_STORE_DB_VERSION);
         req.onupgradeneeded = () => {
@@ -333,7 +335,7 @@ export function createSnapshotStore({
     return dbPromise;
   }
 
-  async function resolveSessionKey(projectKey, { createIfMissing = true } = {}) {
+  async function resolveSessionKey(/** @type {any} */ projectKey, /** @type {any} */ { createIfMissing = true } = {}) {
     if (!crypto?.subtle || typeof crypto.getRandomValues !== 'function') return null;
     const storageKey = `${SESSION_KEY_PREFIX}${projectKey}`;
     let rawB64 = null;
@@ -382,7 +384,7 @@ export function createSnapshotStore({
     }
   }
 
-  async function deleteIds(db, ids) {
+  async function deleteIds(/** @type {any} */ db, /** @type {any} */ ids) {
     if (!db || !ids.length) return;
     try {
       const tx = db.transaction(SNAPSHOT_STORE_NAME, 'readwrite');
@@ -394,7 +396,7 @@ export function createSnapshotStore({
     }
   }
 
-  async function getAllRecords(db) {
+  async function getAllRecords(/** @type {any} */ db) {
     if (!db) return [];
     try {
       const tx = db.transaction(SNAPSHOT_STORE_NAME, 'readonly');
@@ -407,7 +409,7 @@ export function createSnapshotStore({
   }
 
   return {
-    async set(snapshotKey, blob, { capturedAt = now(), quality = 'good', context = {} } = {}) {
+    async set(/** @type {any} */ snapshotKey, /** @type {any} */ blob, /** @type {any} */ { capturedAt = now(), quality = 'good', context = {} } = {}) {
       if (quality === 'bad') return false;
       const boardId = boardIdFromSnapshotKey(snapshotKey);
       if (!boardId) return false;
@@ -483,11 +485,11 @@ export function createSnapshotStore({
             alive.push(item);
           }
         }
-        let totalBytes = alive.reduce((sum, item) => sum + (item.bytes ?? 0), 0);
+        let totalBytes = alive.reduce((/** @type {any} */ sum, /** @type {any} */ item) => sum + (item.bytes ?? 0), 0);
         if (alive.length > maxEntries || totalBytes > maxBytes) {
           const evictable = alive
-            .filter(item => item.id !== id)
-            .sort((a, b) => (a.lastReadAt ?? a.capturedAt ?? 0) - (b.lastReadAt ?? b.capturedAt ?? 0));
+            .filter((/** @type {any} */ item) => item.id !== id)
+            .sort((/** @type {any} */ a, /** @type {any} */ b) => (a.lastReadAt ?? a.capturedAt ?? 0) - (b.lastReadAt ?? b.capturedAt ?? 0));
           let count = alive.length;
           for (const victim of evictable) {
             if (count <= maxEntries && totalBytes <= maxBytes) break;
@@ -503,7 +505,7 @@ export function createSnapshotStore({
       }
     },
 
-    async get(snapshotKey, { context = {} } = {}) {
+    async get(/** @type {any} */ snapshotKey, /** @type {any} */ { context = {} } = {}) {
       if (!snapshotKey) return null;
       const db = await openDb();
       if (!db) return null;
@@ -567,7 +569,8 @@ export function createSnapshotStore({
       };
     },
 
-    async listSnapshotMeta({ context = {} } = {}) {
+    async listSnapshotMeta(/** @type {any} */ { context = {} } = {}) {
+      /** @type {any[]} */
       const entries = [];
       const db = await openDb();
       if (!db) return entries;
@@ -605,7 +608,7 @@ export function createSnapshotStore({
       return entries;
     },
 
-    async listBoardStates({ context = {} } = {}) {
+    async listBoardStates(/** @type {any} */ { context = {} } = {}) {
       const result = new Map();
       const entries = await this.listSnapshotMeta({ context });
       for (const item of entries) {
@@ -615,32 +618,32 @@ export function createSnapshotStore({
       return result;
     },
 
-    async deleteByBoard(boardId, { context = {} } = {}) {
+    async deleteByBoard(/** @type {any} */ boardId, /** @type {any} */ { context = {} } = {}) {
       if (!boardId) return 0;
       const db = await openDb();
       if (!db) return 0;
       const info = buildPersistentSnapshotBucket(context);
       const all = await getAllRecords(db);
       const ids = all
-        .filter(item => item?.projectKey === info.projectKey && item.boardId === boardId)
-        .map(item => item.id);
+        .filter((/** @type {any} */ item) => item?.projectKey === info.projectKey && item.boardId === boardId)
+        .map((/** @type {any} */ item) => item.id);
       if (ids.length) await deleteIds(db, ids);
       return ids.length;
     },
 
-    async clearProject({ context = {} } = {}) {
+    async clearProject(/** @type {any} */ { context = {} } = {}) {
       const db = await openDb();
       if (!db) return 0;
       const info = buildPersistentSnapshotBucket(context);
       const all = await getAllRecords(db);
       const ids = all
-        .filter(item => item?.projectKey === info.projectKey)
-        .map(item => item.id);
+        .filter((/** @type {any} */ item) => item?.projectKey === info.projectKey)
+        .map((/** @type {any} */ item) => item.id);
       if (ids.length) await deleteIds(db, ids);
       return ids.length;
     },
 
-    rotateSessionKey({ context = {} } = {}) {
+    rotateSessionKey(/** @type {any} */ { context = {} } = {}) {
       const info = buildPersistentSnapshotBucket(context);
       cachedKeys.delete(info.projectKey);
       ephemeralRawKeys.delete(info.projectKey);

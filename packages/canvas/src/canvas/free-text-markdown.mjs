@@ -1,3 +1,4 @@
+// @ts-check
 // 自由文本 Markdown 渲染、安全净化与 HTML/DOM 双向序列化统一入口（零外部依赖）。
 import { sanitizeSafeUrl } from './free-text-html.mjs';
 
@@ -9,13 +10,14 @@ export {
   sanitizeSafeUrl,
 } from './free-text-html.mjs';
 
+/** @type {Record<string, string>} */
 const HTML_ESCAPE_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, ch => HTML_ESCAPE_MAP[ch]);
+const escapeHtml = (/** @type {any} */ value) => String(value ?? '').replace(/[&<>"']/g, (/** @type {any} */ ch) => HTML_ESCAPE_MAP[ch]);
 
 /**
  * 行首快捷 Markdown 触发匹配（编辑器内按空格触发无感格式转换）。
  */
-export function matchMarkdownShortcut(prefix) {
+export function matchMarkdownShortcut(/** @type {any} */ prefix) {
   const text = String(prefix ?? '');
   const heading = /^(#{1,6})$/.exec(text);
   if (heading) return { kind: 'heading', level: heading[1].length };
@@ -29,9 +31,9 @@ export function matchMarkdownShortcut(prefix) {
 
 // ---------- Inline Markdown Parser ----------
 
-const isWordChar = ch => Boolean(ch && /[a-zA-Z0-9_]/.test(ch));
+const isWordChar = (/** @type {any} */ ch) => Boolean(ch && /[a-zA-Z0-9_]/.test(ch));
 
-function findClosingDelimiter(src, start, delim, requireWordBoundary = false) {
+function findClosingDelimiter(/** @type {any} */ src, /** @type {any} */ start, /** @type {any} */ delim, requireWordBoundary = false) {
   let idx = start;
   while (idx <= src.length - delim.length) {
     if (src[idx] === '\\') { idx += 2; continue; }
@@ -45,7 +47,7 @@ function findClosingDelimiter(src, start, delim, requireWordBoundary = false) {
   return -1;
 }
 
-function findMatchingPair(src, start, openCh, closeCh) {
+function findMatchingPair(/** @type {any} */ src, /** @type {any} */ start, /** @type {any} */ openCh, /** @type {any} */ closeCh) {
   let depth = 0;
   for (let i = start; i < src.length; i += 1) {
     if (src[i] === '\\') { i += 1; continue; }
@@ -55,7 +57,8 @@ function findMatchingPair(src, start, openCh, closeCh) {
   return -1;
 }
 
-export function parseInline(text) {
+/** @returns {any} */
+export function parseInline(/** @type {any} */ text) {
   const src = String(text ?? '');
   const tokens = [];
   let buf = '';
@@ -70,7 +73,8 @@ export function parseInline(text) {
       continue;
     }
     if (ch === '`') {
-      const ticks = /^`+/.exec(src.slice(i))[0];
+      const tickMatch = /^`+/.exec(src.slice(i));
+      const ticks = tickMatch ? tickMatch[0] : '`';
       const close = src.indexOf(ticks, i + ticks.length);
       if (close !== -1) {
         flush();
@@ -145,7 +149,7 @@ const headingRe = /^ {0,3}(#{1,6})[ \t]+(.*)$/;
 const hrRe = /^ {0,3}(?:(\*[ \t]*){3,}|(-[ \t]*){3,}|(_[ \t]*){3,})$/;
 const quoteRe = /^ {0,3}> ?(.*)$/;
 
-function splitTableRow(line) {
+function splitTableRow(/** @type {any} */ line) {
   let trimmed = line.trim();
   if (trimmed.startsWith('|')) trimmed = trimmed.slice(1);
   if (trimmed.endsWith('|') && !trimmed.endsWith('\\|')) trimmed = trimmed.slice(0, -1);
@@ -160,7 +164,7 @@ function splitTableRow(line) {
   return cells;
 }
 
-function parseTableAlign(line) {
+function parseTableAlign(/** @type {any} */ line) {
   if (!line || (!line.includes('|') && !line.includes('-'))) return null;
   const cells = splitTableRow(line);
   if (!cells.length) return null;
@@ -172,17 +176,18 @@ function parseTableAlign(line) {
   return aligns;
 }
 
-function isBlockStart(lines, idx) {
+function isBlockStart(/** @type {any} */ lines, /** @type {any} */ idx) {
   const line = lines[idx];
   return fenceRe.test(line) || headingRe.test(line) || hrRe.test(line) || quoteRe.test(line) ||
     listLineRe.test(line) || (idx + 1 < lines.length && line.includes('|') && Boolean(parseTableAlign(lines[idx + 1])));
 }
 
-function parseList(lines, startIdx) {
-  const firstMatch = listLineRe.exec(lines[startIdx]);
+function parseList(/** @type {any} */ lines, /** @type {any} */ startIdx) {
+  const firstMatch = /** @type {RegExpExecArray} */ (listLineRe.exec(lines[startIdx]));
   const baseIndent = firstMatch[1].length;
   const ordered = /\d+\./.test(firstMatch[2]);
   const startNum = ordered ? Number.parseInt(firstMatch[2], 10) : 1;
+  /** @type {any[]} */
   const items = [];
   let idx = startIdx;
 
@@ -190,7 +195,8 @@ function parseList(lines, startIdx) {
     const line = lines[idx];
     if (!line.trim()) {
       const next = lines[idx + 1];
-      if (next && listLineRe.test(next) && listLineRe.exec(next)[1].length >= baseIndent) { idx += 1; continue; }
+      const nextMatch = next ? listLineRe.exec(next) : null;
+      if (nextMatch && nextMatch[1].length >= baseIndent) { idx += 1; continue; }
       break;
     }
     const match = listLineRe.exec(line);
@@ -223,7 +229,8 @@ function parseList(lines, startIdx) {
 /**
  * 将标准 GFM Markdown 解析为安全的块级/行内 AST（所有原始 HTML 保持为纯文本，绝不注入）。
  */
-export function parseMarkdownBlocks(markdown) {
+/** @returns {any} */
+export function parseMarkdownBlocks(/** @type {any} */ markdown) {
   const src = String(markdown ?? '').replace(/\r\n?/g, '\n');
   if (src === '') return [];
   const lines = src.split('\n');
@@ -262,7 +269,11 @@ export function parseMarkdownBlocks(markdown) {
     if (hrRe.test(line)) { blocks.push({ type: 'hr' }); i += 1; continue; }
     if (quoteRe.test(line)) {
       const quoteLines = [];
-      while (i < lines.length && quoteRe.test(lines[i])) { quoteLines.push(quoteRe.exec(lines[i])[1]); i += 1; }
+      while (i < lines.length && quoteRe.test(lines[i])) {
+        const qm = quoteRe.exec(lines[i]);
+        quoteLines.push(qm ? qm[1] : '');
+        i += 1;
+      }
       blocks.push({ type: 'blockquote', blocks: parseMarkdownBlocks(quoteLines.join('\n')) });
       continue;
     }
@@ -270,12 +281,12 @@ export function parseMarkdownBlocks(markdown) {
       const align = parseTableAlign(lines[i + 1]);
       if (align) {
         const headerCells = splitTableRow(line);
-        const header = align.map((_, col) => parseInline(headerCells[col] ?? ''));
+        const header = align.map((/** @type {any} */ _, /** @type {any} */ col) => parseInline(headerCells[col] ?? ''));
         i += 2;
         const rows = [];
         while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
           const rawCells = splitTableRow(lines[i]);
-          rows.push(align.map((_, col) => parseInline(rawCells[col] ?? '')));
+          rows.push(align.map((/** @type {any} */ _, /** @type {any} */ col) => parseInline(rawCells[col] ?? '')));
           i += 1;
         }
         blocks.push({ type: 'table', align, header, rows });
@@ -300,8 +311,8 @@ export function parseMarkdownBlocks(markdown) {
 
 // ---------- Safe HTML / DOM / React Builders ----------
 
-function inlineToSafeHtml(tokens) {
-  return tokens.map(token => {
+function inlineToSafeHtml(/** @type {any} */ tokens) {
+  return tokens.map((/** @type {any} */ token) => {
     if (token.type === 'text') return escapeHtml(token.text);
     if (token.type === 'code') return `<code>${escapeHtml(token.text)}</code>`;
     if (token.type === 'strong' || token.type === 'em' || token.type === 'del') {
@@ -316,12 +327,12 @@ function inlineToSafeHtml(tokens) {
   }).join('');
 }
 
-function blocksToSafeHtml(blocks) {
-  return blocks.map(block => {
+function blocksToSafeHtml(/** @type {any} */ blocks) {
+  return blocks.map((/** @type {any} */ block) => {
     if (block.type === 'heading') return `<h${block.level}>${inlineToSafeHtml(block.children)}</h${block.level}>`;
     if (block.type === 'paragraph') {
       if (block.lines.length === 1 && block.lines[0].length === 0) return '<p><br></p>';
-      return `<p>${block.lines.map(line => (line.length ? inlineToSafeHtml(line) : '')).join('<br>')}</p>`;
+      return `<p>${block.lines.map((/** @type {any} */ line) => (line.length ? inlineToSafeHtml(line) : '')).join('<br>')}</p>`;
     }
     if (block.type === 'hr') return '<hr>';
     if (block.type === 'code') {
@@ -332,7 +343,7 @@ function blocksToSafeHtml(blocks) {
     if (block.type === 'list') {
       const tag = block.ordered ? 'ol' : 'ul';
       const startAttr = block.ordered && block.start > 1 ? ` start="${block.start}"` : '';
-      const body = block.items.map(item => {
+      const body = block.items.map((/** @type {any} */ item) => {
         const isTask = typeof item.checked === 'boolean';
         const liAttr = isTask ? ` data-task="true" data-checked="${item.checked ? 'true' : 'false'}"` : '';
         const box = isTask ? `<input type="checkbox" class="canvas-md-checkbox"${item.checked ? ' checked' : ''}>` : '';
@@ -341,9 +352,9 @@ function blocksToSafeHtml(blocks) {
       return `<${tag}${startAttr}>${body}</${tag}>`;
     }
     if (block.type === 'table') {
-      const cellHtml = (tag, cell, idx) => `<${tag}${block.align[idx] ? ` style="text-align:${block.align[idx]}"` : ''}>${inlineToSafeHtml(cell)}</${tag}>`;
-      const ths = block.header.map((c, i) => cellHtml('th', c, i)).join('');
-      const trs = block.rows.map(row => `<tr>${row.map((c, i) => cellHtml('td', c, i)).join('')}</tr>`).join('');
+      const cellHtml = (/** @type {any} */ tag, /** @type {any} */ cell, /** @type {any} */ idx) => `<${tag}${block.align[idx] ? ` style="text-align:${block.align[idx]}"` : ''}>${inlineToSafeHtml(cell)}</${tag}>`;
+      const ths = block.header.map((/** @type {any} */ c, /** @type {any} */ i) => cellHtml('th', c, i)).join('');
+      const trs = block.rows.map((/** @type {any} */ row) => `<tr>${row.map((/** @type {any} */ c, /** @type {any} */ i) => cellHtml('td', c, i)).join('')}</tr>`).join('');
       return `<table><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table>`;
     }
     return '';
@@ -353,11 +364,11 @@ function blocksToSafeHtml(blocks) {
 /**
  * 将 Markdown 安全转换为转义后的 HTML 字符串（零未转义标签注入）。
  */
-export function markdownToSafeHtml(markdown) {
+export function markdownToSafeHtml(/** @type {any} */ markdown) {
   return blocksToSafeHtml(parseMarkdownBlocks(markdown));
 }
 
-function appendInlineDom(parent, tokens, doc) {
+function appendInlineDom(/** @type {any} */ parent, /** @type {any} */ tokens, /** @type {any} */ doc) {
   for (const token of tokens) {
     if (token.type === 'text') parent.appendChild(doc.createTextNode(token.text));
     else if (token.type === 'code') {
@@ -387,7 +398,7 @@ function appendInlineDom(parent, tokens, doc) {
 /**
  * 通过 createElement / createTextNode 安全地向 DOM 容器填充 Markdown 排版节点（零 innerHTML）。
  */
-export function populateEditorDom(container, markdown, doc = typeof document !== 'undefined' ? document : null) {
+export function populateEditorDom(/** @type {any} */ container, /** @type {any} */ markdown, /** @type {any} */ doc = typeof document !== 'undefined' ? document : null) {
   if (!container || !doc) return;
   while (container.firstChild) container.removeChild(container.firstChild);
   const frag = createMarkdownFragment(markdown, doc);
@@ -397,10 +408,10 @@ export function populateEditorDom(container, markdown, doc = typeof document !==
 /**
  * 构建包含安全 Markdown 排版节点的 DocumentFragment（用于编辑态初始化与富文本粘贴插入）。
  */
-export function createMarkdownFragment(markdown, doc = typeof document !== 'undefined' ? document : null) {
+export function createMarkdownFragment(/** @type {any} */ markdown, /** @type {any} */ doc = typeof document !== 'undefined' ? document : null) {
   if (!doc) return null;
   const frag = doc.createDocumentFragment();
-  const appendBlocks = (parent, blocks) => {
+  const appendBlocks = (/** @type {any} */ parent, /** @type {any} */ blocks) => {
     for (const block of blocks) {
       if (block.type === 'heading') {
         const el = doc.createElement(`h${block.level}`);
@@ -409,7 +420,7 @@ export function createMarkdownFragment(markdown, doc = typeof document !== 'unde
       } else if (block.type === 'paragraph') {
         const p = doc.createElement('p');
         if (block.lines.length === 1 && block.lines[0].length === 0) p.appendChild(doc.createElement('br'));
-        else block.lines.forEach((line, idx) => { if (idx > 0) p.appendChild(doc.createElement('br')); appendInlineDom(p, line, doc); });
+        else block.lines.forEach((/** @type {any} */ line, /** @type {any} */ idx) => { if (idx > 0) p.appendChild(doc.createElement('br')); appendInlineDom(p, line, doc); });
         parent.appendChild(p);
       } else if (block.type === 'hr') {
         parent.appendChild(doc.createElement('hr'));
@@ -448,7 +459,7 @@ export function createMarkdownFragment(markdown, doc = typeof document !== 'unde
         const table = doc.createElement('table');
         const thead = doc.createElement('thead');
         const hrow = doc.createElement('tr');
-        block.header.forEach((cell, idx) => {
+        block.header.forEach((/** @type {any} */ cell, /** @type {any} */ idx) => {
           const th = doc.createElement('th');
           if (block.align[idx]) th.style.textAlign = block.align[idx];
           appendInlineDom(th, cell, doc);
@@ -459,7 +470,7 @@ export function createMarkdownFragment(markdown, doc = typeof document !== 'unde
         const tbody = doc.createElement('tbody');
         for (const row of block.rows) {
           const tr = doc.createElement('tr');
-          row.forEach((cell, idx) => {
+          row.forEach((/** @type {any} */ cell, /** @type {any} */ idx) => {
             const td = doc.createElement('td');
             if (block.align[idx]) td.style.textAlign = block.align[idx];
             appendInlineDom(td, cell, doc);
@@ -479,9 +490,9 @@ export function createMarkdownFragment(markdown, doc = typeof document !== 'unde
 /**
  * 构建零 dangerouslySetInnerHTML 的 React 元素树（与编辑态 DOM 结构 100% 同构）。
  */
-export function renderMarkdownReact(markdown, ReactLib) {
+export function renderMarkdownReact(/** @type {any} */ markdown, /** @type {any} */ ReactLib) {
   const h = ReactLib.createElement;
-  const renderInline = (tokens, prefix) => tokens.map((token, idx) => {
+  const renderInline = (/** @type {any} */ tokens, /** @type {any} */ prefix) => tokens.map((/** @type {any} */ token, /** @type {any} */ idx) => {
     const key = `${prefix}-${idx}`;
     if (token.type === 'text') return token.text;
     if (token.type === 'code') return h('code', { key }, token.text);
@@ -494,13 +505,14 @@ export function renderMarkdownReact(markdown, ReactLib) {
     return null;
   });
 
-  const renderBlocks = (blocks, prefix) => blocks.map((block, idx) => {
+  const renderBlocks = (/** @type {any} */ blocks, /** @type {any} */ prefix) => blocks.map((/** @type {any} */ block, /** @type {any} */ idx) => {
     const key = `${prefix}-${idx}`;
     if (block.type === 'heading') return h(`h${block.level}`, { key }, renderInline(block.children, key));
     if (block.type === 'paragraph') {
       if (block.lines.length === 1 && block.lines[0].length === 0) return h('p', { key }, h('br'));
+      /** @type {any[]} */
       const children = [];
-      block.lines.forEach((line, lineIdx) => { if (lineIdx > 0) children.push(h('br', { key: `${key}-br-${lineIdx}` })); children.push(...renderInline(line, `${key}-l-${lineIdx}`)); });
+      block.lines.forEach((/** @type {any} */ line, /** @type {any} */ lineIdx) => { if (lineIdx > 0) children.push(h('br', { key: `${key}-br-${lineIdx}` })); children.push(...renderInline(line, `${key}-l-${lineIdx}`)); });
       return h('p', { key }, children);
     }
     if (block.type === 'hr') return h('hr', { key });
@@ -511,7 +523,7 @@ export function renderMarkdownReact(markdown, ReactLib) {
     if (block.type === 'list') {
       const tag = block.ordered ? 'ol' : 'ul';
       const props = { key, ...(block.ordered && block.start > 1 ? { start: block.start } : {}) };
-      return h(tag, props, block.items.map((item, itemIdx) => {
+      return h(tag, props, block.items.map((/** @type {any} */ item, /** @type {any} */ itemIdx) => {
         const itemKey = `${key}-i-${itemIdx}`;
         const isTask = typeof item.checked === 'boolean';
         return h('li', { key: itemKey, ...(isTask ? { 'data-task': 'true', 'data-checked': String(item.checked) } : {}) }, [
@@ -523,10 +535,10 @@ export function renderMarkdownReact(markdown, ReactLib) {
     }
     if (block.type === 'table') {
       return h('table', { key }, [
-        h('thead', { key: `${key}-thead` }, h('tr', null, block.header.map((cell, col) =>
+        h('thead', { key: `${key}-thead` }, h('tr', null, block.header.map((/** @type {any} */ cell, /** @type {any} */ col) =>
           h('th', { key: `${key}-th-${col}`, ...(block.align[col] ? { style: { textAlign: block.align[col] } } : {}) }, renderInline(cell, `${key}-th-${col}`))))),
-        h('tbody', { key: `${key}-tbody` }, block.rows.map((row, rIdx) =>
-          h('tr', { key: `${key}-tr-${rIdx}` }, row.map((cell, col) =>
+        h('tbody', { key: `${key}-tbody` }, block.rows.map((/** @type {any} */ row, /** @type {any} */ rIdx) =>
+          h('tr', { key: `${key}-tr-${rIdx}` }, row.map((/** @type {any} */ cell, /** @type {any} */ col) =>
             h('td', { key: `${key}-td-${rIdx}-${col}`, ...(block.align[col] ? { style: { textAlign: block.align[col] } } : {}) }, renderInline(cell, `${key}-td-${rIdx}-${col}`)))))),
       ]);
     }

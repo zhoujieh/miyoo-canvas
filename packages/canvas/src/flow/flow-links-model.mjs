@@ -1,3 +1,4 @@
+// @ts-check
 import { clamp, sameJson as same } from '../canvas/shared-utils.mjs';
 
 /**
@@ -8,7 +9,7 @@ import { clamp, sameJson as same } from '../canvas/shared-utils.mjs';
  * - 其次为选中画板，高亮其所有关联连线；
  * - 均无焦点时全部保持常态。
  */
-export function computeLinkEmphasis({
+export function computeLinkEmphasis(/** @type {any} */ {
   edges = [],
   selectedLinkId = null,
   hoveredLinkId = null,
@@ -44,19 +45,19 @@ export function computeLinkEmphasis({
   return { active: false, highlighted: new Set() };
 }
 
-export function linkEmphasisState(emphasis, linkId) {
+export function linkEmphasisState(/** @type {any} */ emphasis, /** @type {any} */ linkId) {
   if (!emphasis?.active) return 'normal';
   return emphasis.highlighted.has(linkId) ? 'highlighted' : 'dimmed';
 }
 
-export function planDeleteLinksRestore(entry, data, redo = false) {
+export function planDeleteLinksRestore(/** @type {any} */ entry, /** @type {any} */ data, redo = false) {
   if (!Array.isArray(entry.links) || !entry.links.length) return { ok: false, reason: 'missing' };
   const existingLinks = data.canvas?.links ?? [];
-  const linkIds = new Set(existingLinks.map(item => item?.id).filter(Boolean));
-  const deletedIds = entry.links.map(item => item?.item?.id).filter(Boolean);
+  const linkIds = new Set(existingLinks.map((/** @type {any} */ item) => item?.id).filter(Boolean));
+  const deletedIds = entry.links.map((/** @type {any} */ item) => item?.item?.id).filter(Boolean);
   if (redo) {
-    const byId = new Map(existingLinks.map(item => [item?.id, item]));
-    if (entry.links.some(saved => !same(byId.get(saved?.item?.id), saved?.item))) {
+    const byId = new Map(existingLinks.map((/** @type {any} */ item) => [item?.id, item]));
+    if (entry.links.some((/** @type {any} */ saved) => !same(byId.get(saved?.item?.id), saved?.item))) {
       return { ok: false, reason: 'stale' };
     }
     return {
@@ -65,7 +66,7 @@ export function planDeleteLinksRestore(entry, data, redo = false) {
       layoutNodes: null,
     };
   }
-  if (deletedIds.some(id => linkIds.has(id))) return { ok: false, reason: 'stale' };
+  if (deletedIds.some((/** @type {any} */ id) => linkIds.has(id))) return { ok: false, reason: 'stale' };
   return {
     ok: true,
     canvasBody: { op: 'restoreLinks', links: entry.links },
@@ -73,7 +74,7 @@ export function planDeleteLinksRestore(entry, data, redo = false) {
   };
 }
 
-export async function executeDeleteLinks({ data, patchDocument, ids, order }) {
+export async function executeDeleteLinks(/** @type {any} */ { data, patchDocument, ids, order }) {
   const uniqueIds = [...new Set((ids ?? []).filter(Boolean))];
   if (!uniqueIds.length) {
     return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '请选择要删除的连线。' }] } };
@@ -81,8 +82,8 @@ export async function executeDeleteLinks({ data, patchDocument, ids, order }) {
   const beforeCanvas = structuredClone(data.canvas);
   const idSet = new Set(uniqueIds);
   const links = (beforeCanvas.links ?? [])
-    .map((item, index) => ({ item, index }))
-    .filter(({ item }) => idSet.has(item?.id));
+    .map((/** @type {any} */ item, /** @type {any} */ index) => ({ item, index }))
+    .filter((/** @type {any} */ { item }) => idSet.has(item?.id));
   if (!links.length) {
     return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '找不到可删除的连线。' }] } };
   }
@@ -90,7 +91,7 @@ export async function executeDeleteLinks({ data, patchDocument, ids, order }) {
   try {
     result = await patchDocument('canvas', {
       op: 'deleteLinks',
-      ids: links.map(entry => entry.item.id),
+      ids: links.map((/** @type {any} */ entry) => entry.item.id),
     }, data.etags?.canvas);
   } catch {
     return {
@@ -118,9 +119,9 @@ const PULSE_TRAIL_SEGMENTS = Object.freeze([
 ]);
 
 const EPS = 1e-6;
-const round2 = value => Math.round(value * 100) / 100;
+const round2 = (/** @type {any} */ value) => Math.round(value * 100) / 100;
 
-export function resolveLinkPulseState({ hovered = false, following = false, editing = false, dragging = false } = {}) {
+export function resolveLinkPulseState(/** @type {any} */ { hovered = false, following = false, editing = false, dragging = false } = {}) {
   if (following) return { mode: 'follow', strokeMultiplier: 1.55 };
   if (hovered && !editing && !dragging) return { mode: 'hover', strokeMultiplier: 1.38 };
   return { mode: null, strokeMultiplier: 1 };
@@ -131,7 +132,7 @@ export function resolveLinkPulseState({ hovered = false, following = false, edit
  * 当存在触发元素引出段（leadLength > 0）时，引出段（segmentOffset = 0）与主连线（segmentOffset = leadLength）
  * 共享总路径长度与同一条动画时间轴，确保光束从真实起点端点出发并在画板边缘无缝贯通。
  */
-export function buildLinkPulseSegments({ routeLength = 0, leadLength = 0, segmentOffset = 0, mode = 'hover' } = {}) {
+export function buildLinkPulseSegments(/** @type {any} */ { routeLength = 0, leadLength = 0, segmentOffset = 0, mode = 'hover' } = {}) {
   const safeRoute = Math.max(0, Number(routeLength) || 0);
   const safeLead = Math.max(0, Number(leadLength) || 0);
   const totalLength = safeLead + safeRoute;
@@ -143,7 +144,7 @@ export function buildLinkPulseSegments({ routeLength = 0, leadLength = 0, segmen
   const offsetBase = Math.max(0, Number(segmentOffset) || 0);
   const overlap = 0.5;
   let behind = 0;
-  return PULSE_TRAIL_SEGMENTS.map((seg, index) => {
+  return PULSE_TRAIL_SEGMENTS.map((/** @type {any} */ seg, /** @type {any} */ index) => {
     const length = beamLength * seg.ratio;
     const drawLength = index === PULSE_TRAIL_SEGMENTS.length - 1 ? length : length + overlap;
     const from = behind + length + offsetBase;
@@ -160,7 +161,7 @@ export function buildLinkPulseSegments({ routeLength = 0, leadLength = 0, segmen
   });
 }
 
-function buildRoundedRectSegments(width, height, radius) {
+function buildRoundedRectSegments(/** @type {any} */ width, /** @type {any} */ height, /** @type {any} */ radius) {
   const r = clamp(Number.isFinite(radius) ? radius : 0, 0, Math.min(width, height) / 2);
   const raw = [
     { kind: 'line', x0: r, y0: 0, x1: width - r, y1: 0, len: Math.max(0, width - 2 * r) },
@@ -183,7 +184,7 @@ function buildRoundedRectSegments(width, height, radius) {
   return { segments, perimeter: cursor, radius: r };
 }
 
-function pointOnSegment(seg, s) {
+function pointOnSegment(/** @type {any} */ seg, /** @type {any} */ s) {
   const t = clamp((s - seg.startLen) / seg.len, 0, 1);
   if (seg.kind === 'line') {
     return {
@@ -198,7 +199,7 @@ function pointOnSegment(seg, s) {
   };
 }
 
-function pointAtPerimeter(segments, perimeter, s) {
+function pointAtPerimeter(/** @type {any} */ segments, /** @type {any} */ perimeter, /** @type {any} */ s) {
   const wrapped = ((s % perimeter) + perimeter) % perimeter;
   for (const seg of segments) {
     if (wrapped <= seg.endLen + EPS) return pointOnSegment(seg, wrapped);
@@ -206,14 +207,14 @@ function pointAtPerimeter(segments, perimeter, s) {
   return pointOnSegment(segments[segments.length - 1], perimeter);
 }
 
-function fallbackSidePoint(width, height, side) {
+function fallbackSidePoint(/** @type {any} */ width, /** @type {any} */ height, /** @type {any} */ side) {
   if (side === 'right') return { x: width, y: height / 2 };
   if (side === 'top') return { x: width / 2, y: 0 };
   if (side === 'bottom') return { x: width / 2, y: height };
   return { x: 0, y: height / 2 };
 }
 
-export function projectPointToRoundedRect({ width, height, radius = 0, point = null, side = 'left' }) {
+export function projectPointToRoundedRect(/** @type {any} */ { width, height, radius = 0, point = null, side = 'left' }) {
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return null;
   const { segments, perimeter, radius: r } = buildRoundedRectSegments(width, height, radius);
   if (!segments.length || perimeter <= EPS) return null;
@@ -222,8 +223,10 @@ export function projectPointToRoundedRect({ width, height, radius = 0, point = n
     ? point
     : fallbackSidePoint(width, height, side);
 
+  /** @type {{ x: number, y: number, s: number, distSq: number } | null} */
   let best = null;
-  for (const seg of segments) {
+  for (const rawSeg of segments) {
+    const seg = /** @type {any} */ (rawSeg);
     let candidate;
     if (seg.kind === 'line') {
       const dx = seg.x1 - seg.x0;
@@ -246,6 +249,7 @@ export function projectPointToRoundedRect({ width, height, radius = 0, point = n
     if (!best || candidate.distSq < best.distSq) best = candidate;
   }
 
+  if (!best) return null;
   return {
     x: round2(best.x),
     y: round2(best.y),
@@ -256,7 +260,7 @@ export function projectPointToRoundedRect({ width, height, radius = 0, point = n
   };
 }
 
-function traceHalfPerimeter(segments, perimeter, startS, direction) {
+function traceHalfPerimeter(/** @type {any} */ segments, /** @type {any} */ perimeter, /** @type {any} */ startS, /** @type {any} */ direction) {
   const half = perimeter / 2;
   const startPt = pointAtPerimeter(segments, perimeter, startS);
   const commands = [`M ${round2(startPt.x)} ${round2(startPt.y)}`];
@@ -268,7 +272,7 @@ function traceHalfPerimeter(segments, perimeter, startS, direction) {
     guard += 1;
     if (direction > 0) {
       if (cursor >= perimeter - EPS) cursor = 0;
-      const seg = segments.find(item => cursor >= item.startLen - EPS && cursor < item.endLen - EPS) ?? segments[0];
+      const seg = segments.find((/** @type {any} */ item) => cursor >= item.startLen - EPS && cursor < item.endLen - EPS) ?? segments[0];
       const available = seg.endLen - cursor;
       const step = Math.min(remaining, available);
       const nextS = cursor + step;
@@ -282,7 +286,7 @@ function traceHalfPerimeter(segments, perimeter, startS, direction) {
       cursor = nextS >= perimeter - EPS ? 0 : nextS;
     } else {
       if (cursor <= EPS) cursor = perimeter;
-      const seg = segments.find(item => cursor > item.startLen + EPS && cursor <= item.endLen + EPS) ?? segments[segments.length - 1];
+      const seg = segments.find((/** @type {any} */ item) => cursor > item.startLen + EPS && cursor <= item.endLen + EPS) ?? segments[segments.length - 1];
       const available = cursor - seg.startLen;
       const step = Math.min(remaining, available);
       const nextS = cursor - step;
@@ -300,7 +304,7 @@ function traceHalfPerimeter(segments, perimeter, startS, direction) {
   return commands.join(' ');
 }
 
-function buildFullRoundedRectPath(width, height, r) {
+function buildFullRoundedRectPath(/** @type {any} */ width, /** @type {any} */ height, /** @type {any} */ r) {
   const rr = round2(r);
   const w = round2(width);
   const h = round2(height);
@@ -319,7 +323,7 @@ function buildFullRoundedRectPath(width, height, r) {
   ].join(' ');
 }
 
-export function buildDualPerimeterPaths({ width, height, radius = 0, point = null, side = 'left' }) {
+export function buildDualPerimeterPaths(/** @type {any} */ { width, height, radius = 0, point = null, side = 'left' }) {
   const projected = projectPointToRoundedRect({ width, height, radius, point, side });
   if (!projected) return null;
   const { segments, perimeter, radius: r, s: startS, x: startX, y: startY } = projected;

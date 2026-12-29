@@ -1,35 +1,41 @@
+// @ts-check
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { Selector, VStack } from '../ui/controls';
-import { Glyph } from '../ui/icons';
-import { Field } from '../ui';
-import { InspectorSection } from '../inspector/canvas-inspector-controls';
+import { Selector as _Selector, VStack } from '../ui/controls';
+import { Glyph as _Glyph } from '../ui/icons';
+import { Field as _Field } from '../ui';
+import { InspectorSection as _InspectorSection } from '../inspector/canvas-inspector-controls';
 import { SECTION_DEFAULT_RADIUS } from '../canvas/section-model.mjs';
 import { usePanelState } from '../ui/use-panel-state';
 
+const Selector = /** @type {any} */ (_Selector);
+const Glyph = /** @type {any} */ (_Glyph);
+const Field = /** @type {any} */ (_Field);
+const InspectorSection = /** @type {any} */ (_InspectorSection);
+
 export const SECTION_RADIUS_PRESETS = [0, 8, 12, 16, 24, 32, 48, 64];
 
-export function buildSectionRadiusOptions(currentRadius) {
+export function buildSectionRadiusOptions(/** @type {any} */ currentRadius) {
   const values = [...SECTION_RADIUS_PRESETS];
   if (Number.isFinite(currentRadius) && !values.includes(currentRadius)) {
     values.push(currentRadius);
-    values.sort((a, b) => a - b);
+    values.sort((/** @type {any} */ a, /** @type {any} */ b) => a - b);
   }
-  return values.map(value => ({ value: String(value), label: `${value}px` }));
+  return values.map((/** @type {any} */ value) => ({ value: String(value), label: `${value}px` }));
 }
 
 /**
  * 分组（Section）右侧设置面板：仅承载名称与圆角等画布容器自身属性（与左侧场景解耦）。
  */
-export function GroupProperties({
+export function GroupProperties(/** @type {any} */ {
   data,
   id,
   history,
   focusTitleRequest = null,
 }) {
-  const [expanded, setExpanded] = usePanelState('miyoo-group-property-groups', ['基本']);
-  const item = (data.canvas?.groups ?? []).find(group => group?.id === id);
-  const [draftTitle, setDraftTitle] = useState(null);
-  const rootRef = useRef(null);
+  const [expanded, setExpanded] = /** @type {[string[], (next: any) => void]} */ (usePanelState('miyoo-group-property-groups', ['基本']));
+  const item = (data.canvas?.groups ?? []).find((/** @type {any} */ group) => group?.id === id);
+  const [draftTitle, setDraftTitle] = useState(/** @type {any} */ (null));
+  const rootRef = useRef(/** @type {any} */ (null));
   const titleId = useId();
   const lastFocusRef = useRef(0);
   const expandedRef = useRef(expanded);
@@ -69,7 +75,7 @@ export function GroupProperties({
   const effectiveRadius = Number.isFinite(item.radius) ? item.radius : SECTION_DEFAULT_RADIUS;
   const radiusOptions = buildSectionRadiusOptions(Number.isFinite(item.radius) ? item.radius : null);
 
-  async function commitTitle(raw) {
+  async function commitTitle(/** @type {any} */ raw) {
     if (history.pending) return;
     const trimmed = String(raw ?? '').trim();
     if (!trimmed || trimmed === savedTitle) {
@@ -81,7 +87,7 @@ export function GroupProperties({
     else setDraftTitle(null);
   }
 
-  async function commitRadius(nextValue) {
+  async function commitRadius(/** @type {any} */ nextValue) {
     if (history.pending || nextValue === '') return;
     const parsed = Number(nextValue);
     if (!Number.isFinite(parsed) || parsed === effectiveRadius) return;
@@ -92,11 +98,11 @@ export function GroupProperties({
     <div ref={rootRef} className="inspector-fields ui-board-properties" data-group-properties={id}>
       <VStack gap={0}>
         <form
-          onSubmit={event => {
+          onSubmit={(/** @type {any} */ event) => {
             event.preventDefault();
             if (draftTitle !== null) void commitTitle(draftTitle);
           }}
-          onKeyDown={event => {
+          onKeyDown={(/** @type {any} */ event) => {
             if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.keyCode === 229)) {
               event.preventDefault();
             } else if (event.key === 'Escape' && draftTitle !== null) {
@@ -108,7 +114,7 @@ export function GroupProperties({
           <InspectorSection
             title="基本"
             expanded={expanded.includes('基本')}
-            onToggle={() => setExpanded(expanded.includes('基本') ? expanded.filter(g => g !== '基本') : [...expanded, '基本'])}
+            onToggle={() => setExpanded(expanded.includes('基本') ? expanded.filter((/** @type {any} */ g) => g !== '基本') : [...expanded, '基本'])}
           >
             <div className="ui-panel-grid-span-2">
               <Field
@@ -118,7 +124,7 @@ export function GroupProperties({
                 placeholder={id}
                 value={titleValue}
                 readOnly={history.pending}
-                onChange={event => {
+                onChange={(/** @type {any} */ event) => {
                   const next = event.target.value;
                   setDraftTitle(next === savedTitle ? null : next);
                 }}
@@ -138,7 +144,7 @@ export function GroupProperties({
                 value={String(effectiveRadius)}
                 options={radiusOptions}
                 isDisabled={history.pending}
-                onChange={next => { void commitRadius(next); }}
+                onChange={(/** @type {any} */ next) => { void commitRadius(next); }}
               />
             </Field>
           </InspectorSection>

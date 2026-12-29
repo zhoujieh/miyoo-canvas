@@ -1,3 +1,4 @@
+// @ts-check
 import { populateEditorDom, resolveClipboardText } from './free-text-markdown.mjs';
 import {
   applyPendingTextPatch,
@@ -48,7 +49,7 @@ export const FREE_FONT_SIZE_PRESETS = [12, 14, 16, 18, 20, 24, 32, 48, 64, 96];
 /**
  * 字号夹取到 schema 范围 8–256（取整）；非数字回退默认 16。
  */
-export function clampFontSize(value) {
+export function clampFontSize(/** @type {any} */ value) {
   const numeric = value === null || value === '' || value === undefined ? Number.NaN : Number(value);
   if (!Number.isFinite(numeric)) return DEFAULT_FREE_FONT_SIZE;
   return Math.min(MAX_FREE_FONT_SIZE, Math.max(MIN_FREE_FONT_SIZE, Math.round(numeric)));
@@ -57,14 +58,14 @@ export function clampFontSize(value) {
 /**
  * 单行文本框高度：字号 × 行高 向上取整 + 上下内边距。编辑态与展示态共用，保证初始即一行。
  */
-export function oneLineTextHeight(fontSize = DEFAULT_FREE_FONT_SIZE) {
+export function oneLineTextHeight(/** @type {any} */ fontSize = DEFAULT_FREE_FONT_SIZE) {
   return Math.ceil(clampFontSize(fontSize) * FREE_TEXT_LINE_HEIGHT) + 2 * FREE_TEXT_PADDING;
 }
 
 /**
  * 裁剪超长自由文本到服务端与 Schema 一致的长度上限。
  */
-export function clampFreeText(value) {
+export function clampFreeText(/** @type {any} */ value) {
   const text = String(value ?? '');
   if (text.length <= MAX_FREE_TEXT_LENGTH) return { text, truncated: false };
   let end = MAX_FREE_TEXT_LENGTH;
@@ -86,7 +87,7 @@ export function createFreeElementId(prefix = 'el') {
 /**
  * 判断当前 paste 事件是否应由画布处理（焦点在输入框/评论框/属性面板/弹窗时不拦截）。
  */
-export function canHandleCanvasPaste(event, { active = false, hasOpenLayer = false, isEditing = false } = {}) {
+export function canHandleCanvasPaste(/** @type {any} */ event, /** @type {any} */ { active = false, hasOpenLayer = false, isEditing = false } = {}) {
   if (!active || !event || event.defaultPrevented || hasOpenLayer || isEditing) return false;
   const target = event.target?.nodeType === 1 ? event.target : (typeof document !== 'undefined' ? document.activeElement : null);
   if (target?.closest?.(nonCanvasContainerSelector)) return false;
@@ -99,7 +100,7 @@ export function canHandleCanvasPaste(event, { active = false, hasOpenLayer = fal
 /**
  * 计算粘贴落点的世界坐标：优先使用画布内鼠标位置，否则落在当前视图中心。
  */
-export function resolvePasteWorldPoint({ pointer, viewportRect, camera }) {
+export function resolvePasteWorldPoint(/** @type {any} */ { pointer, viewportRect, camera }) {
   const zoom = Number.isFinite(camera?.s) && camera.s > 0 ? camera.s : 1;
   const camX = Number.isFinite(camera?.x) ? camera.x : 0;
   const camY = Number.isFinite(camera?.y) ? camera.y : 0;
@@ -124,13 +125,13 @@ export function resolvePasteWorldPoint({ pointer, viewportRect, camera }) {
 /**
  * 根据粘贴文本内容估算初始文本框尺寸（世界坐标像素）。
  */
-export function initialTextSize(text, fontSize = 16) {
+export function initialTextSize(/** @type {any} */ text, fontSize = 16) {
   const lines = String(text ?? '').split(/\r?\n/);
-  const longest = Math.max(1, ...lines.map(line => line.length));
+  const longest = Math.max(1, ...lines.map((/** @type {any} */ line) => line.length));
   const charWidth = fontSize * 0.62;
   const w = Math.round(Math.min(360, Math.max(80, longest * charWidth + 20)));
   const charsPerLine = Math.max(4, Math.floor((w - 16) / charWidth));
-  const wrappedLines = lines.reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / charsPerLine)), 0);
+  const wrappedLines = lines.reduce((/** @type {any} */ sum, /** @type {any} */ line) => sum + Math.max(1, Math.ceil(line.length / charsPerLine)), 0);
   const h = Math.round(Math.max(32, wrappedLines * Math.round(fontSize * 1.45) + 12));
   return { w, h };
 }
@@ -138,7 +139,7 @@ export function initialTextSize(text, fontSize = 16) {
 /**
  * 根据图片原始像素尺寸计算初始画布占位尺寸（大图等比缩放至 maxDim 以内）。
  */
-export function initialImageSize(naturalWidth, naturalHeight, maxDim = 480) {
+export function initialImageSize(/** @type {any} */ naturalWidth, /** @type {any} */ naturalHeight, maxDim = 480) {
   const nw = Number.isFinite(naturalWidth) && naturalWidth > 0 ? naturalWidth : 320;
   const nh = Number.isFinite(naturalHeight) && naturalHeight > 0 ? naturalHeight : 240;
   const scale = Math.min(1, maxDim / Math.max(nw, nh));
@@ -151,7 +152,7 @@ export function initialImageSize(naturalWidth, naturalHeight, maxDim = 480) {
 /**
  * 规范化自动撑开的文本元素高度（保证不小于最小高度且向上取整）。
  */
-export function computeAutoTextHeight(measuredHeight, { minH = MIN_FREE_TEXT_HEIGHT } = {}) {
+export function computeAutoTextHeight(/** @type {any} */ measuredHeight, /** @type {any} */ { minH = MIN_FREE_TEXT_HEIGHT } = {}) {
   const numeric = Number(measuredHeight);
   return Number.isFinite(numeric) && numeric > 0 ? Math.max(minH, Math.ceil(numeric)) : minH;
 }
@@ -159,7 +160,7 @@ export function computeAutoTextHeight(measuredHeight, { minH = MIN_FREE_TEXT_HEI
 /**
  * 判断文本元素是否已设为固定宽度（拖动手柄或落盘含 w 后为固定宽度，否则为自动宽度）。
  */
-export function isFixedWidthText(element) {
+export function isFixedWidthText(/** @type {any} */ element) {
   if (element?.kind !== 'text') return true;
   if (typeof element.fixedWidth === 'boolean') return element.fixedWidth;
   return Number.isFinite(element?.placed?.w);
@@ -169,7 +170,7 @@ export function isFixedWidthText(element) {
  * 自动宽文本的缩放手柄结束时，新宽度等于当前渲染宽度（点住手柄原地抬起）即视为未变化，
  * 不应落盘固定宽度 w、不进撤销栈。固定宽文本与图片不适用。
  */
-export function isUntouchedAutoWidth(element, nextW) {
+export function isUntouchedAutoWidth(/** @type {any} */ element, /** @type {any} */ nextW) {
   if (element?.kind !== 'text' || isFixedWidthText(element)) return false;
   return Number.isFinite(element.w) && nextW === Math.round(element.w);
 }
@@ -178,7 +179,7 @@ export function isUntouchedAutoWidth(element, nextW) {
  * 文本元素的最大宽度：固定宽文本为当前固定宽度，自动宽文本为 DEFAULT_FREE_TEXT_WIDTH（800）。
  * 图片及无 maxW 的旧数据直接取 w。
  */
-export function maxWidthOf(element) {
+export function maxWidthOf(/** @type {any} */ element) {
   if (element?.kind === 'text' && !isFixedWidthText(element)) {
     return Number.isFinite(element?.maxW) ? element.maxW : DEFAULT_FREE_TEXT_WIDTH;
   }
@@ -189,7 +190,7 @@ export function maxWidthOf(element) {
  * 自动宽文本的实际渲染宽度 = min(内容自然宽度, 最大宽度)，下限 MIN_FREE_TEXT_WIDTH（不超过最大宽度）。
  * 短文本贴合内容；内容超过最大宽度后才按最大宽度换行。
  */
-export function renderedTextWidth(naturalWidth, maxWidth = DEFAULT_FREE_TEXT_WIDTH) {
+export function renderedTextWidth(/** @type {any} */ naturalWidth, /** @type {any} */ maxWidth = DEFAULT_FREE_TEXT_WIDTH) {
   const max = Number.isFinite(maxWidth) ? maxWidth : DEFAULT_FREE_TEXT_WIDTH;
   const natural = Number.isFinite(naturalWidth) ? Math.ceil(naturalWidth) : max;
   return Math.min(max, Math.max(MIN_FREE_TEXT_WIDTH, natural));
@@ -200,11 +201,11 @@ export function renderedTextWidth(naturalWidth, maxWidth = DEFAULT_FREE_TEXT_WID
  * - 自动宽文本（未手动拖宽）：w 贴合内容自然宽度（上限 DEFAULT_FREE_TEXT_WIDTH）；
  * - 固定宽文本（已手动拖宽或落盘含 w）：保持固定宽度 w 不再随短内容回缩。
  */
-export function withMeasuredScene(scene, naturalWidthOf) {
-  if (!scene || !Array.isArray(scene.elements) || !scene.elements.some(el => el?.kind === 'text')) return scene;
+export function withMeasuredScene(/** @type {any} */ scene, /** @type {any} */ naturalWidthOf) {
+  if (!scene || !Array.isArray(scene.elements) || !scene.elements.some((/** @type {any} */ el) => el?.kind === 'text')) return scene;
   return {
     ...scene,
-    elements: scene.elements.map(el => {
+    elements: scene.elements.map((/** @type {any} */ el) => {
       if (el?.kind !== 'text') return el;
       const naturalW = naturalWidthOf(el);
       if (isFixedWidthText(el)) {
@@ -226,7 +227,7 @@ export function withMeasuredScene(scene, naturalWidthOf) {
  * 计算拖拽文本手柄后的几何：始终以当前渲染宽度 origin.w 为起点实时增减，并切换为固定宽度；
  * 左侧手柄以渲染后的右边缘为锚点，高度按新宽度自适应（不可手动改高）。
  */
-export function resizeTextWidth(origin, handle, pixelDelta, zoom, {
+export function resizeTextWidth(/** @type {any} */ origin, /** @type {any} */ handle, /** @type {any} */ pixelDelta, /** @type {any} */ zoom, /** @type {any} */ {
   minW = MIN_FREE_TEXT_WIDTH,
   minH = MIN_FREE_TEXT_HEIGHT,
   measureHeight,
@@ -270,11 +271,11 @@ export function resizeTextWidth(origin, handle, pixelDelta, zoom, {
  * 计算拖拽缩放手柄后的自由图片几何矩形（等比缩放，角点拖动）。
  */
 export function resizeFreeElement(
-  origin,
-  handle,
-  pixelDelta,
-  zoom,
-  { lockAspect = false, minW = 24, minH = 24 } = {},
+  /** @type {any} */ origin,
+  /** @type {any} */ handle,
+  /** @type {any} */ pixelDelta,
+  /** @type {any} */ zoom,
+  /** @type {any} */ { lockAspect = false, minW = 24, minH = 24 } = {},
 ) {
   const safeZoom = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
   const dx = (pixelDelta?.x ?? 0) / safeZoom;
@@ -325,7 +326,7 @@ if (typeof document !== 'undefined' && typeof document.fonts?.addEventListener =
  * 实测文本内容的自然宽度（不换行，取最长一行，含内边距）。依赖画布内同款排版样式，结果按字号+内容缓存。
  * 画布尚未挂载（找不到 .workspace）时退回估算值且不缓存。
  */
-export function measureFreeTextNatural(text, fontSize = DEFAULT_FREE_FONT_SIZE, options = {}) {
+export function measureFreeTextNatural(/** @type {any} */ text, /** @type {any} */ fontSize = DEFAULT_FREE_FONT_SIZE, /** @type {any} */ options = {}) {
   const size = clampFontSize(fontSize);
   const content = String(text ?? '');
   const onEstimate = typeof options?.onEstimate === 'function' ? options.onEstimate : null;
@@ -378,16 +379,16 @@ export function hasLaidOutWorkspace() {
   return typeof document !== 'undefined' && Boolean(visibleWorkspace());
 }
 
-function estimateNaturalWidth(content, size, onEstimate = null) {
+function estimateNaturalWidth(/** @type {any} */ content, /** @type {any} */ size, /** @type {any} */ onEstimate = null) {
   onEstimate?.();
-  const longest = Math.max(0, ...content.split(/\r?\n/).map(line => line.length));
+  const longest = Math.max(0, ...content.split(/\r?\n/).map((/** @type {any} */ line) => line.length));
   return longest * size * 0.62 + 2 * FREE_TEXT_PADDING;
 }
 
 /**
  * 鼠标移动时若按住的按键已全部松开（buttons === 0），结束当前自由元素手势，防止松手事件丢失导致粘鼠。
  */
-export function shouldStopElementGestureOnMove(gesture, event) {
+export function shouldStopElementGestureOnMove(/** @type {any} */ gesture, /** @type {any} */ event) {
   return Boolean(
     gesture &&
     event &&
@@ -400,7 +401,7 @@ export function shouldStopElementGestureOnMove(gesture, event) {
 /**
  * 从剪贴板数据中提取优先图片文件，或按富文本 HTML / Markdown 源码保真提取文本。
  */
-export function extractClipboardPayload(clipboardData) {
+export function extractClipboardPayload(/** @type {any} */ clipboardData) {
   if (!clipboardData) return null;
   const items = [...(clipboardData.items ?? [])];
   for (const item of items) {
@@ -427,7 +428,7 @@ export function extractClipboardPayload(clipboardData) {
  * - 空白内容立即清除草稿并取消选中；
  * - 非空内容先同步乐观更新为最终渲染内容与实测尺寸（不提前置空），落盘成功且已同步或失败/异常时再清除。
  */
-export async function commitFreeTextDraft({
+export async function commitFreeTextDraft(/** @type {any} */ {
   draft,
   nextText,
   measureLayout,
@@ -451,7 +452,7 @@ export async function commitFreeTextDraft({
   const { text, truncated } = clampFreeText(nextText);
   const { w: renderW, h } = measureLayout(text, draft.fontSize ?? 16);
   const id = draft.id;
-  setDraftElement?.(old => (old?.id === id ? { ...old, text, w: renderW, h } : old));
+  setDraftElement?.((/** @type {any} */ old) => (old?.id === id ? { ...old, text, w: renderW, h } : old));
   setDraftSelected?.(true);
   onSelect?.(id, true);
   refocus?.();
@@ -466,17 +467,17 @@ export async function commitFreeTextDraft({
     if (outcome?.ok) {
       if (truncated) onTruncated?.();
       if (isDraftPersisted(getElements?.(), id)) {
-        setDraftElement?.(old => (old?.id === id ? null : old));
+        setDraftElement?.((/** @type {any} */ old) => (old?.id === id ? null : old));
         setDraftSelected?.(false);
       }
     } else {
-      setDraftElement?.(old => (old?.id === id ? null : old));
+      setDraftElement?.((/** @type {any} */ old) => (old?.id === id ? null : old));
       setDraftSelected?.(false);
       if (outcome) history?.report?.(outcome);
     }
     return outcome ?? null;
   } catch (error) {
-    setDraftElement?.(old => (old?.id === id ? null : old));
+    setDraftElement?.((/** @type {any} */ old) => (old?.id === id ? null : old));
     setDraftSelected?.(false);
     throw error;
   }
@@ -487,15 +488,15 @@ export const buildGroupMoveItems = createBuildGroupMoveItems(isFixedWidthText);
 /**
  * 字号工具条的显示条件：选中的全是文本元素，且非编辑态（新建草稿的编辑态除外）；含图片/画板时不显示。
  */
-export function resolveTextToolbar({ active, selectedList, elements = [], draftId, editingId }) {
+export function resolveTextToolbar(/** @type {any} */ { active, selectedList, elements = [], draftId, editingId }) {
   const none = { ids: [], fontSize: DEFAULT_FREE_FONT_SIZE, hasFixedWidth: false };
   if (!active || !selectedList?.length) return none;
-  const picked = selectedList.map(id => elements.find(item => item.id === id));
-  if (!picked.every(item => item?.kind === 'text')) return none;
+  const picked = selectedList.map((/** @type {any} */ id) => elements.find((/** @type {any} */ item) => item.id === id));
+  if (!picked.every((/** @type {any} */ item) => item?.kind === 'text')) return none;
   if (editingId && editingId !== draftId) return none;
   return {
-    ids: picked.map(item => item.id),
+    ids: picked.map((/** @type {any} */ item) => item.id),
     fontSize: picked[0].fontSize ?? DEFAULT_FREE_FONT_SIZE,
-    hasFixedWidth: picked.some(item => isFixedWidthText(item)),
+    hasFixedWidth: picked.some((/** @type {any} */ item) => isFixedWidthText(item)),
   };
 }

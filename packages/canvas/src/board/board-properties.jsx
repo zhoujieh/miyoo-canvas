@@ -1,7 +1,8 @@
+// @ts-check
 import React, { useEffect, useRef, useSyncExternalStore } from 'react';
-import { Selector, Switch, Text, VStack } from '../ui/controls';
-import { Field } from '../ui';
-import { Glyph } from '../ui/icons';
+import { Selector as _Selector, Switch, Text as _Text, VStack } from '../ui/controls';
+import { Field as _Field } from '../ui';
+import { Glyph as _Glyph } from '../ui/icons';
 import {
   categoryForDevice,
   defaultDeviceForCategory,
@@ -10,7 +11,7 @@ import {
   resolveBoardSceneGroup,
 } from './devices.mjs';
 import { DeviceSelector } from './device-selector';
-import { InspectorSection } from '../inspector/canvas-inspector-controls';
+import { InspectorSection as _InspectorSection } from '../inspector/canvas-inspector-controls';
 import { usePanelState } from '../ui/use-panel-state';
 import { preferencesStore } from '../workspace/preferences.mjs';
 import { boardStatusLabels } from './board-status.mjs';
@@ -22,6 +23,12 @@ import {
   normalizeSafeAreaMode,
   resolveDeclaredSafeAreaMode,
 } from './safe-area-mode.mjs';
+
+const Selector = /** @type {any} */ (_Selector);
+const Text = /** @type {any} */ (_Text);
+const Field = /** @type {any} */ (_Field);
+const Glyph = /** @type {any} */ (_Glyph);
+const InspectorSection = /** @type {any} */ (_InspectorSection);
 
 /** @public */
 export { DeviceSelector, HistoryActions, SAFE_AREA_MODE_OPTIONS, deviceValue, usePropertyHistory };
@@ -35,14 +42,14 @@ const scenesFields = {
 };
 const boardGroups = ['基本', '设备', '画布全局'];
 const defaultPreferencesSnapshot = { fontSize: 'standard', hideDeviceNotch: true };
-const subscribePreferences = listener => (preferencesStore ? preferencesStore.subscribe(listener) : () => {});
+const subscribePreferences = (/** @type {any} */ listener) => (preferencesStore ? preferencesStore.subscribe(listener) : () => {});
 const getPreferencesSnapshot = () => (preferencesStore ? preferencesStore.getSnapshot() : defaultPreferencesSnapshot);
 const getServerPreferencesSnapshot = () => defaultPreferencesSnapshot;
 
-export function BoardProperties({ data, id, boards, history, focusTitleRequest = null, canManageScenarios = false }) {
-  const [expanded, setExpanded] = usePanelState('miyoo-board-property-groups', boardGroups);
+export function BoardProperties(/** @type {any} */ { data, id, boards, history, focusTitleRequest = null, canManageScenarios = false }) {
+  const [expanded, setExpanded] = /** @type {[string[], (next: any) => void]} */ (usePanelState('miyoo-board-property-groups', boardGroups));
   const preferences = useSyncExternalStore(subscribePreferences, getPreferencesSnapshot, getServerPreferencesSnapshot);
-  const rootRef = useRef(null);
+  const rootRef = useRef(/** @type {any} */ (null));
   const lastFocusRef = useRef(0);
   const expandedRef = useRef(expanded);
   expandedRef.current = expanded;
@@ -64,22 +71,22 @@ export function BoardProperties({ data, id, boards, history, focusTitleRequest =
     });
     return () => { cancelAnimationFrame(raf1); cancelAnimationFrame(raf2); };
   }, [focusTitleRequest, id]);
-  const item = data.canvas.scenes?.find(scene => scene.id === id);
+  const item = data.canvas.scenes?.find((/** @type {any} */ scene) => scene.id === id);
   const sceneGroup = item ? resolveBoardSceneGroup(item, data.canvas) : null;
   if (!item) return null;
   const etag = data.etags.canvas;
   const board = boards.get(id);
   const effectiveDefaults = resolveBoardDefaults(item, data.canvas);
   const followingDefault = !item.device && !item.context?.orientation;
-  const section = (title, content) => <InspectorSection title={title} expanded={expanded.includes(title)}
-    onToggle={() => setExpanded(expanded.includes(title) ? expanded.filter(group => group !== title) : [...expanded, title])}>
+  const section = (/** @type {any} */ title, /** @type {any} */ content) => <InspectorSection title={title} expanded={expanded.includes(title)}
+    onToggle={() => setExpanded(expanded.includes(title) ? expanded.filter((/** @type {any} */ group) => group !== title) : [...expanded, title])}>
     {content}
   </InspectorSection>;
-  async function saveDevice(device, base) {
+  async function saveDevice(/** @type {any} */ device, /** @type {any} */ base) {
     const result = await history.save({ scene: id }, { device }, base);
     if (!result.ok) history.report(result);
   }
-  async function saveOrientation(orientation) {
+  async function saveOrientation(/** @type {any} */ orientation) {
     if (orientation === board.device.orientation) return;
     const base = { item, etag };
     const defaultOrientation = board.device.defaultOrientation ?? 'portrait';
@@ -97,9 +104,10 @@ export function BoardProperties({ data, id, boards, history, focusTitleRequest =
     const result = await history.save({ scene: id }, { context: { orientation: next } }, base);
     if (!result.ok) history.report(result);
   }
-  async function followDefault(clearDeviceDraft) {
+  async function followDefault(/** @type {any} */ clearDeviceDraft) {
     clearDeviceDraft?.();
     if (followingDefault) return;
+    /** @type {Record<string, any>} */
     const changes = { device: null };
     if (item.context?.orientation !== undefined) changes.context = { orientation: null };
     const result = await history.save({ scene: id }, changes, { item, etag });
@@ -109,15 +117,15 @@ export function BoardProperties({ data, id, boards, history, focusTitleRequest =
   const showSafeAreaMode = !board.device.isPc && rawSourceKind !== 'native-app' && rawSourceKind !== 'miniapp';
   const serviceSafeAreaMode = item.source?.service
     ? normalizeSafeAreaMode(
-        data.runtime?.services?.find(service => service.id === item.source.service)?.safeAreaMode
-        ?? data.canvas?.services?.find(service => service.id === item.source.service)?.safeAreaMode,
+        data.runtime?.services?.find((/** @type {any} */ service) => service.id === item.source.service)?.safeAreaMode
+        ?? data.canvas?.services?.find((/** @type {any} */ service) => service.id === item.source.service)?.safeAreaMode,
       )
     : undefined;
   const safeAreaModeValue = resolveDeclaredSafeAreaMode({
     boardMode: item.context?.safeAreaMode,
     serviceMode: serviceSafeAreaMode,
   });
-  async function saveSafeAreaMode(nextMode) {
+  async function saveSafeAreaMode(/** @type {any} */ nextMode) {
     if (history.pending) return;
     const normalized = normalizeSafeAreaMode(nextMode);
     if (!normalized) return;
@@ -127,11 +135,12 @@ export function BoardProperties({ data, id, boards, history, focusTitleRequest =
     const result = await history.save({ scene: id }, { context: { safeAreaMode: targetValue } }, { item, etag });
     if (!result.ok) history.report(result);
   }
-  async function saveRadius(nextRadius) {
+  async function saveRadius(/** @type {any} */ nextRadius) {
     if (history.pending) return;
     const savedRadius = item.radius ?? (typeof item.device === 'object' ? item.device?.radius : undefined);
     const current = Number.isFinite(savedRadius) ? savedRadius : null;
     if (nextRadius === current) return;
+    /** @type {Record<string, any>} */
     const changes = { radius: nextRadius };
     if (nextRadius === null && typeof item.device === 'object' && Object.hasOwn(item.device, 'radius')) {
       changes.device = { ...item.device, radius: null };
@@ -139,7 +148,7 @@ export function BoardProperties({ data, id, boards, history, focusTitleRequest =
     const result = await history.save({ scene: id }, changes, { item, etag });
     if (!result.ok) history.report(result);
   }
-  async function setAsDefault(rawDraftDevice, clearDeviceDraft) {
+  async function setAsDefault(/** @type {any} */ rawDraftDevice, /** @type {any} */ clearDeviceDraft) {
     if (!sceneGroup?.id) return;
     let nextDevice = item.device ?? effectiveDefaults?.device ?? 'phone';
     let nextOrientation;
@@ -178,15 +187,16 @@ export function BoardProperties({ data, id, boards, history, focusTitleRequest =
     if (result.ok) clearDeviceDraft?.();
     else history.report(result);
   }
-  function selectDevice(next) {
+  function selectDevice(/** @type {any} */ next) {
     void saveDevice(next, { item, etag });
   }
-  async function selectCategory(nextCategory, clearDeviceDraft) {
+  async function selectCategory(/** @type {any} */ nextCategory, /** @type {any} */ clearDeviceDraft) {
     const currentDevice = item.device ?? effectiveDefaults?.device ?? 'phone';
     const currentCategory = deviceSelectorCategory(currentDevice, data.devices);
     clearDeviceDraft?.();
     if (nextCategory === currentCategory) return;
     if (nextCategory === 'custom') {
+      /** @type {Record<string, any>} */
       const changes = { device: { w: Math.round(board.w), h: Math.round(board.h) } };
       if (item.context?.orientation) changes.context = { orientation: null };
       const result = await history.save({ scene: id }, changes, { item, etag });
@@ -194,6 +204,7 @@ export function BoardProperties({ data, id, boards, history, focusTitleRequest =
       return;
     }
     const prevBaseCategory = categoryForDevice(currentDevice, data.devices);
+    /** @type {Record<string, any>} */
     const changes = { device: defaultDeviceForCategory(nextCategory) };
     if (prevBaseCategory === 'pc' && nextCategory !== 'pc' && item.context?.orientation) {
       changes.context = { orientation: null };
@@ -201,7 +212,7 @@ export function BoardProperties({ data, id, boards, history, focusTitleRequest =
     const result = await history.save({ scene: id }, changes, { item, etag });
     if (!result.ok) history.report(result);
   }
-  function boardGlobal({ raw, clearDeviceDraft, isMatchingEffectiveDefault }) {
+  function boardGlobal(/** @type {any} */ { raw, clearDeviceDraft, isMatchingEffectiveDefault }) {
     const isDefaultSpec = isMatchingEffectiveDefault({ board, data, followingDefault, hasDraftSize: raw !== undefined });
     const canSetAsDefault = !history.pending && !isDefaultSpec;
     return (
@@ -209,19 +220,19 @@ export function BoardProperties({ data, id, boards, history, focusTitleRequest =
         {sceneGroup && (
           <Switch size="sm" label="设为当前场景默认" labelPosition="start" labelSpacing="spread" width="100%"
             data-testid="board-global-scene-scope" value={isDefaultSpec} isDisabled={history.pending || !canSetAsDefault}
-            onChange={next => {
+            onChange={(/** @type {any} */ next) => {
               if (next && canSetAsDefault) void setAsDefault(raw, clearDeviceDraft);
             }} />
         )}
         <Switch size="sm" label="隐藏设备刘海" labelPosition="start" labelSpacing="spread" width="100%"
           data-testid="board-global-hide-device-notch" value={Boolean(preferences.hideDeviceNotch)}
-          onChange={value => preferencesStore?.setHideDeviceNotch(value)} />
+          onChange={(/** @type {any} */ value) => preferencesStore?.setHideDeviceNotch(value)} />
       </VStack>
     );
   }
   return <div ref={rootRef}><VStack gap={0} className="inspector-fields ui-board-properties">
     <PropertyForm key={id} target={{ scene: id }} item={item} fields={scenesFields} etag={etag} history={history}>
-      {({ field, device, rawDevice, clearDeviceDraft, isMatchingEffectiveDefault }) => <>
+      {(/** @type {any} */ { field, device, rawDevice, clearDeviceDraft, isMatchingEffectiveDefault }) => <>
         {section('基本', <>{field('title', { span: 2 })}<div className="ui-board-dimensions ui-panel-grid-row">{field('status', { showLabel: true })}{field('theme', { showLabel: true })}</div>{canManageScenarios && <BoardScenarioFields data={data} id={id} history={history} />}</>)}
         {section('设备', <>
           {device({
@@ -243,7 +254,7 @@ export function BoardProperties({ data, id, boards, history, focusTitleRequest =
                   value={safeAreaModeValue}
                   options={SAFE_AREA_MODE_OPTIONS}
                   isDisabled={history.pending}
-                  onChange={next => { void saveSafeAreaMode(next); }}
+                  onChange={(/** @type {any} */ next) => { void saveSafeAreaMode(next); }}
                 />
               </Field>
             </VStack>

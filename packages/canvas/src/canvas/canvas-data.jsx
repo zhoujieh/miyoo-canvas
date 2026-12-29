@@ -1,3 +1,4 @@
+// @ts-check
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAgentPresence } from '../agents/agent-presence';
 import { boardLocalPosition, sameBoardPosition, setBoardMove } from './canvas-guides.mjs';
@@ -12,8 +13,8 @@ import { companionStreamStore } from '../agents/companion-stream-store.mjs';
 
 export const historyOrder = () => performance.timeOrigin + performance.now();
 
-const coordinate = node => node ? { x: node.x, y: node.y } : null;
-const elementRect = node => (node && Number.isFinite(node.x) && Number.isFinite(node.y)
+const coordinate = (/** @type {any} */ node) => node ? { x: node.x, y: node.y } : null;
+const elementRect = (/** @type {any} */ node) => (node && Number.isFinite(node.x) && Number.isFinite(node.y)
   ? {
       x: node.x,
       y: node.y,
@@ -21,11 +22,11 @@ const elementRect = node => (node && Number.isFinite(node.x) && Number.isFinite(
       ...(Number.isFinite(node.h) ? { h: node.h } : {}),
     }
   : null);
-const sameElementRect = (a, b) => (Boolean(a) === Boolean(b)) && (!a || (
+const sameElementRect = (/** @type {any} */ a, /** @type {any} */ b) => (Boolean(a) === Boolean(b)) && (!a || (
   a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h
 ));
 
-function applyLayoutOverrides(baseData, overrides) {
+function applyLayoutOverrides(/** @type {any} */ baseData, /** @type {any} */ overrides) {
   if (!overrides || !baseData?.layout) return baseData;
   const nodes = { ...baseData.layout.nodes };
   for (const [id, { value }] of Object.entries(overrides)) {
@@ -37,9 +38,9 @@ function applyLayoutOverrides(baseData, overrides) {
   return { ...baseData, layout: { ...baseData.layout, nodes } };
 }
 
-export function useBoardMoves(data, model, patchDocument, options = {}) {
+export function useBoardMoves(/** @type {any} */ data, /** @type {any} */ model, /** @type {any} */ patchDocument, /** @type {any} */ options = {}) {
   const { historyEngine = null, createMoveCommand = null, sceneScopeId = null } = options;
-  const [history, setHistory] = useState(() => ({ past: [], future: [] }));
+  const [history, setHistory] = useState(/** @returns {{ past: any[], future: any[] }} */ () => ({ past: [], future: [] }));
   const [notice, setNotice] = useState('');
   const [pending, setPending] = useState(false);
   const inflight = useRef(0);
@@ -50,7 +51,7 @@ export function useBoardMoves(data, model, patchDocument, options = {}) {
 
   // 失败提示保留到下一次成功手势或 8 秒后自动消失，不被后续保存开头清掉；
   // 相同文案再次出现也重新计时（noticeKey 每次提示递增）。
-  const showNotice = text => { setNotice(text); if (text) setNoticeKey(key => key + 1); };
+  const showNotice = (/** @type {any} */ text) => { setNotice(text); if (text) setNoticeKey((/** @type {any} */ key) => key + 1); };
   useEffect(() => {
     if (!notice) return;
     const timer = setTimeout(() => setNotice(''), 8000);
@@ -58,9 +59,9 @@ export function useBoardMoves(data, model, patchDocument, options = {}) {
   }, [notice, noticeKey]);
 
   // 保存串行排队、界面乐观更新（见 useCanvasData 的 patchDocument）：保存期间可继续拖动，不吞手势、不弹回。
-  function save(entry, etag, redo, baselineOverride) {
+  function save(/** @type {any} */ entry, /** @type {any} */ etag, /** @type {any} */ redo = undefined, /** @type {any} */ baselineOverride = undefined) {
     if (historyEngine && typeof createMoveCommand === 'function' && redo === undefined) {
-      return historyEngine.runAndPush(async snapshot => {
+      return historyEngine.runAndPush(async (/** @type {any} */ snapshot) => {
         const result = await persistEntry(entry, snapshot?.etags?.layout ?? etag, undefined, baselineOverride);
         if (!result?.ok) return { ok: false, result };
         return {
@@ -73,12 +74,12 @@ export function useBoardMoves(data, model, patchDocument, options = {}) {
     return persist(entry, etag, redo, baselineOverride);
   }
 
-  async function persistEntry(entry, etag, redo, baselineOverride) {
+  async function persistEntry(/** @type {any} */ entry, /** @type {any} */ etag, /** @type {any} */ redo, /** @type {any} */ baselineOverride) {
     inflight.current += 1;
     setPending(true);
     const failuresAtStart = failures.current;
     try {
-      const toNodePatch = (target, previous) => {
+      const toNodePatch = (/** @type {any} */ target, /** @type {any} */ previous) => {
         if (!target) return null;
         if (!previous) return target;
         const clearW = Number.isFinite(previous.w) && !Number.isFinite(target.w);
@@ -89,14 +90,14 @@ export function useBoardMoves(data, model, patchDocument, options = {}) {
         return target;
       };
       const nodes = entry.kind === 'batch' || entry.kind === 'nodes'
-        ? Object.fromEntries(entry.items.map(item => [
+        ? Object.fromEntries(entry.items.map((/** @type {any} */ item) => [
             item.id,
             redo === false ? toNodePatch(item.before, item.after) : toNodePatch(item.after, item.before),
           ]))
         : { [entry.id]: redo === false ? toNodePatch(entry.before, entry.after) : toNodePatch(entry.after, entry.before) };
-      const from = item => (redo === false ? item.after : item.before);
+      const from = (/** @type {any} */ item) => (redo === false ? item.after : item.before);
       const baseline = entry.kind === 'batch' || entry.kind === 'nodes'
-        ? Object.fromEntries(entry.items.map(item => [item.id, from(item)]))
+        ? Object.fromEntries(entry.items.map((/** @type {any} */ item) => [item.id, from(item)]))
         : { [entry.id]: entry.freeElement ? (baselineOverride ?? elementRect(layout?.nodes?.[entry.id])) : from(entry) };
       const result = await patchDocument('layout', { nodes }, etag, { optimistic: true, baseline });
       if (!result.ok) {
@@ -116,7 +117,7 @@ export function useBoardMoves(data, model, patchDocument, options = {}) {
     }
   }
 
-  async function persist(entry, etag, redo, baselineOverride) {
+  async function persist(/** @type {any} */ entry, /** @type {any} */ etag, /** @type {any} */ redo, /** @type {any} */ baselineOverride) {
     const result = await persistEntry(entry, etag, redo, baselineOverride);
     if (!result?.ok) return;
     const next = setBoardMove(historyRef.current, entry, redo, historyOrder());
@@ -124,7 +125,7 @@ export function useBoardMoves(data, model, patchDocument, options = {}) {
     setHistory(next);
   }
 
-  function move(board, previous, position, etag) {
+  function move(/** @type {any} */ board, /** @type {any} */ previous, /** @type {any} */ position, /** @type {any} */ etag) {
     const current = model.boards.get(board.id);
     if (!current || current.parent !== board.parent || !sameBoardPosition(current, board) ||
         current.w !== board.w || current.h !== board.h) {
@@ -135,7 +136,7 @@ export function useBoardMoves(data, model, patchDocument, options = {}) {
     return save({ id: board.id, parent: board.parent, before: previous, after, order: historyOrder() }, etag);
   }
 
-  function moveBatch(boards, previousById, positionsById, etag) {
+  function moveBatch(/** @type {any} */ boards, /** @type {any} */ previousById, /** @type {any} */ positionsById, /** @type {any} */ etag) {
     if (!Array.isArray(boards) || !boards.length) return;
     const movedItems = [];
     for (const board of boards) {
@@ -156,7 +157,7 @@ export function useBoardMoves(data, model, patchDocument, options = {}) {
     return save({ kind: 'batch', items: movedItems, order: historyOrder() }, etag);
   }
 
-  function moveElement(element, beforeRect, afterRect, etag, baseline) {
+  function moveElement(/** @type {any} */ element, /** @type {any} */ beforeRect, /** @type {any} */ afterRect, /** @type {any} */ etag, /** @type {any} */ baseline) {
     const current = model.elements?.get(element.id);
     if (!current) {
       setNotice('画布布局已变化，请重新操作。');
@@ -172,14 +173,14 @@ export function useBoardMoves(data, model, patchDocument, options = {}) {
     }, etag, undefined, baseline);
   }
 
-  function moveNodes(items, etag) {
+  function moveNodes(/** @type {any} */ items, /** @type {any} */ etag) {
     if (!Array.isArray(items) || !items.length) return;
-    const changed = items.filter(item => item?.id && !sameElementRect(item.before, item.after));
+    const changed = items.filter((/** @type {any} */ item) => item?.id && !sameElementRect(item.before, item.after));
     if (!changed.length) return;
     return save({ kind: 'nodes', items: changed, order: historyOrder() }, etag);
   }
 
-  function restore(redo) {
+  function restore(/** @type {any} */ redo) {
     if (historyEngine) {
       void historyEngine.restore(Boolean(redo));
       return true;
@@ -197,10 +198,10 @@ export function useBoardMoves(data, model, patchDocument, options = {}) {
       return true;
     }
     if (entry.kind === 'nodes') {
-      const nodeExists = id => Boolean(
+      const nodeExists = (/** @type {any} */ id) => Boolean(
         model.boards.has(id) || model.sections?.has(id) || model.pages?.has(id) || model.elements?.has(id),
       );
-      const validNode = item => {
+      const validNode = (/** @type {any} */ item) => {
         if (!nodeExists(item.id)) return false;
         const node = layout?.nodes?.[item.id];
         const expected = redo ? item.before : item.after;
@@ -213,7 +214,7 @@ export function useBoardMoves(data, model, patchDocument, options = {}) {
       setNotice('布局已变化，无法安全地' + (redo ? '重做' : '撤销') + '这次移动。');
       return true;
     }
-    const validItem = item => {
+    const validItem = (/** @type {any} */ item) => {
       const node = layout?.nodes?.[item.id];
       const target = redo ? item.after : item.before;
       return model.boards.get(item.id)?.parent === item.parent && model.boards.has(item.id) &&
@@ -233,15 +234,15 @@ export function useBoardMoves(data, model, patchDocument, options = {}) {
     return true;
   }
 
-  return { move, moveBatch, moveElement, moveNodes, restore, pending, notice, etag: etags.layout, position: id => coordinate(layout?.nodes?.[id]),
-    rect: id => elementRect(layout?.nodes?.[id]),
+  return { move, moveBatch, moveElement, moveNodes, restore, pending, notice, etag: etags.layout, position: (/** @type {any} */ id) => coordinate(layout?.nodes?.[id]),
+    rect: (/** @type {any} */ id) => elementRect(layout?.nodes?.[id]),
     undoOrder: history.past.at(-1)?.order, redoOrder: history.future.at(-1)?.undone, boards: model.boards };
 }
 
 const documents = ['canvas', 'layout', 'annotations', 'profile', 'mocks'];
-const sameEtags = (a, b) => a && b && documents.every(name => a[name] === b[name]);
+const sameEtags = (/** @type {any} */ a, /** @type {any} */ b) => a && b && documents.every((/** @type {any} */ name) => a[name] === b[name]);
 
-export function parseSseStateEvent(rawData) {
+export function parseSseStateEvent(/** @type {any} */ rawData) {
   try {
     const parsed = typeof rawData === 'string' ? JSON.parse(rawData) : rawData;
     if (!parsed || typeof parsed !== 'object') return null;
@@ -254,7 +255,7 @@ export function parseSseStateEvent(rawData) {
   }
 }
 
-export function shouldRefreshForSseEvent({ payload, lastRev = null, currentEtags = null, failed = false, staleView = false } = {}) {
+export function shouldRefreshForSseEvent(/** @type {any} */ { payload, lastRev = null, currentEtags = null, failed = false, staleView = false } = {}) {
   if (!payload) return { refresh: false, nextRev: lastRev, reason: 'invalid' };
   const nextRev = payload.rev !== null && Number.isFinite(payload.rev)
     ? (lastRev === null ? payload.rev : Math.max(lastRev, payload.rev))
@@ -271,7 +272,7 @@ export function shouldRefreshForSseEvent({ payload, lastRev = null, currentEtags
   return { refresh: true, nextRev, reason: 'changed' };
 }
 
-export function shouldAcceptCanvasRefresh(currentData, incomingData, { staleView = false } = {}) {
+export function shouldAcceptCanvasRefresh(/** @type {any} */ currentData, /** @type {any} */ incomingData, /** @type {any} */ { staleView = false } = {}) {
   return Boolean(
     staleView ||
     !sameEtags(currentData?.etags, incomingData?.etags) ||
@@ -279,9 +280,11 @@ export function shouldAcceptCanvasRefresh(currentData, incomingData, { staleView
     currentData?.runtime?.viewerScope !== incomingData?.runtime?.viewerScope,
   );
 }
+/** @type {any[]} */
 const noPreviews = [];
+/** @type {any[]} */
 const noOversized = [];
-const previewSignature = list => JSON.stringify((list ?? []).map(({ expiresAt: _expiresAt, ...rest }) => rest));
+const previewSignature = (/** @type {any} */ list) => JSON.stringify((list ?? []).map((/** @type {any} */ { expiresAt: _expiresAt, ...rest }) => rest));
 
 export function useCanvasData() {
   const { agents, connectedAgents, receivePresence, receiveAgents, resetPresence } = useAgentPresence();
@@ -289,62 +292,62 @@ export function useCanvasData() {
   const [oversizedServices, setOversizedServices] = useState(noOversized);
   const [changesEventKey, setChangesEventKey] = useState(0);
   const [requirementBoardEventKey, setRequirementBoardEventKey] = useState(0);
-  const [state, setState] = useState({});
+  const [state, setState] = useState(/** @type {any} */ ({}));
   // 乐观布局覆盖：id -> { token, value }，保存成功并刷新后移除；失败则回退并由调用方提示。
-  const [overrides, setOverrides] = useState(null);
-  const overridesRef = useRef(null);
+  const [overrides, setOverrides] = useState(/** @type {any} */ (null));
+  const overridesRef = useRef(/** @type {any} */ (null));
   overridesRef.current = overrides;
-  const layoutQueue = useRef(null);
+  const layoutQueue = useRef(/** @type {any} */ (null));
   const [connected, setConnected] = useState(false);
   const [authRequired, setAuthRequired] = useState(false);
   const [authError, setAuthError] = useState('');
   const [authPending, setAuthPending] = useState(false);
-  const current = useRef(null);
+  const current = useRef(/** @type {any} */ (null));
   const staleViewRef = useRef(false);
-  const latestEtags = useRef({ canvas: null, layout: null, annotations: null });
-  const lastStateRevRef = useRef(null);
-  const lastChangesRevRef = useRef(null);
+  const latestEtags = useRef(/** @type {Record<string, any>} */ ({ canvas: null, layout: null, annotations: null }));
+  const lastStateRevRef = useRef(/** @type {any} */ (null));
+  const lastChangesRevRef = useRef(/** @type {any} */ (null));
   const failed = useRef(false);
   const sequence = useRef(0);
-  const latestRefresh = useRef(null);
-  const deferredRefresh = useRef(null);
-  const flushRefreshRef = useRef(null);
+  const latestRefresh = useRef(/** @type {any} */ (null));
+  const deferredRefresh = useRef(/** @type {any} */ (null));
+  const flushRefreshRef = useRef(/** @type {any} */ (null));
 
-  const receivePreviews = useCallback(event => {
+  const receivePreviews = useCallback((/** @type {any} */ event) => {
     try {
       const payload = JSON.parse(event.data);
       const next = Array.isArray(payload?.previews) ? payload.previews : noPreviews;
-      setPreviews(old => previewSignature(old) === previewSignature(next) ? old : next);
+      setPreviews((/** @type {any} */ old) => previewSignature(old) === previewSignature(next) ? old : next);
     } catch { /* 忽略格式异常的预览事件。 */ }
   }, []);
 
-  const receiveSafeAreaStatus = useCallback(event => {
+  const receiveSafeAreaStatus = useCallback((/** @type {any} */ event) => {
     try {
       const payload = JSON.parse(event.data);
       const next = Array.isArray(payload?.oversizedServices) ? payload.oversizedServices : noOversized;
-      setOversizedServices(old => sameJson(old, next) ? old : next);
+      setOversizedServices((/** @type {any} */ old) => sameJson(old, next) ? old : next);
     } catch { /* 忽略格式异常的状态事件。 */ }
   }, []);
 
-  const receiveChanges = useCallback(event => {
+  const receiveChanges = useCallback((/** @type {any} */ event) => {
     const parsed = parseSseStateEvent(event?.data);
-    if (parsed?.rev !== null && lastChangesRevRef.current !== null && parsed.rev <= lastChangesRevRef.current) {
+    if (parsed && parsed.rev !== null && lastChangesRevRef.current !== null && parsed.rev <= lastChangesRevRef.current) {
       return;
     }
-    if (parsed?.rev !== null && Number.isFinite(parsed?.rev)) {
+    if (parsed && parsed.rev !== null && Number.isFinite(parsed.rev)) {
       lastChangesRevRef.current = parsed.rev;
     }
-    setChangesEventKey(prev => prev + 1);
+    setChangesEventKey((/** @type {any} */ prev) => prev + 1);
   }, []);
 
-  const receiveAskUser = useCallback(event => {
+  const receiveAskUser = useCallback((/** @type {any} */ event) => {
     try {
       const payload = JSON.parse(event.data);
       companionStreamStore.applyAskUserEvent(payload);
     } catch { /* 忽略格式异常的拍板事件。 */ }
   }, []);
 
-  const receiveThreadStream = useCallback(event => {
+  const receiveThreadStream = useCallback((/** @type {any} */ event) => {
     try {
       const payload = JSON.parse(event.data);
       companionStreamStore.applyThreadStreamEvent(payload);
@@ -352,15 +355,15 @@ export function useCanvasData() {
   }, []);
 
   const receiveRequirementBoard = useCallback(() => {
-    setRequirementBoardEventKey(prev => prev + 1);
+    setRequirementBoardEventKey((/** @type {any} */ prev) => prev + 1);
   }, []);
 
-  const refresh = useCallback(signal => {
+  const refresh = useCallback((/** @type {any} */ signal = undefined) => {
     const revision = ++sequence.current;
     async function load() {
       try {
         const response = await fetch(projectUrl('/api/canvas'), { signal });
-        const data = await response.json().catch(() => ({}));
+        const data = await response.json().then((/** @type {any} */ v) => v, () => ({}));
         if (response.status === 401 && data?.authRequired) {
           if (sequence.current !== revision) return;
           current.current = null;
@@ -370,7 +373,7 @@ export function useCanvasData() {
           setState({ data: null });
           return;
         }
-        if (!response.ok) throw new Error(data.diagnostics?.find(item => item.level === 'error')?.message ?? 'HTTP ' + response.status);
+        if (!response.ok) throw new Error(data.diagnostics?.find((/** @type {any} */ item) => item.level === 'error')?.message ?? 'HTTP ' + response.status);
         if (sequence.current !== revision) return;
         setAuthRequired(false);
         setAuthError('');
@@ -387,18 +390,19 @@ export function useCanvasData() {
         }
         if (Array.isArray(data.runtime?.previews)) {
           const next = data.runtime.previews;
-          setPreviews(old => previewSignature(old) === previewSignature(next) ? old : next);
+          setPreviews((/** @type {any} */ old) => previewSignature(old) === previewSignature(next) ? old : next);
         }
         if (Array.isArray(data.runtime?.oversizedServices)) {
           const next = data.runtime.oversizedServices;
-          setOversizedServices(old => sameJson(old, next) ? old : next);
+          setOversizedServices((/** @type {any} */ old) => sameJson(old, next) ? old : next);
         }
         failed.current = false;
-        setState(old => old.data === current.current && !old.error ? old : { data: current.current });
+        setState((/** @type {any} */ old) => old.data === current.current && !old.error ? old : { data: current.current });
       } catch (error) {
-        if (error.name !== 'AbortError' && sequence.current === revision) {
+        const err = /** @type {any} */ (error);
+        if (err?.name !== 'AbortError' && sequence.current === revision) {
           failed.current = true;
-          setState({ data: current.current, error: error.message });
+          setState({ data: current.current, error: err?.message ?? String(error) });
         }
       }
     }
@@ -437,7 +441,7 @@ export function useCanvasData() {
       setConnected(false);
       resetPresence();
     };
-    events.onmessage = event => {
+    events.onmessage = (/** @type {any} */ event) => {
       const payload = parseSseStateEvent(event.data);
       const decision = shouldRefreshForSseEvent({
         payload,
@@ -472,13 +476,13 @@ export function useCanvasData() {
   }, [refresh]);
   flushRefreshRef.current = flushRefresh;
   deferredRefresh.current ??= createDeferredRefreshController(() => flushRefreshRef.current());
-  const withDeferredRefresh = useCallback(fn => deferredRefresh.current.run(fn), []);
+  const withDeferredRefresh = useCallback((/** @type {any} */ fn) => deferredRefresh.current.run(fn), []);
 
-  async function sendPatch(name, body, etag, options) {
+  async function sendPatch(/** @type {any} */ name, /** @type {any} */ body, /** @type {any} */ etag, /** @type {any} */ options = undefined) {
     if (!createCapabilityGate(current.current?.runtime).isPatchAllowed(name)) {
       return { ok: false, status: 403, diagnostics: [{ level: 'error', message: '当前模式不允许修改' }] };
     }
-    const { response, payload: result } = await requestJsonResponse('/api/' + name, {
+    const { response, payload: result } = await /** @type {any} */ (requestJsonResponse)('/api/' + name, {
       method: 'PATCH',
       etag,
       withPageToken: true,
@@ -515,7 +519,7 @@ export function useCanvasData() {
     const mergedEtags = {
       ...(base?.etags ?? {}),
       ...Object.fromEntries(
-        Object.entries(latestEtags.current ?? {}).filter(([, value]) => typeof value === 'string' && value),
+        Object.entries(latestEtags.current ?? {}).filter((/** @type {any} */ [, value]) => typeof value === 'string' && value),
       ),
     };
     return {
@@ -524,11 +528,11 @@ export function useCanvasData() {
     };
   }, []);
 
-  async function fetchLatestEtag(name) {
+  async function fetchLatestEtag(/** @type {any} */ name) {
     try {
       const response = await fetch(projectUrl('/api/canvas'));
       if (!response.ok) return latestEtags.current?.[name] ?? current.current?.etags?.[name] ?? null;
-      const payload = await response.json().catch(() => null);
+      const payload = await response.json().then((/** @type {any} */ v) => v, () => null);
       if (payload?.etags && typeof payload.etags === 'object') {
         latestEtags.current = { ...latestEtags.current, ...payload.etags };
       }
@@ -539,19 +543,19 @@ export function useCanvasData() {
   }
 
   // 布局乐观写入：串行队列 + 界面立即生效，etag 顶替与外部冲突判断见 layout-save-queue.mjs。
-  function patchLayoutOptimistic(body, etag, baseline) {
+  function patchLayoutOptimistic(/** @type {any} */ body, /** @type {any} */ etag, /** @type {any} */ baseline) {
     if (!createCapabilityGate(current.current?.runtime).isPatchAllowed('layout')) {
       return Promise.resolve({ ok: false, status: 403, diagnostics: [{ level: 'error', message: '当前模式不允许修改布局' }] });
     }
     layoutQueue.current ??= createLayoutSaveQueue({
-      send: (payload, useEtag) => sendPatch('layout', payload, useEtag),
+      send: (/** @type {any} */ payload, /** @type {any} */ useEtag) => sendPatch('layout', payload, useEtag),
       getLatestEtag: () => current.current?.etags?.layout,
       getLayoutNodes: () => current.current?.layout?.nodes,
-      onOptimistic: (entries, token) => setOverrides(old => ({
+      onOptimistic: (/** @type {any} */ entries, /** @type {any} */ token) => setOverrides((/** @type {any} */ old) => ({
         ...old,
-        ...Object.fromEntries(entries.map(([id, value]) => [id, { token, value }])),
+        ...Object.fromEntries(entries.map((/** @type {any} */ [id, value]) => [id, { token, value }])),
       })),
-      onSettled: (ids, token) => setOverrides(old => {
+      onSettled: (/** @type {any} */ ids, /** @type {any} */ token) => setOverrides((/** @type {any} */ old) => {
         if (!old) return old;
         const next = { ...old };
         for (const id of ids) if (next[id]?.token === token) delete next[id];
@@ -561,18 +565,18 @@ export function useCanvasData() {
     return layoutQueue.current.enqueue({ nodes: body.nodes, etag, baseline });
   }
 
-  function patchDocument(name, body, etag, options) {
+  function patchDocument(/** @type {any} */ name, /** @type {any} */ body, /** @type {any} */ etag, /** @type {any} */ options) {
     if (name === 'layout' && options?.optimistic) return patchLayoutOptimistic(body, etag, options.baseline);
     return sendPatch(name, body, etag, options);
   }
   patchDocument.withDeferredRefresh = withDeferredRefresh;
-  patchDocument.getLatestEtag = name => latestEtags.current?.[name] ?? current.current?.etags?.[name] ?? null;
+  patchDocument.getLatestEtag = (/** @type {any} */ name) => latestEtags.current?.[name] ?? current.current?.etags?.[name] ?? null;
   patchDocument.fetchLatestEtag = fetchLatestEtag;
   patchDocument.getLatestSnapshot = getLatestSnapshot;
 
   const data = useMemo(() => applyLayoutOverrides(state.data, overrides), [state.data, overrides]);
 
-  const submitAuthToken = useCallback(async token => {
+  const submitAuthToken = useCallback(async (/** @type {any} */ token) => {
     const trimmed = String(token ?? '').trim();
     if (!trimmed) {
       setAuthError('请输入访问口令');
@@ -581,7 +585,7 @@ export function useCanvasData() {
     setAuthPending(true);
     setAuthError('');
     try {
-      const { response, payload: result } = await requestJsonResponse('/api/auth', {
+      const { response, payload: result } = await /** @type {any} */ (requestJsonResponse)('/api/auth', {
         method: 'POST',
         body: { token: trimmed },
       });
@@ -610,8 +614,8 @@ export function useCanvasData() {
   };
 }
 
-export function writeMessage(result) {
+export function writeMessage(/** @type {any} */ result) {
   if (result.status === 428) return '文件版本校验失败。请重新加载画板后再试。';
   if (result.status === 409) return '文件已变化。请核对最新内容，再重新开始编辑。';
-  return result.diagnostics?.find(item => item.level === 'error')?.message ?? '写入失败（HTTP ' + result.status + '）';
+  return result.diagnostics?.find((/** @type {any} */ item) => item.level === 'error')?.message ?? '写入失败（HTTP ' + result.status + '）';
 }

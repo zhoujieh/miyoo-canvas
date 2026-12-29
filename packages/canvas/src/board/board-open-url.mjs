@@ -1,4 +1,5 @@
-function parseSafeHttpUrl(raw) {
+// @ts-check
+function parseSafeHttpUrl(/** @type {any} */ raw) {
   if (typeof raw !== 'string' || !raw) return null;
   try {
     const parsed = new URL(raw);
@@ -14,7 +15,7 @@ function parseSafeHttpUrl(raw) {
  * 解析画板右键「在新标签页打开页面」的目标地址。
  * 走代理的画板优先使用桥上报的当前同源路由，未就绪或无合法路由时退回代理入口地址，绝不回退到上游裸端口。
  */
-export function resolveBoardOpenUrl(source, frame) {
+export function resolveBoardOpenUrl(/** @type {any} */ source, /** @type {any} */ frame) {
   if (!source || source.offline) return null;
   const fallback = parseSafeHttpUrl(source.url);
   const proxyOrigin = parseSafeHttpUrl(source.bridgeOrigin);
@@ -42,12 +43,12 @@ export function resolveBoardOpenUrl(source, frame) {
 /**
  * 使用 noopener 在新标签页安全打开已校验的 http/https 地址。
  */
-export function openBoardInNewTab(url, opener = typeof window !== 'undefined' ? window.open : null) {
+export function openBoardInNewTab(/** @type {any} */ url, /** @type {any} */ opener = typeof window !== 'undefined' ? window.open : null) {
   const safe = parseSafeHttpUrl(url);
   if (!safe || typeof opener !== 'function') return null;
   const opened = opener(safe.href, '_blank', 'noopener,noreferrer');
   if (opened && typeof opened === 'object') {
-    try { opened.opener = null; } catch {}
+    try { opened.opener = null; } catch { /* 跨域窗口可能禁止写 opener */ }
   }
   return opened;
 }

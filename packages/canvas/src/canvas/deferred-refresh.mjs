@@ -1,9 +1,10 @@
+// @ts-check
 /**
  * 引用计数的延迟刷新事务控制器。
  * 用于将多步文档写盘（如 PATCH /api/canvas + PATCH /api/layout）合并为单次原子刷新，
  * 拦截中间态的 refresh 与 SSE 推送，避免「新父级 + 旧局部坐标」触发的闪烁与位置跳动。
  */
-export function createDeferredRefreshController(flush) {
+export function createDeferredRefreshController(/** @type {any} */ flush) {
   let depth = 0;
   let dirty = false;
 
@@ -20,7 +21,7 @@ export function createDeferredRefreshController(flush) {
     markDirty() {
       dirty = true;
     },
-    async run(fn) {
+    async run(/** @type {any} */ fn) {
       depth += 1;
       try {
         return await fn();

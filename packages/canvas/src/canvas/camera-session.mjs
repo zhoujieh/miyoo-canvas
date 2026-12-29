@@ -1,26 +1,27 @@
+// @ts-check
 import { measureViewport } from '../workspace/viewport-insets.mjs';
 
-const validCamera = value => value && [value.x, value.y, value.zoom].every(Number.isFinite)
+const validCamera = (/** @type {any} */ value) => value && [value.x, value.y, value.zoom].every(Number.isFinite)
   && Math.abs(value.x) < 1e7 && Math.abs(value.y) < 1e7 && value.zoom >= 0.09 && value.zoom <= 2;
 
-const defaultClampZoom = zoom => Math.min(5, Math.max(0.02, zoom));
+const defaultClampZoom = (/** @type {any} */ zoom) => Math.min(5, Math.max(0.02, zoom));
 
 export const defaultCamera = { x: 0, y: 0, s: 0.6 };
 export const SCENE_FIT_CEILING = 0.9;
 export const SCENE_ENTRY_SCALE = 0.96;
 
-export function titleGeometry(zoom) {
+export function titleGeometry(/** @type {any} */ zoom) {
   const scale = Math.max(0.8, Math.min(1.15, Math.sqrt(zoom)));
   return { scale, height: Math.ceil(36 * scale) };
 }
 
-export function fitSceneCamera(view, entries, ceiling, clamp = defaultClampZoom) {
+export function fitSceneCamera(/** @type {any} */ view, /** @type {any} */ entries, /** @type {any} */ ceiling, /** @type {any} */ clamp = defaultClampZoom) {
   if (!entries.length) return defaultCamera;
-  const box = entry => (entry.type === 'group' && entry.frame ? entry.frame : entry.type === 'board' ? entry : { x: entry.x, y: entry.y, w: 1, h: 1 });
-  const minLeft = Math.min(...entries.map(e => box(e).x));
-  const minTop = Math.min(...entries.map(e => box(e).y));
-  const width = Math.max(1, ...entries.map(e => box(e).x + box(e).w - minLeft));
-  const height = Math.max(1, ...entries.map(e => box(e).y + box(e).h - minTop));
+  const box = (/** @type {any} */ entry) => (entry.type === 'group' && entry.frame ? entry.frame : entry.type === 'board' ? entry : { x: entry.x, y: entry.y, w: 1, h: 1 });
+  const minLeft = Math.min(...entries.map((/** @type {any} */ e) => box(e).x));
+  const minTop = Math.min(...entries.map((/** @type {any} */ e) => box(e).y));
+  const width = Math.max(1, ...entries.map((/** @type {any} */ e) => box(e).x + box(e).w - minLeft));
+  const height = Math.max(1, ...entries.map((/** @type {any} */ e) => box(e).y + box(e).h - minTop));
   const { local } = measureViewport(view);
   const availableWidth = Math.max(44, local.right - local.left);
   const top = local.top + 36;
@@ -37,7 +38,7 @@ export function fitSceneCamera(view, entries, ceiling, clamp = defaultClampZoom)
  * 直接对准新场景目标视角中心（保持可视视口中心对应的世界坐标恒定不动），
  * 仅围绕该中心从 96% 目标缩放单向推进至 100%，无回弹、不继承旧场景坐标。
  */
-export function sceneEntryCamera(target, local, clamp = defaultClampZoom) {
+export function sceneEntryCamera(/** @type {any} */ target, /** @type {any} */ local, /** @type {any} */ clamp = defaultClampZoom) {
   if (!target || !local) return target;
   const centerX = (local.left + local.right) / 2;
   const centerY = (local.top + local.bottom) / 2;
@@ -50,11 +51,11 @@ export function sceneEntryCamera(target, local, clamp = defaultClampZoom) {
   };
 }
 
-export function resolveSceneMountCamera({ enteringScene, destination, scene, boardFocus, reduced, clamp = defaultClampZoom }) {
+export function resolveSceneMountCamera(/** @type {any} */ { enteringScene, destination, scene, boardFocus, reduced, clamp = defaultClampZoom }) {
   if (!enteringScene) return destination;
   const slot = typeof document !== 'undefined' ? document.getElementById('workspace-panel-canvas') : null;
   if (!slot) return destination;
-  const focusTargetBoard = boardFocus && scene.boards.find(board => board.id === boardFocus.id);
+  const focusTargetBoard = boardFocus && scene.boards.find((/** @type {any} */ board) => board.id === boardFocus.id);
   if (focusTargetBoard) {
     const focusTarget = fitSceneCamera(slot, [focusTargetBoard], 1, clamp);
     return boardFocus.animate === false || reduced
@@ -67,12 +68,12 @@ export function resolveSceneMountCamera({ enteringScene, destination, scene, boa
     : sceneEntryCamera(fitTarget, measureViewport(slot).local, clamp);
 }
 
-export function runSceneEntryTransition({
+export function runSceneEntryTransition(/** @type {any} */ {
   plane, scene, boardFocus, reduced, clamp = defaultClampZoom,
   adapter, animateCamera, frameRef, behaviorRef, fitCeilingRef, sceneEnteringRef, cameraSession,
 }) {
   if (!plane) return;
-  const focusTargetBoard = boardFocus && scene.boards.find(board => board.id === boardFocus.id);
+  const focusTargetBoard = boardFocus && scene.boards.find((/** @type {any} */ board) => board.id === boardFocus.id);
   if (focusTargetBoard) {
     const focusTarget = fitSceneCamera(plane, [focusTargetBoard], 1, clamp);
     if (boardFocus.animate === false) {
@@ -105,7 +106,7 @@ export function runSceneEntryTransition({
   }, { pace: 'base', ease: 'ease-out' });
 }
 
-export function applySceneSwitchCamera({
+export function applySceneSwitchCamera(/** @type {any} */ {
   plane, scene, enteringScene, boardFocus, reduced, clamp = defaultClampZoom,
   adapter, animateCamera, frameRef, behaviorRef, fitCeilingRef, sceneEnteringRef, cameraSession,
 }) {
@@ -125,11 +126,14 @@ export function applySceneSwitchCamera({
   adapter.setCamera(next, { immediate: true });
 }
 
-export function createCameraSession(scope, scenes, storage) {
+export function createCameraSession(/** @type {any} */ scope, /** @type {any} */ scenes, /** @type {any} */ storage) {
   const key = typeof scope === 'string' && scope ? 'miyoo-canvas-view:' + scope : null;
-  const validIds = new Set(scenes.map(scene => scene.id));
+  const validIds = new Set(scenes.map((/** @type {any} */ scene) => scene.id));
   const saved = Object.create(null);
-  let active, timer;
+  /** @type {any} */
+  let active;
+  /** @type {any} */
+  let timer;
   try {
     const input = key && JSON.parse(storage.getItem(key));
     if (input && typeof input === 'object' && input.views && typeof input.views === 'object') {
@@ -145,9 +149,9 @@ export function createCameraSession(scope, scenes, storage) {
   const schedule = () => { clearTimeout(timer); timer = setTimeout(flush, 200); };
   return {
     initialScene: active,
-    view: id => saved[id],
-    select(id) { if (validIds.has(id)) { active = id; schedule(); } },
-    update(id, view) {
+    view: (/** @type {any} */ id) => saved[id],
+    select(/** @type {any} */ id) { if (validIds.has(id)) { active = id; schedule(); } },
+    update(/** @type {any} */ id, /** @type {any} */ view) {
       if (active !== id || !validCamera(view)) return;
       saved[id] = { x: view.x, y: view.y, zoom: view.zoom }; schedule();
     },
