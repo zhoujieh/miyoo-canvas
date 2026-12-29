@@ -50,13 +50,27 @@ const IN_FLIGHT_ITEM_STATUSES = new Set(['notified', 'acked', 'queued', 'process
 const DONE_ITEM_STATUSES = new Set(['done', 'replied']);
 const ERROR_ITEM_STATUSES = new Set(['error', 'failed', 'returned', 'rejected', 'delivery_failed']);
 const ORPHAN_ANCHOR_STATES = new Set(['scene_missing', 'orphaned', 'removed', 'missing']);
+const HIDDEN_ITEM_STATUSES = new Set([
+  'verified', 'resolved', 'deleted', 'removed', 'archived', 'dismissed', 'cancelled', 'superseded',
+]);
 
 function isVisiblePinItem(item) {
   if (!item || typeof item !== 'object') return false;
   if (item.removedFromSource || item.legacyResolved) return false;
   if (item.anchorState && ORPHAN_ANCHOR_STATES.has(item.anchorState)) return false;
-  if (item.status === 'verified') return false;
+  if (item.status && HIDDEN_ITEM_STATUSES.has(item.status)) return false;
   return item.kind === 'comment' || item.kind === 'style' || item.kind === 'prompt';
+}
+
+function hasReadablePinContent(item) {
+  if (!item || typeof item !== 'object') return false;
+  if (typeof item.text === 'string' && item.text.trim().length > 0) return true;
+  if (typeof item.summary === 'string' && item.summary.trim().length > 0) return true;
+  if (typeof item.message === 'string' && item.message.trim().length > 0) return true;
+  if (item.kind === 'style') {
+    return Boolean(item.prop || item.after || item.before || item.value);
+  }
+  return false;
 }
 
 function hasNormalizedBoardPoint(pt) {
@@ -356,7 +370,26 @@ export function deriveUnifiedAvatarPins({
         }
       : rawItem;
     const ownerId = resolveItemOwnerId(enriched);
-    if (!resolveItemWorldPoint(enriched) && isMissingContainer(ownerId)) continue;
+    const worldPoint = resolveItemWorldPoint(enriched);
+    if (!worldPoint && isMissingContainer(ownerId)) continue;
+    const hasElementOrWorldTarget = Boolean(worldPoint || hasConcreteElementTarget(enriched));
+    const hasValidTarget = Boolean(
+      ownerId
+      || hasElementOrWorldTarget
+      || enriched.anchorId
+      || enriched.anchor?.anchorId,
+    );
+    if (!hasValidTarget) continue;
+    const hasTurnOrSession = Boolean(enriched.turnId || enriched.sessionId);
+    const isInFlight = Boolean(IN_FLIGHT_ITEM_STATUSES.has(enriched.status) || enriched.activeBatchId);
+    const hasPendingAskRef = Boolean(
+      (enriched.id && pendingAskItemIds.has(enriched.id))
+      || (enriched.anchorId && pendingAskAnchorIds.has(enriched.anchorId))
+      || (ownerId && (pendingAskBoardIds.has(ownerId) || pendingAskSceneIds.has(ownerId)))
+      || (enriched.handledBy && pendingAskAgentIds.has(enriched.handledBy))
+      || (enriched.agentId && pendingAskAgentIds.has(enriched.agentId)),
+    );
+    if (!hasReadablePinContent(enriched) && !hasTurnOrSession && !note && !hasElementOrWorldTarget && !isInFlight && !hasPendingAskRef) continue;
 
     const placement = resolvePinPlacement(enriched, sectionSet, sceneGroupSet);
     const anchorKey = resolvePinAnchorKey(enriched, placement);

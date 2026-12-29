@@ -1,6 +1,7 @@
 // @ts-check
 const MIN_PROBE_SAFE_TOP = 16;
 const COLLISION_DEBOUNCE_MS = 180;
+const MAX_PROBE_DELAY_MS = 600;
 const COLLISION_TOP_MARGIN = 6;
 const MIN_ZONE_BOTTOM = 12;
 const MAX_CONTROL_HEIGHT = 88;
@@ -186,7 +187,7 @@ function readRouteKey() {
  *   unlater?: (id: any) => void,
  *   onTopCollisionChange?: (payload: { topCollision: boolean, routeKey: string }) => void,
  * }} ctx
- * @param {{ raf?: (fn: () => void) => any, cancelRaf?: (id: any) => void, debounceMs?: number }} [options]
+ * @param {{ raf?: (fn: () => void) => any, cancelRaf?: (id: any) => void, debounceMs?: number, maxDelayMs?: number, now?: () => number }} [options]
  */
 export function createSafeAreaProbe(ctx, options = {}) {
   /** @type {(fn: () => void, ms: number) => any} */
@@ -198,6 +199,8 @@ export function createSafeAreaProbe(ctx, options = {}) {
   /** @type {(id: any) => void} */
   const cancelRaf = options.cancelRaf ?? (typeof cancelAnimationFrame === 'function' ? id => cancelAnimationFrame(id) : () => {});
   const debounceMs = typeof options.debounceMs === 'number' && Number.isFinite(options.debounceMs) ? options.debounceMs : COLLISION_DEBOUNCE_MS;
+  const maxDelayMs = typeof options.maxDelayMs === 'number' && Number.isFinite(options.maxDelayMs) ? options.maxDelayMs : MAX_PROBE_DELAY_MS;
+  const now = options.now ?? (() => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now()));
 
   let currentRouteKey = readRouteKey();
   let topCollision = false;
@@ -207,6 +210,8 @@ export function createSafeAreaProbe(ctx, options = {}) {
   let timer = 0;
   /** @type {any} */
   let rafId = 0;
+  /** @type {number | null} */
+  let firstScheduledAt = null;
 
   function canProbeNow() {
     if (ctx.isPc) return false;
@@ -215,7 +220,7 @@ export function createSafeAreaProbe(ctx, options = {}) {
     return Number.isFinite(top) && top >= MIN_PROBE_SAFE_TOP;
   }
 
-  function cancel() {
+  function clearTimers() {
     if (timer) {
       unlater(timer);
       timer = 0;
@@ -226,9 +231,15 @@ export function createSafeAreaProbe(ctx, options = {}) {
     }
   }
 
+  function cancel() {
+    clearTimers();
+    firstScheduledAt = null;
+  }
+
   function runNow() {
     timer = 0;
     rafId = 0;
+    firstScheduledAt = null;
     syncRoute();
     if (!canProbeNow()) return false;
     if (topCollision && collisionRouteKey === currentRouteKey) return true;
@@ -250,12 +261,24 @@ export function createSafeAreaProbe(ctx, options = {}) {
     syncRoute();
     if (!canProbeNow()) return;
     if (topCollision && collisionRouteKey === currentRouteKey) return;
-    cancel();
+    const currentNow = now();
+    if (firstScheduledAt === null) firstScheduledAt = currentNow;
+    const elapsed = currentNow - firstScheduledAt;
+    if (elapsed >= maxDelayMs) {
+      cancel();
+      rafId = raf(runNow);
+      return;
+    }
+    const delay = Math.min(debounceMs, Math.max(0, maxDelayMs - elapsed));
+    clearTimers();
     timer = later(() => {
       timer = 0;
-      if (!canProbeNow()) return;
+      if (!canProbeNow()) {
+        firstScheduledAt = null;
+        return;
+      }
       rafId = raf(runNow);
-    }, debounceMs);
+    }, delay);
     timer?.unref?.();
   }
 

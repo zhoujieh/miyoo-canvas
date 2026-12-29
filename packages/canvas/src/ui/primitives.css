@@ -416,6 +416,8 @@ button.ui-section-header { cursor: pointer; }
   border-radius: var(--rounded-full);
 }
 .req-board-callout-note,
+.req-board-md-quote,
+.req-board-markdown div:has(> table),
 .req-board-goals-panel,
 .req-board-item-card,
 .req-board-kpi-card,
@@ -430,6 +432,7 @@ button.ui-section-header { cursor: pointer; }
   border-radius: var(--rounded-md);
 }
 .req-board-text-toggle,
+.req-board-md-inline-code,
 .req-empty-illu-bars {
   border-radius: var(--rounded-sm);
 }

@@ -582,7 +582,7 @@ test('右侧工具栏首分组包含顶部 Agent 槽位与正下方按需独立�
   const sheetCss = readFileSync(path.join(canvasRoot, 'src/inspector/unified-change-sheet.css'), 'utf8');
   const popoverLayer = blockFor(sheetCss, '.change-sheet-popover-layer');
   assert.match(popoverLayer.get('right') ?? '', /--workspace-toolbar-width/);
-  assert.equal(popoverLayer.get('left'), undefined);
+  assert.match(popoverLayer.get('left') ?? '', /--workspace-left-width/);
   assert.doesNotMatch(markup, /agent-hover-list|agent-hover-trigger/, '工具栏入口悬停只显示 Tooltip，不出旧悬停菜单');
 
   const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');

@@ -15,6 +15,7 @@ const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const CTRL_SINGLE_LINE_RE = /[\u0000-\u001f\u007f]+/g;
 const CTRL_MULTI_LINE_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]+/g;
 const MAX_GOALS = 20;
+const MAX_OVERVIEW_MARKDOWN = 64000;
 const MAX_SCOPE_ITEMS = 80;
 const MAX_TRACKING = 120;
 const MAX_REFERENCES = 60;
@@ -285,6 +286,8 @@ export function normalizeRequirementBoard(raw, { now = () => new Date().toISOStr
     goals,
     scopeItems,
   };
+  const markdown = cleanOptionalText(rawOverview.markdown, MAX_OVERVIEW_MARKDOWN, { multiline: true });
+  if (markdown) overview.markdown = markdown;
   const notes = cleanOptionalText(rawOverview.notes, 6000, { multiline: true });
   if (notes) overview.notes = notes;
 
@@ -351,6 +354,7 @@ export function mergeRequirementBoard(existing, patch, { now = () => new Date().
   if (incomingOverview.scopeItems === undefined && baseOverview.scopeItems !== undefined) merged.overview.scopeItems = baseOverview.scopeItems;
   if (incomingOverview.summary === undefined && baseOverview.summary !== undefined) merged.overview.summary = baseOverview.summary;
   if (incomingOverview.background === undefined && baseOverview.background !== undefined) merged.overview.background = baseOverview.background;
+  if (incomingOverview.markdown === undefined && baseOverview.markdown !== undefined) merged.overview.markdown = baseOverview.markdown;
   if (incomingOverview.notes === undefined && baseOverview.notes !== undefined) merged.overview.notes = baseOverview.notes;
   return merged;
 }
@@ -389,6 +393,8 @@ function normalizeKpi(raw, index, errors) {
   if (status) kpi.status = status;
   const detail = cleanOptionalText(raw.detail, 2000, { multiline: true });
   if (detail) kpi.detail = detail;
+  const priority = cleanFiniteNumber(raw.priority);
+  if (priority !== undefined) kpi.priority = priority;
   return kpi;
 }
 

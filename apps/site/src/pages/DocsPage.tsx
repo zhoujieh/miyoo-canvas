@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Check, Copy, Terminal } from 'lucide-react';
+import { CopyCheckIcon, TerminalIcon } from '@zhoujieh/miyoo-design/icons';
 import { useLocale } from '../i18n/LocaleContext';
 import { useScrollNavigator } from '../components/SmoothScrollProvider';
 import { CLI_COMMANDS, MCP_TOOLS, SHORTCUT_GROUPS } from '../data/siteData';
@@ -103,7 +103,7 @@ export function DocsPage() {
             <div className="docs-code-block">
               <div className="docs-code-head">
                 <div className="docs-code-head-label">
-                  <Terminal size={13} aria-hidden="true" />
+                  <TerminalIcon size={13} />
                   <span>{isZh ? '安装插件' : 'Install plugin'}</span>
                 </div>
                 <button
@@ -112,17 +112,8 @@ export function DocsPage() {
                   onClick={() => handleCopySnippet('install', INSTALL_SNIPPET)}
                   aria-label={isZh ? '复制安装命令' : 'Copy install commands'}
                 >
-                  {copiedKey === 'install' ? (
-                    <>
-                      <Check size={12} aria-hidden="true" />
-                      <span>{isZh ? '已复制' : 'Copied'}</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy size={12} aria-hidden="true" />
-                      <span>{isZh ? '复制' : 'Copy'}</span>
-                    </>
-                  )}
+                  <CopyCheckIcon copied={copiedKey === 'install'} size={12} />
+                  <span>{copiedKey === 'install' ? (isZh ? '已复制' : 'Copied') : (isZh ? '复制' : 'Copy')}</span>
                 </button>
               </div>
               <pre><code>{INSTALL_SNIPPET}</code></pre>
@@ -241,7 +232,7 @@ export function DocsPage() {
             <div className="docs-code-block">
               <div className="docs-code-head">
                 <div className="docs-code-head-label">
-                  <Terminal size={13} aria-hidden="true" />
+                  <TerminalIcon size={13} />
                   <span>{isZh ? 'Caddy 反向代理模板（示例域名）' : 'Caddy reverse proxy example'}</span>
                 </div>
                 <button
@@ -250,17 +241,8 @@ export function DocsPage() {
                   onClick={() => handleCopySnippet('caddy', CADDY_SNIPPET)}
                   aria-label={isZh ? '复制反向代理配置' : 'Copy Caddy configuration'}
                 >
-                  {copiedKey === 'caddy' ? (
-                    <>
-                      <Check size={12} aria-hidden="true" />
-                      <span>{isZh ? '已复制' : 'Copied'}</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy size={12} aria-hidden="true" />
-                      <span>{isZh ? '复制' : 'Copy'}</span>
-                    </>
-                  )}
+                  <CopyCheckIcon copied={copiedKey === 'caddy'} size={12} />
+                  <span>{copiedKey === 'caddy' ? (isZh ? '已复制' : 'Copied') : (isZh ? '复制' : 'Copy')}</span>
                 </button>
               </div>
               <pre><code>{CADDY_SNIPPET}</code></pre>

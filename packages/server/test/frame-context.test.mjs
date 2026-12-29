@@ -263,4 +263,55 @@ test('[业务] frame-loader：board-request 按 150ms 短间隔重试并在接�
   const byPagehide = runLoader();
   byPagehide.emitWin('pagehide');
   assert.equal(byPagehide.timers.size, 0);
+
+  // 4) content-ready 优先从 script[data-miyoo-viewport-fit] 读取，否则回退 meta[name="viewport"]。
+  function runLoaderWithDom({ scriptFit, metaContent } = {}) {
+    const docListeners = new Map();
+    const posted = [];
+    const saved = {
+      document: globalThis.document,
+      parent: globalThis.parent,
+      top: globalThis.top,
+      window: globalThis.window,
+      location: globalThis.location,
+      addEventListener: globalThis.addEventListener,
+      setTimeout: globalThis.setTimeout,
+      clearTimeout: globalThis.clearTimeout,
+      MutationObserver: globalThis.MutationObserver,
+    };
+    const fakeParent = { postMessage(msg, origin) { posted.push({ msg, origin }); } };
+    const fakeWin = { origin: 'http://app.local' };
+    globalThis.window = fakeWin;
+    globalThis.parent = fakeParent;
+    globalThis.top = fakeParent;
+    globalThis.location = { ancestorOrigins: ['http://canvas.local'] };
+    globalThis.addEventListener = () => {};
+    globalThis.setTimeout = () => 0;
+    globalThis.clearTimeout = () => {};
+    globalThis.MutationObserver = class { observe() {} };
+    globalThis.document = {
+      currentScript: { dataset: { miyooCanvasOrigin: 'http://canvas.local', miyooFrame: '11111111-1111-4111-8111-111111111111' } },
+      documentElement: { setAttribute() {}, hasAttribute: () => false },
+      addEventListener(type, fn) { docListeners.set(type, [...(docListeners.get(type) ?? []), fn]); },
+      querySelector: sel => (sel === 'script[data-miyoo-viewport-fit]' && scriptFit
+        ? { dataset: { miyooViewportFit: scriptFit } }
+        : null),
+      querySelectorAll: sel => {
+        if (sel === 'meta[name="viewport" i]' && metaContent) {
+          return [{ getAttribute: name => (name === 'content' ? metaContent : null) }];
+        }
+        return [];
+      },
+    };
+    try {
+      startFrameLoader();
+      for (const fn of docListeners.get('DOMContentLoaded') ?? []) fn();
+      return posted.find(p => p.msg.type === 'content-ready')?.msg;
+    } finally {
+      Object.assign(globalThis, saved);
+    }
+  }
+  assert.equal(runLoaderWithDom({ scriptFit: 'cover', metaContent: 'width=device-width, viewport-fit=contain' })?.viewportFit, 'cover');
+  assert.equal(runLoaderWithDom({ metaContent: 'width=device-width, initial-scale=1, viewport-fit=cover' })?.viewportFit, 'cover');
+  assert.equal(runLoaderWithDom({})?.viewportFit, undefined);
 });

@@ -1,9 +1,14 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadBundledModule } from '../packages/canvas/test/helpers/esbuild-test-helper.mjs';
+
+const canvasRequire = createRequire(path.resolve(fileURLToPath(new URL('../packages/canvas/package.json', import.meta.url))));
+const React = canvasRequire('react');
+const { renderToStaticMarkup } = canvasRequire('react-dom/server');
 
 const ROOT_DIR = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 const SERVER_ENTRY = path.join(ROOT_DIR, 'packages', 'server', 'src', 'server.mjs');
@@ -231,6 +236,123 @@ async function runFrontendOutcomeCheck() {
   };
 }
 
+async function runChangeSheetBoundaryCheck() {
+  const sheetCss = await readFile(path.join(ROOT_DIR, 'packages', 'canvas', 'src', 'inspector', 'unified-change-sheet.css'), 'utf8');
+  const workspaceCss = await readFile(path.join(ROOT_DIR, 'packages', 'canvas', 'src', 'workspace.css'), 'utf8');
+  const layerBlock = sheetCss.match(/\.change-sheet-popover-layer\s*\{([^}]*)\}/)?.[1] ?? '';
+  const popoverBlock = sheetCss.match(/\.change-sheet-popover\s*\{([^}]*)\}/)?.[1] ?? '';
+  const embeddedBlock = workspaceCss.match(/\.change-sheet-popover--embedded\s*\{([^}]*)\}/)?.[1] ?? '';
+
+  const checks = [
+    ['layer-left-width', /--workspace-left-width/.test(layerBlock)],
+    ['layer-toolbar-width', /--workspace-toolbar-width/.test(layerBlock)],
+    ['layer-dock-width', /--workspace-dock-width/.test(layerBlock)],
+    ['layer-left-offset', /left:\s*calc\(var\(--workspace-left-width/.test(layerBlock)],
+    ['layer-max-inline-size', /max-inline-size/.test(layerBlock)],
+    ['layer-min-inline-zero', /min-inline-size:\s*0/.test(layerBlock)],
+    ['popover-left-width', /--workspace-left-width/.test(popoverBlock)],
+    ['popover-inline-min-340', /inline-size:\s*min\(340px/.test(popoverBlock)],
+    ['popover-max-inline-size', /max-inline-size:/.test(popoverBlock)],
+    ['popover-min-inline-zero', /min-inline-size:\s*0/.test(popoverBlock)],
+    ['popover-overflow-wrap', /overflow-wrap:\s*anywhere/.test(popoverBlock)],
+    ['narrow-excludes-embedded', /\.change-sheet-popover:not\(\.change-sheet-popover--embedded\)/.test(sheetCss)],
+    ['embedded-full-width', /inline-size:\s*100%/.test(embeddedBlock) && /max-inline-size:\s*none/.test(embeddedBlock)],
+  ];
+  const failed = checks.filter(([, ok]) => !ok).map(([name]) => name);
+  if (failed.length) {
+    throw new Error(`修改单边界约束缺失：${failed.join(', ')}`);
+  }
+  return {
+    name: 'change-sheet-width-and-boundary-guards',
+    ok: true,
+    detail: `悬浮层/卡片/内嵌态 ${checks.length} 项宽度与防溢出边界全部满足`,
+  };
+}
+
+async function runSpotlightGuideBoundsCheck() {
+  const { computeSpotlightBubblePosition } = await loadBundledModule('src/ui/spotlight-guide.jsx');
+  const margin = 12;
+  const bubbleWidth = 216;
+  const bubbleHeight = 36;
+  const cases = [
+    { label: 'expanded-240-bottom-left', rect: { left: 16, top: 672, right: 44, bottom: 700, width: 28, height: 28, vw: 1280, vh: 720 }, expected: 'right' },
+    { label: 'collapsed-52-bottom-left', rect: { left: 10, top: 672, right: 38, bottom: 700, width: 28, height: 28, vw: 1280, vh: 720 }, expected: 'right' },
+    { label: 'narrow-bottom-left', rect: { left: 8, top: 520, right: 36, bottom: 548, width: 28, height: 28, vw: 240, vh: 568 }, expected: 'top' },
+    { label: 'desktop-top-right', rect: { left: 1220, top: 12, right: 1260, bottom: 44, width: 40, height: 32, vw: 1280, vh: 720 }, expected: 'bottom' },
+  ];
+  for (const item of cases) {
+    const pos = computeSpotlightBubblePosition(item.rect, {
+      bubbleWidth,
+      bubbleHeight,
+      viewportWidth: item.rect.vw,
+      viewportHeight: item.rect.vh,
+      margin,
+    });
+    if (!pos || pos.placement !== item.expected) {
+      throw new Error(`SpotlightGuide 方向异常 (${item.label})：expected=${item.expected} actual=${pos?.placement}`);
+    }
+    const maxW = Math.min(bubbleWidth, item.rect.vw - 2 * margin);
+    if (pos.left < margin || pos.left + maxW > item.rect.vw - margin + 1 || pos.top < margin || pos.top + bubbleHeight > item.rect.vh - margin + 1) {
+      throw new Error(`SpotlightGuide 越界 (${item.label})：${JSON.stringify(pos)}`);
+    }
+  }
+  return {
+    name: 'spotlight-guide-quadrant-clamping',
+    ok: true,
+    detail: `左栏展开/收起/窄屏/右上 ${cases.length} 种场景全部落在视口安全区内`,
+  };
+}
+
+async function runOrphanAndActionRowCheck() {
+  const { deriveUnifiedAvatarPins } = await loadBundledModule('src/review/unified-avatar-pin-model.mjs');
+  const { ChangeItemActionRow, resolveChangeItemActionCopy } = await loadBundledModule('src/agents/companion-inline-error.jsx');
+  const pins = deriveUnifiedAvatarPins({
+    changeItems: [
+      { id: 'orphan-no-target', kind: 'prompt', status: 'pending', text: '' },
+      { id: 'orphan-empty-comment', kind: 'comment', annotationId: 'gone', sceneId: 'b-1', status: 'pending' },
+      { id: 'orphan-resolved', kind: 'prompt', sceneId: 'b-1', status: 'resolved', text: '已解决' },
+      { id: 'active-item', kind: 'prompt', sceneId: 'b-1', targetType: 'board', status: 'notified', text: '活跃待办' },
+    ],
+    annotations: [],
+    boardIds: new Set(['b-1']),
+  });
+  if (pins.length !== 1 || pins[0]?.items?.[0]?.id !== 'active-item') {
+    throw new Error(`孤儿头像钉过滤异常：${JSON.stringify(pins.map(p => p.id))}`);
+  }
+  const pendingHtml = renderToStaticMarkup(React.createElement(ChangeItemActionRow, {
+    item: { id: 'p1', status: 'pending' },
+    onVerifyItem: () => true,
+    onDismissItem: () => true,
+  }));
+  const orphanDoneHtml = renderToStaticMarkup(React.createElement(ChangeItemActionRow, {
+    item: { id: 'd1', status: 'done' },
+    onVerifyItem: null,
+    onDismissItem: () => true,
+  }));
+  const verifiableHtml = renderToStaticMarkup(React.createElement(ChangeItemActionRow, {
+    item: { id: 'd2', status: 'done' },
+    onVerifyItem: () => true,
+    onDismissItem: () => true,
+  }));
+  if (pendingHtml.includes('请确认此改动是否验收通过？') || !pendingHtml.includes('companion-dismiss-item')) {
+    throw new Error(`pending 行误显验收文案或缺少清除出口：${pendingHtml}`);
+  }
+  if (orphanDoneHtml.includes('请确认此改动是否验收通过？') || !orphanDoneHtml.includes('companion-dismiss-item')) {
+    throw new Error(`孤立 done 行误显验收文案或缺少清除出口：${orphanDoneHtml}`);
+  }
+  if (!verifiableHtml.includes('请确认此改动是否验收通过？') || !verifiableHtml.includes('companion-verify-item')) {
+    throw new Error(`可验收 done 行缺少确认文案或验收按钮：${verifiableHtml}`);
+  }
+  if (resolveChangeItemActionCopy({ status: 'done' }, { canVerify: false }) !== '此改动项已孤立，可清除') {
+    throw new Error('孤立状态文案不匹配');
+  }
+  return {
+    name: 'change-item-action-row-no-deadlock',
+    ok: true,
+    detail: '僵尸孤儿项已过滤，非待验/孤立行不误显验收提示且具备清除出口',
+  };
+}
+
 async function main() {
   const sha = readGitSha(false);
   const shortSha = readGitSha(true);
@@ -242,6 +364,9 @@ async function main() {
     { name: 'bot-send-probe-polluted-env', fn: runBotSendProbeCheck },
     { name: 'agent-send-clean-env-no-sender-terminal', fn: runAgentSendCleanEnvCheck },
     { name: 'frontend-outcome-rejects-unconfirmed-and-failed', fn: runFrontendOutcomeCheck },
+    { name: 'change-sheet-width-and-boundary-guards', fn: runChangeSheetBoundaryCheck },
+    { name: 'spotlight-guide-quadrant-clamping', fn: runSpotlightGuideBoundsCheck },
+    { name: 'change-item-action-row-no-deadlock', fn: runOrphanAndActionRowCheck },
   ]) {
     try {
       checks.push(await runner.fn());
