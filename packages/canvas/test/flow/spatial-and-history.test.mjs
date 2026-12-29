@@ -71,13 +71,13 @@ test('[业务] routeAllEdges 双模式快照隔离：拖动预览松手后静态
   ];
   const draggingAtP1 = routeAllEdges(boardsAtP1, edges, null, { moving: true });
   assert.equal(draggingAtP1[0].route.mode, 'preview');
-  assert.deepEqual(draggingAtP1[0].end, { x: 640, y: 510 });
+  assert.deepEqual(draggingAtP1[0].end, { x: 640, y: 432 });
 
   // 3) 在 P1 松手切回静止态（moving: false）：端点必须贴合 P1 而非弹回 P0
   const releasedAtP1 = routeAllEdges(boardsAtP1, edges, null, { moving: false });
   assert.notEqual(releasedAtP1[0].route.mode, 'preview', '松手后应切换回静态正交路由');
-  assert.deepEqual(releasedAtP1[0].end, { x: 640, y: 510 }, '松手后连线终点必须停在 P1 而非弹回 P0');
-  assert.deepEqual(releasedAtP1[0].route.end, { x: 640, y: 510 });
+  assert.deepEqual(releasedAtP1[0].end, { x: 640, y: 432 }, '松手后连线终点必须停在 P1 而非弹回 P0');
+  assert.deepEqual(releasedAtP1[0].route.end, { x: 640, y: 432 });
   assert.equal(releasedAtP1[1], atP0[1], '远端无关静态边仍复用缓存对象');
 });
 
