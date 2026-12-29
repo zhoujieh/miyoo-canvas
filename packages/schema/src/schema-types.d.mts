@@ -265,6 +265,7 @@ export interface Container {
   userAgentAppend?: string;
   fullscreen?: {
     param?: string;
+    value?: string | number | boolean;
   };
   presentation?: {
     param?: string;
@@ -360,6 +361,7 @@ export interface ProfileDocument {
       userAgentAppend?: string;
       fullscreen?: {
         param?: string;
+        value?: string | number | boolean;
       };
       presentation?: {
         param?: string;

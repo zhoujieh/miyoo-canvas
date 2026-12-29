@@ -244,6 +244,34 @@ test('[MCP] #32 严格安全边界：拒绝 codeRoot/项目身份/敏感凭证/�
     () => call('miyoo_configure_service', { serviceId: 'web', container: { kind: 'app', exec: 'rm -rf /' }, confirm: true }),
     /禁止或未知字段/,
   );
+  // container.fullscreen.value 放行 string / number / boolean，拒绝未知字段与对象/数组/null
+  for (const value of ['2', 2, true]) {
+    const previewOk = await call('miyoo_configure_service', {
+      serviceId: 'web',
+      container: { kind: 'app', fullscreen: { param: 'navigatorType', value } },
+    });
+    assert.equal(previewOk.ok, true, `value=${JSON.stringify(value)}`);
+    assert.equal(previewOk.applied, false);
+    assert.deepEqual(previewOk.diff.after.container.fullscreen, { param: 'navigatorType', value });
+  }
+  await assert.rejects(
+    () => call('miyoo_configure_service', {
+      serviceId: 'web',
+      container: { kind: 'app', fullscreen: { param: 'navigatorType', value: '2', foo: 1 } },
+      confirm: true,
+    }),
+    /禁止或未知字段/,
+  );
+  for (const badValue of [{ a: 1 }, ['2'], null]) {
+    await assert.rejects(
+      () => call('miyoo_configure_service', {
+        serviceId: 'web',
+        container: { kind: 'app', fullscreen: { param: 'navigatorType', value: badValue } },
+        confirm: true,
+      }),
+      /仅支持字符串、数字或布尔值/,
+    );
+  }
 
   // 禁止将 profile 指向业务项目根目录、canvas/ 目录、其他子目录或符号链接绕过
   const symlinkToRepo = path.join(f.root, 'symlink-into-repo');

@@ -46,6 +46,7 @@ const CONTAINER_ALLOWED_KEYS = new Set([
 ]);
 const CONTAINER_DEFAULTS_KEYS = new Set(['clientType', 'version']);
 const CONTAINER_PARAM_KEYS = new Set(['param']);
+const CONTAINER_FULLSCREEN_KEYS = new Set(['param', 'value']);
 const CONTAINER_BRIDGE_KEYS = new Set(['global', 'readyEvent', 'handlers', 'legacy']);
 const CONTAINER_HANDLER_KEYS = new Set(['methodPath', 'methods']);
 const CONTAINER_METHOD_KEYS = new Set(['response', 'as', 'action', 'urlPath', 'url', 'presentation']);
@@ -201,9 +202,7 @@ function validatePureOrigin(raw, pointer) {
 /** @param {any} container */
 function validateContainerStructure(container) {
   if (container === null || container === undefined) return;
-  if (!object(container)) {
-    throw new Error('container 必须是对象或 null');
-  }
+  if (!object(container)) throw new Error('container 必须是对象或 null');
   checkAllowedKeys(container, CONTAINER_ALLOWED_KEYS, 'container');
   if (container.match !== undefined && container.match !== 'all' && container.match !== 'explicit-app') {
     throw new Error('container.match 仅支持 all 或 explicit-app');
@@ -214,7 +213,9 @@ function validateContainerStructure(container) {
   }
   if (container.fullscreen !== undefined) {
     if (!object(container.fullscreen)) throw new Error('container.fullscreen 必须是对象');
-    checkAllowedKeys(container.fullscreen, CONTAINER_PARAM_KEYS, 'container.fullscreen');
+    checkAllowedKeys(container.fullscreen, CONTAINER_FULLSCREEN_KEYS, 'container.fullscreen');
+    const fv = container.fullscreen.value;
+    if (fv !== undefined && !['string', 'number', 'boolean'].includes(typeof fv)) throw new Error('container.fullscreen.value 仅支持字符串、数字或布尔值');
   }
   if (container.presentation !== undefined) {
     if (!object(container.presentation)) throw new Error('container.presentation 必须是对象');
@@ -317,7 +318,6 @@ async function resolveNearestExistingAncestor(targetPath) {
   }
 }
 
-/** @param {{ project: string, profile?: string, miyooHomeDir?: string }} params */
 /** @param {{ project: string, profile?: string, miyooHomeDir?: string }} params */
 async function resolveSafeProfileTarget({ project, profile, miyooHomeDir }) {
   const location = await /** @type {any} */ (resolveProjectLocation)(project);
