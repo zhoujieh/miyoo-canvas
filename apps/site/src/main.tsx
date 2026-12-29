@@ -7,6 +7,7 @@ import { canvasTheme } from '@zhoujieh/miyoo-design/themes/canvas';
 import '@astryxdesign/core/reset.css';
 import '@astryxdesign/core/astryx.css';
 import '@zhoujieh/miyoo-design/themes/canvas.css';
+import '@zhoujieh/miyoo-design/site.css';
 import './styles/tokens.css';
 import './styles/site.css';
 import './styles/subpages.css';

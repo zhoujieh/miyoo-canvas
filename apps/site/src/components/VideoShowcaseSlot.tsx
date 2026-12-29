@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { Play } from 'lucide-react';
+import { PlayPauseIcon } from '@zhoujieh/miyoo-design/icons';
 import { useLocale } from '../i18n/LocaleContext';
 import { EASE_PRECISE, VIDEO_CHAPTERS } from '../data/siteData';
 
@@ -70,7 +70,7 @@ export function VideoShowcaseSlot() {
 
             <div className="video-stage-center">
               <div className="video-play-btn" aria-hidden="true">
-                <Play size={16} fill="currentColor" strokeWidth={1.6} />
+                <PlayPauseIcon playing={false} size={16} />
               </div>
               <AnimatePresence mode="wait">
                 <motion.div

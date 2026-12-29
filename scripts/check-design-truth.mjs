@@ -80,15 +80,45 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     const i = args.indexOf(flag);
     return i >= 0 ? args[i + 1] : undefined;
   };
+  const targetRoot = getArg('--target') ?? repoRoot;
+  const truthPath = getArg('--truth') ?? defaultTruthPath;
   const result = checkDesignTruth({
-    root: getArg('--target') ?? repoRoot,
-    truthPath: getArg('--truth') ?? defaultTruthPath,
+    root: targetRoot,
+    truthPath,
   });
-  if (!result.ok) {
-    console.error(`[design-truth] 失败（${result.errors.length} 项）：`);
-    for (const err of result.errors) console.error('  -', err);
+  const errors = [...result.errors];
+
+  const brandCheckEntry = path.join(
+    targetRoot,
+    'apps',
+    'site',
+    'node_modules',
+    '@zhoujieh',
+    'miyoo-design',
+    'bin',
+    'check-brand-truth.mjs',
+  );
+  const siteDir = path.join(targetRoot, 'apps', 'site');
+  if (fs.existsSync(brandCheckEntry) && fs.existsSync(siteDir)) {
+    const { checkBrandTruth } = await import(pathToFileURL(brandCheckEntry).href);
+    const brandResult = checkBrandTruth({
+      targetDir: siteDir,
+      truthPath: fs.existsSync(truthPath) ? truthPath : undefined,
+      verifyHashes: true,
+    });
+    if (!brandResult.ok) {
+      for (const v of brandResult.violations ?? []) {
+        const loc = v.file ? (v.line ? `${v.file}:${v.line}` : v.file) : 'apps/site';
+        errors.push(`BRAND_TRUTH(${v.rule ?? 'CHECK'}): ${loc}: ${v.message}`);
+      }
+    }
+  }
+
+  if (errors.length > 0) {
+    console.error(`[design-truth] 失败（${errors.length} 项）：`);
+    for (const err of errors) console.error('  -', err);
     process.exitCode = 1;
   } else {
-    console.log(`[design-truth] 实测通过：0 禁用资产，${result.checked.length} 项品牌资产哈希一致`);
+    console.log(`[design-truth] 实测通过：0 禁用资产，${result.checked.length} 项品牌资产哈希一致，apps/site 跨仓品牌门禁通过`);
   }
 }

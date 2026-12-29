@@ -200,6 +200,29 @@ function getPrepareGateCommands() {
   ];
 }
 
+export function validateSiteSyncForRelease(rootDir, version) {
+  const errors = [];
+  const siteDataPath = path.join(rootDir, 'apps', 'site', 'src', 'data', 'siteData.ts');
+  if (existsSync(siteDataPath)) {
+    const siteData = readFileSync(siteDataPath, 'utf8');
+    const isDynamic = /export const CURRENT_VERSION\s*=\s*`v\$\{rootPkg\.version\}`/.test(siteData);
+    const literalMatch = siteData.match(/export const CURRENT_VERSION\s*=\s*['"]v?([^'"]+)['"]/);
+    if (!isDynamic && (!literalMatch || literalMatch[1] !== version)) {
+      errors.push(`apps/site/src/data/siteData.ts CURRENT_VERSION 未与目标版本 v${version} 对齐`);
+    }
+  }
+  const siteChangelogPath = path.join(rootDir, 'apps', 'site', 'src', 'data', 'changelogData.ts');
+  if (existsSync(siteChangelogPath)) {
+    const siteChangelog = readFileSync(siteChangelogPath, 'utf8');
+    const parsesRootChangelog = /from\s+['"]\.\.\/\.\.\/\.\.\/\.\.\/CHANGELOG\.md\?raw['"]/.test(siteChangelog);
+    const hasExplicitVersion = siteChangelog.includes(`'v${version}'`) || siteChangelog.includes(`"v${version}"`);
+    if (!parsesRootChangelog && !hasExplicitVersion) {
+      errors.push(`apps/site/src/data/changelogData.ts 未直接解析根仓 CHANGELOG.md 且缺少 v${version}`);
+    }
+  }
+  return errors;
+}
+
 export function runPrepareStage({
   version,
   rootDir = defaultRoot,
@@ -231,6 +254,10 @@ export function runPrepareStage({
   const changelogErrors = validateChangelogSection(changelogText, version);
   if (changelogErrors.length > 0) {
     throw new Error(`CHANGELOG.md 精简门禁未通过：\n${changelogErrors.join('\n')}`);
+  }
+  const siteSyncErrors = validateSiteSyncForRelease(resolvedRoot, version);
+  if (siteSyncErrors.length > 0) {
+    throw new Error(`官网版本/更新日志同步门禁未通过：\n${siteSyncErrors.join('\n')}`);
   }
 
   const currentBranch = runGit(resolvedRoot, ['branch', '--show-current']).trim();
