@@ -20,6 +20,43 @@ function stripTrailingZhPeriod(text: string): string {
 }
 
 const CURATED_RELEASES: Record<string, ChangelogRelease> = {
+  'v0.16.3': {
+    version: 'v0.16.3',
+    date: '2026-12-28',
+    headline: {
+      'zh-CN': 'Orca 插件侧边栏重塑、Node 探测修复与官网同步门禁',
+      en: 'Redesigned Orca plugin sidebar, Node runtime detection & site sync gates',
+    },
+    entries: [
+      {
+        kind: 'feature',
+        title: { 'zh-CN': 'Orca 插件侧边栏重塑', en: 'Redesigned Orca plugin sidebar' },
+        detail: {
+          'zh-CN': '顶部实时指标、项目/环境/版本三 Tab、多项目切换与服务重启',
+          en: 'Live top metrics, Project/Env/Version tabs, multi-project switching, and server restart',
+        },
+        ref: '#277',
+      },
+      {
+        kind: 'fix',
+        title: { 'zh-CN': '多版本管理器 Node 探测与中性 cwd', en: 'Multi-manager Node detection & neutral cwd' },
+        detail: {
+          'zh-CN': '规避低版本 shim 降级并补齐早退诊断与版本门禁',
+          en: 'Avoids low-version shim downgrades with early-exit diagnostics and version gating',
+        },
+        ref: '#273',
+      },
+      {
+        kind: 'fix',
+        title: { 'zh-CN': '米由设计官网底座与同步门禁', en: 'MiYoo design site foundation & sync gates' },
+        detail: {
+          'zh-CN': '接入设计系统通用模块、动态图标、窄屏防溢出与发版日志校验',
+          en: 'Integrated shared design-system modules, dynamic icons, narrow-screen overflow guards, and changelog checks',
+        },
+        ref: '#268',
+      },
+    ],
+  },
   'v0.16.2': {
     version: 'v0.16.2',
     date: '2026-12-28',
