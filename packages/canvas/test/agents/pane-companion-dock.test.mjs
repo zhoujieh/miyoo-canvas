@@ -1,0 +1,186 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import path from 'node:path';
+import { buildAndStop, createNodeBundlePlugin, loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
+import { createCompanionStreamStore } from '../../src/agents/companion-stream-store.mjs';
+
+const CANVAS_ROOT = path.resolve(import.meta.dirname, '../..');
+
+function makeStoreWithTurns(threadKey, turns) {
+  const store = createCompanionStreamStore({
+    fetchImpl: async () => ({ ok: true, json: async () => ({ ok: true, turns: [] }) }),
+    urlBuilder: p => p,
+    headerBuilder: h => h,
+  });
+  if (turns.length) {
+    store.upsertSceneTurns(threadKey, turns, { merge: false });
+  }
+  return store;
+}
+
+async function loadDockWithCapsuleSpy() {
+  const captured = { props: null };
+  globalThis.__MIYOO_TEST_CAPSULE_SPY__ = captured;
+  const result = await buildAndStop({
+    absWorkingDir: CANVAS_ROOT,
+    entryPoints: ['src/agents/pane-companion-dock.jsx'],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'node',
+    jsx: 'automatic',
+    loader: { '.jsx': 'jsx', '.css': 'empty', '.svg': 'dataurl' },
+    plugins: [
+      {
+        name: 'spy-companion-capsule',
+        setup(b) {
+          b.onResolve({ filter: /^\.\/companion-capsule$/ }, () => ({ path: 'spy-capsule', namespace: 'spy-capsule' }));
+          b.onLoad({ filter: /.*/, namespace: 'spy-capsule' }, () => ({
+            contents: `
+              export function CompanionCapsule(props) {
+                globalThis.__MIYOO_TEST_CAPSULE_SPY__.props = props;
+                return null;
+              }
+            `,
+            loader: 'js',
+          }));
+        },
+      },
+      createNodeBundlePlugin({ shimReactDom: true }),
+    ],
+  });
+  const code = result.outputFiles[0].text;
+  const mod = await import(`data:text/javascript;base64,${Buffer.from(code, 'utf8').toString('base64')}`);
+  return { ...mod, captured };
+}
+
+test('PaneCompanionDock (#327): 无历史对话时不渲染卡片，底部胶囊不新增多余图标', async () => {
+  const { PaneCompanionDock } = await loadBundledModule('src/agents/pane-companion-dock.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const threadKey = '@pane:component-library';
+  const store = makeStoreWithTurns(threadKey, []);
+  const html = renderToStaticMarkup(React.createElement(PaneCompanionDock, {
+    threadKey,
+    title: '组件库助手',
+    canCollaborateAgent: true,
+    isPublicReview: false,
+    store,
+  }));
+  assert.doesNotMatch(html, /pane-companion-card-@pane:component-library/, '无历史对话时不应渲染卡片');
+  assert.doesNotMatch(html, /pane-companion-toggle-@pane:component-library/, '无历史对话时不应渲染标题行');
+  assert.equal((html.match(/<textarea\b/g) ?? []).length, 1, '底部胶囊保持唯一 textarea');
+  assert.doesNotMatch(html, /session-expand|expand-session|展开会话/, '底部胶囊不得新增展开会话图标');
+});
+
+test('PaneCompanionDock (#327): 有历史对话时默认折叠仅留标题行，展开/折叠态 aria-expanded 与箭头状态正确', async () => {
+  const { PaneCompanionDock, PaneDockExpandedCard } = await loadBundledModule('src/agents/pane-companion-dock.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const threadKey = '@pane:component-library';
+  const store = makeStoreWithTurns(threadKey, [{
+    turnId: 'turn_pane_hist_1',
+    anchorIds: [threadKey],
+    messages: [{ index: 0, id: null, role: 'user', kind: 'message', text: '帮我查一下 Button', ts: '2026-12-29T00:00:00.000Z' }],
+    replyExcerpt: 'Button 用于触发主操作',
+    status: 'replied',
+    source: 'pane-direct',
+    createdAt: '2026-12-29T00:00:00.000Z',
+  }]);
+
+  // 默认折叠态：渲染标题行，但不渲染消息体
+  const collapsedDockHtml = renderToStaticMarkup(React.createElement(PaneCompanionDock, {
+    threadKey,
+    title: '组件库助手',
+    canCollaborateAgent: true,
+    isPublicReview: false,
+    store,
+  }));
+  assert.match(collapsedDockHtml, /pane-companion-card-@pane:component-library/);
+  assert.match(collapsedDockHtml, /pane-companion-toggle-@pane:component-library/);
+  assert.match(collapsedDockHtml, /aria-expanded="false"/);
+  assert.match(collapsedDockHtml, /组件库助手/);
+  assert.doesNotMatch(collapsedDockHtml, /pane-dock-card-body-motion/, '折叠态不应挂载消息体');
+
+  // 展开态：挂载消息体并更新 aria-expanded 与箭头方向
+  const expandedHtml = renderToStaticMarkup(React.createElement(PaneDockExpandedCard, {
+    threadKey,
+    title: '组件库助手',
+    expanded: true,
+    agents: [],
+    activeSession: null,
+    launchState: null,
+    storage: null,
+    canCollaborateAgent: true,
+    store,
+    onCollapse: () => {},
+  }));
+  assert.match(expandedHtml, /aria-expanded="true"/);
+  assert.match(expandedHtml, /data-testid="pane-companion-collapse-@pane:component-library" data-expanded="true"/);
+  assert.match(expandedHtml, /pane-dock-card-body-motion/);
+  assert.match(expandedHtml, /Button 用于触发主操作/);
+
+  // 再次折叠：回到标题行
+  const reCollapsedHtml = renderToStaticMarkup(React.createElement(PaneDockExpandedCard, {
+    threadKey,
+    title: '组件库助手',
+    expanded: false,
+    agents: [],
+    activeSession: null,
+    launchState: null,
+    storage: null,
+    canCollaborateAgent: true,
+    store,
+    onCollapse: () => {},
+  }));
+  assert.match(reCollapsedHtml, /aria-expanded="false"/);
+  assert.match(reCollapsedHtml, /data-testid="pane-companion-collapse-@pane:component-library" data-expanded="false"/);
+  assert.doesNotMatch(reCollapsedHtml, /pane-dock-card-body-motion/);
+});
+
+test('PaneCompanionDock (#327): 聚焦输入框仅关闭浮层，不再强制弹开历史对话卡片', async () => {
+  const { PaneCompanionDock, captured } = await loadDockWithCapsuleSpy();
+  try {
+    const threadKey = '@pane:component-library';
+    const store = makeStoreWithTurns(threadKey, [{
+      turnId: 'turn_pane_focus_1',
+      anchorIds: [threadKey],
+      messages: [{ index: 0, id: null, role: 'user', kind: 'message', text: '历史问题', ts: '2026-12-29T00:00:00.000Z' }],
+      replyExcerpt: '历史回复',
+      status: 'replied',
+      source: 'pane-direct',
+      createdAt: '2026-12-29T00:00:00.000Z',
+    }]);
+    const dispatched = [];
+    const commandBus = { dispatch: cmd => dispatched.push(cmd) };
+    renderToStaticMarkup(React.createElement(PaneCompanionDock, {
+      threadKey,
+      title: '组件库助手',
+      canCollaborateAgent: true,
+      isPublicReview: false,
+      commandBus,
+      store,
+    }));
+    assert.equal(typeof captured.props?.onInputFocusChange, 'function');
+    const origError = console.error;
+    const warnings = [];
+    console.error = (...args) => warnings.push(args.join(' '));
+    try {
+      captured.props.onInputFocusChange(true);
+    } finally {
+      console.error = origError;
+    }
+    assert.ok(dispatched.length >= 1, '聚焦输入框仍应关闭画布浮层');
+    assert.equal(
+      warnings.some(msg => msg.includes('unmounted component') || msg.includes('state update')),
+      false,
+      '聚焦输入框不得触发展开态 dispatch 状态更新',
+    );
+  } finally {
+    delete globalThis.__MIYOO_TEST_CAPSULE_SPY__;
+  }
+});
