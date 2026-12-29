@@ -152,6 +152,11 @@ export async function handleDocsBrowserRoute(request, subpath, {
   return { status: 404, body: { ok: false, message: '内置浏览器接口路径不存在' } };
 }
 
+/** @param {any} socket */
+function isUsableSocket(socket) {
+  return Boolean(socket && !socket.destroyed && !socket.readableEnded && socket.writable);
+}
+
 /**
  * 在主服务 upgrade 阶段解析项目短名、按需加载 runtime 并严格执行鉴权后再升级 WS。
  * 未知 slug 或无法取得 verifyPageToken 一律 403 拒绝，绝不退化放行。
@@ -173,32 +178,35 @@ export async function resolveAndUpgradeDocsBrowserWs({
   isClosing = () => false,
   touchGlobalActivity = null,
 }) {
+  if (!isUsableSocket(socket)) return socket?.destroy?.();
   if (isPublicReview) return rejectUpgradeSocket(socket, 403, 'Forbidden');
+  upgrades?.add?.(socket);
+  socket.once?.('close', () => upgrades?.delete?.(socket));
+  socket.once?.('end', () => socket.destroy?.());
+  socket.on?.('error', () => socket.destroy?.());
+
   let slug = null;
-  try {
-    slug = rawSlug ? decodeURIComponent(rawSlug) : null;
-  } catch {
-    return rejectUpgradeSocket(socket, 403, 'Forbidden');
-  }
-  if (!slug) return rejectUpgradeSocket(socket, 403, 'Forbidden');
-
-  let meta = projectsBySlug?.get?.(slug);
-  if (!meta && typeof syncRegistry === 'function') {
-    await syncRegistry();
-    meta = projectsBySlug?.get?.(slug);
-  }
-  if (!meta) return rejectUpgradeSocket(socket, 403, 'Forbidden');
-
   let rt = null;
   try {
+    slug = rawSlug ? decodeURIComponent(rawSlug) : null;
+    if (!slug) return rejectUpgradeSocket(socket, 403, 'Forbidden');
+    let meta = projectsBySlug?.get?.(slug);
+    if (!meta && typeof syncRegistry === 'function') {
+      await syncRegistry();
+      if (!isUsableSocket(socket) || isClosing()) return socket.destroy?.();
+      meta = projectsBySlug?.get?.(slug);
+    }
+    if (!meta) return rejectUpgradeSocket(socket, 403, 'Forbidden');
     rt = await getOrLoadRuntime(meta);
   } catch {
-    return rejectUpgradeSocket(socket, 403, 'Forbidden');
+    return isUsableSocket(socket) ? rejectUpgradeSocket(socket, 403, 'Forbidden') : socket.destroy?.();
   }
-  if (!rt || typeof rt.verifyPageToken !== 'function' || socket.destroyed || isClosing()) {
+  if (!isUsableSocket(socket) || isClosing()) return socket.destroy?.();
+  if (!rt || typeof rt.verifyPageToken !== 'function') {
     return rejectUpgradeSocket(socket, 403, 'Forbidden');
   }
 
+  let counted = false;
   const onActivity = () => {
     const now = Date.now();
     rt.lastActivity = now;
@@ -215,13 +223,44 @@ export async function resolveAndUpgradeDocsBrowserWs({
     upgrades,
     onActivity,
     onConnectionOpen: () => {
-      if (docsBrowserWsCounts) docsBrowserWsCounts.set(slug, (docsBrowserWsCounts.get(slug) ?? 0) + 1);
+      if (counted || !docsBrowserWsCounts) return;
+      counted = true;
+      docsBrowserWsCounts.set(slug, (docsBrowserWsCounts.get(slug) ?? 0) + 1);
     },
     onConnectionClose: () => {
-      if (!docsBrowserWsCounts) return;
+      if (!counted || !docsBrowserWsCounts) return;
+      counted = false;
       const next = (docsBrowserWsCounts.get(slug) ?? 1) - 1;
       if (next <= 0) docsBrowserWsCounts.delete(slug);
       else docsBrowserWsCounts.set(slug, next);
+    },
+  });
+}
+
+/**
+ * @param {any} ws
+ * @param {(() => void) | null} onActivity
+ * @param {() => void} onChromeExited
+ */
+function createDocsBrowserEventForwarder(ws, onActivity, onChromeExited) {
+  return Object.assign((/** @type {any} */ event) => {
+    if (event?.type === 'error' && event?.code === 'CHROME_EXITED') {
+      onChromeExited();
+    }
+    if (!ws.isOpen()) return;
+    if (event?.type === 'frame') {
+      onActivity?.();
+      const binaryFrame = encodeBinaryImageFrame(event.format, event.data);
+      if (binaryFrame) ws.send(binaryFrame);
+      return;
+    }
+    ws.send(event);
+  }, {
+    whenDrained: () => {
+      if (!ws.isOpen()) return null;
+      const buffered = typeof ws.getBufferedAmount === 'function' ? ws.getBufferedAmount() : 0;
+      if (buffered <= DOCS_BROWSER_FRAME_BACKPRESSURE_BYTES) return null;
+      return typeof ws.whenDrained === 'function' ? ws.whenDrained(1500) : null;
     },
   });
 }
@@ -257,39 +296,29 @@ export function handleDocsBrowserWsUpgrade({
   if (typeof verifyPageToken !== 'function') {
     return rejectUpgradeSocket(socket, 403, 'Forbidden');
   }
-  const parsedUrl = new URL(request.url ?? '/', origin);
-  const queryToken = parsedUrl.searchParams.get('pageToken') || '';
+  let queryToken = '';
+  try {
+    queryToken = new URL(request.url ?? '/', origin).searchParams.get('pageToken') || '';
+  } catch {
+    return rejectUpgradeSocket(socket, 403, 'Forbidden');
+  }
   if (!queryToken || !verifyPageToken(queryToken)) {
     return rejectUpgradeSocket(socket, 403, 'Forbidden');
   }
 
+  if (!isUsableSocket(socket)) return socket?.destroy?.();
   const ws = acceptWebSocketUpgrade(request, socket, head);
   if (!ws) return;
 
   upgrades?.add?.(socket);
   onConnectionOpen?.(ws);
   onActivity?.();
-  socket.once('close', () => upgrades?.delete?.(socket));
+  socket.once?.('close', () => upgrades?.delete?.(socket));
 
   /** @type {string | null} */
   let boundTabId = null;
-  const onEngineEvent = Object.assign((/** @type {any} */ event) => {
-    if (!ws.isOpen()) return;
-    if (event?.type === 'frame') {
-      onActivity?.();
-      const binaryFrame = encodeBinaryImageFrame(event.format, event.data);
-      if (binaryFrame) ws.send(binaryFrame);
-      return;
-    }
-    ws.send(event);
-  }, {
-    whenDrained: () => {
-      if (!ws.isOpen()) return null;
-      const buffered = typeof ws.getBufferedAmount === 'function' ? ws.getBufferedAmount() : 0;
-      if (buffered <= DOCS_BROWSER_FRAME_BACKPRESSURE_BYTES) return null;
-      return typeof ws.whenDrained === 'function' ? ws.whenDrained(1500) : null;
-    },
-  });
+  let openToken = 0;
+  const onEngineEvent = createDocsBrowserEventForwarder(ws, onActivity, () => { boundTabId = null; });
 
   ws.onMessage(async (/** @type {string | Buffer} */ raw) => {
     onActivity?.();
@@ -305,10 +334,12 @@ export function handleDocsBrowserWsUpgrade({
       if (type === 'open') {
         const nextTabId = typeof msg.tabId === 'string' ? msg.tabId.trim() : '';
         if (!nextTabId) return;
-        if (boundTabId && boundTabId !== nextTabId) {
-          await engine.closeTab(boundTabId, onEngineEvent);
+        const attemptToken = ++openToken;
+        const prevTabId = boundTabId;
+        if (prevTabId && prevTabId !== nextTabId) {
+          boundTabId = null;
+          await engine.closeTab(prevTabId, onEngineEvent);
         }
-        boundTabId = nextTabId;
         const opened = await engine.openTab({
           tabId: nextTabId,
           url: typeof msg.url === 'string' ? msg.url : '',
@@ -317,6 +348,11 @@ export function handleDocsBrowserWsUpgrade({
           dpr: msg.dpr,
           onEvent: onEngineEvent,
         });
+        if (!ws.isOpen() || attemptToken !== openToken) {
+          void disposeQuietly(() => engine.closeTab(nextTabId, onEngineEvent));
+          return;
+        }
+        boundTabId = nextTabId;
         ws.send({ type: 'ready', tabId: nextTabId, url: opened.url, title: opened.title });
         return;
       }
@@ -338,11 +374,13 @@ export function handleDocsBrowserWsUpgrade({
       } else if (type === 'insertText') {
         await engine.insertText(boundTabId, msg.text);
       } else if (type === 'close') {
+        openToken += 1;
         const closingId = boundTabId;
         boundTabId = null;
         await engine.closeTab(closingId, onEngineEvent);
       }
     } catch (error) {
+      if (type === 'open') boundTabId = null;
       if (ws.isOpen()) {
         const err = /** @type {NodeJS.ErrnoException} */ (error);
         ws.send({
@@ -355,6 +393,7 @@ export function handleDocsBrowserWsUpgrade({
   });
 
   ws.onClose(() => {
+    openToken += 1;
     onConnectionClose?.(ws);
     if (boundTabId) {
       const closingId = boundTabId;

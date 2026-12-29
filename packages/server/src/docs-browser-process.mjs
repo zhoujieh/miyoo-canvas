@@ -7,6 +7,7 @@ import { disposeQuietly, formatErrorMessage, ignoreExpectedError, isExpectedErro
 import { redactHeadersAndSecrets } from './public-redaction.mjs';
 
 const DEFAULT_COMMAND_TIMEOUT_MS = 15_000;
+export const DEFAULT_MAX_PIPE_FRAME_BYTES = 32 * 1024 * 1024;
 const STDERR_TAIL_LIMIT = 4096;
 const SINGLETON_LOCK_FILES = ['SingletonLock', 'SingletonSocket', 'SingletonCookie'];
 
@@ -48,42 +49,71 @@ export function sanitizeHeadlessUserAgent(userAgent) {
 }
 
 /**
- * 按 0x00 字节边界切分 CDP pipeOut 二进制流，避免高频帧的字符串拼接与重复 UTF-8 解码 GC。
+ * 按 0x00 字节边界切分 CDP pipeOut 二进制流：使用 Buffer[] 累积避免 O(N^2) 拷贝，并限制单帧最大字节数防 OOM。
  * @param {(msg: any) => void} onMessage
  * @param {(error: unknown) => void} [onError]
+ * @param {{ maxFrameBytes?: number }} [options]
  */
-export function createPipeMessageParser(onMessage, onError) {
-  /** @type {Buffer} */
-  let readBuffer = Buffer.alloc(0);
+export function createPipeMessageParser(onMessage, onError, { maxFrameBytes = DEFAULT_MAX_PIPE_FRAME_BYTES } = {}) {
+  /** @type {Buffer[]} */
+  let chunks = [];
+  let totalBytes = 0;
+  let droppingOversized = false;
+
+  /** @param {Buffer} segment */
+  function flushFrame(segment) {
+    if (droppingOversized) {
+      droppingOversized = false;
+      chunks = [];
+      totalBytes = 0;
+      return;
+    }
+    const frameBytes = totalBytes + segment.length;
+    if (frameBytes === 0) return;
+    if (frameBytes > maxFrameBytes) {
+      chunks = [];
+      totalBytes = 0;
+      onError?.(new Error(`CDP 管道单帧超出上限（>${maxFrameBytes} 字节）`));
+      return;
+    }
+    const frame = chunks.length === 0
+      ? segment
+      : Buffer.concat(segment.length > 0 ? [...chunks, segment] : chunks, frameBytes);
+    chunks = [];
+    totalBytes = 0;
+    let msg;
+    try {
+      msg = JSON.parse(frame.toString('utf8'));
+    } catch (err) {
+      if (!(err instanceof SyntaxError)) onError?.(err);
+      return;
+    }
+    onMessage(msg);
+  }
+
   return function push(/** @type {Buffer | Uint8Array | string} */ chunk) {
     const buf = Buffer.isBuffer(chunk)
       ? chunk
       : (typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : Buffer.from(chunk));
     if (buf.length === 0) return;
-    readBuffer = readBuffer.length === 0 ? buf : Buffer.concat([readBuffer, buf]);
-    let start = 0;
-    while (start < readBuffer.length) {
-      const nulIdx = readBuffer.indexOf(0x00, start);
+    let offset = 0;
+    while (offset < buf.length) {
+      const nulIdx = buf.indexOf(0x00, offset);
       if (nulIdx === -1) break;
-      if (nulIdx > start) {
-        const raw = readBuffer.toString('utf8', start, nulIdx);
-        let msg;
-        try {
-          msg = JSON.parse(raw);
-        } catch (err) {
-          if (!(err instanceof SyntaxError)) onError?.(err);
-          start = nulIdx + 1;
-          continue;
-        }
-        onMessage(msg);
-      }
-      start = nulIdx + 1;
+      flushFrame(buf.subarray(offset, nulIdx));
+      offset = nulIdx + 1;
     }
-    if (start > 0) {
-      readBuffer = start >= readBuffer.length
-        ? Buffer.alloc(0)
-        : Buffer.from(readBuffer.subarray(start));
+    if (offset >= buf.length || droppingOversized) return;
+    const tail = buf.subarray(offset);
+    if (totalBytes + tail.length > maxFrameBytes) {
+      droppingOversized = true;
+      chunks = [];
+      totalBytes = 0;
+      onError?.(new Error(`CDP 管道单帧超出上限（>${maxFrameBytes} 字节）`));
+      return;
     }
+    chunks.push(offset > 0 ? Buffer.from(tail) : tail);
+    totalBytes += tail.length;
   };
 }
 

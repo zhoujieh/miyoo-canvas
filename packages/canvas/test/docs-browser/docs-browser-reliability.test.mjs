@@ -453,6 +453,23 @@ test('CdpScreencastViewport 已建连断线按 400/1200/2500ms 退避续签重�
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(sockets.length, beforeCount + 1);
 
+    // CHROME_EXITED 时旧 WS 仍为 OPEN(1)，点击「重试」必须先关闭旧 WS 并新建连接重走 open 握手
+    const staleWs = sockets.at(-1);
+    staleWs.readyState = 1;
+    staleWs.onopen();
+    staleWs.onmessage({ data: JSON.stringify({ type: 'error', code: 'CHROME_EXITED', message: 'Chrome 进程已退出' }) });
+    const treeAfterExit = renderViewport();
+    const retryAfterExit = findNode(treeAfterExit, n => n.props?.['data-testid'] === 'docs-browser-retry-btn');
+    assert.ok(retryAfterExit);
+    const beforeExitRetry = sockets.length;
+    retryAfterExit.props.onClick();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(staleWs.readyState, 3);
+    assert.equal(sockets.length, beforeExitRetry + 1);
+    sockets.at(-1).readyState = 1;
+    sockets.at(-1).onopen();
+    assert.equal(sockets.at(-1).sent[0].type, 'open');
+
     harness.unmount();
     delete globalThis[key];
   } finally {

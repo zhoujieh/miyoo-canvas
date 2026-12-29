@@ -47,6 +47,20 @@ function paintCanvasFrame(canvas, source) {
   return true;
 }
 
+function closeSocketQuietly(/** @type {any} */ wsRef) {
+  const ws = wsRef.current;
+  wsRef.current = null;
+  if (!ws) return;
+  ws.onopen = null;
+  ws.onmessage = null;
+  ws.onerror = null;
+  ws.onclose = null;
+  try {
+    if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'close' }));
+    ws.close();
+  } catch { /* 忽略关闭异常 */ }
+}
+
 async function refreshTokenSafely() {
   try {
     return await refreshPageToken();
@@ -321,6 +335,7 @@ export function CdpScreencastViewport({
     connRef.current.retryAttempt = 0;
     connRef.current.fatal = false;
     clearRetryTimer();
+    closeSocketQuietly(wsRef);
     const target = pendingUrlRef.current || navRef.current.url || '';
     updateStatus(connRef.current.hasFrame ? 'reconnecting' : 'connecting', '');
     void refreshTokenSafely().finally(() => {
@@ -336,18 +351,7 @@ export function CdpScreencastViewport({
       conn.unmounted = true;
       clearRetryTimer();
       frame.pending = null;
-      const ws = wsRef.current;
-      wsRef.current = null;
-      if (ws) {
-        ws.onopen = null;
-        ws.onmessage = null;
-        ws.onerror = null;
-        ws.onclose = null;
-        try {
-          if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'close' }));
-          ws.close();
-        } catch { /* 忽略关闭异常 */ }
-      }
+      closeSocketQuietly(wsRef);
     };
   }, [clearRetryTimer, tabId]);
 

@@ -166,6 +166,68 @@ function ackScreencastFrameWithBackpressure(session, tab, frameSessionId, fallba
   });
 }
 
+function createTabLockRunner() {
+  /** @type {Map<string, Promise<void>>} */
+  const locks = new Map();
+  /** @param {string} tabId @param {() => Promise<any>} task */
+  return function run(tabId, task) {
+    const prev = locks.get(tabId) ?? Promise.resolve();
+    const next = prev.then(task, task);
+    const tail = next.then(() => undefined, () => undefined);
+    locks.set(tabId, tail);
+    void tail.finally(() => {
+      if (locks.get(tabId) === tail) locks.delete(tabId);
+    });
+    return next;
+  };
+}
+
+/** @param {any} session @param {string} targetId */
+async function closeTargetQuietly(session, targetId) {
+  if (!targetId || !session || session.closed) return;
+  await disposeQuietly(
+    () => session.call('Target.closeTarget', { targetId }),
+    err => logCdpUnexpected('关闭目标页失败', err),
+  );
+}
+
+/** @param {Record<string, any>} payload */
+function buildMouseEventParams(payload) {
+  const type = payload.type;
+  if (!['mousePressed', 'mouseReleased', 'mouseMoved', 'mouseWheel'].includes(type)) return null;
+  /** @type {Record<string, any>} */ const params = {
+    type,
+    x: Math.max(0, Math.round(Number(payload.x) || 0)),
+    y: Math.max(0, Math.round(Number(payload.y) || 0)),
+    modifiers: Number(payload.modifiers) || 0,
+  };
+  if (type === 'mouseWheel') {
+    params.deltaX = Number(payload.deltaX) || 0;
+    params.deltaY = Number(payload.deltaY) || 0;
+  } else if (type === 'mousePressed' || type === 'mouseReleased') {
+    params.button = ['left', 'middle', 'right', 'back', 'forward'].includes(payload.button) ? payload.button : 'left';
+    params.clickCount = Math.max(1, Math.min(3, Math.round(Number(payload.clickCount) || 1)));
+  }
+  return params;
+}
+
+/** @param {Record<string, any>} payload */
+function buildKeyEventParams(payload) {
+  const type = ['rawKeyDown', 'keyDown', 'keyUp', 'char'].includes(payload.type) ? payload.type : 'rawKeyDown';
+  return {
+    type,
+    modifiers: Number(payload.modifiers) || 0,
+    ...(typeof payload.key === 'string' ? { key: payload.key } : {}),
+    ...(typeof payload.code === 'string' ? { code: payload.code } : {}),
+    ...(Number.isFinite(Number(payload.windowsVirtualKeyCode))
+      ? { windowsVirtualKeyCode: Number(payload.windowsVirtualKeyCode), nativeVirtualKeyCode: Number(payload.windowsVirtualKeyCode) }
+      : {}),
+    ...(typeof payload.text === 'string' ? { text: payload.text } : {}),
+    ...(typeof payload.unmodifiedText === 'string' ? { unmodifiedText: payload.unmodifiedText } : {}),
+    ...(Array.isArray(payload.commands) && payload.commands.length > 0 ? { commands: payload.commands } : {}),
+  };
+}
+
 /**
  * 本机 Chrome + CDP 实时投屏引擎：
  * - 按需冷启动、独立持久化 profile（MIYOO_HOME/docs-browser-profile）；
@@ -188,6 +250,7 @@ export function createDocsBrowserEngine({
   const profileDir = resolveDocsBrowserProfileDir(miyooHomeDir);
   /** @type {Map<string, any>} */
   const tabs = new Map();
+  const runWithTabLock = createTabLockRunner();
   /** @type {any} */ let browserSession = null;
   /** @type {Promise<any> | null} */ let browserLaunchPromise = null;
   /** @type {ReturnType<typeof setTimeout> | null} */ let idleTimer = null;
@@ -371,7 +434,10 @@ export function createDocsBrowserEngine({
       }
       const onUnexpectedExit = (/** @type {string} */ reason) => {
         if (browserSession) browserSession = null;
-        for (const tab of tabs.values()) notifyTab(tab, { type: 'error', code: 'CHROME_EXITED', message: reason });
+        for (const tab of tabs.values()) {
+          clearTabCrispTimer(tab);
+          notifyTab(tab, { type: 'error', code: 'CHROME_EXITED', message: reason });
+        }
         tabs.clear();
       };
       const session = launchSession
@@ -411,48 +477,53 @@ export function createDocsBrowserEngine({
   /** @param {{ tabId: string, url?: string, width?: number, height?: number, dpr?: number, onEvent?: ((event: any) => void) | null }} params */
   async function openTab({ tabId, url = '', width = DEFAULT_WIDTH, height = DEFAULT_HEIGHT, dpr = 1, onEvent = null }) {
     if (!tabId || typeof tabId !== 'string') throw new Error('缺少 tabId');
-    clearIdleTimer();
-    const session = await ensureBrowser();
-    const existing = tabs.get(tabId);
-    if (existing) {
-      if (typeof onEvent === 'function') existing.listeners.add(onEvent);
-      if (width && height) await resizeTab(tabId, { width, height, dpr });
-      if (url) await navigateTab(tabId, url);
-      else void pushNavigationState(existing);
-      return { tabId, url: existing.url, title: existing.title };
-    }
-
-    const viewport = clampViewport({ width, height, dpr });
-    const safeUrl = normalizeAllowedHttpUrl(url);
-    const { targetId } = await session.call('Target.createTarget', { url: safeUrl || 'about:blank' });
-    const { sessionId } = await session.call('Target.attachToTarget', { targetId, flatten: true });
-    const tab = {
-      tabId,
-      targetId,
-      sessionId,
-      viewport,
-      url: safeUrl || '',
-      title: '',
-      canGoBack: false,
-      canGoForward: false,
-      crispTimer: null,
-      crispInFlight: false,
-      crispPending: false,
-      listeners: new Set(typeof onEvent === 'function' ? [onEvent] : []),
-    };
-    tabs.set(tabId, tab);
-
-    if (browserUserAgent) {
-      await disposeQuietly(
-        () => session.call('Emulation.setUserAgentOverride', { userAgent: browserUserAgent }, sessionId),
-        err => logCdpUnexpected('覆盖 User-Agent 失败', err),
-      );
-    }
-    await session.call('Page.enable', {}, sessionId);
-    await disposeQuietly(() => session.call('Target.setDiscoverTargets', { discover: true }), err => logCdpUnexpected('开启目标发现失败', err));
-    await applyViewportAndScreencast(session, tab);
-    void pushNavigationState(tab);
-    return { tabId, targetId, sessionId, url: tab.url, title: tab.title };
+    return runWithTabLock(tabId, async () => {
+      clearIdleTimer();
+      const session = await ensureBrowser();
+      const existing = tabs.get(tabId);
+      if (existing) {
+        if (typeof onEvent === 'function') existing.listeners.add(onEvent);
+        if (width && height) await resizeTab(tabId, { width, height, dpr });
+        if (url) await navigateTab(tabId, url);
+        else void pushNavigationState(existing);
+        return { tabId, url: existing.url, title: existing.title };
+      }
+      const viewport = clampViewport({ width, height, dpr });
+      const safeUrl = normalizeAllowedHttpUrl(url);
+      let createdTargetId = '';
+      /** @type {any} */ let tab = null;
+      try {
+        const created = await session.call('Target.createTarget', { url: 'about:blank' });
+        createdTargetId = created?.targetId || '';
+        const { sessionId } = await session.call('Target.attachToTarget', { targetId: createdTargetId, flatten: true });
+        tab = {
+          tabId, targetId: createdTargetId, sessionId, viewport, url: safeUrl || '', title: '',
+          canGoBack: false, canGoForward: false, crispTimer: null, crispInFlight: false, crispPending: false,
+          listeners: new Set(typeof onEvent === 'function' ? [onEvent] : []),
+        };
+        tabs.set(tabId, tab);
+        if (browserUserAgent) {
+          await disposeQuietly(() => session.call('Emulation.setUserAgentOverride', { userAgent: browserUserAgent }, sessionId), err => logCdpUnexpected('覆盖 User-Agent 失败', err));
+        }
+        await session.call('Page.enable', {}, sessionId);
+        await disposeQuietly(() => session.call('Target.setDiscoverTargets', { discover: true }), err => logCdpUnexpected('开启目标发现失败', err));
+        await applyViewportAndScreencast(session, tab);
+        if (disposed || browserSession !== session) throw new Error('内置浏览器会话已关闭');
+        if (safeUrl) {
+          void session.call('Page.navigate', { url: safeUrl }, sessionId, { timeoutMs: DEFAULT_NAVIGATE_TIMEOUT_MS })
+            .then(() => { if (!disposed && tabs.has(tabId)) { void pushNavigationState(tab); scheduleCrispFrame(tab); } })
+            .catch((/** @type {unknown} */ err) => logCdpUnexpected('首跳导航失败（保持投屏流）', err));
+        }
+        void pushNavigationState(tab);
+        return { tabId, targetId: createdTargetId, sessionId, url: tab.url, title: tab.title };
+      } catch (error) {
+        if (tab) clearTabCrispTimer(tab);
+        tabs.delete(tabId);
+        await closeTargetQuietly(session, createdTargetId);
+        if (tabs.size === 0) scheduleIdleShutdown();
+        throw error;
+      }
+    });
   }
 
   function getTabOrThrow(/** @type {string} */ tabId) {
@@ -518,42 +589,16 @@ export function createDocsBrowserEngine({
   /** @param {string} tabId @param {Record<string, any>} [payload] */
   async function dispatchMouse(tabId, payload = {}) {
     const { tab, session } = getTabOrThrow(tabId);
-    const type = payload.type;
-    if (!['mousePressed', 'mouseReleased', 'mouseMoved', 'mouseWheel'].includes(type)) return;
-    /** @type {Record<string, any>} */ const params = {
-      type,
-      x: Math.max(0, Math.round(Number(payload.x) || 0)),
-      y: Math.max(0, Math.round(Number(payload.y) || 0)),
-      modifiers: Number(payload.modifiers) || 0,
-    };
-    if (type === 'mouseWheel') {
-      params.deltaX = Number(payload.deltaX) || 0;
-      params.deltaY = Number(payload.deltaY) || 0;
-    } else if (type === 'mousePressed' || type === 'mouseReleased') {
-      params.button = ['left', 'middle', 'right', 'back', 'forward'].includes(payload.button) ? payload.button : 'left';
-      params.clickCount = Math.max(1, Math.min(3, Math.round(Number(payload.clickCount) || 1)));
-    }
+    const params = buildMouseEventParams(payload);
+    if (!params) return;
     await session.call('Input.dispatchMouseEvent', params, tab.sessionId);
-    if (type !== 'mouseMoved') scheduleCrispFrame(tab);
+    if (params.type !== 'mouseMoved') scheduleCrispFrame(tab);
   }
 
   /** @param {string} tabId @param {Record<string, any>} [payload] */
   async function dispatchKey(tabId, payload = {}) {
     const { tab, session } = getTabOrThrow(tabId);
-    const type = ['rawKeyDown', 'keyDown', 'keyUp', 'char'].includes(payload.type) ? payload.type : 'rawKeyDown';
-    const params = {
-      type,
-      modifiers: Number(payload.modifiers) || 0,
-      ...(typeof payload.key === 'string' ? { key: payload.key } : {}),
-      ...(typeof payload.code === 'string' ? { code: payload.code } : {}),
-      ...(Number.isFinite(Number(payload.windowsVirtualKeyCode))
-        ? { windowsVirtualKeyCode: Number(payload.windowsVirtualKeyCode), nativeVirtualKeyCode: Number(payload.windowsVirtualKeyCode) }
-        : {}),
-      ...(typeof payload.text === 'string' ? { text: payload.text } : {}),
-      ...(typeof payload.unmodifiedText === 'string' ? { unmodifiedText: payload.unmodifiedText } : {}),
-      ...(Array.isArray(payload.commands) && payload.commands.length > 0 ? { commands: payload.commands } : {}),
-    };
-    await session.call('Input.dispatchKeyEvent', params, tab.sessionId);
+    await session.call('Input.dispatchKeyEvent', buildKeyEventParams(payload), tab.sessionId);
     scheduleCrispFrame(tab);
   }
 
@@ -566,20 +611,23 @@ export function createDocsBrowserEngine({
 
   /** @param {string} tabId @param {((event: any) => void) | null} [listenerToRemove] */
   async function closeTab(tabId, listenerToRemove = null) {
-    const tab = tabs.get(tabId);
-    if (!tab) return;
-    if (listenerToRemove) {
-      tab.listeners.delete(listenerToRemove);
-      if (tab.listeners.size > 0) return;
-    }
-    clearTabCrispTimer(tab);
-    tabs.delete(tabId);
-    const session = browserSession;
-    if (session && !session.closed) {
-      await disposeQuietly(() => session.call('Page.stopScreencast', {}, tab.sessionId), err => logCdpUnexpected('停止投屏失败', err));
-      await disposeQuietly(() => session.call('Target.closeTarget', { targetId: tab.targetId }), err => logCdpUnexpected('关闭目标页失败', err));
-    }
-    if (tabs.size === 0) scheduleIdleShutdown();
+    if (!tabId || typeof tabId !== 'string') return;
+    return runWithTabLock(tabId, async () => {
+      const tab = tabs.get(tabId);
+      if (!tab) return;
+      if (listenerToRemove) {
+        tab.listeners.delete(listenerToRemove);
+        if (tab.listeners.size > 0) return;
+      }
+      clearTabCrispTimer(tab);
+      tabs.delete(tabId);
+      const session = browserSession;
+      if (session && !session.closed) {
+        await disposeQuietly(() => session.call('Page.stopScreencast', {}, tab.sessionId), err => logCdpUnexpected('停止投屏失败', err));
+        await closeTargetQuietly(session, tab.targetId);
+      }
+      if (tabs.size === 0) scheduleIdleShutdown();
+    });
   }
 
   async function warmup() {

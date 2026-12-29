@@ -172,14 +172,15 @@ test('docs-browser 引擎支持并行起跑开页、UA 清洗、JPEG 78 投屏�
   assert.equal(engine.getTabCount(), 1);
   assert.equal(engine.isRunning(), true);
 
-  // Target.createTarget 直接携带初始 URL，不再二次 Page.navigate
+  // Target.createTarget 以 about:blank 起跑，先完成去 HeadlessChrome 的 UA 覆盖，再发首跳 Page.navigate
   const createCall = fakeSession.calls.find(c => c.method === 'Target.createTarget');
-  assert.equal(createCall?.params?.url, 'https://docs.example.com/prd');
-  assert.equal(fakeSession.calls.some(c => c.method === 'Page.navigate'), false);
-
-  // UA 已去除 HeadlessChrome/
-  const uaCall = fakeSession.calls.find(c => c.method === 'Emulation.setUserAgentOverride');
-  assert.equal(uaCall?.params?.userAgent, 'Mozilla/5.0 Chrome/125.0.0.0 Safari/537.36');
+  assert.equal(createCall?.params?.url, 'about:blank');
+  const uaIndex = fakeSession.calls.findIndex(c => c.method === 'Emulation.setUserAgentOverride');
+  const navIndex = fakeSession.calls.findIndex(c => c.method === 'Page.navigate');
+  assert.ok(uaIndex >= 0 && navIndex > uaIndex, 'UA 覆盖必须严格早于首跳 Page.navigate');
+  assert.equal(fakeSession.calls[uaIndex]?.params?.userAgent, 'Mozilla/5.0 Chrome/125.0.0.0 Safari/537.36');
+  assert.equal(fakeSession.calls[navIndex]?.params?.url, 'https://docs.example.com/prd');
+  assert.equal(fakeSession.calls[navIndex]?.callOptions?.timeoutMs, 45_000);
 
   const metricsCall = fakeSession.calls.find(c => c.method === 'Emulation.setDeviceMetricsOverride');
   assert.equal(metricsCall?.params?.deviceScaleFactor, 2);
@@ -469,5 +470,164 @@ test('createPipeMessageParser 按 0x00 切分跨片多字节 UTF-8，sanitizeHea
     await assert.rejects(() => lstat(cookie), { code: 'ENOENT' });
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+
+  // 超大单帧触发限额报错后丢弃并恢复解析下一条正常帧
+  const errs = [];
+  const recovered = [];
+  const boundedParse = createPipeMessageParser(msg => recovered.push(msg), err => errs.push(err), { maxFrameBytes: 32 });
+  boundedParse(Buffer.from('{"a":"' + 'x'.repeat(64) + '"}\0{"ok":true}\0', 'utf8'));
+  assert.equal(errs.length, 1);
+  assert.match(errs[0].message, /超出上限/);
+  assert.deepEqual(recovered, [{ ok: true }]);
+});
+
+test('评审回归：upgrade await 期间断连/异常不泄漏，openTab 并发串行与失败回收，CHROME_EXITED 清 boundTabId', async () => {
+  // 1) resolveAndUpgradeDocsBrowserWs: syncRegistry 抛错与 await 期间 socket FIN/RST 均不泄漏计数或抛出未捕获异常
+  const { EventEmitter } = await import('node:events');
+  const makeFakeSocket = () => {
+    const sock = Object.assign(new EventEmitter(), {
+      destroyed: false,
+      readableEnded: false,
+      writable: true,
+      written: [],
+      write(chunk) { this.written.push(String(chunk)); },
+      end(chunk, cb) {
+        if (chunk && typeof chunk !== 'function') this.written.push(String(chunk));
+        this.writable = false;
+        this.emit('close');
+        if (typeof chunk === 'function') chunk();
+        else if (typeof cb === 'function') cb();
+      },
+      destroy() { if (!this.destroyed) { this.destroyed = true; this.writable = false; this.emit('close'); } },
+    });
+    return sock;
+  };
+  const upgrades = new Set();
+  const counts = new Map();
+
+  const syncErrSock = makeFakeSocket();
+  await resolveAndUpgradeDocsBrowserWs({
+    request: { headers: { origin: 'http://127.0.0.1:4321' }, url: '/new/api/docs-browser/ws?pageToken=t' },
+    socket: syncErrSock,
+    head: Buffer.alloc(0),
+    rawSlug: 'new',
+    origin: 'http://127.0.0.1:4321',
+    projectsBySlug: new Map(),
+    syncRegistry: async () => { throw new Error('boom'); },
+    getOrLoadRuntime: async () => ({ verifyPageToken: () => true }),
+    upgrades,
+    docsBrowserWsCounts: counts,
+  });
+  assert.match(syncErrSock.written.join(''), /403/);
+  assert.equal(upgrades.size, 0);
+  assert.equal(counts.size, 0);
+
+  let releaseLoad = null;
+  const finSock = makeFakeSocket();
+  const pendingUpgrade = resolveAndUpgradeDocsBrowserWs({
+    request: { headers: { origin: 'http://127.0.0.1:4321' }, url: '/demo/api/docs-browser/ws?pageToken=t' },
+    socket: finSock,
+    head: Buffer.alloc(0),
+    rawSlug: 'demo',
+    origin: 'http://127.0.0.1:4321',
+    projectsBySlug: new Map([['demo', { slug: 'demo' }]]),
+    getOrLoadRuntime: () => new Promise(resolve => {
+      releaseLoad = () => resolve({ lastActivity: 0, verifyPageToken: () => true });
+    }),
+    upgrades,
+    docsBrowserWsCounts: counts,
+  });
+  finSock.readableEnded = true;
+  finSock.emit('error', new Error('ECONNRESET'));
+  releaseLoad();
+  await pendingUpgrade;
+  assert.equal(finSock.destroyed, true);
+  assert.equal(upgrades.size, 0);
+  assert.equal(counts.size, 0);
+
+  // 2) 引擎同 tabId 并发 openTab 串行化只建 1 个 Target，中途失败兜底 Target.closeTarget
+  const fakeSession = createFakeCdpSession();
+  const engine = createDocsBrowserEngine({
+    miyooHomeDir: path.join('/tmp', 'miyoo-docs-browser-lock-unit'),
+    idleTimeoutMs: 0,
+    detectChrome: async () => ({ ok: true, executable: '/opt/fake/chrome' }),
+    launchSession: async () => fakeSession,
+  });
+  await Promise.all([
+    engine.openTab({ tabId: 'dup-1', url: 'https://example.com/a', width: 600, height: 800, dpr: 1 }),
+    engine.openTab({ tabId: 'dup-1', url: 'https://example.com/b', width: 600, height: 800, dpr: 1 }),
+  ]);
+  assert.equal(fakeSession.calls.filter(c => c.method === 'Target.createTarget').length, 1);
+  await engine.dispose();
+
+  const failingSession = createFakeCdpSession();
+  const origCall = failingSession.call.bind(failingSession);
+  failingSession.call = async (method, params, sessionId, callOptions) => {
+    if (method === 'Page.enable') throw new Error('enable failed');
+    return origCall(method, params, sessionId, callOptions);
+  };
+  const failEngine = createDocsBrowserEngine({
+    miyooHomeDir: path.join('/tmp', 'miyoo-docs-browser-rollback-unit'),
+    idleTimeoutMs: 0,
+    detectChrome: async () => ({ ok: true, executable: '/opt/fake/chrome' }),
+    launchSession: async () => failingSession,
+  });
+  await assert.rejects(() => failEngine.openTab({ tabId: 'fail-1', url: 'https://example.com/' }), /enable failed/);
+  assert.equal(failEngine.getTabCount(), 0);
+  assert.ok(failingSession.calls.some(c => c.method === 'Target.closeTarget' && c.params?.targetId === 'target-1'));
+  await failEngine.dispose();
+
+  // 3) routes 层：冷启动 openTab 期间断连立即 closeTab，CHROME_EXITED 清空 boundTabId
+  let releaseOpen = null;
+  let capturedOnEvent = null;
+  const routeEngineCalls = [];
+  const routeEngine = {
+    openTab: ({ tabId, onEvent }) => {
+      routeEngineCalls.push(['open', tabId]);
+      capturedOnEvent = onEvent;
+      return new Promise(resolve => {
+        releaseOpen = () => resolve({ url: 'https://example.com/', title: 't' });
+      });
+    },
+    closeTab: async tabId => { routeEngineCalls.push(['close', tabId]); },
+    navigateTab: async tabId => { routeEngineCalls.push(['navigate', tabId]); },
+  };
+  const server = http.createServer((_req, res) => res.writeHead(404).end());
+  let origin = '';
+  server.on('upgrade', (request, socket, head) => {
+    handleDocsBrowserWsUpgrade({
+      request, socket, head, origin, verifyPageToken: t => t === 'ok', engine: routeEngine,
+    });
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  origin = `http://127.0.0.1:${server.address().port}`;
+  try {
+    // 3a) openTab 尚未完成客户端就断开，落地后立即 closeTab
+    const ws1 = new WebSocket(`${origin.replace('http:', 'ws:')}/demo/api/docs-browser/ws?pageToken=ok`, { headers: { Origin: origin } });
+    await new Promise(resolve => ws1.addEventListener('open', resolve));
+    ws1.send(JSON.stringify({ type: 'open', tabId: 'race-1', url: 'https://example.com/' }));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    ws1.close();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    releaseOpen();
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.deepEqual(routeEngineCalls, [['open', 'race-1'], ['close', 'race-1']]);
+
+    // 3b) CHROME_EXITED 触发后清空 boundTabId，后续 navigate 被忽略
+    routeEngineCalls.length = 0;
+    const ws2 = new WebSocket(`${origin.replace('http:', 'ws:')}/demo/api/docs-browser/ws?pageToken=ok`, { headers: { Origin: origin } });
+    await new Promise(resolve => ws2.addEventListener('open', resolve));
+    ws2.send(JSON.stringify({ type: 'open', tabId: 'exit-1', url: 'https://example.com/' }));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    releaseOpen();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    capturedOnEvent({ type: 'error', code: 'CHROME_EXITED', message: 'exited' });
+    ws2.send(JSON.stringify({ type: 'navigate', url: 'https://example.com/after' }));
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(routeEngineCalls.some(([op]) => op === 'navigate'), false);
+    ws2.close();
+  } finally {
+    await new Promise(resolve => server.close(resolve));
   }
 });
