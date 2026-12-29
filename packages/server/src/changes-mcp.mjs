@@ -6,6 +6,15 @@ import { syncAggregatedBatchPresence } from './presence-batch.mjs';
 import { redactHeadersAndSecrets } from './public-proxy-policy.mjs';
 import { releaseQueuedBatchesForAgent } from './changes-recovery.mjs';
 import { readThreadTurn, saveThreadTurn } from './thread-store.mjs';
+import {
+  assertDelegatedExecutorUncontested,
+  DELEGABLE_CLAIM_STATUSES,
+  persistReceiptExecutorUpdate,
+  resolveDelegatedExecutorSid,
+  selectBatchMatchCandidates,
+  tryMatchDelegatedBatch,
+} from './changes-delegation.mjs';
+import { normalizeOrcaSessionId } from './orca-workspace.mjs';
 import { isPlainObject as isObject } from './runtime-utils.mjs';
 import { resolveAutoBatchIdForAck, resolveAutoBatchIdForReport } from './wakeup-message.mjs';
 import {
@@ -13,7 +22,6 @@ import {
   markDeliveryBatchesRead,
   readDeliveryReceipt,
   resolveHostAdapter,
-  saveDeliveryReceipt,
 } from './host-wakeup.mjs';
 import {
   BATCH_STATUS,
@@ -51,21 +59,6 @@ function buildUserMessagesFromFrozenItems(/** @type {any[]} */ frozenItems = [],
   }];
 }
 
-async function persistReceiptExecutorUpdate(/** @type {any} */ { projectReal, profileDir, projectId, existingReceipt, trustedCaller, turnId, forceSave, nextState, now, scope }) {
-  if (!existingReceipt) return;
-  const executorSid = typeof trustedCaller?.sessionId === 'string' && trustedCaller.sessionId.trim() ? trustedCaller.sessionId.trim() : null;
-  const extraExecutor = executorSid && executorSid !== existingReceipt.sessionId && existingReceipt.executorSessionId !== executorSid
-    ? { executorSessionId: executorSid }
-    : null;
-  if (!forceSave && !extraExecutor) return;
-  await saveDeliveryReceipt({
-    projectDir: projectReal,
-    profileDir,
-    projectId,
-    receipt: { ...existingReceipt, turnId: turnId ?? existingReceipt.turnId ?? null, ...(extraExecutor ?? {}), ...(nextState ? { state: nextState } : {}), updatedAt: now },
-  }).catch(error => logMcpChangesError(scope, error));
-}
-
 function summarizeMcpResults(/** @type {any[]} */ results = []) {
   /** @type {string[]} */
   const summaries = [];
@@ -95,32 +88,37 @@ export function createChangesMcpHandlers(/** @type {any} */ deps) {
    * 基于受信任的启动上下文与宿主适配器校验调用方身份与本机绑定一致；
    * 绝不信任仅由工具参数自报的 agentId。
    */
-  /** @param {{ projectDir: string, profileDir?: any, batches: any[], trustedCaller: any, batchId?: string | null, hostAdapter?: any }} opts */
-  async function findBatchMatch({ projectDir, profileDir, batches, trustedCaller, batchId = null, hostAdapter = null }) {
+  /** @param {{ projectDir: string, profileDir?: any, batches: any[], trustedCaller: any, batchId?: string | null, hostAdapter?: any, allowDoneExecutor?: boolean }} opts */
+  async function findBatchMatch({ projectDir, profileDir, batches, trustedCaller, batchId = null, hostAdapter = null, allowDoneExecutor = false }) {
     const adapter = resolveHostAdapter(hostAdapter);
     if (!Array.isArray(batches) || !batches.length) return null;
 
-    const activeStatuses = new Set([
-      BATCH_STATUS.SENDING,
-      BATCH_STATUS.NOTIFIED,
-      BATCH_STATUS.ACKED,
-      BATCH_STATUS.UNCONFIRMED,
-    ]);
-    const candidates = batchId
-      ? batches.filter(batch => batch?.batchId === batchId)
-      : [
-        ...batches.filter(batch => batch?.agentId && activeStatuses.has(batch.status)).reverse(),
-        ...batches.filter(batch => batch?.agentId && !activeStatuses.has(batch.status)).reverse(),
-      ];
+    const explicitBatchId = typeof batchId === 'string' && batchId.trim() ? batchId.trim() : null;
+    const candidates = selectBatchMatchCandidates(batches, explicitBatchId);
 
     for (const batch of candidates) {
-      if (!adapter.canMatchBatchCandidate({ batch, trustedCaller })) continue;
+      if (!adapter.canMatchBatchCandidate({ batch, trustedCaller, batchId: explicitBatchId })) continue;
       const receipt = await readDeliveryReceipt({ projectDir, profileDir, batchId: batch.batchId }).catch(error => {
         logMcpChangesError('findBatchMatch-readReceipt', error);
         return null;
       });
-      const matched = adapter.matchBatchIdentity({ batch, receipt, trustedCaller });
-      if (matched) return matched;
+      const directMatched = adapter.matchBatchIdentity({ batch, receipt, trustedCaller, delegatedAllowed: false });
+      if (directMatched) return directMatched;
+
+      const delegatedMatched = await tryMatchDelegatedBatch({
+        batch,
+        receipt,
+        trustedCaller,
+        explicitBatchId,
+        projectDir,
+        rawHostAdapter: hostAdapter,
+        adapter,
+        delegableStatuses: DELEGABLE_CLAIM_STATUSES,
+        doneStatus: BATCH_STATUS.DONE,
+        allowDoneExecutor,
+        onError: logMcpChangesError,
+      });
+      if (delegatedMatched) return delegatedMatched;
     }
     return null;
   }
@@ -156,7 +154,7 @@ export function createChangesMcpHandlers(/** @type {any} */ deps) {
     const profile = await readSafeProfile({ projectReal, profileDir, projectId });
     const changesRes = await readOptionalDoc(changesFile);
     const doc = changesRes?.data ?? emptyChangesDoc(projectId);
-    const dynamicMatch = await findBatchMatch({ projectDir: projectReal, profileDir, batches: doc.batches ?? [], trustedCaller, batchId, hostAdapter });
+    const dynamicMatch = await findBatchMatch({ projectDir: projectReal, profileDir, batches: doc.batches ?? [], trustedCaller, batchId, hostAdapter, allowDoneExecutor: true });
     const bound = assertAuthorizedBoundAgent({
       profile,
       projectId,
@@ -279,7 +277,7 @@ export function createChangesMcpHandlers(/** @type {any} */ deps) {
     const profile = await readSafeProfile({ projectReal, profileDir, projectId });
     const existingChanges = await readOptionalDoc(changesFile);
     const explicitBatchId = typeof batchId === 'string' && batchId.trim() ? batchId.trim() : null;
-    const dynamicMatch = await findBatchMatch({ projectDir: projectReal, profileDir, batches: existingChanges?.data?.batches ?? [], trustedCaller, batchId: explicitBatchId, hostAdapter });
+    const dynamicMatch = await findBatchMatch({ projectDir: projectReal, profileDir, batches: existingChanges?.data?.batches ?? [], trustedCaller, batchId: explicitBatchId, hostAdapter, allowDoneExecutor: true });
     const bound = assertAuthorizedBoundAgent({
       profile,
       projectId,
@@ -289,6 +287,7 @@ export function createChangesMcpHandlers(/** @type {any} */ deps) {
       dynamicMatch,
       hostAdapter,
     });
+    const delegatedExecutorSid = resolveDelegatedExecutorSid(dynamicMatch, trustedCaller);
     batchId = explicitBatchId ?? resolveAutoBatchIdForAck(existingChanges?.data?.batches ?? [], bound.agentId);
     if (!batchId) {
       reject(404, 'BATCH_NOT_FOUND', '当前没有待接单的修改单批次');
@@ -296,7 +295,6 @@ export function createChangesMcpHandlers(/** @type {any} */ deps) {
 
     let ackedCount = 0;
     let idempotent = false;
-    /** @type {string | null} */
     /** @type {string | null} */
     let resolvedTurnId = null;
     const saved = await retryAtomicChanges({
@@ -313,6 +311,7 @@ export function createChangesMcpHandlers(/** @type {any} */ deps) {
         if (batch.agentId !== bound.agentId) {
           reject(403, 'AGENT_MISMATCH', `批次 ${batchId} 归属其他 Agent，拒绝接单`);
         }
+        assertDelegatedExecutorUncontested({ batch, delegatedExecutorSid, batchId, actionLabel: '接单', reject });
         if (batch.status === BATCH_STATUS.SUPERSEDED) {
           reject(409, 'BATCH_SUPERSEDED', `批次 ${batchId} 已被废止失效，拒绝接单`);
         }
@@ -349,7 +348,10 @@ export function createChangesMcpHandlers(/** @type {any} */ deps) {
           };
         });
 
-        if (batch.status === BATCH_STATUS.ACKED && ackedCount === 0) {
+        const needsExecutorLeaseWrite = Boolean(
+          delegatedExecutorSid && normalizeOrcaSessionId(batch.executorSessionId) !== normalizeOrcaSessionId(delegatedExecutorSid),
+        );
+        if (batch.status === BATCH_STATUS.ACKED && ackedCount === 0 && !needsExecutorLeaseWrite) {
           idempotent = true;
           return current;
         }
@@ -363,6 +365,7 @@ export function createChangesMcpHandlers(/** @type {any} */ deps) {
           hasHostReceipt: true,
           ackedAt: batch.ackedAt ?? now,
           updatedAt: now,
+          ...(needsExecutorLeaseWrite ? { executorSessionId: delegatedExecutorSid } : {}),
           ...(note ? { ackNote: String(note).slice(0, 500) } : {}),
         };
         return { ...current, items: nextItems, batches: nextBatches };
@@ -376,7 +379,7 @@ export function createChangesMcpHandlers(/** @type {any} */ deps) {
     const resolvedSessionId = existingReceipt?.sessionId ?? trustedCaller?.sessionId ?? null;
     await persistReceiptExecutorUpdate({
       projectReal, profileDir, projectId, existingReceipt, trustedCaller,
-      turnId: resolvedTurnId, forceSave: ackedCount > 0, nextState: ackedCount > 0 ? 'acked' : null, now, scope: 'agentAckChanges-saveReceipt',
+      turnId: resolvedTurnId, forceSave: ackedCount > 0, nextState: ackedCount > 0 ? 'acked' : null, now, scope: 'agentAckChanges-saveReceipt', onError: logMcpChangesError,
     });
 
     const ackedBatch = (saved.data.batches ?? []).find((/** @type {any} */ entry) => entry.batchId === batchId);
@@ -490,6 +493,7 @@ export function createChangesMcpHandlers(/** @type {any} */ deps) {
       dynamicMatch,
       hostAdapter,
     });
+    const delegatedReportExecSid = resolveDelegatedExecutorSid(dynamicMatch, trustedCaller);
     batchId = explicitBatchId ?? resolveAutoBatchIdForReport(existingChanges?.data?.batches ?? [], bound.agentId, results);
     if (!batchId) {
       reject(404, 'BATCH_NOT_FOUND', '当前没有已接单待回报的修改单批次');
@@ -529,6 +533,7 @@ export function createChangesMcpHandlers(/** @type {any} */ deps) {
         if (batch.agentId !== bound.agentId) {
           reject(403, 'AGENT_MISMATCH', `批次 ${batchId} 归属其他 Agent，拒绝提交修改回执`);
         }
+        assertDelegatedExecutorUncontested({ batch, delegatedExecutorSid: delegatedReportExecSid, batchId, actionLabel: '回报', reject });
         if (batch.status === BATCH_STATUS.SUPERSEDED) {
           reject(409, 'BATCH_SUPERSEDED', `批次 ${batchId} 已被废止失效，拒绝接受旧批次回执`);
         }
@@ -623,12 +628,16 @@ export function createChangesMcpHandlers(/** @type {any} */ deps) {
         });
         batchAllHandled = allBatchItemsHandled;
 
+        const needsReportExecLease = Boolean(
+          delegatedReportExecSid && !normalizeOrcaSessionId(batch.executorSessionId),
+        );
         const nextBatches = [...synced.batches];
         nextBatches[batchIndex] = {
           ...batch,
           turnId: resolvedTurnId,
           status: allBatchItemsHandled ? BATCH_STATUS.DONE : BATCH_STATUS.ACKED,
           deliveryState: allBatchItemsHandled ? 'done' : 'acked',
+          ...(needsReportExecLease ? { executorSessionId: delegatedReportExecSid } : {}),
           reportedAt: now,
           updatedAt: now,
         };
@@ -698,7 +707,7 @@ export function createChangesMcpHandlers(/** @type {any} */ deps) {
         }
         await persistReceiptExecutorUpdate({
           projectReal, profileDir, projectId, existingReceipt, trustedCaller,
-          turnId: existingReceipt?.turnId ?? effectiveTurnId, forceSave: Boolean(existingReceipt && !existingReceipt.turnId), nextState: null, now, scope: 'agentReportChanges-saveReceipt',
+          turnId: existingReceipt?.turnId ?? effectiveTurnId, forceSave: Boolean(existingReceipt && !existingReceipt.turnId), nextState: null, now, scope: 'agentReportChanges-saveReceipt', onError: logMcpChangesError,
         });
       }
 

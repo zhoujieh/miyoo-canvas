@@ -457,3 +457,24 @@ export function createRegistrationManager({
 
   return { getOrCreate, ensureRegistered, registerResolved, heartbeatAll, unregisterAll };
 }
+
+/**
+ * 构造 `/api/presence` 上报请求路径与载荷（受托 Worker 投射 Bot 批次时保留 `bot:` 主体并携带 `batchId`）。
+ * @param {{ agent: any, registeredAgentId: string | null, slug: string, remove: boolean, clientType?: string | null, clientDisplayName?: string | null }} opts
+ */
+export function buildPresenceReportRequest({ agent, registeredAgentId, slug, remove, clientType = null, clientDisplayName = null }) {
+  const isDelegatedBot = Boolean(agent?.delegatedBotPresence === true && typeof agent?.agentId === 'string' && agent.agentId.startsWith('bot:'));
+  const effectiveAgentId = isDelegatedBot ? agent.agentId : (registeredAgentId ?? agent.agentId);
+  const queryBatch = remove && isDelegatedBot && typeof agent?.batchId === 'string' && agent.batchId
+    ? `?batchId=${encodeURIComponent(agent.batchId)}`
+    : '';
+  const endpoint = '/' + encodeURIComponent(slug) + '/api/presence' + (remove ? '/' + encodeURIComponent(effectiveAgentId) + queryBatch : '');
+  const { delegatedBotPresence: _flag, ...cleanAgent } = agent && typeof agent === 'object' ? agent : {};
+  const payload = remove ? undefined : {
+    ...cleanAgent,
+    agentId: effectiveAgentId,
+    name: sanitizeDisplayName(cleanAgent.name, 40) ?? (isDelegatedBot ? effectiveAgentId.slice(0, 40) : (clientDisplayName ?? effectiveAgentId.slice(0, 40))),
+    ...(cleanAgent.agentType === undefined && !isDelegatedBot && clientType ? { agentType: clientType } : {}),
+  };
+  return { endpoint, payload };
+}

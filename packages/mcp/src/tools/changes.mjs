@@ -78,8 +78,12 @@ export async function handleChangeTool(toolName, args, ctx) {
     const profileDir = resolveEffectiveProfileDir(projectRoot, ctx.profile, ctx.miyooHomeDir);
     /** @param {Record<string, any>} info */
     const syncPresence = async info => {
-      const effectiveId = ctx.registeredAgentId ?? info.agentId;
+      const isBotBatch = typeof info.agentId === 'string' && info.agentId.startsWith('bot:');
+      const effectiveId = isBotBatch ? info.agentId : (ctx.registeredAgentId ?? info.agentId);
       const isBotIdentity = typeof effectiveId === 'string' && effectiveId.startsWith('bot:');
+      const isDelegatedBotPresence = Boolean(
+        isBotBatch && ctx.registeredAgentId && ctx.registeredAgentId !== info.agentId,
+      );
       const infoName = typeof info.name === 'string' ? info.name.trim() : '';
       const hasAuthoritativeName = Boolean(
         infoName
@@ -88,7 +92,7 @@ export async function handleChangeTool(toolName, args, ctx) {
       );
       const preferredName = hasAuthoritativeName
         ? infoName
-        : (ctx.getClientDisplayName?.() ?? (infoName || effectiveId.slice(0, 40)));
+        : (isBotIdentity ? (infoName || effectiveId.slice(0, 40)) : (ctx.getClientDisplayName?.() ?? (infoName || effectiveId.slice(0, 40))));
       const preferredType = isBotIdentity
         ? (info.agentType ?? ctx.getClientType?.())
         : (ctx.getClientType?.() ?? info.agentType);
@@ -99,13 +103,18 @@ export async function handleChangeTool(toolName, args, ctx) {
         agentType: preferredType,
       });
       if (derived.mode === 'clear') {
-        await ctx.enqueuePresence(() => ctx.report({ agentId: effectiveId }, true)).catch((/** @type {unknown} */ err) => { logMcpStderr('清理变更光标失败', err); });
+        await ctx.enqueuePresence(() => ctx.report({
+          agentId: effectiveId,
+          ...(isDelegatedBotPresence ? { delegatedBotPresence: true, ...(info.batchId ? { batchId: info.batchId } : {}) } : {}),
+        }, true)).catch((/** @type {unknown} */ err) => { logMcpStderr('清理变更光标失败', err); });
       } else if (derived.payload) {
         const payload = {
           ...derived.payload,
           agentId: effectiveId,
           name: preferredName,
           ...(preferredType ? { agentType: preferredType } : {}),
+          ...(info.batchId && !derived.payload.batchId ? { batchId: info.batchId } : {}),
+          ...(isDelegatedBotPresence ? { delegatedBotPresence: true } : {}),
         };
         await ctx.enqueuePresence(() => ctx.report(payload, false)).catch((/** @type {unknown} */ err) => { logMcpStderr('上报变更光标失败', err); });
       }

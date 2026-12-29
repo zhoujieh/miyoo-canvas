@@ -4,7 +4,10 @@ import { disposeQuietly, ignoreExpectedError } from '@miyoo/schema/errors';
 import { lstat, open, readdir, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { buildBotProjectChatCacheKey, invalidateBotProjectChatCache, selectBotProjectChat } from './host-bot-chats.mjs';
 import { sanitizeOrcaCliErrorMessage, tryParseOrcaJson } from './orca-workspace.mjs';
+
+export { selectBotProjectChat };
 import { sanitizeDisplayName } from './presence.mjs';
 import { within } from './project-location.mjs';
 import { isPlainObject as isObject } from './runtime-utils.mjs';
@@ -543,18 +546,25 @@ export function createOrcaBotOps({
     return avatar;
   }
 
-  const homeChatCacheKey = (/** @type {any} */ environment, /** @type {string} */ selector) => `${environment && environment !== 'local' ? String(environment) : 'local'}:${selector}`;
-  /** @param {{ botId?: any, targetAddress?: any, environment?: any, force?: boolean }} [opts] @returns {Promise<{ ok: true, sessionId: string, selector: string, raw: any } | { ok: false, definiteNotSent: boolean, unconfirmed: boolean, reason: string, message: string }>} */
-  async function resolveBotHomeChatSession({ botId = null, targetAddress = null, environment = null, force = false } = {}) {
+  /** @param {{ botId?: any, targetAddress?: any, environment?: any, projectDir?: any, projectName?: any, preferredSessionIds?: any, force?: boolean }} [opts] @returns {Promise<{ ok: true, sessionId: string, selector: string, matchReason: string, raw: any } | { ok: false, definiteNotSent: boolean, unconfirmed: boolean, reason: string, message: string }>} */
+  async function resolveBotProjectChatSession({
+    botId = null,
+    targetAddress = null,
+    environment = null,
+    projectDir = null,
+    projectName = null,
+    preferredSessionIds = null,
+    force = false,
+  } = {}) {
     const rawTarget = typeof targetAddress === 'string' && targetAddress.trim() ? targetAddress.trim() : (typeof botId === 'string' ? botId.trim() : '');
     const selector = stripBotAddressPrefix(rawTarget);
     if (!selector || selector.length > 160 || hasAbsoluteFsPath(selector)) {
       return { ok: false, definiteNotSent: true, unconfirmed: false, reason: 'invalid_bot_target', message: '总管目标地址无效' };
     }
-    const cacheKey = homeChatCacheKey(environment, selector);
+    const cacheKey = buildBotProjectChatCacheKey({ environment, selector, projectDir, projectName, preferredSessionIds });
     const cached = !force ? homeChatCache.get(cacheKey) : null;
     if (cached && cached.expiresAt > Date.now()) {
-      return cached.value;
+      return /** @type {any} */ (cached.value);
     }
     const args = ['bot', 'chats', '--bot', selector, '--json', ...(environment && environment !== 'local' ? ['--environment', environment] : [])];
     let parsed = null;
@@ -570,28 +580,29 @@ export function createOrcaBotOps({
     }
     const root = isObject(parsed.result) ? parsed.result : parsed;
     const chats = Array.isArray(root?.chats) ? root.chats.filter((/** @type {any} */ c) => isObject(c) && typeof c.id === 'string' && c.id.trim()) : [];
-    const chosen = chats.find((/** @type {any} */ c) => c.home === true && c.homeOf === 'owner')
-      ?? chats.find((/** @type {any} */ c) => c.home === true)
-      ?? chats.find((/** @type {any} */ c) => !c.closed)
-      ?? chats[0]
-      ?? null;
+    const { chat: chosen, matchReason } = selectBotProjectChat(chats, { projectDir, projectName, preferredSessionIds });
     if (!chosen) return { ok: false, definiteNotSent: true, unconfirmed: false, reason: 'bot_chat_not_found', message: '未找到目标总管的可用会话' };
     const rawId = chosen.id.trim();
-    const result = { ok: /** @type {const} */ (true), sessionId: rawId.startsWith('orca_session_id:') ? rawId : `orca_session_id:${rawId}`, selector, raw: parsed };
+    const result = { ok: /** @type {const} */ (true), sessionId: rawId.startsWith('orca_session_id:') ? rawId : `orca_session_id:${rawId}`, selector, matchReason, raw: parsed };
     if (homeChatCacheTtlMs > 0) {
       homeChatCache.set(cacheKey, { value: result, expiresAt: Date.now() + homeChatCacheTtlMs });
     }
     return result;
   }
+  const resolveBotHomeChatSession = resolveBotProjectChatSession;
   /** @param {Record<string, any>} [opts] @returns {Promise<{ ok: true, accepted: boolean, status: any, mode: string, targetAddress: string, sessionId: string, requestId: string | null, raw: any } | { ok: false, definiteNotSent: boolean, unconfirmed: boolean, reason: string, message: string }>} */
-  async function sendToBot({ botId = null, targetAddress = null, sessionId = null, text = '', mode = 'enqueue', retryRequestId = null, environment = null } = {}) {
+  async function sendToBot({
+    botId = null, targetAddress = null, sessionId = null, text = '', mode = 'enqueue', retryRequestId = null,
+    environment = null, projectDir = null, projectName = null, preferredSessionIds = null,
+  } = {}) {
     const normalizedMode = mode === 'steer' ? 'steer' : 'enqueue';
     const preId = typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : null;
     const rawTarget = (typeof targetAddress === 'string' && targetAddress.trim()) || (typeof botId === 'string' ? botId.trim() : '');
     const resolved = preId
       ? { ok: /** @type {const} */ (true), sessionId: preId.startsWith('orca_session_id:') ? preId : `orca_session_id:${preId}`, selector: stripBotAddressPrefix(rawTarget) || preId, raw: null }
-      : await resolveBotHomeChatSession({ botId, targetAddress, environment });
+      : await resolveBotProjectChatSession({ botId, targetAddress, environment, projectDir, projectName, preferredSessionIds });
     if (!resolved.ok) return resolved;
+    const invalidateCache = () => invalidateBotProjectChatCache(homeChatCache, { environment, selector: resolved.selector, sessionId: resolved.sessionId });
     const args = ['agent', 'send', resolved.sessionId, String(text ?? ''), '--json', ...(normalizedMode === 'steer' ? ['--now'] : []), ...(retryRequestId ? ['--retry-request', retryRequestId] : []), ...(environment && environment !== 'local' ? ['--environment', environment] : [])];
     try {
       const { stdout } = await cli.runExec(args, { timeout: timeoutMs });
@@ -600,7 +611,7 @@ export function createOrcaBotOps({
       if (parsed && parsed.ok === false) {
         const classified = classifyOrcaBotError(new Error(parsed.error?.message ?? parsed.message ?? 'Orca bot send failed'), parsed);
         if (classified.reason === 'offline' || classified.reason === 'bot_chat_not_found') {
-          homeChatCache.delete(homeChatCacheKey(environment, resolved.selector));
+          invalidateCache();
         }
         return classified;
       }
@@ -610,7 +621,7 @@ export function createOrcaBotOps({
       const err = /** @type {any} */ (error);
       const classified = classifyOrcaBotError(error, tryParseOrcaJson(err?.stdout) ?? tryParseOrcaJson(err?.stderr));
       if (classified.reason === 'offline' || classified.reason === 'bot_chat_not_found') {
-        homeChatCache.delete(homeChatCacheKey(environment, resolved.selector));
+        invalidateCache();
       }
       return classified;
     }
@@ -759,12 +770,13 @@ export function createOrcaBotOps({
     const previewPart = typeof previewId === 'string' && previewId.trim()
       ? `（当前预览标识：${previewId.trim().slice(0, 64)}）`
       : '';
-    return `【Orca 宿主执行指引】由常驻总管「${label}」统筹${scope ? `「${scope}」` : ''}：默认在当前项目主工作区顺改；仅明确需要跨分支并行隔离时才创建子工作区并显式绑定画板 previewId${previewPart}；勿修改用户 SOUL.md，改完简洁汇报改动摘要等待用户点击「已验证」。`;
+    return `【Orca 宿主执行指引】由常驻总管「${label}」统筹${scope ? `「${scope}」` : ''}：默认在当前项目主工作区顺改；仅明确需要跨分支并行隔离时才创建子工作区并显式绑定画板 previewId${previewPart}；若派独立 Worker 并行处理，请将批次号 batchId 透传给 Worker 直接调 miyoo_ack_changes / miyoo_report_changes 接单交单；勿修改用户 SOUL.md，改完简洁汇报改动摘要等待用户点击「已验证」。`;
   }
 
   return {
     listBots,
     getBotAvatar,
+    resolveBotProjectChatSession,
     resolveBotHomeChatSession,
     sendToBot,
     ensureBotTools,

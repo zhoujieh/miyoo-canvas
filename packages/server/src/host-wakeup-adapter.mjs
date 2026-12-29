@@ -42,7 +42,11 @@ export const ORCA_ADAPTER_CAPABILITIES = Object.freeze({
   /** @param {any} routing */
   getTargetCacheKey(routing) {
     const addr = routing?.targetAddress ?? routing?.sessionId ?? null;
-    return addr ? `${addr}:${routing?.environment ?? ''}` : null;
+    if (!addr) return null;
+    const projectKey = routing?.kind === 'bot' && typeof routing?.projectDir === 'string' && routing.projectDir.trim()
+      ? `:${routing.projectDir.trim()}`
+      : '';
+    return `${addr}:${routing?.environment ?? ''}${projectKey}`;
   },
   /**
    * @param {any} receipt
@@ -114,17 +118,25 @@ export const ORCA_ADAPTER_CAPABILITIES = Object.freeze({
     if (owner?.sessionAgentId) ids.push(owner.sessionAgentId);
     return ids;
   },
-  /** @param {{ batch?: any, trustedCaller?: any }} [ctx] */
-  canMatchBatchCandidate({ batch, trustedCaller } = {}) {
+  /** @param {{ batch?: any, trustedCaller?: any, batchId?: string | null }} [ctx] */
+  canMatchBatchCandidate({ batch, trustedCaller, batchId = null } = {}) {
     if (!batch?.agentId) return false;
     const trustedAgentId = typeof trustedCaller?.agentId === 'string' && trustedCaller.agentId.trim()
       ? trustedCaller.agentId.trim()
       : null;
-    if (trustedAgentId && batch.agentId !== trustedAgentId) return false;
+    const trustedSessionId = typeof trustedCaller?.sessionId === 'string' && trustedCaller.sessionId.trim()
+      ? trustedCaller.sessionId.trim()
+      : null;
+    const isDelegatedCandidate = Boolean(
+      typeof batchId === 'string' && batchId.trim()
+      && trustedSessionId
+      && typeof batch.agentId === 'string' && batch.agentId.startsWith('bot:'),
+    );
+    if (trustedAgentId && batch.agentId !== trustedAgentId && !isDelegatedCandidate) return false;
     return true;
   },
-  /** @param {{ batch?: any, receipt?: any, trustedCaller?: any }} [ctx] */
-  matchBatchIdentity({ batch, receipt, trustedCaller } = {}) {
+  /** @param {{ batch?: any, receipt?: any, trustedCaller?: any, delegatedAllowed?: boolean }} [ctx] */
+  matchBatchIdentity({ batch, receipt, trustedCaller, delegatedAllowed = false } = {}) {
     if (!batch?.agentId) return null;
     const trustedAgentId = typeof trustedCaller?.agentId === 'string' && trustedCaller.agentId.trim()
       ? trustedCaller.agentId.trim()
@@ -132,8 +144,7 @@ export const ORCA_ADAPTER_CAPABILITIES = Object.freeze({
     const trustedSessionId = typeof trustedCaller?.sessionId === 'string' && trustedCaller.sessionId.trim()
       ? trustedCaller.sessionId.trim()
       : null;
-    if (trustedAgentId) {
-      if (batch.agentId !== trustedAgentId) return null;
+    if (trustedAgentId && batch.agentId === trustedAgentId) {
       const isBotPrincipal = trustedAgentId.startsWith('bot:');
       if (!isBotPrincipal && receipt?.sessionId && receipt.sessionId !== trustedSessionId) return null;
       if (!trustedSessionId && batch.agentId.startsWith('orca-')) return null;
@@ -148,7 +159,7 @@ export const ORCA_ADAPTER_CAPABILITIES = Object.freeze({
         now: false,
       };
     }
-    if (trustedSessionId && (receipt?.sessionId === trustedSessionId || batch.agentId === trustedSessionId)) {
+    if (!trustedAgentId && trustedSessionId && (receipt?.sessionId === trustedSessionId || batch.agentId === trustedSessionId)) {
       return {
         ok: true,
         agentId: batch.agentId,
@@ -158,6 +169,26 @@ export const ORCA_ADAPTER_CAPABILITIES = Object.freeze({
         sessionId: trustedSessionId,
         environment: 'local',
         now: false,
+      };
+    }
+    if (
+      delegatedAllowed === true
+      && trustedSessionId
+      && typeof batch.agentId === 'string' && batch.agentId.startsWith('bot:')
+      && (!batch.executorSessionId || batch.executorSessionId === trustedSessionId)
+      && (!receipt?.executorSessionId || receipt.executorSessionId === trustedSessionId)
+    ) {
+      return {
+        ok: true,
+        agentId: batch.agentId,
+        agentLabel: batch.agentLabel || batch.agentId,
+        host: 'orca',
+        targetAddress: trustedSessionId,
+        sessionId: trustedSessionId,
+        environment: 'local',
+        now: false,
+        delegated: true,
+        executorSessionId: trustedSessionId,
       };
     }
     return null;
@@ -252,6 +283,9 @@ export function resolveHostAdapter(hostAdapter) {
           botId: routing.botId ?? null,
           targetAddress: routing.targetAddress ?? null,
           sessionId: routing.sessionId ?? null,
+          projectDir: routing.projectDir ?? null,
+          projectName: routing.projectName ?? null,
+          preferredSessionIds: routing.preferredSessionIds ?? null,
           subject,
           text,
           type,
@@ -272,6 +306,6 @@ export function resolveHostAdapter(hostAdapter) {
     canWaitForRequest: typeof hostAdapter?.waitForRequest === 'function',
     canReadSession: typeof hostAdapter?.readSession === 'function',
     canLaunchSession: typeof hostAdapter?.launchSession === 'function',
-    ...Object.fromEntries(['waitForRequest', 'readSession', 'listSessions', 'listProjectSessions', 'resolveWorktree', 'getLaunchCapability', 'listInstalledAgents', 'listAgentModels', 'launchSession', 'renameChatSession', 'listBots', 'getBotAvatar', 'resolveBotHomeChatSession', 'sendToBot', 'ensureBotTools', 'notifyAcceptance', 'buildCoordinatorHint', 'createCheckpoint', 'rollbackCheckpoint', 'cleanupCheckpoint'].map(fn => [fn, typeof hostAdapter?.[fn] === 'function' ? hostAdapter[fn].bind(hostAdapter) : null])),
+    ...Object.fromEntries(['waitForRequest', 'readSession', 'listSessions', 'listProjectSessions', 'resolveWorktree', 'getLaunchCapability', 'listInstalledAgents', 'listAgentModels', 'launchSession', 'renameChatSession', 'listBots', 'getBotAvatar', 'resolveBotProjectChatSession', 'resolveBotHomeChatSession', 'sendToBot', 'ensureBotTools', 'notifyAcceptance', 'buildCoordinatorHint', 'createCheckpoint', 'rollbackCheckpoint', 'cleanupCheckpoint'].map(fn => [fn, typeof hostAdapter?.[fn] === 'function' ? hostAdapter[fn].bind(hostAdapter) : null])),
   };
 }

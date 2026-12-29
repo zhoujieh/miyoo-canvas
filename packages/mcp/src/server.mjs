@@ -27,6 +27,7 @@ import {
 } from './tools/status.mjs';
 import {
   buildMissingProjectMessage,
+  buildPresenceReportRequest,
   createRegistrationManager,
   createTargetResolver,
   extractCallProject,
@@ -124,17 +125,9 @@ export function createCanvasTools({
     if (registeredAgentId && !getLeaseToken?.() && ensureRegistered) {
       await ensureRegistered().catch((/** @type {unknown} */ err) => { logMcpStderr('report 前置注册续期失败', err); return false; });
     }
-    const effectiveAgentId = registeredAgentId ?? agent.agentId;
     const leaseToken = getLeaseToken?.() ?? null;
     const slug = await resolveBoundSlug({ project, origin, profile, miyooHomeDir });
-    const endpoint = '/' + encodeURIComponent(slug) + '/api/presence' + (remove ? '/' + encodeURIComponent(effectiveAgentId) : '');
-    const clientType = getClientType?.();
-    const payload = remove ? undefined : {
-      ...agent,
-      agentId: effectiveAgentId,
-      name: sanitizeDisplayName(agent.name, 40) ?? getClientDisplayName?.() ?? effectiveAgentId.slice(0, 40),
-      ...(agent.agentType === undefined && clientType ? { agentType: clientType } : {}),
-    };
+    const { endpoint, payload } = buildPresenceReportRequest({ agent, registeredAgentId, slug, remove, clientType: getClientType?.(), clientDisplayName: getClientDisplayName?.() });
     const headers = {
       ...(!remove && { 'Content-Type': 'application/json' }),
       ...(leaseToken && { 'X-Miyoo-Agent-Token': leaseToken }),

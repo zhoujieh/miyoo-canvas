@@ -4,8 +4,9 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { readAgentSessions } from './agent-sessions.mjs';
 import { DEFAULT_BOT_MCP_SERVER_NAME, ensureBotToolsOnce } from './bot-lifecycle.mjs';
+import { collectPreferredBotSessionIds } from './bot-session-leases.mjs';
 import { readComponentLibraryState, readLocalMount } from './component-library-store.mjs';
-import { resolveHostAdapter } from './host-wakeup.mjs';
+import { readAllDeliveryReceipts, resolveHostAdapter } from './host-wakeup.mjs';
 import { defaultOrcaDirectManager, dispatchWithMode, normalizeDeliveryMode } from './orca-direct.mjs';
 import { expectedOrcaAgentId } from './runtime-utils.mjs';
 import { readPaneSessionDelta as readSessionDelta } from './pane-chat-slicer.mjs';
@@ -226,7 +227,27 @@ export async function resolvePaneTargetRouting({ rt, meta, profileDir, targetAge
     connectedAgents,
     hostAdapter: adapter,
   });
-  if (routing?.ok) return routing;
+  if (routing?.ok) {
+    if (routing.kind === 'bot') {
+      const deliveries = profileDir && meta?.projectDir
+        ? await readAllDeliveryReceipts({ projectDir: meta.projectDir, profileDir }).catch((/** @type {unknown} */ error) => { logPaneChatWarning('readAllDeliveryReceipts', error); return null; })
+        : null;
+      const preferredSessionIds = collectPreferredBotSessionIds({
+        botAgentId: routing.agentId ?? null,
+        botId: routing.botId ?? null,
+        host: routing.host ?? 'orca',
+        agentSessions,
+        deliveries,
+      });
+      return {
+        ...routing,
+        ...(meta?.projectDir ? { projectDir: meta.projectDir } : {}),
+        ...(profile?.name ?? meta?.name ? { projectName: profile?.name ?? meta?.name } : {}),
+        preferredSessionIds,
+      };
+    }
+    return routing;
+  }
 
   if (normalizedTarget && !resolvedBotId && rt?.events?.agents?.getRoutingCandidate) {
     const candidate = rt.events.agents.getRoutingCandidate(normalizedTarget);
@@ -401,12 +422,18 @@ async function prepareBotPaneSend({ adapter, routing, miyooHomeDir }) {
     await ensureBotToolsOnce({ hostAdapter: adapter, bot: botInfo, serverName: DEFAULT_BOT_MCP_SERVER_NAME, miyooHomeDir })
       .catch((/** @type {unknown} */ error) => logPaneChatWarning('ensureBotToolsOnce', error));
   }
-  if (!routing.sessionId && typeof adapter.resolveBotHomeChatSession === 'function') {
-    const resolvedChat = await adapter.resolveBotHomeChatSession({
+  const resolver = typeof adapter.resolveBotProjectChatSession === 'function'
+    ? adapter.resolveBotProjectChatSession.bind(adapter)
+    : (typeof adapter.resolveBotHomeChatSession === 'function' ? adapter.resolveBotHomeChatSession.bind(adapter) : null);
+  if (!routing.sessionId && resolver) {
+    const resolvedChat = await resolver({
       botId: routing.botId ?? null,
       targetAddress: routing.targetAddress ?? null,
       environment: routing.environment ?? null,
-    }).catch((/** @type {unknown} */ error) => { logPaneChatWarning('resolveBotHomeChatSession', error); return null; });
+      projectDir: routing.projectDir ?? null,
+      projectName: routing.projectName ?? null,
+      preferredSessionIds: routing.preferredSessionIds ?? null,
+    }).catch((/** @type {unknown} */ error) => { logPaneChatWarning('resolveBotProjectChatSession', error); return null; });
     if (resolvedChat?.ok && resolvedChat.sessionId) return resolvedChat.sessionId;
   }
   return null;

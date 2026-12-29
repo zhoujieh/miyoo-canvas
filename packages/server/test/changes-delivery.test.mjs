@@ -615,7 +615,7 @@ test('[业务] #105 阶段2：连续多批派单只发 1 条唤醒、空闲且�
     },
   };
 
-  // 1) 发出第 1 批 -> 发送第 1 条唤醒，且为自然中文人话（不含 batchId/agentId/payloadHash/changes.json）
+  // 1) 发出第 1 批 -> 发送第 1 条唤醒，显式附带【批次号：batchId】，不含 agentId/payloadHash/changes.json
   const r1 = await notifyChanges({
     projectDir: env.projectDir,
     profileDir: env.profileDir,
@@ -626,7 +626,7 @@ test('[业务] #105 阶段2：连续多批派单只发 1 条唤醒、空闲且�
   assert.equal(sends.length, 1);
   assert.match(sends[0], /把主按钮改成圆角/);
   assert.match(sends[0], /miyoo_get_changes/);
-  assert.equal(sends[0].includes(r1.batchId), false);
+  assert.equal(sends[0].includes(`【批次号：${r1.batchId}】`), true);
   assert.equal(sends[0].includes(agentId), false);
   assert.equal(sends[0].includes('payloadHash'), false);
   assert.equal(sends[0].includes('canvas/changes.json'), false);

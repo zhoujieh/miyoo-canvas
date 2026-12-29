@@ -198,7 +198,7 @@ export function createProjectAgentSessionsBridge({
       lastOrcaSyncAt = Date.now();
       let changed = false;
       let settledPresence = 0;
-      const botContext = await collectBotSessionContext({ agentRegistry, cachedDoc, observedEntries: presenceSync.getObservedSessionsEntries?.() ?? [], projectDir, profileDir, onError: logSessionError });
+      const botContext = await collectBotSessionContext({ agentRegistry, cachedDoc, observedEntries: presenceSync.getObservedSessionsEntries?.() ?? [], projectDir, descDir: effectiveDescDir, profileDir, onError: logSessionError });
       if (typeof hostAdapter?.listSessions === 'function') {
         const res = await hostAdapter.listSessions({ force }).catch((/** @type {unknown} */ error) => {
           logSessionError('refreshFromOrca-listSessions', error);
