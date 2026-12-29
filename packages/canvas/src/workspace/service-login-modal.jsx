@@ -62,7 +62,7 @@ export function ServiceLoginModal({
   const resolveEntry = (/** @type {any} */ svc = propsRef.current.service) => (
     svc ? resolveModalLoginEntryUrl(svc, { selectedBoard: propsRef.current.selectedBoard, allBoards: propsRef.current.allBoards }) : null
   );
-  const [frameSession, setFrameSession] = useState(() => ({ serviceId, url: resolveEntry(service), tick: 0 }));
+  const [frameSession, setFrameSession] = useState(() => ({ serviceId, url: resolveEntry(service) }));
   const [latestRoute, setLatestRoute] = useState(service?.loginPath ?? '');
   const modalUrl = frameSession.serviceId === serviceId ? frameSession.url : resolveEntry(service);
   const serviceName = service?.label || service?.id || '';
@@ -93,7 +93,7 @@ export function ServiceLoginModal({
       latestRoute: initialRoute,
     };
     setLatestRoute(initialRoute);
-    setFrameSession(prev => (prev.serviceId === serviceId && prev.tick === 0 ? prev : { serviceId, url: resolveEntry(propsRef.current.service), tick: 0 }));
+    setFrameSession(prev => (prev.serviceId === serviceId ? prev : { serviceId, url: resolveEntry(propsRef.current.service) }));
   }, [serviceId]);
 
   useEffect(() => {
@@ -177,12 +177,6 @@ export function ServiceLoginModal({
         initial={dialogInitial} animate={dialogAnimate} transition={dialogTransition}>
         <PanelShell bodyClassName="service-login-panel-body" header={(
           <PanelHeader title={`登录 · ${serviceName}`} onClose={null} actions={(<>
-            <Tooltip focusTrigger="always" hasHoverIndication={false} placement="below" content="已登录，刷新画板">
-              <ToolButton size={16} label="已登录，刷新画板" icon="Check" data-testid="service-login-done-refresh" onClick={completeOnce} />
-            </Tooltip>
-            <Tooltip focusTrigger="always" hasHoverIndication={false} placement="below" content="刷新登录页">
-              <ToolButton size={16} label="刷新登录页" icon="RefreshCw" data-testid="service-login-refresh" onClick={() => { stateRef.current.interacted = true; setFrameSession(prev => ({ serviceId, url: resolveEntry(propsRef.current.service), tick: prev.tick + 1 })); }} />
-            </Tooltip>
             <Tooltip focusTrigger="always" hasHoverIndication={false} placement="below" content="在新标签打开">
               <ToolButton size={16} label="在新标签打开" icon="ExternalLink" data-testid="service-login-open-tab" onClick={() => { stateRef.current.interacted = true; window.open(modalUrl, '_blank', 'noopener,noreferrer'); }} />
             </Tooltip>
@@ -192,13 +186,11 @@ export function ServiceLoginModal({
           </>)} />
         )}>
           <div className="service-login-body">
-            <iframe key={`${serviceId}:${frameSession.tick}`} ref={iframeRef} src={modalUrl} title={`登录 · ${serviceName}`}
+            <iframe key={String(serviceId)} ref={iframeRef} src={modalUrl} title={`登录 · ${serviceName}`}
               className="service-login-iframe" data-testid="service-login-iframe" allow="clipboard-read; clipboard-write"
               onLoad={() => { stateRef.current.interacted = true; requestIframeAuthState(); }} />
-            {canSaveConfig && (
-              <ServiceLoginFooter service={service} latestRoute={latestRoute} reduced={reduced}
-                onComplete={completeOnce} onSaveLoginConfig={onSaveLoginConfig} />
-            )}
+            <ServiceLoginFooter service={service} latestRoute={latestRoute} reduced={reduced}
+              canSaveConfig={canSaveConfig} onComplete={completeOnce} onSaveLoginConfig={onSaveLoginConfig} />
           </div>
         </PanelShell>
       </motion.div>

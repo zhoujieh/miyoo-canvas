@@ -601,7 +601,9 @@ test('[业务] ServiceLoginModal：未配 loginPath 时仍直嵌 iframe 并渲�
     onSaveLoginConfig: async () => ({ ok: true }),
   }));
   assert.match(html, /src="http:\/\/zero\.demo\.miyoo\.localhost:47699\/profile"/);
-  assert.match(html, /service-login-done-refresh/);
+  assert.doesNotMatch(html, /service-login-done-refresh/);
+  assert.doesNotMatch(html, /service-login-refresh/);
+  assert.match(html, /service-login-footer-refresh/);
   assert.match(html, /service-login-settings-toggle/);
   assert.match(html, /已登录，刷新画板/);
 });

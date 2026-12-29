@@ -101,11 +101,12 @@ function renderSettingsForm({ service, draft, saving, feedbackNode, onKeyDown, o
  *   service: any,
  *   latestRoute: string,
  *   reduced?: boolean,
+ *   canSaveConfig?: boolean,
  *   onComplete: () => void,
- *   onSaveLoginConfig: (serviceId: string, patch: { loginPath?: string | null, loggedInCookie?: string | null }) => Promise<any>,
+ *   onSaveLoginConfig?: ((serviceId: string, patch: { loginPath?: string | null, loggedInCookie?: string | null }) => Promise<any>) | null,
  * }} props
  */
-export function ServiceLoginFooter({ service, latestRoute, reduced = false, onComplete, onSaveLoginConfig }) {
+export function ServiceLoginFooter({ service, latestRoute, reduced = false, canSaveConfig = true, onComplete, onSaveLoginConfig = null }) {
   const initialPathRef = useRef(service?.loginPath ?? '');
   initialPathRef.current = service?.loginPath ?? '';
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -126,7 +127,9 @@ export function ServiceLoginFooter({ service, latestRoute, reduced = false, onCo
     return () => clearTimeout(timer);
   }, [saveState.saved]);
 
-  const canRememberCurrentRoute = Boolean(latestRoute)
+  const showConfig = canSaveConfig && typeof onSaveLoginConfig === 'function';
+  const canRememberCurrentRoute = showConfig
+    && Boolean(latestRoute)
     && !latestRoute.startsWith('/__miyoo/')
     && isValidServiceLoginPath(latestRoute)
     && latestRoute !== (service.loginPath ?? '');
@@ -135,7 +138,7 @@ export function ServiceLoginFooter({ service, latestRoute, reduced = false, onCo
     /** @type {{ loginPath?: string | null, loggedInCookie?: string | null }} */ patch,
     /** @type {{ savedText?: string }} */ options = {},
   ) => {
-    if (saveState.saving) return;
+    if (saveState.saving || !onSaveLoginConfig) return;
     setSaveState({ saving: true, error: '', saved: '' });
     try {
       const result = await onSaveLoginConfig(service.id, patch);
@@ -193,44 +196,48 @@ export function ServiceLoginFooter({ service, latestRoute, reduced = false, onCo
         saving: saveState.saving,
         onRemember: () => void runSave({ loginPath: latestRoute }, { savedText: `已记住 ${latestRoute} 为登录页` }),
       })}
-      <div className="service-login-footer-row">
-        <Button size="sm" variant="ghost" className="service-login-settings-toggle" label="登录检测设置"
-          aria-expanded={settingsOpen} data-testid="service-login-settings-toggle"
-          endContent={<MorphGlyph kind="disclosure" name={settingsOpen ? 'ChevronDown' : 'ChevronRight'} size={14} />}
-          onClick={() => setSettingsOpen(open => !open)} />
+      <div className="service-login-footer-row" data-align={showConfig ? undefined : 'end'}>
+        {showConfig && (
+          <Button size="sm" variant="ghost" className="service-login-settings-toggle" label="登录检测设置"
+            aria-expanded={settingsOpen} data-testid="service-login-settings-toggle"
+            endContent={<MorphGlyph kind="disclosure" name={settingsOpen ? 'ChevronDown' : 'ChevronRight'} size={14} />}
+            onClick={() => setSettingsOpen(open => !open)} />
+        )}
         <Button size="sm" variant="secondary" label="已登录，刷新画板" icon={<Glyph name="Check" size={14} />}
           data-testid="service-login-footer-refresh" onClick={onComplete} />
       </div>
-      {!settingsOpen && feedbackNode}
-      <AnimatePresence initial={false}>
-        {settingsOpen && (
-          <motion.div
-            key="service-login-settings"
-            className="service-login-settings-collapse"
-            initial={reduced ? { opacity: 0 } : { height: 0, opacity: 0 }}
-            animate={reduced ? { opacity: 1 } : { height: 'auto', opacity: 1 }}
-            exit={reduced ? { opacity: 0 } : { height: 0, opacity: 0 }}
-            transition={collapseTransition}
-          >
-            {renderSettingsForm({
-              service,
-              draft,
-              saving: saveState.saving,
-              feedbackNode,
-              onKeyDown: handleInputKeyDown,
-              onPathChange: val => {
-                clearFeedbackIfNeeded();
-                setDraft(prev => ({ ...prev, loginPath: typeof val === 'string' ? val : (val?.target?.value ?? '') }));
-              },
-              onCookieChange: val => {
-                clearFeedbackIfNeeded();
-                setDraft(prev => ({ ...prev, cookieDirty: true, cookieName: typeof val === 'string' ? val : (val?.target?.value ?? '') }));
-              },
-              onSubmit: handleSubmitSettings,
-            })}
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {showConfig && !settingsOpen && feedbackNode}
+      {showConfig && (
+        <AnimatePresence initial={false}>
+          {settingsOpen && (
+            <motion.div
+              key="service-login-settings"
+              className="service-login-settings-collapse"
+              initial={reduced ? { opacity: 0 } : { height: 0, opacity: 0 }}
+              animate={reduced ? { opacity: 1 } : { height: 'auto', opacity: 1 }}
+              exit={reduced ? { opacity: 0 } : { height: 0, opacity: 0 }}
+              transition={collapseTransition}
+            >
+              {renderSettingsForm({
+                service,
+                draft,
+                saving: saveState.saving,
+                feedbackNode,
+                onKeyDown: handleInputKeyDown,
+                onPathChange: val => {
+                  clearFeedbackIfNeeded();
+                  setDraft(prev => ({ ...prev, loginPath: typeof val === 'string' ? val : (val?.target?.value ?? '') }));
+                },
+                onCookieChange: val => {
+                  clearFeedbackIfNeeded();
+                  setDraft(prev => ({ ...prev, cookieDirty: true, cookieName: typeof val === 'string' ? val : (val?.target?.value ?? '') }));
+                },
+                onSubmit: handleSubmitSettings,
+              })}
+            </motion.div>
+          )}
+        </AnimatePresence>
+      )}
     </div>
   );
 }
