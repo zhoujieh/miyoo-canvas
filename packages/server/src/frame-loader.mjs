@@ -156,7 +156,23 @@ export function startFrameLoader() {
   document.addEventListener('DOMContentLoaded', () => {
     stopBoardRetry();
     if (!script.dataset.miyooLoadFailed) {
-      parent.postMessage({ channel, type: 'content-ready', nonce }, canvas);
+      /** @type {string | undefined} */
+      let viewportFit;
+      try {
+        const fitScript = /** @type {any} */ (document.querySelector?.('script[data-miyoo-viewport-fit]'));
+        const rawFit = fitScript?.dataset?.miyooViewportFit ?? fitScript?.getAttribute?.('data-miyoo-viewport-fit');
+        if (rawFit === 'cover' || rawFit === 'contain' || rawFit === 'auto') {
+          viewportFit = rawFit;
+        } else {
+          const metas = document.querySelectorAll?.('meta[name="viewport" i]') ?? [];
+          for (const meta of metas) {
+            const content = meta.getAttribute?.('content') || '';
+            const match = /(?:^|[,\s;])viewport-fit\s*=\s*(cover|contain|auto)(?:$|[,\s;])/i.exec(content);
+            if (match) viewportFit = match[1].toLowerCase();
+          }
+        }
+      } catch { /* 忽略异常 DOM 查询。 */ }
+      parent.postMessage({ channel, type: 'content-ready', nonce, ...(viewportFit ? { viewportFit } : {}) }, canvas);
     }
   }, { once: true });
 }
