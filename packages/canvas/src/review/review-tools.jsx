@@ -127,7 +127,7 @@ export function composingEvent(/** @type {any} */ event) {
 
 export function openLayer() {
   const role = ':is([role="menu"],[role="dialog"],[role="listbox"])';
-  return document.querySelector('dialog[open], [popover]:popover-open' + role + ', [popover]:popover-open ' + role + ', [data-agent-picker-popover]:not([data-motion-exit])');
+  return document.querySelector('dialog[open], [data-anchored-panel-layer], [popover]:popover-open' + role + ', [popover]:popover-open ' + role + ', [data-agent-picker-popover]:not([data-motion-exit])');
 }
 
 function hasOpenModalDialog() {

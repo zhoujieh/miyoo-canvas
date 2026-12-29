@@ -6,10 +6,11 @@ import {
   Button as RawButton, HStack, IconButton as RawIconButton, StatusDot as RawStatusDot, Switch as RawSwitch, Text as RawText, TextInput as RawTextInput, VStack, canvasTheme,
 } from '../ui/controls';
 import { SelectableRow as RawSelectableRow, SettingsGroup as RawBaseSettingsGroup, SettingsSheet as RawSettingsSheet } from '../ui';
+import { useEscapeDismiss } from '../ui/use-overlay-dismiss';
 import { SettingsCategoryStage as RawSettingsCategoryStage } from '../ui/motion';
 import { ReviewAuthorEditor as RawReviewAuthorEditor, ReviewAvatar as RawReviewAvatar } from '../review/review-author-popover';
 import { normalizeAuthorName } from '../review/review-author.mjs';
-import { ShortcutRowList as RawShortcutRowList, detectMacPlatform, resolvePlatformShortcutGroups } from '../review/review-tools';
+import { ShortcutRowList as RawShortcutRowList, composingEvent, detectMacPlatform, resolvePlatformShortcutGroups } from '../review/review-tools';
 import { INITIAL_BROWSER_STT_STATUS, browserSttStore, describeBrowserSttStatus } from '../review/voice-browser-stt.mjs';
 import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
 import { getCanvasBgPresetsForMode, resolveCanvasBgForMode } from './canvas-background.mjs';
@@ -762,15 +763,13 @@ export const GlobalSettingsMenu = memo(/** @param {any} props */ function Global
     }
   }, [mounted]);
 
-  const closeDrawer = useCallback(() => {
-    pendingOpenRef.current = false;
-    setOpen(false);
-  }, []);
-
-  const handlePanelExited = useCallback(() => {
-    if (!openRef.current && !pendingOpenRef.current) setMounted(false);
-  }, []);
-
+  const closeDrawer = useCallback(() => { pendingOpenRef.current = false; setOpen(false); }, []);
+  const handlePanelExited = useCallback(() => { if (!openRef.current && !pendingOpenRef.current) setMounted(false); }, []);
+  useEscapeDismiss({
+    active: open, target: typeof window !== 'undefined' ? window : null, capture: true,
+    shouldIgnore: (/** @type {KeyboardEvent} */ e) => Boolean(e.defaultPrevented || composingEvent(e) || document.querySelector('dialog[open], [data-agent-picker-popover]:not([data-motion-exit])')),
+    onEscape: (/** @type {KeyboardEvent} */ e) => { e.preventDefault(); e.stopPropagation(); closeDrawer(); },
+  });
   const toggleDrawer = useCallback(() => (openRef.current ? closeDrawer() : openDrawer()), [closeDrawer, openDrawer]);
   useImperativeHandle(controllerRef, () => ({ openCategory: openDrawer, open: () => openDrawer(), close: closeDrawer }), [openDrawer, closeDrawer]);
 

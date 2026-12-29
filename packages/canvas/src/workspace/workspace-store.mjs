@@ -66,17 +66,24 @@ export const ESCAPE_PRIORITIES = Object.freeze({
  * @property {boolean} drawerLayout
  * @property {boolean} helpOpen
  * @property {boolean} changeSheetOpen
- * @property {RequirementBoardPaneContext | null} reqBoardContext
+ */
+
+/**
+ * @typedef {import('../lib/create-store.mjs').ExternalStore<WorkspaceStoreState> & {
+ *   setReqBoardContext: (next: RequirementBoardPaneContext | null) => void,
+ *   getReqBoardContext: () => RequirementBoardPaneContext | null,
+ * }} WorkspaceStore
  */
 
 /**
  * 创建按项目 scope 隔离的 WorkspaceStore 实例。
+ * 响应式 state 仅保留扁平原始值/稳定引用字段；reqBoardContext 走非响应式 ref 通道（更新绝不触发 notify）。
  * @param {string} scope
- * @returns {import('../lib/create-store.mjs').ExternalStore<WorkspaceStoreState>}
+ * @returns {WorkspaceStore}
  */
 export function createWorkspaceStore(scope = 'default') {
   const normalizedScope = typeof scope === 'string' && scope.trim() ? scope.trim() : 'default';
-  return createStore(/** @returns {WorkspaceStoreState} */ () => ({
+  const store = createStore(/** @returns {WorkspaceStoreState} */ () => ({
     scope: normalizedScope,
     mode: 'preview',
     selected: null,
@@ -88,6 +95,16 @@ export function createWorkspaceStore(scope = 'default') {
     drawerLayout: false,
     helpOpen: false,
     changeSheetOpen: false,
-    reqBoardContext: null,
   }));
+  /** @type {RequirementBoardPaneContext | null} */
+  let reqBoardContextRef = null;
+  return {
+    ...store,
+    setReqBoardContext(next) {
+      reqBoardContextRef = next ?? null;
+    },
+    getReqBoardContext() {
+      return reqBoardContextRef;
+    },
+  };
 }

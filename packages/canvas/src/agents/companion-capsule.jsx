@@ -237,7 +237,7 @@ export function CompanionCapsule(/** @type {any} */ {
       const el = event.currentTarget;
       voice?.pauseForManualEdit?.(el?.value ?? displayComposerText, el?.selectionStart ?? null);
     }
-    if (event.key === 'Escape' && !event.shiftKey && !event.metaKey && !event.ctrlKey) {
+    if (event.key === 'Escape' && !event.defaultPrevented && !event.shiftKey && !event.metaKey && !event.ctrlKey) {
       event.preventDefault();
       onDismiss?.();
       return;

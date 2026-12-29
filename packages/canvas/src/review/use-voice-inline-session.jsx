@@ -330,16 +330,9 @@ export function useVoiceInlineSession(/** @type {any} */ {
     };
   }, [live]);
 
-  return {
-    liveView,
-    hasActiveInlineCapture: () => Boolean(pcmCaptureRef.current || streamClientRef.current || dictationRef.current),
-    startInlinePromptCapture,
-    stopInlineCaptureAndCommit,
-    cancelInlineCapture,
-    pauseForManualEdit,
-    setInsertOffset,
-    finalizeForSend,
-    resetLiveDraft,
-    setHotwordsContextProvider,
-  };
+  const hasActiveInlineCapture = useCallback(() => Boolean(pcmCaptureRef.current || streamClientRef.current || dictationRef.current), []);
+  return useMemo(() => ({
+    liveView, hasActiveInlineCapture, startInlinePromptCapture, stopInlineCaptureAndCommit, cancelInlineCapture,
+    pauseForManualEdit, setInsertOffset, finalizeForSend, resetLiveDraft, setHotwordsContextProvider,
+  }), [liveView, hasActiveInlineCapture, startInlinePromptCapture, stopInlineCaptureAndCommit, cancelInlineCapture, pauseForManualEdit, setInsertOffset, finalizeForSend, resetLiveDraft, setHotwordsContextProvider]);
 }

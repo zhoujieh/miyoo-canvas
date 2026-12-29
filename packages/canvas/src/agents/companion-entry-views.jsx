@@ -49,11 +49,9 @@ export function useCompanionOutsideDismiss(/** @type {any} */ {
       dismissRef.current?.({ hideCompletely: !isPinPopover, fromOutside: !isPinPopover });
     };
     const onKeyDown = (/** @type {KeyboardEvent} */ event) => {
-      if (!(listenPin || listenExpanded) || submenuOpenRef.current || slashOpenRef.current || isImeComposingKeyEvent(event)) return;
-      if (event.key === 'Escape' && !event.shiftKey && !event.metaKey && !event.ctrlKey) {
-        event.preventDefault();
-        dismissRef.current?.({ hideCompletely: false });
-      }
+      if (event.defaultPrevented || !(listenPin || listenExpanded) || submenuOpenRef.current || slashOpenRef.current || isImeComposingKeyEvent(event)) return;
+      if (typeof document !== 'undefined' && document.querySelector('dialog[open], [data-anchored-panel-layer], [data-agent-picker-popover]:not([data-motion-exit])')) return;
+      if (event.key === 'Escape' && !event.shiftKey && !event.metaKey && !event.ctrlKey) { event.preventDefault(); event.stopPropagation(); dismissRef.current?.({ hideCompletely: false }); }
     };
     window.addEventListener('pointerdown', onOutsidePointerDown, { capture: true });
     window.addEventListener('keydown', onKeyDown, { capture: true });

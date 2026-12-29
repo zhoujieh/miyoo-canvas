@@ -2,7 +2,6 @@
 import React, { useCallback, useMemo } from 'react';
 import { DOCS_BROWSER_PANE_KIND } from '../docs-browser/docs-browser-model.mjs';
 import { registerDocsBrowserExtension, resolveAddablePaneItems } from '../docs-browser/register-docs-browser';
-import { useStoreSelector } from '../lib/create-store.mjs';
 import { createLeftTopSlotRegistry } from '../workspace/workspace-registry.mjs';
 import { createBuiltinRightPaneRegistry } from '../workspace/workspace-shell';
 import { WORKSPACE_COMMANDS } from '../workspace/workspace-store.mjs';
@@ -17,7 +16,7 @@ import { useRequirementBoard } from './use-requirement-board';
 
 /**
  * @param {{
- *   workspaceStore: import('../lib/create-store.mjs').ExternalStore<import('../workspace/workspace-store.mjs').WorkspaceStoreState>,
+ *   workspaceStore: import('../workspace/workspace-store.mjs').WorkspaceStore,
  *   reqBoard: any,
  *   projectTitle: string,
  *   isPublicReview: boolean,
@@ -41,7 +40,7 @@ function ConnectedRequirementBoardPane({
   onLocateBoard,
   onOpenReference,
 }) {
-  const ctx = useStoreSelector(workspaceStore, state => state.reqBoardContext);
+  const ctx = workspaceStore.getReqBoardContext();
   return (
     <RequirementBoardPaneContainer
       board={reqBoard.board}

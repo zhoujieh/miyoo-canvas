@@ -44,7 +44,7 @@ export function clearWorkspaceSelectedChangeItem({ changeSheet, locating, review
 /**
  * 统一挂载工作区跨子域状态同步与优先级 CommandBus 订阅，彻底消除 4 处渲染期 bind* 环。
  * @param {{
- *   workspaceStore: import('../lib/create-store.mjs').ExternalStore<import('./workspace-store.mjs').WorkspaceStoreState>,
+ *   workspaceStore: import('./workspace-store.mjs').WorkspaceStore,
  *   commandBus: import('../lib/command-bus.mjs').CommandBus,
  *   layout: any,
  *   model: any,
@@ -126,71 +126,63 @@ export function useWorkspaceBusWiring({
     handleSubmitPrompt: companionHandleSubmitPrompt,
   } = companion;
 
-  useLayoutEffect(() => {
-    const onConfirmLaunch = agentLaunch?.launchSession
-      ? async (/** @type {any} */ cfg) => {
-          const res = await agentLaunch.launchSession({
-            ...cfg,
-            boardId: null,
-            groupId: current?.id && !String(current.id).startsWith(':') ? current.id : null,
-            groupTitle: current?.title ?? null,
-          });
-          if (res?.ok) handleLaunchedSession?.(res, null);
-          return res;
-        }
-      : null;
+  const onConfirmLaunch = agentLaunch?.launchSession
+    ? async (/** @type {any} */ cfg) => {
+        const res = await agentLaunch.launchSession({
+          ...cfg,
+          boardId: null,
+          groupId: current?.id && !String(current.id).startsWith(':') ? current.id : null,
+          groupTitle: current?.title ?? null,
+        });
+        if (res?.ok) handleLaunchedSession?.(res, null);
+        return res;
+      }
+    : null;
 
+  workspaceStore.setReqBoardContext({
+    agents: mergedAgents,
+    targetAgent: companionSelectedBot ?? companionSceneBoundAgent ?? inspectorTargetAgent ?? commentTargetAgent,
+    selectedBot: companionSelectedBot,
+    launchState: agentLaunch,
+    current,
+    voice,
+    promptVoiceResult: companionPromptVoiceResult,
+    onSelectBot: companionHandleSelectBot,
+    onSelectSession: (/** @type {any} */ agent) => companionHandleSelectSession(agent, null),
+    onConfirmLaunch,
+    onSubmitPrompt: companionHandleSubmitPrompt,
+  });
+
+  const selectedTarget = selectionMode.selected ?? selectionMode.selectedSection ?? null;
+  const selectedListLength = selectionMode.selectedList.length;
+  const hasStyleElement = Boolean(styles.element);
+  const changeSheetOpen = Boolean(changeSheet.open);
+
+  useLayoutEffect(() => {
     workspaceStore.setState({
       mode: selectionMode.mode,
-      selected: selectionMode.selected ?? selectionMode.selectedSection ?? null,
-      selectedListLength: selectionMode.selectedList.length,
-      hasStyleElement: Boolean(styles.element),
+      selected: selectedTarget,
+      selectedListLength,
+      hasStyleElement,
       inspectorPinned: panelToggles.inspectorPinned,
       inspectorOpen: panelToggles.inspectorOpen,
       showingBoard: panelToggles.showingBoard,
       drawerLayout: panelToggles.drawerLayout,
       helpOpen: panelToggles.helpOpen,
-      changeSheetOpen: Boolean(changeSheet.open),
-      reqBoardContext: {
-        agents: mergedAgents,
-        targetAgent: companionSelectedBot ?? companionSceneBoundAgent ?? inspectorTargetAgent ?? commentTargetAgent,
-        selectedBot: companionSelectedBot,
-        launchState: agentLaunch,
-        current,
-        voice,
-        promptVoiceResult: companionPromptVoiceResult,
-        onSelectBot: companionHandleSelectBot,
-        onSelectSession: (/** @type {any} */ agent) => companionHandleSelectSession(agent, null),
-        onConfirmLaunch,
-        onSubmitPrompt: companionHandleSubmitPrompt,
-      },
+      changeSheetOpen,
     });
   }, [
     workspaceStore,
     selectionMode.mode,
-    selectionMode.selected,
-    selectionMode.selectedSection,
-    selectionMode.selectedList.length,
-    styles.element,
+    selectedTarget,
+    selectedListLength,
+    hasStyleElement,
     panelToggles.inspectorPinned,
     panelToggles.inspectorOpen,
     panelToggles.showingBoard,
     panelToggles.drawerLayout,
     panelToggles.helpOpen,
-    changeSheet.open,
-    mergedAgents,
-    companionSelectedBot,
-    companionSceneBoundAgent,
-    companionPromptVoiceResult,
-    companionHandleSelectBot,
-    companionHandleSelectSession,
-    companionHandleSubmitPrompt,
-    inspectorTargetAgent,
-    commentTargetAgent,
-    agentLaunch,
-    current,
-    voice,
-    handleLaunchedSession,
+    changeSheetOpen,
   ]);
 
   useEffect(() => {

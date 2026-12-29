@@ -121,15 +121,19 @@ export function useVoiceComment(/** @type {any} */ {
   }, []);
 
   const stopAndSummarizeRef = useRef(/** @type {any} */ (null));
-  const inline = useVoiceInlineSession({
+  const handleInlineStopRequested = useCallback(() => { void stopAndSummarizeRef.current?.(); }, []);
+  const {
+    liveView: inlineLiveSnapshot, startInlinePromptCapture, stopInlineCaptureAndCommit, cancelInlineCapture,
+    pauseForManualEdit, setInsertOffset, finalizeForSend: finalizeInlineForSend, resetLiveDraft, setHotwordsContextProvider,
+  } = useVoiceInlineSession({
     serverMode, currentSceneTabId, browserDictationSupported, stateRef, dispatch,
     setLevels, idleLevels: IDLE_LEVELS, onCommitRef, onFallbackRef, statusRef,
-    onStopRequested: () => { void stopAndSummarizeRef.current?.(); },
+    onStopRequested: handleInlineStopRequested,
   });
 
   const cleanupCapture = useCallback(() => {
     stopDictationWave();
-    inline.cancelInlineCapture();
+    cancelInlineCapture();
     const cap = captureRef.current;
     captureRef.current = null;
     if (cap) cap.cancel();
@@ -140,7 +144,7 @@ export function useVoiceComment(/** @type {any} */ {
     companionDictationRef.current = null;
     if (companion) companion.cancel();
     setLevels(IDLE_LEVELS);
-  }, [inline, stopDictationWave]);
+  }, [cancelInlineCapture, stopDictationWave]);
 
   const runSummarize = useCallback(async (/** @type {any} */ snapshot) => {
     if (!snapshot?.audioBlob) return;
@@ -280,8 +284,6 @@ export function useVoiceComment(/** @type {any} */ {
     }
   }, [availability.configured, effectiveBrowserSttState, prefs?.voiceApiConfig, serverMode, voiceSttSource, voiceSummarizeProtocol]);
 
-  const stopInlineCaptureAndCommit = inline.stopInlineCaptureAndCommit;
-  const startInlinePromptCapture = inline.startInlinePromptCapture;
   const stopAndSummarize = useCallback(async () => {
     if (stoppingRef.current || stateRef.current.phase !== 'recording') return;
     stoppingRef.current = true;
@@ -383,11 +385,9 @@ export function useVoiceComment(/** @type {any} */ {
     return () => clearInterval(timer);
   }, [state.phase]);
 
-  // 卸载时幂等释放录音流与上游请求
-  useEffect(() => () => {
-    summarizeAbortRef.current?.abort();
-    cleanupCapture();
-  }, [cleanupCapture]);
+  // 卸载时幂等释放录音流与上游请求（仅在真正 unmount 时通过 ref 执行，绝不随 render 重跑）
+  /** @type {any} */ (stopAndSummarizeRef).cleanupCapture = cleanupCapture;
+  useEffect(() => () => { summarizeAbortRef.current?.abort(); /** @type {any} */ (stopAndSummarizeRef).cleanupCapture?.(); }, []);
 
   // 录音期间切工具模式、缩放/平移画布或误点画布其他区域时自然回缩为落点头像，后台持续录音不中断。
   const prevModeRef = useRef(mode);
@@ -585,18 +585,18 @@ export function useVoiceComment(/** @type {any} */ {
   }, [runSummarize]);
 
   const finalizeForSend = useCallback(
-    (/** @type {any} */ currentText) => inline.finalizeForSend(currentText, () => {
+    (/** @type {any} */ currentText) => finalizeInlineForSend(currentText, () => {
       if (captureRef.current || dictationRef.current || companionDictationRef.current) cleanupCapture();
     }),
-    [inline, cleanupCapture],
+    [finalizeInlineForSend, cleanupCapture],
   );
 
   const dismiss = useCallback(() => {
     summarizeAbortRef.current?.abort();
     cleanupCapture();
-    inline.resetLiveDraft();
+    resetLiveDraft();
     dispatch({ type: 'DISMISS' });
-  }, [cleanupCapture, inline]);
+  }, [cleanupCapture, resetLiveDraft]);
 
   const jumpBack = useCallback(() => {
     const cur = stateRef.current;
@@ -615,9 +615,9 @@ export function useVoiceComment(/** @type {any} */ {
   );
 
   const inlineLiveView = useMemo(() => ({
-    ...inline.liveView,
+    ...inlineLiveSnapshot,
     isListening: state.phase === 'recording' && state.targetKind === 'prompt',
-  }), [inline.liveView, state.phase, state.targetKind]);
+  }), [inlineLiveSnapshot, state.phase, state.targetKind]);
 
   return {
     state,
@@ -634,11 +634,11 @@ export function useVoiceComment(/** @type {any} */ {
     isOnOtherScene,
     shouldShowBeacon,
     startCaptureSession,
-    pauseForManualEdit: inline.pauseForManualEdit,
-    setInsertOffset: inline.setInsertOffset,
+    pauseForManualEdit,
+    setInsertOffset,
     finalizeForSend,
-    resetLiveDraft: inline.resetLiveDraft,
-    setHotwordsContextProvider: inline.setHotwordsContextProvider,
+    resetLiveDraft,
+    setHotwordsContextProvider,
     updateAnchor,
     stopAndSummarize,
     collapse,

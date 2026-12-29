@@ -66,7 +66,7 @@
       "maxFnLines": 229
     },
     "packages/canvas/src/agents/companion-entry-views.jsx": {
-      "lines": 588,
+      "lines": 586,
       "maxFnLines": 326
     },
     "packages/canvas/src/agents/companion-entry.jsx": {
@@ -404,7 +404,7 @@
       "refHooks": 14
     },
     "packages/canvas/src/review/use-voice-inline-session.jsx": {
-      "maxFnLines": 309,
+      "maxFnLines": 302,
       "refHooks": 10
     },
     "packages/canvas/src/review/voice-audio.mjs": {
@@ -478,7 +478,7 @@
     },
     "packages/canvas/src/workspace/global-settings-menu.jsx": {
       "effectHooks": 7,
-      "lines": 795,
+      "lines": 794,
       "maxFnLines": 286,
       "refHooks": 7,
       "stateHooks": 7
@@ -527,7 +527,7 @@
     },
     "packages/canvas/src/workspace/use-workspace-bus-wiring.jsx": {
       "effectHooks": 5,
-      "maxFnLines": 271
+      "maxFnLines": 263
     },
     "packages/canvas/src/workspace/use-workspace-layout.jsx": {
       "maxFnLines": 194

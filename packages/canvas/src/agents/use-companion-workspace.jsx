@@ -237,9 +237,8 @@ export function useCompanionWorkspace(/** @type {any} */ {
     canCollaborateAgent, mode, anchorStore, cameraStore, planeRect: cachedPlaneRect,
   };
 
-  useEffect(() => {
-    if (mode !== 'comment' && review?.draft?.targetKind === 'free-canvas') review.closeDraft?.();
-  }, [mode, review]);
+  const reviewDraftTargetKind = review?.draft?.targetKind, closeReviewDraft = review?.closeDraft;
+  useEffect(() => { if (mode !== 'comment' && reviewDraftTargetKind === 'free-canvas') closeReviewDraft?.(); }, [mode, reviewDraftTargetKind, closeReviewDraft]);
 
   const pinsApi = useCompanionWorkspacePins({
     canCollaborateAgent, isPublicReview, current, model, bridges, styles, review, changeSheet, unifiedPins,
@@ -415,11 +414,12 @@ export function useCompanionWorkspace(/** @type {any} */ {
     />
   ) : null, [canCollaborateAgent, isPublicReview, showWorldPins, anchorStore, cameraStore, bridges, cachedPlaneRect, leftPanelRight, unifiedPins, suppressedBoardIds, state.focusPinId, expandedPinId, review?.authorProfile, pinsApi, freeCanvasDraft, visibleParkedFreeDrafts]);
 
+  const setHotwordsContextProvider = voice?.setHotwordsContextProvider;
   useEffect(() => {
-    if (!voice?.setHotwordsContextProvider) return undefined;
-    voice.setHotwordsContextProvider(() => buildHotwordsContext({ current, scene, styles, mergedAgents, activeAgents }));
-    return () => voice.setHotwordsContextProvider(null);
-  }, [voice, current, scene, styles, mergedAgents, activeAgents]);
+    if (!setHotwordsContextProvider) return undefined;
+    setHotwordsContextProvider(() => buildHotwordsContext({ current, scene, styles, mergedAgents, activeAgents }));
+    return () => setHotwordsContextProvider(null);
+  }, [setHotwordsContextProvider, current, scene, styles, mergedAgents, activeAgents]);
 
   const overlay = (canCollaborateAgent && !isPublicReview) ? (
     <CompanionEntryPortal
