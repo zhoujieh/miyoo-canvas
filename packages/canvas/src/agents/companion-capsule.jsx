@@ -100,7 +100,7 @@ export function CompanionCapsule(/** @type {any} */ {
   voice = null,
   promptVoicePhase = 'idle',
   activeDraftId = '',
-  autoFocus = true,
+  autoFocus = true, alwaysMultiline = false,
   reduced = false,
   sharedLayout = false,
   morphFromPill = false,
@@ -159,15 +159,12 @@ export function CompanionCapsule(/** @type {any} */ {
       - (onDeleteDraft ? 32 : 0),
   );
 
-  const multiline = useComposerMultiline({
-    inputRef,
-    text: displayComposerText,
-    singleLineBudgetPx,
-    singleLineHeight: CAPSULE_SINGLE_LINE_HEIGHT,
-    maxHeight: CAPSULE_MAX_HEIGHT,
-    resetKey: activeDraftId,
-    onMultilineChange,
+  const autoMultiline = useComposerMultiline({
+    inputRef, text: displayComposerText, singleLineBudgetPx,
+    singleLineHeight: CAPSULE_SINGLE_LINE_HEIGHT, maxHeight: CAPSULE_MAX_HEIGHT,
+    resetKey: activeDraftId, onMultilineChange: alwaysMultiline ? null : onMultilineChange,
   });
+  const multiline = alwaysMultiline || autoMultiline;
 
   useEffect(() => {
     onMultilineChange?.(multiline);

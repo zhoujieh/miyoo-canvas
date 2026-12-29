@@ -303,3 +303,40 @@ test('Phase 4: 语音作用域隔离、ESCAPE_PRIORITIES.PANE_COMPANION、虚拟
   }));
   assert.doesNotMatch(boardPublicHtml, /pane-companion-dock-@pane:requirement-board/);
 });
+
+test('CompanionCapsule alwaysMultiline 与 PaneCompanionDock 透传（#283）', async () => {
+  const { CompanionCapsule } = await loadBundledModule('src/agents/companion-capsule.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const alwaysMultiEmptyHtml = renderToStaticMarkup(React.createElement(CompanionCapsule, {
+    text: '',
+    alwaysMultiline: true,
+    canSubmit: false,
+    voice: { availability: { visible: true }, state: { phase: 'idle' } },
+  }));
+  assert.match(alwaysMultiEmptyHtml, /data-testid="companion-entry-composer"[^>]*data-multiline="true"/);
+  assert.match(alwaysMultiEmptyHtml, /data-testid="companion-capsule-body"[^>]*data-layout="multiline"/);
+
+  const defaultEmptyHtml = renderToStaticMarkup(React.createElement(CompanionCapsule, {
+    text: '',
+    canSubmit: false,
+    voice: { availability: { visible: true }, state: { phase: 'idle' } },
+  }));
+  assert.match(defaultEmptyHtml, /data-testid="companion-capsule-body"[^>]*data-layout="single"/);
+  assert.doesNotMatch(defaultEmptyHtml, /data-multiline="true"/);
+
+  const { PaneCompanionDock } = await loadBundledModule('src/agents/pane-companion-dock.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const dockHtml = renderToStaticMarkup(React.createElement(PaneCompanionDock, {
+    threadKey: '@pane:component-library',
+    title: '组件库',
+    placeholder: '描述需求',
+    canCollaborateAgent: true,
+    isPublicReview: false,
+  }));
+  assert.match(dockHtml, /data-testid="companion-entry-composer"[^>]*data-multiline="true"/);
+  assert.match(dockHtml, /data-testid="companion-capsule-body"[^>]*data-layout="multiline"/);
+});

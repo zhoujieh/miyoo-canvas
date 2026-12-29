@@ -414,7 +414,7 @@ export function RequirementBoardEmpty({
                     voice={voice}
                     promptVoicePhase={promptVoicePhase}
                     activeDraftId="requirement-board-empty"
-                    autoFocus={false}
+                    autoFocus={false} alwaysMultiline
                     reduced={reduced}
                     agentPickerOpen={agentPickerOpen}
                     agentPickerView={agentPickerView}

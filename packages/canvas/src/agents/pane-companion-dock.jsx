@@ -208,7 +208,7 @@ export function PaneCompanionDock({
           skills={capabilities?.skills ?? EMPTY} mcps={capabilities?.mcps ?? EMPTY} slashCandidates={capabilities?.slashCandidates ?? null}
           agents={agents} sceneSessions={agents} targetAgent={effectiveTargetAgent} selectedBotId={activeSelectedBot?.botId ?? null}
           launchState={launchState} sceneId={sceneId ?? threadKey} sceneTitle={sceneTitle || title} storage={storage}
-          voice={voice} promptVoicePhase={isMyVoiceActive ? (voice?.state?.phase ?? 'idle') : 'idle'} activeDraftId={threadKey} autoFocus={false}
+          voice={voice} promptVoicePhase={isMyVoiceActive ? (voice?.state?.phase ?? 'idle') : 'idle'} activeDraftId={threadKey} autoFocus={false} alwaysMultiline
           agentPickerOpen={st.agentPickerOpen} agentPickerView={st.agentPickerView} hasPendingSubmit={st.hasPendingSubmit} selectedLaunchConfig={st.pendingLaunchConfig}
           onInputFocusChange={(/** @type {boolean} */ f) => { if (f) { dismissCanvasOverlay(); if (turns.length > 0 && !st.expanded) dispatch({ type: 'PATCH', patch: { expanded: true } }); } }}
           onExpandSession={turns.length > 0 ? () => dispatch({ type: 'PATCH', patch: { expanded: !st.expanded } }) : null}
