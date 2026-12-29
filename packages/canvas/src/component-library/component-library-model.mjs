@@ -281,6 +281,48 @@ export function buildComponentLookupMap(components = []) {
 }
 
 /**
+ * 计算分类胶囊条左右溢出渐隐蒙层状态
+ * @param {{ scrollLeft?: number, clientWidth?: number, scrollWidth?: number, threshold?: number }} [metrics]
+ * @returns {{ fadeLeft: boolean, fadeRight: boolean }}
+ */
+export function computeCategoryScrollFade({ scrollLeft = 0, clientWidth = 0, scrollWidth = 0, threshold = 2 } = {}) {
+  const left = Number(scrollLeft) || 0;
+  const client = Number(clientWidth) || 0;
+  const total = Number(scrollWidth) || 0;
+  return {
+    fadeLeft: left > threshold,
+    fadeRight: left + client < total - threshold,
+  };
+}
+
+/**
+ * 计算选中分类胶囊时应滚动到的目标 scrollLeft（保持居中或至少留 margin 余量）
+ * @param {{ scrollLeft?: number, clientWidth?: number, scrollWidth?: number, itemLeft?: number, itemWidth?: number, margin?: number }} [metrics]
+ * @returns {number}
+ */
+export function computeCategoryScrollTarget({
+  scrollLeft = 0,
+  clientWidth = 0,
+  scrollWidth = 0,
+  itemLeft = 0,
+  itemWidth = 0,
+  margin = 48,
+} = {}) {
+  const current = Number(scrollLeft) || 0;
+  const client = Number(clientWidth) || 0;
+  const total = Number(scrollWidth) || 0;
+  const maxScroll = Math.max(0, total - client);
+  if (maxScroll <= 0) return 0;
+  const start = Number(itemLeft) || 0;
+  const width = Number(itemWidth) || 0;
+  const end = start + width;
+  const safeMargin = Math.max(0, Math.min(Number(margin) || 0, Math.max(0, (client - width) / 2)));
+  if (start >= current + safeMargin && end <= current + client - safeMargin) return current;
+  const centered = start - (client - width) / 2;
+  return Math.max(0, Math.min(maxScroll, Math.round(centered)));
+}
+
+/**
  * 解析文本中所有反引号包裹的已知组件名（纯函数，不执行代码或 HTML）。
  * @param {string} text
  * @param {any[] | Map<string, any>} componentsOrMap
