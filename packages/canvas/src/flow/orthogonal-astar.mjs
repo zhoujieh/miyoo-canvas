@@ -423,9 +423,108 @@ export function evaluateHorizontalCorridors(/** @type {any} */ source, /** @type
     const startPt = point(sx, dir === 'top' ? source.y : source.y + source.h);
     const endPt = point(tx, dir === 'top' ? target.y : target.y + target.h);
     const pts = [startPt, point(sx, y), point(tx, y), endPt];
-    const clear = !polylineHitsSpatialIndex(ctx.index, pts, DEFAULT_CLEARANCE, { excludeIds });
+    const clear = !polylineHitsSpatialIndex(ctx.index, pts, DEFAULT_CLEARANCE, { skipFirstId: source.id, skipLastId: target.id });
     return { dir, y: roundCoord(y), clear };
   };
 
   return { top: findClearY('top'), bottom: findClearY('bottom') };
+}
+
+/**
+ * 评估纵向跨画板左侧与右侧外垂直走廊的基准 X 及无碰撞状态（基于空间网格局部查询）。
+ */
+export function evaluateVerticalCorridors(/** @type {any} */ source, /** @type {any} */ target, /** @type {any} */ ctx, /** @type {any} */ { y1 = null, y2 = null, elemRect = null } = {}) {
+  const sy = y1 ?? (elemRect ? source.y + (elemRect.top + elemRect.bottom) / 2 : source.y + source.h / 2);
+  const ty = y2 ?? (target.y + target.h / 2);
+  const minY = Math.min(source.y - TITLE_BAND, target.y - TITLE_BAND, sy, ty);
+  const maxY = Math.max(source.y + source.h, target.y + target.h, sy, ty);
+  const spanBoards = queryAabb(ctx.index, {
+    minX: Math.min(source.x, target.x) - 200,
+    minY: minY - DEFAULT_CLEARANCE,
+    maxX: Math.max(source.x + source.w, target.x + target.w) + 200,
+    maxY: maxY + DEFAULT_CLEARANCE,
+  }, { strict: true });
+
+  let minLeft = Math.min(source.x, target.x);
+  let maxRight = Math.max(source.x + source.w, target.x + target.w);
+  for (let i = 0; i < spanBoards.length; i++) {
+    const b = spanBoards[i];
+    if (b.x < minLeft) minLeft = b.x;
+    if (b.x + b.w > maxRight) maxRight = b.x + b.w;
+  }
+
+  const excludeIds = source.id === target.id ? new Set([source.id]) : new Set([source.id, target.id]);
+  const findClearX = (/** @type {any} */ dir) => {
+    let x = dir === 'left' ? minLeft - CORRIDOR_MARGIN : maxRight + CORRIDOR_MARGIN;
+    for (let guard = 0; guard < 12; guard++) {
+      const hit = firstSegmentHitInSpatialIndex(ctx.index, point(x, sy), point(x, ty), DEFAULT_CLEARANCE, excludeIds);
+      if (!hit) break;
+      const box = boardBounds(hit, DEFAULT_CLEARANCE);
+      x = dir === 'left' ? box.left - CORRIDOR_MARGIN : box.right + CORRIDOR_MARGIN;
+    }
+    const startPt = point(dir === 'left' ? source.x : source.x + source.w, sy);
+    const endPt = point(dir === 'left' ? target.x : target.x + target.w, ty);
+    const pts = [startPt, point(x, sy), point(x, ty), endPt];
+    const clear = !polylineHitsSpatialIndex(ctx.index, pts, DEFAULT_CLEARANCE, { skipFirstId: source.id, skipLastId: target.id });
+    return { dir, x: roundCoord(x), clear };
+  };
+
+  return { left: findClearX('left'), right: findClearX('right') };
+}
+
+export function buildPatternPolyline(/** @type {any} */ plan, /** @type {any} */ start, /** @type {any} */ end, /** @type {any} */ source, /** @type {any} */ _target = undefined) {
+  const pattern = plan.routePattern;
+  if (pattern === 'self' && source) {
+    const lead = 36;
+    const topY = source.y - TITLE_BAND - TOP_CORRIDOR_MARGIN;
+    const exit = point(start.x + lead, start.y);
+    return [start, exit, point(exit.x, topY), point(end.x, topY), end];
+  }
+  if (pattern === 'straight-h' || pattern === 'z-h') {
+    if (Math.abs(start.y - end.y) < 1) return [start, end];
+    const x = Number.isFinite(plan.midX) ? plan.midX : (start.x + end.x) / 2;
+    return [start, point(x, start.y), point(x, end.y), end];
+  }
+  if (pattern === 'straight-v' || pattern === 'z-v') {
+    if (Math.abs(start.x - end.x) < 1) return [start, end];
+    const y = Number.isFinite(plan.midY) ? plan.midY : (start.y + end.y) / 2;
+    return [start, point(start.x, y), point(end.x, y), end];
+  }
+  if (pattern === 'l-hv') return [start, point(end.x, start.y), end];
+  if (pattern === 'l-vh') return [start, point(start.x, end.y), end];
+  if (pattern === 'corridor-side' && Number.isFinite(plan.corridorY) && Number.isFinite(plan.corridorX1) && Number.isFinite(plan.corridorX2)) {
+    return [start, point(plan.corridorX1, start.y), point(plan.corridorX1, plan.corridorY), point(plan.corridorX2, plan.corridorY), point(plan.corridorX2, end.y), end];
+  }
+  if (pattern === 'corridor-hybrid-s' && Number.isFinite(plan.corridorY) && Number.isFinite(plan.corridorX1)) {
+    return [start, point(plan.corridorX1, start.y), point(plan.corridorX1, plan.corridorY), point(end.x, plan.corridorY), end];
+  }
+  if (pattern === 'corridor-hybrid-t' && Number.isFinite(plan.corridorY) && Number.isFinite(plan.corridorX2)) {
+    return [start, point(start.x, plan.corridorY), point(plan.corridorX2, plan.corridorY), point(plan.corridorX2, end.y), end];
+  }
+  if (pattern === 'corridor-h' || plan.corridor === 'left' || plan.corridor === 'right') {
+    const dir = plan.corridor ?? plan.sourceSide;
+    const baseX = Number.isFinite(plan.corridorX)
+      ? plan.corridorX
+      : (dir === 'left'
+          ? Math.min(source ? source.x : start.x, end.x) - CORRIDOR_MARGIN
+          : Math.max(source ? source.x + source.w : start.x, end.x) + CORRIDOR_MARGIN);
+    return [start, point(baseX, start.y), point(baseX, end.y), end];
+  }
+  if (pattern === 'corridor-v' || plan.corridor === 'top' || plan.corridor === 'bottom') {
+    const dir = plan.corridor ?? plan.sourceSide;
+    const baseY = Number.isFinite(plan.corridorY)
+      ? plan.corridorY
+      : (dir === 'top'
+          ? Math.min(source ? source.y - TITLE_BAND : start.y - TITLE_BAND, end.y - TITLE_BAND) - TOP_CORRIDOR_MARGIN
+          : Math.max(source ? source.y + source.h : start.y, end.y) + CORRIDOR_MARGIN);
+    return [start, point(start.x, baseY), point(end.x, baseY), end];
+  }
+  if (plan.sourceSide === 'left' || plan.sourceSide === 'right') {
+    if (plan.targetSide === 'left' || plan.targetSide === 'right') {
+      const x = Number.isFinite(plan.midX) ? plan.midX : (start.x + end.x) / 2;
+      return Math.abs(start.y - end.y) < 1 ? [start, end] : [start, point(x, start.y), point(x, end.y), end];
+    }
+  }
+  const y = Number.isFinite(plan.midY) ? plan.midY : (start.y + end.y) / 2;
+  return Math.abs(start.x - end.x) < 1 ? [start, end] : [start, point(start.x, y), point(end.x, y), end];
 }

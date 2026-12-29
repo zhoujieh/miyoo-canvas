@@ -87,6 +87,34 @@ export function assignChannelLanes(/** @type {any} */ endpoints) {
       ep.corridorY = roundCoord(dir === 'top' ? base - laneIndex * LANE_SPACING : base + laneIndex * LANE_SPACING);
     }
   }
+
+  for (const dir of ['left', 'right']) {
+    const group = endpoints.filter((/** @type {any} */ ep) => ep.corridor === dir);
+    if (group.length <= 1) continue;
+    group.sort((/** @type {any} */ a, /** @type {any} */ b) => Math.abs(a.end.y - a.start.y) - Math.abs(b.end.y - b.start.y));
+    /** @type {Array<Array<{ minY: number, maxY: number }>>} */
+    const lanes = [];
+    for (const ep of group) {
+      const minY = Math.min(ep.start.y, ep.end.y) - 12;
+      const maxY = Math.max(ep.start.y, ep.end.y) + 12;
+      let laneIndex = 0;
+      while (laneIndex < lanes.length) {
+        if (!lanes[laneIndex].some((/** @type {any} */ span) => minY < span.maxY && maxY > span.minY)) break;
+        laneIndex += 1;
+      }
+      lanes[laneIndex] ??= [];
+      lanes[laneIndex].push({ minY, maxY });
+      const base = Number.isFinite(ep.corridorBaseX)
+        ? ep.corridorBaseX
+        : (Number.isFinite(ep.corridorX)
+            ? ep.corridorX
+            : (dir === 'left'
+                ? Math.min(ep.source.x, ep.target.x) - CORRIDOR_MARGIN
+                : Math.max(ep.source.x + ep.source.w, ep.target.x + ep.target.w) + CORRIDOR_MARGIN));
+      ep.corridorBaseX = base;
+      ep.corridorX = roundCoord(dir === 'left' ? base - laneIndex * LANE_SPACING : base + laneIndex * LANE_SPACING);
+    }
+  }
 }
 
 function edgeCorridorBounds(/** @type {any} */ ep) {
@@ -261,7 +289,7 @@ export function routeAllEdgesCached(/** @type {any} */ boards, /** @type {any} *
         : routeEdgeWithContext({
             from: ep.edge.from, to: ep.edge.to, start: ep.start, end: ep.end,
             back: ep.back, sourceSide: ep.sourceSide, targetSide: ep.targetSide,
-            corridor: ep.corridor, corridorY: ep.corridorY,
+            corridor: ep.corridor, corridorY: ep.corridorY, corridorX: ep.corridorX,
             corridorX1: ep.corridorX1, corridorX2: ep.corridorX2,
             midX: ep.midX, midY: ep.midY, routePattern: ep.routePattern,
           }, ctx),
@@ -395,7 +423,7 @@ export function routeAllEdgesCached(/** @type {any} */ boards, /** @type {any} *
 
     const touchedCorridors = new Set();
     for (const ep of updatedEps.values()) {
-      if (ep.corridor === 'top' || ep.corridor === 'bottom') touchedCorridors.add(ep.corridor);
+      if (ep.corridor === 'top' || ep.corridor === 'bottom' || ep.corridor === 'left' || ep.corridor === 'right') touchedCorridors.add(ep.corridor);
     }
     if (touchedCorridors.size > 0) {
       const corridorGroup = [];
@@ -426,7 +454,7 @@ export function routeAllEdgesCached(/** @type {any} */ boards, /** @type {any} *
     for (const [idx, ep] of siblingClones) {
       const oldEp = modeState.results[idx];
       if (oldEp.start.x !== ep.start.x || oldEp.start.y !== ep.start.y || oldEp.end.x !== ep.end.x || oldEp.end.y !== ep.end.y ||
-          oldEp.corridorY !== ep.corridorY || oldEp.midX !== ep.midX) {
+          oldEp.corridorY !== ep.corridorY || oldEp.corridorX !== ep.corridorX || oldEp.midX !== ep.midX) {
         allChanged.set(idx, ep);
       }
     }
@@ -437,7 +465,7 @@ export function routeAllEdgesCached(/** @type {any} */ boards, /** @type {any} *
         : routeEdgeWithContext({
             from: ep.edge.from, to: ep.edge.to, start: ep.start, end: ep.end,
             back: ep.back, sourceSide: ep.sourceSide, targetSide: ep.targetSide,
-            corridor: ep.corridor, corridorY: ep.corridorY,
+            corridor: ep.corridor, corridorY: ep.corridorY, corridorX: ep.corridorX,
             corridorX1: ep.corridorX1, corridorX2: ep.corridorX2,
             midX: ep.midX, midY: ep.midY, routePattern: ep.routePattern,
           }, ctx);

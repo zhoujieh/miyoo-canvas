@@ -23,10 +23,12 @@ import {
 } from './edge-anchor-lead.mjs';
 import {
   boardBounds,
+  buildPatternPolyline,
   CORRIDOR_MARGIN,
   createBoardSpatialIndex,
   DEFAULT_CLEARANCE,
   evaluateHorizontalCorridors,
+  evaluateVerticalCorridors,
   findSideGapX,
   LANE_SPACING,
   orthogonalAStar,
@@ -112,64 +114,82 @@ function isVerticalSide(/** @type {any} */ side) {
   return side === 'top' || side === 'bottom';
 }
 
-function buildPatternPolyline(/** @type {any} */ plan, /** @type {any} */ start, /** @type {any} */ end, /** @type {any} */ source, /** @type {any} */ _target = undefined) {
-  const pattern = plan.routePattern;
-  if (pattern === 'self' && source) {
-    const lead = 36;
-    const topY = source.y - TITLE_BAND - TOP_CORRIDOR_MARGIN;
-    const exit = point(start.x + lead, start.y);
-    return [start, exit, point(exit.x, topY), point(end.x, topY), end];
+function appendVerticalCorridorCandidates(/** @type {any} */ source, /** @type {any} */ target, /** @type {any} */ ctx, /** @type {any} */ elemRect, /** @type {any} */ getSourceEndpoint, /** @type {any} */ pushCandidate) {
+  for (const dir of /** @type {const} */ (['right', 'left'])) {
+    const hSrc = getSourceEndpoint(dir).start;
+    const hEnd = defaultPortCoord(target, dir, null);
+    const refinedH = evaluateVerticalCorridors(source, target, ctx, { y1: hSrc.y, y2: hEnd.y, elemRect })[dir];
+    pushCandidate({
+      sourceSide: dir, targetSide: dir, corridor: dir, corridorX: refinedH.x,
+      routePattern: 'corridor-h', alignedParallel: false, start: hSrc, end: hEnd,
+      tiePriority: dir === 'right' ? 18 : 22,
+    }, [hSrc, point(refinedH.x, hSrc.y), point(refinedH.x, hEnd.y), hEnd], { skipFirstId: source.id, skipLastId: target.id });
   }
-  if (pattern === 'straight-h') {
-    if (Math.abs(start.y - end.y) < 1) return [start, end];
-    const x = Number.isFinite(plan.midX) ? plan.midX : (start.x + end.x) / 2;
-    return [start, point(x, start.y), point(x, end.y), end];
+}
+
+function appendHorizontalCorridorCandidates(/** @type {any} */ source, /** @type {any} */ target, /** @type {any} */ ctx, /** @type {any} */ back, /** @type {any} */ elemRect, /** @type {any} */ getSourceEndpoint, /** @type {any} */ pushCandidate) {
+  const baseCorridors = evaluateHorizontalCorridors(source, target, ctx, { elemRect });
+  const sideToTarget = back ? 'left' : 'right';
+  const targetFromSource = back ? 'right' : 'left';
+  const sideExitSrc = getSourceEndpoint(sideToTarget).start;
+  const sideEntryTgt = defaultPortCoord(target, targetFromSource, null);
+
+  for (const dir of /** @type {const} */ (['bottom', 'top'])) {
+    const baseY = baseCorridors[dir].y;
+    const vSrc = getSourceEndpoint(dir).start;
+    const vEnd = defaultPortCoord(target, dir, null);
+
+    // 4a. 垂直直出直入走廊（bottom->bottom 无标题穿越；top->top 穿越两侧标题带会被强惩罚）
+    const refinedV = evaluateHorizontalCorridors(source, target, ctx, { x1: vSrc.x, x2: vEnd.x, elemRect })[dir];
+    pushCandidate({
+      sourceSide: dir, targetSide: dir, corridor: dir, corridorY: refinedV.y,
+      routePattern: 'corridor-v', alignedParallel: false, start: vSrc, end: vEnd,
+      tiePriority: dir === 'bottom' ? 20 : 40,
+    }, [vSrc, point(vSrc.x, refinedV.y), point(vEnd.x, refinedV.y), vEnd], { skipFirstId: source.id, skipLastId: target.id });
+
+    // 4b. 侧出间隙爬升 -> 上/下走廊 -> 间隙下探 -> 侧入目标（零标题带穿越！）
+    const gapX1 = findSideGapX(source, sideToTarget, sideExitSrc.y, baseY, ctx);
+    const gapX2 = findSideGapX(target, targetFromSource, sideEntryTgt.y, baseY, ctx);
+    if (gapX1 !== null && gapX2 !== null) {
+      const refinedS = evaluateHorizontalCorridors(source, target, ctx, { x1: gapX1, x2: gapX2, elemRect })[dir];
+      const poly = [
+        sideExitSrc,
+        point(gapX1, sideExitSrc.y),
+        point(gapX1, refinedS.y),
+        point(gapX2, refinedS.y),
+        point(gapX2, sideEntryTgt.y),
+        sideEntryTgt,
+      ];
+      pushCandidate({
+        sourceSide: sideToTarget, targetSide: targetFromSource, corridor: dir,
+        corridorY: refinedS.y, corridorX1: gapX1, corridorX2: gapX2,
+        routePattern: 'corridor-side', alignedParallel: false, start: sideExitSrc, end: sideEntryTgt,
+        tiePriority: dir === 'top' ? 25 : 30,
+      }, poly, { skipFirstId: source.id, skipLastId: target.id });
+    }
+
+    // 4c. 混合走廊：一端侧出/侧入避标题，另一端直出/直入（单侧间隙受阻时兜底）
+    if (gapX1 !== null) {
+      const refinedHS = evaluateHorizontalCorridors(source, target, ctx, { x1: gapX1, x2: vEnd.x, elemRect })[dir];
+      const poly = [sideExitSrc, point(gapX1, sideExitSrc.y), point(gapX1, refinedHS.y), point(vEnd.x, refinedHS.y), vEnd];
+      pushCandidate({
+        sourceSide: sideToTarget, targetSide: dir, corridor: dir,
+        corridorY: refinedHS.y, corridorX1: gapX1,
+        routePattern: 'corridor-hybrid-s', alignedParallel: false, start: sideExitSrc, end: vEnd,
+        tiePriority: 35,
+      }, poly, { skipFirstId: source.id, skipLastId: target.id });
+    }
+    if (gapX2 !== null) {
+      const refinedHT = evaluateHorizontalCorridors(source, target, ctx, { x1: vSrc.x, x2: gapX2, elemRect })[dir];
+      const poly = [vSrc, point(vSrc.x, refinedHT.y), point(gapX2, refinedHT.y), point(gapX2, sideEntryTgt.y), sideEntryTgt];
+      pushCandidate({
+        sourceSide: dir, targetSide: targetFromSource, corridor: dir,
+        corridorY: refinedHT.y, corridorX2: gapX2,
+        routePattern: 'corridor-hybrid-t', alignedParallel: false, start: vSrc, end: sideEntryTgt,
+        tiePriority: 36,
+      }, poly, { skipFirstId: source.id, skipLastId: target.id });
+    }
   }
-  if (pattern === 'z-h') {
-    if (Math.abs(start.y - end.y) < 1) return [start, end];
-    const x = Number.isFinite(plan.midX) ? plan.midX : (start.x + end.x) / 2;
-    return [start, point(x, start.y), point(x, end.y), end];
-  }
-  if (pattern === 'straight-v') {
-    if (Math.abs(start.x - end.x) < 1) return [start, end];
-    const y = Number.isFinite(plan.midY) ? plan.midY : (start.y + end.y) / 2;
-    return [start, point(start.x, y), point(end.x, y), end];
-  }
-  if (pattern === 'z-v') {
-    if (Math.abs(start.x - end.x) < 1) return [start, end];
-    const y = Number.isFinite(plan.midY) ? plan.midY : (start.y + end.y) / 2;
-    return [start, point(start.x, y), point(end.x, y), end];
-  }
-  if (pattern === 'l-hv') {
-    return [start, point(end.x, start.y), end];
-  }
-  if (pattern === 'l-vh') {
-    return [start, point(start.x, end.y), end];
-  }
-  if (pattern === 'corridor-side' && Number.isFinite(plan.corridorY) && Number.isFinite(plan.corridorX1) && Number.isFinite(plan.corridorX2)) {
-    return [start, point(plan.corridorX1, start.y), point(plan.corridorX1, plan.corridorY), point(plan.corridorX2, plan.corridorY), point(plan.corridorX2, end.y), end];
-  }
-  if (pattern === 'corridor-hybrid-s' && Number.isFinite(plan.corridorY) && Number.isFinite(plan.corridorX1)) {
-    return [start, point(plan.corridorX1, start.y), point(plan.corridorX1, plan.corridorY), point(end.x, plan.corridorY), end];
-  }
-  if (pattern === 'corridor-hybrid-t' && Number.isFinite(plan.corridorY) && Number.isFinite(plan.corridorX2)) {
-    return [start, point(start.x, plan.corridorY), point(plan.corridorX2, plan.corridorY), point(plan.corridorX2, end.y), end];
-  }
-  if (pattern === 'corridor-v' || plan.corridor === 'top' || plan.corridor === 'bottom') {
-    const dir = plan.corridor ?? plan.sourceSide;
-    const baseY = Number.isFinite(plan.corridorY)
-      ? plan.corridorY
-      : (dir === 'top'
-          ? Math.min(source ? source.y - TITLE_BAND : start.y - TITLE_BAND, end.y - TITLE_BAND) - TOP_CORRIDOR_MARGIN
-          : Math.max(source ? source.y + source.h : start.y, end.y) + CORRIDOR_MARGIN);
-    return [start, point(start.x, baseY), point(end.x, baseY), end];
-  }
-  if (isHorizontalSide(plan.sourceSide) && isHorizontalSide(plan.targetSide)) {
-    const x = Number.isFinite(plan.midX) ? plan.midX : (start.x + end.x) / 2;
-    return Math.abs(start.y - end.y) < 1 ? [start, end] : [start, point(x, start.y), point(x, end.y), end];
-  }
-  const y = Number.isFinite(plan.midY) ? plan.midY : (start.y + end.y) / 2;
-  return Math.abs(start.x - end.x) < 1 ? [start, end] : [start, point(start.x, y), point(end.x, y), end];
 }
 
 function titleCrossingPenalty(/** @type {any} */ sourceSide, /** @type {any} */ targetSide, /** @type {any} */ routePattern) {
@@ -181,21 +201,12 @@ function titleCrossingPenalty(/** @type {any} */ sourceSide, /** @type {any} */ 
   return penalty;
 }
 
-function inBoardCrossSeverity(/** @type {any} */ exitSide, /** @type {any} */ leadLength, /** @type {any} */ source, /** @type {any} */ hasElemRect) {
-  if (!hasElemRect) return 0;
-  if (isVerticalSide(exitSide)) {
-    return leadLength > Math.max(260, source.h * 0.52) ? 1 : 0;
-  }
-  return leadLength > Math.max(260, source.w * 0.78) ? 1 : 0;
-}
-
 function compareCandidateScores(/** @type {any} */ a, /** @type {any} */ b) {
   if (a.collisions !== b.collisions) return a.collisions - b.collisions;
   if (a.titlePenalty !== b.titlePenalty) return a.titlePenalty - b.titlePenalty;
   if (a.corridorPrefRank !== b.corridorPrefRank) return a.corridorPrefRank - b.corridorPrefRank;
-  if (a.inBoardSeverity !== b.inBoardSeverity) return a.inBoardSeverity - b.inBoardSeverity;
-  const costA = a.totalBends * BEND_COST + a.totalLength;
-  const costB = b.totalBends * BEND_COST + b.totalLength;
+  const costA = a.totalBends * BEND_COST + a.totalLength + a.inBoardPenalty;
+  const costB = b.totalBends * BEND_COST + b.totalLength + b.inBoardPenalty;
   const costDiff = costA - costB;
   if (Math.abs(costDiff) > 1e-2) return costDiff;
   if (a.totalBends !== b.totalBends) return a.totalBends - b.totalBends;
@@ -246,6 +257,7 @@ function selectUnifiedRoutePlan(/** @type {any} */ source, /** @type {any} */ ta
       back: false,
       corridor: 'self',
       corridorY: undefined,
+      corridorX: undefined,
       corridorX1: undefined,
       corridorX2: undefined,
       midX: undefined,
@@ -311,7 +323,7 @@ function selectUnifiedRoutePlan(/** @type {any} */ source, /** @type {any} */ ta
       : 0;
     const inBoardLength = srcInfo.lead ? srcInfo.lead.length : 0;
     const leadBends = srcInfo.lead ? srcInfo.lead.corners.length : 0;
-    const inBoardSeverity = inBoardCrossSeverity(spec.sourceSide, inBoardLength, source, Boolean(elemRect));
+    const inBoardPenalty = elemRect ? inBoardLength * 0.5 : 0;
     candidates.push({
       ...spec,
       back: isHorizontalSide(spec.sourceSide) ? spec.sourceSide === 'left' : back,
@@ -320,7 +332,7 @@ function selectUnifiedRoutePlan(/** @type {any} */ source, /** @type {any} */ ta
       collisions,
       titlePenalty,
       corridorPrefRank,
-      inBoardSeverity,
+      inBoardPenalty,
       totalBends: leadBends + outerBends,
       totalLength: inBoardLength + outerLen,
       tieBreak: spec.tiePriority ?? tieCounter++,
@@ -432,69 +444,11 @@ function selectUnifiedRoutePlan(/** @type {any} */ source, /** @type {any} */ ta
     }
   }
 
-  // 4) 跨板绕行走廊候选（top / bottom：side->corridor->side、vertical->corridor->vertical、hybrid）
-  const baseCorridors = evaluateHorizontalCorridors(source, target, ctx, { elemRect });
-  const sideToTarget = back ? 'left' : 'right';
-  const targetFromSource = back ? 'right' : 'left';
-  const sideExitSrc = getSourceEndpoint(sideToTarget).start;
-  const sideEntryTgt = defaultPortCoord(target, targetFromSource, null);
-
-  for (const dir of /** @type {const} */ (['bottom', 'top'])) {
-    const baseY = baseCorridors[dir].y;
-    const vSrc = getSourceEndpoint(dir).start;
-    const vEnd = defaultPortCoord(target, dir, null);
-
-    // 4a. 垂直直出直入走廊（bottom->bottom 无标题穿越；top->top 穿越两侧标题带会被强惩罚）
-    const refinedV = evaluateHorizontalCorridors(source, target, ctx, { x1: vSrc.x, x2: vEnd.x, elemRect })[dir];
-    pushCandidate({
-      sourceSide: dir, targetSide: dir, corridor: dir, corridorY: refinedV.y,
-      routePattern: 'corridor-v', alignedParallel: false, start: vSrc, end: vEnd,
-      tiePriority: dir === 'bottom' ? 20 : 40,
-    }, [vSrc, point(vSrc.x, refinedV.y), point(vEnd.x, refinedV.y), vEnd], { excludeIds });
-
-    // 4b. 侧出间隙爬升 -> 上/下走廊 -> 间隙下探 -> 侧入目标（零标题带穿越！）
-    const gapX1 = findSideGapX(source, sideToTarget, sideExitSrc.y, baseY, ctx);
-    const gapX2 = findSideGapX(target, targetFromSource, sideEntryTgt.y, baseY, ctx);
-    if (gapX1 !== null && gapX2 !== null) {
-      const refinedS = evaluateHorizontalCorridors(source, target, ctx, { x1: gapX1, x2: gapX2, elemRect })[dir];
-      const poly = [
-        sideExitSrc,
-        point(gapX1, sideExitSrc.y),
-        point(gapX1, refinedS.y),
-        point(gapX2, refinedS.y),
-        point(gapX2, sideEntryTgt.y),
-        sideEntryTgt,
-      ];
-      pushCandidate({
-        sourceSide: sideToTarget, targetSide: targetFromSource, corridor: dir,
-        corridorY: refinedS.y, corridorX1: gapX1, corridorX2: gapX2,
-        routePattern: 'corridor-side', alignedParallel: false, start: sideExitSrc, end: sideEntryTgt,
-        tiePriority: dir === 'top' ? 25 : 30,
-      }, poly, { skipFirstId: source.id, skipLastId: target.id });
-    }
-
-    // 4c. 混合走廊：一端侧出/侧入避标题，另一端直出/直入（单侧间隙受阻时兜底）
-    if (gapX1 !== null) {
-      const refinedHS = evaluateHorizontalCorridors(source, target, ctx, { x1: gapX1, x2: vEnd.x, elemRect })[dir];
-      const poly = [sideExitSrc, point(gapX1, sideExitSrc.y), point(gapX1, refinedHS.y), point(vEnd.x, refinedHS.y), vEnd];
-      pushCandidate({
-        sourceSide: sideToTarget, targetSide: dir, corridor: dir,
-        corridorY: refinedHS.y, corridorX1: gapX1,
-        routePattern: 'corridor-hybrid-s', alignedParallel: false, start: sideExitSrc, end: vEnd,
-        tiePriority: 35,
-      }, poly, { skipFirstId: source.id, skipLastId: target.id });
-    }
-    if (gapX2 !== null) {
-      const refinedHT = evaluateHorizontalCorridors(source, target, ctx, { x1: vSrc.x, x2: gapX2, elemRect })[dir];
-      const poly = [vSrc, point(vSrc.x, refinedHT.y), point(gapX2, refinedHT.y), point(gapX2, sideEntryTgt.y), sideEntryTgt];
-      pushCandidate({
-        sourceSide: dir, targetSide: targetFromSource, corridor: dir,
-        corridorY: refinedHT.y, corridorX2: gapX2,
-        routePattern: 'corridor-hybrid-t', alignedParallel: false, start: vSrc, end: sideEntryTgt,
-        tiePriority: 36,
-      }, poly, { skipFirstId: source.id, skipLastId: target.id });
-    }
+  // 4) 跨板绕行走廊候选（纵向同列 left/right 外垂直走廊 + 上/下水平走廊）
+  if (sameVertBand) {
+    appendVerticalCorridorCandidates(source, target, ctx, elemRect, getSourceEndpoint, pushCandidate);
   }
+  appendHorizontalCorridorCandidates(source, target, ctx, back, elemRect, getSourceEndpoint, pushCandidate);
 
   candidates.sort(compareCandidateScores);
   return candidates[0];
@@ -510,6 +464,7 @@ export function edgeEndpoints(/** @type {any} */ source, /** @type {any} */ targ
     targetSide: plan.targetSide,
     corridor: plan.corridor,
     corridorY: plan.corridorY,
+    corridorX: plan.corridorX,
     corridorX1: plan.corridorX1,
     corridorX2: plan.corridorX2,
     routePattern: plan.routePattern,
@@ -524,7 +479,8 @@ function computeEndpointItem(/** @type {any} */ edge, /** @type {any} */ idx, /*
   const isBidirectional = (pairDirections.get(pairKey)?.size ?? 0) > 1;
   let preferCorridor = null;
   if (isBidirectional && pairCorridorUsed.has(pairKey)) {
-    preferCorridor = pairCorridorUsed.get(pairKey) === 'top' ? 'bottom' : 'top';
+    const used = pairCorridorUsed.get(pairKey);
+    preferCorridor = used === 'top' ? 'bottom' : (used === 'bottom' ? 'top' : (used === 'left' ? 'right' : 'left'));
   }
 
   const plan = selectUnifiedRoutePlan(source, target, ctx, {
@@ -534,7 +490,7 @@ function computeEndpointItem(/** @type {any} */ edge, /** @type {any} */ idx, /*
     preferCorridor,
     alignParallel,
   });
-  if (isBidirectional && (plan.corridor === 'top' || plan.corridor === 'bottom') && !pairCorridorUsed.has(pairKey)) {
+  if (isBidirectional && (plan.corridor === 'top' || plan.corridor === 'bottom' || plan.corridor === 'left' || plan.corridor === 'right') && !pairCorridorUsed.has(pairKey)) {
     pairCorridorUsed.set(pairKey, plan.corridor);
   }
 
@@ -550,6 +506,7 @@ function computeEndpointItem(/** @type {any} */ edge, /** @type {any} */ idx, /*
     targetSide: plan.targetSide,
     corridor: plan.corridor,
     corridorY: plan.corridorY,
+    corridorX: plan.corridorX,
     corridorX1: plan.corridorX1,
     corridorX2: plan.corridorX2,
     midX: plan.midX,
@@ -607,7 +564,7 @@ function makeRoute(/** @type {any} */ polyline, /** @type {any} */ mode, /** @ty
 export function previewEdge(/** @type {any} */ params) {
   const {
     from, to, edge, start, end, source, target, back,
-    sourceSide, targetSide, corridor, corridorY, corridorX1, corridorX2,
+    sourceSide, targetSide, corridor, corridorY, corridorX, corridorX1, corridorX2,
     midX, midY, routePattern,
   } = params;
   const fromId = from ?? edge?.from ?? source?.id;
@@ -621,6 +578,7 @@ export function previewEdge(/** @type {any} */ params) {
     targetSide: tSide,
     corridor: isSelf ? 'self' : (corridor ?? null),
     corridorY,
+    corridorX,
     corridorX1,
     corridorX2,
     midX,
@@ -634,7 +592,7 @@ export function previewEdge(/** @type {any} */ params) {
 function routeEdgeWithContext(/** @type {any} */ params, /** @type {any} */ ctx) {
   const {
     from, to, start, end, back = end.x < start.x,
-    sourceSide, targetSide, corridor = null, corridorY, corridorX1, corridorX2,
+    sourceSide, targetSide, corridor = null, corridorY, corridorX, corridorX1, corridorX2,
     midX, midY, routePattern,
   } = params;
   const source = ctx.byId.get(from);
@@ -652,20 +610,31 @@ function routeEdgeWithContext(/** @type {any} */ params, /** @type {any} */ ctx)
   // 1) 优先按统一选型确定的 routePattern 构建并校验零碰撞
   if (routePattern && routePattern !== 'self') {
     const poly = buildPatternPolyline(
-      { sourceSide: sSide, targetSide: tSide, corridor, corridorY, corridorX1, corridorX2, midX, midY, routePattern },
+      { sourceSide: sSide, targetSide: tSide, corridor, corridorY, corridorX, corridorX1, corridorX2, midX, midY, routePattern },
       start, end, source, target,
     );
     const hitOpts = (routePattern === 'corridor-side' || routePattern === 'corridor-hybrid-s' ||
-      routePattern === 'corridor-hybrid-t' || routePattern === 'l-hv' || routePattern === 'l-vh')
+      routePattern === 'corridor-hybrid-t' || routePattern === 'corridor-v' ||
+      routePattern === 'corridor-h' || routePattern === 'l-hv' || routePattern === 'l-vh')
       ? { skipFirstId: from, skipLastId: to }
       : { excludeIds };
     if (!polylineHitsSpatialIndex(ctx.index, poly, CLEARANCE, hitOpts)) {
-      const mode = corridor === 'top' || corridor === 'bottom' ? 'corridor' : 'default';
+      const mode = (corridor === 'top' || corridor === 'bottom' || corridor === 'left' || corridor === 'right') ? 'corridor' : 'default';
       return makeRoute(poly, mode, targetDir);
     }
   }
 
   // 2) 直接调用 routeEdge（未传 routePattern）或端口分散后重新校验常用结构化模式
+  if ((corridor === 'left' || corridor === 'right' || (sSide === tSide && isHorizontalSide(sSide))) && source && target) {
+    const dir = corridor ?? sSide;
+    const baseX = Number.isFinite(corridorX)
+      ? corridorX
+      : (dir === 'left' ? Math.min(source.x, target.x) - CORRIDOR_MARGIN : Math.max(source.x + source.w, target.x + target.w) + CORRIDOR_MARGIN);
+    const poly = [start, point(baseX, start.y), point(baseX, end.y), end];
+    if (!polylineHitsSpatialIndex(ctx.index, poly, CLEARANCE, { skipFirstId: from, skipLastId: to })) {
+      return makeRoute(poly, 'corridor', targetDir);
+    }
+  }
   if (corridor === 'top' || corridor === 'bottom' || (sSide === tSide && isVerticalSide(sSide))) {
     const dir = corridor ?? sSide;
     const baseY = Number.isFinite(corridorY)
@@ -684,7 +653,7 @@ function routeEdgeWithContext(/** @type {any} */ params, /** @type {any} */ ctx)
       }
     }
     const poly = [start, point(start.x, baseY), point(end.x, baseY), end];
-    if (!polylineHitsSpatialIndex(ctx.index, poly, CLEARANCE, { excludeIds })) {
+    if (!polylineHitsSpatialIndex(ctx.index, poly, CLEARANCE, { skipFirstId: from, skipLastId: to })) {
       return makeRoute(poly, 'corridor', targetDir);
     }
   }
