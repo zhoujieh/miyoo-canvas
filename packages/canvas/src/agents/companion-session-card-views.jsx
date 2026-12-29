@@ -76,12 +76,11 @@ export function CompanionSessionTurnsView(/** @type {any} */ {
                 data-highlighted={highlighted || undefined}
               >
                 {userMessages.map((/** @type {any} */ msg, /** @type {number} */ idx) => (
-                  <ChatMessage
-                    key={msg.id || `u-${idx}`}
-                    sender="user"
-                    metadata={tsLabel ? <ChatMessageMetadata timestamp={tsLabel} /> : undefined}
-                  >
-                    <ChatMessageBubble data-bubble-tone="user">
+                  <ChatMessage key={msg.id || `u-${idx}`} sender="user">
+                    <ChatMessageBubble
+                      data-bubble-tone="user"
+                      metadata={tsLabel ? <ChatMessageMetadata timestamp={tsLabel} /> : undefined}
+                    >
                       {formatUserBubbleText(msg.text, { currentSceneId: sceneId })}
                     </ChatMessageBubble>
                   </ChatMessage>
@@ -95,11 +94,7 @@ export function CompanionSessionTurnsView(/** @type {any} */ {
                   >
                     {toolCalls.length > 0 && <ChatToolCalls calls={/** @type {any} */ (toolCalls)} />}
                     {assistantText && (
-                      <ChatMessageBubble
-                        variant="ghost"
-                        width="100%"
-                        data-bubble-tone={presentation.tone}
-                      >
+                      <div className="csc-assistant-body" data-bubble-tone={presentation.tone}>
                         {presentation.isError ? (
                           <div className="csc-error-notice" role="status" data-testid="csc-error-notice">
                             <Glyph name="Info" size={14} className="csc-error-notice-icon" />
@@ -107,13 +102,19 @@ export function CompanionSessionTurnsView(/** @type {any} */ {
                           </div>
                         ) : (
                           <>
-                            <Markdown density="compact" contentWidth="100%" isStreaming={shouldAnimateStream}>
+                            <Markdown
+                              density="compact"
+                              contentWidth="100%"
+                              headingLevelStart={4}
+                              autolink="gfm"
+                              isStreaming={shouldAnimateStream}
+                            >
                               {assistantText}
                             </Markdown>
                             {typeof renderInlineChips === 'function' ? renderInlineChips(assistantText) : null}
                           </>
                         )}
-                      </ChatMessageBubble>
+                      </div>
                     )}
                   </ChatMessage>
                 )}

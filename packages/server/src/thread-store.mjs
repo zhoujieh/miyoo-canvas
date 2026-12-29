@@ -135,8 +135,16 @@ const RECOVERABLE_OFFLINE_REASONS = new Set([
 ]);
 
 /** @param {unknown} value @param {number} [maxLen] */
+/** @param {unknown} value @param {number} [maxLen] */
 function cleanInlineText(value, maxLen = 2000) {
   const cleaned = String(value ?? '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return '';
+  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 1)}…` : cleaned;
+}
+
+/** @param {unknown} value @param {number} [maxLen] */
+export function cleanMultilineMarkdown(value, maxLen = 16000) {
+  const cleaned = String(value ?? '').replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]+/g, '').replace(/\n{3,}/g, '\n\n').trim();
   if (!cleaned) return '';
   return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 1)}…` : cleaned;
 }
@@ -272,21 +280,26 @@ export function sliceIncrementalMessages(messages = [], cursorBefore = null) {
 
 const NOISE_KINDS = new Set(['tool', 'tool_call', 'tool_use', 'tool_result', 'system', 'thinking', 'reasoning', 'status']);
 
-/**
- * 仅从当前轮次增量切片 `(cursorBefore .. latest]` 中提取助手最终回复摘要。
- * @param {any[]} [deltaMessages]
- * @param {number} [maxLen]
- */
-export function extractTurnReplyExcerpt(deltaMessages = [], maxLen = 400) {
+/** @param {any[]} deltaMessages @param {(v: unknown, m: number) => string} cleaner @param {number} maxLen */
+function findLastAssistantReply(deltaMessages, cleaner, maxLen) {
   const list = Array.isArray(deltaMessages) ? deltaMessages : [];
   for (let i = list.length - 1; i >= 0; i -= 1) {
     const msg = list[i];
-    if (!msg || NOISE_KINDS.has(msg.kind)) continue;
-    if (msg.role && msg.role !== 'assistant') continue;
-    const text = cleanInlineText(msg.text, maxLen);
+    if (!msg || NOISE_KINDS.has(msg.kind) || (msg.role && msg.role !== 'assistant')) continue;
+    const text = cleaner(msg.text, maxLen);
     if (text) return text;
   }
   return '';
+}
+
+/** @param {any[]} [deltaMessages] @param {number} [maxLen] */
+export function extractTurnReplyExcerpt(deltaMessages = [], maxLen = 400) {
+  return findLastAssistantReply(deltaMessages, cleanInlineText, maxLen);
+}
+
+/** @param {any[]} [deltaMessages] @param {number} [maxLen] */
+export function extractTurnReplyMarkdown(deltaMessages = [], maxLen = 16000) {
+  return findLastAssistantReply(deltaMessages, cleanMultilineMarkdown, maxLen);
 }
 
 /**
@@ -317,7 +330,11 @@ export async function saveThreadTurn({ projectDir, profileDir, projectId = null,
     cursorBefore: turn.cursorBefore !== undefined ? turn.cursorBefore : (existingPayload?.cursorBefore ?? null),
     cursorAfter: turn.cursorAfter !== undefined ? turn.cursorAfter : (existingPayload?.cursorAfter ?? null),
     messages: Array.isArray(turn.messages)
-      ? turn.messages.slice(-100)
+      ? turn.messages.slice(-100).map(msg => (
+        isObject(msg) && typeof msg.text === 'string'
+          ? { ...msg, text: cleanMultilineMarkdown(msg.text, 16000) }
+          : msg
+      ))
       : (Array.isArray(existingPayload?.messages) ? existingPayload.messages : []),
     replyExcerpt: cleanInlineText(turn.replyExcerpt ?? existingPayload?.replyExcerpt ?? '', 600),
     status: turn.status ?? existingPayload?.status ?? 'replied',

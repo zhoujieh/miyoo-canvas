@@ -7,8 +7,25 @@ import {
 import { isAskVisibleForScene } from './companion-stream-store.mjs';
 
 const EMPTY = /** @type {readonly any[]} */ (Object.freeze([]));
+const NOISE_MESSAGE_KINDS = new Set(['tool', 'tool_call', 'tool_use', 'tool_result', 'system', 'thinking', 'reasoning', 'status']);
 export const ERROR_TURN_STATUSES = new Set(['error', 'failed', 'returned', 'rejected', 'delivery_failed', 'cancelled', 'timeout']);
 export const TERMINAL_TURN_STATUSES = new Set(['replied', 'done', ...ERROR_TURN_STATUSES]);
+
+/**
+ * 从 `turn.messages` 倒序取最新一条非噪音 `assistant` 消息的完整多行正文。
+ * @param {any} turn
+ * @returns {string}
+ */
+export function extractAssistantMessageText(turn) {
+  const messages = Array.isArray(turn?.messages) ? turn.messages : EMPTY;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = messages[i];
+    if (!msg || NOISE_MESSAGE_KINDS.has(msg.kind)) continue;
+    if (msg.role && msg.role !== 'assistant') continue;
+    if (typeof msg.text === 'string' && msg.text.trim()) return msg.text;
+  }
+  return '';
+}
 
 /**
  * @typedef {object} SessionCardUiState
@@ -124,14 +141,17 @@ export function reduceSessionCardUi(state, action) {
 export function resolveTurnPresentation(turn, /** @type {any} */ stream = null) {
   const isTurnTerminal = TERMINAL_TURN_STATUSES.has(turn?.status);
   const isStreaming = !isTurnTerminal && stream?.status === 'streaming';
-  const rawAssistantText = (isTurnTerminal ? (turn?.replyExcerpt || stream?.text) : (stream?.text || turn?.replyExcerpt)) || turn?.systemNotice || '';
+  const assistantMsgText = extractAssistantMessageText(turn);
+  const rawAssistantText = (isTurnTerminal
+    ? (assistantMsgText || turn?.replyExcerpt || stream?.text)
+    : (stream?.text || assistantMsgText || turn?.replyExcerpt)) || turn?.systemNotice || '';
   const hasErrorStatus = ERROR_TURN_STATUSES.has(turn?.status) || ERROR_TURN_STATUSES.has(stream?.status);
   const hasExplicitError = Boolean(turn?.errorMessage || turn?.errorReason);
   const hasSystemNoticeError = Boolean(turn?.systemNotice && SYSTEM_NOTICE_ERROR_RE.test(turn.systemNotice));
   const trimmedAssistant = rawAssistantText.trim();
   const hasReturnTemplatePrefix = Boolean(trimmedAssistant && SYSTEM_RETURN_PREFIX_RE.test(trimmedAssistant));
   const isError = !isStreaming && (hasErrorStatus || hasExplicitError || hasSystemNoticeError || hasReturnTemplatePrefix);
-  const isSystemNotice = !isStreaming && !isError && Boolean(turn?.systemNotice && !stream?.text && !turn?.replyExcerpt);
+  const isSystemNotice = !isStreaming && !isError && Boolean(turn?.systemNotice && !stream?.text && !assistantMsgText && !turn?.replyExcerpt);
   const tone = isError ? 'error' : isSystemNotice ? 'system' : 'assistant';
   const status = isStreaming ? 'sending' : (isError || isSystemNotice ? undefined : (!isTurnTerminal && (turn?.status === 'running' || stream?.status === 'running') ? 'sending' : 'delivered'));
   const assistantText = isError
@@ -168,7 +188,7 @@ export function extractToolCalls(turn, stream) {
   const isWaitingForFirstChunk = !isTerminal
     && (turn?.status === 'running' || stream?.status === 'running' || stream?.status === 'streaming')
     && calls.length === 0
-    && !(stream?.text || turn?.replyExcerpt || turn?.systemNotice);
+    && !(stream?.text || extractAssistantMessageText(turn) || turn?.replyExcerpt || turn?.systemNotice);
   if (isWaitingForFirstChunk) {
     calls.push({
       key: `pending-reply-${turn?.turnId ?? 'live'}`,

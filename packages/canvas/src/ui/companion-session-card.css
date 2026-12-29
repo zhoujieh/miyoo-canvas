@@ -58,6 +58,10 @@
   flex-direction: column;
   gap: var(--spacing-xs);
 }
+.csc-assistant-body {
+  inline-size: 100%;
+  min-inline-size: 0;
+}
 .csc-error-notice {
   display: inline-flex;
   align-items: flex-start;

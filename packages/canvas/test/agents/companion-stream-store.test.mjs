@@ -196,3 +196,47 @@ test('[业务] companion-stream-store：SSE 终态丢失后快照同步退出转
   store.applyThreadStreamEvent({ turnId: 'turn_fail', sceneGroupId: 'scene-1', status: 'delivery_failed', text: '投递失败' });
   assert.equal(store.getSnapshot().streamingByTurn.turn_fail, undefined);
 });
+
+test('[业务] companion-stream-store (#330)：收到仅含助手增量的 delta 时保留既有用户气泡并同步多行正文', () => {
+  const store = createCompanionStreamStore({
+    scheduleFrame: cb => { cb(); return 1; },
+    cancelFrame: () => {},
+  });
+
+  // 初始 running 轮次包含用户消息气泡
+  store.upsertSceneTurns('scene-md', [{
+    turnId: 'turn_md_1',
+    status: 'running',
+    replyExcerpt: '',
+    messages: [{ id: 'u-1', role: 'user', kind: 'message', text: '总结一下改动' }],
+    createdAt: '2026-12-29T00:00:00.000Z',
+  }]);
+
+  // 1) 流式 delta 仅含助手增量，不得覆盖丢失用户气泡
+  const streamingMd = '结论如下：\n\n- **第一点**：保留换行\n- **第二点**：对齐排版';
+  store.applyThreadStreamEvent({
+    turnId: 'turn_md_1',
+    sceneGroupId: 'scene-md',
+    status: 'streaming',
+    text: streamingMd,
+    delta: [{ id: 'a-1', role: 'assistant', kind: 'message', text: '- **第一点**：保留换行' }],
+  });
+
+  let turn = store.getSnapshot().turnsByScene['scene-md'][0];
+  assert.equal(turn.messages.filter(m => m.role === 'user').length, 1, '不得丢失既有用户消息气泡');
+  assert.equal(turn.messages.find(m => m.role === 'user').text, '总结一下改动');
+  assert.equal(turn.messages.find(m => m.role === 'assistant').text, streamingMd, '助手消息须同步完整多行正文');
+
+  // 2) 终态未携带 delta 时仍保留用户气泡并更新完整多行助手正文
+  const finalMd = `${streamingMd}\n- **第三点**：\`code\``;
+  store.applyThreadStreamEvent({
+    turnId: 'turn_md_1',
+    sceneGroupId: 'scene-md',
+    status: 'replied',
+    text: finalMd,
+  });
+
+  turn = store.getSnapshot().turnsByScene['scene-md'][0];
+  assert.equal(turn.messages.filter(m => m.role === 'user').length, 1, '终态后仍须保留用户消息气泡');
+  assert.equal(turn.messages.find(m => m.role === 'assistant').text, finalMd);
+});

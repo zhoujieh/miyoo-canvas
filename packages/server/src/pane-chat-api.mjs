@@ -10,7 +10,7 @@ import { readAllDeliveryReceipts, resolveHostAdapter } from './host-wakeup.mjs';
 import { defaultOrcaDirectManager, dispatchWithMode, normalizeDeliveryMode } from './orca-direct.mjs';
 import { expectedOrcaAgentId } from './runtime-utils.mjs';
 import { readPaneSessionDelta as readSessionDelta } from './pane-chat-slicer.mjs';
-import { extractTurnReplyExcerpt, saveThreadTurn } from './thread-store.mjs';
+import { cleanMultilineMarkdown, extractTurnReplyMarkdown, saveThreadTurn } from './thread-store.mjs';
 import { resolveDispatchRouting } from './wakeup-message.mjs';
 
 export const PANE_THREAD_KEY_RE = /^@pane:(component-library|requirement-board)$/;
@@ -339,7 +339,7 @@ function startPaneReplyWatcher(params) {
           gotSlice = true;
           ctx.anchoredCursor = obs.cursorAfter ?? ctx.anchoredCursor;
           accMessages = Array.isArray(obs.turnMessages) ? obs.turnMessages : [...accMessages, ...obs.deltaMessages];
-          const text = extractTurnReplyExcerpt(accMessages, 4000);
+          const text = extractTurnReplyMarkdown(accMessages, 16000);
           if (text !== lastText) {
             lastText = text;
             await persistAndEmitPaneTurn(ctx, { status: 'streaming', text, delta: obs.deltaMessages });
@@ -366,7 +366,7 @@ function startPaneReplyWatcher(params) {
         accMessages = [...accMessages, ...obs.deltaMessages];
       }
       const finalText = ok
-        ? (extractTurnReplyExcerpt(accMessages, 4000) || lastText || String(waitRes?.summary ?? '').trim())
+        ? (extractTurnReplyMarkdown(accMessages, 16000) || lastText || cleanMultilineMarkdown(waitRes?.summary ?? '', 16000))
         : (String(waitRes?.message ?? '').trim() || '发送超时或执行失败，请重试');
       await persistAndEmitPaneTurn(ctx, { status: ok ? 'replied' : 'failed', text: finalText, includeUser: true });
     } catch (error) {
