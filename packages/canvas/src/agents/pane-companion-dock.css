@@ -28,7 +28,7 @@
   flex-direction: column;
   inline-size: 100%;
   max-inline-size: 560px;
-  max-block-size: min(50vh, 400px);
+  max-block-size: min(52vh, 420px);
   background: var(--colors-surface);
   overflow: hidden;
 }
@@ -55,9 +55,15 @@
 .pane-dock-card-body {
   display: flex;
   flex-direction: column;
-  flex: 1 1 0;
+  flex: 1 1 auto;
   min-block-size: 0;
   overflow: hidden;
+}
+
+.pane-dock-card-body .companion-session-card.csc-root {
+  min-block-size: 0;
+  max-block-size: 100%;
+  flex: 1 1 auto;
 }
 
 .pane-dock-capsule-wrap {

@@ -503,3 +503,114 @@ test('POST /api/threads (#301): 默认走 steer、显式 enqueue 仍尊重，且
   }
   assert.deepEqual(modes, ['steer', 'enqueue']);
 });
+
+test('POST /api/threads (#320): sendToBot 提取嵌套 receipt/mutation requestId 并正常启动回复监听推送 replied', async t => {
+  const { createOrcaHostAdapter } = await import('../src/host-wakeup.mjs');
+  const ws = await createTempWorkspace();
+  t.after(() => rm(ws.root, { recursive: true, force: true }));
+
+  const BOT_ID = '36ca9738-6d26-4889-b010-55084598b9a2';
+  const BOT_SESSION_ID = 'orca_session_id:bot-home-nested-320';
+  const cases = [
+    { label: 'receipt.requestId', requestId: 'req-bot-nested-1', result: { status: 'accepted', receipt: { requestId: 'req-bot-nested-1' } } },
+    { label: 'mutation.requestId', requestId: 'req-bot-nested-2', result: { status: 'accepted', mutation: { requestId: 'req-bot-nested-2' } } },
+  ];
+
+  for (const tc of cases) {
+    /** @type {any[]} */
+    const streamed = [];
+    let sentPrompt = '';
+    const waitedRequestIds = [];
+    const sessionMessages = [];
+
+    const execFileImpl = async (_bin, args) => {
+      if (args[0] === 'bot' && args[1] === 'list') {
+        return {
+          stdout: JSON.stringify({
+            ok: true,
+            result: { bots: [{ id: BOT_ID, name: 'WEGO', status: 'available' }] },
+          }),
+          stderr: '',
+        };
+      }
+      if (args[0] === 'bot' && args[1] === 'chats') {
+        return {
+          stdout: JSON.stringify({
+            ok: true,
+            result: { chats: [{ id: BOT_SESSION_ID, home: true, homeOf: 'owner' }] },
+          }),
+          stderr: '',
+        };
+      }
+      if (args[0] === 'bot' && args[1] === 'tools') {
+        return {
+          stdout: JSON.stringify({ ok: true, result: { tools: [{ name: 'miyoo-canvas' }] } }),
+          stderr: '',
+        };
+      }
+      if (args[0] === 'agent' && args[1] === 'send') {
+        sentPrompt = args[3];
+        sessionMessages.push({ id: `u-${tc.requestId}`, role: 'user', text: sentPrompt });
+        sessionMessages.push({ id: `a-${tc.requestId}`, role: 'assistant', text: `嵌套回执回复 (${tc.label})` });
+        return {
+          stdout: JSON.stringify({ ok: true, result: tc.result }),
+          stderr: '',
+        };
+      }
+      if (args[0] === 'agent' && args[1] === 'wait') {
+        waitedRequestIds.push(args[2]);
+        return {
+          stdout: JSON.stringify({ ok: true, result: { state: 'done', summary: `摘要 (${tc.label})` } }),
+          stderr: '',
+        };
+      }
+      if (args[0] === 'agent' && args[1] === 'read') {
+        return {
+          stdout: JSON.stringify({ ok: true, result: { messages: sessionMessages } }),
+          stderr: '',
+        };
+      }
+      throw new Error(`unexpected cli args: ${args.join(' ')}`);
+    };
+
+    const hostAdapter = createOrcaHostAdapter({ execFileImpl });
+    const directRes = await hostAdapter.sendToBot({ botId: BOT_ID, sessionId: BOT_SESSION_ID, text: 'hi' });
+    assert.equal(directRes.ok, true, tc.label);
+    assert.equal(directRes.requestId, tc.requestId, `${tc.label}: sendToBot 必须提取嵌套 requestId`);
+
+    // 清理上一轮直连消息，重新走完整的 POST /api/threads 链路
+    sessionMessages.length = 0;
+    waitedRequestIds.length = 0;
+    const rt = makeFakeRt(ws.descDir, { agents: [], onStream: ev => streamed.push(ev) });
+    const postRes = await handleV14ProjectRoute(
+      makeFakeRequest('POST', '/api/threads'),
+      '/api/threads',
+      {
+        origin: ORIGIN,
+        meta: { projectDir: ws.projectDir, projectId: 'proj-320' },
+        rt,
+        profileDir: ws.profileDir,
+        miyooHomeDir: ws.miyooHomeDir,
+        isPublicReview: false,
+        hostAdapter,
+        directManager: {
+          captureSessionCursor: async () => ({ count: 0, lastId: null, lastFingerprint: null }),
+        },
+        readJsonBody: async () => ({
+          threadKey: '@pane:component-library',
+          displayText: `绑定并接入组件库 (${tc.label})`,
+          targetBotId: BOT_ID,
+        }),
+      },
+    );
+
+    assert.equal(postRes.status, 200, tc.label);
+    assert.equal(postRes.body.requestId, tc.requestId, tc.label);
+    await new Promise(resolve => setTimeout(resolve, 60));
+
+    assert.deepEqual(waitedRequestIds, [tc.requestId], `${tc.label}: startPaneReplyWatcher 应启动 waitForRequest`);
+    const replied = streamed.find(ev => ev.status === 'replied');
+    assert.ok(replied, `${tc.label}: 应推送 replied 终态`);
+    assert.equal(replied.text, `嵌套回执回复 (${tc.label})`, tc.label);
+  }
+});

@@ -1,5 +1,5 @@
 // @ts-check
-import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
 import { requestJsonResponse } from '../lib/request-json.mjs';
 import { ESCAPE_PRIORITIES, WORKSPACE_COMMANDS } from '../workspace/workspace-store.mjs';
 import { IconButton as RawIconButton, Tooltip as RawTooltip } from '../ui/controls';
@@ -93,7 +93,7 @@ export function resolvePaneDockSubmitTarget({ launchedAgentId = null, options = 
 }
 
 /** @param {any} params */
-function usePaneDockLifecycle({ threadKey, isPublicReview, canCollaborateAgent, promptVoiceResult, commandBus, expanded, turnsLength, quickPrompt, dispatch, sendDirect, dockRef, store }) {
+function usePaneDockLifecycle({ threadKey, isPublicReview, canCollaborateAgent, promptVoiceResult, commandBus, expanded, quickPrompt, dispatch, sendDirect, dockRef, capsuleWrapRef, store }) {
   const lastVoiceNonceRef = useRef(0);
   const lastQuickNonceRef = useRef(0);
 
@@ -126,36 +126,22 @@ function usePaneDockLifecycle({ threadKey, isPublicReview, canCollaborateAgent, 
       lastQuickNonceRef.current = quickPrompt.nonce;
       if (typeof quickPrompt.text === 'string' && quickPrompt.text.trim()) void sendDirect(quickPrompt.text);
     }
-    const el = dockRef.current;
-    if (!el || typeof ResizeObserver !== 'function') return undefined;
+    const rootEl = dockRef.current;
+    const capsuleEl = capsuleWrapRef.current;
+    if (!rootEl || !capsuleEl || typeof ResizeObserver !== 'function') return undefined;
     const update = () => {
-      const height = Math.ceil(el.offsetHeight || 84);
-      el.parentElement?.style.setProperty('--pane-dock-height', `${height}px`);
+      const capsuleHeight = Math.ceil(capsuleEl.offsetHeight || 56);
+      rootEl.parentElement?.style.setProperty('--pane-dock-height', `${capsuleHeight + 36}px`);
     };
     update();
     const ro = new ResizeObserver(update);
-    ro.observe(el);
+    ro.observe(capsuleEl);
     return () => ro.disconnect();
-  }, [dockRef, expanded, turnsLength, quickPrompt, sendDirect]);
+  }, [dockRef, capsuleWrapRef, quickPrompt, sendDirect]);
 }
 
 /** @param {any} props */
-function PaneDockExpandedCard({ threadKey, title, agents, activeSession, launchState, storage, canCollaborateAgent, voice, promptVoiceResult, activeSelectedBot, onSelectBot, onSelectSession, sendDirect, renderInlineChips, store, onCollapse }) {
-  const cardVoicePrefix = paneCardVoiceCapturePrefix(threadKey);
-  const [cardText, setCardText] = useState('');
-  const [cardSyncKey, setCardSyncKey] = useState(0);
-  const handleChangeCardText = useCallback((/** @type {string} */ next) => setCardText(next), []);
-  const handleVoiceSyncCardText = useCallback((/** @type {string} */ next) => {
-    setCardText(next);
-    setCardSyncKey(k => k + 1);
-  }, []);
-  const cardVoiceField = useInlineVoiceField({
-    voice, captureIdPrefix: cardVoicePrefix, targetKind: 'prompt', sceneTabId: threadKey,
-    text: cardText, onChangeText: handleVoiceSyncCardText,
-  });
-  const scopedCardVoice = promptVoiceResult && typeof promptVoiceResult.captureId === 'string' && promptVoiceResult.captureId.startsWith(cardVoicePrefix)
-    ? promptVoiceResult
-    : null;
+export function PaneDockExpandedCard({ threadKey, title, agents, activeSession, launchState, storage, canCollaborateAgent, activeSelectedBot, onSelectBot, onSelectSession, renderInlineChips, store, onCollapse }) {
   return (
     <div className="pane-dock-card" data-testid={`pane-companion-card-${threadKey}`}>
       <div className="pane-dock-card-head">
@@ -168,17 +154,8 @@ function PaneDockExpandedCard({ threadKey, title, agents, activeSession, launchS
         <CompanionSessionCard
           sceneId={threadKey} sceneTitle={title} agents={agents} activeSession={activeSession} launchState={launchState}
           storage={storage} canCollaborateAgent={canCollaborateAgent}
-          voice={voice} captureIdPrefix={cardVoicePrefix}
-          voiceVisible={Boolean(voice?.availability?.visible)}
-          voicePhase={cardVoiceField.voicePhase}
-          voiceElapsedMs={voice?.state?.elapsedMs ?? 0}
-          promptVoiceResult={scopedCardVoice}
-          onToggleVoice={voice ? cardVoiceField.toggleVoice : null}
-          initialFollowUpText={cardText}
-          initialFollowUpKey={`${threadKey}:${cardSyncKey}`}
-          onChangeFollowUpText={handleChangeCardText}
           selectedBot={activeSelectedBot} onSelectBot={onSelectBot} onSelectSession={onSelectSession}
-          onSendFollowUp={(/** @type {string} */ followUp) => sendDirect(followUp)} renderInlineChips={renderInlineChips} store={store}
+          onSendFollowUp={null} renderInlineChips={renderInlineChips} store={store}
         />
       </div>
     </div>
@@ -202,6 +179,7 @@ export function PaneCompanionDock({
   const pendingSubmitRef = useRef(/** @type {string | null} */ (null));
   const lastFailedSubmitRef = useRef(/** @type {{ value: string, options: any } | null} */ (null));
   const dockRef = useRef(/** @type {HTMLDivElement | null} */ (null));
+  const capsuleWrapRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const turns = useCompanionStreamStore((/** @type {any} */ s) => s.turnsByScene[threadKey] ?? EMPTY, store);
   const capabilities = useCompanionStreamStore((/** @type {any} */ s) => s.capabilities, store);
   const voicePrefix = paneCapsuleVoiceCapturePrefix(threadKey);
@@ -242,12 +220,11 @@ export function PaneCompanionDock({
     } finally { dispatch({ type: 'PATCH', patch: { submitting: false } }); }
   }, [st.submitting, st.pendingLaunchConfig, st.selectedSkills, st.selectedMcps, isPublicReview, dismissCanvasOverlay, onConfirmLaunch, activeSelectedBot, effectiveTargetAgent, threadKey, contextEnvelope, store, voiceField]);
 
-  usePaneDockLifecycle({ threadKey, isPublicReview, canCollaborateAgent, promptVoiceResult, commandBus, expanded: st.expanded, turnsLength: turns.length, quickPrompt, dispatch, sendDirect, dockRef, store });
+  usePaneDockLifecycle({ threadKey, isPublicReview, canCollaborateAgent, promptVoiceResult, commandBus, expanded: st.expanded, quickPrompt, dispatch, sendDirect, dockRef, capsuleWrapRef, store });
 
   const handleToggleVoice = voiceField.toggleVoice;
 
   if (isPublicReview || !canCollaborateAgent) return null;
-  const scopedVoice = isVoiceResultForPane(promptVoiceResult, threadKey) ? promptVoiceResult : null;
   const consumePending = (/** @type {{ targetAgentId?: string | null, targetBotId?: string | null }} */ nextTarget) => {
     const pending = pendingSubmitRef.current; pendingSubmitRef.current = null;
     dispatch({ type: 'PATCH', patch: { hasPendingSubmit: false } });
@@ -258,8 +235,8 @@ export function PaneCompanionDock({
 
   return (
     <div ref={dockRef} className="pane-dock-root" data-testid={`pane-companion-dock-${threadKey}`}>
-      {st.expanded && <PaneDockExpandedCard threadKey={threadKey} title={title} agents={agents} activeSession={effectiveTargetAgent} launchState={launchState} storage={storage} canCollaborateAgent={canCollaborateAgent} voice={voice} promptVoiceResult={scopedVoice} activeSelectedBot={activeSelectedBot} onSelectBot={onSelectBot} onSelectSession={onSelectSession} sendDirect={sendDirect} renderInlineChips={renderInlineChips} store={store} onCollapse={() => dispatch({ type: 'PATCH', patch: { expanded: false } })} />}
-      <div className="pane-dock-capsule-wrap ui-glass">
+      {st.expanded && <PaneDockExpandedCard threadKey={threadKey} title={title} agents={agents} activeSession={effectiveTargetAgent} launchState={launchState} storage={storage} canCollaborateAgent={canCollaborateAgent} activeSelectedBot={activeSelectedBot} onSelectBot={onSelectBot} onSelectSession={onSelectSession} renderInlineChips={renderInlineChips} store={store} onCollapse={() => dispatch({ type: 'PATCH', patch: { expanded: false } })} />}
+      <div ref={capsuleWrapRef} className="pane-dock-capsule-wrap ui-glass">
         <CompanionCapsule
           text={st.text} onChangeText={handleChangeDockText}
           placeholder={placeholder} submitting={st.submitting} canSubmit={!st.submitting && Boolean(st.text.trim() || voiceField.isListening || voiceField.hasContent)}

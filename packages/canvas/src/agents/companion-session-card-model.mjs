@@ -164,6 +164,18 @@ export function extractToolCalls(turn, stream) {
       status: 'running',
     });
   }
+  const isTerminal = TERMINAL_TURN_STATUSES.has(turn?.status);
+  const isWaitingForFirstChunk = !isTerminal
+    && (turn?.status === 'running' || stream?.status === 'running' || stream?.status === 'streaming')
+    && calls.length === 0
+    && !(stream?.text || turn?.replyExcerpt || turn?.systemNotice);
+  if (isWaitingForFirstChunk) {
+    calls.push({
+      key: `pending-reply-${turn?.turnId ?? 'live'}`,
+      name: stream?.progress || '正在等待回复…',
+      status: 'running',
+    });
+  }
   return calls;
 }
 

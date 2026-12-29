@@ -381,3 +381,77 @@ test('PaneCompanionDock (#292): 选中 Bot 时直接提交与 onSelectBot 消费
     { targetAgentId: null, targetBotId: BOT_ID },
   );
 });
+
+test('PaneCompanionDock (#320): 展开卡无重复输入框、running 无首包提示正在等待回复', async () => {
+  const { extractToolCalls } = await import('../../src/agents/companion-session-card-model.mjs');
+  const pendingCalls = extractToolCalls(
+    { turnId: 'turn_pane_wait', status: 'running', messages: [{ role: 'user', kind: 'message', text: '绑定组件库' }], replyExcerpt: '' },
+    { status: 'running', text: '' },
+  );
+  assert.equal(pendingCalls.length, 1);
+  assert.equal(pendingCalls[0].key, 'pending-reply-turn_pane_wait');
+  assert.equal(pendingCalls[0].name, '正在等待回复…');
+  assert.equal(pendingCalls[0].status, 'running');
+
+  // 有真实工具调用、流式文本或终态时自动清除
+  assert.deepEqual(
+    extractToolCalls(
+      { turnId: 'turn_pane_wait', status: 'replied', replyExcerpt: '已完成' },
+      { status: 'replied', text: '已完成' },
+    ),
+    [],
+  );
+  assert.deepEqual(
+    extractToolCalls(
+      { turnId: 'turn_pane_wait', status: 'running', replyExcerpt: '' },
+      { status: 'streaming', text: '收到' },
+    ),
+    [],
+  );
+  const withRealTool = extractToolCalls(
+    { turnId: 'turn_pane_wait', status: 'running', messages: [{ kind: 'tool', id: 't1', name: 'read', status: 'running' }] },
+    { status: 'running', text: '' },
+  );
+  assert.equal(withRealTool.length, 1);
+  assert.equal(withRealTool[0].key, 't1');
+
+  // 展开态仅底部胶囊渲染 1 个 <textarea>，展开卡内部 0 个 <textarea>
+  const { PaneCompanionDock, PaneDockExpandedCard } = await loadBundledModule('src/agents/pane-companion-dock.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const dockHtml = renderToStaticMarkup(React.createElement(PaneCompanionDock, {
+    threadKey: '@pane:component-library',
+    title: '组件库助手',
+    canCollaborateAgent: true,
+    isPublicReview: false,
+  }));
+  assert.equal((dockHtml.match(/<textarea\b/g) ?? []).length, 1, '底部胶囊必须有且仅有 1 个 textarea');
+
+  assert.equal(typeof PaneDockExpandedCard, 'function', '应导出 PaneDockExpandedCard 以校验展开卡零重复输入框');
+  const cardStore = createCompanionStreamStore({
+    fetchImpl: async () => ({ ok: true, json: async () => ({ ok: true, turns: [] }) }),
+    urlBuilder: p => p,
+    headerBuilder: h => h,
+  });
+  cardStore.applyThreadStreamEvent({
+    sceneGroupId: '@pane:component-library',
+    anchorId: '@pane:component-library',
+    turnId: 'turn_pane_card_1',
+    text: '',
+    status: 'running',
+  });
+  const cardHtml = renderToStaticMarkup(React.createElement(PaneDockExpandedCard, {
+    threadKey: '@pane:component-library',
+    title: '组件库助手',
+    agents: [],
+    activeSession: null,
+    launchState: null,
+    storage: null,
+    canCollaborateAgent: true,
+    store: cardStore,
+    onCollapse: () => {},
+  }));
+  assert.equal((cardHtml.match(/<textarea\b/g) ?? []).length, 0, '展开卡内不得存在第二个 textarea');
+  assert.match(cardHtml, /正在等待回复…/);
+});

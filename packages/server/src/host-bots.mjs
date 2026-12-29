@@ -604,8 +604,13 @@ export function createOrcaBotOps({
         }
         return classified;
       }
-      const ridRaw = result?.requestId ?? result?.request_id ?? result?.messageId ?? result?.id;
-      return { ok: true, accepted: true, status: typeof result?.status === 'string' ? result.status : 'accepted', mode: normalizedMode, targetAddress: `bot:${resolved.selector}`, sessionId: resolved.sessionId, requestId: typeof ridRaw === 'string' ? ridRaw.trim() : null, raw: parsed };
+      const ridRaw = result?.requestId ?? result?.request_id
+        ?? result?.receipt?.requestId ?? result?.receipt?.request_id
+        ?? result?.mutation?.requestId ?? result?.mutation?.request_id
+        ?? (parsed && !isObject(parsed.result) ? parsed.id : result?.id)
+        ?? parsed?.receipt?.requestId ?? parsed?.mutation?.requestId
+        ?? result?.messageId ?? null;
+      return { ok: true, accepted: true, status: typeof result?.status === 'string' ? result.status : 'accepted', mode: normalizedMode, targetAddress: `bot:${resolved.selector}`, sessionId: resolved.sessionId, requestId: typeof ridRaw === 'string' && ridRaw.trim() ? ridRaw.trim() : null, raw: parsed };
     } catch (error) {
       const err = /** @type {any} */ (error);
       const classified = classifyOrcaBotError(error, tryParseOrcaJson(err?.stdout) ?? tryParseOrcaJson(err?.stderr));
