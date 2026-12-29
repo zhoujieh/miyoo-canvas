@@ -120,7 +120,7 @@ export function createEventDrivenPinScheduler(/** @type {any} */ measure, /** @t
  * 优先贴左侧场景菜单当前项右缘外侧，左侧栏折叠时回退画布左上安全区（绝不抢占画板右下角）。
  */
 function resolveSceneDockScreenPoint(/** @type {any} */ pin, /** @type {any} */ area, /** @type {any} */ doc, /** @type {any} */ { planeRect = null } = {}) {
-  const navRect = measureSceneNavItemRect(pin.sceneId, doc);
+  if (!pin?.sceneId || String(pin.sceneId).startsWith(':')) return null; const navRect = measureSceneNavItemRect(pin.sceneId, doc);
   if (navRect) {
     const panel = doc?.querySelector?.('#desktop-scenes:not([inert]):not([hidden])')
       ?? doc?.querySelector?.('.desktop-panel--left:not([inert]):not([hidden])')

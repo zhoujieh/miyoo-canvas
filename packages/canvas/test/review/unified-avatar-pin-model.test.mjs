@@ -584,3 +584,38 @@ test('[业务] unified-avatar-pin-model：剔除已删画板孤儿项，无选�
   assert.equal(scenePin.placement, PIN_PLACEMENTS.BOARD);
   assert.equal(scenePin.targetType, 'scene', '场景组伪 element 条目应自愈为场景停靠气泡');
 });
+
+test('[业务] 空画布 :overview 场景级无坐标指令不派生头像钉且不投影到左上角，保留带 worldPoint 的自由画布钉', async () => {
+  const { projectUnifiedPinToScreen } = await loadBundledModule('src/review/world-avatar-pins.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+
+  const pins = deriveUnifiedAvatarPins({
+    currentSceneId: ':overview',
+    changeItems: [
+      // 需求看板「生成初版需求看板概览」：:overview + targetType: scene + point: null → 不应派生
+      { id: 'prompt:req-init', kind: 'prompt', sceneId: ':overview', targetType: 'scene', point: null, status: 'pending', text: '生成初版需求看板概览' },
+      // 带真实 worldPoint 的自由画布 :overview 钉 → 必须保留
+      { id: 'prompt:free-1', kind: 'prompt', sceneId: ':overview', targetType: 'free-canvas', worldPoint: { x: 240, y: 180 }, status: 'done', text: '这里加一个说明框' },
+    ],
+  });
+
+  assert.equal(pins.length, 1);
+  assert.equal(pins[0].placement, PIN_PLACEMENTS.CANVAS);
+  assert.deepEqual(pins[0].worldPoint, { x: 240, y: 180 });
+
+  // 双重兜底：即使传入伪造的 :overview 场景级钉，projectUnifiedPinToScreen 也绝不投影到左上角 (left+32, top+72)
+  const fakeArea = { getBoundingClientRect: () => ({ left: 0, top: 0, width: 1200, height: 800 }) };
+  const fakeAnchorStore = { projectPinToScreen: () => null };
+  const fakeCameraStore = { getSnapshot: () => null };
+  const fakeDoc = { querySelector: () => null };
+  const projected = projectUnifiedPinToScreen(
+    { id: 'pin:overview-scene', sceneId: ':overview', targetType: 'scene', placement: PIN_PLACEMENTS.BOARD, point: null },
+    fakeArea,
+    null,
+    fakeDoc,
+    { anchorStore: fakeAnchorStore, cameraStore: fakeCameraStore, planeRect: { left: 0, top: 0, width: 1200, height: 800 } },
+  );
+  assert.equal(projected, null);
+});
