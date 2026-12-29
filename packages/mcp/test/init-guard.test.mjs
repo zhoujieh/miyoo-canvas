@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { SCHEMA_VERSION } from '@miyoo/schema';
 import { profileDirFor, projectIdFor } from '@miyoo/server/project-location';
-import { initProject, isMiyooSourceRepoRoot } from '../src/init-project.mjs';
+import { inferWebServicesFromProject, initProject, isMiyooSourceRepoRoot } from '../src/init-project.mjs';
 import { handleStatusTool } from '../src/tools/status.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -206,4 +206,78 @@ test('[MCP][隔离] initProject：父目录已有画布时在子目录与独立�
   assert.equal(await readSlug(parentProfileFile), 'parent-shop');
   const subDirProfileFile = path.join(profileDirFor(projectIdFor(subDir), miyooHome), 'profile.json');
   assert.equal(await readSlug(subDirProfileFile), 'sub-app-slug');
+});
+
+test('[MCP] #298 inferWebServicesFromProject 一层子目录探测、多端口消歧与符号链接跳过', async t => {
+  const temp = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-init-web-')));
+  const miyooHome = path.join(temp, 'miyoo-home');
+  t.after(async () => rm(temp, { recursive: true, force: true }));
+
+  // 1) 单子目录 Web 服务自动命中并写入 profile.json
+  const singleProj = path.join(temp, 'single-sub');
+  await mkdir(path.join(singleProj, 'web'), { recursive: true });
+  await writeFile(path.join(singleProj, 'web', 'package.json'), JSON.stringify({
+    name: 'single-web',
+    scripts: { dev: 'vite --port 4177' },
+  }));
+  const singleRes = await initProject({
+    workspaceRoot: singleProj,
+    serverOrigin: 'http://127.0.0.1:49991',
+    miyooHomeDir: miyooHome,
+    args: { startServer: false },
+  });
+  assert.equal(singleRes.ok, true);
+  assert.equal(singleRes.services.length, 1);
+  assert.equal(singleRes.services[0].origin, 'http://127.0.0.1:4177');
+  assert.equal(singleRes.inferredCandidates, undefined);
+
+  // 2) 多子目录不同端口：返回 inferredCandidates 且不盲猜单选
+  const multiProj = path.join(temp, 'multi-sub');
+  await mkdir(path.join(multiProj, 'admin'), { recursive: true });
+  await mkdir(path.join(multiProj, 'h5'), { recursive: true });
+  await writeFile(path.join(multiProj, 'admin', 'package.json'), JSON.stringify({
+    name: 'admin-app',
+    scripts: { dev: 'next dev -p 3000' },
+  }));
+  await writeFile(path.join(multiProj, 'h5', 'package.json'), JSON.stringify({
+    name: 'h5-app',
+    scripts: { dev: 'vite --port 8083' },
+  }));
+  const multiRes = await initProject({
+    workspaceRoot: multiProj,
+    serverOrigin: 'http://127.0.0.1:49991',
+    miyooHomeDir: miyooHome,
+    args: { startServer: false },
+  });
+  assert.equal(multiRes.ok, true);
+  assert.equal(multiRes.services.length, 0);
+  assert.equal(multiRes.inferredCandidates.length, 2);
+  const dirs = multiRes.inferredCandidates.map(c => c.dir).sort();
+  assert.deepEqual(dirs, ['admin', 'h5']);
+  assert.ok(multiRes.needsConfirmation.some(msg => msg.includes('3000') && msg.includes('8083')));
+
+  // 3) 符号链接子目录必须跳过，不得误识别外部目录
+  const externalDir = path.join(temp, 'external-web');
+  await mkdir(externalDir, { recursive: true });
+  await writeFile(path.join(externalDir, 'package.json'), JSON.stringify({
+    name: 'ext-web',
+    scripts: { dev: 'vite --port 9999' },
+  }));
+  const linkProj = path.join(temp, 'symlink-sub');
+  await mkdir(linkProj, { recursive: true });
+  await symlink(externalDir, path.join(linkProj, 'linked-web'));
+  const linkScan = await inferWebServicesFromProject(linkProj);
+  assert.equal(linkScan.selected, null);
+  assert.equal(linkScan.candidates.length, 0);
+
+  // 4) 兼容 packages/<pkg>/package.json 单层工作区子包
+  const monoProj = path.join(temp, 'mono-sub');
+  await mkdir(path.join(monoProj, 'packages', 'portal'), { recursive: true });
+  await writeFile(path.join(monoProj, 'packages', 'portal', 'package.json'), JSON.stringify({
+    name: 'portal',
+    scripts: { dev: 'vite --port 5288' },
+  }));
+  const monoScan = await inferWebServicesFromProject(monoProj);
+  assert.equal(monoScan.selected?.origin, 'http://127.0.0.1:5288');
+  assert.equal(monoScan.selected?.dir, 'packages/portal');
 });

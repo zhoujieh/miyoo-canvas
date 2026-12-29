@@ -23,40 +23,18 @@ import {
   within,
 } from '@miyoo/server/project-location';
 import { logMcpStderr } from './stderr-log.mjs';
+import {
+  inferServiceFromPackageJson,
+  inferWebServicesFromProject,
+  MISSING_PATH_CODES,
+  pathStatIfSafe,
+  SURFACE_SKIP_DIRS,
+} from './init-web-services.mjs';
 import { validateServiceLoginFields } from './tools/service-login-fields.mjs';
 
-const MISSING_PATH_CODES = /** @type {const} */ (['ENOENT', 'ENOTDIR']);
+export { inferServiceFromPackageJson, inferWebServicesFromProject };
 
-const frameworkPorts = [
-  [/\bvite\b/i, 5173, 'vite'],
-  [/\bnext\b/i, 3000, 'next'],
-  [/\bnuxt\b/i, 3000, 'nuxt'],
-  [/\bastro\b/i, 4321, 'astro'],
-  [/\b(?:webpack\s+serve|webpack-dev-server)\b/i, 8080, 'webpack'],
-  [/\breact-scripts\s+start\b/i, 3000, 'react-scripts'],
-  [/\b(?:ng\s+serve|angular)\b/i, 4200, 'angular'],
-  [/\bsvelte-?kit\b/i, 5173, 'sveltekit'],
-];
-
-const SURFACE_SKIP_DIRS = new Set([
-  'node_modules',
-  '.git',
-  'dist',
-  'build',
-  'canvas',
-  'Pods',
-  'DerivedData',
-  'target',
-  'coverage',
-]);
 const MINIAPP_SCRIPT_RE = /\b(?:taro|uni|mp-weixin|weapp)\b/i;
-
-/** @param {string} target */
-async function pathStatIfSafe(target) {
-  const entry = await ignoreExpectedError(() => lstat(target), MISSING_PATH_CODES, null);
-  if (!entry || entry.isSymbolicLink()) return null;
-  return entry;
-}
 
 /** @param {string} filePath */
 async function hasJsonWithPagesArray(filePath) {
@@ -177,52 +155,6 @@ export async function detectProjectSurfaces(projectRoot) {
   const ordered = ['web', 'miniapp', 'ios', 'android', 'harmony'];
   const surfaces = ordered.filter(s => Array.isArray(evidence[s]) && evidence[s].length > 0);
   return { surfaces, evidence };
-}
-
-/** @param {string} projectRoot */
-export async function inferServiceFromPackageJson(projectRoot) {
-  const pkgPath = path.join(projectRoot, 'package.json');
-  const entry = await ignoreExpectedError(() => lstat(pkgPath), MISSING_PATH_CODES, null);
-  if (!entry || !entry.isFile() || entry.isSymbolicLink()) return null;
-  let pkg;
-  try {
-    pkg = JSON.parse(await readFile(pkgPath, 'utf8'));
-  } catch {
-    return null;
-  }
-  const scripts = pkg?.scripts;
-  if (!scripts || typeof scripts !== 'object') return null;
-
-  for (const scriptName of ['dev', 'start', 'serve', 'preview']) {
-    const cmd = scripts[scriptName];
-    if (typeof cmd !== 'string' || !cmd.trim()) continue;
-    const explicit =
-      /(?:--port|-p)[=\s]+(\d{2,5})\b/.exec(cmd) ??
-      /\bPORT=(\d{2,5})\b/.exec(cmd) ??
-      /https?:\/\/(?:localhost|127\.0\.0\.1):(\d{2,5})\b/i.exec(cmd);
-    if (explicit) {
-      const port = Number(explicit[1]);
-      if (port > 0 && port <= 65535) {
-        return {
-          id: 'web',
-          origin: `http://127.0.0.1:${port}`,
-          command: `npm run ${scriptName}`,
-          detectedFrom: `package.json scripts.${scriptName}`,
-        };
-      }
-    }
-    for (const [pattern, port, framework] of /** @type {Array<[RegExp, number, string]>} */ (frameworkPorts)) {
-      if (pattern.test(cmd)) {
-        return {
-          id: 'web',
-          origin: `http://127.0.0.1:${port}`,
-          command: `npm run ${scriptName}`,
-          detectedFrom: `package.json scripts.${scriptName} (${framework})`,
-        };
-      }
-    }
-  }
-  return null;
 }
 
 const MINIAPP_PREVIEW_SCRIPT_RE = /(?:dev:h5|dev:weapp|dev:mp|wxa-runner|wxa.*preview|taro|uni)/i;
@@ -354,17 +286,23 @@ export async function isMiyooSourceRepoRoot(dir) {
 
 /** @param {string} mainRoot @param {{ surfaces: string[] }} detected @param {boolean} hasNonWebSurface */
 async function inferInitialServices(mainRoot, detected, hasNonWebSurface) {
-  const inferred = await inferServiceFromPackageJson(mainRoot);
+  const webResult = await inferWebServicesFromProject(mainRoot);
+  const inferred = webResult.selected;
+  const inferredCandidates = webResult.candidates.length > 1 ? webResult.candidates : null;
   const inferredMiniapp = detected.surfaces.includes('miniapp') ? await inferMiniappServiceFromProject(mainRoot) : null;
   const inferredList = [];
   if (inferred) inferredList.push({ id: inferred.id, origin: inferred.origin, command: inferred.command });
   if (inferredMiniapp && (!inferred || inferredMiniapp.origin !== inferred.origin || inferredMiniapp.id !== inferred.id)) {
     inferredList.push({ id: inferredMiniapp.id, origin: inferredMiniapp.origin, label: inferredMiniapp.label, command: inferredMiniapp.command });
   }
-  const warning = (!inferredList.length && !hasNonWebSurface)
-    ? '未能从 package.json 推断出项目本地开发服务端口，请向用户确认或通过服务地址参数补充登记（例如 http://127.0.0.1:5173）。'
-    : null;
-  return { inferred, services: inferredList.length ? inferredList : null, warning };
+  let warning = null;
+  if (inferredCandidates) {
+    const summary = inferredCandidates.map(c => `${c.dir}（${c.origin}，${c.command}）`).join('、');
+    warning = `检测到多个子目录包含 Web 开发服务：${summary}。未自动盲选，请向用户确认或调用 miyoo_configure_service({ serviceId, origin, confirm: true }) 单步落盘目标本机服务。`;
+  } else if (!inferredList.length && !hasNonWebSurface) {
+    warning = '未能从 package.json 推断出项目本地开发服务端口，请向用户确认或通过服务地址参数补充登记（例如 http://127.0.0.1:5173）。';
+  }
+  return { inferred, inferredCandidates, services: inferredList.length ? inferredList : null, warning };
 }
 
 /**
@@ -432,6 +370,7 @@ export async function initProject({
   const hasNonWebSurface = detected.surfaces.some(s => s !== 'web');
   let services = normalizeServices(args);
   let inferred = null;
+  let inferredCandidates = null;
   const needsConfirmation = [];
   if (hasProfile && args.services?.length) {
     needsConfirmation.push('检测到已有本机 profile.json，miyoo_init_project 不会覆盖既有服务配置，请改用 miyoo_configure_service 更新。');
@@ -439,6 +378,7 @@ export async function initProject({
   if (!hasProfile && !services) {
     const inferredResult = await inferInitialServices(mainRoot, detected, hasNonWebSurface);
     inferred = inferredResult.inferred;
+    inferredCandidates = inferredResult.inferredCandidates;
     services = inferredResult.services;
     if (inferredResult.warning) needsConfirmation.push(inferredResult.warning);
   }
@@ -560,6 +500,7 @@ export async function initProject({
     detectedSurfaces: detected.surfaces,
     ...(detected.surfaces.length && { surfaceEvidence: detected.evidence }),
     ...(inferred && { inferredService: inferred }),
+    ...(inferredCandidates && { inferredCandidates }),
     needsConfirmation,
     ...(serverResult && { server: serverResult }),
     nextStep: hasNonWebSurface

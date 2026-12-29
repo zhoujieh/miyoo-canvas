@@ -21,7 +21,7 @@ import {
   serviceOriginSchema,
   tool,
 } from './common.mjs';
-import { scanForSensitiveData, validateServiceLoginFields } from './service-login-fields.mjs';
+import { canFastTrackCreateLoopbackService, scanForSensitiveData, validateServiceLoginFields } from './service-login-fields.mjs';
 
 const ALLOWED_TOP_LEVEL_KEYS = new Set([
   'serviceId',
@@ -59,7 +59,7 @@ const CONTAINER_LEGACY_CALL_KEYS = new Set(['action', 'urlPath', 'url', 'label',
 export const serviceTools = [
   tool(
     'miyoo_configure_service',
-    '安全配置当前项目本机 profile.json 中单个服务的地址、名称、别名与容器参数（container）。默认仅预览变更差异（confirm: false），经用户确认后传入 confirm: true 落盘并立即热生效；严禁修改 codeRoot、项目身份或写入敏感凭证。',
+    '安全配置当前项目本机 profile.json 中单个服务的地址、名称、别名与容器参数（container）。默认仅预览变更差异（confirm: false），经用户确认后传入 confirm: true 与 diffHash 落盘并立即热生效；仅当纯新增本机回环 HTTP 服务（127.0.0.1/localhost/[::1] 且带显式端口）且不含 container 时，允许传入 confirm: true（省略 diffHash）单步落盘；严禁修改 codeRoot、项目身份或写入敏感凭证。',
     {
       serviceId: {
         ...serviceId,
@@ -112,14 +112,14 @@ export const serviceTools = [
       },
       confirm: {
         ...boolean,
-        description: '是否确认落盘。默认 false（仅预览变更差异与 diffHash，不落盘）；确认后必须同时传入 confirm: true 与预览返回的 diffHash 才允许落盘并热生效。',
+        description: '是否确认落盘。默认 false（仅预览变更差异与 diffHash，不落盘）；纯新增本机回环 HTTP 服务且无 container 时可仅传 confirm: true 单步落盘，其余场景须同时传入匹配的 diffHash。',
       },
       diffHash: {
         type: 'string',
         minLength: 8,
         maxLength: 64,
         pattern: '^[a-f0-9]{8,64}$',
-        description: '预览返回的 diffHash；当 confirm: true 时必填，且必须与当前差异哈希精确匹配，否则拒绝落盘。',
+        description: '预览返回的 diffHash；更新已有服务、非回环源或涉及 container 时 confirm: true 必填且必须精确匹配（若显式传入且不匹配，纯新增也拒绝落盘）。',
       },
     },
     ['serviceId'],
@@ -528,14 +528,14 @@ export async function configureService({ project, origin, profile, miyooHomeDir,
     };
   }
 
-  /** @type {any} */
-  let committed = null;
+  /** @type {any} */ let committed = null;
   let rejected = null;
   /** @type {string | null} */
   let beforeConfigHash = null;
   await retryConflict(async () => {
     const proposal = await computeProposal();
-    if (!args.diffHash || args.diffHash !== proposal.diffHash) {
+    const fastTrack = canFastTrackCreateLoopbackService(args, proposal.action);
+    if (!fastTrack && (!args.diffHash || args.diffHash !== proposal.diffHash)) {
       rejected = {
         ok: false,
         applied: false,
@@ -578,7 +578,7 @@ export async function configureService({ project, origin, profile, miyooHomeDir,
         await write(target.profileFile, proposal.nextProfile, { expectedEtag: null });
       }
     }
-    committed = proposal;
+    committed = { ...proposal, fastTrack };
   });
 
   if (rejected) return rejected;
@@ -596,6 +596,7 @@ export async function configureService({ project, origin, profile, miyooHomeDir,
   return {
     ok: true,
     applied: true,
+    ...(committed.fastTrack ? { fastTrack: true } : {}),
     action: committed.action,
     serviceId: args.serviceId,
     diff: committed.diff,
