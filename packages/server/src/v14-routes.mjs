@@ -9,6 +9,7 @@ import {
   redactOutboundPayload,
 } from './security-gateway.mjs';
 import { listThreadTurns, readThreadTurn } from './thread-store.mjs';
+import { handlePostPaneThread } from './pane-chat-api.mjs';
 
 const defaultCapabilitiesService = createAgentCapabilitiesService();
 const MAX_BOARD_COUNT_CACHE = 256;
@@ -151,17 +152,20 @@ export async function buildProjectsListPayload({
  * 统一接入 `security-gateway.mjs` 声明式零信任网关（信任域核验 + 同源 + PageToken + 出站递归脱敏）。
  * @param {any} request
  * @param {string} subpath
- * @param {{ origin: string, meta: any, rt: any, profileDir?: string, isPublicReview?: boolean, readJsonBody: any, verifyControlToken?: any, capabilitiesResolver?: any }} options
+ * @param {{ origin: string, meta: any, rt: any, profileDir?: string, miyooHomeDir?: string, isPublicReview?: boolean, readJsonBody: any, verifyControlToken?: any, capabilitiesResolver?: any, hostAdapter?: any, directManager?: any }} options
  */
 export async function handleV14ProjectRoute(request, subpath, {
   origin,
   meta,
   rt,
   profileDir,
+  miyooHomeDir = undefined,
   isPublicReview,
   readJsonBody,
   verifyControlToken = null,
   capabilitiesResolver = null,
+  hostAdapter = null,
+  directManager = null,
 }) {
   /** @param {unknown} token */
   const verifyAgentToken = token => Boolean(typeof token === 'string' && token && rt?.events?.agents?.getByLeaseToken?.(token));
@@ -201,10 +205,10 @@ export async function handleV14ProjectRoute(request, subpath, {
       request,
       {
         allowedDomains: [TRUST_DOMAINS.LOCAL_OWNER],
-        methods: ['GET'],
+        methods: ['GET', 'POST'],
         requirePageToken: true,
-        publicForbiddenMessage: '公网评审模式禁止读取本地对话归档',
-        crossSiteMessage: '禁止跨站读取对话归档',
+        publicForbiddenMessage: '公网评审模式禁止访问本地对话通道',
+        crossSiteMessage: '禁止跨站访问对话通道',
         redactOutbound: true,
         omitOutboundKeys: ['sessionId', 'cursorBefore', 'cursorAfter'],
       },
@@ -215,6 +219,18 @@ export async function handleV14ProjectRoute(request, subpath, {
         knownDirs,
       },
       async () => {
+        if (request.method === 'POST') {
+          return handlePostPaneThread({
+            request,
+            meta,
+            rt,
+            profileDir,
+            miyooHomeDir,
+            readJsonBody,
+            hostAdapter,
+            directManager,
+          });
+        }
         const parsed = new URL(request.url, origin);
         const agentId = parsed.searchParams.get('agentId')?.trim() || null;
         const mappedSessionIds = agentId ? resolveMappedSessionIdsForAgent(rt, agentId) : [];
@@ -227,13 +243,15 @@ export async function handleV14ProjectRoute(request, subpath, {
           }
           return { status: 200, body: { ok: true, turn } };
         }
+        const sceneGroupId = parsed.searchParams.get('sceneGroupId')?.trim() || null;
+        const anchorId = parsed.searchParams.get('anchorId')?.trim() || sceneGroupId || null;
         const turns = await listThreadTurns({
           projectDir: meta.projectDir,
           profileDir,
           sessionId: parsed.searchParams.get('sessionId'),
           agentId,
           sessionIds: mappedSessionIds,
-          anchorId: parsed.searchParams.get('anchorId'),
+          anchorId,
           itemId: parsed.searchParams.get('itemId'),
           limit: Number(parsed.searchParams.get('limit')) || 50,
         });

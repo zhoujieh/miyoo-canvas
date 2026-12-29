@@ -1,0 +1,342 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
+import {
+  buildCategoryCounts,
+  clearComponentRecommendation,
+  readComponentLibraryHidden,
+  readComponentRecommendation,
+  resolveComponentPreviewImageSrc,
+  resolveSafeComponentPreviewUrl,
+  shouldShowComponentLibraryEntry,
+  tokenizeInlineComponentChips,
+  writeComponentLibraryHidden,
+  writeComponentRecommendation,
+} from '../../src/component-library/component-library-model.mjs';
+import { createCompanionStreamStore } from '../../src/agents/companion-stream-store.mjs';
+import { ESCAPE_PRIORITIES, createWorkspaceStore } from '../../src/workspace/workspace-store.mjs';
+
+function createMemoryStorage() {
+  const map = new Map();
+  return {
+    getItem: key => (map.has(key) ? map.get(key) : null),
+    setItem: (key, value) => map.set(key, String(value)),
+    removeItem: key => map.delete(key),
+  };
+}
+
+const SAMPLE_LIBRARY = {
+  schemaVersion: 1,
+  revision: 2,
+  source: { name: 'MiYoo 基准组件库', version: '2.1.0', standard: 'Design V2', updatedAt: '2026-12-28T10:00:00.000Z' },
+  categories: [
+    { id: 'base', label: '基础', order: 1 },
+    { id: 'form', label: '表单', order: 2 },
+  ],
+  components: [
+    {
+      id: 'button',
+      name: 'Button',
+      zhName: '按钮',
+      category: 'base',
+      summary: '触发页面主次操作',
+      sourceFile: 'src/Button.tsx',
+      previewUrl: 'https://demo.example.com/button',
+      previewImages: [
+        { label: '默认态', url: './assets/button-default.png' },
+        { label: '禁用态', url: 'https://cdn.example.com/button-disabled.png' },
+      ],
+      whenToUse: ['提交表单', '触发明确动作'],
+      whenNotToUse: ['纯页面跳转链接'],
+      props: [{ name: 'variant', type: 'primary | secondary', defaultValue: 'primary', description: '视觉层级' }],
+      usageExample: '<Button variant="primary" label="保存" />',
+      usageNotes: '同一操作区最多一个主按钮',
+      rules: [{ id: 'r1', severity: 'error', summary: '严禁无文字无 aria-label 的纯图标按钮' }],
+    },
+    {
+      id: 'text-input',
+      name: 'TextInput',
+      zhName: '文本框',
+      category: 'form',
+      summary: '单行文本录入',
+      whenToUse: ['姓名或标题录入'],
+      whenNotToUse: ['多行长文本'],
+    },
+  ],
+};
+
+test('component-library model: 隐藏态、sessionStorage 推荐缓存、分类计数与内联芯片匹配', () => {
+  const storage = createMemoryStorage();
+  const sess = createMemoryStorage();
+
+  assert.equal(readComponentLibraryHidden(storage, 'proj-a'), false);
+  assert.equal(shouldShowComponentLibraryEntry({ isPublicReview: false, hidden: false, hasContent: false }), true);
+  writeComponentLibraryHidden(storage, 'proj-a', true);
+  assert.equal(shouldShowComponentLibraryEntry({ isPublicReview: false, hidden: true, hasContent: true }), false);
+  assert.equal(shouldShowComponentLibraryEntry({ isPublicReview: true, hidden: false, hasContent: false }), false);
+  assert.equal(shouldShowComponentLibraryEntry({ isPublicReview: true, hidden: false, hasContent: true }), true);
+
+  writeComponentRecommendation(sess, 'proj-a', {
+    query: '需要一个主操作按钮',
+    items: [{ componentId: 'button', reason: '最契合主操作场景' }],
+  });
+  const loadedRec = readComponentRecommendation(sess, 'proj-a');
+  assert.equal(loadedRec.query, '需要一个主操作按钮');
+  assert.equal(loadedRec.items[0].componentId, 'button');
+  clearComponentRecommendation(sess, 'proj-a');
+  assert.equal(readComponentRecommendation(sess, 'proj-a'), null);
+
+  const counts = buildCategoryCounts(SAMPLE_LIBRARY.components, SAMPLE_LIBRARY.categories);
+  assert.deepEqual(counts, [
+    { id: 'all', label: '全部', count: 2 },
+    { id: 'base', label: '基础', count: 1 },
+    { id: 'form', label: '表单', count: 1 },
+  ]);
+
+  const tokens = tokenizeInlineComponentChips('推荐复用 `Button` 或 `文本框`，不要用 `UnknownBox`', SAMPLE_LIBRARY.components);
+  assert.deepEqual(
+    tokens.filter(t => t.type === 'chip').map(t => ({ label: t.label, id: t.component.id })),
+    [
+      { label: 'Button', id: 'button' },
+      { label: '文本框', id: 'text-input' },
+    ],
+  );
+});
+
+test('component-library model: P0-2 同源拒绝、CSP 待刷新降级与安全资产路径解析', () => {
+  const sameOrigin = resolveSafeComponentPreviewUrl('http://127.0.0.1:4310/demo/button', {
+    windowOrigin: 'http://127.0.0.1:4310',
+    allowedFrameOrigins: ['http://127.0.0.1:4310'],
+  });
+  assert.equal(sameOrigin.status, 'same_origin_rejected');
+  assert.equal(sameOrigin.url, null);
+
+  const badProto = resolveSafeComponentPreviewUrl('javascript:alert(1)', {
+    windowOrigin: 'http://127.0.0.1:4310',
+    allowedFrameOrigins: [],
+  });
+  assert.equal(badProto.status, 'invalid');
+
+  const cspPending = resolveSafeComponentPreviewUrl('https://new-demo.example.com/button', {
+    windowOrigin: 'http://127.0.0.1:4310',
+    allowedFrameOrigins: ['https://old-demo.example.com:443'],
+  });
+  assert.equal(cspPending.status, 'csp_pending');
+  assert.equal(cspPending.url, 'https://new-demo.example.com/button');
+
+  const ok = resolveSafeComponentPreviewUrl('https://demo.example.com/button', {
+    windowOrigin: 'http://127.0.0.1:4310',
+    allowedFrameOrigins: ['https://demo.example.com:443'],
+  });
+  assert.equal(ok.status, 'embeddable');
+
+  assert.equal(
+    resolveComponentPreviewImageSrc('./assets/btn.png', { urlBuilder: p => `/p${p}` }),
+    '/p/api/component-library/asset?path=assets%2Fbtn.png',
+  );
+  assert.equal(resolveComponentPreviewImageSrc('assets/../secret.png'), null);
+  assert.equal(resolveComponentPreviewImageSrc('data:image/png;base64,abc'), null);
+});
+
+test('ComponentDemoFrame: 同源拦截、CSP 降级与安全沙箱 iframe', async () => {
+  const { ComponentDemoFrame } = await loadBundledModule('src/component-library/component-demo-frame.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+
+  const sameOriginHtml = renderToStaticMarkup(React.createElement(ComponentDemoFrame, {
+    component: { name: 'Button', previewUrl: 'http://127.0.0.1:4310/internal', previewImages: [] },
+    windowOrigin: 'http://127.0.0.1:4310',
+    allowedFrameOrigins: ['http://127.0.0.1:4310'],
+  }));
+  assert.match(sameOriginHtml, /comp-lib-preview-same-origin-warning/);
+  assert.doesNotMatch(sameOriginHtml, /<iframe/);
+
+  const cspPendingHtml = renderToStaticMarkup(React.createElement(ComponentDemoFrame, {
+    component: SAMPLE_LIBRARY.components[0],
+    windowOrigin: 'http://127.0.0.1:4310',
+    allowedFrameOrigins: [],
+  }));
+  assert.match(cspPendingHtml, /comp-lib-preview-csp-notice/);
+  assert.match(cspPendingHtml, /comp-lib-preview-gallery/);
+  assert.doesNotMatch(cspPendingHtml, /<iframe/);
+
+  const embedHtml = renderToStaticMarkup(React.createElement(ComponentDemoFrame, {
+    component: SAMPLE_LIBRARY.components[0],
+    windowOrigin: 'http://127.0.0.1:4310',
+    allowedFrameOrigins: ['https://demo.example.com:443'],
+  }));
+  assert.match(embedHtml, /comp-lib-preview-iframe/);
+  assert.match(embedHtml, /referrerPolicy="no-referrer"|referrerpolicy="no-referrer"/i);
+  assert.match(embedHtml, /sandbox="allow-scripts allow-same-origin"/);
+  assert.doesNotMatch(embedHtml, /allow-top-navigation|allow-popups-to-escape-sandbox/);
+});
+
+test('ComponentLibraryPane: 空态、目录态（含推荐条）与详情态渲染', async () => {
+  const { ComponentLibraryPane } = await loadBundledModule('src/component-library/component-library-pane.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const { ComponentLibraryDetail } = await loadBundledModule('src/component-library/component-library-detail.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+
+  // 空态（本地协作态含 2 个快捷按钮 + 底部悬浮 dock）
+  const emptyHtml = renderToStaticMarkup(React.createElement(ComponentLibraryPane, {
+    library: null,
+    canCollaborateAgent: true,
+    isPublicReview: false,
+  }));
+  assert.match(emptyHtml, /data-view="empty"/);
+  assert.match(emptyHtml, /comp-lib-empty-sync-btn/);
+  assert.match(emptyHtml, /comp-lib-empty-bind-btn/);
+  assert.match(emptyHtml, /pane-companion-dock-@pane:component-library/);
+
+  // 目录态（含 AI 选型推荐高亮条 + 2 张卡 + 无搜索框 + 公网隐藏底部 dock）
+  const catalogHtml = renderToStaticMarkup(React.createElement(ComponentLibraryPane, {
+    library: SAMPLE_LIBRARY,
+    recommendation: { query: '主按钮', items: [{ componentId: 'button', reason: '主操作推荐' }] },
+    canCollaborateAgent: true,
+    isPublicReview: true,
+  }));
+  assert.match(catalogHtml, /data-view="catalog"/);
+  assert.match(catalogHtml, /comp-lib-rec-banner/);
+  assert.match(catalogHtml, /comp-lib-card-button/);
+  assert.match(catalogHtml, /comp-lib-card-text-input/);
+  assert.doesNotMatch(catalogHtml, /<input[^>]*type="search"/);
+  assert.doesNotMatch(catalogHtml, /pane-companion-dock-@pane:component-library/);
+
+  // 详情态（返回 + 一键复制三态按钮 + 适用/避坑 + Props + 代码示例）
+  const detailHtml = renderToStaticMarkup(React.createElement(ComponentLibraryDetail, {
+    component: SAMPLE_LIBRARY.components[0],
+    categories: SAMPLE_LIBRARY.categories,
+    allowedFrameOrigins: [],
+    onCopyComponent: () => {},
+  }));
+  assert.match(detailHtml, /comp-lib-back-btn/);
+  assert.match(detailHtml, /comp-lib-copy-split/);
+  assert.match(detailHtml, /comp-lib-copy-summary-btn/);
+  assert.match(detailHtml, /comp-lib-decision-grid/);
+  assert.match(detailHtml, /comp-lib-props-section/);
+  assert.match(detailHtml, /comp-lib-example-section/);
+});
+
+test('Phase 4: 语音作用域隔离、ESCAPE_PRIORITIES.PANE_COMPANION、虚拟桶流隔离与 RequirementBoardPane 底部 dock', async () => {
+  const { isVoiceResultForPane, paneVoiceCapturePrefix } = await loadBundledModule('src/agents/pane-companion-dock.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const { RequirementBoardPane } = await loadBundledModule('src/requirement-board/requirement-board-pane.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+
+  // Escape 优先级：PANE_COMPANION (15) 介于 COMPANION (10) 与 REVIEW (20) 之间
+  assert.equal(ESCAPE_PRIORITIES.PANE_COMPANION, 15);
+  assert.ok(ESCAPE_PRIORITIES.PANE_COMPANION > ESCAPE_PRIORITIES.COMPANION);
+  assert.ok(ESCAPE_PRIORITIES.PANE_COMPANION < ESCAPE_PRIORITIES.REVIEW);
+
+  // paneContexts 与 reqBoardContext 兼容别名
+  const wsStore = createWorkspaceStore('test-scope');
+  wsStore.setReqBoardContext({ agents: [{ agentId: 'a1' }], targetAgent: null, selectedBot: null, launchState: null, current: null, voice: null, promptVoiceResult: null, onSelectBot: undefined, onSelectSession: undefined, onConfirmLaunch: null, onSubmitPrompt: undefined });
+  assert.equal(wsStore.getPaneContext('requirement-board')?.agents[0]?.agentId, 'a1');
+  assert.equal(wsStore.getReqBoardContext()?.agents[0]?.agentId, 'a1');
+
+  // 语音 captureId 严格隔离
+  const compPrefix = paneVoiceCapturePrefix('@pane:component-library');
+  assert.equal(isVoiceResultForPane({ nonce: 1, captureId: `${compPrefix}123`, text: 'hi' }, '@pane:component-library'), true);
+  assert.equal(isVoiceResultForPane({ nonce: 1, captureId: `${compPrefix}123`, text: 'hi' }, '@pane:requirement-board'), false);
+  assert.equal(isVoiceResultForPane({ nonce: 1, captureId: 'companion:composer:123', text: 'hi' }, '@pane:component-library'), false);
+
+  // CompanionStreamStore 虚拟桶 @pane:* 接收事件不串画板
+  /** @type {string[]} */
+  const requestedUrls = [];
+  const streamStore = createCompanionStreamStore({
+    fetchImpl: async url => {
+      requestedUrls.push(String(url));
+      return { ok: true, json: async () => ({ ok: true, turns: [] }) };
+    },
+    urlBuilder: p => p,
+    headerBuilder: h => h,
+  });
+  await streamStore.loadSceneThreads({
+    sceneId: '@pane:component-library',
+    sceneGroupId: '@pane:component-library',
+    anchorId: '@pane:component-library',
+  });
+  assert.match(requestedUrls[0], /sceneGroupId=%40pane%3Acomponent-library/);
+
+  streamStore.applyThreadStreamEvent({
+    sceneGroupId: '@pane:component-library',
+    anchorId: '@pane:component-library',
+    turnId: 'turn_pane_1',
+    text: '试试 `Button`',
+    status: 'replied',
+  });
+  streamStore.applyThreadStreamEvent({
+    sceneGroupId: ':overview',
+    turnId: 'turn_canvas_1',
+    text: '画布回复',
+    status: 'replied',
+  });
+  assert.equal(streamStore.getSnapshot().turnsByScene['@pane:component-library'][0].turnId, 'turn_pane_1');
+  assert.equal(streamStore.getSnapshot().turnsByScene[':overview'][0].turnId, 'turn_canvas_1');
+
+  // RequirementBoardPane 有内容态挂载底部悬浮 dock，公网态不挂载
+  const boardContentHtml = renderToStaticMarkup(React.createElement(RequirementBoardPane, {
+    board: { title: '迭代看板', overview: { summary: '概览' } },
+    metrics: { snapshots: [], updatedAt: null },
+    canCollaborateAgent: true,
+    isPublicReview: false,
+  }));
+  assert.match(boardContentHtml, /pane-companion-dock-@pane:requirement-board/);
+  assert.match(boardContentHtml, /req-board-shell--with-dock/);
+
+  const boardPublicHtml = renderToStaticMarkup(React.createElement(RequirementBoardPane, {
+    board: { title: '迭代看板', overview: { summary: '概览' } },
+    metrics: { snapshots: [], updatedAt: null },
+    canCollaborateAgent: true,
+    isPublicReview: true,
+  }));
+  assert.doesNotMatch(boardPublicHtml, /pane-companion-dock-@pane:requirement-board/);
+});
+
+test('CompanionCapsule alwaysMultiline 与 PaneCompanionDock 透传（#283）', async () => {
+  const { CompanionCapsule } = await loadBundledModule('src/agents/companion-capsule.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const alwaysMultiEmptyHtml = renderToStaticMarkup(React.createElement(CompanionCapsule, {
+    text: '',
+    alwaysMultiline: true,
+    canSubmit: false,
+    voice: { availability: { visible: true }, state: { phase: 'idle' } },
+  }));
+  assert.match(alwaysMultiEmptyHtml, /data-testid="companion-entry-composer"[^>]*data-multiline="true"/);
+  assert.match(alwaysMultiEmptyHtml, /data-testid="companion-capsule-body"[^>]*data-layout="multiline"/);
+
+  const defaultEmptyHtml = renderToStaticMarkup(React.createElement(CompanionCapsule, {
+    text: '',
+    canSubmit: false,
+    voice: { availability: { visible: true }, state: { phase: 'idle' } },
+  }));
+  assert.match(defaultEmptyHtml, /data-testid="companion-capsule-body"[^>]*data-layout="single"/);
+  assert.doesNotMatch(defaultEmptyHtml, /data-multiline="true"/);
+
+  const { PaneCompanionDock } = await loadBundledModule('src/agents/pane-companion-dock.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const dockHtml = renderToStaticMarkup(React.createElement(PaneCompanionDock, {
+    threadKey: '@pane:component-library',
+    title: '组件库',
+    placeholder: '描述需求',
+    canCollaborateAgent: true,
+    isPublicReview: false,
+  }));
+  assert.match(dockHtml, /data-testid="companion-entry-composer"[^>]*data-multiline="true"/);
+  assert.match(dockHtml, /data-testid="companion-capsule-body"[^>]*data-layout="multiline"/);
+});

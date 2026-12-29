@@ -5,6 +5,7 @@
 
 import { handleAgentsBotsRoute } from './agents-bots-api.mjs';
 import { handleChangesRequest } from './changes.mjs';
+import { COMPONENT_LIBRARY_ROUTE_IDS, createComponentLibraryRecommendations, handleComponentLibraryRoute } from './component-library-api.mjs';
 import { handleConnectProxyRequest } from './connect-proxy.mjs';
 import { handleLayoutGuardRoute } from './layout-guard.mjs';
 import { handleMcpFastpath } from './mcp-fastpath.mjs';
@@ -28,6 +29,17 @@ import {
  */
 
 const surfaceServicesByRt = new WeakMap();
+const componentRecsByRt = new WeakMap();
+
+/** @param {any} rt */
+function getOrCreateComponentRecs(rt) {
+  let recs = componentRecsByRt.get(rt);
+  if (!recs) {
+    recs = createComponentLibraryRecommendations();
+    componentRecsByRt.set(rt, recs);
+  }
+  return recs;
+}
 
 /**
  * @param {any} rt
@@ -69,6 +81,35 @@ async function handleRequirementBoard(ctx) {
 }
 
 /**
+ * 统一委托 `handleComponentLibraryRoute`。
+ * @param {ProjectRouteContext} ctx
+ */
+async function handleComponentLibrary(ctx) {
+  const { request, response, meta, rt, subpath, rawSearch, origin, deps } = ctx;
+  /** @type {any} */
+  const result = await handleComponentLibraryRoute(request, /** @type {any} */ ({
+    subpath,
+    rawSearch,
+    origin,
+    descDir: rt.descDir,
+    profileDir: deps.runtime.resolveEffectiveProfileDir(meta),
+    miyooHomeDir: deps.runtime.capturedMiyooHome,
+    isPublicReview: deps.network.isPublicReview,
+    verifyPageToken: rt.verifyPageToken,
+    verifyControlToken: (/** @type {any} */ token) => deps.security.validControlToken(token, deps.security.controlToken),
+    readJson: readJsonBody,
+    recommendations: getOrCreateComponentRecs(rt),
+    knownDirs: [meta.projectDir, deps.runtime.resolveEffectiveProfileDir(meta)].filter(Boolean),
+    onUpdated: (/** @type {any} */ payload) => rt.events.emitComponentLibrary?.(payload),
+    onWatchTargetsChanged: (/** @type {string[]} */ files) => rt.events.rebindComponentLibraryWatchers?.(files),
+  }));
+  if (!result) return ROUTE_PASS_THROUGH;
+  return result.raw
+    ? deps.http.send(response, result.status, result.body, result.headers)
+    : deps.http.json(response, result.status, result.body, result.headers);
+}
+
+/**
  * 统一委托 `handleV14ProjectRoute`。
  * @param {ProjectRouteContext} ctx
  */
@@ -80,9 +121,12 @@ async function handleV14(ctx) {
     meta,
     rt,
     profileDir: deps.runtime.resolveEffectiveProfileDir(meta),
+    miyooHomeDir: deps.runtime.capturedMiyooHome,
     isPublicReview: deps.network.isPublicReview,
     readJsonBody,
     verifyControlToken: (/** @type {any} */ token) => deps.security.validControlToken(token, deps.security.controlToken),
+    hostAdapter: deps.services.hostAdapter,
+    directManager: deps.services.directManager,
   }));
   if (!v14Result) return ROUTE_PASS_THROUGH;
   return deps.http.json(response, v14Result.status, v14Result.body, v14Result.headers);
@@ -227,8 +271,8 @@ export function createCollabRouteHandlers() {
       return deps.http.json(response, changesRes.status, changesRes.body, changesRes.headers);
     },
 
-    'requirement-board': handleRequirementBoard,
-    'requirement-board-metrics': handleRequirementBoard,
+    'requirement-board': handleRequirementBoard, 'requirement-board-metrics': handleRequirementBoard,
+    ...Object.fromEntries(COMPONENT_LIBRARY_ROUTE_IDS.map(id => [id, handleComponentLibrary])),
 
     'connect-proxy': async ctx => {
       const { request, response, meta, rt, subpath, origin, deps } = ctx;

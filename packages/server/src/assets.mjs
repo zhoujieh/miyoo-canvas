@@ -4,7 +4,7 @@ import { constants } from 'node:fs';
 import { lstat, mkdir, open, readdir, realpath, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { within } from './project.mjs';
+import { within } from './project-location.mjs';
 
 const MiB = 1024 ** 2;
 const maxAssetBytes = 10 * MiB;
@@ -20,7 +20,7 @@ const imageTypes = new Map([
  * @param {Buffer} bytes
  * @param {string} mime
  */
-function matchesImageSignature(bytes, mime) {
+export function matchesImageSignature(bytes, mime) {
   if (mime === 'image/png') {
     return bytes.length >= 8 &&
       bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 &&

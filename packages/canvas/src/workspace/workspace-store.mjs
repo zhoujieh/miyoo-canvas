@@ -27,19 +27,20 @@ export const WORKSPACE_COMMANDS = Object.freeze({
 });
 
 /**
- * 5 级 Escape 快捷键短路优先级（降序执行，命中即短路）：
- * changeSheet (50) > voice (40) > styleDrafts (30) > review (20) > companion (10)
+ * 6 级 Escape 快捷键短路优先级（降序执行，命中即短路）：
+ * changeSheet (50) > voice (40) > styleDrafts (30) > review (20) > paneCompanion (15) > companion (10)
  */
 export const ESCAPE_PRIORITIES = Object.freeze({
   CHANGE_SHEET: 50,
   VOICE: 40,
   STYLE_DRAFTS: 30,
   REVIEW: 20,
+  PANE_COMPANION: 15,
   COMPANION: 10,
 });
 
 /**
- * @typedef {object} RequirementBoardPaneContext
+ * @typedef {object} PaneExtensionContext
  * @property {any[]} agents
  * @property {any} targetAgent
  * @property {any} selectedBot
@@ -52,6 +53,8 @@ export const ESCAPE_PRIORITIES = Object.freeze({
  * @property {((cfg: any) => Promise<any>) | null | undefined} onConfirmLaunch
  * @property {((payload: any) => any) | undefined} onSubmitPrompt
  */
+
+/** @typedef {PaneExtensionContext} RequirementBoardPaneContext */
 
 /**
  * @typedef {object} WorkspaceStoreState
@@ -70,6 +73,8 @@ export const ESCAPE_PRIORITIES = Object.freeze({
 
 /**
  * @typedef {import('../lib/create-store.mjs').ExternalStore<WorkspaceStoreState> & {
+ *   setPaneContext: (kind: string, next: PaneExtensionContext | null) => void,
+ *   getPaneContext: (kind: string) => PaneExtensionContext | null,
  *   setReqBoardContext: (next: RequirementBoardPaneContext | null) => void,
  *   getReqBoardContext: () => RequirementBoardPaneContext | null,
  * }} WorkspaceStore
@@ -77,7 +82,7 @@ export const ESCAPE_PRIORITIES = Object.freeze({
 
 /**
  * 创建按项目 scope 隔离的 WorkspaceStore 实例。
- * 响应式 state 仅保留扁平原始值/稳定引用字段；reqBoardContext 走非响应式 ref 通道（更新绝不触发 notify）。
+ * 响应式 state 仅保留扁平原始值/稳定引用字段；paneContexts 走非响应式 Map ref 通道（更新绝不触发 notify）。
  * @param {string} scope
  * @returns {WorkspaceStore}
  */
@@ -96,15 +101,23 @@ export function createWorkspaceStore(scope = 'default') {
     helpOpen: false,
     changeSheetOpen: false,
   }));
-  /** @type {RequirementBoardPaneContext | null} */
-  let reqBoardContextRef = null;
+  /** @type {Map<string, PaneExtensionContext>} */
+  const paneContextsMap = new Map();
+  const setPaneContext = (/** @type {string} */ kind, /** @type {PaneExtensionContext | null} */ next) => {
+    if (!kind) return;
+    if (next == null) paneContextsMap.delete(kind);
+    else paneContextsMap.set(kind, next);
+  };
+  const getPaneContext = (/** @type {string} */ kind) => (kind ? (paneContextsMap.get(kind) ?? null) : null);
   return {
     ...store,
+    setPaneContext,
+    getPaneContext,
     setReqBoardContext(next) {
-      reqBoardContextRef = next ?? null;
+      setPaneContext('requirement-board', next);
     },
     getReqBoardContext() {
-      return reqBoardContextRef;
+      return getPaneContext('requirement-board');
     },
   };
 }

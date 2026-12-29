@@ -137,7 +137,7 @@ export function CompanionEntrySurface(/** @type {any} */ {
   }, [voice?.inlineVoiceEnabled, voice?.live?.isListening, voice?.live?.finalText, voice?.live?.hasDraft, ui.text, isParkedPinDraft, state.anchor?.draftId, onChangeFreeDraftText, setText]);
 
   useEffect(() => {
-    if (!promptVoiceResult || promptVoiceResult.target !== 'composer' || !promptVoiceResult.nonce || promptVoiceResult.nonce === lastVoiceNonceRef.current) return;
+    if (!promptVoiceResult || promptVoiceResult.target !== 'composer' || !promptVoiceResult.nonce || promptVoiceResult.nonce === lastVoiceNonceRef.current || String(promptVoiceResult.captureId ?? '').startsWith('pane:')) return;
     lastVoiceNonceRef.current = promptVoiceResult.nonce;
     const incoming = String(promptVoiceResult.text ?? '').trim();
     if (!incoming) return;

@@ -42,6 +42,7 @@ export function CompanionSessionTurnsView(/** @type {any} */ {
   onVerifyItem,
   onDismissItem = null,
   onAskUserAnswered,
+  renderInlineChips = null,
 }) {
   return (
     <>
@@ -104,9 +105,12 @@ export function CompanionSessionTurnsView(/** @type {any} */ {
                             <span>{assistantText}</span>
                           </div>
                         ) : (
-                          <Markdown density="compact" contentWidth="100%" isStreaming={shouldAnimateStream}>
-                            {assistantText}
-                          </Markdown>
+                          <>
+                            <Markdown density="compact" contentWidth="100%" isStreaming={shouldAnimateStream}>
+                              {assistantText}
+                            </Markdown>
+                            {typeof renderInlineChips === 'function' ? renderInlineChips(assistantText) : null}
+                          </>
                         )}
                       </ChatMessageBubble>
                     )}

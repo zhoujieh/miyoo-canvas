@@ -290,12 +290,19 @@ export const PROJECT_ROUTE_REGISTRY = Object.freeze([
     publicPolicy: { allow: { GET: { auth: 'view' } }, mismatchStatus: 403 },
   }),
   defineProjectRoute({ id: 'requirement-board-metrics', methods: ['GET', 'PUT'], pattern: '/api/requirement-board/metrics', publicPolicy: 'deny' }),
+  defineProjectRoute({
+    id: 'component-library', methods: ['GET', 'PUT'], pattern: '/api/component-library',
+    publicPolicy: { allow: { GET: { auth: 'view' } }, mismatchStatus: 403 },
+  }),
+  defineProjectRoute({ id: 'component-library-recommend', methods: ['POST'], pattern: '/api/component-library/recommend', publicPolicy: 'deny' }),
+  defineProjectRoute({ id: 'component-library-doc', methods: ['GET'], pattern: '/api/component-library/doc', publicPolicy: 'deny' }),
+  defineProjectRoute({ id: 'component-library-asset', methods: ['GET'], pattern: '/api/component-library/asset', publicPolicy: 'deny' }),
   defineProjectRoute({ id: 'connect-proxy', methods: ['GET', 'POST', 'DELETE'], pattern: /^\/api\/boards\/([^/]+)\/connect-proxy$/, publicPolicy: 'deny' }),
   defineProjectRoute({ id: 'scenarios', methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], pattern: { basePrefix: ['/api/identities', '/api/mocks'] }, publicPolicy: 'deny' }),
 
   // ── v14 零信任协作接口 ──
   defineProjectRoute({ id: 'v14-ask-user', methods: ['GET', 'POST'], pattern: { basePrefix: '/api/ask-user' }, publicPolicy: 'deny' }),
-  defineProjectRoute({ id: 'v14-threads', methods: ['GET'], pattern: '/api/threads', publicPolicy: 'deny' }),
+  defineProjectRoute({ id: 'v14-threads', methods: ['GET', 'POST'], pattern: '/api/threads', publicPolicy: 'deny' }),
   defineProjectRoute({ id: 'v14-agent-capabilities', methods: ['GET'], pattern: { basePrefix: '/api/agent-capabilities' }, publicPolicy: 'deny' }),
 
   // ── 多端 Surface、运行时、外部布局守卫与 MCP 快路径 ──

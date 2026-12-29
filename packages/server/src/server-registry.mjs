@@ -291,7 +291,7 @@ export function createProjectRegistryManager({
     const events = createProjectEvents(descDir, {
       projectDir: meta.projectDir,
       profileDir,
-      resolveProfileDir: () => resolveEffectiveProfileDir(meta),
+      resolveProfileDir: () => resolveEffectiveProfileDir(meta), miyooHomeDir: capturedMiyooHome,
       layoutJournalDir: primaryJournalDir,
       extraLayoutJournalDirs,
       projectId: meta.projectId,

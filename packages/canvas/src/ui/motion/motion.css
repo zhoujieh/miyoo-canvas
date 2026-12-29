@@ -1057,3 +1057,23 @@ dialog:is(.ui-dialog, .ui-drawer):not([open])::backdrop {
     transition: none;
   }
 }
+
+/* 收口自 component-library/component-library.css 与 agents/pane-companion-dock.css */
+.comp-lib-rec-item,
+.comp-lib-card,
+.pane-dock-comp-chip {
+  transition: background-color var(--motion-fast) var(--ease-out);
+}
+.comp-lib-cat-pill,
+.comp-lib-gallery-chip {
+  transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
+}
+@media (prefers-reduced-motion: reduce) {
+  .comp-lib-rec-item,
+  .comp-lib-cat-pill,
+  .comp-lib-gallery-chip,
+  .comp-lib-card,
+  .pane-dock-comp-chip {
+    transition: none;
+  }
+}

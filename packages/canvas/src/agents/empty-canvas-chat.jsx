@@ -79,7 +79,7 @@ export function EmptyCanvasChatLanding(/** @type {any} */ {
   const promptVoicePhase = isPromptVoice ? (voice?.state?.phase ?? 'idle') : 'idle';
 
   useEffect(() => {
-    if (!promptVoiceResult || promptVoiceResult.target !== 'composer' || !promptVoiceResult.nonce) return;
+    if (!promptVoiceResult || promptVoiceResult.target !== 'composer' || !promptVoiceResult.nonce || String(promptVoiceResult.captureId ?? '').startsWith('pane:')) return;
     if (promptVoiceResult.nonce === lastVoiceNonceRef.current) return;
     lastVoiceNonceRef.current = promptVoiceResult.nonce;
     const incoming = String(promptVoiceResult.text ?? '').trim();

@@ -1,0 +1,92 @@
+/* 公共底部悬浮 Chat 槽位（ComponentLibrary & RequirementBoard 复用，零边框无线条 + 柔和底部渐隐 + ui-glass 胶囊） */
+.pane-dock-root {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 0;
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-xl) var(--spacing-lg) var(--spacing-md);
+  pointer-events: none;
+  background: linear-gradient(
+    to top,
+    var(--workspace-canvas-background) 0%,
+    color-mix(in srgb, var(--workspace-canvas-background) 90%, transparent) 46%,
+    color-mix(in srgb, var(--workspace-canvas-background) 42%, transparent) 78%,
+    transparent 100%
+  );
+}
+
+.pane-dock-root > * {
+  pointer-events: auto;
+}
+
+.pane-dock-card {
+  display: flex;
+  flex-direction: column;
+  inline-size: 100%;
+  max-inline-size: 560px;
+  max-block-size: min(50vh, 400px);
+  background: var(--colors-surface);
+  overflow: hidden;
+}
+
+.pane-dock-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-xs) var(--spacing-md);
+  background: var(--fill-hover);
+  flex: none;
+}
+
+.pane-dock-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  font: var(--typography-caption);
+  font-weight: var(--font-weight-medium);
+  color: var(--colors-text-secondary);
+}
+
+.pane-dock-card-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-block-size: 0;
+  overflow: hidden;
+}
+
+.pane-dock-capsule-wrap {
+  display: flex;
+  justify-content: center;
+  inline-size: 100%;
+  max-inline-size: 560px;
+  min-inline-size: 0;
+}
+
+.pane-dock-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-xs) var(--spacing-md) var(--spacing-sm);
+}
+
+.pane-dock-comp-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xxs);
+  padding: var(--spacing-xxs) var(--spacing-sm);
+  background: color-mix(in srgb, var(--colors-inspect) 10%, var(--colors-surface));
+  color: var(--colors-inspect);
+  font: var(--typography-caption);
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+}
+
+.pane-dock-comp-chip:hover {
+  background: color-mix(in srgb, var(--colors-inspect) 18%, var(--colors-surface));
+}
