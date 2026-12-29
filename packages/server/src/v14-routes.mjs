@@ -9,7 +9,7 @@ import {
   redactOutboundPayload,
 } from './security-gateway.mjs';
 import { listThreadTurns, readThreadTurn } from './thread-store.mjs';
-import { handlePostPaneThread } from './pane-chat-api.mjs';
+import { handlePostPaneThread, isAllowedPaneThreadKey, reconcileStalePaneTurns } from './pane-chat-api.mjs';
 
 const defaultCapabilitiesService = createAgentCapabilitiesService();
 const MAX_BOARD_COUNT_CACHE = 256;
@@ -148,6 +148,45 @@ export async function buildProjectsListPayload({
 }
 
 /**
+ * @param {{ request: any, origin: string, meta: any, rt: any, profileDir: any, hostAdapter: any }} ctx
+ */
+async function handleGetThreads({ request, origin, meta, rt, profileDir, hostAdapter }) {
+  const parsed = new URL(request.url, origin);
+  const agentId = parsed.searchParams.get('agentId')?.trim() || null;
+  const mappedSessionIds = agentId ? resolveMappedSessionIdsForAgent(rt, agentId) : [];
+  const turnId = parsed.searchParams.get('turnId');
+  if (turnId) {
+    const turn = await readThreadTurn({ projectDir: meta.projectDir, profileDir, turnId });
+    if (!turn) return { status: 404, body: { code: 'TURN_NOT_FOUND', message: '未找到对应轮次归档' } };
+    if (agentId && turn.agentId !== agentId && !(turn.sessionId && mappedSessionIds.includes(turn.sessionId))) {
+      return { status: 404, body: { code: 'TURN_NOT_FOUND', message: '未找到对应轮次归档' } };
+    }
+    return { status: 200, body: { ok: true, turn } };
+  }
+  const sceneGroupId = parsed.searchParams.get('sceneGroupId')?.trim() || null;
+  const anchorId = parsed.searchParams.get('anchorId')?.trim() || sceneGroupId || null;
+  const turns = await listThreadTurns({
+    projectDir: meta.projectDir,
+    profileDir,
+    sessionId: parsed.searchParams.get('sessionId'),
+    agentId,
+    sessionIds: mappedSessionIds,
+    anchorId,
+    itemId: parsed.searchParams.get('itemId'),
+    limit: Number(parsed.searchParams.get('limit')) || 50,
+  });
+  let resolvedTurns = turns;
+  if (isAllowedPaneThreadKey(anchorId) && Array.isArray(turns) && turns.some(t => t?.status === 'running')) {
+    try {
+      resolvedTurns = await reconcileStalePaneTurns({ turns, meta, profileDir, hostAdapter });
+    } catch {
+      resolvedTurns = turns;
+    }
+  }
+  return { status: 200, body: { ok: true, turns: resolvedTurns } };
+}
+
+/**
  * 分发本地协作接口（`/api/ask-user`、`/api/threads`、`/api/agent-capabilities`），
  * 统一接入 `security-gateway.mjs` 声明式零信任网关（信任域核验 + 同源 + PageToken + 出站递归脱敏）。
  * @param {any} request
@@ -231,31 +270,7 @@ export async function handleV14ProjectRoute(request, subpath, {
             directManager,
           });
         }
-        const parsed = new URL(request.url, origin);
-        const agentId = parsed.searchParams.get('agentId')?.trim() || null;
-        const mappedSessionIds = agentId ? resolveMappedSessionIdsForAgent(rt, agentId) : [];
-        const turnId = parsed.searchParams.get('turnId');
-        if (turnId) {
-          const turn = await readThreadTurn({ projectDir: meta.projectDir, profileDir, turnId });
-          if (!turn) return { status: 404, body: { code: 'TURN_NOT_FOUND', message: '未找到对应轮次归档' } };
-          if (agentId && turn.agentId !== agentId && !(turn.sessionId && mappedSessionIds.includes(turn.sessionId))) {
-            return { status: 404, body: { code: 'TURN_NOT_FOUND', message: '未找到对应轮次归档' } };
-          }
-          return { status: 200, body: { ok: true, turn } };
-        }
-        const sceneGroupId = parsed.searchParams.get('sceneGroupId')?.trim() || null;
-        const anchorId = parsed.searchParams.get('anchorId')?.trim() || sceneGroupId || null;
-        const turns = await listThreadTurns({
-          projectDir: meta.projectDir,
-          profileDir,
-          sessionId: parsed.searchParams.get('sessionId'),
-          agentId,
-          sessionIds: mappedSessionIds,
-          anchorId,
-          itemId: parsed.searchParams.get('itemId'),
-          limit: Number(parsed.searchParams.get('limit')) || 50,
-        });
-        return { status: 200, body: { ok: true, turns } };
+        return handleGetThreads({ request, origin, meta, rt, profileDir, hostAdapter });
       },
     );
   }

@@ -1103,8 +1103,12 @@ dialog:is(.ui-dialog, .ui-drawer):not([open])::backdrop {
 /* 收口自 component-library/component-library.css 与 agents/pane-companion-dock.css */
 .comp-lib-rec-item,
 .comp-lib-card,
-.pane-dock-comp-chip {
+.pane-dock-comp-chip,
+.pane-dock-card-head {
   transition: background-color var(--motion-fast) var(--ease-out);
+}
+.pane-dock-card-chevron {
+  transition: transform var(--motion-base) var(--ease-out);
 }
 .comp-lib-cat-pill,
 .comp-lib-gallery-chip {
@@ -1115,7 +1119,9 @@ dialog:is(.ui-dialog, .ui-drawer):not([open])::backdrop {
   .comp-lib-cat-pill,
   .comp-lib-gallery-chip,
   .comp-lib-card,
-  .pane-dock-comp-chip {
+  .pane-dock-comp-chip,
+  .pane-dock-card-head,
+  .pane-dock-card-chevron {
     transition: none;
   }
 }

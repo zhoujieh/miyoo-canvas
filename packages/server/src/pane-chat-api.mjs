@@ -10,13 +10,13 @@ import { readAllDeliveryReceipts, resolveHostAdapter } from './host-wakeup.mjs';
 import { defaultOrcaDirectManager, dispatchWithMode, normalizeDeliveryMode } from './orca-direct.mjs';
 import { expectedOrcaAgentId } from './runtime-utils.mjs';
 import { readPaneSessionDelta as readSessionDelta } from './pane-chat-slicer.mjs';
+import { markPaneWatcherActive, markPaneWatcherInactive, reconcileStalePaneTurns } from './pane-chat-reconcile.mjs';
 import { extractTurnReplyExcerpt, saveThreadTurn } from './thread-store.mjs';
 import { resolveDispatchRouting } from './wakeup-message.mjs';
 
+export { reconcileStalePaneTurns };
 export const PANE_THREAD_KEY_RE = /^@pane:(component-library|requirement-board)$/;
-const MAX_DISPLAY_TEXT_CHARS = 4000;
-const MAX_CONTEXT_TEXT_CHARS = 2400;
-const MAX_WAIT_SEC = 600;
+const MAX_DISPLAY_TEXT_CHARS = 4000, MAX_CONTEXT_TEXT_CHARS = 2400, MAX_WAIT_SEC = 600;
 const OBSERVER_BACKOFF_MS = Object.freeze([2000, 4000, 8000, 15000]);
 
 /** @param {unknown} raw */
@@ -352,6 +352,8 @@ function startPaneReplyWatcher(params) {
     observerTimer.unref?.();
   };
 
+  const turnId = typeof params.turnId === 'string' && params.turnId ? params.turnId : null;
+  markPaneWatcherActive(turnId);
   scheduleObserver();
   void Promise.resolve().then(async () => {
     try {
@@ -373,6 +375,8 @@ function startPaneReplyWatcher(params) {
       stopped = true;
       if (observerTimer) clearTimeout(observerTimer);
       await persistAndEmitPaneTurn(ctx, { status: 'failed', text: error instanceof Error ? error.message : '面板会话等待异常' });
+    } finally {
+      markPaneWatcherInactive(turnId);
     }
   });
 }
