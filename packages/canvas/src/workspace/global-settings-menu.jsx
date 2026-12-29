@@ -1,13 +1,16 @@
+// @ts-check
 import React, { memo, useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Glyph } from '../ui/icons';
+import { disposeQuietly } from '@miyoo/schema/errors';
+import { Glyph as RawGlyph } from '../ui/icons';
 import {
-  Button, HStack, IconButton, StatusDot, Switch, Text, TextInput, VStack, canvasTheme,
+  Button as RawButton, HStack, IconButton as RawIconButton, StatusDot as RawStatusDot, Switch as RawSwitch, Text as RawText, TextInput as RawTextInput, VStack, canvasTheme,
 } from '../ui/controls';
-import { SelectableRow, SettingsGroup as BaseSettingsGroup, SettingsSheet } from '../ui';
-import { SettingsCategoryStage } from '../ui/motion';
-import { ReviewAuthorEditor, ReviewAvatar } from '../review/review-author-popover';
+import { SelectableRow as RawSelectableRow, SettingsGroup as RawBaseSettingsGroup, SettingsSheet as RawSettingsSheet } from '../ui';
+import { useEscapeDismiss } from '../ui/use-overlay-dismiss';
+import { SettingsCategoryStage as RawSettingsCategoryStage } from '../ui/motion';
+import { ReviewAuthorEditor as RawReviewAuthorEditor, ReviewAvatar as RawReviewAvatar } from '../review/review-author-popover';
 import { normalizeAuthorName } from '../review/review-author.mjs';
-import { ShortcutRowList, detectMacPlatform, resolvePlatformShortcutGroups } from '../review/review-tools';
+import { ShortcutRowList as RawShortcutRowList, composingEvent, detectMacPlatform, resolvePlatformShortcutGroups } from '../review/review-tools';
 import { INITIAL_BROWSER_STT_STATUS, browserSttStore, describeBrowserSttStatus } from '../review/voice-browser-stt.mjs';
 import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
 import { getCanvasBgPresetsForMode, resolveCanvasBgForMode } from './canvas-background.mjs';
@@ -15,6 +18,12 @@ import { filterShortcutGroups } from './capabilities.mjs';
 import { preferencesStore } from './preferences.mjs';
 import { themeStore } from './theme.mjs';
 import { useGlobalSettingsRuntime } from './global-settings-runtime.mjs';
+
+/** @param {any} c @returns {import('react').ComponentType<any>} */
+const asComp = c => c;
+const [Glyph, Button, IconButton, StatusDot, Switch, Text, TextInput, SelectableRow, BaseSettingsGroup, SettingsSheet, SettingsCategoryStage, ReviewAuthorEditor, ReviewAvatar, ShortcutRowList] = [
+  RawGlyph, RawButton, RawIconButton, RawStatusDot, RawSwitch, RawText, RawTextInput, RawSelectableRow, RawBaseSettingsGroup, RawSettingsSheet, RawSettingsCategoryStage, RawReviewAuthorEditor, RawReviewAvatar, RawShortcutRowList,
+].map(asComp);
 
 export const SETTINGS_CATEGORIES = Object.freeze([
   Object.freeze({ id: 'appearance', label: '外观与画布', icon: 'SlidersHorizontal' }),
@@ -48,12 +57,14 @@ const defaultPreferencesSnapshot = {
 const defaultThemeSnapshot = { preference: 'system', mode: 'light' };
 const ONLINE_BOT_STATUSES = new Set(['available', 'online', 'ready', 'active', 'idle', 'busy', 'working']);
 
+/** @param {any[]} [bots] */
 export function filterOnlineBots(bots = []) {
   return Array.isArray(bots) ? bots.filter(bot => ONLINE_BOT_STATUSES.has(bot?.status)) : [];
 }
 
 /**
  * 全局设置唯一分组容器原语：直接复用底座 SettingsGroup，4 个 Tab 共享同一标题字阶与实底无框卡片节奏。
+ * @param {{ title?: string, groupId?: string, compact?: boolean, testId?: string, children: any }} props
  */
 export function SettingsGroup({ title, groupId, compact = false, testId, children }) {
   return (
@@ -69,23 +80,27 @@ export function SettingsGroup({ title, groupId, compact = false, testId, childre
 }
 
 const getServerPreferencesSnapshot = () => defaultPreferencesSnapshot;
+/** @param {() => void} listener */
 const subscribePreferences = listener => (preferencesStore ? preferencesStore.subscribe(listener) : () => {});
 const getPreferencesSnapshot = () => (preferencesStore ? preferencesStore.getSnapshot() : defaultPreferencesSnapshot);
 const getServerThemeSnapshot = () => defaultThemeSnapshot;
+/** @param {() => void} listener */
 const subscribeTheme = listener => (themeStore ? themeStore.subscribe(listener) : () => {});
 const getThemeSnapshot = () => (themeStore ? themeStore.getSnapshot() : defaultThemeSnapshot);
+/** @param {() => void} listener */
 const subscribeBrowserStt = listener => browserSttStore.subscribe(listener);
-const getBrowserSttSnapshot = () => browserSttStore.getSnapshot();
-const getServerBrowserSttSnapshot = () => INITIAL_BROWSER_STT_STATUS;
+const getBrowserSttSnapshot = () => /** @type {any} */ (browserSttStore.getSnapshot());
+const getServerBrowserSttSnapshot = () => /** @type {any} */ (INITIAL_BROWSER_STT_STATUS);
 
 function prewarmLocalVoiceSilently() {
   if (typeof globalThis.fetch !== 'function') return;
   const headers = withPageTokenHeaders({ 'Content-Type': 'application/json' });
   for (const subpath of ['/api/voice/stream/prepare', '/api/voice/polish/prepare']) {
-    void Promise.resolve(globalThis.fetch(projectUrl(subpath), { method: 'POST', headers, body: '{}' })).catch(() => {});
+    void disposeQuietly(globalThis.fetch(projectUrl(subpath), { method: 'POST', headers, body: '{}' }));
   }
 }
 
+/** @param {{ mode: string }} props */
 function ThemePreviewGraphic({ mode }) {
   if (mode === 'system') {
     return (
@@ -116,6 +131,16 @@ function ThemePreviewGraphic({ mode }) {
   );
 }
 
+/**
+ * @param {{
+ *   serverMode?: string,
+ *   voiceSummarizeEnabled?: boolean,
+ *   browserStt?: any,
+ *   onSelectVoiceMode?: (() => void) | null,
+ *   voiceRuntimeUnsupported?: boolean,
+ *   themeModeOverride?: string | null,
+ * }} [options]
+ */
 export function useGlobalSettingsSections({
   serverMode = 'local',
   voiceSummarizeEnabled = false,
@@ -249,14 +274,14 @@ export function useGlobalSettingsSections({
             <Switch size="sm" label="隐藏设备刘海" labelPosition="start" labelSpacing="spread" width="100%"
               data-testid="global-settings-hide-device-notch"
               value={preferences.hideDeviceNotch !== false}
-              onChange={checked => preferencesStore?.setHideDeviceNotch(checked)} />
+              onChange={(/** @type {boolean} */ checked) => preferencesStore?.setHideDeviceNotch(checked)} />
           </div>
         ),
       },
     ];
 
     if (showCommentInputMode) {
-      list.push({
+      list.push(/** @type {any} */ ({
         id: 'comment-default-input',
         categoryId: 'ai-voice',
         groupId: 'ai-voice-input',
@@ -269,7 +294,7 @@ export function useGlobalSettingsSections({
             <Switch size="sm" label="默认使用语音评论" labelPosition="start" labelSpacing="spread" width="100%"
               data-testid="global-settings-comment-input"
               value={(preferences.commentDefaultInput ?? 'text') === 'voice'}
-              onChange={checked => {
+              onChange={(/** @type {boolean} */ checked) => {
                 preferencesStore?.setCommentDefaultInput(checked ? 'voice' : 'text');
                 if (checked && !isPublicReview && preferences.localVoiceEnabled !== false) {
                   if (typeof onSelectVoiceMode === 'function') onSelectVoiceMode();
@@ -278,11 +303,11 @@ export function useGlobalSettingsSections({
               }} />
           </div>
         ),
-      });
+      }));
     }
 
     if (!isPublicReview) {
-      list.push({
+      list.push(/** @type {any} */ ({
         id: 'voice-polish-toggles',
         categoryId: 'ai-voice',
         groupId: 'ai-voice-input',
@@ -296,19 +321,19 @@ export function useGlobalSettingsSections({
               <Switch size="sm" label="自动顺句润色" labelPosition="start" labelSpacing="spread" width="100%"
                 data-testid="global-settings-voice-auto-polish"
                 value={preferences.voiceAutoPolish !== false}
-                onChange={checked => preferencesStore?.setVoiceAutoPolish(checked)} />
+                onChange={(/** @type {boolean} */ checked) => preferencesStore?.setVoiceAutoPolish(checked)} />
             </div>
             <div className="global-settings-switch-row">
               <Switch size="sm" label="语音后自动整理修改单" labelPosition="start" labelSpacing="spread" width="100%"
                 data-testid="global-settings-voice-auto-structure"
                 value={preferences.voiceAutoStructure !== false}
-                onChange={checked => preferencesStore?.setVoiceAutoStructure(checked)} />
+                onChange={(/** @type {boolean} */ checked) => preferencesStore?.setVoiceAutoStructure(checked)} />
             </div>
           </div>
         ),
-      });
+      }));
 
-      list.push({
+      list.push(/** @type {any} */ ({
         id: 'voice-api-config',
         categoryId: 'ai-voice',
         groupId: 'ai-voice-api',
@@ -322,19 +347,19 @@ export function useGlobalSettingsSections({
                 <span className="global-settings-field-label">API 地址</span>
                 <TextInput size="lg" width="100%" label="API 地址" isLabelHidden placeholder="留空沿用服务端默认"
                   value={voiceApi.apiBaseUrl} autoComplete="off"
-                  onChange={value => preferencesStore?.setVoiceApiConfig({ apiBaseUrl: value })} />
+                  onChange={(/** @type {string} */ value) => preferencesStore?.setVoiceApiConfig({ apiBaseUrl: value })} />
               </div>
               <div className="global-settings-row">
                 <span className="global-settings-field-label">API Key</span>
                 <TextInput size="lg" width="100%" type="password" label="API Key" isLabelHidden placeholder="仅存本机浏览器"
                   value={voiceApi.apiKey} autoComplete="off"
-                  onChange={value => preferencesStore?.setVoiceApiConfig({ apiKey: value })} />
+                  onChange={(/** @type {string} */ value) => preferencesStore?.setVoiceApiConfig({ apiKey: value })} />
               </div>
               <div className="global-settings-row">
                 <span className="global-settings-field-label">模型名</span>
                 <TextInput size="lg" width="100%" label="模型名" isLabelHidden placeholder="gemini-2.5-flash"
                   value={voiceApi.model} autoComplete="off"
-                  onChange={value => preferencesStore?.setVoiceApiConfig({ model: value })} />
+                  onChange={(/** @type {string} */ value) => preferencesStore?.setVoiceApiConfig({ model: value })} />
               </div>
             </div>
             {showLegacyBrowserStt && (
@@ -351,7 +376,7 @@ export function useGlobalSettingsSections({
                     setSttActionBusy(true);
                     const run = browserSttUi.actionKind === 'cancel' ? browserSttStore.cancel()
                       : browserSttUi.actionKind === 'clear' ? browserSttStore.clear() : browserSttStore.download();
-                    void Promise.resolve(run).catch(() => {}).finally(() => setSttActionBusy(false));
+                    void Promise.resolve(disposeQuietly(run)).finally(() => setSttActionBusy(false));
                   }}>
                   {browserSttUi.actionLabel}
                 </Button>
@@ -359,7 +384,7 @@ export function useGlobalSettingsSections({
             )}
           </div>
         ),
-      });
+      }));
     }
 
     return list;
@@ -372,6 +397,7 @@ export function useGlobalSettingsSections({
   ]);
 }
 
+/** @param {{ bot: any, failed: boolean, onError: () => void }} props */
 function BotAvatar({ bot, failed, onError }) {
   if (bot?.avatarUrl && !failed) {
     return <img src={bot.avatarUrl} alt="" width={24} height={24} className="global-settings-bot-avatar" onError={onError} />;
@@ -383,7 +409,9 @@ function BotAvatar({ bot, failed, onError }) {
   );
 }
 
+/** @param {any[]} items */
 function groupCategoryItems(items) {
+  /** @type {any[]} */
   const groups = [];
   const indexById = new Map();
   for (const item of items) {
@@ -401,6 +429,7 @@ function groupCategoryItems(items) {
   return groups;
 }
 
+/** @param {any} props */
 export function GlobalSettingsDrawerBody({
   drawerId, open, onExited, onClose, triggerLabel,
   profile, onChangeName, onSelectPreset, onUploadFile, onResetAvatar,
@@ -413,8 +442,10 @@ export function GlobalSettingsDrawerBody({
 }) {
   const [error, setError] = useState('');
   const [activeCategory, setActiveCategory] = useState(initialCategory);
-  const [failedAvatars, setFailedAvatars] = useState(() => new Set());
+  const [failedAvatars, setFailedAvatars] = useState(() => /** @type {Set<string>} */ (new Set()));
+  /** @type {import('react').MutableRefObject<HTMLElement | null>} */
   const localVoiceInputRef = useRef(null);
+  /** @type {import('react').MutableRefObject<HTMLDivElement | null>} */
   const tabpanelRef = useRef(null);
   const isPublicReview = serverMode === 'public-review';
   const theme = useSyncExternalStore(subscribeTheme, getThemeSnapshot, getServerThemeSnapshot);
@@ -429,7 +460,13 @@ export function GlobalSettingsDrawerBody({
     if (categoryRequest?.categoryId) setActiveCategory(categoryRequest.categoryId);
   }, [categoryRequest]);
 
-  const runtime = useGlobalSettingsRuntime({
+  const {
+    bots: runtimeBots,
+    activeBotId,
+    voiceSummary,
+    prepareLocalVoice,
+    chooseDefaultBot,
+  } = useGlobalSettingsRuntime({
     open,
     active: open && activeCategory === 'ai-voice',
     isPublicReview,
@@ -443,8 +480,8 @@ export function GlobalSettingsDrawerBody({
     serverMode,
     voiceSummarizeEnabled,
     browserStt,
-    onSelectVoiceMode: !isPublicReview ? () => { void runtime.prepareLocalVoice(); } : null,
-    voiceRuntimeUnsupported: runtime.voiceSummary.isUnsupported,
+    onSelectVoiceMode: !isPublicReview ? () => { void prepareLocalVoice(); } : null,
+    voiceRuntimeUnsupported: voiceSummary.isUnsupported,
   });
 
   const preferences = useSyncExternalStore(subscribePreferences, getPreferencesSnapshot, getServerPreferencesSnapshot);
@@ -455,23 +492,24 @@ export function GlobalSettingsDrawerBody({
     const prevMode = prevInputModeRef.current;
     prevInputModeRef.current = nextMode;
     if (open && !isPublicReview && preferences.localVoiceEnabled !== false && nextMode === 'voice' && prevMode !== 'voice') {
-      void runtime.prepareLocalVoice();
+      void prepareLocalVoice();
     }
-  }, [open, isPublicReview, preferences.localVoiceEnabled, preferences.commentDefaultInput, runtime.prepareLocalVoice]);
+  }, [open, isPublicReview, preferences.localVoiceEnabled, preferences.commentDefaultInput, prepareLocalVoice]);
 
-  const markAvatarFailed = useCallback(key => {
+  const markAvatarFailed = useCallback((/** @type {string} */ key) => {
     setFailedAvatars(prev => (prev.has(key) ? prev : new Set([...prev, key])));
   }, []);
 
-  const onlineBots = useMemo(() => filterOnlineBots(runtime.bots), [runtime.bots]);
+  const onlineBots = useMemo(() => filterOnlineBots(runtimeBots), [runtimeBots]);
   const localVoiceEnabled = preferences.localVoiceEnabled !== false;
-  const localVoiceUnsupported = runtime.voiceSummary.isUnsupported;
-  const localVoiceDownloading = runtime.voiceSummary.state === 'downloading';
+  const localVoiceUnsupported = voiceSummary.isUnsupported;
+  const localVoiceDownloading = voiceSummary.state === 'downloading';
   const localVoiceSwitchOn = !localVoiceUnsupported && localVoiceEnabled;
-  const localVoiceProgressLabel = runtime.voiceSummary.progressPercent > 0 ? `${runtime.voiceSummary.progressPercent}%` : '下载中…';
+  const localVoiceProgressLabel = voiceSummary.progressPercent > 0 ? `${voiceSummary.progressPercent}%` : '下载中…';
 
   const normalizedSections = useMemo(() => {
     const base = Array.isArray(sections) ? sections.filter(s => s && typeof s === 'object' && s.id) : builtInSections;
+    /** @type {any[]} */
     const list = [...base];
 
     if (!isPublicReview) {
@@ -487,10 +525,10 @@ export function GlobalSettingsDrawerBody({
             {onlineBots.map(bot => {
               const avatarKey = `${bot.host || ''}:${bot.id}`;
               return (
-                <SelectableRow key={avatarKey} compact role="radio" selected={bot.id === runtime.activeBotId}
+                <SelectableRow key={avatarKey} compact role="radio" selected={bot.id === activeBotId}
                   leading={<BotAvatar bot={bot} failed={failedAvatars.has(avatarKey)} onError={() => markAvatarFailed(avatarKey)} />}
                   label={bot.name || bot.id} data-bot-id={bot.id}
-                  onClick={() => void runtime.chooseDefaultBot(bot)} />
+                  onClick={() => void chooseDefaultBot(bot)} />
               );
             })}
           </div>
@@ -522,8 +560,8 @@ export function GlobalSettingsDrawerBody({
               onClick={localVoiceUnsupported ? undefined : () => localVoiceInputRef.current?.click()}>
               <span className="global-settings-local-voice-title" data-testid="global-settings-voice-runtime-label">本地实时语音</span>
               {localVoiceUnsupported && <Text type="caption" color="secondary" maxLines={1}>当前设备暂不支持，自动使用浏览器听写</Text>}
-              {!localVoiceUnsupported && runtime.voiceSummary.state === 'error' && localVoiceEnabled && (
-                <Text type="caption" color="danger" maxLines={1}>{runtime.voiceSummary.detail}</Text>
+              {!localVoiceUnsupported && voiceSummary.state === 'error' && localVoiceEnabled && (
+                <Text type="caption" color="danger" maxLines={1}>{voiceSummary.detail}</Text>
               )}
             </div>
             <div className="global-settings-local-voice-control">
@@ -535,10 +573,10 @@ export function GlobalSettingsDrawerBody({
               )}
               <Switch ref={localVoiceInputRef} size="sm" label="本地实时语音" isLabelHidden isDisabled={localVoiceUnsupported}
                 data-testid="global-settings-local-voice" value={localVoiceSwitchOn}
-                onChange={checked => {
+                onChange={(/** @type {boolean} */ checked) => {
                   preferencesStore?.setLocalVoiceEnabled(checked);
-                  if (checked && !localVoiceUnsupported && ['idle', 'partial', 'error'].includes(runtime.voiceSummary.state)) {
-                    void runtime.prepareLocalVoice();
+                  if (checked && !localVoiceUnsupported && ['idle', 'partial', 'error'].includes(voiceSummary.state)) {
+                    void prepareLocalVoice();
                   }
                 }} />
             </div>
@@ -553,23 +591,24 @@ export function GlobalSettingsDrawerBody({
 
     return list;
   }, [
-    sections, builtInSections, isPublicReview, onlineBots, runtime.activeBotId, runtime.chooseDefaultBot,
-    runtime.voiceSummary, runtime.prepareLocalVoice, localVoiceEnabled, localVoiceUnsupported,
+    sections, builtInSections, isPublicReview, onlineBots, activeBotId, chooseDefaultBot,
+    voiceSummary, prepareLocalVoice, localVoiceEnabled, localVoiceUnsupported,
     localVoiceDownloading, localVoiceSwitchOn, localVoiceProgressLabel, failedAvatars, markAvatarFailed,
   ]);
 
   const shortcutGroups = useMemo(
     () => (activeCategory === 'shortcuts'
-      ? filterShortcutGroups(resolvePlatformShortcutGroups(detectMacPlatform()), capabilities) : []),
+      ? filterShortcutGroups(/** @type {Array<[string, any[]]>} */ (resolvePlatformShortcutGroups(detectMacPlatform())), capabilities) : []),
     [activeCategory, capabilities],
   );
   const normalizedVersion = typeof appVersion === 'string' ? appVersion.trim() : '';
 
   const categories = useMemo(() => {
     const knownCategoryIds = new Set(SETTINGS_CATEGORIES.map(item => item.id));
+    /** @type {Map<string, any[]>} */
     const grouped = new Map(SETTINGS_CATEGORIES.map(item => [item.id, []]));
     for (const item of normalizedSections) {
-      grouped.get(knownCategoryIds.has(item.categoryId) ? item.categoryId : SETTINGS_CATEGORIES[0].id).push(item);
+      grouped.get(knownCategoryIds.has(item.categoryId) ? item.categoryId : SETTINGS_CATEGORIES[0].id)?.push(item);
     }
     return SETTINGS_CATEGORIES.map(cat => ({ ...cat, items: grouped.get(cat.id) ?? [] }))
       .filter(cat => cat.id === 'shortcuts' || cat.id === 'profile' || cat.items.length > 0);
@@ -586,7 +625,7 @@ export function GlobalSettingsDrawerBody({
     }
   }, [categories, activeCategory]);
 
-  const handleNavKeyDown = useCallback((event, index) => {
+  const handleNavKeyDown = useCallback((/** @type {any} */ event, /** @type {number} */ index) => {
     if (categories.length === 0) return;
     let nextIndex = null;
     if (event.key === 'ArrowDown') nextIndex = (index + 1) % categories.length;
@@ -596,7 +635,7 @@ export function GlobalSettingsDrawerBody({
     if (nextIndex !== null) {
       event.preventDefault();
       setActiveCategory(categories[nextIndex].id);
-      event.currentTarget.closest('[role="tablist"]')?.querySelectorAll('button[role="tab"]')?.[nextIndex]?.focus();
+      /** @type {HTMLElement | null | undefined} */ (event.currentTarget.closest('[role="tablist"]')?.querySelectorAll('button[role="tab"]')?.[nextIndex])?.focus();
     }
   }, [categories]);
 
@@ -605,7 +644,7 @@ export function GlobalSettingsDrawerBody({
       return (
         <section className="global-settings-section" data-setting-id="shortcuts" data-testid="global-settings-shortcuts">
           {shortcutGroups.map(([group, shortcuts]) => (
-            <SettingsGroup key={group} title={group} groupId={`shortcuts-${group}`} compact>
+            <SettingsGroup key={String(group)} title={String(group)} groupId={`shortcuts-${group}`} compact>
               <ShortcutRowList shortcuts={shortcuts} />
             </SettingsGroup>
           ))}
@@ -636,7 +675,7 @@ export function GlobalSettingsDrawerBody({
       <section className="global-settings-section" data-setting-id={currentCategory.id}>
         {groups.map(group => (
           <SettingsGroup key={group.id} title={group.label} groupId={group.id} compact={group.compact}>
-            {group.items.map(section => (
+            {group.items.map((/** @type {any} */ section) => (
               <div key={section.id} className="global-settings-card-part" data-setting-id={section.id}>
                 {section.content}
               </div>
@@ -684,7 +723,7 @@ export function GlobalSettingsDrawerBody({
  * - 关闭态零 DOM 残留与零运行时订阅，打开时通过底座 SettingsSheet + AnchoredPanel + OverlayPortal 继承主题；
  * - 分类清晰编排：外观与画布 / AI 与语音 / 快捷键 / 个人资料，无任何折叠隐藏项。
  */
-export const GlobalSettingsMenu = memo(function GlobalSettingsMenu({
+export const GlobalSettingsMenu = memo(/** @param {any} props */ function GlobalSettingsMenu({
   profile, onChangeName, onSelectPreset, onUploadFile, onResetAvatar,
   sections = null, triggerLabel = '全局设置', disabled = false,
   serverMode = 'local', capabilities = null,
@@ -694,7 +733,7 @@ export const GlobalSettingsMenu = memo(function GlobalSettingsMenu({
 }) {
   const [open, setOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
-  const [categoryRequest, setCategoryRequest] = useState(null);
+  const [categoryRequest, setCategoryRequest] = useState(/** @type {{ categoryId: string, seq: number } | null} */ (null));
   const openRef = useRef(open);
   openRef.current = open;
   const mountedRef = useRef(mounted);
@@ -706,7 +745,7 @@ export const GlobalSettingsMenu = memo(function GlobalSettingsMenu({
   const avatar = profile?.avatar;
   const effectiveAnchorRef = anchorRef ?? internalAnchorRef;
 
-  const openDrawer = useCallback((categoryId = null) => {
+  const openDrawer = useCallback((/** @type {string | null} */ categoryId = null) => {
     if (typeof categoryId === 'string' && categoryId) setCategoryRequest({ categoryId, seq: Date.now() });
     if (mountedRef.current) {
       pendingOpenRef.current = false;
@@ -724,15 +763,13 @@ export const GlobalSettingsMenu = memo(function GlobalSettingsMenu({
     }
   }, [mounted]);
 
-  const closeDrawer = useCallback(() => {
-    pendingOpenRef.current = false;
-    setOpen(false);
-  }, []);
-
-  const handlePanelExited = useCallback(() => {
-    if (!openRef.current && !pendingOpenRef.current) setMounted(false);
-  }, []);
-
+  const closeDrawer = useCallback(() => { pendingOpenRef.current = false; setOpen(false); }, []);
+  const handlePanelExited = useCallback(() => { if (!openRef.current && !pendingOpenRef.current) setMounted(false); }, []);
+  useEscapeDismiss({
+    active: open, target: typeof window !== 'undefined' ? window : null, capture: true,
+    shouldIgnore: (/** @type {KeyboardEvent} */ e) => Boolean(e.defaultPrevented || composingEvent(e) || document.querySelector('dialog[open], [data-agent-picker-popover]:not([data-motion-exit])')),
+    onEscape: (/** @type {KeyboardEvent} */ e) => { e.preventDefault(); e.stopPropagation(); closeDrawer(); },
+  });
   const toggleDrawer = useCallback(() => (openRef.current ? closeDrawer() : openDrawer()), [closeDrawer, openDrawer]);
   useImperativeHandle(controllerRef, () => ({ openCategory: openDrawer, open: () => openDrawer(), close: closeDrawer }), [openDrawer, closeDrawer]);
 

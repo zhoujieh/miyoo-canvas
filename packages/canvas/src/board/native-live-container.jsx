@@ -1,7 +1,9 @@
+// @ts-check
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { LoadingOverlay, StateView } from '../ui';
+import { disposeQuietly } from '@miyoo/schema/errors';
+import { LoadingOverlay as _LoadingOverlay, StateView as _StateView } from '../ui';
 import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
-import { SurfaceTreeOverlay } from '../review/surface-tree-overlay';
+import { SurfaceTreeOverlay as _SurfaceTreeOverlay } from '../review/surface-tree-overlay';
 import {
   NATIVE_BURST_MS,
   NATIVE_BURST_POLL_MS,
@@ -23,11 +25,15 @@ import {
 } from './native-live-model.mjs';
 import './surface-chrome.css';
 
+const LoadingOverlay = /** @type {any} */ (_LoadingOverlay);
+const StateView = /** @type {any} */ (_StateView);
+const SurfaceTreeOverlay = /** @type {any} */ (_SurfaceTreeOverlay);
+
 const sharedFrameCache = createLiveFrameCache(24);
 const TEXT_COALESCE_MS = 16;
 const NATIVE_NOTIFY_PHASES = new Set(['idle', 'booting_simulator', 'launching_app', 'live', 'error']);
 
-function postNativeLive(body, { keepalive = false, signal } = {}) {
+function postNativeLive(/** @type {any} */ body, /** @type {any} */ { keepalive = false, signal } = {}) {
   return fetch(projectUrl('/api/native-live'), {
     method: 'POST',
     headers: withPageTokenHeaders({ 'Content-Type': 'application/json' }),
@@ -44,7 +50,7 @@ function postNativeLive(body, { keepalive = false, signal } = {}) {
  * - 所有点击/滑动/打字经 FIFO 串行队列并合并快速按键，避免远程与连打乱序；
  * - 切到 `V`（编辑）或 `C`（评论）时自动同步当前实时控件树，供 `SurfaceTreeOverlay` 精确拾取。
  */
-export function NativeLiveContainer({
+export function NativeLiveContainer(/** @type {any} */ {
   board,
   posterUrl = null,
   rawSrc = '',
@@ -59,7 +65,7 @@ export function NativeLiveContainer({
   const cachedEntry = sharedFrameCache.get(board.id);
   const [liveFrameUrl, setLiveFrameUrl] = useState(cachedEntry?.objectUrl ?? null);
   const [hasLiveCanvasFrame, setHasLiveCanvasFrame] = useState(false);
-  const [liveUiTree, setLiveUiTree] = useState(null);
+  const [liveUiTree, setLiveUiTree] = useState(/** @type {any} */ (null));
   const [broken, setBroken] = useState(false);
   const [imgAttempt, setImgAttempt] = useState(0);
   const [attachPhase, setAttachPhase] = useState('idle');
@@ -68,10 +74,10 @@ export function NativeLiveContainer({
   const [attachError, setAttachError] = useState('');
   const [retryNonce, setRetryNonce] = useState(0);
 
-  const containerRef = useRef(null);
-  const canvasRef = useRef(null);
-  const inputRef = useRef(null);
-  const pointerRef = useRef(null);
+  const containerRef = useRef(/** @type {any} */ (null));
+  const canvasRef = useRef(/** @type {any} */ (null));
+  const inputRef = useRef(/** @type {any} */ (null));
+  const pointerRef = useRef(/** @type {any} */ (null));
   const burstUntilRef = useRef(0);
   const etagRef = useRef(cachedEntry?.etag ?? '');
   const composingRef = useRef(false);
@@ -80,10 +86,10 @@ export function NativeLiveContainer({
   const pendingTextRef = useRef('');
   const pendingTextTimerRef = useRef(0);
   const decodingRef = useRef(false);
-  const queuedFrameRef = useRef(null);
+  const queuedFrameRef = useRef(/** @type {any} */ (null));
   const hasPaintedRef = useRef(false);
   const forceReloadNextRef = useRef(false);
-  const pendingLaunchRef = useRef(null);
+  const pendingLaunchRef = useRef(/** @type {any} */ (null));
   const prevAttachPhaseRef = useRef(attachPhase);
 
   const liveActive = shouldActivateNativeLive({ board, selected, visible, mode, isPublicReview });
@@ -93,7 +99,7 @@ export function NativeLiveContainer({
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined;
     const myPlatform = board?.source?.platform ? String(board.source.platform).toLowerCase() : '';
-    const onLaunch = event => {
+    const onLaunch = (/** @type {any} */ event) => {
       if (event?.detail?.boardId !== board.id) return;
       const d = event.detail;
       pendingLaunchRef.current = {
@@ -104,22 +110,22 @@ export function NativeLiveContainer({
       };
       if (!liveActive) return;
       forceReloadNextRef.current = true;
-      setRetryNonce(n => n + 1);
+      setRetryNonce((/** @type {any} */ n) => n + 1);
     };
-    const onReload = event => {
+    const onReload = (/** @type {any} */ event) => {
       if (event?.detail?.boardId !== board.id || !liveActive) return;
       event.detail.handled = true;
       forceReloadNextRef.current = event.detail?.forceReload !== false;
       hasPaintedRef.current = false;
       setHasLiveCanvasFrame(false);
-      setRetryNonce(n => n + 1);
+      setRetryNonce((/** @type {any} */ n) => n + 1);
     };
-    const onTreeUpdated = event => {
+    const onTreeUpdated = (/** @type {any} */ event) => {
       if (event?.detail?.boardId !== board.id || !event?.detail?.uiTree) return;
       setLatestLiveUiTree(board.id, event.detail.uiTree);
       setLiveUiTree(event.detail.uiTree);
     };
-    const onSimChanged = event => {
+    const onSimChanged = (/** @type {any} */ event) => {
       if (event?.detail?.action !== 'stop') return;
       const stoppedPlatform = event.detail?.platform ? String(event.detail.platform).toLowerCase() : '';
       if (stoppedPlatform && myPlatform && stoppedPlatform !== myPlatform) return;
@@ -154,7 +160,7 @@ export function NativeLiveContainer({
     burstUntilRef.current = Date.now() + NATIVE_BURST_MS;
   }, []);
 
-  const enqueueInput = useCallback(event => {
+  const enqueueInput = useCallback((/** @type {any} */ event) => {
     if (!event) return;
     markBurst();
     inputQueueRef.current = inputQueueRef.current
@@ -172,7 +178,7 @@ export function NativeLiveContainer({
     if (text) enqueueInput({ kind: 'text', text });
   }, [enqueueInput]);
 
-  const sendInput = useCallback(event => {
+  const sendInput = useCallback((/** @type {any} */ event) => {
     if (!event || !liveReady) return;
     if (event.kind === 'text') {
       pendingTextRef.current += event.text;
@@ -185,7 +191,7 @@ export function NativeLiveContainer({
     enqueueInput(event);
   }, [enqueueInput, flushPendingText, liveReady]);
 
-  const paintJpegBytes = useCallback(async (bytes, isCancelled) => {
+  const paintJpegBytes = useCallback(async (/** @type {any} */ bytes, /** @type {any} */ isCancelled) => {
     if (typeof createImageBitmap !== 'function' || !canvasRef.current) {
       const url = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }));
       sharedFrameCache.set(board.id, url, '');
@@ -240,7 +246,7 @@ export function NativeLiveContainer({
       flushPendingText();
       if (hasPaintedRef.current && canvasRef.current?.toBlob) {
         const canvas = canvasRef.current;
-        canvas.toBlob(blob => {
+        canvas.toBlob((/** @type {any} */ blob) => {
           if (blob?.size > 0) {
             const url = URL.createObjectURL(blob);
             sharedFrameCache.set(board.id, url, etagRef.current);
@@ -271,7 +277,7 @@ export function NativeLiveContainer({
           { method: 'GET', headers: withPageTokenHeaders(), signal: controller.signal },
         );
         if (!cancelled && !attachSettled && res.ok) {
-          const data = await res.json().catch(() => null);
+          const data = await res.json().then((/** @type {any} */ v) => v, () => null);
           if (data && (data.phase === 'booting_simulator' || data.phase === 'launching_app')) {
             setAttachPhase(data.phase);
             if (data.deviceName) setAttachDeviceName(String(data.deviceName));
@@ -326,7 +332,7 @@ export function NativeLiveContainer({
           return;
         }
         const reader = res.body.getReader();
-        const parser = createMjpegChunkParser(frame => {
+        const parser = createMjpegChunkParser((/** @type {any} */ frame) => {
           if (!cancelled) void paintJpegBytes(frame, isCancelled);
         });
         for (;;) {
@@ -336,7 +342,7 @@ export function NativeLiveContainer({
         }
         if (!cancelled) void pollFrame();
       } catch (err) {
-        if (!cancelled && err?.name !== 'AbortError') {
+        if (!cancelled && /** @type {any} */ (err)?.name !== 'AbortError') {
           void pollFrame();
         }
       }
@@ -363,12 +369,12 @@ export function NativeLiveContainer({
       },
       { signal: controller.signal },
     )
-      .then(async res => {
+      .then(async (/** @type {any} */ res) => {
         attachSettled = true;
         clearTimeout(phaseTimer);
         if (cancelled) return;
         if (res.ok) {
-          const payload = await res.json().catch(() => null);
+          const payload = await res.json().then((/** @type {any} */ v) => v, () => null);
           if (payload?.deviceName) setAttachDeviceName(String(payload.deviceName));
           setAttachPhaseMessage('');
           setAttachPhase('live');
@@ -385,7 +391,7 @@ export function NativeLiveContainer({
           setAttachPhase('error');
         }
       })
-      .catch(err => {
+      .catch((/** @type {any} */ err) => {
         attachSettled = true;
         clearTimeout(phaseTimer);
         if (cancelled || err?.name === 'AbortError') return;
@@ -402,7 +408,7 @@ export function NativeLiveContainer({
       queuedFrameRef.current = null;
       // 仅在已完成附着进入实时流后才通知 detach；开机/启动中失焦不中断后台开机
       if (attachSettled) {
-        void postNativeLive({ action: 'detach', boardId: board.id }, { keepalive: true }).catch(() => {});
+        void disposeQuietly(postNativeLive({ action: 'detach', boardId: board.id }, { keepalive: true }));
       }
     };
   }, [liveActive, board.id, flushPendingText, markBurst, paintJpegBytes, retryNonce]);
@@ -411,15 +417,14 @@ export function NativeLiveContainer({
   useEffect(() => {
     if (!inspectActive) return undefined;
     let cancelled = false;
-    void postNativeLive({ action: 'sync_tree', boardId: board.id })
-      .then(res => (res.ok ? res.json() : null))
-      .then(data => {
+    void disposeQuietly(postNativeLive({ action: 'sync_tree', boardId: board.id })
+      .then((/** @type {any} */ res) => (res.ok ? res.json() : null))
+      .then((/** @type {any} */ data) => {
         if (!cancelled && data?.uiTree) {
           setLatestLiveUiTree(board.id, data.uiTree);
           setLiveUiTree(data.uiTree);
         }
-      })
-      .catch(() => {});
+      }));
     return () => { cancelled = true; };
   }, [inspectActive, board.id]);
 
@@ -427,7 +432,7 @@ export function NativeLiveContainer({
   useEffect(() => {
     const el = containerRef.current;
     if (!liveReady || !el) return undefined;
-    const handleWheel = event => {
+    const handleWheel = (/** @type {any} */ event) => {
       if (event.metaKey || event.ctrlKey || event.defaultPrevented) return;
       if (el.closest?.('[data-space-pan]')) return;
       event.preventDefault();
@@ -449,7 +454,7 @@ export function NativeLiveContainer({
     return () => el.removeEventListener('wheel', handleWheel);
   }, [liveReady, sendInput]);
 
-  const handlePointerDown = useCallback(event => {
+  const handlePointerDown = useCallback((/** @type {any} */ event) => {
     if (!liveReady || event.button !== 0) return;
     if (containerRef.current?.closest?.('[data-space-pan]')) return;
     const rect = event.currentTarget.getBoundingClientRect();
@@ -468,7 +473,7 @@ export function NativeLiveContainer({
     inputRef.current?.focus({ preventScroll: true });
   }, [liveReady]);
 
-  const handlePointerUp = useCallback(event => {
+  const handlePointerUp = useCallback((/** @type {any} */ event) => {
     const start = pointerRef.current;
     pointerRef.current = null;
     if (!liveReady || !start || start.pointerId !== event.pointerId) return;
@@ -481,7 +486,7 @@ export function NativeLiveContainer({
     inputRef.current?.focus({ preventScroll: true });
   }, [liveReady, sendInput]);
 
-  const handleKeyDown = useCallback(event => {
+  const handleKeyDown = useCallback((/** @type {any} */ event) => {
     if (!liveReady || composingRef.current) return;
     if (event.key === 'Escape') {
       inputRef.current?.blur();
@@ -494,7 +499,7 @@ export function NativeLiveContainer({
     }
   }, [liveReady, sendInput]);
 
-  const flushText = useCallback(text => {
+  const flushText = useCallback((/** @type {any} */ text) => {
     if (!text) return;
     sendInput({ kind: 'text', text });
   }, [sendInput]);
@@ -545,7 +550,7 @@ export function NativeLiveContainer({
             filePath: rawSrc || '',
             summary: rawSrc ? '原生画面资源加载失败' : (effectiveUiTree ? '未提供首帧图，已挂载控件树' : '尚未连接原生模拟器或首帧'),
           }}
-          onRetry={rawSrc ? () => { setBroken(false); setImgAttempt(v => v + 1); } : undefined}
+          onRetry={rawSrc ? () => { setBroken(false); setImgAttempt((/** @type {any} */ v) => v + 1); } : undefined}
         />
       )}
       {liveActive && (
@@ -562,7 +567,7 @@ export function NativeLiveContainer({
         title={overlayCopy.title}
         detail={overlayCopy.detail}
         actionLabel="重试"
-        onAction={() => setRetryNonce(n => n + 1)}
+        onAction={() => setRetryNonce((/** @type {any} */ n) => n + 1)}
         testId="native-live-loading-overlay"
       />
       {liveActive && (
@@ -574,13 +579,13 @@ export function NativeLiveContainer({
           autoCorrect="off"
           spellCheck={false}
           onCompositionStart={() => { composingRef.current = true; }}
-          onCompositionEnd={event => {
+          onCompositionEnd={(/** @type {any} */ event) => {
             composingRef.current = false;
             const value = event.currentTarget.value;
             event.currentTarget.value = '';
             flushText(value);
           }}
-          onInput={event => {
+          onInput={(/** @type {any} */ event) => {
             if (composingRef.current) return;
             const value = event.currentTarget.value;
             if (!value) return;

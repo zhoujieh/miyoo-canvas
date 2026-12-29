@@ -128,7 +128,8 @@ test('[业务] #130O：useSceneNavigation 切场景清空画板选中、useSelec
               export const useEffect = (...a) => g().useEffect(...a);
               export const useMemo = (...a) => g().useMemo(...a);
               export const useCallback = (...a) => g().useCallback(...a);
-              export default { useState, useRef, useEffect, useMemo, useCallback };
+              export const useSyncExternalStore = (...a) => (g().useSyncExternalStore ? g().useSyncExternalStore(...a) : a[1]());
+              export default { useState, useRef, useEffect, useMemo, useCallback, useSyncExternalStore };
             `,
             loader: 'js',
           }));
@@ -202,8 +203,15 @@ test('[业务] #130O：useSceneNavigation 切场景清空画板选中、useSelec
   assert.deepEqual(initialResumed.selectedIds, ['b-2']);
   assert.equal(initialResumed.selected, 'b-2');
 
-  // chooseScene 切换场景时向 onSwitchSceneBoard 传 null，不默认选首板
+  // chooseScene 切换场景时通过 commandBus 派发 SWITCH_SCENE_BOARD(null)，不默认选首板
+  const { createCommandBus } = await import('../../src/lib/command-bus.mjs');
+  const { WORKSPACE_COMMANDS } = await import('../../src/workspace/workspace-store.mjs');
+  const commandBus = createCommandBus();
   const switchedArgs = [];
+  commandBus.register(WORKSPACE_COMMANDS.SWITCH_SCENE_BOARD, 10, boardId => {
+    switchedArgs.push(boardId);
+    return true;
+  });
   const prevWin = globalThis.window;
   globalThis.window = { addEventListener() {}, removeEventListener() {} };
   try {
@@ -225,11 +233,8 @@ test('[业务] #130O：useSceneNavigation 切场景清空画板选中、useSelec
       },
       storage: null,
       connectResume: null,
-      tabs: { activate: () => {} },
+      commandBus,
     }));
-    nav.bindNavigationActions({
-      onSwitchSceneBoard: boardId => switchedArgs.push(boardId),
-    });
     nav.chooseScene({ id: 's-2', title: '场景二' });
     assert.deepEqual(switchedArgs, [null]);
   } finally {

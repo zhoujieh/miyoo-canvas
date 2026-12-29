@@ -1,8 +1,11 @@
+// @ts-check
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
-import { ToolButton } from '../ui';
+import { ToolButton as RawToolButton } from '../ui';
 import { DropdownMenu, Tooltip } from '../ui/controls';
 import { getSafeStorage } from '../canvas/shared-utils.mjs';
+
+const ToolButton = /** @type {import('react').ComponentType<any>} */ (RawToolButton);
 import {
   clearServiceLoggedIn,
   collectServiceBoardIds,
@@ -25,8 +28,9 @@ function loginStateStorageSafe() {
   return getSafeStorage('local') ?? getSafeStorage('session');
 }
 
+/** @param {...any} refs */
 function mergeRefs(...refs) {
-  return node => {
+  return (/** @type {any} */ node) => {
     for (const ref of refs) {
       if (typeof ref === 'function') ref(node);
       else if (ref && typeof ref === 'object') ref.current = node;
@@ -35,11 +39,16 @@ function mergeRefs(...refs) {
 }
 
 /**
- * 服务级快捷登录编排 hook：
- * - 筛选可自登服务（含 loginPath、开启代理且非 scenario-only）；
- * - 挂载后及无就绪板回退时直接 CORS 探测 /__miyoo/auth-state，并监听已挂载画板桥的 401 信号；
- * - 管理首次聚光灯引导去重（sessionStorage: scope + serviceId），并在欢迎弹窗开启期间暂不打扰；
- * - 登录完成/兜底关闭时仅原地静默重载目标服务已挂载画板，不触发整页 reload。
+ * 服务级快捷登录编排 hook
+ * @param {{
+ *   scope: string,
+ *   runtimeServices: any,
+ *   allBoards: any,
+ *   bridges: any,
+ *   refreshScene: any,
+ *   reviewerEntryOpen?: boolean,
+ *   onStatus?: ((msg: any) => void) | null,
+ * }} params
  */
 export function useServiceLogin({
   scope,
@@ -51,9 +60,10 @@ export function useServiceLogin({
   onStatus,
 }) {
   const loginButtonRef = useRef(null);
-  const [activeServiceId, setActiveServiceId] = useState(null);
-  const [guideServiceId, setGuideServiceId] = useState(null);
-  const [authByService, setAuthByService] = useState(() => ({}));
+  const [activeServiceId, setActiveServiceId] = useState(/** @type {string | null} */ (null));
+  const [guideServiceId, setGuideServiceId] = useState(/** @type {string | null} */ (null));
+  const [authByService, setAuthByService] = useState(() => /** @type {Record<string, any>} */ ({}));
+  /** @type {import('react').MutableRefObject<Record<string, any>>} */
   const authByServiceRef = useRef({});
   const probedKeysRef = useRef(new Set());
   const directProbedKeysRef = useRef(new Set());
@@ -69,7 +79,7 @@ export function useServiceLogin({
   );
   const activeService = activeServiceId ? (loginableById.get(activeServiceId) ?? null) : null;
 
-  const updateServiceAuth = useCallback((serviceId, patch) => {
+  const updateServiceAuth = useCallback((/** @type {string} */ serviceId, /** @type {Record<string, any>} */ patch) => {
     const current = authByServiceRef.current[serviceId] ?? { hasLoginCookie: null, saw401: false };
     const next = { ...current, ...patch };
     if (next.hasLoginCookie === current.hasLoginCookie && next.saw401 === current.saw401) {
@@ -96,7 +106,7 @@ export function useServiceLogin({
     });
   }, [bridges, scope]);
 
-  const probeServiceAuth = useCallback(async serviceId => {
+  const probeServiceAuth = useCallback(async (/** @type {string} */ serviceId) => {
     const boardIds = collectServiceBoardIds(allBoardsRef.current, serviceId, { sharedCookieOnly: true });
     for (const boardId of boardIds) {
       const frame = bridges?.get?.(boardId);
@@ -128,7 +138,7 @@ export function useServiceLogin({
     return { hasLoginCookie };
   }, [bridges, loginableById, updateServiceAuth]);
 
-  const refreshServiceBoards = useCallback(async serviceId => {
+  const refreshServiceBoards = useCallback(async (/** @type {string} */ serviceId) => {
     const boardIds = collectServiceBoardIds(allBoardsRef.current, serviceId, { excludeIdentityBoards: true });
     if (!boardIds.length) return;
     const mounted = [];
@@ -220,14 +230,14 @@ export function useServiceLogin({
     }
   }, [guideServiceId, scope]);
 
-  const openLoginModal = useCallback(serviceId => {
+  const openLoginModal = useCallback((/** @type {string} */ serviceId) => {
     if (!serviceId || !loginableById.has(serviceId)) return;
     markLoginGuideSeen(sessionStorageSafe(), scope, serviceId);
     setGuideServiceId(null);
     setActiveServiceId(serviceId);
   }, [loginableById, scope]);
 
-  const handleLoginSuccess = useCallback(service => {
+  const handleLoginSuccess = useCallback((/** @type {any} */ service) => {
     setActiveServiceId(null);
     if (!service?.id) return;
     bridges?.bumpAuthEpoch?.({ clearStore: true });
@@ -237,7 +247,7 @@ export function useServiceLogin({
     void refreshServiceBoards(service.id);
   }, [bridges, scope, updateServiceAuth, refreshServiceBoards, onStatus]);
 
-  const handleFallbackRefresh = useCallback(service => {
+  const handleFallbackRefresh = useCallback((/** @type {any} */ service) => {
     if (!service?.id) return;
     bridges?.bumpAuthEpoch?.({ clearStore: true });
     void refreshServiceBoards(service.id);

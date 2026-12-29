@@ -1,14 +1,15 @@
+// @ts-check
 const SECRET_VALUE_RE = /((?:cookie|set-cookie|authorization|proxy-authorization|x-miyoo-page-token|api[-_]?key|access[-_]?token|refresh[-_]?token|secret|password|token)\s*[:=]\s*)([^\s;,&"']+)/gi;
 const BEARER_RE = /\b(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi;
 
-export const STATE_VIEW_COPY = Object.freeze({
+export const STATE_VIEW_COPY = /** @type {Record<string, any>} */ (Object.freeze({
   'upstream-down': Object.freeze({
     icon: 'Cloud',
     title: '服务还没有启动',
     description: '请先启动对应本地开发服务，或复制错误信息给 AI 排查',
     publicDescription: '服务暂时不可用，请稍后刷新页面',
     actions: Object.freeze(['copy-ai']),
-    publicActions: Object.freeze([]),
+    publicActions: /** @type {readonly any[]} */ (Object.freeze([])),
   }),
   'page-load-failed': Object.freeze({
     icon: 'Globe',
@@ -16,7 +17,7 @@ export const STATE_VIEW_COPY = Object.freeze({
     description: '可能是服务响应较慢或页面异常，可在新窗口查看或交给 AI 排查',
     publicDescription: '可能是服务响应较慢或页面异常，请稍后刷新页面',
     actions: Object.freeze(['copy-ai', 'open-external']),
-    publicActions: Object.freeze([]),
+    publicActions: /** @type {readonly any[]} */ (Object.freeze([])),
   }),
   'preview-offline': Object.freeze({
     icon: 'Layers',
@@ -24,7 +25,7 @@ export const STATE_VIEW_COPY = Object.freeze({
     description: '对应分支预览已结束，可重新启动预览或切回主服务',
     publicDescription: '对应预览已结束，请稍后刷新页面',
     actions: Object.freeze(['copy-ai']),
-    publicActions: Object.freeze([]),
+    publicActions: /** @type {readonly any[]} */ (Object.freeze([])),
   }),
   'image-failed': Object.freeze({
     icon: 'ImagePlus',
@@ -32,7 +33,7 @@ export const STATE_VIEW_COPY = Object.freeze({
     description: '请确认图片文件存在且位于项目素材目录中',
     publicDescription: '图片暂时无法显示，请稍后刷新页面',
     actions: Object.freeze(['copy-ai']),
-    publicActions: Object.freeze([]),
+    publicActions: /** @type {readonly any[]} */ (Object.freeze([])),
   }),
   unconnected: Object.freeze({
     icon: 'Link2',
@@ -40,7 +41,7 @@ export const STATE_VIEW_COPY = Object.freeze({
     description: '可在属性面板配置页面路径，或交给 AI 接入',
     publicDescription: '当前画板尚未绑定页面',
     actions: Object.freeze(['copy-ai']),
-    publicActions: Object.freeze([]),
+    publicActions: /** @type {readonly any[]} */ (Object.freeze([])),
   }),
   'canvas-open-failed': Object.freeze({
     icon: 'FolderOpen',
@@ -58,9 +59,9 @@ export const STATE_VIEW_COPY = Object.freeze({
     actions: Object.freeze(['reload', 'back-projects', 'copy-ai']),
     publicActions: Object.freeze(['reload']),
   }),
-});
+}));
 
-export function sanitizeDiagnosticText(raw) {
+export function sanitizeDiagnosticText(/** @type {any} */ raw) {
   if (typeof raw !== 'string') return '';
   return raw
     .replace(BEARER_RE, '$1[REDACTED]')
@@ -70,7 +71,7 @@ export function sanitizeDiagnosticText(raw) {
     .slice(0, 600);
 }
 
-export function resolveStateViewSpec(kind, { isPublicReview = false } = {}) {
+export function resolveStateViewSpec(/** @type {any} */ kind, /** @type {any} */ { isPublicReview = false } = {}) {
   const entry = STATE_VIEW_COPY[kind] ?? STATE_VIEW_COPY['page-load-failed'];
   const allowedActions = isPublicReview ? entry.publicActions : entry.actions;
   return {
@@ -83,7 +84,7 @@ export function resolveStateViewSpec(kind, { isPublicReview = false } = {}) {
   };
 }
 
-export function buildAiErrorPrompt({
+export function buildAiErrorPrompt(/** @type {any} */ {
   kind,
   project,
   scene,
@@ -99,7 +100,7 @@ export function buildAiErrorPrompt({
 } = {}) {
   const spec = resolveStateViewSpec(kind, { isPublicReview: false });
   const lines = [`请帮我排查并修复 MiYoo 画布遇到的「${spec.title}」问题：`, ''];
-  const push = (label, value) => {
+  const push = (/** @type {any} */ label, /** @type {any} */ value) => {
     const clean = sanitizeDiagnosticText(value == null ? '' : String(value));
     if (clean) lines.push(`- ${label}：${clean}`);
   };
@@ -124,7 +125,7 @@ export function detectPublicReviewFromDocument(doc = typeof document === 'undefi
   return value === 'public-review';
 }
 
-export async function copyTextWithFallback(text, nav = typeof navigator === 'undefined' ? null : navigator, doc = typeof document === 'undefined' ? null : document) {
+export async function copyTextWithFallback(/** @type {any} */ text, nav = typeof navigator === 'undefined' ? null : navigator, doc = typeof document === 'undefined' ? null : document) {
   const content = String(text ?? '');
   if (!content) return false;
   try {

@@ -1,3 +1,4 @@
+// @ts-check
 import { useLayoutEffect, useRef } from 'react';
 import { animateMotionValue, useMotionValue } from './motion';
 import { resolveNextListIndex, scrollListActiveItemIntoView, shouldJumpHighlightPill } from '../agents/agent-launch-model.mjs';
@@ -9,7 +10,7 @@ const PILL_SPRING = Object.freeze({ type: 'spring', stiffness: 580, damping: 42,
 /**
  * 列表平滑滑动高亮背景胶囊 Hook（复用 `shouldJumpHighlightPill` 边缘滚动与首尾回绕直接 jump 防抖）。
  */
-export function useSlidingHighlightPill({
+export function useSlidingHighlightPill(/** @type {any} */ {
   listRef,
   activeIndex = 0,
   itemCount = 0,
@@ -32,7 +33,7 @@ export function useSlidingHighlightPill({
     if (trackRef.current.resetKey !== resetKey) {
       trackRef.current = { index: null, top: null, scrollTop: Number.isFinite(listEl?.scrollTop) ? listEl.scrollTop : 0, resetKey };
     }
-    const clearPill = scrollTop => {
+    const clearPill = (/** @type {any} */ scrollTop) => {
       opacity.jump(0);
       if (listEl?.dataset) delete listEl.dataset.hasPill;
       trackRef.current = { index: null, top: null, scrollTop, resetKey };
@@ -41,8 +42,8 @@ export function useSlidingHighlightPill({
       clearPill(Number.isFinite(listEl?.scrollTop) ? listEl.scrollTop : 0);
       return undefined;
     }
-    let activeAnim = null;
-    const measure = (allowAnimate, allowScroll) => {
+    let activeAnim = /** @type {any} */ (null);
+    const measure = (/** @type {any} */ allowAnimate, /** @type {any} */ allowScroll) => {
       const currentScrollTop = Number.isFinite(listEl.scrollTop) ? listEl.scrollTop : 0;
       const { prevScrollTop, nextScrollTop } = (autoScroll && allowScroll)
         ? scrollListActiveItemIntoView(listEl, activeIndex, { selector, pad })
@@ -95,7 +96,7 @@ export function useSlidingHighlightPill({
 /**
  * 收集左侧场景导航栏中当前展开的可见场景 ID（按视觉顺序平铺）。
  */
-export function collectVisibleNavSceneIds(groups = [], collapsed = []) {
+export function collectVisibleNavSceneIds(/** @type {any} */ groups = [], /** @type {any} */ collapsed = []) {
   const collapsedSet = new Set(Array.isArray(collapsed) ? collapsed : []);
   const ids = [];
   for (const group of Array.isArray(groups) ? groups : []) {
@@ -112,7 +113,7 @@ export function collectVisibleNavSceneIds(groups = [], collapsed = []) {
  * - ArrowUp / ArrowDown 仅通过 onMove 移动 hover 光标，不直接修改已选模型；
  * - Enter：若 hoveredIndex 指向非当前已选模型且提供 onSelectModel，则先提交选中并保持面板打开；否则执行原有确认/关闭。
  */
-export function handleModelListKeyDown(event, {
+export function handleModelListKeyDown(/** @type {any} */ event, /** @type {any} */ {
   models = [],
   activeIndex = 0,
   hoveredIndex = null,
@@ -174,7 +175,7 @@ export function handleModelListKeyDown(event, {
   if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && !busy && effortOptions.length > 1 && typeof onEffortChange === 'function') {
     event.preventDefault?.();
     event.stopPropagation?.();
-    const cur = effortOptions.findIndex(opt => opt?.value === effortValue);
+    const cur = effortOptions.findIndex((/** @type {any} */ opt) => opt?.value === effortValue);
     const safeCur = cur >= 0 ? cur : 0;
     const next = Math.max(0, Math.min(effortOptions.length - 1, safeCur + (event.key === 'ArrowRight' ? 1 : -1)));
     if (next !== safeCur) onEffortChange(effortOptions[next].value);
@@ -186,7 +187,7 @@ export function handleModelListKeyDown(event, {
 /**
  * 仅在左侧场景导航栏 `.bm-nav` 焦点范围内处理 ArrowUp/ArrowDown/Enter（绝不拦截 Alt+Arrow 排序与输入框编辑）。
  */
-export function handleSceneNavKeyDown(event, {
+export function handleSceneNavKeyDown(/** @type {any} */ event, /** @type {any} */ {
   visibleIds = [],
   activeIndex = 0,
   editing = false,

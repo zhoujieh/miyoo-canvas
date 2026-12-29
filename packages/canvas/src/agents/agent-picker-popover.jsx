@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+// @ts-check
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { MiYooProvider, canvasTheme } from '../ui/controls';
 import { themeStore } from '../workspace/theme.mjs';
@@ -31,14 +32,17 @@ import { generateClientLaunchId } from './use-agent-launch';
 import { triggerAgentTitlesRefresh } from './agent-status-pill';
 import { AgentLinkSessionsPanel } from './agent-session-manager';
 import { AgentPickerCreateView, AgentPickerSessionsView } from './agent-picker-views';
+import {
+  computeAgentPickerNavModel,
+  createAgentPickerUiState,
+  reduceAgentPickerUi,
+} from './agent-picker-reducer.mjs';
 
 /**
- * 统一轻量悬浮面板核心内容（支持 SSR 单测直接渲染，不依赖居中模态 Dialog）：
- * - view='sessions'：第一层统一对话目标列表（上半区在线可用 Bot + 下半区已连接会话，共用滑动高亮与键盘导航，底部固定「新建会话 / 关联已有会话」）；
- * - view='create'：第二层纯粹的新建会话两栏（左顶部固定返回按钮 + 本机编码 Agent 图标栏 + 右模型列表 + 底部按需思考深度滑块与提交槽）；
- *   严格正交分离「已选态（pickedModelId + ✓）」与「悬停预览态（hoveredModelIdx + 滑动背景胶囊）」。
+ * 统一轻量悬浮面板核心内容（支持 SSR 单测直接渲染，不依赖居中模态 Dialog）。
+ * @param {any} props
  */
-export function AgentPickerPanel({
+export function AgentPickerPanel(/** @type {any} */ {
   view = 'create',
   onViewChange = null,
   launchState = null,
@@ -76,27 +80,26 @@ export function AgentPickerPanel({
   adapter = null,
   catalog = null,
 }) {
-  const installedAgents = useMemo(
-    () => filterLaunchableAgents(launchState?.agents ?? []),
-    [launchState?.agents],
-  );
+  const installedAgents = useMemo(() => filterLaunchableAgents(launchState?.agents ?? []), [launchState?.agents]);
   const rawDefaultAgentId = launchState?.defaultAgentId ?? null;
   const defaultAgentId = useMemo(
-    () => (rawDefaultAgentId && installedAgents.some(item => item.id === rawDefaultAgentId)
+    () => (rawDefaultAgentId && installedAgents.some((/** @type {any} */ item) => item.id === rawDefaultAgentId)
       ? rawDefaultAgentId
-      : ((installedAgents.find(item => item.isDefault) ?? installedAgents[0])?.id ?? null)),
+      : ((installedAgents.find((/** @type {any} */ item) => item.isDefault) ?? installedAgents[0])?.id ?? null)),
     [rawDefaultAgentId, installedAgents],
   );
   const launchAvailable = Boolean(launchState?.available) && installedAgents.length > 0;
   const launching = Boolean(launchState?.launching);
-
   const labeledSessions = useMemo(() => formatAgentSessionLabels(agents), [agents]);
-  const targetGroup = useMemo(
-    () => normalizeLaunchGroupTarget(currentGroupId, currentGroupTitle),
-    [currentGroupId, currentGroupTitle],
+  const targetGroup = useMemo(() => normalizeLaunchGroupTarget(currentGroupId, currentGroupTitle), [currentGroupId, currentGroupTitle]);
+  const botScopeKey = useMemo(() => resolveBotScopeKey(projectId, currentGroupId), [projectId, currentGroupId]);
+
+  const [ui, dispatchUi] = useReducer(
+    reduceAgentPickerUi,
+    { selectedLaunchConfig, installedAgents, defaultAgentId, storage, botScopeKey },
+    createAgentPickerUiState,
   );
-  const [fetchedBotState, setFetchedBotState] = useState({ bots: [], selectedBot: null, sceneBots: null });
-  const [failedAvatars, setFailedAvatars] = useState(() => new Set());
+
   const externalBots = Array.isArray(bots) ? bots : (Array.isArray(catalog?.bots) ? catalog.bots : (Array.isArray(launchState?.bots) ? launchState.bots : null));
   const fetchBotsFn = adapter?.fetchBots ?? launchState?.fetchBots ?? null;
   const selectBotFn = adapter?.selectBot ?? launchState?.selectBot ?? null;
@@ -104,103 +107,75 @@ export function AgentPickerPanel({
     if (externalBots !== null || typeof fetchBotsFn !== 'function') return undefined;
     let cancelled = false;
     Promise.resolve().then(() => fetchBotsFn())
-      .then(result => { if (!cancelled) setFetchedBotState(normalizeFetchBotsResult(result)); })
-      .catch(() => { if (!cancelled) setFetchedBotState({ bots: [], selectedBot: null, sceneBots: null }); });
+      .then(result => { if (!cancelled) dispatchUi({ type: 'SET_FETCHED_BOTS', payload: normalizeFetchBotsResult(result) }); })
+      .catch(err => {
+        if (!cancelled) dispatchUi({ type: 'SET_FETCHED_BOTS', payload: { bots: [], selectedBot: null, sceneBots: null } });
+        return err;
+      });
     return () => { cancelled = true; };
   }, [externalBots, fetchBotsFn]);
+
   const onlineBots = useMemo(
-    () => filterOnlineBots(normalizeBotDescriptors(externalBots ?? fetchedBotState.bots)),
-    [externalBots, fetchedBotState.bots],
+    () => filterOnlineBots(normalizeBotDescriptors(externalBots ?? ui.fetchedBotState.bots)),
+    [externalBots, ui.fetchedBotState.bots],
   );
   const hasBots = onlineBots.length > 0;
-  const botScopeKey = useMemo(() => resolveBotScopeKey(projectId, currentGroupId), [projectId, currentGroupId]);
-  const [pickedBotId, setPickedBotId] = useState(() => loadSelectedBotPreference(storage, botScopeKey));
-  useEffect(() => { setPickedBotId(loadSelectedBotPreference(storage, botScopeKey)); }, [storage, botScopeKey]);
+  useEffect(() => { dispatchUi({ type: 'SET_PICKED_BOT', botId: loadSelectedBotPreference(storage, botScopeKey) }); }, [storage, botScopeKey]);
   const serverBotId = useMemo(() => resolveServerBotId({
-    sceneBots: catalog?.sceneBots ?? launchState?.sceneBots ?? fetchedBotState.sceneBots,
-    selectedBot: catalog?.selectedBot ?? launchState?.selectedBot ?? fetchedBotState.selectedBot,
+    sceneBots: catalog?.sceneBots ?? launchState?.sceneBots ?? ui.fetchedBotState.sceneBots,
+    selectedBot: catalog?.selectedBot ?? launchState?.selectedBot ?? ui.fetchedBotState.selectedBot,
     groupId: targetGroup.groupId,
-  }), [catalog?.sceneBots, catalog?.selectedBot, launchState?.sceneBots, launchState?.selectedBot, fetchedBotState.sceneBots, fetchedBotState.selectedBot, targetGroup.groupId]);
+  }), [catalog?.sceneBots, catalog?.selectedBot, launchState?.sceneBots, launchState?.selectedBot, ui.fetchedBotState.sceneBots, ui.fetchedBotState.selectedBot, targetGroup.groupId]);
   const activeBotId = useMemo(() => {
-    if (!hasBots) return null;
-    if (selectedAgentId && !selectedBotId) return null;
-    return resolveSelectedBotId(onlineBots, selectedBotId, pickedBotId, serverBotId);
-  }, [hasBots, onlineBots, selectedAgentId, selectedBotId, pickedBotId, serverBotId]);
-  const handlePickBot = useCallback(bot => {
+    if (!hasBots || (selectedAgentId && !selectedBotId)) return null;
+    return resolveSelectedBotId(onlineBots, selectedBotId, ui.pickedBotId, serverBotId);
+  }, [hasBots, onlineBots, selectedAgentId, selectedBotId, ui.pickedBotId, serverBotId]);
+
+  const handlePickBot = useCallback((/** @type {any} */ bot) => {
     saveSelectedBotPreference(storage, botScopeKey, bot.id);
-    setPickedBotId(bot.id);
+    dispatchUi({ type: 'SET_PICKED_BOT', botId: bot.id });
     if (typeof selectBotFn === 'function') {
-      Promise.resolve().then(() => selectBotFn(buildSelectBotPayload(bot, targetGroup.groupId))).catch(() => {});
+      Promise.resolve().then(() => selectBotFn(buildSelectBotPayload(bot, targetGroup.groupId))).catch(err => console.debug?.('[agent-picker] 切换 Bot 失败', err));
     }
     onSelectBot?.(bot.raw ?? bot);
     onClose?.('confirmed');
   }, [storage, botScopeKey, selectBotFn, targetGroup.groupId, onSelectBot, onClose]);
-  const markAvatarFailed = useCallback(key => { setFailedAvatars(prev => (prev.has(key) ? prev : new Set([...prev, key]))); }, []);
-
-  const [pickedAgentId, setPickedAgentId] = useState(() => {
-    if (selectedLaunchConfig?.agent && installedAgents.some(item => item.id === selectedLaunchConfig.agent)) {
-      return selectedLaunchConfig.agent;
-    }
-    return resolveSelectedLaunchAgent(installedAgents, loadAgentLaunchPreference(storage), defaultAgentId)?.id ?? null;
-  });
-  const [pickedModelId, setPickedModelId] = useState(() => selectedLaunchConfig?.model ?? null);
-  const [pickedEffort, setPickedEffort] = useState(() => selectedLaunchConfig?.effort ?? null);
-  const [hoveredModelIdx, setHoveredModelIdx] = useState(null);
-  const [hoveredSessionIdx, setHoveredSessionIdx] = useState(null);
-  const [submitError, setSubmitError] = useState('');
-  const [retryOpId, setRetryOpId] = useState(null);
-  const [submitting, setSubmitting] = useState(false);
-  const [linkOpen, setLinkOpen] = useState(false);
-  const [viewportSize, setViewportSize] = useState(null);
+  const markAvatarFailed = useCallback((/** @type {string} */ key) => dispatchUi({ type: 'MARK_AVATAR_FAILED', key }), []);
 
   const reduced = Boolean(useReducedMotion());
-  const activeViewRef = useRef(null);
-  const sessionListRef = useRef(null);
-  const modelListRef = useRef(null);
+  const activeViewRef = useRef(/** @type {HTMLDivElement | null} */ (null));
+  const sessionListRef = useRef(/** @type {HTMLDivElement | null} */ (null));
+  const modelListRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const launchKeyRef = useRef(generateClientLaunchId());
   const sessionKbNavRef = useRef(false);
-  const sessionLastPtrRef = useRef({ x: null, y: null });
+  const sessionLastPtrRef = useRef({ x: /** @type {number | null} */ (null), y: /** @type {number | null} */ (null) });
   const modelKbNavRef = useRef(false);
-  const modelLastPtrRef = useRef({ x: null, y: null });
-  const pendingProviderCommitRef = useRef(null);
+  const modelLastPtrRef = useRef({ x: /** @type {number | null} */ (null), y: /** @type {number | null} */ (null) });
+  const pendingProviderCommitRef = useRef(/** @type {string | null} */ (null));
   const onSelectionChangeRef = useRef(onSelectionChange);
   onSelectionChangeRef.current = onSelectionChange;
 
-  const isInteractiveOpen = useCallback(
-    () => Boolean(open && (!isOpenRef || isOpenRef.current)),
-    [open, isOpenRef],
-  );
-
-  useEffect(() => {
-    if (view !== 'sessions' && linkOpen) setLinkOpen(false);
-  }, [view, linkOpen]);
-
+  const isInteractiveOpen = useCallback(() => Boolean(open && (!isOpenRef || isOpenRef.current)), [open, isOpenRef]);
+  useEffect(() => { if (view !== 'sessions' && ui.linkOpen) dispatchUi({ type: 'SET_LINK_OPEN', open: false }); }, [view, ui.linkOpen]);
   useEffect(() => {
     if (!installedAgents.length) return;
-    if (pickedAgentId && installedAgents.some(item => item.id === pickedAgentId)) return;
+    if (ui.pickedAgentId && installedAgents.some((/** @type {any} */ item) => item.id === ui.pickedAgentId)) return;
     const resolved = resolveSelectedLaunchAgent(installedAgents, loadAgentLaunchPreference(storage), defaultAgentId);
-    setPickedAgentId(resolved?.id ?? null);
-  }, [installedAgents, pickedAgentId, defaultAgentId, storage]);
+    dispatchUi({ type: 'SET_PICKED_AGENT', agentId: resolved?.id ?? null });
+  }, [installedAgents, ui.pickedAgentId, defaultAgentId, storage]);
 
   const hasActions = Boolean(sessionActions);
   const activeView = resolveEffectivePickerView({
-    view,
-    linkOpen,
-    hasActions,
-    sessionCount: labeledSessions.length,
-    botCount: onlineBots.length,
-    canCreate,
+    view, linkOpen: ui.linkOpen, hasActions, sessionCount: labeledSessions.length, botCount: onlineBots.length, canCreate,
   });
+  const ensureModelsFn = launchState?.ensureModels ?? null;
+  useEffect(() => {
+    if (!open || activeView !== 'create' || !ui.pickedAgentId) return;
+    void ensureModelsFn?.(ui.pickedAgentId, { force: false });
+  }, [open, activeView, ui.pickedAgentId, ensureModelsFn]);
 
   useEffect(() => {
-    if (!open || activeView !== 'create' || !pickedAgentId) return;
-    void launchState?.ensureModels?.(pickedAgentId, { force: false });
-  }, [open, activeView, pickedAgentId, launchState?.ensureModels]);
-
-  // 每次打开、切视图或外部选中目标变化时重置临时悬停光标，避免陈旧状态残留
-  useEffect(() => {
-    setHoveredSessionIdx(null);
-    setHoveredModelIdx(null);
+    dispatchUi({ type: 'RESET_HOVERS' });
     sessionKbNavRef.current = false;
     sessionLastPtrRef.current = { x: null, y: null };
     modelKbNavRef.current = false;
@@ -208,388 +183,211 @@ export function AgentPickerPanel({
     if (!open) pendingProviderCommitRef.current = null;
   }, [open, activeView, selectedAgentId, activeBotId]);
 
-  const currentModels = useMemo(
-    () => (pickedAgentId ? (launchState?.modelsByAgent?.[pickedAgentId] ?? []) : []),
-    [pickedAgentId, launchState?.modelsByAgent],
-  );
-  const loadingModels = Boolean(pickedAgentId && launchState?.modelsLoadingByAgent?.[pickedAgentId]);
-  const modelsError = pickedAgentId ? (launchState?.modelsErrorByAgent?.[pickedAgentId] ?? '') : '';
+  const currentModels = useMemo(() => (ui.pickedAgentId ? (launchState?.modelsByAgent?.[ui.pickedAgentId] ?? []) : []), [ui.pickedAgentId, launchState?.modelsByAgent]);
+  const loadingModels = Boolean(ui.pickedAgentId && launchState?.modelsLoadingByAgent?.[ui.pickedAgentId]);
+  const modelsError = ui.pickedAgentId ? (launchState?.modelsErrorByAgent?.[ui.pickedAgentId] ?? '') : '';
+  const committedSelection = useMemo(() => resolveCommittedLaunchSelection({
+    agentId: ui.pickedAgentId, modelId: ui.pickedModelId, effort: ui.pickedEffort, models: currentModels, preference: loadAgentLaunchPreference(storage),
+  }), [ui.pickedAgentId, ui.pickedModelId, ui.pickedEffort, currentModels, storage]);
+  const { model: activeModelId, effort: resolvedEffort, effortOptions } = committedSelection;
 
-  const committedSelection = useMemo(
-    () => resolveCommittedLaunchSelection({
-      agentId: pickedAgentId,
-      modelId: pickedModelId,
-      effort: pickedEffort,
-      models: currentModels,
-      preference: loadAgentLaunchPreference(storage),
-    }),
-    [pickedAgentId, pickedModelId, pickedEffort, currentModels, storage],
-  );
-  const activeModelId = committedSelection.model;
-  const resolvedEffort = committedSelection.effort;
-  const effortOptions = committedSelection.effortOptions;
-
-  const emitCommittedSelection = useCallback(({ agentId, modelId = null, effort = null, models = null }) => {
+  const emitCommittedSelection = useCallback((/** @type {any} */ { agentId, modelId = null, effort = null, models = null }) => {
     if (!agentId) return null;
-    const modelList = Array.isArray(models)
-      ? models
-      : (launchState?.modelsByAgent?.[agentId] ?? []);
-    const next = resolveCommittedLaunchSelection({
-      agentId,
-      modelId,
-      effort,
-      models: modelList,
-      preference: loadAgentLaunchPreference(storage),
-    });
+    const modelList = Array.isArray(models) ? models : (launchState?.modelsByAgent?.[agentId] ?? []);
+    const next = resolveCommittedLaunchSelection({ agentId, modelId, effort, models: modelList, preference: loadAgentLaunchPreference(storage) });
     if (next.agent) {
-      saveAgentLaunchPreference(storage, {
-        agentId: next.agent,
-        modelId: next.model,
-        effort: next.effort,
-      });
-      onSelectionChangeRef.current?.({
-        agent: next.agent,
-        model: next.model,
-        effort: next.effort,
-      });
+      saveAgentLaunchPreference(storage, { agentId: next.agent, modelId: next.model, effort: next.effort });
+      onSelectionChangeRef.current?.({ agent: next.agent, model: next.model, effort: next.effort });
     }
     return next;
   }, [launchState?.modelsByAgent, storage]);
 
-  // 用户显式切到尚未水合模型的 Provider 后，模型到达时补同步一次解析结果
   useEffect(() => {
-    if (!open || activeView !== 'create') return;
-    if (!pickedAgentId || pendingProviderCommitRef.current !== pickedAgentId) return;
-    if (!currentModels.length) return;
+    if (!open || activeView !== 'create' || !ui.pickedAgentId || pendingProviderCommitRef.current !== ui.pickedAgentId || !currentModels.length) return;
     pendingProviderCommitRef.current = null;
-    emitCommittedSelection({
-      agentId: pickedAgentId,
-      modelId: pickedModelId,
-      effort: pickedEffort,
-      models: currentModels,
-    });
-  }, [open, activeView, pickedAgentId, pickedModelId, pickedEffort, currentModels, emitCommittedSelection]);
+    emitCommittedSelection({ agentId: ui.pickedAgentId, modelId: ui.pickedModelId, effort: ui.pickedEffort, models: currentModels });
+  }, [open, activeView, ui.pickedAgentId, ui.pickedModelId, ui.pickedEffort, currentModels, emitCommittedSelection]);
 
-  const busy = launching || submitting;
-  const canConfirm = Boolean(
-    launchAvailable
-    && pickedAgentId
-    && !busy
-    && (!loadingModels || currentModels.length > 0),
-  );
+  const busy = launching || ui.submitting;
+  const canConfirm = Boolean(launchAvailable && ui.pickedAgentId && !busy && (!loadingModels || currentModels.length > 0));
 
-  const handleConfirm = useCallback(async ({ useRetryOp = false } = {}) => {
+  const handleConfirm = useCallback(async (/** @type {any} */ { useRetryOp = false } = {}) => {
     if (!canConfirm || !onConfirmLaunch) return;
-    setSubmitError('');
-    setSubmitting(true);
+    dispatchUi({ type: 'SUBMIT_START' });
     try {
       const result = await onConfirmLaunch({
-        agent: pickedAgentId, model: activeModelId, effort: effortOptions.length > 0 ? resolvedEffort : null,
+        agent: ui.pickedAgentId, model: activeModelId, effort: effortOptions.length > 0 ? resolvedEffort : null,
         groupId: targetGroup.groupId, groupTitle: targetGroup.groupTitle,
-        retryLaunch: useRetryOp ? retryOpId : null, clientLaunchId: useRetryOp ? generateClientLaunchId() : launchKeyRef.current,
+        retryLaunch: useRetryOp ? ui.retryOpId : null, clientLaunchId: useRetryOp ? generateClientLaunchId() : launchKeyRef.current,
       });
       if (result?.ok) {
-        setRetryOpId(null);
+        dispatchUi({ type: 'SUBMIT_SUCCEEDED' });
         launchKeyRef.current = generateClientLaunchId();
         onClose?.('confirmed');
         return;
       }
-      if (!result?.busy) {
-        setSubmitError(result?.message || '新建会话失败');
-        setRetryOpId(result?.retryable ? result.operationId : null);
-      }
-    } finally {
-      setSubmitting(false);
+      dispatchUi({ type: 'SUBMIT_FAILED', busy: Boolean(result?.busy), message: result?.message || '新建会话失败', retryOpId: result?.retryable ? result.operationId : null });
+    } catch (err) {
+      const e = /** @type {any} */ (err);
+      dispatchUi({ type: 'SUBMIT_FAILED', busy: false, message: e?.message || '新建会话失败', retryOpId: null });
     }
-  }, [canConfirm, onConfirmLaunch, pickedAgentId, activeModelId, effortOptions.length, resolvedEffort, targetGroup.groupId, targetGroup.groupTitle, retryOpId, onClose]);
+  }, [canConfirm, onConfirmLaunch, ui.pickedAgentId, activeModelId, effortOptions.length, resolvedEffort, targetGroup.groupId, targetGroup.groupTitle, ui.retryOpId, onClose]);
 
-  const handleSelectProvider = useCallback(agentId => {
+  const handleSelectProvider = useCallback((/** @type {string} */ agentId) => {
     if (!agentId || busy) return;
-    modelKbNavRef.current = false;
-    modelLastPtrRef.current = { x: null, y: null };
-    setPickedAgentId(agentId);
-    setPickedModelId(null);
-    setPickedEffort(null);
-    setHoveredModelIdx(null);
-    setSubmitError('');
-    setRetryOpId(null);
+    modelKbNavRef.current = false; modelLastPtrRef.current = { x: null, y: null };
+    dispatchUi({ type: 'SELECT_PROVIDER', agentId });
     if (modelListRef.current) modelListRef.current.scrollTop = 0;
     const nextModels = launchState?.modelsByAgent?.[agentId] ?? [];
     pendingProviderCommitRef.current = nextModels.length > 0 ? null : agentId;
     emitCommittedSelection({ agentId, models: nextModels });
   }, [busy, launchState?.modelsByAgent, emitCommittedSelection]);
 
-  const handleSelectModel = useCallback(model => {
+  const handleSelectModel = useCallback((/** @type {any} */ model) => {
     if (!model?.id || busy) return;
     modelKbNavRef.current = false;
-    setHoveredModelIdx(null);
-    setPickedModelId(model.id);
-    setSubmitError('');
     pendingProviderCommitRef.current = null;
-    const next = emitCommittedSelection({
-      agentId: pickedAgentId,
-      modelId: model.id,
-      effort: pickedEffort,
-      models: currentModels,
-    });
-    setPickedEffort(next?.effort ?? null);
-  }, [busy, pickedAgentId, pickedEffort, currentModels, emitCommittedSelection]);
+    const next = emitCommittedSelection({ agentId: ui.pickedAgentId, modelId: model.id, effort: ui.pickedEffort, models: currentModels });
+    dispatchUi({ type: 'SELECT_MODEL', modelId: model.id, effort: next?.effort ?? null });
+  }, [busy, ui.pickedAgentId, ui.pickedEffort, currentModels, emitCommittedSelection]);
 
-  const handleEffortSelect = useCallback(nextEffort => {
+  const handleEffortSelect = useCallback((/** @type {string} */ nextEffort) => {
     if (busy) return;
-    setPickedEffort(nextEffort);
-    setSubmitError('');
+    dispatchUi({ type: 'SELECT_EFFORT', effort: nextEffort });
     pendingProviderCommitRef.current = null;
-    emitCommittedSelection({
-      agentId: pickedAgentId,
-      modelId: activeModelId,
-      effort: nextEffort,
-      models: currentModels,
-    });
-  }, [busy, pickedAgentId, activeModelId, currentModels, emitCommittedSelection]);
+    emitCommittedSelection({ agentId: ui.pickedAgentId, modelId: activeModelId, effort: nextEffort, models: currentModels });
+  }, [busy, ui.pickedAgentId, activeModelId, currentModels, emitCommittedSelection]);
 
-  const linkedAgentIds = useMemo(
-    () => (agents ?? []).map(item => item?.agentId).filter(Boolean),
-    [agents],
-  );
-
-  const totalTargets = onlineBots.length + labeledSessions.length;
-  const navCount = totalTargets + (canCreate ? 1 : 0) + (hasActions ? 1 : 0);
-  const selectedBotIdx = useMemo(
-    () => (activeBotId ? onlineBots.findIndex(b => b.id === activeBotId) : -1),
-    [onlineBots, activeBotId],
-  );
-  const selectedSessionIdx = useMemo(
-    () => (!activeBotId ? labeledSessions.findIndex(a => selectedAgentId && a.agentId === selectedAgentId) : -1),
-    [labeledSessions, selectedAgentId, activeBotId],
-  );
-  const selectedTargetIdx = selectedBotIdx >= 0
-    ? selectedBotIdx
-    : (selectedSessionIdx >= 0 ? onlineBots.length + selectedSessionIdx : -1);
-  const highlightedSessionIdx = hoveredSessionIdx !== null && hoveredSessionIdx < navCount
-    ? hoveredSessionIdx
-    : null;
-  const sessionKeyNavIndex = highlightedSessionIdx ?? selectedTargetIdx;
-
-  const selectedModelIdx = currentModels.length > 0
-    ? currentModels.findIndex(m => m.id === activeModelId)
-    : -1;
-  const highlightedModelIdx = hoveredModelIdx !== null && hoveredModelIdx < currentModels.length
-    ? hoveredModelIdx
-    : null;
-  const modelKeyNavIndex = highlightedModelIdx ?? selectedModelIdx;
+  const linkedAgentIds = useMemo(() => (agents ?? []).map((/** @type {any} */ item) => item?.agentId).filter(Boolean), [agents]);
+  const nav = computeAgentPickerNavModel({
+    onlineBots, labeledSessions, activeBotId, selectedAgentId, hoveredSessionIdx: ui.hoveredSessionIdx,
+    currentModels, activeModelId, hoveredModelIdx: ui.hoveredModelIdx, canCreate, hasActions,
+  });
 
   const sessionPill = useSlidingHighlightPill({
-    listRef: sessionListRef,
-    activeIndex: highlightedSessionIdx ?? 0,
-    itemCount: totalTargets,
-    selector: '[data-active="true"]',
-    reduced,
-    resetKey: `${open ? '1' : '0'}:${activeView}:${activeBotId ?? ''}:${selectedAgentId ?? ''}`,
-    visible: open && activeView === 'sessions' && totalTargets > 0 && highlightedSessionIdx !== null && highlightedSessionIdx < totalTargets && highlightedSessionIdx !== selectedTargetIdx,
+    listRef: sessionListRef, activeIndex: nav.highlightedSessionIdx ?? 0, itemCount: nav.totalTargets,
+    selector: '[data-active="true"]', reduced, resetKey: `${open ? '1' : '0'}:${activeView}:${activeBotId ?? ''}:${selectedAgentId ?? ''}`,
+    visible: open && activeView === 'sessions' && nav.totalTargets > 0 && nav.highlightedSessionIdx !== null && nav.highlightedSessionIdx < nav.totalTargets && nav.highlightedSessionIdx !== nav.selectedTargetIdx,
     autoScroll: sessionKbNavRef.current,
   });
   const modelPill = useSlidingHighlightPill({
-    listRef: modelListRef,
-    activeIndex: highlightedModelIdx ?? 0,
-    itemCount: currentModels.length,
-    selector: '[data-model-active="true"]',
-    reduced,
-    resetKey: `${open ? '1' : '0'}:${pickedAgentId ?? ''}`,
-    visible: open && activeView === 'create' && currentModels.length > 0 && highlightedModelIdx !== null && highlightedModelIdx !== selectedModelIdx,
+    listRef: modelListRef, activeIndex: nav.highlightedModelIdx ?? 0, itemCount: currentModels.length,
+    selector: '[data-model-active="true"]', reduced, resetKey: `${open ? '1' : '0'}:${ui.pickedAgentId ?? ''}`,
+    visible: open && activeView === 'create' && currentModels.length > 0 && nav.highlightedModelIdx !== null && nav.highlightedModelIdx !== nav.selectedModelIdx,
     autoScroll: modelKbNavRef.current,
   });
 
   useEffect(() => {
-    if (!open || activeView !== 'sessions' || navCount <= 0 || typeof document === 'undefined') return undefined;
-    const onKeyDown = event => {
+    if (!open || activeView !== 'sessions' || nav.navCount <= 0 || typeof document === 'undefined') return undefined;
+    const onKeyDown = (/** @type {KeyboardEvent} */ event) => {
       if (!isInteractiveOpen()) return;
       handleSessionListKeyDown(event, {
-        activeIndex: sessionKeyNavIndex,
-        bots: onlineBots,
-        sessions: labeledSessions,
-        canCreate,
-        hasActions,
-        onMove: idx => {
-          sessionKbNavRef.current = true;
-          setHoveredSessionIdx(idx);
-        },
-        onSelectBot: handlePickBot,
-        onSelectSession,
-        onCreate: () => {
-          setLinkOpen(false);
-          onViewChange?.('create');
-        },
-        onOpenLink: () => {
-          setLinkOpen(true);
-          void sessionActions.fetchCandidates();
-        },
+        activeIndex: nav.sessionKeyNavIndex, bots: onlineBots, sessions: labeledSessions, canCreate, hasActions,
+        onMove: (/** @type {number} */ idx) => { sessionKbNavRef.current = true; dispatchUi({ type: 'SET_HOVERED_SESSION', index: idx }); },
+        onSelectBot: handlePickBot, onSelectSession,
+        onCreate: () => { dispatchUi({ type: 'SET_LINK_OPEN', open: false }); onViewChange?.('create'); },
+        onOpenLink: () => { dispatchUi({ type: 'SET_LINK_OPEN', open: true }); void sessionActions.fetchCandidates(); },
       });
     };
     document.addEventListener('keydown', onKeyDown, true);
     return () => document.removeEventListener('keydown', onKeyDown, true);
-  }, [open, activeView, navCount, sessionKeyNavIndex, onlineBots, labeledSessions, canCreate, hasActions, isInteractiveOpen, handlePickBot, onSelectSession, onViewChange, sessionActions]);
+  }, [open, activeView, nav.navCount, nav.sessionKeyNavIndex, onlineBots, labeledSessions, canCreate, hasActions, isInteractiveOpen, handlePickBot, onSelectSession, onViewChange, sessionActions]);
 
   useEffect(() => {
     if (!open || activeView !== 'create' || typeof document === 'undefined') return undefined;
-    const onKeyDown = event => {
+    const onKeyDown = (/** @type {KeyboardEvent} */ event) => {
       if (!isInteractiveOpen()) return;
       handleModelListKeyDown(event, {
-        models: currentModels,
-        activeIndex: modelKeyNavIndex,
-        hoveredIndex: highlightedModelIdx,
-        selectedIndex: selectedModelIdx,
-        busy,
-        effortOptions,
-        effortValue: resolvedEffort,
-        showSubmitButton,
-        hasPendingSubmit,
-        canConfirm,
-        onMove: idx => {
-          modelKbNavRef.current = true;
-          setHoveredModelIdx(idx);
-        },
-        onSelectModel: model => handleSelectModel(model),
-        onEffortChange: handleEffortSelect,
-        onConfirm: () => void handleConfirm({ useRetryOp: Boolean(retryOpId) }),
-        onConfirmClose: () => {
-          pendingProviderCommitRef.current = null;
-          emitCommittedSelection({ agentId: pickedAgentId, modelId: activeModelId, effort: resolvedEffort, models: currentModels });
-          onClose?.('confirmed');
-        },
+        models: currentModels, activeIndex: nav.modelKeyNavIndex, hoveredIndex: nav.highlightedModelIdx, selectedIndex: nav.selectedModelIdx,
+        busy, effortOptions, effortValue: resolvedEffort, showSubmitButton, hasPendingSubmit, canConfirm,
+        onMove: (/** @type {number} */ idx) => { modelKbNavRef.current = true; dispatchUi({ type: 'SET_HOVERED_MODEL', index: idx }); },
+        onSelectModel: handleSelectModel, onEffortChange: handleEffortSelect,
+        onConfirm: () => { void handleConfirm({ useRetryOp: Boolean(ui.retryOpId) }); },
+        onConfirmClose: () => { pendingProviderCommitRef.current = null; emitCommittedSelection({ agentId: ui.pickedAgentId, modelId: activeModelId, effort: resolvedEffort, models: currentModels }); onClose?.('confirmed'); },
       });
     };
     document.addEventListener('keydown', onKeyDown, true);
     return () => document.removeEventListener('keydown', onKeyDown, true);
-  }, [open, activeView, currentModels, modelKeyNavIndex, highlightedModelIdx, selectedModelIdx, busy, effortOptions, resolvedEffort, showSubmitButton, hasPendingSubmit, canConfirm, pickedAgentId, activeModelId, retryOpId, isInteractiveOpen, handleSelectModel, emitCommittedSelection, handleEffortSelect, handleConfirm, onClose]);
+  }, [open, activeView, currentModels, nav.modelKeyNavIndex, nav.highlightedModelIdx, nav.selectedModelIdx, busy, effortOptions, resolvedEffort, showSubmitButton, hasPendingSubmit, canConfirm, ui.pickedAgentId, activeModelId, ui.retryOpId, isInteractiveOpen, handleSelectModel, emitCommittedSelection, handleEffortSelect, handleConfirm, onClose]);
 
-  const handleSessionHover = (idx, event) => {
+  const handleSessionHover = (/** @type {number} */ idx, /** @type {any} */ event) => {
     const step = resolveListPointerHover(sessionLastPtrRef.current, { x: event?.clientX ?? null, y: event?.clientY ?? null }, sessionKbNavRef.current);
-    sessionLastPtrRef.current = step.nextPtr;
-    if (step.ignore) return;
-    if (step.clearKbNav) sessionKbNavRef.current = false;
-    setHoveredSessionIdx(idx);
+    sessionLastPtrRef.current = step.nextPtr; if (step.ignore) return; if (step.clearKbNav) sessionKbNavRef.current = false;
+    dispatchUi({ type: 'SET_HOVERED_SESSION', index: idx });
   };
-  const handleSessionsMouseLeave = () => {
-    sessionLastPtrRef.current = { x: null, y: null };
-    if (!sessionKbNavRef.current) setHoveredSessionIdx(null);
-  };
-  const handleModelHover = (idx, event) => {
+  const handleSessionsMouseLeave = () => { sessionLastPtrRef.current = { x: null, y: null }; if (!sessionKbNavRef.current) dispatchUi({ type: 'SET_HOVERED_SESSION', index: null }); };
+  const handleModelHover = (/** @type {number} */ idx, /** @type {any} */ event) => {
     const step = resolveListPointerHover(modelLastPtrRef.current, { x: event?.clientX ?? null, y: event?.clientY ?? null }, modelKbNavRef.current);
-    modelLastPtrRef.current = step.nextPtr;
-    if (step.ignore) return;
-    if (step.clearKbNav) modelKbNavRef.current = false;
-    setHoveredModelIdx(idx);
+    modelLastPtrRef.current = step.nextPtr; if (step.ignore) return; if (step.clearKbNav) modelKbNavRef.current = false;
+    dispatchUi({ type: 'SET_HOVERED_MODEL', index: idx });
   };
-  const handleModelsMouseLeave = () => {
-    modelLastPtrRef.current = { x: null, y: null };
-    if (!modelKbNavRef.current) setHoveredModelIdx(null);
-  };
+  const handleModelsMouseLeave = () => { modelLastPtrRef.current = { x: null, y: null }; if (!modelKbNavRef.current) dispatchUi({ type: 'SET_HOVERED_MODEL', index: null }); };
 
   const showSecondarySwitch = allowSessionSwitch && (hasBots || labeledSessions.length > 0) && Boolean(onViewChange);
   const renderedSlot = typeof footerSlot === 'function'
-    ? footerSlot({ agent: pickedAgentId, model: activeModelId, effort: effortOptions.length > 0 ? resolvedEffort : null, canConfirm, busy, retryOpId, confirm: () => handleConfirm({ useRetryOp: Boolean(retryOpId) }) })
+    ? footerSlot({ agent: ui.pickedAgentId, model: activeModelId, effort: effortOptions.length > 0 ? resolvedEffort : null, canConfirm, busy, retryOpId: ui.retryOpId, confirm: () => handleConfirm({ useRetryOp: Boolean(ui.retryOpId) }) })
     : footerSlot;
-  const hasFooterSlot = Boolean(renderedSlot || (confirmLabel && onConfirmLaunch && launchAvailable && (showSubmitButton || retryOpId)));
+  const hasFooterSlot = Boolean(renderedSlot || (confirmLabel && onConfirmLaunch && (showSubmitButton || ui.retryOpId)));
   const hasEffortSlider = launchAvailable && effortOptions.length > 0;
   const viewTransition = useMemo(() => ({ duration: reduced ? MOTION_DURATION.reduced : MOTION_DURATION.base, ease: MOTION_EASE.out }), [reduced]);
   const exitTransition = useMemo(() => ({ duration: reduced ? MOTION_DURATION.reduced : MOTION_DURATION.exit, ease: MOTION_EASE.in }), [reduced]);
-  const sizeTransition = useMemo(
-    () => ({ duration: reduced || !viewportSize?.animate ? 0 : 0.2, ease: MOTION_EASE.inOut }),
-    [reduced, viewportSize?.animate],
-  );
+  const sizeTransition = useMemo(() => ({ duration: reduced || !ui.viewportSize?.animate ? 0 : 0.2, ease: MOTION_EASE.inOut }), [reduced, ui.viewportSize?.animate]);
 
   useLayoutEffect(() => {
-    if (!open || reduced) { setViewportSize(null); return undefined; }
+    if (!open || reduced) { dispatchUi({ type: 'SET_VIEWPORT_SIZE', size: null }); return undefined; }
     const el = activeViewRef.current;
     if (!el) return undefined;
     const sync = () => {
       const width = Math.ceil(el.offsetWidth), height = Math.ceil(el.offsetHeight);
-      if (!width || !height) return;
-      setViewportSize(prev => (
-        prev && prev.width === width && prev.height === height
-          ? prev
-          : { width, height, animate: Boolean(prev) }
-      ));
+      if (width && height) dispatchUi({ type: 'SET_VIEWPORT_SIZE', size: { width, height } });
     };
     sync();
     if (typeof ResizeObserver === 'undefined') return undefined;
-    const observer = new ResizeObserver(sync);
-    observer.observe(el);
+    const observer = new ResizeObserver(sync); observer.observe(el);
     return () => observer.disconnect();
-  }, [open, activeView, reduced, pickedAgentId, onlineBots.length, labeledSessions.length, currentModels.length, loadingModels, modelsError, effortOptions.length, hasFooterSlot, hasEffortSlider]);
+  }, [open, activeView, reduced, ui.pickedAgentId, onlineBots.length, labeledSessions.length, currentModels.length, loadingModels, modelsError, effortOptions.length, hasFooterSlot, hasEffortSlider]);
 
-  const openLinkView = () => { setLinkOpen(true); void sessionActions.fetchCandidates(); };
+  const openLinkView = () => { dispatchUi({ type: 'SET_LINK_OPEN', open: true }); void sessionActions.fetchCandidates(); };
   return (
     <motion.div
-      className="agent-picker-viewport"
-      data-agent-picker-active-view={activeView}
-      initial={false}
-      animate={!reduced && viewportSize
-        ? (matchAnchorWidth ? { height: viewportSize.height } : { width: viewportSize.width, height: viewportSize.height })
-        : undefined}
+      className="agent-picker-viewport" data-agent-picker-active-view={activeView} initial={false}
+      animate={!reduced && ui.viewportSize ? (matchAnchorWidth ? { height: ui.viewportSize.height } : { width: ui.viewportSize.width, height: ui.viewportSize.height }) : undefined}
       transition={sizeTransition}
     >
       <AnimatePresence mode="popLayout" initial={false}>
         {activeView === 'sessions' ? (
-          <motion.div
-            key="sessions" ref={activeViewRef} className="agent-picker-view"
-            initial={reduced ? { opacity: 0 } : { opacity: 0, x: -12 }}
-            animate={{ opacity: 1, x: 0, transition: viewTransition }}
-            exit={reduced ? { opacity: 0, transition: exitTransition } : { opacity: 0, x: -12, transition: exitTransition }}
-          >
+          <motion.div key="sessions" ref={activeViewRef} className="agent-picker-view" initial={reduced ? { opacity: 0 } : { opacity: 0, x: -12 }} animate={{ opacity: 1, x: 0, transition: viewTransition }} exit={reduced ? { opacity: 0, transition: exitTransition } : { opacity: 0, x: -12, transition: exitTransition }}>
             <AgentPickerSessionsView
-              sessionListRef={sessionListRef} sessionPill={sessionPill}
-              onlineBots={onlineBots} activeBotId={activeBotId} failedAvatars={failedAvatars}
-              labeledSessions={labeledSessions}
-              selectedAgentId={selectedAgentId} highlightedSessionIdx={highlightedSessionIdx}
+              sessionListRef={sessionListRef} sessionPill={sessionPill} onlineBots={onlineBots} activeBotId={activeBotId} failedAvatars={ui.failedAvatars}
+              labeledSessions={labeledSessions} selectedAgentId={selectedAgentId} highlightedSessionIdx={nav.highlightedSessionIdx}
               showSessionMeta={showSessionMeta} sessionItemTestId={sessionItemTestId} createTriggerTestId={createTriggerTestId}
-              canCreate={canCreate} hasActions={hasActions}
-              onSessionHover={handleSessionHover} onMouseLeave={handleSessionsMouseLeave}
-              onSelectBot={handlePickBot} onAvatarError={markAvatarFailed}
-              onSelectSession={onSelectSession}
-              onOpenCreate={() => { setLinkOpen(false); onViewChange?.('create'); }} onOpenLink={openLinkView}
+              canCreate={canCreate} hasActions={hasActions} onSessionHover={handleSessionHover} onMouseLeave={handleSessionsMouseLeave}
+              onSelectBot={handlePickBot} onAvatarError={markAvatarFailed} onSelectSession={onSelectSession}
+              onOpenCreate={() => { dispatchUi({ type: 'SET_LINK_OPEN', open: false }); onViewChange?.('create'); }} onOpenLink={openLinkView}
             />
           </motion.div>
         ) : activeView === 'link' ? (
-          <motion.div
-            key="link" ref={activeViewRef} className="agent-picker-view"
-            initial={reduced ? { opacity: 0 } : { opacity: 0, x: 14 }}
-            animate={{ opacity: 1, x: 0, transition: viewTransition }}
-            exit={reduced ? { opacity: 0, transition: exitTransition } : { opacity: 0, x: 14, transition: exitTransition }}
-          >
+          <motion.div key="link" ref={activeViewRef} className="agent-picker-view" initial={reduced ? { opacity: 0 } : { opacity: 0, x: 14 }} animate={{ opacity: 1, x: 0, transition: viewTransition }} exit={reduced ? { opacity: 0, transition: exitTransition } : { opacity: 0, x: 14, transition: exitTransition }}>
             <AgentLinkSessionsPanel
               candidates={sessionActions?.candidates ?? []} linkedAgentIds={linkedAgentIds}
               loading={Boolean(sessionActions?.loadingCandidates)} error={sessionActions?.candidatesError ?? ''}
               busy={Boolean(sessionActions?.busy)} currentGroupId={currentGroupId} currentGroupTitle={currentGroupTitle}
-              onLink={sessionActions?.linkSessions}
-              onClose={() => { setLinkOpen(false); if (view === 'link') onViewChange?.('sessions'); }}
+              onLink={sessionActions?.linkSessions} onClose={() => { dispatchUi({ type: 'SET_LINK_OPEN', open: false }); if (view === 'link') onViewChange?.('sessions'); }}
             />
           </motion.div>
         ) : (
-          <motion.div
-            key="create" ref={activeViewRef} className="agent-picker-view"
-            initial={reduced ? { opacity: 0 } : { opacity: 0, x: 14 }}
-            animate={{ opacity: 1, x: 0, transition: viewTransition }}
-            exit={reduced ? { opacity: 0, transition: exitTransition } : { opacity: 0, x: 14, transition: exitTransition }}
-          >
+          <motion.div key="create" ref={activeViewRef} className="agent-picker-view" initial={reduced ? { opacity: 0 } : { opacity: 0, x: 14 }} animate={{ opacity: 1, x: 0, transition: viewTransition }} exit={reduced ? { opacity: 0, transition: exitTransition } : { opacity: 0, x: 14, transition: exitTransition }}>
             <AgentPickerCreateView
-              reduced={reduced}
-              launchAvailable={launchAvailable}
-              showSecondarySwitch={showSecondarySwitch} hasActions={hasActions} busy={busy}
-              installedAgents={installedAgents} pickedAgentId={pickedAgentId} modelListRef={modelListRef}
-              modelPill={modelPill} currentModels={currentModels}
-              loadingModels={loadingModels} modelsError={modelsError} activeModelId={activeModelId}
-              highlightedModelIdx={highlightedModelIdx} submitError={submitError} hasFooterSlot={hasFooterSlot}
+              reduced={reduced} launchAvailable={launchAvailable} showSecondarySwitch={showSecondarySwitch} hasActions={hasActions} busy={busy}
+              installedAgents={installedAgents} pickedAgentId={ui.pickedAgentId} modelListRef={modelListRef} modelPill={modelPill}
+              currentModels={currentModels} loadingModels={loadingModels} modelsError={modelsError} activeModelId={activeModelId}
+              highlightedModelIdx={nav.highlightedModelIdx} submitError={ui.submitError} hasFooterSlot={hasFooterSlot}
               hasEffortSlider={hasEffortSlider} effortOptions={effortOptions} resolvedEffort={resolvedEffort}
-              renderedSlot={renderedSlot} retryOpId={retryOpId} showSubmitButton={showSubmitButton}
-              confirmLabel={confirmLabel} canConfirm={canConfirm}
+              renderedSlot={renderedSlot} retryOpId={ui.retryOpId} showSubmitButton={showSubmitButton} confirmLabel={confirmLabel} canConfirm={canConfirm}
               onBackToSessions={() => { pendingProviderCommitRef.current = null; onViewChange?.('sessions'); }}
-              onSelectProvider={handleSelectProvider}
-              onRetryModels={() => { if (pickedAgentId) void launchState?.ensureModels?.(pickedAgentId, { force: true }); }}
-              onModelHover={handleModelHover} onModelsMouseLeave={handleModelsMouseLeave}
-              onSelectModel={handleSelectModel} onOpenLink={openLinkView}
-              onEffortChange={handleEffortSelect} onConfirm={handleConfirm}
+              onSelectProvider={handleSelectProvider} onRetryModels={() => { if (ui.pickedAgentId) void launchState?.ensureModels?.(ui.pickedAgentId, { force: true }); }}
+              onModelHover={handleModelHover} onModelsMouseLeave={handleModelsMouseLeave} onSelectModel={handleSelectModel}
+              onOpenLink={openLinkView} onEffortChange={handleEffortSelect} onConfirm={handleConfirm}
             />
           </motion.div>
         )}
@@ -600,165 +398,73 @@ export function AgentPickerPanel({
 
 /**
  * 锚定在触发入口旁的统一轻量悬浮面板（createPortal + 自动防视口裁切，绝不使用居中模态 Dialog）。
+ * @param {any} props
  */
-export function AgentPickerPopover({
-  open = false,
-  anchorRef,
-  triggerRef = null,
-  triggerSelector = null,
-  placement = 'above',
-  alignment = 'end',
-  matchAnchorWidth = false,
-  testId = 'agent-picker-popover',
-  popoverClassName = '',
-  focusNonce = 0,
-  trapOutsideClick = false,
-  onClose = null,
-  onEscapeClose = null,
-  onOutsideClose = null,
-  onMouseEnter = null,
-  onMouseLeave = null,
-  ...panelProps
+export function AgentPickerPopover(/** @type {any} */ {
+  open = false, anchorRef, triggerRef = null, triggerSelector = null, placement = 'above', alignment = 'end',
+  matchAnchorWidth = false, testId = 'agent-picker-popover', popoverClassName = '', focusNonce = 0,
+  trapOutsideClick = false, onClose = null, onEscapeClose = null, onOutsideClose = null, onMouseEnter = null, onMouseLeave = null, ...panelProps
 }) {
-  const popoverRef = useRef(null);
-  const openRef = useRef(open);
-  openRef.current = open;
-  const [positioned, setPositioned] = useState(null);
-  const themeSnapshot = useSyncExternalStore(
-    themeStore ? themeStore.subscribe : () => () => {},
-    themeStore ? themeStore.getSnapshot : () => ({ mode: 'light' }),
-    () => ({ mode: 'light' }),
-  );
+  const popoverRef = useRef(/** @type {HTMLDivElement | null} */ (null));
+  const openRef = useRef(open); openRef.current = open;
+  const [positioned, setPositioned] = useState(/** @type {any} */ (null));
+  const themeSnapshot = useSyncExternalStore(themeStore ? themeStore.subscribe : () => () => {}, themeStore ? themeStore.getSnapshot : () => ({ mode: 'light' }), () => ({ mode: 'light' }));
   const themeMode = themeSnapshot?.mode === 'dark' ? 'dark' : 'light';
-
   const popoverBotCount = useMemo(() => {
-    const rawBots = Array.isArray(panelProps.bots)
-      ? panelProps.bots
-      : (Array.isArray(panelProps.catalog?.bots)
-        ? panelProps.catalog.bots
-        : (Array.isArray(panelProps.launchState?.bots) ? panelProps.launchState.bots : []));
+    const rawBots = Array.isArray(panelProps.bots) ? panelProps.bots : (Array.isArray(panelProps.catalog?.bots) ? panelProps.catalog.bots : (Array.isArray(panelProps.launchState?.bots) ? panelProps.launchState.bots : []));
     return filterOnlineBots(normalizeBotDescriptors(rawBots)).length;
   }, [panelProps.bots, panelProps.catalog?.bots, panelProps.launchState?.bots]);
-
-  const effectiveView = resolveEffectivePickerView({
-    view: panelProps.view,
-    sessionCount: panelProps.agents?.length ?? 0,
-    botCount: popoverBotCount,
-    canCreate: panelProps.canCreate !== false,
-  });
+  const effectiveView = resolveEffectivePickerView({ view: panelProps.view, sessionCount: panelProps.agents?.length ?? 0, botCount: popoverBotCount, canCreate: panelProps.canCreate !== false });
   const updatePosition = useCallback(() => {
     if (!anchorRef?.current || typeof window === 'undefined') return;
     const anchorRect = anchorRef.current.getBoundingClientRect();
-    const estimatedWidth = effectiveView === 'create' || effectiveView === 'link' ? 360 : 280;
-    const estimatedHeight = effectiveView === 'create' || effectiveView === 'link' ? 316 : 240;
     const result = computeAnchoredPopoverStyle(anchorRect, {
-      placement,
-      alignment,
-      popoverWidth: estimatedWidth,
-      popoverHeight: estimatedHeight,
-      viewportWidth: window.innerWidth,
-      viewportHeight: window.innerHeight,
-      gap: 8,
-      margin: 8,
-      anchorEdges: true,
-      matchAnchorWidth,
+      placement, alignment,
+      popoverWidth: effectiveView === 'create' || effectiveView === 'link' ? 360 : 280,
+      popoverHeight: effectiveView === 'create' || effectiveView === 'link' ? 316 : 240,
+      viewportWidth: window.innerWidth, viewportHeight: window.innerHeight, gap: 8, margin: 8, anchorEdges: true, matchAnchorWidth,
     });
     if (!result) return;
-    setPositioned(prev => (
-      prev
-      && prev.resolvedPlacement === result.resolvedPlacement
-      && prev.style?.left === result.style.left
-      && prev.style?.right === result.style.right
-      && prev.style?.top === result.style.top
-      && prev.style?.bottom === result.style.bottom
-      && prev.style?.width === result.style.width
-        ? prev
-        : result
-    ));
+    setPositioned((/** @type {any} */ prev) => (prev && prev.resolvedPlacement === result.resolvedPlacement && prev.style?.left === result.style.left && prev.style?.right === result.style.right && prev.style?.top === result.style.top && prev.style?.bottom === result.style.bottom && prev.style?.width === result.style.width ? prev : result));
   }, [anchorRef, placement, alignment, matchAnchorWidth, effectiveView]);
 
-  useLayoutEffect(() => {
-    if (!open) return;
-    updatePosition();
-  }, [open, updatePosition]);
-
-  useEffect(() => {
-    if (!open) return;
-    if (effectiveView === 'sessions' && (panelProps.agents?.length ?? 0) > 0) {
-      triggerAgentTitlesRefresh();
-    }
-  }, [open, effectiveView, panelProps.agents?.length]);
-
+  useLayoutEffect(() => { if (open) updatePosition(); }, [open, updatePosition]);
+  useEffect(() => { if (open && effectiveView === 'sessions' && (panelProps.agents?.length ?? 0) > 0) triggerAgentTitlesRefresh(); }, [open, effectiveView, panelProps.agents?.length]);
   useEffect(() => {
     if (!open || !focusNonce || typeof requestAnimationFrame !== 'function') return;
     const raf = requestAnimationFrame(() => {
-      const target = popoverRef.current?.querySelector(
-        '[data-testid="agent-bot-item"][data-selected="true"], [data-testid="agent-launch-submit"]:not(:disabled, [aria-disabled="true"]), [data-testid="agent-launch-model"][data-selected="true"], [data-testid="agent-send-option"], [data-testid="agent-launch-provider"][data-selected="true"]',
-      );
+      const target = /** @type {HTMLElement | null} */ (popoverRef.current?.querySelector('[data-testid="agent-bot-item"][data-selected="true"], [data-testid="agent-launch-submit"]:not(:disabled, [aria-disabled="true"]), [data-testid="agent-launch-model"][data-selected="true"], [data-testid="agent-send-option"], [data-testid="agent-launch-provider"][data-selected="true"]'));
       target?.focus?.({ preventScroll: true });
     });
     return () => cancelAnimationFrame(raf);
   }, [open, focusNonce, effectiveView]);
-
   useEffect(() => {
     if (!open) return undefined;
-    return bindAgentPickerDismissListeners({
-      anchorRef,
-      triggerRef,
-      triggerSelector,
-      popoverRef,
-      matchAnchorWidth,
-      trapOutsideClick,
-      onClose,
-      onEscapeClose,
-      onOutsideClose,
-      onViewportChange: updatePosition,
-    });
+    return bindAgentPickerDismissListeners({ anchorRef, triggerRef, triggerSelector, popoverRef, matchAnchorWidth, trapOutsideClick, onClose, onEscapeClose, onOutsideClose, onViewportChange: updatePosition });
   }, [open, anchorRef, triggerRef, triggerSelector, matchAnchorWidth, trapOutsideClick, onClose, onEscapeClose, onOutsideClose, updatePosition]);
 
   if (typeof document === 'undefined') return null;
-
   const isStartAligned = alignment === 'start';
   const motionName = positioned?.resolvedPlacement === 'below'
     ? (isStartAligned ? 'menu-below-start' : 'menu-below')
     : positioned?.resolvedPlacement === 'left'
       ? 'menu-start'
       : (isStartAligned ? 'menu-above-start' : 'menu-above');
-
   return createPortal(
     <MiYooProvider theme={canvasTheme} mode={themeMode}>
       <Presence
-        show={open}
-        motion={motionName}
-        className="agent-picker-popover-layer"
+        show={open} motion={motionName} className="agent-picker-popover-layer"
         style={positioned?.style ?? { position: 'fixed', left: '-9999px', top: '-9999px', zIndex: 420 }}
-        data-testid={testId}
-        data-agent-picker-popover=""
-        data-agent-picker-view={effectiveView}
-        data-placement={positioned?.resolvedPlacement ?? placement}
-        onMouseEnter={event => {
-          event.stopPropagation();
-          onMouseEnter?.(event);
-        }}
+        data-testid={testId} data-agent-picker-popover="" data-agent-picker-view={effectiveView} data-placement={positioned?.resolvedPlacement ?? placement}
+        onMouseEnter={(/** @type {any} */ event) => { event.stopPropagation(); onMouseEnter?.(event); }}
         onMouseLeave={onMouseLeave}
-        onMouseMove={event => event.stopPropagation()}
-        onPointerMove={event => event.stopPropagation()}
-        onPointerDown={event => event.stopPropagation()}
-        onClick={event => event.stopPropagation()}
+        onMouseMove={(/** @type {any} */ event) => event.stopPropagation()}
+        onPointerMove={(/** @type {any} */ event) => event.stopPropagation()}
+        onPointerDown={(/** @type {any} */ event) => event.stopPropagation()}
+        onClick={(/** @type {any} */ event) => event.stopPropagation()}
       >
-        <div
-          ref={popoverRef}
-          className={['agent-picker-popover', 'ui-glass', popoverClassName].filter(Boolean).join(' ')}
-          data-agent-picker-surface={themeMode}
-          data-match-anchor-width={matchAnchorWidth ? 'true' : undefined}
-        >
-          <AgentPickerPanel
-            {...panelProps}
-            open={open}
-            isOpenRef={openRef}
-            matchAnchorWidth={matchAnchorWidth}
-            onClose={onClose}
-          />
+        <div ref={popoverRef} className={['agent-picker-popover', 'ui-glass', popoverClassName].filter(Boolean).join(' ')} data-agent-picker-surface={themeMode} data-match-anchor-width={matchAnchorWidth ? 'true' : undefined}>
+          <AgentPickerPanel {...panelProps} open={open} isOpenRef={openRef} matchAnchorWidth={matchAnchorWidth} onClose={onClose} />
         </div>
       </Presence>
     </MiYooProvider>,

@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * 浏览器离线高清语音转写独立 Web Worker（SenseVoiceSmall int8 ONNX + onnxruntime-web WASM）：
  * - 运行时与模型全部从同源服务端缓存 `/api/voice/stt-browser/asset/...` 加载，绝不直连外网；
@@ -16,16 +17,16 @@ import {
   splitAudioForSenseVoice,
 } from './sensevoice-frontend.mjs';
 
-let ortModule = null;
+let ortModule = /** @type {any} */ (null);
 let loadedAssetBase = '';
-let loadedModel = null;
+let loadedModel = /** @type {any} */ (null);
 
-function normalizeBaseUrl(assetBaseUrl) {
+function normalizeBaseUrl(/** @type {any} */ assetBaseUrl) {
   const base = new URL(assetBaseUrl, self.location.origin).href;
   return base.endsWith('/') ? base : `${base}/`;
 }
 
-async function fetchAssetBuffer(url, label) {
+async function fetchAssetBuffer(/** @type {any} */ url, /** @type {any} */ label) {
   const res = await fetch(url, { credentials: 'same-origin' });
   if (!res.ok) {
     throw new Error(`加载离线模型资源失败（${label}，HTTP ${res.status}）`);
@@ -33,7 +34,7 @@ async function fetchAssetBuffer(url, label) {
   return await res.arrayBuffer();
 }
 
-async function fetchAssetText(url, label) {
+async function fetchAssetText(/** @type {any} */ url, /** @type {any} */ label) {
   const res = await fetch(url, { credentials: 'same-origin' });
   if (!res.ok) {
     throw new Error(`加载离线模型资源失败（${label}，HTTP ${res.status}）`);
@@ -45,11 +46,11 @@ async function disposeModel() {
   const current = loadedModel;
   loadedModel = null;
   if (current?.session && typeof current.session.release === 'function') {
-    await current.session.release().catch(() => {});
+    await current.session.release().catch((/** @type {unknown} */ err) => { console.debug?.("[voice-stt-worker] release", err); });
   }
 }
 
-async function ensureModel(assetBaseUrl) {
+async function ensureModel(/** @type {any} */ assetBaseUrl) {
   const resolvedBase = normalizeBaseUrl(assetBaseUrl);
   if (ortModule && loadedModel && loadedAssetBase === resolvedBase) {
     return { ort: ortModule, ...loadedModel };
@@ -90,7 +91,7 @@ async function ensureModel(assetBaseUrl) {
   return { ort: ortModule, ...loadedModel };
 }
 
-async function runTranscribe({ pcm, assetBaseUrl, language = 'auto' }) {
+async function runTranscribe(/** @type {any} */ { pcm, assetBaseUrl, language = 'auto' }) {
   const { ort, session, tokens, cmvn } = await ensureModel(assetBaseUrl);
   const samples = pcm instanceof Float32Array ? pcm : new Float32Array(pcm || 0);
   const chunks = splitAudioForSenseVoice(samples);
@@ -145,7 +146,7 @@ self.onmessage = async event => {
       self.postMessage({
         type: 'error',
         id,
-        message: error?.message || '浏览器离线转写失败',
+        message: /** @type {any} */ (error)?.message || '浏览器离线转写失败',
       });
     }
   }

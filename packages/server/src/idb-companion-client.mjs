@@ -187,7 +187,7 @@ function resolveCompanionBinary(env = process.env, explicitBinary) {
   const isExecutable = (/** @type {string} */ filePath) => ignoreExpectedError(() => {
     accessSync(filePath, constants.X_OK);
     return filePath;
-  }, ['ENOENT', 'EACCES', 'ENOTDIR'], null);
+  }, ['ENOENT', 'EACCES', 'EPERM', 'ENOTDIR'], null);
   if (typeof explicitBinary === 'string' && explicitBinary.trim()) {
     return isExecutable(explicitBinary.trim());
   }

@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * 画板工作区「面板开关与快捷键」领域的纯逻辑函数（零读写副作用）。
  */
@@ -56,6 +57,16 @@ export function resolveEscapeInspectorPlan({
 
 /**
  * 仲裁撤销/重做操作应交由样式草稿、画板位置还是属性历史执行。
+ * @param {{
+ *   historyPending?: boolean,
+ *   boardMovesPending?: boolean,
+ *   stylePending?: boolean,
+ *   boardMovesOrder?: number,
+ *   historyOrder?: number,
+ *   styleOrder?: number,
+ *   hasStyleElement?: boolean,
+ *   mode?: string,
+ * }} [options]
  */
 export function resolveCanvasRestoreTarget({
   historyPending = false,
@@ -89,11 +100,24 @@ export function resolveCanvasRestoreTarget({
 
 /**
  * 分发来自画板内桥转发的快捷键动作，保持与宿主窗口一致的模式切换规则。
+ * @param {string} key
+ * @param {boolean | undefined} redo
+ * @param {{
+ *   canvasActive: boolean,
+ *   mode: string,
+ *   togglePanels: () => any,
+ *   toggleOverlays?: () => any,
+ *   restoreCanvas: (redo?: boolean) => any,
+ *   dismissExpanded?: () => any,
+ *   escapeInspector: () => any,
+ *   changeMode: (next: string) => any,
+ * }} handlers
  */
 export function dispatchBridgeShortcut(key, redo, {
   canvasActive,
   mode,
   togglePanels,
+  toggleOverlays,
   restoreCanvas,
   dismissExpanded,
   escapeInspector,
@@ -101,6 +125,7 @@ export function dispatchBridgeShortcut(key, redo, {
 }) {
   if (!canvasActive) return false;
   if (key === 'toggle-panels') return togglePanels();
+  if (key === 'toggle-overlays') return Boolean(toggleOverlays?.());
   if (key === 'undo-style') return restoreCanvas(redo);
   if (key === 'escape' && dismissExpanded?.()) return true;
   if (key === 'escape') return escapeInspector();

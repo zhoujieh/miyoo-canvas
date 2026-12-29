@@ -1,9 +1,10 @@
+// @ts-check
 import { sameJson } from '../canvas/shared-utils.mjs';
 
 export const EXPAND_NO_NAVIGATION_NOTICE = '当前元素未触发页面跳转';
 export const EXPAND_BLOCKED_NOTICE = '不支持展开跨域或不安全协议链接';
 
-export async function persistExpandedSceneAndLink({
+export async function persistExpandedSceneAndLink(/** @type {any} */ {
   scene,
   link,
   sourceBoard,
@@ -56,7 +57,7 @@ export async function persistExpandedSceneAndLink({
 /**
  * 创建并执行「点击探测 -> 读取最新画布快照 -> 查重连线或新建画板并入撤销栈」编排器。
  */
-export function createExpandSelectedElementRunner({
+export function createExpandSelectedElementRunner(/** @type {any} */ {
   resolveExpandableSource,
   resolveServiceThemeParam,
   collectCanvasItemIds,
@@ -66,7 +67,7 @@ export function createExpandSelectedElementRunner({
   buildExpandedSceneAndLink,
   computeExpandedBoardPlacement,
 }) {
-  return async function runExpandSelectedElement({
+  return async function runExpandSelectedElement(/** @type {any} */ {
     getLatest,
     target = null,
     onPendingFocus,
@@ -109,15 +110,15 @@ export function createExpandSelectedElementRunner({
       showTransientStatus: notify,
     } = getLatest();
 
-    const sourceBoard = latestScene?.boards?.find(item => item.id === sourceSceneId)
+    const sourceBoard = latestScene?.boards?.find((/** @type {any} */ item) => item.id === sourceSceneId)
       ?? latestModel?.boards?.get?.(sourceSceneId)
       ?? null;
     const viewport = frame.state?.viewport ?? initialViewport ?? (sourceBoard ? { w: sourceBoard.w, h: sourceBoard.h } : null);
     const rawSourceScene = sourceBoard
-      ? ((latestData?.canvas?.scenes ?? []).find(item => item.id === sourceBoard.id) ?? null)
+      ? ((latestData?.canvas?.scenes ?? []).find((/** @type {any} */ item) => item.id === sourceBoard.id) ?? null)
       : null;
     const viewSourceScene = sourceBoard
-      ? ((latestData?.view?.scenes ?? []).find(item => item.id === sourceBoard.id) ?? null)
+      ? ((latestData?.view?.scenes ?? []).find((/** @type {any} */ item) => item.id === sourceBoard.id) ?? null)
       : null;
 
     if (!probe || probe.status === 'none' || probe.status === 'not-found') {
@@ -142,7 +143,7 @@ export function createExpandSelectedElementRunner({
     if (probe.status !== 'captured' || !probe.path) return false;
     if (!sourceBoard) return false;
 
-    const targetScene = latestScene?.boards?.some(item => item.id === sourceBoard.id)
+    const targetScene = latestScene?.boards?.some((/** @type {any} */ item) => item.id === sourceBoard.id)
       ? latestScene
       : (latestModel?.groupOf && latestModel?.scene
           ? latestModel.scene(latestModel.groupOf(sourceBoard.id))
@@ -234,18 +235,18 @@ export function createExpandSelectedElementRunner({
   };
 }
 
-const pointOf = node => (node && Number.isFinite(node.x) && Number.isFinite(node.y)
+const pointOf = (/** @type {any} */ node) => (node && Number.isFinite(node.x) && Number.isFinite(node.y)
   ? { x: node.x, y: node.y }
   : null);
 
-export function planAddLinkRestore(entry, data, redo = false) {
+export function planAddLinkRestore(/** @type {any} */ entry, /** @type {any} */ data, redo = false) {
   const id = entry.link?.id;
   if (!id) return { ok: false, reason: 'missing' };
   const existingLinks = data.canvas?.links ?? [];
-  const existing = existingLinks.find(item => item?.id === id);
+  const existing = existingLinks.find((/** @type {any} */ item) => item?.id === id);
   if (redo) {
     if (existing) return { ok: false, reason: 'stale' };
-    const sceneIds = new Set((data.canvas?.scenes ?? []).map(item => item?.id).filter(Boolean));
+    const sceneIds = new Set((data.canvas?.scenes ?? []).map((/** @type {any} */ item) => item?.id).filter(Boolean));
     if (!sceneIds.has(entry.link.from) || !sceneIds.has(entry.link.to)) {
       return { ok: false, reason: 'stale' };
     }
@@ -263,22 +264,22 @@ export function planAddLinkRestore(entry, data, redo = false) {
   };
 }
 
-export function planAddSceneRestore(entry, data, redo = false, layoutNodes = null) {
+export function planAddSceneRestore(/** @type {any} */ entry, /** @type {any} */ data, redo = false, /** @type {any} */ layoutNodes = null) {
   const sceneId = entry.scene?.id;
   if (!sceneId) return { ok: false, reason: 'missing' };
   const scenes = data.canvas?.scenes ?? [];
   const links = data.canvas?.links ?? [];
-  const existingScene = scenes.find(item => item?.id === sceneId);
-  const existingLink = entry.link ? links.find(item => item?.id === entry.link.id) : null;
+  const existingScene = scenes.find((/** @type {any} */ item) => item?.id === sceneId);
+  const existingLink = entry.link ? links.find((/** @type {any} */ item) => item?.id === entry.link.id) : null;
   if (redo) {
     if (existingScene || existingLink) return { ok: false, reason: 'stale' };
     if (entry.scene.parent) {
-      const parentExists = (data.canvas?.groups ?? []).some(group => group?.id === entry.scene.parent)
-        || (data.canvas?.pages ?? []).some(page => page?.id === entry.scene.parent);
+      const parentExists = (data.canvas?.groups ?? []).some((/** @type {any} */ group) => group?.id === entry.scene.parent)
+        || (data.canvas?.pages ?? []).some((/** @type {any} */ page) => page?.id === entry.scene.parent);
       if (!parentExists) return { ok: false, reason: 'stale' };
     }
     if (entry.link) {
-      const sceneIds = new Set(scenes.map(item => item?.id).filter(Boolean));
+      const sceneIds = new Set(scenes.map((/** @type {any} */ item) => item?.id).filter(Boolean));
       sceneIds.add(sceneId);
       if (!sceneIds.has(entry.link.from) || !sceneIds.has(entry.link.to)) {
         return { ok: false, reason: 'stale' };
@@ -292,8 +293,8 @@ export function planAddSceneRestore(entry, data, redo = false, layoutNodes = nul
   }
   if (!existingScene || !sameJson(existingScene, entry.scene)) return { ok: false, reason: 'stale' };
   if (entry.link && (!existingLink || !sameJson(existingLink, entry.link))) return { ok: false, reason: 'stale' };
-  const extraLinks = links.some(item => item?.id !== entry.link?.id && (item?.from === sceneId || item?.to === sceneId));
-  const hasVariants = scenes.some(item => item?.id !== sceneId && item?.variantOf === sceneId);
+  const extraLinks = links.some((/** @type {any} */ item) => item?.id !== entry.link?.id && (item?.from === sceneId || item?.to === sceneId));
+  const hasVariants = scenes.some((/** @type {any} */ item) => item?.id !== sceneId && item?.variantOf === sceneId);
   if (extraLinks || hasVariants) return { ok: false, reason: 'stale' };
   return {
     ok: true,
@@ -305,7 +306,7 @@ export function planAddSceneRestore(entry, data, redo = false, layoutNodes = nul
 /**
  * 新增画板连线并生成可一步撤销/重做的历史记录。
  */
-export async function executeAddLink({ data, patchDocument, link, order }) {
+export async function executeAddLink(/** @type {any} */ { data, patchDocument, link, order }) {
   if (!link?.id) {
     return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '连线数据无效。' }] } };
   }
@@ -319,7 +320,7 @@ export async function executeAddLink({ data, patchDocument, link, order }) {
     };
   }
   if (!result?.ok) return { ok: false, result };
-  const savedLink = (result.data?.links ?? []).find(item => item?.id === link.id) ?? structuredClone(link);
+  const savedLink = (result.data?.links ?? []).find((/** @type {any} */ item) => item?.id === link.id) ?? structuredClone(link);
   return {
     ok: true,
     result,
@@ -335,7 +336,7 @@ export async function executeAddLink({ data, patchDocument, link, order }) {
 /**
  * 新增展开画板（可选原子附带锚点连线）并落盘其布局坐标，生成可一步撤销/重做的历史记录。
  */
-export async function executeAddScene({
+export async function executeAddScene(/** @type {any} */ {
   data,
   patchDocument,
   scene,
@@ -348,7 +349,9 @@ export async function executeAddScene({
     return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '画板数据无效。' }] } };
   }
   const existingNodes = data.layout?.nodes ?? {};
+  /** @type {Record<string, any>} */
   const afterNodes = {};
+  /** @type {Record<string, any>} */
   const beforeNodes = {};
   for (const [id, point] of Object.entries(layoutNodes ?? {})) {
     const normalizedPoint = pointOf(point);
@@ -372,9 +375,9 @@ export async function executeAddScene({
   }
   if (!result?.ok) return { ok: false, result };
 
-  const savedScene = (result.data?.scenes ?? []).find(item => item?.id === scene.id) ?? structuredClone(scene);
+  const savedScene = (result.data?.scenes ?? []).find((/** @type {any} */ item) => item?.id === scene.id) ?? structuredClone(scene);
   const savedLink = link
-    ? ((result.data?.links ?? []).find(item => item?.id === link.id) ?? structuredClone(link))
+    ? ((result.data?.links ?? []).find((/** @type {any} */ item) => item?.id === link.id) ?? structuredClone(link))
     : null;
 
   let layoutDiff = null;
@@ -409,7 +412,7 @@ export async function executeAddScene({
 
 const contextMenuExpandableElements = new WeakMap();
 
-export function sanitizeContextMenuElement(element) {
+export function sanitizeContextMenuElement(/** @type {any} */ element) {
   if (!element || typeof element !== 'object' || element.expandable !== true) return null;
   if (typeof element.selector !== 'string') return null;
   const selector = element.selector.trim();
@@ -432,14 +435,14 @@ export function sanitizeContextMenuElement(element) {
   };
 }
 
-export function attachContextMenuExpandableElement(event, rawElement) {
+export function attachContextMenuExpandableElement(/** @type {any} */ event, /** @type {any} */ rawElement) {
   if (!event || typeof event !== 'object') return null;
   const sanitized = sanitizeContextMenuElement(rawElement);
   if (sanitized) contextMenuExpandableElements.set(event, sanitized);
   return sanitized;
 }
 
-export function consumeContextMenuExpandableElement(event) {
+export function consumeContextMenuExpandableElement(/** @type {any} */ event) {
   if (!event || typeof event !== 'object') return null;
   const element = contextMenuExpandableElements.get(event) ?? null;
   if (element) contextMenuExpandableElements.delete(event);

@@ -1,14 +1,8 @@
+// @ts-check
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { Glyph } from '../ui/icons';
-import {
-  Button,
-  Card,
-  ChatSendButton,
-  Text,
-  TextInput,
-  Tooltip,
-  VStack,
-} from '../ui/controls';
+import { Button, Card, Text, TextInput, Tooltip, VStack } from '../ui/controls';
+import { ChatSendButton } from '../ui/rich-controls';
 import { PanelAlertDialog, PanelShell, ToolButton } from '../ui';
 import { Collapse, MotionList, useAnimatedPanelHeight } from '../ui/motion';
 import { AgentTargetIcon } from '../agents/agent-status-pill';
@@ -36,7 +30,7 @@ import './unified-change-sheet.css';
 /** @public */
 export { ChangeSheetToolbarButton, ChangeSheetTriggerPill, selectRecentAgent } from './change-sheet-trigger';
 
-function decodeDisplayRoute(route) {
+function decodeDisplayRoute(/** @type {any} */ route) {
   if (!route) return '/';
   try {
     return decodeURIComponent(route);
@@ -45,23 +39,23 @@ function decodeDisplayRoute(route) {
   }
 }
 
-function formatSheetAgentTooltip(agent) {
+function formatSheetAgentTooltip(/** @type {any} */ agent) {
   const name = agent.sessionTitle || agent.displayName || agent.brandLabel || agent.agentId;
   const rawScenes = Array.isArray(agent.boundSceneTitles) && agent.boundSceneTitles.length > 0
     ? agent.boundSceneTitles
     : (agent.sceneTitle ? [agent.sceneTitle] : []);
   const scenes = rawScenes
-    .filter(scene => typeof scene === 'string' && scene.trim() && !name.includes(scene.trim()))
+    .filter((/** @type {any} */ scene) => typeof scene === 'string' && scene.trim() && !name.includes(scene.trim()))
     .join('、');
   return scenes ? `${name} · ${scenes}` : name;
 }
 
-export function formatSheetAgentChipLabel(agent, allAgents = []) {
+export function formatSheetAgentChipLabel(/** @type {any} */ agent, /** @type {any} */ allAgents = []) {
   const sessionTitle = (agent.sessionTitle || '').trim();
   const rawScenes = Array.isArray(agent.boundSceneTitles) && agent.boundSceneTitles.length > 0
     ? agent.boundSceneTitles
     : (agent.sceneTitle ? [agent.sceneTitle] : []);
-  const primaryScene = rawScenes.find(scene => typeof scene === 'string' && scene.trim())?.trim() || '';
+  const primaryScene = rawScenes.find((/** @type {any} */ scene) => typeof scene === 'string' && scene.trim())?.trim() || '';
   const brandKey = (agent.brandLabel || agent.brand || agent.name || '').trim().toLowerCase();
   const hasDuplicateBrand = Boolean(brandKey) && Array.isArray(allAgents)
     && allAgents.filter(item => ((item?.brandLabel || item?.brand || item?.name || '').trim().toLowerCase()) === brandKey).length > 1;
@@ -76,14 +70,14 @@ export function formatSheetAgentChipLabel(agent, allAgents = []) {
  * 独立按需修改单浮层（约 340px 宽）：
  * 默认仅展示未发送给 Agent 的评论/样式修改，以及直发失败/超时回退留存条目。
  */
-export function UnifiedChangeSheet({
+export function UnifiedChangeSheet(/** @type {any} */ {
   state,
   styles,
   review,
   narrow,
   embedded = false,
   authorProfile,
-  projectName = '',
+  projectName: _projectName = '',
   targetMode = 'legacy_binding',
   agents = [],
   selectedTargetAgentId = null,
@@ -113,47 +107,47 @@ export function UnifiedChangeSheet({
   onDeleteCommentItem,
   onCreateSession = null,
 }) {
-  const [confirmSupersede, setConfirmSupersede] = useState(null);
+  const [confirmSupersede, setConfirmSupersede] = useState(/** @type {any} */ (null));
   const [confirmClear, setConfirmClear] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerView, setPickerView] = useState('sessions');
-  const [pendingLaunchConfig, setPendingLaunchConfig] = useState(null);
+  const [pendingLaunchConfig, setPendingLaunchConfig] = useState(/** @type {any} */ (null));
   const [pickerFocusNonce, setPickerFocusNonce] = useState(0);
-  const sessionTriggerRef = useRef(null);
+  const sessionTriggerRef = useRef(/** @type {any} */ (null));
 
-  const handlePickerViewChange = useCallback(nextView => {
+  const handlePickerViewChange = useCallback((/** @type {any} */ nextView) => {
     if (nextView === 'sessions') setPendingLaunchConfig(null);
     setPickerView(nextView);
   }, []);
 
-  const handleLaunchSelectionChange = useCallback(cfg => {
+  const handleLaunchSelectionChange = useCallback((/** @type {any} */ cfg) => {
     if (!cfg?.agent) return;
-    setPendingLaunchConfig(prev => (isSameLaunchConfig(prev, cfg) ? prev : cfg));
+    setPendingLaunchConfig((/** @type {any} */ prev) => (isSameLaunchConfig(prev, cfg) ? prev : cfg));
   }, []);
 
   const summary = useMemo(() => deriveSheetSummary(state), [state]);
-  const panelRef = useRef(null);
-  const headerRef = useRef(null);
-  const extraRef = useRef(null);
-  const scrollInnerRef = useRef(null);
-  const footerWrapRef = useRef(null);
+  const panelRef = useRef(/** @type {any} */ (null));
+  const headerRef = useRef(/** @type {any} */ (null));
+  const extraRef = useRef(/** @type {any} */ (null));
+  const scrollInnerRef = useRef(/** @type {any} */ (null));
+  const footerWrapRef = useRef(/** @type {any} */ (null));
   useAnimatedPanelHeight(panelRef, [headerRef, extraRef, scrollInnerRef, footerWrapRef]);
 
   const visibleItems = useMemo(() => {
     if (backlogOnly) return selectChangeSheetBacklogItems(state);
-    return (state?.items ?? []).filter(item => {
+    return (state?.items ?? []).filter((/** @type {any} */ item) => {
       if (item.removedFromSource) return false;
       return !(Boolean(item.legacyResolved) || item.status === CHANGE_STATUS.VERIFIED);
     });
   }, [state, backlogOnly]);
 
   const pages = useMemo(() => groupChangeItems(visibleItems), [visibleItems]);
-  const detachedReplies = [...(state.styleReplies ?? [])].filter(([key]) =>
-    !state.items.some(item => styleReplyKey(item) === key && canReplyToItem(item)));
-  const orphans = (review?.stored ?? []).filter(note => note.status === 'orphaned' &&
-    !state.items.some(item => item.annotationId === note.id));
-  const localStyles = visibleItems.filter(item => item.kind === 'style' && styles?.drafts.has(item.sceneId));
-  const canClear = localStyles.length > 0 && localStyles.every(item =>
+  const detachedReplies = [...(state.styleReplies ?? [])].filter((/** @type {any} */ [key]) =>
+    !state.items.some((/** @type {any} */ item) => styleReplyKey(item) === key && canReplyToItem(item)));
+  const orphans = (review?.stored ?? []).filter((/** @type {any} */ note) => note.status === 'orphaned' &&
+    !state.items.some((/** @type {any} */ item) => item.annotationId === note.id));
+  const localStyles = visibleItems.filter((/** @type {any} */ item) => item.kind === 'style' && styles?.drafts.has(item.sceneId));
+  const canClear = localStyles.length > 0 && localStyles.every((/** @type {any} */ item) =>
     item.status === 'pending' && !item.deliveredRevision && !item.activeBatchId);
 
   const { delivery, bindingSummary } = state;
@@ -166,7 +160,7 @@ export function UnifiedChangeSheet({
     selectedAgentId: selectedTargetAgentId,
   })), [targetMode, labeledAgents, visibleItems, bindingSummary, state?.boardOwners, selectedTargetAgentId]);
   const dispatchAgents = useMemo(() => {
-    const active = labeledAgents.filter(agent => agent && agent.canWake);
+    const active = labeledAgents.filter((/** @type {any} */ agent) => agent && agent.canWake);
     if (active.length > 0) return active;
     if (targetMode === 'legacy_binding' && bindingSummary?.bound && dispatchTargetAgent) {
       return [dispatchTargetAgent];
@@ -179,11 +173,11 @@ export function UnifiedChangeSheet({
   const canLaunchInline = Boolean(launchState?.available);
   const hasVisibleBacklog = visibleItems.length > 0;
 
-  async function handleLaunchAndDispatch(launchConfig) {
+  async function handleLaunchAndDispatch(/** @type {any} */ launchConfig) {
     if (!launchState?.launchSession) return { ok: false, message: '当前环境不支持新建会话' };
     const result = await launchState.launchSession({
       ...launchConfig,
-      itemIds: visibleItems.map(item => item.id),
+      itemIds: visibleItems.map((/** @type {any} */ item) => item.id),
       dispatchChanges: true,
     });
     if (result?.ok) {
@@ -193,7 +187,7 @@ export function UnifiedChangeSheet({
     return result;
   }
 
-  function handleDispatchToAgent(agent, phase) {
+  function handleDispatchToAgent(/** @type {any} */ agent, /** @type {any} */ phase) {
     if (!agent || delivery.inFlight) return;
     if (pickingTarget) {
       onSelectTargetAgent?.(agent);
@@ -280,7 +274,7 @@ export function UnifiedChangeSheet({
             aria-label={`当前会话：${triggerTip}`}
             aria-expanded={pickerOpen}
             disabled={Boolean(delivery.inFlight)}
-            style={{ '--agent-color': agentDisplayColor(activeDispatchAgent) }}
+            style={/** @type {any} */ ({ '--agent-color': agentDisplayColor(activeDispatchAgent) })}
             onClick={() => {
               setPickerView(resolveInitialPickerView({ agents: dispatchAgents, launchAvailable: canLaunchInline, pendingLaunchConfig }));
               setPickerFocusNonce(n => n + 1);
@@ -337,7 +331,7 @@ export function UnifiedChangeSheet({
           confirmLabel="新建并发送"
           canCreate={canLaunchInline}
           onSelectionChange={handleLaunchSelectionChange}
-          onSelectSession={agent => {
+          onSelectSession={(/** @type {any} */ agent) => {
             setPendingLaunchConfig(null);
             onSelectTargetAgent?.(agent);
             setPickerOpen(false);
@@ -440,7 +434,7 @@ export function UnifiedChangeSheet({
 
       <div className="change-sheet-scroll" onClick={event => {
         if (!state?.selectedItemId) return;
-        const target = event.target;
+        const target = /** @type {HTMLElement | null} */ (event.target);
         if (target?.closest?.('.comment-entry-card, button, input, textarea, [role="menuitem"]')) return;
         onDeselectItem?.();
       }} onScroll={event => {
@@ -450,9 +444,9 @@ export function UnifiedChangeSheet({
         panelRef.current?.toggleAttribute('data-panel-scrolled', scrolled);
       }}>
         <div ref={scrollInnerRef} className="change-sheet-scroll-inner">
-          {detachedReplies.map(([key, draft]) => <TextInput key={key} size="sm"
+          {detachedReplies.map((/** @type {any} */ [key, draft]) => <TextInput key={key} size="sm"
             label="原属性已失效，补评未保存" value={draft.text}
-            onChange={text => state.editStyleReply(draft, text)} />)}
+            onChange={(/** @type {any} */ text) => state.editStyleReply(draft, text)} />)}
 
           {targetMode === 'legacy_binding' && bindingSummary && bindingSummary.bound === false && hasVisibleBacklog && (
             <Card className="change-sheet-banner" role="status">
@@ -464,7 +458,7 @@ export function UnifiedChangeSheet({
 
           {orphans.length > 0 && <VStack gap={0.5}>
             <Text size="sm" weight="semibold">孤立标注（{orphans.length}）</Text>
-            {orphans.map(note => <Text key={note.id} size="sm">{note.sceneTitle || note.scene} · {note.text}</Text>)}
+            {orphans.map((/** @type {any} */ note) => <Text key={note.id} size="sm">{note.sceneTitle || note.scene} · {note.text}</Text>)}
           </VStack>}
 
           <Collapse open={!pages.length && !orphans.length}>
@@ -474,7 +468,7 @@ export function UnifiedChangeSheet({
           </Collapse>
 
           <div className="change-sheet-list">
-            <MotionList items={pages} itemKey={page => stylePageKey(page)} className="change-sheet-motion-item" renderItem={page => {
+            <MotionList items={pages} itemKey={(/** @type {any} */ page) => stylePageKey(page)} className="change-sheet-motion-item" renderItem={(/** @type {any} */ page) => {
               const decodedRoute = decodeDisplayRoute(page.route);
               return <VStack gap={0} className="change-sheet-scene-group">
                 <div className="change-sheet-scene-header" data-testid="change-sheet-scene-header" data-scene-route={decodedRoute}>
@@ -485,14 +479,14 @@ export function UnifiedChangeSheet({
                   </Tooltip>
                 </div>
 
-                <MotionList items={page.elements} itemKey={element => element.elementKey} className="change-sheet-motion-item" renderItem={element => (
+                <MotionList items={page.elements} itemKey={(/** @type {any} */ element) => element.elementKey} className="change-sheet-motion-item" renderItem={(/** @type {any} */ element) => (
                   <div className="change-sheet-element-group">
                     <div className="change-sheet-items">
                       <MotionList
                         items={element.items}
-                        itemKey={item => (item.kind === 'style' ? styleReplyKey(item) : item.id)}
+                        itemKey={(/** @type {any} */ item) => (item.kind === 'style' ? styleReplyKey(item) : item.id)}
                         className="change-sheet-row-motion"
-                        renderItem={item => (
+                        renderItem={(/** @type {any} */ item) => (
                           <ChangeItemRow
                             item={item}
                             elementLabel={element.elementText}
@@ -546,7 +540,7 @@ export function UnifiedChangeSheet({
 
     {confirmSupersede && (
       <PanelAlertDialog isOpen
-        onOpenChange={nextOpen => { if (!nextOpen) setConfirmSupersede(null); }}
+        onOpenChange={(/** @type {any} */ nextOpen) => { if (!nextOpen) setConfirmSupersede(null); }}
         title="确认放弃当前批次并重发？"
         description="上一批消息已发出但未收到确认回执。放弃后重发可能会让对方收到两次相同的修改通知。"
         actionLabel="确认放弃并重发"

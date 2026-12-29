@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { compositeOver, contrastRatio, parseCssColor } from '../../src/workspace/color-contrast.mjs';
+import { loadDistCss } from '../helpers/dist-css-contract.mjs';
 
-const tokensCss = await readFile(new URL('../../src/tokens.css', import.meta.url), 'utf8');
+const tokensCss = loadDistCss();
 
 function extractBlock(css, selectorPattern) {
   const match = selectorPattern.exec(css);
@@ -21,8 +21,26 @@ function extractBlock(css, selectorPattern) {
 
 function parseDeclarations(block) {
   const vars = new Map();
-  for (const [, name, value] of block.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) {
+  for (const [, name, value] of block.matchAll(/(--[\w-]+)\s*:\s*([^;{}]+)/g)) {
     vars.set(name, value.trim());
+  }
+  return vars;
+}
+
+function collectMatchingBlocks(css, selectorPattern) {
+  const vars = new Map();
+  for (const match of css.matchAll(selectorPattern)) {
+    const start = match.index + match[0].length;
+    let depth = 1;
+    let i = start;
+    while (i < css.length && depth > 0) {
+      if (css[i] === '{') depth++;
+      else if (css[i] === '}') depth--;
+      i++;
+    }
+    for (const [k, v] of parseDeclarations(css.slice(start, i - 1))) {
+      vars.set(k, v);
+    }
   }
   return vars;
 }
@@ -37,8 +55,8 @@ function resolveVar(vars, name, seen = new Set()) {
 }
 
 export function evaluateTokenHierarchy(css = tokensCss, overrides = {}) {
-  const lightVars = parseDeclarations(extractBlock(css, /:root\s*\{/));
-  const darkVars = new Map([...lightVars, ...parseDeclarations(extractBlock(css, /:root\[data-theme="dark"\]\s*\{/))]);
+  const lightVars = collectMatchingBlocks(css, /:root\s*\{/g);
+  const darkVars = new Map([...lightVars, ...collectMatchingBlocks(css, /:root\[data-theme=["']?dark["']?\]\s*\{/g)]);
 
   const thresholds = {
     light: { control: 1.18, hover: 1.08, selected: 1.12, thumb: 1.18 },

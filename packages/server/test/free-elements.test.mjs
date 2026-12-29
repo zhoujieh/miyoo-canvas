@@ -102,6 +102,11 @@ test('[业务] POST /api/assets 写入项目 canvas/assets/ 并可通过 /assets
   assert.equal(served.status, 200);
   assert.equal(served.headers['content-type'], 'image/png');
   assert.deepEqual(served.buffer, pngBytes);
+
+  const headRes = await request('/' + ok.body.src, { method: 'HEAD' });
+  assert.equal(headRes.status, 200);
+  assert.equal(headRes.headers['content-type'], 'image/png');
+  assert.equal(headRes.buffer.length, 0);
 });
 
 test('[持久化] PATCH /api/canvas 支持自由元素 addElement / updateElement / deleteElements / restoreElements 持久化', async t => {

@@ -1,4 +1,5 @@
-export function normalizeElementPoint(rect, device) {
+// @ts-check
+export function normalizeElementPoint(/** @type {any} */ rect, /** @type {any} */ device) {
   if (!rect || !device || !(device.w > 0) || !(device.h > 0)) return null;
   if (![rect.x, rect.y, rect.w, rect.h].every(Number.isFinite)) return null;
   return {
@@ -7,17 +8,17 @@ export function normalizeElementPoint(rect, device) {
   };
 }
 
-export function buildStyleDiffChanges(beforeDraft, afterDraft) {
+export function buildStyleDiffChanges(/** @type {any} */ beforeDraft, /** @type {any} */ afterDraft) {
   const afterChanges = Array.isArray(afterDraft?.changes) ? afterDraft.changes : [];
   const beforeChanges = Array.isArray(beforeDraft?.changes) ? beforeDraft.changes : [];
-  const beforeByProp = new Map(beforeChanges.map(change => [change.prop, change]));
-  const afterByProp = new Map(afterChanges.map(change => [change.prop, change]));
+  const beforeByProp = new Map(beforeChanges.map((/** @type {any} */ change) => [change.prop, change]));
+  const afterByProp = new Map(afterChanges.map((/** @type {any} */ change) => [change.prop, change]));
   // 不把同一元素上未编辑的旧属性随其它属性一起回写。
-  const result = afterChanges.filter(change => {
+  const result = afterChanges.filter((/** @type {any} */ change) => {
     const prev = beforeByProp.get(change.prop);
     return !prev || prev.after !== change.after ||
       (prev.token?.reference ?? prev.token) !== (change.token?.reference ?? change.token);
-  }).map(change => ({
+  }).map((/** @type {any} */ change) => ({
     prop: change.prop,
     label: change.label ?? change.prop,
     before: change.before ?? null,
@@ -39,7 +40,7 @@ export function buildStyleDiffChanges(beforeDraft, afterDraft) {
   return result;
 }
 
-export function isAwaitingVerifyItem(item) {
+export function isAwaitingVerifyItem(/** @type {any} */ item) {
   if (!item || item.removedFromSource || item.legacyResolved) return false;
   if (item.unifiedState) return item.unifiedState === 'awaiting_verify';
   return (item.status === 'done' || item.status === 'replied')
@@ -56,7 +57,7 @@ export function createDoneItemTracker() {
   let initialized = false;
   let prevDoneById = new Map();
 
-  return function collectNewlyDoneItems({ loaded = true, items = [] } = {}) {
+  return function collectNewlyDoneItems(/** @type {any} */ { loaded = true, items = [] } = {}) {
     if (!loaded) return [];
     const nextDoneById = new Map();
     const newlyDoneItems = [];
@@ -82,7 +83,7 @@ export function createDoneItemTracker() {
 export function createDoneSceneTracker() {
   const trackItems = createDoneItemTracker();
 
-  return function collectNewlyDoneScenes({ loaded = true, items = [] } = {}) {
+  return function collectNewlyDoneScenes(/** @type {any} */ { loaded = true, items = [] } = {}) {
     const newlyDoneItems = trackItems({ loaded, items });
     const newlyDoneScenes = new Set();
     for (const item of newlyDoneItems) {
@@ -97,10 +98,10 @@ export function createDoneSceneTracker() {
  * 按 sceneId 合并防抖刷新调度器（默认 300ms）：
  * 同一画板短时间内收到多条完成回执只触发一次刷新，不同画板互不干扰。
  */
-export function createDebouncedSceneRefresher(onRefreshScene, delayMs = 300) {
+export function createDebouncedSceneRefresher(/** @type {any} */ onRefreshScene, delayMs = 300) {
   const timers = new Map();
   return {
-    schedule(sceneId) {
+    schedule(/** @type {any} */ sceneId) {
       if (!sceneId || typeof onRefreshScene !== 'function') return;
       if (timers.has(sceneId)) clearTimeout(timers.get(sceneId));
       const timer = setTimeout(() => {
@@ -109,7 +110,7 @@ export function createDebouncedSceneRefresher(onRefreshScene, delayMs = 300) {
       }, delayMs);
       timers.set(sceneId, timer);
     },
-    cancel(sceneId) {
+    cancel(/** @type {any} */ sceneId) {
       if (!sceneId) return;
       const timer = timers.get(sceneId);
       if (timer !== undefined) {

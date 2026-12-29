@@ -1,3 +1,4 @@
+// @ts-check
 import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { HStack, Text } from '../ui/controls';
 import cellular from '../../assets/status-cellular.svg';
@@ -24,7 +25,7 @@ import './surface-chrome.css';
 /** @public */
 export { LayerCover, resolveDeviceContentLayout, resolveEffectiveSafeAreaMode, sourceLabel };
 
-export function DeviceFrame({
+export function DeviceFrame(/** @type {any} */ {
   board, source, display: state, interactive: enabled, mode, bridges,
   isPublicReview = false, onRetryBoard = null, onResumeInterruptedBoard = null,
   selected = false, visible = undefined, selectedNodeId = null, onSelectSurfaceNode = null,
@@ -33,10 +34,10 @@ export function DeviceFrame({
   const warm = state === 'warm';
   const [curtainRetryNonce, setCurtainRetryNonce] = useState(0);
   const [frameStatusInfo, setFrameStatusInfo] = useState({ status: null, error: null });
-  const handleFrameStatus = useCallback((nextStatus, nextError) => {
-    setFrameStatusInfo(prev => (prev.status === nextStatus && prev.error === nextError ? prev : { status: nextStatus, error: nextError }));
+  const handleFrameStatus = useCallback((/** @type {any} */ nextStatus, /** @type {any} */ nextError) => {
+    setFrameStatusInfo((/** @type {any} */ prev) => (prev.status === nextStatus && prev.error === nextError ? prev : { status: nextStatus, error: nextError }));
   }, []);
-  const handleSilentRetry = useCallback(() => { setCurtainRetryNonce(n => n + 1); }, []);
+  const handleSilentRetry = useCallback(() => { setCurtainRetryNonce((/** @type {any} */ n) => n + 1); }, []);
   const surfaceInfo = useMemo(() => resolveBoardSurfaceDriver(board, source), [board, source]);
   const curtain = useCurtainReveal({
     board,
@@ -45,11 +46,13 @@ export function DeviceFrame({
     onSilentRetry: handleSilentRetry,
   });
   // 保活时设备外壳沿用实时布局，避免安全区跳变；内容层仍按原始状态处理快照与交互。
-  const content = useRef(null);
+  const content = useRef(/** @type {any} */ (null));
   useLayoutEffect(() => {
-    if (warm && content.current?.contains(document.activeElement)) document.activeElement.blur();
+    if (warm && document.activeElement instanceof HTMLElement && content.current?.contains(document.activeElement)) {
+      document.activeElement.blur();
+    }
   }, [warm]);
-  const { w, h, kind, top, bottom, left, right, island, statusPosition, cameraCutout } = board.device;
+  const { w, h, kind, top, bottom, right, island, statusPosition, cameraCutout } = board.device;
   const tabBar = useMemo(
     () => (isAppTabBarActive(board, source) ? normalizeTabBar(board.context?.tabBar) : null),
     [board, source],
@@ -127,6 +130,7 @@ export function DeviceFrame({
   const hideChromeBars = surfaceInfo.kind === 'native-app';
   const showMiniappCapsule = surfaceInfo.kind === 'miniapp' && surfaceInfo.driver.supportsCapsule && !board.device.isPc;
 
+  const AnyText = /** @type {any} */ (Text);
   return <div className="device-screen" data-device={kind} data-board-theme={board.theme}
     data-surface-kind={surfaceInfo.kind}
     data-safe-area-mode={effectiveSafeAreaMode}
@@ -134,7 +138,7 @@ export function DeviceFrame({
     {!hideChromeBars && statusPosition !== 'right' && top > 0 && <div className="device-status" data-overlay="true"
       style={{ height: top, ...(stripBg && { background: stripBg }) }} aria-hidden="true">
       {kind !== 'none' && <>
-        <span className="device-status-slot" data-slot="left" data-tone={leftTone}><Text>9:41</Text></span>
+        <span className="device-status-slot" data-slot="left" data-tone={leftTone}><AnyText>9:41</AnyText></span>
         {island && <div className="device-island" />}
         <HStack className="device-status-end device-status-slot" data-slot="right" data-tone={rightTone} align="center">
           <img src={cellular} alt="" /><img src={wifi} alt="" /><img src={battery} alt="" />
@@ -143,7 +147,7 @@ export function DeviceFrame({
     </div>}
     {!hideChromeBars && statusPosition === 'right' && right > 0 && <div className="device-duo-status" data-overlay="true"
       style={{ width: right, ...(stripBg && { background: stripBg }) }} aria-hidden="true">
-      <span className="device-status-slot" data-slot="left" data-tone={leftTone}><Text>9:41</Text></span>
+      <span className="device-status-slot" data-slot="left" data-tone={leftTone}><AnyText>9:41</AnyText></span>
       {cameraCutout && <div className="device-duo-camera" />}
       <div className="device-duo-icons device-status-slot" data-slot="right" data-tone={rightTone}>
         <img src={cellular} alt="" /><img src={wifi} alt="" /><img src={battery} alt="" />
@@ -161,7 +165,7 @@ export function DeviceFrame({
       style={{ height: bottom, ...(bottomBg && { background: bottomBg }) }} aria-hidden="true" />}
   </div>;
 
-  function renderContent(display, interactive) {
+  function renderContent(/** @type {any} */ display, /** @type {any} */ interactive) {
     const holdingCurtain = isCurtainHoldingLoad(curtain.phase);
     const interrupted = curtain.phase === CURTAIN_PHASES.INTERRUPTED;
     const liveAttachRenderer = surfaceInfo.useLiveAttach ? surfaceInfo.liveAttachDriver?.render : null;

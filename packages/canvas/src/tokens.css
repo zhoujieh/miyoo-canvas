@@ -30,6 +30,10 @@
   --colors-cursor-outline: #FFFFFF;
   --colors-black: #000000;
   --colors-white: #FFFFFF;
+  --colors-on-accent: #FFFFFF;
+  --colors-mask-solid: #000000;
+  --colors-shade-dark: #000000;
+  --colors-shade-light: #FFFFFF;
 
   /* 画板外观由画板自己的主题决定。 */
   --colors-device-light: #FFFFFF;

@@ -1,3 +1,4 @@
+// @ts-check
 import { clamp01 as sharedClamp01 } from '../canvas/shared-utils.mjs';
 import {
   attachContextMenuExpandableElement,
@@ -29,9 +30,9 @@ const DEFAULT_ROW_GAP = 120;
 const DEFAULT_HEADING_HEIGHT = 44;
 const PLACEHOLDER_ORIGIN = 'http://miyoo.local';
 
-const clamp01 = value => sharedClamp01(value, 0.5, { precision: 4 });
+const clamp01 = (/** @type {any} */ value) => sharedClamp01(value, 0.5, { precision: 4 });
 
-function isExpandableUrlSource(source) {
+function isExpandableUrlSource(/** @type {any} */ source) {
   if (!source || typeof source !== 'object') return false;
   if (source.kind !== undefined && source.kind !== 'url') return false;
   return (typeof source.service === 'string' && Boolean(source.service.trim()))
@@ -41,10 +42,10 @@ function isExpandableUrlSource(source) {
 /**
  * 兼容数组、Map 与对象索引形式按服务 ID 查找 runtime.services 配置。
  */
-export function resolveRuntimeService(services, serviceId) {
+export function resolveRuntimeService(/** @type {any} */ services, /** @type {any} */ serviceId) {
   if (typeof serviceId !== 'string' || !serviceId || !services) return null;
   if (Array.isArray(services)) {
-    return services.find(item => item?.id === serviceId) ?? null;
+    return services.find((/** @type {any} */ item) => item?.id === serviceId) ?? null;
   }
   if (services instanceof Map) {
     return services.get(serviceId) ?? null;
@@ -55,7 +56,7 @@ export function resolveRuntimeService(services, serviceId) {
   return null;
 }
 
-export function resolveServiceThemeParam(services, serviceId) {
+export function resolveServiceThemeParam(/** @type {any} */ services, /** @type {any} */ serviceId) {
   const service = resolveRuntimeService(services, serviceId);
   if (!service || typeof service.themeParam !== 'string' || !service.themeParam) return '';
   if (service.themeVia && service.themeVia !== 'query') return '';
@@ -67,7 +68,7 @@ export function resolveServiceThemeParam(services, serviceId) {
  * 优先读取经 overrides.json 合并后的画板视图来源（sourceBoard.source），
  * 仅在其缺失或非 URL 来源时回退到 canvas.json 原始场景来源（rawSourceScene.source）。
  */
-export function resolveExpandableSource(sourceBoard, rawSourceScene) {
+export function resolveExpandableSource(/** @type {any} */ sourceBoard, /** @type {any} */ rawSourceScene) {
   if (isExpandableUrlSource(sourceBoard?.source)) return sourceBoard.source;
   if (isExpandableUrlSource(rawSourceScene?.source)) return rawSourceScene.source;
   return null;
@@ -77,7 +78,7 @@ export function resolveExpandableSource(sourceBoard, rawSourceScene) {
  * 规范化目标页面路径：严格拒绝前导 // 与含反斜杠的 authority 混淆路径及非 http(s) 协议，
  * 移除 __miyoo* 与 themeParam 内部参数，统一尾斜杠与查询参数排序供查重比对。
  */
-export function normalizeTargetPath(rawPath, { themeParam = '' } = {}) {
+export function normalizeTargetPath(/** @type {any} */ rawPath, /** @type {any} */ { themeParam = '' } = {}) {
   if (typeof rawPath !== 'string') return null;
   if (/[\u0000-\u001F\u007F]/.test(rawPath)) return null;
   const trimmed = rawPath.trim();
@@ -117,7 +118,7 @@ export function normalizeTargetPath(rawPath, { themeParam = '' } = {}) {
   if (cleanPathname.startsWith('//')) return null;
   const canonicalPathname = cleanPathname.length > 1 ? cleanPathname.replace(/\/+$/, '') || '/' : '/';
   const cleanQuery = cleanSearch.toString();
-  const sortedEntries = [...cleanSearch.entries()].sort((a, b) =>
+  const sortedEntries = [...cleanSearch.entries()].sort((/** @type {any} */ a, /** @type {any} */ b) =>
     a[0] === b[0] ? a[1].localeCompare(b[1]) : a[0].localeCompare(b[0]));
   const canonicalSearch = new URLSearchParams(sortedEntries).toString();
   const hash = parsed.hash && parsed.hash !== '#' ? parsed.hash : '';
@@ -127,7 +128,7 @@ export function normalizeTargetPath(rawPath, { themeParam = '' } = {}) {
   };
 }
 
-function originOfUrl(rawUrl) {
+function originOfUrl(/** @type {any} */ rawUrl) {
   if (typeof rawUrl !== 'string' || !rawUrl.trim()) return null;
   try {
     const parsed = new URL(rawUrl.trim());
@@ -138,7 +139,7 @@ function originOfUrl(rawUrl) {
   }
 }
 
-export function resolveBoardTargetKey(board, { themeParam = '' } = {}) {
+export function resolveBoardTargetKey(/** @type {any} */ board, /** @type {any} */ { themeParam = '' } = {}) {
   const source = board?.source;
   if (!isExpandableUrlSource(source)) return null;
   if (typeof source.service === 'string' && source.service) {
@@ -158,7 +159,7 @@ export function resolveBoardTargetKey(board, { themeParam = '' } = {}) {
 /**
  * 在当前场景画布中查找已存在且指向同一规范化目标路径的画板（查重优先）。
  */
-export function findExistingTargetBoard({
+export function findExistingTargetBoard(/** @type {any} */ {
   sceneBoards = [],
   sourceBoard,
   targetPath,
@@ -181,12 +182,12 @@ export function findExistingTargetBoard({
   return null;
 }
 
-export function findExistingLink({ edges = [], fromId, toId }) {
+export function findExistingLink(/** @type {any} */ { edges = [], fromId, toId }) {
   if (!fromId || !toId) return null;
-  return (edges ?? []).find(edge => edge?.from === fromId && edge?.to === toId) ?? null;
+  return (edges ?? []).find((/** @type {any} */ edge) => edge?.from === fromId && edge?.to === toId) ?? null;
 }
 
-function rectsOverlap(a, b, headingHeight = DEFAULT_HEADING_HEIGHT) {
+function rectsOverlap(/** @type {any} */ a, /** @type {any} */ b, /** @type {any} */ headingHeight = DEFAULT_HEADING_HEIGHT) {
   return a.x < b.x + b.w
     && a.x + a.w > b.x
     && a.y < b.y + b.h + headingHeight
@@ -196,7 +197,7 @@ function rectsOverlap(a, b, headingHeight = DEFAULT_HEADING_HEIGHT) {
 /**
  * 在源画板右侧寻找不与现有画板重叠的同尺寸空位，遇阻挡依次向下错位。
  */
-export function computeExpandedBoardPlacement({
+export function computeExpandedBoardPlacement(/** @type {any} */ {
   sourceBoard,
   sceneBoards = [],
   colGap = DEFAULT_COL_GAP,
@@ -207,17 +208,17 @@ export function computeExpandedBoardPlacement({
   const h = sourceBoard.h;
   const x = Math.round(sourceBoard.x + sourceBoard.w + colGap);
   let y = Math.round(sourceBoard.y);
-  const others = (sceneBoards ?? []).filter(item => item && item.id !== sourceBoard.id);
+  const others = (sceneBoards ?? []).filter((/** @type {any} */ item) => item && item.id !== sourceBoard.id);
 
   for (let guard = 0; guard < 100; guard += 1) {
-    const hits = others.filter(other => rectsOverlap({ x, y, w, h }, other, headingHeight));
+    const hits = others.filter((/** @type {any} */ other) => rectsOverlap({ x, y, w, h }, other, headingHeight));
     if (!hits.length) return { x, y };
-    y = Math.round(Math.max(...hits.map(hit => hit.y + hit.h)) + headingHeight + rowGap);
+    y = Math.round(Math.max(...hits.map((/** @type {any} */ hit) => hit.y + hit.h)) + headingHeight + rowGap);
   }
   return { x, y };
 }
 
-export function collectCanvasItemIds(canvas) {
+export function collectCanvasItemIds(/** @type {any} */ canvas) {
   const ids = new Set();
   for (const group of ['groups', 'pages', 'scenes', 'links', 'elements']) {
     for (const item of canvas?.[group] ?? []) {
@@ -227,7 +228,7 @@ export function collectCanvasItemIds(canvas) {
   return ids;
 }
 
-export function makeUniqueCanvasId(base, existingIds, fallbackPrefix = 'board') {
+export function makeUniqueCanvasId(/** @type {any} */ base, /** @type {any} */ existingIds, fallbackPrefix = 'board') {
   const rawSlug = String(base ?? '')
     .toLowerCase()
     .replace(/[^a-z0-9_-]+/g, '-')
@@ -246,7 +247,7 @@ export function makeUniqueCanvasId(base, existingIds, fallbackPrefix = 'board') 
   return `${fallbackPrefix}-${Date.now().toString(36)}`;
 }
 
-function readableSegmentFromPath(targetPath) {
+function readableSegmentFromPath(/** @type {any} */ targetPath) {
   if (typeof targetPath !== 'string') return '';
   const withoutQuery = targetPath.split(/[?#]/, 1)[0] || '';
   const hashPart = targetPath.includes('#') ? targetPath.split('#')[1] : '';
@@ -261,7 +262,7 @@ function readableSegmentFromPath(targetPath) {
   }
 }
 
-export function deriveExpandedBoardTitle({ elementText, targetPath, fallback = '展开页面' }) {
+export function deriveExpandedBoardTitle(/** @type {any} */ { elementText, targetPath, fallback = '展开页面' }) {
   const cleanText = typeof elementText === 'string'
     ? elementText.trim().replace(/\s+/g, ' ').slice(0, 24)
     : '';
@@ -271,7 +272,7 @@ export function deriveExpandedBoardTitle({ elementText, targetPath, fallback = '
   return fallback;
 }
 
-export function buildAnchorFromElement({ element, sourceRoute, viewport }) {
+export function buildAnchorFromElement(/** @type {any} */ { element, sourceRoute, viewport }) {
   const anchor = {};
   if (typeof element?.selector === 'string' && element.selector) anchor.selector = element.selector;
   const text = typeof element?.text === 'string' ? element.text.trim().replace(/\s+/g, ' ').slice(0, 80) : '';
@@ -286,7 +287,7 @@ export function buildAnchorFromElement({ element, sourceRoute, viewport }) {
   return anchor;
 }
 
-export function buildExpandedLink({
+export function buildExpandedLink(/** @type {any} */ {
   fromId,
   toId,
   element,
@@ -309,9 +310,9 @@ export function buildExpandedLink({
   };
 }
 
-const isPlainObject = v => Boolean(v && typeof v === 'object' && !Array.isArray(v));
-const isComputedDevice = d => isPlainObject(d) && ('isPc' in d || 'defaultOrientation' in d || 'isCustomSize' in d);
-function pickSchemaDevice(raw) {
+const isPlainObject = (/** @type {any} */ v) => Boolean(v && typeof v === 'object' && !Array.isArray(v));
+const isComputedDevice = (/** @type {any} */ d) => isPlainObject(d) && ('isPc' in d || 'defaultOrientation' in d || 'isCustomSize' in d);
+function pickSchemaDevice(/** @type {any} */ raw) {
   if (typeof raw === 'string' && raw.trim()) return raw;
   if (!isPlainObject(raw)) return undefined;
   if (isComputedDevice(raw)) {
@@ -321,7 +322,7 @@ function pickSchemaDevice(raw) {
   if (!(Number.isFinite(raw.w) && raw.w > 0 && Number.isFinite(raw.h) && raw.h > 0)) return undefined;
   return { w: raw.w, h: raw.h, ...(Number.isFinite(raw.radius) && raw.radius >= 0 ? { radius: raw.radius } : {}) };
 }
-function mergeContext(rawCtx, boardCtx) {
+function mergeContext(/** @type {any} */ rawCtx, /** @type {any} */ boardCtx) {
   if (!isPlainObject(rawCtx) && !isPlainObject(boardCtx)) return undefined;
   if (!isPlainObject(rawCtx)) return structuredClone(boardCtx);
   if (!isPlainObject(boardCtx)) return structuredClone(rawCtx);
@@ -332,7 +333,7 @@ function mergeContext(rawCtx, boardCtx) {
   return merged;
 }
 
-export function inheritExpandedSceneProps({ rawSourceScene, viewSourceScene = null, sourceBoard }) {
+export function inheritExpandedSceneProps(/** @type {any} */ { rawSourceScene, viewSourceScene = null, sourceBoard }) {
   const props = {};
   const hasViewScene = isPlainObject(viewSourceScene);
   const parent = rawSourceScene?.parent || viewSourceScene?.parent || sourceBoard?.parent;
@@ -369,7 +370,7 @@ export function inheritExpandedSceneProps({ rawSourceScene, viewSourceScene = nu
   return props;
 }
 
-export function buildExpandedSceneAndLink({
+export function buildExpandedSceneAndLink(/** @type {any} */ {
   rawSourceScene,
   viewSourceScene = null,
   sourceBoard,

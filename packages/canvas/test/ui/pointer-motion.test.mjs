@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { canvasRoot, loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
+import { distCssDeclarations } from '../helpers/dist-css-contract.mjs';
+import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 
 function createClockHarness({ reduced = false } = {}) {
   let time = 0;
@@ -52,25 +51,20 @@ test('评论指针拆分为零过渡外层锚点与 transform-origin: 0 100% 内
   assert.doesNotMatch(markup, /data-testid="comment-pointer-avatar"[^>]*style="[^"]*(?:rotate|scale)/);
   assert.match(markup, /<div class="canvas-comment-pointer-shell">/);
 
-  const css = readFileSync(path.join(canvasRoot, 'src/review/review-inline.css'), 'utf8');
-  const outerBlock = css.match(/\.canvas-screen-pin-pointer\.canvas-comment-pointer-avatar\s*\{([^}]*)\}/)?.[1] ?? '';
-  assert.doesNotMatch(outerBlock, /transition|rotate|scale\(/);
-  assert.match(outerBlock, /transform:\s*translateY\(-100%\)/);
+  const outerDecls = distCssDeclarations('.canvas-screen-pin-pointer.canvas-comment-pointer-avatar');
+  assert.equal(outerDecls.get('transition'), undefined);
+  assert.equal(outerDecls.get('transform'), 'translateY(-100%)');
 
-  const shellBlock = css.match(/\.canvas-screen-pin-pointer\s+(?:>\s+)?\.canvas-comment-pointer-shell\s*\{([^}]*)\}/)?.[1] ?? '';
-  assert.match(shellBlock, /transform-origin:\s*0 100%/);
-  assert.match(shellBlock, /border-radius:\s*50% 50% 50% 1px/);
-  const motionBlock = css.match(/\.canvas-screen-pin-pointer\s*>\s*\.canvas-comment-pointer-motion\s*\{([^}]*)\}/)?.[1] ?? '';
-  assert.match(motionBlock, /transform-origin:\s*0 100%/);
+  const shellDecls = distCssDeclarations('.canvas-screen-pin-pointer .canvas-comment-pointer-shell');
+  assert.equal(shellDecls.get('transform-origin'), '0 100%');
+  assert.equal(shellDecls.get('border-radius'), '50% 50% 50% 1px');
+  assert.equal(distCssDeclarations('.canvas-screen-pin-pointer > .canvas-comment-pointer-motion').get('transform-origin'), '0 100%');
 
   // 落点头像钉与自由画布草稿钉均与评论指针共用 translateY(-100%) 左下角锚点，按下去瞬间零位移、仅尖角自然收缩
-  const pinBlock = css.match(/\.canvas-screen-pin\.canvas-screen-pin-avatar\s*\{([^}]*)\}/)?.[1] ?? '';
-  assert.match(pinBlock, /transform:\s*translateY\(-100%\)/);
-
-  const companionCss = readFileSync(path.join(canvasRoot, 'src/ui/companion-entry.css'), 'utf8');
-  const worldPinBlock = companionCss.match(/\.world-anchor-layer\s+\.canvas-screen-pin\.canvas-screen-pin-avatar\s*\{([^}]*)\}/)?.[1] ?? '';
-  assert.match(worldPinBlock, /translateY\(-100%\)/);
-  assert.doesNotMatch(worldPinBlock, /translate\(-50%,\s*-50%\)/);
+  assert.equal(distCssDeclarations('.canvas-screen-pin.canvas-screen-pin-avatar').get('transform'), 'translateY(-100%)');
+  const worldPinTransform = distCssDeclarations('.world-anchor-layer .canvas-screen-pin.canvas-screen-pin-avatar').get('transform') ?? '';
+  assert.match(worldPinTransform, /translateY\(-100%\)/);
+  assert.doesNotMatch(worldPinTransform, /translate\(-50%,\s*-50%\)/);
 });
 
 test('首次出现与 <3px 死区探针不唤醒 rAF，累计 >=3px 后唤醒', async () => {

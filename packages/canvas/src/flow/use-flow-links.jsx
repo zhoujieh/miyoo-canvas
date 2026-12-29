@@ -1,12 +1,14 @@
+// @ts-check
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { disposeQuietly } from '@miyoo/schema/errors';
 import { clampValue, projectPointOntoRoute } from './edge-geometry.mjs';
 import { FLOW_LINK_FOLLOW_DURATION_MS, computeLinkEmphasis, linkEmphasisState } from './flow-links-model.mjs';
 
 export { computeLinkEmphasis, linkEmphasisState };
 
-const roundPosition = t => Math.round(clampValue(t, 0.04, 0.96) * 10000) / 10000;
+const roundPosition = (/** @type {any} */ t) => Math.round(clampValue(t, 0.04, 0.96) * 10000) / 10000;
 
-export function useFlowLinks({
+export function useFlowLinks(/** @type {any} */ {
   active,
   scene,
   selectedBoardIds,
@@ -16,23 +18,23 @@ export function useFlowLinks({
   onFollow,
   canEditCanvas = true,
 }) {
-  const [selectedLinkId, setSelectedLinkId] = useState(null);
-  const [hoveredLinkId, setHoveredLinkId] = useState(null);
-  const [hoveredAnchorLinkId, setHoveredAnchorLinkId] = useState(null);
-  const [hoveredBoardId, setHoveredBoardId] = useState(null);
-  const [editingLink, setEditingLink] = useState(null);
-  const [draggingLabel, setDraggingLabel] = useState(null);
-  const [followingLink, setFollowingLink] = useState(null);
-  const followTimerRef = useRef(0);
+  const [selectedLinkId, setSelectedLinkId] = useState(/** @type {string | null} */ (null));
+  const [hoveredLinkId, setHoveredLinkId] = useState(/** @type {string | null} */ (null));
+  const [hoveredAnchorLinkId, setHoveredAnchorLinkId] = useState(/** @type {string | null} */ (null));
+  const [hoveredBoardId, setHoveredBoardId] = useState(/** @type {string | null} */ (null));
+  const [editingLink, setEditingLink] = useState(/** @type {any} */ (null));
+  const [draggingLabel, setDraggingLabel] = useState(/** @type {any} */ (null));
+  const [followingLink, setFollowingLink] = useState(/** @type {any} */ (null));
+  const followTimerRef = useRef(/** @type {any} */ (0));
   const followSeqRef = useRef(0);
-  const stateRef = useRef({ selectedLinkId: null, editingLink: null });
+  const stateRef = useRef(/** @type {{ selectedLinkId: string | null, editingLink: any }} */ ({ selectedLinkId: null, editingLink: null }));
   stateRef.current = { selectedLinkId, editingLink };
   const latestRef = useRef({ edges: scene.edges, history, canEditCanvas });
   latestRef.current = { edges: scene.edges, history, canEditCanvas };
   const writeQueueRef = useRef(Promise.resolve());
-  const enqueueWrite = useCallback(task => {
+  const enqueueWrite = useCallback((/** @type {any} */ task) => {
     const next = writeQueueRef.current.then(() => task(), () => task());
-    writeQueueRef.current = next.catch(() => {});
+    writeQueueRef.current = Promise.resolve(disposeQuietly(next));
     return next;
   }, []);
 
@@ -49,7 +51,7 @@ export function useFlowLinks({
   }, []);
 
   // 场景变化或连线被删除时，自动清理失效的连线状态
-  const edgeIds = useMemo(() => new Set((scene.edges ?? []).map(edge => edge.id)), [scene.edges]);
+  const edgeIds = useMemo(() => new Set((scene.edges ?? []).map((/** @type {any} */ edge) => edge.id)), [scene.edges]);
   useEffect(() => {
     if (selectedLinkId && !edgeIds.has(selectedLinkId)) setSelectedLinkId(null);
     if (hoveredLinkId && !edgeIds.has(hoveredLinkId)) setHoveredLinkId(null);
@@ -70,7 +72,7 @@ export function useFlowLinks({
     }
   }, [active, clearFollowingLink]);
 
-  const screenToWorld = useCallback((clientX, clientY) => {
+  const screenToWorld = useCallback((/** @type {any} */ clientX, /** @type {any} */ clientY) => {
     const viewport = area.current;
     const cam = cameraRef.current;
     if (!viewport || !cam) return null;
@@ -87,7 +89,7 @@ export function useFlowLinks({
     setEditingLink(null);
   }, []);
 
-  const triggerLinkFollow = useCallback(({ linkId, targetBoardId, arrivalPoint = null, targetSide = null } = {}) => {
+  const triggerLinkFollow = useCallback((/** @type {any} */ { linkId, targetBoardId, arrivalPoint = null, targetSide = null } = {}) => {
     if (!targetBoardId) return;
     clearTimeout(followTimerRef.current);
     followTimerRef.current = 0;
@@ -111,7 +113,7 @@ export function useFlowLinks({
       });
       followTimerRef.current = setTimeout(() => {
         followTimerRef.current = 0;
-        setFollowingLink(prev => (prev?.seq === seq ? null : prev));
+        setFollowingLink((/** @type {any} */ prev) => (prev?.seq === seq ? null : prev));
       }, FLOW_LINK_FOLLOW_DURATION_MS);
     };
     setFollowingLink({
@@ -125,7 +127,7 @@ export function useFlowLinks({
     followTimerRef.current = setTimeout(() => {
       if (followSeqRef.current !== seq) return;
       followTimerRef.current = 0;
-      setFollowingLink(prev => (prev?.seq === seq ? null : prev));
+      setFollowingLink((/** @type {any} */ prev) => (prev?.seq === seq ? null : prev));
     }, 1500);
     if (onFollow) {
       onFollow(targetBoardId, true, startArrival);
@@ -134,7 +136,7 @@ export function useFlowLinks({
     }
   }, [onFollow]);
 
-  const selectLink = useCallback((id, { follow = false, targetId } = {}) => {
+  const selectLink = useCallback((/** @type {any} */ id, /** @type {any} */ { follow = false, targetId } = {}) => {
     setSelectedLinkId(id);
     if (stateRef.current.editingLink && stateRef.current.editingLink.id !== id) {
       setEditingLink(null);
@@ -142,7 +144,7 @@ export function useFlowLinks({
     if (follow && targetId) triggerLinkFollow({ linkId: id, targetBoardId: targetId });
   }, [triggerLinkFollow]);
 
-  const startEditLink = useCallback((edge, route, clickClient) => {
+  const startEditLink = useCallback((/** @type {any} */ edge, /** @type {any} */ route, /** @type {any} */ clickClient) => {
     if (!edge?.id) return;
     let labelPosition = edge.labelPosition;
     if (!edge.label && route && clickClient) {
@@ -165,12 +167,12 @@ export function useFlowLinks({
     setEditingLink(null);
   }, []);
 
-  const commitEditLink = useCallback((id, rawText, newLabelPosition) => {
+  const commitEditLink = useCallback((/** @type {any} */ id, /** @type {any} */ rawText, /** @type {any} */ newLabelPosition) => {
     setEditingLink(null);
     if (!latestRef.current.canEditCanvas) return Promise.resolve();
     return enqueueWrite(async () => {
       const { edges, history: hist } = latestRef.current;
-      const edge = (edges ?? []).find(item => item.id === id);
+      const edge = (edges ?? []).find((/** @type {any} */ item) => item.id === id);
       if (!edge || !hist?.updateLink) return;
       const trimmed = String(rawText ?? '').replace(/\r\n?/g, '\n').trim();
       const currentLabel = String(edge.label ?? '').replace(/\r\n?/g, '\n').trim();
@@ -187,13 +189,13 @@ export function useFlowLinks({
     });
   }, [enqueueWrite]);
 
-  const previewLabelDrag = useCallback((id, t) => {
+  const previewLabelDrag = useCallback((/** @type {any} */ id, /** @type {any} */ t) => {
     if (!latestRef.current.canEditCanvas) return;
     if (!id) setDraggingLabel(null);
     else setDraggingLabel({ id, t: roundPosition(t) });
   }, []);
 
-  const commitLabelDrag = useCallback((id, t) => {
+  const commitLabelDrag = useCallback((/** @type {any} */ id, /** @type {any} */ t) => {
     if (!latestRef.current.canEditCanvas || !id || !Number.isFinite(t)) {
       setDraggingLabel(null);
       return Promise.resolve();
@@ -204,22 +206,22 @@ export function useFlowLinks({
       try {
         const { edges, history: hist } = latestRef.current;
         if (!hist?.updateLink) return;
-        const edge = (edges ?? []).find(item => item.id === id);
+        const edge = (edges ?? []).find((/** @type {any} */ item) => item.id === id);
         if (!edge || edge.labelPosition === nextPos) return;
         await hist.updateLink(id, { labelPosition: nextPos });
       } finally {
-        setDraggingLabel(prev => (prev?.id === id && prev?.t === nextPos ? null : prev));
+        setDraggingLabel((/** @type {any} */ prev) => (prev?.id === id && prev?.t === nextPos ? null : prev));
       }
     });
   }, [enqueueWrite]);
 
-  const deleteLink = useCallback(id => {
+  const deleteLink = useCallback((/** @type {any} */ id) => {
     if (!id || !latestRef.current.canEditCanvas) return Promise.resolve(false);
-    setSelectedLinkId(prev => (prev === id ? null : prev));
-    setEditingLink(prev => (prev?.id === id ? null : prev));
-    setHoveredLinkId(prev => (prev === id ? null : prev));
-    setHoveredAnchorLinkId(prev => (prev === id ? null : prev));
-    setFollowingLink(prev => {
+    setSelectedLinkId((/** @type {any} */ prev) => (prev === id ? null : prev));
+    setEditingLink((/** @type {any} */ prev) => (prev?.id === id ? null : prev));
+    setHoveredLinkId((/** @type {any} */ prev) => (prev === id ? null : prev));
+    setHoveredAnchorLinkId((/** @type {any} */ prev) => (prev === id ? null : prev));
+    setFollowingLink((/** @type {any} */ prev) => {
       if (prev?.linkId === id) {
         clearTimeout(followTimerRef.current);
         followTimerRef.current = 0;
@@ -247,7 +249,7 @@ export function useFlowLinks({
     followingLinkId: followingLink?.linkId ?? null,
   }), [scene.edges, selectedLinkId, hoveredLinkId, hoveredAnchorLinkId, hoveredBoardId, selectedBoardIds, editingLink, draggingLabel, followingLink]);
 
-  const handleKeyDown = useCallback((event, { active: isActive, mode, hasGuideSelection }) => {
+  const handleKeyDown = useCallback((/** @type {any} */ event, /** @type {any} */ { active: isActive, mode, hasGuideSelection }) => {
     const { selectedLinkId: selId, editingLink: editing } = stateRef.current;
     if (!selId) return false;
     if (event.key === 'Escape') {

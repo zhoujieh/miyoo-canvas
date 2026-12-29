@@ -1,3 +1,4 @@
+// @ts-check
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { preferencesStore, resolveFontScale } from './preferences.mjs';
 import {
@@ -26,6 +27,7 @@ import {
 } from './workspace-layout-model.mjs';
 
 const defaultPreferencesSnapshot = { fontSize: 'standard' };
+/** @param {() => void} listener */
 const subscribePreferences = listener => (preferencesStore ? preferencesStore.subscribe(listener) : () => {});
 const getPreferencesSnapshot = () => (preferencesStore ? preferencesStore.getSnapshot() : defaultPreferencesSnapshot);
 const getServerPreferencesSnapshot = () => defaultPreferencesSnapshot;
@@ -40,6 +42,7 @@ function readViewportWidth() {
  * - 持久化：左栏展开/窄条、左栏逻辑基数宽度（跨字号等比缩放）、右栏各类型偏好宽度；
  * - 不锁死：一键全屏画布、右栏铺满中右区全屏；
  * - 窄窗挤压保底：中栏画布最小 360px，优先自动收窄左栏为字号缩放窄条，再限制右栏最大宽度。
+ * @param {{ storage: Storage | null | undefined, rightPaneRegistry: any, drawerLayout?: boolean, scope?: string }} params
  */
 export function useWorkspaceLayout({ storage, rightPaneRegistry, drawerLayout = false, scope = 'default' }) {
   const prefs = useSyncExternalStore(
@@ -77,13 +80,13 @@ export function useWorkspaceLayout({ storage, rightPaneRegistry, drawerLayout = 
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
-  const setLeftCollapsed = useCallback(next => {
+  const setLeftCollapsed = useCallback((/** @type {boolean} */ next) => {
     const value = Boolean(next);
     setLeftCollapsedPrefState(value);
     writeLeftCollapsedPref(storage, value);
   }, [storage]);
 
-  const setLeftWidth = useCallback(next => {
+  const setLeftWidth = useCallback((/** @type {number | null | undefined} */ next) => {
     if (next == null) {
       setLeftWidthPrefState(LEFT_DEFAULT_WIDTH);
       writeLeftWidthPref(storage, null);
@@ -99,26 +102,26 @@ export function useWorkspaceLayout({ storage, rightPaneRegistry, drawerLayout = 
     writeLeftWidthPref(storage, null);
   }, [storage]);
 
-  const openTab = useCallback((kind, options = {}) => {
+  const openTab = useCallback((/** @type {string} */ kind, /** @type {any} */ options = {}) => {
     setRightPane(prev => openRightTab(prev, rightPaneRegistry, kind, {
       ...options,
       seq: ++tabSeqRef.current,
     }));
   }, [rightPaneRegistry]);
 
-  const closeTab = useCallback(tabId => {
+  const closeTab = useCallback((/** @type {string} */ tabId) => {
     setRightPane(prev => closeRightTab(prev, tabId));
   }, []);
 
-  const closeTabsByKind = useCallback(kind => {
+  const closeTabsByKind = useCallback((/** @type {string} */ kind) => {
     setRightPane(prev => closeRightTabsByKind(prev, kind));
   }, []);
 
-  const activateTab = useCallback(tabId => {
+  const activateTab = useCallback((/** @type {string} */ tabId) => {
     setRightPane(prev => activateRightTab(prev, tabId));
   }, []);
 
-  const renameTab = useCallback((tabId, title) => {
+  const renameTab = useCallback((/** @type {string} */ tabId, /** @type {string} */ title) => {
     setRightPane(prev => renameRightTab(prev, tabId, title));
   }, []);
 
@@ -126,7 +129,7 @@ export function useWorkspaceLayout({ storage, rightPaneRegistry, drawerLayout = 
     setRightPane(prev => toggleRightPaneFullscreen(prev));
   }, []);
 
-  const setRightCollapsed = useCallback(next => {
+  const setRightCollapsed = useCallback((/** @type {boolean} */ next) => {
     setRightPane(prev => setRightPaneCollapsed(prev, next));
   }, []);
 
@@ -151,7 +154,7 @@ export function useWorkspaceLayout({ storage, rightPaneRegistry, drawerLayout = 
     ? resolveRightTabWidth(activeRightTab, rightPaneRegistry, rightWidthsByKind)
     : RIGHT_DEFAULT_WIDTH;
 
-  const setActiveRightWidth = useCallback(nextWidth => {
+  const setActiveRightWidth = useCallback((/** @type {number} */ nextWidth) => {
     if (!activeRightTab) return;
     const def = rightPaneRegistry?.get?.(activeRightTab.kind);
     const minW = def?.minWidth ?? RIGHT_MIN_WIDTH;
@@ -178,7 +181,7 @@ export function useWorkspaceLayout({ storage, rightPaneRegistry, drawerLayout = 
     rightDefaultWidth: activeRightDef?.defaultWidth ?? RIGHT_DEFAULT_WIDTH,
     rightMinWidth: activeRightDef?.minWidth ?? RIGHT_MIN_WIDTH,
     rightMaxWidth: activeRightDef?.maxWidth ?? RIGHT_MAX_WIDTH,
-    rightPreferredWidth: activeRightPreferredWidth,
+    rightPreferredWidth: /** @type {any} */ (activeRightPreferredWidth),
     canvasFullscreen,
     rightFullscreen: rightVisible && rightPane.fullscreen,
     drawerLayout,

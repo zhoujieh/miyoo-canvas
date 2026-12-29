@@ -1,13 +1,21 @@
+// @ts-check
 import React from 'react';
-import { Glyph, MorphGlyph } from '../ui/icons';
-import { IconButton, Selector } from '../ui/controls';
-import { Field, Segmented } from '../ui';
+import { Glyph as _Glyph, MorphGlyph as _MorphGlyph } from '../ui/icons';
+import { IconButton as _IconButton, Selector as _Selector } from '../ui/controls';
+import { Field as _Field, Segmented as _Segmented } from '../ui';
 import {
   deviceCategoryLabels,
   devicePresets,
   deviceSelectorCategory,
   listedPresetsForCategory,
 } from './devices.mjs';
+
+const Glyph = /** @type {any} */ (_Glyph);
+const MorphGlyph = /** @type {any} */ (_MorphGlyph);
+const IconButton = /** @type {any} */ (_IconButton);
+const Selector = /** @type {any} */ (_Selector);
+const Field = /** @type {any} */ (_Field);
+const Segmented = /** @type {any} */ (_Segmented);
 
 export const deviceCategories = [
   { value: 'mobile', label: '手机' },
@@ -19,26 +27,26 @@ export const deviceCategories = [
 export const BOARD_RADIUS_PRESETS = [0, 8, 12, 16, 24, 32, 44, 55];
 export const BOARD_DEFAULT_RADIUS_OPTION = ':default';
 
-export function buildBoardRadiusOptions(currentRadius) {
+export function buildBoardRadiusOptions(/** @type {any} */ currentRadius) {
   const values = [...BOARD_RADIUS_PRESETS];
   if (Number.isFinite(currentRadius) && !values.includes(currentRadius)) {
     values.push(currentRadius);
-    values.sort((a, b) => a - b);
+    values.sort((/** @type {any} */ a, /** @type {any} */ b) => a - b);
   }
   return [
     { value: BOARD_DEFAULT_RADIUS_OPTION, label: '默认' },
-    ...values.map(value => ({ value: String(value), label: `${value}px` })),
+    ...values.map((/** @type {any} */ value) => ({ value: String(value), label: `${value}px` })),
   ];
 }
 
 const followDefaultOption = ':follow-default';
-const presetName = id => (Object.hasOwn(devicePresets, id) ? devicePresets[id].label : id);
-const optionFor = ([id, { w, h }]) => ({ label: `${presetName(id)} · ${w} × ${h}`, value: id });
+const presetName = (/** @type {any} */ id) => (Object.hasOwn(devicePresets, id) ? devicePresets[id].label : id);
+const optionFor = (/** @type {any} */ [id, { w, h }]) => ({ label: `${presetName(id)} · ${w} × ${h}`, value: id });
 
 /**
  * 可复用的画板设备与尺寸选择器（支持 手机/平板/PC/自定义 分段、机型列表、横竖屏图标切换、W/H 编辑、圆角下拉及画布默认设备联动）。
  */
-export function DeviceSelector({
+export function DeviceSelector(/** @type {any} */ {
   device,
   category: categoryOverride,
   devicePlaceholder,
@@ -75,19 +83,19 @@ export function DeviceSelector({
   const showOrientation = showDeviceRow && category !== 'pc' && !isPc;
   const defaults = showDeviceRow && category ? listedPresetsForCategory(category) : [];
   const profile = showDeviceRow
-    ? Object.entries(customDevices).filter(([id]) => !Object.hasOwn(devicePresets, id))
+    ? Object.entries(customDevices).filter((/** @type {any} */ [id]) => !Object.hasOwn(devicePresets, id))
     : [];
   const sections = showDeviceRow ? [
     ...(!followingDefault && onFollowDefault
       ? [{ type: 'section', options: [{ label: '跟随画布默认', value: followDefaultOption }] }]
       : []),
     ...(defaults.length
-      ? [{ type: 'section', title: deviceCategoryLabels[category] + '机型', options: defaults.map(optionFor) }]
+      ? [{ type: 'section', title: /** @type {Record<string, string>} */ (deviceCategoryLabels)[category] + '机型', options: defaults.map(optionFor) }]
       : []),
     ...(profile.length ? [{ type: 'section', title: '项目预设', options: profile.map(optionFor) }] : []),
   ] : [];
   const inOptions = showDeviceRow && typeof device === 'string' &&
-    (defaults.some(([id]) => id === device) || profile.some(([id]) => id === device));
+    (defaults.some((/** @type {any} */ [id]) => id === device) || profile.some((/** @type {any} */ [id]) => id === device));
   const value = inOptions ? device : '';
   const placeholder = devicePlaceholder ?? (typeof device === 'string'
     ? presetName(device)
@@ -105,9 +113,9 @@ export function DeviceSelector({
     {showDeviceRow && <div className="ui-board-device-row ui-panel-grid-span-2">
       <Field icon={<Glyph name="Monitor" />} className="ui-board-select">
         <Selector label="设备尺寸" isLabelHidden size="sm" variant="ghost" width="100%" value={value} options={sections}
-          renderValue={option => presetName(option.value)}
+          renderValue={(/** @type {any} */ option) => presetName(option.value)}
           placeholder={placeholder}
-          isDisabled={disabled || !sections.length} onChange={next => (next === followDefaultOption ? onFollowDefault?.() : onSelect?.(next))} />
+          isDisabled={disabled || !sections.length} onChange={(/** @type {any} */ next) => (next === followDefaultOption ? onFollowDefault?.() : onSelect?.(next))} />
       </Field>
       {showOrientation && <IconButton
         className="ui-board-orientation-btn"
@@ -140,7 +148,7 @@ export function DeviceSelector({
         placeholder={radiusPlaceholder}
         options={radiusOptions}
         isDisabled={disabled}
-        onChange={next => {
+        onChange={(/** @type {any} */ next) => {
           if (next === BOARD_DEFAULT_RADIUS_OPTION) onRadiusSelect(null);
           else if (next !== '') onRadiusSelect(Number(next));
         }}

@@ -238,9 +238,10 @@ async function runFrontendOutcomeCheck() {
 
 async function runChangeSheetBoundaryCheck() {
   const sheetCss = await readFile(path.join(ROOT_DIR, 'packages', 'canvas', 'src', 'inspector', 'unified-change-sheet.css'), 'utf8');
-  const workspaceCss = await readFile(path.join(ROOT_DIR, 'packages', 'canvas', 'src', 'workspace.css'), 'utf8');
+  const workspaceCss = await readFile(path.join(ROOT_DIR, 'packages', 'canvas', 'src', 'workspace-panels.css'), 'utf8');
   const layerBlock = sheetCss.match(/\.change-sheet-popover-layer\s*\{([^}]*)\}/)?.[1] ?? '';
-  const popoverBlock = sheetCss.match(/\.change-sheet-popover\s*\{([^}]*)\}/)?.[1] ?? '';
+  const basePopoverBlock = sheetCss.match(/\.change-sheet-popover\s*\{([^}]*)\}/)?.[1] ?? '';
+  const floatingPopoverBlock = sheetCss.match(/\.change-sheet-popover:not\(\.change-sheet-popover--embedded\)\s*\{([^}]*)\}/)?.[1] ?? '';
   const embeddedBlock = workspaceCss.match(/\.change-sheet-popover--embedded\s*\{([^}]*)\}/)?.[1] ?? '';
 
   const checks = [
@@ -250,11 +251,12 @@ async function runChangeSheetBoundaryCheck() {
     ['layer-left-offset', /left:\s*calc\(var\(--workspace-left-width/.test(layerBlock)],
     ['layer-max-inline-size', /max-inline-size/.test(layerBlock)],
     ['layer-min-inline-zero', /min-inline-size:\s*0/.test(layerBlock)],
-    ['popover-left-width', /--workspace-left-width/.test(popoverBlock)],
-    ['popover-inline-min-340', /inline-size:\s*min\(340px/.test(popoverBlock)],
-    ['popover-max-inline-size', /max-inline-size:/.test(popoverBlock)],
-    ['popover-min-inline-zero', /min-inline-size:\s*0/.test(popoverBlock)],
-    ['popover-overflow-wrap', /overflow-wrap:\s*anywhere/.test(popoverBlock)],
+    ['popover-left-width', /--workspace-left-width/.test(floatingPopoverBlock)],
+    ['popover-inline-min-340', /inline-size:\s*min\(340px/.test(floatingPopoverBlock)],
+    ['popover-max-inline-size', /max-inline-size:/.test(floatingPopoverBlock)],
+    ['popover-min-inline-zero', /min-inline-size:\s*0/.test(basePopoverBlock)],
+    ['popover-overflow-wrap', /overflow-wrap:\s*anywhere/.test(basePopoverBlock)],
+    ['popover-base-not-fixed', !/position:\s*fixed/.test(basePopoverBlock)],
     ['narrow-excludes-embedded', /\.change-sheet-popover:not\(\.change-sheet-popover--embedded\)/.test(sheetCss)],
     ['embedded-full-width', /inline-size:\s*100%/.test(embeddedBlock) && /max-inline-size:\s*none/.test(embeddedBlock)],
     ['embedded-resets-fixed-position', /position:\s*static/.test(embeddedBlock) && /translate:\s*none/.test(embeddedBlock)],

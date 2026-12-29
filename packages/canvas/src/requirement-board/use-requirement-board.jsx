@@ -1,3 +1,4 @@
+// @ts-check
 import { useCallback, useEffect, useState } from 'react';
 import { createEmptyMetricsDoc } from '@miyoo/schema/requirement-board';
 import { requestJsonResponse } from '../lib/request-json.mjs';
@@ -12,6 +13,12 @@ import {
  * - 拉取 GET /api/requirement-board；
  * - 监听 SSE `requirement-board` 事件键自动无感刷新；
  * - 本地模式按项目记忆用户是否隐藏左栏入口，支持右键隐藏与「+ 新建」菜单恢复。
+ * @param {{
+ *   projectSlug?: string,
+ *   storage?: Storage | null,
+ *   eventKey?: number,
+ *   isPublicReview?: boolean,
+ * }} [options]
  */
 export function useRequirementBoard({
   projectSlug = 'default',
@@ -19,8 +26,8 @@ export function useRequirementBoard({
   eventKey = 0,
   isPublicReview = false,
 } = {}) {
-  const [board, setBoard] = useState(null);
-  const [metrics, setMetrics] = useState(createEmptyMetricsDoc);
+  const [board, setBoard] = useState(/** @type {any} */ (null));
+  const [metrics, setMetrics] = useState(/** @type {() => any} */ (createEmptyMetricsDoc));
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -51,7 +58,7 @@ export function useRequirementBoard({
     void refresh();
   }, [refresh, eventKey, projectSlug]);
 
-  const saveBoard = useCallback(async (nextBoard, { merge = false } = {}) => {
+  const saveBoard = useCallback(async (/** @type {any} */ nextBoard, { merge = false } = {}) => {
     if (isPublicReview) return { ok: false, message: '公网评审模式只读' };
     setSaving(true);
     try {
@@ -77,7 +84,7 @@ export function useRequirementBoard({
     }
   }, [isPublicReview]);
 
-  const setHidden = useCallback(nextHidden => {
+  const setHidden = useCallback((/** @type {boolean} */ nextHidden) => {
     const value = Boolean(nextHidden);
     setHiddenState(value);
     writeRequirementBoardHidden(storage, projectSlug, value);

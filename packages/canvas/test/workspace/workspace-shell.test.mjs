@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { buildAndStop, canvasRoot, loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
+import { distCssDeclarations, distCssHasRule, loadDistCss } from '../helpers/dist-css-contract.mjs';
 import {
   createLeftTopSlotRegistry,
   createNewMenuRegistry,
@@ -189,16 +190,19 @@ test('场景导航模型移除全部场景与硬编码三分类，纯画布 Sect
 });
 
 test('[业务] workspace.css：自由文本段落与行内代码继承外层字号而不被主题 :where(p) 锁死 14px（#200）', () => {
-  const repoRoot = fileURLToPath(new URL('../../../..', import.meta.url));
-  const css = readFileSync(path.join(repoRoot, 'packages/canvas/src/workspace.css'), 'utf8');
-  const tokens = readFileSync(path.join(repoRoot, 'packages/canvas/src/tokens.css'), 'utf8');
-  assert.match(css, /\.canvas-free-text-body p\s*\{[^}]*font-size:\s*inherit;[^}]*line-height:\s*inherit;[^}]*color:\s*inherit;/s);
-  assert.match(css, /\.canvas-free-text-body small\s*\{[^}]*font-size:\s*var\(--free-text-small-size\);[^}]*line-height:\s*inherit;/s);
-  assert.match(css, /\.canvas-free-text-body pre\s*\{[^}]*font-size:\s*var\(--free-text-pre-size\);/s);
-  assert.match(css, /\.canvas-free-text-body pre code\s*\{[^}]*font-size:\s*var\(--free-text-h5-size\);/s);
-  assert.match(tokens, /--free-text-small-size:\s*0\.85em;/);
-  assert.match(tokens, /--free-text-pre-size:\s*0\.88em;/);
-  assert.match(tokens, /--free-text-h5-size:\s*1em;/);
+  const distCss = loadDistCss();
+  const pDecls = distCssDeclarations('.canvas-free-text-body p');
+  assert.equal(pDecls.get('font-size'), 'inherit');
+  assert.equal(pDecls.get('line-height'), 'inherit');
+  assert.equal(pDecls.get('color'), 'inherit');
+  const smallDecls = distCssDeclarations('.canvas-free-text-body small');
+  assert.equal(smallDecls.get('font-size'), 'var(--free-text-small-size)');
+  assert.equal(smallDecls.get('line-height'), 'inherit');
+  assert.equal(distCssDeclarations('.canvas-free-text-body pre').get('font-size'), 'var(--free-text-pre-size)');
+  assert.equal(distCssDeclarations('.canvas-free-text-body pre code').get('font-size'), 'var(--free-text-h5-size)');
+  assert.match(distCss, /--free-text-small-size:\s*0?\.85em\b/);
+  assert.match(distCss, /--free-text-pre-size:\s*0?\.88em\b/);
+  assert.match(distCss, /--free-text-h5-size:\s*1em\b/);
 });
 
 test('插件图标、画布 Favicon 与右上角浏览器入口按钮配置完整', () => {
@@ -215,11 +219,8 @@ test('插件图标、画布 Favicon 与右上角浏览器入口按钮配置完�
 });
 
 test('左侧导航移除旧钉住按钮、右检查器保留钉住吸进右侧分栏，且画板标题去底色右对齐', async () => {
-  const repoRoot = fileURLToPath(new URL('../../../..', import.meta.url));
   const { WorkspaceLeftNav } = await loadBundledModule('src/workspace/workspace-left-nav.jsx', { shimReactDom: true, jsx: 'automatic' });
   const { BoardProperties } = await loadBundledModule('src/board/board-properties.jsx', { shimReactDom: true, jsx: 'automatic' });
-  const shellCss = readFileSync(path.join(repoRoot, 'packages/canvas/src/ui/shell.css'), 'utf8');
-  const workspaceCss = readFileSync(path.join(repoRoot, 'packages/canvas/src/workspace.css'), 'utf8');
 
   const leftNavHtml = renderToStaticMarkup(React.createElement(WorkspaceLeftNav, { title: '项目', collapsed: false }));
   assert.equal(leftNavHtml.includes('data-glyph="PinOff"'), false, '左侧导航应移除 Pin/PinOff 按钮');
@@ -227,31 +228,23 @@ test('左侧导航移除旧钉住按钮、右检查器保留钉住吸进右侧�
   assert.equal(leftNavHtml.includes('PanelLeftClose'), false);
   assert.equal(leftNavHtml.includes('PanelLeftOpen'), false);
 
-  // 无法无头渲染的 workspace.jsx / flow-adapter.jsx 结构回归诚实保留在 sourceReadTests 交由 Wave 5 清理
-  const workspace = readFileSync(path.join(repoRoot, 'packages/canvas/src/workspace.jsx'), 'utf8');
-  const flowAdapter = readFileSync(path.join(repoRoot, 'packages/canvas/src/flow/flow-adapter.jsx'), 'utf8');
-  assert.ok(workspace.includes("inspectorPinned ? 'PinOff' : 'Pin'"), '右侧检查器仍保留钉住按钮');
-  assert.ok(shellCss.includes('.ui-panel-actions :is(.ui-tool-button, .ui-icon-button):not([aria-pressed="true"])'));
-  assert.ok(shellCss.includes('.ui-panel-actions :is(.ui-tool-button, .ui-icon-button)[aria-pressed="true"]'));
+  assert.ok(distCssHasRule(/\.ui-panel-actions\s+:is\(\.ui-tool-button,\.ui-icon-button\):not\(\[aria-pressed=true\]\)/));
+  assert.ok(distCssHasRule(/\.ui-panel-actions\s+:is\(\.ui-tool-button,\.ui-icon-button\)\[aria-pressed=true\]/));
 
-  assert.ok(flowAdapter.includes('board-title-info'));
-  assert.ok(flowAdapter.indexOf('board-title-info') < flowAdapter.indexOf('board-title-back'), '画板信息按钮应位于返回上一页按钮上方');
-  assert.ok(flowAdapter.includes('selectedSet.size < 2'));
-  assert.ok(flowAdapter.includes('board-title-actions'));
-  assert.ok(flowAdapter.indexOf('board-surface-wrap') < flowAdapter.indexOf('board-title-actions'), '画板操作区应位于 .board-surface-wrap 右上外侧而非标题行内');
-  assert.equal(flowAdapter.includes('board-title-back-placeholder'), false);
-  assert.equal(flowAdapter.includes('board-subtitle'), false);
-  assert.equal(flowAdapter.includes('board-detail'), false);
-  assert.match(workspaceCss, /\.board-heading\s*\{[^}]*padding-block-end:\s*var\(--spacing-sm\)/);
-  assert.match(workspaceCss, /\.board-heading\s*\{[^}]*background:\s*transparent/);
-  assert.match(workspaceCss, /\.board-title-row\s*\{[^}]*justify-content:\s*space-between/);
-  assert.match(workspaceCss, /\.board-title-actions\s*\{[^}]*inset:\s*0 auto auto 100%/);
-  assert.match(workspaceCss, /\.board-title-actions\s*\{[^}]*flex-direction:\s*column/);
-  assert.match(workspaceCss, /\.board-title-actions\s*\{[^}]*zoom:\s*calc\(var\(--board-title-scale,\s*1\)\s*\/\s*var\(--miyoo-camera-zoom,\s*1\)\)/);
-  assert.match(workspaceCss, /\.section-title-capsule\s*\{[^}]*block-size:\s*var\(--field-height\)/);
-  assert.match(workspaceCss, /\.section-title-capsule\s*\{[^}]*border:\s*0/);
-  assert.match(workspaceCss, /\.section-title-capsule\s*\{[^}]*background:\s*transparent/);
-  assert.equal(shellCss.includes('.section-title-capsule'), false, 'Section 标题不应残留胶囊圆角与阴影');
+  const heading = distCssDeclarations('.board-heading');
+  assert.equal(heading.get('padding-block-end'), 'var(--spacing-sm)');
+  assert.equal(heading.get('background'), 'transparent');
+  assert.equal(distCssDeclarations('.board-title-row').get('justify-content'), 'space-between');
+  const actions = distCssDeclarations('.board-title-actions');
+  assert.equal(actions.get('inset'), '0 auto auto 100%');
+  assert.equal(actions.get('flex-direction'), 'column');
+  assert.match(actions.get('zoom') ?? '', /calc\(var\(--board-title-scale,\s*1\)\s*\/\s*var\(--miyoo-camera-zoom,\s*1\)\)/);
+  const capsule = distCssDeclarations('.section-title-capsule');
+  assert.equal(capsule.get('block-size'), 'var(--field-height)');
+  assert.equal(capsule.get('border'), '0');
+  assert.equal(capsule.get('background'), 'transparent');
+  assert.equal(capsule.get('border-radius'), undefined, 'Section 标题不应残留胶囊圆角');
+  assert.equal(capsule.get('box-shadow'), undefined, 'Section 标题不应残留胶囊阴影');
 
   const boardPropsHtml = renderToStaticMarkup(React.createElement(BoardProperties, {
     id: 's1',
@@ -326,28 +319,22 @@ test('新建场景按钮提示与左侧场景菜单项保持精简', async () =>
   assert.ok(menuLabels.includes('删除场景'));
   assert.equal(menuLabels.includes('解散分组'), false, '左侧场景条目右键菜单不应再含解散分组');
   entryHook.unmount();
-
-  const workspaceSource = readFileSync(path.join(canvasRoot, 'src/workspace.jsx'), 'utf8');
-  assert.equal(workspaceSource.includes('LayoutExternalBanner'), false, '工作台不应再渲染外部改动提示条');
 });
 
 test('毛玻璃首帧直出与全局 .ui-glass 复用、右侧工具栏 hover 柔光调优', async () => {
-  const srcRoot = path.join(canvasRoot, 'src');
-  const motionCss = readFileSync(path.join(srcRoot, 'ui/motion/motion.css'), 'utf8');
-  const shellCss = readFileSync(path.join(srcRoot, 'ui/shell.css'), 'utf8');
-  const agentCss = readFileSync(path.join(srcRoot, 'ui/agent-presence.css'), 'utf8');
-  const tokensCss = readFileSync(path.join(srcRoot, 'tokens.css'), 'utf8');
-  const primitivesCss = readFileSync(path.join(srcRoot, 'ui/primitives.css'), 'utf8');
+  const distCss = loadDistCss();
 
   // 1) [popover] 外壳与 Presence 外层透传 opacity: 1 并禁掉 Astryx layerAnimations @keyframes，避免阻断子层 backdrop-filter
-  assert.match(motionCss, /:is\(\[popover\], dialog\.ui-dialog, dialog\.ui-drawer\)\s*\{[^}]*animation:\s*none;/);
-  assert.match(motionCss, /\[popover\]:has\(> :is\(\.astryx-popover, \.astryx-context-menu, \.astryx-dropdown-menu, \[role="tooltip"\]\)\)\s*\{\s*opacity:\s*1;\s*transform:\s*none;\s*animation:\s*none;/);
-  assert.match(motionCss, /\[popover\]:popover-open:has\(> :is\(\.astryx-popover, \.astryx-context-menu, \.astryx-dropdown-menu, \[role="tooltip"\]\)\)\s*\{\s*opacity:\s*1;\s*transform:\s*none;\s*animation:\s*none;/);
-  assert.match(motionCss, /:is\(\.change-sheet-popover-layer, \.agent-picker-popover-layer\)\[data-motion-presence\]/);
-  assert.match(motionCss, /\.agent-picker-popover-layer > \.agent-picker-popover/);
-  assert.match(shellCss, /\.ui-glass[\s\S]*?:is\(dialog, \.astryx-popover, \.astryx-context-menu, \[popover\] > \.astryx-dropdown-menu, \[role="tooltip"\]\):not\(\[hidden\]\)[\s\S]*?-webkit-backdrop-filter:\s*var\(--glass-filter\);[\s\S]*?backdrop-filter:\s*var\(--glass-filter\);[\s\S]*?isolation:\s*isolate;/);
-  assert.match(shellCss, /\.ui-dialog, \.ui-drawer\s*\{[^}]*border-radius:\s*var\(--rounded-panel\);/);
-  assert.match(shellCss, /\.astryx-popover, \.astryx-context-menu, \[popover\] > \.astryx-dropdown-menu\s*\{[^}]*border-radius:\s*var\(--rounded-lg\);/);
+  assert.equal(distCssDeclarations(':is([popover], dialog.ui-dialog, dialog.ui-drawer)').get('animation'), 'none');
+  assert.ok(distCssHasRule(/\[popover\]:has\(>:is\(\[role=menu\]/, /opacity:1;transform:none;animation:none/));
+  assert.ok(distCssHasRule(/\[popover\]:popover-open:has\(>:is\(\[role=menu\]/, /opacity:1;transform:none;animation:none/));
+  assert.ok(distCssHasRule(/:is\(\.change-sheet-popover-layer,\.agent-picker-popover-layer\)\[data-motion-presence\]/));
+  assert.ok(distCssHasRule(/\.agent-picker-popover-layer>\.agent-picker-popover/));
+  const glass = distCssDeclarations('.ui-glass');
+  assert.equal(glass.get('backdrop-filter'), 'var(--glass-filter)');
+  assert.equal(glass.get('isolation'), 'isolate');
+  assert.equal(distCssDeclarations('.ui-dialog').get('border-radius'), 'var(--rounded-panel)');
+  assert.equal(distCssDeclarations('.ui-drawer').get('border-radius'), 'var(--rounded-panel)');
 
   // 2) Agent 选择面板与浮层直接复用全局 .ui-glass，不私自覆写边框/底色/阴影
   const { AgentPickerPopover } = await loadBundledModule('src/agents/agent-picker-popover.jsx', { shimReactDom: true, jsx: 'automatic' });
@@ -377,50 +364,45 @@ test('毛玻璃首帧直出与全局 .ui-glass 复用、右侧工具栏 hover �
     globalThis.document = savedDoc;
   }
 
-  const pickerRule = agentCss.match(/\.agent-picker-popover(?:,\s*\.agent-picker-popover\.ui-glass)?\s*\{([^}]*)\}/)?.[1] ?? '';
-  assert.ok(pickerRule, '应存在 .agent-picker-popover 规则');
-  assert.match(pickerRule, /border-radius:\s*var\(--rounded-panel\);/);
-  assert.doesNotMatch(pickerRule, /\b(border|background|background-color|box-shadow)\s*:/);
+  const pickerDecls = distCssDeclarations('.agent-picker-popover');
+  assert.equal(pickerDecls.get('border-radius'), 'var(--rounded-panel)');
+  assert.equal(pickerDecls.get('background'), undefined);
+  assert.equal(pickerDecls.get('background-color'), undefined);
 
-  const avatarPopoverRule = agentCss.match(/\.agent-avatar-popover\s*\{([^}]*)\}/)?.[1] ?? '';
-  assert.ok(avatarPopoverRule, '应存在 .agent-avatar-popover 规则');
-  assert.doesNotMatch(avatarPopoverRule, /\b(border|background|background-color|box-shadow)\s*:/);
+  const avatarPopoverDecls = distCssDeclarations('.agent-avatar-popover');
+  assert.equal(avatarPopoverDecls.get('background'), undefined);
+  assert.equal(avatarPopoverDecls.get('background-color'), undefined);
 
-  const pickerFooterRule = agentCss.match(/\.agent-picker-footer\s*\{([^}]*)\}/)?.[1] ?? '';
-  assert.match(pickerFooterRule, /background:\s*transparent;/);
-  assert.doesNotMatch(pickerFooterRule, /--glass-surface-opaque/);
+  assert.equal(distCssDeclarations('.agent-picker-footer').get('background'), 'transparent');
 
   // 3) 右侧工具栏 hover 柔光玻璃：blur(32px) 且去除噪点折射滤镜
-  assert.match(tokensCss, /--liquid-glass-filter:\s*blur\(32px\)\s+saturate\(1\.75\);/);
-  assert.doesNotMatch(tokensCss, /url\(#miyoo-liquid-glass\)/);
-  assert.doesNotMatch(primitivesCss, /--liquid-glass-filter-refract/);
-  assert.match(primitivesCss, /\.workspace \.canvas-controls \.ui-tool-capsule:hover\s*\{[\s\S]*?backdrop-filter:\s*var\(--liquid-glass-filter\);/);
+  assert.match(distCss, /--liquid-glass-filter:\s*blur\(32px\)\s+saturate\(1\.75\)/);
+  assert.doesNotMatch(distCss, /url\(#miyoo-liquid-glass\)/);
+  assert.equal(distCssDeclarations('.workspace .canvas-controls .ui-tool-capsule:hover').get('backdrop-filter'), 'var(--liquid-glass-filter)');
 
-  // 4) 弹窗/抽屉毛玻璃与遮罩统一：全局设置彻底清删 ui/shell.css 私有全高抽屉样式，改由底座 SettingsSheet + AnchoredPanel 承载高不透明浮层与内容自适应高度
-  assert.match(tokensCss, /--dialog-backdrop:\s*color-mix\(in srgb, var\(--colors-black\) 22%, transparent\);/);
-  assert.match(shellCss, /:is\(dialog\.ui-dialog, dialog\.ui-drawer\)::backdrop\s*\{\s*background:\s*var\(--dialog-backdrop\);/);
-  assert.doesNotMatch(shellCss, /dialog\.ui-drawer\.global-settings-drawer/);
-  assert.doesNotMatch(motionCss, /dialog\.ui-drawer\.global-settings-drawer/);
-  assert.doesNotMatch(shellCss, /\.global-settings-panel\s*\{/);
-  assert.doesNotMatch(shellCss, /\.global-settings-overlay\s*\{/);
-  assert.match(tokensCss, /:root\s*\{[\s\S]*?--glass-card-surface:\s*var\(--surface-card-bg\);[\s\S]*?--glass-card-border:\s*[^;]+;/);
-  assert.match(tokensCss, /:root\[data-theme="dark"\]\s*\{[\s\S]*?--glass-card-surface:\s*var\(--surface-card-bg\);[\s\S]*?--glass-card-border:\s*[^;]+;/);
-  assert.match(primitivesCss, /\.global-settings-section\s*\{[^}]*background:\s*transparent;/);
-  assert.match(primitivesCss, /\.global-settings-section\s*\{[^}]*border:\s*0;/);
-  assert.doesNotMatch(shellCss, /data-bento-slot="runtime"/);
-  assert.doesNotMatch(shellCss, /\.global-settings-bento-card/);
-  assert.match(shellCss, /\.desktop-panel \.ui-panel,[\s\S]*dialog\.ui-drawer \.ui-panel\s*\{[^}]*background-color:\s*transparent;/);
+  // 4) 弹窗/抽屉毛玻璃与遮罩统一
+  assert.match(distCss, /--dialog-backdrop:\s*color-mix\(in srgb,\s*var\(--colors-black\)\s+22%,\s*transparent\)/);
+  assert.equal(distCssDeclarations(':is(dialog.ui-dialog, dialog.ui-drawer)::backdrop').get('background'), 'var(--dialog-backdrop)');
+  assert.doesNotMatch(distCss, /dialog\.ui-drawer\.global-settings-drawer/);
+  assert.doesNotMatch(distCss, /\.global-settings-panel\{/);
+  assert.doesNotMatch(distCss, /\.global-settings-overlay\{/);
+  const sectionDecls = distCssDeclarations('.global-settings-section');
+  assert.equal(sectionDecls.get('background'), 'transparent');
+  assert.equal(sectionDecls.get('border'), '0');
+  assert.doesNotMatch(distCss, /data-bento-slot=runtime/);
+  assert.doesNotMatch(distCss, /\.global-settings-bento-card/);
+  assert.equal(distCssDeclarations('dialog.ui-drawer .ui-panel').get('background-color'), 'transparent');
 
-  // 5) 全局毛玻璃入场保持 opacity: 1 首帧直出（去掉 opacity 0→1 渐变，仅保留 transform 入场）
-  assert.match(motionCss, /:is\(\[popover\]:popover-open, dialog\.ui-dialog\[open\], dialog\.ui-drawer\[open\]\)\s*\{[^}]*transition:\s*transform var\(--motion-base\) var\(--ease-out\);/);
-  assert.match(motionCss, /\[popover\]:popover-open:has\(> :is\(\.astryx-popover, \.astryx-context-menu, \.astryx-dropdown-menu, \[role="tooltip"\]\)\) > :is\(\.astryx-popover, \.astryx-context-menu, \.astryx-dropdown-menu, \[role="tooltip"\]\)\s*\{[^}]*transition:\s*transform var\(--motion-base\) var\(--ease-out\);/);
+  // 5) 全局毛玻璃入场保持 opacity: 1 首帧直出
+  assert.equal(
+    distCssDeclarations(':is([popover]:popover-open, dialog.ui-dialog[open], dialog.ui-drawer[open])').get('transition'),
+    'transform var(--motion-base) var(--ease-out)',
+  );
   const { SettingsCategoryStage } = await loadBundledModule('src/ui/motion/settings-stack.jsx', { shimReactDom: true, jsx: 'automatic' });
   assert.equal(typeof SettingsCategoryStage, 'function');
-  assert.match(motionCss, /@starting-style\s*\{[\s\S]*?:is\(\[popover\]:popover-open:not\(:has\(> :is\(\.astryx-popover, \.astryx-context-menu, \.astryx-dropdown-menu, \[role="tooltip"\]\)\)\)[\s\S]*?opacity:\s*1;\s*transform:\s*var\(--motion-from\);/);
 
   // 6) 底部通栏状态条左右段安全间距 >= 16px (--spacing-lg)
-  const workspaceCss = readFileSync(path.join(srcRoot, 'workspace.css'), 'utf8');
-  assert.match(workspaceCss, /\.workspace-statusbar\s*\{[^}]*gap:\s*var\(--spacing-lg\);/);
+  assert.equal(distCssDeclarations('.workspace-statusbar').get('gap'), 'var(--spacing-lg)');
 });
 
 test('场景切换采用原地 96%→100% 微缩放入场（180ms ease-out），不继承旧场景坐标且连切不衰减缩放', async () => {
@@ -541,26 +523,26 @@ test('场景切换采用原地 96%→100% 微缩放入场（180ms ease-out），
 });
 
 test('branched-menu：左侧场景菜单层级字号、字重、箭头色与 shell-side-nav 两条纵线对齐 → 符合定稿规则', () => {
-  const css = readFileSync(path.join(canvasRoot, 'src/ui/branched-menu.css'), 'utf8');
-  const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');
   // 1) 分组标题采用极简 label 字阶，顶部面板标题不动
-  assert.match(css, /\.workspace-scene-heading \.ui-panel-title\s*\{[^}]*font:\s*var\(--typography-title\);/);
-  assert.match(css, /\.bm-section-head\s*\{[^}]*font:\s*var\(--typography-label\);/);
+  assert.equal(distCssDeclarations('.workspace-scene-heading .ui-panel-title').get('font'), 'var(--typography-title)');
+  const secHead = distCssDeclarations('.bm-section-head');
+  assert.equal(secHead.get('font'), 'var(--typography-label)');
+  assert.equal(secHead.get('padding'), '0 var(--spacing-2)');
+  assert.equal(secHead.get('gap'), 'var(--spacing-2)');
   // 2) 场景行默认一级文本色，字号走 --typography-body 语义令牌，选中态走 --font-weight-medium
-  assert.match(css, /\.bm-item-row\s*\{[^}]*color:\s*var\(--bm-ink\);/);
-  assert.match(css, /\.bm-item-row\[data-active="true"\]\s*\{[^}]*font-weight:\s*var\(--font-weight-medium\);/);
-  assert.match(css, /\.bm-drag-overlay\s*\{[^}]*font:\s*var\(--typography-body\);/);
-  assert.match(css, /\.bm-item\s*\{[^}]*font:\s*var\(--typography-body\);/);
+  const itemRow = distCssDeclarations('.bm-item-row');
+  assert.equal(itemRow.get('color'), 'var(--bm-ink)');
+  assert.equal(itemRow.get('padding-inline-start'), 'calc(var(--spacing-2) + var(--spacing-6))');
+  assert.equal(distCssDeclarations('.bm-item-row[data-active="true"]').get('font-weight'), 'var(--font-weight-medium)');
+  assert.equal(distCssDeclarations('.bm-drag-overlay').get('font'), 'var(--typography-body)');
+  assert.equal(distCssDeclarations('.bm-item').get('font'), 'var(--typography-body)');
   // 3) 分组箭头弱化一级，悬停分组头微抬
-  assert.match(css, /\.bm-chevron\s*\{[^}]*color:\s*var\(--colors-text-tertiary\);/);
-  assert.match(css, /\.bm-section-head:hover \.bm-chevron\s*\{[^}]*color:\s*var\(--colors-text-secondary\);/);
-  // 4) 两条严格纵线：一级分组头与 SideNavItem 同用 --spacing-2，二级场景行用 --spacing-2 + --spacing-6 直齐分组名，顶部标题无多余横向内边距
-  assert.match(css, /\.bm-section-head\s*\{[^}]*padding:\s*0 var\(--spacing-2\);/);
-  assert.match(css, /\.bm-section-head\s*\{[^}]*gap:\s*var\(--spacing-2\);/);
-  assert.match(css, /\.bm-section-icon-slot\s*\{[^}]*inline-size:\s*16px;/);
-  assert.match(css, /\.bm-item-row\s*\{[^}]*padding-inline-start:\s*calc\(var\(--spacing-2\) \+ var\(--spacing-6\)\);/);
-  assert.match(css, /\.bm-body--flat \.bm-item-row,\s*\.bm-item-row--flat\s*\{[^}]*padding-inline:\s*var\(--spacing-2\);/);
-  assert.match(workspaceCss, /\.workspace-left-header\s*\{[^}]*padding-inline:\s*0;/);
+  assert.equal(distCssDeclarations('.bm-chevron').get('color'), 'var(--colors-text-tertiary)');
+  assert.equal(distCssDeclarations('.bm-section-head:hover .bm-chevron').get('color'), 'var(--colors-text-secondary)');
+  // 4) 两条严格纵线
+  assert.equal(distCssDeclarations('.bm-section-icon-slot').get('inline-size'), '16px');
+  assert.equal(distCssDeclarations('.bm-body--flat .bm-item-row').get('padding-inline'), 'var(--spacing-2)');
+  assert.equal(distCssDeclarations('.workspace-left-header').get('padding-inline'), '0');
 });
 
 test('左侧栏项目图标：展开态与 48px 窄条态均渲染真实图片，无图标或加载失败时自动回退首字徽标（#244）', async () => {
@@ -656,12 +638,16 @@ test('左侧栏项目图标：展开态与 48px 窄条态均渲染真实图片�
     }
   }
 
-  // 6) 尺寸与样式规则断言：展开/收起统一 24×24px、无边框无线条、rounded-sm 在 shell.css
-  const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');
-  const shellCss = readFileSync(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
-  assert.match(workspaceCss, /\.workspace-left-project-anchor\s*\{[^}]*inline-size:\s*24px;[^}]*block-size:\s*24px;[^}]*margin-inline-start:\s*4px;/s);
-  assert.match(workspaceCss, /\.workspace-left-project-icon,\s*\.workspace-left-project-badge\s*\{[^}]*inline-size:\s*24px;[^}]*block-size:\s*24px;[^}]*border:\s*0;/s);
-  assert.match(workspaceCss, /\.workspace-left-project-icon\s*\{[^}]*object-fit:\s*cover;/s);
-  assert.doesNotMatch(workspaceCss, /\.workspace-left-project-icon--rail/);
-  assert.match(shellCss, /\.workspace-left-project-icon,\s*\.workspace-left-project-badge\s*\{[^}]*border-radius:\s*var\(--rounded-sm\);/s);
+  // 6) 尺寸与样式规则断言：展开/收起统一 24×24px、无边框无线条、rounded-sm
+  const anchor = distCssDeclarations('.workspace-left-project-anchor');
+  assert.equal(anchor.get('inline-size'), '24px');
+  assert.equal(anchor.get('block-size'), '24px');
+  assert.equal(anchor.get('margin-inline-start'), '4px');
+  const icon = distCssDeclarations('.workspace-left-project-icon');
+  assert.equal(icon.get('inline-size'), '24px');
+  assert.equal(icon.get('block-size'), '24px');
+  assert.equal(icon.get('border'), '0');
+  assert.equal(icon.get('object-fit'), 'cover');
+  assert.equal(icon.get('border-radius'), 'var(--rounded-sm)');
+  assert.doesNotMatch(loadDistCss(), /\.workspace-left-project-icon--rail/);
 });

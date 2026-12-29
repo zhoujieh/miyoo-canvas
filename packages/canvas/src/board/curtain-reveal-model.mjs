@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * 画板骨架切真页面「幕布式无白屏揭幕」与僵尸 building 中断恢复纯函数状态机。
  * - `placeholder / building` → `url` 切源瞬间保留骨架脉冲遮罩在顶层、底层静默挂载真实 iframe；
@@ -19,18 +20,18 @@ export const CURTAIN_PHASES = Object.freeze({
   REVEALED: 'revealed',
 });
 
-export function isBoardInterrupted(board) {
+export function isBoardInterrupted(/** @type {any} */ board) {
   return board?.['x-agent-status'] === 'interrupted';
 }
 
-export function isBoardPlaceholderBuilding(board) {
+export function isBoardPlaceholderBuilding(/** @type {any} */ board) {
   if (!board) return false;
   if (board['x-agent-status'] === 'interrupted') return false;
   if (board['x-agent-status'] === 'building') return true;
   return board.source?.kind === 'placeholder';
 }
 
-export function isRetryableCurtainFailure(loadError = null) {
+export function isRetryableCurtainFailure(/** @type {any} */ loadError = null) {
   if (!loadError) return true;
   const status = Number(loadError.status ?? loadError.httpStatus ?? loadError.statusCode);
   if (Number.isFinite(status) && CURTAIN_RETRYABLE_STATUSES.has(status)) return true;
@@ -39,7 +40,7 @@ export function isRetryableCurtainFailure(loadError = null) {
   return /\b(?:404|502|503|504|ECONNREFUSED|ECONNRESET|BAD_GATEWAY)\b/i.test(text);
 }
 
-export function createCurtainRevealState(board = null) {
+export function createCurtainRevealState(/** @type {any} */ board = null) {
   const sourceKind = board?.source?.kind ?? 'placeholder';
   const agentStatus = board?.['x-agent-status'] ?? null;
   if (agentStatus === 'interrupted' && sourceKind !== 'url') {
@@ -69,7 +70,7 @@ export function createCurtainRevealState(board = null) {
   };
 }
 
-export function reduceCurtainReveal(state, event) {
+export function reduceCurtainReveal(/** @type {any} */ state, /** @type {any} */ event) {
   if (!state || !event || typeof event.type !== 'string') return state;
 
   switch (event.type) {
@@ -169,13 +170,13 @@ export function reduceCurtainReveal(state, event) {
   }
 }
 
-export function shouldShowCurtainOverlay(phase) {
+export function shouldShowCurtainOverlay(/** @type {any} */ phase) {
   return phase === CURTAIN_PHASES.SKELETON
     || phase === CURTAIN_PHASES.LOADING
     || phase === CURTAIN_PHASES.RETRYING
     || phase === CURTAIN_PHASES.REVEALING;
 }
 
-export function isCurtainHoldingLoad(phase) {
+export function isCurtainHoldingLoad(/** @type {any} */ phase) {
   return phase === CURTAIN_PHASES.LOADING || phase === CURTAIN_PHASES.RETRYING;
 }

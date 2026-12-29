@@ -1,3 +1,4 @@
+// @ts-check
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { editingEvent, composingEvent } from '../review/review-tools';
 import { overviewId } from '../workspace/scene-model.mjs';
@@ -52,29 +53,29 @@ const SECTION_DRAW_MIN_DRAG = 4;
  * 负责整组拖动（含对齐磁吸与间距提示）、8 向缩放（双击四边自适应贴合）、自由框选绘制（跟手选框与碰板高亮归入）、
  * 同场景跨组拖入/拖出高亮与归属更新、显式 Section 自动外扩，以及 `⌘G` 成组、`⌘⇧G` 解散和 `⇧S` 绘制分组快捷键。
  */
-export function useSections({
+export function useSections(/** @type {any} */ {
   active, data, model, scene, elements = null, mode, onMode, area, camera, adapter,
   canMoveBoards, selectedList, boardPreview, boardMoves, propertyHistory,
   suppressBoardClick, onSelect, onInspectSection, onStopCamera, onSectionGuides,
 }) {
-  const [sectionPreview, setSectionPreview] = useState(null);
-  const [drawPreview, setDrawPreview] = useState(null);
+  const [sectionPreview, setSectionPreview] = useState(/** @type {any} */ (null));
+  const [drawPreview, setDrawPreview] = useState(/** @type {any} */ (null));
   const [notice, setNotice] = useState('');
-  const gestureRef = useRef(null);
+  const gestureRef = useRef(/** @type {any} */ (null));
   const noticeTimerRef = useRef(0);
-  const stateRef = useRef(null);
+  const stateRef = useRef(/** @type {any} */ (null));
   stateRef.current = {
     active, data, model, scene, elements, mode, onMode, area, camera, adapter, canMoveBoards,
     selectedList, boardMoves, propertyHistory, suppressBoardClick, onSelect,
     onInspectSection, onStopCamera, onSectionGuides,
   };
 
-  const showNotice = useCallback(message => {
+  const showNotice = useCallback((/** @type {any} */ message) => {
     clearTimeout(noticeTimerRef.current);
     setNotice(message || '');
     if (message) {
       noticeTimerRef.current = setTimeout(() => {
-        setNotice(prev => (prev === message ? '' : prev));
+        setNotice((/** @type {any} */ prev) => (prev === message ? '' : prev));
       }, 3500);
     }
   }, []);
@@ -105,7 +106,7 @@ export function useSections({
     return () => { stopGesture(); };
   }, [active, stopGesture]);
 
-  const computeDragResult = useCallback(drag => {
+  const computeDragResult = useCallback((/** @type {any} */ drag) => {
     const zoom = drag.zoom > 0 ? drag.zoom : 1;
     const rawDelta = { x: drag.point.x - drag.origin.x, y: drag.point.y - drag.origin.y };
     const snap = drag.snap;
@@ -128,13 +129,13 @@ export function useSections({
     return computeSectionMoveDrag(drag);
   }, []);
 
-  const computeDrawGeometry = useCallback(drag => computeSectionDrawGeometry(drag, stateRef.current), []);
+  const computeDrawGeometry = useCallback((/** @type {any} */ drag) => computeSectionDrawGeometry(drag, stateRef.current), []);
 
-  const schedulePreview = useCallback(drag => {
+  const schedulePreview = useCallback((/** @type {any} */ drag) => {
     if (drag.frame) return;
     drag.frame = requestAnimationFrame(() => {
       drag.frame = 0;
-      const { frame, framesById, extraPositionsById, delta, alignment, spacing } = computeDragResult(drag);
+      const { frame, framesById, extraPositionsById, delta, alignment, spacing } = /** @type {any} */ (computeDragResult(drag));
       setSectionPreview({
         id: drag.section.id,
         ids: drag.sectionIds,
@@ -151,7 +152,7 @@ export function useSections({
     });
   }, [computeDragResult]);
 
-  const handlePointerDown = useCallback((event, space) => {
+  const handlePointerDown = useCallback((/** @type {any} */ event, /** @type {any} */ space) => {
     const current = stateRef.current;
     if (!current.canMoveBoards || gestureRef.current || space || !event.isPrimary || event.button !== 0) return false;
     if (current.mode === 'section') {
@@ -190,20 +191,21 @@ export function useSections({
 
     const boards = collectSectionBoards(current.model, id);
     const point = { x: event.clientX, y: event.clientY };
+    /** @type {any} */
     const mixed = !resizeHandle ? resolveTopLevelDragMembers({
       selectedList: current.selectedList, triggerId: id, model: current.model, scene: current.scene,
       boards: current.scene?.boards ?? [], elements: current.elements ?? current.scene?.elements ?? [],
     }) : null;
     const hasMixed = Boolean(mixed?.hasMixedTopLevel);
     const selectedSections = !resizeHandle && current.selectedList?.includes(id)
-      ? current.selectedList.map(sid => current.model?.sections?.get(sid)).filter(sec => sec?.frame)
+      ? current.selectedList.map((/** @type {any} */ sid) => current.model?.sections?.get(sid)).filter((/** @type {any} */ sec) => sec?.frame)
       : [];
     const dragSections = hasMixed ? mixed.sections : (selectedSections.length > 1 ? selectedSections : [section]);
-    const sectionIds = hasMixed ? mixed.sectionIds : new Set(dragSections.map(sec => sec.id));
-    const originFrames = hasMixed ? mixed.originFrames : new Map(dragSections.map(sec => [sec.id, { ...sec.frame }]));
+    const sectionIds = hasMixed ? mixed.sectionIds : new Set(dragSections.map((/** @type {any} */ sec) => sec.id));
+    const originFrames = hasMixed ? mixed.originFrames : new Map(dragSections.map((/** @type {any} */ sec) => [sec.id, { ...sec.frame }]));
     const groupFrame = hasMixed
       ? mixed.groupFrame
-      : (dragSections.length > 1 ? groupBounds(dragSections.map(sec => ({ id: sec.id, ...sec.frame }))) : { ...section.frame });
+      : (dragSections.length > 1 ? groupBounds(dragSections.map((/** @type {any} */ sec) => ({ id: sec.id, ...sec.frame }))) : { ...section.frame });
     const drag = {
       kind: resizeHandle ? 'resize' : 'move',
       handle: resizeHandle?.dataset?.sectionResizeHandle ?? null,
@@ -214,7 +216,7 @@ export function useSections({
       originFrame: { ...section.frame },
       originFrames,
       groupFrame,
-      ...(hasMixed ? { mixed, beforeById: Object.fromEntries(mixed.extraItems.map(item => [item.id, current.boardMoves.rect?.(item.id) ?? null])) } : {}),
+      ...(hasMixed ? { mixed, beforeById: Object.fromEntries(mixed.extraItems.map((/** @type {any} */ item) => [item.id, current.boardMoves.rect?.(item.id) ?? null])) } : {}),
       minBounds: resizeHandle ? sectionContentBounds(boards, { includeHeading: false }) : null,
       peers: resizeHandle ? [] : (hasMixed ? mixed.peers : collectSectionSnapPeers(current.model, current.scene, sectionIds)),
       origin: point,
@@ -234,7 +236,7 @@ export function useSections({
     return true;
   }, []);
 
-  const handlePointerMove = useCallback(event => {
+  const handlePointerMove = useCallback((/** @type {any} */ event) => {
     const drag = gestureRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     if (event.pointerType === 'mouse' && event.buttons === 0) {
@@ -268,7 +270,7 @@ export function useSections({
     schedulePreview(drag);
   }, [computeDrawGeometry, schedulePreview, stopGesture]);
 
-  const createGroup = useCallback(async ({
+  const createGroup = useCallback(async (/** @type {any} */ {
     boardIds = null,
     worldPoint = null,
     frame: explicitFrame = null,
@@ -277,7 +279,7 @@ export function useSections({
   } = {}) => {
     const current = stateRef.current;
     if (!current.canMoveBoards || current.propertyHistory?.pending || !current.data?.canvas || !current.model) return null;
-    const candidateIds = boardIds ?? current.selectedList.filter(id => current.model.boards.has(id));
+    const candidateIds = boardIds ?? current.selectedList.filter((/** @type {any} */ id) => current.model.boards.has(id));
     const plan = resolveGroupCreationPlan({
       boardIds: candidateIds,
       model: current.model,
@@ -291,7 +293,7 @@ export function useSections({
     }
 
     const pickedBoards = plan.boardIds
-      .map(id => current.model.boards.get(id))
+      .map((/** @type {any} */ id) => current.model.boards.get(id))
       .filter(Boolean);
 
     const existingIds = collectExistingIds(current.data.canvas);
@@ -303,7 +305,7 @@ export function useSections({
     const result = await current.propertyHistory.addGroup(
       { id, title, kind: 'section', nav: false, ...(parentSceneId ? { parent: parentSceneId } : {}) },
       frame,
-      pickedBoards.map(board => board.id),
+      pickedBoards.map((/** @type {any} */ board) => board.id),
     );
     if (!result?.ok) {
       if (result) {
@@ -317,7 +319,7 @@ export function useSections({
     return id;
   }, [showNotice]);
 
-  const handlePointerUp = useCallback(async (event, options = {}) => {
+  const handlePointerUp = useCallback(async (/** @type {any} */ event, /** @type {any} */ options = {}) => {
     if (gestureRef.current?.pointerId !== event.pointerId) return;
     const drag = stopGesture();
     if (!drag) return;
@@ -339,7 +341,7 @@ export function useSections({
       });
       let frame = drawPlan.frame;
       if (drawPlan.capturedIds.length === 0 && drag.snap && frame) {
-        const align = value => Math.round(value / boardGrid) * boardGrid;
+        const align = (/** @type {any} */ value) => Math.round(value / boardGrid) * boardGrid;
         const x = align(rawDraw.worldRect.x);
         const y = align(rawDraw.worldRect.y);
         const w = Math.max(SECTION_DRAW_MIN_WIDTH, align(rawDraw.worldRect.x + rawDraw.worldRect.w) - x);
@@ -395,7 +397,7 @@ export function useSections({
     await current.boardMoves.moveNodes(items, drag.etag);
   }, [computeDragResult, computeDrawGeometry, createGroup, stopGesture]);
 
-  const handleKeyDown = useCallback(event => {
+  const handleKeyDown = useCallback((/** @type {any} */ event) => {
     if (event.key === 'Escape') {
       if (gestureRef.current) {
         const wasDraw = gestureRef.current.kind === 'draw';
@@ -413,7 +415,7 @@ export function useSections({
     return false;
   }, [stopGesture]);
 
-  const dissolveGroup = useCallback(async id => {
+  const dissolveGroup = useCallback(async (/** @type {any} */ id) => {
     const current = stateRef.current;
     if (!current.canMoveBoards || !id || current.propertyHistory?.pending) return null;
     const result = await current.propertyHistory.dissolveGroup(id);
@@ -426,7 +428,7 @@ export function useSections({
     return result;
   }, [showNotice]);
 
-  const deleteGroup = useCallback(async id => {
+  const deleteGroup = useCallback(async (/** @type {any} */ id) => {
     const current = stateRef.current;
     if (!current.canMoveBoards || !id || current.propertyHistory?.pending) return null;
     const result = await current.propertyHistory.deleteGroup(id);
@@ -442,7 +444,7 @@ export function useSections({
   // ⌘G / Ctrl+G 成组（选中 1+ 画板），⌘⇧G / Ctrl+Shift+G 解散分组（单选 Section）；Shift+S 切换自由框选绘制分组模式；Enter 选中分组内全部画板。
   useEffect(() => {
     if (!active) return;
-    const onKeyDown = event => {
+    const onKeyDown = (/** @type {any} */ event) => {
       if (event.defaultPrevented || event.repeat || composingEvent(event) || editingEvent(event) || openLayerPresent()) return;
       const current = stateRef.current;
       if (event.key === 'Enter' && !event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
@@ -475,7 +477,7 @@ export function useSections({
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    const updateDragModifier = event => {
+    const updateDragModifier = (/** @type {any} */ event) => {
       const drag = gestureRef.current;
       if (!drag?.dragging || drag.kind !== 'move') return;
       if (event.key === 'Alt' && drag.snap !== !event.altKey) {
@@ -496,7 +498,7 @@ export function useSections({
   }, [active, createGroup, dissolveGroup, schedulePreview]);
 
   // 拖动画板落位时：总览或场景视角下支持同场景跨 Section 拖入/拖出改归属；显式 Section 内超出边界则自动外扩。
-  const commitBoardDrop = useCallback(payload => runCommitBoardDrop(stateRef.current, payload, showNotice), [showNotice]);
+  const commitBoardDrop = useCallback((/** @type {any} */ payload) => runCommitBoardDrop(stateRef.current, payload, showNotice), [showNotice]);
 
   // 拖动过程中实时计算画板悬停的同场景目标 Section 高亮。
   const dropTargetId = useMemo(() => {
@@ -514,7 +516,7 @@ export function useSections({
     return hit && hit.id !== curSection ? hit.id : null;
   }, [boardPreview, scene.id, model]);
 
-  const applyPreview = useCallback((baseScene, extraSectionPreview = null) => {
+  const applyPreview = useCallback((/** @type {any} */ baseScene, /** @type {any} */ extraSectionPreview = null) => {
     let next = baseScene;
     if (sectionPreview) next = mergeSectionPreview(next, sectionPreview, model);
     if (extraSectionPreview) next = mergeSectionPreview(next, extraSectionPreview, model);
@@ -523,13 +525,13 @@ export function useSections({
     return next;
   }, [sectionPreview, dropTargetId, model]);
 
-  const isRecapturable = useCallback(pointerId => Boolean(
+  const isRecapturable = useCallback((/** @type {any} */ pointerId) => Boolean(
     gestureRef.current?.pointerId === pointerId && gestureRef.current.dragging,
   ), []);
 
-  const autoArrange = useCallback((scopeOverride = null) => runAutoArrange(stateRef.current, scopeOverride), []);
+  const autoArrange = useCallback((/** @type {any} */ scopeOverride = null) => runAutoArrange(stateRef.current, scopeOverride), []);
 
-  const fitSectionToContent = useCallback(async id => {
+  const fitSectionToContent = useCallback(async (/** @type {any} */ id) => {
     const current = stateRef.current;
     if (!current?.canMoveBoards || !current?.model || !current?.boardMoves || !id) return false;
     const section = current.model.sections?.get(id);
@@ -574,7 +576,7 @@ export function useSections({
     drawPreview,
     notice,
     isActive: Boolean(sectionPreview?.moving || sectionPreview?.resizing || drawPreview),
-    hasSection: id => Boolean(stateRef.current?.model?.sections?.has(id)),
+    hasSection: (/** @type {any} */ id) => Boolean(stateRef.current?.model?.sections?.has(id)),
     handlePointerDown,
     handlePointerMove,
     handlePointerUp,
@@ -588,7 +590,7 @@ export function useSections({
     deleteGroup,
     fitSectionToContent,
     autoArrange,
-    clientToWorld(clientX, clientY) {
+    clientToWorld(/** @type {any} */ clientX, /** @type {any} */ clientY) {
       const rect = area.current?.getBoundingClientRect?.();
       const cam = adapter?.getCamera?.() ?? { x: 0, y: 0, s: 1 };
       const zoom = cam.s > 0 ? cam.s : 1;

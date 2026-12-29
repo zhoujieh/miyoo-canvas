@@ -1,3 +1,4 @@
+// @ts-check
 import { spring } from 'motion';
 
 export const BOARD_SWAP_SPRING = {
@@ -11,10 +12,10 @@ export const BOARD_SWAP_SPRING = {
 const defaultNow = () => (typeof performance !== 'undefined' && typeof performance.now === 'function'
   ? performance.now()
   : Date.now());
-const defaultScheduleFrame = cb => (typeof requestAnimationFrame === 'function'
+const defaultScheduleFrame = (/** @type {any} */ cb) => (typeof requestAnimationFrame === 'function'
   ? requestAnimationFrame(cb)
   : setTimeout(() => cb(defaultNow()), 16));
-const defaultCancelFrame = id => {
+const defaultCancelFrame = (/** @type {any} */ id) => {
   if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(id);
   else clearTimeout(id);
 };
@@ -25,7 +26,7 @@ const defaultReducedMotion = () => (
 const POSITION_EPSILON = 0.01;
 const VELOCITY_EPSILON = 0.01;
 
-function normalizeMap(record) {
+function normalizeMap(/** @type {any} */ record) {
   if (record instanceof Map) return record;
   const map = new Map();
   if (record && typeof record === 'object') {
@@ -44,7 +45,7 @@ function normalizeMap(record) {
  * - 中途变更目标时衔接当前瞬时速度，保持阻尼顺滑；
  * - 减敏模式（`prefers-reduced-motion`）与 `immediateIds`（被拖主控板）立即跳位。
  */
-export function createWorldSpringController({
+export function createWorldSpringController(/** @type {any} */ {
   springOptions = BOARD_SWAP_SPRING,
   isReducedMotion = defaultReducedMotion,
   now = defaultNow,
@@ -54,7 +55,7 @@ export function createWorldSpringController({
   onSettled = null,
 } = {}) {
   const entries = new Map();
-  let rafId = null;
+  let rafId = /** @type {any} */ (null);
 
   const stopLoop = () => {
     if (rafId !== null) {
@@ -64,7 +65,7 @@ export function createWorldSpringController({
   };
 
   const snapshot = () => {
-    const out = {};
+    const out = /** @type {Record<string, any>} */ ({});
     for (const [id, entry] of entries) {
       out[id] = { x: entry.x, y: entry.y };
     }
@@ -78,7 +79,7 @@ export function createWorldSpringController({
     return false;
   };
 
-  const step = frameTime => {
+  const step = (/** @type {any} */ frameTime) => {
     rafId = null;
     const t = typeof frameTime === 'number' && Number.isFinite(frameTime) ? frameTime : now();
     let anyActive = false;
@@ -112,7 +113,7 @@ export function createWorldSpringController({
     }
   };
 
-  const setTargets = (targetsById, { immediateIds = null, initialPositions = null } = {}) => {
+  const setTargets = (/** @type {any} */ targetsById, /** @type {any} */ { immediateIds = null, initialPositions = null } = {}) => {
     const targets = normalizeMap(targetsById);
     const initials = normalizeMap(initialPositions);
     const immediateSet = immediateIds instanceof Set ? immediateIds : new Set(immediateIds ?? []);

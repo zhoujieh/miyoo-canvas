@@ -1,3 +1,4 @@
+// @ts-check
 import { normalizeSelection, selectSingleBoard, toggleBoardSelection } from '../canvas/board-selection.mjs';
 import { classifyUnbridgedDirectBoard } from '../board/direct-board-connect.mjs';
 
@@ -7,6 +8,8 @@ import { classifyUnbridgedDirectBoard } from '../board/direct-board-connect.mjs'
 
 /**
  * 根据点击/框选输入计算下一组选中的画板 ID 列表。
+ * @param {any} nextOrId
+ * @param {{ currentSelectedIds?: string[], mode?: string, shiftKey?: boolean }} [options]
  */
 export function resolveNextSelectedBoardIds(nextOrId, {
   currentSelectedIds = [],
@@ -22,6 +25,7 @@ export function resolveNextSelectedBoardIds(nextOrId, {
 
 /**
  * 合并直连代理提示状态：若同一画板的接入请求正在进行中，保留现有 busy 提示以免打断。
+ * @param {{ prevPrompt?: any, nextPrompt?: any, boardId?: string | null }} [options]
  */
 export function resolveDirectPromptNext({ prevPrompt = null, nextPrompt = null, boardId = null } = {}) {
   if (prevPrompt?.boardId && prevPrompt.boardId === boardId && prevPrompt.busy) {
@@ -32,6 +36,13 @@ export function resolveDirectPromptNext({ prevPrompt = null, nextPrompt = null, 
 
 /**
  * 判断当前直连代理提示是否已失效或画板已就绪，需要自动清除。
+ * @param {{
+ *   directPrompt?: any,
+ *   boards?: Map<string, any> | null,
+ *   sceneBoards?: any[],
+ *   runtimeServices?: Map<string, any> | null,
+ *   frameReady?: boolean,
+ * }} [options]
  */
 export function shouldClearDirectPrompt({
   directPrompt = null,
@@ -52,6 +63,7 @@ export function shouldClearDirectPrompt({
 
 /**
  * 提取初始运行时中已启用代理且配置了 proxyOrigin 的源集合，用于判断是否需要刷新以更新 CSP。
+ * @param {any[]} [services]
  */
 export function collectCspFrameOrigins(services = []) {
   return new Set(

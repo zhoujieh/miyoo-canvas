@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * 工作台单轨三栏+底部通栏布局的纯状态机与响应式挤压计算（零 DOM 副作用）。
  *
@@ -31,6 +32,7 @@ export function getRightPaneStorageKey(scope = 'default') {
   return `${RIGHT_PANE_STORAGE_PREFIX}${safeScope}`;
 }
 
+/** @param {any[]} [tabs] */
 export function extractMaxRightTabSeq(tabs = []) {
   let max = 0;
   for (const tab of Array.isArray(tabs) ? tabs : []) {
@@ -45,6 +47,9 @@ export function extractMaxRightTabSeq(tabs = []) {
 
 /**
  * 读取按项目 scope 持久化的右侧分屏状态（过滤不可恢复/未注册 Tab，fullscreen 永不锁死）。
+ * @param {Storage | null | undefined} storage
+ * @param {string} [scope]
+ * @param {any} [registry]
  */
 export function readRightPaneState(storage, scope = 'default', registry = null) {
   const empty = createInitialRightPaneState();
@@ -56,6 +61,7 @@ export function readRightPaneState(storage, scope = 'default', registry = null) 
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return empty;
     const rawTabs = Array.isArray(parsed.tabs) ? parsed.tabs : [];
     const seenIds = new Set();
+    /** @type {any[]} */
     const tabs = [];
     for (const item of rawTabs) {
       if (!item || typeof item !== 'object') continue;
@@ -86,14 +92,17 @@ export function readRightPaneState(storage, scope = 'default', registry = null) 
 
 /**
  * 按项目 scope 持久化右侧分屏状态（排除临时 inspector，无合法 Tab 时清理 key）。
+ * @param {Storage | null | undefined} storage
+ * @param {string} [scope]
+ * @param {any} [state]
  */
 export function writeRightPaneState(storage, scope = 'default', state = null) {
   if (!storage || typeof storage.setItem !== 'function') return;
   const key = getRightPaneStorageKey(scope);
   try {
     const tabs = (Array.isArray(state?.tabs) ? state.tabs : [])
-      .filter(tab => tab && typeof tab.id === 'string' && typeof tab.kind === 'string' && tab.id && tab.kind && !NON_PERSISTED_RIGHT_TAB_KINDS.has(tab.kind))
-      .map(tab => ({
+      .filter((/** @type {any} */ tab) => tab && typeof tab.id === 'string' && typeof tab.kind === 'string' && tab.id && tab.kind && !NON_PERSISTED_RIGHT_TAB_KINDS.has(tab.kind))
+      .map((/** @type {any} */ tab) => ({
         id: tab.id,
         kind: tab.kind,
         title: typeof tab.title === 'string' ? tab.title : '',
@@ -103,7 +112,7 @@ export function writeRightPaneState(storage, scope = 'default', state = null) {
       storage.removeItem?.(key);
       return;
     }
-    const activeTabId = typeof state?.activeTabId === 'string' && tabs.some(tab => tab.id === state.activeTabId)
+    const activeTabId = typeof state?.activeTabId === 'string' && tabs.some((/** @type {any} */ tab) => tab.id === state.activeTabId)
       ? state.activeTabId
       : tabs[0].id;
     storage.setItem(key, JSON.stringify({
@@ -116,12 +125,14 @@ export function writeRightPaneState(storage, scope = 'default', state = null) {
   }
 }
 
+/** @param {number} value @param {number} min @param {number} max */
 function clamp(value, min, max) {
   const num = Number(value);
   if (!Number.isFinite(num)) return min;
   return Math.max(min, Math.min(max, Math.round(num)));
 }
 
+/** @param {unknown} fontScale */
 function normalizeFontScale(fontScale) {
   const num = Number(fontScale);
   if (!Number.isFinite(num) || num <= 0) return 1;
@@ -144,6 +155,8 @@ export function resolveLeftBounds(fontScale = 1) {
 
 /**
  * 将当前字号下的渲染像素宽归一化为标准字号逻辑基数，用于持久化与跨字号等比缩放。
+ * @param {number} renderedWidth
+ * @param {number} [fontScale]
  */
 export function normalizeLeftBaseWidth(renderedWidth, fontScale = 1) {
   const scale = normalizeFontScale(fontScale);
@@ -154,6 +167,8 @@ export function normalizeLeftBaseWidth(renderedWidth, fontScale = 1) {
 
 /**
  * 由标准字号逻辑基数与当前字体缩放倍率算出实际渲染宽度。
+ * @param {number | null | undefined} baseWidth
+ * @param {number} [fontScale]
  */
 export function resolveLeftRenderedWidth(baseWidth, fontScale = 1) {
   const bounds = resolveLeftBounds(fontScale);
@@ -163,8 +178,10 @@ export function resolveLeftRenderedWidth(baseWidth, fontScale = 1) {
 
 /**
  * 读取持久化的工作台布局偏好（不含一键全屏画布与右栏全屏）。
+ * @param {Storage | null | undefined} storage
  */
 export function readWorkspaceLayoutPrefs(storage) {
+  /** @type {{ leftCollapsed: boolean, leftWidth: number, rightWidthsByKind: Record<string, number> }} */
   const prefs = {
     leftCollapsed: false,
     leftWidth: LEFT_DEFAULT_WIDTH,
@@ -187,6 +204,7 @@ export function readWorkspaceLayoutPrefs(storage) {
     if (rawRightWidths) {
       const parsed = JSON.parse(rawRightWidths);
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        /** @type {Record<string, number>} */
         const sanitized = {};
         for (const [kind, width] of Object.entries(parsed)) {
           if (typeof kind === 'string' && kind && Number.isFinite(Number(width)) && Number(width) > 0) {
@@ -202,6 +220,7 @@ export function readWorkspaceLayoutPrefs(storage) {
   return prefs;
 }
 
+/** @param {Storage | null | undefined} storage @param {boolean} collapsed */
 export function writeLeftCollapsedPref(storage, collapsed) {
   try {
     storage?.setItem?.(LAYOUT_STORAGE_KEYS.leftCollapsed, String(Boolean(collapsed)));
@@ -210,6 +229,7 @@ export function writeLeftCollapsedPref(storage, collapsed) {
   }
 }
 
+/** @param {Storage | null | undefined} storage @param {number | null | undefined} width */
 export function writeLeftWidthPref(storage, width) {
   try {
     if (width == null) {
@@ -222,6 +242,7 @@ export function writeLeftWidthPref(storage, width) {
   }
 }
 
+/** @param {Storage | null | undefined} storage @param {Record<string, number> | null | undefined} widthsByKind */
 export function writeRightWidthsPref(storage, widthsByKind) {
   try {
     storage?.setItem?.(LAYOUT_STORAGE_KEYS.rightWidths, JSON.stringify(widthsByKind ?? {}));
@@ -336,6 +357,7 @@ export function computeResponsiveLayout({
 
 /**
  * 右栏多标签分屏状态机：支持单例/多开、切 Tab 保活、关闭回退邻居、按类型记忆宽度。
+ * @returns {{ tabs: any[], activeTabId: string | null, fullscreen: boolean, collapsed: boolean }}
  */
 export function createInitialRightPaneState() {
   return {
@@ -346,16 +368,22 @@ export function createInitialRightPaneState() {
   };
 }
 
+/**
+ * @param {any} state
+ * @param {any} registry
+ * @param {string} kind
+ * @param {{ id?: string | null, title?: string | null, seq?: number, initialUrl?: string | null }} [options]
+ */
 export function openRightTab(state, registry, kind, { id = null, title = null, seq = 1, initialUrl = null } = {}) {
   const def = registry?.get?.(kind);
   if (!def) return state;
   const tabs = Array.isArray(state?.tabs) ? state.tabs : [];
   const extra = typeof initialUrl === 'string' && initialUrl ? { initialUrl } : null;
   if (def.singleton !== false) {
-    const existing = tabs.find(tab => tab.kind === kind);
+    const existing = tabs.find((/** @type {any} */ tab) => tab.kind === kind);
     if (existing) {
       const nextTabs = (title && existing.title !== title) || extra
-        ? tabs.map(tab => (tab.id === existing.id ? { ...tab, ...(title ? { title } : null), ...(extra ?? null) } : tab))
+        ? tabs.map((/** @type {any} */ tab) => (tab.id === existing.id ? { ...tab, ...(title ? { title } : null), ...(extra ?? null) } : tab))
         : tabs;
       return {
         ...state,
@@ -381,11 +409,12 @@ export function openRightTab(state, registry, kind, { id = null, title = null, s
   };
 }
 
+/** @param {any} state @param {string} tabId */
 export function closeRightTab(state, tabId) {
   const tabs = Array.isArray(state?.tabs) ? state.tabs : [];
-  const index = tabs.findIndex(tab => tab.id === tabId);
+  const index = tabs.findIndex((/** @type {any} */ tab) => tab.id === tabId);
   if (index === -1) return state;
-  const nextTabs = tabs.filter(tab => tab.id !== tabId);
+  const nextTabs = tabs.filter((/** @type {any} */ tab) => tab.id !== tabId);
   if (nextTabs.length === 0) {
     return {
       tabs: [],
@@ -404,9 +433,10 @@ export function closeRightTab(state, tabId) {
   };
 }
 
+/** @param {any} state @param {string} kind */
 export function closeRightTabsByKind(state, kind) {
   const tabs = Array.isArray(state?.tabs) ? state.tabs : [];
-  if (!tabs.some(tab => tab.kind === kind)) return state;
+  if (!tabs.some((/** @type {any} */ tab) => tab.kind === kind)) return state;
   let next = state;
   for (const tab of tabs) {
     if (tab.kind === kind) next = closeRightTab(next, tab.id);
@@ -414,13 +444,15 @@ export function closeRightTabsByKind(state, kind) {
   return next;
 }
 
+/** @param {any} state @param {string} tabId */
 export function activateRightTab(state, tabId) {
   const tabs = Array.isArray(state?.tabs) ? state.tabs : [];
-  if (!tabs.some(tab => tab.id === tabId)) return state;
+  if (!tabs.some((/** @type {any} */ tab) => tab.id === tabId)) return state;
   if (state.activeTabId === tabId && !state.collapsed) return state;
   return { ...state, activeTabId: tabId, collapsed: false };
 }
 
+/** @param {any} state @param {boolean} collapsed */
 export function setRightPaneCollapsed(state, collapsed) {
   if (!state?.tabs?.length) {
     return { ...state, collapsed: false, fullscreen: false };
@@ -436,19 +468,22 @@ export function setRightPaneCollapsed(state, collapsed) {
   };
 }
 
+/** @param {any} state */
 export function toggleRightPaneCollapsed(state) {
   return setRightPaneCollapsed(state, !state?.collapsed);
 }
 
+/** @param {any} state @param {string} tabId @param {string} title */
 export function renameRightTab(state, tabId, title) {
   const tabs = Array.isArray(state?.tabs) ? state.tabs : [];
-  if (!tabs.some(tab => tab.id === tabId)) return state;
+  if (!tabs.some((/** @type {any} */ tab) => tab.id === tabId)) return state;
   return {
     ...state,
-    tabs: tabs.map(tab => (tab.id === tabId ? { ...tab, title } : tab)),
+    tabs: tabs.map((/** @type {any} */ tab) => (tab.id === tabId ? { ...tab, title } : tab)),
   };
 }
 
+/** @param {any} state */
 export function toggleRightPaneFullscreen(state) {
   if (!state?.tabs?.length || !state.activeTabId) {
     return { ...state, fullscreen: false };
@@ -456,6 +491,7 @@ export function toggleRightPaneFullscreen(state) {
   return { ...state, fullscreen: !state.fullscreen };
 }
 
+/** @param {any} tab @param {any} registry @param {Record<string, number>} [widthsByKind] */
 export function resolveRightTabWidth(tab, registry, widthsByKind = {}) {
   if (!tab) return RIGHT_DEFAULT_WIDTH;
   const def = registry?.get?.(tab.kind);

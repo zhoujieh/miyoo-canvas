@@ -1,10 +1,11 @@
+// @ts-check
 import { boardAlignment, boardDragPosition, boardLocalPosition, constrainDragDelta, snapBoardDrag } from './canvas-guides.mjs';
 import { snapGroupDrag } from './board-selection.mjs';
 
 /**
  * 收集元素列表中引用的项目本地图片资源路径（assets/...）。
  */
-export function collectImageAssetSrcs(elements = []) {
+export function collectImageAssetSrcs(/** @type {any} */ elements = []) {
   const srcs = new Set();
   for (const el of elements ?? []) {
     if (el?.kind === 'image' && typeof el.src === 'string' && el.src.startsWith('assets/')) {
@@ -14,7 +15,7 @@ export function collectImageAssetSrcs(elements = []) {
   return srcs;
 }
 
-function collectEntryAssetSrcs(entry, out) {
+function collectEntryAssetSrcs(/** @type {any} */ entry, /** @type {any} */ out) {
   if (!entry) return;
   if (entry.kind === 'addElement') {
     if (entry.element?.kind === 'image' && typeof entry.element.src === 'string' && entry.element.src.startsWith('assets/')) {
@@ -35,7 +36,7 @@ function collectEntryAssetSrcs(entry, out) {
 /**
  * 收集属性撤销/重做栈中仍受保护的图片资源路径（撤销删除或重做添加时仍可能恢复）。
  */
-export function collectHistoryProtectedAssetSrcs(history) {
+export function collectHistoryProtectedAssetSrcs(/** @type {any} */ history) {
   const protectedSrcs = new Set();
   for (const entry of history?.past ?? []) collectEntryAssetSrcs(entry, protectedSrcs);
   for (const entry of history?.future ?? []) collectEntryAssetSrcs(entry, protectedSrcs);
@@ -45,7 +46,7 @@ export function collectHistoryProtectedAssetSrcs(history) {
 /**
  * 计算从历史栈中彻底移出、且当前画布不再引用的孤儿图片资源路径。
  */
-export function findEvictedAssetSrcs(prevHistory, nextHistory, currentElements = []) {
+export function findEvictedAssetSrcs(/** @type {any} */ prevHistory, /** @type {any} */ nextHistory, /** @type {any} */ currentElements = []) {
   const prevProtected = collectHistoryProtectedAssetSrcs(prevHistory);
   if (prevProtected.size === 0) return [];
   const nextProtected = collectHistoryProtectedAssetSrcs(nextHistory);
@@ -62,7 +63,7 @@ export function findEvictedAssetSrcs(prevHistory, nextHistory, currentElements =
 /**
  * 框选命中检测：返回与世界坐标矩形相交的自由元素 ID 列表。
  */
-export function elementsInMarquee(elements, worldRect) {
+export function elementsInMarquee(/** @type {any} */ elements, /** @type {any} */ worldRect) {
   if (!Array.isArray(elements) || !worldRect) return [];
   if (worldRect.right <= worldRect.left && worldRect.bottom <= worldRect.top) return [];
   const hits = [];
@@ -79,9 +80,9 @@ export function elementsInMarquee(elements, worldRect) {
 /**
  * 判断新建草稿对应的持久化元素是否已完整同步并落位。
  */
-export function isDraftPersisted(elements, draftId) {
+export function isDraftPersisted(/** @type {any} */ elements, /** @type {any} */ draftId) {
   if (!draftId || !Array.isArray(elements)) return false;
-  const persisted = elements.find(el => el?.id === draftId);
+  const persisted = elements.find((/** @type {any} */ el) => el?.id === draftId);
   if (!persisted) return false;
   return !Object.hasOwn(persisted, 'placed') || Boolean(persisted.placed);
 }
@@ -89,24 +90,24 @@ export function isDraftPersisted(elements, draftId) {
 /**
  * 合并板面拖动预览与自由元素草稿/预览到渲染场景对象。
  */
-export function mergePaintedScene(scene, preview, draftElement, elementPreview) {
+export function mergePaintedScene(/** @type {any} */ scene, /** @type {any} */ preview, /** @type {any} */ draftElement, /** @type {any} */ elementPreview) {
   const rawElements = scene.elements ?? [];
   const draftPending = Boolean(draftElement && !isDraftPersisted(rawElements, draftElement.id));
-  const hasRawDraftId = draftPending && rawElements.some(el => el?.id === draftElement.id);
+  const hasRawDraftId = draftPending && rawElements.some((/** @type {any} */ el) => el?.id === draftElement.id);
   const baseElements = !draftPending
     ? rawElements
     : hasRawDraftId
-      ? rawElements.map(el => (el?.id === draftElement.id ? draftElement : el))
+      ? rawElements.map((/** @type {any} */ el) => (el?.id === draftElement.id ? draftElement : el))
       : [...rawElements, draftElement];
   const previewPos = preview?.positionsById;
   const elPreviewPos = elementPreview?.positionsById;
   const hasElementUpdate = Boolean(
     elementPreview?.id ||
     elPreviewPos ||
-    (previewPos && baseElements.some(el => previewPos[el.id])),
+    (previewPos && baseElements.some((/** @type {any} */ el) => previewPos[el.id])),
   );
   const elements = hasElementUpdate
-    ? baseElements.map(el => {
+    ? baseElements.map((/** @type {any} */ el) => {
         if (elementPreview?.id === el.id) {
           return { ...el, x: elementPreview.x, y: elementPreview.y, w: elementPreview.w, h: elementPreview.h };
         }
@@ -115,14 +116,14 @@ export function mergePaintedScene(scene, preview, draftElement, elementPreview) 
       })
     : baseElements;
   const hasBoardUpdate = Boolean(
-    preview || (elPreviewPos && scene.boards.some(board => elPreviewPos[board.id])),
+    preview || (elPreviewPos && scene.boards.some((/** @type {any} */ board) => elPreviewPos[board.id])),
   );
   if (!hasBoardUpdate && elements === scene.elements) return scene;
   return {
     ...scene,
     elements,
     ...(hasBoardUpdate && {
-      boards: scene.boards.map(board => {
+      boards: scene.boards.map((/** @type {any} */ board) => {
         const batchPos = previewPos?.[board.id] ?? elPreviewPos?.[board.id];
         if (batchPos) return { ...board, ...batchPos };
         if (preview && board.id === preview.id) {
@@ -142,10 +143,10 @@ export function mergePaintedScene(scene, preview, draftElement, elementPreview) 
 /**
  * 把已有自由文本的乐观编辑覆盖合入渲染场景（消除退出编辑态至落盘同步期间闪回旧文本）。
  */
-export function applyPendingTextPatch(scene, patch) {
+export function applyPendingTextPatch(/** @type {any} */ scene, /** @type {any} */ patch) {
   if (!patch || !Array.isArray(scene?.elements)) return scene;
   let changed = false;
-  const elements = scene.elements.map(el => {
+  const elements = scene.elements.map((/** @type {any} */ el) => {
     if (el?.id !== patch.id) return el;
     changed = true;
     return {
@@ -161,9 +162,9 @@ export function applyPendingTextPatch(scene, patch) {
 /**
  * 判断已有文本乐观覆盖是否已可安全清除。
  */
-export function shouldClearPendingTextPatch(patch, elements = []) {
+export function shouldClearPendingTextPatch(/** @type {any} */ patch, /** @type {any} */ elements = []) {
   if (!patch) return false;
-  const persisted = (elements ?? []).find(el => el?.id === patch.id);
+  const persisted = (elements ?? []).find((/** @type {any} */ el) => el?.id === patch.id);
   if (!persisted || patch.settled) return true;
   return persisted.text === patch.text && (persisted.h === patch.h || !Number.isFinite(patch.h));
 }
@@ -171,7 +172,7 @@ export function shouldClearPendingTextPatch(patch, elements = []) {
 /**
  * 解析多选拖动成员（支持多选自由元素，以及画板 + 自由元素混选）。
  */
-export function resolveGroupDragMembers({
+export function resolveGroupDragMembers(/** @type {any} */ {
   selectedList = [],
   selectedSet = null,
   triggerId,
@@ -181,8 +182,8 @@ export function resolveGroupDragMembers({
   if (!triggerId || !Array.isArray(selectedList) || selectedList.length < 2) return null;
   const inSelection = selectedSet ? selectedSet.has(triggerId) : selectedList.includes(triggerId);
   if (!inSelection) return null;
-  const boardById = new Map(boards.map(item => [item.id, item]));
-  const elementById = new Map(elements.map(item => [item.id, item]));
+  const boardById = new Map(boards.map((/** @type {any} */ item) => [item.id, item]));
+  const elementById = new Map(elements.map((/** @type {any} */ item) => [item.id, item]));
   const pickedBoards = [];
   const pickedElements = [];
   const seen = new Set();
@@ -200,7 +201,7 @@ export function resolveGroupDragMembers({
     boards: pickedBoards,
     elements: pickedElements,
     items,
-    movingIds: new Set(items.map(item => item.id)),
+    movingIds: new Set(items.map((/** @type {any} */ item) => item.id)),
     hasBoards: pickedBoards.length > 0,
     hasElements: pickedElements.length > 0,
   };
@@ -209,7 +210,7 @@ export function resolveGroupDragMembers({
 /**
  * 计算多选自由元素或混选组的刚体平移位移、各节点实时位置、外包围盒对齐线与间距提示。
  */
-export function computeGroupDragPosition({
+export function computeGroupDragPosition(/** @type {any} */ {
   items = [],
   primary,
   origin,
@@ -231,8 +232,8 @@ export function computeGroupDragPosition({
 /**
  * 构建 moveNodes 所需的原子移动条目。
  */
-export function createBuildGroupMoveItems(isFixedWidthText) {
-  return function buildGroupMoveItems({
+export function createBuildGroupMoveItems(/** @type {any} */ isFixedWidthText) {
+  return function buildGroupMoveItems(/** @type {any} */ {
     boards = [],
     elements = [],
     delta,
@@ -274,7 +275,7 @@ export function createBuildGroupMoveItems(isFixedWidthText) {
 /**
  * 计算自由元素拖动时的锁轴位移、磁吸坐标、对齐线与间距提示。
  */
-export function computeFreeElementMovePosition(element, origin, point, peers, zoom, { snap = true, shift = false } = {}) {
+export function computeFreeElementMovePosition(/** @type {any} */ element, /** @type {any} */ origin, /** @type {any} */ point, /** @type {any} */ peers, /** @type {any} */ zoom, /** @type {any} */ { snap = true, shift = false } = {}) {
   const { dx, dy, axis: lockedAxis } = constrainDragDelta({
     dx: point.x - origin.x,
     dy: point.y - origin.y,
@@ -289,7 +290,7 @@ export function computeFreeElementMovePosition(element, origin, point, peers, zo
 /**
  * 计算画布当前有效选中列表。
  */
-export function resolveEffectiveSelection({
+export function resolveEffectiveSelection(/** @type {any} */ {
   selectedList = [],
   draftId = null,
   draftSelected = false,
@@ -310,7 +311,7 @@ const textModeEditingOutsideIgnoreSelector = '[data-canvas-controls], [data-elem
 /**
  * 判断文本编辑态下点击画布空白区域是否应直接触发失焦提交并拦截画布手势。
  */
-export function shouldBlurEditorOnCanvasPointerDown({
+export function shouldBlurEditorOnCanvasPointerDown(/** @type {any} */ {
   canEditCanvas = true,
   space = false,
   isPrimary = true,

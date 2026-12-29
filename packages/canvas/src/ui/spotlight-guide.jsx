@@ -1,3 +1,4 @@
+// @ts-check
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { IconButton, Text } from './controls';
 import { Glyph } from './icons';
@@ -11,7 +12,7 @@ const VIEWPORT_MARGIN = 12;
 const DEFAULT_BUBBLE_WIDTH = 220;
 const DEFAULT_BUBBLE_HEIGHT = 40;
 
-function measureRect(target, padding) {
+function measureRect(/** @type {any} */ target, /** @type {any} */ padding) {
   if (!target || typeof target.getBoundingClientRect !== 'function') return null;
   const r = target.getBoundingClientRect();
   if (!r || (r.width === 0 && r.height === 0)) return null;
@@ -24,7 +25,7 @@ function measureRect(target, padding) {
   return { left, top, right, bottom, width: right - left, height: bottom - top, vw, vh };
 }
 
-export function buildCutoutClipPath(rect) {
+export function buildCutoutClipPath(/** @type {any} */ rect) {
   if (!rect) return undefined;
   const { left, top, right, bottom, width, height } = rect;
   const vw = rect.vw ?? (typeof window !== 'undefined' ? window.innerWidth : Math.max(right, 1280));
@@ -39,6 +40,8 @@ export function buildCutoutClipPath(rect) {
 
 /**
  * 根据目标元素高亮框与气泡实测宽高，按视口象限与净空间智能选择弹出方向并对四边做安全钳位。
+ * @param {any} rect
+ * @param {any} [opts]
  */
 export function computeSpotlightBubblePosition(
   rect,
@@ -152,7 +155,7 @@ export function computeSpotlightBubblePosition(
  * - 毛玻璃入场保持首帧 opacity: 1（仅位移/微缩过渡）；
  * - 退场单独指定 exit 时长与 ease-in，避免被入场 opacity duration: 0 覆盖导致 0ms 瞬断。
  */
-export function getSpotlightMotionConfig({ reduced = false } = {}) {
+export function getSpotlightMotionConfig(/** @type {any} */ { reduced = false } = {}) {
   const exitTransition = {
     duration: reduced ? MOTION_DURATION.reduced : MOTION_DURATION.exit,
     ease: MOTION_EASE.in,
@@ -182,7 +185,7 @@ export function getSpotlightMotionConfig({ reduced = false } = {}) {
  * - 焦点环仅在 html[data-input-modality="keyboard"] 下显现；
  * - 点击目标按钮、气泡关闭按钮或遮罩空白处即刻收起。
  */
-export function SpotlightGuide({
+export function SpotlightGuide(/** @type {any} */ {
   open,
   targetRef,
   message,
@@ -191,8 +194,8 @@ export function SpotlightGuide({
   testId = 'spotlight-guide',
 }) {
   const reduced = Boolean(useReducedMotion());
-  const bubbleRef = useRef(null);
-  const [rect, setRect] = useState(null);
+  const bubbleRef = useRef(/** @type {HTMLDivElement | null} */ (null));
+  const [rect, setRect] = useState(/** @type {any} */ (null));
   const [bubbleSize, setBubbleSize] = useState({ width: DEFAULT_BUBBLE_WIDTH, height: DEFAULT_BUBBLE_HEIGHT });
 
   useLayoutEffect(() => {
@@ -200,6 +203,7 @@ export function SpotlightGuide({
       setRect(null);
       return undefined;
     }
+    /** @type {number | null} */
     let rafId = null;
     let followFrames = 0;
     const measureNow = () => {
@@ -280,7 +284,7 @@ export function SpotlightGuide({
   useEscapeDismiss({
     active: open,
     capture: true,
-    onEscape: event => {
+    onEscape: (/** @type {any} */ event) => {
       event.stopPropagation();
       onDismiss?.('escape');
     },

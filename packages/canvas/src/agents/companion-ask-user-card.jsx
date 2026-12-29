@@ -1,3 +1,4 @@
+// @ts-check
 import React, { useState } from 'react';
 import { Button, Text, TextInput } from '../ui/controls';
 import { companionStreamStore } from './companion-stream-store.mjs';
@@ -6,8 +7,8 @@ import { companionStreamStore } from './companion-stream-store.mjs';
  * 画布内 `miyoo_ask_user` SSE 拍板选项卡片：
  * 支持单选、多选与自定义回复文本，经 POST /api/ask-user/:id/answer 实时回传 Agent。
  */
-export function CompanionAskUserCard({ ask, store = companionStreamStore, onAnswered = null }) {
-  const [selectedIds, setSelectedIds] = useState([]);
+export function CompanionAskUserCard(/** @type {any} */ { ask, store = companionStreamStore, onAnswered = null }) {
+  const [selectedIds, setSelectedIds] = useState(/** @type {any[]} */ ([]));
   const [customText, setCustomText] = useState('');
 
   if (!ask?.askId) return null;
@@ -16,7 +17,7 @@ export function CompanionAskUserCard({ ask, store = companionStreamStore, onAnsw
   const isSubmitting = Boolean(ask.submitting);
   const canSubmit = isPending && !isSubmitting && (selectedIds.length > 0 || Boolean(customText.trim()));
 
-  const toggleOption = optionId => {
+  const toggleOption = (/** @type {any} */ optionId) => {
     if (!isPending || isSubmitting) return;
     if (ask.multiSelect) {
       setSelectedIds(prev => (prev.includes(optionId) ? prev.filter(id => id !== optionId) : [...prev, optionId]));
@@ -52,7 +53,7 @@ export function CompanionAskUserCard({ ask, store = companionStreamStore, onAnsw
       {isPending ? (
         <>
           <div className="companion-ask-options" role={ask.multiSelect ? 'group' : 'radiogroup'}>
-            {(ask.options ?? []).map(option => {
+            {(ask.options ?? []).map((/** @type {any} */ option) => {
               const selected = selectedIds.includes(option.id);
               return (
                 <button
@@ -78,7 +79,7 @@ export function CompanionAskUserCard({ ask, store = companionStreamStore, onAnsw
               placeholder="或输入自定义拍板说明…"
               value={customText}
               isDisabled={isSubmitting}
-              onChange={value => setCustomText(typeof value === 'string' ? value : (value?.target?.value ?? ''))}
+              onChange={(/** @type {any} */ value) => setCustomText(typeof value === 'string' ? value : (value?.target?.value ?? ''))}
             />
           )}
           {ask.error && <Text type="caption" color="danger" role="alert">{ask.error}</Text>}

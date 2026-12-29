@@ -1,3 +1,4 @@
+// @ts-check
 import { DEFAULT_PORTRAIT_ID, PRESET_PORTRAITS, defaultPortraitForName, isPresetPortraitId, portraitById } from './review-portraits.mjs';
 
 export const LEGACY_AUTHOR_KEY = 'miyoo-canvas-annotation-author';
@@ -17,7 +18,7 @@ export const REVIEWER_DEFAULT_NICKNAMES = Object.freeze([
   '晚照', '溪亭', '晴昼', '竹影', '海棠', '素月', '云岫', '暮雪',
 ]);
 
-function stableStringHash(input) {
+function stableStringHash(/** @type {any} */ input) {
   let hash = 2166136261;
   const text = String(input ?? '');
   for (let i = 0; i < text.length; i += 1) {
@@ -30,7 +31,7 @@ function stableStringHash(input) {
 /**
  * 基于 `runtime.viewerAuthorId` 确定性地分配默认中文昵称与预设头像。
  */
-export function derivePublicReviewerDefaults(viewerAuthorId) {
+export function derivePublicReviewerDefaults(/** @type {any} */ viewerAuthorId) {
   const seed = typeof viewerAuthorId === 'string' && viewerAuthorId.trim() ? viewerAuthorId.trim() : '';
   if (!seed) {
     return {
@@ -47,11 +48,11 @@ export function derivePublicReviewerDefaults(viewerAuthorId) {
   };
 }
 
-export function reviewerEntryKey(scope) {
+export function reviewerEntryKey(/** @type {any} */ scope) {
   return `${REVIEWER_ENTRY_PREFIX}${scope || 'default'}`;
 }
 
-export function hasConfirmedReviewerEntry(storage, scope) {
+export function hasConfirmedReviewerEntry(/** @type {any} */ storage, /** @type {any} */ scope) {
   try {
     return storage?.getItem(reviewerEntryKey(scope)) === '1';
   } catch {
@@ -59,7 +60,7 @@ export function hasConfirmedReviewerEntry(storage, scope) {
   }
 }
 
-export function confirmReviewerEntry(storage, scope) {
+export function confirmReviewerEntry(/** @type {any} */ storage, /** @type {any} */ scope) {
   try {
     storage?.setItem(reviewerEntryKey(scope), '1');
     return true;
@@ -71,11 +72,11 @@ export function confirmReviewerEntry(storage, scope) {
 const DEFAULT_NAME = '我';
 const DATA_URL_RE = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/;
 
-function decodeBase64Prefix(base64, byteLimit = 16) {
+function decodeBase64Prefix(/** @type {any} */ base64, byteLimit = 16) {
   const charLimit = Math.ceil(byteLimit / 3) * 4;
   const slice = base64.slice(0, charLimit);
-  if (typeof Buffer !== 'undefined') {
-    return Buffer.from(slice, 'base64');
+  if (typeof (/** @type {any} */ (globalThis).Buffer) !== 'undefined') {
+    return (/** @type {any} */ (globalThis).Buffer).from(slice, 'base64');
   }
   const binary = atob(slice);
   const bytes = new Uint8Array(binary.length);
@@ -83,7 +84,7 @@ function decodeBase64Prefix(base64, byteLimit = 16) {
   return bytes;
 }
 
-function hasValidImageMagic(mime, base64) {
+function hasValidImageMagic(/** @type {any} */ mime, /** @type {any} */ base64) {
   try {
     const bytes = decodeBase64Prefix(base64, 16);
     if (mime === 'image/png') {
@@ -103,7 +104,7 @@ function hasValidImageMagic(mime, base64) {
   }
 }
 
-export function isSafeAvatarDataUrl(value) {
+export function isSafeAvatarDataUrl(/** @type {any} */ value) {
   if (typeof value !== 'string' || !value || value.length > MAX_AVATAR_DATA_URL_BYTES * 1.45) return false;
   const match = DATA_URL_RE.exec(value.trim());
   if (!match) return false;
@@ -115,7 +116,7 @@ export function isSafeAvatarDataUrl(value) {
   return hasValidImageMagic(mime, base64);
 }
 
-export function normalizeAvatar(avatar, fallbackId = DEFAULT_PORTRAIT_ID) {
+export function normalizeAvatar(/** @type {any} */ avatar, fallbackId = DEFAULT_PORTRAIT_ID) {
   const safeFallbackId = isPresetPortraitId(fallbackId) ? fallbackId : DEFAULT_PORTRAIT_ID;
   if (avatar && typeof avatar === 'object') {
     if (avatar.kind === 'preset' && isPresetPortraitId(avatar.id)) {
@@ -134,13 +135,13 @@ export function normalizeAvatar(avatar, fallbackId = DEFAULT_PORTRAIT_ID) {
   return { kind: 'preset', id: safeFallbackId };
 }
 
-export function normalizeAuthorName(value, fallbackName = DEFAULT_NAME) {
+export function normalizeAuthorName(/** @type {any} */ value, fallbackName = DEFAULT_NAME) {
   if (typeof value !== 'string') return fallbackName;
   const trimmed = value.trim().slice(0, 40);
   return trimmed || fallbackName;
 }
 
-export function avatarSourceOf(avatar, fallbackName = DEFAULT_NAME) {
+export function avatarSourceOf(/** @type {any} */ avatar, fallbackName = DEFAULT_NAME) {
   if (avatar?.kind === 'upload' && isSafeAvatarDataUrl(avatar.dataUrl)) {
     return avatar.dataUrl;
   }
@@ -150,7 +151,8 @@ export function avatarSourceOf(avatar, fallbackName = DEFAULT_NAME) {
   return defaultPortraitForName(fallbackName).src;
 }
 
-export function loadAuthorProfile(storage, options = {}) {
+/** @returns {any} */
+export function loadAuthorProfile(/** @type {any} */ storage, /** @type {any} */ options = {}) {
   const defaultName = typeof options?.defaultName === 'string' && options.defaultName.trim()
     ? options.defaultName.trim().slice(0, 40)
     : DEFAULT_NAME;
@@ -219,7 +221,7 @@ export function loadAuthorProfile(storage, options = {}) {
   }
 }
 
-export function saveAuthorProfile(storage, profile, options = {}) {
+export function saveAuthorProfile(/** @type {any} */ storage, /** @type {any} */ profile, /** @type {any} */ options = {}) {
   const defaultName = typeof options?.defaultName === 'string' && options.defaultName.trim()
     ? options.defaultName.trim().slice(0, 40)
     : DEFAULT_NAME;
@@ -240,7 +242,7 @@ export function saveAuthorProfile(storage, profile, options = {}) {
   }
 }
 
-export function validateAvatarFile(file) {
+export function validateAvatarFile(/** @type {any} */ file) {
   if (!file || typeof file !== 'object') {
     throw new Error('请选择图片文件');
   }
@@ -258,7 +260,7 @@ export function validateAvatarFile(file) {
   return { mime, size };
 }
 
-async function defaultDecodeImage(file) {
+async function defaultDecodeImage(/** @type {any} */ file) {
   if (typeof createImageBitmap !== 'function') {
     throw new Error('当前环境无法解码图片');
   }
@@ -275,7 +277,7 @@ async function defaultDecodeImage(file) {
   return bitmap;
 }
 
-function defaultRenderCircle(bitmap, mime) {
+function defaultRenderCircle(/** @type {any} */ bitmap, /** @type {any} */ mime) {
   if (typeof document === 'undefined') {
     throw new Error('当前环境缺少裁剪画布');
   }
@@ -300,7 +302,7 @@ function defaultRenderCircle(bitmap, mime) {
   return { dataUrl, mime: outputMime, width: AVATAR_EXPORT_SIZE, height: AVATAR_EXPORT_SIZE };
 }
 
-export async function prepareUploadedAvatar(file, deps = {}) {
+export async function prepareUploadedAvatar(/** @type {any} */ file, /** @type {any} */ deps = {}) {
   const { mime } = validateAvatarFile(file);
   const decodeImage = deps.decodeImage ?? defaultDecodeImage;
   const renderCircle = deps.renderCircle ?? defaultRenderCircle;
@@ -330,15 +332,15 @@ export async function prepareUploadedAvatar(file, deps = {}) {
   }
 }
 
-export function serializeAvatarExtension(avatar) {
-  const normalized = normalizeAvatar(avatar, DEFAULT_PORTRAIT_ID);
+export function serializeAvatarExtension(/** @type {any} */ avatar) {
+  const normalized = /** @type {any} */ (normalizeAvatar(avatar, DEFAULT_PORTRAIT_ID));
   if (normalized.kind === 'upload') {
     return { kind: 'upload', dataUrl: normalized.dataUrl, mime: normalized.mime };
   }
   return { kind: 'preset', id: normalized.id };
 }
 
-export function resolveAuthorIdentity(entry, currentProfile) {
+export function resolveAuthorIdentity(/** @type {any} */ entry, /** @type {any} */ currentProfile) {
   const rawName = typeof entry === 'string'
     ? entry
     : (typeof entry?.author === 'string' ? entry.author : '');

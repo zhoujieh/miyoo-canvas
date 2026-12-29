@@ -1,9 +1,10 @@
+// @ts-check
 import { groupBounds, normalizeSelection, snapGroupDrag } from './board-selection.mjs';
 import { constrainDragDelta } from './canvas-guides.mjs';
 import { buildGroupMoveItems } from './free-elements-model.mjs';
 import { collectSectionSnapPeers, planMultiSectionMove } from './section-model.mjs';
 
-function sectionIdSetOf(captions) {
+function sectionIdSetOf(/** @type {any} */ captions) {
   const ids = new Set();
   for (const caption of captions ?? []) {
     if (caption?.type === 'group' && caption.kind === 'section' && caption.id) {
@@ -13,7 +14,7 @@ function sectionIdSetOf(captions) {
   return ids;
 }
 
-function ownerSectionOf(boardId, model, sectionIdSet = null) {
+function ownerSectionOf(/** @type {any} */ boardId, /** @type {any} */ model, /** @type {any} */ sectionIdSet = null) {
   const owner = model?.sectionOf ? (model.sectionOf(boardId) ?? null) : null;
   if (!owner) return null;
   if (sectionIdSet && !sectionIdSet.has(owner)) return null;
@@ -24,7 +25,7 @@ function ownerSectionOf(boardId, model, sectionIdSet = null) {
  * 计算当前视图的全部顶层对象 ID（全部 Section + 未归组自由画板 + 全部自由元素）。
  * 严禁将 Section 与其内部子画板重复混选（避免父子双重位移）。
  */
-export function resolveTopLevelIds({ scene = null, model = null } = {}) {
+export function resolveTopLevelIds(/** @type {any} */ { scene = null, model = null } = {}) {
   const sectionIds = [];
   const sectionIdSet = new Set();
   for (const caption of scene?.captions ?? []) {
@@ -53,14 +54,14 @@ export function resolveTopLevelIds({ scene = null, model = null } = {}) {
  *   已选满时升级为全选当前视图全部顶层对象；
  * - 其余情形（空白 / 未选 / 选中 Section / 跨分组 / 含自由画板或自由元素）直接全选全部顶层对象。
  */
-export function resolveSelectAllIds({ selectedList = [], scene = null, model = null } = {}) {
+export function resolveSelectAllIds(/** @type {any} */ { selectedList = [], scene = null, model = null } = {}) {
   const topLevelIds = resolveTopLevelIds({ scene, model });
   if (!scene || !Array.isArray(selectedList) || !selectedList.length) return topLevelIds;
 
   const sectionIdSet = sectionIdSetOf(scene.captions);
   if (!sectionIdSet.size) return topLevelIds;
 
-  const sceneBoardIdSet = new Set((scene.boards ?? []).map(board => board?.id).filter(Boolean));
+  const sceneBoardIdSet = new Set((scene.boards ?? []).map((/** @type {any} */ board) => board?.id).filter(Boolean));
   const selectedOwners = new Set();
   let allBoardsInSection = true;
   for (const id of selectedList) {
@@ -79,11 +80,11 @@ export function resolveSelectAllIds({ selectedList = [], scene = null, model = n
   if (allBoardsInSection && selectedOwners.size === 1) {
     const [targetSectionId] = selectedOwners;
     const sectionBoardIds = (scene.boards ?? [])
-      .filter(board => board?.id && ownerSectionOf(board.id, model, sectionIdSet) === targetSectionId)
-      .map(board => board.id);
+      .filter((/** @type {any} */ board) => board?.id && ownerSectionOf(board.id, model, sectionIdSet) === targetSectionId)
+      .map((/** @type {any} */ board) => board.id);
     if (sectionBoardIds.length > 0) {
       const currentSet = new Set(selectedList);
-      const alreadyFull = sectionBoardIds.length === currentSet.size && sectionBoardIds.every(id => currentSet.has(id));
+      const alreadyFull = sectionBoardIds.length === currentSet.size && sectionBoardIds.every((/** @type {any} */ id) => currentSet.has(id));
       if (!alreadyFull) {
         return normalizeSelection(sectionBoardIds);
       }
@@ -99,7 +100,7 @@ export function resolveSelectAllIds({ selectedList = [], scene = null, model = n
  * - 输入框 / contenteditable / 自由文本编辑中 / IME 组词 / 任意浮层打开时放行原生全选；
  * - 通过守卫后即使画布为空或长按 repeat 也调用 preventDefault()，避免浏览器默认全选刷蓝。
  */
-export function dispatchCanvasSelectAllKeydown(event, {
+export function dispatchCanvasSelectAllKeydown(/** @type {any} */ event, /** @type {any} */ {
   active = false,
   mode = 'preview',
   isEditing = false,
@@ -128,7 +129,7 @@ export function dispatchCanvasSelectAllKeydown(event, {
  * - 自动排除已选中 Section 内部的子画板，避免父子双重位移；
  * - 仅当起拖节点属于当前多选且顶层成员数 >= 2 时返回成组信息。
  */
-export function resolveTopLevelDragMembers({
+export function resolveTopLevelDragMembers(/** @type {any} */ {
   selectedList = [],
   selectedSet = null,
   triggerId,
@@ -143,8 +144,8 @@ export function resolveTopLevelDragMembers({
 
   const allBoards = boards ?? scene?.boards ?? [];
   const allElements = elements ?? scene?.elements ?? [];
-  const boardById = new Map(allBoards.map(item => [item.id, item]));
-  const elementById = new Map(allElements.map(item => [item.id, item]));
+  const boardById = new Map(allBoards.map((/** @type {any} */ item) => [item.id, item]));
+  const elementById = new Map(allElements.map((/** @type {any} */ item) => [item.id, item]));
   const sectionById = new Map();
   for (const caption of scene?.captions ?? []) {
     if (caption?.type === 'group' && caption.kind === 'section' && caption.id && caption.frame) {
@@ -185,20 +186,20 @@ export function resolveTopLevelDragMembers({
     if (element) pickedElements.push(element);
   }
 
-  const sectionItems = pickedSections.map(sec => ({ id: sec.id, ...sec.frame }));
+  const sectionItems = pickedSections.map((/** @type {any} */ sec) => ({ id: sec.id, ...sec.frame }));
   const items = [...sectionItems, ...pickedBoards, ...pickedElements];
   if (items.length < 2) return null;
 
   const extraItems = [...pickedBoards, ...pickedElements];
-  const movingIds = new Set(items.map(item => item.id));
-  const extraMovingIds = new Set(extraItems.map(item => item.id));
-  const originFrames = new Map(pickedSections.map(sec => [sec.id, { ...sec.frame }]));
+  const movingIds = new Set(items.map((/** @type {any} */ item) => item.id));
+  const extraMovingIds = new Set(extraItems.map((/** @type {any} */ item) => item.id));
+  const originFrames = new Map(pickedSections.map((/** @type {any} */ sec) => [sec.id, { ...sec.frame }]));
   const basePeers = pickedSections.length > 0
     ? collectSectionSnapPeers(model, scene, sectionIds)
     : allBoards;
   const peers = [
-    ...basePeers.filter(item => !movingIds.has(item.id)),
-    ...allElements.filter(item => !movingIds.has(item.id)),
+    ...basePeers.filter((/** @type {any} */ item) => !movingIds.has(item.id)),
+    ...allElements.filter((/** @type {any} */ item) => !movingIds.has(item.id)),
   ];
 
   return {
@@ -223,7 +224,7 @@ export function resolveTopLevelDragMembers({
 /**
  * 计算顶层混合选区刚体平移时的锁轴位移、对齐线、间距提示以及各对象预览位置。
  */
-export function computeTopLevelDragPosition({
+export function computeTopLevelDragPosition(/** @type {any} */ {
   items = [],
   sections = [],
   originFrames = null,
@@ -252,14 +253,14 @@ export function computeTopLevelDragPosition({
     { lockedAxis },
   );
   const framesById = sections.length > 0
-    ? Object.fromEntries(sections.map(sec => {
+    ? Object.fromEntries(sections.map((/** @type {any} */ sec) => {
         const base = originFrames?.get?.(sec.id) ?? originFrames?.[sec.id] ?? sec.frame;
         return [sec.id, { ...base, x: base.x + delta.x, y: base.y + delta.y }];
       }))
     : null;
-  const sectionIds = sections.length > 0 ? new Set(sections.map(sec => sec.id)) : null;
+  const sectionIds = sections.length > 0 ? new Set(sections.map((/** @type {any} */ sec) => sec.id)) : null;
   const extraPositionsById = Array.isArray(extraItems) && extraItems.length > 0
-    ? Object.fromEntries(extraItems.map(item => [item.id, { x: item.x + delta.x, y: item.y + delta.y }]))
+    ? Object.fromEntries(extraItems.map((/** @type {any} */ item) => [item.id, { x: item.x + delta.x, y: item.y + delta.y }]))
     : null;
   const sectionPreview = sections.length > 0
     ? { id: sections[0].id, ids: sectionIds, framesById, delta, moving: true }
@@ -281,7 +282,7 @@ export function computeTopLevelDragPosition({
 /**
  * 构建顶层混合选区（Section + 自由画板 + 自由元素）的原子 layout.nodes 变更列表（按 ID 去重）。
  */
-export function buildTopLevelMoveItems({
+export function buildTopLevelMoveItems(/** @type {any} */ {
   sections = [],
   originFrames = null,
   boards = [],
@@ -316,7 +317,7 @@ export function buildTopLevelMoveItems({
   return [...itemsById.values()];
 }
 
-export function applySelectAll({
+export function applySelectAll(/** @type {any} */ {
   nextIds,
   currentIds = [],
   sameSelection = null,
@@ -332,25 +333,25 @@ export function applySelectAll({
   clearLinkSelection?.();
   const isSame = typeof sameSelection === 'function'
     ? sameSelection(currentIds, nextIds)
-    : (Array.isArray(currentIds) && Array.isArray(nextIds) && currentIds.length === nextIds.length && currentIds.every((id, i) => id === nextIds[i]));
+    : (Array.isArray(currentIds) && Array.isArray(nextIds) && currentIds.length === nextIds.length && currentIds.every((/** @type {any} */ id, /** @type {any} */ i) => id === nextIds[i]));
   if (!isSame) select?.(nextIds, true);
 }
 
 /**
  * 将自由画板与自由元素的实时位移预览合入场景对象（供 Section 拖动带动混选成员时复用）。
  */
-export function applyExtraPositionsPreview(scene, positionsById) {
+export function applyExtraPositionsPreview(/** @type {any} */ scene, /** @type {any} */ positionsById) {
   if (!scene || !positionsById) return scene;
-  const hasBoardUpdate = Boolean(scene.boards?.some(board => positionsById[board.id]));
-  const hasElementUpdate = Boolean(scene.elements?.some(el => positionsById[el.id]));
+  const hasBoardUpdate = Boolean(scene.boards?.some((/** @type {any} */ board) => positionsById[board.id]));
+  const hasElementUpdate = Boolean(scene.elements?.some((/** @type {any} */ el) => positionsById[el.id]));
   if (!hasBoardUpdate && !hasElementUpdate) return scene;
   return {
     ...scene,
     ...(hasBoardUpdate && {
-      boards: scene.boards.map(board => (positionsById[board.id] ? { ...board, ...positionsById[board.id] } : board)),
+      boards: scene.boards.map((/** @type {any} */ board) => (positionsById[board.id] ? { ...board, ...positionsById[board.id] } : board)),
     }),
     ...(hasElementUpdate && {
-      elements: scene.elements.map(el => (positionsById[el.id] ? { ...el, ...positionsById[el.id] } : el)),
+      elements: scene.elements.map((/** @type {any} */ el) => (positionsById[el.id] ? { ...el, ...positionsById[el.id] } : el)),
     }),
   };
 }

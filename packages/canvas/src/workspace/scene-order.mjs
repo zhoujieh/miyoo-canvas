@@ -1,5 +1,12 @@
+// @ts-check
 /**
  * 场景列表纯排序工具：顺序直接持久化在 canvas/canvas.json 的 groups 数组，不再写入 localStorage。
+ * @template {{ id: string }} T
+ * @param {T[]} items
+ * @param {string} sourceId
+ * @param {string} targetId
+ * @param {'before' | 'after' | string} edge
+ * @returns {T[]}
  */
 export function moveScene(items, sourceId, targetId, edge) {
   if (sourceId === targetId) return items;

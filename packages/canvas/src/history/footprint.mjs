@@ -1,3 +1,4 @@
+// @ts-check
 import { sameJson as same } from '../canvas/shared-utils.mjs';
 
 /**
@@ -6,12 +7,14 @@ import { sameJson as same } from '../canvas/shared-utils.mjs';
  * 对 freezeUnplacedScopeNodes 产生的被动固化节点（frozenLayoutIds），既不回删为 null，也不误判冲突。
  */
 
+/** @param {any} node */
 export const coordinateOf = node => (
   node && Number.isFinite(node.x) && Number.isFinite(node.y)
     ? { x: node.x, y: node.y }
     : null
 );
 
+/** @param {any} node */
 export const rectOf = node => (
   node && Number.isFinite(node.x) && Number.isFinite(node.y)
     ? {
@@ -23,6 +26,10 @@ export const rectOf = node => (
     : null
 );
 
+/**
+ * @param {string | null | undefined} label
+ * @param {string} [detail]
+ */
 export function formatConflictMessage(label, detail = '') {
   const subject = label ? `「${label}」` : '该操作目标';
   const suffix = detail ? `（${detail}）` : '';
@@ -31,6 +38,9 @@ export function formatConflictMessage(label, detail = '') {
 
 /**
  * 校验单个实体上指定字段是否与预期一致。
+ * @param {Record<string, any> | null | undefined} entity
+ * @param {Record<string, any> | null | undefined} expectedFields
+ * @param {string} [label]
  */
 export function checkEntityFields(entity, expectedFields, label = '目标对象') {
   if (!entity) {
@@ -58,6 +68,8 @@ export function checkEntityFields(entity, expectedFields, label = '目标对象'
 
 /**
  * 从 layout diff 中剥离被动固化节点（frozenLayoutIds），确保撤销时不会把被动固化的节点回删为 null。
+ * @param {Record<string, any> | null | undefined} layoutPatch
+ * @param {Iterable<string> | null | undefined} frozenLayoutIds
  */
 export function stripFrozenLayoutNodes(layoutPatch, frozenLayoutIds) {
   if (!layoutPatch || typeof layoutPatch !== 'object') return layoutPatch;
@@ -65,6 +77,7 @@ export function stripFrozenLayoutNodes(layoutPatch, frozenLayoutIds) {
     ? frozenLayoutIds
     : new Set(Array.isArray(frozenLayoutIds) ? frozenLayoutIds : []);
   if (frozenSet.size === 0) return layoutPatch;
+  /** @type {Record<string, any>} */
   const filtered = {};
   for (const [id, value] of Object.entries(layoutPatch)) {
     if (frozenSet.has(id) && value === null) continue;
@@ -77,6 +90,9 @@ export function stripFrozenLayoutNodes(layoutPatch, frozenLayoutIds) {
  * 校验 layout.nodes 中受影响节点的精确足迹：
  * - 自动忽略 frozenLayoutIds（被动固化节点被其他操作移动不应阻塞当前撤销）；
  * - rectIds 中的节点按完整矩形（x/y/w/h）比对，其余按坐标（x/y）或带尺寸矩形比对。
+ * @param {Record<string, any> | null | undefined} nodes
+ * @param {Record<string, any> | null | undefined} expectedNodes
+ * @param {{ frozenLayoutIds?: Iterable<string> | null, rectIds?: Iterable<string> | null, label?: string }} [options]
  */
 export function checkLayoutNodes(nodes, expectedNodes, {
   frozenLayoutIds = null,

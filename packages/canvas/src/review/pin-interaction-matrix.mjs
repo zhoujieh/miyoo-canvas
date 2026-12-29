@@ -1,3 +1,4 @@
+// @ts-check
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
 import { normalizeAnchorRouteKey } from '@miyoo/schema/element-anchor';
 import {
@@ -36,20 +37,20 @@ const SESSION_MATRIX_STATES = new Set([
   PIN_MATRIX_STATES.ERROR,
 ]);
 
-export function isSessionPinMatrixState(matrixState) {
+export function isSessionPinMatrixState(/** @type {any} */ matrixState) {
   return SESSION_MATRIX_STATES.has(matrixState);
 }
 
-const EMPTY = Object.freeze([]);
+const EMPTY = /** @type {readonly any[]} */ (Object.freeze([]));
 const ERROR_TURN_STATUSES = new Set(['error', 'failed', 'returned', 'rejected', 'delivery_failed', 'cancelled', 'timeout']);
 
-function truncateLine(raw, maxChars = 48) {
+function truncateLine(/** @type {any} */ raw, maxChars = 48) {
   const cleaned = String(raw ?? '').replace(/\s+/g, ' ').trim();
   if (!cleaned) return '';
   return cleaned.length > maxChars ? `${cleaned.slice(0, maxChars - 1)}…` : cleaned;
 }
 
-function latestItemExcerpt(pin) {
+function latestItemExcerpt(/** @type {any} */ pin) {
   const items = Array.isArray(pin?.items) ? pin.items : EMPTY;
   for (let i = items.length - 1; i >= 0; i -= 1) {
     const item = items[i];
@@ -64,7 +65,7 @@ function latestItemExcerpt(pin) {
   return '';
 }
 
-function findMatchingTurn(pin, turnsByScene, sceneId) {
+function findMatchingTurn(/** @type {any} */ pin, /** @type {any} */ turnsByScene, /** @type {any} */ sceneId) {
   if (!turnsByScene || typeof turnsByScene !== 'object') return null;
   const candidateLists = [];
   if (sceneId && Array.isArray(turnsByScene[sceneId])) candidateLists.push(turnsByScene[sceneId]);
@@ -74,15 +75,15 @@ function findMatchingTurn(pin, turnsByScene, sceneId) {
   for (const list of Object.values(turnsByScene)) {
     if (Array.isArray(list) && !candidateLists.includes(list)) candidateLists.push(list);
   }
-  const itemIds = new Set((pin?.items ?? EMPTY).map(item => item?.id).filter(Boolean));
+  const itemIds = new Set((pin?.items ?? EMPTY).map((/** @type {any} */ item) => item?.id).filter(Boolean));
   for (const turns of candidateLists) {
     if (pin?.turnId) {
-      const byTurn = turns.find(t => t?.turnId === pin.turnId);
+      const byTurn = turns.find((/** @type {any} */ t) => t?.turnId === pin.turnId);
       if (byTurn) return byTurn;
     }
     for (let i = turns.length - 1; i >= 0; i -= 1) {
       const turn = turns[i];
-      if (Array.isArray(turn?.itemIds) && turn.itemIds.some(id => itemIds.has(id))) {
+      if (Array.isArray(turn?.itemIds) && turn.itemIds.some((/** @type {any} */ id) => itemIds.has(id))) {
         return turn;
       }
     }
@@ -90,9 +91,9 @@ function findMatchingTurn(pin, turnsByScene, sceneId) {
   return null;
 }
 
-function findMatchingPendingAsk(pin, askUserQueue) {
+function findMatchingPendingAsk(/** @type {any} */ pin, /** @type {any} */ askUserQueue) {
   if (!Array.isArray(askUserQueue) || !askUserQueue.length) return null;
-  const itemIds = new Set((pin?.items ?? EMPTY).map(item => item?.id).filter(Boolean));
+  const itemIds = new Set((pin?.items ?? EMPTY).map((/** @type {any} */ item) => item?.id).filter(Boolean));
   return askUserQueue.find(ask => {
     if (!ask || ask.status !== 'pending') return false;
     if (pin?.turnId && ask.turnId === pin.turnId) return true;
@@ -104,8 +105,8 @@ function findMatchingPendingAsk(pin, askUserQueue) {
   }) ?? null;
 }
 
-function resolveWorkingProgress(pin, activeAgents = EMPTY) {
-  const itemIds = new Set((pin?.items ?? EMPTY).map(item => item?.id).filter(Boolean));
+function resolveWorkingProgress(/** @type {any} */ pin, activeAgents = EMPTY) {
+  const itemIds = new Set((pin?.items ?? EMPTY).map((/** @type {any} */ item) => item?.id).filter(Boolean));
   const activeHit = (activeAgents ?? EMPTY).find(a => (
     a && (
       (pin?.agentId && a.agentId === pin.agentId)
@@ -120,7 +121,7 @@ function resolveWorkingProgress(pin, activeAgents = EMPTY) {
 /**
  * 将任意气泡对象（含自由草稿停泊与 6 类统一修改单气泡）确定性映射到 7 态矩阵枚举。
  */
-export function classifyPinMatrixState(pin) {
+export function classifyPinMatrixState(/** @type {any} */ pin) {
   if (!pin || typeof pin !== 'object') return null;
   if (pin.kind === 'free-canvas-parked' || pin.targetKind === 'free-canvas' || pin.isFreeCanvasParked) {
     return PIN_MATRIX_STATES.FREE_CANVAS_PARKED;
@@ -129,14 +130,14 @@ export function classifyPinMatrixState(pin) {
   if (pin.lifecycle === PIN_LIFECYCLES.ERROR || pin.hasDeliveryError) return PIN_MATRIX_STATES.ERROR;
   if (pin.lifecycle === PIN_LIFECYCLES.WORKING) return PIN_MATRIX_STATES.WORKING;
   if (pin.lifecycle === PIN_LIFECYCLES.AWAITING_VERIFY) return PIN_MATRIX_STATES.AWAITING_VERIFY;
-  const hasPendingStyle = Array.isArray(pin.items) && pin.items.some(i => i?.kind === 'style' && i.status === 'pending');
+  const hasPendingStyle = Array.isArray(pin.items) && pin.items.some((/** @type {any} */ i) => i?.kind === 'style' && i.status === 'pending');
   if (pin.lifecycle === PIN_LIFECYCLES.DRAFT && hasPendingStyle) {
     return PIN_MATRIX_STATES.DRAFT_STYLE;
   }
   return PIN_MATRIX_STATES.DRAFT_COMMENT;
 }
 
-function buildUnifiedHoverModel({ state, tone, badge, headline, subtext = '' }) {
+function buildUnifiedHoverModel(/** @type {any} */ { state, tone, badge, headline, subtext = '' }) {
   return {
     state,
     tone,
@@ -156,7 +157,7 @@ function buildUnifiedHoverModel({ state, tone, badge, headline, subtext = '' }) 
  * - 全 7 态 100% 同构（顶行仅左侧语义状态标签，无右上角提示废话、无 Hover 撤销钮、无 diff 特化分支）；
  * - 正文永远优先展示用户原改动/评论简要摘要，必要时以次级轻文案 `subtext` 补充进度、待确认问题或退回说明。
  */
-export function buildPinHoverPreviewModel(pin, {
+export function buildPinHoverPreviewModel(/** @type {any} */ pin, /** @type {any} */ {
   activeAgents = EMPTY,
   askUserQueue = EMPTY,
   turnsByScene = null,
@@ -265,7 +266,7 @@ export function buildPinHoverPreviewModel(pin, {
  * - 仅对会话态（处理中 / 等你确认 / 待验证 / 已退回）输出紧凑摘要与大白话退回说明；
  * - 草稿态（自由草稿 / 样式草稿 / 评论草稿）直接回填输入框或样式摘要栏，不叠冗余标题。
  */
-export function buildPinCapsuleContextModel(pin, context = {}) {
+export function buildPinCapsuleContextModel(/** @type {any} */ pin, /** @type {any} */ context = {}) {
   const model = buildPinHoverPreviewModel(pin, context);
   if (!model || !isSessionPinMatrixState(model.state)) return null;
   return model;
@@ -276,7 +277,7 @@ export function buildPinCapsuleContextModel(pin, context = {}) {
  * - `hover`：全 7 态统一由头像圆形容器本体原地形变展开为极简胶囊输入框（`composer`），绝不触发路由跳转或弹窗重放；
  * - `click`：全 7 态统一进入锁定展开的完整态会话卡（`session-card`）；仅元素不可见时安全回放。
  */
-export function resolvePinMatrixInteraction({
+export function resolvePinMatrixInteraction(/** @type {any} */ {
   eventType = 'hover',
   pin,
   isPublicReview = false,
@@ -309,7 +310,7 @@ export function resolvePinMatrixInteraction({
     };
   }
 
-  const pendingStyleItems = (pin.items ?? EMPTY).filter(item => item?.kind === 'style' && item.status === 'pending');
+  const pendingStyleItems = (pin.items ?? EMPTY).filter((/** @type {any} */ item) => item?.kind === 'style' && item.status === 'pending');
   const isDraftStyle = matrixState === PIN_MATRIX_STATES.DRAFT_STYLE;
   const isDraftComment = matrixState === PIN_MATRIX_STATES.DRAFT_COMMENT;
   const isFreeCanvasParked = matrixState === PIN_MATRIX_STATES.FREE_CANVAS_PARKED;
@@ -328,7 +329,7 @@ export function resolvePinMatrixInteraction({
   );
   const styleSummary = isDraftStyle ? buildStylePinSummary(pin) : null;
   const styleDiffs = isDraftStyle ? buildStylePinDiffs(pin) : [];
-  const pendingStyleItemIds = isDraftStyle ? pendingStyleItems.map(item => item.id).filter(Boolean) : [];
+  const pendingStyleItemIds = isDraftStyle ? pendingStyleItems.map((/** @type {any} */ item) => item.id).filter(Boolean) : [];
   const freeDraftId = isFreeCanvasParked ? (pin.id ?? null) : null;
   const freeDraftText = isFreeCanvasParked ? String(pin.text ?? pin.draftText ?? '') : '';
   const commentDraftText = draftCommentItem ? String(resolveVisiblePromptText(draftCommentItem, '') || '') : '';
@@ -337,7 +338,7 @@ export function resolvePinMatrixInteraction({
 
   if (eventType !== 'click') {
     const isAlreadyModified = matrixState === PIN_MATRIX_STATES.AWAITING_VERIFY
-      || (pin.items ?? EMPTY).some(item => item?.status === 'done');
+      || (pin.items ?? EMPTY).some((/** @type {any} */ item) => item?.status === 'done');
     const directSessionCard = Boolean(!isPublicReview && isAlreadyModified);
     return {
       matrixState,
@@ -394,7 +395,7 @@ export function resolvePinMatrixInteraction({
   const routeMismatch = Boolean(normPinRoute && normCurrentRoute && normPinRoute !== normCurrentRoute);
   const needsRestore = pin.placement === PIN_PLACEMENTS.ELEMENT && (!anchorVisible || routeMismatch);
   const trustPublic = isPublicReview || pin.anchor?.['x-trust-domain'] === 'public';
-  const hasReplayableTrail = Boolean(pin.anchor?.trail?.some(step => step?.replayable === true));
+  const hasReplayableTrail = Boolean(pin.anchor?.trail?.some((/** @type {any} */ step) => step?.replayable === true));
   const canAutoRestore = Boolean(!trustPublic && needsRestore && (pin.anchor || pin.selector));
 
   return {
@@ -423,13 +424,13 @@ export function resolvePinMatrixInteraction({
   };
 }
 
-function pinRouteKey(pin) {
+function pinRouteKey(/** @type {any} */ pin) {
   return normalizeAnchorRouteKey(pin?.route ?? pin?.anchor?.topology?.route ?? pin?.anchor?.route ?? '');
 }
 
-function pinRouteChainKeys(pin, fallbackEntryKey = '') {
-  const keys = [];
-  const pushKey = raw => {
+function pinRouteChainKeys(/** @type {any} */ pin, fallbackEntryKey = '') {
+  const keys = /** @type {any[]} */ ([]);
+  const pushKey = (/** @type {any} */ raw) => {
     const k = normalizeAnchorRouteKey(raw ?? '');
     if (!k) return;
     const exist = keys.indexOf(k);
@@ -444,7 +445,7 @@ function pinRouteChainKeys(pin, fallbackEntryKey = '') {
   return keys;
 }
 
-function isRouteAncestorOfLive(candidateRoute, liveRoute, boardAllCandidates, fallbackEntryRoute = '') {
+function isRouteAncestorOfLive(/** @type {any} */ candidateRoute, /** @type {any} */ liveRoute, /** @type {any} */ boardAllCandidates, fallbackEntryRoute = '') {
   if (!candidateRoute || !liveRoute || candidateRoute === liveRoute) return false;
   for (const item of boardAllCandidates) {
     const chain = pinRouteChainKeys(item?.pin, item?.boardEntryRoute || fallbackEntryRoute);
@@ -464,36 +465,36 @@ function isRouteAncestorOfLive(candidateRoute, liveRoute, boardAllCandidates, fa
   return false;
 }
 
-function isAncestorLayerCandidate(cand, visibleOnBoard, allOnBoard) {
+function isAncestorLayerCandidate(/** @type {any} */ cand, /** @type {any} */ visibleOnBoard, /** @type {any} */ allOnBoard) {
   const pin = cand?.pin;
   const candRoute = pinRouteKey(pin);
   const liveRoute = normalizeAnchorRouteKey(
     cand?.liveRoute
-    ?? visibleOnBoard.find(v => pinRouteKey(v?.pin))?.pin?.route
+    ?? visibleOnBoard.find((/** @type {any} */ v) => pinRouteKey(v?.pin))?.pin?.route
     ?? '',
   );
   if (candRoute && liveRoute && candRoute !== liveRoute) {
     return isRouteAncestorOfLive(candRoute, liveRoute, allOnBoard, cand?.boardEntryRoute ?? '');
   }
   // 同路由弹窗打开时：底层无 overlay 的父层元素被弹窗遮挡，不当作更深层下钻入口
-  const hasVisibleOverlayPin = visibleOnBoard.some(v => Boolean(v?.pin?.anchor?.overlay));
+  const hasVisibleOverlayPin = visibleOnBoard.some((/** @type {any} */ v) => Boolean(v?.pin?.anchor?.overlay));
   if (hasVisibleOverlayPin && !pin?.anchor?.overlay) {
-    const hasReplay = Boolean(pin?.anchor?.trail?.some(step => step?.replayable === true));
+    const hasReplay = Boolean(pin?.anchor?.trail?.some((/** @type {any} */ step) => step?.replayable === true));
     if (!hasReplay) return true;
   }
   return false;
 }
 
-function pinDrillDepth(pin) {
+function pinDrillDepth(/** @type {any} */ pin) {
   const trailLen = Array.isArray(pin?.anchor?.trail) ? pin.anchor.trail.length : 0;
   return trailLen + (pin?.anchor?.topology?.frames?.length ?? 0);
 }
 
-function pinDrillPriority(cand) {
+function pinDrillPriority(/** @type {any} */ cand) {
   // 可跨页或可展开弹窗/深层级的气泡优先作为左上角下钻目标，避免同页滚出视口或失配元素抢占下钻入口
   if (cand?.isCrossRoute) return 0;
   const pin = cand?.pin;
-  const hasDisclosure = Boolean(pin?.anchor?.overlay || pin?.anchor?.trail?.some(step => step?.replayable === true));
+  const hasDisclosure = Boolean(pin?.anchor?.overlay || pin?.anchor?.trail?.some((/** @type {any} */ step) => step?.replayable === true));
   return hasDisclosure ? 1 : 2;
 }
 
@@ -535,9 +536,9 @@ export function aggregateOffscreenBoardEntries(worldCandidates = EMPTY) {
   for (const [boardKey, rawBucket] of offscreenByBoard.entries()) {
     const visOnBoard = visibleByBoard.get(boardKey) ?? EMPTY;
     const allOnBoard = allByBoard.get(boardKey) ?? rawBucket;
-    const bucket = rawBucket.filter(cand => !isAncestorLayerCandidate(cand, visOnBoard, allOnBoard));
+    const bucket = rawBucket.filter((/** @type {any} */ cand) => !isAncestorLayerCandidate(cand, visOnBoard, allOnBoard));
     if (!bucket.length) continue;
-    bucket.sort((a, b) => (pinDrillPriority(a) - pinDrillPriority(b)) || (pinDrillDepth(a.pin) - pinDrillDepth(b.pin)));
+    bucket.sort((/** @type {any} */ a, /** @type {any} */ b) => (pinDrillPriority(a) - pinDrillPriority(b)) || (pinDrillDepth(a.pin) - pinDrillDepth(b.pin)));
     const lead = bucket[0];
     clustered.push({
       id: lead.id,
@@ -551,14 +552,14 @@ export function aggregateOffscreenBoardEntries(worldCandidates = EMPTY) {
       anchorVisible: false,
       isOffscreenCluster: true,
       offscreenCount: bucket.length,
-      offscreenPins: bucket.map(item => item.pin),
+      offscreenPins: bucket.map((/** @type {any} */ item) => item.pin),
     });
   }
   return { visible, clustered };
 }
 
 /** 生成画板左上角跨页/深层聚合气泡的 Hover 引导提示文案。 */
-export function formatOffscreenPinHint({ offscreenCount = 1 } = {}) {
+export function formatOffscreenPinHint(/** @type {any} */ { offscreenCount = 1 } = {}) {
   return offscreenCount > 1
     ? `其他层级还有 ${offscreenCount} 个气泡，点击进入下一层`
     : '气泡在更深层级，点击进入对应页面';
@@ -569,7 +570,7 @@ export function formatOffscreenPinHint({ offscreenCount = 1 } = {}) {
  * - `stepMode: 'single'`：仅下钻 1 层（跳下一跳路由或展开下一层弹窗）即停，绝不跨多层连跳；
  * - `stepMode: 'full'`（默认）：首次下发返回 `{ navigating: true }` 时等待新路由就绪后自动二次回放。
  */
-export async function restoreAnchorWithCrossRouteReplay({
+export async function restoreAnchorWithCrossRouteReplay(/** @type {any} */ {
   bridges,
   boardId,
   anchor,

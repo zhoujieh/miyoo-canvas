@@ -1,12 +1,20 @@
+// @ts-check
 import React, { useState } from 'react';
-import { IconButton, Markdown, StatusDot, Tooltip } from '../ui/controls';
-import { Glyph } from '../ui/icons';
+import { IconButton as RawIconButton, StatusDot as RawStatusDot, Tooltip } from '../ui/controls';
+import { Markdown as RawMarkdown } from '../ui/rich-controls';
+import { Glyph as RawGlyph } from '../ui/icons';
 import { AnimatePresence, MOTION_DURATION, MOTION_EASE, motion, useReducedMotion } from '../ui/motion';
 import { SCOPE_STATUS_LABELS, toDotVariant } from './requirement-board-model.mjs';
 
+const IconButton = /** @type {import('react').ComponentType<any>} */ (RawIconButton);
+const StatusDot = /** @type {import('react').ComponentType<any>} */ (RawStatusDot);
+const Markdown = /** @type {import('react').ComponentType<any>} */ (RawMarkdown);
+const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
+
+/** @param {{ level?: number, id?: string, children?: any }} props */
 function MarkdownHeading({ level, id, children }) {
   const safeLevel = Math.min(6, Math.max(1, Number(level) || 2));
-  const Tag = `h${safeLevel}`;
+  const Tag = /** @type {any} */ (`h${safeLevel}`);
   return (
     <Tag id={id} className="req-board-md-heading" data-level={safeLevel}>
       {children}
@@ -14,14 +22,17 @@ function MarkdownHeading({ level, id, children }) {
   );
 }
 
+/** @param {{ children?: any }} props */
 function MarkdownParagraph({ children }) {
   return <p className="req-board-md-p">{children}</p>;
 }
 
+/** @param {{ children?: any }} props */
 function MarkdownBlockquote({ children }) {
   return <blockquote className="req-board-md-quote">{children}</blockquote>;
 }
 
+/** @param {{ children?: any }} props */
 function MarkdownInlineCode({ children }) {
   return <code className="req-board-md-inline-code">{children}</code>;
 }
@@ -33,11 +44,12 @@ const MARKDOWN_COMPONENTS = Object.freeze({
   inlineCode: MarkdownInlineCode,
 });
 
+/** @param {{ open: boolean, testId: string, children: any }} props */
 function CollapseReveal({ open, testId, children }) {
   const reduced = Boolean(useReducedMotion());
-  const transition = reduced
+  const transition = /** @type {any} */ (reduced
     ? { duration: MOTION_DURATION.reduced }
-    : { duration: open ? MOTION_DURATION.base : MOTION_DURATION.exit, ease: open ? MOTION_EASE.inOut : MOTION_EASE.in };
+    : { duration: open ? MOTION_DURATION.base : MOTION_DURATION.exit, ease: open ? MOTION_EASE.inOut : MOTION_EASE.in });
 
   return (
     <AnimatePresence initial={false}>
@@ -58,6 +70,7 @@ function CollapseReveal({ open, testId, children }) {
   );
 }
 
+/** @param {{ item: any, onLocateBoard?: ((sceneId: string | null, boardId: string | null) => void) | null }} props */
 function ScopeItemCard({ item, onLocateBoard }) {
   const [expanded, setExpanded] = useState(false);
   const statusInfo = item.status ? SCOPE_STATUS_LABELS[item.status] : null;
@@ -120,6 +133,7 @@ function ScopeItemCard({ item, onLocateBoard }) {
 
 /**
  * 需求看板「概览」视图：优先渲染自由 Markdown 正文（保留可选画板快捷定位 scopeItems）；仅存在旧结构化字段时平滑回退渲染。
+ * @param {{ board: any, onLocateBoard?: ((sceneId: string | null, boardId: string | null) => void) | null }} props
  */
 export function RequirementBoardOverview({ board, onLocateBoard }) {
   const [notesExpanded, setNotesExpanded] = useState(false);
@@ -127,9 +141,9 @@ export function RequirementBoardOverview({ board, onLocateBoard }) {
   const markdownText = typeof overview.markdown === 'string' ? overview.markdown.trim() : '';
   const goals = Array.isArray(overview.goals) ? overview.goals : [];
   const scopeItems = Array.isArray(overview.scopeItems) ? overview.scopeItems : [];
-  const linkedScopeItems = scopeItems.filter(item => item.linkedSceneId || item.linkedBoardId);
-  const doneCount = scopeItems.filter(item => item.status === 'done').length;
-  const inProgressCount = scopeItems.filter(item => item.status === 'in-progress').length;
+  const linkedScopeItems = scopeItems.filter((/** @type {any} */ item) => item.linkedSceneId || item.linkedBoardId);
+  const doneCount = scopeItems.filter((/** @type {any} */ item) => item.status === 'done').length;
+  const inProgressCount = scopeItems.filter((/** @type {any} */ item) => item.status === 'in-progress').length;
   const scopeProgressText = `已完成 ${doneCount} / ${scopeItems.length}${inProgressCount > 0 ? ` · 进行中 ${inProgressCount}` : ''}`;
 
   if (markdownText) {
@@ -147,7 +161,7 @@ export function RequirementBoardOverview({ board, onLocateBoard }) {
                 <span className="req-board-section-meta">{linkedScopeItems.length}</span>
               </div>
               <div className="req-board-scope-list req-board-linked-grid" data-linked-count={linkedScopeItems.length}>
-                {linkedScopeItems.map(item => (
+                {linkedScopeItems.map((/** @type {any} */ item) => (
                   <ScopeItemCard key={item.id} item={item} onLocateBoard={onLocateBoard} />
                 ))}
               </div>
@@ -171,7 +185,7 @@ export function RequirementBoardOverview({ board, onLocateBoard }) {
           <section className="req-board-section req-board-goals-panel">
             <h3 className="req-board-section-title">目标</h3>
             <ol className="req-board-goal-list">
-              {goals.map((goal, idx) => (
+              {goals.map((/** @type {string} */ goal, /** @type {number} */ idx) => (
                 <li key={`${idx}-${goal.slice(0, 12)}`} className="req-board-goal-item">
                   <span className="req-board-goal-index" aria-hidden="true">
                     {String(idx + 1).padStart(2, '0')}
@@ -190,7 +204,7 @@ export function RequirementBoardOverview({ board, onLocateBoard }) {
               <span className="req-board-section-meta" data-testid="req-scope-progress">{scopeProgressText}</span>
             </div>
             <div className="req-board-scope-list">
-              {scopeItems.map(item => (
+              {scopeItems.map((/** @type {any} */ item) => (
                 <ScopeItemCard key={item.id} item={item} onLocateBoard={onLocateBoard} />
               ))}
             </div>

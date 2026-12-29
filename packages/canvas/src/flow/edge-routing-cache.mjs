@@ -1,3 +1,4 @@
+// @ts-check
 import {
   createSpatialGridIndex,
   queryAabb,
@@ -23,7 +24,7 @@ import {
 const CLEARANCE = DEFAULT_CLEARANCE;
 const MAX_CACHE_SLOTS = 4;
 
-export function assignChannelLanes(endpoints) {
+export function assignChannelLanes(/** @type {any} */ endpoints) {
   const verticalChannels = new Map();
   for (let i = 0; i < endpoints.length; i++) {
     const ep = endpoints[i];
@@ -41,26 +42,27 @@ export function assignChannelLanes(endpoints) {
   }
   for (const group of verticalChannels.values()) {
     if (group.length <= 1) continue;
-    group.sort((a, b) => (a.start.y - b.start.y) || (a.end.y - b.end.y));
-    const lowX = Math.max(...group.map(ep => Math.min(ep.start.x, ep.end.x))) + 18;
-    const highX = Math.min(...group.map(ep => Math.max(ep.start.x, ep.end.x))) - 18;
+    group.sort((/** @type {any} */ a, /** @type {any} */ b) => (a.start.y - b.start.y) || (a.end.y - b.end.y));
+    const lowX = Math.max(...group.map((/** @type {any} */ ep) => Math.min(ep.start.x, ep.end.x))) + 18;
+    const highX = Math.min(...group.map((/** @type {any} */ ep) => Math.max(ep.start.x, ep.end.x))) - 18;
     const avail = Math.max(0, highX - lowX);
     const step = Math.min(LANE_SPACING, avail / Math.max(1, group.length));
     const center = (lowX + highX) / 2;
     const total = step * (group.length - 1);
-    group.forEach((ep, i) => {
+    group.forEach((/** @type {any} */ ep, /** @type {any} */ i) => {
       ep.midX = roundCoord(clampValue(center - total / 2 + i * step, lowX, highX));
     });
   }
 
   for (const dir of ['top', 'bottom']) {
-    const group = endpoints.filter(ep => ep.corridor === dir);
+    const group = endpoints.filter((/** @type {any} */ ep) => ep.corridor === dir);
     if (group.length <= 1) continue;
-    group.sort((a, b) => {
+    group.sort((/** @type {any} */ a, /** @type {any} */ b) => {
       const spanA = Math.abs((Number.isFinite(a.corridorX2) ? a.corridorX2 : a.end.x) - (Number.isFinite(a.corridorX1) ? a.corridorX1 : a.start.x));
       const spanB = Math.abs((Number.isFinite(b.corridorX2) ? b.corridorX2 : b.end.x) - (Number.isFinite(b.corridorX1) ? b.corridorX1 : b.start.x));
       return spanA - spanB;
     });
+    /** @type {Array<Array<{ minX: number, maxX: number }>>} */
     const lanes = [];
     for (const ep of group) {
       const xA = Number.isFinite(ep.corridorX1) ? ep.corridorX1 : ep.start.x;
@@ -69,7 +71,7 @@ export function assignChannelLanes(endpoints) {
       const maxX = Math.max(xA, xB) + 12;
       let laneIndex = 0;
       while (laneIndex < lanes.length) {
-        if (!lanes[laneIndex].some(span => minX < span.maxX && maxX > span.minX)) break;
+        if (!lanes[laneIndex].some((/** @type {any} */ span) => minX < span.maxX && maxX > span.minX)) break;
         laneIndex += 1;
       }
       lanes[laneIndex] ??= [];
@@ -87,7 +89,7 @@ export function assignChannelLanes(endpoints) {
   }
 }
 
-function edgeCorridorBounds(ep) {
+function edgeCorridorBounds(/** @type {any} */ ep) {
   let minX = Math.min(ep.source.x, ep.target.x, ep.start.x, ep.end.x);
   let maxX = Math.max(ep.source.x + ep.source.w, ep.target.x + ep.target.w, ep.start.x, ep.end.x);
   let minY = Math.min(ep.source.y - TITLE_BAND, ep.target.y - TITLE_BAND, ep.start.y, ep.end.y);
@@ -111,7 +113,7 @@ function edgeCorridorBounds(ep) {
   };
 }
 
-function edgeIntersectsRect(ep, rect, pad) {
+function edgeIntersectsRect(/** @type {any} */ ep, /** @type {any} */ rect, /** @type {any} */ pad) {
   const minX = rect.minX - pad;
   const minY = rect.minY - pad;
   const maxX = rect.maxX + pad;
@@ -130,13 +132,13 @@ function edgeIntersectsRect(ep, rect, pad) {
   return false;
 }
 
-function anchorSignature(lookupAnchor, edgeId) {
+function anchorSignature(/** @type {any} */ lookupAnchor, /** @type {any} */ edgeId) {
   const a = lookupAnchor(edgeId);
   if (!a || a.status !== 'resolved' || !a.rect || !a.viewport) return '';
   return `${a.rect.x},${a.rect.y},${a.rect.w},${a.rect.h}/${a.viewport.w},${a.viewport.h}`;
 }
 
-export function edgesSignature(edges, resolvedAnchors, lookupAnchor) {
+export function edgesSignature(/** @type {any} */ edges, /** @type {any} */ resolvedAnchors, /** @type {any} */ lookupAnchor) {
   const parts = new Array(edges.length);
   for (let i = 0; i < edges.length; i++) {
     const e = edges[i];
@@ -148,7 +150,7 @@ export function edgesSignature(edges, resolvedAnchors, lookupAnchor) {
   return parts.join(';');
 }
 
-function createBoardSnaps(boards) {
+function createBoardSnaps(/** @type {any} */ boards) {
   const snaps = new Map();
   for (let i = 0; i < boards.length; i++) {
     const b = boards[i];
@@ -157,7 +159,7 @@ function createBoardSnaps(boards) {
   return snaps;
 }
 
-function createRoutingCacheState(boards, edges, sig, buildPairDirections) {
+function createRoutingCacheState(/** @type {any} */ boards, /** @type {any} */ edges, /** @type {any} */ sig, /** @type {any} */ buildPairDirections) {
   const indexSnaps = createBoardSnaps(boards);
   const boardIndex = createBoardSpatialIndex(boards);
   const byId = new Map();
@@ -189,7 +191,7 @@ function createRoutingCacheState(boards, edges, sig, buildPairDirections) {
   };
 }
 
-function diffBoardSnaps(boardSnaps, boardCount, boards) {
+function diffBoardSnaps(/** @type {any} */ boardSnaps, /** @type {any} */ boardCount, /** @type {any} */ boards) {
   if (boards.length !== boardCount) return null;
   const moved = [];
   for (let i = 0; i < boards.length; i++) {
@@ -213,7 +215,7 @@ function diffBoardSnaps(boardSnaps, boardCount, boards) {
 
 const routingCache = new Map();
 
-function getCacheSlot(edges, sig) {
+function getCacheSlot(/** @type {any} */ edges, /** @type {any} */ sig) {
   const key = `${edges.length}:${sig.length}`;
   const slot = routingCache.get(key);
   if (slot && slot.sig === sig) {
@@ -224,7 +226,7 @@ function getCacheSlot(edges, sig) {
   return null;
 }
 
-function storeCacheSlot(edges, sig, slot) {
+function storeCacheSlot(/** @type {any} */ edges, /** @type {any} */ sig, /** @type {any} */ slot) {
   const key = `${edges.length}:${sig.length}`;
   routingCache.set(key, slot);
   while (routingCache.size > MAX_CACHE_SLOTS) {
@@ -232,7 +234,7 @@ function storeCacheSlot(edges, sig, slot) {
   }
 }
 
-export function routeAllEdgesCached(boards, edges, resolvedAnchors, moving, helpers) {
+export function routeAllEdgesCached(/** @type {any} */ boards, /** @type {any} */ edges, /** @type {any} */ resolvedAnchors, /** @type {any} */ moving, /** @type {any} */ helpers) {
   const {
     lookupAnchorFrom: lookupFn = lookupAnchorFrom,
     buildPairDirections: pairDirsFn = buildPairDirections,
@@ -243,16 +245,16 @@ export function routeAllEdgesCached(boards, edges, resolvedAnchors, moving, help
     routeEdgeWithContext,
   } = helpers;
 
-  const buildFullPass = cache => {
+  const buildFullPass = (/** @type {any} */ cache) => {
     const ctx = { boards, byId: cache.byId, index: cache.boardIndex };
     const pairCorridorUsed = new Map();
-    const endpoints = edges.map((edge, idx) => computeEndpointItem(
+    const endpoints = edges.map((/** @type {any} */ edge, /** @type {any} */ idx) => computeEndpointItem(
       edge, idx, cache.byId.get(edge.from), cache.byId.get(edge.to),
       ctx, resolvedAnchors, { alignParallel: !moving, pairDirections: cache.pairDirections, pairCorridorUsed },
     ));
     spreadSideBuckets(endpoints, rebuildAnchorLead);
     assignChannelLanes(endpoints);
-    const results = endpoints.map(ep => ({
+    const results = endpoints.map((/** @type {any} */ ep) => ({
       ...ep,
       route: moving
         ? previewEdge({ ...ep, from: ep.edge.from, to: ep.edge.to })
@@ -266,7 +268,7 @@ export function routeAllEdgesCached(boards, edges, resolvedAnchors, moving, help
     }));
     const bboxIndex = createSpatialGridIndex(
       results.map(edgeCorridorBounds),
-      { cellSize: 512, getBounds: b => b },
+      { cellSize: 512, getBounds: (/** @type {any} */ b) => b },
     );
     return {
       boardSnaps: createBoardSnaps(boards),
@@ -276,7 +278,7 @@ export function routeAllEdgesCached(boards, edges, resolvedAnchors, moving, help
     };
   };
 
-  const updateDirtyEdges = (cache, modeState, moved) => {
+  const updateDirtyEdges = (/** @type {any} */ cache, /** @type {any} */ modeState, /** @type {any} */ moved) => {
     const ctx = { boards, byId: cache.byId, index: cache.boardIndex };
     const dirty = new Set();
     const hitPad = CLEARANCE + CORRIDOR_MARGIN;
@@ -360,7 +362,7 @@ export function routeAllEdgesCached(boards, edges, resolvedAnchors, moving, help
     }
 
     const bucketMap = new Map();
-    const pushToBucket = (board, side, item, isSource) => {
+    const pushToBucket = (/** @type {any} */ board, /** @type {any} */ side, /** @type {any} */ item, /** @type {any} */ isSource) => {
       const key = `${board.id}:${side}`;
       if (!touchedBuckets.has(key)) return;
       let list = bucketMap.get(key);
@@ -448,7 +450,7 @@ export function routeAllEdgesCached(boards, edges, resolvedAnchors, moving, help
     return nextOutput;
   };
 
-  const sig = edgesSignature(edges, resolvedAnchors, id => lookupFn(resolvedAnchors, id));
+  const sig = edgesSignature(edges, resolvedAnchors, (/** @type {any} */ id) => lookupFn(resolvedAnchors, id));
   let cache = getCacheSlot(edges, sig);
   const modeKey = moving ? 'previewMode' : 'staticMode';
 

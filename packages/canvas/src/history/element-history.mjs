@@ -1,20 +1,27 @@
+// @ts-check
 import { commitLayoutOrRollback, commitLayoutWithRetry, withDeferredDualWrite } from '../canvas/dual-write.mjs';
 import { sameJson as same } from '../canvas/shared-utils.mjs';
 import { coordinateOf, rectOf } from './footprint.mjs';
 
+/** @param {any} params */
 async function commitAtomicLayout({ afterPatch, beforePatch, layoutEtag, canvasEtag, rollbackBody, patchDocument, getLayoutEtag, failureMessage, rollbackTargetLabel = '画布改动' }) {
   if (!afterPatch || !Object.keys(afterPatch).length) return { ok: true, layoutDiff: null };
-  return commitLayoutOrRollback({
+  return commitLayoutOrRollback(/** @type {any} */ ({
     afterPatch, beforePatch, initialLayoutEtag: layoutEtag, getLayoutEtag,
     rollbackBody, canvasEtag, patchDocument, failureMessage, rollbackTargetLabel,
-  });
+  }));
 }
 
+/**
+ * @param {any} entry
+ * @param {any} data
+ * @param {boolean} [redo]
+ */
 export function planElementHistoryRestore(entry, data, redo = false) {
   if (entry.kind === 'addElement') {
     const id = entry.element?.id;
     if (!id) return { ok: false, reason: 'missing' };
-    const existing = (data.canvas?.elements ?? []).find(item => item?.id === id);
+    const existing = (data.canvas?.elements ?? []).find((/** @type {any} */ item) => item?.id === id);
     const nodes = data.layout?.nodes ?? {};
     if (redo) {
       if (existing) return { ok: false, reason: 'stale' };
@@ -38,7 +45,7 @@ export function planElementHistoryRestore(entry, data, redo = false) {
   }
 
   if (entry.kind === 'updateElement') {
-    const current = (data.canvas?.elements ?? []).find(item => item?.id === entry.id);
+    const current = (data.canvas?.elements ?? []).find((/** @type {any} */ item) => item?.id === entry.id);
     const expected = redo ? entry.before : entry.after;
     if (!current || Object.entries(expected ?? {}).some(([key, value]) => !same(value, current[key] ?? null))) {
       return { ok: false, reason: 'stale' };
@@ -47,7 +54,7 @@ export function planElementHistoryRestore(entry, data, redo = false) {
       const expectedLayout = redo ? entry.layout.before : entry.layout.after;
       const nodes = data.layout?.nodes ?? {};
       for (const [nodeId, expectedPatch] of Object.entries(expectedLayout ?? {})) {
-        const actualRect = rectOf(nodes[nodeId]);
+        const actualRect = /** @type {Record<string, any> | null} */ (rectOf(nodes[nodeId]));
         for (const [dim, val] of Object.entries(expectedPatch ?? {})) {
           if (!same(val ?? null, actualRect?.[dim] ?? null)) {
             return { ok: false, reason: 'stale' };
@@ -71,11 +78,11 @@ export function planElementHistoryRestore(entry, data, redo = false) {
 
   if (entry.kind === 'deleteElements') {
     if (!Array.isArray(entry.elements) || !entry.elements.length) return { ok: false, reason: 'missing' };
-    const elementIds = new Set((data.canvas?.elements ?? []).map(item => item?.id).filter(Boolean));
-    const deletedIds = entry.elements.map(item => item?.item?.id).filter(Boolean);
+    const elementIds = new Set((data.canvas?.elements ?? []).map((/** @type {any} */ item) => item?.id).filter(Boolean));
+    const deletedIds = entry.elements.map((/** @type {any} */ item) => item?.item?.id).filter(Boolean);
     if (redo) {
-      const byId = new Map((data.canvas?.elements ?? []).map(item => [item?.id, item]));
-      if (entry.elements.some(saved => !same(byId.get(saved?.item?.id), saved?.item))) {
+      const byId = new Map((data.canvas?.elements ?? []).map((/** @type {any} */ item) => [item?.id, item]));
+      if (entry.elements.some((/** @type {any} */ saved) => !same(byId.get(saved?.item?.id), saved?.item))) {
         return { ok: false, reason: 'stale' };
       }
       return {
@@ -85,7 +92,7 @@ export function planElementHistoryRestore(entry, data, redo = false) {
         layoutNodes: entry.layout?.after ?? null,
       };
     }
-    if (deletedIds.some(id => elementIds.has(id))) return { ok: false, reason: 'stale' };
+    if (deletedIds.some((/** @type {any} */ id) => elementIds.has(id))) return { ok: false, reason: 'stale' };
     return {
       ok: true,
       canvasBody: { op: 'restoreElements', elements: entry.elements },
@@ -98,11 +105,11 @@ export function planElementHistoryRestore(entry, data, redo = false) {
     const hasScenes = Array.isArray(entry.scenes) && entry.scenes.length > 0;
     const hasElements = Array.isArray(entry.elements) && entry.elements.length > 0;
     if (!hasScenes || !hasElements) return { ok: false, reason: 'missing' };
-    const sceneIds = new Set((data.canvas?.scenes ?? []).map(item => item?.id).filter(Boolean));
-    const linkIds = new Set((data.canvas?.links ?? []).map(item => item?.id).filter(Boolean));
-    const elementIds = new Set((data.canvas?.elements ?? []).map(item => item?.id).filter(Boolean));
-    const deletedSceneIds = entry.scenes.map(item => item?.item?.id).filter(Boolean);
-    const deletedElementIds = entry.elements.map(item => item?.item?.id).filter(Boolean);
+    const sceneIds = new Set((data.canvas?.scenes ?? []).map((/** @type {any} */ item) => item?.id).filter(Boolean));
+    const linkIds = new Set((data.canvas?.links ?? []).map((/** @type {any} */ item) => item?.id).filter(Boolean));
+    const elementIds = new Set((data.canvas?.elements ?? []).map((/** @type {any} */ item) => item?.id).filter(Boolean));
+    const deletedSceneIds = entry.scenes.map((/** @type {any} */ item) => item?.item?.id).filter(Boolean);
+    const deletedElementIds = entry.elements.map((/** @type {any} */ item) => item?.item?.id).filter(Boolean);
     const nodes = data.layout?.nodes ?? {};
     const expectedLayout = redo ? entry.layout?.before : entry.layout?.after;
     for (const [id, expected] of Object.entries(expectedLayout ?? {})) {
@@ -119,26 +126,27 @@ export function planElementHistoryRestore(entry, data, redo = false) {
     };
     const deleteBody = { op: 'deleteMixed', sceneIds: deletedSceneIds, elementIds: deletedElementIds };
     if (redo) {
-      const scenesById = new Map((data.canvas?.scenes ?? []).map(item => [item?.id, item]));
-      const elementsById = new Map((data.canvas?.elements ?? []).map(item => [item?.id, item]));
-      if (entry.scenes.some(saved => !same(scenesById.get(saved?.item?.id), saved?.item))) {
+      const scenesById = new Map((data.canvas?.scenes ?? []).map((/** @type {any} */ item) => [item?.id, item]));
+      const elementsById = new Map((data.canvas?.elements ?? []).map((/** @type {any} */ item) => [item?.id, item]));
+      if (entry.scenes.some((/** @type {any} */ saved) => !same(scenesById.get(saved?.item?.id), saved?.item))) {
         return { ok: false, reason: 'stale' };
       }
-      if (entry.elements.some(saved => !same(elementsById.get(saved?.item?.id), saved?.item))) {
+      if (entry.elements.some((/** @type {any} */ saved) => !same(elementsById.get(saved?.item?.id), saved?.item))) {
         return { ok: false, reason: 'stale' };
       }
       return { ok: true, canvasBody: deleteBody, rollbackCanvasBody: restoreBody, layoutNodes: mixedLayoutNodes };
     }
-    if (deletedSceneIds.some(id => sceneIds.has(id))) return { ok: false, reason: 'stale' };
-    if (deletedElementIds.some(id => elementIds.has(id))) return { ok: false, reason: 'stale' };
-    if ((entry.links ?? []).some(link => linkIds.has(link?.item?.id))) return { ok: false, reason: 'stale' };
-    if ((entry.variants ?? []).some(variant => !sceneIds.has(variant.id))) return { ok: false, reason: 'stale' };
+    if (deletedSceneIds.some((/** @type {any} */ id) => sceneIds.has(id))) return { ok: false, reason: 'stale' };
+    if (deletedElementIds.some((/** @type {any} */ id) => elementIds.has(id))) return { ok: false, reason: 'stale' };
+    if ((entry.links ?? []).some((/** @type {any} */ link) => linkIds.has(link?.item?.id))) return { ok: false, reason: 'stale' };
+    if ((entry.variants ?? []).some((/** @type {any} */ variant) => !sceneIds.has(variant.id))) return { ok: false, reason: 'stale' };
     return { ok: true, canvasBody: restoreBody, rollbackCanvasBody: deleteBody, layoutNodes: mixedLayoutNodes };
   }
 
   return null;
 }
 
+/** @param {any} params */
 export async function executeAddElement({ data, patchDocument, element, rect, order, getLayoutEtag = null }) {
   const index = (data.canvas?.elements ?? []).length;
   const hasLayout = Boolean(rect);
@@ -165,8 +173,9 @@ export async function executeAddElement({ data, patchDocument, element, rect, or
   });
 }
 
+/** @param {any} params */
 export async function executeUpdateElement({ data, patchDocument, id, changes = {}, layoutPatch = null, order, getLayoutEtag = null }) {
-  const current = (data.canvas?.elements ?? []).find(item => item?.id === id);
+  const current = (data.canvas?.elements ?? []).find((/** @type {any} */ item) => item?.id === id);
   if (!current) {
     return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '目标元素不存在。' }] } };
   }
@@ -174,8 +183,10 @@ export async function executeUpdateElement({ data, patchDocument, id, changes = 
   const after = Object.fromEntries(Object.keys(changes).map(key => [key, changes[key] ?? null]));
   const hasCanvasChange = !same(before, after);
 
-  const existingNode = rectOf(data.layout?.nodes?.[id]);
+  const existingNode = /** @type {Record<string, any> | null} */ (rectOf(data.layout?.nodes?.[id]));
+  /** @type {Record<string, any>} */
   const nextLayout = {};
+  /** @type {Record<string, any>} */
   const prevLayout = {};
   if (layoutPatch && typeof layoutPatch === 'object') {
     for (const [key, value] of Object.entries(layoutPatch)) {
@@ -192,6 +203,7 @@ export async function executeUpdateElement({ data, patchDocument, id, changes = 
 
   const hasDualWrite = hasCanvasChange && hasLayoutChange;
   return withDeferredDualWrite(patchDocument, hasDualWrite, async () => {
+    /** @type {any} */
     let result = { ok: true };
     if (hasCanvasChange) {
       result = await patchDocument('canvas', { op: 'updateElement', id, changes }, data.etags?.canvas, hasDualWrite ? { deferRefresh: true } : undefined);
@@ -211,14 +223,14 @@ export async function executeUpdateElement({ data, patchDocument, id, changes = 
             failureMessage: '同步元素布局尺寸失败',
             rollbackTargetLabel: '更新元素内容',
           })
-        : await commitLayoutWithRetry({
+        : await commitLayoutWithRetry(/** @type {any} */ ({
             afterPatch: { [id]: nextLayout },
             beforePatch: { [id]: prevLayout },
             initialEtag: data.etags?.layout,
             getLayoutEtag,
             patchDocument,
             failureMessage: '同步元素布局尺寸失败',
-          });
+          }));
       if (!layoutOutcome.ok) return layoutOutcome;
       layoutDiff = layoutOutcome.layoutDiff;
     }
@@ -229,6 +241,7 @@ export async function executeUpdateElement({ data, patchDocument, id, changes = 
   });
 }
 
+/** @param {any} params */
 export async function executeDeleteElements({ data, patchDocument, ids, order, getLayoutEtag = null }) {
   const uniqueIds = [...new Set((ids ?? []).filter(Boolean))];
   if (!uniqueIds.length) {
@@ -236,12 +249,14 @@ export async function executeDeleteElements({ data, patchDocument, ids, order, g
   }
   const idSet = new Set(uniqueIds);
   const elements = (data.canvas?.elements ?? [])
-    .map((item, index) => ({ item, index }))
-    .filter(({ item }) => idSet.has(item?.id));
+    .map((/** @type {any} */ item, /** @type {number} */ index) => ({ item, index }))
+    .filter((/** @type {any} */ { item }) => idSet.has(item?.id));
   if (!elements.length) {
     return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '找不到可删除的元素。' }] } };
   }
+  /** @type {Record<string, any>} */
   const beforeNodes = {};
+  /** @type {Record<string, any>} */
   const afterNodes = {};
   const existingNodes = data.layout?.nodes ?? {};
   for (const { item } of elements) {
@@ -253,7 +268,7 @@ export async function executeDeleteElements({ data, patchDocument, ids, order, g
   }
   const hasLayout = Object.keys(afterNodes).length > 0;
   return withDeferredDualWrite(patchDocument, hasLayout, async () => {
-    const result = await patchDocument('canvas', { op: 'deleteElements', ids: elements.map(e => e.item.id) }, data.etags?.canvas, hasLayout ? { deferRefresh: true } : undefined);
+    const result = await patchDocument('canvas', { op: 'deleteElements', ids: elements.map((/** @type {any} */ e) => e.item.id) }, data.etags?.canvas, hasLayout ? { deferRefresh: true } : undefined);
     if (!result?.ok) return { ok: false, result };
     const layoutOutcome = await commitAtomicLayout({
       afterPatch: afterNodes,
@@ -271,6 +286,7 @@ export async function executeDeleteElements({ data, patchDocument, ids, order, g
   });
 }
 
+/** @param {any} params */
 export async function executeDeleteMixed({ data, patchDocument, sceneIds, elementIds, order, getLayoutEtag = null }) {
   const uniqueSceneIds = [...new Set((sceneIds ?? []).filter(Boolean))];
   const uniqueElementIds = [...new Set((elementIds ?? []).filter(Boolean))];
@@ -284,23 +300,25 @@ export async function executeDeleteMixed({ data, patchDocument, sceneIds, elemen
   const elementIdSet = new Set(uniqueElementIds);
 
   const scenes = (beforeCanvas.scenes ?? [])
-    .map((item, index) => ({ item, index }))
-    .filter(({ item }) => sceneIdSet.has(item?.id));
+    .map((/** @type {any} */ item, /** @type {number} */ index) => ({ item, index }))
+    .filter((/** @type {any} */ { item }) => sceneIdSet.has(item?.id));
   const elements = (beforeCanvas.elements ?? [])
-    .map((item, index) => ({ item, index }))
-    .filter(({ item }) => elementIdSet.has(item?.id));
+    .map((/** @type {any} */ item, /** @type {number} */ index) => ({ item, index }))
+    .filter((/** @type {any} */ { item }) => elementIdSet.has(item?.id));
   if (!scenes.length || !elements.length) {
     return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '找不到可删除的画板或自由元素。' }] } };
   }
 
   const links = (beforeCanvas.links ?? [])
-    .map((item, index) => ({ item, index }))
-    .filter(({ item }) => sceneIdSet.has(item?.from) || sceneIdSet.has(item?.to));
+    .map((/** @type {any} */ item, /** @type {number} */ index) => ({ item, index }))
+    .filter((/** @type {any} */ { item }) => sceneIdSet.has(item?.from) || sceneIdSet.has(item?.to));
   const variants = (beforeCanvas.scenes ?? [])
-    .filter(item => item && !sceneIdSet.has(item.id) && sceneIdSet.has(item.variantOf))
-    .map(item => ({ id: item.id, variantOf: item.variantOf }));
+    .filter((/** @type {any} */ item) => item && !sceneIdSet.has(item.id) && sceneIdSet.has(item.variantOf))
+    .map((/** @type {any} */ item) => ({ id: item.id, variantOf: item.variantOf }));
 
+  /** @type {Record<string, any>} */
   const beforeNodes = {};
+  /** @type {Record<string, any>} */
   const afterNodes = {};
   const existingNodes = beforeLayout?.nodes ?? {};
   for (const { item } of scenes) {
@@ -318,8 +336,8 @@ export async function executeDeleteMixed({ data, patchDocument, sceneIds, elemen
     try {
       result = await patchDocument('canvas', {
         op: 'deleteMixed',
-        sceneIds: scenes.map(entry => entry.item.id),
-        elementIds: elements.map(entry => entry.item.id),
+        sceneIds: scenes.map((/** @type {any} */ entry) => entry.item.id),
+        elementIds: elements.map((/** @type {any} */ entry) => entry.item.id),
       }, data.etags?.canvas, hasLayout ? { deferRefresh: true } : undefined);
     } catch {
       return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '无法删除选中内容，请检查画板服务连接。' }] } };

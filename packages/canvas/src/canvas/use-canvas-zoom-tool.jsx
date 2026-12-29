@@ -1,3 +1,4 @@
+// @ts-check
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { openLayer } from '../review/review-tools';
 import { animateCamera } from '../ui/motion';
@@ -17,7 +18,7 @@ import {
  * Figma 原生 `Z` 键框选放大 / 单击定点缩放交互 hook：
  * 负责 Z 键短按持续态与按住临时态（Spring-loaded）、Alt/Option 缩小镜切换、画板 iframe 快捷键透传与拖拽选框缩放动画。
  */
-export function useCanvasZoomTool({
+export function useCanvasZoomTool(/** @type {any} */ {
   active,
   mode,
   onMode,
@@ -31,11 +32,11 @@ export function useCanvasZoomTool({
   setHostPick,
   stopCamera,
 }) {
-  const [zoomBox, setZoomBox] = useState(null);
+  const [zoomBox, setZoomBox] = useState(/** @type {any} */ (null));
   const [zoomOutMod, setZoomOutMod] = useState(false);
-  const sessionRef = useRef(null);
+  const sessionRef = useRef(/** @type {any} */ (null));
   if (!sessionRef.current) sessionRef.current = createZoomKeySession();
-  const stateRef = useRef(null);
+  const stateRef = useRef(/** @type {any} */ (null));
   stateRef.current = {
     active, mode, onMode, area, adapter, behavior, clusterZoom, gesture,
     isFreeTextEditingRef, suppressBoardClick, setHostPick, stopCamera,
@@ -61,7 +62,7 @@ export function useCanvasZoomTool({
     }
   }, [active, mode, gesture]);
 
-  const handleKeyDown = useCallback(event => {
+  const handleKeyDown = useCallback((/** @type {any} */ event) => {
     const s = stateRef.current;
     if (s.mode === 'zoom' && (event.key === 'Alt' || event.altKey)) setZoomOutMod(true);
     if (!isZoomToolKeyDown(event) || s.isFreeTextEditingRef.current || openLayer()) return false;
@@ -73,7 +74,7 @@ export function useCanvasZoomTool({
     return true;
   }, []);
 
-  const handleKeyUp = useCallback(event => {
+  const handleKeyUp = useCallback((/** @type {any} */ event) => {
     const s = stateRef.current;
     if (event.key === 'Alt' || !event.altKey) setZoomOutMod(false);
     if (isZoomToolKeyUp(event) && sessionRef.current.onKeyUp({ mode: s.mode }).exitToPreview) {
@@ -101,7 +102,7 @@ export function useCanvasZoomTool({
     sessionRef.current.reset();
   }, []);
 
-  const handlePointerDown = useCallback((event, space) => {
+  const handlePointerDown = useCallback((/** @type {any} */ event, /** @type {any} */ space) => {
     const s = stateRef.current;
     if (s.mode !== 'zoom' || space) return false;
     if (!event.isPrimary || event.button !== 0 || event.target.closest('[data-canvas-controls]')) return true;
@@ -117,7 +118,7 @@ export function useCanvasZoomTool({
     return true;
   }, []);
 
-  const handlePointerMove = useCallback(event => {
+  const handlePointerMove = useCallback((/** @type {any} */ event) => {
     const s = stateRef.current;
     if (s.mode === 'zoom') setZoomOutMod(Boolean(event.altKey));
     const previous = s.gesture.current;
@@ -132,7 +133,7 @@ export function useCanvasZoomTool({
     return true;
   }, []);
 
-  const handlePointerEnd = useCallback((previous, event, options = {}) => {
+  const handlePointerEnd = useCallback((/** @type {any} */ previous, /** @type {any} */ event, /** @type {any} */ options = {}) => {
     const s = stateRef.current;
     setZoomBox(null);
     const rect = s.area.current.getBoundingClientRect();

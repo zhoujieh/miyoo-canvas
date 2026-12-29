@@ -1,3 +1,4 @@
+// @ts-check
 export {
   CHANGE_STATUS,
   UNIFIED_CHANGE_STATE,

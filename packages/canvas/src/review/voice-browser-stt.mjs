@@ -1,3 +1,4 @@
+// @ts-check
 import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
 import { decodeAudioBlobToPcm16k } from './voice-audio.mjs';
 
@@ -15,7 +16,7 @@ export const INITIAL_BROWSER_STT_STATUS = Object.freeze({
   error: '',
 });
 
-export function normalizeBrowserSttStatus(raw) {
+export function normalizeBrowserSttStatus(/** @type {any} */ raw) {
   if (!raw || typeof raw !== 'object' || raw.enabled === false) {
     return INITIAL_BROWSER_STT_STATUS;
   }
@@ -36,18 +37,18 @@ export function normalizeBrowserSttStatus(raw) {
   };
 }
 
-export function formatBrowserSttSize(bytes) {
+export function formatBrowserSttSize(/** @type {any} */ bytes) {
   if (!Number.isFinite(bytes) || bytes <= 0) return '240 MB';
   const mb = Math.round(bytes / (1024 * 1024));
   return `${Math.max(1, mb)} MB`;
 }
 
-export function computeBrowserSttPercent(status) {
+export function computeBrowserSttPercent(/** @type {any} */ status) {
   if (!status || !status.totalBytes) return 0;
   return Math.max(0, Math.min(100, Math.round((status.downloadedBytes / status.totalBytes) * 100)));
 }
 
-export function describeBrowserSttStatus(status) {
+export function describeBrowserSttStatus(/** @type {any} */ status) {
   const state = status?.state || 'not_installed';
   const sizeText = formatBrowserSttSize(status?.totalBytes);
   if (state === 'downloading') {
@@ -63,7 +64,7 @@ export function describeBrowserSttStatus(status) {
   return { detail: `约 ${sizeText}（仅首次）`, actionLabel: '下载', actionKind: 'download' };
 }
 
-async function requestBrowserSttApi(subpath, { method = 'GET', fetchImpl = fetch, doc, signal } = {}) {
+async function requestBrowserSttApi(/** @type {any} */ subpath, /** @type {any} */ { method = 'GET', fetchImpl = fetch, doc, signal } = {}) {
   const res = await fetchImpl(projectUrl(subpath), {
     method,
     headers: withPageTokenHeaders({}, doc),
@@ -82,19 +83,19 @@ async function requestBrowserSttApi(subpath, { method = 'GET', fetchImpl = fetch
   return normalizeBrowserSttStatus(await res.json());
 }
 
-export function fetchBrowserSttStatus(opts) {
+export function fetchBrowserSttStatus(/** @type {any} */ opts) {
   return requestBrowserSttApi('/api/voice/stt-browser/status', { ...opts, method: 'GET' });
 }
 
-export function startBrowserSttDownload(opts) {
+export function startBrowserSttDownload(/** @type {any} */ opts) {
   return requestBrowserSttApi('/api/voice/stt-browser/download', { ...opts, method: 'POST' });
 }
 
-export function cancelBrowserSttDownload(opts) {
+export function cancelBrowserSttDownload(/** @type {any} */ opts) {
   return requestBrowserSttApi('/api/voice/stt-browser/cancel', { ...opts, method: 'POST' });
 }
 
-export function clearBrowserSttCache(opts) {
+export function clearBrowserSttCache(/** @type {any} */ opts) {
   return requestBrowserSttApi('/api/voice/stt-browser/cache', { ...opts, method: 'DELETE' });
 }
 
@@ -104,7 +105,7 @@ export function clearBrowserSttCache(opts) {
  * - 空闲 3 分钟自动 terminate 释放内存，下次录音按需重建；
  * - 支持 AbortSignal 随时中止推理并回收 Worker。
  */
-export function createBrowserSttClient({
+export function createBrowserSttClient(/** @type {any} */ {
   workerFactory = () => new Worker(BROWSER_STT_WORKER_URL, { type: 'module' }),
   decodeAudio = decodeAudioBlobToPcm16k,
   idleTimeoutMs = BROWSER_STT_IDLE_TTL_MS,
@@ -112,10 +113,10 @@ export function createBrowserSttClient({
   setTimeoutImpl = globalThis.setTimeout?.bind(globalThis),
   clearTimeoutImpl = globalThis.clearTimeout?.bind(globalThis),
 } = {}) {
-  let worker = null;
-  let idleTimer = null;
+  let worker = /** @type {any} */ (null);
+  let idleTimer = /** @type {any} */ (null);
   let nextReqId = 1;
-  let pending = null;
+  let pending = /** @type {any} */ (null);
 
   function clearIdleTimer() {
     if (idleTimer !== null) {
@@ -149,7 +150,7 @@ export function createBrowserSttClient({
   function ensureWorker() {
     if (worker) return worker;
     const instance = workerFactory();
-    instance.onmessage = event => {
+    instance.onmessage = (/** @type {any} */ event) => {
       const msg = event?.data;
       if (!msg || !pending || msg.id !== pending.id) return;
       const current = pending;
@@ -162,7 +163,7 @@ export function createBrowserSttClient({
         current.reject(new Error(msg.message || '浏览器离线转写失败'));
       }
     };
-    instance.onerror = event => {
+    instance.onerror = (/** @type {any} */ event) => {
       const current = pending;
       pending = null;
       terminateWorker();
@@ -175,7 +176,7 @@ export function createBrowserSttClient({
     return worker;
   }
 
-  async function transcribe(audioBlob, {
+  async function transcribe(/** @type {any} */ audioBlob, /** @type {any} */ {
     assetBaseUrl = projectUrl('/api/voice/stt-browser/asset/'),
     language = 'auto',
     signal,
@@ -198,7 +199,7 @@ export function createBrowserSttClient({
     nextReqId += 1;
 
     return await new Promise((resolve, reject) => {
-      let timeoutTimer = null;
+      let timeoutTimer = /** @type {any} */ (null);
       const cleanup = () => {
         signal?.removeEventListener?.('abort', onAbort);
         if (timeoutTimer !== null) {
@@ -265,7 +266,7 @@ export function createBrowserSttClient({
 /**
  * 跨组件共享的离线语音模型状态 Store（供全局设置与语音评论链路同步状态与轮询进度）。
  */
-export function createBrowserSttStore({
+export function createBrowserSttStore(/** @type {any} */ {
   fetchStatus = fetchBrowserSttStatus,
   startDownload = startBrowserSttDownload,
   cancelDownload = cancelBrowserSttDownload,
@@ -274,8 +275,8 @@ export function createBrowserSttStore({
   setIntervalImpl = globalThis.setInterval?.bind(globalThis),
   clearIntervalImpl = globalThis.clearInterval?.bind(globalThis),
 } = {}) {
-  let snapshot = INITIAL_BROWSER_STT_STATUS;
-  let pollTimer = null;
+  /** @type {any} */ let snapshot = INITIAL_BROWSER_STT_STATUS;
+  let pollTimer = /** @type {any} */ (null);
   let pollInFlight = false;
   const listeners = new Set();
 
@@ -302,13 +303,13 @@ export function createBrowserSttStore({
       if (pollInFlight) return;
       pollInFlight = true;
       void fetchStatus()
-        .then(next => setSnapshot(next))
-        .catch(() => {})
+        .then((/** @type {any} */ next) => setSnapshot(next))
+        .catch((/** @type {unknown} */ err) => { console.debug?.("[voice-stt]", err); })
         .finally(() => { pollInFlight = false; });
     }, pollIntervalMs) ?? null;
   }
 
-  function setSnapshot(raw) {
+  function setSnapshot(/** @type {any} */ raw) {
     const next = normalizeBrowserSttStatus(raw);
     if (
       next.enabled === snapshot.enabled
@@ -347,7 +348,7 @@ export function createBrowserSttStore({
     return setSnapshot(next);
   }
 
-  function subscribe(listener) {
+  function subscribe(/** @type {any} */ listener) {
     listeners.add(listener);
     return () => {
       listeners.delete(listener);

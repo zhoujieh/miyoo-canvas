@@ -1,4 +1,5 @@
-import React from 'react';
+// @ts-check
+import React, { Suspense, lazy } from 'react';
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
 import { resolveChangeItemLocateAction } from '../agents/use-companion-workspace';
 import { hasOfflineSurfaceUiTree } from '../canvas/board-selection.mjs';
@@ -8,10 +9,16 @@ import { measureViewport } from './viewport-insets.mjs';
 import { computeElementLocatePan } from './scene-navigation-model.mjs';
 import { filterRemainingPendingStyleItems } from './board-refresh-model.mjs';
 import { styleItemOnOtherPage } from '../inspector/change-sheet-model.mjs';
-import { UnifiedChangeSheet } from '../inspector/unified-change-sheet';
-import { Presence } from '../ui/motion';
+import { Presence as RawPresence } from '../ui/motion';
 
+const UnifiedChangeSheet = /** @type {import('react').ComponentType<any>} */ (
+  lazy(() => import('../inspector/unified-change-sheet').then(m => ({ default: m.UnifiedChangeSheet })))
+);
+const Presence = /** @type {import('react').ComponentType<any>} */ (RawPresence);
+
+/** @param {{ review: any, changeSheet: any, changeItemsByAnnotationId: Map<string, any>, clearSelectedChangeItem: () => any }} params */
 export function createWorkspaceNoteHandlers({ review, changeSheet, changeItemsByAnnotationId, clearSelectedChangeItem }) {
+  /** @param {string | null | undefined} annotationId */
   function clearAnnotationHighlights(annotationId) {
     if (!annotationId) return;
     if (review.active === annotationId) review.closeActive();
@@ -19,13 +26,15 @@ export function createWorkspaceNoteHandlers({ review, changeSheet, changeItemsBy
     if (review.rowHighlight === annotationId) review.setRowHighlight(null);
   }
 
+  /** @param {string} id */
   async function handleVerifyItem(id) {
-    const target = changeSheet.state.items.find(entry => entry.id === id);
+    const target = changeSheet.state.items.find((/** @type {any} */ entry) => entry.id === id);
     const ok = await changeSheet.verifyItem(id);
     if (ok) clearAnnotationHighlights(target?.annotationId);
     return ok;
   }
 
+  /** @param {any} note */
   async function handleVerifyNote(note) {
     const item = changeItemsByAnnotationId.get(note?.id);
     if (!item) return false;
@@ -35,6 +44,7 @@ export function createWorkspaceNoteHandlers({ review, changeSheet, changeItemsBy
     return ok;
   }
 
+  /** @param {any} note */
   async function handleCompleteNote(note) {
     const item = changeItemsByAnnotationId.get(note?.id);
     if (!item) return Boolean(await review.resolveComment(note?.id));
@@ -47,11 +57,13 @@ export function createWorkspaceNoteHandlers({ review, changeSheet, changeItemsBy
   return { handleVerifyItem, handleVerifyNote, handleCompleteNote };
 }
 
+/** @param {any} board */
 function hasLiveMiniappIframeSource(board) {
   return board?.source?.kind === 'miniapp'
     && Boolean(board.source.url || (board.source.service && board.source.path));
 }
 
+/** @param {any} session @param {any} item */
 function findOfflineSurfaceStyleNode(session, item) {
   const nodes = session?.tree?.nodes;
   if (!Array.isArray(nodes) || !nodes.length) return null;
@@ -81,6 +93,7 @@ function findOfflineSurfaceStyleNode(session, item) {
   return null;
 }
 
+/** @param {any} item @param {any} ctx */
 export async function locateWorkspaceChangeItem(item, {
   locating,
   changeSheet,
@@ -130,7 +143,7 @@ export async function locateWorkspaceChangeItem(item, {
   if (item.kind === 'style' && mode === 'comment') changeMode('preview');
   if (drawerLayout && item.kind === 'comment') changeSheet.setOpen(false);
   if (item.kind === 'comment') {
-    const note = review.stored.find(entry => entry.id === item.annotationId);
+    const note = review.stored.find((/** @type {any} */ entry) => entry.id === item.annotationId);
     if (!note) return missing();
     const result = await review.open(note, true, locateBoard);
     if (!result?.ok || !result.located) missing();
@@ -147,7 +160,7 @@ export async function locateWorkspaceChangeItem(item, {
   const locateOfflineSurface = async () => {
     setSelectedIds?.([item.sceneId]);
     const viewport = targetBoard?.device ? { w: targetBoard.device.w, h: targetBoard.device.h } : null;
-    const session = createSurfaceTreeSession(targetBoard, { viewport });
+    const session = createSurfaceTreeSession(targetBoard, /** @type {any} */ ({ viewport }));
     if (!session) return missing();
     if (item.route && item.route !== '/' && styleItemOnOtherPage(item, session.route)) {
       changeSheet.markOtherPage(item.id, true);
@@ -155,11 +168,11 @@ export async function locateWorkspaceChangeItem(item, {
     }
     const matchedNode = findOfflineSurfaceStyleNode(session, item);
     if (!matchedNode) return missing();
-    const payload = buildSurfaceNodePayload(session, matchedNode, {
+    const payload = buildSurfaceNodePayload(session, matchedNode, /** @type {any} */ ({
       boardId: targetBoard.id,
       sceneTitle: targetBoard.title,
       route: session.route,
-    });
+    }));
     if (!payload) return missing();
     const pickSurfaceNode = onPickSurfaceNode ?? styles?.selectSurfaceNode;
     pickSurfaceNode?.(targetBoard, payload, { enterEdit: !drawerLayout });
@@ -169,8 +182,9 @@ export async function locateWorkspaceChangeItem(item, {
       const escapedId = typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(item.sceneId) : item.sceneId;
       const content = document.querySelector?.(`[data-board="${escapedId}"] .device-content`);
       const rect = content?.getBoundingClientRect?.();
-      if (rect) {
-        const { bounds } = measureViewport(content.closest?.('.canvas-plane'));
+      const plane = content?.closest?.('.canvas-plane');
+      if (rect && plane) {
+        const { bounds } = measureViewport(plane);
         const sheet = document.getElementById?.('unified-change-sheet-popover');
         if (drawerLayout && sheet) bounds.bottom = Math.min(bounds.bottom, sheet.getBoundingClientRect().top);
         const { dx, dy } = computeElementLocatePan({
@@ -200,16 +214,22 @@ export async function locateWorkspaceChangeItem(item, {
     changeSheet.markOtherPage(item.id, true);
     return;
   }
-  const found = await targetFrame.request(BRIDGE_COMMANDS.SELECT_ELEMENT, { selector: item.selector }).catch(() => null);
+  let found = null;
+  try {
+    found = await targetFrame.request(BRIDGE_COMMANDS.SELECT_ELEMENT, { selector: item.selector });
+  } catch {
+    found = null;
+  }
   if (!found) return missing();
   if (mode === 'edit' && !drawerLayout) styles.locate({ sceneId: item.sceneId, route: item.route || '/' }, item);
   await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   if (request !== locating.current) return;
   const content = document.querySelector(`[data-board="${CSS.escape(item.sceneId)}"] .device-content`);
   const rect = content?.getBoundingClientRect();
+  const plane = content?.closest('.canvas-plane');
   const viewport = targetFrame.state?.viewport;
-  if (!rect || !found.rect || !viewport) return;
-  const { bounds } = measureViewport(content.closest('.canvas-plane'));
+  if (!rect || !plane || !found.rect || !viewport) return;
+  const { bounds } = measureViewport(plane);
   const sheet = document.getElementById('unified-change-sheet-popover');
   if (drawerLayout && sheet) bounds.bottom = Math.min(bounds.bottom, sheet.getBoundingClientRect().top);
   const { dx, dy } = computeElementLocatePan({
@@ -221,6 +241,7 @@ export async function locateWorkspaceChangeItem(item, {
   if (dx || dy) cameraControlRef.current?.pan(dx, dy);
 }
 
+/** @param {any} props */
 export function WorkspaceChangeSheetContent({
   styles,
   review,
@@ -247,8 +268,9 @@ export function WorkspaceChangeSheetContent({
   onClose,
 }) {
   return (
-    <UnifiedChangeSheet
-      styles={styles}
+    <Suspense fallback={null}>
+      <UnifiedChangeSheet
+        styles={styles}
       review={review}
       narrow={narrow}
       embedded={embedded}
@@ -267,18 +289,18 @@ export function WorkspaceChangeSheetContent({
       currentGroupId={current.id}
       currentGroupTitle={current.title}
       storage={storage}
-      onLaunched={res => { handleLaunchedSession(res, selected); void changeSheet.refresh(); }}
+      onLaunched={(/** @type {any} */ res) => { handleLaunchedSession(res, selected); void changeSheet.refresh(); }}
       onClose={onClose ?? (() => { clearSelectedChangeItem(); setPendingTargetPick(null); changeSheet.setOpen(false); })}
-      onLocateItem={item => void handleLocateChangeItem(item)}
+      onLocateItem={(/** @type {any} */ item) => void handleLocateChangeItem(item)}
       onDeselectItem={clearSelectedChangeItem}
       onNotifyAgent={handleNotifyAgent}
-      onRecallItems={id => changeSheet.recallItems([id])}
-      onRetryBatch={batchId => void changeSheet.retryBatch(batchId)}
-      onSupersedeBatch={batchId => void changeSheet.supersedeBatch(batchId)}
+      onRecallItems={(/** @type {string} */ id) => changeSheet.recallItems([id])}
+      onRetryBatch={(/** @type {string} */ batchId) => void changeSheet.retryBatch(batchId)}
+      onSupersedeBatch={(/** @type {string} */ batchId) => void changeSheet.supersedeBatch(batchId)}
       onRefreshCurrentPage={handleRefreshCurrentPage}
-      onVerifyItem={id => void handleVerifyItem(id)}
-      onMarkHandled={id => void changeSheet.markHandled([id])}
-      onCompleteItem={async item => {
+      onVerifyItem={(/** @type {string} */ id) => void handleVerifyItem(id)}
+      onMarkHandled={(/** @type {string} */ id) => void changeSheet.markHandled([id])}
+      onCompleteItem={async (/** @type {any} */ item) => {
         if (changeSheet.state.selectedItemId === item.id) clearSelectedChangeItem();
         const ok = await changeSheet.completeItem(item.id);
         if (ok && item.kind === 'style' && item.sceneId) {
@@ -289,8 +311,8 @@ export function WorkspaceChangeSheetContent({
           styles.pruneDeliveredForScene?.(item.sceneId, remaining);
         }
       }}
-      onAddFollowUpReply={(item, text) => changeSheet.addFollowUpReply(item, text, review.authorProfile)}
-      onDeleteStyleItem={async item => {
+      onAddFollowUpReply={(/** @type {any} */ item, /** @type {string} */ text) => changeSheet.addFollowUpReply(item, text, review.authorProfile)}
+      onDeleteStyleItem={async (/** @type {any} */ item) => {
         if (changeSheet.state.selectedItemId === item.id) clearSelectedChangeItem();
         const allowDelivered = Boolean((item.deliveredRevision ?? 0) > 0 || item.status !== 'pending');
         const ok = await changeSheet.deleteStyleItem(item.id, { allowDelivered });
@@ -303,7 +325,7 @@ export function WorkspaceChangeSheetContent({
           styles.pruneDeliveredForScene?.(item.sceneId, remaining, { preserveDeleteHistory: !allowDelivered });
         }
       }}
-      onDeleteCommentItem={item => {
+      onDeleteCommentItem={(/** @type {any} */ item) => {
         if (changeSheet.state.selectedItemId === item.id) clearSelectedChangeItem();
         review.requestDelete({ id: item.annotationId });
       }}
@@ -312,9 +334,11 @@ export function WorkspaceChangeSheetContent({
       onUploadAuthorAvatar={review.uploadAuthorAvatar}
       onResetAuthorAvatar={review.resetAuthorAvatar}
     />
+    </Suspense>
   );
 }
 
+/** @param {any} props */
 export function WorkspaceChangeSheetLayer({ show, ...props }) {
   return (
     <Presence show={show} motion="sheet" className="change-sheet-popover-layer">

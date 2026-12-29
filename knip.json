@@ -38,6 +38,7 @@
     },
     "packages/canvas": {
       "entry": [
+        "src/app-entry.jsx",
         "src/workspace.jsx",
         "src/review/voice-browser-stt-worker.mjs",
         "check-verbatim.mjs",

@@ -1,3 +1,4 @@
+// @ts-check
 import { computeCanonicalAnchorId, deriveBoardPointFromAnchor, normalizeAnchorRouteKey } from '@miyoo/schema/element-anchor';
 import { stylePropertyLabel } from '../inspector/style-handoff-model.mjs';
 import { resolveCropRefUrl } from './anchor-crop-uploader.mjs';
@@ -31,7 +32,7 @@ export const PIN_PLACEMENTS = Object.freeze({
  * - 等你拍板（`needs-you`）或无画板承接的场景级画布气泡正在干活时：显示带真实 `status` 的 `MiyooAvatar`；
  * - AI 干完活重新显现（`awaiting_verify`）及常态/草稿气泡：按原样显示圆形用户头像（`mode: 'avatar'`），不额外切 IP 图标。
  */
-export function derivePinVisualState(pin, { hasPendingAsk = false } = {}) {
+export function derivePinVisualState(/** @type {any} */ pin, /** @type {any} */ { hasPendingAsk = false } = {}) {
   if (!pin) return { mode: 'avatar', status: null };
   if (hasPendingAsk || pin.hasPendingAsk) {
     return { mode: 'avatar-ip', status: 'needs-you' };
@@ -54,7 +55,7 @@ const HIDDEN_ITEM_STATUSES = new Set([
   'verified', 'resolved', 'deleted', 'removed', 'archived', 'dismissed', 'cancelled', 'superseded',
 ]);
 
-function isVisiblePinItem(item) {
+function isVisiblePinItem(/** @type {any} */ item) {
   if (!item || typeof item !== 'object') return false;
   if (item.removedFromSource || item.legacyResolved) return false;
   if (item.anchorState && ORPHAN_ANCHOR_STATES.has(item.anchorState)) return false;
@@ -62,7 +63,7 @@ function isVisiblePinItem(item) {
   return item.kind === 'comment' || item.kind === 'style' || item.kind === 'prompt';
 }
 
-function hasReadablePinContent(item) {
+function hasReadablePinContent(/** @type {any} */ item) {
   if (!item || typeof item !== 'object') return false;
   if (typeof item.text === 'string' && item.text.trim().length > 0) return true;
   if (typeof item.summary === 'string' && item.summary.trim().length > 0) return true;
@@ -73,11 +74,11 @@ function hasReadablePinContent(item) {
   return false;
 }
 
-function hasNormalizedBoardPoint(pt) {
+function hasNormalizedBoardPoint(/** @type {any} */ pt) {
   return Boolean(pt && pt.space !== 'world' && Number.isFinite(pt.x) && Number.isFinite(pt.y));
 }
 
-export function hasConcreteElementTarget(item) {
+export function hasConcreteElementTarget(/** @type {any} */ item) {
   if (!item || typeof item !== 'object') return false;
   return Boolean(
     (typeof item.selector === 'string' && item.selector.trim())
@@ -89,11 +90,11 @@ export function hasConcreteElementTarget(item) {
   );
 }
 
-function resolveItemOwnerId(item) {
+function resolveItemOwnerId(/** @type {any} */ item) {
   return item?.sceneId ?? item?.boardId ?? item?.anchor?.topology?.boardId ?? null;
 }
 
-export function resolveItemWorldPoint(item) {
+export function resolveItemWorldPoint(/** @type {any} */ item) {
   if (!item || typeof item !== 'object') return null;
   const wp = item.worldPoint ?? item.anchor?.worldPoint ?? item.anchor?.element?.worldPoint ?? null;
   if (wp && Number.isFinite(wp.x) && Number.isFinite(wp.y)) {
@@ -108,7 +109,7 @@ export function resolveItemWorldPoint(item) {
   return null;
 }
 
-export function resolvePinPlacement(item, sectionIds = null, sceneGroupIds = null) {
+export function resolvePinPlacement(/** @type {any} */ item, /** @type {any} */ sectionIds = null, /** @type {any} */ sceneGroupIds = null) {
   if (!item) return PIN_PLACEMENTS.BOARD;
   const ownerId = resolveItemOwnerId(item);
   if (item.targetType === 'section' || (sectionIds && ownerId && sectionIds.has(ownerId))) {
@@ -124,7 +125,7 @@ export function resolvePinPlacement(item, sectionIds = null, sceneGroupIds = nul
   return PIN_PLACEMENTS.BOARD;
 }
 
-export function resolvePinAnchorKey(item, placement = null) {
+export function resolvePinAnchorKey(/** @type {any} */ item, /** @type {any} */ placement = null) {
   const effectivePlacement = placement ?? resolvePinPlacement(item);
   const ownerId = resolveItemOwnerId(item) || 'unknown';
   if (effectivePlacement === PIN_PLACEMENTS.SECTION) {
@@ -135,8 +136,8 @@ export function resolvePinAnchorKey(item, placement = null) {
       return `canvas:${item.anchorId.trim()}`;
     }
     const worldPt = resolveItemWorldPoint(item);
-    const px = Number.isFinite(worldPt?.x) ? Math.round(worldPt.x) : 0;
-    const py = Number.isFinite(worldPt?.y) ? Math.round(worldPt.y) : 0;
+    const px = worldPt && Number.isFinite(worldPt.x) ? Math.round(worldPt.x) : 0;
+    const py = worldPt && Number.isFinite(worldPt.y) ? Math.round(worldPt.y) : 0;
     return `canvas:${ownerId}:${px},${py}:${item?.id || ''}`;
   }
   if (effectivePlacement === PIN_PLACEMENTS.BOARD) {
@@ -158,7 +159,7 @@ export function resolvePinAnchorKey(item, placement = null) {
   });
 }
 
-function resolveBareAnchorId(item, placement = null) {
+function resolveBareAnchorId(/** @type {any} */ item, /** @type {any} */ placement = null) {
   if (typeof item?.anchorId === 'string' && item.anchorId.trim()) {
     return item.anchorId.trim();
   }
@@ -179,11 +180,11 @@ function resolveBareAnchorId(item, placement = null) {
   return null;
 }
 
-function findActiveAgentForItems(items, activeAgents = []) {
+function findActiveAgentForItems(/** @type {any} */ items, /** @type {any} */ activeAgents = []) {
   if (!Array.isArray(activeAgents) || !activeAgents.length) return null;
-  const itemIds = new Set(items.map(i => i?.id).filter(Boolean));
-  const anchorIds = new Set(items.map(i => i?.anchorId || i?.anchor?.anchorId).filter(Boolean));
-  const sceneIds = new Set(items.map(i => i?.sceneId).filter(Boolean));
+  const itemIds = new Set(items.map((/** @type {any} */ i) => i?.id).filter(Boolean));
+  const anchorIds = new Set(items.map((/** @type {any} */ i) => i?.anchorId || i?.anchor?.anchorId).filter(Boolean));
+  const sceneIds = new Set(items.map((/** @type {any} */ i) => i?.sceneId).filter(Boolean));
 
   for (const agent of activeAgents) {
     if (!agent || !ACTIVE_AGENT_ACTIONS.has(agent.action)) continue;
@@ -198,7 +199,7 @@ function findActiveAgentForItems(items, activeAgents = []) {
       }
     }
     if (!agent.itemId && agent.boardId && sceneIds.has(agent.boardId)) {
-      const hasInFlightOnBoard = items.some(i => i.sceneId === agent.boardId && IN_FLIGHT_ITEM_STATUSES.has(i.status));
+      const hasInFlightOnBoard = items.some((/** @type {any} */ i) => i.sceneId === agent.boardId && IN_FLIGHT_ITEM_STATUSES.has(i.status));
       if (hasInFlightOnBoard) return agent;
     }
   }
@@ -212,7 +213,7 @@ function findActiveAgentForItems(items, activeAgents = []) {
  * - `draft`: 仅未发送草稿；
  * - `verified`: 全部已验收 → 播放收起微动效后从画布消失。
  */
-export function derivePinLifecycle(items = [], activeAgents = [], { failedItemIds = null } = {}) {
+export function derivePinLifecycle(/** @type {any} */ items = [], /** @type {any} */ activeAgents = [], /** @type {any} */ { failedItemIds = null } = {}) {
   const active = (Array.isArray(items) ? items : []).filter(isVisiblePinItem);
   if (!active.length) return PIN_LIFECYCLES.VERIFIED;
 
@@ -244,7 +245,7 @@ export function derivePinLifecycle(items = [], activeAgents = [], { failedItemId
   return PIN_LIFECYCLES.DRAFT;
 }
 
-function pickRichestAnchor(items, annotationsById) {
+function pickRichestAnchor(/** @type {any} */ items, /** @type {any} */ annotationsById) {
   let best = null;
   for (const item of items) {
     const candidate = item.anchor ?? (item.annotationId ? annotationsById?.get(item.annotationId)?.['x-anchor'] : null) ?? null;
@@ -260,7 +261,7 @@ function pickRichestAnchor(items, annotationsById) {
 /**
  * 从修改单条目 + 评论标注派生统一头像钉列表（公网评审模式返回空数组，保留原有访客评论展示）。
  */
-export function deriveUnifiedAvatarPins({
+export function deriveUnifiedAvatarPins(/** @type {any} */ {
   changeItems = [],
   changeBatches = [],
   annotations = [],
@@ -283,7 +284,7 @@ export function deriveUnifiedAvatarPins({
   for (const batch of sortedBatches) {
     const ids = new Set([
       ...(Array.isArray(batch.itemIds) ? batch.itemIds : []),
-      ...(Array.isArray(batch.frozenItems) ? batch.frozenItems.map(fi => fi?.id).filter(Boolean) : []),
+      ...(Array.isArray(batch.frozenItems) ? batch.frozenItems.map((/** @type {any} */ fi) => fi?.id).filter(Boolean) : []),
     ]);
     for (const id of ids) {
       latestBatchByItemId.set(id, batch);
@@ -337,7 +338,7 @@ export function deriveUnifiedAvatarPins({
   const boardSet = boardIds instanceof Set ? boardIds : (Array.isArray(boardIds) ? new Set(boardIds) : null);
   const sceneGroupSet = sceneGroupIds instanceof Set ? sceneGroupIds : (Array.isArray(sceneGroupIds) ? new Set(sceneGroupIds) : null);
   const hasContainerCatalog = Boolean(boardSet || sceneGroupSet);
-  const isMissingContainer = ownerId => Boolean(
+  const isMissingContainer = (/** @type {any} */ ownerId) => Boolean(
     hasContainerCatalog
     && ownerId
     && !String(ownerId).startsWith(':')
@@ -493,7 +494,7 @@ export function deriveUnifiedAvatarPins({
 
     const anchorBoardPoint = deriveBoardPointFromAnchor(anchor);
     const elRelPt = anchor?.element?.point ?? null;
-    const isCorruptedElRelPoint = pt => Boolean(
+    const isCorruptedElRelPoint = (/** @type {any} */ pt) => Boolean(
       pt && elRelPt && anchorBoardPoint
       && Math.abs(pt.x - elRelPt.x) < 1e-4 && Math.abs(pt.y - elRelPt.y) < 1e-4
       && (Math.abs(anchorBoardPoint.x - elRelPt.x) > 0.01 || Math.abs(anchorBoardPoint.y - elRelPt.y) > 0.01),
@@ -544,10 +545,10 @@ export function deriveUnifiedAvatarPins({
 /**
  * 构建非自动重放场景下的清晰路径提示（含路由、操作路径与落点小图）。
  */
-export function buildAnchorRestoreHint(anchor, fallbackRoute = null) {
+export function buildAnchorRestoreHint(/** @type {any} */ anchor, /** @type {any} */ fallbackRoute = null) {
   const route = anchor?.topology?.route ?? anchor?.route ?? fallbackRoute ?? null;
   const trailLabels = (anchor?.trail ?? [])
-    .map(step => step?.target?.text || step?.target?.ariaLabel || step?.overlay?.text || step?.action)
+    .map((/** @type {any} */ step) => step?.target?.text || step?.target?.ariaLabel || step?.overlay?.text || step?.action)
     .filter(Boolean);
   const parts = [];
   if (route) parts.push(`页面 ${route}`);
@@ -563,7 +564,7 @@ export function buildAnchorRestoreHint(anchor, fallbackRoute = null) {
   };
 }
 
-function formatStyleDiffValue(raw) {
+function formatStyleDiffValue(/** @type {any} */ raw) {
   if (raw === null || raw === undefined) return '';
   const text = String(raw).trim();
   return text === '—' ? '' : text;
@@ -573,8 +574,8 @@ function formatStyleDiffValue(raw) {
  * 从待发样式聚合头像气泡提取结构化前后值明细数组（每条含 `{ label, before, after }`）。
  * 同一属性若存在多次修改只保留最新条目，复用 `stylePropertyLabel` 属性中文映射。
  */
-export function buildStylePinDiffs(pin) {
-  const styleItems = (pin?.items ?? []).filter(item => item?.kind === 'style' && item.status === 'pending');
+export function buildStylePinDiffs(/** @type {any} */ pin) {
+  const styleItems = (pin?.items ?? []).filter((/** @type {any} */ item) => item?.kind === 'style' && item.status === 'pending');
   if (!styleItems.length) return [];
   const byKey = new Map();
   for (const item of styleItems) {
@@ -591,10 +592,10 @@ export function buildStylePinDiffs(pin) {
 /**
  * 生成待发样式聚合头像气泡的极简摘要（如「已调 圆角、背景色 等 2 项」）。
  */
-export function buildStylePinSummary(pin) {
-  const styleItems = (pin?.items ?? []).filter(item => item?.kind === 'style' && item.status === 'pending');
+export function buildStylePinSummary(/** @type {any} */ pin) {
+  const styleItems = (pin?.items ?? []).filter((/** @type {any} */ item) => item?.kind === 'style' && item.status === 'pending');
   if (!styleItems.length) return null;
-  const labels = [...new Set(styleItems.map(item => item.label || (item.prop ? stylePropertyLabel(item.prop) : '')).filter(Boolean))];
+  const labels = [...new Set(styleItems.map((/** @type {any} */ item) => item.label || (item.prop ? stylePropertyLabel(item.prop) : '')).filter(Boolean))];
   if (!labels.length) return `已调 ${styleItems.length} 项样式`;
   if (labels.length === 1) return `已调 ${labels[0]}`;
   if (labels.length === 2) return `已调 ${labels[0]}、${labels[1]}`;
@@ -606,7 +607,7 @@ export function buildStylePinSummary(pin) {
  * - `hover`：全 7 态统一由头像圆形容器原地形变为极简胶囊输入框（`targetPhase: 'composer'`），绝不触发路由跳页或弹窗重放；
  * - `click`：锁定展开完整 Chat 会话卡（`targetPhase: 'session-card'`）；仅显式点击且元素未命中时触发安全回放 `RESTORE_ANCHOR_V2`。
  */
-export function resolvePinInteractionPlan({
+export function resolvePinInteractionPlan(/** @type {any} */ {
   eventType = 'hover',
   pin,
   isPublicReview = false,
@@ -631,11 +632,11 @@ export function resolvePinInteractionPlan({
     };
   }
 
-  const pendingStyleItems = (pin.items ?? []).filter(item => item?.kind === 'style' && item.status === 'pending');
+  const pendingStyleItems = (pin.items ?? []).filter((/** @type {any} */ item) => item?.kind === 'style' && item.status === 'pending');
   const isDraftStylePin = pin.lifecycle === PIN_LIFECYCLES.DRAFT && pendingStyleItems.length > 0;
   const styleSummary = isDraftStylePin ? buildStylePinSummary(pin) : null;
   const styleDiffs = isDraftStylePin ? buildStylePinDiffs(pin) : [];
-  const pendingStyleItemIds = isDraftStylePin ? pendingStyleItems.map(item => item.id).filter(Boolean) : [];
+  const pendingStyleItemIds = isDraftStylePin ? pendingStyleItems.map((/** @type {any} */ item) => item.id).filter(Boolean) : [];
 
   const isExplicitClick = eventType === 'click';
   if (!isExplicitClick) {
@@ -661,7 +662,7 @@ export function resolvePinInteractionPlan({
   const routeMismatch = Boolean(normPinRoute && normCurrentRoute && normPinRoute !== normCurrentRoute);
   const needsRestore = pin.placement === PIN_PLACEMENTS.ELEMENT && (!anchorVisible || routeMismatch);
   const trustPublic = isPublicReview || pin.anchor?.['x-trust-domain'] === 'public';
-  const hasReplayableTrail = Boolean(pin.anchor?.trail?.some(step => step?.replayable === true));
+  const hasReplayableTrail = Boolean(pin.anchor?.trail?.some((/** @type {any} */ step) => step?.replayable === true));
   const canAutoRestore = Boolean(!trustPublic && needsRestore && (pin.anchor || pin.selector));
 
   return {

@@ -1,14 +1,19 @@
-import React, { useEffect, useState } from 'react';
+// @ts-check
+import React, { useEffect, useMemo, useState } from 'react';
 import { SegmentedControl, SegmentedControlItem } from '../ui/controls';
-import { DataChart } from '../ui/data-charts';
+import { DataChart as RawDataChart } from '../ui/data-charts';
 import { KPI_STATUS_LABELS, formatKpiValue, sortKpisByPriority } from './requirement-board-model.mjs';
 
+/** @param {number} count */
 function resolveKpiBucket(count) {
   if (count <= 1) return '1';
   if (count <= 6) return String(count);
   return 'many';
 }
 
+const DataChart = /** @type {import('react').ComponentType<any>} */ (RawDataChart);
+
+/** @param {{ kpi: any }} props */
 function KpiCard({ kpi }) {
   const statusInfo = kpi.status ? KPI_STATUS_LABELS[kpi.status] : null;
   const currentText = formatKpiValue(kpi.currentValue, kpi.unit);
@@ -34,10 +39,15 @@ function KpiCard({ kpi }) {
 
 /**
  * 需求看板「数据看板」视图：极简 KPI 卡片（仅保留指标名称 + 核心大数字 + 可选趋势值，按 priority 排序）与 4 类通用原生 SVG 图表。
+ * @param {{ metrics: any }} props
  */
 export function RequirementBoardMetrics({ metrics }) {
-  const snapshots = Array.isArray(metrics?.snapshots) ? metrics.snapshots : [];
-  const [selectedId, setSelectedId] = useState(() => snapshots[snapshots.length - 1]?.id ?? null);
+  /** @type {any[]} */
+  const snapshots = useMemo(
+    () => (Array.isArray(metrics?.snapshots) ? metrics.snapshots : []),
+    [metrics?.snapshots],
+  );
+  const [selectedId, setSelectedId] = useState(/** @type {() => string | null} */ (() => snapshots[snapshots.length - 1]?.id ?? null));
 
   useEffect(() => {
     if (!snapshots.length) {
@@ -73,7 +83,7 @@ export function RequirementBoardMetrics({ metrics }) {
               size="sm"
               label="选择数据快照期次"
               value={active.id}
-              onChange={setSelectedId}
+              onChange={(/** @type {string} */ value) => setSelectedId(value)}
               data-testid="req-snapshot-switcher"
             >
               {snapshots.map(snap => (
@@ -98,7 +108,7 @@ export function RequirementBoardMetrics({ metrics }) {
               data-kpi-count={kpis.length}
               data-kpi-bucket={kpiBucket}
             >
-              {kpis.map(kpi => <KpiCard key={kpi.id} kpi={kpi} />)}
+              {kpis.map((/** @type {any} */ kpi) => <KpiCard key={kpi.id} kpi={kpi} />)}
             </div>
           </section>
         )}
@@ -109,7 +119,7 @@ export function RequirementBoardMetrics({ metrics }) {
               className="req-board-charts-list"
               data-chart-count={charts.length === 1 ? '1' : 'multi'}
             >
-              {charts.map(chart => <DataChart key={chart.id} chart={chart} showSubtitle={false} />)}
+              {charts.map((/** @type {any} */ chart) => <DataChart key={chart.id} chart={chart} showSubtitle={false} />)}
             </div>
           </section>
         )}

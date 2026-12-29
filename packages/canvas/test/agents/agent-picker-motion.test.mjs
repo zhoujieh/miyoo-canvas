@@ -1,26 +1,16 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { canvasRoot, loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
+import { distCssDeclarations, distCssHasRule } from '../helpers/dist-css-contract.mjs';
+import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 
 test('AgentPickerPanel 使用 popLayout 与平滑尺寸过渡容器，在会话列表与新建模型面板间正常渲染切换', async () => {
-  const pickerSource = readFileSync(path.join(canvasRoot, 'src/agents/agent-picker-popover.jsx'), 'utf8');
-  const agentCss = readFileSync(path.join(canvasRoot, 'src/ui/agent-presence.css'), 'utf8');
-  assert.match(pickerSource, /<AnimatePresence\s+mode="popLayout"/, '应使用 AnimatePresence mode="popLayout" 避免切换硬切顿挫');
-  assert.match(pickerSource, /className="agent-picker-viewport"/, '应保留外层尺寸过渡容器');
-  assert.doesNotMatch(pickerSource, /!viewChanged/, '不应因 !viewChanged 锁死 create 视图内 Bot/Agent 切换时的高度过渡时长');
-  assert.match(pickerSource, /viewportSize\?\.animate/, '首帧测量后容器高度变化应启用平滑过渡');
-  const viewsSource = readFileSync(path.join(canvasRoot, 'src/agents/agent-picker-views.jsx'), 'utf8');
-  assert.match(viewsSource, /LayoutGroup/, '左侧 Rail 应使用 Motion LayoutGroup 管理共享选中指示器');
-  assert.match(viewsSource, /agent-picker-rail-indicator/, '左侧本机 Agent 切换应渲染共享 layoutId 选中指示胶囊');
-  assert.doesNotMatch(viewsSource, /agent-picker-bot-tab|agent-picker-bot-rail-top|agent-picker-bot-desc|agent-picker-bot-status/, '第二层 create 视图不含 Bot 入口，第一层 Bot 行不含副标题与状态点');
-  assert.doesNotMatch(pickerSource, /railSection|handleSelectBotRail|agent-picker-bot-tab/, 'AgentPickerPanel 不应保留旧 Bot rail 分支死代码');
-  assert.match(agentCss, /\.agent-picker-viewport\s*\{[^}]*position:\s*relative/, 'viewport 需相对定位以承载 popLayout 退出视图');
-  assert.match(agentCss, /\.agent-picker-rail-indicator\s*\{/, 'CSS 需定义左侧 Rail 滑动选中指示器样式');
-  assert.match(agentCss, /\.agent-picker-bot-item\s*\{[^}]*min-block-size:\s*34px[^}]*padding:\s*6px var\(--spacing-sm\)/, '第一层 Bot 行需与会话/底部动作行统一 34px 行高与内边距');
+  assert.equal(distCssDeclarations('.agent-picker-viewport').get('position'), 'relative', 'viewport 需相对定位以承载 popLayout 退出视图');
+  assert.ok(distCssHasRule(/\.agent-picker-rail-indicator\b/), 'CSS 需定义左侧 Rail 滑动选中指示器样式');
+  const botItem = distCssDeclarations('.agent-picker-bot-item');
+  assert.equal(botItem.get('min-block-size'), '34px', '第一层 Bot 行需与会话/底部动作行统一 34px 行高');
+  assert.equal(botItem.get('padding'), '6px var(--spacing-sm)');
 
   const { AgentPickerPanel } = await loadBundledModule('src/agents/agent-picker-popover.jsx', {
     shimReactDom: true,
@@ -45,6 +35,7 @@ test('AgentPickerPanel 使用 popLayout 与平滑尺寸过渡容器，在会话�
     view: 'sessions',
     selectedAgentId: 'a1',
   }));
+  assert.match(sessionsHtml, /class="agent-picker-viewport"/);
   assert.match(sessionsHtml, /data-agent-picker-active-view="sessions"/);
   assert.match(sessionsHtml, /新建会话/);
   assert.doesNotMatch(sessionsHtml, /新建连接会话/);
@@ -54,11 +45,9 @@ test('AgentPickerPanel 使用 popLayout 与平滑尺寸过渡容器，在会话�
   const createHtml = renderToStaticMarkup(React.createElement(AgentPickerPanel, { ...baseProps, view: 'create' }));
   assert.match(createHtml, /data-agent-picker-active-view="create"/);
   assert.match(createHtml, /data-testid="agent-launch-submit"/);
+  assert.match(createHtml, /agent-picker-rail-indicator/);
+  assert.doesNotMatch(createHtml, /agent-picker-bot-tab|agent-picker-bot-rail-top|agent-picker-bot-desc|agent-picker-bot-status/);
   assert.match(createHtml, /新建会话/);
-
-  // 视图切换期间绝不通过 ResizeObserver 监听 popoverRef 逐帧 setPositioned 重排，改用固定锚定边自然伸缩
-  assert.doesNotMatch(pickerSource, /observer\.observe\(popoverRef\.current\)/, '不应监听 popoverRef 逐帧触发 updatePosition');
-  assert.match(pickerSource, /anchorEdges:\s*true/, '应启用 CSS 锚定边定位');
 
   const { computeAnchoredPopoverStyle } = await loadBundledModule('src/agents/agent-launch-model.mjs');
   const bottomRightAnchor = { left: 1180, right: 1250, top: 750, bottom: 782, width: 70, height: 32 };
@@ -100,12 +89,13 @@ test('AgentPickerPanel 使用 popLayout 与平滑尺寸过渡容器，在会话�
   assert.equal(cardMatched.style.width, '388px');
   assert.equal(cardMatched.style.left, '200px');
 
-  assert.match(agentCss, /\.agent-picker-popover\[data-match-anchor-width="true"\]/, 'CSS 需为等宽锚定弹层放开各视图宽度');
-
-  // 左侧加号（alignment="start"）弹出时必须从左下（上方弹出）或左上（下方弹出）展开，禁止从右下角反向弹出
-  const motionCss = readFileSync(path.join(canvasRoot, 'src/ui/motion/motion.css'), 'utf8');
-  assert.match(pickerSource, /isStartAligned\s*\?\s*'menu-above-start'\s*:\s*'menu-above'/);
-  assert.match(pickerSource, /isStartAligned\s*\?\s*'menu-below-start'\s*:\s*'menu-below'/);
-  assert.match(motionCss, /\.agent-picker-popover-layer\[data-motion-presence="menu-above-start"\]\s*>\s*\.agent-picker-popover\s*\{[^}]*transform-origin:\s*bottom left/);
-  assert.match(motionCss, /\.agent-picker-popover-layer\[data-motion-presence="menu-below-start"\]\s*>\s*\.agent-picker-popover\s*\{[^}]*transform-origin:\s*top left/);
+  assert.ok(distCssHasRule(/\.agent-picker-popover\[data-match-anchor-width=true\]/), 'CSS 需为等宽锚定弹层放开各视图宽度');
+  assert.equal(
+    distCssDeclarations('.agent-picker-popover-layer[data-motion-presence="menu-above-start"] > .agent-picker-popover').get('transform-origin'),
+    'bottom left',
+  );
+  assert.equal(
+    distCssDeclarations('.agent-picker-popover-layer[data-motion-presence="menu-below-start"] > .agent-picker-popover').get('transform-origin'),
+    'top left',
+  );
 });

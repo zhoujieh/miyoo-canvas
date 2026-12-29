@@ -19,16 +19,24 @@
 .desktop-panel[data-motion-managed] {
   transition: none;
 }
-.desktop-panel--left { --motion-from: translate3d(-8px, 0, 0); }
-.desktop-panel--right { --motion-from: translate3d(8px, 0, 0); }
-.desktop-panel--floating { --motion-from: translateZ(0); }
-[data-motion-surface] { width: 0; height: 28px; max-height: inherit; overflow: clip; border-radius: var(--rounded-full); }
-.ui-glass[data-motion-surface] { border-radius: var(--rounded-lg); }
-.canvas-inline-stage .canvas-inline-composer,
-.canvas-inline-surface[data-stage="compose"] > [data-motion-surface] { border-radius: var(--rounded-capsule); }
-.canvas-inline-stage .canvas-inline-composer[data-multiline="true"],
-.canvas-inline-surface[data-stage="compose"]:has([data-multiline="true"]) > [data-motion-surface] { border-radius: var(--rounded-composer-multiline); }
-[data-motion-presence="pin"] { --motion-from: scale(.6); }
+.desktop-panel--left {
+  --motion-from: translate3d(-8px, 0, 0);
+}
+.desktop-panel--right {
+  --motion-from: translate3d(8px, 0, 0);
+}
+.desktop-panel--floating {
+  --motion-from: translateZ(0);
+}
+[data-motion-surface] {
+  width: 0;
+  height: 28px;
+  max-height: inherit;
+  overflow: clip;
+}
+[data-motion-presence="pin"] {
+  --motion-from: scale(.6);
+}
 [data-motion-presence="sheet"] {
   --motion-from: translate3d(8px, 0, 0) scale(.98);
   transform-origin: right center;
@@ -95,7 +103,6 @@
   --motion-from: translateY(-6px) scale(.96);
   transform-origin: top left;
 }
-
 [data-motion-presence]:where(:not([data-motion-mini]))[data-motion-exit], .desktop-panel:not([data-motion-managed])[inert] {
   opacity: 0;
   transform: var(--motion-from);
@@ -110,7 +117,9 @@
   --motion-from: none;
   transition: opacity var(--motion-fast) var(--ease-out);
 }
-:is([data-motion-exit], [data-motion-collapsed], .desktop-panel[inert]) * { pointer-events: none; }
+:is([data-motion-exit], [data-motion-collapsed], .desktop-panel[inert]) * {
+  pointer-events: none;
+}
 @starting-style {
   [data-motion-presence]:not([data-motion-mini], [data-motion-initial="false"], .change-sheet-popover-layer, .agent-picker-popover-layer, .ui-glass, [data-motion-presence="menu-above"], [data-motion-presence="menu-above-start"], [data-motion-presence="menu-start"], [data-motion-presence="menu-below"], [data-motion-presence="menu-below-start"], [data-motion-presence="sheet"]) {
     opacity: 0;
@@ -123,7 +132,6 @@
     transform: var(--motion-from);
   }
 }
-
 :is([popover], dialog.ui-dialog, dialog.ui-drawer) {
   --motion-from: scale(.96);
   --motion-to: translateZ(0);
@@ -137,13 +145,13 @@
     display var(--motion-exit) allow-discrete, overlay var(--motion-exit) allow-discrete;
 }
 /* Astryx 透明定位壳不单独施加 opacity < 1 或关键帧动画，避免隔离内层 .astryx-popover / .astryx-context-menu / .astryx-dropdown-menu / [role="tooltip"] 的 backdrop-filter。 */
-[popover]:has(> :is(.astryx-popover, .astryx-context-menu, .astryx-dropdown-menu, [role="tooltip"])) {
+[popover]:has(> :is([role="menu"], [role="dialog"], [role="tooltip"], div:not([role="listbox"]):not(:has(> [role="listbox"])))) {
   opacity: 1;
   transform: none;
   animation: none;
   transition: display var(--motion-exit) allow-discrete, overlay var(--motion-exit) allow-discrete;
 }
-[popover]:has(> :is(.astryx-popover, .astryx-context-menu, .astryx-dropdown-menu, [role="tooltip"])) > :is(.astryx-popover, .astryx-context-menu, .astryx-dropdown-menu, [role="tooltip"]) {
+[popover]:has(> :is([role="menu"], [role="dialog"], [role="tooltip"], div:not([role="listbox"]):not(:has(> [role="listbox"])))) > :is([role="menu"], [role="dialog"], [role="tooltip"], div:not([role="listbox"]):not(:has(> [role="listbox"]))) {
   --motion-from: scale(.96);
   --motion-to: translateZ(0);
   opacity: 0;
@@ -155,7 +163,7 @@
 [popover] > div:has(> [role="listbox"]) {
   animation: none;
 }
-[popover]:popover-open:has(> :is(.astryx-popover, .astryx-context-menu, .astryx-dropdown-menu, [role="tooltip"])) > :is(.astryx-popover, .astryx-context-menu, .astryx-dropdown-menu, [role="tooltip"]) {
+[popover]:popover-open:has(> :is([role="menu"], [role="dialog"], [role="tooltip"], div:not([role="listbox"]):not(:has(> [role="listbox"])))) > :is([role="menu"], [role="dialog"], [role="tooltip"], div:not([role="listbox"]):not(:has(> [role="listbox"]))) {
   opacity: 1;
   transform: var(--motion-to);
   transition: transform var(--motion-base) var(--ease-out);
@@ -169,7 +177,9 @@
   --motion-origin: center;
   animation: none;
 }
-dialog.ui-drawer { --motion-from: translateY(8px); }
+dialog.ui-drawer {
+  --motion-from: translateY(8px);
+}
 dialog.ui-dialog.ui-shortcut-guide {
   --motion-from: translateY(20px) scale(.985);
   --motion-to: translateY(0) scale(1);
@@ -210,7 +220,7 @@ dialog.ui-dialog.ui-shortcut-guide[data-state="closing"]::backdrop {
   pointer-events: auto;
   transition: transform var(--motion-base) var(--ease-out);
 }
-[popover]:popover-open:has(> :is(.astryx-popover, .astryx-context-menu, .astryx-dropdown-menu, [role="tooltip"])) {
+[popover]:popover-open:has(> :is([role="menu"], [role="dialog"], [role="tooltip"], div:not([role="listbox"]):not(:has(> [role="listbox"])))) {
   opacity: 1;
   transform: none;
   animation: none;
@@ -220,7 +230,9 @@ dialog.ui-dialog.ui-shortcut-guide[data-state="closing"]::backdrop {
   --motion-from: translateY(2px) scale(.98);
   transition-duration: var(--motion-fast);
 }
-:is([role="tooltip"], [popover]:has([role="tooltip"])) { pointer-events: none; }
+:is([role="tooltip"], [popover]:has([role="tooltip"])) {
+  pointer-events: none;
+}
 :is(dialog.ui-dialog, dialog.ui-drawer)::backdrop {
   opacity: 0;
   transition: opacity var(--motion-exit) var(--ease-in), display var(--motion-exit) allow-discrete,
@@ -232,14 +244,15 @@ dialog.ui-dialog.ui-shortcut-guide[data-state="closing"]::backdrop {
     overlay var(--motion-base) allow-discrete;
 }
 @starting-style {
-  :is([popover]:popover-open:not(:has(> :is(.astryx-popover, .astryx-context-menu, .astryx-dropdown-menu, [role="tooltip"]))), dialog.ui-dialog[open], dialog.ui-drawer[open]),
-  [popover]:popover-open:has(> :is(.astryx-popover, .astryx-context-menu, .astryx-dropdown-menu, [role="tooltip"])) > :is(.astryx-popover, .astryx-context-menu, .astryx-dropdown-menu, [role="tooltip"]) {
+  :is([popover]:popover-open:not(:has(> :is([role="menu"], [role="dialog"], [role="tooltip"], div:not([role="listbox"]):not(:has(> [role="listbox"]))))), dialog.ui-dialog[open], dialog.ui-drawer[open]),
+  [popover]:popover-open:has(> :is([role="menu"], [role="dialog"], [role="tooltip"], div:not([role="listbox"]):not(:has(> [role="listbox"])))) > :is([role="menu"], [role="dialog"], [role="tooltip"], div:not([role="listbox"]):not(:has(> [role="listbox"]))) {
     opacity: 1;
     transform: var(--motion-from);
   }
-  :is(dialog.ui-dialog, dialog.ui-drawer)[open]::backdrop { opacity: 0; }
+  :is(dialog.ui-dialog, dialog.ui-drawer)[open]::backdrop {
+    opacity: 0;
+  }
 }
-
 [data-motion-collapse], [data-motion-presence="row"] {
   height: auto;
   interpolate-size: allow-keywords;
@@ -254,14 +267,18 @@ dialog.ui-dialog.ui-shortcut-guide[data-state="closing"]::backdrop {
   transition: height var(--motion-exit) var(--ease-in), opacity var(--motion-exit) var(--ease-in);
 }
 @starting-style {
-  [data-motion-presence="row"]:not([data-motion-initial="false"]), [data-motion-collapse]:not([hidden]) { height: 0; opacity: 0; }
+  [data-motion-presence="row"]:not([data-motion-initial="false"]), [data-motion-collapse]:not([hidden]) {
+    height: 0;
+    opacity: 0;
+  }
 }
-.ui-motion-collapse-content { display: flow-root; }
+.ui-motion-collapse-content {
+  display: flow-root;
+}
 [data-motion-crossfade], .inspector-feedback, .board-move-notice {
   animation: ui-motion-fade var(--motion-fast) var(--ease-out);
 }
 @keyframes ui-motion-fade { from { opacity: 0; } to { opacity: 1; } }
-
 :is(.ui-list-row, .ui-section-header, .review-row-main, .ui-button, .ui-icon-button, .ui-tool-button, .ui-shortcut-hint, .agent-hover-popover-row, .agent-send-picker-item) {
   transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
 }
@@ -282,17 +299,16 @@ dialog.ui-dialog.ui-shortcut-guide[data-state="closing"]::backdrop {
 .board-title-actions, .section-title-info, .scene-edge-trigger .scene-edge-mark {
   transition: opacity var(--motion-fast) var(--ease-out);
 }
-
 @media (prefers-reduced-motion: reduce) {
   [data-motion-presence]:where(:not([data-motion-mini], .change-sheet-popover-layer, .agent-picker-popover-layer)),
   [data-motion-presence]:where(:not([data-motion-mini], .change-sheet-popover-layer, .agent-picker-popover-layer))[data-motion-exit],
   .desktop-panel, .desktop-panel[inert],
   :is(.change-sheet-popover-layer, .agent-picker-popover-layer) > :is(.change-sheet-popover, .agent-picker-popover),
   :is(.change-sheet-popover-layer, .agent-picker-popover-layer)[data-motion-exit] > :is(.change-sheet-popover, .agent-picker-popover),
-  :is([popover]:not(:has(> :is(.astryx-popover, .astryx-context-menu, .astryx-dropdown-menu, [role="tooltip"]))), dialog.ui-dialog, dialog.ui-drawer),
-  :is([popover]:popover-open:not(:has(> :is(.astryx-popover, .astryx-context-menu, .astryx-dropdown-menu, [role="tooltip"]))), dialog.ui-dialog[open], dialog.ui-drawer[open]),
-  [popover]:has(> :is(.astryx-popover, .astryx-context-menu, .astryx-dropdown-menu, [role="tooltip"])) > :is(.astryx-popover, .astryx-context-menu, .astryx-dropdown-menu, [role="tooltip"]),
-  [popover]:popover-open:has(> :is(.astryx-popover, .astryx-context-menu, .astryx-dropdown-menu, [role="tooltip"])) > :is(.astryx-popover, .astryx-context-menu, .astryx-dropdown-menu, [role="tooltip"]),
+  :is([popover]:not(:has(> :is([role="menu"], [role="dialog"], [role="tooltip"], div:not([role="listbox"]):not(:has(> [role="listbox"]))))), dialog.ui-dialog, dialog.ui-drawer),
+  :is([popover]:popover-open:not(:has(> :is([role="menu"], [role="dialog"], [role="tooltip"], div:not([role="listbox"]):not(:has(> [role="listbox"]))))), dialog.ui-dialog[open], dialog.ui-drawer[open]),
+  [popover]:has(> :is([role="menu"], [role="dialog"], [role="tooltip"], div:not([role="listbox"]):not(:has(> [role="listbox"])))) > :is([role="menu"], [role="dialog"], [role="tooltip"], div:not([role="listbox"]):not(:has(> [role="listbox"]))),
+  [popover]:popover-open:has(> :is([role="menu"], [role="dialog"], [role="tooltip"], div:not([role="listbox"]):not(:has(> [role="listbox"])))) > :is([role="menu"], [role="dialog"], [role="tooltip"], div:not([role="listbox"]):not(:has(> [role="listbox"]))),
   [data-motion-collapse], [data-motion-collapsed] {
     --motion-from: none;
     --motion-to: none;
@@ -302,9 +318,13 @@ dialog.ui-dialog.ui-shortcut-guide[data-state="closing"]::backdrop {
   }
   .desktop-panel, .desktop-panel[inert],
   :is(.change-sheet-popover-layer, .agent-picker-popover-layer) > :is(.change-sheet-popover, .agent-picker-popover),
-  :is(.change-sheet-popover-layer, .agent-picker-popover-layer)[data-motion-exit] > :is(.change-sheet-popover, .agent-picker-popover) { transition: opacity var(--motion-fast); }
+  :is(.change-sheet-popover-layer, .agent-picker-popover-layer)[data-motion-exit] > :is(.change-sheet-popover, .agent-picker-popover) {
+    transition: opacity var(--motion-fast);
+  }
   :is(dialog.ui-dialog, dialog.ui-drawer)::backdrop,
-  :is(dialog.ui-dialog, dialog.ui-drawer)[open]::backdrop { transition-duration: var(--motion-fast); }
+  :is(dialog.ui-dialog, dialog.ui-drawer)[open]::backdrop {
+    transition-duration: var(--motion-fast);
+  }
   dialog.ui-dialog.ui-shortcut-guide,
   dialog.ui-dialog.ui-shortcut-guide[data-state="open"],
   dialog.ui-dialog.ui-shortcut-guide[data-state="closing"] {
@@ -331,14 +351,19 @@ dialog.ui-dialog.ui-shortcut-guide[data-state="closing"]::backdrop {
   :is(.ui-list-with-actions, .ui-preset-option, .ui-segmented button[role="radio"], .scene-nav-group-heading,
     .canvas-token-option, .global-settings-panel .review-portrait-option,
     .agent-connect-trigger, .agent-avatar-popover-item,
-    .agent-launch-provider-btn, [role="menuitem"], [role="option"], .board-title-actions, .section-title-info, .scene-edge-trigger .scene-edge-mark) { transition: none; }
+    .agent-launch-provider-btn, [role="menuitem"], [role="option"], .board-title-actions, .section-title-info, .scene-edge-trigger .scene-edge-mark) {
+    transition: none;
+  }
   :is([data-motion-crossfade], .inspector-feedback, .board-move-notice) {
     animation-duration: var(--motion-fast);
   }
-  .workspace-connection > span { animation-duration: var(--motion-fast); }
-  [data-motion-presence="row"][data-motion-exit] { transition: opacity var(--motion-fast); }
+  .workspace-connection > span {
+    animation-duration: var(--motion-fast);
+  }
+  [data-motion-presence="row"][data-motion-exit] {
+    transition: opacity var(--motion-fast);
+  }
 }
-
 @media (prefers-reduced-motion: no-preference) {
   :is(.workspace, .canvas-plane, .workspace-title, .ui-panel-title, .ui-text, .workspace-connection)::before {
     transition: background-color var(--motion-base) var(--ease-in-out), color var(--motion-base) var(--ease-in-out);
@@ -354,7 +379,6 @@ dialog.ui-dialog.ui-shortcut-guide[data-state="closing"]::backdrop {
     transition: background-color var(--motion-fast-duration) var(--ease-out), color var(--motion-fast-duration) var(--ease-out);
   }
 }
-
 .ui-alignment-layer {
   position: absolute;
   inset: 0;
@@ -369,23 +393,38 @@ dialog.ui-dialog.ui-shortcut-guide[data-state="closing"]::backdrop {
   stroke-dasharray: 4 4;
   stroke-linecap: butt;
 }
-.ui-alignment-layer circle { fill: currentColor; }
-.ui-alignment-layer .canvas-spacing-guide line[data-board-spacing-cap] { stroke-dasharray: none; }
-.ui-alignment-layer .canvas-spacing-guide rect { fill: var(--colors-inspect); }
+.ui-alignment-layer circle {
+  fill: currentColor;
+}
+.ui-alignment-layer .canvas-spacing-guide line[data-board-spacing-cap] {
+  stroke-dasharray: none;
+}
+.ui-alignment-layer .canvas-spacing-guide rect {
+  fill: var(--colors-inspect);
+}
 .ui-alignment-layer .canvas-spacing-guide text {
   fill: var(--colors-on-primary);
   font: var(--typography-mono-sm);
   font-variant-numeric: tabular-nums;
 }
-.ui-annotation-presence { position: fixed; inset: 0; z-index: 1000; pointer-events: none; }
-.ui-annotation-presence { transform-origin: var(--annotation-origin, center); }
-
+.ui-annotation-presence {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  pointer-events: none;
+}
+.ui-annotation-presence {
+  transform-origin: var(--annotation-origin, center);
+}
 .canvas-scene-slot:has(.canvas-plane[data-board-moving]) .desktop-panel--floating {
   transition: none;
 }
-
-.canvas-pin-layer > [data-motion-presence="pin"] { transform: none; }
-.canvas-pin-layer [data-motion-exit] .canvas-screen-pin { pointer-events: none; }
+.canvas-pin-layer > [data-motion-presence="pin"] {
+  transform: none;
+}
+.canvas-pin-layer [data-motion-exit] .canvas-screen-pin {
+  pointer-events: none;
+}
 .canvas-pin-layer [data-motion-presence="pin"] .canvas-screen-pin {
   transform-origin: center;
   transform: translate(-50%, -50%);
@@ -396,7 +435,9 @@ dialog.ui-dialog.ui-shortcut-guide[data-state="closing"]::backdrop {
   transition-duration: var(--motion-exit);
 }
 @starting-style {
-  .canvas-pin-layer [data-motion-presence="pin"] .canvas-screen-pin { transform: translate(-50%, -50%) scale(.6); }
+  .canvas-pin-layer [data-motion-presence="pin"] .canvas-screen-pin {
+    transform: translate(-50%, -50%) scale(.6);
+  }
 }
 .ui-board-content-cover {
   position: absolute;
@@ -412,33 +453,41 @@ dialog.ui-dialog.ui-shortcut-guide[data-state="closing"]::backdrop {
 .device-screen[data-board-theme="dark"] .ui-board-content-cover:has(> [data-content-state="snapshot"]) {
   background: transparent;
 }
-.ui-board-content-cover[data-motion-exit] { transition: opacity var(--motion-base) var(--ease-out); }
+.ui-board-content-cover[data-motion-exit] {
+  transition: opacity var(--motion-base) var(--ease-out);
+}
 .canvas-plane:is([data-board-moving], [data-space-pan], :active) .ui-board-content-cover {
   transition: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  .canvas-pin-layer [data-motion-presence="pin"] .canvas-screen-pin { transform: translate(-50%, -50%); transition: none; }
-  .ui-board-content-cover[data-motion-exit] { transition-duration: var(--motion-fast); }
+  .canvas-pin-layer [data-motion-presence="pin"] .canvas-screen-pin {
+    transform: translate(-50%, -50%);
+    transition: none;
+  }
+  .ui-board-content-cover[data-motion-exit] {
+    transition-duration: var(--motion-fast);
+  }
 }
-
 .ui-board-selection {
   position: absolute;
   inset: 0;
   opacity: 0;
-  border-radius: var(--board-radius);
   outline: var(--board-outline-width, 1px) solid var(--canvas-highlight);
   z-index: 1;
   pointer-events: none;
   transition: opacity var(--motion-fast) var(--ease-out);
 }
-.canvas-board[data-board-selected] > .ui-board-selection { opacity: 1; }
+.canvas-board[data-board-selected] > .ui-board-selection {
+  opacity: 1;
+}
 @media (forced-colors: active) {
-  .ui-board-selection { outline: 1px solid Highlight; }
+  .ui-board-selection {
+    outline: 1px solid Highlight;
+  }
 }
 .canvas-plane:is([data-board-moving], [data-space-pan], :active) .ui-board-selection {
   transition: none;
 }
-
 .ui-board-swap-handle {
   position: absolute;
   left: 50%;
@@ -449,7 +498,6 @@ dialog.ui-dialog.ui-shortcut-guide[data-state="closing"]::backdrop {
   padding: 0;
   margin: 0;
   border: 0;
-  border-radius: var(--rounded-full);
   background: transparent;
   cursor: grab;
   outline: none;
@@ -462,9 +510,7 @@ dialog.ui-dialog.ui-shortcut-guide[data-state="closing"]::backdrop {
   content: "";
   width: 12px;
   height: 12px;
-  border-radius: var(--rounded-full);
   background: var(--colors-surface);
-  box-shadow: inset 0 0 0 2px var(--canvas-highlight), 0 1px 4px var(--colors-cursor-shadow);
   transition: transform var(--motion-fast) var(--ease-out), background-color var(--motion-fast) var(--ease-out);
 }
 .ui-board-swap-handle:hover::after {
@@ -526,7 +572,6 @@ dialog.ui-dialog.ui-shortcut-guide[data-state="closing"]::backdrop {
   84% { opacity: var(--pulse-opacity, 1); }
   100% { stroke-dashoffset: var(--pulse-to); opacity: 0; }
 }
-
 .ui-board-arrival-glow {
   position: absolute;
   inset: 0;
@@ -606,21 +651,22 @@ dialog.ui-dialog.ui-shortcut-guide[data-state="closing"]::backdrop {
   to { transform: translate(0); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ui-motion-marker::before { animation: none; }
+  .ui-motion-marker::before {
+    animation: none;
+  }
 }
-
 .ui-segment-thumb {
   transform: translateX(var(--segment-thumb-offset, calc(100% * var(--segment-selected))));
   transition: transform var(--motion-base) var(--ease-in-out), inline-size var(--motion-base) var(--ease-in-out);
 }
 @media (prefers-reduced-motion: reduce) {
-  .ui-segment-thumb { transition: none; }
+  .ui-segment-thumb {
+    transition: none;
+  }
 }
-
 .canvas-pin-layer [data-motion-presence="pin"]:not([data-motion-exit]) .canvas-screen-pin[data-nudge="true"] {
   transform: translateY(-100%) translate(2px, -2px) scale(1.08);
 }
-
 .canvas-screen-pin.canvas-screen-pin-avatar,
 .ui-change-state-badge {
   transition:
@@ -642,13 +688,11 @@ dialog.ui-dialog.ui-shortcut-guide[data-state="closing"]::backdrop {
     transition: none;
   }
 }
-
 :is([popover]:not(:popover-open), dialog:is(.ui-dialog, .ui-drawer):not([open])),
 :is([popover]:not(:popover-open), dialog:is(.ui-dialog, .ui-drawer):not([open])) *,
 dialog:is(.ui-dialog, .ui-drawer):not([open])::backdrop {
   pointer-events: none;
 }
-
 .device-stack-layer[data-stack-enter="true"] {
   transform: translateX(0);
   transition: transform var(--motion-stack) var(--ease-out);
@@ -664,18 +708,23 @@ dialog:is(.ui-dialog, .ui-drawer):not([open])::backdrop {
   pointer-events: none;
 }
 /* 弹出（present）：从底部移入，关闭时向下退出；其余页面（push）从右侧移入、向右退出。 */
-.device-stack-layer[data-stack-presentation="present"][data-stack-enter="true"] { transform: translateY(0); }
-@starting-style {
-  .device-stack-layer[data-stack-presentation="present"][data-stack-enter="true"] { transform: translateY(100%); }
+.device-stack-layer[data-stack-presentation="present"][data-stack-enter="true"] {
+  transform: translateY(0);
 }
-.device-stack-layer[data-stack-presentation="present"][data-stack-exiting="true"] { transform: translateY(100%); }
+@starting-style {
+  .device-stack-layer[data-stack-presentation="present"][data-stack-enter="true"] {
+    transform: translateY(100%);
+  }
+}
+.device-stack-layer[data-stack-presentation="present"][data-stack-exiting="true"] {
+  transform: translateY(100%);
+}
 @media (prefers-reduced-motion: reduce) {
   .device-stack-layer[data-stack-enter="true"],
   .device-stack-layer[data-stack-exiting="true"] {
     transition: none;
   }
 }
-
 /* 右侧分屏平滑展开/收起（左栏遵循 Astryx SideNav 原生 railMotion 瞬切裁切规范，严禁外层叠宽度 transition 引发闪跳） */
 .workspace-right-pane {
   transition:
@@ -702,7 +751,6 @@ dialog:is(.ui-dialog, .ui-drawer):not([open])::backdrop {
     animation: none;
   }
 }
-
 /* 增量组件过渡与关键帧动效收口 */
 .ui-chart-bar-mark,
 .ui-chart-funnel-stage {
@@ -739,4 +787,273 @@ dialog:is(.ui-dialog, .ui-drawer):not([open])::backdrop {
 @keyframes req-board-skeleton-shimmer {
   0% { background-position: 200% 0; }
   100% { background-position: -200% 0; }
+}
+
+/* 收口自 ui/agent-presence.css */
+.agent-avatar-button {
+  transition: box-shadow var(--motion-fast) var(--ease-out),
+    background-color var(--motion-fast) var(--ease-out);
+}
+.agent-link-candidate {
+  transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
+}
+.agent-picker-rail-back {
+  transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
+}
+.agent-picker-provider-btn {
+  transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
+}
+.agent-picker-model-item {
+  transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
+}
+.effort-elastic-tick {
+  transition: opacity var(--motion-fast) var(--ease-out),
+    background-color var(--motion-fast) var(--ease-out),
+    transform var(--motion-fast) var(--ease-out);
+}
+.effort-elastic-thumb {
+  transition: box-shadow var(--motion-fast) var(--ease-out);
+}
+.agent-picker-session-row-wrap {
+  transition: background-color var(--motion-fast) var(--ease-out);
+}
+.agent-picker-footer-action {
+  transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
+}
+.agent-picker-bot-item {
+  transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
+}
+.change-sheet-session-trigger {
+  transition: background-color var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out);
+}
+@keyframes agent-rainbow {
+  0% { background-position: 0% 50%; }
+  100% { background-position: 200% 50%; }
+}
+@keyframes agent-breathe { 50% { opacity: 0.48; } }
+@keyframes agent-cursor-ripple {
+  0% {
+    transform: scale(0.35);
+    opacity: 0.58;
+  }
+  100% {
+    transform: scale(2.15);
+    opacity: 0;
+  }
+}
+
+/* 收口自 ui/branched-menu.css */
+.bm-section-head {
+  transition: color 200ms ease;
+}
+.bm-section-head::before {
+  transition: opacity 150ms ease;
+}
+.bm-chevron {
+  transition: transform 180ms var(--bm-ease), color 180ms ease;
+}
+.bm-fold {
+  transition: grid-template-rows var(--bm-fold) var(--bm-ease);
+}
+.bm-item-row {
+  transition: color 200ms ease;
+}
+.bm-item-row::before {
+  transition: opacity 150ms ease;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .bm-item:active > .bm-item-label {
+    transition: transform 120ms ease;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bm-chevron,
+  .bm-fold,
+  .bm-section-head,
+  .bm-section-head::before,
+  .bm-item-row,
+  .bm-item-row::before {
+    transition: none;
+  }
+}
+@keyframes scene-working-ring-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+@keyframes bm-working-dot-breathe {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+
+/* 收口自 ui/companion-entry.css */
+.companion-entry-portal--pin-morph.companion-morph-surface--pin {
+  transition: none;
+}
+.companion-morph-surface:not(.companion-morph-surface--pin)::before {
+  transition: opacity var(--motion-base) var(--ease-out);
+}
+.companion-morph-surface[data-stage="pill"] {
+  transition: box-shadow var(--motion-base) var(--ease-out);
+}
+.companion-pill-btn {
+  transition: background-color var(--motion-fast) var(--ease-out);
+}
+.companion-style-undo-btn {
+  transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
+}
+.companion-active-chip {
+  transition: background-color var(--motion-fast) var(--ease-out);
+}
+.companion-pin-avatar-trigger {
+  transition: background-color var(--motion-fast) var(--ease-out), transform var(--motion-fast) var(--ease-out);
+}
+.companion-ask-option {
+  transition: background-color var(--motion-fast) var(--ease-out);
+}
+.unified-avatar-pin {
+  transition: box-shadow var(--motion-fast) var(--ease-out);
+}
+.unified-avatar-pin-avatar {
+  transition: transform var(--motion-fast) var(--ease-out);
+}
+
+/* 收口自 ui/companion-session-card.css */
+.csc-turn {
+  transition: background-color var(--motion-fast) var(--ease-out);
+}
+.csc-change-row {
+  transition: background-color var(--motion-fast) var(--ease-out);
+}
+.companion-context-drawer {
+  transition:
+    padding-block var(--motion-fast) var(--ease-out),
+    background-color var(--motion-fast) var(--ease-out);
+}
+.companion-context-drawer-toggle {
+  transition: block-size var(--motion-fast) var(--ease-out);
+}
+.companion-context-drawer-summary {
+  transition: opacity var(--motion-fast) var(--ease-out);
+}
+.companion-context-drawer-label {
+  transition: color var(--motion-fast) var(--ease-out);
+}
+.companion-context-drawer-handle {
+  transition:
+    opacity var(--motion-fast) var(--ease-out),
+    background-color var(--motion-fast) var(--ease-out);
+}
+.companion-context-drawer-grid {
+  transition: grid-template-rows var(--motion-base) var(--ease-out);
+}
+.companion-context-drawer-content {
+  transition: opacity var(--motion-fast) var(--ease-out);
+}
+.csc-composer-shell {
+  transition: background-color var(--motion-fast) var(--ease-out);
+}
+
+/* 收口自 ui/miyoo-status-ring.css */
+.miyoo-status-ring {
+  transition:
+    opacity var(--motion-base) var(--ease-out),
+    padding var(--motion-base) var(--ease-out);
+}
+@keyframes miyoo-ring-spin {
+  from { --miyoo-ring-angle: 0deg; }
+  to { --miyoo-ring-angle: 360deg; }
+}
+
+/* 收口自 ui/primitives.css */
+.canvas-controls .ui-tool-capsule {
+  transition: background-color var(--motion-base) var(--ease-out),
+    box-shadow var(--motion-base) var(--ease-out),
+    -webkit-backdrop-filter var(--motion-base) var(--ease-out),
+    backdrop-filter var(--motion-base) var(--ease-out);
+}
+.canvas-controls .canvas-dock-slot .ui-tool-button > :is(svg, .ui-morph-glyph),
+.canvas-controls .canvas-dock-slot .agent-toolbar-trigger-icon,
+.canvas-controls .canvas-dock-slot .change-sheet-trigger-content > :not(.change-sheet-trigger-count) {
+  transition: opacity var(--motion-fast-duration) var(--ease-out);
+}
+.canvas-controls .ui-tool-button,
+.canvas-controls .agent-toolbar-trigger[data-layout="toolbar"],
+.canvas-controls .change-sheet-trigger[data-layout="toolbar"] {
+  transition: background-color var(--motion-fast-duration) var(--ease-out),
+    color var(--motion-fast-duration) var(--ease-out),
+    box-shadow var(--motion-fast-duration) var(--ease-out);
+}
+@keyframes canvas-tool-select {
+  0% { transform: scale(.86); }
+  60% { transform: scale(1.06); }
+  100% { transform: scale(1); }
+}
+@keyframes canvas-tool-icon-select {
+  0% { transform: scale(.78) rotate(-8deg); }
+  55% { transform: scale(1.14) rotate(3deg); }
+  100% { transform: scale(1) rotate(0deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .canvas-controls .ui-tool-capsule,
+  .canvas-controls .ui-tool-button,
+  .canvas-controls .agent-toolbar-trigger[data-layout="toolbar"],
+  .canvas-controls .change-sheet-trigger[data-layout="toolbar"],
+  .canvas-controls .canvas-dock-slot .ui-tool-button > :is(svg, .ui-morph-glyph),
+  .canvas-controls .canvas-dock-slot .agent-toolbar-trigger-icon,
+  .canvas-controls .canvas-dock-slot .change-sheet-trigger-content > :not(.change-sheet-trigger-count) {
+    transition: none;
+  }
+}
+
+/* 收口自 ui/service-login.css */
+@media (prefers-reduced-motion: reduce) {
+  .ui-dialog.service-login-dialog {
+    transition: none;
+  }
+}
+
+/* 收口自 ui/shell.css */
+.scene-nav-icon-trigger {
+  transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
+}
+.scene-icon-picker-item {
+  transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
+}
+.workspace-status-sim,
+.workspace-status-voice {
+  transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
+}
+.workspace-left-resizer::after,
+.workspace-split-resizer::after {
+  transition: background-color var(--motion-fast) var(--ease-out);
+}
+.workspace-fullscreen-restore {
+  transition: opacity var(--motion-fast) var(--ease-out);
+}
+.workspace-right-tab-close {
+  transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
+}
+
+/* 收口自 ui/spotlight-guide.css */
+@media (prefers-reduced-motion: reduce) {
+  .ui-spotlight-ring,
+  .ui-spotlight-bubble,
+  .ui-spotlight-scrim {
+    transition: none;
+  }
+}
+
+/* 收口自 ui/voice-pill.css */
+.ui-voice-text-final {
+  transition: color var(--motion-base) var(--ease-out), opacity var(--motion-base) var(--ease-out);
+}
+.ui-voice-text-draft {
+  transition: color var(--motion-base) var(--ease-out), opacity var(--motion-base) var(--ease-out);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-voice-text-final,
+  .ui-voice-text-draft {
+    transition: none;
+  }
 }

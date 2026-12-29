@@ -1,46 +1,39 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { distCssDeclarations, distCssHasRule } from '../helpers/dist-css-contract.mjs';
 import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 import { deriveUnifiedAvatarPins } from '../../src/review/unified-avatar-pin-model.mjs';
 
-const ROOT_DIR = path.resolve(fileURLToPath(new URL('../../../..', import.meta.url)));
+test('[业务] #269 修改单悬浮浮层扣除左栏/工具条/Dock 宽度并支持长英文折行，内嵌态层叠不被反向覆盖', () => {
+  const basePopoverDecls = distCssDeclarations('.change-sheet-popover');
+  const embeddedDecls = distCssDeclarations('.change-sheet-popover--embedded');
 
-test('[业务] #269 修改单悬浮浮层扣除左栏/工具条/Dock 宽度并支持长英文折行，内嵌态契约保持完整', async () => {
-  const sheetCss = await readFile(
-    path.join(ROOT_DIR, 'packages/canvas/src/inspector/unified-change-sheet.css'),
-    'utf8',
-  );
-  const workspaceCss = await readFile(
-    path.join(ROOT_DIR, 'packages/canvas/src/workspace.css'),
-    'utf8',
-  );
-  const layerBlock = sheetCss.match(/\.change-sheet-popover-layer\s*\{([^}]*)\}/)?.[1] ?? '';
-  const popoverBlock = sheetCss.match(/\.change-sheet-popover\s*\{([^}]*)\}/)?.[1] ?? '';
-  const embeddedBlock = workspaceCss.match(/\.change-sheet-popover--embedded\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.ok(distCssHasRule(
+    /^\.change-sheet-popover-layer$/,
+    /--workspace-left-width[\s\S]*--workspace-toolbar-width[\s\S]*--workspace-dock-width[\s\S]*left:calc\(var\(--workspace-left-width[\s\S]*min-inline-size:0[\s\S]*max-inline-size:/,
+  ));
 
-  assert.match(layerBlock, /--workspace-left-width/);
-  assert.match(layerBlock, /--workspace-toolbar-width/);
-  assert.match(layerBlock, /--workspace-dock-width/);
-  assert.match(layerBlock, /max-inline-size/);
-  assert.match(layerBlock, /min-inline-size:\s*0/);
-  assert.match(layerBlock, /left:\s*calc\(var\(--workspace-left-width/);
+  assert.equal(basePopoverDecls.get('min-inline-size'), '0');
+  assert.equal(basePopoverDecls.get('overflow-wrap'), 'anywhere');
+  assert.equal(basePopoverDecls.get('position'), undefined, '基础 .change-sheet-popover 不得声明 position: fixed 以免反向覆盖先加载的 .change-sheet-popover--embedded');
+  assert.equal(basePopoverDecls.get('translate'), undefined, '基础 .change-sheet-popover 不得声明 translate 以免反向覆盖内嵌态');
+  assert.equal(basePopoverDecls.get('inline-size'), undefined, '基础 .change-sheet-popover 不得声明固定宽度以免反向覆盖内嵌态');
 
-  assert.match(popoverBlock, /--workspace-left-width/);
-  assert.match(popoverBlock, /inline-size:\s*min\(340px/);
-  assert.match(popoverBlock, /max-inline-size:/);
-  assert.match(popoverBlock, /min-inline-size:\s*0/);
-  assert.match(popoverBlock, /overflow-wrap:\s*anywhere/);
+  assert.ok(distCssHasRule(
+    /^\.change-sheet-popover:not\(\.change-sheet-popover--embedded\)$/,
+    /--workspace-left-width[\s\S]*position:fixed[\s\S]*inline-size:min\(340px/,
+  ));
+  assert.ok(distCssHasRule(
+    /^\.change-sheet-popover:not\(\.change-sheet-popover--embedded\)$/,
+    /max-inline-size:/,
+  ));
 
-  assert.match(sheetCss, /\.change-sheet-popover:not\(\.change-sheet-popover--embedded\)/);
-  assert.match(embeddedBlock, /position:\s*static/);
-  assert.match(embeddedBlock, /translate:\s*none/);
-  assert.match(embeddedBlock, /inline-size:\s*100%/);
-  assert.match(embeddedBlock, /max-inline-size:\s*none/);
+  assert.equal(embeddedDecls.get('position'), 'static');
+  assert.equal(embeddedDecls.get('translate'), 'none');
+  assert.equal(embeddedDecls.get('inline-size'), '100%');
+  assert.equal(embeddedDecls.get('max-inline-size'), 'none');
 });
 
 test('[业务] #270 SpotlightGuide 按象限智能选择弹出方向并对四边做视口安全钳位（含展开/收起/窄屏）', async () => {

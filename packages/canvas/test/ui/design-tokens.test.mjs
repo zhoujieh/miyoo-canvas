@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 
-const css = file => readFileSync(new URL('../../src/' + file, import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+const css = file => {
+  const url = new URL('../../src/' + file, import.meta.url);
+  const raw = readFileSync(url, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const dir = file.includes('/') ? file.slice(0, file.lastIndexOf('/') + 1) : '';
+  return raw.replace(/@import\s+['"]\.\/([^'"]+)['"]\s*;/g, (_, rel) => css(dir + rel));
+};
 const source = css('tokens.css');
 const primitives = css('ui/primitives.css');
 function declarations(text, selector) {
@@ -236,6 +241,7 @@ test('世界锚点层层级低于左右侧栏、Chat 圆角继承裁切与 14px 
   const workspace = css('workspace.css');
   const entryCss = css('ui/companion-entry.css');
   const cardCss = css('ui/companion-session-card.css');
+  const motionCss = css('ui/motion/motion.css');
 
   const worldZ = Number(declarations(entryCss, '.world-anchor-layer').get('z-index'));
   const leftDockZ = Number(declarations(workspace, '.workspace-left-shell').get('z-index'));
@@ -244,9 +250,9 @@ test('世界锚点层层级低于左右侧栏、Chat 圆角继承裁切与 14px 
   assert.ok(worldZ < leftDockZ, `world-anchor-layer z-index (${worldZ}) 必须小于左侧栏 (${leftDockZ})`);
   assert.ok(worldZ < rightDockZ, `world-anchor-layer z-index (${worldZ}) 必须小于右侧栏 (${rightDockZ})`);
 
-  assert.equal(declarations(entryCss, '.companion-card-content').get('border-radius'), 'inherit');
+  assert.equal(declarations(primitives, '.companion-card-content').get('border-radius'), 'inherit');
   const cscRoot = declarations(cardCss, '.companion-session-card.csc-root');
-  assert.equal(cscRoot.get('border-radius'), 'inherit');
+  assert.equal(declarations(primitives, '.companion-session-card.csc-root').get('border-radius'), 'inherit');
   assert.equal(cscRoot.get('overflow'), 'hidden');
 
   assert.equal(declarations(entryCss, '.companion-capsule-input').get('font'), 'var(--typography-body)');
@@ -265,7 +271,7 @@ test('世界锚点层层级低于左右侧栏、Chat 圆角继承裁切与 14px 
   const cscComposer = declarations(cardCss, '.csc-composer-shell');
   assert.equal(cscComposer.get('background'), 'color-mix(in srgb, var(--colors-surface) 92%, var(--colors-text) 8%)');
   assert.equal(cscComposer.get('border'), '0');
-  assert.equal(cscComposer.get('box-shadow'), 'none');
+  assert.equal(declarations(primitives, '.csc-composer-shell').get('box-shadow'), 'none');
   assert.notEqual(cscComposer.get('background'), 'var(--fill-hover)');
   const multilineGrid = declarations(entryCss, '.companion-composer-grid[data-multiline="true"]');
   assert.match(multilineGrid.get('grid-template-areas') ?? '', /"field field field"\s*"leading \. actions"/);
@@ -273,9 +279,9 @@ test('世界锚点层层级低于左右侧栏、Chat 圆角继承裁切与 14px 
   // 全局面板圆角与头像-胶囊-完整三态形变稳定圆角 + 退回头像零闪烁守卫
   const rootTokens = declarations(source.split('@supports')[0], ':root');
   assert.equal(rootTokens.get('--rounded-panel'), '22px');
-  const pinMorphShell = declarations(entryCss, '.companion-entry-portal--pin-morph.companion-morph-surface--pin');
+  const pinMorphShell = declarations(motionCss, '.companion-entry-portal--pin-morph.companion-morph-surface--pin');
   assert.equal(pinMorphShell.get('transition'), 'none');
-  const unifiedPin = declarations(entryCss, '.unified-avatar-pin');
+  const unifiedPin = declarations(motionCss, '.unified-avatar-pin');
   assert.doesNotMatch(unifiedPin.get('transition') ?? '', /\bopacity\b/);
   const cardMorph = declarations(entryCss, '.companion-morph-surface[data-stage="session-card"]');
   assert.equal(cardMorph.get('background-color'), 'var(--colors-surface)');
@@ -324,22 +330,22 @@ test('hover / 选中背景圆角按场景统一语义令牌化，禁止散落手
   const slashCss = css('ui/slash-command-menu.css');
   const branchedCss = css('ui/branched-menu.css');
   const shellCss = css('ui/shell.css');
-  for (const [text, selector, token] of [
-    [agentCss, '.agent-picker-bot-item', '--rounded-hover-popover-item'],
-    [agentCss, '.agent-picker-session-row', '--rounded-hover-popover-item'],
-    [agentCss, '.agent-picker-model-item', '--rounded-hover-popover-item'],
-    [slashCss, '.slash-command-item', '--rounded-hover-popover-item'],
-    [slashCss, '.slash-command-active-pill', '--rounded-hover-popover-item'],
-    [branchedCss, '.bm-hover-pill', '--rounded-hover-panel-item'],
-    [branchedCss, '.bm-item-row', '--rounded-hover-panel-item'],
-    [primitives, '.ui-list-row', '--rounded-hover-card-item'],
-    [shellCss, '.canvas-token-option', '--rounded-hover-card-item'],
-    [agentCss, '.agent-picker-provider-btn', '--rounded-hover-popover-item'],
-    [agentCss, '.agent-picker-rail-back', '--rounded-hover-popover-item'],
-    [agentCss, '.agent-picker-rail-indicator', '--rounded-hover-popover-item'],
-    [shellCss, '.scene-nav-icon-trigger', '--rounded-hover-compact'],
+  for (const [selector, token] of [
+    ['.agent-picker-bot-item', '--rounded-hover-popover-item'],
+    ['.agent-picker-session-row', '--rounded-hover-popover-item'],
+    ['.agent-picker-model-item', '--rounded-hover-popover-item'],
+    ['.slash-command-item', '--rounded-hover-popover-item'],
+    ['.slash-command-active-pill', '--rounded-hover-popover-item'],
+    ['.bm-hover-pill', '--rounded-hover-panel-item'],
+    ['.bm-item-row', '--rounded-hover-panel-item'],
+    ['.ui-list-row', '--rounded-hover-card-item'],
+    ['.canvas-token-option', '--rounded-hover-card-item'],
+    ['.agent-picker-provider-btn', '--rounded-hover-popover-item'],
+    ['.agent-picker-rail-back', '--rounded-hover-popover-item'],
+    ['.agent-picker-rail-indicator', '--rounded-hover-popover-item'],
+    ['.scene-nav-icon-trigger', '--rounded-hover-compact'],
   ]) {
-    assert.equal(declarations(text, selector).get('border-radius'), `var(${token})`, `${selector} 应使用 ${token}`);
+    assert.equal(declarations(primitives, selector).get('border-radius'), `var(${token})`, `${selector} 应使用 ${token}`);
   }
 
   // Hover 与 Select 分离并存守卫：严禁在 data-has-pill 下清空已选中行底色，严禁将 hover pill 变色冒充选中态

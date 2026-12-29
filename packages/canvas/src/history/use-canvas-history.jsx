@@ -1,11 +1,15 @@
+// @ts-check
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { disposeQuietly } from '@miyoo/schema/errors';
 import { createHistoryEngine } from './history-engine.mjs';
 import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
 import { collectImageAssetSrcs } from '../canvas/free-elements-model.mjs';
 
 const NOTICE_TIMEOUT_MS = 8000;
 
+/** @param {any[]} entries */
 function collectCommandAssetSrcs(entries) {
+  /** @type {Set<string>} */
   const srcs = new Set();
   for (const cmd of entries ?? []) {
     for (const src of cmd?.assetSrcs ?? []) {
@@ -15,7 +19,9 @@ function collectCommandAssetSrcs(entries) {
   return srcs;
 }
 
+/** @param {any[]} entries */
 function collectCommandMediaIds(entries) {
+  /** @type {Set<string>} */
   const ids = new Set();
   for (const cmd of entries ?? []) {
     for (const id of cmd?.mediaIds ?? []) {
@@ -25,7 +31,9 @@ function collectCommandMediaIds(entries) {
   return ids;
 }
 
+/** @param {any} annotations */
 function collectLiveAnnotationMediaIds(annotations) {
+  /** @type {Set<string>} */
   const ids = new Set();
   for (const item of annotations?.items ?? []) {
     for (const att of item?.['x-attachments'] ?? []) {
@@ -44,6 +52,13 @@ function collectLiveAnnotationMediaIds(annotations) {
  * 统一画布撤销栈 React Hook：
  * - 持有唯一 createHistoryEngine 实例（内存态，刷新清空）；
  * - 负责跨场景自动切回来源场景、冲突/错误提示（8 秒自动消失）、淘汰回调与 pagehide keepalive 资产/媒体延迟清理。
+ * @param {{
+ *   getLatestSnapshot?: () => any,
+ *   onAfterRestore?: ((command: any, meta: any) => any) | null,
+ *   canEditCanvas?: boolean,
+ *   canWriteAnnotation?: boolean,
+ *   isPublicReview?: boolean,
+ * }} [options]
  */
 export function useCanvasHistory({
   getLatestSnapshot,
@@ -62,48 +77,49 @@ export function useCanvasHistory({
   capsRef.current = { canEditCanvas, canWriteAnnotation, isPublicReview };
   const sweptRef = useRef(false);
 
-  const showNotice = useCallback(text => {
+  const showNotice = useCallback((/** @type {string} */ text) => {
     setNotice(text || '');
     if (text) setNoticeKey(k => k + 1);
   }, []);
 
   useEffect(() => {
-    if (!notice) return;
+    if (!notice) return undefined;
     const timer = setTimeout(() => setNotice(''), NOTICE_TIMEOUT_MS);
     return () => clearTimeout(timer);
   }, [notice, noticeKey]);
 
-  const requestAssetCleanup = useCallback((targetSrcs, protectedSrcs, { keepalive = false } = {}) => {
+  const requestAssetCleanup = useCallback((/** @type {string[] | undefined} */ targetSrcs, /** @type {string[]} */ protectedSrcs, { keepalive = false } = {}) => {
     const { canEditCanvas: canEdit, isPublicReview: isPub } = capsRef.current;
     if (!canEdit || isPub || typeof fetch !== 'function') return;
-    fetch(projectUrl('/api/assets/cleanup'), {
+    void disposeQuietly(fetch(projectUrl('/api/assets/cleanup'), {
       method: 'POST',
       headers: withPageTokenHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ targetSrcs, protectedSrcs }),
       ...(keepalive ? { keepalive: true } : {}),
-    }).catch(() => {});
+    }));
   }, []);
 
-  const requestMediaCleanup = useCallback((targetIds, protectedIds, { keepalive = false } = {}) => {
+  const requestMediaCleanup = useCallback((/** @type {string[] | undefined} */ targetIds, /** @type {string[]} */ protectedIds, { keepalive = false } = {}) => {
     const { canWriteAnnotation: canWrite, isPublicReview: isPub } = capsRef.current;
     if (!canWrite || isPub || typeof fetch !== 'function' || !targetIds?.length) return;
-    fetch(projectUrl('/api/annotations/media?action=cleanup'), {
+    void disposeQuietly(fetch(projectUrl('/api/annotations/media?action=cleanup'), {
       method: 'POST',
       headers: withPageTokenHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ targetIds, protectedIds }),
       ...(keepalive ? { keepalive: true } : {}),
-    }).catch(() => {});
+    }));
   }, []);
 
+  /** @type {import('react').MutableRefObject<ReturnType<typeof createHistoryEngine> | null>} */
   const engineRef = useRef(null);
   if (!engineRef.current) {
     engineRef.current = createHistoryEngine({
       getSnapshot: () => snapshotRef.current?.() ?? { data: null, etags: {} },
-      onNotice: text => showNotice(text),
-      onAfterRestore: async (command, meta) => {
+      onNotice: (/** @type {string} */ text) => showNotice(text),
+      onAfterRestore: async (/** @type {any} */ command, /** @type {any} */ meta) => {
         await afterRestoreRef.current?.(command, meta);
       },
-      onEvict: (evicted, remaining) => {
+      onEvict: (/** @type {any[]} */ evicted, /** @type {{ past?: any[], future?: any[] }} */ remaining) => {
         const snap = snapshotRef.current?.();
         const remainingAll = [...(remaining?.past ?? []), ...(remaining?.future ?? [])];
 

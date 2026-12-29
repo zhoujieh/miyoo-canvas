@@ -1,5 +1,7 @@
+// @ts-check
 export const initialWorkspaceVisibility = { navigation: true, overlays: true };
 
+/** @param {{ navigation: boolean, overlays: boolean }} state @param {string} action */
 export function workspaceVisibility(state, action) {
   switch (action) {
     case 'show-workspace': return initialWorkspaceVisibility;

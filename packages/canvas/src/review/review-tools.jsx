@@ -1,3 +1,4 @@
+// @ts-check
 import React, { useEffect, useRef } from 'react';
 import { PanelHeader, PanelShell, SectionHeader } from '../ui';
 import { Dialog, KbdCombo, Tooltip } from '../ui/controls';
@@ -6,7 +7,7 @@ import { filterShortcutGroups } from '../workspace/capabilities.mjs';
 
 export function detectMacPlatform(nav = typeof navigator !== 'undefined' ? navigator : null) {
   if (!nav) return true;
-  const platform = String(nav.userAgentData?.platform || nav.platform || nav.userAgent || '');
+  const platform = String(/** @type {any} */ (nav).userAgentData?.platform || nav.platform || nav.userAgent || '');
   if (!platform) return true;
   return /mac|iphone|ipad|ipod/i.test(platform);
 }
@@ -46,7 +47,8 @@ export function resolvePlatformShortcutGroups(isMac = true) {
       { keys: ['⏎'], label: '交给 AI', hint: '提交标注给 AI，或确认属性修改与回复' },
       { keys: [mod, '⏎'], label: '仅存修改单', hint: '仅保存评论到修改单，暂不触发 AI' },
       { keys: ['⇧', '⏎'], label: '评论换行' },
-      { keys: [[mod, '.'], [mod, '\\'], ['⇥']], label: '全屏画布', hint: '一键隐藏或恢复侧栏与状态条；非输入态按 Tab 直接切换' },
+      { keys: [['⇥'], [mod, '\\']], label: '全屏画布', hint: '一键隐藏或恢复左右侧栏与状态栏，保留连线与气泡；非输入态按 Tab 直接切换' },
+      { keys: [mod, '.'], label: '隐藏/显示连线与气泡', hint: '等同点击右侧工具栏眼睛按钮，切换连线与标注气泡显隐' },
       { keys: [['↑'], ['↓'], ['Home'], ['End']], label: '菜单导航', hint: '在打开的菜单内上下或首尾移动焦点' },
       { keys: [['⏎'], ['␣']], label: '确认菜单项', hint: '选择当前高亮菜单项或激活聚焦按钮' },
     ]],
@@ -59,7 +61,7 @@ export const SHORTCUT_GROUPS = resolvePlatformShortcutGroups(true);
 const editableSelector = 'input,textarea,select,[role="textbox"],[role="searchbox"],[role="combobox"],[role="spinbutton"]';
 const nonTextInputTypes = new Set(['button', 'checkbox', 'radio', 'file', 'range', 'submit', 'reset', 'image', 'color', 'hidden']);
 
-function isTextInputNode(node) {
+function isTextInputNode(/** @type {any} */ node) {
   if (!node || typeof node !== 'object') return false;
   if (node.isContentEditable === true) return true;
   if (typeof node.isContentEditable !== 'boolean' && node.matches?.('[contenteditable]:not([contenteditable="false"])')) return true;
@@ -77,13 +79,13 @@ function isTextInputNode(node) {
   return false;
 }
 
-export function isTextInputEvent(event) {
+export function isTextInputEvent(/** @type {any} */ event) {
   const path = typeof event.composedPath === 'function' ? event.composedPath() : null;
   if (path?.length) {
-    const primary = path.find(node => node && (typeof node.matches === 'function' || typeof node.closest === 'function' || typeof node.isContentEditable === 'boolean'));
+    const primary = path.find((/** @type {any} */ node) => node && (typeof node.matches === 'function' || typeof node.closest === 'function' || typeof node.isContentEditable === 'boolean'));
     if (primary) {
       if (isTextInputNode(primary)) return true;
-      if (primary.isContentEditable === false) return path.some(node => node !== primary && isTextInputNode(node));
+      if (primary.isContentEditable === false) return path.some((/** @type {any} */ node) => node !== primary && isTextInputNode(node));
       return path.some(isTextInputNode);
     }
   }
@@ -97,16 +99,16 @@ export function isTextInputEvent(event) {
   return false;
 }
 
-export function editingEvent(event) {
+export function editingEvent(/** @type {any} */ event) {
   const path = typeof event.composedPath === 'function' ? event.composedPath() : null;
   if (path?.length) {
-    const primary = path.find(node => node && (typeof node.matches === 'function' || typeof node.closest === 'function' || typeof node.isContentEditable === 'boolean'));
+    const primary = path.find((/** @type {any} */ node) => node && (typeof node.matches === 'function' || typeof node.closest === 'function' || typeof node.isContentEditable === 'boolean'));
     if (primary) {
       if (typeof primary.isContentEditable === 'boolean') {
         if (primary.isContentEditable) return true;
-        return path.some(node => Boolean(node?.matches?.(editableSelector))) || Boolean(primary.closest?.(editableSelector));
+        return path.some((/** @type {any} */ node) => Boolean(node?.matches?.(editableSelector))) || Boolean(primary.closest?.(editableSelector));
       }
-      return path.some(node => Boolean(node?.matches?.(editableSelector + ',[contenteditable]:not([contenteditable="false"])'))) ||
+      return path.some((/** @type {any} */ node) => Boolean(node?.matches?.(editableSelector + ',[contenteditable]:not([contenteditable="false"])'))) ||
         Boolean(primary.closest?.(editableSelector + ',[contenteditable]:not([contenteditable="false"])'));
     }
   }
@@ -120,23 +122,23 @@ export function editingEvent(event) {
   return Boolean(target?.closest?.(editableSelector + ',[contenteditable]:not([contenteditable="false"])'));
 }
 
-export function composingEvent(event) {
+export function composingEvent(/** @type {any} */ event) {
   return event.isComposing || event.keyCode === 229;
 }
 
 export function openLayer() {
   const role = ':is([role="menu"],[role="dialog"],[role="listbox"])';
-  return document.querySelector('dialog[open], [popover]:popover-open' + role + ', [popover]:popover-open ' + role + ', [data-agent-picker-popover]:not([data-motion-exit])');
+  return document.querySelector('dialog[open], [data-anchored-panel-layer], [popover]:popover-open' + role + ', [popover]:popover-open ' + role + ', [data-agent-picker-popover]:not([data-motion-exit])');
 }
 
 function hasOpenModalDialog() {
   return typeof document !== 'undefined' && Boolean(document.querySelector('dialog[open]'));
 }
 
-export function dispatchReviewKeydown(event, actions, hasOpenLayer = () => Boolean(openLayer()), hasModalDialog = () => hasOpenModalDialog()) {
+export function dispatchReviewKeydown(/** @type {any} */ event, /** @type {any} */ actions, hasOpenLayer = () => Boolean(openLayer()), hasModalDialog = () => hasOpenModalDialog()) {
   if (event.defaultPrevented || composingEvent(event) || event.repeat || event.altKey) return false;
   const {
-    active, mode, changeMode, togglePanels, openHelp, dismissExpanded, dismissInspector, restore,
+    active, mode, changeMode, togglePanels, toggleOverlays, openHelp, dismissExpanded, dismissInspector, restore,
     canEditCanvas = true, canWriteAnnotation = true, canManageScenarios = false,
     canUndoRedo = Boolean(canEditCanvas || canWriteAnnotation || canManageScenarios),
   } = actions;
@@ -152,7 +154,10 @@ export function dispatchReviewKeydown(event, actions, hasOpenLayer = () => Boole
   if (active && event.metaKey !== event.ctrlKey && key === 'z' && mode === 'edit' && !editable) {
     if (!canUndoRedo) return false;
     handled = restore(event.shiftKey);
-  } else if (event.metaKey !== event.ctrlKey && (key === '.' || key === '\\') && !event.shiftKey) {
+  } else if (event.metaKey !== event.ctrlKey && key === '.' && !event.shiftKey) {
+    if (!toggleOverlays) return false;
+    toggleOverlays();
+  } else if (event.metaKey !== event.ctrlKey && key === '\\' && !event.shiftKey) {
     togglePanels();
   } else if (event.metaKey || event.ctrlKey) return false;
   else if (!active) return false;
@@ -179,7 +184,7 @@ export function dispatchReviewKeydown(event, actions, hasOpenLayer = () => Boole
   return handled;
 }
 
-export function dispatchCanvasDeleteKeydown(event, { active, mode, hasGuideSelection, selectedCount, canDeleteSingle = false, onDelete }) {
+export function dispatchCanvasDeleteKeydown(/** @type {any} */ event, /** @type {any} */ { active, mode, hasGuideSelection, selectedCount, canDeleteSingle = false, onDelete }) {
   if (!active || mode !== 'preview' || hasGuideSelection || (selectedCount < 2 && !(canDeleteSingle && selectedCount >= 1))) return false;
   if (event.defaultPrevented || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return false;
   if (event.key !== 'Delete' && event.key !== 'Backspace') return false;
@@ -190,19 +195,19 @@ export function dispatchCanvasDeleteKeydown(event, { active, mode, hasGuideSelec
   return true;
 }
 
-export function useReviewShortcuts(actions) {
+export function useReviewShortcuts(/** @type {any} */ actions) {
   const latest = useRef(actions);
   latest.current = actions;
   useEffect(() => {
-    const keydown = event => dispatchReviewKeydown(event, latest.current);
+    const keydown = (/** @type {any} */ event) => dispatchReviewKeydown(event, latest.current);
     window.addEventListener('keydown', keydown);
     return () => window.removeEventListener('keydown', keydown);
   }, []);
 }
 
-export function ShortcutRowList({ shortcuts, className = 'ui-shortcut-list' }) {
+export function ShortcutRowList(/** @type {any} */ { shortcuts, className = 'ui-shortcut-list' }) {
   return <div className={className}>
-    {shortcuts.map(({ keys, label, hint }) => <div className="ui-shortcut-row" key={label}>
+    {shortcuts.map((/** @type {any} */ { keys, label, hint }) => <div className="ui-shortcut-row" key={label}>
       <span className="ui-shortcut-label">
         <span>{label}</span>
         {hint && <Tooltip content={hint} placement="above" alignment="start" focusTrigger="always" hasHoverIndication={false}>
@@ -216,17 +221,17 @@ export function ShortcutRowList({ shortcuts, className = 'ui-shortcut-list' }) {
   </div>;
 }
 
-export function ShortcutGroupsList({ groups, className = 'ui-shortcut-grid', testId }) {
+export function ShortcutGroupsList(/** @type {any} */ { groups, className = 'ui-shortcut-grid', testId }) {
   return <div className={className} data-testid={testId}>
-    {groups.map(([group, shortcuts]) => <section className="ui-shortcut-group" key={group}>
+    {groups.map((/** @type {any} */ [group, shortcuts]) => <section className="ui-shortcut-group" key={group}>
       <SectionHeader title={group} />
       <ShortcutRowList shortcuts={shortcuts} />
     </section>)}
   </div>;
 }
 
-export function ShortcutGuide({ open, setOpen, capabilities = null, isMac = detectMacPlatform() }) {
-  const visibleGroups = filterShortcutGroups(resolvePlatformShortcutGroups(isMac), capabilities);
+export function ShortcutGuide(/** @type {any} */ { open, setOpen, capabilities = null, isMac = detectMacPlatform() }) {
+  const visibleGroups = filterShortcutGroups(/** @type {Array<[string, any[]]>} */ (resolvePlatformShortcutGroups(isMac)), capabilities);
   return <Dialog className="ui-shortcut-guide" data-state={open ? 'open' : 'closing'} isOpen={open} onOpenChange={setOpen} aria-label="快捷键一览"
     width="min(760px, calc(100vw - 32px))" maxHeight="min(72dvh, 560px)" padding={0}>
     <PanelShell header={<PanelHeader title="快捷键一览" onClose={() => setOpen(false)} />}>

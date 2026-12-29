@@ -1,3 +1,4 @@
+// @ts-check
 import {
   blankNonFontCssUrls,
   buildFontSrc,
@@ -48,7 +49,7 @@ const ZERO_NONCE = '0000000000000000';
 /**
  * 剥离冻结稿中的随机 nonce，生成与随机占位符无关的稳定内容表示。
  */
-export function stripSnapshotNonce(frozen) {
+export function stripSnapshotNonce(/** @type {any} */ frozen) {
   if (!frozen || typeof frozen !== 'object') return '';
   if (frozen.bytes !== undefined) {
     const view = ArrayBuffer.isView(frozen.bytes)
@@ -61,13 +62,13 @@ export function stripSnapshotNonce(frozen) {
     return `bytes:${frozen.mime || 'image/webp'}:${view.length}:${head}`;
   }
   const nonce = typeof frozen.nonce === 'string' && /^[a-f0-9]{16}$/i.test(frozen.nonce) ? frozen.nonce : '';
-  const cleanText = raw => {
+  const cleanText = (/** @type {any} */ raw) => {
     if (typeof raw !== 'string' || !raw) return '';
     const step1 = nonce ? raw.replaceAll(nonce, ZERO_NONCE) : raw;
     return step1.replace(TOKEN_NONCE_RE, `$1${ZERO_NONCE}`);
   };
-  const normList = (list, field) => (Array.isArray(list)
-    ? list.map(item => `${cleanText(item?.token || '')}->${item?.[field] || ''}`).join('|')
+  const normList = (/** @type {any} */ list, /** @type {any} */ field) => (Array.isArray(list)
+    ? list.map((/** @type {any} */ item) => `${cleanText(item?.token || '')}->${item?.[field] || ''}`).join('|')
     : '');
   const families = Array.isArray(frozen.usedFontFamilies)
     ? [...frozen.usedFontFamilies].map(normalizeFontFamily).filter(Boolean).sort().join(',')
@@ -87,7 +88,7 @@ export function stripSnapshotNonce(frozen) {
 /**
  * 计算去掉 nonce 后的冻结稿指纹（双 32 位哈希 + 长度，零异步开销）。
  */
-export function computeSnapshotFingerprint(frozen) {
+export function computeSnapshotFingerprint(/** @type {any} */ frozen) {
   const normalized = stripSnapshotNonce(frozen);
   if (!normalized) return '';
   let h1 = 0x811c9dc5;
@@ -106,7 +107,7 @@ export function computeSnapshotFingerprint(frozen) {
  * 16×16（或任意 N 像素 RGBA 采样）单色坏图检测：
  * ≥97% 像素与主色 RGBA 欧氏距离 < 阈值时判为单色坏图。
  */
-export function isMonochromeRgbaSample(rgba, {
+export function isMonochromeRgbaSample(/** @type {any} */ rgba, /** @type {any} */ {
   ratioThreshold = MONOCHROME_RATIO_THRESHOLD,
   colorDiffThreshold = MONOCHROME_COLOR_DIFF_THRESHOLD,
 } = {}) {
@@ -131,7 +132,7 @@ export function isMonochromeRgbaSample(rgba, {
     bucket.sumA += a;
   }
 
-  const topBuckets = [...buckets.values()].sort((x, y) => y.count - x.count).slice(0, 3);
+  const topBuckets = [...buckets.values()].sort((/** @type {any} */ x, /** @type {any} */ y) => y.count - x.count).slice(0, 3);
   const thresholdSq = colorDiffThreshold * colorDiffThreshold;
   let maxNear = 0;
   for (const candidate of topBuckets) {
@@ -153,7 +154,7 @@ export function isMonochromeRgbaSample(rgba, {
 /**
  * 综合 16×16 像素采样与资源补全统计，输出 `bad` | `partial` | `good`。
  */
-export function assessSnapshotQuality({
+export function assessSnapshotQuality(/** @type {any} */ {
   rgba = null,
   isMonochrome = false,
   unresolvedStyles = 0,
@@ -175,7 +176,7 @@ export function assessSnapshotQuality({
 /**
  * 解码持久化或服务端快照 Blob，校验代际守卫后提交至快照控制器，未被采纳时立即回收 ObjectURL。
  */
-export async function decodeAndCommitSnapshotBlob(blob, { canCommit, commit }) {
+export async function decodeAndCommitSnapshotBlob(/** @type {any} */ blob, /** @type {any} */ { canCommit, commit }) {
   if (!blob) return null;
   const url = URL.createObjectURL(blob);
   let adopted = false;
@@ -194,7 +195,7 @@ export async function decodeAndCommitSnapshotBlob(blob, { canCommit, commit }) {
   }
 }
 
-async function defaultRasterizeSvg({ svgXml, outW, outH, bgColor, signal }) {
+async function defaultRasterizeSvg(/** @type {any} */ { svgXml, outW, outH, bgColor, signal }) {
   const svgImg = new Image();
   svgImg.decoding = 'sync';
   svgImg.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svgXml);
@@ -204,6 +205,7 @@ async function defaultRasterizeSvg({ svgXml, outW, outH, bgColor, signal }) {
   canvas.width = outW;
   canvas.height = outH;
   const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
   if (typeof bgColor === 'string' && bgColor.length > 0 && bgColor.length <= 64) {
     ctx.fillStyle = bgColor;
     ctx.fillRect(0, 0, outW, outH);
@@ -216,22 +218,24 @@ async function defaultRasterizeSvg({ svgXml, outW, outH, bgColor, signal }) {
     sample.width = SAMPLE_GRID_SIZE;
     sample.height = SAMPLE_GRID_SIZE;
     const sampleCtx = sample.getContext('2d', { willReadFrequently: true }) || sample.getContext('2d');
-    sampleCtx.drawImage(canvas, 0, 0, SAMPLE_GRID_SIZE, SAMPLE_GRID_SIZE);
-    rgba = sampleCtx.getImageData(0, 0, SAMPLE_GRID_SIZE, SAMPLE_GRID_SIZE)?.data ?? null;
+    if (sampleCtx) {
+      sampleCtx.drawImage(canvas, 0, 0, SAMPLE_GRID_SIZE, SAMPLE_GRID_SIZE);
+      rgba = sampleCtx.getImageData(0, 0, SAMPLE_GRID_SIZE, SAMPLE_GRID_SIZE)?.data ?? null;
+    }
   } catch {
     rgba = null;
   }
   return {
     rgba,
-    toBlob: () => new Promise(resolve => canvas.toBlob(resolve, 'image/webp', 0.84)),
+    toBlob: () => new Promise((/** @type {any} */ resolve) => canvas.toBlob(resolve, 'image/webp', 0.84)),
   };
 }
 
 /**
  * 冲印单份冻结快照：
- * 补 externalStyles（含 @import 与 usedFontFamilies 字体）→ 补 externalFonts → 补 externalImages → 光栅化 → 16×16 质量关。
+ * 补 externalStyles（含 CSS import 与 usedFontFamilies 字体）→ 补 externalFonts → 补 externalImages → 光栅化 → 16×16 质量关。
  */
-export async function developFrozenSnapshot(frozen, {
+export async function developFrozenSnapshot(/** @type {any} */ frozen, /** @type {any} */ {
   boardId,
   externalQueue,
   priority = SNAPSHOT_PRIORITIES.VISIBLE,
@@ -273,7 +277,7 @@ export async function developFrozenSnapshot(frozen, {
   const usedFamilies = new Set((frozen.usedFontFamilies ?? []).map(normalizeFontFamily).filter(Boolean));
   let fontBudgetLeft = MAX_EXTERNAL_FONTS;
 
-  const collectValid = (list, kind, field, cap) => {
+  const collectValid = (/** @type {any} */ list, /** @type {any} */ kind, /** @type {any} */ field, /** @type {any} */ cap) => {
     const items = [];
     const seen = new Set();
     for (const item of list ?? []) {
@@ -290,13 +294,13 @@ export async function developFrozenSnapshot(frozen, {
   const imageItems = collectValid(frozen.externalImages, 'img', 'url', MAX_EXTERNAL_IMAGES);
   fontBudgetLeft = Math.max(0, fontBudgetLeft - fontItems.length);
 
-  const fetchCssText = async url => {
+  const fetchCssText = async (/** @type {any} */ url) => {
     if (!externalQueue) return null;
     const res = await externalQueue.fetchCss({ boardId, url, priority, visible, signal, scope, pageToken });
     return res?.ok && typeof res.css === 'string' ? res.css : null;
   };
 
-  const resolveStyleEntry = async ({ token, href }) => {
+  const resolveStyleEntry = async (/** @type {any} */ { token, href }) => {
     const rawCss = await fetchCssText(href);
     if (signal?.aborted) return { token, escapedCss: '' };
     if (typeof rawCss !== 'string') {
@@ -327,16 +331,16 @@ export async function developFrozenSnapshot(frozen, {
         styleFonts.set(source.url, null);
         fontJobs.push(
           externalQueue.fetchFont({ boardId, url: source.url, priority, visible, signal, scope, pageToken })
-            .then(res => ({ url: source.url, res })),
+            .then((/** @type {any} */ res) => ({ url: source.url, res })),
         );
       }
       for (const { url, res } of await Promise.all(fontJobs)) styleFonts.set(url, res);
       if (signal?.aborted) return { token, escapedCss: '' };
-      css = rewriteFontFaces(css, face => {
+      css = rewriteFontFaces(css, (/** @type {any} */ face) => {
         if (!usedFamilies.has(face.family)) return null;
         const source = pickFontSource(face.sources);
         if (!source) return undefined;
-        const locals = face.sources.filter(s => s.local).map(s => s.text);
+        const locals = face.sources.filter((/** @type {any} */ s) => s.local).map((/** @type {any} */ s) => s.text);
         const resolved = styleFonts.get(source.url);
         if (resolved?.ok && resolved.dataUrl) {
           return [...locals, buildFontSrc(resolved.dataUrl, source.format)].join(', ');
@@ -348,7 +352,7 @@ export async function developFrozenSnapshot(frozen, {
     return { token, escapedCss: escapeXmlText(blankNonFontCssUrls(css)) };
   };
 
-  const groupByUrl = items => {
+  const groupByUrl = (/** @type {any} */ items) => {
     const unique = new Map();
     for (const { token, url } of items) {
       const list = unique.get(url) ?? [];
@@ -360,7 +364,7 @@ export async function developFrozenSnapshot(frozen, {
 
   const resolveFontEntries = async () => {
     const resolved = new Map();
-    await Promise.all(groupByUrl(fontItems).map(async ([url, tokens]) => {
+    await Promise.all(groupByUrl(fontItems).map(async (/** @type {any} */ [url, tokens]) => {
       const res = externalQueue
         ? await externalQueue.fetchFont({ boardId, url, priority, visible, signal, scope, pageToken })
         : { ok: false };
@@ -378,7 +382,7 @@ export async function developFrozenSnapshot(frozen, {
   const resolveImageEntries = async () => {
     const resolved = new Map();
     let failedCount = 0;
-    await Promise.all(groupByUrl(imageItems).map(async ([url, tokens]) => {
+    await Promise.all(groupByUrl(imageItems).map(async (/** @type {any} */ [url, tokens]) => {
       const res = externalQueue
         ? await externalQueue.fetchImage({ boardId, url, priority, visible, signal, scope, pageToken })
         : { ok: false, dataUrl: TRANSPARENT_PIXEL };
@@ -429,7 +433,7 @@ export async function developFrozenSnapshot(frozen, {
   return { blob, quality, stats };
 }
 
-async function defaultDecodeImageUrl(url) {
+async function defaultDecodeImageUrl(/** @type {any} */ url) {
   if (typeof Image !== 'function') return;
   const decoded = new Image();
   decoded.src = url;
@@ -442,13 +446,13 @@ async function defaultDecodeImageUrl(url) {
  * - 组件卸载与显示降级均不取消，仅在 snapshotKey 失效时取消；
  * - 同键新指纹替换旧任务，同键相同指纹跳过冲印。
  */
-export function createSnapshotDevelopQueue({
+export function createSnapshotDevelopQueue(/** @type {any} */ {
   concurrency = DEFAULT_DEVELOP_QUEUE_CONCURRENCY,
   controller,
   externalQueue,
   develop = developFrozenSnapshot,
-  createObjectURL = blob => URL.createObjectURL(blob),
-  revokeObjectURL = url => URL.revokeObjectURL(url),
+  createObjectURL = (/** @type {any} */ blob) => URL.createObjectURL(blob),
+  revokeObjectURL = (/** @type {any} */ url) => URL.revokeObjectURL(url),
   decodeImage = defaultDecodeImageUrl,
   now = () => Date.now(),
 } = {}) {
@@ -457,17 +461,18 @@ export function createSnapshotDevelopQueue({
     : DEFAULT_DEVELOP_QUEUE_CONCURRENCY;
   const jobsByKey = new Map();
   const completedFingerprints = new Map();
+  /** @type {any[]} */
   const pending = [];
   let active = 0;
   let nextSeq = 0;
 
-  const sortPending = () => pending.sort((a, b) => a.priority - b.priority || a.seq - b.seq);
-  const removePending = job => {
+  const sortPending = () => pending.sort((/** @type {any} */ a, /** @type {any} */ b) => a.priority - b.priority || a.seq - b.seq);
+  const removePending = (/** @type {any} */ job) => {
     const idx = pending.indexOf(job);
     if (idx !== -1) pending.splice(idx, 1);
   };
 
-  function cancelJob(job) {
+  function cancelJob(/** @type {any} */ job) {
     if (!job || job.cancelled) return;
     job.cancelled = true;
     if (jobsByKey.get(job.snapshotKey) === job) jobsByKey.delete(job.snapshotKey);
@@ -480,7 +485,7 @@ export function createSnapshotDevelopQueue({
     }
   }
 
-  function isJobStillValid(job) {
+  function isJobStillValid(/** @type {any} */ job) {
     if (job.cancelled || job.abortController.signal.aborted || jobsByKey.get(job.snapshotKey) !== job) return false;
     if (controller) {
       if ((controller.snapshotRevision?.(job.boardId) ?? 0) !== job.revision) return false;
@@ -553,11 +558,11 @@ export function createSnapshotDevelopQueue({
           if (jobsByKey.get(job.snapshotKey) === job) jobsByKey.delete(job.snapshotKey);
           release();
         }
-      })().then(res => job.resolve(res));
+      })().then((/** @type {any} */ res) => job.resolve(res));
     }
   }
 
-  function submit({ snapshotKey, boardId, frozen, priority = SNAPSHOT_PRIORITIES.VISIBLE } = {}) {
+  function submit(/** @type {any} */ { snapshotKey, boardId, frozen, priority = SNAPSHOT_PRIORITIES.VISIBLE } = {}) {
     if (!snapshotKey || !boardId || !frozen) return Promise.resolve({ status: 'invalid' });
     const normPriority = Number.isFinite(priority) ? priority : SNAPSHOT_PRIORITIES.VISIBLE;
     const fingerprint = computeSnapshotFingerprint(frozen);
@@ -577,7 +582,7 @@ export function createSnapshotDevelopQueue({
     }
 
     let resolvePromise;
-    const promise = new Promise(resolve => { resolvePromise = resolve; });
+    const promise = new Promise((/** @type {any} */ resolve) => { resolvePromise = resolve; });
     const job = {
       snapshotKey, boardId, frozen, fingerprint, priority: normPriority, seq: ++nextSeq,
       revision: controller?.snapshotRevision?.(boardId) ?? 0,
@@ -592,20 +597,20 @@ export function createSnapshotDevelopQueue({
     return promise;
   }
 
-  function updatePriority(snapshotKey, priority) {
+  function updatePriority(/** @type {any} */ snapshotKey, /** @type {any} */ priority) {
     const job = jobsByKey.get(snapshotKey);
     if (!job || job.cancelled || job.started || !Number.isFinite(priority) || job.priority === priority) return;
     job.priority = priority;
     sortPending();
   }
 
-  function cancelByKey(snapshotKey) {
+  function cancelByKey(/** @type {any} */ snapshotKey) {
     completedFingerprints.delete(snapshotKey);
     const job = jobsByKey.get(snapshotKey);
     if (job) cancelJob(job);
   }
 
-  function cancelByBoard(boardId) {
+  function cancelByBoard(/** @type {any} */ boardId) {
     if (!boardId) return;
     const prefix = boardId + '\0';
     for (const key of [...completedFingerprints.keys()]) {
@@ -627,8 +632,8 @@ export function createSnapshotDevelopQueue({
     get activeCount() { return active; },
     get pendingCount() { return pending.length; },
     get maxConcurrency() { return maxConcurrency; },
-    hasPendingOrActive: key => jobsByKey.has(key),
-    lastFingerprint: key => completedFingerprints.get(key) ?? null,
+    hasPendingOrActive: (/** @type {any} */ key) => jobsByKey.has(key),
+    lastFingerprint: (/** @type {any} */ key) => completedFingerprints.get(key) ?? null,
     submit,
     updatePriority,
     cancelByKey,

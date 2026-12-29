@@ -1,3 +1,4 @@
+// @ts-check
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import {
   bindEscapeDismiss,
@@ -10,7 +11,7 @@ export { bindEscapeDismiss, bindOutsidePointerDown, createHoverIntent };
 /**
  * 订阅 Escape 关闭浮层的公共 Hook；通过 ref 持有最新回调与守卫，避免重复解绑/重绑。
  */
-export function useEscapeDismiss({
+export function useEscapeDismiss(/** @type {any} */ {
   active = true,
   target,
   capture = true,
@@ -29,8 +30,8 @@ export function useEscapeDismiss({
     return bindEscapeDismiss({
       target,
       capture,
-      shouldIgnore: event => Boolean(shouldIgnoreRef.current?.(event)),
-      onEscape: event => onEscapeRef.current?.(event),
+      shouldIgnore: (/** @type {any} */ event) => Boolean(shouldIgnoreRef.current?.(event)),
+      onEscape: (/** @type {any} */ event) => onEscapeRef.current?.(event),
     });
   }, [active, target, capture]);
 }
@@ -38,7 +39,7 @@ export function useEscapeDismiss({
 /**
  * 订阅外部 pointerdown 关闭浮层的公共 Hook；保留原事件阶段与冒泡语义。
  */
-export function useOutsidePointerDown({
+export function useOutsidePointerDown(/** @type {any} */ {
   active = true,
   target,
   capture = true,
@@ -55,8 +56,8 @@ export function useOutsidePointerDown({
     return bindOutsidePointerDown({
       target,
       capture,
-      isInside: event => Boolean(isInsideRef.current?.(event)),
-      onOutside: event => onOutsideRef.current?.(event),
+      isInside: (/** @type {any} */ event) => Boolean(isInsideRef.current?.(event)),
+      onOutside: (/** @type {any} */ event) => onOutsideRef.current?.(event),
     });
   }, [active, target, capture]);
 }
@@ -64,10 +65,10 @@ export function useOutsidePointerDown({
 /**
  * 悬停离开延时意图 Hook；返回 { scheduleLeave, cancelLeave }。
  */
-export function useHoverIntent({ delay = 150, onLeave } = {}) {
+export function useHoverIntent(/** @type {any} */ { delay = 150, onLeave } = {}) {
   const onLeaveRef = useRef(onLeave);
   onLeaveRef.current = onLeave;
-  const controllerRef = useRef(null);
+  const controllerRef = useRef(/** @type {any} */ (null));
   if (!controllerRef.current) {
     controllerRef.current = createHoverIntent({
       delay,

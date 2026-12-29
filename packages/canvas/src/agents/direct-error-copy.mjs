@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * 面向用户的直发退回文案归一化、内部 ID 剥离与气泡原话提取纯函数（零 DOM 依赖）。
  */
@@ -13,7 +14,7 @@ const TECH_SCENE_SLUG_RE = /^(?:page|board|scene)-[a-z0-9._-]+$|^[a-z0-9]+(?:-[a
 /**
  * 将存量已持久化的状态机黑话或新退回文案统一归一化为简洁大白话（原因 + 动作）。
  */
-export function normalizeDirectErrorCopy(raw, fallback = '发送超时未响应，已退回待发送，请换个会话重试') {
+export function normalizeDirectErrorCopy(/** @type {any} */ raw, fallback = '发送超时未响应，已退回待发送，请换个会话重试') {
   const cleaned = String(raw ?? '').replace(/\s+/g, ' ').trim();
   if (!cleaned) return fallback;
   if (/^Agent\s*拒绝了本次直发消息/.test(cleaned)) {
@@ -41,7 +42,7 @@ export function normalizeDirectErrorCopy(raw, fallback = '发送超时未响应�
 /**
  * 提取用户可见的条目原话，严禁回退露出 `prompt:<id>` 等内部 ID。
  */
-export function resolveVisiblePromptText(item, fallback = '（无文字内容）') {
+export function resolveVisiblePromptText(/** @type {any} */ item, fallback = '（无文字内容）') {
   if (!item || typeof item !== 'object') return fallback;
   const candidates = [item.text, item.title, item.summary, item.note, item.elementText];
   for (const candidate of candidates) {
@@ -54,7 +55,7 @@ export function resolveVisiblePromptText(item, fallback = '（无文字内容）
 /**
  * 展示层剥离历史持久化用户消息行首的内部画板 slug（如 `[page-index] `、`[board-xxx] `）。
  */
-export function formatUserBubbleText(raw, { currentSceneId = null, sceneTitleById = null } = {}) {
+export function formatUserBubbleText(/** @type {any} */ raw, /** @type {any} */ { currentSceneId = null, sceneTitleById = null } = {}) {
   const text = typeof raw === 'string' ? raw : '';
   if (!text) return '';
   return text

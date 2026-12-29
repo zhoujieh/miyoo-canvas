@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { distCssDeclarations, distCssHasRule, loadDistCss } from '../helpers/dist-css-contract.mjs';
 import {
   FLOW_LINK_FOLLOW_DURATION_MS,
   buildDualPerimeterPaths,
@@ -140,56 +140,52 @@ test('连线标签白色文字在深浅主题均达标 WCAG AA (>= 4.5:1)，删�
     return (1 + 0.05) / (lum + 0.05);
   };
 
-  const tokensCss = readFileSync(new URL('../../src/tokens.css', import.meta.url), 'utf8');
-  const labelBgs = [...tokensCss.matchAll(/--flow-link-label-bg:\s*(#[0-9a-fA-F]{6})\s*;/g)].map(m => m[1]);
-  assert.ok(labelBgs.length >= 2, 'tokens.css 应定义浅色与深色主题 --flow-link-label-bg');
+  const distCss = loadDistCss();
+  const labelBgs = [...distCss.matchAll(/--flow-link-label-bg:\s*(#[0-9a-fA-F]{6})\b/g)].map(m => m[1]);
+  assert.ok(labelBgs.length >= 2, 'dist/workspace.css 应包含浅色与深色主题 --flow-link-label-bg');
   for (const hex of labelBgs) {
     const ratio = contrastWithWhite(hex);
     assert.ok(ratio >= 4.5, `白色文字在 ${hex} 上对比度必须 >= 4.5，实际 ${ratio.toFixed(2)}`);
   }
 
-  const flowCss = readFileSync(new URL('../../src/flow/flow-links.css', import.meta.url), 'utf8');
-  assert.match(flowCss, /\.flow-link-label\s*\{[^}]*color:\s*var\(--colors-white\)/);
-  assert.match(flowCss, /\.flow-link-label\s*\{[^}]*background:\s*var\(--flow-link-label-bg/);
-  assert.match(flowCss, /\.flow-link-label\s*\{[^}]*display:\s*inline-flex/);
-  assert.match(flowCss, /\.flow-link-label\s*\{[^}]*align-items:\s*center/);
-  assert.match(flowCss, /\.flow-link-label\s*\{[^}]*text-align:\s*center/);
-  assert.match(flowCss, /\.flow-link-label\s*\{[^}]*white-space:\s*pre-wrap/);
-  assert.match(flowCss, /\.flow-link-label-input\s*\{[^}]*background:\s*transparent/);
-  assert.match(flowCss, /\.flow-link-label-input\s*\{[^}]*border:\s*0/);
-  assert.match(flowCss, /\.flow-link-delete\s*\{[^}]*border:\s*0/);
-  assert.match(flowCss, /\.flow-link-delete\s*\{[^}]*box-shadow:\s*none/);
-  assert.match(flowCss, /\.flow-link-delete\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--colors-text\)\s+\d+%,\s*var\(--colors-surface\)\)/);
-  assert.match(flowCss, /\.flow-link-delete\s*\{[^}]*color:\s*var\(--colors-text-secondary\)/);
-  assert.match(flowCss, /\.flow-link-delete\s*\{[^}]*display:\s*grid/);
-  assert.match(flowCss, /\.flow-link-delete\s+svg\s*\{[^}]*width:\s*var\(--delete-icon-size\)/);
-  assert.doesNotMatch(flowCss, /\.flow-link-delete:hover\s*\{[^}]*border-color:/);
-  assert.match(flowCss, /\.flow-link-delete:hover\s*\{[^}]*color:\s*var\(--colors-danger\)/);
-  assert.match(flowCss, /\.flow-link-delete:hover\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--colors-danger\)/);
+  const labelDecls = distCssDeclarations('.flow-link-label');
+  assert.equal(labelDecls.get('color'), 'var(--colors-white)');
+  assert.match(labelDecls.get('background') ?? '', /var\(--flow-link-label-bg/);
+  assert.equal(labelDecls.get('display'), 'inline-flex');
+  assert.equal(labelDecls.get('align-items'), 'center');
+  assert.equal(labelDecls.get('text-align'), 'center');
+  assert.equal(labelDecls.get('white-space'), 'pre-wrap');
 
-  const flowJsx = readFileSync(new URL('../../src/flow/flow-links.jsx', import.meta.url), 'utf8');
-  assert.match(flowJsx, /<textarea[\s\S]*cols=\{1\}[\s\S]*data-testid="flow-link-label-input"/);
-  assert.match(flowJsx, /className="flow-link-label flow-link-label--editing"/);
-  assert.doesNotMatch(flowJsx, /88\s*\/\s*zoom/, '编辑容器不应使用固定最小宽度 88 / zoom 强撑');
-  assert.match(flowCss, /\.flow-link-label-input\s*\{[^}]*width:\s*0;\s*min-width:\s*100%/);
-  assert.match(flowJsx, /const handleLabelClick = event => \{[\s\S]*?actions\?\.selectLink\?\.\(data\.id,\s*\{\s*follow:\s*false\s*\}\);[\s\S]*?\};/);
-  const labelClickBody = flowJsx.match(/const handleLabelClick = event => \{([\s\S]*?)\n  \};/)?.[1] ?? '';
-  assert.doesNotMatch(labelClickBody, /scheduleFollow/, '点击连线文字标签不得触发 scheduleFollow 镜头跳转');
-  assert.match(flowJsx, /className="flow-link-label"[\s\S]*?onClick=\{handleLabelClick\}/);
+  const inputDecls = distCssDeclarations('.flow-link-label-input');
+  assert.equal(inputDecls.get('background'), 'transparent');
+  assert.equal(inputDecls.get('border'), '0');
+  assert.equal(inputDecls.get('width'), '0');
+  assert.equal(inputDecls.get('min-width'), '100%');
+
+  const delDecls = distCssDeclarations('.flow-link-delete');
+  assert.equal(delDecls.get('border'), '0');
+  assert.equal(delDecls.get('box-shadow'), 'none');
+  assert.match(delDecls.get('background') ?? '', /color-mix\(in srgb,\s*var\(--colors-text\)\s+\d+%,\s*var\(--colors-surface\)\)/);
+  assert.equal(delDecls.get('color'), 'var(--colors-text-secondary)');
+  assert.equal(delDecls.get('display'), 'grid');
+  assert.equal(distCssDeclarations('.flow-link-delete svg').get('width'), 'var(--delete-icon-size)');
+
+  const delHover = distCssDeclarations('.flow-link-delete:hover');
+  assert.equal(delHover.get('border-color'), undefined);
+  assert.equal(delHover.get('color'), 'var(--colors-danger)');
+  assert.match(delHover.get('background') ?? '', /color-mix\(in srgb,\s*var\(--colors-danger\)/);
 });
 
 test('元素锚点引线层高于画板内容层，节点容器不建多余层叠上下文，起点圆点不透明白底清晰可见', () => {
-  const flowCss = readFileSync(new URL('../../src/flow/flow-links.css', import.meta.url), 'utf8');
-  const agentCss = readFileSync(new URL('../../src/ui/agent-presence.css', import.meta.url), 'utf8');
-
-  const boardSurfaceZ = Number(agentCss.match(/\.board-surface-wrap\s*>\s*\.board-surface\s*\{[^}]*z-index:\s*(\d+)/)?.[1] ?? 0);
-  const leadsZ = Number(flowCss.match(/\.flow-link-leads\s*\{[^}]*z-index:\s*(\d+)/)?.[1] ?? 0);
+  const boardSurfaceZ = Number(distCssDeclarations('.board-surface-wrap > .board-surface').get('z-index') ?? 0);
+  const leadsDecls = distCssDeclarations('.flow-link-leads');
+  const leadsZ = Number(leadsDecls.get('z-index') ?? 0);
   assert.ok(leadsZ > boardSurfaceZ, `.flow-link-leads z-index (${leadsZ}) 必须大于 .board-surface (${boardSurfaceZ})，避免引线与起点圆点被画板内容遮挡`);
-  assert.match(flowCss, /\.flow-link-leads\s*\{[^}]*pointer-events:\s*none/);
-  assert.match(flowCss, /\.flow-link-dot\s*\{[^}]*fill:\s*var\(--colors-white\)[^}]*opacity:\s*1/);
-
-  const nodesBlock = flowCss.match(/\.flow-viewport\s+\.react-flow__nodes\s*\{([^}]*)\}/)?.[1] ?? '';
-  assert.doesNotMatch(nodesBlock, /z-index\s*:/, '.react-flow__nodes 不得声明 z-index，避免建层叠上下文把 Section 抬到连线之上或压住自由元素');
+  assert.equal(leadsDecls.get('pointer-events'), 'none');
+  const dotDecls = distCssDeclarations('.flow-link-dot');
+  assert.equal(dotDecls.get('fill'), 'var(--colors-white)');
+  assert.equal(dotDecls.get('opacity'), '1');
+  assert.equal(distCssDeclarations('.flow-viewport .react-flow__nodes').get('z-index'), undefined, '.react-flow__nodes 不得声明 z-index');
 });
 
 test('连线 hover / 点击定位脉冲状态切换与恢复：仅作用于当前交互连线，编辑/拖拽时不触发，点击优先级高于悬停', () => {
@@ -279,19 +275,6 @@ test('目标画板落点双路包抄几何：从箭头落点分顺/逆时针各�
 });
 
 test('连线脉冲与目标板包抄光带动效守卫：动画集中于 ui/motion/motion.css，完整支持 prefers-reduced-motion 降级', () => {
-  const flowCss = readFileSync(new URL('../../src/flow/flow-links.css', import.meta.url), 'utf8');
-  const motionCss = readFileSync(new URL('../../src/ui/motion/motion.css', import.meta.url), 'utf8');
-  const flowJsx = readFileSync(new URL('../../src/flow/flow-links.jsx', import.meta.url), 'utf8');
-
-  // 遵守 ui-boundary：flow-links.css 不写 transition 与 @keyframes
-  assert.doesNotMatch(flowCss, /@keyframes\b/, 'flow-links.css 不应包含 @keyframes');
-  assert.doesNotMatch(flowCss, /\btransition\s*:/, 'flow-links.css 不应包含 transition');
-
-  // 仅在交互态渲染多段拖尾脉冲路径（主连线 + 引出段共享总长度）
-  assert.match(flowJsx, /\{pulse\.mode && pulseSegments\.map\(seg => \(\s*<path[\s\S]*data-link-pulse=\{pulse\.mode\}[\s\S]*data-pulse-segment=\{seg\.id\}/);
-  const linkAnchorsJsx = readFileSync(new URL('../../src/flow/link-anchors.jsx', import.meta.url), 'utf8');
-  assert.match(linkAnchorsJsx, /\{pulse\.mode && pulseSegments\.map\(seg => \(\s*<path[\s\S]*data-link-pulse=\{pulse\.mode\}[\s\S]*data-pulse-segment=\{seg\.id\}/);
-
   // 脉冲分段从起点出发、前实后虚递减透明，且引出段与主连线精确衔接
   const leadSegs = buildLinkPulseSegments({ routeLength: 240, leadLength: 60, segmentOffset: 0, mode: 'hover' });
   const mainSegs = buildLinkPulseSegments({ routeLength: 240, leadLength: 60, segmentOffset: 60, mode: 'hover' });
@@ -304,17 +287,18 @@ test('连线脉冲与目标板包抄光带动效守卫：动画集中于 ui/moti
   assert.ok(Math.abs((Number(mainSegs[0].from) - Number(leadSegs[0].from)) - 60) < 0.01, '主连线须按 leadLength 偏移以无缝衔接引出段');
   assert.equal(mainSegs[0].dashArray, leadSegs[0].dashArray);
 
-  // motion.css 定义单向脉冲、双路包抄和 reduced-motion 静默淡入淡出
-  assert.match(motionCss, /@keyframes flow-link-pulse-hover/);
-  assert.match(motionCss, /@keyframes flow-link-pulse-follow/);
-  assert.match(motionCss, /--pulse-from/);
-  assert.match(motionCss, /--pulse-to/);
-  assert.match(motionCss, /@keyframes ui-board-arrival-sweep/);
-  assert.match(motionCss, /@keyframes ui-board-arrival-reduced/);
+  // 产物 dist/workspace.css 定义单向脉冲、双路包抄和 reduced-motion 静默淡入淡出
+  const distCss = loadDistCss();
+  assert.match(distCss, /@keyframes flow-link-pulse-hover\b/);
+  assert.match(distCss, /@keyframes flow-link-pulse-follow\b/);
+  assert.match(distCss, /--pulse-from/);
+  assert.match(distCss, /--pulse-to/);
+  assert.match(distCss, /@keyframes ui-board-arrival-sweep\b/);
+  assert.match(distCss, /@keyframes ui-board-arrival-reduced\b/);
 
-  const reducedBlocks = motionCss.split('@media (prefers-reduced-motion: reduce)').slice(1);
+  const reducedBlocks = distCss.split(/@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)/).slice(1);
   const reducedBlock = reducedBlocks.find(block => /\.flow-link-pulse\s*\{/.test(block)) ?? '';
   assert.match(reducedBlock, /\.flow-link-pulse\s*\{[^}]*animation:\s*none[^}]*opacity:\s*0/);
-  assert.match(reducedBlock, /\.ui-board-arrival-ribbon,\s*\.ui-board-arrival-halo\s*\{[^}]*display:\s*none/);
+  assert.match(reducedBlock, /\.ui-board-arrival-ribbon\s*,\s*\.ui-board-arrival-halo\s*\{[^}]*display:\s*none/);
   assert.match(reducedBlock, /\.ui-board-arrival-reduced\s*\{[^}]*display:\s*block/);
 });

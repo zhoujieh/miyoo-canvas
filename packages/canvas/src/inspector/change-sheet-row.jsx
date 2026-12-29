@@ -1,3 +1,4 @@
+// @ts-check
 import React, { useState } from 'react';
 import { Glyph } from '../ui/icons';
 import { IconButton, Text } from '../ui/controls';
@@ -15,7 +16,7 @@ import {
 /**
  * 提取简短可读的元素名（过长 DOM 文本只取首段/前 12 字，过滤掉无意义兜底文案）。
  */
-export function formatShortElementName(raw) {
+export function formatShortElementName(/** @type {any} */ raw) {
   const cleaned = String(raw ?? '').replace(/\s+/g, ' ').trim();
   if (!cleaned || cleaned === '页面标注' || cleaned === '页面元素') return '';
   const firstPart = cleaned.split(/[，。,.；;：:|\n]/)[0].trim();
@@ -23,7 +24,7 @@ export function formatShortElementName(raw) {
   return base.length > 12 ? `${base.slice(0, 12)}…` : base;
 }
 
-export function formatStyleChangeLine(item, shortTarget) {
+export function formatStyleChangeLine(/** @type {any} */ item, /** @type {any} */ shortTarget) {
   const propLabel = item.label || item.prop || '样式';
   const before = item.before || '—';
   const after = item.after || '—';
@@ -34,7 +35,7 @@ export function formatStyleChangeLine(item, shortTarget) {
 /**
  * 修改单单条卡片渲染（样式变更与就地评论共用 CommentEntryCard 骨架）。
  */
-export function ChangeItemRow({
+export function ChangeItemRow(/** @type {any} */ {
   item,
   elementLabel,
   selected,
@@ -57,7 +58,7 @@ export function ChangeItemRow({
   const [localText, setLocalText] = useState('');
   const isStyle = item.kind === 'style' && Boolean(editStyleReply);
   const replyText = isStyle ? styleReply?.text ?? '' : localText;
-  const setReplyText = text => (isStyle ? editStyleReply(item, text) : setLocalText(text));
+  const setReplyText = (/** @type {any} */ text) => (isStyle ? editStyleReply(item, text) : setLocalText(text));
   const [saving, setSaving] = useState(false);
 
   const isInFlight = item.status === CHANGE_STATUS.NOTIFIED || item.status === CHANGE_STATUS.ACKED;
@@ -65,7 +66,7 @@ export function ChangeItemRow({
   const canReply = canReplyToItem(item);
   const comment = item.kind === 'comment';
 
-  async function submitReply(trimmed) {
+  async function submitReply(/** @type {any} */ trimmed) {
     if (!trimmed || saving) return;
     setSaving(true);
     try {
@@ -96,7 +97,7 @@ export function ChangeItemRow({
       tooltip="标记已完结"
       data-change-item-complete={item.id}
       icon={<Glyph name="Check" size={14} />}
-      onClick={event => {
+      onClick={(/** @type {any} */ event) => {
         event.stopPropagation();
         if (verifiable) onVerify?.(item.id);
         else if (onCompleteItem) onCompleteItem(item);
@@ -111,7 +112,7 @@ export function ChangeItemRow({
       tooltip="标记已处理"
       data-change-item-mark-handled={item.id}
       icon={<Glyph name="Check" size={14} />}
-      onClick={event => {
+      onClick={(/** @type {any} */ event) => {
         event.stopPropagation();
         void onMarkHandled(item.id);
       }}

@@ -1,4 +1,6 @@
+// @ts-check
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { disposeQuietly } from '@miyoo/schema/errors';
 import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
 import { defaultAgentCatalogAdapter } from '../agents/agent-catalog-adapter.mjs';
 import {
@@ -15,10 +17,14 @@ import {
 
 const VOICE_POLL_INTERVAL_MS = 1500;
 const RUNTIME_CACHE_TTL_MS = 30_000;
+/** @type {Map<string, any>} */
 const runtimeCache = new Map();
+/** @type {Set<(scopeKey: string, entry: any) => void>} */
 const voiceStatusListeners = new Set();
+/** @type {Map<string, Promise<{ nextStream: any, nextPolish: any }>>} */
 const voiceInFlightByScope = new Map();
 
+/** @param {string} scopeKey */
 function readRuntimeCache(scopeKey) {
   const entry = runtimeCache.get(scopeKey);
   if (!entry) return null;
@@ -29,6 +35,7 @@ function readRuntimeCache(scopeKey) {
   return entry;
 }
 
+/** @param {string} scopeKey @param {Record<string, any>} patch */
 function writeRuntimeCache(scopeKey, patch) {
   const prev = readRuntimeCache(scopeKey) ?? {
     streamStatus: null,
@@ -54,6 +61,7 @@ export function resetGlobalSettingsRuntimeCache() {
   voiceInFlightByScope.clear();
 }
 
+/** @param {any} streamStatus @param {any} polishStatus */
 function calcCombinedDownloadPercent(streamStatus, polishStatus) {
   let downloaded = 0;
   let total = 0;
@@ -72,6 +80,8 @@ function calcCombinedDownloadPercent(streamStatus, polishStatus) {
 
 /**
  * 汇总本地流式听写与 1GB 顺句小模型的运行状态，供设置中心高亮状态卡展示。
+ * @param {any} [streamStatus]
+ * @param {any} [polishStatus]
  */
 export function summarizeLocalVoiceRuntime(streamStatus = null, polishStatus = null) {
   const streamState = typeof streamStatus?.state === 'string' ? streamStatus.state : '';
@@ -158,33 +168,46 @@ export function summarizeLocalVoiceRuntime(streamStatus = null, polishStatus = n
   };
 }
 
+/**
+ * @param {string} subpath
+ * @param {{ method?: string, body?: any, fetchImpl?: typeof fetch }} [options]
+ */
 async function requestRuntimeJson(subpath, { method = 'GET', body, fetchImpl = globalThis.fetch } = {}) {
   if (typeof fetchImpl !== 'function') return null;
-  const headers = withPageTokenHeaders(body !== undefined ? { 'Content-Type': 'application/json' } : {});
-  const res = await fetchImpl(projectUrl(subpath), {
-    method,
-    headers,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
-  let payload = null;
   try {
-    payload = await res.json();
+    const headers = withPageTokenHeaders(body !== undefined ? { 'Content-Type': 'application/json' } : {});
+    const res = await fetchImpl(projectUrl(subpath), {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    let payload = null;
+    try {
+      payload = await res.json();
+    } catch {
+      payload = null;
+    }
+    if (!res.ok) return null;
+    return payload;
   } catch {
-    payload = null;
+    return null;
   }
-  if (!res.ok) return null;
-  return payload;
 }
 
+/**
+ * @param {string} scopeKey
+ * @param {{ fetchImpl?: typeof fetch, useDefaultCache?: boolean }} [options]
+ */
 async function fetchVoiceStatusesShared(scopeKey, { fetchImpl = undefined, useDefaultCache = true } = {}) {
   if (useDefaultCache && voiceInFlightByScope.has(scopeKey)) {
-    return voiceInFlightByScope.get(scopeKey);
+    return /** @type {Promise<{ nextStream: any, nextPolish: any }>} */ (voiceInFlightByScope.get(scopeKey));
   }
   const reqFetch = fetchImpl ?? globalThis.fetch;
   const task = Promise.all([
-    requestRuntimeJson('/api/voice/stream/status', { fetchImpl: reqFetch }).catch(() => null),
-    requestRuntimeJson('/api/voice/polish/status', { fetchImpl: reqFetch }).catch(() => null),
+    requestRuntimeJson('/api/voice/stream/status', { fetchImpl: reqFetch }),
+    requestRuntimeJson('/api/voice/polish/status', { fetchImpl: reqFetch }),
   ]).then(([nextStream, nextPolish]) => {
+    /** @type {Record<string, any>} */
     const cachePatch = {};
     if (nextStream && typeof nextStream === 'object') cachePatch.streamStatus = nextStream;
     if (nextPolish && typeof nextPolish === 'object') cachePatch.polishStatus = nextPolish;
@@ -203,6 +226,7 @@ async function fetchVoiceStatusesShared(scopeKey, { fetchImpl = undefined, useDe
  * 底部状态栏轻量订阅本地语音模型状态：
  * - 与全局设置共享同一份 runtimeCache 与在途请求去重，杜绝重复轮询；
  * - 仅在下载中按 1.5s 轮询，就绪/空闲/不支持/错误或关闭时零后台轮询。
+ * @param {{ enabled?: boolean, isPublicReview?: boolean, projectId?: string | null, fetchImpl?: typeof fetch }} [options]
  */
 export function useLocalVoiceStatus({
   enabled = true,
@@ -210,7 +234,7 @@ export function useLocalVoiceStatus({
   projectId = null,
   fetchImpl = undefined,
 } = {}) {
-  const scopeKey = useMemo(() => resolveBotScopeKey(projectId, null), [projectId]);
+  const scopeKey = useMemo(() => resolveBotScopeKey(/** @type {any} */ (projectId), null), [projectId]);
   const useDefaultCache = !isPublicReview && fetchImpl === undefined;
   const cached = useDefaultCache ? readRuntimeCache(scopeKey) : null;
   const [streamStatus, setStreamStatus] = useState(() => cached?.streamStatus ?? null);
@@ -221,6 +245,7 @@ export function useLocalVoiceStatus({
 
   useEffect(() => {
     if (!useDefaultCache) return undefined;
+    /** @param {string} changedScope @param {any} entry */
     const listener = (changedScope, entry) => {
       if (changedScope !== scopeKey) return;
       if (entry.streamStatus) setStreamStatus(entry.streamStatus);
@@ -228,7 +253,7 @@ export function useLocalVoiceStatus({
       if (entry.streamStatus || entry.polishStatus) setLoaded(true);
     };
     voiceStatusListeners.add(listener);
-    return () => voiceStatusListeners.delete(listener);
+    return () => { voiceStatusListeners.delete(listener); };
   }, [useDefaultCache, scopeKey]);
 
   const refresh = useCallback(async () => {
@@ -277,6 +302,16 @@ export function useLocalVoiceStatus({
 /**
  * 订阅全局设置面板「AI 与语音」分类激活时的本地语音模型状态与默认协作 Bot 列表。
  * 公网评审模式下完全禁用；默认停留在其他分类时不发起网络请求，避免打断面板入场动画。
+ * @param {{
+ *   open?: boolean,
+ *   active?: boolean,
+ *   isPublicReview?: boolean,
+ *   fetchBots?: ((opts: any) => Promise<any>) | null,
+ *   selectBot?: ((payload: any) => Promise<any>) | null,
+ *   storage?: Storage | null,
+ *   projectId?: string | null,
+ *   fetchImpl?: typeof fetch,
+ * }} [options]
  */
 export function useGlobalSettingsRuntime({
   open = false,
@@ -288,7 +323,7 @@ export function useGlobalSettingsRuntime({
   projectId = null,
   fetchImpl = undefined,
 } = {}) {
-  const botScopeKey = useMemo(() => resolveBotScopeKey(projectId, null), [projectId]);
+  const botScopeKey = useMemo(() => resolveBotScopeKey(/** @type {any} */ (projectId), null), [projectId]);
   const useDefaultCache = !isPublicReview && fetchImpl === undefined && fetchBots === null;
   const cached = useDefaultCache ? readRuntimeCache(botScopeKey) : null;
   const [streamStatus, setStreamStatus] = useState(() => cached?.streamStatus ?? null);
@@ -321,9 +356,9 @@ export function useGlobalSettingsRuntime({
     if (isPublicReview) return;
     const fn = typeof fetchBots === 'function'
       ? fetchBots
-      : (typeof defaultAgentCatalogAdapter?.fetchBots === 'function' ? opts => defaultAgentCatalogAdapter.fetchBots(opts) : null);
+      : (typeof defaultAgentCatalogAdapter?.fetchBots === 'function' ? (/** @type {any} */ opts) => defaultAgentCatalogAdapter.fetchBots(opts) : null);
     if (!fn) {
-      setBotState(prev => ({ ...prev, loaded: true }));
+      setBotState((/** @type {any} */ prev) => ({ ...prev, loaded: true }));
       return;
     }
     try {
@@ -360,9 +395,10 @@ export function useGlobalSettingsRuntime({
     const reqFetch = fetchImpl ?? globalThis.fetch;
     try {
       const [nextStream, nextPolish] = await Promise.all([
-        requestRuntimeJson('/api/voice/stream/prepare', { method: 'POST', body: {}, fetchImpl: reqFetch }).catch(() => null),
-        requestRuntimeJson('/api/voice/polish/prepare', { method: 'POST', body: {}, fetchImpl: reqFetch }).catch(() => null),
+        requestRuntimeJson('/api/voice/stream/prepare', { method: 'POST', body: {}, fetchImpl: reqFetch }),
+        requestRuntimeJson('/api/voice/polish/prepare', { method: 'POST', body: {}, fetchImpl: reqFetch }),
       ]);
+      /** @type {Record<string, any>} */
       const cachePatch = {};
       if (nextStream && typeof nextStream === 'object') {
         setStreamStatus(nextStream);
@@ -390,23 +426,23 @@ export function useGlobalSettingsRuntime({
     [botState.sceneBots, botState.selectedBot],
   );
   const activeBotId = useMemo(
-    () => resolveSelectedBotId(bots, null, pickedBotId, serverBotId),
+    () => resolveSelectedBotId(bots, null, /** @type {any} */ (pickedBotId), serverBotId),
     [bots, pickedBotId, serverBotId],
   );
   const activeBot = useMemo(
-    () => bots.find(item => item.id === activeBotId) ?? bots[0] ?? null,
+    () => bots.find((/** @type {any} */ item) => item.id === activeBotId) ?? bots[0] ?? null,
     [bots, activeBotId],
   );
 
-  const chooseDefaultBot = useCallback(async bot => {
+  const chooseDefaultBot = useCallback(async (/** @type {any} */ bot) => {
     if (!bot || isPublicReview) return;
     saveSelectedBotPreference(storage, botScopeKey, bot.id);
     setPickedBotId(bot.id);
     const fn = typeof selectBot === 'function'
       ? selectBot
-      : (typeof defaultAgentCatalogAdapter?.selectBot === 'function' ? payload => defaultAgentCatalogAdapter.selectBot(payload) : null);
+      : (typeof defaultAgentCatalogAdapter?.selectBot === 'function' ? (/** @type {any} */ payload) => defaultAgentCatalogAdapter.selectBot(payload) : null);
     if (fn) {
-      await Promise.resolve().then(() => fn(buildSelectBotPayload(bot, null))).catch(() => {});
+      await disposeQuietly(() => fn(buildSelectBotPayload(bot, null)));
     }
   }, [isPublicReview, storage, botScopeKey, selectBot]);
 

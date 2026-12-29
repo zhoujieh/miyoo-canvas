@@ -1,3 +1,4 @@
+// @ts-check
 import {
   buildExpandedLink,
   collectCanvasItemIds,
@@ -17,7 +18,7 @@ export const PLACEHOLDER_BOARD_REASON = 'AI 正在生成新页面…';
 
 let expandIntentSeq = 0;
 
-function cleanText(value, maxLen = 80) {
+function cleanText(/** @type {any} */ value, maxLen = 80) {
   if (typeof value !== 'string') return '';
   return value.trim().replace(/\s+/g, ' ').slice(0, maxLen);
 }
@@ -25,7 +26,7 @@ function cleanText(value, maxLen = 80) {
 /**
  * 格式化触发元素快照（优先采用外层 expandTarget）。
  */
-export function snapshotExpandElement(element) {
+export function snapshotExpandElement(/** @type {any} */ element) {
   if (!element || typeof element !== 'object') return null;
   const target = element.expandTarget?.selector ? element.expandTarget : element;
   if (typeof target.selector !== 'string' || !target.selector.trim()) return null;
@@ -45,7 +46,7 @@ export function snapshotExpandElement(element) {
 /**
  * 构造输入框上下文抽屉展示的来源标签文案。
  */
-export function formatExpandIntentLabel({ kind, sourceBoardTitle, sourceBoardId, element }) {
+export function formatExpandIntentLabel(/** @type {any} */ { kind, sourceBoardTitle, sourceBoardId, element }) {
   const boardLabel = cleanText(sourceBoardTitle, 32) || cleanText(sourceBoardId, 32) || '当前画板';
   const elementLabel = cleanText(element?.text, 32) || cleanText(element?.selector, 48) || '当前元素';
   if (kind === EXPAND_INTENT_KINDS.BRANCHES) {
@@ -57,7 +58,7 @@ export function formatExpandIntentLabel({ kind, sourceBoardTitle, sourceBoardId,
 /**
  * 生成展开意图对象（不落盘任何画板，仅承载上下文供 AI 输入框展示与发送时编排）。
  */
-export function createExpandBoardIntent({
+export function createExpandBoardIntent(/** @type {any} */ {
   kind = EXPAND_INTENT_KINDS.PLACEHOLDER,
   sourceBoard,
   sourceRoute = '/',
@@ -98,7 +99,7 @@ export function createExpandBoardIntent({
 /**
  * 根据触发元素与源画板构造同尺寸占位画板与锚点连线（`source.kind: 'placeholder'` + `x-agent-status: 'building'`）。
  */
-export function buildExpandPlaceholderSceneAndLink({
+export function buildExpandPlaceholderSceneAndLink(/** @type {any} */ {
   rawSourceScene = null,
   viewSourceScene = null,
   sourceBoard,
@@ -139,7 +140,7 @@ export function buildExpandPlaceholderSceneAndLink({
 /**
  * 拼装「无跳转元素展开新画板」发给目标 Agent 的结构化指令。
  */
-export function buildPlaceholderExpandPrompt({
+export function buildPlaceholderExpandPrompt(/** @type {any} */ {
   sourceBoardId,
   sourceBoardTitle,
   sourceRoute = '/',
@@ -165,10 +166,10 @@ export function buildPlaceholderExpandPrompt({
   ].join('\n');
 }
 
-function formatBoardInventory(boards = []) {
-  const list = Array.isArray(boards) ? boards.filter(b => b?.id) : [];
+function formatBoardInventory(/** @type {any} */ boards = []) {
+  const list = Array.isArray(boards) ? boards.filter((/** @type {any} */ b) => b?.id) : [];
   if (!list.length) return '- （暂无其他画板）';
-  return list.map(board => {
+  return list.map((/** @type {any} */ board) => {
     const title = cleanText(board.title, 40) || board.id;
     const pathOrUrl = board.source?.kind === 'placeholder'
       ? `placeholder（${board.source.reason || '待生成'}）`
@@ -180,7 +181,7 @@ function formatBoardInventory(boards = []) {
 /**
  * 拼装「展开全部条件分支」发给目标 Agent 的结构化指令。
  */
-export function buildBranchesExpandPrompt({
+export function buildBranchesExpandPrompt(/** @type {any} */ {
   sourceBoardId,
   sourceBoardTitle,
   sourceRoute = '/',
@@ -212,22 +213,22 @@ export function buildBranchesExpandPrompt({
 /**
  * 解析意图对应的画布场景与源画板视图快照。
  */
-export function resolveIntentSceneContext(intent, latestData, latestModel, latestScene) {
+export function resolveIntentSceneContext(/** @type {any} */ intent, /** @type {any} */ latestData, /** @type {any} */ latestModel, /** @type {any} */ latestScene) {
   const boardId = intent?.sourceBoardId;
   if (!boardId) return { sourceBoard: null, targetScene: latestScene, sceneBoards: [], rawSourceScene: null, viewSourceScene: null };
-  const sourceBoard = latestScene?.boards?.find(item => item.id === boardId)
+  const sourceBoard = latestScene?.boards?.find((/** @type {any} */ item) => item.id === boardId)
     ?? latestModel?.boards?.get?.(boardId)
     ?? null;
   if (!sourceBoard) {
     return { sourceBoard: null, targetScene: latestScene, sceneBoards: [], rawSourceScene: null, viewSourceScene: null };
   }
-  const targetScene = latestScene?.boards?.some(item => item.id === sourceBoard.id)
+  const targetScene = latestScene?.boards?.some((/** @type {any} */ item) => item.id === sourceBoard.id)
     ? latestScene
     : (latestModel?.groupOf && latestModel?.scene
         ? latestModel.scene(latestModel.groupOf(sourceBoard.id))
         : latestScene);
-  const rawSourceScene = (latestData?.canvas?.scenes ?? []).find(item => item.id === sourceBoard.id) ?? null;
-  const viewSourceScene = (latestData?.view?.scenes ?? []).find(item => item.id === sourceBoard.id) ?? null;
+  const rawSourceScene = (latestData?.canvas?.scenes ?? []).find((/** @type {any} */ item) => item.id === sourceBoard.id) ?? null;
+  const viewSourceScene = (latestData?.view?.scenes ?? []).find((/** @type {any} */ item) => item.id === sourceBoard.id) ?? null;
   return {
     sourceBoard,
     targetScene,
@@ -240,7 +241,7 @@ export function resolveIntentSceneContext(intent, latestData, latestModel, lates
 /**
  * 构造发送给 CompanionEntryPortal 的 ELEMENT 锚点（复用既有定位与元素归属语义）。
  */
-export function createExpandIntentAnchor({
+export function createExpandIntentAnchor(/** @type {any} */ {
   intent,
   sceneId = null,
   anchorStore = null,
@@ -260,14 +261,11 @@ export function createExpandIntentAnchor({
   if (boardRect && intent.element?.rect && vp?.w > 0 && vp?.h > 0 && anchorStore?.resolveElementWorldBox) {
     const box = anchorStore.resolveElementWorldBox({ boardId, elementRect: intent.element.rect, viewport: vp, bridges });
     if (box && camera && resolvedPlaneRect) {
-      elementRect = {
-        left: resolvedPlaneRect.left + camera.x + box.x * camera.zoom,
-        top: resolvedPlaneRect.top + camera.y + box.y * camera.zoom,
-        width: box.w * camera.zoom,
-        height: box.h * camera.zoom,
-      };
-      elementRect.right = elementRect.left + elementRect.width;
-      elementRect.bottom = elementRect.top + elementRect.height;
+      const left = resolvedPlaneRect.left + camera.x + box.x * camera.zoom;
+      const top = resolvedPlaneRect.top + camera.y + box.y * camera.zoom;
+      const width = box.w * camera.zoom;
+      const height = box.h * camera.zoom;
+      elementRect = { left, top, width, height, right: left + width, bottom: top + height };
     }
   }
   if (!boardRect && typeof document !== 'undefined') {
@@ -309,7 +307,7 @@ export function createExpandIntentAnchor({
  * 在发送瞬间原子落盘占位画板与锚点连线，并生成发给 Agent 的结构化指令。
  * 若上一次尝试已落盘成功而仅发送 Agent 失败，复用 `createdRef` 中的画板/连线 ID，避免重复建板。
  */
-export async function executePlaceholderExpandSubmit({
+export async function executePlaceholderExpandSubmit(/** @type {any} */ {
   intent,
   userPrompt = '',
   getLatest,
@@ -400,7 +398,7 @@ export async function executePlaceholderExpandSubmit({
 /**
  * 统一编排展开意图提交：占位展开先落盘再派发（失败不发脏指令），分支展开直接拼装现有画板清单后派发。
  */
-export async function submitExpandBoardIntent({
+export async function submitExpandBoardIntent(/** @type {any} */ {
   intent,
   args = {},
   expandBoard,
@@ -419,10 +417,11 @@ export async function submitExpandBoardIntent({
   try {
     sendResult = await submitRegular({ ...args, text: prep.prompt });
   } catch (err) {
+    const e = /** @type {any} */ (err);
     const message = intent.kind === EXPAND_INTENT_KINDS.PLACEHOLDER
-      ? `占位画板已创建，但发送给 AI 失败：${err?.message || '请检查 Agent 连接后重试'}`
-      : (err?.message || '发送给 AI 失败，请稍后重试');
-    args.onError?.({ message, code: err?.code ?? null });
+      ? `占位画板已创建，但发送给 AI 失败：${e?.message || '请检查 Agent 连接后重试'}`
+      : (e?.message || '发送给 AI 失败，请稍后重试');
+    args.onError?.({ message, code: e?.code ?? null });
     return { ok: false, message };
   }
   const sendOk = typeof sendResult === 'object' && sendResult !== null ? sendResult.ok !== false : sendResult !== false;

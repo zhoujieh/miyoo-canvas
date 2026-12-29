@@ -1,3 +1,4 @@
+// @ts-check
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { selectChangeSheetTarget } from '../agents/agent-target.mjs';
 import {
@@ -11,8 +12,34 @@ import {
   selectElementDeliverableItemIds,
 } from './agent-selection-model.mjs';
 
+/** @param {any} changeSheet */
+async function safeRefreshChangeSheet(changeSheet) {
+  try {
+    return await changeSheet.refresh();
+  } catch {
+    return null;
+  }
+}
+
 /**
  * 画板工作区「Agent 选择与派单」状态领域 hook：管理目标 Agent 选择、连接引导与派发调度。
+ * @param {{
+ *   mergedAgents: any[],
+ *   changeSheet: any,
+ *   review: any,
+ *   styles: any,
+ *   onActivateCanvas?: (() => void) | null,
+ *   model: any,
+ *   entries: any[],
+ *   selected: string | null,
+ *   board: any,
+ *   currentGroupId?: string | null,
+ *   currentGroupTitle?: string | null,
+ *   canCreateSession?: boolean,
+ *   onRequestCreateSession?: ((payload: any) => void) | null,
+ *   showTransientStatus: (msg: any, durationMs?: number) => void,
+ *   clearBrowserStatus: () => void,
+ * }} params
  */
 export function useAgentSelection({
   mergedAgents,
@@ -31,9 +58,9 @@ export function useAgentSelection({
   showTransientStatus,
   clearBrowserStatus,
 }) {
-  const [pendingTargetPick, setPendingTargetPick] = useState(null);
-  const [selectedTargetAgentId, setSelectedTargetAgentId] = useState(null);
-  const [selectedTargetByBoard, setSelectedTargetByBoard] = useState({});
+  const [pendingTargetPick, setPendingTargetPick] = useState(/** @type {{ itemIds: string[] | null, serviceId: string | null } | null} */ (null));
+  const [selectedTargetAgentId, setSelectedTargetAgentId] = useState(/** @type {string | null} */ (null));
+  const [selectedTargetByBoard, setSelectedTargetByBoard] = useState(/** @type {Record<string, string>} */ ({}));
   const [connectGuideOpen, setConnectGuideOpen] = useState(false);
 
   const wakeableAgents = useMemo(() => mergedAgents.filter(agent => agent.canWake), [mergedAgents]);
@@ -42,7 +69,7 @@ export function useAgentSelection({
     [selectedTargetAgentId, wakeableAgents],
   );
   const resolveBoardTargetAgentId = useCallback(
-    boardId => resolveBoardTargetAgentIdForSelection({
+    (/** @type {string | null} */ boardId) => resolveBoardTargetAgentIdForSelection({
       boardId,
       selectedTargetByBoard,
       activeSelectedTargetAgentId,
@@ -80,13 +107,13 @@ export function useAgentSelection({
     setConnectGuideOpen(true);
   }, [clearBrowserStatus, onActivateCanvas, changeSheet]);
 
-  const targetResolution = useMemo(() => selectChangeSheetTarget({
+  const targetResolution = useMemo(() => selectChangeSheetTarget(/** @type {any} */ ({
     agents: mergedAgents,
     items: selectActiveChangeItems(changeSheet.state?.items),
     bindingSummary: changeSheet.state?.bindingSummary,
     boardOwners: changeSheet.state?.boardOwners,
     groupOf: model?.groupOf ?? null,
-  }), [mergedAgents, changeSheet.state?.items, changeSheet.state?.bindingSummary, changeSheet.state?.boardOwners, model]);
+  })), [mergedAgents, changeSheet.state?.items, changeSheet.state?.bindingSummary, changeSheet.state?.boardOwners, model]);
 
   const commentBoardId = review.draft?.type === 'add' ? (review.draft.anchor?.scene ?? selected) : (review.note?.scene ?? selected);
   const commentAssociation = useMemo(() => resolveAssociatedBoardAgent({
@@ -124,6 +151,17 @@ export function useAgentSelection({
     && !inspectorAssociation.associated
     && (canCreateSession || wakeableAgents.length > 0);
 
+  /**
+   * @param {{
+   *   itemIds?: string[] | null,
+   *   serviceId?: string | null,
+   *   refreshFirst?: boolean,
+   *   targetAgentId?: string | null,
+   *   boardId?: string | null,
+   *   createNewSession?: boolean,
+   *   onDispatched?: (() => void) | null,
+   * }} [options]
+   */
   async function dispatchTargetItems({
     itemIds = null,
     serviceId = null,
@@ -133,13 +171,13 @@ export function useAgentSelection({
     createNewSession = false,
     onDispatched = null,
   } = {}) {
-    const payload = refreshFirst ? await changeSheet.refresh().catch(() => null) : null;
+    const payload = refreshFirst ? await safeRefreshChangeSheet(changeSheet) : null;
     const sourceItems = payload?.data?.items ?? changeSheet.getLatestItems?.() ?? changeSheet.state?.items ?? [];
     const bindingSummary = payload?.bindingSummary ?? changeSheet.state?.bindingSummary;
     const boardOwners = payload?.data?.boardOwners ?? changeSheet.state?.boardOwners;
 
     const scopedItems = itemIds?.length
-      ? sourceItems.filter(item => itemIds.includes(item.id))
+      ? sourceItems.filter((/** @type {any} */ item) => itemIds.includes(item.id))
       : selectActiveChangeItems(sourceItems);
     const inferredBoardId = boardId
       ?? (scopedItems.length === 1 ? (scopedItems[0].boardId ?? scopedItems[0].sceneId ?? null) : null)
@@ -205,7 +243,7 @@ export function useAgentSelection({
     }
 
     if (decision.kind === 'pick') {
-      setPendingTargetPick(decision.pendingPick);
+      setPendingTargetPick(decision.pendingPick ?? null);
       onActivateCanvas?.();
       changeSheet.setOpen(true);
       showTransientStatus('请在修改单中选择要派发的 Agent');
@@ -234,6 +272,7 @@ export function useAgentSelection({
     return false;
   }
 
+  /** @param {any} result @param {string | null} [boardId] */
   function handleLaunchedSession(result, boardId = null) {
     const launchedId = result?.agent?.agentId ?? null;
     if (!launchedId) return;
@@ -243,6 +282,7 @@ export function useAgentSelection({
     }
   }
 
+  /** @param {any} [params] */
   async function handleDirectLaunchElement({
     sceneId,
     route,
@@ -255,7 +295,7 @@ export function useAgentSelection({
       return { ok: false, message: '当前环境不支持新建会话' };
     }
     await styles.flush?.();
-    const refreshed = await changeSheet.refresh().catch(() => null);
+    const refreshed = await safeRefreshChangeSheet(changeSheet);
     const items = refreshed?.data?.items ?? changeSheet.getLatestItems?.() ?? [];
     const elementDeliverableIds = selectElementDeliverableItemIds({
       items,
@@ -285,6 +325,7 @@ export function useAgentSelection({
     return result;
   }
 
+  /** @param {any} [params] */
   async function handleDirectDispatchElement({
     sceneId,
     route,
@@ -295,7 +336,7 @@ export function useAgentSelection({
   } = {}) {
     if (!sceneId || !selector) return false;
     await styles.flush?.();
-    const refreshed = await changeSheet.refresh().catch(() => null);
+    const refreshed = await safeRefreshChangeSheet(changeSheet);
     const items = refreshed?.data?.items ?? changeSheet.getLatestItems?.() ?? [];
     const elementDeliverableIds = selectElementDeliverableItemIds({
       items,
@@ -317,6 +358,7 @@ export function useAgentSelection({
     });
   }
 
+  /** @param {any} _phase @param {string | null} [targetAgentId] */
   function handleNotifyAgent(_phase, targetAgentId = null) {
     void dispatchTargetItems({
       itemIds: null,
@@ -325,6 +367,7 @@ export function useAgentSelection({
     });
   }
 
+  /** @param {any} agent @param {string | null} [boardId] */
   function handleSelectTargetAgent(agent, boardId = null) {
     if (!agent?.canWake) return;
     if (boardId) {
@@ -340,7 +383,7 @@ export function useAgentSelection({
         targetAgentId: agent.agentId,
         itemIds: pending.itemIds ?? null,
         serviceId: pending.serviceId ?? null,
-      }).then(ok => {
+      }).then((/** @type {boolean} */ ok) => {
         if (!ok && pending.itemIds?.length) {
           showTransientStatus(changeSheet.getLastError?.() || '派单失败，修改已保留在修改单', 0);
         }

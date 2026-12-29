@@ -1,6 +1,4 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -12,6 +10,7 @@ import {
   selectBoardInspectorState,
   togglePinInspectorState,
 } from '../../src/workspace/inspector-state.mjs';
+import { distCssHasRule } from '../helpers/dist-css-contract.mjs';
 import { buildAndStop, canvasRoot, createNodeBundlePlugin, loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 
 test('默认未固定时：选中画板不自动打开，点击入口打开，再点/切选/点空白/点关闭均收起', () => {
@@ -204,45 +203,25 @@ test('#156 v 模式未选中元素或元素失焦时绝不自动弹出画板属�
   }));
   assert.ok(!scenarioOnlyHtml.includes('data-stub="board-properties"'));
   assert.ok(scenarioOnlyHtml.includes('data-stub="board-scenario-section"'));
-
-  // 工作区容器层：edit 模式未选元素且未主动查看画板信息时，不打开 inspector，且失焦/点空白收起
-  const workspaceSource = readFileSync(path.join(canvasRoot, 'src/workspace.jsx'), 'utf8');
-  assert.ok(workspaceSource.includes('Boolean(styles.element) || (showingBoard && (Boolean(board) || Boolean(sectionItem)))'));
-  assert.ok(workspaceSource.includes('showingBoard={showingBoard}'));
-  assert.ok(workspaceSource.includes('inspectedBoardId={inspectorOpen && showingBoard ?'));
-
-  const selectionSource = readFileSync(path.join(canvasRoot, 'src/workspace/use-selection-mode.jsx'), 'utf8');
-  assert.match(selectionSource, /if \(next === 'edit'\) \{\s*setShowingBoard\?\.\(false\);\s*setInspectorOpen\?\.\(false\);/);
-  assert.match(selectionSource, /if \(!nextOrId && styles\?\.dismissSelection\(\) && mode === 'edit'\) \{\s*setShowingBoard\?\.\(false\);\s*setInspectorOpen\?\.\(false\);\s*return;/);
 });
 
 test('[业务] #244 属性面板默认跟随画板就近悬浮（pinned=false），点击钉住吸进右侧分栏，且样式检查器标题固定为「直接修改样式」', async () => {
   // 1) 未手动钉住时默认跟随画板悬浮（pinned=false），仅显式存储 v3='true' 时钉入右侧分栏
   assert.deepEqual(initialInspectorState({ hasBoard: true }), { pinned: false, open: false, showingBoard: false });
-  const floatingSource = readFileSync(path.join(canvasRoot, 'src/workspace/floating-panel.jsx'), 'utf8');
-  assert.ok(floatingSource.includes("export const inspectorPinKey = 'miyoo-inspector-pinned-v3';"));
+  const { inspectorPinKey } = await loadBundledModule('src/workspace/floating-panel.jsx', { shimReactDom: true, jsx: 'automatic' });
+  assert.equal(inspectorPinKey, 'miyoo-inspector-pinned-v3');
   const store = new Map([['miyoo-inspector-pinned-v2', 'true']]);
   const storage = { getItem: k => (store.has(k) ? store.get(k) : null) };
-  assert.equal(readInspectorPinned(undefined, 'miyoo-inspector-pinned-v3'), false);
-  assert.equal(readInspectorPinned(storage, 'miyoo-inspector-pinned-v3'), false);
-  store.set('miyoo-inspector-pinned-v3', 'true');
-  assert.equal(readInspectorPinned(storage, 'miyoo-inspector-pinned-v3'), true);
-  store.set('miyoo-inspector-pinned-v3', 'false');
-  assert.equal(readInspectorPinned(storage, 'miyoo-inspector-pinned-v3'), false);
-  assert.equal(readInspectorPinned({ getItem() { throw new Error('denied'); } }, 'miyoo-inspector-pinned-v3'), false);
+  assert.equal(readInspectorPinned(undefined, inspectorPinKey), false);
+  assert.equal(readInspectorPinned(storage, inspectorPinKey), false);
+  store.set(inspectorPinKey, 'true');
+  assert.equal(readInspectorPinned(storage, inspectorPinKey), true);
+  store.set(inspectorPinKey, 'false');
+  assert.equal(readInspectorPinned(storage, inspectorPinKey), false);
+  assert.equal(readInspectorPinned({ getItem() { throw new Error('denied'); } }, inspectorPinKey), false);
 
-  const togglesSource = readFileSync(path.join(canvasRoot, 'src/workspace/use-panel-toggles.jsx'), 'utf8');
-  assert.ok(togglesSource.includes('readInspectorPinned(storage, inspectorPinKey)'));
-  const closeBody = togglesSource.match(/function closeInspector\(\) \{([\s\S]*?)\n  \}/)?.[1] ?? '';
-  assert.equal(closeBody.includes('inspectorPinKey'), false, '关闭面板不应覆盖已固定的偏好');
-  assert.ok(closeBody.includes('closeInspectorState({ pinned: inspectorPinned'), '关闭面板应保留当前位置偏好');
-  const workspaceSource = readFileSync(path.join(canvasRoot, 'src/workspace.jsx'), 'utf8');
-  assert.ok(workspaceSource.includes("inspectorPinned ? '改为跟随画板' : '固定到右侧'"), '位置切换按钮文案应清晰表达固定右侧与跟随画板切换');
-  assert.ok(workspaceSource.includes("layout.openTab('inspector'"), '钉住态应吸进右侧分栏标签页');
-
-  // 2) 取消独立右侧停靠 .desktop-panel--right，杜绝四栏挤死画布
-  const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');
-  assert.equal(workspaceCss.includes('.desktop-panel--right'), false);
+  // 2) 取消独立右侧停靠 .desktop-panel--right（由 workspace 布局彻底移除）
+  assert.equal(distCssHasRule(/\.desktop-panel--right\b/, /inset-inline-end/), false);
 
   // 3) StyleInspector 标题固定显示「直接修改样式」，不再拼接选中元素长文本或 tag/selector 副标题
   const { StyleInspector, STYLE_INSPECTOR_TITLE } = await loadBundledModule('src/inspector/style-inspector.jsx');

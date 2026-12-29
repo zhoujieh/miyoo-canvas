@@ -1,5 +1,7 @@
+// @ts-check
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ChatSendButton, IconButton, Text } from '../ui/controls';
+import { IconButton, Text } from '../ui/controls';
+import { ChatSendButton } from '../ui/rich-controls';
 import { CompanionInlineError } from './companion-inline-error';
 import { Glyph } from '../ui/icons';
 import { MiyooAvatar } from '../ui/miyoo-avatar';
@@ -7,17 +9,10 @@ import { VoiceInlineTextEditor } from '../ui/voice-inline-editor';
 import { VoiceMicIcon, VoicePill } from '../ui/voice-pill';
 import { shouldAutoPauseOnKeyDown } from '../review/voice-companion-model.mjs';
 import {
-  CAPSULE_COLLAPSE_HYSTERESIS_PX,
-  CAPSULE_COLLAPSE_HYSTERESIS_RATIO,
-  CAPSULE_MAX_HEIGHT,
-  CAPSULE_SINGLE_LINE_HEIGHT,
-  CompanionContextDrawer,
-  estimateCapsuleTextWidthPx,
-  measureCapsuleTextareaHeight,
-  renderCompanionComposerBody,
-  resolveCapsuleMultilineState,
-  shouldInitialComposerMultiline,
-  useComposerMultiline,
+  CAPSULE_COLLAPSE_HYSTERESIS_PX, CAPSULE_COLLAPSE_HYSTERESIS_RATIO, CAPSULE_MAX_HEIGHT,
+  CAPSULE_SINGLE_LINE_HEIGHT, CompanionContextDrawer, estimateCapsuleTextWidthPx,
+  measureCapsuleTextareaHeight, renderCompanionComposerBody, resolveCapsuleMultilineState,
+  shouldInitialComposerMultiline, useComposerMultiline,
 } from '../ui/companion-composer';
 import { AnimatePresence, MOTION_DURATION, MOTION_EASE, SHARED_LAYOUT_SPRING, motion } from '../ui/motion';
 import { isImeComposingKeyEvent } from '../review/annotation-input';
@@ -25,7 +20,7 @@ import { AgentPickerPopover } from './agent-picker-popover';
 import { AgentTargetIcon } from './agent-status-pill';
 import { SlashCommandMenu, useSlashCommandTrigger } from './slash-command-menu';
 
-const EMPTY = Object.freeze([]);
+const EMPTY = /** @type {readonly any[]} */ (Object.freeze([]));
 export const CAPSULE_EXPANDED_WIDTH = 368;
 /** @public */
 export const CAPSULE_SINGLE_ROW_HEIGHT = 44;
@@ -43,15 +38,15 @@ export {
   shouldInitialComposerMultiline,
 };
 
-const ICON_MORPH_SPRING = { type: 'spring', stiffness: 460, damping: 28, mass: 0.65 };
-const BAR_REFLOW_SPRING = { type: 'spring', stiffness: 460, damping: 38, mass: 0.65 };
+const ICON_MORPH_SPRING = { type: /** @type {const} */ ('spring'), stiffness: 460, damping: 28, mass: 0.65 };
+const BAR_REFLOW_SPRING = { type: /** @type {const} */ ('spring'), stiffness: 460, damping: 38, mass: 0.65 };
 const HEIGHT_EASE_TRANSITION = { duration: 0.18, ease: MOTION_EASE.out };
 
 /**
  * 决定 `/` 斜杠命令菜单的弹出方向：胶囊靠近视口顶部（top < 240px）时自动翻转向下展开，避免被顶边裁切。
  */
 /** @public */
-export function resolveSlashMenuPlacement(rect, threshold = SLASH_MENU_TOP_FLIP_THRESHOLD) {
+export function resolveSlashMenuPlacement(/** @type {any} */ rect, threshold = SLASH_MENU_TOP_FLIP_THRESHOLD) {
   if (rect && Number.isFinite(rect.top) && rect.top < threshold) {
     return 'bottom';
   }
@@ -61,7 +56,7 @@ export function resolveSlashMenuPlacement(rect, threshold = SLASH_MENU_TOP_FLIP_
 /**
  * 计算悬浮球 MiYoo IP 与胶囊左侧 `+` 号之间的双向形变方向（严格遵守 reduced-motion 静态降级）。
  */
-export function resolveLeadingIconMorph({ fromStage = null, toStage = null, reduced = false } = {}) {
+export function resolveLeadingIconMorph(/** @type {any} */ { fromStage = null, toStage = null, reduced = false } = {}) {
   if (reduced) return { active: false, direction: null };
   if (fromStage === 'pill' && toStage === 'composer') {
     return { active: true, direction: 'pill-to-plus' };
@@ -77,7 +72,7 @@ export function resolveLeadingIconMorph({ fromStage = null, toStage = null, redu
  * - 单行态：`[ (头像展开) + ] [ 单行输入框 ] [ (删除) 语音 发送 ]` 水平一行垂直居中；
  * - 多行态（含无 `\n` 长文本自动折行及首帧回填）：第一行输入框全宽独占，第二行操作栏独占一行（左 `+` 左下角，右操作组右下角）。
  */
-export function CompanionCapsule({
+export function CompanionCapsule(/** @type {any} */ {
   text = '',
   onChangeText,
   placeholder = '告诉 AI 怎么改，/ 选工具',
@@ -139,18 +134,18 @@ export function CompanionCapsule({
 }) {
   const [internalPickerView, setInternalPickerView] = useState('sessions');
   const agentPickerView = agentPickerViewProp ?? internalPickerView;
-  const setAgentPickerView = nextView => {
+  const setAgentPickerView = (/** @type {any} */ nextView) => {
     setInternalPickerView(nextView);
     onAgentPickerViewChange?.(nextView);
   };
-  const [frameHeight, setFrameHeight] = useState(null);
+  const [frameHeight, setFrameHeight] = useState(/** @type {any} */ (null));
   const [heightAnimating, setHeightAnimating] = useState(false);
   const [dismissedMorphSeq, setDismissedMorphSeq] = useState(-1);
 
-  const capsuleRef = useRef(null);
-  const innerRef = useRef(null);
-  const inputRef = useRef(null);
-  const frameHeightRef = useRef(null);
+  const capsuleRef = useRef(/** @type {any} */ (null));
+  const innerRef = useRef(/** @type {any} */ (null));
+  const inputRef = useRef(/** @type {any} */ (null));
+  const frameHeightRef = useRef(/** @type {any} */ (null));
 
   const isSessionFollowUp = Boolean(pinContext && onExpandSession);
   const isInlineVoice = Boolean(voice?.inlineVoiceEnabled);
@@ -229,14 +224,14 @@ export function CompanionCapsule({
     onOpenChange: onSlashOpenChange,
   });
 
-  const handleKeyDown = event => {
+  const handleKeyDown = (/** @type {any} */ event) => {
     if (isImeComposingKeyEvent(event)) return;
     if (slash.handleKeyDown(event)) return;
     if (isInlineListening && shouldAutoPauseOnKeyDown(event)) {
       const el = event.currentTarget;
       voice?.pauseForManualEdit?.(el?.value ?? displayComposerText, el?.selectionStart ?? null);
     }
-    if (event.key === 'Escape' && !event.shiftKey && !event.metaKey && !event.ctrlKey) {
+    if (event.key === 'Escape' && !event.defaultPrevented && !event.shiftKey && !event.metaKey && !event.ctrlKey) {
       event.preventDefault();
       onDismiss?.();
       return;
@@ -311,8 +306,8 @@ export function CompanionCapsule({
       label="展开完整对话"
       data-testid="companion-pin-expand-chat"
       icon={<Glyph name="Maximize2" size={16} />}
-      onPointerDown={event => event.stopPropagation()}
-      onClick={event => {
+      onPointerDown={(/** @type {any} */ event) => event.stopPropagation()}
+      onClick={(/** @type {any} */ event) => {
         event.stopPropagation();
         onExpandSession();
       }}
@@ -329,10 +324,10 @@ export function CompanionCapsule({
       aria-haspopup="dialog"
       aria-expanded={agentPickerOpen}
       icon={triggerIconNode}
-      onPointerDown={event => {
+      onPointerDown={(/** @type {any} */ event) => {
         event.stopPropagation();
       }}
-      onClick={event => {
+      onClick={(/** @type {any} */ event) => {
         event.stopPropagation();
         if (event.detail > 0) event.currentTarget?.blur?.();
         onAgentPickerOpenChange?.(!agentPickerOpen);
@@ -352,8 +347,8 @@ export function CompanionCapsule({
           data-testid="companion-delete-draft"
           icon={<Glyph name="Trash2" size={16} />}
           isDisabled={submitting}
-          onPointerDown={event => event.stopPropagation()}
-          onClick={event => {
+          onPointerDown={(/** @type {any} */ event) => event.stopPropagation()}
+          onClick={(/** @type {any} */ event) => {
             event.stopPropagation();
             void onDeleteDraft();
           }}
@@ -445,19 +440,19 @@ export function CompanionCapsule({
           storage={storage}
           confirmLabel="新建并设为当前"
           onSelectionChange={onSelectionChange}
-          onSelectBot={onSelectBot ? bot => {
+          onSelectBot={onSelectBot ? (/** @type {any} */ bot) => {
             onSelectBot(bot);
           } : null}
-          onSelectSession={agent => {
+          onSelectSession={(/** @type {any} */ agent) => {
             onSelectSession?.(agent);
             onAgentPickerOpenChange?.(false);
           }}
-          onConfirmLaunch={onConfirmLaunch ? async cfg => {
+          onConfirmLaunch={onConfirmLaunch ? async (/** @type {any} */ cfg) => {
             const res = await onConfirmLaunch(cfg);
             if (res?.ok) onAgentPickerOpenChange?.(false);
             return res;
           } : null}
-          onClose={reason => {
+          onClose={(/** @type {any} */ reason) => {
             onAgentPickerOpenChange?.(false, reason);
             if (reason === 'confirmed' && typeof requestAnimationFrame === 'function') {
               requestAnimationFrame(() => inputRef.current?.focus?.({ preventScroll: true }));
@@ -549,26 +544,26 @@ export function CompanionCapsule({
                 insertOffset={voice?.live?.insertOffset ?? null}
                 listening={isInlineListening}
                 onFocus={() => onInputFocusChange?.(true)}
-                onBlur={event => onInputFocusChange?.(false, event)}
-                onPointerDown={event => {
+                onBlur={(/** @type {any} */ event) => onInputFocusChange?.(false, event)}
+                onPointerDown={(/** @type {any} */ event) => {
                   if (isInlineListening && String(displayComposerText).trim()) {
                     const el = event.currentTarget;
                     voice?.pauseForManualEdit?.(el?.value ?? displayComposerText, el?.selectionStart ?? null);
                   }
                 }}
-                onPaste={event => {
+                onPaste={(/** @type {any} */ event) => {
                   if (isInlineListening) {
                     const el = event.currentTarget;
                     voice?.pauseForManualEdit?.(el?.value ?? displayComposerText, el?.selectionStart ?? null);
                   }
                 }}
-                onCut={event => {
+                onCut={(/** @type {any} */ event) => {
                   if (isInlineListening) {
                     const el = event.currentTarget;
                     voice?.pauseForManualEdit?.(el?.value ?? displayComposerText, el?.selectionStart ?? null);
                   }
                 }}
-                onChange={event => {
+                onChange={(/** @type {any} */ event) => {
                   const nextVal = event.target.value;
                   const nextCaret = event.target.selectionStart ?? nextVal.length;
                   if (isInlineListening) voice?.pauseForManualEdit?.(nextVal, nextCaret);
@@ -576,7 +571,7 @@ export function CompanionCapsule({
                   onChangeText?.(nextVal);
                   slash.handleInputChange(nextVal, nextCaret);
                 }}
-                onSelect={event => {
+                onSelect={(/** @type {any} */ event) => {
                   if (!isInlineListening) voice?.setInsertOffset?.(event.currentTarget?.selectionStart ?? null);
                   slash.handleInputSelect(event);
                 }}

@@ -1,8 +1,10 @@
+// @ts-check
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BRIDGE_CHANNEL, BRIDGE_HOST_TYPES, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
+import { disposeQuietly } from '@miyoo/schema/errors';
 import { projectUrl } from '../canvas/project-path.mjs';
-import { PanelHeader, PanelShell, SpotlightGuide, ToolButton } from '../ui';
-import { Dialog, Tooltip } from '../ui/controls';
+import { PanelHeader as RawPanelHeader, PanelShell as RawPanelShell, SpotlightGuide as RawSpotlightGuide, ToolButton as RawToolButton } from '../ui';
+import { Dialog as RawDialog, Tooltip } from '../ui/controls';
 import { MOTION_PRESETS, getOverlayTransition, motion, useReducedMotion } from '../ui/motion';
 import {
   buildServiceLoginUrl,
@@ -11,13 +13,22 @@ import {
 } from './service-login-model.mjs';
 import '../ui/service-login.css';
 
+const PanelHeader = /** @type {import('react').ComponentType<any>} */ (RawPanelHeader);
+const PanelShell = /** @type {import('react').ComponentType<any>} */ (RawPanelShell);
+const SpotlightGuide = /** @type {import('react').ComponentType<any>} */ (RawSpotlightGuide);
+const ToolButton = /** @type {import('react').ComponentType<any>} */ (RawToolButton);
+const Dialog = /** @type {import('react').ComponentType<any>} */ (RawDialog);
+
 /**
- * 服务级快捷登录内嵌弹窗：
- * - 居中毛玻璃小窗（432px × min(720px, 85vh)），直嵌 proxyOrigin + loginPath，留足图形/滑块验证码空间；
- * - 顶栏极简：标题 + 刷新 / 在新标签打开（兜底禁嵌 X-Frame-Options） / 关闭；
- * - 响应 board-request / nested-release 放行 frame-context 握手，避免首帧白屏卡顿 3.5s；
- * - 防验证码与残留旧 Cookie 误关窗：Cookie 模式仅在 false -> true 或路由已跳离 loginPath 时自动关闭并刷新；
- * - 支持「在新标签打开」后切回画布标签页（visibilitychange / focus）按基线复查并完成联动收口。
+ * 服务级快捷登录内嵌弹窗
+ * @param {{
+ *   service: any,
+ *   initialHasLoginCookie?: boolean | null,
+ *   onClose?: (() => void) | null,
+ *   onLoginSuccess?: ((service: any) => void) | null,
+ *   onProbeServiceAuth?: ((serviceId: string) => Promise<any>) | null,
+ *   onFallbackRefresh?: ((service: any) => void) | null,
+ * }} props
  */
 export function ServiceLoginModal({
   service,
@@ -28,6 +39,7 @@ export function ServiceLoginModal({
   onFallbackRefresh,
 }) {
   const reduced = Boolean(useReducedMotion());
+  /** @type {import('react').MutableRefObject<HTMLIFrameElement | null>} */
   const iframeRef = useRef(null);
   const completedRef = useRef(false);
   const interactedRef = useRef(false);
@@ -68,6 +80,7 @@ export function ServiceLoginModal({
 
   useEffect(() => {
     if (!service || !loginUrl) return undefined;
+    /** @param {MessageEvent} event */
     const handleMessage = event => {
       if (event.source !== iframeRef.current?.contentWindow) return;
       if (event.origin !== service.proxyOrigin) return;
@@ -75,14 +88,14 @@ export function ServiceLoginModal({
       if (data?.channel !== BRIDGE_CHANNEL) return;
       const frameRelease = parseLoginFrameContextMessage(data, event.origin, service.proxyOrigin);
       if (frameRelease) {
-        void fetch(projectUrl('/api/frame-context'), {
+        void disposeQuietly(fetch(projectUrl('/api/frame-context'), {
           method: 'POST',
           headers: {
             'X-Miyoo-Frame': frameRelease.nonce,
             'X-Miyoo-Origin': frameRelease.origin,
             'X-Miyoo-Board': frameRelease.boardHeader,
           },
-        }).catch(() => {});
+        }));
         return;
       }
       if (completedRef.current) return;
@@ -130,7 +143,7 @@ export function ServiceLoginModal({
       if (typeof document !== 'undefined' && document.hidden) return;
       requestIframeAuthState();
       if (typeof onProbeServiceAuth === 'function') {
-        void Promise.resolve(onProbeServiceAuth(service.id)).then(result => {
+        void disposeQuietly(Promise.resolve(onProbeServiceAuth(service.id)).then(result => {
           if (completedRef.current) return;
           const hasLoginCookie = result?.hasLoginCookie === true || result?.hasLoginCookie === false
             ? result.hasLoginCookie
@@ -150,7 +163,7 @@ export function ServiceLoginModal({
           })) {
             completeOnce();
           }
-        }).catch(() => {});
+        }));
       }
     };
     window.addEventListener('focus', recheck);
@@ -180,14 +193,14 @@ export function ServiceLoginModal({
     window.open(loginUrl, '_blank', 'noopener,noreferrer');
   };
 
-  const dialogInitial = reduced ? { opacity: 0 } : { opacity: 1, ...MOTION_PRESETS.dialog.from };
-  const dialogAnimate = { opacity: 1, ...MOTION_PRESETS.dialog.to };
-  const dialogTransition = getOverlayTransition(true, { reduced, pace: 'base' });
+  const dialogInitial = /** @type {any} */ (reduced ? { opacity: 0 } : { opacity: 1, ...MOTION_PRESETS.dialog.from });
+  const dialogAnimate = /** @type {any} */ ({ opacity: 1, ...MOTION_PRESETS.dialog.to });
+  const dialogTransition = /** @type {any} */ (getOverlayTransition(true, { reduced, pace: 'base' }));
 
   return (
     <Dialog
       isOpen
-      onOpenChange={nextOpen => { if (!nextOpen) handleClose(); }}
+      onOpenChange={(/** @type {boolean} */ nextOpen) => { if (!nextOpen) handleClose(); }}
       purpose="info"
       width={432}
       maxHeight="85vh"
@@ -263,6 +276,7 @@ export function ServiceLoginModal({
   );
 }
 
+/** @param {{ login: any }} props */
 export function ServiceLoginOverlay({ login }) {
   if (!login) return null;
   return <>

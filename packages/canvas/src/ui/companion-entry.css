@@ -1,5 +1,4 @@
 /* 随行 MiYoo AI 单表面三态连续形变与统一头像钉样式（仅使用 tokens.css 语义变量，双主题对称 + 键盘专属焦点环） */
-
 .companion-entry-portal {
   position: fixed;
   inset: 0 auto auto 0;
@@ -7,23 +6,19 @@
   pointer-events: none;
   will-change: transform;
 }
-
 .companion-entry-portal[data-expand-dir="left"] {
   display: flex;
   justify-content: flex-end;
 }
-
 .companion-entry-portal[data-expand-dir="left"] .companion-entry-glide,
 .companion-entry-portal[data-expand-dir="left"] .companion-morph-surface {
   flex: none;
 }
-
 .companion-entry-glide {
   display: flex;
   flex: none;
   will-change: transform;
 }
-
 /* 气泡上下文展开浮层根与头像容器本体双向形变壳 */
 .companion-entry-portal--pin-popover {
   position: fixed;
@@ -31,12 +26,10 @@
   z-index: 60;
   pointer-events: none;
 }
-
 .companion-entry-portal--pin-popover > .companion-morph-surface {
   position: absolute;
   pointer-events: auto;
 }
-
 .companion-entry-portal--pin-morph.companion-morph-surface--pin {
   position: fixed;
   inset: auto;
@@ -47,27 +40,20 @@
   align-items: flex-start;
   pointer-events: auto;
   overflow: hidden;
-  border-radius: var(--rounded-panel);
   will-change: transform, width, height, opacity;
-  transition: none;
 }
-
 .companion-entry-portal--pin-morph.companion-morph-surface--pin[data-anchor-edge="bottom"] {
   justify-content: flex-end;
 }
-
 .companion-entry-portal--pin-morph.companion-morph-surface--pin[data-expand-dir="left"] {
   align-items: flex-end;
 }
-
 .companion-pin-morph-inner,
 .companion-morph-surface-inner {
   position: relative;
   z-index: 2;
   flex: none;
-  border-radius: inherit;
 }
-
 .companion-pin-morph-avatar {
   position: absolute;
   inset-block-end: 0;
@@ -80,95 +66,66 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: var(--rounded-full);
   background: var(--colors-cursor-outline);
   color: var(--colors-text);
   pointer-events: none;
 }
-
 .companion-morph-surface--pin[data-expand-dir="left"] > .companion-pin-morph-avatar {
   inset-inline-start: auto;
   inset-inline-end: 0;
 }
-
 .companion-morph-surface--pin[data-anchor-edge="top"] > .companion-pin-morph-avatar {
   inset-block-end: auto;
   inset-block-start: 0;
 }
-
 .companion-hover-bridge {
   position: fixed;
   z-index: 59;
   pointer-events: auto;
   background: transparent;
 }
-
 /* 唯一液态玻璃单表面容器：44×44 品牌微光球 ⇄ 368px 舒展胶囊 ⇄ 420px 完整会话卡（毛玻璃与描边统一复用全局 .ui-glass） */
 .companion-morph-surface {
   position: relative;
   pointer-events: auto;
   overflow: visible;
-  border-radius: var(--rounded-panel);
   will-change: width, height;
 }
-
 .companion-morph-surface[data-morphing="true"],
 .companion-morph-surface[data-stage="session-card"] {
   overflow: hidden;
 }
-
 .companion-morph-surface[data-stage="session-card"] {
   background-color: var(--colors-surface);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
-
 .companion-card-content {
   inline-size: 100%;
-  border-radius: inherit;
 }
-
 /* 44×44px 品牌微光悬浮球：极光底色落在伪元素层按透明度平滑淡入淡出，避免退回头像时 radial-gradient 瞬时跳变 */
 .companion-morph-surface:not(.companion-morph-surface--pin)::before {
   content: "";
   position: absolute;
   inset: 0;
   z-index: 0;
-  border-radius: inherit;
   pointer-events: none;
   opacity: 0;
   background: var(--companion-pill-bg);
-  transition: opacity var(--motion-base) var(--ease-out);
 }
-
 .companion-morph-surface[data-stage="pill"]::before {
   opacity: 1;
 }
-
 .companion-morph-surface[data-stage="pill"] {
   min-block-size: 44px;
-  box-shadow: var(--companion-pill-shadow);
-  transition: box-shadow var(--motion-base) var(--ease-out);
 }
-
-.companion-morph-surface[data-stage="pill"][data-pill-hovered="true"],
-.companion-morph-surface[data-stage="pill"][data-dragging="true"] {
-  box-shadow: var(--companion-pill-hover-shadow);
-}
-
 .companion-morph-surface[data-stage="pill"][data-draggable="true"] {
   touch-action: none;
   cursor: grab;
 }
-
 .companion-morph-surface[data-stage="pill"][data-dragging="true"] {
   cursor: grabbing;
 }
-
-.companion-morph-surface[data-has-ask="true"][data-stage="pill"] {
-  box-shadow: 0 0 0 1.5px var(--colors-warning), 0 0 18px color-mix(in srgb, var(--colors-warning) 32%, transparent), var(--elevation-float);
-}
-
 .companion-pill-morph-wrap {
   position: relative;
   display: inline-flex;
@@ -177,7 +134,6 @@
   inline-size: 44px;
   block-size: 44px;
 }
-
 .companion-morph-ghost-icon {
   position: absolute;
   inset: 0;
@@ -188,7 +144,6 @@
   color: var(--colors-text);
   pointer-events: none;
 }
-
 .companion-pill-btn {
   position: relative;
   z-index: 2;
@@ -200,95 +155,75 @@
   block-size: 44px;
   padding: 0;
   border: 0;
-  border-radius: var(--rounded-full);
   background: transparent;
   color: var(--colors-text);
   cursor: inherit;
   user-select: none;
   -webkit-user-select: none;
-  transition: background-color var(--motion-fast) var(--ease-out);
 }
-
 .companion-pill-btn > .miyoo-avatar {
   position: relative;
   z-index: 2;
 }
-
 .companion-pill-btn:hover {
   background: var(--companion-pill-btn-hover);
 }
-
 .companion-pill-ask-dot {
   position: absolute;
   inset-block-start: -1px;
   inset-inline-end: -1px;
   inline-size: 9px;
   block-size: 9px;
-  border-radius: var(--rounded-full);
   background: var(--colors-warning);
-  box-shadow: 0 0 0 1.5px var(--colors-surface);
 }
-
 .companion-pill-btn[data-voice-ready="true"] {
   outline: none;
 }
-
 /* 阶段 ② 极简胶囊：368px 舒展宽度 + 14px/20px 字号，单行精确 44px 紧凑一排，多行平滑延展上方全宽输入 + 底部操作栏 */
 .companion-capsule {
   position: relative;
   display: flex;
   flex-direction: column;
   inline-size: 100%;
-  border-radius: inherit;
 }
-
 .companion-capsule-frame {
   position: relative;
   inline-size: 100%;
-  border-radius: inherit;
 }
-
 .companion-capsule-frame[data-height-animating="true"] {
   overflow: hidden;
 }
-
 .companion-capsule-inner {
   display: flex;
   flex-direction: column;
   padding: var(--spacing-sm);
   gap: var(--spacing-sm);
 }
-
 .companion-capsule[data-multiline="true"] .companion-capsule-inner {
   padding: var(--spacing-md);
 }
-
 .companion-capsule-context {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-xxs);
   padding-inline: var(--spacing-xs);
 }
-
 .companion-style-summary-bar {
   display: flex;
   align-items: center;
   gap: var(--spacing-xs);
   padding: 4px var(--spacing-sm);
   border: 0;
-  border-radius: var(--rounded-md);
   background: var(--fill-hover);
   color: var(--colors-text-secondary);
   font: var(--typography-caption);
 }
-
 .companion-style-summary-icon,
 .companion-style-diff-arrow,
 .companion-style-diff-more {
   flex: none;
   color: var(--colors-text-tertiary);
 }
-
 .companion-style-diff-list {
   flex: 1 1 auto;
   min-inline-size: 0;
@@ -298,7 +233,6 @@
   gap: var(--spacing-xxs) var(--spacing-sm);
   overflow: hidden;
 }
-
 .companion-style-diff-item {
   display: inline-flex;
   align-items: baseline;
@@ -306,9 +240,10 @@
   min-inline-size: 0;
   max-inline-size: 100%;
 }
-
-.companion-style-diff-label { flex: none; color: var(--colors-text-secondary); }
-
+.companion-style-diff-label {
+  flex: none;
+  color: var(--colors-text-secondary);
+}
 .companion-style-diff-before,
 .companion-style-diff-after,
 .companion-style-summary-fallback {
@@ -316,21 +251,18 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
 .companion-style-diff-before {
   color: var(--colors-text-tertiary);
   text-decoration: line-through;
   font-family: var(--typography-mono-family);
   max-inline-size: 84px;
 }
-
 .companion-style-diff-after {
   color: var(--colors-text);
   font-weight: var(--font-weight-medium);
   font-family: var(--typography-mono-family);
   max-inline-size: 96px;
 }
-
 .companion-style-undo-btn {
   display: inline-flex;
   align-items: center;
@@ -339,25 +271,26 @@
   block-size: 22px;
   padding: 0 var(--spacing-xs);
   border: 0;
-  border-radius: var(--rounded-hover-compact);
   background: transparent;
   color: var(--colors-text-secondary);
   font: var(--typography-caption);
   font-weight: var(--font-weight-medium);
   cursor: pointer;
-  transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
 }
-
-.companion-style-undo-btn:hover:not(:disabled) { background: var(--fill-control); color: var(--colors-text); }
-.companion-style-undo-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-
+.companion-style-undo-btn:hover:not(:disabled) {
+  background: var(--fill-control);
+  color: var(--colors-text);
+}
+.companion-style-undo-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
 .companion-active-chips {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: var(--spacing-xs);
 }
-
 .companion-active-chip {
   display: inline-flex;
   align-items: center;
@@ -365,18 +298,14 @@
   block-size: 20px;
   padding: 0 var(--spacing-xs);
   border: 0;
-  border-radius: var(--rounded-full);
   background: var(--fill-selected);
   color: var(--colors-text);
   font: var(--typography-caption);
   cursor: pointer;
-  transition: background-color var(--motion-fast) var(--ease-out);
 }
-
 .companion-active-chip:hover {
   background: var(--fill-hover);
 }
-
 .companion-composer-grid,
 .companion-capsule-body {
   display: grid;
@@ -388,7 +317,6 @@
   min-block-size: 0;
   inline-size: 100%;
 }
-
 .companion-composer-grid[data-multiline="true"],
 .companion-composer-grid[data-layout="multiline"],
 .companion-capsule[data-multiline="true"] .companion-capsule-body {
@@ -399,7 +327,6 @@
   align-items: center;
   row-gap: var(--spacing-sm);
 }
-
 .companion-composer-leading,
 .companion-capsule-leading {
   grid-area: leading;
@@ -410,7 +337,6 @@
   align-self: center;
   flex: none;
 }
-
 .companion-pin-avatar-trigger {
   display: inline-flex;
   align-items: center;
@@ -419,28 +345,22 @@
   block-size: 28px;
   padding: 0;
   border: 0;
-  border-radius: var(--rounded-full);
   background: transparent;
   cursor: pointer;
   flex: none;
-  transition: background-color var(--motion-fast) var(--ease-out), transform var(--motion-fast) var(--ease-out);
 }
-
 .companion-pin-avatar-trigger:hover {
   background: var(--fill-hover);
 }
-
 .companion-delete-draft-btn.ui-icon-button:not(:disabled, [aria-disabled="true"]):hover,
 .companion-capsule .companion-delete-draft-btn.ui-icon-button:not(:disabled, [aria-disabled="true"]):hover,
 .companion-delete-draft-btn:not(:disabled, [aria-disabled="true"]):hover {
   background: color-mix(in srgb, var(--colors-danger) 12%, transparent);
   color: var(--colors-danger);
 }
-
 html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
   color: var(--colors-danger);
 }
-
 .companion-trigger-morph-slot {
   position: relative;
   display: inline-flex;
@@ -452,7 +372,6 @@ html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
   block-size: 22px;
   min-block-size: 22px;
 }
-
 .companion-trigger-morph-layer {
   position: absolute;
   inset: 0;
@@ -460,7 +379,6 @@ html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
   align-items: center;
   justify-content: center;
 }
-
 /* 左侧 + 与右侧语音/删除走组件库 size="sm" 圆形浅底按钮，零硬编码颜色与边框，双主题对称 */
 .companion-capsule .companion-capsule-icon-btn.ui-icon-button,
 .companion-capsule-icon-btn {
@@ -468,15 +386,12 @@ html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
   color: color-mix(in srgb, var(--colors-text) 82%, transparent);
   background: var(--surface-input-bg);
   border: 0;
-  border-radius: var(--rounded-full);
 }
-
 .companion-capsule .companion-capsule-icon-btn.ui-icon-button:not(:disabled, [aria-disabled="true"]):hover,
 .companion-capsule-icon-btn:not(:disabled, [aria-disabled="true"]):hover {
   background: var(--surface-input-hover-bg);
   color: var(--colors-text);
 }
-
 .companion-capsule .companion-capsule-icon-btn.ui-icon-button:not(:disabled, [aria-disabled="true"]):active,
 .companion-capsule-icon-btn:not(:disabled, [aria-disabled="true"]):active,
 .companion-capsule .companion-capsule-icon-btn.ui-icon-button[aria-expanded="true"],
@@ -484,14 +399,12 @@ html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
   background: var(--surface-selected-bg);
   color: var(--colors-text);
 }
-
 .companion-capsule .companion-capsule-icon-btn.ui-icon-button:is(:disabled, [aria-disabled="true"]),
 .companion-capsule-icon-btn:is(:disabled, [aria-disabled="true"]) {
   background: var(--surface-card-subtle);
   color: var(--colors-text-disabled);
   cursor: not-allowed;
 }
-
 /* 回显 Bot 头像或 Agent 图标时：去掉灰底，Bot/首字徽章满铺圆形容器，Agent 品牌图标留内边距（28px 按钮内呈 18px） */
 .companion-capsule .companion-capsule-icon-btn.ui-icon-button[data-has-echo="true"],
 .companion-capsule-icon-btn[data-has-echo="true"],
@@ -499,13 +412,11 @@ html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
 .companion-capsule-icon-btn[data-has-echo="true"]:is(:disabled, [aria-disabled="true"]) {
   background: transparent;
 }
-
 .companion-capsule .companion-capsule-icon-btn.ui-icon-button[data-has-echo="true"]:not(:disabled, [aria-disabled="true"]):is(:hover, :active, [aria-expanded="true"]),
 .companion-capsule-icon-btn[data-has-echo="true"]:not(:disabled, [aria-disabled="true"]):is(:hover, :active, [aria-expanded="true"]) {
   background: transparent;
   opacity: 0.86;
 }
-
 .companion-capsule .companion-capsule-icon-btn.ui-icon-button[data-has-echo="true"] > span,
 .companion-capsule-icon-btn[data-has-echo="true"] > span,
 .companion-capsule .companion-capsule-icon-btn.ui-icon-button[data-has-echo="true"] > span > span,
@@ -517,49 +428,38 @@ html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
   min-block-size: 100%;
   font-size: inherit;
 }
-
 .companion-capsule-icon-btn[data-has-echo="true"] .agent-target-icon {
   inline-size: 100%;
   block-size: 100%;
 }
-
 /* Agent 品牌图标（排除 Bot 头像与首字圆标）在 28px 圆形按钮内留出 5px 内边距，呈 18px */
 .companion-capsule-icon-btn[data-has-echo="true"] .agent-target-icon:not(.agent-target-icon--bot):not(.agent-target-icon--initial) {
   box-sizing: border-box;
   padding: 5px;
 }
-
 .companion-capsule-icon-btn[data-has-echo="true"] .agent-target-icon--bot:not(.agent-target-icon--bot-initial) {
   background: transparent;
 }
-
 .companion-capsule-icon-btn[data-has-echo="true"] .agent-target-icon--bot-initial {
   font: var(--typography-label);
 }
-
 .companion-capsule-icon-btn[data-has-echo="true"] .agent-target-icon--initial {
   font: var(--typography-label);
-  box-shadow: none;
 }
-
 .companion-capsule-icon-btn[data-has-echo="true"] .agent-target-icon > .agent-brand-svg {
   inline-size: 100%;
   block-size: 100%;
   display: block;
 }
-
 .companion-send-btn {
   color: var(--colors-on-primary);
 }
-
 .companion-capsule-icon-btn svg[data-glyph],
 .companion-capsule-icon-btn [data-glyph] > svg,
 .companion-send-btn svg[data-glyph],
 .companion-send-btn [data-glyph] > svg {
   stroke-width: 2.1;
 }
-
-
 .companion-composer-field,
 .companion-capsule-field {
   grid-area: field;
@@ -568,7 +468,6 @@ html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
   display: flex;
   align-items: center;
 }
-
 .companion-capsule-input {
   box-sizing: border-box;
   inline-size: 100%;
@@ -583,15 +482,12 @@ html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
   color: var(--colors-text);
   font: var(--typography-body);
 }
-
 .companion-capsule[data-multiline="true"] .companion-capsule-input {
   padding: 0 var(--spacing-xs);
 }
-
 .companion-capsule-input::placeholder {
   color: var(--colors-text-tertiary);
 }
-
 .companion-composer-actions,
 .companion-capsule-actions {
   grid-area: actions;
@@ -602,46 +498,37 @@ html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
   gap: var(--spacing-sm);
   flex: none;
 }
-
 .companion-capsule-drawer-wrap {
   display: flex;
   flex-direction: column;
 }
-
 .companion-capsule-drawer-wrap > .companion-capsule-drawer {
   margin-block-end: 0;
-  border-radius: var(--rounded-lg);
   padding-inline: var(--spacing-sm);
   padding-block-start: 1px;
   padding-block-end: 6px;
   background: var(--surface-card-subtle);
 }
-
 .companion-capsule-drawer-wrap > .companion-capsule-drawer[data-collapsed="true"] {
   padding-block: var(--spacing-xs);
   padding-inline: var(--spacing-sm);
 }
-
 .companion-capsule-drawer-wrap > .companion-capsule-drawer[data-collapsed="true"]:hover {
   background: var(--surface-hover-bg);
 }
-
 .companion-capsule-drawer-wrap > .companion-capsule-drawer .companion-context-drawer-toggle {
   inline-size: calc(100% + var(--spacing-sm) * 2);
   margin-inline: calc(-1 * var(--spacing-sm));
   padding-inline: var(--spacing-sm);
 }
-
 .companion-capsule[data-multiline="true"] .companion-capsule-drawer-wrap > .companion-capsule-drawer {
   padding-inline: var(--spacing-xs);
 }
-
 .companion-capsule[data-multiline="true"] .companion-capsule-drawer-wrap > .companion-capsule-drawer .companion-context-drawer-toggle {
   inline-size: calc(100% + var(--spacing-xs) * 2);
   margin-inline: calc(-1 * var(--spacing-xs));
   padding-inline: var(--spacing-xs);
 }
-
 .empty-canvas-chat-layer {
   position: absolute;
   inset: 0;
@@ -652,7 +539,6 @@ html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
   padding: var(--spacing-xl);
   pointer-events: none;
 }
-
 .empty-canvas-chat {
   display: flex;
   flex-direction: column;
@@ -661,7 +547,6 @@ html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
   inline-size: min(560px, 100%);
   pointer-events: auto;
 }
-
 .empty-canvas-chat-header {
   display: flex;
   flex-direction: column;
@@ -669,43 +554,31 @@ html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
   gap: var(--spacing-sm);
   text-align: center;
 }
-
 .empty-canvas-chat-title {
   margin: 0;
   color: var(--colors-text);
   font: var(--typography-panel-title);
   letter-spacing: -0.02em;
 }
-
 .empty-canvas-chat-subtitle {
   margin: 0;
   color: var(--colors-text-secondary);
   font: var(--typography-body-sm);
 }
-
 .empty-canvas-chat-composer {
   inline-size: 100%;
   padding: 0;
   border: 0;
-  border-radius: var(--rounded-panel);
 }
-
-.empty-canvas-chat-composer.ui-glass {
-  box-shadow: var(--liquid-glass-shadow);
-}
-
 .empty-canvas-chat-composer .companion-capsule {
   inline-size: 100%;
 }
-
 .companion-voice-pill {
   inline-size: 100%;
 }
-
 .companion-voice-summarizing {
   padding: 2px var(--spacing-xs);
 }
-
 /* Ask-User 拍板卡片：去默认硬外框，以表面色阶与圆角成组 */
 .companion-ask-card {
   display: flex;
@@ -713,47 +586,38 @@ html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
   gap: var(--spacing-sm);
   padding: var(--spacing-md);
   border: 0;
-  border-radius: var(--rounded-lg);
   background: var(--glass-card-surface);
 }
-
 .companion-ask-options {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-xs);
 }
-
 .companion-ask-option {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-xxs);
   padding: var(--spacing-sm);
-  border-radius: var(--rounded-hover-card-item);
   border: 0;
   background: var(--surface-card-subtle);
   color: var(--colors-text);
   text-align: start;
   cursor: pointer;
   font: var(--typography-body-sm);
-  transition: background-color var(--motion-fast) var(--ease-out);
 }
-
 .companion-ask-option:hover:not(:disabled):not([data-selected="true"]) {
   background: var(--surface-hover-bg);
 }
-
 .companion-ask-option[data-selected="true"] {
   background: var(--surface-selected-bg);
   font-weight: var(--font-weight-semibold);
 }
-
 .companion-ask-footer {
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: var(--spacing-xs);
 }
-
 /* 世界锚点同步层（挂载于 .canvas-plane 内部，纯 GPU 相机合成同帧直驱，层级严格压至左右侧栏 z=3 下方） */
 .world-anchor-layer {
   position: absolute;
@@ -761,7 +625,6 @@ html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
   z-index: 2;
   pointer-events: none;
 }
-
 .unified-avatar-pin {
   position: absolute;
   inset: 0 auto auto 0;
@@ -773,10 +636,8 @@ html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
   block-size: 34px;
   padding: 2px;
   border: 0;
-  border-radius: var(--rounded-full);
   background: var(--colors-cursor-outline);
   color: var(--colors-text);
-  box-shadow: var(--pin-elevation);
   cursor: pointer;
   pointer-events: auto;
   transform: translate3d(
@@ -785,13 +646,10 @@ html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
     0
   ) translate(-50%, -50%);
   will-change: transform;
-  transition: box-shadow var(--motion-fast) var(--ease-out);
 }
-
 .unified-avatar-pin[data-pin-space="plane"] {
   transform: translate3d(var(--pin-ox, 0px), var(--pin-oy, 0px), 0) translate(-50%, -50%);
 }
-
 .world-anchor-layer .canvas-screen-pin.canvas-screen-pin-avatar {
   position: absolute;
   inset: 0 auto auto 0;
@@ -802,34 +660,26 @@ html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
   ) translateY(-100%);
   will-change: transform;
 }
-
 .world-anchor-layer .canvas-screen-pin.canvas-screen-pin-avatar[data-pin-space="plane"] {
   transform: translate3d(var(--pin-ox, 0px), var(--pin-oy, 0px), 0) translateY(-100%);
 }
-
 .unified-avatar-pin[data-selected="true"]:not([data-pin-morphed="true"]) {
   z-index: 2;
-  box-shadow: 0 0 0 2px var(--colors-inspect), var(--pin-elevation);
 }
-
 .unified-avatar-pin[data-pin-morphed="true"],
 .world-anchor-layer .canvas-screen-pin.canvas-screen-pin-avatar[data-pin-morphed="true"] {
   opacity: 0;
   pointer-events: none;
 }
-
 .unified-avatar-pin-avatar {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: none;
-  transition: transform var(--motion-fast) var(--ease-out);
 }
-
 .unified-avatar-pin:hover:not([data-pin-expanded="true"]) > .unified-avatar-pin-avatar {
   transform: scale(1.06);
 }
-
 .unified-avatar-pin-badge {
   position: absolute;
   z-index: 4;
@@ -841,16 +691,12 @@ html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: var(--rounded-full);
   background: var(--colors-primary);
   color: var(--colors-on-primary);
-  box-shadow: 0 0 0 1.5px var(--colors-cursor-outline);
   font: var(--typography-caption);
   font-weight: var(--font-weight-semibold);
   font-variant-numeric: tabular-nums;
 }
-
-
 @media (prefers-reduced-motion: reduce) {
   .unified-avatar-pin:hover:not([data-pin-expanded="true"]) > .unified-avatar-pin-avatar {
     transform: none;

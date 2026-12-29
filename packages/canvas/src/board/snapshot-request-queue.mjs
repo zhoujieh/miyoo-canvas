@@ -1,3 +1,4 @@
+// @ts-check
 export const DEFAULT_SNAPSHOT_REQUEST_CONCURRENCY = 4;
 
 /**
@@ -7,15 +8,16 @@ export const DEFAULT_SNAPSHOT_REQUEST_CONCURRENCY = 4;
  * - 支持优先级（数值越小越优先，同优先级 FIFO）；
  * - 支持取消/卸载：排队中任务立即移除跳过；在途任务取消时立即释放槽位并唤醒下一项。
  */
-export function createSnapshotRequestQueue({ concurrency = DEFAULT_SNAPSHOT_REQUEST_CONCURRENCY } = {}) {
+export function createSnapshotRequestQueue(/** @type {any} */ { concurrency = DEFAULT_SNAPSHOT_REQUEST_CONCURRENCY } = {}) {
   const maxConcurrency = Number.isFinite(concurrency) && concurrency >= 1
     ? Math.trunc(concurrency)
     : DEFAULT_SNAPSHOT_REQUEST_CONCURRENCY;
   let active = 0;
   let nextSeq = 0;
+  /** @type {any[]} */
   const pending = [];
 
-  function insertSorted(entry) {
+  function insertSorted(/** @type {any} */ entry) {
     let index = pending.length;
     for (let i = 0; i < pending.length; i++) {
       const current = pending[i];
@@ -27,7 +29,7 @@ export function createSnapshotRequestQueue({ concurrency = DEFAULT_SNAPSHOT_REQU
     pending.splice(index, 0, entry);
   }
 
-  function removeEntry(entry) {
+  function removeEntry(/** @type {any} */ entry) {
     const idx = pending.indexOf(entry);
     if (idx !== -1) pending.splice(idx, 1);
   }
@@ -70,11 +72,11 @@ export function createSnapshotRequestQueue({ concurrency = DEFAULT_SNAPSHOT_REQU
         continue;
       }
       Promise.resolve(result).then(
-        value => {
+        (/** @type {any} */ value) => {
           release();
           entry.resolve(value);
         },
-        error => {
+        (/** @type {any} */ error) => {
           release();
           entry.reject(error);
         },
@@ -82,13 +84,13 @@ export function createSnapshotRequestQueue({ concurrency = DEFAULT_SNAPSHOT_REQU
     }
   }
 
-  function schedule(run, { priority = 1, signal = null } = {}) {
+  function schedule(/** @type {any} */ run, /** @type {any} */ { priority = 1, signal = null } = {}) {
     if (typeof run !== 'function') {
       return Promise.reject(new TypeError('run 必须是函数'));
     }
     if (signal?.aborted) return Promise.resolve(undefined);
 
-    return new Promise((resolve, reject) => {
+    return new Promise((/** @type {any} */ resolve, /** @type {any} */ reject) => {
       const entry = {
         run,
         priority: Number.isFinite(priority) ? priority : 1,
@@ -113,7 +115,7 @@ export function createSnapshotRequestQueue({ concurrency = DEFAULT_SNAPSHOT_REQU
       };
 
       if (signal) {
-        entry.onPendingAbort = () => {
+        /** @type {any} */ (entry).onPendingAbort = () => {
           if (entry.started) return;
           entry.cancelled = true;
           removeEntry(entry);
@@ -152,7 +154,7 @@ export const snapshotRequestQueue = createSnapshotRequestQueue();
  * - 完整截屏进入并发队列，仅在获得槽位真正发出请求时才启动 slow / deadline 定时器；
  * - 返回 stopTimers 清理函数供 effect 卸载/重跑时取消定时器。
  */
-export function scheduleSnapshotFetch({
+export function scheduleSnapshotFetch(/** @type {any} */ {
   url,
   signal,
   queue = snapshotRequestQueue,
@@ -161,7 +163,7 @@ export function scheduleSnapshotFetch({
   priority = 1,
   slowAfterMs = 1500,
   deadlineMs = 15_000,
-  fetchImpl = (...args) => fetch(...args),
+  fetchImpl = (/** @type {any[]} */ ...args) => /** @type {any} */ (fetch)(...args),
   isActive = () => true,
   onStatus,
   onTimeout,
@@ -169,7 +171,9 @@ export function scheduleSnapshotFetch({
   onBlob,
   onFinally,
 }) {
+  /** @type {any} */
   let slow = null;
+  /** @type {any} */
   let deadline = null;
   const stopTimers = () => {
     if (slow !== null) {
@@ -189,7 +193,7 @@ export function scheduleSnapshotFetch({
       onTimeout?.();
     }, deadlineMs);
   };
-  const runFetch = async activeSignal => {
+  const runFetch = async (/** @type {any} */ activeSignal) => {
     if (activeSignal.aborted || !isActive()) return;
     startTimers();
     try {

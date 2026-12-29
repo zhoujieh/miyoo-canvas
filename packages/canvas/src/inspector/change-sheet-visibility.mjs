@@ -1,3 +1,4 @@
+// @ts-check
 import { CHANGE_STATUS, DELIVERY_PHASE, UNIFIED_CHANGE_STATE } from './change-sheet-model.mjs';
 
 /**
@@ -8,12 +9,12 @@ import { CHANGE_STATUS, DELIVERY_PHASE, UNIFIED_CHANGE_STATE } from './change-sh
  *   2. 单独保存、未发送给 Agent 的样式/属性修改（含未发送新修订）；
  *   3. 直发 Agent 失败或超时未改成功（unconfirmed / delivery_failed / 回退为 pending）而留存的条目。
  */
-export function selectChangeSheetBacklogItems(state) {
+export function selectChangeSheetBacklogItems(/** @type {any} */ state) {
   const items = Array.isArray(state?.items) ? state.items : [];
   const batches = Array.isArray(state?.batches) ? state.batches : [];
-  const batchById = new Map(batches.map(batch => [batch.batchId, batch]));
+  const batchById = new Map(batches.map((/** @type {any} */ batch) => [batch.batchId, batch]));
 
-  return items.filter(item => {
+  return items.filter((/** @type {any} */ item) => {
     if (!item || item.removedFromSource || item.legacyResolved || item.status === CHANGE_STATUS.VERIFIED) {
       return false;
     }
@@ -45,20 +46,20 @@ export function selectChangeSheetBacklogItems(state) {
 /**
  * 判断是否存在需要用户关注的发送失败 / 超时未确认状态。
  */
-export function hasChangeSheetDeliveryFallback(state) {
+export function hasChangeSheetDeliveryFallback(/** @type {any} */ state) {
   const phase = state?.delivery?.phase;
   if (phase === DELIVERY_PHASE.ERROR || phase === DELIVERY_PHASE.UNCONFIRMED) {
     return true;
   }
   const batches = Array.isArray(state?.batches) ? state.batches : [];
-  return batches.some(batch => batch && batch.status === 'unconfirmed');
+  return batches.some((/** @type {any} */ batch) => batch && batch.status === 'unconfirmed');
 }
 
 /**
  * 判断右侧工具栏的独立「修改单」入口是否应当显示：
  * 平时完全隐藏；仅当存在待发留存条目、发送失败/超时未确认回退条目、孤立标注或失效补评时显示。
  */
-export function shouldShowChangeSheetEntry({
+export function shouldShowChangeSheetEntry(/** @type {any} */ {
   state = null,
   backlogItems = null,
   detachedRepliesCount = 0,
@@ -72,13 +73,13 @@ export function shouldShowChangeSheetEntry({
   if (state?.styleReplies?.size) {
     for (const [key] of state.styleReplies) {
       const matched = stateItems.some(
-        item => item.kind === 'style' && `${item.sceneId}::${item.route || '/'}::${item.selector}::${item.prop}` === key,
+        (/** @type {any} */ item) => item.kind === 'style' && `${item.sceneId}::${item.route || '/'}::${item.selector}::${item.prop}` === key,
       );
       if (!matched) return true;
     }
   }
   if (Array.isArray(reviewStored) && reviewStored.some(
-    note => note?.status === 'orphaned' && !stateItems.some(item => item.annotationId === note.id),
+    note => note?.status === 'orphaned' && !stateItems.some((/** @type {any} */ item) => item.annotationId === note.id),
   )) {
     return true;
   }

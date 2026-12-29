@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * 统一世界锚点引擎与 `BridgeAnchorHub`（纯代数模型，零 `getBoundingClientRect` 扫描）。
  *
@@ -33,23 +34,23 @@ export const SECTION_TITLE_PIN_GAP_PX = 16;
 export const DEFAULT_SECTION_TITLE_CENTER_OFFSET = 22;
 export const DEFAULT_SECTION_TITLE_WIDTH = 96;
 
-const clamp01 = value => Math.max(0, Math.min(1, value));
-const hasFinitePoint = pt => Boolean(pt && Number.isFinite(pt.x) && Number.isFinite(pt.y));
+const clamp01 = (/** @type {any} */ value) => Math.max(0, Math.min(1, value));
+const hasFinitePoint = (/** @type {any} */ pt) => Boolean(pt && Number.isFinite(pt.x) && Number.isFinite(pt.y));
 const normalizeRoute = normalizeAnchorRouteKey;
-const routeOfAnchor = anchor => normalizeRoute(anchor?.topology?.route ?? anchor?.route ?? '');
+const routeOfAnchor = (/** @type {any} */ anchor) => normalizeRoute(anchor?.topology?.route ?? anchor?.route ?? '');
 
 /** 纯代数世界点 → 屏幕坐标投影（零 DOM 查询）。 */
-export function projectWorldToScreen(worldPt, camera, planeRect = null, offset = null) {
+export function projectWorldToScreen(/** @type {any} */ worldPt, /** @type {any} */ camera, /** @type {any} */ planeRect = null, /** @type {any} */ offset = null) {
   return worldToScreen(worldPt, camera, planeRect, offset);
 }
 
 /** 纯代数画板/分组世界矩形 → 屏幕矩形投影（零 DOM 查询）。 */
-export function projectBoardRectToScreen(boardRect, camera, planeRect = null) {
+export function projectBoardRectToScreen(/** @type {any} */ boardRect, /** @type {any} */ camera, /** @type {any} */ planeRect = null) {
   return worldRectToScreen(boardRect, camera, planeRect);
 }
 
 /** 将世界锚点记录 `{ wx, wy, ox, oy, worldBox }` 一步投影到屏幕坐标。 */
-export function projectAnchorRecordToScreen(record, camera, planeRect = null) {
+export function projectAnchorRecordToScreen(/** @type {any} */ record, /** @type {any} */ camera, /** @type {any} */ planeRect = null) {
   if (!record || !Number.isFinite(record.wx) || !Number.isFinite(record.wy)) return null;
   const pt = projectWorldToScreen(
     { x: record.wx, y: record.wy },
@@ -63,7 +64,7 @@ export function projectAnchorRecordToScreen(record, camera, planeRect = null) {
 }
 
 /** 校验并规整单个桥接锚点测量值 `{ x, y, width, height }`。 */
-export function normalizeAnchorPoint(raw) {
+export function normalizeAnchorPoint(/** @type {any} */ raw) {
   if (raw === null) return null;
   if (!raw || typeof raw !== 'object') return undefined;
   const { x, y, width, height } = raw;
@@ -71,7 +72,7 @@ export function normalizeAnchorPoint(raw) {
   return { x, y, width, height };
 }
 
-function sameAnchorPointsMap(a, b) {
+function sameAnchorPointsMap(/** @type {any} */ a, /** @type {any} */ b) {
   const keysA = Object.keys(a);
   if (keysA.length !== Object.keys(b).length) return false;
   for (const key of keysA) {
@@ -90,12 +91,12 @@ function sameAnchorPointsMap(a, b) {
  * - 未出现在本次回包中的已有 key：仍在活跃同步集合且未跨路由时保留，彻底消灭 `comment`/`style`/`prompt` 互覆竞态；
  * - 已从全部同步桶移除或路由已失配的旧 key 自动清理。
  */
-export function mergeAnchorPoints(prevPoints = {}, incomingPoints = {}, { activeNotesById = null, route = null } = {}) {
+export function mergeAnchorPoints(/** @type {any} */ prevPoints = {}, /** @type {any} */ incomingPoints = {}, /** @type {any} */ { activeNotesById = null, route = null } = {}) {
   const prev = prevPoints && typeof prevPoints === 'object' ? prevPoints : {};
   const incoming = incomingPoints && typeof incomingPoints === 'object' ? incomingPoints : {};
   const normalizedRoute = normalizeRoute(route);
   const hasTrackedSet = activeNotesById instanceof Map;
-  const next = {};
+  const next = /** @type {Record<string, any>} */ ({});
 
   for (const [key, value] of Object.entries(prev)) {
     if (Object.hasOwn(incoming, key) && normalizeAnchorPoint(incoming[key]) !== undefined) continue;
@@ -121,7 +122,7 @@ export function mergeAnchorPoints(prevPoints = {}, incomingPoints = {}, { active
 export function createBoardAnchorCache() {
   const byBoard = new Map();
 
-  function recordAnchorPoints(boardId, points, route = null) {
+  function recordAnchorPoints(/** @type {any} */ boardId, /** @type {any} */ points, /** @type {any} */ route = null) {
     if (!boardId || !points || typeof points !== 'object') return false;
     const normalizedRoute = normalizeRoute(route);
     let boardMap = byBoard.get(boardId);
@@ -145,7 +146,7 @@ export function createBoardAnchorCache() {
     return changed;
   }
 
-  function clearLastKnownAnchors(boardId, key = null) {
+  function clearLastKnownAnchors(/** @type {any} */ boardId, /** @type {any} */ key = null) {
     if (!boardId) { byBoard.clear(); return; }
     if (!key) { byBoard.delete(boardId); return; }
     const boardMap = byBoard.get(boardId);
@@ -156,8 +157,8 @@ export function createBoardAnchorCache() {
 
   return {
     recordAnchorPoints,
-    getLastKnownAnchor: (boardId, key) => (boardId && key ? byBoard.get(boardId)?.get(key) ?? null : null),
-    getLastKnownAnchors: boardId => (byBoard.get(boardId)?.size ? Object.fromEntries(byBoard.get(boardId).entries()) : {}),
+    getLastKnownAnchor: (/** @type {any} */ boardId, /** @type {any} */ key) => (boardId && key ? byBoard.get(boardId)?.get(key) ?? null : null),
+    getLastKnownAnchors: (/** @type {any} */ boardId) => (byBoard.get(boardId)?.size ? Object.fromEntries(byBoard.get(boardId).entries()) : {}),
     clearLastKnownAnchors,
   };
 }
@@ -165,15 +166,16 @@ export function createBoardAnchorCache() {
 /**
  * 单个 iframe 桥实例的锚点多源复用与增量合并控制器（供 `board-bridge.jsx` 消费）。
  */
-export function createFrameAnchorController({ onRecord = null } = {}) {
+export function createFrameAnchorController(/** @type {any} */ { onRecord = null } = {}) {
   const syncBuckets = new Map();
+  /** @type {any} */
   let activeNotesById = null;
-  let anchorPoints = {};
+  let anchorPoints = /** @type {Record<string, any>} */ ({});
 
-  function prepareSyncPayload(payload) {
+  function prepareSyncPayload(/** @type {any} */ payload) {
     const sourceKey = typeof payload?.source === 'string' && payload.source.trim() ? payload.source.trim() : 'default';
     const cleaned = (Array.isArray(payload?.notes) ? payload.notes : [])
-      .filter(entry => entry && typeof entry.id === 'string' && entry.id);
+      .filter((/** @type {any} */ entry) => entry && typeof entry.id === 'string' && entry.id);
     if (cleaned.length) syncBuckets.set(sourceKey, cleaned);
     else syncBuckets.delete(sourceKey);
 
@@ -184,7 +186,7 @@ export function createFrameAnchorController({ onRecord = null } = {}) {
     activeNotesById = merged;
 
     if (Object.keys(anchorPoints).length) {
-      const pruned = {};
+      const pruned = /** @type {Record<string, any>} */ ({});
       for (const [key, value] of Object.entries(anchorPoints)) {
         if (activeNotesById.has(key)) pruned[key] = value;
       }
@@ -193,7 +195,7 @@ export function createFrameAnchorController({ onRecord = null } = {}) {
     return { notes: [...merged.values()] };
   }
 
-  function applyIncoming(incomingPoints, route = null) {
+  function applyIncoming(/** @type {any} */ incomingPoints, /** @type {any} */ route = null) {
     if (!incomingPoints || typeof incomingPoints !== 'object') return false;
     const next = mergeAnchorPoints(anchorPoints, incomingPoints, { activeNotesById, route });
     if (typeof onRecord === 'function') onRecord(incomingPoints, route);
@@ -202,14 +204,14 @@ export function createFrameAnchorController({ onRecord = null } = {}) {
     return true;
   }
 
-  function onRouteChange(nextRoute) {
+  function onRouteChange(/** @type {any} */ nextRoute) {
     const normalizedRoute = normalizeRoute(nextRoute);
     if (!Object.keys(anchorPoints).length) return false;
     if (!activeNotesById) {
       anchorPoints = {};
       return true;
     }
-    const next = {};
+    const next = /** @type {Record<string, any>} */ ({});
     for (const [key, value] of Object.entries(anchorPoints)) {
       const tracked = activeNotesById.get(key);
       if (!tracked) continue;
@@ -241,10 +243,10 @@ export function createFrameAnchorController({ onRecord = null } = {}) {
 /**
  * 全局唯一 `BridgeAnchorHub`：按画板聚合全部元素锚点并以单通道 `SYNC_ANCHORS` 去重下发。
  */
-export function createBridgeAnchorHub({ source = 'anchor-hub' } = {}) {
+export function createBridgeAnchorHub(/** @type {any} */ { source = 'anchor-hub' } = {}) {
   const syncedByBoard = new Map();
 
-  function sync(bridges, entriesByBoard) {
+  function sync(/** @type {any} */ bridges, /** @type {any} */ entriesByBoard) {
     if (!bridges || typeof bridges.get !== 'function') return 0;
     const grouped = entriesByBoard instanceof Map ? entriesByBoard : new Map();
     const touchedBoards = new Set([...syncedByBoard.keys(), ...grouped.keys()]);
@@ -277,13 +279,13 @@ export function createBridgeAnchorHub({ source = 'anchor-hub' } = {}) {
 
   return {
     sync,
-    clearBoard: boardId => syncedByBoard.delete(boardId),
+    clearBoard: (/** @type {any} */ boardId) => syncedByBoard.delete(boardId),
     reset: () => syncedByBoard.clear(),
   };
 }
 
 /** 解析画板内容区世界矩形（App 首页启用底部 TabBar 时与 `.device-layer-body` 严格对齐）。 */
-export function resolveBoardContentWorldRect(board, stack = null) {
+export function resolveBoardContentWorldRect(/** @type {any} */ board, /** @type {any} */ stack = null) {
   if (!board || ![board.x, board.y, board.w, board.h].every(Number.isFinite)) return null;
   let height = board.h;
   if (stack?.hasTabBar && stack.activeLayerIndex === 0) {
@@ -294,7 +296,7 @@ export function resolveBoardContentWorldRect(board, stack = null) {
 }
 
 /** 将画板 iframe 内的元素像素框 `{ x, y, w, h }` 纯代数映射为世界坐标矩形（零 DOM 查询）。 */
-export function resolveElementWorldBox({ board, elementRect, viewport, stack = null } = {}) {
+export function resolveElementWorldBox(/** @type {any} */ { board, elementRect, viewport, stack = null } = {}) {
   const contentWorld = resolveBoardContentWorldRect(board, stack);
   if (!contentWorld || !elementRect || !viewport) return null;
   const vw = Number(viewport.w ?? viewport.width);
@@ -312,7 +314,7 @@ export function resolveElementWorldBox({ board, elementRect, viewport, stack = n
   };
 }
 
-function extractBoardRecord(rawBoard, layoutNode = null) {
+function extractBoardRecord(/** @type {any} */ rawBoard, /** @type {any} */ layoutNode = null) {
   if (!rawBoard?.id) return null;
   const x = Number.isFinite(rawBoard.x) ? rawBoard.x : layoutNode?.x;
   const y = Number.isFinite(rawBoard.y) ? rawBoard.y : layoutNode?.y;
@@ -326,7 +328,7 @@ function extractBoardRecord(rawBoard, layoutNode = null) {
   };
 }
 
-function extractSectionRecord(rawSection, layoutNode = null) {
+function extractSectionRecord(/** @type {any} */ rawSection, /** @type {any} */ layoutNode = null) {
   if (!rawSection?.id) return null;
   const frame = rawSection.frame ?? null;
   const x = Number.isFinite(frame?.x) ? frame.x : (Number.isFinite(rawSection.x) ? rawSection.x : layoutNode?.x);
@@ -337,7 +339,7 @@ function extractSectionRecord(rawSection, layoutNode = null) {
   return { id: rawSection.id, x, y, w, h, title: rawSection.title ?? rawSection.id, empty: Boolean(frame?.empty) };
 }
 
-function lookupAnchorValue(map, keys) {
+function lookupAnchorValue(/** @type {any} */ map, /** @type {any} */ keys) {
   if (!map || typeof map !== 'object') return { found: false, value: undefined };
   for (const key of keys) {
     if (key && Object.hasOwn(map, key)) return { found: true, value: map[key] };
@@ -345,7 +347,7 @@ function lookupAnchorValue(map, keys) {
   return { found: false, value: undefined };
 }
 
-function lookupCachedAnchor(bridges, boardId, keys) {
+function lookupCachedAnchor(/** @type {any} */ bridges, /** @type {any} */ boardId, /** @type {any} */ keys) {
   if (!bridges || typeof bridges.getLastKnownAnchor !== 'function' || !boardId) return null;
   for (const key of keys) {
     if (!key) continue;
@@ -355,7 +357,7 @@ function lookupCachedAnchor(bridges, boardId, keys) {
   return null;
 }
 
-function makeAnchorRecord({
+function makeAnchorRecord(/** @type {any} */ {
   id = null,
   placement,
   boardId = null,
@@ -373,7 +375,7 @@ function makeAnchorRecord({
   return { id, placement, boardId, sectionId, wx, wy, ox, oy, nx, ny, worldBox, anchorVisible, route };
 }
 
-function sameBoxMap(a, b, extraKeys = []) {
+function sameBoxMap(/** @type {any} */ a, /** @type {any} */ b, /** @type {any} */ extraKeys = []) {
   if (a.size !== b.size) return false;
   for (const [id, ra] of a) {
     const rb = b.get(id);
@@ -387,7 +389,7 @@ function sameBoxMap(a, b, extraKeys = []) {
 }
 
 /** 创建统一世界锚点注册表，供第二波世界锚点层与随行 AI 入口共享。 */
-export function createCanvasAnchorStore({ hubSource = 'anchor-hub' } = {}) {
+export function createCanvasAnchorStore(/** @type {any} */ { hubSource = 'anchor-hub' } = {}) {
   let boardsById = new Map();
   let sceneBoardsById = new Map();
   let sectionsById = new Map();
@@ -396,6 +398,7 @@ export function createCanvasAnchorStore({ hubSource = 'anchor-hub' } = {}) {
   const sectionTitleMetrics = new Map();
   let pinAvoidanceOffsets = new Map();
   let planeDockedPins = new Map();
+  /** @type {any[]} */
   let visiblePinEntries = [];
   const listeners = new Set();
   const hub = createBridgeAnchorHub({ source: hubSource });
@@ -408,7 +411,7 @@ export function createCanvasAnchorStore({ hubSource = 'anchor-hub' } = {}) {
     for (const listener of listeners) listener();
   }
 
-  function syncScene({ scene = null, model = null, layout = null } = {}) {
+  function syncScene(/** @type {any} */ { scene = null, model = null, layout = null } = {}) {
     const layoutNodes = layout?.nodes && typeof layout.nodes === 'object' ? layout.nodes : {};
     const nextBoards = new Map();
     const nextSceneBoards = new Map();
@@ -474,7 +477,7 @@ export function createCanvasAnchorStore({ hubSource = 'anchor-hub' } = {}) {
     return snapshot;
   }
 
-  function setSectionTitleMetrics(sectionId, metrics) {
+  function setSectionTitleMetrics(/** @type {any} */ sectionId, /** @type {any} */ metrics) {
     if (!sectionId) return;
     if (!metrics) {
       if (sectionTitleMetrics.delete(sectionId)) emit();
@@ -488,27 +491,27 @@ export function createCanvasAnchorStore({ hubSource = 'anchor-hub' } = {}) {
     emit();
   }
 
-  function setPinAvoidanceOffsets(nextMap) {
+  function setPinAvoidanceOffsets(/** @type {any} */ nextMap) {
     pinAvoidanceOffsets = nextMap instanceof Map ? new Map(nextMap) : new Map();
   }
 
-  function getPinAvoidanceOffset(pinId) {
+  function getPinAvoidanceOffset(/** @type {any} */ pinId) {
     return (pinId && pinAvoidanceOffsets.get(pinId)) || { ox: 0, oy: 0 };
   }
 
-  function setPlaneDockedPins(nextMap) {
+  function setPlaneDockedPins(/** @type {any} */ nextMap) {
     planeDockedPins = nextMap instanceof Map ? new Map(nextMap) : new Map();
   }
 
-  function getPlaneDockedPin(pinId) {
+  function getPlaneDockedPin(/** @type {any} */ pinId) {
     return (pinId && planeDockedPins.get(pinId)) || null;
   }
 
-  function setVisiblePinEntries(nextEntries) {
+  function setVisiblePinEntries(/** @type {any} */ nextEntries) {
     visiblePinEntries = Array.isArray(nextEntries) ? nextEntries : [];
   }
 
-  function projectVisiblePinPoints(camera, planeRect) {
+  function projectVisiblePinPoints(/** @type {any} */ camera, /** @type {any} */ planeRect) {
     if (!visiblePinEntries.length || !planeRect) return [];
     const points = [];
     for (const entry of visiblePinEntries) {
@@ -523,17 +526,17 @@ export function createCanvasAnchorStore({ hubSource = 'anchor-hub' } = {}) {
     return points;
   }
 
-  function getBoardContentRect(boardId, bridges = null) {
+  function getBoardContentRect(/** @type {any} */ boardId, /** @type {any} */ bridges = null) {
     const board = boardsById.get(boardId);
     return board ? resolveBoardContentWorldRect(board, bridges?.getStack?.(boardId) ?? null) : null;
   }
 
   /** 纯代数解析统一气泡（`CANVAS` / `BOARD` / `SECTION` / `ELEMENT`）的世界坐标 `(wx, wy)` 与屏幕偏移 `(ox, oy)`。 */
-  function resolvePinAnchor(pin, bridges = null, { activeSceneOnly = false, includeAvoidance = false } = {}) {
+  function resolvePinAnchor(/** @type {any} */ pin, /** @type {any} */ bridges = null, /** @type {any} */ { activeSceneOnly = false, includeAvoidance = false } = {}) {
     if (!pin || typeof pin !== 'object') return null;
     const placement = pin.placement ?? ANCHOR_PLACEMENTS.BOARD;
     const avoid = includeAvoidance && pin.id ? getPinAvoidanceOffset(pin.id) : { ox: 0, oy: 0 };
-    const withAvoid = record => (record && (avoid.ox || avoid.oy)
+    const withAvoid = (/** @type {any} */ record) => (record && (avoid.ox || avoid.oy)
       ? { ...record, ox: (record.ox ?? 0) + avoid.ox, oy: (record.oy ?? 0) + avoid.oy }
       : record);
 
@@ -572,7 +575,7 @@ export function createCanvasAnchorStore({ hubSource = 'anchor-hub' } = {}) {
     const board = (activeSceneOnly ? sceneBoardsById : boardsById).get(boardId);
     if (!board) return null;
     const boardWorldBox = { x: board.x, y: board.y, w: board.w, h: board.h };
-    const boardCorner = (anchorVisible, route = null) => withAvoid(makeAnchorRecord({
+    const boardCorner = (/** @type {any} */ anchorVisible, /** @type {any} */ route = null) => withAvoid(makeAnchorRecord({
       id: pin.id ?? null,
       placement,
       boardId,
@@ -584,7 +587,7 @@ export function createCanvasAnchorStore({ hubSource = 'anchor-hub' } = {}) {
       anchorVisible,
       route,
     }));
-    const offscreenCorner = (route = null, isCrossRoute = false, meta = null) => ({
+    const offscreenCorner = (/** @type {any} */ route = null, isCrossRoute = false, /** @type {any} */ meta = null) => ({
       ...makeAnchorRecord({
         id: pin.id ?? null,
         placement,
@@ -604,7 +607,7 @@ export function createCanvasAnchorStore({ hubSource = 'anchor-hub' } = {}) {
     if (placement === ANCHOR_PLACEMENTS.BOARD) return boardCorner(true);
 
     const contentWorld = getBoardContentRect(boardId, bridges) ?? boardWorldBox;
-    const elementAtRatio = (nxRaw, nyRaw, route) => {
+    const elementAtRatio = (/** @type {any} */ nxRaw, /** @type {any} */ nyRaw, /** @type {any} */ route) => {
       const nx = clamp01(nxRaw);
       const ny = clamp01(nyRaw);
       return withAvoid(makeAnchorRecord({
@@ -634,7 +637,7 @@ export function createCanvasAnchorStore({ hubSource = 'anchor-hub' } = {}) {
     const routeMatches = !pinRoute || !effectiveRoute || pinRoute === effectiveRoute;
     const offscreenMeta = { liveRoute: effectiveRoute || null, boardEntryRoute: boardEntryRoute || null };
     const candidateKeys = [pin.id, pin.anchorId, pin.anchor?.anchorId, pin.annotationIds?.[0]].filter(Boolean);
-    const hasDeepDisclosure = Boolean(pin.anchor?.overlay || pin.anchor?.trail?.some(step => step?.replayable === true));
+    const hasDeepDisclosure = Boolean(pin.anchor?.overlay || pin.anchor?.trail?.some((/** @type {any} */ step) => step?.replayable === true));
 
     if (liveReady && routeMatches) {
       const liveHit = lookupAnchorValue(bridge.anchorPoints, candidateKeys);
@@ -667,7 +670,7 @@ export function createCanvasAnchorStore({ hubSource = 'anchor-hub' } = {}) {
     return offscreenCorner(pinRoute || null, !routeMatches, offscreenMeta);
   }
 
-  function syncBridgeAnchors(bridges, pinsOrByBoard) {
+  function syncBridgeAnchors(/** @type {any} */ bridges, /** @type {any} */ pinsOrByBoard) {
     if (pinsOrByBoard instanceof Map) return hub.sync(bridges, pinsOrByBoard);
     const grouped = new Map();
     for (const pin of pinsOrByBoard ?? []) {
@@ -681,7 +684,7 @@ export function createCanvasAnchorStore({ hubSource = 'anchor-hub' } = {}) {
     return hub.sync(bridges, grouped);
   }
 
-  function projectPinToScreen(pin, camera, planeRect = null, bridges = null, options = undefined) {
+  function projectPinToScreen(/** @type {any} */ pin, /** @type {any} */ camera, /** @type {any} */ planeRect = null, /** @type {any} */ bridges = null, /** @type {any} */ options = undefined) {
     const record = resolvePinAnchor(pin, bridges, options);
     if (record) return projectAnchorRecordToScreen(record, camera, planeRect);
     const docked = pin?.id ? getPlaneDockedPin(pin.id) : null;
@@ -702,17 +705,17 @@ export function createCanvasAnchorStore({ hubSource = 'anchor-hub' } = {}) {
     getPlaneDockedPin,
     setVisiblePinEntries,
     projectVisiblePinPoints,
-    getBoardRect: boardId => boardsById.get(boardId) ?? null,
+    getBoardRect: (/** @type {any} */ boardId) => boardsById.get(boardId) ?? null,
     getAllBoardRects: () => [...boardsById.values()],
-    getSceneBoardRect: boardId => sceneBoardsById.get(boardId) ?? null,
+    getSceneBoardRect: (/** @type {any} */ boardId) => sceneBoardsById.get(boardId) ?? null,
     getSceneBoardRects: () => [...sceneBoardsById.values()],
-    getSectionRect: sectionId => sectionsById.get(sectionId) ?? null,
+    getSectionRect: (/** @type {any} */ sectionId) => sectionsById.get(sectionId) ?? null,
     getAllSectionRects: () => [...sectionsById.values()],
-    getSceneSectionRect: sectionId => sceneSectionsById.get(sectionId) ?? null,
+    getSceneSectionRect: (/** @type {any} */ sectionId) => sceneSectionsById.get(sectionId) ?? null,
     getSceneSectionRects: () => [...sceneSectionsById.values()],
     getBoardContentRect,
     resolvePinAnchor,
-    resolvePins(pins, bridges = null, options = undefined) {
+    resolvePins(/** @type {any} */ pins, /** @type {any} */ bridges = null, /** @type {any} */ options = undefined) {
       const resolved = new Map();
       for (const pin of pins ?? []) {
         const record = resolvePinAnchor(pin, bridges, options);
@@ -720,16 +723,16 @@ export function createCanvasAnchorStore({ hubSource = 'anchor-hub' } = {}) {
       }
       return resolved;
     },
-    resolveElementWorldBox({ boardId, elementRect, viewport, bridges = null } = {}) {
+    resolveElementWorldBox(/** @type {any} */ { boardId, elementRect, viewport, bridges = null } = {}) {
       const board = boardsById.get(boardId);
       return board ? resolveElementWorldBox({ board, elementRect, viewport, stack: bridges?.getStack?.(boardId) ?? null }) : null;
     },
     syncBridgeAnchors,
-    projectBoardToScreen: (boardId, camera, planeRect = null) => (boardsById.has(boardId) ? projectBoardRectToScreen(boardsById.get(boardId), camera, planeRect) : null),
-    projectSectionToScreen: (sectionId, camera, planeRect = null) => (sectionsById.has(sectionId) ? projectBoardRectToScreen(sectionsById.get(sectionId), camera, planeRect) : null),
+    projectBoardToScreen: (/** @type {any} */ boardId, /** @type {any} */ camera, /** @type {any} */ planeRect = null) => (boardsById.has(boardId) ? projectBoardRectToScreen(boardsById.get(boardId), camera, planeRect) : null),
+    projectSectionToScreen: (/** @type {any} */ sectionId, /** @type {any} */ camera, /** @type {any} */ planeRect = null) => (sectionsById.has(sectionId) ? projectBoardRectToScreen(sectionsById.get(sectionId), camera, planeRect) : null),
     projectPinToScreen,
     getSnapshot: () => snapshot,
-    subscribe(listener) {
+    subscribe(/** @type {any} */ listener) {
       if (typeof listener !== 'function') return () => {};
       listeners.add(listener);
       return () => { listeners.delete(listener); };

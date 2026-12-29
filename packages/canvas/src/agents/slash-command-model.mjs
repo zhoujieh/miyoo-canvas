@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * `/` 斜杠命令选择 Skill / MCP 的纯函数模型（零 DOM 依赖）。
  */
@@ -9,14 +10,14 @@ export const SLASH_ITEM_KINDS = Object.freeze({
 
 export const DEFAULT_SLASH_LIMIT = 12;
 
-function clamp(value, min, max) {
+function clamp(/** @type {any} */ value, /** @type {any} */ min, /** @type {any} */ max) {
   return Math.max(min, Math.min(max, value));
 }
 
 /**
  * 将 activeIndex 规范化到 [0, length - 1]；列表为空时返回 0。
  */
-export function clampActiveIndex(index, length) {
+export function clampActiveIndex(/** @type {any} */ index, /** @type {any} */ length) {
   if (!Number.isFinite(length) || length <= 0) return 0;
   const safe = Number.isFinite(index) ? Math.trunc(index) : 0;
   return clamp(safe, 0, length - 1);
@@ -30,7 +31,7 @@ const SLASH_BLOCKED_PREV_RE = /[A-Za-z0-9_.:/\\-]/;
  * - 紧贴 `[A-Za-z0-9_.:/\\-]` 的 `/`（如 `https://`、`src/ui`、`1/2`、`./a`）返回 `null`。
  * 返回 `{ active: true, query, start, end }` 或 `null`。
  */
-export function parseSlashTrigger(text, caretIndex) {
+export function parseSlashTrigger(/** @type {any} */ text, /** @type {any} */ caretIndex) {
   if (typeof text !== 'string' || text.length === 0) return null;
   const end = Number.isFinite(caretIndex) ? clamp(Math.trunc(caretIndex), 0, text.length) : text.length;
   const before = text.slice(0, end);
@@ -61,13 +62,13 @@ export function parseSlashTrigger(text, caretIndex) {
  * 判断斜杠查询无匹配时是否应自动收起菜单（不显示空状态、不吞 `Enter`）。
  * 只要斜杠后输入了非空查询且匹配结果为空，一律返回 `true`；仅敲裸 `/` 时保留正常弹出行为。
  */
-export function shouldHideEmptySlashMenu(_text, trigger, itemCount) {
+export function shouldHideEmptySlashMenu(/** @type {any} */ _text, /** @type {any} */ trigger, /** @type {any} */ itemCount) {
   if (!trigger || !trigger.active) return false;
   if (itemCount > 0) return false;
   return Boolean(trigger.query && trigger.query.length > 0);
 }
 
-function isSubsequence(needle, haystack) {
+function isSubsequence(/** @type {any} */ needle, /** @type {any} */ haystack) {
   if (!needle) return true;
   if (!haystack) return false;
   let ni = 0;
@@ -77,7 +78,7 @@ function isSubsequence(needle, haystack) {
   return ni === needle.length;
 }
 
-function scoreLowerField(normalized, query) {
+function scoreLowerField(/** @type {any} */ normalized, /** @type {any} */ query) {
   if (!normalized) return 0;
   if (normalized === query) return 100;
   if (normalized.startsWith(query)) return 80;
@@ -90,7 +91,7 @@ const BASE_COLLATOR = typeof Intl !== 'undefined' && typeof Intl.Collator === 'f
   ? new Intl.Collator(undefined, { sensitivity: 'base' })
   : null;
 
-function compareCaseInsensitive(a, b) {
+function compareCaseInsensitive(/** @type {any} */ a, /** @type {any} */ b) {
   if (a === b) return 0;
   return BASE_COLLATOR
     ? BASE_COLLATOR.compare(a, b)
@@ -103,7 +104,7 @@ const SLASH_RELEVANCE_EN_RE = /(?:^|[^a-z0-9])(?:astryx|motion|reactbits|chrome-
 const SLASH_RELEVANCE_ZH_RE = /(?:画布|设计|前端|组件|动效|浏览器|样式|原型|界面|交互)/;
 const OPAQUE_HEX_ID_RE = /^[0-9a-f]{12,}$/i;
 
-export function cleanSlashDescription(raw) {
+export function cleanSlashDescription(/** @type {any} */ raw) {
   if (typeof raw !== 'string') return '';
   const cleaned = raw.replace(/\s+/g, ' ').trim();
   if (!cleaned) return '';
@@ -116,7 +117,7 @@ export function cleanSlashDescription(raw) {
   return human.replace(/^[:：—–\-·•,，;；.]+\s*/, '').trim() || cleaned;
 }
 
-function defaultSkillPriority(item) {
+function defaultSkillPriority(/** @type {any} */ item) {
   if (item.scope === 'project') return 0;
   const haystack = `${item.id} ${item.name} ${item.description}`;
   if (SLASH_RELEVANCE_EN_RE.test(haystack) || SLASH_RELEVANCE_ZH_RE.test(haystack)) {
@@ -125,14 +126,14 @@ function defaultSkillPriority(item) {
   return 2;
 }
 
-function comparePreparedSkills(a, b) {
+function comparePreparedSkills(/** @type {any} */ a, /** @type {any} */ b) {
   const rankDiff = a.priority - b.priority;
   if (rankDiff !== 0) return rankDiff;
   return compareCaseInsensitive(a.item.name, b.item.name)
     || (a.item.id < b.item.id ? -1 : a.item.id > b.item.id ? 1 : 0);
 }
 
-function normalizeSkillItem(item) {
+function normalizeSkillItem(/** @type {any} */ item) {
   const rawId = typeof item?.id === 'string' ? item.id.trim() : '';
   const rawName = typeof item?.name === 'string' ? item.name.trim() : '';
   const id = (OPAQUE_HEX_ID_RE.test(rawId) && rawName) ? rawName : (rawId || rawName);
@@ -151,7 +152,7 @@ function normalizeSkillItem(item) {
   };
 }
 
-function normalizeMcpItem(item) {
+function normalizeMcpItem(/** @type {any} */ item) {
   const id = typeof item?.id === 'string' ? item.id.trim() : '';
   if (!id) return null;
   const name = typeof item?.name === 'string' && item.name.trim() ? item.name.trim() : id;
@@ -172,7 +173,7 @@ function normalizeMcpItem(item) {
   };
 }
 
-function toPreparedEntry(item, priority = 2) {
+function toPreparedEntry(/** @type {any} */ item, priority = 2) {
   return {
     item,
     priority,
@@ -187,7 +188,7 @@ function toPreparedEntry(item, priority = 2) {
 /**
  * 一次性预归一化、去重、默认排序并缓存小写检索索引，彻底消除打开 `/` 与逐字检索时的正则清洗与重复排序开销。
  */
-export function prepareSlashCandidates({ skills = [], mcps = [] } = {}) {
+export function prepareSlashCandidates(/** @type {any} */ { skills = [], mcps = [] } = {}) {
   const seen = new Set();
   const skillEntries = [];
   const mcpEntries = [];
@@ -220,7 +221,7 @@ export function prepareSlashCandidates({ skills = [], mcps = [] } = {}) {
  * 统一归一化并按 id/name/description 过滤 Skill 与 MCP 工具列表。
  * 支持中英文模糊子串与子序列匹配，返回带 typeLabel 的排序结果。
  */
-export function filterSlashItems({
+export function filterSlashItems(/** @type {any} */ {
   skills = [],
   mcps = [],
   candidates = null,
@@ -262,7 +263,7 @@ export function filterSlashItems({
 /**
  * 从输入文本中移除本次 `/<query>` 触发片段并清理多余空白，返回 `{ nextText, nextCaret }`。
  */
-export function applySlashSelection(text, trigger, _item = null) {
+export function applySlashSelection(/** @type {any} */ text, /** @type {any} */ trigger, /** @type {any} */ _item = null) {
   const source = typeof text === 'string' ? text : '';
   if (!trigger || !trigger.active) {
     return { nextText: source, nextCaret: source.length };
@@ -293,8 +294,8 @@ export function applySlashSelection(text, trigger, _item = null) {
  * 若已处理返回 `true`，否则返回 `false`。
  */
 export function handleSlashKeyDown(
-  event,
-  { items = [], activeIndex = 0, onMove, onSelect, onClose } = {},
+  /** @type {any} */ event,
+  /** @type {any} */ { items = [], activeIndex = 0, onMove, onSelect, onClose } = {},
 ) {
   if (!event || typeof event.key !== 'string') return false;
   if (event.isComposing) return false;

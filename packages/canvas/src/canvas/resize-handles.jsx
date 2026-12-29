@@ -1,3 +1,4 @@
+// @ts-check
 import React, { memo } from 'react';
 
 export const RESIZE_EDGES = ['n', 's', 'e', 'w'];
@@ -9,7 +10,7 @@ export const RESIZE_HANDLES = [...RESIZE_EDGES, ...RESIZE_CORNERS];
  * - 供 Section 容器、自定义尺寸画板、自由文本与自由图片共用；
  * - 四边覆盖整条边框任意位置可拖缩放，四角具备更高命中优先级与可选可见角标。
  */
-export const ResizeHandles = memo(function ResizeHandles({
+export const ResizeHandles = memo(function ResizeHandles(/** @type {any} */ {
   targetType,
   targetId,
   handles = RESIZE_HANDLES,
@@ -38,7 +39,7 @@ export const ResizeHandles = memo(function ResizeHandles({
       data-corners-visible={showCorners || undefined}
       aria-hidden="true"
     >
-      {handles.map(handle => {
+      {handles.map((/** @type {any} */ handle) => {
         const isEdge = RESIZE_EDGES.includes(handle);
         const extraAttrs = {
           [handleAttr]: handle,
@@ -58,9 +59,9 @@ export const ResizeHandles = memo(function ResizeHandles({
             data-resize-handle={handle}
             data-resize-id={targetId}
             aria-label={`${ariaLabelPrefix} ${handle}`}
-            onPointerDown={onHandlePointerDown ? event => onHandlePointerDown(event, handle) : undefined}
-            onClick={onHandleClick ? event => onHandleClick(event, handle) : undefined}
-            onDoubleClick={onHandleDoubleClick ? event => onHandleDoubleClick(event, handle) : undefined}
+            onPointerDown={onHandlePointerDown ? (/** @type {any} */ event) => onHandlePointerDown(event, handle) : undefined}
+            onClick={onHandleClick ? (/** @type {any} */ event) => onHandleClick(event, handle) : undefined}
+            onDoubleClick={onHandleDoubleClick ? (/** @type {any} */ event) => onHandleDoubleClick(event, handle) : undefined}
             {...extraAttrs}
           />
         );

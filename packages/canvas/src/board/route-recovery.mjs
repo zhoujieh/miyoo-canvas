@@ -1,7 +1,9 @@
+// @ts-check
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
+import { disposeQuietly } from '@miyoo/schema/errors';
 
 // 仅使用已绑定的页面桥实际报告的地址。恢复记录留在场景内存中，不进入存储、快照参数或日志。
-export function trustedRoute(source, state) {
+export function trustedRoute(/** @type {any} */ source, /** @type {any} */ state) {
   if (!source?.bridgeOrigin || !state || state.sandboxed || state.loadFailed) return null;
   const { route, url } = state;
   if (typeof route !== 'string' || route.length > 2048 || !/^\/(?!\/)/.test(route)) return null;
@@ -18,7 +20,7 @@ export function trustedRoute(source, state) {
   }
 }
 
-export function rememberPage(source, entry, state, previous) {
+export function rememberPage(/** @type {any} */ source, /** @type {any} */ entry, /** @type {any} */ state, /** @type {any} */ previous) {
   const href = trustedRoute(source, state);
   if (!href) return { entry };
   // 容器会在首脚本前补充查询参数，入口身份以该层首次握手后的真实地址为准。
@@ -26,11 +28,11 @@ export function rememberPage(source, entry, state, previous) {
   return { entry, initial, href, route: state.route, x: state.scrollX, y: state.scrollY };
 }
 
-export function resumePage(record, entry) {
+export function resumePage(/** @type {any} */ record, /** @type {any} */ entry) {
   return record?.entry === entry && record.href && record.href !== record.initial ? record : null;
 }
 
-export function matchesSnapshot(source, entry, record) {
+export function matchesSnapshot(/** @type {any} */ source, /** @type {any} */ entry, /** @type {any} */ record) {
   // 快照服务只接收登记的画板 ID，不接受任意路由。入口图不能代表同层详情。
   if (entry !== source.url || (source.container && !source.bridgeOrigin)) return false;
   if (!record) return true;
@@ -50,13 +52,13 @@ export function matchesSnapshot(source, entry, record) {
 export function createLayerRecovery() {
   const pages = new Map();
   const seen = new WeakSet();
-  function observe(bridges, id, source) {
+  function observe(/** @type {any} */ bridges, /** @type {any} */ id, /** @type {any} */ source) {
     const stack = bridges.getStack(id);
     const layer = stack?.activeLayerId;
     const frame = bridges.get(id);
     if (!frame?.state || (layer && bridges.getLayer(id, layer) !== frame)) return;
     if (stack) {
-      for (const key of pages.keys()) if (!stack.layers.some(item => item.id === key)) pages.delete(key);
+      for (const key of pages.keys()) if (!stack.layers.some((/** @type {any} */ item) => item.id === key)) pages.delete(key);
     }
     const entry = stack?.layers.at(-1)?.url ?? source.url;
     const prior = pages.get(layer);
@@ -67,7 +69,7 @@ export function createLayerRecovery() {
     if (!prior?.href || prior.entry !== entry || prior.href !== page.href) return;
     frame.recoveredDocument = frame.documentKey;
     if (page.x || page.y || !(prior.x || prior.y)) return;
-    void frame.request(BRIDGE_COMMANDS.SCROLL_TO, { x: prior.x, y: prior.y, restoreRoute: page.route }).catch(() => {});
+    void disposeQuietly(frame.request(BRIDGE_COMMANDS.SCROLL_TO, { x: prior.x, y: prior.y, restoreRoute: page.route }));
   }
   return { pages, observe };
 }
