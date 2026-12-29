@@ -14,6 +14,7 @@ export const VERSION_SOURCE_FILES = [
   { relPath: 'packages/mcp/package.json', type: 'json', schemaDep: true, serverDep: true },
   { relPath: 'packages/plugin/package.json', type: 'json', schemaDep: true, serverDep: true },
   { relPath: 'orca-plugin.json', type: 'json' },
+  { relPath: 'apps/site/package.json', type: 'json' },
   { relPath: 'packages/server/src/version.mjs', type: 'runtime-version' },
 ];
 
