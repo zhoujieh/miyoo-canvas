@@ -403,3 +403,83 @@ test('[业务] board-bridge-connect：topCollision 锁定与跨路由释放及 s
     globalThis.window = savedWindow;
   }
 });
+
+test('[业务] board-bridge-connect：CONTENT_READY 与早到 HELLO 在 onload 前同步 viewportFit 并触发 changed', async () => {
+  const { connect } = await import('../../src/board/board-bridge-connect.mjs');
+  const savedWindow = globalThis.window;
+  const savedFetch = globalThis.fetch;
+  const listeners = new Map();
+  let changedCount = 0;
+  const statuses = [];
+  const sentToFrame = [];
+  const iframe = {
+    dataset: {},
+    closest: () => null,
+    addEventListener(name, fn) { listeners.set(`iframe:${name}`, fn); },
+    removeEventListener(name) { listeners.delete(`iframe:${name}`); },
+    contentWindow: { postMessage: msg => sentToFrame.push(msg) },
+  };
+  globalThis.window = {
+    location: { pathname: '/' },
+    addEventListener(name, fn) { listeners.set(`win:${name}`, fn); },
+    removeEventListener(name) { listeners.delete(`win:${name}`); },
+  };
+  globalThis.fetch = async () => ({ ok: true });
+  try {
+    const origin = 'http://web.demo.127.0.0.1.nip.io:49001';
+    const nonce = '11111111-1111-4111-8111-111111111111';
+    const frame = connect(
+      iframe,
+      { url: origin + '/', bridgeOrigin: origin },
+      'b-early-fit',
+      () => { changedCount += 1; },
+      status => { statuses.push(status); },
+    );
+    const onMsg = listeners.get('win:message');
+    const source = iframe.contentWindow;
+
+    onMsg({ source, origin, data: { channel: 'miyoo-bridge/1', type: 'board-request', nonce } });
+    // 未触发 iframe load 前收到携带 viewportFit 的 content-ready
+    onMsg({ source, origin, data: { channel: 'miyoo-bridge/1', type: 'content-ready', nonce, viewportFit: 'cover' } });
+    assert.equal(frame.viewportFit, 'cover');
+    assert.equal(statuses.at(-1), 'ready');
+    assert.equal(changedCount, 1);
+
+    // onload 在 HELLO 之前到达时，不丢弃 content-ready 已确认的 viewportFit
+    listeners.get('iframe:load')();
+    assert.equal(frame.viewportFit, 'cover');
+
+    // 重新测试：早到 HELLO（!loaded）也能在 onload 前同步 viewportFit 并触发 changed
+    frame.close();
+    changedCount = 0;
+    const frame2 = connect(
+      iframe,
+      { url: origin + '/', bridgeOrigin: origin },
+      'b-early-hello',
+      () => { changedCount += 1; },
+      () => {},
+    );
+    const onMsg2 = listeners.get('win:message');
+    frame2.applySafeArea({
+      top: 0, right: 0, bottom: 0, left: 0,
+      deviceSafeArea: { top: 47, right: 0, bottom: 34, left: 0 },
+      isPc: false,
+      theme: 'light',
+      safeAreaMode: 'inset',
+      declaredSafeAreaMode: 'inset',
+    });
+    onMsg2({ source, origin, data: { channel: 'miyoo-bridge/1', type: 'hello', sandboxed: false, containerBound: true, viewportFit: 'cover' } });
+    assert.equal(frame2.viewportFit, 'cover');
+    assert.equal(changedCount, 1);
+
+    // onload 触发后接受早到 HELLO：显式 inset 时 INIT 必须下发 inset + 全 0 安全区
+    listeners.get('iframe:load')();
+    const initMsg = sentToFrame.find(m => m.type === 'init');
+    assert.equal(initMsg.initialSafeArea.safeAreaMode, 'inset');
+    assert.deepEqual(initMsg.initialSafeArea.safeArea, { top: 0, right: 0, bottom: 0, left: 0 });
+    frame2.close();
+  } finally {
+    globalThis.window = savedWindow;
+    globalThis.fetch = savedFetch;
+  }
+});

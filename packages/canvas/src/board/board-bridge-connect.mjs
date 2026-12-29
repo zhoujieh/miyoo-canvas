@@ -227,8 +227,10 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
       return;
     }
     const earlyHello = pendingHello;
+    const readyFit = hasLoader && loadingNonce === undefined ? detectedViewportFit : null;
     pendingHello = null;
     invalidate(false);
+    if (readyFit !== null && !earlyHello) detectedViewportFit = readyFit;
     if (!source.bridgeOrigin) { onStatus('ready'); changed(); }
     else if (earlyHello) acceptHello(earlyHello);
     else if (!hasLoader) changed();
@@ -262,7 +264,13 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
     if (data.type === BRIDGE_PAGE_TYPES.CONTENT_READY) {
       if (event.origin === source.bridgeOrigin && loadingNonce && data.nonce === loadingNonce) {
         loadingNonce = undefined;
+        const normalizedFit = data.viewportFit === 'cover' || data.viewportFit === 'contain' || data.viewportFit === 'auto'
+          ? data.viewportFit
+          : null;
+        const fitChanged = normalizedFit !== null && normalizedFit !== detectedViewportFit;
+        if (normalizedFit !== null) detectedViewportFit = normalizedFit;
         onStatus('ready');
+        if (fitChanged) changed();
       }
       return;
     }
@@ -278,7 +286,16 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
         containerBound: typeof data.containerBound === 'boolean' ? data.containerBound : null,
         viewportFit,
       };
-      if (!loaded) { if (!reloader.reloadingBlank) pendingHello = helloInfo; return; }
+      if (!loaded) {
+        if (!reloader.reloadingBlank) {
+          pendingHello = helloInfo;
+          if (viewportFit !== null && viewportFit !== detectedViewportFit) {
+            detectedViewportFit = viewportFit;
+            changed();
+          }
+        }
+        return;
+      }
       acceptHello(helloInfo);
       return;
     }
