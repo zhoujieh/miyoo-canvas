@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   hasCookieNamed,
   hasNavigatedAwayFromLogin,
+  hasSensitiveLoginPathParam,
   isLoginEligibleService,
   isValidLoggedInCookieName,
   isValidServiceLoginPath,
@@ -161,4 +162,30 @@ test('[隔离] service-login：isVisitorAuthCapableService 不要求 loginPath �
     isVisitorAuthCapableService({ id: 'web', proxy: true, loginPath: '/login' }) && isValidServiceLoginPath('/login'),
   );
   assert.equal(isLoginEligibleService({ id: 'web', proxy: true }), false);
+});
+
+test('[鉴权] service-login：hasSensitiveLoginPathParam 拦截 URL 编码、双编码与 hash 片段敏感参数且放行正常路由名', () => {
+  for (const bad of [
+    '/login?token=x',
+    '/login?%74oken=x',
+    '/login?access%5Ftoken=x',
+    '/login?access%255Ftoken=x',
+    '/cb#access_token=x',
+    '/cb#state=1&token=x',
+    '/static/index.html#/login?auth=1',
+    '/static/index.html#/login?token=x',
+    '/login?jsessionid=1',
+    '/login?SID=abc',
+  ]) {
+    assert.equal(hasSensitiveLoginPathParam(bad), true, `应拦截敏感参数: ${bad}`);
+  }
+  for (const good of [
+    '/login',
+    '/#/login',
+    '/auth/signin?next=/home',
+    '/static/index.html#/password_login?from=canvas',
+    '/login#sms',
+  ]) {
+    assert.equal(hasSensitiveLoginPathParam(good), false, `应放行合法路径: ${good}`);
+  }
 });

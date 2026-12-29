@@ -50,16 +50,21 @@ export function ServiceLoginModal({
   const reduced = Boolean(useReducedMotion());
   /** @type {import('react').MutableRefObject<HTMLIFrameElement | null>} */
   const iframeRef = useRef(null);
-  const completedRef = useRef(false);
-  const interactedRef = useRef(false);
-  const initialAuthRef = useRef(initialHasLoginCookie);
-  initialAuthRef.current = initialHasLoginCookie;
-  const previousCookieRef = useRef(initialHasLoginCookie);
-  const latestRouteRef = useRef(service?.loginPath ?? '');
-  const [reloadTick, setReloadTick] = useState(0);
+  const stateRef = useRef({
+    completed: false,
+    interacted: false,
+    previousCookie: initialHasLoginCookie,
+    latestRoute: service?.loginPath ?? '',
+  });
+  const propsRef = useRef({ service, selectedBoard, allBoards, initialHasLoginCookie });
+  propsRef.current = { service, selectedBoard, allBoards, initialHasLoginCookie };
+  const serviceId = service?.id ?? null;
+  const resolveEntry = (/** @type {any} */ svc = propsRef.current.service) => (
+    svc ? resolveModalLoginEntryUrl(svc, { selectedBoard: propsRef.current.selectedBoard, allBoards: propsRef.current.allBoards }) : null
+  );
+  const [frameSession, setFrameSession] = useState(() => ({ serviceId, url: resolveEntry(service), tick: 0 }));
   const [latestRoute, setLatestRoute] = useState(service?.loginPath ?? '');
-
-  const modalUrl = service ? resolveModalLoginEntryUrl(service, { selectedBoard, allBoards }) : null;
+  const modalUrl = frameSession.serviceId === serviceId ? frameSession.url : resolveEntry(service);
   const serviceName = service?.label || service?.id || '';
 
   const requestIframeAuthState = useCallback(() => {
@@ -73,20 +78,23 @@ export function ServiceLoginModal({
   }, [service?.proxyOrigin]);
 
   const completeOnce = useCallback(() => {
-    if (!service || completedRef.current) return;
-    completedRef.current = true;
+    if (!service || stateRef.current.completed) return;
+    stateRef.current.completed = true;
     onLoginSuccess?.(service);
   }, [service, onLoginSuccess]);
 
   useEffect(() => {
-    completedRef.current = false;
-    interactedRef.current = false;
-    previousCookieRef.current = initialAuthRef.current === true || initialAuthRef.current === false ? initialAuthRef.current : null;
-    const initialRoute = service?.loginPath ?? '';
-    latestRouteRef.current = initialRoute;
+    const initAuth = propsRef.current.initialHasLoginCookie;
+    const initialRoute = propsRef.current.service?.loginPath ?? '';
+    stateRef.current = {
+      completed: false,
+      interacted: false,
+      previousCookie: initAuth === true || initAuth === false ? initAuth : null,
+      latestRoute: initialRoute,
+    };
     setLatestRoute(initialRoute);
-    setReloadTick(0);
-  }, [service?.id, service?.loginPath]);
+    setFrameSession(prev => (prev.serviceId === serviceId && prev.tick === 0 ? prev : { serviceId, url: resolveEntry(propsRef.current.service), tick: 0 }));
+  }, [serviceId]);
 
   useEffect(() => {
     if (!service || !modalUrl) return undefined;
@@ -103,21 +111,21 @@ export function ServiceLoginModal({
         }));
         return;
       }
-      if (completedRef.current) return;
+      if (stateRef.current.completed) return;
       if (data.type === BRIDGE_PAGE_TYPES.AUTH_STATE) {
         const hasLoginCookie = data.hasLoginCookie === true || data.hasLoginCookie === false ? data.hasLoginCookie : null;
-        const route = typeof data.route === 'string' && data.route ? data.route : latestRouteRef.current;
-        latestRouteRef.current = route;
+        const route = typeof data.route === 'string' && data.route ? data.route : stateRef.current.latestRoute;
+        stateRef.current.latestRoute = route;
         setLatestRoute(route);
-        const prevCookie = previousCookieRef.current;
-        previousCookieRef.current = hasLoginCookie;
-        if (service.hasLoggedInCookieCheck && hasLoginCookie === false) interactedRef.current = true;
+        const prevCookie = stateRef.current.previousCookie;
+        stateRef.current.previousCookie = hasLoginCookie;
+        if (service.hasLoggedInCookieCheck && hasLoginCookie === false) stateRef.current.interacted = true;
         if (shouldAutoCloseLogin({ service, initialLoginPath: service.loginPath, currentRoute: route, hasLoginCookie, previousHasLoginCookie: prevCookie })) {
           completeOnce();
         }
       } else if (data.type === BRIDGE_PAGE_TYPES.LOGIN_ROUTE) {
-        const route = typeof data.route === 'string' && data.route ? data.route : latestRouteRef.current;
-        latestRouteRef.current = route;
+        const route = typeof data.route === 'string' && data.route ? data.route : stateRef.current.latestRoute;
+        stateRef.current.latestRoute = route;
         setLatestRoute(route);
         if (!service.hasLoggedInCookieCheck && shouldAutoCloseLogin({ service, initialLoginPath: service.loginPath, currentRoute: route, hasLoginCookie: null })) {
           completeOnce();
@@ -131,17 +139,17 @@ export function ServiceLoginModal({
   useEffect(() => {
     if (!service || !modalUrl) return undefined;
     const recheck = () => {
-      if (completedRef.current || (typeof document !== 'undefined' && document.hidden)) return;
+      if (stateRef.current.completed || (typeof document !== 'undefined' && document.hidden)) return;
       requestIframeAuthState();
       if (typeof onProbeServiceAuth !== 'function') return;
       void disposeQuietly(Promise.resolve(onProbeServiceAuth(service.id)).then(result => {
-        if (completedRef.current) return;
+        if (stateRef.current.completed) return;
         const hasLoginCookie = result?.hasLoginCookie === true || result?.hasLoginCookie === false ? result.hasLoginCookie : null;
         if (hasLoginCookie === null) return;
-        const prevCookie = previousCookieRef.current;
-        previousCookieRef.current = hasLoginCookie;
-        if (service.hasLoggedInCookieCheck && hasLoginCookie === false) interactedRef.current = true;
-        if (service.hasLoggedInCookieCheck && shouldAutoCloseLogin({ service, initialLoginPath: service.loginPath, currentRoute: latestRouteRef.current, hasLoginCookie, previousHasLoginCookie: prevCookie })) {
+        const prevCookie = stateRef.current.previousCookie;
+        stateRef.current.previousCookie = hasLoginCookie;
+        if (service.hasLoggedInCookieCheck && hasLoginCookie === false) stateRef.current.interacted = true;
+        if (service.hasLoggedInCookieCheck && shouldAutoCloseLogin({ service, initialLoginPath: service.loginPath, currentRoute: stateRef.current.latestRoute, hasLoginCookie, previousHasLoginCookie: prevCookie })) {
           completeOnce();
         }
       }));
@@ -155,7 +163,7 @@ export function ServiceLoginModal({
   }, [service, modalUrl, requestIframeAuthState, onProbeServiceAuth, completeOnce]);
 
   if (!service || !modalUrl) return null;
-  const handleClose = () => { if (!completedRef.current && interactedRef.current) onFallbackRefresh?.(service); onClose?.(); };
+  const handleClose = () => { if (!stateRef.current.completed && stateRef.current.interacted) onFallbackRefresh?.(service); onClose?.(); };
   const canSaveConfig = !isPublicReview && typeof onSaveLoginConfig === 'function';
   const dialogInitial = /** @type {any} */ (reduced ? { opacity: 0 } : { opacity: 1, ...MOTION_PRESETS.dialog.from });
   const dialogAnimate = /** @type {any} */ ({ opacity: 1, ...MOTION_PRESETS.dialog.to });
@@ -173,10 +181,10 @@ export function ServiceLoginModal({
               <ToolButton size={16} label="已登录，刷新画板" icon="Check" data-testid="service-login-done-refresh" onClick={completeOnce} />
             </Tooltip>
             <Tooltip focusTrigger="always" hasHoverIndication={false} placement="below" content="刷新登录页">
-              <ToolButton size={16} label="刷新登录页" icon="RefreshCw" data-testid="service-login-refresh" onClick={() => { interactedRef.current = true; setReloadTick(t => t + 1); }} />
+              <ToolButton size={16} label="刷新登录页" icon="RefreshCw" data-testid="service-login-refresh" onClick={() => { stateRef.current.interacted = true; setFrameSession(prev => ({ serviceId, url: resolveEntry(propsRef.current.service), tick: prev.tick + 1 })); }} />
             </Tooltip>
             <Tooltip focusTrigger="always" hasHoverIndication={false} placement="below" content="在新标签打开">
-              <ToolButton size={16} label="在新标签打开" icon="ExternalLink" data-testid="service-login-open-tab" onClick={() => { interactedRef.current = true; window.open(modalUrl, '_blank', 'noopener,noreferrer'); }} />
+              <ToolButton size={16} label="在新标签打开" icon="ExternalLink" data-testid="service-login-open-tab" onClick={() => { stateRef.current.interacted = true; window.open(modalUrl, '_blank', 'noopener,noreferrer'); }} />
             </Tooltip>
             <Tooltip focusTrigger="always" hasHoverIndication={false} placement="below" content="关闭">
               <ToolButton size={16} label="关闭登录弹窗" icon="X" data-testid="service-login-close" onClick={handleClose} />
@@ -184,9 +192,9 @@ export function ServiceLoginModal({
           </>)} />
         )}>
           <div className="service-login-body">
-            <iframe key={`${service.id}:${reloadTick}`} ref={iframeRef} src={modalUrl} title={`登录 · ${serviceName}`}
+            <iframe key={`${serviceId}:${frameSession.tick}`} ref={iframeRef} src={modalUrl} title={`登录 · ${serviceName}`}
               className="service-login-iframe" data-testid="service-login-iframe" allow="clipboard-read; clipboard-write"
-              onLoad={() => { interactedRef.current = true; requestIframeAuthState(); }} />
+              onLoad={() => { stateRef.current.interacted = true; requestIframeAuthState(); }} />
             {canSaveConfig && (
               <ServiceLoginFooter service={service} latestRoute={latestRoute} onComplete={completeOnce} onSaveLoginConfig={onSaveLoginConfig} />
             )}

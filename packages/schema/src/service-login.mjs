@@ -1,6 +1,14 @@
 /**
  * 服务级快捷登录配置校验与 URL 判定工具（纯 ESM，零 Node/DOM 依赖，前后端共享）。
  */
+import {
+  CORE_CREDENTIAL_KEY_TOKENS,
+  CORE_JWT_RE,
+  CORE_KNOWN_TOKEN_RE,
+  CORE_SENSITIVE_KEY_EXACT,
+  CORE_SENSITIVE_KEY_SUFFIX_RE,
+  CORE_URL_USERINFO_RE,
+} from './redaction.mjs';
 
 export const INTERNAL_MIYOO_COOKIE_RE = /^(?:__(?:host|secure)-)?miyoo_/i;
 const COOKIE_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
@@ -8,6 +16,109 @@ const UNSAFE_LOGIN_PATH_CHARS_RE = /[\s\x00-\x1f\x7f\\]/;
 const MAX_LOGIN_PATH_LENGTH = 512;
 const MAX_COOKIE_NAME_LENGTH = 128;
 const PLACEHOLDER_ORIGIN = 'http://placeholder.invalid';
+
+const EXTRA_SENSITIVE_PARAM_TOKENS = ['secrets', 'tokens', 'auth', 'cookies', 'sid', 'account', 'username'];
+const SENSITIVE_PARAM_TOKEN_SET = new Set([...CORE_CREDENTIAL_KEY_TOKENS, ...EXTRA_SENSITIVE_PARAM_TOKENS]);
+const SENSITIVE_PARAM_EXACT_SET = new Set([...CORE_SENSITIVE_KEY_EXACT, ...EXTRA_SENSITIVE_PARAM_TOKENS]);
+const SENSITIVE_PARAM_PAIRS_SET = new Set([
+  'api_key', 'private_key', 'set_cookie', 'session_id',
+  'user_name', 'login_id', 'access_key', 'secret_key',
+  'client_key', 'auth_key', 'signing_key', 'encryption_key',
+]);
+const SENSITIVE_PARAM_SUBSTRING_RE =
+  /(?:password|passwd|passphrase|secret|token|authorization|cookie|apikey|privatekey|credential|bearer|jwt)/;
+
+export const SENSITIVE_LOGIN_VALUE_PATTERNS = Object.freeze([
+  Object.freeze({ label: 'Authorization/Bearer 凭证', re: /(?:^|[\s;])(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{6,}/i }),
+  Object.freeze({ label: 'JWT 令牌', re: CORE_JWT_RE }),
+  Object.freeze({ label: 'Cookie/Authorization/API-Key 头', re: /(?:^|[\s;])(?:cookie|set-cookie|authorization|x-api-key|api-key)\s*[:=]/i }),
+  Object.freeze({ label: '敏感访问令牌', re: CORE_KNOWN_TOKEN_RE }),
+  Object.freeze({ label: 'URL 内嵌账密', re: CORE_URL_USERINFO_RE }),
+]);
+
+/**
+ * 检查字符串是否命中敏感凭证值模式，命中返回说明标签，否则返回 null。
+ * @param {unknown} value
+ * @returns {string | null}
+ */
+export function findSensitiveLoginValueLabel(value) {
+  if (typeof value !== 'string' || !value) return null;
+  for (const rule of SENSITIVE_LOGIN_VALUE_PATTERNS) {
+    if (rule.re.test(value)) return rule.label;
+  }
+  return null;
+}
+
+/**
+ * 判定参数键名是否为敏感凭证键（覆盖 camelCase/PascalCase/snake_case/kebab-case 与连写小写，
+ * 与 MCP common.mjs 及 schema/redaction.mjs 词根统一对齐）。
+ * @param {unknown} key
+ */
+export function isSensitiveLoginParamKey(key) {
+  if (typeof key !== 'string' || !key) return false;
+  const tokens = key
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+  for (let i = 0; i < tokens.length; i++) {
+    if (SENSITIVE_PARAM_TOKEN_SET.has(tokens[i])) return true;
+    if (i + 1 < tokens.length && SENSITIVE_PARAM_PAIRS_SET.has(`${tokens[i]}_${tokens[i + 1]}`)) return true;
+  }
+  const compact = key.toLowerCase().replace(/[^a-z0-9]/g, '');
+  return SENSITIVE_PARAM_EXACT_SET.has(compact)
+    || CORE_SENSITIVE_KEY_SUFFIX_RE.test(compact)
+    || SENSITIVE_PARAM_SUBSTRING_RE.test(compact);
+}
+
+/** @param {string} rawKey */
+function isSensitiveDecodedKey(rawKey) {
+  let current = rawKey;
+  for (let layer = 0; layer < 4; layer++) {
+    if (isSensitiveLoginParamKey(current)) return true;
+    if (!current.includes('%')) break;
+    let next;
+    try {
+      next = decodeURIComponent(current);
+    } catch {
+      break;
+    }
+    if (next === current) break;
+    current = next;
+  }
+  return false;
+}
+
+/**
+ * 检查 URL/loginPath 的 query 与 hash 片段中是否携带敏感参数键（自动百分号解码，兼容双层编码与 SPA hash 路由）：
+ * - search 参数（parsed.searchParams）；
+ * - hash 路由 query（如 `#/login?auth=1`）；
+ * - hash 键值对片段（如 `#access_token=x&state=1`）。
+ * 路由路径本身（如 `#/password_login?from=canvas` 中的 `/password_login`）不会误判。
+ * @param {unknown} value
+ */
+export function hasSensitiveLoginPathParam(value) {
+  if (typeof value !== 'string' || !value) return false;
+  const parsed = URL.parse(value, PLACEHOLDER_ORIGIN);
+  if (!parsed) return false;
+  for (const key of parsed.searchParams.keys()) {
+    if (isSensitiveDecodedKey(key)) return true;
+  }
+  if (parsed.hash && parsed.hash.length > 1) {
+    const rawHash = parsed.hash.slice(1);
+    for (const segment of rawHash.split('#')) {
+      if (!segment) continue;
+      const qIdx = segment.indexOf('?');
+      const paramStr = qIdx >= 0 ? segment.slice(qIdx + 1) : (segment.includes('=') ? segment : '');
+      if (!paramStr) continue;
+      for (const key of new URLSearchParams(paramStr).keys()) {
+        if (isSensitiveDecodedKey(key)) return true;
+      }
+    }
+  }
+  return false;
+}
 
 /** @param {unknown} name */
 export function isInternalMiyooCookieName(name) {

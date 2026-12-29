@@ -574,6 +574,11 @@ test('[鉴权] miyoo_configure_service：增/改/清 loginPath 与 loggedInCooki
     { serviceId: 'web', loginPath: 'https://evil.example/login' },
     { serviceId: 'web', loginPath: '//evil.example/login' },
     { serviceId: 'web', loginPath: '/login?access_token=secret' },
+    { serviceId: 'web', loginPath: '/login?%74oken=x' },
+    { serviceId: 'web', loginPath: '/login?access%5Ftoken=x' },
+    { serviceId: 'web', loginPath: '/cb#access_token=x' },
+    { serviceId: 'web', loginPath: '/static/index.html#/login?auth=1' },
+    { serviceId: 'web', loginPath: '/login?jsessionid=1' },
     { serviceId: 'web', loggedInCookie: '__Host-miyoo_sid' },
     { serviceId: 'web', loggedInCookie: 'miyoo_review_session' },
     { serviceId: 'web', loggedInCookie: fakeJwt },
@@ -581,6 +586,12 @@ test('[鉴权] miyoo_configure_service：增/改/清 loginPath 与 loggedInCooki
   ]) {
     await assert.rejects(() => call('miyoo_configure_service', badArgs), JSON.stringify(badArgs));
   }
+  // 合法含 password_login 路由名必须放行预览
+  const safePreview = await call('miyoo_configure_service', {
+    serviceId: 'web',
+    loginPath: '/static/index.html#/password_login?from=canvas',
+  });
+  assert.equal(safePreview.ok, true);
 
   // 2) 新增 loginPath + loggedInCookie（preview -> confirm）
   const previewAdd = await call('miyoo_configure_service', {
@@ -689,4 +700,58 @@ test('[鉴权] miyoo_init_project：透传并校验 loginPath/loggedInCookie，�
     rerun.needsConfirmation.some(msg => msg.includes('miyoo_configure_service')),
     '已有 profile.json 时传入 services 应提示改用 miyoo_configure_service',
   );
+});
+
+test('[鉴权] miyoo_configure_service：仅配 loggedInCookie 实时生效，且旧 configHash 触发假阳性拦截', async t => {
+  const f = await setupProjectFixture(t, {
+    services: [{ id: 'web', origin: 'http://127.0.0.1:5173', label: 'Web', proxy: true }],
+  });
+  const app = await startServer({
+    project: f.projectDir,
+    profile: f.profileDir,
+    port: 0,
+    miyooHome: f.miyooHomeDir,
+  });
+  t.after(() => app.close());
+  const call = createCanvasTools({
+    project: f.projectDir,
+    server: app.origin,
+    profile: f.profileDir,
+    miyooHomeDir: f.miyooHomeDir,
+  });
+
+  const pCookie = await call('miyoo_configure_service', { serviceId: 'web', loggedInCookie: 'app_sid' });
+  const aCookie = await call('miyoo_configure_service', {
+    serviceId: 'web', loggedInCookie: 'app_sid', confirm: true, diffHash: pCookie.diffHash,
+  });
+  assert.equal(aCookie.applied, true);
+  assert.equal(aCookie.hotReload.effectiveImmediately, true);
+
+  // 模拟服务返回未刷新的旧 configHash：probeHotReloadStatus 必须返回 effectiveImmediately: false
+  const staleServer = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    if (req.url === '/api/status') {
+      res.end(JSON.stringify({ ok: true, slug: 'demo-app', projectId: f.projectId, projectDir: f.projectDir }));
+      return;
+    }
+    res.end(JSON.stringify({
+      ok: true,
+      services: [{ id: 'web', proxy: true, label: 'Web', hasLoggedInCookieCheck: true, configHash: 'stalehash0000000' }],
+    }));
+  });
+  await new Promise(resolve => staleServer.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => staleServer.close(resolve)));
+  const staleOrigin = `http://127.0.0.1:${staleServer.address().port}`;
+  const callStale = createCanvasTools({
+    project: f.projectDir,
+    server: staleOrigin,
+    profile: f.profileDir,
+    miyooHomeDir: f.miyooHomeDir,
+  });
+  const pLabel = await callStale('miyoo_configure_service', { serviceId: 'web', label: 'Web Updated' });
+  const aLabel = await callStale('miyoo_configure_service', {
+    serviceId: 'web', label: 'Web Updated', confirm: true, diffHash: pLabel.diffHash,
+  });
+  assert.equal(aLabel.applied, true);
+  assert.equal(aLabel.hotReload.effectiveImmediately, false, 'configHash 未更新时不得误报热生效');
 });

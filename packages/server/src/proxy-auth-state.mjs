@@ -17,18 +17,30 @@ const DEFAULT_RELOAD_EPOCH_TTL_MS = 5_000;
 const DEFAULT_MAX_RELOAD_EPOCHS = 256;
 const NON_AUTH_NOISE_COOKIE_RE = /^(?:_ga(?:_.*)?|_gid|_gat(?:_.*)?|_gcl_.*|_fbp|_fbc|_hj.*|_ym_.*|__utm[a-z]|ajs_.*|intercom-.*|mp_.*|(?:__host-|__secure-)?(?:csrf|xsrf|x-csrf|x-xsrf|csrftoken|csrf_token|xsrf-token)(?:[_-].*)?)$/i;
 
+/** @param {unknown} name */
+export function isNonAuthNoiseCookieName(name) {
+  return typeof name === 'string' && NON_AUTH_NOISE_COOKIE_RE.test(name);
+}
+
 /**
  * 组装暴露给前端 runtime.services 的最小安全登录配置：
  * - 仅透出 loginPath 与 hasLoggedInCookieCheck 布尔标志，绝不暴露 Cookie 名或凭据配置；
- * - scenario-only 或未开启代理的服务强制不开放登录入口。
+ * - 仅配 loggedInCookie 未配 loginPath 的访客可登录服务返回 { hasLoggedInCookieCheck: true }（公网由 public-review-guard 继续按 loginPath 收口）；
+ * - scenario-only、static、defaultIdentity 或未开启代理的服务强制返回 {}。
  * @param {any} service
  */
 export function buildServiceLoginSummary(service) {
-  if (!isLoginEligibleService(service)) return {};
-  return {
-    loginPath: service.loginPath,
-    hasLoggedInCookieCheck: isValidLoggedInCookieName(service.loggedInCookie),
-  };
+  const hasCookieCheck = isValidLoggedInCookieName(service?.loggedInCookie);
+  if (isLoginEligibleService(service)) {
+    return {
+      loginPath: service.loginPath,
+      hasLoggedInCookieCheck: hasCookieCheck,
+    };
+  }
+  if (isVisitorAuthCapableService(service) && hasCookieCheck) {
+    return { hasLoggedInCookieCheck: true };
+  }
+  return {};
 }
 
 /**
@@ -124,7 +136,7 @@ export function shouldNotifyAuthChanged({
 
   const relevant = (loggedInCookie || (managedSet && managedSet.size > 0))
     ? parsed.filter(entry => entry.name === loggedInCookie || Boolean(managedSet?.has(entry.name)))
-    : parsed.filter(entry => !NON_AUTH_NOISE_COOKIE_RE.test(entry.name));
+    : parsed.filter(entry => !isNonAuthNoiseCookieName(entry.name));
 
   if (!relevant.length) return false;
   if (observedChanged === false) return false;
@@ -432,7 +444,9 @@ export function handleAuthStateRequest(request, response, service, runtime, boar
     );
   }
 
-  const eligible = isLoginEligibleService(service);
+  const eligible = boardContext?.isPublicReview
+    ? isLoginEligibleService(service)
+    : isVisitorAuthCapableService(service);
   const hasCookieConfig = eligible && isValidLoggedInCookieName(service.loggedInCookie);
   const hasLoginCookie = hasCookieConfig
     ? hasCookieNamed(request.headers.cookie, service.loggedInCookie)

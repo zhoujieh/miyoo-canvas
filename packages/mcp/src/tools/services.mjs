@@ -5,7 +5,7 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { patch, read, SCHEMA_VERSION, validate, validateDocument, write } from '@miyoo/schema';
 import { RESERVED_SERVICE_IDS, SERVICE_ID_PATTERN as SERVICE_ID_RE } from '@miyoo/schema/board-subdomain';
-import { isLoginEligibleService, isValidLoggedInCookieName } from '@miyoo/schema/service-login';
+import { isLoginEligibleService, isValidLoggedInCookieName, isVisitorAuthCapableService } from '@miyoo/schema/service-login';
 import { ignoreExpectedError } from '@miyoo/schema/errors';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fetchServerStatus, localRequest, samePath } from '@miyoo/server/control';
@@ -407,13 +407,17 @@ async function validateCandidateProfile({ nextProfile, canvasData, profileDir, d
   return combined.filter(item => item.level === 'warning');
 }
 
-/** @param {any} svc @param {any} expectedService @param {string[]} changedFields */
-function isServiceSummarySynced(svc, expectedService, changedFields) {
+/** @param {any} svc @param {any} expectedService @param {string[]} changedFields @param {string | null} [beforeConfigHash] */
+function isServiceSummarySynced(svc, expectedService, changedFields, beforeConfigHash = null) {
   if (!svc) return false;
   if (!expectedService) return true;
+  if (beforeConfigHash && changedFields.length > 0 && svc.configHash === beforeConfigHash) return false;
   const expectEligible = isLoginEligibleService(expectedService);
+  const expectCookieValid = isValidLoggedInCookieName(expectedService.loggedInCookie);
   const expectLoginPath = expectEligible ? expectedService.loginPath : undefined;
-  const expectCookieCheck = expectEligible ? isValidLoggedInCookieName(expectedService.loggedInCookie) : undefined;
+  const expectCookieCheck = expectEligible
+    ? expectCookieValid
+    : (isVisitorAuthCapableService(expectedService) && expectCookieValid ? true : undefined);
   if ((svc.loginPath ?? undefined) !== expectLoginPath) return false;
   if (svc.hasLoggedInCookieCheck !== expectCookieCheck) return false;
   if (changedFields.includes('label') && (svc.label ?? undefined) !== (expectedService.label ?? undefined)) return false;
@@ -422,48 +426,44 @@ function isServiceSummarySynced(svc, expectedService, changedFields) {
   return true;
 }
 
-/** @param {{ origin: URL, projectReal: string, projectId: string, targetServiceId: string, expectedService?: any, changedFields?: string[] }} params */
-async function probeHotReloadStatus({ origin, projectReal, projectId, targetServiceId, expectedService = null, changedFields = [] }) {
-  if (!origin?.href) {
-    return { serverRunning: false, restarted: false, projectRegistered: false, effectiveImmediately: false };
-  }
+/** @param {URL} origin @param {string} projectReal @param {string} projectId */
+async function resolveRegisteredProjectSlug(origin, projectReal, projectId) {
+  if (!origin?.href) return { serverRunning: false, matchedSlug: null };
   const serverStatus = await fetchServerStatus(origin.href).catch((/** @type {unknown} */ err) => { logMcpStderr('检查服务配置热生效状态失败', err); return null; });
-  if (!serverStatus?.ok) {
-    return { serverRunning: false, restarted: false, projectRegistered: false, effectiveImmediately: false };
-  }
-
-  let matchedSlug = null;
+  if (!serverStatus?.ok) return { serverRunning: false, matchedSlug: null };
   if (Array.isArray(serverStatus.projects)) {
     for (const item of serverStatus.projects) {
       if (!item?.slug) continue;
       if (item.projectId === projectId || (item.projectDir && await samePath(item.projectDir, projectReal))) {
-        matchedSlug = item.slug;
-        break;
+        return { serverRunning: true, matchedSlug: item.slug };
       }
     }
   }
-  if (!matchedSlug && serverStatus.slug) {
-    if (serverStatus.projectId === projectId || (serverStatus.projectDir && await samePath(serverStatus.projectDir, projectReal))) {
-      matchedSlug = serverStatus.slug;
-    }
+  if (serverStatus.slug && (serverStatus.projectId === projectId || (serverStatus.projectDir && await samePath(serverStatus.projectDir, projectReal)))) {
+    return { serverRunning: true, matchedSlug: serverStatus.slug };
   }
-  if (!matchedSlug) {
-    return { serverRunning: true, restarted: false, projectRegistered: false, effectiveImmediately: false };
-  }
+  return { serverRunning: true, matchedSlug: null };
+}
 
-  const queryService = async () => {
-    const projectRes = await localRequest(origin.href, `/${matchedSlug}/api/status`, { timeoutMs: 1500 }).catch((/** @type {unknown} */ err) => { logMcpStderr('查询项目服务状态失败', err); return null; });
-    const projectStatus = projectRes?.status === 200 && projectRes.json?.ok ? projectRes.json : null;
-    if (!projectStatus || !Array.isArray(projectStatus.services)) return null;
-    return projectStatus.services.find((/** @type {any} */ svc) => svc?.id === targetServiceId) ?? null;
-  };
+/** @param {URL} origin @param {string} slug @param {string} targetServiceId */
+async function queryLiveProjectService(origin, slug, targetServiceId) {
+  const projectRes = await localRequest(origin.href, `/${slug}/api/status`, { timeoutMs: 1500 }).catch((/** @type {unknown} */ err) => { logMcpStderr('查询项目服务状态失败', err); return null; });
+  const projectStatus = projectRes?.status === 200 && projectRes.json?.ok ? projectRes.json : null;
+  if (!projectStatus || !Array.isArray(projectStatus.services)) return null;
+  return projectStatus.services.find((/** @type {any} */ svc) => svc?.id === targetServiceId) ?? null;
+}
 
-  let visibleService = await queryService();
-  let synced = isServiceSummarySynced(visibleService, expectedService, changedFields);
+/** @param {{ origin: URL, projectReal: string, projectId: string, targetServiceId: string, expectedService?: any, changedFields?: string[], beforeConfigHash?: string | null }} params */
+async function probeHotReloadStatus({ origin, projectReal, projectId, targetServiceId, expectedService = null, changedFields = [], beforeConfigHash = null }) {
+  const { serverRunning, matchedSlug } = await resolveRegisteredProjectSlug(origin, projectReal, projectId);
+  if (!serverRunning) return { serverRunning: false, restarted: false, projectRegistered: false, effectiveImmediately: false };
+  if (!matchedSlug) return { serverRunning: true, restarted: false, projectRegistered: false, effectiveImmediately: false };
+  let visibleService = await queryLiveProjectService(origin, matchedSlug, targetServiceId);
+  let synced = isServiceSummarySynced(visibleService, expectedService, changedFields, beforeConfigHash);
   if (!synced) {
     await delay(100);
-    visibleService = await queryService();
-    synced = isServiceSummarySynced(visibleService, expectedService, changedFields);
+    visibleService = await queryLiveProjectService(origin, matchedSlug, targetServiceId);
+    synced = isServiceSummarySynced(visibleService, expectedService, changedFields, beforeConfigHash);
   }
   return {
     serverRunning: true,
@@ -531,6 +531,8 @@ export async function configureService({ project, origin, profile, miyooHomeDir,
   /** @type {any} */
   let committed = null;
   let rejected = null;
+  /** @type {string | null} */
+  let beforeConfigHash = null;
   await retryConflict(async () => {
     const proposal = await computeProposal();
     if (!args.diffHash || args.diffHash !== proposal.diffHash) {
@@ -552,6 +554,13 @@ export async function configureService({ project, origin, profile, miyooHomeDir,
       return;
     }
     if (proposal.action !== 'noop') {
+      if (proposal.action === 'update' && beforeConfigHash === null && origin?.href) {
+        const reg = await resolveRegisteredProjectSlug(origin, target.projectReal, target.projectId);
+        if (reg.serverRunning && reg.matchedSlug) {
+          const prevSvc = await queryLiveProjectService(origin, reg.matchedSlug, args.serviceId);
+          if (typeof prevSvc?.configHash === 'string') beforeConfigHash = prevSvc.configHash;
+        }
+      }
       await mkdir(target.profileDir, { recursive: true });
       if (proposal.profileRead) {
         await patch(
@@ -582,6 +591,7 @@ export async function configureService({ project, origin, profile, miyooHomeDir,
     targetServiceId: args.serviceId,
     expectedService: committed.nextService,
     changedFields: committed.diff.changedFields,
+    beforeConfigHash,
   });
   return {
     ok: true,

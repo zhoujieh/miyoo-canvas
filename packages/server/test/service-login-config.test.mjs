@@ -179,14 +179,23 @@ test('[鉴权] service-login-config：安全边界全矩阵与 0ms 热生效', a
     body: JSON.stringify({ loginPath: '/' + 'a'.repeat(5000) }),
   })).status, 413);
 
-  // 9) 非法 loginPath / 敏感 query / 非法 loggedInCookie / 裸 JWT / ghp_ 令牌 -> 422
-  for (const badPath of ['https://evil.example/login', '//evil.example/login', '/login?access_token=abc123', '/login?apiKey=xyz']) {
+  // 9) 非法 loginPath / 编码绕过 / hash 片段敏感参数 / 非法 loggedInCookie / 裸 JWT / ghp_ 令牌 -> 422
+  for (const badPath of [
+    'https://evil.example/login', '//evil.example/login', '/login?access_token=abc123', '/login?apiKey=xyz',
+    '/login?%74oken=x', '/login?access%5Ftoken=x', '/cb#access_token=x',
+    '/static/index.html#/login?auth=1', '/login?jsessionid=1',
+  ]) {
     const res = await rawRequest(f.app.origin, endpoint, {
       headers: authHeaders,
       body: JSON.stringify({ loginPath: badPath }),
     });
     assert.equal(res.status, 422, badPath);
   }
+  const safeHashRes = await rawRequest(f.app.origin, endpoint, {
+    headers: authHeaders,
+    body: JSON.stringify({ loginPath: '/static/index.html#/password_login?from=canvas' }),
+  });
+  assert.equal(safeHashRes.status, 200, '正常含 password_login 路由名不得误拦');
   const fakeJwt = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcDEF123456';
   for (const badCookie of ['__Host-miyoo_sid', 'miyoo_session', fakeJwt, 'ghp_123456789012345678901234567890123456']) {
     const res = await rawRequest(f.app.origin, endpoint, {
@@ -239,4 +248,44 @@ test('[鉴权] service-login-config：安全边界全矩阵与 0ms 热生效', a
   const clearedWeb = clearedProfile.services.find(s => s.id === 'web');
   assert.equal('loginPath' in clearedWeb, false);
   assert.equal('loggedInCookie' in clearedWeb, false);
+
+  // 12) 仅保存 loggedInCookie（无 loginPath）应立即反映 hasLoggedInCookieCheck: true 且不泄露原名
+  const cookieOnlyRes = await rawRequest(f.app.origin, endpoint, {
+    headers: authHeaders,
+    body: JSON.stringify({ loggedInCookie: 'app_session_id' }),
+  });
+  assert.equal(cookieOnlyRes.status, 200);
+  assert.deepEqual(cookieOnlyRes.json, { ok: true, serviceId: 'web', hasLoggedInCookieCheck: true });
+  assert.equal(cookieOnlyRes.text.includes('app_session_id'), false);
+
+  // 13) handler 仅触发 1 次通知并包裹 withInternalWrite（防止 SSE 双推送）
+  const calls = [];
+  const dedupRes = await handleServiceLoginConfigRequest(
+    {
+      method: 'POST',
+      headers: {
+        origin: f.app.origin,
+        'sec-fetch-site': 'same-origin',
+        'content-type': 'application/json',
+        'x-miyoo-page-token': f.pageToken,
+      },
+      async *[Symbol.asyncIterator]() { yield Buffer.from(JSON.stringify({ loginPath: '/signin' })); },
+    },
+    {
+      subpath: '/api/services/web/login-config',
+      origin: f.app.origin,
+      meta: { projectDir: f.projectDir },
+      profileDir: f.profileDir,
+      verifyPageToken: tok => tok === f.pageToken,
+      rt: {
+        events: {
+          withInternalWrite: async (docs, fn) => { calls.push(['internal', docs]); return await fn(); },
+          notifyMutation: payload => { calls.push(['notify', payload.doc]); },
+        },
+      },
+      onMutated: payload => { calls.push(['onMutated', payload.doc]); },
+    },
+  );
+  assert.equal(dedupRes.status, 200);
+  assert.deepEqual(calls, [['internal', ['profile']], ['onMutated', 'profile']]);
 });

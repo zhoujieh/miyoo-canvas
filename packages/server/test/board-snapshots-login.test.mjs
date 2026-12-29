@@ -87,9 +87,12 @@ test('[代理] board-snapshot：未配 loginPath 但 mainCookieMirror 已观测�
   try {
     assert.equal(mirror.hasObservedCookie('open'), false);
     assert.equal((await get('open-visitor')).status, 200, '未观测到 Cookie 时照常渲染');
+    mirror.observeRequestCookie('open', '_ga=GA1.2.1; _gid=2; csrftoken=abc; __Host-miyoo_x=1');
+    assert.equal(mirror.hasObservedCookie('open'), false, '仅含噪音或内部 Cookie 时不得误判为已登录');
+    assert.equal((await get('open-visitor')).status, 200, '仅噪音 Cookie 时免登录板照常渲染');
     mirror.observeRequestCookie('open', 'sid=visitor-cookie-value');
     assert.equal(mirror.hasObservedCookie('open'), true);
-    assert.equal((await get('open-visitor')).status, 204, '观测到 Cookie 后跳过空态无头截屏');
+    assert.equal((await get('open-visitor')).status, 204, '观测到会话 Cookie 后跳过空态无头截屏');
     assert.equal((await get('open-identity')).status, 200, '绑定身份板不受影响');
     assert.equal((await get('open-mock')).status, 200, '绑定 Mock 板不受影响');
   } finally {

@@ -95,10 +95,14 @@ export {
 } from './container.mjs';
 export {
   INTERNAL_MIYOO_COOKIE_RE,
+  SENSITIVE_LOGIN_VALUE_PATTERNS,
+  findSensitiveLoginValueLabel,
   hasCookieNamed,
   hasNavigatedAwayFromLogin,
+  hasSensitiveLoginPathParam,
   isInternalMiyooCookieName,
   isLoginEligibleService,
+  isSensitiveLoginParamKey,
   isValidLoggedInCookieName,
   isValidServiceLoginPath,
   isVisitorAuthCapableService,

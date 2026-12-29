@@ -1,5 +1,5 @@
 // @ts-check
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { isValidServiceLoginPath } from '@miyoo/schema/service-login';
 import { Button as RawButton, Text as RawText, TextInput as RawTextInput } from '../ui/controls';
 import { Glyph as RawGlyph } from '../ui/icons';
@@ -19,15 +19,17 @@ const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
  * }} props
  */
 export function ServiceLoginFooter({ service, latestRoute, onComplete, onSaveLoginConfig }) {
+  const initialPathRef = useRef(service?.loginPath ?? '');
+  initialPathRef.current = service?.loginPath ?? '';
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [draft, setDraft] = useState(() => ({ loginPath: service?.loginPath ?? '', cookieName: '', cookieDirty: false }));
   const [saveState, setSaveState] = useState({ saving: false, error: '' });
 
   useEffect(() => {
-    setDraft({ loginPath: service?.loginPath ?? '', cookieName: '', cookieDirty: false });
+    setDraft({ loginPath: initialPathRef.current, cookieName: '', cookieDirty: false });
     setSaveState({ saving: false, error: '' });
     setSettingsOpen(false);
-  }, [service?.id, service?.loginPath]);
+  }, [service?.id]);
 
   const canRememberCurrentRoute = Boolean(latestRoute)
     && !latestRoute.startsWith('/__miyoo/')
@@ -42,10 +44,13 @@ export function ServiceLoginFooter({ service, latestRoute, onComplete, onSaveLog
       if (!result?.ok) {
         setSaveState({ saving: false, error: result?.message || '保存失败，请检查配置格式' });
       } else {
-        if (Object.hasOwn(patch, 'loginPath')) {
-          setDraft(prev => ({ ...prev, loginPath: patch.loginPath ?? '' }));
-        }
+        setDraft(prev => ({
+          loginPath: Object.hasOwn(patch, 'loginPath') ? (patch.loginPath ?? '') : prev.loginPath,
+          cookieName: Object.hasOwn(patch, 'loggedInCookie') ? '' : prev.cookieName,
+          cookieDirty: Object.hasOwn(patch, 'loggedInCookie') ? false : prev.cookieDirty,
+        }));
         setSaveState({ saving: false, error: '' });
+        setSettingsOpen(false);
       }
     } catch (error) {
       setSaveState({ saving: false, error: error instanceof Error ? error.message : '保存失败' });
@@ -83,7 +88,7 @@ export function ServiceLoginFooter({ service, latestRoute, onComplete, onSaveLog
         <div className="service-login-settings-form" data-testid="service-login-settings-form">
           <div className="service-login-settings-row">
             <Text type="caption" color="tertiary">登录页路径（留空清除）</Text>
-            <TextInput size="sm" aria-label="登录页路径" placeholder="/login 或 /#/login" value={draft.loginPath}
+            <TextInput size="sm" label="登录页路径" isLabelHidden placeholder="/login 或 /#/login" value={draft.loginPath}
               onChange={(/** @type {any} */ val) => setDraft(prev => ({ ...prev, loginPath: typeof val === 'string' ? val : (val?.target?.value ?? '') }))}
               data-testid="service-login-path-input" />
           </div>
@@ -91,7 +96,7 @@ export function ServiceLoginFooter({ service, latestRoute, onComplete, onSaveLog
             <Text type="caption" color="tertiary">
               {service.hasLoggedInCookieCheck ? '登录态 Cookie 名（已配置，留空保持不变）' : '登录态 Cookie 名（可选，仅填名称）'}
             </Text>
-            <TextInput size="sm" aria-label="登录态 Cookie 名" placeholder="如 sid 或 token，禁填凭证值" value={draft.cookieName}
+            <TextInput size="sm" label="登录态 Cookie 名" isLabelHidden placeholder="如 sid 或 token，禁填凭证值" value={draft.cookieName}
               onChange={(/** @type {any} */ val) => setDraft(prev => ({ ...prev, cookieDirty: true, cookieName: typeof val === 'string' ? val : (val?.target?.value ?? '') }))}
               data-testid="service-login-cookie-input" />
           </div>

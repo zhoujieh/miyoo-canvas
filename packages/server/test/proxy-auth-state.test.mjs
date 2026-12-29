@@ -503,3 +503,34 @@ test('[鉴权] proxy-auth-state：buildAuthStateConnectSrc 本机/公网双模�
   assert.notEqual(h0, h1);
   assert.notEqual(h1, h2);
 });
+
+test('[鉴权] proxy-auth-state：仅配 loggedInCookie 未配 loginPath 时本机生效、公网仍返 null', () => {
+  const cookieOnly = { id: 'app', proxy: true, loggedInCookie: 'sid' };
+  assert.deepEqual(buildServiceLoginSummary(cookieOnly), { hasLoggedInCookieCheck: true });
+  assert.deepEqual(buildServiceLoginSummary({ ...cookieOnly, proxy: false }), {});
+  assert.deepEqual(buildServiceLoginSummary({ ...cookieOnly, upstreamType: 'static' }), {});
+  assert.deepEqual(buildServiceLoginSummary({ ...cookieOnly, credentialMode: 'scenario-only' }), {});
+  assert.deepEqual(buildServiceLoginSummary({ ...cookieOnly, defaultIdentity: 'tester' }), {});
+
+  const localRes = createMockResponse();
+  handleAuthStateRequest({ method: 'GET', headers: { cookie: 'sid=abc' } }, localRes, cookieOnly, baseRuntime, { isPublicReview: false });
+  assert.deepEqual(JSON.parse(localRes.snapshot().body), { ok: true, hasLoginCookie: true });
+
+  const localMiss = createMockResponse();
+  handleAuthStateRequest({ method: 'GET', headers: { cookie: 'other=1' } }, localMiss, cookieOnly, baseRuntime, { isPublicReview: false });
+  assert.deepEqual(JSON.parse(localMiss.snapshot().body), { ok: true, hasLoginCookie: false });
+
+  const publicRes = createMockResponse();
+  handleAuthStateRequest({ method: 'GET', headers: { cookie: 'sid=abc' } }, publicRes, cookieOnly, baseRuntime, { isPublicReview: true, publicSession: { role: 'viewer' } });
+  assert.deepEqual(JSON.parse(publicRes.snapshot().body), { ok: true, hasLoginCookie: null });
+
+  const routing = proxyRuntime(
+    { schema: SCHEMA_VERSION, id: 'demo', slug: 'demo', services: [{ id: 'app', origin: 'http://127.0.0.1:5173', loggedInCookie: 'sid' }] },
+    'miyoo.localhost:47699', [], 'demo',
+  );
+  const publicApi = buildCanvasApiResponse({
+    data: { canvas: { scenes: [] } }, routing, meta: { slug: 'demo', title: 'Demo' },
+    isPublicReview: true, session: { role: 'viewer', viewerAuthorId: 'anon-1' }, sessionSecret: 'a-very-strong-test-secret-value-1234',
+  });
+  assert.equal('hasLoggedInCookieCheck' in publicApi.runtime.services[0], false);
+});

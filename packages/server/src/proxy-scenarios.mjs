@@ -11,6 +11,7 @@ import {
   isFlatBoardSubdomainLabel,
 } from '@miyoo/schema/board-subdomain';
 import { isProxiedServiceSource } from '@miyoo/schema/surface-model';
+import { isInternalMiyooCookieName } from '@miyoo/schema/service-login';
 import {
   applyDeepPatch,
   matchMockRule,
@@ -18,6 +19,7 @@ import {
   serializeMockBody,
 } from './mock-engine.mjs';
 import { collectManagedHeaderNames, formatCookieHeader, parseCookieString, applySetCookieToJar } from './identities.mjs';
+import { isNonAuthNoiseCookieName } from './proxy-auth-state.mjs';
 import { filterUpstreamSetCookies, stripInternalMiyooCookies } from './public-auth.mjs';
 import {
   checkPublicProxyWriteGate,
@@ -200,19 +202,14 @@ export function createMainCookieMirror({ maxServices = 32, maxCookies = 64, maxB
     observeRequestCookie(serviceId, rawCookieHeader) {
       if (!serviceId || typeof rawCookieHeader !== 'string') return false;
       const cleaned = stripInternalMiyooCookies(rawCookieHeader);
-      if (!cleaned) return false;
-      const parsed = parseCookieString(cleaned);
-      if (!parsed.size) return false;
-      const jar = getOrCreateJar(serviceId);
-      if (!jar) return false;
-      let changed = false;
-      let currentBytes = 0;
+      const parsed = cleaned ? parseCookieString(cleaned) : null;
+      const jar = parsed?.size ? getOrCreateJar(serviceId) : null;
+      if (!jar || !parsed) return false;
+      let changed = false, currentBytes = 0;
       for (const [k, v] of jar) currentBytes += Buffer.byteLength(k, 'utf8') + Buffer.byteLength(v, 'utf8') + 2;
       for (const [name, value] of parsed) {
-        const hasExisting = jar.has(name);
-        const prevVal = hasExisting ? jar.get(name) : null;
-        if (hasExisting && prevVal === value) continue;
-        if (!hasExisting && jar.size >= maxCookies) continue;
+        const hasExisting = jar.has(name), prevVal = hasExisting ? jar.get(name) : null;
+        if ((hasExisting && prevVal === value) || (!hasExisting && jar.size >= maxCookies)) continue;
         const prevBytes = hasExisting ? Buffer.byteLength(name, 'utf8') + Buffer.byteLength(prevVal ?? '', 'utf8') + 2 : 0;
         const nextBytes = Buffer.byteLength(name, 'utf8') + Buffer.byteLength(value, 'utf8') + 2;
         if (currentBytes - prevBytes + nextBytes > maxBytes) continue;
@@ -247,7 +244,12 @@ export function createMainCookieMirror({ maxServices = 32, maxCookies = 64, maxB
       return formatCookieHeader(merged);
     },
     /** @param {string} serviceId */
-    hasObservedCookie(serviceId) { return Boolean(jars.get(serviceId)?.size); },
+    hasObservedCookie(serviceId) {
+      const jar = serviceId ? jars.get(serviceId) : null;
+      if (!jar?.size) return false;
+      for (const [name, value] of jar) if (!isInternalMiyooCookieName(name) && !isNonAuthNoiseCookieName(name) && value) return true;
+      return false;
+    },
     clear() { jars.clear(); },
   };
 }

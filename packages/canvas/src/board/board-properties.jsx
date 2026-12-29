@@ -52,7 +52,7 @@ function BoardLoginAction(/** @type {any} */ { item, canLoginService, onLoginSer
   const serviceId = item.source?.service;
   if (!isVisitorLoginBoard(item, serviceId) || !canLoginService?.(serviceId) || typeof onLoginService !== 'function') return null;
   return (
-    <Button size="sm" variant="ghost" label="登录服务" width="100%" data-testid="board-login-service"
+    <Button size="sm" variant="ghost" label="登录服务" width="100%" className="ui-panel-grid-span-2" data-testid="board-login-service"
       icon={<Glyph name="LockKeyhole" />} onClick={() => onLoginService(serviceId)} />
   );
 }

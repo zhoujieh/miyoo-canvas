@@ -3,14 +3,8 @@ import { realpath } from 'node:fs/promises';
 import { read, StoreError, validateDocument } from '@miyoo/schema';
 import { RESERVED_SERVICE_IDS, SERVICE_ID_PATTERN } from '@miyoo/schema/board-subdomain';
 import {
-  CORE_CREDENTIAL_KEY_TOKENS,
-  CORE_JWT_RE,
-  CORE_KNOWN_TOKEN_RE,
-  CORE_SENSITIVE_KEY_EXACT,
-  CORE_SENSITIVE_KEY_SUFFIX_RE,
-  CORE_URL_USERINFO_RE,
-} from '@miyoo/schema/redaction';
-import {
+  findSensitiveLoginValueLabel,
+  hasSensitiveLoginPathParam,
   isValidLoggedInCookieName,
   isValidServiceLoginPath,
   isVisitorAuthCapableService,
@@ -25,14 +19,6 @@ const SERVICE_LOGIN_CONFIG_ROUTE_RE = /^\/api\/services\/([^/]+)\/login-config$/
 const MAX_JSON_BODY_BYTES = 4 * 1024;
 const ALLOWED_BODY_KEYS = new Set(['loginPath', 'loggedInCookie']);
 const PROTOTYPE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-
-const SENSITIVE_VALUE_PATTERNS = [
-  { label: 'Authorization/Bearer 凭证', re: /(?:^|[\s;])(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{6,}/i },
-  { label: 'JWT 令牌', re: CORE_JWT_RE },
-  { label: 'Cookie/Authorization/API-Key 头', re: /(?:^|[\s;])(?:cookie|set-cookie|authorization|x-api-key|api-key)\s*[:=]/i },
-  { label: '敏感访问令牌', re: CORE_KNOWN_TOKEN_RE },
-  { label: 'URL 内嵌账密', re: CORE_URL_USERINFO_RE },
-];
 
 class ServiceLoginConfigError extends Error {
   /**
@@ -57,40 +43,11 @@ function reject(status, code, message) {
   throw new ServiceLoginConfigError(status, code, message);
 }
 
-const CREDENTIAL_KEY_TOKEN_SET = new Set(CORE_CREDENTIAL_KEY_TOKENS);
-const SENSITIVE_KEY_EXACT_SET = new Set(CORE_SENSITIVE_KEY_EXACT);
-
-/** @param {string} key */
-function isSensitiveQueryKey(key) {
-  const tokens = key
-    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
-    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter(Boolean);
-  for (const token of tokens) {
-    if (CREDENTIAL_KEY_TOKEN_SET.has(token)) return true;
-  }
-  const compact = key.toLowerCase().replace(/[^a-z0-9]/g, '');
-  return SENSITIVE_KEY_EXACT_SET.has(compact) || CORE_SENSITIVE_KEY_SUFFIX_RE.test(compact);
-}
-
-/** @param {string} value */
-function hasSensitiveUrlQueryParam(value) {
-  const re = /[?&]([A-Za-z0-9_.-]{1,64})=/g;
-  let match;
-  while ((match = re.exec(value)) !== null) {
-    if (isSensitiveQueryKey(match[1])) return true;
-  }
-  return false;
-}
-
 /** @param {string} value @param {string} field */
 function assertNoSensitiveValue(value, field) {
-  for (const rule of SENSITIVE_VALUE_PATTERNS) {
-    if (rule.re.test(value)) {
-      reject(422, 'SENSITIVE_VALUE_FORBIDDEN', `${field} 禁止包含敏感凭证（${rule.label}）`);
-    }
+  const label = findSensitiveLoginValueLabel(value);
+  if (label) {
+    reject(422, 'SENSITIVE_VALUE_FORBIDDEN', `${field} 禁止包含敏感凭证（${label}）`);
   }
 }
 
@@ -123,7 +80,7 @@ function validateLoginConfigPayload(payload) {
         reject(422, 'INVALID_LOGIN_PATH', 'loginPath 必须是 / 开头的站内相对路径（禁协议头、//、反斜杠与空白）');
       }
       assertNoSensitiveValue(val, 'loginPath');
-      if (hasSensitiveUrlQueryParam(val)) {
+      if (hasSensitiveLoginPathParam(val)) {
         reject(422, 'SENSITIVE_QUERY_FORBIDDEN', 'loginPath 禁止携带敏感查询参数');
       }
       normalized.loginPath = val;
@@ -178,6 +135,37 @@ async function readStrictLoginConfigBody(request) {
 export function matchServiceLoginConfigRoute(subpath) {
   const match = SERVICE_LOGIN_CONFIG_ROUTE_RE.exec(subpath);
   return match ? match[1] : null;
+}
+
+/** @param {string} profileFile @param {string} projectId @param {string} serviceId @param {{ loginPath?: string | null, loggedInCookie?: string | null }} patchFields */
+async function updateProfileServiceLogin(profileFile, projectId, serviceId, patchFields) {
+  /** @type {any} */
+  let updatedService = null;
+  /** @type {string | null} */
+  let profileEtag = null;
+  await retryConflict(async () => {
+    const existing = await read(profileFile);
+    if (!existing.data || existing.data.id !== projectId) reject(403, 'PROJECT_MISMATCH', '本机 profile.json 的项目 ID 与当前项目不一致');
+    const written = await patch(profileFile, async draft => {
+      const index = Array.isArray(draft.services) ? draft.services.findIndex((/** @type {any} */ item) => item?.id === serviceId) : -1;
+      if (index < 0) reject(404, 'SERVICE_NOT_FOUND', `未找到服务 "${serviceId}"`);
+      const currentService = draft.services[index];
+      if (!isVisitorAuthCapableService(currentService)) reject(409, 'SERVICE_NOT_LOGIN_CAPABLE', '该服务不支持访客快捷登录配置');
+      const nextService = { ...currentService };
+      for (const field of ['loginPath', 'loggedInCookie']) {
+        if (!Object.hasOwn(patchFields, field)) continue;
+        const val = /** @type {any} */ (patchFields)[field];
+        if (val === null) delete nextService[field];
+        else nextService[field] = val;
+      }
+      draft.services[index] = nextService;
+      const issues = validateDocument('profile', draft);
+      if (issues.length) reject(422, 'PROFILE_INVALID', issues.map(item => item.message).join('；'));
+      updatedService = nextService;
+    }, { expectedEtag: existing.etag });
+    profileEtag = written.etag;
+  });
+  return { updatedService, profileEtag };
 }
 
 /**
@@ -245,57 +233,22 @@ export async function handleServiceLoginConfigRequest(request, {
       reject(404, 'PROFILE_MISSING', '未找到当前项目的本机 profile.json');
     }
 
-    /** @type {any} */
-    let updatedService = null;
-    /** @type {string | null} */
-    let profileEtag = null;
-
-    await retryConflict(async () => {
-      const existing = await read(profileFile);
-      const currentProfile = existing.data;
-      if (!currentProfile || currentProfile.id !== projectId) {
-        reject(403, 'PROJECT_MISMATCH', '本机 profile.json 的项目 ID 与当前项目不一致');
-      }
-      const written = await patch(profileFile, async draft => {
-        if (!Array.isArray(draft.services)) {
-          reject(404, 'SERVICE_NOT_FOUND', `未找到服务 "${rawServiceId}"`);
-        }
-        const index = draft.services.findIndex((/** @type {any} */ item) => item?.id === rawServiceId);
-        if (index < 0) {
-          reject(404, 'SERVICE_NOT_FOUND', `未找到服务 "${rawServiceId}"`);
-        }
-        const currentService = draft.services[index];
-        if (!isVisitorAuthCapableService(currentService)) {
-          reject(409, 'SERVICE_NOT_LOGIN_CAPABLE', '该服务不支持访客快捷登录配置');
-        }
-        const nextService = { ...currentService };
-        if (Object.hasOwn(patchFields, 'loginPath')) {
-          if (patchFields.loginPath === null) delete nextService.loginPath;
-          else nextService.loginPath = patchFields.loginPath;
-        }
-        if (Object.hasOwn(patchFields, 'loggedInCookie')) {
-          if (patchFields.loggedInCookie === null) delete nextService.loggedInCookie;
-          else nextService.loggedInCookie = patchFields.loggedInCookie;
-        }
-        draft.services[index] = nextService;
-        const issues = validateDocument('profile', draft);
-        if (issues.length) {
-          reject(422, 'PROFILE_INVALID', issues.map(item => item.message).join('；'));
-        }
-        updatedService = nextService;
-      }, { expectedEtag: existing.etag });
-      profileEtag = written.etag;
-    });
+    const runWrite = () => updateProfileServiceLogin(profileFile, projectId, rawServiceId, patchFields);
+    const withInternal = rt?.events?.withInternalWrite ?? rt?.events?.stateEngine?.withInternalWrite;
+    const { updatedService, profileEtag } = typeof withInternal === 'function'
+      ? await withInternal(['profile'], runWrite)
+      : await runWrite();
 
     if (meta.profileDir !== profileReal) {
       meta.profileDir = profileReal;
     }
 
-    const notify = rt?.events?.stateEngine?.notifyMutation ?? rt?.events?.notifyMutation;
-    if (typeof notify === 'function') {
-      notify({ doc: 'profile', etag: profileEtag });
+    if (typeof onMutated === 'function') {
+      onMutated({ doc: 'profile', etag: profileEtag });
+    } else {
+      const notify = rt?.events?.stateEngine?.notifyMutation ?? rt?.events?.notifyMutation;
+      if (typeof notify === 'function') notify({ doc: 'profile', etag: profileEtag });
     }
-    onMutated?.({ doc: 'profile', etag: profileEtag });
     if (loadRuntime) await loadRuntime();
 
     return {

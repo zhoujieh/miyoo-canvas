@@ -215,7 +215,7 @@ export function resolveModalLoginEntryUrl(service, { selectedBoard = null, allBo
 /**
  * 判断是否应触发聚光灯首次引导：
  * - 已配 loginPath 的合规服务：未持有登录 Cookie（hasLoginCookie === false）或捕获 HTTP 401 时触发；
- * - 未配 loginPath 的本机 visitorAuthCapable 服务（!isPublicReview）：仅在捕获同源 HTTP 401 时触发 1 次。
+ * - 未配 loginPath 的本机 visitorAuthCapable 服务（!isPublicReview）：捕获同源 HTTP 401 或已配 Cookie 检测且未登录时触发 1 次。
  * @param {{ service: any, authState: any, seen?: boolean, isPublicReview?: boolean }} params
  */
 export function shouldTriggerLoginGuide({ service, authState, seen = false, isPublicReview = true }) {
@@ -224,7 +224,7 @@ export function shouldTriggerLoginGuide({ service, authState, seen = false, isPu
     return authState?.hasLoginCookie === false || authState?.saw401 === true;
   }
   if (!isPublicReview && service?.visitorAuthCapable === true && parseValidProxyOrigin(service.proxyOrigin)) {
-    return authState?.saw401 === true;
+    return authState?.saw401 === true || (Boolean(service.hasLoggedInCookieCheck) && authState?.hasLoginCookie === false);
   }
   return false;
 }
