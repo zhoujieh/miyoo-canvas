@@ -1833,53 +1833,37 @@ dialog.ui-drawer .ui-panel {
 .comp-lib-preview-notice,
 .comp-lib-iframe-wrap,
 .comp-lib-gallery-stage,
-.comp-spec-field,
-.comp-spec-calendar,
+.comp-spec-input,
 .comp-spec-media,
-.comp-spec-seg,
-.comp-spec-bar,
-.comp-spec-side-panel,
-.comp-spec-modal,
-.comp-spec-sheet-frame,
-.comp-spec-pop,
-.comp-spec-cell {
+.comp-spec-overlay {
   border-radius: var(--rounded-md);
 }
 .comp-lib-source-code,
-.comp-spec-tile,
-.comp-spec-num-pill,
 .comp-spec-check,
-.comp-spec-cal-head,
-.comp-spec-cal-dot,
-.comp-spec-swatch,
-.comp-spec-seg-thumb,
-.comp-spec-nav-item,
-.comp-spec-pop-row,
-.comp-spec-mini-btn,
-.comp-spec-trigger,
-.comp-spec-skel,
-.comp-spec-band {
+.comp-spec-list-row,
+.comp-spec-tile {
   border-radius: var(--rounded-sm);
 }
-.comp-spec-sheet {
-  border-start-start-radius: var(--rounded-md);
-  border-start-end-radius: var(--rounded-md);
-}
-.comp-spec-btn,
+.comp-spec-button,
+.comp-spec-button-line,
 .comp-spec-switch,
 .comp-spec-switch-knob,
-.comp-spec-field--pill,
+.comp-spec-input-caret,
+.comp-spec-input-ph,
+.comp-spec-bar,
 .comp-spec-pill,
-.comp-spec-dot,
-.comp-spec-avatar,
-.comp-spec-line,
-.comp-spec-bar-xs,
-.comp-spec-underline,
-.comp-spec-toast,
-.comp-spec-step,
-.comp-spec-result-icon,
-.comp-spec-sheet-handle {
+.comp-spec-media-sun,
+.comp-spec-typo-head,
+.comp-spec-nav,
+.comp-spec-nav-thumb,
+.comp-spec-overlay-pill,
+.comp-spec-feedback,
+.comp-spec-dot {
   border-radius: var(--rounded-full);
+}
+.comp-spec-stage,
+.comp-spec-stage * {
+  box-shadow: none;
 }
 .comp-lib-copy-split .comp-lib-copy-split-main.ui-button {
   border-start-end-radius: 0;
