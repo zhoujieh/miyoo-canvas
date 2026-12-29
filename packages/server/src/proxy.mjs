@@ -40,7 +40,7 @@ import {
   isStaticCacheablePath, mergeResponseVary, mergeVaryHeader, normalizeUpstreamIfNoneMatch, resolveSafeAreaCssCache,
   sendSafeAreaCssResponse, serveStaticUpstream, staticCacheControlFor, streamProxyStaticResponse,
 } from './static-upstream.mjs';
-import { AUTH_STATE_PATH, buildServiceLoginSummary, handleAuthStateRequest, notifyProxyAuthChanged } from './proxy-auth-state.mjs';
+import { AUTH_STATE_PATH, buildServiceLoginSummary, handleAuthStateRequest, isVisitorAuthCapableService, notifyProxyAuthChanged } from './proxy-auth-state.mjs';
 
 export { containerPayload, createSafeAreaCssCache, isHashedImmutableStaticPath, isStaticCacheablePath, mergeVaryHeader, resolveProxyBoardContext, rewriteSafeAreaCss, rewriteSafeAreaHtml };
 
@@ -130,6 +130,7 @@ export function proxyRuntime(profile, host, previews = [], projectSlug, scenario
         ...(service.proxy === false && { origin: service.origin }),
         ...(typeof service.label === 'string' && { label: service.label }),
         ...buildServiceLoginSummary(service),
+        visitorAuthCapable: isVisitorAuthCapableService(service),
         originAgentCluster: service.originAgentCluster !== false,
         safeAreaRewrite: service.safeAreaRewrite !== false,
         ...(service.safeAreaMode && ['auto', 'inset', 'cover'].includes(service.safeAreaMode) ? { safeAreaMode: service.safeAreaMode } : {}),
@@ -147,18 +148,13 @@ export function proxyRuntime(profile, host, previews = [], projectSlug, scenario
         themeVia: ['query', 'bridge', 'color-scheme'].includes(service.themeVia) ? service.themeVia : null,
         themeParam: service.themeParam,
         configHash: createHash('sha256').update(JSON.stringify({
-          id: service.id,
-          origin: service.origin,
-          proxy: service.proxy !== false,
-          label: service.label ?? null,
-          aliases: service.aliases ?? null,
+          id: service.id, origin: service.origin, proxy: service.proxy !== false,
+          label: service.label ?? null, aliases: service.aliases ?? null,
+          loginPath: service.loginPath ?? null, loggedInCookie: service.loggedInCookie ?? null,
           originAgentCluster: service.originAgentCluster !== false,
-          safeAreaRewrite: service.safeAreaRewrite !== false,
-          safeAreaMode: service.safeAreaMode ?? null,
-          shareCookies: service.shareCookies,
-          container: service.container ?? null,
-          themeVia: service.themeVia ?? null,
-          themeParam: service.themeParam ?? null,
+          safeAreaRewrite: service.safeAreaRewrite !== false, safeAreaMode: service.safeAreaMode ?? null,
+          shareCookies: service.shareCookies, container: service.container ?? null,
+          themeVia: service.themeVia ?? null, themeParam: service.themeParam ?? null,
         })).digest('hex').slice(0, 16),
       })),
       previews: activePreviews,

@@ -13,6 +13,7 @@ import { Selector as AstryxSelector } from '@astryxdesign/core/Selector';
 import { Dialog as AstryxDialog } from '@astryxdesign/core/Dialog';
 import { Drawer as AstryxDrawer } from '@astryxdesign/core/Drawer';
 import { ContextMenu as AstryxContextMenu } from '@astryxdesign/core/ContextMenu';
+import { Popover as AstryxPopover } from '@astryxdesign/core/Popover';
 
 export { Badge } from '@astryxdesign/core/Badge';
 export { Avatar } from '@astryxdesign/core/Avatar';
@@ -32,7 +33,16 @@ export { DialogHeader } from '@astryxdesign/core/Dialog';
 export { Field as FormField } from '@astryxdesign/core/Field';
 export { FormLayout } from '@astryxdesign/core/FormLayout';
 export { Tooltip } from '@astryxdesign/core/Tooltip';
-export { Popover } from '@astryxdesign/core/Popover';
+/** @param {any} props */
+export function Popover(/** @type {any} */ { placement = 'below', alignment = 'start', className, ...props }) {
+  const merged = [
+    'ui-popover-motion',
+    `ui-popover-motion--${placement}`,
+    `ui-popover-motion--align-${alignment}`,
+    className,
+  ].filter(Boolean).join(' ');
+  return <AstryxPopover {...props} placement={placement} alignment={alignment} className={merged} />;
+}
 export { useCombobox } from '@astryxdesign/core/Selector';
 export { Slider } from '@astryxdesign/core/Slider';
 /** @public */

@@ -374,6 +374,8 @@ export const statusTools = [
           command: { type: 'string', maxLength: 512 },
           proxy: boolean,
           shareCookies: boolean,
+          loginPath: { type: 'string', minLength: 1, maxLength: 512, description: '服务登录页相对路径（/ 开头，支持 SPA #/login）。' },
+          loggedInCookie: { type: 'string', minLength: 1, maxLength: 128, description: '判断已登录的 Cookie 名称（仅填名称如 sid/token，禁填凭证值）。' },
         },
       },
     },

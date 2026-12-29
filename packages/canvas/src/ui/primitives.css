@@ -1371,6 +1371,9 @@ button.agent-avatar-button:hover {
   border-radius: var(--rounded-lg);
   box-shadow: var(--elevation-popup);
 }
+.service-login-remember-banner {
+  border-radius: var(--rounded-md);
+}
 
 /* 收口自 ui/shell.css */
 .ui-badge {

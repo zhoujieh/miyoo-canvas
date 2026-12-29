@@ -7,6 +7,7 @@ import { handleAgentsBotsRoute } from './agents-bots-api.mjs';
 import { handleChangesRequest } from './changes.mjs';
 import { COMPONENT_LIBRARY_ROUTE_IDS, createComponentLibraryRecommendations, handleComponentLibraryRoute } from './component-library-api.mjs';
 import { handleConnectProxyRequest } from './connect-proxy.mjs';
+import { handleServiceLoginConfigRequest } from './service-login-config.mjs';
 import { handleLayoutGuardRoute } from './layout-guard.mjs';
 import { handleMcpFastpath } from './mcp-fastpath.mjs';
 import { createMockGateway } from './mock-gateway.mjs';
@@ -162,6 +163,28 @@ async function handleSurfaces(ctx) {
 }
 
 /**
+ * 统一委托 `handleServiceLoginConfigRequest`。
+ * @param {ProjectRouteContext} ctx
+ */
+async function handleServiceLoginConfig(ctx) {
+  const { request, response, meta, rt, subpath, origin, deps } = ctx;
+  const result = await handleServiceLoginConfigRequest(request, {
+    subpath,
+    origin,
+    meta,
+    rt,
+    profileDir: deps.runtime.resolveEffectiveProfileDir(meta),
+    miyooHomeDir: deps.runtime.capturedMiyooHome,
+    isPublicReview: deps.network.isPublicReview,
+    verifyPageToken: rt.verifyPageToken,
+    loadRuntime: rt.load,
+    onMutated: rt.events.notifyChangesUpdated,
+  });
+  if (!result) return ROUTE_PASS_THROUGH;
+  return deps.http.json(response, result.status, result.body, result.headers);
+}
+
+/**
  * 构建协作、场景与多端 Surface 路由处理器映射表（按声明式注册表 id 索引）。
  * @returns {Record<string, ProjectRouteHandler>}
  */
@@ -277,18 +300,14 @@ export function createCollabRouteHandlers() {
     'connect-proxy': async ctx => {
       const { request, response, meta, rt, subpath, origin, deps } = ctx;
       const result = await handleConnectProxyRequest(request, {
-        subpath,
-        origin,
-        meta,
-        profileDir: deps.runtime.resolveEffectiveProfileDir(meta),
-        miyooHomeDir: deps.runtime.capturedMiyooHome,
-        verifyPageToken: rt.verifyPageToken,
-        loadRuntime: rt.load,
-        onMutated: rt.events.notifyChangesUpdated,
+        subpath, origin, meta, profileDir: deps.runtime.resolveEffectiveProfileDir(meta),
+        miyooHomeDir: deps.runtime.capturedMiyooHome, verifyPageToken: rt.verifyPageToken,
+        loadRuntime: rt.load, onMutated: rt.events.notifyChangesUpdated,
       });
       if (!result) return ROUTE_PASS_THROUGH;
       return deps.http.json(response, result.status, result.body, result.headers);
     },
+    'service-login-config': handleServiceLoginConfig,
 
     scenarios: async ctx => {
       const { request, response, meta, rt, subpath, origin, deps } = ctx;

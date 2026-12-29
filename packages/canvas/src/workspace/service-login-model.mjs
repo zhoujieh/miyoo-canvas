@@ -4,6 +4,7 @@ import { BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 import {
   hasNavigatedAwayFromLogin,
   isLoginEligibleService,
+  isValidServiceLoginPath,
   resolveServiceLoginUrl,
 } from '@miyoo/schema/service-login';
 
@@ -140,23 +141,92 @@ export function getLoginableServices(runtimeServices) {
   ));
 }
 
-/** @param {any} service */
-export function buildServiceLoginUrl(service) {
-  return resolveServiceLoginUrl(service);
+/**
+ * 校验并返回安全的 proxyOrigin（纯 http/https origin、无账密、无通配符），非法返回 null。
+ * @param {unknown} proxyOrigin
+ */
+function parseValidProxyOrigin(proxyOrigin) {
+  if (typeof proxyOrigin !== 'string' || !proxyOrigin) return null;
+  const trimmed = proxyOrigin.replace(/\/+$/, '');
+  const parsed = URL.parse(trimmed);
+  if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) return null;
+  if (parsed.username || parsed.password || parsed.origin.includes('*')) return null;
+  if (parsed.origin !== trimmed) return null;
+  return parsed;
+}
+
+/** @param {any} boards */
+function toBoardList(boards) {
+  if (!boards) return [];
+  if (boards instanceof Map) return [...boards.values()];
+  return Array.isArray(boards) ? boards : [];
+}
+
+/**
+ * 筛选画布交互式登录服务列表：
+ * - 已配 loginPath 的合规服务照旧纳入（含公网评审模式）；
+ * - 仅在本机模式（!isPublicReview）下，对于 visitorAuthCapable === true 且有合法 proxyOrigin 的未配 loginPath 服务，
+ *   仅当当前画布至少存在 1 块引用该服务的访客活页画板时才纳入（避免空画布/官网/全绑场景账号项目噪音）。
+ * @param {any[] | null | undefined} runtimeServices
+ * @param {{ isPublicReview?: boolean, allBoards?: any }} [options]
+ */
+export function getInteractiveLoginServices(runtimeServices, { isPublicReview = false, allBoards = null } = {}) {
+  if (!Array.isArray(runtimeServices)) return [];
+  const boardList = toBoardList(allBoards);
+  return runtimeServices.filter(service => {
+    if (isLoginEligibleService(service) && Boolean(resolveServiceLoginUrl(service))) {
+      return true;
+    }
+    if (isPublicReview) return false;
+    if (service?.visitorAuthCapable !== true || !parseValidProxyOrigin(service.proxyOrigin)) {
+      return false;
+    }
+    return boardList.some(board => isVisitorLoginBoard(board, service.id));
+  });
+}
+
+/**
+ * 解析登录弹窗 iframe 入口 URL：
+ * - 若服务已配 loginPath，直接返回 resolveServiceLoginUrl(service)；
+ * - 否则仅对 visitorAuthCapable === true 的服务，依次从 selectedBoard → 首块同服务访客活页板 → '/' 推断同源路径。
+ * @param {any} service
+ * @param {{ selectedBoard?: any, allBoards?: any }} [options]
+ */
+export function resolveModalLoginEntryUrl(service, { selectedBoard = null, allBoards = null } = {}) {
+  const configured = resolveServiceLoginUrl(service);
+  if (configured) return configured;
+  if (service?.visitorAuthCapable !== true) return null;
+  const base = parseValidProxyOrigin(service.proxyOrigin);
+  if (!base) return null;
+  let entryPath = '/';
+  if (isVisitorLoginBoard(selectedBoard, service.id) && isValidServiceLoginPath(selectedBoard.source?.path)) {
+    entryPath = selectedBoard.source.path;
+  } else {
+    const firstBoard = toBoardList(allBoards).find(
+      board => isVisitorLoginBoard(board, service.id) && isValidServiceLoginPath(board.source?.path),
+    );
+    if (firstBoard) entryPath = firstBoard.source.path;
+  }
+  const target = URL.parse(entryPath, base.origin);
+  if (!target || target.origin !== base.origin || target.username || target.password) return null;
+  return target.href;
 }
 
 /**
  * 判断是否应触发聚光灯首次引导：
- * - 服务具备快捷登录资格；
- * - 本会话尚未引导过（scope + serviceId）；
- * - 当前访客尚未持有登录 Cookie（hasLoginCookie === false）或已捕获该服务 HTTP 401。
- * @param {{ service: any, authState: any, seen?: boolean }} params
+ * - 已配 loginPath 的合规服务：未持有登录 Cookie（hasLoginCookie === false）或捕获 HTTP 401 时触发；
+ * - 未配 loginPath 的本机 visitorAuthCapable 服务（!isPublicReview）：捕获同源 HTTP 401 或已配 Cookie 检测且未登录时触发 1 次。
+ * @param {{ service: any, authState: any, seen?: boolean, isPublicReview?: boolean }} params
  */
-export function shouldTriggerLoginGuide({ service, authState, seen = false }) {
-  if (seen || !isLoginEligibleService(service) || !resolveServiceLoginUrl(service)) {
-    return false;
+export function shouldTriggerLoginGuide({ service, authState, seen = false, isPublicReview = true }) {
+  if (seen) return false;
+  if (isLoginEligibleService(service) && resolveServiceLoginUrl(service)) {
+    return authState?.hasLoginCookie === false || authState?.saw401 === true;
   }
-  return authState?.hasLoginCookie === false || authState?.saw401 === true;
+  if (!isPublicReview && service?.visitorAuthCapable === true && parseValidProxyOrigin(service.proxyOrigin)) {
+    return authState?.saw401 === true || (Boolean(service.hasLoggedInCookieCheck) && authState?.hasLoginCookie === false);
+  }
+  return false;
 }
 
 /**

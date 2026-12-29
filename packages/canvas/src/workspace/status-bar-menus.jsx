@@ -177,7 +177,7 @@ export function SimulatorStatusItem({
       padding={1.5}
       isOpen={open}
       onOpenChange={handleOpenChange}
-      content={open && (
+      content={(
         <SimulatorPopoverContent
           item={item}
           busy={busy}
@@ -235,7 +235,7 @@ export function VoiceStatusItem({
       padding={1.5}
       isOpen={open}
       onOpenChange={setOpen}
-      content={open && (
+      content={(
         <VStack gap={1} className="workspace-status-popover workspace-voice-popover" data-testid="workspace-voice-popover">
           <HStack align="center" justify="between" gap={1} className="workspace-status-popover-head">
             <HStack align="center" gap={1} className="workspace-status-popover-title-wrap">

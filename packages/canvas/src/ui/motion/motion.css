@@ -151,14 +151,56 @@
   animation: none;
   transition: display var(--motion-exit) allow-discrete, overlay var(--motion-exit) allow-discrete;
 }
-[popover]:has(> :is([role="menu"], [role="dialog"], [role="tooltip"], div:not([role="listbox"]):not(:has(> [role="listbox"])))) > :is([role="menu"], [role="dialog"], [role="tooltip"], div:not([role="listbox"]):not(:has(> [role="listbox"]))) {
+:where([popover]:has(> :is([role="menu"], [role="dialog"], [role="tooltip"], div:not([role="listbox"]):not(:has(> [role="listbox"])))) > :is([role="menu"], [role="dialog"], [role="tooltip"], div:not([role="listbox"]):not(:has(> [role="listbox"])))) {
   --motion-from: scale(.96);
   --motion-to: translateZ(0);
+}
+[popover]:has(> :is([role="menu"], [role="dialog"], [role="tooltip"], div:not([role="listbox"]):not(:has(> [role="listbox"])))) > :is([role="menu"], [role="dialog"], [role="tooltip"], div:not([role="listbox"]):not(:has(> [role="listbox"]))) {
   opacity: 0;
   transform: var(--motion-from);
   transform-origin: var(--motion-origin, center top);
   animation: none;
   transition: opacity var(--motion-exit) var(--ease-in), transform var(--motion-exit) var(--ease-in);
+}
+[popover] > .ui-popover-motion--above {
+  --motion-from: translateY(6px) scale(.96);
+  --motion-origin: bottom center;
+}
+[popover] > .ui-popover-motion--above.ui-popover-motion--align-start {
+  --motion-origin: bottom left;
+}
+[popover] > .ui-popover-motion--above.ui-popover-motion--align-end {
+  --motion-origin: bottom right;
+}
+[popover] > .ui-popover-motion--below {
+  --motion-from: translateY(-6px) scale(.96);
+  --motion-origin: top center;
+}
+[popover] > .ui-popover-motion--below.ui-popover-motion--align-start {
+  --motion-origin: top left;
+}
+[popover] > .ui-popover-motion--below.ui-popover-motion--align-end {
+  --motion-origin: top right;
+}
+[popover] > .ui-popover-motion--start {
+  --motion-from: translateX(6px) scale(.96);
+  --motion-origin: right center;
+}
+[popover] > .ui-popover-motion--start.ui-popover-motion--align-start {
+  --motion-origin: right top;
+}
+[popover] > .ui-popover-motion--start.ui-popover-motion--align-end {
+  --motion-origin: right bottom;
+}
+[popover] > .ui-popover-motion--end {
+  --motion-from: translateX(-6px) scale(.96);
+  --motion-origin: left center;
+}
+[popover] > .ui-popover-motion--end.ui-popover-motion--align-start {
+  --motion-origin: left top;
+}
+[popover] > .ui-popover-motion--end.ui-popover-motion--align-end {
+  --motion-origin: left bottom;
 }
 [popover] > div:has(> [role="listbox"]) {
   animation: none;

@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
 import { ToolButton as RawToolButton } from '../ui';
 import { DropdownMenu, Tooltip } from '../ui/controls';
+import { projectUrl, readPageToken } from '../canvas/project-path.mjs';
 import { getSafeStorage } from '../canvas/shared-utils.mjs';
 
 const ToolButton = /** @type {import('react').ComponentType<any>} */ (RawToolButton);
@@ -10,7 +11,7 @@ import {
   clearServiceLoggedIn,
   collectServiceBoardIds,
   fetchServiceAuthState,
-  getLoginableServices,
+  getInteractiveLoginServices,
   hasRecordedServiceLogin,
   hasSeenLoginGuide,
   isVisitorLoginBoard,
@@ -39,13 +40,73 @@ function mergeRefs(...refs) {
 }
 
 /**
+ * @param {string} serviceId
+ * @param {{ loginPath?: string | null, loggedInCookie?: string | null }} patch
+ * @param {{ isPublicReview: boolean, onConfigSaved: any, onStatus: any }} deps
+ */
+async function postServiceLoginConfig(serviceId, patch, { isPublicReview, onConfigSaved, onStatus }) {
+  if (isPublicReview || !serviceId) {
+    return { ok: false, message: '公网评审模式不可修改登录检测设置' };
+  }
+  const pageToken = readPageToken();
+  const response = await fetch(projectUrl(`/api/services/${encodeURIComponent(serviceId)}/login-config`), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(pageToken ? { 'X-Miyoo-Page-Token': pageToken } : {}) },
+    body: JSON.stringify(patch),
+  });
+  /** @type {any} */
+  let payload = null;
+  try {
+    payload = await response.json();
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) {
+      return { ok: false, code: 'SAVE_FAILED', message: '读取响应失败，请刷新画布后重试' };
+    }
+  }
+  if (!response.ok || !payload?.ok) {
+    return { ok: false, code: payload?.code ?? 'SAVE_FAILED', message: payload?.message || '保存失败，请刷新画布后重试' };
+  }
+  await onConfigSaved?.();
+  onStatus?.('已保存登录检测设置');
+  return payload;
+}
+
+/** @param {any[]} loginableServices @param {any} loginButtonRef @param {(id: string) => void} openLoginModal */
+function renderLoginHeaderAction(loginableServices, loginButtonRef, openLoginModal) {
+  if (!loginableServices.length) return null;
+  if (loginableServices.length === 1) {
+    const only = loginableServices[0];
+    return (
+      <Tooltip focusTrigger="always" hasHoverIndication={false} placement="above" alignment="center" content="登录服务账号">
+        <ToolButton ref={loginButtonRef} label="登录服务账号" title={undefined} icon="LockKeyhole" size={16}
+          data-testid="service-login-trigger" onClick={() => openLoginModal(only.id)} />
+      </Tooltip>
+    );
+  }
+  return (
+    <DropdownMenu placement="above" alignment="start" presentation="popover" hasChevron={false} menuWidth={180}
+      renderTrigger={props => (
+        <Tooltip focusTrigger="always" hasHoverIndication={false} placement="above" alignment="center" content="登录服务账号">
+          <ToolButton {...props} ref={mergeRefs(props.ref, loginButtonRef)} label="登录服务账号" title={undefined}
+            icon="LockKeyhole" size={16} data-testid="service-login-trigger" />
+        </Tooltip>
+      )}
+      items={loginableServices.map(service => ({ id: service.id, label: service.label || service.id, onClick: () => openLoginModal(service.id) }))}
+    />
+  );
+}
+
+/**
  * 服务级快捷登录编排 hook
  * @param {{
  *   scope: string,
  *   runtimeServices: any,
  *   allBoards: any,
+ *   selectedBoard?: any,
+ *   isPublicReview?: boolean,
  *   bridges: any,
  *   refreshScene: any,
+ *   onConfigSaved?: (() => Promise<any> | void) | null,
  *   reviewerEntryOpen?: boolean,
  *   onStatus?: ((msg: any) => void) | null,
  * }} params
@@ -54,8 +115,11 @@ export function useServiceLogin({
   scope,
   runtimeServices,
   allBoards,
+  selectedBoard = null,
+  isPublicReview = false,
   bridges,
   refreshScene,
+  onConfigSaved = null,
   reviewerEntryOpen = false,
   onStatus,
 }) {
@@ -72,7 +136,10 @@ export function useServiceLogin({
   allBoardsRef.current = allBoards;
   refreshSceneRef.current = refreshScene;
 
-  const loginableServices = useMemo(() => getLoginableServices(runtimeServices), [runtimeServices]);
+  const loginableServices = useMemo(
+    () => getInteractiveLoginServices(runtimeServices, { isPublicReview, allBoards }),
+    [runtimeServices, isPublicReview, allBoards],
+  );
   const loginableById = useMemo(
     () => new Map(loginableServices.map(service => [service.id, service])),
     [loginableServices],
@@ -216,12 +283,12 @@ export function useServiceLogin({
     const store = sessionStorageSafe();
     for (const service of loginableServices) {
       const seen = hasSeenLoginGuide(store, scope, service.id);
-      if (shouldTriggerLoginGuide({ service, authState: authByService[service.id], seen })) {
+      if (shouldTriggerLoginGuide({ service, authState: authByService[service.id], seen, isPublicReview })) {
         setGuideServiceId(service.id);
         break;
       }
     }
-  }, [reviewerEntryOpen, activeServiceId, guideServiceId, loginableServices, authByService, scope]);
+  }, [reviewerEntryOpen, activeServiceId, guideServiceId, loginableServices, authByService, scope, isPublicReview]);
 
   const dismissGuide = useCallback(() => {
     if (guideServiceId) {
@@ -230,12 +297,24 @@ export function useServiceLogin({
     }
   }, [guideServiceId, scope]);
 
+  const canLoginService = useCallback(
+    (/** @type {string | null | undefined} */ serviceId) => Boolean(!isPublicReview && serviceId && loginableById.has(serviceId)),
+    [isPublicReview, loginableById],
+  );
+
   const openLoginModal = useCallback((/** @type {string} */ serviceId) => {
     if (!serviceId || !loginableById.has(serviceId)) return;
     markLoginGuideSeen(sessionStorageSafe(), scope, serviceId);
     setGuideServiceId(null);
     setActiveServiceId(serviceId);
   }, [loginableById, scope]);
+
+  const saveServiceLoginConfig = useCallback(
+    (/** @type {string} */ serviceId, /** @type {{ loginPath?: string | null, loggedInCookie?: string | null }} */ patch) => (
+      postServiceLoginConfig(serviceId, patch, { isPublicReview, onConfigSaved, onStatus })
+    ),
+    [isPublicReview, onConfigSaved, onStatus],
+  );
 
   const handleLoginSuccess = useCallback((/** @type {any} */ service) => {
     setActiveServiceId(null);
@@ -253,63 +332,17 @@ export function useServiceLogin({
     void refreshServiceBoards(service.id);
   }, [bridges, refreshServiceBoards]);
 
-  const headerAction = useMemo(() => {
-    if (!loginableServices.length) return null;
-    if (loginableServices.length === 1) {
-      const only = loginableServices[0];
-      return (
-        <Tooltip focusTrigger="always" hasHoverIndication={false} placement="below" alignment="center" content="登录服务账号">
-          <ToolButton
-            ref={loginButtonRef}
-            label="登录服务账号"
-            title={undefined}
-            icon="LockKeyhole"
-            size={16}
-            data-testid="service-login-trigger"
-            onClick={() => openLoginModal(only.id)}
-          />
-        </Tooltip>
-      );
-    }
-    return (
-      <DropdownMenu
-        placement="below"
-        alignment="end"
-        presentation="popover"
-        hasChevron={false}
-        menuWidth={180}
-        renderTrigger={props => (
-          <Tooltip focusTrigger="always" hasHoverIndication={false} placement="below" alignment="center" content="登录服务账号">
-            <ToolButton
-              {...props}
-              ref={mergeRefs(props.ref, loginButtonRef)}
-              label="登录服务账号"
-              title={undefined}
-              icon="LockKeyhole"
-              size={16}
-              data-testid="service-login-trigger"
-            />
-          </Tooltip>
-        )}
-        items={loginableServices.map(service => ({
-          id: service.id,
-          label: service.label || service.id,
-          onClick: () => openLoginModal(service.id),
-        }))}
-      />
-    );
-  }, [loginableServices, openLoginModal]);
+  const headerAction = useMemo(
+    () => renderLoginHeaderAction(loginableServices, loginButtonRef, openLoginModal),
+    [loginableServices, openLoginModal],
+  );
 
   return {
-    headerAction,
-    loginButtonRef,
+    headerAction, loginButtonRef, dismissGuide, activeService, selectedBoard, allBoards, isPublicReview,
     guideOpen: Boolean(guideServiceId && !activeServiceId && !reviewerEntryOpen && loginableById.has(guideServiceId)),
-    dismissGuide,
-    activeService,
     activeServiceHasLoginCookie: activeService ? (authByService[activeService.id]?.hasLoginCookie ?? null) : null,
+    canLoginService, openLoginModal, saveServiceLoginConfig,
     closeLoginModal: useCallback(() => setActiveServiceId(null), []),
-    handleLoginSuccess,
-    handleFallbackRefresh,
-    probeServiceAuth,
+    handleLoginSuccess, handleFallbackRefresh, probeServiceAuth,
   };
 }
