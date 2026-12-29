@@ -59,7 +59,7 @@
 .ui-chart-canvas {
   position: relative;
   inline-size: 100%;
-  max-inline-size: 620px;
+  max-inline-size: 100%;
   min-inline-size: 0;
 }
 
@@ -67,6 +67,7 @@
   display: block;
   inline-size: 100%;
   block-size: auto;
+  max-block-size: 248px;
   overflow: visible;
 }
 
@@ -83,13 +84,13 @@
 .ui-chart-axis-label {
   fill: var(--color-text-tertiary);
   font: var(--typography-caption);
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: tabular-nums lining-nums;
 }
 
 .ui-chart-value-label {
   fill: var(--chart-label);
   font: var(--typography-caption);
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: tabular-nums lining-nums;
 }
 
 .ui-chart-category-label {
@@ -110,7 +111,7 @@
 .ui-chart-launch-label {
   fill: var(--status-warning-fg);
   font: var(--typography-caption);
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: tabular-nums lining-nums;
 }
 
 .ui-chart-baseline-halo {
@@ -173,6 +174,11 @@
   background: color-mix(in srgb, var(--color-text-disabled) 62%, var(--chart-surface));
 }
 
+.ui-chart-svg .ui-chart-bar-mark,
+.ui-chart-svg .ui-chart-funnel-stage {
+  stroke: none;
+}
+
 .ui-chart-svg .ui-chart-line-path {
   fill: none;
   stroke-width: 2;
@@ -205,12 +211,12 @@
   flex-direction: column;
   gap: var(--spacing-xxs);
   inline-size: max-content;
-  max-inline-size: 220px;
+  max-inline-size: min(220px, calc(100% - var(--spacing-lg)));
   padding: var(--spacing-sm) var(--spacing-md);
   background: var(--chart-tooltip-bg);
   color: var(--color-text-primary);
   font: var(--typography-caption);
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: tabular-nums lining-nums;
   pointer-events: none;
   z-index: 4;
 }

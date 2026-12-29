@@ -91,6 +91,11 @@
   text-align: center;
 }
 .change-sheet-popover--embedded {
+  position: static;
+  top: auto;
+  right: auto;
+  translate: none;
+  z-index: auto;
   inline-size: 100%;
   block-size: 100%;
   max-inline-size: none;

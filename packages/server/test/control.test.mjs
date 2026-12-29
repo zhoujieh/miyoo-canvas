@@ -954,7 +954,7 @@ test('[业务] control：Bun AOT 宿主与非 node execPath 时 findSystemNode �
   const fakeBinDir = path.join(root, 'bin');
   await mkdir(fakeBinDir, { recursive: true });
   const fakeNode = path.join(fakeBinDir, 'node');
-  await writeFile(fakeNode, '#!/bin/sh\n', 'utf8');
+  await writeFile(fakeNode, '#!/bin/sh\necho v24.1.0\n', 'utf8');
   await chmod(fakeNode, 0o755);
 
   const orcaRuntime = '/Applications/Orca.app/Contents/Resources/runtime/bun-aot/orca-runtime';

@@ -18,8 +18,8 @@
   --surface-card-hover: #1e2023;
   --surface-pill: rgba(255, 255, 255, 0.055);
   --surface-pill-hover: rgba(255, 255, 255, 0.095);
-  --surface-glass: rgba(8, 9, 10, 0.84);
-  --surface-glass-strong: rgba(14, 15, 17, 0.96);
+  --surface-glass: rgba(8, 9, 10, 0.72);
+  --surface-glass-strong: rgba(14, 15, 17, 0.88);
   --surface-code: #0e0f11;
   --surface-canvas: #0b0c0e;
 
@@ -50,10 +50,10 @@
   --btn-primary-ink: #08090a;
 
   /* Restricted violet accent (4 key highlight usages only) */
-  --iris: #8b6ce8;
-  --iris-strong: #7a58e0;
-  --iris-soft: rgba(139, 108, 232, 0.12);
-  --iris-contrast: #ffffff;
+  --iris: #b091e2;
+  --iris-strong: #926eda;
+  --iris-soft: rgba(176, 145, 226, 0.14);
+  --iris-contrast: #111213;
 
   /* Technical UI signals */
   --connector-muted: rgba(255, 255, 255, 0.16);
@@ -95,8 +95,8 @@
   --surface-card-hover: #f7f8f9;
   --surface-pill: rgba(17, 18, 19, 0.045);
   --surface-pill-hover: rgba(17, 18, 19, 0.08);
-  --surface-glass: rgba(255, 255, 255, 0.86);
-  --surface-glass-strong: rgba(255, 255, 255, 0.96);
+  --surface-glass: rgba(255, 255, 255, 0.72);
+  --surface-glass-strong: rgba(255, 255, 255, 0.88);
   --surface-code: #f7f8f9;
   --surface-canvas: #f4f5f7;
 
@@ -127,9 +127,9 @@
   --btn-primary-ink: #ffffff;
 
   /* Restricted violet accent */
-  --iris: #6e4fd6;
-  --iris-strong: #5b3cc4;
-  --iris-soft: rgba(110, 79, 214, 0.09);
+  --iris: #764fd1;
+  --iris-strong: #522e9e;
+  --iris-soft: rgba(118, 79, 209, 0.10);
   --iris-contrast: #ffffff;
 
   /* Technical UI signals */

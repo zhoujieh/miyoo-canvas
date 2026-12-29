@@ -558,7 +558,7 @@ test('右侧工具栏首分组包含顶部 Agent 槽位与正下方按需独立�
   assert.doesNotMatch(sheetButtonMarkup, /change-sheet-trigger-count/, '右侧工具栏修改单入口不应渲染数字角标');
   assert.equal(renderToStaticMarkup(React.createElement(ChangeSheetToolbarButton, { count: 0 })), '', '无待发/回退条目时独立修改单入口完全隐藏');
   assert.ok(distCssHasRule(/^\.change-sheet-popover-layer$/, /right:[^;]*--workspace-toolbar-width/));
-  assert.ok(distCssHasRule(/^\.change-sheet-popover-layer$/, /^(?!.*(?:^|;)left:)/));
+  assert.ok(distCssHasRule(/^\.change-sheet-popover-layer$/, /left:[^;]*--workspace-left-width/));
   assert.doesNotMatch(markup, /agent-hover-list|agent-hover-trigger/, '工具栏入口悬停只显示 Tooltip，不出旧悬停菜单');
 
   const canvasControls = distCssDeclarations('.canvas-controls');

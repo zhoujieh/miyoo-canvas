@@ -132,6 +132,7 @@
   --font-weight-semibold: 600;
   --font-weight-bold: 700;
   --typography-family: -apple-system, 'PingFang SC', 'SF Pro Text', 'Helvetica Neue', sans-serif;
+  --typography-numeric-family: var(--font-family-heading, var(--typography-family));
   --typography-mono-family: ui-monospace, 'SF Mono', Menlo, monospace;
   --typography-panel-title: 600 15px/22px var(--typography-family);
   --typography-section-title: 600 13px/18px var(--typography-family);
@@ -150,7 +151,11 @@
   --typography-font-sample-large: 600 20px/1 var(--typography-family);
   --typography-font-sample-xlarge: 600 28px/1 var(--typography-family);
   --typography-page-title: 600 20px/28px var(--typography-family);
-  --typography-kpi-value: 600 26px/32px var(--typography-family);
+  --typography-kpi-value: 700 28px/34px var(--typography-numeric-family);
+  --typography-doc-h1: 600 18px/26px var(--typography-family);
+  --typography-doc-h2: 600 15px/22px var(--typography-family);
+  --typography-doc-h3: 600 13.5px/20px var(--typography-family);
+  --typography-doc-body: 400 13.5px/23.5px var(--typography-family);
   --free-text-small-size: 0.85em;
   --free-text-h1-size: 1.6em;
   --free-text-h2-size: 1.35em;
@@ -259,7 +264,11 @@
   --typography-micro: 500 11.5px/16.1px var(--typography-family);
   --typography-mono-sm: 400 12.65px/16.1px var(--typography-mono-family);
   --typography-page-title: 600 23px/32.2px var(--typography-family);
-  --typography-kpi-value: 600 29.9px/36.8px var(--typography-family);
+  --typography-kpi-value: 700 32.2px/39.1px var(--typography-numeric-family);
+  --typography-doc-h1: 600 20.7px/29.9px var(--typography-family);
+  --typography-doc-h2: 600 17.25px/25.3px var(--typography-family);
+  --typography-doc-h3: 600 15.5px/23px var(--typography-family);
+  --typography-doc-body: 400 15.5px/27px var(--typography-family);
 }
 
 :root[data-font-size="xlarge"] {
@@ -278,7 +287,11 @@
   --typography-micro: 500 13px/18.2px var(--typography-family);
   --typography-mono-sm: 400 14.3px/18.2px var(--typography-mono-family);
   --typography-page-title: 600 26px/36.4px var(--typography-family);
-  --typography-kpi-value: 600 33.8px/41.6px var(--typography-family);
+  --typography-kpi-value: 700 36.4px/44.2px var(--typography-numeric-family);
+  --typography-doc-h1: 600 23.4px/33.8px var(--typography-family);
+  --typography-doc-h2: 600 19.5px/28.6px var(--typography-family);
+  --typography-doc-h3: 600 17.55px/26px var(--typography-family);
+  --typography-doc-body: 400 17.55px/30.5px var(--typography-family);
 }
 
 :root[data-theme="dark"] {

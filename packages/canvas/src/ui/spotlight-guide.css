@@ -33,7 +33,8 @@
 .ui-spotlight-message {
   color: var(--colors-text);
   font: var(--typography-body-sm);
-  white-space: nowrap;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
 }
 .ui-spotlight-close.ui-tool-button {
   flex: none;

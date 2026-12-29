@@ -1,4 +1,4 @@
-import { ArrowUpRight } from 'lucide-react';
+import { ExternalArrowIcon } from '@zhoujieh/miyoo-design/icons';
 import { motion, useReducedMotion } from 'motion/react';
 import { useLocale } from '../i18n/LocaleContext';
 import { useRouter } from '../router/RouterContext';
@@ -54,11 +54,11 @@ export function SiteFooter() {
             </a>
             <a href={SITE_URLS.localCanvas} target="_blank" rel="noopener noreferrer">
               <span>{isZh ? '打开本地画布' : 'Open Local Canvas'}</span>
-              <ArrowUpRight size={13} aria-hidden="true" />
+              <ExternalArrowIcon size={13} />
             </a>
             <a href={SITE_URLS.publicReview} target="_blank" rel="noopener noreferrer">
               <span>{isZh ? '公网评审台' : 'Review Hub'}</span>
-              <ArrowUpRight size={13} aria-hidden="true" />
+              <ExternalArrowIcon size={13} />
             </a>
           </div>
 
@@ -84,7 +84,7 @@ export function SiteFooter() {
             </a>
             <a href={SITE_URLS.githubRepo} target="_blank" rel="noopener noreferrer">
               <span>{isZh ? '开源仓库' : 'GitHub Repository'}</span>
-              <ArrowUpRight size={13} aria-hidden="true" />
+              <ExternalArrowIcon size={13} />
             </a>
           </div>
 
@@ -92,15 +92,15 @@ export function SiteFooter() {
             <h3>{isZh ? '米由矩阵' : 'MiYoo Ecosystem'}</h3>
             <a href={SITE_URLS.portalHome} target="_blank" rel="noopener noreferrer">
               <span>{isZh ? '米由门户' : 'MiYoo Portal'}</span>
-              <ArrowUpRight size={13} aria-hidden="true" />
+              <ExternalArrowIcon size={13} />
             </a>
             <a href={SITE_URLS.designSystem} target="_blank" rel="noopener noreferrer">
               <span>{isZh ? '米由设计系统' : 'MiYoo Design System'}</span>
-              <ArrowUpRight size={13} aria-hidden="true" />
+              <ExternalArrowIcon size={13} />
             </a>
             <a href={SITE_URLS.githubIssues} target="_blank" rel="noopener noreferrer">
               <span>{isZh ? '问题反馈' : 'Issue Tracker'}</span>
-              <ArrowUpRight size={13} aria-hidden="true" />
+              <ExternalArrowIcon size={13} />
             </a>
           </div>
         </div>

@@ -140,7 +140,7 @@ export function renderCompanionSurfaceBody(/** @type {any} */ {
   latestFreeDraftTextRef,
   onRestoreAnchor,
   restoreNotice,
-  onVerifyItem,
+  onVerifyItem, onDismissItem = null,
   handleCardDirtyChange,
   store,
 }) {
@@ -364,7 +364,7 @@ export function renderCompanionSurfaceBody(/** @type {any} */ {
             } : null}
             onRestoreAnchor={onRestoreAnchor}
             restoreNotice={restoreNotice}
-            onVerifyItem={onVerifyItem}
+            onVerifyItem={onVerifyItem} onDismissItem={onDismissItem}
             onCollapseToComposer={() => {
               const carry = voice?.live?.hasContent ? voice.live.combinedText : latestFreeDraftTextRef.current;
               dispatchUi({ type: 'SET_FIELD', key: 'text', value: carry });

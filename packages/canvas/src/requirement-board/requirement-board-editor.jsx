@@ -129,6 +129,16 @@ export function RequirementBoardEditor({
         </SegmentedControl>
       </div>
 
+      <TextArea
+        label="概览正文（Markdown）"
+        size="sm"
+        width="100%"
+        rows={10}
+        value={draft.markdown}
+        placeholder={'自由使用 Markdown 编排，参考范本：\n## 背景与目标\n- \n\n## 核心改动\n- \n\n## 关键流程与边界\n- \n\n## 验收重点\n- '}
+        onChange={(/** @type {string} */ value) => updateField('markdown', value)}
+      />
+
       <TextInput
         label="摘要"
         size="sm"

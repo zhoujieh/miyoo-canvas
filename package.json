@@ -1,6 +1,6 @@
 {
   "name": "miyoo-canvas",
-  "version": "0.16.1",
+  "version": "0.16.3",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -39,7 +39,7 @@
     "check:complexity": "node scripts/check-complexity.mjs",
     "check:deadcode": "knip --no-progress",
     "check:coverage": "node scripts/check-coverage.mjs",
-    "lint": "node scripts/check-node-version.mjs && npm run check:conventions && npm run check:docs && npm run test:docs && npm run check:provenance && npm run check:file-size && npm run check:code-rules && node scripts/check-bridge-contract.mjs && node scripts/check-design-truth.mjs && node packages/canvas/audit/ui-boundary.mjs && node scripts/check-test-discovery.mjs && node scripts/mcp-guide.mjs && node scripts/generate-schema-types.mjs --check && npm run check:types && npm run check:ast && npm run check:complexity && npm run check:deadcode",
+    "lint": "node scripts/check-node-version.mjs && npm run check:conventions && npm run check:docs && npm run test:docs && npm run check:provenance && npm run check:file-size && npm run check:code-rules && node scripts/check-bridge-contract.mjs && node scripts/check-design-truth.mjs && node scripts/check-site-sync.mjs && node packages/canvas/audit/ui-boundary.mjs && node scripts/check-test-discovery.mjs && node scripts/mcp-guide.mjs && node scripts/generate-schema-types.mjs --check && npm run check:types && npm run check:ast && npm run check:complexity && npm run check:deadcode",
     "workflow": "node scripts/workflow.mjs",
     "generate:guide": "node scripts/mcp-guide.mjs --write",
     "generate:types": "node scripts/generate-schema-types.mjs --write",

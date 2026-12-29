@@ -10,13 +10,13 @@ import { deriveUnifiedAvatarPins } from '../review/unified-avatar-pin-model.mjs'
 import { CompanionEntryPortal } from './companion-entry';
 import { submitExpandBoardIntent } from '../flow/expand-board-intent.mjs';
 import { useExpandBoardCompanionSync } from '../flow/use-expand-board';
-import { buildSelectedBotDisplayAgent, useDefaultBotTarget, useTerminalBatchStreamSync } from './companion-inline-error';
+import { buildSelectedBotDisplayAgent, dismissCompanionItem, useDefaultBotTarget, useTerminalBatchStreamSync } from './companion-inline-error';
 import { companionStreamStore, useCompanionStreamStore } from './companion-stream-store.mjs';
 import { submitCompanionPromptAction, usePinVerifyAutoDismiss } from './use-companion-pill-interaction';
 import {
   COMPANION_ANCHOR_KINDS, COMPANION_STATES,
   bindCompanionPointerTracker, buildFreeCanvasPromptPayload, createCompanionEntryState, ensureAnchorCropAttached,
-  isExpandedCompanionPhase, reduceCompanionEntry, resolveChangeItemLocateAction, resolveRestoreTrustDomain,
+  isExpandedCompanionPhase, reduceCompanionEntry, resolveChangeItemLocateAction, resolveRestoreTrustDomain, shouldDismissPinAfterVerify,
 } from './companion-entry-model.mjs';
 import {
   companionAnchorSignature, companionLayoutSnapshotSignature,
@@ -388,13 +388,13 @@ export function useCompanionWorkspace(/** @type {any} */ {
   const sceneBoardIds = useMemo(() => (scene?.boards ?? []).map((/** @type {any} */ b) => b?.id).filter(Boolean), [scene?.boards]);
   const activeFocusPin = useMemo(() => (state.focusPinId ? (unifiedPins.find((/** @type {any} */ p) => p.id === state.focusPinId) ?? null) : null), [state.focusPinId, unifiedPins]);
   const handleVerifyCompanionItem = usePinVerifyAutoDismiss({ state, stateRef, activeFocusPin, handleVerifyItem, cancelPinHoverArm: pinsApi.cancelPinHoverArm, setRestoreNotice, lastAnchorSigRef, dispatch, showTransientStatus, getLastError: () => changeSheet?.getLastError?.() || '' });
+  const handleDismissCompanionItem = useCallback((/** @type {any} */ item) => dismissCompanionItem(item, { review, changeSheet, stateRef, activeFocusPin, shouldDismissAfterVerify: shouldDismissPinAfterVerify, onDismissPin: () => { pinsApi.cancelPinHoverArm(); setRestoreNotice(null); lastAnchorSigRef.current = ''; dispatch({ type: 'DISMISS' }); }, onFallbackVerify: handleVerifyCompanionItem }), [review, changeSheet, activeFocusPin, pinsApi, setRestoreNotice, handleVerifyCompanionItem]);
   const activeFocusItems = activeFocusPin?.items ?? [];
   const visibleParkedFreeDrafts = useMemo(() => (!parkedFreeDrafts.length ? [] : (current?.id ? parkedFreeDrafts.filter((/** @type {any} */ e) => !e.sceneId || e.sceneId === current.id) : parkedFreeDrafts)), [parkedFreeDrafts, current?.id]);
   const flushPendingParkedText = useCallback(() => { for (const [id, val] of pendingParkedTextRef.current.entries()) review?.updateParkedDraftText?.(id, val); pendingParkedTextRef.current.clear(); }, [review]);
   const activeDraftInitialText = review?.draft?.type === 'add' ? (review.draft.text ?? '') : '';
   const handleChangeDraftText = useCallback((/** @type {string} */ nextText) => { if (review?.draft?.type !== 'add') return; if (typeof review.syncDraftText === 'function') review.syncDraftText(review.draft.id, nextText); else review.setContent?.(nextText); }, [review]);
   const handleChangeFreeDraftText = useCallback((/** @type {string} */ id, /** @type {string} */ nextText) => { if (id) pendingParkedTextRef.current.set(id, nextText); }, []);
-
   const expandedPinId = (state.anchor?.kind === COMPANION_ANCHOR_KINDS.PIN && state.focusPinId && (state.phase === COMPANION_STATES.SESSION_CARD || state.phase === COMPANION_STATES.COMPOSER || state.phase === COMPANION_STATES.HOVER_LEAVING)) ? state.focusPinId : null;
   const handleExpandPinToSessionCard = useCallback((/** @type {any} */ { currentDraftText = '', side = null } = {}) => {
     const cur = stateRef.current;
@@ -445,7 +445,7 @@ export function useCompanionWorkspace(/** @type {any} */ {
         else review?.dismissExpanded?.();
       }}
       onSendFollowUp={(/** @type {string} */ text, opts = /** @type {any} */ ({})) => handleSubmitPrompt({ text, skills: opts?.skills ?? [], preferredMcps: opts?.preferredMcps ?? [], targetAgentId: opts?.targetAgentId ?? null, anchor: state.anchor, pendingStyleItemIds: opts?.pendingStyleItemIds ?? state.pendingStyleItemIds ?? [], onError: opts?.onError ?? null })}
-      onRestoreAnchor={(/** @type {any} */ item) => { void pinsApi.executeRestoreAnchor(item); }} onVerifyItem={handleVerifyCompanionItem} onUndoPendingStyles={pinsApi.handleUndoPendingStyles}
+      onRestoreAnchor={(/** @type {any} */ item) => { void pinsApi.executeRestoreAnchor(item); }} onVerifyItem={handleVerifyCompanionItem} onDismissItem={handleDismissCompanionItem} onUndoPendingStyles={pinsApi.handleUndoPendingStyles}
     />
   ) : null;
 

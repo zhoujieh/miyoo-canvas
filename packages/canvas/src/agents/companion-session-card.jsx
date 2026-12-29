@@ -65,7 +65,7 @@ export function CompanionSessionCard(/** @type {any} */ {
   onCreateSession = null,
   onSendFollowUp = null,
   onRestoreAnchor = null,
-  onVerifyItem = null,
+  onVerifyItem = null, onDismissItem = null,
   onDirtyChange = null,
   selectedSkills = EMPTY,
   selectedMcps = EMPTY,
@@ -205,12 +205,9 @@ export function CompanionSessionCard(/** @type {any} */ {
 
   const itemsByTurnId = useMemo(() => groupItemsByTurnId(changeItems, ui.verifiedItemIds), [changeItems, ui.verifiedItemIds]);
   const fallbackFocusItems = useMemo(() => resolveFallbackFocusItems(focusItems, focusTurnId, turns, ui.verifiedItemIds), [focusItems, focusTurnId, turns, ui.verifiedItemIds]);
-  const handleVerifyItemWithHide = useCallback(async (/** @type {any} */ item) => {
-    if (!item?.id || !onVerifyItem) return false;
-    const ok = await onVerifyItem(item);
-    if (ok !== false) dispatchUi({ type: 'MARK_VERIFIED', id: item.id });
-    return ok;
-  }, [onVerifyItem]);
+  const runItemActionWithHide = useCallback(async (/** @type {any} */ item, /** @type {any} */ handler) => { if (!item?.id || !handler) return false; const ok = await handler(item); if (ok !== false) dispatchUi({ type: 'MARK_VERIFIED', id: item.id }); return ok; }, []);
+  const handleVerifyItemWithHide = useCallback((/** @type {any} */ item) => runItemActionWithHide(item, onVerifyItem), [runItemActionWithHide, onVerifyItem]);
+  const handleDismissItemWithHide = useCallback((/** @type {any} */ item) => runItemActionWithHide(item, onDismissItem), [runItemActionWithHide, onDismissItem]);
 
   const isInlineVoice = Boolean(voice?.inlineVoiceEnabled);
   const isInlineListening = Boolean(isInlineVoice && voicePhase === 'recording');
@@ -340,7 +337,7 @@ export function CompanionSessionCard(/** @type {any} */ {
               turns={turns} sceneId={sceneId} focusTurnId={focusTurnId} streamingByTurn={streamingByTurn}
               itemsByTurnId={itemsByTurnId} initialStreamingTurnIds={initialStreamingTurnIdsRef.current}
               fallbackFocusItems={fallbackFocusItems} visibleAsks={visibleAsks} store={store}
-              onRestoreAnchor={onRestoreAnchor} onVerifyItem={onVerifyItem ? handleVerifyItemWithHide : null}
+              onRestoreAnchor={onRestoreAnchor} onVerifyItem={onVerifyItem ? handleVerifyItemWithHide : null} onDismissItem={onDismissItem ? handleDismissItemWithHide : null}
               onAskUserAnswered={onAskUserAnswered}
             />
           ) : null}

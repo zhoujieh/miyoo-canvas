@@ -95,6 +95,7 @@ MiYoo Canvas 是嵌入式实时界面画布。画布中的层级结构为：**�
   - `overview.background`、`overview.scopeItems[].detail` ≤ 4000。
   - `overview.notes` ≤ 6000。
   - `cookies` ≤ 16384。
+  - `overview.markdown` ≤ 64000。
   - `uiTree` ≤ 65536。
 - 容器上限
   - `services` 深度 ≤ 6、属性数 ≤ 16、项数 ≤ 16、字符串长度 ≤ 1024、字节数 ≤ 16384。

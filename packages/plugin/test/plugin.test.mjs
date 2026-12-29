@@ -5,7 +5,13 @@ import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { buildUpdateRunnerLaunch, resolvePluginRoot } from '../src/main.mjs';
+import {
+  buildPanelStatePayload,
+  buildUpdateRunnerLaunch,
+  fetchPendingChangesCount,
+  normalizeProjectSlug,
+  resolvePluginRoot,
+} from '../src/main.mjs';
 import { categorizeReleaseNotes, loadPluginChangelog, parseChangelogEntries } from '../src/changelog-helper.mjs';
 import { ensureServerForOpen, extractCliError, runExec } from '../src/canvas-open-helper.mjs';
 import { runDetachedUpdate } from '../src/update-runner.mjs';
@@ -397,14 +403,22 @@ test('panel.tsx 包含「安装插件」与「连接画布」双场景提示词�
             export const Badge = 'Badge';
             export const Box = 'Box';
             export const Button = 'Button';
+            export const Callout = 'Callout';
             export const CodeView = 'CodeView';
             export const Collapsible = 'Collapsible';
+            export const Grid = 'Grid';
             export const Heading = 'Heading';
+            export const IconButton = 'IconButton';
             export const Image = 'Image';
+            export const KeyValue = 'KeyValue';
+            export const List = 'List';
+            export const ListItem = 'ListItem';
             export const Markdown = 'Markdown';
             export const Row = 'Row';
             export const Spinner = 'Spinner';
             export const Stack = 'Stack';
+            export const Tab = 'Tab';
+            export const Tabs = 'Tabs';
             export const Text = 'Text';
           `,
         }));
@@ -456,12 +470,14 @@ test('panel.tsx 包含「安装插件」与「连接画布」双场景提示词�
     if (handlers.size > 0) {
       assert.equal(typeof handlers.get('miyoo.copyText'), 'function');
       assert.equal(typeof handlers.get('miyoo.checkEnvironment'), 'function');
+      assert.equal(typeof handlers.get('miyoo.openProject'), 'function');
+      assert.equal(typeof handlers.get('miyoo.restartServer'), 'function');
     }
   } finally {
     if (typeof cleanup === 'function') await cleanup();
   }
 
-  // 渲染面板树检查结构顺序与禁用组件
+  // 渲染面板树检查三段式 Tabs 结构、运行态指标与禁用组件
   const renderPanel = panelMod.default;
   if (typeof renderPanel === 'function') {
     const nodes = [];
@@ -473,7 +489,7 @@ test('panel.tsx 包含「安装插件」与「连接画布」双场景提示词�
     };
     const tree = renderPanel({
       state: {
-        currentVersion: '0.16.0',
+        currentVersion: '0.16.2',
         pluginKey: 'miyoo-canvas',
         isDev: false,
         server: { ok: false, port: 0, origin: '', version: null, projectDir: null, projectName: null, projects: [] },
@@ -483,9 +499,105 @@ test('panel.tsx 包含「安装插件」与「连接画布」双场景提示词�
       },
     });
     walk(tree);
-    const forbidden = nodes.filter(n => ['Callout', 'Input', 'Card'].includes(n.type));
-    assert.equal(forbidden.length, 0, 'panel.tsx 不应使用 Callout/Input/Card 组件');
+    const forbidden = nodes.filter(n => ['Input'].includes(n.type));
+    assert.equal(forbidden.length, 0, 'panel.tsx 不应使用 Input 组件');
   }
+});
+
+test('panel-state-helper：buildPanelStatePayload 与 fetchPendingChangesCount 透传运行态并容错（#277）', async () => {
+  assert.equal(normalizeProjectSlug('demo-shop'), 'demo-shop');
+  assert.equal(normalizeProjectSlug('/admin-portal/'), 'admin-portal');
+  assert.equal(normalizeProjectSlug('../etc/passwd'), null);
+  assert.equal(normalizeProjectSlug('a/b'), null);
+  assert.equal(normalizeProjectSlug(''), null);
+
+  const mockPort = 50123;
+  const mockOrigin = `http://miyoo.localhost:${mockPort}`;
+
+  const count = await fetchPendingChangesCount(mockOrigin, 'demo-shop', {
+    fetchImpl: async (url, init) => {
+      assert.equal(url, `${mockOrigin}/demo-shop/api/changes`);
+      assert.equal(init.headers.Referer, `${mockOrigin}/demo-shop/`);
+      return {
+        ok: true,
+        json: async () => ({
+          data: {
+            items: [
+              { id: '1', status: 'pending' },
+              { id: '2', status: 'done' },
+              { id: '3', status: 'verified' },
+              { id: '4', status: 'pending', removedFromSource: true },
+              { id: '5', status: 'pending', anchorState: 'removed' },
+              { id: '6', status: 'pending', legacyResolved: true },
+            ],
+          },
+        }),
+      };
+    },
+  });
+  assert.equal(count, 2);
+
+  const fallbackOnError = await fetchPendingChangesCount(mockOrigin, 'demo-shop', {
+    fetchImpl: async () => { throw new Error('timeout'); },
+  });
+  assert.equal(fallbackOnError, null);
+
+  const fallbackOnNonOk = await fetchPendingChangesCount(mockOrigin, 'demo-shop', {
+    fetchImpl: async () => ({ ok: false, json: async () => ({}) }),
+  });
+  assert.equal(fallbackOnNonOk, null);
+
+  const state = buildPanelStatePayload({
+    status: {
+      ok: true,
+      port: mockPort,
+      origin: mockOrigin,
+      version: '0.16.2',
+      pid: 12345,
+      slug: 'demo-shop',
+      projectDir: '/tmp/demo-shop',
+      boardCount: 18,
+      services: [
+        { id: 'web', label: 'Web 开发服', proxy: true, proxyOrigin: 'http://127.0.0.1:5173' },
+        { id: 'api', name: '后端', proxy: false, origin: 'http://127.0.0.1:8080' },
+      ],
+      diagnostics: [
+        { level: 'warning', code: 'PORT_CHECK', path: '/', message: '示例告警摘要' },
+      ],
+      projects: [
+        { slug: 'demo-shop', title: '演示商城', projectDir: '/tmp/demo-shop', boardCount: 18, loaded: true, url: '/demo-shop/' },
+      ],
+    },
+    port: mockPort,
+    origin: mockOrigin,
+    currentVersion: '0.16.2',
+    pluginKey: 'zhoujieh.miyoo-canvas',
+    isDev: false,
+    remoteState: { checking: false, checkedAt: null, latestVersion: null, latestTag: null, notes: '', releaseUrl: null, source: null, hasUpdate: false, error: null },
+    updating: false,
+    receipt: null,
+    pendingChangesCount: 2,
+  });
+
+  assert.equal(state.server.pid, 12345);
+  assert.equal(state.server.slug, 'demo-shop');
+  assert.equal(state.server.projectName, '演示商城');
+  assert.equal(state.server.boardCount, 18);
+  assert.equal(state.server.pendingChangesCount, 2);
+  assert.equal(state.server.services.length, 2);
+  assert.equal(state.server.services[0].status, 'proxied');
+  assert.equal(state.server.services[1].status, 'direct');
+  assert.equal(state.server.diagnostics.count, 1);
+  assert.equal(state.server.diagnostics.summary, '示例告警摘要');
+  assert.equal(state.server.projects[0].title, '演示商城');
+  assert.equal(state.server.projects[0].boardCount, 18);
+  assert.equal(state.server.projects[0].loaded, true);
+  assert.equal(state.server.projects[0].url, '/demo-shop/');
+
+  const mainSource = await readFile(path.join(pkgRoot, 'src', 'main.mjs'), 'utf8');
+  assert.match(mainSource, /miyoo\.openProject/);
+  assert.match(mainSource, /miyoo\.restartServer/);
+  assert.equal(mainSource.includes('4763' + '2'), false);
 });
 
 test('canvas-open-helper 与 update-runner：execFile 默认传入有效 cwd 并在失效时回退家目录（#213）', async () => {
@@ -554,7 +666,7 @@ test('miyoo.runUpdate：Bun AOT 宿主（orca-runtime）走系统 node 启动 up
     const fakeBinDir = path.join(tmp, 'bin');
     await mkdir(fakeBinDir, { recursive: true });
     const fakeNode = path.join(fakeBinDir, 'node');
-    await writeFile(fakeNode, '#!/bin/sh\n', 'utf8');
+    await writeFile(fakeNode, '#!/bin/sh\necho v24.1.0\n', 'utf8');
     execFileSync('chmod', ['+x', fakeNode]);
 
     const orcaRuntime = '/Applications/Orca.app/Contents/Resources/runtime/bun-aot/orca-runtime';

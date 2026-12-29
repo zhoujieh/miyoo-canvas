@@ -79,6 +79,7 @@ const kpiSchema = {
     deltaLabel: stringSchema(48),
     status: enumeration(...KPI_STATUSES),
     detail: stringSchema(2000),
+    priority: { type: 'number', description: '显示优先级，数字越小越靠前；缺省按写入顺序排列。' },
   },
 };
 
@@ -163,7 +164,7 @@ export const requirementBoardTools = [
   ),
   tool(
     'miyoo_upsert_requirement_board',
-    '创建或更新当前项目需求看板（canvas/requirement-board.json），默认 merge: true 局部合并更新，避免误清空已有章节；仅写入通用结构化需求内容，与指标快照分离存储。',
+    '创建或更新当前项目需求看板（canvas/requirement-board.json），默认 merge: true 局部合并更新，避免误清空已有章节；概览优先用 overview.markdown 自由书写（参考范本：背景与目标 / 核心改动 / 关键流程与边界 / 验收重点，但不写死固定框架，允许按项目实际需求灵活编排），同时兼容旧结构化字段与 scopeItems 画板快捷定位。',
     {
       merge: { type: 'boolean', description: '默认 true（局部合并更新）；传 false 时整表替换。' },
       title: stringSchema(120),
@@ -173,6 +174,11 @@ export const requirementBoardTools = [
         type: 'object',
         additionalProperties: false,
         properties: {
+          markdown: {
+            type: 'string',
+            maxLength: 64000,
+            description: '自由 Markdown 概览正文（推荐优先使用，不写死固定框架，可按项目实际灵活编排）。参考范本：\n## 背景与目标\n- 说明痛点与要达成的核心目标\n\n## 核心改动\n- 按模块或用户路径简述改动要点\n\n## 关键流程与边界\n- 关键状态流转、异常与不做什么\n\n## 验收重点\n- 上线前必测与数据回看指标',
+          },
           summary: stringSchema(500),
           background: stringSchema(4000),
           goals: { type: 'array', maxItems: 20, items: stringSchema(300) },

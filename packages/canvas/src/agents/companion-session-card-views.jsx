@@ -40,6 +40,7 @@ export function CompanionSessionTurnsView(/** @type {any} */ {
   store,
   onRestoreAnchor,
   onVerifyItem,
+  onDismissItem = null,
   onAskUserAnswered,
 }) {
   return (
@@ -119,6 +120,7 @@ export function CompanionSessionTurnsView(/** @type {any} */ {
                         item={item}
                         onRestoreAnchor={onRestoreAnchor}
                         onVerifyItem={onVerifyItem}
+                        onDismissItem={onDismissItem}
                       />
                     ))}
                   </div>
@@ -139,6 +141,7 @@ export function CompanionSessionTurnsView(/** @type {any} */ {
                   item={item}
                   onRestoreAnchor={onRestoreAnchor}
                   onVerifyItem={onVerifyItem}
+                  onDismissItem={onDismissItem}
                 />
               ))}
             </div>

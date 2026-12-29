@@ -13,12 +13,12 @@
     "maxFnLines": 140
   },
   "summary": {
-    "filesWithBaseline": 261,
+    "filesWithBaseline": 263,
     "byMetric": {
       "effectHooks": 20,
       "imports": 7,
-      "lines": 97,
-      "maxFnLines": 213,
+      "lines": 98,
+      "maxFnLines": 215,
       "maxParams": 63,
       "refHooks": 24,
       "stateHooks": 15
@@ -364,7 +364,7 @@
       "stateHooks": 8
     },
     "packages/canvas/src/requirement-board/requirement-board-editor.jsx": {
-      "maxFnLines": 182
+      "maxFnLines": 192
     },
     "packages/canvas/src/requirement-board/requirement-board-empty.jsx": {
       "maxFnLines": 425,
@@ -394,8 +394,8 @@
       "maxParams": 5
     },
     "packages/canvas/src/review/unified-avatar-pin-model.mjs": {
-      "lines": 651,
-      "maxFnLines": 261
+      "lines": 684,
+      "maxFnLines": 280
     },
     "packages/canvas/src/review/use-voice-comment.jsx": {
       "effectHooks": 6,
@@ -455,6 +455,9 @@
       "refHooks": 13
     },
     "packages/canvas/src/ui/motion/spring-world.mjs": {
+      "maxFnLines": 180
+    },
+    "packages/canvas/src/ui/spotlight-guide.jsx": {
       "maxFnLines": 180
     },
     "packages/canvas/src/ui/voice-pill.jsx": {
@@ -590,7 +593,8 @@
       "maxParams": 5
     },
     "packages/plugin/src/main.mjs": {
-      "maxFnLines": 403
+      "lines": 689,
+      "maxFnLines": 498
     },
     "packages/schema/src/bridge-messages.mjs": {
       "lines": 789
@@ -628,7 +632,7 @@
       "maxParams": 9
     },
     "packages/schema/src/requirement-board.mjs": {
-      "lines": 623
+      "lines": 629
     },
     "packages/schema/src/store.mjs": {
       "maxParams": 6
@@ -774,7 +778,7 @@
       "maxFnLines": 279
     },
     "packages/server/src/control.mjs": {
-      "maxFnLines": 143
+      "maxFnLines": 165
     },
     "packages/server/src/docs-browser-engine.mjs": {
       "lines": 787,
@@ -835,6 +839,9 @@
     },
     "packages/server/src/native-live-session.mjs": {
       "maxFnLines": 409
+    },
+    "packages/server/src/node-runtime.mjs": {
+      "maxFnLines": 152
     },
     "packages/server/src/orca-direct-queue.mjs": {
       "maxFnLines": 202

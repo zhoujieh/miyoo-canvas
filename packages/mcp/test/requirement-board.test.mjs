@@ -90,6 +90,22 @@ test('mcp requirement-board: 工具注册齐全并支持磁盘回退读写与局
     const detail = await handleRequirementBoardTool('miyoo_get_requirement_board', { snapshotId: 'd7' }, ctx);
     assert.equal(detail.snapshot.id, 'd7');
     assert.equal(detail.snapshot.kpis[0].currentValue, 9.8);
+
+    // 验证工具 schema 暴露 overview.markdown 与 kpi.priority，且支持 markdown 写入与局部合并保留
+    const upsertDef = toolRegistry.get('miyoo_upsert_requirement_board').spec;
+    assert.equal(upsertDef.inputSchema.properties.overview.properties.markdown.maxLength, 64000);
+    assert.ok(upsertDef.description.includes('overview.markdown'));
+    const metricsDef = toolRegistry.get('miyoo_upsert_metrics_snapshot').spec;
+    assert.equal(metricsDef.inputSchema.properties.snapshot.properties.kpis.items.properties.priority.type, 'number');
+
+    const mdUpdated = await handleRequirementBoardTool('miyoo_upsert_requirement_board', {
+      overview: {
+        markdown: '## 背景与目标\n- 首屏更清晰\n\n## 核心改动\n- 自由 Markdown 渲染',
+      },
+    }, ctx);
+    assert.equal(mdUpdated.ok, true);
+    assert.ok(mdUpdated.board.overview.markdown.includes('## 背景与目标'));
+    assert.equal(mdUpdated.board.overview.scopeItems.length, 1);
   } finally {
     await rm(projectDir, { recursive: true, force: true });
   }

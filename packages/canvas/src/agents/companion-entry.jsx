@@ -56,7 +56,7 @@ export function CompanionEntrySurface(/** @type {any} */ {
   cameraStore = canvasCameraStore, bridges = null, voice = null, promptVoiceResult = null, restoreNotice = null,
   lastPointerPoint = null, layoutVersion = 0, layoutSnapshot = null, obstacles = null, viewportRect = null, inspectorRect = null,
   toolbarRect = null, leftPanelRect = null, bottomBarRect = null, selectedBot = undefined, onSelectBot = null, onSelectSession = null, onConfirmLaunch = null,
-  onSubmitPrompt = null, onSendFollowUp = null, onRestoreAnchor = null, onVerifyItem = null, onUndoPendingStyles = null,
+  onSubmitPrompt = null, onSendFollowUp = null, onRestoreAnchor = null, onVerifyItem = null, onDismissItem = null, onUndoPendingStyles = null,
   onDeleteDraftPin = null, onChangeFreeDraftText = null, onExpandPinToSessionCard = null,
   initialDraftText = '', onChangeDraftText = null, onDismissCommentDraft = null, onDismissSceneEntry = null, onOutsideDismiss = null, onDismissExpandIntent = null,
   isHoverPreviewDraft = false, onEnterFreeDraft = null, onLeaveFreeDraft = null, onLockFreeDraft = null,
@@ -347,7 +347,7 @@ export function CompanionEntrySurface(/** @type {any} */ {
     isUnlockedPinHover, isPinPopover, iconMorph, handleCapsuleInputFocusChange, lastFailedSubmitRef,
     focusItems, changeItems, isParkedPinDraft, targetAgent, canCollaborateAgent, promptVoiceResult,
     onConfirmLaunch, onSendFollowUp, isPinAnchor, hasPendingStylesToSend, latestFreeDraftTextRef,
-    onRestoreAnchor, restoreNotice, onVerifyItem, store, ...actions,
+    onRestoreAnchor, restoreNotice, onVerifyItem, onDismissItem, store, ...actions,
   });
 
   if (isCommentDraft && liveIsCameraMoving) return null;

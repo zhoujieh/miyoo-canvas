@@ -80,7 +80,7 @@ test('拦截 包名不合规、非 kebab-case 文件名、本机路径泄漏、�
   const fixed = await withTempRepo({
     '.gitignore': '.artifacts/\n.miyoo-local/\n/docs/local/\npackages/*/dist/\n',
     'package.json': { name: 'miyoo-canvas', version: '0.1.0', type: 'module', engines: { node: '>=22.13.0' }, workspaces: ['packages/canvas'] },
-    'packages/canvas/package.json': { name: '@miyoo/canvas', version: '0.1.0', type: 'module' },
+    'packages/canvas/package.json': { name: '@miyoo/canvas', version: '0.1.0', type: 'module', engines: { node: '>=22.13.0' } },
     'packages/server/src/version.mjs': "export const RUNTIME_VERSION = '0.1.0';\n",
     'packages/server/src/good-api.mjs': "const r = '/api/board-snapshot';\nconst d = mkdtemp(path.join(tmpdir(), 'miyoo-tmp-'));\n",
     'packages/mcp/src/server.mjs': "const tools = [tool('miyoo_status', 'x')];\nconst prompts = [{ name: 'init' }];\n",
@@ -137,7 +137,7 @@ test('日常检查不强制要求 packages/*/dist 存在，显式 --check-dist �
   const files = {
     '.gitignore': '.artifacts/\n.miyoo-local/\n/docs/local/\npackages/*/dist/\n',
     'package.json': { name: 'miyoo-canvas', version: '0.3.0', type: 'module', engines: { node: '>=22.13.0' }, workspaces: ['packages/plugin'] },
-    'packages/plugin/package.json': { name: '@miyoo/plugin', version: '0.3.0', type: 'module' },
+    'packages/plugin/package.json': { name: '@miyoo/plugin', version: '0.3.0', type: 'module', engines: { node: '>=22.13.0' } },
     'packages/plugin/src/main.mjs': 'export default function activate() {}\n',
   };
   const normalErrors = await withTempRepo(files, dir => repoConventionViolations(dir, { checkDist: false }));
@@ -277,4 +277,18 @@ test('check-repo-conventions：semver 区间真实比较与 node_modules 缺 @zh
   }, dir => repoConventionViolations(dir));
   assert.ok(rangeBad.some(e => e.includes('@astryxdesign/cli') && e.includes('>=0.7.28 <0.8.0') && e.includes('0.8.0')));
 });
+
+test('check-repo-conventions：拦截子包 engines.node 与最低 Node 常量漂移', async () => {
+  const bad = await withTempRepo({
+    '.gitignore': '.artifacts/\n.miyoo-local/\n/docs/local/\npackages/*/dist/\n',
+    'package.json': { name: 'miyoo-canvas', version: '0.1.0', type: 'module', engines: { node: '>=22.13.0' }, workspaces: ['packages/server'] },
+    'packages/server/package.json': { name: '@miyoo/server', version: '0.1.0', type: 'module', engines: { node: '>=20.0.0' } },
+    'packages/server/src/version.mjs': "export const RUNTIME_VERSION = '0.1.0';\nexport const MIN_NODE_VERSION = '20.0.0';\n",
+    'scripts/check-node-version.mjs': 'export var MIN_NODE_MAJOR = 20;\nexport var MIN_NODE_MINOR = 0;\n',
+  }, dir => repoConventionViolations(dir));
+  assert.ok(bad.some(e => e.includes('packages/server/package.json engines.node')));
+  assert.ok(bad.some(e => e.includes('MIN_NODE_VERSION')));
+  assert.ok(bad.some(e => e.includes('scripts/check-node-version.mjs')));
+});
+
 
