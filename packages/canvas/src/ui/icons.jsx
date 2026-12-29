@@ -9,7 +9,7 @@ import {
   AlignStartVertical, AlignVerticalSpaceBetween, ArrowDown, ArrowDownUp, ArrowLeft, ArrowLeftRight, ArrowRight,
   BarChart3, Bell, BetweenHorizontalStart, Bold, Bookmark, BookOpen, Briefcase, Calendar, Camera, ChevronDown as StepperChevron, ChevronsLeft, ChevronsRight, CircleHelp, ClipboardCheck, Cloud, Code, Compass, Cpu, createLucideIcon, CreditCard, Crosshair,
   Database, Download, Eraser, Eye, FileText, Film, Flag, Focus, Folder, FolderOpen, Gift, Globe, Hand, Heart, Home, ImagePlus, Info, Layers, LayoutGrid, Link, Link2, List, ListTodo,
-  LockKeyhole, Mail, MapPin, Maximize2, MessageSquare, MessageSquarePlus, MessagesSquare, Mic, MicOff, Minimize2, Minus, Monitor, Moon, MousePointer2, Music, Navigation,
+  LockKeyhole, LogIn, Mail, MapPin, Maximize2, MessageSquare, MessageSquarePlus, MessagesSquare, Mic, MicOff, Minimize2, Minus, Monitor, Moon, MousePointer2, Music, Navigation,
   Package, PaintBucket, PaintbrushVertical, Palette, PanelLeft, PanelLeftClose, PanelLeftOpen, PanelRight, Paperclip, Pause, Pencil, Phone, PictureInPicture2, Pin, PinOff, Play, Plug, Plus,
   RectangleHorizontal, RectangleVertical, Redo2, RefreshCw, Rocket, RotateCcw, Scan, SendHorizontal, SeparatorHorizontal, SeparatorVertical, Settings, Share, Shield, ShoppingBag, ShoppingCart, SlidersHorizontal, Smartphone, Sparkles, SquareDashed,
   SquareSquare, Star, Store, Sun, Tablet, Tags, Terminal, Ticket, Trash2, Tv, Type, Undo2, Upload, User, Users, Video, Wallet, Wifi, WifiOff, Workflow, Zap,
@@ -130,7 +130,7 @@ function LazyGlyph(/** @type {any} */ { name, size, className, ref }) {
     className={className} data-glyph={name} data-glyph-size={size} />;
 }
 
-const uiOnlyIcons = /** @type {Record<string, any>} */ (Object.freeze({ Mic, MicOff, Pause, Play, WifiOff }));
+const uiOnlyIcons = /** @type {Record<string, any>} */ (Object.freeze({ LogIn, Mic, MicOff, Pause, Play, WifiOff }));
 
 /** @param {any} props */
 export function Glyph(/** @type {any} */ { name, size = 16, className, ref }) {

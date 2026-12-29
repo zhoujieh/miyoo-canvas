@@ -48,7 +48,7 @@ function createControlsStubPlugin(name, extra = '') {
           'export const Dialog = ({ children, ...props }) => React.createElement("div", props, children);',
           'export const Tooltip = ({ children }) => children;',
           'export const IconButton = ({ icon, label, ...props }) => React.createElement("button", { type: "button", "aria-label": label, ...props }, icon);',
-          'export const Button = ({ label, children, className, isDisabled, isLoading, icon, endContent, width, ...props }) => React.createElement("button", { type: "button", className, ...props }, children ?? label);',
+          'export const Button = ({ label, children, className, isDisabled, isLoading, icon, endContent, width, ...props }) => React.createElement("button", { type: "button", className, ...(icon?.props?.name ? { "data-icon": icon.props.name } : {}), ...props }, children ?? label);',
           'export const HStack = ({ children, ...props }) => React.createElement("div", props, children);',
           'export const VStack = ({ children, ...props }) => React.createElement("div", props, children);',
           'export const Text = ({ children, maxLines, ...props }) => React.createElement("span", props, children);',
@@ -240,6 +240,7 @@ test('[业务] ServiceLoginFooter 含无障碍隐藏 label 并保存后收起；
     onLoginService: () => {},
   }));
   assert.match(bpHtml, /class="ui-panel-grid-span-2"[^>]*data-testid="board-login-service"|data-testid="board-login-service"[^>]*class="ui-panel-grid-span-2"/);
+  assert.match(bpHtml, /data-icon="LogIn"[^>]*data-testid="board-login-service"|data-testid="board-login-service"[^>]*data-icon="LogIn"/);
 });
 
 test('[业务] ServiceLoginModal：顶栏仅保留新标签与关闭按钮，公网评审底栏仅保留完成刷新按钮', async () => {
@@ -302,4 +303,56 @@ test('[业务] ServiceLoginModal：顶栏仅保留新标签与关闭按钮，公
   assert.doesNotMatch(publicHtml, /service-login-settings-toggle/);
   assert.doesNotMatch(publicHtml, /service-login-remember-banner/);
   assert.doesNotMatch(publicHtml, /service-login-settings-form/);
+});
+
+test('[业务] 服务登录入口统一使用 LogIn 图标且 icons 保留 LockKeyhole', async () => {
+  const React = await import('react');
+  const iconsRes = await buildAndStop({
+    absWorkingDir: canvasRoot,
+    entryPoints: ['src/ui/icons.jsx'],
+    bundle: true, write: false, format: 'esm', platform: 'node', jsx: 'automatic',
+    plugins: [createNodeBundlePlugin({ shimReactDom: true })],
+    loader: { '.jsx': 'jsx', '.css': 'empty', '.svg': 'dataurl' },
+  });
+  const iconsMod = await import(`data:text/javascript;base64,${Buffer.from(iconsRes.outputFiles[0].text, 'utf8').toString('base64')}`);
+  assert.ok(iconsMod.icons.LockKeyhole, 'icons.LockKeyhole 必须保留供 scene-nav-icons 使用');
+  assert.equal(iconsMod.icons.LogIn, undefined, 'LogIn 仅置于 uiOnlyIcons，避免污染 tab iconNames');
+  const loginGlyph = iconsMod.Glyph({ name: 'LogIn', size: 14 });
+  assert.equal(loginGlyph.props['data-glyph'], 'LogIn', 'Glyph 应静态命中 uiOnlyIcons.LogIn');
+
+  const hookRes = await buildAndStop({
+    absWorkingDir: canvasRoot,
+    entryPoints: ['src/workspace/use-service-login.jsx'],
+    bundle: true, write: false, format: 'esm', platform: 'node', jsx: 'automatic',
+    plugins: [createNodeBundlePlugin({ shimReactDom: true })],
+    loader: { '.jsx': 'jsx', '.css': 'empty', '.svg': 'dataurl' },
+  });
+  const hookMod = await import(`data:text/javascript;base64,${Buffer.from(hookRes.outputFiles[0].text, 'utf8').toString('base64')}`);
+  const internals = React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+  const renderHook = runtimeServices => {
+    const runner = createHookRunner();
+    const prev = internals.H;
+    internals.H = runner.dispatcher;
+    try {
+      return hookMod.useServiceLogin({
+        scope: 'demo',
+        runtimeServices,
+        allBoards: new Map(),
+        bridges: { get: () => null, subscribe: () => () => {} },
+        refreshScene: async () => {},
+      });
+    } finally {
+      internals.H = prev;
+    }
+  };
+
+  const s1 = { id: 'web', label: 'Web', proxy: true, proxyOrigin: 'http://web.demo.miyoo.localhost:47699', loginPath: '/login' };
+  const s2 = { id: 'admin', label: 'Admin', proxy: true, proxyOrigin: 'http://admin.demo.miyoo.localhost:47699', loginPath: '/login' };
+
+  const single = renderHook([s1]);
+  assert.equal(single.headerAction.props.children.props.icon, 'LogIn');
+
+  const multi = renderHook([s1, s2]);
+  const triggerTooltip = multi.headerAction.props.renderTrigger({ ref: null });
+  assert.equal(triggerTooltip.props.children.props.icon, 'LogIn');
 });

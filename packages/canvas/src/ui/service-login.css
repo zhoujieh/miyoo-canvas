@@ -14,6 +14,9 @@
   block-size: 100%;
   min-block-size: 0;
 }
+.ui-dialog.service-login-dialog .ui-panel-header {
+  padding-block: var(--spacing-md);
+}
 .ui-dialog.service-login-dialog .service-login-panel-body {
   display: flex;
   flex-direction: column;
