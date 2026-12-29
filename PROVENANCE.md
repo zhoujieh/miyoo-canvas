@@ -178,6 +178,7 @@
 - `packages/canvas/assets/icon-512.png`
 - `assets/icon-512.png`
 - `packages/canvas/src/workspace/status-bar-connection.jsx`
+- `packages/canvas/src/workspace/status-bar-menus.jsx`
 - `packages/canvas/src/workspace/status-bar.jsx`
 - `packages/canvas/src/workspace/viewport-insets.mjs`
 - `packages/canvas/src/workspace/workspace-registry.mjs`

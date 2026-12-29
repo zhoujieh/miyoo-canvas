@@ -73,8 +73,14 @@ test('右列底部状态栏收窄至 22px、垂直居中、已连接移至右侧
   assert.equal(formatVoiceStatusBarSummary({ state: 'unsupported', isUnsupported: true }, { localVoiceEnabled: true, loaded: true }), null);
   assert.equal(formatVoiceStatusBarSummary({ state: 'ready' }, { localVoiceEnabled: false, loaded: true }), null);
 
-  assert.match(renderToStaticMarkup(React.createElement(ConnectionStatus, { connected: true, hasAgents: false })), /服务正常/);
-  assert.match(renderToStaticMarkup(React.createElement(ConnectionStatus, { connected: false, hasAgents: true })), /服务断开/);
+  const disconnectedMarkup = renderToStaticMarkup(React.createElement(ConnectionStatus, { connected: false, hasAgents: true }));
+  assert.match(disconnectedMarkup, /服务断开/);
+  assert.match(disconnectedMarkup, /data-glyph="WifiOff"/);
+  assert.doesNotMatch(disconnectedMarkup, /astryx-status-dot|status-dot/, '断开态不再使用圆点');
+  const normalMarkup = renderToStaticMarkup(React.createElement(ConnectionStatus, { connected: true, hasAgents: false }));
+  assert.match(normalMarkup, /服务正常/);
+  assert.match(normalMarkup, /data-glyph="Wifi"/);
+  assert.doesNotMatch(normalMarkup, /astryx-status-dot|status-dot/, '服务正常态不再使用圆点');
   assert.match(renderToStaticMarkup(React.createElement(ConnectionStatus, { connected: false, hasAgents: false })), /服务断开/);
   assert.match(renderToStaticMarkup(React.createElement(ConnectionStatus, {
     connected: true,
@@ -93,6 +99,14 @@ test('右列底部状态栏收窄至 22px、垂直居中、已连接移至右侧
   }));
   assert.match(multiMarkup, /4 Agent 已连接/);
   assert.match(multiMarkup, /\+1/);
+  const workingAgentMarkup = renderToStaticMarkup(React.createElement(ConnectionStatus, {
+    connected: true,
+    hasAgents: true,
+    agents: [{ agentId: 'a1', displayName: 'Claude', agentType: 'claude-code', status: 'working' }],
+    activeCount: 1,
+  }));
+  assert.match(workingAgentMarkup, /Claude 处理中/);
+  assert.doesNotMatch(workingAgentMarkup, /astryx-status-dot|status-dot/, '处理中 Agent 不再使用脉冲圆点');
 
   const markup = renderToStaticMarkup(React.createElement(StatusBar, {
     connected: true,
@@ -103,10 +117,17 @@ test('右列底部状态栏收窄至 22px、垂直居中、已连接移至右侧
     message: { text: '已存到修改单', action: { label: '去连接', onClick: () => {} } },
   }));
   assert.match(markup, /data-slot="status-left"/);
-  assert.match(markup, /data-slot="status-right"[\s\S]*data-testid="workspace-status-voice"[\s\S]*语音准备中 45%[\s\S]*workspace-status-connection[\s\S]*Claude 处理中/);
+  assert.match(markup, /data-slot="status-right"[\s\S]*data-testid="workspace-status-voice"[\s\S]*data-glyph="Mic"[\s\S]*语音准备中 45%[\s\S]*workspace-status-connection[\s\S]*Claude 处理中/);
   assert.doesNotMatch(markup, /workspace-status-agent/, 'Agent 状态合并到右侧连接态头像组，避免双份重复展示');
   assert.doesNotMatch(markup, /data-slot="status-left"[^>]*>[\s\S]*workspace-status-connection[\s\S]*data-slot="status-right"/, 'Agent 连接态必须位于右侧段而非左侧段');
   assert.match(markup, /data-testid="workspace-toast"/);
+
+  const errorVoiceMarkup = renderToStaticMarkup(React.createElement(StatusBar, {
+    connected: true,
+    voiceStatus: { state: 'error', variant: 'error', pulsing: false, text: '语音失败', title: '模型下载失败' },
+    registry: { entries: () => [] },
+  }));
+  assert.match(errorVoiceMarkup, /data-testid="workspace-status-voice"[\s\S]*data-glyph="MicOff"[\s\S]*语音失败/);
 
   const publicMarkup = renderToStaticMarkup(React.createElement(StatusBar, {
     connected: true,
@@ -152,7 +173,23 @@ test('底部状态栏右段渲染原生模拟器状态项、未安装自动隐�
     },
   }));
   assert.match(markup, /data-testid="workspace-status-sim-ios"/);
+  assert.match(markup, /data-platform-glyph="ios"/);
   assert.doesNotMatch(markup, /data-testid="workspace-status-sim-android"/);
+  assert.doesNotMatch(markup, /astryx-status-dot|status-dot/, '模拟器状态项不再使用圆点');
+
+  const bothMarkup = renderToStaticMarkup(React.createElement(StatusBar, {
+    connected: true,
+    registry: { entries: () => [] },
+    simulatorStatus: {
+      ok: true,
+      platforms: {
+        ios: { installed: true, state: 'booted', devices: [{ id: 'IOS-1', name: 'iPhone 18 Pro' }], availableCount: 1 },
+        android: { installed: true, state: 'shutdown', devices: [], availableCount: 1 },
+      },
+    },
+  }));
+  assert.match(bothMarkup, /data-platform-glyph="ios"/);
+  assert.match(bothMarkup, /data-platform-glyph="android"/);
 
   const pubMarkup = renderToStaticMarkup(React.createElement(StatusBar, {
     connected: true,
@@ -166,6 +203,111 @@ test('底部状态栏右段渲染原生模拟器状态项、未安装自动隐�
     },
   }));
   assert.doesNotMatch(pubMarkup, /workspace-status-sim-ios/);
+});
+
+test('底栏三类状态项点击均弹出规范极简操作菜单（模拟器 / 语音 / Agent 连接态）', async () => {
+  const { SimulatorStatusItem, VoiceStatusItem, formatSimulatorDeviceTitle } = await loadComponent('src/workspace/status-bar-menus.jsx');
+  const { ConnectionStatus } = await loadComponent('src/workspace/status-bar-connection.jsx');
+  const { mountHook } = await import('../helpers/react-hook-harness.mjs');
+
+  assert.equal(formatSimulatorDeviceTitle('Pixel_3a_API_33_arm64-v8a', 'Android'), 'Pixel 3a');
+  assert.equal(formatSimulatorDeviceTitle('iPhone 18 Pro', 'iOS'), 'iPhone 18 Pro');
+  assert.equal(formatSimulatorDeviceTitle('', 'Android'), 'Android');
+
+  const actions = [];
+  const simHook = mountHook(SimulatorStatusItem, [{
+    item: {
+      key: 'ios',
+      label: 'iOS',
+      state: 'booted',
+      variant: 'success',
+      pulsing: false,
+      stateText: '运行中',
+      primaryDevice: 'iPhone 18 Pro',
+      availableCount: 1,
+      error: '',
+      hasOnlyPhysicalAndroid: false,
+      canStart: false,
+      canStop: true,
+      canOpenWindow: true,
+      title: 'iOS 模拟器：运行中 · iPhone 18 Pro',
+    },
+    busyAction: '',
+    actionError: '',
+    onRefresh: () => actions.push('refresh'),
+    onAction: (platform, action) => actions.push(`${platform}:${action}`),
+    onOpen: () => actions.push('open'),
+  }]);
+  simHook.result.props.onOpenChange(true);
+  simHook.render();
+  const simPopoverMarkup = renderToStaticMarkup(simHook.result.props.content);
+  assert.match(simPopoverMarkup, /data-testid="workspace-sim-popover-ios"/);
+  assert.match(simPopoverMarkup, /iPhone 18 Pro/);
+  assert.match(simPopoverMarkup, /data-testid="workspace-sim-refresh-ios"/);
+  assert.match(simPopoverMarkup, /data-testid="workspace-sim-open-window-ios"[\s\S]*?打开窗口/);
+  assert.match(simPopoverMarkup, /data-testid="workspace-sim-stop-ios"[\s\S]*?停止模拟器/);
+  assert.doesNotMatch(simPopoverMarkup, /workspace-sim-start-ios/);
+  assert.deepEqual(actions, ['open']);
+  simHook.unmount();
+
+  let openedSettings = false;
+  let retriedPrepare = false;
+  const voiceHook = mountHook(VoiceStatusItem, [{
+    voiceBadge: { state: 'error', variant: 'error', pulsing: false, text: '语音失败', title: '模型下载失败' },
+    localVoiceEnabled: true,
+    commentDefaultInput: 'voice',
+    onToggleLocalVoice: () => {},
+    onToggleCommentVoice: () => {},
+    onPrepareVoice: () => { retriedPrepare = true; },
+    onOpenVoiceSettings: () => { openedSettings = true; },
+  }]);
+  voiceHook.result.props.onOpenChange(true);
+  voiceHook.render();
+  const voicePopoverMarkup = renderToStaticMarkup(voiceHook.result.props.content);
+  assert.match(voicePopoverMarkup, /data-testid="workspace-voice-popover"/);
+  assert.match(voicePopoverMarkup, /本地实时语音/);
+  assert.match(voicePopoverMarkup, /默认使用语音评论/);
+  assert.match(voicePopoverMarkup, /data-testid="workspace-voice-retry-prepare"[\s\S]*?重新准备模型/);
+  assert.match(voicePopoverMarkup, /data-testid="workspace-voice-open-settings"[\s\S]*?更多语音设置/);
+  assert.equal(openedSettings, false);
+  assert.equal(retriedPrepare, false);
+  voiceHook.unmount();
+
+  const connHook = mountHook(ConnectionStatus, [{
+    connected: true,
+    hasAgents: true,
+    agents: [
+      { agentId: 'a1', displayName: 'Claude', agentType: 'claude-code', status: 'working' },
+      { agentId: 'a2', displayName: 'Codex', agentType: 'codex', status: 'idle' },
+    ],
+    activeCount: 1,
+  }]);
+  connHook.result.props.setOpen(true);
+  connHook.render();
+  const connPopover = connHook.result.type(connHook.result.props);
+  const connPopoverMarkup = renderToStaticMarkup(connPopover.props.content);
+  assert.match(connPopoverMarkup, /data-testid="workspace-connection-popover"/);
+  assert.match(connPopoverMarkup, /已连接 Agent/);
+  assert.match(connPopoverMarkup, /Claude[\s\S]*?处理中/);
+  assert.match(connPopoverMarkup, /Codex[\s\S]*?空闲/);
+  assert.doesNotMatch(connPopoverMarkup, /<button[^>]*data-testid="workspace-connection-agent-row"/, '只读 Agent 状态行不渲染为伪按钮');
+  connHook.unmount();
+
+  const syncedWorkingMarkup = renderToStaticMarkup(React.createElement(ConnectionStatus, {
+    connected: true,
+    hasAgents: true,
+    agents: [{ agentId: 'a1', displayName: 'Claude', agentType: 'claude-code', working: true }],
+  }));
+  assert.match(syncedWorkingMarkup, /Claude 处理中/, '单 Agent 处于 working 态时底栏与菜单状态保持同步');
+
+  const offlineHook = mountHook(ConnectionStatus, [{ connected: false, hasAgents: false }]);
+  offlineHook.result.props.setOpen(true);
+  offlineHook.render();
+  const offlinePopover = offlineHook.result.type(offlineHook.result.props);
+  const offlinePopoverMarkup = renderToStaticMarkup(offlinePopover.props.content);
+  assert.match(offlinePopoverMarkup, /服务断开/);
+  assert.match(offlinePopoverMarkup, /data-testid="workspace-connection-refresh"[\s\S]*?刷新页面连接/);
+  offlineHook.unmount();
 });
 
 test('原生画板阶段切换联动派发 miyoo:native-simulators-changed，状态栏监听并带节流 refresh=1（#246, #251）', async t => {
