@@ -416,8 +416,8 @@ test('[业务] unified-avatar-pin-model：画布空白处世界坐标气泡（CA
   assert.deepEqual(pins[0].point, { x: 420, y: 260, space: 'world' });
 });
 
-test('[业务] #130O：评论直发立即生成头像钉、空白画布世界坐标不被抑制、场景级需求（point=null）兜底投影不吞钉', async () => {
-  const { projectUnifiedPinToScreen } = await loadBundledModule('src/review/unified-avatar-pins.jsx', {
+test('[业务] #130O：评论直发立即生成头像钉、空白画布世界坐标不被抑制、无坐标场景级需求不再派生或投影左上角停靠钉', async () => {
+  const { computeWorldPinEntries, projectUnifiedPinToScreen } = await loadBundledModule('src/review/world-avatar-pins.jsx', {
     shimReactDom: true,
     jsx: 'automatic',
   });
@@ -467,19 +467,21 @@ test('[业务] #130O：评论直发立即生成头像钉、空白画布世界坐
   assert.equal(canvasCommentPins[0].placement, PIN_PLACEMENTS.CANVAS);
   assert.deepEqual(canvasCommentPins[0].worldPoint, { x: 640, y: 380 });
 
-  // 3) 场景级需求（targetType: 'scene', point: null）：派生出当前场景钉，且 projectUnifiedPinToScreen 在查不到 [data-board] 时兜底投影到左侧场景项旁
+  // 3) 无坐标场景级需求（targetType: 'scene', point: null）：不再派生画布头像钉，已收归修改单入口
   const scenePromptPins = deriveUnifiedAvatarPins({
     changeItems: [
       { id: 'prompt:scene-req-1', kind: 'prompt', sceneId: 'scene-2', targetType: 'scene', point: null, status: 'notified', text: '新建结算页' },
       { id: 'prompt:scene-other', kind: 'prompt', sceneId: 'scene-1', targetType: 'scene', point: null, status: 'notified', text: '其他场景需求' },
+      { id: 'prompt:scene-pending', kind: 'prompt', sceneId: 'scene-2', targetType: 'scene', point: null, status: 'pending', text: '待发场景需求' },
+      { id: 'prompt:scene-done', kind: 'prompt', sceneId: 'scene-2', targetType: 'scene', point: null, status: 'done', text: '待验场景需求' },
     ],
     suppressedBoardIds: new Set(['scene-2']),
     currentSceneId: 'scene-2',
   });
-  assert.equal(scenePromptPins.length, 1);
-  assert.equal(scenePromptPins[0].sceneId, 'scene-2');
-  assert.equal(scenePromptPins[0].targetType, 'scene');
+  assert.equal(scenePromptPins.length, 0);
 
+  // 即使直接传入伪造的无坐标场景级钉，projectUnifiedPinToScreen 与 computeWorldPinEntries 也绝不投影到左栏或左上角
+  const fakeScenePin = { id: 'pin:board:scene-2', sceneId: 'scene-2', targetType: 'scene', placement: PIN_PLACEMENTS.BOARD, point: null };
   const fakeArea = {
     querySelector: () => null,
     getBoundingClientRect: () => ({ left: 220, top: 48, width: 1060, height: 672 }),
@@ -496,16 +498,15 @@ test('[业务] #130O：评论直发立即生成头像钉、空白画布世界坐
   const fakeDoc = {
     querySelector: sel => (sel.includes('#desktop-scenes') ? fakeNavPanel : null),
   };
-  const projectedByNav = projectUnifiedPinToScreen(scenePromptPins[0], fakeArea, null, fakeDoc);
-  assert.ok(projectedByNav, '场景级需求有左侧场景菜单时必能投影');
-  assert.equal(projectedByNav.x, 242);
-  assert.equal(projectedByNav.y, 218);
-
-  // 左侧菜单折叠时，兜底投影到当前场景可见画板或安全画布区域，绝不 return null 吞掉
-  const projectedFallback = projectUnifiedPinToScreen(scenePromptPins[0], fakeArea, null, { querySelector: () => null });
-  assert.ok(projectedFallback, '左侧菜单隐藏时场景级需求仍须兜底投影可见');
-  assert.equal(projectedFallback.x, 252);
-  assert.equal(projectedFallback.y, 120);
+  assert.equal(projectUnifiedPinToScreen(fakeScenePin, fakeArea, null, fakeDoc), null);
+  assert.equal(projectUnifiedPinToScreen(fakeScenePin, fakeArea, null, { querySelector: () => null }), null);
+  const computed = computeWorldPinEntries({
+    pins: [fakeScenePin],
+    anchorStore: { resolvePinAnchor: () => null },
+    settledZoom: 1,
+  });
+  assert.equal(computed.entries.length, 0);
+  assert.equal(computed.planeDocked.size, 0);
 });
 
 test('[业务] #130T-W2：WorldAvatarPinLayer 纯代数世界坐标输出与稳态避让偏移，零 SharedLayoutSurface', async () => {
@@ -573,16 +574,14 @@ test('[业务] unified-avatar-pin-model：剔除已删画板孤儿项，无选�
     ],
   });
 
-  assert.equal(pins.length, 2);
+  assert.equal(pins.length, 1);
   const pubPin = pins.find(p => p.sceneId === 'page-publish');
   assert.ok(pubPin);
   assert.equal(pubPin.placement, PIN_PLACEMENTS.BOARD);
   assert.equal(pubPin.unverifiedCount, 2, '同画板多条画板级及自愈追问必须聚合成唯一气泡');
 
   const scenePin = pins.find(p => p.sceneId === 'g-album-core');
-  assert.ok(scenePin);
-  assert.equal(scenePin.placement, PIN_PLACEMENTS.BOARD);
-  assert.equal(scenePin.targetType, 'scene', '场景组伪 element 条目应自愈为场景停靠气泡');
+  assert.equal(scenePin, undefined, '无坐标场景组条目收归修改单，不再派生左上角停靠气泡');
 });
 
 test('[业务] 空画布 :overview 场景级无坐标指令不派生头像钉且不投影到左上角，保留带 worldPoint 的自由画布钉', async () => {

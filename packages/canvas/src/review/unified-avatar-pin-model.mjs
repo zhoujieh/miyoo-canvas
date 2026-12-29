@@ -456,9 +456,7 @@ export function deriveUnifiedAvatarPins(/** @type {any} */ {
       ? 'scene'
       : (placement === PIN_PLACEMENTS.BOARD && latest.targetType === 'element' ? 'board' : (latest.targetType ?? null));
     const isSceneTarget = Boolean(effectiveTargetType === 'scene' && placement !== PIN_PLACEMENTS.CANVAS);
-    if ((isSceneTarget && isOverviewCanvas) || ((placement === PIN_PLACEMENTS.CANVAS || isSceneTarget) && !isOverviewCanvas && currentSceneId && !String(currentSceneId).startsWith(':') && resolvedSceneId !== currentSceneId)) {
-      continue;
-    }
+    if (isSceneTarget || (placement === PIN_PLACEMENTS.CANVAS && !isOverviewCanvas && currentSceneId && !String(currentSceneId).startsWith(':') && resolvedSceneId !== currentSceneId)) continue;
     const resolvedAgentId = workingAgent?.agentId ?? latest.handledBy ?? latest.agentId ?? null;
     const hasPendingAsk = Boolean(
       (turnId && pendingAskTurnIds.has(turnId))
@@ -477,8 +475,8 @@ export function deriveUnifiedAvatarPins(/** @type {any} */ {
       )),
     );
     const canvasWorldPoint = placement === PIN_PLACEMENTS.CANVAS ? resolveItemWorldPoint(latest) : null;
-    const isBoardScoped = placement !== PIN_PLACEMENTS.CANVAS && !isSceneTarget;
-    // 画板在干活/刷新抑制集合中，或板内条目正被活跃 Agent 光标操作（thinking/editing/generating/queued）时隐藏气泡；画布/场景级气泡常驻可见
+    const isBoardScoped = placement !== PIN_PLACEMENTS.CANVAS;
+    // 画板在干活/刷新抑制集合中，或板内条目正被活跃 Agent 光标操作（thinking/editing/generating/queued）时隐藏气泡；自由画布气泡常驻可见
     if (!hasPendingAsk && isBoardScoped) {
       if (resolvedSceneId && suppressedBoards?.has(resolvedSceneId)) {
         continue;

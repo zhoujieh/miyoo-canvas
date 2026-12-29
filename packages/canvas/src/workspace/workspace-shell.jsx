@@ -107,14 +107,15 @@ export function WorkspaceShell({
       : `calc(${layout.leftWidthPref ?? LEFT_DEFAULT_WIDTH}px * var(--ui-font-scale, 1))`);
   const rightHasTabs = layout.rightHasTabs ?? (Array.isArray(layout.rightPane?.tabs) && layout.rightPane.tabs.length > 0);
   const rightCollapsed = Boolean(layout.rightCollapsed);
+  const rightAllowedInViewport = !drawerLayout && (!layout.canvasFullscreen || Boolean(layout.canvasFullscreenRightPeek));
   const rightRestoreTooltip = `展开分屏${layout.activeRightTab?.title ? ` · ${layout.activeRightTab.title}` : ''}${layout.rightPane?.tabs?.length > 1 ? ` (${layout.rightPane.tabs.length})` : ''}`;
   return (
     <div
       className="workspace"
       data-canvas-fullscreen={layout.canvasFullscreen ? 'true' : undefined}
-      data-right-open={!drawerLayout && layout.rightOpen ? 'true' : undefined}
-      data-right-collapsed={!drawerLayout && rightCollapsed ? 'true' : undefined}
-      data-right-fullscreen={!drawerLayout && layout.rightOpen && layout.rightPane.fullscreen ? 'true' : undefined}
+      data-right-open={rightAllowedInViewport && layout.rightOpen ? 'true' : undefined}
+      data-right-collapsed={!drawerLayout && !layout.canvasFullscreen && rightCollapsed ? 'true' : undefined}
+      data-right-fullscreen={rightAllowedInViewport && layout.rightOpen && layout.rightPane.fullscreen ? 'true' : undefined}
       data-drawer={drawerLayout ? 'true' : undefined}
       data-testid="workspace-root"
       style={/** @type {import('react').CSSProperties} */ ({ '--workspace-left-width': leftWidthCssVar })}
@@ -162,8 +163,8 @@ export function WorkspaceShell({
             className="canvas-scene-slot workspace-canvas-stage"
             id="workspace-panel-canvas"
             aria-label="画布"
-            data-hidden-by-right-fullscreen={!drawerLayout && layout.rightOpen && layout.rightPane.fullscreen ? 'true' : undefined}
-            inert={(!drawerLayout && layout.rightOpen && layout.rightPane.fullscreen) || undefined}
+            data-hidden-by-right-fullscreen={rightAllowedInViewport && layout.rightOpen && layout.rightPane.fullscreen ? 'true' : undefined}
+            inert={(rightAllowedInViewport && layout.rightOpen && layout.rightPane.fullscreen) || undefined}
           >
             {children}
           </section>
@@ -182,7 +183,7 @@ export function WorkspaceShell({
               </Tooltip>
             </div>
           )}
-          {!drawerLayout && !layout.canvasFullscreen && rightHasTabs && (
+          {rightAllowedInViewport && rightHasTabs && (
             <WorkspaceRightPane
               tabs={layout.rightPane.tabs}
               activeTabId={layout.rightPane.activeTabId}

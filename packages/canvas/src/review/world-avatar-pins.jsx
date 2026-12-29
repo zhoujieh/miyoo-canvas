@@ -6,7 +6,7 @@ import { Tooltip } from '../ui/controls';
 import { MiyooAvatar } from '../ui/miyoo-avatar';
 import { MiyooStatusRing } from '../ui/miyoo-status-ring';
 import { usePinLanding, useReducedMotion } from '../ui/motion';
-import { measureSceneNavItemRect, projectWorldPointToScreen } from '../agents/companion-anchor-dom.mjs';
+import { projectWorldPointToScreen } from '../agents/companion-anchor-dom.mjs';
 import { clearDeletedStylePreview } from '../inspector/draft-playback.mjs';
 import { resolveAuthorIdentity } from './review-author.mjs';
 import { ReviewAvatar } from './review-author-popover';
@@ -25,13 +25,6 @@ function escapeAttr(/** @type {any} */ value) {
   return typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
     ? CSS.escape(str)
     : str.replace(/"/g, '\\"');
-}
-
-function isSceneLevelPin(/** @type {any} */ pin) {
-  return Boolean(
-    pin?.targetType === 'scene'
-    || pin?.items?.some?.((/** @type {any} */ item) => item?.targetType === 'scene'),
-  );
 }
 
 /**
@@ -116,42 +109,15 @@ export function createEventDrivenPinScheduler(/** @type {any} */ measure, /** @t
 }
 
 /**
- * 场景级需求（`targetType: 'scene', point: null`）兜底屏幕坐标解析：
- * 优先贴左侧场景菜单当前项右缘外侧，左侧栏折叠时回退画布左上安全区（绝不抢占画板右下角）。
- */
-function resolveSceneDockScreenPoint(/** @type {any} */ pin, /** @type {any} */ area, /** @type {any} */ doc, /** @type {any} */ { planeRect = null } = {}) {
-  if (!pin?.sceneId || String(pin.sceneId).startsWith(':')) return null; const navRect = measureSceneNavItemRect(pin.sceneId, doc);
-  if (navRect) {
-    const panel = doc?.querySelector?.('#desktop-scenes:not([inert]):not([hidden])')
-      ?? doc?.querySelector?.('.desktop-panel--left:not([inert]):not([hidden])')
-      ?? null;
-    const panelRect = panel?.getBoundingClientRect?.();
-    const anchorRight = (panelRect && panelRect.width > 0 && Number.isFinite(panelRect.right))
-      ? Math.max(panelRect.right, navRect.right)
-      : navRect.right;
-    return {
-      x: Math.round(anchorRight + 22),
-      y: Math.round(navRect.top + navRect.height / 2),
-      anchorVisible: true,
-    };
-  }
-  const rect = planeRect ?? area?.getBoundingClientRect?.();
-  if (rect && rect.width > 0 && rect.height > 0) {
-    return { x: Math.round((rect.left ?? 0) + 32), y: Math.round((rect.top ?? 0) + 72), anchorVisible: true };
-  }
-  return null;
-}
-
-/**
  * 统一头像钉屏幕投影：优先走 `canvasAnchorStore + canvasCameraStore` 纯代数投影，
- * 场景级停靠钉走左栏/安全区兜底，未同步 Store 时向下兼容单测模拟 DOM。
+ * 未同步 Store 时向下兼容单测模拟 DOM。
  */
 /** @public */
 export function projectUnifiedPinToScreen(
   /** @type {any} */ pin,
   /** @type {any} */ area,
   /** @type {any} */ bridges,
-  doc = typeof document !== 'undefined' ? document : null,
+  _doc = typeof document !== 'undefined' ? document : null,
   /** @type {any} */ { anchorStore = canvasAnchorStore, cameraStore = canvasCameraStore, planeRect = null } = {},
 ) {
   if (!pin) return null;
@@ -168,10 +134,6 @@ export function projectUnifiedPinToScreen(
   if (pin.placement === PIN_PLACEMENTS.CANVAS) {
     const pt = projectWorldPointToScreen(pin.worldPoint ?? pin.point, area);
     return pt ? { x: pt.x, y: pt.y, anchorVisible: true } : null;
-  }
-
-  if (pin.placement === PIN_PLACEMENTS.BOARD && isSceneLevelPin(pin)) {
-    return resolveSceneDockScreenPoint(pin, area, doc, { anchorStore, camera, planeRect: resolvedPlaneRect });
   }
 
   if (!area || !pin.sceneId) return null;
@@ -201,12 +163,8 @@ export function computeWorldPinEntries(/** @type {any} */ {
   bridges = null,
   settledZoom = 1,
   activePinId = null,
-  planeRect = null,
-  camera = null,
-  doc = typeof document !== 'undefined' ? document : null,
 } = {}) {
   const worldCandidates = [];
-  const planeCandidates = [];
   const planeDocked = new Map();
   const safeZoom = Number.isFinite(settledZoom) && settledZoom > 0 ? settledZoom : 1;
 
@@ -229,25 +187,6 @@ export function computeWorldPinEntries(/** @type {any} */ {
         x: record.wx * safeZoom + (record.ox ?? 0),
         y: record.wy * safeZoom + (record.oy ?? 0),
       });
-      continue;
-    }
-    if (pin.placement === PIN_PLACEMENTS.BOARD && isSceneLevelPin(pin)) {
-      const dockPt = resolveSceneDockScreenPoint(pin, null, doc, { anchorStore, camera, planeRect });
-      if (dockPt) {
-        const ox = dockPt.x - (planeRect?.left ?? 0);
-        const oy = dockPt.y - (planeRect?.top ?? 0);
-        planeDocked.set(pin.id, { ox, oy, anchorVisible: true });
-        planeCandidates.push({
-          id: pin.id,
-          pin,
-          space: 'plane',
-          wx: 0,
-          wy: 0,
-          ox,
-          oy,
-          anchorVisible: true,
-        });
-      }
     }
   }
 
@@ -274,7 +213,6 @@ export function computeWorldPinEntries(/** @type {any} */ {
     entries = visibleWorld.map(item => ({ id: item.id, pin: item.pin, space: 'world', wx: item.wx, wy: item.wy, ox: item.baseOx, oy: item.baseOy, anchorVisible: item.anchorVisible }));
   }
   if (offscreenEntries.length) entries.push(...offscreenEntries);
-  if (planeCandidates.length) entries.push(...planeCandidates);
   return { entries, avoidOffsets, planeDocked };
 }
 
