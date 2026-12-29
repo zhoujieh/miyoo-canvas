@@ -149,3 +149,43 @@ test('requirement-board: 指标快照规整、原型污染键过滤与幂等更�
 
   assert.deepEqual(normalizeMetricsSnapshotsDoc(null), { schemaVersion: 1, updatedAt: null, snapshots: [] });
 });
+
+test('requirement-board: overview.markdown 自由正文、上限截断、合并保留与 KPI priority 规整', () => {
+  const md = '# 需求说明\n\n## 背景与目标\n- 缩短下单路径\n\n```js\nconsole.log(1);\n```';
+  const valid = validateRequirementBoard({
+    title: 'Markdown 看板',
+    overview: {
+      markdown: md,
+      scopeItems: [{ id: 's1', title: '结算页', linkedSceneId: 'checkout', linkedBoardId: 'main' }],
+    },
+  }, { now: () => '2026-12-28T00:00:00.000Z' });
+  assert.equal(valid.ok, true);
+  assert.equal(valid.data.overview.markdown, md);
+  assert.equal(valid.data.overview.scopeItems[0].linkedBoardId, 'main');
+
+  const merged = mergeRequirementBoard(valid.data, { stage: 'dev', overview: { summary: '补充摘要' } });
+  assert.equal(merged.overview.markdown, md);
+  assert.equal(merged.overview.summary, '补充摘要');
+
+  const overLimit = normalizeRequirementBoard({
+    title: '超长正文',
+    overview: { markdown: 'x'.repeat(65000) },
+  });
+  assert.equal(overLimit.overview.markdown.length, 64000);
+
+  const snap = upsertMetricsSnapshotInDoc(null, {
+    id: 'prio-snap',
+    label: '优先级快照',
+    phase: 'post-launch',
+    kpis: [
+      { id: 'k-low', label: '次要', currentValue: 10, priority: 3 },
+      { id: 'k-high', label: '核心', currentValue: 20, priority: 1 },
+      { id: 'k-none', label: '默认', currentValue: 30, priority: 'invalid' },
+    ],
+    charts: [],
+  }, { now: () => '2026-12-28T01:00:00.000Z' });
+  assert.equal(snap.ok, true);
+  assert.equal(snap.data.snapshots[0].kpis[0].priority, 3);
+  assert.equal(snap.data.snapshots[0].kpis[1].priority, 1);
+  assert.equal(snap.data.snapshots[0].kpis[2].priority, undefined);
+});
