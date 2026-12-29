@@ -10,6 +10,7 @@ import {
   findSystemNode,
   isBuiltinExampleProject,
   samePath,
+  stopRunningServer,
 } from '@miyoo/server/control';
 import { diagnoseSurfaceEnvironment } from '@miyoo/server/surface-doctor';
 import { miyooHome, resolveProjectLocation } from '@miyoo/server/project-location';
@@ -34,6 +35,11 @@ import {
   resolvePluginRoot,
 } from './runtime-dropper.mjs';
 import {
+  buildPanelStatePayload,
+  fetchPendingChangesCount,
+  normalizeProjectSlug,
+} from './panel-state-helper.mjs';
+import {
   createServerController,
   readActiveWorkspace,
   resolveInitialTarget,
@@ -41,8 +47,11 @@ import {
 } from './server-controller.mjs';
 
 export {
+  buildPanelStatePayload,
   createServerController,
   ensureRuntimeDropped,
+  fetchPendingChangesCount,
+  normalizeProjectSlug,
   parseTempRuntimeOwnerPid,
   resolveInitialTarget,
   resolvePluginRoot,
@@ -185,28 +194,27 @@ export default async function activate(orca) {
       hasUpdate: Boolean(remoteState.hasUpdate),
     });
     const activeUpdating = updateInFlight || receipt?.status === 'running';
-    return {
+    const activeSlug = status?.ok ? normalizeProjectSlug(status?.slug) : null;
+    const pendingChangesCount = activeSlug
+      ? await fetchPendingChangesCount(CANVAS_ORIGIN, activeSlug, { timeoutMs: 1200 })
+      : null;
+    return buildPanelStatePayload({
+      status,
+      port: SERVER_PORT,
+      origin: CANVAS_ORIGIN,
       currentVersion: RUNTIME_VERSION,
       pluginKey: process.env.ORCA_PLUGIN_KEY?.trim() || pluginInfoCache?.pluginKey || DEFAULT_PLUGIN_KEY,
       isDev: Boolean(pluginInfoCache?.isDev),
-      server: {
-        ok: Boolean(status?.ok),
-        port: SERVER_PORT,
-        origin: CANVAS_ORIGIN,
-        version: status?.version ?? null,
-        projectDir: status?.projectDir ?? null,
-        projectName: status?.projectDir ? path.basename(status.projectDir) : null,
-        projects: Array.isArray(status?.projects) ? status.projects : [],
-      },
-      remote: { ...remoteState },
+      remoteState,
       updating: activeUpdating,
       receipt,
+      pendingChangesCount,
       changelog: {
         current: changelogData.current,
         history: changelogData.history,
         remote: remoteState.notes ? categorizeReleaseNotes(remoteState.notes) : null,
       },
-    };
+    });
   }
 
   /**
@@ -406,6 +414,102 @@ export default async function activate(orca) {
 
     orca.panels.handle('miyoo.openOrcaTab', async () => openCanvasInOrcaTab());
     orca.panels.handle('miyoo.openSystem', async () => openCanvasInSystemBrowser());
+    orca.panels.handle('miyoo.openProject', async (/** @type {{ slug?: unknown, projectDir?: unknown, target?: unknown } | undefined} */ input) => {
+      const target = input?.target === 'system' ? 'system' : 'orca';
+      const prep = await ensureServerForOpen({ origin: CANVAS_ORIGIN, fetchStatus: fetchServerStatus, controller });
+      if (!prep.ok) {
+        return { ok: false, error: prep.error, origin: CANVAS_ORIGIN, target };
+      }
+      const status = prep.status ?? await fetchServerStatus(CANVAS_ORIGIN);
+      const projects = Array.isArray(status?.projects) ? status.projects : [];
+      const requestedSlug = normalizeProjectSlug(input?.slug);
+      const requestedDir = typeof input?.projectDir === 'string' && input.projectDir.trim()
+        ? input.projectDir.trim()
+        : null;
+
+      /** @type {string | null} */
+      let resolvedSlug = null;
+      if (requestedSlug) {
+        const matched = projects.find((/** @type {any} */ item) => normalizeProjectSlug(item?.slug) === requestedSlug);
+        resolvedSlug = matched?.slug ? normalizeProjectSlug(matched.slug) : requestedSlug;
+      } else if (requestedDir) {
+        for (const item of projects) {
+          if (item?.slug && item?.projectDir && await samePath(item.projectDir, requestedDir)) {
+            resolvedSlug = normalizeProjectSlug(item.slug);
+            break;
+          }
+        }
+      }
+
+      const workspace = await readActiveWorkspace(orca);
+      const targetUrl = resolvedSlug
+        ? `${CANVAS_ORIGIN}/${encodeURIComponent(resolvedSlug)}/`
+        : await resolveOpenUrl(workspace);
+
+      if (target === 'system') {
+        const result = await openSystemUrl(targetUrl);
+        if (!result?.ok) {
+          return {
+            ok: false,
+            error: extractCliError(result, '无法唤起系统浏览器打开画布'),
+            origin: CANVAS_ORIGIN,
+            url: targetUrl,
+            slug: resolvedSlug,
+            target,
+            result,
+          };
+        }
+        return { ok: true, origin: CANVAS_ORIGIN, url: targetUrl, slug: resolvedSlug, target, result };
+      }
+
+      const selector = workspace?.workspaceId || 'active';
+      const res = await runOrcaCli(['tab', 'create', '--url', targetUrl, '--worktree', selector, '--focus', '--json']);
+      if (!res.ok) {
+        return {
+          ok: false,
+          error: extractCliError(res, '在 Orca 中打开画布标签页失败'),
+          origin: CANVAS_ORIGIN,
+          url: targetUrl,
+          slug: resolvedSlug,
+          target,
+          workspace,
+          attempts: res.attempts,
+        };
+      }
+      return { ok: true, origin: CANVAS_ORIGIN, url: targetUrl, slug: resolvedSlug, target, workspace, attempts: res.attempts };
+    });
+
+    orca.panels.handle('miyoo.restartServer', async () => {
+      try {
+        await stopRunningServer({
+          origin: CANVAS_ORIGIN,
+          port: SERVER_PORT,
+          miyooHomeDir: miyooHome(undefined),
+        });
+        const started = await controller.ensureServerRunning();
+        const status = await controller.refreshStatusBar();
+        if (started?.action === 'skipped' || !status?.ok) {
+          return {
+            ok: false,
+            error: '重启本地画布服务失败：未找到可用的画布项目或内置启动示例',
+            state: await buildPanelState(status),
+          };
+        }
+        const state = await buildPanelState(status);
+        await notifyPanelState(status);
+        return { ok: true, state };
+      } catch (error) {
+        const status = await fetchServerStatus(CANVAS_ORIGIN).catch((/** @type {unknown} */ statusError) => {
+          logPluginError('重启失败后回读画布服务状态失败', statusError);
+          return null;
+        });
+        return {
+          ok: false,
+          error: `重启本地画布服务失败：${formatErrorMessage(error)}`,
+          state: await buildPanelState(status),
+        };
+      }
+    });
     orca.panels.handle('miyoo.copyText', async (/** @type {{ text?: unknown } | undefined} */ input) => {
       const text = typeof input?.text === 'string' ? input.text : '';
       return writeClipboardText(text);
