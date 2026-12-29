@@ -209,6 +209,7 @@ function selectUnifiedRoutePlan(/** @type {any} */ source, /** @type {any} */ ta
   const sameRawVertBand = rawVertGap >= 0 && xOverlap > 0;
   const isDiagonal = !sameHorizBand && !sameVertBand && horizGap >= 0 && vertGap >= 0;
   const horizAligned = Math.abs((source.y + source.h / 2) - (target.y + target.h / 2)) < 4;
+  const effectiveAlign = alignParallel || Boolean(elemRect);
 
   const leadCache = new Map();
   const getSourceEndpoint = (/** @type {any} */ sSide, /** @type {any} */ outerTurnDir = null) => {
@@ -274,7 +275,7 @@ function selectUnifiedRoutePlan(/** @type {any} */ source, /** @type {any} */ ta
     const srcInfo = getSourceEndpoint(sSide);
     const start = srcInfo.start;
     const end = defaultPortCoord(target, tSide, null);
-    const canAlign = alignParallel && (() => {
+    const canAlign = effectiveAlign && (() => {
       const { minPos, maxPos } = edgeSafeSpan(target, true);
       if (start.y < minPos || start.y > maxPos) return false;
       return !segmentHitsSpatialIndex(ctx.index, start, point(end.x, start.y), CLEARANCE, excludeIds);
@@ -322,7 +323,7 @@ function selectUnifiedRoutePlan(/** @type {any} */ source, /** @type {any} */ ta
     const srcInfo = getSourceEndpoint(sSide);
     const start = srcInfo.start;
     const end = defaultPortCoord(target, tSide, null);
-    const canAlign = alignParallel && (() => {
+    const canAlign = effectiveAlign && (() => {
       const { minPos, maxPos } = edgeSafeSpan(target, false);
       if (start.x < minPos || start.x > maxPos) return false;
       return !segmentHitsSpatialIndex(ctx.index, start, point(start.x, end.y), CLEARANCE, excludeIds);

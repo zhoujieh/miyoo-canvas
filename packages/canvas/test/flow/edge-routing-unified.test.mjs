@@ -600,3 +600,130 @@ test('[回归 #317] shop277 拖拽 4 号板逼近分支板（进 44px 标题带 
     assert.ok(r.route.length < 1500, `moving=${moving} 轻微重叠路径长度不应暴涨，实际 ${r.route.length.toFixed(1)}`);
   }
 });
+
+test('[回归 #336] 带元素锚点拖动画板零跳边（水平极左下角锚点 & 垂直逼近 28px 标题带）', () => {
+  // 1) 水平相邻 + 极左下角锚点
+  const left = board('h-left-336', 0, 0, 390, 844);
+  const right = board('h-right-336', 550, 0, 390, 844);
+  const hEdges = [{ id: 'e-h-336', from: left.id, to: right.id }];
+  const hAnchors = new Map([
+    ['e-h-336', { status: 'resolved', rect: { x: 16, y: 740, w: 28, h: 28 }, viewport: { w: 390, h: 844 } }],
+  ]);
+  const [hStatic] = routeAllEdges([left, right], hEdges, hAnchors, { moving: false });
+  const [hMoving] = routeAllEdges([left, right], hEdges, hAnchors, { moving: true });
+  assert.equal(hStatic.sourceSide, 'right');
+  assert.equal(hStatic.targetSide, 'left');
+  assert.equal(hStatic.routePattern, 'straight-h');
+  assert.equal(hMoving.sourceSide, hStatic.sourceSide, '水平拖动不得跳边改变 sourceSide');
+  assert.equal(hMoving.targetSide, hStatic.targetSide, '水平拖动不得跳边改变 targetSide');
+  assert.equal(hMoving.corridor, hStatic.corridor, '水平拖动不得跳边改变 corridor');
+  assert.equal(hMoving.routePattern, hStatic.routePattern, '水平拖动不得跳边改变 routePattern');
+
+  // 2) 垂直相邻（逼近 28px 标题带内）+ 底层宽板 + 元素锚点
+  const b4 = board('b4-336', 1550, 52, 390, 844);
+  const b4sub = board('b4sub-336', 1550, 924, 390, 844);
+  const wide = board('wide-336', 1000, 1932, 1280, 800);
+  const vEdges = [{ id: 'e-v-336', from: b4.id, to: b4sub.id }];
+  const vAnchors = new Map([
+    ['e-v-336', { status: 'resolved', rect: { x: 280, y: 290, w: 22, h: 22 }, viewport: { w: 390, h: 844 } }],
+  ]);
+  const [vStatic] = routeAllEdges([b4, b4sub, wide], vEdges, vAnchors, { moving: false });
+  const [vMoving] = routeAllEdges([b4, b4sub, wide], vEdges, vAnchors, { moving: true });
+  assert.equal(vStatic.sourceSide, 'bottom');
+  assert.equal(vStatic.targetSide, 'top');
+  assert.equal(vStatic.routePattern, 'straight-v');
+  assert.equal(vMoving.sourceSide, vStatic.sourceSide, '垂直拖动不得跳边改变 sourceSide');
+  assert.equal(vMoving.targetSide, vStatic.targetSide, '垂直拖动不得跳边改变 targetSide');
+  assert.equal(vMoving.corridor, vStatic.corridor, '垂直拖动不得跳边改变 corridor');
+  assert.equal(vMoving.routePattern, vStatic.routePattern, '垂直拖动不得跳边改变 routePattern');
+});
+
+test('[回归 #336] 跨板走廊目标端口就近夹紧（排间走廊、顶部走廊、垂直三排走廊）', () => {
+  // 1) 排间走廊：r0c1 -> r1c3
+  const r0c1 = board('r0c1-336', 550, 0, 390, 844);
+  const r0c2 = board('r0c2-336', 1100, 0, 390, 844);
+  const r1c1 = board('r1c1-336', 550, 1044, 390, 844);
+  const r1c2 = board('r1c2-336', 1100, 1044, 390, 844);
+  const r1c3 = board('r1c3-336', 1650, 1044, 390, 844);
+  const interBoards = [r0c1, r0c2, r1c1, r1c2, r1c3];
+  const interEdges = [{ id: 'e-inter-336', from: r0c1.id, to: r1c3.id }];
+  const [interStatic] = routeAllEdges(interBoards, interEdges, null, { moving: false });
+  const [interMoving] = routeAllEdges(interBoards, interEdges, null, { moving: true });
+  assert.equal(interStatic.corridor, 'inter');
+  assert.equal(interStatic.targetSide, 'left');
+  assert.ok(
+    interStatic.end.y < r1c3.y + r1c3.h * 0.35,
+    `排间走廊目标端口应就近落在上半安全区而非中点，实际 end.y=${interStatic.end.y} (top=${r1c3.y}, mid=${r1c3.y + r1c3.h / 2})`,
+  );
+  assertNoTitleBandCrossing(interStatic, interBoards);
+  assertClearOfObstacles(interStatic.route, [r0c2, r1c1, r1c2]);
+  assert.equal(interMoving.sourceSide, interStatic.sourceSide);
+  assert.equal(interMoving.targetSide, interStatic.targetSide);
+  assert.equal(interMoving.corridor, interStatic.corridor);
+  assert.equal(interMoving.routePattern, interStatic.routePattern);
+  assert.deepEqual(interMoving.start, interStatic.start);
+  assert.deepEqual(interMoving.end, interStatic.end);
+
+  // 2) 顶部走廊：a -> c 跨 mid
+  const a = board('top-a-336', 0, 200, 390, 844);
+  const mid = board('top-mid-336', 520, 200, 390, 844);
+  const c = board('top-c-336', 1040, 200, 390, 844);
+  const topAnchors = new Map([
+    ['e-top-336', { status: 'resolved', rect: { x: 20, y: 150, w: 140, h: 40 }, viewport: { w: 390, h: 844 } }],
+  ]);
+  const topBoards = [a, mid, c];
+  const topEdges = [{ id: 'e-top-336', from: a.id, to: c.id }];
+  const [topStatic] = routeAllEdges(topBoards, topEdges, topAnchors, { moving: false });
+  const [topMoving] = routeAllEdges(topBoards, topEdges, topAnchors, { moving: true });
+  assert.equal(topStatic.corridor, 'top');
+  assert.equal(topStatic.targetSide, 'left');
+  assert.ok(
+    topStatic.end.y < c.y + c.h * 0.35,
+    `顶部走廊目标端口应就近落在上半安全区而非中点，实际 end.y=${topStatic.end.y} (top=${c.y}, mid=${c.y + c.h / 2})`,
+  );
+  assertNoTitleBandCrossing(topStatic, topBoards);
+  assertClearOfObstacles(topStatic.route, [mid]);
+  assert.equal(topMoving.sourceSide, topStatic.sourceSide);
+  assert.equal(topMoving.targetSide, topStatic.targetSide);
+  assert.equal(topMoving.corridor, topStatic.corridor);
+  assert.equal(topMoving.routePattern, topStatic.routePattern);
+  assert.deepEqual(topMoving.start, topStatic.start);
+  assert.deepEqual(topMoving.end, topStatic.end);
+
+  // 3) 垂直三排走廊：r1 -> r3 与 r3 -> r1
+  const r1 = board('v3-r1-336', 0, 0, 390, 844);
+  const r2 = board('v3-r2-336', 0, 1000, 390, 844);
+  const r3 = board('v3-r3-336', 0, 2000, 390, 844);
+  const v3Boards = [r1, r2, r3];
+  const [downStatic] = routeAllEdges(v3Boards, [{ id: 'e-down-336', from: r1.id, to: r3.id }], null, { moving: false });
+  const [downMoving] = routeAllEdges(v3Boards, [{ id: 'e-down-336', from: r1.id, to: r3.id }], null, { moving: true });
+  assert.ok(downStatic.corridor === 'right' || downStatic.corridor === 'left');
+  assert.ok(
+    downStatic.end.y < r3.y + r3.h * 0.35,
+    `r1 -> r3 垂直走廊目标端口应就近落在上半安全区，实际 end.y=${downStatic.end.y} (top=${r3.y}, mid=${r3.y + r3.h / 2})`,
+  );
+  assertNoTitleBandCrossing(downStatic, v3Boards);
+  assertClearOfObstacles(downStatic.route, [r2]);
+  assert.equal(downMoving.sourceSide, downStatic.sourceSide);
+  assert.equal(downMoving.targetSide, downStatic.targetSide);
+  assert.equal(downMoving.corridor, downStatic.corridor);
+  assert.equal(downMoving.routePattern, downStatic.routePattern);
+  assert.deepEqual(downMoving.start, downStatic.start);
+  assert.deepEqual(downMoving.end, downStatic.end);
+
+  const [upStatic] = routeAllEdges(v3Boards, [{ id: 'e-up-336', from: r3.id, to: r1.id }], null, { moving: false });
+  const [upMoving] = routeAllEdges(v3Boards, [{ id: 'e-up-336', from: r3.id, to: r1.id }], null, { moving: true });
+  assert.ok(upStatic.corridor === 'right' || upStatic.corridor === 'left');
+  assert.ok(
+    upStatic.end.y > r1.y + r1.h * 0.65,
+    `r3 -> r1 垂直走廊目标端口应就近落在下半安全区，实际 end.y=${upStatic.end.y} (bot=${r1.y + r1.h}, mid=${r1.y + r1.h / 2})`,
+  );
+  assertNoTitleBandCrossing(upStatic, v3Boards);
+  assertClearOfObstacles(upStatic.route, [r2]);
+  assert.equal(upMoving.sourceSide, upStatic.sourceSide);
+  assert.equal(upMoving.targetSide, upStatic.targetSide);
+  assert.equal(upMoving.corridor, upStatic.corridor);
+  assert.equal(upMoving.routePattern, upStatic.routePattern);
+  assert.deepEqual(upMoving.start, upStatic.start);
+  assert.deepEqual(upMoving.end, upStatic.end);
+});
