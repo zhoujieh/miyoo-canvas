@@ -20,6 +20,52 @@ function stripTrailingZhPeriod(text: string): string {
 }
 
 const CURATED_RELEASES: Record<string, ChangelogRelease> = {
+  'v0.17.0': {
+    version: 'v0.17.0',
+    date: '2026-12-29',
+    headline: {
+      'zh-CN': '全仓强类型安全网、状态总线与手势重构、首屏拆包及快捷键拆分',
+      en: 'Full-repo strict typing, store/gesture refactor, code splitting & shortcut split',
+    },
+    entries: [
+      {
+        kind: 'fix',
+        title: { 'zh-CN': '全仓强类型与静态安全网', en: 'Full-repo strict typing & static gates' },
+        detail: {
+          'zh-CN': '五包全面启用严格类型检查、AST 零违例与死代码门禁',
+          en: 'Enabled strict type checking, zero-violation AST rules, and dead-code gates across all five packages',
+        },
+        ref: '#264',
+      },
+      {
+        kind: 'fix',
+        title: { 'zh-CN': '前端状态总线与手势重构', en: 'Workspace store & gesture state machine' },
+        detail: {
+          'zh-CN': '拔除工作区循环绑定，纯函数手势状态机大幅收敛复杂度',
+          en: 'Removed cyclic workspace bindings and replaced ad-hoc handlers with a pure gesture state machine',
+        },
+        ref: '#264',
+      },
+      {
+        kind: 'fix',
+        title: { 'zh-CN': '首屏极速拆包与样式清债', en: 'Entry bundle splitting & style debt cleanup' },
+        detail: {
+          'zh-CN': '首屏入口压降超九成，样式边界违例与源码脆测全部归零',
+          en: 'Cut initial entry bundle by over 90% and cleared style boundary violations and brittle source tests',
+        },
+        ref: '#265',
+      },
+      {
+        kind: 'fix',
+        title: { 'zh-CN': '全屏与连线显隐快捷键拆分', en: 'Split fullscreen & overlay shortcuts' },
+        detail: {
+          'zh-CN': 'Tab 专管画布全屏评审，Cmd+. 同步显隐连线与标注气泡',
+          en: 'Tab toggles fullscreen canvas review while Cmd+. toggles connectors and annotation bubbles together',
+        },
+        ref: '#281',
+      },
+    ],
+  },
   'v0.16.3': {
     version: 'v0.16.3',
     date: '2026-12-28',
