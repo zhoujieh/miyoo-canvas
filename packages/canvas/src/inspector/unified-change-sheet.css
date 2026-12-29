@@ -199,6 +199,11 @@
   justify-content: flex-end;
 }
 
+.change-sheet-popover--embedded {
+  container-type: inline-size;
+  container-name: change-sheet;
+}
+
 .change-sheet-popover--embedded .change-sheet-scroll-inner {
   padding-block-start: var(--spacing-sm);
 }
@@ -601,3 +606,29 @@
 .change-sheet-popover .ui-segmented { flex: none; }
 .change-sheet-scroll-inner > *, .change-sheet-list > * { flex: none; min-inline-size: 0; }
 .change-sheet-row-body code { white-space: normal; overflow-wrap: anywhere; }
+
+@container change-sheet (min-width: 720px) {
+  .change-sheet-header--embedded,
+  .change-sheet-extra-inner,
+  .change-sheet-scroll-inner {
+    box-sizing: border-box;
+    inline-size: 100%;
+    max-inline-size: calc(760px + 2 * var(--spacing-xl));
+    margin-inline: auto;
+    padding-inline: var(--spacing-xl);
+  }
+
+  .change-sheet-footer {
+    padding-inline: var(--spacing-xl);
+    align-items: center;
+  }
+
+  .change-sheet-footer > .change-sheet-dispatch-bar,
+  .change-sheet-footer > .change-sheet-footer-actions,
+  .change-sheet-footer > [role="status"],
+  .change-sheet-footer > .ui-button {
+    inline-size: 100%;
+    max-inline-size: 760px;
+    margin-inline: auto;
+  }
+}
