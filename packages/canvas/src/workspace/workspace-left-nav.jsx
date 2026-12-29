@@ -276,6 +276,20 @@ export function ProjectIconBadge({ title = '', projectIcon = null } = {}) {
 }
 
 /**
+ * 左侧栏左上角项目图标锚点：本地可点回全部项目列表，公网评审保持静态不可点。
+ * @param {{ title?: string, projectIcon?: any, collapsed?: boolean, isPublicReview?: boolean }} props
+ */
+function ProjectAnchor({ title = '', projectIcon = null, collapsed = false, isPublicReview = false }) {
+  const badge = <ProjectIconBadge title={title} projectIcon={projectIcon} />;
+  if (isPublicReview) return <span className="workspace-left-project-anchor" title={title} aria-label={title}>{badge}</span>;
+  return (
+    <Tooltip content="全部项目" placement={collapsed ? 'after' : 'below'} alignment="start" hasHoverIndication={false}>
+      <a href="/" className="workspace-left-project-anchor" data-testid="left-nav-project-home-link" aria-label="返回全部项目列表">{badge}</a>
+    </Tooltip>
+  );
+}
+
+/**
  * 上块左栏固定贴边导航
  * @param {any} props
  */
@@ -355,9 +369,7 @@ export function WorkspaceLeftNav({
       data-collapsed={collapsed ? 'true' : undefined}
       data-testid="left-nav-header"
     >
-      <span className="workspace-left-project-anchor" title={title} aria-label={title}>
-        <ProjectIconBadge title={title} projectIcon={projectIcon} />
-      </span>
+      <ProjectAnchor title={title} projectIcon={projectIcon} collapsed={collapsed} isPublicReview={isPublicReview} />
       <span
         className="workspace-left-header-title"
         title={title}
