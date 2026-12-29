@@ -16,7 +16,7 @@
     "packages/server/test/public-review-auth.test.mjs": 806,
     "packages/server/test/public-review-security.test.mjs": 1302,
     "packages/server/test/scenarios.test.mjs": 936,
-    "packages/server/test/voice-summarize.test.mjs": 849
+    "packages/server/test/voice-summarize.test.mjs": 841
   },
   "sourceReadTests": []
 }

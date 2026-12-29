@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, us
 import { Button, LibraryEmptyState } from '../ui/controls';
 import { ChatLayout } from '../ui/rich-controls';
 import { Glyph } from '../ui/icons';
-import { shouldAutoPauseOnKeyDown } from '../review/voice-companion-model.mjs';
+import { useInlineVoiceField } from '../review/use-inline-voice-field.mjs';
 import { CAPSULE_SINGLE_LINE_HEIGHT, useComposerMultiline } from '../ui/companion-composer';
 import { isImeComposingKeyEvent } from '../review/annotation-input';
 import { AnimatePresence } from '../ui/motion';
@@ -56,6 +56,7 @@ export function CompanionSessionCard(/** @type {any} */ {
   storage = null,
   canCollaborateAgent = true,
   voice = null,
+  captureIdPrefix = 'companion:followup:',
   voiceVisible = false,
   voicePhase = 'idle',
   voiceElapsedMs = 0,
@@ -145,14 +146,10 @@ export function CompanionSessionCard(/** @type {any} */ {
     });
   }, [promptVoiceResult, onChangeFollowUpText]);
 
-  useEffect(() => {
-    if (!voice?.inlineVoiceEnabled || !voice?.live?.isListening) return;
-    const synced = voice.live.finalText;
-    if (typeof synced === 'string' && synced !== ui.followUpText && !voice.live.hasDraft) {
-      dispatchUi({ type: 'SET_FOLLOW_UP_TEXT', value: synced });
-      onChangeFollowUpText?.(synced);
-    }
-  }, [voice?.inlineVoiceEnabled, voice?.live?.isListening, voice?.live?.finalText, voice?.live?.hasDraft, ui.followUpText, onChangeFollowUpText]);
+  const voiceField = useInlineVoiceField({
+    voice, captureIdPrefix, targetKind: 'prompt', sceneTabId: sceneId,
+    text: ui.followUpText, onChangeText: updateFollowUpText, legacyVoicePhase: voicePhase,
+  });
 
   const sceneTurnIds = useMemo(() => new Set(turns.map((/** @type {any} */ t) => t?.turnId).filter(Boolean)), [turns]);
   const visibleAsks = useMemo(
@@ -211,10 +208,10 @@ export function CompanionSessionCard(/** @type {any} */ {
   const handleVerifyItemWithHide = useCallback((/** @type {any} */ item) => runItemActionWithHide(item, onVerifyItem), [runItemActionWithHide, onVerifyItem]);
   const handleDismissItemWithHide = useCallback((/** @type {any} */ item) => runItemActionWithHide(item, onDismissItem), [runItemActionWithHide, onDismissItem]);
 
-  const isInlineVoice = Boolean(voice?.inlineVoiceEnabled);
-  const isInlineListening = Boolean(isInlineVoice && voicePhase === 'recording');
-  const displayFollowUpText = isInlineListening && voice?.live?.hasDraft ? voice.live.combinedText : ui.followUpText;
-  const hasVoiceTrigger = Boolean(voiceVisible && onToggleVoice && (isInlineVoice || voicePhase !== 'recording'));
+  const isInlineVoice = voiceField.isInlineVoice;
+  const isInlineListening = voiceField.isListening;
+  const displayFollowUpText = voiceField.displayText;
+  const hasVoiceTrigger = Boolean(voiceVisible && onToggleVoice && (isInlineVoice || voiceField.voicePhase !== 'recording'));
   useComposerMultiline({ inputRef, text: displayFollowUpText, singleLineBudgetPx: hasVoiceTrigger ? 256 : 288, singleLineHeight: CAPSULE_SINGLE_LINE_HEIGHT, maxHeight: COMPOSER_MAX_HEIGHT, resetKey: initialFollowUpKey });
 
   const hasPendingStyles = Array.isArray(pendingStyleItemIds) && pendingStyleItemIds.length > 0;
@@ -226,7 +223,7 @@ export function CompanionSessionCard(/** @type {any} */ {
 
   const handleSend = async (submittedValue = displayFollowUpText) => {
     const trimmed = String(submittedValue ?? displayFollowUpText ?? '').trim();
-    if ((!trimmed && !hasPendingStyles && !isInlineListening) || ui.sending || !onSendFollowUp) return;
+    if ((!trimmed && !hasPendingStyles && !isInlineListening && !voiceField.hasContent) || ui.sending || !onSendFollowUp) return;
     dispatchUi({ type: 'SET_FIELD', key: 'sending', value: true });
     try {
       let targetAgentId = activeBotTarget?.agentId ?? null;
@@ -236,7 +233,9 @@ export function CompanionSessionCard(/** @type {any} */ {
         targetAgentId = launched.agentId;
         dispatchUi({ type: 'LAUNCH_SUCCEEDED', clearPending: true });
       }
-      const ok = await onSendFollowUp(trimmed, targetAgentId ? { targetAgentId } : undefined);
+      const finalized = await voiceField.finalizeBeforeSubmit(trimmed);
+      if (!finalized && !hasPendingStyles) return;
+      const ok = await onSendFollowUp(finalized, targetAgentId ? { targetAgentId } : undefined);
       if (ok !== false) {
         dispatchUi({ type: 'SET_FOLLOW_UP_TEXT', value: '' });
         inputCaretChange?.(0, '');
@@ -256,7 +255,7 @@ export function CompanionSessionCard(/** @type {any} */ {
   const handleInputKeyDown = (/** @type {any} */ event) => {
     if (isImeComposingKeyEvent(event)) return;
     if (!hasCustomSlashSlot && slash.handleKeyDown(event)) return;
-    if (isInlineListening && shouldAutoPauseOnKeyDown(event)) voice?.pauseForManualEdit?.(event.currentTarget?.value ?? displayFollowUpText, event.currentTarget?.selectionStart ?? null);
+    voiceField.editorHandlers.onKeyDown(event);
     onInputKeyDown?.(event);
     if (event.defaultPrevented) return;
     if (event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
@@ -304,7 +303,7 @@ export function CompanionSessionCard(/** @type {any} */ {
       sceneId, sceneTitle, storage, onlineBotCount,
       onSelectBot: handleSelectBot, onSelectSession, onCreateSession,
       hasVoiceTrigger, isInlineVoice, isInlineListening,
-      voice, voicePhase, voiceElapsedMs, onToggleVoice,
+      voice, voiceField, voicePhase: voiceField.voicePhase, voiceElapsedMs, onToggleVoice,
       displayFollowUpText, hasPendingStyles, hasStyleContext,
       hasCustomSlashSlot, slash, inputCaretChange,
       emitCaretChange, updateFollowUpText,

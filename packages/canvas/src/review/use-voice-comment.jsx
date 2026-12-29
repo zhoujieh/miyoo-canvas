@@ -411,36 +411,18 @@ export function useVoiceComment(/** @type {any} */ {
     onOutside: () => dispatch({ type: 'COLLAPSE' }),
   });
   useEffect(() => {
-    if (!voiceExpandedActive || state.targetKind === 'prompt') return undefined;
-    const onWheel = (/** @type {any} */ event) => {
-      if (event.target?.closest?.('#workspace-panel-canvas')) dispatch({ type: 'COLLAPSE' });
-    };
+    if (!voiceExpandedActive || state.targetKind === 'prompt' || inlineLiveSnapshot.backend !== 'idle') return undefined;
+    const onWheel = (/** @type {any} */ event) => { if (event.target?.closest?.('#workspace-panel-canvas')) dispatch({ type: 'COLLAPSE' }); };
     window.addEventListener('wheel', onWheel, { passive: true, capture: true });
-    return () => {
-      window.removeEventListener('wheel', onWheel, true);
-    };
-  }, [voiceExpandedActive, state.targetKind]);
-
-  const startCaptureSession = useCallback(async (/** @type {any} */ {
-    id,
-    targetKind = 'new',
-    replyNoteId = null,
-    anchor = null,
-    draftText = '',
-    sceneTabId = currentSceneTabId,
-    insertOffset = null,
-    inlineMode = false,
-  }) => {
-    // 全画布全局互斥：已有进行中的录音/提炼时，不覆盖原会话
+    return () => { window.removeEventListener('wheel', onWheel, true); };
+  }, [voiceExpandedActive, state.targetKind, inlineLiveSnapshot.backend]);
+  const startCaptureSession = useCallback(async (/** @type {any} */ { id, targetKind = 'new', replyNoteId = null, anchor = null, draftText = '', sceneTabId = currentSceneTabId, insertOffset = null, inlineMode = true }) => {
     if (stateRef.current.phase !== 'idle') {
-      if (stateRef.current.phase === 'recording') {
-        if (stateRef.current.expanded) dispatch({ type: 'COLLAPSE' });
-        else dispatch({ type: 'EXPAND' });
-      }
+      if (stateRef.current.phase === 'recording') dispatch({ type: stateRef.current.expanded ? 'COLLAPSE' : 'EXPAND' });
       statusRef.current?.('已有进行中的语音评论');
       return { ok: false, busy: true };
     }
-    if (targetKind === 'prompt' && serverMode !== 'public-review' && inlineMode !== false) {
+    if (serverMode !== 'public-review' && inlineMode !== false && (targetKind === 'prompt' || targetKind === 'new' || targetKind === 'reply')) {
       const started = await startInlinePromptCapture({ id, targetKind, replyNoteId, sceneTabId, anchor, draftText, insertOffset });
       if (started?.ok) return started;
     }
@@ -616,8 +598,9 @@ export function useVoiceComment(/** @type {any} */ {
 
   const inlineLiveView = useMemo(() => ({
     ...inlineLiveSnapshot,
-    isListening: state.phase === 'recording' && state.targetKind === 'prompt',
-  }), [inlineLiveSnapshot, state.phase, state.targetKind]);
+    captureId: state.phase === 'recording' ? (state.id ?? inlineLiveSnapshot.captureId) : inlineLiveSnapshot.captureId,
+    isListening: state.phase === 'recording' && inlineLiveSnapshot.backend !== 'idle',
+  }), [inlineLiveSnapshot, state.phase, state.id]);
 
   return {
     state,

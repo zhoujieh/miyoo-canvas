@@ -591,16 +591,8 @@ test('[业务] voice-summarize：多级自动发现优先级、Gemini 路径补�
   assert.equal(resolveServerVoiceConfig({ env: {}, miyooHomeDir: symHome }).source, 'none');
 });
 
-test('[鉴权] voice-summarize：服务端放行内网网关但仍拦 selfPort/3xx 且 /api/canvas 零明文泄露（#186）', async t => {
-  // 1. validateAndPinVoiceEndpoint：isCustom: true 仍 403 拦私网/非 HTTPS；isCustom: false 放行内网但拦 selfPort
-  await assert.rejects(
-    validateAndPinVoiceEndpoint('http://10.0.0.5:8787/v1beta', { isCustom: true, selfPort: 47631 }),
-    err => err.status === 400 && err.code === 'VOICE_HTTPS_REQUIRED',
-  );
-  await assert.rejects(
-    validateAndPinVoiceEndpoint('https://10.0.0.5:8787/v1beta', { isCustom: true, selfPort: 47631 }),
-    err => err.status === 403 && err.code === 'VOICE_SSRF_BLOCKED',
-  );
+test('[鉴权] voice-summarize：服务端与自定义 RFC1918 内网网关放行但仍拦 selfPort/3xx 且 /api/canvas 零明文泄露（#186）', async t => {
+  // 1. validateAndPinVoiceEndpoint：isCustom: true 放行 RFC1918 字面量（详见 voice-private-lan.test.mjs）；isCustom: false 放行内网但拦 selfPort
   const trustedLan = await validateAndPinVoiceEndpoint('http://10.0.0.5:8787/v1beta', { isCustom: false, selfPort: 47631 });
   assert.equal(trustedLan.pinnedAddresses[0].address, '10.0.0.5');
   await assert.rejects(

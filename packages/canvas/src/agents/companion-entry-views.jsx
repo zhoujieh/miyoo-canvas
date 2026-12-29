@@ -4,6 +4,8 @@ import { Glyph } from '../ui/icons';
 import { MOTION_EASE, motion } from '../ui/motion';
 import { isImeComposingKeyEvent } from '../review/annotation-input';
 import { PIN_LIFECYCLES } from '../review/unified-avatar-pin-model.mjs';
+import { shouldFinalizeCompanionVoice, toggleCompanionPromptVoice, useInlineVoiceField } from '../review/use-inline-voice-field.mjs';
+export { useInlineVoiceField };
 import { AgentTargetIcon } from './agent-status-pill';
 import { isSameLaunchConfig, resolveInitialPickerView } from './agent-launch-model.mjs';
 import { CompanionCapsule } from './companion-capsule';
@@ -232,6 +234,7 @@ export function renderCompanionSurfaceBody(/** @type {any} */ {
           sceneTitle={sceneTitle}
           storage={storage}
           voice={voice}
+          captureIdPrefix="companion:composer:"
           promptVoicePhase={promptVoicePhase}
           activeDraftId={activeDraftId}
           autoFocus={!isHoverPreviewDraft && !isUnlockedPinHover}
@@ -297,6 +300,7 @@ export function renderCompanionSurfaceBody(/** @type {any} */ {
             storage={storage}
             canCollaborateAgent={canCollaborateAgent}
             voice={voice}
+            captureIdPrefix="companion:followup:"
             voiceVisible={Boolean(voice?.availability?.visible)}
             voicePhase={promptVoicePhase}
             voiceElapsedMs={voice?.state?.elapsedMs ?? 0}
@@ -338,10 +342,7 @@ export function renderCompanionSurfaceBody(/** @type {any} */ {
             }}
             onSendFollowUp={onSendFollowUp ? async (/** @type {string} */ followText, /** @type {any} */ extra) => {
               let sendText = String(followText ?? '').trim();
-              if (voice?.inlineVoiceEnabled && (isVoiceRecording || voice.live?.hasContent)) {
-                const fin = await voice.finalizeForSend?.(sendText);
-                sendText = String(fin?.text ?? sendText).trim();
-              }
+              if (shouldFinalizeCompanionVoice(voice, 'companion:followup:', isVoiceRecording)) sendText = String((await voice.finalizeForSend?.(sendText))?.text ?? sendText).trim();
               if (!sendText && !hasPendingStylesToSend) return false;
               const ok = await runCompanionFollowUpSubmit({
                 followText: sendText,
@@ -432,24 +433,18 @@ export function useCompanionSurfaceActions(/** @type {any} */ {
     dirtyLockedRef.current = nextLocked; dispatch({ type: 'SET_DIRTY', patch: fullPatch });
   }, [dispatch, submenuOpenRef, dirtyLockedRef]);
   const handleTogglePromptVoice = useCallback((/** @type {string} */ target, /** @type {any} */ opts = null) => {
-    if (!voice) return;
-    const isListeningPrompt = voice.state?.phase === 'recording' && voice.state?.targetKind === 'prompt';
-    if (isListeningPrompt && !opts?.forceStart) {
-      if (voice.inlineVoiceEnabled) voice.pauseForManualEdit?.(latestFreeDraftTextRef.current || ui.text);
-      else void voice.stopAndSummarize?.();
-      return;
-    }
-    if (isListeningPrompt) return;
-    const seedText = target === 'composer' ? ui.text : (latestFreeDraftTextRef.current || ui.text || '');
-    void voice.startCaptureSession?.({
-      id: `companion:${target}:${Date.now()}`, targetKind: 'prompt', sceneTabId: sceneId,
-      draftText: seedText, insertOffset: voice.live?.insertOffset ?? seedText.length, inlineMode: Boolean(voice.inlineVoiceEnabled),
+    toggleCompanionPromptVoice({
+      voice, target, sceneId, opts,
+      currentText: target === 'composer' ? ui.text : (latestFreeDraftTextRef.current || ui.text || ''),
+      onApplyText: (/** @type {string} */ next) => {
+        setText(next); latestFreeDraftTextRef.current = next;
+        if (isParkedPinDraft && state.anchor?.draftId) onChangeFreeDraftText?.(state.anchor.draftId, next);
+      },
     });
-  }, [voice, sceneId, ui.text, latestFreeDraftTextRef]);
-
+  }, [voice, sceneId, ui.text, latestFreeDraftTextRef, setText, isParkedPinDraft, state.anchor?.draftId, onChangeFreeDraftText]);
   const handleSubmit = async (submittedValue = ui.text, options = /** @type {any} */ (null)) => {
     let resolvedText = String(submittedValue ?? ui.text ?? '').trim();
-    const shouldFinalizeVoice = Boolean(voice?.inlineVoiceEnabled && (isVoiceRecording || voice.live?.hasContent));
+    const shouldFinalizeVoice = shouldFinalizeCompanionVoice(voice, 'companion:composer:', isVoiceRecording);
     if (ui.submitting || (!allowEmptySubmit && !resolvedText && !hasPendingStylesToSend && !shouldFinalizeVoice) || !onSubmitPrompt) return;
     let overrideAgentId = options?.targetAgentId ?? null;
     const effectiveTarget = overrideAgentId ? { agentId: overrideAgentId } : (activeSelectedBot ?? targetAgent);

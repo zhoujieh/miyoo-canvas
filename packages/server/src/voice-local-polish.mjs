@@ -1,16 +1,22 @@
 // @ts-check
 import { execFile, spawn as nodeSpawn } from 'node:child_process';
-import { createHash, randomBytes } from 'node:crypto';
-import { chmodSync, createWriteStream, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync } from 'node:fs';
 import http from 'node:http';
-import https from 'node:https';
 import net from 'node:net';
 import path from 'node:path';
 import { MAX_TRANSCRIPT_LENGTH } from './edits-annotations.mjs';
 import { miyooHome } from './project-location.mjs';
-import { BrowserSttError, resolveBrowserSttPinnedAddresses, validateBrowserSttUrl } from './voice-browser-stt.mjs';
+import { BrowserSttError, validateBrowserSttUrl } from './voice-browser-stt.mjs';
 import { DEFAULT_VOICE_TEXT_SYSTEM_PROMPT, trimVoiceString } from './voice-config.mjs';
-import { parseVoiceSummarizeResponse } from './voice-summarize.mjs';
+import {
+  attachLlamaStartupStderr,
+  defaultPinnedHttpsStream,
+  extractCustomVoiceApiConfig,
+  openValidatedDownloadStream,
+  requestRemoteCustomPolish,
+  streamAndVerifyAsset,
+} from './voice-polish-remote.mjs';
+import { defaultPinnedRequest, parseVoiceSummarizeResponse } from './voice-summarize.mjs';
 
 export const LOCAL_POLISH_MANIFEST_VERSION = 'v1-qwen3-1.7b-q4km-llama-b13712';
 export const LOCAL_POLISH_MODEL_ID = 'qwen3-1.7b-q4_k_m';
@@ -20,9 +26,7 @@ export const MAX_POLISH_REQUEST_BYTES = 64 * 1024;
 const MAX_HOTWORDS = 64;
 const MAX_HOTWORD_LEN = 24;
 const MAX_LOCKED_SEGMENTS = 32;
-const MAX_REDIRECTS = 5;
 const DOWNLOAD_TIMEOUT_MS = 60_000;
-const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const FORBIDDEN_AGENT_HEADERS = ['x-miyoo-agent', 'x-miyoo-agent-token', 'x-miyoo-control-token'];
 
 /**
@@ -313,94 +317,6 @@ export function deterministicSubmitStructure(text, { hotwords = [], lockedSegmen
 /** @param {unknown} raw */
 const stripThinkAndFences = raw => String(raw || '')
   .replace(THINK_BLOCK_RE, '').replace(/^```(?:text|markdown)?\s*/i, '').replace(/\s*```$/i, '').trim();
-/** @param {Record<string, any>} params @returns {Promise<any>} */
-function defaultPinnedHttpsStream({ url, pinnedAddress, pinnedFamily, signal, timeoutMs }) {
-  return new Promise((resolve, reject) => {
-    const req = https.request(url, {
-      method: 'GET',
-      headers: { 'User-Agent': 'MiYoo-Canvas/voice-local-polish', Accept: '*/*' },
-      lookup: (_h, opts, cb) => (typeof opts === 'function' ? /** @type {any} */ (opts)(null, pinnedAddress, pinnedFamily)
-        : opts?.all ? cb(null, [{ address: pinnedAddress, family: pinnedFamily }]) : cb(null, pinnedAddress, pinnedFamily)),
-      servername: url.hostname,
-      signal,
-    }, resolve);
-    req.setTimeout(timeoutMs, () => req.destroy(new VoicePolishError(504, 'POLISH_DOWNLOAD_TIMEOUT', '下载超时')));
-    req.on('error', reject);
-    req.end();
-  });
-}
-/** @param {string} initialUrl @param {Record<string, any>} opts */
-async function openValidatedDownloadStream(initialUrl, { signal, timeoutMs, lookupAll, requestImpl, isAllowedHost }) {
-  let currentUrl = initialUrl;
-  for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-    if (signal?.aborted) throw new VoicePolishError(499, 'POLISH_DOWNLOAD_CANCELLED', '已取消下载');
-    const target = validatePolishDownloadUrl(currentUrl, { isAllowedHost });
-    const [pinned] = await resolveBrowserSttPinnedAddresses(target, lookupAll);
-    const res = await requestImpl({ url: target.parsed, pinnedAddress: pinned.address, pinnedFamily: pinned.family, signal, timeoutMs });
-    const status = Number(res?.statusCode || 0);
-    if (REDIRECT_STATUSES.has(status)) {
-      const location = res.headers?.location;
-      res.resume?.(); res.destroy?.();
-      if (typeof location !== 'string' || !location.trim() || hop >= MAX_REDIRECTS) {
-        throw new VoicePolishError(502, 'POLISH_BAD_REDIRECT', '下载重定向无效或超过上限');
-      }
-      currentUrl = new URL(location.trim(), target.parsed).href;
-      continue;
-    }
-    if (status !== 200) {
-      res.resume?.(); res.destroy?.();
-      throw new VoicePolishError(502, 'POLISH_UPSTREAM_STATUS', `上游返回异常状态码 ${status}`);
-    }
-    return res;
-  }
-  throw new VoicePolishError(502, 'POLISH_BAD_REDIRECT', '重定向次数超过上限');
-}
-
-/** @param {Record<string, any>} params */
-async function streamAndVerifyAsset({ responseStream, targetPath, expectedSize, expectedSha256, signal, onBytes }) {
-  const partPath = `${targetPath}.part.${randomBytes(6).toString('hex')}`;
-  const hash = createHash('sha256');
-  const writeStream = createWriteStream(partPath, { flags: 'wx', mode: 0o644 });
-  let written = 0;
-  try {
-    await new Promise((resolve, reject) => {
-      let settled = false; let ended = false;
-      /** @param {any} err */
-      const fail = err => {
-        if (settled) return;
-        settled = true;
-        signal?.removeEventListener?.('abort', onAbort);
-        responseStream.destroy?.(); writeStream.destroy(); reject(err);
-      };
-      const onAbort = () => fail(new VoicePolishError(499, 'POLISH_DOWNLOAD_CANCELLED', '已取消下载'));
-      if (signal?.aborted) return onAbort();
-      signal?.addEventListener?.('abort', onAbort, { once: true });
-      responseStream.on('error', fail);
-      responseStream.on('close', () => { if (!settled && !ended) fail(new VoicePolishError(502, 'POLISH_STREAM_CLOSED', '下载连接中断')); });
-      writeStream.on('error', fail);
-      responseStream.on('data', /** @param {any} chunk */ chunk => {
-        if (settled) return;
-        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-        written += buf.length;
-        if (written > expectedSize) return fail(new VoicePolishError(502, 'POLISH_SIZE_EXCEEDED', '文件超出清单大小'));
-        hash.update(buf); onBytes?.(buf.length);
-        if (!writeStream.write(buf)) { responseStream.pause?.(); writeStream.once('drain', () => responseStream.resume?.()); }
-      });
-      responseStream.on('end', () => { ended = true; if (!settled) writeStream.end(); });
-      writeStream.on('finish', () => { settled = true; signal?.removeEventListener?.('abort', onAbort); resolve(undefined); });
-    });
-    if (written !== expectedSize) throw new VoicePolishError(502, 'POLISH_SIZE_MISMATCH', `文件体积不匹配（预期 ${expectedSize}，实际 ${written}）`);
-    if (hash.digest('hex') !== expectedSha256) throw new VoicePolishError(502, 'POLISH_SHA256_MISMATCH', '文件 SHA-256 校验失败');
-    if (lstatSync(targetPath, { throwIfNoEntry: false })?.isSymbolicLink()) {
-      throw new VoicePolishError(500, 'POLISH_SYMLINK_FORBIDDEN', '目标文件禁止符号链接');
-    }
-    renameSync(partPath, targetPath);
-  } catch (error) {
-    try { writeStream.destroy(); } catch { /* 清理期忽略 */ }
-    try { rmSync(partPath, { force: true }); } catch { /* 清理期忽略 */ }
-    throw error;
-  }
-}
 
 /** @param {string} dir @param {string} targetName @returns {string} */
 function findRegularExecutable(dir, targetName) {
@@ -526,6 +442,7 @@ export function createLocalPolishManager({
   autoStartDownload = true, platform = process.platform, arch = process.arch, lookupAll,
   downloadRequestImpl = defaultPinnedHttpsStream, extractArchiveImpl = defaultExtractArchive, isAllowedHost = isAllowedPolishHost,
   allocatePort = defaultAllocatePort, spawnImpl = nodeSpawn, chatRequestImpl = defaultLoopbackChatRequest,
+  remoteRequestImpl = defaultPinnedRequest, remoteTimeoutMs = undefined,
   waitReadyImpl = waitForPolishHealth, setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now, logger = console,
 } = {}) {
   const totalBytes = manifest.reduce(/** @param {number} sum @param {any} item */ (sum, item) => sum + item.size, 0);
@@ -616,8 +533,8 @@ export function createLocalPolishManager({
             for (const url of entry.urls) {
               let fileBytes = 0;
               try {
-                const stream = await openValidatedDownloadStream(url, { signal: controller.signal, timeoutMs: downloadTimeoutMs, lookupAll, requestImpl: downloadRequestImpl, isAllowedHost });
-                await streamAndVerifyAsset({ responseStream: stream, targetPath, expectedSize: entry.size, expectedSha256: entry.sha256, signal: controller.signal, onBytes: /** @param {number} d */ d => { fileBytes += d; downloadedBytes = completed + fileBytes; } });
+                const stream = await openValidatedDownloadStream(url, { signal: controller.signal, timeoutMs: downloadTimeoutMs, lookupAll, requestImpl: downloadRequestImpl, isAllowedHost, validateUrl: validatePolishDownloadUrl, ErrorCls: VoicePolishError });
+                await streamAndVerifyAsset({ responseStream: stream, targetPath, expectedSize: entry.size, expectedSha256: entry.sha256, signal: controller.signal, onBytes: /** @param {number} d */ d => { fileBytes += d; downloadedBytes = completed + fileBytes; }, ErrorCls: VoicePolishError });
                 ok = true; break;
               } catch (err) {
                 downloadedBytes = completed; lastErr = err;
@@ -661,15 +578,15 @@ export function createLocalPolishManager({
         const port = await allocatePort();
         if (!Number.isInteger(port) || port <= 0) return null;
         let procFailed = false;
-        const proc = spawnImpl(disk.binaryPath, ['--host', '127.0.0.1', '--port', String(port), '-m', disk.modelPath, '-c', '2048', '-ngl', '99', '--no-webui'], { stdio: 'ignore', shell: false });
+        const proc = spawnImpl(disk.binaryPath, ['--host', '127.0.0.1', '--port', String(port), '-m', disk.modelPath, '-c', '2048', '-ngl', '99', '--no-webui'], { stdio: ['ignore', 'ignore', 'pipe'], shell: false });
         childProc = proc; childPort = port;
+        const stderrCap = attachLlamaStartupStderr(proc, { logger });
         const clearChild = () => { if (childProc === proc) { childProc = null; childPort = 0; stopIdleTimer(); } };
-        proc.on?.('error', /** @param {any} err */ err => { procFailed = true; clearChild(); logger?.error?.(`[miyoo-voice-polish] 启动失败: ${trimVoiceString(err?.message) || '未知错误'}`); });
-        proc.once?.('exit', () => { procFailed = true; clearChild(); });
+        proc.on?.('error', /** @param {any} err */ err => { procFailed = true; clearChild(); logger?.error?.(`[miyoo-voice-polish] 启动失败: ${trimVoiceString(err?.message) || '未知错误'}`); stderrCap.logFailure('启动失败'); });
+        proc.once?.('exit', () => { procFailed = true; clearChild(); stderrCap.logFailure('启动后异常退出'); });
         const ready = await waitReadyImpl(port, { shouldAbort: () => procFailed || childProc !== proc });
-        if (!ready || procFailed || childProc !== proc) { shutdownProcess(); return null; }
-        touchIdleTimer();
-        return { port };
+        if (!ready || procFailed || childProc !== proc) { stderrCap.logFailure('启动失败'); shutdownProcess(); return null; }
+        stderrCap.markReady(); touchIdleTimer(); return { port };
       } finally { startPromise = null; }
     })();
     return startPromise;
@@ -687,39 +604,31 @@ export function createLocalPolishManager({
       return resp && resp.status >= 200 && resp.status < 300 ? String(resp.text || '') : null;
     } finally { clearTimer(timer); }
   }
-  /** @param {{ mode: string, text: string, hotwords?: string[], lockedSegments?: string[] }} params */
-  async function polish({ mode, text, hotwords = [], lockedSegments = [] }) {
+  /** @param {{ mode: string, text: string, hotwords?: string[], lockedSegments?: string[], customApi?: any, selfPort?: number | null }} params */
+  async function polish({ mode, text, hotwords = [], lockedSegments = [], customApi = null, selfPort = null }) {
     const startedAt = now();
     const safeHotwords = sanitizePolishHotwords(hotwords);
     const runtimeState = getStatus().state;
-    // 未安装且平台受支持时在后台静默触发一次拉取，不阻塞当前降级返回
-    if (autoStartDownload && supported && runtimeState === 'not_installed' && !downloadPromise) startDownload();
     /** @param {Record<string, any>} extra */
     const meta = extra => ({ ok: true, mode, latencyMs: Math.max(0, now() - startedAt), runtimeState, ...extra });
-
     if (mode === 'submit' && isShortSubmitUtterance(text)) {
       const fastText = deterministicPausePolish(text, { hotwords: safeHotwords, lockedSegments });
       return meta({ text: fastText, summary: fastText, transcript: text, source: 'fast-path', degraded: false, guardrailTriggered: false, lockedPreserved: true });
     }
-
+    if (customApi) {
+      const remote = await requestRemoteCustomPolish({ customApi, mode, text, hotwords: safeHotwords, lockedSegments, pauseSystemPrompt: PAUSE_POLISH_SYSTEM_PROMPT, splitLockedSegments, restoreLockedTokens, isWithinPauseLengthGuardrail, selfPort, lookupAll, requestImpl: remoteRequestImpl, timeoutMs: remoteTimeoutMs, logger });
+      if (remote) return meta(remote);
+    }
+    if (autoStartDownload && supported && runtimeState === 'not_installed' && !downloadPromise) startDownload();
     if (mode === 'pause') {
       const fallback = deterministicPausePolish(text, { hotwords: safeHotwords, lockedSegments });
       const { maskedText, tokens } = splitLockedSegments(text, lockedSegments);
       const hotwordLine = safeHotwords.length ? `\n热词表：${safeHotwords.join('、')}` : '';
       let rawResp = null;
-      try {
-        rawResp = await callLocalChat({
-          model: modelId, temperature: 0, max_tokens: 256, chat_template_kwargs: { enable_thinking: false },
-          messages: [{ role: 'system', content: PAUSE_POLISH_SYSTEM_PROMPT }, { role: 'user', content: `待整理语音：${maskedText}${hotwordLine}` }],
-        });
-      } catch { rawResp = null; }
-      if (!rawResp) {
-        return meta({ text: fallback, summary: fallback, transcript: text, source: 'deterministic-fallback', degraded: true, guardrailTriggered: false, lockedPreserved: true });
-      }
+      try { rawResp = await callLocalChat({ model: modelId, temperature: 0, max_tokens: 256, chat_template_kwargs: { enable_thinking: false }, messages: [{ role: 'system', content: PAUSE_POLISH_SYSTEM_PROMPT }, { role: 'user', content: `待整理语音：${maskedText}${hotwordLine}` }] }); } catch { rawResp = null; }
+      if (!rawResp) return meta({ text: fallback, summary: fallback, transcript: text, source: 'deterministic-fallback', degraded: true, guardrailTriggered: false, lockedPreserved: true });
       const restored = restoreLockedTokens(stripThinkAndFences(extractChatText(rawResp)), tokens);
-      if (!restored.ok || !isWithinPauseLengthGuardrail(text, restored.text)) {
-        return meta({ text: fallback, summary: fallback, transcript: text, source: 'deterministic-fallback', degraded: true, guardrailTriggered: true, lockedPreserved: true });
-      }
+      if (!restored.ok || !isWithinPauseLengthGuardrail(text, restored.text)) return meta({ text: fallback, summary: fallback, transcript: text, source: 'deterministic-fallback', degraded: true, guardrailTriggered: true, lockedPreserved: true });
       return meta({ text: restored.text, summary: restored.text, transcript: text, source: 'local-llm', degraded: false, guardrailTriggered: false, lockedPreserved: true });
     }
 
@@ -750,7 +659,7 @@ const defaultPolishManager = createLocalPolishManager();
 
 /** @param {any} request @param {any} response @param {Record<string, any>} [ctx] */
 export async function handleVoicePolishRequest(request, response, ctx = {}) {
-  const { origin = 'http://127.0.0.1:47631', verifyPageToken, isPublicReview = false, subpath = null, manager = defaultPolishManager, logger = console } = ctx;
+  const { origin = 'http://127.0.0.1:47631', verifyPageToken, isPublicReview = false, selfPort = null, subpath = null, manager = defaultPolishManager, logger = console } = ctx;
   /** @param {number} status @param {any} body @param {Record<string, any>} [extraHeaders] */
   const sendJson = (status, body, extraHeaders = {}) => {
     if (response.writableEnded || response.destroyed) return;
@@ -769,12 +678,19 @@ export async function handleVoicePolishRequest(request, response, ctx = {}) {
       if (request.method !== 'POST') throw new VoicePolishError(405, 'METHOD_NOT_ALLOWED', '仅支持 POST 请求');
       assertInboundPolishAuth(request, origin, { verifyPageToken, requireOrigin: true });
       const { started, status } = manager.startDownload();
+      if (status?.state === 'ready' && typeof manager.ensureServerRunning === 'function') {
+        void Promise.resolve(manager.ensureServerRunning()).catch((/** @type {unknown} */ err) => {
+          logger?.error?.(`[miyoo-voice-polish] 预热失败: ${trimVoiceString(/** @type {any} */ (err)?.message) || '未知错误'}`);
+        });
+      }
       return sendJson(started || status.state === 'downloading' ? 202 : 200, status);
     }
     if (routePath === '/api/voice/polish') {
       if (request.method !== 'POST') throw new VoicePolishError(405, 'METHOD_NOT_ALLOWED', '仅支持 POST 请求');
       assertInboundPolishAuth(request, origin, { verifyPageToken, requireOrigin: true });
-      return sendJson(200, await manager.polish(await readPolishRequestBody(request)));
+      const body = await readPolishRequestBody(request);
+      const customApi = extractCustomVoiceApiConfig(request.headers);
+      return sendJson(200, await manager.polish({ ...body, customApi, selfPort }));
     }
     throw new VoicePolishError(404, 'POLISH_ROUTE_NOT_FOUND', '本地顺句接口路径不存在');
   } catch (error) {

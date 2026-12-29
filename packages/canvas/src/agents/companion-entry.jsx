@@ -35,7 +35,7 @@ import {
   resolveCompanionPortalStyle,
   resolveCompanionSurfaceFlags,
 } from './companion-entry-reducer.mjs';
-import { preloadCompanionSessionCard, renderCompanionSurfaceBody, useCompanionOutsideDismiss, useCompanionSurfaceActions } from './companion-entry-views';
+import { preloadCompanionSessionCard, renderCompanionSurfaceBody, useCompanionOutsideDismiss, useCompanionSurfaceActions, useInlineVoiceField } from './companion-entry-views';
 import '../ui/companion-entry.css';
 
 const EMPTY = /** @type {readonly any[]} */ (Object.freeze([]));
@@ -127,14 +127,14 @@ export function CompanionEntrySurface(/** @type {any} */ {
   const isVoiceRecording = Boolean(voice?.state?.phase === 'recording');
   const voiceReady = Boolean(voice?.commentDefaultInput === 'voice' && voice?.availability?.visible);
 
-  useEffect(() => {
-    if (!voice?.inlineVoiceEnabled || !voice?.live?.isListening) return;
-    const synced = voice.live.finalText;
-    if (typeof synced === 'string' && synced !== ui.text && !voice.live.hasDraft) {
-      setText(synced); latestFreeDraftTextRef.current = synced;
-      if (isParkedPinDraft && state.anchor?.draftId) onChangeFreeDraftText?.(state.anchor.draftId, synced);
-    }
-  }, [voice?.inlineVoiceEnabled, voice?.live?.isListening, voice?.live?.finalText, voice?.live?.hasDraft, ui.text, isParkedPinDraft, state.anchor?.draftId, onChangeFreeDraftText, setText]);
+  const syncComposerVoiceText = useCallback((/** @type {string} */ synced) => {
+    setText(synced); latestFreeDraftTextRef.current = synced;
+    if (isParkedPinDraft && state.anchor?.draftId) onChangeFreeDraftText?.(state.anchor.draftId, synced);
+  }, [isParkedPinDraft, state.anchor?.draftId, onChangeFreeDraftText, setText]);
+  const composerVoice = useInlineVoiceField({
+    voice, captureIdPrefix: 'companion:composer:', targetKind: 'prompt',
+    sceneTabId: sceneId, text: ui.text, onChangeText: syncComposerVoiceText, legacyVoicePhase: promptVoicePhase,
+  });
 
   useEffect(() => {
     if (!promptVoiceResult || promptVoiceResult.target !== 'composer' || !promptVoiceResult.nonce || promptVoiceResult.nonce === lastVoiceNonceRef.current || String(promptVoiceResult.captureId ?? '').startsWith('pane:')) return;
@@ -292,7 +292,7 @@ export function CompanionEntrySurface(/** @type {any} */ {
   }, [glideEnabled, reduced, glideInstant, roundedX, roundedY, entryNonce, glideX, glideY]);
 
   const allowEmptySubmit = Boolean(state.anchor?.allowEmptySubmit);
-  const canSubmitComposer = !ui.submitting && (allowEmptySubmit || Boolean(ui.text.trim()) || hasPendingStylesToSend || Boolean(voice?.inlineVoiceEnabled && isVoiceRecording));
+  const canSubmitComposer = !ui.submitting && (allowEmptySubmit || Boolean(ui.text.trim()) || hasPendingStylesToSend || Boolean(composerVoice.isListening || composerVoice.hasContent));
   const actions = useCompanionSurfaceActions({
     ui, dispatchUi, state, dispatch, sceneId, sceneTitle, agents, launchState, onlineBotCount,
     activeSelectedBot, targetAgent, voice, isVoiceRecording, pendingAskCount,

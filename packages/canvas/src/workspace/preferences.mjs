@@ -34,6 +34,16 @@ export function normalizeVoiceApiConfig(raw) {
   };
 }
 
+/** @param {unknown} rawHost */
+function isRfc1918PrivateIpv4(rawHost) {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(String(rawHost || '').trim());
+  if (!m) return false;
+  const nums = m.slice(1).map(part => (part.length > 1 && part.startsWith('0') ? -1 : Number(part)));
+  if (nums.some(n => n < 0 || n > 255)) return false;
+  const [a, b] = nums;
+  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
+
 /** @param {any} config */
 export function hasPersonalVoiceApiConfig(config) {
   const normalized = normalizeVoiceApiConfig(config);
@@ -41,7 +51,9 @@ export function hasPersonalVoiceApiConfig(config) {
   if (!normalized.apiBaseUrl) return false;
   try {
     const parsed = new URL(normalized.apiBaseUrl);
-    return parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost';
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    const rawHost = /^https?:\/\/([^/:?#]+)/i.exec(normalized.apiBaseUrl)?.[1] ?? '';
+    return parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost' || (rawHost === parsed.hostname && isRfc1918PrivateIpv4(parsed.hostname));
   } catch {
     return false;
   }

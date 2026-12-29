@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { createPreferencesStore, installInputModalityListeners, markPointerModality } from '../../src/workspace/preferences.mjs';
+import { createPreferencesStore, hasPersonalVoiceApiConfig, installInputModalityListeners, markPointerModality } from '../../src/workspace/preferences.mjs';
 
 function environment(saved = {}) {
   const values = new Map(Object.entries(saved));
@@ -147,6 +147,17 @@ test('[业务] preferences：键盘模态切换 → Space/Enter/Esc 不切 keybo
 
   pointerdown();
   assert.equal(doc.documentElement.dataset.inputModality, 'pointer');
+});
+
+test('[业务] preferences：hasPersonalVoiceApiConfig 支持 RFC1918 内网 HTTP/HTTPS（含免 Key）并拒绝非内网无 Key 地址（#299）', () => {
+  assert.equal(hasPersonalVoiceApiConfig({ apiBaseUrl: 'http://192.168.97.68:8787', apiKey: '', model: '' }), true);
+  assert.equal(hasPersonalVoiceApiConfig({ apiBaseUrl: 'http://172.31.0.33:8787', apiKey: '', model: '' }), true);
+  assert.equal(hasPersonalVoiceApiConfig({ apiBaseUrl: 'http://10.0.0.5:8787', apiKey: 'sk-lan', model: 'qwen' }), true);
+  assert.equal(hasPersonalVoiceApiConfig({ apiBaseUrl: 'http://127.0.0.1:11434/v1', apiKey: '', model: '' }), true);
+  assert.equal(hasPersonalVoiceApiConfig({ apiBaseUrl: 'http://169.254.169.254/v1', apiKey: '', model: '' }), false);
+  assert.equal(hasPersonalVoiceApiConfig({ apiBaseUrl: 'http://8.8.8.8:8787', apiKey: '', model: '' }), false);
+  assert.equal(hasPersonalVoiceApiConfig({ apiBaseUrl: 'http://api.example.com/v1', apiKey: '', model: '' }), false);
+  assert.equal(hasPersonalVoiceApiConfig({ apiBaseUrl: 'http://192.168.01.1:8787', apiKey: '', model: '' }), false);
 });
 
 test('focus-visible：关键样式文件中的焦点环规则全部受 keyboard 模态门控（#214）', () => {

@@ -1,9 +1,21 @@
 // @ts-check
 import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
+import { normalizeVoiceApiConfig, preferencesStore } from '../workspace/preferences.mjs';
 import { VOICE_WAVE_BARS } from './voice-audio.mjs';
 import { VOICE_STREAM_DEFAULT_CHUNK_MS, VOICE_STREAM_SAMPLE_RATE } from './voice-local-stream-client.mjs';
+import {
+  VOICE_PAUSE_POLISH_MS,
+  createPausePolishController,
+  deterministicPausePolishClient,
+  replaceFinalizedSegmentInText,
+} from './voice-pause-polish.mjs';
 
-export const VOICE_PAUSE_POLISH_MS = 900;
+export {
+  VOICE_PAUSE_POLISH_MS,
+  createPausePolishController,
+  deterministicPausePolishClient,
+  replaceFinalizedSegmentInText,
+};
 export const VOICE_STATUS_CACHE_MS = 30_000;
 export const MAX_VOICE_LOCKED_SEGMENTS = 32;
 export const MAX_VOICE_LOCKED_SEGMENT_LEN = 500;
@@ -208,6 +220,7 @@ export function createVoiceRuntimeCoordinator(/** @type {any} */ {
   isPublicReview = false,
   cacheMs = VOICE_STATUS_CACHE_MS,
   now = () => Date.now(),
+  getVoiceApiConfig = () => preferencesStore?.getSnapshot()?.voiceApiConfig,
 } = {}) {
   const resolveFetch = () => (typeof fetchImpl === 'function' ? fetchImpl() : fetchImpl);
   const resolveUrl = (/** @type {any} */ subpath) => (baseUrl ? `${baseUrl.replace(/\/+$/, '')}${subpath}` : projectUrl(subpath));
@@ -216,11 +229,11 @@ export function createVoiceRuntimeCoordinator(/** @type {any} */ {
     polish: { status: null, fetchedAt: 0, prepareSent: false, inflight: null },
   });
 
-  async function requestJson(/** @type {any} */ subpath, /** @type {any} */ { method = 'GET', body, signal } = {}) {
+  async function requestJson(/** @type {any} */ subpath, /** @type {any} */ { method = 'GET', body, signal, extraHeaders = {} } = {}) {
     const fn = resolveFetch();
     if (typeof fn !== 'function') return null;
     const headers = withPageTokenHeaders(
-      body !== undefined ? { 'Content-Type': 'application/json' } : {},
+      { ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...extraHeaders },
       doc,
     );
     const res = await fn(resolveUrl(subpath), {
@@ -257,7 +270,7 @@ export function createVoiceRuntimeCoordinator(/** @type {any} */ {
     const slot = state[kind];
     const age = now() - slot.fetchedAt;
     if (!force && slot.status && age < cacheMs) {
-      if (autoPrepare && shouldTriggerRuntimePrepare(slot.status)) {
+      if (autoPrepare && (shouldTriggerRuntimePrepare(slot.status) || (kind === 'polish' && slot.status.state === 'ready' && slot.status.running === false))) {
         triggerPrepareSilently(kind, preparePath);
       }
       return slot.status;
@@ -268,7 +281,7 @@ export function createVoiceRuntimeCoordinator(/** @type {any} */ {
         const next = payload && typeof payload === 'object' ? payload : { state: 'unavailable', supported: false };
         slot.status = next;
         slot.fetchedAt = now();
-        if (autoPrepare && shouldTriggerRuntimePrepare(next)) {
+        if (autoPrepare && (shouldTriggerRuntimePrepare(next) || (kind === 'polish' && next.state === 'ready' && next.running === false))) {
           triggerPrepareSilently(kind, preparePath);
         }
         return next;
@@ -291,8 +304,14 @@ export function createVoiceRuntimeCoordinator(/** @type {any} */ {
     if (!raw) return { ok: false, text: '', source: 'empty', degraded: true, runtimeState: 'idle' };
     if (isPublicReview) return { ok: false, text: raw, source: 'disabled', degraded: true, runtimeState: 'unavailable' };
     try {
+      const cfg = normalizeVoiceApiConfig(typeof getVoiceApiConfig === 'function' ? getVoiceApiConfig() : null);
+      /** @type {Record<string, string>} */ const extraHeaders = {};
+      if (cfg.apiBaseUrl) extraHeaders['X-Miyoo-Voice-Api-Base-Url'] = cfg.apiBaseUrl;
+      if (cfg.apiKey) extraHeaders['X-Miyoo-Voice-Api-Key'] = cfg.apiKey;
+      if (cfg.model) extraHeaders['X-Miyoo-Voice-Model'] = cfg.model;
       const payload = await requestJson('/api/voice/polish', {
         method: 'POST',
+        extraHeaders,
         body: {
           mode: mode === 'submit' ? 'submit' : 'pause',
           text: raw,
@@ -335,98 +354,6 @@ export function createVoiceRuntimeCoordinator(/** @type {any} */ {
     resetCache,
     getCachedStreamState: () => state.stream.status?.state ?? 'unknown',
     getCachedPolishState: () => state.polish.status?.state ?? 'unknown',
-  };
-}
-
-/**
- * 创建 0.9s 停顿顺句防抖控制器：
- * - 带 `editVersion` 版本号保护，手动编辑/新语音到达后丢弃过期顺句回包，绝不覆盖用户改字；
- * - 顺句不可用或失败时仍将未定稿半句柔和转正定稿，确保体验连续顺畅。
- */
-export function createPausePolishController(/** @type {any} */ {
-  delayMs = VOICE_PAUSE_POLISH_MS,
-  polishFn = null,
-  getContext = () => ({}),
-  onPolishingChange = null,
-  onFinalize = null,
-  setTimer = setTimeout,
-  clearTimer = clearTimeout,
-} = {}) {
-  let timer = /** @type {any} */ (null);
-  let editVersion = 0;
-  let pendingClause = '';
-  let pendingRawSnapshot = '';
-
-  function clearPendingTimer() {
-    if (timer !== null) {
-      clearTimer(timer);
-      timer = null;
-    }
-  }
-
-  function invalidate() {
-    editVersion += 1;
-    pendingClause = '';
-    pendingRawSnapshot = '';
-    clearPendingTimer();
-    onPolishingChange?.(false);
-  }
-
-  function schedule(/** @type {any} */ clause, rawSnapshot = '') {
-    const trimmed = typeof clause === 'string' ? clause.trim() : '';
-    clearPendingTimer();
-    pendingClause = trimmed;
-    pendingRawSnapshot = typeof rawSnapshot === 'string' ? rawSnapshot.trim() : '';
-    if (!trimmed) return;
-    const capturedVersion = editVersion;
-    timer = setTimer(() => {
-      timer = null;
-      const targetClause = pendingClause;
-      const capturedRaw = pendingRawSnapshot;
-      pendingClause = '';
-      pendingRawSnapshot = '';
-      if (!targetClause || capturedVersion !== editVersion) return;
-      if (typeof polishFn !== 'function') {
-        onFinalize?.(targetClause, { version: capturedVersion, source: 'raw', rawSnapshot: capturedRaw });
-        return;
-      }
-      const ctx = getContext() || {};
-      onPolishingChange?.(true);
-      void Promise.resolve(polishFn({
-        mode: 'pause',
-        text: targetClause,
-        hotwords: ctx.hotwords || [],
-        lockedSegments: ctx.lockedSegments || [],
-      }))
-        .then(res => {
-          if (capturedVersion !== editVersion) return;
-          const nextText = typeof res?.text === 'string' && res.text.trim() ? res.text.trim() : targetClause;
-          onFinalize?.(nextText, { version: capturedVersion, source: res?.source || 'polish', rawSnapshot: capturedRaw });
-        })
-        .catch(() => {
-          if (capturedVersion !== editVersion) return;
-          onFinalize?.(targetClause, { version: capturedVersion, source: 'fallback', rawSnapshot: capturedRaw });
-        })
-        .finally(() => {
-          if (capturedVersion === editVersion) onPolishingChange?.(false);
-        });
-    }, delayMs);
-  }
-
-  function consumePending() {
-    clearPendingTimer();
-    const clause = pendingClause;
-    pendingClause = '';
-    pendingRawSnapshot = '';
-    return clause;
-  }
-
-  return {
-    schedule,
-    invalidate,
-    consumePending,
-    getVersion: () => editVersion,
-    hasPending: () => Boolean(timer !== null || pendingClause),
   };
 }
 

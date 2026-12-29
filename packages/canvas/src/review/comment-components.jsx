@@ -1,11 +1,14 @@
 // @ts-check
-import React, { useRef, useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { Card, DropdownMenu, IconButton, Text } from '../ui/controls';
 import { Glyph } from '../ui/icons';
 import { useSurfaceShapeMotion } from '../ui/motion';
+import { VoiceInlineTextEditor } from '../ui/voice-inline-editor';
+import { VoiceMicIcon } from '../ui/voice-pill';
 import { AgentTargetIcon } from '../agents/agent-status-pill';
-import { AnnotationInput, handleCommentTextareaKeyDown } from './annotation-input';
+import { AnnotationInput, handleCommentTextareaKeyDown, measureAnnotationTextarea } from './annotation-input';
 import { ReviewAvatar } from './review-author-popover';
+import { useInlineVoiceField } from './use-inline-voice-field.mjs';
 
 /**
  * 统一评论 / 修改单条目卡片骨架：
@@ -14,30 +17,14 @@ import { ReviewAvatar } from './review-author-popover';
  * - 底部插槽：用于原地展开共享评论输入框或回复列表。
  */
 export function CommentEntryCard(/** @type {any} */ {
-  asCard = true,
-  className = '',
-  avatar,
-  avatarSize = 28,
-  authorName = '我',
-  timeText = '',
-  timeTitle,
-  menuItems = [],
-  menuTestId,
-  menuDisabled = false,
-  headerExtra = null,
-  pinnedActions = null,
-  hoverActions = false,
-  onBodyClick,
-  selected = false,
-  body,
-  footer = null,
-  ...rest
+  asCard = true, className = '', avatar, avatarSize = 28, authorName = '我', timeText = '', timeTitle,
+  menuItems = [], menuTestId, menuDisabled = false, headerExtra = null, pinnedActions = null,
+  hoverActions = false, onBodyClick, selected = false, body, footer = null, ...rest
 }) {
   const [actionsOpen, setActionsOpen] = useState(false);
   const hasMenu = menuItems.length > 0;
   const Wrapper = asCard ? Card : 'div';
   const classes = ['comment-entry-card', className].filter(Boolean).join(' ');
-
   return (
     <Wrapper
       className={classes}
@@ -47,18 +34,10 @@ export function CommentEntryCard(/** @type {any} */ {
       {...rest}>
       <div className="comment-entry-header">
         <div className="comment-entry-author">
-          <ReviewAvatar
-            name={avatar?.name || authorName}
-            avatar={avatar?.avatar}
-            src={avatar?.src}
-            size={avatarSize}
-            className="comment-entry-avatar"
-          />
+          <ReviewAvatar name={avatar?.name || authorName} avatar={avatar?.avatar} src={avatar?.src} size={avatarSize} className="comment-entry-avatar" />
           <div className="comment-entry-meta">
             <Text size="sm" weight="semibold" maxLines={1}>{authorName}</Text>
-            {timeText && (
-              <Text type="caption" color="tertiary" title={timeTitle}>{timeText}</Text>
-            )}
+            {timeText && <Text type="caption" color="tertiary" title={timeTitle}>{timeText}</Text>}
           </div>
         </div>
         {(hasMenu || headerExtra || pinnedActions) && (
@@ -67,21 +46,10 @@ export function CommentEntryCard(/** @type {any} */ {
               <div className={hoverActions ? 'comment-entry-actions comment-entry-actions--hover' : 'comment-entry-actions'}>
                 {hasMenu && (
                   <DropdownMenu
-                    placement="below"
-                    alignment="end"
-                    presentation="popover"
-                    onOpenChange={setActionsOpen}
+                    placement="below" alignment="end" presentation="popover" onOpenChange={setActionsOpen}
                     renderTrigger={trigger => (
-                      <IconButton
-                        {...trigger}
-                        size="sm"
-                        variant="ghost"
-                        label="更多操作"
-                        tooltip="更多操作"
-                        isDisabled={menuDisabled}
-                        data-change-item-more={menuTestId || undefined}
-                        icon={<Glyph name="Ellipsis" size={14} />}
-                      />
+                      <IconButton {...trigger} size="sm" variant="ghost" label="更多操作" tooltip="更多操作"
+                        isDisabled={menuDisabled} data-change-item-more={menuTestId || undefined} icon={<Glyph name="Ellipsis" size={14} />} />
                     )}
                     items={menuItems}
                   />
@@ -89,68 +57,108 @@ export function CommentEntryCard(/** @type {any} */ {
                 {headerExtra}
               </div>
             )}
-            {pinnedActions && (
-              <div className="comment-entry-actions comment-entry-actions--pinned">
-                {pinnedActions}
-              </div>
-            )}
+            {pinnedActions && <div className="comment-entry-actions comment-entry-actions--pinned">{pinnedActions}</div>}
           </div>
         )}
       </div>
-
       {onBodyClick ? (
-        <button
-          type="button"
-          className="ui-list-row comment-entry-body-button"
-          onClick={onBodyClick}
-          aria-current={selected || undefined}>
+        <button type="button" className="ui-list-row comment-entry-body-button" onClick={onBodyClick} aria-current={selected || undefined}>
           <div className="comment-entry-body">{body}</div>
         </button>
       ) : (
         <div className="comment-entry-body">{body}</div>
       )}
-
       {footer}
     </Wrapper>
   );
 }
 
+/** @param {any} props */
+function CommentComposerInlineField({
+  value, label, placeholder, busy, hasAutoFocus, isMultiline, testId, voiceField, onPaste, onMultilineMeasure,
+}) {
+  const inputRef = useRef(/** @type {any} */ (null));
+  const measureRef = useRef({ lastMultiline: null, singleLineWidth: 0, lastWidth: 0 });
+  const cbRef = useRef(onMultilineMeasure);
+  cbRef.current = onMultilineMeasure;
+  const rawValue = String(voiceField.displayText ?? '');
+  useLayoutEffect(() => {
+    if (hasAutoFocus) inputRef.current?.focus?.({ preventScroll: true });
+  }, [hasAutoFocus]);
+  useLayoutEffect(() => {
+    const node = inputRef.current;
+    if (!node) return undefined;
+    const resize = () => {
+      const result = measureAnnotationTextarea(node, rawValue, measureRef.current, { multiline: isMultiline });
+      if (result.changed) cbRef.current?.(result.multiline);
+    };
+    resize();
+    const observer = typeof ResizeObserver === 'function'
+      ? new ResizeObserver(() => { if (node.clientWidth !== measureRef.current.lastWidth) resize(); })
+      : null;
+    observer?.observe(node);
+    window.addEventListener('resize', resize);
+    return () => { observer?.disconnect(); window.removeEventListener('resize', resize); };
+  }, [rawValue, isMultiline]);
+  return (
+    <div className="canvas-comment-input">
+      <VoiceInlineTextEditor
+        inputRef={inputRef} className="canvas-inline-voice-textarea"
+        testId={testId ? `${testId}-input` : 'comment-composer-input'}
+        rows={1} maxLength={2000} ariaLabel={label} placeholder={placeholder} disabled={busy}
+        value={String(value ?? '')} finalText={voiceField.finalText} activeClause={voiceField.activeClause}
+        insertOffset={voiceField.insertOffset} listening={voiceField.isListening}
+        onPointerDown={voiceField.editorHandlers.onPointerDown}
+        onCompositionStart={voiceField.editorHandlers.onCompositionStart}
+        onCut={voiceField.editorHandlers.onCut}
+        onPaste={(/** @type {any} */ event) => { voiceField.editorHandlers.onPaste(event); onPaste?.(event); }}
+        onChange={(/** @type {any} */ event) => { voiceField.editorHandlers.onChange(event); }}
+        onSelect={voiceField.editorHandlers.onSelect}
+      />
+    </div>
+  );
+}
+
+/** @param {any} props */
+function CommentComposerActions({
+  onDirectSubmit, onSave, canSubmit, pending, targetAgent, hasWakeableAgent, canCreateSession,
+  saveLabel, saveTooltip, directLabel,
+}) {
+  const directTooltip = targetAgent
+    ? `交给 ${targetAgent.displayName || targetAgent.brandLabel}（Enter）`
+    : (hasWakeableAgent ? '交给 AI（Enter）' : (canCreateSession ? '新建 AI 会话并发送（Enter）' : '暂未连接 AI，先存到修改单'));
+  return (
+    <div className="canvas-inline-composer-actions">
+      {onDirectSubmit ? (
+        <>
+          <IconButton size="sm" variant="secondary" type="button" label={saveLabel} tooltip={saveTooltip}
+            data-testid="comment-save-only" icon={<Glyph name="MessageSquarePlus" />} isDisabled={!canSubmit} onClick={onSave} />
+          <IconButton size="sm" variant="primary" type="submit" label={directLabel} tooltip={directTooltip}
+            data-testid="comment-direct-dispatch" data-target-agent-id={targetAgent?.agentId || undefined}
+            data-target-agent-brand={targetAgent ? (targetAgent.brand || 'fallback') : undefined}
+            icon={<AgentTargetIcon agent={targetAgent} size={14} fallback={<Glyph name="ArrowUp" />} />}
+            isLoading={pending} isDisabled={!canSubmit} />
+        </>
+      ) : (
+        <IconButton size="sm" variant="primary" type="submit" label={saveLabel} tooltip={`${saveLabel}（Enter）`}
+          data-testid="comment-save-only" icon={<Glyph name="ArrowUp" />} isLoading={pending} isDisabled={!canSubmit} />
+      )}
+    </div>
+  );
+}
+
 /**
- * 统一评论 / 回复 / 补评圆角输入条（22px 全圆角浅灰底、多行自适应、IME 防误发）：
- * - 提供 onDirectSubmit 时默认直发优先：Enter / 主按钮（带 Agent 图标）保存并直发给 Agent，⌘/Ctrl+Enter / 次按钮仅保存；
- * - 未提供 onDirectSubmit 时：Enter / 主按钮提交保存。
+ * 统一评论 / 回复 / 补评圆角输入条（22px 全圆角浅灰底、多行自适应、IME 防误发、原生内联实时语音）。
  */
 export function CommentComposerBar(/** @type {any} */ {
-  value = '',
-  onChange,
-  placeholder,
-  label = '评论内容',
-  hasAutoFocus = false,
-  pending = false,
-  disabled = false,
-  canSubmit: canSubmitOverride,
-  leading = null,
-  trailing = null,
-  onSubmit,
-  onDirectSubmit,
-  onDismiss,
-  onPaste,
-  agents = [],
-  targetAgent = null,
-  needsAgentPick = false,
-  onSelectTargetAgent: _onSelectTargetAgent = null,
-  hasWakeableAgent = true,
-  canCreateSession = false,
-  launchContext = null,
-  saveLabel = '仅保存评论',
-  saveTooltip = '仅保存评论（⌘/Ctrl+Enter）',
-  directLabel = '交给 AI',
-  className = '',
-  formRef,
-  testId,
-  error = '',
-  onMultilineChange = null,
-  animateShape = true,
+  value = '', onChange, placeholder, label = '评论内容', hasAutoFocus = false, pending = false, disabled = false,
+  canSubmit: canSubmitOverride, leading = null, trailing = null, onSubmit, onDirectSubmit, onDismiss, onPaste,
+  agents = [], targetAgent = null, needsAgentPick = false, onSelectTargetAgent: _onSelectTargetAgent = null,
+  hasWakeableAgent = true, canCreateSession = false, launchContext = null,
+  saveLabel = '仅保存评论', saveTooltip = '仅保存评论（⌘/Ctrl+Enter）', directLabel = '交给 AI',
+  className = '', formRef, testId, error = '', onMultilineChange = null, animateShape = true,
+  voice = null, captureIdPrefix = '', voiceTargetKind = 'new', voiceReplyNoteId = null, voiceAnchor = null,
+  voiceSceneTabId = null, voiceVisible = false, voiceLabel = '语音评论', voiceTestId = undefined,
 }) {
   const internalFormRef = useRef(/** @type {any} */ (null));
   const setMergedFormRef = (/** @type {any} */ node) => {
@@ -159,118 +167,66 @@ export function CommentComposerBar(/** @type {any} */ {
     else if (formRef && typeof formRef === 'object') formRef.current = node;
   };
   const [wrappedMultiline, setWrappedMultiline] = useState(false);
-  const rawValue = String(value ?? '');
+  const voiceField = useInlineVoiceField({
+    voice, captureIdPrefix, targetKind: voiceTargetKind, replyNoteId: voiceReplyNoteId,
+    anchor: voiceAnchor, sceneTabId: voiceSceneTabId, text: String(value ?? ''), onChangeText: onChange,
+  });
+  const useInlineVoice = Boolean(voice?.inlineVoiceEnabled && captureIdPrefix);
+  const rawValue = useInlineVoice ? String(voiceField.displayText ?? '') : String(value ?? '');
   const trimmed = rawValue.trim();
-  const hasNewline = rawValue.includes('\n');
-  const isMultiline = rawValue.length > 0 && (hasNewline || wrappedMultiline);
+  const isMultiline = rawValue.length > 0 && (rawValue.includes('\n') || wrappedMultiline);
   useSurfaceShapeMotion(internalFormRef, { isMultiline, enabled: animateShape });
   const busy = pending || disabled;
+  const needsVoiceFinalize = Boolean(useInlineVoice && (voiceField.isListening || (voiceField.isMyVoiceSession && voice?.live?.hasContent)));
   const canSubmit = canSubmitOverride !== undefined
-    ? Boolean(canSubmitOverride) && !busy
-    : Boolean(trimmed) && trimmed.length <= 2000 && !busy;
-  const resolvedPlaceholder = placeholder ?? '添加评论…';
-
-  function handleMultilineChange(/** @type {any} */ next) {
-    setWrappedMultiline(prev => (prev === next ? prev : next));
-    onMultilineChange?.(next);
-  }
-
-  function handleSave(/** @type {any} */ event) {
+    ? (Boolean(canSubmitOverride) || voiceField.isListening || voiceField.hasContent) && !busy
+    : (Boolean(trimmed) || voiceField.isListening || voiceField.hasContent) && trimmed.length <= 2000 && !busy;
+  const resolvedPlaceholder = useInlineVoice && voiceField.isListening ? '正在听写…随时改字即暂停' : (placeholder ?? '添加评论…');
+  const handleMultilineChange = (/** @type {any} */ next) => { setWrappedMultiline(prev => (prev === next ? prev : next)); onMultilineChange?.(next); };
+  const submitWithFinalize = (/** @type {any} */ fn) => {
+    if (needsVoiceFinalize) { void voiceField.finalizeBeforeSubmit(rawValue).then((/** @type {string} */ t) => { if (t) fn(t); }); return; }
+    fn(trimmed);
+  };
+  const handleSave = (/** @type {any} */ event) => { event?.preventDefault?.(); if (canSubmit && onSubmit) submitWithFinalize(onSubmit); };
+  const hasPicker = agents.some((/** @type {any} */ agent) => agent?.canWake) || Boolean(launchContext?.launchState?.available);
+  const handleDirect = (/** @type {any} */ event) => {
     event?.preventDefault?.();
-    if (!canSubmit) return;
-    onSubmit?.(trimmed);
-  }
-
-  const hasWakeable = agents.some((/** @type {any} */ agent) => agent?.canWake);
-  const canLaunchInline = Boolean(launchContext?.launchState?.available);
-  const hasPicker = hasWakeable || canLaunchInline;
-
-  function handleDirect(/** @type {any} */ event) {
-    event?.preventDefault?.();
-    if (!canSubmit || !onDirectSubmit) return;
-    if (needsAgentPick && hasPicker) return;
-    onDirectSubmit(trimmed);
-  }
-
-  const directTooltip = targetAgent
-    ? `交给 ${targetAgent.displayName || targetAgent.brandLabel}（Enter）`
-    : (hasWakeableAgent
-      ? '交给 AI（Enter）'
-      : (canCreateSession ? '新建 AI 会话并发送（Enter）' : '暂未连接 AI，先存到修改单'));
+    if (canSubmit && onDirectSubmit && !(needsAgentPick && hasPicker)) submitWithFinalize(onDirectSubmit);
+  };
+  const showInlineMic = Boolean(useInlineVoice && voiceVisible && voice?.availability?.visible);
 
   return (
-    <form
-      ref={setMergedFormRef}
-      className={['comment-composer-bar', className].filter(Boolean).join(' ')}
-      data-testid={testId || undefined}
-      data-multiline={isMultiline ? 'true' : undefined}
-      onSubmit={onDirectSubmit ? handleDirect : handleSave}
-      onClick={event => event.stopPropagation()}
-      onKeyDown={event => handleCommentTextareaKeyDown(event, {
-        canSubmit,
-        onSubmit: handleSave,
-        onDirectSubmit: onDirectSubmit ? handleDirect : undefined,
-        canDirectSubmit: canSubmit && Boolean(onDirectSubmit),
-        onDismiss,
-      })}>
+    <form ref={setMergedFormRef} className={['comment-composer-bar', className].filter(Boolean).join(' ')}
+      data-testid={testId || undefined} data-multiline={isMultiline ? 'true' : undefined}
+      onSubmit={onDirectSubmit ? handleDirect : handleSave} onClick={event => event.stopPropagation()}
+      onKeyDown={event => {
+        if (useInlineVoice) voiceField.editorHandlers.onKeyDown(event);
+        handleCommentTextareaKeyDown(event, { canSubmit, onSubmit: handleSave, onDirectSubmit: onDirectSubmit ? handleDirect : undefined, canDirectSubmit: canSubmit && Boolean(onDirectSubmit), onDismiss });
+      }}>
       {leading ? <div className="canvas-inline-composer-leading">{leading}</div> : null}
       <div className="canvas-inline-composer-field">
-        <AnnotationInput
-          label={label}
-          placeholder={resolvedPlaceholder}
-          value={value}
-          multiline={isMultiline}
-          hasAutoFocus={hasAutoFocus}
-          isReadOnly={busy}
-          onChange={(/** @type {any} */ next) => onChange?.(next)}
-          onMultilineChange={handleMultilineChange}
-          onPaste={onPaste}
-        />
+        {useInlineVoice ? (
+          <CommentComposerInlineField value={value} label={label} placeholder={resolvedPlaceholder} busy={busy}
+            hasAutoFocus={hasAutoFocus} isMultiline={isMultiline} testId={testId} voiceField={voiceField}
+            onPaste={onPaste} onMultilineMeasure={handleMultilineChange} />
+        ) : (
+          <AnnotationInput label={label} placeholder={resolvedPlaceholder} value={value} multiline={isMultiline}
+            hasAutoFocus={hasAutoFocus} isReadOnly={busy} onChange={(/** @type {any} */ next) => onChange?.(next)}
+            onMultilineChange={handleMultilineChange} onPaste={onPaste} />
+        )}
       </div>
       <div className="canvas-inline-composer-footer">
         {trailing}
-        <div className="canvas-inline-composer-actions">
-          {onDirectSubmit ? (
-            <>
-              <IconButton
-                size="sm"
-                variant="secondary"
-                type="button"
-                label={saveLabel}
-                tooltip={saveTooltip}
-                data-testid="comment-save-only"
-                icon={<Glyph name="MessageSquarePlus" />}
-                isDisabled={!canSubmit}
-                onClick={handleSave}
-              />
-              <IconButton
-                size="sm"
-                variant="primary"
-                type="submit"
-                label={directLabel}
-                tooltip={directTooltip}
-                data-testid="comment-direct-dispatch"
-                data-target-agent-id={targetAgent?.agentId || undefined}
-                data-target-agent-brand={targetAgent ? (targetAgent.brand || 'fallback') : undefined}
-                icon={<AgentTargetIcon agent={targetAgent} size={14} fallback={<Glyph name="ArrowUp" />} />}
-                isLoading={pending}
-                isDisabled={!canSubmit}
-              />
-            </>
-          ) : (
-            <IconButton
-              size="sm"
-              variant="primary"
-              type="submit"
-              label={saveLabel}
-              tooltip={`${saveLabel}（Enter）`}
-              data-testid="comment-save-only"
-              icon={<Glyph name="ArrowUp" />}
-              isLoading={pending}
-              isDisabled={!canSubmit}
-            />
-          )}
-        </div>
+        {showInlineMic && (
+          <IconButton size="sm" variant="ghost" label={voiceField.isListening ? '暂停语音输入' : voiceLabel}
+            tooltip={voiceField.isListening ? '暂停语音输入（可随时改字续录）' : voiceLabel}
+            data-testid={voiceTestId} data-recording={voiceField.isListening ? 'true' : undefined}
+            icon={<VoiceMicIcon active={voiceField.isListening} size={16} levels={voice?.levels} />}
+            isDisabled={busy} onClick={() => voiceField.toggleVoice()} />
+        )}
+        <CommentComposerActions onDirectSubmit={onDirectSubmit} onSave={handleSave} canSubmit={canSubmit}
+          pending={pending} targetAgent={targetAgent} hasWakeableAgent={hasWakeableAgent} canCreateSession={canCreateSession}
+          saveLabel={saveLabel} saveTooltip={saveTooltip} directLabel={directLabel} />
       </div>
       {error && <Text type="caption" role="status" className="review-author-error">{error}</Text>}
     </form>
