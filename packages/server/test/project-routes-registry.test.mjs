@@ -22,6 +22,7 @@ function sampleSubpathsForRoute(route) {
   if (pattern instanceof RegExp) {
     if (id === 'board-reload-epoch') return ['/api/boards/board-1/reload-epoch'];
     if (id === 'connect-proxy') return ['/api/boards/board-1/connect-proxy'];
+    if (id === 'service-login-config') return ['/api/services/web/login-config'];
     throw new Error(`未为正则路由 "${id}" 配置采样路径`);
   }
   if (pattern && typeof pattern === 'object') {

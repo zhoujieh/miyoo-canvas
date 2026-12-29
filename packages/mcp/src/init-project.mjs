@@ -23,6 +23,7 @@ import {
   within,
 } from '@miyoo/server/project-location';
 import { logMcpStderr } from './stderr-log.mjs';
+import { validateServiceLoginFields } from './tools/service-login-fields.mjs';
 
 const MISSING_PATH_CODES = /** @type {const} */ (['ENOENT', 'ENOTDIR']);
 
@@ -280,14 +281,19 @@ export async function inferMiniappServiceFromProject(projectRoot) {
 /** @param {Record<string, any>} args */
 function normalizeServices(args) {
   if (Array.isArray(args.services) && args.services.length) {
-    return args.services.map((/** @type {any} */ svc, /** @type {number} */ index) => ({
-      id: svc.id ?? (index === 0 ? 'web' : `svc-${index + 1}`),
-      origin: svc.origin,
-      ...(svc.label !== undefined && { label: svc.label }),
-      ...(svc.command !== undefined && { command: svc.command }),
-      ...(svc.proxy !== undefined && { proxy: svc.proxy }),
-      ...(svc.shareCookies !== undefined && { shareCookies: svc.shareCookies }),
-    }));
+    return args.services.map((/** @type {any} */ svc, /** @type {number} */ index) => {
+      validateServiceLoginFields(svc, `services[${index}]`);
+      return {
+        id: svc.id ?? (index === 0 ? 'web' : `svc-${index + 1}`),
+        origin: svc.origin,
+        ...(svc.label !== undefined && { label: svc.label }),
+        ...(svc.command !== undefined && { command: svc.command }),
+        ...(svc.proxy !== undefined && { proxy: svc.proxy }),
+        ...(svc.shareCookies !== undefined && { shareCookies: svc.shareCookies }),
+        ...(svc.loginPath !== undefined && svc.loginPath !== null && { loginPath: svc.loginPath }),
+        ...(svc.loggedInCookie !== undefined && svc.loggedInCookie !== null && { loggedInCookie: svc.loggedInCookie }),
+      };
+    });
   }
   const singleOrigin = args.serviceOrigin ?? args.serviceUrl;
   if (singleOrigin) {
@@ -344,6 +350,21 @@ export async function isMiyooSourceRepoRoot(dir) {
     if (!wsPkgStat || !wsPkgStat.isFile() || wsPkgStat.isSymbolicLink()) return false;
   }
   return true;
+}
+
+/** @param {string} mainRoot @param {{ surfaces: string[] }} detected @param {boolean} hasNonWebSurface */
+async function inferInitialServices(mainRoot, detected, hasNonWebSurface) {
+  const inferred = await inferServiceFromPackageJson(mainRoot);
+  const inferredMiniapp = detected.surfaces.includes('miniapp') ? await inferMiniappServiceFromProject(mainRoot) : null;
+  const inferredList = [];
+  if (inferred) inferredList.push({ id: inferred.id, origin: inferred.origin, command: inferred.command });
+  if (inferredMiniapp && (!inferred || inferredMiniapp.origin !== inferred.origin || inferredMiniapp.id !== inferred.id)) {
+    inferredList.push({ id: inferredMiniapp.id, origin: inferredMiniapp.origin, label: inferredMiniapp.label, command: inferredMiniapp.command });
+  }
+  const warning = (!inferredList.length && !hasNonWebSurface)
+    ? '未能从 package.json 推断出项目本地开发服务端口，请向用户确认或通过服务地址参数补充登记（例如 http://127.0.0.1:5173）。'
+    : null;
+  return { inferred, services: inferredList.length ? inferredList : null, warning };
 }
 
 /**
@@ -412,23 +433,14 @@ export async function initProject({
   let services = normalizeServices(args);
   let inferred = null;
   const needsConfirmation = [];
+  if (hasProfile && args.services?.length) {
+    needsConfirmation.push('检测到已有本机 profile.json，miyoo_init_project 不会覆盖既有服务配置，请改用 miyoo_configure_service 更新。');
+  }
   if (!hasProfile && !services) {
-    inferred = await inferServiceFromPackageJson(mainRoot);
-    const inferredMiniapp = detected.surfaces.includes('miniapp')
-      ? await inferMiniappServiceFromProject(mainRoot)
-      : null;
-    const inferredList = [];
-    if (inferred) {
-      inferredList.push({ id: inferred.id, origin: inferred.origin, command: inferred.command });
-    }
-    if (inferredMiniapp && (!inferred || inferredMiniapp.origin !== inferred.origin || inferredMiniapp.id !== inferred.id)) {
-      inferredList.push({ id: inferredMiniapp.id, origin: inferredMiniapp.origin, label: inferredMiniapp.label, command: inferredMiniapp.command });
-    }
-    if (inferredList.length) {
-      services = inferredList;
-    } else if (!hasNonWebSurface) {
-      needsConfirmation.push('未能从 package.json 推断出项目本地开发服务端口，请向用户确认或通过服务地址参数补充登记（例如 http://127.0.0.1:5173）。');
-    }
+    const inferredResult = await inferInitialServices(mainRoot, detected, hasNonWebSurface);
+    inferred = inferredResult.inferred;
+    services = inferredResult.services;
+    if (inferredResult.warning) needsConfirmation.push(inferredResult.warning);
   }
 
   const title = (typeof args.title === 'string' && args.title.trim()) ? args.title.trim() : path.basename(mainRoot);

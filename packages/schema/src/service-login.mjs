@@ -68,17 +68,25 @@ export function hasCookieNamed(cookieHeader, cookieName) {
 }
 
 /**
- * 判定服务是否具备快捷登录入口资格：开启代理、非静态上游、非 scenario-only、无 defaultIdentity 且有合法 loginPath。
+ * 判定服务是否具备访客登录能力（不要求已配置 loginPath）：
+ * 开启代理、非静态上游、非 scenario-only 且无 defaultIdentity。
  * @param {any} service
  */
-export function isLoginEligibleService(service) {
+export function isVisitorAuthCapableService(service) {
   if (!service || typeof service !== 'object') return false;
   if (service.proxy === false) return false;
   if (service.upstreamType === 'static') return false;
   if (service.credentialMode === 'scenario-only') return false;
   if (typeof service.defaultIdentity === 'string' && service.defaultIdentity.trim()) return false;
-  if (!isValidServiceLoginPath(service.loginPath)) return false;
   return true;
+}
+
+/**
+ * 判定服务是否具备快捷登录入口资格：具备访客登录能力且有合法 loginPath。
+ * @param {any} service
+ */
+export function isLoginEligibleService(service) {
+  return isVisitorAuthCapableService(service) && isValidServiceLoginPath(service.loginPath);
 }
 
 /**

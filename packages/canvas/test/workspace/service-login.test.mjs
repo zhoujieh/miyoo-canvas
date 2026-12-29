@@ -462,6 +462,7 @@ test('[业务] ServiceLoginModal：PanelShell 透传 service-login-panel-body �
           'export const Button = ({ label, children, ...props }) => React.createElement("button", { type: "button", ...props }, label ?? children);',
           'export const HStack = ({ children, ...props }) => React.createElement("div", props, children);',
           'export const Text = ({ children, ...props }) => React.createElement("span", props, children);',
+          'export const TextInput = ({ value, onChange, ...props }) => React.createElement("input", { value, onChange, ...props });',
         ].join('\n'),
         loader: 'js',
       }));
@@ -494,4 +495,113 @@ test('[业务] ServiceLoginModal：PanelShell 透传 service-login-panel-body �
   assert.match(html, /service-login-panel-body/);
   assert.match(html, /service-login-body/);
   assert.match(html, /service-login-iframe/);
+});
+
+test('[隔离] service-login-model：getInteractiveLoginServices 防噪音与公网隔离，resolveModalLoginEntryUrl 推断入口', async () => {
+  const {
+    getInteractiveLoginServices,
+    resolveModalLoginEntryUrl,
+  } = await import('../../src/workspace/service-login-model.mjs');
+
+  const services = [
+    { id: 'cfg', proxy: true, proxyOrigin: 'http://cfg.demo.miyoo.localhost:47699', loginPath: '/login', visitorAuthCapable: true },
+    { id: 'zero', proxy: true, proxyOrigin: 'http://zero.demo.miyoo.localhost:47699', visitorAuthCapable: true },
+    { id: 'empty', proxy: true, proxyOrigin: 'http://empty.demo.miyoo.localhost:47699', visitorAuthCapable: true },
+    { id: 'locked', proxy: true, proxyOrigin: 'http://locked.demo.miyoo.localhost:47699', visitorAuthCapable: false },
+  ];
+  const boards = new Map([
+    ['b-zero', { id: 'b-zero', source: { kind: 'url', service: 'zero', path: '/orders' } }],
+    ['b-empty-id', { id: 'b-empty-id', source: { kind: 'url', service: 'empty', path: '/admin' }, data: { identity: 'preset' } }],
+  ]);
+
+  assert.deepEqual(
+    getInteractiveLoginServices(services, { isPublicReview: false, allBoards: boards }).map(s => s.id),
+    ['cfg', 'zero'],
+  );
+  assert.deepEqual(
+    getInteractiveLoginServices(services, { isPublicReview: false, allBoards: null }).map(s => s.id),
+    ['cfg'],
+  );
+  assert.deepEqual(
+    getInteractiveLoginServices(services, { isPublicReview: true, allBoards: boards }).map(s => s.id),
+    ['cfg'],
+  );
+
+  assert.equal(
+    resolveModalLoginEntryUrl(services[0], { selectedBoard: boards.get('b-zero'), allBoards: boards }),
+    'http://cfg.demo.miyoo.localhost:47699/login',
+  );
+  assert.equal(
+    resolveModalLoginEntryUrl(services[1], { selectedBoard: { id: 'b-sel', source: { kind: 'url', service: 'zero', path: '/cart' } }, allBoards: boards }),
+    'http://zero.demo.miyoo.localhost:47699/cart',
+  );
+  assert.equal(
+    resolveModalLoginEntryUrl(services[1], { selectedBoard: null, allBoards: boards }),
+    'http://zero.demo.miyoo.localhost:47699/orders',
+  );
+  assert.equal(
+    resolveModalLoginEntryUrl(services[1], { selectedBoard: null, allBoards: null }),
+    'http://zero.demo.miyoo.localhost:47699/',
+  );
+  assert.equal(
+    resolveModalLoginEntryUrl({ id: 'bad', visitorAuthCapable: true, proxyOrigin: 'https://*.example.com' }),
+    null,
+  );
+
+  // 未配 loginPath 的 visitorAuthCapable 服务仅在本机 + saw401 时触发聚光灯
+  assert.equal(shouldTriggerLoginGuide({ service: services[1], authState: { hasLoginCookie: false, saw401: false }, isPublicReview: false }), false);
+  assert.equal(shouldTriggerLoginGuide({ service: services[1], authState: { hasLoginCookie: null, saw401: true }, isPublicReview: false }), true);
+  assert.equal(shouldTriggerLoginGuide({ service: services[1], authState: { hasLoginCookie: null, saw401: true }, isPublicReview: true }), false);
+});
+
+test('[业务] ServiceLoginModal：未配 loginPath 时仍直嵌 iframe 并渲染底部登录检测设置与完成按钮', async () => {
+  const React = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const stubDialogPlugin = {
+    name: 'stub-dialog',
+    setup(build) {
+      build.onResolve({ filter: /^\.\.\/ui\/controls$/ }, () => ({ path: 'stub-controls', namespace: 'stub-controls' }));
+      build.onLoad({ filter: /.*/, namespace: 'stub-controls' }, () => ({
+        contents: [
+          'import React from "react";',
+          'export const Dialog = ({ children, className }) => React.createElement("div", { className: `ui-dialog ${className ?? ""}` }, children);',
+          'export const Tooltip = ({ children }) => children;',
+          'export const IconButton = ({ icon, label, ...props }) => React.createElement("button", { type: "button", "aria-label": label, ...props }, icon);',
+          'export const Button = ({ label, children, isDisabled, isLoading, ...props }) => React.createElement("button", { type: "button", ...props }, children ?? label);',
+          'export const HStack = ({ children, ...props }) => React.createElement("div", props, children);',
+          'export const Text = ({ children, ...props }) => React.createElement("span", props, children);',
+          'export const TextInput = ({ value, onChange, ...props }) => React.createElement("input", { value, onChange, ...props });',
+        ].join('\n'),
+        loader: 'js',
+      }));
+    },
+  };
+  const result = await buildAndStop({
+    absWorkingDir: canvasRoot,
+    entryPoints: ['src/workspace/service-login-modal.jsx'],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'node',
+    jsx: 'automatic',
+    plugins: [stubDialogPlugin, createNodeBundlePlugin({ shimReactDom: true })],
+    loader: { '.jsx': 'jsx', '.css': 'empty', '.svg': 'dataurl' },
+  });
+  const mod = await import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text, 'utf8').toString('base64')}`);
+  const html = renderToStaticMarkup(React.createElement(mod.ServiceLoginModal, {
+    service: {
+      id: 'zero',
+      label: '零配置服务',
+      proxy: true,
+      proxyOrigin: 'http://zero.demo.miyoo.localhost:47699',
+      visitorAuthCapable: true,
+    },
+    selectedBoard: { id: 'b1', source: { kind: 'url', service: 'zero', path: '/profile' } },
+    isPublicReview: false,
+    onSaveLoginConfig: async () => ({ ok: true }),
+  }));
+  assert.match(html, /src="http:\/\/zero\.demo\.miyoo\.localhost:47699\/profile"/);
+  assert.match(html, /service-login-done-refresh/);
+  assert.match(html, /service-login-settings-toggle/);
+  assert.match(html, /已登录，刷新画板/);
 });

@@ -101,6 +101,7 @@ export {
   isLoginEligibleService,
   isValidLoggedInCookieName,
   isValidServiceLoginPath,
+  isVisitorAuthCapableService,
   resolveServiceLoginUrl,
 } from './service-login.mjs';
 export {

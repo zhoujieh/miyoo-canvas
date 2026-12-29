@@ -6,6 +6,7 @@ import {
   isLoginEligibleService,
   isValidLoggedInCookieName,
   isValidServiceLoginPath,
+  isVisitorAuthCapableService,
   resolveServiceLoginUrl,
   SCHEMA_VERSION,
   validateDocument,
@@ -143,4 +144,21 @@ test('[业务] service-login：hasNavigatedAwayFromLogin 过滤同页抖动并�
   assert.equal(hasNavigatedAwayFromLogin('/login', '/dashboard?tab=1'), true);
   assert.equal(hasNavigatedAwayFromLogin('/#/login', '/#/login?step=captcha'), false);
   assert.equal(hasNavigatedAwayFromLogin('/#/login', '/#/home'), true);
+});
+
+test('[隔离] service-login：isVisitorAuthCapableService 不要求 loginPath 并拦 static/scenario-only/defaultIdentity/直连', () => {
+  assert.equal(isVisitorAuthCapableService({ id: 'web', proxy: true }), true);
+  assert.equal(isVisitorAuthCapableService({ id: 'web', proxy: true, loginPath: '/login' }), true);
+  assert.equal(isVisitorAuthCapableService({ id: 'web', proxy: false }), false);
+  assert.equal(isVisitorAuthCapableService({ id: 'docs', upstreamType: 'static' }), false);
+  assert.equal(isVisitorAuthCapableService({ id: 'locked', credentialMode: 'scenario-only' }), false);
+  assert.equal(isVisitorAuthCapableService({ id: 'seeded', defaultIdentity: 'tester' }), false);
+  assert.equal(isVisitorAuthCapableService({ id: 'blank-default', defaultIdentity: '   ' }), true);
+  assert.equal(isVisitorAuthCapableService(null), false);
+  assert.equal(isVisitorAuthCapableService('web'), false);
+  assert.equal(
+    isLoginEligibleService({ id: 'web', proxy: true, loginPath: '/login' }),
+    isVisitorAuthCapableService({ id: 'web', proxy: true, loginPath: '/login' }) && isValidServiceLoginPath('/login'),
+  );
+  assert.equal(isLoginEligibleService({ id: 'web', proxy: true }), false);
 });

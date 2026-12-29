@@ -5,14 +5,14 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { patch, read, SCHEMA_VERSION, validate, validateDocument, write } from '@miyoo/schema';
 import { RESERVED_SERVICE_IDS, SERVICE_ID_PATTERN as SERVICE_ID_RE } from '@miyoo/schema/board-subdomain';
-import { CORE_JWT_RE, CORE_KNOWN_TOKEN_RE, CORE_URL_USERINFO_RE } from '@miyoo/schema/redaction';
+import { isLoginEligibleService, isValidLoggedInCookieName } from '@miyoo/schema/service-login';
 import { ignoreExpectedError } from '@miyoo/schema/errors';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fetchServerStatus, localRequest, samePath } from '@miyoo/server/control';
 import { logMcpStderr } from '../stderr-log.mjs';
 import { projectIdFor, resolveProjectLocation, within } from '@miyoo/server/project-location';
 import {
   boolean,
-  isSensitiveKey,
   label,
   object,
   resolveEffectiveProfileDir,
@@ -21,6 +21,7 @@ import {
   serviceOriginSchema,
   tool,
 } from './common.mjs';
+import { scanForSensitiveData, validateServiceLoginFields } from './service-login-fields.mjs';
 
 const ALLOWED_TOP_LEVEL_KEYS = new Set([
   'serviceId',
@@ -28,6 +29,8 @@ const ALLOWED_TOP_LEVEL_KEYS = new Set([
   'label',
   'aliases',
   'container',
+  'loginPath',
+  'loggedInCookie',
   'confirm',
   'diffHash',
 ]);
@@ -52,24 +55,6 @@ const CONTAINER_HANDLER_KEYS = new Set(['methodPath', 'methods']);
 const CONTAINER_METHOD_KEYS = new Set(['response', 'as', 'action', 'urlPath', 'url', 'presentation']);
 const CONTAINER_LEGACY_KEYS = new Set(['webkitHandler', 'nativeObject', 'nativeMethod', 'calls']);
 const CONTAINER_LEGACY_CALL_KEYS = new Set(['action', 'urlPath', 'url', 'label', 'presentation']);
-
-const SENSITIVE_VALUE_PATTERNS = [
-  { label: 'Authorization/Bearer 凭证', re: /(?:^|[\s;])(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{6,}/i },
-  { label: 'JWT 令牌', re: CORE_JWT_RE },
-  { label: 'Cookie/Authorization/API-Key 头', re: /(?:^|[\s;])(?:cookie|set-cookie|authorization|x-api-key|api-key)\s*[:=]/i },
-  { label: '敏感访问令牌', re: CORE_KNOWN_TOKEN_RE },
-  { label: 'URL 内嵌账密', re: CORE_URL_USERINFO_RE },
-];
-
-/** @param {string} value */
-function hasSensitiveUrlQueryParam(value) {
-  const re = /[?&]([A-Za-z0-9_.-]{1,64})=/g;
-  let match;
-  while ((match = re.exec(value)) !== null) {
-    if (isSensitiveKey(match[1])) return true;
-  }
-  return false;
-}
 
 export const serviceTools = [
   tool(
@@ -117,6 +102,14 @@ export const serviceTools = [
         ],
         description: '服务容器注入配置（kind/label/defaults/query/storage/bridge/userAgentAppend/fullscreen/presentation；传 null 清除）。严禁包含任何敏感凭证。',
       },
+      loginPath: {
+        anyOf: [{ type: 'string', minLength: 1, maxLength: 512 }, { type: 'null' }],
+        description: '服务快捷登录页相对路径（/ 开头，支持 SPA #/login；传 null 清除）。严禁绝对 URL、// 或敏感查询参数。',
+      },
+      loggedInCookie: {
+        anyOf: [{ type: 'string', minLength: 1, maxLength: 128 }, { type: 'null' }],
+        description: '用于判定已登录状态的 Cookie 名称（仅填 Cookie 名如 token/sid，严禁填凭证值，禁用 miyoo_* 前缀；传 null 清除）。',
+      },
       confirm: {
         ...boolean,
         description: '是否确认落盘。默认 false（仅预览变更差异与 diffHash，不落盘）；确认后必须同时传入 confirm: true 与预览返回的 diffHash 才允许落盘并热生效。',
@@ -143,39 +136,6 @@ function checkAllowedKeys(target, allowed, pointer) {
     }
     if (!allowed.has(key)) {
       throw new Error(`包含禁止或未知字段：${pointer}.${key}`);
-    }
-  }
-}
-
-/** @param {unknown} value
- * @param {string} pointer */
-function scanForSensitiveData(value, pointer) {
-  if (typeof value === 'string') {
-    for (const rule of SENSITIVE_VALUE_PATTERNS) {
-      if (rule.re.test(value)) {
-        throw new Error(`禁止写入敏感凭证（${rule.label}）：${pointer}`);
-      }
-    }
-    if (hasSensitiveUrlQueryParam(value)) {
-      throw new Error(`禁止写入敏感凭证（URL 敏感查询参数）：${pointer}`);
-    }
-    return;
-  }
-  if (Array.isArray(value)) {
-    for (let i = 0; i < value.length; i++) {
-      scanForSensitiveData(value[i], `${pointer}[${i}]`);
-    }
-    return;
-  }
-  if (object(value)) {
-    for (const [key, entry] of Object.entries(value)) {
-      if (PROTOTYPE_KEYS.has(key)) {
-        throw new Error(`禁止使用原型链保留字段：${pointer}.${key}`);
-      }
-      if (isSensitiveKey(key)) {
-        throw new Error(`禁止写入敏感凭证字段：${pointer}.${key}`);
-      }
-      scanForSensitiveData(entry, `${pointer}.${key}`);
     }
   }
 }
@@ -269,7 +229,7 @@ function validateServiceArgs(args) {
       throw new Error(`禁止使用原型链保留字段：${key}`);
     }
     if (!ALLOWED_TOP_LEVEL_KEYS.has(key)) {
-      throw new Error(`禁止修改或不支持的字段：${key}（仅允许配置 serviceId/origin/label/aliases/container/confirm/diffHash）`);
+      throw new Error(`禁止修改或不支持的字段：${key}（仅允许配置 serviceId/origin/label/aliases/container/loginPath/loggedInCookie/confirm/diffHash）`);
     }
   }
   if (typeof args.serviceId !== 'string' || !SERVICE_ID_RE.test(args.serviceId) || RESERVED_SERVICE_IDS.has(args.serviceId)) {
@@ -291,6 +251,7 @@ function validateServiceArgs(args) {
   if (args.container !== undefined) {
     validateContainerStructure(args.container);
   }
+  validateServiceLoginFields(args);
   if (args.confirm !== undefined && typeof args.confirm !== 'boolean') {
     throw new Error('confirm 必须是布尔值');
   }
@@ -367,6 +328,10 @@ function buildNextService(existing, args) {
   else if (args.aliases !== undefined) next.aliases = [...new Set(args.aliases)];
   if (args.container === null) delete next.container;
   else if (args.container !== undefined) next.container = structuredClone(args.container);
+  if (args.loginPath === null) delete next.loginPath;
+  else if (args.loginPath !== undefined) next.loginPath = args.loginPath;
+  if (args.loggedInCookie === null) delete next.loggedInCookie;
+  else if (args.loggedInCookie !== undefined) next.loggedInCookie = args.loggedInCookie;
   return next;
 }
 
@@ -374,7 +339,7 @@ function buildNextService(existing, args) {
  * @param {any} after */
 function computeServiceDiff(before, after) {
   const changedFields = [];
-  const fields = ['origin', 'label', 'aliases', 'container'];
+  const fields = ['origin', 'label', 'aliases', 'container', 'loginPath', 'loggedInCookie'];
   for (const field of fields) {
     const prevVal = before?.[field];
     const nextVal = after?.[field];
@@ -442,8 +407,23 @@ async function validateCandidateProfile({ nextProfile, canvasData, profileDir, d
   return combined.filter(item => item.level === 'warning');
 }
 
-/** @param {{ origin: URL, projectReal: string, projectId: string, targetServiceId: string }} params */
-async function probeHotReloadStatus({ origin, projectReal, projectId, targetServiceId }) {
+/** @param {any} svc @param {any} expectedService @param {string[]} changedFields */
+function isServiceSummarySynced(svc, expectedService, changedFields) {
+  if (!svc) return false;
+  if (!expectedService) return true;
+  const expectEligible = isLoginEligibleService(expectedService);
+  const expectLoginPath = expectEligible ? expectedService.loginPath : undefined;
+  const expectCookieCheck = expectEligible ? isValidLoggedInCookieName(expectedService.loggedInCookie) : undefined;
+  if ((svc.loginPath ?? undefined) !== expectLoginPath) return false;
+  if (svc.hasLoggedInCookieCheck !== expectCookieCheck) return false;
+  if (changedFields.includes('label') && (svc.label ?? undefined) !== (expectedService.label ?? undefined)) return false;
+  if (changedFields.includes('origin') && svc.proxy === false && svc.origin !== expectedService.origin) return false;
+  if (changedFields.includes('container') && Boolean(svc.container) !== Boolean(expectedService.container)) return false;
+  return true;
+}
+
+/** @param {{ origin: URL, projectReal: string, projectId: string, targetServiceId: string, expectedService?: any, changedFields?: string[] }} params */
+async function probeHotReloadStatus({ origin, projectReal, projectId, targetServiceId, expectedService = null, changedFields = [] }) {
   if (!origin?.href) {
     return { serverRunning: false, restarted: false, projectRegistered: false, effectiveImmediately: false };
   }
@@ -471,18 +451,25 @@ async function probeHotReloadStatus({ origin, projectReal, projectId, targetServ
     return { serverRunning: true, restarted: false, projectRegistered: false, effectiveImmediately: false };
   }
 
-  const projectRes = await localRequest(origin.href, `/${matchedSlug}/api/status`, { timeoutMs: 1500 }).catch((/** @type {unknown} */ err) => { logMcpStderr('查询项目服务状态失败', err); return null; });
-  const projectStatus = projectRes?.status === 200 && projectRes.json?.ok ? projectRes.json : null;
-  const serviceVisible = Boolean(
-    projectStatus
-    && Array.isArray(projectStatus.services)
-    && projectStatus.services.some((/** @type {any} */ svc) => svc?.id === targetServiceId),
-  );
+  const queryService = async () => {
+    const projectRes = await localRequest(origin.href, `/${matchedSlug}/api/status`, { timeoutMs: 1500 }).catch((/** @type {unknown} */ err) => { logMcpStderr('查询项目服务状态失败', err); return null; });
+    const projectStatus = projectRes?.status === 200 && projectRes.json?.ok ? projectRes.json : null;
+    if (!projectStatus || !Array.isArray(projectStatus.services)) return null;
+    return projectStatus.services.find((/** @type {any} */ svc) => svc?.id === targetServiceId) ?? null;
+  };
+
+  let visibleService = await queryService();
+  let synced = isServiceSummarySynced(visibleService, expectedService, changedFields);
+  if (!synced) {
+    await delay(100);
+    visibleService = await queryService();
+    synced = isServiceSummarySynced(visibleService, expectedService, changedFields);
+  }
   return {
     serverRunning: true,
     restarted: false,
     projectRegistered: true,
-    effectiveImmediately: serviceVisible,
+    effectiveImmediately: synced,
   };
 }
 
@@ -587,13 +574,15 @@ export async function configureService({ project, origin, profile, miyooHomeDir,
 
   if (rejected) return rejected;
 
+  if (!committed) throw new Error('服务配置写入失败');
   const hotReload = await probeHotReloadStatus({
     origin,
     projectReal: target.projectReal,
     projectId: target.projectId,
     targetServiceId: args.serviceId,
+    expectedService: committed.nextService,
+    changedFields: committed.diff.changedFields,
   });
-  if (!committed) throw new Error('服务配置写入失败');
   return {
     ok: true,
     applied: true,

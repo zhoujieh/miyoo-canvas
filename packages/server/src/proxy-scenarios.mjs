@@ -181,7 +181,6 @@ export function resolveBoardSubdomainTarget(routing, reqHost, previews, resolveB
 export function createMainCookieMirror({ maxServices = 32, maxCookies = 64, maxBytes = 16 * 1024 } = {}) {
   /** @type {Map<string, Map<string, string>>} */
   const jars = new Map();
-
   /** @param {string} serviceId */
   function getOrCreateJar(serviceId) {
     if (!serviceId) return null;
@@ -196,7 +195,6 @@ export function createMainCookieMirror({ maxServices = 32, maxCookies = 64, maxB
     }
     return jar;
   }
-
   return {
     /** @param {string} serviceId @param {string} rawCookieHeader */
     observeRequestCookie(serviceId, rawCookieHeader) {
@@ -248,9 +246,9 @@ export function createMainCookieMirror({ maxServices = 32, maxCookies = 64, maxB
       }
       return formatCookieHeader(merged);
     },
-    clear() {
-      jars.clear();
-    },
+    /** @param {string} serviceId */
+    hasObservedCookie(serviceId) { return Boolean(jars.get(serviceId)?.size); },
+    clear() { jars.clear(); },
   };
 }
 

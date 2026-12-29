@@ -60,7 +60,7 @@ function isValidSameOriginReferer(referer, origin) {
  * @param {string} origin
  * @param {((token: string) => boolean) | null | undefined} verifyPageToken
  */
-function assertConnectProxyAuthorized(request, origin, verifyPageToken) {
+export function assertConnectProxyAuthorized(request, origin, verifyPageToken) {
   if (request.headers.origin !== origin) {
     reject(403, 'ORIGIN_FORBIDDEN', 'Origin 不匹配，拒绝跨站接入请求');
   }
@@ -231,7 +231,7 @@ async function resolveNearestExistingAncestor(targetPath) {
 }
 
 /** @param {{ projectReal: string, targetProfileDir: string }} params */
-async function assertSafeProfileTarget({ projectReal, targetProfileDir }) {
+export async function assertSafeProfileTarget({ projectReal, targetProfileDir }) {
   const resolvedTarget = path.resolve(targetProfileDir);
   const parentDir = path.dirname(resolvedTarget);
   const parentStat = await lstat(parentDir).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
@@ -301,7 +301,7 @@ function effectiveNumericPort(parsedUrl) {
  * @param {() => Promise<T>} run
  * @returns {Promise<T>}
  */
-async function retryConflict(run) {
+export async function retryConflict(run) {
   for (let attempt = 0; ; attempt++) {
     try {
       return await run();

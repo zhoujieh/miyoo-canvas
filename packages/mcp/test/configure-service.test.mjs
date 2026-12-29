@@ -549,3 +549,144 @@ test('[MCP] #32 无 canvas.json 时不误报校验错误，且 hotReload 如实�
   const saved = JSON.parse(await readFile(profileFile, 'utf8'));
   assert.equal(saved.services[0].id, 'web');
 });
+
+test('[鉴权] miyoo_configure_service：增/改/清 loginPath 与 loggedInCookie，拦截敏感 query、裸 JWT 与保留前缀并校验热生效', async t => {
+  const f = await setupProjectFixture(t, {
+    services: [{ id: 'web', origin: 'http://127.0.0.1:5173', label: 'Web', proxy: true }],
+  });
+  const app = await startServer({
+    project: f.projectDir,
+    profile: f.profileDir,
+    port: 0,
+    miyooHome: f.miyooHomeDir,
+  });
+  t.after(() => app.close());
+  const call = createCanvasTools({
+    project: f.projectDir,
+    server: app.origin,
+    profile: f.profileDir,
+    miyooHomeDir: f.miyooHomeDir,
+  });
+
+  // 1) 拦截非法路径、敏感 query、保留前缀与裸 JWT / Token 值
+  const fakeJwt = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcDEF123456';
+  for (const badArgs of [
+    { serviceId: 'web', loginPath: 'https://evil.example/login' },
+    { serviceId: 'web', loginPath: '//evil.example/login' },
+    { serviceId: 'web', loginPath: '/login?access_token=secret' },
+    { serviceId: 'web', loggedInCookie: '__Host-miyoo_sid' },
+    { serviceId: 'web', loggedInCookie: 'miyoo_review_session' },
+    { serviceId: 'web', loggedInCookie: fakeJwt },
+    { serviceId: 'web', loggedInCookie: 'ghp_123456789012345678901234567890123456' },
+  ]) {
+    await assert.rejects(() => call('miyoo_configure_service', badArgs), JSON.stringify(badArgs));
+  }
+
+  // 2) 新增 loginPath + loggedInCookie（preview -> confirm）
+  const previewAdd = await call('miyoo_configure_service', {
+    serviceId: 'web',
+    loginPath: '/#/login',
+    loggedInCookie: 'app_sid',
+  });
+  assert.equal(previewAdd.action, 'update');
+  assert.deepEqual(previewAdd.diff.changedFields.sort(), ['loggedInCookie', 'loginPath']);
+  const appliedAdd = await call('miyoo_configure_service', {
+    serviceId: 'web',
+    loginPath: '/#/login',
+    loggedInCookie: 'app_sid',
+    confirm: true,
+    diffHash: previewAdd.diffHash,
+  });
+  assert.equal(appliedAdd.applied, true);
+  assert.equal(appliedAdd.hotReload.effectiveImmediately, true);
+
+  const statusAfterAdd = await (await fetch(`${app.origin}/${app.slug}/api/status`)).json();
+  const svcAdd = statusAfterAdd.services.find(s => s.id === 'web');
+  assert.equal(svcAdd.loginPath, '/#/login');
+  assert.equal(svcAdd.hasLoggedInCookieCheck, true);
+  assert.equal('loggedInCookie' in svcAdd, false);
+
+  // 3) 清除 loginPath + loggedInCookie（传 null）
+  const previewClear = await call('miyoo_configure_service', {
+    serviceId: 'web',
+    loginPath: null,
+    loggedInCookie: null,
+  });
+  assert.equal(previewClear.action, 'update');
+  assert.deepEqual(previewClear.diff.changedFields.sort(), ['loggedInCookie', 'loginPath']);
+  const appliedClear = await call('miyoo_configure_service', {
+    serviceId: 'web',
+    loginPath: null,
+    loggedInCookie: null,
+    confirm: true,
+    diffHash: previewClear.diffHash,
+  });
+  assert.equal(appliedClear.applied, true);
+  assert.equal(appliedClear.hotReload.effectiveImmediately, true);
+  const savedAfterClear = JSON.parse(await readFile(f.profileFile, 'utf8'));
+  assert.equal('loginPath' in savedAfterClear.services[0], false);
+  assert.equal('loggedInCookie' in savedAfterClear.services[0], false);
+});
+
+test('[鉴权] miyoo_init_project：透传并校验 loginPath/loggedInCookie，已有 profile 传 services 时给出警告', async t => {
+  const { initProject } = await import('../src/init-project.mjs');
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'miyoo-init-login-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const projectDir = path.join(root, 'new-proj');
+  const miyooHomeDir = path.join(root, 'miyoo-home');
+  await mkdir(projectDir, { recursive: true });
+  await mkdir(miyooHomeDir, { recursive: true });
+
+  // 非法 query 与裸 JWT 须拦截
+  await assert.rejects(() => initProject({
+    workspaceRoot: root,
+    serverOrigin: 'http://miyoo.localhost:47699',
+    miyooHomeDir,
+    args: {
+      project: 'new-proj',
+      startServer: false,
+      services: [{ id: 'web', origin: 'http://127.0.0.1:5173', loginPath: '/login?token=abc' }],
+    },
+  }), /敏感/);
+  await assert.rejects(() => initProject({
+    workspaceRoot: root,
+    serverOrigin: 'http://miyoo.localhost:47699',
+    miyooHomeDir,
+    args: {
+      project: 'new-proj',
+      startServer: false,
+      services: [{ id: 'web', origin: 'http://127.0.0.1:5173', loggedInCookie: 'ghp_123456789012345678901234567890123456' }],
+    },
+  }), /凭证值/);
+
+  // 合法创建并落盘 loginPath / loggedInCookie
+  const created = await initProject({
+    workspaceRoot: root,
+    serverOrigin: 'http://miyoo.localhost:47699',
+    miyooHomeDir,
+    args: {
+      project: 'new-proj',
+      startServer: false,
+      services: [{ id: 'web', origin: 'http://127.0.0.1:5173', loginPath: '/#/login', loggedInCookie: 'sid' }],
+    },
+  });
+  assert.equal(created.ok, true);
+  assert.equal(created.services[0].loginPath, '/#/login');
+  assert.equal(created.services[0].loggedInCookie, 'sid');
+
+  // 再次对已有 profile 传入 services 时，needsConfirmation 给出明确提示
+  const rerun = await initProject({
+    workspaceRoot: root,
+    serverOrigin: 'http://miyoo.localhost:47699',
+    miyooHomeDir,
+    args: {
+      project: 'new-proj',
+      startServer: false,
+      services: [{ id: 'web', origin: 'http://127.0.0.1:5179' }],
+    },
+  });
+  assert.ok(
+    rerun.needsConfirmation.some(msg => msg.includes('miyoo_configure_service')),
+    '已有 profile.json 时传入 services 应提示改用 miyoo_configure_service',
+  );
+});

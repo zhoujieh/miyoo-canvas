@@ -4,12 +4,14 @@ import {
   isInternalMiyooCookieName,
   isLoginEligibleService,
   isValidLoggedInCookieName,
+  isVisitorAuthCapableService,
 } from '@miyoo/schema/service-login';
 import { boardNeedsIsolatedSubdomain } from '@miyoo/schema/board-subdomain';
 import { isProxiedServiceSource } from '@miyoo/schema/surface-model';
 import { normalizeCredentialCookies, parseCookieString } from './identities.mjs';
 
 export const AUTH_STATE_PATH = '/__miyoo/auth-state';
+export { isVisitorAuthCapableService };
 
 const DEFAULT_RELOAD_EPOCH_TTL_MS = 5_000;
 const DEFAULT_MAX_RELOAD_EPOCHS = 256;
@@ -31,18 +33,27 @@ export function buildServiceLoginSummary(service) {
 
 /**
  * 为已鉴权的项目 HTML 壳构建 connect-src 白名单：
- * 仅精确放行同时满足 isLoginEligibleService、hasLoggedInCookieCheck 与合法 proxyOrigin 的来源，
+ * - 公网评审模式（及默认缺省 fail-closed）：仅精确放行同时满足 isLoginEligibleService、hasLoggedInCookieCheck 与合法 proxyOrigin 的来源；
+ * - 本机模式（isPublicReview === false）：预先放行所有具备访客登录能力（isVisitorAuthCapableService || visitorAuthCapable === true）且有合法 proxyOrigin 的来源，
+ *   确保热补配 loginPath + loggedInCookie 后无需刷新顶层 HTML 即可完成 /__miyoo/auth-state 探测；
  * 去重且严禁通配符；无符合服务时返回 null（保持 default-src 'self'，不额外放宽）。
  * @param {any} routing
+ * @param {{ isPublicReview?: boolean }} [options]
  * @returns {string | null}
  */
-export function buildAuthStateConnectSrc(routing) {
+export function buildAuthStateConnectSrc(routing, { isPublicReview = true } = {}) {
   const services = routing?.summary?.services;
   if (!Array.isArray(services) || !services.length) return null;
   /** @type {Set<string>} */
   const origins = new Set();
   for (const service of services) {
-    if (!isLoginEligibleService(service) || !service.hasLoggedInCookieCheck || !service.proxyOrigin) continue;
+    if (!service?.proxyOrigin) continue;
+    const allowed = isPublicReview
+      ? (isLoginEligibleService(service) && service.hasLoggedInCookieCheck)
+      : (typeof service.visitorAuthCapable === 'boolean'
+        ? service.visitorAuthCapable
+        : isVisitorAuthCapableService(service));
+    if (!allowed) continue;
     try {
       const parsed = new URL(service.proxyOrigin);
       if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.origin.includes('*')) continue;

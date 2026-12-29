@@ -39,9 +39,46 @@
 .service-login-iframe {
   display: block;
   inline-size: 100%;
-  block-size: 100%;
+  flex: 1 1 auto;
+  min-block-size: 0;
   border: 0;
   background: var(--colors-surface);
+}
+.service-login-footer {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-sm) var(--spacing-md);
+  background: var(--colors-surface-sunken);
+}
+.service-login-footer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-xs);
+  flex-wrap: wrap;
+}
+.service-login-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  margin-inline-start: auto;
+}
+.service-login-settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  padding-block-start: var(--spacing-xs);
+}
+.service-login-settings-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.service-login-settings-error {
+  color: var(--colors-danger);
+  font: var(--typography-caption);
 }
 html:not([data-input-modality="keyboard"]) .service-login-dialog :is(button, a):is(:focus, :focus-visible) {
   outline: none;

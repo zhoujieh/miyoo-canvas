@@ -298,6 +298,7 @@ export const PROJECT_ROUTE_REGISTRY = Object.freeze([
   defineProjectRoute({ id: 'component-library-doc', methods: ['GET'], pattern: '/api/component-library/doc', publicPolicy: 'deny' }),
   defineProjectRoute({ id: 'component-library-asset', methods: ['GET'], pattern: '/api/component-library/asset', publicPolicy: 'deny' }),
   defineProjectRoute({ id: 'connect-proxy', methods: ['GET', 'POST', 'DELETE'], pattern: /^\/api\/boards\/([^/]+)\/connect-proxy$/, publicPolicy: 'deny' }),
+  defineProjectRoute({ id: 'service-login-config', methods: ['POST'], pattern: /^\/api\/services\/([^/]+)\/login-config$/, publicPolicy: 'deny' }),
   defineProjectRoute({ id: 'scenarios', methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], pattern: { basePrefix: ['/api/identities', '/api/mocks'] }, publicPolicy: 'deny' }),
 
   // ── v14 零信任协作接口 ──
