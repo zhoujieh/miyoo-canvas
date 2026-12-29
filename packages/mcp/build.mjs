@@ -71,12 +71,19 @@ for (const [filePath, label] of coreChecks) {
   await assertNonEmptyFile(filePath, label);
 }
 
-// 自动对照 canvas-dist 内引用的 /ui/ 静态资源（SVG/字体等），防止打包漏项。
+// 自动对照 canvas-dist 内全部 HTML/JS/CSS 引用的 /ui/ 静态资源与相对 ./chunk-*.js 分块，防止打包漏项。
 const canvasAssetRefs = new Set();
-for (const entry of ['index.html', 'workspace.js', 'workspace.css']) {
-  const text = await readFile(path.join(canvasDist, entry), 'utf8');
+const canvasEntries = await readdir(canvasDist, { withFileTypes: true });
+for (const entry of canvasEntries) {
+  if (!entry.isFile() || !/\.(?:html|js|css)$/.test(entry.name)) continue;
+  const text = await readFile(path.join(canvasDist, entry.name), 'utf8');
   for (const match of text.matchAll(/\/ui\/([A-Za-z0-9_.-]+\.(?:js|css|svg|png|woff2?|ttf))/g)) {
     canvasAssetRefs.add(match[1]);
+  }
+  if (entry.name.endsWith('.js')) {
+    for (const match of text.matchAll(/\.\/(chunk-[A-Za-z0-9_.-]+\.js)/g)) {
+      canvasAssetRefs.add(match[1]);
+    }
   }
 }
 for (const asset of canvasAssetRefs) {
