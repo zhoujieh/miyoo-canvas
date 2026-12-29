@@ -129,6 +129,8 @@ motion:
 | 毛玻璃面板 / 弹层 / 菜单 | 入场 `opacity: 1` 仅位移/微缩；退场同步淡出且更短 | 入 `--motion-base` / `--ease-out`；出 `--motion-exit` / `--ease-in` |
 | Tooltip / 选中框 / 对齐线 | 纯透明度淡入淡出，端点不插值 | `--motion-fast` / `--ease-out` |
 
+- **全局 Popover 方向动效**：全站 `<Popover>` 统一经 `ui/controls.jsx` 按 `placement` / `alignment` 自动绑定方向动效令牌（`above` 上浮 / `below` 下落 / `start`/`end` 侧滑，匹配锚点 `transform-origin`），严禁在 `content` 中用 `open &&` 短路卸载内容截断退场动画。
+
 ## 6. 自动化守卫矩阵
 
 | 校验入口 | 守卫范围 |
