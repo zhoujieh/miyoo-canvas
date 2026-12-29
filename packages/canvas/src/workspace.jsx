@@ -396,7 +396,7 @@ function Workspace({
       rightPaneRegistry={rightPaneRegistry} onCloseRightTab={handleCloseRightTab} renderRightTabContent={renderRightTabContent}
       hasInspector={hasInspector} inspectorOpen={inspectorOpen} setInspectorOpen={setInspectorOpen}
       inspectorClose={inspectorClose} inspector={inspector} companionOverlay={companion.overlay}
-      connected={connected} hasAgents={mergedAgents.length > 0} agents={workspaceActivity.effectiveAgents}
+      connected={connected} hasAgents={mergedAgents.length > 0} connectedAgents={mergedAgents} agents={workspaceActivity.effectiveAgents}
       slots={slots} statusToast={browserStatus || directPromptToast} projectId={data.scope}
       onOpenVoiceSettings={openVoiceSettings} canManageChanges={capabilities.canManageChanges}
       changeSheetOpen={changeSheet.open} changeSheetProps={changeSheetProps}
