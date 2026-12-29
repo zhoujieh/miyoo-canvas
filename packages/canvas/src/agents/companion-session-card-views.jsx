@@ -81,7 +81,7 @@ export function CompanionSessionTurnsView(/** @type {any} */ {
                     sender="user"
                     metadata={tsLabel ? <ChatMessageMetadata timestamp={tsLabel} /> : undefined}
                   >
-                    <ChatMessageBubble className="csc-bubble csc-bubble--user" data-bubble-tone="user">
+                    <ChatMessageBubble data-bubble-tone="user">
                       {formatUserBubbleText(msg.text, { currentSceneId: sceneId })}
                     </ChatMessageBubble>
                   </ChatMessage>
@@ -96,7 +96,8 @@ export function CompanionSessionTurnsView(/** @type {any} */ {
                     {toolCalls.length > 0 && <ChatToolCalls calls={/** @type {any} */ (toolCalls)} />}
                     {assistantText && (
                       <ChatMessageBubble
-                        className={`csc-bubble csc-bubble--${presentation.tone}`}
+                        variant="ghost"
+                        width="100%"
                         data-bubble-tone={presentation.tone}
                       >
                         {presentation.isError ? (

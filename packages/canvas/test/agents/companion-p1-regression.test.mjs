@@ -145,6 +145,7 @@ test('[业务] #130 P1 回归：retractingPinId 260ms 兜底定时器不被自�
               export const FormLayout = ({ children }) => children;
               export const HStack = ({ children }) => children;
               export const VStack = ({ children }) => children;
+              export const Card = ({ children }) => children;
               export const Popover = ({ children }) => children;
               export const Text = ({ children }) => children;
               export const TextInput = props => ({ type: 'input', props });

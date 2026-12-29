@@ -579,44 +579,9 @@ html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
 .companion-voice-summarizing {
   padding: 2px var(--spacing-xs);
 }
-/* Ask-User 拍板卡片：去默认硬外框，以表面色阶与圆角成组 */
-.companion-ask-card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-sm);
-  padding: var(--spacing-md);
-  border: 0;
+/* Ask-User 拍板卡片：复用标准 Card + SelectableRow + HStack，仅保留表面色阶 */
+.companion-ask-card.ui-card {
   background: var(--glass-card-surface);
-}
-.companion-ask-options {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-xs);
-}
-.companion-ask-option {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-xxs);
-  padding: var(--spacing-sm);
-  border: 0;
-  background: var(--surface-card-subtle);
-  color: var(--colors-text);
-  text-align: start;
-  cursor: pointer;
-  font: var(--typography-body-sm);
-}
-.companion-ask-option:hover:not(:disabled):not([data-selected="true"]) {
-  background: var(--surface-hover-bg);
-}
-.companion-ask-option[data-selected="true"] {
-  background: var(--surface-selected-bg);
-  font-weight: var(--font-weight-semibold);
-}
-.companion-ask-footer {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--spacing-xs);
 }
 /* 世界锚点同步层（挂载于 .canvas-plane 内部，纯 GPU 相机合成同帧直驱，层级严格压至左右侧栏 z=3 下方） */
 .world-anchor-layer {

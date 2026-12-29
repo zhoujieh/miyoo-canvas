@@ -1,6 +1,7 @@
 // @ts-check
 import React, { useState } from 'react';
-import { Button, Text, TextInput } from '../ui/controls';
+import { Button, Card, HStack, Text, TextInput, VStack } from '../ui/controls';
+import { SelectableRow } from '../ui';
 import { companionStreamStore } from './companion-stream-store.mjs';
 
 /**
@@ -42,7 +43,10 @@ export function CompanionAskUserCard(/** @type {any} */ { ask, store = companion
   };
 
   return (
-    <section
+    <Card
+      role="region"
+      padding={1.5}
+      gap={1}
       className="companion-ask-card"
       data-testid="companion-ask-user-card"
       data-ask-id={ask.askId}
@@ -52,25 +56,28 @@ export function CompanionAskUserCard(/** @type {any} */ { ask, store = companion
       <Text size="sm" weight="semibold">{ask.question}</Text>
       {isPending ? (
         <>
-          <div className="companion-ask-options" role={ask.multiSelect ? 'group' : 'radiogroup'}>
+          <VStack
+            gap={0.5}
+            role={ask.multiSelect ? 'listbox' : 'radiogroup'}
+            aria-multiselectable={ask.multiSelect || undefined}
+          >
             {(ask.options ?? []).map((/** @type {any} */ option) => {
               const selected = selectedIds.includes(option.id);
               return (
-                <button
+                <SelectableRow
                   key={option.id}
-                  type="button"
-                  className="companion-ask-option"
-                  data-selected={selected || undefined}
+                  compact
+                  role={ask.multiSelect ? 'option' : 'radio'}
+                  selected={selected}
+                  label={option.label}
+                  description={option.description}
                   data-option-id={option.id}
                   disabled={isSubmitting}
                   onClick={() => toggleOption(option.id)}
-                >
-                  <Text size="sm" weight="semibold">{option.label}</Text>
-                  {option.description && <Text type="caption" color="secondary">{option.description}</Text>}
-                </button>
+                />
               );
             })}
-          </div>
+          </VStack>
           {ask.allowCustom !== false && (
             <TextInput
               size="sm"
@@ -83,7 +90,7 @@ export function CompanionAskUserCard(/** @type {any} */ { ask, store = companion
             />
           )}
           {ask.error && <Text type="caption" color="danger" role="alert">{ask.error}</Text>}
-          <div className="companion-ask-footer">
+          <HStack align="center" justify="end" gap={0.5}>
             <Button size="sm" variant="ghost" label="跳过" isDisabled={isSubmitting} onClick={() => { void handleCancel(); }} />
             <Button
               size="sm"
@@ -94,7 +101,7 @@ export function CompanionAskUserCard(/** @type {any} */ { ask, store = companion
               isDisabled={!canSubmit}
               onClick={() => { void handleSubmit(); }}
             />
-          </div>
+          </HStack>
         </>
       ) : (
         <Text type="caption" color="secondary">
@@ -105,6 +112,6 @@ export function CompanionAskUserCard(/** @type {any} */ { ask, store = companion
               : '该拍板已超时结束'}
         </Text>
       )}
-    </section>
+    </Card>
   );
 }
