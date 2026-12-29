@@ -324,10 +324,10 @@ test('新建场景按钮提示与左侧场景菜单项保持精简', async () =>
 test('毛玻璃首帧直出与全局 .ui-glass 复用、右侧工具栏 hover 柔光调优', async () => {
   const distCss = loadDistCss();
 
-  // 1) [popover] 外壳与 Presence 外层透传 opacity: 1 并禁掉 Astryx layerAnimations @keyframes，避免阻断子层 backdrop-filter
-  assert.equal(distCssDeclarations(':is([popover], dialog.ui-dialog, dialog.ui-drawer)').get('animation'), 'none');
-  assert.ok(distCssHasRule(/\[popover\]:has\(>:is\(\.ui-popover-motion,\[role=menu\]/, /opacity:1;transform:none;animation:none/));
-  assert.ok(distCssHasRule(/\[popover\]:popover-open:has\(>:is\(\.ui-popover-motion,\[role=menu\]/, /opacity:1;transform:none;animation:none/));
+  // 1) 非 Tooltip [popover] 透明定位壳与 Presence 外层透传 opacity: 1 并禁掉 Astryx layerAnimations @keyframes，避免阻断子层 backdrop-filter
+  assert.equal(distCssDeclarations(':is([popover][role="tooltip"], dialog.ui-dialog, dialog.ui-drawer)').get('animation'), 'none');
+  assert.ok(distCssHasRule(/\[popover\]:not\(\[role=tooltip\]\)/, /opacity:1;transform:none;animation:none/));
+  assert.ok(distCssHasRule(/\[popover\]:not\(\[role=tooltip\]\):popover-open/, /opacity:1;transform:none;animation:none/));
   assert.ok(distCssHasRule(/:is\(\.change-sheet-popover-layer,\.agent-picker-popover-layer\)\[data-motion-presence\]/));
   assert.ok(distCssHasRule(/\.agent-picker-popover-layer>\.agent-picker-popover/));
   const glass = distCssDeclarations('.ui-glass');
@@ -394,9 +394,17 @@ test('毛玻璃首帧直出与全局 .ui-glass 复用、右侧工具栏 hover �
   assert.equal(distCssDeclarations('dialog.ui-drawer .ui-panel').get('background-color'), 'transparent');
 
   // 5) 全局毛玻璃入场保持 opacity: 1 首帧直出
-  assert.equal(
-    distCssDeclarations(':is([popover]:popover-open, dialog.ui-dialog[open], dialog.ui-drawer[open])').get('transition'),
-    'transform var(--motion-base) var(--ease-out)',
+  assert.ok(
+    distCssHasRule(
+      /:is\(\[popover\]\[role=tooltip\]:popover-open,dialog\.ui-dialog\[open\],dialog\.ui-drawer\[open\]\)/,
+      /transition:transform var\(--motion-base\) var\(--ease-out\)/,
+    ),
+  );
+  assert.ok(
+    distCssHasRule(
+      /\[popover\]:not\(\[role=tooltip\]\):popover-open>:is\(div,\[role=menu\],\[role=dialog\],\[role=listbox\]\)/,
+      /transition:transform var\(--motion-base\) var\(--ease-out\)/,
+    ),
   );
   const { SettingsCategoryStage } = await loadBundledModule('src/ui/motion/settings-stack.jsx', { shimReactDom: true, jsx: 'automatic' });
   assert.equal(typeof SettingsCategoryStage, 'function');

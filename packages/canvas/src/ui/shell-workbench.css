@@ -56,14 +56,18 @@
 .workspace :is(.workspace-topbar, .workspace-pill, .workspace-connection, .ui-tool-capsule),
 .ui-panel:not(dialog .ui-panel, .desktop-panel .ui-panel, .change-sheet-popover--embedded),
 :is(dialog, [role="tooltip"]):not([hidden]),
-[popover] > :is(.ui-popover-motion, [role="menu"], [role="dialog"]):not([hidden]),
-[popover]:not(:has(> :is(.ui-popover-motion, [role="menu"], [role="dialog"], [role="tooltip"]))) {
+[popover]:not([role="tooltip"]) > :is(div, [role="menu"], [role="dialog"], [role="listbox"]):not([hidden]) {
   background-color: var(--glass-surface);
   color: var(--colors-text);
   -webkit-backdrop-filter: var(--glass-filter);
   backdrop-filter: var(--glass-filter);
   border: 0;
   isolation: isolate;
+}
+[popover]:not([role="tooltip"]) > * :is([role="menu"], [role="listbox"]) {
+  background-color: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 .desktop-panel .ui-panel,
 .desktop-panel .desktop-panel-surface,
