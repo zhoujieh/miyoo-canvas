@@ -229,6 +229,7 @@
 - `packages/canvas/src/workspace/theme.mjs`
 - `packages/canvas/src/workspace/workspace-visibility.mjs`
 - `packages/canvas/src/flow/edge-anchor-lead.mjs`
+- `packages/canvas/src/flow/edge-corridors.mjs`
 - `packages/canvas/src/flow/edge-geometry.mjs`
 - `packages/canvas/src/flow/edge-routing.mjs`
 - `packages/canvas/src/flow/expand-board-model.mjs`

@@ -2,12 +2,19 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   boardBounds,
+  chooseAnchorSide,
   LANE_SPACING,
   routeAllEdges,
   routeEdge,
   sampleRoutePoints,
   TOP_CORRIDOR_MARGIN,
 } from '../../src/flow/edge-routing.mjs';
+import {
+  createBoardSpatialIndex,
+  isValidOrthogonalRoute,
+  orthogonalAStar,
+  polylineHitsSpatialIndex,
+} from '../../src/flow/orthogonal-astar.mjs';
 
 const board = (id, x, y, w = 140, h = 180) => ({ id, x, y, w, h });
 
@@ -411,4 +418,160 @@ test('[回归 #310] 3×3 多列网格同列跨板：优先利用 120px 列间隙
   }
   assertClearOfObstacles(r.route, [mid, ...leftCol, ...rightCol]);
   assertNoTitleBandCrossing(r, boards);
+});
+
+test('[回归 #317] 多排斜向跨板（r0c1 -> r1c3 含隔板）：走排间横向走廊，明显缩短、零碰撞、零标题穿越、拖动与松手零跳变', () => {
+  const r0c1 = board('r0c1', 0, 0, 390, 844);
+  const r0c2 = board('r0c2', 550, 0, 390, 844);
+  const r0c3 = board('r0c3', 1100, 0, 390, 844);
+  const r1c2 = board('r1c2', 550, 1008, 390, 844);
+  const r1c3 = board('r1c3', 1100, 1008, 390, 844);
+  const boards = [r0c1, r0c2, r0c3, r1c2, r1c3];
+  const edges = [{ id: 'e-inter-row', from: 'r0c1', to: 'r1c3' }];
+
+  const preview = routeAllEdges(boards, edges, null, { moving: true });
+  const settled = routeAllEdges(boards, edges, null, { moving: false });
+  const r = settled[0];
+
+  assert.equal(r.corridor, 'inter', `多排斜向跨板应走排间走廊 inter，实际 ${r.corridor}`);
+  assert.ok(r.corridorY > 844 + 8 && r.corridorY < 1008 - 44 - 8, `排间走廊 y=${r.corridorY} 须落在 (852, 956) 净空内`);
+  assert.ok(r.route.length < 2000, `排间走廊总长度应明显短于绕底 2598px，实际 ${r.route.length.toFixed(1)}`);
+  assertClearOfObstacles(r.route, [r0c2, r0c3, r1c2]);
+  assertNoTitleBandCrossing(r, boards);
+  assert.equal(preview[0].corridor, r.corridor);
+  assert.equal(preview[0].corridorY, r.corridorY);
+  assert.equal(preview[0].routePattern, r.routePattern);
+  assert.equal(preview[0].sourceSide, r.sourceSide);
+  assert.equal(preview[0].targetSide, r.targetSide);
+});
+
+test('[回归 #317] 大错位相邻与斜向目标端口就近夹紧：路径明显缩短且无贴角碰撞', () => {
+  // 1) 水平大错位相邻 L(0,0) -> R(550,600) + 顶部元素锚点
+  const lBoard = board('L317', 0, 0, 390, 844);
+  const rBoard = board('R317', 550, 600, 390, 844);
+  const topAnchor = new Map([
+    ['e-lr-top', { status: 'resolved', rect: { x: 240, y: 80, w: 80, h: 36 }, viewport: { w: 390, h: 844 } }],
+  ]);
+  const [lr] = routeAllEdges([lBoard, rBoard], [{ id: 'e-lr-top', from: 'L317', to: 'R317' }], topAnchor);
+  assert.equal(lr.sourceSide, 'right');
+  assert.equal(lr.targetSide, 'left');
+  assert.ok(lr.route.end.y <= rBoard.y + 120, `目标端口应就近夹紧至顶部附近，实际 y=${lr.route.end.y} (中点 ${rBoard.y + rBoard.h / 2})`);
+  assert.ok(lr.route.end.y >= rBoard.y + 20, `目标端口不应贴死圆角顶端，实际 y=${lr.route.end.y}`);
+  assertOrthogonalPolyline(lr.route.polyline);
+
+  // 2) 斜向 a(0,0) -> b(550,1008) + 右上元素锚点
+  const aBoard = board('a317', 0, 0, 390, 844);
+  const bBoard = board('b317', 550, 1008, 390, 844);
+  const diagAnchor = new Map([
+    ['e-ab-diag', { status: 'resolved', rect: { x: 290, y: 100, w: 70, h: 36 }, viewport: { w: 390, h: 844 } }],
+  ]);
+  const [ab] = routeAllEdges([aBoard, bBoard], [{ id: 'e-ab-diag', from: 'a317', to: 'b317' }], diagAnchor);
+  assert.ok(ab.route.end.y <= bBoard.y + 120, `斜向目标端口应就近夹紧，实际 y=${ab.route.end.y} (中点 ${bBoard.y + bBoard.h / 2})`);
+  assert.ok(ab.route.end.y >= bBoard.y + 20, `斜向目标端口不应贴死圆角顶端，实际 y=${ab.route.end.y}`);
+  assertNoTitleBandCrossing(ab, [aBoard, bBoard]);
+});
+
+test('[回归 #317] anchor.side: "bottom" 遇顶部走廊（a -> c 跨板）：消除反向小弯钩，总弯数 4 弯（板内 0 弯）', () => {
+  const a = board('hook-a', 0, 200, 390, 844);
+  const mid = board('hook-mid', 520, 200, 390, 844);
+  const c = board('hook-c', 1040, 200, 390, 844);
+  const below = board('hook-below', 520, 1180, 390, 844);
+  const anchors = new Map([
+    ['e-hook', { status: 'resolved', rect: { x: 260, y: 300, w: 90, h: 40 }, viewport: { w: 390, h: 844 } }],
+  ]);
+
+  // 单元层校验 outerTurnDir 拒接冲突 preferredSide
+  const picked = chooseAnchorSide({
+    elemRect: { left: 260, top: 300, right: 350, bottom: 340, w: 90, h: 40 },
+    board: a,
+    target: c,
+    preferredSide: 'bottom',
+    exitSide: 'right',
+    outerTurnDir: 'top',
+  });
+  assert.equal(picked.side, 'right');
+  assert.equal(picked.lead.corners.length, 0);
+
+  // 端到端跨板走顶部走廊：板内引线 0 弯，总弯数 4 弯
+  const [routed] = routeAllEdges(
+    [a, mid, c, below],
+    [{ id: 'e-hook', from: 'hook-a', to: 'hook-c', anchor: { side: 'bottom' } }],
+    anchors,
+  );
+  assert.equal(routed.corridor, 'top');
+  assert.equal(routed.lead.corners.length, 0, `板内引线不应出现反向小弯钩，实际 ${routed.lead.corners.length} 弯`);
+  assert.equal(routed.lead.corners.length + routed.route.corners.length, 4, `总弯数应为 4 弯`);
+  assertClearOfObstacles(routed.route, [mid, below]);
+  assertNoTitleBandCrossing(routed, [a, mid, c, below]);
+});
+
+test('[回归 #317] 单段碰撞豁免 + 折线出/入法向校验 + 增量缓存 pinned 与全量一致', () => {
+  // 1) 2 点单段同时豁免首尾自身
+  const s = board('seg-s', 0, 0, 200, 300);
+  const t = board('seg-t', 320, 0, 200, 300);
+  const idx = createBoardSpatialIndex([s, t]);
+  assert.equal(
+    polylineHitsSpatialIndex(idx, [{ x: 200, y: 150 }, { x: 320, y: 150 }], 10, { skipFirstId: 'seg-s', skipLastId: 'seg-t' }),
+    false,
+    '2 点单段应同时豁免 skipFirstId 和 skipLastId',
+  );
+
+  // 2) isValidOrthogonalRoute 校验首段出板法向与尾段入板法向
+  assert.equal(
+    isValidOrthogonalRoute([{ x: 200, y: 150 }, { x: 320, y: 150 }], 'right', 'left', idx, 10, 'seg-s', 'seg-t'),
+    true,
+  );
+  assert.equal(
+    isValidOrthogonalRoute([{ x: 200, y: 150 }, { x: 180, y: 150 }, { x: 180, y: 10 }, { x: 320, y: 10 }], 'right', 'left', idx, 10, 'seg-s', 'seg-t'),
+    false,
+    '首段倒退回源板须被法向校验拦截',
+  );
+
+  // 3) 拖动增量缓存 updateDirtyEdges 与全量 spreadSideBuckets 的 pinned 结果一致
+  const pA = board('pin-a', 0, 0, 390, 844);
+  const pB = board('pin-b', 550, 0, 390, 844);
+  const pC = board('pin-c', 550, 1000, 390, 844);
+  const pEdges = [
+    { id: 'pe-ab', from: 'pin-a', to: 'pin-b' },
+    { id: 'pe-ac', from: 'pin-a', to: 'pin-c' },
+  ];
+  const base = routeAllEdges([pA, pB, pC], pEdges, null, { moving: false });
+  // 轻微拖动 pC 触发局部增量更新
+  const pCMoved = board('pin-c', 560, 1010, 390, 844);
+  const inc = routeAllEdges([pA, pB, pCMoved], pEdges, null, { moving: false });
+  const fresh = routeAllEdges([pA, pB, pCMoved], [{ ...pEdges[0] }, { ...pEdges[1] }], null, { moving: false });
+  assert.equal(base[0].route.corners.length, 0);
+  assert.equal(inc[0].start.y, fresh[0].start.y, '增量缓存与全量计算直连边起点 Y 须一致');
+  assert.equal(inc[0].end.y, fresh[0].end.y, '增量缓存与全量计算直连边终点 Y 须一致');
+  assert.equal(inc[1].start.y, fresh[1].start.y, '增量缓存与全量计算分支边起点 Y 须一致');
+});
+
+test('[回归 #317] A* 窄缝（16–22px）稳健性与无入板折返尖刺', () => {
+  // 16px 窄缝：A* 在 margin=6/3 下不得因双倍膨胀漏解
+  const s = board('ng-s', 0, 0, 140, 200);
+  const t = board('ng-t', 520, 0, 140, 200);
+  const wallTop = board('ng-wt', 240, -160, 120, 252);
+  const wallBot = board('ng-wb', 240, 108 + 44, 120, 252);
+  const idx = createBoardSpatialIndex([s, t, wallTop, wallBot]);
+  const res = orthogonalAStar(
+    { x: 140, y: 100 },
+    { x: 520, y: 100 },
+    { x: 1, y: 0 },
+    { x: 1, y: 0 },
+    idx,
+    'ng-s',
+    'ng-t',
+    3,
+    { leadOut: 12 },
+  );
+  assert.ok(res && res.length >= 2, '16px 窄缝 A* 须成功寻路');
+  assert.equal(
+    isValidOrthogonalRoute(res, 'right', 'left', idx, 3, 'ng-s', 'ng-t'),
+    true,
+    'A* 输出路径须满足出入法向与零碰撞',
+  );
+  // 末段方向不得与 targetDir 反向
+  const lastA = res[res.length - 2];
+  const lastB = res[res.length - 1];
+  assert.ok(lastB.x - lastA.x > 0, `入板末段不得折返: (${lastA.x},${lastA.y}) -> (${lastB.x},${lastB.y})`);
 });

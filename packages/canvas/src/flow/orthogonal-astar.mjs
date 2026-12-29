@@ -4,7 +4,7 @@ import {
   queryAabb,
   querySegmentCorridor,
 } from '@miyoo/schema/layout';
-import { clampValue, offset, point, roundCoord, simplifyOrthogonal } from './edge-geometry.mjs';
+import { clampValue, offset, point, roundCoord, sideNormals, simplifyOrthogonal } from './edge-geometry.mjs';
 
 export const DEFAULT_CLEARANCE = 10;
 export const TITLE_BAND = 44;
@@ -96,13 +96,35 @@ export function polylineHitsSpatialIndex(/** @type {any} */ index, /** @type {an
   for (let i = 0; i < pts.length - 1; i++) {
     let segExclude = excludeIds;
     if (i === 0 && skipFirstId != null) {
-      segExclude = new Set(excludeIds ? [...excludeIds, skipFirstId] : [skipFirstId]);
-    } else if (i === lastSeg && skipLastId != null) {
-      segExclude = new Set(excludeIds ? [...excludeIds, skipLastId] : [skipLastId]);
+      segExclude = new Set(segExclude ? [...segExclude, skipFirstId] : [skipFirstId]);
+    }
+    if (i === lastSeg && skipLastId != null) {
+      segExclude = new Set(segExclude ? [...segExclude, skipLastId] : [skipLastId]);
     }
     if (segmentHitsSpatialIndex(index, pts[i], pts[i + 1], margin, segExclude)) return true;
   }
   return false;
+}
+
+/**
+ * 统一正交路径几何合法性校验：
+ * 1. 首段沿 sourceSide 外法向正方向出板；
+ * 2. 尾段沿 -targetSide 外法向正方向入板；
+ * 3. 全折线零碰撞（仅首段豁免 sourceId、尾段豁免 targetId）。
+ */
+export function isValidOrthogonalRoute(/** @type {any} */ pts, /** @type {any} */ sourceSide, /** @type {any} */ targetSide, /** @type {any} */ index, /** @type {any} */ margin = DEFAULT_CLEARANCE, /** @type {any} */ sourceId = null, /** @type {any} */ targetId = null) {
+  if (!pts || pts.length < 2) return false;
+  const sNorm = sideNormals[sourceSide];
+  const tNorm = sideNormals[targetSide];
+  if (!sNorm || !tNorm) return false;
+  const dx0 = pts[1].x - pts[0].x;
+  const dy0 = pts[1].y - pts[0].y;
+  if (dx0 * sNorm.x + dy0 * sNorm.y <= 0) return false;
+  const last = pts.length - 1;
+  const dxL = pts[last].x - pts[last - 1].x;
+  const dyL = pts[last].y - pts[last - 1].y;
+  if (dxL * (-tNorm.x) + dyL * (-tNorm.y) <= 0) return false;
+  return !polylineHitsSpatialIndex(index, pts, margin, { skipFirstId: sourceId, skipLastId: targetId });
 }
 
 /**
@@ -159,14 +181,15 @@ export class BinaryMinHeap {
 }
 
 function searchHananGrid(/** @type {any} */ start, /** @type {any} */ end, /** @type {any} */ exit, /** @type {any} */ entry, /** @type {any} */ sourceDir, /** @type {any} */ targetDir, /** @type {any} */ localBoxes, /** @type {any} */ localIndex, /** @type {any} */ margin) {
+  const gridOffset = margin > 0 ? 1 : 0;
   const xsSet = new Set([roundCoord(exit.x), roundCoord(entry.x), roundCoord((exit.x + entry.x) / 2)]);
   const ysSet = new Set([roundCoord(exit.y), roundCoord(entry.y), roundCoord((exit.y + entry.y) / 2)]);
   for (let i = 0; i < localBoxes.length; i++) {
     const box = localBoxes[i];
-    xsSet.add(roundCoord(box.left - margin));
-    xsSet.add(roundCoord(box.right + margin));
-    ysSet.add(roundCoord(box.top - margin));
-    ysSet.add(roundCoord(box.bottom + margin));
+    xsSet.add(roundCoord(box.left - gridOffset));
+    xsSet.add(roundCoord(box.right + gridOffset));
+    ysSet.add(roundCoord(box.top - gridOffset));
+    ysSet.add(roundCoord(box.bottom + gridOffset));
   }
   const xs = [...xsSet].sort((/** @type {any} */ a, /** @type {any} */ b) => a - b);
   const ys = [...ysSet].sort((/** @type {any} */ a, /** @type {any} */ b) => a - b);
@@ -257,39 +280,18 @@ function searchHananGrid(/** @type {any} */ start, /** @type {any} */ end, /** @
     const { ix, iy, axis, g, key } = curr;
     const fromX = xs[ix];
     const fromY = ys[iy];
-
-    if (ix > 0 && canStepH(ix - 1, iy)) {
-      const nextG = g + (fromX - xs[ix - 1]) + (axis === 0 ? 0 : TURN_PENALTY);
-      const nextKey = encode(ix - 1, iy, 0);
-      if (nextG < distArr[nextKey]) {
-        prevArr[nextKey] = key;
-        pushState(ix - 1, iy, 0, nextG);
-      }
-    }
-    if (ix + 1 < xs.length && canStepH(ix, iy)) {
-      const nextG = g + (xs[ix + 1] - fromX) + (axis === 0 ? 0 : TURN_PENALTY);
-      const nextKey = encode(ix + 1, iy, 0);
-      if (nextG < distArr[nextKey]) {
-        prevArr[nextKey] = key;
-        pushState(ix + 1, iy, 0, nextG);
-      }
-    }
-    if (iy > 0 && canStepV(ix, iy - 1)) {
-      const nextG = g + (fromY - ys[iy - 1]) + (axis === 1 ? 0 : TURN_PENALTY);
-      const nextKey = encode(ix, iy - 1, 1);
-      if (nextG < distArr[nextKey]) {
-        prevArr[nextKey] = key;
-        pushState(ix, iy - 1, 1, nextG);
-      }
-    }
-    if (iy + 1 < yLen && canStepV(ix, iy)) {
-      const nextG = g + (ys[iy + 1] - fromY) + (axis === 1 ? 0 : TURN_PENALTY);
-      const nextKey = encode(ix, iy + 1, 1);
-      if (nextG < distArr[nextKey]) {
-        prevArr[nextKey] = key;
-        pushState(ix, iy + 1, 1, nextG);
-      }
-    }
+    const atStart = ix === ixStart && iy === iyStart;
+    const tryStep = (/** @type {number} */ nIx, /** @type {number} */ nIy, /** @type {number} */ stepAxis, /** @type {number} */ cost, /** @type {number} */ stepDx, /** @type {number} */ stepDy) => {
+      if (atStart && stepDx * sourceDir.x + stepDy * sourceDir.y < -0.5) return;
+      if (nIx === ixEnd && nIy === iyEnd && stepDx * targetDir.x + stepDy * targetDir.y < -0.5) return;
+      const nextG = g + cost + (axis === stepAxis ? 0 : TURN_PENALTY);
+      const nextKey = encode(nIx, nIy, stepAxis);
+      if (nextG < distArr[nextKey]) { prevArr[nextKey] = key; pushState(nIx, nIy, stepAxis, nextG); }
+    };
+    if (ix > 0 && canStepH(ix - 1, iy)) tryStep(ix - 1, iy, 0, fromX - xs[ix - 1], -1, 0);
+    if (ix + 1 < xs.length && canStepH(ix, iy)) tryStep(ix + 1, iy, 0, xs[ix + 1] - fromX, 1, 0);
+    if (iy > 0 && canStepV(ix, iy - 1)) tryStep(ix, iy - 1, 1, fromY - ys[iy - 1], 0, -1);
+    if (iy + 1 < yLen && canStepV(ix, iy)) tryStep(ix, iy + 1, 1, ys[iy + 1] - fromY, 0, 1);
   }
   return null;
 }
@@ -545,7 +547,7 @@ export function buildPatternPolyline(/** @type {any} */ plan, /** @type {any} */
           : Math.max(source ? source.x + source.w : start.x, end.x) + CORRIDOR_MARGIN);
     return [start, point(baseX, start.y), point(baseX, end.y), end];
   }
-  if (pattern === 'corridor-v' || plan.corridor === 'top' || plan.corridor === 'bottom') {
+  if (pattern === 'corridor-v' || plan.corridor === 'top' || plan.corridor === 'bottom' || plan.corridor === 'inter') {
     const dir = plan.corridor ?? plan.sourceSide;
     const baseY = Number.isFinite(plan.corridorY)
       ? plan.corridorY

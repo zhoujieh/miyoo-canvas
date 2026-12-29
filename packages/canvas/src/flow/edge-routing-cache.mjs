@@ -10,6 +10,7 @@ import {
   buildPairDirections,
   finalizeBucket,
   lookupAnchorFrom,
+  markPinnedBucketEntries,
   spreadSideBuckets,
 } from './edge-anchor-lead.mjs';
 import {
@@ -113,6 +114,45 @@ export function assignChannelLanes(/** @type {any} */ endpoints) {
                 : Math.max(ep.source.x + ep.source.w, ep.target.x + ep.target.w) + CORRIDOR_MARGIN));
       ep.corridorBaseX = base;
       ep.corridorX = roundCoord(dir === 'left' ? base - laneIndex * LANE_SPACING : base + laneIndex * LANE_SPACING);
+    }
+  }
+
+  const interGroup = endpoints.filter((/** @type {any} */ ep) => ep.corridor === 'inter' && Number.isFinite(ep.corridorBaseY ?? ep.corridorY));
+  if (interGroup.length > 1) {
+    /** @type {Map<number, any[]>} */
+    const rowBuckets = new Map();
+    for (const ep of interGroup) {
+      const base = Number.isFinite(ep.corridorBaseY) ? ep.corridorBaseY : ep.corridorY;
+      ep.corridorBaseY = base;
+      const key = Math.round(base / 60);
+      let list = rowBuckets.get(key);
+      if (!list) { list = []; rowBuckets.set(key, list); }
+      list.push(ep);
+    }
+    for (const group of rowBuckets.values()) {
+      if (group.length <= 1) continue;
+      group.sort((/** @type {any} */ a, /** @type {any} */ b) => {
+        const spanA = Math.abs((Number.isFinite(a.corridorX2) ? a.corridorX2 : a.end.x) - (Number.isFinite(a.corridorX1) ? a.corridorX1 : a.start.x));
+        const spanB = Math.abs((Number.isFinite(b.corridorX2) ? b.corridorX2 : b.end.x) - (Number.isFinite(b.corridorX1) ? b.corridorX1 : b.start.x));
+        return spanA - spanB;
+      });
+      /** @type {Array<Array<{ minX: number, maxX: number }>>} */
+      const lanes = [];
+      for (const ep of group) {
+        const xA = Number.isFinite(ep.corridorX1) ? ep.corridorX1 : ep.start.x;
+        const xB = Number.isFinite(ep.corridorX2) ? ep.corridorX2 : ep.end.x;
+        const minX = Math.min(xA, xB) - 12;
+        const maxX = Math.max(xA, xB) + 12;
+        let laneIndex = 0;
+        while (laneIndex < lanes.length) {
+          if (!lanes[laneIndex].some((/** @type {any} */ span) => minX < span.maxX && maxX > span.minX)) break;
+          laneIndex += 1;
+        }
+        lanes[laneIndex] ??= [];
+        lanes[laneIndex].push({ minX, maxX });
+        const offsetIdx = laneIndex === 0 ? 0 : (laneIndex % 2 === 1 ? Math.ceil(laneIndex / 2) : -laneIndex / 2);
+        ep.corridorY = roundCoord(ep.corridorBaseY + offsetIdx * LANE_SPACING);
+      }
     }
   }
 }
@@ -260,6 +300,25 @@ function storeCacheSlot(/** @type {any} */ edges, /** @type {any} */ sig, /** @t
   while (routingCache.size > MAX_CACHE_SLOTS) {
     routingCache.delete(routingCache.keys().next().value);
   }
+}
+
+function countIncidentBucketSize(/** @type {{ key: string, bucketMap: any, cache: any, updatedEps: any, siblingClones: any, modeState: any }} */ { key, bucketMap, cache, updatedEps, siblingClones, modeState }) {
+  const existing = bucketMap.get(key);
+  if (existing) return existing.length;
+  const sep = key.lastIndexOf(':');
+  const boardId = key.slice(0, sep);
+  const side = key.slice(sep + 1);
+  const inc = cache.incident.get(boardId);
+  if (!inc) return 0;
+  let count = 0;
+  for (let i = 0; i < inc.length; i++) {
+    const idx = inc[i];
+    const ep = updatedEps.get(idx) ?? siblingClones.get(idx) ?? modeState.results[idx];
+    if (!ep) continue;
+    if (ep.source.id === boardId && ep.sourceSide === side) count += 1;
+    if (ep.target.id === boardId && ep.targetSide === side) count += 1;
+  }
+  return count;
 }
 
 export function routeAllEdgesCached(/** @type {any} */ boards, /** @type {any} */ edges, /** @type {any} */ resolvedAnchors, /** @type {any} */ moving, /** @type {any} */ helpers) {
@@ -419,32 +478,23 @@ export function routeAllEdgesCached(/** @type {any} */ boards, /** @type {any} *
       pushToBucket(ep.source, ep.sourceSide, ep, true);
       pushToBucket(ep.target, ep.targetSide, ep, false);
     }
+    markPinnedBucketEntries(bucketMap, (/** @type {string} */ key) => countIncidentBucketSize({ key, bucketMap, cache, updatedEps, siblingClones, modeState }));
     for (const bucket of bucketMap.values()) finalizeFn(bucket);
 
     const touchedCorridors = new Set();
     for (const ep of updatedEps.values()) {
-      if (ep.corridor === 'top' || ep.corridor === 'bottom' || ep.corridor === 'left' || ep.corridor === 'right') touchedCorridors.add(ep.corridor);
+      if (ep.corridor === 'top' || ep.corridor === 'bottom' || ep.corridor === 'left' || ep.corridor === 'right' || ep.corridor === 'inter') touchedCorridors.add(ep.corridor);
     }
     if (touchedCorridors.size > 0) {
       const corridorGroup = [];
       for (let i = 0; i < edges.length; i++) {
         const ep = updatedEps.get(i) ?? siblingClones.get(i);
-        if (ep) {
-          if (touchedCorridors.has(ep.corridor)) corridorGroup.push(ep);
-          continue;
-        }
+        if (ep) { if (touchedCorridors.has(ep.corridor)) corridorGroup.push(ep); continue; }
         const oldEp = modeState.results[i];
-        if (oldEp && touchedCorridors.has(oldEp.corridor)) {
-          const clone = {
-            ...oldEp,
-            source: cache.byId.get(oldEp.edge.from) ?? oldEp.source,
-            target: cache.byId.get(oldEp.edge.to) ?? oldEp.target,
-            start: { x: oldEp.start.x, y: oldEp.start.y },
-            end: { x: oldEp.end.x, y: oldEp.end.y },
-          };
-          siblingClones.set(i, clone);
-          corridorGroup.push(clone);
-        }
+        if (!oldEp || !touchedCorridors.has(oldEp.corridor)) continue;
+        const clone = { ...oldEp, source: cache.byId.get(oldEp.edge.from) ?? oldEp.source, target: cache.byId.get(oldEp.edge.to) ?? oldEp.target, start: { x: oldEp.start.x, y: oldEp.start.y }, end: { x: oldEp.end.x, y: oldEp.end.y } };
+        siblingClones.set(i, clone);
+        corridorGroup.push(clone);
       }
       assignChannelLanes(corridorGroup);
     }

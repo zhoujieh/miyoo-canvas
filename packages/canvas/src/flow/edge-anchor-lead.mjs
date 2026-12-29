@@ -171,9 +171,9 @@ export function buildAnchorLead({ elemRect, side, portY, portX, exitSide, board,
 }
 
 /**
- * @param {{ elemRect: any, board: any, target: any, preferredSide?: string, back?: boolean, exitSide?: string, threshold?: number }} params
+ * @param {{ elemRect: any, board: any, target: any, preferredSide?: string, back?: boolean, exitSide?: string, outerTurnDir?: string | null, threshold?: number }} params
  */
-export function chooseAnchorSide({ elemRect, board, target, preferredSide, back, exitSide, threshold = anchorSideThreshold }) {
+export function chooseAnchorSide({ elemRect, board, target, preferredSide, back, exitSide, outerTurnDir = null, threshold = anchorSideThreshold }) {
   const resolvedExit = exitSide ?? (back ? 'left' : 'right');
   const ex = board.x + (elemRect.left + elemRect.right) / 2;
   const ey = board.y + (elemRect.top + elemRect.bottom) / 2;
@@ -207,8 +207,9 @@ export function chooseAnchorSide({ elemRect, board, target, preferredSide, back,
     const pref = candidates.find((/** @type {any} */ item) => item.side === preferredSide);
     if (pref) {
       const extraBends = pref.lead.corners.length - best.lead.corners.length;
-      // 仅当显式 preferredSide 不会比最优侧多出 >= 2 个折返弯且不与出口侧 180° 反向时才尊重
-      if (extraBends < 2 && preferredSide !== OPPOSITE_SIDE[resolvedExit]) {
+      const opposesOuterTurn = outerTurnDir != null && preferredSide === OPPOSITE_SIDE[outerTurnDir];
+      // 仅当显式 preferredSide 不会比最优侧多出 >= 2 个折返弯、不与出口侧 180° 反向且不与板外首拐 180° 反向时才尊重
+      if (extraBends < 2 && preferredSide !== OPPOSITE_SIDE[resolvedExit] && !opposesOuterTurn) {
         chosen = pref;
       }
     }
@@ -346,6 +347,24 @@ export function finalizeBucket(bucket) {
 }
 
 /**
+ * @param {Map<string, any[]>} sideBuckets
+ * @param {(key: string) => number} [getOtherBucketSize]
+ */
+export function markPinnedBucketEntries(sideBuckets, getOtherBucketSize = (key) => sideBuckets.get(key)?.length ?? 0) {
+  for (const bucket of sideBuckets.values()) {
+    for (const entry of bucket) {
+      const { item, isSource, verticalEdge } = entry;
+      if (!item.alignedParallel || item.corridor || item.source.id === item.target.id) continue;
+      const otherKey = isSource ? `${item.target.id}:${item.targetSide}` : `${item.source.id}:${item.sourceSide}`;
+      const axisAligned = verticalEdge
+        ? Math.abs(item.start.y - item.end.y) < 1
+        : Math.abs(item.start.x - item.end.x) < 1;
+      if (axisAligned && getOtherBucketSize(otherKey) === 1) entry.pinned = true;
+    }
+  }
+}
+
+/**
  * @param {any[]} endpoints
  * @param {(item: any) => void} rebuildAnchorLead
  */
@@ -381,18 +400,7 @@ export function spreadSideBuckets(endpoints, rebuildAnchorLead) {
     pushPort(item.source, item.sourceSide, item, true);
     pushPort(item.target, item.targetSide, item, false);
   }
-  for (const bucket of sideBuckets.values()) {
-    for (const entry of bucket) {
-      const { item, isSource, verticalEdge } = entry;
-      if (!item.alignedParallel || item.corridor || item.source.id === item.target.id) continue;
-      const otherKey = isSource ? `${item.target.id}:${item.targetSide}` : `${item.source.id}:${item.sourceSide}`;
-      const otherBucket = sideBuckets.get(otherKey);
-      const axisAligned = verticalEdge
-        ? Math.abs(item.start.y - item.end.y) < 1
-        : Math.abs(item.start.x - item.end.x) < 1;
-      if (axisAligned && otherBucket?.length === 1) entry.pinned = true;
-    }
-  }
+  markPinnedBucketEntries(sideBuckets);
   for (const bucket of sideBuckets.values()) finalizeBucket(bucket);
   for (let i = 0; i < endpoints.length; i++) rebuildAnchorLead(endpoints[i]);
 }
