@@ -326,8 +326,8 @@ test('毛玻璃首帧直出与全局 .ui-glass 复用、右侧工具栏 hover �
 
   // 1) [popover] 外壳与 Presence 外层透传 opacity: 1 并禁掉 Astryx layerAnimations @keyframes，避免阻断子层 backdrop-filter
   assert.equal(distCssDeclarations(':is([popover], dialog.ui-dialog, dialog.ui-drawer)').get('animation'), 'none');
-  assert.ok(distCssHasRule(/\[popover\]:has\(>:is\(\[role=menu\]/, /opacity:1;transform:none;animation:none/));
-  assert.ok(distCssHasRule(/\[popover\]:popover-open:has\(>:is\(\[role=menu\]/, /opacity:1;transform:none;animation:none/));
+  assert.ok(distCssHasRule(/\[popover\]:has\(>:is\(\.ui-popover-motion,\[role=menu\]/, /opacity:1;transform:none;animation:none/));
+  assert.ok(distCssHasRule(/\[popover\]:popover-open:has\(>:is\(\.ui-popover-motion,\[role=menu\]/, /opacity:1;transform:none;animation:none/));
   assert.ok(distCssHasRule(/:is\(\.change-sheet-popover-layer,\.agent-picker-popover-layer\)\[data-motion-presence\]/));
   assert.ok(distCssHasRule(/\.agent-picker-popover-layer>\.agent-picker-popover/));
   const glass = distCssDeclarations('.ui-glass');

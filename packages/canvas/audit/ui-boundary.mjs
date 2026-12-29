@@ -503,6 +503,63 @@ export function focusRingViolations(css, relative) {
   return [...found];
 }
 
+export function nestedHasViolations(source, relative) {
+  const found = [];
+  const len = source.length;
+  const parenStack = [];
+  let hasDepth = 0;
+  let line = 1;
+  let i = 0;
+  while (i < len) {
+    const ch = source[i];
+    if (ch === '\n') {
+      line++;
+      i++;
+      continue;
+    }
+    if (ch === '/' && source[i + 1] === '*') {
+      i += 2;
+      while (i < len && !(source[i] === '*' && source[i + 1] === '/')) {
+        if (source[i] === '\n') line++;
+        i++;
+      }
+      i += 2;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      const q = ch;
+      i++;
+      while (i < len && source[i] !== q) {
+        if (source[i] === '\\') {
+          if (source[i + 1] === '\n') line++;
+          i += 2;
+          continue;
+        }
+        if (source[i] === '\n') line++;
+        i++;
+      }
+      i++;
+      continue;
+    }
+    if (ch === ':' && (i === 0 || source[i - 1] !== '\\') && source.slice(i, i + 5).toLowerCase() === ':has(') {
+      if (hasDepth > 0) {
+        found.push(`${relative}:${line} 非法嵌套 :has() 选择器（CSS Selectors L4 禁止，Chromium 会静默丢弃分支）`);
+      }
+      parenStack.push(true);
+      hasDepth++;
+      i += 5;
+      continue;
+    }
+    if (ch === '(') {
+      parenStack.push(false);
+    } else if (ch === ')' && parenStack.length > 0) {
+      if (parenStack.pop()) hasDepth--;
+    }
+    i++;
+  }
+  return found;
+}
+
 export async function uiBoundaryViolations(root = sourceRoot) {
   const errors = [];
   const entries = await readdir(root, { recursive: true, withFileTypes: true });
@@ -538,6 +595,7 @@ export async function uiBoundaryViolations(root = sourceRoot) {
       });
       errors.push(...capsuleNestingViolations(source, relative));
       errors.push(...focusRingViolations(css, relative));
+      errors.push(...nestedHasViolations(source, relative));
       checkRatchet(errors, {
         count: importantViolations(css, relative).length,
         baseline: importantBaseline,
