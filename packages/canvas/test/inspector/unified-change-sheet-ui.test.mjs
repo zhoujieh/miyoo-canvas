@@ -303,6 +303,33 @@ test('#133 独立修改单显隐边界：仅保留未发送评论/样式与直�
   assert.equal(shouldShowChangeSheetEntry({ state: normalOnlyState }), false, '全部条目已直发且正常处理时独立修改单应完全隐藏');
 });
 
+test('无画布坐标的场景级未验收条目（pending / notified / done）收归修改单入口可见', async () => {
+  const { isUnanchoredSceneChangeItem, selectChangeSheetBacklogItems, shouldShowChangeSheetEntry } = await import('../../src/inspector/change-sheet-visibility.mjs');
+  const pendingScene = { id: 'prompt:s-pending', kind: 'prompt', sceneId: 'scene-a', targetType: 'scene', point: null, status: CHANGE_STATUS.PENDING, text: '待发场景需求' };
+  const notifiedScene = { id: 'prompt:s-notified', kind: 'prompt', sceneId: 'scene-a', targetType: 'scene', point: null, status: CHANGE_STATUS.NOTIFIED, activeBatchId: 'b-ok', text: '处理中场景需求' };
+  const doneScene = { id: 'prompt:s-done', kind: 'prompt', sceneId: 'scene-a', targetType: 'scene', point: null, status: CHANGE_STATUS.DONE, deliveredRevision: 1, revision: 1, text: '待验场景需求' };
+  const verifiedScene = { id: 'prompt:s-verified', kind: 'prompt', sceneId: 'scene-a', targetType: 'scene', point: null, status: CHANGE_STATUS.VERIFIED, text: '已验收场景需求' };
+  const anchoredScene = { id: 'prompt:s-anchored', kind: 'prompt', sceneId: 'scene-a', targetType: 'scene', worldPoint: { x: 240, y: 180 }, status: CHANGE_STATUS.DONE, deliveredRevision: 1, revision: 1, text: '有世界坐标的自由画布需求' };
+
+  assert.equal(isUnanchoredSceneChangeItem(pendingScene), true);
+  assert.equal(isUnanchoredSceneChangeItem(notifiedScene), true);
+  assert.equal(isUnanchoredSceneChangeItem(doneScene), true);
+  assert.equal(isUnanchoredSceneChangeItem(anchoredScene), false);
+
+  const state = createChangeSheetState({
+    projectId: 'proj-mall',
+    batches: [{ batchId: 'b-ok', status: 'notified' }],
+    items: [pendingScene, notifiedScene, doneScene, verifiedScene, anchoredScene],
+  });
+  const backlog = selectChangeSheetBacklogItems(state);
+  assert.deepEqual(backlog.map(i => i.id), ['prompt:s-pending', 'prompt:s-notified', 'prompt:s-done']);
+  assert.equal(shouldShowChangeSheetEntry({ state }), true);
+
+  const verifiedOnlyState = createChangeSheetState({ projectId: 'proj-mall', items: [verifiedScene, anchoredScene] });
+  assert.equal(selectChangeSheetBacklogItems(verifiedOnlyState).length, 0);
+  assert.equal(shouldShowChangeSheetEntry({ state: verifiedOnlyState }), false);
+});
+
 
 test('canVerifyItem 与服务端水合严格校验可验证态并支持超时未确认批次恢复 UI', async () => {
   const { UnifiedChangeSheet } = await loadBundledModule('src/inspector/unified-change-sheet.jsx');

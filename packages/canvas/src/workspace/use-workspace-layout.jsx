@@ -36,6 +36,26 @@ function readViewportWidth() {
   return window.innerWidth || 1280;
 }
 
+function nextFullscreenOnTab(/** @type {{ active: boolean, rightPeek: boolean }} */ prev) {
+  if (!prev.active) return { active: true, rightPeek: false };
+  if (prev.rightPeek) return { active: true, rightPeek: false };
+  return { active: false, rightPeek: false };
+}
+
+function useFullscreenController() {
+  const [state, setState] = useState({ active: false, rightPeek: false });
+  const ref = useRef(state);
+  ref.current = state;
+  const update = useCallback((/** @type {{ active: boolean, rightPeek: boolean }} */ next) => {
+    ref.current = next;
+    setState(next);
+  }, []);
+  const setRightPeek = useCallback((/** @type {boolean} */ next) => update(ref.current.active ? { active: true, rightPeek: Boolean(next) } : { active: false, rightPeek: false }), [update]);
+  const toggle = useCallback(() => update(nextFullscreenOnTab(ref.current)), [update]);
+  const exit = useCallback(() => update({ active: false, rightPeek: false }), [update]);
+  return { active: state.active, rightPeek: state.rightPeek, ref, setRightPeek, toggle, exit };
+}
+
 /**
  * 工作台单轨三栏+底部通栏布局状态管理 hook：
  * - 持久化：左栏展开/窄条、左栏逻辑基数宽度（跨字号等比缩放）、右栏统一偏好宽度；
@@ -55,7 +75,7 @@ export function useWorkspaceLayout({ storage, rightPaneRegistry, drawerLayout = 
   const [leftCollapsedPref, setLeftCollapsedPrefState] = useState(initialPrefs.leftCollapsed);
   const [leftWidthPref, setLeftWidthPrefState] = useState(initialPrefs.leftWidth);
   const [rightWidthPref, setRightWidthPrefState] = useState(initialPrefs.rightWidth);
-  const [canvasFullscreen, setCanvasFullscreen] = useState(false);
+  const { active: canvasFullscreen, rightPeek: canvasFullscreenRightPeek, ref: fsRef, setRightPeek: setCanvasFullscreenRightPeek, toggle: toggleCanvasFullscreen, exit: exitCanvasFullscreen } = useFullscreenController();
   const [rightPane, setRightPane] = useState(() => readRightPaneState(storage, resolvedScope, rightPaneRegistry));
   const [viewportWidth, setViewportWidth] = useState(readViewportWidth);
   const tabSeqRef = useRef(extractMaxRightTabSeq(rightPane.tabs));
@@ -108,6 +128,14 @@ export function useWorkspaceLayout({ storage, rightPaneRegistry, drawerLayout = 
     }));
   }, [rightPaneRegistry]);
 
+  const peekRightTab = useCallback((/** @type {string} */ kind, /** @type {any} */ options = {}) => {
+    setRightPane(prev => {
+      const next = openRightTab(prev, rightPaneRegistry, kind, { ...options, seq: ++tabSeqRef.current });
+      return next.fullscreen ? { ...next, fullscreen: false } : next;
+    });
+    if (fsRef.current.active) setCanvasFullscreenRightPeek(true);
+  }, [rightPaneRegistry, fsRef, setCanvasFullscreenRightPeek]);
+
   const closeTab = useCallback((/** @type {string} */ tabId) => {
     setRightPane(prev => closeRightTab(prev, tabId));
   }, []);
@@ -130,18 +158,11 @@ export function useWorkspaceLayout({ storage, rightPaneRegistry, drawerLayout = 
 
   const setRightCollapsed = useCallback((/** @type {boolean} */ next) => {
     setRightPane(prev => setRightPaneCollapsed(prev, next));
-  }, []);
+    if (next && fsRef.current.active) setCanvasFullscreenRightPeek(false);
+  }, [fsRef, setCanvasFullscreenRightPeek]);
 
   const toggleRightCollapsed = useCallback(() => {
     setRightPane(prev => toggleRightPaneCollapsed(prev));
-  }, []);
-
-  const toggleCanvasFullscreen = useCallback(() => {
-    setCanvasFullscreen(prev => !prev);
-  }, []);
-
-  const exitCanvasFullscreen = useCallback(() => {
-    setCanvasFullscreen(false);
   }, []);
 
   const activeRightTab = useMemo(
@@ -162,30 +183,15 @@ export function useWorkspaceLayout({ storage, rightPaneRegistry, drawerLayout = 
   const rightCollapsed = rightHasTabs && Boolean(rightPane.collapsed);
   const rightVisible = rightHasTabs && !rightCollapsed;
 
+  useEffect(() => {
+    if (canvasFullscreen && canvasFullscreenRightPeek && (!rightHasTabs || rightCollapsed)) setCanvasFullscreenRightPeek(false);
+  }, [canvasFullscreen, canvasFullscreenRightPeek, rightHasTabs, rightCollapsed, setCanvasFullscreenRightPeek]);
+
   const metrics = useMemo(() => computeResponsiveLayout({
-    viewportWidth,
-    leftCollapsedPref,
-    leftWidthPref,
-    fontScale,
-    rightOpen: rightVisible,
-    rightDefaultWidth: RIGHT_DEFAULT_WIDTH,
-    rightMinWidth: RIGHT_MIN_WIDTH,
-    rightMaxWidth: RIGHT_MAX_WIDTH,
-    rightPreferredWidth: /** @type {any} */ (rightWidthPref),
-    canvasFullscreen,
-    rightFullscreen: rightVisible && rightPane.fullscreen,
-    drawerLayout,
-  }), [
-    viewportWidth,
-    leftCollapsedPref,
-    leftWidthPref,
-    fontScale,
-    rightVisible,
-    rightPane.fullscreen,
-    rightWidthPref,
-    canvasFullscreen,
-    drawerLayout,
-  ]);
+    viewportWidth, leftCollapsedPref, leftWidthPref, fontScale,
+    rightOpen: rightVisible, rightDefaultWidth: RIGHT_DEFAULT_WIDTH, rightMinWidth: RIGHT_MIN_WIDTH, rightMaxWidth: RIGHT_MAX_WIDTH,
+    rightPreferredWidth: /** @type {any} */ (rightWidthPref), canvasFullscreen, canvasFullscreenRightPeek, rightFullscreen: rightVisible && rightPane.fullscreen, drawerLayout,
+  }), [viewportWidth, leftCollapsedPref, leftWidthPref, fontScale, rightVisible, rightPane.fullscreen, rightWidthPref, canvasFullscreen, canvasFullscreenRightPeek, drawerLayout]);
 
   useEffect(() => {
     if (typeof document === 'undefined' || !document.documentElement?.style) return undefined;
@@ -211,11 +217,13 @@ export function useWorkspaceLayout({ storage, rightPaneRegistry, drawerLayout = 
     rightMaxWidth: metrics.rightMaxWidth,
     canvasWidth: metrics.canvasWidth,
     canvasFullscreen,
+    canvasFullscreenRightPeek,
     setLeftCollapsed,
     setLeftWidth,
     resetLeftWidth,
     setActiveRightWidth,
     openTab,
+    peekRightTab,
     closeTab,
     closeTabsByKind,
     activateTab,
@@ -225,5 +233,6 @@ export function useWorkspaceLayout({ storage, rightPaneRegistry, drawerLayout = 
     toggleRightFullscreen,
     toggleCanvasFullscreen,
     exitCanvasFullscreen,
+    setCanvasFullscreenRightPeek,
   };
 }

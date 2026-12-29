@@ -30,7 +30,7 @@ import { useWorkspaceLayout } from './workspace/use-workspace-layout';
 import { workspaceLeftTopSlots, workspaceNewMenu, workspaceRightPanes, workspaceSlots } from './workspace/workspace-slots';
 import { isEmbeddedHostBrowser } from './workspace/host-browser.mjs';
 import { createCommandBus } from './lib/command-bus.mjs';
-import { hasChangeSheetDeliveryFallback, selectChangeSheetBacklogItems, shouldShowChangeSheetEntry } from './inspector/change-sheet-visibility.mjs';
+import { countChangeSheetEntryItems, hasChangeSheetDeliveryFallback, isChangeSheetVisibleInViewport, selectChangeSheetBacklogItems, toggleChangeSheetInViewport } from './inspector/change-sheet-visibility.mjs';
 import { ChangeSheetToolbarButton as RawChangeSheetToolbarButton } from './inspector/change-sheet-trigger';
 import { useChangeSheet } from './inspector/use-change-sheet';
 import { useStyleDrafts } from './inspector/style-drafts';
@@ -271,13 +271,12 @@ function Workspace({
   });
 
   const backlogItems = useMemo(() => selectChangeSheetBacklogItems(changeSheet.state), [changeSheet.state]);
+  const changeSheetEntryCount = useMemo(() => countChangeSheetEntryItems(/** @type {any} */ ({ state: changeSheet.state, backlogItems, reviewStored: review.stored })), [changeSheet.state, backlogItems, review.stored]);
   const hasChangeSheetError = hasChangeSheetDeliveryFallback(changeSheet.state);
-  const showChangeSheetEntry = capabilities.canManageChanges
-    && (!review.pending || hasChangeSheetError)
-    && shouldShowChangeSheetEntry(/** @type {any} */ ({ state: changeSheet.state, backlogItems, reviewStored: review.stored }));
-  useEffect(() => {
-    if (changeSheetOpen && !showChangeSheetEntry && !pendingTargetPick) setChangeSheetOpen(false);
-  }, [changeSheetOpen, showChangeSheetEntry, pendingTargetPick, setChangeSheetOpen]);
+  const showChangeSheetEntry = capabilities.canManageChanges && (!review.pending || hasChangeSheetError) && changeSheetEntryCount > 0;
+  const isChangeSheetCurrentlyVisible = isChangeSheetVisibleInViewport({ drawerLayout, open: changeSheet.open, layout });
+  const handleToggleChangeSheet = () => toggleChangeSheetInViewport({ drawerLayout, visible: isChangeSheetCurrentlyVisible, changeSheet, layout });
+  useEffect(() => { if (changeSheetOpen && !showChangeSheetEntry && !pendingTargetPick) setChangeSheetOpen(false); }, [changeSheetOpen, showChangeSheetEntry, pendingTargetPick, setChangeSheetOpen]);
 
   const directLaunchContext = useMemo(() => ({
     launchState: agentLaunch, currentGroupId: current.id, currentGroupTitle: current.title, storage: storage(),
@@ -453,7 +452,7 @@ function Workspace({
         scope={data.scope} cameraSession={cameraSession} boardMoves={boardMoves} restoreCanvas={restoreCanvas} canMoveBoards={capabilities.canEditCanvas}
         canWriteAnnotation={capabilities.canWriteAnnotation} canCollaborateAgent={capabilities.canCollaborateAgent} canManageScenarios={capabilities.canManageScenarios}
         cameraOrigin={cameraOrigin.current} initialView={current.id === model.initialGroup ? data.layout?.view : undefined}
-        changeSheetTrigger={showChangeSheetEntry ? <ChangeSheetToolbarButton count={backlogItems.length} open={changeSheet.open} hasError={hasChangeSheetError} onToggle={() => changeSheet.toggleOpen()} /> : null} />
+        changeSheetTrigger={showChangeSheetEntry ? <ChangeSheetToolbarButton count={changeSheetEntryCount} open={isChangeSheetCurrentlyVisible} hasError={hasChangeSheetError} onToggle={handleToggleChangeSheet} /> : null} />
       {!drawerLayout && hasInspector && !inspectorPinned && (
         <MotionPanel id="canvas-inspector" panelRef={inspectorRef} className="desktop-panel desktop-panel--floating" preset={MOTION_PRESETS.panelFloating} visible={inspectorVisible && !floatingHidden}>
           <LayoutPanel padding={0} isScrollable={false} role="complementary" label="检查器" className="desktop-panel-surface workspace-inspector">

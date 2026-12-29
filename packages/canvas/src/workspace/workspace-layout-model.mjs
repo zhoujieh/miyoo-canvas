@@ -265,26 +265,53 @@ export function computeResponsiveLayout({
   rightMaxWidth = RIGHT_MAX_WIDTH,
   rightPreferredWidth = null,
   canvasFullscreen = false,
+  canvasFullscreenRightPeek = false,
   rightFullscreen = false,
   drawerLayout = false,
 } = {}) {
   const vw = Math.max(0, Number.isFinite(Number(viewportWidth)) ? Number(viewportWidth) : 1280);
-  if (canvasFullscreen) {
-    return {
-      leftEffectiveCollapsed: true,
-      leftEffectiveWidth: 0,
-      rightEffectiveWidth: 0,
-      rightMaxWidth: 0,
-      canvasWidth: vw,
-      autoCollapsedLeft: false,
-    };
-  }
   if (drawerLayout) {
     return {
       leftEffectiveCollapsed: true,
       leftEffectiveWidth: 0,
       rightEffectiveWidth: 0,
       rightMaxWidth: vw,
+      canvasWidth: vw,
+      autoCollapsedLeft: false,
+    };
+  }
+  if (canvasFullscreen) {
+    if (canvasFullscreenRightPeek && rightOpen) {
+      const effectiveMinRight = Math.max(200, Math.min(rightMinWidth, rightMaxWidth));
+      const availableCardWidth = Math.max(0, vw - CARD_OUTER_GUTTER);
+      if (rightFullscreen) {
+        return {
+          leftEffectiveCollapsed: true,
+          leftEffectiveWidth: 0,
+          rightEffectiveWidth: availableCardWidth,
+          rightMaxWidth: availableCardWidth,
+          canvasWidth: 0,
+          autoCollapsedLeft: false,
+        };
+      }
+      const desiredRightWidth = clamp(rightPreferredWidth ?? rightDefaultWidth, effectiveMinRight, rightMaxWidth);
+      const maxAllowedRight = Math.max(0, Math.min(rightMaxWidth, availableCardWidth - CANVAS_MIN_WIDTH));
+      const rightEffectiveWidth = Math.min(desiredRightWidth, maxAllowedRight);
+      const canvasWidth = Math.max(0, availableCardWidth - rightEffectiveWidth);
+      return {
+        leftEffectiveCollapsed: true,
+        leftEffectiveWidth: 0,
+        rightEffectiveWidth,
+        rightMaxWidth: maxAllowedRight,
+        canvasWidth,
+        autoCollapsedLeft: false,
+      };
+    }
+    return {
+      leftEffectiveCollapsed: true,
+      leftEffectiveWidth: 0,
+      rightEffectiveWidth: 0,
+      rightMaxWidth: 0,
       canvasWidth: vw,
       autoCollapsedLeft: false,
     };
