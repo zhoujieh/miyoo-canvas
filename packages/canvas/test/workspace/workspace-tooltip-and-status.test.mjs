@@ -210,9 +210,13 @@ test('底部状态栏右段渲染原生模拟器状态项、未安装自动隐�
 });
 
 test('底栏三类状态项点击均弹出规范极简操作菜单（模拟器 / 语音 / Agent 连接态）', async () => {
-  const { SimulatorStatusItem, VoiceStatusItem } = await loadComponent('src/workspace/status-bar-menus.jsx');
+  const { SimulatorStatusItem, VoiceStatusItem, formatSimulatorDeviceTitle } = await loadComponent('src/workspace/status-bar-menus.jsx');
   const { ConnectionStatus } = await loadComponent('src/workspace/status-bar-connection.jsx');
   const { mountHook } = await import('../helpers/react-hook-harness.mjs');
+
+  assert.equal(formatSimulatorDeviceTitle('Pixel_3a_API_33_arm64-v8a', 'Android'), 'Pixel 3a');
+  assert.equal(formatSimulatorDeviceTitle('iPhone 18 Pro', 'iOS'), 'iPhone 18 Pro');
+  assert.equal(formatSimulatorDeviceTitle('', 'Android'), 'Android');
 
   const actions = [];
   const simHook = mountHook(SimulatorStatusItem, [{
@@ -290,7 +294,15 @@ test('底栏三类状态项点击均弹出规范极简操作菜单（模拟器 /
   assert.match(connPopoverMarkup, /已连接 Agent/);
   assert.match(connPopoverMarkup, /Claude[\s\S]*?处理中/);
   assert.match(connPopoverMarkup, /Codex[\s\S]*?空闲/);
+  assert.doesNotMatch(connPopoverMarkup, /<button[^>]*data-testid="workspace-connection-agent-row"/, '只读 Agent 状态行不渲染为伪按钮');
   connHook.unmount();
+
+  const syncedWorkingMarkup = renderToStaticMarkup(React.createElement(ConnectionStatus, {
+    connected: true,
+    hasAgents: true,
+    agents: [{ agentId: 'a1', displayName: 'Claude', agentType: 'claude-code', working: true }],
+  }));
+  assert.match(syncedWorkingMarkup, /Claude 处理中/, '单 Agent 处于 working 态时底栏与菜单状态保持同步');
 
   const offlineHook = mountHook(ConnectionStatus, [{ connected: false, hasAgents: false }]);
   offlineHook.result.props.setOpen(true);

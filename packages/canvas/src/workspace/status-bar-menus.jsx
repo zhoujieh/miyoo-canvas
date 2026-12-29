@@ -6,7 +6,6 @@ import {
   IconButton as RawIconButton,
   Popover as RawPopover,
   Switch as RawSwitch,
-  Text as RawText,
   VStack,
 } from '../ui/controls';
 import { ListRow as RawListRow } from '../ui';
@@ -16,10 +15,139 @@ const Divider = /** @type {import('react').ComponentType<any>} */ (RawDivider);
 const IconButton = /** @type {import('react').ComponentType<any>} */ (RawIconButton);
 const Popover = /** @type {import('react').ComponentType<any>} */ (RawPopover);
 const Switch = /** @type {import('react').ComponentType<any>} */ (RawSwitch);
-const Text = /** @type {import('react').ComponentType<any>} */ (RawText);
 const ListRow = /** @type {import('react').ComponentType<any>} */ (RawListRow);
 const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
 const PlatformGlyph = /** @type {import('react').ComponentType<any>} */ (RawPlatformGlyph);
+
+const STATUS_POPOVER_WIDTH = 228;
+
+/**
+ * 将 AVD 等带下划线与 ABI 后缀的技术标识整理为可读设备名
+ * @param {string} rawName
+ * @param {string} fallbackLabel
+ */
+export function formatSimulatorDeviceTitle(rawName, fallbackLabel) {
+  const trimmed = typeof rawName === 'string' ? rawName.trim() : '';
+  if (!trimmed) return fallbackLabel;
+  if (!trimmed.includes('_')) return trimmed;
+  const cleaned = trimmed
+    .replace(/_(?:arm64-v8a|armeabi-v7a|x86_64|x86)$/i, '')
+    .replace(/_API_\d+$/i, '')
+    .replace(/_+/g, ' ')
+    .trim();
+  return cleaned || fallbackLabel;
+}
+
+/** @param {any} voiceBadge */
+function resolveVoiceStatusShortLabel(voiceBadge) {
+  if (!voiceBadge) return '';
+  if (voiceBadge.state === 'ready') return '就绪';
+  if (voiceBadge.state === 'downloading') {
+    const match = /\d+%/.exec(String(voiceBadge.text || ''));
+    return match ? `准备中 ${match[0]}` : '准备中…';
+  }
+  if (voiceBadge.state === 'partial') return '待补全';
+  if (voiceBadge.state === 'error') return '准备失败';
+  return '待准备';
+}
+
+/** @param {any} props */
+function SimulatorPopoverContent({ item, busy, busyAction, actionError, onRefresh, onAction }) {
+  const showOpenWindow = Boolean(item.canOpenWindow && item.state === 'booted');
+  const titleText = formatSimulatorDeviceTitle(item.primaryDevice, item.label);
+  const noteLine = item.phaseMessage
+    || (!item.primaryDevice && item.availableCount > 0 ? `可用设备 ${item.availableCount} 台` : '');
+  const hasActions = showOpenWindow || item.canStart || item.canStop;
+
+  return (
+    <VStack gap={1} className="workspace-status-popover workspace-sim-popover" data-testid={`workspace-sim-popover-${item.key}`}>
+      <HStack align="center" justify="between" gap={1} className="workspace-status-popover-head">
+        <HStack align="center" gap={1} className="workspace-status-popover-title-wrap">
+          <span
+            className="workspace-status-icon"
+            data-status-tone={item.variant}
+            data-status-pulsing={item.pulsing ? 'true' : undefined}
+          >
+            <PlatformGlyph platform={item.key} size={12} />
+          </span>
+          <span className="workspace-status-popover-group-label" title={item.primaryDevice || item.label}>
+            {titleText}
+          </span>
+        </HStack>
+        <HStack align="center" gap={0.5} className="workspace-status-popover-head-end">
+          <span className="workspace-status-popover-meta" data-status-tone={item.variant}>
+            {item.stateText}
+          </span>
+          <IconButton
+            size="sm"
+            variant="ghost"
+            className="workspace-status-popover-refresh"
+            label={`刷新 ${item.label} 状态`}
+            isDisabled={busy}
+            icon={<Glyph name="RefreshCw" size={12} />}
+            data-testid={`workspace-sim-refresh-${item.key}`}
+            onClick={() => onRefresh?.(true)}
+          />
+        </HStack>
+      </HStack>
+      {hasActions && (
+        <>
+          <Divider />
+          <VStack gap={0} className="workspace-status-menu-list">
+            {showOpenWindow && (
+              <ListRow
+                compact
+                className="workspace-status-menu-row"
+                data-testid={`workspace-sim-open-window-${item.key}`}
+                disabled={busy}
+                icon={<Glyph name="ExternalLink" size={14} />}
+                text={busyAction === `${item.key}:open-window` ? '正在打开窗口…' : '打开窗口'}
+                onClick={() => onAction?.(item.key, 'open-window')}
+              />
+            )}
+            {item.canStart && (
+              <ListRow
+                compact
+                className="workspace-status-menu-row"
+                data-testid={`workspace-sim-start-${item.key}`}
+                disabled={busy}
+                icon={<Glyph name="Play" size={14} />}
+                text={busyAction === `${item.key}:start` ? '正在启动…' : '启动模拟器'}
+                onClick={() => onAction?.(item.key, 'start')}
+              />
+            )}
+            {item.canStop && (
+              <ListRow
+                compact
+                className="workspace-status-menu-row"
+                data-testid={`workspace-sim-stop-${item.key}`}
+                disabled={busy}
+                icon={<Glyph name="Square" size={14} />}
+                text={busyAction === `${item.key}:stop` ? '正在停止…' : '停止模拟器'}
+                onClick={() => onAction?.(item.key, 'stop')}
+              />
+            )}
+          </VStack>
+        </>
+      )}
+      {(noteLine || item.hasOnlyPhysicalAndroid || item.error || actionError) && (
+        <VStack gap={0.5} className="workspace-status-popover-foot">
+          {noteLine && (
+            <span className="workspace-status-popover-note">{noteLine}</span>
+          )}
+          {item.hasOnlyPhysicalAndroid && (
+            <span className="workspace-status-popover-note">当前为 USB 真机，状态栏不会停止真机</span>
+          )}
+          {(item.error || actionError) && (
+            <div className="workspace-sim-error" role="alert">
+              {actionError || item.error}
+            </div>
+          )}
+        </VStack>
+      )}
+    </VStack>
+  );
+}
 
 /** @param {any} props */
 export function SimulatorStatusItem({
@@ -39,103 +167,25 @@ export function SimulatorStatusItem({
   };
 
   const statusPriority = item.state === 'booting' || item.error ? 'normal' : 'low';
-  const showOpenWindow = Boolean(item.canOpenWindow && item.state === 'booted');
-  const titleText = item.primaryDevice || item.label;
-  const noteLine = item.phaseMessage
-    || (!item.primaryDevice && item.availableCount > 0 ? `可用设备 ${item.availableCount} 台` : '');
-  const hasActions = showOpenWindow || item.canStart || item.canStop;
 
   return (
     <Popover
       label={`${item.label} 模拟器控制`}
       placement="above"
       alignment="end"
-      width={260}
-      padding={2}
+      width={STATUS_POPOVER_WIDTH}
+      padding={1.5}
       isOpen={open}
       onOpenChange={handleOpenChange}
       content={open && (
-        <VStack gap={1.5} className="workspace-status-popover workspace-sim-popover" data-testid={`workspace-sim-popover-${item.key}`}>
-          <HStack align="center" justify="between" gap={2} className="workspace-status-popover-head">
-            <HStack align="center" gap={1.5}>
-              <span
-                className="workspace-status-icon"
-                data-status-tone={item.variant}
-                data-status-pulsing={item.pulsing ? 'true' : undefined}
-              >
-                <PlatformGlyph platform={item.key} size={15} />
-              </span>
-              <VStack gap={0}>
-                <Text size="sm" weight="medium">{titleText}</Text>
-                <Text size="xs" color="secondary">{item.stateText}</Text>
-              </VStack>
-            </HStack>
-            <IconButton
-              size="sm"
-              variant="ghost"
-              label={`刷新 ${item.label} 状态`}
-              isDisabled={busy}
-              icon={<Glyph name="RefreshCw" size={13} />}
-              data-testid={`workspace-sim-refresh-${item.key}`}
-              onClick={() => onRefresh?.(true)}
-            />
-          </HStack>
-          {hasActions && (
-            <>
-              <Divider />
-              <VStack gap={0.5} className="workspace-status-menu-list">
-                {showOpenWindow && (
-                  <ListRow
-                    compact
-                    className="workspace-status-menu-row"
-                    data-testid={`workspace-sim-open-window-${item.key}`}
-                    disabled={busy}
-                    icon={<Glyph name="ExternalLink" size={13} />}
-                    text={busyAction === `${item.key}:open-window` ? '正在打开窗口…' : '打开窗口'}
-                    onClick={() => onAction?.(item.key, 'open-window')}
-                  />
-                )}
-                {item.canStart && (
-                  <ListRow
-                    compact
-                    className="workspace-status-menu-row"
-                    data-testid={`workspace-sim-start-${item.key}`}
-                    disabled={busy}
-                    icon={<Glyph name="Play" size={13} />}
-                    text={busyAction === `${item.key}:start` ? '正在启动…' : '启动模拟器'}
-                    onClick={() => onAction?.(item.key, 'start')}
-                  />
-                )}
-                {item.canStop && (
-                  <ListRow
-                    compact
-                    className="workspace-status-menu-row"
-                    data-testid={`workspace-sim-stop-${item.key}`}
-                    disabled={busy}
-                    icon={<Glyph name="Square" size={13} />}
-                    text={busyAction === `${item.key}:stop` ? '正在停止…' : '停止模拟器'}
-                    onClick={() => onAction?.(item.key, 'stop')}
-                  />
-                )}
-              </VStack>
-            </>
-          )}
-          {(noteLine || item.hasOnlyPhysicalAndroid || item.error || actionError) && (
-            <VStack gap={1} className="workspace-status-popover-foot">
-              {noteLine && (
-                <Text size="xs" color="secondary" className="workspace-status-popover-note">{noteLine}</Text>
-              )}
-              {item.hasOnlyPhysicalAndroid && (
-                <Text size="xs" color="secondary" className="workspace-status-popover-note">当前为 USB 真机，状态栏不会停止真机</Text>
-              )}
-              {(item.error || actionError) && (
-                <div className="workspace-sim-error" role="alert">
-                  {actionError || item.error}
-                </div>
-              )}
-            </VStack>
-          )}
-        </VStack>
+        <SimulatorPopoverContent
+          item={item}
+          busy={busy}
+          busyAction={busyAction}
+          actionError={actionError}
+          onRefresh={onRefresh}
+          onAction={onAction}
+        />
       )}
     >
       <button
@@ -174,33 +224,36 @@ export function VoiceStatusItem({
   const iconName = voiceBadge.state === 'error' ? 'MicOff' : 'Mic';
   const canRetryPrepare = voiceBadge.state === 'error' || voiceBadge.state === 'partial' || voiceBadge.state === 'idle';
   const statusPriority = voiceBadge.state === 'downloading' || voiceBadge.state === 'error' ? 'normal' : 'low';
+  const shortStatus = resolveVoiceStatusShortLabel(voiceBadge);
 
   return (
     <Popover
       label="本地语音控制"
       placement="above"
       alignment="end"
-      width={260}
-      padding={2}
+      width={STATUS_POPOVER_WIDTH}
+      padding={1.5}
       isOpen={open}
       onOpenChange={setOpen}
       content={open && (
-        <VStack gap={1.5} className="workspace-status-popover workspace-voice-popover" data-testid="workspace-voice-popover">
-          <HStack align="center" gap={1.5} className="workspace-status-popover-head">
-            <span
-              className="workspace-status-icon"
-              data-status-tone={voiceBadge.variant}
-              data-status-pulsing={voiceBadge.pulsing ? 'true' : undefined}
-            >
-              <Glyph name={iconName} size={15} />
+        <VStack gap={1} className="workspace-status-popover workspace-voice-popover" data-testid="workspace-voice-popover">
+          <HStack align="center" justify="between" gap={1} className="workspace-status-popover-head">
+            <HStack align="center" gap={1} className="workspace-status-popover-title-wrap">
+              <span
+                className="workspace-status-icon"
+                data-status-tone={voiceBadge.variant}
+                data-status-pulsing={voiceBadge.pulsing ? 'true' : undefined}
+              >
+                <Glyph name={iconName} size={12} />
+              </span>
+              <span className="workspace-status-popover-group-label">本地语音</span>
+            </HStack>
+            <span className="workspace-status-popover-meta" data-status-tone={voiceBadge.variant}>
+              {shortStatus}
             </span>
-            <VStack gap={0}>
-              <Text size="sm" weight="medium">{voiceBadge.text}</Text>
-              <Text size="xs" color="secondary">{voiceBadge.title}</Text>
-            </VStack>
           </HStack>
           <Divider />
-          <VStack gap={1} className="workspace-status-popover-switches">
+          <VStack gap={0} className="workspace-status-popover-switches">
             <Switch
               size="sm"
               label="本地实时语音"
@@ -222,14 +275,19 @@ export function VoiceStatusItem({
               onChange={(/** @type {boolean} */ checked) => onToggleCommentVoice?.(checked)}
             />
           </VStack>
+          {voiceBadge.state === 'error' && voiceBadge.title && (
+            <div className="workspace-sim-error" role="alert">
+              {voiceBadge.title}
+            </div>
+          )}
           <Divider />
-          <VStack gap={0.5} className="workspace-status-menu-list">
+          <VStack gap={0} className="workspace-status-menu-list">
             {canRetryPrepare && (
               <ListRow
                 compact
                 className="workspace-status-menu-row"
                 data-testid="workspace-voice-retry-prepare"
-                icon={<Glyph name="RotateCcw" size={13} />}
+                icon={<Glyph name="RotateCcw" size={14} />}
                 text="重新准备模型"
                 onClick={() => onPrepareVoice?.()}
               />
@@ -238,7 +296,7 @@ export function VoiceStatusItem({
               compact
               className="workspace-status-menu-row"
               data-testid="workspace-voice-open-settings"
-              icon={<Glyph name="Settings" size={13} />}
+              icon={<Glyph name="Settings" size={14} />}
               text="更多语音设置"
               onClick={() => {
                 setOpen(false);
