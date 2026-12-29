@@ -58,6 +58,27 @@ function reduceDockState(state, action) {
   }
 }
 
+/**
+ * 解析面板直连发送的目标分流，避免把 Bot UUID 误塞进 `targetAgentId`。
+ * @param {{ launchedAgentId?: string | null, options?: any, activeSelectedBot?: any, effectiveTargetAgent?: any }} params
+ * @returns {{ targetAgentId: string | null, targetBotId: string | null }}
+ */
+export function resolvePaneDockSubmitTarget({ launchedAgentId = null, options = null, activeSelectedBot = null, effectiveTargetAgent = null } = {}) {
+  if (launchedAgentId || options?.targetAgentId) {
+    return { targetAgentId: launchedAgentId ?? options.targetAgentId ?? null, targetBotId: null };
+  }
+  if (options?.targetBotId) {
+    return { targetAgentId: null, targetBotId: options.targetBotId };
+  }
+  if (activeSelectedBot || effectiveTargetAgent?.kind === 'bot') {
+    return {
+      targetAgentId: null,
+      targetBotId: activeSelectedBot?.botId ?? effectiveTargetAgent?.botId ?? activeSelectedBot?.agentId ?? effectiveTargetAgent?.agentId ?? null,
+    };
+  }
+  return { targetAgentId: effectiveTargetAgent?.agentId ?? null, targetBotId: null };
+}
+
 /** @param {any} params */
 function usePaneDockLifecycle({ threadKey, isPublicReview, canCollaborateAgent, promptVoiceResult, commandBus, expanded, turnsLength, quickPrompt, dispatch, sendDirect, dockRef, store }) {
   const lastVoiceNonceRef = useRef(0);
@@ -167,19 +188,19 @@ export function PaneCompanionDock({
     try {
       const launched = await launchPendingConfigIfNeeded({ pendingLaunchConfig: st.pendingLaunchConfig, explicitTargetAgentId: options?.targetAgentId ?? null, onConfirmLaunch, onLaunched: () => dispatch({ type: 'SELECT_SESSION' }) });
       if (!launched.ok) { dispatch({ type: 'PATCH', patch: { submitError: { message: launched.message || '启动会话失败', code: launched.code ?? null } } }); return false; }
-      const targetAgentId = launched.agentId ?? options?.targetAgentId ?? activeSelectedBot?.agentId ?? effectiveTargetAgent?.agentId ?? null;
-      const { ok, payload } = await requestJsonResponse('/api/threads', { method: 'POST', withPageToken: true, body: { threadKey, displayText: trimmed, contextEnvelope, targetAgentId, selectedSkills: st.selectedSkills, selectedMcps: st.selectedMcps } });
+      const { targetAgentId, targetBotId } = resolvePaneDockSubmitTarget({ launchedAgentId: launched.agentId ?? null, options, activeSelectedBot, effectiveTargetAgent });
+      const { ok, payload } = await requestJsonResponse('/api/threads', { method: 'POST', withPageToken: true, body: { threadKey, displayText: trimmed, contextEnvelope, targetAgentId, targetBotId, selectedSkills: st.selectedSkills, selectedMcps: st.selectedMcps } });
       if (!ok) { lastFailedSubmitRef.current = { value: trimmed, options }; dispatch({ type: 'PATCH', patch: { submitError: { message: payload?.message || '发送失败，请重试', code: payload?.code ?? null } } }); return false; }
       lastFailedSubmitRef.current = null;
       dispatch({ type: 'PATCH', patch: { text: '', expanded: true } });
-      if (payload?.turnId) store.upsertSceneTurns(threadKey, [{ turnId: payload.turnId, agentId: payload.agentId ?? targetAgentId, anchorIds: [threadKey], messages: [{ index: 0, id: null, role: 'user', kind: 'message', text: trimmed, ts: new Date().toISOString() }], replyExcerpt: '', status: 'running', source: 'pane-direct', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }], { merge: true });
+      if (payload?.turnId) store.upsertSceneTurns(threadKey, [{ turnId: payload.turnId, agentId: payload.agentId ?? targetAgentId ?? targetBotId, anchorIds: [threadKey], messages: [{ index: 0, id: null, role: 'user', kind: 'message', text: trimmed, ts: new Date().toISOString() }], replyExcerpt: '', status: 'running', source: 'pane-direct', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }], { merge: true });
       return true;
     } catch {
       lastFailedSubmitRef.current = { value: trimmed, options };
       dispatch({ type: 'PATCH', patch: { submitError: { message: '发送失败，请检查服务连接', code: 'NETWORK_ERROR' } } });
       return false;
     } finally { dispatch({ type: 'PATCH', patch: { submitting: false } }); }
-  }, [st.submitting, st.pendingLaunchConfig, st.selectedSkills, st.selectedMcps, isPublicReview, dismissCanvasOverlay, onConfirmLaunch, activeSelectedBot?.agentId, effectiveTargetAgent?.agentId, threadKey, contextEnvelope, store]);
+  }, [st.submitting, st.pendingLaunchConfig, st.selectedSkills, st.selectedMcps, isPublicReview, dismissCanvasOverlay, onConfirmLaunch, activeSelectedBot, effectiveTargetAgent, threadKey, contextEnvelope, store]);
 
   usePaneDockLifecycle({ threadKey, isPublicReview, canCollaborateAgent, promptVoiceResult, commandBus, expanded: st.expanded, turnsLength: turns.length, quickPrompt, dispatch, sendDirect, dockRef, store });
 
@@ -191,10 +212,12 @@ export function PaneCompanionDock({
 
   if (isPublicReview || !canCollaborateAgent) return null;
   const scopedVoice = isVoiceResultForPane(promptVoiceResult, threadKey) ? promptVoiceResult : null;
-  const consumePending = (/** @type {string | null} */ id) => {
+  const consumePending = (/** @type {{ targetAgentId?: string | null, targetBotId?: string | null }} */ nextTarget) => {
     const pending = pendingSubmitRef.current; pendingSubmitRef.current = null;
     dispatch({ type: 'PATCH', patch: { hasPendingSubmit: false } });
-    if (pending !== null && id) void sendDirect(pending, { targetAgentId: id });
+    if (pending !== null && (nextTarget?.targetAgentId || nextTarget?.targetBotId)) {
+      void sendDirect(pending, { targetAgentId: nextTarget.targetAgentId ?? null, targetBotId: nextTarget.targetBotId ?? null });
+    }
   };
 
   return (
@@ -219,9 +242,9 @@ export function PaneCompanionDock({
             dispatch({ type: 'PATCH', patch: { agentPickerOpen: true, agentPickerView: resolveInitialPickerView({ agents, launchAvailable: Boolean(launchState?.available), pendingLaunchConfig: st.pendingLaunchConfig, hasBots: onlineBotCount > 0 }) } });
           }}
           onSelectionChange={(/** @type {any} */ cfg) => { if (cfg?.agent) dispatch({ type: 'SET_LAUNCH', cfg }); }}
-          onSelectBot={(/** @type {any} */ bot) => { const n = buildSelectedBotDisplayAgent(bot); dispatch({ type: 'SELECT_BOT', bot: n }); onSelectBot?.(bot); consumePending(n?.agentId ?? null); }}
-          onSelectSession={(/** @type {any} */ agent) => { dispatch({ type: 'SELECT_SESSION' }); onSelectSession?.(agent); consumePending(agent?.agentId ?? null); }}
-          onConfirmLaunch={onConfirmLaunch ? async (/** @type {any} */ cfg) => { const res = await onConfirmLaunch(cfg); if (res?.ok) { dispatch({ type: 'SELECT_SESSION' }); consumePending(res.agentId ?? res.agent?.agentId ?? res.session?.agentId ?? null); } return res; } : null}
+          onSelectBot={(/** @type {any} */ bot) => { const n = buildSelectedBotDisplayAgent(bot); dispatch({ type: 'SELECT_BOT', bot: n }); onSelectBot?.(bot); consumePending({ targetBotId: n?.botId ?? n?.agentId ?? null }); }}
+          onSelectSession={(/** @type {any} */ agent) => { dispatch({ type: 'SELECT_SESSION' }); onSelectSession?.(agent); consumePending({ targetAgentId: agent?.agentId ?? null }); }}
+          onConfirmLaunch={onConfirmLaunch ? async (/** @type {any} */ cfg) => { const res = await onConfirmLaunch(cfg); if (res?.ok) { dispatch({ type: 'SELECT_SESSION' }); consumePending({ targetAgentId: res.agentId ?? res.agent?.agentId ?? res.session?.agentId ?? null }); } return res; } : null}
           onToggleSkill={(/** @type {string} */ id) => dispatch({ type: 'TOGGLE_SKILL', id })} onToggleMcp={(/** @type {string} */ id) => dispatch({ type: 'TOGGLE_MCP', id })}
           onSelectSlashItem={(/** @type {any} */ item) => dispatch({ type: 'ADD_ITEM', item })} onToggleVoice={handleToggleVoice}
           onSubmit={(/** @type {string} */ val) => { void sendDirect(val); }}

@@ -286,7 +286,7 @@ export function createOrcaHostAdapter({
       const effectiveMode = explicitMode === 'steer' ? 'steer' : 'enqueue';
       if (routing?.kind === 'bot') {
         return adapter.sendToBot({
-          botId: routing.botId ?? null,
+          botId: routing.botId ?? null, sessionId: routing.sessionId ?? null,
           targetAddress: routing.targetAddress ?? null,
           subject,
           text,

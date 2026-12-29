@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { readAgentSessions } from './agent-sessions.mjs';
+import { DEFAULT_BOT_MCP_SERVER_NAME, ensureBotToolsOnce } from './bot-lifecycle.mjs';
 import { readComponentLibraryState, readLocalMount } from './component-library-store.mjs';
 import { resolveHostAdapter } from './host-wakeup.mjs';
 import { defaultOrcaDirectManager, dispatchWithMode, normalizeDeliveryMode } from './orca-direct.mjs';
@@ -148,37 +149,91 @@ function findConnectedAgents(rt) {
   return Array.isArray(fromBridge) ? fromBridge : (Array.isArray(fromAgents) ? fromAgents : []);
 }
 
+/** @param {string | null} candidate @param {any[] | null} availableBots */
+function matchBotInList(candidate, availableBots) {
+  if (!candidate || !Array.isArray(availableBots)) return null;
+  return availableBots.find(b => b && (
+    b.id === candidate || b.name === candidate || b.targetAddress === candidate || b.targetAddress === `bot:${candidate}`
+  )) ?? null;
+}
+
+/** @param {string} raw */
+function stripBotPrefixFallback(raw) {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('bot:')) return trimmed;
+  const rest = trimmed.slice(4).trim();
+  if (!rest) return '';
+  const colonIdx = rest.indexOf(':');
+  return colonIdx > 0 ? (rest.slice(colonIdx + 1).trim() || rest) : rest;
+}
+
+/**
+ * 解析 Bot 标识（支持裸 UUID / Bot 名 / `bot:<id>` / `bot:<host>:<id>`）。
+ * @param {string | null} raw
+ * @param {any[] | null} availableBots
+ * @param {{ allowBare?: boolean }} [opts]
+ */
+function resolveBotIdCandidate(raw, availableBots, { allowBare = true } = {}) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('bot:')) {
+    const rest = trimmed.slice(4).trim();
+    if (!rest) return null;
+    const direct = matchBotInList(rest, availableBots) ?? matchBotInList(trimmed, availableBots);
+    if (direct?.id) return direct.id;
+    const colonIdx = rest.indexOf(':');
+    if (colonIdx > 0) {
+      const afterHost = rest.slice(colonIdx + 1).trim();
+      const matchedAfterHost = matchBotInList(afterHost, availableBots);
+      if (matchedAfterHost?.id) return matchedAfterHost.id;
+      return afterHost || rest;
+    }
+    return rest;
+  }
+  if (!allowBare) return null;
+  const matched = matchBotInList(trimmed, availableBots);
+  return matched?.id ?? null;
+}
+
 /**
  * 解析面板直连的目标 Agent / Bot 路由。
- * @param {{ rt: any, meta: any, profileDir?: string | null, targetAgentId?: string | null, deliveryMode?: string, hostAdapter?: any }} params
+ * @param {{ rt: any, meta: any, profileDir?: string | null, targetAgentId?: string | null, targetBotId?: string | null, deliveryMode?: string, hostAdapter?: any }} params
  */
-async function resolvePaneTargetRouting({ rt, meta, profileDir, targetAgentId, deliveryMode, hostAdapter }) {
+export async function resolvePaneTargetRouting({ rt, meta, profileDir, targetAgentId = null, targetBotId = null, deliveryMode = 'enqueue', hostAdapter = null }) {
+  const adapter = /** @type {any} */ (resolveHostAdapter(hostAdapter));
   const connectedAgents = findConnectedAgents(rt);
   const agentSessions = profileDir
     ? await readAgentSessions({ projectDir: meta?.projectDir, profileDir, projectId: meta?.projectId }).catch((/** @type {unknown} */ error) => { logPaneChatWarning('async-op', error); return null; })
     : (rt?.events?.sessionsBridge?.getSessionDoc?.() ?? null);
   const profile = meta?.projectDir ? await readSafeProfileJson(meta.projectDir) : null;
-  const availableBots = Array.isArray(rt?.events?.agents?.snapshot?.()?.bots)
-    ? rt.events.agents.snapshot().bots
+  const availableBots = adapter.canListBots && adapter.canSendToBot
+    ? await adapter.listBots({ force: false })
+        .then((/** @type {any} */ r) => (r?.ok && Array.isArray(r.bots) ? r.bots : null))
+        .catch((/** @type {unknown} */ error) => { logPaneChatWarning('listBots', error); return null; })
     : null;
   const normalizedTarget = typeof targetAgentId === 'string' && targetAgentId.trim() ? targetAgentId.trim() : null;
-  const targetBotId = normalizedTarget?.startsWith('bot:') ? normalizedTarget.split(':').slice(2).join(':') : null;
+  const normalizedBotTarget = typeof targetBotId === 'string' && targetBotId.trim() ? targetBotId.trim().slice(0, 160) : null;
+  const resolvedBotId = normalizedBotTarget
+    ? (resolveBotIdCandidate(normalizedBotTarget, availableBots, { allowBare: true }) ?? (stripBotPrefixFallback(normalizedBotTarget) || null))
+    : (resolveBotIdCandidate(normalizedTarget, availableBots, { allowBare: false })
+      ?? resolveBotIdCandidate(normalizedTarget, availableBots, { allowBare: true }));
 
   const routing = resolveDispatchRouting({
     profile,
     projectId: meta?.projectId ?? null,
     items: [{ id: 'pane-chat', sceneId: ':overview' }],
     agentSessions,
-    targetAgentId: targetBotId ? null : normalizedTarget,
-    targetBotId,
+    targetAgentId: resolvedBotId ? null : normalizedTarget,
+    targetBotId: resolvedBotId,
     availableBots,
     mode: deliveryMode,
     connectedAgents,
-    hostAdapter,
+    hostAdapter: adapter,
   });
   if (routing?.ok) return routing;
 
-  if (normalizedTarget && rt?.events?.agents?.getRoutingCandidate) {
+  if (normalizedTarget && !resolvedBotId && rt?.events?.agents?.getRoutingCandidate) {
     const candidate = rt.events.agents.getRoutingCandidate(normalizedTarget);
     if (candidate?.sessionId) {
       return {
@@ -199,14 +254,35 @@ async function resolvePaneTargetRouting({ rt, meta, profileDir, targetAgentId, d
   };
 }
 
+/**
+ * 游标缺失时，仅截取命中本次用户 prompt 之后的新消息，防止 Bot Home Chat 旧历史串台。
+ * @param {any[]} allMessages
+ * @param {string | null} promptText
+ */
+function sliceAfterUserPrompt(allMessages, promptText) {
+  const needle = typeof promptText === 'string' ? promptText.trim() : '';
+  if (!needle) return [];
+  for (let i = allMessages.length - 1; i >= 0; i -= 1) {
+    const msg = allMessages[i];
+    const role = String(msg?.role ?? '').toLowerCase();
+    const text = String(msg?.text ?? '').trim();
+    if ((role === 'user' || !role) && text && (text === needle || text.includes(needle))) {
+      return allMessages.slice(i + 1);
+    }
+  }
+  return [];
+}
+
 /** @param {Record<string, any>} ctx */
 async function readSessionDelta(ctx) {
-  if (typeof ctx.adapter.readSession !== 'function') return null;
+  if (!ctx.sessionId || typeof ctx.adapter.readSession !== 'function') return null;
   const readRes = await ctx.adapter.readSession({ sessionId: ctx.sessionId, limit: 40 });
   if (!readRes?.ok) return null;
   const allMessages = extractSessionMessages(readRes.raw ?? readRes);
   const cursorAfter = allMessages.length ? computeMessageCursor(allMessages) : null;
-  const deltaMessages = ctx.observerCursor ? sliceIncrementalMessages(allMessages, ctx.observerCursor) : allMessages;
+  const deltaMessages = ctx.observerCursor
+    ? sliceIncrementalMessages(allMessages, ctx.observerCursor)
+    : sliceAfterUserPrompt(allMessages, ctx.promptText ?? ctx.userMessage?.text ?? null);
   return { deltaMessages, cursorAfter };
 }
 
@@ -247,8 +323,9 @@ async function persistAndEmitPaneTurn(ctx, { status, text, delta = undefined, in
  */
 function startPaneReplyWatcher(params) {
   const { adapter, routing, requestId, cursorBefore, rt } = params;
-  if (!adapter || typeof adapter.waitForRequest !== 'function' || !requestId || !routing?.sessionId) return;
-  const ctx = { ...params, sessionId: routing.sessionId, agentId: routing.agentId ?? null, observerCursor: cursorBefore };
+  if (!adapter || typeof adapter.waitForRequest !== 'function' || !requestId) return;
+  const effectiveSessionId = params.sessionId ?? routing?.sessionId ?? null;
+  const ctx = { ...params, sessionId: effectiveSessionId, agentId: routing?.agentId ?? null, observerCursor: cursorBefore };
   let stopped = false;
   /** @type {ReturnType<typeof setTimeout> | null} */
   let observerTimer = null;
@@ -258,7 +335,7 @@ function startPaneReplyWatcher(params) {
   const accMessages = [];
 
   const scheduleObserver = () => {
-    if (stopped || typeof adapter.readSession !== 'function') return;
+    if (stopped || !ctx.sessionId || typeof adapter.readSession !== 'function') return;
     if (typeof rt?.events?.clientCount === 'function' && rt.events.clientCount() <= 0) return;
     const delayMs = OBSERVER_BACKOFF_MS[Math.min(observerStep, OBSERVER_BACKOFF_MS.length - 1)];
     observerTimer = setTimeout(async () => {
@@ -291,7 +368,7 @@ function startPaneReplyWatcher(params) {
       stopped = true;
       if (observerTimer) clearTimeout(observerTimer);
       const ok = Boolean(waitRes?.ok && (waitRes.state === 'done' || waitRes.state === 'shared'));
-      const obs = ok ? await readSessionDelta(ctx).catch(error => { logPaneChatWarning('final-read', error); return null; }) : null;
+      const obs = (ok && ctx.sessionId) ? await readSessionDelta(ctx).catch(error => { logPaneChatWarning('final-read', error); return null; }) : null;
       if (obs?.deltaMessages?.length) accMessages.push(...obs.deltaMessages);
       const finalText = ok
         ? (extractTurnReplyExcerpt(accMessages, 4000) || lastText || String(waitRes?.summary ?? '').trim())
@@ -329,7 +406,45 @@ async function parsePaneRequest(request, readJsonBody) {
     selectedSkills: cleanStringIds(body?.selectedSkills),
     selectedMcps: cleanStringIds(body?.selectedMcps),
     targetAgentId: typeof body?.targetAgentId === 'string' && body.targetAgentId.trim() ? body.targetAgentId.trim() : null,
+    targetBotId: typeof body?.targetBotId === 'string' && body.targetBotId.trim() ? body.targetBotId.trim().slice(0, 160) : null,
   };
+}
+
+/** @param {{ adapter: any, routing: any, miyooHomeDir?: string }} params */
+async function prepareBotPaneSend({ adapter, routing, miyooHomeDir }) {
+  if (routing?.kind !== 'bot') return null;
+  if (adapter.canEnsureBotTools) {
+    const botInfo = {
+      id: routing.botId ?? null,
+      botId: routing.botId ?? null,
+      host: routing.host ?? adapter.defaultHost,
+      name: routing.agentLabel ?? routing.botId ?? null,
+      targetAddress: routing.targetAddress ?? null,
+      environment: routing.environment ?? null,
+    };
+    await ensureBotToolsOnce({ hostAdapter: adapter, bot: botInfo, serverName: DEFAULT_BOT_MCP_SERVER_NAME, miyooHomeDir })
+      .catch((/** @type {unknown} */ error) => logPaneChatWarning('ensureBotToolsOnce', error));
+  }
+  if (!routing.sessionId && typeof adapter.resolveBotHomeChatSession === 'function') {
+    const resolvedChat = await adapter.resolveBotHomeChatSession({
+      botId: routing.botId ?? null,
+      targetAddress: routing.targetAddress ?? null,
+      environment: routing.environment ?? null,
+    }).catch((/** @type {unknown} */ error) => { logPaneChatWarning('resolveBotHomeChatSession', error); return null; });
+    if (resolvedChat?.ok && resolvedChat.sessionId) return resolvedChat.sessionId;
+  }
+  return null;
+}
+
+/** @param {Record<string, any>} ctx @param {string} errMsg */
+async function markPaneTurnFailed(ctx, errMsg) {
+  await saveThreadTurn({
+    projectDir: ctx.meta?.projectDir,
+    profileDir: ctx.profileDir,
+    projectId: ctx.meta?.projectId ?? null,
+    turn: { turnId: ctx.turnId, sessionId: ctx.sessionId, agentId: ctx.agentId, anchorIds: [ctx.threadKey], replyExcerpt: errMsg.slice(0, 600), status: 'failed', source: 'pane-direct' },
+  }).catch((/** @type {unknown} */ error) => { logPaneChatWarning('async-op', error); return null; });
+  ctx.emitStream({ sceneGroupId: ctx.threadKey, anchorId: ctx.threadKey, turnId: ctx.turnId, agentId: ctx.agentId, sessionId: ctx.sessionId, text: errMsg, status: 'failed', updatedAt: new Date().toISOString() });
 }
 
 /**
@@ -350,11 +465,11 @@ export async function handlePostPaneThread({
 }) {
   const parsed = await parsePaneRequest(request, readJsonBody);
   if (parsed.error) return parsed.error;
-  const { threadKey, displayText, contextEnvelope, deliveryMode, selectedSkills, selectedMcps, targetAgentId } = parsed;
+  const { threadKey, displayText, contextEnvelope, deliveryMode, selectedSkills, selectedMcps, targetAgentId, targetBotId } = parsed;
 
-  const adapter = resolveHostAdapter(hostAdapter);
+  const adapter = /** @type {any} */ (resolveHostAdapter(hostAdapter));
   const manager = directManager ?? defaultOrcaDirectManager;
-  const routing = await resolvePaneTargetRouting({ rt, meta, profileDir, targetAgentId, deliveryMode, hostAdapter: adapter });
+  const routing = await resolvePaneTargetRouting({ rt, meta, profileDir, targetAgentId, targetBotId, deliveryMode, hostAdapter: adapter });
   if (!routing?.ok) {
     return {
       status: 409,
@@ -373,14 +488,16 @@ export async function handlePostPaneThread({
     miyooHomeDir,
   });
 
+  const preResolvedSessionId = await prepareBotPaneSend({ adapter, routing, miyooHomeDir });
+
   const turnId = `turn_pane_${randomUUID().slice(0, 10)}`;
   const now = new Date().toISOString();
   const agentId = routing.agentId ?? null;
-  const sessionId = routing.sessionId ?? null;
+  const sessionId = routing.sessionId ?? preResolvedSessionId ?? null;
   const emitStream = (/** @type {any} */ payload) => rt?.events?.emitThreadStream?.(payload);
 
-  const cursorBefore = (routing.sessionId && typeof manager?.captureSessionCursor === 'function')
-    ? await manager.captureSessionCursor({ adapter, sessionId: routing.sessionId }).catch((/** @type {unknown} */ error) => { logPaneChatWarning('async-op', error); return null; })
+  const cursorBefore = (sessionId && typeof manager?.captureSessionCursor === 'function')
+    ? await manager.captureSessionCursor({ adapter, sessionId }).catch((/** @type {unknown} */ error) => { logPaneChatWarning('async-op', error); return null; })
     : null;
 
   const userMessage = { index: 0, id: null, role: 'user', kind: 'message', text: displayText, ts: now };
@@ -413,45 +530,48 @@ export async function handlePostPaneThread({
     updatedAt: now,
   });
 
+  const routingForSend = (preResolvedSessionId && !routing.sessionId)
+    ? { ...routing, sessionId: preResolvedSessionId }
+    : routing;
   const sendFn = typeof manager?.sendWithMode === 'function'
-    ? () => manager.sendWithMode({ adapter, routing, text: promptText, mode: deliveryMode })
-    : () => dispatchWithMode({ adapter, routing, text: promptText, mode: deliveryMode });
+    ? () => manager.sendWithMode({ adapter, routing: routingForSend, text: promptText, mode: deliveryMode })
+    : () => dispatchWithMode({ adapter, routing: routingForSend, text: promptText, mode: deliveryMode });
 
   let sendRes;
   try {
     sendRes = await sendFn();
   } catch (error) {
     const errMsg = error instanceof Error ? error.message : '发送至 Agent 失败';
-    await saveThreadTurn({
-      projectDir: meta?.projectDir,
-      profileDir,
-      projectId: meta?.projectId ?? null,
-      turn: { turnId, sessionId, agentId, anchorIds: [threadKey], replyExcerpt: errMsg.slice(0, 600), status: 'failed', source: 'pane-direct' },
-    }).catch((/** @type {unknown} */ error) => { logPaneChatWarning('async-op', error); return null; });
-    emitStream({ sceneGroupId: threadKey, anchorId: threadKey, turnId, agentId, sessionId, text: errMsg, status: 'failed', updatedAt: new Date().toISOString() });
+    await markPaneTurnFailed({ meta, profileDir, turnId, sessionId, agentId, threadKey, emitStream }, errMsg);
     return { status: 502, body: { code: 'DISPATCH_FAILED', message: errMsg, turnId } };
   }
 
   if (!sendRes?.ok) {
     const errMsg = sendRes?.message || 'Agent 未接收本次请求，请重试';
+    await markPaneTurnFailed({ meta, profileDir, turnId, sessionId, agentId, threadKey, emitStream }, errMsg);
+    return { status: 502, body: { code: 'DISPATCH_REJECTED', reason: sendRes?.reason || 'rejected', message: errMsg, turnId } };
+  }
+
+  const effectiveSessionId = routing.sessionId ?? preResolvedSessionId ?? sendRes.sessionId ?? null;
+  if (effectiveSessionId && effectiveSessionId !== sessionId) {
     await saveThreadTurn({
       projectDir: meta?.projectDir,
       profileDir,
       projectId: meta?.projectId ?? null,
-      turn: { turnId, sessionId, agentId, anchorIds: [threadKey], replyExcerpt: errMsg.slice(0, 600), status: 'failed', source: 'pane-direct' },
+      turn: { turnId, sessionId: effectiveSessionId, agentId, anchorIds: [threadKey], cursorBefore, status: 'running', source: 'pane-direct' },
     }).catch((/** @type {unknown} */ error) => { logPaneChatWarning('async-op', error); return null; });
-    emitStream({ sceneGroupId: threadKey, anchorId: threadKey, turnId, agentId, sessionId, text: errMsg, status: 'failed', updatedAt: new Date().toISOString() });
-    return { status: 502, body: { code: 'DISPATCH_REJECTED', reason: sendRes?.reason || 'rejected', message: errMsg, turnId } };
   }
 
   startPaneReplyWatcher({
     adapter,
-    routing,
+    routing: routingForSend,
+    sessionId: effectiveSessionId,
     turnId,
     threadKey,
     requestId: sendRes.requestId ?? null,
     cursorBefore,
     userMessage,
+    promptText,
     meta,
     profileDir,
     rt,

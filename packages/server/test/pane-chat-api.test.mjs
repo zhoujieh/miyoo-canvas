@@ -236,3 +236,183 @@ test('POST /api/threads: 拒绝非白名单 threadKey、公网 403 与无可用 
   assert.equal(noAgentRes.status, 409);
   assert.equal(noAgentRes.body.code, 'TARGET_UNAVAILABLE');
 });
+
+test('POST /api/threads (#292): 裸 Bot UUID / targetBotId / bot: 前缀经 listBots 路由至 Bot，捕获发前游标并推送无历史串台回复', async t => {
+  const ws = await createTempWorkspace();
+  t.after(() => rm(ws.root, { recursive: true, force: true }));
+
+  const BOT_ID = '36ca9738-6d26-4889-b010-55084598b9a2';
+  const BOT_SESSION_ID = 'orca_session_id:bot-home-wego-1';
+  const availableBots = [{
+    id: BOT_ID,
+    host: 'orca',
+    name: 'WEGO',
+    status: 'available',
+    targetAddress: 'bot:WEGO',
+  }];
+
+  /** @type {Array<{ label: string, body: any }>} */
+  const cases = [
+    { label: '裸 Bot UUID 传在 targetAgentId', body: { targetAgentId: BOT_ID } },
+    { label: '显式 targetBotId', body: { targetBotId: BOT_ID } },
+    { label: 'bot:<id> 前缀', body: { targetAgentId: `bot:${BOT_ID}` } },
+    { label: 'bot:orca:<id> 前缀', body: { targetAgentId: `bot:orca:${BOT_ID}` } },
+  ];
+
+  /** @type {string[]} */
+  const allEnsureCalls = [];
+
+  for (const tc of cases) {
+    /** @type {any[]} */
+    const streamedEvents = [];
+    /** @type {string[]} */
+    const cursorCalls = [];
+    /** @type {any[]} */
+    const sentToBotCalls = [];
+    let sessionMessages = [
+      { id: 'old-1', role: 'user', text: '昨天的旧问题' },
+      { id: 'old-2', role: 'assistant', text: '昨天的旧回复' },
+    ];
+    let resolveWait;
+    const waitPromise = new Promise(resolve => { resolveWait = resolve; });
+
+    const rt = makeFakeRt(ws.descDir, {
+      agents: [],
+      onStream: ev => streamedEvents.push(ev),
+    });
+
+    const hostAdapter = {
+      name: 'orca',
+      defaultHost: 'orca',
+      canListBots: true,
+      canSendToBot: true,
+      canEnsureBotTools: true,
+      listBots: async () => ({ ok: true, bots: availableBots }),
+      resolveBotHomeChatSession: async () => ({ ok: true, sessionId: BOT_SESSION_ID, selector: 'WEGO' }),
+      ensureBotTools: async args => {
+        allEnsureCalls.push(args?.bot?.id ?? args?.botId ?? '');
+        return { ok: true, supported: true, ensured: true, added: false, alreadyPresent: true };
+      },
+      sendToBot: async args => {
+        sentToBotCalls.push(args);
+        sessionMessages = [
+          ...sessionMessages,
+          { id: 'new-u-1', role: 'user', text: args.text },
+          { id: 'new-a-1', role: 'assistant', text: `WEGO 新回复 (${tc.label})` },
+        ];
+        resolveWait({ ok: true, state: 'done', summary: `WEGO 摘要 (${tc.label})` });
+        return { ok: true, accepted: true, status: 'accepted', mode: 'enqueue', targetAddress: 'bot:WEGO', sessionId: BOT_SESSION_ID, requestId: `req-${BOT_ID.slice(0, 6)}` };
+      },
+      waitForRequest: async () => waitPromise,
+      readSession: async () => ({ ok: true, raw: { messages: sessionMessages } }),
+    };
+
+    const directManager = {
+      captureSessionCursor: async ({ sessionId }) => {
+        cursorCalls.push(sessionId);
+        return { count: sessionMessages.length, lastId: sessionMessages.at(-1)?.id ?? null, lastFingerprint: null };
+      },
+    };
+
+    const postRes = await handleV14ProjectRoute(
+      makeFakeRequest('POST', '/api/threads'),
+      '/api/threads',
+      {
+        origin: ORIGIN,
+        meta: { projectDir: ws.projectDir, projectId: 'proj-bot-1' },
+        rt,
+        profileDir: ws.profileDir,
+        miyooHomeDir: ws.miyooHomeDir,
+        isPublicReview: false,
+        hostAdapter,
+        directManager,
+        readJsonBody: async () => ({
+          threadKey: '@pane:component-library',
+          displayText: `请检查按钮 (${tc.label})`,
+          ...tc.body,
+        }),
+      },
+    );
+
+    assert.equal(postRes.status, 200, tc.label);
+    assert.equal(postRes.body.ok, true, tc.label);
+    assert.equal(postRes.body.requestId, `req-${BOT_ID.slice(0, 6)}`, tc.label);
+    assert.equal(sentToBotCalls.length, 1, tc.label);
+    assert.equal(sentToBotCalls[0].botId, BOT_ID, tc.label);
+    assert.deepEqual(cursorCalls, [BOT_SESSION_ID], tc.label);
+    assert.equal(allEnsureCalls.length, 1, `${tc.label}: ensureBotToolsOnce 应执行且按 Bot 去重`);
+
+    await new Promise(resolve => setTimeout(resolve, 40));
+    const repliedEvent = streamedEvents.find(ev => ev.status === 'replied');
+    assert.ok(repliedEvent, `${tc.label}: 应推送 replied 终态`);
+    assert.equal(repliedEvent.text, `WEGO 新回复 (${tc.label})`, `${tc.label}: 仅推送本次新回复，不混入旧历史`);
+    assert.ok(!repliedEvent.text.includes('昨天的旧回复'), tc.label);
+
+    await assert.rejects(access(path.join(ws.descDir, 'changes.json')));
+  }
+});
+
+test('POST /api/threads (#292): 发前游标缺失时仅截取本次 prompt 之后的新回复，且 sendToBot 无 sessionId 仍等待 waitForRequest', async t => {
+  const ws = await createTempWorkspace();
+  t.after(() => rm(ws.root, { recursive: true, force: true }));
+
+  const BOT_ID = '36ca9738-6d26-4889-b010-55084598b9a2';
+  const BOT_SESSION_ID = 'orca_session_id:bot-home-fallback';
+  /** @type {any[]} */
+  const streamedEvents = [];
+  const rt = makeFakeRt(ws.descDir, {
+    agents: [],
+    onStream: ev => streamedEvents.push(ev),
+  });
+
+  /** @type {any[]} */
+  let sessionMessages = [];
+  const hostAdapter = {
+    name: 'orca',
+    defaultHost: 'orca',
+    canListBots: true,
+    canSendToBot: true,
+    listBots: async () => ({
+      ok: true,
+      bots: [{ id: BOT_ID, host: 'orca', name: 'WEGO', status: 'available', targetAddress: 'bot:WEGO' }],
+    }),
+    // 故意不提供 resolveBotHomeChatSession，模拟发前游标为 null
+    sendToBot: async args => {
+      sessionMessages = [
+        { id: 'hist-1', role: 'user', text: '旧消息' },
+        { id: 'hist-2', role: 'assistant', text: '历史旧回复绝不能串台' },
+        { id: 'cur-u', role: 'user', text: args.text },
+        { id: 'cur-a', role: 'assistant', text: '本次真实回复' },
+      ];
+      return { ok: true, accepted: true, status: 'accepted', mode: 'enqueue', targetAddress: 'bot:WEGO', sessionId: BOT_SESSION_ID, requestId: 'req-fallback-1' };
+    },
+    waitForRequest: async () => ({ ok: true, state: 'done', summary: '兜底摘要' }),
+    readSession: async () => ({ ok: true, raw: { messages: sessionMessages } }),
+  };
+
+  const postRes = await handleV14ProjectRoute(
+    makeFakeRequest('POST', '/api/threads'),
+    '/api/threads',
+    {
+      origin: ORIGIN,
+      meta: { projectDir: ws.projectDir, projectId: 'proj-bot-2' },
+      rt,
+      profileDir: ws.profileDir,
+      miyooHomeDir: ws.miyooHomeDir,
+      isPublicReview: false,
+      hostAdapter,
+      directManager: { captureSessionCursor: async () => null },
+      readJsonBody: async () => ({
+        threadKey: '@pane:requirement-board',
+        displayText: '帮我看下进度',
+        targetBotId: BOT_ID,
+      }),
+    },
+  );
+  assert.equal(postRes.status, 200);
+  await new Promise(resolve => setTimeout(resolve, 40));
+  const replied = streamedEvents.find(ev => ev.status === 'replied');
+  assert.ok(replied, '应推送 replied');
+  assert.equal(replied.text, '本次真实回复');
+  assert.ok(!replied.text.includes('历史旧回复绝不能串台'));
+});

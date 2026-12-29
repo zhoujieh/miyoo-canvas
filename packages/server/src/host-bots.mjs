@@ -556,35 +556,23 @@ export function createOrcaBotOps({
     const rawId = chosen.id.trim();
     return { ok: true, sessionId: rawId.startsWith('orca_session_id:') ? rawId : `orca_session_id:${rawId}`, selector, raw: parsed };
   }
-
-  /** @param {Record<string, any>} [opts] @returns {Promise<{ ok: true, accepted: boolean, status: any, mode: string, targetAddress: string, requestId: string | null, raw: any } | { ok: false, definiteNotSent: boolean, unconfirmed: boolean, reason: string, message: string }>} */
-  async function sendToBot({
-    botId = null, targetAddress = null, text = '', mode = 'enqueue', retryRequestId = null, environment = null,
-  } = {}) {
+  /** @param {Record<string, any>} [opts] @returns {Promise<{ ok: true, accepted: boolean, status: any, mode: string, targetAddress: string, sessionId: string, requestId: string | null, raw: any } | { ok: false, definiteNotSent: boolean, unconfirmed: boolean, reason: string, message: string }>} */
+  async function sendToBot({ botId = null, targetAddress = null, sessionId = null, text = '', mode = 'enqueue', retryRequestId = null, environment = null } = {}) {
     const normalizedMode = mode === 'steer' ? 'steer' : 'enqueue';
-    const resolved = await resolveBotHomeChatSession({ botId, targetAddress, environment });
+    const preId = typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : null;
+    const rawTarget = (typeof targetAddress === 'string' && targetAddress.trim()) || (typeof botId === 'string' ? botId.trim() : '');
+    const resolved = preId
+      ? { ok: /** @type {const} */ (true), sessionId: preId.startsWith('orca_session_id:') ? preId : `orca_session_id:${preId}`, selector: stripBotAddressPrefix(rawTarget) || preId, raw: null }
+      : await resolveBotHomeChatSession({ botId, targetAddress, environment });
     if (!resolved.ok) return resolved;
-    const args = ['agent', 'send', resolved.sessionId, String(text ?? ''), '--json'];
-    if (normalizedMode === 'steer') args.push('--now');
-    if (retryRequestId) args.push('--retry-request', retryRequestId);
-    if (environment && environment !== 'local') args.push('--environment', environment);
+    const args = ['agent', 'send', resolved.sessionId, String(text ?? ''), '--json', ...(normalizedMode === 'steer' ? ['--now'] : []), ...(retryRequestId ? ['--retry-request', retryRequestId] : []), ...(environment && environment !== 'local' ? ['--environment', environment] : [])];
     try {
       const { stdout } = await cli.runExec(args, { timeout: timeoutMs });
       const parsed = tryParseOrcaJson(stdout);
       const result = parsed && isObject(parsed.result) ? parsed.result : parsed;
-      if (parsed && parsed.ok === false) {
-        return classifyOrcaBotError(new Error(parsed.error?.message ?? parsed.message ?? 'Orca bot send failed'), parsed);
-      }
+      if (parsed && parsed.ok === false) return classifyOrcaBotError(new Error(parsed.error?.message ?? parsed.message ?? 'Orca bot send failed'), parsed);
       const ridRaw = result?.requestId ?? result?.request_id ?? result?.messageId ?? result?.id;
-      return {
-        ok: true,
-        accepted: true,
-        status: typeof result?.status === 'string' ? result.status : 'accepted',
-        mode: normalizedMode,
-        targetAddress: `bot:${resolved.selector}`,
-        requestId: typeof ridRaw === 'string' ? ridRaw.trim() : null,
-        raw: parsed,
-      };
+      return { ok: true, accepted: true, status: typeof result?.status === 'string' ? result.status : 'accepted', mode: normalizedMode, targetAddress: `bot:${resolved.selector}`, sessionId: resolved.sessionId, requestId: typeof ridRaw === 'string' ? ridRaw.trim() : null, raw: parsed };
     } catch (error) {
       const err = /** @type {any} */ (error);
       return classifyOrcaBotError(error, tryParseOrcaJson(err?.stdout) ?? tryParseOrcaJson(err?.stderr));
@@ -781,6 +769,7 @@ export function createOrcaBotOps({
   return {
     listBots,
     getBotAvatar,
+    resolveBotHomeChatSession,
     sendToBot,
     ensureBotTools,
     notifyAcceptance,
