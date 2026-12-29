@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 
-const css = file => readFileSync(new URL('../../src/' + file, import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+const css = file => {
+  const url = new URL('../../src/' + file, import.meta.url);
+  const raw = readFileSync(url, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const dir = file.includes('/') ? file.slice(0, file.lastIndexOf('/') + 1) : '';
+  return raw.replace(/@import\s+['"]\.\/([^'"]+)['"]\s*;/g, (_, rel) => css(dir + rel));
+};
 const source = css('tokens.css');
 const primitives = css('ui/primitives.css');
 function declarations(text, selector) {
