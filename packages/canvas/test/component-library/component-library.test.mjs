@@ -469,13 +469,13 @@ test('component-library polish (#326): 标本匹配、文档防破图、CSP meta
   assert.equal(resolveComponentSpecimenKind({ id: 'btn', zhName: '按钮' }), 'button');
   assert.equal(resolveComponentSpecimenKind({ id: 'sw', name: 'Switch' }), 'switch');
   assert.equal(resolveComponentSpecimenKind({ id: 'inp', name: 'TextInput' }), 'input');
-  assert.equal(resolveComponentSpecimenKind({ id: 'srch', name: 'SearchInput' }), 'search');
+  assert.equal(resolveComponentSpecimenKind({ id: 'srch', name: 'SearchInput' }), 'input');
   assert.equal(resolveComponentSpecimenKind({ id: 'tg', name: 'Tag' }), 'tag');
-  assert.equal(resolveComponentSpecimenKind({ id: 'dlg', name: 'Dialog' }), 'dialog');
-  assert.equal(resolveComponentSpecimenKind({ id: 'nav', name: 'NavBar' }), 'navbar');
-  assert.equal(resolveComponentSpecimenKind({ id: 'row', name: 'Cell' }), 'cell');
-  assert.equal(resolveComponentSpecimenKind({ id: 'custom-fb', name: 'WeirdWidget', category: 'feedback' }), 'toast');
-  assert.equal(resolveComponentSpecimenKind({ id: 'custom-nav', name: 'RouteThing', category: 'navigation' }), 'navbar');
+  assert.equal(resolveComponentSpecimenKind({ id: 'dlg', name: 'Dialog' }), 'overlay');
+  assert.equal(resolveComponentSpecimenKind({ id: 'nav', name: 'NavBar' }), 'navigation');
+  assert.equal(resolveComponentSpecimenKind({ id: 'row', name: 'Cell' }), 'list');
+  assert.equal(resolveComponentSpecimenKind({ id: 'custom-fb', name: 'WeirdWidget', category: 'feedback' }), 'default');
+  assert.equal(resolveComponentSpecimenKind({ id: 'custom-route', name: 'RouteThing', category: 'navigation' }), 'default');
 
   const specimenHtml = renderToStaticMarkup(React.createElement(ComponentSpecimenThumb, {
     comp: { id: 'btn', name: 'Button', zhName: '按钮' },
@@ -562,49 +562,41 @@ test('component-library polish (#326): 标本匹配、文档防破图、CSP meta
   assert.equal((demoHeadHtml.match(/class="[^"]*ui-icon-button/g) ?? []).length, 2);
 });
 
-test('component-library: 28 种抽象扁平单色标本零边框零彩色零写实文案 + 分类条滚动计算', async () => {
+test('component-library: 12 种极简低对比几何封面零 svg 零边框零彩色零文字 + 分类条滚动计算', async () => {
   const { resolveComponentSpecimenKind, ComponentSpecimenThumb } = await loadBundledModule('src/component-library/component-library-specimen.jsx', {
     shimReactDom: true,
     jsx: 'automatic',
   });
 
   const allCases = [
-    [{ id: 's', name: 'Search' }, 'search'],
-    [{ id: 'n', name: 'NumberCounter' }, 'number'],
-    [{ id: 'd', name: 'DatePicker' }, 'date'],
-    [{ id: 'sw', name: 'Switch' }, 'switch'],
-    [{ id: 'cb', name: 'Checkbox' }, 'checkbox'],
-    [{ id: 'b', name: 'Button' }, 'button'],
-    [{ id: 'i', name: 'TextInput' }, 'input'],
-    [{ id: 'bg', name: 'Badge' }, 'badge'],
-    [{ id: 't', name: 'Tag' }, 'tag'],
-    [{ id: 'av', name: 'Avatar' }, 'avatar'],
-    [{ id: 'im', name: 'Image' }, 'image'],
-    [{ id: 'ic', name: 'Icon' }, 'icon'],
-    [{ id: 'co', name: 'Color' }, 'color'],
-    [{ id: 'fo', name: 'Font' }, 'font'],
-    [{ id: 'lk', name: 'Link' }, 'link'],
-    [{ id: 'ld', name: 'Loading' }, 'loading'],
-    [{ id: 'sp', name: 'Spacer' }, 'spacer'],
-    [{ id: 'tb', name: 'Tabs' }, 'tabs'],
-    [{ id: 'bc', name: 'Breadcrumb' }, 'breadcrumb'],
-    [{ id: 'nb', name: 'NavBar' }, 'navbar'],
-    [{ id: 'sb', name: 'SideMenu', zhName: '侧边栏' }, 'sidebar'],
-    [{ id: 'dl', name: 'Dialog' }, 'dialog'],
-    [{ id: 'sh', name: 'Sheet' }, 'sheet'],
-    [{ id: 'po', name: 'Popover' }, 'popover'],
-    [{ id: 'to', name: 'Toast' }, 'toast'],
-    [{ id: 'rs', name: 'Result' }, 'result'],
-    [{ id: 'st', name: 'Stepper' }, 'stepper'],
-    [{ id: 'cl', name: 'Cell' }, 'cell'],
+    [{ id: 'b', name: 'Button', zhName: '按钮' }, 'button'],
+    [{ id: 'sw', name: 'Switch', zhName: '开关' }, 'switch'],
+    [{ id: 'in', name: 'SearchInput', zhName: '搜索' }, 'input'],
+    [{ id: 'sl', name: 'DatePicker', zhName: '选择' }, 'select'],
+    [{ id: 'tg', name: 'Tag', zhName: '徽标' }, 'tag'],
+    [{ id: 'md', name: 'Image', zhName: '图片' }, 'media'],
+    [{ id: 'ty', name: 'Typography', zhName: '字体' }, 'typography'],
+    [{ id: 'nv', name: 'Tabs', zhName: '导航' }, 'navigation'],
+    [{ id: 'ov', name: 'Dialog', zhName: '弹窗' }, 'overlay'],
+    [{ id: 'fb', name: 'Toast', zhName: '加载' }, 'feedback'],
+    [{ id: 'ls', name: 'Cell', zhName: '列表' }, 'list'],
+    [{ id: 'biz', name: 'ShopOrderSummary', zhName: '订单概览', category: 'feedback' }, 'default'],
   ];
-  assert.equal(allCases.length, 28);
-  const forbiddenTextRe = /确定|取消|推荐|限时|输入内容|搜索关键词|全部|精选|查看详情|首页|列表|详情|操作已保存/;
+  assert.equal(allCases.length, 12);
+  // 边界防误伤：ActionBar / ActionSheet / 标签页 分别落入 navigation / overlay / navigation
+  assert.equal(resolveComponentSpecimenKind({ id: 'ab', name: 'ActionBar' }), 'navigation');
+  assert.equal(resolveComponentSpecimenKind({ id: 'as', name: 'ActionSheet' }), 'overlay');
+  assert.equal(resolveComponentSpecimenKind({ id: 'tp', name: 'TabPane', zhName: '标签页' }), 'navigation');
+  assert.equal(resolveComponentSpecimenKind(null), 'default');
+  assert.equal(resolveComponentSpecimenKind({ id: 'unknown', name: 'CustomBizWidget', category: 'layout' }), 'default');
+
   for (const [comp, expected] of allCases) {
     assert.equal(resolveComponentSpecimenKind(comp), expected);
     const html = renderToStaticMarkup(React.createElement(ComponentSpecimenThumb, { comp }));
     assert.match(html, new RegExp(`data-specimen-kind="${expected}"`));
-    assert.doesNotMatch(html, forbiddenTextRe);
+    assert.doesNotMatch(html, /<svg\b/i);
+    assert.doesNotMatch(html, /[\u4e00-\u9fa5]/);
+    assert.doesNotMatch(html, /--colors-(?!text\b)|border-color|box-shadow/i);
     assert.doesNotMatch(html, /ui-badge|ui-status-dot|ui-button|ui-input|ui-switch|ui-avatar/i);
   }
 
