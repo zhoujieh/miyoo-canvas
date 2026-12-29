@@ -2,8 +2,14 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
 import { requestJsonResponse } from '../lib/request-json.mjs';
 import { ESCAPE_PRIORITIES, WORKSPACE_COMMANDS } from '../workspace/workspace-store.mjs';
-import { IconButton as RawIconButton, Tooltip as RawTooltip } from '../ui/controls';
 import { Glyph as RawGlyph } from '../ui/icons';
+import {
+  AnimatePresence,
+  MOTION_DURATION,
+  MOTION_EASE,
+  motion,
+  useReducedMotion,
+} from '../ui/motion';
 import { isSameLaunchConfig, resolveInitialPickerView } from './agent-launch-model.mjs';
 import { CompanionCapsule as RawCompanionCapsule } from './companion-capsule';
 import {
@@ -20,8 +26,6 @@ import './pane-companion-dock.css';
 
 const CompanionCapsule = /** @type {import('react').ComponentType<any>} */ (RawCompanionCapsule);
 const CompanionSessionCard = /** @type {import('react').ComponentType<any>} */ (RawCompanionSessionCard);
-const IconButton = /** @type {import('react').ComponentType<any>} */ (RawIconButton);
-const Tooltip = /** @type {import('react').ComponentType<any>} */ (RawTooltip);
 const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
 const EMPTY = /** @type {readonly any[]} */ (Object.freeze([]));
 
@@ -141,23 +145,69 @@ function usePaneDockLifecycle({ threadKey, isPublicReview, canCollaborateAgent, 
 }
 
 /** @param {any} props */
-export function PaneDockExpandedCard({ threadKey, title, agents, activeSession, launchState, storage, canCollaborateAgent, activeSelectedBot, onSelectBot, onSelectSession, renderInlineChips, store, onCollapse }) {
+export function PaneDockExpandedCard({
+  threadKey,
+  title,
+  expanded = true,
+  agents,
+  activeSession,
+  launchState,
+  storage,
+  canCollaborateAgent,
+  activeSelectedBot,
+  onSelectBot,
+  onSelectSession,
+  renderInlineChips,
+  store,
+  onCollapse,
+  onToggle = onCollapse,
+}) {
+  const reduced = useReducedMotion();
+  const isExpanded = Boolean(expanded);
+  const bodyTransition = reduced
+    ? { duration: MOTION_DURATION.reduced, ease: isExpanded ? MOTION_EASE.out : MOTION_EASE.in }
+    : { duration: MOTION_DURATION.base, ease: MOTION_EASE.out };
+
   return (
-    <div className="pane-dock-card" data-testid={`pane-companion-card-${threadKey}`}>
-      <div className="pane-dock-card-head">
+    <div className="pane-dock-card" data-testid={`pane-companion-card-${threadKey}`} data-expanded={isExpanded ? 'true' : 'false'}>
+      <button
+        type="button"
+        className="pane-dock-card-head"
+        data-testid={`pane-companion-toggle-${threadKey}`}
+        aria-expanded={isExpanded}
+        onClick={onToggle ?? onCollapse}
+      >
         <span className="pane-dock-card-title"><Glyph name="MessagesSquare" size={13} /><span>{title}</span></span>
-        <Tooltip content="收起会话" placement="above" alignment="end" hasHoverIndication={false}>
-          <IconButton size="sm" variant="ghost" data-testid={`pane-companion-collapse-${threadKey}`} label="收起会话" icon={<Glyph name="ChevronDown" size={14} />} onClick={onCollapse} />
-        </Tooltip>
-      </div>
-      <div className="pane-dock-card-body">
-        <CompanionSessionCard
-          sceneId={threadKey} sceneTitle={title} agents={agents} activeSession={activeSession} launchState={launchState}
-          storage={storage} canCollaborateAgent={canCollaborateAgent}
-          selectedBot={activeSelectedBot} onSelectBot={onSelectBot} onSelectSession={onSelectSession}
-          onSendFollowUp={null} renderInlineChips={renderInlineChips} store={store}
-        />
-      </div>
+        <span
+          className="pane-dock-card-chevron"
+          data-testid={`pane-companion-collapse-${threadKey}`}
+          data-expanded={isExpanded ? 'true' : 'false'}
+          aria-hidden="true"
+        >
+          <Glyph name="ChevronUp" size={14} />
+        </span>
+      </button>
+      <AnimatePresence initial={false}>
+        {isExpanded && (
+          <motion.div
+            key="body"
+            className="pane-dock-card-body-motion"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 'auto', opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={bodyTransition}
+          >
+            <div className="pane-dock-card-body">
+              <CompanionSessionCard
+                sceneId={threadKey} sceneTitle={title} agents={agents} activeSession={activeSession} launchState={launchState}
+                storage={storage} canCollaborateAgent={canCollaborateAgent}
+                selectedBot={activeSelectedBot} onSelectBot={onSelectBot} onSelectSession={onSelectSession}
+                onSendFollowUp={null} renderInlineChips={renderInlineChips} store={store}
+              />
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
@@ -235,7 +285,25 @@ export function PaneCompanionDock({
 
   return (
     <div ref={dockRef} className="pane-dock-root" data-testid={`pane-companion-dock-${threadKey}`}>
-      {st.expanded && <PaneDockExpandedCard threadKey={threadKey} title={title} agents={agents} activeSession={effectiveTargetAgent} launchState={launchState} storage={storage} canCollaborateAgent={canCollaborateAgent} activeSelectedBot={activeSelectedBot} onSelectBot={onSelectBot} onSelectSession={onSelectSession} renderInlineChips={renderInlineChips} store={store} onCollapse={() => dispatch({ type: 'PATCH', patch: { expanded: false } })} />}
+      {(turns.length > 0 || st.expanded) && (
+        <PaneDockExpandedCard
+          threadKey={threadKey}
+          title={title}
+          expanded={st.expanded}
+          agents={agents}
+          activeSession={effectiveTargetAgent}
+          launchState={launchState}
+          storage={storage}
+          canCollaborateAgent={canCollaborateAgent}
+          activeSelectedBot={activeSelectedBot}
+          onSelectBot={onSelectBot}
+          onSelectSession={onSelectSession}
+          renderInlineChips={renderInlineChips}
+          store={store}
+          onToggle={() => dispatch({ type: 'PATCH', patch: { expanded: !st.expanded } })}
+          onCollapse={() => dispatch({ type: 'PATCH', patch: { expanded: false } })}
+        />
+      )}
       <div ref={capsuleWrapRef} className="pane-dock-capsule-wrap ui-glass">
         <CompanionCapsule
           text={st.text} onChangeText={handleChangeDockText}
@@ -246,7 +314,7 @@ export function PaneCompanionDock({
           launchState={launchState} sceneId={sceneId ?? threadKey} sceneTitle={sceneTitle || title} storage={storage}
           voice={voice} captureIdPrefix={voicePrefix} promptVoicePhase={voiceField.voicePhase} activeDraftId={threadKey} autoFocus={false} alwaysMultiline
           agentPickerOpen={st.agentPickerOpen} agentPickerView={st.agentPickerView} hasPendingSubmit={st.hasPendingSubmit} selectedLaunchConfig={st.pendingLaunchConfig}
-          onInputFocusChange={(/** @type {boolean} */ f) => { if (f) { dismissCanvasOverlay(); if (turns.length > 0 && !st.expanded) dispatch({ type: 'PATCH', patch: { expanded: true } }); } }}
+          onInputFocusChange={(/** @type {boolean} */ f) => { if (f) dismissCanvasOverlay(); }}
           onExpandSession={turns.length > 0 ? () => dispatch({ type: 'PATCH', patch: { expanded: !st.expanded } }) : null}
           onAgentPickerViewChange={(/** @type {any} */ v) => dispatch({ type: 'PATCH', patch: { agentPickerView: v, ...(v === 'sessions' ? { pendingLaunchConfig: null } : null) } })}
           onAgentPickerOpenChange={(/** @type {any} */ open) => {

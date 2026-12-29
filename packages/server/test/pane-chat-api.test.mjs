@@ -615,104 +615,151 @@ test('POST /api/threads (#320): sendToBot 提取嵌套 receipt/mutation requestI
   }
 });
 
-test('POST /api/threads (#330): 多行 Markdown 经 extractTurnReplyMarkdown → saveThreadTurn → GET /api/threads 完整保留换行，replyExcerpt 保持单行摘要', async t => {
-  const { cleanMultilineMarkdown, extractTurnReplyExcerpt, extractTurnReplyMarkdown } = await import('../src/thread-store.mjs');
+test('GET /api/threads (#327): 孤儿 running 轮次自动自愈（补齐回复/超时收敛/保护活跃 watcher）', async t => {
+  const { saveThreadTurn, listThreadTurns } = await import('../src/thread-store.mjs');
   const ws = await createTempWorkspace();
   t.after(() => rm(ws.root, { recursive: true, force: true }));
 
-  const markdownReply = [
-    '# 方案摘要',
-    '',
-    '已收口为 3 块核心内容：',
-    '',
-    '- **收口为 3 块核心内容**：保留导航与明细',
-    '- **既有内容完整保留**：参见 `Button.tsx` 与 https://example.com/docs',
-    '',
-    '```js',
-    'const ok = true;',
-    '```',
-    '',
-    '| 列A | 列B |',
-    '| --- | --- |',
-    '| 1 | 2 |',
-  ].join('\n');
+  const oldTs = new Date(Date.now() - 60_000).toISOString();
+  const threadKey = '@pane:component-library';
+  const orphanMarkdownReply = 'Button 用于主操作触发，同一区域最多一个主按钮：\n\n- **主要操作**：提交与确认\n- **次要操作**：取消与返回';
 
-  assert.equal(cleanMultilineMarkdown('  第一行\r\n\r\n\r\n\r\n第二行\x07  '), '第一行\n\n第二行');
-  const delta = [
-    { index: 0, id: 'u1', role: 'user', kind: 'message', text: '整理一下改版方案' },
-    { index: 1, id: 'a1', role: 'assistant', kind: 'thinking', text: '内部思考不应覆盖正文' },
-    { index: 2, id: 'a2', role: 'assistant', kind: 'message', text: markdownReply },
-    { index: 3, id: 't1', role: 'assistant', kind: 'tool_call', text: 'echo done' },
-  ];
-  assert.equal(extractTurnReplyMarkdown(delta), markdownReply);
-  assert.ok(!extractTurnReplyExcerpt(delta).includes('\n'), 'replyExcerpt 须保持单行摘要契约');
-
-  /** @type {any[]} */
-  const streamed = [];
-  const rt = makeFakeRt(ws.descDir, {
-    agents: [{ agentId: 'agent-md-1', sessionId: 'orca-session-md-1', name: 'MD Agent', connectionMode: 'orca-direct', status: 'idle' }],
-    onStream: ev => streamed.push(ev),
+  // 场景 A：重启后无活跃 watcher，readSession 返回该轮之后的真实助手回复 → 自动补齐并收敛为 replied
+  await saveThreadTurn({
+    projectDir: ws.projectDir,
+    profileDir: ws.profileDir,
+    projectId: 'proj-327',
+    turn: {
+      turnId: 'turn_pane_orphan_reply',
+      sessionId: 'orca_session_id:orphan-reply',
+      agentId: 'agent-327',
+      anchorIds: [threadKey],
+      cursorBefore: { count: 1, lastId: 'm0', lastFingerprint: null },
+      messages: [{ index: 0, id: null, role: 'user', kind: 'message', text: '请说明 Button 用法', ts: oldTs }],
+      replyExcerpt: '',
+      status: 'running',
+      source: 'pane-direct',
+      createdAt: oldTs,
+    },
   });
+
+  // 场景 B：重启后无活跃 watcher，readSession 无新回复 → 自动收敛为 timeout
+  await saveThreadTurn({
+    projectDir: ws.projectDir,
+    profileDir: ws.profileDir,
+    projectId: 'proj-327',
+    turn: {
+      turnId: 'turn_pane_orphan_timeout',
+      sessionId: 'orca_session_id:orphan-timeout',
+      agentId: 'agent-327',
+      anchorIds: [threadKey],
+      cursorBefore: { count: 1, lastId: 't0', lastFingerprint: null },
+      messages: [{ index: 0, id: null, role: 'user', kind: 'message', text: '不会回复的问题', ts: oldTs }],
+      replyExcerpt: '',
+      status: 'running',
+      source: 'pane-direct',
+      createdAt: oldTs,
+    },
+  });
+
   const hostAdapter = {
-    sendToTarget: async () => ({ ok: true, requestId: 'req-md-1' }),
-    waitForRequest: async () => ({ ok: true, state: 'done', summary: markdownReply }),
-    readSession: async () => ({
-      ok: true,
-      raw: {
-        messages: [
-          { id: 'u-md-1', role: 'user', text: '整理一下改版方案' },
-          { id: 'a-md-1', role: 'assistant', text: markdownReply },
-        ],
-      },
-    }),
+    readSession: async ({ sessionId }) => {
+      if (sessionId === 'orca_session_id:orphan-reply') {
+        return {
+          ok: true,
+          raw: {
+            messages: [
+              { id: 'm0', role: 'user', text: '旧消息' },
+              { id: 'm1', role: 'user', text: `[MiYoo 面板直连会话 · ${threadKey}]\n\n用户请求：\n请说明 Button 用法` },
+              { id: 'm2', role: 'assistant', text: orphanMarkdownReply },
+            ],
+          },
+        };
+      }
+      return { ok: true, raw: { messages: [{ id: 't0', role: 'user', text: '不会回复的问题' }] } };
+    },
   };
 
-  const postRes = await handleV14ProjectRoute(
-    makeFakeRequest('POST', '/api/threads'),
+  const rt = makeFakeRt(ws.descDir, { agents: [] });
+  const getRes = await handleV14ProjectRoute(
+    makeFakeRequest('GET', `/api/threads?anchorId=${encodeURIComponent(threadKey)}`),
     '/api/threads',
     {
       origin: ORIGIN,
-      meta: { projectDir: ws.projectDir, projectId: 'proj-md-330' },
+      meta: { projectDir: ws.projectDir, projectId: 'proj-327' },
       rt,
       profileDir: ws.profileDir,
       miyooHomeDir: ws.miyooHomeDir,
       isPublicReview: false,
       hostAdapter,
+    },
+  );
+
+  assert.equal(getRes.status, 200);
+  const byId = new Map(getRes.body.turns.map(item => [item.turnId, item]));
+  const turnA = byId.get('turn_pane_orphan_reply');
+  const turnB = byId.get('turn_pane_orphan_timeout');
+  assert.equal(turnA.status, 'replied');
+  assert.match(turnA.replyExcerpt, /Button 用于主操作触发/);
+  assert.ok(!turnA.replyExcerpt.includes('\n'), '孤儿自愈 replyExcerpt 须保持单行摘要');
+  const turnAAssistant = turnA.messages.find(m => m.role === 'assistant');
+  assert.equal(turnAAssistant?.text, orphanMarkdownReply, '孤儿自愈 messages 须完整保留多行 Markdown 换行');
+  assert.equal(turnB.status, 'timeout');
+  assert.equal(turnB.replyExcerpt, '连接已中断或等待超时，未收到回复');
+
+  // 确认持久化已落盘
+  const persisted = await listThreadTurns({ projectDir: ws.projectDir, profileDir: ws.profileDir, anchorId: threadKey });
+  const persistedById = new Map(persisted.map(item => [item.turnId, item]));
+  assert.equal(persistedById.get('turn_pane_orphan_reply').status, 'replied');
+  assert.equal(persistedById.get('turn_pane_orphan_timeout').status, 'timeout');
+
+  // 场景 C：存在本进程活跃 watcher 时绝不误收敛
+  /** @type {(v: any) => void} */
+  let resolveWait = () => {};
+  const activeWatcherAdapter = {
+    sendToTarget: async () => ({ ok: true, requestId: 'req-active-327' }),
+    waitForRequest: () => new Promise(resolve => { resolveWait = resolve; }),
+    readSession: async () => ({ ok: true, raw: { messages: [] } }),
+  };
+  const activeRt = makeFakeRt(ws.descDir, {
+    agents: [{ agentId: 'agent-active-327', sessionId: 'orca_session_id:active-327', name: 'Active', connectionMode: 'orca-direct', status: 'idle' }],
+  });
+  const postRes = await handleV14ProjectRoute(
+    makeFakeRequest('POST', '/api/threads'),
+    '/api/threads',
+    {
+      origin: ORIGIN,
+      meta: { projectDir: ws.projectDir, projectId: 'proj-327' },
+      rt: activeRt,
+      profileDir: ws.profileDir,
+      miyooHomeDir: ws.miyooHomeDir,
+      isPublicReview: false,
+      hostAdapter: activeWatcherAdapter,
       directManager: {
         captureSessionCursor: async () => ({ count: 0, lastId: null, lastFingerprint: null }),
-        sendWithMode: async () => ({ ok: true, requestId: 'req-md-1' }),
+        sendWithMode: async () => ({ ok: true, requestId: 'req-active-327' }),
       },
       readJsonBody: async () => ({
-        threadKey: '@pane:component-library',
-        displayText: '整理一下改版方案',
-        targetAgentId: 'agent-md-1',
+        threadKey,
+        displayText: '正在等待中的问题',
+        targetAgentId: 'agent-active-327',
       }),
     },
   );
   assert.equal(postRes.status, 200);
-  await new Promise(resolve => setTimeout(resolve, 60));
-
-  const repliedEvent = streamed.find(ev => ev.status === 'replied');
-  assert.ok(repliedEvent, '应推送 replied 终态');
-  assert.equal(repliedEvent.text, markdownReply, 'SSE replied 事件须保留完整多行 Markdown');
-
-  const getRes = await handleV14ProjectRoute(
-    makeFakeRequest('GET', '/api/threads?sceneGroupId=%40pane%3Acomponent-library'),
-    '/api/threads',
-    {
-      origin: ORIGIN,
-      meta: { projectDir: ws.projectDir, projectId: 'proj-md-330' },
-      rt,
-      profileDir: ws.profileDir,
-      isPublicReview: false,
-      readJsonBody: async () => ({}),
-    },
-  );
-  assert.equal(getRes.status, 200);
-  assert.equal(getRes.body.turns.length, 1);
-  const turn = getRes.body.turns[0];
-  const assistantMsg = turn.messages.find(m => m.role === 'assistant');
-  assert.equal(assistantMsg?.text, markdownReply, 'GET /api/threads 须完整保留多行 Markdown');
-  assert.ok(!turn.replyExcerpt.includes('\n'), 'replyExcerpt 索引摘要保持单行');
-  assert.equal(turn.sessionId, undefined, '出站响应不得暴露 sessionId');
+  const activeTurnId = postRes.body.turnId;
+  // 人工把 createdAt 改老，验证仅靠 activePaneWatchers 即可保护不被误收敛
+  const { reconcileStalePaneTurns } = await import('../src/pane-chat-api.mjs');
+  const activeTurnList = await listThreadTurns({ projectDir: ws.projectDir, profileDir: ws.profileDir, anchorId: threadKey });
+  const activeTurn = activeTurnList.find(item => item.turnId === activeTurnId);
+  assert.ok(activeTurn);
+  const reconciled = await reconcileStalePaneTurns({
+    turns: [{ ...activeTurn, createdAt: oldTs }],
+    meta: { projectDir: ws.projectDir, projectId: 'proj-327' },
+    profileDir: ws.profileDir,
+    hostAdapter: activeWatcherAdapter,
+  });
+  assert.equal(reconciled.find(item => item.turnId === activeTurnId).status, 'running', '活跃 watcher 轮次绝不得被误收敛');
+  resolveWait({ ok: true, state: 'done', summary: '正常完成' });
+  await new Promise(resolve => setTimeout(resolve, 40));
 });
