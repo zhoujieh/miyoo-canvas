@@ -9,6 +9,9 @@ import {
   LEFT_MAX_WIDTH,
   LEFT_MIN_WIDTH,
   LEFT_RAIL_WIDTH,
+  RIGHT_DEFAULT_WIDTH,
+  RIGHT_MAX_WIDTH,
+  RIGHT_MIN_WIDTH,
   activateRightTab,
   closeRightTab,
   closeRightTabsByKind,
@@ -29,7 +32,7 @@ import {
   writeLeftCollapsedPref,
   writeLeftWidthPref,
   writeRightPaneState,
-  writeRightWidthsPref,
+  writeRightWidthPref,
 } from '../../src/workspace/workspace-layout-model.mjs';
 import { FONT_SIZE_SCALES, resolveFontScale } from '../../src/workspace/preferences.mjs';
 import {
@@ -46,24 +49,37 @@ function createMemoryStorage() {
   };
 }
 
-test('[持久化] 布局状态记忆保留左栏展开/宽度与右栏各类型宽度，绝不锁死全屏画布与右栏全屏（#244）', () => {
+test('[持久化] 布局状态记忆保留左栏展开/宽度与右栏统一宽度，绝不锁死全屏画布与右栏全屏（#244）', () => {
   const storage = createMemoryStorage();
   assert.deepEqual(readWorkspaceLayoutPrefs(storage), {
     leftCollapsed: false,
     leftWidth: LEFT_DEFAULT_WIDTH,
-    rightWidthsByKind: {},
+    rightWidth: RIGHT_DEFAULT_WIDTH,
   });
+  assert.equal(RIGHT_DEFAULT_WIDTH, 440);
+  assert.equal(RIGHT_MIN_WIDTH, 300);
+  assert.equal(RIGHT_MAX_WIDTH, 960);
 
   writeLeftCollapsedPref(storage, true);
   writeLeftWidthPref(storage, 260);
-  writeRightWidthsPref(storage, { inspector: 310, changes: 420 });
+  writeRightWidthPref(storage, 520);
 
   const restored = readWorkspaceLayoutPrefs(storage);
   assert.equal(restored.leftCollapsed, true);
   assert.equal(restored.leftWidth, 260);
-  assert.deepEqual(restored.rightWidthsByKind, { inspector: 310, changes: 420 });
+  assert.equal(restored.rightWidth, 520);
+  assert.equal(storage.getItem('miyoo-workspace-right-width-v1'), '520');
   assert.equal('canvasFullscreen' in restored, false);
   assert.equal('rightFullscreen' in restored, false);
+
+  // 超出边界钳制在 [RIGHT_MIN_WIDTH, RIGHT_MAX_WIDTH]，传 null 清除恢复默认
+  writeRightWidthPref(storage, 120);
+  assert.equal(readWorkspaceLayoutPrefs(storage).rightWidth, RIGHT_MIN_WIDTH);
+  writeRightWidthPref(storage, 1600);
+  assert.equal(readWorkspaceLayoutPrefs(storage).rightWidth, RIGHT_MAX_WIDTH);
+  writeRightWidthPref(storage, null);
+  assert.equal(storage.getItem('miyoo-workspace-right-width-v1'), null);
+  assert.equal(readWorkspaceLayoutPrefs(storage).rightWidth, RIGHT_DEFAULT_WIDTH);
 });
 
 test('[业务] 窄窗挤压保底：中栏画布最小 360px，优先自动收窄左栏为 48px，再限制右栏最大宽度不出横向滚动条（#244）', () => {
@@ -140,11 +156,13 @@ test('[业务] 右栏多标签状态机：单例去重、多开独立、按类�
   assert.equal(state.tabs.length, 4, '多开面板允许独立打开多个标签');
   assert.equal(state.activeTabId, 'browser-2');
 
-  // 按类型各自记忆宽度
-  const widths = { inspector: 290, browser: 520 };
-  assert.equal(resolveRightTabWidth(state.tabs[0], registry, widths), 290);
-  assert.equal(resolveRightTabWidth(state.tabs[1], registry, widths), 360);
-  assert.equal(resolveRightTabWidth(state.tabs[2], registry, widths), 520);
+  // 所有 Tab 统一使用全局宽度，与 kind 及注册表默认值无关
+  assert.equal(resolveRightTabWidth(state.tabs[0], registry), RIGHT_DEFAULT_WIDTH);
+  assert.equal(resolveRightTabWidth(state.tabs[1], registry), RIGHT_DEFAULT_WIDTH);
+  assert.equal(resolveRightTabWidth(state.tabs[2], registry), RIGHT_DEFAULT_WIDTH);
+  assert.equal(resolveRightTabWidth(state.tabs[0], registry, 520), 520);
+  assert.equal(resolveRightTabWidth(state.tabs[1], registry, 520), 520);
+  assert.equal(resolveRightTabWidth(state.tabs[2], registry, 520), 520);
 
   // 切换 Tab、右栏全屏与保活暂收/自动展开
   state = activateRightTab(state, 'changes');
@@ -520,4 +538,76 @@ test('[持久化] 右侧分屏按项目 scope 跨刷新保活：恢复 tabs/acti
   // 存储损坏时安全回退空态
   storage.setItem(getRightPaneStorageKey('proj-corrupt'), '{bad json');
   assert.deepEqual(readRightPaneState(storage, 'proj-corrupt', fullRegistry), createInitialRightPaneState());
+});
+
+test('[回归] 右侧分屏统一固定宽度：切 Tab 恒为 440px 不跳宽，拖拽 520px 全局共享且持久化，窄窗保底画布 360px', () => {
+  const storage = createMemoryStorage();
+  const registry = createRightPaneRegistry([
+    { kind: 'inspector', label: '属性', singleton: true, defaultWidth: 300, minWidth: 260, maxWidth: 460, render: () => null },
+    { kind: 'changes', label: '变更清单', singleton: true, defaultWidth: 360, minWidth: 300, maxWidth: 560, render: () => null },
+    { kind: 'requirement-board', label: '需求看板', singleton: true, defaultWidth: 680, minWidth: 360, maxWidth: 960, render: () => null },
+    { kind: 'docs-browser', label: '网页文档', singleton: false, defaultWidth: 560, minWidth: 360, maxWidth: 960, render: () => null },
+  ]);
+
+  let state = createInitialRightPaneState();
+  state = openRightTab(state, registry, 'inspector');
+  state = openRightTab(state, registry, 'changes');
+  state = openRightTab(state, registry, 'requirement-board');
+  state = openRightTab(state, registry, 'docs-browser', { seq: 1 });
+
+  // 1) 未持久化时，切换任意 Tab 默认宽度恒为 440px
+  for (const tab of state.tabs) {
+    state = activateRightTab(state, tab.id);
+    const active = state.tabs.find(item => item.id === state.activeTabId);
+    const resolved = resolveRightTabWidth(active, registry, readWorkspaceLayoutPrefs(storage).rightWidth);
+    assert.equal(resolved, 440, `${tab.kind} 默认宽度应恒为 440px`);
+    const layout = computeResponsiveLayout({
+      viewportWidth: 1440,
+      leftCollapsedPref: false,
+      leftWidthPref: LEFT_DEFAULT_WIDTH,
+      rightOpen: true,
+      rightDefaultWidth: RIGHT_DEFAULT_WIDTH,
+      rightMinWidth: RIGHT_MIN_WIDTH,
+      rightMaxWidth: RIGHT_MAX_WIDTH,
+      rightPreferredWidth: resolved,
+    });
+    assert.equal(layout.rightEffectiveWidth, 440, `${tab.kind} 渲染宽度应恒为 440px`);
+  }
+
+  // 2) 拖拽右栏到 520px 后持久化，切换到任意其他 Tab 仍保持 520px
+  writeRightWidthPref(storage, 520);
+  const persistedWidth = readWorkspaceLayoutPrefs(storage).rightWidth;
+  assert.equal(persistedWidth, 520);
+  for (const tab of state.tabs) {
+    state = activateRightTab(state, tab.id);
+    const active = state.tabs.find(item => item.id === state.activeTabId);
+    const resolved = resolveRightTabWidth(active, registry, persistedWidth);
+    assert.equal(resolved, 520, `切到 ${tab.kind} 后应保持 520px`);
+    const layout = computeResponsiveLayout({
+      viewportWidth: 1440,
+      leftCollapsedPref: false,
+      leftWidthPref: LEFT_DEFAULT_WIDTH,
+      rightOpen: true,
+      rightDefaultWidth: RIGHT_DEFAULT_WIDTH,
+      rightMinWidth: RIGHT_MIN_WIDTH,
+      rightMaxWidth: RIGHT_MAX_WIDTH,
+      rightPreferredWidth: resolved,
+    });
+    assert.equal(layout.rightEffectiveWidth, 520, `切到 ${tab.kind} 后渲染宽度应保持 520px`);
+  }
+
+  // 3) 窄视口下仍挤压右栏，保底 CANVAS_MIN_WIDTH = 360
+  const narrow = computeResponsiveLayout({
+    viewportWidth: 800,
+    leftCollapsedPref: false,
+    leftWidthPref: LEFT_DEFAULT_WIDTH,
+    rightOpen: true,
+    rightDefaultWidth: RIGHT_DEFAULT_WIDTH,
+    rightMinWidth: RIGHT_MIN_WIDTH,
+    rightMaxWidth: RIGHT_MAX_WIDTH,
+    rightPreferredWidth: persistedWidth,
+  });
+  assert.equal(narrow.leftEffectiveWidth, LEFT_RAIL_WIDTH);
+  assert.equal(narrow.canvasWidth, CANVAS_MIN_WIDTH);
+  assert.equal(narrow.rightEffectiveWidth, 800 - LEFT_RAIL_WIDTH - 4 - CANVAS_MIN_WIDTH);
 });

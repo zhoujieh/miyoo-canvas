@@ -2,7 +2,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { DropdownMenu, IconButton as RawIconButton, Tab, TabList, Tooltip } from '../ui/controls';
 import { Glyph as RawGlyph, MorphGlyph as RawMorphGlyph } from '../ui/icons';
-import { RIGHT_MIN_WIDTH } from './workspace-layout-model.mjs';
+import { RIGHT_DEFAULT_WIDTH, RIGHT_MAX_WIDTH, RIGHT_MIN_WIDTH } from './workspace-layout-model.mjs';
 
 const IconButton = /** @type {import('react').ComponentType<any>} */ (RawIconButton);
 const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
@@ -33,8 +33,8 @@ export function WorkspaceRightPane({
   activeTabId = null,
   fullscreen = false,
   collapsed = false,
-  width = 340,
-  maxWidth = 640,
+  width = RIGHT_DEFAULT_WIDTH,
+  maxWidth = RIGHT_MAX_WIDTH,
   registry = null,
   addableItems = [],
   onActivateTab,
@@ -48,7 +48,7 @@ export function WorkspaceRightPane({
   const [resizing, setResizing] = useState(false);
   /** @type {import('react').MutableRefObject<{ startX: number, startWidth: number, minWidth: number, maxWidth: number } | null>} */
   const dragRef = useRef(null);
-  const lastExpandedWidthRef = useRef(width > 0 ? width : 340);
+  const lastExpandedWidthRef = useRef(width > 0 ? width : RIGHT_DEFAULT_WIDTH);
 
   if (!collapsed && !fullscreen && width > 0) {
     lastExpandedWidthRef.current = width;
@@ -81,12 +81,11 @@ export function WorkspaceRightPane({
   if (!Array.isArray(tabs) || tabs.length === 0) return null;
 
   const activeTab = tabs.find(tab => tab.id === activeTabId) ?? tabs[0];
-  const activeDef = registry?.get?.(activeTab?.kind) ?? null;
-  const effectiveMinWidth = activeDef?.minWidth ?? RIGHT_MIN_WIDTH;
-  const effectiveMaxWidth = Math.min(activeDef?.maxWidth ?? maxWidth, maxWidth);
+  const effectiveMinWidth = RIGHT_MIN_WIDTH;
+  const effectiveMaxWidth = Math.min(RIGHT_MAX_WIDTH, maxWidth);
   const stableWidth = (!collapsed && width > 0)
     ? width
-    : (lastExpandedWidthRef.current || activeDef?.defaultWidth || 340);
+    : (lastExpandedWidthRef.current || RIGHT_DEFAULT_WIDTH);
 
   const plusItems = (Array.isArray(addableItems) ? addableItems : []).map(item => ({
     id: `right-add:${item.kind ?? item.id}`,
