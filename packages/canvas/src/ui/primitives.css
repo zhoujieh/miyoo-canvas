@@ -1801,3 +1801,52 @@ dialog.ui-drawer .ui-panel {
 .ui-voice-transcript-body {
   border-radius: var(--rounded-sm);
 }
+
+/* 收口自 component-library/component-library.css 与 agents/pane-companion-dock.css */
+.pane-dock-capsule-wrap {
+  border-radius: var(--rounded-panel);
+}
+.pane-dock-capsule-wrap.ui-glass {
+  box-shadow: var(--liquid-glass-shadow);
+}
+.pane-dock-card {
+  border-radius: var(--rounded-panel);
+  box-shadow: var(--elevation-popup);
+}
+.pane-dock-comp-chip,
+.comp-lib-cat-pill,
+.comp-lib-gallery-chip {
+  border-radius: var(--rounded-full);
+}
+.comp-lib-empty-icon,
+.comp-lib-rec-banner,
+.comp-lib-card,
+.comp-lib-preview,
+.comp-lib-decision-box,
+.comp-lib-props-wrap,
+.comp-lib-doc-box,
+.comp-lib-code-wrap {
+  border-radius: var(--rounded-lg);
+}
+.comp-lib-card-main {
+  border-radius: 0;
+  box-shadow: none;
+}
+.comp-lib-rec-item,
+.comp-lib-card-thumb-placeholder,
+.comp-lib-preview-notice,
+.comp-lib-iframe-wrap,
+.comp-lib-gallery-stage {
+  border-radius: var(--rounded-md);
+}
+.comp-lib-source-code {
+  border-radius: var(--rounded-sm);
+}
+.comp-lib-copy-split .comp-lib-copy-split-main.ui-button {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+.comp-lib-copy-split .comp-lib-copy-split-menu.ui-icon-button {
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+}

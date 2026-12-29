@@ -1062,14 +1062,16 @@ dialog:is(.ui-dialog, .ui-drawer):not([open])::backdrop {
 .comp-lib-rec-item,
 .comp-lib-card,
 .pane-dock-comp-chip {
-  transition: background var(--motion-fast) var(--ease-out);
+  transition: background-color var(--motion-fast) var(--ease-out);
 }
-.comp-lib-cat-pill {
-  transition: background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
+.comp-lib-cat-pill,
+.comp-lib-gallery-chip {
+  transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
 }
 @media (prefers-reduced-motion: reduce) {
   .comp-lib-rec-item,
   .comp-lib-cat-pill,
+  .comp-lib-gallery-chip,
   .comp-lib-card,
   .pane-dock-comp-chip {
     transition: none;

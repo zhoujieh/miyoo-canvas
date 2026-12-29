@@ -167,7 +167,7 @@
 }
 
 .req-board-shell--with-dock .req-board-body {
-  padding-block-end: calc(var(--pane-dock-height, 76px) + var(--spacing-xl));
+  padding-block-end: calc(var(--pane-dock-height, 84px) + var(--spacing-lg));
 }
 
 .req-board-section {
@@ -1149,7 +1149,8 @@
   }
 
   .req-board-body {
-    padding: var(--spacing-sm) var(--req-board-pad-x) var(--spacing-xl);
+    padding-block-start: var(--spacing-sm);
+    padding-inline: var(--req-board-pad-x);
   }
 
   .req-board-content-inner {
@@ -1192,7 +1193,8 @@
   }
 
   .req-board-body {
-    padding: var(--spacing-md) var(--req-board-pad-x) var(--spacing-xxl);
+    padding-block-start: var(--spacing-md);
+    padding-inline: var(--req-board-pad-x);
   }
 
   .req-board-kpi-grid,
@@ -1251,6 +1253,7 @@
   }
 
   .req-board-body {
-    padding: var(--spacing-md) var(--req-board-pad-x) var(--spacing-xxl);
+    padding-block-start: var(--spacing-md);
+    padding-inline: var(--req-board-pad-x);
   }
 }

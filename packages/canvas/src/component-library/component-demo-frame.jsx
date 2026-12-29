@@ -41,13 +41,29 @@ function ComponentPreviewStatusNotice({ previewCheck }) {
 /** @param {{ images: any[], title: string }} props */
 function ComponentPreviewGallery({ images, title }) {
   const [activeImageIdx, setActiveImageIdx] = useState(0);
+  const [failedSrcs, setFailedSrcs] = useState(/** @type {Record<string, boolean>} */ ({}));
   if (images.length === 0) return null;
   const safeIdx = Math.min(activeImageIdx, images.length - 1);
   const currentImg = images[safeIdx];
+  const currentFailed = Boolean(currentImg && failedSrcs[currentImg.src]);
   return (
     <div className="comp-lib-gallery" data-testid="comp-lib-preview-gallery">
       <div className="comp-lib-gallery-stage">
-        {currentImg && <img className="comp-lib-gallery-img" src={currentImg.src} alt={`${title} - ${currentImg.label}`} />}
+        {currentImg && !currentFailed
+          ? (
+            <img
+              className="comp-lib-gallery-img"
+              src={currentImg.src}
+              alt={`${title} - ${currentImg.label}`}
+              onError={() => setFailedSrcs(prev => ({ ...prev, [currentImg.src]: true }))}
+            />
+          )
+          : (
+            <div className="comp-lib-gallery-fallback" data-testid="comp-lib-preview-fallback">
+              <Glyph name="Layers" size={22} />
+              <span className="comp-lib-meta">样图暂不可读（未挂载源码仓或路径失效）</span>
+            </div>
+          )}
       </div>
       {images.length > 1 && (
         <div className="comp-lib-gallery-strip" role="tablist" aria-label="组件状态样图">

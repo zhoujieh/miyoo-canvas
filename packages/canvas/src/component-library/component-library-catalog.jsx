@@ -1,5 +1,5 @@
 // @ts-check
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ClickableCard as RawClickableCard, IconButton as RawIconButton, Tooltip as RawTooltip } from '../ui/controls';
 import { Glyph as RawGlyph } from '../ui/icons';
 import { buildCategoryCounts, resolveComponentPreviewImageSrc } from './component-library-model.mjs';
@@ -45,17 +45,37 @@ function ComponentCatalogCard({ comp, onSelectComponent, onCopyComponent }) {
   const firstImg = Array.isArray(comp.previewImages) && comp.previewImages[0]?.url
     ? resolveComponentPreviewImageSrc(comp.previewImages[0].url)
     : null;
+  const [imgFailed, setImgFailed] = useState(false);
+  useEffect(() => { setImgFailed(false); }, [firstImg]);
+  const displayName = comp.zhName || comp.name;
+  const showImage = Boolean(firstImg && !imgFailed);
   return (
     <div className="comp-lib-card" data-testid={`comp-lib-card-${comp.id}`}>
-      <ClickableCard className="comp-lib-card-main" onClick={() => onSelectComponent?.(comp)}>
-        <div className="comp-lib-card-thumb">
-          {firstImg
-            ? <img className="comp-lib-card-thumb-img" src={firstImg} alt={comp.zhName || comp.name} loading="lazy" />
+      <ClickableCard
+        className="comp-lib-card-main"
+        variant="transparent"
+        padding={0}
+        label={displayName}
+        onClick={() => onSelectComponent?.(comp)}
+      >
+        <div className="comp-lib-card-thumb" data-has-image={showImage ? 'true' : undefined}>
+          {showImage
+            ? (
+              <img
+                className="comp-lib-card-thumb-img"
+                src={firstImg ?? undefined}
+                alt={displayName}
+                loading="lazy"
+                onError={() => setImgFailed(true)}
+              />
+            )
             : <span className="comp-lib-card-thumb-placeholder" aria-hidden="true"><Glyph name="Layers" size={20} /></span>}
         </div>
         <div className="comp-lib-card-body">
-          <h4 className="comp-lib-card-name">{comp.zhName || comp.name}</h4>
-          {comp.zhName && comp.name && comp.zhName !== comp.name && <span className="comp-lib-card-sub">{comp.name}</span>}
+          <div className="comp-lib-card-heading">
+            <h4 className="comp-lib-card-name">{displayName}</h4>
+            {comp.zhName && comp.name && comp.zhName !== comp.name && <span className="comp-lib-card-sub">{comp.name}</span>}
+          </div>
           {comp.summary && <p className="comp-lib-card-summary">{comp.summary}</p>}
         </div>
       </ClickableCard>
@@ -65,8 +85,9 @@ function ComponentCatalogCard({ comp, onSelectComponent, onCopyComponent }) {
             <IconButton
               size="sm"
               variant="secondary"
+              className="comp-lib-card-copy-btn"
               data-testid={`comp-lib-card-copy-${comp.id}`}
-              label={`复制 ${comp.zhName || comp.name} 给 Agent`}
+              label={`复制 ${displayName} 给 Agent`}
               icon={<Glyph name="Copy" size={14} />}
               onClick={(/** @type {any} */ event) => { event?.stopPropagation?.(); onCopyComponent(comp, 'summary'); }}
             />
@@ -124,7 +145,7 @@ export function ComponentLibraryCatalog({
       {visibleComponents.length === 0
         ? <div className="comp-lib-meta">该分类下暂无组件</div>
         : (
-          <div className="comp-lib-grid" data-testid="comp-lib-grid">
+          <div className="comp-lib-grid" data-count={visibleComponents.length} data-testid="comp-lib-grid">
             {visibleComponents.map((/** @type {any} */ comp) => (
               <ComponentCatalogCard key={comp.id} comp={comp} onSelectComponent={onSelectComponent} onCopyComponent={onCopyComponent} />
             ))}

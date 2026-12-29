@@ -94,7 +94,10 @@ function usePaneDockLifecycle({ threadKey, isPublicReview, canCollaborateAgent, 
     }
     const el = dockRef.current;
     if (!el || typeof ResizeObserver !== 'function') return undefined;
-    const update = () => el.parentElement?.style.setProperty('--pane-dock-height', `${Math.ceil(el.offsetHeight || 76)}px`);
+    const update = () => {
+      const height = Math.ceil(el.offsetHeight || 84);
+      el.parentElement?.style.setProperty('--pane-dock-height', `${height}px`);
+    };
     update();
     const ro = new ResizeObserver(update);
     ro.observe(el);
@@ -197,7 +200,7 @@ export function PaneCompanionDock({
   return (
     <div ref={dockRef} className="pane-dock-root" data-testid={`pane-companion-dock-${threadKey}`}>
       {st.expanded && <PaneDockExpandedCard threadKey={threadKey} title={title} agents={agents} activeSession={effectiveTargetAgent} launchState={launchState} storage={storage} canCollaborateAgent={canCollaborateAgent} voice={voice} promptVoiceResult={scopedVoice} activeSelectedBot={activeSelectedBot} onSelectBot={onSelectBot} onSelectSession={onSelectSession} sendDirect={sendDirect} renderInlineChips={renderInlineChips} store={store} onCollapse={() => dispatch({ type: 'PATCH', patch: { expanded: false } })} />}
-      <div className="pane-dock-capsule-wrap">
+      <div className="pane-dock-capsule-wrap ui-glass">
         <CompanionCapsule
           text={st.text} onChangeText={(/** @type {string} */ next) => dispatch({ type: 'PATCH', patch: { text: next, submitError: null } })}
           placeholder={placeholder} submitting={st.submitting} canSubmit={!st.submitting && Boolean(st.text.trim())}

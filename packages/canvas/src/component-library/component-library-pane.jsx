@@ -65,7 +65,7 @@ function ComponentLibraryHeader({ source, hasContent, repoMounted, isPublicRevie
           <div className="comp-lib-title-group">
             <h2 className="comp-lib-title">{source.name || COMPONENT_LIBRARY_TITLE}</h2>
             {source.version && <Badge variant="neutral" label={`v${source.version}`} />}
-            {hasContent && <Badge variant="accent" label="唯一基准" />}
+            {hasContent && <Badge variant="purple" label="唯一基准" />}
           </div>
           {!isPublicReview && (
             <div className="comp-lib-actions">
