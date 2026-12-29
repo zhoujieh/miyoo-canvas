@@ -1,0 +1,991 @@
+{
+  "version": 1,
+  "description": "四维正交复杂度单向棘轮基线：只降不增，新文件与已清零指标严格受阈值硬拦截",
+  "limits": {
+    "jsxLines": 500,
+    "jsLines": 600,
+    "stateHooks": 6,
+    "effectHooks": 4,
+    "refHooks": 6,
+    "imports": 20,
+    "entryImports": 30,
+    "maxParams": 4,
+    "maxFnLines": 140
+  },
+  "summary": {
+    "filesWithBaseline": 261,
+    "byMetric": {
+      "effectHooks": 21,
+      "imports": 7,
+      "lines": 97,
+      "maxFnLines": 213,
+      "maxParams": 63,
+      "refHooks": 24,
+      "stateHooks": 15
+    }
+  },
+  "files": {
+    "packages/canvas/src/agents/agent-activity-selector.mjs": {
+      "lines": 746,
+      "maxFnLines": 214
+    },
+    "packages/canvas/src/agents/agent-catalog-adapter.mjs": {
+      "maxFnLines": 206
+    },
+    "packages/canvas/src/agents/agent-cursors.jsx": {
+      "effectHooks": 9,
+      "lines": 724,
+      "maxFnLines": 267,
+      "refHooks": 10
+    },
+    "packages/canvas/src/agents/agent-launch-model.mjs": {
+      "lines": 755
+    },
+    "packages/canvas/src/agents/agent-picker-popover.jsx": {
+      "effectHooks": 14,
+      "maxFnLines": 353,
+      "refHooks": 12
+    },
+    "packages/canvas/src/agents/agent-picker-views.jsx": {
+      "lines": 513,
+      "maxFnLines": 295
+    },
+    "packages/canvas/src/agents/agent-status-pill.jsx": {
+      "maxFnLines": 157
+    },
+    "packages/canvas/src/agents/companion-anchor-dom.mjs": {
+      "lines": 742,
+      "maxFnLines": 182
+    },
+    "packages/canvas/src/agents/companion-capsule.jsx": {
+      "lines": 614,
+      "maxFnLines": 534
+    },
+    "packages/canvas/src/agents/companion-entry-model.mjs": {
+      "lines": 767,
+      "maxFnLines": 229
+    },
+    "packages/canvas/src/agents/companion-entry-views.jsx": {
+      "lines": 588,
+      "maxFnLines": 326
+    },
+    "packages/canvas/src/agents/companion-entry.jsx": {
+      "effectHooks": 10,
+      "imports": 21,
+      "maxFnLines": 355,
+      "refHooks": 18
+    },
+    "packages/canvas/src/agents/companion-pin-popover-model.mjs": {
+      "maxFnLines": 155
+    },
+    "packages/canvas/src/agents/companion-placement-model.mjs": {
+      "lines": 773,
+      "maxFnLines": 199,
+      "maxParams": 7
+    },
+    "packages/canvas/src/agents/companion-session-card-views.jsx": {
+      "maxFnLines": 293
+    },
+    "packages/canvas/src/agents/companion-session-card.jsx": {
+      "maxFnLines": 313,
+      "refHooks": 8
+    },
+    "packages/canvas/src/agents/companion-stream-store.mjs": {
+      "maxFnLines": 473
+    },
+    "packages/canvas/src/agents/effort-elastic-slider.jsx": {
+      "maxFnLines": 196
+    },
+    "packages/canvas/src/agents/empty-canvas-chat.jsx": {
+      "maxFnLines": 289,
+      "stateHooks": 11
+    },
+    "packages/canvas/src/agents/slash-command-menu.jsx": {
+      "lines": 603,
+      "maxFnLines": 289,
+      "refHooks": 11
+    },
+    "packages/canvas/src/agents/use-agent-launch.jsx": {
+      "maxFnLines": 194
+    },
+    "packages/canvas/src/agents/use-companion-pill-interaction.jsx": {
+      "effectHooks": 7,
+      "lines": 799,
+      "maxFnLines": 212,
+      "refHooks": 14
+    },
+    "packages/canvas/src/agents/use-companion-workspace-pins.jsx": {
+      "maxFnLines": 335,
+      "maxParams": 5
+    },
+    "packages/canvas/src/agents/use-companion-workspace.jsx": {
+      "effectHooks": 11,
+      "maxFnLines": 410,
+      "refHooks": 16
+    },
+    "packages/canvas/src/board/batch-board-properties.jsx": {
+      "maxFnLines": 362
+    },
+    "packages/canvas/src/board/board-bridge-connect.mjs": {
+      "maxFnLines": 410,
+      "maxParams": 10
+    },
+    "packages/canvas/src/board/board-bridge-hooks.mjs": {
+      "maxFnLines": 177
+    },
+    "packages/canvas/src/board/board-bridge.jsx": {
+      "effectHooks": 6
+    },
+    "packages/canvas/src/board/board-context.jsx": {
+      "lines": 593,
+      "maxFnLines": 334
+    },
+    "packages/canvas/src/board/board-live-content.jsx": {
+      "effectHooks": 14,
+      "lines": 569,
+      "maxFnLines": 432,
+      "refHooks": 13,
+      "stateHooks": 10
+    },
+    "packages/canvas/src/board/board-properties.jsx": {
+      "maxFnLines": 223
+    },
+    "packages/canvas/src/board/board-property-form.jsx": {
+      "maxFnLines": 209
+    },
+    "packages/canvas/src/board/device-frame.jsx": {
+      "maxFnLines": 165
+    },
+    "packages/canvas/src/board/live-scheduler.mjs": {
+      "maxFnLines": 192
+    },
+    "packages/canvas/src/board/native-live-container.jsx": {
+      "effectHooks": 5,
+      "lines": 610,
+      "maxFnLines": 558,
+      "refHooks": 17,
+      "stateHooks": 10
+    },
+    "packages/canvas/src/board/native-live-model.mjs": {
+      "lines": 606
+    },
+    "packages/canvas/src/board/snapshot-capture.mjs": {
+      "maxFnLines": 170
+    },
+    "packages/canvas/src/board/snapshot-controller.mjs": {
+      "maxFnLines": 478
+    },
+    "packages/canvas/src/board/snapshot-external-queue.mjs": {
+      "maxFnLines": 279
+    },
+    "packages/canvas/src/board/snapshot-pipeline.mjs": {
+      "lines": 643,
+      "maxFnLines": 197
+    },
+    "packages/canvas/src/board/snapshot-store.mjs": {
+      "lines": 667,
+      "maxFnLines": 380
+    },
+    "packages/canvas/src/board/use-property-history.mjs": {
+      "maxFnLines": 281
+    },
+    "packages/canvas/src/canvas/board-selection.mjs": {
+      "maxParams": 7
+    },
+    "packages/canvas/src/canvas/canvas-anchor-store.mjs": {
+      "lines": 756,
+      "maxFnLines": 363,
+      "maxParams": 5
+    },
+    "packages/canvas/src/canvas/canvas-camera-store.mjs": {
+      "maxFnLines": 256
+    },
+    "packages/canvas/src/canvas/canvas-data.jsx": {
+      "lines": 621,
+      "maxFnLines": 327,
+      "maxParams": 5,
+      "refHooks": 15,
+      "stateHooks": 14
+    },
+    "packages/canvas/src/canvas/canvas-guides.jsx": {
+      "maxFnLines": 195,
+      "refHooks": 8
+    },
+    "packages/canvas/src/canvas/canvas-guides.mjs": {
+      "maxParams": 6
+    },
+    "packages/canvas/src/canvas/canvas.jsx": {
+      "effectHooks": 7,
+      "imports": 30,
+      "maxFnLines": 458,
+      "stateHooks": 7
+    },
+    "packages/canvas/src/canvas/free-element-node.jsx": {
+      "lines": 514,
+      "maxFnLines": 215,
+      "maxParams": 5
+    },
+    "packages/canvas/src/canvas/free-elements-model.mjs": {
+      "maxParams": 5
+    },
+    "packages/canvas/src/canvas/free-elements-scene-model.mjs": {
+      "maxParams": 6
+    },
+    "packages/canvas/src/canvas/gesture-controller.mjs": {
+      "maxFnLines": 469
+    },
+    "packages/canvas/src/canvas/section-history.mjs": {
+      "lines": 736,
+      "maxFnLines": 171
+    },
+    "packages/canvas/src/canvas/section-scope-freeze.mjs": {
+      "maxParams": 7
+    },
+    "packages/canvas/src/canvas/use-board-drag.jsx": {
+      "lines": 604,
+      "maxFnLines": 398
+    },
+    "packages/canvas/src/canvas/use-board-resize.jsx": {
+      "maxFnLines": 200
+    },
+    "packages/canvas/src/canvas/use-canvas-runtime.jsx": {
+      "effectHooks": 12,
+      "lines": 585,
+      "maxFnLines": 156,
+      "maxParams": 5,
+      "refHooks": 15,
+      "stateHooks": 7
+    },
+    "packages/canvas/src/canvas/use-canvas-viewport-input.jsx": {
+      "maxFnLines": 193
+    },
+    "packages/canvas/src/canvas/use-canvas-zoom-tool.jsx": {
+      "maxFnLines": 158
+    },
+    "packages/canvas/src/canvas/use-free-elements.jsx": {
+      "effectHooks": 6,
+      "lines": 599,
+      "maxFnLines": 564
+    },
+    "packages/canvas/src/canvas/use-sections.jsx": {
+      "lines": 601,
+      "maxFnLines": 546
+    },
+    "packages/canvas/src/docs-browser/browser-viewport.jsx": {
+      "lines": 511,
+      "maxFnLines": 459,
+      "refHooks": 15
+    },
+    "packages/canvas/src/docs-browser/docs-browser-pane.jsx": {
+      "maxFnLines": 178
+    },
+    "packages/canvas/src/flow/edge-label-layout.mjs": {
+      "maxParams": 5
+    },
+    "packages/canvas/src/flow/edge-routing-cache.mjs": {
+      "maxFnLines": 245,
+      "maxParams": 5
+    },
+    "packages/canvas/src/flow/edge-routing.mjs": {
+      "lines": 766,
+      "maxFnLines": 276,
+      "maxParams": 7
+    },
+    "packages/canvas/src/flow/expand-board-ops.mjs": {
+      "maxFnLines": 177
+    },
+    "packages/canvas/src/flow/flow-adapter.jsx": {
+      "effectHooks": 5,
+      "imports": 23,
+      "lines": 527,
+      "maxFnLines": 142,
+      "maxParams": 6,
+      "refHooks": 7
+    },
+    "packages/canvas/src/flow/flow-links.jsx": {
+      "maxFnLines": 318,
+      "maxParams": 5
+    },
+    "packages/canvas/src/flow/orthogonal-astar.mjs": {
+      "maxParams": 9
+    },
+    "packages/canvas/src/flow/use-expand-board.jsx": {
+      "maxFnLines": 152
+    },
+    "packages/canvas/src/flow/use-flow-links.jsx": {
+      "maxFnLines": 285,
+      "stateHooks": 7
+    },
+    "packages/canvas/src/history/history-engine.mjs": {
+      "maxFnLines": 283
+    },
+    "packages/canvas/src/history/top-level-delete.mjs": {
+      "maxFnLines": 181
+    },
+    "packages/canvas/src/history/use-canvas-history.jsx": {
+      "maxFnLines": 145
+    },
+    "packages/canvas/src/inspector/canvas-inspector-controls.jsx": {
+      "effectHooks": 6,
+      "lines": 608,
+      "refHooks": 18,
+      "stateHooks": 9
+    },
+    "packages/canvas/src/inspector/change-sheet-row.jsx": {
+      "maxFnLines": 214
+    },
+    "packages/canvas/src/inspector/draft-playback.mjs": {
+      "maxParams": 6
+    },
+    "packages/canvas/src/inspector/style-draft-helpers.mjs": {
+      "maxParams": 5
+    },
+    "packages/canvas/src/inspector/style-drafts.jsx": {
+      "effectHooks": 9,
+      "lines": 636,
+      "maxFnLines": 610,
+      "maxParams": 5,
+      "refHooks": 16,
+      "stateHooks": 8
+    },
+    "packages/canvas/src/inspector/style-handoff-model.mjs": {
+      "maxParams": 5
+    },
+    "packages/canvas/src/inspector/unified-change-sheet.jsx": {
+      "lines": 561,
+      "maxFnLines": 482
+    },
+    "packages/canvas/src/inspector/use-change-sheet-actions.mjs": {
+      "maxFnLines": 357
+    },
+    "packages/canvas/src/inspector/use-change-sheet.jsx": {
+      "maxFnLines": 378,
+      "refHooks": 8,
+      "stateHooks": 8
+    },
+    "packages/canvas/src/requirement-board/requirement-board-editor.jsx": {
+      "maxFnLines": 182
+    },
+    "packages/canvas/src/requirement-board/requirement-board-empty.jsx": {
+      "maxFnLines": 425,
+      "stateHooks": 12
+    },
+    "packages/canvas/src/requirement-board/requirement-board-pane.jsx": {
+      "maxFnLines": 339
+    },
+    "packages/canvas/src/review/canvas-review.jsx": {
+      "lines": 799,
+      "maxFnLines": 673,
+      "stateHooks": 12
+    },
+    "packages/canvas/src/review/comment-components.jsx": {
+      "maxFnLines": 156
+    },
+    "packages/canvas/src/review/inline-review.jsx": {
+      "lines": 795,
+      "maxFnLines": 294,
+      "refHooks": 8
+    },
+    "packages/canvas/src/review/pin-interaction-matrix.mjs": {
+      "lines": 626,
+      "maxFnLines": 146
+    },
+    "packages/canvas/src/review/sensevoice-frontend.mjs": {
+      "maxParams": 5
+    },
+    "packages/canvas/src/review/unified-avatar-pin-model.mjs": {
+      "lines": 651,
+      "maxFnLines": 261
+    },
+    "packages/canvas/src/review/use-voice-comment.jsx": {
+      "effectHooks": 6,
+      "lines": 654,
+      "maxFnLines": 599,
+      "refHooks": 14
+    },
+    "packages/canvas/src/review/use-voice-inline-session.jsx": {
+      "maxFnLines": 309,
+      "refHooks": 10
+    },
+    "packages/canvas/src/review/voice-audio.mjs": {
+      "maxFnLines": 142
+    },
+    "packages/canvas/src/review/voice-browser-stt.mjs": {
+      "maxFnLines": 157
+    },
+    "packages/canvas/src/review/voice-comment-model.mjs": {
+      "lines": 684,
+      "maxFnLines": 227
+    },
+    "packages/canvas/src/review/voice-companion-model.mjs": {
+      "maxFnLines": 152
+    },
+    "packages/canvas/src/review/voice-local-stream-client.mjs": {
+      "maxFnLines": 237
+    },
+    "packages/canvas/src/review/world-avatar-pins.jsx": {
+      "effectHooks": 5,
+      "lines": 784,
+      "maxFnLines": 227,
+      "maxParams": 5
+    },
+    "packages/canvas/src/ui/companion-composer.jsx": {
+      "lines": 686,
+      "maxFnLines": 183
+    },
+    "packages/canvas/src/ui/data-charts.jsx": {
+      "lines": 526,
+      "maxParams": 5
+    },
+    "packages/canvas/src/ui/icons.jsx": {
+      "lines": 687,
+      "maxFnLines": 152,
+      "refHooks": 10
+    },
+    "packages/canvas/src/ui/miyoo-avatar.jsx": {
+      "lines": 798,
+      "maxFnLines": 357,
+      "maxParams": 7
+    },
+    "packages/canvas/src/ui/motion/index.jsx": {
+      "effectHooks": 13,
+      "lines": 776,
+      "maxFnLines": 200,
+      "maxParams": 6,
+      "refHooks": 13
+    },
+    "packages/canvas/src/ui/motion/spring-world.mjs": {
+      "maxFnLines": 180
+    },
+    "packages/canvas/src/ui/voice-pill.jsx": {
+      "lines": 543,
+      "maxParams": 6
+    },
+    "packages/canvas/src/workspace.jsx": {
+      "effectHooks": 5,
+      "imports": 63,
+      "maxFnLines": 387
+    },
+    "packages/canvas/src/workspace/branched-menu-geometry.mjs": {
+      "maxParams": 5
+    },
+    "packages/canvas/src/workspace/floating-panel.jsx": {
+      "maxFnLines": 148,
+      "maxParams": 8
+    },
+    "packages/canvas/src/workspace/floating-panel.mjs": {
+      "maxParams": 5
+    },
+    "packages/canvas/src/workspace/global-settings-menu.jsx": {
+      "effectHooks": 7,
+      "lines": 795,
+      "maxFnLines": 286,
+      "refHooks": 7,
+      "stateHooks": 7
+    },
+    "packages/canvas/src/workspace/global-settings-runtime.mjs": {
+      "maxFnLines": 152
+    },
+    "packages/canvas/src/workspace/preferences.mjs": {
+      "maxFnLines": 213
+    },
+    "packages/canvas/src/workspace/project-list.jsx": {
+      "maxFnLines": 210
+    },
+    "packages/canvas/src/workspace/scene-icon-picker.jsx": {
+      "maxFnLines": 163
+    },
+    "packages/canvas/src/workspace/scene-nav.jsx": {
+      "effectHooks": 7,
+      "lines": 749,
+      "maxFnLines": 305,
+      "refHooks": 13,
+      "stateHooks": 11
+    },
+    "packages/canvas/src/workspace/service-login-modal.jsx": {
+      "maxFnLines": 245
+    },
+    "packages/canvas/src/workspace/status-bar.jsx": {
+      "lines": 560,
+      "maxFnLines": 229
+    },
+    "packages/canvas/src/workspace/use-agent-selection.jsx": {
+      "maxFnLines": 382
+    },
+    "packages/canvas/src/workspace/use-board-refresh.jsx": {
+      "maxFnLines": 146
+    },
+    "packages/canvas/src/workspace/use-panel-toggles.jsx": {
+      "maxFnLines": 208,
+      "stateHooks": 12
+    },
+    "packages/canvas/src/workspace/use-selection-mode.jsx": {
+      "maxFnLines": 314
+    },
+    "packages/canvas/src/workspace/use-service-login.jsx": {
+      "maxFnLines": 263
+    },
+    "packages/canvas/src/workspace/use-workspace-bus-wiring.jsx": {
+      "effectHooks": 5,
+      "maxFnLines": 271
+    },
+    "packages/canvas/src/workspace/use-workspace-layout.jsx": {
+      "maxFnLines": 194
+    },
+    "packages/canvas/src/workspace/workspace-change-sheet.jsx": {
+      "maxFnLines": 146
+    },
+    "packages/canvas/src/workspace/workspace-left-nav.jsx": {
+      "maxFnLines": 198
+    },
+    "packages/canvas/src/workspace/workspace-right-pane.jsx": {
+      "maxFnLines": 217
+    },
+    "packages/canvas/src/workspace/workspace-shell.jsx": {
+      "maxFnLines": 210
+    },
+    "packages/mcp/src/init-project.mjs": {
+      "maxFnLines": 198
+    },
+    "packages/mcp/src/project-routing.mjs": {
+      "maxFnLines": 144
+    },
+    "packages/mcp/src/server.mjs": {
+      "lines": 620,
+      "maxFnLines": 334
+    },
+    "packages/mcp/src/stdio-transport.mjs": {
+      "maxFnLines": 145
+    },
+    "packages/mcp/src/tools/batch.mjs": {
+      "maxFnLines": 210
+    },
+    "packages/mcp/src/tools/board-plan.mjs": {
+      "lines": 791,
+      "maxFnLines": 293,
+      "maxParams": 6
+    },
+    "packages/mcp/src/tools/boards.mjs": {
+      "maxFnLines": 289,
+      "maxParams": 6
+    },
+    "packages/mcp/src/tools/feedback.mjs": {
+      "lines": 606
+    },
+    "packages/mcp/src/tools/get-state.mjs": {
+      "maxFnLines": 187
+    },
+    "packages/mcp/src/tools/remove-target.mjs": {
+      "maxParams": 5
+    },
+    "packages/mcp/src/tools/scenarios.mjs": {
+      "maxFnLines": 150
+    },
+    "packages/mcp/src/tools/services.mjs": {
+      "lines": 625
+    },
+    "packages/mcp/src/tools/status.mjs": {
+      "maxFnLines": 147
+    },
+    "packages/plugin/src/clipboard-helper.mjs": {
+      "maxParams": 5
+    },
+    "packages/plugin/src/main.mjs": {
+      "maxFnLines": 403
+    },
+    "packages/schema/src/bridge-messages.mjs": {
+      "lines": 789
+    },
+    "packages/schema/src/container.mjs": {
+      "lines": 669
+    },
+    "packages/schema/src/element-anchor.mjs": {
+      "maxFnLines": 144
+    },
+    "packages/schema/src/json.mjs": {
+      "maxParams": 5
+    },
+    "packages/schema/src/layout/avoidance.mjs": {
+      "maxFnLines": 194
+    },
+    "packages/schema/src/layout/placement.mjs": {
+      "maxFnLines": 194
+    },
+    "packages/schema/src/layout/scene-model.mjs": {
+      "maxFnLines": 412,
+      "maxParams": 6
+    },
+    "packages/schema/src/layout/section.mjs": {
+      "maxParams": 5
+    },
+    "packages/schema/src/layout/spatial-index.mjs": {
+      "maxParams": 9
+    },
+    "packages/schema/src/layout/tidy.mjs": {
+      "lines": 662,
+      "maxFnLines": 223
+    },
+    "packages/schema/src/live-budget.mjs": {
+      "maxParams": 9
+    },
+    "packages/schema/src/requirement-board.mjs": {
+      "lines": 623
+    },
+    "packages/schema/src/store.mjs": {
+      "maxParams": 6
+    },
+    "packages/schema/src/surface-model.mjs": {
+      "maxFnLines": 149
+    },
+    "packages/schema/src/ui-node-tree.mjs": {
+      "lines": 621
+    },
+    "packages/schema/src/validate-rules.mjs": {
+      "maxParams": 6
+    },
+    "packages/schema/src/validate-schema.mjs": {
+      "maxParams": 5
+    },
+    "packages/server/src/agent-launch-api.mjs": {
+      "maxFnLines": 470
+    },
+    "packages/server/src/agent-sessions-api.mjs": {
+      "maxFnLines": 351
+    },
+    "packages/server/src/agent-sessions-sync.mjs": {
+      "maxFnLines": 267
+    },
+    "packages/server/src/agent-sessions-view.mjs": {
+      "maxFnLines": 159
+    },
+    "packages/server/src/agent-sessions.mjs": {
+      "lines": 784
+    },
+    "packages/server/src/agents-bots-api.mjs": {
+      "maxFnLines": 218
+    },
+    "packages/server/src/agents.mjs": {
+      "maxFnLines": 340,
+      "maxParams": 5
+    },
+    "packages/server/src/ask-user.mjs": {
+      "maxFnLines": 208
+    },
+    "packages/server/src/board-snapshots.mjs": {
+      "maxFnLines": 195,
+      "maxParams": 6
+    },
+    "packages/server/src/bot-lifecycle.mjs": {
+      "maxFnLines": 149
+    },
+    "packages/server/src/bridge/anchor-replay.js": {
+      "maxFnLines": 483
+    },
+    "packages/server/src/bridge/anchors.js": {
+      "maxFnLines": 480
+    },
+    "packages/server/src/bridge/container.js": {
+      "maxFnLines": 541
+    },
+    "packages/server/src/bridge/gestures-zoom.js": {
+      "maxFnLines": 253
+    },
+    "packages/server/src/bridge/index.js": {
+      "maxFnLines": 159
+    },
+    "packages/server/src/bridge/link-anchors.js": {
+      "maxFnLines": 318
+    },
+    "packages/server/src/bridge/login-monitor.js": {
+      "maxFnLines": 182
+    },
+    "packages/server/src/bridge/measure.js": {
+      "maxFnLines": 437,
+      "maxParams": 6
+    },
+    "packages/server/src/bridge/messaging.js": {
+      "maxFnLines": 521
+    },
+    "packages/server/src/bridge/navigation.js": {
+      "lines": 673,
+      "maxFnLines": 665
+    },
+    "packages/server/src/bridge/nested.js": {
+      "maxFnLines": 424
+    },
+    "packages/server/src/bridge/replay-write-guard.js": {
+      "maxFnLines": 156
+    },
+    "packages/server/src/bridge/safe-area-css.js": {
+      "maxFnLines": 208
+    },
+    "packages/server/src/bridge/selection.js": {
+      "lines": 635,
+      "maxFnLines": 624
+    },
+    "packages/server/src/bridge/snapshot-styles.js": {
+      "maxFnLines": 151
+    },
+    "packages/server/src/bridge/snapshot.js": {
+      "maxFnLines": 439
+    },
+    "packages/server/src/bridge/status-sampler.js": {
+      "lines": 621,
+      "maxFnLines": 603,
+      "maxParams": 5
+    },
+    "packages/server/src/bridge/styles.js": {
+      "maxFnLines": 510
+    },
+    "packages/server/src/changes-delivery-retry.mjs": {
+      "maxFnLines": 566
+    },
+    "packages/server/src/changes-delivery-settle.mjs": {
+      "maxFnLines": 449
+    },
+    "packages/server/src/changes-delivery.mjs": {
+      "maxFnLines": 378
+    },
+    "packages/server/src/changes-drafts.mjs": {
+      "maxFnLines": 231
+    },
+    "packages/server/src/changes-http.mjs": {
+      "maxFnLines": 185
+    },
+    "packages/server/src/changes-mcp.mjs": {
+      "lines": 772,
+      "maxFnLines": 708
+    },
+    "packages/server/src/changes-prompt.mjs": {
+      "maxFnLines": 188
+    },
+    "packages/server/src/changes-sync.mjs": {
+      "maxFnLines": 193
+    },
+    "packages/server/src/changes.mjs": {
+      "lines": 661,
+      "maxFnLines": 218
+    },
+    "packages/server/src/cloud-config.mjs": {
+      "lines": 715,
+      "maxFnLines": 171
+    },
+    "packages/server/src/connect-proxy.mjs": {
+      "lines": 604,
+      "maxFnLines": 279
+    },
+    "packages/server/src/control.mjs": {
+      "maxFnLines": 143
+    },
+    "packages/server/src/docs-browser-engine.mjs": {
+      "lines": 787,
+      "maxFnLines": 459
+    },
+    "packages/server/src/edits-annotations.mjs": {
+      "maxFnLines": 222
+    },
+    "packages/server/src/edits-expand.mjs": {
+      "maxParams": 5
+    },
+    "packages/server/src/edits-groups.mjs": {
+      "maxParams": 6
+    },
+    "packages/server/src/edits.mjs": {
+      "lines": 790,
+      "maxFnLines": 262
+    },
+    "packages/server/src/frame-loader.mjs": {
+      "maxFnLines": 159
+    },
+    "packages/server/src/host-bots.mjs": {
+      "lines": 789,
+      "maxFnLines": 354
+    },
+    "packages/server/src/host-wakeup.mjs": {
+      "maxFnLines": 194
+    },
+    "packages/server/src/idb-companion-client.mjs": {
+      "lines": 686,
+      "maxFnLines": 331,
+      "maxParams": 6
+    },
+    "packages/server/src/identities.mjs": {
+      "maxFnLines": 309
+    },
+    "packages/server/src/layout-guard.mjs": {
+      "lines": 604,
+      "maxFnLines": 340
+    },
+    "packages/server/src/mcp-fastpath.mjs": {
+      "lines": 697,
+      "maxFnLines": 146,
+      "maxParams": 5
+    },
+    "packages/server/src/miniapp-runtime.mjs": {
+      "lines": 640,
+      "maxFnLines": 291
+    },
+    "packages/server/src/mock-engine.mjs": {
+      "lines": 659
+    },
+    "packages/server/src/mock-gateway.mjs": {
+      "maxFnLines": 198
+    },
+    "packages/server/src/native-live-device.mjs": {
+      "maxFnLines": 334
+    },
+    "packages/server/src/native-live-session.mjs": {
+      "maxFnLines": 409
+    },
+    "packages/server/src/orca-direct-queue.mjs": {
+      "maxFnLines": 202
+    },
+    "packages/server/src/orca-direct.mjs": {
+      "lines": 733,
+      "maxFnLines": 614
+    },
+    "packages/server/src/orca-launch.mjs": {
+      "lines": 654,
+      "maxFnLines": 327
+    },
+    "packages/server/src/orca-workspace.mjs": {
+      "lines": 795
+    },
+    "packages/server/src/presence.mjs": {
+      "lines": 635,
+      "maxFnLines": 265,
+      "maxParams": 5
+    },
+    "packages/server/src/project-route-collab-handlers.mjs": {
+      "maxFnLines": 202
+    },
+    "packages/server/src/project-route-core-handlers.mjs": {
+      "maxFnLines": 245
+    },
+    "packages/server/src/project.mjs": {
+      "maxFnLines": 183,
+      "maxParams": 7
+    },
+    "packages/server/src/proxy-auth-state.mjs": {
+      "maxParams": 5
+    },
+    "packages/server/src/proxy-board-context.mjs": {
+      "maxParams": 6
+    },
+    "packages/server/src/proxy-html-inject.mjs": {
+      "maxParams": 5
+    },
+    "packages/server/src/proxy-scenarios.mjs": {
+      "lines": 688,
+      "maxParams": 5
+    },
+    "packages/server/src/proxy.mjs": {
+      "imports": 21,
+      "lines": 724,
+      "maxFnLines": 241,
+      "maxParams": 8
+    },
+    "packages/server/src/public-admin-page.mjs": {
+      "maxFnLines": 465
+    },
+    "packages/server/src/public-admin.mjs": {
+      "lines": 673,
+      "maxFnLines": 370
+    },
+    "packages/server/src/public-auth.mjs": {
+      "lines": 781,
+      "maxFnLines": 215
+    },
+    "packages/server/src/public-sync.mjs": {
+      "maxFnLines": 164
+    },
+    "packages/server/src/review-media.mjs": {
+      "lines": 677,
+      "maxFnLines": 374
+    },
+    "packages/server/src/runtime-state-engine.mjs": {
+      "lines": 698,
+      "maxFnLines": 653
+    },
+    "packages/server/src/safe-area-rewrite.mjs": {
+      "maxParams": 6
+    },
+    "packages/server/src/safe-fetch.mjs": {
+      "lines": 743,
+      "maxFnLines": 177
+    },
+    "packages/server/src/scenarios-api.mjs": {
+      "maxFnLines": 382
+    },
+    "packages/server/src/server-events.mjs": {
+      "maxFnLines": 221
+    },
+    "packages/server/src/server-project-routes.mjs": {
+      "maxParams": 5
+    },
+    "packages/server/src/server-registry.mjs": {
+      "imports": 24,
+      "maxFnLines": 354
+    },
+    "packages/server/src/server-surfaces-routes.mjs": {
+      "lines": 679,
+      "maxFnLines": 402
+    },
+    "packages/server/src/server.mjs": {
+      "imports": 34,
+      "lines": 706,
+      "maxFnLines": 556
+    },
+    "packages/server/src/sqlite-ledger.mjs": {
+      "lines": 746
+    },
+    "packages/server/src/static-upstream.mjs": {
+      "lines": 738,
+      "maxFnLines": 156,
+      "maxParams": 6
+    },
+    "packages/server/src/surface-capture.mjs": {
+      "lines": 752,
+      "maxFnLines": 150
+    },
+    "packages/server/src/surface-doctor-plans.mjs": {
+      "lines": 609,
+      "maxParams": 6
+    },
+    "packages/server/src/surface-doctor.mjs": {
+      "lines": 771,
+      "maxFnLines": 352
+    },
+    "packages/server/src/voice-browser-stt.mjs": {
+      "lines": 725,
+      "maxFnLines": 384
+    },
+    "packages/server/src/voice-config.mjs": {
+      "lines": 635
+    },
+    "packages/server/src/voice-local-asr.mjs": {
+      "lines": 791,
+      "maxFnLines": 321
+    },
+    "packages/server/src/voice-local-polish.mjs": {
+      "lines": 788,
+      "maxFnLines": 225
+    },
+    "packages/server/src/voice-runtime-manager.mjs": {
+      "lines": 652,
+      "maxFnLines": 234,
+      "maxParams": 5
+    },
+    "packages/server/src/voice-summarize.mjs": {
+      "lines": 780,
+      "maxFnLines": 211
+    },
+    "packages/server/src/wakeup-message.mjs": {
+      "lines": 762,
+      "maxFnLines": 155
+    },
+    "packages/server/src/ws-server-codec.mjs": {
+      "maxFnLines": 198
+    }
+  }
+}
