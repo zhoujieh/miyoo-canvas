@@ -241,3 +241,65 @@ test('[业务] ServiceLoginFooter 含无障碍隐藏 label 并保存后收起；
   }));
   assert.match(bpHtml, /class="ui-panel-grid-span-2"[^>]*data-testid="board-login-service"|data-testid="board-login-service"[^>]*class="ui-panel-grid-span-2"/);
 });
+
+test('[业务] ServiceLoginModal：顶栏仅保留新标签与关闭按钮，公网评审底栏仅保留完成刷新按钮', async () => {
+  const React = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const res = await buildAndStop({
+    absWorkingDir: canvasRoot,
+    entryPoints: ['src/workspace/service-login-modal.jsx'],
+    bundle: true, write: false, format: 'esm', platform: 'node', jsx: 'automatic',
+    plugins: [createControlsStubPlugin('stub-modal-dedupe'), createNodeBundlePlugin({ shimReactDom: true })],
+    loader: { '.jsx': 'jsx', '.css': 'empty', '.svg': 'dataurl' },
+  });
+  const mod = await import(`data:text/javascript;base64,${Buffer.from(res.outputFiles[0].text, 'utf8').toString('base64')}`);
+  const service = {
+    id: 'cfg',
+    label: '测试服务',
+    proxy: true,
+    proxyOrigin: 'http://cfg.demo.miyoo.localhost:47699',
+    loginPath: '/login',
+    visitorAuthCapable: true,
+  };
+  const findAll = (node, pred, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    if (Array.isArray(node)) { for (const c of node) findAll(c, pred, out); return out; }
+    if (pred(node)) out.push(node);
+    findAll(node.props?.header, pred, out);
+    findAll(node.props?.actions, pred, out);
+    return findAll(node.props?.children, pred, out);
+  };
+  const internals = React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+  const runner = createHookRunner();
+  const renderModal = props => {
+    runner.resetCursor();
+    const prev = internals.H;
+    internals.H = runner.dispatcher;
+    try { return mod.ServiceLoginModal(props); } finally { internals.H = prev; }
+  };
+
+  for (const isPublicReview of [false, true]) {
+    const tree = renderModal({
+      service,
+      isPublicReview,
+      onSaveLoginConfig: isPublicReview ? null : async () => ({ ok: true }),
+    });
+    const header = findAll(tree, el => el.props && 'actions' in el.props)[0];
+    const headerActionIds = findAll(header.props.actions, el => el.props?.['data-testid']).map(el => el.props['data-testid']);
+    assert.deepEqual(headerActionIds, ['service-login-open-tab', 'service-login-close']);
+  }
+
+  const publicHtml = renderToStaticMarkup(React.createElement(mod.ServiceLoginModal, {
+    service,
+    isPublicReview: true,
+    onSaveLoginConfig: null,
+  }));
+  assert.doesNotMatch(publicHtml, /service-login-done-refresh/);
+  assert.doesNotMatch(publicHtml, /service-login-refresh/);
+  assert.match(publicHtml, /service-login-open-tab/);
+  assert.match(publicHtml, /service-login-close/);
+  assert.match(publicHtml, /service-login-footer-refresh/);
+  assert.doesNotMatch(publicHtml, /service-login-settings-toggle/);
+  assert.doesNotMatch(publicHtml, /service-login-remember-banner/);
+  assert.doesNotMatch(publicHtml, /service-login-settings-form/);
+});

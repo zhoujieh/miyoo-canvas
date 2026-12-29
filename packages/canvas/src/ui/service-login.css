@@ -84,6 +84,9 @@
   gap: var(--spacing-sm);
   flex-wrap: wrap;
 }
+.service-login-footer-row[data-align="end"] {
+  justify-content: flex-end;
+}
 .service-login-settings-toggle {
   margin-inline-start: calc(-1 * var(--spacing-sm));
   padding-inline: var(--spacing-sm);
