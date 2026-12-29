@@ -50,7 +50,7 @@ function ServiceConnectionMenu({ open, setOpen, connected, onReload }) {
       padding={1.5}
       isOpen={open}
       onOpenChange={setOpen}
-      content={open && (
+      content={(
         <VStack gap={1} className="workspace-status-popover" data-testid="workspace-connection-popover">
           <HStack align="center" justify="between" gap={1} className="workspace-status-popover-head">
             <HStack align="center" gap={1} className="workspace-status-popover-title-wrap">
@@ -121,7 +121,7 @@ function AgentConnectionMenu({ open, setOpen, list, activeCount }) {
       padding={1.5}
       isOpen={open}
       onOpenChange={setOpen}
-      content={open && (
+      content={(
         <VStack gap={1} className="workspace-status-popover" data-testid="workspace-connection-popover">
           <HStack align="center" justify="between" gap={1} className="workspace-status-popover-head">
             <span className="workspace-status-popover-group-label">已连接 Agent</span>
