@@ -155,6 +155,11 @@ async function loadStatefulPickerModule() {
           contents: `
             const H = () => globalThis.__FAKE_PICKER_HOOKS__;
             export const useState = (...a) => H().useState(...a);
+            export const useReducer = (reducer, initArg, init) => {
+              const [state, setState] = H().useState(() => (typeof init === 'function' ? init(initArg) : initArg));
+              const dispatch = action => setState(prev => reducer(prev, action));
+              return [state, dispatch];
+            };
             export const useRef = (...a) => H().useRef(...a);
             export const useMemo = (...a) => H().useMemo(...a);
             export const useCallback = (...a) => H().useCallback(...a);
@@ -171,7 +176,7 @@ async function loadStatefulPickerModule() {
               type,
               props: { ...(props || {}), children: children.length <= 1 ? children[0] : children },
             });
-            export default { createElement, Fragment, useState, useRef, useMemo, useCallback, useEffect, useLayoutEffect, useSyncExternalStore, createContext, useContext, forwardRef, memo };
+            export default { createElement, Fragment, useState, useReducer, useRef, useMemo, useCallback, useEffect, useLayoutEffect, useSyncExternalStore, createContext, useContext, forwardRef, memo };
           `,
           loader: 'js',
         }));

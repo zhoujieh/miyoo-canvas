@@ -1,10 +1,11 @@
+// @ts-check
 import React from 'react';
-import { InspectorPanel } from '../inspector/inspector-panel';
-import { DraftRefresh, StyleInspector } from '../inspector/style-inspector';
-import { BoardProperties } from '../board/board-properties';
-import { BoardScenarioSection } from '../board/board-scenario-section';
-import { BatchBoardProperties } from '../board/batch-board-properties';
-import { GroupProperties } from '../board/group-properties';
+import { InspectorPanel as RawInspectorPanel } from '../inspector/inspector-panel';
+import { DraftRefresh as RawDraftRefresh, StyleInspector as RawStyleInspector } from '../inspector/style-inspector';
+import { BoardProperties as RawBoardProperties } from '../board/board-properties';
+import { BoardScenarioSection as RawBoardScenarioSection } from '../board/board-scenario-section';
+import { BatchBoardProperties as RawBatchBoardProperties } from '../board/batch-board-properties';
+import { GroupProperties as RawGroupProperties } from '../board/group-properties';
 import {
   createSectionId,
   nextSectionTitle,
@@ -15,8 +16,17 @@ import {
   sectionContentBounds,
 } from '../canvas/section-model.mjs';
 
+const InspectorPanel = /** @type {import('react').ComponentType<any>} */ (RawInspectorPanel);
+const DraftRefresh = /** @type {import('react').ComponentType<any>} */ (RawDraftRefresh);
+const StyleInspector = /** @type {import('react').ComponentType<any>} */ (RawStyleInspector);
+const BoardProperties = /** @type {import('react').ComponentType<any>} */ (RawBoardProperties);
+const BoardScenarioSection = /** @type {import('react').ComponentType<any>} */ (RawBoardScenarioSection);
+const BatchBoardProperties = /** @type {import('react').ComponentType<any>} */ (RawBatchBoardProperties);
+const GroupProperties = /** @type {import('react').ComponentType<any>} */ (RawGroupProperties);
+
 /**
  * 渲染右侧检查器内容：样式检查器 / 批量画板属性 / 分组（Section）属性 / 单画板属性。
+ * @param {any} props
  */
 export function WorkspaceInspector({
   mode,
@@ -34,15 +44,6 @@ export function WorkspaceInspector({
   board,
   sectionItem,
   titleFocusRequest,
-  changeItems,
-  mergedAgents,
-  inspectorTargetAgent,
-  inspectorNeedsAgentPick,
-  canCreateSession,
-  directLaunchContext,
-  onSelectTargetAgent,
-  onDirectDispatch,
-  onDirectLaunch,
   expandBoard,
   canEditCanvas = true,
   canManageScenarios = true,
@@ -115,16 +116,17 @@ export function WorkspaceInspector({
 
 /**
  * 工作区级分组创建辅助（供左侧场景栏 `+` 按钮与批量属性面板复用）。
+ * @public
+ * @param {{ data: any, model: any, history: any, boardIds?: string[], parentSceneId?: string | null, onSelect?: ((id: string, user: boolean) => void) | null }} params
  */
-/** @public */
 export async function createWorkspaceGroup({ data, model, history, boardIds = [], parentSceneId = null, onSelect }) {
   if (history.pending || !data?.canvas) return null;
-  const plan = resolveGroupCreationPlan({
+  const plan = resolveGroupCreationPlan(/** @type {any} */ ({
     boardIds,
     model,
     activeSceneId: parentSceneId,
     source: 'select',
-  });
+  }));
   if (!plan.ok) {
     history.report?.({ ok: false, diagnostics: [{ level: 'error', message: plan.message }] });
     return null;
@@ -135,7 +137,7 @@ export async function createWorkspaceGroup({ data, model, history, boardIds = []
   }
   const id = createSectionId(taken, 'section');
   const title = nextSectionTitle(data.canvas.groups ?? []);
-  const boards = plan.boardIds.map(bid => model.boards.get(bid)).filter(Boolean);
+  const boards = (plan.boardIds ?? []).map((/** @type {string} */ bid) => model.boards.get(bid)).filter(Boolean);
   let frame;
   if (boards.length) {
     frame = sectionContentBounds(boards);

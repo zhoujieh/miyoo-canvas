@@ -1,3 +1,4 @@
+// @ts-check
 import { isAppContainerActive, isAppHost } from '@miyoo/schema/container';
 import { resolveTabIcon } from '../ui/icon-names.mjs';
 
@@ -7,7 +8,7 @@ export const MAX_STACK_DEPTH = 8;
 export const MAX_MOUNTED_LAYERS = 3;
 export const TAB_BAR_HEIGHT = 49;
 
-export function tabBarTotalHeight(device) {
+export function tabBarTotalHeight(/** @type {any} */ device) {
   const bottom = Number.isFinite(device?.bottom) && device.bottom > 0 ? device.bottom : 0;
   return TAB_BAR_HEIGHT + bottom;
 }
@@ -16,20 +17,20 @@ let nextLayerSeq = 1;
 const createLayerId = () => 'layer-' + (nextLayerSeq++);
 
 // 服务的容器适配器声明了「App」时，画板就是一个 App 容器（match: 'explicit-app' 时仅对显式声明 app-ios/app-android 的画板生效）；画板上显式写 host: browser 可关闭。
-export function isAdapterApp(board, source) {
+export function isAdapterApp(/** @type {any} */ board, /** @type {any} */ source) {
   return isAppContainerActive(source?.container, board?.context);
 }
 
 // App 容器默认全屏，状态栏与底部横条透明叠在页面上；显式设置 context.host: browser 可关闭。
-export function isAdapterDriven(board, source) {
+export function isAdapterDriven(/** @type {any} */ board, /** @type {any} */ source) {
   return Boolean(isAdapterApp(board, source) && isAppDevice(board?.device));
 }
 
-export function isAppDevice(device) {
+export function isAppDevice(/** @type {any} */ device) {
   return Boolean(device && !device.isPc && (device.kind === 'phone' || device.kind === 'tablet'));
 }
 
-export function isValidTabPath(value) {
+export function isValidTabPath(/** @type {any} */ value) {
   if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//')) return false;
   if (/[\s\u0000-\u001f\u007f\\]/.test(value)) return false;
   try {
@@ -40,7 +41,7 @@ export function isValidTabPath(value) {
   }
 }
 
-export function normalizeTabBar(rawTabBar) {
+export function normalizeTabBar(/** @type {any} */ rawTabBar) {
   if (!rawTabBar || typeof rawTabBar !== 'object' || Array.isArray(rawTabBar)) return null;
   if (!Array.isArray(rawTabBar.items) || rawTabBar.items.length < 2 || rawTabBar.items.length > 5) return null;
 
@@ -68,7 +69,7 @@ export function normalizeTabBar(rawTabBar) {
   let activeIndex = 0;
   let activeMissing = false;
   if (!hasDuplicateIds && typeof rawTabBar.active === 'string' && rawTabBar.active) {
-    const idx = items.findIndex(item => item.id === rawTabBar.active);
+    const idx = items.findIndex((/** @type {any} */ item) => item.id === rawTabBar.active);
     if (idx >= 0) activeIndex = idx;
     else activeMissing = true;
   }
@@ -82,7 +83,7 @@ export function normalizeTabBar(rawTabBar) {
   };
 }
 
-export function isAppTabBarActive(board, source) {
+export function isAppTabBarActive(/** @type {any} */ board, /** @type {any} */ source) {
   return Boolean(
     (isAppHost(board?.context?.host) || isAdapterApp(board, source)) &&
     isAppDevice(board?.device) &&
@@ -91,7 +92,7 @@ export function isAppTabBarActive(board, source) {
   );
 }
 
-export function isStackActive(board, source) {
+export function isStackActive(/** @type {any} */ board, /** @type {any} */ source) {
   return Boolean(
     (isAppHost(board?.context?.host) || isAdapterApp(board, source)) &&
     isAppDevice(board?.device) &&
@@ -100,7 +101,7 @@ export function isStackActive(board, source) {
   );
 }
 
-export function applySourceTheme(targetUrl, source) {
+export function applySourceTheme(/** @type {any} */ targetUrl, /** @type {any} */ source) {
   if (!targetUrl) return null;
   try {
     const parsed = new URL(targetUrl);
@@ -113,7 +114,7 @@ export function applySourceTheme(targetUrl, source) {
   }
 }
 
-export function resolveTabUrl(tabPath, source) {
+export function resolveTabUrl(/** @type {any} */ tabPath, /** @type {any} */ source) {
   if (!isValidTabPath(tabPath) || !source?.url) return null;
   try {
     const base = new URL(source.url);
@@ -125,12 +126,12 @@ export function resolveTabUrl(tabPath, source) {
   }
 }
 
-function tabBarSignature(tabBar) {
+function tabBarSignature(/** @type {any} */ tabBar) {
   if (!tabBar) return '';
-  return JSON.stringify({ active: tabBar.activeId, items: tabBar.items.map(item => [item.id, item.path ?? null]) });
+  return JSON.stringify({ active: tabBar.activeId, items: tabBar.items.map((/** @type {any} */ item) => [item.id, item.path ?? null]) });
 }
 
-export function createStackState(baseUrl, tabBar, options = {}) {
+export function createStackState(/** @type {any} */ baseUrl, /** @type {any} */ tabBar, /** @type {any} */ options = {}) {
   return {
     baseUrl,
     activeTabId: tabBar?.activeId ?? null,
@@ -146,7 +147,7 @@ export function createStackState(baseUrl, tabBar, options = {}) {
   };
 }
 
-export function syncStackConfig(state, { baseUrl, tabBar, stackActive }) {
+export function syncStackConfig(/** @type {any} */ state, /** @type {any} */ { baseUrl, tabBar, stackActive }) {
   if (!state || state.baseUrl !== baseUrl) {
     return createStackState(baseUrl, tabBar, { stackActive });
   }
@@ -188,7 +189,7 @@ export function syncStackConfig(state, { baseUrl, tabBar, stackActive }) {
   };
 }
 
-export function pushStackLayer(state, { url, route = null, source = null, presentation = 'push', maxDepth = MAX_STACK_DEPTH, maxMounted = MAX_MOUNTED_LAYERS }) {
+export function pushStackLayer(/** @type {any} */ state, /** @type {any} */ { url, route = null, source = null, presentation = 'push', maxDepth = MAX_STACK_DEPTH, maxMounted = MAX_MOUNTED_LAYERS }) {
   if (!state || !state.stackActive || typeof url !== 'string' || !url) return state;
   if (state.layers.length >= maxDepth) {
     if (state.stackNotice === '已达栈深上限，已拒绝压栈') return state;
@@ -207,7 +208,7 @@ export function pushStackLayer(state, { url, route = null, source = null, presen
   };
 }
 
-export function popStackLayer(state, { maxMounted = MAX_MOUNTED_LAYERS } = {}) {
+export function popStackLayer(/** @type {any} */ state, /** @type {any} */ { maxMounted = MAX_MOUNTED_LAYERS } = {}) {
   if (!state || state.layers.length <= 1) return state;
   const top = state.layers[state.layers.length - 1];
   const nextLayers = state.layers.slice(0, -1);
@@ -224,7 +225,7 @@ export function popStackLayer(state, { maxMounted = MAX_MOUNTED_LAYERS } = {}) {
   };
 }
 
-export function switchStackTab(state, item, source) {
+export function switchStackTab(/** @type {any} */ state, /** @type {any} */ item, /** @type {any} */ source) {
   if (!state) return state;
   const url = resolveTabUrl(item?.path, source);
   if (!url) {
@@ -243,16 +244,16 @@ export function switchStackTab(state, item, source) {
   };
 }
 
-export function markStackUnloaded(state) {
+export function markStackUnloaded(/** @type {any} */ state) {
   if (!state) return state;
   const nextMin = Math.max(0, state.layers.length - 1);
-  const needsCleanLayers = state.layers.some(layer => layer.animateEnter);
+  const needsCleanLayers = state.layers.some((/** @type {any} */ layer) => layer.animateEnter);
   if (state.unloaded && state.minMountedIndex === nextMin && !state.stackNotice && !state.exitingLayer && !needsCleanLayers) {
     return state;
   }
   return {
     ...state,
-    layers: needsCleanLayers ? state.layers.map(layer => (layer.animateEnter ? { ...layer, animateEnter: false } : layer)) : state.layers,
+    layers: needsCleanLayers ? state.layers.map((/** @type {any} */ layer) => (layer.animateEnter ? { ...layer, animateEnter: false } : layer)) : state.layers,
     minMountedIndex: nextMin,
     exitingLayer: null,
     stackNotice: null,
@@ -260,7 +261,7 @@ export function markStackUnloaded(state) {
   };
 }
 
-export function clearExitingLayer(state) {
+export function clearExitingLayer(/** @type {any} */ state) {
   if (!state?.exitingLayer) return state;
   return { ...state, exitingLayer: null };
 }

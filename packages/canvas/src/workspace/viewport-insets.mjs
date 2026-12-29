@@ -1,5 +1,12 @@
+// @ts-check
 export const viewportObstacle = '[data-viewport-edge]';
 
+/**
+ * @typedef {{ left: number, top: number, right: number, bottom: number }} ViewportBox
+ * @param {ViewportBox} plane
+ * @param {Array<{ edge: string | undefined, rect: ViewportBox }>} obstacles
+ * @param {ViewportBox} [screen]
+ */
 export function visibleViewport(plane, obstacles, screen = plane) {
   const clipped = {
     left: Math.max(plane.left, screen.left), top: Math.max(plane.top, screen.top),
@@ -19,13 +26,15 @@ export function visibleViewport(plane, obstacles, screen = plane) {
   return bounds;
 }
 
+/** @param {Element} plane */
 export function measureViewport(plane) {
   const rect = plane.getBoundingClientRect();
   const panels = plane.closest('.workspace')?.querySelectorAll(viewportObstacle) ?? [];
   const obstacles = Array.from(panels).flatMap(panel => panel.closest('[hidden], [inert]') ||
-    getComputedStyle(panel).visibility !== 'visible' ? [] : [{ edge: panel.dataset.viewportEdge, rect: panel.getBoundingClientRect() }]);
+    getComputedStyle(panel).visibility !== 'visible' ? [] : [{ edge: /** @type {HTMLElement} */ (panel).dataset.viewportEdge, rect: panel.getBoundingClientRect() }]);
   const screen = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
   const bounds = visibleViewport(rect, obstacles, screen);
+  /** @param {ViewportBox} box */
   const relative = box => ({ left: box.left - rect.left, right: box.right - rect.left,
     top: box.top - rect.top, bottom: box.bottom - rect.top });
   return { rect, bounds, local: relative(bounds), full: relative(visibleViewport(rect, [], screen)) };

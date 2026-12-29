@@ -2,7 +2,7 @@
   "extends": "../../tsconfig.browser.json",
   "compilerOptions": {
     "composite": true,
-    "checkJs": false,
+    "checkJs": true,
     "jsx": "react-jsx",
     "rootDir": "src",
     "outDir": "../../.artifacts/types/canvas",

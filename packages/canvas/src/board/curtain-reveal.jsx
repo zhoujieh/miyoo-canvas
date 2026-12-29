@@ -1,3 +1,4 @@
+// @ts-check
 import React, { useEffect, useReducer, useRef } from 'react';
 import { Button, Text } from '../ui/controls';
 import { Glyph } from '../ui/icons';
@@ -15,17 +16,19 @@ import {
 /**
  * 驱动单个画板的幕布式揭幕生命周期（placeholder → url 静默挂载、首次 502/404 600ms 重试 1 次、220ms 淡出揭幕）。
  */
-export function useCurtainReveal({ board, frameStatus = null, loadError = null, onSilentRetry = null }) {
+export function useCurtainReveal(/** @type {any} */ { board, frameStatus = null, loadError = null, onSilentRetry = null }) {
   const reduced = Boolean(useReducedMotion());
   const [state, dispatch] = useReducer(reduceCurtainReveal, board, createCurtainRevealState);
   const retryCbRef = useRef(onSilentRetry);
   retryCbRef.current = onSilentRetry;
 
+  const boardRef = useRef(board);
+  boardRef.current = board;
   const sourceKind = board?.source?.kind ?? 'placeholder';
   const agentStatus = board?.['x-agent-status'] ?? null;
 
   useEffect(() => {
-    dispatch({ type: 'SYNC_BOARD', board });
+    dispatch({ type: 'SYNC_BOARD', board: boardRef.current });
   }, [board?.id, sourceKind, agentStatus]);
 
   useEffect(() => {
@@ -60,7 +63,7 @@ export function useCurtainReveal({ board, frameStatus = null, loadError = null, 
 /**
  * 覆盖在真实 iframe 顶层的骨架脉冲幕布：加载期保持完全不透明，真页就绪后 220ms 平滑淡出揭幕。
  */
-export function BoardCurtainOverlay({ phase }) {
+export function BoardCurtainOverlay(/** @type {any} */ { phase }) {
   const reduced = Boolean(useReducedMotion());
   if (!shouldShowCurtainOverlay(phase)) return null;
   const revealing = phase === CURTAIN_PHASES.REVEALING;
@@ -73,7 +76,7 @@ export function BoardCurtainOverlay({ phase }) {
       aria-hidden={revealing || undefined}
       initial={false}
       animate={{ opacity: revealing ? 0 : 1 }}
-      transition={{ duration, ease: MOTION_EASE.out }}
+      transition={{ duration, ease: /** @type {any} */ (MOTION_EASE.out) }}
     >
       <AgentBoardSkeleton />
     </motion.div>
@@ -84,9 +87,12 @@ export function BoardCurtainOverlay({ phase }) {
  * 僵尸 building 中断恢复态轻提示层（对接 #226 `x-agent-status: 'interrupted'`）：
  * 不再永久转圈，提供一键「继续生成」唤醒当前场景热会话补完。
  */
-export function BoardInterruptedOverlay({ board, isPublicReview = false, resuming = false, onResume = null }) {
+export function BoardInterruptedOverlay(/** @type {any} */ { board, isPublicReview = false, resuming = false, onResume = null }) {
   const meta = board?.['x-agent-interrupted'] ?? null;
   const canResume = !isPublicReview && typeof onResume === 'function' && meta?.resumable !== false;
+  const AnyGlyph = /** @type {any} */ (Glyph);
+  const AnyText = /** @type {any} */ (Text);
+  const AnyButton = /** @type {any} */ (Button);
   return (
     <section
       className="board-interrupted-overlay"
@@ -95,27 +101,27 @@ export function BoardInterruptedOverlay({ board, isPublicReview = false, resumin
       aria-label={`${board?.title || '画板'} 生成已中断`}
     >
       <span className="board-interrupted-icon" aria-hidden="true">
-        <Glyph name="RotateCcw" size={18} />
+        <AnyGlyph name="RotateCcw" size={18} />
       </span>
-      <Text weight="semibold" size="sm">生成已中断</Text>
-      <Text type="caption" color="secondary" className="board-interrupted-desc">
+      <AnyText weight="semibold" size="sm">生成已中断</AnyText>
+      <AnyText type="caption" color="secondary" className="board-interrupted-desc">
         上次会话提前结束，画板尚未完成点亮
-      </Text>
+      </AnyText>
       {canResume && (
-        <Button
+        <AnyButton
           size="sm"
           variant="primary"
           className="nodrag"
           data-testid="board-resume-building"
           isLoading={resuming}
-          onPointerDown={event => event.stopPropagation()}
-          onClick={event => {
+          onPointerDown={(/** @type {any} */ event) => event.stopPropagation()}
+          onClick={(/** @type {any} */ event) => {
             event.stopPropagation();
             void onResume(board);
           }}
         >
           继续生成
-        </Button>
+        </AnyButton>
       )}
     </section>
   );

@@ -1,3 +1,4 @@
+// @ts-check
 import React, { useCallback, useState } from 'react';
 import { agentDisplayColor, assignAgentColors } from './agent-palette.mjs';
 import { formatAgentSessionLabels, resolveAgentBrand } from './agent-target.mjs';
@@ -10,13 +11,13 @@ import {
 
 export { deriveAgentCursors, deriveCursorTargetKey, noAgents };
 
-export const agentAction = agent => agent.label || actionText[agent.action] || actionText.editing;
+export const agentAction = (/** @type {any} */ agent) => agent.label || actionText[agent.action] || actionText.editing;
 
 export function useAgentPresence() {
   const [agents, setAgents] = useState(noAgents);
   const [connectedAgents, setConnectedAgents] = useState(noAgents);
-  const receivePresence = useCallback(event => setAgents(previous => assignAgentColors(readPresence(event.data), previous)), []);
-  const receiveAgents = useCallback(event => setConnectedAgents(previous => assignAgentColors(readPresence(event.data), previous)), []);
+  const receivePresence = useCallback((/** @type {any} */ event) => setAgents(previous => assignAgentColors(readPresence(event.data), previous)), []);
+  const receiveAgents = useCallback((/** @type {any} */ event) => setConnectedAgents(previous => assignAgentColors(readPresence(event.data), previous)), []);
   const resetPresence = useCallback(() => {
     setAgents(noAgents);
     setConnectedAgents(noAgents);
@@ -24,7 +25,7 @@ export function useAgentPresence() {
   return { agents, connectedAgents, receivePresence, receiveAgents, resetPresence };
 }
 
-export function readPresence(data) {
+export function readPresence(/** @type {any} */ data) {
   try {
     const { agents } = JSON.parse(data);
     return Array.isArray(agents) ? agents : noAgents;
@@ -33,7 +34,7 @@ export function readPresence(data) {
   }
 }
 
-export function cursorWorldPoint(agent, scene, board) {
+export function cursorWorldPoint(/** @type {any} */ agent, /** @type {any} */ scene, /** @type {any} */ board) {
   if (!agentInScene(agent, scene)) return;
   if (agent.boardId) {
     if (!board) return;
@@ -42,7 +43,7 @@ export function cursorWorldPoint(agent, scene, board) {
   if (Number.isFinite(agent.x) && Number.isFinite(agent.y)) return [agent.x, agent.y];
 }
 
-function stripTargetLocatorFields(agent) {
+function stripTargetLocatorFields(/** @type {any} */ agent) {
   if (!agent || typeof agent !== 'object') return {};
   const {
     boardId: _boardId,
@@ -59,17 +60,17 @@ function stripTargetLocatorFields(agent) {
   return sessionFields;
 }
 
-export function agentInScene(agent, scene) {
+export function agentInScene(/** @type {any} */ agent, /** @type {any} */ scene) {
   if (!scene) return false;
   if (Array.isArray(agent.targets) && agent.targets.length > 0) {
     const base = stripTargetLocatorFields(agent);
-    return agent.targets.some(target => target && agentInScene({ ...base, ...target }, scene));
+    return agent.targets.some((/** @type {any} */ target) => target && agentInScene({ ...base, ...target }, scene));
   }
   if (agent.boardId && Array.isArray(scene.boards)) {
-    return scene.boards.some(board => board.id === agent.boardId);
+    return scene.boards.some((/** @type {any} */ board) => board.id === agent.boardId);
   }
   if (!agent.sceneId || agent.sceneId === scene.id) return true;
-  return Array.isArray(scene.boards) && scene.boards.some(board => board.id === agent.sceneId);
+  return Array.isArray(scene.boards) && scene.boards.some((/** @type {any} */ board) => board.id === agent.sceneId);
 }
 
 /**
@@ -127,7 +128,7 @@ export function expandAgentCursorTargets(agents = noAgents) {
 
 const WORKING_CURSOR_ACTIONS = new Set(['thinking', 'editing', 'generating', 'queued']);
 
-export function resolveElementWorldBox({ rect, viewport, board, plane = null, contentNode = null, borderRadius } = {}) {
+export function resolveElementWorldBox(/** @type {any} */ { rect, viewport, board, plane = null, contentNode = null, borderRadius } = {}) {
   if (!rect || !viewport || !(viewport.w > 0) || !(viewport.h > 0)) return null;
   let box = null;
   let radiusScale = board ? board.w / viewport.w : 1;
@@ -175,7 +176,7 @@ export function resolveElementWorldBox({ rect, viewport, board, plane = null, co
   return scaledRadius !== undefined ? { x: x1, y: y1, w, h, borderRadius: scaledRadius } : { x: x1, y: y1, w, h };
 }
 
-export function resolveAgentCursorPosition({ agent, scene, board, elementBox = null } = {}) {
+export function resolveAgentCursorPosition(/** @type {any} */ { agent, scene, board, elementBox = null } = {}) {
   if (!agent || !agentInScene(agent, scene)) return undefined;
   if (elementBox && Number.isFinite(elementBox.x) && Number.isFinite(elementBox.y)) {
     const rawX = elementBox.x + Math.max(0, elementBox.w ?? 0) * 0.82;
@@ -207,12 +208,12 @@ export function resolveAgentCursorPosition({ agent, scene, board, elementBox = n
   return cursorWorldPoint(agent, scene, board);
 }
 
-function activeActionOnBoard(agent, boardId) {
+function activeActionOnBoard(/** @type {any} */ agent, /** @type {any} */ boardId) {
   if (!agent) return null;
   if (Array.isArray(agent.targets) && agent.targets.length > 0) {
-    const matched = agent.targets.filter(t => t && t.boardId === boardId && (t.action ?? agent.action) !== 'idle');
+    const matched = agent.targets.filter((/** @type {any} */ t) => t && t.boardId === boardId && (t.action ?? agent.action) !== 'idle');
     if (matched.length) {
-      const working = matched.find(t => (t.action ?? agent.action) !== 'done') ?? matched[0];
+      const working = matched.find((/** @type {any} */ t) => (t.action ?? agent.action) !== 'done') ?? matched[0];
       return working.action ?? agent.action;
     }
     return null;
@@ -261,7 +262,7 @@ export function collectActiveGlowBoardIds(agents = noAgents, changeBatches = noA
   return [...boardIds];
 }
 
-export function boardWork(board, agents = noAgents, changeBatches = noAgents) {
+export function boardWork(/** @type {any} */ board, agents = noAgents, changeBatches = noAgents) {
   const list = Array.isArray(agents) ? agents : noAgents;
   const activeRaw = list.filter(agent => activeActionOnBoard(agent, board.id) !== null);
   if (activeRaw.length) {
@@ -302,7 +303,7 @@ export function boardWork(board, agents = noAgents, changeBatches = noAgents) {
     && batch.hasHostReceipt
     && (
       (Array.isArray(batch.sceneIds) && batch.sceneIds.includes(board.id))
-      || (Array.isArray(batch.frozenItems) && batch.frozenItems.some(fi => fi?.sceneId === board.id))
+      || (Array.isArray(batch.frozenItems) && batch.frozenItems.some((/** @type {any} */ fi) => fi?.sceneId === board.id))
     )
   ));
   if (directBatches.length) {
@@ -324,7 +325,7 @@ export function boardWork(board, agents = noAgents, changeBatches = noAgents) {
  * 传入 activeGlowBoardIds（派生层已剔除孤儿 building 与 done 态）时以其为唯一真相源；
  * 未传入时回退旧判定（兼容直接调用方与存量单测）。
  */
-export function shouldShowBoardGlow({ board, work, activeGlowBoardIds = null } = {}) {
+export function shouldShowBoardGlow(/** @type {any} */ { board, work, activeGlowBoardIds = null } = {}) {
   if (activeGlowBoardIds != null) {
     if (!board?.id) return false;
     return activeGlowBoardIds instanceof Set
@@ -335,7 +336,7 @@ export function shouldShowBoardGlow({ board, work, activeGlowBoardIds = null } =
   if (board?.['x-agent-status'] === 'building') return true;
   const boardAgents = Array.isArray(work.agents) ? work.agents : noAgents;
   if (!boardAgents.length) return true;
-  return boardAgents.some(agent => agent && agent.action !== 'idle' && agent.action !== 'done');
+  return boardAgents.some((/** @type {any} */ agent) => agent && agent.action !== 'idle' && agent.action !== 'done');
 }
 
 export function AgentBoardSkeleton() {

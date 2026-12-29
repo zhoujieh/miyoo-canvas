@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * 纯 JS SenseVoiceSmall 声学前端特征提取与 CTC 解码模块：
  * - 严格对齐 Kaldi / FunASR / sherpa-onnx SenseVoiceSmall 参数：
@@ -32,11 +33,11 @@ const HIGH_FREQ_HZ = 8000;
 const ENERGY_FLOOR = 1.1920929e-7; // FLT_EPSILON
 const PCM_SCALE = 32768.0;
 
-let cachedHammingWindow = null;
-let cachedMelBank = null;
-let cachedFftTables = null;
+let cachedHammingWindow = /** @type {any} */ (null);
+let cachedMelBank = /** @type {any} */ (null);
+let cachedFftTables = /** @type {any} */ (null);
 
-function hzToMel(hz) {
+function hzToMel(/** @type {any} */ hz) {
   return 1127.0 * Math.log(1.0 + hz / 700.0);
 }
 
@@ -79,7 +80,7 @@ function getFftTables() {
 /**
  * 原地 512 点 Radix-2 Cooley-Tukey FFT。
  */
-function fft512(re, im) {
+function fft512(/** @type {any} */ re, /** @type {any} */ im) {
   const n = SENSEVOICE_FFT_SIZE;
   const { bitRev, cosTable, sinTable } = getFftTables();
   for (let i = 0; i < n; i += 1) {
@@ -151,7 +152,7 @@ function getKaldiMelBank() {
 /**
  * 解析 Kaldi / FunASR `am.mvn` 文件中的 560 维 negMean 与 invStddev。
  */
-export function parseSenseVoiceCmvn(amMvnText) {
+export function parseSenseVoiceCmvn(/** @type {any} */ amMvnText) {
   if (typeof amMvnText !== 'string' || !amMvnText.trim()) {
     throw new Error('am.mvn 内容为空');
   }
@@ -159,7 +160,7 @@ export function parseSenseVoiceCmvn(amMvnText) {
   if (matches.length < 2) {
     throw new Error('am.mvn 缺少有效的 AddShift/Rescale 系数');
   }
-  const parseVec = raw => raw.trim().split(/\s+/).map(Number);
+  const parseVec = (/** @type {any} */ raw) => raw.trim().split(/\s+/).map(Number);
   const shiftVals = parseVec(matches[0][1]);
   const scaleVals = parseVec(matches[1][1]);
   if (shiftVals.length !== SENSEVOICE_FEAT_DIM || scaleVals.length !== SENSEVOICE_FEAT_DIM) {
@@ -180,7 +181,7 @@ export function parseSenseVoiceCmvn(amMvnText) {
 /**
  * 解析 sherpa-onnx `tokens.txt`（每行 `<token> <id>`）。
  */
-export function parseSenseVoiceTokens(tokensText) {
+export function parseSenseVoiceTokens(/** @type {any} */ tokensText) {
   if (typeof tokensText !== 'string' || !tokensText.trim()) {
     throw new Error('tokens.txt 内容为空');
   }
@@ -206,7 +207,7 @@ export function parseSenseVoiceTokens(tokensText) {
 /**
  * 计算 80 维 Kaldi Fbank 特征（snipEdges=true, removeDcOffset=true, preemph=0.97, Hamming 窗）。
  */
-export function computeKaldiFbank80(pcm16k) {
+export function computeKaldiFbank80(/** @type {any} */ pcm16k) {
   if (!pcm16k || pcm16k.length < SENSEVOICE_FRAME_LENGTH) {
     return { data: new Float32Array(0), numFrames: 0 };
   }
@@ -264,7 +265,7 @@ export function computeKaldiFbank80(pcm16k) {
  * SenseVoice LFR(m=7, n=6) 拼帧：对齐 sherpa-onnx OfflineSenseVoiceModel::ApplyLFR，
  * 以步长 n 拼接连续 m 帧（不足 m 帧时末帧补齐）。
  */
-export function applyLfr(fbankData, numFrames, m = SENSEVOICE_LFR_M, n = SENSEVOICE_LFR_N) {
+export function applyLfr(/** @type {any} */ fbankData, /** @type {any} */ numFrames, m = SENSEVOICE_LFR_M, n = SENSEVOICE_LFR_N) {
   if (numFrames <= 0) {
     return { data: new Float32Array(0), numFrames: 0 };
   }
@@ -288,7 +289,7 @@ export function applyLfr(fbankData, numFrames, m = SENSEVOICE_LFR_M, n = SENSEVO
 /**
  * 原地应用 560 维 CMVN：`(feat + negMean) * invStddev`。
  */
-export function applyCmvn(lfrData, numFrames, cmvn) {
+export function applyCmvn(/** @type {any} */ lfrData, /** @type {any} */ numFrames, /** @type {any} */ cmvn) {
   const { negMean, invStddev } = cmvn;
   for (let f = 0; f < numFrames; f += 1) {
     const base = f * SENSEVOICE_FEAT_DIM;
@@ -302,7 +303,7 @@ export function applyCmvn(lfrData, numFrames, cmvn) {
 /**
  * 端到端特征提取：16kHz PCM -> Fbank(80) -> LFR(7,6) -> CMVN(560)。
  */
-export function extractSenseVoiceFeatures(pcm16k, cmvn) {
+export function extractSenseVoiceFeatures(/** @type {any} */ pcm16k, /** @type {any} */ cmvn) {
   const fbank = computeKaldiFbank80(pcm16k);
   if (fbank.numFrames === 0) {
     return { features: new Float32Array(0), numFrames: 0 };
@@ -315,7 +316,7 @@ export function extractSenseVoiceFeatures(pcm16k, cmvn) {
 /**
  * 长音频分段：单段超过 25 秒时在末尾 3 秒窗口内寻能量最低的 100ms 静音谷底切分，防止内存膨胀。
  */
-export function splitAudioForSenseVoice(pcm16k, { maxChunkSec = 25, searchWindowSec = 3 } = {}) {
+export function splitAudioForSenseVoice(/** @type {any} */ pcm16k, /** @type {any} */ { maxChunkSec = 25, searchWindowSec = 3 } = {}) {
   if (!pcm16k || pcm16k.length === 0) return [];
   const maxSamples = Math.max(SENSEVOICE_SAMPLE_RATE, Math.round(maxChunkSec * SENSEVOICE_SAMPLE_RATE));
   if (pcm16k.length <= maxSamples) return [pcm16k];
@@ -360,7 +361,7 @@ const CJK_BETWEEN_SPACE_RE = new RegExp(`(${CJK_CHAR_CLASS})\\s+(?=${CJK_CHAR_CL
 /**
  * 清理 SenseVoice 输出中的元标签与 SentencePiece 空格符号。
  */
-export function cleanSenseVoiceText(rawText) {
+export function cleanSenseVoiceText(/** @type {any} */ rawText) {
   if (typeof rawText !== 'string' || !rawText) return '';
   return rawText
     .replace(META_TAG_RE, '')
@@ -373,7 +374,7 @@ export function cleanSenseVoiceText(rawText) {
 /**
  * SenseVoice CTC 贪心解码：跳过前 4 个查询位（语言/情感/事件/ITN），逐帧 argmax 去重去 blank(0) 并清理文本。
  */
-export function decodeSenseVoiceLogits(logits, numSteps, vocabSize, tokens, { skipPrefix = 4, blankId = 0 } = {}) {
+export function decodeSenseVoiceLogits(/** @type {any} */ logits, /** @type {any} */ numSteps, /** @type {any} */ vocabSize, /** @type {any} */ tokens, /** @type {any} */ { skipPrefix = 4, blankId = 0 } = {}) {
   if (!logits || numSteps <= skipPrefix || vocabSize <= 0) return '';
   const pieces = [];
   let prevId = -1;
@@ -404,7 +405,7 @@ export function decodeSenseVoiceLogits(logits, numSteps, vocabSize, tokens, { sk
 /**
  * 将前端传入的语言标识映射为 SenseVoice language ID。
  */
-export function resolveSenseVoiceLangId(language) {
+export function resolveSenseVoiceLangId(/** @type {any} */ language) {
   if (typeof language === 'number' && Number.isInteger(language)) return language;
   const key = typeof language === 'string' ? language.trim().toLowerCase() : '';
   if (!key || key === 'auto') return SENSEVOICE_LANG_IDS.auto;

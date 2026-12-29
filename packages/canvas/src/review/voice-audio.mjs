@@ -1,3 +1,4 @@
+// @ts-check
 export const VOICE_MAX_DURATION_MS = 5 * 60 * 1000;
 export const VOICE_WARN_DURATION_MS = 4 * 60 * 1000 + 30 * 1000;
 export const VOICE_MAX_BYTES = 10 * 1024 * 1024;
@@ -13,7 +14,7 @@ const RECORDER_MIME_CANDIDATES = [
   'audio/mp4;codecs=mp4a.40.2',
 ];
 
-export function normalizeBaseAudioMime(raw) {
+export function normalizeBaseAudioMime(/** @type {any} */ raw) {
   if (typeof raw !== 'string') return '';
   const base = raw.split(';', 1)[0].trim().toLowerCase();
   if (base === 'audio/webm' || base === 'audio/mp4' || base === 'audio/wav' || base === 'audio/mpeg') {
@@ -22,7 +23,7 @@ export function normalizeBaseAudioMime(raw) {
   return '';
 }
 
-export function audioExtForMime(raw) {
+export function audioExtForMime(/** @type {any} */ raw) {
   const base = normalizeBaseAudioMime(raw);
   if (base === 'audio/mp4') return 'm4a';
   if (base === 'audio/wav') return 'wav';
@@ -47,7 +48,7 @@ export function pickRecorderMimeType(mediaRecorderClass = typeof MediaRecorder !
   return '';
 }
 
-export function isOpenAiCompatibleVoiceUrl(apiBaseUrl, model = '') {
+export function isOpenAiCompatibleVoiceUrl(/** @type {any} */ apiBaseUrl, model = '') {
   const raw = String(apiBaseUrl || '').trim().toLowerCase();
   if (!raw) return false;
   if (raw.includes('/chat/completions')) return true;
@@ -62,13 +63,13 @@ export function isOpenAiCompatibleVoiceUrl(apiBaseUrl, model = '') {
 /**
  * 将单声道浮点采样数组编码为标准 16-bit PCM RIFF/WAVE Uint8Array。
  */
-export function encodeMonoPcm16Wav(samples, sampleRate = 16000) {
+export function encodeMonoPcm16Wav(/** @type {any} */ samples, sampleRate = 16000) {
   const length = samples.length;
   const dataBytes = length * 2;
   const buffer = new ArrayBuffer(44 + dataBytes);
   const view = new DataView(buffer);
 
-  const writeAscii = (offset, text) => {
+  const writeAscii = (/** @type {any} */ offset, /** @type {any} */ text) => {
     for (let i = 0; i < text.length; i += 1) {
       view.setUint8(offset + i, text.charCodeAt(i));
     }
@@ -100,9 +101,9 @@ export function encodeMonoPcm16Wav(samples, sampleRate = 16000) {
 /**
  * 使用 WebAudio OfflineAudioContext 将浏览器录制的 WebM/MP4 音频解码并重采样为 16kHz 单声道 Float32Array PCM。
  */
-export async function decodeAudioBlobToPcm16k(blob, targetSampleRate = 16000) {
-  const AudioCtx = typeof AudioContext !== 'undefined' ? AudioContext : globalThis.webkitAudioContext;
-  const OfflineCtx = typeof OfflineAudioContext !== 'undefined' ? OfflineAudioContext : globalThis.webkitOfflineAudioContext;
+export async function decodeAudioBlobToPcm16k(/** @type {any} */ blob, targetSampleRate = 16000) {
+  const AudioCtx = typeof AudioContext !== 'undefined' ? AudioContext : /** @type {any} */ (globalThis).webkitAudioContext;
+  const OfflineCtx = typeof OfflineAudioContext !== 'undefined' ? OfflineAudioContext : /** @type {any} */ (globalThis).webkitOfflineAudioContext;
   if (!AudioCtx || !OfflineCtx) {
     throw new Error('当前浏览器不支持音频重采样');
   }
@@ -112,7 +113,7 @@ export async function decodeAudioBlobToPcm16k(blob, targetSampleRate = 16000) {
   try {
     decoded = await decodeCtx.decodeAudioData(arrayBuffer.slice(0));
   } finally {
-    await decodeCtx.close().catch(() => {});
+    await decodeCtx.close().catch((/** @type {unknown} */ err) => { console.debug?.("[voice-audio] close", err); });
   }
   const frameCount = Math.max(1, Math.ceil(decoded.duration * targetSampleRate));
   const offline = new OfflineCtx(1, frameCount, targetSampleRate);
@@ -128,7 +129,7 @@ export async function decodeAudioBlobToPcm16k(blob, targetSampleRate = 16000) {
  * 使用 WebAudio OfflineAudioContext 将浏览器录制的 WebM/MP4 音频轻量重采样为 16kHz 单声道 16-bit WAV，
  * 供 OpenAI Chat Completions `input_audio` 兼容端点使用（回听附件仍保留原始小体积 WebM/M4A）。
  */
-export async function transcodeAudioBlobToWav(blob, targetSampleRate = 16000) {
+export async function transcodeAudioBlobToWav(/** @type {any} */ blob, targetSampleRate = 16000) {
   const pcm = await decodeAudioBlobToPcm16k(blob, targetSampleRate);
   const wavBytes = encodeMonoPcm16Wav(pcm, targetSampleRate);
   return new Blob([wavBytes], { type: 'audio/wav' });
@@ -138,7 +139,7 @@ export async function transcodeAudioBlobToWav(blob, targetSampleRate = 16000) {
  * 启动麦克风采集：MediaRecorder 与 AnalyserNode（禁连 destination）共用同一条 MediaStream，
  * 结束或取消时幂等释放全部音轨与 AudioContext。
  */
-export async function startVoiceCapture({
+export async function startVoiceCapture(/** @type {any} */ {
   onLevels,
   onBytesRecorded,
   onTrackEnded,
@@ -153,6 +154,7 @@ export async function startVoiceCapture({
     audioBitsPerSecond: VOICE_AUDIO_BITRATE,
     ...(preferredMime ? { mimeType: preferredMime } : {}),
   };
+  /** @type {any} */
   let recorder;
   try {
     recorder = new MediaRecorder(stream, options);
@@ -161,14 +163,14 @@ export async function startVoiceCapture({
     throw error;
   }
 
-  const chunks = [];
+  const chunks = /** @type {any[]} */ ([]);
   let totalBytes = 0;
   let disposed = false;
-  let rafId = null;
-  let audioCtx = null;
+  let rafId = /** @type {any} */ (null);
+  let audioCtx = /** @type {any} */ (null);
 
   // AnalyserNode 仅用于实时声波可视化，绝不连接 audioCtx.destination（防啸叫与回声）
-  const AudioCtx = typeof AudioContext !== 'undefined' ? AudioContext : globalThis.webkitAudioContext;
+  const AudioCtx = typeof AudioContext !== 'undefined' ? AudioContext : /** @type {any} */ (globalThis).webkitAudioContext;
   if (AudioCtx && typeof onLevels === 'function') {
     try {
       audioCtx = new AudioCtx();
@@ -214,7 +216,7 @@ export async function startVoiceCapture({
     if (audioCtx) {
       const ctx = audioCtx;
       audioCtx = null;
-      void ctx.close().catch(() => {});
+      void ctx.close().catch((/** @type {unknown} */ err) => { console.debug?.("[voice-audio] close", err); });
     }
   }
 
@@ -226,14 +228,14 @@ export async function startVoiceCapture({
     track.addEventListener?.('ended', handleTrackEnded);
   }
 
-  recorder.ondataavailable = event => {
+  recorder.ondataavailable = (/** @type {any} */ event) => {
     if (event.data && event.data.size > 0) {
       chunks.push(event.data);
       totalBytes += event.data.size;
       onBytesRecorded?.(totalBytes);
     }
   };
-  recorder.onerror = event => {
+  recorder.onerror = (/** @type {any} */ event) => {
     onError?.(event?.error || new Error('录音设备发生异常'));
   };
 

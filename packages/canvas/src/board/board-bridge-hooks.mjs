@@ -1,5 +1,7 @@
+// @ts-check
 import { createContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
+import { disposeQuietly } from '@miyoo/schema/errors';
 import { createBackBoundaryHub } from './back-boundary.mjs';
 import { createOpenNativeHub } from './native-live-model.mjs';
 import { createBoardSnapshotController } from './snapshot-controller.mjs';
@@ -14,7 +16,7 @@ export const PageRecovery = createContext(null);
 
 const noopSubscribe = () => () => {};
 
-function toStackSnapshot(stack) {
+function toStackSnapshot(/** @type {any} */ stack) {
   if (!stack) return null;
   const activeLayer = stack.layers[stack.layers.length - 1] ?? null;
   return {
@@ -26,7 +28,7 @@ function toStackSnapshot(stack) {
   };
 }
 
-export function useBoardBridges({ isPublicReview = false } = {}) {
+export function useBoardBridges(/** @type {any} */ { isPublicReview = false } = {}) {
   const isPublicReviewRef = useRef(isPublicReview);
   isPublicReviewRef.current = isPublicReview;
   const [bridges] = useState(() => {
@@ -45,14 +47,14 @@ export function useBoardBridges({ isPublicReview = false } = {}) {
     };
     const snapshotCtrl = createBoardSnapshotController({ isPublicReviewRef, changed });
     const anchorCache = createBoardAnchorCache();
-    const clearExitTimer = id => {
+    const clearExitTimer = (/** @type {any} */ id) => {
       const timer = exitTimers.get(id);
       if (timer) {
         clearTimeout(timer);
         exitTimers.delete(id);
       }
     };
-    const snapshotFor = stack => {
+    const snapshotFor = (/** @type {any} */ stack) => {
       if (!stack) return null;
       let snap = stackSnapshots.get(stack);
       if (!snap) {
@@ -62,11 +64,11 @@ export function useBoardBridges({ isPublicReview = false } = {}) {
       return snap;
     };
     const api = {
-      get: id => frames.get(id),
+      get: (/** @type {any} */ id) => frames.get(id),
       entries: () => frames.entries(),
-      getLayer: (id, layerId) => layerFrames.get(id)?.get(layerId),
+      getLayer: (/** @type {any} */ id, /** @type {any} */ layerId) => layerFrames.get(id)?.get(layerId),
       version: () => version,
-      subscribe(listener) {
+      subscribe(/** @type {any} */ listener) {
         listeners.add(listener);
         return () => listeners.delete(listener);
       },
@@ -75,7 +77,7 @@ export function useBoardBridges({ isPublicReview = false } = {}) {
       emitBackBoundary: backBoundary.emit,
       onOpenNative: openNative.subscribe,
       emitOpenNative: openNative.emit,
-      mount(id, frame) {
+      mount(/** @type {any} */ id, /** @type {any} */ frame) {
         frames.set(id, frame);
         changed();
         return () => {
@@ -85,7 +87,7 @@ export function useBoardBridges({ isPublicReview = false } = {}) {
           }
         };
       },
-      mountLayer(id, layerId, isTop, frame) {
+      mountLayer(/** @type {any} */ id, /** @type {any} */ layerId, /** @type {any} */ isTop, /** @type {any} */ frame) {
         let boardLayers = layerFrames.get(id);
         if (!boardLayers) {
           boardLayers = new Map();
@@ -105,7 +107,7 @@ export function useBoardBridges({ isPublicReview = false } = {}) {
           changed();
         };
       },
-      peekOrInitStack(id, baseUrl, tabBar, stackActive) {
+      peekOrInitStack(/** @type {any} */ id, /** @type {any} */ baseUrl, /** @type {any} */ tabBar, /** @type {any} */ stackActive) {
         let current = stacks.get(id);
         if (!current) {
           current = createStackState(baseUrl, tabBar, { stackActive });
@@ -113,7 +115,7 @@ export function useBoardBridges({ isPublicReview = false } = {}) {
         }
         return snapshotFor(current);
       },
-      syncStack(id, baseUrl, tabBar, stackActive) {
+      syncStack(/** @type {any} */ id, /** @type {any} */ baseUrl, /** @type {any} */ tabBar, /** @type {any} */ stackActive) {
         const prev = stacks.get(id);
         const next = prev ? syncStackConfig(prev, { baseUrl, tabBar, stackActive }) : createStackState(baseUrl, tabBar, { stackActive });
         if (next !== prev) {
@@ -123,8 +125,8 @@ export function useBoardBridges({ isPublicReview = false } = {}) {
         }
         return snapshotFor(next);
       },
-      getStack: id => snapshotFor(stacks.get(id)),
-      pushPage(id, payload) {
+      getStack: (/** @type {any} */ id) => snapshotFor(stacks.get(id)),
+      pushPage(/** @type {any} */ id, /** @type {any} */ payload) {
         const prev = stacks.get(id);
         if (!prev) return { pushed: false };
         const next = pushStackLayer(prev, payload);
@@ -134,7 +136,7 @@ export function useBoardBridges({ isPublicReview = false } = {}) {
         changed();
         return { pushed: next.layers.length > prev.layers.length, depth: next.layers.length };
       },
-      popPage(id) {
+      popPage(/** @type {any} */ id) {
         const prev = stacks.get(id);
         if (!prev || prev.layers.length <= 1) return false;
         const next = popStackLayer(prev);
@@ -151,16 +153,16 @@ export function useBoardBridges({ isPublicReview = false } = {}) {
         return true;
       },
       // 统一的「返回」：画板右键菜单、App 标题栏返回键、桥的 back / close 都走这一处——先消费当前页自己的历史，用尽后弹栈。
-      back(id) {
+      back(/** @type {any} */ id) {
         const frame = frames.get(id);
         const stack = stacks.get(id);
         // 实际回收重建的同层详情没有原浏览历史，先退到该层入口，再按原栈处理。
         if (frame?.resumedRoute && !frame.canGoBack) { frame.returnToEntry(); return true; }
         if (stack && stack.layers.length > 1 && !frame?.ready) return api.popPage(id);
-        if (frame?.ready) { void frame.request(BRIDGE_COMMANDS.NAVIGATE, { action: 'back' }).catch(() => {}); return true; }
+        if (frame?.ready) { void disposeQuietly(frame.request(BRIDGE_COMMANDS.NAVIGATE, { action: 'back' })); return true; }
         return false;
       },
-      selectTab(id, item, source) {
+      selectTab(/** @type {any} */ id, /** @type {any} */ item, /** @type {any} */ source) {
         const prev = stacks.get(id);
         if (!prev) return;
         const next = switchStackTab(prev, item, source);
@@ -170,7 +172,7 @@ export function useBoardBridges({ isPublicReview = false } = {}) {
           changed();
         }
       },
-      markStackUnloaded(id) {
+      markStackUnloaded(/** @type {any} */ id) {
         const prev = stacks.get(id);
         if (!prev) return;
         const next = markStackUnloaded(prev);
@@ -180,7 +182,7 @@ export function useBoardBridges({ isPublicReview = false } = {}) {
           changed();
         }
       },
-      clearExit(id) {
+      clearExit(/** @type {any} */ id) {
         clearExitTimer(id);
         const prev = stacks.get(id);
         const next = clearExitingLayer(prev);
@@ -189,7 +191,7 @@ export function useBoardBridges({ isPublicReview = false } = {}) {
           changed();
         }
       },
-      clearStack(id) {
+      clearStack(/** @type {any} */ id) {
         clearExitTimer(id);
         if (stacks.delete(id)) changed();
       },
@@ -204,31 +206,31 @@ export function useBoardBridges({ isPublicReview = false } = {}) {
   return bridges;
 }
 
-function useExternal(subscribe, getSnapshot) {
+function useExternal(/** @type {any} */ subscribe, /** @type {any} */ getSnapshot) {
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
-export function useAppStackState(bridges, id) {
+export function useAppStackState(/** @type {any} */ bridges, /** @type {any} */ id) {
   return useExternal(bridges?.subscribe ?? noopSubscribe, () => bridges?.getStack?.(id) ?? null);
 }
 
-export function useBridgeUpdates(bridges) {
+export function useBridgeUpdates(/** @type {any} */ bridges) {
   useExternal(bridges.subscribe, bridges.version);
 }
 
-export function useBridgeDocument(bridges, id) {
+export function useBridgeDocument(/** @type {any} */ bridges, /** @type {any} */ id) {
   return useExternal(bridges.subscribe, () => bridges.get(id)?.documentKey);
 }
 
-export function useBridgeShell(bridges, id) {
+export function useBridgeShell(/** @type {any} */ bridges, /** @type {any} */ id) {
   return useExternal(bridges.subscribe, () => bridges.get(id)?.shellState ?? defaultShellSnapshot);
 }
 
-export function useBridgeViewportFit(bridges, id) {
+export function useBridgeViewportFit(/** @type {any} */ bridges, /** @type {any} */ id) {
   return useExternal(bridges?.subscribe ?? noopSubscribe, () => bridges?.get?.(id)?.viewportFit ?? null);
 }
 
-export function useBridgeTopCollision(bridges, id) {
+export function useBridgeTopCollision(/** @type {any} */ bridges, /** @type {any} */ id) {
   return useExternal(bridges?.subscribe ?? noopSubscribe, () => {
     const frame = bridges?.get?.(id);
     if (!frame || typeof frame.topCollision !== 'boolean') return null;
@@ -240,7 +242,7 @@ export function useBridgeTopCollision(bridges, id) {
  * Subscribe an inspection callback across all currently mounted ready frames
  * and automatically attach/detach as frames mount or unmount.
  */
-export function subscribeAllBridgeInspections(bridges, listener) {
+export function subscribeAllBridgeInspections(/** @type {any} */ bridges, /** @type {any} */ listener) {
   const subscriptions = new Map();
   const sync = () => {
     const liveFrames = new Set();
@@ -248,7 +250,7 @@ export function subscribeAllBridgeInspections(bridges, listener) {
       if (!frame?.documentKey) continue;
       liveFrames.add(frame);
       if (subscriptions.has(frame)) continue;
-      subscriptions.set(frame, frame.subscribeInspection(message => listener(boardId, frame, message)));
+      subscriptions.set(frame, frame.subscribeInspection((/** @type {any} */ message) => listener(boardId, frame, message)));
     }
     for (const [frame, unsub] of subscriptions) {
       if (!liveFrames.has(frame)) {
@@ -267,7 +269,7 @@ export function subscribeAllBridgeInspections(bridges, listener) {
 }
 
 const linkAnchorChannels = new WeakMap();
-function linkChannel(bridges) {
+function linkChannel(/** @type {any} */ bridges) {
   let entry = linkAnchorChannels.get(bridges);
   if (!entry) {
     entry = { version: 0, listeners: new Set() };
@@ -276,14 +278,14 @@ function linkChannel(bridges) {
   return entry;
 }
 
-export function notifyLinkAnchors(bridges) {
+export function notifyLinkAnchors(/** @type {any} */ bridges) {
   const entry = linkChannel(bridges);
   entry.version += 1;
   for (const listener of entry.listeners) listener();
 }
 
-export function useLinkAnchorUpdates(bridges) {
-  return useSyncExternalStore(listener => {
+export function useLinkAnchorUpdates(/** @type {any} */ bridges) {
+  return useSyncExternalStore((/** @type {any} */ listener) => {
     const entry = linkChannel(bridges);
     entry.listeners.add(listener);
     const unsubBridge = bridges.subscribe(listener);

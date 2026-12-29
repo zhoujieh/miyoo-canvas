@@ -1,3 +1,4 @@
+// @ts-check
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { BRIDGE_COMMANDS, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 import { subscribeAllBridgeInspections, useBridgeUpdates } from '../board/board-bridge';
@@ -23,7 +24,7 @@ import {
   surfacePageInfo,
 } from './style-draft-helpers.mjs';
 
-export function useStyleDrafts({
+export function useStyleDrafts(/** @type {any} */ {
   bridges,
   board,
   locateBoard,
@@ -45,9 +46,9 @@ export function useStyleDrafts({
     () => (historyEngine ? historyEngine.getState() : null),
     () => (historyEngine ? historyEngine.getState() : null),
   );
-  const [selection, setSelection] = useState(null);
-  const [location, setLocation] = useState(null);
-  const [drafts, setDrafts] = useState(() => new Map());
+  const [selection, setSelection] = useState(/** @type {any} */ (null));
+  const [location, setLocation] = useState(/** @type {any} */ (null));
+  const [drafts, setDrafts] = useState(() => /** @type {Map<any, any>} */ (new Map()));
   const [history, setHistory] = useState(emptyHistory);
   const [pending, setPending] = useState(false);
   const [noteSyncing, setNoteSyncing] = useState(false);
@@ -55,19 +56,19 @@ export function useStyleDrafts({
   const [sharedCount, setSharedCount] = useState(1);
   const saved = useRef(drafts);
   const steps = useRef(history);
-  const applied = useRef(new Map());
-  const appliedSig = useRef(new Map());
-  const queue = useRef(Promise.resolve());
+  const applied = useRef(/** @type {Map<any, any>} */ (new Map()));
+  const appliedSig = useRef(/** @type {Map<any, any>} */ (new Map()));
+  const queue = useRef(/** @type {Promise<any>} */ (Promise.resolve()));
   const notePromise = useRef(Promise.resolve());
   const jobs = useRef(0);
   const noteJobs = useRef(0);
-  const resume = useRef(null);
-  const displayed = useRef(new Map());
-  const owners = useRef(new Map());
+  const resume = useRef(/** @type {any} */ (null));
+  const displayed = useRef(/** @type {Map<any, any>} */ (new Map()));
+  const owners = useRef(/** @type {Map<any, any>} */ (new Map()));
   // 刷新验收后，仍有未发送草稿的页面在新文档就绪时按路由重放。键为 画板 id，值为刷新前的文档键。
-  const pendingPrunedReplay = useRef(new Map());
+  const pendingPrunedReplay = useRef(/** @type {Map<any, any>} */ (new Map()));
   // 记录因「刷新当前页并验收」而主动抑制预览的已交付样式条目，防止同会话内 SSE 更新将其重新叠加回待验页。
-  const suppressedForAcceptance = useRef(new Map());
+  const suppressedForAcceptance = useRef(/** @type {Map<any, any>} */ (new Map()));
   const latestSheet = useRef({ sheetItems, sheetLoaded, boards });
   latestSheet.current = { sheetItems, sheetLoaded, boards };
 
@@ -100,17 +101,17 @@ export function useStyleDrafts({
   const selectedNodeId = isSurfaceSelection ? (selection.element?.nodeId ?? null) : null;
   const handoff = useMemo(() => buildHandoff(drafts), [drafts]);
 
-  function save(next) {
+  function save(/** @type {any} */ next) {
     saved.current = next;
     setDrafts(next);
   }
 
-  function saveHistory(next) {
+  function saveHistory(/** @type {any} */ next) {
     steps.current = next;
     setHistory(next);
   }
 
-  function run(operation, { preserveNotice = false } = {}) {
+  function run(/** @type {any} */ operation, /** @type {any} */ { preserveNotice = false } = {}) {
     jobs.current += 1;
     setPending(true);
     const result = queue.current.then(async () => {
@@ -133,7 +134,7 @@ export function useStyleDrafts({
     setLocation(null);
     setSharedCount(1);
     if (resume.current) resume.current.selector = undefined;
-    if (bridgeFrame?.ready) void bridgeFrame.request(BRIDGE_COMMANDS.CLEAR_SELECTION).catch(error => setNotice(error.message));
+    if (bridgeFrame?.ready) void bridgeFrame.request(BRIDGE_COMMANDS.CLEAR_SELECTION).catch((/** @type {any} */ error) => setNotice(error.message));
   }
 
   function dismissSelection() {
@@ -143,8 +144,8 @@ export function useStyleDrafts({
   }
 
   useLayoutEffect(() => {
-    setSelection(previous => previous?.boardId === boardId ? previous : null);
-    setLocation(previous => previous?.boardId === boardId ? previous : null);
+    setSelection((/** @type {any} */ previous) => previous?.boardId === boardId ? previous : null);
+    setLocation((/** @type {any} */ previous) => previous?.boardId === boardId ? previous : null);
     setSharedCount(1);
   }, [boardId]);
 
@@ -152,11 +153,15 @@ export function useStyleDrafts({
     setSharedCount(1);
   }, [boardId, key, element?.selector]);
 
-  const shortcuts = useRef(null);
-  shortcuts.current = { onPick, mode, active };
+  const shortcuts = useRef(/** @type {any} */ (null));
+  shortcuts.current = { onPick, mode, active, board, replay, historyEngine, updateSelection };
+  const frameRef = useRef(frame);
+  frameRef.current = frame;
+  const frameReady = Boolean(frame?.ready);
+  const frameRoute = frame?.state?.route ?? null;
   useEffect(() => {
     if (!active) return;
-    return subscribeAllBridgeInspections(bridges, (targetBoardId, targetFrame, message) => {
+    return subscribeAllBridgeInspections(bridges, (/** @type {any} */ targetBoardId, /** @type {any} */ targetFrame, /** @type {any} */ message) => {
       if (message.type !== BRIDGE_PAGE_TYPES.INSPECT_SELECT) return;
       if (!shortcuts.current.active) return;
       const enterEdit = message.enterEdit === true;
@@ -164,13 +169,14 @@ export function useStyleDrafts({
       const targetKey = targetFrame.documentKey;
       if (!targetKey) return;
       setLocation(null);
-      const targetBoard = lookupBoard(latestSheet.current.boards, targetBoardId) ?? (board?.id === targetBoardId ? board : null);
+      const curBoard = shortcuts.current.board;
+      const targetBoard = lookupBoard(latestSheet.current.boards, targetBoardId) ?? (curBoard?.id === targetBoardId ? curBoard : null);
       setSelection(selectionAt(targetFrame, targetKey, message.element, targetBoardId, targetBoard));
       if (message.element) shortcuts.current.onPick({ boardId: targetBoardId, enterEdit });
     });
   }, [active, bridges]);
 
-  function selectSurfaceNode(targetBoard, payload, { enterEdit = true } = {}) {
+  function selectSurfaceNode(/** @type {any} */ targetBoard, /** @type {any} */ payload, /** @type {any} */ { enterEdit = true } = {}) {
     if (!targetBoard?.id || !payload) return null;
     const next = buildSurfaceNodeSelection(targetBoard, payload);
     if (!next) return null;
@@ -180,7 +186,7 @@ export function useStyleDrafts({
     return next;
   }
 
-  function locate(page, target) {
+  function locate(/** @type {any} */ page, /** @type {any} */ target) {
     dismissSelection();
     if (!locateBoard(page.sceneId)) {
       setNotice('找不到修改对应的画板');
@@ -191,24 +197,25 @@ export function useStyleDrafts({
   }
 
   useEffect(() => {
-    if (!location || location.boardId !== boardId || !key) return;
-    if (location.route !== frame.state.route) {
+    const curFrame = frameRef.current;
+    if (!location || location.boardId !== boardId || !key || !curFrame) return;
+    if (frameRoute !== location.route) {
       setNotice('请先打开修改对应的页面');
       setLocation(null);
       return;
     }
     let alive = true;
-    void frame.request(BRIDGE_COMMANDS.SELECT_ELEMENT, { selector: location.selector }).then(found => {
+    void curFrame.request(BRIDGE_COMMANDS.SELECT_ELEMENT, { selector: location.selector }).then((/** @type {any} */ found) => {
       if (!alive) return;
-      setSelection(found ? selectionAt(frame, key, found, boardId, board) : null);
+      setSelection(found ? selectionAt(curFrame, key, found, boardId, shortcuts.current.board) : null);
       if (found && wantsInspect) shortcuts.current.onPick();
       if (!found) setNotice('当前页面找不到该元素');
-    }).catch(error => { if (alive) setNotice(error.message); });
+    }).catch((/** @type {unknown} */ error) => { if (alive) setNotice(/** @type {any} */ (error).message); });
     return () => { alive = false; };
-  }, [location, boardId, frame, key, wantsInspect]);
+  }, [location, boardId, frameRoute, key, wantsInspect]);
 
-  function updateSelection(documentKey, target, targetFrame) {
-    setSelection(previous => {
+  function updateSelection(/** @type {any} */ documentKey, /** @type {any} */ target, /** @type {any} */ targetFrame) {
+    setSelection((/** @type {any} */ previous) => {
       if (previous?.key !== documentKey || previous.element?.selector !== target.selector) return previous;
       const resolvedBoardId = targetFrame === frame ? boardId : previous.boardId;
       const resolvedBoard = lookupBoard(latestSheet.current.boards, resolvedBoardId) ?? (board?.id === resolvedBoardId ? board : null);
@@ -216,7 +223,7 @@ export function useStyleDrafts({
     });
   }
 
-  function replay(sceneId, targetFrame) {
+  function replay(/** @type {any} */ sceneId, /** @type {any} */ targetFrame) {
     return runReplayOnFrame({
       sceneId,
       targetFrame,
@@ -244,7 +251,7 @@ export function useStyleDrafts({
       const { key: docKey, route } = next.current;
       void run(async () => {
         if (target.documentKey !== docKey || target.state.route !== route) return;
-        await replay(id, target);
+        await shortcuts.current.replay(id, target);
       }, { preserveNotice: true });
     }
   }, [active, bridges, revision, drafts]);
@@ -270,24 +277,25 @@ export function useStyleDrafts({
         ownersRef: owners,
         displayedRef: displayed,
         nextDrafts,
-        onUpdateSelection: updateSelection,
+        onUpdateSelection: shortcuts.current.updateSelection,
       });
 
       const previousDrafts = saved.current;
       save(nextDrafts);
       saveHistory(filterHistoryForNextDrafts(steps.current, previousDrafts, nextDrafts));
-      if (historyEngine) {
-        pruneDeliveredStyleCommands(historyEngine, {
-          isStillPending: (sceneId, route, selector, prop) => {
+      const curEngine = shortcuts.current.historyEngine;
+      if (curEngine) {
+        pruneDeliveredStyleCommands(curEngine, /** @type {any} */ ({
+          isStillPending: (/** @type {any} */ sceneId, /** @type {any} */ route, /** @type {any} */ selector, /** @type {any} */ prop) => {
             const el = elementDraft(nextDrafts, sceneId, selector, route);
             if (!el) return false;
-            return prop ? Boolean(el.changes?.some(entry => entry.prop === prop)) : Boolean(el.changes?.length);
+            return prop ? Boolean(el.changes?.some((/** @type {any} */ entry) => entry.prop === prop)) : Boolean(el.changes?.length);
           },
-        });
+        }));
       }
 
       for (const { sceneId, target } of buildUpdatedPageReplayList(diff.updatedPages, bridges, applied, owners)) {
-        await replay(sceneId, target);
+        await shortcuts.current.replay(sceneId, target);
         displayed.current.set(sceneId, { frame: target, key: target.documentKey, route: target.state.route, owner: target.pageOwner });
       }
     }, { preserveNotice: true });
@@ -301,19 +309,20 @@ export function useStyleDrafts({
 
   useLayoutEffect(() => {
     if (!active && key && !resume.current) {
-      resume.current = { boardId, key, route: frame.state.route, selector: element?.selector };
+      resume.current = { boardId, key, route: frameRoute, selector: element?.selector };
     }
     if (active && !bridgeFrame && !selection?.isSurfaceNode && selection?.element && selection.boardId === boardId && !resume.current) {
       resume.current = { boardId, key: selection.key, route: selection.route, selector: selection.element.selector };
     }
-  }, [active, boardId, key, bridgeFrame, element, selection]);
+  }, [active, boardId, key, frameRoute, bridgeFrame, element, selection]);
 
   useEffect(() => {
-    if (!boardId || !key || !frame?.ready) return;
+    const curFrame = frameRef.current;
+    if (!boardId || !key || !frameReady || !curFrame) return;
     if (!pendingPrunedReplay.current.has(boardId)) return;
     const previousKey = pendingPrunedReplay.current.get(boardId);
     if (previousKey && key === previousKey) return;
-    const page = activeDraftPage(saved.current, boardId, frame);
+    const page = activeDraftPage(saved.current, boardId, curFrame);
     if (!page?.elements?.length) {
       if (!saved.current.has(boardId)) pendingPrunedReplay.current.delete(boardId);
       return;
@@ -324,34 +333,35 @@ export function useStyleDrafts({
     }
     pendingPrunedReplay.current.delete(boardId);
     void run(async () => {
-      if (frame.documentKey !== key) return;
-      await replay(boardId, frame);
+      if (curFrame.documentKey !== key) return;
+      await shortcuts.current.replay(boardId, curFrame);
     });
-  }, [boardId, key, frame, frame?.ready]);
+  }, [boardId, key, frameReady]);
 
   useEffect(() => {
+    const curFrame = frameRef.current;
     const previous = resume.current;
     if (!active || !previous) return;
     if (previous.boardId !== boardId) {
       resume.current = null;
       return;
     }
-    if (!key) return;
+    if (!key || !curFrame) return;
     resume.current = null;
-    if (key === previous.key || frame.state.route !== previous.route) return;
+    if (key === previous.key || curFrame.state.route !== previous.route) return;
     if (!previous.selector && !saved.current.has(boardId)) return;
     void run(async () => {
-      if (frame.documentKey !== key) return;
-      const draft = activeDraftPage(saved.current, boardId, frame);
-      if (draft && applied.current.get(stylePageKey(draft)) !== key) await replay(boardId, frame);
+      if (curFrame.documentKey !== key) return;
+      const draft = activeDraftPage(saved.current, boardId, curFrame);
+      if (draft && applied.current.get(stylePageKey(draft)) !== key) await shortcuts.current.replay(boardId, curFrame);
       if (!wantsInspect || !previous.selector || location) return;
-      const found = await frame.request(BRIDGE_COMMANDS.SELECT_ELEMENT, { selector: previous.selector });
-      if (found && frame.documentKey === key) setSelection(current =>
-        current && current.key !== previous.key ? current : selectionAt(frame, key, found, boardId, board));
+      const found = await curFrame.request(BRIDGE_COMMANDS.SELECT_ELEMENT, { selector: previous.selector });
+      if (found && curFrame.documentKey === key) setSelection((/** @type {any} */ current) =>
+        current && current.key !== previous.key ? current : selectionAt(curFrame, key, found, boardId, shortcuts.current.board));
     });
-  }, [active, boardId, key, frame, location, wantsInspect]);
+  }, [active, boardId, key, location, wantsInspect]);
 
-  function edit(page, target, patch, reset = false, group) {
+  function edit(/** @type {any} */ page, /** @type {any} */ target, /** @type {any} */ patch, reset = false, /** @type {any} */ group) {
     return run(async () => {
       const sceneId = page.sceneId;
       const pageKey = stylePageKey(page);
@@ -369,7 +379,7 @@ export function useStyleDrafts({
         const documentKey = targetFrame.documentKey;
         const firstProp = Object.keys(patch)[0];
         const sharedInfo = firstProp && !reset && !reverting
-          ? await targetFrame.request(BRIDGE_COMMANDS.RESOLVE_SHARED_STYLE, { selector: target.selector, prop: firstProp }).catch(() => null)
+          ? await targetFrame.request(BRIDGE_COMMANDS.RESOLVE_SHARED_STYLE, { selector: target.selector, prop: firstProp }).catch((/** @type {unknown} */ err) => { console.debug?.("[style-drafts] shared style", err); return null; })
           : null;
         const isShared = sharedInfo && (sharedInfo.mode === 'rule' || sharedInfo.mode === 'fallback');
         const targetBoard = lookupBoard(boards, sceneId) ?? (board?.id === sceneId ? board : null);
@@ -414,18 +424,18 @@ export function useStyleDrafts({
         const restoredChanges = restoreSurfaceUnitsInChanges(result.changes ?? [], patch, before?.changes ?? [], targetBoard);
         const nextChanges = mergeRuleMetaIntoChanges(restoredChanges, before?.changes ?? [], new Set(Object.keys(patch)), sharedInfo);
         owners.current.set(pageKey, targetFrame.pageOwner);
-        save(replaceDraft(saved.current, page, result.element ?? target, nextChanges));
+        save(replaceDraft(saved.current, page, result.element ?? target, nextChanges, undefined));
         applied.current.set(pageKey, documentKey);
         appliedSig.current.delete(pageKey);
         if (result.element) updateSelection(documentKey, result.element, targetFrame);
       } else if (page?.isSurfaceNode || target?.isSurfaceNode) {
         const nextChanges = computeOfflineSurfaceChanges(before?.changes ?? [], target, patch, reset);
         setSharedCount(1);
-        save(replaceDraft(saved.current, page, target, nextChanges));
+        save(replaceDraft(saved.current, page, target, nextChanges, undefined));
         appliedSig.current.delete(pageKey);
       } else if (reverting) {
-        const changes = reset ? [] : before.changes.filter(change => !Object.hasOwn(patch, change.prop));
-        save(replaceDraft(saved.current, page, target, changes));
+        const changes = reset ? [] : before.changes.filter((/** @type {any} */ change) => !Object.hasOwn(patch, change.prop));
+        save(replaceDraft(saved.current, page, target, changes, undefined));
         appliedSig.current.delete(pageKey);
       } else {
         throw new Error('页面桥尚未就绪');
@@ -443,11 +453,11 @@ export function useStyleDrafts({
         if (historyEngine) {
           const propsKey = Object.keys(patch).sort().join(',');
           const coalesceKey = group || (propsKey ? `style:${sceneId}:${page.route || '/'}:${target.selector}:${propsKey}` : null);
-          historyEngine.push(createStyleEditCommand({
+          historyEngine.push(createStyleEditCommand(/** @type {any} */ ({
             page, target, before, after, sharedMeta, sceneScopeId, coalesceKey,
-            applyStep: stepArgs => run(() => applyDraftState(stepArgs)).then(ok => ({ ok })),
-            getCurrentDraft: (sid, sel, rt) => elementDraft(saved.current, sid, sel, rt),
-          }));
+            applyStep: (/** @type {any} */ stepArgs) => run(() => applyDraftState(stepArgs)).then(ok => ({ ok })),
+            getCurrentDraft: (/** @type {any} */ sid, /** @type {any} */ sel, /** @type {any} */ rt) => elementDraft(saved.current, sid, sel, rt),
+          })));
         } else {
           saveHistory(recordHistory(steps.current, { page, target, before, after, group, sharedMeta, order: historyOrder() }));
         }
@@ -456,7 +466,7 @@ export function useStyleDrafts({
     });
   }
 
-  function applyDraftState({ page, target, value, sharedMeta }) {
+  function applyDraftState(/** @type {any} */ { page, target, value, sharedMeta }) {
     return runApplyDraftState({
       page, target, value, sharedMeta,
       bridges, boards, savedRef: saved, ownersRef: owners, appliedRef: applied, appliedSigRef: appliedSig,
@@ -470,7 +480,7 @@ export function useStyleDrafts({
       void historyEngine.restore(Boolean(redo));
       return true;
     }
-    if (!jobs.current && !moveHistory(steps.current, redo)) return false;
+    if (!jobs.current && !moveHistory(steps.current, redo, undefined)) return false;
     void run(async () => {
       const next = moveHistory(steps.current, redo, historyOrder());
       if (!next) return;
@@ -481,7 +491,7 @@ export function useStyleDrafts({
     return true;
   }
 
-  async function applyNoteDirect({ page, target, note: value }) {
+  async function applyNoteDirect(/** @type {any} */ { page, target, note: value }) {
     const current = elementDraft(saved.current, page.sceneId, target.selector, page.route);
     if (!current) return { ok: false, conflict: true };
     save(replaceDraft(saved.current, page, current, current.changes, value));
@@ -494,13 +504,13 @@ export function useStyleDrafts({
         noteJobs.current -= 1;
         if (!noteJobs.current) setNoteSyncing(false);
       });
-      notePromise.current = task.catch(() => {});
-      await task.catch(() => {});
+      notePromise.current = task.catch((/** @type {unknown} */ err) => { console.debug?.("[style-drafts] queue", err); });
+      await task.catch((/** @type {unknown} */ err) => { console.debug?.("[style-drafts] queue", err); });
     }
     return { ok: true };
   }
 
-  async function clearInternal({ recordHistoryStep = true } = {}) {
+  async function clearInternal(/** @type {any} */ { recordHistoryStep = true } = {}) {
     const snapshots = recordHistoryStep && historyEngine ? collectDraftSnapshots(saved.current) : [];
     const results = await Promise.allSettled([...saved.current.keys()].map(id => resetBoardStyles(bridges, id)));
     const remainder = new Map(saved.current);
@@ -524,7 +534,7 @@ export function useStyleDrafts({
       historyEngine.push(createStyleClearCommand({
         snapshots,
         sceneScopeId,
-        restoreSnapshots: items => run(async () => {
+        restoreSnapshots: (/** @type {any} */ items) => run(async () => {
           for (const entry of items) {
             await applyDraftState({ page: entry.page, target: entry.target, value: entry.draft, sharedMeta: null });
           }
@@ -538,41 +548,41 @@ export function useStyleDrafts({
     return run(() => clearInternal({ recordHistoryStep: true }));
   }
 
-  function note(page, target, value) {
+  function note(/** @type {any} */ page, /** @type {any} */ target, /** @type {any} */ value) {
     const current = elementDraft(saved.current, page.sceneId, target.selector, page.route);
     if (current) {
       const beforeNote = current.note ?? '';
       if (historyEngine && beforeNote !== (value ?? '')) {
-        historyEngine.push(createStyleNoteCommand({
+        historyEngine.push(createStyleNoteCommand(/** @type {any} */ ({
           page, target, beforeNote, afterNote: value ?? '', sceneScopeId,
           coalesceKey: `style-note:${page.sceneId}:${page.route || '/'}:${target.selector}`,
           applyNote: applyNoteDirect,
-          getCurrentDraft: (sid, sel, rt) => elementDraft(saved.current, sid, sel, rt),
-        }));
+          getCurrentDraft: (/** @type {any} */ sid, /** @type {any} */ sel, /** @type {any} */ rt) => elementDraft(saved.current, sid, sel, rt),
+        })));
       }
       void applyNoteDirect({ page, target, note: value });
     }
   }
 
-  function recordDeleteStyleItem(item) {
+  function recordDeleteStyleItem(/** @type {any} */ item) {
     if (!historyEngine || !item || item.kind !== 'style') return;
     const route = item.route || '/';
     const page = saved.current.get(item.sceneId)?.get(route) ?? { sceneId: item.sceneId, route, serviceId: item.serviceId ?? null };
     const beforeDraft = elementDraft(saved.current, item.sceneId, item.selector, route);
     if (!beforeDraft) return;
-    const afterChanges = (beforeDraft.changes ?? []).filter(c => c.prop !== item.prop);
+    const afterChanges = (beforeDraft.changes ?? []).filter((/** @type {any} */ c) => c.prop !== item.prop);
     const afterDraft = afterChanges.length ? { ...beforeDraft, changes: afterChanges } : null;
     const sharedMeta = (item.ruleSelector || item.fallbackSignature)
       ? { ruleSelector: item.ruleSelector, fallbackSignature: item.fallbackSignature, serviceId: item.serviceId ?? null }
       : null;
-    historyEngine.push(createStyleDeleteItemCommand({
+    historyEngine.push(createStyleDeleteItemCommand(/** @type {any} */ ({
       page, target: beforeDraft, removedProp: item.prop, beforeDraft, afterDraft, sharedMeta, sceneScopeId,
-      applyStep: stepArgs => run(() => applyDraftState(stepArgs)).then(ok => ({ ok })),
-      getCurrentDraft: (sid, sel, rt) => elementDraft(saved.current, sid, sel, rt),
-    }));
+      applyStep: (/** @type {any} */ stepArgs) => run(() => applyDraftState(stepArgs)).then(ok => ({ ok })),
+      getCurrentDraft: (/** @type {any} */ sid, /** @type {any} */ sel, /** @type {any} */ rt) => elementDraft(saved.current, sid, sel, rt),
+    })));
   }
 
-  function pruneDeliveredForScene(sceneId, unsentDrafts = [], { preserveDeleteHistory = false } = {}) {
+  function pruneDeliveredForScene(/** @type {any} */ sceneId, /** @type {any} */ unsentDrafts = [], /** @type {any} */ { preserveDeleteHistory = false } = {}) {
     if (!sceneId) return;
     pendingPrunedReplay.current.delete(sceneId);
     const kept = unsentDraftMatcher(sceneId, unsentDrafts);
@@ -583,11 +593,11 @@ export function useStyleDrafts({
       }
     }
     if (historyEngine) {
-      pruneDeliveredStyleCommands(historyEngine, {
+      pruneDeliveredStyleCommands(historyEngine, /** @type {any} */ ({
         sceneId,
         preserveDeleteHistory,
-        isStillPending: (_sid, route, selector, prop) => kept(route, selector, prop),
-      });
+        isStillPending: (/** @type {any} */ _sid, /** @type {any} */ route, /** @type {any} */ selector, /** @type {any} */ prop) => kept(route, selector, prop),
+      }));
     }
     if (!saved.current.has(sceneId)) return;
     const result = pruneDeliveredDrafts(saved.current, sceneId, unsentDrafts);
@@ -603,12 +613,12 @@ export function useStyleDrafts({
       displayed.current.delete(sceneId);
     }
     save(result.drafts);
-    const keepStep = step => step.page?.sceneId !== sceneId ||
-      (step.after?.changes ?? []).some(change => result.kept(step.page.route, step.target?.selector, change.prop));
+    const keepStep = (/** @type {any} */ step) => step.page?.sceneId !== sceneId ||
+      (step.after?.changes ?? []).some((/** @type {any} */ change) => result.kept(step.page.route, step.target?.selector, change.prop));
     saveHistory({ undo: steps.current.undo.filter(keepStep), redo: steps.current.redo.filter(keepStep) });
   }
 
-  const clearDeletedStylePreview = item => clearDeletedStylePreviewOnBridges({ bridges, boards, item });
+  const clearDeletedStylePreview = (/** @type {any} */ item) => clearDeletedStylePreviewOnBridges({ bridges, boards, item });
 
   return {
     dismissSelection, inspecting, frame, element, anchorRect, refreshed, reapply, sharedCount,
@@ -617,10 +627,10 @@ export function useStyleDrafts({
     handoff, drafts, locate, edit, note, clear, recordDeleteStyleItem, clearDeletedStylePreview, pruneDeliveredForScene, notice,
     pending: engineState ? (pending || engineState.pending) : pending,
     restore,
-    flush: () => Promise.all([queue.current.catch(() => {}), notePromise.current.catch(() => {})]),
+    flush: () => Promise.all([queue.current.catch((/** @type {unknown} */ err) => { console.debug?.("[style-drafts] queue", err); }), notePromise.current.catch((/** @type {unknown} */ err) => { console.debug?.("[style-drafts] queue", err); })]),
     canUndo: engineState ? engineState.canUndo : history.undo.length > 0,
     canRedo: engineState ? engineState.canRedo : history.redo.length > 0,
-    undoOrder: history.undo.at(-1)?.order, redoOrder: history.redo.at(-1)?.undone,
+    undoOrder: /** @type {any} */ (history.undo.at(-1))?.order, redoOrder: /** @type {any} */ (history.redo.at(-1))?.undone,
     selectedPage: key && board ? (currentDraft ?? pageInfo(board, bridgeFrame)) : surfacePage,
   };
 }

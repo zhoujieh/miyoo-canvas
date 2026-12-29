@@ -1,3 +1,4 @@
+// @ts-check
 import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useMotionValue, useSpring } from 'motion/react';
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
@@ -29,7 +30,7 @@ export const CURSOR_EMOTIONAL_PHRASES = Object.freeze([
   '润色一下',
 ]);
 
-export function pickCursorEmotionalPhrase(previous = null, random = Math.random) {
+export function pickCursorEmotionalPhrase(/** @type {any} */ previous = null, random = Math.random) {
   const pool = previous
     ? CURSOR_EMOTIONAL_PHRASES.filter(item => item !== previous)
     : CURSOR_EMOTIONAL_PHRASES;
@@ -38,7 +39,7 @@ export function pickCursorEmotionalPhrase(previous = null, random = Math.random)
   return list[idx];
 }
 
-export function pickCursorTitlePosition({
+export function pickCursorTitlePosition(/** @type {any} */ {
   candidates = [],
   width = 0,
   height = 0,
@@ -47,11 +48,11 @@ export function pickCursorTitlePosition({
   pins = [],
   gap = 4,
 } = {}) {
-  const inViewport = ([x, y]) => x >= 0 && x + width <= viewportWidth && y >= 0 && y + height <= viewportHeight;
-  const clearOfPins = ([x, y]) => pins.every(pin =>
+  const inViewport = (/** @type {any} */ [x, y]) => x >= 0 && x + width <= viewportWidth && y >= 0 && y + height <= viewportHeight;
+  const clearOfPins = (/** @type {any} */ [x, y]) => pins.every((/** @type {any} */ pin) =>
     x + width <= pin.left - gap || x >= pin.right + gap || y + height <= pin.top - gap || y >= pin.bottom + gap,
   );
-  return candidates.find(pos => inViewport(pos) && clearOfPins(pos))
+  return candidates.find((/** @type {any} */ pos) => inViewport(pos) && clearOfPins(pos))
     ?? candidates.find(inViewport)
     ?? candidates[0]
     ?? null;
@@ -63,7 +64,7 @@ export function pickCursorTitlePosition({
  * 2. anchor：无元素框但有评论/点击锚点或画板比例坐标（以锚点为中心构造 ±28px 虚拟操作区并裁切在画板内）
  * 3. board：无元素也无锚点但有 boardId（在画板主体区域 22%~78% × 22%~72% 温和巡游）
  */
-export function resolveAgentWanderRegion({ agent, board, elementBox = null } = {}) {
+export function resolveAgentWanderRegion(/** @type {any} */ { agent, board, elementBox = null } = {}) {
   if (elementBox && elementBox.w >= 16 && elementBox.h >= 16) {
     return {
       mode: 'element',
@@ -114,7 +115,7 @@ export function resolveAgentWanderRegion({ agent, board, elementBox = null } = {
   return null;
 }
 
-export function pickElementWanderPoint(elementBox, previousRatio = null, random = Math.random) {
+export function pickElementWanderPoint(/** @type {any} */ elementBox, /** @type {any} */ previousRatio = null, random = Math.random) {
   if (!elementBox || !(elementBox.w >= 16) || !(elementBox.h >= 16)) return null;
   const minX = 0.18;
   const maxX = 0.82;
@@ -137,7 +138,7 @@ export function pickElementWanderPoint(elementBox, previousRatio = null, random 
   };
 }
 
-export function pickWanderPoint(region, previousRatio = null, random = Math.random) {
+export function pickWanderPoint(/** @type {any} */ region, /** @type {any} */ previousRatio = null, random = Math.random) {
   const box = region?.box;
   if (!box || !(box.w >= 16) || !(box.h >= 16)) return null;
   if (region.mode === 'element') {
@@ -168,7 +169,7 @@ export function pickWanderPoint(region, previousRatio = null, random = Math.rand
  * 根据瞬时位移速度向量 (vx, vy) 计算前进方向角，校准指针 SVG 默认朝向（offset = 135°），
  * 并对 angleDiff 做 [-180, 180] 归一化后累加到 accumulatedRotation，避免跨 ±180° 抽搐。
  */
-export function computeSmoothCursorRotation({
+export function computeSmoothCursorRotation(/** @type {any} */ {
   vx,
   vy,
   previousAngle = 0,
@@ -197,7 +198,7 @@ export function computeSmoothCursorRotation({
 /**
  * 漫游态下仅当目标标识真正切换时才把光标飞向新锚点，避免 280ms 轮询/心跳打断正在漫游的光标。
  */
-export function shouldSnapCursorToTarget({ prevTargetKey, nextTargetKey, isWandering = false } = {}) {
+export function shouldSnapCursorToTarget(/** @type {any} */ { prevTargetKey, nextTargetKey, isWandering = false } = {}) {
   if (!isWandering) return true;
   return prevTargetKey !== nextTargetKey;
 }
@@ -211,8 +212,8 @@ function readReducedMotion() {
  * 避免同画板多任务或多会话光标完全叠死；孤立光标保持原始坐标不变。
  */
 export function resolveCursorOverlapOffsets(
-  cursors = [],
-  { minDistance = 36, spreadRadius = 28 } = {},
+  /** @type {any} */ cursors = [],
+  /** @type {any} */ { minDistance = 36, spreadRadius = 28 } = {},
 ) {
   const result = new Map();
   if (!Array.isArray(cursors) || !cursors.length) return result;
@@ -264,10 +265,10 @@ export function resolveCursorOverlapOffsets(
   return result;
 }
 
-const AgentCursor = memo(function AgentCursor({
+const AgentCursor = memo(function AgentCursor(/** @type {any} */ {
   id,
   targetKey: cursorTargetKey = null,
-  name,
+  name: _name,
   brand,
   color,
   action,
@@ -276,9 +277,9 @@ const AgentCursor = memo(function AgentCursor({
   y,
   wanderRegion = null,
 }) {
-  const element = useRef(null);
-  const pointer = useRef(null);
-  const title = useRef(null);
+  const element = useRef(/** @type {any} */ (null));
+  const pointer = useRef(/** @type {any} */ (null));
+  const title = useRef(/** @type {any} */ (null));
   const [reduced, setReduced] = useState(readReducedMotion);
   const [rippleTick, setRippleTick] = useState(0);
   const [phrase, setPhrase] = useState(() => pickCursorEmotionalPhrase());
@@ -300,8 +301,8 @@ const AgentCursor = memo(function AgentCursor({
   const captionText = customLabel || phrase;
   const wanderRegionRef = useRef(wanderRegion);
   wanderRegionRef.current = wanderRegion;
-  const wanderRatioRef = useRef(null);
-  const lastTargetKeyRef = useRef(null);
+  const wanderRatioRef = useRef(/** @type {any} */ (null));
+  const lastTargetKeyRef = useRef(/** @type {any} */ (null));
   const lastPhraseKeyRef = useRef(`${targetKey}:${action || ''}`);
   const reducedRef = useRef(reduced);
   reducedRef.current = reduced;
@@ -316,7 +317,7 @@ const AgentCursor = memo(function AgentCursor({
 
   useEffect(() => {
     if (!isWandering || reduced || customLabel) return undefined;
-    let timer = null;
+    let timer = /** @type {any} */ (null);
     let cancelled = false;
     function schedulePhrase() {
       if (cancelled) return;
@@ -345,6 +346,7 @@ const AgentCursor = memo(function AgentCursor({
 
   useLayoutEffect(() => {
     const node = title.current;
+    /** @type {number} */
     let frame;
     function place() {
       if (!pointer.current || !element.current || !node) return;
@@ -381,8 +383,8 @@ const AgentCursor = memo(function AgentCursor({
   useLayoutEffect(() => {
     const node = element.current;
     if (!node) return undefined;
-    let settleTimer = null;
-    const paint = (nx, ny) => {
+    let settleTimer = /** @type {any} */ (null);
+    const paint = (/** @type {any} */ nx, /** @type {any} */ ny) => {
       if (element.current !== node || !Number.isFinite(nx) || !Number.isFinite(ny)) return;
       node.style.setProperty('--agent-world-x', `${nx}px`);
       node.style.setProperty('--agent-world-y', `${ny}px`);
@@ -461,8 +463,8 @@ const AgentCursor = memo(function AgentCursor({
       wanderRatioRef.current = null;
       return undefined;
     }
-    let timer = null;
-    let rippleTimer = null;
+    let timer = /** @type {any} */ (null);
+    let rippleTimer = /** @type {any} */ (null);
     let cancelled = false;
     function scheduleNext() {
       if (cancelled) return;
@@ -502,14 +504,14 @@ const AgentCursor = memo(function AgentCursor({
       data-action={action}
       data-agent-brand={brand || 'fallback'}
       data-wander-mode={wanderRegion?.mode || undefined}
-      style={{ '--agent-color': color }}
+      style={/** @type {any} */ ({ '--agent-color': color })}
     >
       <motion.div
         className="agent-cursor-body"
         initial={reduced ? { opacity: 1 } : { opacity: 0, scale: 0.84 }}
         animate={{ opacity: 1, scale: 1 }}
         exit={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.88 }}
-        transition={{ duration: reduced ? 0.08 : 0.18, ease: [0.22, 1, 0.36, 1] }}
+        transition={{ duration: reduced ? 0.08 : 0.18, ease: /** @type {[number, number, number, number]} */ ([0.22, 1, 0.36, 1]) }}
       >
         {rippleTick > 0 && !reduced ? (
           <span key={rippleTick} className="agent-cursor-ripple" data-agent-ripple="" aria-hidden="true" />
@@ -531,13 +533,13 @@ const AgentCursor = memo(function AgentCursor({
   );
 });
 
-function closeEnough(a, b, epsilon = 0.5) {
+function closeEnough(/** @type {any} */ a, /** @type {any} */ b, epsilon = 0.5) {
   if (a === b) return true;
   if (!Number.isFinite(a) || !Number.isFinite(b)) return false;
   return Math.abs(a - b) <= epsilon;
 }
 
-function boxesEqual(prev, next) {
+function boxesEqual(/** @type {any} */ prev, /** @type {any} */ next) {
   const prevKeys = Object.keys(prev);
   const nextKeys = Object.keys(next);
   if (prevKeys.length !== nextKeys.length) return false;
@@ -563,9 +565,9 @@ function boxesEqual(prev, next) {
   return true;
 }
 
-export function useAgentElementBoxes({ agents = [], scene, bridges, planeRef }) {
-  const [boxes, setBoxes] = useState({});
-  const boards = useMemo(() => new Map((scene?.boards ?? []).map(board => [board.id, board])), [scene?.boards]);
+export function useAgentElementBoxes(/** @type {any} */ { agents = [], scene, bridges, planeRef }) {
+  const [boxes, setBoxes] = useState(/** @type {Record<string, any>} */ ({}));
+  const boards = useMemo(() => new Map((scene?.boards ?? []).map((/** @type {any} */ board) => [board.id, board])), [scene?.boards]);
   const [bridgeTick, setBridgeTick] = useState(0);
 
   useEffect(() => {
@@ -582,7 +584,7 @@ export function useAgentElementBoxes({ agents = [], scene, bridges, planeRef }) 
       setBoxes(prev => {
         const keys = Object.keys(prev);
         if (!keys.length || keys.every(k => !prev[k].active)) return prev;
-        const next = {};
+        const next = /** @type {Record<string, any>} */ ({});
         for (const k of keys) next[k] = { ...prev[k], active: false };
         return next;
       });
@@ -602,7 +604,10 @@ export function useAgentElementBoxes({ agents = [], scene, bridges, planeRef }) 
           const measured = await frame.request(BRIDGE_COMMANDS.MEASURE_ELEMENT, {
             selector: agent.selector,
             ...(agent.route ? { route: agent.route } : {}),
-          }).catch(() => null);
+          }).catch((/** @type {unknown} */ err) => {
+            console.debug?.('[agent-cursors] 测量元素失败', err);
+            return null;
+          });
           if (!measured?.rect || !measured?.viewport) return [boxKey, null];
           const plane = planeRef?.current ?? null;
           const contentNode = plane?.querySelector?.(`[data-board="${CSS.escape(agent.boardId)}"] .device-content`) ?? null;
@@ -627,7 +632,7 @@ export function useAgentElementBoxes({ agents = [], scene, bridges, planeRef }) 
         }));
         if (cancelled) return;
         setBoxes(prev => {
-          const next = {};
+          const next = /** @type {Record<string, any>} */ ({});
           const activeIds = new Set();
           for (const [id, value] of entries) {
             if (value) {
@@ -657,8 +662,8 @@ export function useAgentElementBoxes({ agents = [], scene, bridges, planeRef }) 
   return boxes;
 }
 
-export function AgentCursorsLayer({ agents, scene, elementBoxes = {} }) {
-  const boards = useMemo(() => new Map(scene.boards.map(board => [board.id, board])), [scene.boards]);
+export function AgentCursorsLayer(/** @type {any} */ { agents, scene, elementBoxes = {} }) {
+  const boards = useMemo(() => new Map(scene.boards.map((/** @type {any} */ board) => [board.id, board])), [scene.boards]);
   const expanded = useMemo(() => expandAgentCursorTargets(agents), [agents]);
   if (!expanded.length) return null;
   const resolvedItems = [];
@@ -693,7 +698,7 @@ export function AgentCursorsLayer({ agents, scene, elementBoxes = {} }) {
   return (
     <div className="agent-cursors-layer" aria-hidden="true">
       <AnimatePresence initial={false}>
-        {resolvedItems.map(({ agent, cursorKey, point, wanderRegion }) => {
+        {resolvedItems.map((/** @type {any} */ { agent, cursorKey, point, wanderRegion }) => {
           const finalPoint = spreadPoints.get(cursorKey) ?? point;
           const brand = agent.brand ?? resolveAgentBrand(agent).brand;
           const displayName = agent.displayName || agent.brandLabel || agent.name;

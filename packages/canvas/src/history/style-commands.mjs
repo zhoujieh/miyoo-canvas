@@ -1,3 +1,4 @@
+// @ts-check
 import { sameJson as same } from '../canvas/shared-utils.mjs';
 import { formatConflictMessage } from './footprint.mjs';
 
@@ -9,6 +10,20 @@ import { formatConflictMessage } from './footprint.mjs';
  * - 清空全部未发样式。
  */
 
+/**
+ * @param {{
+ *   page: any,
+ *   target: any,
+ *   before: any,
+ *   after: any,
+ *   sharedMeta?: any,
+ *   sceneScopeId?: string | null,
+ *   coalesceKey?: string | null,
+ *   applyStep: (params: any) => any,
+ *   getCurrentDraft?: (sceneId: any, selector: any, route: any) => any,
+ * }} params
+ * @returns {any}
+ */
 export function createStyleEditCommand({
   page,
   target,
@@ -22,8 +37,8 @@ export function createStyleEditCommand({
 }) {
   const label = `样式修改（${target?.label || target?.selector || '元素'}）`;
   const props = [...new Set([
-    ...(before?.changes ?? []).map(c => c.prop),
-    ...(after?.changes ?? []).map(c => c.prop),
+    ...(before?.changes ?? []).map((/** @type {any} */ c) => c.prop),
+    ...(after?.changes ?? []).map((/** @type {any} */ c) => c.prop),
   ])];
 
   return {
@@ -38,6 +53,7 @@ export function createStyleEditCommand({
     coalesceKey,
     before: before ? structuredClone(before) : null,
     after: after ? structuredClone(after) : null,
+    /** @param {any} prev @param {any} next */
     merge(prev, next) {
       if (prev.kind !== 'styleEdit' || next.kind !== 'styleEdit') return null;
       return createStyleEditCommand({
@@ -52,6 +68,7 @@ export function createStyleEditCommand({
         getCurrentDraft,
       });
     },
+    /** @param {any} _snapshot @param {{ redo: boolean }} ctx */
     validate(_snapshot, { redo }) {
       const current = getCurrentDraft?.(page.sceneId, target.selector, page.route) ?? null;
       const expected = redo ? before : after;
@@ -67,6 +84,19 @@ export function createStyleEditCommand({
   };
 }
 
+/**
+ * @param {{
+ *   page: any,
+ *   target: any,
+ *   beforeNote: string | null | undefined,
+ *   afterNote: string | null | undefined,
+ *   sceneScopeId?: string | null,
+ *   coalesceKey?: string | null,
+ *   applyNote: (params: any) => any,
+ *   getCurrentDraft?: (sceneId: any, selector: any, route: any) => any,
+ * }} params
+ * @returns {any}
+ */
 export function createStyleNoteCommand({
   page,
   target,
@@ -89,6 +119,7 @@ export function createStyleNoteCommand({
     beforeNote: beforeNote ?? '',
     afterNote: afterNote ?? '',
     coalesceKey,
+    /** @param {any} prev @param {any} next */
     merge(prev, next) {
       if (prev.kind !== 'styleNote' || next.kind !== 'styleNote') return null;
       return createStyleNoteCommand({
@@ -102,6 +133,7 @@ export function createStyleNoteCommand({
         getCurrentDraft,
       });
     },
+    /** @param {any} _snapshot @param {{ redo: boolean }} ctx */
     validate(_snapshot, { redo }) {
       const current = getCurrentDraft?.(page.sceneId, target.selector, page.route);
       if (!current) {
@@ -118,6 +150,19 @@ export function createStyleNoteCommand({
   };
 }
 
+/**
+ * @param {{
+ *   page: any,
+ *   target: any,
+ *   removedProp: string | null | undefined,
+ *   beforeDraft: any,
+ *   afterDraft: any,
+ *   sharedMeta?: any,
+ *   sceneScopeId?: string | null,
+ *   applyStep: (params: any) => any,
+ *   getCurrentDraft?: (sceneId: any, selector: any, route: any) => any,
+ * }} params
+ */
 export function createStyleDeleteItemCommand({
   page,
   target,
@@ -139,6 +184,7 @@ export function createStyleDeleteItemCommand({
     route: page?.route || '/',
     selector: target?.selector ?? null,
     props: removedProp ? [removedProp] : [],
+    /** @param {any} _snapshot @param {{ redo: boolean }} ctx */
     validate(_snapshot, { redo }) {
       const current = getCurrentDraft?.(page.sceneId, target.selector, page.route) ?? null;
       const expected = redo ? beforeDraft : afterDraft;
@@ -152,6 +198,14 @@ export function createStyleDeleteItemCommand({
   };
 }
 
+/**
+ * @param {{
+ *   snapshots: any[],
+ *   sceneScopeId?: string | null,
+ *   restoreSnapshots: (snapshots: any[]) => any,
+ *   clearAll: () => any,
+ * }} params
+ */
 export function createStyleClearCommand({
   snapshots,
   sceneScopeId = null,
@@ -174,10 +228,12 @@ export function createStyleClearCommand({
 
 /**
  * 派发修改单或刷新验收后，从统一撤销栈中剔除已派发/不再未发的样式草稿命令。
+ * @param {any} engine
+ * @param {{ sceneId?: string | null, isStillPending?: (sceneId: any, route: string, selector: any, prop: any) => boolean, preserveDeleteHistory?: boolean }} [options]
  */
 export function pruneDeliveredStyleCommands(engine, { sceneId = null, isStillPending, preserveDeleteHistory = false } = {}) {
   if (!engine?.pruneWhere || typeof isStillPending !== 'function') return [];
-  return engine.pruneWhere(cmd => {
+  return engine.pruneWhere((/** @type {any} */ cmd) => {
     if (cmd?.domain !== 'style') return false;
     if (preserveDeleteHistory && cmd.kind === 'styleDeleteItem') return false;
     if (cmd.kind === 'styleClear') {
@@ -186,6 +242,6 @@ export function pruneDeliveredStyleCommands(engine, { sceneId = null, isStillPen
     }
     if (sceneId && cmd.sceneId !== sceneId) return false;
     const props = cmd.props?.length ? cmd.props : [null];
-    return !props.some(prop => isStillPending(cmd.sceneId, cmd.route || '/', cmd.selector, prop));
+    return !props.some((/** @type {any} */ prop) => isStillPending(cmd.sceneId, cmd.route || '/', cmd.selector, prop));
   });
 }

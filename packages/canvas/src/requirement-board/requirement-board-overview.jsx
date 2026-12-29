@@ -1,14 +1,20 @@
+// @ts-check
 import React, { useState } from 'react';
-import { IconButton, StatusDot, Tooltip } from '../ui/controls';
-import { Glyph } from '../ui/icons';
+import { IconButton as RawIconButton, StatusDot as RawStatusDot, Tooltip } from '../ui/controls';
+import { Glyph as RawGlyph } from '../ui/icons';
 import { AnimatePresence, MOTION_DURATION, MOTION_EASE, motion, useReducedMotion } from '../ui/motion';
 import { SCOPE_STATUS_LABELS, toDotVariant } from './requirement-board-model.mjs';
 
+const IconButton = /** @type {import('react').ComponentType<any>} */ (RawIconButton);
+const StatusDot = /** @type {import('react').ComponentType<any>} */ (RawStatusDot);
+const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
+
+/** @param {{ open: boolean, testId: string, children: any }} props */
 function CollapseReveal({ open, testId, children }) {
   const reduced = Boolean(useReducedMotion());
-  const transition = reduced
+  const transition = /** @type {any} */ (reduced
     ? { duration: MOTION_DURATION.reduced }
-    : { duration: open ? MOTION_DURATION.base : MOTION_DURATION.exit, ease: open ? MOTION_EASE.inOut : MOTION_EASE.in };
+    : { duration: open ? MOTION_DURATION.base : MOTION_DURATION.exit, ease: open ? MOTION_EASE.inOut : MOTION_EASE.in });
 
   return (
     <AnimatePresence initial={false}>
@@ -29,6 +35,7 @@ function CollapseReveal({ open, testId, children }) {
   );
 }
 
+/** @param {{ item: any, onLocateBoard?: ((sceneId: string | null, boardId: string | null) => void) | null }} props */
 function ScopeItemCard({ item, onLocateBoard }) {
   const [expanded, setExpanded] = useState(false);
   const statusInfo = item.status ? SCOPE_STATUS_LABELS[item.status] : null;
@@ -91,14 +98,15 @@ function ScopeItemCard({ item, onLocateBoard }) {
 
 /**
  * 需求看板「概览」视图：先核心导语与量化目标，再带状态主次的交付范围，背景与备注退为次级阅读区。
+ * @param {{ board: any, onLocateBoard?: ((sceneId: string | null, boardId: string | null) => void) | null }} props
  */
 export function RequirementBoardOverview({ board, onLocateBoard }) {
   const [notesExpanded, setNotesExpanded] = useState(false);
   const overview = board?.overview ?? {};
   const goals = Array.isArray(overview.goals) ? overview.goals : [];
   const scopeItems = Array.isArray(overview.scopeItems) ? overview.scopeItems : [];
-  const doneCount = scopeItems.filter(item => item.status === 'done').length;
-  const inProgressCount = scopeItems.filter(item => item.status === 'in-progress').length;
+  const doneCount = scopeItems.filter((/** @type {any} */ item) => item.status === 'done').length;
+  const inProgressCount = scopeItems.filter((/** @type {any} */ item) => item.status === 'in-progress').length;
   const scopeProgressText = `已完成 ${doneCount} / ${scopeItems.length}${inProgressCount > 0 ? ` · 进行中 ${inProgressCount}` : ''}`;
 
   return (
@@ -114,7 +122,7 @@ export function RequirementBoardOverview({ board, onLocateBoard }) {
           <section className="req-board-section req-board-goals-panel">
             <h3 className="req-board-section-title">目标</h3>
             <ol className="req-board-goal-list">
-              {goals.map((goal, idx) => (
+              {goals.map((/** @type {string} */ goal, /** @type {number} */ idx) => (
                 <li key={`${idx}-${goal.slice(0, 12)}`} className="req-board-goal-item">
                   <span className="req-board-goal-index" aria-hidden="true">
                     {String(idx + 1).padStart(2, '0')}
@@ -133,7 +141,7 @@ export function RequirementBoardOverview({ board, onLocateBoard }) {
               <span className="req-board-section-meta" data-testid="req-scope-progress">{scopeProgressText}</span>
             </div>
             <div className="req-board-scope-list">
-              {scopeItems.map(item => (
+              {scopeItems.map((/** @type {any} */ item) => (
                 <ScopeItemCard key={item.id} item={item} onLocateBoard={onLocateBoard} />
               ))}
             </div>

@@ -1,14 +1,31 @@
+// @ts-check
 import React, { useState } from 'react';
-import { Button, Center, Dialog, FormLayout, HStack, Text, TextInput, VStack } from '../ui/controls';
-import { PanelHeader, PanelShell } from '../ui';
-import { ReviewAuthorEditor, ReviewAvatar } from '../review/review-author-popover';
+import {
+  Button as RawButton,
+  Center,
+  Dialog as RawDialog,
+  FormLayout,
+  HStack,
+  Text as RawText,
+  TextInput as RawTextInput,
+  VStack,
+} from '../ui/controls';
+import { PanelHeader as RawPanelHeader, PanelShell as RawPanelShell } from '../ui';
+import { ReviewAuthorEditor as RawReviewAuthorEditor, ReviewAvatar as RawReviewAvatar } from '../review/review-author-popover';
 import { normalizeAuthorName } from '../review/review-author.mjs';
+
+const Button = /** @type {import('react').ComponentType<any>} */ (RawButton);
+const Dialog = /** @type {import('react').ComponentType<any>} */ (RawDialog);
+const Text = /** @type {import('react').ComponentType<any>} */ (RawText);
+const TextInput = /** @type {import('react').ComponentType<any>} */ (RawTextInput);
+const PanelHeader = /** @type {import('react').ComponentType<any>} */ (RawPanelHeader);
+const PanelShell = /** @type {import('react').ComponentType<any>} */ (RawPanelShell);
+const ReviewAuthorEditor = /** @type {import('react').ComponentType<any>} */ (RawReviewAuthorEditor);
+const ReviewAvatar = /** @type {import('react').ComponentType<any>} */ (RawReviewAvatar);
 
 /**
  * 判定是否应在首次进入画布时展示公网评论者昵称入场卡片。
- * - 本机开发模式（serverMode !== 'public-review'）绝不展示；
- * - 纯只读链接（无 annotation:write）直接进画布，绝不展示；
- * - 同一项目确认后按 localStorage 记住不再重复弹出。
+ * @param {{ serverMode?: string, canWriteAnnotation?: boolean, confirmed?: boolean }} params
  */
 export function shouldShowReviewerEntry({ serverMode, canWriteAnnotation, confirmed }) {
   return serverMode === 'public-review' && Boolean(canWriteAnnotation) && !confirmed;
@@ -25,6 +42,7 @@ export function defaultReloadPage() {
 
 /**
  * 提交公网口令，仅在返回 `{ ok: true }` 后触发整页刷新回调。
+ * @param {{ token: string, onSubmit?: ((token: string) => Promise<any>) | null, onAuthenticated?: (() => void) | null }} params
  */
 export async function submitPublicAuthGate({ token, onSubmit, onAuthenticated = defaultReloadPage }) {
   const result = await onSubmit?.(token);
@@ -36,6 +54,14 @@ export async function submitPublicAuthGate({ token, onSubmit, onAuthenticated = 
 
 /**
  * 极简公网口令输入页（严格复用 ui/controls 与 miyoo-design PanelShell 原语，零手写野样式）。
+ * @param {{
+ *   onSubmit?: ((token: string) => Promise<any>) | null,
+ *   onAuthenticated?: (() => void) | null,
+ *   error?: string,
+ *   pending?: boolean,
+ *   title?: string,
+ *   description?: string,
+ * }} props
  */
 export function PublicAuthGate({
   onSubmit,
@@ -50,6 +76,7 @@ export function PublicAuthGate({
   const displayError = localError || error;
   const trimmed = token.trim();
 
+  /** @param {any} event */
   async function handleSubmit(event) {
     event?.preventDefault?.();
     if (!trimmed) {
@@ -81,7 +108,7 @@ export function PublicAuthGate({
                   isDisabled={pending}
                   autoComplete="current-password"
                   status={displayError ? { type: 'error', message: displayError } : undefined}
-                  onChange={value => {
+                  onChange={(/** @type {string} */ value) => {
                     setToken(value);
                     if (localError) setLocalError('');
                   }}
@@ -108,7 +135,7 @@ export function PublicAuthGate({
 
 /**
  * 公网可评论链接首次入场卡片（严格复用 Dialog + PanelShell + ReviewAuthorEditor 原语）。
- * 预填按 viewerAuthorId 确定性分配的产品化中文昵称与预设头像，支持直接进入或改名/换头像后进入。
+ * @param {any} props
  */
 export function PublicReviewerEntryDialog({
   isOpen,
@@ -123,6 +150,7 @@ export function PublicReviewerEntryDialog({
   const name = normalizeAuthorName(profile?.name, defaultName);
   const avatar = profile?.avatar;
 
+  /** @param {any} event */
   function handleSubmit(event) {
     event?.preventDefault?.();
     onEnter?.();

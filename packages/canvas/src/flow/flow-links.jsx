@@ -1,18 +1,19 @@
+// @ts-check
 import React, { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { arrowPathOf, boardBounds, placeEdgeLabel, pointAtLength, projectPointOntoRoute } from './edge-routing.mjs';
 import { buildDualPerimeterPaths, buildLinkPulseSegments, resolveLinkPulseState } from './flow-links-model.mjs';
 import { BoardArrivalLayer, Glyph } from '../ui/icons';
 import './flow-links.css';
 
-function measureLabelLines(text, fontSize) {
+function measureLabelLines(/** @type {any} */ text, /** @type {any} */ fontSize) {
   const rawLines = String(text || '输入文字').replace(/\r\n?/g, '\n').split('\n');
-  const lineWidths = rawLines.map(line =>
-    Array.from(line).reduce((total, char) => total + (char.codePointAt(0) < 128 ? 0.58 : 1), 0) * fontSize);
+  const lineWidths = rawLines.map((/** @type {any} */ line) =>
+    Array.from(line).reduce((/** @type {any} */ total, /** @type {any} */ char) => total + (char.codePointAt(0) < 128 ? 0.58 : 1), 0) * fontSize);
   const longest = Math.max(fontSize * 2, ...lineWidths);
   return { rawLines, lineWidths, longest };
 }
 
-function labelGeometry(text, start, end, zoom, narrower = false) {
+function labelGeometry(/** @type {any} */ text, /** @type {any} */ start, /** @type {any} */ end, /** @type {any} */ zoom, narrower = false) {
   const gap = Math.max(Math.abs(end.x - start.x), Math.abs(end.y - start.y)) * zoom;
   const inset = Math.min(16, Math.max(10, gap * 0.2));
   const fontSize = 10 * (0.65 + 0.35 * zoom);
@@ -20,7 +21,7 @@ function labelGeometry(text, start, end, zoom, narrower = false) {
   const paddingX = fontSize * 1.0;
   const preferred = Math.max(gap - 2 * inset - paddingX, fontSize * 4, Math.min(longest, fontSize * 18));
   const available = narrower ? Math.min(preferred, Math.max(fontSize * 4, gap - paddingX - 8 * zoom)) : preferred;
-  const lines = lineWidths.reduce((count, w) => count + Math.max(1, Math.ceil(Math.max(w, fontSize * 0.5) / available)), 0);
+  const lines = lineWidths.reduce((/** @type {any} */ count, /** @type {any} */ w) => count + Math.max(1, Math.ceil(Math.max(w, fontSize * 0.5) / available)), 0);
   const height = Math.max(fontSize * 1.9, (lines * 1.3 + 0.48) * fontSize);
   return {
     width: (Math.max(available, Math.min(longest, available)) + paddingX) / zoom,
@@ -31,14 +32,17 @@ function labelGeometry(text, start, end, zoom, narrower = false) {
   };
 }
 
-export function flowLabelPositions(edges, boards) {
-  let lastZoom, placed;
-  return (id, zoom) => {
+export function flowLabelPositions(/** @type {any} */ edges, /** @type {any} */ boards) {
+  /** @type {number | undefined} */
+  let lastZoom;
+  /** @type {Map<string, any>} */
+  let placed = new Map();
+  return (/** @type {any} */ id, /** @type {any} */ zoom) => {
     if (zoom !== lastZoom) {
       lastZoom = zoom;
       placed = new Map();
       const occupied = [];
-      const obstacles = boards.map(board => boardBounds(board, 4));
+      const obstacles = boards.map((/** @type {any} */ board) => boardBounds(board, 4));
       for (const { data } of edges) {
         if (!data.label) continue;
         const start = data.route.start;
@@ -58,9 +62,9 @@ export function flowLabelPositions(edges, boards) {
   };
 }
 
-function LinkLabelEditor({ id, initial, labelPosition, center, fontSize, maxWidth, onCommit, onCancel }) {
+function LinkLabelEditor(/** @type {any} */ { id, initial, labelPosition, center, fontSize, maxWidth, onCommit, onCancel }) {
   const [value, setValue] = useState(initial ?? '');
-  const inputRef = useRef(null);
+  const inputRef = useRef(/** @type {HTMLTextAreaElement | null} */ (null));
   const settledRef = useRef(false);
 
   useEffect(() => {
@@ -86,7 +90,7 @@ function LinkLabelEditor({ id, initial, labelPosition, center, fontSize, maxWidt
   const wrapWidth = maxWidth ? Math.max(fontSize * 10, Math.min(maxWidth, defaultMaxWidth)) : defaultMaxWidth;
   const available = Math.max(fontSize * 4, wrapWidth - paddingX);
   const { lineWidths } = measureLabelLines(value, fontSize);
-  const wrappedLines = lineWidths.reduce((count, w) => count + Math.max(1, Math.ceil(Math.max(w, fontSize * 0.5) / available)), 0);
+  const wrappedLines = lineWidths.reduce((/** @type {any} */ count, /** @type {any} */ w) => count + Math.max(1, Math.ceil(Math.max(w, fontSize * 0.5) / available)), 0);
   const boxWidth = wrapWidth;
   const boxHeight = Math.max(fontSize * 1.9, (wrappedLines * 1.3 + 1.2) * fontSize);
   const sizerText = (value || '输入文字') + (value.endsWith('\n') ? '\u200b' : '');
@@ -97,7 +101,7 @@ function LinkLabelEditor({ id, initial, labelPosition, center, fontSize, maxWidt
       <div
         className="flow-link-label flow-link-label--editing"
         style={{ fontSize }}
-        onPointerDown={event => event.stopPropagation()}
+        onPointerDown={(/** @type {any} */ event) => event.stopPropagation()}
       >
         <span className="flow-link-label-sizer" aria-hidden="true">{sizerText}</span>
         <textarea
@@ -109,12 +113,12 @@ function LinkLabelEditor({ id, initial, labelPosition, center, fontSize, maxWidt
           aria-label="编辑连线文字"
           placeholder="输入文字"
           value={value}
-          onChange={event => setValue(event.target.value)}
+          onChange={(/** @type {any} */ event) => setValue(event.target.value)}
           onBlur={commit}
-          onPointerDown={event => event.stopPropagation()}
-          onClick={event => event.stopPropagation()}
-          onDoubleClick={event => event.stopPropagation()}
-          onKeyDown={event => {
+          onPointerDown={(/** @type {any} */ event) => event.stopPropagation()}
+          onClick={(/** @type {any} */ event) => event.stopPropagation()}
+          onDoubleClick={(/** @type {any} */ event) => event.stopPropagation()}
+          onKeyDown={(/** @type {any} */ event) => {
             event.stopPropagation();
             if (event.nativeEvent?.isComposing || event.keyCode === 229 || event.key === 'Process') return;
             if (event.key === 'Escape') {
@@ -128,7 +132,7 @@ function LinkLabelEditor({ id, initial, labelPosition, center, fontSize, maxWidt
   </foreignObject>;
 }
 
-export const FlowLink = memo(function FlowLink({
+export const FlowLink = memo(function FlowLink(/** @type {any} */ {
   sourceX: sx,
   sourceY: sy,
   targetX: tx,
@@ -145,7 +149,7 @@ export const FlowLink = memo(function FlowLink({
   actions,
 }) {
   const hitClip = useId();
-  const dragRef = useRef(null);
+  const dragRef = useRef(/** @type {any} */ (null));
   const suppressClickRef = useRef(false);
   const followTimerRef = useRef(0);
 
@@ -205,7 +209,7 @@ export const FlowLink = memo(function FlowLink({
     followTimerRef.current = 0;
   };
 
-  const handleLinkClick = event => {
+  const handleLinkClick = (/** @type {any} */ event) => {
     event.stopPropagation();
     if (suppressClickRef.current) {
       suppressClickRef.current = false;
@@ -219,6 +223,7 @@ export const FlowLink = memo(function FlowLink({
     scheduleFollow();
   };
 
+  /** @type {(event: any) => void} */
   const handleLabelClick = event => {
     event.stopPropagation();
     cancelFollow();
@@ -230,13 +235,13 @@ export const FlowLink = memo(function FlowLink({
     actions?.selectLink?.(data.id, { follow: false });
   };
 
-  const handleLinkDoubleClick = event => {
+  const handleLinkDoubleClick = (/** @type {any} */ event) => {
     event.stopPropagation();
     cancelFollow();
     actions?.startEditLink?.(data, route, { x: event.clientX, y: event.clientY });
   };
 
-  const handleLabelPointerDown = event => {
+  const handleLabelPointerDown = (/** @type {any} */ event) => {
     if (event.button !== 0 || !event.isPrimary) return;
     event.stopPropagation();
     const drag = {
@@ -248,7 +253,7 @@ export const FlowLink = memo(function FlowLink({
     };
     dragRef.current = drag;
 
-    const onMove = moveEvent => {
+    const onMove = (/** @type {any} */ moveEvent) => {
       if (moveEvent.pointerId !== drag.pointerId) return;
       if (!drag.moved && Math.hypot(moveEvent.clientX - drag.startX, moveEvent.clientY - drag.startY) < 4) return;
       if (!drag.moved) {
@@ -269,7 +274,7 @@ export const FlowLink = memo(function FlowLink({
       if (dragRef.current === drag) dragRef.current = null;
     };
 
-    const onUp = upEvent => {
+    const onUp = (/** @type {any} */ upEvent) => {
       if (upEvent.pointerId !== drag.pointerId) return;
       cleanup();
       if (drag.moved) {
@@ -279,7 +284,7 @@ export const FlowLink = memo(function FlowLink({
       }
     };
 
-    const onCancel = cancelEvent => {
+    const onCancel = (/** @type {any} */ cancelEvent) => {
       if (cancelEvent.pointerId !== drag.pointerId) return;
       cleanup();
       if (drag.moved) {
@@ -338,8 +343,8 @@ export const FlowLink = memo(function FlowLink({
       ))}
       <path d={path} className="flow-link-hit" strokeWidth={hitWidth} aria-hidden="true"
         onPointerEnter={() => actions?.setHoveredLinkId?.(data.id)}
-        onPointerLeave={() => actions?.setHoveredLinkId?.(prev => (prev === data.id ? null : prev))}
-        onPointerDown={event => event.stopPropagation()}
+        onPointerLeave={() => actions?.setHoveredLinkId?.((/** @type {any} */ prev) => (prev === data.id ? null : prev))}
+        onPointerDown={(/** @type {any} */ event) => event.stopPropagation()}
         onClick={handleLinkClick}
         onDoubleClick={handleLinkDoubleClick} />
       {editing && editorCenter && <LinkLabelEditor
@@ -363,7 +368,7 @@ export const FlowLink = memo(function FlowLink({
             data-dragging={draggingT !== null ? '' : undefined}
             aria-label={'查看下一步：' + data.targetTitle}
             onPointerEnter={() => actions?.setHoveredLinkId?.(data.id)}
-            onPointerLeave={() => actions?.setHoveredLinkId?.(prev => (prev === data.id ? null : prev))}
+            onPointerLeave={() => actions?.setHoveredLinkId?.((/** @type {any} */ prev) => (prev === data.id ? null : prev))}
             onPointerDown={handleLabelPointerDown}
             onClick={handleLabelClick}
             onDoubleClick={handleLinkDoubleClick}
@@ -417,8 +422,8 @@ export const FlowLink = memo(function FlowLink({
     <path d={arrowPath} className="flow-link" strokeWidth={strokeWidth} />
     <path d={arrowPath} className="flow-link-hit" strokeWidth={14 / zoom} clipPath={`url(#${hitClip})`} aria-hidden="true"
       onPointerEnter={() => actions?.setHoveredLinkId?.(data.id)}
-      onPointerLeave={() => actions?.setHoveredLinkId?.(prev => (prev === data.id ? null : prev))}
-      onPointerDown={event => event.stopPropagation()}
+      onPointerLeave={() => actions?.setHoveredLinkId?.((/** @type {any} */ prev) => (prev === data.id ? null : prev))}
+      onPointerDown={(/** @type {any} */ event) => event.stopPropagation()}
       onClick={handleLinkClick}
       onDoubleClick={handleLinkDoubleClick} />
     {deleteAnchor && <foreignObject className="flow-link-delete-frame"
@@ -433,20 +438,20 @@ export const FlowLink = memo(function FlowLink({
           aria-label="删除连线"
           title="删除连线"
           style={{ width: deleteSize, height: deleteSize, '--delete-icon-size': `${deleteIconSize}px` }}
-          onPointerDown={event => event.stopPropagation()}
-          onClick={event => {
+          onPointerDown={(/** @type {any} */ event) => event.stopPropagation()}
+          onClick={(/** @type {any} */ event) => {
             event.stopPropagation();
             cancelFollow();
             void actions?.deleteLink?.(data.id);
           }}>
-          <Glyph name="X" size={deleteIconSize} />
+          <Glyph name="X" size={deleteIconSize} className="" ref={undefined} />
         </button>
       </div>
     </foreignObject>}
   </g>;
 });
 
-export const BoardArrivalGlow = memo(function BoardArrivalGlow({ board, arrival }) {
+export const BoardArrivalGlow = memo(function BoardArrivalGlow(/** @type {any} */ { board, arrival }) {
   const gradId = useId();
   const geometry = useMemo(() => {
     if (!arrival || !board) return null;

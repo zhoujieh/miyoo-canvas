@@ -1,3 +1,4 @@
+// @ts-check
 import React, { memo, useLayoutEffect, useMemo, useRef } from 'react';
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
 import { useViewportStore } from '@xyflow/react';
@@ -7,8 +8,11 @@ import { linkEmphasisState } from './use-flow-links';
 import { buildLinkPulseSegments, resolveLinkPulseState } from './flow-links-model.mjs';
 import { LinkLeadLayer } from '../ui/icons';
 
+/** @param {{ transform: [number, number, number] }} state */
 const selectLinkZoom = ({ transform }) => transform[2];
+/** @param {{ transform: [number, number, number] }} state */
 const selectZoomReady = ({ transform }) => transform[2] >= 0.25;
+/** @param {any} anchor */
 const hasAnchorQuery = anchor => Boolean(
   anchor && (
     (typeof anchor.selector === 'string' && anchor.selector.trim()) ||
@@ -17,6 +21,7 @@ const hasAnchorQuery = anchor => Boolean(
   ),
 );
 
+/** @param {{ onChange: (ready: boolean) => void }} props */
 export function LinkAnchorZoomGuard({ onChange }) {
   const ready = useViewportStore(selectZoomReady);
   useLayoutEffect(() => {
@@ -25,11 +30,14 @@ export function LinkAnchorZoomGuard({ onChange }) {
   return null;
 }
 
+/** @param {{ scene: any, live: Map<string, string>, bridges: any, overlays: boolean, zoomReady: boolean }} params */
 export function useResolvedLinkAnchors({ scene, live, bridges, overlays, zoomReady }) {
   const bridgeVersion = useLinkAnchorUpdates(bridges);
+  /** @type {React.RefObject<Map<string, string>>} */
   const synced = useRef(new Map());
 
   const anchorsByBoard = useMemo(() => {
+    /** @type {Map<string, any[]>} */
     const grouped = new Map();
     if (!overlays) return grouped;
     for (const edge of scene.edges) {
@@ -51,7 +59,7 @@ export function useResolvedLinkAnchors({ scene, live, bridges, overlays, zoomRea
   }, [scene.edges, overlays]);
 
   useLayoutEffect(() => {
-    const boardIds = new Set(scene.boards.map(board => board.id));
+    const boardIds = new Set(scene.boards.map((/** @type {any} */ board) => board.id));
     for (const id of synced.current.keys()) {
       if (!boardIds.has(id)) synced.current.delete(id);
     }
@@ -73,8 +81,9 @@ export function useResolvedLinkAnchors({ scene, live, bridges, overlays, zoomRea
   }, [scene.boards, live, bridges, bridgeVersion, anchorsByBoard]);
 
   return useMemo(() => {
+    void bridgeVersion;
     if (!overlays || !zoomReady) return null;
-    const boardsById = new Map(scene.boards.map(board => [board.id, board]));
+    const boardsById = new Map(scene.boards.map((/** @type {any} */ board) => [board.id, board]));
     const resolved = new Map();
     for (const edge of scene.edges) {
       if (!hasAnchorQuery(edge.anchor)) continue;
@@ -101,12 +110,12 @@ export function useResolvedLinkAnchors({ scene, live, bridges, overlays, zoomRea
   }, [scene.boards, scene.edges, live, bridges, bridgeVersion, overlays, zoomReady]);
 }
 
-const BoardLinkLeadsInner = memo(function BoardLinkLeadsInner({ board, leads, emphasis, flowLinks }) {
+const BoardLinkLeadsInner = memo(function BoardLinkLeadsInner(/** @type {{ board: any, leads: any[], emphasis: any, flowLinks: any }} */ { board, leads, emphasis, flowLinks }) {
   const zoom = useViewportStore(selectLinkZoom);
   const baseStrokeWidth = 1.5 / zoom;
   const radius = 4 / zoom;
   return <LinkLeadLayer width={board.w} height={board.h}>
-    {leads.map(item => {
+    {leads.map((/** @type {any} */ item) => {
       const state = linkEmphasisState(emphasis, item.id);
       const hovered = flowLinks?.hoveredLinkId === item.id || flowLinks?.hoveredAnchorLinkId === item.id;
       const following = flowLinks?.followingLink?.linkId === item.id;
@@ -139,11 +148,11 @@ const BoardLinkLeadsInner = memo(function BoardLinkLeadsInner({ board, leads, em
             data-pulse-head={seg.isHead ? '' : undefined}
             strokeWidth={pulseStrokeWidth}
             strokeDasharray={seg.dashArray}
-            style={{
+            style={/** @type {React.CSSProperties} */ ({
               '--pulse-from': seg.from,
               '--pulse-to': seg.to,
               '--pulse-opacity': seg.opacity,
-            }}
+            })}
             aria-hidden="true"
           />
         ))}
@@ -154,6 +163,7 @@ const BoardLinkLeadsInner = memo(function BoardLinkLeadsInner({ board, leads, em
   </LinkLeadLayer>;
 });
 
+/** @param {{ board: any, leads: any[] | null | undefined, emphasis: any, flowLinks: any }} props */
 export function BoardLinkLeads({ board, leads, emphasis, flowLinks }) {
   if (!leads?.length) return null;
   return <BoardLinkLeadsInner board={board} leads={leads} emphasis={emphasis} flowLinks={flowLinks} />;

@@ -1,3 +1,4 @@
+// @ts-check
 import React from 'react';
 import { splitTextForInlineRender } from '../review/voice-companion-model.mjs';
 import './voice-pill.css';
@@ -8,7 +9,7 @@ import './voice-pill.css';
  *   顶层原生 `<textarea>` 保持完全透明文字 + 真实光标，支持点击定位、退格修改、中文输入法与自动多行撑高；
  * - 无未定稿半句时自动退回普通原生 `<textarea>` 零开销渲染。
  */
-export function VoiceInlineTextEditor({
+export function VoiceInlineTextEditor(/** @type {any} */ {
   inputRef,
   className = '',
   testId = 'companion-capsule-input',

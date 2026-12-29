@@ -1,3 +1,4 @@
+// @ts-check
 export const BM_PAD = 0;
 export const BM_DEFAULT_ROW_HEIGHT = 36;
 export const BM_DEFAULT_INDENT = 28;
@@ -6,6 +7,7 @@ export const BM_DEFAULT_RADIUS = 8;
 
 /**
  * 计算 BranchedMenu 风格的 SVG 圆角分支树几何参数与各子项描线路径。
+ * @param {{ count: number, rowHeight?: number, indent?: number, trunk?: number, radius?: number }} params
  */
 export function computeBranchMetrics({
   count,
@@ -18,7 +20,7 @@ export function computeBranchMetrics({
   const bodyH = BM_PAD * 2 + safeCount * rowHeight;
   const r = Math.max(0, Math.min(radius, rowHeight / 2 - 2, indent - trunk - 4));
   const endX = Math.max(trunk, indent - 4);
-  const rowY = index => BM_PAD + index * rowHeight + rowHeight / 2;
+  const rowY = (/** @type {number} */ index) => BM_PAD + index * rowHeight + rowHeight / 2;
   const trunkPath = safeCount > 0 ? `M ${trunk} 0 V ${rowY(safeCount - 1) - r}` : '';
   const branches = Array.from({ length: safeCount }, (_, index) => {
     const y = rowY(index);
@@ -34,6 +36,7 @@ export function computeBranchMetrics({
  * 将场景导航结构映射为左侧极简菜单分组列表：
  * - 无分组（单一扁平列表）保留 flat: true，直接平铺展示，不套「场景」折叠壳；
  * - 存在命名分组时各自成组，用极简箭头 + 轻缩进展示。
+ * @param {any[]} [visibleGroups]
  */
 export function resolveBranchedNavGroups(visibleGroups = []) {
   if (!Array.isArray(visibleGroups) || visibleGroups.length === 0) return [];
@@ -50,6 +53,10 @@ export function resolveBranchedNavGroups(visibleGroups = []) {
 
 /**
  * 将一级分组按整块方式重排，并返回更新后的全部顶层导航场景连续 ID 序列（保持各组内部顺序不变）。
+ * @param {any[]} [branchedGroups]
+ * @param {string} [sourceGroupId]
+ * @param {string} [targetGroupId]
+ * @param {string} [edge]
  */
 export function moveCategoryBlock(branchedGroups = [], sourceGroupId, targetGroupId, edge = 'after') {
   if (!Array.isArray(branchedGroups) || sourceGroupId === targetGroupId) return null;
@@ -61,11 +68,14 @@ export function moveCategoryBlock(branchedGroups = [], sourceGroupId, targetGrou
   const next = [...branchedGroups];
   const [moved] = next.splice(sourceIndex, 1);
   next.splice(insertion, 0, moved);
-  return next.flatMap(group => (group.items ?? []).map(item => item.id).filter(Boolean));
+  return next.flatMap(group => (group.items ?? []).map((/** @type {any} */ item) => item.id).filter(Boolean));
 }
 
 /**
  * 构造一级分组重命名需原子提交的 category 更新列表；空值/未变更时返回 commit: false。
+ * @param {any[]} [groupItems]
+ * @param {unknown} [draft]
+ * @param {string} [originalTitle]
  */
 export function resolveCategoryRenamePlan(groupItems = [], draft, originalTitle = '') {
   const original = String(originalTitle ?? '');
@@ -81,6 +91,7 @@ export function resolveCategoryRenamePlan(groupItems = [], draft, originalTitle 
 
 /**
  * 解析目标一级分组对应的持久化 category 值：虚拟未分类/平铺组映射为 null，显式命名组返回组标题。
+ * @param {any} group
  */
 export function categoryValueOfGroup(group) {
   if (!group?.id || group.id === 'flat' || group.id === 'uncategorized') return null;
@@ -91,22 +102,28 @@ export function categoryValueOfGroup(group) {
 /**
  * 计算二级场景跨分组拖拽的目标 category 与新顶层导航场景顺序（不改变其他组内场景顺序）。
  * overKind 为 'category' 时追加到目标分组末尾；为 'scene' 时按 edge 插入指定场景前/后。
+ * @param {any[]} [branchedGroups]
+ * @param {string} [activeSceneId]
+ * @param {string} [overId]
+ * @param {string} [overKind]
+ * @param {string} [edge]
  */
 export function planCrossCategoryMove(branchedGroups = [], activeSceneId, overId, overKind, edge = 'after') {
   if (!Array.isArray(branchedGroups) || !activeSceneId || !overId || activeSceneId === overId) return null;
-  const sourceGroup = branchedGroups.find(g => (g.items ?? []).some(item => item.id === activeSceneId));
+  const sourceGroup = branchedGroups.find(g => (g.items ?? []).some((/** @type {any} */ item) => item.id === activeSceneId));
   if (!sourceGroup) return null;
   const targetGroup = overKind === 'category'
     ? branchedGroups.find(g => g.id === overId)
-    : branchedGroups.find(g => (g.items ?? []).some(item => item.id === overId));
+    : branchedGroups.find(g => (g.items ?? []).some((/** @type {any} */ item) => item.id === overId));
   if (!targetGroup || sourceGroup.id === targetGroup.id) return null;
 
-  const movedItem = sourceGroup.items.find(item => item.id === activeSceneId);
+  const movedItem = sourceGroup.items.find((/** @type {any} */ item) => item.id === activeSceneId);
   if (!movedItem) return null;
   const category = categoryValueOfGroup(targetGroup);
+  /** @type {string[]} */
   const ids = [];
   for (const group of branchedGroups) {
-    const rest = (group.items ?? []).map(item => item.id).filter(id => id && id !== activeSceneId);
+    const rest = (group.items ?? []).map((/** @type {any} */ item) => item.id).filter((/** @type {any} */ id) => id && id !== activeSceneId);
     if (group.id === targetGroup.id) {
       if (overKind === 'category') {
         ids.push(...rest, activeSceneId);
@@ -126,13 +143,18 @@ export function planCrossCategoryMove(branchedGroups = [], activeSceneId, overId
 /**
  * 纯内存多容器实时预览重排：用于 onDragOver 在 draftGroups 中实时让位（零后端请求）。
  * 源分组若被拖空则暂留空壳避免拖拽途中菜单骤缩引发指针乒乓。
+ * @param {any[]} [groups]
+ * @param {string} [activeId]
+ * @param {string} [overId]
+ * @param {string} [overKind]
+ * @param {boolean} [insertAfter]
  */
 export function applyDraftSceneMove(groups = [], activeId, overId, overKind, insertAfter = false) {
   if (!Array.isArray(groups) || !activeId || !overId || activeId === overId) return groups;
   let sourceGroupIndex = -1;
   let sourceItemIndex = -1;
   for (let i = 0; i < groups.length; i++) {
-    const idx = (groups[i].items ?? []).findIndex(item => item?.id === activeId);
+    const idx = (groups[i].items ?? []).findIndex((/** @type {any} */ item) => item?.id === activeId);
     if (idx >= 0) {
       sourceGroupIndex = i;
       sourceItemIndex = idx;
@@ -147,7 +169,7 @@ export function applyDraftSceneMove(groups = [], activeId, overId, overKind, ins
     const movedItem = groups[sourceGroupIndex].items[sourceItemIndex];
     return groups.map((group, idx) => {
       if (idx === sourceGroupIndex) {
-        return { ...group, items: group.items.filter(item => item.id !== activeId) };
+        return { ...group, items: group.items.filter((/** @type {any} */ item) => item.id !== activeId) };
       }
       if (idx === targetGroupIndex) {
         return { ...group, items: [...group.items, movedItem] };
@@ -159,7 +181,7 @@ export function applyDraftSceneMove(groups = [], activeId, overId, overKind, ins
   let targetGroupIndex = -1;
   let targetItemIndex = -1;
   for (let i = 0; i < groups.length; i++) {
-    const idx = (groups[i].items ?? []).findIndex(item => item?.id === overId);
+    const idx = (groups[i].items ?? []).findIndex((/** @type {any} */ item) => item?.id === overId);
     if (idx >= 0) {
       targetGroupIndex = i;
       targetItemIndex = idx;
@@ -180,7 +202,7 @@ export function applyDraftSceneMove(groups = [], activeId, overId, overKind, ins
   const insertAt = Math.max(0, Math.min(groups[targetGroupIndex].items.length, targetItemIndex + (insertAfter ? 1 : 0)));
   return groups.map((group, idx) => {
     if (idx === sourceGroupIndex) {
-      return { ...group, items: group.items.filter(item => item.id !== activeId) };
+      return { ...group, items: group.items.filter((/** @type {any} */ item) => item.id !== activeId) };
     }
     if (idx === targetGroupIndex) {
       const nextItems = [...group.items];
@@ -193,14 +215,17 @@ export function applyDraftSceneMove(groups = [], activeId, overId, overKind, ins
 
 /**
  * 对比起手快照与最终 draftGroups，生成单次持久化提交计划。
+ * @param {any[]} [initialGroups]
+ * @param {any[]} [draftGroups]
+ * @param {string} [activeId]
  */
 export function planDraftCommit(initialGroups = [], draftGroups = [], activeId) {
   if (!Array.isArray(initialGroups) || !Array.isArray(draftGroups) || !activeId) return { kind: 'none' };
-  const initialGroup = initialGroups.find(group => (group.items ?? []).some(item => item?.id === activeId));
-  const draftGroup = draftGroups.find(group => (group.items ?? []).some(item => item?.id === activeId));
+  const initialGroup = initialGroups.find(group => (group.items ?? []).some((/** @type {any} */ item) => item?.id === activeId));
+  const draftGroup = draftGroups.find(group => (group.items ?? []).some((/** @type {any} */ item) => item?.id === activeId));
   if (!initialGroup || !draftGroup) return { kind: 'none' };
-  const initialIds = initialGroups.flatMap(group => (group.items ?? []).map(item => item.id).filter(Boolean));
-  const draftIds = draftGroups.flatMap(group => (group.items ?? []).map(item => item.id).filter(Boolean));
+  const initialIds = initialGroups.flatMap(group => (group.items ?? []).map((/** @type {any} */ item) => item.id).filter(Boolean));
+  const draftIds = draftGroups.flatMap(group => (group.items ?? []).map((/** @type {any} */ item) => item.id).filter(Boolean));
   if (initialGroup.id !== draftGroup.id) {
     return {
       kind: 'cross',
@@ -209,7 +234,7 @@ export function planDraftCommit(initialGroups = [], draftGroups = [], activeId) 
   }
   const changed = initialIds.length === draftIds.length && initialIds.some((id, idx) => id !== draftIds[idx]);
   if (changed) {
-    return { kind: 'same', ids: (draftGroup.items ?? []).map(item => item.id).filter(Boolean) };
+    return { kind: 'same', ids: (draftGroup.items ?? []).map((/** @type {any} */ item) => item.id).filter(Boolean) };
   }
   return { kind: 'none' };
 }

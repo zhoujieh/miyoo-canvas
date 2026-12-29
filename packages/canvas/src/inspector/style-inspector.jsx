@@ -1,3 +1,4 @@
+// @ts-check
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Glyph } from '../ui/icons';
 import { Button, HStack, IconButton, Popover, Selector, StackItem, Text, VStack } from '../ui/controls';
@@ -21,11 +22,11 @@ const alignments = [
   ['end', '右对齐', 'AlignRight'],
   ['justify', '两端对齐', 'AlignJustify'],
 ];
-function fieldMark(mark) {
+function fieldMark(/** @type {any} */ mark) {
   return <span className="astryx-icon ui-field-mark" aria-hidden="true">{mark}</span>;
 }
 
-function NumberField({ item, onChange, icon, min, max, defaultUnit = 'px' }) {
+function NumberField(/** @type {any} */ { item, onChange, icon, min, max, defaultUnit = 'px' }) {
   if (!item) return null;
   const opacity = item.property === 'opacity';
   const rawValue = item.property === 'letterSpacing' && item.value === 'normal' ? `0${defaultUnit}` : item.value;
@@ -34,13 +35,13 @@ function NumberField({ item, onChange, icon, min, max, defaultUnit = 'px' }) {
   const numeric = opacity
     ? numericValue(rawValue, rawValue.endsWith('%') ? '%' : '')
     : (parsed?.value ?? null);
-  const keyword = { normal: '常规', auto: '自动' }[rawValue];
+  const keyword = /** @type {Record<string, string>} */ ({ normal: '常规', auto: '自动' })[rawValue];
   if (numeric === null && !keyword) return <CssInput item={item} icon={icon} onChange={onChange} />;
   const displayUnit = !keyword && (opacity || unit !== 'px') ? (opacity ? '%' : unit) : null;
   return <AxisInput icon={icon} label={item.label} units={displayUnit} disabled={item.disabled}
-    value={opacity && !rawValue.endsWith('%') ? numeric * 100 : numeric} placeholder={keyword}
+    value={opacity && !rawValue.endsWith('%') ? /** @type {number} */ (numeric) * 100 : numeric} placeholder={keyword}
     min={min} max={opacity ? 100 : max} targetKey={item.targetKey}
-    onChange={(next, group) => onChange(opacity ? String(next / 100) : next + unit, group)} />;
+    onChange={(/** @type {any} */ next, /** @type {any} */ group) => onChange(opacity ? String(next / 100) : next + unit, group)} />;
 }
 
 const paddingSides = [
@@ -62,8 +63,8 @@ const borderSides = [
   { label: '左边框宽度', icon: fieldMark('左') },
 ];
 
-function WeightField({ item, onChange }) {
-  const value = { normal: '400', bold: '700' }[item.value] || item.value;
+function WeightField(/** @type {any} */ { item, onChange }) {
+  const value = /** @type {Record<string, string>} */ ({ normal: '400', bold: '700' })[item.value] || item.value;
   const options = weights.includes(value) ? weights : [...weights, value];
   return <StackItem size="fill">
     <Selector label={item.label} isLabelHidden isDisabled={item.disabled} startIcon={prefixIcon('Bold')} size="sm" width="100%" value={value}
@@ -71,10 +72,10 @@ function WeightField({ item, onChange }) {
   </StackItem>;
 }
 
-const formatNumber = value => String(Number(value.toFixed(1)));
-const lineHeightLabel = value => value === 'normal' ? '常规' : value.replace(/(?:px|rpx|pt|dp|vp)$/i, '');
+const formatNumber = (/** @type {any} */ value) => String(Number(value.toFixed(1)));
+const lineHeightLabel = (/** @type {any} */ value) => value === 'normal' ? '常规' : value.replace(/(?:px|rpx|pt|dp|vp)$/i, '');
 
-function LineHeightField({ item, onChange, defaultUnit = 'px' }) {
+function LineHeightField(/** @type {any} */ { item, onChange, defaultUnit = 'px' }) {
   const value = item.value.trim();
   const parsed = parseSurfaceLength(value, defaultUnit);
   const unit = parsed?.unit ?? defaultUnit;
@@ -89,16 +90,16 @@ function LineHeightField({ item, onChange, defaultUnit = 'px' }) {
   </StackItem>;
 }
 
-function FontSizeField({ item, onChange, defaultUnit = 'px' }) {
+function FontSizeField(/** @type {any} */ { item, onChange, defaultUnit = 'px' }) {
   const parsed = parseSurfaceLength(item.value, defaultUnit);
   const unit = parsed?.unit ?? defaultUnit;
   const numeric = parsed?.value ?? null;
   const displayValue = numeric === null ? '' : formatNumber(numeric);
   const [draft, setDraft] = useState(displayValue);
   const [open, setOpen] = useState(false);
-  const interaction = useRef(null);
+  const interaction = useRef(/** @type {any} */ (null));
   const lastTarget = useRef(item.targetKey);
-  const inputRef = useRef(null);
+  const inputRef = useRef(/** @type {any} */ (null));
   const inputId = useId();
   useEffect(() => {
     if (lastTarget.current !== item.targetKey) {
@@ -111,7 +112,7 @@ function FontSizeField({ item, onChange, defaultUnit = 'px' }) {
   }, [displayValue, item.targetKey]);
   if (numeric === null) return <CssInput item={item} icon={fieldMark('Aa')} onChange={onChange} />;
 
-  function commitText(text) {
+  function commitText(/** @type {any} */ text) {
     const nextParsed = parseSurfaceLength(text.trim(), unit);
     if (!nextParsed || nextParsed.value < 0) {
       setDraft(displayValue);
@@ -123,7 +124,7 @@ function FontSizeField({ item, onChange, defaultUnit = 'px' }) {
     if (next === displayValue && nextUnit === unit) return;
     const result = onChange(next + nextUnit, interaction.current);
     if (result && typeof result.then === 'function') {
-      result.then(ok => {
+      result.then((/** @type {any} */ ok) => {
         if (ok === false && !interaction.current) setDraft(displayValue);
       }, () => {
         if (!interaction.current) setDraft(displayValue);
@@ -131,7 +132,7 @@ function FontSizeField({ item, onChange, defaultUnit = 'px' }) {
     }
   }
 
-  function onKeyDown(event) {
+  function onKeyDown(/** @type {any} */ event) {
     if (item.disabled) return;
     if (event.key === 'Enter') {
       event.preventDefault();
@@ -165,8 +166,8 @@ function FontSizeField({ item, onChange, defaultUnit = 'px' }) {
         isOpen={open} onOpenChange={setOpen}
         content={open && <div role="listbox" tabIndex={0} aria-label={item.label + '预设'} className="ui-preset-listbox"
           onKeyDown={event => {
-            const items = [...event.currentTarget.querySelectorAll('[role="option"]')];
-            const index = items.indexOf(document.activeElement);
+            const items = /** @type {HTMLElement[]} */ ([...event.currentTarget.querySelectorAll('[role="option"]')]);
+            const index = document.activeElement ? items.indexOf(/** @type {HTMLElement} */ (document.activeElement)) : -1;
             if (event.key === 'ArrowDown') {
               event.preventDefault();
               items[index < 0 ? 0 : (index + 1) % items.length]?.focus();
@@ -200,44 +201,44 @@ function FontSizeField({ item, onChange, defaultUnit = 'px' }) {
   </StackItem>;
 }
 
-function AlignmentField({ item, onChange }) {
-  const value = { left: 'start', right: 'end' }[item.value] || item.value;
-  if (!alignments.some(([candidate]) => candidate === value)) return <CssInput item={item} icon="AlignLeft" onChange={onChange} />;
+function AlignmentField(/** @type {any} */ { item, onChange }) {
+  const value = /** @type {Record<string, string>} */ ({ left: 'start', right: 'end' })[item.value] || item.value;
+  if (!alignments.some((/** @type {any} */ [candidate]) => candidate === value)) return <CssInput item={item} icon="AlignLeft" onChange={onChange} />;
   return <StackItem size="fill">
     <Segmented label={item.label} layout="fill" value={value} isDisabled={item.disabled} onChange={onChange}
-      options={alignments.map(([value, label, icon]) => ({ value, label, icon }))} />
+      options={alignments.map((/** @type {any} */ [value, label, icon]) => ({ value, label, icon }))} />
   </StackItem>;
 }
 
-const numbers = {
+const numbers = /** @type {Record<string, any>} */ ({
   left: { icon: fieldMark('X') }, top: { icon: fieldMark('Y') }, width: { icon: fieldMark('W'), min: 0 }, height: { icon: fieldMark('H'), min: 0 },
   margin: { icon: 'SquareDashed' }, gap: { icon: 'BetweenHorizontalStart', min: 0 },
   opacity: { icon: 'Square', min: 0, max: 100 }, borderRadius: { icon: 'Scan', min: 0 },
   letterSpacing: { icon: 'ArrowLeftRight' }, borderWidth: { icon: 'Square', min: 0 },
-};
+});
 const span2Properties = new Set(['textAlign', ...colorProperties]);
-const fieldIcons = { margin: 'SquareDashed', padding: 'SquareSquare', fontWeight: 'Bold', fontSize: fieldMark('Aa'),
+const fieldIcons = /** @type {Record<string, any>} */ ({ margin: 'SquareDashed', padding: 'SquareSquare', fontWeight: 'Bold', fontSize: fieldMark('Aa'),
   lineHeight: 'ArrowDownUp', textAlign: 'AlignLeft',
-  color: 'Type', backgroundColor: 'PaintBucket', fill: 'Palette', borderColor: 'Square', stroke: 'SquareDashed' };
+  color: 'Type', backgroundColor: 'PaintBucket', fill: 'Palette', borderColor: 'Square', stroke: 'SquareDashed' });
 
-const columnPairs = {
+const columnPairs = /** @type {Record<string, any>} */ ({
   位置: [["left", "top"]],
   布局: [["width", "height"], ["margin", "gap"]],
   排版: [["fontWeight", "fontSize"], ["lineHeight", "letterSpacing"]],
-};
+});
 
-export function StyleSections({ css, element, targetKey, changes, disabled, onChange, onPatch, onRestore, fontFamilyRow = null, surfaceUnit = 'px' }) {
+export function StyleSections(/** @type {any} */ { css, element, targetKey, changes, disabled, onChange, onPatch, onRestore, fontFamilyRow = null, surfaceUnit = 'px' }) {
   const effectiveUnit = element?.unit ?? surfaceUnit ?? 'px';
   const [expanded, setExpanded] = usePanelState('miyoo-inspector-groups', defaultInspectorGroups);
-  const getValue = property => {
+  const getValue = (/** @type {any} */ property) => {
     const style = element.styles[property];
-    const authored = changes.find(change => change.prop === property)?.value ?? style.inline;
+    const authored = changes.find((/** @type {any} */ change) => change.prop === property)?.value ?? style.inline;
     return authored || style.computed;
   };
-  const applyPatch = onPatch ?? ((patch, group) => {
+  const applyPatch = onPatch ?? ((/** @type {any} */ patch, /** @type {any} */ group) => {
     for (const [property, value] of Object.entries(patch)) onChange(property, value, group);
   });
-  const bind = (property, token) => onChange(property, tokenReference(token));
+  const bind = (/** @type {any} */ property, /** @type {any} */ token) => onChange(property, tokenReference(token));
   const isSvgElement = Boolean(element.isSvgGraphic ?? element.isSvg);
   const hasDirectText = element.hasDirectText !== undefined
     ? Boolean(element.hasDirectText)
@@ -248,10 +249,10 @@ export function StyleSections({ css, element, targetKey, changes, disabled, onCh
     if (element.styles?.border && getValue('border') === 'none') return false;
     const widthValue = element.styles?.borderWidth ? getValue('borderWidth') : '';
     const sides = parseFourSides(widthValue);
-    if (sides) return sides.some(side => side > 0);
+    if (sides) return sides.some(side => (side ?? 0) > 0);
     return Boolean(widthValue && widthValue !== '0px');
   };
-  const isPropertyVisible = property => {
+  const isPropertyVisible = (/** @type {any} */ property) => {
     if (!element.styles?.[property]) return false;
     if (css) return true;
     if (property === 'color') return hasDirectText;
@@ -263,23 +264,23 @@ export function StyleSections({ css, element, targetKey, changes, disabled, onCh
   };
 
   return <VStack gap={0} data-testid="selected-element">
-    {styleGroups.map(([title, props]) => {
+    {styleGroups.map((/** @type {any} */ [title, props]) => {
       const available = Object.keys(props).filter(isPropertyVisible);
       if (!available.length) return null;
       const visibleProps = Object.fromEntries(available.map(name => [name, props[name]]));
       const groups = tokenGroups(element.tokens ?? [], visibleProps);
       const changed = changedFields(changes, visibleProps);
       const open = css || expanded.includes(title);
-      function field(property, { leadingField = null, singleColumn = false } = {}) {
+      function field(/** @type {any} */ property, /** @type {any} */ { leadingField = null, singleColumn = false } = {}) {
         if (!isPropertyVisible(property)) return null;
         const style = element.styles[property];
         const value = getValue(property);
         const label = props[property];
-        const change = changes.find(candidate => candidate.prop === property);
+        const change = changes.find((/** @type {any} */ candidate) => candidate.prop === property);
         const group = groups.find(candidate => candidate.property === property);
-        const token = group?.tokens.find(token => tokenReference(token) === value);
+        const token = group?.tokens.find((/** @type {any} */ token) => tokenReference(token) === value);
         const item = { property, label, value, original: change?.before ?? style.computed, disabled, tokens: element.tokens, targetKey };
-        const update = (input, interaction) => onChange(property, input, interaction);
+        const update = (/** @type {any} */ input, /** @type {any} */ interaction) => onChange(property, input, interaction);
         const picker = !css && token && !disabled && <TokenPicker title={label} groups={[group]}
           boundName={token.name} getValue={getValue} onSelect={bind} />;
         if (!css && !picker && property === 'padding') {
@@ -335,7 +336,7 @@ export function StyleSections({ css, element, targetKey, changes, disabled, onCh
       }
       const borderRadiusToken = !css && !disabled && element.styles?.borderRadius &&
         groups.find(candidate => candidate.property === 'borderRadius')?.tokens
-          .find(token => tokenReference(token) === getValue('borderRadius'));
+          .find((/** @type {any} */ token) => tokenReference(token) === getValue('borderRadius'));
       const pairAppearance = title === '外观' && !css && !borderRadiusToken &&
         Boolean(element.styles?.borderRadius) && Boolean(parseFourSides(getValue('borderRadius')));
       const pairs = title === '外观' ? (css ? [['opacity', 'borderRadius']] : []) : (columnPairs[title] ?? []);
@@ -343,11 +344,11 @@ export function StyleSections({ css, element, targetKey, changes, disabled, onCh
       // 排版首行为字体族预留坑位（fontFamilyRow 默认 null，本期不渲染）。
       const reservedFontFamily = title === '排版' ? fontFamilyRow : null;
       return <InspectorSection key={title} title={title} count={changed.size ? '已改 ' + changed.size : undefined}
-        expanded={open} onToggle={css ? undefined : () => setExpanded(open ? expanded.filter(item => item !== title) : [...expanded, title])}
+        expanded={open} onToggle={css ? undefined : () => setExpanded(open ? expanded.filter((/** @type {any} */ item) => item !== title) : [...expanded, title])}
         action={!disabled && <TokenPicker title={title} groups={groups} getValue={getValue} onSelect={bind} />}>
         {reservedFontFamily}
-        {pairs.map(pair => {
-          const items = pair.map(name => field(name)).filter(Boolean);
+        {pairs.map((/** @type {any} */ pair) => {
+          const items = pair.map((/** @type {any} */ name) => field(name)).filter(Boolean);
           return items.length ? <div key={pair[0]} className="canvas-inspector-columns ui-panel-grid-row">{items}</div> : null;
         })}
         {available.filter(name => !paired.includes(name)).map(name =>
@@ -358,7 +359,7 @@ export function StyleSections({ css, element, targetKey, changes, disabled, onCh
   </VStack>;
 }
 
-export function DraftRefresh({ styles }) {
+export function DraftRefresh(/** @type {any} */ { styles }) {
   return styles.refreshed && <HStack className="inspector-fields inspector-feedback" gap={1} align="center" justify="between" wrap="wrap">
     <Text role="status" type="caption" color="secondary">页面已刷新</Text>
     <Button size="sm" label="重新应用草稿" variant="secondary" isLoading={styles.pending} onClick={styles.reapply} />
@@ -367,7 +368,7 @@ export function DraftRefresh({ styles }) {
 
 export const STYLE_INSPECTOR_TITLE = '直接修改样式';
 
-export function StyleInspector({
+export function StyleInspector(/** @type {any} */ {
   styles,
   notice,
   onExpandElement = null,
@@ -407,8 +408,8 @@ export function StyleInspector({
       <DraftRefresh styles={styles} />
       <StyleSections css={false} element={element} surfaceUnit={surfaceUnit} targetKey={frame.documentKey + ':' + element.selector}
         changes={target?.changes ?? []} disabled={refreshed} onRestore={styles.restore}
-        onPatch={(patch, group) => styles.edit(selectedPage, element, patch, false, group)}
-        onChange={(property, value, group) => styles.edit(selectedPage, element, { [property]: value }, false, group)} />
+        onPatch={(/** @type {any} */ patch, /** @type {any} */ group) => styles.edit(selectedPage, element, patch, false, group)}
+        onChange={(/** @type {any} */ property, /** @type {any} */ value, /** @type {any} */ group) => styles.edit(selectedPage, element, { [property]: value }, false, group)} />
     </VStack>
   </InspectorPanel>;
 }

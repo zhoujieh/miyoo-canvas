@@ -1,3 +1,4 @@
+// @ts-check
 import { useRef, useState, useSyncExternalStore } from 'react';
 import { historyOrder, writeMessage } from '../canvas/canvas-data';
 import { createPropertyHistoryCommand } from '../history/canvas-commands.mjs';
@@ -30,13 +31,13 @@ import {
   executeUpdateGroup,
 } from '../canvas/section-history.mjs';
 
-export function usePropertyHistory(data, patchDocument, { onRestore, historyEngine = null, sceneScopeId = null } = {}) {
+export function usePropertyHistory(/** @type {any} */ data, /** @type {any} */ patchDocument, /** @type {any} */ { onRestore, historyEngine = null, sceneScopeId = null } = {}) {
   const engineState = useSyncExternalStore(
-    listener => (historyEngine ? historyEngine.subscribe(listener) : () => {}),
+    (/** @type {any} */ listener) => (historyEngine ? historyEngine.subscribe(listener) : () => {}),
     () => (historyEngine ? historyEngine.getState() : null),
     () => (historyEngine ? historyEngine.getState() : null),
   );
-  const [history, setHistory] = useState({ past: [], future: [] });
+  const [history, setHistory] = useState(/** @type {{ past: any[], future: any[] }} */ ({ past: [], future: [] }));
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState('');
   const busy = useRef(false);
@@ -47,10 +48,10 @@ export function usePropertyHistory(data, patchDocument, { onRestore, historyEngi
   const onRestoreRef = useRef(onRestore);
   onRestoreRef.current = onRestore;
 
-  async function runCommit(executor, layoutWarningPrefix = '相邻画板避让未保存。', { coalesceKey = null } = {}) {
+  async function runCommit(/** @type {any} */ executor, layoutWarningPrefix = '相邻画板避让未保存。', /** @type {any} */ { coalesceKey = null } = {}) {
     if (historyEngine) {
       setNotice('');
-      const outcome = await historyEngine.runAndPush(async snapshot => {
+      const outcome = await historyEngine.runAndPush(async (/** @type {any} */ snapshot) => {
         const liveData = snapshot?.data ?? dataRef.current;
         const res = await executor(liveData);
         if (res?.layoutWarning) {
@@ -60,12 +61,12 @@ export function usePropertyHistory(data, patchDocument, { onRestore, historyEngi
           return {
             ok: true,
             result: res.result ?? { ok: true },
-            command: createPropertyHistoryCommand({
+            command: /** @type {any} */ (createPropertyHistoryCommand)({
               entry: res.entry,
               sceneScopeId: sceneScopeRef.current,
               patchDocument,
               coalesceKey,
-              onRestore: (ids, entry, redo) => onRestoreRef.current?.(ids, entry, redo),
+              onRestore: (/** @type {any} */ ids, /** @type {any} */ entry, /** @type {any} */ redo) => onRestoreRef.current?.(ids, entry, redo),
             }),
           };
         }
@@ -80,7 +81,7 @@ export function usePropertyHistory(data, patchDocument, { onRestore, historyEngi
     try {
       const outcome = await executor(dataRef.current);
       if (outcome.ok && outcome.entry) {
-        setHistory(old => commitPropertyHistory(old, outcome.entry));
+        setHistory((/** @type {any} */ old) => /** @type {any} */ (commitPropertyHistory)(old, outcome.entry));
       }
       if (outcome.layoutWarning) {
         setNotice(layoutWarningPrefix + writeMessage(outcome.layoutWarning));
@@ -94,14 +95,14 @@ export function usePropertyHistory(data, patchDocument, { onRestore, historyEngi
 
   const getLayoutEtag = () => patchDocument?.getLatestEtag?.('layout') ?? dataRef.current?.etags?.layout ?? null;
 
-  function save(target, changes, base, options = {}) {
-    return runCommit(liveData => executePropertyCommit({
+  function save(/** @type {any} */ target, /** @type {any} */ changes, /** @type {any} */ base, /** @type {any} */ options = {}) {
+    return runCommit((/** @type {any} */ liveData) => executePropertyCommit({
       data: liveData, patchDocument, target, changes, defaultsPatch: null, base, order: historyOrder(), getLayoutEtag, ...options,
     }));
   }
 
-  function saveDefaults(defaultsPatch, sceneClear, base, { defaultsGroup = null } = {}) {
-    return runCommit(liveData => executePropertyCommit({
+  function saveDefaults(/** @type {any} */ defaultsPatch, /** @type {any} */ sceneClear, /** @type {any} */ base, /** @type {any} */ { defaultsGroup = null } = {}) {
+    return runCommit((/** @type {any} */ liveData) => executePropertyCommit({
       data: liveData,
       patchDocument,
       target: sceneClear ? { scene: sceneClear.scene } : null,
@@ -114,75 +115,75 @@ export function usePropertyHistory(data, patchDocument, { onRestore, historyEngi
     }));
   }
 
-  function saveBatch(updates) {
-    return runCommit(liveData => executeBatchPropertyCommit({
+  function saveBatch(/** @type {any} */ updates) {
+    return runCommit((/** @type {any} */ liveData) => executeBatchPropertyCommit({
       data: liveData, patchDocument, updates, order: historyOrder(), getLayoutEtag,
     }));
   }
 
-  function removeBatch(ids) {
+  function removeBatch(/** @type {any} */ ids) {
     return runCommit(
-      liveData => executeBatchDelete({ data: liveData, patchDocument, ids, order: historyOrder(), getLayoutEtag }),
+      (/** @type {any} */ liveData) => executeBatchDelete({ data: liveData, patchDocument, ids, order: historyOrder(), getLayoutEtag }),
       '画板已删除，但清理布局失败。',
     );
   }
 
-  function addElement(element, rect) {
+  function addElement(/** @type {any} */ element, /** @type {any} */ rect) {
     return runCommit(
-      liveData => executeAddElement({ data: liveData, patchDocument, element, rect, order: historyOrder(), getLayoutEtag }),
+      (/** @type {any} */ liveData) => /** @type {any} */ (executeAddElement)({ data: liveData, patchDocument, element, rect, order: historyOrder(), getLayoutEtag }),
       '自由元素已创建，但保存布局失败。',
     );
   }
 
-  function updateElement(id, changes, layoutPatch = null) {
+  function updateElement(/** @type {any} */ id, /** @type {any} */ changes, /** @type {any} */ layoutPatch = null) {
     return runCommit(
-      liveData => executeUpdateElement({ data: liveData, patchDocument, id, changes, layoutPatch, order: historyOrder(), getLayoutEtag }),
+      (/** @type {any} */ liveData) => /** @type {any} */ (executeUpdateElement)({ data: liveData, patchDocument, id, changes, layoutPatch, order: historyOrder(), getLayoutEtag }),
       '元素内容已更新，但同步布局尺寸失败。',
     );
   }
 
-  function deleteElements(ids) {
+  function deleteElements(/** @type {any} */ ids) {
     return runCommit(
-      liveData => executeDeleteElements({ data: liveData, patchDocument, ids, order: historyOrder(), getLayoutEtag }),
+      (/** @type {any} */ liveData) => /** @type {any} */ (executeDeleteElements)({ data: liveData, patchDocument, ids, order: historyOrder(), getLayoutEtag }),
       '元素已删除，但清理布局失败。',
     );
   }
 
-  function deleteMixed(sceneIds, elementIds) {
+  function deleteMixed(/** @type {any} */ sceneIds, /** @type {any} */ elementIds) {
     return runCommit(
-      liveData => executeDeleteMixed({ data: liveData, patchDocument, sceneIds, elementIds, order: historyOrder(), getLayoutEtag }),
+      (/** @type {any} */ liveData) => /** @type {any} */ (executeDeleteMixed)({ data: liveData, patchDocument, sceneIds, elementIds, order: historyOrder(), getLayoutEtag }),
       '选中内容已删除，但清理布局失败。',
     );
   }
 
-  function deleteTopLevel(groupIds, sceneIds, elementIds) {
+  function deleteTopLevel(/** @type {any} */ groupIds, /** @type {any} */ sceneIds, /** @type {any} */ elementIds) {
     return runCommit(
-      liveData => executeDeleteTopLevel({ data: liveData, patchDocument, groupIds, sceneIds, elementIds, order: historyOrder(), getLayoutEtag }),
+      (/** @type {any} */ liveData) => /** @type {any} */ (executeDeleteTopLevel)({ data: liveData, patchDocument, groupIds, sceneIds, elementIds, order: historyOrder(), getLayoutEtag }),
       '选中内容已删除，但清理布局失败。',
     );
   }
 
-  function updateLink(id, changes) {
-    return save({ link: id }, changes);
+  function updateLink(/** @type {any} */ id, /** @type {any} */ changes) {
+    return /** @type {any} */ (save)({ link: id }, changes);
   }
 
-  function deleteLinks(ids) {
+  function deleteLinks(/** @type {any} */ ids) {
     return runCommit(
-      liveData => executeDeleteLinks({ data: liveData, patchDocument, ids, order: historyOrder() }),
+      (/** @type {any} */ liveData) => executeDeleteLinks({ data: liveData, patchDocument, ids, order: historyOrder() }),
       '连线删除失败。',
     );
   }
 
-  function addLink(link) {
+  function addLink(/** @type {any} */ link) {
     return runCommit(
-      liveData => executeAddLink({ data: liveData, patchDocument, link, order: historyOrder() }),
+      (/** @type {any} */ liveData) => executeAddLink({ data: liveData, patchDocument, link, order: historyOrder() }),
       '连线创建失败。',
     );
   }
 
-  function addScene(scene, { link = null, layoutNodes = null } = {}) {
+  function addScene(/** @type {any} */ scene, /** @type {any} */ { link = null, layoutNodes = null } = {}) {
     return runCommit(
-      liveData => executeAddScene({
+      (/** @type {any} */ liveData) => executeAddScene({
         data: liveData,
         patchDocument,
         scene,
@@ -195,9 +196,9 @@ export function usePropertyHistory(data, patchDocument, { onRestore, historyEngi
     );
   }
 
-  function addGroup(group, frame, sceneIds = [], options = {}) {
+  function addGroup(/** @type {any} */ group, /** @type {any} */ frame, /** @type {any} */ sceneIds = [], /** @type {any} */ options = {}) {
     return runCommit(
-      liveData => executeAddGroup({
+      (/** @type {any} */ liveData) => executeAddGroup({
         data: liveData, patchDocument, group, frame, sceneIds,
         index: options?.index,
         getLayoutEtag, order: historyOrder(),
@@ -206,13 +207,13 @@ export function usePropertyHistory(data, patchDocument, { onRestore, historyEngi
     );
   }
 
-  function updateGroup(id, changes) {
-    return runCommit(liveData => executeUpdateGroup({ data: liveData, patchDocument, id, changes, order: historyOrder() }));
+  function updateGroup(/** @type {any} */ id, /** @type {any} */ changes) {
+    return runCommit((/** @type {any} */ liveData) => executeUpdateGroup({ data: liveData, patchDocument, id, changes, order: historyOrder() }));
   }
 
-  function deleteGroup(id) {
+  function deleteGroup(/** @type {any} */ id) {
     return runCommit(
-      liveData => executeDeleteGroup({
+      (/** @type {any} */ liveData) => executeDeleteGroup({
         data: liveData, patchDocument, id,
         getLayoutEtag, order: historyOrder(),
       }),
@@ -220,9 +221,9 @@ export function usePropertyHistory(data, patchDocument, { onRestore, historyEngi
     );
   }
 
-  function dissolveGroup(id) {
+  function dissolveGroup(/** @type {any} */ id) {
     return runCommit(
-      liveData => executeDissolveGroup({
+      (/** @type {any} */ liveData) => executeDissolveGroup({
         data: liveData, patchDocument, id,
         getLayoutEtag, order: historyOrder(),
       }),
@@ -230,9 +231,9 @@ export function usePropertyHistory(data, patchDocument, { onRestore, historyEngi
     );
   }
 
-  function reparentScenes(moves) {
+  function reparentScenes(/** @type {any} */ moves) {
     return runCommit(
-      liveData => executeReparentScenes({
+      (/** @type {any} */ liveData) => executeReparentScenes({
         data: liveData, patchDocument, moves,
         getLayoutEtag, order: historyOrder(),
       }),
@@ -240,21 +241,21 @@ export function usePropertyHistory(data, patchDocument, { onRestore, historyEngi
     );
   }
 
-  function reorderGroups(ids) {
-    return runCommit(liveData => executeReorderGroups({
+  function reorderGroups(/** @type {any} */ ids) {
+    return runCommit((/** @type {any} */ liveData) => executeReorderGroups({
       data: liveData, patchDocument, ids, order: historyOrder(),
     }));
   }
 
-  function renameCategory(items) {
-    return runCommit(liveData => executeRenameCategory({
+  function renameCategory(/** @type {any} */ items) {
+    return runCommit((/** @type {any} */ liveData) => executeRenameCategory({
       data: liveData, patchDocument, items, order: historyOrder(),
     }));
   }
 
-  function deleteCategory(ids, activeSceneId = null) {
+  function deleteCategory(/** @type {any} */ ids, /** @type {any} */ activeSceneId = null) {
     return runCommit(
-      liveData => executeDeleteCategory({
+      (/** @type {any} */ liveData) => executeDeleteCategory({
         data: liveData, patchDocument, ids, activeSceneId,
         getLayoutEtag, order: historyOrder(),
       }),
@@ -262,8 +263,8 @@ export function usePropertyHistory(data, patchDocument, { onRestore, historyEngi
     );
   }
 
-  function moveSceneToCategory(id, category, ids) {
-    return runCommit(liveData => executeMoveSceneToCategory({
+  function moveSceneToCategory(/** @type {any} */ id, /** @type {any} */ category, /** @type {any} */ ids) {
+    return runCommit((/** @type {any} */ liveData) => executeMoveSceneToCategory({
       data: liveData, patchDocument, id, category, ids, order: historyOrder(),
     }));
   }
@@ -284,9 +285,9 @@ export function usePropertyHistory(data, patchDocument, { onRestore, historyEngi
     busy.current = true;
     setPending(true);
     setNotice('');
-    void executePropertyRestore({ entry, data, patchDocument, redo, getLayoutEtag }).then(outcome => {
+    void executePropertyRestore({ entry, data, patchDocument, redo, getLayoutEtag }).then((/** @type {any} */ outcome) => {
       if (outcome.ok) {
-        setHistory(old => commitPropertyHistory(old, entry, redo, historyOrder()));
+        setHistory((/** @type {any} */ old) => commitPropertyHistory(old, entry, redo, historyOrder()));
         onRestore?.(restoredSceneIds(entry, redo), entry, redo);
       } else if (outcome.reason === 'stale') {
         setNotice('文件已变化，无法安全地' + (redo ? '重做' : '撤销') + '这项修改。');
@@ -303,7 +304,7 @@ export function usePropertyHistory(data, patchDocument, { onRestore, historyEngi
   return {
     save, saveDefaults, saveBatch, removeBatch, addElement, updateElement, deleteElements, deleteMixed, deleteTopLevel, updateLink, deleteLinks, addLink, addScene,
     addGroup, updateGroup, deleteGroup, dissolveGroup, reparentScenes, reorderGroups, renameCategory, deleteCategory, moveSceneToCategory,
-    restore, report: result => setNotice(writeMessage(result)),
+    restore, report: (/** @type {any} */ result) => setNotice(writeMessage(result)),
     canUndo: engineState ? engineState.canUndo : history.past.length > 0,
     canRedo: engineState ? engineState.canRedo : history.future.length > 0,
     pending: engineState ? (pending || engineState.pending) : pending,

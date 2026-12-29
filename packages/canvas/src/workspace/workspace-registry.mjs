@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * 工作台 4 个声明式扩展挂载口（布局壳与业务模块彻底解耦）：
  * 1. createNewMenuRegistry: 左栏「+ 新建」与右栏标签条末尾 `+` 的统一菜单注册口；
@@ -7,8 +8,10 @@
  */
 
 export function createNewMenuRegistry() {
+  /** @type {Map<string, any>} */
   const entries = new Map();
   return {
+    /** @param {any} item */
     register(item) {
       if (!item?.id || !item?.label || entries.has(item.id)) {
         throw new Error('新建菜单项无效或重复：' + item?.id);
@@ -20,6 +23,7 @@ export function createNewMenuRegistry() {
         section,
       }));
     },
+    /** @param {string} id */
     unregister(id) {
       entries.delete(id);
     },
@@ -42,15 +46,19 @@ export function createNewMenuRegistry() {
   };
 }
 
+/** @param {any[]} [initial] */
 export function createLeftTopSlotRegistry(initial = []) {
+  /** @type {Map<string, any>} */
   const entries = new Map();
   const registry = {
+    /** @param {any} item */
     register(item) {
       if (!item?.id || typeof item.render !== 'function' || entries.has(item.id)) {
         throw new Error('左栏上部扩展槽无效或重复：' + item?.id);
       }
       entries.set(item.id, Object.freeze({ order: 0, ...item }));
     },
+    /** @param {string} id */
     unregister(id) {
       entries.delete(id);
     },
@@ -65,9 +73,12 @@ export function createLeftTopSlotRegistry(initial = []) {
   return registry;
 }
 
+/** @param {any[]} [initial] */
 export function createRightPaneRegistry(initial = []) {
+  /** @type {Map<string, any>} */
   const types = new Map();
   const registry = {
+    /** @param {any} type */
     register(type) {
       if (!type?.kind || !type?.label || typeof type.render !== 'function' || types.has(type.kind)) {
         throw new Error('右栏面板类型无效或重复：' + type?.kind);
@@ -81,9 +92,11 @@ export function createRightPaneRegistry(initial = []) {
         ...type,
       }));
     },
+    /** @param {string} kind */
     unregister(kind) {
       types.delete(kind);
     },
+    /** @param {string} kind */
     get: kind => types.get(kind) ?? null,
     list: () => [...types.values()],
     addable: () => [...types.values()].filter(type => type.addable),
@@ -94,8 +107,11 @@ export function createRightPaneRegistry(initial = []) {
 
 export const slotNames = Object.freeze(['status-left', 'status-right']);
 
+/** @param {any[]} [extensions] */
 export function createSlotRegistry(extensions = []) {
+  /** @type {Map<string, Map<string, any>>} */
   const slots = new Map(slotNames.map(name => [name, new Map()]));
+  /** @param {{ slot: string, id: string, render: Function, priority?: number }} entry */
   const register = ({ slot, id, render, priority = 0 }) => {
     const entries = slots.get(slot);
     if (!entries || !id || typeof render !== 'function' || entries.has(id)) {
@@ -106,12 +122,15 @@ export function createSlotRegistry(extensions = []) {
   for (const extension of extensions) register(extension);
   return {
     register,
+    /** @param {string} slot @param {string} id */
     unregister(slot, id) {
       slots.get(slot)?.delete(id);
     },
+    /** @param {string} name */
     entries: name => [...(slots.get(name)?.values() ?? [])]
       .sort((a, b) => b.priority - a.priority)
       .map(entry => [entry.id, entry.render, entry.priority]),
+    /** @param {string} name */
     has: name => Boolean(slots.get(name)?.size),
   };
 }

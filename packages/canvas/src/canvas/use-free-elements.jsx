@@ -1,3 +1,4 @@
+// @ts-check
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { overviewId } from '../workspace/scene-model.mjs';
 import {
@@ -32,7 +33,7 @@ import {
 } from './free-element-dom.mjs';
 import { buildTopLevelMoveItems, computeTopLevelDragPosition, resolveTopLevelDragMembers } from './top-level-selection.mjs';
 
-export function useFreeElements({
+export function useFreeElements(/** @type {any} */ {
   active,
   data = null,
   scene: rawScene,
@@ -52,15 +53,15 @@ export function useFreeElements({
   canEditCanvas = true,
 }) {
   const scene = useMeasuredTextScene(rawScene);
-  const [editingElementId, setEditingElementId] = useState(null);
-  const [draftElement, setDraftElement] = useState(null);
+  const [editingElementId, setEditingElementId] = useState(/** @type {any} */ (null));
+  const [draftElement, setDraftElement] = useState(/** @type {any} */ (null));
   const [draftSelected, setDraftSelected] = useState(false);
-  const [pendingTextPatch, setPendingTextPatch] = useState(null);
+  const [pendingTextPatch, setPendingTextPatch] = useState(/** @type {any} */ (null));
   const [pasteNotice, setPasteNotice] = useState('');
-  const gestureRef = useRef(null);
+  const gestureRef = useRef(/** @type {any} */ (null));
   const frameRef = useRef(0);
 
-  const latestRef = useRef({});
+  const latestRef = useRef(/** @type {any} */ ({}));
   latestRef.current = { active, data, scene, model, mode, onMode, area, adapter, lastPointer, history, boardMoves, selectedList, selectedSet, suppressBoardClick, onSelect, draftElement, canEditCanvas };
 
   const clearDraftSelection = useCallback(() => setDraftSelected(false), []);
@@ -69,14 +70,14 @@ export function useFreeElements({
   useEffect(() => {
     if (!draftElement || editingElementId === draftElement.id) return;
     if (isDraftPersisted(rawScene?.elements, draftElement.id)) {
-      setDraftElement(old => (old?.id === draftElement.id ? null : old));
+      setDraftElement((/** @type {any} */ old) => (old?.id === draftElement.id ? null : old));
       setDraftSelected(false);
     }
   }, [draftElement, editingElementId, rawScene?.elements]);
 
   useEffect(() => {
     if (shouldClearPendingTextPatch(pendingTextPatch, rawScene?.elements)) {
-      setPendingTextPatch(old => (old === pendingTextPatch ? null : old));
+      setPendingTextPatch((/** @type {any} */ old) => (old === pendingTextPatch ? null : old));
     }
   }, [pendingTextPatch, rawScene?.elements]);
 
@@ -94,12 +95,12 @@ export function useFreeElements({
   }, [pasteNotice]);
 
   useEffect(() => {
-    const onPaste = event => { void handleFreeElementPasteEvent(event, latestRef.current, setPasteNotice); };
+    const onPaste = (/** @type {any} */ event) => { void handleFreeElementPasteEvent(event, latestRef.current, setPasteNotice); };
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
   }, []);
 
-  const startTextAtClientPoint = useCallback((clientX, clientY) => {
+  const startTextAtClientPoint = useCallback((/** @type {any} */ clientX, /** @type {any} */ clientY) => {
     const viewport = area.current;
     if (!viewport) return;
     const rect = viewport.getBoundingClientRect();
@@ -133,14 +134,14 @@ export function useFreeElements({
     }
   }, []);
 
-  const onCommitElementText = useCallback(async (id, nextText) => {
+  const onCommitElementText = useCallback(async (/** @type {any} */ id, /** @type {any} */ nextText) => {
     setEditingElementId(null);
     const draft = latestRef.current.draftElement;
     if (draft?.id === id) {
       await commitFreeTextDraft({
         draft,
         nextText,
-        measureLayout: (value, fontSize) => measureTextLayout(value, DEFAULT_FREE_TEXT_WIDTH, fontSize, latestRef.current.area?.current),
+        measureLayout: (/** @type {any} */ value, /** @type {any} */ fontSize) => measureTextLayout(value, DEFAULT_FREE_TEXT_WIDTH, fontSize, latestRef.current.area?.current),
         setDraftElement,
         setDraftSelected,
         onMode: latestRef.current.onMode,
@@ -153,7 +154,7 @@ export function useFreeElements({
       return;
     }
 
-    const existing = (latestRef.current.scene?.elements ?? []).find(item => item.id === id);
+    const existing = (latestRef.current.scene?.elements ?? []).find((/** @type {any} */ item) => item.id === id);
     if (!existing) return;
     if (!nextText.trim()) {
       const outcome = await latestRef.current.history?.deleteElements([id]);
@@ -169,10 +170,10 @@ export function useFreeElements({
     const fontSize = existing.fontSize ?? 16;
     const isFixed = isFixedWidthText(existing);
     const measured = isFixed ? null : measureTextLayout(text, DEFAULT_FREE_TEXT_WIDTH, fontSize, latestRef.current.area?.current);
-    const nextW = isFixed ? existing.w : measured.w;
+    const nextW = isFixed ? existing.w : /** @type {any} */ (measured).w;
     const nextH = isFixed
       ? measureTextBoxHeight(text, existing.w, fontSize, latestRef.current.area?.current)
-      : measured.h;
+      : /** @type {any} */ (measured).h;
     if (text !== existing.text || nextH !== existing.h) {
       const changes = text !== existing.text ? { text } : {};
       const layoutPatch = nextH !== existing.h ? { h: nextH } : null;
@@ -183,16 +184,16 @@ export function useFreeElements({
         if (outcome?.ok) {
           patch.settled = true;
           if (truncated) setPasteNotice(`文本超过 ${MAX_FREE_TEXT_LENGTH} 字上限，已自动截断。`);
-          const latestEl = (latestRef.current.scene?.elements ?? []).find(el => el?.id === id);
+          const latestEl = (latestRef.current.scene?.elements ?? []).find((/** @type {any} */ el) => el?.id === id);
           if (!latestEl || (latestEl.text === text && latestEl.h === nextH)) {
-            setPendingTextPatch(old => (old === patch ? null : old));
+            setPendingTextPatch((/** @type {any} */ old) => (old === patch ? null : old));
           }
         } else {
-          setPendingTextPatch(old => (old === patch ? null : old));
+          setPendingTextPatch((/** @type {any} */ old) => (old === patch ? null : old));
           if (outcome) latestRef.current.history?.report(outcome);
         }
       } catch (error) {
-        setPendingTextPatch(old => (old === patch ? null : old));
+        setPendingTextPatch((/** @type {any} */ old) => (old === patch ? null : old));
         throw error;
       }
     }
@@ -200,12 +201,12 @@ export function useFreeElements({
 
   // 字号调整：新建草稿直接改草稿；已落盘文本走属性历史 updateElement（高度按新字号重算，撤销重做一致）。
   // 连续点击合并为「最后一次目标值」串行应用，避免被「正在保存另一项修改」吞掉。
-  const fontJob = useRef({ running: false, next: null });
-  const setFontSize = useCallback(async (ids, value) => {
+  const fontJob = useRef(/** @type {{ running: boolean, next: { ids: any, size: number } | null }} */ ({ running: false, next: null }));
+  const setFontSize = useCallback(async (/** @type {any} */ ids, /** @type {any} */ value) => {
     const size = clampFontSize(value);
     const draft = latestRef.current.draftElement;
     if (draft && ids.includes(draft.id)) {
-      setDraftElement(old => (old ? { ...old, fontSize: size } : old));
+      setDraftElement((/** @type {any} */ old) => (old ? { ...old, fontSize: size } : old));
       return;
     }
     const job = fontJob.current;
@@ -217,7 +218,7 @@ export function useFreeElements({
         const { ids: targets, size: target } = job.next;
         job.next = null;
         for (const id of targets) {
-          const existing = (latestRef.current.scene?.elements ?? []).find(item => item.id === id);
+          const existing = (latestRef.current.scene?.elements ?? []).find((/** @type {any} */ item) => item.id === id);
           if (!existing || existing.kind !== 'text' || (existing.fontSize ?? 16) === target) continue;
           const h = isFixedWidthText(existing)
             ? measureTextBoxHeight(existing.text, existing.w, target, latestRef.current.area?.current)
@@ -225,12 +226,12 @@ export function useFreeElements({
           let outcome = await latestRef.current.history?.updateElement(id, { fontSize: target }, { h });
           // 上一项保存尚未结束（属性历史串行）：稍等重试，避免点击被吞。
           for (let retry = 0; retry < 20 && outcome && !outcome.ok &&
-            outcome.diagnostics?.some(item => item.message === '正在保存另一项修改。'); retry++) {
-            await new Promise(resolve => setTimeout(resolve, 100));
+            outcome.diagnostics?.some((/** @type {any} */ item) => item.message === '正在保存另一项修改。'); retry++) {
+            await new Promise((/** @type {any} */ resolve) => setTimeout(resolve, 100));
             outcome = await latestRef.current.history?.updateElement(id, { fontSize: target }, { h });
           }
           if (outcome && !outcome.ok) latestRef.current.history?.report(outcome);
-          await new Promise(resolve => setTimeout(resolve, 30));
+          await new Promise((/** @type {any} */ resolve) => setTimeout(resolve, 30));
         }
       }
     } finally {
@@ -238,11 +239,11 @@ export function useFreeElements({
     }
   }, []);
 
-  const resetTextAutoWidth = useCallback(async ids => {
+  const resetTextAutoWidth = useCallback(async (/** @type {any} */ ids) => {
     const targets = Array.isArray(ids) ? ids : [ids];
     const current = latestRef.current;
     for (const id of targets) {
-      const existing = (current.scene?.elements ?? []).find(item => item.id === id);
+      const existing = (current.scene?.elements ?? []).find((/** @type {any} */ item) => item.id === id);
       if (!existing || existing.kind !== 'text' || !isFixedWidthText(existing)) continue;
       const { h } = measureTextLayout(existing.text, DEFAULT_FREE_TEXT_WIDTH, existing.fontSize ?? 16, current.area?.current);
       const beforeRect = { x: existing.x, y: existing.y, w: existing.w, h: existing.h };
@@ -257,7 +258,7 @@ export function useFreeElements({
     }
   }, []);
 
-  const onCancelElementEdit = useCallback(id => {
+  const onCancelElementEdit = useCallback((/** @type {any} */ id) => {
     setEditingElementId(null);
     if (latestRef.current.draftElement?.id === id) {
       setDraftElement(null);
@@ -267,23 +268,24 @@ export function useFreeElements({
       refocusCanvasIfNeeded();
       return;
     }
-    const existing = (latestRef.current.scene?.elements ?? []).find(item => item.id === id);
+    const existing = (latestRef.current.scene?.elements ?? []).find((/** @type {any} */ item) => item.id === id);
     if (existing) latestRef.current.onSelect?.(id, true);
     refocusCanvasIfNeeded();
   }, [refocusCanvasIfNeeded]);
 
-  function startElementDrag(event, element) {
+  function startElementDrag(/** @type {any} */ event, /** @type {any} */ element) {
     if (gestureRef.current || !event.isPrimary || event.button !== 0) return false;
     const allElements = scene.elements ?? [];
     const mixed = resolveTopLevelDragMembers({ selectedList, selectedSet, triggerId: element.id, model, scene, boards: scene.boards ?? [], elements: allElements });
+    /** @type {any} */
     const group = mixed?.hasSections ? mixed : resolveGroupDragMembers({ selectedList, selectedSet, triggerId: element.id, boards: scene.boards ?? [], elements: allElements });
     const peers = group?.hasSections
       ? group.peers
       : group
-        ? [...(scene.boards ?? []), ...allElements].filter(item => !group.movingIds.has(item.id))
-        : [...(scene.boards ?? []), ...allElements.filter(item => item.id !== element.id)];
+        ? [...(scene.boards ?? []), ...allElements].filter((/** @type {any} */ item) => !group.movingIds.has(item.id))
+        : [...(scene.boards ?? []), ...allElements.filter((/** @type {any} */ item) => item.id !== element.id)];
     const beforeById = group
-      ? Object.fromEntries((group.hasSections ? group.extraItems : group.items).map(item => [item.id, boardMoves?.rect?.(item.id) ?? null]))
+      ? Object.fromEntries((group.hasSections ? group.extraItems : group.items).map((/** @type {any} */ item) => [item.id, boardMoves?.rect?.(item.id) ?? null]))
       : null;
     gestureRef.current = {
       kind: 'move',
@@ -304,7 +306,7 @@ export function useFreeElements({
     return true;
   }
 
-  function startElementResize(event, element, handle) {
+  function startElementResize(/** @type {any} */ event, /** @type {any} */ element, /** @type {any} */ handle) {
     if (gestureRef.current || !event.isPrimary || event.button !== 0) return;
     gestureRef.current = {
       kind: 'resize',
@@ -325,7 +327,7 @@ export function useFreeElements({
     area.current?.setPointerCapture?.(event.pointerId);
   }
 
-  function resizeGeometry(g, delta) {
+  function resizeGeometry(/** @type {any} */ g, /** @type {any} */ delta) {
     if (g.element.kind !== 'text') {
       return resizeFreeElement(g.element, g.handle, delta, g.zoom, { lockAspect: g.lockAspect, minW: 24, minH: 24 });
     }
@@ -334,11 +336,11 @@ export function useFreeElements({
       naturalW: g.naturalW,
       minW: MIN_FREE_TEXT_WIDTH,
       minH: oneLineTextHeight(g.element.fontSize),
-      measureHeight: renderW => measureTextBoxHeight(g.element.text, renderW, fontSize, area.current),
+      measureHeight: (/** @type {any} */ renderW) => measureTextBoxHeight(g.element.text, renderW, fontSize, area.current),
     });
   }
 
-  function scheduleElementPreview(gesture) {
+  function scheduleElementPreview(/** @type {any} */ _gesture) {
     if (frameRef.current) return;
     frameRef.current = requestAnimationFrame(() => {
       frameRef.current = 0;
@@ -388,12 +390,12 @@ export function useFreeElements({
     });
   }
 
-  const schedulePreviewRef = useRef(null);
+  const schedulePreviewRef = useRef(/** @type {any} */ (null));
   schedulePreviewRef.current = scheduleElementPreview;
 
   useEffect(() => {
     if (!active) return;
-    const updateModifier = event => {
+    const updateModifier = (/** @type {any} */ event) => {
       const g = gestureRef.current;
       if (!g?.dragging || g.kind !== 'move') return;
       if (event.key === 'Alt' && g.snap !== !event.altKey) {
@@ -412,7 +414,7 @@ export function useFreeElements({
     };
   }, [active]);
 
-  function moveElementGesture(event) {
+  function moveElementGesture(/** @type {any} */ event) {
     const g = gestureRef.current;
     if (!g || g.pointerId !== event.pointerId) return false;
     if (shouldStopElementGestureOnMove(g, event)) {
@@ -439,7 +441,7 @@ export function useFreeElements({
     return true;
   }
 
-  function stopElementGesture({ keepPreview = false } = {}) {
+  function stopElementGesture(/** @type {any} */ { keepPreview = false } = {}) {
     const g = gestureRef.current;
     if (!g) return null;
     gestureRef.current = null;
@@ -452,7 +454,7 @@ export function useFreeElements({
     return g;
   }
 
-  async function endElementGesture(event) {
+  async function endElementGesture(/** @type {any} */ event) {
     const g = gestureRef.current;
     if (!g || g.pointerId !== event.pointerId) return false;
     // 松手后保留预览（与画板拖动一致），待布局保存并刷新后再清除，避免保存期间弹回旧位置。
@@ -540,7 +542,7 @@ export function useFreeElements({
     return true;
   }
 
-  function handlePointerDown(event, space) {
+  function handlePointerDown(/** @type {any} */ event, /** @type {any} */ space) {
     if (!canEditCanvas) return false;
     // 正在编辑文本时点画布空白区域直接失焦提交并保持选中，不启动画布框选/清选，避免按下闪选框、松手又清选。
     if (shouldBlurEditorOnCanvasPointerDown({
@@ -554,7 +556,7 @@ export function useFreeElements({
     })) {
       event.preventDefault();
       const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
-      if (activeEl?.closest?.('[data-testid="free-text-editor"]')) activeEl.blur();
+      if (activeEl instanceof HTMLElement && activeEl.closest('[data-testid="free-text-editor"]')) activeEl.blur();
       return true;
     }
     if (mode === 'text' && !space && event.isPrimary && event.button === 0 &&
@@ -565,7 +567,7 @@ export function useFreeElements({
     }
     const elHandle = event.target.closest('[data-element-move-handle]');
     if (elHandle && !space && !event.target.closest('[data-element-resize-handle]')) {
-      const element = scene.elements?.find(item => item.id === elHandle.dataset.elementMoveHandle);
+      const element = scene.elements?.find((/** @type {any} */ item) => item.id === elHandle.dataset.elementMoveHandle);
       if (element && startElementDrag(event, element)) return true;
     }
     return false;
@@ -584,14 +586,14 @@ export function useFreeElements({
     moveElementGesture,
     stopElementGesture,
     endElementGesture,
-    recapture: pointerId => Boolean(gestureRef.current?.dragging && gestureRef.current.pointerId === pointerId),
+    recapture: (/** @type {any} */ pointerId) => Boolean(gestureRef.current?.dragging && gestureRef.current.pointerId === pointerId),
     flowProps: {
       editingElementId: canEditCanvas ? editingElementId : null,
       onStartEditElement: canEditCanvas ? setEditingElementId : undefined,
       onCommitElementText: canEditCanvas ? onCommitElementText : undefined,
       onCancelElementEdit: canEditCanvas ? onCancelElementEdit : undefined,
       onStartResizeElement: canEditCanvas ? startElementResize : undefined,
-      onResetTextAutoWidth: canEditCanvas ? (id => { void resetTextAutoWidth([id]); }) : undefined,
+      onResetTextAutoWidth: canEditCanvas ? ((/** @type {any} */ id) => { void resetTextAutoWidth([id]); }) : undefined,
     },
   };
 }

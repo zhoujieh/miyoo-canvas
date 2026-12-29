@@ -1,17 +1,21 @@
+// @ts-check
 const storageKey = 'miyoo-theme';
 const preferences = ['system', 'light', 'dark'];
 
+/** @param {any} browser */
 export function createThemeStore(browser) {
   const media = browser.matchMedia('(prefers-color-scheme: dark)');
+  /** @type {Set<() => void>} */
   const listeners = new Set();
   let preference = 'system';
   try {
     const saved = browser.localStorage.getItem(storageKey);
-    if (preferences.includes(saved)) preference = saved;
+    if (saved && preferences.includes(saved)) preference = saved;
   } catch {
     // 存储不可用时仍可使用系统外观。
   }
 
+  /** @type {{ preference: string, mode: string }} */
   let snapshot;
   function apply() {
     const mode = preference === 'system' ? (media.matches ? 'dark' : 'light') : preference;
@@ -24,6 +28,7 @@ export function createThemeStore(browser) {
   apply();
   return {
     getSnapshot: () => snapshot,
+    /** @param {() => void} listener */
     subscribe(listener) {
       if (!listeners.size) media.addEventListener('change', apply);
       listeners.add(listener);
@@ -33,6 +38,7 @@ export function createThemeStore(browser) {
         if (!listeners.size) media.removeEventListener('change', apply);
       };
     },
+    /** @param {string} next */
     setPreference(next) {
       if (!preferences.includes(next)) return;
       preference = next;

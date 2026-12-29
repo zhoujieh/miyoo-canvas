@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * 独立气泡上下文激活浮层（Popover）锚边紧贴定位求解器（纯函数、零 DOM 依赖）。
  *
@@ -29,12 +30,12 @@ export const PIN_POPOVER_SAFE_PADDING_PX = 12;
 
 const COMPOSER_PHASES = new Set(['composer', 'comment-draft']);
 
-function clamp(value, min, max) {
+function clamp(/** @type {any} */ value, /** @type {any} */ min, /** @type {any} */ max) {
   if (max < min) return min;
   return Math.max(min, Math.min(value, max));
 }
 
-function normalizeViewport(raw) {
+function normalizeViewport(/** @type {any} */ raw) {
   const left = Number.isFinite(raw?.left) ? raw.left : (Number.isFinite(raw?.x) ? raw.x : 0);
   const top = Number.isFinite(raw?.top) ? raw.top : (Number.isFinite(raw?.y) ? raw.y : 0);
   const width = Number.isFinite(raw?.width) && raw.width > 0
@@ -53,7 +54,7 @@ function normalizeViewport(raw) {
   };
 }
 
-function normalizeSafeViewport(raw, viewport) {
+function normalizeSafeViewport(/** @type {any} */ raw, /** @type {any} */ viewport) {
   if (!raw || typeof raw !== 'object') {
     const pad = PIN_POPOVER_SAFE_PADDING_PX;
     const left = viewport.left + pad;
@@ -82,19 +83,19 @@ function normalizeSafeViewport(raw, viewport) {
   };
 }
 
-function resolveComfortHeight(phase) {
+function resolveComfortHeight(/** @type {any} */ phase) {
   return COMPOSER_PHASES.has(phase)
     ? PIN_POPOVER_COMFORT_HEIGHT_COMPOSER
     : PIN_POPOVER_COMFORT_HEIGHT_CARD;
 }
 
-function resolveDefaultWidth(phase) {
+function resolveDefaultWidth(/** @type {any} */ phase) {
   return COMPOSER_PHASES.has(phase)
     ? PIN_POPOVER_COMPOSER_WIDTH
     : PIN_POPOVER_CARD_WIDTH;
 }
 
-function chooseSide({ hTop, hBottom, wLeft, wRight, comfortHeight, minVerticalHeight, width, lockedSide }) {
+function chooseSide(/** @type {any} */ { hTop, hBottom, wLeft, wRight, comfortHeight, minVerticalHeight, width, lockedSide }) {
   if (lockedSide === 'top' && hTop >= minVerticalHeight) return 'top';
   if (lockedSide === 'bottom' && hBottom >= minVerticalHeight) return 'bottom';
   if (lockedSide === 'right' && wRight >= width && hTop < minVerticalHeight && hBottom < minVerticalHeight) return 'right';
@@ -110,7 +111,7 @@ function chooseSide({ hTop, hBottom, wLeft, wRight, comfortHeight, minVerticalHe
   return wRight >= wLeft ? 'right' : 'left';
 }
 
-function clampMaxHeight(availableHeight) {
+function clampMaxHeight(/** @type {any} */ availableHeight) {
   return Math.min(
     PIN_POPOVER_MAX_HEIGHT_PX,
     Math.max(PIN_POPOVER_MIN_HEIGHT_PX, Math.floor(availableHeight)),
@@ -120,7 +121,7 @@ function clampMaxHeight(availableHeight) {
 /**
  * 计算气泡展开浮层（会话卡 / 极简胶囊）的紧贴锚边定位、动态变换原点与紧凑 `64×16px` 悬停桥。
  */
-export function computePinPopoverPlacement({
+export function computePinPopoverPlacement(/** @type {any} */ {
   pinScreenPoint,
   pinSize = PIN_POPOVER_DEFAULT_PIN_SIZE,
   viewport,
@@ -279,7 +280,7 @@ export function computePinPopoverPlacement({
 /**
  * 将 `computePinPopoverPlacement` 输出转换为可直接挂在浮层根节点的定位内联样式对象。
  */
-export function buildPinPopoverStyle(placement) {
+export function buildPinPopoverStyle(/** @type {any} */ placement) {
   if (!placement) return null;
   return {
     left: `${placement.left}px`,
@@ -298,7 +299,7 @@ export function buildPinPopoverStyle(placement) {
  * - 水平优先向右舒展（`expandDir = 'right'`，`left = px - r`），右侧不足自动翻左（`expandDir = 'left'`，`left = px + r - width`），兼顾全视口安全区钳位；
  * - 同时输出原始头像圆形精确回缩目标 `pinLeft / pinTop / collapsedBottom / collapsedTop / pinSize / pinRadius`，确保展开与回缩 1:1 物理对称。
  */
-export function computePinContainerMorphPlacement({
+export function computePinContainerMorphPlacement(/** @type {any} */ {
   pinScreenPoint,
   pinSize = PIN_POPOVER_DEFAULT_PIN_SIZE,
   viewport,

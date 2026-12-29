@@ -1,3 +1,4 @@
+// @ts-check
 import { readPageToken, withPageTokenHeaders } from '../canvas/project-path.mjs';
 export { readPageToken };
 
@@ -21,11 +22,11 @@ const MAX_SNAPSHOT_PIXELS = 4 * 1024 * 1024;
  * In-memory LRU + TTL cache for downscaled external snapshot image data URLs.
  * Never persisted to disk and holds only public unauthenticated raster images.
  */
-export function createExternalImageCache({ limit = 256, ttlMs = 30 * 60_000, now = () => Date.now() } = {}) {
+export function createExternalImageCache(/** @type {any} */ { limit = 256, ttlMs = 30 * 60_000, now = () => Date.now() } = {}) {
   const entries = new Map();
   return {
     get size() { return entries.size; },
-    get(url) {
+    get(/** @type {any} */ url) {
       const entry = entries.get(url);
       if (!entry) return null;
       if (now() - entry.time >= ttlMs) {
@@ -36,7 +37,7 @@ export function createExternalImageCache({ limit = 256, ttlMs = 30 * 60_000, now
       entries.set(url, entry);
       return entry.dataUrl;
     },
-    set(url, dataUrl) {
+    set(/** @type {any} */ url, /** @type {any} */ dataUrl) {
       if (!url || !dataUrl) return;
       entries.delete(url);
       entries.set(url, { dataUrl, time: now() });
@@ -54,7 +55,7 @@ export function createExternalImageCache({ limit = 256, ttlMs = 30 * 60_000, now
  * - 稳定冻结完成后，普通 dom / image / font 变化仅记脏，不触发定时重拍，留待离场（flush）时冻结一次；
  * - warm 保活期忽略普通 dom 变化（轮播、倒计时不记脏、不重拍）。
  */
-export function createSnapshotCaptureScheduler({
+export function createSnapshotCaptureScheduler(/** @type {any} */ {
   settleMs = 600,
   initialDelayMs,
   debounceMs,
@@ -62,8 +63,8 @@ export function createSnapshotCaptureScheduler({
   mode: initialMode = 'live',
   shouldRecaptureOnResource = null,
   capture,
-  schedule = (fn, ms) => setTimeout(fn, ms),
-  cancel = id => clearTimeout(id),
+  schedule = (/** @type {any} */ fn, /** @type {any} */ ms) => setTimeout(fn, ms),
+  cancel = (/** @type {any} */ id) => clearTimeout(id),
 } = {}) {
   const quietMs = Number.isFinite(debounceMs)
     ? Math.max(0, debounceMs)
@@ -76,9 +77,12 @@ export function createSnapshotCaptureScheduler({
   let capturedRevision = 0;
   let settleCycleActive = false;
   let pendingPageChangeWhileInFlight = false;
+  /** @type {any} */
   let inFlight = null;
   let inFlightRevision = 0;
+  /** @type {any} */
   let settleTimer = null;
+  /** @type {any} */
   let maxWaitTimer = null;
   let disposed = false;
 
@@ -109,7 +113,7 @@ export function createSnapshotCaptureScheduler({
     }
   }
 
-  function runCapture(meta = {}) {
+  function runCapture(/** @type {any} */ meta = {}) {
     if (disposed) return Promise.resolve(false);
     if (inFlight) return inFlight;
     if (dirtyRevision <= capturedRevision) {
@@ -128,9 +132,9 @@ export function createSnapshotCaptureScheduler({
       raw = Promise.resolve(false);
     }
     const current = raw.then(
-      ok => Boolean(ok !== false),
+      (/** @type {any} */ ok) => Boolean(ok !== false),
       () => false,
-    ).then(ok => {
+    ).then((/** @type {any} */ ok) => {
       if (inFlight === current) inFlight = null;
       if (ok && targetRev > capturedRevision) capturedRevision = targetRev;
       if (pendingPageChangeWhileInFlight) {
@@ -171,7 +175,7 @@ export function createSnapshotCaptureScheduler({
     }
   }
 
-  async function flush(meta = { departure: true }) {
+  async function flush(/** @type {any} */ meta = { departure: true }) {
     if (disposed) return false;
     clearTimers();
     settleCycleActive = false;
@@ -189,7 +193,7 @@ export function createSnapshotCaptureScheduler({
     return runCapture(meta);
   }
 
-  function setMode(nextMode) {
+  function setMode(/** @type {any} */ nextMode) {
     currentMode = nextMode === 'warm' ? 'warm' : 'live';
   }
 
@@ -222,7 +226,7 @@ export function createSnapshotCaptureScheduler({
   };
 }
 
-export async function defaultBlobToDataUrl(blob) {
+export async function defaultBlobToDataUrl(/** @type {any} */ blob) {
   const objectUrl = URL.createObjectURL(blob);
   try {
     const img = new Image();
@@ -235,7 +239,9 @@ export async function defaultBlobToDataUrl(blob) {
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(natW * scale));
     canvas.height = Math.max(1, Math.round(natH * scale));
-    canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+    const drawCtx = canvas.getContext('2d');
+    if (!drawCtx) return null;
+    drawCtx.drawImage(img, 0, 0, canvas.width, canvas.height);
     const webp = canvas.toDataURL('image/webp', 0.84);
     return VALID_DATA_IMAGE_RE.test(webp) ? webp : canvas.toDataURL('image/png');
   } finally {
@@ -247,7 +253,7 @@ export async function defaultBlobToDataUrl(blob) {
  * Fetch external image placeholders via the controlled canvas-host proxy endpoint,
  * downscale to raster data URLs, and substitute them into the serialized SVG snapshot.
  */
-export async function resolveExternalSnapshotImages({
+export async function resolveExternalSnapshotImages(/** @type {any} */ {
   svgXml,
   externalImages,
   boardId,
@@ -294,7 +300,7 @@ export async function resolveExternalSnapshotImages({
   const urlEntries = [...uniqueUrls.entries()];
   if (urlEntries.length && !signal?.aborted) {
     if (externalQueue) {
-      await Promise.all(urlEntries.map(async ([url, tokens]) => {
+      await Promise.all(urlEntries.map(async (/** @type {any} */ [url, tokens]) => {
         const res = await externalQueue.fetchImage({
           boardId,
           url,
@@ -359,7 +365,7 @@ export async function resolveExternalSnapshotImages({
  * Rasterize a captureSnapshot() result (raw bytes or SVG XML + optional external placeholders)
  * into a WebP Blob suitable for URL.createObjectURL().
  */
-export async function rasterizeSnapshotResult(result, {
+export async function rasterizeSnapshotResult(/** @type {any} */ result, /** @type {any} */ {
   boardId,
   endpoint,
   imageCache,
@@ -408,10 +414,11 @@ export async function rasterizeSnapshotResult(result, {
   canvas.width = outW;
   canvas.height = outH;
   const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
   if (typeof result.bgColor === 'string' && result.bgColor.length > 0 && result.bgColor.length <= 64) {
     ctx.fillStyle = result.bgColor;
     ctx.fillRect(0, 0, outW, outH);
   }
   ctx.drawImage(svgImg, 0, 0, outW, outH);
-  return await new Promise(resolve => canvas.toBlob(resolve, 'image/webp', 0.84));
+  return await new Promise((/** @type {any} */ resolve) => canvas.toBlob(resolve, 'image/webp', 0.84));
 }

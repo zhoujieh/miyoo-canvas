@@ -1,3 +1,4 @@
+// @ts-check
 import React, { useRef } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 
@@ -6,12 +7,12 @@ export const SETTINGS_MOTION_SPEC = Object.freeze({
   reducedDuration: 0.06,
 });
 
-const EASE_OUT = [0.2, 0.8, 0.2, 1];
+const EASE_OUT = /** @type {[number, number, number, number]} */ ([0.2, 0.8, 0.2, 1]);
 
 /**
  * 设置分类内容舞台：面板首次打开时首帧直出不淡入闪烁，仅在用户主动切换分类 Tab 时做极轻淡入。
  */
-export function SettingsCategoryStage({ categoryKey, className, children }) {
+export function SettingsCategoryStage(/** @type {any} */ { categoryKey, className, children }) {
   const reduced = Boolean(useReducedMotion());
   const initialKeyRef = useRef(categoryKey);
   const hasSwitchedRef = useRef(false);

@@ -1,9 +1,11 @@
+// @ts-check
 import React, { useEffect, useState, useSyncExternalStore } from 'react';
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
+import { disposeQuietly } from '@miyoo/schema/errors';
 import { isLiveWebLikeSource } from '@miyoo/schema/surface-model';
-import { Glyph, MorphGlyph } from '../ui/icons';
+import { Glyph as _Glyph, MorphGlyph as _MorphGlyph } from '../ui/icons';
 import { flushSync } from 'react-dom';
-import { ContextMenu } from '../ui/controls';
+import { ContextMenu as _ContextMenu } from '../ui/controls';
 import { contextKind } from '../canvas/canvas-guides.mjs';
 import { composingEvent } from '../review/review-tools';
 import { getCanvasBgPresetsForMode, resolveCanvasBgForMode } from '../workspace/canvas-background.mjs';
@@ -24,7 +26,11 @@ import {
 } from './native-live-model.mjs';
 import { buildSurfaceNodePayload, createSurfaceTreeSession, hitTestSurfacePoint } from '../review/surface-tree-overlay-model.mjs';
 
-function postNativeLiveAction(body) {
+const Glyph = /** @type {any} */ (_Glyph);
+const MorphGlyph = /** @type {any} */ (_MorphGlyph);
+const ContextMenu = /** @type {any} */ (_ContextMenu);
+
+function postNativeLiveAction(/** @type {any} */ body) {
   return fetch(projectUrl('/api/native-live'), {
     method: 'POST',
     headers: withPageTokenHeaders({ 'Content-Type': 'application/json' }),
@@ -32,7 +38,7 @@ function postNativeLiveAction(body) {
   });
 }
 
-function postNativeSimulatorAction(body) {
+function postNativeSimulatorAction(/** @type {any} */ body) {
   return fetch(projectUrl('/api/native-simulators/action'), {
     method: 'POST',
     headers: withPageTokenHeaders({ 'Content-Type': 'application/json' }),
@@ -40,12 +46,12 @@ function postNativeSimulatorAction(body) {
   });
 }
 
-function emitWindowEvent(name, detail) {
+function emitWindowEvent(/** @type {any} */ name, /** @type {any} */ detail) {
   if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function' || typeof CustomEvent !== 'function') return;
   window.dispatchEvent(new CustomEvent(name, { detail }));
 }
 
-function hitTestNativeContextTarget(boardItem, event, boardEl) {
+function hitTestNativeContextTarget(/** @type {any} */ boardItem, /** @type {any} */ event, /** @type {any} */ boardEl) {
   if (!boardItem || boardItem?.source?.kind !== 'native-app' || !boardEl) return null;
   const host = boardEl.querySelector?.('.device-native-live, .device-screen, .board-image') ?? boardEl;
   const rect = host.getBoundingClientRect?.();
@@ -75,15 +81,15 @@ function hitTestNativeContextTarget(boardItem, event, boardEl) {
   return { nx, ny, route, viewport: vp, hit: hitPayload };
 }
 
-const subscribePreferences = listener => (preferencesStore ? preferencesStore.subscribe(listener) : () => {});
+const subscribePreferences = (/** @type {any} */ listener) => (preferencesStore ? preferencesStore.subscribe(listener) : () => {});
 const getCanvasBg = () => (preferencesStore ? preferencesStore.getSnapshot().canvasBg : 'default');
 const getServerCanvasBg = () => 'default';
-const subscribeTheme = listener => (themeStore ? themeStore.subscribe(listener) : () => {});
+const subscribeTheme = (/** @type {any} */ listener) => (themeStore ? themeStore.subscribe(listener) : () => {});
 const getThemeMode = () => (themeStore ? themeStore.getSnapshot().mode : 'light');
 const getServerThemeMode = () => 'light';
 
-function joinMenuGroups(groups) {
-  const nonEmpty = groups.filter(group => Array.isArray(group) && group.length > 0);
+function joinMenuGroups(/** @type {any} */ groups) {
+  const nonEmpty = groups.filter((/** @type {any} */ group) => Array.isArray(group) && group.length > 0);
   const out = [];
   for (let i = 0; i < nonEmpty.length; i++) {
     if (i > 0) out.push({ type: 'divider' });
@@ -92,7 +98,7 @@ function joinMenuGroups(groups) {
   return out;
 }
 
-export function buildBoardContextItems({
+export function buildBoardContextItems(/** @type {any} */ {
   menu,
   frame,
   stack,
@@ -228,9 +234,8 @@ export function buildBoardContextItems({
             const detail = { boardId: menu.boardId, forceReload: true, handled: false };
             emitWindowEvent(NATIVE_LIVE_RELOAD_EVENT, detail);
             if (!detail.handled) {
-              void postNativeLiveAction({ action: 'attach', boardId: menu.boardId, forceReload: true })
-                .then(() => emitWindowEvent(NATIVE_SIM_CHANGED_EVENT, { platform, phase: 'live' }))
-                .catch(() => {});
+              void disposeQuietly(postNativeLiveAction({ action: 'attach', boardId: menu.boardId, forceReload: true })
+                .then(() => emitWindowEvent(NATIVE_SIM_CHANGED_EVENT, { platform, phase: 'live' })));
             }
           },
         },
@@ -239,15 +244,14 @@ export function buildBoardContextItems({
           label: '刷新实时控件树',
           icon: 'RefreshCw',
           onClick: () => {
-            void postNativeLiveAction({ action: 'sync_tree', boardId: menu.boardId })
-              .then(res => (res?.ok ? res.json() : null))
-              .then(payload => {
+            void disposeQuietly(postNativeLiveAction({ action: 'sync_tree', boardId: menu.boardId })
+              .then((/** @type {any} */ res) => (res?.ok ? res.json() : null))
+              .then((/** @type {any} */ payload) => {
                 if (payload?.uiTree) {
                   setLatestLiveUiTree(menu.boardId, payload.uiTree);
                   emitWindowEvent(NATIVE_LIVE_TREE_UPDATED_EVENT, { boardId: menu.boardId, uiTree: payload.uiTree });
                 }
-              })
-              .catch(() => {});
+              }));
           },
         },
         ...(platform === 'ios' ? [{
@@ -255,7 +259,7 @@ export function buildBoardContextItems({
           label: '打开模拟器窗口',
           icon: 'ExternalLink',
           onClick: () => {
-            void postNativeSimulatorAction({ platform: 'ios', action: 'open-window' }).catch(() => {});
+            void disposeQuietly(postNativeSimulatorAction({ platform: 'ios', action: 'open-window' }));
           },
         }] : []),
         {
@@ -263,9 +267,8 @@ export function buildBoardContextItems({
           label: '停止模拟器',
           icon: 'Square',
           onClick: () => {
-            void postNativeSimulatorAction({ platform, action: 'stop' })
-              .then(() => emitWindowEvent(NATIVE_SIM_CHANGED_EVENT, { platform, action: 'stop', phase: 'idle' }))
-              .catch(() => {});
+            void disposeQuietly(postNativeSimulatorAction({ platform, action: 'stop' })
+              .then(() => emitWindowEvent(NATIVE_SIM_CHANGED_EVENT, { platform, action: 'stop', phase: 'idle' })));
           },
         },
       ];
@@ -333,7 +336,7 @@ export function buildBoardContextItems({
                 endContent: !activeIdentity ? <Glyph name="Check" /> : undefined,
                 onClick: () => onChangeScenario(menu.boardId, { identity: null }),
               },
-              ...identities.map(entry => ({
+              ...identities.map((/** @type {any} */ entry) => ({
                 id: 'board-identity-' + entry.id,
                 label: entry.configured ? entry.name : `${entry.name}（未配凭据）`,
                 endContent: activeIdentity === entry.id ? <Glyph name="Check" /> : undefined,
@@ -354,7 +357,7 @@ export function buildBoardContextItems({
                 endContent: !activeMock ? <Glyph name="Check" /> : undefined,
                 onClick: () => onChangeScenario(menu.boardId, { mock: null }),
               },
-              ...mocks.map(entry => ({
+              ...mocks.map((/** @type {any} */ entry) => ({
                 id: 'board-mock-' + entry.id,
                 label: entry.name,
                 endContent: activeMock === entry.id ? <Glyph name="Check" /> : undefined,
@@ -414,7 +417,7 @@ export function buildBoardContextItems({
           id: 'canvas-background',
           label: '画布背景',
           icon: 'Palette',
-          items: getCanvasBgPresetsForMode(themeMode).map(preset => ({
+          items: getCanvasBgPresetsForMode(themeMode).map((/** @type {any} */ preset) => ({
             id: 'canvas-bg-' + preset.id,
             label: preset.label,
             icon: <span className="canvas-bg-swatch" data-canvas-bg-swatch={preset.id} aria-hidden="true" />,
@@ -426,11 +429,11 @@ export function buildBoardContextItems({
     ];
   }
 
-  return joinMenuGroups(groups).map(item =>
+  return joinMenuGroups(groups).map((/** @type {any} */ item) =>
     typeof item.icon === 'string' ? { ...item, icon: <Glyph name={item.icon} /> } : item);
 }
 
-export function BoardContext({
+export function BoardContext(/** @type {any} */ {
   area,
   onFocusBoard,
   onRefreshScene,
@@ -438,7 +441,7 @@ export function BoardContext({
   onRefreshAll,
   onOpenExternal = null,
   onExpandElement,
-  onExpandBranches = null,
+  onExpandBranches: _onExpandBranches = null,
   expandingElement = false,
   onCreateGroup,
   onAutoArrange,
@@ -457,7 +460,7 @@ export function BoardContext({
   canManageScenarios = true,
   children,
 }) {
-  const [menu, setMenu] = useState(null);
+  const [menu, setMenu] = useState(/** @type {any} */ (null));
   const canvasBg = useSyncExternalStore(subscribePreferences, getCanvasBg, getServerCanvasBg);
   const dataRef = React.useRef(data);
   dataRef.current = data;
@@ -465,7 +468,7 @@ export function BoardContext({
   useBridgeUpdates(bridges);
   useEffect(() => {
     const plane = area.current;
-    const context = event => {
+    const context = (/** @type {any} */ event) => {
       if (event.defaultPrevented) return;
       const kind = contextKind(event.target);
       if (event.shiftKey || kind === 'native') {
@@ -479,14 +482,14 @@ export function BoardContext({
       const sectionId = !guideId && !boardId ? event.target.closest('[data-section]')?.dataset.section : undefined;
       const expandableElement = boardId && !guideId ? consumeContextMenuExpandableElement(event) : null;
       const targetBoardItem = boardId && !guideId
-        ? (dataRef.current?.canvas?.scenes?.find(scene => scene.id === boardId) ?? null)
+        ? (dataRef.current?.canvas?.scenes?.find((/** @type {any} */ scene) => scene.id === boardId) ?? null)
         : null;
       const nativeTarget = targetBoardItem?.source?.kind === 'native-app'
         ? hitTestNativeContextTarget(targetBoardItem, event, boardEl)
         : null;
       flushSync(() => setMenu({ boardId, guideId, sectionId, x: event.clientX, y: event.clientY, expandableElement, nativeTarget }));
     };
-    const keyboard = event => {
+    const keyboard = (/** @type {any} */ event) => {
       if (event.defaultPrevented || composingEvent(event) || contextKind(event.target) === 'native' ||
           (event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey))) return;
       const rect = event.target.getBoundingClientRect();
@@ -503,14 +506,14 @@ export function BoardContext({
       plane.removeEventListener('keydown', keyboard, true);
     };
   }, [area]);
-  const add = axis => {
+  const add = (/** @type {any} */ axis) => {
     const rect = area.current.getBoundingClientRect();
     guides.add(axis, menu?.x ?? rect.left + rect.width / 2, menu?.y ?? rect.top + rect.height / 2);
   };
   const frame = bridges.get(menu?.boardId);
   const stack = bridges.getStack?.(menu?.boardId);
   const openUrl = menu?.boardId ? resolveBoardOpenUrl(sources?.get(menu.boardId), frame) : null;
-  const navigate = action => {
+  const navigate = (/** @type {any} */ action) => {
     if (action === 'back') {
       bridges.back(menu.boardId);
       return;
@@ -519,34 +522,34 @@ export function BoardContext({
       const targetId = menu.boardId;
       void notifyBoardReloadEpoch(targetId, { isPublicReview: Boolean(bridges?.isPublicReview) }).finally(() => {
         bridges.invalidateSnapshots?.(targetId);
-        if (frame?.ready) void frame.request(BRIDGE_COMMANDS.NAVIGATE, { action }).catch(() => {});
+        if (frame?.ready) void disposeQuietly(frame.request(BRIDGE_COMMANDS.NAVIGATE, { action }));
         else frame?.reload();
       });
       return;
     }
-    if (frame?.ready) void frame.request(BRIDGE_COMMANDS.NAVIGATE, { action }).catch(() => {});
+    if (frame?.ready) void disposeQuietly(frame.request(BRIDGE_COMMANDS.NAVIGATE, { action }));
   };
   const reloadAll = () => {
     const boardIds = new Set([...(sources?.keys?.() ?? [])]);
     for (const [id] of bridges.entries()) boardIds.add(id);
     const isPublic = Boolean(bridges?.isPublicReview);
-    void Promise.allSettled([...boardIds].map(id => notifyBoardReloadEpoch(id, { isPublicReview: isPublic }))).finally(() => {
-      for (const [id, targetFrame] of bridges.entries()) {
-        if (targetFrame?.ready) void targetFrame.request(BRIDGE_COMMANDS.NAVIGATE, { action: 'reload' }).catch(() => {});
+    void Promise.allSettled([...boardIds].map((/** @type {any} */ id) => notifyBoardReloadEpoch(id, { isPublicReview: isPublic }))).finally(() => {
+      for (const [_id, targetFrame] of bridges.entries()) {
+        if (targetFrame?.ready) void disposeQuietly(targetFrame.request(BRIDGE_COMMANDS.NAVIGATE, { action: 'reload' }));
         else targetFrame?.reload?.();
       }
       for (const id of boardIds) bridges.invalidateSnapshots?.(id);
       onRefreshAll?.();
     });
   };
-  const boardItem = menu?.boardId ? (data?.canvas?.scenes?.find(scene => scene.id === menu.boardId) ?? null) : null;
-  const onChangeScenario = canManageScenarios && propertyHistory && data?.etags?.canvas ? (targetId, change) => {
+  const boardItem = menu?.boardId ? (data?.canvas?.scenes?.find((/** @type {any} */ scene) => scene.id === menu.boardId) ?? null) : null;
+  const onChangeScenario = canManageScenarios && propertyHistory && data?.etags?.canvas ? (/** @type {any} */ targetId, /** @type {any} */ change) => {
     if (propertyHistory.pending) return;
-    const targetItem = data.canvas?.scenes?.find(scene => scene.id === targetId);
+    const targetItem = data.canvas?.scenes?.find((/** @type {any} */ scene) => scene.id === targetId);
     if (!targetItem) return;
     const dataPatch = buildScenarioDataPatch(targetItem.data, change);
     if (!dataPatch) return;
-    void propertyHistory.save({ scene: targetId }, { data: dataPatch }, { item: targetItem, etag: data.etags.canvas }).then(res => {
+    void propertyHistory.save({ scene: targetId }, { data: dataPatch }, { item: targetItem, etag: data.etags.canvas }).then((/** @type {any} */ res) => {
       if (!res?.ok) propertyHistory.report(res);
     });
   } : null;
@@ -580,11 +583,11 @@ export function BoardContext({
     navigate,
     reloadAll,
     addGuide: add,
-    setCanvasBg: id => preferencesStore?.setCanvasBg(id),
+    setCanvasBg: (/** @type {any} */ id) => preferencesStore?.setCanvasBg(id),
   });
   return <ContextMenu label="画板操作" menuWidth={180} size="sm"
-    onOpenChange={open => {
-      if (!open) setMenu(prev => (prev?.expandableElement || prev?.nativeTarget ? { ...prev, expandableElement: null, nativeTarget: null } : prev));
+    onOpenChange={(/** @type {any} */ open) => {
+      if (!open) setMenu((/** @type {any} */ prev) => (prev?.expandableElement || prev?.nativeTarget ? { ...prev, expandableElement: null, nativeTarget: null } : prev));
     }}
     items={items}>{children}</ContextMenu>;
 }

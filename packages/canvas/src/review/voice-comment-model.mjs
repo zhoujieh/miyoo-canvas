@@ -1,3 +1,4 @@
+// @ts-check
 import { withPageTokenHeaders } from '../canvas/project-path.mjs';
 import { hasPersonalVoiceApiConfig, normalizeVoiceApiConfig } from '../workspace/preferences.mjs';
 import {
@@ -40,7 +41,7 @@ export const INITIAL_VOICE_COMMENT_STATE = Object.freeze({
  * - 本机零配置时自动降级为浏览器原生听写（纯转文字兜底）；
  * - 公网评审台未配服务端语音时仍隐藏入口，不启用浏览器离线模型与原生听写。
  */
-export function resolveVoiceAvailability({
+export function resolveVoiceAvailability(/** @type {any} */ {
   serverMode = 'local',
   voiceSummarizeEnabled = false,
   voiceApiConfig = null,
@@ -100,7 +101,7 @@ export function resolveVoiceAvailability({
 /**
  * 判断上传提炼前是否需要前端轻量重采样为 16kHz 单声道 WAV（适配 OpenAI input_audio）。
  */
-export function shouldTranscodeVoiceToWav({
+export function shouldTranscodeVoiceToWav(/** @type {any} */ {
   serverMode = 'local',
   voiceApiConfig = null,
   voiceSummarizeProtocol = null,
@@ -116,7 +117,7 @@ export function shouldTranscodeVoiceToWav({
 /**
  * 全局设置「个人语音 API」折叠区的一行克制只读来源提示文案。
  */
-export function describeVoiceRuntimeSource({
+export function describeVoiceRuntimeSource(/** @type {any} */ {
   voiceApiConfig = null,
   voiceSummarizeSource = 'none',
   voiceSttSource = 'none',
@@ -159,13 +160,13 @@ export function describeVoiceRuntimeSource({
 /**
  * 组装 `/api/voice/summarize` 请求头：统一附带 X-Miyoo-Page-Token，仅本机模式透传个人 API 配置。
  */
-export function buildVoiceSummarizeHeaders({
+export function buildVoiceSummarizeHeaders(/** @type {any} */ {
   serverMode = 'local',
   voiceApiConfig = null,
   audioMime = 'audio/webm',
   doc,
 } = {}) {
-  const headers = withPageTokenHeaders({ 'Content-Type': audioMime }, doc);
+  /** @type {Record<string, string>} */ const headers = withPageTokenHeaders({ 'Content-Type': audioMime }, doc);
   if (serverMode === 'public-review') return headers;
   const cfg = normalizeVoiceApiConfig(voiceApiConfig);
   if (cfg.apiBaseUrl) headers['X-Miyoo-Voice-Api-Base-Url'] = cfg.apiBaseUrl;
@@ -177,7 +178,7 @@ export function buildVoiceSummarizeHeaders({
 /**
  * 判断是否应在画布顶角展示极克制迷你恢复入口（跨场景，或回复语音态但目标评论气泡已收起）。
  */
-export function shouldShowVoiceBeacon(state, { currentSceneTabId = null, activeAnnotationId = null } = {}) {
+export function shouldShowVoiceBeacon(/** @type {any} */ state, /** @type {any} */ { currentSceneTabId = null, activeAnnotationId = null } = {}) {
   if (!state || state.phase === 'idle') return false;
   if (state.targetKind === 'prompt') return Boolean(state.sceneTabId && currentSceneTabId && state.sceneTabId !== currentSceneTabId);
   if (state.sceneTabId && currentSceneTabId && state.sceneTabId !== currentSceneTabId) return true;
@@ -188,7 +189,7 @@ export function shouldShowVoiceBeacon(state, { currentSceneTabId = null, activeA
 /**
  * 组装语音提炼完成后的原子 PATCH /api/annotations 请求体（不自动派发 Agent）。
  */
-export function buildVoiceCommitPatch({
+export function buildVoiceCommitPatch(/** @type {any} */ {
   snapshot,
   summary,
   transcript = '',
@@ -232,7 +233,7 @@ export function buildVoiceCommitPatch({
  * - 第 1 下 Esc 优先回缩为头像态不丢录音；
  * - 提炼与失败态仅存前端内存，绝不提前落盘。
  */
-export function reduceVoiceComment(state, action) {
+export function reduceVoiceComment(/** @type {any} */ state, /** @type {any} */ action) {
   switch (action.type) {
     case 'START': {
       if (state.phase !== 'idle') return state;
@@ -389,7 +390,7 @@ export function reduceVoiceComment(state, action) {
  * - 'error' / 'not_installed' → 'fail'（下载失败或被取消，回落常规 error 态）
  * - 其他（如 'downloading'）→ 'wait'
  */
-export function resolveWaitingForModelTransition(voiceState, browserSttState) {
+export function resolveWaitingForModelTransition(/** @type {any} */ voiceState, /** @type {any} */ browserSttState) {
   if (!voiceState || !voiceState.waitingForModel || !voiceState.audioBlob) {
     return 'none';
   }
@@ -408,7 +409,7 @@ const AUDIO_FALLBACK_ERROR_CODES = new Set([
 /**
  * 静默启动伴随听写：任何异常/不支持均吞错返回 null，绝不影响主 MediaRecorder 录音或弹提示。
  */
-export function startCompanionDictationSafely({ startDictation, enabled = false } = {}) {
+export function startCompanionDictationSafely(/** @type {any} */ { startDictation, enabled = false } = {}) {
   if (!enabled || typeof startDictation !== 'function') return null;
   try {
     return startDictation({
@@ -423,7 +424,7 @@ export function startCompanionDictationSafely({ startDictation, enabled = false 
 /**
  * 幂等停止伴随听写并提取去空白逐字稿，任何异常均安全回退空串。
  */
-export async function stopCompanionDictationSafely(companion) {
+export async function stopCompanionDictationSafely(/** @type {any} */ companion) {
   if (!companion || typeof companion.stop !== 'function') return '';
   try {
     const result = await companion.stop();
@@ -434,7 +435,7 @@ export async function stopCompanionDictationSafely(companion) {
   }
 }
 
-async function parseErrorResponse(response) {
+async function parseErrorResponse(/** @type {any} */ response) {
   let code = '';
   let message = '语音提炼失败，请重试';
   try {
@@ -454,7 +455,7 @@ async function parseErrorResponse(response) {
  *    自动二次请求 JSON 文本提炼模式；
  * 3) 若确认网关不支持音频且无伴随听写文本，返回明确错误提示，绝不误报「未检测到有效修改意见」。
  */
-export async function executeVoiceSummarizeFlow({
+export async function executeVoiceSummarizeFlow(/** @type {any} */ {
   snapshot,
   baseMime = 'audio/webm',
   serverMode = 'local',
@@ -484,7 +485,7 @@ export async function executeVoiceSummarizeFlow({
     baseMime,
   });
 
-  const runTextSummarize = async transcriptText => {
+  const runTextSummarize = async (/** @type {any} */ transcriptText) => {
     const cleaned = String(transcriptText || '').trim();
     if (!cleaned) return { kind: 'empty' };
     const textHeaders = buildVoiceSummarizeHeaders({
@@ -533,7 +534,7 @@ export async function executeVoiceSummarizeFlow({
       try {
         return await runBrowserSttThenSummarize();
       } catch (err) {
-        if (signal?.aborted || err?.name === 'AbortError') throw err;
+        if (signal?.aborted || /** @type {any} */ (err)?.name === 'AbortError') throw err;
         if (companionTranscript) {
           return await runTextSummarize(companionTranscript);
         }
@@ -601,7 +602,7 @@ export async function executeVoiceSummarizeFlow({
     }
   }
 
-  const sendAudioRequest = (blob, mime) => {
+  const sendAudioRequest = (/** @type {any} */ blob, /** @type {any} */ mime) => {
     const audioHeaders = buildVoiceSummarizeHeaders({
       serverMode,
       voiceApiConfig,

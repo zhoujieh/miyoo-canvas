@@ -1,4 +1,6 @@
+// @ts-check
 import { BRIDGE_CHANNEL, BRIDGE_COMMANDS, BRIDGE_HOST_TYPES, BRIDGE_INSPECTION_EVENTS, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
+import { disposeQuietly } from '@miyoo/schema/errors';
 import { isSnapshotDirtyReason } from '@miyoo/schema/snapshot-css';
 import { safeRandomUUID } from '@miyoo/schema/uuid';
 import { projectUrl } from '../canvas/project-path.mjs';
@@ -12,7 +14,7 @@ const channel = BRIDGE_CHANNEL;
 const CANVAS_ZOOM_MIN_FACTOR = 0.25;
 const CANVAS_ZOOM_MAX_FACTOR = 4;
 
-function sanitizeRgbColor(value) {
+function sanitizeRgbColor(/** @type {any} */ value) {
   if (typeof value !== 'string') return null;
   const match = /^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$/.exec(value.trim());
   if (!match) return null;
@@ -28,7 +30,7 @@ export const defaultShellSnapshot = Object.freeze({ statusAppearance: null, nati
 /**
  * 校验并归一化来自被代理画板的 canvas-zoom 消息，防止非有限数值污染相机状态。
  */
-export function sanitizeCanvasZoomMessage(data) {
+export function sanitizeCanvasZoomMessage(/** @type {any} */ data) {
   if (!data || typeof data !== 'object') return null;
   if (!Number.isFinite(data.x) || !Number.isFinite(data.y)) return null;
   const dx = Number.isFinite(data.dx) ? data.dx : 0;
@@ -44,9 +46,9 @@ export function sanitizeCanvasZoomMessage(data) {
   return { type: BRIDGE_PAGE_TYPES.CANVAS_ZOOM, x: data.x, y: data.y, deltaY: data.deltaY, deltaMode, pageHeight, dx, dy };
 }
 
-function sanitizeLoadError(raw) {
+function sanitizeLoadError(/** @type {any} */ raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const pick = (v, max = 240) => (typeof v === 'string' ? v.slice(0, max) : '');
+  const pick = (/** @type {any} */ v, max = 240) => (typeof v === 'string' ? v.slice(0, max) : '');
   return {
     kind: raw.kind === 'upstream-down' ? 'upstream-down' : 'page-load-failed',
     code: pick(raw.code, 64),
@@ -59,7 +61,7 @@ function sanitizeLoadError(raw) {
   };
 }
 
-function validState(state, sandboxed) {
+function validState(/** @type {any} */ state, /** @type {any} */ sandboxed) {
   return state && state.sandboxed === sandboxed && typeof state.route === 'string' &&
     Number.isFinite(state.scrollX) && Number.isFinite(state.scrollY) &&
     Number.isFinite(state.viewport?.w) && state.viewport.w > 0 &&
@@ -67,7 +69,7 @@ function validState(state, sandboxed) {
 }
 
 const linkAnchorStatuses = new Set(['resolved', 'not-found', 'hidden', 'offscreen']);
-export function normalizeLinkAnchors(raw) {
+export function normalizeLinkAnchors(/** @type {any} */ raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const out = Object.create(null);
   for (const [id, entry] of Object.entries(raw)) {
@@ -87,47 +89,60 @@ export function normalizeLinkAnchors(raw) {
   return out;
 }
 
-export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onStackEvent, resume, fallback, options = {}) {
+export function connect(/** @type {any} */ iframe, /** @type {any} */ source, /** @type {any} */ boardId, /** @type {any} */ changed, /** @type {any} */ onStatus, /** @type {any} */ onLinkAnchors, /** @type {any} */ onStackEvent, /** @type {any} */ resume, /** @type {any} */ fallback, /** @type {any} */ options = {}) {
   const frameId = safeRandomUUID();
   const pending = new Map(), inspectionListeners = new Set(), contentListeners = new Set();
   const handshakeGuard = createContainerHandshakeGuard({ expectAppContainer: Boolean(options?.expectAppContainer) });
   const reloader = createIframeReloader(iframe, source.url);
   let contentRevision = 0;
+  /** @type {any} */
   let binding;
+  /** @type {any} */
   let probingBinding;
+  /** @type {any} */
   let pendingHello = null;
   let loaded = false;
   let failed = false;
+  /** @type {any} */
   let loadingNonce, hasLoader = false;
   let space = false;
   let canGoBack = false;
+  /** @type {any} */
   let state;
+  /** @type {any} */
   let appliedTheme;
   let linkAnchors = {};
   const anchorCtrl = createFrameAnchorController({ onRecord: options?.onAnchorPoints });
+  /** @type {any} */
   let statusAppearance = null;
+  /** @type {any} */
   let shellSnapshot = defaultShellSnapshot;
+  /** @type {any[]} */
   let nativeList = [];
+  /** @type {any} */
   let desiredSafeArea = null;
+  /** @type {any} */
   let desiredDeclaredMode = null;
   let appliedSafeAreaSig = '';
+  /** @type {any} */
   let detectedViewportFit = null;
   let detectedTopCollision = false;
+  /** @type {any} */
   let detectedCollisionRoute = null;
   const plane = iframe.closest('.canvas-plane');
-  function setSpace(active) {
+  function setSpace(/** @type {any} */ active) {
     if (active || space) plane?.toggleAttribute('data-space-pan', active);
     space = active;
   }
 
-  function updateShell(nextAppearance) {
+  function updateShell(/** @type {any} */ nextAppearance) {
     if (JSON.stringify(statusAppearance) === JSON.stringify(nextAppearance)) return false;
     statusAppearance = nextAppearance;
     shellSnapshot = { statusAppearance, native: nativeList };
     return true;
   }
 
-  function send(data) {
+  function send(/** @type {any} */ data) {
     iframe.contentWindow.postMessage({ channel, frameId, token: binding.token, ...data }, binding.target);
   }
 
@@ -162,9 +177,9 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
     changed();
   }
 
-  function sendRequest(cmd, payload, timeoutMs = (cmd === BRIDGE_COMMANDS.FOCUS_ANCHOR || cmd === BRIDGE_COMMANDS.RESTORE_ANCHOR_V2) ? 16000 : 1500) {
+  function sendRequest(/** @type {any} */ cmd, /** @type {any} */ payload, /** @type {any} */ timeoutMs = (cmd === BRIDGE_COMMANDS.FOCUS_ANCHOR || cmd === BRIDGE_COMMANDS.RESTORE_ANCHOR_V2) ? 16000 : 1500) {
     const id = safeRandomUUID();
-    return new Promise((resolve, reject) => {
+    return new Promise((/** @type {any} */ resolve, /** @type {any} */ reject) => {
       const timer = setTimeout(() => {
         pending.delete(id);
         reject(new Error('页面桥响应超时'));
@@ -174,7 +189,7 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
     });
   }
 
-  function acceptHello({ origin, sandboxed, containerBound, viewportFit }) {
+  function acceptHello(/** @type {any} */ { origin, sandboxed, containerBound, viewportFit }) {
     if (binding && binding !== probingBinding) return;
     const verdict = handshakeGuard.onHello(containerBound, { sandboxed });
     if (verdict.ignored) return;
@@ -236,7 +251,7 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
     else if (!hasLoader) changed();
   }
 
-  function receive(event) {
+  function receive(/** @type {any} */ event) {
     if (!event.source || event.source !== iframe.contentWindow) return;
     const data = event.data;
     if (data?.channel !== channel) return;
@@ -250,14 +265,14 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
         loadingNonce = data.nonce;
         hasLoader = true;
       }
-      void fetch(projectUrl('/api/frame-context'), {
+      void disposeQuietly(fetch(projectUrl('/api/frame-context'), {
         method: 'POST',
         headers: {
           'X-Miyoo-Frame': data.nonce,
           'X-Miyoo-Origin': event.origin,
           'X-Miyoo-Board': !nested && source.bridgeOrigin ? encodeURIComponent(boardId) : '',
         },
-      }).catch(() => {}); // 宿主关闭或请求中断时，代理按文档独立超时放行。
+      })); // 宿主关闭或请求中断时，代理按文档独立超时放行。
       return;
     }
     if (!source.bridgeOrigin) return;
@@ -304,13 +319,13 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
       resume = null;
       invalidate();
     } else if (data.type === BRIDGE_PAGE_TYPES.NATIVE_CALLS && Array.isArray(data.calls)) {
-      nativeList = data.calls.filter(item => item && typeof item.name === 'string' && typeof item.channel === 'string')
-        .slice(0, 24).map(({ channel, name, handled, count }) => ({ channel, name, handled: Boolean(handled), count: Number(count) || 1 }));
+      nativeList = data.calls.filter((/** @type {any} */ item) => item && typeof item.name === 'string' && typeof item.channel === 'string')
+        .slice(0, 24).map((/** @type {any} */ { channel, name, handled, count }) => ({ channel, name, handled: Boolean(handled), count: Number(count) || 1 }));
       shellSnapshot = { ...shellSnapshot, native: nativeList };
       changed();
     } else if (data.type === BRIDGE_PAGE_TYPES.STATUS_BAR_APPEARANCE && data.appearance && typeof data.appearance === 'object') {
       const a = data.appearance;
-      const validTone = v => v === 'light' || v === 'dark';
+      const validTone = (/** @type {any} */ v) => v === 'light' || v === 'dark';
       const topBg = sanitizeRgbColor(a.topBg);
       const bottomBg = sanitizeRgbColor(a.bottomBg);
       const next = {
@@ -453,24 +468,24 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
     get collisionRoute() { return detectedCollisionRoute; },
     supportsInspection: Boolean(source.bridgeOrigin),
     get contentRevision() { return contentRevision; },
-    subscribeContentChange(listener) {
+    subscribeContentChange(/** @type {any} */ listener) {
       contentListeners.add(listener);
       return () => contentListeners.delete(listener);
     },
-    subscribeInspection(listener) {
+    subscribeInspection(/** @type {any} */ listener) {
       inspectionListeners.add(listener);
       return () => inspectionListeners.delete(listener);
     },
-    request(cmd, payload, timeoutMs) {
+    request(/** @type {any} */ cmd, /** @type {any} */ payload = undefined, /** @type {any} */ timeoutMs = undefined) {
       if (!state) return Promise.reject(new Error('页面桥尚未就绪'));
       return sendRequest(cmd, cmd === BRIDGE_COMMANDS.SYNC_ANCHORS ? anchorCtrl.prepareSyncPayload(payload) : payload, timeoutMs);
     },
-    applyTheme(theme) {
+    applyTheme(/** @type {any} */ theme) {
       if (!this.ready || source.themeVia !== 'bridge' || appliedTheme === theme) return;
       appliedTheme = theme;
-      void this.request(BRIDGE_COMMANDS.SET_THEME, { theme }).catch(() => {});
+      void disposeQuietly(this.request(BRIDGE_COMMANDS.SET_THEME, { theme }));
     },
-    applySafeArea(next) {
+    applySafeArea(/** @type {any} */ next) {
       const normalized = {
         safeArea: {
           top: Number.isFinite(next?.top) ? Math.round(next.top * 100) / 100 : 0,

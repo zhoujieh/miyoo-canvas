@@ -1,3 +1,4 @@
+// @ts-check
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { animate } from 'motion/mini';
 import { animate as animateMotionValue, AnimatePresence, LayoutGroup, motion, useMotionValue, useReducedMotion, useSpring, useTransform } from 'motion/react';
@@ -23,7 +24,7 @@ export const SHARED_LAYOUT_SPRING = {
  * Motion 官方共享布局表面原语（统一在 ui/motion 内管理内联 borderRadius 以支持 FLIP 反缩放校正）。
  */
 /** @public */
-export function SharedLayoutSurface({
+export function SharedLayoutSurface(/** @type {any} */ {
   as = 'div',
   layoutId,
   radius,
@@ -54,7 +55,7 @@ export function SharedLayoutSurface({
  * 统一 fixed 浮层共享布局根（LayoutGroup + layoutRoot），供单 Portal 内跨态一对一 layoutId 交棒。
  */
 /** @public */
-export function SharedLayoutOverlayRoot({ id, className, children }) {
+export function SharedLayoutOverlayRoot(/** @type {any} */ { id, className, children }) {
   return (
     <LayoutGroup id={id}>
       <motion.div layoutRoot className={className}>
@@ -64,18 +65,18 @@ export function SharedLayoutOverlayRoot({ id, className, children }) {
   );
 }
 
-export const MOTION_DURATION = {
+export const MOTION_DURATION = /** @type {Record<string, any>} */ ({
   fast: 0.12,
   base: 0.18,
   slow: 0.28,
   exit: 0.12,
   reduced: 0.06,
-};
+});
 
 export const MOTION_EASE = {
-  out: [0.2, 0.8, 0.2, 1],
-  in: [0.4, 0, 1, 1],
-  inOut: [0.4, 0, 0.2, 1],
+  out: /** @type {[number, number, number, number]} */ ([0.2, 0.8, 0.2, 1]),
+  in: /** @type {[number, number, number, number]} */ ([0.4, 0, 1, 1]),
+  inOut: /** @type {[number, number, number, number]} */ ([0.4, 0, 0.2, 1]),
 };
 
 export const MOTION_PRESETS = {
@@ -97,7 +98,7 @@ export const MOTION_PRESETS = {
  * 统一浮层/面板入退场过渡：入场首帧 opacity: 1 直出、仅位移/微缩（180ms ease-out），
  * 退场同步淡出（120ms ease-in）；减敏模式关闭位移与微缩，退化为短淡入淡出。
  */
-export function getOverlayTransition(open, { reduced = false, pace = 'base' } = {}) {
+export function getOverlayTransition(/** @type {any} */ open, /** @type {any} */ { reduced = false, pace = 'base' } = {}) {
   if (reduced) {
     return { duration: MOTION_DURATION.reduced, ease: open ? MOTION_EASE.out : MOTION_EASE.in };
   }
@@ -113,7 +114,7 @@ export function getOverlayTransition(open, { reduced = false, pace = 'base' } = 
 /**
  * 生成由 ui/motion 接管的面板 motion.* props（不抢定位 translate 与拖拽改宽）。
  */
-export function getPanelMotionProps(open, { reduced = false, preset = MOTION_PRESETS.panelRight, pace = 'base' } = {}) {
+export function getPanelMotionProps(/** @type {any} */ open, /** @type {any} */ { reduced = false, preset = MOTION_PRESETS.panelRight, pace = 'base' } = {}) {
   const enter = { opacity: 1, ...preset.to };
   const exit = reduced ? { opacity: 0, ...preset.to } : { opacity: 0, ...preset.from };
   return {
@@ -126,7 +127,7 @@ export function getPanelMotionProps(open, { reduced = false, preset = MOTION_PRE
 /**
  * 受 ui/motion 统一托管入退场的桌面面板容器（首帧 opacity: 1，不抢定位 translate 与拖拽改宽）。
  */
-export function MotionPanel({ panelRef, visible, preset = MOTION_PRESETS.panelRight, pace = 'base', children, ...props }) {
+export function MotionPanel(/** @type {any} */ { panelRef, visible, preset = MOTION_PRESETS.panelRight, pace = 'base', children, ...props }) {
   const reduced = Boolean(useReducedMotion());
   const panelMotion = getPanelMotionProps(visible, { reduced, preset, pace });
   return <motion.div ref={panelRef} data-motion-managed="" inert={!visible} {...panelMotion} {...props}>
@@ -135,22 +136,22 @@ export function MotionPanel({ panelRef, visible, preset = MOTION_PRESETS.panelRi
 }
 
 export const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-const token = (element, name) => getComputedStyle(element).getPropertyValue('--' + name).trim();
-const milliseconds = (element, name) => {
+const token = (/** @type {any} */ element, /** @type {any} */ name) => getComputedStyle(element).getPropertyValue('--' + name).trim();
+const milliseconds = (/** @type {any} */ element, /** @type {any} */ name) => {
   const time = token(element, 'motion-' + name);
   return parseFloat(time) * (time.endsWith('ms') ? 1 : 1000);
 };
 
 // Mini 只管理显式交给它的属性。stop 将中间值写回，反向时无需还原起点。
 const Showing = React.createContext(true);
-function play(node, target, pace = 'base') {
+function play(/** @type {any} */ node, /** @type {any} */ target, pace = 'base') {
   const duration = milliseconds(node, pace) / 1000;
-  const ease = token(node, 'ease-out').match(/-?[.\d]+/g).map(Number);
+  const ease = /** @type {[number, number, number, number]} */ (token(node, 'ease-out').match(/-?[.\d]+/g)?.map(Number) ?? [0.2, 0.8, 0.2, 1]);
   return animate(node, target, { duration, ease });
 }
 
-export function Presence({ show, as: Element = 'div', motion = 'fade', initial = true, children, ...props }) {
-  const node = useRef(null);
+export function Presence(/** @type {any} */ { show, as: Element = 'div', motion = 'fade', initial = true, children, ...props }) {
+  const node = useRef(/** @type {any} */ (null));
   const lastChildren = useRef(children);
   const mini = ['anchor', 'fade', 'fast', 'notice'].includes(motion);
   useLayoutEffect(() => { if (show) lastChildren.current = children; }, [show, children]);
@@ -192,6 +193,7 @@ export function Presence({ show, as: Element = 'div', motion = 'fade', initial =
       return;
     }
     if (first) el.style.opacity = '0';
+    /** @type {Record<string, any>} */
     const target = { opacity: show ? 1 : 0 };
     if (motion === 'notice' && !reducedMotion()) {
       if (first) el.style.transform = 'translateY(-8px)';
@@ -212,15 +214,16 @@ export function Presence({ show, as: Element = 'div', motion = 'fade', initial =
 }
 
 // 固定内层排版宽度，只改变同一个磨砂外框的裁剪边界。输入与焦点不等动画结束。
-export function ExpandingSurface({ width, capsule, preview, onMeasure, children, ...props }) {
-  const outer = useRef(null);
-  const inner = useRef(null);
+export function ExpandingSurface(/** @type {any} */ { width, capsule, preview, onMeasure, children, ...props }) {
+  const outer = useRef(/** @type {any} */ (null));
+  const inner = useRef(/** @type {any} */ (null));
   const showing = React.useContext(Showing);
   useLayoutEffect(() => {
     const node = outer.current;
     const body = inner.current;
-    let animation, previous;
-    const resize = height => {
+    /** @type {any} */ let animation;
+    /** @type {any} */ let previous;
+    const resize = (/** @type {any} */ height) => {
       if (height === previous) return;
       previous = height;
       // 定位和外框动画共享内层的一次测量，不再从动画写入后的页面同步读第二遍。
@@ -244,7 +247,7 @@ export function ExpandingSurface({ width, capsule, preview, onMeasure, children,
       }
     };
     resize(body.offsetHeight);
-    const observer = new ResizeObserver(([entry]) =>
+    const observer = new ResizeObserver((/** @type {any} */ [entry]) =>
       resize(Math.round(entry.borderBoxSize?.[0]?.blockSize ?? body.offsetHeight)));
     observer.observe(body, { box: 'border-box' });
     return () => { observer.disconnect(); animation?.stop(); animation = null; };
@@ -257,7 +260,7 @@ export function ExpandingSurface({ width, capsule, preview, onMeasure, children,
 /**
  * 使用 motion 原生 animate 平滑过渡输入条（如回复框）单行/多行形变与圆角变化。
  */
-export function useSurfaceShapeMotion(ref, { isMultiline = false, expandedRadius = '16px', collapsedToken = 'rounded-capsule', enabled = true } = {}) {
+export function useSurfaceShapeMotion(/** @type {any} */ ref, /** @type {any} */ { isMultiline = false, expandedRadius = '16px', collapsedToken = 'rounded-capsule', enabled = true } = {}) {
   const prevMultiline = useRef(isMultiline);
   const prevHeight = useRef(0);
   const animating = useRef(false);
@@ -314,17 +317,22 @@ export function useSurfaceShapeMotion(ref, { isMultiline = false, expandedRadius
 
 // 非模态浮层面板高度平滑过渡：观测固定头、可折叠区、列表自然高度与底栏，
 // 受 max-height 钳制并在任意高度变化时使用项目 Motion 令牌自然减速过渡。
+/** @param {any} panelRef @param {any[]} partRefs */
 export function useAnimatedPanelHeight(panelRef, partRefs) {
+  const partRefsRef = useRef(partRefs);
+  partRefsRef.current = partRefs;
   useLayoutEffect(() => {
     const panel = panelRef.current;
     if (!panel || typeof ResizeObserver === 'undefined') return;
-    let animation = null;
-    let previous = null;
+    /** @type {any} */
+    let animation = /** @type {any} */ (null);
+    /** @type {number | null} */
+    let previous = /** @type {any} */ (null);
 
     const measureTarget = () => {
       const frameY = Math.max(0, panel.offsetHeight - panel.clientHeight);
       let natural = frameY;
-      for (const ref of partRefs) {
+      for (const ref of partRefsRef.current) {
         const el = ref?.current;
         if (el) natural += el.offsetHeight;
       }
@@ -354,7 +362,7 @@ export function useAnimatedPanelHeight(panelRef, partRefs) {
 
     sync(true);
     const observer = new ResizeObserver(() => sync(false));
-    for (const ref of partRefs) {
+    for (const ref of partRefsRef.current) {
       if (ref?.current) observer.observe(ref.current, { box: 'border-box' });
     }
     const onResize = () => sync(true);
@@ -368,7 +376,7 @@ export function useAnimatedPanelHeight(panelRef, partRefs) {
   }, [panelRef]);
 }
 
-export function usePinLanding(ref, id) {
+export function usePinLanding(/** @type {any} */ ref, /** @type {any} */ id) {
   useLayoutEffect(() => {
     if (!id || !ref.current || reducedMotion()) return;
     const animation = play(ref.current, { borderBottomLeftRadius: ['1px', '50%'] }, 'base');
@@ -376,7 +384,7 @@ export function usePinLanding(ref, id) {
   }, [ref, id]);
 }
 
-export function useArrival(ref, key, from, pace = 'fast', lastChild = false) {
+export function useArrival(/** @type {any} */ ref, /** @type {any} */ key, /** @type {any} */ from, pace = 'fast', lastChild = false) {
   useLayoutEffect(() => {
     const node = lastChild ? ref.current?.lastElementChild : ref.current;
     if (!node || !key || reducedMotion()) return;
@@ -385,8 +393,8 @@ export function useArrival(ref, key, from, pace = 'fast', lastChild = false) {
   }, [ref, key, from, pace, lastChild]);
 }
 
-export function Collapse({ open, children, ...props }) {
-  const node = useRef(null);
+export function Collapse(/** @type {any} */ { open, children, ...props }) {
+  const node = useRef(/** @type {any} */ (null));
   const [leaving, setLeaving] = useState(open);
   if (open && !leaving) setLeaving(true);
   useLayoutEffect(() => {
@@ -401,18 +409,18 @@ export function Collapse({ open, children, ...props }) {
 }
 
 /** @public */
-export function Crossfade({ as: Element = 'div', children, ...props }) {
+export function Crossfade(/** @type {any} */ { as: Element = 'div', children, ...props }) {
   return <Element data-motion-crossfade="" {...props}>{children}</Element>;
 }
 
-export function MotionList({ items, renderItem, itemKey, motion = 'row', animateInitial = motion !== 'row', as, canExit = () => true, ...props }) {
+export function MotionList(/** @type {any} */ { items, renderItem, itemKey, motion = 'row', animateInitial = motion !== 'row', as, canExit = () => true, ...props }) {
   const mounted = useRef(false);
-  const previous = useRef(new Map());
+  const previous = useRef(/** @type {Map<any, any>} */ (new Map()));
   const [, settle] = useState(0);
-  const current = new Map(items.map(item => [itemKey(item), renderItem(item)]));
+  const current = new Map(items.map((/** @type {any} */ item) => [itemKey(item), renderItem(item)]));
   const initial = mounted.current || animateInitial;
   const reduced = items.length > 100 || previous.current.size > 100;
-  const leaving = reduced ? [] : [...previous.current].filter(([id]) => !current.has(id) && canExit(id));
+  const leaving = reduced ? [] : [...previous.current].filter((/** @type {any} */ [id]) => !current.has(id) && canExit(id));
   const entries = [...current];
   for (const entry of leaving) {
     const index = [...previous.current.keys()].indexOf(entry[0]);
@@ -431,13 +439,13 @@ export function MotionList({ items, renderItem, itemKey, motion = 'row', animate
     }, milliseconds(document.documentElement, 'exit'));
     return () => clearTimeout(timer);
   });
-  if (reduced) return entries.map(([id, content]) => <React.Fragment key={id}>{content}</React.Fragment>);
-  return entries.map(([id, content]) => <Presence key={id} as={as} show={current.has(id)} motion={motion} initial={initial} {...props}>
+  if (reduced) return entries.map((/** @type {any} */ [id, content]) => <React.Fragment key={id}>{content}</React.Fragment>);
+  return entries.map((/** @type {any} */ [id, content]) => <Presence key={id} as={as} show={current.has(id)} motion={motion} initial={initial} {...props}>
     {content}
   </Presence>);
 }
 
-export function animateOffset(element, x, y, ease = 'ease-in-out') {
+export function animateOffset(/** @type {any} */ element, /** @type {any} */ x, /** @type {any} */ y, ease = 'ease-in-out') {
   if (!element || reducedMotion() || (!x && !y)) return;
   return element.animate([
     { transform: `translate(${x}px, ${y}px)` },
@@ -446,10 +454,11 @@ export function animateOffset(element, x, y, ease = 'ease-in-out') {
 }
 
 export function createPositionTransition() {
-  let previous, animation;
+  /** @type {any} */ let previous;
+  /** @type {any} */ let animation;
   return {
-    snapshot(node) { previous = node?.getBoundingClientRect(); },
-    play(node) {
+    snapshot(/** @type {any} */ node) { previous = node?.getBoundingClientRect(); },
+    play(/** @type {any} */ node) {
       if (!previous || !node) return;
       animation?.cancel();
       const next = node.getBoundingClientRect();
@@ -460,10 +469,10 @@ export function createPositionTransition() {
 }
 
 // Invert the time curve so the camera uses the same timing token as CSS.
-function bezier(value) {
+function bezier(/** @type {any} */ value) {
   const [x1, y1, x2, y2] = value.match(/-?(?:\d*\.)?\d+/g).map(Number);
-  const sample = (t, a, b) => 3 * t * (1 - t) * ((1 - t) * a + t * b) + t ** 3;
-  return progress => {
+  const sample = (/** @type {any} */ t, /** @type {any} */ a, /** @type {any} */ b) => 3 * t * (1 - t) * ((1 - t) * a + t * b) + t ** 3;
+  return (/** @type {any} */ progress) => {
     let left = 0, right = 1;
     for (let index = 0; index < 12; index++) {
       const middle = (left + right) / 2;
@@ -474,7 +483,7 @@ function bezier(value) {
   };
 }
 
-export function animateCamera(adapter, target, frame, surface, done = () => {}, options = {}) {
+export function animateCamera(/** @type {any} */ adapter, /** @type {any} */ target, /** @type {any} */ frame, /** @type {any} */ surface, done = () => {}, /** @type {any} */ options = {}) {
   cancelAnimationFrame(frame.current);
   if (reducedMotion()) {
     delete surface.dataset.cameraMoving;
@@ -488,7 +497,7 @@ export function animateCamera(adapter, target, frame, surface, done = () => {}, 
   const previous = adapter.getCamera();
   surface.dataset.cameraMoving = '';
   const start = performance.now();
-  function paint(now) {
+  function paint(/** @type {any} */ now) {
     const elapsed = Math.max(0, now - start);
     if (elapsed >= duration) {
       adapter.setCamera(target);
@@ -511,14 +520,14 @@ export function animateCamera(adapter, target, frame, surface, done = () => {}, 
 }
 
 /** @public */
-export const sortablePosition = (offset, transition) => ({
+export const sortablePosition = (/** @type {any} */ offset, /** @type {any} */ transition) => ({
   transform: offset ? `translate3d(0, ${offset.y}px, 0)` : undefined,
   transition: transition && !reducedMotion() ? 'transform var(--motion-base) var(--ease-in-out)' : undefined,
 });
 
 /** @public */
-export function useSelectionMarker(region, selected) {
-  const previous = useRef(null);
+export function useSelectionMarker(/** @type {any} */ region, /** @type {any} */ selected) {
+  const previous = useRef(/** @type {any} */ (null));
   useLayoutEffect(() => {
     const row = region.current?.querySelector('.scene-nav-item[data-selected]');
     const next = row?.getBoundingClientRect();
@@ -547,19 +556,19 @@ const POINTER_ZETA = 0.8;
  * 创建评论指针速度驱动轻倾与轻阻尼回正控制器。
  * 静止时 rAF 休眠并清空内层 transform；移动时按速度轻倾，停下后轻阻尼单次前点回正。
  */
-export function createPointerMotionController({
+export function createPointerMotionController(/** @type {any} */ {
   now = () => performance.now(),
-  scheduleFrame = cb => requestAnimationFrame(cb),
-  cancelFrame = id => cancelAnimationFrame(id),
+  scheduleFrame = (/** @type {any} */ cb) => requestAnimationFrame(cb),
+  cancelFrame = (/** @type {any} */ id) => cancelAnimationFrame(id),
   isReducedMotion = reducedMotion,
 } = {}) {
-  let element = null;
-  let rafId = null;
+  let element = /** @type {any} */ (null);
+  let rafId = /** @type {any} */ (null);
   let sleeping = true;
   let stopped = false;
   let hasNodded = false;
-  let anchorPoint = null;
-  let lastPoint = null;
+  let anchorPoint = /** @type {any} */ (null);
+  let lastPoint = /** @type {any} */ (null);
   let lastSampleTime = 0;
   let lastMoveTime = 0;
   let lastFrameTime = 0;
@@ -604,7 +613,7 @@ export function createPointerMotionController({
     clearTransform();
   };
 
-  const step = frameTime => {
+  const step = (/** @type {any} */ frameTime) => {
     rafId = null;
     if (isReducedMotion()) {
       reset();
@@ -688,7 +697,7 @@ export function createPointerMotionController({
     rafId = scheduleFrame(step);
   };
 
-  const update = (point, active = true) => {
+  const update = (/** @type {any} */ point, active = true) => {
     if (!active || !point || !Number.isFinite(point.x) || !Number.isFinite(point.y) || isReducedMotion()) {
       reset();
       return;
@@ -737,7 +746,7 @@ export function createPointerMotionController({
   };
 
   return {
-    setElement(nextElement) {
+    setElement(/** @type {any} */ nextElement) {
       if (element && element !== nextElement) clearTransform();
       element = nextElement ?? null;
     },
@@ -751,8 +760,8 @@ export function createPointerMotionController({
 /**
  * 为评论指针内层视觉壳绑定速度驱动轻倾动效。
  */
-export function usePointerMotion(ref, point, active = true) {
-  const controllerRef = useRef(null);
+export function usePointerMotion(/** @type {any} */ ref, /** @type {any} */ point, active = true) {
+  const controllerRef = useRef(/** @type {any} */ (null));
   if (!controllerRef.current) {
     controllerRef.current = createPointerMotionController();
   }

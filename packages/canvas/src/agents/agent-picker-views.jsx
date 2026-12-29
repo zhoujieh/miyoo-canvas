@@ -1,3 +1,4 @@
+// @ts-check
 import React, { useId, useRef } from 'react';
 import { Button, IconButton, Text, Tooltip } from '../ui/controls';
 import { LayoutGroup, MOTION_DURATION, MOTION_EASE, SHARED_LAYOUT_SPRING, motion } from '../ui/motion';
@@ -13,7 +14,7 @@ import { connectionModeLabel } from './agent-session-manager';
  * - 下半区：已连接会话列表（与 Bot 共用滑动高亮胶囊与键盘导航，选中对勾互斥）；
  * - 底部固定动作行：「+ 新建会话」与按需「关联已有会话」。
  */
-export function AgentPickerSessionsView({
+export function AgentPickerSessionsView(/** @type {any} */ {
   sessionListRef,
   sessionPill,
   onlineBots = [],
@@ -50,7 +51,7 @@ export function AgentPickerSessionsView({
             style={sessionPill}
           />
         )}
-        {onlineBots.map((bot, botIdx) => {
+        {onlineBots.map((/** @type {any} */ bot, /** @type {any} */ botIdx) => {
           const isSelected = Boolean(activeBotId && activeBotId === bot.id);
           const isActive = botIdx === highlightedSessionIdx;
           const avatarKey = `${bot.id}\0${bot.avatarUrl ?? ''}`;
@@ -105,7 +106,7 @@ export function AgentPickerSessionsView({
         {showSectionDivider && (
           <div className="agent-picker-section-divider" data-testid="agent-picker-section-divider" role="separator" />
         )}
-        {labeledSessions.map((agent, idx) => {
+        {labeledSessions.map((/** @type {any} */ agent, /** @type {any} */ idx) => {
           const rowIdx = botCount + idx;
           const title = agent.sessionTitle || agent.displayName || agent.brandLabel;
           const working = Boolean(agent.working || agent.launching);
@@ -215,7 +216,7 @@ export function AgentPickerSessionsView({
 /**
  * 第二层新建会话视图：纯粹的「左侧返回 + 本机编码 Agent 图标栏 + 右侧模型列表 + 底部思考深度滑块与按需提交槽」。
  */
-export function AgentPickerCreateView({
+export function AgentPickerCreateView(/** @type {any} */ {
   reduced = false,
   launchAvailable,
   showSecondarySwitch,
@@ -261,7 +262,7 @@ export function AgentPickerCreateView({
     ? { duration: 0 }
     : { duration: MOTION_DURATION.fast, ease: MOTION_EASE.out };
 
-  const handleRailKeyDown = event => {
+  const handleRailKeyDown = (/** @type {any} */ event) => {
     if (!event || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
     const buttons = [...(event.currentTarget?.querySelectorAll?.('[data-testid="agent-launch-provider"]:not(:disabled)') ?? [])];
@@ -303,7 +304,7 @@ export function AgentPickerCreateView({
                 </div>
               )}
               <div className="agent-picker-rail" role="tablist" aria-label="选择 Agent" aria-orientation="vertical" onKeyDown={handleRailKeyDown}>
-                {installedAgents.map(agent => {
+                {installedAgents.map((/** @type {any} */ agent) => {
                   const visual = resolveInstalledAgentVisual(agent);
                   const selected = agent.id === pickedAgentId;
                   return (
@@ -383,7 +384,7 @@ export function AgentPickerCreateView({
                     <Text type="caption" color="tertiary">默认模型</Text>
                   </div>
                 ) : (
-                  currentModels.map((model, modelIdx) => {
+                  currentModels.map((/** @type {any} */ model, /** @type {any} */ modelIdx) => {
                     const selected = model.id === activeModelId;
                     const isHighlighted = modelIdx === highlightedModelIdx;
                     return (

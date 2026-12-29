@@ -1,28 +1,30 @@
-export function projectSlugFromLocation(pathname = typeof window !== 'undefined' ? window.location.pathname : '/') {
+// @ts-check
+export function projectSlugFromLocation(/** @type {any} */ pathname = typeof window !== 'undefined' ? window.location.pathname : '/') {
   if (typeof pathname !== 'string' || pathname === '/') return null;
   const match = /^\/([^/]+)(?:\/|$)/.exec(pathname);
   return match ? decodeURIComponent(match[1]) : null;
 }
 
-export function projectBasePath(pathname) {
+export function projectBasePath(/** @type {any} */ pathname) {
   const slug = projectSlugFromLocation(pathname);
   return slug ? '/' + encodeURIComponent(slug) : '';
 }
 
-export function projectUrl(targetPath, pathname) {
+export function projectUrl(/** @type {any} */ targetPath, /** @type {any} */ pathname = undefined) {
   const clean = targetPath.startsWith('/') ? targetPath : '/' + targetPath;
   return projectBasePath(pathname) + clean;
 }
 
 const PAGE_TOKEN_META_RE = /<meta\s+name=["']miyoo-page-token["']\s+content=["']([^"']+)["']/i;
 let cachedPageToken = '';
+/** @type {any} */
 let inflightTokenRefresh = null;
 
-function isDefaultGlobalDoc(doc) {
+function isDefaultGlobalDoc(/** @type {any} */ doc) {
   return typeof document !== 'undefined' && doc === document;
 }
 
-export function readPageToken(doc = typeof document !== 'undefined' ? document : null) {
+export function readPageToken(/** @type {any} */ doc = typeof document !== 'undefined' ? document : null) {
   if (doc && !isDefaultGlobalDoc(doc)) {
     return doc?.querySelector?.('meta[name="miyoo-page-token"]')?.getAttribute?.('content') || '';
   }
@@ -31,7 +33,7 @@ export function readPageToken(doc = typeof document !== 'undefined' ? document :
     || '';
 }
 
-export function setPageToken(token, doc = typeof document !== 'undefined' ? document : null) {
+export function setPageToken(/** @type {any} */ token, /** @type {any} */ doc = typeof document !== 'undefined' ? document : null) {
   const next = typeof token === 'string' ? token.trim() : '';
   if (!next) return '';
   if (!doc || isDefaultGlobalDoc(doc)) {
@@ -44,13 +46,13 @@ export function setPageToken(token, doc = typeof document !== 'undefined' ? docu
   return next;
 }
 
-export function extractPageTokenFromHtml(html) {
+export function extractPageTokenFromHtml(/** @type {any} */ html) {
   if (typeof html !== 'string' || !html) return '';
   const match = PAGE_TOKEN_META_RE.exec(html);
   return match?.[1]?.trim() || '';
 }
 
-export function isPageTokenError(status, payload) {
+export function isPageTokenError(/** @type {any} */ status, /** @type {any} */ payload) {
   if (status !== 403) return false;
   const code = payload?.code;
   return code === 'PAGE_TOKEN_INVALID' || code === 'PAGE_TOKEN_REQUIRED';
@@ -60,7 +62,7 @@ export function isPageTokenError(status, payload) {
  * 静默向同源项目根路径拉取最新 HTML 壳以续签 `miyoo-page-token`（并发去重、失败闭环）。
  * 严格保持同源与现有服务端鉴权边界，绝不引入免鉴权令牌接口。
  */
-export async function refreshPageToken({
+export async function refreshPageToken(/** @type {any} */ {
   fetchImpl = typeof fetch === 'function' ? fetch : null,
   pathname,
   doc = typeof document !== 'undefined' ? document : null,
@@ -99,7 +101,7 @@ export async function refreshPageToken({
   return task;
 }
 
-export function withPageTokenHeaders(headers = {}, doc) {
+export function withPageTokenHeaders(/** @type {any} */ headers = {}, /** @type {any} */ doc = undefined) {
   const token = readPageToken(doc);
   return token ? { ...headers, 'X-Miyoo-Page-Token': token } : { ...headers };
 }

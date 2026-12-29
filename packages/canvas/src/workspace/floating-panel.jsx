@@ -1,9 +1,11 @@
+// @ts-check
 import { useLayoutEffect } from 'react';
 import { floatingPanelPosition, nextFloatingHidden, visibilityRatio } from './floating-panel.mjs';
 import { viewportObstacle, visibleViewport } from './viewport-insets.mjs';
 
 export const inspectorPinKey = 'miyoo-inspector-pinned-v3';
 
+/** @param {HTMLElement} panel */
 function hasOpenPopup(panel) {
   if (panel.querySelector('[role="combobox"][aria-expanded="true"], [aria-haspopup][aria-expanded="true"]')) {
     return true;
@@ -18,6 +20,16 @@ function hasOpenPopup(panel) {
   return Boolean(panel.querySelector('dialog[open]'));
 }
 
+/**
+ * @param {{ current: HTMLElement | null }} panelRef
+ * @param {boolean} enabled
+ * @param {any} board
+ * @param {any} elementRect
+ * @param {any} motion
+ * @param {((hidden: boolean) => void) | null | undefined} onHiddenChange
+ * @param {boolean} sheetOpen
+ * @param {boolean} [floating]
+ */
 export function useFloatingPanel(panelRef, enabled, board, elementRect, motion, onHiddenChange, sheetOpen, floating = enabled) {
   const boardId = board?.id;
   const targetX = board && board.x + (elementRect ? elementRect.x : 0);
@@ -39,20 +51,26 @@ export function useFloatingPanel(panelRef, enabled, board, elementRect, motion, 
     const slot = panel.parentElement;
     const plane = slot?.querySelector('.canvas-plane') ?? panel.closest('.workspace-canvas-stage')?.querySelector('.canvas-plane');
     if (!plane) return;
-    const flow = plane.querySelector('.react-flow__viewport');
+    const flow = /** @type {HTMLElement | null} */ (plane.querySelector('.react-flow__viewport'));
     const workspace = plane.closest('.workspace');
-    const status = workspace?.querySelector('.workspace-statusbar');
+    const status = /** @type {HTMLElement | null} */ (workspace?.querySelector('.workspace-statusbar') ?? null);
     // 只收集画布舞台内可见的障碍，中栏自身边界天然避开右侧分栏边线。
     const obstacles = workspace
-      ? [...workspace.querySelectorAll(viewportObstacle)].filter(node => node !== panel && (!status || !status.contains(node)))
+      ? [...workspace.querySelectorAll(viewportObstacle)].map(node => /** @type {HTMLElement} */ (node)).filter(node => node !== panel && (!status || !status.contains(node)))
       : [];
-    const surface = panel.querySelector('.workspace-inspector');
+    const surface = /** @type {HTMLElement | null} */ (panel.querySelector('.workspace-inspector'));
     if (!surface) return;
     const width = 280;
-    let frame, geometry, sizeDirty = true;
+    /** @type {number | undefined} */
+    let frame;
+    /** @type {any} */
+    let geometry;
+    let sizeDirty = true;
     let hidden = false;
 
+    /** @param {boolean} next */
     function syncHidden(next) {
+      if (!panel) return;
       hidden = next;
       if (hidden) panel.dataset.floatingHidden = 'true';
       else delete panel.dataset.floatingHidden;
@@ -61,6 +79,7 @@ export function useFloatingPanel(panelRef, enabled, board, elementRect, motion, 
 
     function place() {
       frame = undefined;
+      if (!panel || !plane || !surface) return;
       if (sizeDirty) {
         const content = panel.querySelector('.inspector-content');
         const rect = plane.getBoundingClientRect();
@@ -112,10 +131,12 @@ export function useFloatingPanel(panelRef, enabled, board, elementRect, motion, 
     }
     const cameraChanges = new MutationObserver(schedule);
     if (flow) cameraChanges.observe(flow, { attributes: true, attributeFilter: ['style'] });
+    /** @type {Set<Element>} */
     const observed = new Set();
     const layoutChanges = new ResizeObserver(invalidateSize);
     const visibility = new MutationObserver(invalidateSize);
     function syncObserved() {
+      if (!panel || !plane || !surface) return;
       const content = panel.querySelector('.inspector-content');
       const next = new Set([plane, ...(status ? [status] : []), surface, ...(content?.children ?? []), ...obstacles]);
       for (const node of observed) {
@@ -145,7 +166,7 @@ export function useFloatingPanel(panelRef, enabled, board, elementRect, motion, 
     place();
     motion?.play?.(panel);
     return () => {
-      cancelAnimationFrame(frame);
+      if (frame !== undefined) cancelAnimationFrame(frame);
       cameraChanges.disconnect();
       contentChanges.disconnect();
       visibility.disconnect();

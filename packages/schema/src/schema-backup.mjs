@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
 import { link, lstat, open, readdir, unlink } from 'node:fs/promises';
 import path from 'node:path';
+import { ignoreExpectedError } from './errors.mjs';
 import { SCHEMA_VERSION } from './validate.mjs';
 
 export const DEFAULT_MAX_SCHEMA_BACKUPS = 2;
@@ -119,14 +120,14 @@ async function readRegularFileNoFollow(file) {
 async function pruneOldBackups(file, maxBackups) {
   const dir = path.dirname(file);
   const prefix = `${path.basename(file)}.bak.v`;
-  const entries = await readdir(dir).catch(() => /** @type {string[]} */ ([]));
+  const entries = await ignoreExpectedError(readdir(dir), ['ENOENT', 'ENOTDIR'], /** @type {string[]} */ ([]));
   const backups = [];
   for (const name of entries) {
     if (!name.startsWith(prefix)) continue;
     const tag = name.slice(prefix.length);
     if (!tag) continue;
     const fullPath = path.join(dir, name);
-    const info = await lstat(fullPath).catch(() => null);
+    const info = await ignoreExpectedError(lstat(fullPath), ['ENOENT', 'ENOTDIR'], null);
     if (!info || info.isSymbolicLink() || !info.isFile()) continue;
     backups.push({ name, fullPath, version: backupTagToVersion(tag), mtimeMs: info.mtimeMs });
   }

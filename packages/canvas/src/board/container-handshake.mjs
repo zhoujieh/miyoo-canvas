@@ -1,9 +1,10 @@
+// @ts-check
 import { isAppContainerActive } from '@miyoo/schema/container';
 
 export const DEGRADED_RETRY_DELAY_MS = 180;
 export const BLANK_RELOAD_FALLBACK_MS = 50;
 
-export function needsBlankBounceForReload(iframe, targetUrl) {
+export function needsBlankBounceForReload(/** @type {any} */ iframe, /** @type {any} */ targetUrl) {
   if (typeof targetUrl !== 'string' || !targetUrl.includes('#')) return false;
   const currentAttr = typeof iframe?.getAttribute === 'function' ? iframe.getAttribute('src') : null;
   const currentSrc = typeof iframe?.src === 'string' ? iframe.src : '';
@@ -16,8 +17,9 @@ export function needsBlankBounceForReload(iframe, targetUrl) {
  *   不会重新发起请求也不会触发 load / HELLO；改为先切到 about:blank，待 load（或兜底定时器）后再恢复目标 URL。
  * - 连续 reload() 或 cancel()/close() 时清理旧定时器与中间态，避免竞态与泄漏。
  */
-export function createIframeReloader(iframe, targetUrl, { fallbackMs = BLANK_RELOAD_FALLBACK_MS } = {}) {
+export function createIframeReloader(/** @type {any} */ iframe, /** @type {any} */ targetUrl, /** @type {any} */ { fallbackMs = BLANK_RELOAD_FALLBACK_MS } = {}) {
   let reloadingBlank = false;
+  /** @type {any} */
   let blankTimer = null;
 
   function clearBlankState() {
@@ -59,7 +61,7 @@ export function createIframeReloader(iframe, targetUrl, { fallbackMs = BLANK_REL
   };
 }
 
-export function shouldExpectAppContainer(board, source) {
+export function shouldExpectAppContainer(/** @type {any} */ board, /** @type {any} */ source) {
   return Boolean(isAppContainerActive(source?.container, board?.context) && !board?.device?.isPc);
 }
 
@@ -69,17 +71,19 @@ export function shouldExpectAppContainer(board, source) {
  * - 退化帧禁止写入客户端快照缓存，并自动触发最多 maxRetries（默认 1）次轻量延迟重载；
  * - 重试仍失败则停止重试（防循环）并保留可观测诊断状态。
  */
-export function createContainerHandshakeGuard({ expectAppContainer = false, maxRetries = 1 } = {}) {
+export function createContainerHandshakeGuard(/** @type {any} */ { expectAppContainer = false, maxRetries = 1 } = {}) {
   const expected = Boolean(expectAppContainer);
   const limit = Number.isFinite(maxRetries) && maxRetries >= 0 ? Math.floor(maxRetries) : 1;
+  /** @type {any} */
   let containerBound = null;
   let degraded = false;
   let retrying = false;
   let retriesUsed = 0;
+  /** @type {any} */
   let retryTimer = null;
 
   return {
-    onHello(boundValue, { sandboxed = false } = {}) {
+    onHello(/** @type {any} */ boundValue, /** @type {any} */ { sandboxed = false } = {}) {
       if (retrying) {
         return { degraded: true, shouldRetry: false, ignored: true, retriesUsed, retryExhausted: false };
       }
@@ -98,7 +102,7 @@ export function createContainerHandshakeGuard({ expectAppContainer = false, maxR
       retrying = false;
       return { degraded: false, shouldRetry: false, ignored: false, retriesUsed, retryExhausted: false };
     },
-    scheduleRetry(onRetry, delayMs = DEGRADED_RETRY_DELAY_MS) {
+    scheduleRetry(/** @type {any} */ onRetry, /** @type {any} */ delayMs = DEGRADED_RETRY_DELAY_MS) {
       clearTimeout(retryTimer);
       retryTimer = setTimeout(() => {
         retryTimer = null;

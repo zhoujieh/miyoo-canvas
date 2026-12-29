@@ -1,3 +1,4 @@
+// @ts-check
 import React, { useRef, useState } from 'react';
 import { Card, DropdownMenu, IconButton, Text } from '../ui/controls';
 import { Glyph } from '../ui/icons';
@@ -12,7 +13,7 @@ import { ReviewAvatar } from './review-author-popover';
  * - 正文：统一左侧缩进对齐头像右侧，不展示多余常驻状态标签或底部常驻按钮；
  * - 底部插槽：用于原地展开共享评论输入框或回复列表。
  */
-export function CommentEntryCard({
+export function CommentEntryCard(/** @type {any} */ {
   asCard = true,
   className = '',
   avatar,
@@ -119,7 +120,7 @@ export function CommentEntryCard({
  * - 提供 onDirectSubmit 时默认直发优先：Enter / 主按钮（带 Agent 图标）保存并直发给 Agent，⌘/Ctrl+Enter / 次按钮仅保存；
  * - 未提供 onDirectSubmit 时：Enter / 主按钮提交保存。
  */
-export function CommentComposerBar({
+export function CommentComposerBar(/** @type {any} */ {
   value = '',
   onChange,
   placeholder,
@@ -137,7 +138,7 @@ export function CommentComposerBar({
   agents = [],
   targetAgent = null,
   needsAgentPick = false,
-  onSelectTargetAgent = null,
+  onSelectTargetAgent: _onSelectTargetAgent = null,
   hasWakeableAgent = true,
   canCreateSession = false,
   launchContext = null,
@@ -151,15 +152,12 @@ export function CommentComposerBar({
   onMultilineChange = null,
   animateShape = true,
 }) {
-  const internalFormRef = useRef(null);
-  const setMergedFormRef = node => {
+  const internalFormRef = useRef(/** @type {any} */ (null));
+  const setMergedFormRef = (/** @type {any} */ node) => {
     internalFormRef.current = node;
     if (typeof formRef === 'function') formRef(node);
     else if (formRef && typeof formRef === 'object') formRef.current = node;
   };
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const [pickerView, setPickerView] = useState('create');
-  const [pickerFocusNonce, setPickerFocusNonce] = useState(0);
   const [wrappedMultiline, setWrappedMultiline] = useState(false);
   const rawValue = String(value ?? '');
   const trimmed = rawValue.trim();
@@ -172,36 +170,25 @@ export function CommentComposerBar({
     : Boolean(trimmed) && trimmed.length <= 2000 && !busy;
   const resolvedPlaceholder = placeholder ?? '添加评论…';
 
-  function handleMultilineChange(next) {
+  function handleMultilineChange(/** @type {any} */ next) {
     setWrappedMultiline(prev => (prev === next ? prev : next));
     onMultilineChange?.(next);
   }
 
-  function focusTextarea() {
-    const focus = () => internalFormRef.current?.querySelector('textarea')?.focus({ preventScroll: true });
-    focus();
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(focus);
-  }
-
-  function handleSave(event) {
+  function handleSave(/** @type {any} */ event) {
     event?.preventDefault?.();
     if (!canSubmit) return;
     onSubmit?.(trimmed);
   }
 
-  const hasWakeable = agents.some(agent => agent?.canWake);
+  const hasWakeable = agents.some((/** @type {any} */ agent) => agent?.canWake);
   const canLaunchInline = Boolean(launchContext?.launchState?.available);
   const hasPicker = hasWakeable || canLaunchInline;
 
-  function handleDirect(event) {
+  function handleDirect(/** @type {any} */ event) {
     event?.preventDefault?.();
     if (!canSubmit || !onDirectSubmit) return;
-    if (needsAgentPick && hasPicker) {
-      setPickerView(canLaunchInline ? 'create' : 'sessions');
-      setPickerFocusNonce(n => n + 1);
-      setPickerOpen(true);
-      return;
-    }
+    if (needsAgentPick && hasPicker) return;
     onDirectSubmit(trimmed);
   }
 
@@ -235,7 +222,7 @@ export function CommentComposerBar({
           multiline={isMultiline}
           hasAutoFocus={hasAutoFocus}
           isReadOnly={busy}
-          onChange={next => onChange?.(next)}
+          onChange={(/** @type {any} */ next) => onChange?.(next)}
           onMultilineChange={handleMultilineChange}
           onPaste={onPaste}
         />

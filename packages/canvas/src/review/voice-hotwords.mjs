@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * 画布动态语音热词提取与清洗纯工具（零 Node/DOM 依赖）。
  *
@@ -110,14 +111,14 @@ const TOKEN_SPLIT_RE = /[\n\r\t，。、；：！？,.;:!?（）()【】[\]{}“
 const MIXED_SCRIPT_BOUNDARY_RE = /(?<=[A-Za-z0-9])(?=[\u4e00-\u9fff])|(?<=[\u4e00-\u9fff])(?=[A-Za-z0-9])/;
 const VALID_TERM_CHAR_RE = /[A-Za-z\u4e00-\u9fff]/;
 
-function charCount(text) {
+function charCount(/** @type {any} */ text) {
   return [...text].length;
 }
 
 /**
  * 判断候选词是否包含路径、URL、邮箱、IP、密钥/令牌或长随机凭据。
  */
-export function isSensitiveOrPathToken(raw) {
+export function isSensitiveOrPathToken(/** @type {any} */ raw) {
   if (typeof raw !== 'string') return true;
   const trimmed = raw.replace(CONTROL_AND_ZERO_WIDTH_RE, '').trim();
   if (!trimmed) return true;
@@ -136,7 +137,7 @@ export function isSensitiveOrPathToken(raw) {
 /**
  * 清洗单个候选热词；命中敏感/路径特征或超出长度边界时返回空串。
  */
-export function sanitizeHotwordTerm(raw, {
+export function sanitizeHotwordTerm(/** @type {any} */ raw, /** @type {any} */ {
   minTermLength = VOICE_HOTWORD_LIMITS.minTermLength,
   maxTermLength = VOICE_HOTWORD_LIMITS.maxTermLength,
 } = {}) {
@@ -156,7 +157,7 @@ export function sanitizeHotwordTerm(raw, {
   return normalized;
 }
 
-function splitSelectedElementText(raw, options) {
+function splitSelectedElementText(/** @type {any} */ raw, /** @type {any} */ options) {
   if (typeof raw !== 'string' || !raw.trim()) return [];
   const results = [];
   // 先剥离混在正文中的 URL/路径/邮箱/IP/凭据，避免按标点切分后残留片段
@@ -184,13 +185,13 @@ function splitSelectedElementText(raw, options) {
   return results;
 }
 
-function toStringList(value) {
+function toStringList(/** @type {any} */ value) {
   if (typeof value === 'string') return [value];
   if (Array.isArray(value)) return value.filter(item => typeof item === 'string');
   return [];
 }
 
-function collectCandidateGroups(context = {}, termOptions = {}) {
+function collectCandidateGroups(/** @type {any} */ context = {}, /** @type {any} */ termOptions = {}) {
   const groups = [
     toStringList(context.botNames),
     toStringList(context.activeBotNames),
@@ -213,7 +214,7 @@ function collectCandidateGroups(context = {}, termOptions = {}) {
  * 从当前画布上下文提取去重、脱敏且数量/总字符数受控的动态热词数组。
  * 动态画布专有名词优先保留，剩余预算填充精简 UI/画布术语词表。
  */
-export function extractVoiceHotwords(context = {}, options = {}) {
+export function extractVoiceHotwords(/** @type {any} */ context = {}, /** @type {any} */ options = {}) {
   const maxCount = Number.isInteger(options.maxCount) && options.maxCount > 0
     ? options.maxCount
     : VOICE_HOTWORD_LIMITS.maxCount;
@@ -230,10 +231,10 @@ export function extractVoiceHotwords(context = {}, options = {}) {
   const termOptions = { minTermLength, maxTermLength };
 
   const seen = new Set();
-  const out = [];
+  const out = /** @type {any[]} */ ([]);
   let usedChars = 0;
 
-  const tryPush = raw => {
+  const tryPush = (/** @type {any} */ raw) => {
     if (out.length >= maxCount) return false;
     const term = sanitizeHotwordTerm(raw, termOptions);
     if (!term) return true;
@@ -265,7 +266,7 @@ export function extractVoiceHotwords(context = {}, options = {}) {
 /**
  * 将热词列表格式化为紧凑的 prompt 参考串，再次执行脱敏与总字数上限裁剪。
  */
-export function formatVoiceHotwordsForPrompt(hotwords = [], {
+export function formatVoiceHotwordsForPrompt(/** @type {any} */ hotwords = [], /** @type {any} */ {
   separator = '、',
   maxCount = VOICE_HOTWORD_LIMITS.maxCount,
   maxChars = VOICE_HOTWORD_LIMITS.maxChars,

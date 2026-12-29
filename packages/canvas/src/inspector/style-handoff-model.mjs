@@ -1,3 +1,4 @@
+// @ts-check
 import { isValidSurfaceStyleValue } from './surface-unit-model.mjs';
 
 export const styleGroups = [
@@ -8,36 +9,36 @@ export const styleGroups = [
   ['填充', { color: '文字颜色', backgroundColor: '背景色', fill: '图形填色' }],
   ['描边', { borderColor: '边框颜色', stroke: '图形描色', borderWidth: '边框宽度' }],
 ];
-const labels = Object.assign({ border: '边框', display: '显示方式' }, ...styleGroups.map(([, props]) => props));
-export const stylePropertyLabel = prop => labels[prop] ?? prop;
+const labels = Object.assign({ border: '边框', display: '显示方式' }, ...styleGroups.map((/** @type {any} */ [, props]) => props));
+export const stylePropertyLabel = (/** @type {any} */ prop) => labels[prop] ?? prop;
 
 export const colorProperties = new Set(['color', 'backgroundColor', 'borderColor', 'fill', 'stroke']);
 
-export function isStyleValue(prop, value) {
+export function isStyleValue(/** @type {any} */ prop, /** @type {any} */ value) {
   return isValidSurfaceStyleValue(prop, value);
 }
 
 // 外层仍按画板判断是否有未提交修改。内层保留完整路径、查询串及片段。
-export function stylePageKey({ sceneId, route }) {
+export function stylePageKey(/** @type {any} */ { sceneId, route }) {
   return JSON.stringify([sceneId, route]);
 }
 
-export function pageDraft(drafts, sceneId, route) {
+export function pageDraft(/** @type {any} */ drafts, /** @type {any} */ sceneId, /** @type {any} */ route) {
   const routes = drafts.get(sceneId);
   if (!routes) return undefined;
   if (route === undefined && routes.size === 1) return routes.values().next().value;
   return routes.get(route);
 }
 
-export function elementDraft(drafts, sceneId, selector, route) {
-  return pageDraft(drafts, sceneId, route)?.elements.find(element => element.selector === selector);
+export function elementDraft(/** @type {any} */ drafts, /** @type {any} */ sceneId, /** @type {any} */ selector, /** @type {any} */ route) {
+  return pageDraft(drafts, sceneId, route)?.elements.find((/** @type {any} */ element) => element.selector === selector);
 }
 
-export function replaceDraft(drafts, page, element, changes, note) {
+export function replaceDraft(/** @type {any} */ drafts, /** @type {any} */ page, /** @type {any} */ element, /** @type {any} */ changes, /** @type {any} */ note) {
   const routes = new Map(drafts.get(page.sceneId));
   const previous = elementDraft(drafts, page.sceneId, element.selector, page.route);
-  const match = change => change.before !== change.after || change.token;
-  const unique = new Map(changes.filter(match).map(change => [change.prop, change]));
+  const match = (/** @type {any} */ change) => change.before !== change.after || change.token;
+  const unique = new Map(changes.filter(match).map((/** @type {any} */ change) => [change.prop, change]));
   const elements = [...(routes.get(page.route)?.elements ?? [])];
   const index = previous ? elements.indexOf(previous) : elements.length;
   const replacement = {
@@ -54,18 +55,18 @@ export function replaceDraft(drafts, page, element, changes, note) {
   return result;
 }
 
-export function draftPatch(element) {
-  return Object.fromEntries((element?.changes ?? []).map(({ prop, value }) => [prop, value]));
+export function draftPatch(/** @type {any} */ element) {
+  return Object.fromEntries((element?.changes ?? []).map((/** @type {any} */ { prop, value }) => [prop, value]));
 }
 
-export function sameStylePatch(a, b) {
+export function sameStylePatch(/** @type {any} */ a, /** @type {any} */ b) {
   const left = draftPatch(a);
   const right = draftPatch(b);
   const entries = Object.entries(left);
-  return entries.length === Object.keys(right).length && entries.every(([property, value]) => right[property] === value);
+  return entries.length === Object.keys(right).length && entries.every((/** @type {any} */ [property, value]) => right[property] === value);
 }
 
-export function historyPatch(current, target) {
+export function historyPatch(/** @type {any} */ current, /** @type {any} */ target) {
   const patch = { ...draftPatch(target) };
   for (const { prop } of current?.changes ?? []) {
     if (!Object.hasOwn(patch, prop)) patch[prop] = null;
@@ -73,7 +74,7 @@ export function historyPatch(current, target) {
   return patch;
 }
 
-export function recordHistory(history, action) {
+export function recordHistory(/** @type {any} */ history, /** @type {any} */ action) {
   const previous = history.undo.at(-1);
   if (!action.group || action.group !== previous?.group || stylePageKey(action.page) !== stylePageKey(previous.page) ||
       action.target.selector !== previous.target.selector) {
@@ -86,7 +87,7 @@ export function recordHistory(history, action) {
   return { undo, redo: [] };
 }
 
-export function moveHistory(history, redo, timestamp) {
+export function moveHistory(/** @type {any} */ history, /** @type {any} */ redo, /** @type {any} */ timestamp) {
   const from = redo ? 'redo' : 'undo';
   const to = redo ? 'undo' : 'redo';
   const action = history[from].at(-1);
@@ -100,14 +101,14 @@ export function moveHistory(history, redo, timestamp) {
   return { action, history: { [from]: history[from].slice(0, -1), [to]: [...history[to], moved] } };
 }
 
-export function buildHandoff(drafts, generatedAt = new Date().toISOString()) {
-  const pages = [...drafts.values()].flatMap(routes => [...routes.values()]).map(({ sceneId, sceneTitle, route, device, code, surfaceKind, unit, elements }) => ({
+export function buildHandoff(/** @type {any} */ drafts, generatedAt = new Date().toISOString()) {
+  const pages = [...drafts.values()].flatMap(routes => [...routes.values()]).map((/** @type {any} */ { sceneId, sceneTitle, route, device, code, surfaceKind, unit, elements }) => ({
     sceneId, sceneTitle, route, device,
     ...(surfaceKind && { surfaceKind }),
     ...(unit && { unit }),
     ...(code && { code }),
-    elements: elements.map(({ changes, ...element }) => ({
-      ...element, changes: changes.map(({ prop, label, before, after, token }) => ({ prop, label, before, after, ...(token && { token }) })),
+    elements: elements.map((/** @type {any} */ { changes, ...element }) => ({
+      ...element, changes: changes.map((/** @type {any} */ { prop, label, before, after, token }) => ({ prop, label, before, after, ...(token && { token }) })),
     })),
   }));
   return {
@@ -115,17 +116,17 @@ export function buildHandoff(drafts, generatedAt = new Date().toISOString()) {
     summary: {
       pages: pages.length,
       elements: pages.reduce((sum, page) => sum + page.elements.length, 0),
-      properties: pages.reduce((sum, page) => sum + page.elements.reduce((count, element) => count + element.changes.length, 0), 0),
+      properties: pages.reduce((sum, page) => sum + page.elements.reduce((/** @type {any} */ count, /** @type {any} */ element) => count + element.changes.length, 0), 0),
     },
     pages,
   };
 }
 
-function md(value) {
+function md(/** @type {any} */ value) {
   return String(value ?? '').replace(/[\r\n]+/g, ' ').replace(/[\\`*_[\]{}()#+.!|<>~&]/g, '\\$&');
 }
 
-export function formatHandoffMarkdown({ generatedAt, summary, pages }) {
+export function formatHandoffMarkdown(/** @type {any} */ { generatedAt, summary, pages }) {
   const lines = [
     '# 样式修改单', '', '生成时间：' + generatedAt,
     '共 ' + summary.pages + ' 个页面、' + summary.elements + ' 个元素、' + summary.properties + ' 项属性修改',
@@ -152,6 +153,6 @@ export function formatHandoffMarkdown({ generatedAt, summary, pages }) {
   return lines.join('\n') + '\n';
 }
 
-export function formatHandoffJson(handoff) {
+export function formatHandoffJson(/** @type {any} */ handoff) {
   return JSON.stringify(handoff, null, 2);
 }

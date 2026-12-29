@@ -1,5 +1,7 @@
+// @ts-check
 import React, { useContext, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
+import { disposeQuietly } from '@miyoo/schema/errors';
 import { resolveContainerClientType } from '@miyoo/schema/container';
 import { measureViewport } from '../workspace/viewport-insets.mjs';
 import { emitBoardAuthRequired } from '../workspace/service-login-model.mjs';
@@ -36,26 +38,29 @@ export {
   useLinkAnchorUpdates,
 };
 
-export function LiveFrame({
+export function LiveFrame(/** @type {any} */ {
   board, source, url, layerId, isTop = true, stackEnabled = false, hasStackParent = false,
   interactive, mode, bridges, hidden, onStatus, onStackEvent, deviceSafeArea,
   effectiveSafeAreaMode = 'cover', declaredSafeAreaMode = 'auto',
 }) {
-  const ref = useRef(null);
+  const ref = useRef(/** @type {any} */ (null));
   const theme = useRef(board.theme);
-  const controller = useRef(null);
+  const controller = useRef(/** @type {any} */ (null));
   const stackEventRef = useRef(onStackEvent);
-  const [frameInstance, setFrameInstance] = useState(null);
+  const [frameInstance, setFrameInstance] = useState(/** @type {any} */ (null));
   stackEventRef.current = onStackEvent;
-  const pages = useContext(PageRecovery);
+  const pages = /** @type {any} */ (useContext(PageRecovery));
   const entry = url ?? source.url;
   // 只在真实挂载时选一次地址。收到 pushState 不应改写存活 iframe 的 src。
   const [resume, setResume] = useState(() => resumePage(pages?.get(layerId), entry));
   const frameUrl = resume?.href ?? entry;
   const expectAppContainer = shouldExpectAppContainer(board, source);
+  const connectCtxRef = useRef({ source, pages, layerId, resume });
+  connectCtxRef.current = { source, pages, layerId, resume };
   useLayoutEffect(() => { theme.current = board.theme; }, [board.theme]);
   useLayoutEffect(() => {
-    const layerSource = frameUrl === source.url ? source : { ...source, url: frameUrl };
+    const { source: curSource, pages: curPages, layerId: curLayerId, resume: curResume } = connectCtxRef.current;
+    const layerSource = frameUrl === curSource.url ? curSource : { ...curSource, url: frameUrl };
     const frame = connect(
       ref.current,
       layerSource,
@@ -66,22 +71,22 @@ export function LiveFrame({
       },
       onStatus,
       () => notifyLinkAnchors(bridges),
-      event => stackEventRef.current?.(event),
-      resume,
+      (/** @type {any} */ event) => stackEventRef.current?.(event),
+      curResume,
       () => {
-        pages.delete(layerId);
+        curPages.delete(curLayerId);
         onStatus('loading');
         setResume(null);
       },
       {
         expectAppContainer,
         onAuthRequired: () => emitBoardAuthRequired(bridges, board.id),
-        onAnchorPoints: (pts, route) => bridges.recordAnchorPoints?.(board.id, pts, route),
-        onOpenNative: payload => bridges.emitOpenNative?.(board.id, payload),
+        onAnchorPoints: (/** @type {any} */ pts, /** @type {any} */ route) => bridges.recordAnchorPoints?.(board.id, pts, route),
+        onOpenNative: (/** @type {any} */ payload) => bridges.emitOpenNative?.(board.id, payload),
       },
     );
     // 会话内校验草稿的来源和栈层，不写入修改单。
-    frame.pageOwner = JSON.stringify([source.bridgeOrigin, source.url, layerId]);
+    /** @type {any} */ (frame).pageOwner = JSON.stringify([curSource.bridgeOrigin, curSource.url, curLayerId]);
     controller.current = frame;
     setFrameInstance(frame);
     return () => {
@@ -111,10 +116,13 @@ export function LiveFrame({
   useLayoutEffect(() => {
     const frame = controller.current;
     if (!key) return;
-    void frame.request(BRIDGE_COMMANDS.SET_CANVAS_TOOL, { tool: activeInteractive ? mode : 'preview' }).catch(() => {});
-    void frame.request(BRIDGE_COMMANDS.CANVAS_ZOOM_SHORTCUTS, { active: activeInteractive }).catch(() => {});
+    void disposeQuietly(frame.request(BRIDGE_COMMANDS.SET_CANVAS_TOOL, { tool: activeInteractive ? mode : 'preview' }));
+    void disposeQuietly(frame.request(BRIDGE_COMMANDS.CANVAS_ZOOM_SHORTCUTS, { active: activeInteractive }));
     const node = ref.current;
-    let animation, prior;
+    /** @type {any} */
+    let animation;
+    /** @type {any} */
+    let prior;
     function measure() {
       const rect = node.getBoundingClientRect();
       const { bounds } = measureViewport(node.closest('.canvas-plane'));
@@ -126,7 +134,7 @@ export function LiveFrame({
       const signature = JSON.stringify(metrics);
       if (signature !== prior) {
         prior = signature;
-        void frame.request(BRIDGE_COMMANDS.CANVAS_METRICS, { active: activeInteractive, metrics }).catch(() => {});
+        void disposeQuietly(frame.request(BRIDGE_COMMANDS.CANVAS_METRICS, { active: activeInteractive, metrics }));
       }
       if (activeInteractive) animation = requestAnimationFrame(measure);
     }

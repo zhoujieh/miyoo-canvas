@@ -1,6 +1,7 @@
+// @ts-check
 export const agentPalette = ['#C83722', '#D96B5C', '#B2A51C', '#4B8B32', '#147E72', '#435AA8'];
 
-export function agentDisplayColor({ agentId, name, color, displayColor }) {
+export function agentDisplayColor(/** @type {any} */ { agentId, name, color, displayColor }) {
   if (displayColor) return displayColor;
   const requested = typeof color === 'string' ? color.toUpperCase() : '';
   if (agentPalette.includes(requested)) return requested;
@@ -9,8 +10,8 @@ export function agentDisplayColor({ agentId, name, color, displayColor }) {
   return agentPalette[(hash >>> 0) % agentPalette.length];
 }
 
-export function assignAgentColors(agents, previous) {
-  const prior = new Map(previous.map(agent => [agent.agentId, agent]));
+export function assignAgentColors(/** @type {any} */ agents, /** @type {any} */ previous) {
+  const prior = new Map(previous.map((/** @type {any} */ agent) => [agent.agentId, agent]));
   const retained = new Map();
   const taken = new Set();
   for (const agent of agents) {
@@ -22,7 +23,7 @@ export function assignAgentColors(agents, previous) {
     taken.add(old.displayColor);
   }
   // Presence 的快照按服务端加入顺序排列，心跳只更新值。
-  return agents.map(agent => {
+  return agents.map((/** @type {any} */ agent) => {
     const preferred = agentDisplayColor(agent);
     const displayColor = retained.get(agent.agentId) ??
       (taken.has(preferred) ? agentPalette.find(color => !taken.has(color)) ?? preferred : preferred);

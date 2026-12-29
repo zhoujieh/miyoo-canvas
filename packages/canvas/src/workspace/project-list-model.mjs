@@ -1,9 +1,12 @@
+// @ts-check
 /**
  * Pure view-model helpers for the project library dashboard (`ProjectListPage`).
  */
 
 /**
  * Build the navigation URL for a project card, preserving `?scene=` when present.
+ * @param {any} project
+ * @param {string} [search]
  */
 export function buildProjectUrl(project, search = '') {
   const baseUrl = project?.url || (project?.slug ? `/${project.slug}/` : '/');
@@ -14,6 +17,8 @@ export function buildProjectUrl(project, search = '') {
 
 /**
  * Filter registered projects by search query (title / slug / projectDir) and runtime status.
+ * @param {any[]} projects
+ * @param {{ query?: string, status?: string }} [options]
  */
 export function filterProjects(projects, { query = '', status = 'all' } = {}) {
   if (!Array.isArray(projects)) return [];
@@ -29,6 +34,7 @@ export function filterProjects(projects, { query = '', status = 'all' } = {}) {
 
 /**
  * Format a project's directory path for concise card display (shortens home prefix to `~/`).
+ * @param {unknown} projectDir
  */
 export function formatProjectPath(projectDir) {
   if (typeof projectDir !== 'string') return '';
@@ -45,6 +51,8 @@ export function formatProjectPath(projectDir) {
 
 /**
  * Format a project's `lastUsedAt` timestamp into a concise relative or calendar label.
+ * @param {number | string | null | undefined} lastUsedAt
+ * @param {number} [now]
  */
 export function formatLastUsed(lastUsedAt, now = Date.now()) {
   if (lastUsedAt === null || lastUsedAt === undefined || lastUsedAt === '') return '—';

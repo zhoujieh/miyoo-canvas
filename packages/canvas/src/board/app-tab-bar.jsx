@@ -1,7 +1,8 @@
+// @ts-check
 import React from 'react';
 import { Glyph } from '../ui/icons';
 
-export function AppTabBar({ tabBar, activeId, interactive, mode, theme, bottomInset = 0, onSelectTab }) {
+export function AppTabBar(/** @type {any} */ { tabBar, activeId, interactive, mode, theme, bottomInset = 0, onSelectTab }) {
   if (!tabBar?.items?.length) return null;
   const canInteract = Boolean(interactive && mode === 'preview');
   const safeBottom = Number.isFinite(bottomInset) && bottomInset > 0 ? bottomInset : 0;
@@ -13,7 +14,7 @@ export function AppTabBar({ tabBar, activeId, interactive, mode, theme, bottomIn
       data-interactive={canInteract}
       style={safeBottom > 0 ? { '--device-safe-bottom': `${safeBottom}px` } : undefined}
     >
-      {tabBar.items.map((item, index) => {
+      {tabBar.items.map((/** @type {any} */ item, /** @type {any} */ index) => {
         const isActive = item.id === activeId;
         return (
           <button
@@ -26,7 +27,7 @@ export function AppTabBar({ tabBar, activeId, interactive, mode, theme, bottomIn
             tabIndex={canInteract ? 0 : -1}
             onClick={() => onSelectTab?.(item)}
           >
-            <Glyph name={item.icon} size={20} />
+            <Glyph name={item.icon} size={20} className="" ref={undefined} />
             <span className="device-tab-label">{item.label}</span>
           </button>
         );

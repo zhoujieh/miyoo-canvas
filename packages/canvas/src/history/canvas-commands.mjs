@@ -1,3 +1,4 @@
+// @ts-check
 import { boardLocalPosition, sameBoardPosition } from '../canvas/canvas-guides.mjs';
 import { executePropertyRestore, planPropertyRestore, restoredSceneIds } from '../canvas/property-history.mjs';
 import { mergeSectionAutoExpand } from '../canvas/section-history.mjs';
@@ -5,10 +6,12 @@ import { collectImageAssetSrcs } from '../canvas/free-elements-model.mjs';
 import { sameJson as same } from '../canvas/shared-utils.mjs';
 import { coordinateOf, formatConflictMessage, rectOf } from './footprint.mjs';
 
+/** @param {any} a @param {any} b */
 const sameRect = (a, b) => (Boolean(a) === Boolean(b)) && (!a || (
   a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h
 ));
 
+/** @param {any} target @param {any} previous */
 function toNodePatch(target, previous) {
   if (!target) return null;
   if (!previous) return target;
@@ -20,6 +23,7 @@ function toNodePatch(target, previous) {
   return target;
 }
 
+/** @param {any} entry */
 function labelForPropertyEntry(entry) {
   if (!entry) return '画布修改';
   switch (entry.kind) {
@@ -49,6 +53,7 @@ function labelForPropertyEntry(entry) {
   }
 }
 
+/** @param {any} entry */
 function extractEntryAssetSrcs(entry) {
   if (!entry) return [];
   const elements = [];
@@ -64,6 +69,7 @@ function extractEntryAssetSrcs(entry) {
 
 /**
  * 为多选排列（对齐/分布/等距）构造画板位移 + Section 自动外扩的联合节点变更列表，确保单步原子入栈。
+ * @param {{ data: any, model: any, movingBoards: any[], previousById: any, positionsById: any }} params
  */
 export function planArrangedNodesWithSectionExpand({
   data,
@@ -73,7 +79,9 @@ export function planArrangedNodesWithSectionExpand({
   positionsById,
 }) {
   if (!Array.isArray(movingBoards) || !movingBoards.length) return [];
+  /** @type {Record<string, any>} */
   const beforeNodes = {};
+  /** @type {Record<string, any>} */
   const afterNodes = {};
   const items = [];
   for (const board of movingBoards) {
@@ -103,7 +111,7 @@ export function planArrangedNodesWithSectionExpand({
   const seen = new Set(items.map(item => item.id));
   for (const [id, after] of Object.entries(expanded.after ?? {})) {
     if (seen.has(id)) continue;
-    const before = expanded.before?.[id] ?? null;
+    const before = /** @type {Record<string, any>} */ (expanded.before ?? {})[id] ?? null;
     if (!sameRect(before, after)) {
       items.push({ id, before, after });
     }
@@ -113,24 +121,27 @@ export function planArrangedNodesWithSectionExpand({
 
 /**
  * 将画板/自由元素/混合节点移动封装为统一历史引擎命令。
+ * @param {{ entry: any, sceneScopeId?: string | null, patchDocument: any, getModel?: () => any }} params
  */
 export function createBoardMoveCommand({ entry, sceneScopeId = null, patchDocument, getModel }) {
   const label = entry.freeElement
     ? '移动自由元素'
     : (entry.kind === 'nodes' || entry.kind === 'batch' ? '批量移动画布对象' : '移动画板');
 
+  /** @type {any[]} */
   const items = entry.kind === 'batch' || entry.kind === 'nodes'
     ? entry.items
     : [entry];
   const focusBoardIds = items.filter(item => !item.freeElement).map(item => item.id).filter(Boolean);
 
+  /** @param {any} snapshot @param {{ redo: boolean }} ctx */
   function validate(snapshot, { redo }) {
     const data = snapshot?.data;
     const nodes = data?.layout?.nodes ?? {};
     const model = getModel?.();
 
     if (entry.freeElement) {
-      const exists = Boolean((data?.canvas?.elements ?? []).some(el => el?.id === entry.id));
+      const exists = Boolean((data?.canvas?.elements ?? []).some((/** @type {any} */ el) => el?.id === entry.id));
       const expected = redo ? entry.before : entry.after;
       if (!exists || !sameRect(rectOf(nodes[entry.id]), expected)) {
         return { ok: false, conflict: true, label, message: formatConflictMessage(label, '位置或尺寸已变化') };
@@ -139,10 +150,10 @@ export function createBoardMoveCommand({ entry, sceneScopeId = null, patchDocume
     }
 
     if (entry.kind === 'nodes') {
-      const sceneIds = new Set((data?.canvas?.scenes ?? []).map(s => s?.id));
-      const groupIds = new Set((data?.canvas?.groups ?? []).map(g => g?.id));
-      const pageIds = new Set((data?.canvas?.pages ?? []).map(p => p?.id));
-      const elementIds = new Set((data?.canvas?.elements ?? []).map(e => e?.id));
+      const sceneIds = new Set((data?.canvas?.scenes ?? []).map((/** @type {any} */ s) => s?.id));
+      const groupIds = new Set((data?.canvas?.groups ?? []).map((/** @type {any} */ g) => g?.id));
+      const pageIds = new Set((data?.canvas?.pages ?? []).map((/** @type {any} */ p) => p?.id));
+      const elementIds = new Set((data?.canvas?.elements ?? []).map((/** @type {any} */ e) => e?.id));
       for (const item of entry.items) {
         const exists = sceneIds.has(item.id) || groupIds.has(item.id) || pageIds.has(item.id) || elementIds.has(item.id);
         const expected = redo ? item.before : item.after;
@@ -153,7 +164,7 @@ export function createBoardMoveCommand({ entry, sceneScopeId = null, patchDocume
       return { ok: true };
     }
 
-    const scenesById = new Map((data?.canvas?.scenes ?? []).map(s => [s?.id, s]));
+    const scenesById = new Map((data?.canvas?.scenes ?? []).map((/** @type {any} */ s) => [s?.id, s]));
     for (const item of items) {
       const scene = scenesById.get(item.id);
       const boardParent = model?.boards?.get(item.id)?.parent ?? (scene?.parent ?? null);
@@ -168,6 +179,7 @@ export function createBoardMoveCommand({ entry, sceneScopeId = null, patchDocume
     return { ok: true };
   }
 
+  /** @param {{ snapshot: any, redo: boolean }} ctx */
   async function apply({ snapshot, redo }) {
     const nodes = Object.fromEntries(items.map(item => [
       item.id,
@@ -198,13 +210,21 @@ export function createBoardMoveCommand({ entry, sceneScopeId = null, patchDocume
     focusTarget: focusBoardIds.length ? { boardIds: focusBoardIds } : null,
     entry,
     validate,
-    undo: ctx => apply({ ...ctx, redo: false }),
-    redo: ctx => apply({ ...ctx, redo: true }),
+    undo: (/** @type {any} */ ctx) => apply({ ...ctx, redo: false }),
+    redo: (/** @type {any} */ ctx) => apply({ ...ctx, redo: true }),
   };
 }
 
 /**
  * 将属性/分组/自由元素/连线等 property-history 条目封装为统一历史引擎命令。
+ * @param {{
+ *   entry: any,
+ *   sceneScopeId?: string | null,
+ *   patchDocument: any,
+ *   coalesceKey?: string | null,
+ *   onRestore?: ((ids: any, entry: any, redo: boolean) => void) | null,
+ * }} params
+ * @returns {any}
  */
 export function createPropertyHistoryCommand({
   entry,
@@ -216,6 +236,7 @@ export function createPropertyHistoryCommand({
   const label = labelForPropertyEntry(entry);
   const assetSrcs = extractEntryAssetSrcs(entry);
 
+  /** @param {any} prev @param {any} next */
   function merge(prev, next) {
     if (!prev?.entry || !next?.entry) return null;
     if (prev.entry.target && next.entry.target && same(prev.entry.target, next.entry.target) && !prev.entry.layout && !next.entry.layout) {
@@ -242,6 +263,7 @@ export function createPropertyHistoryCommand({
     coalesceKey,
     entry,
     merge,
+    /** @param {any} snapshot @param {{ redo: boolean }} ctx */
     validate(snapshot, { redo }) {
       const data = snapshot?.data;
       if (!data) return { ok: false, conflict: true, label, message: formatConflictMessage(label, '画布数据不可用') };
@@ -256,6 +278,7 @@ export function createPropertyHistoryCommand({
       }
       return { ok: true };
     },
+    /** @param {{ snapshot: any, getSnapshot?: () => any }} ctx */
     async undo({ snapshot, getSnapshot }) {
       const data = snapshot?.data;
       const res = await executePropertyRestore({
@@ -263,7 +286,7 @@ export function createPropertyHistoryCommand({
         data,
         patchDocument,
         redo: false,
-        getLayoutEtag: () => getSnapshot?.()?.etags?.layout ?? data?.etags?.layout ?? null,
+        getLayoutEtag: /** @type {any} */ (() => getSnapshot?.()?.etags?.layout ?? data?.etags?.layout ?? null),
       });
       if (!res.ok) {
         return {
@@ -277,6 +300,7 @@ export function createPropertyHistoryCommand({
       onRestore?.(restoredSceneIds(entry, false), entry, false);
       return { ok: true, result: res };
     },
+    /** @param {{ snapshot: any, getSnapshot?: () => any }} ctx */
     async redo({ snapshot, getSnapshot }) {
       const data = snapshot?.data;
       const res = await executePropertyRestore({
@@ -284,7 +308,7 @@ export function createPropertyHistoryCommand({
         data,
         patchDocument,
         redo: true,
-        getLayoutEtag: () => getSnapshot?.()?.etags?.layout ?? data?.etags?.layout ?? null,
+        getLayoutEtag: /** @type {any} */ (() => getSnapshot?.()?.etags?.layout ?? data?.etags?.layout ?? null),
       });
       if (!res.ok) {
         return {

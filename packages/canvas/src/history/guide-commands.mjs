@@ -1,3 +1,4 @@
+// @ts-check
 import { readGuides, writeGuides } from '../canvas/canvas-guides.mjs';
 import { sameJson as same } from '../canvas/shared-utils.mjs';
 import { formatConflictMessage } from './footprint.mjs';
@@ -7,6 +8,16 @@ import { formatConflictMessage } from './footprint.mjs';
  * - 支持增 / 移 / 删 / 清空；
  * - 按 (scope, sceneScopeId) 跨场景精确寻址 localStorage；
  * - 过滤空点击（beforeLines 与 afterLines 相同则不入栈）。
+ * @param {{
+ *   scope: string,
+ *   sceneScopeId: string,
+ *   label?: string,
+ *   beforeLines: any[],
+ *   afterLines: any[],
+ *   visibleAfter?: boolean,
+ *   storage: Storage | null | undefined,
+ *   onSyncSceneGuides?: ((scope: string, sceneScopeId: string, next: any) => void) | null,
+ * }} params
  */
 export function createGuideCommand({
   scope,
@@ -22,6 +33,10 @@ export function createGuideCommand({
   const afterSnap = structuredClone(afterLines ?? []);
   if (same(beforeSnap, afterSnap)) return null;
 
+  /**
+   * @param {any[]} targetLines
+   * @param {boolean} [forceVisible]
+   */
   function applyLines(targetLines, forceVisible) {
     const current = readGuides(storage, scope, sceneScopeId);
     const next = {
@@ -40,6 +55,7 @@ export function createGuideCommand({
     label,
     scope,
     sceneScopeId,
+    /** @param {any} _snapshot @param {{ redo: boolean }} ctx */
     validate(_snapshot, { redo }) {
       const current = readGuides(storage, scope, sceneScopeId);
       const expected = redo ? beforeSnap : afterSnap;

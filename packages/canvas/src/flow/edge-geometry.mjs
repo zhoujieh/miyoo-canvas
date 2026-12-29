@@ -1,11 +1,27 @@
+// @ts-check
+/**
+ * @typedef {{ x: number, y: number }} Point2D
+ * @typedef {{ kind: 'line', from: Point2D, to: Point2D, length: number, startDist: number, endDist: number }} LinePrimitive
+ * @typedef {{ kind: 'arc', from: Point2D, to: Point2D, corner: Point2D, center: Point2D, radius: number, startAngle: number, deltaAngle: number, sweep: number, length: number, startDist: number, endDist: number }} ArcPrimitive
+ * @typedef {LinePrimitive | ArcPrimitive} RoutePrimitive
+ * @typedef {{ corner: Point2D, radius: number }} RouteCorner
+ * @typedef {{ path: string, primitives: RoutePrimitive[], corners: RouteCorner[], polyline: Point2D[], start: Point2D, end: Point2D, length: number, direction: Point2D }} RoundedRoute
+ * @typedef {{ left: number, right: number, top: number, bottom: number }} Box2D
+ */
 const EPS = 1e-4;
 
+/** @param {number} x @param {number} y @returns {Point2D} */
 export const point = (x, y) => ({ x, y });
+/** @param {Point2D} a @param {Point2D} b */
 export const distance = (a, b) => Math.hypot(b.x - a.x, b.y - a.y);
+/** @param {Point2D} p @param {Point2D} v @param {number} amount */
 export const offset = (p, v, amount) => point(p.x + v.x * amount, p.y + v.y * amount);
+/** @param {number} value @param {number} low @param {number} high */
 export const clampValue = (value, low, high) => Math.max(low, Math.min(high, value));
+/** @param {number} value */
 export const roundCoord = value => Math.round(value * 100) / 100;
 
+/** @type {Readonly<Record<string, Point2D>>} */
 export const sideNormals = Object.freeze({
   top: point(0, -1),
   right: point(1, 0),
@@ -13,6 +29,7 @@ export const sideNormals = Object.freeze({
   left: point(-1, 0),
 });
 
+/** @param {Point2D} a @param {Point2D} b */
 export function unit(a, b) {
   const length = distance(a, b);
   return length > EPS ? point((b.x - a.x) / length, (b.y - a.y) / length) : point(1, 0);
@@ -20,8 +37,11 @@ export function unit(a, b) {
 
 /**
  * 清理折线中的零长度点与共线中间点，保留所有有效拐点。
+ * @param {Point2D[] | null | undefined} rawPoints
+ * @returns {Point2D[]}
  */
 export function simplifyOrthogonal(rawPoints) {
+  /** @type {Point2D[]} */
   const cleaned = [];
   for (const pt of rawPoints ?? []) {
     if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) continue;
@@ -32,7 +52,7 @@ export function simplifyOrthogonal(rawPoints) {
   if (cleaned.length <= 2) return cleaned;
   const out = [cleaned[0]];
   for (let i = 1; i < cleaned.length - 1; i++) {
-    const prev = out.at(-1);
+    const prev = /** @type {Point2D} */ (out.at(-1));
     const curr = cleaned[i];
     const next = cleaned[i + 1];
     const dx1 = curr.x - prev.x, dy1 = curr.y - prev.y;
@@ -43,14 +63,18 @@ export function simplifyOrthogonal(rawPoints) {
     if (Math.abs(cross) < 1e-2 && dot > 0) continue;
     out.push(curr);
   }
-  const last = cleaned.at(-1);
-  if (distance(out.at(-1), last) >= EPS || out.length === 1) out.push(last);
+  const last = /** @type {Point2D} */ (cleaned.at(-1));
+  if (distance(/** @type {Point2D} */ (out.at(-1)), last) >= EPS || out.length === 1) out.push(last);
   return out;
 }
 
 /**
  * 将正交折线转为带自适应圆角的几何基元与 SVG 路径。
  * 每个拐角的圆角半径按相邻直线段可用长度自动封顶，避免窄缝内打结变形。
+ * @param {Point2D[] | null | undefined} rawPoints
+ * @param {number} [maxRadius]
+ * @param {{ fallbackDirection?: Point2D }} [options]
+ * @returns {RoundedRoute}
  */
 export function buildRoundedOrthogonal(rawPoints, maxRadius = 24, { fallbackDirection = point(1, 0) } = {}) {
   const polyline = simplifyOrthogonal(rawPoints);
@@ -82,13 +106,16 @@ export function buildRoundedOrthogonal(rawPoints, maxRadius = 24, { fallbackDire
   }
 
   const segCount = polyline.length - 1;
+  /** @type {number[]} */
   const segLengths = [];
   for (let i = 0; i < segCount; i++) {
     segLengths.push(distance(polyline[i], polyline[i + 1]));
   }
 
   // 每段对相邻拐点的最大可用贡献：两端皆为拐点时各占一半，首尾段保留至少 2px 直段确保端口切线垂直。
+  /** @type {number[]} */
   const radii = new Array(polyline.length).fill(0);
+  /** @type {RouteCorner[]} */
   const corners = [];
   for (let i = 1; i < polyline.length - 1; i++) {
     const prev = polyline[i - 1], curr = polyline[i], next = polyline[i + 1];
@@ -105,11 +132,13 @@ export function buildRoundedOrthogonal(rawPoints, maxRadius = 24, { fallbackDire
     }
   }
 
+  /** @type {RoutePrimitive[]} */
   const primitives = [];
   let cursor = polyline[0];
   let totalLength = 0;
   let path = `M ${cursor.x} ${cursor.y}`;
 
+  /** @param {Point2D} to */
   const pushLine = to => {
     const len = distance(cursor, to);
     if (len < EPS) return;
@@ -165,10 +194,11 @@ export function buildRoundedOrthogonal(rawPoints, maxRadius = 24, { fallbackDire
     cursor = arcEnd;
   }
 
-  pushLine(polyline.at(-1));
+  const lastPt = /** @type {Point2D} */ (polyline.at(-1));
+  pushLine(lastPt);
 
-  const lastSegStart = polyline.at(-2);
-  const lastSegEnd = polyline.at(-1);
+  const lastSegStart = /** @type {Point2D} */ (polyline.at(-2));
+  const lastSegEnd = lastPt;
   const direction = distance(lastSegStart, lastSegEnd) > EPS
     ? unit(lastSegStart, lastSegEnd)
     : fallbackDirection;
@@ -179,7 +209,7 @@ export function buildRoundedOrthogonal(rawPoints, maxRadius = 24, { fallbackDire
     corners,
     polyline,
     start: polyline[0],
-    end: polyline.at(-1),
+    end: lastPt,
     length: totalLength,
     direction,
   };
@@ -187,10 +217,13 @@ export function buildRoundedOrthogonal(rawPoints, maxRadius = 24, { fallbackDire
 
 /**
  * 沿正交圆角路径精确求指定弧长处的坐标点。
+ * @param {RoundedRoute | null | undefined} route
+ * @param {number} targetDist
+ * @returns {Point2D}
  */
 export function pointAtLength(route, targetDist) {
   const primitives = route?.primitives;
-  if (!primitives?.length) return route?.start ?? point(0, 0);
+  if (!route || !primitives?.length) return route?.start ?? point(0, 0);
   const s = clampValue(targetDist, 0, route.length);
   for (const prim of primitives) {
     if (s <= prim.endDist + EPS || prim === primitives.at(-1)) {
@@ -214,10 +247,12 @@ export function pointAtLength(route, targetDist) {
 
 /**
  * 将任意世界坐标点正交投影到整条路径上，返回最近点与归一化弧长比例 t ∈ [0, 1]。
+ * @param {RoundedRoute | null | undefined} route
+ * @param {Point2D | null | undefined} target
  */
 export function projectPointOntoRoute(route, target) {
   const primitives = route?.primitives;
-  if (!primitives?.length || !target) {
+  if (!route || !primitives?.length || !target) {
     const fallback = route?.start ?? point(0, 0);
     return { t: 0, distAlong: 0, point: fallback, distance: target ? distance(fallback, target) : 0 };
   }
@@ -277,9 +312,12 @@ export function projectPointOntoRoute(route, target) {
 
 /**
  * 按步长采样整条路径的几何点，供避障检验与测试使用。
+ * @param {RoundedRoute | null | undefined} route
+ * @param {number} [step]
+ * @returns {Point2D[]}
  */
 export function sampleRoutePoints(route, step = 6) {
-  if (!route?.primitives?.length) return route?.start ? [route.start] : [];
+  if (!route || !route.primitives?.length) return route?.start ? [route.start] : [];
   const pts = [route.start];
   for (const prim of route.primitives) {
     const count = Math.max(2, Math.ceil(prim.length / step));
@@ -302,6 +340,11 @@ export function sampleRoutePoints(route, step = 6) {
   return pts;
 }
 
+/**
+ * @param {Point2D} end
+ * @param {Point2D} direction
+ * @param {number} size
+ */
 export function arrowPathOf(end, direction, size) {
   const back = offset(end, direction, -size * 1.8);
   const normal = point(direction.y, -direction.x);
@@ -317,6 +360,8 @@ const LABEL_SCAN_STEP = 10;
 
 /**
  * 判断候选标签包围盒是否侵入任一拐角圆弧区域。
+ * @param {Box2D} box
+ * @param {RouteCorner[] | null | undefined} corners
  */
 export function boxNearCorner(box, corners) {
   for (const { corner, radius } of corners ?? []) {
@@ -338,13 +383,17 @@ export function boxNearCorner(box, corners) {
  * - 先识别所有正交直线段，扣除两端拐角圆弧与端点安全边距，筛选出可完整容纳标签的安全直线段；
  * - 在所有安全直线段中按离入口画板（dist = 0）由近及远排序，每段内优先取靠近起点一侧的安全位置；
  * - 仅在所有安全直线段均放不下或受阻时，回退至次优直线段与全路径扫描兜底。
+ * @param {RoundedRoute | null | undefined} route
+ * @param {{ collisionWidth?: number, height?: number }} [options]
  */
 export function buildLabelDistanceCandidates(route, { collisionWidth = 0, height = 0 } = {}) {
   const total = route?.length ?? 0;
   if (total <= EPS) return { preferred: [0], fallback: [0] };
 
   const primitives = route?.primitives ?? [];
+  /** @type {{ prim: LinePrimitive, safeStart: number, safeEnd: number, usable: number }[]} */
   const safeSegments = [];
+  /** @type {{ prim: LinePrimitive, safeStart: number, safeEnd: number, usable: number }[]} */
   const unsafeSegments = [];
 
   for (let i = 0; i < primitives.length; i++) {
@@ -369,9 +418,9 @@ export function buildLabelDistanceCandidates(route, { collisionWidth = 0, height
   }
 
   // 安全直线段按离入口画板（dist = 0）由近及远排序
-  safeSegments.sort((a, b) => a.prim.startDist - b.prim.startDist);
+  safeSegments.sort((/** @type {any} */ a, /** @type {any} */ b) => a.prim.startDist - b.prim.startDist);
   // 兜底直线段优先余量最接近可容纳者，余量相近时优先离起点更近者
-  unsafeSegments.sort((a, b) => {
+  unsafeSegments.sort((/** @type {any} */ a, /** @type {any} */ b) => {
     const diff = b.usable - a.usable;
     return Math.abs(diff) > EPS ? diff : a.prim.startDist - b.prim.startDist;
   });

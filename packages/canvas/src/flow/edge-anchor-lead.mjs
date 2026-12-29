@@ -1,3 +1,4 @@
+// @ts-check
 import {
   buildRoundedOrthogonal,
   clampValue,
@@ -8,9 +9,14 @@ import {
 
 const LEAD_CORNER_RADIUS = 14;
 export const ANCHOR_SIDES = ['top', 'right', 'bottom', 'left'];
+/** @type {Record<string, string>} */
 export const OPPOSITE_SIDE = { top: 'bottom', bottom: 'top', left: 'right', right: 'left' };
 export const anchorSideThreshold = 100;
 
+/**
+ * @param {any} board
+ * @param {any} measurement
+ */
 export function boardElementRect(board, measurement) {
   if (!board || !measurement || measurement.status !== 'resolved' || !measurement.rect || !measurement.viewport) return null;
   const { rect, viewport } = measurement;
@@ -31,6 +37,10 @@ export function boardElementRect(board, measurement) {
   };
 }
 
+/**
+ * @param {{ left: number, right: number, top: number, bottom: number }} rect
+ * @param {string} side
+ */
 export function elementSideMidpoint(rect, side) {
   const cx = (rect.left + rect.right) / 2, cy = (rect.top + rect.bottom) / 2;
   if (side === 'top') return point(cx, rect.top);
@@ -42,6 +52,7 @@ export function elementSideMidpoint(rect, side) {
 /**
  * 构造源画板内从页面元素外缘中点到画板出口边缘的正交大圆角引线。
  * 全程横平竖直、不穿过元素本体、垂直于元素边出发并垂直于画板出口边穿出。
+ * @param {{ elemRect: any, side: string, portY?: number | null, portX?: number | null, exitSide?: string | null, board: any, back?: boolean }} params
  */
 export function buildAnchorLead({ elemRect, side, portY, portX, exitSide, board, back }) {
   const resolvedExit = exitSide ?? (back ? 'left' : 'right');
@@ -143,7 +154,7 @@ export function buildAnchorLead({ elemRect, side, portY, portX, exitSide, board,
     }
   }
 
-  const clamped = pts.map(p => point(roundCoord(clampValue(p.x, 0, board.w)), roundCoord(clampValue(p.y, 0, board.h))));
+  const clamped = pts.map((/** @type {any} */ p) => point(roundCoord(clampValue(p.x, 0, board.w)), roundCoord(clampValue(p.y, 0, board.h))));
   const geom = buildRoundedOrthogonal(clamped, LEAD_CORNER_RADIUS, { fallbackDirection: exitDir });
   return {
     side,
@@ -159,6 +170,9 @@ export function buildAnchorLead({ elemRect, side, portY, portX, exitSide, board,
   };
 }
 
+/**
+ * @param {{ elemRect: any, board: any, target: any, preferredSide?: string, back?: boolean, exitSide?: string, threshold?: number }} params
+ */
 export function chooseAnchorSide({ elemRect, board, target, preferredSide, back, exitSide, threshold = anchorSideThreshold }) {
   const resolvedExit = exitSide ?? (back ? 'left' : 'right');
   const ex = board.x + (elemRect.left + elemRect.right) / 2;
@@ -169,13 +183,13 @@ export function chooseAnchorSide({ elemRect, board, target, preferredSide, back,
     ? resolvedExit
     : (Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? 'right' : 'left') : (dy >= 0 ? 'bottom' : 'top'));
 
-  const candidates = ANCHOR_SIDES.map(side => ({
+  const candidates = ANCHOR_SIDES.map((/** @type {any} */ side) => ({
     side,
     lead: buildAnchorLead({ elemRect, side, board, back, exitSide: resolvedExit }),
   }));
 
   // 严格按「转弯最少优先」排序：转弯数 -> 与出口侧一致 -> 朝向目标 -> 引线长度
-  const sorted = [...candidates].sort((a, b) => {
+  const sorted = [...candidates].sort((/** @type {any} */ a, /** @type {any} */ b) => {
     const bendDiff = a.lead.corners.length - b.lead.corners.length;
     if (bendDiff !== 0) return bendDiff;
     const aExit = a.side === resolvedExit ? 0 : 1;
@@ -189,12 +203,14 @@ export function chooseAnchorSide({ elemRect, board, target, preferredSide, back,
 
   const best = sorted[0];
   let chosen = best;
-  if (ANCHOR_SIDES.includes(preferredSide)) {
-    const pref = candidates.find(item => item.side === preferredSide);
-    const extraBends = pref.lead.corners.length - best.lead.corners.length;
-    // 仅当显式 preferredSide 不会比最优侧多出 >= 2 个折返弯且不与出口侧 180° 反向时才尊重
-    if (pref && extraBends < 2 && preferredSide !== OPPOSITE_SIDE[resolvedExit]) {
-      chosen = pref;
+  if (preferredSide && ANCHOR_SIDES.includes(preferredSide)) {
+    const pref = candidates.find((/** @type {any} */ item) => item.side === preferredSide);
+    if (pref) {
+      const extraBends = pref.lead.corners.length - best.lead.corners.length;
+      // 仅当显式 preferredSide 不会比最优侧多出 >= 2 个折返弯且不与出口侧 180° 反向时才尊重
+      if (extraBends < 2 && preferredSide !== OPPOSITE_SIDE[resolvedExit]) {
+        chosen = pref;
+      }
     }
   }
   void threshold;
@@ -204,6 +220,10 @@ export function chooseAnchorSide({ elemRect, board, target, preferredSide, back,
 const PORT_SPACING = 24;
 const MIN_PORT_SPACING = 16;
 
+/**
+ * @param {any} board
+ * @param {boolean} verticalEdge
+ */
 export function edgeSafeSpan(board, verticalEdge) {
   const pad = verticalEdge ? Math.min(20, board.h * 0.1) : Math.min(24, board.w * 0.12);
   return {
@@ -212,12 +232,20 @@ export function edgeSafeSpan(board, verticalEdge) {
   };
 }
 
+/**
+ * @param {any} resolvedAnchors
+ * @param {string} id
+ */
 export function lookupAnchorFrom(resolvedAnchors, id) {
   if (!resolvedAnchors) return undefined;
   return resolvedAnchors instanceof Map ? resolvedAnchors.get(id) : resolvedAnchors[id];
 }
 
+/**
+ * @param {any[]} edges
+ */
 export function buildPairDirections(edges) {
+  /** @type {Map<string, Set<string>>} */
   const pairDirections = new Map();
   for (let i = 0; i < edges.length; i++) {
     const edge = edges[i];
@@ -233,11 +261,17 @@ export function buildPairDirections(edges) {
   return pairDirections;
 }
 
+/**
+ * @param {any[]} entries
+ * @param {number} minPos
+ * @param {number} maxPos
+ * @param {number} [spacing]
+ */
 function spreadPortsAlongSpan(entries, minPos, maxPos, spacing = PORT_SPACING) {
   if (entries.length <= 1) return;
   const span = Math.max(0, maxPos - minPos);
   const gap = Math.min(spacing, Math.max(MIN_PORT_SPACING, span / Math.max(1, entries.length)));
-  entries.sort((a, b) => (a.desired - b.desired) || (a.sortKey - b.sortKey) || a.id.localeCompare(b.id));
+  entries.sort((/** @type {any} */ a, /** @type {any} */ b) => (a.desired - b.desired) || (a.sortKey - b.sortKey) || a.id.localeCompare(b.id));
 
   let conflict = false;
   for (let i = 1; i < entries.length; i++) {
@@ -251,10 +285,10 @@ function spreadPortsAlongSpan(entries, minPos, maxPos, spacing = PORT_SPACING) {
     return;
   }
 
-  const pinnedEntries = entries.filter(e => e.pinned);
+  const pinnedEntries = entries.filter((/** @type {any} */ e) => e.pinned);
   if (pinnedEntries.length > 0 && pinnedEntries.length < entries.length) {
-    const pinnedCoords = pinnedEntries.map(e => clampValue(e.desired, minPos, maxPos));
-    const pinnedWellSpaced = pinnedCoords.every((c, i) => i === 0 || c - pinnedCoords[i - 1] >= gap - 0.5);
+    const pinnedCoords = pinnedEntries.map((/** @type {any} */ e) => clampValue(e.desired, minPos, maxPos));
+    const pinnedWellSpaced = pinnedCoords.every((/** @type {any} */ c, /** @type {any} */ i) => i === 0 || c - pinnedCoords[i - 1] >= gap - 0.5);
     if (pinnedWellSpaced) {
       const taken = [...pinnedCoords];
       for (const entry of entries) {
@@ -270,7 +304,7 @@ function spreadPortsAlongSpan(entries, minPos, maxPos, spacing = PORT_SPACING) {
           for (let step = 0; step <= taken.length + 1; step++) {
             const cand = roundCoord(base + dir * step * gap);
             if (cand < minPos || cand > maxPos) break;
-            if (taken.every(t => Math.abs(cand - t) >= gap - 0.5)) {
+            if (taken.every((/** @type {any} */ t) => Math.abs(cand - t) >= gap - 0.5)) {
               chosen = cand;
               break;
             }
@@ -284,7 +318,7 @@ function spreadPortsAlongSpan(entries, minPos, maxPos, spacing = PORT_SPACING) {
     }
   }
 
-  const mean = entries.reduce((sum, item) => sum + item.desired, 0) / entries.length;
+  const mean = entries.reduce((/** @type {any} */ sum, /** @type {any} */ item) => sum + item.desired, 0) / entries.length;
   const totalSpan = gap * (entries.length - 1);
   const start = clampValue(mean - totalSpan / 2, minPos, Math.max(minPos, maxPos - totalSpan));
   for (let i = 0; i < entries.length; i++) {
@@ -292,6 +326,7 @@ function spreadPortsAlongSpan(entries, minPos, maxPos, spacing = PORT_SPACING) {
   }
 }
 
+/** @param {any[]} bucket */
 export function finalizeBucket(bucket) {
   const { board, verticalEdge } = bucket[0];
   const { minPos, maxPos } = edgeSafeSpan(board, verticalEdge);
@@ -310,8 +345,14 @@ export function finalizeBucket(bucket) {
   }
 }
 
+/**
+ * @param {any[]} endpoints
+ * @param {(item: any) => void} rebuildAnchorLead
+ */
 export function spreadSideBuckets(endpoints, rebuildAnchorLead) {
+  /** @type {Map<string, any[]>} */
   const sideBuckets = new Map();
+  /** @param {any} board @param {string} side @param {any} item @param {boolean} isSource */
   const pushPort = (board, side, item, isSource) => {
     const key = `${board.id}:${side}`;
     let list = sideBuckets.get(key);

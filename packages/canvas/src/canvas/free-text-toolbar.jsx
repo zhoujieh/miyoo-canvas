@@ -1,3 +1,4 @@
+// @ts-check
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Glyph } from '../ui/icons';
 import { DropdownMenu, IconButton, NumberInput } from '../ui/controls';
@@ -15,7 +16,7 @@ const GAP = 8;
 /**
  * 解析字号数字框提交值：有效数字经 clampFontSize 规整；无效或空值回退原字号。
  */
-export function resolveFontSizeCommit(raw, fallback) {
+export function resolveFontSizeCommit(/** @type {any} */ raw, /** @type {any} */ fallback) {
   const base = clampFontSize(fallback);
   if (raw === null || raw === undefined) return base;
   if (typeof raw === 'string') {
@@ -31,20 +32,20 @@ export function resolveFontSizeCommit(raw, fallback) {
  * 选中文本元素时浮在选中框上方的紧凑字号工具条：减/增步进 + 数值输入 + 常用预设。
  * 屏幕坐标定位（不随画布缩放），按元素 DOM 位置每帧跟随，空间不足时翻到下方。
  */
-export function FreeTextToolbar({ area, id, fontSize, hasFixedWidth = false, onChange, onResetAutoWidth }) {
-  const [box, setBox] = useState(null);
+export function FreeTextToolbar(/** @type {any} */ { area, id, fontSize, hasFixedWidth = false, onChange, onResetAutoWidth }) {
+  const [box, setBox] = useState(/** @type {any} */ (null));
   const committedSize = clampFontSize(fontSize);
-  const [optimisticSize, setOptimisticSize] = useState(null);
-  const [draftValue, setDraftValue] = useState(null);
+  const [optimisticSize, setOptimisticSize] = useState(/** @type {any} */ (null));
+  const [draftValue, setDraftValue] = useState(/** @type {any} */ (null));
   const [resetEpoch, setResetEpoch] = useState(0);
   const focusedRef = useRef(false);
-  const inputHostRef = useRef(null);
+  const inputHostRef = useRef(/** @type {any} */ (null));
   const size = optimisticSize ?? committedSize;
 
   useEffect(() => {
     setOptimisticSize(null);
     setDraftValue(null);
-    setResetEpoch(epoch => epoch + 1);
+    setResetEpoch((/** @type {any} */ epoch) => epoch + 1);
   }, [id, committedSize]);
 
   useLayoutEffect(() => {
@@ -61,7 +62,7 @@ export function FreeTextToolbar({ area, id, fontSize, hasFixedWidth = false, onC
           bottom: Math.round(r.bottom - p.top),
           width: Math.round(p.width),
         };
-        setBox(old => (old && old.left === next.left && old.top === next.top &&
+        setBox((/** @type {any} */ old) => (old && old.left === next.left && old.top === next.top &&
           old.bottom === next.bottom && old.width === next.width ? old : next));
       }
       frame = requestAnimationFrame(tick);
@@ -75,38 +76,41 @@ export function FreeTextToolbar({ area, id, fontSize, hasFixedWidth = false, onC
   const above = box.top - TOOLBAR_HEIGHT - GAP;
   const top = above >= GAP ? above : box.bottom + GAP;
   const left = Math.max(GAP, Math.min(box.left, box.width - toolbarWidth - GAP));
-  const keepFocus = event => event.preventDefault();
+  const keepFocus = (/** @type {any} */ event) => event.preventDefault();
 
-  const applyImmediate = nextRaw => {
+  const applyImmediate = (/** @type {any} */ nextRaw) => {
     const next = clampFontSize(nextRaw);
     setDraftValue(null);
     setOptimisticSize(next);
-    setResetEpoch(epoch => epoch + 1);
+    setResetEpoch((/** @type {any} */ epoch) => epoch + 1);
     onChange(next);
   };
 
-  const commitDraft = rawOverride => {
+  const commitDraft = (/** @type {any} */ rawOverride = undefined) => {
     const rawDom = inputHostRef.current?.querySelector?.('input')?.value;
     const source = rawOverride !== undefined ? rawOverride : (rawDom !== undefined ? rawDom : draftValue);
     const next = resolveFontSizeCommit(source, size);
     setDraftValue(null);
     setOptimisticSize(next);
-    setResetEpoch(epoch => epoch + 1);
+    setResetEpoch((/** @type {any} */ epoch) => epoch + 1);
     if (next !== committedSize) onChange(next);
   };
 
+  const AnyIconButton = /** @type {any} */ (IconButton);
+  const AnyNumberInput = /** @type {any} */ (NumberInput);
+  const AnyGlyph = /** @type {any} */ (Glyph);
   return <div className="canvas-free-text-toolbar" data-canvas-controls="" data-testid="free-text-toolbar"
     role="toolbar" aria-label="文字字号" style={{ left, top }}
-    onPointerDown={event => event.stopPropagation()}>
-    <IconButton size="sm" variant="ghost" label="减小字号" data-testid="free-text-size-down"
+    onPointerDown={(/** @type {any} */ event) => event.stopPropagation()}>
+    <AnyIconButton size="sm" variant="ghost" label="减小字号" data-testid="free-text-size-down"
       isDisabled={size <= MIN_FREE_FONT_SIZE} onMouseDown={keepFocus}
-      icon={<Glyph name="Minus" size={14} />} onClick={() => applyImmediate(size - 1)} />
+      icon={<AnyGlyph name="Minus" size={14} />} onClick={() => applyImmediate(size - 1)} />
     <div ref={inputHostRef} className="canvas-free-text-size" data-testid="free-text-size-input">
-      <NumberInput key={`${id}:${resetEpoch}`} size="sm" label="字号" isLabelHidden isIntegerOnly
+      <AnyNumberInput key={`${id}:${resetEpoch}`} size="sm" label="字号" isLabelHidden isIntegerOnly
         value={draftValue ?? size} min={MIN_FREE_FONT_SIZE} max={MAX_FREE_FONT_SIZE}
         step={1} hasNumberSteppers={false}
         onFocus={() => { focusedRef.current = true; }}
-        onChange={value => {
+        onChange={(/** @type {any} */ value) => {
           if (focusedRef.current) setDraftValue(value);
           else applyImmediate(value);
         }}
@@ -115,13 +119,13 @@ export function FreeTextToolbar({ area, id, fontSize, hasFixedWidth = false, onC
           focusedRef.current = false;
           commitDraft();
         }}
-        onKeyDown={event => {
+        onKeyDown={(/** @type {any} */ event) => {
           if (event.key === 'Escape') {
             event.preventDefault();
             event.stopPropagation();
             focusedRef.current = false;
             setDraftValue(null);
-            setResetEpoch(epoch => epoch + 1);
+            setResetEpoch((/** @type {any} */ epoch) => epoch + 1);
             return;
           }
           if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && !event.altKey && !event.ctrlKey && !event.metaKey) {
@@ -132,15 +136,15 @@ export function FreeTextToolbar({ area, id, fontSize, hasFixedWidth = false, onC
           }
         }} />
     </div>
-    <IconButton size="sm" variant="ghost" label="增大字号" data-testid="free-text-size-up"
+    <AnyIconButton size="sm" variant="ghost" label="增大字号" data-testid="free-text-size-up"
       isDisabled={size >= MAX_FREE_FONT_SIZE} onMouseDown={keepFocus}
-      icon={<Glyph name="Plus" size={14} />} onClick={() => applyImmediate(size + 1)} />
+      icon={<AnyGlyph name="Plus" size={14} />} onClick={() => applyImmediate(size + 1)} />
     <DropdownMenu hasChevron={false} placement="below" alignment="end" menuWidth={96}
-      renderTrigger={props => <IconButton {...props} size="sm" variant="ghost" label="常用字号" data-testid="free-text-size-presets"
-        onMouseDown={keepFocus} icon={<Glyph name="ChevronDown" size={14} />} />}
-      items={FREE_FONT_SIZE_PRESETS.map(preset => ({ id: String(preset), label: String(preset), onClick: () => applyImmediate(preset) }))} />
-    {hasFixedWidth && <IconButton size="sm" variant="ghost" label="恢复自动宽" data-testid="free-text-auto-width"
-      onMouseDown={keepFocus} icon={<Glyph name="ArrowLeftRight" size={14} />}
+      renderTrigger={(/** @type {any} */ props) => <AnyIconButton {...props} size="sm" variant="ghost" label="常用字号" data-testid="free-text-size-presets"
+        onMouseDown={keepFocus} icon={<AnyGlyph name="ChevronDown" size={14} />} />}
+      items={FREE_FONT_SIZE_PRESETS.map((/** @type {any} */ preset) => ({ id: String(preset), label: String(preset), onClick: () => applyImmediate(preset) }))} />
+    {hasFixedWidth && <AnyIconButton size="sm" variant="ghost" label="恢复自动宽" data-testid="free-text-auto-width"
+      onMouseDown={keepFocus} icon={<AnyGlyph name="ArrowLeftRight" size={14} />}
       onClick={() => onResetAutoWidth?.()} />}
   </div>;
 }

@@ -1,15 +1,32 @@
+// @ts-check
 import React, { useEffect, useRef, useState } from 'react';
-import { DropdownMenu, IconButton, Tab, TabList, Tooltip } from '../ui/controls';
-import { Glyph, MorphGlyph } from '../ui/icons';
+import { DropdownMenu, IconButton as RawIconButton, Tab, TabList, Tooltip } from '../ui/controls';
+import { Glyph as RawGlyph, MorphGlyph as RawMorphGlyph } from '../ui/icons';
 import { RIGHT_MIN_WIDTH } from './workspace-layout-model.mjs';
 
+const IconButton = /** @type {import('react').ComponentType<any>} */ (RawIconButton);
+const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
+const MorphGlyph = /** @type {import('react').ComponentType<any>} */ (RawMorphGlyph);
+
 /**
- * 上块右栏统一多标签弹性分屏容器：
- * - 复用 @astryxdesign/core TabList / Tab；
- * - 标签条末尾带 `+` 号按需多开已注册扩展 Tab；
- * - 支持一键「分屏 ↔ 铺满中右区全屏」（全屏时左栏常驻）；
- * - 所有已打开 Tab 保活渲染（hidden 切换，不卸载不重载）；
- * - 左侧 1px 细竖分割线 + 隐形拖拽调宽热区，hover 亮细指示线。
+ * 上块右栏统一多标签弹性分屏容器
+ * @param {{
+ *   tabs?: any[],
+ *   activeTabId?: string | null,
+ *   fullscreen?: boolean,
+ *   collapsed?: boolean,
+ *   width?: number,
+ *   maxWidth?: number,
+ *   registry?: any,
+ *   addableItems?: any[],
+ *   onActivateTab?: ((tabId: string) => void) | null,
+ *   onCloseTab?: ((tabId: string) => void) | null,
+ *   onOpenTab?: ((kind: string) => void) | null,
+ *   onToggleCollapsed?: (() => void) | null,
+ *   onToggleFullscreen?: (() => void) | null,
+ *   onResizeWidth?: ((width: number) => void) | null,
+ *   renderTabContent?: ((tab: any, state: { active: boolean }) => any) | null,
+ * }} props
  */
 export function WorkspaceRightPane({
   tabs = [],
@@ -29,6 +46,7 @@ export function WorkspaceRightPane({
   renderTabContent,
 }) {
   const [resizing, setResizing] = useState(false);
+  /** @type {import('react').MutableRefObject<{ startX: number, startWidth: number, minWidth: number, maxWidth: number } | null>} */
   const dragRef = useRef(null);
   const lastExpandedWidthRef = useRef(width > 0 ? width : 340);
 
@@ -38,6 +56,7 @@ export function WorkspaceRightPane({
 
   useEffect(() => {
     if (!resizing) return undefined;
+    /** @param {PointerEvent} event */
     function onMove(event) {
       if (!dragRef.current) return;
       const delta = dragRef.current.startX - event.clientX;
@@ -89,7 +108,7 @@ export function WorkspaceRightPane({
       data-testid="workspace-right-pane"
       aria-hidden={collapsed || undefined}
       inert={collapsed || undefined}
-      style={{ '--workspace-right-width': `${stableWidth}px` }}
+      style={/** @type {import('react').CSSProperties} */ ({ '--workspace-right-width': `${stableWidth}px` })}
     >
       {!fullscreen && (
         <div

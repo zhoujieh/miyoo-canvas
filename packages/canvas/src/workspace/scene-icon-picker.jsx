@@ -1,12 +1,21 @@
+// @ts-check
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Glyph, preloadLucideIcons, useLucideIcons } from '../ui/icons';
-import { Button, HStack, Popover, Text, TextInput, VStack } from '../ui/controls';
+import { disposeQuietly } from '@miyoo/schema/errors';
+import { Glyph as RawGlyph, preloadLucideIcons, useLucideIcons } from '../ui/icons';
+import { Button as RawButton, HStack, Popover as RawPopover, Text as RawText, TextInput as RawTextInput, VStack } from '../ui/controls';
 import { buildFullSceneIconCatalog, filterSceneIcons } from './scene-nav-icons.mjs';
+
+const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
+const Button = /** @type {import('react').ComponentType<any>} */ (RawButton);
+const Popover = /** @type {import('react').ComponentType<any>} */ (RawPopover);
+const Text = /** @type {import('react').ComponentType<any>} */ (RawText);
+const TextInput = /** @type {import('react').ComponentType<any>} */ (RawTextInput);
 
 const INITIAL_ICON_BATCH = 96;
 const ICON_BATCH_STEP = 72;
 const SCROLL_PREFETCH_THRESHOLD = 280;
 
+/** @param {any} event */
 function stopRowEvent(event) {
   event.stopPropagation();
 }
@@ -14,6 +23,17 @@ function stopRowEvent(event) {
 /**
  * 左侧场景菜单图标选择浮层（复用全局毛玻璃 Popover 材质，全量 Lucide 图标懒加载与滚动预加载）。
  * AI 工作态下原位保留左侧场景图标不替换（工作态指示由行右侧 `.bm-item-status` 承载），且保持 Popover 挂载不闪退。
+ * @param {{
+ *   sceneId: string,
+ *   sceneTitle: string,
+ *   currentIcon: string,
+ *   hasCustomIcon?: boolean,
+ *   disabled?: boolean,
+ *   working?: boolean,
+ *   workingColor?: string | null,
+ *   workingTitle?: string | null,
+ *   onSelect?: ((iconName: string | null) => void) | null,
+ * }} props
  */
 export function SceneIconPicker({
   sceneId,
@@ -29,6 +49,7 @@ export function SceneIconPicker({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [visibleCount, setVisibleCount] = useState(INITIAL_ICON_BATCH);
+  /** @type {import('react').MutableRefObject<HTMLDivElement | null>} */
   const gridRef = useRef(null);
   const lucide = useLucideIcons();
 
@@ -43,22 +64,24 @@ export function SceneIconPicker({
 
   useEffect(() => {
     if (open && !lucide.loaded) {
-      void preloadLucideIcons().catch(() => {});
+      void disposeQuietly(preloadLucideIcons());
     }
   }, [open, lucide.loaded]);
 
   function handlePrefetch() {
     if (!disabled && !lucide.loaded) {
-      void preloadLucideIcons().catch(() => {});
+      void disposeQuietly(preloadLucideIcons());
     }
   }
 
+  /** @param {boolean} nextOpen */
   function handleOpenChange(nextOpen) {
     setOpen(nextOpen);
     if (nextOpen) handlePrefetch();
     else setQuery('');
   }
 
+  /** @param {any} event */
   function handleGridScroll(event) {
     if (visibleCount >= filtered.length) return;
     const { scrollTop, scrollHeight, clientHeight } = event.currentTarget;
@@ -67,6 +90,7 @@ export function SceneIconPicker({
     }
   }
 
+  /** @param {string | null} iconName */
   function pick(iconName) {
     setOpen(false);
     setQuery('');

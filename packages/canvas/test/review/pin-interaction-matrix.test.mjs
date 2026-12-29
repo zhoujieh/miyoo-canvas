@@ -627,7 +627,7 @@ test('[业务] #130Z 返修回归：FREE_CANVAS_PARKED 展开抑制、发送后�
               export const useMemo = (...a) => g().useMemo(...a); export const useCallback = (...a) => g().useCallback(...a);
               export const useEffect = (...a) => g().useEffect(...a); export const useLayoutEffect = (...a) => g().useLayoutEffect(...a);
               export const useInsertionEffect = (...a) => g().useEffect(...a); export const useSyncExternalStore = (...a) => g().useSyncExternalStore(...a);
-              export const useReducer = (_r, init) => g().useState(init); export const useTransition = () => [false, fn => fn()];
+              export const useReducer = (r, initArg, init) => { const [s, setS] = g().useState(() => (typeof init === 'function' ? init(initArg) : initArg)); return [s, a => setS(prev => r(prev, a))]; }; export const useTransition = () => [false, fn => fn()];
               export const startTransition = fn => fn(); export const useOptimistic = v => [v, () => {}];
               export const useImperativeHandle = () => {}; export const useDeferredValue = v => v; export const useDebugValue = () => {};
               export const use = ctx => ctx?._currentValue; export const useId = () => ':r0:';

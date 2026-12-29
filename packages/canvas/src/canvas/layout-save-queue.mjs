@@ -1,3 +1,5 @@
+// @ts-check
+import { disposeQuietly } from '@miyoo/schema/errors';
 // 布局乐观保存队列（纯逻辑，可脱离 React 测试）。
 //
 // - 请求按入队顺序串行发送，界面在入队时即乐观生效（onOptimistic），结算后释放（onSettled）。
@@ -7,13 +9,13 @@
 
 // 基线三态：undefined = 未知（放行）；null = 节点应当不存在（自动排布画板首次拖动、撤销到「删除节点」）；对象 = 字段应相等。
 // null 必须要求最新布局里该节点仍不存在（或不含 x/y），外部已建出该节点就按冲突处理。
-const sameFields = (expected, actual) => {
+const sameFields = (/** @type {any} */ expected, /** @type {any} */ actual) => {
   if (expected === undefined) return true;
   if (expected === null) return !actual || (actual.x === undefined && actual.y === undefined);
-  return Object.entries(expected).every(([key, value]) => actual?.[key] === value);
+  return Object.entries(expected).every((/** @type {any} */ [key, value]) => actual?.[key] === value);
 };
 
-const mergeNode = (base, value) => {
+const mergeNode = (/** @type {any} */ base, /** @type {any} */ value) => {
   const merged = { ...base, ...value };
   for (const key of Object.keys(merged)) if (merged[key] === null) delete merged[key];
   return merged;
@@ -31,18 +33,18 @@ export const voidedResult = () => ({
   diagnostics: [{ level: 'error', message: '前一次保存失败，同一对象的后续修改已一并取消' }],
 });
 
-export function createLayoutSaveQueue({ send, getLatestEtag, getLayoutNodes, onOptimistic, onSettled }) {
+export function createLayoutSaveQueue(/** @type {any} */ { send, getLatestEtag, getLayoutNodes, onOptimistic, onSettled }) {
   let tail = Promise.resolve();
   let sequence = 0;
   const expected = new Map();
   const pendingById = new Map();
   const queued = new Set();
 
-  function voidFollowers(ids) {
-    for (const item of queued) if (item.ids.some(id => ids.includes(id))) item.voided = true;
+  function voidFollowers(/** @type {any} */ ids) {
+    for (const item of queued) if (item.ids.some((/** @type {any} */ id) => ids.includes(id))) item.voided = true;
   }
 
-  function enqueue({ nodes, etag, baseline = {} }) {
+  function enqueue(/** @type {any} */ { nodes, etag, baseline = {} }) {
     const item = { token: ++sequence, ids: Object.keys(nodes ?? {}), voided: false };
     for (const id of item.ids) {
       if (!(pendingById.get(id) > 0)) expected.set(id, Object.hasOwn(baseline, id) ? baseline[id] : undefined);
@@ -60,7 +62,7 @@ export function createLayoutSaveQueue({ send, getLatestEtag, getLayoutNodes, onO
         const latest = getLatestEtag();
         if (latest !== undefined && etag !== latest) {
           const real = getLayoutNodes() ?? {};
-          if (!item.ids.every(id => sameFields(expected.get(id), real[id]))) return conflictResult();
+          if (!item.ids.every((/** @type {any} */ id) => sameFields(expected.get(id), real[id]))) return conflictResult();
           useEtag = latest;
         }
         const result = await send({ nodes }, useEtag);
@@ -78,7 +80,7 @@ export function createLayoutSaveQueue({ send, getLatestEtag, getLayoutNodes, onO
       }
     };
     const request = tail.then(run, run);
-    tail = request.catch(() => {});
+    tail = Promise.resolve(disposeQuietly(request));
     return request;
   }
 

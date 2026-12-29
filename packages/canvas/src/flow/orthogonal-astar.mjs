@@ -1,3 +1,4 @@
+// @ts-check
 import {
   createSpatialGridIndex,
   queryAabb,
@@ -12,7 +13,7 @@ export const TOP_CORRIDOR_MARGIN = 52;
 export const LANE_SPACING = 22;
 export const TURN_PENALTY = 64;
 
-export function boardBounds({ x, y, w, h }, margin = 0, heading = TITLE_BAND) {
+export function boardBounds(/** @type {any} */ { x, y, w, h }, margin = 0, /** @type {any} */ heading = TITLE_BAND) {
   return {
     left: x - margin,
     right: x + w + margin,
@@ -21,7 +22,7 @@ export function boardBounds({ x, y, w, h }, margin = 0, heading = TITLE_BAND) {
   };
 }
 
-export function segmentHitsBox(a, b, box) {
+export function segmentHitsBox(/** @type {any} */ a, /** @type {any} */ b, /** @type {any} */ box) {
   let enter = 0;
   let exit = 1;
   const dx = b.x - a.x;
@@ -45,14 +46,14 @@ export function segmentHitsBox(a, b, box) {
   return enter < exit - 1e-6;
 }
 
-export function segmentHitsBoxes(a, b, boxes) {
+export function segmentHitsBoxes(/** @type {any} */ a, /** @type {any} */ b, /** @type {any} */ boxes) {
   for (let i = 0; i < boxes.length; i++) {
     if (segmentHitsBox(a, b, boxes[i])) return true;
   }
   return false;
 }
 
-export function boardBoundsOf(board, margin = 0, heading = TITLE_BAND) {
+export function boardBoundsOf(/** @type {any} */ board, margin = 0, /** @type {any} */ heading = TITLE_BAND) {
   return {
     minX: board.x - margin,
     minY: board.y - heading - margin,
@@ -61,14 +62,14 @@ export function boardBoundsOf(board, margin = 0, heading = TITLE_BAND) {
   };
 }
 
-export function createBoardSpatialIndex(boards, { heading = TITLE_BAND, cellSize = 512 } = {}) {
+export function createBoardSpatialIndex(/** @type {any} */ boards, /** @type {any} */ { heading = TITLE_BAND, cellSize = 512 } = {}) {
   return createSpatialGridIndex(boards, {
     cellSize,
-    getBounds: board => boardBoundsOf(board, 0, heading),
+    getBounds: (/** @type {any} */ board) => boardBoundsOf(board, 0, heading),
   });
 }
 
-export function segmentHitsSpatialIndex(index, a, b, margin = DEFAULT_CLEARANCE, excludeIds = null) {
+export function segmentHitsSpatialIndex(/** @type {any} */ index, /** @type {any} */ a, /** @type {any} */ b, /** @type {any} */ margin = DEFAULT_CLEARANCE, /** @type {any} */ excludeIds = null) {
   const hits = querySegmentCorridor(index, a, b, {
     padding: margin,
     strict: true,
@@ -77,7 +78,7 @@ export function segmentHitsSpatialIndex(index, a, b, margin = DEFAULT_CLEARANCE,
   return hits.length > 0;
 }
 
-export function firstSegmentHitInSpatialIndex(index, a, b, margin = DEFAULT_CLEARANCE, excludeIds = null) {
+export function firstSegmentHitInSpatialIndex(/** @type {any} */ index, /** @type {any} */ a, /** @type {any} */ b, /** @type {any} */ margin = DEFAULT_CLEARANCE, /** @type {any} */ excludeIds = null) {
   const hits = querySegmentCorridor(index, a, b, {
     padding: margin,
     strict: true,
@@ -86,7 +87,7 @@ export function firstSegmentHitInSpatialIndex(index, a, b, margin = DEFAULT_CLEA
   return hits.length > 0 ? hits[0] : null;
 }
 
-export function polylineHitsSpatialIndex(index, pts, margin = DEFAULT_CLEARANCE, {
+export function polylineHitsSpatialIndex(/** @type {any} */ index, /** @type {any} */ pts, /** @type {any} */ margin = DEFAULT_CLEARANCE, /** @type {any} */ {
   excludeIds = null,
   skipFirstId = null,
   skipLastId = null,
@@ -109,6 +110,7 @@ export function polylineHitsSpatialIndex(index, pts, margin = DEFAULT_CLEARANCE,
  */
 export class BinaryMinHeap {
   constructor() {
+    /** @type {any[]} */
     this._items = [];
   }
 
@@ -116,7 +118,7 @@ export class BinaryMinHeap {
     return this._items.length;
   }
 
-  push(item) {
+  push(/** @type {any} */ item) {
     const items = this._items;
     items.push(item);
     let idx = items.length - 1;
@@ -156,7 +158,7 @@ export class BinaryMinHeap {
   }
 }
 
-function searchHananGrid(start, end, exit, entry, sourceDir, targetDir, localBoxes, localIndex, margin) {
+function searchHananGrid(/** @type {any} */ start, /** @type {any} */ end, /** @type {any} */ exit, /** @type {any} */ entry, /** @type {any} */ sourceDir, /** @type {any} */ targetDir, /** @type {any} */ localBoxes, /** @type {any} */ localIndex, /** @type {any} */ margin) {
   const xsSet = new Set([roundCoord(exit.x), roundCoord(entry.x), roundCoord((exit.x + entry.x) / 2)]);
   const ysSet = new Set([roundCoord(exit.y), roundCoord(entry.y), roundCoord((exit.y + entry.y) / 2)]);
   for (let i = 0; i < localBoxes.length; i++) {
@@ -166,8 +168,8 @@ function searchHananGrid(start, end, exit, entry, sourceDir, targetDir, localBox
     ysSet.add(roundCoord(box.top - margin));
     ysSet.add(roundCoord(box.bottom + margin));
   }
-  const xs = [...xsSet].sort((a, b) => a - b);
-  const ys = [...ysSet].sort((a, b) => a - b);
+  const xs = [...xsSet].sort((/** @type {any} */ a, /** @type {any} */ b) => a - b);
+  const ys = [...ysSet].sort((/** @type {any} */ a, /** @type {any} */ b) => a - b);
   const yLen = ys.length;
   const rxStart = roundCoord(exit.x);
   const ryStart = roundCoord(exit.y);
@@ -181,7 +183,7 @@ function searchHananGrid(start, end, exit, entry, sourceDir, targetDir, localBox
 
   const startAxis = Math.abs(sourceDir.x) > 0.5 ? 0 : 1;
   const endAxis = Math.abs(targetDir.x) > 0.5 ? 0 : 1;
-  const encode = (ix, iy, axis) => (ix * yLen + iy) * 2 + axis;
+  const encode = (/** @type {any} */ ix, /** @type {any} */ iy, /** @type {any} */ axis) => (ix * yLen + iy) * 2 + axis;
 
   const distArr = new Float64Array(xs.length * yLen * 2);
   distArr.fill(Infinity);
@@ -193,7 +195,7 @@ function searchHananGrid(start, end, exit, entry, sourceDir, targetDir, localBox
   const hOk = new Uint8Array(hCount); // 0=unknown, 1=ok, 2=blocked
   const vOk = new Uint8Array(hCount);
 
-  const canStepH = (ixLeft, iy) => {
+  const canStepH = (/** @type {any} */ ixLeft, /** @type {any} */ iy) => {
     const idx = ixLeft * yLen + iy;
     const state = hOk[idx];
     if (state !== 0) return state === 1;
@@ -207,7 +209,7 @@ function searchHananGrid(start, end, exit, entry, sourceDir, targetDir, localBox
     return !blocked;
   };
 
-  const canStepV = (ix, iyTop) => {
+  const canStepV = (/** @type {any} */ ix, /** @type {any} */ iyTop) => {
     const idx = ix * yLen + iyTop;
     const state = vOk[idx];
     if (state !== 0) return state === 1;
@@ -221,7 +223,7 @@ function searchHananGrid(start, end, exit, entry, sourceDir, targetDir, localBox
     return !blocked;
   };
 
-  const pushState = (ix, iy, axis, g) => {
+  const pushState = (/** @type {any} */ ix, /** @type {any} */ iy, /** @type {any} */ axis, /** @type {any} */ g) => {
     const key = encode(ix, iy, axis);
     if (g >= distArr[key]) return;
     distArr[key] = g;
@@ -296,7 +298,7 @@ function searchHananGrid(start, end, exit, entry, sourceDir, targetDir, localBox
  * 正交 Hanan 网格 A* 寻路（最小二叉堆 + 空间网格窗口裁剪）。
  * 先在起终点局部走廊窗口内搜索；若受阻则扩窗重试，避免百板/千板场景构造全图网格。
  */
-export function orthogonalAStar(start, end, sourceDir, targetDir, boxesOrIndex, sourceIdOrIdx, targetIdOrIdx, margin, { leadOut = 20 } = {}) {
+export function orthogonalAStar(/** @type {any} */ start, /** @type {any} */ end, /** @type {any} */ sourceDir, /** @type {any} */ targetDir, /** @type {any} */ boxesOrIndex, /** @type {any} */ sourceIdOrIdx, /** @type {any} */ targetIdOrIdx, /** @type {any} */ margin, /** @type {any} */ { leadOut = 20 } = {}) {
   const exit = offset(start, sourceDir, leadOut);
   const entry = offset(end, targetDir, -leadOut);
   const isSpatial = Boolean(boxesOrIndex && boxesOrIndex.cells && boxesOrIndex.entries);
@@ -319,7 +321,7 @@ export function orthogonalAStar(start, end, sourceDir, targetDir, boxesOrIndex, 
         maxX: maxX + pad,
         maxY: maxY + pad,
       });
-      const localBoxes = localBoards.map(b => boardBounds(b, margin));
+      const localBoxes = localBoards.map((/** @type {any} */ b) => boardBounds(b, margin));
       const localIndex = localBoards.length > 16 ? createBoardSpatialIndex(localBoards) : null;
       const found = searchHananGrid(start, end, exit, entry, sourceDir, targetDir, localBoxes, localIndex, margin);
       if (found) return found;
@@ -334,8 +336,8 @@ export function orthogonalAStar(start, end, sourceDir, targetDir, boxesOrIndex, 
   }
   const localIndex = boxes.length > 16
     ? createSpatialGridIndex(
-        boxes.map((box, idx) => ({ id: idx, left: box.left, top: box.top, right: box.right, bottom: box.bottom })),
-        { cellSize: 512, getBounds: b => ({ minX: b.left, minY: b.top, maxX: b.right, maxY: b.bottom }) },
+        boxes.map((/** @type {any} */ box, /** @type {any} */ idx) => ({ id: idx, left: box.left, top: box.top, right: box.right, bottom: box.bottom })),
+        { cellSize: 512, getBounds: (/** @type {any} */ b) => ({ minX: b.left, minY: b.top, maxX: b.right, maxY: b.bottom }) },
       )
     : null;
   return searchHananGrid(start, end, exit, entry, sourceDir, targetDir, boxes, localIndex, 0);
@@ -344,7 +346,7 @@ export function orthogonalAStar(start, end, sourceDir, targetDir, boxesOrIndex, 
 /**
  * 在画板左/右侧外找一条垂直爬升/下探间隙 X，保证垂直段严格落在画板及相邻障碍之外。
  */
-export function findSideGapX(board, side, yA, yB, ctx, margin = DEFAULT_CLEARANCE) {
+export function findSideGapX(/** @type {any} */ board, /** @type {any} */ side, /** @type {any} */ yA, /** @type {any} */ yB, /** @type {any} */ ctx, /** @type {any} */ margin = DEFAULT_CLEARANCE) {
   if (side !== 'left' && side !== 'right') return null;
   const minY = Math.min(yA, yB) - margin;
   const maxY = Math.max(yA, yB) + margin;
@@ -386,7 +388,7 @@ export function findSideGapX(board, side, yA, yB, ctx, margin = DEFAULT_CLEARANC
  * 评估跨画板上方与下方空旷走廊的基准 Y 及无碰撞状态（基于空间网格局部查询）。
  * 顶部走廊 Y 严格高于所有跨越画板的 `board.y - TITLE_BAND - TOP_CORRIDOR_MARGIN`。
  */
-export function evaluateHorizontalCorridors(source, target, ctx, { x1 = null, x2 = null, elemRect = null } = {}) {
+export function evaluateHorizontalCorridors(/** @type {any} */ source, /** @type {any} */ target, /** @type {any} */ ctx, /** @type {any} */ { x1 = null, x2 = null, elemRect = null } = {}) {
   const sx = x1 ?? (elemRect ? source.x + (elemRect.left + elemRect.right) / 2 : source.x + source.w / 2);
   const tx = x2 ?? (target.x + target.w / 2);
   const minX = Math.min(source.x, target.x, sx, tx);
@@ -409,7 +411,7 @@ export function evaluateHorizontalCorridors(source, target, ctx, { x1 = null, x2
   }
 
   const excludeIds = source.id === target.id ? new Set([source.id]) : new Set([source.id, target.id]);
-  const findClearY = dir => {
+  const findClearY = (/** @type {any} */ dir) => {
     const margin = dir === 'top' ? TOP_CORRIDOR_MARGIN : CORRIDOR_MARGIN;
     let y = dir === 'top' ? minTop - margin : maxBot + margin;
     for (let guard = 0; guard < 12; guard++) {

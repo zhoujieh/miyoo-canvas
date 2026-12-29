@@ -1,3 +1,4 @@
+// @ts-check
 import React, { useEffect, useRef, useState } from 'react';
 import { Glyph } from '../ui/icons';
 import { PanelHeader, PanelShell } from '../ui';
@@ -10,24 +11,24 @@ export const DEFAULT_MAX_VIDEO_BYTES = 25 * MiB;
 const imageTypes = ['image/png', 'image/jpeg'];
 const videoType = 'video/mp4';
 export const attachmentAccept = [...imageTypes, videoType].join(',');
-const mediaURL = id => projectUrl('/api/annotations/media?id=' + encodeURIComponent(id));
-export const audioMediaUrl = id => mediaURL(id);
-export const attachmentsOf = item => Array.isArray(item?.['x-attachments'])
+const mediaURL = (/** @type {any} */ id) => projectUrl('/api/annotations/media?id=' + encodeURIComponent(id));
+export const audioMediaUrl = (/** @type {any} */ id) => mediaURL(id);
+export const attachmentsOf = (/** @type {any} */ item) => Array.isArray(item?.['x-attachments'])
   ? item['x-attachments'].filter(entry => entry && (entry.kind === 'image' || entry.kind === 'video'))
   : [];
-export const audioAttachmentsOf = item => Array.isArray(item?.['x-attachments'])
+export const audioAttachmentsOf = (/** @type {any} */ item) => Array.isArray(item?.['x-attachments'])
   ? item['x-attachments'].filter(entry => entry && entry.kind === 'audio' && typeof entry.id === 'string')
   : [];
 const empty = { text: '', attachments: [], waiting: 0, error: '' };
 
-export function formatVideoSizeLimit(bytes) {
+export function formatVideoSizeLimit(/** @type {any} */ bytes) {
   if (bytes >= MiB && bytes % MiB === 0) return `${bytes / MiB} MiB`;
   if (bytes >= MiB) return `${(bytes / MiB).toFixed(1).replace(/\.0$/, '')} MiB`;
   if (bytes >= 1024 && bytes % 1024 === 0) return `${bytes / 1024} KiB`;
   return `${bytes} 字节`;
 }
 
-function readImage(file) {
+function readImage(/** @type {any} */ file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result);
@@ -36,7 +37,7 @@ function readImage(file) {
   });
 }
 
-export async function prepareAttachment(file, { maxVideoBytes = DEFAULT_MAX_VIDEO_BYTES } = {}) {
+export async function prepareAttachment(/** @type {any} */ file, /** @type {any} */ { maxVideoBytes = DEFAULT_MAX_VIDEO_BYTES } = {}) {
   const id = safeRandomUUID();
   const mime = file.type;
   const name = file.name.replace(/[\p{Cc}]/gu, '').trim().slice(0, 120);
@@ -58,24 +59,24 @@ export async function prepareAttachment(file, { maxVideoBytes = DEFAULT_MAX_VIDE
     mime, width, height, dataUrl: await readImage(file) };
 }
 
-export function useReplyDrafts(items, { maxVideoBytes } = {}) {
+export function useReplyDrafts(/** @type {any} */ items, /** @type {any} */ { maxVideoBytes } = {}) {
   const queue = useRef(Promise.resolve());
-  const [drafts, setDrafts] = useState(() => new Map());
+  const [drafts, setDrafts] = useState(() => /** @type {Map<any, any>} */ (new Map()));
   const currentItems = useRef(items);
   currentItems.current = items;
   const maxVideoBytesRef = useRef(maxVideoBytes);
   maxVideoBytesRef.current = maxVideoBytes;
 
-  function change(id, update) {
+  function change(/** @type {any} */ id, /** @type {any} */ update) {
     setDrafts(previous => {
-      if (!currentItems.current.some(item => item.id === id)) return previous;
+      if (!currentItems.current.some((/** @type {any} */ item) => item.id === id)) return previous;
       const next = new Map(previous);
       next.set(id, update(previous.get(id) ?? empty));
       return next;
     });
   }
 
-  function reset(id) {
+  function reset(/** @type {any} */ id) {
     setDrafts(previous => {
       if (!previous.has(id)) return previous;
       const next = new Map(previous);
@@ -86,24 +87,24 @@ export function useReplyDrafts(items, { maxVideoBytes } = {}) {
 
   useEffect(() => {
     setDrafts(previous => {
-      if ([...previous.keys()].every(id => items.some(item => item.id === id))) return previous;
-      return new Map([...previous].filter(([id]) => items.some(item => item.id === id)));
+      if ([...previous.keys()].every(id => items.some((/** @type {any} */ item) => item.id === id))) return previous;
+      return new Map([...previous].filter((/** @type {any} */ [id]) => items.some((/** @type {any} */ item) => item.id === id)));
     });
   }, [items]);
 
-  function enqueue(id, files) {
+  function enqueue(/** @type {any} */ id, /** @type {any} */ files) {
     if (!files.length) return;
-    change(id, draft => ({ ...draft, waiting: draft.waiting + 1, error: '' }));
+    change(id, (/** @type {any} */ draft) => ({ ...draft, waiting: draft.waiting + 1, error: '' }));
     queue.current = queue.current.then(async () => {
       // Decode sequentially and let the state update enforce the limit across
       // file picker and paste events, including events queued in one frame.
-      const prepared = [];
+      const prepared = /** @type {any[]} */ ([]);
       let error = files.length > 4 ? '每条回复最多添加 4 个附件' : '';
       for (const file of files.slice(0, 4)) {
         try { prepared.push(await prepareAttachment(file, { maxVideoBytes: maxVideoBytesRef.current })); }
-        catch (failure) { error = failure.message; }
+        catch (failure) { error = /** @type {any} */ (failure).message; }
       }
-      change(id, draft => {
+      change(id, (/** @type {any} */ draft) => {
         const combined = [...draft.attachments, ...prepared];
         return { ...draft, waiting: draft.waiting - 1, attachments: combined.slice(0, 4),
           error: combined.length > 4 ? '每条回复最多添加 4 个附件' : error || draft.error };
@@ -112,17 +113,17 @@ export function useReplyDrafts(items, { maxVideoBytes } = {}) {
   }
 
   return {
-    get: id => drafts.get(id) ?? empty,
-    text: (id, text) => change(id, draft => ({ ...draft, text })),
+    get: (/** @type {any} */ id) => drafts.get(id) ?? empty,
+    text: (/** @type {any} */ id, /** @type {any} */ text) => change(id, (/** @type {any} */ draft) => ({ ...draft, text })),
     enqueue,
-    remove: (id, attachmentId) => change(id, draft => ({
-      ...draft, error: '', attachments: draft.attachments.filter(item => item.id !== attachmentId),
+    remove: (/** @type {any} */ id, /** @type {any} */ attachmentId) => change(id, (/** @type {any} */ draft) => ({
+      ...draft, error: '', attachments: draft.attachments.filter((/** @type {any} */ item) => item.id !== attachmentId),
     })),
     reset,
   };
 }
 
-export async function submitAttachments(attachments, { fetchImpl = fetch, doc } = {}) {
+export async function submitAttachments(/** @type {any} */ attachments, /** @type {any} */ { fetchImpl = fetch, doc } = {}) {
   const result = [];
   for (const { file, ...meta } of attachments) {
     if (file) {
@@ -138,10 +139,10 @@ export async function submitAttachments(attachments, { fetchImpl = fetch, doc } 
   return result;
 }
 
-export function AttachmentChips({ attachments, onPreview, onRemove, disabled }) {
+export function AttachmentChips(/** @type {any} */ { attachments, onPreview, onRemove, disabled }) {
   if (!attachments.length) return null;
   return <div className="annotation-images" aria-label={onRemove ? '待发送附件' : '回复附件'}>
-    {attachments.map(attachment => {
+    {attachments.map((/** @type {any} */ attachment) => {
       const isThumb = attachment.kind === 'image' && Boolean(attachment.dataUrl);
       if (isThumb) {
         return <span key={attachment.id} className={onRemove ? 'annotation-image-draft annotation-image-thumb-wrap' : 'annotation-image-thumb-wrap'}>
@@ -166,8 +167,8 @@ export function AttachmentChips({ attachments, onPreview, onRemove, disabled }) 
   </div>;
 }
 
-export function AttachmentDialog({ attachment, onClose }) {
-  const [blob, setBlob] = useState(null);
+export function AttachmentDialog(/** @type {any} */ { attachment, onClose }) {
+  const [blob, setBlob] = useState(/** @type {any} */ (null));
   const file = attachment?.file;
   useEffect(() => {
     if (!file) return;
@@ -178,7 +179,7 @@ export function AttachmentDialog({ attachment, onClose }) {
   const video = attachment?.kind === 'video';
   const url = file ? (blob?.file === file ? blob.url : undefined)
     : video ? mediaURL(attachment.id) : attachment?.dataUrl;
-  const change = open => { if (!open) onClose(); };
+  const change = (/** @type {any} */ open) => { if (!open) onClose(); };
   const title = attachment?.name || '查看附件';
   return <Dialog isOpen={Boolean(attachment)} onOpenChange={change} aria-label={title} width="min(45rem, 90vw)" padding={0}>
     <PanelShell header={<PanelHeader title={title} onClose={onClose} />}>

@@ -262,7 +262,7 @@ function ownerContainerOfBoard(model, board) {
  */
 export function resolveSectionAvoidance({
   model,
-  canvas,
+  canvas: _canvas,
   existingNodes = {},
   originalNodes = existingNodes,
   seedSectionIds = [],

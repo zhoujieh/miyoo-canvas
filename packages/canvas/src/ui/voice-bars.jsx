@@ -1,3 +1,4 @@
+// @ts-check
 import React from 'react';
 import { motion } from './motion';
 import { VOICE_BAR_TRANSITIONS } from './voice-bars-model.mjs';
@@ -9,7 +10,7 @@ import { VOICE_BAR_TRANSITIONS } from './voice-bars-model.mjs';
  * - `soft` / `loud`：弹簧跟手追踪实时音量，高音量点亮居中语义色；
  * - `reduced`：零高频跳动、零循环，展示清晰静态声纹竖条。
  */
-export function VoiceBarRects({
+export function VoiceBarRects(/** @type {any} */ {
   barsModel,
   startX = 0,
   centerY = 12,
@@ -25,7 +26,7 @@ export function VoiceBarRects({
   const isReadyBreathe = !reduced && barsModel.mode === 'ready';
   const isSilentBreathe = !reduced && barsModel.mode === 'silent';
 
-  return barsModel.bars.map(bar => {
+  return barsModel.bars.map((/** @type {any} */ bar) => {
     const x = startX + bar.index * (bar.width + gap);
     const targetY = centerY - bar.height / 2;
     const minY = centerY - bar.breatheMin / 2;
@@ -36,7 +37,9 @@ export function VoiceBarRects({
       'data-accent': bar.accent ? 'true' : undefined,
     };
 
+    /** @type {any} */
     let animate = { attrY: targetY, height: bar.height, opacity: bar.opacity };
+    /** @type {any} */
     let transition = VOICE_BAR_TRANSITIONS.level;
 
     if (reduced) {
