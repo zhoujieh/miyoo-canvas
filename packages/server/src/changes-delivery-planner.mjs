@@ -3,7 +3,8 @@ import { hashDeliveryPayload } from './host-wakeup.mjs';
 import { allocateBatchTurnId } from './thread-store.mjs';
 import { computeReminderThrottleState, isAgentIdleFromPreflight } from './wakeup-message.mjs';
 
-const ALLOWED_NOTIFY_BODY_KEYS = new Set(['projectId', 'serviceId', 'sceneIds', 'itemIds', 'targetAgentId']);
+const ALLOWED_NOTIFY_BODY_KEYS = new Set(['projectId', 'serviceId', 'sceneIds', 'itemIds', 'targetAgentId', 'targetBotId', 'deliveryMode']);
+const ALLOWED_DELIVERY_MODES = new Set(['enqueue', 'steer']);
 
 /**
  * 校验通知请求体允许字段与基础格式。
@@ -27,6 +28,55 @@ export function validateNotifyRequestBody(body, { assertNoForbiddenCanvasFields,
     }
     if (body.itemIds.length === 0) reject(422, 'PATCH_INVALID', 'itemIds 不能为空数组');
   }
+  if (body.targetBotId !== undefined && body.targetBotId !== null && (typeof body.targetBotId !== 'string' || !body.targetBotId.trim() || body.targetBotId.trim().length > 160)) {
+    reject(422, 'PATCH_INVALID', 'targetBotId 格式无效');
+  }
+  if (body.deliveryMode !== undefined && body.deliveryMode !== null && (typeof body.deliveryMode !== 'string' || !ALLOWED_DELIVERY_MODES.has(body.deliveryMode))) {
+    reject(422, 'PATCH_INVALID', 'deliveryMode 仅支持 enqueue 或 steer');
+  }
+}
+
+/**
+ * 按「消息意图 × 目标角色」解析本次投递模式：
+ * 1) 调用方显式传 deliveryMode 时严格遵从；
+ * 2) 在途（NOTIFIED / ACKED）条目的追评/补评纠偏默认 steer (--now)；
+ * 3) 目标为 workers 调度模式的 Bot 总管新派单默认 steer (--now)；
+ * 4) 普通单会话新单或主工作区直改同画板在途单默认 enqueue。
+ * @param {{ explicitDeliveryMode?: string | null, deliverable?: any[], batches?: any[], routing?: any, availableBots?: any[] | null }} [opts]
+ * @returns {{ mode: 'enqueue' | 'steer', explicit: boolean }}
+ */
+export function resolveEffectiveDeliveryMode({
+  explicitDeliveryMode = null,
+  deliverable = [],
+  batches = [],
+  routing = null,
+  availableBots = null,
+} = {}) {
+  if (explicitDeliveryMode === 'steer' || explicitDeliveryMode === 'enqueue') {
+    return { mode: explicitDeliveryMode, explicit: true };
+  }
+  const batchStatusById = new Map((batches ?? []).map(b => [b?.batchId, b?.status]));
+  const hasInFlightFollowUp = (deliverable ?? []).some(item => {
+    if (!item) return false;
+    if (item.status === 'notified' || item.status === 'acked') return true;
+    if (item.hasUnverifiedFollowUp === true && item.activeBatchId) {
+      const batchStatus = batchStatusById.get(item.activeBatchId);
+      if (batchStatus === 'notified' || batchStatus === 'acked') return true;
+    }
+    return false;
+  });
+  if (hasInFlightFollowUp) {
+    return { mode: 'steer', explicit: false };
+  }
+  if (routing?.kind === 'bot') {
+    const codeWork = routing.codeWork
+      ?? (Array.isArray(availableBots) ? availableBots.find(b => b && b.id === routing.botId)?.codeWork : null)
+      ?? null;
+    if (codeWork === 'workers') {
+      return { mode: 'steer', explicit: false };
+    }
+  }
+  return { mode: 'enqueue', explicit: false };
 }
 
 /**
@@ -122,6 +172,7 @@ export function evaluateBatchDeliveryPlan({
   latestDeliveries, projectId, readBatchTimestamps, readBatchKey,
   preflightCache, nowMs, mergeMaxAgeMs, reminderThrottleMs, BATCH_STATUS,
 }) {
+  const isSteerMode = routing.mode === 'steer';
   const hasActiveOrReadBatch = synced.batches.some((/** @type {any} */ batch) => (
     batch.agentId === routing.agentId
     && (
@@ -129,8 +180,8 @@ export function evaluateBatchDeliveryPlan({
       || (batch.status === BATCH_STATUS.NOTIFIED && isBatchMarkedRead(batch.batchId, { projectId, latestDeliveries, readBatchTimestamps, readBatchKey }))
     )
   ));
-  const nextRouting = hasActiveOrReadBatch ? { ...routing, now: false } : routing;
-  const rawMergeCandidate = findMergeCandidate({
+  const nextRouting = (hasActiveOrReadBatch && !isSteerMode) ? { ...routing, now: false } : routing;
+  const rawMergeCandidate = isSteerMode ? null : findMergeCandidate({
     batches: synced.batches, routing: nextRouting, adapter, isDirect, serviceId, profileDir,
     latestDeliveries, projectId, readBatchTimestamps, readBatchKey, nowMs, mergeMaxAgeMs, BATCH_STATUS,
   });

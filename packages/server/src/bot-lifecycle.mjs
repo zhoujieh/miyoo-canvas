@@ -11,8 +11,13 @@ import {
   executeCheckpointCleanup,
   executeCheckpointRollback,
   sanitizePreviewError,
-  scrubRawErrorText,
 } from './bot-checkpoint.mjs';
+import {
+  buildAcceptancePlan,
+  checkAndCollectScopeBarrier,
+  isMainBatchFullyVerified,
+  settleAcceptanceGroup,
+} from './bot-acceptance.mjs';
 import { buildBotAgentId, scrubBotTextPaths } from './host-bots.mjs';
 import { sanitizeOrcaCliErrorMessage } from './orca-workspace.mjs';
 import { within } from './project-location.mjs';
@@ -74,7 +79,7 @@ export function buildGenericCoordinatorRules({ previewId = null } = {}) {
   const previewBindLine = safePreviewId ? `当前需求关联预览：${safePreviewId}；` : '';
   return [
     '【画布总管通用守则】',
-    `1. 同画板连续微调优先复用同一工作区顺改；跨画板独立需求拆分为独立预览工作区并自动绑定对应画板 previewId。${previewBindLine}`,
+    `1. 默认在当前项目主工作区顺改；仅明确需要跨分支并行隔离时才创建子工作区并显式绑定画板 previewId。${previewBindLine}`,
     '2. 严守真实应用路由、真实组件与真实接口数据源红线，禁止另起静态假页面壳或硬编码假数据敷衍。',
     '3. 修改完成后仅调用回报工具标记为待验收，禁止擅自替用户勾选「已验证」。',
     '4. 若预览编译或运行报错，先在后台静默自修 1–2 轮，不要把原始报错堆栈或底层分支命令透传给画板前端。',
@@ -82,13 +87,14 @@ export function buildGenericCoordinatorRules({ previewId = null } = {}) {
   ].join('\n');
 }
 
-/** @param {any} [projectId] @returns {{ schema: string, projectId: any, protocolSentBots: Record<string, boolean>, checkpoints: Record<string, any> }} */
+/** @param {any} [projectId] @returns {{ schema: string, projectId: any, protocolSentBots: Record<string, boolean>, checkpoints: Record<string, any>, settledScopes: Record<string, any> }} */
 function emptyLifecycleDoc(projectId = null) {
   return {
     schema: SCHEMA_VERSION,
     projectId: projectId ?? null,
     protocolSentBots: {},
     checkpoints: {},
+    settledScopes: {},
   };
 }
 
@@ -103,6 +109,11 @@ function normalizeLifecycleDoc(/** @type {any} */ raw, /** @type {any} */ projec
   if (isObject(raw.checkpoints)) {
     for (const [key, val] of Object.entries(raw.checkpoints)) {
       if (key && isObject(val)) doc.checkpoints[key] = val;
+    }
+  }
+  if (isObject(raw.settledScopes)) {
+    for (const [key, val] of Object.entries(raw.settledScopes)) {
+      if (key && (isObject(val) || val === true)) doc.settledScopes[key] = val;
     }
   }
   return doc;
@@ -405,157 +416,52 @@ export function isBotOwnedBatch({ batch = null, receipt = null, checkpoint = nul
   return false;
 }
 
+/** @param {{ projectDir: string, profileDir?: string | null, projectId?: any, scopeKey: string, record: any }} opts */
+async function markScopeSettled({ projectDir, profileDir, projectId, scopeKey, record }) {
+  if (!projectDir || !profileDir || !scopeKey) return;
+  await disposeQuietly(() => mutateBotLifecycleState({
+    projectDir,
+    profileDir,
+    projectId,
+    mutator: (/** @type {any} */ doc) => { doc.settledScopes[scopeKey] = record; },
+  }));
+}
+
 /**
- * 用户在画板点击「已验证」后，通知对应总管后台合入子工作区并清理临时预览；
- * 若遇冲突则回退触发 `miyoo_ask_user` 结构化拍板卡片（非阻塞，不阻塞验收 HTTP 响应）。
+ * 用户在画板点击「已验证」后：
+ * - 主工作区直改（无显式隔离 previewId / isolatedWorktree）：零合入通知，仅在所属批次全量 VERIFIED 后静默回收本地 git ref；
+ * - 显式隔离作用域：按 `${host}:${botId}:${previewId || isolatedWorktree}` 聚合（不按 boardId 拆组），
+ *   通过全量验收栅栏且 `settledScopes` 持久化幂等校验后，才发送唯一 1 次合入通知并在成功后清理对应 checkpoint。
  */
 /** @param {Record<string, any>} [opts] */
 export async function handleAcceptanceVerified({
-  projectDir,
-  profileDir = null,
-  projectId = null,
-  verifiedItems = [],
-  batches = [],
-  deliveries = {},
-  hostAdapter = null,
-  askUserHub = null,
-  gitExec = defaultGitExec,
-  fallbackConflictAction = 'ask_user',
-  now = new Date().toISOString(),
+  projectDir, profileDir = null, projectId = null, verifiedItems = [], allItems = null,
+  canvas = null, batches = [], deliveries = {}, hostAdapter = null, askUserHub = null,
+  gitExec = defaultGitExec, fallbackConflictAction = 'ask_user', now = new Date().toISOString(),
 } = {}) {
-  if (!Array.isArray(verifiedItems) || !verifiedItems.length) {
-    return { ok: true, notifications: [] };
-  }
-  const notifyFn = typeof hostAdapter?.notifyAcceptance === 'function'
-    ? hostAdapter.notifyAcceptance.bind(hostAdapter)
-    : null;
+  if (!Array.isArray(verifiedItems) || !verifiedItems.length) return { ok: true, notifications: [] };
+  const notifyFn = typeof hostAdapter?.notifyAcceptance === 'function' ? hostAdapter.notifyAcceptance.bind(hostAdapter) : null;
   /** @type {any} */ let state = null;
   if (projectDir && profileDir) {
-    try { state = await readBotLifecycleState({ projectDir, profileDir, projectId }); }
-    catch { state = null; }
+    try { state = await readBotLifecycleState({ projectDir, profileDir, projectId }); } catch { state = null; }
   }
-
-  const groups = new Map();
-  for (const item of verifiedItems) {
-    if (!item?.id) continue;
-    const matchedBatch = (batches ?? [])
-      .filter((/** @type {any} */ b) => b && (b.batchId === item.activeBatchId || (b.frozenItems ?? []).some((/** @type {any} */ fi) => fi.id === item.id)))
-      .at(-1) ?? null;
-    if (!matchedBatch) continue;
-    const receipt = isObject(deliveries) ? deliveries[matchedBatch.batchId] : null;
-    const checkpoint = state?.checkpoints?.[matchedBatch.batchId] ?? null;
-    if (!isBotOwnedBatch({ batch: matchedBatch, receipt, checkpoint })) continue;
-
-    const host = receipt?.host ?? matchedBatch.dispatchOptions?.host ?? hostAdapter?.defaultHost ?? 'orca';
-    const agentParts = typeof matchedBatch.agentId === 'string' && matchedBatch.agentId.startsWith('bot:')
-      ? matchedBatch.agentId.split(':')
-      : [];
-    const botId = receipt?.botId ?? (agentParts.length >= 3 ? agentParts.slice(2).join(':') : null);
-    const targetAddress = receipt?.targetAddress ?? (botId ? `bot:${botId}` : null);
-    const previewId = checkpoint?.previewId ?? item.previewId ?? null;
-    const boardId = item.boardId ?? item.sceneId ?? null;
-    const groupKey = `${host}:${botId ?? targetAddress}:${previewId ?? ''}:${boardId ?? ''}`;
-
-    let group = groups.get(groupKey);
-    if (!group) {
-      group = {
-        bot: {
-          id: botId,
-          botId,
-          host,
-          name: matchedBatch.agentLabel ?? botId ?? '总管',
-          agentId: matchedBatch.agentId ?? null,
-          targetAddress,
-        },
-        projectId,
-        boardId,
-        previewId,
-        itemIds: [],
-        batchIds: new Set(),
-      };
-      groups.set(groupKey, group);
-    }
-    group.itemIds.push(item.id);
-    group.batchIds.add(matchedBatch.batchId);
+  const { liveAllItems, groups, mainWorkspaceBatchIds } = buildAcceptancePlan({
+    verifiedItems, allItems, canvas, batches, deliveries, state, hostAdapter, isBotOwnedBatch,
+  });
+  for (const batchId of mainWorkspaceBatchIds) {
+    const checkpoint = state?.checkpoints?.[batchId] ?? null;
+    if (!checkpoint || !isMainBatchFullyVerified(batchId, { batches, liveAllItems })) continue;
+    await cleanupBotCheckpoint({ projectDir, profileDir, projectId, batchId, checkpoint, hostAdapter, gitExec });
   }
-
   /** @type {any[]} */
   const notifications = [];
   for (const group of groups.values()) {
-    /** @type {any} */
-    let result = { ok: true, supported: false, notified: false };
-    if (notifyFn) {
-      try {
-        const res = await notifyFn({
-          bot: group.bot,
-          botId: group.bot.botId,
-          targetAddress: group.bot.targetAddress,
-          projectId: group.projectId,
-          boardId: group.boardId,
-          previewId: group.previewId,
-          itemIds: group.itemIds,
-          fallbackConflictAction,
-        });
-        result = isObject(res) ? res : { ok: true, supported: false, notified: false };
-      } catch (error) {
-        result = {
-          ok: false,
-          supported: true,
-          notified: false,
-          reason: 'notify_failed',
-          message: scrubRawErrorText(/** @type {Error} */ (error)?.message ?? '通知总管合入失败') || '通知总管合入失败',
-        };
-      }
-    }
-
-    const isConflict = Boolean(
-      result.conflict === true
-      || result.requiresUserDecision === true
-      || result.reason === 'merge_conflict',
-    );
-    /** @type {any} */
-    let conflictAsk = null;
-    if (isConflict && fallbackConflictAction === 'ask_user') {
-      conflictAsk = buildMergeConflictAskPayload({
-        boardId: group.boardId,
-        previewId: group.previewId,
-        itemIds: group.itemIds,
-        bot: group.bot,
-        conflictSummary: result.message ?? '',
-      });
-      if (typeof askUserHub?.ask === 'function') {
-        void disposeQuietly(() => askUserHub.ask(conflictAsk));
-      }
-    } else if (result.ok !== false) {
-      for (const batchId of group.batchIds) {
-        await cleanupBotCheckpoint({
-          projectDir,
-          profileDir,
-          projectId,
-          batchId,
-          checkpoint: state?.checkpoints?.[batchId] ?? null,
-          hostAdapter,
-          gitExec,
-        });
-      }
-    }
-
-    notifications.push({
-      botId: group.bot.botId,
-      host: group.bot.host,
-      boardId: group.boardId,
-      previewId: group.previewId,
-      itemIds: group.itemIds,
-      ok: result.ok !== false,
-      notified: Boolean(result.notified ?? (result.ok !== false && result.supported !== false)),
-      conflict: isConflict,
-      fallbackAction: isConflict ? fallbackConflictAction : null,
-      ...(conflictAsk ? { conflictAsk } : {}),
-      ...(result.reason ? { reason: result.reason } : {}),
-      ...(result.message ? { message: scrubRawErrorText(String(result.message)).slice(0, 160) } : {}),
-      timestamp: now,
-    });
+    if (state?.settledScopes?.[group.scopeKey]) continue;
+    if (!checkAndCollectScopeBarrier(group, { liveAllItems, batches, deliveries, state, canvas, hostAdapter, isBotOwnedBatch })) continue;
+    notifications.push(await settleAcceptanceGroup({
+      group, projectDir, profileDir, projectId, state, notifyFn, askUserHub,
+      hostAdapter, gitExec, fallbackConflictAction, now, markScopeSettled, cleanupBotCheckpoint,
+    }));
   }
-
   return { ok: true, notifications };
 }

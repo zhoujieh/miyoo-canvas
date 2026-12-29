@@ -176,6 +176,7 @@ export async function captureCheckpointRecord({
   botKey = null,
   bot = null,
   previewId = null,
+  isolatedWorktree = null,
   hostAdapter = null,
   gitExec = defaultGitExec,
   now = new Date().toISOString(),
@@ -185,11 +186,13 @@ export async function captureCheckpointRecord({
 
   if (typeof hostAdapter?.createCheckpoint === 'function') {
     try {
-      const adapterRes = await hostAdapter.createCheckpoint({ projectDir, projectId, batchId, bot, previewId, checkpointId, now });
+      const adapterRes = await hostAdapter.createCheckpoint({ projectDir, projectId, batchId, bot, previewId, isolatedWorktree, checkpointId, now });
+      const resolvedWorktree = isolatedWorktree ?? adapterRes?.isolatedWorktree ?? null;
       const record = {
         checkpointId: adapterRes?.checkpointId ?? checkpointId,
         batchId,
         previewId: previewId ?? adapterRes?.previewId ?? null,
+        ...(resolvedWorktree ? { isolatedWorktree: resolvedWorktree } : {}),
         kind: 'adapter',
         botKey,
         createdAt: now,

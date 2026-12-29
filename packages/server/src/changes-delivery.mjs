@@ -23,6 +23,7 @@ import {
   buildQueuedOrMergedResponse,
   evaluateBatchDeliveryPlan,
   filterDeliverableItems,
+  resolveEffectiveDeliveryMode,
   validateNotifyRequestBody,
 } from './changes-delivery-planner.mjs';
 import { createChangesDeliveryRetry } from './changes-delivery-retry.mjs';
@@ -75,6 +76,22 @@ export const DEFAULT_INFLIGHT_LEASE_MS = 30000;
 export const DEFAULT_MERGE_MAX_AGE_MS = 10 * 60 * 1000;
 export const DEFAULT_REMINDER_THROTTLE_MS = 60 * 1000;
 export { resolveDispatchRouting };
+
+/** @param {Record<string, any>} opts */
+function resolveNotifyRoutingWithMode({ body, profile, projectId, deliverable, canvas, agentSessions, availableBots, connectedAgents, synced, latestDeliveries, hostAdapter, derivePersistedBoardOwners, reject }) {
+  const explicitDeliveryMode = (body.deliveryMode === 'steer' || body.deliveryMode === 'enqueue') ? body.deliveryMode : null;
+  const targetAgentId = typeof body.targetAgentId === 'string' && body.targetAgentId.trim() ? body.targetAgentId.trim() : null;
+  const targetBotId = typeof body.targetBotId === 'string' && body.targetBotId.trim() ? body.targetBotId.trim() : null;
+  const initialRouting = resolveDispatchRouting({
+    profile, projectId, items: deliverable, canvas, agentSessions, availableBots, serviceId: body.serviceId ?? null,
+    targetAgentId, targetBotId, mode: explicitDeliveryMode ?? 'enqueue', connectedAgents,
+    boardOwners: derivePersistedBoardOwners({ doc: synced, deliveries: latestDeliveries, hostAdapter }), hostAdapter,
+  });
+  if (!initialRouting.ok) reject(422, initialRouting.reason.toUpperCase(), initialRouting.message, { reason: initialRouting.reason, deliveryState: 'failed_not_sent' });
+  const { mode: effectiveMode, explicit } = resolveEffectiveDeliveryMode({ explicitDeliveryMode, deliverable, batches: synced.batches, routing: initialRouting, availableBots });
+  const effectiveNow = explicit ? (effectiveMode === 'steer') : (effectiveMode === 'steer' || Boolean(initialRouting.now));
+  return { ...initialRouting, mode: effectiveMode, now: effectiveNow };
+}
 
 /**
  * 构建修改单批次投递、路由、重试与结算能力，依赖由核心状态存储模块注入以避免循环引用。
@@ -136,6 +153,7 @@ export function createChangesDelivery(deps) {
         body: {
           ...(body.projectId !== undefined ? { projectId: body.projectId } : {}),
           ...(body.serviceId !== undefined ? { serviceId: body.serviceId } : {}),
+          ...(body.deliveryMode !== undefined ? { deliveryMode: body.deliveryMode } : {}),
           itemIds: group.items.map((/** @type {any} */ i) => i.id),
         },
         hostAdapter, caller, serverInstanceId, leaseMs, mergeMaxAgeMs, reminderThrottleMs, now,
@@ -273,7 +291,9 @@ export function createChangesDelivery(deps) {
               .catch(catchDelivery('notifyChanges-listBots', null))
           : null);
 
-    if (!_skipSplitCheck && !(typeof body.targetAgentId === 'string' && body.targetAgentId.trim())) {
+    if (!_skipSplitCheck
+      && !(typeof body.targetAgentId === 'string' && body.targetAgentId.trim())
+      && !(typeof body.targetBotId === 'string' && body.targetBotId.trim())) {
       const splitResult = await trySplitMultiTargetNotify({
         projectReal, profileDir, projectId, changesFile, annotationsFile, preCanvasRes,
         body, profile, agentSessions, availableBots, deliveries, connectedAgents, hostAdapter,
@@ -330,20 +350,14 @@ export function createChangesDelivery(deps) {
               reject(422, 'EMPTY_DELIVERY', '当前没有需要通知的新增修改或新补评');
             }
 
-            const baseRouting = resolveDispatchRouting({
-              profile, projectId, items: deliverable, canvas, agentSessions, availableBots,
-              serviceId: body.serviceId ?? null,
-              targetAgentId: typeof body.targetAgentId === 'string' && body.targetAgentId.trim() ? body.targetAgentId.trim() : null,
-              connectedAgents,
-              boardOwners: derivePersistedBoardOwners({ doc: synced, deliveries: latestDeliveries, hostAdapter }),
-              hostAdapter,
+            const baseRouting = resolveNotifyRoutingWithMode({
+              body, profile, projectId, deliverable, canvas, agentSessions, availableBots,
+              connectedAgents, synced, latestDeliveries, hostAdapter, derivePersistedBoardOwners, reject,
             });
-            if (!baseRouting.ok) {
-              reject(422, baseRouting.reason.toUpperCase(), baseRouting.message, { reason: baseRouting.reason, deliveryState: 'failed_not_sent' });
-            }
             assertHostAdapterSupported(baseRouting, hostAdapter);
             const isDirect = baseRouting.connectionMode === 'orca-direct';
             const isBotTarget = baseRouting.kind === 'bot';
+            const isSteerMode = baseRouting.mode === 'steer';
             const usedProtocolSent = isBotTarget
               ? hasBotProtocolSent(botLifecycleState, baseRouting)
               : hasSessionProtocolSent(agentSessions, baseRouting.sessionId);
@@ -369,7 +383,7 @@ export function createChangesDelivery(deps) {
             ));
             const queueOnly = Boolean(isDirect
               ? hasActiveDirect
-              : (pendingNotifiedBatches.length > 0 && !shouldSendIdleReminder && (!preflight || preflight.ok)));
+              : (!isSteerMode && pendingNotifiedBatches.length > 0 && !shouldSendIdleReminder && (!preflight || preflight.ok)));
             const directQueued = Boolean(isDirect && hasActiveDirect);
             const isReminderSend = Boolean(!isDirect && shouldSendIdleReminder && pendingNotifiedBatches.length > 0);
             const reminderItems = isReminderSend

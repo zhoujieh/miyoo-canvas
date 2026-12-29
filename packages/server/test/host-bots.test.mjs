@@ -166,7 +166,7 @@ test('HostAdapter bot contract works end-to-end with non-Orca custom-adapter', a
   assert.equal(listRes.body.bots[1].avatarUrl, null);
   assert.equal(listRes.body.bots[1].description.includes(['', 'home', 'alice'].join('/')), false);
   assert.deepEqual(Object.keys(listRes.body.bots[0]).sort(), [
-    'avatarUrl', 'description', 'host', 'id', 'name', 'status', 'targetAddress',
+    'avatarUrl', 'codeWork', 'description', 'host', 'id', 'name', 'status', 'targetAddress',
   ]);
 
   // Public-review mode rejects all bot endpoints with 403
