@@ -359,6 +359,131 @@ test('[业务] bridge/container：运行期动态切换 inset 与 cover 实时�
   }
 });
 
+test('[业务] bridge/container：SAFE_AREA_UPDATE 热更新 safeAreaAdapt 并在 inset/PC/清除时移除并标脏快照', () => {
+  const savedWindow = globalThis.window;
+  const savedDoc = globalThis.document;
+  const savedLoc = globalThis.location;
+  const savedHistory = globalThis.history;
+  const dirtyReasons = [];
+  const headChildren = [];
+  let adaptStyleEl = null;
+  const props = new Map();
+  const root = {
+    style: {
+      setProperty: (k, v) => props.set(k, v),
+      removeProperty: k => props.delete(k),
+    },
+  };
+  const safeStyleEl = { textContent: '', remove: () => {} };
+  const fakeScript = {
+    dataset: {
+      miyooSafeAreaMode: 'cover',
+      miyooStyleNonce: 'n-style',
+      miyooSafeAreaAdapt: '.nav{padding-top: var(--miyoo-safe-top, 0px) !important;}',
+    },
+  };
+  globalThis.window = { __MIYOO_SAFE_AREA__: null, addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => {} };
+  globalThis.document = {
+    documentElement: root,
+    head: {
+      appendChild: el => {
+        headChildren.push(el);
+        if (el.id === 'miyoo-safe-area-adapt') adaptStyleEl = el;
+      },
+    },
+    getElementById: id => {
+      if (id === 'miyoo-safe-style') return safeStyleEl;
+      if (id === 'miyoo-safe-area-adapt') return adaptStyleEl;
+      return null;
+    },
+    createElement: tag => {
+      const attrs = new Map();
+      return {
+        tagName: String(tag).toUpperCase(),
+        id: '',
+        textContent: '',
+        setAttribute: (k, v) => attrs.set(k, v),
+        getAttribute: k => attrs.get(k),
+        remove: () => {
+          if (adaptStyleEl && adaptStyleEl.id === 'miyoo-safe-area-adapt') adaptStyleEl = null;
+        },
+      };
+    },
+    querySelectorAll: () => [],
+  };
+  globalThis.location = { href: 'http://127.0.0.1:4100/home', search: '', hash: '' };
+  globalThis.history = { replaceState: () => {} };
+  try {
+    const state = {
+      isPc: false,
+      currentSafeArea: { top: 47, right: 0, bottom: 34, left: 0 },
+      safeAreaMode: undefined,
+      safeAreaAdaptCss: '',
+      boardTheme: 'light',
+      hasReceivedSafeAreaUpdate: false,
+    };
+    const containerMod = createContainerModule(
+      {
+        script: fakeScript,
+        boardId: 'b-adapt',
+        appendRawParam: s => s,
+        paramName: k => k,
+        miyooOverlaySelector: '[data-miyoo]',
+        rewriteEnabled: false,
+        later: () => 0,
+        unlater: () => {},
+      },
+      state,
+      { markSnapshotDirty: reason => dirtyReasons.push(reason) },
+    );
+    assert.ok(adaptStyleEl);
+    assert.equal(adaptStyleEl.getAttribute('nonce'), 'n-style');
+    assert.equal(adaptStyleEl.textContent, '.nav{padding-top: var(--miyoo-safe-top, 0px) !important;}');
+
+    // 初始化基线签名
+    containerMod.applyContainerSafeAreaUpdate({
+      isPc: false,
+      safeAreaMode: 'cover',
+      safeArea: { top: 47, right: 0, bottom: 34, left: 0 },
+      safeAreaAdaptCss: '.nav{padding-top: var(--miyoo-safe-top, 0px) !important;}',
+    });
+    assert.equal(dirtyReasons.length, 0);
+
+    // 更新规则：样式内容刷新且触发 snapshot dirty
+    containerMod.applyContainerSafeAreaUpdate({
+      isPc: false,
+      safeAreaMode: 'cover',
+      safeArea: { top: 47, right: 0, bottom: 34, left: 0 },
+      safeAreaAdaptCss: '.bar{padding-bottom: var(--miyoo-safe-bottom, 0px) !important;}',
+    });
+    assert.equal(adaptStyleEl?.textContent, '.bar{padding-bottom: var(--miyoo-safe-bottom, 0px) !important;}');
+    assert.equal(dirtyReasons.length, 1);
+
+    // 切到 inset：移除 style 标签
+    containerMod.applyContainerSafeAreaUpdate({
+      isPc: false,
+      safeAreaMode: 'inset',
+      safeArea: { top: 0, right: 0, bottom: 0, left: 0 },
+    });
+    assert.equal(adaptStyleEl, null);
+    assert.equal(dirtyReasons.length, 2);
+
+    // 切回 cover 且清除 safeAreaAdaptCss：保持移除
+    containerMod.applyContainerSafeAreaUpdate({
+      isPc: false,
+      safeAreaMode: 'cover',
+      safeArea: { top: 59, right: 0, bottom: 34, left: 0 },
+      safeAreaAdaptCss: '',
+    });
+    assert.equal(adaptStyleEl, null);
+  } finally {
+    globalThis.window = savedWindow;
+    globalThis.document = savedDoc;
+    globalThis.location = savedLoc;
+    globalThis.history = savedHistory;
+  }
+});
+
 test('[业务] bridge/status-sampler：inset 模式下采样顶/底边缘 RGB 并上报 topBg/bottomBg', () => {
   const savedWindow = globalThis.window;
   const savedDoc = globalThis.document;

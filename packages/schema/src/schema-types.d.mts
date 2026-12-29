@@ -184,6 +184,15 @@ export interface Context {
     right?: number;
   };
   safeAreaMode?: string;
+  safeAreaAdapt?: {
+    rules?: Array<{
+      selector: string;
+      edge: 'top' | 'right' | 'bottom' | 'left';
+      mode: 'padding' | 'margin' | 'offset' | 'translate' | 'height-add';
+      base?: number;
+    }>;
+    css?: string;
+  };
   clientType?: string;
   version?: string;
   orientation?: string;

@@ -136,6 +136,7 @@ export const BRIDGE_MESSAGE_CATALOG = deepFreeze({
       fields: [
         'safeArea',
         'safeAreaMode',
+        'safeAreaAdaptCss',
         'isPc',
         'theme',
         'stackEnabled',
@@ -610,6 +611,7 @@ export const isKnownBridgeInspectionEvent = type => inspectionEventSet.has(type)
  * @typedef {{
  *   safeArea?: BridgeSafeArea,
  *   safeAreaMode?: 'cover' | 'inset' | 'auto',
+ *   safeAreaAdaptCss?: string,
  *   isPc?: boolean,
  *   theme?: string,
  *   stackEnabled?: boolean,

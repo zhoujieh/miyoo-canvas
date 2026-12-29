@@ -1240,6 +1240,62 @@
         "safeAreaMode": {
           "type": "string"
         },
+        "safeAreaAdapt": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "rules": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 16,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "selector",
+                  "edge",
+                  "mode"
+                ],
+                "properties": {
+                  "selector": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "edge": {
+                    "type": "string",
+                    "enum": [
+                      "top",
+                      "right",
+                      "bottom",
+                      "left"
+                    ]
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "padding",
+                      "margin",
+                      "offset",
+                      "translate",
+                      "height-add"
+                    ]
+                  },
+                  "base": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 2000
+                  }
+                }
+              }
+            },
+            "css": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            }
+          }
+        },
         "clientType": {
           "type": "string"
         },

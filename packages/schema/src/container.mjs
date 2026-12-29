@@ -8,6 +8,7 @@ import {
 } from './surface-model.mjs';
 
 export { NATIVE_PRESENTATIONS };
+export { MAX_SAFE_AREA_ADAPT_BASE, MAX_SAFE_AREA_ADAPT_CSS_LENGTH, MAX_SAFE_AREA_ADAPT_RULES, MAX_SAFE_AREA_ADAPT_SELECTOR_LENGTH, SAFE_AREA_ADAPT_EDGES, SAFE_AREA_ADAPT_MODES, compileSafeAreaAdaptCss, validateSafeAreaAdapt } from './safe-area-adapt.mjs';
 
 export const CONTAINER_MATCH_VALUES = Object.freeze(['all', 'explicit-app']);
 export const SAFE_AREA_MODES = Object.freeze(['auto', 'inset', 'cover']);

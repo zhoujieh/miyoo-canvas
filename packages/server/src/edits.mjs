@@ -1,7 +1,7 @@
 // @ts-check
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { formatErrorMessage } from '@miyoo/schema/errors';
+import { formatErrorMessage } from '@miyoo/schema/errors'; import { validateSafeAreaAdapt } from '@miyoo/schema/container';
 import { patch, read, SCHEMA_VERSION, StoreError, write } from './schema-backup.mjs';
 import { loadProject } from './project.mjs';
 import { markAnnotationRemovedInChanges, syncAnnotationStatusEdit, unmarkAnnotationRemovedInChanges } from './changes.mjs';
@@ -26,7 +26,7 @@ export const writable = ['canvas', 'layout', 'annotations'];
 const MiB = 1024 ** 2;
 const idPattern = /^[a-z][a-z0-9_-]{1,63}$/;
 const sceneFields = ['title', 'device', 'radius', 'theme', 'status', 'context', 'data', 'x-agent-status'];
-const contextFields = ['host', 'safeArea', 'safeAreaMode', 'clientType', 'version', 'orientation', 'statusBarColor', 'navigation', 'tabBar'];
+const contextFields = ['host', 'safeArea', 'safeAreaMode', 'safeAreaAdapt', 'clientType', 'version', 'orientation', 'statusBarColor', 'navigation', 'tabBar'];
 const safeAreaFields = ['top', 'right', 'bottom', 'left'];
 const statusBarColorPattern = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 const maxElementTextLength = 20000;
@@ -90,10 +90,8 @@ function mergeContext(/** @type {any} */ target, /** @type {any} */ patch, /** @
       !['stack', 'single'].includes(patch.navigation)) {
     reject(422, 'PATCH_INVALID', at + '/navigation', '导航模式必须是 stack 或 single');
   }
-  if (Object.hasOwn(patch, 'safeAreaMode') && patch.safeAreaMode !== null &&
-      !['auto', 'inset', 'cover'].includes(patch.safeAreaMode)) {
-    reject(422, 'PATCH_INVALID', at + '/safeAreaMode', '安全区模式必须是 auto、inset 或 cover');
-  }
+  if (Object.hasOwn(patch, 'safeAreaMode') && patch.safeAreaMode !== null && !['auto', 'inset', 'cover'].includes(patch.safeAreaMode)) reject(422, 'PATCH_INVALID', at + '/safeAreaMode', '安全区模式必须是 auto、inset 或 cover');
+  if (Object.hasOwn(patch, 'safeAreaAdapt') && patch.safeAreaAdapt !== null) { const c = validateSafeAreaAdapt(patch.safeAreaAdapt, at + '/safeAreaAdapt'); if (!c.ok) reject(422, 'PATCH_INVALID', c.issues[0].path, c.issues[0].message); }
   if (Object.hasOwn(patch, 'tabBar') && patch.tabBar !== null) {
     const tabAt = at + '/tabBar';
     requireObject(patch.tabBar, ['items', 'active'], tabAt, true);

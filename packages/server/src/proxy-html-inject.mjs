@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import {
+  compileSafeAreaAdaptCss,
   containerMatchesContext,
   isAppFullscreenActive,
   normalizeSafeAreaMode,
@@ -128,6 +129,9 @@ export async function serveScript(request, response, pathname, service, boardCon
           surfaceKind: bound.surfaceKind ?? 'web',
         });
       const externalSafeArea = externalMode === 'inset' ? { ...ZERO_SAFE_AREA } : bound.safeArea;
+      const externalSafeAreaAdaptCss = (!bound.isPc && (bound.surfaceKind ?? 'web') === 'web' && externalMode === 'cover')
+        ? compileSafeAreaAdaptCss(bound.context?.safeAreaAdapt)
+        : '';
       const payload = {
         miyooBoard: bound.boardId,
         miyooSafeArea: JSON.stringify(externalSafeArea),
@@ -136,6 +140,7 @@ export async function serveScript(request, response, pathname, service, boardCon
         miyooContainer: JSON.stringify(bound.container),
         miyooStack: String(bound.stack === true),
         ...(externalMode ? { miyooSafeAreaMode: externalMode } : {}),
+        ...(externalSafeAreaAdaptCss ? { miyooSafeAreaAdapt: externalSafeAreaAdaptCss } : {}),
         ...(!bound.isPc ? { miyooViewportFit: pageViewportFit } : {}),
         ...(bound.surfaceKind === 'miniapp' ? { miyooSurface: 'miniapp' } : {}),
         ...(bound.capsuleSafeArea?.enabled ? { miyooCapsule: JSON.stringify(bound.capsuleSafeArea) } : {}),
@@ -267,6 +272,12 @@ function safeAreaStyleTag(area, styleNonce) {
   return '<style id="miyoo-safe-style"' + (styleNonce ? ' nonce="' + escapeAttribute(styleNonce) + '"' : '') + '>:root{' + safeVars + '}</style>';
 }
 
+/** @param {string} css @param {string | undefined} styleNonce */
+function safeAreaAdaptStyleTag(css, styleNonce) {
+  if (!css) return '';
+  return '<style id="miyoo-safe-area-adapt"' + (styleNonce ? ' nonce="' + escapeAttribute(styleNonce) + '"' : '') + '>' + css + '</style>';
+}
+
 /** @param {any} capsule @param {string | undefined} styleNonce */
 function capsuleStyleTag(capsule, styleNonce) {
   const capVars = capsuleCssVars(capsule);
@@ -286,6 +297,7 @@ export function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) 
   const {
     safeArea,
     safeAreaMode = undefined,
+    safeAreaAdapt = undefined,
     serviceSafeAreaMode = undefined,
     container = null,
     isPc = false,
@@ -335,6 +347,10 @@ export function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) 
       ? (effectiveMode === 'inset' ? { ...ZERO_SAFE_AREA } : rawArea)
       : null;
     const effectiveCapsule = bound?.capsuleSafeArea ?? capsuleSafeArea;
+    const rawSafeAreaAdapt = bound ? bound.context?.safeAreaAdapt : safeAreaAdapt;
+    const effectiveSafeAreaAdaptCss = (!pc && effectiveSurface === 'web' && effectiveMode === 'cover')
+      ? compileSafeAreaAdaptCss(rawSafeAreaAdapt)
+      : '';
     return {
       pc,
       effectiveSurface,
@@ -343,11 +359,12 @@ export function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) 
       effectiveMode,
       effectiveArea,
       effectiveCapsule,
+      effectiveSafeAreaAdaptCss,
     };
   }
   /** @param {any} bound @param {any} plan */
   function bridgeTag(bound, plan) {
-    const { pc, effectiveSurface, effectiveMode, effectiveArea, effectiveCapsule } = plan;
+    const { pc, effectiveSurface, effectiveMode, effectiveArea, effectiveCapsule, effectiveSafeAreaAdaptCss } = plan;
     const rewrite = bound?.rewriteEnabled ?? rewriteEnabled;
     const src = frame && !inlineAllowed ? bridgePath + '?frame=' + frame.nonce : bridgePath;
     const toolsOnly = frame && inlineAllowed && !bound;
@@ -355,6 +372,7 @@ export function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) 
       (toolsOnly ? ' async fetchpriority="low"' : '') +
       (!pc && effectiveArea ? ' data-miyoo-safe-area="' + escapeAttribute(JSON.stringify(effectiveArea)) + '"' : '') +
       (!pc && (!frame || bound) ? ' data-miyoo-safe-area-mode="' + effectiveMode + '"' : '') +
+      (effectiveSafeAreaAdaptCss ? ' data-miyoo-safe-area-adapt="' + escapeAttribute(effectiveSafeAreaAdaptCss) + '"' : '') +
       (!pc ? ' data-miyoo-viewport-fit="' + pageViewportFit + '"' : '') +
       (pc ? ' data-miyoo-pc="true"' : '') +
       (rewrite ? '' : ' data-miyoo-safe-area-rewrite="false"') +
@@ -386,6 +404,7 @@ export function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) 
     const headExtras = [];
     if (includeSafeStyle && styleInlineAllowed) {
       if (plan.effectiveArea) headExtras.push(safeAreaStyleTag(plan.effectiveArea, styleNonce));
+      if (plan.effectiveSafeAreaAdaptCss) headExtras.push(safeAreaAdaptStyleTag(plan.effectiveSafeAreaAdaptCss, styleNonce));
       if (plan.effectiveCapsule?.enabled) headExtras.push(capsuleStyleTag(plan.effectiveCapsule, styleNonce));
       if (isWxaHost && plan.effectiveSurface === 'miniapp') {
         headExtras.push('<style id="miyoo-wxa-frameless"' + (styleNonce ? ' nonce="' + escapeAttribute(styleNonce) + '"' : '') + '>' + wxaFramelessCss(plan.effectiveArea) + '</style>');

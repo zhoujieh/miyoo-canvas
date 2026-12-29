@@ -460,7 +460,7 @@ const batchOpSchema = {
   maxProperties: 32,
   maxItems: 128,
   maxBytes: 65536,
-  maxStringLength: 1024,
+  maxStringLength: 4096,
   properties: {
     tool: enumeration(
       'miyoo_upsert_board', 'upsert_board',
@@ -475,7 +475,7 @@ const batchOpSchema = {
       maxProperties: 32,
       maxItems: 128,
       maxBytes: 65536,
-      maxStringLength: 1024,
+      maxStringLength: 4096,
     },
   },
 };
@@ -492,7 +492,7 @@ export const batchTools = [
         maxDepth: 11,
         maxProperties: 64,
         maxBytes: 262144,
-        maxStringLength: 1024,
+        maxStringLength: 4096,
         items: batchOpSchema,
         description: `按顺序执行的原子操作列表（1–${MAX_BATCH_OPS} 项），每项形如 { tool: "miyoo_upsert_board"|"miyoo_upsert_link"|"miyoo_upsert_section"|"miyoo_remove", args: {...} }。`,
       },

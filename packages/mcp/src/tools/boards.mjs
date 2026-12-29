@@ -410,12 +410,12 @@ const contextSchema = {
       maxDepth: 5,
       maxProperties: 16,
       maxItems: 16,
-      maxBytes: 8192,
-      maxStringLength: 1024,
+      maxBytes: 16384,
+      maxStringLength: 4096,
     },
     { type: 'null' },
   ],
-  description: `设备宿主上下文（支持 orientation、host、statusBarColor、navigation、tabBar、safeArea、clientType、version 与 x-* 扩展键；传 null 清除 context 或移除内部单键；tabBar.items[].icon 可用键名：${tabIconSummary}）。`,
+  description: `设备宿主上下文（支持 orientation、host、statusBarColor、navigation、tabBar、safeArea、safeAreaMode、safeAreaAdapt、clientType、version 与 x-* 扩展键；传 null 清除 context 或移除内部单键；tabBar.items[].icon 可用键名：${tabIconSummary}）。`,
 };
 
 export const boardTools = [

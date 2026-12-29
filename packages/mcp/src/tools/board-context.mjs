@@ -1,7 +1,8 @@
 // @ts-check
+import { validateSafeAreaAdapt } from '@miyoo/schema/container';
 import { object } from './common.mjs';
 
-const contextWhitelist = ['host', 'safeArea', 'safeAreaMode', 'clientType', 'version', 'orientation', 'statusBarColor', 'navigation', 'tabBar'];
+const contextWhitelist = ['host', 'safeArea', 'safeAreaMode', 'safeAreaAdapt', 'clientType', 'version', 'orientation', 'statusBarColor', 'navigation', 'tabBar'];
 const safeAreaFields = ['top', 'right', 'bottom', 'left'];
 const statusBarColorPattern = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 
@@ -34,6 +35,12 @@ export function normalizeContextPatch(existing, patchContext) {
   if (Object.hasOwn(patchContext, 'safeAreaMode') && patchContext.safeAreaMode !== null &&
       !['auto', 'inset', 'cover'].includes(patchContext.safeAreaMode)) {
     throw new Error('context.safeAreaMode 必须是 auto、inset、cover 或 null');
+  }
+  if (Object.hasOwn(patchContext, 'safeAreaAdapt') && patchContext.safeAreaAdapt !== null) {
+    const checked = validateSafeAreaAdapt(patchContext.safeAreaAdapt, 'context.safeAreaAdapt');
+    if (!checked.ok) {
+      throw new Error(checked.issues[0].message);
+    }
   }
   if (Object.hasOwn(patchContext, 'statusBarColor') && patchContext.statusBarColor !== null &&
       (typeof patchContext.statusBarColor !== 'string' || !statusBarColorPattern.test(patchContext.statusBarColor))) {

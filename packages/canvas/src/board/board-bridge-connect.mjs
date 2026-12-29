@@ -123,6 +123,7 @@ export function connect(/** @type {any} */ iframe, /** @type {any} */ source, /*
   let desiredSafeArea = null;
   /** @type {any} */
   let desiredDeclaredMode = null;
+  let desiredCoverSafeAreaAdaptCss = '';
   let appliedSafeAreaSig = '';
   /** @type {any} */
   let detectedViewportFit = null;
@@ -211,6 +212,7 @@ export function connect(/** @type {any} */ iframe, /** @type {any} */ source, /*
         ...desiredSafeArea,
         safeAreaMode: 'cover',
         safeArea: { ...desiredSafeArea.deviceSafeArea },
+        ...(desiredCoverSafeAreaAdaptCss ? { safeAreaAdaptCss: desiredCoverSafeAreaAdaptCss } : {}),
       };
     }
     if (initSafeArea) appliedSafeAreaSig = JSON.stringify(initSafeArea);
@@ -483,9 +485,11 @@ export function connect(/** @type {any} */ iframe, /** @type {any} */ source, /*
         ...(typeof next?.clientType === 'string' && next.clientType && { clientType: next.clientType }),
         ...(typeof next?.version === 'string' && next.version && { version: next.version }),
         ...(next?.safeAreaMode === 'inset' || next?.safeAreaMode === 'cover' ? { safeAreaMode: next.safeAreaMode } : {}),
+        ...(typeof next?.safeAreaAdaptCss === 'string' ? { safeAreaAdaptCss: next.safeAreaAdaptCss } : {}),
       };
       desiredSafeArea = normalized;
       desiredDeclaredMode = next?.declaredSafeAreaMode ?? desiredDeclaredMode;
+      desiredCoverSafeAreaAdaptCss = typeof next?.coverSafeAreaAdaptCss === 'string' ? next.coverSafeAreaAdaptCss : '';
       if (!binding) return;
       const sig = JSON.stringify(normalized);
       if (sig === appliedSafeAreaSig) return;

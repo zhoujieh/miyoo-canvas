@@ -101,3 +101,45 @@ test('[代理] proxy-html-inject：frame 分段响应在 finish 阶段按 CSP no
   assert.match(finishMiniapp, /data-miyoo-safe-area-mode="cover"/);
   assert.match(finishMiniapp, /--miyoo-safe-top:47px;/);
 });
+
+test('[代理] proxy-html-inject：safeAreaAdapt 仅在移动端 Web cover 模式注入，inset/PC/miniapp 不注入', () => {
+  const safeArea = { top: 59, right: 0, bottom: 34, left: 0 };
+  const safeAreaAdapt = {
+    rules: [{ selector: '.nav-header', edge: 'top', mode: 'padding' }],
+  };
+  const csp = "script-src 'nonce-s123'; style-src 'nonce-st456'";
+
+  const coverHtml = injectBridge(PLAIN_HTML, csp, 'http://canvas.local', false, {
+    safeArea,
+    safeAreaMode: 'cover',
+    safeAreaAdapt,
+  });
+  assert.match(coverHtml, /<style id="miyoo-safe-area-adapt" nonce="st456">\.nav-header\{padding-top: var\(--miyoo-safe-top, 0px\) !important;\}<\/style>/);
+  assert.match(coverHtml, /data-miyoo-safe-area-adapt="\.nav-header\{padding-top: var\(--miyoo-safe-top, 0px\) !important;\}"/);
+
+  const insetHtml = injectBridge(PLAIN_HTML, csp, 'http://canvas.local', false, {
+    safeArea,
+    safeAreaMode: 'inset',
+    safeAreaAdapt,
+  });
+  assert.doesNotMatch(insetHtml, /miyoo-safe-area-adapt/);
+  assert.doesNotMatch(insetHtml, /data-miyoo-safe-area-adapt/);
+
+  const pcHtml = injectBridge(PLAIN_HTML, csp, 'http://canvas.local', false, {
+    safeArea,
+    safeAreaMode: 'cover',
+    isPc: true,
+    safeAreaAdapt,
+  });
+  assert.doesNotMatch(pcHtml, /miyoo-safe-area-adapt/);
+  assert.doesNotMatch(pcHtml, /data-miyoo-safe-area-adapt/);
+
+  const miniappHtml = injectBridge(PLAIN_HTML, csp, 'http://canvas.local', false, {
+    safeArea,
+    safeAreaMode: 'cover',
+    surfaceKind: 'miniapp',
+    safeAreaAdapt,
+  });
+  assert.doesNotMatch(miniappHtml, /miyoo-safe-area-adapt/);
+  assert.doesNotMatch(miniappHtml, /data-miyoo-safe-area-adapt/);
+});

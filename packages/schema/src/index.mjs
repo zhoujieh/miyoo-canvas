@@ -71,9 +71,12 @@ export {
   FORBIDDEN_PROTOTYPE_KEYS,
   NATIVE_PRESENTATIONS,
   PLATFORM_DEFAULT_SAFE_AREAS,
+  SAFE_AREA_ADAPT_EDGES,
+  SAFE_AREA_ADAPT_MODES,
   SAFE_AREA_MODES,
   boardDeclaresAppContext,
   collectContainerTemplateVars,
+  compileSafeAreaAdaptCss,
   containerMatchesContext,
   diagnoseMissingContainerTemplateVars,
   findContainerPrototypePollution,
@@ -92,6 +95,7 @@ export {
   resolveContainerClientType,
   resolveDeclaredSafeAreaMode,
   resolveEffectiveSafeAreaMode,
+  validateSafeAreaAdapt,
 } from './container.mjs';
 export {
   INTERNAL_MIYOO_COOKIE_RE,

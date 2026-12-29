@@ -17,6 +17,24 @@ import { createVirtualScrollbarController } from './virtual-scrollbar.js';
 export { normalizeSafeArea };
 
 /**
+ * 同步 `<style id="miyoo-safe-area-adapt">`：仅在移动端 cover 且有编译后 CSS 时写入，否则移除。
+ * @param {import('./bridge-env.d.ts').BridgeState} state
+ * @param {import('./bridge-env.d.ts').BridgeEnv['script']} script
+ */
+function syncSafeAreaAdaptStyle(state, script) {
+  const activeCss = (!state.isPc && state.safeAreaMode === 'cover' && state.safeAreaAdaptCss) ? state.safeAreaAdaptCss : '';
+  const existing = document.getElementById?.('miyoo-safe-area-adapt');
+  if (!activeCss) { existing?.remove?.(); return; }
+  if (existing) { if (existing.textContent !== activeCss) existing.textContent = activeCss; return; }
+  const styleEl = document.createElement?.('style');
+  if (!styleEl) return;
+  styleEl.id = 'miyoo-safe-area-adapt';
+  if (script?.dataset?.miyooStyleNonce) styleEl.setAttribute?.('nonce', script.dataset.miyooStyleNonce);
+  styleEl.textContent = activeCss;
+  (document.head || document.documentElement)?.appendChild?.(styleEl);
+}
+
+/**
  * @param {import('./bridge-env.d.ts').BridgeEnv} env
  * @param {import('./bridge-env.d.ts').BridgeState} state
  * @param {Record<string, any>} [deps]
@@ -60,6 +78,7 @@ export function createContainerModule(env, state, deps = {}) {
     state.safeAreaMode = (detectViewportFit() === 'cover' || isFullscreen) ? 'cover' : 'inset';
     if (state.safeAreaMode === 'inset') state.currentSafeArea = { top: 0, right: 0, bottom: 0, left: 0 };
   }
+  state.safeAreaAdaptCss = typeof script?.dataset?.miyooSafeAreaAdapt === 'string' ? script.dataset.miyooSafeAreaAdapt : '';
 
   /**
    * @param {any} area
@@ -73,6 +92,7 @@ export function createContainerModule(env, state, deps = {}) {
     if (state.isPc) {
       for (const edge of ['top', 'right', 'bottom', 'left']) root.style?.removeProperty?.('--miyoo-safe-' + edge);
       document.getElementById?.('miyoo-safe-style')?.remove?.();
+      syncSafeAreaAdaptStyle(state, script);
       virtualScrollbar.sync();
       return;
     }
@@ -84,6 +104,7 @@ export function createContainerModule(env, state, deps = {}) {
     if (styleEl) {
       styleEl.textContent = `:root{--miyoo-safe-top:${state.currentSafeArea.top}px;--miyoo-safe-right:${state.currentSafeArea.right}px;--miyoo-safe-bottom:${state.currentSafeArea.bottom}px;--miyoo-safe-left:${state.currentSafeArea.left}px;}`;
     }
+    syncSafeAreaAdaptStyle(state, script);
     try {
       window.__MIYOO_SAFE_AREA__ = Object.freeze({ ...state.currentSafeArea });
     } catch { /* 只读属性场景跳过。 */ }
@@ -493,6 +514,7 @@ export function createContainerModule(env, state, deps = {}) {
     const nextMode = data.safeAreaMode === 'inset' || data.safeAreaMode === 'cover'
       ? data.safeAreaMode
       : state.safeAreaMode;
+    if (typeof data.safeAreaAdaptCss === 'string') state.safeAreaAdaptCss = data.safeAreaAdaptCss;
     const isInset = !nextIsPc && nextMode === 'inset';
     if (nextIsPc || isInset) {
       deviceSafeArea = { top: 0, right: 0, bottom: 0, left: 0 };
@@ -524,7 +546,7 @@ export function createContainerModule(env, state, deps = {}) {
     }
     if (typeof data.theme === 'string') state.boardTheme = data.theme === 'dark' ? 'dark' : 'light';
     syncNestedSafeArea?.();
-    const nextSig = JSON.stringify({ isPc: state.isPc, safeAreaMode: state.safeAreaMode ?? null, safeArea: state.currentSafeArea, deviceSafeArea });
+    const nextSig = JSON.stringify({ isPc: state.isPc, safeAreaMode: state.safeAreaMode ?? null, safeArea: state.currentSafeArea, deviceSafeArea, safeAreaAdaptCss: state.safeAreaAdaptCss || '' });
     const changed = Boolean(lastSafeAreaSig && lastSafeAreaSig !== nextSig);
     lastSafeAreaSig = nextSig;
     safeAreaWaiter.notify();
