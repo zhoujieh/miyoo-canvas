@@ -107,16 +107,22 @@
 }
 
 .change-sheet-popover-layer {
+  --change-sheet-available-inline: max(0px, calc(100vw - var(--workspace-left-width, 0px) - var(--workspace-toolbar-width, 40px) - var(--workspace-dock-width, 0px) - 2 * var(--workspace-gutter, 16px) - var(--spacing-sm, 8px)));
   position: fixed;
   inset-block: calc(var(--workspace-gutter, 16px) + 40px) calc(var(--workspace-gutter, 16px) + 40px + env(safe-area-inset-bottom));
+  left: calc(var(--workspace-left-width, 0px) + var(--workspace-gutter, 16px));
   right: calc(var(--workspace-gutter, 16px) + var(--workspace-toolbar-width, 40px) + var(--workspace-dock-width, 0px) + var(--spacing-sm, 8px));
   z-index: 22;
   pointer-events: none;
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  min-inline-size: 0;
+  max-inline-size: var(--change-sheet-available-inline);
 }
 
 .change-sheet-popover {
+  --change-sheet-available-inline: max(0px, calc(100vw - var(--workspace-left-width, 0px) - var(--workspace-toolbar-width, 40px) - var(--workspace-dock-width, 0px) - 2 * var(--workspace-gutter, 16px) - var(--spacing-sm, 8px)));
   position: fixed;
   right: calc(var(--workspace-gutter, 16px) + var(--workspace-toolbar-width, 40px) + var(--workspace-dock-width, 0px) + var(--spacing-sm, 8px));
   top: 50%;
@@ -124,11 +130,14 @@
   z-index: 22;
   pointer-events: auto;
   box-sizing: border-box;
-  width: min(340px, calc(100vw - var(--workspace-toolbar-width, 40px) - 2 * var(--workspace-gutter, 16px) - var(--spacing-sm, 8px)));
+  inline-size: min(340px, var(--change-sheet-available-inline));
+  max-inline-size: var(--change-sheet-available-inline);
+  min-inline-size: 0;
   max-height: min(520px, calc(100dvh - 112px));
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  overflow-wrap: anywhere;
 }
 
 .change-sheet-popover-layer > .change-sheet-popover {
@@ -136,20 +145,28 @@
   top: auto;
   right: auto;
   translate: none;
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  max-inline-size: 100%;
 }
 
 @media (max-width: 600px) {
   .change-sheet-popover-layer {
+    --change-sheet-available-inline: max(0px, calc(100vw - var(--workspace-toolbar-width, 40px) - 2 * var(--workspace-gutter, 16px) - var(--spacing-sm, 8px)));
     left: var(--workspace-gutter, 16px);
     right: calc(var(--workspace-gutter, 16px) + var(--workspace-toolbar-width, 40px) + var(--spacing-sm, 8px));
     inset-block: calc(var(--workspace-gutter, 16px) + 44px) calc(var(--workspace-gutter, 16px) + 76px + env(safe-area-inset-bottom));
     align-items: center;
+    justify-content: flex-end;
+    max-inline-size: var(--change-sheet-available-inline);
   }
 
-  .change-sheet-popover {
+  .change-sheet-popover:not(.change-sheet-popover--embedded) {
+    --change-sheet-available-inline: max(0px, calc(100vw - var(--workspace-toolbar-width, 40px) - 2 * var(--workspace-gutter, 16px) - var(--spacing-sm, 8px)));
     left: var(--workspace-gutter, 16px);
     right: calc(var(--workspace-gutter, 16px) + var(--workspace-toolbar-width, 40px) + var(--spacing-sm, 8px));
-    width: auto;
+    inline-size: auto;
+    max-inline-size: var(--change-sheet-available-inline);
     max-height: min(55dvh, calc(100dvh - 156px - env(safe-area-inset-bottom)));
   }
 
@@ -178,6 +195,7 @@
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
+  min-inline-size: 0;
   min-block-size: 0;
   overflow: hidden;
   margin-block-start: 0;
@@ -255,6 +273,7 @@
 
 .change-sheet-scroll {
   flex: 1 1 auto;
+  min-inline-size: 0;
   min-block-size: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -263,6 +282,7 @@
 .change-sheet-scroll-inner {
   display: flex;
   flex-direction: column;
+  min-inline-size: 0;
   padding: var(--spacing-xs) var(--spacing-md) var(--spacing-md);
 }
 
@@ -277,6 +297,7 @@
 .change-sheet-list {
   display: flex;
   flex-direction: column;
+  min-inline-size: 0;
 }
 
 .change-sheet-motion-item:not(:last-child) {
@@ -302,11 +323,14 @@
   display: flex;
   flex-direction: column;
   gap: var(--spacing-xs);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
 }
 
 /* L2 弱化画板分组标题（无背景、无边框，仅展示单行画板标题） */
 .change-sheet-scene-group {
   gap: 0;
+  min-inline-size: 0;
 }
 
 .change-sheet-scene-header {
@@ -330,11 +354,13 @@
   display: flex;
   flex-direction: column;
   gap: var(--spacing-sm);
+  min-inline-size: 0;
 }
 
 .change-sheet-items {
   display: flex;
   flex-direction: column;
+  min-inline-size: 0;
 }
 
 .change-sheet-popover .change-sheet-row {
@@ -342,6 +368,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--spacing-xs);
+  min-inline-size: 0;
   padding: var(--spacing-md);
   background: var(--fill-hover);
   overflow-wrap: anywhere;

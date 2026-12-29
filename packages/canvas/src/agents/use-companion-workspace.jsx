@@ -13,13 +13,13 @@ import { PIN_HOVER_ARM_DELAY_MS, resolvePinMatrixInteraction, restoreAnchorWithC
 import { CompanionEntryPortal } from './companion-entry';
 import { submitExpandBoardIntent } from '../flow/expand-board-intent.mjs';
 import { useExpandBoardCompanionSync } from '../flow/use-expand-board';
-import { buildSelectedBotDisplayAgent, useDefaultBotTarget, useTerminalBatchStreamSync } from './companion-inline-error';
+import { buildSelectedBotDisplayAgent, dismissCompanionItem, useDefaultBotTarget, useTerminalBatchStreamSync } from './companion-inline-error';
 import { companionStreamStore, useCompanionStreamStore } from './companion-stream-store.mjs';
 import { buildParkedBoardDraftAnchor, deleteCompanionDraftPin, submitCompanionPromptAction, usePinVerifyAutoDismiss } from './use-companion-pill-interaction';
 import {
   COMPANION_ANCHOR_KINDS, COMPANION_STATES,
   bindCompanionPointerTracker, buildFreeCanvasPromptPayload, createCompanionEntryState, ensureAnchorCropAttached,
-  isCompanionPointerInside, isExpandedCompanionPhase, reduceCompanionEntry, resolveChangeItemLocateAction, resolveRestoreTrustDomain,
+  isCompanionPointerInside, isExpandedCompanionPhase, reduceCompanionEntry, resolveChangeItemLocateAction, resolveRestoreTrustDomain, shouldDismissPinAfterVerify,
 } from './companion-entry-model.mjs';
 import {
   companionAnchorSignature, companionLayoutSnapshotSignature,
@@ -685,6 +685,11 @@ export function useCompanionWorkspace({
     state, stateRef, activeFocusPin, handleVerifyItem, cancelPinHoverArm, setRestoreNotice, lastAnchorSigRef, dispatch,
     showTransientStatus, getLastError: () => changeSheet?.getLastError?.() || '',
   });
+  const handleDismissCompanionItem = useCallback(item => dismissCompanionItem(item, {
+    review, changeSheet, stateRef, activeFocusPin, shouldDismissAfterVerify: shouldDismissPinAfterVerify,
+    onDismissPin: () => { cancelPinHoverArm(); setRestoreNotice(null); lastAnchorSigRef.current = ''; dispatch({ type: 'DISMISS' }); },
+    onFallbackVerify: handleVerifyCompanionItem,
+  }), [review, changeSheet, activeFocusPin, cancelPinHoverArm, handleVerifyCompanionItem]);
   const activeFocusItems = activeFocusPin?.items ?? [];
   const visibleParkedFreeDrafts = useMemo(() => (
     !parkedFreeDrafts.length ? [] : (current?.id ? parkedFreeDrafts.filter(e => !e.sceneId || e.sceneId === current.id) : parkedFreeDrafts)
@@ -783,7 +788,7 @@ export function useCompanionWorkspace({
         else review?.dismissExpanded?.();
       }}
       onSendFollowUp={(text, opts = {}) => handleSubmitPrompt({ text, skills: opts?.skills ?? [], preferredMcps: opts?.preferredMcps ?? [], targetAgentId: opts?.targetAgentId ?? null, anchor: state.anchor, pendingStyleItemIds: opts?.pendingStyleItemIds ?? state.pendingStyleItemIds ?? [], onError: opts?.onError ?? null })}
-      onRestoreAnchor={item => { void executeRestoreAnchor(item); }} onVerifyItem={handleVerifyCompanionItem}
+      onRestoreAnchor={item => { void executeRestoreAnchor(item); }} onVerifyItem={handleVerifyCompanionItem} onDismissItem={handleDismissCompanionItem}
       onUndoPendingStyles={handleUndoPendingStyles}
     />
   ) : null;
