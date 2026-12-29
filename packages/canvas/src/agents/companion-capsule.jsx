@@ -1,6 +1,7 @@
 // @ts-check
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ChatSendButton, IconButton, Text } from '../ui/controls';
+import { IconButton, Text } from '../ui/controls';
+import { ChatSendButton } from '../ui/rich-controls';
 import { CompanionInlineError } from './companion-inline-error';
 import { Glyph } from '../ui/icons';
 import { MiyooAvatar } from '../ui/miyoo-avatar';
@@ -8,17 +9,10 @@ import { VoiceInlineTextEditor } from '../ui/voice-inline-editor';
 import { VoiceMicIcon, VoicePill } from '../ui/voice-pill';
 import { shouldAutoPauseOnKeyDown } from '../review/voice-companion-model.mjs';
 import {
-  CAPSULE_COLLAPSE_HYSTERESIS_PX,
-  CAPSULE_COLLAPSE_HYSTERESIS_RATIO,
-  CAPSULE_MAX_HEIGHT,
-  CAPSULE_SINGLE_LINE_HEIGHT,
-  CompanionContextDrawer,
-  estimateCapsuleTextWidthPx,
-  measureCapsuleTextareaHeight,
-  renderCompanionComposerBody,
-  resolveCapsuleMultilineState,
-  shouldInitialComposerMultiline,
-  useComposerMultiline,
+  CAPSULE_COLLAPSE_HYSTERESIS_PX, CAPSULE_COLLAPSE_HYSTERESIS_RATIO, CAPSULE_MAX_HEIGHT,
+  CAPSULE_SINGLE_LINE_HEIGHT, CompanionContextDrawer, estimateCapsuleTextWidthPx,
+  measureCapsuleTextareaHeight, renderCompanionComposerBody, resolveCapsuleMultilineState,
+  shouldInitialComposerMultiline, useComposerMultiline,
 } from '../ui/companion-composer';
 import { AnimatePresence, MOTION_DURATION, MOTION_EASE, SHARED_LAYOUT_SPRING, motion } from '../ui/motion';
 import { isImeComposingKeyEvent } from '../review/annotation-input';

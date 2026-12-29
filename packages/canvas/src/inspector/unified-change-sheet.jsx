@@ -1,15 +1,8 @@
 // @ts-check
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { Glyph } from '../ui/icons';
-import {
-  Button,
-  Card,
-  ChatSendButton,
-  Text,
-  TextInput,
-  Tooltip,
-  VStack,
-} from '../ui/controls';
+import { Button, Card, Text, TextInput, Tooltip, VStack } from '../ui/controls';
+import { ChatSendButton } from '../ui/rich-controls';
 import { PanelAlertDialog, PanelShell, ToolButton } from '../ui';
 import { Collapse, MotionList, useAnimatedPanelHeight } from '../ui/motion';
 import { AgentTargetIcon } from '../agents/agent-status-pill';

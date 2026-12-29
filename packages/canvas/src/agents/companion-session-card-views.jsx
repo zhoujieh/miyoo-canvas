@@ -1,5 +1,6 @@
 // @ts-check
 import React from 'react';
+import { IconButton, Text } from '../ui/controls';
 import {
   ChatMessage,
   ChatMessageBubble,
@@ -7,10 +8,8 @@ import {
   ChatMessageMetadata,
   ChatSendButton,
   ChatToolCalls,
-  IconButton,
   Markdown,
-  Text,
-} from '../ui/controls';
+} from '../ui/rich-controls';
 import { Glyph } from '../ui/icons';
 import { VoiceInlineTextEditor } from '../ui/voice-inline-editor';
 import { VoiceMicIcon, VoicePill, VoiceWaveStrip } from '../ui/voice-pill';
