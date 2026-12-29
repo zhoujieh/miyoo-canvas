@@ -1,8 +1,13 @@
 // @ts-check
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ClickableCard as RawClickableCard, IconButton as RawIconButton, Tooltip as RawTooltip } from '../ui/controls';
 import { Glyph as RawGlyph } from '../ui/icons';
-import { buildCategoryCounts, resolveComponentPreviewImageSrc } from './component-library-model.mjs';
+import {
+  buildCategoryCounts,
+  computeCategoryScrollFade,
+  computeCategoryScrollTarget,
+  resolveComponentPreviewImageSrc,
+} from './component-library-model.mjs';
 import { ComponentSpecimenThumb } from './component-library-specimen';
 
 const ClickableCard = /** @type {import('react').ComponentType<any>} */ (RawClickableCard);
@@ -100,6 +105,113 @@ function ComponentCatalogCard({ comp, onSelectComponent, onCopyComponent }) {
 }
 
 /**
+ * 分类胶囊条交互：左右溢出渐隐蒙层、选中项自动居中/留白滚动、鼠标拖拽与滚轮横滚
+ * @param {string} selectedCategory
+ * @param {number} categoryCount
+ */
+function useCategoryRail(selectedCategory, categoryCount) {
+  const railRef = useRef(/** @type {HTMLDivElement | null} */ (null));
+  const dragRef = useRef(/** @type {{ startX: number, startScrollLeft: number, moved: boolean } | null} */ (null));
+  const suppressClickRef = useRef(false);
+  const [fade, setFade] = useState({ fadeLeft: false, fadeRight: false });
+  const [dragging, setDragging] = useState(false);
+
+  useEffect(() => {
+    const rail = railRef.current;
+    if (!rail) return undefined;
+    const syncFade = () => {
+      const next = computeCategoryScrollFade({
+        scrollLeft: rail.scrollLeft,
+        clientWidth: rail.clientWidth,
+        scrollWidth: rail.scrollWidth,
+      });
+      setFade(prev => (prev.fadeLeft === next.fadeLeft && prev.fadeRight === next.fadeRight ? prev : next));
+    };
+    /** @param {WheelEvent} event */
+    const onWheel = event => {
+      if (rail.scrollWidth <= rail.clientWidth + 2) return;
+      if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+      rail.scrollLeft += event.deltaY;
+      event.preventDefault();
+    };
+    syncFade();
+    rail.addEventListener('scroll', syncFade, { passive: true });
+    rail.addEventListener('wheel', onWheel, { passive: false });
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(syncFade) : null;
+    ro?.observe(rail);
+    return () => {
+      rail.removeEventListener('scroll', syncFade);
+      rail.removeEventListener('wheel', onWheel);
+      ro?.disconnect();
+    };
+  }, [categoryCount]);
+
+  useEffect(() => {
+    const rail = railRef.current;
+    if (!rail) return;
+    const active = /** @type {HTMLElement | null} */ (rail.querySelector('[data-active="true"]'));
+    if (!active) return;
+    const railRect = rail.getBoundingClientRect();
+    const activeRect = active.getBoundingClientRect();
+    const target = computeCategoryScrollTarget({
+      scrollLeft: rail.scrollLeft,
+      clientWidth: rail.clientWidth,
+      scrollWidth: rail.scrollWidth,
+      itemLeft: activeRect.left - railRect.left + rail.scrollLeft,
+      itemWidth: activeRect.width,
+      margin: 48,
+    });
+    if (Math.abs(target - rail.scrollLeft) <= 1) return;
+    const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+    rail.scrollTo?.({ left: target, behavior: reduced ? 'auto' : 'smooth' });
+  }, [selectedCategory, categoryCount]);
+
+  /** @param {React.MouseEvent<HTMLDivElement>} event */
+  const onMouseDown = event => {
+    if (event.button !== 0) return;
+    const rail = railRef.current;
+    if (!rail || rail.scrollWidth <= rail.clientWidth + 2) return;
+    suppressClickRef.current = false;
+    dragRef.current = { startX: event.clientX, startScrollLeft: rail.scrollLeft, moved: false };
+    /** @param {MouseEvent} moveEvent */
+    const onMove = moveEvent => {
+      const state = dragRef.current;
+      if (!state || !railRef.current) return;
+      const dx = moveEvent.clientX - state.startX;
+      if (!state.moved && Math.abs(dx) > 5) {
+        state.moved = true;
+        suppressClickRef.current = true;
+        setDragging(true);
+      }
+      if (state.moved) {
+        railRef.current.scrollLeft = state.startScrollLeft - dx;
+      }
+    };
+    const onUp = () => {
+      dragRef.current = null;
+      setDragging(false);
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      if (suppressClickRef.current) {
+        window.setTimeout(() => { suppressClickRef.current = false; }, 0);
+      }
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  /** @param {React.MouseEvent<HTMLDivElement>} event */
+  const onClickCapture = event => {
+    if (!suppressClickRef.current) return;
+    suppressClickRef.current = false;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+
+  return { railRef, fade, dragging, onMouseDown, onClickCapture };
+}
+
+/**
  * 组件库目录页：无搜索框，支持顶部 AI 推荐条、分类计数胶囊与 2 列组件卡片网格。
  * @param {any} props
  */
@@ -115,6 +227,7 @@ export function ComponentLibraryCatalog({
   const categories = useMemo(() => (Array.isArray(library?.categories) ? library.categories : []), [library?.categories]);
   const components = useMemo(() => (Array.isArray(library?.components) ? library.components : []), [library?.components]);
   const categoryItems = useMemo(() => buildCategoryCounts(components, categories), [components, categories]);
+  const { railRef, fade, dragging, onMouseDown, onClickCapture } = useCategoryRail(selectedCategory, categoryItems.length);
   const recommendedEntries = useMemo(() => {
     if (!recommendation || !Array.isArray(recommendation.items)) return [];
     const byId = new Map(components.filter((/** @type {any} */ c) => c?.id).map((/** @type {any} */ c) => [c.id, c]));
@@ -134,7 +247,18 @@ export function ComponentLibraryCatalog({
     <div className="comp-lib-stack" data-testid="component-library-catalog">
       <ComponentRecommendationBanner query={recommendation?.query || ''} entries={recommendedEntries} onSelectComponent={onSelectComponent} onClearRecommendation={onClearRecommendation} />
       {categoryItems.length > 1 && (
-        <div className="comp-lib-cats" role="tablist" aria-label="组件分类" data-testid="comp-lib-categories">
+        <div
+          ref={railRef}
+          className="comp-lib-cats"
+          role="tablist"
+          aria-label="组件分类"
+          data-testid="comp-lib-categories"
+          data-fade-left={fade.fadeLeft ? 'true' : undefined}
+          data-fade-right={fade.fadeRight ? 'true' : undefined}
+          data-dragging={dragging ? 'true' : undefined}
+          onMouseDown={onMouseDown}
+          onClickCapture={onClickCapture}
+        >
           {categoryItems.map(item => (
             <button key={item.id} type="button" role="tab" aria-selected={selectedCategory === item.id} data-active={selectedCategory === item.id ? 'true' : undefined} data-testid={`comp-lib-cat-${item.id}`} className="comp-lib-cat-pill" onClick={() => onSelectCategory?.(item.id)}>
               <span>{item.label}</span>

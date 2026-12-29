@@ -6,6 +6,8 @@ import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 import {
   buildCategoryCounts,
   clearComponentRecommendation,
+  computeCategoryScrollFade,
+  computeCategoryScrollTarget,
   readComponentLibraryHidden,
   readComponentRecommendation,
   resolveComponentPreviewImageSrc,
@@ -558,4 +560,63 @@ test('component-library polish (#326): 标本匹配、文档防破图、CSP meta
   assert.match(demoHeadHtml, /comp-lib-open-demo-btn/);
   assert.match(demoHeadHtml, /comp-lib-reload-preview-btn/);
   assert.equal((demoHeadHtml.match(/class="[^"]*ui-icon-button/g) ?? []).length, 2);
+});
+
+test('component-library: 28 种抽象扁平单色标本零边框零彩色零写实文案 + 分类条滚动计算', async () => {
+  const { resolveComponentSpecimenKind, ComponentSpecimenThumb } = await loadBundledModule('src/component-library/component-library-specimen.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+
+  const allCases = [
+    [{ id: 's', name: 'Search' }, 'search'],
+    [{ id: 'n', name: 'NumberCounter' }, 'number'],
+    [{ id: 'd', name: 'DatePicker' }, 'date'],
+    [{ id: 'sw', name: 'Switch' }, 'switch'],
+    [{ id: 'cb', name: 'Checkbox' }, 'checkbox'],
+    [{ id: 'b', name: 'Button' }, 'button'],
+    [{ id: 'i', name: 'TextInput' }, 'input'],
+    [{ id: 'bg', name: 'Badge' }, 'badge'],
+    [{ id: 't', name: 'Tag' }, 'tag'],
+    [{ id: 'av', name: 'Avatar' }, 'avatar'],
+    [{ id: 'im', name: 'Image' }, 'image'],
+    [{ id: 'ic', name: 'Icon' }, 'icon'],
+    [{ id: 'co', name: 'Color' }, 'color'],
+    [{ id: 'fo', name: 'Font' }, 'font'],
+    [{ id: 'lk', name: 'Link' }, 'link'],
+    [{ id: 'ld', name: 'Loading' }, 'loading'],
+    [{ id: 'sp', name: 'Spacer' }, 'spacer'],
+    [{ id: 'tb', name: 'Tabs' }, 'tabs'],
+    [{ id: 'bc', name: 'Breadcrumb' }, 'breadcrumb'],
+    [{ id: 'nb', name: 'NavBar' }, 'navbar'],
+    [{ id: 'sb', name: 'SideMenu', zhName: '侧边栏' }, 'sidebar'],
+    [{ id: 'dl', name: 'Dialog' }, 'dialog'],
+    [{ id: 'sh', name: 'Sheet' }, 'sheet'],
+    [{ id: 'po', name: 'Popover' }, 'popover'],
+    [{ id: 'to', name: 'Toast' }, 'toast'],
+    [{ id: 'rs', name: 'Result' }, 'result'],
+    [{ id: 'st', name: 'Stepper' }, 'stepper'],
+    [{ id: 'cl', name: 'Cell' }, 'cell'],
+  ];
+  assert.equal(allCases.length, 28);
+  const forbiddenTextRe = /确定|取消|推荐|限时|输入内容|搜索关键词|全部|精选|查看详情|首页|列表|详情|操作已保存/;
+  for (const [comp, expected] of allCases) {
+    assert.equal(resolveComponentSpecimenKind(comp), expected);
+    const html = renderToStaticMarkup(React.createElement(ComponentSpecimenThumb, { comp }));
+    assert.match(html, new RegExp(`data-specimen-kind="${expected}"`));
+    assert.doesNotMatch(html, forbiddenTextRe);
+    assert.doesNotMatch(html, /ui-badge|ui-status-dot|ui-button|ui-input|ui-switch|ui-avatar/i);
+  }
+
+  // 分类条溢出蒙层 4 态
+  assert.deepEqual(computeCategoryScrollFade({ scrollLeft: 0, clientWidth: 400, scrollWidth: 400 }), { fadeLeft: false, fadeRight: false });
+  assert.deepEqual(computeCategoryScrollFade({ scrollLeft: 0, clientWidth: 400, scrollWidth: 680 }), { fadeLeft: false, fadeRight: true });
+  assert.deepEqual(computeCategoryScrollFade({ scrollLeft: 120, clientWidth: 400, scrollWidth: 680 }), { fadeLeft: true, fadeRight: true });
+  assert.deepEqual(computeCategoryScrollFade({ scrollLeft: 280, clientWidth: 400, scrollWidth: 680 }), { fadeLeft: true, fadeRight: false });
+
+  // 选中胶囊滚动目标（居中 / 留白 / 不溢出）
+  assert.equal(computeCategoryScrollTarget({ scrollLeft: 0, clientWidth: 400, scrollWidth: 400, itemLeft: 120, itemWidth: 60 }), 0);
+  assert.equal(computeCategoryScrollTarget({ scrollLeft: 0, clientWidth: 400, scrollWidth: 800, itemLeft: 100, itemWidth: 60 }), 0);
+  assert.equal(computeCategoryScrollTarget({ scrollLeft: 0, clientWidth: 400, scrollWidth: 800, itemLeft: 500, itemWidth: 80 }), 340);
+  assert.equal(computeCategoryScrollTarget({ scrollLeft: 0, clientWidth: 400, scrollWidth: 800, itemLeft: 730, itemWidth: 60 }), 400);
 });
