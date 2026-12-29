@@ -2,7 +2,7 @@
 import React, { useContext, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
 import { disposeQuietly } from '@miyoo/schema/errors';
-import { resolveContainerClientType } from '@miyoo/schema/container';
+import { compileSafeAreaAdaptCss, resolveContainerClientType } from '@miyoo/schema/container';
 import { measureViewport } from '../workspace/viewport-insets.mjs';
 import { emitBoardAuthRequired } from '../workspace/service-login-model.mjs';
 import { resumePage } from './route-recovery.mjs';
@@ -147,6 +147,10 @@ export function LiveFrame(/** @type {any} */ {
   const sentRight = effectiveInset ? 0 : right;
   const sentBottom = effectiveInset ? 0 : bottom;
   const sentLeft = effectiveInset ? 0 : left;
+  const compiledSafeAreaAdaptCss = (!isPc && board.surfaceKind !== 'miniapp' && board.surfaceKind !== 'native-app' && board.source?.kind !== 'miniapp')
+    ? compileSafeAreaAdaptCss(board.context?.safeAreaAdapt)
+    : '';
+  const safeAreaAdaptCss = effectiveSafeAreaMode === 'cover' ? compiledSafeAreaAdaptCss : '';
   useLayoutEffect(() => {
     controller.current?.applySafeArea({
       top: sentTop, right: sentRight, bottom: sentBottom, left: sentLeft, isPc, theme: board.theme,
@@ -155,9 +159,11 @@ export function LiveFrame(/** @type {any} */ {
       deviceSafeArea,
       safeAreaMode: !isPc && (effectiveSafeAreaMode === 'inset' || effectiveSafeAreaMode === 'cover') ? effectiveSafeAreaMode : undefined,
       declaredSafeAreaMode,
+      safeAreaAdaptCss,
+      coverSafeAreaAdaptCss: compiledSafeAreaAdaptCss,
     });
   }, [key, sentTop, sentRight, sentBottom, sentLeft, isPc, board.theme, stackEnabled, hasStackParent, source.themeParam, deviceSafeArea,
-    resolvedClientType, board.context?.version, effectiveSafeAreaMode, declaredSafeAreaMode]);
+    resolvedClientType, board.context?.version, effectiveSafeAreaMode, declaredSafeAreaMode, safeAreaAdaptCss, compiledSafeAreaAdaptCss]);
 
   return <iframe ref={ref} className="board-live-frame" title={board.title} src={frameUrl}
     style={hidden ? { position: 'absolute', inset: 0, visibility: 'hidden' } : undefined}

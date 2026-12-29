@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { boardDeclaresAppContext, findContainerPrototypePollution } from './container.mjs';
+import { boardDeclaresAppContext, findContainerPrototypePollution, validateSafeAreaAdapt } from './container.mjs';
 import { pointerPart } from './json.mjs';
 import { devicePresets } from './layout/devices.mjs';
 import { iconNameSet } from './layout/icon-names.mjs';
@@ -153,6 +153,12 @@ function checkContext(ctx, context, at) {
   checkEnumValue(ctx, 'context.orientation', context.orientation, at + '/orientation');
   checkEnumValue(ctx, 'context.navigation', context.navigation, at + '/navigation');
   checkEnumValue(ctx, 'context.safeAreaMode', context.safeAreaMode, at + '/safeAreaMode');
+  if (context.safeAreaAdapt !== undefined) {
+    const checked = validateSafeAreaAdapt(context.safeAreaAdapt, at + '/safeAreaAdapt');
+    if (!checked.ok) {
+      for (const issue of checked.issues) ctx.error(issue.path, issue.code, issue.message);
+    }
+  }
   const tabBar = context.tabBar;
   if (!tabBar || typeof tabBar !== 'object' || !Array.isArray(tabBar.items)) return;
   const seenIds = new Set();

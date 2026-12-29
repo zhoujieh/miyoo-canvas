@@ -74,6 +74,7 @@ export interface BridgeState {
   canvasOrigin: string;
   currentSafeArea: BridgeSafeArea;
   safeAreaMode: 'inset' | 'cover' | undefined;
+  safeAreaAdaptCss: string;
   isPc: boolean;
   boardTheme: 'light' | 'dark';
   containerBound: boolean;

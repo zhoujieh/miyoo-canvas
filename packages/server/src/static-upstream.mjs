@@ -703,6 +703,7 @@ export async function serveStaticUpstream(request, response, service, runtime, b
     const body = helpers.injectBridge(rewritten, null, runtime.canvasOrigin, false, {
       safeArea,
       safeAreaMode: boardContext.context?.safeAreaMode,
+      safeAreaAdapt: boardContext.context?.safeAreaAdapt,
       serviceSafeAreaMode: service.safeAreaMode,
       container: helpers.containerPayload ? helpers.containerPayload(service, boardContext.context, isPc, boardContext.device) : null,
       isPc,

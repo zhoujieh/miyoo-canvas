@@ -282,7 +282,7 @@ function installBridge(entry) {
   const state = {
     canvasOrigin,
     currentSafeArea,
-    safeAreaMode: undefined,
+    safeAreaMode: undefined, safeAreaAdaptCss: '',
     isPc: script?.dataset.miyooPc === 'true',
     boardTheme: 'light',
     containerBound: false,

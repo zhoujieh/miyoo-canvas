@@ -634,7 +634,7 @@ export function proxyRequest(request, response, service, runtime, boardContext =
         const body = injectBridge(rewritten, headers['content-security-policy'], runtime.canvasOrigin, status >= 400,
           {
             safeArea: effectiveSafeArea,
-            safeAreaMode: boardContext.context?.safeAreaMode,
+            safeAreaMode: boardContext.context?.safeAreaMode, safeAreaAdapt: boardContext.context?.safeAreaAdapt,
             serviceSafeAreaMode: service.safeAreaMode,
             container: effectiveContainer,
             isPc,
