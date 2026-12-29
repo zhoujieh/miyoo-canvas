@@ -461,3 +461,9 @@ dialog.ui-drawer .ui-panel {
 .workspace-left-project-badge[data-kind="emoji"] {
   background: transparent;
 }
+a.workspace-left-project-anchor:hover {
+  opacity: 0.84;
+}
+a.workspace-left-project-anchor:active {
+  opacity: 0.68;
+}
