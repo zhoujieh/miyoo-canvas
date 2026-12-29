@@ -622,6 +622,7 @@ test('GET /api/threads (#327): 孤儿 running 轮次自动自愈（补齐回复/
 
   const oldTs = new Date(Date.now() - 60_000).toISOString();
   const threadKey = '@pane:component-library';
+  const orphanMarkdownReply = 'Button 用于主操作触发，同一区域最多一个主按钮：\n\n- **主要操作**：提交与确认\n- **次要操作**：取消与返回';
 
   // 场景 A：重启后无活跃 watcher，readSession 返回该轮之后的真实助手回复 → 自动补齐并收敛为 replied
   await saveThreadTurn({
@@ -670,7 +671,7 @@ test('GET /api/threads (#327): 孤儿 running 轮次自动自愈（补齐回复/
             messages: [
               { id: 'm0', role: 'user', text: '旧消息' },
               { id: 'm1', role: 'user', text: `[MiYoo 面板直连会话 · ${threadKey}]\n\n用户请求：\n请说明 Button 用法` },
-              { id: 'm2', role: 'assistant', text: 'Button 用于主操作触发，同一区域最多一个主按钮' },
+              { id: 'm2', role: 'assistant', text: orphanMarkdownReply },
             ],
           },
         };
@@ -700,7 +701,9 @@ test('GET /api/threads (#327): 孤儿 running 轮次自动自愈（补齐回复/
   const turnB = byId.get('turn_pane_orphan_timeout');
   assert.equal(turnA.status, 'replied');
   assert.match(turnA.replyExcerpt, /Button 用于主操作触发/);
-  assert.ok(turnA.messages.some(m => m.role === 'assistant' && m.text.includes('Button 用于主操作触发')));
+  assert.ok(!turnA.replyExcerpt.includes('\n'), '孤儿自愈 replyExcerpt 须保持单行摘要');
+  const turnAAssistant = turnA.messages.find(m => m.role === 'assistant');
+  assert.equal(turnAAssistant?.text, orphanMarkdownReply, '孤儿自愈 messages 须完整保留多行 Markdown 换行');
   assert.equal(turnB.status, 'timeout');
   assert.equal(turnB.replyExcerpt, '连接已中断或等待超时，未收到回复');
 

@@ -17,11 +17,7 @@ import {
 import { redactHeadersAndSecrets } from './public-proxy-policy.mjs';
 import {
   computeMessageCursor,
-  extractSessionMessages,
-  extractTurnReplyExcerpt,
-  hasCursorAnchorMatch,
-  saveThreadTurn,
-  sliceIncrementalMessages,
+  extractSessionMessages, extractTurnReplyExcerpt, extractTurnReplyMarkdown, hasCursorAnchorMatch, saveThreadTurn, sliceIncrementalMessages,
 } from './thread-store.mjs';
 
 function logDirectError(/** @type {string} */ scope, /** @type {unknown} */ error) {
@@ -322,7 +318,7 @@ export function createOrcaDirectManager({
             hasNewSlice = true;
             observerCursor = obs.cursorAfter ?? observerCursor;
             accumulatedObserverMessages.push(...obs.deltaMessages);
-            const text = extractTurnReplyExcerpt(accumulatedObserverMessages, 2000);
+            const text = extractTurnReplyMarkdown(accumulatedObserverMessages, 16000);
             if (text !== lastObserverText || obs.deltaMessages.length > 0) {
               lastObserverText = text;
               saveThreadTurn({
@@ -498,7 +494,7 @@ export function createOrcaDirectManager({
         settleDirectPresence({ presenceHub, agentId: settledAgentId, doc: outcome.doc });
         disposeQuietly(() => onObserverUpdate?.({
           sceneGroupId, agentId: settledAgentId ?? explicitAgentId, turnId, batchId,
-          itemId: batchItemIds[0] ?? explicitItemId, sessionId, text: summaryText, status: 'done', updatedAt: settleNow, delta: deltaMessages,
+          itemId: batchItemIds[0] ?? explicitItemId, sessionId, text: extractTurnReplyMarkdown(deltaMessages, 16000) || summaryText, status: 'done', updatedAt: settleNow, delta: deltaMessages,
         }), catchDirectVoid('settle-replied-onObserverUpdate'));
         disposeQuietly(
           () => onDirectSettled?.({ sessionId, agentId: settledAgentId, state: 'replied', turnId }),

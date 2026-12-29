@@ -9,6 +9,31 @@ const EMPTY_SLASH_CANDIDATES = prepareSlashCandidates();
 const TERMINAL_TURN_STATUSES = new Set([
   'replied', 'done', 'failed', 'error', 'returned', 'rejected', 'delivery_failed', 'cancelled', 'timeout',
 ]);
+const NOISE_MESSAGE_KINDS = new Set(['tool', 'tool_call', 'tool_use', 'tool_result', 'system', 'thinking', 'reasoning', 'status']);
+/** @param {any[]} prevMessages @param {any[]} deltaMessages @param {string} fullText @param {string} updatedAt */
+function mergeTurnStreamMessages(prevMessages, deltaMessages, fullText, updatedAt) {
+  const prevList = Array.isArray(prevMessages) ? prevMessages : [];
+  const hasDelta = Array.isArray(deltaMessages) && deltaMessages.length > 0;
+  /** @type {any[]} */
+  const merged = hasDelta ? prevList.filter(m => m?.role === 'user' && m.text) : prevList.slice();
+  if (hasDelta) {
+    for (const msg of deltaMessages) {
+      if (!msg) continue;
+      if (msg.role === 'user' && merged.some(e => e?.role === 'user' && ((msg.id && e.id === msg.id) || (typeof msg.text === 'string' && e.text === msg.text)))) continue;
+      merged.push(msg);
+    }
+  }
+  if (fullText) {
+    let idx = -1;
+    for (let i = merged.length - 1; i >= 0; i -= 1) {
+      const m = merged[i];
+      if (m && !NOISE_MESSAGE_KINDS.has(m.kind) && (!m.role || m.role === 'assistant')) { idx = i; break; }
+    }
+    if (idx >= 0) merged[idx] = { ...merged[idx], text: fullText };
+    else merged.push({ index: merged.length, id: null, role: 'assistant', kind: 'message', text: fullText, ts: updatedAt });
+  }
+  return merged;
+}
 const DEFAULT_CAPABILITIES = Object.freeze({
   loaded: false,
   loading: false,
@@ -259,9 +284,8 @@ export function createCompanionStreamStore(/** @type {any} */ {
     if (sceneId) {
       const existing = snapshot.turnsByScene[sceneId] ?? EMPTY_TURNS;
       const prevTurn = existing.find((/** @type {any} */ t) => t?.turnId === turnId) ?? null;
-      const messages = Array.isArray(event.delta) && event.delta.length
-        ? event.delta
-        : (prevTurn?.messages ?? EMPTY_LIST);
+      const updatedAt = event.updatedAt ?? new Date().toISOString();
+      const messages = mergeTurnStreamMessages(prevTurn?.messages ?? EMPTY_LIST, event.delta, text, updatedAt);
       upsertSceneTurns(sceneId, [{
         turnId,
         sessionId: event.sessionId ?? prevTurn?.sessionId ?? null,
@@ -271,8 +295,8 @@ export function createCompanionStreamStore(/** @type {any} */ {
         replyExcerpt: text || prevTurn?.replyExcerpt || '',
         messages,
         status: status === 'done' ? 'replied' : status,
-        createdAt: prevTurn?.createdAt ?? event.updatedAt ?? new Date().toISOString(),
-        updatedAt: event.updatedAt ?? new Date().toISOString(),
+        createdAt: prevTurn?.createdAt ?? updatedAt,
+        updatedAt,
       }], { merge: true });
     }
     if (isTerminal) {

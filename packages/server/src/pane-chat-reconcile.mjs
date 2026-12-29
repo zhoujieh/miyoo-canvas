@@ -3,7 +3,7 @@ import { resolveHostAdapter } from './host-wakeup.mjs';
 import { findSliceAfterUserPrompt } from './pane-chat-slicer.mjs';
 import {
   extractSessionMessages,
-  extractTurnReplyExcerpt,
+  extractTurnReplyMarkdown,
   hasCursorAnchorMatch,
   saveThreadTurn,
   sliceIncrementalMessages,
@@ -76,7 +76,7 @@ async function readStaleTurnReplyText(turn, adapter) {
       }
     }
   }
-  return extractTurnReplyExcerpt(deltaMessages, 4000);
+  return extractTurnReplyMarkdown(deltaMessages, 16000);
 }
 
 /**
