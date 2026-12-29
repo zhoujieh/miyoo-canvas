@@ -17,15 +17,28 @@ import { createVirtualScrollbarController } from './virtual-scrollbar.js';
 export { normalizeSafeArea };
 
 /**
- * 同步 `<style id="miyoo-safe-area-adapt">`：仅在移动端 cover 且有编译后 CSS 时写入，否则移除。
+ * 同步 `<style id="miyoo-safe-area-adapt">`：仅在移动端 cover 且有编译后 CSS 时写入，否则移除全部匹配节点。
  * @param {import('./bridge-env.d.ts').BridgeState} state
  * @param {import('./bridge-env.d.ts').BridgeEnv['script']} script
  */
 function syncSafeAreaAdaptStyle(state, script) {
   const activeCss = (!state.isPc && state.safeAreaMode === 'cover' && state.safeAreaAdaptCss) ? state.safeAreaAdaptCss : '';
-  const existing = document.getElementById?.('miyoo-safe-area-adapt');
-  if (!activeCss) { existing?.remove?.(); return; }
-  if (existing) { if (existing.textContent !== activeCss) existing.textContent = activeCss; return; }
+  const queried = document.querySelectorAll?.('style#miyoo-safe-area-adapt');
+  const nodes = queried ? Array.from(queried) : [];
+  if (nodes.length === 0) {
+    const fallback = document.getElementById?.('miyoo-safe-area-adapt');
+    if (fallback) nodes.push(fallback);
+  }
+  if (!activeCss) {
+    for (const node of nodes) node?.remove?.();
+    return;
+  }
+  if (nodes.length > 0) {
+    const primary = nodes[0];
+    if (primary.textContent !== activeCss) primary.textContent = activeCss;
+    for (let i = 1; i < nodes.length; i += 1) nodes[i]?.remove?.();
+    return;
+  }
   const styleEl = document.createElement?.('style');
   if (!styleEl) return;
   styleEl.id = 'miyoo-safe-area-adapt';

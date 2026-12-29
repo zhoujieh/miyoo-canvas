@@ -484,6 +484,81 @@ test('[业务] bridge/container：SAFE_AREA_UPDATE 热更新 safeAreaAdapt 并�
   }
 });
 
+test('[回归] bridge/container：页面残留双 style#miyoo-safe-area-adapt 时更新去重并在 inset/清空时全部移除', () => {
+  const savedWindow = globalThis.window;
+  const savedDoc = globalThis.document;
+  const savedLoc = globalThis.location;
+  const savedHistory = globalThis.history;
+  const makeStyle = (css) => {
+    const el = { id: 'miyoo-safe-area-adapt', textContent: css, removed: false, remove() { this.removed = true; const idx = styleNodes.indexOf(this); if (idx >= 0) styleNodes.splice(idx, 1); } };
+    return el;
+  };
+  const styleNodes = [
+    makeStyle('.nav{padding-top:var(--miyoo-safe-top,0px)!important;}'),
+    makeStyle('.nav{padding-top:var(--miyoo-safe-top,0px)!important;}'),
+  ];
+  globalThis.window = { __MIYOO_SAFE_AREA__: null, addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => {} };
+  globalThis.document = {
+    documentElement: { style: { setProperty: () => {}, removeProperty: () => {} } },
+    head: { appendChild: el => { if (el.id === 'miyoo-safe-area-adapt') styleNodes.push(el); } },
+    getElementById: id => (id === 'miyoo-safe-area-adapt' ? (styleNodes[0] ?? null) : null),
+    querySelectorAll: selector => (selector === 'style#miyoo-safe-area-adapt' ? [...styleNodes] : []),
+    createElement: () => makeStyle(''),
+  };
+  globalThis.location = { href: 'http://127.0.0.1:4100/home', search: '', hash: '' };
+  globalThis.history = { replaceState: () => {} };
+  try {
+    const state = {
+      isPc: false,
+      currentSafeArea: { top: 47, right: 0, bottom: 34, left: 0 },
+      safeAreaMode: undefined,
+      safeAreaAdaptCss: '',
+      boardTheme: 'light',
+      hasReceivedSafeAreaUpdate: false,
+    };
+    const containerMod = createContainerModule(
+      {
+        script: { dataset: { miyooSafeAreaMode: 'cover', miyooSafeAreaAdapt: '.nav{padding-top:var(--miyoo-safe-top,0px)!important;}' } },
+        boardId: 'b-dedupe',
+        appendRawParam: s => s,
+        paramName: k => k,
+        miyooOverlaySelector: '[data-miyoo]',
+        rewriteEnabled: false,
+        later: () => 0,
+        unlater: () => {},
+      },
+      state,
+    );
+    // 初始化即去重，仅保留 1 个节点
+    assert.equal(styleNodes.length, 1);
+
+    // 人为再插入第 2 个重复节点，切 inset 后两个节点全部被移除
+    styleNodes.push(makeStyle('.stale{top:0!important;}'));
+    assert.equal(styleNodes.length, 2);
+    containerMod.applyContainerSafeAreaUpdate({
+      isPc: false,
+      safeAreaMode: 'inset',
+      safeArea: { top: 0, right: 0, bottom: 0, left: 0 },
+    });
+    assert.equal(styleNodes.length, 0);
+
+    // 切回 cover 注入双节点后再清空 safeAreaAdaptCss，全部被移除
+    styleNodes.push(makeStyle('.a{top:0!important;}'), makeStyle('.b{bottom:0!important;}'));
+    containerMod.applyContainerSafeAreaUpdate({
+      isPc: false,
+      safeAreaMode: 'cover',
+      safeArea: { top: 47, right: 0, bottom: 34, left: 0 },
+      safeAreaAdaptCss: '',
+    });
+    assert.equal(styleNodes.length, 0);
+  } finally {
+    globalThis.window = savedWindow;
+    globalThis.document = savedDoc;
+    globalThis.location = savedLoc;
+    globalThis.history = savedHistory;
+  }
+});
+
 test('[业务] bridge/status-sampler：inset 模式下采样顶/底边缘 RGB 并上报 topBg/bottomBg', () => {
   const savedWindow = globalThis.window;
   const savedDoc = globalThis.document;
