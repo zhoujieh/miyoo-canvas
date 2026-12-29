@@ -1369,7 +1369,7 @@ function recordRecentProject({ projectDir, profileDir = null, projectId, slug, t
 }
 
 // ../server/src/version.mjs
-var RUNTIME_VERSION = "0.16.1";
+var RUNTIME_VERSION = "0.16.2";
 
 // ../server/src/control.mjs
 var CONTROL_STDERR_TAIL_LIMIT = 2e3;
