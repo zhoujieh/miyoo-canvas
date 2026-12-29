@@ -3,7 +3,6 @@
   "deepImports": [],
   "circularDeps": [],
   "oversizedTests": {
-    "packages/canvas/test/review/inline-review.test.mjs": 821,
     "packages/mcp/test/agent-registration.test.mjs": 1159,
     "packages/mcp/test/preview-isolation.test.mjs": 809,
     "packages/schema/test/validate.test.mjs": 983,
@@ -19,25 +18,5 @@
     "packages/server/test/scenarios.test.mjs": 936,
     "packages/server/test/voice-summarize.test.mjs": 849
   },
-  "sourceReadTests": [
-    "packages/canvas/test/agents/agent-launch.test.mjs",
-    "packages/canvas/test/agents/agent-picker-motion.test.mjs",
-    "packages/canvas/test/agents/agent-presence.test.mjs",
-    "packages/canvas/test/board/devices.test.mjs",
-    "packages/canvas/test/board/public-review-degrade.test.mjs",
-    "packages/canvas/test/flow/flow-links.test.mjs",
-    "packages/canvas/test/inspector/style-inspector-grid.test.mjs",
-    "packages/canvas/test/inspector/unified-change-sheet.test.mjs",
-    "packages/canvas/test/review/canvas-gestures-shortcuts.test.mjs",
-    "packages/canvas/test/review/inline-review.test.mjs",
-    "packages/canvas/test/review/voice-comment.test.mjs",
-    "packages/canvas/test/ui/button-theme.test.mjs",
-    "packages/canvas/test/ui/design-state.test.mjs",
-    "packages/canvas/test/ui/pointer-motion.test.mjs",
-    "packages/canvas/test/workspace/fill-hierarchy.test.mjs",
-    "packages/canvas/test/workspace/inspector-state.test.mjs",
-    "packages/canvas/test/workspace/scene-nav-icons.test.mjs",
-    "packages/canvas/test/workspace/workspace-shell.test.mjs",
-    "packages/canvas/test/workspace/workspace-tooltip-and-status.test.mjs"
-  ]
+  "sourceReadTests": []
 }

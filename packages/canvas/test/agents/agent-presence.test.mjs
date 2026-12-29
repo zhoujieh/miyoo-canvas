@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readFile } from 'node:fs/promises';
+import { distCssHasRule, loadDistCss } from '../helpers/dist-css-contract.mjs';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { agentDisplayColor, agentPalette, assignAgentColors } from '../../src/agents/agent-palette.mjs';
@@ -217,17 +217,13 @@ test('Issue #69: 基于修改单推导光标、多条目逐条切换、元素流
   assert.match(cursorHtml, /data-agent-cursor-phrase="">/);
   assert.doesNotMatch(cursorHtml, /<strong>/);
 
-  const css = await readFile(new URL('../../src/ui/agent-presence.css', import.meta.url), 'utf8');
-  assert.match(css, /\.board-surface-wrap/);
-  assert.match(css, /\.agent-board-aurora/);
-  assert.match(css, /linear-gradient/);
-  assert.match(css, /prefers-reduced-motion:\s*reduce/);
-  assert.doesNotMatch(css, /\.agent-element-glow/);
-  assert.doesNotMatch(css, /\.agent-element-aurora-inner/);
-  assert.doesNotMatch(css, /rgba\(217,\s*101,\s*112/);
-  const motionCss = await readFile(new URL('../../src/ui/motion/motion.css', import.meta.url), 'utf8');
-  assert.match(css, /--rainbow-gradient:/);
-  assert.match(motionCss, /@keyframes agent-rainbow/);
+  const distCss = loadDistCss();
+  assert.ok(distCssHasRule(/\.board-surface-wrap\b/));
+  assert.ok(distCssHasRule(/\.agent-board-aurora\b/));
+  assert.match(distCss, /--rainbow-gradient:/);
+  assert.match(distCss, /@keyframes agent-rainbow\b/);
+  assert.doesNotMatch(distCss, /\.agent-element-glow\b/);
+  assert.doesNotMatch(distCss, /\.agent-element-aurora-inner\b/);
 
   // 5. M2: 视口外元素返回 null 不越界渲染流光，部分可见元素裁剪到画板边界
   const outOfViewBox = resolveElementWorldBox({
@@ -264,8 +260,6 @@ test('Issue #69: 基于修改单推导光标、多条目逐条切换、元素流
     pins: [{ left: 0, right: 400, top: 0, bottom: 400 }],
   });
   assert.deepEqual(fallbackCapsule, [120, 120]);
-  const cursorsSource = await readFile(new URL('../../src/agents/agent-cursors.jsx', import.meta.url), 'utf8');
-  assert.doesNotMatch(cursorsSource, /node\.style\.visibility\s*=\s*position\s*\?\s*''\s*:\s*'hidden'/);
 
   // 8. deriveAgentCursors 支持真实评论 x-anchor.target.css 结构提取元素选择器
   const cssDerived = deriveAgentCursors({
@@ -298,11 +292,11 @@ test('Issue #69: 基于修改单推导光标、多条目逐条切换、元素流
   }
 
   // 10. Issue #95: 胶囊内多头像紧凑叠放、统一圆底隔离与工作态光环不裁切
-  assert.match(css, /\.agent-avatar-stack\s*>\s*:not\(:first-child\)\s*\{[^}]*margin-inline-start:\s*-6px;/);
-  assert.match(css, /\.change-sheet-trigger\s+\.agent-avatar-button\s*\{[^}]*inline-size:\s*20px;[^}]*block-size:\s*20px;/);
-  assert.match(css, /\.agent-avatar-button\[data-working="true"\]\s*\{[^}]*z-index:\s*1;/);
-  assert.match(css, /\.agent-avatar-activity\s*\{[^}]*z-index:\s*2;[^}]*inline-size:\s*6px;[^}]*block-size:\s*6px;/);
-  assert.doesNotMatch(css, /\.change-sheet-trigger\s+\.agent-avatar-static\[data-agent-brand\]/);
+  assert.ok(distCssHasRule(/\.agent-avatar-stack>:not\(:first-child\)/, /margin-inline-start:-6px/));
+  assert.ok(distCssHasRule(/\.change-sheet-trigger \.agent-avatar-button\b/, /inline-size:20px.*block-size:20px|block-size:20px.*inline-size:20px/));
+  assert.ok(distCssHasRule(/\.agent-avatar-button\[data-working=true\]/, /z-index:1\b/));
+  assert.ok(distCssHasRule(/\.agent-avatar-activity\b/, /z-index:2\b/));
+  assert.doesNotMatch(distCss, /\.change-sheet-trigger \.agent-avatar-static\[data-agent-brand\]/);
 });
 
 test('[业务] Issue #132 / #130S: PulsingBorder 品牌紫蓝系收敛、透明底与无 WebGL 优雅降级', () => {

@@ -1,53 +1,49 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { distCssDeclarations, distCssHasRule, loadDistCss } from '../helpers/dist-css-contract.mjs';
 import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 
 test('[业务] 右栏全屏隐藏态下 .canvas-scene-slot[inert] 不得将画布设为 visibility: hidden', () => {
-  const cssPath = path.resolve(import.meta.dirname, '../../src/workspace.css');
-  const css = fs.readFileSync(cssPath, 'utf8');
-  assert.doesNotMatch(css, /\.canvas-scene-slot\[inert\]\s*\{[^}]*visibility\s*:\s*hidden/);
-  assert.match(
-    css,
-    /\.canvas-scene-slot\[inert\]:not\(\[data-hidden-by-right-fullscreen="true"\]\)\s*\{[^}]*visibility\s*:\s*hidden/,
+  assert.equal(distCssDeclarations('.canvas-scene-slot[inert]').get('visibility'), undefined);
+  assert.equal(
+    distCssDeclarations('.canvas-scene-slot[inert]:not([data-hidden-by-right-fullscreen="true"])').get('visibility'),
+    'hidden',
   );
-  assert.match(
-    css,
-    /\.workspace-canvas-stage\[data-hidden-by-right-fullscreen="true"\]\s*\{[^}]*visibility\s*:\s*visible[^}]*opacity\s*:\s*1/,
-  );
+  const stage = distCssDeclarations('.workspace-canvas-stage[data-hidden-by-right-fullscreen="true"]');
+  assert.equal(stage.get('visibility'), 'visible');
+  assert.equal(stage.get('opacity'), '1');
 });
 
-test('[业务] 左栏遵循 Astryx SideNav 原生 railMotion（motion.css 无左栏宽度过渡）且整列图标锁死中轴线', () => {
-  const motionCssPath = path.resolve(import.meta.dirname, '../../src/ui/motion/motion.css');
-  const motionCss = fs.readFileSync(motionCssPath, 'utf8');
-  assert.doesNotMatch(motionCss, /\.workspace-left-shell\s*\{[^}]*transition\s*:/);
-  assert.doesNotMatch(motionCss, /\.workspace-left-header-title\s*\{[^}]*transition\s*:/);
-  assert.match(motionCss, /\.workspace-right-pane\s*\{[^}]*transition\s*:/);
+test('[业务] 左栏遵循 Astryx SideNav 原生 railMotion（无左栏宽度过渡）且整列图标锁死中轴线', () => {
+  const distCss = loadDistCss();
+  assert.doesNotMatch(distCss, /\.workspace-left-shell\{[^}]*transition:/);
+  assert.doesNotMatch(distCss, /\.workspace-left-header-title\{[^}]*transition:/);
+  assert.ok(distCssHasRule(/\.workspace-right-pane\b/, /transition:/));
 
-  const workspaceCssPath = path.resolve(import.meta.dirname, '../../src/workspace.css');
-  const workspaceCss = fs.readFileSync(workspaceCssPath, 'utf8');
-  assert.match(
-    workspaceCss,
-    /\.workspace-left-project-anchor\s*\{[^}]*inline-size:\s*24px;[^}]*block-size:\s*24px;[^}]*margin-inline-start:\s*4px;/,
-  );
-  assert.match(workspaceCss, /\.workspace-left-top-slot\s*\{[^}]*inline-size\s*:\s*100%/);
-  assert.match(workspaceCss, /\.workspace-rail-scene-region\s*\{[^}]*inline-size\s*:\s*100%/);
-  assert.match(
-    workspaceCss,
-    /\.workspace-left-footer-collapse\s*\{[^}]*inline-size\s*:\s*calc\(48px \* var\(--ui-font-scale, 1\) - 2 \* var\(--spacing-2, 8px\)\)/,
+  const anchor = distCssDeclarations('.workspace-left-project-anchor');
+  assert.equal(anchor.get('inline-size'), '24px');
+  assert.equal(anchor.get('block-size'), '24px');
+  assert.equal(anchor.get('margin-inline-start'), '4px');
+  assert.equal(distCssDeclarations('.workspace-left-top-slot').get('inline-size'), '100%');
+  assert.equal(distCssDeclarations('.workspace-rail-scene-region').get('inline-size'), '100%');
+  assert.equal(
+    distCssDeclarations('.workspace-left-footer-collapse').get('inline-size'),
+    'calc(48px * var(--ui-font-scale, 1) - 2 * var(--spacing-2, 8px))',
   );
 
-  const reqBoardCssPath = path.resolve(import.meta.dirname, '../../src/ui/requirement-board.css');
-  const reqBoardCss = fs.readFileSync(reqBoardCssPath, 'utf8');
-  assert.match(reqBoardCss, /\.req-board-entry-wrap--rail\s*\{[^}]*inline-size\s*:\s*100%[^}]*justify-content\s*:\s*center/);
+  const reqRail = distCssDeclarations('.req-board-entry-wrap--rail');
+  assert.equal(reqRail.get('inline-size'), '100%');
+  assert.equal(reqRail.get('justify-content'), 'center');
 
-  const iconsCssPath = path.resolve(import.meta.dirname, '../../src/ui/icons.css');
-  const iconsCss = fs.readFileSync(iconsCssPath, 'utf8');
-  assert.match(iconsCss, /\[data-glyph-size="14"\]\s*\{\s*width:\s*14px;\s*height:\s*14px;\s*min-width:\s*14px;\s*min-height:\s*14px;\s*\}/);
-  assert.match(iconsCss, /\[data-glyph-size="15"\]\s*\{\s*width:\s*15px;\s*height:\s*15px;\s*min-width:\s*15px;\s*min-height:\s*15px;\s*\}/);
+  for (const size of ['14', '15']) {
+    const glyph = distCssDeclarations(`[data-glyph-size="${size}"]`);
+    assert.equal(glyph.get('width'), `${size}px`);
+    assert.equal(glyph.get('height'), `${size}px`);
+    assert.equal(glyph.get('min-width'), `${size}px`);
+    assert.equal(glyph.get('min-height'), `${size}px`);
+  }
 });
 
 test('[业务] 工作台左右侧边栏渲染 ChevronsLeft/ChevronsRight 极简图标，恢复按钮挂载 .ui-glass 且左栏展开收起复用同一头像节点', async () => {

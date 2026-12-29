@@ -184,13 +184,13 @@ test('L1 拦截 全仓（含 src/ui/）JSX 内联 style 的硬编码颜色、圆
   ]);
 });
 
-test('棘轮门禁：未登记 CSS 禁止任何 .astryx-* 覆盖，存量基线文件只减不增且忽略注释', async () => {
+test('棘轮门禁：存量已清零，全仓 CSS 禁止任何 .astryx-* 覆盖且忽略注释', async () => {
+  assert.deepEqual(astryxSelectorBaseline, {});
   const okErrors = await withTempSrc({
     'inspector/comment-only.css': '/* .astryx-button { opacity: 1; } */\n.panel { color: var(--colors-text); }\n',
     'ui/new-clean.css': '/* .astryx-popover */\n.ui-clean { color: var(--colors-text); }\n',
     'flow/flow-links.css': '.flow-link { color: var(--colors-text); }\n',
     'review/review-inline.css': '.review-box { color: var(--colors-text); }\n',
-    'ui/icons.css': Array.from({ length: astryxSelectorBaseline['ui/icons.css'] }, (_, i) => `.astryx-icon-${i} { display: inline-flex; }`).join('\n'),
   }, uiBoundaryViolations);
   assert.deepEqual(okErrors, []);
 
@@ -198,13 +198,13 @@ test('棘轮门禁：未登记 CSS 禁止任何 .astryx-* 覆盖，存量基线�
     'inspector/new-override.css': '.panel .astryx-button { padding: 0; }\n',
     'ui/new-override.css': '.astryx-dialog, .astryx-popover { padding: 0; }\n',
     'flow/flow-links.css': '.flow-link .astryx-badge { color: var(--colors-text); }\n',
-    'ui/icons.css': Array.from({ length: astryxSelectorBaseline['ui/icons.css'] + 1 }, (_, i) => `.astryx-icon-${i} { display: inline-flex; }`).join('\n'),
+    'ui/icons.css': '.astryx-icon { display: inline-flex; }\n',
   }, uiBoundaryViolations);
 
   assert.deepEqual(badErrors, [
     'flow/flow-links.css 禁止新增 .astryx-* 内部类名覆盖（发现 1 处）',
     'inspector/new-override.css 禁止新增 .astryx-* 内部类名覆盖（发现 1 处）',
-    `ui/icons.css .astryx-* 内部类名覆盖超出存量棘轮上限（当前 ${astryxSelectorBaseline['ui/icons.css'] + 1} 处，上限 ${astryxSelectorBaseline['ui/icons.css']} 处）`,
+    'ui/icons.css 禁止新增 .astryx-* 内部类名覆盖（发现 1 处）',
     'ui/new-override.css 禁止新增 .astryx-* 内部类名覆盖（发现 2 处）',
   ]);
 });
@@ -212,18 +212,18 @@ test('棘轮门禁：未登记 CSS 禁止任何 .astryx-* 覆盖，存量基线�
 test('拦截 胶囊或顶栏内嵌套 .workspace-pill 与二次毛玻璃/阴影，放行无壳写法与归零重置', async () => {
   const okErrors = await withTempSrc({
     'workspace/ok-header.jsx': 'export const Header = () => <ToolCapsule groups={[{ id: "t", actions: <ThemeToggle inCapsule /> }]} />;\n',
-    'ui/shell.css': ':is(.ui-tool-capsule, .workspace-topbar, .workspace-pill) :is(.workspace-pill, .workspace-connection) { background-color: transparent; backdrop-filter: none; box-shadow: none; }\n',
+    'ui/primitives.css': ':is(.ui-tool-capsule, .workspace-topbar, .workspace-pill) :is(.workspace-pill, .workspace-connection) { background-color: transparent; backdrop-filter: none; box-shadow: none; }\n',
   }, uiBoundaryViolations);
   assert.deepEqual(okErrors, []);
 
   const badErrors = await withTempSrc({
     'workspace/bad-header.jsx': 'export const Header = () => <ToolCapsule groups={[{ id: "t", actions: <ThemeToggle /> }]} />;\n',
-    'ui/shell.css': '.ui-tool-capsule .workspace-pill { box-shadow: var(--elevation-float); }\n.workspace-topbar .ui-glass { backdrop-filter: blur(12px); }\n',
+    'ui/primitives.css': '.ui-tool-capsule .workspace-pill { box-shadow: var(--elevation-float); }\n.workspace-topbar .ui-glass { backdrop-filter: blur(12px); }\n',
   }, uiBoundaryViolations);
 
   assert.deepEqual(badErrors, [
-    'ui/shell.css .ui-tool-capsule .workspace-pill 禁止在胶囊或顶栏内叠加毛玻璃或阴影',
-    'ui/shell.css .workspace-topbar .ui-glass 禁止在胶囊或顶栏内叠加毛玻璃或阴影',
+    'ui/primitives.css .ui-tool-capsule .workspace-pill 禁止在胶囊或顶栏内叠加毛玻璃或阴影',
+    'ui/primitives.css .workspace-topbar .ui-glass 禁止在胶囊或顶栏内叠加毛玻璃或阴影',
     'workspace/bad-header.jsx 胶囊内 ThemeToggle 须传入 inCapsule 以避免嵌套 .workspace-pill',
   ]);
 });
@@ -249,7 +249,8 @@ test('ui-boundary：拦截 JS/JSX/TS 内 .astryx-* 规则覆写与 Object.assign
   ]);
 });
 
-test('L1 棘轮与按需豁免：motion.css 仅豁免过渡/keyframes，primitives.css 仅豁免外轮廓，未登记 ui/ 零容忍', async () => {
+test('L1 棘轮与按需豁免：存量已清零，motion.css 仅豁免过渡/keyframes，primitives.css 仅豁免外轮廓，其余 ui/ 零容忍', async () => {
+  assert.deepEqual(uiStyleBaseline, {});
   const okErrors = await withTempSrc({
     'ui/motion/motion.css': '@keyframes pop { to { opacity: 1; } }\n.m { transition: opacity 120ms; }\n',
     'ui/primitives.css': '.ui-card { border-radius: var(--rounded-md); box-shadow: none; }\n',
@@ -258,14 +259,14 @@ test('L1 棘轮与按需豁免：motion.css 仅豁免过渡/keyframes，primitiv
   assert.deepEqual(okErrors, []);
 
   const badErrors = await withTempSrc({
-    'ui/motion/motion.css': Array.from({ length: uiStyleBaseline['ui/motion/motion.css'] + 1 }, (_, i) => `.m-${i} { border-radius: 4px; }`).join('\n'),
-    'ui/primitives.css': Array.from({ length: uiStyleBaseline['ui/primitives.css'] + 1 }, (_, i) => `.p-${i} { transition: opacity 120ms; }`).join('\n'),
+    'ui/motion/motion.css': '.m-0 { border-radius: 4px; }\n',
+    'ui/primitives.css': '.p-0 { transition: opacity 120ms; }\n',
     'ui/new-leak.css': '.leak { color: #123456; }\n',
   }, uiBoundaryViolations);
   assert.deepEqual(badErrors, [
-    'ui/motion/motion.css ui/ 样式外观/颜色字面量/过渡与 keyframes 违例超出存量棘轮上限（当前 8 处，上限 7 处）',
+    'ui/motion/motion.css 禁止新增 ui/ 样式外观/颜色字面量/过渡与 keyframes 违例（发现 1 处）',
     'ui/new-leak.css 禁止新增 ui/ 样式外观/颜色字面量/过渡与 keyframes 违例（发现 1 处）',
-    'ui/primitives.css ui/ 样式外观/颜色字面量/过渡与 keyframes 违例超出存量棘轮上限（当前 6 处，上限 5 处）',
+    'ui/primitives.css 禁止新增 ui/ 样式外观/颜色字面量/过渡与 keyframes 违例（发现 1 处）',
   ]);
 });
 

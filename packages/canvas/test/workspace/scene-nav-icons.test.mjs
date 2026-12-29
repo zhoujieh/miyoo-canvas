@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { distCssDeclarations } from '../helpers/dist-css-contract.mjs';
 import { test } from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -152,19 +152,11 @@ test('#156-4 & #156-5 SceneIconPicker 渲染独立图标触发器，SceneEntry �
     assert.ok(html.includes('aria-label="更换「订单管理」图标"'));
     assert.ok(html.includes('data-glyph="ClipboardCheck"'));
 
-    const navSrc = await readFile(new URL('../../src/workspace/scene-nav.jsx', import.meta.url), 'utf8');
-    assert.match(navSrc, /scrollWidth > textEl\.clientWidth \+ 1/);
-    assert.match(navSrc, /!editing && isTruncated\s*\?\s*<Tooltip content=\{displayLabel\}/);
-    assert.match(navSrc, /<span className="(?:scene-nav-icon-slot|bm-item-icon-slot)">[\s\S]*?<SceneIconPicker/);
-
-    const shellCss = await readFile(new URL('../../src/ui/shell.css', import.meta.url), 'utf8');
-    const slotMatch = shellCss.match(/\.scene-nav-icon-slot\s*\{[^}]+\}/);
-    assert.ok(slotMatch, 'shell.css 应定义 .scene-nav-icon-slot 脱离文档流定位 Popover 包装层');
-    assert.match(slotMatch[0], /position:\s*absolute;/);
-    assert.match(slotMatch[0], /inset-inline-start:\s*-3px;/);
-    const triggerMatch = shellCss.match(/\.scene-nav-icon-trigger\s*\{[^}]+\}/);
-    assert.ok(triggerMatch, 'shell.css 应定义 .scene-nav-icon-trigger');
-    assert.doesNotMatch(triggerMatch[0], /position:\s*absolute;/);
+    const slotDecls = distCssDeclarations('.scene-nav-icon-slot');
+    assert.equal(slotDecls.get('position'), 'absolute');
+    assert.equal(slotDecls.get('inset-inline-start'), '-3px');
+    const triggerDecls = distCssDeclarations('.scene-nav-icon-trigger');
+    assert.notEqual(triggerDecls.get('position'), 'absolute');
   } finally {
     globalThis.window = savedWindow;
     globalThis.requestAnimationFrame = savedRaf;

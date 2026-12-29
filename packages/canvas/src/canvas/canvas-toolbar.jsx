@@ -8,8 +8,10 @@ import { ToolButton, ToolCapsule } from '../ui';
 // Magic UI Dock 同款邻近放大：基础尺寸为 --tool-button-size，图标最大放大 1.38 倍（32px → ~44px），
 // 背景槽位宽度仅做 1.15 倍克制伸缩（32px → ~37px）以减小悬停时胶囊背景宽度变化，影响半径 104px。
 const dockDistance = 104;
-const dockMagnification = 1.38;
-const dockWidthMagnification = 1.15;
+/** @public */
+export const dockMagnification = 1.38;
+/** @public */
+export const dockWidthMagnification = 1.15;
 const dockOffsetLeft = -3;
 const dockSpring = { mass: 0.1, stiffness: 240, damping: 14 };
 const idlePointerY = motionValue(Infinity);

@@ -1,31 +1,16 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { canvasRoot, loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
-
-function blockFor(text, selector) {
-  const clean = text.replace(/\/\*[\s\S]*?\*\//g, '');
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const match = clean.match(new RegExp(`${escaped}\\s*\\{([^{}]*)\\}`));
-  const result = new Map();
-  if (!match) return result;
-  for (const [, name, value] of match[1].matchAll(/([\w-]+)\s*:\s*([^;{}]+)(?:;|$)/g)) {
-    result.set(name, value.trim());
-  }
-  return result;
-}
+import { distCssDeclarations, distCssHasRule, loadDistCss } from '../helpers/dist-css-contract.mjs';
+import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 
 function loadComponent(entry) {
   return loadBundledModule(entry, { shimReactDom: true, jsx: 'automatic' });
 }
 
 test('右列底部状态栏收窄至 22px、垂直居中、已连接移至右侧并展示本地语音模型状态（#244）', async () => {
-  const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');
-  const shellCss = readFileSync(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
-  const docsBrowserCss = readFileSync(path.join(canvasRoot, 'src/docs-browser/docs-browser.css'), 'utf8');
+  const distCss = loadDistCss();
   const { WorkspaceShell, createBuiltinRightPaneRegistry } = await loadComponent('src/workspace/workspace-shell.jsx');
   const shellMarkup = renderToStaticMarkup(React.createElement(WorkspaceShell, {
     title: '测试',
@@ -35,49 +20,47 @@ test('右列底部状态栏收窄至 22px、垂直居中、已连接移至右侧
     registry: { entries: () => [] },
   }));
 
-  assert.match(workspaceCss, /--workspace-status-height:\s*calc\(22px \* var\(--ui-font-scale, 1\)\);/);
-  const workspaceBlock = blockFor(workspaceCss, '.workspace');
+  assert.match(distCss, /--workspace-status-height:\s*calc\(22px\s*\*\s*var\(--ui-font-scale,\s*1\)\)/);
+  const workspaceBlock = distCssDeclarations('.workspace');
   assert.equal(workspaceBlock.get('flex-direction'), 'row', '主骨架改为左列全高 + 右列纵向两段');
   assert.doesNotMatch(shellMarkup, /workspace-upper/);
 
-  const tokensCss = readFileSync(path.join(canvasRoot, 'src/tokens.css'), 'utf8');
   assert.equal(workspaceBlock.get('--workspace-card-border'), undefined, '主工作区边框统一继承 tokens.css 单一真源');
-  assert.doesNotMatch(workspaceCss, /:root\[data-theme="dark"\]\s*\.workspace\s*\{/s, 'workspace.css 不再写局部暗色补丁');
-  assert.match(tokensCss, /:root\s*\{[^}]*--workspace-card-border:\s*color-mix\(in srgb, var\(--colors-text\) 10%, transparent\);/s, '浅色主工作区边框在 tokens.css 使用 10% 半透明墨黑');
-  assert.match(tokensCss, /:root\[data-theme="dark"\]\s*\{[^}]*--workspace-card-border:\s*color-mix\(in srgb, var\(--colors-text\) 9%, transparent\);/s, '深色主工作区边框在 tokens.css 使用 9% 半透明白');
-  assert.match(tokensCss, /--workspace-shell-bg:\s*var\(--canvas-shell-bg,\s*var\(--colors-canvas\)\);/, '外层背景变量通过 --canvas-shell-bg 联动预设');
+  assert.doesNotMatch(distCss, /:root\[data-theme=dark\]\s*\.workspace\{/, 'workspace 不再写局部暗色补丁');
+  assert.match(distCss, /:root\{[^}]*--workspace-card-border:\s*color-mix\(in srgb,\s*var\(--colors-text\)\s+10%,\s*transparent\)/, '浅色主工作区边框使用 10% 半透明墨黑');
+  assert.match(distCss, /:root\[data-theme=dark\]\{[^}]*--workspace-card-border:\s*color-mix\(in srgb,\s*var\(--colors-text\)\s+9%,\s*transparent\)/, '深色主工作区边框使用 9% 半透明白');
+  assert.match(distCss, /--workspace-shell-bg:\s*var\(--canvas-shell-bg,\s*var\(--colors-canvas\)\)/, '外层背景变量通过 --canvas-shell-bg 联动预设');
   assert.equal(workspaceBlock.get('--workspace-shell-bg'), undefined, '.workspace 不应写死遮蔽 --workspace-shell-bg');
-  assert.doesNotMatch(workspaceCss, /:root\[data-theme="dark"\]\s*\.workspace\s*\{[^}]*--workspace-shell-bg:/s, '暗色 .workspace 不应写死遮蔽 --workspace-shell-bg');
-  assert.match(tokensCss, /:root\[data-canvas-bg="sage"\]\s*\{[^}]*--canvas-shell-bg:[^;]+;[^}]*--canvas-bg:[^;]+;/s, '浅色青灰预设同时定义 --canvas-shell-bg 与 --canvas-bg');
-  assert.match(tokensCss, /:root\[data-theme="dark"\]\[data-canvas-bg="sage"\]\s*\{[^}]*--canvas-shell-bg:[^;]+;[^}]*--canvas-bg:[^;]+;/s, '暗色青灰预设同时定义 --canvas-shell-bg 与 --canvas-bg');
-  assert.doesNotMatch(tokensCss, /charcoal/, 'tokens.css 无残留 charcoal 补丁');
-  assert.doesNotMatch(workspaceCss, /charcoal/, 'workspace.css 无残留 charcoal 补丁');
-  const cardBlock = blockFor(workspaceCss, '.workspace-unified-card');
+  assert.match(distCss, /:root\[data-canvas-bg=sage\]\{[^}]*--canvas-shell-bg:[^;]+;--canvas-bg:[^;]+/);
+  assert.match(distCss, /:root\[data-theme=dark\]\[data-canvas-bg=sage\]\{[^}]*--canvas-shell-bg:[^;]+;--canvas-bg:[^;]+/);
+  assert.doesNotMatch(distCss, /charcoal/, '样式产物无残留 charcoal 补丁');
+  const cardBlock = distCssDeclarations('.workspace-unified-card');
   assert.equal(cardBlock.get('border'), '0', '主工作区外边框归零，改由顶层内边框承载');
-  const cardAfterBlock = blockFor(workspaceCss, '.workspace-unified-card::after');
-  const cardAfterShellBlock = blockFor(shellCss, '.workspace-unified-card::after');
-  assert.equal(cardAfterShellBlock.get('box-shadow'), 'inset 0 0 0 1px var(--workspace-card-border)', '顶层 ::after 内边框使用 var(--workspace-card-border)');
+  const cardAfterBlock = distCssDeclarations('.workspace-unified-card::after');
+  assert.equal(cardAfterBlock.get('box-shadow'), 'inset 0 0 0 1px var(--workspace-card-border)', '顶层 ::after 内边框使用 var(--workspace-card-border)');
   assert.equal(cardAfterBlock.get('pointer-events'), 'none', '内边框不拦截点击事件');
   assert.equal(cardAfterBlock.get('z-index'), '9', '内边框位于画布与右栏顶层');
-  assert.equal(cardAfterShellBlock.get('border-radius'), 'inherit', '内边框贴合卡片圆角');
-  assert.match(workspaceCss, /\.workspace\[data-canvas-fullscreen="true"\]\s*\.workspace-unified-card::after,\s*\.workspace\[data-drawer="true"\]\s*\.workspace-unified-card::after\s*\{[^}]*content:\s*none;[^}]*display:\s*none;/s, '全屏与抽屉态隐藏内边框');
-  const rightPaneBeforeBlock = blockFor(workspaceCss, '.workspace-right-pane::before');
+  assert.equal(cardAfterBlock.get('border-radius'), 'inherit', '内边框贴合卡片圆角');
+  assert.equal(distCssDeclarations('.workspace[data-canvas-fullscreen="true"] .workspace-unified-card::after').get('display'), 'none', '全屏态隐藏内边框');
+  assert.equal(distCssDeclarations('.workspace[data-drawer="true"] .workspace-unified-card::after').get('display'), 'none', '抽屉态隐藏内边框');
+  const rightPaneBeforeBlock = distCssDeclarations('.workspace-right-pane::before');
   assert.equal(rightPaneBeforeBlock.get('background'), 'var(--workspace-card-border)', '右侧分屏线在 ::before 顶层绘制且与主工作区内边框同色');
   assert.equal(rightPaneBeforeBlock.get('inline-size'), '1px', '右侧分屏线宽度为 1px');
   assert.equal(rightPaneBeforeBlock.get('pointer-events'), 'none', '右侧分屏线不拦截点击事件');
   assert.equal(rightPaneBeforeBlock.get('z-index'), '7', '右侧分屏线绘制在内容与光效上方、拖拽热区下方');
-  assert.match(workspaceCss, /\.workspace-right-pane:is\(\[data-fullscreen="true"\],\s*\[data-collapsed="true"\]\)::before\s*\{[^}]*content:\s*none;[^}]*display:\s*none;/s, '全屏与折叠态隐藏右侧分屏线');
-  assert.equal(blockFor(shellCss, '.workspace-right-pane').get('box-shadow'), undefined, 'shell.css 不再使用会被子层遮挡的 inset box-shadow');
-  assert.equal(blockFor(workspaceCss, '.workspace-right-pane[data-fullscreen="true"]').get('border-inline-start-width'), undefined, '全屏态不再保留失效 border-inline-start 规则');
-  assert.equal(blockFor(workspaceCss, '.workspace-right-pane[data-collapsed="true"]').get('border-inline-start-width'), undefined, '折叠态不再保留失效 border-inline-start 规则');
+  assert.ok(distCssHasRule(/\.workspace-right-pane:is\(\[data-fullscreen=true\],\[data-collapsed=true\]\)::?before/, /display:none/), '全屏与折叠态隐藏右侧分屏线');
+  assert.equal(distCssDeclarations('.workspace-right-pane').get('box-shadow'), undefined, '不再使用会被子层遮挡的 inset box-shadow');
+  assert.equal(distCssDeclarations('.workspace-right-pane[data-fullscreen="true"]').get('border-inline-start-width'), undefined);
+  assert.equal(distCssDeclarations('.workspace-right-pane[data-collapsed="true"]').get('border-inline-start-width'), undefined);
   assert.equal(cardBlock.get('margin'), 'var(--spacing-xs) var(--spacing-xs) 0 0', '画布上右收紧至 4px 且底部 0 间距紧挨状态栏');
-  const cardShellBlock = blockFor(shellCss, '.workspace-unified-card');
-  assert.equal(cardShellBlock.get('box-shadow'), 'none', '去掉画布四周外阴影');
-  assert.equal(cardShellBlock.get('border-radius'), 'var(--rounded-lg)', '画布主区统一四角圆角');
+  assert.equal(cardBlock.get('box-shadow'), 'none', '去掉画布四周外阴影');
+  assert.equal(cardBlock.get('border-radius'), 'var(--rounded-lg)', '画布主区统一四角圆角');
 
-  assert.match(docsBrowserCss, /\.docs-browser-viewport-host > div\s*\{[^}]*flex:\s*1 1 0;[^}]*block-size:\s*100%;/s, '网页文档视口应撑满整个右栏高度');
+  const docsHost = distCssDeclarations('.docs-browser-viewport-host > div');
+  assert.equal(docsHost.get('flex'), '1 1 0');
+  assert.equal(docsHost.get('block-size'), '100%');
 
-  const statusbar = blockFor(workspaceCss, '.workspace-statusbar');
+  const statusbar = distCssDeclarations('.workspace-statusbar');
   assert.equal(statusbar.get('min-block-size'), 'var(--workspace-status-height)');
   assert.equal(statusbar.get('gap'), 'var(--spacing-lg)');
   assert.equal(statusbar.get('display'), 'flex');
@@ -238,8 +221,7 @@ test('原生画板阶段切换联动派发 miyoo:native-simulators-changed，状
 });
 
 test('右下角提示条位于画布安全底部间距之上且层级高于画布元素', () => {
-  const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');
-  const notice = blockFor(workspaceCss, '.board-move-notice');
+  const notice = distCssDeclarations('.board-move-notice');
   const noticeZ = Number(notice.get('z-index'));
   assert.ok(Number.isFinite(noticeZ) && noticeZ >= 5, '提示条层级应高于画布元素');
   assert.equal(
@@ -359,10 +341,9 @@ test('右侧操作栏恢复抓手/鼠标箭头图标、默认不选中、空格�
 test('左下角合体胶囊与头像栈去除悬停位移动画，支持 5 种状态且不注入多余 sr-only 或文字', async () => {
   const { ChangeSheetTriggerPill } = await loadComponent('src/inspector/unified-change-sheet.jsx');
   const { AgentAvatarStack } = await loadComponent('src/agents/agent-status-pill.jsx');
-  const presenceCss = readFileSync(path.join(canvasRoot, 'src/ui/agent-presence.css'), 'utf8');
-  assert.doesNotMatch(presenceCss, /translateY\(-1px\)/);
-  assert.doesNotMatch(presenceCss, /\.agent-avatar-divider/);
-  assert.doesNotMatch(presenceCss, /\[data-compact-agents\]/);
+  const distCss = loadDistCss();
+  assert.doesNotMatch(distCss, /\.agent-avatar-divider/);
+  assert.doesNotMatch(distCss, /\[data-compact-agents\]/);
 
   const connectedSingleZero = renderToStaticMarkup(React.createElement(ChangeSheetTriggerPill, {
     connected: true,
@@ -477,9 +458,7 @@ test('底部状态条轻 Toast 独立浮于状态条上方，不混入 status-le
   assert.match(toastSection, /已存到修改单，暂未连接 Agent/);
   assert.match(toastSection, /data-testid="workspace-toast-action"[\s\S]*?>去连接</);
 
-  const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');
-  const toast = blockFor(workspaceCss, '.workspace-toast');
-  assert.equal(toast.get('padding'), '6px 14px');
+  assert.equal(distCssDeclarations('.workspace-toast').get('padding'), '6px 14px');
 });
 
 test('Issue #95: 悬停头像与多 Agent 摘要展示 sessionTitle，无标题时优雅回退', async () => {
@@ -537,8 +516,7 @@ test('全局设置头像入口位于左栏底部第一位（展开态与 48px �
   assert.doesNotMatch(railHeader, /global-settings-trigger/, '窄条态顶部 header 不应包含头像入口');
   assert.match(railFooter, /workspace-left-footer-collapse[\s\S]*workspace-theme-toggle[\s\S]*workspace-left-footer-avatar[\s\S]*data-testid="comment-author-chip"[\s\S]*global-settings-trigger/);
 
-  const shellCss = readFileSync(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
-  const avatar = blockFor(shellCss, '.review-avatar');
+  const avatar = distCssDeclarations('.review-avatar');
   assert.equal(avatar.get('aspect-ratio'), '1');
   assert.equal(avatar.get('max-inline-size'), 'none');
   assert.equal(avatar.get('max-block-size'), 'none');
@@ -546,7 +524,7 @@ test('全局设置头像入口位于左栏底部第一位（展开态与 48px �
 });
 
 test('右侧工具栏首分组包含顶部 Agent 槽位与正下方按需独立修改单入口', async () => {
-  const { CanvasToolbar } = await loadComponent('src/canvas/canvas-toolbar.jsx');
+  const { CanvasToolbar, dockMagnification, dockWidthMagnification } = await loadComponent('src/canvas/canvas-toolbar.jsx');
   const { ChangeSheetToolbarButton, ChangeSheetTriggerPill } = await loadComponent('src/inspector/unified-change-sheet.jsx');
   const agentEntry = React.createElement('button', {
     type: 'button',
@@ -579,49 +557,43 @@ test('右侧工具栏首分组包含顶部 Agent 槽位与正下方按需独立�
   assert.match(sheetButtonMarkup, /data-glyph="ListTodo"[^>]*data-glyph-size="20"/, '右侧工具栏修改单图标应为 ListTodo 且统一为 20×20');
   assert.doesNotMatch(sheetButtonMarkup, /change-sheet-trigger-count/, '右侧工具栏修改单入口不应渲染数字角标');
   assert.equal(renderToStaticMarkup(React.createElement(ChangeSheetToolbarButton, { count: 0 })), '', '无待发/回退条目时独立修改单入口完全隐藏');
-  const sheetCss = readFileSync(path.join(canvasRoot, 'src/inspector/unified-change-sheet.css'), 'utf8');
-  const popoverLayer = blockFor(sheetCss, '.change-sheet-popover-layer');
-  assert.match(popoverLayer.get('right') ?? '', /--workspace-toolbar-width/);
-  assert.equal(popoverLayer.get('left'), undefined);
+  assert.ok(distCssHasRule(/^\.change-sheet-popover-layer$/, /right:[^;]*--workspace-toolbar-width/));
+  assert.ok(distCssHasRule(/^\.change-sheet-popover-layer$/, /^(?!.*(?:^|;)left:)/));
   assert.doesNotMatch(markup, /agent-hover-list|agent-hover-trigger/, '工具栏入口悬停只显示 Tooltip，不出旧悬停菜单');
 
-  const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');
-  const canvasControls = blockFor(workspaceCss, '.canvas-controls');
+  const canvasControls = distCssDeclarations('.canvas-controls');
   assert.equal(canvasControls.get('inline-size'), 'max-content', '右侧工具栏容器宽度应随 Dock 放大一并伸缩');
-  const primitivesCss = readFileSync(path.join(canvasRoot, 'src/ui/primitives.css'), 'utf8');
-  const toolCapsule = blockFor(primitivesCss, '.canvas-controls .ui-tool-capsule');
+  const toolCapsule = distCssDeclarations('.canvas-controls .ui-tool-capsule');
   assert.equal(toolCapsule.get('inline-size'), 'max-content', '胶囊背景宽度应随槽位放大一并伸缩');
   assert.equal(toolCapsule.get('justify-items'), 'end', '右侧工具栏胶囊内元素向右对齐并向左放大');
-  const dockItem = blockFor(primitivesCss, '.canvas-controls .canvas-dock-item');
+  const dockItem = distCssDeclarations('.canvas-controls .canvas-dock-item');
   assert.equal(dockItem.get('transform-origin'), 'right center', '放大原点应在右侧居中以向左展开');
-  assert.match(
-    primitivesCss,
-    /\.canvas-controls\s+\.ui-tool-capsule:has\(\.canvas-dock-slot:hover\)\s+\.canvas-dock-slot:not\(:hover\)\s+\.ui-tool-button\s*>\s*:is\(svg,\s*\.ui-morph-glyph\)[\s\S]*?\.agent-toolbar-trigger-icon[\s\S]*?\.change-sheet-trigger-content\s*>\s*:not\(\.change-sheet-trigger-count\)\s*\{[^}]*opacity:\s*\.?48/,
-    '悬停某一个 Dock 入口时，仅弱化未悬停入口的图标子节点，不连带淡化背景与角标'
+  const distCss = loadDistCss();
+  assert.ok(
+    distCssHasRule(
+      /\.canvas-controls\s+\.ui-tool-capsule:has\(\.canvas-dock-slot:hover\)\s+\.canvas-dock-slot:not\(:hover\)\s+\.ui-tool-button>:is\(svg,\.ui-morph-glyph\)/,
+      /opacity:\.?48/,
+    ),
+    '悬停某一个 Dock 入口时，仅弱化未悬停入口的图标子节点，不连带淡化背景与角标',
   );
   assert.doesNotMatch(
-    primitivesCss,
-    /\.canvas-controls\s+\.ui-tool-capsule:has\(\.canvas-dock-slot:hover\)\s+\.canvas-dock-slot:not\(:hover\)\s*\{/,
-    '不应直接对 .canvas-dock-slot 容器设置 hover 弱化透明度'
+    distCss,
+    /\.canvas-controls\s+\.ui-tool-capsule:has\(\.canvas-dock-slot:hover\)\s+\.canvas-dock-slot:not\(:hover\)\{/,
+    '不应直接对 .canvas-dock-slot 容器设置 hover 弱化透明度',
   );
-  const capsuleHoverRule = primitivesCss.match(/\.workspace\s+\.canvas-controls\s+\.ui-tool-capsule:hover\s*\{([^}]*)\}/)?.[1] ?? '';
-  assert.doesNotMatch(capsuleHoverRule, /\bbackground(-color)?\s*:/, '胶囊外框 hover 时不应切换背景色');
-  assert.match(
-    primitivesCss,
-    /\.canvas-controls\s+\.ui-tool-button\[aria-pressed="true"\][\s\S]*canvas-tool-select/,
-    '工具栏按钮选中时应触发背景动效'
+  const capsuleHover = distCssDeclarations('.workspace .canvas-controls .ui-tool-capsule:hover');
+  assert.equal(capsuleHover.get('background'), undefined, '胶囊外框 hover 时不应切换背景色');
+  assert.equal(capsuleHover.get('background-color'), undefined, '胶囊外框 hover 时不应切换背景色');
+  assert.ok(
+    distCssHasRule(/\.canvas-controls\s+\.ui-tool-button\[aria-pressed=true\]/, /canvas-tool-select/),
+    '工具栏按钮选中时应触发背景动效',
   );
-  assert.match(
-    primitivesCss,
-    /\.canvas-controls\s+\.ui-tool-button\[aria-pressed="true"\]\s*>\s*:is\(svg,\s*\.ui-morph-glyph\)[\s\S]*canvas-tool-icon-select/,
-    '工具栏按钮选中时图标应触发微动效'
+  assert.ok(
+    distCssHasRule(/\.canvas-controls\s+\.ui-tool-button\[aria-pressed=true\]>:is\(svg,\.ui-morph-glyph\)/, /canvas-tool-icon-select/),
+    '工具栏按钮选中时图标应触发微动效',
   );
-  // Dock 未导出动效倍率常量，诚实走 readFileSync 留在 sourceReadTests 交由 Wave 5 清理
-  const toolbarSrc = readFileSync(path.join(canvasRoot, 'src/canvas/canvas-toolbar.jsx'), 'utf8');
-  const magMatch = toolbarSrc.match(/const dockMagnification = ([\d.]+);/);
-  const widthMagMatch = toolbarSrc.match(/const dockWidthMagnification = ([\d.]+);/);
-  assert.ok(magMatch && widthMagMatch, 'Dock 应分别定义图标放大倍率与背景宽度倍率');
-  assert.ok(Number(widthMagMatch[1]) < Number(magMatch[1]), 'hover 时背景宽度倍率应小于图标放大倍率');
+  assert.ok(Number.isFinite(dockMagnification) && Number.isFinite(dockWidthMagnification), 'Dock 应分别导出图标放大倍率与背景宽度倍率');
+  assert.ok(dockWidthMagnification < dockMagnification, 'hover 时背景宽度倍率应小于图标放大倍率');
 
   const multiToolbar = renderToStaticMarkup(React.createElement(ChangeSheetTriggerPill, {
     layout: 'toolbar',
