@@ -1730,6 +1730,19 @@
             "param": {
               "type": "string",
               "minLength": 1
+            },
+            "value": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
             }
           }
         },
