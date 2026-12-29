@@ -18,20 +18,11 @@ import { preferencesStore } from './preferences.mjs';
 import { themeStore } from './theme.mjs';
 import { useGlobalSettingsRuntime } from './global-settings-runtime.mjs';
 
-const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
-const Button = /** @type {import('react').ComponentType<any>} */ (RawButton);
-const IconButton = /** @type {import('react').ComponentType<any>} */ (RawIconButton);
-const StatusDot = /** @type {import('react').ComponentType<any>} */ (RawStatusDot);
-const Switch = /** @type {import('react').ComponentType<any>} */ (RawSwitch);
-const Text = /** @type {import('react').ComponentType<any>} */ (RawText);
-const TextInput = /** @type {import('react').ComponentType<any>} */ (RawTextInput);
-const SelectableRow = /** @type {import('react').ComponentType<any>} */ (RawSelectableRow);
-const BaseSettingsGroup = /** @type {import('react').ComponentType<any>} */ (RawBaseSettingsGroup);
-const SettingsSheet = /** @type {import('react').ComponentType<any>} */ (RawSettingsSheet);
-const SettingsCategoryStage = /** @type {import('react').ComponentType<any>} */ (RawSettingsCategoryStage);
-const ReviewAuthorEditor = /** @type {import('react').ComponentType<any>} */ (RawReviewAuthorEditor);
-const ReviewAvatar = /** @type {import('react').ComponentType<any>} */ (RawReviewAvatar);
-const ShortcutRowList = /** @type {import('react').ComponentType<any>} */ (RawShortcutRowList);
+/** @param {any} c @returns {import('react').ComponentType<any>} */
+const asComp = c => c;
+const [Glyph, Button, IconButton, StatusDot, Switch, Text, TextInput, SelectableRow, BaseSettingsGroup, SettingsSheet, SettingsCategoryStage, ReviewAuthorEditor, ReviewAvatar, ShortcutRowList] = [
+  RawGlyph, RawButton, RawIconButton, RawStatusDot, RawSwitch, RawText, RawTextInput, RawSelectableRow, RawBaseSettingsGroup, RawSettingsSheet, RawSettingsCategoryStage, RawReviewAuthorEditor, RawReviewAvatar, RawShortcutRowList,
+].map(asComp);
 
 export const SETTINGS_CATEGORIES = Object.freeze([
   Object.freeze({ id: 'appearance', label: '外观与画布', icon: 'SlidersHorizontal' }),

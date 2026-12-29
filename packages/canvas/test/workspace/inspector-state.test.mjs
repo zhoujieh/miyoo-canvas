@@ -212,8 +212,8 @@ test('#156 v 模式未选中元素或元素失焦时绝不自动弹出画板属�
   assert.ok(workspaceSource.includes('inspectedBoardId={inspectorOpen && showingBoard ?'));
 
   const selectionSource = readFileSync(path.join(canvasRoot, 'src/workspace/use-selection-mode.jsx'), 'utf8');
-  assert.match(selectionSource, /if \(next === 'edit'\) \{\s*setShowingBoard\?\.\(false\);\s*setInspectorOpen\?\.\(false\);/);
-  assert.match(selectionSource, /if \(!nextOrId && styles\?\.dismissSelection\(\) && mode === 'edit'\) \{\s*setShowingBoard\?\.\(false\);\s*setInspectorOpen\?\.\(false\);\s*return;/);
+  assert.match(selectionSource, /if \(next === 'edit'\) \{\s*setInspectorVisibility\(\{\s*showingBoard:\s*false,\s*open:\s*false\s*\}\);/);
+  assert.match(selectionSource, /if \(!nextOrId && commandBus\?\.dispatch\(WORKSPACE_COMMANDS\.DISMISS_STYLE_SELECTION\) && mode === 'edit'\) \{\s*setInspectorVisibility\(\{\s*showingBoard:\s*false,\s*open:\s*false\s*\}\);\s*return;/);
 });
 
 test('[业务] #244 属性面板默认跟随画板就近悬浮（pinned=false），点击钉住吸进右侧分栏，且样式检查器标题固定为「直接修改样式」', async () => {
@@ -237,8 +237,9 @@ test('[业务] #244 属性面板默认跟随画板就近悬浮（pinned=false）
   assert.equal(closeBody.includes('inspectorPinKey'), false, '关闭面板不应覆盖已固定的偏好');
   assert.ok(closeBody.includes('closeInspectorState({ pinned: inspectorPinned'), '关闭面板应保留当前位置偏好');
   const workspaceSource = readFileSync(path.join(canvasRoot, 'src/workspace.jsx'), 'utf8');
+  const wiringSource = readFileSync(path.join(canvasRoot, 'src/workspace/use-workspace-bus-wiring.jsx'), 'utf8');
   assert.ok(workspaceSource.includes("inspectorPinned ? '改为跟随画板' : '固定到右侧'"), '位置切换按钮文案应清晰表达固定右侧与跟随画板切换');
-  assert.ok(workspaceSource.includes("layout.openTab('inspector'"), '钉住态应吸进右侧分栏标签页');
+  assert.ok(workspaceSource.includes('useWorkspaceRightTabSync') && wiringSource.includes("openTab('inspector'"), '钉住态应吸进右侧分栏标签页');
 
   // 2) 取消独立右侧停靠 .desktop-panel--right，杜绝四栏挤死画布
   const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');
