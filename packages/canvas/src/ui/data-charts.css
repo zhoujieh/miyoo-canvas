@@ -59,7 +59,7 @@
 .ui-chart-canvas {
   position: relative;
   inline-size: 100%;
-  max-inline-size: 620px;
+  max-inline-size: 100%;
   min-inline-size: 0;
 }
 

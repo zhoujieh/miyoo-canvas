@@ -128,6 +128,7 @@
   --font-weight-semibold: 600;
   --font-weight-bold: 700;
   --typography-family: -apple-system, 'PingFang SC', 'SF Pro Text', 'Helvetica Neue', sans-serif;
+  --typography-numeric-family: var(--font-family-heading, var(--typography-family));
   --typography-mono-family: ui-monospace, 'SF Mono', Menlo, monospace;
   --typography-panel-title: 600 15px/22px var(--typography-family);
   --typography-section-title: 600 13px/18px var(--typography-family);

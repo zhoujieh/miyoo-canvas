@@ -236,8 +236,11 @@ test('requirement-board ui: 概览、数据看板、埋点与空态/有数状态
   assert.ok(metricsHtml.includes('转化率'));
   assert.ok(metricsHtml.includes('12.6%'));
   assert.ok(metricsHtml.includes('+26%'));
-  assert.ok(metricsHtml.includes('基线 10%'));
-  assert.ok(metricsHtml.includes('目标 12%'));
+  assert.equal(metricsHtml.includes('基线 10%'), false);
+  assert.equal(metricsHtml.includes('目标 12%'), false);
+  assert.equal(metricsHtml.includes('口径'), false);
+  assert.equal(metricsHtml.includes('req-board-snapshot-meta'), false);
+  assert.equal(metricsHtml.includes('req-board-status-inline'), false);
   assert.ok(metricsHtml.includes('req-board-callout-note'));
   assert.equal(metricsHtml.includes('req-board-summary-card'), false);
   assert.ok(metricsHtml.includes('data-status="achieved"'));

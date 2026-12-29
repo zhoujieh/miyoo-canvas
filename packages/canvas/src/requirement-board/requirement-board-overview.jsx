@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { IconButton, StatusDot, Tooltip } from '../ui/controls';
+import { IconButton, Markdown, StatusDot, Tooltip } from '../ui/controls';
 import { Glyph } from '../ui/icons';
 import { AnimatePresence, MOTION_DURATION, MOTION_EASE, motion, useReducedMotion } from '../ui/motion';
 import { SCOPE_STATUS_LABELS, toDotVariant } from './requirement-board-model.mjs';
@@ -90,16 +90,41 @@ function ScopeItemCard({ item, onLocateBoard }) {
 }
 
 /**
- * 需求看板「概览」视图：先核心导语与量化目标，再带状态主次的交付范围，背景与备注退为次级阅读区。
+ * 需求看板「概览」视图：优先渲染自由 Markdown 正文（保留可选画板快捷定位 scopeItems）；仅存在旧结构化字段时平滑回退渲染。
  */
 export function RequirementBoardOverview({ board, onLocateBoard }) {
   const [notesExpanded, setNotesExpanded] = useState(false);
   const overview = board?.overview ?? {};
+  const markdownText = typeof overview.markdown === 'string' ? overview.markdown.trim() : '';
   const goals = Array.isArray(overview.goals) ? overview.goals : [];
   const scopeItems = Array.isArray(overview.scopeItems) ? overview.scopeItems : [];
+  const linkedScopeItems = scopeItems.filter(item => item.linkedSceneId || item.linkedBoardId);
   const doneCount = scopeItems.filter(item => item.status === 'done').length;
   const inProgressCount = scopeItems.filter(item => item.status === 'in-progress').length;
   const scopeProgressText = `已完成 ${doneCount} / ${scopeItems.length}${inProgressCount > 0 ? ` · 进行中 ${inProgressCount}` : ''}`;
+
+  if (markdownText) {
+    return (
+      <div className="req-board-body" data-testid="req-board-overview">
+        <div className="req-board-content-inner">
+          <section className="req-board-markdown" data-testid="req-board-markdown">
+            <Markdown contentWidth="100%">{markdownText}</Markdown>
+          </section>
+
+          {linkedScopeItems.length > 0 && (
+            <section className="req-board-section">
+              <h3 className="req-board-section-title">关联画板</h3>
+              <div className="req-board-scope-list">
+                {linkedScopeItems.map(item => (
+                  <ScopeItemCard key={item.id} item={item} onLocateBoard={onLocateBoard} />
+                ))}
+              </div>
+            </section>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="req-board-body" data-testid="req-board-overview">

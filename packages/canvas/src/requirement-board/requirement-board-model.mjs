@@ -50,10 +50,10 @@ export function toDotVariant(tone) {
 }
 
 export const REQUIREMENT_BOARD_PROMPTS = Object.freeze({
-  syncDoc: '请读取当前项目相关的需求文档与代码上下文，通过 miyoo_upsert_requirement_board 工具整理并同步需求看板的标题、核心摘要、背景、目标、范围项（可关联画布 sceneId/boardId）以及埋点与资料链接。',
-  syncMetrics: '请根据当前项目可用数据源或已有分析结果，通过 miyoo_upsert_metrics_snapshot 工具写入或更新最新一期指标快照（含核心 KPI 的基线/目标/实测对比与适用图表），不要覆盖需求文档内容。',
-  generateOverview: '请从当前项目需求文档出发生成初版需求看板概览，并调用 miyoo_upsert_requirement_board 写入画布。',
-  fetchMetrics: '请拉取或整理本迭代基线与数据对比，并调用 miyoo_upsert_metrics_snapshot 写入指标快照。',
+  syncDoc: '请读取当前项目相关的需求文档与代码上下文，通过 miyoo_upsert_requirement_board 工具同步需求看板：优先使用 overview.markdown 自由编排正文（参考范本：背景与目标 / 核心改动 / 关键流程与边界 / 验收重点，但不写死固定框架，按项目实际灵活组织），可按需保留 scopeItems 关联画布 sceneId/boardId 快捷定位以及埋点与资料链接。',
+  syncMetrics: '请根据当前项目可用数据源或已有分析结果，通过 miyoo_upsert_metrics_snapshot 工具写入或更新最新一期指标快照（含核心 KPI 与可选 priority 优先级排序及适用图表），不要覆盖需求文档内容。',
+  generateOverview: '请从当前项目需求文档出发生成初版需求看板概览，优先用 overview.markdown 自由编排（可参考：背景与目标 / 核心改动 / 关键流程与边界 / 验收重点，不写死固定框架），并调用 miyoo_upsert_requirement_board 写入画布。',
+  fetchMetrics: '请拉取或整理本迭代核心指标与适用图表（可设置 KPI priority 数字越小越靠前），并调用 miyoo_upsert_metrics_snapshot 写入指标快照。',
 });
 
 export function hiddenStorageKey(projectSlug = 'default') {
@@ -121,6 +121,23 @@ export function formatKpiValue(value, unit = '') {
   return `${value}${unit || ''}`;
 }
 
+/**
+ * 按可选 priority 升序稳定排列 KPI；缺省 priority 排在已指定优先级项之后并保留原始写入顺序。
+ */
+export function sortKpisByPriority(kpis = []) {
+  if (!Array.isArray(kpis)) return [];
+  return kpis
+    .map((item, index) => ({
+      item,
+      index,
+      priority: typeof item?.priority === 'number' && Number.isFinite(item.priority)
+        ? item.priority
+        : Number.POSITIVE_INFINITY,
+    }))
+    .sort((a, b) => (a.priority !== b.priority ? a.priority - b.priority : a.index - b.index))
+    .map(entry => entry.item);
+}
+
 export function groupTrackingByStatus(tracking = []) {
   const order = ['ready', 'pending', 'legacy'];
   const buckets = new Map(order.map(status => [status, []]));
@@ -148,6 +165,7 @@ export function draftFromBoard(board, fallbackTitle = '') {
     title: board?.title ?? fallbackTitle ?? '',
     iteration: board?.iteration ?? '',
     stage: board?.stage ?? 'draft',
+    markdown: overview.markdown ?? '',
     summary: overview.summary ?? '',
     background: overview.background ?? '',
     scopeItems: Array.isArray(overview.scopeItems)
@@ -177,18 +195,22 @@ export function buildBoardSavePayload(draft, existingBoard = null) {
       ...(item.linkedBoardId ? { linkedBoardId: item.linkedBoardId } : {}),
     }))
     .filter(item => item.title);
+  const nextOverview = {
+    ...baseOverview,
+    summary: String(draft?.summary ?? '').trim(),
+    background: String(draft?.background ?? '').trim(),
+    goals: Array.isArray(baseOverview.goals) ? baseOverview.goals : [],
+    scopeItems,
+  };
+  const nextMarkdown = String(draft?.markdown ?? '').trim();
+  if (nextMarkdown) nextOverview.markdown = nextMarkdown;
+  else if ('markdown' in nextOverview) delete nextOverview.markdown;
 
   return {
     title: String(draft?.title ?? '').trim(),
     ...(String(draft?.iteration ?? '').trim() ? { iteration: String(draft.iteration).trim() } : {}),
     ...(draft?.stage ? { stage: draft.stage } : {}),
-    overview: {
-      ...baseOverview,
-      summary: String(draft?.summary ?? '').trim(),
-      background: String(draft?.background ?? '').trim(),
-      goals: Array.isArray(baseOverview.goals) ? baseOverview.goals : [],
-      scopeItems,
-    },
+    overview: nextOverview,
     tracking: Array.isArray(existingBoard?.tracking) ? existingBoard.tracking : [],
     references: Array.isArray(existingBoard?.references) ? existingBoard.references : [],
   };
