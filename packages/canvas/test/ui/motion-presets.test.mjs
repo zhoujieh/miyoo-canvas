@@ -191,4 +191,137 @@ describe('ui/motion 统一出口与浮层/面板动效预设（#179）', () => {
     assert.deepEqual(switchedRender.props.initial, { opacity: 0 }, '用户手动切换 Tab 时才执行轻量淡入');
     assert.equal(switchedRender.props.transition.duration, SETTINGS_MOTION_SPEC.stageEnterDuration);
   });
+
+  test('[业务] useAnimatedPanelHeight：maxHeight 为 100% 时不误算 100px，enabled=false 时清空行内 height 且不挂 ResizeObserver', async () => {
+    const { buildAndStop, canvasRoot } = await import('../helpers/esbuild-test-helper.mjs');
+    const built = await buildAndStop({
+      absWorkingDir: canvasRoot,
+      entryPoints: ['src/ui/motion/index.jsx'],
+      bundle: true,
+      write: false,
+      format: 'esm',
+      platform: 'node',
+      jsx: 'automatic',
+      plugins: [{
+        name: 'animated-panel-height-harness',
+        setup(plugin) {
+          plugin.onResolve({ filter: /\.css$/ }, args => ({ path: args.path, namespace: 'mock-css' }));
+          plugin.onLoad({ filter: /.*/, namespace: 'mock-css' }, () => ({ contents: '', loader: 'js' }));
+          plugin.onResolve({ filter: /^react$/ }, () => ({ path: 'mock-react', namespace: 'mock-react' }));
+          plugin.onLoad({ filter: /.*/, namespace: 'mock-react' }, () => ({
+            contents: `
+              const g = () => globalThis.__miyooMotionHookReact;
+              export const useRef = (...a) => g().useRef(...a);
+              export const useLayoutEffect = (...a) => g().useLayoutEffect(...a);
+              export const useState = (...a) => g().useState(...a);
+              export const useEffect = () => {};
+              export const createContext = (v) => ({ Provider: ({ children }) => children, Consumer: () => null, _currentValue: v });
+              export default { useRef, useLayoutEffect, useState, useEffect, createContext };
+            `,
+            loader: 'js',
+          }));
+          plugin.onResolve({ filter: /^react\/jsx-runtime$/ }, () => ({ path: 'mock-jsx', namespace: 'mock-jsx' }));
+          plugin.onLoad({ filter: /.*/, namespace: 'mock-jsx' }, () => ({
+            contents: `
+              export const jsx = (type, props, key) => ({ type, props, key });
+              export const jsxs = jsx;
+              export const Fragment = Symbol('Fragment');
+            `,
+            loader: 'js',
+          }));
+          plugin.onResolve({ filter: /^motion\/mini$/ }, () => ({ path: 'mock-motion-mini', namespace: 'mock-motion-mini' }));
+          plugin.onLoad({ filter: /.*/, namespace: 'mock-motion-mini' }, () => ({
+            contents: `export const animate = () => Object.assign(Promise.resolve(), { stop() {} });`,
+            loader: 'js',
+          }));
+          plugin.onResolve({ filter: /^motion\/react$/ }, () => ({ path: 'mock-motion', namespace: 'mock-motion' }));
+          plugin.onLoad({ filter: /.*/, namespace: 'mock-motion' }, () => ({
+            contents: `
+              export const animate = () => ({ stop() {} });
+              export const useReducedMotion = () => true;
+              export const AnimatePresence = ({ children }) => children;
+              export const LayoutGroup = ({ children }) => children;
+              export const motion = { div: 'motion.div', section: 'motion.section' };
+              export const useMotionValue = (v) => ({ get: () => v, set() {} });
+              export const useSpring = (v) => v;
+              export const useTransform = (v) => v;
+            `,
+            loader: 'js',
+          }));
+        },
+      }],
+    });
+    const mod = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text, 'utf8').toString('base64')}`);
+
+    const prevRO = globalThis.ResizeObserver;
+    const prevGCS = globalThis.getComputedStyle;
+    const prevWindow = globalThis.window;
+    const prevReact = globalThis.__miyooMotionHookReact;
+    let observeCalls = 0;
+    let disconnectCalls = 0;
+    let currentMaxHeight = '100%';
+
+    globalThis.ResizeObserver = class {
+      observe() { observeCalls += 1; }
+      disconnect() { disconnectCalls += 1; }
+    };
+    globalThis.getComputedStyle = () => ({ maxHeight: currentMaxHeight });
+    globalThis.window = {
+      addEventListener() {},
+      removeEventListener() {},
+      matchMedia: () => ({ matches: true }),
+    };
+
+    const runHook = (panelRef, partRefs, options) => {
+      const refs = [];
+      const cleanups = [];
+      globalThis.__miyooMotionHookReact = {
+        useRef: init => {
+          const ref = { current: init };
+          refs.push(ref);
+          return ref;
+        },
+        useState: init => [init, () => {}],
+        useLayoutEffect: fn => {
+          const cleanup = fn();
+          if (typeof cleanup === 'function') cleanups.push(cleanup);
+        },
+      };
+      mod.useAnimatedPanelHeight(panelRef, partRefs, options);
+      return () => cleanups.forEach(c => c());
+    };
+
+    try {
+      // 1) maxHeight: "100%" 不应被误算成 100px
+      const panelPct = { offsetHeight: 240, clientHeight: 240, style: { height: '' } };
+      const partPct = { current: { offsetHeight: 240 } };
+      currentMaxHeight = '100%';
+      const cleanup1 = runHook({ current: panelPct }, [partPct]);
+      assert.equal(panelPct.style.height, '240px');
+      assert.equal(observeCalls, 1);
+      cleanup1();
+      assert.equal(disconnectCalls, 1);
+
+      // 2) maxHeight: "180px" 仍正常钳制高度
+      const panelPx = { offsetHeight: 240, clientHeight: 240, style: { height: '' } };
+      currentMaxHeight = '180px';
+      const cleanup2 = runHook({ current: panelPx }, [partPct]);
+      assert.equal(panelPx.style.height, '180px');
+      cleanup2();
+
+      // 3) enabled: false 清空行内 height 且不挂载 ResizeObserver
+      const panelDisabled = { offsetHeight: 240, clientHeight: 240, style: { height: '100px' } };
+      const beforeObserve = observeCalls;
+      currentMaxHeight = '100%';
+      const cleanup3 = runHook({ current: panelDisabled }, [partPct], { enabled: false });
+      assert.equal(panelDisabled.style.height, '');
+      assert.equal(observeCalls, beforeObserve);
+      cleanup3();
+    } finally {
+      globalThis.ResizeObserver = prevRO;
+      globalThis.getComputedStyle = prevGCS;
+      globalThis.window = prevWindow;
+      globalThis.__miyooMotionHookReact = prevReact;
+    }
+  });
 });

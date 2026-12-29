@@ -189,13 +189,13 @@ test('右侧面板多页签切换与 WorkspaceStore 跨项目 scope 隔离不串
   const storage = createMemoryStorage();
   const registry = createRightPaneRegistry([
     { kind: 'inspector', label: '属性', singleton: true, render: () => null },
-    { kind: 'changes', label: '变更清单', singleton: true, render: () => null },
+    { kind: 'changes', label: '修改单', singleton: true, render: () => null },
     { kind: 'requirement-board', label: '需求看板', singleton: true, render: () => null },
   ]);
 
   let paneA = readRightPaneState(storage, 'project-a', registry);
   paneA = openRightTab(paneA, registry, 'inspector', { title: '属性', seq: 1 });
-  paneA = openRightTab(paneA, registry, 'changes', { title: '变更清单', seq: 2 });
+  paneA = openRightTab(paneA, registry, 'changes', { title: '修改单', seq: 2 });
   assert.deepEqual(paneA.tabs.map(t => t.kind), ['inspector', 'changes']);
   assert.equal(paneA.activeTabId, paneA.tabs[1].id);
   writeRightPaneState(storage, 'project-a', paneA);

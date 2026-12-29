@@ -54,7 +54,7 @@
 .ui-glass,
 .desktop-panel,
 .workspace :is(.workspace-topbar, .workspace-pill, .workspace-connection, .ui-tool-capsule),
-.ui-panel:not(dialog .ui-panel, .desktop-panel .ui-panel),
+.ui-panel:not(dialog .ui-panel, .desktop-panel .ui-panel, .change-sheet-popover--embedded),
 :is(dialog, [role="tooltip"]):not([hidden]),
 [popover] > :is([role="menu"], [role="dialog"], div:not([role="listbox"]):not(:has(> [role="listbox"]))):not([hidden]),
 [popover]:not(:has(> :is([role="menu"], [role="dialog"], [role="tooltip"], div:not([role="listbox"]):not(:has(> [role="listbox"]))))) {

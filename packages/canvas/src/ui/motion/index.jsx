@@ -317,13 +317,16 @@ export function useSurfaceShapeMotion(/** @type {any} */ ref, /** @type {any} */
 
 // 非模态浮层面板高度平滑过渡：观测固定头、可折叠区、列表自然高度与底栏，
 // 受 max-height 钳制并在任意高度变化时使用项目 Motion 令牌自然减速过渡。
-/** @param {any} panelRef @param {any[]} partRefs */
-export function useAnimatedPanelHeight(panelRef, partRefs) {
+/** @param {any} panelRef @param {any[]} partRefs @param {{ enabled?: boolean }} [options] */
+export function useAnimatedPanelHeight(panelRef, partRefs, options = {}) {
+  const { enabled = true } = options;
   const partRefsRef = useRef(partRefs);
   partRefsRef.current = partRefs;
   useLayoutEffect(() => {
     const panel = panelRef.current;
-    if (!panel || typeof ResizeObserver === 'undefined') return;
+    if (!panel) return;
+    if (!enabled) { panel.style.height = ''; return; }
+    if (typeof ResizeObserver === 'undefined') return;
     /** @type {any} */
     let animation = /** @type {any} */ (null);
     /** @type {number | null} */
@@ -332,14 +335,11 @@ export function useAnimatedPanelHeight(panelRef, partRefs) {
     const measureTarget = () => {
       const frameY = Math.max(0, panel.offsetHeight - panel.clientHeight);
       let natural = frameY;
-      for (const ref of partRefsRef.current) {
-        const el = ref?.current;
-        if (el) natural += el.offsetHeight;
-      }
+      for (const ref of partRefsRef.current) if (ref?.current) natural += ref.current.offsetHeight;
       natural = Math.ceil(natural);
-      const maxH = parseFloat(getComputedStyle(panel).maxHeight);
-      if (Number.isFinite(maxH) && maxH > 0) return Math.min(natural, Math.floor(maxH));
-      return natural;
+      const rawMaxH = getComputedStyle(panel).maxHeight;
+      const maxH = typeof rawMaxH === 'string' && /px$/i.test(rawMaxH.trim()) ? parseFloat(rawMaxH) : NaN;
+      return Number.isFinite(maxH) && maxH > 0 ? Math.min(natural, Math.floor(maxH)) : natural;
     };
 
     const sync = (immediate = false) => {
@@ -373,7 +373,7 @@ export function useAnimatedPanelHeight(panelRef, partRefs) {
       animation?.stop();
       animation = null;
     };
-  }, [panelRef]);
+  }, [panelRef, enabled]);
 }
 
 export function usePinLanding(/** @type {any} */ ref, /** @type {any} */ id) {
