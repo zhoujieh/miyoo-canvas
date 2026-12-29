@@ -1,7 +1,8 @@
+// @ts-check
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Center, LayoutPanel, MiYooProvider, SizeProvider, Text, canvasTheme } from './ui/controls';
-import { Canvas } from './canvas/canvas';
+import { Center, LayoutPanel as RawLayoutPanel, MiYooProvider, SizeProvider, Text as RawText, canvasTheme } from './ui/controls';
+import { Canvas as RawCanvas } from './canvas/canvas';
 import { useBoardBridges } from './board/board-bridge';
 import { BACK_BOUNDARY_NOTICE } from './board/back-boundary.mjs';
 import { useBoardMoves, useCanvasData } from './canvas/canvas-data';
@@ -10,16 +11,16 @@ import { createBoardMoveCommand } from './history/canvas-commands.mjs';
 import { pruneDeliveredSheetCommands } from './history/comment-commands.mjs';
 import { mergeConnectedAndPresence } from './agents/agent-target.mjs';
 import { deriveWorkspaceAgentActivity } from './agents/agent-activity-selector.mjs';
-import { EmptyCanvasChatLanding, shouldShowEmptyCanvasChat } from './agents/empty-canvas-chat';
-import { EmptySceneAgentBanner } from './agents/empty-scene-agent-banner';
+import { EmptyCanvasChatLanding as RawEmptyCanvasChatLanding, shouldShowEmptyCanvasChat } from './agents/empty-canvas-chat';
+import { EmptySceneAgentBanner as RawEmptySceneAgentBanner } from './agents/empty-scene-agent-banner';
 import { useAgentSessionActions } from './agents/agent-session-manager';
 import { useAgentLaunch } from './agents/use-agent-launch';
 import { useCompanionWorkspace } from './agents/use-companion-workspace';
 import { useCanvasReview } from './review/canvas-review';
 import { useVoiceComment } from './review/use-voice-comment';
-import { VoiceRecordingBeacon } from './ui/voice-pill';
+import { VoiceRecordingBeacon as RawVoiceRecordingBeacon } from './ui/voice-pill';
 import { usePropertyHistory } from './board/board-properties';
-import { ShortcutGuide, useReviewShortcuts } from './review/review-tools';
+import { ShortcutGuide as RawShortcutGuide, useReviewShortcuts } from './review/review-tools';
 import { consumeConnectProxyResume } from './board/direct-board-connect.mjs';
 import { useFloatingPanel } from './workspace/floating-panel.jsx';
 import { WorkspaceInspector } from './workspace/workspace-inspector';
@@ -34,12 +35,12 @@ import { workspaceLeftTopSlots, workspaceNewMenu, workspaceRightPanes, workspace
 import { isEmbeddedHostBrowser } from './workspace/host-browser.mjs';
 import { createCommandBus } from './lib/command-bus.mjs';
 import { hasChangeSheetDeliveryFallback, selectChangeSheetBacklogItems, shouldShowChangeSheetEntry } from './inspector/change-sheet-visibility.mjs';
-import { ChangeSheetToolbarButton } from './inspector/unified-change-sheet';
+import { ChangeSheetToolbarButton as RawChangeSheetToolbarButton } from './inspector/unified-change-sheet';
 import { useChangeSheet } from './inspector/use-change-sheet';
 import { useStyleDrafts } from './inspector/style-drafts';
-import { PanelClose, StateView, ToolButton } from './ui';
-import { ErrorBoundary } from './ui/error-boundary';
-import { MOTION_PRESETS, MotionPanel } from './ui/motion';
+import { PanelClose, StateView as RawStateView, ToolButton as RawToolButton } from './ui';
+import { ErrorBoundary as RawErrorBoundary } from './ui/error-boundary';
+import { MOTION_PRESETS, MotionPanel as RawMotionPanel } from './ui/motion';
 import { projectSlugFromLocation } from './canvas/project-path.mjs';
 import { ProjectListPage } from './workspace/project-list';
 import { resolveRestoreSceneTarget, resolveSceneEntryById } from './workspace/scene-navigation-model.mjs';
@@ -69,14 +70,16 @@ import './tokens.css';
 import './workspace.css';
 import './ui/shell.css';
 
-function storage() {
-  try { return window.localStorage; } catch { return undefined; }
-}
+/** @param {any} c @returns {import('react').ComponentType<any>} */
+const asAnyComp = c => c;
+const [Canvas, LayoutPanel, Text, EmptyCanvasChatLanding, EmptySceneAgentBanner, VoiceRecordingBeacon, ShortcutGuide, ChangeSheetToolbarButton, StateView, ToolButton, ErrorBoundary, MotionPanel] = [
+  RawCanvas, RawLayoutPanel, RawText, RawEmptyCanvasChatLanding, RawEmptySceneAgentBanner, RawVoiceRecordingBeacon, RawShortcutGuide, RawChangeSheetToolbarButton, RawStateView, RawToolButton, RawErrorBoundary, RawMotionPanel,
+].map(asAnyComp);
 
-function sessionStorageSafe() {
-  try { return window.sessionStorage; } catch { return undefined; }
-}
+function storage() { try { return window.localStorage; } catch { return undefined; } }
+function sessionStorageSafe() { try { return window.sessionStorage; } catch { return undefined; } }
 
+/** @param {any} props */
 function Workspace({
   data, patchDocument, refreshData, fileError, connected,
   changesEventKey = 0, requirementBoardEventKey = 0,
@@ -138,15 +141,15 @@ function Workspace({
 
   const layout = useWorkspaceLayout({ storage: storage(), rightPaneRegistry, drawerLayout, scope: data.scope });
   const mergedAgents = useMemo(() => mergeConnectedAndPresence(connectedAgents, agents), [connectedAgents, agents]);
-  const changeSheet = useChangeSheet({
+  const changeSheet = useChangeSheet(/** @type {any} */ ({
     projectIdHint: data.scope, changesEventKey, annotationsEtag: data.etags?.annotations,
     canvasEtag: data.etags?.canvas, connected, patchDocument, agents: mergedAgents,
     enabled: capabilities.canManageChanges,
-  });
-  const workspaceActivity = useMemo(() => deriveWorkspaceAgentActivity({
+  }));
+  const workspaceActivity = useMemo(() => /** @type {any} */ (deriveWorkspaceAgentActivity(/** @type {any} */ ({
     canCollaborateAgent: capabilities.canCollaborateAgent, presenceAgents: agents, connectedAgents,
     changeItems: changeSheet.state.items, changeBatches: changeSheet.state.batches, model,
-  }), [capabilities.canCollaborateAgent, agents, connectedAgents, changeSheet.state.items, changeSheet.state.batches, model]);
+  }))), [capabilities.canCollaborateAgent, agents, connectedAgents, changeSheet.state.items, changeSheet.state.batches, model]);
   const changeItemsByAnnotationId = useMemo(() => {
     const map = new Map();
     for (const item of changeSheet.state.items) {
@@ -155,26 +158,28 @@ function Workspace({
     return map;
   }, [changeSheet.state.items]);
 
+  /** @type {import('react').MutableRefObject<any>} */
   const reviewBridgeRef = useRef({});
+  /** @type {import('react').MutableRefObject<any>} */
   const companionVoiceRef = useRef(null);
-  const voice = useVoiceComment({
+  const voice = useVoiceComment(/** @type {any} */ ({
     serverMode: capabilities.serverMode, voiceSummarizeEnabled: Boolean(data?.runtime?.voiceSummarizeEnabled),
     voiceSummarizeProtocol: data?.runtime?.voiceSummarizeProtocol ?? null, voiceSttSource: data?.runtime?.voiceSttSource ?? 'none',
     browserStt: data?.runtime?.browserStt ?? null, currentSceneTabId: current.id, mode, showTransientStatus,
-    onCommitVoice: payload => (payload?.snapshot?.targetKind === 'prompt' ? companionVoiceRef.current?.(payload) : reviewBridgeRef.current.commitVoice?.(payload)),
-    onFallbackToText: snap => reviewBridgeRef.current.fallbackVoiceToText?.(snap),
-    onJumpToVoice: snap => {
+    onCommitVoice: (/** @type {any} */ payload) => (payload?.snapshot?.targetKind === 'prompt' ? companionVoiceRef.current?.(payload) : reviewBridgeRef.current.commitVoice?.(payload)),
+    onFallbackToText: (/** @type {any} */ snap) => reviewBridgeRef.current.fallbackVoiceToText?.(snap),
+    onJumpToVoice: (/** @type {any} */ snap) => {
       if (snap?.sceneTabId && snap.sceneTabId !== current.id) {
         const entry = resolveSceneEntryById(snap.sceneTabId, entries);
         if (entry) chooseScene(entry);
       }
       const note = snap?.targetKind === 'reply' && snap.replyNoteId
-        ? reviewBridgeRef.current.stored?.find(item => item.id === snap.replyNoteId)
+        ? reviewBridgeRef.current.stored?.find((/** @type {any} */ item) => item.id === snap.replyNoteId)
         : null;
       if (note) void reviewBridgeRef.current.open?.(note, false, locateBoard, true);
       else if (snap?.anchor?.scene) locateBoard(snap.anchor.scene);
     },
-  });
+  }));
 
   const canvasHistory = useCanvasHistory({
     getLatestSnapshot: () => patchDocument.getLatestSnapshot?.() ?? { data, etags: data.etags ?? {} },
@@ -189,32 +194,32 @@ function Workspace({
   }, [changeSheet.state.items, changeItemsByAnnotationId, canvasHistory.engine]);
 
   const locating = useRef(0);
-  const review = useCanvasReview({
+  const review = useCanvasReview(/** @type {any} */ ({
     data, patchDocument, storage: storage(), selectBoard, boards: model.boards, bridges, mode, selected,
     changeItemsByAnnotationId, capabilities, voice, currentSceneTabId: current.id, historyEngine: canvasHistory.engine,
     onDirectDispatchComment: capabilities.canCollaborateAgent ? handleDirectDispatchComment : undefined,
-    onRecallItem: capabilities.canManageChanges ? (id => changeSheet.recallItems([id])) : undefined,
+    onRecallItem: capabilities.canManageChanges ? ((/** @type {string} */ id) => changeSheet.recallItems([id])) : undefined,
     onDismissActive: () => { if (changeSheet.state.selectedItemId) { ++locating.current; changeSheet.selectItem(null); } },
-  });
+  }));
   reviewBridgeRef.current = review;
 
-  const handleRestoreWithScene = useCallback((ids, entry, redo) => {
+  const handleRestoreWithScene = useCallback((/** @type {string[]} */ ids, /** @type {any} */ entry, /** @type {boolean} */ redo) => {
     handleRestoreProperty(ids, entry, redo);
     applySceneRestoreTransition(entry, redo, { currentId: current.id, entries, chooseScene });
   }, [handleRestoreProperty, chooseScene, current.id, entries]);
-  const history = usePropertyHistory(data, patchDocument, {
+  const history = usePropertyHistory(data, patchDocument, /** @type {any} */ ({
     onRestore: handleRestoreWithScene, historyEngine: canvasHistory.engine, sceneScopeId: current.id,
-  });
-  const boardMoves = useBoardMoves(data, model, patchDocument, {
+  }));
+  const boardMoves = useBoardMoves(data, model, patchDocument, /** @type {any} */ ({
     historyEngine: canvasHistory.engine, sceneScopeId: current.id,
-    createMoveCommand: ({ entry, sceneScopeId }) => createBoardMoveCommand({ entry, sceneScopeId, patchDocument, getModel: () => model }),
-  });
-  const styles = useStyleDrafts({
+    createMoveCommand: (/** @type {{ entry: any, sceneScopeId: string }} */ { entry, sceneScopeId }) => createBoardMoveCommand({ entry, sceneScopeId, patchDocument, getModel: () => model }),
+  }));
+  const styles = useStyleDrafts(/** @type {any} */ ({
     bridges, board, locateBoard, mode, active: canvasActive, onPick: handlePickElement,
     onSyncDraftChange: changeSheet.syncStyleChange, onSyncNoteChange: changeSheet.syncStyleNote,
     onSyncClearDrafts: changeSheet.clearPendingStyleDrafts, sheetItems: changeSheet.state.items,
     sheetLoaded: changeSheet.loaded, boards: model.boards, historyEngine: canvasHistory.engine, sceneScopeId: current.id,
-  });
+  }));
 
   const hasInspector = capabilities.canEditCanvas
     ? (mode === 'edit'
@@ -236,16 +241,16 @@ function Workspace({
     changeSheet, locating, review, styles, bridges,
   }), [changeSheet, review, styles, bridges]);
 
-  useReviewShortcuts({
+  useReviewShortcuts(/** @type {any} */ ({
     active: canvasActive, mode, changeMode, togglePanels, openHelp,
     canEditCanvas: capabilities.canEditCanvas, canWriteAnnotation: capabilities.canWriteAnnotation,
     canManageScenarios: capabilities.canManageScenarios, dismissInspector: escapeInspector,
     dismissExpanded: () => commandBus.dispatch(WORKSPACE_COMMANDS.ESCAPE_DISMISS_EXPANDED),
     restore: restoreCanvas,
-  });
+  }));
   useEffect(() => { document.title = title; }, [title]);
 
-  const handleLocateChangeItem = item => locateWorkspaceChangeItem(item, {
+  const handleLocateChangeItem = (/** @type {any} */ item) => locateWorkspaceChangeItem(item, {
     locating, changeSheet, clearSelectedChangeItem, review, model, entries, current, chooseScene,
     setSelectedIds, mode, changeMode, drawerLayout, locateBoard, capabilities, companion, bridges, styles, cameraControlRef,
   });
@@ -255,8 +260,8 @@ function Workspace({
     review, changeSheet, changeItemsByAnnotationId, clearSelectedChangeItem,
   });
 
-  useAgentSessionActions({ onNotify: showTransientStatus });
-  const agentLaunch = useAgentLaunch({ connected, enabled: capabilities.canCollaborateAgent, storage: storage(), onNotify: showTransientStatus });
+  useAgentSessionActions(/** @type {any} */ ({ onNotify: showTransientStatus }));
+  const agentLaunch = useAgentLaunch(/** @type {any} */ ({ connected, enabled: capabilities.canCollaborateAgent, storage: storage(), onNotify: showTransientStatus }));
   const {
     selectedBoardTargetAgentId, pendingTargetPick, setPendingTargetPick, hasWakeableAgent, targetResolution,
     commentTargetAgent, commentNeedsAgentPick, inspectorTargetAgent, changeSheetAgents, dispatchTargetItems,
@@ -272,7 +277,7 @@ function Workspace({
   const hasChangeSheetError = hasChangeSheetDeliveryFallback(changeSheet.state);
   const showChangeSheetEntry = capabilities.canManageChanges
     && (!review.pending || hasChangeSheetError)
-    && shouldShowChangeSheetEntry({ state: changeSheet.state, backlogItems, reviewStored: review.stored });
+    && shouldShowChangeSheetEntry(/** @type {any} */ ({ state: changeSheet.state, backlogItems, reviewStored: review.stored }));
   useEffect(() => {
     if (changeSheetOpen && !showChangeSheetEntry && !pendingTargetPick) setChangeSheetOpen(false);
   }, [changeSheetOpen, showChangeSheetEntry, pendingTargetPick, setChangeSheetOpen]);
@@ -281,6 +286,7 @@ function Workspace({
     launchState: agentLaunch, currentGroupId: current.id, currentGroupTitle: current.title, storage: storage(),
   }), [agentLaunch, current.id, current.title]);
 
+  /** @param {string} annotationId @param {string | null} [targetAgentId] @param {any} [options] */
   function handleDirectDispatchComment(annotationId, targetAgentId = null, options = null) {
     return dispatchWorkspaceComment({
       canCollaborateAgent: capabilities.canCollaborateAgent, agentLaunch, selected, model, entries, current,
@@ -292,10 +298,10 @@ function Workspace({
     data, model, history, current, entries: sceneNav.entries, chooseScene, selectedList,
     onClearSelection: () => handleSelectBoard(null, true),
   });
-  const expandBoard = useExpandBoard({ data, model, scene, styles, history, patchDocument, locateBoard, changeMode, showTransientStatus });
+  const expandBoard = useExpandBoard(/** @type {any} */ ({ data, model, scene, styles, history, patchDocument, locateBoard, changeMode, showTransientStatus }));
   const companionSuppressedBoardIds = useMemo(() => new Set([...refreshingBoardIds, ...workspaceActivity.activeGlowBoardIds]), [refreshingBoardIds, workspaceActivity.activeGlowBoardIds]);
-  const showEmptyCanvasChat = shouldShowEmptyCanvasChat({ entries, scene, canCollaborateAgent: capabilities.canCollaborateAgent, isPublicReview });
-  const companion = useCompanionWorkspace({
+  const showEmptyCanvasChat = shouldShowEmptyCanvasChat(/** @type {any} */ ({ entries, scene, canCollaborateAgent: capabilities.canCollaborateAgent, isPublicReview }));
+  const companion = useCompanionWorkspace(/** @type {any} */ ({
     canvasActive, overlays, connected, canCollaborateAgent: capabilities.canCollaborateAgent, isPublicReview, mode,
     current, scene, model, bridges, styles, review, changeSheet, mergedAgents,
     activeAgents: workspaceActivity.effectiveAgents, suppressedBoardIds: companionSuppressedBoardIds,
@@ -305,7 +311,7 @@ function Workspace({
     suppressEmptySceneEntry: showEmptyCanvasChat, settledSceneIds: workspaceActivity.settledSceneIds,
     expandBoard, dispatchTargetItems, handleSelectTargetAgent, handleLaunchedSession, handleVerifyItem,
     locateBoard, cameraControlRef, showTransientStatus,
-  });
+  }));
   companionVoiceRef.current = companion.handlePromptVoiceResult;
 
   useWorkspaceBusWiring({
@@ -317,7 +323,7 @@ function Workspace({
 
   const showOpenExternal = isEmbeddedHostBrowser();
   const handleOpenExternal = useOpenExternalBrowser({ currentId: current.id, clearBrowserStatus, showTransientStatus });
-  const handleCloseRightTab = useCallback(tabId => {
+  const handleCloseRightTab = useCallback((/** @type {string} */ tabId) => {
     const target = layout.rightPane.tabs.find(tab => tab.id === tabId);
     if (target?.kind === 'inspector') { closeInspector(); return; }
     if (target?.kind === 'changes') {
@@ -329,11 +335,11 @@ function Workspace({
     layout.closeTab(tabId);
   }, [layout, closeInspector, clearSelectedChangeItem, setPendingTargetPick, changeSheet]);
 
-  const handleSwitchSceneNav = target => {
+  const handleSwitchSceneNav = (/** @type {any} */ target) => {
     chooseScene(target);
     if (target?.id && !String(target.id).startsWith(':')) companion.activateSceneEntry?.(target.id);
   };
-  const scenes = <Scenes scope={data.scope} current={current} onSwitch={handleSwitchSceneNav} onPrewarmScene={target => { if (target?.id && target.id !== current.id) void bridges?.prewarmBoardSnapshots?.(model.scene(target.id)?.boards?.map(b => b.id)); }} onRenameGroup={capabilities.canEditCanvas ? sceneActions.renameScene : undefined} onUpdateGroupIcon={capabilities.canEditCanvas ? sceneActions.updateSceneIcon : undefined} onDeleteGroup={capabilities.canEditCanvas ? sceneActions.deleteScene : undefined} onReorderGroups={capabilities.canEditCanvas ? sceneActions.reorderScenes : undefined} onRenameCategory={capabilities.canEditCanvas ? sceneActions.renameCategory : undefined} onDeleteCategory={capabilities.canEditCanvas ? sceneActions.deleteCategory : undefined} onMoveSceneToCategory={capabilities.canEditCanvas ? sceneActions.moveSceneToCategory : undefined} groups={model.navigation} editingId={sceneActions.editingSceneId} onEditingIdChange={sceneActions.setEditingSceneId} sceneActivityById={workspaceActivity.sceneActivityById} categoryActivityById={workspaceActivity.categoryActivityById} settledSceneIds={workspaceActivity.settledSceneIds} canCollaborateAgent={capabilities.canCollaborateAgent} />;
+  const scenes = <Scenes scope={data.scope} current={current} onSwitch={handleSwitchSceneNav} onPrewarmScene={(/** @type {any} */ target) => { if (target?.id && target.id !== current.id) void bridges?.prewarmBoardSnapshots?.(model.scene(target.id)?.boards?.map((/** @type {any} */ b) => b.id)); }} onRenameGroup={capabilities.canEditCanvas ? sceneActions.renameScene : undefined} onUpdateGroupIcon={capabilities.canEditCanvas ? sceneActions.updateSceneIcon : undefined} onDeleteGroup={capabilities.canEditCanvas ? sceneActions.deleteScene : undefined} onReorderGroups={capabilities.canEditCanvas ? sceneActions.reorderScenes : undefined} onRenameCategory={capabilities.canEditCanvas ? sceneActions.renameCategory : undefined} onDeleteCategory={capabilities.canEditCanvas ? sceneActions.deleteCategory : undefined} onMoveSceneToCategory={capabilities.canEditCanvas ? sceneActions.moveSceneToCategory : undefined} groups={model.navigation} editingId={sceneActions.editingSceneId} onEditingIdChange={sceneActions.setEditingSceneId} sceneActivityById={workspaceActivity.sceneActivityById} categoryActivityById={workspaceActivity.categoryActivityById} settledSceneIds={workspaceActivity.settledSceneIds} canCollaborateAgent={capabilities.canCollaborateAgent} />;
   const inspectorClose = <ToolButton size={16} label="关闭检查器" icon="X" className="workspace-inspector-close" onClick={closeInspector} />;
   const inspectorActions = <>
     {(mode === 'edit' || showingBoard) && <ToolButton size={16} label={inspectorPinned ? '改为跟随画板' : '固定到右侧'} icon={inspectorPinned ? 'PinOff' : 'Pin'} morph="pin" selected={inspectorPinned} onClick={toggleInspectorPin} />}
@@ -342,6 +348,7 @@ function Workspace({
   const inspector = <WorkspaceInspector mode={mode} showingBoard={showingBoard} styles={styles} fileError={fileError} history={history} boardMoves={boardMoves} data={data} model={model} bridges={bridges} selected={selected} selectedBoardIds={selectedBoardIds} selectedSection={selectedSection} board={board} sectionItem={sectionItem} titleFocusRequest={titleFocusRequest} expandBoard={expandBoard} canEditCanvas={capabilities.canEditCanvas} canManageScenarios={capabilities.canManageScenarios} />;
   const scenePanelContent = <div className="workspace-scene-directory">{entries.length === 0 ? <EmptyScenesGuide canEditCanvas={capabilities.canEditCanvas} onCreateScene={sceneActions.createScene} /> : scenes}</div>;
 
+  /** @type {import('react').MutableRefObject<any>} */
   const globalSettingsRef = useRef(null);
   const globalSettingsAnchorRef = useRef(null);
   const openVoiceSettings = useCallback(() => globalSettingsRef.current?.openCategory?.('ai-voice'), []);
@@ -365,6 +372,7 @@ function Workspace({
     handleNotifyAgent, handleRefreshCurrentPage, handleVerifyItem,
   };
 
+  /** @param {any} tab @param {{ active: boolean }} state */
   function renderRightTabContent(tab, { active }) {
     if (tab.kind === 'inspector') {
       return (
@@ -412,8 +420,8 @@ function Workspace({
         agents={mergedAgents} targetAgent={companion.selectedBot ?? companion.sceneBoundAgent ?? inspectorTargetAgent ?? commentTargetAgent}
         selectedBot={companion.selectedBot} launchState={agentLaunch} storage={storage()} voice={voice}
         promptVoiceResult={companion.promptVoiceResult} onSelectBot={companion.handleSelectBot}
-        onSelectSession={agent => companion.handleSelectSession(agent, null)}
-        onConfirmLaunch={agentLaunch?.launchSession ? async cfg => {
+        onSelectSession={(/** @type {any} */ agent) => companion.handleSelectSession(agent, null)}
+        onConfirmLaunch={agentLaunch?.launchSession ? async (/** @type {any} */ cfg) => {
           const res = await agentLaunch.launchSession({ ...cfg, boardId: null, groupId: current?.id && !String(current.id).startsWith(':') ? current.id : null, groupTitle: current?.title ?? null });
           if (res?.ok) handleLaunchedSession?.(res, null);
           return res;
@@ -423,9 +431,9 @@ function Workspace({
       <Canvas data={data} model={model} onChooseScene={chooseScene} scene={scene} agents={agents} connectedAgents={connectedAgents} derivedAgents={workspaceActivity.effectiveAgents} activeGlowBoardIds={workspaceActivity.activeGlowBoardIds}
         changeItems={changeSheet.state.items} changeBatches={workspaceActivity.effectiveChangeBatches} selected={selectedList}
         inspectedBoardId={inspectorOpen && showingBoard ? (selectedList.length >= 2 ? selectedList : (selected ?? selectedSection)) : null}
-        onSelect={(next, user, opts) => { if (!next && user !== false) companion.dismissSceneEntry?.(); handleSelectBoard(next, user, opts); }}
+        onSelect={(/** @type {any} */ next, /** @type {any} */ user, /** @type {any} */ opts) => { if (!next && user !== false) companion.dismissSceneEntry?.(); handleSelectBoard(next, user, opts); }}
         onUnbridgedEditAttempt={handleUnbridgedEditAttempt}
-        onDeleteSelected={explicitIds => handleDeleteSelectedBoards(history, explicitIds)}
+        onDeleteSelected={(/** @type {string[] | null} */ explicitIds) => handleDeleteSelectedBoards(history, explicitIds)}
         onInspectBoard={capabilities.canEditCanvas || capabilities.canManageScenarios ? inspectBoard : undefined} title={current.title}
         active={canvasActive} overlays={overlays} onToggleOverlays={toggleOverlays}
         isPublicReview={capabilities.serverMode === 'public-review'} suppressedBoardIds={suppressedAnnotationBoardIds}
@@ -436,7 +444,7 @@ function Workspace({
         hasWakeableAgent={capabilities.canCollaborateAgent && hasWakeableAgent} canCreateSession={capabilities.canCollaborateAgent && agentLaunch.available}
         directTargetAgent={capabilities.canCollaborateAgent ? commentTargetAgent : null} directNeedsAgentPick={capabilities.canCollaborateAgent && commentNeedsAgentPick} directLaunchContext={capabilities.canCollaborateAgent ? directLaunchContext : null} directAgents={capabilities.canCollaborateAgent ? mergedAgents : []} onSelectDirectTargetAgent={capabilities.canCollaborateAgent ? handleSelectTargetAgent : null}
         onMarkVerified={capabilities.canManageAnnotation ? handleVerifyNote : undefined} onCompleteComment={capabilities.canManageAnnotation ? handleCompleteNote : undefined}
-        onMarkHandled={capabilities.canManageChanges && capabilities.canManageAnnotation ? (note => { const item = changeItemsByAnnotationId.get(note?.id); if (item) void changeSheet.markHandled([item.id]); }) : undefined}
+        onMarkHandled={capabilities.canManageChanges && capabilities.canManageAnnotation ? ((/** @type {any} */ note) => { const item = changeItemsByAnnotationId.get(note?.id); if (item) void changeSheet.markHandled([item.id]); }) : undefined}
         onRefreshScene={refreshCurrentScene} refreshingScene={refreshingScene} onRefreshAll={refreshData}
         onOpenExternal={showOpenExternal ? handleOpenExternal : null}
         onExpandElement={capabilities.canEditCanvas ? expandBoard.expandSelectedElement : null}
@@ -461,7 +469,7 @@ function Workspace({
 }
 
 function CanvasApp() {
-  const state = useCanvasData();
+  const state = /** @type {any} */ (useCanvasData());
   if (state.authRequired) return <PublicAuthGate onSubmit={state.submitAuthToken} error={state.authError} pending={state.authPending} />;
   if (state.data) return <Workspace key={state.data.scope} data={state.data} refreshData={state.refresh} agents={state.agents} connectedAgents={state.connectedAgents} previews={state.previews} patchDocument={state.patchDocument} fileError={state.error} connected={state.connected} changesEventKey={state.changesEventKey} requirementBoardEventKey={state.requirementBoardEventKey} />;
   return <Center axis="both" minHeight="100dvh" padding={4}>
@@ -469,12 +477,15 @@ function CanvasApp() {
   </Center>;
 }
 
+const defaultThemeSnap = { mode: 'light', preference: 'system' };
+const defaultPrefSnap = { fontSize: 'standard' };
+const noopSub = () => () => {};
 function App() {
-  const { mode } = useSyncExternalStore(themeStore.subscribe, themeStore.getSnapshot);
-  const { fontSize } = useSyncExternalStore(preferencesStore.subscribe, preferencesStore.getSnapshot);
+  const { mode } = useSyncExternalStore(themeStore ? themeStore.subscribe : noopSub, themeStore ? themeStore.getSnapshot : () => defaultThemeSnap);
+  const { fontSize } = useSyncExternalStore(preferencesStore ? preferencesStore.subscribe : noopSub, preferencesStore ? preferencesStore.getSnapshot : () => defaultPrefSnap);
   const slug = projectSlugFromLocation();
   useEffect(() => { preferencesStore?.reconcileThemeMode?.(mode); }, [mode]);
-  return <MiYooProvider theme={canvasTheme} mode={mode}>
+  return <MiYooProvider theme={canvasTheme} mode={mode === 'dark' ? 'dark' : 'light'}>
     <SizeProvider value={fontSize === 'standard' ? 'md' : 'lg'}>
       <ErrorBoundary kind={slug ? 'canvas-open-failed' : 'project-list-failed'} project={slug}>
         {slug ? <CanvasApp /> : <ProjectListPage />}
@@ -482,7 +493,6 @@ function App() {
     </SizeProvider>
   </MiYooProvider>;
 }
-
 installInputModalityListeners(document);
 document.addEventListener('DOMContentLoaded', () => {
   const rootEl = document.getElementById('workspace');

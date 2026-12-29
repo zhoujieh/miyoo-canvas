@@ -1,3 +1,4 @@
+// @ts-check
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
 import { disposeQuietly } from '@miyoo/schema/errors';
@@ -223,10 +224,10 @@ export function useSelectionMode({
     if (!prompt?.boardId || !prompt?.origin) return;
     setDirectPrompt((/** @type {any} */ prev) => (prev && prev.boardId === prompt.boardId ? { ...prev, busy: true } : prev));
     try {
-      const result = await connectBoardProxy({
+      const result = await connectBoardProxy(/** @type {any} */ ({
         boardId: prompt.boardId,
         origin: prompt.origin,
-      });
+      }));
       if (!result?.ok) {
         setDirectPrompt((/** @type {any} */ prev) => (prev && prev.boardId === prompt.boardId ? { ...prev, busy: false } : prev));
         showTransientStatus(result?.message || result?.error || '接入画布代理失败，请检查本机服务后重试', 0);
@@ -235,10 +236,10 @@ export function useSelectionMode({
       const proxyOrigin = result.service?.proxyOrigin;
       const needsCspReload = !proxyOrigin || !initialCspFrameOrigins.has(proxyOrigin);
       if (needsCspReload) {
-        saveConnectProxyResume(sessionStorage, data.scope, {
+        saveConnectProxyResume(sessionStorage, data.scope, /** @type {any} */ ({
           boardId: prompt.boardId,
           mode: 'edit',
-        });
+        }));
         cameraSession.flush();
         window.location.reload();
         return;

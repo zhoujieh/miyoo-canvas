@@ -1,3 +1,4 @@
+// @ts-check
 import { useEffect, useReducer, useRef, useState } from 'react';
 import { BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 import { subscribeAllBridgeInspections } from '../board/board-bridge';
@@ -78,8 +79,7 @@ export function usePanelToggles({
   const [temporaryScenes, setTemporaryScenes] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [floatingHidden, setFloatingHidden] = useState(false);
-  /** @type {[{ id: string, seq: number } | null, import('react').Dispatch<import('react').SetStateAction<{ id: string, seq: number } | null>>]} */
-  const [titleFocusRequest, setTitleFocusRequest] = useState(null);
+  const [titleFocusRequest, setTitleFocusRequest] = useState(/** @type {{ id: string, seq: number } | null} */ (null));
   const [inspectorPinned, setInspectorPinned] = useState(() => readInspectorPinned(storage, inspectorPinKey));
   const [inspectorOpen, setInspectorOpen] = useState(() => (
     resumeEdit ? true : initialInspectorState({ pinned: inspectorPinned, hasBoard: hasInitialBoard }).open
@@ -122,10 +122,10 @@ export function usePanelToggles({
     setTemporaryScenes(false);
     if (plan.kind === 'desktop-show-workspace') {
       dispatchVisibility('show-workspace');
-      setSceneExpanded(plan.nextExpanded);
+      setSceneExpanded(Boolean(plan.nextExpanded));
       return;
     }
-    setSceneExpanded(plan.nextExpanded);
+    setSceneExpanded(Boolean(plan.nextExpanded));
   }
 
   function togglePanels() {

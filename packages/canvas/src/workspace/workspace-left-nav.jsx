@@ -1,17 +1,18 @@
+// @ts-check
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Divider,
-  DropdownMenu,
-  IconButton,
-  SideNav,
-  SideNavCollapseButton,
-  SideNavItem,
-  SideNavSection,
-  Tooltip,
+  Divider as RawDivider,
+  DropdownMenu as RawDropdownMenu,
+  IconButton as RawIconButton,
+  SideNav as RawSideNav,
+  SideNavCollapseButton as RawSideNavCollapseButton,
+  SideNavItem as RawSideNavItem,
+  SideNavSection as RawSideNavSection,
+  Tooltip as RawTooltip,
   canvasTheme,
 } from '../ui/controls';
-import { Glyph, MorphGlyph } from '../ui/icons';
-import { OverlayPortal, PanelShell } from '../ui';
+import { Glyph as RawGlyph, MorphGlyph as RawMorphGlyph } from '../ui/icons';
+import { OverlayPortal as RawOverlayPortal, PanelShell as RawPanelShell } from '../ui';
 import { useEscapeDismiss } from '../ui/use-overlay-dismiss';
 import { LeftTopSlot } from './workspace-slots';
 import { ThemeToggle } from './theme-toggle';
@@ -23,8 +24,27 @@ import {
   resolveLeftBounds,
 } from './workspace-layout-model.mjs';
 
+const Divider = /** @type {import('react').ComponentType<any>} */ (RawDivider);
+const DropdownMenu = /** @type {import('react').ComponentType<any>} */ (RawDropdownMenu);
+const IconButton = /** @type {import('react').ComponentType<any>} */ (RawIconButton);
+const SideNav = /** @type {import('react').ComponentType<any>} */ (RawSideNav);
+const SideNavCollapseButton = /** @type {import('react').ComponentType<any>} */ (RawSideNavCollapseButton);
+const SideNavItem = /** @type {import('react').ComponentType<any>} */ (RawSideNavItem);
+const SideNavSection = /** @type {import('react').ComponentType<any>} */ (RawSideNavSection);
+const Tooltip = /** @type {import('react').ComponentType<any>} */ (RawTooltip);
+const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
+const MorphGlyph = /** @type {import('react').ComponentType<any>} */ (RawMorphGlyph);
+const OverlayPortal = /** @type {import('react').ComponentType<any>} */ (RawOverlayPortal);
+const PanelShell = /** @type {import('react').ComponentType<any>} */ (RawPanelShell);
+
 /**
  * 构建左栏「+ 新建」统一菜单条目：上段为场景/分组创建，下段为右栏扩展面板类型（无下段时不加分割线）。
+ * @param {{
+ *   onCreateScene?: (() => any) | null,
+ *   onCreateCategory?: (() => any) | null,
+ *   paneItems?: any[],
+ *   onOpenPane?: ((kind: string) => void) | null,
+ * }} [options]
  */
 export function buildLeftNewMenuItems({
   onCreateScene = null,
@@ -52,16 +72,19 @@ export function buildLeftNewMenuItems({
 }
 
 /**
- * 48px 窄条收起态的「场景」图标触发器与悬停悬浮场景菜单：
- * - 通过 Portal 挂载到 body 避开 SideNav overflow: hidden 裁切；
- * - 留出短延迟与左桥接区保证指针从窄条平滑移入菜单可点击，离开或按 Esc 自动收起。
+ * 48px 窄条收起态的「场景」图标触发器与悬停悬浮场景菜单
+ * @param {{ activeSceneTitle?: string, children: any }} props
  */
 function CollapsedSceneRail({ activeSceneTitle = '场景', children }) {
   const [flyoutOpen, setFlyoutOpen] = useState(false);
   const [flyoutPos, setFlyoutPos] = useState({ x: 56, y: 84 });
+  /** @type {import('react').MutableRefObject<HTMLDivElement | null>} */
   const regionRef = useRef(null);
+  /** @type {import('react').MutableRefObject<HTMLElement | null>} */
   const triggerRef = useRef(null);
+  /** @type {import('react').MutableRefObject<HTMLDivElement | null>} */
   const flyoutRef = useRef(null);
+  /** @type {import('react').MutableRefObject<ReturnType<typeof setTimeout> | null>} */
   const closeTimerRef = useRef(null);
 
   const clearCloseTimer = useCallback(() => {
@@ -104,19 +127,19 @@ function CollapsedSceneRail({ activeSceneTitle = '场景', children }) {
     return () => window.removeEventListener('resize', onResize);
   }, [flyoutOpen, syncFlyoutPos]);
 
-  useEscapeDismiss({
+  useEscapeDismiss(/** @type {any} */ ({
     active: flyoutOpen,
     capture: true,
-    shouldIgnore: event => Boolean(event.defaultPrevented || document.querySelector('dialog[open], [popover]:popover-open')),
-    onEscape: event => {
+    shouldIgnore: (/** @type {KeyboardEvent} */ event) => Boolean(event.defaultPrevented || document.querySelector('dialog[open], [popover]:popover-open')),
+    onEscape: (/** @type {KeyboardEvent} */ event) => {
       event.preventDefault();
       clearCloseTimer();
       setFlyoutOpen(false);
       triggerRef.current?.focus?.();
     },
-  });
+  }));
 
-  const handleBlur = useCallback(event => {
+  const handleBlur = useCallback((/** @type {any} */ event) => {
     const next = event.relatedTarget;
     if (regionRef.current?.contains?.(next) || flyoutRef.current?.contains?.(next)) return;
     clearCloseTimer();
@@ -131,14 +154,14 @@ function CollapsedSceneRail({ activeSceneTitle = '场景', children }) {
       data-testid="rail-scenes-flyout"
       role="region"
       aria-label="场景菜单"
-      style={{ '--rail-flyout-x': `${flyoutPos.x}px`, '--rail-flyout-y': `${flyoutPos.y}px` }}
+      style={/** @type {import('react').CSSProperties} */ ({ '--rail-flyout-x': `${flyoutPos.x}px`, '--rail-flyout-y': `${flyoutPos.y}px` })}
       onPointerEnter={clearCloseTimer}
       onPointerLeave={event => {
         if (event.pointerType === 'mouse') scheduleClose();
       }}
       onBlur={handleBlur}
       onClick={event => {
-        if (event.target?.closest?.('.bm-item')) {
+        if (/** @type {Element | null} */ (event.target)?.closest?.('.bm-item')) {
           clearCloseTimer();
           setFlyoutOpen(false);
         }
@@ -161,7 +184,7 @@ function CollapsedSceneRail({ activeSceneTitle = '场景', children }) {
       aria-expanded={flyoutOpen}
       aria-controls="workspace-rail-scenes-flyout"
       icon={<Glyph name="Layers" size={16} />}
-      onPointerEnter={event => {
+      onPointerEnter={(/** @type {any} */ event) => {
         if (event.pointerType === 'mouse' && event.buttons === 0) openFlyout();
       }}
       onFocus={openFlyout}
@@ -202,9 +225,10 @@ function CollapsedSceneRail({ activeSceneTitle = '场景', children }) {
 
 /**
  * 项目图标渲染：支持 url / asset / emoji，加载失败或无图标时自动回退干净的圆角首字徽标。
+ * @param {{ title?: string, projectIcon?: any }} [props]
  */
-export function ProjectIconBadge({ title = '', projectIcon = null }) {
-  const [failedSrc, setFailedSrc] = useState(null);
+export function ProjectIconBadge({ title = '', projectIcon = null } = {}) {
+  const [failedSrc, setFailedSrc] = useState(/** @type {string | null} */ (null));
   const rawSrc = (projectIcon?.kind === 'url' || projectIcon?.kind === 'asset')
     ? (typeof projectIcon.url === 'string' && projectIcon.url.trim()
       ? projectIcon.url.trim()
@@ -252,12 +276,8 @@ export function ProjectIconBadge({ title = '', projectIcon = null }) {
 }
 
 /**
- * 上块左栏固定贴边导航（对齐 Astryx 官方 shell-side-nav 模板，复用 SideNav + SideNavHeading + SideNavSection + SideNavItem + SideNavCollapseButton + Divider）：
- * - header：项目图标 + SideNavHeading 项目标题，不放折叠按钮；
- * - topContent：SideNavSection（isHeaderHidden）下原生 SideNavItem「新建」入口 + topSlot + Divider（公网评审模式隐藏）；
- * - children：场景列表（窄条态悬停「场景」图标呼出悬浮场景菜单）；
- * - footerIcons：服务登录 / 主题切换 + SideNavCollapseButton（公网评审模式裁剪本地工具）；
- * - 宽度：随 --ui-font-scale 自适应缩放，拖拽后按字号归一化记忆，双击拖拽线恢复默认自适应宽度。
+ * 上块左栏固定贴边导航
+ * @param {any} props
  */
 export function WorkspaceLeftNav({
   title,
@@ -281,6 +301,7 @@ export function WorkspaceLeftNav({
   children,
 }) {
   const [resizing, setResizing] = useState(false);
+  /** @type {import('react').MutableRefObject<{ startX: number, startWidth: number } | null>} */
   const dragRef = useRef(null);
   const effectiveBaseWidth = baseWidth ?? normalizeLeftBaseWidth(width, fontScale);
   const leftBounds = resolveLeftBounds(fontScale);
@@ -291,6 +312,7 @@ export function WorkspaceLeftNav({
 
   useEffect(() => {
     if (!resizing) return undefined;
+    /** @param {PointerEvent} event */
     function onMove(event) {
       if (!dragRef.current) return;
       const bounds = resolveLeftBounds(fontScale);
@@ -323,7 +345,7 @@ export function WorkspaceLeftNav({
 
   const collapsibleConfig = {
     isCollapsed: collapsed,
-    onCollapsedChange: next => onCollapsedChange?.(Boolean(next)),
+    onCollapsedChange: (/** @type {boolean} */ next) => onCollapsedChange?.(Boolean(next)),
     hasButton: false,
   };
 
@@ -348,7 +370,7 @@ export function WorkspaceLeftNav({
 
   const topEntries = leftTopSlotRegistry?.entries?.() ?? [];
   const hasTopSlot = isPublicReview
-    ? topEntries.some(entry => entry.showInPublicReview === true)
+    ? topEntries.some((/** @type {any} */ entry) => entry.showInPublicReview === true)
     : topEntries.length > 0;
   const quickActionsNode = (newMenuItems.length > 0 || hasTopSlot) ? (
     <>
@@ -361,7 +383,7 @@ export function WorkspaceLeftNav({
             hasChevron={false}
             menuWidth={168}
             items={newMenuItems}
-            renderTrigger={props => (
+            renderTrigger={(/** @type {any} */ props) => (
               <SideNavItem
                 {...props}
                 className={['workspace-left-new-btn', collapsed && 'workspace-left-new-btn--rail'].filter(Boolean).join(' ')}
@@ -411,7 +433,7 @@ export function WorkspaceLeftNav({
       data-resizing={resizing ? 'true' : undefined}
       data-public-review={isPublicReview ? 'true' : undefined}
       data-testid="workspace-left-nav"
-      style={{ '--workspace-left-width': leftWidthCssVar }}
+      style={/** @type {import('react').CSSProperties} */ ({ '--workspace-left-width': leftWidthCssVar })}
     >
       <SideNav
         header={headerNode}
@@ -443,7 +465,7 @@ export function WorkspaceLeftNav({
           onPointerDown={event => {
             if (event.button !== 0) return;
             event.preventDefault();
-            const measured = event.currentTarget?.parentElement?.getBoundingClientRect?.().width;
+            const measured = event.currentTarget?.parentElement?.getBoundingClientRect?.().width ?? 0;
             dragRef.current = {
               startX: event.clientX,
               startWidth: Number.isFinite(measured) && measured > 0 ? measured : renderedWidth,

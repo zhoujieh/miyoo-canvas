@@ -1,13 +1,14 @@
+// @ts-check
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { DndContext, DragOverlay, MeasuringStrategy, MouseSensor, TouchSensor, pointerWithin, rectIntersection, useDroppable, useSensor, useSensors } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
-import { Glyph } from '../ui/icons';
-import { OverlayPortal } from '../ui';
-import { ContextMenu, SideNavSection, Tooltip, canvasTheme } from '../ui/controls';
+import { Glyph as RawGlyph } from '../ui/icons';
+import { OverlayPortal as RawOverlayPortal } from '../ui';
+import { ContextMenu as RawContextMenu, SideNavSection as RawSideNavSection, Tooltip as RawTooltip, canvasTheme } from '../ui/controls';
 import { LayoutGroup, animateMotionValue, motion, reducedMotion, useMotionValue } from '../ui/motion';
 import { collectVisibleNavSceneIds, handleSceneNavKeyDown, shouldJumpHighlightPill } from '../ui/use-sliding-highlight.mjs';
 import { usePanelState } from '../ui/use-panel-state';
-import { SceneWorkingRing, useDebouncedActivityMap } from '../agents/scene-working-ring';
+import { SceneWorkingRing as RawSceneWorkingRing, useDebouncedActivityMap } from '../agents/scene-working-ring';
 import {
   migrateCategoryIconKey,
   resolveCategoryNavIcon,
@@ -26,23 +27,33 @@ import {
 } from './branched-menu-geometry.mjs';
 import '../ui/branched-menu.css';
 
+const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
+const OverlayPortal = /** @type {import('react').ComponentType<any>} */ (RawOverlayPortal);
+const ContextMenu = /** @type {import('react').ComponentType<any>} */ (RawContextMenu);
+const SideNavSection = /** @type {import('react').ComponentType<any>} */ (RawSideNavSection);
+const Tooltip = /** @type {import('react').ComponentType<any>} */ (RawTooltip);
+const SceneWorkingRing = /** @type {import('react').ComponentType<any>} */ (RawSceneWorkingRing);
+
+/** @param {string[] | null | undefined} collapsed @param {string} groupId */
 export function toggleCollapsedGroupId(collapsed, groupId) {
   const list = Array.isArray(collapsed) ? collapsed : [];
   return list.includes(groupId) ? list.filter(item => item !== groupId) : [...list, groupId];
 }
 
+/** @param {any} args */
 export function sceneNavCollisionDetection(args) {
   const pointerHits = pointerWithin(args);
   const hits = pointerHits.length > 0 ? pointerHits : rectIntersection(args);
   if (hits.length <= 1) return hits;
-  const kindOf = hit => hit?.data?.droppableContainer?.data?.current?.kind
-    ?? args?.droppableContainers?.find?.(container => container.id === hit.id)?.data?.current?.kind;
+  const kindOf = (/** @type {any} */ hit) => hit?.data?.droppableContainer?.data?.current?.kind
+    ?? args?.droppableContainers?.find?.((/** @type {any} */ container) => container.id === hit.id)?.data?.current?.kind;
   const sceneHits = hits.filter(hit => kindOf(hit) === 'scene');
   if (sceneHits.length > 0) return sceneHits;
   const catHits = hits.filter(hit => kindOf(hit) === 'category');
   return catHits.length > 0 ? catHits : hits;
 }
 
+/** @param {any} params */
 export function buildCategoryMenuItems({
   groupId, index = 0, total = 0, items = [], canSortCategories = false,
   onStartCategoryEdit, onMoveCategory, onRenameCategory, onDeleteCategory,
@@ -51,17 +62,18 @@ export function buildCategoryMenuItems({
     ...(onRenameCategory ? [{ id: 'category-rename', label: '重命名', icon: <Glyph name="Pencil" />, onClick: () => onStartCategoryEdit?.(groupId) }] : []),
     ...(canSortCategories && index > 0 ? [{ id: 'category-move-up', label: '上移', icon: <Glyph name="ArrowUp" />, onClick: () => onMoveCategory?.('up') }] : []),
     ...(canSortCategories && index < total - 1 ? [{ id: 'category-move-down', label: '下移', icon: <Glyph name="ArrowDown" />, onClick: () => onMoveCategory?.('down') }] : []),
-    ...(onDeleteCategory ? [{ id: 'category-delete', label: '删除分组', icon: <Glyph name="Trash2" />, onClick: () => { void onDeleteCategory(items.map(item => item.id)); } }] : []),
+    ...(onDeleteCategory ? [{ id: 'category-delete', label: '删除分组', icon: <Glyph name="Trash2" />, onClick: () => { void onDeleteCategory(items.map((/** @type {any} */ item) => item.id)); } }] : []),
   ];
 }
 
+/** @param {any} activity @param {string | null} [heading] */
 function renderSceneActivityTooltip(activity, heading = null) {
   if (!activity?.active) return null;
   const rows = Array.isArray(activity.agents) ? activity.agents : [];
   return (
     <span className="scene-activity-tooltip">
       {heading && <span className="scene-activity-tooltip-heading">{heading}</span>}
-      {rows.length > 0 ? rows.map(agent => {
+      {rows.length > 0 ? rows.map((/** @type {any} */ agent) => {
         const status = agent.label || agent.actionLabel;
         const boards = Array.isArray(agent.boardTitles) && agent.boardTitles.length > 0
           ? `（${agent.boardTitles.join('、')}）`
@@ -69,7 +81,7 @@ function renderSceneActivityTooltip(activity, heading = null) {
         return (
           <span key={agent.agentId} className="scene-activity-tooltip-row">
             <span className="scene-activity-tooltip-dot" aria-hidden="true"
-              style={agent.color ? { '--agent-color': agent.color } : undefined} />
+              style={agent.color ? /** @type {import('react').CSSProperties} */ ({ '--agent-color': agent.color }) : undefined} />
             <span>{agent.name} · {status}{boards}</span>
           </span>
         );
@@ -78,6 +90,7 @@ function renderSceneActivityTooltip(activity, heading = null) {
   );
 }
 
+/** @param {any} props */
 export function SceneDragOverlayRow({ scene, selected = false, width, workingActivity = null, showIcon = false }) {
   if (!scene) return null;
   const kind = scene.group === 'flow' ? 'flow' : scene.group === 'state' ? 'page' : 'section';
@@ -103,6 +116,7 @@ export function SceneDragOverlayRow({ scene, selected = false, width, workingAct
   );
 }
 
+/** @param {any} props */
 function InlineTitleInput({ inputRef, value, ariaLabel, testId, onChange, onFinish }) {
   return (
     <input ref={inputRef} type="text" className="bm-inline-input scene-nav-inline-input"
@@ -118,6 +132,7 @@ function InlineTitleInput({ inputRef, value, ariaLabel, testId, onChange, onFini
   );
 }
 
+/** @param {any} props */
 export function SceneEntry({
   scene, groupId, selected, editing, layoutTransition, onStartEdit, onEndEdit, onSwitch, onPrewarmScene,
   onRenameGroup, onUpdateGroupIcon, onDeleteGroup, canSort, onKeyDown, workingActivity = null, showIcon = false,
@@ -130,16 +145,19 @@ export function SceneEntry({
   });
   const label = scene.title;
   const kind = scene.group === 'flow' ? 'flow' : scene.group === 'state' ? 'page' : 'section';
-  const [pendingTitle, setPendingTitle] = useState(null);
+  const [pendingTitle, setPendingTitle] = useState(/** @type {{ base: string, value: string } | null} */ (null));
   const displayLabel = pendingTitle && pendingTitle.base === label ? pendingTitle.value : label;
   const [draft, setDraft] = useState(displayLabel);
   const [isTruncated, setIsTruncated] = useState(false);
+  /** @type {import('react').MutableRefObject<HTMLElement | null>} */
   const rowRef = useRef(null);
+  /** @type {import('react').MutableRefObject<HTMLSpanElement | null>} */
   const labelRef = useRef(null);
+  /** @type {import('react').MutableRefObject<HTMLInputElement | null>} */
   const inputRef = useRef(null);
   const finishedRef = useRef(false);
 
-  const setMergedRef = useCallback(node => { rowRef.current = node; setNodeRef(node); }, [setNodeRef]);
+  const setMergedRef = useCallback((/** @type {HTMLElement | null} */ node) => { rowRef.current = node; setNodeRef(node); }, [setNodeRef]);
   const measureOverflow = useCallback(() => {
     const textEl = labelRef.current;
     if (!textEl) { setIsTruncated(false); return; }
@@ -231,7 +249,7 @@ export function SceneEntry({
       {...(editing ? {} : listeners)}>
       {showIcon && (
         <span className="bm-item-icon-slot">
-          {canEditIcon ? (
+          {canEditIcon && glyphName ? (
             <SceneIconPicker sceneId={scene.id} sceneTitle={displayLabel} currentIcon={glyphName}
               hasCustomIcon={Boolean(scene.navIcon)} working={isWorking}
               workingColor={workingActivity?.primaryColor ?? null}
@@ -253,6 +271,7 @@ export function SceneEntry({
     : rowInner;
 }
 
+/** @param {any} props */
 export function SceneBranchSection({
   groupId, index, total, title, flat = false, items, current, editingId, layoutTransition, onStartEdit, onEndEdit, onSwitch, onPrewarmScene,
   onRenameGroup, onUpdateGroupIcon, onDeleteGroup, onReorder, canReorderScene,
@@ -268,11 +287,12 @@ export function SceneBranchSection({
   });
   const canSortSameGroup = Boolean(canReorderScene && items.length > 1);
   const key = useId();
-  const hasActive = items.some(item => item.id === current?.id);
+  const hasActive = items.some((/** @type {any} */ item) => item.id === current?.id);
   const hasCollapsedWorking = Boolean(!flat && !expanded && categoryActivity?.active);
-  const [catPending, setCatPending] = useState(null);
+  const [catPending, setCatPending] = useState(/** @type {{ base: string, value: string } | null} */ (null));
   const displayTitle = catPending && catPending.base === title ? catPending.value : title;
   const [catDraft, setCatDraft] = useState(displayTitle);
+  /** @type {import('react').MutableRefObject<HTMLInputElement | null>} */
   const catInputRef = useRef(null);
   const catFinishedRef = useRef(false);
 
@@ -309,29 +329,30 @@ export function SceneBranchSection({
     }
   }
 
-  function onReorderKey(event, index) {
+  /** @param {any} event @param {number} itemIndex */
+  function onReorderKey(event, itemIndex) {
     if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229 ||
         !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
         (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
     event.preventDefault();
     const down = event.key === 'ArrowDown';
-    const neighbor = items[index + (down ? 1 : -1)];
+    const neighbor = items[itemIndex + (down ? 1 : -1)];
     if (!neighbor) return;
     const itemEl = event.target;
-    const next = moveScene(items, items[index].id, neighbor.id, down ? 'after' : 'before');
-    if (next !== items) onReorder?.(next.map(item => item.id));
+    const next = moveScene(items, items[itemIndex].id, neighbor.id, down ? 'after' : 'before');
+    if (next !== items) onReorder?.(next.map((/** @type {any} */ item) => item.id));
     requestAnimationFrame(() => itemEl?.focus?.());
   }
 
   const listContent = (
-    <SortableContext items={items.map(item => item.id)} strategy={verticalListSortingStrategy}>
-      {items.map((scene, sceneIndex) => (
+    <SortableContext items={items.map((/** @type {any} */ item) => item.id)} strategy={verticalListSortingStrategy}>
+      {items.map((/** @type {any} */ scene, /** @type {number} */ sceneIndex) => (
         <SceneEntry key={scene.id} scene={scene} groupId={groupId} selected={scene.id === current?.id} editing={editingId === scene.id}
           layoutTransition={layoutTransition} showIcon={flat}
           onStartEdit={onStartEdit} onEndEdit={onEndEdit} onSwitch={onSwitch} onPrewarmScene={onPrewarmScene}
           onRenameGroup={onRenameGroup} onUpdateGroupIcon={onUpdateGroupIcon} onDeleteGroup={onDeleteGroup}
           workingActivity={sceneActivityById && Object.hasOwn(sceneActivityById, scene.id) ? sceneActivityById[scene.id] : null}
-          canSort={Boolean(canReorderScene)} onKeyDown={canSortSameGroup ? event => onReorderKey(event, sceneIndex) : undefined} />
+          canSort={Boolean(canReorderScene)} onKeyDown={canSortSameGroup ? (/** @type {any} */ event) => onReorderKey(event, sceneIndex) : undefined} />
       ))}
     </SortableContext>
   );
@@ -420,25 +441,31 @@ export function SceneBranchSection({
   );
 }
 
+/** @param {any} props */
 export function Scenes({
   scope, groups, current, onSwitch, onPrewarmScene, onRenameGroup, onUpdateGroupIcon, onDeleteGroup,
   onReorderGroups, onRenameCategory, onDeleteCategory, onMoveSceneToCategory,
   editingId: controlledEditingId, onEditingIdChange,
   sceneActivityById = null, categoryActivityById = null, settledSceneIds = null, canCollaborateAgent = true,
 }) {
-  const [collapsed, setCollapsed] = usePanelState(scope ? 'miyoo-scene-groups:' + scope : 'miyoo-scene-groups', []);
-  const [categoryIcons, setCategoryIcons] = usePanelState(scope ? 'miyoo-category-icons:' + scope : 'miyoo-category-icons', {});
-  const [activeDrag, setActiveDrag] = useState(null);
-  const [draftGroups, setDraftGroups] = useState(null);
-  const [localEditingId, setLocalEditingId] = useState(null);
-  const [editingCategoryId, setEditingCategoryId] = useState(null);
+  const [collapsed, setCollapsed] = /** @type {[string[], (next: any) => void]} */ (usePanelState(scope ? 'miyoo-scene-groups:' + scope : 'miyoo-scene-groups', []));
+  const [categoryIcons, setCategoryIcons] = /** @type {[Record<string, string>, (next: any) => void]} */ (usePanelState(scope ? 'miyoo-category-icons:' + scope : 'miyoo-category-icons', {}));
+  const [activeDrag, setActiveDrag] = useState(/** @type {any} */ (null));
+  const [draftGroups, setDraftGroups] = useState(/** @type {any[] | null} */ (null));
+  const [localEditingId, setLocalEditingId] = useState(/** @type {string | null} */ (null));
+  const [editingCategoryId, setEditingCategoryId] = useState(/** @type {string | null} */ (null));
   const editingId = controlledEditingId !== undefined ? controlledEditingId : localEditingId;
   const setEditingId = onEditingIdChange ?? setLocalEditingId;
+  /** @type {import('react').MutableRefObject<HTMLElement | null>} */
   const navRef = useRef(null);
+  /** @type {import('react').MutableRefObject<any[] | null>} */
   const draftGroupsRef = useRef(null);
+  /** @type {import('react').MutableRefObject<any[] | null>} */
   const initialGroupsRef = useRef(null);
   const awaitingCommitRef = useRef(false);
+  /** @type {import('react').MutableRefObject<any>} */
   const preCommitGroupsRef = useRef(null);
+  /** @type {import('react').MutableRefObject<{ activeId: any, overId: any, ts: number } | null>} */
   const lastSwapRef = useRef(null);
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 5 } }),
@@ -446,30 +473,31 @@ export function Scenes({
   );
   const branchedGroups = useMemo(() => resolveBranchedNavGroups(resolveVisibleNavGroups(groups)), [groups]);
   const renderedGroups = draftGroups ?? branchedGroups;
-  const debouncedSceneActivity = useDebouncedActivityMap(sceneActivityById, {
+  const debouncedSceneActivity = /** @type {Record<string, any>} */ (useDebouncedActivityMap(sceneActivityById, {
     immediateOffIds: settledSceneIds,
     disabled: !canCollaborateAgent,
-  });
+  }));
   const effectiveCategoryActivity = useMemo(() => {
-    if (!canCollaborateAgent) return {};
+    if (!canCollaborateAgent) return /** @type {Record<string, any>} */ ({});
+    /** @type {Record<string, any>} */
     const map = {};
     for (const group of renderedGroups) {
-      const activeItems = group.items.filter(item => Object.hasOwn(debouncedSceneActivity, item.id) && debouncedSceneActivity[item.id]?.active);
+      const activeItems = group.items.filter((/** @type {any} */ item) => Object.hasOwn(debouncedSceneActivity, item.id) && debouncedSceneActivity[item.id]?.active);
       if (!activeItems.length) continue;
       const direct = categoryActivityById && Object.hasOwn(categoryActivityById, group.id) ? categoryActivityById[group.id] : null;
       if (direct?.active) {
         map[group.id] = direct;
         continue;
       }
-      const latest = activeItems.map(item => debouncedSceneActivity[item.id]).sort((a, b) => (a.latestUpdatedAt ?? 0) - (b.latestUpdatedAt ?? 0)).at(-1);
+      const latest = activeItems.map((/** @type {any} */ item) => debouncedSceneActivity[item.id]).sort((/** @type {any} */ a, /** @type {any} */ b) => (a.latestUpdatedAt ?? 0) - (b.latestUpdatedAt ?? 0)).at(-1);
       map[group.id] = {
         active: true,
         categoryId: group.id,
         primaryColor: latest?.primaryColor ?? null,
-        activeSceneIds: activeItems.map(item => item.id),
-        activeSceneTitles: activeItems.map(item => item.title || item.id),
-        agentCount: activeItems.reduce((sum, item) => sum + (debouncedSceneActivity[item.id]?.agentCount ?? 0), 0),
-        tooltipText: activeItems.map(item => `${item.title || item.id}（${debouncedSceneActivity[item.id]?.tooltipText || '处理中'}）`).join('；'),
+        activeSceneIds: activeItems.map((/** @type {any} */ item) => item.id),
+        activeSceneTitles: activeItems.map((/** @type {any} */ item) => item.title || item.id),
+        agentCount: activeItems.reduce((/** @type {number} */ sum, /** @type {any} */ item) => sum + (debouncedSceneActivity[item.id]?.agentCount ?? 0), 0),
+        tooltipText: activeItems.map((/** @type {any} */ item) => `${item.title || item.id}（${debouncedSceneActivity[item.id]?.tooltipText || '处理中'}）`).join('；'),
       };
     }
     return map;
@@ -478,12 +506,14 @@ export function Scenes({
   const canDragScenes = Boolean(onReorderGroups || onMoveSceneToCategory);
   const isReduced = reducedMotion();
   const visibleSceneIds = useMemo(() => collectVisibleNavSceneIds(renderedGroups, collapsed), [renderedGroups, collapsed]);
-  const [hoverSceneId, setHoverSceneId] = useState(null);
+  const [hoverSceneId, setHoverSceneId] = useState(/** @type {string | null} */ (null));
   const [navFocused, setNavFocused] = useState(false);
   const pillX = useMotionValue(0), pillY = useMotionValue(0), pillW = useMotionValue(0), pillH = useMotionValue(0), pillOpacity = useMotionValue(0);
+  /** @type {import('react').MutableRefObject<{ index: number | null, top: number | null, scrollTop: number }>} */
   const pillTrackRef = useRef({ index: null, top: null, scrollTop: 0 });
   const navPillSuppressed = Boolean(activeDrag || editingId || editingCategoryId);
-  const activeNavSceneId = hoverSceneId && visibleSceneIds.includes(hoverSceneId) ? hoverSceneId : (navFocused && current?.id ? current.id : null);
+  const currentId = current?.id ?? null;
+  const activeNavSceneId = hoverSceneId && visibleSceneIds.includes(hoverSceneId) ? hoverSceneId : (navFocused && currentId ? currentId : null);
   const activeNavIdx = activeNavSceneId ? visibleSceneIds.indexOf(activeNavSceneId) : -1;
   useLayoutEffect(() => {
     const nav = navRef.current;
@@ -500,33 +530,34 @@ export function Scenes({
     const prevScrollTop = pillTrackRef.current.scrollTop, nextScrollTop = nav.scrollTop ?? 0;
     const nextX = rowRect.left - navRect.left + (nav.scrollLeft ?? 0), nextTop = rowRect.top - navRect.top + nextScrollTop;
     const prev = pillTrackRef.current;
-    const jump = shouldJumpHighlightPill({ prevIndex: prev.index, nextIndex: activeNavIdx, prevTop: prev.top, nextTop, prevScrollTop, nextScrollTop, reduced: isReduced });
+    const jump = shouldJumpHighlightPill(/** @type {any} */ ({ prevIndex: prev.index, nextIndex: activeNavIdx, prevTop: prev.top, nextTop, prevScrollTop, nextScrollTop, reduced: isReduced }));
     pillTrackRef.current = { index: activeNavIdx, top: nextTop, scrollTop: nextScrollTop };
     nav.dataset.hasPill = 'true';
-    const onSelectedRow = Boolean(current?.id && activeNavSceneId === current.id);
+    const onSelectedRow = Boolean(currentId && activeNavSceneId === currentId);
     pillX.jump(nextX); pillW.jump(rowRect.width); pillH.jump(rowRect.height); pillOpacity.jump(onSelectedRow ? 0 : 1);
     if (jump) { pillY.jump(nextTop); return undefined; }
     const anim = animateMotionValue(pillY, nextTop, { type: 'spring', stiffness: 580, damping: 42, mass: 0.45 });
     return () => anim?.stop?.();
-  }, [activeNavSceneId, activeNavIdx, navPillSuppressed, isReduced, renderedGroups, collapsed, pillX, pillY, pillW, pillH, pillOpacity]);
+  }, [activeNavSceneId, activeNavIdx, currentId, navPillSuppressed, isReduced, renderedGroups, collapsed, pillX, pillY, pillW, pillH, pillOpacity]);
+  /** @param {any} event */
   const handleNavKeyDown = event => {
-    handleSceneNavKeyDown(event, {
+    handleSceneNavKeyDown(event, /** @type {any} */ ({
       visibleIds: visibleSceneIds,
-      activeIndex: activeNavIdx >= 0 ? activeNavIdx : Math.max(0, visibleSceneIds.indexOf(current?.id)),
+      activeIndex: activeNavIdx >= 0 ? activeNavIdx : Math.max(0, visibleSceneIds.indexOf(currentId)),
       editing: Boolean(editingId || editingCategoryId),
-      onMove: (_idx, nextId) => {
+      onMove: (/** @type {number} */ _idx, /** @type {string} */ nextId) => {
         setHoverSceneId(nextId);
         const row = [...(navRef.current?.querySelectorAll?.('.bm-item-row') ?? [])].find(el => el.getAttribute('data-scene-order-id') === nextId);
-        row?.querySelector?.('button.bm-item')?.focus?.({ preventScroll: true });
+        /** @type {HTMLElement | null | undefined} */ (row?.querySelector?.('button.bm-item'))?.focus?.({ preventScroll: true });
       },
-      onSwitch: nextId => {
-        const target = renderedGroups.flatMap(g => g.items).find(item => item.id === nextId);
+      onSwitch: (/** @type {string} */ nextId) => {
+        const target = renderedGroups.flatMap(g => g.items).find((/** @type {any} */ item) => item.id === nextId);
         if (target) onSwitch?.(target);
       },
-    });
+    }));
   };
   const layoutTransition = useMemo(
-    () => (isReduced ? { duration: 0 } : { duration: 0.24, ease: [0.23, 1, 0.32, 1] }),
+    () => /** @type {any} */ (isReduced ? { duration: 0 } : { duration: 0.24, ease: [0.23, 1, 0.32, 1] }),
     [isReduced],
   );
   const dropAnimation = useMemo(
@@ -549,6 +580,7 @@ export function Scenes({
     }
   }, [groups, clearDraft]);
 
+  /** @param {number} index @param {string} direction */
   function moveCategoryByDirection(index, direction) {
     if (!canSortCategories) return;
     const down = direction === 'down';
@@ -558,12 +590,13 @@ export function Scenes({
     if (nextIds) void onReorderGroups?.(nextIds);
   }
 
+  /** @param {any} event */
   function onDragStart({ active }) {
     const activeData = active?.data?.current;
     if (activeData?.kind !== 'scene') return;
     const snapshot = branchedGroups.map(group => ({ ...group, items: [...group.items] }));
     const sourceGroup = snapshot.find(group => group.id === activeData.groupId);
-    const scene = sourceGroup?.items?.find(item => item.id === active.id) ?? null;
+    const scene = sourceGroup?.items?.find((/** @type {any} */ item) => item.id === active.id) ?? null;
     const width = active?.rect?.current?.initial?.width;
     awaitingCommitRef.current = false;
     preCommitGroupsRef.current = null;
@@ -574,6 +607,7 @@ export function Scenes({
     setActiveDrag({ id: active.id, groupId: activeData.groupId, scene, width, flat: Boolean(sourceGroup?.flat) });
   }
 
+  /** @param {any} event */
   function onDragOver({ active, over }) {
     if (!over || active?.data?.current?.kind !== 'scene' || over.id === active.id) return;
     const currentDraft = draftGroupsRef.current;
@@ -605,6 +639,7 @@ export function Scenes({
     clearDraft();
   }
 
+  /** @param {any} event */
   function onDragEnd({ active }) {
     setActiveDrag(null);
     const initial = initialGroupsRef.current;
@@ -628,6 +663,7 @@ export function Scenes({
       .catch(() => { clearDraft(); });
   }
 
+  /** @param {any} event @param {number} index */
   function onCategoryKeyDown(event, index) {
     if (!canSortCategories || event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229 ||
         !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
@@ -640,8 +676,9 @@ export function Scenes({
 
   if (renderedGroups.length === 0) return null;
   const canEditCategoryIcon = Boolean(onUpdateGroupIcon || onRenameCategory);
+  /** @param {string} targetGroupId @param {string | null} nextIcon */
   const handleUpdateCategoryIcon = (targetGroupId, nextIcon) => {
-    setCategoryIcons(prev => updateCategoryIconMap(prev, targetGroupId, nextIcon));
+    setCategoryIcons((/** @type {Record<string, string>} */ prev) => updateCategoryIconMap(prev, targetGroupId, nextIcon));
   };
   const overlayNode = (
     <DragOverlay dropAnimation={dropAnimation}>
@@ -658,7 +695,7 @@ export function Scenes({
       onFocus={() => setNavFocused(true)}
       onBlur={event => { if (!navRef.current?.contains?.(event.relatedTarget)) { setNavFocused(false); setHoverSceneId(null); } }}
       onPointerMove={event => {
-        const row = event.target?.closest?.('.bm-item-row[data-scene-order-id]');
+        const row = /** @type {Element | null} */ (event.target)?.closest?.('.bm-item-row[data-scene-order-id]');
         const id = row?.getAttribute?.('data-scene-order-id') || null;
         if (id !== hoverSceneId) setHoverSceneId(id);
       }}
@@ -680,19 +717,19 @@ export function Scenes({
                   layoutTransition={layoutTransition}
                   onSwitch={onSwitch} onPrewarmScene={onPrewarmScene} onRenameGroup={onRenameGroup} onUpdateGroupIcon={onUpdateGroupIcon} onDeleteGroup={onDeleteGroup}
                   canReorderScene={canDragScenes && (group.items.length > 1 || renderedGroups.length > 1)}
-                  onReorder={nextIds => { void onReorderGroups?.(nextIds); }}
+                  onReorder={(/** @type {string[]} */ nextIds) => { void onReorderGroups?.(nextIds); }}
                   canSortCategories={canSortCategories} editingCategory={editingCategoryId === group.id}
                   onStartCategoryEdit={setEditingCategoryId} onEndCategoryEdit={() => setEditingCategoryId(null)}
-                  onRenameCategory={onRenameCategory ? async renameItems => {
+                  onRenameCategory={onRenameCategory ? async (/** @type {any[]} */ renameItems) => {
                     const res = await onRenameCategory(renameItems);
                     if (res?.ok !== false && renameItems?.[0]?.category) {
-                      setCategoryIcons(prev => migrateCategoryIconKey(prev, group.id, renameItems[0].category));
+                      setCategoryIcons((/** @type {Record<string, string>} */ prev) => migrateCategoryIconKey(prev, group.id, renameItems[0].category));
                     }
                     return res;
                   } : undefined}
                   onDeleteCategory={onDeleteCategory}
-                  onMoveCategory={direction => moveCategoryByDirection(index, direction)}
-                  onCategoryKeyDown={canSortCategories ? event => onCategoryKeyDown(event, index) : undefined}
+                  onMoveCategory={(/** @type {string} */ direction) => moveCategoryByDirection(index, direction)}
+                  onCategoryKeyDown={canSortCategories ? (/** @type {any} */ event) => onCategoryKeyDown(event, index) : undefined}
                   sceneActivityById={debouncedSceneActivity}
                   categoryActivity={Object.hasOwn(effectiveCategoryActivity, group.id) ? effectiveCategoryActivity[group.id] : null}
                   categoryIcon={customCategoryIcon}

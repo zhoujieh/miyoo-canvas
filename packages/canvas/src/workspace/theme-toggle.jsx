@@ -1,15 +1,22 @@
+// @ts-check
 import React, { useSyncExternalStore } from 'react';
-import { ToolButton } from '../ui';
-import { MorphGlyph } from '../ui/icons';
-import { IconButton, Tooltip } from '../ui/controls';
+import { ToolButton as RawToolButton } from '../ui';
+import { MorphGlyph as RawMorphGlyph } from '../ui/icons';
+import { IconButton as RawIconButton, Tooltip } from '../ui/controls';
 import { themeStore } from './theme.mjs';
 
+const ToolButton = /** @type {import('react').ComponentType<any>} */ (RawToolButton);
+const MorphGlyph = /** @type {import('react').ComponentType<any>} */ (RawMorphGlyph);
+const IconButton = /** @type {import('react').ComponentType<any>} */ (RawIconButton);
+
+/** @type {Record<string, string>} */
 const options = {
   system: '跟随系统',
   light: '浅色',
   dark: '深色',
 };
 
+/** @type {Record<string, string>} */
 const iconNames = {
   system: 'Monitor',
   light: 'Sun',
@@ -20,7 +27,8 @@ const ssrSnapshot = { preference: 'system', mode: 'light' };
 const getSsrSnapshot = () => ssrSnapshot;
 const noopSubscribe = () => () => {};
 
-export function ThemeToggle({ inCapsule = false }) {
+/** @param {{ inCapsule?: boolean }} [props] */
+export function ThemeToggle({ inCapsule = false } = {}) {
   const { preference } = useSyncExternalStore(
     themeStore ? themeStore.subscribe : noopSubscribe,
     themeStore ? themeStore.getSnapshot : getSsrSnapshot,

@@ -2,9 +2,9 @@
   "version": 1,
   "description": "Oxlint AST 与静默吞错单向棘轮基线：只降不增，新文件上限为 0",
   "totals": {
-    "silent-promise-catch": 115,
-    "no-unused-vars": 51,
-    "react/exhaustive-deps": 45,
+    "silent-promise-catch": 86,
+    "no-unused-vars": 33,
+    "react/exhaustive-deps": 35,
     "no-empty": 1
   },
   "files": {
@@ -116,12 +116,6 @@
     "packages/canvas/src/flow/use-flow-links.jsx": {
       "silent-promise-catch": 1
     },
-    "packages/canvas/src/history/history-engine.mjs": {
-      "silent-promise-catch": 1
-    },
-    "packages/canvas/src/history/use-canvas-history.jsx": {
-      "silent-promise-catch": 2
-    },
     "packages/canvas/src/inspector/canvas-inspector-controls.jsx": {
       "react/exhaustive-deps": 2
     },
@@ -146,19 +140,6 @@
     },
     "packages/canvas/src/inspector/use-change-sheet.jsx": {
       "silent-promise-catch": 2
-    },
-    "packages/canvas/src/lib/request-json.mjs": {
-      "no-unused-vars": 1,
-      "silent-promise-catch": 2
-    },
-    "packages/canvas/src/requirement-board/register-requirement-board.jsx": {
-      "no-unused-vars": 1
-    },
-    "packages/canvas/src/requirement-board/requirement-board-metrics.jsx": {
-      "react/exhaustive-deps": 1
-    },
-    "packages/canvas/src/requirement-board/use-requirement-board-workspace.jsx": {
-      "react/exhaustive-deps": 1
     },
     "packages/canvas/src/review/canvas-review.jsx": {
       "react/exhaustive-deps": 4,
@@ -201,52 +182,6 @@
     },
     "packages/canvas/src/ui/motion/index.jsx": {
       "react/exhaustive-deps": 1
-    },
-    "packages/canvas/src/workspace.jsx": {
-      "no-unused-vars": 4,
-      "react/exhaustive-deps": 4,
-      "silent-promise-catch": 2
-    },
-    "packages/canvas/src/workspace/global-settings-menu.jsx": {
-      "react/exhaustive-deps": 2,
-      "silent-promise-catch": 2
-    },
-    "packages/canvas/src/workspace/global-settings-runtime.mjs": {
-      "silent-promise-catch": 5
-    },
-    "packages/canvas/src/workspace/project-list.jsx": {
-      "silent-promise-catch": 1
-    },
-    "packages/canvas/src/workspace/scene-icon-picker.jsx": {
-      "silent-promise-catch": 2
-    },
-    "packages/canvas/src/workspace/scene-nav.jsx": {
-      "react/exhaustive-deps": 1
-    },
-    "packages/canvas/src/workspace/service-login-modal.jsx": {
-      "silent-promise-catch": 2
-    },
-    "packages/canvas/src/workspace/status-bar.jsx": {
-      "silent-promise-catch": 2
-    },
-    "packages/canvas/src/workspace/use-agent-selection.jsx": {
-      "silent-promise-catch": 3
-    },
-    "packages/canvas/src/workspace/use-board-refresh.jsx": {
-      "silent-promise-catch": 3
-    },
-    "packages/canvas/src/workspace/use-scene-navigation.jsx": {
-      "react/exhaustive-deps": 1
-    },
-    "packages/canvas/src/workspace/use-selection-mode.jsx": {
-      "no-unused-vars": 3,
-      "silent-promise-catch": 1
-    },
-    "packages/canvas/src/workspace/workspace-change-sheet.jsx": {
-      "silent-promise-catch": 1
-    },
-    "packages/canvas/src/workspace/workspace-inspector.jsx": {
-      "no-unused-vars": 9
     },
     "packages/schema/src/layout/avoidance.mjs": {
       "no-unused-vars": 1

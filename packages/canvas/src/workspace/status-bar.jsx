@@ -1,16 +1,36 @@
+// @ts-check
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Glyph } from '../ui/icons';
-import { Button, HStack, IconButton, Popover, StatusDot, Text, VStack } from '../ui/controls';
+import { Glyph as RawGlyph } from '../ui/icons';
+import { Button as RawButton, HStack, IconButton as RawIconButton, Popover as RawPopover, StatusDot as RawStatusDot, Text as RawText, VStack } from '../ui/controls';
 import { WorkspaceSlot } from './workspace-slots';
-import { Presence } from '../ui/motion';
-import { Pill } from '../ui';
+import { Presence as RawPresence } from '../ui/motion';
+import { Pill as RawPill } from '../ui';
 import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
 import { preferencesStore } from './preferences.mjs';
 import { useLocalVoiceStatus } from './global-settings-runtime.mjs';
 
+const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
+const Button = /** @type {import('react').ComponentType<any>} */ (RawButton);
+const IconButton = /** @type {import('react').ComponentType<any>} */ (RawIconButton);
+const Popover = /** @type {import('react').ComponentType<any>} */ (RawPopover);
+const StatusDot = /** @type {import('react').ComponentType<any>} */ (RawStatusDot);
+const Text = /** @type {import('react').ComponentType<any>} */ (RawText);
+const Presence = /** @type {import('react').ComponentType<any>} */ (RawPresence);
+const Pill = /** @type {import('react').ComponentType<any>} */ (RawPill);
+
+/** @param {Response} res */
+async function safeParseStatusJson(res) {
+  try {
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
 const SIM_STATUS_STALE_MS = 15_000;
 const SIM_EVENT_THROTTLE_MS = 200;
 const NATIVE_SIM_CHANGED_EVENT = 'miyoo:native-simulators-changed';
+/** @type {Record<string, string>} */
 const SIM_PLATFORM_LABELS = {
   ios: 'iOS',
   android: 'Android',
@@ -20,10 +40,12 @@ const SIM_PLATFORM_ORDER = ['ios', 'android', 'harmony'];
 const ANDROID_EMULATOR_ID_RE = /^emulator-\d+$/;
 
 const defaultVoicePrefSnapshot = { localVoiceEnabled: true };
+/** @param {() => void} listener */
 const subscribeVoicePref = listener => (preferencesStore ? preferencesStore.subscribe(listener) : () => {});
 const getVoicePrefSnapshot = () => (preferencesStore ? preferencesStore.getSnapshot() : defaultVoicePrefSnapshot);
 const getServerVoicePrefSnapshot = () => defaultVoicePrefSnapshot;
 
+/** @param {{ connected?: boolean, hasAgents?: boolean }} props */
 export function ConnectionStatus({ connected, hasAgents = false }) {
   const isConnected = Boolean(connected);
   const label = !isConnected
@@ -38,6 +60,7 @@ export function ConnectionStatus({ connected, hasAgents = false }) {
   );
 }
 
+/** @param {any[]} [agents] */
 export function formatAgentStatusSummary(agents = []) {
   const list = Array.isArray(agents) ? agents : [];
   if (list.length === 0) return null;
@@ -56,6 +79,7 @@ export function formatAgentStatusSummary(agents = []) {
   };
 }
 
+/** @param {any} [voiceSummary] @param {{ localVoiceEnabled?: boolean, loaded?: boolean }} [options] */
 export function formatVoiceStatusBarSummary(voiceSummary = null, { localVoiceEnabled = true, loaded = true } = {}) {
   if (!localVoiceEnabled || !loaded || !voiceSummary || voiceSummary.isUnsupported || voiceSummary.state === 'unsupported') {
     return null;
@@ -106,6 +130,7 @@ export function formatVoiceStatusBarSummary(voiceSummary = null, { localVoiceEna
   };
 }
 
+/** @param {string} platformKey @param {string} action @param {any} info */
 export function canPerformSimulatorAction(platformKey, action, info) {
   if (!info?.installed) return false;
   if (platformKey !== 'ios' && platformKey !== 'android') return false;
@@ -116,7 +141,7 @@ export function canPerformSimulatorAction(platformKey, action, info) {
     if (info.state !== 'booted') return false;
     if (platformKey === 'android') {
       const devices = Array.isArray(info.devices) ? info.devices : [];
-      return devices.some(d => d?.isPhysical === false || ANDROID_EMULATOR_ID_RE.test(String(d?.id ?? '')));
+      return devices.some((/** @type {any} */ d) => d?.isPhysical === false || ANDROID_EMULATOR_ID_RE.test(String(d?.id ?? '')));
     }
     return true;
   }
@@ -126,6 +151,7 @@ export function canPerformSimulatorAction(platformKey, action, info) {
   return false;
 }
 
+/** @param {any} [simStatus] */
 export function formatSimulatorStatusItems(simStatus = null) {
   const platforms = simStatus?.platforms;
   if (!platforms || typeof platforms !== 'object') return [];
@@ -160,7 +186,7 @@ export function formatSimulatorStatusItems(simStatus = null) {
     const hasOnlyPhysicalAndroid = key === 'android'
       && state === 'booted'
       && devices.length > 0
-      && !devices.some(d => d?.isPhysical === false || ANDROID_EMULATOR_ID_RE.test(String(d?.id ?? '')));
+      && !devices.some((/** @type {any} */ d) => d?.isPhysical === false || ANDROID_EMULATOR_ID_RE.test(String(d?.id ?? '')));
     items.push({
       key,
       label: SIM_PLATFORM_LABELS[key] || key,
@@ -184,6 +210,7 @@ export function formatSimulatorStatusItems(simStatus = null) {
   return items;
 }
 
+/** @param {any} props */
 function SimulatorStatusItem({
   item,
   busyAction,
@@ -195,7 +222,7 @@ function SimulatorStatusItem({
   const [open, setOpen] = useState(false);
   const busy = Boolean(busyAction);
 
-  const handleOpenChange = nextOpen => {
+  const handleOpenChange = (/** @type {boolean} */ nextOpen) => {
     setOpen(nextOpen);
     if (nextOpen) onOpen?.();
   };
@@ -299,9 +326,8 @@ function SimulatorStatusItem({
 }
 
 /**
- * 右列极细底部实时状态栏（常驻 22px，仅占右列宽度，不横穿左栏底部）：
- * - 左段：保留扩展槽位；
- * - 右段：Agent 摘要 + 原生模拟器状态与启停（公网评审不渲染、未安装工具链自动隐藏）+ 本地语音模型状态（点击直达 AI 与语音设置）+ 服务连接态（已连接 / 服务已就绪 / 服务连接中断）。
+ * 右列极细底部实时状态栏
+ * @param {any} [props]
  */
 export function StatusBar({
   connected = true,
@@ -316,7 +342,7 @@ export function StatusBar({
   simulatorStatus = undefined,
   onOpenVoiceSettings = null,
   hidden = false,
-}) {
+} = {}) {
   const { localVoiceEnabled } = useSyncExternalStore(
     subscribeVoicePref,
     getVoicePrefSnapshot,
@@ -339,13 +365,14 @@ export function StatusBar({
   );
 
   const autoSimEnabled = Boolean(!hidden && !isPublicReview && projectId && simulatorStatus === undefined);
-  const [fetchedSimStatus, setFetchedSimStatus] = useState(null);
+  const [fetchedSimStatus, setFetchedSimStatus] = useState(/** @type {any} */ (null));
   const [simBusyAction, setSimBusyAction] = useState('');
-  const [simActionErrors, setSimActionErrors] = useState({});
+  const [simActionErrors, setSimActionErrors] = useState(/** @type {Record<string, string>} */ ({}));
   const lastSimFetchAtRef = useRef(0);
   const simFetchInflightRef = useRef(false);
   const simRefreshQueuedRef = useRef(false);
-  const simEventTimerRef = useRef(0);
+  /** @type {import('react').MutableRefObject<ReturnType<typeof setTimeout> | null>} */
+  const simEventTimerRef = useRef(null);
 
   const fetchSimulatorStatus = useCallback(async (force = false) => {
     if (!autoSimEnabled) return;
@@ -362,7 +389,7 @@ export function StatusBar({
         headers: withPageTokenHeaders(),
       });
       if (!res.ok) return;
-      const payload = await res.json().catch(() => null);
+      const payload = await safeParseStatusJson(res);
       if (payload?.ok && payload?.platforms) {
         setFetchedSimStatus(payload);
       }
@@ -390,7 +417,7 @@ export function StatusBar({
     const handleSimChanged = () => {
       if (simEventTimerRef.current) return;
       simEventTimerRef.current = setTimeout(() => {
-        simEventTimerRef.current = 0;
+        simEventTimerRef.current = null;
         void fetchSimulatorStatus(true);
       }, SIM_EVENT_THROTTLE_MS);
     };
@@ -401,7 +428,7 @@ export function StatusBar({
       if (hasWin) window.removeEventListener(NATIVE_SIM_CHANGED_EVENT, handleSimChanged);
       if (simEventTimerRef.current) {
         clearTimeout(simEventTimerRef.current);
-        simEventTimerRef.current = 0;
+        simEventTimerRef.current = null;
       }
     };
   }, [autoSimEnabled, fetchSimulatorStatus]);
@@ -413,7 +440,7 @@ export function StatusBar({
     }
   }, [autoSimEnabled, fetchedSimStatus, fetchSimulatorStatus]);
 
-  const handleSimulatorAction = useCallback(async (platform, action) => {
+  const handleSimulatorAction = useCallback(async (/** @type {string} */ platform, /** @type {string} */ action) => {
     if (isPublicReview || simBusyAction) return;
     const key = `${platform}:${action}`;
     setSimBusyAction(key);
@@ -424,7 +451,7 @@ export function StatusBar({
         headers: withPageTokenHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ platform, action }),
       });
-      const payload = await res.json().catch(() => null);
+      const payload = await safeParseStatusJson(res);
       if (!res.ok || !payload?.ok) {
         setSimActionErrors(prev => ({
           ...prev,
@@ -432,9 +459,10 @@ export function StatusBar({
         }));
       }
     } catch (err) {
+      const errorObj = /** @type {any} */ (err);
       setSimActionErrors(prev => ({
         ...prev,
-        [platform]: err?.message || '网络请求失败',
+        [platform]: errorObj?.message || '网络请求失败',
       }));
     } finally {
       setSimBusyAction('');

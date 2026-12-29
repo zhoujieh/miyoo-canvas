@@ -1,6 +1,11 @@
+// @ts-check
 import React from 'react';
-import { KbdCombo, Tooltip } from '../ui/controls';
+import { KbdCombo as RawKbdCombo, Tooltip as RawTooltip } from '../ui/controls';
 
+const KbdCombo = /** @type {import('react').ComponentType<any>} */ (RawKbdCombo);
+const Tooltip = /** @type {import('react').ComponentType<any>} */ (RawTooltip);
+
+/** @param {{ label: string, shortcut: string | string[], placement?: string, children: any }} props */
 export function ShortcutTooltip({ label, shortcut, placement, children }) {
   const keys = Array.isArray(shortcut) ? shortcut : [shortcut];
   const content = <span className="canvas-shortcut-tip"><span>{label}</span><KbdCombo keys={keys} /></span>;
