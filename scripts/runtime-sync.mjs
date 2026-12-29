@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
@@ -13,8 +14,9 @@ import { ensureRuntimeDropped } from '../packages/plugin/src/runtime-dropper.mjs
 
 const defaultRoot = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 const FORBIDDEN_DEV_PORT = 47632;
+const DEFAULT_GLOBAL_RUNTIME_DIR = path.resolve(os.homedir(), '.miyoo', 'runtime');
 
-export const USAGE = '用法：npm run runtime:sync -- [--dry-run] [--no-build] [--no-restart] [--port <n>] [--json] [--help]';
+export const USAGE = '用法：npm run runtime:sync -- [--dry-run] [--no-build] [--no-restart] [--allow-non-main] [--port <n>] [--json] [--help]';
 
 function tailText(text, maxLines = 15) {
   if (typeof text !== 'string') return '';
@@ -58,12 +60,49 @@ export function defaultGetShortSha(rootDir) {
   return sha;
 }
 
+function runGitRevParse(rootDir, args) {
+  const res = spawnSync('git', ['rev-parse', ...args], {
+    cwd: rootDir,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  if (res.error) {
+    throw new Error(`执行 git rev-parse ${args.join(' ')} 失败：${res.error.message}`);
+  }
+  if (res.status !== 0) {
+    const stderrTail = tailText(res.stderr) || `退出码 ${res.status}`;
+    throw new Error(`执行 git rev-parse ${args.join(' ')} 失败（退出码 ${res.status}）：\n${stderrTail}`);
+  }
+  return res.stdout.trim();
+}
+
+export function defaultVerifyGitSource(rootDir, { allowNonMain = false } = {}) {
+  const gitDir = path.resolve(rootDir, runGitRevParse(rootDir, ['--git-dir']));
+  const commonDir = path.resolve(rootDir, runGitRevParse(rootDir, ['--git-common-dir']));
+  if (gitDir !== commonDir) {
+    throw new Error(
+      `禁止在 linked git worktree 子工作区执行 runtime:sync（git-dir=${gitDir} != git-common-dir=${commonDir}）；请改用 npm run preview（47632 + ~/.miyoo-dev）`,
+    );
+  }
+  const branch = runGitRevParse(rootDir, ['--abbrev-ref', 'HEAD']);
+  if (branch !== 'main') {
+    if (!allowNonMain) {
+      throw new Error(
+        `禁止在非 main 分支（当前：${branch || 'unknown'}）执行 runtime:sync 覆盖全局 runtime；如确需调试请显式传 --allow-non-main，或改用 npm run preview`,
+      );
+    }
+    return { branch, isMain: false, isWorktree: false, source: `local-branch:${branch}` };
+  }
+  return { branch: 'main', isMain: true, isWorktree: false, source: 'local-main' };
+}
+
 export function parseCliArgs(argv) {
   const parsed = {
     help: false,
     dryRun: false,
     build: true,
     restart: true,
+    allowNonMain: false,
     port: DEFAULT_SERVER_PORT,
     json: false,
   };
@@ -79,6 +118,8 @@ export function parseCliArgs(argv) {
       parsed.build = false;
     } else if (arg === '--no-restart') {
       parsed.restart = false;
+    } else if (arg === '--allow-non-main') {
+      parsed.allowNonMain = true;
     } else if (arg === '--json') {
       parsed.json = true;
     } else if (arg === '--port' || arg.startsWith('--port=')) {
@@ -148,6 +189,7 @@ export async function runRuntimeSync({
   build = true,
   restart = true,
   dryRun = false,
+  allowNonMain = false,
   deps = {},
 } = {}) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
@@ -166,10 +208,16 @@ export async function runRuntimeSync({
   const getRuntimeDir = deps.runtimeDir ?? runtimeDir;
   const runBuild = deps.runBuild ?? defaultRunBuild;
   const getShortSha = deps.getShortSha ?? defaultGetShortSha;
+  const verifyGitSource = deps.verifyGitSource ?? defaultVerifyGitSource;
 
   const resolvedRoot = path.resolve(rootDir);
   const origin = originFor(port);
   const targetRuntimeDir = getRuntimeDir();
+  const isDefaultGlobalTarget = path.resolve(targetRuntimeDir) === DEFAULT_GLOBAL_RUNTIME_DIR;
+  const gitInfo = (isDefaultGlobalTarget || deps.verifyGitSource)
+    ? verifyGitSource(resolvedRoot, { allowNonMain })
+    : null;
+  const source = gitInfo?.source ?? 'local-main';
   const serverScript = path.join(targetRuntimeDir, 'server', 'server.mjs');
   const canvasDist = path.join(targetRuntimeDir, 'canvas-dist');
 
@@ -184,7 +232,7 @@ export async function runRuntimeSync({
 
   const plan = [
     ...(build ? ['npm run build'] : []),
-    `ensureRuntimeDropped(${resolvedRoot}, { force: true, source: "local-main", commit: "${shortSha}" }) -> ${targetRuntimeDir}`,
+    `ensureRuntimeDropped(${resolvedRoot}, { force: true, source: "${source}", commit: "${shortSha}" }) -> ${targetRuntimeDir}`,
     ...(shouldRestart
       ? [
           `stopRunningServer(port=${port})`,
@@ -203,7 +251,7 @@ export async function runRuntimeSync({
       origin,
       runtimeDir: targetRuntimeDir,
       commit: shortSha,
-      source: 'local-main',
+      source,
       build,
       restart,
       wasRunning,
@@ -219,7 +267,7 @@ export async function runRuntimeSync({
 
   const dropResult = await dropRuntime(resolvedRoot, {
     force: true,
-    source: 'local-main',
+    source,
     commit: shortSha,
   });
 
@@ -262,7 +310,7 @@ export async function runRuntimeSync({
     version: dropResult.version,
     release: dropResult.release ?? null,
     commit: shortSha,
-    source: 'local-main',
+    source,
     build,
     restart,
     wasRunning,
