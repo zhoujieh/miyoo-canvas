@@ -383,7 +383,9 @@ test('PaneCompanionDock (#292): 选中 Bot 时直接提交与 onSelectBot 消费
 });
 
 test('PaneCompanionDock (#320): 展开卡无重复输入框、running 无首包提示正在等待回复', async () => {
-  const { extractToolCalls } = await import('../../src/agents/companion-session-card-model.mjs');
+  const { extractToolCalls, resolveTurnPresentation } = await import('../../src/agents/companion-session-card-model.mjs');
+  assert.equal(resolveTurnPresentation({ turnId: 'turn_pane_wait', status: 'running', replyExcerpt: '' }, { status: 'running', text: '' }).status, 'sending');
+  assert.equal(resolveTurnPresentation({ turnId: 'turn_pane_wait', status: 'replied', replyExcerpt: '已完成' }, { status: 'replied', text: '已完成' }).status, 'delivered');
   const pendingCalls = extractToolCalls(
     { turnId: 'turn_pane_wait', status: 'running', messages: [{ role: 'user', kind: 'message', text: '绑定组件库' }], replyExcerpt: '' },
     { status: 'running', text: '' },

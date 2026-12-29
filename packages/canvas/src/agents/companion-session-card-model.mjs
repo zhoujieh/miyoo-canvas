@@ -133,7 +133,7 @@ export function resolveTurnPresentation(turn, /** @type {any} */ stream = null) 
   const isError = !isStreaming && (hasErrorStatus || hasExplicitError || hasSystemNoticeError || hasReturnTemplatePrefix);
   const isSystemNotice = !isStreaming && !isError && Boolean(turn?.systemNotice && !stream?.text && !turn?.replyExcerpt);
   const tone = isError ? 'error' : isSystemNotice ? 'system' : 'assistant';
-  const status = isStreaming ? 'sending' : (isError || isSystemNotice ? undefined : 'delivered');
+  const status = isStreaming ? 'sending' : (isError || isSystemNotice ? undefined : (!isTurnTerminal && (turn?.status === 'running' || stream?.status === 'running') ? 'sending' : 'delivered'));
   const assistantText = isError
     ? normalizeDirectErrorCopy(rawAssistantText || turn?.errorMessage || '')
     : rawAssistantText;
