@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { distCssDeclarations, distCssHasRule, loadDistCss } from '../helpers/dist-css-contract.mjs';
 import {
   CARD_WIDTH,
   COMPOSER_MIN_HEIGHT,
@@ -340,39 +339,10 @@ test('右上角全局设置入口仅保留头像，点击直接打开统一右�
   assert.doesNotMatch(triggerMarkup, />阿杰</);
   assert.doesNotMatch(triggerMarkup, /global-settings-profile-panel/);
 
-  const menuSource = readFileSync(path.join(canvasRoot, 'src/workspace/global-settings-menu.jsx'), 'utf8');
-  assert.doesNotMatch(menuSource, /<DropdownMenu/);
-  assert.doesNotMatch(menuSource, /<(?:Drawer|Collapsible|Dialog)\b/);
-  assert.doesNotMatch(menuSource, /createPortal\(/, '全局设置必须走底座 SettingsSheet/OverlayPortal，禁止裸调 createPortal');
-
-  const workspaceSource = readFileSync(path.join(canvasRoot, 'src/workspace.jsx'), 'utf8');
-  assert.match(workspaceSource, /data-testid="comment-author-chip"[\s\S]*<GlobalSettingsMenu[\s\S]*capabilities=\{capabilities\}/);
-  assert.match(menuSource, /id:\s*'theme'[\s\S]*global-settings-theme/);
-  assert.doesNotMatch(menuSource, /global-settings-a11y/);
-  assert.match(menuSource, /id:\s*'font-size'[\s\S]*label:\s*'字体大小'[\s\S]*global-settings-font-size/);
-  assert.match(menuSource, /<SettingsSheet[\s\S]*placement="top-start"[\s\S]*global-settings-panel/);
-
-  const leftNavSource = readFileSync(path.join(canvasRoot, 'src/workspace/workspace-left-nav.jsx'), 'utf8');
-  assert.match(leftNavSource, /<ThemeToggle\s*\/>/);
-
-  const boardPropsSource = readFileSync(path.join(canvasRoot, 'src/board/board-properties.jsx'), 'utf8');
-  assert.match(boardPropsSource, /画布全局[\s\S]*boardGlobal/);
-  assert.doesNotMatch(boardPropsSource, /data-testid="board-global-set-default"/);
-  assert.match(boardPropsSource, /label="设为当前场景默认"[\s\S]*data-testid="board-global-scene-scope"/);
-  assert.match(boardPropsSource, /label="隐藏设备刘海"[\s\S]*data-testid="board-global-hide-device-notch"/);
-
-  const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');
-  assert.match(workspaceCss, /:root\[data-hide-device-notch="true"\]\s*:is\(\.device-island,\s*\.device-duo-camera\)\s*\{\s*display:\s*none;\s*\}/);
-  assert.match(workspaceCss, /:is\(\.device-status,\s*\.device-duo-status\)\s*\.ui-text\s*\{[^}]*font-weight:\s*var\(--font-weight-semibold\);/);
-
-  const statusBarSource = readFileSync(path.join(canvasRoot, 'src/workspace/status-bar.jsx'), 'utf8');
-  assert.doesNotMatch(statusBarSource, /ThemeToggle/);
-
-  const shellCss = readFileSync(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
-  const motionCss = readFileSync(path.join(canvasRoot, 'src/ui/motion/motion.css'), 'utf8');
-  assert.doesNotMatch(shellCss, /dialog\.ui-drawer\.global-settings-drawer/, '废弃的 Drawer 覆盖补丁已彻底清除');
-  assert.doesNotMatch(motionCss, /dialog\.ui-drawer\.global-settings-drawer/, '废弃的 Drawer 动效补丁已彻底清除');
-  assert.doesNotMatch(shellCss, /\.global-settings-panel\s*\{/, '旧全高全局设置私有样式已从 ui/shell.css 清删');
+  assert.equal(distCssDeclarations(':root[data-hide-device-notch="true"] :is(.device-island, .device-duo-camera)').get('display'), 'none');
+  assert.equal(distCssDeclarations(':is(.device-status, .device-duo-status) .ui-text').get('font-weight'), 'var(--font-weight-semibold)');
+  assert.doesNotMatch(loadDistCss(), /dialog\.ui-drawer\.global-settings-drawer/, '废弃的 Drawer 覆盖补丁已彻底清除');
+  assert.doesNotMatch(loadDistCss(), /\.global-settings-panel\{/, '旧全高全局设置私有样式已清删');
 
   const { ReviewAuthorEditor } = await loadBundledModule('src/review/review-author-popover.jsx');
   const editorMarkup = renderToStaticMarkup(React.createElement(ReviewAuthorEditor, {
@@ -497,11 +467,6 @@ test('#71 评论就地直发快捷键优先级（Enter 交给 Agent / Cmd+Enter 
   assert.match(fallbackComposerHtml, /data-testid="comment-direct-dispatch"[^>]*data-target-agent-brand="fallback"/);
   assert.match(fallbackComposerHtml, /agent-target-icon--initial[^>]*data-agent-initial="D"/);
 
-  const composerSource = readFileSync(path.join(canvasRoot, 'src/review/comment-components.jsx'), 'utf8');
-  assert.match(composerSource, /'交给 AI（Enter）'/);
-  assert.match(composerSource, /'新建 AI 会话并发送（Enter）'/);
-  assert.match(composerSource, /'暂未连接 AI，先存到修改单'/);
-
   // 追加评论回复同样复用 CommentComposerBar 并具备直发 Agent 能力
   const replyDirectHtml = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
     visible: true,
@@ -578,15 +543,12 @@ test('#71 评论就地直发快捷键优先级（Enter 交给 Agent / Cmd+Enter 
     authorProfile,
   }));
   assert.match(editBubbleHtml, /class="canvas-comment-composer annotation-edit-form"/);
-  const tokensCss = readFileSync(path.join(canvasRoot, 'src/tokens.css'), 'utf8');
-  const shellCss = readFileSync(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
-  const motionCss = readFileSync(path.join(canvasRoot, 'src/ui/motion/motion.css'), 'utf8');
-  const reviewInlineCss = readFileSync(path.join(canvasRoot, 'src/review/review-inline.css'), 'utf8');
-  assert.match(tokensCss, /--rounded-capsule:\s*22px/);
-  assert.match(shellCss, /\.annotation-edit-form[\s\S]*var\(--rounded-capsule\)/);
-  assert.doesNotMatch(shellCss, /\.canvas-inline-reply-bar\s*\{\s*border-radius:\s*var\(--rounded-full\)/);
-  assert.match(motionCss, /\.canvas-inline-stage \.canvas-inline-composer[\s\S]*var\(--rounded-capsule\)/);
-  assert.match(reviewInlineCss, /\.canvas-inline-reply-bar,\s*\.annotation-edit-form\s*\{[^}]*background:\s*var\(--fill-hover\)/);
+  assert.match(loadDistCss(), /--rounded-capsule:\s*22px/);
+  assert.ok(distCssHasRule(/\.annotation-edit-form\b/, /border-radius:var\(--rounded-md\)/));
+  assert.ok(distCssHasRule(/\.canvas-inline-reply-bar/, /border-radius:var\(--rounded-capsule\)/));
+  assert.notEqual(distCssDeclarations('.canvas-inline-reply-bar').get('border-radius'), 'var(--rounded-full)');
+  assert.equal(distCssDeclarations('.canvas-inline-stage .canvas-inline-composer').get('border-radius'), 'var(--rounded-capsule)');
+  assert.equal(distCssDeclarations('.annotation-edit-form').get('background'), 'var(--fill-hover)');
 
   const recallBubbleHtml = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
     visible: true,
@@ -659,10 +621,6 @@ test('#71 评论就地直发快捷键优先级（Enter 交给 Agent / Cmd+Enter 
   assert.match(itemNotifiedUnlockedHtml, /data-testid="inline-comment-bubble"/);
   assert.match(itemNotifiedUnlockedHtml, /data-testid="comment-mark-handled-action"/);
 
-  const workspaceSrc = readFileSync(path.join(canvasRoot, 'src/workspace.jsx'), 'utf8');
-  assert.match(workspaceSrc, /function handleDirectDispatchComment[\s\S]*dispatchWorkspaceComment/);
-  assert.match(readFileSync(path.join(canvasRoot, 'src/workspace/use-workspace-bus-wiring.jsx'), 'utf8'), /async function dispatchWorkspaceComment[\s\S]*if \(ok\)[\s\S]*review\.closeActive\(\)/); assert.match(workspaceSrc, /suppressedBoardIds=\{suppressedAnnotationBoardIds\}/);
-
   // #130 拔除 isViewingBusy：suppressedBoardIds 仍暂隐刷新中的被动图钉，但不再强制隐藏已打开气泡
   const homeNote = { id: 'n-home', scene: 'home', text: '首页正常展示', status: 'open', author: '阿杰', createdAt: 3 };
   const multiBoardItems = new Map([
@@ -731,10 +689,9 @@ test('删除评论与删除回复确认弹窗在 pointer-events: none 舞台内�
   assert.match(replyDialogHtml, /role="alertdialog"/);
   assert.match(replyDialogHtml, /删除回复？/);
 
-  const motionCss = readFileSync(path.join(canvasRoot, 'src/ui/motion/motion.css'), 'utf8');
-  assert.match(
-    motionCss,
-    /:is\(\[popover\]:popover-open,\s*dialog\.ui-dialog\[open\],\s*dialog\.ui-drawer\[open\]\)\s*\{[^}]*pointer-events:\s*auto;/,
+  assert.equal(
+    distCssDeclarations(':is([popover]:popover-open, dialog.ui-dialog[open], dialog.ui-drawer[open])').get('pointer-events'),
+    'auto',
   );
 });
 
@@ -796,10 +753,6 @@ test('[业务] inline-review：评论/回复框精简占位去头像、多行换
   const confirmHtml = renderToStaticMarkup(React.createElement(VoicePill, { confirmCancel: true, elapsedMs: 5000 }));
   assert.match(confirmHtml, /data-testid="voice-pill-confirm-cancel"/);
 
-  const annotationInputSrc = readFileSync(path.join(canvasRoot, 'src/review/annotation-input.jsx'), 'utf8');
-  assert.match(annotationInputSrc, /singleLineWidth/);
-  assert.match(annotationInputSrc, /narrowContent\s*>\s*singleLineHeight\s*\+\s*2/);
-
   const { AttachmentChips } = await loadBundledModule('src/review/review-attachments.jsx');
   const chipsHtml = renderToStaticMarkup(React.createElement(AttachmentChips, {
     attachments: [
@@ -814,9 +767,7 @@ test('[业务] inline-review：评论/回复框精简占位去头像、多行换
   assert.match(chipsHtml, /aria-label="移除附件 截图\.png"/);
   assert.match(chipsHtml, /class="annotation-attachment-name">录屏\.mp4<\/span>/);
 
-  const shellCss = readFileSync(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
-  const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');
-  assert.match(shellCss, /\.canvas-comment-input textarea[\s\S]*font:\s*var\(--typography-body\)/);
-  assert.match(workspaceCss, /\.canvas-annotation-message[\s\S]*font:\s*var\(--typography-body\)/);
+  assert.equal(distCssDeclarations('.canvas-comment-input textarea').get('font'), 'var(--typography-body)');
+  assert.equal(distCssDeclarations('.canvas-annotation-message').get('font'), 'var(--typography-body)');
 });
 

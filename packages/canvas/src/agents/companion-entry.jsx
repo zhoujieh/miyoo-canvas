@@ -35,7 +35,7 @@ import {
   resolveCompanionPortalStyle,
   resolveCompanionSurfaceFlags,
 } from './companion-entry-reducer.mjs';
-import { renderCompanionSurfaceBody, useCompanionOutsideDismiss, useCompanionSurfaceActions } from './companion-entry-views';
+import { preloadCompanionSessionCard, renderCompanionSurfaceBody, useCompanionOutsideDismiss, useCompanionSurfaceActions } from './companion-entry-views';
 import '../ui/companion-entry.css';
 
 const EMPTY = /** @type {readonly any[]} */ (Object.freeze([]));
@@ -43,7 +43,7 @@ const NOOP_SUBSCRIBE = () => () => {};
 const MORPH_SPRING = { type: /** @type {const} */ ('spring'), stiffness: 420, damping: 34, mass: 0.75 };
 
 /** @public */
-export { COMPANION_CHROME_SELECTORS, readCompanionChromeRects, resolveCompanionPillAvatarStatus, resolveCompanionRingStatus };
+export { COMPANION_CHROME_SELECTORS, preloadCompanionSessionCard, readCompanionChromeRects, resolveCompanionPillAvatarStatus, resolveCompanionRingStatus };
 
 /**
  * 随行 MiYoo AI 入口与头像钉容器双向形变统一渲染器。

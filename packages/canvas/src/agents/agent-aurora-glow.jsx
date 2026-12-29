@@ -1,7 +1,10 @@
 // @ts-check
-import React, { Component, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { PulsingBorder } from '@paper-design/shaders-react';
+import React, { Component, Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import '../ui/agent-presence.css';
+
+const PulsingBorder = /** @type {import('react').ComponentType<any>} */ (
+  lazy(() => import('@paper-design/shaders-react').then(m => ({ default: m.PulsingBorder })))
+);
 
 export const DEFAULT_AURORA_COLORS = [
   '#9533ec',
@@ -321,10 +324,12 @@ export const AgentAuroraGlow = memo(function AgentAuroraGlow(/** @type {any} */ 
       style={mergedStyle}
     >
       <ShaderErrorBoundary onError={handleShaderError}>
-        <PulsingBorder
-          {...preset}
-          style={{ width: '100%', height: '100%', display: 'block' }}
-        />
+        <Suspense fallback={null}>
+          <PulsingBorder
+            {...preset}
+            style={{ width: '100%', height: '100%', display: 'block' }}
+          />
+        </Suspense>
       </ShaderErrorBoundary>
     </div>
   );

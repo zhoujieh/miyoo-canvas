@@ -1,7 +1,6 @@
 // @ts-check
-import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { createRoot } from 'react-dom/client';
-import { Center, LayoutPanel as RawLayoutPanel, MiYooProvider, SizeProvider, Text as RawText, canvasTheme } from './ui/controls';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Center, LayoutPanel as RawLayoutPanel, Text as RawText } from './ui/controls';
 import { Canvas as RawCanvas } from './canvas/canvas';
 import { useBoardBridges } from './board/board-bridge';
 import { BACK_BOUNDARY_NOTICE } from './board/back-boundary.mjs';
@@ -28,21 +27,16 @@ import { Scenes } from './workspace/scene-nav';
 import { WorkspaceShell } from './workspace/workspace-shell';
 import { useRequirementBoardWorkspace } from './requirement-board/use-requirement-board-workspace';
 import { useWorkspaceLayout } from './workspace/use-workspace-layout';
-import { GlobalSettingsMenu } from './workspace/global-settings-menu';
-import { themeStore } from './workspace/theme.mjs';
-import { installInputModalityListeners, preferencesStore } from './workspace/preferences.mjs';
 import { workspaceLeftTopSlots, workspaceNewMenu, workspaceRightPanes, workspaceSlots } from './workspace/workspace-slots';
 import { isEmbeddedHostBrowser } from './workspace/host-browser.mjs';
 import { createCommandBus } from './lib/command-bus.mjs';
 import { hasChangeSheetDeliveryFallback, selectChangeSheetBacklogItems, shouldShowChangeSheetEntry } from './inspector/change-sheet-visibility.mjs';
-import { ChangeSheetToolbarButton as RawChangeSheetToolbarButton } from './inspector/unified-change-sheet';
+import { ChangeSheetToolbarButton as RawChangeSheetToolbarButton } from './inspector/change-sheet-trigger';
 import { useChangeSheet } from './inspector/use-change-sheet';
 import { useStyleDrafts } from './inspector/style-drafts';
 import { PanelClose, StateView as RawStateView, ToolButton as RawToolButton } from './ui';
-import { ErrorBoundary as RawErrorBoundary } from './ui/error-boundary';
 import { MOTION_PRESETS, MotionPanel as RawMotionPanel } from './ui/motion';
 import { projectSlugFromLocation } from './canvas/project-path.mjs';
-import { ProjectListPage } from './workspace/project-list';
 import { resolveRestoreSceneTarget, resolveSceneEntryById } from './workspace/scene-navigation-model.mjs';
 import { EmptyScenesGuide } from './workspace/empty-scenes-guide';
 import { WorkspaceChangeSheetContent, createWorkspaceNoteHandlers, locateWorkspaceChangeItem } from './workspace/workspace-change-sheet';
@@ -72,9 +66,12 @@ import './ui/shell.css';
 
 /** @param {any} c @returns {import('react').ComponentType<any>} */
 const asAnyComp = c => c;
-const [Canvas, LayoutPanel, Text, EmptyCanvasChatLanding, EmptySceneAgentBanner, VoiceRecordingBeacon, ShortcutGuide, ChangeSheetToolbarButton, StateView, ToolButton, ErrorBoundary, MotionPanel] = [
-  RawCanvas, RawLayoutPanel, RawText, RawEmptyCanvasChatLanding, RawEmptySceneAgentBanner, RawVoiceRecordingBeacon, RawShortcutGuide, RawChangeSheetToolbarButton, RawStateView, RawToolButton, RawErrorBoundary, RawMotionPanel,
+const [Canvas, LayoutPanel, Text, EmptyCanvasChatLanding, EmptySceneAgentBanner, VoiceRecordingBeacon, ShortcutGuide, ChangeSheetToolbarButton, StateView, ToolButton, MotionPanel] = [
+  RawCanvas, RawLayoutPanel, RawText, RawEmptyCanvasChatLanding, RawEmptySceneAgentBanner, RawVoiceRecordingBeacon, RawShortcutGuide, RawChangeSheetToolbarButton, RawStateView, RawToolButton, RawMotionPanel,
 ].map(asAnyComp);
+const GlobalSettingsMenu = /** @type {import('react').ComponentType<any>} */ (
+  lazy(() => import('./workspace/global-settings-menu').then(m => ({ default: m.GlobalSettingsMenu })))
+);
 
 function storage() { try { return window.localStorage; } catch { return undefined; } }
 function sessionStorageSafe() { try { return window.sessionStorage; } catch { return undefined; } }
@@ -354,14 +351,14 @@ function Workspace({
   const openVoiceSettings = useCallback(() => globalSettingsRef.current?.openCategory?.('ai-voice'), []);
   const globalSettingsTrigger = (
     <div ref={globalSettingsAnchorRef} className="workspace-top-action-chip" data-testid="comment-author-chip">
-      <GlobalSettingsMenu profile={review.authorProfile}
+      <Suspense fallback={null}><GlobalSettingsMenu profile={review.authorProfile}
         onChangeName={review.changeAuthorName} onSelectPreset={review.selectAuthorPreset}
         onUploadFile={review.uploadAuthorAvatar} onResetAvatar={review.resetAuthorAvatar}
         capabilities={capabilities} serverMode={capabilities.serverMode}
         voiceSummarizeEnabled={Boolean(data?.runtime?.voiceSummarizeEnabled)}
         browserStt={data?.runtime?.browserStt ?? null} appVersion={data?.runtime?.version ?? ''}
         agentLaunch={agentLaunch} projectId={data.scope} storage={storage()}
-        anchorRef={globalSettingsAnchorRef} controllerRef={globalSettingsRef} />
+        anchorRef={globalSettingsAnchorRef} controllerRef={globalSettingsRef} /></Suspense>
     </div>
   );
   const changeSheetProps = {
@@ -468,7 +465,7 @@ function Workspace({
   );
 }
 
-function CanvasApp() {
+export function CanvasApp() {
   const state = /** @type {any} */ (useCanvasData());
   if (state.authRequired) return <PublicAuthGate onSubmit={state.submitAuthToken} error={state.authError} pending={state.authPending} />;
   if (state.data) return <Workspace key={state.data.scope} data={state.data} refreshData={state.refresh} agents={state.agents} connectedAgents={state.connectedAgents} previews={state.previews} patchDocument={state.patchDocument} fileError={state.error} connected={state.connected} changesEventKey={state.changesEventKey} requirementBoardEventKey={state.requirementBoardEventKey} />;
@@ -476,25 +473,3 @@ function CanvasApp() {
     {state.error ? <StateView kind="canvas-open-failed" diagnostic={{ project: projectSlugFromLocation(), summary: state.error }} onReload={() => window.location.reload()} onBackToProjects={() => { window.location.href = '/'; }} /> : <Text role="status">正在读取场景…</Text>}
   </Center>;
 }
-
-const defaultThemeSnap = { mode: 'light', preference: 'system' };
-const defaultPrefSnap = { fontSize: 'standard' };
-const noopSub = () => () => {};
-function App() {
-  const { mode } = useSyncExternalStore(themeStore ? themeStore.subscribe : noopSub, themeStore ? themeStore.getSnapshot : () => defaultThemeSnap);
-  const { fontSize } = useSyncExternalStore(preferencesStore ? preferencesStore.subscribe : noopSub, preferencesStore ? preferencesStore.getSnapshot : () => defaultPrefSnap);
-  const slug = projectSlugFromLocation();
-  useEffect(() => { preferencesStore?.reconcileThemeMode?.(mode); }, [mode]);
-  return <MiYooProvider theme={canvasTheme} mode={mode === 'dark' ? 'dark' : 'light'}>
-    <SizeProvider value={fontSize === 'standard' ? 'md' : 'lg'}>
-      <ErrorBoundary kind={slug ? 'canvas-open-failed' : 'project-list-failed'} project={slug}>
-        {slug ? <CanvasApp /> : <ProjectListPage />}
-      </ErrorBoundary>
-    </SizeProvider>
-  </MiYooProvider>;
-}
-installInputModalityListeners(document);
-document.addEventListener('DOMContentLoaded', () => {
-  const rootEl = document.getElementById('workspace');
-  if (rootEl) createRoot(rootEl).render(<App />);
-}, { once: true });

@@ -15,7 +15,7 @@
   "summary": {
     "filesWithBaseline": 261,
     "byMetric": {
-      "effectHooks": 21,
+      "effectHooks": 20,
       "imports": 7,
       "lines": 97,
       "maxFnLines": 213,
@@ -58,7 +58,7 @@
       "maxFnLines": 182
     },
     "packages/canvas/src/agents/companion-capsule.jsx": {
-      "lines": 614,
+      "lines": 608,
       "maxFnLines": 534
     },
     "packages/canvas/src/agents/companion-entry-model.mjs": {
@@ -66,8 +66,8 @@
       "maxFnLines": 229
     },
     "packages/canvas/src/agents/companion-entry-views.jsx": {
-      "lines": 586,
-      "maxFnLines": 326
+      "lines": 583,
+      "maxFnLines": 325
     },
     "packages/canvas/src/agents/companion-entry.jsx": {
       "effectHooks": 10,
@@ -352,7 +352,7 @@
       "maxParams": 5
     },
     "packages/canvas/src/inspector/unified-change-sheet.jsx": {
-      "lines": 561,
+      "lines": 554,
       "maxFnLines": 482
     },
     "packages/canvas/src/inspector/use-change-sheet-actions.mjs": {
@@ -462,8 +462,7 @@
       "maxParams": 6
     },
     "packages/canvas/src/workspace.jsx": {
-      "effectHooks": 5,
-      "imports": 63,
+      "imports": 57,
       "maxFnLines": 387
     },
     "packages/canvas/src/workspace/branched-menu-geometry.mjs": {

@@ -1,7 +1,8 @@
 // @ts-check
-import React from 'react';
-import { DocsBrowserPane } from './docs-browser-pane';
+import React, { Suspense, lazy } from 'react';
 import { DOCS_BROWSER_DEFAULT_TITLE, DOCS_BROWSER_PANE_KIND } from './docs-browser-model.mjs';
+
+const DocsBrowserPane = lazy(() => import('./docs-browser-pane').then(m => ({ default: m.DocsBrowserPane })));
 
 export const DOCS_BROWSER_MENU_ITEM = Object.freeze({
   id: DOCS_BROWSER_PANE_KIND,
@@ -39,15 +40,17 @@ export function createDocsBrowserPaneDefinition({
     minWidth: 360,
     maxWidth: 960,
     render: (/** @type {{ tab: any, active: boolean }} */ { tab, active }) => (
-      <DocsBrowserPane
-        tab={tab}
-        active={active}
-        projectSlug={projectSlug}
-        storage={storage}
-        viewportAdapter={viewportAdapter}
-        onTitleChange={(/** @type {string} */ nextTitle) => onRenameTab?.(tab.id, nextTitle)}
-        onNotify={onNotify}
-      />
+      <Suspense fallback={null}>
+        <DocsBrowserPane
+          tab={tab}
+          active={active}
+          projectSlug={projectSlug}
+          storage={storage}
+          viewportAdapter={viewportAdapter}
+          onTitleChange={(/** @type {string} */ nextTitle) => onRenameTab?.(tab.id, nextTitle)}
+          onNotify={onNotify}
+        />
+      </Suspense>
     ),
   });
 }

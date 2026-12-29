@@ -1,32 +1,29 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-import path from 'node:path';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { isLowContrastSwatch } from '../../src/workspace/color-contrast.mjs';
-import { canvasRoot, loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
+import { distCssDeclarations, distCssHasRule, loadDistCss } from '../helpers/dist-css-contract.mjs';
+import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 
-test('tokens.css 定义面板栅格 token 且栅格 CSS 不写死像素字面量', async () => {
-  const [tokens, primitives, shell] = await Promise.all([
-    readFile(path.join(canvasRoot, 'src/tokens.css'), 'utf8'),
-    readFile(path.join(canvasRoot, 'src/ui/primitives.css'), 'utf8'),
-    readFile(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8'),
-  ]);
-  for (const decl of [
-    '--grid-gap: 8px;',
-    '--grid-action: 24px;',
-    '--field-prefix: 20px;',
-    '--field-height: 28px;',
+test('dist/workspace.css 定义面板栅格 token 且栅格 CSS 不写死像素字面量', () => {
+  const distCss = loadDistCss();
+  for (const [token, value] of [
+    ['--grid-gap', '8px'],
+    ['--grid-action', '24px'],
+    ['--field-prefix', '20px'],
+    ['--field-height', '28px'],
   ]) {
-    assert.ok(tokens.includes(decl), `缺少 token 声明：${decl}`);
+    assert.match(distCss, new RegExp(`${token}:\\s*${value}\\b`), `缺少 token 声明：${token}: ${value}`);
   }
-  assert.match(primitives, /\.ui-panel-grid[\s\S]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+minmax\(0,\s*1fr\)\s+var\(--grid-action\)/);
-  assert.match(primitives, /\.ui-panel-grid[\s\S]*column-gap:\s*var\(--grid-gap\)/);
-  assert.match(primitives, /\.ui-panel-grid[\s\S]*row-gap:\s*var\(--grid-gap\)/);
-  assert.match(shell, /\.ui-panel-grid[\s\S]*> \.ui-field-prefix[\s\S]*var\(--field-prefix\)/);
-  assert.match(shell, /\.ui-icon-button\[aria-pressed="true"\][\s\S]*background-color:\s*var\(--fill-selected\)/);
-  assert.match(shell, /\.ui-icon-button\[aria-pressed="true"\][\s\S]*color:\s*var\(--colors-text\)/);
+  const grid = distCssDeclarations('.ui-panel-grid');
+  assert.equal(grid.get('grid-template-columns'), 'minmax(0,1fr) minmax(0,1fr) var(--grid-action)');
+  assert.equal(grid.get('column-gap'), 'var(--grid-gap)');
+  assert.equal(grid.get('row-gap'), 'var(--grid-gap)');
+  assert.ok(distCssHasRule(/\.ui-panel-grid.*>\.ui-field-prefix/, /var\(--field-prefix\)/));
+  const pressed = distCssDeclarations('.ui-icon-button[aria-pressed="true"]');
+  assert.equal(pressed.get('background-color'), 'var(--fill-selected)');
+  assert.equal(pressed.get('color'), 'var(--colors-text)');
 });
 
 test('swatch 在控件填充底色上准确识别低对比度环', () => {
@@ -481,13 +478,12 @@ test('填充与描边按元素动态显示，三段颜色组与移除/分别设�
   assert.ok(!svgRect.includes('移除图形描边'));
 });
 
-test('颜色输入组内嵌文本输入清除重复底色与内阴影，且覆盖通用控件底色规则', async () => {
-  const shell = await readFile(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
-  const controls = await readFile(path.join(canvasRoot, 'src/ui/controls.jsx'), 'utf8');
-  const canvasThemeCss = await readFile(path.join(canvasRoot, '../../node_modules/@zhoujieh/miyoo-design/themes/canvas/canvas.css'), 'utf8');
-  const genericRule = /:is\(\[data-astryx-theme='canvas'\],\s*\.ui-anchored-panel\)\s*:is\([^)]*\.astryx-text-input[^)]*\)\s*\{\s*background-color:\s*var\(--surface-input-bg\);/;
-  const colorFieldReset = /\.ui-panel-grid\s+\.canvas-inspector-color-field\s+\.ui-input\s*\{[^}]*background-color:\s*transparent;\s*box-shadow:\s*none;/;
-  assert.match(controls, /import '@zhoujieh\/miyoo-design\/themes\/canvas\.css';/, 'controls.jsx 须引入单源 canvas.css');
-  assert.match(canvasThemeCss, genericRule, '通用控件底色规则须已下沉至 canvas.css 原生皮肤');
-  assert.match(shell, colorFieldReset, '颜色输入组内 .ui-input 应声明 background-color: transparent 与 box-shadow: none');
+test('颜色输入组内嵌文本输入清除重复底色与内阴影，且覆盖通用控件底色规则', () => {
+  const colorInput = distCssDeclarations('.ui-panel-grid .canvas-inspector-color-field .ui-input');
+  assert.equal(colorInput.get('background-color'), 'transparent', '颜色输入组内 .ui-input 应声明 background-color: transparent');
+  assert.equal(colorInput.get('box-shadow'), 'none', '颜色输入组内 .ui-input 应声明 box-shadow: none');
+  assert.ok(
+    distCssHasRule(/:is\(\[data-astryx-theme=canvas\],\.ui-anchored-panel\)\s*:is\([^)]*\.astryx-text-input/, /background-color:var\(--surface-input-bg\)/),
+    '通用控件底色规则须已打包进 dist/workspace.css',
+  );
 });

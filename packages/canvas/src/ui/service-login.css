@@ -3,13 +3,10 @@
   block-size: min(720px, 85vh);
   max-block-size: 85vh;
   overflow: hidden;
-  border-radius: var(--rounded-lg);
   background: var(--glass-surface);
   -webkit-backdrop-filter: var(--glass-filter);
   backdrop-filter: var(--glass-filter);
-  box-shadow: var(--elevation-popup);
 }
-
 .ui-dialog.service-login-dialog .ui-panel {
   display: flex;
   flex-direction: column;
@@ -17,7 +14,6 @@
   block-size: 100%;
   min-block-size: 0;
 }
-
 .ui-dialog.service-login-dialog .service-login-panel-body {
   display: flex;
   flex-direction: column;
@@ -28,7 +24,6 @@
   padding: 0;
   overflow: hidden;
 }
-
 .service-login-body {
   position: relative;
   display: flex;
@@ -41,7 +36,6 @@
   border-top: 0;
   background: var(--colors-surface);
 }
-
 .service-login-iframe {
   display: block;
   inline-size: 100%;
@@ -49,13 +43,6 @@
   border: 0;
   background: var(--colors-surface);
 }
-
 html:not([data-input-modality="keyboard"]) .service-login-dialog :is(button, a):is(:focus, :focus-visible) {
   outline: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ui-dialog.service-login-dialog {
-    transition: none;
-  }
 }

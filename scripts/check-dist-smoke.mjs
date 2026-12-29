@@ -1,15 +1,18 @@
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { walkFiles } from './fs-utils.mjs';
+import { IGNORED_SYSTEM_FILES, walkFiles } from './fs-utils.mjs';
 
 const defaultRoot = fileURLToPath(new URL('../', import.meta.url));
 export const SMOKE_BUDGET_MS = 3000;
+export const FLAT_CANVAS_DIST_FILE_RE = /^[\w.-]+\.(?:html|js|css|svg|png|woff2?|ttf)$/;
+// Wave 5A 首屏入口体积预算硬上限（基线 4,256.7 KB → 拆包实测 179.9 KB，留 170 KB 缓冲且严格 <= 2,150 KB）
+export const WORKSPACE_ENTRY_MAX_BYTES = 350 * 1024;
 
 // Astryx / StyleX runtime-generated internal CSS custom property prefixes
 const INTERNAL_FRAMEWORK_VAR_RE = /^--(?:_|x-)/;
@@ -67,17 +70,59 @@ export function checkCssTokenClosure(rootDir = defaultRoot) {
     }
   }
 
-  const distJsPath = path.join(rootDir, 'packages/canvas/dist/workspace.js');
-  if (existsSync(distJsPath)) {
-    const distJs = readFileSync(distJsPath, 'utf8');
-    for (const m of distJs.matchAll(JS_CSS_VAR_LITERAL_RE)) {
-      defined.add(m[1]);
+  const distDir = path.join(rootDir, 'packages/canvas/dist');
+  if (existsSync(distDir)) {
+    for (const entry of readdirSync(distDir, { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith('.js')) continue;
+      const distJs = readFileSync(path.join(distDir, entry.name), 'utf8');
+      for (const m of distJs.matchAll(JS_CSS_VAR_LITERAL_RE)) {
+        defined.add(m[1]);
+      }
     }
   }
 
   const missing = [...consumed].filter(name => !defined.has(name)).sort();
   for (const name of missing) {
     errors.push(`[CSS Token 闭合] packages/canvas/dist/workspace.css 消费了未定义变量：${name}`);
+  }
+  return errors;
+}
+
+/**
+ * Verify packages/canvas/dist/ flat file contract, single workspace.css invariant,
+ * and workspace.js initial entry bundle size budget.
+ */
+export function checkCanvasDistArtifacts(rootDir = defaultRoot, { maxEntryBytes = WORKSPACE_ENTRY_MAX_BYTES } = {}) {
+  const errors = [];
+  const distDir = path.join(rootDir, 'packages/canvas/dist');
+  if (!existsSync(distDir)) {
+    return ['缺少构建产物目录 packages/canvas/dist，请先运行 npm run build'];
+  }
+
+  for (const entry of readdirSync(distDir, { withFileTypes: true })) {
+    if (IGNORED_SYSTEM_FILES.has(entry.name)) continue;
+    if (entry.isDirectory()) {
+      errors.push(`[canvas dist 扁平结构] 禁止出现子目录：packages/canvas/dist/${entry.name}`);
+      continue;
+    }
+    if (!FLAT_CANVAS_DIST_FILE_RE.test(entry.name)) {
+      errors.push(`[canvas dist 文件名门禁] 文件名不符合扁平安全正则：packages/canvas/dist/${entry.name}`);
+    }
+    if (entry.name.endsWith('.css') && entry.name !== 'workspace.css') {
+      errors.push(`[canvas dist 单一 CSS 门禁] 禁止生成除 workspace.css 外的孤立 CSS 分块：packages/canvas/dist/${entry.name}`);
+    }
+  }
+
+  const entryJsPath = path.join(distDir, 'workspace.js');
+  if (!existsSync(entryJsPath)) {
+    errors.push('缺少构建产物 packages/canvas/dist/workspace.js，请先运行 npm run build');
+  } else {
+    const size = statSync(entryJsPath).size;
+    if (size > maxEntryBytes) {
+      const actualKb = (size / 1024).toFixed(1);
+      const limitKb = (maxEntryBytes / 1024).toFixed(1);
+      errors.push(`[canvas 首屏体积预算] packages/canvas/dist/workspace.js 体积 ${actualKb} KB 超出上限 ${limitKb} KB`);
+    }
   }
   return errors;
 }
@@ -297,7 +342,10 @@ async function smokeMcpDist(rootDir, miyooHome, timeoutMs) {
  */
 export async function runDistSmoke(rootDir = defaultRoot, { timeoutMs = 2800 } = {}) {
   const startedAt = performance.now();
-  const errors = checkCssTokenClosure(rootDir);
+  const errors = [
+    ...checkCssTokenClosure(rootDir),
+    ...checkCanvasDistArtifacts(rootDir),
+  ];
 
   let serverInfo = null;
   let mcpInfo = null;

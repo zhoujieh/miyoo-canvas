@@ -1,0 +1,444 @@
+.ui-list-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 1;
+  min-inline-size: 0;
+}
+.ui-review-attachments {
+  display: inline-flex;
+  gap: var(--spacing-xs);
+  align-items: center;
+}
+.ui-list-icon svg {
+  width: var(--spacing-lg);
+  height: var(--spacing-lg);
+}
+:where(.workspace, dialog, [popover], .canvas-inline-stage) {
+  color: var(--colors-text);
+  font: var(--typography-body);
+}
+:where(.workspace button, .workspace input, .workspace textarea, .workspace select, dialog button, dialog input, [popover] button) {
+  color: inherit;
+  font: inherit;
+}
+:is(.ui-button, .ui-icon-button, .ui-input, .ui-segmented, [role="menu"], [role="listbox"]) {
+  font: var(--typography-body);
+  color: var(--colors-text);
+}
+:is(.ui-button, .ui-icon-button) {
+  min-block-size: var(--field-height);
+  block-size: var(--field-height);
+  color: var(--colors-text-secondary);
+  background-image: none;
+}
+.ui-button {
+  padding-inline: var(--spacing-md);
+}
+.ui-icon-button {
+  inline-size: var(--field-height);
+  min-inline-size: var(--field-height);
+  padding: 0;
+}
+:is(.ui-button, .ui-icon-button)[data-variant="primary"] {
+  background-color: var(--colors-primary);
+  color: var(--colors-on-primary);
+}
+:is(.ui-button, .ui-icon-button)[data-variant="primary"]:not(:disabled, [aria-disabled="true"]):hover {
+  background-color: color-mix(in srgb, var(--colors-primary) 88%, var(--colors-on-primary));
+  background-image: none;
+  color: var(--colors-on-primary);
+}
+:is(.ui-button, .ui-icon-button)[data-variant="primary"]:not(:disabled, [aria-disabled="true"]):active {
+  background-color: color-mix(in srgb, var(--colors-primary) 78%, var(--colors-on-primary));
+  background-image: none;
+  color: var(--colors-on-primary);
+}
+:is(.ui-button, .ui-icon-button)[data-variant="secondary"] {
+  background-color: var(--fill-control);
+  color: var(--colors-text);
+}
+:is(.ui-button, .ui-icon-button)[data-variant="secondary"]:not(:disabled, [aria-disabled="true"]):hover {
+  background-color: color-mix(in srgb, var(--fill-control), var(--colors-text) 8%);
+  background-image: none;
+  color: var(--colors-text);
+}
+:is(.ui-button, .ui-icon-button)[data-variant="secondary"]:not(:disabled, [aria-disabled="true"]):active {
+  background-color: color-mix(in srgb, var(--fill-control), var(--colors-text) 14%);
+  background-image: none;
+  color: var(--colors-text);
+}
+.ui-button[data-variant="ghost"] {
+  background-color: transparent;
+  color: var(--colors-text);
+}
+.ui-icon-button[data-variant="ghost"] {
+  background-color: transparent;
+  color: var(--colors-text-secondary);
+}
+:is(.ui-button, .ui-icon-button)[data-variant="ghost"]:not(:disabled, [aria-disabled="true"]):hover {
+  background-color: var(--fill-hover);
+  background-image: none;
+  color: var(--colors-text);
+}
+:is(.ui-button, .ui-icon-button)[data-variant="ghost"]:not(:disabled, [aria-disabled="true"]):active {
+  background-color: var(--fill-selected);
+  background-image: none;
+  color: var(--colors-text);
+}
+:is(.ui-button, .ui-icon-button)[data-variant="destructive"] {
+  background-color: var(--colors-danger);
+  color: var(--colors-on-accent);
+}
+:is(.ui-button, .ui-icon-button)[data-variant="destructive"]:not(:disabled, [aria-disabled="true"]):hover {
+  background-color: color-mix(in srgb, var(--colors-danger) 88%, var(--colors-shade-dark));
+  background-image: none;
+  color: var(--colors-on-accent);
+}
+:is(.ui-button, .ui-icon-button)[data-variant="destructive"]:not(:disabled, [aria-disabled="true"]):active {
+  background-color: color-mix(in srgb, var(--colors-danger) 78%, var(--colors-shade-dark));
+  background-image: none;
+  color: var(--colors-on-accent);
+}
+html[data-input-modality="keyboard"] :is(.ui-button, .ui-icon-button)[data-variant="destructive"]:focus-visible {
+  outline-color: var(--colors-danger);
+}
+.ui-panel-actions :is(.ui-tool-button, .ui-icon-button):not([aria-pressed="true"]),
+.ui-icon-button[aria-pressed]:not([aria-pressed="true"]) {
+  color: var(--colors-text);
+}
+.ui-panel-actions :is(.ui-tool-button, .ui-icon-button)[aria-pressed="true"],
+.ui-panel-actions :is(.ui-tool-button, .ui-icon-button)[aria-pressed="true"]:hover,
+.ui-icon-button[aria-pressed="true"],
+.ui-icon-button[aria-pressed="true"]:hover {
+  background-color: var(--fill-selected);
+  color: var(--colors-text);
+}
+.ui-board-properties .ui-board-orientation-btn {
+  flex: none;
+  inline-size: var(--field-height);
+  min-inline-size: var(--field-height);
+  block-size: var(--field-height);
+  min-block-size: var(--field-height);
+  background-color: var(--fill-control);
+  color: var(--colors-text);
+}
+.ui-board-properties .ui-board-orientation-btn:not(:disabled, [aria-disabled="true"]):hover {
+  background-color: color-mix(in srgb, var(--fill-control), var(--colors-text) 8%);
+}
+.ui-board-properties .ui-board-orientation-btn:not(:disabled, [aria-disabled="true"]):active {
+  background-color: color-mix(in srgb, var(--fill-control), var(--colors-text) 14%);
+}
+.ui-board-properties .ui-board-orientation-btn:is(:disabled, [aria-disabled="true"]) {
+  background-color: var(--fill-hover);
+  color: var(--colors-text-disabled);
+  cursor: not-allowed;
+}
+:is(.ui-button, .ui-icon-button):not([data-variant="ghost"]):is(:disabled, [aria-disabled="true"]) {
+  background-color: var(--fill-hover);
+  background-image: none;
+  color: var(--colors-text-disabled);
+  opacity: 1;
+  cursor: not-allowed;
+}
+:is(.ui-button, .ui-icon-button)[data-variant="ghost"]:is(:disabled, [aria-disabled="true"]) {
+  background-color: transparent;
+  background-image: none;
+  color: var(--colors-text-disabled);
+  opacity: 1;
+  cursor: not-allowed;
+}
+/* 全局常规输入框：统一无描边柔和填充表面（--fill-input / --fill-input-hover），排除属性微调槽与画布透明内嵌框。 */
+.ui-input:not(:has([role="spinbutton"])):not(:is(.canvas-inspector-field, .canvas-annotation-overlay) .ui-input) {
+  border: 0;
+  background-color: var(--fill-input);
+  color: var(--colors-text);
+  font: var(--typography-body);
+}
+.ui-input:not(:has([role="spinbutton"])):not(:is(.canvas-inspector-field, .canvas-annotation-overlay) .ui-input):hover {
+  background-color: var(--fill-input-hover);
+}
+.ui-input:not(:has([role="spinbutton"])):not(:is(.canvas-inspector-field, .canvas-annotation-overlay) .ui-input) :is(input, textarea, [role="combobox"]) {
+  border: 0;
+  background-color: transparent;
+  color: var(--colors-text);
+  font: var(--typography-body);
+}
+.ui-input:not(:has([role="spinbutton"])):not(:is(.canvas-inspector-field, .canvas-annotation-overlay) .ui-input) :is(input, textarea)::placeholder {
+  color: var(--colors-text-tertiary);
+}
+.ui-input:not(:has([role="spinbutton"])):not(:is(.canvas-inspector-field, .canvas-annotation-overlay) .ui-input):has(:disabled, [aria-disabled="true"]) {
+  background-color: var(--fill-hover);
+  color: var(--colors-text-disabled);
+}
+.docs-browser-url-field .ui-input {
+  min-block-size: calc(30px * var(--ui-font-scale, 1));
+  block-size: calc(30px * var(--ui-font-scale, 1));
+}
+.canvas-inspector-field :is(.ui-input, .ui-input input, .ui-input textarea, .ui-input [role="combobox"]) {
+  color: var(--colors-text);
+  font: var(--typography-body);
+}
+.canvas-inspector-field .ui-input {
+  background: var(--fill-control);
+  border: 0;
+}
+.canvas-inspector-field .ui-input:has(:disabled, [aria-disabled="true"]) {
+  background: var(--fill-hover);
+  color: var(--colors-text-disabled);
+}
+.canvas-inspector-field :is(.ui-input input, .ui-input textarea, .ui-input [role="combobox"]) {
+  background: transparent;
+  min-block-size: var(--field-height);
+}
+.canvas-inspector-field .ui-input :is(input, textarea)::placeholder {
+  color: var(--colors-text-secondary);
+}
+.ui-input:has([role="combobox"], input[type="number"], input[inputmode="decimal"]) :is([data-glyph], [data-size]:has(> svg)) {
+  color: var(--colors-text-secondary);
+}
+.canvas-inspector-field .ui-input svg {
+  color: var(--colors-text-secondary);
+}
+.ui-input:has([role="combobox"], input[type="number"], input[inputmode="decimal"]) span:not([data-glyph], [data-glyph] *, :has(> svg)) {
+  color: var(--colors-text);
+  font: var(--typography-body);
+}
+.canvas-inspector-field .ui-input:has([role="combobox"]),
+.workspace-inspector .ui-input:has([role="combobox"]) {
+  padding-block: 0;
+}
+.workspace-inspector label {
+  font: var(--typography-caption);
+  color: var(--colors-text-tertiary);
+}
+.canvas-inspector-field .ui-text[data-type="caption"] {
+  color: var(--colors-text-secondary);
+  font: var(--typography-caption);
+}
+.ui-field-mark {
+  color: var(--colors-text-secondary);
+  font: var(--typography-label-strong);
+}
+.ui-segmented {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: repeat(var(--segment-count), 1fr);
+  align-self: start;
+  padding: var(--spacing-xs);
+  min-inline-size: 0;
+  background: var(--fill-control);
+}
+.ui-segmented[data-layout="fill"] {
+  align-self: stretch;
+}
+.ui-segmented button[role="radio"] {
+  display: grid;
+  place-items: center;
+  padding-inline: var(--spacing-sm);
+  min-block-size: 24px;
+  min-inline-size: 24px;
+  border: 0;
+  background: transparent;
+  color: var(--colors-text);
+  font: var(--typography-body-sm);
+  white-space: nowrap;
+}
+.ui-segmented button[role="radio"]:not([aria-checked="true"]):hover {
+  background: var(--fill-hover);
+}
+.ui-segment-thumb {
+  position: absolute;
+  z-index: -1;
+  inset-block: var(--spacing-xs);
+  inset-inline-start: var(--spacing-xs);
+  inline-size: var(--segment-thumb-width, calc((100% - 2 * var(--spacing-xs)) / var(--segment-count)));
+  background: var(--fill-thumb);
+}
+.ui-dialog, .ui-drawer {
+  color: var(--colors-text);
+}
+[popover] > :is([role="menu"], [role="dialog"], div:not([role="listbox"]):not(:has(> [role="listbox"]))) {
+  color: var(--colors-text);
+}
+[popover] > [role="menu"] {
+  max-block-size: min(480px, calc(100dvh - 24px));
+}
+dialog :is(h1, h2, h3), [popover] :is(h1, h2, h3) {
+  font: var(--typography-title-lg);
+}
+dialog :is(dt, dd) {
+  font: var(--typography-body-sm);
+}
+dialog div:has(> :is(h1, h2, h3)) {
+  margin-block: 0;
+}
+dialog dl > div {
+  gap: var(--spacing-xs);
+}
+[popover] [role="menu"] [role="menuitem"],
+[popover] :is([role="menu"], [role="listbox"]) [role="option"] {
+  font: var(--typography-body);
+  color: var(--colors-text);
+  padding: var(--spacing-xs) var(--spacing-sm);
+}
+[popover] [role="menu"] [role="menuitem"]:is(:hover, :focus-visible, [data-highlighted]),
+[popover] :is([role="menu"], [role="listbox"]) [role="option"]:not([aria-selected="true"], [data-selected="true"]):is(:hover, :focus-visible, [data-highlighted]) {
+  background: var(--fill-hover);
+}
+.ui-draft-group {
+  min-inline-size: 0;
+}
+.ui-draft-group + .ui-draft-group {
+  margin-block-start: var(--spacing-md);
+}
+.ui-draft-group .ui-section-header {
+  padding-inline: 0;
+}
+.ui-diff-row {
+  display: grid;
+  grid-template-columns: minmax(var(--edge-label-max-width), max-content) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-block-size: var(--list-row-compact-height);
+  min-inline-size: 0;
+}
+.ui-diff-values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs);
+  align-items: baseline;
+  min-inline-size: 0;
+}
+.ui-diff-values code {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.ui-diff-swatch {
+  display: inline-block;
+  inline-size: var(--spacing-md);
+  block-size: var(--spacing-md);
+  margin-inline-end: var(--spacing-xs);
+  vertical-align: middle;
+}
+.ui-diff-swatch::before {
+  content: '';
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  background: var(--diff-swatch-color, transparent);
+}
+.change-sheet-popover > .ui-panel-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-block-size: 0;
+  overflow: hidden;
+  gap: var(--spacing-sm);
+}
+.change-sheet-status-error,
+.change-sheet-status-warning,
+.change-sheet-status-success {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+}
+.change-sheet-kind-badge::before,
+.change-sheet-status-error::before,
+.change-sheet-status-warning::before,
+.change-sheet-status-success::before,
+.review-author-error::before {
+  content: '';
+  display: inline-block;
+  flex: none;
+  inline-size: 6px;
+  block-size: 6px;
+}
+.change-sheet-status-error::before,
+.change-sheet-status-warning::before,
+.change-sheet-status-success::before {
+  margin-block-start: 5px;
+}
+.change-sheet-kind-badge::before {
+  background: var(--colors-text-tertiary);
+}
+.change-sheet-kind-badge[data-kind="style"]::before {
+  background: var(--colors-inspect);
+}
+.change-sheet-kind-badge[data-kind="comment"]::before,
+.change-sheet-status-success::before {
+  background: var(--colors-success);
+}
+.change-sheet-status-error::before,
+.review-author-error::before {
+  background: var(--colors-danger);
+}
+.change-sheet-status-warning::before {
+  background: var(--colors-warning);
+}
+.canvas-shortcut-tip {
+  font: var(--typography-body-sm);
+}
+[role="tooltip"] {
+  font: var(--typography-body-sm);
+}
+[role="tooltip"] > * {
+  color: inherit;
+}
+.ui-dialog > .ui-panel, .ui-drawer > .ui-panel {
+  max-block-size: inherit;
+}
+/* Astryx 的抽屉滚动容器要透出外层玻璃面。 */
+.ui-drawer > div {
+  background-color: transparent;
+}
+dialog[role="alertdialog"] .ui-dialog-actions {
+  justify-content: flex-end;
+}
+[role="menuitem"][data-variant="destructive"] :is([data-glyph], [data-size]:has(> svg), svg) {
+  color: var(--colors-danger);
+}
+dialog.ui-shortcut-guide {
+  margin: auto auto var(--spacing-lg);
+  inline-size: min(760px, calc(100vw - 32px));
+  max-block-size: min(72dvh, 560px);
+}
+:is(dialog.ui-dialog, dialog.ui-drawer)::backdrop {
+  background: var(--dialog-backdrop);
+}
+.ui-shortcut-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: var(--spacing-xl);
+  row-gap: var(--spacing-lg);
+  align-items: start;
+}
+.ui-shortcut-group {
+  min-inline-size: 0;
+}
+.ui-shortcut-group .ui-section-header {
+  position: static;
+  margin-block-end: var(--spacing-xs);
+}
+.ui-shortcut-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xxs);
+}
+.ui-shortcut-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--spacing-sm);
+  min-block-size: var(--list-row-compact-height);
+  color: var(--colors-text);
+  font: var(--typography-body-sm);
+}
+.ui-shortcut-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-inline-size: 0;
+  white-space: nowrap;
+}

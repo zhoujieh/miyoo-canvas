@@ -1,6 +1,7 @@
 // @ts-check
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef } from 'react';
-import { Button, ChatLayout, LibraryEmptyState } from '../ui/controls';
+import { Button, LibraryEmptyState } from '../ui/controls';
+import { ChatLayout } from '../ui/rich-controls';
 import { Glyph } from '../ui/icons';
 import { shouldAutoPauseOnKeyDown } from '../review/voice-companion-model.mjs';
 import { CAPSULE_SINGLE_LINE_HEIGHT, useComposerMultiline } from '../ui/companion-composer';

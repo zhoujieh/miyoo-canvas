@@ -1,5 +1,5 @@
 // @ts-check
-import React, { useCallback, useEffect } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect } from 'react';
 import { Glyph } from '../ui/icons';
 import { MOTION_EASE, motion } from '../ui/motion';
 import { isImeComposingKeyEvent } from '../review/annotation-input';
@@ -7,19 +7,17 @@ import { PIN_LIFECYCLES } from '../review/unified-avatar-pin-model.mjs';
 import { AgentTargetIcon } from './agent-status-pill';
 import { isSameLaunchConfig, resolveInitialPickerView } from './agent-launch-model.mjs';
 import { CompanionCapsule } from './companion-capsule';
-import { CompanionSessionCard } from './companion-session-card';
 import { buildSelectedBotDisplayAgent, launchPendingConfigIfNeeded, resolveSubmitOutcome, runCompanionFollowUpSubmit } from './companion-inline-error';
 import { SLASH_ITEM_KINDS } from './slash-command-model.mjs';
 import { CompanionPillButton } from './use-companion-pill-interaction';
 import { COMPANION_STATES, isCompanionDirtyLocked, isCompanionPointerInside, shouldPromptAgentPickOnSubmit } from './companion-entry-model.mjs';
-
+/** @type {import('react').ComponentType<any> | null} */ let resolvedSessionCard = null;
+export const preloadCompanionSessionCard = () => import('./companion-session-card').then(m => { resolvedSessionCard = m.CompanionSessionCard; return { default: m.CompanionSessionCard }; });
+const LazyCompanionSessionCard = /** @type {import('react').ComponentType<any>} */ (lazy(preloadCompanionSessionCard));
 const EMPTY = /** @type {readonly any[]} */ (Object.freeze([]));
 const ICON_MORPH_SPRING = { type: /** @type {const} */ ('spring'), stiffness: 460, damping: 28, mass: 0.65 };
 
-/**
- * 监听全局点击外侧与 Esc 键以收起随行入口。
- * @param {any} params
- */
+/** 监听全局点击外侧与 Esc 键以收起随行入口。@param {any} params */
 export function useCompanionOutsideDismiss(/** @type {any} */ {
   isCommentDraft,
   isComposer,
@@ -146,6 +144,7 @@ export function renderCompanionSurfaceBody(/** @type {any} */ {
   handleCardDirtyChange,
   store,
 }) {
+  const SessionCard = resolvedSessionCard ?? LazyCompanionSessionCard;
   return (
     <>
       {isPill && (
@@ -273,8 +272,7 @@ export function renderCompanionSurfaceBody(/** @type {any} */ {
       )}
 
       {isCard && (
-        <div className="companion-card-content">
-          <CompanionSessionCard
+        <div className="companion-card-content"><Suspense fallback={null}><SessionCard
             sceneId={sceneId}
             sceneTitle={sceneTitle}
             sceneBoardIds={sceneBoardIds}
@@ -386,8 +384,7 @@ export function renderCompanionSurfaceBody(/** @type {any} */ {
             onSelectSlashItem={handleAddCapabilityItem}
             onSlashOpenChange={handleSlashOpenChange}
             store={store}
-          />
-        </div>
+          /></Suspense></div>
       )}
     </>
   );
