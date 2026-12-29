@@ -30,7 +30,7 @@ export function ComponentLibraryEmpty({
     >
       <div className="comp-lib-empty-stage">
         <div className="comp-lib-empty-icon" aria-hidden="true">
-          <Glyph name="Layers" size={20} />
+          <Glyph name="Component" size={20} />
         </div>
         <h3 className="comp-lib-empty-title">暂无基准组件库</h3>
         <p className="comp-lib-empty-desc">

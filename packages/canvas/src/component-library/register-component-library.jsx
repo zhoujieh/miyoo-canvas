@@ -18,7 +18,7 @@ export const COMPONENT_LIBRARY_MENU_ITEM = Object.freeze({
   paneKind: COMPONENT_LIBRARY_PANE_KIND,
   section: 'pane',
   label: COMPONENT_LIBRARY_TITLE,
-  icon: 'Layers',
+  icon: 'Component',
   order: 6,
 });
 
@@ -27,7 +27,7 @@ export function createComponentLibraryPaneDefinition({ renderPane }) {
   return Object.freeze({
     kind: COMPONENT_LIBRARY_PANE_KIND,
     label: COMPONENT_LIBRARY_TITLE,
-    icon: 'Layers',
+    icon: 'Component',
     singleton: true,
     addable: false,
     defaultWidth: COMPONENT_LIBRARY_DEFAULT_WIDTH,

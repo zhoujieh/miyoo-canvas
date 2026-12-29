@@ -28,7 +28,7 @@ export function ComponentLibraryNavEntry({
     <SideNavItem
       className={['comp-lib-entry', collapsed && 'comp-lib-entry-rail'].filter(Boolean).join(' ')}
       data-testid="left-nav-component-library-btn"
-      icon={<Glyph name="Layers" size={16} />}
+      icon={<Glyph name="Component" size={16} />}
       label={COMPONENT_LIBRARY_TITLE}
       onClick={() => onOpen?.()}
     />

@@ -70,7 +70,7 @@ function ComponentPreviewGallery({ images, title }) {
           )
           : (
             <div className="comp-lib-gallery-fallback" data-testid="comp-lib-preview-fallback">
-              <Glyph name="Layers" size={22} />
+              <Glyph name="Component" size={22} />
               <span className="comp-lib-meta">样图暂不可读（未挂载源码仓或路径失效）</span>
             </div>
           )}

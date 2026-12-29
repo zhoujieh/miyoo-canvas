@@ -328,8 +328,9 @@ test('毛玻璃首帧直出与全局 .ui-glass 复用、右侧工具栏 hover �
   assert.equal(distCssDeclarations(':is([popover][role="tooltip"], dialog.ui-dialog, dialog.ui-drawer)').get('animation'), 'none');
   assert.ok(distCssHasRule(/\[popover\]:not\(\[role=tooltip\]\)/, /opacity:1;transform:none;animation:none/));
   assert.ok(distCssHasRule(/\[popover\]:not\(\[role=tooltip\]\):popover-open/, /opacity:1;transform:none;animation:none/));
-  assert.ok(distCssHasRule(/:is\(\.change-sheet-popover-layer,\.agent-picker-popover-layer\)\[data-motion-presence\]/));
+  assert.ok(distCssHasRule(/:is\(\.change-sheet-popover-layer,\.agent-picker-popover-layer,\.workspace-rail-scenes-flyout\)\[data-motion-presence\]/));
   assert.ok(distCssHasRule(/\.agent-picker-popover-layer>\.agent-picker-popover/));
+  assert.ok(distCssHasRule(/\.workspace-rail-scenes-flyout>\.workspace-rail-scenes-surface/));
   const glass = distCssDeclarations('.ui-glass');
   assert.equal(glass.get('backdrop-filter'), 'var(--glass-filter)');
   assert.equal(glass.get('isolation'), 'isolate');

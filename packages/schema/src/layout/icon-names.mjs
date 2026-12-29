@@ -4,7 +4,7 @@ export const iconNames = Object.freeze([
   'AlignJustify', 'AlignLeft', 'AlignRight', 'AlignStartHorizontal',
   'AlignStartVertical', 'AlignVerticalSpaceBetween', 'ArrowDown', 'ArrowDownUp', 'ArrowLeft',
   'ArrowLeftRight', 'ArrowRight', 'ArrowUp', 'BarChart3', 'Bell', 'BetweenHorizontalStart', 'Bold', 'Bookmark', 'BookOpen', 'Briefcase', 'Calendar', 'Camera', 'Check',
-  'ChevronDown', 'ChevronRight', 'ChevronsLeft', 'ChevronsRight', 'CircleHelp', 'ClipboardCheck', 'Clock', 'Cloud', 'Code', 'Compass', 'Cpu', 'CreditCard',
+  'ChevronDown', 'ChevronRight', 'ChevronsLeft', 'ChevronsRight', 'CircleHelp', 'ClipboardCheck', 'Clock', 'Cloud', 'Code', 'Compass', 'Component', 'Cpu', 'CreditCard',
   'Copy', 'Crosshair', 'Database', 'Download', 'Ellipsis', 'Eraser', 'ExternalLink', 'Eye',
   'EyeOff', 'FileText', 'Film', 'Flag', 'Focus', 'Folder', 'FolderOpen', 'Gift', 'Globe', 'Hand', 'Heart', 'Home', 'ImagePlus', 'Info', 'Layers', 'LayoutGrid', 'Link', 'Link2', 'List', 'ListTodo',
   'LockKeyhole', 'Mail', 'MapPin', 'Maximize2', 'Menu', 'MessageSquare', 'MessageSquarePlus', 'MessagesSquare', 'Minimize2', 'Minus', 'Monitor', 'Moon',
