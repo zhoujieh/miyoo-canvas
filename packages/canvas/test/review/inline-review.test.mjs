@@ -579,13 +579,12 @@ test('#71 评论就地直发快捷键优先级（Enter 交给 Agent / Cmd+Enter 
   }));
   assert.match(editBubbleHtml, /class="canvas-comment-composer annotation-edit-form"/);
   const tokensCss = readFileSync(path.join(canvasRoot, 'src/tokens.css'), 'utf8');
-  const shellCss = readFileSync(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
-  const motionCss = readFileSync(path.join(canvasRoot, 'src/ui/motion/motion.css'), 'utf8');
+  const primitivesCss = readFileSync(path.join(canvasRoot, 'src/ui/primitives.css'), 'utf8');
   const reviewInlineCss = readFileSync(path.join(canvasRoot, 'src/review/review-inline.css'), 'utf8');
   assert.match(tokensCss, /--rounded-capsule:\s*22px/);
-  assert.match(shellCss, /\.annotation-edit-form[\s\S]*var\(--rounded-capsule\)/);
-  assert.doesNotMatch(shellCss, /\.canvas-inline-reply-bar\s*\{\s*border-radius:\s*var\(--rounded-full\)/);
-  assert.match(motionCss, /\.canvas-inline-stage \.canvas-inline-composer[\s\S]*var\(--rounded-capsule\)/);
+  assert.match(primitivesCss, /\.annotation-edit-form[\s\S]*var\(--rounded-capsule\)/);
+  assert.doesNotMatch(primitivesCss, /\.canvas-inline-reply-bar\s*\{\s*border-radius:\s*var\(--rounded-full\)/);
+  assert.match(primitivesCss, /\.canvas-inline-stage \.canvas-inline-composer[\s\S]*var\(--rounded-capsule\)/);
   assert.match(reviewInlineCss, /\.canvas-inline-reply-bar,\s*\.annotation-edit-form\s*\{[^}]*background:\s*var\(--fill-hover\)/);
 
   const recallBubbleHtml = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {

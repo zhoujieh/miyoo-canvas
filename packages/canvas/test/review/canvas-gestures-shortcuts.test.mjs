@@ -503,11 +503,11 @@ test('[业务] #130L Figma 原生 Z 键框选放大：不与 Cmd/Ctrl+Z 冲突�
 
   // 5) CSS 光标/iframe 遮蔽、选框样式与 bridge 快捷键真实事件转发
   const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');
-  const shellCss = readFileSync(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
+  const primitivesCss = readFileSync(path.join(canvasRoot, 'src/ui/primitives.css'), 'utf8');
   assert.match(workspaceCss, /\.canvas-plane\[data-mode="zoom"\]:not\(\[data-space-pan\]\)\s*\{[^}]*cursor:\s*zoom-in/);
   assert.match(workspaceCss, /\.canvas-plane\[data-mode="zoom"\]\[data-zoom-out\]:not\(\[data-space-pan\]\)\s*\{[^}]*cursor:\s*zoom-out/);
   assert.match(workspaceCss, /\.canvas-plane\[data-mode="zoom"\][\s\S]*\.board-live-frame[\s\S]*pointer-events:\s*none/);
-  assert.match(shellCss, /\.canvas-zoom-box\s*\{[^}]*box-shadow:\s*inset 0 0 0 1\.5px/);
+  assert.match(primitivesCss, /\.canvas-zoom-box\s*\{[^}]*box-shadow:\s*inset 0 0 0 1\.5px/);
 
   const { installGesturesAndKeys } = await import('../../../server/src/bridge/gestures-zoom.js');
   const { createMessagingModule } = await import('../../../server/src/bridge/messaging.js');

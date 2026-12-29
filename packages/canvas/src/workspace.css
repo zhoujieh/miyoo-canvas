@@ -1152,7 +1152,7 @@ html:not([data-input-modality="keyboard"]) :where(button, a, input, textarea, se
   background: color-mix(in srgb, var(--colors-text-secondary) 14%, var(--colors-surface));
   color: var(--colors-text-disabled);
 }
-.canvas-comment-input .astryx-text-area-counter { display: none; }
+.canvas-comment-input textarea + div[id] { display: none; }
 .canvas-annotation-message { white-space: pre-wrap; overflow-wrap: anywhere; font: var(--typography-body); }
 /* Keep persisted status and clusters distinguishable on the restored pins. */
 .canvas-screen-pin[data-cluster="true"] { border-radius: 50%; }
@@ -1171,10 +1171,10 @@ html:not([data-input-modality="keyboard"]) :where(button, a, input, textarea, se
 .scene-panel-region .desktop-panel:not([inert]) { pointer-events: auto; }
 /* Astryx keeps the last hovered row focused for keyboard navigation. Do not
    paint that retained focus as hover after a pointer leaves the row. */
-html:not([data-input-modality="keyboard"]) .astryx-context-menu[aria-label="画板操作"] [role="menuitem"]:focus:not(:hover) {
+html:not([data-input-modality="keyboard"]) [role="menu"][aria-label="画板操作"] [role="menuitem"]:focus:not(:hover) {
   background-color: transparent;
 }
-html[data-input-modality="keyboard"] .astryx-context-menu[aria-label="画板操作"] [role="menuitem"]:focus {
+html[data-input-modality="keyboard"] [role="menu"][aria-label="画板操作"] [role="menuitem"]:focus {
   outline: none;
 }
 
@@ -1224,7 +1224,7 @@ html[data-input-modality="keyboard"] .astryx-context-menu[aria-label="画板操�
   content: ''; position: absolute; inset: 0; background-color: var(--canvas-swatch-color);
 }
 .canvas-token-swatch::after { content: ''; position: absolute; inset: 0; background-color: var(--canvas-token-color); }
-.astryx-popover.canvas-token-picker--sidebar {
+[popover] > .canvas-token-picker--sidebar {
   --canvas-token-gutter: var(--spacing-2);
   position: fixed;
   inline-size: 240px;

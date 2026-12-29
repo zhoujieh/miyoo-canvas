@@ -225,8 +225,9 @@ test('Issue #69: 基于修改单推导光标、多条目逐条切换、元素流
   assert.doesNotMatch(css, /\.agent-element-glow/);
   assert.doesNotMatch(css, /\.agent-element-aurora-inner/);
   assert.doesNotMatch(css, /rgba\(217,\s*101,\s*112/);
+  const motionCss = await readFile(new URL('../../src/ui/motion/motion.css', import.meta.url), 'utf8');
   assert.match(css, /--rainbow-gradient:/);
-  assert.match(css, /@keyframes agent-rainbow/);
+  assert.match(motionCss, /@keyframes agent-rainbow/);
 
   // 5. M2: 视口外元素返回 null 不越界渲染流光，部分可见元素裁剪到画板边界
   const outOfViewBox = resolveElementWorldBox({

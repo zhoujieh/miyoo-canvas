@@ -3,7 +3,7 @@
   "deepImports": [],
   "circularDeps": [],
   "oversizedTests": {
-    "packages/canvas/test/review/inline-review.test.mjs": 822,
+    "packages/canvas/test/review/inline-review.test.mjs": 821,
     "packages/mcp/test/agent-registration.test.mjs": 1159,
     "packages/mcp/test/preview-isolation.test.mjs": 809,
     "packages/schema/test/validate.test.mjs": 983,
