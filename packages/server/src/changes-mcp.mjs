@@ -51,6 +51,21 @@ function buildUserMessagesFromFrozenItems(/** @type {any[]} */ frozenItems = [],
   }];
 }
 
+async function persistReceiptExecutorUpdate(/** @type {any} */ { projectReal, profileDir, projectId, existingReceipt, trustedCaller, turnId, forceSave, nextState, now, scope }) {
+  if (!existingReceipt) return;
+  const executorSid = typeof trustedCaller?.sessionId === 'string' && trustedCaller.sessionId.trim() ? trustedCaller.sessionId.trim() : null;
+  const extraExecutor = executorSid && executorSid !== existingReceipt.sessionId && existingReceipt.executorSessionId !== executorSid
+    ? { executorSessionId: executorSid }
+    : null;
+  if (!forceSave && !extraExecutor) return;
+  await saveDeliveryReceipt({
+    projectDir: projectReal,
+    profileDir,
+    projectId,
+    receipt: { ...existingReceipt, turnId: turnId ?? existingReceipt.turnId ?? null, ...(extraExecutor ?? {}), ...(nextState ? { state: nextState } : {}), updatedAt: now },
+  }).catch(error => logMcpChangesError(scope, error));
+}
+
 function summarizeMcpResults(/** @type {any[]} */ results = []) {
   /** @type {string[]} */
   const summaries = [];
@@ -359,19 +374,10 @@ export function createChangesMcpHandlers(/** @type {any} */ deps) {
       return null;
     });
     const resolvedSessionId = existingReceipt?.sessionId ?? trustedCaller?.sessionId ?? null;
-    if (ackedCount > 0 && existingReceipt) {
-      await saveDeliveryReceipt({
-        projectDir: projectReal,
-        profileDir,
-        projectId,
-        receipt: {
-          ...existingReceipt,
-          turnId: resolvedTurnId ?? existingReceipt.turnId ?? null,
-          state: 'acked',
-          updatedAt: now,
-        },
-      }).catch(error => logMcpChangesError('agentAckChanges-saveReceipt', error));
-    }
+    await persistReceiptExecutorUpdate({
+      projectReal, profileDir, projectId, existingReceipt, trustedCaller,
+      turnId: resolvedTurnId, forceSave: ackedCount > 0, nextState: ackedCount > 0 ? 'acked' : null, now, scope: 'agentAckChanges-saveReceipt',
+    });
 
     const ackedBatch = (saved.data.batches ?? []).find((/** @type {any} */ entry) => entry.batchId === batchId);
     const effectiveTurnId = ackedBatch?.turnId ?? resolvedTurnId ?? existingReceipt?.turnId ?? null;
@@ -690,18 +696,10 @@ export function createChangesMcpHandlers(/** @type {any} */ deps) {
             now,
           }).catch(error => logMcpChangesError('agentReportChanges-recordSessionTurn', error));
         }
-        if (existingReceipt && !existingReceipt.turnId) {
-          await saveDeliveryReceipt({
-            projectDir: projectReal,
-            profileDir,
-            projectId,
-            receipt: {
-              ...existingReceipt,
-              turnId: effectiveTurnId,
-              updatedAt: now,
-            },
-          }).catch(error => logMcpChangesError('agentReportChanges-saveReceipt', error));
-        }
+        await persistReceiptExecutorUpdate({
+          projectReal, profileDir, projectId, existingReceipt, trustedCaller,
+          turnId: existingReceipt?.turnId ?? effectiveTurnId, forceSave: Boolean(existingReceipt && !existingReceipt.turnId), nextState: null, now, scope: 'agentReportChanges-saveReceipt',
+        });
       }
 
       disposeQuietly(() => onObserverUpdate?.({

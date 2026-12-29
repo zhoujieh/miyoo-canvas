@@ -488,11 +488,13 @@ test('[业务] Issue #302: settleFinishedOrcaPresence 解除 batchId 永久豁�
   await bridge.refreshFromOrca({ force: true });
   assert.equal(hub.get(BOT_AGENT_ID)?.action, 'editing');
 
-  // 2) 全部关联会话均进入 idle → 即使带 batchId/itemId 也立即转 done（2.5s TTL），不再悬留 60s
+  // 2) 全部关联会话均进入 idle → 第 1 拍防抖保留（防 Home Chat 转交子会话间隙误杀），连续第 2 拍确认终态后转 done（2.5s TTL）
   mockAgents = [
     { id: HOME_SID, state: 'idle', title: 'WEGO Home', agent: 'claude' },
     { id: CHILD_SID, state: 'completed', title: 'Worker', agent: 'codex' },
   ];
+  await bridge.refreshFromOrca({ force: true });
+  assert.equal(hub.get(BOT_AGENT_ID)?.action, 'editing');
   await bridge.refreshFromOrca({ force: true });
   const settled = hub.get(BOT_AGENT_ID);
   assert.equal(settled?.action, 'done');
@@ -514,4 +516,185 @@ test('[业务] Issue #302: settleFinishedOrcaPresence 解除 batchId 永久豁�
   ];
   await bridge.refreshFromOrca({ force: true });
   assert.equal(hub.get(BOT_AGENT_ID), null);
+});
+
+test('[业务] Issue #312: 新派单宽限期防秒杀、Bot Home Chat 转交防抖保活与超期僵尸收尾', async t => {
+  const temp = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-312-grace-')));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  await mkdir(path.join(temp, 'canvas'), { recursive: true });
+  await writeFile(path.join(temp, 'canvas', 'canvas.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    groups: [{ id: 'g1', title: '首页', nav: true }],
+    scenes: [{ id: 'b1', title: '首页', parent: 'g1', source: { kind: 'placeholder' } }],
+  }));
+
+  const hub = createPresenceHub();
+  const registry = createAgentRegistry();
+  t.after(() => { hub.close(); registry.close(); });
+
+  registry.register({ agentId: BOT_AGENT_ID, name: 'WEGO', sessionId: HOME_SID }, { allowCustomSession: true, authoritativeName: 'WEGO' });
+  registry.register({ agentId: BOT_AGENT_ID, name: 'shop277', sessionId: CHILD_SID }, { allowCustomSession: true });
+
+  let mockAgents = [
+    { id: HOME_SID, state: 'done', title: 'WEGO Home', agent: 'claude' },
+    { id: CHILD_SID, state: 'idle', title: 'shop277', agent: 'claude' },
+  ];
+  const bridge = createProjectAgentSessionsBridge({
+    projectDir: temp,
+    profileDir: null,
+    projectId: 'proj-312',
+    agentRegistry: registry,
+    hostAdapter: {
+      listSessions: async () => ({ ok: true, agents: mockAgents }),
+      listProjectSessions: async () => ({ ok: true, sessions: [] }),
+    },
+    presenceHub: hub,
+    orphanReconcileDelayMs: 0,
+    batchStartGraceMs: 15_000,
+    botHandoffConfirmCycles: 2,
+  });
+  t.after(() => bridge.close());
+
+  // 场景 A：新派单写入 thinking，Orca 尚未翻 working，宽限期（15s）内轮询绝不秒杀光标
+  hub.upsert({
+    agentId: BOT_AGENT_ID,
+    name: 'WEGO',
+    boardId: 'b1',
+    batchId: 'batch-new-1',
+    itemId: 'item-1',
+    action: 'thinking',
+    ttlMs: 600_000,
+  });
+  const t0 = Date.now();
+
+  await bridge.refreshFromOrca({ force: true, now: t0 });
+  assert.equal(hub.get(BOT_AGENT_ID)?.action, 'thinking');
+  await bridge.refreshFromOrca({ force: true, now: t0 + 12_000 });
+  assert.equal(hub.get(BOT_AGENT_ID)?.action, 'thinking');
+
+  // 超过 15s 仍从未进入 working → 正常作为僵尸收尾为 done
+  await bridge.refreshFromOrca({ force: true, now: t0 + 15_500 });
+  assert.equal(hub.get(BOT_AGENT_ID)?.action, 'done');
+
+  // 场景 B：Home Chat 经历 working -> done 转交子会话间隙：第 1 拍保活，子会话进入 working 后全程续命，连续 2 拍全终态才收尾
+  hub.upsert({
+    agentId: BOT_AGENT_ID,
+    name: 'WEGO',
+    boardId: 'b1',
+    batchId: 'batch-handoff-2',
+    itemId: 'item-2',
+    action: 'thinking',
+    ttlMs: 600_000,
+  });
+  const t1 = Date.now();
+
+  mockAgents = [
+    { id: HOME_SID, state: 'working', title: 'WEGO Home', agent: 'claude' },
+    { id: CHILD_SID, state: 'idle', title: 'shop277', agent: 'claude' },
+  ];
+  await bridge.refreshFromOrca({ force: true, now: t1 + 2_000 });
+  assert.equal(hub.get(BOT_AGENT_ID)?.action, 'thinking');
+
+  // Home Chat 转交后回到 done，子会话尚未起步 → 第 1 拍不秒杀
+  mockAgents = [
+    { id: HOME_SID, state: 'done', title: 'WEGO Home', agent: 'claude' },
+    { id: CHILD_SID, state: 'idle', title: 'shop277', agent: 'claude' },
+  ];
+  await bridge.refreshFromOrca({ force: true, now: t1 + 5_000 });
+  assert.equal(hub.get(BOT_AGENT_ID)?.action, 'thinking');
+
+  // 子会话起步进入 working → 全程保活并重置防抖计数
+  mockAgents = [
+    { id: HOME_SID, state: 'done', title: 'WEGO Home', agent: 'claude' },
+    { id: CHILD_SID, state: 'working', title: 'shop277', agent: 'claude' },
+  ];
+  await bridge.refreshFromOrca({ force: true, now: t1 + 8_000 });
+  assert.equal(hub.get(BOT_AGENT_ID)?.action, 'thinking');
+
+  // 全部会话终态：第 1 拍保留，第 2 拍确认收尾为 done
+  mockAgents = [
+    { id: HOME_SID, state: 'done', title: 'WEGO Home', agent: 'claude' },
+    { id: CHILD_SID, state: 'done', title: 'shop277', agent: 'claude' },
+  ];
+  await bridge.refreshFromOrca({ force: true, now: t1 + 11_000 });
+  assert.equal(hub.get(BOT_AGENT_ID)?.action, 'thinking');
+  await bridge.refreshFromOrca({ force: true, now: t1 + 14_000 });
+  const finalSettled = hub.get(BOT_AGENT_ID);
+  assert.equal(finalSettled?.action, 'done');
+  assert.ok(finalSettled.ttlMs <= DONE_LINGER_TTL_MS);
+});
+
+test('[鉴权] Issue #312: 同 Bot 子会话可正常接单与回执并记录 executorSessionId，非 Bot 跨 sessionId 仍严格拒绝', async t => {
+  const temp = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-312-subchat-')));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  const projectDir = path.join(temp, 'project');
+  const profileDir = path.join(temp, 'profile');
+  await mkdir(path.join(projectDir, 'canvas'), { recursive: true });
+  await mkdir(profileDir, { recursive: true });
+  await writeFile(path.join(projectDir, 'canvas', 'canvas.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    groups: [{ id: 'g1', title: '首页', nav: true }],
+    scenes: [{ id: 'board-1', title: '首页', parent: 'g1', source: { kind: 'url', service: 'web', path: '/' } }],
+  }));
+  await writeFile(path.join(projectDir, 'canvas', 'annotations.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    projectId: projectIdFor(projectDir),
+    items: [
+      { id: 'note-sub-1', scene: 'board-1', route: '/', text: '优化朋友圈卡片间距', status: 'open', point: { x: 0.5, y: 0.5 } },
+    ],
+  }));
+
+  await loadChangeSheet({ projectDir, profileDir });
+  const hostAdapter = {
+    name: 'orca',
+    async listBots() {
+      return { ok: true, bots: [{ id: BOT_UUID, host: 'orca', name: 'WEGO', status: 'available', targetAddress: 'bot:WEGO' }] };
+    },
+    async sendToBot() {
+      return { ok: true, accepted: true, status: 'accepted', mode: 'enqueue', targetAddress: 'bot:WEGO', sessionId: HOME_SID, requestId: 'req-312-1' };
+    },
+  };
+  const notifyRes = await notifyChanges({
+    projectDir,
+    profileDir,
+    body: { itemIds: ['comment:note-sub-1'] },
+    hostAdapter,
+  });
+  assert.equal(notifyRes.ok, true);
+
+  // 1) 非 Bot 普通单会话跨 sessionId 仍严格拒绝
+  const singleAid = expectedOrcaAgentId(HOME_SID);
+  assert.equal(ORCA_ADAPTER_CAPABILITIES.matchBatchIdentity({
+    batch: { batchId: 'b-single', agentId: singleAid, agentLabel: 'Single' },
+    receipt: { sessionId: HOME_SID },
+    trustedCaller: { agentId: singleAid, sessionId: CHILD_SID },
+  }), null);
+
+  // 2) 同 Bot 的项目子会话（CHILD_SID !== receipt.sessionId HOME_SID）接单与回报全部成功，并落盘 executorSessionId
+  const subCaller = { agentId: BOT_AGENT_ID, sessionId: CHILD_SID };
+  const ackRes = await agentAckChanges({
+    projectDir,
+    profileDir,
+    batchId: notifyRes.batchId,
+    trustedCaller: subCaller,
+    hostAdapter,
+  });
+  assert.equal(ackRes.ok, true);
+  assert.equal(ackRes.agentId, BOT_AGENT_ID);
+  assert.equal(ackRes.status, 'acked');
+
+  const receiptAfterAck = await readDeliveryReceipt({ projectDir, profileDir, batchId: notifyRes.batchId });
+  assert.equal(receiptAfterAck?.sessionId, HOME_SID);
+  assert.equal(receiptAfterAck?.executorSessionId, CHILD_SID);
+
+  const reportRes = await agentReportChanges({
+    projectDir,
+    profileDir,
+    batchId: notifyRes.batchId,
+    trustedCaller: subCaller,
+    hostAdapter,
+    results: [{ id: 'comment:note-sub-1', revision: ackRes.items[0].revision, summary: '已优化间距' }],
+  });
+  assert.equal(reportRes.ok, true);
+  assert.deepEqual(reportRes.applied, ['comment:note-sub-1']);
 });

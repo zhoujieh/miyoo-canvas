@@ -122,8 +122,8 @@ export function createProjectAgentSessionsBridge({
   layoutGuard = null,
   notifyChangesUpdated = null,
   hasActiveClients = null,
-  syncIntervalMs = ORCA_STATE_SYNC_INTERVAL_MS,
-  orphanReconcileDelayMs = ORPHAN_RECONCILE_DELAY_MS,
+  syncIntervalMs = ORCA_STATE_SYNC_INTERVAL_MS, orphanReconcileDelayMs = ORPHAN_RECONCILE_DELAY_MS,
+  batchStartGraceMs, botHandoffConfirmCycles,
 }) {
   const effectiveDescDir = descDir ?? (projectDir ? path.join(projectDir, 'canvas') : null);
   /** @type {any} */
@@ -161,7 +161,7 @@ export function createProjectAgentSessionsBridge({
 
   const presenceSync = createAgentSessionsPresenceSync({
     effectiveDescDir, agentRegistry, hostAdapter, directManager, presenceHub, layoutGuard,
-    hasActiveClients, syncIntervalMs, orphanReconcileDelayMs,
+    hasActiveClients, syncIntervalMs, orphanReconcileDelayMs, batchStartGraceMs, botHandoffConfirmCycles,
     getCachedDoc: () => cachedDoc,
     getOrcaMeta: () => orcaMetaBySession,
     getLastOrcaSyncAt: () => lastOrcaSyncAt,
@@ -191,7 +191,7 @@ export function createProjectAgentSessionsBridge({
     });
   }
 
-  async function refreshFromOrca({ force = false } = {}) {
+  async function refreshFromOrca({ force = false, now = Date.now() } = {}) {
     if (!force && orcaRefreshInflight) return orcaRefreshInflight;
     const run = (async () => {
       await reloadDoc();
@@ -209,7 +209,7 @@ export function createProjectAgentSessionsBridge({
           const nextMeta = parseOrcaSessionsMeta(res.agents);
           changed = JSON.stringify([...prevMeta.entries()]) !== JSON.stringify([...nextMeta.entries()]);
           orcaMetaBySession = nextMeta;
-          settledPresence = presenceSync.settleFinishedOrcaPresence(prevMeta, nextMeta, { botSessionIdsByAgentId: botContext.botSessionIdsByAgentId });
+          settledPresence = presenceSync.settleFinishedOrcaPresence(prevMeta, nextMeta, { botSessionIdsByAgentId: botContext.botSessionIdsByAgentId, now });
         }
       }
       let inferredCount = 0;

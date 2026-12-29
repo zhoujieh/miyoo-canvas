@@ -254,6 +254,7 @@ export async function collectBotSessionContext({
       ? receipt.agentId
       : (receipt.host && receipt.botId ? buildBotAgentId(receipt.host, receipt.botId) : null);
     if (botAgentId && receipt.sessionId) record(botAgentId, receipt.sessionId);
+    if (botAgentId && receipt.executorSessionId) record(botAgentId, receipt.executorSessionId);
   }
   return { botSessionIds, botAgentBySessionId, botSessionIdsByAgentId };
 }

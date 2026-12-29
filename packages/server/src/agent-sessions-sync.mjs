@@ -8,6 +8,8 @@ import { normalizeOrcaSessionId } from './orca-workspace.mjs';
 import { DONE_LINGER_TTL_MS } from './presence.mjs';
 
 const ORCA_CLIENT_ACTIVE_WINDOW_MS = 15_000;
+const DEFAULT_BATCH_START_GRACE_MS = 15_000;
+const DEFAULT_BOT_HANDOFF_CONFIRM_CYCLES = 2;
 const GRACEFUL_SETTLED_ORCA_STATES = new Set(['done', 'completed', 'idle']);
 const IMMEDIATE_SETTLED_ORCA_STATES = new Set(['error', 'stopped']);
 export const ALL_SETTLED_ORCA_STATES = new Set([...GRACEFUL_SETTLED_ORCA_STATES, ...IMMEDIATE_SETTLED_ORCA_STATES]);
@@ -158,25 +160,75 @@ function removeMissingObservedSessions(observedSessionsByAgentId, agentId, missi
   if (observedSet.size === 0) observedSessionsByAgentId.delete(agentId);
 }
 
+/** @param {Map<string, any>} map @param {any[]} livePresence */
+function pruneInactiveLifecycles(map, livePresence) {
+  if (!livePresence.length) {
+    map.clear();
+    return false;
+  }
+  const activeIds = new Set(livePresence.filter(l => l?.agentId && l.action !== 'done' && l.action !== 'idle').map(l => l.agentId));
+  for (const agentId of [...map.keys()]) {
+    if (!activeIds.has(agentId)) map.delete(agentId);
+  }
+  return true;
+}
+
 /** @param {any} live @param {Set<string>} sids @param {Map<string, any>} nextMeta @param {Record<string, any>} ctx */
 function settleOneLivePresence(live, sids, nextMeta, ctx) {
-  const { presenceHub, directManager, observedSessionsByAgentId, endedAgentIds } = ctx;
+  const {
+    presenceHub,
+    directManager,
+    observedSessionsByAgentId,
+    endedAgentIds,
+    presenceLifecycleByAgentId,
+    batchStartGraceMs,
+    botHandoffConfirmCycles,
+    now,
+  } = ctx;
+  const batchKey = typeof live.batchId === 'string' && live.batchId ? live.batchId : null;
+  let lifecycle = presenceLifecycleByAgentId.get(live.agentId);
+  if (!lifecycle || lifecycle.batchKey !== batchKey) {
+    lifecycle = { batchKey, firstSeenAt: now, sawWorking: false, gracefulStreak: 0 };
+    presenceLifecycleByAgentId.set(live.agentId, lifecycle);
+  }
   const status = evaluateAgentSessionsState(sids, nextMeta, {
     directManager, gracefulStates: GRACEFUL_SETTLED_ORCA_STATES, immediateStates: IMMEDIATE_SETTLED_ORCA_STATES,
   });
-  if (status.hasActiveDirect) return false;
+  if (status.hasActiveDirect) {
+    lifecycle.sawWorking = true;
+    lifecycle.gracefulStreak = 0;
+    return false;
+  }
   if (status.hasWorking) {
+    lifecycle.sawWorking = true;
+    lifecycle.gracefulStreak = 0;
     presenceHub.touchAgent?.(live.agentId, { ttlMs: 15_000 });
     return false;
   }
-  if (status.hasUnknownActive) return false;
+  if (status.hasUnknownActive) {
+    lifecycle.gracefulStreak = 0;
+    return false;
+  }
   if (status.allImmediateOrMissing) {
+    presenceLifecycleByAgentId.delete(live.agentId);
     removeMissingObservedSessions(observedSessionsByAgentId, live.agentId, status.missingSids);
     if (!presenceHub.removeIfPresent?.(live.agentId)) return false;
     endedAgentIds.add(live.agentId);
     return true;
   }
   if (!status.hasGraceful) return false;
+  const isBot = typeof live.agentId === 'string' && live.agentId.startsWith('bot:');
+  // 启动宽限期：带 batchId 且尚未观测到任一会话进入 working 时，宽限期内严禁因旧 done/idle 秒杀光标
+  if (batchKey && !lifecycle.sawWorking && (now - lifecycle.firstSeenAt) < batchStartGraceMs) {
+    lifecycle.gracefulStreak = 0;
+    return false;
+  }
+  // Bot 转交防抖：曾观测到 working 后回到 done/idle 时，需连续多个同步周期确认全部会话均非 working
+  if (isBot && lifecycle.sawWorking && botHandoffConfirmCycles > 1) {
+    lifecycle.gracefulStreak += 1;
+    if (lifecycle.gracefulStreak < botHandoffConfirmCycles) return false;
+  }
+  presenceLifecycleByAgentId.delete(live.agentId);
   try {
     presenceHub.upsert(buildDonePresencePayload(live));
     endedAgentIds.add(live.agentId);
@@ -238,6 +290,8 @@ function createObservedSessionsTracker() {
  *   hasActiveClients: (() => boolean) | null,
  *   syncIntervalMs: number,
  *   orphanReconcileDelayMs: number,
+ *   batchStartGraceMs?: number,
+ *   botHandoffConfirmCycles?: number,
  *   getCachedDoc: () => any,
  *   getOrcaMeta: () => Map<string, any>,
  *   getLastOrcaSyncAt: () => number,
@@ -250,6 +304,8 @@ export function createAgentSessionsPresenceSync(deps) {
   const {
     effectiveDescDir, agentRegistry, hostAdapter, directManager, presenceHub, layoutGuard,
     hasActiveClients, syncIntervalMs, orphanReconcileDelayMs,
+    batchStartGraceMs = DEFAULT_BATCH_START_GRACE_MS,
+    botHandoffConfirmCycles = DEFAULT_BOT_HANDOFF_CONFIRM_CYCLES,
     getCachedDoc, getOrcaMeta, getLastOrcaSyncAt, refreshFromOrca, snapshot, broadcastAgents,
   } = deps;
 
@@ -266,6 +322,8 @@ export function createAgentSessionsPresenceSync(deps) {
   const { map: observedSessionsByAgentId, record: recordObservedSession, view: observedSessionByAgentId } = createObservedSessionsTracker();
   /** @type {Set<string>} */
   const pendingEndedAgentIds = new Set();
+  /** @type {Map<string, { batchKey: string | null, firstSeenAt: number, sawWorking: boolean, gracefulStreak: number }>} */
+  const presenceLifecycleByAgentId = new Map();
 
   /** @param {Iterable<string> | null} [extraEndedAgentIds] */
   async function reconcileOrphanBuilding(extraEndedAgentIds = null) {
@@ -361,12 +419,12 @@ export function createAgentSessionsPresenceSync(deps) {
    * 解除旧版对 `live.batchId || live.itemId || hasActiveChangeTarget` 的永久豁免死锁，根治 Bot 漏调 report 后的 60s 僵尸悬留。
    * @param {Map<string, any>} prevMeta
    * @param {Map<string, any>} nextMeta
-   * @param {{ botSessionIdsByAgentId?: Map<string, Set<string>> | null }} [opts]
+   * @param {{ botSessionIdsByAgentId?: Map<string, Set<string>> | null, now?: number }} [opts]
    */
-  function settleFinishedOrcaPresence(prevMeta, nextMeta, { botSessionIdsByAgentId = null } = {}) {
+  function settleFinishedOrcaPresence(prevMeta, nextMeta, { botSessionIdsByAgentId = null, now = Date.now() } = {}) {
     if (!presenceHub || typeof presenceHub.snapshot !== 'function' || typeof presenceHub.upsert !== 'function') return 0;
     const livePresence = presenceHub.snapshot()?.agents ?? [];
-    if (!livePresence.length) return 0;
+    if (!pruneInactiveLifecycles(presenceLifecycleByAgentId, livePresence)) return 0;
     const sidsByAgentId = buildSessionIdsByAgentMap({
       liveCandidates: agentRegistry.listRoutingCandidates(),
       sessionDoc: getCachedDoc(),
@@ -378,12 +436,13 @@ export function createAgentSessionsPresenceSync(deps) {
     let settled = 0;
     let needsOrphanReconcile = false;
     const endedAgentIds = new Set();
+    const ctx = { presenceHub, directManager, observedSessionsByAgentId, endedAgentIds, presenceLifecycleByAgentId, batchStartGraceMs, botHandoffConfirmCycles, now };
 
     for (const live of livePresence) {
       if (!live?.agentId || live.action === 'done' || live.action === 'idle') continue;
       const sids = sidsByAgentId.get(live.agentId);
       if (!sids || sids.size === 0) continue;
-      if (settleOneLivePresence(live, sids, nextMeta, { presenceHub, directManager, observedSessionsByAgentId, endedAgentIds })) {
+      if (settleOneLivePresence(live, sids, nextMeta, ctx)) {
         settled += 1;
         needsOrphanReconcile = true;
       }
@@ -485,6 +544,7 @@ export function createAgentSessionsPresenceSync(deps) {
     launchingTimers.clear();
     launchingSessions.clear();
     observedSessionByAgentId.clear();
+    presenceLifecycleByAgentId.clear();
   }
 
   return {
