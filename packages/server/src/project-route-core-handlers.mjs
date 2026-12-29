@@ -334,7 +334,7 @@ export function createCoreRouteHandlers() {
     },
 
     'static-assets': async ctx => {
-      if (ctx.request.method !== 'GET') return ROUTE_PASS_THROUGH;
+      if (ctx.request.method !== 'GET' && ctx.request.method !== 'HEAD') return ROUTE_PASS_THROUGH;
       return await serveAsset(ctx.response, ctx.rt.descDir, ctx.subpath.slice(8).split('/'), {
         send: ctx.deps.http.send,
         types: ctx.deps.http.types,

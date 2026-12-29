@@ -122,22 +122,25 @@
 }
 
 .change-sheet-popover {
+  pointer-events: auto;
+  box-sizing: border-box;
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.change-sheet-popover:not(.change-sheet-popover--embedded) {
   --change-sheet-available-inline: max(0px, calc(100vw - var(--workspace-left-width, 0px) - var(--workspace-toolbar-width, 40px) - var(--workspace-dock-width, 0px) - 2 * var(--workspace-gutter, 16px) - var(--spacing-sm, 8px)));
   position: fixed;
   right: calc(var(--workspace-gutter, 16px) + var(--workspace-toolbar-width, 40px) + var(--workspace-dock-width, 0px) + var(--spacing-sm, 8px));
   top: 50%;
   translate: 0 -50%;
   z-index: 22;
-  pointer-events: auto;
-  box-sizing: border-box;
   inline-size: min(340px, var(--change-sheet-available-inline));
   max-inline-size: var(--change-sheet-available-inline);
-  min-inline-size: 0;
   max-height: min(520px, calc(100dvh - 112px));
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  overflow-wrap: anywhere;
 }
 
 .change-sheet-popover-layer > .change-sheet-popover {
