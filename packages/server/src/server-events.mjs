@@ -3,6 +3,7 @@ import { disposeQuietly } from '@miyoo/schema/errors';
 import { createAgentRegistry } from './agents.mjs';
 import { createProjectAgentSessionsBridge } from './agent-sessions-api.mjs';
 import { createAskUserHub } from './ask-user.mjs';
+import { createComponentLibraryEventBridge } from './component-library-api.mjs';
 import { writable } from './edits.mjs';
 import { createLayoutGuard } from './layout-guard.mjs';
 import { createPresenceHub } from './presence.mjs';
@@ -18,6 +19,7 @@ export function createProjectEvents(descDir, {
   projectDir = null,
   profileDir = null,
   resolveProfileDir = null,
+  miyooHomeDir = undefined,
   layoutJournalDir = null,
   extraLayoutJournalDirs = [],
   projectId = null,
@@ -40,20 +42,14 @@ export function createProjectEvents(descDir, {
   const presenceEvent = state => 'event: presence\ndata: ' + JSON.stringify(state) + '\n\n';
   /** @param {any} state */
   const agentsEvent = state => 'event: agents\ndata: ' + JSON.stringify(state) + '\n\n';
-  /** @param {any} state */
-  const previewsEvent = state => 'event: previews\ndata: ' + JSON.stringify(state) + '\n\n';
-  /** @param {any} state */
-  const safeAreaEvent = state => 'event: safe-area-status\ndata: ' + JSON.stringify(state) + '\n\n';
-  /** @param {any} state */
-  const changesEvent = state => 'event: changes\ndata: ' + JSON.stringify(state) + '\n\n';
-  /** @param {any} state */
-  const layoutExternalEvent = state => 'event: layout-external-change\ndata: ' + JSON.stringify(state) + '\n\n';
-  /** @param {any} state */
-  const askUserEvent = state => 'event: ask-user\ndata: ' + JSON.stringify(state) + '\n\n';
-  /** @param {any} state */
-  const threadStreamEvent = state => 'event: thread-stream\ndata: ' + JSON.stringify(state) + '\n\n';
-  /** @param {any} state */
-  const requirementBoardEvent = state => 'event: requirement-board\ndata: ' + JSON.stringify(state) + '\n\n';
+  const previewsEvent = /** @param {any} s */ s => 'event: previews\ndata: ' + JSON.stringify(s) + '\n\n';
+  const safeAreaEvent = /** @param {any} s */ s => 'event: safe-area-status\ndata: ' + JSON.stringify(s) + '\n\n';
+  const changesEvent = /** @param {any} s */ s => 'event: changes\ndata: ' + JSON.stringify(s) + '\n\n';
+  const layoutExternalEvent = /** @param {any} s */ s => 'event: layout-external-change\ndata: ' + JSON.stringify(s) + '\n\n';
+  const askUserEvent = /** @param {any} s */ s => 'event: ask-user\ndata: ' + JSON.stringify(s) + '\n\n';
+  const threadStreamEvent = /** @param {any} s */ s => 'event: thread-stream\ndata: ' + JSON.stringify(s) + '\n\n';
+  const requirementBoardEvent = /** @param {any} s */ s => 'event: requirement-board\ndata: ' + JSON.stringify(s) + '\n\n';
+  const componentLibrary = createComponentLibraryEventBridge({ descDir, profileDir, resolveProfileDir, miyooHomeDir, isPublicReview, broadcast });
 
   const presence = createPresenceHub(/** @param {any} state */ state => broadcast(presenceEvent(state)));
   const askUser = createAskUserHub(/** @type {any} */ ({ broadcast: /** @param {any} state */ state => broadcast(askUserEvent(state)) }));
@@ -166,10 +162,7 @@ export function createProjectEvents(descDir, {
     layoutGuard,
     stateEngine,
     async prime() {
-      await Promise.all([
-        stateEngine.prime(),
-        isPublicReview ? Promise.resolve() : layoutGuard.prime(),
-      ]);
+      await Promise.all([stateEngine.prime(), isPublicReview ? Promise.resolve() : layoutGuard.prime(), componentLibrary.prime()]);
     },
     oversizedServices: () => [...oversized],
     /** @param {any} payload */
@@ -193,6 +186,13 @@ export function createProjectEvents(descDir, {
         ...(typeof payload.snapshotId === 'string' ? { snapshotId: payload.snapshotId } : {}),
       }));
     },
+    /** @param {any} payload */
+    emitComponentLibrary: payload => componentLibrary.emit(payload),
+    /** @param {string[]} files */
+    rebindComponentLibraryWatchers: files => componentLibrary.rebind(files),
+    getComponentLibraryFrameOrigins: () => componentLibrary.getFrameOrigins(),
+    /** @param {string} baseSources */
+    buildFrameSources: baseSources => componentLibrary.buildFrameSources(baseSources),
     /** @param {string} serviceId */
     markOversized(serviceId) {
       if (!serviceId || oversized.has(serviceId)) return;
@@ -225,6 +225,7 @@ export function createProjectEvents(descDir, {
       if (!isPublicReview) sessionsBridge.noteClientActivity?.();
     },
     close() {
+      componentLibrary.close();
       stateEngine.dispose();
       sessionsBridge.close();
       askUser.close();

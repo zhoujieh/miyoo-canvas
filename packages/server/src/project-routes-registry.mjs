@@ -290,6 +290,13 @@ export const PROJECT_ROUTE_REGISTRY = Object.freeze([
     publicPolicy: { allow: { GET: { auth: 'view' } }, mismatchStatus: 403 },
   }),
   defineProjectRoute({ id: 'requirement-board-metrics', methods: ['GET', 'PUT'], pattern: '/api/requirement-board/metrics', publicPolicy: 'deny' }),
+  defineProjectRoute({
+    id: 'component-library', methods: ['GET', 'PUT'], pattern: '/api/component-library',
+    publicPolicy: { allow: { GET: { auth: 'view' } }, mismatchStatus: 403 },
+  }),
+  defineProjectRoute({ id: 'component-library-recommend', methods: ['POST'], pattern: '/api/component-library/recommend', publicPolicy: 'deny' }),
+  defineProjectRoute({ id: 'component-library-doc', methods: ['GET'], pattern: '/api/component-library/doc', publicPolicy: 'deny' }),
+  defineProjectRoute({ id: 'component-library-asset', methods: ['GET'], pattern: '/api/component-library/asset', publicPolicy: 'deny' }),
   defineProjectRoute({ id: 'connect-proxy', methods: ['GET', 'POST', 'DELETE'], pattern: /^\/api\/boards\/([^/]+)\/connect-proxy$/, publicPolicy: 'deny' }),
   defineProjectRoute({ id: 'scenarios', methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], pattern: { basePrefix: ['/api/identities', '/api/mocks'] }, publicPolicy: 'deny' }),
 
