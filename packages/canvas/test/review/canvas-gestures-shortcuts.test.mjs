@@ -343,11 +343,13 @@ test('[业务] dispatchReviewKeydown：非输入态纯 Tab 跨按钮/画板/非�
     jsx: 'automatic',
   });
   let toggled = 0;
+  let overlaysToggled = 0;
   const actions = {
     active: true,
     mode: 'preview',
     changeMode: () => {},
     togglePanels: () => { toggled += 1; },
+    toggleOverlays: () => { overlaysToggled += 1; },
     openHelp: () => {},
     dismissExpanded: () => false,
     dismissInspector: () => false,
@@ -393,10 +395,43 @@ test('[业务] dispatchReviewKeydown：非输入态纯 Tab 跨按钮/画板/非�
   assert.equal(dispatchReviewKeydown(cmdBackslash, actions, () => false, () => false), true);
   assert.equal(cmdBackslash.defaultPrevented, true);
   assert.equal(toggled, 8);
+  assert.equal(overlaysToggled, 0);
 
-  const panelToggleRow = SHORTCUT_GROUPS.flatMap(([, items]) => items).find(item => item.label === '全屏画布');
+  const cmdDot = makeKeyEvent('.', { metaKey: true });
+  assert.equal(dispatchReviewKeydown(cmdDot, actions, () => false, () => false), true);
+  assert.equal(cmdDot.defaultPrevented, true);
+  assert.equal(toggled, 8);
+  assert.equal(overlaysToggled, 1);
+
+  const ctrlDot = makeKeyEvent('.', { ctrlKey: true });
+  assert.equal(dispatchReviewKeydown(ctrlDot, actions, () => false, () => false), true);
+  assert.equal(ctrlDot.defaultPrevented, true);
+  assert.equal(toggled, 8);
+  assert.equal(overlaysToggled, 2);
+
+  const flatShortcuts = SHORTCUT_GROUPS.flatMap(([, items]) => items);
+  const panelToggleRow = flatShortcuts.find(item => item.label === '全屏画布');
+  const overlayToggleRow = flatShortcuts.find(item => item.label === '隐藏/显示连线与气泡');
   assert.ok(panelToggleRow);
+  assert.ok(overlayToggleRow);
   assert.doesNotMatch(panelToggleRow.hint, /画布空白处/);
+  assert.match(panelToggleRow.hint, /保留连线与气泡/);
+  assert.match(overlayToggleRow.hint, /眼睛按钮/);
+
+  const { dispatchBridgeShortcut } = await loadBundledModule('src/workspace/panel-toggles-model.mjs');
+  const bridgeCalls = [];
+  const bridgeHandlers = {
+    canvasActive: true,
+    mode: 'preview',
+    togglePanels: () => { bridgeCalls.push('panels'); return true; },
+    toggleOverlays: () => { bridgeCalls.push('overlays'); return true; },
+    restoreCanvas: () => false,
+    escapeInspector: () => false,
+    changeMode: () => {},
+  };
+  assert.equal(dispatchBridgeShortcut('toggle-panels', undefined, bridgeHandlers), true);
+  assert.equal(dispatchBridgeShortcut('toggle-overlays', undefined, bridgeHandlers), true);
+  assert.deepEqual(bridgeCalls, ['panels', 'overlays']);
 });
 
 test('[业务] #130L Figma 原生 Z 键框选放大：不与 Cmd/Ctrl+Z 冲突、双退出手感、框选/单击缩放计算与 iframe 透传隔离', async () => {

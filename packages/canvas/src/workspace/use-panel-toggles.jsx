@@ -130,17 +130,13 @@ export function usePanelToggles({
 
   function togglePanels() {
     if (drawerLayout) return toggleScenePanel();
-    if (commandBus?.dispatch(WORKSPACE_COMMANDS.TOGGLE_CANVAS_FULLSCREEN)) {
-      return true;
-    }
-    setTemporaryScenes(false);
-    dispatchVisibility(resolveOverlayVisibilityAction({ temporaryScenes, drawerLayout: false }));
-    return true;
+    return Boolean(commandBus?.dispatch(WORKSPACE_COMMANDS.TOGGLE_CANVAS_FULLSCREEN));
   }
 
   function toggleOverlays() {
     if (!drawerLayout) setTemporaryScenes(false);
     dispatchVisibility(resolveOverlayVisibilityAction({ temporaryScenes, drawerLayout }));
+    return true;
   }
 
   function closeInspector() {
@@ -219,6 +215,7 @@ export function usePanelToggles({
       canvasActive,
       mode: state?.mode ?? 'preview',
       togglePanels,
+      toggleOverlays,
       restoreCanvas,
       dismissExpanded: () => Boolean(commandBus?.dispatch(WORKSPACE_COMMANDS.ESCAPE_DISMISS_EXPANDED)),
       escapeInspector,

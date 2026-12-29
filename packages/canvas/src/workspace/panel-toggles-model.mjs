@@ -106,6 +106,7 @@ export function resolveCanvasRestoreTarget({
  *   canvasActive: boolean,
  *   mode: string,
  *   togglePanels: () => any,
+ *   toggleOverlays?: () => any,
  *   restoreCanvas: (redo?: boolean) => any,
  *   dismissExpanded?: () => any,
  *   escapeInspector: () => any,
@@ -116,6 +117,7 @@ export function dispatchBridgeShortcut(key, redo, {
   canvasActive,
   mode,
   togglePanels,
+  toggleOverlays,
   restoreCanvas,
   dismissExpanded,
   escapeInspector,
@@ -123,6 +125,7 @@ export function dispatchBridgeShortcut(key, redo, {
 }) {
   if (!canvasActive) return false;
   if (key === 'toggle-panels') return togglePanels();
+  if (key === 'toggle-overlays') return Boolean(toggleOverlays?.());
   if (key === 'undo-style') return restoreCanvas(redo);
   if (key === 'escape' && dismissExpanded?.()) return true;
   if (key === 'escape') return escapeInspector();

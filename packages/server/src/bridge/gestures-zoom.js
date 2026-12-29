@@ -267,10 +267,10 @@ export function installGesturesAndKeys(env, state, { block, signal, getNestedFra
    */
   function forwardCanvasKey(event, sendSignal) {
     if (!state.canvas || !channel || event.isComposing || event.defaultPrevented) return;
-    if (event.isTrusted && !event.repeat && event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey &&
+    if (event.isTrusted && !event.repeat && event.metaKey !== event.ctrlKey && !event.altKey && !event.shiftKey &&
         event.key === '.' && !document.querySelector('dialog[open]')) {
       if (document.documentElement.matches(':hover')) block(event);
-      sendSignal(BRIDGE_PAGE_TYPES.SHORTCUT, { key: 'toggle-panels' });
+      sendSignal(BRIDGE_PAGE_TYPES.SHORTCUT, { key: 'toggle-overlays' });
       return;
     }
     if (event.composedPath().includes(state.host)) return;

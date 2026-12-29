@@ -239,7 +239,7 @@ function Workspace({
   }), [changeSheet, review, styles, bridges]);
 
   useReviewShortcuts(/** @type {any} */ ({
-    active: canvasActive, mode, changeMode, togglePanels, openHelp,
+    active: canvasActive, mode, changeMode, togglePanels, toggleOverlays, openHelp,
     canEditCanvas: capabilities.canEditCanvas, canWriteAnnotation: capabilities.canWriteAnnotation,
     canManageScenarios: capabilities.canManageScenarios, dismissInspector: escapeInspector,
     dismissExpanded: () => commandBus.dispatch(WORKSPACE_COMMANDS.ESCAPE_DISMISS_EXPANDED),
