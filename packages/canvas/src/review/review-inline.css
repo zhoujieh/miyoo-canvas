@@ -402,16 +402,24 @@ html[data-input-modality="keyboard"] .canvas-inline-stage .canvas-inline-surface
 }
 
 .comment-entry-body-button {
+  display: flex;
   align-items: flex-start;
+  inline-size: 100%;
   gap: var(--spacing-xs);
   height: auto;
   min-block-size: var(--list-row-compact-height);
+  border: 0;
   padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
   white-space: normal;
   text-align: start;
 }
 
-.comment-entry-body-button:hover {
+.comment-entry-body-button:hover,
+.comment-entry-body-button:active {
   background: transparent;
 }
 

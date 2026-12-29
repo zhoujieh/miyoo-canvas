@@ -62,7 +62,7 @@ export function CommentEntryCard(/** @type {any} */ {
         )}
       </div>
       {onBodyClick ? (
-        <button type="button" className="ui-list-row comment-entry-body-button" onClick={onBodyClick} aria-current={selected || undefined}>
+        <button type="button" className="comment-entry-body-button" onClick={onBodyClick} aria-current={selected || undefined}>
           <div className="comment-entry-body">{body}</div>
         </button>
       ) : (

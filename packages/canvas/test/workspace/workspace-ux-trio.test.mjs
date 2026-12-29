@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { distCssDeclarations, distCssHasRule } from '../helpers/dist-css-contract.mjs';
+import { distCssDeclarations, distCssHasRule, loadDistCss } from '../helpers/dist-css-contract.mjs';
 import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 import { deriveUnifiedAvatarPins } from '../../src/review/unified-avatar-pin-model.mjs';
 
@@ -143,4 +143,62 @@ test('[业务] #271 孤儿僵尸项不派生空白头像钉，ChangeItemActionRo
   assert.ok(verifiableHtml.includes('companion-verify-item'));
   assert.ok(verifiableHtml.includes('ui-card csc-change-row'), 'ChangeItemActionRow 须使用标准 Card');
   assert.ok(verifiableHtml.includes('ui-button'), 'ChangeItemActionRow 须使用标准 Button');
+});
+
+test('[业务] 修改单正文按钮不挂载 ui-list-row 且 hover/active 无多余背景色块', async () => {
+  const { CommentEntryCard } = await loadBundledModule('src/review/comment-components.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const html = renderToStaticMarkup(React.createElement(CommentEntryCard, {
+    authorName: 'Jee',
+    onBodyClick: () => {},
+    body: React.createElement('span', null, '修改按钮间距'),
+  }));
+  const btnMatch = html.match(/<button[^>]*comment-entry-body-button[^>]*>/);
+  assert.ok(btnMatch, '应当渲染 .comment-entry-body-button');
+  assert.doesNotMatch(btnMatch[0], /\bui-list-row\b/, '正文定位按钮不得挂载 ui-list-row 类');
+
+  const baseDecls = distCssDeclarations('.comment-entry-body-button');
+  assert.equal(baseDecls.get('display'), 'flex');
+  assert.equal(baseDecls.get('inline-size'), '100%');
+  assert.equal(baseDecls.get('background'), 'transparent');
+  assert.equal(baseDecls.get('border'), '0');
+  assert.equal(baseDecls.get('padding'), '0');
+
+  assert.equal(distCssDeclarations('.comment-entry-body-button:hover').get('background'), 'transparent');
+  assert.equal(distCssDeclarations('.comment-entry-body-button:active').get('background'), 'transparent');
+});
+
+test('[业务] 组件库宽屏居中限宽并按容器宽度切换 3 列 / 4 列网格', () => {
+  const headerInner = distCssDeclarations('.comp-lib-header-inner');
+  assert.equal(headerInner.get('max-inline-size'), '1160px');
+  assert.equal(headerInner.get('margin-inline'), 'auto');
+
+  const stack = distCssDeclarations('.comp-lib-stack');
+  assert.equal(stack.get('max-inline-size'), '1160px');
+  assert.equal(stack.get('margin-inline'), 'auto');
+
+  const detail = distCssDeclarations('.comp-lib-detail');
+  assert.equal(detail.get('max-inline-size'), '920px');
+  assert.equal(detail.get('margin-inline'), 'auto');
+
+  const css = loadDistCss();
+  assert.match(css, /@container\s+comp-lib\s*\(\s*min-width:\s*860px\s*\)\s*\{[^}]*\.comp-lib-grid\{[^}]*repeat\(3,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(css, /@container\s+comp-lib\s*\(\s*min-width:\s*1160px\s*\)\s*\{[^}]*\.comp-lib-grid\{[^}]*repeat\(4,\s*minmax\(0,\s*1fr\)\)/);
+});
+
+test('[业务] 内嵌修改单开启容器查询并在宽屏居中限宽列表与底部发送栏', () => {
+  const embedded = distCssDeclarations('.change-sheet-popover--embedded');
+  assert.equal(embedded.get('container-type'), 'inline-size');
+  assert.equal(embedded.get('container-name'), 'change-sheet');
+
+  const css = loadDistCss();
+  const blockMatch = css.match(/@container\s+change-sheet\s*\(\s*min-width:\s*720px\s*\)\s*\{([\s\S]*?\}\})/);
+  assert.ok(blockMatch, 'workspace.css 必须包含 @container change-sheet (min-width: 720px)');
+  const block = blockMatch[1];
+  assert.match(block, /\.change-sheet-header--embedded[\s\S]*\.change-sheet-extra-inner[\s\S]*\.change-sheet-scroll-inner/);
+  assert.match(block, /max-inline-size:calc\(760px \+ 2 \* var\(--spacing-xl\)\)/);
+  assert.match(block, /\.change-sheet-footer>\.change-sheet-dispatch-bar/);
+  assert.match(block, /max-inline-size:760px/);
 });
