@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { readFileSync } from 'node:fs';
+import { distCssDeclarations, distCssHasRule } from '../helpers/dist-css-contract.mjs';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -406,11 +406,11 @@ test('非模态修改单浮层与左下角合体胶囊按状态机渲染各阶�
 
 test('返修 #5/#8/#9/#10：修改意图默认折叠且样式卡统一复用极简列表风格与 hover 浮现操作', async () => {
   const { UnifiedChangeSheet } = await loadBundledModule('src/inspector/unified-change-sheet.jsx');
-  const css = readFileSync(path.join(canvasRoot, 'src/inspector/unified-change-sheet.css'), 'utf8');
-  const reviewCss = readFileSync(new URL('../../src/review/review-inline.css', import.meta.url), 'utf8');
-  assert.match(css, /\.change-sheet-footer-actions\s*\{[^}]*flex-direction:\s*row/);
-  assert.match(reviewCss, /\.comment-entry-actions--hover\s*\{[^}]*opacity:\s*0;[^}]*pointer-events:\s*none/);
-  assert.match(reviewCss, /\.comment-entry-card:is\(:hover,\s*:focus-within,\s*\[data-actions-open="true"\]\)\s+\.comment-entry-actions--hover\s*\{[^}]*opacity:\s*1;[^}]*pointer-events:\s*auto/);
+  assert.equal(distCssDeclarations('.change-sheet-footer-actions').get('flex-direction'), 'row');
+  const hoverActions = distCssDeclarations('.comment-entry-actions--hover');
+  assert.equal(hoverActions.get('opacity'), '0');
+  assert.equal(hoverActions.get('pointer-events'), 'none');
+  assert.ok(distCssHasRule(/\.comment-entry-card:is\(:hover,:focus-within,\[data-actions-open=true\]\)\s+\.comment-entry-actions--hover/, /opacity:1;pointer-events:auto/));
 
   // 属性项复用评论卡片且简化展示，不堆砌「补充修改意图」与结果摘要
   const simplifiedHtml = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, {
@@ -497,8 +497,7 @@ test('#71 合并头部（仅待办/历史 + 右侧 Agent 与关闭）与面板/�
   assert.match(html, /data-motion-collapse=""/);
   assert.match(html, /class="change-sheet-scroll-inner"/);
 
-  const motionCss = readFileSync(new URL('../../src/ui/motion/motion.css', import.meta.url), 'utf8');
-  assert.match(motionCss, /\[data-motion-presence="sheet"\][\s\S]*transform-origin:\s*right center/);
+  assert.equal(distCssDeclarations('[data-motion-presence="sheet"]').get('transform-origin'), 'right center');
 
   // #133：修改单不保留复制连接提示词引导、无直接发 Agent 评论入口；条目删除与完成按钮在 change-sheet-row 中承载
   const { ChangeItemRow } = await loadBundledModule('src/inspector/change-sheet-row.jsx');

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { loadDistCss } from '../helpers/dist-css-contract.mjs';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
@@ -768,8 +768,7 @@ test('[业务] voice-comment-ui：VoiceReplyBar 仅在 summarizing 渲染极光�
   );
   assert.doesNotMatch(summarizingPinHtml, /data-testid="voice-pin-aurora"/);
 
-  const css = await readFile(new URL('../../src/ui/voice-pill.css', import.meta.url), 'utf8');
-  assert.equal(css.includes('--colors-accent'), false);
+  assert.equal(loadDistCss().includes('--colors-accent'), false);
 });
 
 

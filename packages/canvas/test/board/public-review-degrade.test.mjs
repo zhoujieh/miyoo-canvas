@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { distCssDeclarations, distCssHasRule } from '../helpers/dist-css-contract.mjs';
 import { canCaptureLiveSnapshot, resolveSnapshotFetchPlan } from '../../src/board/board-status.mjs';
 import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 
@@ -130,13 +130,24 @@ test('[鉴权] board-status：public-review 放开客户端活页截图，同时
 });
 
 test('[业务] DeviceFrame：5 层容器按内容加载态与透明底属性去白底（#215）', async () => {
-  const workspaceCss = readFileSync(new URL('../../src/workspace.css', import.meta.url), 'utf8');
-  const motionCss = readFileSync(new URL('../../src/ui/motion/motion.css', import.meta.url), 'utf8');
-
-  assert.match(workspaceCss, /\.board-surface:has\(>\s*\.device-screen\[data-board-theme="dark"\]\)\s*\{\s*background:\s*var\(--colors-device-dark\);\s*\}/);
-  assert.match(workspaceCss, /:is\(\.board-surface,\s*\.device-screen,\s*\.device-content,\s*\.device-stack-layer\):has\([\s\S]*\[data-content-state="snapshot"\][\s\S]*\[data-content-state="poster"\][\s\S]*\.board-live-frame\[data-frame-ready="true"\]:not\(\[data-transparent-bg="true"\]\)[\s\S]*\)\s*\{\s*background:\s*transparent;\s*\}/);
-  assert.match(motionCss, /\.device-screen\[data-board-theme="dark"\]\s+\.ui-board-content-cover\s*\{\s*background:\s*var\(--colors-device-dark\);\s*\}/);
-  assert.match(motionCss, /\.device-screen\[data-board-theme="dark"\]\s+\.ui-board-content-cover:has\(>\s*\[data-content-state="snapshot"\]\)\s*\{\s*background:\s*transparent;\s*\}/);
+  assert.equal(
+    distCssDeclarations('.board-surface:has(> .device-screen[data-board-theme="dark"])').get('background'),
+    'var(--colors-device-dark)',
+  );
+  assert.ok(
+    distCssHasRule(
+      /:is\(\.board-surface,\.device-screen,\.device-content,\.device-stack-layer\):has\([\s\S]*data-content-state=snapshot[\s\S]*data-content-state=poster[\s\S]*\.board-live-frame\[data-frame-ready=true\]:not\(\[data-transparent-bg=true\]\)/,
+      /background:\s*transparent/,
+    ),
+  );
+  assert.equal(
+    distCssDeclarations('.device-screen[data-board-theme="dark"] .ui-board-content-cover').get('background'),
+    'var(--colors-device-dark)',
+  );
+  assert.equal(
+    distCssDeclarations('.device-screen[data-board-theme="dark"] .ui-board-content-cover:has(> [data-content-state="snapshot"])').get('background'),
+    'transparent',
+  );
 
   const { LiveFrame } = await loadBundledModule('src/board/board-bridge.jsx', {
     shimReactDom: true,

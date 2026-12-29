@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { distCssDeclarations, distCssHasRule, loadDistCss } from '../helpers/dist-css-contract.mjs';
 import { canvasRoot, loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 
 function makeNode({ tag = 'div', role = '', isContentEditable, matchesList = [], parent = null } = {}) {
@@ -174,11 +173,9 @@ test('ShortcutGuide 采用四组精简排版、键帽与 Tooltip 补充说明，
   assert.doesNotMatch(markup, /回到选择 \/ 交互常态/);
   assert.doesNotMatch(markup, /回到预览/);
 
-  const shellCss = readFileSync(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
-  const motionCss = readFileSync(path.join(canvasRoot, 'src/ui/motion/motion.css'), 'utf8');
-  assert.match(shellCss, /dialog\.ui-shortcut-guide\s*\{[^}]*margin:\s*auto auto var\(--spacing-lg\)/, '快捷键弹窗停靠视口底部居中');
-  assert.match(shellCss, /\.ui-shortcut-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/, '桌面端双列紧凑分组排版');
-  assert.match(motionCss, /dialog\.ui-dialog\.ui-shortcut-guide\s*\{[^}]*--motion-from:\s*translateY\(/, '快捷键弹窗从底部平滑上浮');
+  assert.ok(distCssHasRule(/dialog\.ui-shortcut-guide\b/, /margin:auto auto var\(--spacing-lg\)/), '快捷键弹窗停靠视口底部居中');
+  assert.ok(distCssHasRule(/\.ui-shortcut-grid\b/, /grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/), '桌面端双列紧凑分组排版');
+  assert.ok(distCssHasRule(/dialog\.ui-dialog\.ui-shortcut-guide\b/, /--motion-from:\s*translateY\(/), '快捷键弹窗从底部平滑上浮');
 });
 
 test('subscribeAllBridgeInspections 自动跟踪所有已挂载画板并忽略未就绪帧', async () => {
@@ -257,12 +254,12 @@ test('N7：sanitizeCanvasZoomMessage 对非有限 dx/dy 归零并夹紧 factor �
 });
 
 test('#137 V 模式下画布默认保持箭头光标，仅按住空格平移时切换抓手并阻止 ReactFlow 面板覆盖', () => {
-  const workspaceCss = readFileSync(new URL('../../src/workspace.css', import.meta.url), 'utf8');
-  assert.match(workspaceCss, /\.canvas-plane\s*\{[^}]*cursor:\s*default\s*;/);
-  assert.doesNotMatch(workspaceCss, /(?:^|\n)\.canvas-plane:active\s*\{\s*cursor:\s*grabbing;/);
-  assert.match(workspaceCss, /\.flow-viewport\s+\.react-flow__pane,\s*\.flow-viewport\s+\.react-flow__pane\.draggable\s*\{\s*cursor:\s*inherit;\s*\}/);
-  assert.match(workspaceCss, /\.canvas-plane\[data-space-pan\]\s*\{\s*cursor:\s*grab;\s*\}/);
-  assert.match(workspaceCss, /\.canvas-plane\[data-space-pan\]:active\s*\{\s*cursor:\s*grabbing;\s*\}/);
+  assert.equal(distCssDeclarations('.canvas-plane').get('cursor'), 'default');
+  assert.doesNotMatch(loadDistCss(), /\.canvas-plane:active\{cursor:grabbing/);
+  assert.equal(distCssDeclarations('.flow-viewport .react-flow__pane').get('cursor'), 'inherit');
+  assert.equal(distCssDeclarations('.flow-viewport .react-flow__pane.draggable').get('cursor'), 'inherit');
+  assert.equal(distCssDeclarations('.canvas-plane[data-space-pan]').get('cursor'), 'grab');
+  assert.equal(distCssDeclarations('.canvas-plane[data-space-pan]:active').get('cursor'), 'grabbing');
 });
 
 test('画布缩放范围放宽至 2% ~ 500%', async () => {
@@ -334,10 +331,9 @@ test('#156-3 ShortcutGuide 具备平滑退场动效并尊重 prefers-reduced-mot
   assert.equal(openKey, closeKey, 'ShortcutGuide 开关切换不得更改根节点 key');
   hook.unmount();
 
-  const motionCss = readFileSync(new URL('../../src/ui/motion/motion.css', import.meta.url), 'utf8');
-  assert.match(motionCss, /dialog\.ui-dialog\.ui-shortcut-guide\[data-state="closing"\][\s\S]*transition:\s*opacity var\(--motion-exit\) var\(--ease-in\)/);
-  assert.match(motionCss, /dialog\.ui-dialog\.ui-shortcut-guide\[data-state="closing"\]::backdrop[\s\S]*opacity:\s*0/);
-  assert.match(motionCss, /@media \(prefers-reduced-motion: reduce\)[\s\S]*dialog\.ui-dialog\.ui-shortcut-guide\[data-state="closing"\][\s\S]*transform:\s*none/);
+  assert.ok(distCssHasRule(/dialog\.ui-dialog\.ui-shortcut-guide\[data-state=closing\]/, /transition:opacity var\(--motion-exit\) var\(--ease-in\)/));
+  assert.equal(distCssDeclarations('dialog.ui-dialog.ui-shortcut-guide[data-state="closing"]::backdrop').get('opacity'), '0');
+  assert.match(loadDistCss(), /@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)[\s\S]*dialog\.ui-dialog\.ui-shortcut-guide\[data-state=closing\][\s\S]*transform:none/);
   assert.doesNotMatch(openMarkup, /style="opacity:/, '快捷键弹窗内部不再叠加 opacity 动画壳');
 });
 
@@ -502,12 +498,10 @@ test('[业务] #130L Figma 原生 Z 键框选放大：不与 Cmd/Ctrl+Z 冲突�
   assert.ok(Math.abs((205 - tinyBoxCam.y) * tinyBoxCam.s - 400) < 1e-6);
 
   // 5) CSS 光标/iframe 遮蔽、选框样式与 bridge 快捷键真实事件转发
-  const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');
-  const shellCss = readFileSync(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
-  assert.match(workspaceCss, /\.canvas-plane\[data-mode="zoom"\]:not\(\[data-space-pan\]\)\s*\{[^}]*cursor:\s*zoom-in/);
-  assert.match(workspaceCss, /\.canvas-plane\[data-mode="zoom"\]\[data-zoom-out\]:not\(\[data-space-pan\]\)\s*\{[^}]*cursor:\s*zoom-out/);
-  assert.match(workspaceCss, /\.canvas-plane\[data-mode="zoom"\][\s\S]*\.board-live-frame[\s\S]*pointer-events:\s*none/);
-  assert.match(shellCss, /\.canvas-zoom-box\s*\{[^}]*box-shadow:\s*inset 0 0 0 1\.5px/);
+  assert.equal(distCssDeclarations('.canvas-plane[data-mode="zoom"]:not([data-space-pan])').get('cursor'), 'zoom-in');
+  assert.equal(distCssDeclarations('.canvas-plane[data-mode="zoom"][data-zoom-out]:not([data-space-pan])').get('cursor'), 'zoom-out');
+  assert.ok(distCssHasRule(/\.canvas-plane\[data-mode=zoom\].*\.board-live-frame/, /pointer-events:none/));
+  assert.match(distCssDeclarations('.canvas-zoom-box').get('box-shadow') ?? '', /inset 0 0 0 1\.5px/);
 
   const { installGesturesAndKeys } = await import('../../../server/src/bridge/gestures-zoom.js');
   const { createMessagingModule } = await import('../../../server/src/bridge/messaging.js');

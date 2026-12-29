@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   BOARD_TITLE_HIDE_ZOOM,
@@ -9,6 +8,7 @@ import {
   defaultInspectorGroups,
   shouldHideBoardTitles,
 } from '../../src/ui/panel-state.mjs';
+import { distCssDeclarations, loadDistCss } from '../helpers/dist-css-contract.mjs';
 
 test('密度在 60% 和 150% 边界切换', () => {
   assert.deepEqual([0.35, 0.599, 0.6, 1.5, 1.501].map(canvasDensity),
@@ -21,12 +21,15 @@ test('画板标题与连接线在缩放低于 25% 时隐藏，Section 标题不�
     [0.1, 0.249, 0.25, 0.251, 1, Number.NaN, undefined].map(shouldHideBoardTitles),
     [true, true, false, false, false, false, false],
   );
-  const workspaceCss = readFileSync(new URL('../../src/workspace.css', import.meta.url), 'utf8');
-  assert.match(
-    workspaceCss,
-    /\.canvas-plane\[data-board-titles-hidden\]\s+\.board-heading,\s*\.canvas-plane\[data-board-titles-hidden\]\s+\.board-title-actions,\s*\.canvas-plane\[data-board-titles-hidden\]\s+\.react-flow__edges,\s*\.canvas-plane\[data-board-titles-hidden\]\s+\.flow-link-leads\s*\{\s*display:\s*none;\s*\}/,
-  );
-  assert.doesNotMatch(workspaceCss, /\[data-board-titles-hidden\][^{]*\.section-heading/);
+  for (const sel of [
+    '.canvas-plane[data-board-titles-hidden] .board-heading',
+    '.canvas-plane[data-board-titles-hidden] .board-title-actions',
+    '.canvas-plane[data-board-titles-hidden] .react-flow__edges',
+    '.canvas-plane[data-board-titles-hidden] .flow-link-leads',
+  ]) {
+    assert.equal(distCssDeclarations(sel).get('display'), 'none');
+  }
+  assert.doesNotMatch(loadDistCss(), /\[data-board-titles-hidden\][^{]*\.section-heading/);
 });
 
 test('折叠状态按键独立保存，坏数据沿用默认值', () => {

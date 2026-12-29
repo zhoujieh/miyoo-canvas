@@ -5,11 +5,9 @@
   padding-inline-end: var(--spacing-md);
   padding-block-end: var(--spacing-md);
 }
-
 .workspace-scene-heading .ui-panel-title {
   font: var(--typography-title);
 }
-
 /* 极简左侧场景菜单样式与动效（对齐 Astryx SideNav / shell-side-nav 两条纵线与满宽行规范） */
 .bm-nav {
   --bm-ink: var(--colors-text);
@@ -30,13 +28,11 @@
   font: var(--typography-body);
   color: var(--bm-ink);
 }
-
 .bm-section {
   position: relative;
   display: flex;
   flex-direction: column;
 }
-
 .bm-section-head {
   position: relative;
   display: flex;
@@ -49,41 +45,32 @@
   height: var(--bm-row);
   padding: 0 var(--spacing-2);
   border: 0;
-  border-radius: var(--rounded-hover-panel-item);
   background: transparent;
   color: var(--bm-muted);
   font: var(--typography-label);
   text-align: start;
-  transition: color 200ms ease;
 }
-
 .bm-section-head::before {
   content: "";
   position: absolute;
   inset: 0;
-  border-radius: var(--rounded-hover-panel-item);
   background: var(--bm-ink);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 150ms ease;
 }
-
 .bm-section-head:hover::before {
   opacity: 0.055;
 }
-
 .bm-section-head:hover,
 .bm-section[data-open="true"] .bm-section-head,
 .bm-section[data-has-active="true"] .bm-section-head,
 .bm-section[data-has-working="true"] .bm-section-head {
   color: var(--bm-ink);
 }
-
 html[data-input-modality="keyboard"] .bm-section-head:focus-visible,
 html[data-input-modality="keyboard"] .bm-section-toggle:focus-visible {
   outline: none;
 }
-
 .bm-section-icon-slot {
   position: relative;
   z-index: 2;
@@ -95,13 +82,11 @@ html[data-input-modality="keyboard"] .bm-section-toggle:focus-visible {
   block-size: 16px;
   color: var(--colors-text-secondary);
 }
-
 .bm-section-head:hover .bm-section-icon-slot,
 .bm-section[data-open="true"] .bm-section-icon-slot,
 .bm-section[data-has-active="true"] .bm-section-icon-slot {
   color: inherit;
 }
-
 .bm-section-icon-slot .scene-nav-icon-trigger,
 .bm-item-icon-slot .scene-nav-icon-trigger {
   position: relative;
@@ -112,14 +97,12 @@ html[data-input-modality="keyboard"] .bm-section-toggle:focus-visible {
   padding: 0;
   color: inherit;
 }
-
 .bm-section-icon-slot .scene-nav-icon-trigger::after,
 .bm-item-icon-slot .scene-nav-icon-trigger::after {
   content: "";
   position: absolute;
   inset: -4px;
 }
-
 .bm-section-toggle {
   position: relative;
   z-index: 1;
@@ -137,7 +120,6 @@ html[data-input-modality="keyboard"] .bm-section-toggle:focus-visible {
   text-align: start;
   cursor: pointer;
 }
-
 .bm-section-title {
   position: relative;
   z-index: 1;
@@ -148,7 +130,6 @@ html[data-input-modality="keyboard"] .bm-section-toggle:focus-visible {
   text-overflow: ellipsis;
   font: inherit;
 }
-
 .bm-chevron {
   position: relative;
   z-index: 1;
@@ -160,32 +141,24 @@ html[data-input-modality="keyboard"] .bm-section-toggle:focus-visible {
   block-size: 16px;
   margin-inline-start: auto;
   color: var(--colors-text-tertiary);
-  transition: transform 180ms var(--bm-ease), color 180ms ease;
 }
-
 .bm-section-head:hover .bm-chevron {
   color: var(--colors-text-secondary);
 }
-
 .bm-section[data-open="true"] .bm-section-head .bm-chevron {
   transform: rotate(90deg);
 }
-
 .bm-fold {
   display: grid;
   grid-template-rows: 0fr;
-  transition: grid-template-rows var(--bm-fold) var(--bm-ease);
 }
-
 .bm-section[data-open="true"] .bm-fold {
   grid-template-rows: 1fr;
 }
-
 .bm-fold-inner {
   min-height: 0;
   overflow: hidden;
 }
-
 .bm-body {
   position: relative;
   box-sizing: border-box;
@@ -193,27 +166,22 @@ html[data-input-modality="keyboard"] .bm-section-toggle:focus-visible {
   flex-direction: column;
   gap: var(--spacing-xxs);
 }
-
 .bm-body--flat .bm-item-row,
 .bm-item-row--flat {
   padding-inline: var(--spacing-2);
 }
-
 .bm-hover-pill {
   position: absolute;
   top: 0;
   left: 0;
   z-index: 0;
-  border-radius: var(--rounded-hover-panel-item);
   background: color-mix(in srgb, var(--bm-ink) 5.5%, transparent);
   pointer-events: none;
   will-change: transform;
 }
-
 .bm-nav[data-has-pill="true"] .bm-item-row:not([data-active="true"]):hover::before {
   opacity: 0;
 }
-
 /* 二级场景行：对齐 Astryx SideNavItem 满宽行规范（悬停/选中底色左右齐平，缩进置于行内 padding 且文字直齐一级分组名） */
 .bm-item-row {
   position: relative;
@@ -229,49 +197,37 @@ html[data-input-modality="keyboard"] .bm-section-toggle:focus-visible {
   padding-block: 0;
   padding-inline-start: calc(var(--spacing-2) + var(--spacing-6));
   padding-inline-end: var(--spacing-2);
-  border-radius: var(--rounded-hover-panel-item);
   color: var(--bm-ink);
-  transition: color 200ms ease;
 }
-
 .bm-item-row::before {
   content: "";
   position: absolute;
   inset: 0;
-  border-radius: var(--rounded-hover-panel-item);
   background: var(--bm-ink);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 150ms ease;
 }
-
 .bm-item-row:hover::before {
   opacity: 0.055;
 }
-
 .bm-item-row:hover {
   color: var(--bm-ink);
 }
-
 .bm-item-row[data-active="true"]::before {
   opacity: 0.095;
 }
-
 .bm-item-row[data-active="true"] {
   font-weight: var(--font-weight-medium);
   color: var(--bm-accent);
 }
-
 .bm-item-row[data-scene-reorderable] {
   user-select: none;
   -webkit-touch-callout: none;
 }
-
 .bm-item-row[data-scene-dragging] {
   opacity: 0;
   pointer-events: none;
 }
-
 /* 拖拽浮层：挂载于 document.body，与原菜单行视觉完全一致（零阴影、零边框、零额外底色） */
 .bm-drag-overlay {
   --bm-ink: var(--colors-text);
@@ -285,7 +241,6 @@ html[data-input-modality="keyboard"] .bm-section-toggle:focus-visible {
   pointer-events: none;
   cursor: grabbing;
 }
-
 .bm-item-icon-slot {
   position: relative;
   z-index: 2;
@@ -297,12 +252,10 @@ html[data-input-modality="keyboard"] .bm-section-toggle:focus-visible {
   block-size: 16px;
   color: var(--colors-text-secondary);
 }
-
 .bm-item-row[data-active="true"] .bm-item-icon-slot,
 .bm-item-row:hover .bm-item-icon-slot {
   color: inherit;
 }
-
 .bm-item {
   position: relative;
   z-index: 1;
@@ -314,7 +267,6 @@ html[data-input-modality="keyboard"] .bm-section-toggle:focus-visible {
   block-size: 100%;
   padding: 0;
   border: 0;
-  border-radius: var(--rounded-hover-panel-item);
   background: transparent;
   color: inherit;
   font: var(--typography-body);
@@ -322,12 +274,10 @@ html[data-input-modality="keyboard"] .bm-section-toggle:focus-visible {
   text-align: start;
   cursor: pointer;
 }
-
 html[data-input-modality="keyboard"] .bm-item:focus-visible,
 html[data-input-modality="keyboard"] .bm-item-icon-slot .scene-nav-icon-trigger:focus-visible {
   outline: none;
 }
-
 .bm-item-label {
   flex: 1;
   min-inline-size: 0;
@@ -335,7 +285,6 @@ html[data-input-modality="keyboard"] .bm-item-icon-slot .scene-nav-icon-trigger:
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-
 :is(.bm-item-row, .bm-section-head) .bm-inline-input {
   position: relative;
   z-index: 1;
@@ -346,7 +295,6 @@ html[data-input-modality="keyboard"] .bm-item-icon-slot .scene-nav-icon-trigger:
   padding: 0;
   border: 0;
   outline: none;
-  box-shadow: none;
   background: transparent;
   color: inherit;
   font: inherit;
@@ -357,42 +305,24 @@ html[data-input-modality="keyboard"] .bm-item-icon-slot .scene-nav-icon-trigger:
   caret-color: currentColor;
   appearance: none;
 }
-
 :is(.bm-item-row, .bm-section-head) .bm-inline-input:is(:focus, :focus-visible) {
   border: 0;
   outline: none;
-  box-shadow: none;
   background: transparent;
 }
-
 /* 左侧面板收起态由 ui/motion 接管滑入滑出；展开时仅隐藏边缘指示箭头，保留热区 pointer-events 防止滑入期间提前触发 onPointerLeave。 */
 .scene-panel-region .desktop-panel--left[inert] {
   pointer-events: none;
 }
-
 .scene-panel-region:has(.desktop-panel--left:not([inert])) .scene-edge-trigger .scene-edge-mark {
   opacity: 0;
   pointer-events: none;
 }
-
 @media (prefers-reduced-motion: no-preference) {
   .bm-item:active > .bm-item-label {
     transform: scale(0.97);
-    transition: transform 120ms ease;
   }
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .bm-chevron,
-  .bm-fold,
-  .bm-section-head,
-  .bm-section-head::before,
-  .bm-item-row,
-  .bm-item-row::before {
-    transition: none;
-  }
-}
-
 /* 左侧场景栏拖拽调节热区悬浮于面板右缘，不占位 */
 .scene-panel-resize-handle {
   position: absolute;
@@ -411,7 +341,6 @@ html[data-input-modality="keyboard"] .bm-item-icon-slot .scene-nav-icon-trigger:
   block-size: 100%;
   cursor: col-resize;
 }
-
 /* 左侧场景菜单 AI 实时工作态右侧 14px 渐隐弧 Spinner 与折叠分组 6px 呼吸微光点 */
 .bm-item-status {
   position: relative;
@@ -431,9 +360,7 @@ html[data-input-modality="keyboard"] .bm-item-icon-slot .scene-nav-icon-trigger:
   inline-size: 6px;
   block-size: 6px;
   margin-inline-end: -2px;
-  border-radius: var(--rounded-full);
   background: var(--colors-inspect);
-  box-shadow: 0 0 6px color-mix(in srgb, var(--colors-inspect) 55%, transparent);
   animation: bm-working-dot-breathe 2.2s ease-in-out infinite;
 }
 .scene-working-ring {
@@ -456,10 +383,8 @@ html[data-input-modality="keyboard"] .bm-item-icon-slot .scene-nav-icon-trigger:
   display: none;
   inline-size: 6px;
   block-size: 6px;
-  border-radius: var(--rounded-full);
   background: var(--scene-ring-color, var(--colors-inspect));
   opacity: 0.78;
-  box-shadow: 0 0 5px color-mix(in srgb, var(--scene-ring-color, var(--colors-inspect)) 45%, transparent);
 }
 .scene-working-ring[data-reduced-motion="true"] .scene-working-ring-svg {
   display: none;
@@ -467,14 +392,6 @@ html[data-input-modality="keyboard"] .bm-item-icon-slot .scene-nav-icon-trigger:
 }
 .scene-working-ring[data-reduced-motion="true"] .scene-working-ring-dot {
   display: block;
-}
-@keyframes scene-working-ring-spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-@keyframes bm-working-dot-breathe {
-  0%, 100% { opacity: 0.55; }
-  50% { opacity: 1; }
 }
 .bm-section[data-has-working="true"] .bm-chevron {
   color: var(--colors-text-secondary);
@@ -498,10 +415,8 @@ html[data-input-modality="keyboard"] .bm-item-icon-slot .scene-nav-icon-trigger:
   flex: none;
   inline-size: 6px;
   block-size: 6px;
-  border-radius: var(--rounded-full);
   background: var(--agent-color, var(--colors-primary));
 }
-
 /* 0 画板空场景非侵入式 AI 准备胶囊（不抢占指针事件，不硬造假画板） */
 .empty-scene-agent-banner-anchor {
   position: absolute;
@@ -521,11 +436,9 @@ html[data-input-modality="keyboard"] .bm-item-icon-slot .scene-nav-icon-trigger:
   gap: var(--spacing-xs) var(--spacing-md);
   max-inline-size: min(520px, 85vw);
   padding: var(--spacing-sm) var(--spacing-md);
-  border-radius: var(--rounded-full);
   border: 0;
   background: var(--glass-surface-opaque, var(--colors-surface));
   color: var(--colors-text);
-  box-shadow: var(--elevation-float);
   font: var(--typography-body-sm);
   pointer-events: none;
 }
@@ -551,7 +464,6 @@ html[data-input-modality="keyboard"] .bm-item-icon-slot .scene-nav-icon-trigger:
   color: var(--colors-text-secondary);
   white-space: nowrap;
 }
-
 @media (prefers-reduced-motion: reduce) {
   .scene-working-ring-svg {
     display: none;

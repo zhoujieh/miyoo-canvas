@@ -1,0 +1,459 @@
+.ui-shortcut-hint {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 16px;
+  block-size: 16px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--colors-text-tertiary);
+  cursor: help;
+}
+.ui-shortcut-hint:is(:hover, :focus-visible) {
+  color: var(--colors-text-secondary);
+  background: var(--fill-hover);
+}
+.ui-shortcut-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  flex: none;
+  color: var(--colors-text-secondary);
+  font: var(--typography-mono-sm);
+}
+.ui-shortcut-key {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 20px;
+  block-size: 20px;
+  padding-inline: var(--spacing-xs);
+  border: 0;
+  background: var(--fill-control);
+  font: var(--typography-mono-sm);
+  color: var(--colors-text-secondary);
+}
+@media (max-width: 640px) {
+  dialog.ui-shortcut-guide {
+    inline-size: calc(100vw - 16px);
+    margin: auto auto 0;
+  }
+  .ui-shortcut-grid {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--spacing-md);
+  }
+}
+[popover] > [role="menu"] {
+  gap: 0;
+}
+[popover] [role="menu"] [role="menuitem"] :is(span):not(.ui-shortcut-keys, .ui-shortcut-keys *, [data-glyph], [data-glyph] *, :has(> svg)) {
+  font: var(--typography-body);
+}
+/* 毛玻璃材质统一承载在与动画同一合成层上，并提前声明 GPU 合成层，避免父层 opacity < 1 阻断子层 backdrop-filter 或 :popover-open 晚一拍才模糊。 */
+.ui-glass,
+.desktop-panel,
+.workspace :is(.workspace-topbar, .workspace-pill, .workspace-connection, .ui-tool-capsule),
+.ui-panel:not(dialog .ui-panel, .desktop-panel .ui-panel),
+:is(dialog, [role="tooltip"]):not([hidden]),
+[popover] > :is([role="menu"], [role="dialog"], div:not([role="listbox"]):not(:has(> [role="listbox"]))):not([hidden]),
+[popover]:not(:has(> :is([role="menu"], [role="dialog"], [role="tooltip"], div:not([role="listbox"]):not(:has(> [role="listbox"]))))) {
+  background-color: var(--glass-surface);
+  color: var(--colors-text);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
+  border: 0;
+  isolation: isolate;
+}
+.desktop-panel .ui-panel,
+.desktop-panel .desktop-panel-surface,
+.desktop-panel .desktop-panel-scene-resizable,
+dialog.ui-drawer .ui-panel {
+  background-color: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+:is(.ui-tool-capsule, .workspace-topbar, .workspace-pill) :is(.workspace-pill, .workspace-connection, .ui-glass, .ui-tool-capsule, .ui-pill),
+.workspace :is(.ui-tool-capsule, .workspace-topbar, .workspace-pill) :is(.workspace-pill, .workspace-connection, .ui-glass, .ui-tool-capsule, .ui-pill) {
+  background-color: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  transform: none;
+}
+.ui-glass,
+.workspace :is(.workspace-topbar, .workspace-pill, .workspace-connection, .ui-tool-capsule) {
+  transform: translateZ(0);
+}
+.ui-liquid-glass-defs {
+  position: absolute;
+  inline-size: 0;
+  block-size: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+:is(.ui-button, .ui-icon-button,
+  .ui-segmented, .ui-segmented button) {
+  border: 0;
+}
+/* 外壳组件的形状与表面。 */
+.scene-nav-row[data-scene-dragging] {
+  z-index: 2;
+  background: var(--colors-surface);
+}
+.scene-nav-icon-placeholder {
+  display: block;
+  inline-size: var(--spacing-lg);
+  block-size: var(--spacing-lg);
+}
+.scene-nav-icon-slot {
+  position: absolute;
+  inset-inline-start: -3px;
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 22px;
+  block-size: 22px;
+}
+.scene-nav-icon-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 22px;
+  block-size: 22px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--colors-text-secondary);
+  cursor: pointer;
+}
+.scene-nav-icon-trigger:is(:hover, [data-open="true"]) {
+  background: var(--fill-hover);
+  color: var(--colors-text);
+}
+.scene-icon-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: var(--spacing-xs);
+  max-block-size: 224px;
+  overflow-y: auto;
+  padding: var(--spacing-xxs);
+}
+.scene-icon-picker-item {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  block-size: 32px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--colors-text-secondary);
+  cursor: pointer;
+}
+.scene-icon-picker-item:hover {
+  background: var(--fill-hover);
+  color: var(--colors-text);
+}
+.scene-icon-picker-item[data-selected] {
+  background: var(--fill-selected);
+  color: var(--colors-text);
+}
+.scene-icon-picker-empty {
+  padding: var(--spacing-md) var(--spacing-xs);
+  text-align: center;
+}
+.scene-icon-picker-footer {
+  margin-block-start: var(--spacing-xs);
+  padding-block-start: var(--spacing-xs);
+}
+.canvas-controls .ui-button {
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+.workspace-tab {
+  flex: 0 0 auto;
+  max-inline-size: 134px;
+  padding-inline-end: var(--spacing-xs);
+}
+.workspace-tab > [role="tab"] {
+  cursor: pointer;
+  font: inherit;
+  color: var(--colors-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border: 0;
+  min-block-size: var(--size-element-sm);
+  padding-inline: var(--spacing-2);
+  background: transparent;
+}
+.workspace-tabs .ui-button {
+  flex: none;
+}
+.workspace-document, .workspace-webpage {
+  margin-inline: auto;
+  min-inline-size: 0;
+  width: min(100%, 800px);
+  padding: var(--spacing-4);
+  box-sizing: border-box;
+  background: var(--colors-surface);
+}
+.workspace-connection[data-connected="false"]::before {
+  content: '';
+  inline-size: var(--spacing-xs);
+  block-size: var(--spacing-xs);
+  background: var(--colors-danger);
+}
+.workspace .workspace-connection.change-sheet-trigger:not(:disabled, [aria-disabled="true"]):hover {
+  transform: none;
+}
+.workspace .canvas-controls .change-sheet-trigger[data-layout="toolbar"]:not([aria-expanded="true"]):hover {
+  background-color: transparent;
+}
+.workspace-toast-action.ui-button {
+  color: var(--colors-inspect);
+}
+.workspace-toast-action.ui-button:not(:disabled, [aria-disabled="true"]):hover {
+  background-color: var(--fill-hover);
+  color: var(--colors-inspect);
+}
+.review-avatar {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  inline-size: 24px;
+  block-size: 24px;
+  aspect-ratio: 1;
+  max-inline-size: none;
+  max-block-size: none;
+  color: var(--colors-text);
+  background: rgb(from var(--review-avatar-color) r g b / .25);
+  font: var(--typography-label-strong);
+}
+.review-avatar-image {
+  display: block;
+  aspect-ratio: 1;
+  object-fit: cover;
+}
+.review-avatar-status {
+  position: absolute;
+  inset: auto 0 0 auto;
+  display: grid;
+  place-items: center;
+  inline-size: 12px;
+  block-size: 12px;
+  background: var(--colors-surface);
+  color: var(--colors-success);
+}
+.ui-change-state-badge {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  inline-size: 16px;
+  block-size: 16px;
+  background: var(--fill-control);
+  line-height: 0;
+}
+.ui-change-state-badge[data-unified-state="queued"] {
+  color: var(--colors-warning);
+}
+.ui-change-state-badge[data-unified-state="processing"] {
+  color: var(--agent-color, var(--colors-inspect));
+}
+.ui-change-state-badge[data-unified-state="awaiting_verify"] {
+  color: var(--colors-success);
+}
+.canvas-comment-composer {
+  position: relative;
+}
+.canvas-comment-input textarea {
+  box-sizing:border-box;
+  font:var(--typography-body);
+  resize:none;
+  outline:none;
+  padding-block:var(--spacing-2);
+  padding-inline-end:var(--spacing-10);
+}
+.element-color-swatch {
+  flex: none;
+  width: var(--spacing-3);
+  height: var(--spacing-3);
+}
+.canvas-inspector-color-field {
+  flex: 1;
+  min-inline-size: 0;
+}
+.canvas-token-swatch {
+  position: relative;
+  flex: none;
+  overflow: hidden;
+  inline-size: var(--spacing-5);
+  block-size: var(--spacing-5);
+  background: repeating-conic-gradient(var(--colors-border) 0% 25%, var(--colors-surface) 0% 50%)
+    0 0 / var(--spacing-2) var(--spacing-2);
+}
+.canvas-token-search {
+  min-block-size: var(--size-element-md);
+  padding-inline: var(--spacing-2);
+  color: var(--colors-text-secondary);
+}
+.canvas-token-option {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  padding: var(--spacing-1) var(--spacing-2);
+  min-block-size: var(--size-element-sm);
+  cursor: pointer;
+}
+.canvas-inspector-color-plane {
+  position: relative;
+  height: 160px;
+  touch-action: none;
+  cursor: crosshair;
+  background-color: hsl(var(--inspector-hue) 100% 50%);
+  background-image: linear-gradient(to top, var(--colors-shade-dark), transparent), linear-gradient(to right, var(--colors-on-accent), transparent);
+}
+.canvas-inspector-color-plane::after {
+  position: absolute;
+  inset-inline-start: var(--inspector-chroma);
+  inset-block-start: var(--inspector-lightness);
+  inline-size: var(--spacing-3);
+  block-size: var(--spacing-3);
+  border: 2px solid var(--colors-on-accent);
+  pointer-events: none;
+  translate: -50% -50%;
+  background: var(--inspector-color);
+  content: '';
+}
+.scene-edge-trigger .scene-edge-mark {
+  box-sizing: content-box;
+  inline-size: var(--spacing-md);
+  block-size: var(--spacing-md);
+  padding: var(--spacing-sm) var(--spacing-xs);
+  background: var(--colors-surface-sunken);
+  color: var(--colors-text-secondary);
+}
+.ui-panel-grid .canvas-inspector-color-field .ui-input {
+  background-color: transparent;
+}
+.change-sheet-popover .canvas-comment-input .ui-input {
+  background-color: transparent;
+}
+:is(.canvas-inline-stage, .change-sheet-popover) :is(.canvas-inline-composer, .canvas-inline-reply-bar, .annotation-edit-form, .comment-composer-bar) button[type="submit"]:not(:disabled, [aria-disabled="true"]) {
+  background: var(--colors-inspect);
+  color: var(--colors-on-primary);
+}
+.canvas-inline-stage, .canvas-inline-stage textarea {
+  color: var(--colors-text);
+}
+.canvas-inline-stage .canvas-comment-input textarea {
+  padding-inline-end: var(--spacing-xs);
+}
+.ui-button.ui-verify-button {
+  min-block-size: var(--grid-action);
+  block-size: var(--grid-action);
+  padding-inline: var(--spacing-sm);
+  gap: var(--spacing-xs);
+  font: var(--typography-label);
+  color: var(--colors-success);
+  background-color: color-mix(in srgb, var(--colors-success) 12%, transparent);
+  flex: none;
+  white-space: nowrap;
+}
+.ui-button.ui-verify-button:not(:disabled, [aria-disabled="true"]):hover {
+  background-color: color-mix(in srgb, var(--colors-success) 18%, transparent);
+  color: var(--colors-success);
+}
+.canvas-plane[data-mode="preview"]:not([data-space-pan]) {
+  cursor: default;
+}
+.canvas-plane[data-marquee] {
+  cursor: crosshair;
+}
+.canvas-marquee {
+  position: absolute;
+  z-index: 3;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--colors-inspect) 12%, transparent);
+}
+.canvas-zoom-box {
+  position: absolute;
+  z-index: 6;
+  pointer-events: none;
+  box-sizing: border-box;
+  background: color-mix(in srgb, var(--canvas-highlight) 12%, transparent);
+}
+.ui-board-align-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--spacing-xs);
+}
+.ui-board-align-btn {
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+.canvas-bg-swatch {
+  display: inline-block;
+  inline-size: 16px;
+  block-size: 16px;
+  border: 0;
+  background-color: var(--canvas-swatch);
+  flex: none;
+}
+/* 自由文本字号工具条的外形（圆角/阴影归 ui/）。 */
+/* Section 分组容器外形与 8 向缩放角标圆角（圆角/阴影归 ui/）。 */
+.canvas-section-draw-preview {
+  background: color-mix(in srgb, var(--colors-inspect) 12%, transparent);
+}
+/* 新分栏工作台外观：顶角圆角底角直角紧贴状态栏、克制浅色 1px 细外边框无阴影、窄条悬浮场景菜单与隐形分割线指示器（圆角/阴影/过渡统一归 ui/shell.css） */
+.workspace-rail-scenes-surface {
+  backdrop-filter: var(--glass-filter);
+  -webkit-backdrop-filter: var(--glass-filter);
+}
+.ui-icon-button.workspace-right-add-btn,
+.ui-icon-button.workspace-right-collapse-btn,
+.ui-icon-button.workspace-right-fullscreen-btn,
+.ui-icon-button.workspace-right-restore-btn {
+  inline-size: var(--workspace-icon-btn-size);
+  min-inline-size: var(--workspace-icon-btn-size);
+  block-size: var(--workspace-icon-btn-size);
+  min-block-size: var(--workspace-icon-btn-size);
+  padding: 0;
+}
+.ui-icon-button.workspace-right-restore-btn.ui-glass,
+.ui-icon-button.workspace-right-restore-btn.ui-glass[data-variant="ghost"],
+.workspace-fullscreen-restore-btn.ui-glass {
+  background-color: var(--glass-surface);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
+}
+.ui-icon-button.workspace-right-restore-btn.ui-glass[data-variant="ghost"]:not(:disabled, [aria-disabled="true"]):hover,
+.workspace-fullscreen-restore-btn.ui-glass:not(:disabled, [aria-disabled="true"]):hover {
+  background-color: color-mix(in srgb, var(--glass-surface) 88%, var(--fill-hover));
+}
+.workspace-right-tab-close:hover {
+  background: var(--fill-hover);
+}
+.change-sheet-popover--embedded {
+  background-color: var(--workspace-canvas-background);
+  background-image: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.workspace-right-inspector > .ui-inspector,
+.workspace-right-inspector > .ui-inspector .ui-panel {
+  background-color: var(--workspace-canvas-background);
+  background-image: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.workspace-left-project-badge[data-kind="initial"] {
+  background: var(--fill-control);
+  color: var(--colors-text);
+}
+.workspace-left-project-badge[data-kind="emoji"] {
+  background: transparent;
+}

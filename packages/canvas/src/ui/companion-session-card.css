@@ -1,5 +1,4 @@
 /* 随行 AI 完整会话卡样式（严格对齐 @astryxdesign/core ChatLayout compact 密度，仅用 tokens.css 语义变量，零 .astryx-* 覆盖） */
-
 /* 双类选择器保证覆盖 companion-entry.css 中的存量同名规则，不依赖 import 顺序 */
 .companion-session-card.csc-root {
   display: flex;
@@ -10,11 +9,9 @@
   max-block-size: var(--companion-max-h, min(520px, calc(100dvh - 96px)));
   overflow: hidden;
   isolation: isolate;
-  border-radius: inherit;
   background: var(--colors-surface);
   color: var(--colors-text);
 }
-
 /* 长对话温和提示条：单行轻噪，无硬分割线 */
 .csc-long-hint {
   flex: none;
@@ -28,7 +25,6 @@
   color: var(--colors-text-secondary);
   font: var(--typography-caption);
 }
-
 .csc-long-hint-text {
   min-inline-size: 0;
   flex: 1 1 auto;
@@ -36,7 +32,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
 /* 独立滚动裁切壳：严格从顶栏下缘独立开始，硬裁切溢出并在顶缘 12px 平滑淡出，杜绝 — × 下方半截残字 */
 .csc-body {
   position: relative;
@@ -46,66 +41,54 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0, var(--colors-black) 12px, var(--colors-black) 100%);
-  mask-image: linear-gradient(to bottom, transparent 0, var(--colors-black) 12px, var(--colors-black) 100%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, var(--colors-mask-solid) 12px, var(--colors-mask-solid) 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, var(--colors-mask-solid) 12px, var(--colors-mask-solid) 100%);
 }
-
 /* 唯一滚动层：交由 Astryx ChatLayout 自身管理滚动、毛玻璃停靠区与回到底部按钮 */
 .csc-layout {
   flex: 1 1 auto;
   min-block-size: 0;
 }
-
 .csc-empty-state {
   padding: var(--spacing-lg) var(--spacing-md);
 }
-
 /* 消息轮次块：对齐 ChatMessageList compact 内边距与间距，仅以底色区分高亮定位 */
 .csc-turn {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-xs);
   padding: var(--spacing-xs);
-  border-radius: var(--rounded-md);
-  transition: background-color var(--motion-fast) var(--ease-out);
 }
-
 .csc-turn[data-highlighted="true"] {
   background: var(--fill-selected);
 }
-
 /* 气泡角色克制分层：用户中性灰阶右对齐 / AI 与系统无框纯文本左对齐 / 报错退回无框轻提示（仅用 tokens.css 语义变量，双主题对称） */
 .csc-root .csc-bubble {
   border: none;
 }
-
 .csc-root .csc-bubble--user {
   background-color: var(--fill-hover);
   border: none;
   color: var(--colors-text);
 }
-
 .csc-root .csc-bubble--assistant {
   background-color: transparent;
   border: none;
   padding-inline: 0;
   color: var(--colors-text);
 }
-
 .csc-root .csc-bubble--system {
   background-color: transparent;
   border: none;
   padding-inline: 0;
   color: var(--colors-text-secondary);
 }
-
 .csc-root .csc-bubble--error {
   background-color: transparent;
   border: none;
   padding-inline: 0;
   color: var(--colors-text-secondary);
 }
-
 .csc-error-notice {
   display: inline-flex;
   align-items: flex-start;
@@ -114,13 +97,11 @@
   font: var(--typography-body-sm);
   line-height: 1.45;
 }
-
 .csc-error-notice-icon {
   flex: none;
   margin-block-start: 2px;
   color: var(--colors-danger);
 }
-
 /* 辅助区（无消息时的改动项、回到现场提示、待拍板卡），统一 16px 水平基线与消息区对齐且零独立滚动 */
 .csc-aux-stack {
   display: flex;
@@ -128,18 +109,15 @@
   gap: var(--spacing-sm);
   padding: 0 var(--spacing-lg) var(--spacing-sm);
 }
-
 .csc-aux-stack--standalone {
   padding-block-start: var(--spacing-sm);
 }
-
 /* 关联改动列表与操作行：去硬边，改用微弱表面色阶 */
 .csc-change-list {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-xs);
 }
-
 .csc-change-row {
   display: flex;
   align-items: center;
@@ -148,17 +126,13 @@
   min-block-size: 44px;
   padding: var(--spacing-sm) var(--spacing-sm) var(--spacing-sm) var(--spacing-md);
   border: 0;
-  border-radius: var(--rounded-hover-card-item);
   background: var(--status-warning-bg);
   color: var(--status-warning-fg);
   font: var(--typography-body-sm);
-  transition: background-color var(--motion-fast) var(--ease-out);
 }
-
 .csc-change-row:hover {
   background: color-mix(in srgb, var(--status-warning-bg) 82%, var(--status-warning-fg) 18%);
 }
-
 .csc-change-label {
   min-inline-size: 0;
   flex: 1 1 auto;
@@ -168,59 +142,47 @@
   color: inherit;
   font-weight: var(--font-weight-medium);
 }
-
 .csc-change-actions {
   display: inline-flex;
   align-items: center;
   gap: var(--spacing-xs);
   flex: none;
 }
-
 .csc-change-row .csc-change-restore-btn.ui-icon-button {
   border: 0;
   background: transparent;
   color: var(--status-warning-fg);
 }
-
 .csc-change-row .csc-change-restore-btn.ui-icon-button:not(:disabled, [aria-disabled="true"]):hover {
   background: color-mix(in srgb, var(--status-warning-fg) 14%, transparent);
   color: var(--status-warning-fg);
 }
-
 .csc-change-row .csc-change-verify-btn.ui-button {
   border: 0;
   background: color-mix(in srgb, var(--status-warning-fg) 14%, transparent);
   color: var(--status-warning-fg);
 }
-
 .csc-change-row .csc-change-verify-btn.ui-button:not(:disabled, [aria-disabled="true"]):hover {
   background: color-mix(in srgb, var(--status-warning-fg) 22%, transparent);
 }
-
 /* 内嵌拍板卡层级收敛：去外框粗边，靠表面色阶、圆角与留白成组 */
 .csc-aux-stack .companion-ask-card {
   gap: var(--spacing-sm);
   padding: var(--spacing-md);
   border: 0;
-  border-radius: var(--rounded-lg);
   background: var(--glass-card-surface);
 }
-
 .csc-aux-stack .companion-ask-option {
   padding: var(--spacing-xs) var(--spacing-sm);
   border: 0;
-  border-radius: var(--rounded-hover-card-item);
   background: var(--surface-card-subtle);
 }
-
 .csc-aux-stack .companion-ask-option:hover:not(:disabled):not([data-selected="true"]) {
   background: var(--surface-hover-bg);
 }
-
 .csc-aux-stack .companion-ask-option[data-selected="true"] {
   background: var(--surface-selected-bg);
 }
-
 /* 底部追问输入区：无硬分隔线，顶部留白区以柔和背景渐变自然遮盖滚动经过的历史消息，左/右/下统一 16px 舒适均衡间距 */
 .csc-footer {
   position: relative;
@@ -232,7 +194,6 @@
   padding: var(--spacing-sm) var(--spacing-lg) var(--spacing-lg);
   background: var(--colors-surface);
 }
-
 .csc-footer::before {
   content: "";
   position: absolute;
@@ -247,18 +208,15 @@
     var(--colors-surface) 100%
   );
 }
-
 /* 叠加态输入栈：弱化后层抽屉灰阶，突出前层输入框视觉层级，并通过 --_chat-composer-radius 同心圆角无缝叠合 */
 .csc-composer-stack {
   --_chat-composer-radius: var(--rounded-composer-multiline);
   display: flex;
   flex-direction: column;
 }
-
 .csc-composer-stack[data-multiline="true"] {
   --_chat-composer-radius: var(--rounded-composer-multiline);
 }
-
 .companion-context-drawer {
   position: relative;
   z-index: 1;
@@ -266,23 +224,16 @@
   flex-direction: column;
   overflow: hidden;
   border: 0;
-  border-start-start-radius: var(--_chat-composer-radius, var(--rounded-composer-multiline));
-  border-start-end-radius: var(--_chat-composer-radius, var(--rounded-composer-multiline));
   padding-inline: var(--spacing-md);
   padding-block-start: var(--spacing-xxs);
   padding-block-end: calc(var(--spacing-sm) + var(--_chat-composer-radius, var(--rounded-composer-multiline)));
   margin-block-end: calc(-1 * var(--_chat-composer-radius, var(--rounded-composer-multiline)));
   background: var(--surface-card-subtle);
-  transition:
-    padding-block var(--motion-fast) var(--ease-out),
-    background-color var(--motion-fast) var(--ease-out);
 }
-
 .companion-context-drawer[data-collapsed="true"] {
   padding-block-start: 5px;
   padding-block-end: calc(5px + var(--_chat-composer-radius, var(--rounded-composer-multiline)));
 }
-
 .companion-context-drawer-toggle {
   position: relative;
   display: grid;
@@ -300,13 +251,10 @@
   cursor: pointer;
   user-select: none;
   outline: none;
-  transition: block-size var(--motion-fast) var(--ease-out);
 }
-
 .companion-context-drawer[data-collapsed="true"] .companion-context-drawer-toggle {
   block-size: 18px;
 }
-
 .companion-context-drawer-summary {
   grid-row: 1;
   grid-column: 1;
@@ -316,13 +264,10 @@
   gap: 6px;
   opacity: 1;
   pointer-events: none;
-  transition: opacity var(--motion-fast) var(--ease-out);
 }
-
 .companion-context-drawer:not([data-collapsed="true"]) .companion-context-drawer-summary {
   opacity: 0;
 }
-
 .companion-context-drawer-count {
   display: inline-flex;
   align-items: center;
@@ -330,25 +275,20 @@
   min-inline-size: 16px;
   block-size: 16px;
   padding-inline: var(--spacing-xs);
-  border-radius: var(--rounded-full);
   background: var(--surface-input-hover-bg);
   color: var(--colors-text-secondary);
   font: var(--typography-caption);
   font-variant-numeric: tabular-nums;
   line-height: 1;
 }
-
 .companion-context-drawer-label {
   color: var(--colors-text-secondary);
   font: var(--typography-label);
   line-height: 18px;
-  transition: color var(--motion-fast) var(--ease-out);
 }
-
 .companion-context-drawer-toggle:hover .companion-context-drawer-label {
   color: var(--colors-text);
 }
-
 .companion-context-drawer-handle {
   grid-row: 1;
   grid-column: 1;
@@ -356,32 +296,22 @@
   align-self: center;
   inline-size: 22px;
   block-size: 2px;
-  border-radius: var(--rounded-full);
   background: var(--fill-selected);
   opacity: 1;
-  transition:
-    opacity var(--motion-fast) var(--ease-out),
-    background-color var(--motion-fast) var(--ease-out);
 }
-
 .companion-context-drawer-toggle:hover .companion-context-drawer-handle {
   background: color-mix(in srgb, var(--colors-text) 32%, transparent);
 }
-
 .companion-context-drawer[data-collapsed="true"] .companion-context-drawer-handle {
   opacity: 0;
 }
-
 .companion-context-drawer-grid {
   display: grid;
   grid-template-rows: 1fr;
-  transition: grid-template-rows var(--motion-base) var(--ease-out);
 }
-
 .companion-context-drawer[data-collapsed="true"] .companion-context-drawer-grid {
   grid-template-rows: 0fr;
 }
-
 .companion-context-drawer-content {
   min-block-size: 0;
   overflow: hidden;
@@ -391,18 +321,14 @@
   align-items: flex-start;
   padding-block-start: var(--spacing-xxs);
   opacity: 1;
-  transition: opacity var(--motion-fast) var(--ease-out);
 }
-
 .companion-context-drawer[data-collapsed="true"] .companion-context-drawer-content {
   padding-block-start: 0;
   opacity: 0;
 }
-
 .csc-drawer-group {
   display: contents;
 }
-
 .csc-composer-shell {
   position: relative;
   z-index: 2;
@@ -411,20 +337,14 @@
   flex-direction: column;
   padding: var(--spacing-md) var(--spacing-md) var(--spacing-sm);
   border: 0;
-  border-radius: var(--_chat-composer-radius, var(--rounded-composer-multiline));
   background: color-mix(in srgb, var(--colors-surface) 92%, var(--colors-text) 8%);
-  box-shadow: none;
-  transition: background-color var(--motion-fast) var(--ease-out);
 }
-
 .csc-composer-shell[data-multiline="true"] {
   padding: var(--spacing-md) var(--spacing-md) var(--spacing-sm);
 }
-
 .csc-composer-shell:focus-within {
   background: color-mix(in srgb, var(--colors-surface) 90%, var(--colors-text) 10%);
 }
-
 .csc-composer-input {
   box-sizing: border-box;
   inline-size: 100%;
@@ -439,20 +359,16 @@
   color: var(--colors-text);
   font: var(--typography-body);
 }
-
 .csc-composer-shell[data-multiline="true"] .csc-composer-input {
   padding: 0 var(--spacing-xs);
 }
-
 .csc-composer-icon-btn svg[data-glyph],
 .csc-composer-icon-btn [data-glyph] > svg {
   stroke-width: 2.1;
 }
-
 .csc-composer-input::placeholder {
   color: var(--colors-text-tertiary);
 }
-
 .companion-inline-error {
   display: flex;
   align-items: center;
@@ -460,13 +376,11 @@
   gap: var(--spacing-sm);
   padding: var(--spacing-xs) var(--spacing-sm) var(--spacing-xs) var(--spacing-md);
   border: 0;
-  border-radius: var(--rounded-lg);
   background: var(--status-danger-bg);
   color: var(--status-danger-fg);
   font: var(--typography-body-sm);
   line-height: 1.4;
 }
-
 .companion-inline-error-body {
   display: inline-flex;
   align-items: flex-start;
@@ -474,81 +388,66 @@
   min-inline-size: 0;
   flex: 1 1 auto;
 }
-
 .companion-inline-error-icon {
   flex: none;
   margin-block-start: 2px;
   color: inherit;
 }
-
 .companion-inline-error-text {
   min-inline-size: 0;
   overflow-wrap: anywhere;
 }
-
 .companion-inline-error-actions {
   display: inline-flex;
   align-items: center;
   gap: var(--spacing-xs);
   flex: none;
 }
-
 .companion-inline-error .companion-inline-error-btn.ui-button {
   border: 0;
   padding-inline: var(--spacing-sm);
   background-color: color-mix(in srgb, var(--status-danger-fg) 14%, transparent);
   color: var(--status-danger-fg);
 }
-
 .companion-inline-error .companion-inline-error-btn.ui-button:not(:disabled, [aria-disabled="true"]):hover {
   background-color: color-mix(in srgb, var(--status-danger-fg) 22%, transparent);
   color: var(--status-danger-fg);
 }
-
 .companion-inline-error .companion-inline-error-btn.ui-button:not(:disabled, [aria-disabled="true"]):active {
   background-color: color-mix(in srgb, var(--status-danger-fg) 28%, transparent);
   color: var(--status-danger-fg);
 }
-
 .companion-inline-error .companion-inline-error-btn.ui-button:is(:disabled, [aria-disabled="true"]) {
   background-color: color-mix(in srgb, var(--status-danger-fg) 8%, transparent);
   color: color-mix(in srgb, var(--status-danger-fg) 42%, var(--colors-text-disabled));
   cursor: not-allowed;
 }
-
 .companion-inline-error .companion-inline-error-dismiss.ui-icon-button {
   border: 0;
   background-color: transparent;
   color: var(--status-danger-fg);
 }
-
 .companion-inline-error .companion-inline-error-dismiss.ui-icon-button:not(:disabled, [aria-disabled="true"]):hover {
   background-color: color-mix(in srgb, var(--status-danger-fg) 14%, transparent);
   color: var(--status-danger-fg);
 }
-
 .companion-inline-error .companion-inline-error-dismiss.ui-icon-button:not(:disabled, [aria-disabled="true"]):active {
   background-color: color-mix(in srgb, var(--status-danger-fg) 22%, transparent);
   color: var(--status-danger-fg);
 }
-
-
 .csc-composer-input:disabled {
   color: var(--colors-text-disabled);
   cursor: not-allowed;
 }
-
 .csc-voice-pill {
   inline-size: 100%;
 }
-
 .csc-voice-inline-stack {
   display: flex;
   flex-direction: column;
   inline-size: 100%;
   min-inline-size: 0;
 }
-
 .csc-voice-summarizing {
   padding: var(--spacing-xs);
 }

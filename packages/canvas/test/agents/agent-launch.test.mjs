@@ -309,27 +309,26 @@ test('#133 统一轻量悬浮面板 AgentPickerPanel、Adapter 抽象、视口�
   assert.match(linkViewHtml, /未关联会话/);
   assert.match(linkViewHtml, /关联到「支付流程」/);
 
-  // 2. 确认已彻底移除居中模态弹窗 Dialog、悬浮面板跟随主题无硬编码暗色、单行无双层叠色
-  const fs = await import('node:fs/promises');
-  const presenceCss = await fs.readFile(new URL('../../src/ui/agent-presence.css', import.meta.url), 'utf8');
-  const pickerCssSlice = presenceCss.slice(
-    presenceCss.indexOf('.agent-picker-popover-layer'),
-    presenceCss.indexOf('/* 修改单底部横向 Agent 直发条'),
-  );
+  // 2. 确认已彻底移除居中模态弹窗 Dialog、悬浮面板跟随主题无硬编码暗色、单行无双层叠色（产物 dist/workspace.css 契约）
+  const { distCssDeclarations, distCssHasRule } = await import('../helpers/dist-css-contract.mjs');
   const renderedPickerHtml = renderToStaticMarkup(React.createElement(pickerMod.AgentPickerPanel, {
     view: 'sessions',
     agents: [{ agentId: 'a1', agentType: 'claude', name: 'Claude' }],
     groups: [],
   }));
   assert.doesNotMatch(renderedPickerHtml, /<dialog\b|data-mode="dark"|data-testid="agent-rebind-btn"|data-testid="agent-unlink-btn"|agent-picker-footer-action--subtle/);
-  assert.doesNotMatch(pickerCssSlice, /#[0-9a-fA-F]{3,8}|rgba?\(/, 'agent-picker-* 样式必须使用语义主题变量，不得硬编码颜色');
-  assert.match(pickerCssSlice, /\.agent-picker-split\s*\{[\s\S]*display:\s*flex;[\s\S]*overflow:\s*hidden;/, '上方分栏容器应使用 flex 布局并裁剪溢出，防止遮挡底部栏');
-  assert.match(pickerCssSlice, /\.agent-picker-rail-column\s*\{[\s\S]*background:\s*transparent;/, '左侧 Agent 图标栏应采用与弹窗统一的透明底色');
-  assert.match(pickerCssSlice, /\.agent-picker-footer\s*\{[\s\S]*flex:\s*none;/, '底部操作栏必须固定不收缩且独立占位');
-  assert.match(pickerCssSlice, /\.effort-elastic-track\s*\{[\s\S]*block-size:\s*6px;/, '推理等级滑轨应加粗为 6px 胶囊轨道');
-  assert.match(pickerCssSlice, /\.effort-elastic-track-hit\s*\{[\s\S]*padding-inline:\s*10px;/, '滑块容器左右应留足内边距避免贴边');
-  assert.match(pickerCssSlice, /\.agent-picker-session-row-wrap\[data-target-selected="true"\]\s*\{[\s\S]*background:\s*var\(--fill-selected\)/);
-  assert.match(pickerCssSlice, /\.agent-picker-session-row-wrap\s+\.agent-picker-session-row:is\(:hover,\s*:focus-visible,\s*\[data-highlighted\],\s*\[data-target-selected="true"\]\)\s*\{[\s\S]*background:\s*transparent/);
+  const splitDecls = distCssDeclarations('.agent-picker-split');
+  assert.equal(splitDecls.get('display'), 'flex', '上方分栏容器应使用 flex 布局');
+  assert.equal(splitDecls.get('overflow'), 'hidden', '上方分栏容器应裁剪溢出，防止遮挡底部栏');
+  assert.equal(distCssDeclarations('.agent-picker-rail-column').get('background'), 'transparent', '左侧 Agent 图标栏应采用与弹窗统一的透明底色');
+  assert.equal(distCssDeclarations('.agent-picker-footer').get('flex'), 'none', '底部操作栏必须固定不收缩且独立占位');
+  assert.equal(distCssDeclarations('.effort-elastic-track').get('block-size'), '6px', '推理等级滑轨应加粗为 6px 胶囊轨道');
+  assert.equal(distCssDeclarations('.effort-elastic-track-hit').get('padding-inline'), '10px', '滑块容器左右应留足内边距避免贴边');
+  assert.match(distCssDeclarations('.agent-picker-session-row-wrap[data-target-selected="true"]').get('background') ?? '', /var\(--fill-selected\)/);
+  assert.ok(
+    distCssHasRule(/\.agent-picker-session-row-wrap\s+\.agent-picker-session-row:is\(/, /background:\s*transparent/),
+    '选中会话行内层按钮 hover/focus 不得重复叠色',
+  );
 
   // 4. 已连接会话列表不渲染场景标签、无勾选图标、且 Tooltip 过滤已包含的场景名
   const dedupSessionsHtml = renderToStaticMarkup(React.createElement(pickerMod.AgentPickerPanel, {

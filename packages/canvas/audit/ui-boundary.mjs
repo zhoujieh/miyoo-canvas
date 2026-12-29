@@ -129,29 +129,11 @@ function capsuleNestingViolations(source, relative) {
   }
   return found;
 }
-// 存量 .astryx-* 内部类名覆盖精确基线（只减不增；未登记的任何 CSS 文件上限为 0）。
-export const astryxSelectorBaseline = Object.freeze({
-  'ui/icons.css': 5,
-  'ui/motion/motion.css': 45,
-  'ui/shell.css': 41,
-  'workspace.css': 4,
-});
+// 存量 .astryx-* 内部类名覆盖精确基线（已清零；任何 CSS 文件上限为 0）。
+export const astryxSelectorBaseline = Object.freeze({});
 
-// L1：存量 ui/ CSS 视觉外观/颜色字面量/过渡与 keyframes 棘轮基线（只减不增；新文件上限为 0）。
-export const uiStyleBaseline = Object.freeze({
-  'ui/agent-presence.css': 73,
-  'ui/branched-menu.css': 21,
-  'ui/companion-entry.css': 37,
-  'ui/companion-session-card.css': 21,
-  'ui/miyoo-status-ring.css': 11,
-  'ui/motion/motion.css': 7,
-  'ui/primitives.css': 5,
-  'ui/service-login.css': 2,
-  'ui/shell.css': 110,
-  'ui/slash-command-menu.css': 3,
-  'ui/spotlight-guide.css': 4,
-  'ui/voice-pill.css': 22,
-});
+// L1：存量 ui/ CSS 视觉外观/颜色字面量/过渡与 keyframes 棘轮基线（已清零；新文件上限为 0）。
+export const uiStyleBaseline = Object.freeze({});
 
 // L2：存量字阶违规（裸 font-size/em/rem/calc、font 简写字号、裸数字 font-weight、硬编码 font-family）棘轮基线（已清零）。
 export const fontTokenBaseline = Object.freeze({});

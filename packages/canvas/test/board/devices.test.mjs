@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { canvasRoot, loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
+import { distCssDeclarations, distCssHasRule } from '../helpers/dist-css-contract.mjs';
+import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 import {
   categoryForDevice,
   contrastTone,
@@ -192,8 +191,6 @@ test('[业务] 未单独覆盖的画板跟随画布全局默认设备与方向�
 
 test('[业务] DeviceSelector 分段保持单行、横竖屏按钮带填充背景且随横竖屏切换 MorphGlyph', async () => {
   const { DeviceSelector } = await loadBundledModule('src/board/device-selector.jsx', { shimReactDom: true, jsx: 'automatic' });
-  const shellCss = readFileSync(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
-  const motionCss = readFileSync(path.join(canvasRoot, 'src/ui/motion/motion.css'), 'utf8');
 
   const portraitMarkup = renderToStaticMarkup(React.createElement(DeviceSelector, {
     device: 'iphone-14',
@@ -225,10 +222,10 @@ test('[业务] DeviceSelector 分段保持单行、横竖屏按钮带填充背�
   }));
   assert.match(landscapeMarkup, /ui-board-orientation-btn[\s\S]*data-glyph="RectangleHorizontal"/);
 
-  assert.match(shellCss, /\.ui-segmented\s+button\[role="radio"\][^}]*white-space:\s*nowrap/);
-  assert.match(shellCss, /\.ui-board-properties\s+\.ui-segmented\s+button\[role="radio"\][^}]*flex:\s*1 0 auto/);
-  assert.match(shellCss, /\.ui-board-properties\s+\.ui-board-orientation-btn[^}]*background-color:\s*var\(--fill-control\)/);
-  assert.match(motionCss, /\.ui-segment-thumb[^}]*--segment-thumb-offset/);
+  assert.equal(distCssDeclarations('.ui-segmented button[role="radio"]').get('white-space'), 'nowrap');
+  assert.equal(distCssDeclarations('.ui-board-properties .ui-segmented button[role="radio"]').get('flex'), '1 0 auto');
+  assert.equal(distCssDeclarations('.ui-board-properties .ui-board-orientation-btn').get('background-color'), 'var(--fill-control)');
+  assert.ok(distCssHasRule(/\.ui-segment-thumb\b/, /--segment-thumb-offset/));
 });
 
 test('deviceGeometry 支持显式圆角（含 0 呈现直角），未配置时沿用设备默认比例', () => {
