@@ -1,22 +1,6 @@
 {
   "version": 1,
   "description": "Oxlint AST 与静默吞错单向棘轮基线：只降不增，新文件上限为 0",
-  "totals": {
-    "no-unused-vars": 2,
-    "silent-promise-catch": 2
-  },
-  "files": {
-    "packages/schema/src/layout/avoidance.mjs": {
-      "no-unused-vars": 1
-    },
-    "packages/schema/src/layout/tidy.mjs": {
-      "no-unused-vars": 1
-    },
-    "packages/schema/src/schema-backup.mjs": {
-      "silent-promise-catch": 1
-    },
-    "packages/schema/src/snapshot-css.mjs": {
-      "silent-promise-catch": 1
-    }
-  }
+  "totals": {},
+  "files": {}
 }

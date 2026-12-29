@@ -3,6 +3,8 @@
  * 桥脚本（业务页 iframe 内冻结）与画布宿主（冲印补全）共用同一份实现。
  */
 
+import { formatErrorMessage } from './errors.mjs';
+
 export const TRANSPARENT_PIXEL =
   'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 
@@ -480,7 +482,10 @@ export async function inlineCssImports({ css, baseHref, fetchCss, maxDepth = 2, 
     let abs = '';
     try { abs = new URL(item.url, baseHref).href; } catch { abs = ''; }
     const text = abs && depth < maxDepth && typeof fetchCss === 'function'
-      ? await Promise.resolve(fetchCss(abs)).catch(() => null)
+      ? await Promise.resolve(fetchCss(abs)).catch((err) => {
+        console.debug?.('[snapshot-css] fetchCss failed', formatErrorMessage(err));
+        return null;
+      })
       : null;
     if (typeof text !== 'string') {
       unresolved += 1;

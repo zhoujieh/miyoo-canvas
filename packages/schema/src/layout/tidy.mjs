@@ -29,7 +29,6 @@ import {
   planSectionLayoutNodes,
   sectionContentBounds,
   sectionParentOrigin,
-  unionRects,
 } from './section.mjs';
 
 /** @param {number} value */
