@@ -158,6 +158,10 @@
   mask: linear-gradient(var(--colors-mask-solid) 0 0) content-box, linear-gradient(var(--colors-mask-solid) 0 0);
   mask-composite: exclude;
 }
+:root[data-board-glow="off"] .agent-board-aurora,
+:root[data-board-glow="off"] .ui-board-arrival-glow {
+  display: none;
+}
 .agent-board-badge {
   flex-shrink: 0;
   max-width: 65%;

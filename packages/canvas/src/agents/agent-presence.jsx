@@ -1,5 +1,6 @@
 // @ts-check
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useState, useSyncExternalStore } from 'react';
+import { preferencesStore } from '../workspace/preferences.mjs';
 import { agentDisplayColor, assignAgentColors } from './agent-palette.mjs';
 import { formatAgentSessionLabels, resolveAgentBrand } from './agent-target.mjs';
 import {
@@ -12,6 +13,10 @@ import {
 export { deriveAgentCursors, deriveCursorTargetKey, noAgents };
 
 export const agentAction = (/** @type {any} */ agent) => agent.label || actionText[agent.action] || actionText.editing;
+
+const subscribeGlowPref = (/** @type {() => void} */ listener) => (preferencesStore ? preferencesStore.subscribe(listener) : () => {});
+const getGlowEnabled = () => (preferencesStore ? preferencesStore.getSnapshot().boardGlowEnabled !== false : true);
+export const useBoardGlowEnabled = () => useSyncExternalStore(subscribeGlowPref, getGlowEnabled, () => true);
 
 export function useAgentPresence() {
   const [agents, setAgents] = useState(noAgents);

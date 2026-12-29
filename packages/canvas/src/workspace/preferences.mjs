@@ -4,6 +4,7 @@ import { canvasBgIds, resolveCanvasBgForMode } from './canvas-background.mjs';
 const fontSizeStorageKey = 'miyoo-font-size';
 const canvasBgStorageKey = 'miyoo-canvas-bg';
 const hideDeviceNotchStorageKey = 'miyoo-hide-device-notch';
+const boardGlowEnabledStorageKey = 'miyoo-board-glow-enabled';
 const localVoiceEnabledStorageKey = 'miyoo-local-voice-enabled';
 const commentDefaultInputStorageKey = 'miyoo-comment-default-input';
 const voiceApiConfigStorageKey = 'miyoo-voice-api-config';
@@ -59,6 +60,21 @@ export function hasPersonalVoiceApiConfig(config) {
   }
 }
 
+/** @param {any} storage @param {string} key @param {boolean} fallback */
+function readSavedBool(storage, key, fallback) {
+  const saved = storage.getItem(key);
+  return saved === 'true' || saved === 'false' ? saved === 'true' : fallback;
+}
+
+/** @param {any} browser @param {string} key @param {boolean} value */
+function writeSavedBool(browser, key, value) {
+  try {
+    browser.localStorage.setItem(key, String(value));
+  } catch {
+    // 仍然在当前会话应用选择。
+  }
+}
+
 /** @param {any} browser */
 export function createPreferencesStore(browser) {
   /** @type {Set<() => void>} */
@@ -66,6 +82,7 @@ export function createPreferencesStore(browser) {
   let fontSize = 'standard';
   let canvasBg = 'default';
   let hideDeviceNotch = true;
+  let boardGlowEnabled = true;
   let localVoiceEnabled = true;
   let commentDefaultInput = 'text';
   let voiceApiConfig = { ...EMPTY_VOICE_API_CONFIG };
@@ -77,14 +94,9 @@ export function createPreferencesStore(browser) {
     if (savedFontSize && fontSizes.includes(savedFontSize)) fontSize = savedFontSize;
     const savedCanvasBg = browser.localStorage.getItem(canvasBgStorageKey);
     if (savedCanvasBg && canvasBgIds.includes(savedCanvasBg)) canvasBg = savedCanvasBg;
-    const savedHideDeviceNotch = browser.localStorage.getItem(hideDeviceNotchStorageKey);
-    if (savedHideDeviceNotch === 'true' || savedHideDeviceNotch === 'false') {
-      hideDeviceNotch = savedHideDeviceNotch === 'true';
-    }
-    const savedLocalVoiceEnabled = browser.localStorage.getItem(localVoiceEnabledStorageKey);
-    if (savedLocalVoiceEnabled === 'true' || savedLocalVoiceEnabled === 'false') {
-      localVoiceEnabled = savedLocalVoiceEnabled === 'true';
-    }
+    hideDeviceNotch = readSavedBool(browser.localStorage, hideDeviceNotchStorageKey, true);
+    boardGlowEnabled = readSavedBool(browser.localStorage, boardGlowEnabledStorageKey, true);
+    localVoiceEnabled = readSavedBool(browser.localStorage, localVoiceEnabledStorageKey, true);
     const savedCommentInput = browser.localStorage.getItem(commentDefaultInputStorageKey);
     if (savedCommentInput && COMMENT_INPUT_MODES.includes(savedCommentInput)) {
       commentDefaultInput = savedCommentInput;
@@ -93,14 +105,8 @@ export function createPreferencesStore(browser) {
     if (savedVoiceApiRaw) {
       voiceApiConfig = normalizeVoiceApiConfig(JSON.parse(savedVoiceApiRaw));
     }
-    const savedVoiceAutoPolish = browser.localStorage.getItem(voiceAutoPolishStorageKey);
-    if (savedVoiceAutoPolish === 'true' || savedVoiceAutoPolish === 'false') {
-      voiceAutoPolish = savedVoiceAutoPolish === 'true';
-    }
-    const savedVoiceAutoStructure = browser.localStorage.getItem(voiceAutoStructureStorageKey);
-    if (savedVoiceAutoStructure === 'true' || savedVoiceAutoStructure === 'false') {
-      voiceAutoStructure = savedVoiceAutoStructure === 'true';
-    }
+    voiceAutoPolish = readSavedBool(browser.localStorage, voiceAutoPolishStorageKey, true);
+    voiceAutoStructure = readSavedBool(browser.localStorage, voiceAutoStructureStorageKey, true);
   } catch {
     // 存储不可用或损坏时仍可使用默认偏好。
   }
@@ -117,10 +123,13 @@ export function createPreferencesStore(browser) {
     root.dataset.canvasBg = canvasBg;
     if (hideDeviceNotch) root.dataset.hideDeviceNotch = 'true';
     else delete root.dataset.hideDeviceNotch;
+    if (!boardGlowEnabled) root.dataset.boardGlow = 'off';
+    else delete root.dataset.boardGlow;
     if (
       snapshot?.fontSize === fontSize
       && snapshot.canvasBg === canvasBg
       && snapshot.hideDeviceNotch === hideDeviceNotch
+      && snapshot.boardGlowEnabled === boardGlowEnabled
       && snapshot.localVoiceEnabled === localVoiceEnabled
       && snapshot.commentDefaultInput === commentDefaultInput
       && snapshot.voiceApiConfig?.apiBaseUrl === voiceApiConfig.apiBaseUrl
@@ -133,6 +142,7 @@ export function createPreferencesStore(browser) {
       fontSize,
       canvasBg,
       hideDeviceNotch,
+      boardGlowEnabled,
       localVoiceEnabled,
       commentDefaultInput,
       voiceApiConfig: { ...voiceApiConfig },
@@ -197,11 +207,15 @@ export function createPreferencesStore(browser) {
       const value = Boolean(next);
       if (hideDeviceNotch === value) return;
       hideDeviceNotch = value;
-      try {
-        browser.localStorage.setItem(hideDeviceNotchStorageKey, String(hideDeviceNotch));
-      } catch {
-        // 仍然在当前会话应用选择。
-      }
+      writeSavedBool(browser, hideDeviceNotchStorageKey, hideDeviceNotch);
+      apply();
+    },
+    /** @param {boolean} next */
+    setBoardGlowEnabled(next) {
+      const value = Boolean(next);
+      if (boardGlowEnabled === value) return;
+      boardGlowEnabled = value;
+      writeSavedBool(browser, boardGlowEnabledStorageKey, boardGlowEnabled);
       apply();
     },
     /** @param {boolean} next */
@@ -209,11 +223,7 @@ export function createPreferencesStore(browser) {
       const value = Boolean(next);
       if (localVoiceEnabled === value) return;
       localVoiceEnabled = value;
-      try {
-        browser.localStorage.setItem(localVoiceEnabledStorageKey, String(localVoiceEnabled));
-      } catch {
-        // 仍然在当前会话应用选择。
-      }
+      writeSavedBool(browser, localVoiceEnabledStorageKey, localVoiceEnabled);
       apply();
     },
     /** @param {string} next */
@@ -252,11 +262,7 @@ export function createPreferencesStore(browser) {
       const value = Boolean(next);
       if (voiceAutoPolish === value) return;
       voiceAutoPolish = value;
-      try {
-        browser.localStorage.setItem(voiceAutoPolishStorageKey, String(voiceAutoPolish));
-      } catch {
-        // 仍然在当前会话应用选择。
-      }
+      writeSavedBool(browser, voiceAutoPolishStorageKey, voiceAutoPolish);
       apply();
     },
     /** @param {boolean} next */
@@ -264,11 +270,7 @@ export function createPreferencesStore(browser) {
       const value = Boolean(next);
       if (voiceAutoStructure === value) return;
       voiceAutoStructure = value;
-      try {
-        browser.localStorage.setItem(voiceAutoStructureStorageKey, String(voiceAutoStructure));
-      } catch {
-        // 仍然在当前会话应用选择。
-      }
+      writeSavedBool(browser, voiceAutoStructureStorageKey, voiceAutoStructure);
       apply();
     },
   };

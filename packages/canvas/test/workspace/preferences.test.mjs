@@ -15,6 +15,7 @@ function environment(saved = {}) {
 }
 
 const defaultVoiceFields = {
+  boardGlowEnabled: true,
   localVoiceEnabled: true,
   commentDefaultInput: 'text',
   voiceApiConfig: { apiBaseUrl: '', apiKey: '', model: '' },
@@ -106,6 +107,33 @@ test('[持久化] 隐藏设备刘海开关默认开启，关闭后移除根节�
   assert.equal(restored.getSnapshot().hideDeviceNotch, true);
   assert.equal(browser.document.documentElement.dataset.hideDeviceNotch, 'true');
   assert.equal(browser.localStorage.getItem('miyoo-hide-device-notch'), 'true');
+});
+
+test('[持久化] 画板光效开关默认开启，关闭后写入 dataset.boardGlow=off 并持久化，非法值回退开启', () => {
+  const browser = environment();
+  const store = createPreferencesStore(browser);
+
+  assert.equal(store.getSnapshot().boardGlowEnabled, true);
+  assert.equal(browser.document.documentElement.dataset.boardGlow, undefined);
+
+  store.setBoardGlowEnabled(false);
+  assert.equal(store.getSnapshot().boardGlowEnabled, false);
+  assert.equal(browser.document.documentElement.dataset.boardGlow, 'off');
+  assert.equal(browser.localStorage.getItem('miyoo-board-glow-enabled'), 'false');
+
+  const restored = createPreferencesStore(browser);
+  assert.equal(restored.getSnapshot().boardGlowEnabled, false);
+  assert.equal(browser.document.documentElement.dataset.boardGlow, 'off');
+
+  restored.setBoardGlowEnabled(true);
+  assert.equal(restored.getSnapshot().boardGlowEnabled, true);
+  assert.equal(browser.document.documentElement.dataset.boardGlow, undefined);
+  assert.equal(browser.localStorage.getItem('miyoo-board-glow-enabled'), 'true');
+
+  const corrupted = environment({ 'miyoo-board-glow-enabled': 'corrupted' });
+  const fallbackStore = createPreferencesStore(corrupted);
+  assert.equal(fallbackStore.getSnapshot().boardGlowEnabled, true);
+  assert.equal(corrupted.document.documentElement.dataset.boardGlow, undefined);
 });
 
 test('[业务] preferences：键盘模态切换 → Space/Enter/Esc 不切 keyboard，Tab 与 pointer 正确切换（#214）', () => {
