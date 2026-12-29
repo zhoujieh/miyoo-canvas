@@ -1,6 +1,6 @@
 // @ts-check
 import React, { useEffect, useMemo, useState } from 'react';
-import { Button, IconButton } from '../ui/controls';
+import { Button, Card, HStack, IconButton, Text } from '../ui/controls';
 import { Glyph } from '../ui/icons';
 import {
   filterOnlineBots,
@@ -377,64 +377,68 @@ export function ChangeItemActionRow(/** @type {any} */ { item, onRestoreAnchor, 
   const canDismiss = Boolean(!canVerify && onDismissItem);
   const labelText = resolveChangeItemActionCopy(item, { canVerify });
   return (
-    <div className="csc-change-row" data-change-item-id={item?.id} data-status={status}>
-      <span className="csc-change-label">
-        {labelText}
-      </span>
-      <span className="csc-change-actions">
-        {onRestoreAnchor && (item?.anchor || item?.selector) && (
-          <IconButton
-            size="sm"
-            variant="ghost"
-            className="csc-change-restore-btn"
-            label="回到现场"
-            tooltip="回到现场"
-            data-testid="companion-restore-anchor"
-            icon={<Glyph name="Crosshair" size={13} />}
-            onClick={() => onRestoreAnchor(item)}
-          />
-        )}
-        {canVerify && (
-          <Button
-            size="sm"
-            variant="secondary"
-            className="csc-change-verify-btn"
-            label="验收通过"
-            isLoading={pending}
-            data-testid="companion-verify-item"
-            onClick={async (/** @type {any} */ event) => {
-              event.stopPropagation();
-              if (pending) return;
-              setPending(true);
-              try {
-                await onVerifyItem(item);
-              } finally {
-                setPending(false);
-              }
-            }}
-          />
-        )}
-        {canDismiss && (
-          <Button
-            size="sm"
-            variant="ghost"
-            className="csc-change-verify-btn"
-            label="清除"
-            isLoading={pending}
-            data-testid="companion-dismiss-item"
-            onClick={async (/** @type {any} */ event) => {
-              event.stopPropagation();
-              if (pending) return;
-              setPending(true);
-              try {
-                await onDismissItem(item);
-              } finally {
-                setPending(false);
-              }
-            }}
-          />
-        )}
-      </span>
-    </div>
+    <Card
+      className="csc-change-row"
+      padding={1}
+      data-change-item-id={item?.id}
+      data-status={status}
+    >
+      <HStack align="center" justify="between" gap={1} width="100%">
+        <Text size="sm" weight="medium" className="csc-change-label" maxLines={1}>
+          {labelText}
+        </Text>
+        <HStack align="center" gap={0.5} className="csc-change-actions">
+          {onRestoreAnchor && (item?.anchor || item?.selector) && (
+            <IconButton
+              size="sm"
+              variant="ghost"
+              label="回到现场"
+              tooltip="回到现场"
+              data-testid="companion-restore-anchor"
+              icon={<Glyph name="Crosshair" size={13} />}
+              onClick={() => onRestoreAnchor(item)}
+            />
+          )}
+          {canVerify && (
+            <Button
+              size="sm"
+              variant="secondary"
+              label="验收通过"
+              isLoading={pending}
+              data-testid="companion-verify-item"
+              onClick={async (/** @type {any} */ event) => {
+                event.stopPropagation();
+                if (pending) return;
+                setPending(true);
+                try {
+                  await onVerifyItem(item);
+                } finally {
+                  setPending(false);
+                }
+              }}
+            />
+          )}
+          {canDismiss && (
+            <Button
+              size="sm"
+              variant="ghost"
+              label="清除"
+              isLoading={pending}
+              data-testid="companion-dismiss-item"
+              onClick={async (/** @type {any} */ event) => {
+                event.stopPropagation();
+                if (pending) return;
+                setPending(true);
+                try {
+                  await onDismissItem(item);
+                } finally {
+                  setPending(false);
+                }
+              }}
+            />
+          )}
+        </HStack>
+      </HStack>
+    </Card>
   );
 }

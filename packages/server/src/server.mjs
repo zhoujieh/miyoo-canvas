@@ -9,8 +9,6 @@ import { parseArgs } from 'node:util';
 import { disposeQuietly } from '@miyoo/schema/errors';
 import { assertValidPublicSessionSecret, loadCloudConfig } from './cloud-config.mjs';
 import { cleanRecentProjects, isBuiltinExampleProject } from './control.mjs';
-import { createDocsBrowserEngine } from './docs-browser-engine.mjs';
-import { resolveAndUpgradeDocsBrowserWs } from './docs-browser-routes.mjs';
 import { createFrameContexts } from './frame-context.mjs';
 import { createOrcaHostAdapter } from './host-wakeup.mjs';
 import { createOrcaDirectManager } from './orca-direct.mjs';
@@ -32,7 +30,7 @@ import {
   verifySameOriginAndPageToken,
 } from './security-gateway.mjs';
 import { createProjectRequestHandler } from './server-project-routes.mjs';
-import { acquireLock, createProjectRegistryManager } from './server-registry.mjs';
+import { acquireLock, createProjectRegistryManager, handleRegisterProject } from './server-registry.mjs';
 import { appendOpLog, closeAllLedgers, getOpLogSince, listOpLog } from './sqlite-ledger.mjs';
 import { buildProjectsListPayload, readJsonBodyLimited as readJsonBody } from './v14-routes.mjs';
 import { RUNTIME_VERSION } from './version.mjs';
@@ -123,9 +121,6 @@ export async function start(options = {}) {
   const capturedMiyooHome = miyooHome(options.miyooHome);
   const voiceSummarizer = createVoiceSummarizer({ miyooHomeDir: capturedMiyooHome, ...options.voiceSummarizerOptions });
   const browserSttManager = createBrowserSttManager({ miyooHomeDir: capturedMiyooHome, ...options.browserSttOptions });
-  const docsBrowserEngine = network.isPublicReview
-    ? null
-    : (options.docsBrowserEngine ?? createDocsBrowserEngine({ miyooHomeDir: capturedMiyooHome, ...options.docsBrowserOptions }));
   const explicitProjectProvided = options.project !== undefined;
   const dist = options.dist ?? resolveCanvasDist();
   const controlToken = randomBytes(32).toString('hex');
@@ -136,6 +131,7 @@ export async function start(options = {}) {
   let host;
   /** @type {any} */
   let boundNetwork;
+  let boundPort = port;
   /** @type {NodeJS.Timeout | undefined} */
   let idleTimer;
   /** @type {http.Server} */
@@ -241,7 +237,6 @@ export async function start(options = {}) {
       directManager,
       voiceSummarizer,
       browserSttManager,
-      docsBrowserEngine,
       frames,
       wsRegistry,
     },
@@ -309,7 +304,7 @@ export async function start(options = {}) {
     }
     if (!isMainHost) {
       lastActivity = Date.now();
-      if (/^\/api\/(?:annotations\/media|open-external|board-snapshot|snapshot-(?:image|asset)|status|shutdown)$|^\/api\/(?:projects|changes|previews|boards|services|identities|mocks|docs-browser|component-library|requirement-board)(?:\/|$)|^\/[a-z0-9-]+\/api\/(?:boards\/|services(?:\/|$)|identities(?:\/|$)|mocks(?:\/|$)|docs-browser(?:\/|$)|component-library(?:\/|$)|requirement-board(?:\/|$)|snapshot-(?:image|asset)$|project-icon$)/.test(pathname)) {
+      if (/^\/api\/(?:annotations\/media|open-external|board-snapshot|snapshot-(?:image|asset)|status|shutdown)$|^\/api\/(?:projects|changes|previews|boards|services|identities|mocks|component-library|requirement-board)(?:\/|$)|^\/[a-z0-9-]+\/api\/(?:boards\/|services(?:\/|$)|identities(?:\/|$)|mocks(?:\/|$)|component-library(?:\/|$)|requirement-board(?:\/|$)|snapshot-(?:image|asset)$|project-icon$)/.test(pathname)) {
         return send(response, 421, `Host 不匹配，请使用 ${boundNetwork.origin}`);
       }
       if (hostMatch.kind === 'legacy-proxy') {
@@ -436,42 +431,11 @@ export async function start(options = {}) {
         return json(response, 200, { ok: true, projects: await listProjectsPayload() });
       }
       if (pathname === '/api/projects/register') {
-        if (request.method !== 'POST') return send(response, 405, '请求方法不受支持', { Allow: 'POST' });
-        if (request.headers.origin !== undefined || request.headers['sec-fetch-site'] !== undefined) {
-          return json(response, 403, { message: '禁止浏览器来源调用项目登记接口' });
-        }
-        if (lock && !validControlToken(request.headers['x-miyoo-control-token'], controlToken)) {
-          return json(response, 403, { message: '控制令牌无效' });
-        }
-        const body = await readJsonBody(request);
-        if (!body?.projectDir || typeof body.projectDir !== 'string') {
-          return json(response, 400, { message: '缺少 projectDir' });
-        }
-        let meta;
-        try {
-          meta = await registerMeta({
-            projectDir: body.projectDir,
-            profileDir: body.profileDir ?? null,
-            slug: body.slug,
-            title: body.title,
-          });
-        } catch (error) {
-          if (/** @type {any} */ (error)?.code === 'SLUG_CONFLICT') {
-            return json(response, 409, { ok: false, code: 'SLUG_CONFLICT', message: /** @type {any} */ (error).message });
-          }
-          throw error;
-        }
-        await reconcileProject(meta);
-        return json(response, 200, {
-          ok: true,
-          project: {
-            slug: meta.slug,
-            projectId: meta.projectId,
-            projectDir: meta.projectDir,
-            profileDir: meta.profileDir,
-            title: meta.title,
-            url: `/${meta.slug}/`,
-          },
+        return await handleRegisterProject({
+          request, response, send, json, readJsonBody,
+          lock, controlToken, validControlToken,
+          boundPort, capturedMiyooHome, runtimeVersion: RUNTIME_VERSION,
+          primaryMeta, projectsBySlug, syncRegistry, registerMeta, reconcileProject,
         });
       }
 
@@ -534,23 +498,7 @@ export async function start(options = {}) {
     }
   });
   const upgrades = new Set();
-  /** @type {Map<string, number>} */
-  const docsBrowserWsCounts = new Map();
   server.on('upgrade', (request, socket, head) => {
-    const rawUrl = typeof request.url === 'string' ? request.url : '';
-    const upgradePath = rawUrl.split('?', 1)[0];
-    const docsWsMatch = /^(?:\/([^/]+))?\/api\/docs-browser\/ws$/.exec(upgradePath);
-    if (docsWsMatch) {
-      const hostMatch = boundNetwork ? boundNetwork.matchHost(request.headers.host ?? '') : { kind: 'invalid' };
-      if (!release || hostMatch.kind !== 'main') return void socket.destroy();
-      void resolveAndUpgradeDocsBrowserWs({
-        request, socket, head, rawSlug: docsWsMatch[1] || null, origin: boundNetwork.origin,
-        isPublicReview: network.isPublicReview, projectsBySlug, syncRegistry, getOrLoadRuntime,
-        engine: docsBrowserEngine, upgrades, docsBrowserWsCounts, isClosing: () => closing,
-        touchGlobalActivity: (/** @type {number} */ now) => { lastActivity = now; },
-      });
-      return;
-    }
     void handleWsUpgradeRequest({
       request,
       socket,
@@ -573,7 +521,6 @@ export async function start(options = {}) {
     closing = true;
     clearInterval(idleTimer);
     handleProjectRequest.dispose?.();
-    await disposeQuietly(() => docsBrowserEngine?.dispose?.());
     directManager.close();
     await disposeQuietly(() => browserSttManager.cancelDownload());
     for (const rt of runtimes.values()) {
@@ -598,7 +545,7 @@ export async function start(options = {}) {
       server.listen(port, network.bindHost, () => resolve(undefined));
     });
     const addr = server.address();
-    const boundPort = addr && typeof addr === 'object' ? addr.port : port;
+    boundPort = addr && typeof addr === 'object' ? addr.port : port;
     boundNetwork = network.bind(boundPort);
     host = boundNetwork.host;
     release = lock
@@ -617,8 +564,7 @@ export async function start(options = {}) {
     idleTimer = setInterval(() => {
       const now = Date.now();
       for (const [slug, rt] of runtimes) {
-        const docsClients = docsBrowserWsCounts.get(slug) ?? 0;
-        if (rt.events.clientCount() + docsClients === 0 && now - rt.lastActivity > projectIdleMs) {
+        if (rt.events.clientCount() === 0 && now - rt.lastActivity > projectIdleMs) {
           runtimes.delete(slug);
           void disposeQuietly(() => rt.close());
         }
@@ -626,14 +572,12 @@ export async function start(options = {}) {
       if (Number.isFinite(idleMs) && idleMs > 0) {
         let totalClients = 0;
         for (const rt of runtimes.values()) totalClients += rt.events.clientCount();
-        for (const count of docsBrowserWsCounts.values()) totalClients += count;
         if (totalClients === 0 && now - lastActivity > idleMs) void close();
       }
     }, interval).unref();
   } catch (error) {
     clearInterval(idleTimer);
     handleProjectRequest.dispose?.();
-    await disposeQuietly(() => docsBrowserEngine?.dispose?.());
     directManager.close();
     for (const rt of runtimes.values()) {
       await disposeQuietly(() => rt.close());

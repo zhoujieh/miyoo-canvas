@@ -10,6 +10,7 @@ export const DEFAULT_FRAME_CONTEXT_LIFETIME = 20000;
  *   nonce: string,
  *   release: string,
  *   origin: string,
+ *   pageViewportFit: 'cover' | 'contain' | 'auto',
  *   promise: Promise<string | null>,
  *   resolve: (value: string | null) => void,
  *   claimed: boolean,
@@ -17,6 +18,11 @@ export const DEFAULT_FRAME_CONTEXT_LIFETIME = 20000;
  *   timer?: NodeJS.Timeout,
  * }} FrameContextEntry
  */
+
+/** @param {unknown} value @returns {'cover' | 'contain' | 'auto'} */
+function normalizeViewportFit(value) {
+  return value === 'cover' || value === 'contain' || value === 'auto' ? value : 'auto';
+}
 
 /**
  * @param {{ timeout?: number, lifetime?: number, limit?: number }} [options]
@@ -42,8 +48,11 @@ export function createFrameContexts({
     entry.resolve(null);
   }
 
-  /** @param {string} origin */
-  function issue(origin) {
+  /**
+   * @param {string} origin
+   * @param {{ pageViewportFit?: unknown }} [meta]
+   */
+  function issue(origin, meta = undefined) {
     if (pending.size >= limit) return null;
     const nonce = randomUUID();
     // 沿用宿主的 36 字符通道。放行凭据只含十六进制字符，与带连字符的身份 UUID 不重叠。
@@ -53,11 +62,27 @@ export function createFrameContexts({
     /** @type {Promise<string | null>} */
     const promise = new Promise(done => { resolve = done; });
     /** @type {FrameContextEntry} */
-    const entry = { nonce, release, origin, promise, resolve, claimed: false, bound: false };
+    const entry = {
+      nonce,
+      release,
+      origin,
+      pageViewportFit: normalizeViewportFit(meta?.pageViewportFit),
+      promise,
+      resolve,
+      claimed: false,
+      bound: false,
+    };
     entry.timer = setTimeout(() => discard(entry), lifetime).unref();
     pending.set(nonce, entry);
     releases.set(release, entry);
     return { nonce, release };
+  }
+
+  /** @param {string} nonce @param {string} origin @returns {'cover' | 'contain' | 'auto'} */
+  function peekViewportFit(nonce, origin) {
+    const entry = pending.get(nonce);
+    if (!entry || entry.origin !== origin) return 'auto';
+    return entry.pageViewportFit;
   }
 
   /**
@@ -114,7 +139,7 @@ export function createFrameContexts({
   }
 
   return {
-    issue, bind, take,
+    issue, bind, take, peekViewportFit,
     stats() {
       return { pending: pending.size, timeoutDegradations, lastTimeoutAt };
     },

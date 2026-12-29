@@ -52,42 +52,11 @@
 .csc-empty-state {
   padding: var(--spacing-lg) var(--spacing-md);
 }
-/* 消息轮次块：对齐 ChatMessageList compact 内边距与间距，仅以底色区分高亮定位 */
+/* 消息轮次块：仅负责轮次内纵向节奏，不再涂整轮底色块层 */
 .csc-turn {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-xs);
-  padding: var(--spacing-xs);
-}
-.csc-turn[data-highlighted="true"] {
-  background: var(--fill-selected);
-}
-/* 气泡角色克制分层：用户中性灰阶右对齐 / AI 与系统无框纯文本左对齐 / 报错退回无框轻提示（仅用 tokens.css 语义变量，双主题对称） */
-.csc-root .csc-bubble {
-  border: none;
-}
-.csc-root .csc-bubble--user {
-  background-color: var(--fill-hover);
-  border: none;
-  color: var(--colors-text);
-}
-.csc-root .csc-bubble--assistant {
-  background-color: transparent;
-  border: none;
-  padding-inline: 0;
-  color: var(--colors-text);
-}
-.csc-root .csc-bubble--system {
-  background-color: transparent;
-  border: none;
-  padding-inline: 0;
-  color: var(--colors-text-secondary);
-}
-.csc-root .csc-bubble--error {
-  background-color: transparent;
-  border: none;
-  padding-inline: 0;
-  color: var(--colors-text-secondary);
 }
 .csc-error-notice {
   display: inline-flex;
@@ -112,26 +81,15 @@
 .csc-aux-stack--standalone {
   padding-block-start: var(--spacing-sm);
 }
-/* 关联改动列表与操作行：去硬边，改用微弱表面色阶 */
+/* 关联改动列表与中性确认卡：与 CompanionAskUserCard 保持同一标准 Card 视觉语言 */
 .csc-change-list {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-xs);
 }
-.csc-change-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--spacing-sm);
-  min-block-size: 44px;
-  padding: var(--spacing-sm) var(--spacing-sm) var(--spacing-sm) var(--spacing-md);
-  border: 0;
-  background: var(--status-warning-bg);
-  color: var(--status-warning-fg);
-  font: var(--typography-body-sm);
-}
-.csc-change-row:hover {
-  background: color-mix(in srgb, var(--status-warning-bg) 82%, var(--status-warning-fg) 18%);
+.csc-change-row.ui-card {
+  background: var(--surface-card-subtle);
+  color: var(--colors-text);
 }
 .csc-change-label {
   min-inline-size: 0;
@@ -139,49 +97,13 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: inherit;
-  font-weight: var(--font-weight-medium);
 }
 .csc-change-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--spacing-xs);
   flex: none;
 }
-.csc-change-row .csc-change-restore-btn.ui-icon-button {
-  border: 0;
-  background: transparent;
-  color: var(--status-warning-fg);
-}
-.csc-change-row .csc-change-restore-btn.ui-icon-button:not(:disabled, [aria-disabled="true"]):hover {
-  background: color-mix(in srgb, var(--status-warning-fg) 14%, transparent);
-  color: var(--status-warning-fg);
-}
-.csc-change-row .csc-change-verify-btn.ui-button {
-  border: 0;
-  background: color-mix(in srgb, var(--status-warning-fg) 14%, transparent);
-  color: var(--status-warning-fg);
-}
-.csc-change-row .csc-change-verify-btn.ui-button:not(:disabled, [aria-disabled="true"]):hover {
-  background: color-mix(in srgb, var(--status-warning-fg) 22%, transparent);
-}
-/* 内嵌拍板卡层级收敛：去外框粗边，靠表面色阶、圆角与留白成组 */
-.csc-aux-stack .companion-ask-card {
-  gap: var(--spacing-sm);
-  padding: var(--spacing-md);
-  border: 0;
-  background: var(--glass-card-surface);
-}
-.csc-aux-stack .companion-ask-option {
-  padding: var(--spacing-xs) var(--spacing-sm);
-  border: 0;
+/* 内嵌拍板卡：统一中性 Card 表面，选项与页脚交由 SelectableRow / HStack 标准组件 */
+.csc-aux-stack .companion-ask-card.ui-card {
   background: var(--surface-card-subtle);
-}
-.csc-aux-stack .companion-ask-option:hover:not(:disabled):not([data-selected="true"]) {
-  background: var(--surface-hover-bg);
-}
-.csc-aux-stack .companion-ask-option[data-selected="true"] {
-  background: var(--surface-selected-bg);
 }
 /* 底部追问输入区：无硬分隔线，顶部留白区以柔和背景渐变自然遮盖滚动经过的历史消息，左/右/下统一 16px 舒适均衡间距 */
 .csc-footer {

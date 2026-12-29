@@ -340,3 +340,44 @@ test('CompanionCapsule alwaysMultiline 与 PaneCompanionDock 透传（#283）', 
   assert.match(dockHtml, /data-testid="companion-entry-composer"[^>]*data-multiline="true"/);
   assert.match(dockHtml, /data-testid="companion-capsule-body"[^>]*data-layout="multiline"/);
 });
+
+test('PaneCompanionDock (#292): 选中 Bot 时直接提交与 onSelectBot 消费 pending 均传 targetBotId 而非 targetAgentId', async () => {
+  const { resolvePaneDockSubmitTarget } = await loadBundledModule('src/agents/pane-companion-dock.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const BOT_ID = '36ca9738-6d26-4889-b010-55084598b9a2';
+  const botDisplay = { kind: 'bot', agentId: BOT_ID, botId: BOT_ID, name: 'WEGO' };
+
+  // 1) 直接提交已选中 Bot → targetBotId 为 Bot UUID，targetAgentId 为 null
+  assert.deepEqual(
+    resolvePaneDockSubmitTarget({ activeSelectedBot: botDisplay, effectiveTargetAgent: botDisplay }),
+    { targetAgentId: null, targetBotId: BOT_ID },
+  );
+
+  // 2) onSelectBot 消费 pending 提交 → targetBotId 为 Bot UUID，targetAgentId 为 null
+  assert.deepEqual(
+    resolvePaneDockSubmitTarget({ options: { targetBotId: BOT_ID }, effectiveTargetAgent: { kind: 'session', agentId: 'sess-1' } }),
+    { targetAgentId: null, targetBotId: BOT_ID },
+  );
+
+  // 3) 选中普通会话或新启动会话 → targetAgentId 为会话 ID，targetBotId 为 null
+  assert.deepEqual(
+    resolvePaneDockSubmitTarget({ launchedAgentId: 'agent-launched-1', activeSelectedBot: botDisplay }),
+    { targetAgentId: 'agent-launched-1', targetBotId: null },
+  );
+  assert.deepEqual(
+    resolvePaneDockSubmitTarget({ options: { targetAgentId: 'agent-sess-1' }, activeSelectedBot: botDisplay }),
+    { targetAgentId: 'agent-sess-1', targetBotId: null },
+  );
+  assert.deepEqual(
+    resolvePaneDockSubmitTarget({ activeSelectedBot: null, effectiveTargetAgent: { kind: 'session', agentId: 'agent-sess-2' } }),
+    { targetAgentId: 'agent-sess-2', targetBotId: null },
+  );
+
+  // 4) effectiveTargetAgent 为 kind: 'bot'（即使未显式传 activeSelectedBot）也走 targetBotId
+  assert.deepEqual(
+    resolvePaneDockSubmitTarget({ activeSelectedBot: null, effectiveTargetAgent: botDisplay }),
+    { targetAgentId: null, targetBotId: BOT_ID },
+  );
+});

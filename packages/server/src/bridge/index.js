@@ -55,7 +55,6 @@ function createBridgeKernel(env, state) {
 
   const container = createContainerModule(env, state, {
     signal,
-    onTopCollisionChange: () => messaging?.onTopCollisionChange(),
     applyNavigationSafeAreaUpdate: (/** @type {any} */ data) => navigation?.applyNavigationSafeAreaUpdate(data),
     classifyStackNavigation: (/** @type {any} */ rawHref, /** @type {any} */ targetAttr, /** @type {any} */ options) => navigation?.classifyStackNavigation(rawHref, targetAttr, options),
     performLayerBack: (/** @type {any} */ args) => navigation?.performLayerBack(args),

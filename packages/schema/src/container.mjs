@@ -243,15 +243,14 @@ export function isAppFullscreenActive(container, context) {
 /**
  * 统一解析 Web / H5 移动与平板画板的生效安全区适配模式（'inset' | 'cover'）。
  * - PC、原生（native-app）、小程序（miniapp）、图片/占位画板豁免，统一返回 'cover'（不内缩容器）。
- * - 显式声明 'inset' 或 'cover'（画板 context.safeAreaMode 优先于服务 service.safeAreaMode）时直接采用，无视 pageTopCollision。
- * - 声明或回退为 'auto' 时：运行态检测到顶部内容真实撞栏（pageTopCollision）一律回退 'inset'；否则按 viewport-fit=cover / fullscreen 走 'cover'，其余走 'inset'。
- * @param {{ boardMode?: unknown, serviceMode?: unknown, pageViewportFit?: unknown, pageTopCollision?: boolean, isAppFullscreen?: boolean, isPc?: boolean, surfaceKind?: string }} [options]
+ * - 显式声明 'inset' 或 'cover'（画板 context.safeAreaMode 优先于服务 service.safeAreaMode）时直接采用。
+ * - 声明或回退为 'auto' 时：仅当 pageViewportFit === 'cover' 或 isAppFullscreen 为真时返回 'cover'，其余一律返回 'inset'。
+ * @param {{ boardMode?: unknown, serviceMode?: unknown, pageViewportFit?: unknown, isAppFullscreen?: boolean, isPc?: boolean, surfaceKind?: string }} [options]
  */
 export function resolveEffectiveSafeAreaMode({
   boardMode,
   serviceMode,
   pageViewportFit,
-  pageTopCollision = false,
   isAppFullscreen = false,
   isPc = false,
   surfaceKind = 'web',
@@ -260,7 +259,6 @@ export function resolveEffectiveSafeAreaMode({
   if (surfaceKind && surfaceKind !== 'web') return 'cover';
   const declared = resolveDeclaredSafeAreaMode({ boardMode, serviceMode });
   if (declared === 'inset' || declared === 'cover') return declared;
-  if (pageTopCollision === true) return 'inset';
   const fit = typeof pageViewportFit === 'string' ? pageViewportFit.trim().toLowerCase() : 'auto';
   if (fit === 'cover' || Boolean(isAppFullscreen)) return 'cover';
   return 'inset';

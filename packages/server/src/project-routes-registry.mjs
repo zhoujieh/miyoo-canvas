@@ -20,7 +20,7 @@
  * @property {any} network
  * @property {any} cloudConfig
  * @property {{ controlToken: string, validControlToken: (a: any, b: any) => boolean, rateLimiter: any }} security
- * @property {{ hostAdapter: any, directManager: any, voiceSummarizer: any, browserSttManager: any, docsBrowserEngine?: any, frames: any, wsRegistry: any }} services
+ * @property {{ hostAdapter: any, directManager: any, voiceSummarizer: any, browserSttManager: any, frames: any, wsRegistry: any }} services
  * @property {{ capturedMiyooHome: string, serverInstanceId: string, runtimes: Map<string, any>, getOrLoadRuntime: (meta: any) => Promise<any>, resolveEffectiveProfileDir: (meta: any) => string | null, getBoundNetwork: () => any, getHost: () => string, getServerPort: () => number | null }} runtime
  * @property {{ serveHtml: (res: any, opts: any) => Promise<any>, send: (res: any, status: number, body?: any, headers?: Record<string, any>) => any, json: (res: any, status: number, body: any, headers?: Record<string, any>) => any, types: Record<string, string> }} http
  * @property {Record<string, any>} [options]
@@ -260,7 +260,6 @@ export const PROJECT_ROUTE_REGISTRY = Object.freeze([
     publicPolicy: { allow: { POST: { auth: 'view', rateKey: 'snapshot-asset' } }, mismatchStatus: 403 },
   }),
   defineProjectRoute({ id: 'open-external', methods: ['POST'], pattern: '/api/open-external', publicPolicy: 'deny' }),
-  defineProjectRoute({ id: 'docs-browser', methods: ['GET', 'POST', 'DELETE'], pattern: { basePrefix: '/api/docs-browser' }, publicPolicy: 'deny' }),
 
   // ── 批注媒体与语音链路 ──
   defineProjectRoute({

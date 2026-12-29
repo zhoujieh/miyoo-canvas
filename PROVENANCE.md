@@ -178,6 +178,7 @@
 - `packages/canvas/assets/icon-512.png`
 - `assets/icon-512.png`
 - `packages/canvas/src/workspace/status-bar-connection.jsx`
+- `packages/canvas/src/workspace/status-bar-menus.jsx`
 - `packages/canvas/src/workspace/status-bar.jsx`
 - `packages/canvas/src/workspace/viewport-insets.mjs`
 - `packages/canvas/src/workspace/workspace-registry.mjs`
@@ -350,7 +351,6 @@
 - `packages/server/src/bridge/nested.js`
 - `packages/server/src/bridge/phishing-hint.js`
 - `packages/server/src/bridge/replay-write-guard.js`
-- `packages/server/src/bridge/safe-area-probe.js`
 - `packages/server/src/bridge/safe-area-wait.js`
 - `packages/server/src/bridge/selection.js`
 - `packages/server/src/bridge/snapshot.js`
@@ -382,12 +382,6 @@
 - `packages/canvas/src/board/snapshot-external-queue.mjs`
 - `packages/canvas/src/board/snapshot-pipeline.mjs`
 - `packages/canvas/src/history/canvas-commands.mjs`
-- `packages/canvas/src/docs-browser/browser-viewport.jsx`
-- `packages/canvas/src/docs-browser/docs-browser-model.mjs`
-- `packages/canvas/src/docs-browser/docs-browser-pane.jsx`
-- `packages/canvas/src/docs-browser/docs-browser-viewport-codec.mjs`
-- `packages/canvas/src/docs-browser/docs-browser.css`
-- `packages/canvas/src/docs-browser/register-docs-browser.jsx`
 - `packages/canvas/src/history/comment-commands.mjs`
 - `packages/canvas/src/history/element-history.mjs`
 - `packages/canvas/src/history/footprint.mjs`

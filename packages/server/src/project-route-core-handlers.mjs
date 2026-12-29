@@ -5,7 +5,6 @@
 
 import { handleAssetsRoute, serveAsset } from './assets.mjs';
 import { boardSnapshot } from './board-snapshots.mjs';
-import { handleDocsBrowserRoute } from './docs-browser-routes.mjs';
 import { editDocument } from './edits.mjs';
 import { handleOpenExternal } from './open-external.mjs';
 import { announceWrite, validAgentId } from './presence.mjs';
@@ -209,17 +208,6 @@ export function createCoreRouteHandlers() {
       /** @type {any} */
       const res = await handleOpenExternal(ctx.request, ctx.origin, { basePath: ctx.projectBase });
       return ctx.deps.http.json(ctx.response, res.status, res.body, res.headers);
-    },
-
-    'docs-browser': async ctx => {
-      /** @type {any} */
-      const result = await handleDocsBrowserRoute(ctx.request, ctx.subpath, /** @type {any} */ ({
-        origin: ctx.origin,
-        isPublicReview: ctx.deps.network.isPublicReview,
-        verifyPageToken: ctx.rt.verifyPageToken,
-        engine: ctx.deps.services.docsBrowserEngine,
-      }));
-      return ctx.deps.http.json(ctx.response, result.status, result.body, result.headers);
     },
 
     'annotations-media': async ctx => await ctx.rt.media.handle(ctx.request, ctx.response, ctx.origin, {

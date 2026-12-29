@@ -230,7 +230,7 @@ async function fetchVoiceStatusesShared(scopeKey, { fetchImpl = undefined, useDe
  * @param {string} scopeKey
  * @param {{ fetchImpl?: typeof fetch, useDefaultCache?: boolean }} [options]
  */
-async function prepareLocalVoiceShared(scopeKey, { fetchImpl = undefined, useDefaultCache = true } = {}) {
+export async function prepareLocalVoiceShared(scopeKey, { fetchImpl = undefined, useDefaultCache = true } = {}) {
   const reqFetch = fetchImpl ?? globalThis.fetch;
   const [nextStream, nextPolish] = await Promise.all([
     requestRuntimeJson('/api/voice/stream/prepare', { method: 'POST', body: {}, fetchImpl: reqFetch }),

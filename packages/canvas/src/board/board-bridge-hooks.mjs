@@ -230,14 +230,6 @@ export function useBridgeViewportFit(/** @type {any} */ bridges, /** @type {any}
   return useExternal(bridges?.subscribe ?? noopSubscribe, () => bridges?.get?.(id)?.viewportFit ?? null);
 }
 
-export function useBridgeTopCollision(/** @type {any} */ bridges, /** @type {any} */ id) {
-  return useExternal(bridges?.subscribe ?? noopSubscribe, () => {
-    const frame = bridges?.get?.(id);
-    if (!frame || typeof frame.topCollision !== 'boolean') return null;
-    return frame.topCollision;
-  });
-}
-
 /**
  * Subscribe an inspection callback across all currently mounted ready frames
  * and automatically attach/detach as frames mount or unmount.

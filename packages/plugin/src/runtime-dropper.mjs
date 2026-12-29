@@ -14,6 +14,7 @@ import {
   symlink,
   writeFile,
 } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { disposeQuietly, ignoreExpectedError, isExpectedErrorCode } from '@miyoo/schema/errors';
@@ -21,6 +22,7 @@ import { pidAlive } from '@miyoo/server/control';
 import { runtimeDir } from '@miyoo/server/project-location';
 import { RUNTIME_VERSION } from '@miyoo/server/version';
 import { logPluginError } from './plugin-log.mjs';
+import { compareSemver } from './update-helper.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MISSING_PATH_CODES = /** @type {const} */ (['ENOENT', 'ENOTDIR']);
@@ -245,6 +247,26 @@ async function cleanupRuntimeLeftovers(runtime, activeReleaseName, {
 }
 
 /**
+ * @param {{ pluginRoot: string, runtime: string, installedVersion: string | null, targetVersion: string, currentStat: any, allPresent: boolean }} ctx
+ * @returns {Promise<{ runtime: string, updated: false, version: string, skippedReason?: string } | null>}
+ */
+async function checkSkipRuntimeDrop({ pluginRoot, runtime, installedVersion, targetVersion, currentStat, allPresent }) {
+  if (installedVersion && compareSemver(installedVersion, targetVersion) > 0) {
+    return { runtime, updated: false, version: installedVersion, skippedReason: 'older-version' };
+  }
+  const gitEntryStat = await ignoreExpectedError(() => lstat(path.join(pluginRoot, '.git')), MISSING_PATH_CODES, null);
+  const isDefaultGlobalRuntime = path.resolve(runtime) === path.resolve(os.homedir(), '.miyoo', 'runtime');
+  const hasExistingRuntime = installedVersion !== null || Boolean(currentStat?.isSymbolicLink());
+  if (gitEntryStat?.isFile() && (isDefaultGlobalRuntime || hasExistingRuntime)) {
+    return { runtime, updated: false, version: installedVersion ?? targetVersion, skippedReason: 'linked-worktree' };
+  }
+  if (installedVersion === targetVersion && allPresent) {
+    return { runtime, updated: false, version: targetVersion };
+  }
+  return null;
+}
+
+/**
  * @param {string} [pluginRoot]
  * @param {{
  *   version?: string,
@@ -254,7 +276,7 @@ async function cleanupRuntimeLeftovers(runtime, activeReleaseName, {
  *   keepReleases?: number,
  *   releaseMaxAgeMs?: number,
  * }} [options]
- * @returns {Promise<{ runtime: string, updated: boolean, version: string, release?: string }>}
+ * @returns {Promise<{ runtime: string, updated: boolean, version: string, release?: string, skippedReason?: string }>}
  */
 export async function ensureRuntimeDropped(pluginRoot = PLUGIN_ROOT, options = {}) {
   const runtime = runtimeDir(undefined);
@@ -308,8 +330,9 @@ export async function ensureRuntimeDropped(pluginRoot = PLUGIN_ROOT, options = {
   const allPresent = hasSchemaFiles && hasServerSchemaFiles &&
     Boolean(currentStat?.isSymbolicLink()) &&
     (await Promise.all(requiredRelatives.map(rel => existsNonEmptyReadable(path.join(runtime, rel))))).every(Boolean);
-  if (!force && installedVersion === targetVersion && allPresent) {
-    return { runtime, updated: false, version: targetVersion };
+  if (!force) {
+    const skipped = await checkSkipRuntimeDrop({ pluginRoot, runtime, installedVersion, targetVersion, currentStat, allPresent });
+    if (skipped) return skipped;
   }
 
   await mkdir(runtime, { recursive: true });

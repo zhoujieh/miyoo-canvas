@@ -211,7 +211,6 @@ test('[路由] 分发器支持 ROUTE_PASS_THROUGH 顺延匹配，且分层 Proje
       directManager: null,
       voiceSummarizer: null,
       browserSttManager: null,
-      docsBrowserEngine: null,
       frames: null,
       wsRegistry: null,
     },

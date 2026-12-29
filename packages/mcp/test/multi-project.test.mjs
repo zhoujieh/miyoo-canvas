@@ -422,21 +422,22 @@ test('[隔离] B2: 同版本但不支持多项目的旧服务被替换；登记�
   assert.equal(Array.isArray(res.status.projects), true);
   assert.equal((await fetch(`${origin}/beta-upgrade/api/canvas`)).status, 200);
 
-  // 锁文件丢失时向运行中服务登记应明确报错，而不是返回假成功。
+  // #297：锁文件丢失时向运行中服务登记不再卡死在半提交 403，而是原子补写 0o600 锁并收敛成功。
   await rm(lockFilePath(port, miyooHome), { force: true });
   const proj2 = path.join(tmp, 'gamma-fail');
   await cp(exampleDir, proj2, { recursive: true });
-  await assert.rejects(
-    () => ensureProjectServer({
-      projectDir: proj2,
-      port,
-      serverScript,
-      canvasDist,
-      extraEnv: { MIYOO_HOME: miyooHome },
-      trackRecent: false,
-    }),
-    /向画布服务登记项目失败/,
-  );
+  const recovered = await ensureProjectServer({
+    projectDir: proj2,
+    port,
+    serverScript,
+    canvasDist,
+    extraEnv: { MIYOO_HOME: miyooHome, MIYOO_IDLE_MS: '60000' },
+    trackRecent: false,
+  });
+  assert.ok(['running', 'repointed', 'started'].includes(recovered.action));
+  assert.equal(recovered.status?.ok, true);
+  const healedLockStat = await lstat(lockFilePath(port, miyooHome));
+  assert.equal(healedLockStat.mode & 0o777, 0o600);
 });
 
 test('[隔离] S1/S2/S4: 安装布局识别自带示例、?scene= 单项目重定向、#40 无 slug 旧条目补全', { timeout: 25000 }, async t => {

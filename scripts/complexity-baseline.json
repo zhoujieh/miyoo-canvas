@@ -271,14 +271,6 @@
       "lines": 601,
       "maxFnLines": 546
     },
-    "packages/canvas/src/docs-browser/browser-viewport.jsx": {
-      "lines": 511,
-      "maxFnLines": 459,
-      "refHooks": 15
-    },
-    "packages/canvas/src/docs-browser/docs-browser-pane.jsx": {
-      "maxFnLines": 178
-    },
     "packages/canvas/src/flow/edge-label-layout.mjs": {
       "maxParams": 5
     },
@@ -780,10 +772,6 @@
     "packages/server/src/control.mjs": {
       "maxFnLines": 165
     },
-    "packages/server/src/docs-browser-engine.mjs": {
-      "lines": 787,
-      "maxFnLines": 459
-    },
     "packages/server/src/edits-annotations.mjs": {
       "maxFnLines": 222
     },
@@ -989,9 +977,6 @@
     "packages/server/src/wakeup-message.mjs": {
       "lines": 762,
       "maxFnLines": 155
-    },
-    "packages/server/src/ws-server-codec.mjs": {
-      "maxFnLines": 198
     }
   }
 }

@@ -37,7 +37,6 @@ const WORKSPACE_CSS_IMPORTS = [
   './src/agents/pane-companion-dock.css',
   './src/board/surface-chrome.css',
   './src/component-library/component-library.css',
-  './src/docs-browser/docs-browser.css',
   './src/flow/flow-links.css',
   './src/inspector/unified-change-sheet.css',
   './src/review/review-inline.css',
