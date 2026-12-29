@@ -78,7 +78,7 @@ function renderLoginHeaderAction(loginableServices, loginButtonRef, openLoginMod
     const only = loginableServices[0];
     return (
       <Tooltip focusTrigger="always" hasHoverIndication={false} placement="above" alignment="center" content="登录服务账号">
-        <ToolButton ref={loginButtonRef} label="登录服务账号" title={undefined} icon="LockKeyhole" size={16}
+        <ToolButton ref={loginButtonRef} label="登录服务账号" title={undefined} icon="LogIn" size={16}
           data-testid="service-login-trigger" onClick={() => openLoginModal(only.id)} />
       </Tooltip>
     );
@@ -88,7 +88,7 @@ function renderLoginHeaderAction(loginableServices, loginButtonRef, openLoginMod
       renderTrigger={props => (
         <Tooltip focusTrigger="always" hasHoverIndication={false} placement="above" alignment="center" content="登录服务账号">
           <ToolButton {...props} ref={mergeRefs(props.ref, loginButtonRef)} label="登录服务账号" title={undefined}
-            icon="LockKeyhole" size={16} data-testid="service-login-trigger" />
+            icon="LogIn" size={16} data-testid="service-login-trigger" />
         </Tooltip>
       )}
       items={loginableServices.map(service => ({ id: service.id, label: service.label || service.id, onClick: () => openLoginModal(service.id) }))}
