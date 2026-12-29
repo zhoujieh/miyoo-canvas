@@ -276,3 +276,139 @@ test('[业务] 垂直错位相邻与紧邻小间距画板路由稳健、不穿�
   assert.equal(astarRes.mode, 'routed');
   assertClearOfObstacles(astarRes, walls, 3);
 });
+
+test('[回归 #310] 正下方相邻 + 上半区右侧元素锚点：必须 straight-v 直连，绝不绕顶或绕底', () => {
+  const src = board('s-310', 1550, -84, 390, 844);
+  const dst = board('d-310', 1550, 924, 390, 844);
+  const anchor = new Map([
+    ['e-310', { status: 'resolved', rect: { x: 290, y: 240, w: 64, h: 32 }, viewport: { w: 390, h: 844 } }],
+  ]);
+  const [r] = routeAllEdges([src, dst], [{ id: 'e-310', from: 's-310', to: 'd-310', anchor: { side: 'bottom' } }], anchor);
+  assert.equal(r.sourceSide, 'bottom');
+  assert.equal(r.targetSide, 'top');
+  assert.equal(r.routePattern, 'straight-v');
+  assert.equal(r.corridor, null);
+  assert.equal(r.route.corners.length, 0);
+  assertOrthogonalPolyline(r.route.polyline);
+});
+
+test('[回归 #310] 正下方相邻且存在第三画板（y: 1932）：仍选 straight-v 零弯直连，绝不选 corridor-side (top)', () => {
+  const src = board('s-310b', 1550, -84, 390, 844);
+  const dst = board('d-310b', 1550, 924, 390, 844);
+  const third = board('t-310b', 1550, 1932, 390, 844);
+  const anchor = new Map([
+    ['e-310b', { status: 'resolved', rect: { x: 290, y: 240, w: 64, h: 32 }, viewport: { w: 390, h: 844 } }],
+  ]);
+  const [r] = routeAllEdges([src, dst, third], [{ id: 'e-310b', from: 's-310b', to: 'd-310b', anchor: { side: 'bottom' } }], anchor);
+  assert.equal(r.sourceSide, 'bottom');
+  assert.equal(r.targetSide, 'top');
+  assert.equal(r.routePattern, 'straight-v');
+  assert.equal(r.corridor, null);
+  assert.equal(r.route.corners.length, 0);
+  assertOrthogonalPolyline(r.route.polyline);
+});
+
+test('[回归 #310] 正下方跨板（中间隔障碍板）：走 left/right 2 弯垂直走廊，零碰撞零穿标题', () => {
+  const src = board('s-cross-v', 1550, -84, 390, 844);
+  const mid = board('m-cross-v', 1550, 924, 390, 844);
+  const dst = board('d-cross-v', 1550, 1932, 390, 844);
+  const [r] = routeAllEdges([src, mid, dst], [{ id: 'e-cross-v', from: 's-cross-v', to: 'd-cross-v' }]);
+  assert.equal(r.routePattern, 'corridor-h');
+  assert.ok(r.corridor === 'right' || r.corridor === 'left', `期望 left/right 垂直走廊，实际 ${r.corridor}`);
+  assert.equal(r.sourceSide, r.corridor);
+  assert.equal(r.targetSide, r.corridor);
+  assert.equal(r.route.corners.length, 2);
+  assert.ok(Number.isFinite(r.corridorX));
+  assertClearOfObstacles(r.route, [mid]);
+  assertNoTitleBandCrossing(r, [src, mid, dst]);
+});
+
+test('[回归 #310] 正上方相邻 + 下半区元素锚点：必须 straight-v (top -> bottom) 零弯直连，绝不贯穿源画板', () => {
+  const src = board('s-up', 1550, 924, 390, 844);
+  const dst = board('d-up', 1550, -84, 390, 844);
+  const anchor = new Map([
+    ['e-up', { status: 'resolved', rect: { x: 150, y: 700, w: 90, h: 40 }, viewport: { w: 390, h: 844 } }],
+  ]);
+  const [r] = routeAllEdges([src, dst], [{ id: 'e-up', from: 's-up', to: 'd-up' }], anchor);
+  assert.equal(r.sourceSide, 'top');
+  assert.equal(r.targetSide, 'bottom');
+  assert.equal(r.routePattern, 'straight-v');
+  assert.equal(r.corridor, null);
+  assert.equal(r.route.corners.length, 0);
+  assertOrthogonalPolyline(r.route.polyline);
+});
+
+test('[回归 #310] 正右侧相邻 + 极左侧元素锚点：必须 straight-h (right -> left) 零弯直连', () => {
+  const src = board('s-right-adj', 0, 200, 390, 844);
+  const dst = board('d-right-adj', 520, 200, 390, 844);
+  const anchor = new Map([
+    ['e-right-adj', { status: 'resolved', rect: { x: 10, y: 400, w: 48, h: 36 }, viewport: { w: 390, h: 844 } }],
+  ]);
+  const [r] = routeAllEdges([src, dst], [{ id: 'e-right-adj', from: 's-right-adj', to: 'd-right-adj' }], anchor);
+  assert.equal(r.sourceSide, 'right');
+  assert.equal(r.targetSide, 'left');
+  assert.equal(r.routePattern, 'straight-h');
+  assert.equal(r.corridor, null);
+  assert.equal(r.route.corners.length, 0);
+  assertOrthogonalPolyline(r.route.polyline);
+});
+
+test('[回归 #310] 垂直跨板多线分道按 LANE_SPACING 错开且拖动预览/松手零跳变', () => {
+  const src = board('vs', 1550, -84, 390, 844);
+  const mid1 = board('vm1', 1550, 924, 390, 844);
+  const dst1 = board('vd1', 1550, 1932, 390, 844);
+  const dst2 = board('vd2', 1550, 2940, 390, 844);
+  const boards = [src, mid1, dst1, dst2];
+  const edges = [
+    { id: 'v1', from: 'vs', to: 'vd1' },
+    { id: 'v2', from: 'vs', to: 'vd2' },
+  ];
+  const preview = routeAllEdges(boards, edges, null, { moving: true });
+  const settled = routeAllEdges(boards, edges, null, { moving: false });
+  assert.equal(settled[0].routePattern, 'corridor-h');
+  assert.equal(settled[1].routePattern, 'corridor-h');
+  assert.equal(settled[0].corridor, settled[1].corridor);
+  assert.ok(
+    Math.abs(settled[0].corridorX - settled[1].corridorX) >= LANE_SPACING - 0.5,
+    `同垂直走廊两线间距应 >= ${LANE_SPACING}px，实际 ${Math.abs(settled[0].corridorX - settled[1].corridorX)}`,
+  );
+  for (let i = 0; i < edges.length; i++) {
+    assert.equal(preview[i].sourceSide, settled[i].sourceSide);
+    assert.equal(preview[i].targetSide, settled[i].targetSide);
+    assert.equal(preview[i].corridor, settled[i].corridor);
+    assert.equal(preview[i].corridorX, settled[i].corridorX);
+    assert.equal(preview[i].routePattern, settled[i].routePattern);
+  }
+  assertClearOfObstacles(settled[0].route, [mid1]);
+  assertClearOfObstacles(settled[1].route, [mid1, dst1]);
+  assertNoTitleBandCrossing(settled[0], boards);
+  assertNoTitleBandCrossing(settled[1], boards);
+});
+
+test('[回归 #310] 3×3 多列网格同列跨板：优先利用 120px 列间隙走 corridor-h（2 弯、零碰撞）', () => {
+  const s = board('g-s', 1550, -84, 390, 844);
+  const mid = board('g-mid', 1550, 924, 390, 844);
+  const t = board('g-t', 1550, 1932, 390, 844);
+  const leftCol = [
+    board('g-l1', 1040, -84, 390, 844),
+    board('g-l2', 1040, 924, 390, 844),
+    board('g-l3', 1040, 1932, 390, 844),
+  ];
+  const rightCol = [
+    board('g-r1', 2060, -84, 390, 844),
+    board('g-r2', 2060, 924, 390, 844),
+    board('g-r3', 2060, 1932, 390, 844),
+  ];
+  const boards = [s, mid, t, ...leftCol, ...rightCol];
+  const [r] = routeAllEdges(boards, [{ id: 'g-e', from: 'g-s', to: 'g-t' }]);
+  assert.equal(r.routePattern, 'corridor-h');
+  assert.ok(r.corridor === 'right' || r.corridor === 'left', `期望 left/right 垂直走廊，实际 ${r.corridor}`);
+  assert.equal(r.route.corners.length, 2);
+  if (r.corridor === 'right') {
+    assert.ok(r.corridorX > 1550 + 390 && r.corridorX < 2060, `right corridorX=${r.corridorX} 须落在 [1940, 2060] 列间隙内`);
+  } else {
+    assert.ok(r.corridorX > 1040 + 390 && r.corridorX < 1550, `left corridorX=${r.corridorX} 须落在 [1430, 1550] 列间隙内`);
+  }
+  assertClearOfObstacles(r.route, [mid, ...leftCol, ...rightCol]);
+  assertNoTitleBandCrossing(r, boards);
+});
