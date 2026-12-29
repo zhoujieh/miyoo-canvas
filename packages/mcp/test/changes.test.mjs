@@ -164,7 +164,7 @@ test('[隔离] 隔离端到端验收：项目隔离、未送出草稿拒读、�
   assert.equal(notify1.status, 200);
   const batch1Id = notify1.json.batchId;
   assert.equal(wakeups.length, 1);
-  assert.ok(!wakeups[0].text.includes(batch1Id));
+  assert.ok(wakeups[0].text.includes(`【批次号：${batch1Id}】`));
   assert.ok(wakeups[0].text.includes('卡片圆角改大到 12px'));
   assert.ok(wakeups[0].text.includes('miyoo_get_changes'));
 

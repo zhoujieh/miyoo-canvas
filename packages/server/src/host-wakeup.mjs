@@ -118,10 +118,16 @@ async function inspectBotTarget(adapter, routing) {
   const directSessionId = typeof routing.sessionId === 'string' && routing.sessionId.trim() ? routing.sessionId.trim() : null;
   let sessionId = directSessionId;
   if (!sessionId) {
-    const resolved = await adapter.resolveBotHomeChatSession({
+    const resolver = typeof adapter.resolveBotProjectChatSession === 'function'
+      ? adapter.resolveBotProjectChatSession.bind(adapter)
+      : adapter.resolveBotHomeChatSession.bind(adapter);
+    const resolved = await resolver({
       botId: routing.botId ?? null,
       targetAddress: routing.targetAddress ?? null,
       environment: routing.environment ?? null,
+      projectDir: routing.projectDir ?? null,
+      projectName: routing.projectName ?? null,
+      preferredSessionIds: routing.preferredSessionIds ?? null,
     });
     if (!resolved?.ok || !resolved.sessionId) {
       return { ok: false, definiteNotSent: resolved?.definiteNotSent !== false, unconfirmed: false, kind: 'bot', reason: resolved?.reason ?? 'bot_chat_not_found', message: resolved?.message ?? '未找到目标总管的可用会话' };
@@ -302,6 +308,9 @@ export function createOrcaHostAdapter({
         return adapter.sendToBot({
           botId: routing.botId ?? null, sessionId: routing.sessionId ?? null,
           targetAddress: routing.targetAddress ?? null,
+          projectDir: routing.projectDir ?? null,
+          projectName: routing.projectName ?? null,
+          preferredSessionIds: routing.preferredSessionIds ?? null,
           subject,
           text,
           type,

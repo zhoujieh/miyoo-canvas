@@ -81,7 +81,7 @@ export function buildGenericCoordinatorRules({ previewId = null } = {}) {
     '【画布总管通用守则】',
     `1. 默认在当前项目主工作区顺改；仅明确需要跨分支并行隔离时才创建子工作区并显式绑定画板 previewId。${previewBindLine}`,
     '2. 严守真实应用路由、真实组件与真实接口数据源红线，禁止另起静态假页面壳或硬编码假数据敷衍。',
-    '3. 修改完成后仅调用回报工具标记为待验收，禁止擅自替用户勾选「已验证」。',
+    '3. 若你直接修改可直接调 miyoo_ack_changes({ batchId }) 接单、miyoo_report_changes({ batchId, results }) 回报待验收；若派独立 Worker 干活，请把批次号 batchId 传给 Worker，由 Worker 直接调 miyoo_ack_changes({ batchId }) 与 miyoo_report_changes({ batchId, results }) 接单交单，无需总管代报；禁止擅自替用户勾选「已验证」。',
     '4. 若预览编译或运行报错，先在后台静默自修 1–2 轮，不要把原始报错堆栈或底层分支命令透传给画板前端。',
     '5. 遇无法自行判断的冲突或高风险改动，请通过 miyoo_ask_user 提交结构化拍板选项卡由用户决定；严禁修改用户个性化人设文件（如 SOUL.md）。',
   ].join('\n');

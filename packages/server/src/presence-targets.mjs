@@ -388,3 +388,41 @@ export function mergeTargetLists(baseTargets, incomingTargets, max = PRESENCE_MA
   }
   return trimTargets([...byKey.values()], max);
 }
+
+/** @param {string} rawTargetId */
+export function decodePresenceTargetId(rawTargetId) {
+  try { return decodeURIComponent(rawTargetId); } catch { return rawTargetId; }
+}
+
+/** @param {{ targetId: any, overrideAgentId: string }} opts */
+export function isDelegatedBotTarget(opts) {
+  return typeof opts.targetId === 'string' && opts.targetId.startsWith('bot:') && opts.targetId !== opts.overrideAgentId;
+}
+
+/** @param {{ base: any, overrideAgentId: string, authorizeDelegatedTarget: any, defaultName?: string | null, defaultColor?: string | null, defaultAgentType?: string | null }} opts */
+export async function resolvePresenceWriteBody(opts) {
+  const { base, overrideAgentId, authorizeDelegatedTarget, defaultName = null, defaultColor = null, defaultAgentType = null } = opts;
+  const cleanName = typeof base.name === 'string' ? sanitizeDisplayName(base.name, 40) : null;
+  if (isDelegatedBotTarget({ targetId: base.agentId, overrideAgentId })) {
+    const allowed = Boolean(authorizeDelegatedTarget && await authorizeDelegatedTarget(base, base.agentId));
+    if (!allowed) throw new PresenceError(403, '非当前批次受托执行者，禁止写入目标 Bot 在场状态');
+    return { ...base, agentId: base.agentId, ...(cleanName ? { name: cleanName } : {}) };
+  }
+  return {
+    ...base,
+    agentId: overrideAgentId,
+    ...(!cleanName && defaultName ? { name: defaultName } : {}),
+    ...(base.color === undefined && defaultColor ? { color: defaultColor } : {}),
+    ...(base.agentType === undefined && defaultAgentType ? { agentType: defaultAgentType } : {}),
+  };
+}
+
+/** @param {{ request: any, pathname: string, origin: string, targetId: string, overrideAgentId: string, authorizeDelegatedTarget: any }} opts */
+export async function resolvePresenceDeleteTargetId(opts) {
+  const { request, pathname, origin, targetId, overrideAgentId, authorizeDelegatedTarget } = opts;
+  if (!isDelegatedBotTarget({ targetId, overrideAgentId })) return overrideAgentId;
+  const batchId = new URL(request.url ?? pathname, origin).searchParams.get('batchId');
+  const allowed = Boolean(authorizeDelegatedTarget && await authorizeDelegatedTarget({ agentId: targetId, batchId }, targetId));
+  if (!allowed) throw new PresenceError(403, '非当前批次受托执行者，禁止清理目标 Bot 在场状态');
+  return targetId;
+}

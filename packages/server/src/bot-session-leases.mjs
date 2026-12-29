@@ -1,5 +1,8 @@
 // @ts-check
 import { randomBytes } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { readAgentSessions } from './agent-sessions.mjs';
 import { buildBotAgentId } from './host-bots.mjs';
 import { readAllDeliveryReceipts } from './host-wakeup-receipts.mjs';
 import { normalizeOrcaSessionId } from './orca-workspace.mjs';
@@ -205,8 +208,10 @@ export async function collectBotSessionContext({
   cachedDoc,
   observedEntries = [],
   projectDir,
+  descDir = null,
   profileDir,
   deliveries = null,
+  batches = null,
   onError = null,
 }) {
   /** @type {Set<string>} */
@@ -256,7 +261,113 @@ export async function collectBotSessionContext({
     if (botAgentId && receipt.sessionId) record(botAgentId, receipt.sessionId);
     if (botAgentId && receipt.executorSessionId) record(botAgentId, receipt.executorSessionId);
   }
+  let batchList = Array.isArray(batches) ? batches : null;
+  if (!batchList && descDir) {
+    try {
+      const rawChanges = JSON.parse(await readFile(path.join(descDir, 'changes.json'), 'utf8'));
+      if (Array.isArray(rawChanges?.batches)) batchList = rawChanges.batches;
+    } catch (error) {
+      if (/** @type {NodeJS.ErrnoException} */ (error)?.code !== 'ENOENT') {
+        onError?.('collectBotSessionContext-readChanges', error);
+      }
+    }
+  }
+  for (const batch of batchList ?? []) {
+    if (!batch || typeof batch !== 'object') continue;
+    if (typeof batch.agentId === 'string' && batch.agentId.startsWith('bot:') && batch.executorSessionId) {
+      record(batch.agentId, batch.executorSessionId);
+    }
+  }
   return { botSessionIds, botAgentBySessionId, botSessionIdsByAgentId };
+}
+
+/**
+ * 为 Bot 路由附加项目上下文与显式持久化会话 ID（供项目专属总管频道优先路由使用）。
+ * @param {any} routing
+ * @param {{ projectDir?: string | null, projectName?: string | null, agentSessions?: any, deliveries?: Record<string, any> | null }} [ctx]
+ */
+export function attachBotProjectContext(routing, { projectDir = null, projectName = null, agentSessions = null, deliveries = null } = {}) {
+  if (!routing?.ok || routing.kind !== 'bot') return routing;
+  const preferredSessionIds = collectPreferredBotSessionIds({
+    botAgentId: routing.agentId ?? null,
+    botId: routing.botId ?? null,
+    host: routing.host ?? 'orca',
+    agentSessions,
+    deliveries,
+  });
+  return {
+    ...routing,
+    ...(projectDir ? { projectDir } : {}),
+    ...(projectName ? { projectName } : {}),
+    preferredSessionIds,
+  };
+}
+
+/**
+ * 读取当前项目持久化的 Bot 会话与回执并附加至 Bot 路由上下文。
+ * @param {{ routing: any, projectDir: string, profileDir?: string | null, projectId: string, projectName?: string | null }} opts
+ */
+export async function hydrateBotProjectContext({ routing, projectDir, profileDir = null, projectId, projectName = null }) {
+  if (!routing?.ok || routing.kind !== 'bot') return routing;
+  const warn = (/** @type {string} */ scope) => (/** @type {unknown} */ err) => {
+    console.warn(`[miyoo-bot-context] ${scope}: ${err instanceof Error ? err.message : String(err)}`);
+    return null;
+  };
+  const [agentSessions, deliveries] = profileDir
+    ? await Promise.all([
+        readAgentSessions({ projectDir, profileDir, projectId }).catch(warn('readAgentSessions')),
+        readAllDeliveryReceipts({ projectDir, profileDir }).catch(warn('readAllDeliveryReceipts')),
+      ])
+    : [null, null];
+  return attachBotProjectContext(routing, { projectDir, projectName, agentSessions, deliveries });
+}
+
+/**
+ * 收集当前项目归属指定 Bot 的显式持久化会话 ID（供项目专属总管子会话优先路由使用）。
+ * 按最新活动时间倒序返回规范化后的 `orca_session_id:...` 去重数组。
+ * @param {{ botAgentId?: string | null, botId?: string | null, host?: string | null, agentSessions?: any, deliveries?: Record<string, any> | null }} [opts]
+ * @returns {string[]}
+ */
+export function collectPreferredBotSessionIds({
+  botAgentId = null,
+  botId = null,
+  host = 'orca',
+  agentSessions = null,
+  deliveries = null,
+} = {}) {
+  const effectiveBotAgentId = (typeof botAgentId === 'string' && botAgentId.startsWith('bot:'))
+    ? botAgentId.trim()
+    : (botId ? buildBotAgentId(host || 'orca', botId) : null);
+  if (!effectiveBotAgentId) return [];
+  /** @type {Array<{ sid: string, ts: number }>} */
+  const ranked = [];
+  const seen = new Set();
+  const push = (/** @type {unknown} */ rawSid, /** @type {unknown} */ rawTs) => {
+    const sid = normalizeOrcaSessionId(rawSid);
+    if (!sid || seen.has(sid)) return;
+    seen.add(sid);
+    const parsedTs = typeof rawTs === 'string' ? Date.parse(rawTs) : (typeof rawTs === 'number' ? rawTs : 0);
+    ranked.push({ sid, ts: Number.isFinite(parsedTs) ? parsedTs : 0 });
+  };
+  for (const persisted of Object.values(agentSessions?.sessions ?? {})) {
+    if (!persisted || typeof persisted !== 'object') continue;
+    if (persisted.agentId !== effectiveBotAgentId) continue;
+    push(persisted.sessionId, persisted.updatedAt ?? persisted.lastSeenAt ?? persisted.createdAt ?? 0);
+  }
+  for (const receipt of Object.values(deliveries ?? {})) {
+    if (!receipt || typeof receipt !== 'object' || receipt.state === 'failed_not_sent') continue;
+    const isBotReceipt = receipt.kind === 'bot' || (typeof receipt.agentId === 'string' && receipt.agentId.startsWith('bot:'));
+    if (!isBotReceipt) continue;
+    const receiptBotId = (typeof receipt.agentId === 'string' && receipt.agentId.startsWith('bot:'))
+      ? receipt.agentId
+      : (receipt.host && receipt.botId ? buildBotAgentId(receipt.host, receipt.botId) : null);
+    if (receiptBotId !== effectiveBotAgentId) continue;
+    if (receipt.sessionId) {
+      push(receipt.sessionId, receipt.updatedAt ?? receipt.createdAt ?? 0);
+    }
+  }
+  ranked.sort((a, b) => b.ts - a.ts);
+  return ranked.map(entry => entry.sid);
 }
 
 /** @param {Record<string, any>} opts */

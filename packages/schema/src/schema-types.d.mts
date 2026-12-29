@@ -631,6 +631,7 @@ export interface ChangesDocument {
     batchId: string;
     projectId: string;
     agentId?: string | null;
+    executorSessionId?: string | null;
     agentLabel?: string | null;
     serviceId?: string | null;
     sceneIds?: string[];

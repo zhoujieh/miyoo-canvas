@@ -3,6 +3,7 @@
  * 项目内协作、Agent、多端 Surface、场景与运维子路由器处理器。
  */
 
+import path from 'node:path';
 import { handleAgentsBotsRoute } from './agents-bots-api.mjs';
 import { handleChangesRequest } from './changes.mjs';
 import { COMPONENT_LIBRARY_ROUTE_IDS, createComponentLibraryRecommendations, handleComponentLibraryRoute } from './component-library-api.mjs';
@@ -12,6 +13,7 @@ import { handleLayoutGuardRoute } from './layout-guard.mjs';
 import { handleMcpFastpath } from './mcp-fastpath.mjs';
 import { createMockGateway } from './mock-gateway.mjs';
 import { createNativeSurfaceRegistry } from './native-surfaces.mjs';
+import { normalizeOrcaSessionId } from './orca-workspace.mjs';
 import { handlePresence } from './presence.mjs';
 import { handlePreviews } from './previews.mjs';
 import { ROUTE_PASS_THROUGH } from './project-routes-registry.mjs';
@@ -184,6 +186,24 @@ async function handleServiceLoginConfig(ctx) {
   return deps.http.json(response, result.status, result.body, result.headers);
 }
 
+/** @param {{ tokenAgent: any, payload: any, targetId: string, ctx: ProjectRouteContext }} opts */
+async function authorizeDelegatedPresenceTarget({ tokenAgent, payload, targetId, ctx }) {
+  if (!tokenAgent || !targetId?.startsWith('bot:')) return false;
+  const reqBatchId = typeof payload?.batchId === 'string' && payload.batchId.trim() ? payload.batchId.trim() : null;
+  if (!reqBatchId) return false;
+  const callerSid = normalizeOrcaSessionId(ctx.rt.events.agents.getRoutingCandidate(tokenAgent.agentId)?.sessionId);
+  const descDir = ctx.rt?.descDir ?? (ctx.meta?.projectDir ? path.join(ctx.meta.projectDir, 'canvas') : null);
+  if (!callerSid || !descDir) return false;
+  const changesDoc = await readOptionalJson(path.join(descDir, 'changes.json')).catch(error => {
+    console.warn(`[miyoo-presence] authorizeDelegatedTarget: ${error instanceof Error ? error.message : String(error)}`);
+    return null;
+  });
+  const batch = Array.isArray(changesDoc?.batches)
+    ? changesDoc.batches.find((/** @type {any} */ b) => b?.batchId === reqBatchId)
+    : null;
+  return Boolean(batch && batch.agentId === targetId && normalizeOrcaSessionId(batch.executorSessionId) === callerSid);
+}
+
 /**
  * 构建协作、场景与多端 Surface 路由处理器映射表（按声明式注册表 id 索引）。
  * @returns {Record<string, ProjectRouteHandler>}
@@ -203,6 +223,7 @@ export function createCollabRouteHandlers() {
         defaultColor: tokenAgent?.color ?? null,
         defaultAgentType: tokenAgent?.agentType ?? null,
         isProtectedAgentId: (/** @type {string} */ id) => Boolean(rt.events.agents.getRoutingCandidate(id)),
+        authorizeDelegatedTarget: (/** @type {any} */ payload, /** @type {string} */ targetId) => authorizeDelegatedPresenceTarget({ tokenAgent, payload, targetId, ctx }),
       }));
       if (status === 200 && request.method === 'POST' && body?.agent?.agentId) {
         rt.events.agents.recordActivity(body.agent.agentId, {

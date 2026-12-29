@@ -16,6 +16,7 @@ import {
   markBotProtocolSent,
   readBotLifecycleState,
 } from './bot-lifecycle.mjs';
+import { attachBotProjectContext } from './bot-session-leases.mjs';
 import {
   buildBotTargetInfo,
   buildMergedBatchTransition,
@@ -78,7 +79,7 @@ export const DEFAULT_REMINDER_THROTTLE_MS = 60 * 1000;
 export { resolveDispatchRouting };
 
 /** @param {Record<string, any>} opts */
-function resolveNotifyRoutingWithMode({ body, profile, projectId, deliverable, canvas, agentSessions, availableBots, connectedAgents, synced, latestDeliveries, hostAdapter, derivePersistedBoardOwners, reject }) {
+function resolveNotifyRoutingWithMode({ body, profile, projectReal = null, projectId, deliverable, canvas, agentSessions, availableBots, connectedAgents, synced, latestDeliveries, hostAdapter, derivePersistedBoardOwners, reject }) {
   const explicitDeliveryMode = (body.deliveryMode === 'steer' || body.deliveryMode === 'enqueue') ? body.deliveryMode : null;
   const targetAgentId = typeof body.targetAgentId === 'string' && body.targetAgentId.trim() ? body.targetAgentId.trim() : null;
   const targetBotId = typeof body.targetBotId === 'string' && body.targetBotId.trim() ? body.targetBotId.trim() : null;
@@ -90,7 +91,12 @@ function resolveNotifyRoutingWithMode({ body, profile, projectId, deliverable, c
   if (!initialRouting.ok) reject(422, initialRouting.reason.toUpperCase(), initialRouting.message, { reason: initialRouting.reason, deliveryState: 'failed_not_sent' });
   const { mode: effectiveMode, explicit } = resolveEffectiveDeliveryMode({ explicitDeliveryMode, deliverable, batches: synced.batches, routing: initialRouting, availableBots });
   const effectiveNow = explicit ? (effectiveMode === 'steer') : (effectiveMode === 'steer' || Boolean(initialRouting.now));
-  return { ...initialRouting, mode: effectiveMode, now: effectiveNow };
+  return attachBotProjectContext({ ...initialRouting, mode: effectiveMode, now: effectiveNow }, {
+    projectDir: projectReal,
+    projectName: profile?.name ?? null,
+    agentSessions,
+    deliveries: latestDeliveries,
+  });
 }
 
 /**
@@ -191,7 +197,7 @@ export function createChangesDelivery(deps) {
       const reminderItems = allQueuedItems.length ? allQueuedItems : (targetBatch.frozenItems ?? []);
       const isReminderBot = routing.kind === 'bot';
       const reminderText = formatWakeupDynamic({
-        projectName: profile?.name ?? null, frozenItems: reminderItems,
+        projectName: profile?.name ?? null, batchId: targetBatch.batchId, frozenItems: reminderItems,
         sharedGuidances: reminderItems.map(buildSharedStyleGuidance).filter(Boolean),
         isReminder: true, protocolSent: usedProtocolSent,
         connectionMode: routing.connectionMode === 'orca-direct' ? 'orca-direct' : 'mcp',
@@ -310,7 +316,8 @@ export function createChangesDelivery(deps) {
       adapter, changesFile, annotationsFile, canvasFile, projectId, profile, agentSessions, availableBots,
       deliveries, body, connectedAgents, hostAdapter, serverInstanceId, now, preflightCache,
       readOptionalDoc, reconcileInFlightDoc, syncDocumentWithAnnotations, selectDeliverableItems,
-      resolveDispatchRouting, derivePersistedBoardOwners, sanitizeError: sanitizeOrcaErrorMessage,
+      resolveDispatchRouting: (/** @type {Record<string, any>} */ params) => attachBotProjectContext(resolveDispatchRouting(params), { projectDir: projectReal, projectName: profile?.name ?? null, agentSessions, deliveries }),
+      derivePersistedBoardOwners, sanitizeError: sanitizeOrcaErrorMessage,
     });
 
     /** @type {any} */
@@ -351,7 +358,7 @@ export function createChangesDelivery(deps) {
             }
 
             const baseRouting = resolveNotifyRoutingWithMode({
-              body, profile, projectId, deliverable, canvas, agentSessions, availableBots,
+              body, profile, projectReal, projectId, deliverable, canvas, agentSessions, availableBots,
               connectedAgents, synced, latestDeliveries, hostAdapter, derivePersistedBoardOwners, reject,
             });
             assertHostAdapterSupported(baseRouting, hostAdapter);
@@ -393,7 +400,7 @@ export function createChangesDelivery(deps) {
             const messageText = (queueOnly && !directQueued)
               ? ''
               : formatWakeupDynamic({
-                  projectName: profile?.name ?? null, frozenItems: reminderItems,
+                  projectName: profile?.name ?? null, batchId, frozenItems: reminderItems,
                   sharedGuidances: reminderItems.map(buildSharedStyleGuidance).filter(Boolean),
                   isReminder: isReminderSend, protocolSent: usedProtocolSent,
                   connectionMode: isDirect ? 'orca-direct' : 'mcp',

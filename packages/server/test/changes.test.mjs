@@ -316,7 +316,7 @@ test('[持久化] Orca 宿主唤醒适配器（R3 生产路径）：首次不传
   const sendCall1 = calls.find(c => c.args[1] === 'send');
   assert.ok(sendCall1);
   assert.ok(!sendCall1.args.includes('--retry-request'), '首次发送不得传 --retry-request');
-  assert.ok(!sendCall1.args[3].includes(resTimeout.json.batchId), '唤醒消息不应包含 batchId 机器字段');
+  assert.ok(sendCall1.args[3].includes(`【批次号：${resTimeout.json.batchId}】`), '#303: 唤醒消息应显式附带【批次号：batchId】');
   assert.ok(sendCall1.args[3].includes('把标题改为左对齐'), '唤醒消息应包含人话修改摘要');
   assert.ok(sendCall1.args[3].includes('miyoo_get_changes'), '唤醒消息应引导使用 MiYoo MCP 工具');
 

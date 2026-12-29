@@ -10,6 +10,7 @@ import {
   PRESENCE_MAX_TARGETS,
   PRESENCE_MAX_TTL_MS,
   PresenceError,
+  decodePresenceTargetId,
   deriveTargetKey,
   existingTargetsOf,
   hasTargetLocator,
@@ -17,6 +18,8 @@ import {
   mergeTargetLists,
   pickTopLevelTargetFields,
   pruneAgentTargets,
+  resolvePresenceDeleteTargetId,
+  resolvePresenceWriteBody,
   sanitizeDisplayName,
   snapshotTargetFromState,
   stripTopLevelTargetFields,
@@ -324,7 +327,7 @@ function readBody(request) {
  * @param {any} request
  * @param {string} pathname
  * @param {string} origin
- * @param {{ overrideAgentId?: string | null, defaultName?: string | null, defaultColor?: string | null, defaultAgentType?: string | null, isProtectedAgentId?: ((id: string) => boolean) | null }} [options]
+ * @param {{ overrideAgentId?: string | null, defaultName?: string | null, defaultColor?: string | null, defaultAgentType?: string | null, isProtectedAgentId?: ((id: string) => boolean) | null, authorizeDelegatedTarget?: ((body: any, targetId?: string) => Promise<boolean> | boolean) | null }} [options]
  */
 export async function handlePresence(hub, request, pathname, origin, {
   overrideAgentId = null,
@@ -332,6 +335,7 @@ export async function handlePresence(hub, request, pathname, origin, {
   defaultColor = null,
   defaultAgentType = null,
   isProtectedAgentId = null,
+  authorizeDelegatedTarget = null,
 } = {}) {
   const collection = pathname === '/api/presence';
   const allow = collection ? 'GET, POST' : 'DELETE';
@@ -347,13 +351,7 @@ export async function handlePresence(hub, request, pathname, origin, {
       const raw = await readBody(request);
       if (overrideAgentId) {
         const base = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
-        const nextBody = {
-          ...base,
-          agentId: overrideAgentId,
-          ...(!(typeof base.name === 'string' && sanitizeDisplayName(base.name, 40)) && defaultName ? { name: defaultName } : {}),
-          ...(base.color === undefined && defaultColor ? { color: defaultColor } : {}),
-          ...(base.agentType === undefined && defaultAgentType ? { agentType: defaultAgentType } : {}),
-        };
+        const nextBody = await resolvePresenceWriteBody({ base, overrideAgentId, authorizeDelegatedTarget, defaultName, defaultColor, defaultAgentType });
         return { status: 200, body: { ok: true, agent: hub.upsert(nextBody) } };
       }
       if (validAgentId(raw?.agentId) && isProtectedAgentId?.(raw.agentId)) {
@@ -361,9 +359,9 @@ export async function handlePresence(hub, request, pathname, origin, {
       }
       return { status: 200, body: { ok: true, agent: hub.upsert(raw) } };
     }
-    const targetId = pathname.slice('/api/presence/'.length);
+    const targetId = decodePresenceTargetId(pathname.slice('/api/presence/'.length));
     if (overrideAgentId) {
-      hub.remove(overrideAgentId);
+      hub.remove(await resolvePresenceDeleteTargetId({ request, pathname, origin, targetId, overrideAgentId, authorizeDelegatedTarget }));
       return { status: 200, body: { ok: true } };
     }
     if (validAgentId(targetId) && isProtectedAgentId?.(targetId)) {

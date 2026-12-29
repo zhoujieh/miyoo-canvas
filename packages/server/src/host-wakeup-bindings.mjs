@@ -332,10 +332,19 @@ export function authorizeOrcaBoundCaller({ profile, projectId, agentId, trustedC
     };
   }
 
+  if (trustedAgentId && agentId !== undefined && agentId !== null && String(agentId).trim() && String(agentId).trim() !== trustedAgentId) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'AGENT_IDENTITY_MISMATCH',
+      message: `调用参数 agentId (${agentId}) 与受信任启动身份 (${trustedAgentId}) 不一致`,
+    };
+  }
+
   const collected = collectBoundAgents({ profile, projectId });
   if (!collected.ok) {
     if (dynamicMatch) {
-      if (agentId !== undefined && agentId !== null && String(agentId).trim() && String(agentId).trim() !== dynamicMatch.agentId) {
+      if (agentId !== undefined && agentId !== null && String(agentId).trim() && String(agentId).trim() !== dynamicMatch.agentId && String(agentId).trim() !== trustedAgentId) {
         return {
           ok: false,
           status: 403,
@@ -356,6 +365,9 @@ export function authorizeOrcaBoundCaller({ profile, projectId, agentId, trustedC
         code: 'AGENT_IDENTITY_MISMATCH',
         message: `调用参数 agentId (${agentId}) 与受信任启动身份 (${trustedAgentId}) 不一致`,
       };
+    }
+    if (dynamicMatch?.delegated === true) {
+      return { ok: true, agent: dynamicMatch };
     }
     const bound = collected.agents.get(trustedAgentId);
     if (!bound) {

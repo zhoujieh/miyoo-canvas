@@ -141,7 +141,7 @@ test('[持久化] #71 M1：get 后再次直发不再静默合并且不改写 ETa
   const etagBeforeGet = (await httpJson(app.origin + '/' + app.slug, '/api/changes')).json.etag;
   assert.doesNotMatch(sends[0].text, /共\s*\d+\s*项/, 'S3: 唤醒文案不应写死易过时的固定数量');
   assert.match(sends[0].text, /miyoo_get_changes.*miyoo_ack_changes.*miyoo_report_changes/);
-  assert.ok(!sends[0].text.includes(batch1Id), '#105: 唤醒文案不应包含 batchId');
+  assert.ok(sends[0].text.includes(`【批次号：${batch1Id}】`), '#303: 唤醒文案应显式附带【批次号：batchId】');
 
   const got1 = await agentGetChanges({
     projectDir: env.projectDir,

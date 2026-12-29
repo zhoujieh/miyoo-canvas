@@ -153,6 +153,7 @@ export function createHostDeliverySettler(/** @type {any} */ deps) {
           const cropPathById = await resolveCropPathsForItems(frozenItems, { media });
           activeMessageText = formatWakeupBatchMessage({
             projectName,
+            batchId,
             frozenItems: /** @type {any} */ (frozenItems),
             sharedGuidances: sharedGuidances ?? frozenItems.map(buildSharedStyleGuidance).filter(Boolean),
             isReminder,

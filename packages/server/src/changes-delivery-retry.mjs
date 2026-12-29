@@ -1,5 +1,6 @@
 // @ts-check
 import { clearSessionProtocolSent } from './agent-sessions.mjs';
+import { hydrateBotProjectContext } from './bot-session-leases.mjs';
 import { disposeQuietly } from '@miyoo/schema/errors';
 import {
   createDefaultHostAdapter,
@@ -113,18 +114,9 @@ export function createChangesDeliveryRetry(/** @type {any} */ deps) {
     }
 
     const adapter = resolveHostAdapter(hostAdapter);
-    const routing = resolveDispatchRouting({
-      profile,
-      projectId,
-      items: batch.frozenItems ?? [],
-      serviceId: batch.serviceId ?? null,
-      targetAgentId: batch.agentId ?? null,
-      connectedAgents,
-      hostAdapter,
-    });
-    if (!routing.ok) {
-      reject(422, routing.reason.toUpperCase(), routing.message, { reason: routing.reason });
-    }
+    const rawRouting = resolveDispatchRouting({ profile, projectId, items: batch.frozenItems ?? [], serviceId: batch.serviceId ?? null, targetAgentId: batch.agentId ?? null, connectedAgents, hostAdapter });
+    if (!rawRouting.ok) reject(422, rawRouting.reason.toUpperCase(), rawRouting.message, { reason: rawRouting.reason });
+    const routing = await hydrateBotProjectContext({ routing: rawRouting, projectDir: projectReal, profileDir, projectId, projectName: profile?.name ?? null });
     assertHostAdapterSupported(routing, hostAdapter);
     if (routing.agentId !== batch.agentId) {
       reject(409, 'REPLAY_TARGET_MISMATCH', '当前绑定 Agent 已变化，禁止向新目标重放旧批次');
@@ -206,6 +198,7 @@ export function createChangesDeliveryRetry(/** @type {any} */ deps) {
       const batchFrozenItems = batch.frozenItems ?? [];
       messageText = formatWakeupBatchMessage({
         projectName: profile?.name ?? null,
+        batchId,
         frozenItems: batchFrozenItems,
         sharedGuidances: batchFrozenItems.map(buildSharedStyleGuidance).filter(Boolean),
         connectionMode: routing.connectionMode === 'orca-direct' ? 'orca-direct' : 'mcp',
