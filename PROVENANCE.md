@@ -384,6 +384,7 @@
 - `packages/canvas/src/docs-browser/browser-viewport.jsx`
 - `packages/canvas/src/docs-browser/docs-browser-model.mjs`
 - `packages/canvas/src/docs-browser/docs-browser-pane.jsx`
+- `packages/canvas/src/docs-browser/docs-browser-viewport-codec.mjs`
 - `packages/canvas/src/docs-browser/docs-browser.css`
 - `packages/canvas/src/docs-browser/register-docs-browser.jsx`
 - `packages/canvas/src/history/comment-commands.mjs`

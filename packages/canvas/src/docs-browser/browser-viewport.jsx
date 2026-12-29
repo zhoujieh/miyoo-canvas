@@ -1,15 +1,18 @@
 // @ts-check
 import React, { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { projectUrl, readPageToken, refreshPageToken } from '../canvas/project-path.mjs';
-import { ContextMenu as RawContextMenu, Text as RawText } from '../ui/controls';
+import { Button as RawButton, ContextMenu as RawContextMenu, Text as RawText } from '../ui/controls';
 import { Glyph as RawGlyph } from '../ui/icons';
+import { computeCdpModifiers, mapKeyEventToCdp, mapMouseButtonToCdp, mapWheelEventToCdp } from './docs-browser-model.mjs';
 import {
-  computeCdpModifiers,
-  mapKeyEventToCdp,
-  mapMouseButtonToCdp,
-  mapWheelEventToCdp,
-} from './docs-browser-model.mjs';
+  NON_RECOVERABLE_ERROR_CODES,
+  RECONNECT_BACKOFF_MS,
+  decodeBase64ToBytes,
+  encodeBytesToBase64,
+  parseBinaryImageFrame,
+} from './docs-browser-viewport-codec.mjs';
 
+const Button = /** @type {import('react').ComponentType<any>} */ (RawButton);
 const ContextMenu = /** @type {import('react').ComponentType<any>} */ (RawContextMenu);
 const Text = /** @type {import('react').ComponentType<any>} */ (RawText);
 const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
@@ -18,15 +21,86 @@ const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
 function buildDocsBrowserWsUrl(pathname) {
   if (typeof window === 'undefined') return '';
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const base = projectUrl('/api/docs-browser/ws', pathname);
   const token = readPageToken();
-  const query = token ? `?pageToken=${encodeURIComponent(token)}` : '';
-  return `${proto}//${window.location.host}${base}${query}`;
+  return `${proto}//${window.location.host}${projectUrl('/api/docs-browser/ws', pathname)}${token ? `?pageToken=${encodeURIComponent(token)}` : ''}`;
+}
+
+/**
+ * 绘制一帧到 canvas（同步尺寸并释放 ImageBitmap）。
+ * @param {HTMLCanvasElement | null} canvas
+ * @param {CanvasImageSource & { width?: number, height?: number, naturalWidth?: number, naturalHeight?: number, close?: () => void }} source
+ */
+function paintCanvasFrame(canvas, source) {
+  const ctx = canvas?.getContext?.('2d');
+  if (!canvas || !ctx) {
+    source.close?.();
+    return false;
+  }
+  const w = source.naturalWidth || source.width || 0;
+  const h = source.naturalHeight || source.height || 0;
+  if (w > 0 && h > 0 && (canvas.width !== w || canvas.height !== h)) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+  ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+  source.close?.();
+  return true;
+}
+
+function closeSocketQuietly(/** @type {any} */ wsRef) {
+  const ws = wsRef.current;
+  wsRef.current = null;
+  if (!ws) return;
+  ws.onopen = null;
+  ws.onmessage = null;
+  ws.onerror = null;
+  ws.onclose = null;
+  try {
+    if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'close' }));
+    ws.close();
+  } catch { /* 忽略关闭异常 */ }
+}
+
+async function refreshTokenSafely() {
+  try {
+    return await refreshPageToken();
+  } catch {
+    return '';
+  }
+}
+
+/** @param {{ hasFrame: boolean, status: string, errorMessage: string, onRetry: () => void }} props */
+function ViewportOverlays({ hasFrame, status, errorMessage, onRetry }) {
+  return (
+    <>
+      {!hasFrame && status === 'idle' && (
+        <div className="docs-browser-state-overlay" data-testid="docs-browser-empty">
+          <Glyph name="Globe" size={24} />
+          <Text color="secondary" size="sm">输入飞书或任意网页链接回车打开</Text>
+        </div>
+      )}
+      {!hasFrame && (status === 'connecting' || status === 'reconnecting' || status === 'ready') && (
+        <div className="docs-browser-state-overlay" data-testid="docs-browser-loading">
+          <Text color="secondary" size="sm">正在连接页面…</Text>
+        </div>
+      )}
+      {hasFrame && (status === 'connecting' || status === 'reconnecting') && (
+        <div className="docs-browser-reconnecting-pill" data-testid="docs-browser-reconnecting">
+          <Text color="secondary" size="xs">正在重连…</Text>
+        </div>
+      )}
+      {status === 'error' && (
+        <div className="docs-browser-state-overlay" data-testid="docs-browser-error">
+          <Text color="danger" size="sm">{errorMessage || '无法加载网页'}</Text>
+          <Button size="sm" variant="primary" label="重试" data-testid="docs-browser-retry-btn" onClick={onRetry} />
+        </div>
+      )}
+    </>
+  );
 }
 
 /**
  * 默认网页投屏视口实现：基于本机 Chrome CDP Screencast + WebSocket 双向桥接。
- * 支持高清 DPR 渲染、触控板双指平滑滚动、快捷键与中文 IME 组合输入转发。
  * @param {{
  *   tabId: string,
  *   initialUrl?: string,
@@ -67,8 +141,10 @@ export function CdpScreencastViewport({
   const onStatusChangeRef = useRef(onStatusChange);
   const wsFactoryRef = useRef(wsFactory);
   const tabIdRef = useRef(tabId);
-  const tokenRetriedRef = useRef(false);
-  const isUnmountedRef = useRef(false);
+  /** @type {import('react').MutableRefObject<{ retryAttempt: number, retryTimer: ReturnType<typeof setTimeout> | null, fatal: boolean, unmounted: boolean, hasFrame: boolean }>} */
+  const connRef = useRef({ retryAttempt: 0, retryTimer: null, fatal: false, unmounted: false, hasFrame: false });
+  /** @type {import('react').MutableRefObject<{ seq: number, lastDrawnSeq: number, pending: any, decoding: boolean }>} */
+  const frameRef = useRef({ seq: 0, lastDrawnSeq: 0, pending: null, decoding: false });
   onNavChangeRef.current = onNavChange;
   onStatusChangeRef.current = onStatusChange;
   wsFactoryRef.current = wsFactory;
@@ -80,12 +156,7 @@ export function CdpScreencastViewport({
   const sendMessage = useCallback((/** @type {any} */ payload) => {
     const ws = wsRef.current;
     if (!ws || ws.readyState !== 1) return false;
-    try {
-      ws.send(JSON.stringify(payload));
-      return true;
-    } catch {
-      return false;
-    }
+    try { ws.send(JSON.stringify(payload)); return true; } catch { return false; }
   }, []);
 
   const updateStatus = useCallback((/** @type {string} */ nextStatus, nextError = '') => {
@@ -94,182 +165,215 @@ export function CdpScreencastViewport({
     onStatusChangeRef.current?.({ status: nextStatus, error: nextError });
   }, []);
 
-  const measureViewport = useCallback(() => {
-    const el = hostRef.current;
-    const rect = el?.getBoundingClientRect?.();
-    const width = Math.max(320, Math.round(rect?.width || 560));
-    const height = Math.max(240, Math.round(rect?.height || 640));
-    const dpr = Math.min(2, Math.max(1, Number(window?.devicePixelRatio) || 1));
-    return { width, height, dpr };
+  const clearRetryTimer = useCallback(() => {
+    if (connRef.current.retryTimer !== null) {
+      clearTimeout(connRef.current.retryTimer);
+      connRef.current.retryTimer = null;
+    }
   }, []);
 
-  const drawFrame = useCallback((/** @type {string} */ base64Data, format = 'jpeg') => {
-    const canvas = canvasRef.current;
-    if (!canvas || typeof Image === 'undefined') return;
+  const measureViewport = useCallback(() => {
+    const rect = hostRef.current?.getBoundingClientRect?.();
+    const width = Math.max(320, Math.round(rect?.width || 560));
+    const height = Math.max(240, Math.round(rect?.height || 640));
+    return { width, height, dpr: Math.min(2, Math.max(1, Number(window?.devicePixelRatio) || 1)) };
+  }, []);
+
+  const drainLatestBitmap = useCallback(async () => {
+    const state = frameRef.current;
+    if (state.decoding) return;
+    state.decoding = true;
+    try {
+      while (state.pending && !connRef.current.unmounted) {
+        const next = state.pending;
+        state.pending = null;
+        try {
+          const bytes = next.bytes ?? decodeBase64ToBytes(next.base64);
+          const bitmap = await createImageBitmap(new Blob([bytes], { type: next.mime }));
+          if (connRef.current.unmounted || next.seq < state.lastDrawnSeq) {
+            bitmap.close?.();
+            continue;
+          }
+          if (paintCanvasFrame(canvasRef.current, bitmap)) {
+            state.lastDrawnSeq = next.seq;
+            connRef.current.hasFrame = true;
+            setHasFrame(true);
+          }
+        } catch {
+          // 丢弃损坏单帧，等待下一帧覆盖
+        }
+      }
+    } finally {
+      state.decoding = false;
+    }
+  }, []);
+
+  const drawFrame = useCallback((/** @type {{ mime: string, bytes?: Uint8Array, base64?: string }} */ payload) => {
+    if (!canvasRef.current) return;
+    const state = frameRef.current;
+    const seq = ++state.seq;
+    if (typeof createImageBitmap === 'function' && typeof Blob === 'function') {
+      state.pending = { seq, ...payload };
+      void drainLatestBitmap();
+      return;
+    }
+    if (typeof Image === 'undefined') return;
+    const base64 = payload.base64 ?? (payload.bytes ? encodeBytesToBase64(payload.bytes) : '');
+    if (!base64) return;
     const img = new Image();
     img.onload = () => {
-      const targetCanvas = canvasRef.current;
-      if (!targetCanvas) return;
-      const ctx = targetCanvas.getContext('2d');
-      if (!ctx) return;
-      if (targetCanvas.width !== img.naturalWidth || targetCanvas.height !== img.naturalHeight) {
-        targetCanvas.width = img.naturalWidth;
-        targetCanvas.height = img.naturalHeight;
+      if (connRef.current.unmounted || seq < state.lastDrawnSeq) return;
+      if (paintCanvasFrame(canvasRef.current, img)) {
+        state.lastDrawnSeq = seq;
+        connRef.current.hasFrame = true;
+        setHasFrame(true);
       }
-      ctx.drawImage(img, 0, 0, targetCanvas.width, targetCanvas.height);
-      setHasFrame(true);
     };
-    const mime = format === 'png' ? 'image/png' : 'image/jpeg';
-    img.src = `data:${mime};base64,${base64Data}`;
-  }, []);
+    img.src = `data:${payload.mime};base64,${base64}`;
+  }, [drainLatestBitmap]);
 
   const ensureConnectedAndOpen = useCallback((targetUrl = '', { isRetry = false } = {}) => {
     const urlToOpen = targetUrl || pendingUrlRef.current || '';
     pendingUrlRef.current = urlToOpen;
     if (wsRef.current && wsRef.current.readyState === 1) {
-      if (urlToOpen) {
-        sendMessage({ type: 'navigate', url: urlToOpen });
-      }
+      if (urlToOpen) sendMessage({ type: 'navigate', url: urlToOpen });
       return;
     }
     if (wsRef.current && wsRef.current.readyState === 0) return;
 
     if (!isRetry) {
-      tokenRetriedRef.current = false;
+      connRef.current.retryAttempt = 0;
+      connRef.current.fatal = false;
+      clearRetryTimer();
     }
 
     const wsUrl = buildDocsBrowserWsUrl();
     if (!wsUrl) return;
-    updateStatus('connecting', '');
+    updateStatus(connRef.current.hasFrame ? 'reconnecting' : 'connecting', '');
     const factory = wsFactoryRef.current;
     const ws = typeof factory === 'function' ? factory(wsUrl) : new WebSocket(wsUrl);
+    ws.binaryType = 'arraybuffer';
     const attemptTabId = tabId;
-    let opened = false;
     wsRef.current = ws;
 
+    const scheduleReconnect = () => {
+      if (connRef.current.unmounted || tabIdRef.current !== attemptTabId || connRef.current.fatal) return;
+      clearRetryTimer();
+      const attempt = connRef.current.retryAttempt;
+      if (attempt >= RECONNECT_BACKOFF_MS.length) {
+        updateStatus('error', '无法连接内置浏览器投屏通道');
+        return;
+      }
+      connRef.current.retryAttempt = attempt + 1;
+      updateStatus(connRef.current.hasFrame ? 'reconnecting' : 'connecting', '');
+      connRef.current.retryTimer = setTimeout(() => {
+        connRef.current.retryTimer = null;
+        if (connRef.current.unmounted || tabIdRef.current !== attemptTabId || connRef.current.fatal) return;
+        void refreshTokenSafely().then(() => {
+          if (!connRef.current.unmounted && tabIdRef.current === attemptTabId && !connRef.current.fatal) {
+            ensureConnectedAndOpen(pendingUrlRef.current, { isRetry: true });
+          }
+        });
+      }, RECONNECT_BACKOFF_MS[attempt]);
+    };
+
     ws.onopen = () => {
-      opened = true;
-      tokenRetriedRef.current = false;
+      connRef.current.retryAttempt = 0;
+      clearRetryTimer();
       const { width, height, dpr } = measureViewport();
       lastSizeRef.current = { width, height, dpr };
-      ws.send(JSON.stringify({
-        type: 'open',
-        tabId: attemptTabId,
-        url: pendingUrlRef.current,
-        width,
-        height,
-        dpr,
-      }));
+      ws.send(JSON.stringify({ type: 'open', tabId: attemptTabId, url: pendingUrlRef.current, width, height, dpr }));
     };
 
     ws.onmessage = (/** @type {MessageEvent} */ event) => {
-      let msg;
-      try {
-        msg = JSON.parse(event.data);
-      } catch {
-        return;
-      }
-      if (msg.type === 'ready') {
+      const data = event?.data;
+      if (typeof data !== 'string') {
+        const parsed = parseBinaryImageFrame(data);
+        if (!parsed) return;
+        if (typeof /** @type {any} */ (parsed).then === 'function') {
+          void /** @type {Promise<any>} */ (parsed).then(frame => {
+            if (!frame || connRef.current.unmounted) return;
+            updateStatus('ready', '');
+            drawFrame(frame);
+          });
+          return;
+        }
         updateStatus('ready', '');
+        drawFrame(/** @type {any} */ (parsed));
         return;
       }
+      let msg;
+      try { msg = JSON.parse(data); } catch { return; }
+      if (msg.type === 'ready') return void updateStatus('ready', '');
       if (msg.type === 'frame' && typeof msg.data === 'string') {
         updateStatus('ready', '');
-        drawFrame(msg.data, msg.format);
-        return;
+        return void drawFrame({ mime: msg.format === 'png' ? 'image/png' : 'image/jpeg', base64: msg.data });
       }
       if (msg.type === 'nav') {
-        const nextNav = {
-          url: msg.url || '',
-          title: msg.title || '',
-          canGoBack: Boolean(msg.canGoBack),
-          canGoForward: Boolean(msg.canGoForward),
-        };
+        if (msg.url && msg.url !== 'about:blank') pendingUrlRef.current = msg.url;
+        const nextNav = { url: msg.url || '', title: msg.title || '', canGoBack: Boolean(msg.canGoBack), canGoForward: Boolean(msg.canGoForward) };
         navRef.current = nextNav;
-        onNavChangeRef.current?.(nextNav);
-        return;
+        return void onNavChangeRef.current?.(nextNav);
       }
       if (msg.type === 'error') {
+        if (NON_RECOVERABLE_ERROR_CODES.has(msg.code)) {
+          connRef.current.fatal = true;
+          clearRetryTimer();
+        }
         updateStatus('error', msg.message || '内置浏览器连接异常');
       }
     };
 
-    ws.onerror = () => {
-      // 首次建连尚未 open 时，留给 onclose 自动尝试续签 pageToken 并重连一次
-      if (opened || tokenRetriedRef.current) {
-        updateStatus('error', '无法连接内置浏览器投屏通道');
-      }
-    };
-
+    ws.onerror = () => {};
     ws.onclose = () => {
       if (wsRef.current === ws) wsRef.current = null;
-      if (isUnmountedRef.current || tabIdRef.current !== attemptTabId) return;
-      if (!opened && !tokenRetriedRef.current) {
-        tokenRetriedRef.current = true;
-        updateStatus('connecting', '');
-        Promise.resolve(refreshPageToken()).then(nextToken => {
-          if (isUnmountedRef.current || tabIdRef.current !== attemptTabId) return;
-          if (nextToken) {
-            ensureConnectedAndOpen(pendingUrlRef.current, { isRetry: true });
-          } else {
-            updateStatus('error', '无法连接内置浏览器投屏通道');
-          }
-        }).catch(() => {
-          if (!isUnmountedRef.current && tabIdRef.current === attemptTabId) {
-            updateStatus('error', '无法连接内置浏览器投屏通道');
-          }
-        });
-      }
+      scheduleReconnect();
     };
-  }, [drawFrame, measureViewport, sendMessage, tabId, updateStatus]);
+  }, [clearRetryTimer, drawFrame, measureViewport, sendMessage, tabId, updateStatus]);
 
-  // 仅在组件真正卸载或 tabId 变化时清理 WS，避免父组件回调引用变动误杀连接
+  const handleRetry = useCallback(() => {
+    connRef.current.retryAttempt = 0;
+    connRef.current.fatal = false;
+    clearRetryTimer();
+    closeSocketQuietly(wsRef);
+    const target = pendingUrlRef.current || navRef.current.url || '';
+    updateStatus(connRef.current.hasFrame ? 'reconnecting' : 'connecting', '');
+    void refreshTokenSafely().finally(() => {
+      if (!connRef.current.unmounted && tabIdRef.current === tabId) ensureConnectedAndOpen(target, { isRetry: true });
+    });
+  }, [clearRetryTimer, ensureConnectedAndOpen, tabId, updateStatus]);
+
   useEffect(() => {
-    isUnmountedRef.current = false;
+    const conn = connRef.current;
+    const frame = frameRef.current;
+    conn.unmounted = false;
     return () => {
-      isUnmountedRef.current = true;
-      const ws = wsRef.current;
-      wsRef.current = null;
-      if (ws) {
-        ws.onopen = null;
-        ws.onmessage = null;
-        ws.onerror = null;
-        ws.onclose = null;
-        try {
-          if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'close' }));
-          ws.close();
-        } catch { /* 忽略关闭异常 */ }
-      }
+      conn.unmounted = true;
+      clearRetryTimer();
+      frame.pending = null;
+      closeSocketQuietly(wsRef);
     };
-  }, [tabId]);
+  }, [clearRetryTimer, tabId]);
 
-  useEffect(() => {
-    if (initialUrl) {
-      ensureConnectedAndOpen(initialUrl);
-    }
-  }, [ensureConnectedAndOpen, initialUrl]);
+  useEffect(() => { if (initialUrl) ensureConnectedAndOpen(initialUrl); }, [ensureConnectedAndOpen, initialUrl]);
 
   useEffect(() => {
     if (!active) return undefined;
     const host = hostRef.current;
     if (!host || typeof ResizeObserver === 'undefined') return undefined;
-    /** @type {ReturnType<typeof setTimeout> | undefined} */
-    let timer;
+    /** @type {ReturnType<typeof setTimeout> | undefined} */ let timer;
     const observer = new ResizeObserver(() => {
       clearTimeout(timer);
       timer = setTimeout(() => {
-        const { width, height, dpr } = measureViewport();
+        const next = measureViewport();
         const prev = lastSizeRef.current;
-        if (prev.width === width && prev.height === height && prev.dpr === dpr) return;
-        lastSizeRef.current = { width, height, dpr };
-        sendMessage({ type: 'resize', width, height, dpr });
+        if (prev.width === next.width && prev.height === next.height && prev.dpr === next.dpr) return;
+        lastSizeRef.current = next;
+        sendMessage({ type: 'resize', ...next });
       }, 80);
     });
     observer.observe(host);
-    return () => {
-      clearTimeout(timer);
-      observer.disconnect();
-    };
+    return () => { clearTimeout(timer); observer.disconnect(); };
   }, [active, measureViewport, sendMessage]);
 
   useEffect(() => {
@@ -279,172 +383,82 @@ export function CdpScreencastViewport({
     function onWheel(event) {
       if (!wsRef.current || wsRef.current.readyState !== 1) return;
       event.preventDefault();
-      const rect = canvas?.getBoundingClientRect();
-      sendMessage({ type: 'mouse', event: mapWheelEventToCdp(event, rect) });
+      sendMessage({ type: 'mouse', event: mapWheelEventToCdp(event, canvas?.getBoundingClientRect()) });
     }
     canvas.addEventListener('wheel', onWheel, { passive: false });
     return () => canvas.removeEventListener('wheel', onWheel);
   }, [sendMessage]);
 
   useImperativeHandle(controllerRef, () => ({
-    navigate(/** @type {string} */ nextUrl) {
-      pendingUrlRef.current = nextUrl;
-      ensureConnectedAndOpen(nextUrl);
-    },
-    back() {
-      sendMessage({ type: 'back' });
-    },
-    forward() {
-      sendMessage({ type: 'forward' });
-    },
+    navigate(/** @type {string} */ nextUrl) { pendingUrlRef.current = nextUrl; ensureConnectedAndOpen(nextUrl); },
+    back() { sendMessage({ type: 'back' }); },
+    forward() { sendMessage({ type: 'forward' }); },
     reload() {
       if (!wsRef.current || wsRef.current.readyState !== 1) {
-        if (pendingUrlRef.current || navRef.current.url) {
-          ensureConnectedAndOpen(navRef.current.url || pendingUrlRef.current);
-        }
+        if (pendingUrlRef.current || navRef.current.url) ensureConnectedAndOpen(navRef.current.url || pendingUrlRef.current);
         return;
       }
       sendMessage({ type: 'reload' });
     },
   }), [ensureConnectedAndOpen, sendMessage]);
 
-  const focusImeProxy = useCallback(() => {
-    imeInputRef.current?.focus?.({ preventScroll: true });
-  }, []);
-
   const toCanvasPoint = useCallback((/** @type {any} */ event) => {
     const rect = canvasRef.current?.getBoundingClientRect?.();
-    if (!rect) return { x: 0, y: 0 };
-    return {
-      x: Math.max(0, Math.round(event.clientX - rect.left)),
-      y: Math.max(0, Math.round(event.clientY - rect.top)),
-    };
+    return rect ? { x: Math.max(0, Math.round(event.clientX - rect.left)), y: Math.max(0, Math.round(event.clientY - rect.top)) } : { x: 0, y: 0 };
   }, []);
 
-  const handleMouseDown = useCallback((/** @type {any} */ event) => {
-    if (event.button === 2) return;
-    focusImeProxy();
+  const handleMouse = useCallback((/** @type {'mousePressed' | 'mouseReleased' | 'mouseMoved'} */ type, /** @type {any} */ event) => {
+    if (type !== 'mouseMoved' && event.button === 2) return;
+    if (type === 'mousePressed') imeInputRef.current?.focus?.({ preventScroll: true });
+    if (type === 'mouseMoved') {
+      const now = Date.now();
+      if (now - lastMoveAtRef.current < 16) return;
+      lastMoveAtRef.current = now;
+    }
     const { x, y } = toCanvasPoint(event);
-    sendMessage({
-      type: 'mouse',
-      event: {
-        type: 'mousePressed',
-        x,
-        y,
-        button: mapMouseButtonToCdp(event.button),
-        clickCount: Math.max(1, event.detail || 1),
-        modifiers: computeCdpModifiers(event),
-      },
-    });
-  }, [focusImeProxy, sendMessage, toCanvasPoint]);
-
-  const handleMouseUp = useCallback((/** @type {any} */ event) => {
-    if (event.button === 2) return;
-    const { x, y } = toCanvasPoint(event);
-    sendMessage({
-      type: 'mouse',
-      event: {
-        type: 'mouseReleased',
-        x,
-        y,
-        button: mapMouseButtonToCdp(event.button),
-        clickCount: Math.max(1, event.detail || 1),
-        modifiers: computeCdpModifiers(event),
-      },
-    });
-  }, [sendMessage, toCanvasPoint]);
-
-  const handleMouseMove = useCallback((/** @type {any} */ event) => {
-    const now = Date.now();
-    if (now - lastMoveAtRef.current < 16) return;
-    lastMoveAtRef.current = now;
-    const { x, y } = toCanvasPoint(event);
-    sendMessage({
-      type: 'mouse',
-      event: {
-        type: 'mouseMoved',
-        x,
-        y,
-        modifiers: computeCdpModifiers(event),
-      },
-    });
+    const extra = type === 'mouseMoved' ? {} : { button: mapMouseButtonToCdp(event.button), clickCount: Math.max(1, event.detail || 1) };
+    sendMessage({ type: 'mouse', event: { type, x, y, ...extra, modifiers: computeCdpModifiers(event) } });
   }, [sendMessage, toCanvasPoint]);
 
   const handleImeKeyDown = useCallback((/** @type {any} */ event) => {
     if (composingRef.current || event.nativeEvent?.isComposing || event.key === 'Process') return;
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'r') {
-      event.preventDefault();
-      sendMessage({ type: 'reload' });
-      return;
-    }
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'v') {
-      // 交给 paste 事件通过 Input.insertText 准确透传剪贴板文本。
-      return;
-    }
-    const mapped = mapKeyEventToCdp(event, 'rawKeyDown');
-    if (event.key.length > 1 || event.metaKey || event.ctrlKey || event.altKey) {
-      event.preventDefault();
-    }
-    sendMessage({ type: 'key', event: mapped });
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'r') { event.preventDefault(); return void sendMessage({ type: 'reload' }); }
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'v') return;
+    if (event.key.length > 1 || event.metaKey || event.ctrlKey || event.altKey) event.preventDefault();
+    sendMessage({ type: 'key', event: mapKeyEventToCdp(event, 'rawKeyDown') });
   }, [sendMessage]);
 
   const handleImeKeyUp = useCallback((/** @type {any} */ event) => {
-    if (composingRef.current || event.nativeEvent?.isComposing || event.key === 'Process') return;
-    sendMessage({ type: 'key', event: mapKeyEventToCdp(event, 'keyUp') });
+    if (!composingRef.current && !event.nativeEvent?.isComposing && event.key !== 'Process') {
+      sendMessage({ type: 'key', event: mapKeyEventToCdp(event, 'keyUp') });
+    }
   }, [sendMessage]);
-
-  const handleCompositionStart = useCallback(() => {
-    composingRef.current = true;
-  }, []);
 
   const handleCompositionEnd = useCallback((/** @type {any} */ event) => {
     composingRef.current = false;
     const text = event.data || event.currentTarget.value || '';
     event.currentTarget.value = '';
-    if (text) {
-      sendMessage({ type: 'insertText', text });
-    }
+    if (text) sendMessage({ type: 'insertText', text });
   }, [sendMessage]);
 
   const handleImeInput = useCallback((/** @type {any} */ event) => {
     if (composingRef.current || event.nativeEvent?.isComposing) return;
     const text = event.currentTarget.value;
     event.currentTarget.value = '';
-    if (!text) return;
-    // 单字符 ASCII 已在 rawKeyDown 透传；多字符或非 ASCII（如中文/粘贴回退）走 insertText。
-    if (text.length > 1 || /[^\x20-\x7E]/.test(text)) {
-      sendMessage({ type: 'insertText', text });
-    }
+    if (text && (text.length > 1 || /[^\x20-\x7E]/.test(text))) sendMessage({ type: 'insertText', text });
   }, [sendMessage]);
 
   const handlePaste = useCallback((/** @type {any} */ event) => {
     const text = event.clipboardData?.getData?.('text/plain');
-    if (!text) return;
-    event.preventDefault();
-    sendMessage({ type: 'insertText', text });
+    if (text) { event.preventDefault(); sendMessage({ type: 'insertText', text }); }
   }, [sendMessage]);
 
   const currentUrl = navRef.current.url || pendingUrlRef.current || '';
   const contextItems = [
-    {
-      id: 'reload',
-      label: '刷新页面',
-      icon: <Glyph name="RefreshCw" size={14} />,
-      onClick: () => sendMessage({ type: 'reload' }),
-    },
+    { id: 'reload', label: '刷新页面', icon: <Glyph name="RefreshCw" size={14} />, onClick: () => sendMessage({ type: 'reload' }) },
     ...(currentUrl ? [
-      {
-        id: 'copy-url',
-        label: '复制当前链接',
-        icon: <Glyph name="Copy" size={14} />,
-        onClick: () => onCopyUrl?.(currentUrl),
-      },
-      {
-        id: 'open-external',
-        label: '在系统浏览器打开',
-        icon: <Glyph name="ExternalLink" size={14} />,
-        onClick: () => onOpenExternal?.(currentUrl),
-      },
+      { id: 'copy-url', label: '复制当前链接', icon: <Glyph name="Copy" size={14} />, onClick: () => onCopyUrl?.(currentUrl) },
+      { id: 'open-external', label: '在系统浏览器打开', icon: <Glyph name="ExternalLink" size={14} />, onClick: () => onOpenExternal?.(currentUrl) },
     ] : []),
   ];
 
@@ -456,9 +470,9 @@ export function CdpScreencastViewport({
             ref={canvasRef}
             className="docs-browser-canvas"
             data-testid="docs-browser-canvas"
-            onMouseDown={handleMouseDown}
-            onMouseUp={handleMouseUp}
-            onMouseMove={handleMouseMove}
+            onMouseDown={event => handleMouse('mousePressed', event)}
+            onMouseUp={event => handleMouse('mouseReleased', event)}
+            onMouseMove={event => handleMouse('mouseMoved', event)}
           />
           <textarea
             ref={imeInputRef}
@@ -472,39 +486,19 @@ export function CdpScreencastViewport({
             spellCheck={false}
             onKeyDown={handleImeKeyDown}
             onKeyUp={handleImeKeyUp}
-            onCompositionStart={handleCompositionStart}
+            onCompositionStart={() => { composingRef.current = true; }}
             onCompositionEnd={handleCompositionEnd}
             onInput={handleImeInput}
             onPaste={handlePaste}
           />
-          {!hasFrame && status === 'idle' && (
-            <div className="docs-browser-state-overlay" data-testid="docs-browser-empty">
-              <Glyph name="Globe" size={24} />
-              <Text color="secondary" size="sm">输入飞书或任意网页链接回车打开</Text>
-            </div>
-          )}
-          {!hasFrame && (status === 'connecting' || status === 'ready') && (
-            <div className="docs-browser-state-overlay" data-testid="docs-browser-loading">
-              <Text color="secondary" size="sm">正在连接页面…</Text>
-            </div>
-          )}
-          {status === 'error' && (
-            <div className="docs-browser-state-overlay" data-testid="docs-browser-error">
-              <Text color="danger" size="sm">{errorMessage || '无法加载网页'}</Text>
-            </div>
-          )}
+          <ViewportOverlays hasFrame={hasFrame} status={status} errorMessage={errorMessage} onRetry={handleRetry} />
         </div>
       </ContextMenu>
     </div>
   );
 }
 
-/**
- * 面向未来桌面端抽象的通用网页视口适配器：
- * - 默认使用 CdpScreencastViewport（本机 Chrome CDP 投屏）；
- * - 未来桌面端可注入自定义 adapter（如原生 WebContentsView），上层地址栏与 Tab 容器零感知。
- * @param {any} props
- */
+/** @param {any} props */
 export function BrowserViewport({ adapter = null, ...props }) {
   const ViewportImpl = adapter || CdpScreencastViewport;
   return <ViewportImpl {...props} />;

@@ -78,7 +78,10 @@ export async function refreshPageToken(/** @type {any} */ {
         method: 'GET',
         credentials: 'same-origin',
         cache: 'no-store',
-        headers: { Accept: 'text/html' },
+        headers: {
+          Accept: 'text/html',
+          'X-Miyoo-Token-Refresh': '1',
+        },
       });
       if (!response?.ok) return '';
       if (response.redirected && typeof window !== 'undefined' && response.url) {

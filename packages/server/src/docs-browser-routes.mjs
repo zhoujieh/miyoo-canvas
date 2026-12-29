@@ -13,6 +13,29 @@ const PUBLIC_FORBIDDEN_BODY = Object.freeze({
   message: '公网评审模式禁止访问内置浏览器接口',
 });
 
+export const DOCS_BROWSER_FRAME_BACKPRESSURE_BYTES = 512 * 1024;
+const FRAME_HEADER_JPEG = 0x01;
+const FRAME_HEADER_PNG = 0x02;
+
+/**
+ * 将投屏帧编码为二进制 WS 载荷：[1 字节格式头: 0x01=jpeg, 0x02=png] + 原始图片字节。
+ * @param {string | undefined} format
+ * @param {Buffer | Uint8Array | string | undefined} data
+ * @returns {Buffer | null}
+ */
+export function encodeBinaryImageFrame(format, data) {
+  const raw = Buffer.isBuffer(data)
+    ? data
+    : (data instanceof Uint8Array
+      ? Buffer.from(data.buffer, data.byteOffset, data.byteLength)
+      : (typeof data === 'string' && data.length > 0 ? Buffer.from(data, 'base64') : null));
+  if (!raw || raw.length === 0) return null;
+  const out = Buffer.allocUnsafe(1 + raw.length);
+  out[0] = format === 'png' ? FRAME_HEADER_PNG : FRAME_HEADER_JPEG;
+  raw.copy(out, 1);
+  return out;
+}
+
 /**
  * @param {string} targetUrl
  * @param {{ platform?: string, launch?: typeof spawn }} [options]
@@ -77,12 +100,20 @@ export async function handleDocsBrowserRoute(request, subpath, {
 
   const originErr = verifySameOriginAndPageToken(request, /** @type {string} */ (origin), {
     verifyPageToken: /** @type {any} */ (verifyPageToken),
-    requirePageToken: false,
+    requirePageToken: subpath === '/api/docs-browser/warmup',
     allowFetchSiteNone: true,
     crossSiteMessage: '禁止跨站访问内置浏览器接口',
   });
   if (originErr) {
     return { status: originErr.status, body: originErr.body };
+  }
+
+  if (subpath === '/api/docs-browser/warmup') {
+    if (request.method !== 'POST') {
+      return { status: 405, body: { ok: false, message: '请求方法不受支持' }, headers: { Allow: 'POST' } };
+    }
+    void engine?.warmup?.();
+    return { status: 200, body: { ok: true } };
   }
 
   if (subpath === '/api/docs-browser/status') {
@@ -121,11 +152,124 @@ export async function handleDocsBrowserRoute(request, subpath, {
   return { status: 404, body: { ok: false, message: '内置浏览器接口路径不存在' } };
 }
 
+/** @param {any} socket */
+function isUsableSocket(socket) {
+  return Boolean(socket && !socket.destroyed && !socket.readableEnded && socket.writable);
+}
+
+/**
+ * 在主服务 upgrade 阶段解析项目短名、按需加载 runtime 并严格执行鉴权后再升级 WS。
+ * 未知 slug 或无法取得 verifyPageToken 一律 403 拒绝，绝不退化放行。
+ * @param {any} params
+ */
+export async function resolveAndUpgradeDocsBrowserWs({
+  request,
+  socket,
+  head,
+  rawSlug,
+  origin,
+  isPublicReview = false,
+  projectsBySlug,
+  syncRegistry,
+  getOrLoadRuntime,
+  engine = null,
+  upgrades = null,
+  docsBrowserWsCounts = null,
+  isClosing = () => false,
+  touchGlobalActivity = null,
+}) {
+  if (!isUsableSocket(socket)) return socket?.destroy?.();
+  if (isPublicReview) return rejectUpgradeSocket(socket, 403, 'Forbidden');
+  upgrades?.add?.(socket);
+  socket.once?.('close', () => upgrades?.delete?.(socket));
+  socket.once?.('end', () => socket.destroy?.());
+  socket.on?.('error', () => socket.destroy?.());
+
+  let slug = null;
+  let rt = null;
+  try {
+    slug = rawSlug ? decodeURIComponent(rawSlug) : null;
+    if (!slug) return rejectUpgradeSocket(socket, 403, 'Forbidden');
+    let meta = projectsBySlug?.get?.(slug);
+    if (!meta && typeof syncRegistry === 'function') {
+      await syncRegistry();
+      if (!isUsableSocket(socket) || isClosing()) return socket.destroy?.();
+      meta = projectsBySlug?.get?.(slug);
+    }
+    if (!meta) return rejectUpgradeSocket(socket, 403, 'Forbidden');
+    rt = await getOrLoadRuntime(meta);
+  } catch {
+    return isUsableSocket(socket) ? rejectUpgradeSocket(socket, 403, 'Forbidden') : socket.destroy?.();
+  }
+  if (!isUsableSocket(socket) || isClosing()) return socket.destroy?.();
+  if (!rt || typeof rt.verifyPageToken !== 'function') {
+    return rejectUpgradeSocket(socket, 403, 'Forbidden');
+  }
+
+  let counted = false;
+  const onActivity = () => {
+    const now = Date.now();
+    rt.lastActivity = now;
+    touchGlobalActivity?.(now);
+  };
+  handleDocsBrowserWsUpgrade({
+    request,
+    socket,
+    head,
+    origin,
+    isPublicReview: false,
+    verifyPageToken: rt.verifyPageToken,
+    engine,
+    upgrades,
+    onActivity,
+    onConnectionOpen: () => {
+      if (counted || !docsBrowserWsCounts) return;
+      counted = true;
+      docsBrowserWsCounts.set(slug, (docsBrowserWsCounts.get(slug) ?? 0) + 1);
+    },
+    onConnectionClose: () => {
+      if (!counted || !docsBrowserWsCounts) return;
+      counted = false;
+      const next = (docsBrowserWsCounts.get(slug) ?? 1) - 1;
+      if (next <= 0) docsBrowserWsCounts.delete(slug);
+      else docsBrowserWsCounts.set(slug, next);
+    },
+  });
+}
+
+/**
+ * @param {any} ws
+ * @param {(() => void) | null} onActivity
+ * @param {() => void} onChromeExited
+ */
+function createDocsBrowserEventForwarder(ws, onActivity, onChromeExited) {
+  return Object.assign((/** @type {any} */ event) => {
+    if (event?.type === 'error' && event?.code === 'CHROME_EXITED') {
+      onChromeExited();
+    }
+    if (!ws.isOpen()) return;
+    if (event?.type === 'frame') {
+      onActivity?.();
+      const binaryFrame = encodeBinaryImageFrame(event.format, event.data);
+      if (binaryFrame) ws.send(binaryFrame);
+      return;
+    }
+    ws.send(event);
+  }, {
+    whenDrained: () => {
+      if (!ws.isOpen()) return null;
+      const buffered = typeof ws.getBufferedAmount === 'function' ? ws.getBufferedAmount() : 0;
+      if (buffered <= DOCS_BROWSER_FRAME_BACKPRESSURE_BYTES) return null;
+      return typeof ws.whenDrained === 'function' ? ws.whenDrained(1500) : null;
+    },
+  });
+}
+
 /**
  * 处理本机同源 /api/docs-browser/ws（或 /{slug}/api/docs-browser/ws）WebSocket 升级与 CDP 双向桥接。
  * 公网评审模式物理拒绝 403，严格校验 Origin 同源与页面令牌。
  */
-/** @param {{ request?: any, socket?: any, head?: any, origin?: string, isPublicReview?: boolean, verifyPageToken?: ((token: string) => boolean) | null, engine?: any, upgrades?: Set<any> | null }} [options] */
+/** @param {{ request?: any, socket?: any, head?: any, origin?: string, isPublicReview?: boolean, verifyPageToken?: ((token: string) => boolean) | null, engine?: any, upgrades?: Set<any> | null, onActivity?: (() => void) | null, onConnectionOpen?: ((ws: any) => void) | null, onConnectionClose?: ((ws: any) => void) | null }} [options] */
 export function handleDocsBrowserWsUpgrade({
   request,
   socket,
@@ -135,6 +279,9 @@ export function handleDocsBrowserWsUpgrade({
   verifyPageToken = null,
   engine = null,
   upgrades = null,
+  onActivity = null,
+  onConnectionOpen = null,
+  onConnectionClose = null,
 } = {}) {
   if (isPublicReview) {
     return rejectUpgradeSocket(socket, 403, 'Forbidden');
@@ -146,27 +293,35 @@ export function handleDocsBrowserWsUpgrade({
   if (!reqOrigin || reqOrigin !== origin) {
     return rejectUpgradeSocket(socket, 403, 'Forbidden');
   }
-  if (typeof verifyPageToken === 'function') {
-    const parsedUrl = new URL(request.url ?? '/', origin);
-    const queryToken = parsedUrl.searchParams.get('pageToken') || '';
-    if (!queryToken || !verifyPageToken(queryToken)) {
-      return rejectUpgradeSocket(socket, 403, 'Forbidden');
-    }
+  if (typeof verifyPageToken !== 'function') {
+    return rejectUpgradeSocket(socket, 403, 'Forbidden');
+  }
+  let queryToken = '';
+  try {
+    queryToken = new URL(request.url ?? '/', origin).searchParams.get('pageToken') || '';
+  } catch {
+    return rejectUpgradeSocket(socket, 403, 'Forbidden');
+  }
+  if (!queryToken || !verifyPageToken(queryToken)) {
+    return rejectUpgradeSocket(socket, 403, 'Forbidden');
   }
 
+  if (!isUsableSocket(socket)) return socket?.destroy?.();
   const ws = acceptWebSocketUpgrade(request, socket, head);
   if (!ws) return;
 
   upgrades?.add?.(socket);
-  socket.once('close', () => upgrades?.delete?.(socket));
+  onConnectionOpen?.(ws);
+  onActivity?.();
+  socket.once?.('close', () => upgrades?.delete?.(socket));
 
   /** @type {string | null} */
   let boundTabId = null;
-  const onEngineEvent = (/** @type {any} */ event) => {
-    if (ws.isOpen()) ws.send(event);
-  };
+  let openToken = 0;
+  const onEngineEvent = createDocsBrowserEventForwarder(ws, onActivity, () => { boundTabId = null; });
 
   ws.onMessage(async (/** @type {string | Buffer} */ raw) => {
+    onActivity?.();
     let msg;
     try {
       msg = JSON.parse(typeof raw === 'string' ? raw : raw.toString('utf8'));
@@ -179,10 +334,12 @@ export function handleDocsBrowserWsUpgrade({
       if (type === 'open') {
         const nextTabId = typeof msg.tabId === 'string' ? msg.tabId.trim() : '';
         if (!nextTabId) return;
-        if (boundTabId && boundTabId !== nextTabId) {
-          await engine.closeTab(boundTabId, onEngineEvent);
+        const attemptToken = ++openToken;
+        const prevTabId = boundTabId;
+        if (prevTabId && prevTabId !== nextTabId) {
+          boundTabId = null;
+          await engine.closeTab(prevTabId, onEngineEvent);
         }
-        boundTabId = nextTabId;
         const opened = await engine.openTab({
           tabId: nextTabId,
           url: typeof msg.url === 'string' ? msg.url : '',
@@ -191,6 +348,11 @@ export function handleDocsBrowserWsUpgrade({
           dpr: msg.dpr,
           onEvent: onEngineEvent,
         });
+        if (!ws.isOpen() || attemptToken !== openToken) {
+          void disposeQuietly(() => engine.closeTab(nextTabId, onEngineEvent));
+          return;
+        }
+        boundTabId = nextTabId;
         ws.send({ type: 'ready', tabId: nextTabId, url: opened.url, title: opened.title });
         return;
       }
@@ -212,11 +374,13 @@ export function handleDocsBrowserWsUpgrade({
       } else if (type === 'insertText') {
         await engine.insertText(boundTabId, msg.text);
       } else if (type === 'close') {
+        openToken += 1;
         const closingId = boundTabId;
         boundTabId = null;
         await engine.closeTab(closingId, onEngineEvent);
       }
     } catch (error) {
+      if (type === 'open') boundTabId = null;
       if (ws.isOpen()) {
         const err = /** @type {NodeJS.ErrnoException} */ (error);
         ws.send({
@@ -229,6 +393,8 @@ export function handleDocsBrowserWsUpgrade({
   });
 
   ws.onClose(() => {
+    openToken += 1;
+    onConnectionClose?.(ws);
     if (boundTabId) {
       const closingId = boundTabId;
       boundTabId = null;
