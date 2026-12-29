@@ -134,7 +134,8 @@ export const ORCA_ADAPTER_CAPABILITIES = Object.freeze({
       : null;
     if (trustedAgentId) {
       if (batch.agentId !== trustedAgentId) return null;
-      if (receipt?.sessionId && receipt.sessionId !== trustedSessionId) return null;
+      const isBotPrincipal = trustedAgentId.startsWith('bot:');
+      if (!isBotPrincipal && receipt?.sessionId && receipt.sessionId !== trustedSessionId) return null;
       if (!trustedSessionId && batch.agentId.startsWith('orca-')) return null;
       return {
         ok: true,
