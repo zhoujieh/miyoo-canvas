@@ -310,6 +310,8 @@
 - `packages/canvas/src/workspace/use-panel-toggles.jsx`
 - `packages/canvas/src/workspace/use-agent-selection.jsx`
 - `packages/canvas/src/workspace/use-board-refresh.jsx`
+- `packages/canvas/src/workspace/workspace-store.mjs`
+- `packages/canvas/src/workspace/use-workspace-bus-wiring.jsx`
 - `packages/canvas/src/canvas/board-avoidance.mjs`
 - `packages/canvas/src/canvas/board-selection.mjs`
 - `packages/canvas/src/canvas/board-swap.mjs`
@@ -359,6 +361,8 @@
 - `packages/canvas/src/workspace/service-login-model.mjs`
 - `packages/canvas/src/workspace/use-service-login.jsx`
 - `packages/canvas/src/lib/request-json.mjs`
+- `packages/canvas/src/lib/create-store.mjs`
+- `packages/canvas/src/lib/command-bus.mjs`
 - `packages/canvas/src/ui/overlay-dismiss.mjs`
 - `packages/canvas/src/ui/use-overlay-dismiss.jsx`
 - `packages/canvas/src/ui/use-sliding-highlight.mjs`

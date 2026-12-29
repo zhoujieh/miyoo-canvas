@@ -1,5 +1,7 @@
+// @ts-check
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
+import { disposeQuietly } from '@miyoo/schema/errors';
 import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
 import { buildRefreshAcceptanceSnapshot } from '../inspector/change-sheet-model.mjs';
 import { createDebouncedSceneRefresher, createDoneItemTracker } from '../inspector/use-change-sheet';
@@ -19,6 +21,14 @@ const RELOAD_EPOCH_TIMEOUT_MS = 300;
 /**
  * 通知代理服务递增指定画板的 reload-epoch 以穿透静态资源缓存（仅非公网评审手动刷新调用）。
  * 失败、超时或端点未启用时静默忽略，绝不阻塞画板刷新。
+ * @param {string} boardId
+ * @param {{
+ *   isPublicReview?: boolean,
+ *   fetchImpl?: typeof fetch | null,
+ *   doc?: Document | null,
+ *   pathname?: string,
+ *   timeoutMs?: number,
+ * }} [options]
  */
 export async function notifyBoardReloadEpoch(boardId, {
   isPublicReview = false,
@@ -51,6 +61,16 @@ export async function notifyBoardReloadEpoch(boardId, {
 
 /**
  * 画板工作区「画板刷新」状态领域 hook：管理刷新中画板状态、静默防抖刷新与标注暂隐同步。
+ * @param {{
+ *   bridges: any,
+ *   changeSheet: any,
+ *   styles: any,
+ *   board: any,
+ *   scene: any,
+ *   allBoards?: any,
+ *   agents: any[],
+ *   isPublicReview?: boolean,
+ * }} params
  */
 export function useBoardRefresh({
   bridges,
@@ -62,11 +82,14 @@ export function useBoardRefresh({
   agents,
   isPublicReview,
 }) {
-  const [refreshingBoardIds, setRefreshingBoardIds] = useState(() => new Set());
+  const [refreshingBoardIds, setRefreshingBoardIds] = useState(() => /** @type {Set<string>} */ (new Set()));
   const [refreshingScene, setRefreshingScene] = useState(false);
   const refreshingSceneRef = useRef(false);
+  /** @type {import('react').MutableRefObject<((id: string, opts?: any) => Promise<void>) | null>} */
   const refreshSceneRef = useRef(null);
+  /** @type {import('react').MutableRefObject<any>} */
   const doneItemTrackerRef = useRef(null);
+  /** @type {import('react').MutableRefObject<any>} */
   const sceneRefresherRef = useRef(null);
   const sceneBoardsRef = useRef(scene?.boards ?? []);
   const allBoardsRef = useRef(allBoards);
@@ -74,6 +97,7 @@ export function useBoardRefresh({
   allBoardsRef.current = allBoards;
   const isPublicMode = () => Boolean(isPublicReview ?? bridges?.isPublicReview);
 
+  /** @param {string} targetSceneId @param {{ silent?: boolean, manual?: boolean }} [options] */
   async function refreshScene(targetSceneId, { silent = false, manual = false } = {}) {
     if (!targetSceneId) return;
     const frame = bridges.get(targetSceneId);
@@ -85,20 +109,20 @@ export function useBoardRefresh({
     setRefreshingBoardIds(prev => addBoardIdToSet(prev, targetSceneId));
     try {
       const { scrollX: x, scrollY: y } = frame.state;
-      const snapshot = buildRefreshAcceptanceSnapshot(changeSheet.state, { sceneId: targetSceneId });
+      const snapshot = buildRefreshAcceptanceSnapshot(changeSheet.state, /** @type {any} */ ({ sceneId: targetSceneId }));
       styles.pruneDeliveredForScene(targetSceneId, snapshot.unsentDrafts);
       const previousKey = frame.documentKey;
       const selector = targetSceneId === board?.id ? styles.element?.selector : null;
-      const activeBefore = silent && typeof document !== 'undefined' ? document.activeElement : null;
+      const activeBefore = silent && typeof document !== 'undefined' ? /** @type {HTMLElement | null} */ (document.activeElement) : null;
       const editingSelector = 'input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"],[role="combobox"]';
       const editingBefore = Boolean(activeBefore?.closest?.(editingSelector));
       if (manual) await notifyBoardReloadEpoch(targetSceneId, { isPublicReview: isPublicMode() });
       bridges.invalidateSnapshots?.(targetSceneId);
-      await frame.request(BRIDGE_COMMANDS.NAVIGATE, { action: 'reload' }).catch(() => {});
+      await disposeQuietly(frame.request(BRIDGE_COMMANDS.NAVIGATE, { action: 'reload' }));
       const next = await waitForFrame(bridges, targetSceneId, undefined, previousKey);
       if (!next) return;
-      if (selector) await next.request(BRIDGE_COMMANDS.SELECT_ELEMENT, { selector }).catch(() => {});
-      await next.request(BRIDGE_COMMANDS.SCROLL_TO, { x, y }).catch(() => {});
+      if (selector) await disposeQuietly(next.request(BRIDGE_COMMANDS.SELECT_ELEMENT, { selector }));
+      await disposeQuietly(next.request(BRIDGE_COMMANDS.SCROLL_TO, { x, y }));
       if (silent && editingBefore && activeBefore && document.contains(activeBefore) && document.activeElement !== activeBefore) {
         activeBefore.focus?.({ preventScroll: true });
       }
@@ -147,7 +171,7 @@ export function useBoardRefresh({
 
   useEffect(() => {
     const refresher = createDebouncedSceneRefresher(
-      targetSceneId => refreshSceneRef.current?.(targetSceneId, { silent: true }),
+      (/** @type {string} */ targetSceneId) => refreshSceneRef.current?.(targetSceneId, { silent: true }),
       300,
     );
     sceneRefresherRef.current = refresher;
@@ -165,8 +189,7 @@ export function useBoardRefresh({
       items: changeSheet.state.items,
     });
     if (!newlyDoneItems.length) return;
-    // 条目进入 done 时立即向内桥撤除其 APPLY_STYLES 临时草稿规则，确保 100% 看到真代码编译效果
-    clearDoneStyleRulesOnBridges({ bridges, boards: allBoardsRef.current, items: newlyDoneItems });
+    clearDoneStyleRulesOnBridges(/** @type {any} */ ({ bridges, boards: allBoardsRef.current, items: newlyDoneItems }));
     const { refreshBoardIds, invalidateSnapshotBoardIds } = collectAutoRefreshTargets({
       newlyDoneItems,
       sceneBoards: sceneBoardsRef.current,

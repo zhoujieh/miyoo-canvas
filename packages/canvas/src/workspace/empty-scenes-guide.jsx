@@ -1,10 +1,15 @@
+// @ts-check
 import React from 'react';
-import { Button, LibraryEmptyState } from '../ui/controls';
-import { Glyph } from '../ui/icons';
+import { Button as RawButton, LibraryEmptyState } from '../ui/controls';
+import { Glyph as RawGlyph } from '../ui/icons';
+
+const Button = /** @type {import('react').ComponentType<any>} */ (RawButton);
+const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
 
 /**
  * 左侧场景为空时在场景菜单面板内部展示的紧凑空态引导（直接基于 @astryxdesign/core EmptyState）。
  * AI 创建场景已统一由画布中央随行 MiYoo AI 入口承接，左侧仅保留简洁的手动新建场景按钮；公网只读模式隐藏写操作。
+ * @param {{ canEditCanvas?: boolean, onCreateScene?: (() => any) | null }} props
  */
 export function EmptyScenesGuide({
   canEditCanvas = false,

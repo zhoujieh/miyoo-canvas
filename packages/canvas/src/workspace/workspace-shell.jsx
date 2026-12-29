@@ -1,7 +1,8 @@
+// @ts-check
 import React from 'react';
-import { Drawer, IconButton, Tooltip } from '../ui/controls';
-import { Glyph } from '../ui/icons';
-import { LiquidGlassDefs, PanelClose, PanelHeader, PanelShell, ToolButton } from '../ui';
+import { Drawer as RawDrawer, IconButton as RawIconButton, Tooltip as RawTooltip } from '../ui/controls';
+import { Glyph as RawGlyph } from '../ui/icons';
+import { LiquidGlassDefs, PanelClose, PanelHeader as RawPanelHeader, PanelShell as RawPanelShell, ToolButton as RawToolButton } from '../ui';
 import { WorkspaceLeftNav } from './workspace-left-nav';
 import { WorkspaceRightPane } from './workspace-right-pane';
 import { StatusBar } from './status-bar';
@@ -10,8 +11,17 @@ import { LEFT_DEFAULT_WIDTH, LEFT_RAIL_WIDTH } from './workspace-layout-model.mj
 import { createRightPaneRegistry } from './workspace-registry.mjs';
 import { workspaceRightPanes } from './workspace-slots';
 
+const Drawer = /** @type {import('react').ComponentType<any>} */ (RawDrawer);
+const IconButton = /** @type {import('react').ComponentType<any>} */ (RawIconButton);
+const Tooltip = /** @type {import('react').ComponentType<any>} */ (RawTooltip);
+const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
+const PanelHeader = /** @type {import('react').ComponentType<any>} */ (RawPanelHeader);
+const PanelShell = /** @type {import('react').ComponentType<any>} */ (RawPanelShell);
+const ToolButton = /** @type {import('react').ComponentType<any>} */ (RawToolButton);
+
 /**
  * 构建右栏多标签面板注册表：内置「属性」「变更清单」两个单例面板，并合入外部扩展注册项。
+ * @param {any} [extraRegistry]
  */
 export function createBuiltinRightPaneRegistry(extraRegistry = workspaceRightPanes) {
   const registry = createRightPaneRegistry([
@@ -45,9 +55,8 @@ export function createBuiltinRightPaneRegistry(extraRegistry = workspaceRightPan
 }
 
 /**
- * 工作台左右两大列布局壳：
- * - 左列：WorkspaceLeftNav 全高直接贯通到底部；
- * - 右列（.workspace-core）：上为画布 + 右栏分屏主区（flex: 1），下为极细底部状态栏（仅占右列宽度）。
+ * 工作台左右两大列布局壳
+ * @param {any} props
  */
 export function WorkspaceShell({
   title,
@@ -107,7 +116,7 @@ export function WorkspaceShell({
       data-right-fullscreen={!drawerLayout && layout.rightOpen && layout.rightPane.fullscreen ? 'true' : undefined}
       data-drawer={drawerLayout ? 'true' : undefined}
       data-testid="workspace-root"
-      style={{ '--workspace-left-width': leftWidthCssVar }}
+      style={/** @type {import('react').CSSProperties} */ ({ '--workspace-left-width': leftWidthCssVar })}
     >
       {!drawerLayout && !layout.canvasFullscreen && (
         <WorkspaceLeftNav
@@ -124,7 +133,7 @@ export function WorkspaceShell({
           onCreateScene={onCreateScene}
           onCreateCategory={onCreateCategory}
           paneMenuItems={addablePaneItems}
-          onOpenPane={kind => layout.openTab(kind)}
+          onOpenPane={(/** @type {string} */ kind) => layout.openTab(kind)}
           leftTopSlotRegistry={leftTopSlots}
           serviceLogin={serviceLoginAction}
           globalSettings={globalSettingsTrigger}

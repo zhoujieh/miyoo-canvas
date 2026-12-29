@@ -660,8 +660,8 @@ test('#71 评论就地直发快捷键优先级（Enter 交给 Agent / Cmd+Enter 
   assert.match(itemNotifiedUnlockedHtml, /data-testid="comment-mark-handled-action"/);
 
   const workspaceSrc = readFileSync(path.join(canvasRoot, 'src/workspace.jsx'), 'utf8');
-  assert.match(workspaceSrc, /async function handleDirectDispatchComment[\s\S]*if \(ok\)[\s\S]*review\.closeActive\(\)/);
-  assert.match(workspaceSrc, /suppressedBoardIds=\{suppressedAnnotationBoardIds\}/);
+  assert.match(workspaceSrc, /function handleDirectDispatchComment[\s\S]*dispatchWorkspaceComment/);
+  assert.match(readFileSync(path.join(canvasRoot, 'src/workspace/use-workspace-bus-wiring.jsx'), 'utf8'), /async function dispatchWorkspaceComment[\s\S]*if \(ok\)[\s\S]*review\.closeActive\(\)/); assert.match(workspaceSrc, /suppressedBoardIds=\{suppressedAnnotationBoardIds\}/);
 
   // #130 拔除 isViewingBusy：suppressedBoardIds 仍暂隐刷新中的被动图钉，但不再强制隐藏已打开气泡
   const homeNote = { id: 'n-home', scene: 'home', text: '首页正常展示', status: 'open', author: '阿杰', createdAt: 3 };

@@ -1,8 +1,9 @@
+// @ts-check
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { COMPANION_ANCHOR_KINDS } from '../agents/companion-entry-model.mjs';
 import { resolveSubmitOutcome } from '../agents/companion-inline-error';
-import { Badge, DropdownMenu, IconButton, StatusDot, Tab, TabList, Tooltip } from '../ui/controls';
-import { Glyph, MorphGlyph } from '../ui/icons';
+import { Badge as RawBadge, DropdownMenu, IconButton as RawIconButton, StatusDot as RawStatusDot, Tab, TabList, Tooltip } from '../ui/controls';
+import { Glyph as RawGlyph, MorphGlyph as RawMorphGlyph } from '../ui/icons';
 import { AnimatePresence, MOTION_DURATION, MOTION_EASE, motion, useReducedMotion } from '../ui/motion';
 import { RequirementBoardEditor } from './requirement-board-editor';
 import { RequirementBoardEmpty } from './requirement-board-empty';
@@ -21,8 +22,15 @@ import { RequirementBoardOverview } from './requirement-board-overview';
 import { RequirementBoardTracking } from './requirement-board-tracking';
 import '../ui/requirement-board.css';
 
+const Badge = /** @type {import('react').ComponentType<any>} */ (RawBadge);
+const IconButton = /** @type {import('react').ComponentType<any>} */ (RawIconButton);
+const StatusDot = /** @type {import('react').ComponentType<any>} */ (RawStatusDot);
+const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
+const MorphGlyph = /** @type {import('react').ComponentType<any>} */ (RawMorphGlyph);
+
 /**
  * 需求看板主面板：有数直看、空态引导、模块快捷切换（概览 / 数据看板 / 埋点与资料）、AI 更新与轻量编辑。
+ * @param {any} props
  */
 export function RequirementBoardPane({
   board = null,
@@ -55,7 +63,7 @@ export function RequirementBoardPane({
   const reduced = Boolean(useReducedMotion());
   const [requestedTab, setRequestedTab] = useState('overview');
   const [editing, setEditing] = useState(false);
-  const [aiWorkingMeta, setAiWorkingMeta] = useState(null);
+  const [aiWorkingMeta, setAiWorkingMeta] = useState(/** @type {{ source: string, startedBoardAt: any, startedMetricsAt: any } | null} */ (null));
 
   const boardUpdatedAt = board?.updatedAt ?? null;
   const metricsUpdatedAt = metrics?.updatedAt ?? null;
@@ -72,7 +80,7 @@ export function RequirementBoardPane({
     }
   }, [aiWorkingMeta, boardUpdatedAt, metricsUpdatedAt]);
 
-  const handleEmptyGeneratingChange = useCallback(meta => {
+  const handleEmptyGeneratingChange = useCallback((/** @type {any} */ meta) => {
     if (!meta) {
       setAiWorkingMeta(null);
       return;
@@ -92,12 +100,14 @@ export function RequirementBoardPane({
   const hasMetaRow = Boolean(board?.iteration || stageInfo || updatedText);
   const isWideTab = !editing && activeTab === 'metrics';
 
+  /** @param {string} prompt @param {string} successText @param {string} [source] */
   const triggerAgentAction = async (prompt, successText, source = 'custom') => {
     if (!canCollaborateAgent || typeof onSubmitPrompt !== 'function') {
       onNotify?.('当前未启用 Agent 协作');
       return;
     }
     const effectiveTargetId = (selectedBot?.agentId ?? targetAgent?.agentId) || null;
+    /** @type {any} */
     let capturedError = null;
     let result = false;
     try {
@@ -106,7 +116,7 @@ export function RequirementBoardPane({
         text: prompt,
         targetAgentId: effectiveTargetId,
         anchor,
-        onError: err => { capturedError = err; },
+        onError: (/** @type {any} */ err) => { capturedError = err; },
       });
     } catch (err) {
       capturedError = err;
@@ -141,6 +151,7 @@ export function RequirementBoardPane({
     },
   ];
 
+  /** @param {any} payload */
   const handleSave = async payload => {
     const res = await onSaveBoard?.(payload, { merge: false });
     if (res?.ok) {
@@ -153,6 +164,9 @@ export function RequirementBoardPane({
   const glowEnterDuration = reduced ? MOTION_DURATION.reduced : 0.34;
   const glowExitDuration = reduced ? MOTION_DURATION.reduced : 0.22;
   const stageDuration = reduced ? MOTION_DURATION.reduced : MOTION_DURATION.base;
+  const stageTransition = /** @type {any} */ ({ duration: stageDuration, ease: MOTION_EASE.out });
+  const glowEnterTransition = /** @type {any} */ ({ duration: glowEnterDuration, ease: MOTION_EASE.out });
+  const glowExitTransition = /** @type {any} */ ({ duration: glowExitDuration, ease: MOTION_EASE.in });
 
   const paneKey = (loading && !hasContent)
     ? 'loading'
@@ -175,7 +189,7 @@ export function RequirementBoardPane({
             initial={false}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: stageDuration, ease: MOTION_EASE.out }}
+            transition={stageTransition}
           >
             <div className="req-board-empty">
               <span className="req-board-meta">正在读取需求看板…</span>
@@ -189,7 +203,7 @@ export function RequirementBoardPane({
             initial={false}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: stageDuration, ease: MOTION_EASE.out }}
+            transition={stageTransition}
           >
             <RequirementBoardEmpty
               isPublicReview={isPublicReview}
@@ -220,7 +234,7 @@ export function RequirementBoardPane({
             initial={false}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: stageDuration, ease: MOTION_EASE.out }}
+            transition={stageTransition}
           >
             <header className="req-board-header">
               <div className="req-board-header-inner">
@@ -349,8 +363,8 @@ export function RequirementBoardPane({
             data-testid="req-board-ai-glow"
             aria-hidden="true"
             initial={{ opacity: 0 }}
-            animate={{ opacity: 1, transition: { duration: glowEnterDuration, ease: MOTION_EASE.out } }}
-            exit={{ opacity: 0, transition: { duration: glowExitDuration, ease: MOTION_EASE.in } }}
+            animate={{ opacity: 1, transition: glowEnterTransition }}
+            exit={{ opacity: 0, transition: glowExitTransition }}
           />
         )}
       </AnimatePresence>

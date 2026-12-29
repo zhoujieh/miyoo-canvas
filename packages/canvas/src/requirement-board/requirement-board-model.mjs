@@ -1,9 +1,11 @@
+// @ts-check
 import { sanitizeHttpUrl } from '@miyoo/schema/requirement-board';
 
 export const REQUIREMENT_BOARD_PANE_KIND = 'requirement-board';
 export const REQUIREMENT_BOARD_TITLE = '需求看板';
 export const REQUIREMENT_BOARD_STORAGE_PREFIX = 'miyoo-requirement-board-hidden-v1:';
 
+/** @type {Readonly<Record<string, { label: string, tone: string }>>} */
 export const STAGE_LABELS = Object.freeze({
   draft: { label: '草稿', tone: 'neutral' },
   review: { label: '评审中', tone: 'info' },
@@ -12,6 +14,7 @@ export const STAGE_LABELS = Object.freeze({
   retro: { label: '复盘中', tone: 'info' },
 });
 
+/** @type {Readonly<Record<string, { label: string, tone: string }>>} */
 export const SCOPE_STATUS_LABELS = Object.freeze({
   planned: { label: '待排期', tone: 'neutral' },
   'in-progress': { label: '进行中', tone: 'info' },
@@ -19,12 +22,14 @@ export const SCOPE_STATUS_LABELS = Object.freeze({
   deferred: { label: '暂缓', tone: 'warning' },
 });
 
+/** @type {Readonly<Record<string, { label: string, tone: string }>>} */
 export const TRACKING_STATUS_LABELS = Object.freeze({
   ready: { label: '已就绪', tone: 'success' },
   pending: { label: '待埋点', tone: 'warning' },
   legacy: { label: '旧口径', tone: 'neutral' },
 });
 
+/** @type {Readonly<Record<string, { label: string, tone: string }>>} */
 export const KPI_STATUS_LABELS = Object.freeze({
   achieved: { label: '已达成', tone: 'success' },
   'on-track': { label: '符合预期', tone: 'info' },
@@ -32,6 +37,7 @@ export const KPI_STATUS_LABELS = Object.freeze({
   baseline: { label: '基线', tone: 'neutral' },
 });
 
+/** @type {Readonly<Record<string, string>>} */
 export const REFERENCE_KIND_LABELS = Object.freeze({
   prd: 'PRD',
   design: '设计稿',
@@ -41,6 +47,7 @@ export const REFERENCE_KIND_LABELS = Object.freeze({
 
 /**
  * 将语义 tone 映射为 StatusDot 的 variant。
+ * @param {string | undefined} tone
  */
 export function toDotVariant(tone) {
   if (tone === 'info') return 'accent';
@@ -56,10 +63,12 @@ export const REQUIREMENT_BOARD_PROMPTS = Object.freeze({
   fetchMetrics: '请拉取或整理本迭代基线与数据对比，并调用 miyoo_upsert_metrics_snapshot 写入指标快照。',
 });
 
+/** @param {string} [projectSlug] */
 export function hiddenStorageKey(projectSlug = 'default') {
   return `${REQUIREMENT_BOARD_STORAGE_PREFIX}${projectSlug || 'default'}`;
 }
 
+/** @param {Storage | null | undefined} storage @param {string} [projectSlug] */
 export function readRequirementBoardHidden(storage, projectSlug = 'default') {
   try {
     return storage?.getItem?.(hiddenStorageKey(projectSlug)) === 'true';
@@ -68,6 +77,7 @@ export function readRequirementBoardHidden(storage, projectSlug = 'default') {
   }
 }
 
+/** @param {Storage | null | undefined} storage @param {string} [projectSlug] @param {boolean} [hidden] */
 export function writeRequirementBoardHidden(storage, projectSlug = 'default', hidden = false) {
   try {
     if (hidden) storage?.setItem?.(hiddenStorageKey(projectSlug), 'true');
@@ -77,12 +87,14 @@ export function writeRequirementBoardHidden(storage, projectSlug = 'default', hi
   }
 }
 
+/** @param {any} board @param {any} metrics */
 export function hasRequirementBoardContent(board, metrics) {
   const hasBoard = Boolean(board && typeof board === 'object' && board.title);
   const hasSnapshots = Array.isArray(metrics?.snapshots) && metrics.snapshots.length > 0;
   return hasBoard || hasSnapshots;
 }
 
+/** @param {{ isPublicReview?: boolean, hidden?: boolean, hasContent?: boolean }} [options] */
 export function shouldShowRequirementBoardEntry({
   isPublicReview = false,
   hidden = false,
@@ -92,6 +104,7 @@ export function shouldShowRequirementBoardEntry({
   return !hidden;
 }
 
+/** @param {any} board @param {any} metrics */
 export function resolveRequirementBoardTabs(board, metrics) {
   const hasMetrics = Array.isArray(metrics?.snapshots) && metrics.snapshots.length > 0;
   const hasTracking = Array.isArray(board?.tracking) && board.tracking.length > 0;
@@ -102,46 +115,53 @@ export function resolveRequirementBoardTabs(board, metrics) {
   return tabs;
 }
 
+/** @param {string} requestedId @param {Array<{ id: string }>} tabs */
 export function resolveActiveBoardTab(requestedId, tabs) {
   if (tabs.some(tab => tab.id === requestedId)) return requestedId;
   return tabs[0]?.id ?? 'overview';
 }
 
+/** @param {unknown} iso */
 export function formatShortTime(iso) {
   if (typeof iso !== 'string' || !iso) return '';
   const ts = Date.parse(iso);
   if (!Number.isFinite(ts)) return '';
   const date = new Date(ts);
-  const pad = n => String(n).padStart(2, '0');
+  const pad = (/** @type {number} */ n) => String(n).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+/** @param {unknown} value @param {string} [unit] */
 export function formatKpiValue(value, unit = '') {
   if (value === undefined || value === null || value === '') return '—';
   return `${value}${unit || ''}`;
 }
 
+/** @param {any[]} [tracking] */
 export function groupTrackingByStatus(tracking = []) {
   const order = ['ready', 'pending', 'legacy'];
+  /** @type {Map<string, any[]>} */
   const buckets = new Map(order.map(status => [status, []]));
   for (const item of Array.isArray(tracking) ? tracking : []) {
     const key = order.includes(item?.status) ? item.status : 'pending';
-    buckets.get(key).push(item);
+    buckets.get(key)?.push(item);
   }
   return order
-    .filter(status => buckets.get(status).length > 0)
+    .filter(status => (buckets.get(status)?.length ?? 0) > 0)
     .map(status => ({
       status,
       label: TRACKING_STATUS_LABELS[status]?.label ?? status,
       tone: TRACKING_STATUS_LABELS[status]?.tone ?? 'neutral',
-      items: buckets.get(status),
+      items: buckets.get(status) ?? [],
     }));
 }
 
+/** @param {unknown} raw */
 export function safeReferenceUrl(raw) {
   return sanitizeHttpUrl(raw);
 }
 
+/** @param {any} board @param {string} [fallbackTitle] */
 export function draftFromBoard(board, fallbackTitle = '') {
   const overview = board?.overview ?? {};
   return {
@@ -151,7 +171,7 @@ export function draftFromBoard(board, fallbackTitle = '') {
     summary: overview.summary ?? '',
     background: overview.background ?? '',
     scopeItems: Array.isArray(overview.scopeItems)
-      ? overview.scopeItems.map(item => ({
+      ? overview.scopeItems.map((/** @type {any} */ item) => ({
           id: item.id,
           title: item.title ?? '',
           summary: item.summary ?? '',
@@ -164,10 +184,11 @@ export function draftFromBoard(board, fallbackTitle = '') {
   };
 }
 
+/** @param {any} draft @param {any} [existingBoard] */
 export function buildBoardSavePayload(draft, existingBoard = null) {
   const baseOverview = existingBoard?.overview ?? {};
   const scopeItems = (Array.isArray(draft?.scopeItems) ? draft.scopeItems : [])
-    .map((item, idx) => ({
+    .map((/** @type {any} */ item, /** @type {number} */ idx) => ({
       id: item.id || `scope-${idx + 1}`,
       title: String(item.title ?? '').trim(),
       ...(String(item.summary ?? '').trim() ? { summary: String(item.summary).trim() } : {}),
@@ -176,7 +197,7 @@ export function buildBoardSavePayload(draft, existingBoard = null) {
       ...(item.linkedSceneId ? { linkedSceneId: item.linkedSceneId } : {}),
       ...(item.linkedBoardId ? { linkedBoardId: item.linkedBoardId } : {}),
     }))
-    .filter(item => item.title);
+    .filter((/** @type {any} */ item) => item.title);
 
   return {
     title: String(draft?.title ?? '').trim(),

@@ -1,3 +1,4 @@
+// @ts-check
 /** @public */
 export {
   boardLocalPosition,

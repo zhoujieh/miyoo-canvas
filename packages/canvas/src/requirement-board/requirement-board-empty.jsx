@@ -1,5 +1,6 @@
+// @ts-check
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CompanionCapsule } from '../agents/companion-capsule';
+import { CompanionCapsule as RawCompanionCapsule } from '../agents/companion-capsule';
 import {
   buildPendingLaunchDisplayAgent,
   buildSelectedBotDisplayAgent,
@@ -11,14 +12,20 @@ import { COMPANION_ANCHOR_KINDS, shouldPromptAgentPickOnSubmit } from '../agents
 import { isSameLaunchConfig, resolveInitialPickerView } from '../agents/agent-launch-model.mjs';
 import { SLASH_ITEM_KINDS } from '../agents/slash-command-model.mjs';
 import { companionStreamStore, useCompanionStreamStore } from '../agents/companion-stream-store.mjs';
-import { Button } from '../ui/controls';
-import { MiyooStatusRing } from '../ui/miyoo-status-ring';
+import { Button as RawButton } from '../ui/controls';
+import { MiyooStatusRing as RawMiyooStatusRing } from '../ui/miyoo-status-ring';
 import { AnimatePresence, MOTION_DURATION, MOTION_EASE, motion, useReducedMotion } from '../ui/motion';
 import { REQUIREMENT_BOARD_PROMPTS } from './requirement-board-model.mjs';
 import '../ui/companion-entry.css';
 
+const CompanionCapsule = /** @type {import('react').ComponentType<any>} */ (RawCompanionCapsule);
+const Button = /** @type {import('react').ComponentType<any>} */ (RawButton);
+const MiyooStatusRing = /** @type {import('react').ComponentType<any>} */ (RawMiyooStatusRing);
+
+/** @type {readonly any[]} */
 const EMPTY = Object.freeze([]);
 
+/** @type {Readonly<Record<string, Readonly<{ title: string, subtitle: string }>>>} */
 const GENERATING_COPY = Object.freeze({
   overview: Object.freeze({
     title: '正在生成需求看板',
@@ -34,6 +41,7 @@ const GENERATING_COPY = Object.freeze({
   }),
 });
 
+/** @param {string} text */
 function resolveGeneratingSource(text) {
   if (text === REQUIREMENT_BOARD_PROMPTS.fetchMetrics) return 'metrics';
   if (text === REQUIREMENT_BOARD_PROMPTS.generateOverview) return 'overview';
@@ -42,6 +50,7 @@ function resolveGeneratingSource(text) {
 
 /**
  * 需求看板空态引导：扁平无阴影大留白，标题下融合双快捷入口，远离下方输入框；提交后平滑切入「正在生成」状态。
+ * @param {any} props
  */
 export function RequirementBoardEmpty({
   isPublicReview = false,
@@ -66,21 +75,23 @@ export function RequirementBoardEmpty({
   const reduced = Boolean(useReducedMotion());
   const [text, setText] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState(null);
-  const [generatingMeta, setGeneratingMeta] = useState(null);
-  const [selectedSkills, setSelectedSkills] = useState([]);
-  const [selectedMcps, setSelectedMcps] = useState([]);
+  const [submitError, setSubmitError] = useState(/** @type {{ message: string, code: any } | null} */ (null));
+  const [generatingMeta, setGeneratingMeta] = useState(/** @type {{ source: string } | null} */ (null));
+  const [selectedSkills, setSelectedSkills] = useState(/** @type {string[]} */ ([]));
+  const [selectedMcps, setSelectedMcps] = useState(/** @type {string[]} */ ([]));
   const [agentPickerOpen, setAgentPickerOpen] = useState(false);
   const [agentPickerView, setAgentPickerView] = useState('sessions');
-  const [pendingLaunchConfig, setPendingLaunchConfig] = useState(null);
-  const [selectedBot, setSelectedBot] = useState(null);
+  const [pendingLaunchConfig, setPendingLaunchConfig] = useState(/** @type {any} */ (null));
+  const [selectedBot, setSelectedBot] = useState(/** @type {any} */ (null));
   const [preferSessionTarget, setPreferSessionTarget] = useState(false);
   const [hasPendingSubmit, setHasPendingSubmit] = useState(false);
+  /** @type {import('react').MutableRefObject<string | null>} */
   const pendingSubmitRef = useRef(null);
+  /** @type {import('react').MutableRefObject<{ value: string, options: any } | null>} */
   const lastFailedSubmitRef = useRef(null);
   const lastVoiceNonceRef = useRef(0);
 
-  const capabilities = useCompanionStreamStore(s => s.capabilities, store);
+  const capabilities = useCompanionStreamStore((/** @type {any} */ s) => s.capabilities, store);
   const skills = capabilities?.skills ?? EMPTY;
   const mcps = capabilities?.mcps ?? EMPTY;
   const slashCandidates = capabilities?.slashCandidates ?? null;
@@ -101,9 +112,9 @@ export function RequirementBoardEmpty({
     ...selectedMcps.map(id => `${SLASH_ITEM_KINDS.MCP}:${id}`),
   ]), [selectedSkills, selectedMcps]);
 
-  const handleToggleSkill = useCallback(id => setSelectedSkills(p => (p.includes(id) ? p.filter(x => x !== id) : [...p, id])), []);
-  const handleToggleMcp = useCallback(id => setSelectedMcps(p => (p.includes(id) ? p.filter(x => x !== id) : [...p, id])), []);
-  const handleAddCapabilityItem = useCallback(item => {
+  const handleToggleSkill = useCallback((/** @type {string} */ id) => setSelectedSkills(p => (p.includes(id) ? p.filter(x => x !== id) : [...p, id])), []);
+  const handleToggleMcp = useCallback((/** @type {string} */ id) => setSelectedMcps(p => (p.includes(id) ? p.filter(x => x !== id) : [...p, id])), []);
+  const handleAddCapabilityItem = useCallback((/** @type {any} */ item) => {
     if (!item) return;
     const setter = item.kind === SLASH_ITEM_KINDS.MCP ? setSelectedMcps : setSelectedSkills;
     setter(prev => (prev.includes(item.id) ? prev : [...prev, item.id]));
@@ -139,11 +150,11 @@ export function RequirementBoardEmpty({
 
   const sceneSessions = useMemo(() => {
     if (!sceneId || String(sceneId).startsWith(':')) return agents;
-    const bound = agents.filter(item => Array.isArray(item?.groupIds) && item.groupIds.includes(sceneId));
+    const bound = agents.filter((/** @type {any} */ item) => Array.isArray(item?.groupIds) && item.groupIds.includes(sceneId));
     return bound.length ? bound : agents;
   }, [agents, sceneId]);
 
-  const handleAgentPickerOpenChange = useCallback(nextOpen => {
+  const handleAgentPickerOpenChange = useCallback((/** @type {boolean} */ nextOpen) => {
     const isOpen = Boolean(nextOpen);
     if (!isOpen) {
       pendingSubmitRef.current = null;
@@ -159,18 +170,19 @@ export function RequirementBoardEmpty({
     setAgentPickerOpen(isOpen);
   }, [agents, launchState?.available, onlineBotCount, pendingLaunchConfig]);
 
-  const handleAgentPickerViewChange = useCallback(nextView => {
+  const handleAgentPickerViewChange = useCallback((/** @type {string} */ nextView) => {
     if (nextView === 'sessions') setPendingLaunchConfig(null);
     setAgentPickerView(nextView);
   }, []);
 
-  const handleLaunchSelectionChange = useCallback(cfg => {
+  const handleLaunchSelectionChange = useCallback((/** @type {any} */ cfg) => {
     if (!cfg?.agent) return;
     setPreferSessionTarget(true);
     setSelectedBot(null);
-    setPendingLaunchConfig(prev => (isSameLaunchConfig(prev, cfg) ? prev : cfg));
+    setPendingLaunchConfig((/** @type {any} */ prev) => (isSameLaunchConfig(prev, cfg) ? prev : cfg));
   }, []);
 
+  /** @param {string} [submittedValue] @param {any} [options] */
   const handleSubmit = async (submittedValue = text, options = null) => {
     const resolvedText = String(submittedValue ?? text ?? '').trim();
     if (submitting || !resolvedText || !canCollaborateAgent || !onSubmitPrompt) return;
@@ -180,12 +192,12 @@ export function RequirementBoardEmpty({
       setSubmitting(true);
       setSubmitError(null);
       try {
-        const launched = await launchPendingConfigIfNeeded({
+        const launched = await launchPendingConfigIfNeeded(/** @type {any} */ ({
           pendingLaunchConfig,
           onConfirmLaunch,
           groupId: sceneId,
           groupTitle: sceneTitle,
-        });
+        }));
         if (!launched.ok) {
           lastFailedSubmitRef.current = { value: resolvedText, options };
           setSubmitError({ message: launched.message, code: launched.code });
@@ -196,11 +208,12 @@ export function RequirementBoardEmpty({
         setPendingLaunchConfig(null);
         setAgentPickerOpen(false);
       } catch (err) {
-        setSubmitError({ message: err?.message || '拉起新会话失败，请重试', code: err?.code ?? null });
+        const errorObj = /** @type {any} */ (err);
+        setSubmitError({ message: errorObj?.message || '拉起新会话失败，请重试', code: errorObj?.code ?? null });
         setSubmitting(false);
         return;
       }
-    } else if (!overrideAgentId && shouldPromptAgentPickOnSubmit({ targetAgent: effectiveTarget, agents, launchState })) {
+    } else if (!overrideAgentId && shouldPromptAgentPickOnSubmit(/** @type {any} */ ({ targetAgent: effectiveTarget, agents, launchState }))) {
       pendingSubmitRef.current = resolvedText;
       setHasPendingSubmit(true);
       setAgentPickerView(resolveInitialPickerView({
@@ -214,6 +227,7 @@ export function RequirementBoardEmpty({
     }
     setSubmitting(true);
     setSubmitError(null);
+    /** @type {any} */
     let capturedError = null;
     try {
       const anchor = { kind: COMPANION_ANCHOR_KINDS.EMPTY_SCENE, sceneId: sceneId ?? ':overview' };
@@ -223,7 +237,7 @@ export function RequirementBoardEmpty({
         preferredMcps: selectedMcps,
         targetAgentId: overrideAgentId ?? effectiveTarget?.agentId ?? null,
         anchor,
-        onError: err => { capturedError = err; },
+        onError: (/** @type {any} */ err) => { capturedError = err; },
       });
       const outcome = resolveSubmitOutcome(result, capturedError);
       if (outcome.ok) {
@@ -241,10 +255,11 @@ export function RequirementBoardEmpty({
         setSubmitError({ message: outcome.message, code: outcome.code });
       }
     } catch (err) {
+      const errorObj = /** @type {any} */ (err);
       lastFailedSubmitRef.current = { value: resolvedText, options };
       setGeneratingMeta(null);
       onGeneratingChange?.(null);
-      setSubmitError({ message: err?.message || '发送失败，请稍后重试', code: err?.code ?? null });
+      setSubmitError({ message: errorObj?.message || '发送失败，请稍后重试', code: errorObj?.code ?? null });
     } finally {
       setSubmitting(false);
     }
@@ -260,8 +275,8 @@ export function RequirementBoardEmpty({
     : null;
   const stageDuration = reduced ? MOTION_DURATION.reduced : MOTION_DURATION.base;
   const exitDuration = reduced ? MOTION_DURATION.reduced : MOTION_DURATION.exit;
-  const enterTransition = { duration: stageDuration, ease: MOTION_EASE.out };
-  const exitTransition = { duration: exitDuration, ease: MOTION_EASE.in };
+  const enterTransition = /** @type {any} */ ({ duration: stageDuration, ease: MOTION_EASE.out });
+  const exitTransition = /** @type {any} */ ({ duration: exitDuration, ease: MOTION_EASE.in });
 
   return (
     <div className="req-board-empty" data-testid="req-board-empty">
@@ -378,7 +393,7 @@ export function RequirementBoardEmpty({
               <div className="empty-canvas-chat-composer req-board-empty-composer" data-testid="req-board-empty-composer">
                   <CompanionCapsule
                     text={text}
-                    onChangeText={next => { setText(next); if (submitError) setSubmitError(null); }}
+                    onChangeText={(/** @type {string} */ next) => { setText(next); if (submitError) setSubmitError(null); }}
                     placeholder="输入需求文档或说明，/ 选工具"
                     submitting={submitting}
                     canSubmit={!submitting && Boolean(text.trim())}
@@ -408,7 +423,7 @@ export function RequirementBoardEmpty({
                     onAgentPickerViewChange={handleAgentPickerViewChange}
                     onAgentPickerOpenChange={handleAgentPickerOpenChange}
                     onSelectionChange={handleLaunchSelectionChange}
-                    onSelectBot={bot => {
+                    onSelectBot={(/** @type {any} */ bot) => {
                       const normalizedBot = buildSelectedBotDisplayAgent(bot);
                       setPendingLaunchConfig(null);
                       setPreferSessionTarget(false);
@@ -419,7 +434,7 @@ export function RequirementBoardEmpty({
                       setHasPendingSubmit(false);
                       if (pending !== null && normalizedBot?.agentId) void handleSubmit(pending, { targetAgentId: normalizedBot.agentId });
                     }}
-                    onSelectSession={agent => {
+                    onSelectSession={(/** @type {any} */ agent) => {
                       setPendingLaunchConfig(null);
                       setPreferSessionTarget(true);
                       setSelectedBot(null);
@@ -429,7 +444,7 @@ export function RequirementBoardEmpty({
                       setHasPendingSubmit(false);
                       if (pending !== null) void handleSubmit(pending, { targetAgentId: agent?.agentId ?? null });
                     }}
-                    onConfirmLaunch={onConfirmLaunch ? async cfg => {
+                    onConfirmLaunch={onConfirmLaunch ? async (/** @type {any} */ cfg) => {
                       const pending = pendingSubmitRef.current;
                       const res = await onConfirmLaunch(cfg);
                       if (res?.ok) { setPreferSessionTarget(true); setSelectedBot(null); }
@@ -445,7 +460,7 @@ export function RequirementBoardEmpty({
                     onToggleMcp={handleToggleMcp}
                     onSelectSlashItem={handleAddCapabilityItem}
                     onToggleVoice={handleToggleVoice}
-                    onSubmit={val => { void handleSubmit(val); }}
+                    onSubmit={(/** @type {string} */ val) => { void handleSubmit(val); }}
                     submitError={submitError?.message || ''}
                     submitErrorCode={submitError?.code ?? null}
                     onRetrySubmit={() => {

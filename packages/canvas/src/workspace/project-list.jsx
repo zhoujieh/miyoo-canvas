@@ -1,27 +1,37 @@
+// @ts-check
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AspectRatio,
-  Badge,
-  Button,
+  Badge as RawBadge,
+  Button as RawButton,
   Center,
-  ClickableCard,
+  ClickableCard as RawClickableCard,
   Grid,
   Heading,
   HStack,
   LibraryEmptyState,
   SegmentedControl,
   SegmentedControlItem,
-  Text,
-  TextInput,
+  Text as RawText,
+  TextInput as RawTextInput,
   VStack,
 } from '../ui/controls';
-import { Glyph, ProjectBoardCover } from '../ui/icons';
-import { StateView } from '../ui';
+import { Glyph as RawGlyph, ProjectBoardCover as RawProjectBoardCover } from '../ui/icons';
+import { StateView as RawStateView } from '../ui';
 import { buildProjectUrl, filterProjects, formatLastUsed, formatProjectPath } from './project-list-model.mjs';
 import { ThemeToggle } from './theme-toggle';
 
+const Badge = /** @type {import('react').ComponentType<any>} */ (RawBadge);
+const Button = /** @type {import('react').ComponentType<any>} */ (RawButton);
+const ClickableCard = /** @type {import('react').ComponentType<any>} */ (RawClickableCard);
+const Text = /** @type {import('react').ComponentType<any>} */ (RawText);
+const TextInput = /** @type {import('react').ComponentType<any>} */ (RawTextInput);
+const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
+const ProjectBoardCover = /** @type {import('react').ComponentType<any>} */ (RawProjectBoardCover);
+const StateView = /** @type {import('react').ComponentType<any>} */ (RawStateView);
+
 export function ProjectListPage() {
-  const [projects, setProjects] = useState(null);
+  const [projects, setProjects] = useState(/** @type {any[] | null} */ (null));
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('all');
@@ -30,9 +40,15 @@ export function ProjectListPage() {
     const controller = new AbortController();
     fetch('/api/projects', { signal: controller.signal })
       .then(async response => {
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(data.message || 'HTTP ' + response.status);
-        setProjects(Array.isArray(data.projects) ? data.projects : []);
+        let data = {};
+        try {
+          data = await response.json();
+        } catch {
+          data = {};
+        }
+        const payload = /** @type {any} */ (data);
+        if (!response.ok) throw new Error(payload.message || 'HTTP ' + response.status);
+        setProjects(Array.isArray(payload.projects) ? payload.projects : []);
       })
       .catch(err => {
         if (err.name !== 'AbortError') setError(err.message || '无法读取项目列表');

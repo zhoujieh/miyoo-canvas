@@ -1,7 +1,8 @@
+// @ts-check
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { requestJsonResponse } from '../lib/request-json.mjs';
-import { DropdownMenu, IconButton, TextInput, Tooltip } from '../ui/controls';
-import { Glyph } from '../ui/icons';
+import { DropdownMenu, IconButton as RawIconButton, TextInput as RawTextInput, Tooltip } from '../ui/controls';
+import { Glyph as RawGlyph } from '../ui/icons';
 import { BrowserViewport } from './browser-viewport';
 import {
   createProjectLinksStore,
@@ -10,11 +11,24 @@ import {
 } from './docs-browser-model.mjs';
 import './docs-browser.css';
 
+const IconButton = /** @type {import('react').ComponentType<any>} */ (RawIconButton);
+const TextInput = /** @type {import('react').ComponentType<any>} */ (RawTextInput);
+const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
+
 /**
  * 通用「内置浏览器 / 网页文档」右侧分屏面板：
  * - 顶部紧凑单行地址栏：后退 / 前进 / 刷新 + URL 输入框 + 项目常用链接下拉；
  * - 「在系统浏览器打开」收进视口右键菜单，不在地址栏常驻外链按钮；
  * - 视口渲染委托给 BrowserViewport 适配层，与底层 CDP 实现解耦。
+ * @param {{
+ *   tab: any,
+ *   active?: boolean,
+ *   projectSlug?: string,
+ *   storage?: Storage | null,
+ *   viewportAdapter?: any,
+ *   onTitleChange?: ((title: string) => void) | null,
+ *   onNotify?: ((msg: any) => void) | null,
+ * }} props
  */
 export function DocsBrowserPane({
   tab,
@@ -25,6 +39,7 @@ export function DocsBrowserPane({
   onTitleChange = null,
   onNotify = null,
 }) {
+  /** @type {import('react').MutableRefObject<any>} */
   const controllerRef = useRef(null);
   const linksStore = useMemo(() => createProjectLinksStore(storage, projectSlug), [storage, projectSlug]);
   const [savedLinks, setSavedLinks] = useState(() => linksStore.list());
@@ -36,7 +51,7 @@ export function DocsBrowserPane({
     canGoForward: false,
   });
 
-  const navigateTo = useCallback(raw => {
+  const navigateTo = useCallback((/** @type {string} */ raw) => {
     const normalized = normalizeBrowserUrl(raw);
     if (!normalized) {
       onNotify?.('请输入有效的 http:// 或 https:// 网页链接');
@@ -49,7 +64,7 @@ export function DocsBrowserPane({
     onTitleChange?.(deriveTabTitle('', normalized));
   }, [linksStore, onNotify, onTitleChange]);
 
-  const handleNavChange = useCallback(next => {
+  const handleNavChange = useCallback((/** @type {any} */ next) => {
     setNavState(next);
     if (next.url && next.url !== 'about:blank') {
       setUrlInput(next.url);
@@ -59,7 +74,7 @@ export function DocsBrowserPane({
     }
   }, [linksStore, onTitleChange]);
 
-  const handleCopyUrl = useCallback(async targetUrl => {
+  const handleCopyUrl = useCallback(async (/** @type {string} */ targetUrl) => {
     if (!targetUrl) return;
     try {
       await navigator.clipboard?.writeText?.(targetUrl);
@@ -69,7 +84,7 @@ export function DocsBrowserPane({
     }
   }, [onNotify]);
 
-  const handleOpenExternal = useCallback(async targetUrl => {
+  const handleOpenExternal = useCallback(async (/** @type {string} */ targetUrl) => {
     if (!targetUrl) return;
     try {
       const { ok, payload } = await requestJsonResponse('/api/docs-browser/open-external', {
@@ -147,9 +162,9 @@ export function DocsBrowserPane({
               isLabelHidden
               placeholder="输入飞书或网页链接，回车直达"
               value={urlInput}
-              onChange={value => setUrlInput(value)}
+              onChange={(/** @type {string} */ value) => setUrlInput(value)}
               onEnter={() => navigateTo(urlInput)}
-              onKeyDown={event => {
+              onKeyDown={(/** @type {any} */ event) => {
                 if (event.key === 'Escape') {
                   setUrlInput(navState.url || '');
                 }

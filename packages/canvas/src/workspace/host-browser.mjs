@@ -1,8 +1,10 @@
+// @ts-check
 const EMBEDDED_UA_PATTERN = /\b(?:Electron|Orca|VSCode|Cursor|Windsurf|Trae|Antigravity|Tauri|CEF|CefSharp|JCEF|QtWebEngine|WebView)\b/i;
 const ANDROID_WEBVIEW_PATTERN = /\bwv\)\s*AppleWebKit/i;
 const EMBEDDED_BRAND_PATTERN = /\b(?:Electron|Orca|VSCode|Cursor|Windsurf|CEF)\b/i;
 const STANDALONE_IOS_BROWSER_PATTERN = /(?:Chrome|CriOS|FxiOS|EdgiOS)\//i;
 
+/** @param {any} win */
 function isInIframe(win) {
   try {
     return Boolean(win.self !== win.top);
@@ -11,6 +13,7 @@ function isInIframe(win) {
   }
 }
 
+/** @param {any} win */
 function hasHostBridge(win) {
   try {
     if (typeof win.acquireVsCodeApi === 'function') return true;
@@ -23,6 +26,7 @@ function hasHostBridge(win) {
   return false;
 }
 
+/** @param {unknown} ua */
 function isEmbeddedUserAgent(ua) {
   if (typeof ua !== 'string' || !ua) return false;
   if (EMBEDDED_UA_PATTERN.test(ua)) return true;
@@ -33,6 +37,7 @@ function isEmbeddedUserAgent(ua) {
   return false;
 }
 
+/** @param {any} userAgentData */
 function hasEmbeddedBrand(userAgentData) {
   const brands = userAgentData?.brands;
   if (!Array.isArray(brands)) return false;
@@ -42,6 +47,7 @@ function hasEmbeddedBrand(userAgentData) {
 /**
  * 判断当前是否运行在宿主内置浏览器、IDE / Agent WebView 或 iframe 内嵌环境中。
  * 仅在内嵌场景返回 true 以展示右上角「在系统浏览器打开」入口；独立系统浏览器顶层窗口返回 false。
+ * @param {any} [win]
  */
 export function isEmbeddedHostBrowser(win = typeof window !== 'undefined' ? window : null) {
   if (!win || typeof win !== 'object') return false;

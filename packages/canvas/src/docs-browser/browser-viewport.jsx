@@ -1,7 +1,8 @@
+// @ts-check
 import React, { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { projectUrl, readPageToken, refreshPageToken } from '../canvas/project-path.mjs';
-import { ContextMenu, Text } from '../ui/controls';
-import { Glyph } from '../ui/icons';
+import { ContextMenu as RawContextMenu, Text as RawText } from '../ui/controls';
+import { Glyph as RawGlyph } from '../ui/icons';
 import {
   computeCdpModifiers,
   mapKeyEventToCdp,
@@ -9,6 +10,11 @@ import {
   mapWheelEventToCdp,
 } from './docs-browser-model.mjs';
 
+const ContextMenu = /** @type {import('react').ComponentType<any>} */ (RawContextMenu);
+const Text = /** @type {import('react').ComponentType<any>} */ (RawText);
+const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
+
+/** @param {string} [pathname] */
 function buildDocsBrowserWsUrl(pathname) {
   if (typeof window === 'undefined') return '';
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -21,6 +27,17 @@ function buildDocsBrowserWsUrl(pathname) {
 /**
  * 默认网页投屏视口实现：基于本机 Chrome CDP Screencast + WebSocket 双向桥接。
  * 支持高清 DPR 渲染、触控板双指平滑滚动、快捷键与中文 IME 组合输入转发。
+ * @param {{
+ *   tabId: string,
+ *   initialUrl?: string,
+ *   active?: boolean,
+ *   controllerRef?: any,
+ *   onNavChange?: ((nav: any) => void) | null,
+ *   onStatusChange?: ((status: { status: string, error: string }) => void) | null,
+ *   onOpenExternal?: ((url: string) => void) | null,
+ *   onCopyUrl?: ((url: string) => void) | null,
+ *   wsFactory?: ((url: string) => WebSocket) | null,
+ * }} props
  */
 export function CdpScreencastViewport({
   tabId,
@@ -33,9 +50,13 @@ export function CdpScreencastViewport({
   onCopyUrl = null,
   wsFactory = null,
 }) {
+  /** @type {import('react').MutableRefObject<HTMLDivElement | null>} */
   const hostRef = useRef(null);
+  /** @type {import('react').MutableRefObject<HTMLCanvasElement | null>} */
   const canvasRef = useRef(null);
+  /** @type {import('react').MutableRefObject<HTMLTextAreaElement | null>} */
   const imeInputRef = useRef(null);
+  /** @type {import('react').MutableRefObject<WebSocket | null>} */
   const wsRef = useRef(null);
   const composingRef = useRef(false);
   const lastMoveAtRef = useRef(0);
@@ -56,7 +77,7 @@ export function CdpScreencastViewport({
   const [errorMessage, setErrorMessage] = useState('');
   const [hasFrame, setHasFrame] = useState(false);
 
-  const sendMessage = useCallback(payload => {
+  const sendMessage = useCallback((/** @type {any} */ payload) => {
     const ws = wsRef.current;
     if (!ws || ws.readyState !== 1) return false;
     try {
@@ -67,7 +88,7 @@ export function CdpScreencastViewport({
     }
   }, []);
 
-  const updateStatus = useCallback((nextStatus, nextError = '') => {
+  const updateStatus = useCallback((/** @type {string} */ nextStatus, nextError = '') => {
     setStatus(nextStatus);
     setErrorMessage(nextError);
     onStatusChangeRef.current?.({ status: nextStatus, error: nextError });
@@ -82,7 +103,7 @@ export function CdpScreencastViewport({
     return { width, height, dpr };
   }, []);
 
-  const drawFrame = useCallback((base64Data, format = 'jpeg') => {
+  const drawFrame = useCallback((/** @type {string} */ base64Data, format = 'jpeg') => {
     const canvas = canvasRef.current;
     if (!canvas || typeof Image === 'undefined') return;
     const img = new Image();
@@ -141,7 +162,7 @@ export function CdpScreencastViewport({
       }));
     };
 
-    ws.onmessage = event => {
+    ws.onmessage = (/** @type {MessageEvent} */ event) => {
       let msg;
       try {
         msg = JSON.parse(event.data);
@@ -232,7 +253,8 @@ export function CdpScreencastViewport({
     if (!active) return undefined;
     const host = hostRef.current;
     if (!host || typeof ResizeObserver === 'undefined') return undefined;
-    let timer = null;
+    /** @type {ReturnType<typeof setTimeout> | undefined} */
+    let timer;
     const observer = new ResizeObserver(() => {
       clearTimeout(timer);
       timer = setTimeout(() => {
@@ -253,10 +275,11 @@ export function CdpScreencastViewport({
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return undefined;
+    /** @param {WheelEvent} event */
     function onWheel(event) {
       if (!wsRef.current || wsRef.current.readyState !== 1) return;
       event.preventDefault();
-      const rect = canvas.getBoundingClientRect();
+      const rect = canvas?.getBoundingClientRect();
       sendMessage({ type: 'mouse', event: mapWheelEventToCdp(event, rect) });
     }
     canvas.addEventListener('wheel', onWheel, { passive: false });
@@ -264,7 +287,7 @@ export function CdpScreencastViewport({
   }, [sendMessage]);
 
   useImperativeHandle(controllerRef, () => ({
-    navigate(nextUrl) {
+    navigate(/** @type {string} */ nextUrl) {
       pendingUrlRef.current = nextUrl;
       ensureConnectedAndOpen(nextUrl);
     },
@@ -289,7 +312,7 @@ export function CdpScreencastViewport({
     imeInputRef.current?.focus?.({ preventScroll: true });
   }, []);
 
-  const toCanvasPoint = useCallback(event => {
+  const toCanvasPoint = useCallback((/** @type {any} */ event) => {
     const rect = canvasRef.current?.getBoundingClientRect?.();
     if (!rect) return { x: 0, y: 0 };
     return {
@@ -298,7 +321,7 @@ export function CdpScreencastViewport({
     };
   }, []);
 
-  const handleMouseDown = useCallback(event => {
+  const handleMouseDown = useCallback((/** @type {any} */ event) => {
     if (event.button === 2) return;
     focusImeProxy();
     const { x, y } = toCanvasPoint(event);
@@ -315,7 +338,7 @@ export function CdpScreencastViewport({
     });
   }, [focusImeProxy, sendMessage, toCanvasPoint]);
 
-  const handleMouseUp = useCallback(event => {
+  const handleMouseUp = useCallback((/** @type {any} */ event) => {
     if (event.button === 2) return;
     const { x, y } = toCanvasPoint(event);
     sendMessage({
@@ -331,7 +354,7 @@ export function CdpScreencastViewport({
     });
   }, [sendMessage, toCanvasPoint]);
 
-  const handleMouseMove = useCallback(event => {
+  const handleMouseMove = useCallback((/** @type {any} */ event) => {
     const now = Date.now();
     if (now - lastMoveAtRef.current < 16) return;
     lastMoveAtRef.current = now;
@@ -347,7 +370,7 @@ export function CdpScreencastViewport({
     });
   }, [sendMessage, toCanvasPoint]);
 
-  const handleImeKeyDown = useCallback(event => {
+  const handleImeKeyDown = useCallback((/** @type {any} */ event) => {
     if (composingRef.current || event.nativeEvent?.isComposing || event.key === 'Process') return;
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'r') {
       event.preventDefault();
@@ -365,7 +388,7 @@ export function CdpScreencastViewport({
     sendMessage({ type: 'key', event: mapped });
   }, [sendMessage]);
 
-  const handleImeKeyUp = useCallback(event => {
+  const handleImeKeyUp = useCallback((/** @type {any} */ event) => {
     if (composingRef.current || event.nativeEvent?.isComposing || event.key === 'Process') return;
     sendMessage({ type: 'key', event: mapKeyEventToCdp(event, 'keyUp') });
   }, [sendMessage]);
@@ -374,7 +397,7 @@ export function CdpScreencastViewport({
     composingRef.current = true;
   }, []);
 
-  const handleCompositionEnd = useCallback(event => {
+  const handleCompositionEnd = useCallback((/** @type {any} */ event) => {
     composingRef.current = false;
     const text = event.data || event.currentTarget.value || '';
     event.currentTarget.value = '';
@@ -383,7 +406,7 @@ export function CdpScreencastViewport({
     }
   }, [sendMessage]);
 
-  const handleImeInput = useCallback(event => {
+  const handleImeInput = useCallback((/** @type {any} */ event) => {
     if (composingRef.current || event.nativeEvent?.isComposing) return;
     const text = event.currentTarget.value;
     event.currentTarget.value = '';
@@ -394,7 +417,7 @@ export function CdpScreencastViewport({
     }
   }, [sendMessage]);
 
-  const handlePaste = useCallback(event => {
+  const handlePaste = useCallback((/** @type {any} */ event) => {
     const text = event.clipboardData?.getData?.('text/plain');
     if (!text) return;
     event.preventDefault();
@@ -480,6 +503,7 @@ export function CdpScreencastViewport({
  * 面向未来桌面端抽象的通用网页视口适配器：
  * - 默认使用 CdpScreencastViewport（本机 Chrome CDP 投屏）；
  * - 未来桌面端可注入自定义 adapter（如原生 WebContentsView），上层地址栏与 Tab 容器零感知。
+ * @param {any} props
  */
 export function BrowserViewport({ adapter = null, ...props }) {
   const ViewportImpl = adapter || CdpScreencastViewport;

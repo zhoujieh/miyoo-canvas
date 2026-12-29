@@ -1,9 +1,14 @@
-import React, { useEffect, useState } from 'react';
-import { SegmentedControl, SegmentedControlItem, StatusDot } from '../ui/controls';
-import { DataChart } from '../ui/data-charts';
+// @ts-check
+import React, { useEffect, useMemo, useState } from 'react';
+import { SegmentedControl, SegmentedControlItem, StatusDot as RawStatusDot } from '../ui/controls';
+import { DataChart as RawDataChart } from '../ui/data-charts';
 import { AnimatePresence, MOTION_DURATION, MOTION_EASE, motion, useReducedMotion } from '../ui/motion';
 import { KPI_STATUS_LABELS, formatKpiValue, formatShortTime, toDotVariant } from './requirement-board-model.mjs';
 
+const StatusDot = /** @type {import('react').ComponentType<any>} */ (RawStatusDot);
+const DataChart = /** @type {import('react').ComponentType<any>} */ (RawDataChart);
+
+/** @param {{ kpi: any }} props */
 function KpiCard({ kpi }) {
   const [expanded, setExpanded] = useState(false);
   const reduced = Boolean(useReducedMotion());
@@ -11,9 +16,9 @@ function KpiCard({ kpi }) {
   const currentText = formatKpiValue(kpi.currentValue, kpi.unit);
   const baselineText = formatKpiValue(kpi.baselineValue, kpi.unit);
   const targetText = formatKpiValue(kpi.targetValue, kpi.unit);
-  const transition = reduced
+  const transition = /** @type {any} */ (reduced
     ? { duration: MOTION_DURATION.reduced }
-    : { duration: expanded ? MOTION_DURATION.base : MOTION_DURATION.exit, ease: expanded ? MOTION_EASE.inOut : MOTION_EASE.in };
+    : { duration: expanded ? MOTION_DURATION.base : MOTION_DURATION.exit, ease: expanded ? MOTION_EASE.inOut : MOTION_EASE.in });
 
   return (
     <article
@@ -76,10 +81,15 @@ function KpiCard({ kpi }) {
 
 /**
  * 需求看板「数据看板」视图：支持多期快照切换、三段式 KPI 对比卡与 4 类通用原生 SVG 图表。
+ * @param {{ metrics: any }} props
  */
 export function RequirementBoardMetrics({ metrics }) {
-  const snapshots = Array.isArray(metrics?.snapshots) ? metrics.snapshots : [];
-  const [selectedId, setSelectedId] = useState(() => snapshots[snapshots.length - 1]?.id ?? null);
+  /** @type {any[]} */
+  const snapshots = useMemo(
+    () => (Array.isArray(metrics?.snapshots) ? metrics.snapshots : []),
+    [metrics?.snapshots],
+  );
+  const [selectedId, setSelectedId] = useState(/** @type {() => string | null} */ (() => snapshots[snapshots.length - 1]?.id ?? null));
 
   useEffect(() => {
     if (!snapshots.length) {
@@ -119,7 +129,7 @@ export function RequirementBoardMetrics({ metrics }) {
               size="sm"
               label="选择数据快照期次"
               value={active.id}
-              onChange={setSelectedId}
+              onChange={(/** @type {string} */ value) => setSelectedId(value)}
               data-testid="req-snapshot-switcher"
             >
               {snapshots.map(snap => (
@@ -148,7 +158,7 @@ export function RequirementBoardMetrics({ metrics }) {
           <section className="req-board-section">
             <h3 className="req-board-section-title">核心指标</h3>
             <div className="req-board-kpi-grid">
-              {kpis.map(kpi => <KpiCard key={kpi.id} kpi={kpi} />)}
+              {kpis.map((/** @type {any} */ kpi) => <KpiCard key={kpi.id} kpi={kpi} />)}
             </div>
           </section>
         )}
@@ -157,7 +167,7 @@ export function RequirementBoardMetrics({ metrics }) {
           <section className="req-board-section">
             <h3 className="req-board-section-title">图表</h3>
             <div className="req-board-charts-list">
-              {charts.map(chart => <DataChart key={chart.id} chart={chart} />)}
+              {charts.map((/** @type {any} */ chart) => <DataChart key={chart.id} chart={chart} />)}
             </div>
           </section>
         )}

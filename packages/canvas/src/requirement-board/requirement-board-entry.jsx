@@ -1,10 +1,22 @@
+// @ts-check
 import React from 'react';
-import { ContextMenu, SideNavItem, Tooltip } from '../ui/controls';
-import { Glyph } from '../ui/icons';
+import { ContextMenu as RawContextMenu, SideNavItem as RawSideNavItem, Tooltip as RawTooltip } from '../ui/controls';
+import { Glyph as RawGlyph } from '../ui/icons';
 import { REQUIREMENT_BOARD_TITLE } from './requirement-board-model.mjs';
+
+const ContextMenu = /** @type {import('react').ComponentType<any>} */ (RawContextMenu);
+const SideNavItem = /** @type {import('react').ComponentType<any>} */ (RawSideNavItem);
+const Tooltip = /** @type {import('react').ComponentType<any>} */ (RawTooltip);
+const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
 
 /**
  * 左栏「新建」下方的「需求看板」固定入口（支持展开态、48px 窄条图标态 + Tooltip、本地模式右键隐藏）。
+ * @param {{
+ *   collapsed?: boolean,
+ *   isPublicReview?: boolean,
+ *   onOpen?: (() => void) | null,
+ *   onHide?: (() => void) | null,
+ * }} props
  */
 export function RequirementBoardNavEntry({
   collapsed = false,
