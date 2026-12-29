@@ -3,6 +3,7 @@ import { lstat, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createAgentCapabilitiesService } from './agent-capabilities.mjs';
 import { expectedOrcaAgentId } from './host-wakeup.mjs';
+import { profileDirFor } from './project-location.mjs';
 import {
   TRUST_DOMAINS,
   enforceZeroTrustRoute,
@@ -191,7 +192,7 @@ async function handleGetThreads({ request, origin, meta, rt, profileDir, hostAda
  * 统一接入 `security-gateway.mjs` 声明式零信任网关（信任域核验 + 同源 + PageToken + 出站递归脱敏）。
  * @param {any} request
  * @param {string} subpath
- * @param {{ origin: string, meta: any, rt: any, profileDir?: string, miyooHomeDir?: string, isPublicReview?: boolean, readJsonBody: any, verifyControlToken?: any, capabilitiesResolver?: any, hostAdapter?: any, directManager?: any }} options
+ * @param {{ origin: string, meta: any, rt: any, profileDir?: string | null, miyooHomeDir?: string, isPublicReview?: boolean, readJsonBody: any, verifyControlToken?: any, capabilitiesResolver?: any, hostAdapter?: any, directManager?: any }} options
  */
 export async function handleV14ProjectRoute(request, subpath, {
   origin,
@@ -208,7 +209,9 @@ export async function handleV14ProjectRoute(request, subpath, {
 }) {
   /** @param {unknown} token */
   const verifyAgentToken = token => Boolean(typeof token === 'string' && token && rt?.events?.agents?.getByLeaseToken?.(token));
-  const knownDirs = [meta?.projectDir, profileDir].filter(Boolean);
+  const effectiveProfileDir = profileDir
+    || (!isPublicReview && meta?.projectId ? profileDirFor(meta.projectId, miyooHomeDir) : null);
+  const knownDirs = [meta?.projectDir, effectiveProfileDir].filter(Boolean);
 
   if (subpath === '/api/ask-user' || /^\/api\/ask-user\/[^/]+\/answer$/.test(subpath)) {
     return enforceZeroTrustRoute(
@@ -263,14 +266,14 @@ export async function handleV14ProjectRoute(request, subpath, {
             request,
             meta,
             rt,
-            profileDir,
+            profileDir: effectiveProfileDir,
             miyooHomeDir,
             readJsonBody,
             hostAdapter,
             directManager,
           });
         }
-        return handleGetThreads({ request, origin, meta, rt, profileDir, hostAdapter });
+        return handleGetThreads({ request, origin, meta, rt, profileDir: effectiveProfileDir, hostAdapter });
       },
     );
   }

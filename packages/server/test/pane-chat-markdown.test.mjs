@@ -1,9 +1,11 @@
 // @ts-check
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { profileDirFor } from '../src/project-location.mjs';
 import { handleV14ProjectRoute } from '../src/v14-routes.mjs';
 import { cleanMultilineMarkdown, extractTurnReplyExcerpt, extractTurnReplyMarkdown } from '../src/thread-store.mjs';
 
@@ -155,4 +157,124 @@ test('POST /api/threads (#330): 多行 Markdown 经 extractTurnReplyMarkdown →
   assert.equal(assistantMsg?.text, markdownReply, 'GET /api/threads 须完整保留多行 Markdown');
   assert.ok(!turn.replyExcerpt.includes('\n'), 'replyExcerpt 索引摘要保持单行');
   assert.equal(turn.sessionId, undefined, '出站响应不得暴露 sessionId');
+});
+
+test('POST/GET /api/threads: 本地模式无 profileDir 且无 profile.json 时回退落盘至 profileDirFor(projectId) 运行库', async t => {
+  const ws = await createTempWorkspace();
+  t.after(() => rm(ws.root, { recursive: true, force: true }));
+
+  const projectId = 'proj-no-profile-json';
+  const fallbackDir = profileDirFor(projectId, ws.miyooHomeDir);
+  assert.equal(existsSync(path.join(fallbackDir, 'profile.json')), false, '前置条件：无 profile.json');
+
+  const markdownReply = ['## 持久化验证', '', '- 第一行', '- 第二行'].join('\n');
+  const rt = makeFakeRt(ws.descDir, {
+    agents: [{ agentId: 'agent-fb-1', sessionId: 'orca-session-fb-1', name: 'FB Agent', connectionMode: 'orca-direct', status: 'idle' }],
+  });
+  const hostAdapter = {
+    sendToTarget: async () => ({ ok: true, requestId: 'req-fb-1' }),
+    waitForRequest: async () => ({ ok: true, state: 'done', summary: markdownReply }),
+    readSession: async () => ({
+      ok: true,
+      raw: {
+        messages: [
+          { id: 'u-fb-1', role: 'user', text: '测试无 profile.json 落盘' },
+          { id: 'a-fb-1', role: 'assistant', text: markdownReply },
+        ],
+      },
+    }),
+  };
+
+  const postRes = await handleV14ProjectRoute(
+    makeFakeRequest('POST', '/api/threads'),
+    '/api/threads',
+    {
+      origin: ORIGIN,
+      meta: { projectDir: ws.projectDir, projectId },
+      rt,
+      profileDir: null,
+      miyooHomeDir: ws.miyooHomeDir,
+      isPublicReview: false,
+      hostAdapter,
+      directManager: {
+        captureSessionCursor: async () => ({ count: 0, lastId: null, lastFingerprint: null }),
+        sendWithMode: async () => ({ ok: true, requestId: 'req-fb-1' }),
+      },
+      readJsonBody: async () => ({
+        threadKey: '@pane:component-library',
+        displayText: '测试无 profile.json 落盘',
+        targetAgentId: 'agent-fb-1',
+      }),
+    },
+  );
+  assert.equal(postRes.status, 200);
+  await new Promise(resolve => setTimeout(resolve, 60));
+
+  assert.equal(
+    existsSync(path.join(fallbackDir, 'runtime-ledger.sqlite')),
+    true,
+    '应回退创建 runtime-ledger.sqlite 于 profileDirFor(projectId)',
+  );
+
+  const getRes = await handleV14ProjectRoute(
+    makeFakeRequest('GET', '/api/threads?sceneGroupId=%40pane%3Acomponent-library'),
+    '/api/threads',
+    {
+      origin: ORIGIN,
+      meta: { projectDir: ws.projectDir, projectId },
+      rt,
+      profileDir: null,
+      miyooHomeDir: ws.miyooHomeDir,
+      isPublicReview: false,
+      readJsonBody: async () => ({}),
+    },
+  );
+  assert.equal(getRes.status, 200);
+  assert.equal(getRes.body.turns.length, 1);
+  const assistantMsg = getRes.body.turns[0].messages.find(m => m.role === 'assistant');
+  assert.equal(assistantMsg?.text, markdownReply, '刷新后应从回退运行库读回完整多行 Markdown');
+});
+
+test('POST/GET /api/threads: 公网评审模式严禁回退创建本地 profileDir', async t => {
+  const ws = await createTempWorkspace();
+  t.after(() => rm(ws.root, { recursive: true, force: true }));
+
+  const projectId = 'proj-public-no-fallback';
+  const fallbackDir = profileDirFor(projectId, ws.miyooHomeDir);
+  const rt = makeFakeRt(ws.descDir);
+
+  const postRes = await handleV14ProjectRoute(
+    makeFakeRequest('POST', '/api/threads'),
+    '/api/threads',
+    {
+      origin: ORIGIN,
+      meta: { projectDir: ws.projectDir, projectId },
+      rt,
+      profileDir: null,
+      miyooHomeDir: ws.miyooHomeDir,
+      isPublicReview: true,
+      readJsonBody: async () => ({
+        threadKey: '@pane:component-library',
+        displayText: '不应落盘',
+      }),
+    },
+  );
+  assert.equal(postRes.status, 403);
+  assert.equal(existsSync(fallbackDir), false, '公网评审模式不得创建本地 profileDir');
+
+  const getRes = await handleV14ProjectRoute(
+    makeFakeRequest('GET', '/api/threads?sceneGroupId=%40pane%3Acomponent-library'),
+    '/api/threads',
+    {
+      origin: ORIGIN,
+      meta: { projectDir: ws.projectDir, projectId },
+      rt,
+      profileDir: null,
+      miyooHomeDir: ws.miyooHomeDir,
+      isPublicReview: true,
+      readJsonBody: async () => ({}),
+    },
+  );
+  assert.equal(getRes.status, 403);
+  assert.equal(existsSync(fallbackDir), false, '公网评审模式 GET 也不得创建本地 profileDir');
 });
