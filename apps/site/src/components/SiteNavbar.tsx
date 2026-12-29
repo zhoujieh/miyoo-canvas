@@ -1,6 +1,12 @@
 import { useEffect, useState, type MouseEvent } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { ArrowUpRight, Globe, Languages, Menu, Monitor, Moon, Sun, X } from 'lucide-react';
+import { Globe, Monitor } from 'lucide-react';
+import {
+  ExternalArrowIcon,
+  LanguageSwitchIcon,
+  MenuMorphIcon,
+  ThemeMorphIcon,
+} from '@zhoujieh/miyoo-design/icons';
 import { useLocale } from '../i18n/LocaleContext';
 import { useRouter, type SiteRoute } from '../router/RouterContext';
 import { EASE_PRECISE, SITE_URLS, SPRING_SNAPPY } from '../data/siteData';
@@ -109,7 +115,7 @@ export function SiteNavbar({ isDark, onToggleTheme }: SiteNavbarProps) {
               aria-label={isZh ? 'Switch to English' : '切换为中文'}
               title={isZh ? 'Switch to English' : '切换为中文'}
             >
-              <Languages size={15} strokeWidth={1.8} aria-hidden="true" />
+              <LanguageSwitchIcon size={15} strokeWidth={1.8} />
             </button>
 
             <button
@@ -135,11 +141,7 @@ export function SiteNavbar({ isDark, onToggleTheme }: SiteNavbarProps) {
                     : 'Switch to dark theme'
               }
             >
-              {isDark ? (
-                <Sun size={15} strokeWidth={1.8} aria-hidden="true" />
-              ) : (
-                <Moon size={15} strokeWidth={1.8} aria-hidden="true" />
-              )}
+              <ThemeMorphIcon isDark={isDark} size={15} strokeWidth={1.8} />
             </button>
 
             <button
@@ -158,11 +160,7 @@ export function SiteNavbar({ isDark, onToggleTheme }: SiteNavbarProps) {
                     : 'Open navigation menu'
               }
             >
-              {mobileMenuOpen ? (
-                <X size={16} strokeWidth={1.9} aria-hidden="true" />
-              ) : (
-                <Menu size={16} strokeWidth={1.9} aria-hidden="true" />
-              )}
+              <MenuMorphIcon open={mobileMenuOpen} size={16} strokeWidth={1.9} />
             </button>
           </div>
 
@@ -185,7 +183,7 @@ export function SiteNavbar({ isDark, onToggleTheme }: SiteNavbarProps) {
             >
               <Monitor size={14} strokeWidth={1.9} aria-hidden="true" />
               <span>{isZh ? '打开本地画布' : 'Open Local Canvas'}</span>
-              <ArrowUpRight size={13} strokeWidth={2} aria-hidden="true" />
+              <ExternalArrowIcon size={13} strokeWidth={2} />
             </a>
           </div>
         </div>
@@ -232,7 +230,7 @@ export function SiteNavbar({ isDark, onToggleTheme }: SiteNavbarProps) {
               >
                 <Globe size={14} strokeWidth={1.8} aria-hidden="true" />
                 <span>{isZh ? '公网评审台' : 'Review Hub'}</span>
-                <ArrowUpRight size={13} aria-hidden="true" />
+                <ExternalArrowIcon size={13} />
               </a>
               <a
                 href={SITE_URLS.localCanvas}
@@ -243,7 +241,7 @@ export function SiteNavbar({ isDark, onToggleTheme }: SiteNavbarProps) {
               >
                 <Monitor size={14} strokeWidth={1.9} aria-hidden="true" />
                 <span>{isZh ? '打开本地画布' : 'Open Local Canvas'}</span>
-                <ArrowUpRight size={13} strokeWidth={2} aria-hidden="true" />
+                <ExternalArrowIcon size={13} strokeWidth={2} />
               </a>
             </div>
           </motion.nav>

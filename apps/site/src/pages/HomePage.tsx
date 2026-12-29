@@ -1,6 +1,7 @@
-import { useRef, useState } from 'react';
+import { useRef } from 'react';
 import { motion, useReducedMotion, useScroll, useTransform } from 'motion/react';
-import { ArrowRight, Check, Copy, Terminal } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
+import { SiteCommandBox } from '@zhoujieh/miyoo-design/site';
 import { useLocale } from '../i18n/LocaleContext';
 import { useRouter } from '../router/RouterContext';
 import { CURRENT_VERSION, EASE_PRECISE, SITE_URLS } from '../data/siteData';
@@ -16,23 +17,12 @@ export function HomePage() {
   const { navigate } = useRouter();
   const prefersReduced = useReducedMotion();
   const heroRef = useRef<HTMLElement>(null);
-  const [copied, setCopied] = useState(false);
 
   const { scrollYProgress } = useScroll({
     target: heroRef,
     offset: ['start start', 'end start'],
   });
   const wbY = useTransform(scrollYProgress, [0, 1], [0, 20]);
-
-  const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(INSTALL_CMD);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
-    } catch {
-      // Clipboard API unavailable
-    }
-  };
 
   return (
     <main>
@@ -103,8 +93,8 @@ export function HomePage() {
                 <span className="hero-release-sep" aria-hidden="true">/</span>
                 <span>
                   {isZh
-                    ? '本地流式语音听写与宿主无关总管底座已发布'
-                    : 'Local streaming dictation and host-agnostic bot hub'}
+                    ? 'Bot 直投通道、真机运行态烟测与全量类型门禁已发布'
+                    : 'Direct bot delivery, runtime smoke gate, and full type safety'}
                 </span>
                 <ArrowRight size={12} strokeWidth={1.75} aria-hidden="true" />
               </a>
@@ -144,28 +134,13 @@ export function HomePage() {
           </div>
 
           <div className="closing-cmd-wrap">
-            <div className="closing-cmd-row">
-              <Terminal size={13} className="closing-cmd-icon" aria-hidden="true" />
-              <code>{INSTALL_CMD}</code>
-              <button
-                type="button"
-                className="closing-copy-btn"
-                onClick={handleCopy}
-                aria-label={isZh ? '复制安装命令' : 'Copy install command'}
-              >
-                {copied ? (
-                  <>
-                    <Check size={12} aria-hidden="true" />
-                    <span>{isZh ? '已复制' : 'Copied'}</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy size={12} aria-hidden="true" />
-                    <span>{isZh ? '复制' : 'Copy'}</span>
-                  </>
-                )}
-              </button>
-            </div>
+            <SiteCommandBox
+              command={INSTALL_CMD}
+              prefix="$"
+              copyLabel={isZh ? '复制安装命令' : 'Copy install command'}
+              copiedLabel={isZh ? '已复制' : 'Copied'}
+              className="closing-command-box"
+            />
             <div className="closing-cta-links">
               <a
                 href="/docs"

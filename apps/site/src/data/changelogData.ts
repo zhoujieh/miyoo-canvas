@@ -1,4 +1,5 @@
 import type { LocalizedText } from '../i18n/LocaleContext';
+import rawChangelog from '../../../../CHANGELOG.md?raw';
 
 export interface ChangelogEntry {
   kind: 'feature' | 'fix';
@@ -14,8 +15,131 @@ export interface ChangelogRelease {
   entries: ChangelogEntry[];
 }
 
-export const CHANGELOG_RELEASES: ChangelogRelease[] = [
-  {
+function stripTrailingZhPeriod(text: string): string {
+  return text.replace(/。+\s*$/g, '').trim();
+}
+
+const CURATED_RELEASES: Record<string, ChangelogRelease> = {
+  'v0.16.1': {
+    version: 'v0.16.1',
+    date: '2026-12-28',
+    headline: {
+      'zh-CN': 'Bot 直投通道、真机运行态烟测与全量类型门禁',
+      en: 'Direct bot delivery, runtime smoke gate & full type safety',
+    },
+    entries: [
+      {
+        kind: 'fix',
+        title: { 'zh-CN': 'Bot 投递通道与需求看板防假加载', en: 'Direct bot delivery & board reliability' },
+        detail: {
+          'zh-CN': '改用 Bot Home Chat 直投并隔离会话变量，杜绝吞错与假加载',
+          en: 'Switched to direct Bot Home Chat delivery with isolated session env to prevent silent failures',
+        },
+        ref: '#266',
+      },
+      {
+        kind: 'fix',
+        title: { 'zh-CN': '真机运行态烟测硬闸', en: 'Runtime smoke verification gate' },
+        detail: {
+          'zh-CN': '新增 verify:runtime 机出回执与常驻服务启动环境隔离',
+          en: 'Added machine-issued verify:runtime receipts and isolated daemon startup env',
+        },
+        ref: '#266',
+      },
+      {
+        kind: 'fix',
+        title: { 'zh-CN': '工程底座与类型门禁升级', en: 'Engineering foundation & type gates' },
+        detail: {
+          'zh-CN': '落地类型生成、死代码清理、跨存储容错与后端全量 checkJs',
+          en: 'Landed schema type generation, dead-code cleanup, storage resilience, and backend checkJs',
+        },
+        ref: '#260',
+      },
+    ],
+  },
+  'v0.16.0': {
+    version: 'v0.16.0',
+    date: '2026-12-28',
+    headline: {
+      'zh-CN': '需求看板、内置浏览器、原生模拟器与小程序真活页',
+      en: 'Requirement board, built-in browser, native simulators & mini-app live pool',
+    },
+    entries: [
+      {
+        kind: 'feature',
+        title: { 'zh-CN': '左侧需求看板与内置浏览器', en: 'Requirement board & built-in browser' },
+        detail: {
+          'zh-CN': '新增按需显隐需求看板与右侧 2× 无损分屏内置浏览器',
+          en: 'Added toggleable requirement board and right-side 2× lossless split browser',
+        },
+        ref: '#254',
+      },
+      {
+        kind: 'feature',
+        title: { 'zh-CN': '原生模拟器与微信小程序真活页', en: 'Native simulators & live mini-app boards' },
+        detail: {
+          'zh-CN': '支持原生所见即所启、状态栏启停与小程序独立真活页',
+          en: 'Launched simulators inline with status-bar controls and isolated live mini-app boards',
+        },
+        ref: '#251',
+      },
+      {
+        kind: 'feature',
+        title: { 'zh-CN': 'H5 跨端联动与安全区物理适配', en: 'H5 bridge & safe-area adaptation' },
+        detail: {
+          'zh-CN': '支持 H5 调原生跨端联动与安全区避让/沉浸双模式切换',
+          en: 'Added H5-to-native bridge actions and inset/cover safe-area switching',
+        },
+        ref: '#251',
+      },
+      {
+        kind: 'feature',
+        title: { 'zh-CN': '条件分支展开与分组自动重排', en: 'Branch fan-out & auto section layout' },
+        detail: {
+          'zh-CN': '支持条件分支批量展开画板及 MCP 自动重排分组',
+          en: 'Batch-expand conditional branches onto boards and auto-arrange sections via MCP',
+        },
+        ref: '#138',
+      },
+      {
+        kind: 'fix',
+        title: { 'zh-CN': '工作台三栏重构与设置面板升级', en: 'Three-column shell & settings refresh' },
+        detail: {
+          'zh-CN': '升级 0.3.2 底座、重整设置面板并清理存量视觉胶水',
+          en: 'Upgraded base primitives, reorganized settings panels, and removed legacy visual glue',
+        },
+        ref: '#244',
+      },
+      {
+        kind: 'fix',
+        title: { 'zh-CN': '全链路连线路由与真机外框统一', en: 'Connector routing & device frames' },
+        detail: {
+          'zh-CN': '重构连线路由杜绝穿板穿标题，统一多端圆角与灵动岛',
+          en: 'Rebuilt connector routing to avoid overlaps and unified device bezels across platforms',
+        },
+        ref: '#251',
+      },
+      {
+        kind: 'fix',
+        title: { 'zh-CN': '独立官网、公网评审与双轨发版', en: 'Product site, review hub & dual-track release' },
+        detail: {
+          'zh-CN': '上线产品官网与公网评审管理页，落地双轨自动发版',
+          en: 'Shipped product website, public review management, and dual-track release automation',
+        },
+        ref: '#243',
+      },
+      {
+        kind: 'fix',
+        title: { 'zh-CN': '工程门禁与快照测试稳定性', en: 'CI gates & snapshot stability' },
+        detail: {
+          'zh-CN': '落地 UI 确定性门禁、RE2 兼容与快照稳定性修复',
+          en: 'Added deterministic UI gates, RE2 schema compatibility, and snapshot stability fixes',
+        },
+        ref: '#250',
+      },
+    ],
+  },
+  'v0.15.0': {
     version: 'v0.15.0',
     date: '2026-12-27',
     headline: {
@@ -70,7 +194,7 @@ export const CHANGELOG_RELEASES: ChangelogRelease[] = [
       },
     ],
   },
-  {
+  'v0.14.1': {
     version: 'v0.14.1',
     date: '2026-12-26',
     headline: {
@@ -107,7 +231,7 @@ export const CHANGELOG_RELEASES: ChangelogRelease[] = [
       },
     ],
   },
-  {
+  'v0.14.0': {
     version: 'v0.14.0',
     date: '2026-12-25',
     headline: {
@@ -153,7 +277,7 @@ export const CHANGELOG_RELEASES: ChangelogRelease[] = [
       },
     ],
   },
-  {
+  'v0.13.0': {
     version: 'v0.13.0',
     date: '2026-12-23',
     headline: {
@@ -199,7 +323,7 @@ export const CHANGELOG_RELEASES: ChangelogRelease[] = [
       },
     ],
   },
-  {
+  'v0.12.8': {
     version: 'v0.12.8',
     date: '2026-12-23',
     headline: {
@@ -227,7 +351,7 @@ export const CHANGELOG_RELEASES: ChangelogRelease[] = [
       },
     ],
   },
-  {
+  'v0.2.0': {
     version: 'v0.2.0',
     date: '2026-12-13',
     headline: {
@@ -253,7 +377,7 @@ export const CHANGELOG_RELEASES: ChangelogRelease[] = [
       },
     ],
   },
-  {
+  'v0.1.0': {
     version: 'v0.1.0',
     date: '2026-12-13',
     headline: {
@@ -271,4 +395,80 @@ export const CHANGELOG_RELEASES: ChangelogRelease[] = [
       },
     ],
   },
-];
+};
+
+function parseRootChangelog(markdown: string): ChangelogRelease[] {
+  const lines = markdown.split(/\r?\n/);
+  const releases: ChangelogRelease[] = [];
+  let current: { version: string; date: string; entries: ChangelogEntry[] } | null = null;
+  let currentKind: 'feature' | 'fix' = 'feature';
+
+  const headingRe = /^##\s+\[?v?(\d+\.\d+\.\d+(?:-[^\s\]]+)?)\]?(?:\s*(?:[-–—]\s*|\()(\d{4}-\d{2}-\d{2})\)?)?\s*$/;
+  const sectionRe = /^###\s+(.+?)\s*$/;
+  const bulletRe = /^-\s+(.+)$/;
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    const headingMatch = line.match(headingRe);
+    if (headingMatch) {
+      current = {
+        version: `v${headingMatch[1]}`,
+        date: headingMatch[2] ?? '',
+        entries: [],
+      };
+      releases.push({
+        version: current.version,
+        date: current.date,
+        headline: { 'zh-CN': '', en: '' },
+        entries: current.entries,
+      });
+      currentKind = 'feature';
+      continue;
+    }
+
+    if (!current) continue;
+
+    const sectionMatch = line.match(sectionRe);
+    if (sectionMatch) {
+      currentKind = /新增/.test(sectionMatch[1]) ? 'feature' : 'fix';
+      continue;
+    }
+
+    const bulletMatch = line.match(bulletRe);
+    if (bulletMatch) {
+      const cleaned = stripTrailingZhPeriod(bulletMatch[1]);
+      const refMatch = cleaned.match(/[（(]\s*(#\d+)(?:[、,，\s]+#\d+)*\s*[）)]\s*$/);
+      const withoutRef = refMatch ? cleaned.slice(0, refMatch.index).trim() : cleaned;
+      const boldMatch = withoutRef.match(/^\*\*([^*]+)\*\*[：:]\s*(.*)$/);
+      const title = boldMatch ? boldMatch[1].trim() : withoutRef;
+      const detail = boldMatch ? stripTrailingZhPeriod(boldMatch[2]) : '';
+      current.entries.push({
+        kind: currentKind,
+        title: { 'zh-CN': title, en: title },
+        detail: { 'zh-CN': detail, en: detail },
+        ...(refMatch ? { ref: refMatch[1] } : {}),
+      });
+    }
+  }
+
+  return releases.map(parsed => {
+    const curated = CURATED_RELEASES[parsed.version];
+    if (curated) {
+      return { ...curated, date: parsed.date || curated.date };
+    }
+    const firstTitle = parsed.entries[0]?.title['zh-CN'] ?? parsed.version;
+    return {
+      ...parsed,
+      headline: { 'zh-CN': firstTitle, en: firstTitle },
+    };
+  });
+}
+
+const ALL_PARSED_RELEASES = parseRootChangelog(rawChangelog);
+
+// Show curated releases plus any newer version automatically parsed from CHANGELOG.md
+export const CHANGELOG_RELEASES: ChangelogRelease[] = ALL_PARSED_RELEASES.filter(
+  (release, index) => index === 0 || Object.hasOwn(CURATED_RELEASES, release.version),
+);

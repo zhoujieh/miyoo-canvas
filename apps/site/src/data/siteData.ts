@@ -1,4 +1,5 @@
 import type { LocalizedText } from '../i18n/LocaleContext';
+import rootPkg from '../../../../package.json';
 
 export const SPRING_SNAPPY = {
   type: 'spring' as const,
@@ -28,7 +29,7 @@ export const SITE_URLS = {
   mpsUrl: 'https://beian.mps.gov.cn/#/query/webSearch?code=43072602000277',
 } as const;
 
-export const CURRENT_VERSION = 'v0.15.0';
+export const CURRENT_VERSION = `v${rootPkg.version}`;
 
 export interface McpToolItem {
   name: string;

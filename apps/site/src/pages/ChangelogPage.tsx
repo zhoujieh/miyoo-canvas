@@ -1,5 +1,5 @@
 import { motion, useReducedMotion } from 'motion/react';
-import { ArrowUpRight } from 'lucide-react';
+import { ExternalArrowIcon } from '@zhoujieh/miyoo-design/icons';
 import { useLocale } from '../i18n/LocaleContext';
 import { CHANGELOG_RELEASES } from '../data/changelogData';
 import { EASE_PRECISE, SITE_URLS } from '../data/siteData';
@@ -26,7 +26,7 @@ export function ChangelogPage() {
             className="site-link-action"
           >
             <span>{isZh ? '前往 GitHub Releases' : 'View on GitHub Releases'}</span>
-            <ArrowUpRight size={13} aria-hidden="true" />
+            <ExternalArrowIcon size={13} />
           </a>
         </header>
 
