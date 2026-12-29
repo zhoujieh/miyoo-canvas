@@ -6,6 +6,7 @@ import { getSessionGroupIds, resolveBoardGroupId } from './agent-sessions.mjs';
 import { expectedOrcaAgentId } from './host-wakeup.mjs';
 import { normalizeOrcaSessionId } from './orca-workspace.mjs';
 import { PRESENCE_MAX_TARGETS, sanitizeDisplayName } from './presence.mjs';
+import { isActiveTargetAction } from './presence-targets.mjs';
 
 const AGENT_PALETTE = ['#C83722', '#D96B5C', '#B2A51C', '#4B8B32', '#147E72', '#435AA8'];
 
@@ -164,6 +165,9 @@ export function syncInferredOrcaPresence({
   sessionDoc = null,
   directManager = null,
   canvas = null,
+  botSessionIds = null,
+  botAgentBySessionId = null,
+  activeReceiptSessionIds = null,
   ttlMs = 12_000,
 } = {}) {
   if (!presenceHub || typeof presenceHub.upsert !== 'function' || !canvas) {
@@ -172,8 +176,22 @@ export function syncInferredOrcaPresence({
   const liveCandidates = agentRegistry?.listRoutingCandidates?.() ?? [];
   const liveBySid = new Map();
   for (const candidate of liveCandidates) {
+    if (!candidate?.agentId) continue;
+    for (const rawSid of candidate.activeSessionIds ?? []) {
+      const sid = normalizeOrcaSessionId(rawSid);
+      if (sid) liveBySid.set(sid, candidate);
+    }
     const sid = normalizeOrcaSessionId(candidate?.sessionId);
-    if (sid && candidate?.agentId) liveBySid.set(sid, candidate);
+    if (sid) liveBySid.set(sid, candidate);
+  }
+  const botSidSet = new Set();
+  for (const rawSid of botSessionIds ?? []) {
+    const sid = normalizeOrcaSessionId(rawSid);
+    if (sid) botSidSet.add(sid);
+  }
+  for (const rawSid of activeReceiptSessionIds ?? []) {
+    const sid = normalizeOrcaSessionId(rawSid);
+    if (sid) botSidSet.add(sid);
   }
 
   let updated = 0;
@@ -187,6 +205,27 @@ export function syncInferredOrcaPresence({
 
     const persisted = sessionDoc?.sessions?.[sid] ?? null;
     const liveCandidate = liveBySid.get(sid) ?? null;
+    const mappedBotId = botAgentBySessionId instanceof Map ? botAgentBySessionId.get(sid) : null;
+    const isBotOwnedSession = Boolean(
+      mappedBotId
+      || (typeof liveCandidate?.agentId === 'string' && liveCandidate.agentId.startsWith('bot:'))
+      || (typeof persisted?.agentId === 'string' && persisted.agentId.startsWith('bot:'))
+      || botSidSet.has(sid),
+    );
+    if (isBotOwnedSession) {
+      const ownerBotId = mappedBotId
+        ?? (typeof liveCandidate?.agentId === 'string' && liveCandidate.agentId.startsWith('bot:') ? liveCandidate.agentId : null)
+        ?? (typeof persisted?.agentId === 'string' && persisted.agentId.startsWith('bot:') ? persisted.agentId : null);
+      if (ownerBotId) agentSessionMap.set(ownerBotId, sid);
+      // 严禁为已归属 Bot 的会话另起 orca-<hash> 独立分身光标；若历史遗留推导分身则顺手清除
+      const cloneId = expectedOrcaAgentId(sid);
+      const clone = cloneId ? presenceHub.get?.(cloneId) : null;
+      if (clone?.source === 'orca-inferred') {
+        presenceHub.removeIfPresent?.(cloneId);
+      }
+      continue;
+    }
+
     const agentId = liveCandidate?.agentId ?? persisted?.agentId ?? expectedOrcaAgentId(sid);
     if (!agentId) continue;
     agentSessionMap.set(agentId, sid);
@@ -197,11 +236,30 @@ export function syncInferredOrcaPresence({
     }
 
     const boundGroupIds = sessionDoc ? getSessionGroupIds(sessionDoc, sid).filter(Boolean) : [];
-    const targets = inferOrcaSessionTargets({ session, canvas, boundGroupIds, ttlMs });
+    let targets = inferOrcaSessionTargets({ session, canvas, boundGroupIds, ttlMs });
+    // 零 MCP 会话滞回保持（Hysteresis）：working 连续期间未命中画板词时延续上一拍锁定靶点，防 12s 闪退再冒出
+    if (!targets.length && existing && existing.source === 'orca-inferred' && isActiveTargetAction(existing.action)) {
+      const prevTargets = Array.isArray(existing.targets) && existing.targets.length > 0
+        ? existing.targets.filter((/** @type {any} */ t) => t && (t.boardId || t.sceneId))
+        : (existing.boardId || existing.sceneId
+            ? [{
+                ...(existing.boardId ? { boardId: existing.boardId } : {}),
+                ...(existing.sceneId ? { sceneId: existing.sceneId } : {}),
+                action: existing.action,
+                ttlMs,
+              }]
+            : []);
+      if (prevTargets.length > 0) {
+        targets = prevTargets.map((/** @type {any} */ { expiresAt: _expiresAt, ...rest }) => ({
+          ...rest,
+          ttlMs,
+        }));
+      }
+    }
     if (!targets.length) continue;
 
     const displayName = sanitizeDisplayName(
-      session.title || persisted?.label || session.provider || agentId,
+      session.title || persisted?.label || existing?.name || session.provider || agentId,
       40,
     ) ?? agentId.slice(0, 40);
     const agentType = sanitizeDisplayName(session.provider || persisted?.provider || '', 64) || undefined;
