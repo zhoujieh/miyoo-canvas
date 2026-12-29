@@ -216,13 +216,9 @@ export function WorkspaceShell({
         />
         {layout.canvasFullscreen && (
           <div className="workspace-fullscreen-restore" data-testid="workspace-fullscreen-restore">
-            <ToolButton
-              size={16}
-              label="退出全屏画布"
-              icon="ChevronsRight"
-              className="workspace-fullscreen-restore-btn ui-glass"
-              onClick={layout.exitCanvasFullscreen}
-            />
+            <Tooltip content="退出全屏画布（Tab）" placement="after" alignment="center" hasHoverIndication={false}>
+              <ToolButton size={16} label="退出全屏画布" aria-keyshortcuts="Tab" icon="ChevronsRight" className="workspace-fullscreen-restore-btn ui-glass" onClick={layout.exitCanvasFullscreen} />
+            </Tooltip>
           </div>
         )}
         {companionOverlay}

@@ -59,9 +59,7 @@ export function CanvasToolbar(/** @type {any} */ {
   canEditCanvas = true,
   canWriteAnnotation = true,
 }) {
-  const overlaysLabel = mobile
-    ? (overlays ? '隐藏连线和标注气泡' : '显示连线和标注气泡')
-    : (overlays ? '隐藏侧栏和画布辅助内容' : '显示侧栏和画布辅助内容');
+  const overlaysLabel = overlays ? '隐藏连线和标注气泡' : '显示连线和标注气泡';
   const dockRef = useRef(/** @type {any} */ (null));
   const pointerY = useMotionValue(Infinity);
   const reducedMotion = useReducedMotion();
@@ -131,7 +129,7 @@ export function CanvasToolbar(/** @type {any} */ {
       <DockSlot>
         <ShortcutTooltip label={overlaysLabel} shortcut={['⌘', '.']} placement="start">
           {React.createElement(/** @type {any} */ (ToolButton), {
-            label: overlaysLabel, 'aria-keyshortcuts': 'Meta+. Tab',
+            label: overlaysLabel, 'aria-keyshortcuts': 'Meta+.',
             icon: overlays ? 'Eye' : 'EyeOff', morph: 'visibility', selected: !overlays,
             onMouseDown: (/** @type {any} */ event) => {
               if (document.activeElement?.matches('textarea, input, [contenteditable="true"]')) event.preventDefault();

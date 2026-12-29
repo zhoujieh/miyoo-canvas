@@ -286,7 +286,7 @@ test('[代理] bridge-selection：iframe 内非输入态纯 Tab 拦截并转发 
       nestedPost: () => {},
     });
 
-    const makeEv = (key, { tag = 'DIV', type = '', role = '', expanded = '', shiftKey = false, isComposing = false } = {}) => {
+    const makeEv = (key, { tag = 'DIV', type = '', role = '', expanded = '', shiftKey = false, metaKey = false, ctrlKey = false, isComposing = false } = {}) => {
       let prevented = false;
       const target = {
         tagName: tag,
@@ -305,8 +305,8 @@ test('[代理] bridge-selection：iframe 内非输入态纯 Tab 拦截并转发 
         isTrusted: true,
         repeat: false,
         isComposing,
-        ctrlKey: false,
-        metaKey: false,
+        ctrlKey,
+        metaKey,
         altKey: false,
         shiftKey,
         target,
@@ -347,12 +347,23 @@ test('[代理] bridge-selection：iframe 内非输入态纯 Tab 拦截并转发 
     for (const fn of keyListeners) fn(composingTab);
     assert.equal(composingTab.defaultPrevented, false);
 
+    const cmdDot = makeEv('.', { metaKey: true });
+    for (const fn of keyListeners) fn(cmdDot);
+    const ctrlDot = makeEv('.', { ctrlKey: true });
+    for (const fn of keyListeners) fn(ctrlDot);
+    assert.equal(signals.filter(s => s.type === 'shortcut' && s.payload?.key === 'toggle-overlays').length, 2);
+    assert.equal(signals.filter(s => s.type === 'shortcut' && s.payload?.key === 'toggle-panels').length, 5);
+
     hasDialog = true;
     const dialogTab = makeEv('Tab');
     for (const fn of keyListeners) fn(dialogTab);
     assert.equal(dialogTab.defaultPrevented, false);
 
-    assert.equal(signals.length, 5);
+    const dialogCmdDot = makeEv('.', { metaKey: true });
+    for (const fn of keyListeners) fn(dialogCmdDot);
+    assert.equal(signals.filter(s => s.type === 'shortcut' && s.payload?.key === 'toggle-overlays').length, 2);
+
+    assert.equal(signals.length, 7);
   } finally {
     globalThis.window = savedWindow;
     globalThis.document = savedDoc;
