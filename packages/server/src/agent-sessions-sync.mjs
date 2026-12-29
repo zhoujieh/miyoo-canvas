@@ -1,6 +1,7 @@
 // @ts-check
 import { formatErrorMessage } from '@miyoo/schema/errors';
 import { findSessionByAgentId } from './agent-sessions.mjs';
+import { evaluateAgentSessionsState } from './bot-session-leases.mjs';
 import { expectedOrcaAgentId, extractOrcaSessionTitle } from './host-wakeup.mjs';
 import { reconcileOrphanBuildingBoards } from './orca-presence-observer.mjs';
 import { normalizeOrcaSessionId } from './orca-workspace.mjs';
@@ -42,28 +43,76 @@ export function parseOrcaSessionsMeta(agents) {
 }
 
 /**
- * 汇总当前已知的 agentId -> orcaSessionId 映射。
- * @param {{ liveCandidates: any[], sessionDoc: any, observedSessionByAgentId: Map<string, string>, prevMeta: Map<string, any>, nextMeta: Map<string, any> }} input
- * @returns {Map<string, string>}
+ * 汇总当前已知的 agentId -> Set<orcaSessionId> 映射（支持多会话 Bot 租约集与回执关联会话）。
+ * @param {{
+ *   liveCandidates: any[],
+ *   sessionDoc: any,
+ *   observedSessionsByAgentId: Map<string, Set<string>>,
+ *   botSessionIdsByAgentId?: Map<string, Set<string>> | null,
+ *   prevMeta: Map<string, any>,
+ *   nextMeta: Map<string, any>,
+ * }} input
+ * @returns {Map<string, Set<string>>}
  */
-function buildSessionIdByAgentMap({ liveCandidates, sessionDoc, observedSessionByAgentId, prevMeta, nextMeta }) {
-  const sidByAgentId = new Map(observedSessionByAgentId);
+function buildSessionIdsByAgentMap({
+  liveCandidates,
+  sessionDoc,
+  observedSessionsByAgentId,
+  botSessionIdsByAgentId = null,
+  prevMeta,
+  nextMeta,
+}) {
+  /** @type {Map<string, Set<string>>} */
+  const sidsByAgentId = new Map();
+  const add = (/** @type {string | null | undefined} */ agentId, /** @type {string | null | undefined} */ rawSid) => {
+    const sid = normalizeOrcaSessionId(rawSid);
+    if (!sid || !agentId) return;
+    let set = sidsByAgentId.get(agentId);
+    if (!set) {
+      set = new Set();
+      sidsByAgentId.set(agentId, set);
+    }
+    set.add(sid);
+  };
+  const recordObserved = (/** @type {string} */ agentId, /** @type {string} */ sid) => {
+    let set = observedSessionsByAgentId.get(agentId);
+    if (!set) {
+      set = new Set();
+      observedSessionsByAgentId.set(agentId, set);
+    }
+    set.add(sid);
+  };
+  for (const [agentId, sids] of observedSessionsByAgentId.entries()) {
+    for (const sid of sids) add(agentId, sid);
+  }
   for (const candidate of liveCandidates) {
+    if (!candidate?.agentId) continue;
+    for (const rawSid of candidate.activeSessionIds ?? []) {
+      const sid = normalizeOrcaSessionId(rawSid);
+      if (sid) {
+        add(candidate.agentId, sid);
+        recordObserved(candidate.agentId, sid);
+      }
+    }
     const sid = normalizeOrcaSessionId(candidate?.sessionId);
-    if (sid && candidate?.agentId) {
-      sidByAgentId.set(candidate.agentId, sid);
-      observedSessionByAgentId.set(candidate.agentId, sid);
+    if (sid) {
+      add(candidate.agentId, sid);
+      recordObserved(candidate.agentId, sid);
     }
   }
   for (const persisted of Object.values(sessionDoc?.sessions ?? {})) {
-    const sid = normalizeOrcaSessionId(persisted?.sessionId);
-    if (sid && persisted?.agentId) sidByAgentId.set(persisted.agentId, sid);
+    add(persisted?.agentId, persisted?.sessionId);
+  }
+  if (botSessionIdsByAgentId instanceof Map) {
+    for (const [agentId, sids] of botSessionIdsByAgentId.entries()) {
+      for (const sid of sids) add(agentId, sid);
+    }
   }
   for (const sid of new Set([...prevMeta.keys(), ...nextMeta.keys()])) {
     const fallbackId = expectedOrcaAgentId(sid);
-    if (fallbackId && !sidByAgentId.has(fallbackId)) sidByAgentId.set(fallbackId, sid);
+    if (fallbackId && !sidsByAgentId.has(fallbackId)) add(fallbackId, sid);
   }
-  return sidByAgentId;
+  return sidsByAgentId;
 }
 
 /**
@@ -98,6 +147,83 @@ function buildDonePresencePayload(live) {
     action: 'done',
     ttlMs: DONE_LINGER_TTL_MS,
   };
+}
+
+/** @param {Map<string, Set<string>>} observedSessionsByAgentId @param {string} agentId @param {string[]} missingSids */
+function removeMissingObservedSessions(observedSessionsByAgentId, agentId, missingSids) {
+  if (!missingSids.length) return;
+  const observedSet = observedSessionsByAgentId.get(agentId);
+  if (!observedSet) return;
+  for (const sid of missingSids) observedSet.delete(sid);
+  if (observedSet.size === 0) observedSessionsByAgentId.delete(agentId);
+}
+
+/** @param {any} live @param {Set<string>} sids @param {Map<string, any>} nextMeta @param {Record<string, any>} ctx */
+function settleOneLivePresence(live, sids, nextMeta, ctx) {
+  const { presenceHub, directManager, observedSessionsByAgentId, endedAgentIds } = ctx;
+  const status = evaluateAgentSessionsState(sids, nextMeta, {
+    directManager, gracefulStates: GRACEFUL_SETTLED_ORCA_STATES, immediateStates: IMMEDIATE_SETTLED_ORCA_STATES,
+  });
+  if (status.hasActiveDirect) return false;
+  if (status.hasWorking) {
+    presenceHub.touchAgent?.(live.agentId, { ttlMs: 15_000 });
+    return false;
+  }
+  if (status.hasUnknownActive) return false;
+  if (status.allImmediateOrMissing) {
+    removeMissingObservedSessions(observedSessionsByAgentId, live.agentId, status.missingSids);
+    if (!presenceHub.removeIfPresent?.(live.agentId)) return false;
+    endedAgentIds.add(live.agentId);
+    return true;
+  }
+  if (!status.hasGraceful) return false;
+  try {
+    presenceHub.upsert(buildDonePresencePayload(live));
+    endedAgentIds.add(live.agentId);
+    return true;
+  } catch (error) {
+    logSessionError('settleFinishedOrcaPresence-upsert', error);
+    return false;
+  }
+}
+
+/** 维护 agentId -> Set<orcaSessionId> 并提供兼容的单值视图。 */
+function createObservedSessionsTracker() {
+  /** @type {Map<string, Set<string>>} */
+  const map = new Map();
+  /** @param {string} agentId @param {string | null | undefined} rawSid */
+  function record(agentId, rawSid) {
+    const sid = normalizeOrcaSessionId(rawSid);
+    if (!agentId || !sid) return null;
+    let set = map.get(agentId);
+    if (!set) {
+      set = new Set();
+      map.set(agentId, set);
+    }
+    set.add(sid);
+    return sid;
+  }
+  /** 兼容视图：返回/更新每个 agentId 最近观测到的 sessionId */
+  const view = {
+    /** @param {string} agentId */
+    get(agentId) {
+      const set = map.get(agentId);
+      return set && set.size > 0 ? [...set].at(-1) : undefined;
+    },
+    /** @param {string} agentId @param {string} sid */
+    set(agentId, sid) {
+      record(agentId, sid);
+      return view;
+    },
+    /** @param {string} agentId */
+    delete(agentId) {
+      return map.delete(agentId);
+    },
+    clear() {
+      map.clear();
+    },
+  };
+  return { map, record, view };
 }
 
 /**
@@ -137,8 +263,7 @@ export function createAgentSessionsPresenceSync(deps) {
   const launchingSessions = new Map();
   /** @type {Map<string, ReturnType<typeof setTimeout>>} */
   const launchingTimers = new Map();
-  /** @type {Map<string, string>} */
-  const observedSessionByAgentId = new Map();
+  const { map: observedSessionsByAgentId, record: recordObservedSession, view: observedSessionByAgentId } = createObservedSessionsTracker();
   /** @type {Set<string>} */
   const pendingEndedAgentIds = new Set();
 
@@ -232,18 +357,21 @@ export function createAgentSessionsPresenceSync(deps) {
   }
 
   /**
-   * 对比前后 Orca 会话元信息，对已结束且无活跃批次的 Agent 收尾在线态。
+   * 对比前后 Orca 会话元信息，对全部关联会话均已结束且无活跃 directManager 等待的 Agent 收尾在线态。
+   * 解除旧版对 `live.batchId || live.itemId || hasActiveChangeTarget` 的永久豁免死锁，根治 Bot 漏调 report 后的 60s 僵尸悬留。
    * @param {Map<string, any>} prevMeta
    * @param {Map<string, any>} nextMeta
+   * @param {{ botSessionIdsByAgentId?: Map<string, Set<string>> | null }} [opts]
    */
-  function settleFinishedOrcaPresence(prevMeta, nextMeta) {
+  function settleFinishedOrcaPresence(prevMeta, nextMeta, { botSessionIdsByAgentId = null } = {}) {
     if (!presenceHub || typeof presenceHub.snapshot !== 'function' || typeof presenceHub.upsert !== 'function') return 0;
     const livePresence = presenceHub.snapshot()?.agents ?? [];
     if (!livePresence.length) return 0;
-    const sidByAgentId = buildSessionIdByAgentMap({
+    const sidsByAgentId = buildSessionIdsByAgentMap({
       liveCandidates: agentRegistry.listRoutingCandidates(),
       sessionDoc: getCachedDoc(),
-      observedSessionByAgentId,
+      observedSessionsByAgentId,
+      botSessionIdsByAgentId,
       prevMeta,
       nextMeta,
     });
@@ -253,35 +381,11 @@ export function createAgentSessionsPresenceSync(deps) {
 
     for (const live of livePresence) {
       if (!live?.agentId || live.action === 'done' || live.action === 'idle') continue;
-      const liveTargets = Array.isArray(live.targets) ? live.targets : [];
-      const hasActiveChangeTarget = liveTargets.some((/** @type {any} */ t) => t && t.itemId && t.action !== 'done' && t.action !== 'idle');
-      if (live.batchId || live.itemId || hasActiveChangeTarget) continue;
-      const sid = sidByAgentId.get(live.agentId);
-      if (!sid || directManager?.hasActiveForSession?.(sid)) continue;
-
-      const nextInfo = nextMeta.get(sid);
-      const nextState = nextInfo?.state ?? null;
-      if (!nextInfo || IMMEDIATE_SETTLED_ORCA_STATES.has(nextState)) {
-        if (presenceHub.removeIfPresent?.(live.agentId)) {
-          settled += 1;
-          needsOrphanReconcile = true;
-          endedAgentIds.add(live.agentId);
-        }
-        if (!nextInfo) observedSessionByAgentId.delete(live.agentId);
-        continue;
-      }
-      if (nextState === 'working') {
-        presenceHub.touchAgent?.(live.agentId, { ttlMs: 15_000 });
-        continue;
-      }
-      if (!GRACEFUL_SETTLED_ORCA_STATES.has(nextState)) continue;
-      try {
-        presenceHub.upsert(buildDonePresencePayload(live));
+      const sids = sidsByAgentId.get(live.agentId);
+      if (!sids || sids.size === 0) continue;
+      if (settleOneLivePresence(live, sids, nextMeta, { presenceHub, directManager, observedSessionsByAgentId, endedAgentIds })) {
         settled += 1;
         needsOrphanReconcile = true;
-        endedAgentIds.add(live.agentId);
-      } catch (error) {
-        logSessionError('settleFinishedOrcaPresence-upsert', error);
       }
     }
     if (needsOrphanReconcile) scheduleOrphanReconcile(endedAgentIds);
@@ -291,11 +395,16 @@ export function createAgentSessionsPresenceSync(deps) {
   /** @param {string} agentId @param {string | null} [sessionId] */
   function handleAgentHeartbeat(agentId, sessionId = null) {
     if (!presenceHub || !agentId) return false;
-    const sid = normalizeOrcaSessionId(sessionId) ?? observedSessionByAgentId.get(agentId) ?? null;
+    const sid = recordObservedSession(agentId, sessionId) ?? observedSessionByAgentId.get(agentId) ?? null;
     if (sid) {
-      observedSessionByAgentId.set(agentId, sid);
       const state = getOrcaMeta().get(sid)?.state ?? null;
-      if (state && ALL_SETTLED_ORCA_STATES.has(state)) return false;
+      if (state && ALL_SETTLED_ORCA_STATES.has(state)) {
+        const observedSet = observedSessionsByAgentId.get(agentId);
+        const anyOtherWorking = observedSet
+          ? [...observedSet].some(otherSid => otherSid !== sid && getOrcaMeta().get(otherSid)?.state === 'working')
+          : false;
+        if (!anyOtherWorking) return false;
+      }
     }
     return Boolean(presenceHub.touchBuildingLeases?.(agentId));
   }
@@ -303,8 +412,13 @@ export function createAgentSessionsPresenceSync(deps) {
   /** @param {string} agentId */
   function handleAgentRemoved(agentId) {
     if (!agentId) return false;
-    const sid = observedSessionByAgentId.get(agentId) ?? findSessionByAgentId(getCachedDoc(), agentId)?.sessionId ?? null;
-    if (sid && getOrcaMeta().get(sid)?.state === 'working') return false;
+    /** @type {Set<string>} */
+    const sids = new Set(observedSessionsByAgentId.get(agentId) ?? []);
+    const persistedSid = normalizeOrcaSessionId(findSessionByAgentId(getCachedDoc(), agentId)?.sessionId);
+    if (persistedSid) sids.add(persistedSid);
+    for (const sid of sids) {
+      if (getOrcaMeta().get(sid)?.state === 'working') return false;
+    }
     const removed = Boolean(presenceHub?.removeIfPresent?.(agentId));
     scheduleOrphanReconcile([agentId]);
     return removed;
@@ -376,6 +490,7 @@ export function createAgentSessionsPresenceSync(deps) {
   return {
     launchingSessions,
     observedSessionByAgentId,
+    getObservedSessionsEntries: () => [...observedSessionsByAgentId.entries()],
     reconcileOrphanBuilding,
     noteClientActivity,
     settleFinishedOrcaPresence,

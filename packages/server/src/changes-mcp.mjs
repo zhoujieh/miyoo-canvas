@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { disposeQuietly, formatErrorMessage } from '@miyoo/schema/errors';
 import { recordSessionTurn } from './agent-sessions.mjs';
-import { applyBatchPresence } from './presence.mjs';
+import { syncAggregatedBatchPresence } from './presence-batch.mjs';
 import { redactHeadersAndSecrets } from './public-proxy-policy.mjs';
 import { releaseQueuedBatchesForAgent } from './changes-recovery.mjs';
 import { readThreadTurn, saveThreadTurn } from './thread-store.mjs';
@@ -428,17 +428,10 @@ export function createChangesMcpHandlers(/** @type {any} */ deps) {
           legacyResolved: Boolean(live?.legacyResolved),
         };
       });
-      const presenceInfo = {
-        agentId: bound.agentId,
-        name: bound.agentLabel || ackedBatch.agentLabel || bound.agentId,
-        agentType: bound.agentType,
-        batchId,
-        items: batchItems,
-      };
-      disposeQuietly(() => {
-        if (presenceHub) applyBatchPresence(presenceHub, presenceInfo);
-      }, error => logMcpChangesError('agentAckChanges-presence', error));
-      if (onPresence) await onPresence(presenceInfo);
+      await syncAggregatedBatchPresence({
+        bound, batch: ackedBatch, doc: saved.data, batchItems, presenceHub, onPresence,
+        logError: logMcpChangesError, scope: 'agentAckChanges-presence',
+      });
     }
 
     return {
@@ -740,17 +733,10 @@ export function createChangesMcpHandlers(/** @type {any} */ deps) {
             legacyResolved: Boolean(live?.legacyResolved),
           };
         });
-        const presenceInfo = {
-          agentId: bound.agentId,
-          name: bound.agentLabel || reportedBatch.agentLabel || bound.agentId,
-          agentType: bound.agentType,
-          batchId,
-          items: batchItems,
-        };
-        disposeQuietly(() => {
-          if (presenceHub) applyBatchPresence(presenceHub, presenceInfo);
-        }, error => logMcpChangesError('agentReportChanges-presence', error));
-        if (onPresence) await onPresence(presenceInfo);
+        await syncAggregatedBatchPresence({
+          bound, batch: reportedBatch, doc: savedReport.data, batchItems, presenceHub, onPresence,
+          logError: logMcpChangesError, scope: 'agentReportChanges-presence',
+        });
       }
     }
 

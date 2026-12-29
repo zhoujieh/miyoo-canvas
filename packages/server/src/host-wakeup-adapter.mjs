@@ -63,7 +63,7 @@ export const ORCA_ADAPTER_CAPABILITIES = Object.freeze({
       kind: isBot ? 'bot' : 'session',
       botId: isBot ? (routing.botId ?? null) : null,
       targetAddress: addr,
-      sessionId: isBot ? null : (routing.targetAddress ?? routing.sessionId ?? null),
+      sessionId: isBot ? (routing.sessionId ?? null) : (routing.targetAddress ?? routing.sessionId ?? null),
       agentId: routing.agentId,
       environment: routing.environment ?? null,
       now: Boolean(routing.now || routing.mode === 'steer'),
@@ -75,8 +75,14 @@ export const ORCA_ADAPTER_CAPABILITIES = Object.freeze({
    * @param {{ caller?: any, routing?: any, payloadHash?: any, textHash?: any }} [ctx]
    */
   canReplayDelivery(receipt, { caller, routing, payloadHash, textHash } = {}) {
+    const isBot = routing?.kind === 'bot' || receipt?.kind === 'bot';
     const normalizedReceipt = receipt
-      ? { ...receipt, sessionId: receipt.sessionId ?? receipt.targetAddress ?? null }
+      ? {
+          ...receipt,
+          sessionId: isBot
+            ? (receipt.targetAddress ?? receipt.sessionId ?? null)
+            : (receipt.sessionId ?? receipt.targetAddress ?? null),
+        }
       : receipt;
     return canReplayHostDelivery(normalizedReceipt, /** @type {any} */ ({
       caller,

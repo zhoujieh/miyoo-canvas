@@ -550,7 +550,7 @@ test('[业务] v0.5.0 Orca 离线自动隐藏与删场景/顶替自动清理孤�
   assert.ok(replaced.sessions[sidUngrouped], '未分组关联会话仍保留');
 });
 
-test('[业务] agent-sessions：working→done 平滑转为 2.5s done 且不误杀活跃修改单批次（#197）', async t => {
+test('[业务] agent-sessions：working→done 平滑转为 2.5s done 并解除带 batchId 僵尸悬留（#197 / #302）', async t => {
   const sidFree = 'orca_session_id:11111111-1111-4111-8111-111111111111';
   const sidBatch = 'orca_session_id:22222222-2222-4222-8222-222222222222';
   const idFree = expectedOrcaAgentId(sidFree);
@@ -596,7 +596,7 @@ test('[业务] agent-sessions：working→done 平滑转为 2.5s done 且不误�
   assert.equal(hub.snapshot().agents.find(a => a.agentId === idFree)?.action, 'editing');
   assert.equal(hub.snapshot().agents.find(a => a.agentId === idBatch)?.action, 'editing');
 
-  // 切为 done 后：非修改单 presence 平滑转为 done (2.5s)，带 batchId/itemId 的活跃修改单不受影响
+  // 切为 done 后：关联会话全部终态且无 directManager 等待时，非修改单与带 batchId/itemId 的僵尸 presence 均平滑转为 done (2.5s)（#302）
   currentState = 'done';
   const beforeSettle = Date.now();
   await bridge.refreshFromOrca({ force: true });
@@ -605,8 +605,8 @@ test('[业务] agent-sessions：working→done 平滑转为 2.5s done 且不误�
   const batchAfter = hub.snapshot().agents.find(a => a.agentId === idBatch);
   assert.equal(freeAfter?.action, 'done');
   assert.ok(freeAfter.expiresAt - beforeSettle <= 3_500);
-  assert.equal(batchAfter?.action, 'editing');
-  assert.equal(batchAfter?.batchId, 'batch-1');
+  assert.equal(batchAfter?.action, 'done');
+  assert.ok(batchAfter.expiresAt - beforeSettle <= 3_500);
 });
 
 test('[业务] agent-sessions：noteClientActivity 驱动定时同步并在客户端归零后停表（#197）', async t => {

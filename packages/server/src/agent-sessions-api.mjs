@@ -22,6 +22,7 @@ import {
   upsertAgentSession,
 } from './agent-sessions.mjs';
 import { handleAgents } from './agents.mjs';
+import { collectBotSessionContext, resolveAuthorizedBot } from './bot-session-leases.mjs';
 import { assertBrowserWriteAuthorized } from './changes.mjs';
 import { collectBoundAgents, expectedOrcaAgentId } from './host-wakeup.mjs';
 import { syncInferredOrcaPresence } from './orca-presence-observer.mjs';
@@ -92,6 +93,15 @@ async function readJsonBody(request) {
   } catch {
     throw new SessionApiError(422, 'INVALID_JSON', '请求体不是有效的 UTF-8 JSON');
   }
+}
+
+/** @param {Record<string, any>} opts */
+async function resolveProfileBoundAgent({ profileDir, projectId, agentId, readOptionalJson }) {
+  if (!profileDir || !agentId || typeof readOptionalJson !== 'function') return null;
+  const profile = await readOptionalJson(path.join(profileDir, 'profile.json'));
+  if (!profile) return null;
+  const collected = collectBoundAgents({ profile, projectId });
+  return collected.ok ? (collected.agents.get(agentId) ?? null) : null;
 }
 
 /**
@@ -188,6 +198,7 @@ export function createProjectAgentSessionsBridge({
       lastOrcaSyncAt = Date.now();
       let changed = false;
       let settledPresence = 0;
+      const botContext = await collectBotSessionContext({ agentRegistry, cachedDoc, observedEntries: presenceSync.getObservedSessionsEntries?.() ?? [], projectDir, profileDir, onError: logSessionError });
       if (typeof hostAdapter?.listSessions === 'function') {
         const res = await hostAdapter.listSessions({ force }).catch((/** @type {unknown} */ error) => {
           logSessionError('refreshFromOrca-listSessions', error);
@@ -198,7 +209,7 @@ export function createProjectAgentSessionsBridge({
           const nextMeta = parseOrcaSessionsMeta(res.agents);
           changed = JSON.stringify([...prevMeta.entries()]) !== JSON.stringify([...nextMeta.entries()]);
           orcaMetaBySession = nextMeta;
-          settledPresence = presenceSync.settleFinishedOrcaPresence(prevMeta, nextMeta);
+          settledPresence = presenceSync.settleFinishedOrcaPresence(prevMeta, nextMeta, { botSessionIdsByAgentId: botContext.botSessionIdsByAgentId });
         }
       }
       let inferredCount = 0;
@@ -212,7 +223,8 @@ export function createProjectAgentSessionsBridge({
           const canvasDoc = await readCanvasSnapshot();
           if (canvasDoc) {
             const syncRes = syncInferredPresenceDynamic({
-              projectSessions: projRes.sessions, presenceHub, agentRegistry, sessionDoc: cachedDoc, directManager, canvas: canvasDoc,
+              projectSessions: projRes.sessions, presenceHub, agentRegistry, sessionDoc: cachedDoc, directManager,
+              canvas: canvasDoc, botSessionIds: botContext.botSessionIds, botAgentBySessionId: botContext.botAgentBySessionId,
             });
             inferredCount = syncRes.updated;
             for (const [aid, sid] of syncRes.agentSessionMap.entries()) {
@@ -437,14 +449,11 @@ export function createProjectAgentSessionsBridge({
         return { status: 200, body: snapshot() };
       }
       /** @param {string} agentId */
-      const resolveBoundAgent = async agentId => {
-        if (!profileDir || !agentId || typeof readOptionalJson !== 'function') return null;
-        const profile = await readOptionalJson(path.join(profileDir, 'profile.json'));
-        if (!profile) return null;
-        const collected = collectBoundAgents({ profile, projectId });
-        return collected.ok ? (collected.agents.get(agentId) ?? null) : null;
-      };
-      const res = await handleAgentsDynamic(agentRegistry, request, subpath, origin, { resolveBoundAgent });
+      const resolveBoundAgent = agentId => resolveProfileBoundAgent({ profileDir, projectId, agentId, readOptionalJson });
+      const res = await handleAgentsDynamic(agentRegistry, request, subpath, origin, {
+        resolveBoundAgent,
+        allowCustomSession: (/** @type {string} */ agentId) => resolveAuthorizedBot({ agentId, hostAdapter, cachedDoc, projectDir, profileDir, onError: logSessionError }),
+      });
       if (res.status === 200 && subpath === '/api/agents' && request.method === 'POST') broadcastAgents?.(snapshot());
       return res;
     },
