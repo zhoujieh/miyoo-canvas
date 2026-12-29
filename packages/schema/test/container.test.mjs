@@ -289,3 +289,87 @@ test('[业务] safeAreaMode：schema 校验、服务级合并与 resolveEffectiv
   assert.equal(resolveEffectiveSafeAreaMode({ boardMode: 'auto', pageViewportFit: 'cover', pageTopCollision: true, surfaceKind: 'miniapp' }), 'cover');
 });
 
+test('[业务] container.fullscreen.value：profile 与 canvas 白名单支持 string/number/boolean 并拦截未知字段与非法类型', async () => {
+  for (const value of ['2', 2, true]) {
+    const issues = await validate({
+      profile: {
+        schema: SCHEMA_VERSION,
+        id: 'demo-app',
+        services: [{
+          id: 'shop-web',
+          origin: 'http://127.0.0.1:3000',
+          container: { kind: 'app', fullscreen: { param: 'navigatorType', value } },
+        }],
+      },
+      canvas: {
+        schema: SCHEMA_VERSION,
+        services: [{
+          id: 'shop-web',
+          container: { kind: 'app', fullscreen: { param: 'navigatorType', value } },
+        }],
+        scenes: [],
+      },
+    }, { origin: 'local' });
+    assert.deepEqual(issues.filter(item => item.level === 'error'), [], `value=${JSON.stringify(value)}`);
+    assert.deepEqual(issues.filter(item => item.code === 'UNKNOWN_FIELD'), [], `value=${JSON.stringify(value)}`);
+  }
+
+  const unknownProfileIssues = await validate({
+    profile: {
+      schema: SCHEMA_VERSION,
+      id: 'demo-app',
+      services: [{
+        id: 'shop-web',
+        origin: 'http://127.0.0.1:3000',
+        container: { kind: 'app', fullscreen: { param: 'navigatorType', value: '2', foo: 1 } },
+      }],
+    },
+    canvas: {
+      schema: SCHEMA_VERSION,
+      services: [{
+        id: 'shop-web',
+        container: { kind: 'app', fullscreen: { param: 'navigatorType', value: '2', foo: 1 } },
+      }],
+      scenes: [],
+    },
+  }, { origin: 'local' });
+  assert.ok(
+    unknownProfileIssues.some(item => item.code === 'UNKNOWN_FIELD' && item.path === '/profile.json/services/0/container/fullscreen/foo'),
+    JSON.stringify(unknownProfileIssues),
+  );
+  assert.ok(
+    unknownProfileIssues.some(item => item.path.startsWith('/canvas.json/services/0/container/fullscreen') && (item.code === 'UNKNOWN_FIELD' || item.level === 'error')),
+    JSON.stringify(unknownProfileIssues),
+  );
+
+  for (const badValue of [{ nested: 1 }, ['2'], null]) {
+    const badIssues = await validate({
+      profile: {
+        schema: SCHEMA_VERSION,
+        id: 'demo-app',
+        services: [{
+          id: 'shop-web',
+          origin: 'http://127.0.0.1:3000',
+          container: { kind: 'app', fullscreen: { param: 'navigatorType', value: badValue } },
+        }],
+      },
+      canvas: {
+        schema: SCHEMA_VERSION,
+        services: [{
+          id: 'shop-web',
+          container: { kind: 'app', fullscreen: { param: 'navigatorType', value: badValue } },
+        }],
+        scenes: [],
+      },
+    }, { origin: 'local' });
+    assert.ok(
+      badIssues.some(item => item.level === 'error' && item.path === '/profile.json/services/0/container/fullscreen/value'),
+      `profile badValue=${JSON.stringify(badValue)}: ${JSON.stringify(badIssues)}`,
+    );
+    assert.ok(
+      badIssues.some(item => item.level === 'error' && item.path === '/canvas.json/services/0/container/fullscreen/value'),
+      `canvas badValue=${JSON.stringify(badValue)}: ${JSON.stringify(badIssues)}`,
+    );
+  }
+});
+
