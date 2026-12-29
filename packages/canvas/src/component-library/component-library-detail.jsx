@@ -4,6 +4,7 @@ import { Badge as RawBadge, Button as RawButton, DropdownMenu, IconButton as Raw
 import { CodeBlock, Markdown } from '../ui/rich-controls';
 import { Glyph as RawGlyph } from '../ui/icons';
 import { ComponentDemoFrame } from './component-demo-frame';
+import { sanitizeComponentDocMarkdown } from './component-library-model.mjs';
 
 const Badge = /** @type {import('react').ComponentType<any>} */ (RawBadge);
 const Button = /** @type {import('react').ComponentType<any>} */ (RawButton);
@@ -74,15 +75,23 @@ function ComponentPropsSection({ propsList }) {
 /** @param {{ component: any, docState: any }} props */
 function ComponentDocSection({ component, docState }) {
   const docMatches = docState?.componentId === component.id;
-  if (!component.usageNotes && !(docMatches && (docState?.loading || docState?.content || docState?.error))) return null;
+  const safeUsageNotes = sanitizeComponentDocMarkdown(component.usageNotes);
+  const safeDocContent = docMatches && docState?.content ? sanitizeComponentDocMarkdown(docState.content) : '';
+  if (!safeUsageNotes && !(docMatches && (docState?.loading || safeDocContent || docState?.error))) return null;
+  const handleImgErrorCapture = (/** @type {any} */ event) => {
+    const target = event?.target;
+    if (target && target.tagName === 'IMG') {
+      target.setAttribute('data-broken', 'true');
+    }
+  };
   return (
     <section className="comp-lib-section" data-testid="comp-lib-doc-section">
       <h4 className="comp-lib-section-label">用法与规范</h4>
-      <div className="comp-lib-doc-box">
-        {component.usageNotes && <Markdown contentWidth="100%">{component.usageNotes}</Markdown>}
+      <div className="comp-lib-doc-box" onErrorCapture={handleImgErrorCapture}>
+        {safeUsageNotes && <Markdown contentWidth="100%">{safeUsageNotes}</Markdown>}
         {docMatches && docState?.loading && <span className="comp-lib-meta">正在读取仓内文档…</span>}
         {docMatches && docState?.error && <Badge variant="warning" label={docState.error} />}
-        {docMatches && docState?.content && <Markdown contentWidth="100%">{docState.content}</Markdown>}
+        {safeDocContent && <Markdown contentWidth="100%">{safeDocContent}</Markdown>}
       </div>
     </section>
   );

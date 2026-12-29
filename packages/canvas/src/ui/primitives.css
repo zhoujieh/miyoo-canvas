@@ -1832,11 +1832,46 @@ dialog.ui-drawer .ui-panel {
 .comp-lib-card-thumb-placeholder,
 .comp-lib-preview-notice,
 .comp-lib-iframe-wrap,
-.comp-lib-gallery-stage {
+.comp-lib-gallery-stage,
+.comp-spec-modal,
+.comp-spec-media,
+.comp-spec-pop,
+.comp-spec-bar,
+.comp-spec-cell {
   border-radius: var(--rounded-md);
 }
-.comp-lib-source-code {
+.comp-lib-source-code,
+.comp-spec-icon-tile,
+.comp-spec-swatch,
+.comp-spec-box-btn,
+.comp-spec-check,
+.comp-spec-nav-item,
+.comp-spec-pop-row,
+.comp-spec-mini-btn,
+.comp-spec-trigger,
+.comp-spec-skel,
+.comp-spec-line,
+.comp-spec-divider-band {
   border-radius: var(--rounded-sm);
+}
+.comp-spec-sheet {
+  border-start-start-radius: var(--rounded-md);
+  border-start-end-radius: var(--rounded-md);
+}
+.comp-spec-pill-box,
+.comp-spec-toast,
+.comp-spec-radio,
+.comp-spec-radio-dot,
+.comp-spec-step,
+.comp-spec-result-icon,
+.comp-spec-sheet-handle {
+  border-radius: var(--rounded-full);
+}
+.comp-spec-modal,
+.comp-spec-pop,
+.comp-spec-toast,
+.comp-spec-sheet {
+  box-shadow: var(--elevation-popup);
 }
 .comp-lib-copy-split .comp-lib-copy-split-main.ui-button {
   border-start-end-radius: 0;

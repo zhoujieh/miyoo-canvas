@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ClickableCard as RawClickableCard, IconButton as RawIconButton, Tooltip as RawTooltip } from '../ui/controls';
 import { Glyph as RawGlyph } from '../ui/icons';
 import { buildCategoryCounts, resolveComponentPreviewImageSrc } from './component-library-model.mjs';
+import { ComponentSpecimenThumb } from './component-library-specimen';
 
 const ClickableCard = /** @type {import('react').ComponentType<any>} */ (RawClickableCard);
 const IconButton = /** @type {import('react').ComponentType<any>} */ (RawIconButton);
@@ -69,7 +70,7 @@ function ComponentCatalogCard({ comp, onSelectComponent, onCopyComponent }) {
                 onError={() => setImgFailed(true)}
               />
             )
-            : <span className="comp-lib-card-thumb-placeholder" aria-hidden="true"><Glyph name="Layers" size={20} /></span>}
+            : <ComponentSpecimenThumb comp={comp} />}
         </div>
         <div className="comp-lib-card-body">
           <div className="comp-lib-card-heading">

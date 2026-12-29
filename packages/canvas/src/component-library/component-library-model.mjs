@@ -121,15 +121,45 @@ function normalizeOriginWithPort(rawOrigin) {
 }
 
 /**
+ * 从当前文档 `<meta name="miyoo-csp-frame-origins">` 读取真实生效的 CSP `frame-src` token 列表
+ * @param {Document | null | undefined} [doc]
+ * @returns {string[] | null}
+ */
+export function readDocumentCspFrameSources(doc = typeof document !== 'undefined' ? document : null) {
+  if (!doc || typeof doc.querySelector !== 'function') return null;
+  const meta = doc.querySelector('meta[name="miyoo-csp-frame-origins"]');
+  const content = meta?.getAttribute?.('content');
+  if (typeof content !== 'string' || !content.trim()) return null;
+  const tokens = content.trim().split(/\s+/).filter(Boolean);
+  return tokens.length > 0 ? tokens : null;
+}
+
+/** @param {URL} parsed @param {string} normalizedOrigin @param {string[]} tokens */
+function matchesCspFrameSources(parsed, normalizedOrigin, tokens) {
+  for (const rawToken of tokens) {
+    const token = String(rawToken).trim().toLowerCase();
+    if (!token || token === "'none'") continue;
+    if (token === 'https:' && parsed.protocol === 'https:') return true;
+    if (token === 'http:' && parsed.protocol === 'http:') return true;
+    const normToken = normalizeOriginWithPort(token);
+    if (normToken && normToken === normalizedOrigin) return true;
+  }
+  return false;
+}
+
+/**
  * 校验并解析组件 Demo 预览地址（严守 P0-2）：
- * - 拒绝非 http/https 协议；
- * - 拒绝与宿主页同源（防止 iframe 窃取 miyoo-page-token）；
- * - 校验 origin 是否已在本次页面下发的 `allowedFrameOrigins` 中，未入白名单则返回 `csp_pending`。
+ * - 拒绝非 http/https 协议
+ * - 拒绝与宿主页同源（防止 iframe 窃取 miyoo-page-token）
+ * - 校验 origin 是否已在 `allowedFrameOrigins` 中，且当存在 `documentFrameSources` 时进一步核对真实生效 CSP，未放行则返回 `csp_pending`
  * @param {unknown} rawUrl
- * @param {{ windowOrigin?: string | null, allowedFrameOrigins?: string[] | null }} [options]
+ * @param {{ windowOrigin?: string | null, allowedFrameOrigins?: string[] | null, documentFrameSources?: string[] | null }} [options]
  * @returns {{ status: 'embeddable' | 'csp_pending' | 'same_origin_rejected' | 'invalid', url: string | null, origin: string | null }}
  */
-export function resolveSafeComponentPreviewUrl(rawUrl, { windowOrigin = null, allowedFrameOrigins = null } = {}) {
+export function resolveSafeComponentPreviewUrl(
+  rawUrl,
+  { windowOrigin = null, allowedFrameOrigins = null, documentFrameSources = undefined } = {},
+) {
   if (typeof rawUrl !== 'string' || !rawUrl.trim()) {
     return { status: 'invalid', url: null, origin: null };
   }
@@ -159,15 +189,51 @@ export function resolveSafeComponentPreviewUrl(rawUrl, { windowOrigin = null, al
     }
   }
   const normalizedTargetOrigin = normalizeOriginWithPort(parsed.origin);
+  if (!normalizedTargetOrigin) {
+    return { status: 'invalid', url: null, origin: null };
+  }
   const allowedSet = new Set(
     (Array.isArray(allowedFrameOrigins) ? allowedFrameOrigins : [])
       .map(item => normalizeOriginWithPort(String(item)))
       .filter(Boolean),
   );
-  if (!normalizedTargetOrigin || !allowedSet.has(normalizedTargetOrigin)) {
+  if (!allowedSet.has(normalizedTargetOrigin)) {
+    return { status: 'csp_pending', url: parsed.href, origin: normalizedTargetOrigin };
+  }
+  const effectiveDocSources = documentFrameSources === undefined
+    ? readDocumentCspFrameSources()
+    : (Array.isArray(documentFrameSources) ? documentFrameSources : null);
+  if (effectiveDocSources && !matchesCspFrameSources(parsed, normalizedTargetOrigin, effectiveDocSources)) {
     return { status: 'csp_pending', url: parsed.href, origin: normalizedTargetOrigin };
   }
   return { status: 'embeddable', url: parsed.href, origin: normalizedTargetOrigin };
+}
+
+const EXPIRED_DOC_IMAGE_RE = /(?:feishu\.cn|larkoffice\.com)\/space\/api\/box\/stream\/download\/asynccode/i;
+const MARKDOWN_IMAGE_RE = /!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
+const HTML_IMG_TAG_RE = /<img\b[^>]*>/gi;
+
+/**
+ * 清洗仓内组件 Markdown 文档：
+ * - 剥离已知过期的飞书临时下载图片，避免露出浏览器裂图
+ * - 将仓内相对路径 `./assets/...` 或 `assets/...` 安全重写为受控资产代理 URL
+ * @param {unknown} markdown
+ * @param {{ urlBuilder?: (path: string) => string }} [options]
+ * @returns {string}
+ */
+export function sanitizeComponentDocMarkdown(markdown, { urlBuilder = projectUrl } = {}) {
+  if (typeof markdown !== 'string' || !markdown) return '';
+  let result = markdown.replace(HTML_IMG_TAG_RE, tag => (EXPIRED_DOC_IMAGE_RE.test(tag) ? '' : tag));
+  result = result.replace(MARKDOWN_IMAGE_RE, (full, alt, rawSrc) => {
+    const cleanSrc = String(rawSrc || '').trim();
+    if (EXPIRED_DOC_IMAGE_RE.test(cleanSrc)) return '';
+    if (cleanSrc.startsWith('./assets/') || cleanSrc.startsWith('assets/')) {
+      const proxied = resolveComponentPreviewImageSrc(cleanSrc, { urlBuilder });
+      return proxied ? `![${alt}](${proxied})` : '';
+    }
+    return full;
+  });
+  return result.replace(/\n{3,}/g, '\n\n').trim();
 }
 
 /**
@@ -244,19 +310,6 @@ export function tokenizeInlineComponentChips(text, componentsOrMap) {
     tokens.push({ type: 'text', value: input.slice(lastIndex) });
   }
   return tokens;
-}
-
-/** @param {string | null | undefined} iso */
-export function formatComponentUpdatedAt(iso) {
-  if (!iso || typeof iso !== 'string') return '';
-  const ts = Date.parse(iso);
-  if (!Number.isFinite(ts)) return '';
-  const d = new Date(ts);
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  const dd = String(d.getDate()).padStart(2, '0');
-  const hh = String(d.getHours()).padStart(2, '0');
-  const mi = String(d.getMinutes()).padStart(2, '0');
-  return `${mm}-${dd} ${hh}:${mi}`;
 }
 
 /** @param {any[]} components @param {any[]} categories */

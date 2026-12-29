@@ -173,8 +173,9 @@ export function createComponentLibraryEventBridge({ descDir, profileDir, resolve
       const extras = await readComponentLibraryFrameOrigins({
         descDir, profileDir: resolveProfileDir?.() ?? profileDir, miyooHomeDir, isPublicReview,
       });
-      if (!extras.length) return baseSources;
-      return [...new Set([...(baseSources === "'none'" ? [] : baseSources.split(' ')), ...extras])].join(' ') || "'none'";
+      const existing = baseSources && baseSources !== "'none'" ? baseSources.split(/\s+/).filter(Boolean) : [];
+      const wildcards = isPublicReview ? [] : ['https:'];
+      return [...new Set([...existing, ...extras, ...wildcards])].join(' ') || "'none'";
     },
     close: () => watcher.close(),
   };

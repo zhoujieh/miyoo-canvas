@@ -203,13 +203,24 @@ export async function start(options = {}) {
     isPublicReview: network.isPublicReview,
   });
 
+  /** @param {string} rawSources */
+  const formatFrameOriginMeta = rawSources => {
+    const safeTokens = String(rawSources || '')
+      .split(/\s+/)
+      .filter(token => token && /^[A-Za-z0-9.:/*_-]+$/.test(token));
+    if (!safeTokens.length) return null;
+    return `<meta name="miyoo-csp-frame-origins" content="${safeTokens.join(' ')}">`;
+  };
+
   /** @param {any} response @param {{ pageToken?: string | null, sources?: string, connectSources?: string | null }} [opts] */
   const serveHtml = async (response, { pageToken = null, sources = "'none'", connectSources = null } = {}) => {
     const file = path.join(dist, 'index.html');
     let body = await readFile(file);
+    const frameOriginMeta = sources && sources !== "'none'" ? formatFrameOriginMeta(sources) : null;
     const metas = [
       ...(network.isPublicReview ? ['<meta name="miyoo-server-mode" content="public-review">'] : []),
       ...(pageToken ? [`<meta name="miyoo-page-token" content="${pageToken}">`] : []),
+      ...(frameOriginMeta ? [frameOriginMeta] : []),
     ];
     if (metas.length) {
       body = Buffer.from(
