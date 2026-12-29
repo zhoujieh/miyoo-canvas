@@ -87,6 +87,7 @@ export function WorkspaceShell({
   companionOverlay,
   connected,
   hasAgents,
+  connectedAgents,
   agents,
   slots,
   statusToast,
@@ -204,6 +205,7 @@ export function WorkspaceShell({
         <StatusBar
           connected={connected}
           hasAgents={hasAgents}
+          connectedAgents={connectedAgents}
           agents={agents}
           registry={slots}
           message={statusToast}

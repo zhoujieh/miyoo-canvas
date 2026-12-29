@@ -2,12 +2,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Glyph as RawGlyph } from '../ui/icons';
 import { Button as RawButton, HStack, IconButton as RawIconButton, Popover as RawPopover, StatusDot as RawStatusDot, Text as RawText, VStack } from '../ui/controls';
+import { ConnectionStatus } from './status-bar-connection';
 import { WorkspaceSlot } from './workspace-slots';
 import { Presence as RawPresence } from '../ui/motion';
 import { Pill as RawPill } from '../ui';
 import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
 import { preferencesStore } from './preferences.mjs';
 import { useLocalVoiceStatus } from './global-settings-runtime.mjs';
+
+export { ConnectionStatus };
 
 const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
 const Button = /** @type {import('react').ComponentType<any>} */ (RawButton);
@@ -44,20 +47,6 @@ const defaultVoicePrefSnapshot = { localVoiceEnabled: true };
 const subscribeVoicePref = listener => (preferencesStore ? preferencesStore.subscribe(listener) : () => {});
 const getVoicePrefSnapshot = () => (preferencesStore ? preferencesStore.getSnapshot() : defaultVoicePrefSnapshot);
 const getServerVoicePrefSnapshot = () => defaultVoicePrefSnapshot;
-
-/** @param {{ connected?: boolean, hasAgents?: boolean }} props */
-export function ConnectionStatus({ connected, hasAgents: _hasAgents = false }) {
-  const isConnected = Boolean(connected);
-  const label = isConnected ? '服务正常' : '服务断开';
-  const title = isConnected ? '本地画布服务正常' : '本地画布服务断开';
-  return (
-    <span className="workspace-status-connection" data-connected={isConnected ? 'true' : 'false'}
-      role="status" aria-label={label} title={title}>
-      <StatusDot variant={isConnected ? 'success' : 'error'} label={label} />
-      <span className="workspace-status-label">{label}</span>
-    </span>
-  );
-}
 
 /** @param {any[]} [agents] */
 export function formatAgentStatusSummary(agents = []) {
@@ -331,6 +320,7 @@ function SimulatorStatusItem({
 export function StatusBar({
   connected = true,
   hasAgents = false,
+  connectedAgents = undefined,
   agents = [],
   registry = null,
   message = '',
@@ -481,20 +471,17 @@ export function StatusBar({
     : (message?.text ? message : null);
   const agentSummary = formatAgentStatusSummary(agents);
   const voiceBadge = !isPublicReview ? derivedVoiceStatus : null;
+  const effectiveConnectedAgents = Array.isArray(connectedAgents) && connectedAgents.length > 0 ? connectedAgents : (Array.isArray(agents) ? agents : []);
+  const showMergedAgentConnection = showConnectionStatus && Boolean(connected) && (hasAgents || effectiveConnectedAgents.length > 0);
+  const activeAgentCount = agentSummary?.active ? agentSummary.count : 0;
 
   return (
     <footer className="workspace-statusbar" aria-label="工作区状态" data-testid="workspace-statusbar">
       <WorkspaceSlot name="status-left" registry={registry} className="workspace-status-segment workspace-status-segment--left" />
       <WorkspaceSlot name="status-right" registry={registry} className="workspace-status-segment workspace-status-segment--right">
-        {agentSummary && (
-          <span className="workspace-status-agent" data-active={agentSummary.active ? 'true' : undefined}
-            data-status-priority={agentSummary.active ? 'normal' : 'low'}
-            title={agentSummary.text}>
-            <StatusDot
-              variant={agentSummary.active ? 'accent' : 'neutral'}
-              isPulsing={agentSummary.active}
-              label={agentSummary.text}
-            />
+        {agentSummary && !showMergedAgentConnection && (
+          <span className="workspace-status-agent" data-active={agentSummary.active ? 'true' : undefined} data-status-priority={agentSummary.active ? 'normal' : 'low'} title={agentSummary.text}>
+            <StatusDot variant={agentSummary.active ? 'accent' : 'neutral'} isPulsing={agentSummary.active} label={agentSummary.text} />
             <span className="workspace-status-agent-text">{agentSummary.text}</span>
           </span>
         )}
@@ -527,7 +514,7 @@ export function StatusBar({
             <span className="workspace-status-voice-text">{voiceBadge.text}</span>
           </button>
         )}
-        {showConnectionStatus && <ConnectionStatus connected={connected} hasAgents={hasAgents || Boolean(agentSummary)} />}
+        {showConnectionStatus && <ConnectionStatus connected={connected} hasAgents={hasAgents || effectiveConnectedAgents.length > 0} agents={effectiveConnectedAgents} activeCount={activeAgentCount} />}
       </WorkspaceSlot>
       <div className="workspace-toast-anchor" role="status" aria-live="polite" data-testid="workspace-toast-region">
         <Presence show={Boolean(toast)} as="div" motion="notice">
