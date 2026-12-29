@@ -10,7 +10,6 @@ import {
 } from '@miyoo/schema/container';
 import { createLegacyBridgeSync } from './container-legacy.js';
 import { createSafeAreaCssController, normalizeSafeArea, scanQuoted } from './safe-area-css.js';
-import { createSafeAreaProbe } from './safe-area-probe.js';
 import { createSafeAreaWaiter } from './safe-area-wait.js';
 import { createStatusSampler, isElementNode } from './status-sampler.js';
 import { createVirtualScrollbarController } from './virtual-scrollbar.js';
@@ -26,7 +25,6 @@ export function createContainerModule(env, state, deps = {}) {
   const { script, boardId, appendRawParam, paramName, miyooOverlaySelector, rewriteEnabled, later, unlater } = env;
   const {
     signal = () => {},
-    onTopCollisionChange,
     applyNavigationSafeAreaUpdate,
     classifyStackNavigation,
     performLayerBack,
@@ -36,8 +34,6 @@ export function createContainerModule(env, state, deps = {}) {
   const virtualScrollbar = createVirtualScrollbarController(env, state);
   const {
     detectViewportFit,
-    restoreViewportMeta,
-    ensureViewportCover,
     rewriteDomCssNode,
     installCssomHooks,
   } = createSafeAreaCssController(env, state);
@@ -77,7 +73,6 @@ export function createContainerModule(env, state, deps = {}) {
     if (state.isPc) {
       for (const edge of ['top', 'right', 'bottom', 'left']) root.style?.removeProperty?.('--miyoo-safe-' + edge);
       document.getElementById?.('miyoo-safe-style')?.remove?.();
-      restoreViewportMeta();
       virtualScrollbar.sync();
       return;
     }
@@ -98,8 +93,6 @@ export function createContainerModule(env, state, deps = {}) {
       }
       script.dataset.miyooSafeArea = JSON.stringify(state.currentSafeArea);
     }
-    if (state.safeAreaMode === 'cover') ensureViewportCover();
-    else if (state.safeAreaMode === 'inset') restoreViewportMeta();
     virtualScrollbar.sync();
   }
 
@@ -484,16 +477,6 @@ export function createContainerModule(env, state, deps = {}) {
     miyooOverlaySelector,
     signal: (/** @type {string} */ type, /** @type {Record<string, unknown> | undefined} */ detail) => signal(type, detail),
   }, { scanQuoted, now });
-  const safeAreaProbe = createSafeAreaProbe({
-    get currentSafeArea() { return state.currentSafeArea; },
-    get isPc() { return state.isPc; },
-    get safeAreaMode() { return state.safeAreaMode; },
-    miyooOverlaySelector,
-    later,
-    unlater,
-    onTopCollisionChange: payload => onTopCollisionChange?.(payload),
-  });
-  safeAreaProbe.schedule();
 
   const safeAreaWaiter = createSafeAreaWaiter({
     get isPc() { return state.isPc; },
@@ -541,8 +524,6 @@ export function createContainerModule(env, state, deps = {}) {
     }
     if (typeof data.theme === 'string') state.boardTheme = data.theme === 'dark' ? 'dark' : 'light';
     syncNestedSafeArea?.();
-    safeAreaProbe.syncRoute();
-    if (!state.isPc && state.safeAreaMode === 'cover') safeAreaProbe.schedule();
     const nextSig = JSON.stringify({ isPc: state.isPc, safeAreaMode: state.safeAreaMode ?? null, safeArea: state.currentSafeArea, deviceSafeArea });
     const changed = Boolean(lastSafeAreaSig && lastSafeAreaSig !== nextSig);
     lastSafeAreaSig = nextSig;
@@ -561,10 +542,6 @@ export function createContainerModule(env, state, deps = {}) {
     rewriteDomCssNode,
     isElementNode,
     scheduleStatusSample: statusSampler.scheduleStatusSample,
-    scheduleSafeAreaProbe: safeAreaProbe.schedule,
-    cancelSafeAreaProbe: safeAreaProbe.cancel,
-    syncSafeAreaProbeRoute: safeAreaProbe.syncRoute,
-    getTopCollision: safeAreaProbe.getTopCollision,
     waitForSafeArea: safeAreaWaiter.wait,
     applyContainerSafeAreaUpdate,
   };

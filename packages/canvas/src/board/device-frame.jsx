@@ -5,7 +5,7 @@ import cellular from '../../assets/status-cellular.svg';
 import wifi from '../../assets/status-wifi.svg';
 import battery from '../../assets/status-battery.svg';
 import { isAppTabBarActive, isStackActive, normalizeTabBar } from './app-stack.mjs';
-import { useAppStackState, useBridgeShell, useBridgeTopCollision, useBridgeViewportFit } from './board-bridge';
+import { useAppStackState, useBridgeShell, useBridgeViewportFit } from './board-bridge';
 import { resolveLockedStatusAppearance } from './board-status.mjs';
 import { contrastTone, parseStatusBarColor } from './devices.mjs';
 import { BoardCurtainOverlay, BoardInterruptedOverlay, useCurtainReveal } from './curtain-reveal';
@@ -63,20 +63,15 @@ export function DeviceFrame(/** @type {any} */ {
   const activeLayerId = stack?.activeLayerId ?? ':single';
   const shell = useBridgeShell(bridges, board.id);
   const liveViewportFit = useBridgeViewportFit(bridges, board.id);
-  const liveTopCollision = useBridgeTopCollision(bridges, board.id);
-  const viewportFitCacheRef = useRef({ url: null, fit: null, topCollision: false });
+  const viewportFitCacheRef = useRef({ url: null, fit: null });
   const sourceUrl = source?.url ?? null;
   if (viewportFitCacheRef.current.url !== sourceUrl) {
-    viewportFitCacheRef.current = { url: sourceUrl, fit: null, topCollision: false };
+    viewportFitCacheRef.current = { url: sourceUrl, fit: null };
   }
   if (liveViewportFit) {
     viewportFitCacheRef.current.fit = liveViewportFit;
   }
-  if (liveTopCollision !== null) {
-    viewportFitCacheRef.current.topCollision = liveTopCollision;
-  }
   const pageViewportFit = liveViewportFit ?? viewportFitCacheRef.current.fit ?? undefined;
-  const pageTopCollision = liveTopCollision ?? viewportFitCacheRef.current.topCollision;
   const isAppFullscreen = isAppFullscreenActive(source?.container, board.context);
   const declaredSafeAreaMode = resolveDeclaredSafeAreaMode({
     boardMode: board.context?.safeAreaMode,
@@ -86,7 +81,6 @@ export function DeviceFrame(/** @type {any} */ {
     boardMode: board.context?.safeAreaMode,
     serviceMode: source?.safeAreaMode,
     pageViewportFit,
-    pageTopCollision,
     isAppFullscreen,
     isPc: board.device.isPc,
     surfaceKind: surfaceInfo.kind,
@@ -127,7 +121,7 @@ export function DeviceFrame(/** @type {any} */ {
     : (contentLayout.isInset
       ? (bottomBg ? (appearance?.bottomTone ?? defaultTone) : defaultTone)
       : (appearance?.bottomTone ?? defaultTone));
-  const hideChromeBars = surfaceInfo.kind === 'native-app';
+  const hideChromeBars = surfaceInfo.kind === 'native-app' || surfaceInfo.kind === 'image';
   const showMiniappCapsule = surfaceInfo.kind === 'miniapp' && surfaceInfo.driver.supportsCapsule && !board.device.isPc;
 
   const AnyText = /** @type {any} */ (Text);
