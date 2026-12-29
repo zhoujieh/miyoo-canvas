@@ -1,3 +1,4 @@
+// @ts-check
 import {
   SAFE_AREA_MODES,
   isAppFullscreenActive,
@@ -29,7 +30,7 @@ const ZERO_SAFE_AREA = Object.freeze({ top: 0, right: 0, bottom: 0, left: 0 });
  *   并向页面下发全 0 安全区避免双重留白；
  * - 'cover'、PC、原生（native-app）与小程序（miniapp）画板保持全屏铺满，下发真实设备安全区。
  */
-export function resolveDeviceContentLayout({ device, effectiveSafeAreaMode, surfaceKind = 'web' } = {}) {
+export function resolveDeviceContentLayout(/** @type {any} */ { device, effectiveSafeAreaMode, surfaceKind = 'web' } = {}) {
   const w = Number.isFinite(device?.w) ? device.w : 0;
   const h = Number.isFinite(device?.h) ? device.h : 0;
   const top = Number.isFinite(device?.top) && device.top > 0 ? device.top : 0;

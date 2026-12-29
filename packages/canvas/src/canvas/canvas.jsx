@@ -26,9 +26,12 @@ import { canvasCameraStore } from './canvas-camera-store.mjs';
 import { applySelectAll } from './top-level-selection.mjs';
 import { forwardBoardAnnotation, marqueeRect, normalizeSelection, resolveMarqueeHits, sameSelection, screenRectToWorld } from './board-selection.mjs';
 import { createCanvasGestureController } from './gesture-controller.mjs';
-import { EmptyState } from '../ui';
-import { Button } from '../ui/controls';
+import { EmptyState as _EmptyState } from '../ui';
+import { Button as _Button } from '../ui/controls';
 import { formatNativePresentationLabel, formatNativeTargetDisplayName } from '../board/native-live-model.mjs';
+
+const EmptyState = /** @type {any} */ (_EmptyState);
+const Button = /** @type {any} */ (_Button);
 
 /** @public */
 export { dispatchCanvasDeleteKeydown, forwardBoardAnnotation };
@@ -444,27 +447,15 @@ export function Canvas(/** @type {any} */ { data, model, onChooseScene: _onChoos
         guides.end(event);
         cancelActiveGesture(event.pointerId);
       }}>
-      {React.createElement(/** @type {any} */ (BoardContext), {
-        area, guides, bridges, sources, data, runtime, propertyHistory, canManageScenarios,
-        onFocusBoard: follow, onRefreshScene, refreshingScene, onRefreshAll, onOpenExternal,
-        onExpandElement: canMoveBoards ? onExpandElement : null,
-        onExpandBranches: canMoveBoards ? onExpandBranches : null,
-        expandingElement, selectedBoardIds: [...selectedBoardIds], selectedBoardCount: selectedBoardIds.size,
-        onCreateGroup: canMoveBoards ? ((/** @type {any} */ opts) => { void sections.createGroup(opts?.clientX != null ? { boardIds: [], worldPoint: sections.clientToWorld(opts.clientX, opts.clientY) } : { boardIds: opts?.boardIds ?? null }); }) : null,
-        onAutoArrange: canMoveBoards ? ((/** @type {any} */ scopeArg) => { void sections.autoArrange(scopeArg); }) : null,
-        onDeleteBoards: canMoveBoards ? ((/** @type {any} */ ids) => { void onDeleteSelected?.(ids); }) : null,
-        onInspectSection: canMoveBoards ? onInspectBoard : null,
-        onDissolveSection: canMoveBoards ? ((/** @type {any} */ id) => { void sections.dissolveGroup(id); }) : null,
-        onDeleteSection: canMoveBoards ? ((/** @type {any} */ id) => { void sections.deleteGroup(id); }) : null,
-      },
-        <div className="canvas-grid" aria-hidden="true" />,
+      <BoardContext area={area} guides={guides} bridges={bridges} sources={sources} data={data} runtime={runtime} propertyHistory={propertyHistory} canManageScenarios={canManageScenarios} onFocusBoard={follow} onRefreshScene={onRefreshScene} refreshingScene={refreshingScene} onRefreshAll={onRefreshAll} onOpenExternal={onOpenExternal} onExpandElement={canMoveBoards ? onExpandElement : null} onExpandBranches={canMoveBoards ? onExpandBranches : null} expandingElement={expandingElement} selectedBoardIds={[...selectedBoardIds]} selectedBoardCount={selectedBoardIds.size} onCreateGroup={canMoveBoards ? ((/** @type {any} */ opts) => { void sections.createGroup(opts?.clientX != null ? { boardIds: [], worldPoint: sections.clientToWorld(opts.clientX, opts.clientY) } : { boardIds: opts?.boardIds ?? null }); }) : null} onAutoArrange={canMoveBoards ? ((/** @type {any} */ scopeArg) => { void sections.autoArrange(scopeArg); }) : null} onDeleteBoards={canMoveBoards ? ((/** @type {any} */ ids) => { void onDeleteSelected?.(ids); }) : null} onInspectSection={canMoveBoards ? onInspectBoard : null} onDissolveSection={canMoveBoards ? ((/** @type {any} */ id) => { void sections.dissolveGroup(id); }) : null} onDeleteSection={canMoveBoards ? ((/** @type {any} */ id) => { void sections.deleteGroup(id); }) : null}>
+        <div className="canvas-grid" aria-hidden="true" />
         <FlowScene adapter={adapter} scene={paintedScene} active={active} canMoveBoards={canMoveBoards} moving={preview?.moving ? (preview.activeId ?? preview.ids ?? preview.id) : (elementPreview?.moving ? elementPreview.ids : sections.movingIds)} movingSectionId={sections.movingSectionId ?? preview?.sectionIds ?? elementPreview?.sectionIds}
           selected={effectiveSelected} inspectedBoardId={inspectedBoardId} onSelect={select} onInspectBoard={onInspectBoard} onFitSection={canMoveBoards ? sections.fitSectionToContent : undefined} onUnbridgedEditAttempt={onUnbridgedEditAttempt} onPickSurfaceNode={onPickSurfaceNode} selectedNodeId={selectedNodeId} onFollow={follow} overlays={overlays} agents={sceneAgents} changeItems={changeItems} changeBatches={canCollaborateAgent ? changeBatches : noAgents} activeGlowBoardIds={resolvedGlowBoardIds} previews={previews} identities={runtime?.identities} mocks={runtime?.mocks}
           flowLinks={flowLinks}
           {...free.flowProps}
-          onAnnotate={mode === 'comment' && canWriteAnnotation ? addAnnotation : undefined} mode={mode} inspecting={inspecting} hostPick={hostPick} isPublicReview={isPublicReview} onRetryBoard={onRefreshScene} onResumeInterruptedBoard={onResumeInterruptedBoard} sources={sources} live={live} bridges={bridges} parkedBoards={parkedBoards} boardOrder={boardOrder} />,
-        guides.guideLayer,
-      )}
+          onAnnotate={mode === 'comment' && canWriteAnnotation ? addAnnotation : undefined} mode={mode} inspecting={inspecting} hostPick={hostPick} isPublicReview={isPublicReview} onRetryBoard={onRefreshScene} onResumeInterruptedBoard={onResumeInterruptedBoard} sources={sources} live={live} bridges={bridges} parkedBoards={parkedBoards} boardOrder={boardOrder} />
+        {guides.guideLayer}
+      </BoardContext>
       {marquee && <div className="canvas-marquee" data-testid="canvas-marquee"
         style={{ left: marquee.box.left, top: marquee.box.top, width: marquee.box.width, height: marquee.box.height }} aria-hidden="true" />}
       {zoomTool.zoomBox && <div className="canvas-zoom-box" data-testid="canvas-zoom-box"
@@ -482,18 +473,16 @@ export function Canvas(/** @type {any} */ { data, model, onChooseScene: _onChoos
             {`未找到${formatNativePresentationLabel(pendingNativePrompt.payload?.presentation)}「${formatNativeTargetDisplayName(pendingNativePrompt.payload)}」`}
           </span>
           <div className="native-bridge-prompt-actions">
-            {canMoveBoards && propertyHistory?.addScene && React.createElement(/** @type {any} */ (Button), {
-              size: 'sm', variant: 'solid', isLoading: expandingNative, onPress: () => { void handleExpandNativeBoard(); },
-            }, '展开为新画板')}
-            {React.createElement(/** @type {any} */ (Button), {
-              size: 'sm', variant: 'ghost', onPress: () => setPendingNativePrompt(null),
-            }, '关闭')}
+            {canMoveBoards && propertyHistory?.addScene && (
+              <Button size="sm" variant="solid" isLoading={expandingNative} onPress={() => { void handleExpandNativeBoard(); }}>展开为新画板</Button>
+            )}
+            <Button size="sm" variant="ghost" onPress={() => setPendingNativePrompt(null)}>关闭</Button>
           </div>
         </div>
       ) : activeNotice ? <p className="board-move-notice" role="alert" data-testid={isSectionNotice ? 'section-notice' : undefined}>{activeNotice}</p>
         : refreshingScene && <p className="board-move-notice" role="status" data-testid="scene-refresh-notice">正在刷新当前场景画板…</p>}
       {!suppressEmptyState && scene.id === ':overview' && scene.boards.length === 0 && scene.captions.length === 0 && !(paintedScene.elements?.length) &&
-        <div className="ui-canvas-empty">{React.createElement(/** @type {any} */ (EmptyState), { title: '还没有画板。', hint: '添加设计稿后，画板会显示在这里。' })}</div>}
+        <div className="ui-canvas-empty"><EmptyState title="还没有画板。" hint="添加设计稿后，画板会显示在这里。" /></div>}
       <CanvasToolbar onZoomCommand={runZoomCommand} onCreateGroup={canMoveBoards && model ? () => onMode(mode === 'section' ? 'preview' : 'section') : null} onAutoArrange={canMoveBoards && model && (scene.boards.length || scene.captions.some((/** @type {any} */ c) => c.kind === 'section')) ? () => { void sections.autoArrange(); } : null} autoArrangeLabel={selectedBoardIds.size >= 2 ? '自动整理所选画板' : (selectedBoardIds.size === 0 && selectedList.filter((/** @type {any} */ id) => sections.hasSection(id)).length >= 2 ? '自动整理所选分组' : (selectedList.length === 1 && sections.hasSection(selectedList[0]) ? '自动整理分组' : '自动整理'))} hasBoardSelection={selectedBoardIds.size > 0} canEditCanvas={Boolean(canMoveBoards)} canWriteAnnotation={canWriteAnnotation}
         onFocus={scene.boards.length ? () => follow(scene.boards.find((/** @type {any} */ board) => selectedSet.has(board.id))?.id ?? scene.boards[0].id) : undefined}
         mode={mode} onMode={onMode} spacePanning={spacePanning} mobile={mobile}

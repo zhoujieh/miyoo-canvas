@@ -2,10 +2,9 @@
   "version": 1,
   "description": "Oxlint AST 与静默吞错单向棘轮基线：只降不增，新文件上限为 0",
   "totals": {
-    "silent-promise-catch": 115,
-    "no-unused-vars": 51,
-    "react/exhaustive-deps": 45,
-    "no-empty": 1
+    "silent-promise-catch": 78,
+    "no-unused-vars": 38,
+    "react/exhaustive-deps": 33
   },
   "files": {
     "packages/canvas/src/agents/agent-catalog-adapter.mjs": {
@@ -30,91 +29,6 @@
     },
     "packages/canvas/src/agents/companion-stream-store.mjs": {
       "silent-promise-catch": 3
-    },
-    "packages/canvas/src/board/board-bridge-connect.mjs": {
-      "silent-promise-catch": 2
-    },
-    "packages/canvas/src/board/board-bridge-hooks.mjs": {
-      "silent-promise-catch": 1
-    },
-    "packages/canvas/src/board/board-bridge.jsx": {
-      "react/exhaustive-deps": 1,
-      "silent-promise-catch": 3
-    },
-    "packages/canvas/src/board/board-context.jsx": {
-      "no-unused-vars": 2,
-      "silent-promise-catch": 7
-    },
-    "packages/canvas/src/board/board-live-content.jsx": {
-      "react/exhaustive-deps": 2,
-      "silent-promise-catch": 2
-    },
-    "packages/canvas/src/board/board-open-url.mjs": {
-      "no-empty": 1
-    },
-    "packages/canvas/src/board/curtain-reveal.jsx": {
-      "react/exhaustive-deps": 1
-    },
-    "packages/canvas/src/board/device-frame.jsx": {
-      "no-unused-vars": 1
-    },
-    "packages/canvas/src/board/direct-board-connect.mjs": {
-      "silent-promise-catch": 1
-    },
-    "packages/canvas/src/board/native-live-container.jsx": {
-      "silent-promise-catch": 4
-    },
-    "packages/canvas/src/board/route-recovery.mjs": {
-      "silent-promise-catch": 1
-    },
-    "packages/canvas/src/board/snapshot-controller.mjs": {
-      "silent-promise-catch": 7
-    },
-    "packages/canvas/src/canvas/canvas-data.jsx": {
-      "silent-promise-catch": 2
-    },
-    "packages/canvas/src/canvas/canvas-guides.jsx": {
-      "react/exhaustive-deps": 2
-    },
-    "packages/canvas/src/canvas/canvas-toolbar.jsx": {
-      "no-unused-vars": 1
-    },
-    "packages/canvas/src/canvas/canvas.jsx": {
-      "no-unused-vars": 5,
-      "react/exhaustive-deps": 3,
-      "silent-promise-catch": 1
-    },
-    "packages/canvas/src/canvas/dual-write.mjs": {
-      "silent-promise-catch": 2
-    },
-    "packages/canvas/src/canvas/free-element-dom.mjs": {
-      "react/exhaustive-deps": 1,
-      "silent-promise-catch": 1
-    },
-    "packages/canvas/src/canvas/layout-save-queue.mjs": {
-      "silent-promise-catch": 1
-    },
-    "packages/canvas/src/canvas/section-history.mjs": {
-      "no-unused-vars": 1
-    },
-    "packages/canvas/src/canvas/use-canvas-runtime.jsx": {
-      "no-unused-vars": 1
-    },
-    "packages/canvas/src/canvas/use-canvas-viewport-input.jsx": {
-      "react/exhaustive-deps": 1,
-      "silent-promise-catch": 1
-    },
-    "packages/canvas/src/canvas/use-free-elements.jsx": {
-      "no-unused-vars": 1
-    },
-    "packages/canvas/src/flow/flow-adapter.jsx": {
-      "no-unused-vars": 1
-    },
-    "packages/canvas/src/flow/link-anchors.jsx": {
-      "react/exhaustive-deps": 1
-    },
-    "packages/canvas/src/flow/use-flow-links.jsx": {
-      "silent-promise-catch": 1
     },
     "packages/canvas/src/history/history-engine.mjs": {
       "silent-promise-catch": 1

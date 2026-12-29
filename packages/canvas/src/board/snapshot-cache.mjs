@@ -1,22 +1,23 @@
+// @ts-check
 const globalBoardSnapshots = new Map();
 
-export function boardIdFromSnapshotKey(key) {
+export function boardIdFromSnapshotKey(/** @type {any} */ key) {
   if (typeof key !== 'string') return null;
   const sep = key.indexOf('\0');
   return sep > 0 ? key.slice(0, sep) : null;
 }
 
-export function hasCachedBoardSnapshot(boardId) {
+export function hasCachedBoardSnapshot(/** @type {any} */ boardId) {
   return (globalBoardSnapshots.get(boardId) ?? 0) > 0;
 }
 
-export function createSnapshotCache({ limit = 96, revoke = url => URL.revokeObjectURL(url), trackGlobal = false } = {}) {
+export function createSnapshotCache(/** @type {any} */ { limit = 96, revoke = (/** @type {any} */ url) => URL.revokeObjectURL(url), trackGlobal = false } = {}) {
   const entries = new Map();
   const refs = new Map();
   const entryCounts = new Map();
   const boardCounts = new Map();
 
-  function trackBoard(key, delta) {
+  function trackBoard(/** @type {any} */ key, /** @type {any} */ delta) {
     const boardId = boardIdFromSnapshotKey(key);
     if (!boardId) return;
     const localNext = (boardCounts.get(boardId) ?? 0) + delta;
@@ -28,20 +29,20 @@ export function createSnapshotCache({ limit = 96, revoke = url => URL.revokeObje
     else globalBoardSnapshots.set(boardId, next);
   }
 
-  function maybeRevoke(url) {
+  function maybeRevoke(/** @type {any} */ url) {
     if (!url) return;
     if ((entryCounts.get(url) ?? 0) === 0 && (refs.get(url) ?? 0) === 0) {
       revoke(url);
     }
   }
 
-  function addEntry(key, url) {
+  function addEntry(/** @type {any} */ key, /** @type {any} */ url) {
     entries.set(key, url);
     entryCounts.set(url, (entryCounts.get(url) ?? 0) + 1);
     trackBoard(key, 1);
   }
 
-  function removeEntry(key) {
+  function removeEntry(/** @type {any} */ key) {
     const url = entries.get(key);
     if (!url) return null;
     entries.delete(key);
@@ -53,7 +54,7 @@ export function createSnapshotCache({ limit = 96, revoke = url => URL.revokeObje
     return url;
   }
 
-  function prune(protectKey = null) {
+  function prune(/** @type {any} */ protectKey = null) {
     if (entries.size <= limit) return;
     for (const [key, url] of [...entries]) {
       if (entries.size <= limit) break;
@@ -68,20 +69,20 @@ export function createSnapshotCache({ limit = 96, revoke = url => URL.revokeObje
     get size() {
       return entries.size;
     },
-    hasBoard(boardId) {
+    hasBoard(/** @type {any} */ boardId) {
       return (boardCounts.get(boardId) ?? 0) > 0;
     },
-    peek(key) {
+    peek(/** @type {any} */ key) {
       return entries.get(key) ?? null;
     },
-    get(key) {
+    get(/** @type {any} */ key) {
       const url = entries.get(key);
       if (!url) return null;
       entries.delete(key);
       entries.set(key, url);
       return url;
     },
-    set(key, url) {
+    set(/** @type {any} */ key, /** @type {any} */ url) {
       const previous = entries.get(key);
       if (previous === url) {
         entries.delete(key);
@@ -92,10 +93,10 @@ export function createSnapshotCache({ limit = 96, revoke = url => URL.revokeObje
       addEntry(key, url);
       prune(key);
     },
-    delete(key) {
+    delete(/** @type {any} */ key) {
       return removeEntry(key) !== null;
     },
-    deleteByPrefix(prefix) {
+    deleteByPrefix(/** @type {any} */ prefix) {
       let deleted = false;
       for (const key of [...entries.keys()]) {
         if (key.startsWith(prefix)) {
@@ -105,11 +106,11 @@ export function createSnapshotCache({ limit = 96, revoke = url => URL.revokeObje
       }
       return deleted;
     },
-    retain(url) {
+    retain(/** @type {any} */ url) {
       if (!url) return;
       refs.set(url, (refs.get(url) ?? 0) + 1);
     },
-    release(url) {
+    release(/** @type {any} */ url) {
       if (!url) return;
       const count = refs.get(url) ?? 0;
       if (count <= 1) refs.delete(url);

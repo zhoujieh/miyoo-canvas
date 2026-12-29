@@ -1,16 +1,22 @@
+// @ts-check
 import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { Presence } from '../ui/motion';
-import { Button, Text } from '../ui/controls';
-import { StateView } from '../ui';
+import { Button as _Button, Text as _Text } from '../ui/controls';
+import { StateView as _StateView } from '../ui';
 import { openBoardInNewTab, resolveBoardOpenUrl } from './board-open-url.mjs';
 import { boardLoadDeadline, boardLoadLabels, boardSlowAfter } from './board-status.mjs';
 import { projectUrl } from '../canvas/project-path.mjs';
-import { SurfaceTreeOverlay } from '../review/surface-tree-overlay';
+import { SurfaceTreeOverlay as _SurfaceTreeOverlay } from '../review/surface-tree-overlay';
 import { NativeLiveContainer } from './native-live-container';
 import { getSurfaceDriver } from './surface-drivers.mjs';
 import './surface-chrome.css';
 
-export function sourceLabel(source) {
+const Button = /** @type {any} */ (_Button);
+const Text = /** @type {any} */ (_Text);
+const StateView = /** @type {any} */ (_StateView);
+const SurfaceTreeOverlay = /** @type {any} */ (_SurfaceTreeOverlay);
+
+export function sourceLabel(/** @type {any} */ source) {
   if (!source) return '';
   if (source.kind === 'url') return source.url ?? (source.service + ' · ' + source.path);
   if (source.kind === 'image') return source.src;
@@ -19,15 +25,15 @@ export function sourceLabel(source) {
   return source.reason;
 }
 
-export function imageUrl(value) {
+export function imageUrl(/** @type {any} */ value) {
   if (typeof value !== 'string' || !value) return null;
   if (/^https?:\/\//i.test(value)) return value;
-  const parts = value.replaceAll('\\', '/').split('/').filter(part => part !== '.');
-  if (parts[0] !== 'assets' || parts.length < 2 || parts.some(part => !part || part === '..')) return null;
+  const parts = value.replaceAll('\\', '/').split('/').filter((/** @type {any} */ part) => part !== '.');
+  if (parts[0] !== 'assets' || parts.length < 2 || parts.some((/** @type {any} */ part) => !part || part === '..')) return null;
   return projectUrl('/' + parts.map(encodeURIComponent).join('/'));
 }
 
-export function BoardContent({
+export function BoardContent(/** @type {any} */ {
   board,
   isPublicReview = false,
   selected = false,
@@ -94,7 +100,7 @@ export function BoardContent({
                 ? '小程序快照加载失败'
                 : (hasLiveConfig ? '小程序活页服务尚未就绪或未登记' : '尚未接入小程序运行容器或快照'),
             }}
-            onRetry={rawSrc ? () => { setBroken(false); setImgAttempt(value => value + 1); } : undefined}
+            onRetry={rawSrc ? () => { setBroken(false); setImgAttempt((/** @type {any} */ value) => value + 1); } : undefined}
           />
         )}
         {hasUiTree && (
@@ -120,16 +126,16 @@ export function BoardContent({
       boardTitle: board.title, boardId: board.id, filePath: isImage ? board.source.src : '',
       summary: isImage ? (url ? '图片资源加载失败' : '图片路径无效或不在项目素材目录中') : (board.source?.reason || '尚未配置有效的页面地址'),
     }}
-    onRetry={isImage ? () => { setBroken(false); setImgAttempt(value => value + 1); } : undefined} />;
+    onRetry={isImage ? () => { setBroken(false); setImgAttempt((/** @type {any} */ value) => value + 1); } : undefined} />;
 }
 
-export function PreviewOffline({ board, previewId, isPublicReview = false, onRetry }) {
+export function PreviewOffline(/** @type {any} */ { board, previewId, isPublicReview = false, onRetry }) {
   return <StateView isCompact kind="preview-offline" theme={board.theme} isPublicReview={isPublicReview}
     diagnostic={{ boardTitle: board.title, boardId: board.id, service: board.source?.service || '', route: board.source?.path || '', previewId, summary: '对应的分支预览已结束或未注册' }}
     onRetry={onRetry} />;
 }
 
-export function LoadStatus({ status, retry, board, source, loadError, bridges, isPublicReview = false, isOverlay = false }) {
+export function LoadStatus(/** @type {any} */ { status, retry, board, source, loadError, bridges, isPublicReview = false, isOverlay = false }) {
   const failed = status === 'failed';
   if (failed) {
     const isUpstreamDown = loadError?.kind === 'upstream-down';
@@ -158,22 +164,22 @@ export function LoadStatus({ status, retry, board, source, loadError, bridges, i
     role="status"
     aria-label={boardLoadLabels.loading}>
     <div aria-hidden="true" className="device-skeleton-stack">
-      {['100%', '82%', '54%'].map(width => <div key={width} className="device-skeleton-bar" style={{ width }} />)}
+      {['100%', '82%', '54%'].map((/** @type {any} */ width) => <div key={width} className="device-skeleton-bar" style={{ width }} />)}
     </div>
   </section>;
 }
 
-export function useLiveLoadStatus(active, attempt, onDeadline = null) {
+export function useLiveLoadStatus(/** @type {any} */ active, /** @type {any} */ attempt, /** @type {any} */ onDeadline = null) {
   const [status, setStatus] = useState('loading');
-  const [loadError, setLoadError] = useState(null);
-  const timers = useRef(null);
+  const [loadError, setLoadError] = useState(/** @type {any} */ (null));
+  const timers = useRef(/** @type {any} */ (null));
   const deadlineRef = useRef(onDeadline);
   deadlineRef.current = onDeadline;
   const stopTimers = useCallback(() => {
     timers.current?.forEach(clearTimeout);
     timers.current = null;
   }, []);
-  const liveStatus = useCallback((next, errorMeta = null) => {
+  const liveStatus = useCallback((/** @type {any} */ next, /** @type {any} */ errorMeta = null) => {
     if (next === 'loading' && timers.current) return;
     stopTimers();
     setStatus(next);
@@ -192,7 +198,7 @@ export function useLiveLoadStatus(active, attempt, onDeadline = null) {
   return [status, liveStatus, loadError];
 }
 
-export function PausedBoard({ board, onRefresh, isPublicReview = false }) {
+export function PausedBoard(/** @type {any} */ { board, onRefresh, isPublicReview = false }) {
   return <section className="pending-board" data-content-state="paused">
     <Text weight="semibold">{board.title}</Text>
     {sourceLabel(board.source) && <Text className="board-source" size="sm">{sourceLabel(board.source)}</Text>}
@@ -201,7 +207,7 @@ export function PausedBoard({ board, onRefresh, isPublicReview = false }) {
   </section>;
 }
 
-export function LayerCover({ ready, snapshot, failure, fallback, paused, board, source, loadError, bridges, isPublicReview, poster, title, loadStatus, showCover, retry, onPosterError }) {
+export function LayerCover(/** @type {any} */ { ready, snapshot, failure, fallback, paused, board, source, loadError, bridges, isPublicReview, poster, title, loadStatus, showCover, retry, onPosterError }) {
   return <>
     <Presence initial={false} show={!ready && !failure && Boolean(snapshot)} className="ui-board-content-cover" motion="content">
       {snapshot && <img className="board-image" data-content-state="snapshot" src={snapshot}

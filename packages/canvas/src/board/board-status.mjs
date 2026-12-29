@@ -1,3 +1,4 @@
+// @ts-check
 export const boardStatusLabels = {
   draft: '草稿',
   ready: '就绪',
@@ -20,7 +21,7 @@ export const boardLoadLabels = {
  * 本地与公网评审双模式均允许对已挂载的 live / warm / flushing 活页本地截屏；
  * 服务端无头截屏 /api/board-snapshot 仍由 resolveSnapshotFetchPlan 对公网模式严格禁行。
  */
-export function canCaptureLiveSnapshot({ display, flushing = false } = {}) {
+export function canCaptureLiveSnapshot(/** @type {any} */ { display, flushing = false } = {}) {
   return display === 'live' || display === 'warm' || Boolean(flushing);
 }
 
@@ -30,7 +31,7 @@ export function canCaptureLiveSnapshot({ display, flushing = false } = {}) {
  * - prefetch 预读态同样仅读缓存且不计超时；
  * - snapshot 态在无缓存且非历史已加载时才发起完整快照请求并启用 15s 超时。
  */
-export function resolveSnapshotFetchPlan({
+export function resolveSnapshotFetchPlan(/** @type {any} */ {
   display,
   effectiveLive = false,
   basePage = true,
@@ -78,7 +79,7 @@ export function resolveSnapshotFetchPlan({
  * 仅在实时态（display === 'live'）更新各层及最近一次的状态栏浅/深色调；
  * 进入 warm / deferred / snapshot 后严格锁定上次实时态采样结果，防止缩小时色调瞬闪。
  */
-export function resolveLockedStatusAppearance(display, activeLayerId, liveAppearance, cache) {
+export function resolveLockedStatusAppearance(/** @type {any} */ display, /** @type {any} */ activeLayerId, /** @type {any} */ liveAppearance, /** @type {any} */ cache) {
   const byLayer = cache.byLayer;
   if (display === 'live' && liveAppearance) {
     byLayer.set(activeLayerId, liveAppearance);
@@ -91,7 +92,7 @@ export function resolveLockedStatusAppearance(display, activeLayerId, liveAppear
 /**
  * 构建包含设备安全区与隐藏刘海偏好的快照缓存键版本串。
  */
-export function buildBoardSnapshotKey(boardId, {
+export function buildBoardSnapshotKey(/** @type {any} */ boardId, /** @type {any} */ {
   source,
   context,
   theme,
@@ -117,10 +118,10 @@ export function buildBoardSnapshotKey(boardId, {
   return boardId + '\0' + version;
 }
 
-export function previewBadge(board, previews = []) {
+export function previewBadge(/** @type {any} */ board, /** @type {any} */ previews = []) {
   const previewId = typeof board?.['x-preview'] === 'string' && board['x-preview'] ? board['x-preview'] : null;
   if (!previewId) return;
-  const preview = previews?.find(item =>
+  const preview = previews?.find((/** @type {any} */ item) =>
     item.previewId === previewId && (!board.source?.service || item.serviceId === board.source.service));
   if (!preview) {
     return {
@@ -148,11 +149,11 @@ export function previewBadge(board, previews = []) {
  * - 非默认场景身份显示身份名；
  * - 挂载模拟方案（或兼容旧 data.mode === 'mock'）显示「模拟」。
  */
-export function scenarioBadges(board, { identities = [], mocks = [] } = {}) {
+export function scenarioBadges(/** @type {any} */ board, /** @type {any} */ { identities = [], mocks = [] } = {}) {
   const badges = [];
   const identityId = typeof board?.data?.identity === 'string' && board.data.identity ? board.data.identity : null;
   if (identityId) {
-    const identity = (identities ?? []).find(item => item.id === identityId) ?? null;
+    const identity = (identities ?? []).find((/** @type {any} */ item) => item.id === identityId) ?? null;
     if (!identity?.isDefault) {
       const label = identity?.name || identityId;
       const credSuffix = identity ? (identity.configured ? '' : '（未配置本机凭据）') : '（未登记身份）';
@@ -168,7 +169,7 @@ export function scenarioBadges(board, { identities = [], mocks = [] } = {}) {
   const mockId = typeof board?.data?.mock === 'string' && board.data.mock ? board.data.mock : null;
   const legacyMock = !mockId && board?.data?.mode === 'mock';
   if (mockId || legacyMock) {
-    const mock = mockId ? ((mocks ?? []).find(item => item.id === mockId) ?? null) : null;
+    const mock = mockId ? ((mocks ?? []).find((/** @type {any} */ item) => item.id === mockId) ?? null) : null;
     const title = mockId
       ? (mock ? `模拟方案：${mock.name}` : `模拟方案缺失：${mockId}`)
       : '模拟模式';

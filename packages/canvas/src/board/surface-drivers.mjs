@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * 可插拔多端画面驱动注册表（`web | miniapp | native-app | image | placeholder`）
  * 与原生模拟器实时画面流热附着插槽（`registerLiveAttachDriver` / `getLiveAttachDriver`）。
@@ -84,7 +85,7 @@ seedDefaultSurfaceDrivers();
 /**
  * 注册或覆写指定端类型的画板渲染驱动。
  */
-export function registerSurfaceDriver(kind, driver) {
+export function registerSurfaceDriver(/** @type {any} */ kind, /** @type {any} */ driver) {
   const key = normalizeSurfaceKind(kind, '');
   if (!key) throw new TypeError(`无效的画板驱动类型: ${String(kind)}`);
   if (!driver || typeof driver !== 'object') throw new TypeError('画板驱动必须是对象');
@@ -97,7 +98,7 @@ export function registerSurfaceDriver(kind, driver) {
 /**
  * 读取指定端类型的画板驱动；未知类型安全回退到 `placeholder`。
  */
-export function getSurfaceDriver(kind) {
+export function getSurfaceDriver(/** @type {any} */ kind) {
   const key = normalizeSurfaceKind(kind, 'placeholder');
   return surfaceDrivers.get(key) ?? surfaceDrivers.get('placeholder');
 }
@@ -117,7 +118,7 @@ export function resetSurfaceDrivers() {
   liveAttachDrivers.clear();
 }
 
-function normalizeAttachKey(platformOrId) {
+function normalizeAttachKey(/** @type {any} */ platformOrId) {
   if (typeof platformOrId !== 'string') return '';
   const trimmed = platformOrId.trim().toLowerCase();
   if (!trimmed) return '';
@@ -129,7 +130,7 @@ function normalizeAttachKey(platformOrId) {
  * 注册原生模拟器/预览器实时画面流热附着驱动插槽。
  * 典型键：`ios`、`android`、`harmony`、`miniapp` 或具体 `service` 标识。
  */
-export function registerLiveAttachDriver(platformOrId, driver) {
+export function registerLiveAttachDriver(/** @type {any} */ platformOrId, /** @type {any} */ driver) {
   const key = normalizeAttachKey(platformOrId);
   if (!key) throw new TypeError(`无效的实时附着驱动标识: ${String(platformOrId)}`);
   if (!driver || typeof driver !== 'object') throw new TypeError('实时附着驱动必须是对象');
@@ -149,13 +150,13 @@ export function registerLiveAttachDriver(platformOrId, driver) {
 /**
  * 按平台、服务或驱动 ID 查找已注册的实时附着驱动。
  */
-export function getLiveAttachDriver(platformOrId) {
+export function getLiveAttachDriver(/** @type {any} */ platformOrId) {
   const key = normalizeAttachKey(platformOrId);
   if (!key) return null;
   return liveAttachDrivers.get(key) ?? null;
 }
 
-export function unregisterLiveAttachDriver(platformOrId) {
+export function unregisterLiveAttachDriver(/** @type {any} */ platformOrId) {
   const key = normalizeAttachKey(platformOrId);
   if (!key) return false;
   return liveAttachDrivers.delete(key);
@@ -175,7 +176,7 @@ export function listLiveAttachDrivers() {
 /**
  * 统一解析画板多端表面元数据与运行态上下文。
  */
-export function resolveBoardSurfaceContext(board, { device = undefined, service = null } = {}) {
+export function resolveBoardSurfaceContext(/** @type {any} */ board, /** @type {any} */ { device = undefined, service = null } = {}) {
   const runtime = resolveBoardRuntimeContext({ service, board, device });
   const surface = normalizeBoardSurface(board ?? {}, { viewport: runtime.viewport });
   return {
@@ -189,7 +190,7 @@ export function resolveBoardSurfaceContext(board, { device = undefined, service 
 /**
  * 解析画板当前命中的画面驱动及可选的实时附着插槽。
  */
-export function resolveBoardSurfaceDriver(board, source = null) {
+export function resolveBoardSurfaceDriver(/** @type {any} */ board, /** @type {any} */ source = null) {
   const rawKind = board?.source?.kind ?? (source ? 'url' : 'placeholder');
   const kind = normalizeSurfaceKind(rawKind, 'placeholder');
   const driver = getSurfaceDriver(kind);
@@ -221,7 +222,7 @@ export function resolveBoardSurfaceDriver(board, source = null) {
 /**
  * 推导小程序画板右上角胶囊安全禁区矩形及与 `uiTree` 的碰撞告警详情。
  */
-export function resolveMiniappCapsuleState(board, { viewport = null, device = undefined, service = null } = {}) {
+export function resolveMiniappCapsuleState(/** @type {any} */ board, /** @type {any} */ { viewport = null, device = undefined, service = null } = {}) {
   const surface = normalizeBoardSurface(board ?? {});
   if (surface.kind !== 'miniapp') {
     return { enabled: false, rect: null, collisions: [], hasCollision: false, collisionCount: 0, viewport: null };

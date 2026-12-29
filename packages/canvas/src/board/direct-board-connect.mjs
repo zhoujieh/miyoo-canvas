@@ -1,3 +1,4 @@
+// @ts-check
 import { isLiveWebLikeSource } from '@miyoo/schema/surface-model';
 import { projectUrl, readPageToken } from '../canvas/project-path.mjs';
 
@@ -9,13 +10,13 @@ const RESUME_MAX_AGE_MS = 15_000;
 export const LOOPBACK_CONNECT_TEXT = '本机直连画板未接入画布代理，无法编辑元素属性';
 export const EXTERNAL_DIRECT_TEXT = '外部直连页面未接入画布代理，无法编辑元素属性';
 
-export function formatLoopbackConnectText(origin) {
+export function formatLoopbackConnectText(/** @type {any} */ origin) {
   return typeof origin === 'string' && origin
     ? `本机直连画板（${origin}）未接入画布代理，无法编辑元素属性`
     : LOOPBACK_CONNECT_TEXT;
 }
 
-export function parseDirectLoopbackHttpUrl(raw) {
+export function parseDirectLoopbackHttpUrl(/** @type {any} */ raw) {
   if (typeof raw !== 'string' || !raw || UNSAFE_URL_CHARS.test(raw)) return null;
   if (!/^http:\/\//i.test(raw)) return null;
   const rest = raw.slice(7);
@@ -35,14 +36,14 @@ export function parseDirectLoopbackHttpUrl(raw) {
   return parsed;
 }
 
-function lookupService(services, serviceId) {
+function lookupService(/** @type {any} */ services, /** @type {any} */ serviceId) {
   if (!serviceId || !services) return null;
   if (typeof services.get === 'function') return services.get(serviceId) ?? null;
-  if (Array.isArray(services)) return services.find(item => item?.id === serviceId) ?? null;
+  if (Array.isArray(services)) return services.find((/** @type {any} */ item) => item?.id === serviceId) ?? null;
   return null;
 }
 
-export function classifyUnbridgedDirectBoard(board, services) {
+export function classifyUnbridgedDirectBoard(/** @type {any} */ board, /** @type {any} */ services) {
   const source = board?.source;
   if (!isLiveWebLikeSource(source)) return null;
 
@@ -79,7 +80,7 @@ export function classifyUnbridgedDirectBoard(board, services) {
   return null;
 }
 
-export function buildDirectConnectPrompt(board, services, trigger = 'edit') {
+export function buildDirectConnectPrompt(/** @type {any} */ board, /** @type {any} */ services, trigger = 'edit') {
   const info = classifyUnbridgedDirectBoard(board, services);
   if (!info) return null;
   return {
@@ -91,7 +92,7 @@ export function buildDirectConnectPrompt(board, services, trigger = 'edit') {
   };
 }
 
-export function directPromptToToast(prompt, { onConnect, onClose } = {}) {
+export function directPromptToToast(/** @type {any} */ prompt, /** @type {any} */ { onConnect, onClose } = {}) {
   if (!prompt) return null;
   if (prompt.kind === 'loopback') {
     return {
@@ -112,7 +113,7 @@ export function directPromptToToast(prompt, { onConnect, onClose } = {}) {
   };
 }
 
-export async function connectBoardProxy({
+export async function connectBoardProxy(/** @type {any} */ {
   boardId,
   origin,
   fetchImpl = fetch,
@@ -126,7 +127,7 @@ export async function connectBoardProxy({
     },
     body: JSON.stringify({ origin }),
   });
-  const payload = await response.json().catch(() => ({}));
+  const payload = await response.json().then((/** @type {any} */ v) => v, () => ({}));
   return {
     ...payload,
     ok: response.ok && payload.ok !== false,
@@ -134,11 +135,11 @@ export async function connectBoardProxy({
   };
 }
 
-function resumeStorageKey(scope) {
+function resumeStorageKey(/** @type {any} */ scope) {
   return 'miyoo-connect-proxy-resume:' + (scope || 'default');
 }
 
-export function saveConnectProxyResume(storageObj, scope, { boardId, mode = 'edit', now = Date.now() } = {}) {
+export function saveConnectProxyResume(/** @type {any} */ storageObj, /** @type {any} */ scope, /** @type {any} */ { boardId, mode = 'edit', now = Date.now() } = {}) {
   if (!storageObj || !boardId) return false;
   try {
     storageObj.setItem(resumeStorageKey(scope), JSON.stringify({ boardId, mode, timestamp: now }));
@@ -148,7 +149,7 @@ export function saveConnectProxyResume(storageObj, scope, { boardId, mode = 'edi
   }
 }
 
-export function consumeConnectProxyResume(storageObj, scope, now = Date.now()) {
+export function consumeConnectProxyResume(/** @type {any} */ storageObj, /** @type {any} */ scope, /** @type {any} */ now = Date.now()) {
   if (!storageObj) return null;
   const key = resumeStorageKey(scope);
   try {

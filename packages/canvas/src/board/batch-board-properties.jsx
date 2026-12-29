@@ -1,8 +1,9 @@
+// @ts-check
 import React, { useState } from 'react';
-import { IconButton, VStack } from '../ui/controls';
-import { Field } from '../ui';
-import { Glyph } from '../ui/icons';
-import { InspectorSection, stepNumericValue } from '../inspector/canvas-inspector-controls';
+import { IconButton as _IconButton, VStack } from '../ui/controls';
+import { Field as _Field } from '../ui';
+import { Glyph as _Glyph } from '../ui/icons';
+import { InspectorSection as _InspectorSection, stepNumericValue } from '../inspector/canvas-inspector-controls';
 import { usePanelState } from '../ui/use-panel-state';
 import {
   alignBoards,
@@ -17,9 +18,14 @@ import { DeviceSelector } from './device-selector';
 import { deviceValue } from './board-properties';
 import { sameJson as same } from '../canvas/shared-utils.mjs';
 
+const IconButton = /** @type {any} */ (_IconButton);
+const Field = /** @type {any} */ (_Field);
+const Glyph = /** @type {any} */ (_Glyph);
+const InspectorSection = /** @type {any} */ (_InspectorSection);
+
 const batchGroups = ['排列', '设备'];
-const allEqual = list => list.length > 0 && list.every(value => value === list[0]);
-const allEqualJson = list => list.length > 0 && list.every(value => same(value, list[0]));
+const allEqual = (/** @type {any} */ list) => list.length > 0 && list.every((/** @type {any} */ value) => value === list[0]);
+const allEqualJson = (/** @type {any} */ list) => list.length > 0 && list.every((/** @type {any} */ value) => same(value, list[0]));
 
 const arrangeActions = [
   { id: 'left', kind: 'align', label: '左对齐', icon: 'AlignStartVertical' },
@@ -32,7 +38,7 @@ const arrangeActions = [
   { id: 'vertical', kind: 'distribute', label: '垂直等距分布', icon: 'AlignVerticalSpaceBetween', minCount: 3 },
 ];
 
-export function BatchBoardProperties({
+export function BatchBoardProperties(/** @type {any} */ {
   data,
   selectedIds,
   boards,
@@ -40,34 +46,34 @@ export function BatchBoardProperties({
   boardMoves,
   canMoveBoards,
 }) {
-  const [expanded, setExpanded] = usePanelState('miyoo-batch-board-groups', batchGroups);
-  const [sizeDraft, setSizeDraft] = useState(null);
-  const [gapDraft, setGapDraft] = useState(null);
+  const [expanded, setExpanded] = /** @type {[string[], (next: any) => void]} */ (usePanelState('miyoo-batch-board-groups', batchGroups));
+  const [sizeDraft, setSizeDraft] = useState(/** @type {any} */ (null));
+  const [gapDraft, setGapDraft] = useState(/** @type {any} */ (null));
 
-  const selectedBoards = selectedIds.map(id => boards.get(id)).filter(Boolean);
-  const sceneById = new Map((data.canvas?.scenes ?? []).map(scene => [scene.id, scene]));
+  const selectedBoards = selectedIds.map((/** @type {any} */ id) => boards.get(id)).filter(Boolean);
+  const sceneById = new Map((data.canvas?.scenes ?? []).map((/** @type {any} */ scene) => [scene.id, scene]));
   const selectedPairs = selectedBoards
-    .map(board => ({ board, scene: sceneById.get(board.id) }))
-    .filter(pair => Boolean(pair.scene));
+    .map((/** @type {any} */ board) => ({ board, scene: sceneById.get(board.id) }))
+    .filter((/** @type {any} */ pair) => Boolean(pair.scene));
 
   if (selectedPairs.length < 2) return null;
 
   const defaultDevice = data.canvas?.defaults?.device ?? 'phone';
-  const categories = selectedPairs.map(({ scene }) => deviceSelectorCategory(scene.device ?? defaultDevice, data.devices));
+  const categories = selectedPairs.map((/** @type {any} */ { scene }) => deviceSelectorCategory(scene.device ?? defaultDevice, data.devices));
   const sharedCategory = sizeDraft ? 'custom' : (allEqual(categories) ? categories[0] : '');
-  const resolvedDevices = selectedPairs.map(({ scene }) => scene.device ?? defaultDevice);
+  const resolvedDevices = selectedPairs.map((/** @type {any} */ { scene }) => scene.device ?? defaultDevice);
   const sharedDevice = allEqualJson(resolvedDevices) ? resolvedDevices[0] : null;
-  const followingDefault = selectedPairs.every(({ scene }) => !scene.device && !scene.context?.orientation);
-  const orientations = selectedPairs.map(({ board }) => board.device.orientation);
+  const followingDefault = selectedPairs.every((/** @type {any} */ { scene }) => !scene.device && !scene.context?.orientation);
+  const orientations = selectedPairs.map((/** @type {any} */ { board }) => board.device.orientation);
   const sharedOrientation = allEqual(orientations) ? orientations[0] : 'portrait';
-  const allPc = selectedPairs.every(({ board }) => board.device.isPc);
-  const orientationLocked = selectedPairs.every(({ board }) => board.device.orientationLocked);
+  const allPc = selectedPairs.every((/** @type {any} */ { board }) => board.device.isPc);
+  const orientationLocked = selectedPairs.every((/** @type {any} */ { board }) => board.device.orientationLocked);
 
-  const widths = selectedPairs.map(({ board }) => Math.round(board.w));
-  const heights = selectedPairs.map(({ board }) => Math.round(board.h));
+  const widths = selectedPairs.map((/** @type {any} */ { board }) => Math.round(board.w));
+  const heights = selectedPairs.map((/** @type {any} */ { board }) => Math.round(board.h));
   const sharedWidth = allEqual(widths) ? String(widths[0]) : '';
   const sharedHeight = allEqual(heights) ? String(heights[0]) : '';
-  const resolvedRadii = selectedPairs.map(({ scene }) => {
+  const resolvedRadii = selectedPairs.map((/** @type {any} */ { scene }) => {
     const raw = scene.radius ?? (typeof scene.device === 'object' ? scene.device?.radius : undefined);
     return Number.isFinite(raw) ? raw : null;
   });
@@ -77,7 +83,7 @@ export function BatchBoardProperties({
   const heightValue = sizeDraft ? sizeDraft.h : sharedHeight;
   const count = selectedPairs.length;
 
-  const movingBoards = selectedPairs.map(pair => pair.board);
+  const movingBoards = selectedPairs.map((/** @type {any} */ pair) => pair.board);
   const spacing = boardSpacing(movingBoards);
   const spacingIds = selectedIds.join(',');
   const activeGapDraft = gapDraft && gapDraft.ids === spacingIds ? gapDraft : null;
@@ -87,17 +93,17 @@ export function BatchBoardProperties({
     spacing.kind !== 'row' && { axis: 'vertical', label: '垂直间距', icon: 'AlignVerticalSpaceBetween' },
   ].filter(Boolean);
 
-  const section = (title, content) => (
+  const section = (/** @type {any} */ title, /** @type {any} */ content) => (
     <InspectorSection
       title={title}
       expanded={expanded.includes(title)}
-      onToggle={() => setExpanded(expanded.includes(title) ? expanded.filter(group => group !== title) : [...expanded, title])}
+      onToggle={() => setExpanded(expanded.includes(title) ? expanded.filter((/** @type {any} */ group) => group !== title) : [...expanded, title])}
     >
       {content}
     </InspectorSection>
   );
 
-  async function commitArrangedPositions(moving, previousById, nextPositions) {
+  async function commitArrangedPositions(/** @type {any} */ moving, /** @type {any} */ previousById, /** @type {any} */ nextPositions) {
     const arrangedItems = planArrangedNodesWithSectionExpand({
       data,
       model: { boards },
@@ -113,11 +119,11 @@ export function BatchBoardProperties({
     await boardMoves.moveBatch(moving, previousById, nextPositions, boardMoves.etag);
   }
 
-  async function handleArrange(action) {
+  async function handleArrange(/** @type {any} */ action) {
     if (!canMoveBoards) return;
     if (action.minCount && count < action.minCount) return;
-    const movingBoards = selectedPairs.map(pair => pair.board);
-    const previousById = Object.fromEntries(movingBoards.map(board => [board.id, boardMoves.position(board.id)]));
+    const movingBoards = selectedPairs.map((/** @type {any} */ pair) => pair.board);
+    const previousById = Object.fromEntries(movingBoards.map((/** @type {any} */ board) => [board.id, boardMoves.position(board.id)]));
     const allBoards = [...boards.values()];
     const raw = action.kind === 'align'
       ? alignBoards(movingBoards, action.id)
@@ -128,27 +134,27 @@ export function BatchBoardProperties({
     await commitArrangedPositions(movingBoards, previousById, nextPositions);
   }
 
-  function gapDisplay(axis) {
+  function gapDisplay(/** @type {any} */ axis) {
     if (activeGapDraft?.axis === axis) return activeGapDraft.text;
-    const current = spacing[axis];
+    const current = /** @type {Record<string, any>} */ (spacing)[axis];
     return current && !current.mixed ? String(current.value) : '';
   }
 
-  async function spaceAlong(axis, gap) {
+  async function spaceAlong(/** @type {any} */ axis, /** @type {any} */ gap) {
     if (gapDisabled) return;
-    const previousById = Object.fromEntries(movingBoards.map(board => [board.id, boardMoves.position(board.id)]));
+    const previousById = Object.fromEntries(movingBoards.map((/** @type {any} */ board) => [board.id, boardMoves.position(board.id)]));
     const positions = spaceBoards(movingBoards, { [axis]: gap });
     await commitArrangedPositions(movingBoards, previousById, positions);
   }
 
-  async function commitGap(axis, text) {
+  async function commitGap(/** @type {any} */ axis, /** @type {any} */ text) {
     setGapDraft(null);
     const trimmed = text.trim();
     if (!/^\d+$/.test(trimmed)) return;
     await spaceAlong(axis, Number(trimmed));
   }
 
-  function onGapKeyDown(event, axis) {
+  function onGapKeyDown(/** @type {any} */ event, /** @type {any} */ axis) {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === 'Enter') {
       event.preventDefault();
@@ -159,15 +165,15 @@ export function BatchBoardProperties({
     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
     event.preventDefault();
     const typed = Number(event.currentTarget.value);
-    const current = spacing[axis];
+    const current = /** @type {Record<string, any>} */ (spacing)[axis];
     const base = event.currentTarget.value.trim() !== '' && Number.isFinite(typed)
       ? typed
       : (current?.value ?? 0);
     setGapDraft(null);
-    void spaceAlong(axis, stepNumericValue(Math.round(base), event.key === 'ArrowUp' ? 1 : -1, { shift: event.shiftKey, min: 0 }));
+    void spaceAlong(axis, /** @type {any} */ (stepNumericValue)(Math.round(base), event.key === 'ArrowUp' ? 1 : -1, { shift: event.shiftKey, min: 0 }));
   }
 
-  function onGapBlur(event, axis) {
+  function onGapBlur(/** @type {any} */ event, /** @type {any} */ axis) {
     const text = event.currentTarget.value;
     if (activeGapDraft?.axis !== axis || text.trim() === gapDisplay(axis).trim()) {
       setGapDraft(null);
@@ -176,18 +182,19 @@ export function BatchBoardProperties({
     void commitGap(axis, text);
   }
 
-  async function commitUpdates(updates) {
+  async function commitUpdates(/** @type {any} */ updates) {
     if (!updates.length) return;
     const result = await history.saveBatch(updates);
     setSizeDraft(null);
     if (!result?.ok) history.report(result);
   }
 
-  async function selectCategory(nextCategory) {
+  async function selectCategory(/** @type {any} */ nextCategory) {
     setSizeDraft(null);
     if (nextCategory === sharedCategory) return;
     if (nextCategory === 'custom') {
-      const updates = selectedPairs.map(({ board, scene }) => {
+      const updates = selectedPairs.map((/** @type {any} */ { board, scene }) => {
+        /** @type {Record<string, any>} */
         const changes = { device: { w: Math.round(board.w), h: Math.round(board.h) } };
         if (scene.context?.orientation) changes.context = { orientation: null };
         return { scene: scene.id, changes };
@@ -196,8 +203,9 @@ export function BatchBoardProperties({
       return;
     }
     const nextDevice = defaultDeviceForCategory(nextCategory);
-    const updates = selectedPairs.map(({ scene }) => {
+    const updates = selectedPairs.map((/** @type {any} */ { scene }) => {
       const prevBaseCategory = categoryForDevice(scene.device ?? defaultDevice, data.devices);
+      /** @type {Record<string, any>} */
       const changes = { device: nextDevice };
       if (prevBaseCategory === 'pc' && nextCategory !== 'pc' && scene.context?.orientation) {
         changes.context = { orientation: null };
@@ -207,13 +215,13 @@ export function BatchBoardProperties({
     await commitUpdates(updates);
   }
 
-  async function selectDevice(nextDevice) {
+  async function selectDevice(/** @type {any} */ nextDevice) {
     setSizeDraft(null);
-    const updates = selectedPairs.map(({ scene }) => ({ scene: scene.id, changes: { device: nextDevice } }));
+    const updates = selectedPairs.map((/** @type {any} */ { scene }) => ({ scene: scene.id, changes: { device: nextDevice } }));
     await commitUpdates(updates);
   }
 
-  async function saveOrientation(nextOrientation) {
+  async function saveOrientation(/** @type {any} */ nextOrientation) {
     const updates = [];
     for (const { board, scene } of selectedPairs) {
       if (board.device.isPc || board.device.orientationLocked) continue;
@@ -235,8 +243,9 @@ export function BatchBoardProperties({
     await commitUpdates(updates);
   }
 
-  async function saveRadius(nextRadius) {
-    const updates = selectedPairs.map(({ scene }) => {
+  async function saveRadius(/** @type {any} */ nextRadius) {
+    const updates = selectedPairs.map((/** @type {any} */ { scene }) => {
+      /** @type {Record<string, any>} */
       const changes = { radius: nextRadius };
       if (nextRadius === null && typeof scene.device === 'object' && Object.hasOwn(scene.device, 'radius')) {
         changes.device = { ...scene.device, radius: null };
@@ -249,8 +258,8 @@ export function BatchBoardProperties({
   async function followDefault() {
     setSizeDraft(null);
     const updates = selectedPairs
-      .filter(({ scene }) => Boolean(scene.device || scene.context?.orientation))
-      .map(({ scene }) => ({
+      .filter((/** @type {any} */ { scene }) => Boolean(scene.device || scene.context?.orientation))
+      .map((/** @type {any} */ { scene }) => ({
         scene: scene.id,
         changes: {
           device: null,
@@ -260,15 +269,15 @@ export function BatchBoardProperties({
     await commitUpdates(updates);
   }
 
-  function updateDraft(patch) {
-    setSizeDraft(old => ({
+  function updateDraft(/** @type {any} */ patch) {
+    setSizeDraft((/** @type {any} */ old) => ({
       w: old ? old.w : sharedWidth,
       h: old ? old.h : sharedHeight,
       ...patch,
     }));
   }
 
-  function stepDimension(event, currentText, fallback, apply) {
+  function stepDimension(/** @type {any} */ event, /** @type {any} */ currentText, /** @type {any} */ fallback, /** @type {any} */ apply) {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === 'Enter') {
       event.preventDefault();
@@ -288,10 +297,10 @@ export function BatchBoardProperties({
       ? typed
       : (currentText !== '' && Number.isFinite(Number(currentText)) ? Number(currentText) : fallback);
     if (!Number.isFinite(base)) return;
-    apply(String(stepNumericValue(base, event.key === 'ArrowUp' ? 1 : -1, { shift: event.shiftKey, min: 1, max: 4096 })));
+    apply(String(/** @type {any} */ (stepNumericValue)(base, event.key === 'ArrowUp' ? 1 : -1, { shift: event.shiftKey, min: 1, max: 4096 })));
   }
 
-  async function commitSize(event) {
+  async function commitSize(/** @type {any} */ event = undefined) {
     event?.preventDefault();
     if (!sizeDraft || history.pending) return;
     const rawW = sizeDraft.w.trim();
@@ -301,10 +310,11 @@ export function BatchBoardProperties({
       return;
     }
     try {
-      const updates = selectedPairs.map(({ board, scene }) => {
+      const updates = selectedPairs.map((/** @type {any} */ { board, scene }) => {
         const wText = rawW || String(Math.round(board.w));
         const hText = rawH || String(Math.round(board.h));
         const parsed = deviceValue(`${wText} × ${hText}`);
+        /** @type {Record<string, any>} */
         const changes = { device: parsed };
         if (scene.context?.orientation) changes.context = { orientation: null };
         return { scene: scene.id, changes };
@@ -319,7 +329,7 @@ export function BatchBoardProperties({
     <VStack gap={0} className="inspector-fields ui-board-properties" data-batch-board-panel="">
       {section('排列', (
         <div className="ui-board-align-grid ui-panel-grid-span-2" role="group" aria-label="对齐与分布">
-          {arrangeActions.map(action => (
+          {arrangeActions.map((/** @type {any} */ action) => (
             <IconButton
               key={action.id}
               size="sm"
@@ -335,20 +345,20 @@ export function BatchBoardProperties({
           ))}
           {gapAxes.length > 0 && (
             <div className="ui-board-dimensions ui-panel-grid-row" data-batch-spacing={spacing.kind}>
-              {gapAxes.map(({ axis, label, icon }) => (
+              {gapAxes.map((/** @type {any} */ { axis, label, icon }) => (
                 <Field key={axis} icon={<Glyph name={icon} size={14} />} aria-label={label} inputMode="numeric"
                   data-batch-gap={axis} value={gapDisplay(axis)}
-                  placeholder={spacing[axis]?.mixed ? '混合' : undefined}
+                  placeholder={/** @type {Record<string, any>} */ (spacing)[axis]?.mixed ? '混合' : undefined}
                   disabled={gapDisabled}
-                  onChange={event => setGapDraft({ axis, text: event.target.value, ids: spacingIds })}
-                  onKeyDown={event => onGapKeyDown(event, axis)}
-                  onBlur={event => onGapBlur(event, axis)} />
+                  onChange={(/** @type {any} */ event) => setGapDraft({ axis, text: event.target.value, ids: spacingIds })}
+                  onKeyDown={(/** @type {any} */ event) => onGapKeyDown(event, axis)}
+                  onBlur={(/** @type {any} */ event) => onGapBlur(event, axis)} />
               ))}
             </div>
           )}
         </div>
       ))}
-      <form onSubmit={commitSize} onKeyDown={event => {
+      <form onSubmit={commitSize} onKeyDown={(/** @type {any} */ event) => {
         if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault();
       }}>
         <VStack gap={1}>
@@ -372,17 +382,17 @@ export function BatchBoardProperties({
               canSetAsDefault={false}
               disabled={history.pending}
               readOnly={history.pending}
-              onCategory={next => { void selectCategory(next); }}
-              onSelect={next => { void selectDevice(next); }}
-              onOrientation={next => { void saveOrientation(next); }}
-              onRadiusSelect={next => { void saveRadius(next); }}
+              onCategory={(/** @type {any} */ next) => { void selectCategory(next); }}
+              onSelect={(/** @type {any} */ next) => { void selectDevice(next); }}
+              onOrientation={(/** @type {any} */ next) => { void saveOrientation(next); }}
+              onRadiusSelect={(/** @type {any} */ next) => { void saveRadius(next); }}
               onFollowDefault={() => { void followDefault(); }}
-              onWidthChange={event => updateDraft({ w: event.target.value })}
-              onHeightChange={event => updateDraft({ h: event.target.value })}
+              onWidthChange={(/** @type {any} */ event) => updateDraft({ w: event.target.value })}
+              onHeightChange={(/** @type {any} */ event) => updateDraft({ h: event.target.value })}
               onWidthBlur={() => { if (sizeDraft) void commitSize(); }}
               onHeightBlur={() => { if (sizeDraft) void commitSize(); }}
-              onWidthKeyDown={event => stepDimension(event, widthValue, widths[0], next => updateDraft({ w: next }))}
-              onHeightKeyDown={event => stepDimension(event, heightValue, heights[0], next => updateDraft({ h: next }))}
+              onWidthKeyDown={(/** @type {any} */ event) => stepDimension(event, widthValue, widths[0], (/** @type {any} */ next) => updateDraft({ w: next }))}
+              onHeightKeyDown={(/** @type {any} */ event) => stepDimension(event, heightValue, heights[0], (/** @type {any} */ next) => updateDraft({ h: next }))}
             />
           ))}
         </VStack>
