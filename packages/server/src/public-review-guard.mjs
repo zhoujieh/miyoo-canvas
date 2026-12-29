@@ -17,7 +17,6 @@ export const LOCAL_CAPABILITIES = Object.freeze([
   'agent:collaborate',
   'changes:manage',
   'scenarios:manage',
-  'docs:browser',
 ]);
 
 export const PUBLIC_VIEWER_CAPABILITIES = Object.freeze([

@@ -170,10 +170,6 @@ html[data-input-modality="keyboard"] :is(.ui-button, .ui-icon-button)[data-varia
   background-color: var(--fill-hover);
   color: var(--colors-text-disabled);
 }
-.docs-browser-url-field .ui-input {
-  min-block-size: calc(30px * var(--ui-font-scale, 1));
-  block-size: calc(30px * var(--ui-font-scale, 1));
-}
 .canvas-inspector-field :is(.ui-input, .ui-input input, .ui-input textarea, .ui-input [role="combobox"]) {
   color: var(--colors-text);
   font: var(--typography-body);

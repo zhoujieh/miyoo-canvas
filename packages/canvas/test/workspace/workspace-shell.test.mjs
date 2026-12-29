@@ -20,9 +20,9 @@ import { visibleViewport } from '../../src/workspace/viewport-insets.mjs';
 test('4 个声明式扩展挂载口：新建菜单、左栏 topSlot、右栏多标签面板与底部左右优先级状态槽（#244）', () => {
   const newMenu = createNewMenuRegistry();
   newMenu.register({ id: 'scene', section: 'primary', label: '新建场景', order: 1 });
-  newMenu.register({ id: 'browser', section: 'pane', label: '内置浏览器', paneKind: 'browser', order: 2 });
+  newMenu.register({ id: 'component-library', section: 'pane', label: '组件库', paneKind: 'component-library', order: 2 });
   assert.deepEqual(newMenu.primaryItems().map(i => i.id), ['scene']);
-  assert.deepEqual(newMenu.paneItems().map(i => i.id), ['browser']);
+  assert.deepEqual(newMenu.paneItems().map(i => i.id), ['component-library']);
   assert.throws(() => newMenu.register({ id: 'scene', label: '重复' }), /重复/);
 
   const topSlot = createLeftTopSlotRegistry();
