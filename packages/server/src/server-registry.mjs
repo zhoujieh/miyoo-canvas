@@ -381,7 +381,7 @@ export function createProjectRegistryManager({
         disposeQuietly(() => cssCache.clear(), logServerCleanupError('清理 CSS 缓存失败'));
         disposeQuietly(() => reloadEpochs.clear(), logServerCleanupError('清理重载周期记录失败'));
         disposeQuietly(() => wsRegistry.disconnectProject(meta.slug), logServerCleanupError('断开项目 WebSocket 失败'));
-        disposeQuietly(() => closeLedger({ projectDir: meta.projectDir, profileDir: resolveEffectiveProfileDir(meta) }), logServerCleanupError('关闭 SQLite 账本失败'));
+        disposeQuietly(() => closeLedger({ projectDir: meta.projectDir, profileDir: resolveEffectiveProfileDir(meta) ?? (!network.isPublicReview && meta?.projectId ? profileDirFor(meta.projectId, capturedMiyooHome) : null) }), logServerCleanupError('关闭 SQLite 账本失败'));
         await disposeQuietly(() => snapshots.close(), logServerCleanupError('关闭快照缓存失败'));
       },
     };
