@@ -301,11 +301,85 @@ export async function stopRunningServer({ origin, lock, port: explicitPort, miyo
 
   if (!(await fetchServerStatus(targetOrigin))) {
     if (await lockFileExists(port, miyooHomeDir)) {
-      await unlinkQuietly(lockFilePath(port, miyooHomeDir), '清理失效画布服务锁失败');
+      const latestLock = await readServerLock(port, miyooHomeDir);
+      const lockOwner = latestLock ?? currentLock;
+      if (lockOwner?.pid && pidAlive(lockOwner.pid) && await isCanvasServerPid(lockOwner.pid)) {
+        console.error(`[miyoo-control] 拒绝清理存活画布服务锁: lockPid=${lockOwner.pid}, port=${port}, 依据=进程存活且为画布服务`);
+      } else {
+        await unlinkQuietly(lockFilePath(port, miyooHomeDir), '清理失效画布服务锁失败');
+      }
     }
   }
 
   return !(await fetchServerStatus(targetOrigin)) && !(await lockFileExists(port, miyooHomeDir));
+}
+
+/**
+ * @param {string} projectDir
+ * @param {string | undefined} miyooHomeDir
+ * @returns {Promise<string | undefined>}
+ */
+async function findRecentSlugForProject(projectDir, miyooHomeDir) {
+  const existingRecent = await readRecentProjects({ miyooHomeDir }).catch(() => ({ projects: [] }));
+  for (const item of existingRecent.projects) {
+    if (await samePath(item.projectDir, projectDir)) return item.slug ?? undefined;
+  }
+  return undefined;
+}
+
+/**
+ * 仅在服务端确认登记/启动成功后再写入 recent-projects.json，防止半提交。
+ * @param {any} opts
+ */
+async function recordRecentProjectQuietly({ trackRecent, projectDir, profileDir, slug, title, miyooHomeDir, pluginRoot }) {
+  if (!trackRecent || !(await hasValidCanvasProject(projectDir))) {
+    return { recordedEntry: null, registryWarning: null };
+  }
+  try {
+    const entry = await recordRecentProject({
+      projectDir,
+      profileDir: profileDir ?? null,
+      slug,
+      title,
+      miyooHomeDir,
+      pluginRoot,
+    });
+    return { recordedEntry: entry, registryWarning: null };
+  } catch (error) {
+    if (/** @type {NodeJS.ErrnoException} */ (error)?.code === 'SLUG_CONFLICT') throw error;
+    const warning = redactHeadersAndSecrets(formatErrorMessage(error));
+    console.error(`[miyoo-control] 写入项目登记表失败，已降级为仅内存登记: ${warning}`);
+    return { recordedEntry: null, registryWarning: warning };
+  }
+}
+
+/** @param {any} opts */
+async function registerProjectOnRunningServer({ origin, port, miyooHomeDir, lock, projectDir, profileDir, slug, title }) {
+  /** @param {any} activeLock */
+  const sendRegister = activeLock => localRequest(origin, '/api/projects/register', {
+    method: 'POST',
+    headers: activeLock?.token ? { 'X-Miyoo-Control-Token': String(activeLock.token) } : {},
+    body: { projectDir, profileDir: profileDir ?? null, slug, title },
+    timeoutMs: 2500,
+  });
+  let regRes = await sendRegister(lock);
+  if (regRes?.status === 403) {
+    const healedLock = await readServerLock(port, miyooHomeDir);
+    if (healedLock?.token && healedLock.token !== lock?.token) {
+      regRes = await sendRegister(healedLock);
+    }
+  }
+  if (regRes?.status === 403) {
+    console.error(`[miyoo-control] 向端口 ${port} 登记项目遇到不可自愈的 403，改走平滑重启恢复`);
+    return null;
+  }
+  if (!regRes || !regRes.status || regRes.status < 200 || regRes.status >= 300 || !regRes.json?.ok) {
+    const reason = regRes?.json?.message || (regRes ? `HTTP ${regRes.status}` : '服务无响应');
+    const err = /** @type {Error & { code?: string }} */ (new Error(`向画布服务登记项目失败：${reason}`));
+    if (regRes?.json?.code) err.code = String(regRes.json.code);
+    throw err;
+  }
+  return regRes.json.project;
 }
 
 /** @param {{ projectDir: string, profileDir?: string | null, slug?: string, title?: string, port: number, serverScript?: string, canvasDist?: string, expectedVersion?: string, extraEnv?: Record<string, string | undefined>, trackRecent?: boolean, pluginRoot?: string }} options */
@@ -324,24 +398,10 @@ export async function ensureProjectServer({
 }) {
   const origin = canvasOriginFor(port);
   const miyooHomeDir = extraEnv.MIYOO_HOME ? path.resolve(extraEnv.MIYOO_HOME) : undefined;
-  let recordedEntry = null;
-  let registryWarning = null;
-  if (trackRecent && await hasValidCanvasProject(projectDir)) {
-    try {
-      recordedEntry = await recordRecentProject({
-        projectDir,
-        profileDir: profileDir ?? null,
-        slug,
-        title,
-        miyooHomeDir,
-        pluginRoot,
-      });
-    } catch (error) {
-      if (/** @type {NodeJS.ErrnoException} */ (error)?.code === 'SLUG_CONFLICT') throw error;
-      registryWarning = redactHeadersAndSecrets(formatErrorMessage(error));
-      console.error(`[miyoo-control] 写入项目登记表失败，已降级为仅内存登记: ${registryWarning}`);
-    }
-  }
+  const tryRecordRecent = (/** @type {string | undefined} */ resolvedSlug = slug, /** @type {string | undefined} */ resolvedTitle = title) =>
+    recordRecentProjectQuietly({ trackRecent, projectDir, profileDir, slug: resolvedSlug, title: resolvedTitle, miyooHomeDir, pluginRoot });
+
+  const matchedRecentSlug = slug ?? (trackRecent ? await findRecentSlugForProject(projectDir, miyooHomeDir) : undefined);
 
   const [probe, lock, hasLockFile] = await Promise.all([
     probeServerStatusWithLegacyFallback(origin, port),
@@ -354,31 +414,20 @@ export async function ensureProjectServer({
       statusMatchesTargetPort(status, port) &&
       status.version === expectedVersion &&
       supportsMultiProject) {
-    /** @type {Record<string, string>} */
-    const regHeaders = lock?.token ? { 'X-Miyoo-Control-Token': String(lock.token) } : {};
-    const regRes = await localRequest(origin, '/api/projects/register', {
-      method: 'POST',
-      headers: regHeaders,
-      body: {
-        projectDir,
-        profileDir: profileDir ?? null,
-        slug: recordedEntry?.slug ?? slug,
-        title: recordedEntry?.title ?? title,
-      },
-      timeoutMs: 2500,
+    const project = await registerProjectOnRunningServer({
+      origin, port, miyooHomeDir, lock, projectDir, profileDir, slug: matchedRecentSlug, title,
     });
-    if (!regRes || !regRes.status || regRes.status < 200 || regRes.status >= 300 || !regRes.json?.ok) {
-      const reason = regRes?.json?.message || (regRes ? `HTTP ${regRes.status}` : '服务无响应');
-      throw new Error(`向画布服务登记项目失败：${reason}`);
+    if (project) {
+      const { registryWarning } = await tryRecordRecent(project?.slug ?? matchedRecentSlug, project?.title ?? title);
+      const updatedStatus = await fetchServerStatus(origin) ?? status;
+      return {
+        action: 'running',
+        status: updatedStatus,
+        origin,
+        project,
+        ...(registryWarning && { registryWarning }),
+      };
     }
-    const updatedStatus = await fetchServerStatus(origin) ?? status;
-    return {
-      action: 'running',
-      status: updatedStatus,
-      origin,
-      project: regRes.json.project,
-      ...(registryWarning && { registryWarning }),
-    };
   }
 
   let hadRunningServer = Boolean(status);
@@ -443,6 +492,7 @@ export async function ensureProjectServer({
       if (spawnFailure) {
         const finalCheck = await fetchServerStatus(origin, { timeoutMs: 300 });
         if (finalCheck?.ok) {
+          const { registryWarning } = await tryRecordRecent();
           return {
             action: hadRunningServer ? 'repointed' : 'started',
             status: finalCheck,
@@ -455,6 +505,7 @@ export async function ensureProjectServer({
       }
       const next = await fetchServerStatus(origin);
       if (next?.ok) {
+        const { registryWarning } = await tryRecordRecent();
         return {
           action: hadRunningServer ? 'repointed' : 'started',
           status: next,

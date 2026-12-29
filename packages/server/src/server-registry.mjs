@@ -1,6 +1,6 @@
 // @ts-check
 import { accessSync, constants } from 'node:fs';
-import { mkdir, readFile, realpath, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { disposeQuietly, formatErrorMessage, ignoreExpectedError, isExpectedErrorCode } from '@miyoo/schema/errors';
@@ -452,4 +452,124 @@ export function createProjectRegistryManager({
     resolveRuntimeForProxyHost,
     resolveRuntimeForLegacyHost,
   };
+}
+
+/**
+ * @param {number} port
+ * @param {string | undefined} miyooHomeDir
+ */
+async function isLockFileMissing(port, miyooHomeDir) {
+  try {
+    await lstat(lockFilePath(port, miyooHomeDir));
+    return false;
+  } catch (error) {
+    return isExpectedErrorCode(error, ['ENOENT']);
+  }
+}
+
+/**
+ * @param {number} port
+ * @param {Record<string, any>} meta
+ * @param {string | undefined} miyooHomeDir
+ */
+async function restoreServerLockFile(port, meta, miyooHomeDir) {
+  const lockPath = lockFilePath(port, miyooHomeDir);
+  await mkdir(path.dirname(lockPath), { recursive: true });
+  const payload = JSON.stringify({ pid: process.pid, startedAt: Date.now(), port, ...meta });
+  const tmpPath = `${lockPath}.heal-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+  await writeFile(tmpPath, payload, { mode: 0o600 });
+  try {
+    await rename(tmpPath, lockPath);
+  } catch (error) {
+    await disposeQuietly(() => unlink(tmpPath));
+    throw error;
+  }
+}
+
+/**
+ * @param {string} projectDir
+ * @param {string | undefined} miyooHomeDir
+ */
+async function isProjectInRecentRegistry(projectDir, miyooHomeDir) {
+  const recent = await readRecentProjects({ miyooHomeDir });
+  for (const item of recent.projects) {
+    if (await samePath(item.projectDir, projectDir)) return true;
+  }
+  return false;
+}
+
+/** @param {Record<string, any>} ctx */
+export async function handleRegisterProject(ctx) {
+  const {
+    request, response, send, json, readJsonBody,
+    lock, controlToken, validControlToken,
+    boundPort, capturedMiyooHome, runtimeVersion,
+    primaryMeta, projectsBySlug, syncRegistry, registerMeta, reconcileProject,
+  } = ctx;
+  if (request.method !== 'POST') return send(response, 405, '请求方法不受支持', { Allow: 'POST' });
+  if (request.headers.origin !== undefined || request.headers['sec-fetch-site'] !== undefined) {
+    return json(response, 403, { message: '禁止浏览器来源调用项目登记接口' });
+  }
+  const hasValidToken = validControlToken(request.headers['x-miyoo-control-token'], controlToken);
+  let lockHealed = false;
+  if (lock && !hasValidToken) {
+    if (!(await isLockFileMissing(boundPort, capturedMiyooHome))) {
+      return json(response, 403, { message: '控制令牌无效' });
+    }
+    await restoreServerLockFile(boundPort, {
+      version: runtimeVersion,
+      projectDir: primaryMeta?.projectDir ?? null,
+      profileDir: primaryMeta?.profileDir ?? null,
+      projectId: primaryMeta?.projectId ?? null,
+      slug: primaryMeta?.slug ?? null,
+      token: controlToken,
+    }, capturedMiyooHome);
+    lockHealed = true;
+    console.error(`[miyoo-server] 检测到锁文件丢失(ENOENT)，已使用内存控制令牌原子补写回: port=${boundPort}, pid=${process.pid}`);
+  }
+  const body = await readJsonBody(request);
+  if (!body?.projectDir || typeof body.projectDir !== 'string') {
+    return json(response, 400, { message: '缺少 projectDir', ...(lockHealed ? { lockHealed: true } : {}) });
+  }
+  let meta;
+  if (lockHealed) {
+    if (!(await isProjectInRecentRegistry(body.projectDir, capturedMiyooHome))) {
+      return json(response, 403, { message: '控制令牌无效', lockHealed: true });
+    }
+    await syncRegistry();
+    for (const candidate of projectsBySlug.values()) {
+      if (await samePath(candidate.projectDir, body.projectDir)) {
+        meta = candidate;
+        break;
+      }
+    }
+  }
+  if (!meta) {
+    try {
+      meta = await registerMeta({
+        projectDir: body.projectDir,
+        profileDir: body.profileDir ?? null,
+        slug: body.slug,
+        title: body.title,
+      });
+    } catch (error) {
+      if (/** @type {any} */ (error)?.code === 'SLUG_CONFLICT') {
+        return json(response, 409, { ok: false, code: 'SLUG_CONFLICT', message: /** @type {any} */ (error).message });
+      }
+      throw error;
+    }
+  }
+  await reconcileProject(meta);
+  return json(response, 200, {
+    ok: true,
+    ...(lockHealed ? { lockHealed: true } : {}),
+    project: {
+      slug: meta.slug,
+      projectId: meta.projectId,
+      projectDir: meta.projectDir,
+      profileDir: meta.profileDir,
+      title: meta.title,
+      url: `/${meta.slug}/`,
+    },
+  });
 }
