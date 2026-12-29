@@ -47,6 +47,23 @@ export function shouldIssuePageToken(request) {
   const fetchSite = String(headers['sec-fetch-site'] ?? '').trim().toLowerCase();
   const fetchDest = String(headers['sec-fetch-dest'] ?? '').trim().toLowerCase();
   const fetchMode = String(headers['sec-fetch-mode'] ?? '').trim().toLowerCase();
+  const tokenRefresh = String(headers['x-miyoo-token-refresh'] ?? '').trim() === '1';
+  if (tokenRefresh) {
+    if (fetchSite === 'cross-site' || (fetchSite && fetchSite !== 'same-origin')) return false;
+    const referer = typeof headers.referer === 'string' ? headers.referer.trim() : '';
+    if (referer) {
+      const reqHost = typeof headers.host === 'string' ? headers.host.trim().toLowerCase() : '';
+      if (!reqHost) return false;
+      try {
+        if (new URL(referer).host.toLowerCase() !== reqHost) return false;
+      } catch {
+        return false;
+      }
+    }
+    const allowedDest = !fetchDest || fetchDest === 'empty' || fetchDest === 'document';
+    const allowedMode = !fetchMode || fetchMode === 'cors' || fetchMode === 'same-origin' || fetchMode === 'navigate';
+    return allowedDest && allowedMode;
+  }
   // 浏览器发送 Fetch Metadata 时必然附带 Sec-Fetch-Site/Dest；Node undici fetch 仅发 sec-fetch-mode: cors。
   if (fetchDest && fetchDest !== 'document') return false;
   if ((fetchSite || fetchDest) && fetchMode && fetchMode !== 'navigate') return false;

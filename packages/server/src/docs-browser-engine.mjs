@@ -1,18 +1,19 @@
 // @ts-check
 import { spawn } from 'node:child_process';
-import { access, mkdir } from 'node:fs/promises';
+import { access } from 'node:fs/promises';
 import path from 'node:path';
-import { disposeQuietly, formatErrorMessage, ignoreExpectedError, isExpectedErrorCode } from '@miyoo/schema/errors';
+import { disposeQuietly, formatErrorMessage, ignoreExpectedError } from '@miyoo/schema/errors';
+import { launchChromePipeSession, sanitizeHeadlessUserAgent } from './docs-browser-process.mjs';
 import { miyooHome } from './project-location.mjs';
 import { redactHeadersAndSecrets } from './public-redaction.mjs';
 
-const DEFAULT_IDLE_TIMEOUT_MS = 120_000;
-const DEFAULT_COMMAND_TIMEOUT_MS = 15_000;
-const DEFAULT_CRISP_FRAME_DELAY_MS = 120;
+const DEFAULT_IDLE_TIMEOUT_MS = 1_200_000;
+const DEFAULT_NAVIGATE_TIMEOUT_MS = 45_000;
+const DEFAULT_CRISP_FRAME_DELAY_MS = 280;
+const DEFAULT_SCREENCAP_ACK_FALLBACK_MS = 1_500;
 const DEFAULT_WIDTH = 960;
 const DEFAULT_HEIGHT = 720;
 const MAX_DPR = 2;
-const STDERR_TAIL_LIMIT = 4096;
 const FS_CANDIDATE_CODES = ['ENOENT', 'EACCES', 'ENOTDIR'];
 
 function logUnexpected(/** @type {string} */ label, /** @type {unknown} */ error) {
@@ -95,7 +96,7 @@ export async function detectChromeExecutable({
 
 /** @param {{ profileDir?: string, headless?: boolean }} [options] */
 export function buildChromeLaunchArgs({ profileDir, headless = true } = {}) {
-  const args = [
+  return [
     ...(headless ? ['--headless=new'] : []),
     '--force-device-scale-factor=2',
     '--no-first-run',
@@ -108,7 +109,6 @@ export function buildChromeLaunchArgs({ profileDir, headless = true } = {}) {
     `--user-data-dir=${profileDir}`,
     'about:blank',
   ];
-  return args;
 }
 
 export function normalizeAllowedHttpUrl(/** @type {unknown} */ rawUrl) {
@@ -132,203 +132,53 @@ function clampViewport({ width, height, dpr }) {
   return { width: safeWidth, height: safeHeight, dpr: safeDpr };
 }
 
-function createStderrTailBuffer(limit = STDERR_TAIL_LIMIT) {
-  let text = '';
-  return {
-        push(/** @type {any} */ chunk) {
-      const next = typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8');
-      text += next;
-      if (text.length > limit) text = text.slice(-limit);
-    },
-    read() {
-      return text.trim();
-    },
-  };
-}
-
 /**
- * 通过 --remote-debugging-pipe 启动本机 Chrome 并提供 CDP 指令调用与事件分发。
- * 严格保留 stderr 尾行缓冲（绝不 stdio: 'ignore' 静默吞错）。
+ * 投屏帧背压 Ack：若任意订阅端可写缓冲超限，等待 drain 或兜底超时再回发 Ack。
+ * @param {any} session
+ * @param {any} tab
+ * @param {number} frameSessionId
+ * @param {number} fallbackMs
  */
-/** @param {{ executable: string, profileDir: string, spawnImpl?: any, commandTimeoutMs?: number, onUnexpectedExit?: (reason: string) => void }} params */
-async function launchChromePipeSession({
-  executable,
-  profileDir,
-  spawnImpl = spawn,
-  commandTimeoutMs = DEFAULT_COMMAND_TIMEOUT_MS,
-  onUnexpectedExit,
-}) {
-  await mkdir(profileDir, { recursive: true });
-  const args = buildChromeLaunchArgs({ profileDir, headless: true });
-  const child = spawnImpl(executable, args, {
-    stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'],
-    windowsHide: true,
-  });
-
-  const stderrTail = createStderrTailBuffer();
-  child.stderr?.on?.('data', (/** @type {any} */ chunk) => stderrTail.push(chunk));
-  /** @type {Map<number, any>} */
-  const pending = new Map();
-  /** @type {Set<(msg: any) => void>} */
-  const eventListeners = new Set();
-  let serial = 0;
-  let readBuffer = '';
-  let closed = false;
-  let intentionalClose = false;
-
-    function rejectAllPending(/** @type {string} */ reason) {
-    for (const entry of pending.values()) {
-      clearTimeout(entry.timer);
-      entry.reject(new Error(reason));
-    }
-    pending.clear();
+function ackScreencastFrameWithBackpressure(session, tab, frameSessionId, fallbackMs) {
+  const sendAck = () => disposeQuietly(
+    () => session.call('Page.screencastFrameAck', { sessionId: frameSessionId }, tab.sessionId),
+    err => logCdpUnexpected('发送 screencastFrameAck 失败', err),
+  );
+  /** @type {Promise<any>[]} */
+  const drainWaiters = [];
+  for (const listener of tab.listeners) {
+    const waiter = typeof listener?.whenDrained === 'function' ? listener.whenDrained() : null;
+    if (waiter) drainWaiters.push(waiter);
   }
-
-  const exitPromise = new Promise(resolve => {
-    child.once('close', (/** @type {any} */ code, /** @type {any} */ signal) => {
-      closed = true;
-      const tail = redactHeadersAndSecrets(stderrTail.read());
-      const suffix = tail ? `（stderr: ${tail.slice(-300)}）` : '';
-      const reason = `Chrome 进程已退出（code=${code ?? 'null'}, signal=${signal ?? 'none'}）${suffix}`;
-      rejectAllPending(reason);
-      if (!intentionalClose) onUnexpectedExit?.(reason);
-      resolve({ code, signal, stderr: tail });
-    });
-  });
-
-  child.on('error', (/** @type {any} */ error) => {
-    closed = true;
-    const tail = redactHeadersAndSecrets(stderrTail.read());
-    const baseMsg = redactHeadersAndSecrets(formatErrorMessage(error));
-    const detail = tail ? `${baseMsg}（stderr: ${tail.slice(-300)}）` : baseMsg;
-    rejectAllPending(`启动本机 Chrome 失败：${detail}`);
-    if (!intentionalClose) onUnexpectedExit?.(`启动本机 Chrome 失败：${detail}`);
-  });
-
-  const pipeIn = child.stdio?.[3];
-  const pipeOut = child.stdio?.[4];
-  if (!pipeIn || !pipeOut) {
-    disposeQuietly(() => child.kill?.('SIGTERM'), err => { if (!isExpectedErrorCode(err, ['ESRCH'])) logUnexpected('终止异常 Chrome 进程失败', err); });
-    throw new Error('无法建立 Chrome CDP 调试管道');
+  if (drainWaiters.length === 0) {
+    void sendAck();
+    return;
   }
-
-  pipeIn.on('error', () => {
-    if (!closed) disposeQuietly(() => child.kill?.('SIGTERM'));
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let fallbackTimer = null;
+  const timeoutPromise = new Promise(resolve => {
+    fallbackTimer = setTimeout(resolve, fallbackMs);
+    fallbackTimer.unref?.();
   });
-  pipeOut.on('error', () => {
-    if (!closed) disposeQuietly(() => child.kill?.('SIGTERM'));
+  void Promise.race([Promise.allSettled(drainWaiters), timeoutPromise]).finally(() => {
+    if (fallbackTimer) clearTimeout(fallbackTimer);
+    void sendAck();
   });
-  pipeOut.setEncoding('utf8');
-  pipeOut.on('data', (/** @type {string} */ chunk) => {
-    readBuffer += chunk;
-    const parts = readBuffer.split('\0');
-    readBuffer = parts.pop() ?? '';
-    for (const raw of parts) {
-      if (!raw) continue;
-      let msg;
-      try {
-        msg = JSON.parse(raw);
-      } catch (err) {
-        if (!(err instanceof SyntaxError)) logUnexpected('解析 CDP 管道消息失败', err);
-        continue;
-      }
-      if (msg.method) {
-        for (const listener of eventListeners) {
-          disposeQuietly(() => listener(msg), err => logUnexpected('CDP 事件监听器异常', err));
-        }
-        continue;
-      }
-      const req = pending.get(msg.id);
-      if (!req) continue;
-      pending.delete(msg.id);
-      clearTimeout(req.timer);
-      if (msg.error) {
-        req.reject(new Error(msg.error.message || `CDP 指令失败：${req.method}`));
-      } else {
-        req.resolve(msg.result ?? {});
-      }
-    }
-  });
-
-  /** @param {string} method @param {Record<string, any>} [params] @param {string} [sessionId] @returns {Promise<any>} */
-  function call(method, params = {}, sessionId = undefined) {
-    if (closed) {
-      const tail = redactHeadersAndSecrets(stderrTail.read());
-      return Promise.reject(new Error(tail ? `Chrome 进程未运行（${tail.slice(-200)}）` : 'Chrome 进程未运行'));
-    }
-    const id = ++serial;
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        pending.delete(id);
-        reject(new Error(`CDP 指令超时：${method}`));
-      }, commandTimeoutMs);
-      pending.set(id, { resolve, reject, timer, method });
-      const payload = sessionId ? { id, method, params, sessionId } : { id, method, params };
-      try {
-        pipeIn.write(JSON.stringify(payload) + '\0');
-      } catch (error) {
-        clearTimeout(timer);
-        pending.delete(id);
-        reject(error);
-      }
-    });
-  }
-
-  /** @type {Promise<void> | null} */
-  let closePromise = null;
-  async function close() {
-    if (closed) return;
-    if (closePromise) return closePromise;
-    intentionalClose = true;
-    closePromise = (async () => {
-      /** @type {ReturnType<typeof setTimeout> | null} */
-      let graceTimer = null;
-      await Promise.race([
-        disposeQuietly(() => call('Browser.close'), err => logCdpUnexpected('发送 Browser.close 失败', err)),
-        new Promise(resolve => { graceTimer = setTimeout(resolve, 600); graceTimer.unref?.(); }),
-      ]);
-      if (graceTimer) clearTimeout(graceTimer);
-      if (!closed) {
-        disposeQuietly(() => child.kill('SIGTERM'), err => { if (!isExpectedErrorCode(err, ['ESRCH'])) logUnexpected('SIGTERM Chrome 失败', err); });
-        const forceTimer = setTimeout(() => {
-          if (!closed) disposeQuietly(() => child.kill('SIGKILL'), err => { if (!isExpectedErrorCode(err, ['ESRCH'])) logUnexpected('SIGKILL Chrome 失败', err); });
-        }, 2000);
-        forceTimer.unref?.();
-        try {
-          await exitPromise;
-        } finally {
-          clearTimeout(forceTimer);
-        }
-      }
-    })();
-    return closePromise;
-  }
-
-  return {
-    get pid() { return child.pid ?? null; },
-    get closed() { return closed; },
-    get stderrTail() { return stderrTail.read(); },
-    call,
-    /** @param {(msg: any) => void} listener */
-    onEvent(listener) {
-      eventListeners.add(listener);
-      return () => eventListeners.delete(listener);
-    },
-    close,
-  };
 }
 
 /**
  * 本机 Chrome + CDP 实时投屏引擎：
  * - 按需冷启动、独立持久化 profile（MIYOO_HOME/docs-browser-profile）；
  * - 每个 Tab 对应独立 CDP Page Target，随逻辑宽高 × min(dpr, 2) 维持高清；
- * - 所有 Tab 关闭后按 idleTimeoutMs 自动回收 Chrome 进程；
+ * - 所有 Tab 关闭后按 idleTimeoutMs 自动回收 Chrome 进程（默认 20 分钟）；
  * - 进程退出或 dispose() 时清理全部子进程不留孤儿。
  */
-/** @param {{ miyooHomeDir?: string, idleTimeoutMs?: number, env?: Record<string, string | undefined>, platform?: string, spawnImpl?: any, detectChrome?: () => Promise<any>, launchSession?: ((params: any) => Promise<any>) | null }} [options] */
+/** @param {{ miyooHomeDir?: string, idleTimeoutMs?: number, crispFrameDelayMs?: number, ackFallbackMs?: number, env?: Record<string, string | undefined>, platform?: string, spawnImpl?: any, detectChrome?: () => Promise<any>, launchSession?: ((params: any) => Promise<any>) | null }} [options] */
 export function createDocsBrowserEngine({
   miyooHomeDir,
   idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS,
+  crispFrameDelayMs = DEFAULT_CRISP_FRAME_DELAY_MS,
+  ackFallbackMs = DEFAULT_SCREENCAP_ACK_FALLBACK_MS,
   env = process.env,
   platform = process.platform,
   spawnImpl = spawn,
@@ -341,6 +191,7 @@ export function createDocsBrowserEngine({
   /** @type {any} */ let browserSession = null;
   /** @type {Promise<any> | null} */ let browserLaunchPromise = null;
   /** @type {ReturnType<typeof setTimeout> | null} */ let idleTimer = null;
+  let browserUserAgent = '';
   let disposed = false;
 
   function clearIdleTimer() {
@@ -356,14 +207,12 @@ export function createDocsBrowserEngine({
     if (!Number.isFinite(idleTimeoutMs) || idleTimeoutMs <= 0) return;
     idleTimer = setTimeout(() => {
       idleTimer = null;
-      if (tabs.size === 0 && browserSession) {
-        void stopBrowser();
-      }
+      if (tabs.size === 0 && browserSession) void stopBrowser();
     }, idleTimeoutMs);
     idleTimer.unref?.();
   }
 
-    function clearTabCrispTimer(/** @type {any} */ tab) {
+  function clearTabCrispTimer(/** @type {any} */ tab) {
     if (tab?.crispTimer) {
       clearTimeout(tab.crispTimer);
       tab.crispTimer = null;
@@ -371,34 +220,45 @@ export function createDocsBrowserEngine({
   }
 
   /** @param {any} tab @param {number} [delayMs] */
-  function scheduleCrispFrame(tab, delayMs = DEFAULT_CRISP_FRAME_DELAY_MS) {
+  function scheduleCrispFrame(tab, delayMs = crispFrameDelayMs) {
     if (!tab || disposed) return;
     clearTabCrispTimer(tab);
     const timer = setTimeout(() => {
       if (tab.crispTimer === timer) tab.crispTimer = null;
       const session = browserSession;
       if (disposed || !session || session.closed || !tabs.has(tab.tabId)) return;
+      if (!tab.url || tab.url === 'about:blank') return;
+      if (tab.crispInFlight) {
+        tab.crispPending = true;
+        return;
+      }
+      tab.crispInFlight = true;
       void disposeQuietly(
-        () => session.call('Page.captureScreenshot', {
-          format: 'png',
-          fromSurface: true,
-        }, tab.sessionId).then((/** @type {any} */ result) => {
-          if (disposed || !tabs.has(tab.tabId)) return;
-          const data = result?.data;
-          if (typeof data === 'string' && data.length > 0) {
-            notifyTab(tab, {
-              type: 'frame',
-              format: 'png',
-              data,
-              metadata: {
-                deviceWidth: tab.viewport.width,
-                deviceHeight: tab.viewport.height,
-                deviceScaleFactor: tab.viewport.dpr,
-                source: 'captureScreenshot',
-              },
-            });
-          }
-        }),
+        () => session.call('Page.captureScreenshot', { format: 'png', fromSurface: true }, tab.sessionId)
+          .then((/** @type {any} */ result) => {
+            if (disposed || !tabs.has(tab.tabId)) return;
+            const data = result?.data;
+            if (typeof data === 'string' && data.length > 0) {
+              notifyTab(tab, {
+                type: 'frame',
+                format: 'png',
+                data,
+                metadata: {
+                  deviceWidth: tab.viewport.width,
+                  deviceHeight: tab.viewport.height,
+                  deviceScaleFactor: tab.viewport.dpr,
+                  source: 'captureScreenshot',
+                },
+              });
+            }
+          })
+          .finally(() => {
+            tab.crispInFlight = false;
+            if (tab.crispPending && !disposed && tabs.has(tab.tabId)) {
+              tab.crispPending = false;
+              scheduleCrispFrame(tab, delayMs);
+            }
+          }),
         err => logCdpUnexpected('补帧截图失败', err),
       );
     }, delayMs);
@@ -411,22 +271,21 @@ export function createDocsBrowserEngine({
     const session = browserSession;
     browserSession = null;
     browserLaunchPromise = null;
-    for (const tab of tabs.values()) {
-      clearTabCrispTimer(tab);
-    }
+    browserUserAgent = '';
+    for (const tab of tabs.values()) clearTabCrispTimer(tab);
     tabs.clear();
     if (session) {
       await disposeQuietly(() => session.close(), err => logUnexpected('关闭 Chrome 会话失败', err));
     }
   }
 
-    function notifyTab(/** @type {any} */ tab, /** @type {any} */ event) {
+  function notifyTab(/** @type {any} */ tab, /** @type {any} */ event) {
     for (const listener of tab.listeners) {
       disposeQuietly(() => listener(event), err => logUnexpected('Tab 事件监听器异常', err));
     }
   }
 
-    async function pushNavigationState(/** @type {any} */ tab) {
+  async function pushNavigationState(/** @type {any} */ tab) {
     if (!browserSession || browserSession.closed || !tabs.has(tab.tabId)) return;
     try {
       const history = await browserSession.call('Page.getNavigationHistory', {}, tab.sessionId);
@@ -460,13 +319,7 @@ export function createDocsBrowserEngine({
           if (nextTitle !== tab.title || nextUrl !== tab.url) {
             tab.title = nextTitle;
             tab.url = nextUrl;
-            notifyTab(tab, {
-              type: 'nav',
-              url: tab.url,
-              title: tab.title,
-              canGoBack: tab.canGoBack,
-              canGoForward: tab.canGoForward,
-            });
+            notifyTab(tab, { type: 'nav', url: tab.url, title: tab.title, canGoBack: tab.canGoBack, canGoForward: tab.canGoForward });
           }
         }
         return;
@@ -475,28 +328,18 @@ export function createDocsBrowserEngine({
       if (!msg.sessionId) return;
       let matchedTab = null;
       for (const tab of tabs.values()) {
-        if (tab.sessionId === msg.sessionId) {
-          matchedTab = tab;
-          break;
-        }
+        if (tab.sessionId === msg.sessionId) { matchedTab = tab; break; }
       }
       if (!matchedTab) return;
 
       if (msg.method === 'Page.screencastFrame') {
         const { data, metadata, sessionId: frameSessionId } = msg.params ?? {};
-        if (frameSessionId !== undefined) {
-          void disposeQuietly(
-            () => session.call('Page.screencastFrameAck', { sessionId: frameSessionId }, matchedTab.sessionId),
-            err => logCdpUnexpected('发送 screencastFrameAck 失败', err),
-          );
-        }
         if (typeof data === 'string' && data.length > 0) {
-          notifyTab(matchedTab, {
-            type: 'frame',
-            format: 'png',
-            data,
-            metadata: metadata ?? null,
-          });
+          notifyTab(matchedTab, { type: 'frame', format: 'jpeg', data, metadata: metadata ?? null });
+        }
+        scheduleCrispFrame(matchedTab);
+        if (frameSessionId !== undefined) {
+          ackScreencastFrameWithBackpressure(session, matchedTab, frameSessionId, ackFallbackMs);
         }
         return;
       }
@@ -528,16 +371,21 @@ export function createDocsBrowserEngine({
       }
       const onUnexpectedExit = (/** @type {string} */ reason) => {
         if (browserSession) browserSession = null;
-        for (const tab of tabs.values()) {
-          notifyTab(tab, { type: 'error', code: 'CHROME_EXITED', message: reason });
-        }
+        for (const tab of tabs.values()) notifyTab(tab, { type: 'error', code: 'CHROME_EXITED', message: reason });
         tabs.clear();
       };
       const session = launchSession
         ? await launchSession({ executable: detected.executable, profileDir, onUnexpectedExit })
-        : await launchChromePipeSession({ executable: detected.executable, profileDir, spawnImpl, onUnexpectedExit });
+        : await launchChromePipeSession({ executable: detected.executable, profileDir, args: buildChromeLaunchArgs({ profileDir, headless: true }), spawnImpl, onUnexpectedExit });
       attachBrowserEventRouting(session);
       browserSession = session;
+      try {
+        const version = await session.call('Browser.getVersion');
+        browserUserAgent = sanitizeHeadlessUserAgent(version?.userAgent);
+      } catch (err) {
+        browserUserAgent = '';
+        logCdpUnexpected('读取浏览器版本失败', err);
+      }
       return session;
     })().finally(() => {
       browserLaunchPromise = null;
@@ -549,14 +397,10 @@ export function createDocsBrowserEngine({
   /** @param {any} session @param {any} tab */
   async function applyViewportAndScreencast(session, tab) {
     const { width, height, dpr } = tab.viewport;
-    await session.call('Emulation.setDeviceMetricsOverride', {
-      width,
-      height,
-      deviceScaleFactor: dpr,
-      mobile: false,
-    }, tab.sessionId);
+    await session.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: dpr, mobile: false }, tab.sessionId);
     await session.call('Page.startScreencast', {
-      format: 'png',
+      format: 'jpeg',
+      quality: 78,
       maxWidth: Math.round(width * dpr),
       maxHeight: Math.round(height * dpr),
       everyNthFrame: 1,
@@ -572,91 +416,91 @@ export function createDocsBrowserEngine({
     const existing = tabs.get(tabId);
     if (existing) {
       if (typeof onEvent === 'function') existing.listeners.add(onEvent);
-      if (width && height) {
-        await resizeTab(tabId, { width, height, dpr });
-      }
-      if (url) {
-        await navigateTab(tabId, url);
-      } else {
-        void pushNavigationState(existing);
-      }
+      if (width && height) await resizeTab(tabId, { width, height, dpr });
+      if (url) await navigateTab(tabId, url);
+      else void pushNavigationState(existing);
       return { tabId, url: existing.url, title: existing.title };
     }
 
     const viewport = clampViewport({ width, height, dpr });
-    const { targetId } = await session.call('Target.createTarget', { url: 'about:blank' });
+    const safeUrl = normalizeAllowedHttpUrl(url);
+    const { targetId } = await session.call('Target.createTarget', { url: safeUrl || 'about:blank' });
     const { sessionId } = await session.call('Target.attachToTarget', { targetId, flatten: true });
     const tab = {
       tabId,
       targetId,
       sessionId,
       viewport,
-      url: '',
+      url: safeUrl || '',
       title: '',
       canGoBack: false,
       canGoForward: false,
       crispTimer: null,
+      crispInFlight: false,
+      crispPending: false,
       listeners: new Set(typeof onEvent === 'function' ? [onEvent] : []),
     };
     tabs.set(tabId, tab);
 
+    if (browserUserAgent) {
+      await disposeQuietly(
+        () => session.call('Emulation.setUserAgentOverride', { userAgent: browserUserAgent }, sessionId),
+        err => logCdpUnexpected('覆盖 User-Agent 失败', err),
+      );
+    }
     await session.call('Page.enable', {}, sessionId);
     await disposeQuietly(() => session.call('Target.setDiscoverTargets', { discover: true }), err => logCdpUnexpected('开启目标发现失败', err));
     await applyViewportAndScreencast(session, tab);
-
-    const safeUrl = normalizeAllowedHttpUrl(url);
-    if (safeUrl) {
-      await session.call('Page.navigate', { url: safeUrl }, sessionId);
-      tab.url = safeUrl;
-    }
     void pushNavigationState(tab);
     return { tabId, targetId, sessionId, url: tab.url, title: tab.title };
   }
 
-    function getTabOrThrow(/** @type {string} */ tabId) {
+  function getTabOrThrow(/** @type {string} */ tabId) {
     const tab = tabs.get(tabId);
-    if (!tab || !browserSession || browserSession.closed) {
-      throw new Error('浏览器标签会话不存在或已关闭');
-    }
+    if (!tab || !browserSession || browserSession.closed) throw new Error('浏览器标签会话不存在或已关闭');
     return { tab, session: browserSession };
   }
 
-    async function navigateTab(/** @type {string} */ tabId, /** @type {string} */ rawUrl) {
+  async function navigateTab(/** @type {string} */ tabId, /** @type {string} */ rawUrl) {
     const safeUrl = normalizeAllowedHttpUrl(rawUrl);
     if (!safeUrl) throw new Error('仅支持访问 http:// 或 https:// 网页地址');
     const { tab, session } = getTabOrThrow(tabId);
-    await session.call('Page.navigate', { url: safeUrl }, tab.sessionId);
     tab.url = safeUrl;
+    try {
+      await session.call('Page.navigate', { url: safeUrl }, tab.sessionId, { timeoutMs: DEFAULT_NAVIGATE_TIMEOUT_MS });
+    } catch (error) {
+      if (/CDP 指令超时/.test(formatErrorMessage(error))) {
+        logCdpUnexpected('导航超时（已降级保持投屏流）', error);
+        return { ok: false, timedOut: true, url: safeUrl };
+      }
+      throw error;
+    }
     void pushNavigationState(tab);
     scheduleCrispFrame(tab);
     return { ok: true, url: safeUrl };
   }
 
-    async function goBack(/** @type {string} */ tabId) {
+  async function goBack(/** @type {string} */ tabId) {
     const { tab, session } = getTabOrThrow(tabId);
     const history = await session.call('Page.getNavigationHistory', {}, tab.sessionId);
     const entries = Array.isArray(history?.entries) ? history.entries : [];
     const idx = Number.isInteger(history?.currentIndex) ? history.currentIndex : 0;
-    if (idx > 0 && entries[idx - 1]) {
-      await session.call('Page.navigateToHistoryEntry', { entryId: entries[idx - 1].id }, tab.sessionId);
-    }
+    if (idx > 0 && entries[idx - 1]) await session.call('Page.navigateToHistoryEntry', { entryId: entries[idx - 1].id }, tab.sessionId);
     void pushNavigationState(tab);
     scheduleCrispFrame(tab);
   }
 
-    async function goForward(/** @type {string} */ tabId) {
+  async function goForward(/** @type {string} */ tabId) {
     const { tab, session } = getTabOrThrow(tabId);
     const history = await session.call('Page.getNavigationHistory', {}, tab.sessionId);
     const entries = Array.isArray(history?.entries) ? history.entries : [];
     const idx = Number.isInteger(history?.currentIndex) ? history.currentIndex : 0;
-    if (idx < entries.length - 1 && entries[idx + 1]) {
-      await session.call('Page.navigateToHistoryEntry', { entryId: entries[idx + 1].id }, tab.sessionId);
-    }
+    if (idx < entries.length - 1 && entries[idx + 1]) await session.call('Page.navigateToHistoryEntry', { entryId: entries[idx + 1].id }, tab.sessionId);
     void pushNavigationState(tab);
     scheduleCrispFrame(tab);
   }
 
-    async function reloadTab(/** @type {string} */ tabId) {
+  async function reloadTab(/** @type {string} */ tabId) {
     const { tab, session } = getTabOrThrow(tabId);
     await session.call('Page.reload', {}, tab.sessionId);
     scheduleCrispFrame(tab);
@@ -666,11 +510,7 @@ export function createDocsBrowserEngine({
   async function resizeTab(tabId, { width, height, dpr }) {
     const { tab, session } = getTabOrThrow(tabId);
     const next = clampViewport({ width, height, dpr });
-    if (
-      tab.viewport.width === next.width
-      && tab.viewport.height === next.height
-      && tab.viewport.dpr === next.dpr
-    ) return;
+    if (tab.viewport.width === next.width && tab.viewport.height === next.height && tab.viewport.dpr === next.dpr) return;
     tab.viewport = next;
     await applyViewportAndScreencast(session, tab);
   }
@@ -690,9 +530,7 @@ export function createDocsBrowserEngine({
       params.deltaX = Number(payload.deltaX) || 0;
       params.deltaY = Number(payload.deltaY) || 0;
     } else if (type === 'mousePressed' || type === 'mouseReleased') {
-      params.button = ['left', 'middle', 'right', 'back', 'forward'].includes(payload.button)
-        ? payload.button
-        : 'left';
+      params.button = ['left', 'middle', 'right', 'back', 'forward'].includes(payload.button) ? payload.button : 'left';
       params.clickCount = Math.max(1, Math.min(3, Math.round(Number(payload.clickCount) || 1)));
     }
     await session.call('Input.dispatchMouseEvent', params, tab.sessionId);
@@ -719,7 +557,7 @@ export function createDocsBrowserEngine({
     scheduleCrispFrame(tab);
   }
 
-    async function insertText(/** @type {string} */ tabId, /** @type {string} */ text) {
+  async function insertText(/** @type {string} */ tabId, /** @type {string} */ text) {
     if (typeof text !== 'string' || !text) return;
     const { tab, session } = getTabOrThrow(tabId);
     await session.call('Input.insertText', { text }, tab.sessionId);
@@ -741,8 +579,17 @@ export function createDocsBrowserEngine({
       await disposeQuietly(() => session.call('Page.stopScreencast', {}, tab.sessionId), err => logCdpUnexpected('停止投屏失败', err));
       await disposeQuietly(() => session.call('Target.closeTarget', { targetId: tab.targetId }), err => logCdpUnexpected('关闭目标页失败', err));
     }
-    if (tabs.size === 0) {
+    if (tabs.size === 0) scheduleIdleShutdown();
+  }
+
+  async function warmup() {
+    if (disposed) return { ok: false };
+    try {
+      await ensureBrowser();
       scheduleIdleShutdown();
+      return { ok: true };
+    } catch {
+      return { ok: false };
     }
   }
 
@@ -770,6 +617,7 @@ export function createDocsBrowserEngine({
   return {
     profileDir,
     status,
+    warmup,
     openTab,
     navigateTab,
     goBack,

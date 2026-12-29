@@ -1,5 +1,5 @@
 // @ts-check
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { requestJsonResponse } from '../lib/request-json.mjs';
 import { DropdownMenu, IconButton as RawIconButton, TextInput as RawTextInput, Tooltip } from '../ui/controls';
 import { Glyph as RawGlyph } from '../ui/icons';
@@ -14,6 +14,27 @@ import './docs-browser.css';
 const IconButton = /** @type {import('react').ComponentType<any>} */ (RawIconButton);
 const TextInput = /** @type {import('react').ComponentType<any>} */ (RawTextInput);
 const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
+
+async function warmupDocsBrowserSilently() {
+  try {
+    await requestJsonResponse('/api/docs-browser/warmup', {
+      method: 'POST',
+      withPageToken: true,
+    });
+  } catch {
+    // 空面板后台预热失败不阻断用户手动打开网页
+  }
+}
+
+/** @param {string | undefined} initialTabUrl @param {any} viewportAdapter */
+function useDocsBrowserWarmup(initialTabUrl, viewportAdapter) {
+  const warmedRef = useRef(false);
+  useEffect(() => {
+    if (warmedRef.current || initialTabUrl || viewportAdapter) return;
+    warmedRef.current = true;
+    void warmupDocsBrowserSilently();
+  }, [initialTabUrl, viewportAdapter]);
+}
 
 /**
  * 通用「内置浏览器 / 网页文档」右侧分屏面板：
@@ -50,6 +71,8 @@ export function DocsBrowserPane({
     canGoBack: false,
     canGoForward: false,
   });
+
+  useDocsBrowserWarmup(tab?.initialUrl, viewportAdapter);
 
   const navigateTo = useCallback((/** @type {string} */ raw) => {
     const normalized = normalizeBrowserUrl(raw);
@@ -146,13 +169,7 @@ export function DocsBrowserPane({
           </Tooltip>
         </div>
 
-        <form
-          className="docs-browser-url-form"
-          onSubmit={event => {
-            event.preventDefault();
-            navigateTo(urlInput);
-          }}
-        >
+        <div className="docs-browser-url-form">
           <div className="docs-browser-url-field">
             <TextInput
               type="url"
@@ -172,7 +189,7 @@ export function DocsBrowserPane({
               hasClear
             />
           </div>
-        </form>
+        </div>
 
         <DropdownMenu
           placement="below"

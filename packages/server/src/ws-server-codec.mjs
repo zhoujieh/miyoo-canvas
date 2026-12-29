@@ -57,6 +57,83 @@ function decodeMaskedPayload(buf, start, length, maskOffset) {
 }
 
 /**
+ * 等待底层 Socket 可写缓冲区 drain、关闭或兜底超时，防止巨帧背压死锁。
+ * @param {import('./server-types-b.d.mts').UpgradeSocket | any} socket
+ * @param {() => boolean} isClosed
+ * @param {number} [timeoutMs]
+ */
+function waitForSocketDrain(socket, isClosed, timeoutMs = 1500) {
+  if (isClosed() || socket.destroyed || !socket.writable || typeof socket.once !== 'function') {
+    return Promise.resolve();
+  }
+  return new Promise(resolve => {
+    let settled = false;
+    /** @type {ReturnType<typeof setTimeout> | null} */
+    let timer = null;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      socket.off?.('drain', done);
+      socket.off?.('close', done);
+      socket.off?.('end', done);
+      socket.off?.('error', done);
+      resolve(undefined);
+    };
+    socket.once('drain', done);
+    socket.once('close', done);
+    socket.once('end', done);
+    socket.once('error', done);
+    if (timeoutMs > 0) {
+      timer = setTimeout(done, timeoutMs);
+      timer.unref?.();
+    }
+  });
+}
+
+/**
+ * 从字节缓冲解析单条完整客户端帧（带掩码与最大载荷校验）。
+ * @param {Buffer} buffer
+ * @param {number} maxPayloadBytes
+ * @returns {{ status: 'incomplete' } | { status: 'error', code: number, reason: string } | { status: 'ok', fin: boolean, opcode: number, payload: Buffer, rest: Buffer }}
+ */
+function parseNextClientFrame(buffer, maxPayloadBytes) {
+  if (buffer.length < 2) return { status: 'incomplete' };
+  const byte0 = buffer[0];
+  const byte1 = buffer[1];
+  if (!(byte1 & 0x80)) {
+    return { status: 'error', code: 1002, reason: 'client frame must be masked' };
+  }
+  let payloadLen = byte1 & 0x7f;
+  let offset = 2;
+  if (payloadLen === 126) {
+    if (buffer.length < 4) return { status: 'incomplete' };
+    payloadLen = buffer.readUInt16BE(2);
+    offset = 4;
+  } else if (payloadLen === 127) {
+    if (buffer.length < 10) return { status: 'incomplete' };
+    const bigLen = buffer.readBigUInt64BE(2);
+    if (bigLen > BigInt(maxPayloadBytes)) {
+      return { status: 'error', code: 1009, reason: 'message too large' };
+    }
+    payloadLen = Number(bigLen);
+    offset = 10;
+  }
+  if (payloadLen > maxPayloadBytes) {
+    return { status: 'error', code: 1009, reason: 'message too large' };
+  }
+  const frameEnd = offset + 4 + payloadLen;
+  if (buffer.length < frameEnd) return { status: 'incomplete' };
+  return {
+    status: 'ok',
+    fin: Boolean(byte0 & 0x80),
+    opcode: byte0 & 0x0f,
+    payload: decodeMaskedPayload(buffer, offset + 4, payloadLen, offset),
+    rest: buffer.subarray(frameEnd),
+  };
+}
+
+/**
  * 零外部依赖的轻量 RFC 6455 服务端 WebSocket 升级与帧编解码器。
  * 仅用于本机同源控制与投屏通道（支持文本帧、分片重组、Ping/Pong 与 Close）。
  * @param {import('./server-types-b.d.mts').HttpRequest | any} request
@@ -143,42 +220,14 @@ export function acceptWebSocketUpgrade(request, socket, head, { maxPayloadBytes 
 
   function processBuffer() {
     while (!closed && buffer.length >= 2) {
-      const byte0 = buffer[0];
-      const byte1 = buffer[1];
-      const fin = Boolean(byte0 & 0x80);
-      const opcode = byte0 & 0x0f;
-      const masked = Boolean(byte1 & 0x80);
-      if (!masked) {
-        failProtocol(1002, 'client frame must be masked');
+      const frame = parseNextClientFrame(buffer, maxPayloadBytes);
+      if (frame.status === 'incomplete') return;
+      if (frame.status === 'error') {
+        failProtocol(frame.code, frame.reason);
         return;
       }
-
-      let payloadLen = byte1 & 0x7f;
-      let offset = 2;
-      if (payloadLen === 126) {
-        if (buffer.length < 4) return;
-        payloadLen = buffer.readUInt16BE(2);
-        offset = 4;
-      } else if (payloadLen === 127) {
-        if (buffer.length < 10) return;
-        const bigLen = buffer.readBigUInt64BE(2);
-        if (bigLen > BigInt(maxPayloadBytes)) {
-          failProtocol(1009, 'message too large');
-          return;
-        }
-        payloadLen = Number(bigLen);
-        offset = 10;
-      }
-
-      if (payloadLen > maxPayloadBytes) {
-        failProtocol(1009, 'message too large');
-        return;
-      }
-      const frameEnd = offset + 4 + payloadLen;
-      if (buffer.length < frameEnd) return;
-
-      const payload = decodeMaskedPayload(buffer, offset + 4, payloadLen, offset);
-      buffer = buffer.subarray(frameEnd);
+      const { fin, opcode, payload, rest } = frame;
+      buffer = rest;
 
       if (opcode === 0x8) {
         const code = payload.length >= 2 ? payload.readUInt16BE(0) : 1000;
@@ -250,6 +299,9 @@ export function acceptWebSocketUpgrade(request, socket, head, { maxPayloadBytes 
     },
     close,
     isOpen: () => !closed && !socket.destroyed && socket.writable,
+    getBufferedAmount: () => Number(socket.writableLength) || 0,
+    /** @param {number} [timeoutMs] */
+    whenDrained: (timeoutMs = 1500) => waitForSocketDrain(socket, () => closed, timeoutMs),
     /** @param {(message: string | Buffer) => void} listener */
     onMessage(listener) {
       messageListeners.add(listener);

@@ -167,6 +167,7 @@ test('BrowserViewport 支持注入自定义桌面端 adapter，DocsBrowserPane �
   assert.match(paneHtml, /data-testid="docs-browser-toolbar"/);
   assert.match(paneHtml, /data-testid="docs-browser-links-btn"/);
   assert.doesNotMatch(paneHtml, /在系统浏览器打开/);
+  assert.doesNotMatch(paneHtml, /<form\b/);
 });
 
 function depsEqual(prev, next) {
@@ -300,6 +301,7 @@ async function loadViewportWithFakeReact(globalKey) {
         build.onResolve({ filter: /\.\.\/ui\/(controls|icons)/ }, args => ({ path: args.path, namespace: 'stub-ui' }));
         build.onLoad({ filter: /.*/, namespace: 'stub-ui' }, () => ({
           contents: `
+            export const Button = () => null;
             export const ContextMenu = ({ children }) => children;
             export const Text = ({ children }) => children;
             export const Glyph = () => null;
@@ -519,7 +521,7 @@ test('CdpScreencastViewport 旧 pageToken 首次建连失败时自动 refreshPag
     sockets[0].onclose({ code: 1006 });
 
     // 等待 refreshPageToken Promise 结算
-    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setTimeout(resolve, 460));
 
     assert.equal(fetchCalls, 1);
     assert.equal(sockets.length, 2);

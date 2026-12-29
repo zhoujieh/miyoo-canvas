@@ -13,6 +13,29 @@ const PUBLIC_FORBIDDEN_BODY = Object.freeze({
   message: '公网评审模式禁止访问内置浏览器接口',
 });
 
+export const DOCS_BROWSER_FRAME_BACKPRESSURE_BYTES = 512 * 1024;
+const FRAME_HEADER_JPEG = 0x01;
+const FRAME_HEADER_PNG = 0x02;
+
+/**
+ * 将投屏帧编码为二进制 WS 载荷：[1 字节格式头: 0x01=jpeg, 0x02=png] + 原始图片字节。
+ * @param {string | undefined} format
+ * @param {Buffer | Uint8Array | string | undefined} data
+ * @returns {Buffer | null}
+ */
+export function encodeBinaryImageFrame(format, data) {
+  const raw = Buffer.isBuffer(data)
+    ? data
+    : (data instanceof Uint8Array
+      ? Buffer.from(data.buffer, data.byteOffset, data.byteLength)
+      : (typeof data === 'string' && data.length > 0 ? Buffer.from(data, 'base64') : null));
+  if (!raw || raw.length === 0) return null;
+  const out = Buffer.allocUnsafe(1 + raw.length);
+  out[0] = format === 'png' ? FRAME_HEADER_PNG : FRAME_HEADER_JPEG;
+  raw.copy(out, 1);
+  return out;
+}
+
 /**
  * @param {string} targetUrl
  * @param {{ platform?: string, launch?: typeof spawn }} [options]
@@ -77,12 +100,20 @@ export async function handleDocsBrowserRoute(request, subpath, {
 
   const originErr = verifySameOriginAndPageToken(request, /** @type {string} */ (origin), {
     verifyPageToken: /** @type {any} */ (verifyPageToken),
-    requirePageToken: false,
+    requirePageToken: subpath === '/api/docs-browser/warmup',
     allowFetchSiteNone: true,
     crossSiteMessage: '禁止跨站访问内置浏览器接口',
   });
   if (originErr) {
     return { status: originErr.status, body: originErr.body };
+  }
+
+  if (subpath === '/api/docs-browser/warmup') {
+    if (request.method !== 'POST') {
+      return { status: 405, body: { ok: false, message: '请求方法不受支持' }, headers: { Allow: 'POST' } };
+    }
+    void engine?.warmup?.();
+    return { status: 200, body: { ok: true } };
   }
 
   if (subpath === '/api/docs-browser/status') {
@@ -122,10 +153,84 @@ export async function handleDocsBrowserRoute(request, subpath, {
 }
 
 /**
+ * 在主服务 upgrade 阶段解析项目短名、按需加载 runtime 并严格执行鉴权后再升级 WS。
+ * 未知 slug 或无法取得 verifyPageToken 一律 403 拒绝，绝不退化放行。
+ * @param {any} params
+ */
+export async function resolveAndUpgradeDocsBrowserWs({
+  request,
+  socket,
+  head,
+  rawSlug,
+  origin,
+  isPublicReview = false,
+  projectsBySlug,
+  syncRegistry,
+  getOrLoadRuntime,
+  engine = null,
+  upgrades = null,
+  docsBrowserWsCounts = null,
+  isClosing = () => false,
+  touchGlobalActivity = null,
+}) {
+  if (isPublicReview) return rejectUpgradeSocket(socket, 403, 'Forbidden');
+  let slug = null;
+  try {
+    slug = rawSlug ? decodeURIComponent(rawSlug) : null;
+  } catch {
+    return rejectUpgradeSocket(socket, 403, 'Forbidden');
+  }
+  if (!slug) return rejectUpgradeSocket(socket, 403, 'Forbidden');
+
+  let meta = projectsBySlug?.get?.(slug);
+  if (!meta && typeof syncRegistry === 'function') {
+    await syncRegistry();
+    meta = projectsBySlug?.get?.(slug);
+  }
+  if (!meta) return rejectUpgradeSocket(socket, 403, 'Forbidden');
+
+  let rt = null;
+  try {
+    rt = await getOrLoadRuntime(meta);
+  } catch {
+    return rejectUpgradeSocket(socket, 403, 'Forbidden');
+  }
+  if (!rt || typeof rt.verifyPageToken !== 'function' || socket.destroyed || isClosing()) {
+    return rejectUpgradeSocket(socket, 403, 'Forbidden');
+  }
+
+  const onActivity = () => {
+    const now = Date.now();
+    rt.lastActivity = now;
+    touchGlobalActivity?.(now);
+  };
+  handleDocsBrowserWsUpgrade({
+    request,
+    socket,
+    head,
+    origin,
+    isPublicReview: false,
+    verifyPageToken: rt.verifyPageToken,
+    engine,
+    upgrades,
+    onActivity,
+    onConnectionOpen: () => {
+      if (docsBrowserWsCounts) docsBrowserWsCounts.set(slug, (docsBrowserWsCounts.get(slug) ?? 0) + 1);
+    },
+    onConnectionClose: () => {
+      if (!docsBrowserWsCounts) return;
+      const next = (docsBrowserWsCounts.get(slug) ?? 1) - 1;
+      if (next <= 0) docsBrowserWsCounts.delete(slug);
+      else docsBrowserWsCounts.set(slug, next);
+    },
+  });
+}
+
+/**
  * 处理本机同源 /api/docs-browser/ws（或 /{slug}/api/docs-browser/ws）WebSocket 升级与 CDP 双向桥接。
  * 公网评审模式物理拒绝 403，严格校验 Origin 同源与页面令牌。
  */
-/** @param {{ request?: any, socket?: any, head?: any, origin?: string, isPublicReview?: boolean, verifyPageToken?: ((token: string) => boolean) | null, engine?: any, upgrades?: Set<any> | null }} [options] */
+/** @param {{ request?: any, socket?: any, head?: any, origin?: string, isPublicReview?: boolean, verifyPageToken?: ((token: string) => boolean) | null, engine?: any, upgrades?: Set<any> | null, onActivity?: (() => void) | null, onConnectionOpen?: ((ws: any) => void) | null, onConnectionClose?: ((ws: any) => void) | null }} [options] */
 export function handleDocsBrowserWsUpgrade({
   request,
   socket,
@@ -135,6 +240,9 @@ export function handleDocsBrowserWsUpgrade({
   verifyPageToken = null,
   engine = null,
   upgrades = null,
+  onActivity = null,
+  onConnectionOpen = null,
+  onConnectionClose = null,
 } = {}) {
   if (isPublicReview) {
     return rejectUpgradeSocket(socket, 403, 'Forbidden');
@@ -146,27 +254,45 @@ export function handleDocsBrowserWsUpgrade({
   if (!reqOrigin || reqOrigin !== origin) {
     return rejectUpgradeSocket(socket, 403, 'Forbidden');
   }
-  if (typeof verifyPageToken === 'function') {
-    const parsedUrl = new URL(request.url ?? '/', origin);
-    const queryToken = parsedUrl.searchParams.get('pageToken') || '';
-    if (!queryToken || !verifyPageToken(queryToken)) {
-      return rejectUpgradeSocket(socket, 403, 'Forbidden');
-    }
+  if (typeof verifyPageToken !== 'function') {
+    return rejectUpgradeSocket(socket, 403, 'Forbidden');
+  }
+  const parsedUrl = new URL(request.url ?? '/', origin);
+  const queryToken = parsedUrl.searchParams.get('pageToken') || '';
+  if (!queryToken || !verifyPageToken(queryToken)) {
+    return rejectUpgradeSocket(socket, 403, 'Forbidden');
   }
 
   const ws = acceptWebSocketUpgrade(request, socket, head);
   if (!ws) return;
 
   upgrades?.add?.(socket);
+  onConnectionOpen?.(ws);
+  onActivity?.();
   socket.once('close', () => upgrades?.delete?.(socket));
 
   /** @type {string | null} */
   let boundTabId = null;
-  const onEngineEvent = (/** @type {any} */ event) => {
-    if (ws.isOpen()) ws.send(event);
-  };
+  const onEngineEvent = Object.assign((/** @type {any} */ event) => {
+    if (!ws.isOpen()) return;
+    if (event?.type === 'frame') {
+      onActivity?.();
+      const binaryFrame = encodeBinaryImageFrame(event.format, event.data);
+      if (binaryFrame) ws.send(binaryFrame);
+      return;
+    }
+    ws.send(event);
+  }, {
+    whenDrained: () => {
+      if (!ws.isOpen()) return null;
+      const buffered = typeof ws.getBufferedAmount === 'function' ? ws.getBufferedAmount() : 0;
+      if (buffered <= DOCS_BROWSER_FRAME_BACKPRESSURE_BYTES) return null;
+      return typeof ws.whenDrained === 'function' ? ws.whenDrained(1500) : null;
+    },
+  });
 
   ws.onMessage(async (/** @type {string | Buffer} */ raw) => {
+    onActivity?.();
     let msg;
     try {
       msg = JSON.parse(typeof raw === 'string' ? raw : raw.toString('utf8'));
@@ -229,6 +355,7 @@ export function handleDocsBrowserWsUpgrade({
   });
 
   ws.onClose(() => {
+    onConnectionClose?.(ws);
     if (boundTabId) {
       const closingId = boundTabId;
       boundTabId = null;
