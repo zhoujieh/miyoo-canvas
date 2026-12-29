@@ -486,6 +486,7 @@
 - `packages/canvas/src/component-library/component-library-entry.jsx`
 - `packages/canvas/src/component-library/component-library-model.mjs`
 - `packages/canvas/src/component-library/component-library-pane.jsx`
+- `packages/canvas/src/component-library/component-library-specimen.jsx`
 - `packages/canvas/src/component-library/component-library.css`
 - `packages/canvas/src/component-library/register-component-library.jsx`
 - `packages/canvas/src/component-library/use-component-library-workspace.jsx`

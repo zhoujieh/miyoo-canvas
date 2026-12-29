@@ -1,6 +1,6 @@
 // @ts-check
 import React, { useMemo, useState } from 'react';
-import { Button as RawButton, Tooltip as RawTooltip } from '../ui/controls';
+import { Button as RawButton, IconButton as RawIconButton, Tooltip as RawTooltip } from '../ui/controls';
 import { Glyph as RawGlyph } from '../ui/icons';
 import {
   resolveComponentPreviewImageSrc,
@@ -8,6 +8,7 @@ import {
 } from './component-library-model.mjs';
 
 const Button = /** @type {import('react').ComponentType<any>} */ (RawButton);
+const IconButton = /** @type {import('react').ComponentType<any>} */ (RawIconButton);
 const Tooltip = /** @type {import('react').ComponentType<any>} */ (RawTooltip);
 const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
 
@@ -29,9 +30,18 @@ function ComponentPreviewStatusNotice({ previewCheck }) {
     return (
       <div className="comp-lib-preview-notice" role="status" data-testid="comp-lib-preview-csp-notice">
         <span>新预览源已绑定，刷新页面或新窗口打开以启用内嵌预览</span>
-        {previewCheck.url && (
-          <Button size="sm" variant="ghost" label="新窗口打开" onClick={() => openExternalDemo(previewCheck.url)} />
-        )}
+        <div className="comp-lib-actions">
+          <Button
+            size="sm"
+            variant="secondary"
+            data-testid="comp-lib-reload-preview-btn"
+            label="一键刷新启用预览"
+            onClick={() => { if (typeof window !== 'undefined') window.location.reload(); }}
+          />
+          {previewCheck.url && (
+            <Button size="sm" variant="ghost" label="新窗口打开" onClick={() => openExternalDemo(previewCheck.url)} />
+          )}
+        </div>
       </div>
     );
   }
@@ -88,15 +98,15 @@ function ComponentPreviewGallery({ images, title }) {
 
 /**
  * 组件安全预览框（严守 P0-2）：同源拦截 + CSP 白名单降级 + 跨源最小受限 sandbox。
- * @param {{ component: any, allowedFrameOrigins?: string[], windowOrigin?: string | null, onOpenReference?: ((url: string, title?: string) => void) | null }} props
+ * @param {{ component: any, allowedFrameOrigins?: string[], documentFrameSources?: string[] | null, windowOrigin?: string | null, onOpenReference?: ((url: string, title?: string) => void) | null }} props
  */
-export function ComponentDemoFrame({ component, allowedFrameOrigins = [], windowOrigin = null, onOpenReference = null }) {
+export function ComponentDemoFrame({ component, allowedFrameOrigins = [], documentFrameSources = undefined, windowOrigin = null, onOpenReference = null }) {
   const title = component?.zhName || component?.name || '组件';
   const rawPreviewUrl = component?.previewUrl ?? '';
   const rawDocUrl = component?.docUrl ?? '';
   const previewCheck = useMemo(
-    () => (rawPreviewUrl ? resolveSafeComponentPreviewUrl(rawPreviewUrl, { windowOrigin, allowedFrameOrigins }) : null),
-    [rawPreviewUrl, windowOrigin, allowedFrameOrigins],
+    () => (rawPreviewUrl ? resolveSafeComponentPreviewUrl(rawPreviewUrl, { windowOrigin, allowedFrameOrigins, documentFrameSources }) : null),
+    [rawPreviewUrl, windowOrigin, allowedFrameOrigins, documentFrameSources],
   );
   const images = useMemo(() => (
     (Array.isArray(component?.previewImages) ? component.previewImages : [])
@@ -114,11 +124,13 @@ export function ComponentDemoFrame({ component, allowedFrameOrigins = [], window
         <h4 className="comp-lib-section-label">真外观预览</h4>
         <div className="comp-lib-actions">
           {rawDocUrl && typeof onOpenReference === 'function' && (
-            <Button size="sm" variant="ghost" data-testid="comp-lib-open-doc-btn" label="打开原文档" icon={<Glyph name="BookOpen" size={14} />} onClick={() => onOpenReference(rawDocUrl, title)} />
+            <Tooltip content="打开原文档" placement="below" alignment="end" hasHoverIndication={false}>
+              <IconButton size="sm" variant="ghost" data-testid="comp-lib-open-doc-btn" label="打开原文档" icon={<Glyph name="BookOpen" size={15} />} onClick={() => onOpenReference(rawDocUrl, title)} />
+            </Tooltip>
           )}
           {canOpenExternalDemo && (
-            <Tooltip content="在新标签页打开 Demo" placement="below" alignment="end" hasHoverIndication={false}>
-              <Button size="sm" variant="secondary" data-testid="comp-lib-open-demo-btn" label="新标签页打开 Demo" icon={<Glyph name="ExternalLink" size={14} />} onClick={() => openExternalDemo(previewCheck?.url || '')} />
+            <Tooltip content="新标签页打开 Demo" placement="below" alignment="end" hasHoverIndication={false}>
+              <IconButton size="sm" variant="ghost" data-testid="comp-lib-open-demo-btn" label="新标签页打开 Demo" icon={<Glyph name="ExternalLink" size={15} />} onClick={() => openExternalDemo(previewCheck?.url || '')} />
             </Tooltip>
           )}
         </div>

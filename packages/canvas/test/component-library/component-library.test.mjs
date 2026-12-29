@@ -10,6 +10,7 @@ import {
   readComponentRecommendation,
   resolveComponentPreviewImageSrc,
   resolveSafeComponentPreviewUrl,
+  sanitizeComponentDocMarkdown,
   shouldShowComponentLibraryEntry,
   tokenizeInlineComponentChips,
   writeComponentLibraryHidden,
@@ -456,4 +457,105 @@ test('PaneCompanionDock (#320): 展开卡无重复输入框、running 无首包�
   }));
   assert.equal((cardHtml.match(/<textarea\b/g) ?? []).length, 0, '展开卡内不得存在第二个 textarea');
   assert.match(cardHtml, /正在等待回复…/);
+});
+
+test('component-library polish (#326): 标本匹配、文档防破图、CSP meta 校验与极简顶栏/预览图标按钮', async () => {
+  const { resolveComponentSpecimenKind, ComponentSpecimenThumb } = await loadBundledModule('src/component-library/component-library-specimen.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  assert.equal(resolveComponentSpecimenKind({ id: 'btn', zhName: '按钮' }), 'button');
+  assert.equal(resolveComponentSpecimenKind({ id: 'sw', name: 'Switch' }), 'switch');
+  assert.equal(resolveComponentSpecimenKind({ id: 'inp', name: 'TextInput' }), 'input');
+  assert.equal(resolveComponentSpecimenKind({ id: 'srch', name: 'SearchInput' }), 'search');
+  assert.equal(resolveComponentSpecimenKind({ id: 'tg', name: 'Tag' }), 'tag');
+  assert.equal(resolveComponentSpecimenKind({ id: 'dlg', name: 'Dialog' }), 'dialog');
+  assert.equal(resolveComponentSpecimenKind({ id: 'nav', name: 'NavBar' }), 'navbar');
+  assert.equal(resolveComponentSpecimenKind({ id: 'row', name: 'Cell' }), 'cell');
+  assert.equal(resolveComponentSpecimenKind({ id: 'custom-fb', name: 'WeirdWidget', category: 'feedback' }), 'toast');
+  assert.equal(resolveComponentSpecimenKind({ id: 'custom-nav', name: 'RouteThing', category: 'navigation' }), 'navbar');
+
+  const specimenHtml = renderToStaticMarkup(React.createElement(ComponentSpecimenThumb, {
+    comp: { id: 'btn', name: 'Button', zhName: '按钮' },
+  }));
+  assert.match(specimenHtml, /aria-hidden="true"/);
+  assert.match(specimenHtml, /data-specimen-kind="button"/);
+  assert.doesNotMatch(specimenHtml, /<svg\b/i);
+
+  // 文档防破图：剥离飞书临时图、保留正文、重写相对 ./assets 图
+  const dirtyMd = [
+    '# 按钮规范',
+    '',
+    '![过期图](https://open.feishu.cn/space/api/box/stream/download/asynccode/?code=abc)',
+    '',
+    '<img src="https://sample.larkoffice.com/space/api/box/stream/download/asynccode/?code=xyz" alt="bad" />',
+    '',
+    '![本地图](./assets/btn-state.png)',
+    '',
+    '正文保持不变',
+  ].join('\n');
+  const cleanedMd = sanitizeComponentDocMarkdown(dirtyMd, { urlBuilder: p => `/p${p}` });
+  assert.doesNotMatch(cleanedMd, /asynccode/);
+  assert.doesNotMatch(cleanedMd, /<img\b/i);
+  assert.match(cleanedMd, /!\[本地图\]\(\/p\/api\/component-library\/asset\?path=assets%2Fbtn-state\.png\)/);
+  assert.match(cleanedMd, /# 按钮规范/);
+  assert.match(cleanedMd, /正文保持不变/);
+
+  // CSP meta 校验：documentFrameSources 含 https: 免刷新 embeddable；新本地 http 端口返回 csp_pending；同源仍拦截
+  assert.equal(
+    resolveSafeComponentPreviewUrl('https://hot-demo.example.com/btn', {
+      windowOrigin: 'http://127.0.0.1:4310',
+      allowedFrameOrigins: ['https://hot-demo.example.com:443'],
+      documentFrameSources: ['https:'],
+    }).status,
+    'embeddable',
+  );
+  assert.equal(
+    resolveSafeComponentPreviewUrl('http://127.0.0.1:9999/btn', {
+      windowOrigin: 'http://127.0.0.1:4310',
+      allowedFrameOrigins: ['http://127.0.0.1:9999'],
+      documentFrameSources: ['https:'],
+    }).status,
+    'csp_pending',
+  );
+  assert.equal(
+    resolveSafeComponentPreviewUrl('http://127.0.0.1:4310/internal', {
+      windowOrigin: 'http://127.0.0.1:4310',
+      allowedFrameOrigins: ['http://127.0.0.1:4310'],
+      documentFrameSources: ['http:', 'https:'],
+    }).status,
+    'same_origin_rejected',
+  );
+
+  // 极简顶栏 + 真外观预览 2 个图标按钮 + csp_pending 一键刷新按钮
+  const { ComponentLibraryPane } = await loadBundledModule('src/component-library/component-library-pane.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const headerHtml = renderToStaticMarkup(React.createElement(ComponentLibraryPane, {
+    library: SAMPLE_LIBRARY,
+    canCollaborateAgent: true,
+    isPublicReview: false,
+  }));
+  assert.match(headerHtml, /comp-lib-title/);
+  assert.match(headerHtml, /comp-lib-sync-btn/);
+  assert.doesNotMatch(headerHtml, /唯一基准/);
+  assert.doesNotMatch(headerHtml, /comp-lib-source-status/);
+  assert.doesNotMatch(headerHtml, /comp-lib-meta-row/);
+
+  const { ComponentDemoFrame } = await loadBundledModule('src/component-library/component-demo-frame.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const demoHeadHtml = renderToStaticMarkup(React.createElement(ComponentDemoFrame, {
+    component: { ...SAMPLE_LIBRARY.components[0], docUrl: 'https://docs.example.com/button' },
+    windowOrigin: 'http://127.0.0.1:4310',
+    allowedFrameOrigins: ['https://demo.example.com:443'],
+    documentFrameSources: ['http://127.0.0.1:5555'],
+    onOpenReference: () => {},
+  }));
+  assert.match(demoHeadHtml, /comp-lib-open-doc-btn/);
+  assert.match(demoHeadHtml, /comp-lib-open-demo-btn/);
+  assert.match(demoHeadHtml, /comp-lib-reload-preview-btn/);
+  assert.equal((demoHeadHtml.match(/class="[^"]*ui-icon-button/g) ?? []).length, 2);
 });

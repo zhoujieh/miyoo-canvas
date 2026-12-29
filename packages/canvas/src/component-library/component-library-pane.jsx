@@ -2,7 +2,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { formatComponentAgentPrompt } from '@miyoo/schema/component-library';
 import { PaneCompanionDock as RawPaneCompanionDock } from '../agents/pane-companion-dock';
-import { Badge as RawBadge, DropdownMenu, IconButton as RawIconButton, StatusDot as RawStatusDot, Tooltip as RawTooltip } from '../ui/controls';
+import { Badge as RawBadge, DropdownMenu, IconButton as RawIconButton, Tooltip as RawTooltip } from '../ui/controls';
 import { Glyph as RawGlyph } from '../ui/icons';
 import { ComponentLibraryCatalog } from './component-library-catalog';
 import { ComponentLibraryDetail } from './component-library-detail';
@@ -12,7 +12,6 @@ import {
   COMPONENT_LIBRARY_THREAD_KEY,
   COMPONENT_LIBRARY_TITLE,
   buildComponentLookupMap,
-  formatComponentUpdatedAt,
   hasComponentLibraryContent,
   tokenizeInlineComponentChips,
 } from './component-library-model.mjs';
@@ -20,7 +19,6 @@ import './component-library.css';
 
 const Badge = /** @type {import('react').ComponentType<any>} */ (RawBadge);
 const IconButton = /** @type {import('react').ComponentType<any>} */ (RawIconButton);
-const StatusDot = /** @type {import('react').ComponentType<any>} */ (RawStatusDot);
 const Tooltip = /** @type {import('react').ComponentType<any>} */ (RawTooltip);
 const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
 const PaneCompanionDock = /** @type {import('react').ComponentType<any>} */ (RawPaneCompanionDock);
@@ -48,8 +46,7 @@ async function copyToClipboard(text) {
 }
 
 /** @param {any} props */
-function ComponentLibraryHeader({ source, hasContent, repoMounted, isPublicReview, canCollaborateAgent, onRefresh, onQuickPrompt }) {
-  const updatedText = formatComponentUpdatedAt(source.updatedAt);
+function ComponentLibraryHeader({ source, isPublicReview, canCollaborateAgent, onRefresh, onQuickPrompt }) {
   const syncMenuItems = useMemo(() => [
     { id: 'refresh-library', label: '刷新组件库', icon: <Glyph name="RefreshCw" size={14} />, onClick: () => { void onRefresh?.({ silent: false }); } },
     ...(canCollaborateAgent ? [
@@ -62,11 +59,7 @@ function ComponentLibraryHeader({ source, hasContent, repoMounted, isPublicRevie
     <header className="comp-lib-header">
       <div className="comp-lib-header-inner">
         <div className="comp-lib-header-top">
-          <div className="comp-lib-title-group">
-            <h2 className="comp-lib-title">{source.name || COMPONENT_LIBRARY_TITLE}</h2>
-            {source.version && <Badge variant="neutral" label={`v${source.version}`} />}
-            {hasContent && <Badge variant="purple" label="唯一基准" />}
-          </div>
+          <h2 className="comp-lib-title">{source.name || COMPONENT_LIBRARY_TITLE}</h2>
           {!isPublicReview && (
             <div className="comp-lib-actions">
               <DropdownMenu
@@ -84,14 +77,6 @@ function ComponentLibraryHeader({ source, hasContent, repoMounted, isPublicRevie
               />
             </div>
           )}
-        </div>
-        <div className="comp-lib-meta-row">
-          <span className="comp-lib-status-inline" data-testid="comp-lib-source-status">
-            <StatusDot variant={repoMounted ? 'success' : 'neutral'} label={repoMounted ? '已连接真实源码仓' : '仅快照只读'} />
-            <span>{repoMounted ? '已连接真实源码仓' : '仅快照只读'}</span>
-          </span>
-          {source.standard && <span className="comp-lib-meta">{source.standard}</span>}
-          {updatedText && <span className="comp-lib-meta">{updatedText}</span>}
         </div>
       </div>
     </header>

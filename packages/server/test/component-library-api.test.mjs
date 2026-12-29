@@ -7,6 +7,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { COMPONENT_LIBRARY_FILENAME, COMPONENT_LIBRARY_LOCAL_FILENAME } from '@miyoo/schema/component-library';
 import {
+  createComponentLibraryEventBridge,
   createComponentLibraryRecommendations,
   createComponentLibraryWatcher,
   handleComponentLibraryRoute,
@@ -268,6 +269,41 @@ test('component-library watcher: 父目录非递归 watch 在原子 rename 替�
     assert.ok(hits.every(h => h.file === target));
   } finally {
     watcher.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('component-library buildFrameSources (#326): 本地模式追加 https: 通配，公网评审模式严格不放开', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'miyoo-cl-csp-'));
+  const homeDir = path.join(dir, 'home');
+  try {
+    const localBridge = createComponentLibraryEventBridge({
+      descDir: dir,
+      profileDir: null,
+      miyooHomeDir: homeDir,
+      isPublicReview: false,
+      broadcast: () => {},
+    });
+    const publicBridge = createComponentLibraryEventBridge({
+      descDir: dir,
+      profileDir: null,
+      miyooHomeDir: homeDir,
+      isPublicReview: true,
+      broadcast: () => {},
+    });
+    assert.equal(await localBridge.buildFrameSources("'none'"), 'https:');
+    assert.equal(
+      await localBridge.buildFrameSources('http://app-web.demo.local'),
+      'http://app-web.demo.local https:',
+    );
+    assert.equal(await publicBridge.buildFrameSources("'none'"), "'none'");
+    assert.equal(
+      await publicBridge.buildFrameSources('https://review.example.com'),
+      'https://review.example.com',
+    );
+    localBridge.close();
+    publicBridge.close();
+  } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });
