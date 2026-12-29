@@ -205,35 +205,14 @@ export async function prefetchQueuedTargetPreflight({
     preDeliverable = preDeliverable.filter(/** @param {any} item */ item => itemSet.has(item.id));
   }
   if (!preDeliverable.length) return;
-  const plan = resolveDispatchPlan({
-    profile,
-    projectId,
-    items: preDeliverable,
-    canvas: preCanvasRes?.data ?? null,
-    agentSessions,
-    availableBots,
-    serviceId: body.serviceId ?? null,
-    targetAgentId: typeof body.targetAgentId === 'string' && body.targetAgentId.trim() ? body.targetAgentId.trim() : null,
-    connectedAgents,
-    boardOwners: derivePersistedBoardOwners({ doc: preSynced, deliveries, hostAdapter }),
-    hostAdapter,
-  });
+  const targetAgentId = typeof body.targetAgentId === 'string' && body.targetAgentId.trim() ? body.targetAgentId.trim() : null;
+  const targetBotId = typeof body.targetBotId === 'string' && body.targetBotId.trim() ? body.targetBotId.trim() : null;
+  const baseRoutingOpts = { profile, projectId, items: preDeliverable, canvas: preCanvasRes?.data ?? null, agentSessions, availableBots, serviceId: body.serviceId ?? null, targetAgentId, targetBotId, connectedAgents, boardOwners: derivePersistedBoardOwners({ doc: preSynced, deliveries, hostAdapter }), hostAdapter };
+  const plan = resolveDispatchPlan(baseRoutingOpts);
   const routings = plan.ok
     ? plan.groups.map(/** @param {any} group */ group => group.routing)
     : (() => {
-        const fallback = resolveRoutingFn({
-          profile,
-          projectId,
-          items: preDeliverable,
-          canvas: preCanvasRes?.data ?? null,
-          agentSessions,
-          availableBots,
-          serviceId: body.serviceId ?? null,
-          targetAgentId: typeof body.targetAgentId === 'string' && body.targetAgentId.trim() ? body.targetAgentId.trim() : null,
-          connectedAgents,
-          boardOwners: derivePersistedBoardOwners({ doc: preSynced, deliveries, hostAdapter }),
-          hostAdapter,
-        });
+        const fallback = resolveRoutingFn(baseRoutingOpts);
         return fallback.ok ? [fallback] : [];
       })();
   for (const preRouting of routings) {

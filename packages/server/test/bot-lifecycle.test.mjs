@@ -329,7 +329,7 @@ test('layered coordinator rules inject generic rules + host slot on first Bot di
   assert.equal(secondCustom.includes('【画布总管通用守则】'), false);
   assert.equal(secondCustom.includes('【CustomHost 执行指引】'), false);
 
-  // Orca default adapter supplies child-worktree / branch slot
+  // Orca default adapter prefers main workspace direct edit and only isolates when explicitly needed
   const orcaAdapter = createOrcaHostAdapter({ execFileImpl: async () => ({ stdout: '{}' }) });
   const firstOrca = formatWakeupBatchMessage({
     projectName: 'Demo',
@@ -342,7 +342,8 @@ test('layered coordinator rules inject generic rules + host slot on first Bot di
   });
   assert.equal(firstOrca.includes('【画布总管通用守则】'), true);
   assert.equal(firstOrca.includes('【Orca 宿主执行指引】'), true);
-  assert.equal(firstOrca.includes('child worktree'), true);
+  assert.equal(firstOrca.includes('默认在当前项目主工作区顺改'), true);
+  assert.equal(firstOrca.includes('child worktree'), false);
   assert.equal(firstOrca.includes('prev-cart-2'), true);
 
   // Non-bot coding session message stays unaffected
@@ -616,17 +617,15 @@ test('end-to-end Bot dispatch -> recall rollback -> report -> verify acceptance 
     hostAdapter: adapter,
   });
   assert.equal(verifyOk.verifiedIds.length, 1);
-  assert.equal(adapter.calls.notifyAcceptance.length, 1);
-  assert.equal(adapter.calls.notifyAcceptance[0].fallbackConflictAction, 'ask_user');
-  assert.equal(adapter.calls.notifyAcceptance[0].boardId, 'scene-home');
-  assert.deepEqual(adapter.calls.notifyAcceptance[0].itemIds, [item1Id]);
-  assert.equal(verifyOk.acceptanceNotifications?.[0]?.notified, true);
+  // Main workspace direct edit: 0 merge notifications, local git checkpoint cleaned silently
+  assert.equal(adapter.calls.notifyAcceptance.length, 0);
+  assert.equal(verifyOk.acceptanceNotifications, undefined);
 
-  // Checkpoint cleaned after successful acceptance
+  // Checkpoint cleaned silently after all batch items verified
   const lifecycleAfterVerify = await readBotLifecycleState({ projectDir, profileDir, projectId });
   assert.equal(lifecycleAfterVerify.checkpoints[notify2.batchId], undefined);
 
-  // Conflict fallback -> triggers askUserHub non-blockingly with sanitized structured decision prompt
+  // Conflict fallback -> triggers askUserHub non-blockingly with sanitized structured decision prompt (explicit isolated preview)
   const askEvents = [];
   const askUserHub = createAskUserHub({ broadcast: ev => askEvents.push(ev), defaultTimeoutMs: 2_000 });
   t.after(() => askUserHub.close());
@@ -646,7 +645,7 @@ test('end-to-end Bot dispatch -> recall rollback -> report -> verify acceptance 
     projectDir,
     profileDir,
     projectId,
-    verifiedItems: [{ id: 'c-conflict', sceneId: 'scene-home', boardId: 'scene-home', activeBatchId: 'batch-c' }],
+    verifiedItems: [{ id: 'c-conflict', sceneId: 'scene-home', boardId: 'scene-home', previewId: 'prev-conflict', activeBatchId: 'batch-c' }],
     batches: [{ batchId: 'batch-c', agentId, agentLabel: 'Canvas Lead', dispatchOptions: { host: 'custom-adapter' }, frozenItems: [{ id: 'c-conflict', sceneId: 'scene-home' }] }],
     deliveries: { 'batch-c': { kind: 'bot', host: 'custom-adapter', botId: customBot.id, targetAddress: customBot.targetAddress } },
     hostAdapter: conflictAdapter,

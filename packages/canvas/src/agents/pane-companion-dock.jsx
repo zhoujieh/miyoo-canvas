@@ -189,7 +189,7 @@ export function PaneCompanionDock({
       const launched = await launchPendingConfigIfNeeded({ pendingLaunchConfig: st.pendingLaunchConfig, explicitTargetAgentId: options?.targetAgentId ?? null, onConfirmLaunch, onLaunched: () => dispatch({ type: 'SELECT_SESSION' }) });
       if (!launched.ok) { dispatch({ type: 'PATCH', patch: { submitError: { message: launched.message || '启动会话失败', code: launched.code ?? null } } }); return false; }
       const { targetAgentId, targetBotId } = resolvePaneDockSubmitTarget({ launchedAgentId: launched.agentId ?? null, options, activeSelectedBot, effectiveTargetAgent });
-      const { ok, payload } = await requestJsonResponse('/api/threads', { method: 'POST', withPageToken: true, body: { threadKey, displayText: trimmed, contextEnvelope, targetAgentId, targetBotId, selectedSkills: st.selectedSkills, selectedMcps: st.selectedMcps } });
+      const { ok, payload } = await requestJsonResponse('/api/threads', { method: 'POST', withPageToken: true, body: { threadKey, displayText: trimmed, contextEnvelope, deliveryMode: 'steer', targetAgentId, targetBotId, selectedSkills: st.selectedSkills, selectedMcps: st.selectedMcps } });
       if (!ok) { lastFailedSubmitRef.current = { value: trimmed, options }; dispatch({ type: 'PATCH', patch: { submitError: { message: payload?.message || '发送失败，请重试', code: payload?.code ?? null } } }); return false; }
       lastFailedSubmitRef.current = null;
       dispatch({ type: 'PATCH', patch: { text: '', expanded: true } });
