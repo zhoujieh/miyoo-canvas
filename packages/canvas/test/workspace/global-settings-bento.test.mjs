@@ -77,6 +77,7 @@ describe('全局设置单层面板、快捷键编排、渲染隔离与语音运�
     assert.ok(sections.some(s => s.id === 'font-size' && s.categoryId === 'appearance'));
     assert.ok(sections.some(s => s.id === 'canvas-bg' && s.categoryId === 'appearance'));
     assert.ok(sections.some(s => s.id === 'hide-device-notch' && s.categoryId === 'appearance'));
+    assert.ok(sections.some(s => s.id === 'board-glow' && s.categoryId === 'appearance' && s.groupId === 'appearance-canvas'));
     assert.ok(sections.some(s => s.id === 'comment-default-input' && s.categoryId === 'ai-voice'));
     assert.ok(sections.some(s => s.id === 'voice-polish-toggles' && s.categoryId === 'ai-voice'));
     assert.ok(sections.some(s => s.id === 'voice-api-config' && s.categoryId === 'ai-voice'));
@@ -637,6 +638,16 @@ describe('全局设置单层面板、快捷键编排、渲染隔离与语音运�
       });
       assert.equal(notchInput.checked, !initialNotch, '点击隐藏设备刘海开关应立即切换');
       assert.equal(window.localStorage.getItem('miyoo-hide-device-notch'), String(!initialNotch));
+
+      const boardGlowInput = document.body.querySelector('[data-testid="global-settings-board-glow"] input[type="checkbox"]');
+      assert.ok(boardGlowInput, '应渲染画板光效开关 input');
+      assert.equal(boardGlowInput.checked, true, '画板光效开关应默认开启');
+      await act(async () => {
+        dispatchClick(boardGlowInput);
+      });
+      assert.equal(boardGlowInput.checked, false, '点击画板光效开关应立即关闭');
+      assert.equal(window.localStorage.getItem('miyoo-board-glow-enabled'), 'false');
+      assert.equal(document.documentElement.dataset.boardGlow, 'off');
 
       await act(async () => {
         root.unmount();

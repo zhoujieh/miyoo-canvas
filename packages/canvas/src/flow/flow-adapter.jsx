@@ -11,7 +11,7 @@ import { DeviceFrame } from '../board/device-frame';
 import { previewBadge, scenarioBadges } from '../board/board-status.mjs';
 import { BoardArrivalGlow, FlowLink, flowLabelPositions } from './flow-links';
 import { routeAllEdges } from './edge-routing.mjs';
-import { boardWork, shouldShowBoardGlow } from '../agents/agent-presence';
+import { boardWork, shouldShowBoardGlow, useBoardGlowEnabled } from '../agents/agent-presence';
 import { AgentAuroraGlow } from '../agents/agent-aurora-glow';
 import { BoardLinkLeads, LinkAnchorZoomGuard, useResolvedLinkAnchors } from './link-anchors';
 import { linkEmphasisState } from './use-flow-links';
@@ -127,11 +127,11 @@ const noChangeItems = [];
 
 const BoardNode = memo(function BoardNode(/** @type {any} */ { id, data: board, offscreen, parked = false }) {
   const flowLinks = useContext(FlowLinksContext);
-  const { active = true, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, onPickSurfaceNode = null, selectedNodeId = null, mode, inspecting, hostPick = false, isPublicReview = false, onRetryBoard = null, onResumeInterruptedBoard = null, sources, live, bridges, previews, identities, mocks, canMoveBoards, onHoverBoard } = useContext(BoardStableContext);
+  const { active = true, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, onPickSurfaceNode = null, selectedNodeId = null, mode, inspecting, hostPick = false, isPublicReview = false, onRetryBoard = null, onResumeInterruptedBoard = null, sources, live, bridges, previews, identities, mocks, canMoveBoards, onHoverBoard, boardGlowEnabled = true } = useContext(BoardStableContext);
   const { selectedSet, inspectedSet, agents, changeBatches, activeGlowBoardIds = null, boardLeads, linkEmphasis, arrivalGlow } = useContext(SelectionStateContext);
   const work = parked ? null : boardWork(board, agents, changeBatches);
-  const showBoardGlow = !parked && /** @type {any} */ (shouldShowBoardGlow)({ board, work, activeGlowBoardIds });
-  const boardArrival = !parked && arrivalGlow?.targetBoardId === id ? arrivalGlow : null;
+  const showBoardGlow = boardGlowEnabled && !parked && /** @type {any} */ (shouldShowBoardGlow)({ board, work, activeGlowBoardIds });
+  const boardArrival = boardGlowEnabled && !parked && arrivalGlow?.targetBoardId === id ? arrivalGlow : null;
   const preview = previewBadge(board, previews);
   const scenarios = scenarioBadges(board, { identities, mocks });
   const pressed = !parked && selectedSet.has(id);
@@ -477,7 +477,7 @@ function graphOf(/** @type {any} */ scene, /** @type {any} */ onFollow, /** @typ
 }
 
 export const FlowScene = memo(function FlowScene(/** @type {any} */ { adapter, scene, active = true, selected, inspectedBoardId, onSelect, onInspectBoard, onFitSection, onFollow, overlays, onAnnotate, onUnbridgedEditAttempt, onPickSurfaceNode = null, selectedNodeId = null, mode, inspecting, hostPick = false, isPublicReview = false, onRetryBoard = null, onResumeInterruptedBoard = null, sources, live, bridges, parkedBoards = [], boardOrder = null, agents, changeItems = noChangeItems, changeBatches, activeGlowBoardIds = null, previews, identities, mocks, moving, movingSectionId, canMoveBoards, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth, flowLinks }) {
-  const [zoomReady, setZoomReady] = useState(() => (adapter.initialViewport?.zoom ?? 1) >= 0.25);
+  const boardGlowEnabled = useBoardGlowEnabled(); const [zoomReady, setZoomReady] = useState(() => (adapter.initialViewport?.zoom ?? 1) >= 0.25);
   const resolvedAnchors = useResolvedLinkAnchors({ scene, live, bridges, overlays, zoomReady });
   const { nodes, edges, boardLeads } = useMemo(() => graphOf(scene, onFollow, moving, resolvedAnchors, parkedBoards, boardOrder), [scene, onFollow, moving, resolvedAnchors, parkedBoards, boardOrder]);
   const parkedIds = useMemo(() => new Set((parkedBoards ?? []).map((/** @type {any} */ board) => board.id)), [parkedBoards]);
@@ -499,8 +499,8 @@ export const FlowScene = memo(function FlowScene(/** @type {any} */ { adapter, s
     };
   }, [flowLinks?.followingLink, edges]);
   const onHoverBoard = flowLinks?.setHoveredBoardId;
-  const stableConfig = useMemo(() => ({ active, onSelect, onInspectBoard, onFitSection, onAnnotate, onUnbridgedEditAttempt, onPickSurfaceNode, selectedNodeId, mode, inspecting, hostPick, isPublicReview, onRetryBoard, onResumeInterruptedBoard, sources, live, bridges, previews, identities, mocks, canMoveBoards, onHoverBoard, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth }),
-    [active, onSelect, onInspectBoard, onFitSection, onAnnotate, onUnbridgedEditAttempt, onPickSurfaceNode, selectedNodeId, mode, inspecting, hostPick, isPublicReview, onRetryBoard, onResumeInterruptedBoard, sources, live, bridges, previews, identities, mocks, canMoveBoards, onHoverBoard, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth]);
+  const stableConfig = useMemo(() => ({ active, onSelect, onInspectBoard, onFitSection, onAnnotate, onUnbridgedEditAttempt, onPickSurfaceNode, selectedNodeId, mode, inspecting, hostPick, isPublicReview, onRetryBoard, onResumeInterruptedBoard, sources, live, bridges, previews, identities, mocks, canMoveBoards, onHoverBoard, boardGlowEnabled, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth }),
+    [active, onSelect, onInspectBoard, onFitSection, onAnnotate, onUnbridgedEditAttempt, onPickSurfaceNode, selectedNodeId, mode, inspecting, hostPick, isPublicReview, onRetryBoard, onResumeInterruptedBoard, sources, live, bridges, previews, identities, mocks, canMoveBoards, onHoverBoard, boardGlowEnabled, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth]);
   const selectionState = useMemo(() => ({ selectedSet, inspectedSet, agents, changeItems, changeBatches, activeGlowBoardIds: activeGlowBoardIdSet, movingSectionId, boardLeads, linkEmphasis, arrivalGlow, editingElementId }),
     [selectedSet, inspectedSet, agents, changeItems, changeBatches, activeGlowBoardIdSet, movingSectionId, boardLeads, linkEmphasis, arrivalGlow, editingElementId]);
   const init = useCallback((/** @type {any} */ flow) => adapter.init(flow), [adapter]);

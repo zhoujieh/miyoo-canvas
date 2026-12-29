@@ -48,6 +48,7 @@ const defaultPreferencesSnapshot = {
   fontSize: 'standard',
   canvasBg: 'default',
   hideDeviceNotch: true,
+  boardGlowEnabled: true,
   localVoiceEnabled: true,
   commentDefaultInput: 'text',
   voiceApiConfig: { apiBaseUrl: '', apiKey: '', model: '' },
@@ -183,12 +184,8 @@ export function useGlobalSettingsSections({
   return useMemo(() => {
     const list = [
       {
-        id: 'theme',
-        categoryId: 'appearance',
-        groupId: 'appearance-display',
-        groupLabel: '外观',
-        label: '界面主题',
-        icon: <Glyph name="Sun" size={14} />,
+        id: 'theme', categoryId: 'appearance', groupId: 'appearance-display', groupLabel: '外观',
+        label: '界面主题', icon: <Glyph name="Sun" size={14} />,
         content: (
           <div className="global-settings-row">
             <span id={themeControlId} className="global-settings-field-label">界面主题</span>
@@ -210,12 +207,8 @@ export function useGlobalSettingsSections({
         ),
       },
       {
-        id: 'font-size',
-        categoryId: 'appearance',
-        groupId: 'appearance-display',
-        groupLabel: '外观',
-        label: '字体大小',
-        icon: <Glyph name="Type" size={14} />,
+        id: 'font-size', categoryId: 'appearance', groupId: 'appearance-display', groupLabel: '外观',
+        label: '字体大小', icon: <Glyph name="Type" size={14} />,
         content: (
           <div className="global-settings-row">
             <span id={fontSizeControlId} className="global-settings-field-label">字体大小</span>
@@ -237,12 +230,8 @@ export function useGlobalSettingsSections({
         ),
       },
       {
-        id: 'canvas-bg',
-        categoryId: 'appearance',
-        groupId: 'appearance-canvas',
-        groupLabel: '画布',
-        label: '画布背景',
-        icon: <Glyph name="Palette" size={14} />,
+        id: 'canvas-bg', categoryId: 'appearance', groupId: 'appearance-canvas', groupLabel: '画布',
+        label: '画布背景', icon: <Glyph name="Palette" size={14} />,
         content: (
           <div className="global-settings-row">
             <span id={canvasBgControlId} className="global-settings-field-label">背景</span>
@@ -263,18 +252,26 @@ export function useGlobalSettingsSections({
         ),
       },
       {
-        id: 'hide-device-notch',
-        categoryId: 'appearance',
-        groupId: 'appearance-canvas',
-        groupLabel: '画布',
-        label: '隐藏设备刘海',
-        icon: <Glyph name="Smartphone" size={14} />,
+        id: 'hide-device-notch', categoryId: 'appearance', groupId: 'appearance-canvas', groupLabel: '画布',
+        label: '隐藏设备刘海', icon: <Glyph name="Smartphone" size={14} />,
         content: (
           <div className="global-settings-switch-row">
             <Switch size="sm" label="隐藏设备刘海" labelPosition="start" labelSpacing="spread" width="100%"
               data-testid="global-settings-hide-device-notch"
               value={preferences.hideDeviceNotch !== false}
               onChange={(/** @type {boolean} */ checked) => preferencesStore?.setHideDeviceNotch(checked)} />
+          </div>
+        ),
+      },
+      {
+        id: 'board-glow', categoryId: 'appearance', groupId: 'appearance-canvas', groupLabel: '画布',
+        label: '画板光效', icon: <Glyph name="Sparkles" size={14} />,
+        content: (
+          <div className="global-settings-switch-row">
+            <Switch size="sm" label="画板光效" labelPosition="start" labelSpacing="spread" width="100%"
+              data-testid="global-settings-board-glow"
+              value={preferences.boardGlowEnabled !== false}
+              onChange={(/** @type {boolean} */ checked) => preferencesStore?.setBoardGlowEnabled(checked)} />
           </div>
         ),
       },
@@ -389,7 +386,7 @@ export function useGlobalSettingsSections({
 
     return list;
   }, [
-    theme.preference, preferences.fontSize, activeCanvasBg, canvasBgPresets, preferences.hideDeviceNotch,
+    theme.preference, preferences.fontSize, activeCanvasBg, canvasBgPresets, preferences.hideDeviceNotch, preferences.boardGlowEnabled,
     preferences.localVoiceEnabled, preferences.commentDefaultInput, preferences.voiceAutoPolish, preferences.voiceAutoStructure,
     themeControlId, fontSizeControlId, canvasBgControlId,
     showCommentInputMode, isPublicReview, voiceApi, onSelectVoiceMode,
