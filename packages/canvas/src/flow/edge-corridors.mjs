@@ -82,7 +82,7 @@ export function clampedTargetPortCoord(target, side, refCoord) {
 export function appendVerticalCorridorCandidates(/** @type {any} */ { source, target, ctx, elemRect, getSourceEndpoint, pushCandidate }) {
   for (const dir of /** @type {const} */ (['right', 'left'])) {
     const hSrc = getSourceEndpoint(dir).start;
-    const hEnd = defaultPortCoord(target, dir, null);
+    const hEnd = clampedTargetPortCoord(target, dir, hSrc.y);
     const refinedH = evaluateVerticalCorridors(source, target, ctx, { y1: hSrc.y, y2: hEnd.y, elemRect })[dir];
     pushCandidate({
       sourceSide: dir, targetSide: dir, corridor: dir, corridorX: refinedH.x,
@@ -96,13 +96,14 @@ export function appendHorizontalCorridorCandidates(/** @type {any} */ { source, 
   const baseCorridors = evaluateHorizontalCorridors(source, target, ctx, { elemRect });
   const sideToTarget = back ? 'left' : 'right';
   const targetFromSource = back ? 'right' : 'left';
-  const sideEntryTgt = defaultPortCoord(target, targetFromSource, null);
+  const targetSideX = targetFromSource === 'left' ? target.x : target.x + target.w;
 
   for (const dir of /** @type {const} */ (['bottom', 'top'])) {
     const baseY = baseCorridors[dir].y;
     const vSrc = getSourceEndpoint(dir, dir).start;
     const vEnd = defaultPortCoord(target, dir, null);
     const sideExitSrc = getSourceEndpoint(sideToTarget, dir).start;
+    const sideEntryTgt = clampedTargetPortCoord(target, targetFromSource, baseY);
 
     // 4a. 垂直直出直入走廊（bottom->bottom 无标题穿越；top->top 穿越两侧标题带会被强惩罚）
     const refinedV = evaluateHorizontalCorridors(source, target, ctx, { x1: vSrc.x, x2: vEnd.x, elemRect })[dir];
@@ -165,18 +166,19 @@ export function appendHorizontalCorridorCandidates(/** @type {any} */ { source, 
   const interSideSrc = getSourceEndpoint(sideToTarget, interTurnDir).start;
   const interVertSrc = getSourceEndpoint(interTurnDir, interTurnDir).start;
   const interVertEnd = defaultPortCoord(target, interEntryDir, null);
-  const interRows = evaluateInterRowCorridors(source, target, ctx, { x1: interSideSrc.x, x2: sideEntryTgt.x, elemRect });
+  const interRows = evaluateInterRowCorridors(source, target, ctx, { x1: interSideSrc.x, x2: targetSideX, elemRect });
   for (const row of interRows) {
+    const interSideTgt = clampedTargetPortCoord(target, targetFromSource, row.y);
     const gapX1 = findSideGapX(source, sideToTarget, interSideSrc.y, row.y, ctx);
-    const gapX2 = findSideGapX(target, targetFromSource, sideEntryTgt.y, row.y, ctx);
+    const gapX2 = findSideGapX(target, targetFromSource, interSideTgt.y, row.y, ctx);
     if (gapX1 !== null && gapX2 !== null) {
       const refined = evaluateInterRowCorridors(source, target, ctx, { x1: gapX1, x2: gapX2, elemRect })[0];
       if (refined) {
-        const poly = [interSideSrc, point(gapX1, interSideSrc.y), point(gapX1, refined.y), point(gapX2, refined.y), point(gapX2, sideEntryTgt.y), sideEntryTgt];
+        const poly = [interSideSrc, point(gapX1, interSideSrc.y), point(gapX1, refined.y), point(gapX2, refined.y), point(gapX2, interSideTgt.y), interSideTgt];
         pushCandidate({
           sourceSide: sideToTarget, targetSide: targetFromSource, corridor: 'inter',
           corridorY: refined.y, corridorX1: gapX1, corridorX2: gapX2,
-          routePattern: 'corridor-side', alignedParallel: false, start: interSideSrc, end: sideEntryTgt,
+          routePattern: 'corridor-side', alignedParallel: false, start: interSideSrc, end: interSideTgt,
           outerTurnDir: interTurnDir, tiePriority: 24,
         }, poly, { skipFirstId: source.id, skipLastId: target.id });
       }
@@ -196,11 +198,11 @@ export function appendHorizontalCorridorCandidates(/** @type {any} */ { source, 
     if (gapX2 !== null) {
       const refined = evaluateInterRowCorridors(source, target, ctx, { x1: interVertSrc.x, x2: gapX2, elemRect })[0];
       if (refined) {
-        const poly = [interVertSrc, point(interVertSrc.x, refined.y), point(gapX2, refined.y), point(gapX2, sideEntryTgt.y), sideEntryTgt];
+        const poly = [interVertSrc, point(interVertSrc.x, refined.y), point(gapX2, refined.y), point(gapX2, interSideTgt.y), interSideTgt];
         pushCandidate({
           sourceSide: interTurnDir, targetSide: targetFromSource, corridor: 'inter',
           corridorY: refined.y, corridorX2: gapX2,
-          routePattern: 'corridor-hybrid-t', alignedParallel: false, start: interVertSrc, end: sideEntryTgt,
+          routePattern: 'corridor-hybrid-t', alignedParallel: false, start: interVertSrc, end: interSideTgt,
           outerTurnDir: interTurnDir, tiePriority: 25,
         }, poly, { skipFirstId: source.id, skipLastId: target.id });
       }
