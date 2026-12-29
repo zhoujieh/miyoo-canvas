@@ -41,9 +41,9 @@
   --motion-from: translate3d(8px, 0, 0) scale(.98);
   transform-origin: right center;
 }
-/* 透明定位外层不施加 opacity < 1，将入/退场过渡直接落在带 backdrop-filter 的 .change-sheet-popover / .agent-picker-popover 合成层上，首帧即出毛玻璃。 */
-:is(.change-sheet-popover-layer, .agent-picker-popover-layer)[data-motion-presence],
-:is(.change-sheet-popover-layer, .agent-picker-popover-layer)[data-motion-presence][data-motion-exit] {
+/* 透明定位外层不施加 opacity < 1，将入/退场过渡直接落在带 backdrop-filter 的 .change-sheet-popover / .agent-picker-popover / .workspace-rail-scenes-surface 合成层上，首帧即出毛玻璃。 */
+:is(.change-sheet-popover-layer, .agent-picker-popover-layer, .workspace-rail-scenes-flyout)[data-motion-presence],
+:is(.change-sheet-popover-layer, .agent-picker-popover-layer, .workspace-rail-scenes-flyout)[data-motion-presence][data-motion-exit] {
   opacity: 1;
   transform: none;
   transition: none;
@@ -53,6 +53,13 @@
   opacity: 1;
   transform: translateZ(0);
   transform-origin: right center;
+  transition: transform var(--motion-base) var(--ease-out);
+}
+.workspace-rail-scenes-flyout > .workspace-rail-scenes-surface {
+  --motion-from: translateX(-6px) scale(.96);
+  opacity: 1;
+  transform: translateZ(0);
+  transform-origin: left top;
   transition: transform var(--motion-base) var(--ease-out);
 }
 .agent-picker-popover-layer > .agent-picker-popover {
@@ -78,7 +85,7 @@
   --motion-from: translateX(6px) scale(.96);
   transform-origin: right top;
 }
-:is(.change-sheet-popover-layer, .agent-picker-popover-layer)[data-motion-exit] > :is(.change-sheet-popover, .agent-picker-popover) {
+:is(.change-sheet-popover-layer, .agent-picker-popover-layer, .workspace-rail-scenes-flyout)[data-motion-exit] > :is(.change-sheet-popover, .agent-picker-popover, .workspace-rail-scenes-surface) {
   opacity: 0;
   transform: var(--motion-from);
   transition: opacity var(--motion-exit) var(--ease-in), transform var(--motion-exit) var(--ease-in);
@@ -121,13 +128,13 @@
   pointer-events: none;
 }
 @starting-style {
-  [data-motion-presence]:not([data-motion-mini], [data-motion-initial="false"], .change-sheet-popover-layer, .agent-picker-popover-layer, .ui-glass, [data-motion-presence="menu-above"], [data-motion-presence="menu-above-start"], [data-motion-presence="menu-start"], [data-motion-presence="menu-below"], [data-motion-presence="menu-below-start"], [data-motion-presence="sheet"]) {
+  [data-motion-presence]:not([data-motion-mini], [data-motion-initial="false"], .change-sheet-popover-layer, .agent-picker-popover-layer, .workspace-rail-scenes-flyout, .ui-glass, [data-motion-presence="menu-above"], [data-motion-presence="menu-above-start"], [data-motion-presence="menu-start"], [data-motion-presence="menu-below"], [data-motion-presence="menu-below-start"], [data-motion-presence="sheet"]) {
     opacity: 0;
     transform: var(--motion-from);
   }
   .desktop-panel:not([data-motion-managed]):not([inert]),
   [data-motion-presence]:is(.ui-glass, [data-motion-presence="menu-above"], [data-motion-presence="menu-above-start"], [data-motion-presence="menu-start"], [data-motion-presence="menu-below"], [data-motion-presence="menu-below-start"], [data-motion-presence="sheet"]):not([data-motion-mini], [data-motion-initial="false"]),
-  :is(.change-sheet-popover-layer, .agent-picker-popover-layer):not([data-motion-initial="false"]) > :is(.change-sheet-popover, .agent-picker-popover) {
+  :is(.change-sheet-popover-layer, .agent-picker-popover-layer, .workspace-rail-scenes-flyout):not([data-motion-initial="false"]) > :is(.change-sheet-popover, .agent-picker-popover, .workspace-rail-scenes-surface) {
     opacity: 1;
     transform: var(--motion-from);
   }
@@ -338,11 +345,11 @@ dialog.ui-dialog.ui-shortcut-guide[data-state="closing"]::backdrop {
   transition: opacity var(--motion-fast) var(--ease-out);
 }
 @media (prefers-reduced-motion: reduce) {
-  [data-motion-presence]:where(:not([data-motion-mini], .change-sheet-popover-layer, .agent-picker-popover-layer)),
-  [data-motion-presence]:where(:not([data-motion-mini], .change-sheet-popover-layer, .agent-picker-popover-layer))[data-motion-exit],
+  [data-motion-presence]:where(:not([data-motion-mini], .change-sheet-popover-layer, .agent-picker-popover-layer, .workspace-rail-scenes-flyout)),
+  [data-motion-presence]:where(:not([data-motion-mini], .change-sheet-popover-layer, .agent-picker-popover-layer, .workspace-rail-scenes-flyout))[data-motion-exit],
   .desktop-panel, .desktop-panel[inert],
-  :is(.change-sheet-popover-layer, .agent-picker-popover-layer) > :is(.change-sheet-popover, .agent-picker-popover),
-  :is(.change-sheet-popover-layer, .agent-picker-popover-layer)[data-motion-exit] > :is(.change-sheet-popover, .agent-picker-popover),
+  :is(.change-sheet-popover-layer, .agent-picker-popover-layer, .workspace-rail-scenes-flyout) > :is(.change-sheet-popover, .agent-picker-popover, .workspace-rail-scenes-surface),
+  :is(.change-sheet-popover-layer, .agent-picker-popover-layer, .workspace-rail-scenes-flyout)[data-motion-exit] > :is(.change-sheet-popover, .agent-picker-popover, .workspace-rail-scenes-surface),
   :is([popover][role="tooltip"], dialog.ui-dialog, dialog.ui-drawer),
   :is([popover][role="tooltip"]:popover-open, dialog.ui-dialog[open], dialog.ui-drawer[open]),
   [popover]:not([role="tooltip"]) > :is(div, [role="menu"], [role="dialog"], [role="listbox"]),
@@ -355,8 +362,8 @@ dialog.ui-dialog.ui-shortcut-guide[data-state="closing"]::backdrop {
       display var(--motion-fast) allow-discrete, overlay var(--motion-fast) allow-discrete;
   }
   .desktop-panel, .desktop-panel[inert],
-  :is(.change-sheet-popover-layer, .agent-picker-popover-layer) > :is(.change-sheet-popover, .agent-picker-popover),
-  :is(.change-sheet-popover-layer, .agent-picker-popover-layer)[data-motion-exit] > :is(.change-sheet-popover, .agent-picker-popover) {
+  :is(.change-sheet-popover-layer, .agent-picker-popover-layer, .workspace-rail-scenes-flyout) > :is(.change-sheet-popover, .agent-picker-popover, .workspace-rail-scenes-surface),
+  :is(.change-sheet-popover-layer, .agent-picker-popover-layer, .workspace-rail-scenes-flyout)[data-motion-exit] > :is(.change-sheet-popover, .agent-picker-popover, .workspace-rail-scenes-surface) {
     transition: opacity var(--motion-fast);
   }
   :is(dialog.ui-dialog, dialog.ui-drawer)::backdrop,

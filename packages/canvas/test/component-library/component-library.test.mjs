@@ -612,3 +612,29 @@ test('component-library: 12 种极简低对比几何封面零 svg 零边框零�
   assert.equal(computeCategoryScrollTarget({ scrollLeft: 0, clientWidth: 400, scrollWidth: 800, itemLeft: 500, itemWidth: 80 }), 340);
   assert.equal(computeCategoryScrollTarget({ scrollLeft: 0, clientWidth: 400, scrollWidth: 800, itemLeft: 730, itemWidth: 60 }), 400);
 });
+
+test('component-library (#344): 组件库图标统一为 Component，不与场景列表 Layers 冲突', async () => {
+  const { COMPONENT_LIBRARY_MENU_ITEM, createComponentLibraryPaneDefinition } = await loadBundledModule('src/component-library/register-component-library.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const { ComponentLibraryNavEntry } = await loadBundledModule('src/component-library/component-library-entry.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const { icons } = await loadBundledModule('src/ui/icons.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  assert.ok(icons.Component, 'icons 注册表应包含 Component');
+  assert.equal(COMPONENT_LIBRARY_MENU_ITEM.icon, 'Component');
+  assert.equal(createComponentLibraryPaneDefinition({ renderPane: () => null }).icon, 'Component');
+
+  const navHtml = renderToStaticMarkup(React.createElement(ComponentLibraryNavEntry, {
+    collapsed: true,
+    onOpen: () => {},
+  }));
+  assert.match(navHtml, /lucide-component/);
+  assert.doesNotMatch(navHtml, /lucide-layers/);
+});
+

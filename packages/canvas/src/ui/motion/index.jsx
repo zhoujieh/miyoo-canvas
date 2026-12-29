@@ -150,7 +150,7 @@ function play(/** @type {any} */ node, /** @type {any} */ target, pace = 'base')
   return animate(node, target, { duration, ease });
 }
 
-export function Presence(/** @type {any} */ { show, as: Element = 'div', motion = 'fade', initial = true, children, ...props }) {
+export function Presence(/** @type {any} */ { show, as: Element = 'div', motion = 'fade', initial = true, ref: forwardedRef, children, ...props }) {
   const node = useRef(/** @type {any} */ (null));
   const lastChildren = useRef(children);
   const mini = ['anchor', 'fade', 'fast', 'notice'].includes(motion);
@@ -206,7 +206,7 @@ export function Presence(/** @type {any} */ { show, as: Element = 'div', motion 
   }, [show, present, motion, mini]);
   if (!present) return null;
   const content = show ? children : lastChildren.current;
-  return <Element ref={node} data-motion-presence={motion} data-motion-mini={mini || undefined}
+  return <Element ref={(/** @type {any} */ el) => { node.current = el; if (typeof forwardedRef === 'function') forwardedRef(el); else if (forwardedRef && typeof forwardedRef === 'object') forwardedRef.current = el; }} data-motion-presence={motion} data-motion-mini={mini || undefined}
     data-motion-initial={initial ? undefined : false} data-motion-exit={!show || undefined}
     inert={!show || undefined} {...props}>
     {motion === 'anchor' ? <Showing.Provider value={show}>{content}</Showing.Provider> : content}

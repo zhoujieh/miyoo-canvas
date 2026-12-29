@@ -13,6 +13,7 @@ import {
 } from '../ui/controls';
 import { Glyph as RawGlyph, MorphGlyph as RawMorphGlyph } from '../ui/icons';
 import { OverlayPortal as RawOverlayPortal, PanelShell as RawPanelShell } from '../ui';
+import { Presence as RawPresence } from '../ui/motion';
 import { useEscapeDismiss } from '../ui/use-overlay-dismiss';
 import { LeftTopSlot } from './workspace-slots';
 import { ThemeToggle } from './theme-toggle';
@@ -36,6 +37,7 @@ const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
 const MorphGlyph = /** @type {import('react').ComponentType<any>} */ (RawMorphGlyph);
 const OverlayPortal = /** @type {import('react').ComponentType<any>} */ (RawOverlayPortal);
 const PanelShell = /** @type {import('react').ComponentType<any>} */ (RawPanelShell);
+const Presence = /** @type {import('react').ComponentType<any>} */ (RawPresence);
 
 /**
  * 构建左栏「+ 新建」统一菜单条目：上段为场景/分组创建，下段为右栏扩展面板类型（无下段时不加分割线）。
@@ -146,8 +148,11 @@ function CollapsedSceneRail({ activeSceneTitle = '场景', children }) {
     setFlyoutOpen(false);
   }, [clearCloseTimer]);
 
-  const flyoutNode = flyoutOpen ? (
-    <div
+  const flyoutNode = (
+    <Presence
+      show={flyoutOpen}
+      as="div"
+      motion="menu-end"
       ref={flyoutRef}
       id="workspace-rail-scenes-flyout"
       className="workspace-rail-scenes-flyout"
@@ -156,11 +161,11 @@ function CollapsedSceneRail({ activeSceneTitle = '场景', children }) {
       aria-label="场景菜单"
       style={/** @type {import('react').CSSProperties} */ ({ '--rail-flyout-x': `${flyoutPos.x}px`, '--rail-flyout-y': `${flyoutPos.y}px` })}
       onPointerEnter={clearCloseTimer}
-      onPointerLeave={event => {
+      onPointerLeave={(/** @type {any} */ event) => {
         if (event.pointerType === 'mouse') scheduleClose();
       }}
       onBlur={handleBlur}
-      onClick={event => {
+      onClick={(/** @type {any} */ event) => {
         if (/** @type {Element | null} */ (event.target)?.closest?.('.bm-item')) {
           clearCloseTimer();
           setFlyoutOpen(false);
@@ -170,8 +175,8 @@ function CollapsedSceneRail({ activeSceneTitle = '场景', children }) {
       <PanelShell className="workspace-rail-scenes-surface">
         {children}
       </PanelShell>
-    </div>
-  ) : null;
+    </Presence>
+  );
 
   const triggerButton = (
     <IconButton
@@ -214,11 +219,9 @@ function CollapsedSceneRail({ activeSceneTitle = '场景', children }) {
           {triggerButton}
         </Tooltip>
       )}
-      {flyoutNode && (
-        <OverlayPortal theme={canvasTheme} disabled={typeof document === 'undefined'}>
-          {flyoutNode}
-        </OverlayPortal>
-      )}
+      <OverlayPortal theme={canvasTheme} disabled={typeof document === 'undefined'}>
+        {flyoutNode}
+      </OverlayPortal>
     </div>
   );
 }

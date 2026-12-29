@@ -253,7 +253,7 @@ test('[业务] WorkspaceLeftNav：topSlot 无挂载不占高度、有挂载适�
   const merged = buildLeftNewMenuItems({
     onCreateScene: () => {},
     onCreateCategory: () => {},
-    paneItems: [{ id: 'component-library', kind: 'component-library', label: '组件库', icon: 'Layers' }],
+    paneItems: [{ id: 'component-library', kind: 'component-library', label: '组件库', icon: 'Component' }],
   });
   assert.deepEqual(merged.map(item => item.id ?? item.type), ['create-scene', 'create-category', 'divider', 'open-pane:component-library']);
 
@@ -611,3 +611,48 @@ test('[回归] 右侧分屏统一固定宽度：切 Tab 恒为 440px 不跳宽�
   assert.equal(narrow.canvasWidth, CANVAS_MIN_WIDTH);
   assert.equal(narrow.rightEffectiveWidth, 800 - LEFT_RAIL_WIDTH - 4 - CANVAS_MIN_WIDTH);
 });
+
+test('[回归] 窄轨场景菜单浮层接入 Presence 方向动效与毛玻璃首帧规则（#344）', async () => {
+  const { WorkspaceLeftNav } = await loadBundledModule('src/workspace/workspace-left-nav.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const { findElements, mountHook } = await import('../helpers/react-hook-harness.mjs');
+  const { distCssDeclarations, distCssHasRule } = await import('../helpers/dist-css-contract.mjs');
+
+  // 1) 触发按钮保留 Layers 图标，浮层外层挂载 Presence(motion="menu-end")
+  const railHtml = renderToStaticMarkup(React.createElement(WorkspaceLeftNav, {
+    title: '演示项目',
+    collapsed: true,
+    onCreateScene: () => {},
+  }, React.createElement('div', { 'data-testid': 'scene-list' }, '场景列表')));
+  assert.match(railHtml, /data-testid="rail-scenes-trigger"/);
+  assert.match(railHtml, /lucide-layers/);
+
+  const navHook = mountHook(WorkspaceLeftNav, [{
+    title: '演示项目',
+    collapsed: true,
+    onCreateScene: () => {},
+    children: React.createElement('div', { 'data-testid': 'scene-list' }, '场景列表'),
+  }]);
+  const railEl = findElements(navHook.result, el => typeof el?.type === 'function' && el.type.name === 'CollapsedSceneRail')[0];
+  assert.ok(railEl, '折叠态应渲染 CollapsedSceneRail');
+  const hook = mountHook(railEl.type, [railEl.props]);
+  const trigger = findElements(hook.result, el => el?.props?.['data-testid'] === 'rail-scenes-trigger')[0];
+  assert.ok(trigger, '应存在窄轨场景触发器');
+  const presenceClosed = findElements(hook.result, el => el?.props?.['data-testid'] === 'rail-scenes-flyout')[0];
+  assert.ok(presenceClosed, 'OverlayPortal 内应常驻 Presence 以支持退场动画');
+  assert.equal(presenceClosed.props.show, false);
+  assert.equal(presenceClosed.props.motion, 'menu-end');
+  hook.unmount();
+  navHook.unmount();
+
+  // 2) 编译产物 CSS 定义外层透明直出与内层左→右方向入退场规则
+  assert.ok(distCssHasRule(/:is\(\.change-sheet-popover-layer,\.agent-picker-popover-layer,\.workspace-rail-scenes-flyout\)\[data-motion-presence\]/));
+  assert.ok(distCssHasRule(/:is\(\.change-sheet-popover-layer,\.agent-picker-popover-layer,\.workspace-rail-scenes-flyout\)\[data-motion-exit\]>:is\([^)]*\.workspace-rail-scenes-surface\)/));
+  const surfaceDecls = distCssDeclarations('.workspace-rail-scenes-flyout > .workspace-rail-scenes-surface');
+  assert.equal(surfaceDecls.get('--motion-from'), 'translateX(-6px) scale(.96)');
+  assert.equal(surfaceDecls.get('transform-origin'), 'left top');
+  assert.equal(surfaceDecls.get('opacity'), '1');
+});
+

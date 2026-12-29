@@ -96,7 +96,7 @@ function renderComponentChips(replyText, lookup, onSelect) {
     <div className="pane-dock-chip-row" data-testid="comp-lib-inline-chips">
       {chips.map(chip => (
         <button key={chip.component.id} type="button" className="pane-dock-comp-chip" data-testid={`comp-lib-inline-chip-${chip.component.id}`} onClick={() => onSelect(chip.component.id)}>
-          <Glyph name="Layers" size={12} />
+          <Glyph name="Component" size={12} />
           <span>{chip.label}</span>
         </button>
       ))}
