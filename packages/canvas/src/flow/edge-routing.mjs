@@ -199,10 +199,14 @@ function selectUnifiedRoutePlan(/** @type {any} */ source, /** @type {any} */ ta
   const vertGap = target.y - TITLE_BAND >= source.y + source.h
     ? target.y - (source.y + source.h)
     : (source.y - TITLE_BAND >= target.y + target.h ? source.y - (target.y + target.h) : -1);
+  const rawVertGap = target.y >= source.y + source.h
+    ? target.y - (source.y + source.h)
+    : (source.y >= target.y + target.h ? source.y - (target.y + target.h) : -1);
   const yOverlap = Math.min(source.y + source.h, target.y + target.h) - Math.max(source.y, target.y);
   const xOverlap = Math.min(source.x + source.w, target.x + target.w) - Math.max(source.x, target.x);
   const sameHorizBand = horizGap >= 0 && yOverlap > 0;
   const sameVertBand = vertGap >= 0 && xOverlap > 0;
+  const sameRawVertBand = rawVertGap >= 0 && xOverlap > 0;
   const isDiagonal = !sameHorizBand && !sameVertBand && horizGap >= 0 && vertGap >= 0;
   const horizAligned = Math.abs((source.y + source.h / 2) - (target.y + target.h / 2)) < 4;
 
@@ -311,8 +315,8 @@ function selectUnifiedRoutePlan(/** @type {any} */ source, /** @type {any} */ ta
   }
 
   // 2) 垂直相邻直连 / Z 形候选
-  if (sameVertBand) {
-    const below = target.y - TITLE_BAND >= source.y + source.h;
+  if (sameRawVertBand) {
+    const below = target.y >= source.y + source.h;
     const sSide = below ? 'bottom' : 'top';
     const tSide = below ? 'top' : 'bottom';
     const srcInfo = getSourceEndpoint(sSide);
@@ -334,7 +338,7 @@ function selectUnifiedRoutePlan(/** @type {any} */ source, /** @type {any} */ ta
         sourceSide: sSide, targetSide: tSide, corridor: null,
         routePattern: 'straight-v', alignedParallel: false, start, end, tiePriority: 1,
       }, [start, end], { skipFirstId: source.id, skipLastId: target.id });
-    } else {
+    } else if (sameVertBand) {
       const zEnd = clampedTargetPortCoord(target, tSide, start.x);
       const midY = roundCoord(((below ? source.y + source.h : target.y + target.h) + (below ? target.y : source.y)) / 2);
       pushCandidate({
@@ -372,7 +376,7 @@ function selectUnifiedRoutePlan(/** @type {any} */ source, /** @type {any} */ ta
   }
 
   // 4) 跨板绕行走廊候选（纵向同列 left/right 外垂直走廊 + 上/下水平走廊）
-  if (sameVertBand) {
+  if (xOverlap > 0) {
     appendVerticalCorridorCandidates({ source, target, ctx, elemRect, getSourceEndpoint, pushCandidate });
   }
   appendHorizontalCorridorCandidates({ source, target, ctx, back, elemRect, getSourceEndpoint, pushCandidate });

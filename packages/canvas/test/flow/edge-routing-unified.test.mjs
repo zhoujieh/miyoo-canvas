@@ -575,3 +575,28 @@ test('[回归 #317] A* 窄缝（16–22px）稳健性与无入板折返尖刺', 
   const lastB = res[res.length - 1];
   assert.ok(lastB.x - lastA.x > 0, `入板末段不得折返: (${lastA.x},${lastA.y}) -> (${lastB.x},${lastB.y})`);
 });
+
+test('[回归 #317] shop277 拖拽 4 号板逼近分支板（进 44px 标题带 / 轻微重叠）：绝不绕到底层宽板下方', () => {
+  const b4Drag = board('b4-317', 1550, 52, 390, 844); // bottom=896，距 branch top=924 仅 28px（< 44px TITLE_BAND）
+  const branch = board('branch-317', 1550, 924, 390, 844);
+  const wideBottom = board('wide-317', 1000, 1932, 1200, 900); // bottom=2832
+  const boards = [b4Drag, branch, wideBottom];
+  const edges = [{ id: 'link-branch-fixed-text', from: 'b4-317', to: 'branch-317' }];
+
+  for (const moving of [true, false]) {
+    const [r] = routeAllEdges(boards, edges, null, { moving });
+    const maxY = Math.max(...r.route.polyline.map(p => p.y));
+    assert.ok(maxY < 1900, `moving=${moving} 逼近分支板时不得绕到底层宽板下方，实际 maxY=${maxY}`);
+    assert.ok(r.route.length < 1500, `moving=${moving} 路径长度不应暴涨，实际 ${r.route.length.toFixed(1)}`);
+  }
+
+  // 继续下拖至轻微纵向重叠（y=100, bottom=944 > branch top=924）：走就近 left/right 垂直走廊，不绕到底层宽板下方
+  const b4Overlap = board('b4-317', 1550, 100, 390, 844);
+  const overlapBoards = [b4Overlap, branch, wideBottom];
+  for (const moving of [true, false]) {
+    const [r] = routeAllEdges(overlapBoards, edges, null, { moving });
+    const maxY = Math.max(...r.route.polyline.map(p => p.y));
+    assert.ok(maxY < 1900, `moving=${moving} 轻微重叠时不得绕到底层宽板下方，实际 maxY=${maxY}`);
+    assert.ok(r.route.length < 1500, `moving=${moving} 轻微重叠路径长度不应暴涨，实际 ${r.route.length.toFixed(1)}`);
+  }
+});
