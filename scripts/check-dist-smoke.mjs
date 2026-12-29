@@ -11,8 +11,8 @@ import { IGNORED_SYSTEM_FILES, walkFiles } from './fs-utils.mjs';
 const defaultRoot = fileURLToPath(new URL('../', import.meta.url));
 export const SMOKE_BUDGET_MS = 3000;
 export const FLAT_CANVAS_DIST_FILE_RE = /^[\w.-]+\.(?:html|js|css|svg|png|woff2?|ttf)$/;
-// Wave 5A Commit 1 基线护栏，Commit 3 拆包瘦身达标后锁死至 <= 2,150 KB
-export const WORKSPACE_ENTRY_MAX_BYTES = 4500 * 1024;
+// Wave 5A 首屏入口体积预算硬上限（基线 4,256.7 KB → 拆包实测 179.9 KB，留 170 KB 缓冲且严格 <= 2,150 KB）
+export const WORKSPACE_ENTRY_MAX_BYTES = 350 * 1024;
 
 // Astryx / StyleX runtime-generated internal CSS custom property prefixes
 const INTERNAL_FRAMEWORK_VAR_RE = /^--(?:_|x-)/;

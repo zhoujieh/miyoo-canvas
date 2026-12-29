@@ -1,5 +1,5 @@
 // @ts-check
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
 import { resolveChangeItemLocateAction } from '../agents/use-companion-workspace';
 import { hasOfflineSurfaceUiTree } from '../canvas/board-selection.mjs';
@@ -9,10 +9,11 @@ import { measureViewport } from './viewport-insets.mjs';
 import { computeElementLocatePan } from './scene-navigation-model.mjs';
 import { filterRemainingPendingStyleItems } from './board-refresh-model.mjs';
 import { styleItemOnOtherPage } from '../inspector/change-sheet-model.mjs';
-import { UnifiedChangeSheet as RawUnifiedChangeSheet } from '../inspector/unified-change-sheet';
 import { Presence as RawPresence } from '../ui/motion';
 
-const UnifiedChangeSheet = /** @type {import('react').ComponentType<any>} */ (RawUnifiedChangeSheet);
+const UnifiedChangeSheet = /** @type {import('react').ComponentType<any>} */ (
+  lazy(() => import('../inspector/unified-change-sheet').then(m => ({ default: m.UnifiedChangeSheet })))
+);
 const Presence = /** @type {import('react').ComponentType<any>} */ (RawPresence);
 
 /** @param {{ review: any, changeSheet: any, changeItemsByAnnotationId: Map<string, any>, clearSelectedChangeItem: () => any }} params */
@@ -267,8 +268,9 @@ export function WorkspaceChangeSheetContent({
   onClose,
 }) {
   return (
-    <UnifiedChangeSheet
-      styles={styles}
+    <Suspense fallback={null}>
+      <UnifiedChangeSheet
+        styles={styles}
       review={review}
       narrow={narrow}
       embedded={embedded}
@@ -332,6 +334,7 @@ export function WorkspaceChangeSheetContent({
       onUploadAuthorAvatar={review.uploadAuthorAvatar}
       onResetAuthorAvatar={review.resetAuthorAvatar}
     />
+    </Suspense>
   );
 }
 

@@ -12,10 +12,11 @@ import {
 import { createCompanionStreamStore } from '../../src/agents/companion-stream-store.mjs';
 
 test('[业务] companion-entry：MiYooAvatar IP 入口 + 单表面三态连续形变 + 原生 ChatComposer/ChatLayout 组件族与公网隐藏', async () => {
-  const { CompanionEntrySurface } = await loadBundledModule('src/agents/companion-entry.jsx', {
+  const { CompanionEntrySurface, preloadCompanionSessionCard } = await loadBundledModule('src/agents/companion-entry.jsx', {
     shimReactDom: true,
     jsx: 'automatic',
   });
+  await preloadCompanionSessionCard();
   const store = createCompanionStreamStore();
   store.upsertSceneTurns('scene-1', [{
     turnId: 'turn_100',

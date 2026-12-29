@@ -8,17 +8,81 @@ const distDir = path.join(rootDir, 'dist');
 const FLAT_DIST_FILE_RE = /^[\w.-]+\.(?:html|js|css|svg|png|woff2?|ttf)$/;
 const IGNORED_SYSTEM_FILES = new Set(['.DS_Store', 'Thumbs.db']);
 
+// 全量样式表统一打包至单一 dist/workspace.css，彻底杜绝 esbuild splitting 生成异步孤立 chunk-*.css。
+const WORKSPACE_CSS_IMPORTS = [
+  '@astryxdesign/core/reset.css',
+  '@astryxdesign/core/astryx.css',
+  '@zhoujieh/miyoo-design/themes/canvas.css',
+  '@zhoujieh/miyoo-design/workbench.css',
+  '@xyflow/react/dist/style.css',
+  './src/tokens.css',
+  './src/workspace.css',
+  './src/ui/shell.css',
+  './src/ui/agent-presence.css',
+  './src/ui/branched-menu.css',
+  './src/ui/companion-entry.css',
+  './src/ui/companion-session-card.css',
+  './src/ui/data-charts.css',
+  './src/ui/icons.css',
+  './src/ui/loading-overlay.css',
+  './src/ui/miyoo-status-ring.css',
+  './src/ui/motion/motion.css',
+  './src/ui/primitives.css',
+  './src/ui/requirement-board.css',
+  './src/ui/service-login.css',
+  './src/ui/slash-command-menu.css',
+  './src/ui/spotlight-guide.css',
+  './src/ui/state-view.css',
+  './src/ui/voice-pill.css',
+  './src/board/surface-chrome.css',
+  './src/docs-browser/docs-browser.css',
+  './src/flow/flow-links.css',
+  './src/inspector/unified-change-sheet.css',
+  './src/review/review-inline.css',
+];
+
+const ignoreCssInJsSplitPlugin = {
+  name: 'miyoo-ignore-css-in-js-split',
+  setup(buildApi) {
+    buildApi.onResolve({ filter: /\.css$/ }, args => ({
+      path: args.path,
+      namespace: 'miyoo-noop-css',
+    }));
+    buildApi.onLoad({ filter: /.*/, namespace: 'miyoo-noop-css' }, () => ({
+      contents: '',
+      loader: 'js',
+    }));
+  },
+};
+
 // 清理历史哈希 chunk，防止发布清单中堆积陈旧分块文件。
 const existingDist = await readdir(distDir).catch(() => []);
 await Promise.all(
   existingDist
-    .filter(name => /^chunk-.*\.js$/.test(name))
+    .filter(name => /^chunk-.*\.(?:js|css)$/.test(name))
     .map(name => unlink(path.join(distDir, name))),
 );
 
+// 1) 单一 CSS 打包产物（dist/workspace.css），确保所有懒加载分块样式在首屏就绪。
 await build({
   absWorkingDir: rootDir,
-  entryPoints: ['src/workspace.jsx'],
+  stdin: {
+    contents: WORKSPACE_CSS_IMPORTS.map(spec => `@import '${spec}';`).join('\n'),
+    resolveDir: rootDir,
+    sourcefile: 'workspace-styles-entry.css',
+    loader: 'css',
+  },
+  bundle: true,
+  minify: true,
+  publicPath: '/ui',
+  loader: { '.svg': 'file', '.woff2': 'file', '.woff': 'file', '.ttf': 'file' },
+  outfile: 'dist/workspace.css',
+});
+
+// 2) ESM 分块 JS 打包产物（单层扁平文件名，零异步 CSS 分块）。
+await build({
+  absWorkingDir: rootDir,
+  entryPoints: { workspace: 'src/app-entry.jsx' },
   bundle: true,
   minify: true,
   splitting: true,
@@ -29,6 +93,7 @@ await build({
   entryNames: '[name]',
   chunkNames: 'chunk-[hash]',
   assetNames: '[name]-[hash]',
+  plugins: [ignoreCssInJsSplitPlugin],
 });
 
 // 全量 Lucide 图标数据独立打包为懒加载 chunk（零 React 依赖），避免首屏主包膨胀。

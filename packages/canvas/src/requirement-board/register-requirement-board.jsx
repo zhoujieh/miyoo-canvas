@@ -1,12 +1,13 @@
 // @ts-check
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { RequirementBoardNavEntry } from './requirement-board-entry';
 import {
   REQUIREMENT_BOARD_PANE_KIND,
   REQUIREMENT_BOARD_TITLE,
   shouldShowRequirementBoardEntry,
 } from './requirement-board-model.mjs';
-import { RequirementBoardPane } from './requirement-board-pane';
+
+const RequirementBoardPane = lazy(() => import('./requirement-board-pane').then(m => ({ default: m.RequirementBoardPane })));
 
 export const REQUIREMENT_BOARD_MENU_ITEM = Object.freeze({
   id: REQUIREMENT_BOARD_PANE_KIND,
@@ -69,5 +70,9 @@ export function createRequirementBoardSlotEntry({
 
 /** @param {any} props */
 export function RequirementBoardPaneContainer(props) {
-  return <RequirementBoardPane {...props} />;
+  return (
+    <Suspense fallback={null}>
+      <RequirementBoardPane {...props} />
+    </Suspense>
+  );
 }
