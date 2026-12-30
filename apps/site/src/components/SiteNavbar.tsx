@@ -1,8 +1,6 @@
 import { useEffect, useState, type MouseEvent } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { Globe, Monitor } from 'lucide-react';
 import {
-  ExternalArrowIcon,
   LanguageSwitchIcon,
   MenuMorphIcon,
   ThemeMorphIcon,
@@ -17,7 +15,6 @@ interface SiteNavbarProps {
 }
 
 const NAV_ITEMS: Array<{ route: SiteRoute; labelZh: string; labelEn: string }> = [
-  { route: '/', labelZh: '首页', labelEn: 'Home' },
   { route: '/docs', labelZh: '文档', labelEn: 'Docs' },
   { route: '/changelog', labelZh: '更新日志', labelEn: 'Changelog' },
 ];
@@ -169,9 +166,8 @@ export function SiteNavbar({ isDark, onToggleTheme }: SiteNavbarProps) {
               href={SITE_URLS.publicReview}
               target="_blank"
               rel="noopener noreferrer"
-              className="site-btn site-btn-subtle"
+              className="site-btn site-nav-btn-secondary"
             >
-              <Globe size={14} strokeWidth={1.8} aria-hidden="true" />
               <span>{isZh ? '公网评审台' : 'Review Hub'}</span>
             </a>
 
@@ -179,11 +175,9 @@ export function SiteNavbar({ isDark, onToggleTheme }: SiteNavbarProps) {
               href={SITE_URLS.localCanvas}
               target="_blank"
               rel="noopener noreferrer"
-              className="site-btn site-btn-primary"
+              className="site-btn site-nav-btn-primary"
             >
-              <Monitor size={14} strokeWidth={1.9} aria-hidden="true" />
               <span>{isZh ? '打开本地画布' : 'Open Local Canvas'}</span>
-              <ExternalArrowIcon size={13} strokeWidth={2} />
             </a>
           </div>
         </div>
@@ -225,23 +219,19 @@ export function SiteNavbar({ isDark, onToggleTheme }: SiteNavbarProps) {
                 href={SITE_URLS.publicReview}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="site-mobile-nav-ext"
+                className="site-btn site-nav-btn-secondary site-mobile-primary-cta"
                 onClick={() => setMobileMenuOpen(false)}
               >
-                <Globe size={14} strokeWidth={1.8} aria-hidden="true" />
                 <span>{isZh ? '公网评审台' : 'Review Hub'}</span>
-                <ExternalArrowIcon size={13} />
               </a>
               <a
                 href={SITE_URLS.localCanvas}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="site-btn site-btn-primary site-mobile-primary-cta"
+                className="site-btn site-nav-btn-primary site-mobile-primary-cta"
                 onClick={() => setMobileMenuOpen(false)}
               >
-                <Monitor size={14} strokeWidth={1.9} aria-hidden="true" />
                 <span>{isZh ? '打开本地画布' : 'Open Local Canvas'}</span>
-                <ExternalArrowIcon size={13} strokeWidth={2} />
               </a>
             </div>
           </motion.nav>
