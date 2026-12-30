@@ -19,6 +19,7 @@ test('[业务] 右栏全屏隐藏态下 .canvas-scene-slot[inert] 不得将画�
 test('[业务] 左栏遵循 Astryx SideNav 原生 railMotion（无左栏宽度过渡）且整列图标锁死中轴线', () => {
   const distCss = loadDistCss();
   assert.doesNotMatch(distCss, /\.workspace-left-shell\{[^}]*transition:/);
+  assert.equal(distCssDeclarations('.workspace-left-shell').get('padding-block-start'), '8px');
   assert.doesNotMatch(distCss, /\.workspace-left-header-title\{[^}]*transition:/);
   assert.ok(distCssHasRule(/\.workspace-right-pane\b/, /transition:/));
 

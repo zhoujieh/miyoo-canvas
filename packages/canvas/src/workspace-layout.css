@@ -36,6 +36,7 @@ html:not([data-input-modality="keyboard"]) :where(button, a, input, textarea, se
   min-inline-size: calc(180px * var(--ui-font-scale, 1));
   max-inline-size: calc(340px * var(--ui-font-scale, 1));
   block-size: 100%;
+  padding-block-start: 8px;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
