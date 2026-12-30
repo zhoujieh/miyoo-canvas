@@ -35,7 +35,7 @@ export { EmptyState as LibraryEmptyState } from '@astryxdesign/core/EmptyState';
 export { Grid } from '@astryxdesign/core/Grid';
 export { AspectRatio } from '@astryxdesign/core/AspectRatio';
 export { StatusDot } from '@astryxdesign/core/StatusDot';
-export { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
+export { DropdownMenu, DropdownMenuRadioGroup, DropdownMenuRadioItem } from '@astryxdesign/core/DropdownMenu';
 /** @public */
 export { AlertDialog } from '@astryxdesign/core/AlertDialog';
 /** @public */

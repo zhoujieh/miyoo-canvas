@@ -4,23 +4,24 @@ import {
   AstryxDivider as RawAstryxDivider,
   AstryxHeading as RawAstryxHeading,
   AstryxHStack as RawAstryxHStack,
-  AstryxSelector as RawAstryxSelector,
   AstryxText as RawAstryxText,
   AstryxTextInput as RawAstryxTextInput,
   AstryxVStack as RawAstryxVStack,
   Badge as RawBadge,
   Button as RawButton,
   Center,
+  DropdownMenu as RawDropdownMenu,
+  DropdownMenuRadioGroup as RawDropdownMenuRadioGroup,
+  DropdownMenuRadioItem as RawDropdownMenuRadioItem,
   IconButton as RawIconButton,
   Layout as RawLayout,
   LayoutContent as RawLayoutContent,
   LayoutHeader as RawLayoutHeader,
   LibraryEmptyState as RawLibraryEmptyState,
   Section as RawSection,
-  SegmentedControl,
-  SegmentedControlItem,
   SurfaceCard as RawSurfaceCard,
   Toolbar as RawToolbar,
+  Tooltip as RawTooltip,
 } from '../ui/controls';
 import { Glyph as RawGlyph } from '../ui/icons';
 import { LayoutGroup, SHARED_LAYOUT_SPRING, motion, useReducedMotion } from '../ui/motion';
@@ -40,12 +41,14 @@ import { ThemeToggle } from './theme-toggle';
 const AstryxDivider = /** @type {import('react').ComponentType<any>} */ (RawAstryxDivider);
 const AstryxHeading = /** @type {import('react').ComponentType<any>} */ (RawAstryxHeading);
 const AstryxHStack = /** @type {import('react').ComponentType<any>} */ (RawAstryxHStack);
-const AstryxSelector = /** @type {import('react').ComponentType<any>} */ (RawAstryxSelector);
 const AstryxText = /** @type {import('react').ComponentType<any>} */ (RawAstryxText);
 const AstryxTextInput = /** @type {import('react').ComponentType<any>} */ (RawAstryxTextInput);
 const AstryxVStack = /** @type {import('react').ComponentType<any>} */ (RawAstryxVStack);
 const Badge = /** @type {import('react').ComponentType<any>} */ (RawBadge);
 const Button = /** @type {import('react').ComponentType<any>} */ (RawButton);
+const DropdownMenu = /** @type {import('react').ComponentType<any>} */ (RawDropdownMenu);
+const DropdownMenuRadioGroup = /** @type {import('react').ComponentType<any>} */ (RawDropdownMenuRadioGroup);
+const DropdownMenuRadioItem = /** @type {import('react').ComponentType<any>} */ (RawDropdownMenuRadioItem);
 const IconButton = /** @type {import('react').ComponentType<any>} */ (RawIconButton);
 const Layout = /** @type {import('react').ComponentType<any>} */ (RawLayout);
 const LayoutContent = /** @type {import('react').ComponentType<any>} */ (RawLayoutContent);
@@ -54,6 +57,7 @@ const LibraryEmptyState = /** @type {import('react').ComponentType<any>} */ (Raw
 const Section = /** @type {import('react').ComponentType<any>} */ (RawSection);
 const SurfaceCard = /** @type {import('react').ComponentType<any>} */ (RawSurfaceCard);
 const Toolbar = /** @type {import('react').ComponentType<any>} */ (RawToolbar);
+const Tooltip = /** @type {import('react').ComponentType<any>} */ (RawTooltip);
 const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
 const StateView = /** @type {import('react').ComponentType<any>} */ (RawStateView);
 
@@ -90,18 +94,38 @@ export function ProjectBoardToolbar({ totalCount, filters, onUpdateFilters, inDr
             type="search"
             label="搜索项目"
             isLabelHidden
-            width={220}
+            width={192}
             value={filters.query}
             onChange={(/** @type {string} */ query) => onUpdateFilters({ query })}
-            placeholder="搜索项目名、路径或目录…"
+            placeholder="搜索项目"
             startIcon={<Glyph name="Search" size={14} />}
             hasClear
           />
-          <SegmentedControl size="sm" label="项目状态" value={filters.status} onChange={(/** @type {string} */ status) => onUpdateFilters({ status })}>
-            <SegmentedControlItem value="all" label="全部" />
-            <SegmentedControlItem value="loaded" label="运行中" />
-          </SegmentedControl>
-          <AstryxSelector label="排序方式" isLabelHidden width={132} value={filters.sort} onChange={(/** @type {string} */ sort) => onUpdateFilters({ sort })} options={PROJECT_SORT_OPTIONS} />
+          <DropdownMenu
+            placement="below"
+            alignment="end"
+            renderTrigger={(/** @type {any} */ triggerProps) => (
+              <Tooltip content="排序方式" placement="below" alignment="center" hasHoverIndication={false}>
+                <IconButton
+                  {...triggerProps}
+                  variant="ghost"
+                  size="sm"
+                  icon={<Glyph name="ArrowDownUp" size={16} />}
+                  label="排序方式"
+                />
+              </Tooltip>
+            )}
+          >
+            <DropdownMenuRadioGroup
+              label="排序方式"
+              value={filters.sort}
+              onChange={(/** @type {string} */ sort) => onUpdateFilters({ sort })}
+            >
+              {PROJECT_SORT_OPTIONS.map(option => (
+                <DropdownMenuRadioItem key={option.value} value={option.value} label={option.label} />
+              ))}
+            </DropdownMenuRadioGroup>
+          </DropdownMenu>
           {inDrawer ? (
             <IconButton
               variant="ghost"
@@ -235,7 +259,7 @@ export function ProjectKanbanBoard({ inDrawer = false, currentSlug = null, onClo
     return <Center axis="both" minHeight={containerHeight} padding={4}><AstryxText role="status">正在读取…</AstryxText></Center>;
   }
 
-  const hasActiveFilter = filters.query.trim().length > 0 || filters.status !== 'all';
+  const hasActiveFilter = filters.query.trim().length > 0;
   const activeCardDrag = cardDrag.drag;
   const draggedProject = activeCardDrag ? projects.find(item => item.slug === activeCardDrag.slug) ?? null : null;
   const handlers = { getCardRef: cardDrag.getCardRef, handleCardPointerDown: cardDrag.handleCardPointerDown, openProject, handleMenuMove };
@@ -246,14 +270,14 @@ export function ProjectKanbanBoard({ inDrawer = false, currentSlug = null, onClo
       <Section height={containerHeight} className="project-board-surface">
         <Layout
           height="fill"
-          header={<LayoutHeader hasDivider padding={4}><ProjectBoardToolbar totalCount={projects.length} filters={filters} onUpdateFilters={updateFilters} inDrawer={inDrawer} onClose={onClose} /></LayoutHeader>}
+          header={<LayoutHeader hasDivider padding={0} className="project-board-header"><ProjectBoardToolbar totalCount={projects.length} filters={filters} onUpdateFilters={updateFilters} inDrawer={inDrawer} onClose={onClose} /></LayoutHeader>}
           content={
             <LayoutContent role="main" padding={0}>
               {statusMsg.persist && <div className="project-board-error" role="alert"><AstryxText type="supporting" color="secondary">{statusMsg.persist}</AstryxText></div>}
               {projects.length === 0 ? (
                 <div className="project-board-empty-screen"><LibraryEmptyState icon={<Glyph name="FolderOpen" size={24} />} title="暂无已登记项目" description="在项目目录启动画布服务后会自动显示在这里" /></div>
               ) : hasActiveFilter && filteredTotal === 0 ? (
-                <div className="project-board-empty-screen"><LibraryEmptyState icon={<Glyph name="Search" size={24} />} title="未找到匹配项目" actions={<Button size="sm" variant="ghost" label="清除筛选" onClick={() => updateFilters({ query: '', status: 'all' })} />} /></div>
+                <div className="project-board-empty-screen"><LibraryEmptyState icon={<Glyph name="Search" size={24} />} title="未找到匹配项目" actions={<Button size="sm" variant="ghost" label="清除筛选" onClick={() => updateFilters({ query: '' })} />} /></div>
               ) : (
                 <AstryxHStack gap={4} className="project-board-columns" aria-label="项目阶段看板">
                   {PROJECT_KANBAN_COLUMNS.map(meta => (

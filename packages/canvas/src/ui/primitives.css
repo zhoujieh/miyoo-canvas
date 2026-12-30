@@ -1430,6 +1430,10 @@ html:not([data-input-modality="keyboard"]) .ui-input:not(:has([role="spinbutton"
 .ui-dialog, .ui-drawer {
   border-radius: var(--rounded-panel);
 }
+dialog.project-board-drawer {
+  border-radius: var(--rounded-lg);
+  box-shadow: var(--surface-elevation-float);
+}
 [popover]:not([role="tooltip"]) > :is(div, [role="menu"], [role="dialog"], [role="listbox"]) {
   border-radius: var(--rounded-lg);
 }
