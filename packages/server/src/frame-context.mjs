@@ -94,6 +94,29 @@ function normalizeViewportFit(value) {
 }
 
 /**
+ * @param {import('node:http').IncomingMessage['headers']} headers
+ * @param {{ isPublicReview?: boolean, allowedServiceIds?: Set<string> | null }} [options]
+ * @returns {{ status?: number, boardId?: string | null, override?: Record<string, string> | null }}
+ */
+function parseBoundBoardAndOverride(headers, options = {}) {
+  let boardId;
+  const rawBoard = typeof headers['x-miyoo-board'] === 'string' ? headers['x-miyoo-board'] : '';
+  try { boardId = decodeURIComponent(rawBoard); } catch { return { status: 400 }; }
+  const isPublicReview = Boolean(options?.isPublicReview);
+  const parsedOverride = parseFrameOverrideHeader(headers['x-miyoo-frame-override'], { isPublicReview });
+  if (!parsedOverride.ok) return { status: 400 };
+  if (
+    isPublicReview
+    && parsedOverride.value?.serviceId
+    && options?.allowedServiceIds instanceof Set
+    && !options.allowedServiceIds.has(parsedOverride.value.serviceId)
+  ) {
+    return { status: 403 };
+  }
+  return { boardId: boardId || null, override: parsedOverride.value };
+}
+
+/**
  * @param {{ timeout?: number, lifetime?: number, limit?: number }} [options]
  */
 export function createFrameContexts({
@@ -172,22 +195,10 @@ export function createFrameContexts({
       discard(entry);
       return 204;
     }
-    let boardId;
-    const rawBoard = typeof headers['x-miyoo-board'] === 'string' ? headers['x-miyoo-board'] : '';
-    try { boardId = decodeURIComponent(rawBoard); } catch { return 400; }
-    const isPublicReview = Boolean(options?.isPublicReview);
-    const parsedOverride = parseFrameOverrideHeader(headers['x-miyoo-frame-override'], { isPublicReview });
-    if (!parsedOverride.ok) return 400;
-    if (
-      isPublicReview
-      && parsedOverride.value?.serviceId
-      && options?.allowedServiceIds instanceof Set
-      && !options.allowedServiceIds.has(parsedOverride.value.serviceId)
-    ) {
-      return 403;
-    }
+    const resolved = parseBoundBoardAndOverride(headers, options);
+    if (resolved.status) return resolved.status;
     entry.bound = true;
-    entry.resolve({ boardId: boardId || null, override: parsedOverride.value });
+    entry.resolve({ boardId: resolved.boardId ?? null, override: resolved.override ?? null });
     return 204;
   }
 

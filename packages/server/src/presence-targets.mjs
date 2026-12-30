@@ -1,13 +1,36 @@
 // @ts-check
-export const PRESENCE_MAX_TTL_MS = 600_000;
-export const ANNOUNCE_WRITE_TTL_MS = 30_000;
-export const BUILDING_LEASE_TTL_MS = 180_000;
-export const BUILDING_LEASE_MAX_AGE_MS = 20 * 60_000;
-export const DONE_LINGER_TTL_MS = 2_500;
-export const PRESENCE_MAX_TARGETS = 20;
+import {
+  ANNOUNCE_WRITE_TTL_MS,
+  BUILDING_LEASE_MAX_AGE_MS,
+  BUILDING_LEASE_TTL_MS,
+  deriveTargetKey,
+  DONE_LINGER_TTL_MS,
+  isActiveTargetAction,
+  PRESENCE_ACTIONS,
+  PRESENCE_MAX_TARGETS,
+  PRESENCE_MAX_TTL_MS,
+  sanitizeDisplayName,
+  trimTargets,
+  validAgentId,
+} from '@miyoo/schema/presence';
+
+export {
+  ANNOUNCE_WRITE_TTL_MS,
+  BUILDING_LEASE_MAX_AGE_MS,
+  BUILDING_LEASE_TTL_MS,
+  deriveTargetKey,
+  DONE_LINGER_TTL_MS,
+  isActiveTargetAction,
+  PRESENCE_ACTIONS,
+  PRESENCE_MAX_TARGETS,
+  PRESENCE_MAX_TTL_MS,
+  sanitizeDisplayName,
+  trimTargets,
+  validAgentId,
+};
+
 const PRESENCE_MAX_ITEM_ID_LENGTH = 2048;
 const palette = ['#7c3aed', '#0369a1', '#047857', '#be185d', '#b45309', '#4338ca', '#b91c1c', '#0e7490'];
-export const PRESENCE_ACTIONS = ['thinking', 'generating', 'editing', 'reviewing', 'queued', 'done', 'idle'];
 const PRESENCE_SOURCES = ['explicit-mcp', 'orca-direct', 'orca-inferred'];
 const fields = [
   'agentId', 'name', 'color', 'agentType', 'sessionTitle', 'sceneId', 'boardId',
@@ -23,56 +46,6 @@ const targetFields = [
 
 /** @param {unknown} value @param {number} min @param {number} max @returns {value is string} */
 const chars = (value, min, max) => typeof value === 'string' && [...value].length >= min && [...value].length <= max;
-/** @param {unknown} value @returns {value is string} */
-export const validAgentId = value => typeof value === 'string' && /^[A-Za-z0-9._:-]{1,64}$/.test(value);
-
-/** @param {string} value @returns {string} */
-function hashString(value) {
-  let hash = 2166136261;
-  for (let i = 0; i < value.length; i += 1) {
-    hash = Math.imul(hash ^ value.charCodeAt(i), 16777619);
-  }
-  return (hash >>> 0).toString(36);
-}
-
-/** @param {Record<string, any>} [target] @returns {string} */
-export function deriveTargetKey(target = {}) {
-  if (typeof target.targetKey === 'string' && target.targetKey.trim()) {
-    const raw = target.targetKey.trim();
-    return raw.length <= 256 ? raw : `${raw.slice(0, 240)}:${hashString(raw)}`;
-  }
-  let base;
-  if (target.itemId) base = `item:${target.itemId}`;
-  else if (target.boardId && target.selector) base = `selector:${target.boardId}:${target.selector}`;
-  else if (target.boardId) base = `board:${target.boardId}`;
-  else if (target.sceneId) base = `scene:${target.sceneId}`;
-  else if (Number.isFinite(target.x) && Number.isFinite(target.y)) base = `point:${Math.round(target.x)}:${Math.round(target.y)}`;
-  else base = 'default';
-  return base.length <= 256 ? base : `${base.slice(0, 240)}:${hashString(base)}`;
-}
-
-/** @param {unknown} action @returns {boolean} */
-export function isActiveTargetAction(action) {
-  return action !== 'done' && action !== 'idle';
-}
-
-/** @param {any[]} list @param {number} [max] @returns {any[]} */
-export function trimTargets(list, max = PRESENCE_MAX_TARGETS) {
-  /** @type {Map<string, any>} */
-  const byKey = new Map();
-  for (const entry of list) {
-    if (!entry) continue;
-    const key = entry.targetKey || deriveTargetKey(entry);
-    if (byKey.has(key)) byKey.delete(key);
-    byKey.set(key, { ...entry, targetKey: key });
-  }
-  const deduped = [...byKey.values()];
-  if (deduped.length <= max) return deduped;
-  const active = deduped.filter(t => isActiveTargetAction(t.action));
-  if (active.length >= max) return active.slice(-max);
-  const passive = deduped.filter(t => !isActiveTargetAction(t.action));
-  return [...passive.slice(-(max - active.length)), ...active];
-}
 
 /** @param {Record<string, any>} agent */
 export function stripTopLevelTargetFields(agent) {
@@ -138,14 +111,6 @@ export function hasTargetLocator(state) {
     || state?.selector !== undefined
     || (Number.isFinite(state?.x) && Number.isFinite(state?.y)),
   );
-}
-
-/** @param {unknown} value @param {number} [maxLen] @returns {string | null} */
-export function sanitizeDisplayName(value, maxLen = 40) {
-  if (typeof value !== 'string') return null;
-  const cleaned = value.replace(/\p{C}+/gu, ' ').trim().replace(/\s+/g, ' ');
-  if (!cleaned) return null;
-  return [...cleaned].slice(0, maxLen).join('');
 }
 
 export class PresenceError extends Error {

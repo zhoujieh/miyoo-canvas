@@ -1,7 +1,7 @@
 // @ts-check
 import { realpath } from 'node:fs/promises';
+import { deriveBatchPresence } from '@miyoo/schema/presence';
 import { agentAckChanges, agentGetChanges, agentReportChanges } from '@miyoo/server/changes';
-import { deriveBatchPresence } from '@miyoo/server/presence';
 import { resolveProjectLocation } from '@miyoo/server/project-location';
 import { callMcpFastpath } from '../fastpath-client.mjs';
 import { logMcpStderr } from '../stderr-log.mjs';

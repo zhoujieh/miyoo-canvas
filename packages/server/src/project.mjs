@@ -99,6 +99,63 @@ function buildMinimalCanvasIdsStub(canvas) {
 }
 
 /**
+ * @param {{
+ *   projectDir: string,
+ *   descDir: string,
+ *   effectiveProfileDir: string,
+ *   document: (dir: string, name: string, optional?: boolean) => Promise<any>,
+ *   issue: (name: string, code: string, message: string) => void,
+ * }} ctx
+ */
+async function readIsolatedProfileDocs({ projectDir, descDir, effectiveProfileDir, document, issue }) {
+  /** @type {any} */ let profile;
+  /** @type {any} */ let overrides;
+  try {
+    const projectReal = await realpath(projectDir);
+    const descReal = await realpath(descDir);
+    const profileReal = await realpath(effectiveProfileDir);
+    let traversesProject = within(projectReal, profileReal) || within(descReal, profileReal) || within(projectReal, path.resolve(effectiveProfileDir));
+    if (!traversesProject) {
+      let cur = path.resolve(effectiveProfileDir);
+      for (;;) {
+        const curReal = await ignoreExpectedError(realpath(cur), EXPECTED_FS_CODES, null);
+        if (curReal && (within(projectReal, curReal) || within(descReal, curReal))) {
+          traversesProject = true;
+          break;
+        }
+        const parent = path.dirname(cur);
+        if (parent === cur) break;
+        cur = parent;
+      }
+    }
+    if (traversesProject) {
+      issue('profile', 'PROFILE_IN_REPO', '本机配置目录不得位于项目仓库内');
+    } else {
+      for (const [name, optional] of /** @type {Array<[string, boolean]>} */ ([['profile', false], ['overrides', true]])) {
+        const targetFile = path.join(profileReal, name + '.json');
+        const fileStat = await lstat(targetFile).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
+        if (fileStat) {
+          if (fileStat.isSymbolicLink() || !fileStat.isFile()) {
+            issue(name, 'PROFILE_IN_REPO', '本机配置文件必须是普通文件且不得为符号链接');
+            continue;
+          }
+          const fileReal = await realpath(targetFile);
+          if (within(projectReal, fileReal) || within(descReal, fileReal)) {
+            issue(name, 'PROFILE_IN_REPO', '本机配置文件不得位于项目仓库内');
+            continue;
+          }
+        }
+        if (name === 'profile') profile = await document(profileReal, 'profile', optional);
+        else overrides = await document(profileReal, 'overrides', optional);
+      }
+    }
+  } catch {
+    issue('profile', 'FILE_READ_ERROR', '无法读取本机配置目录');
+  }
+  return { profile, overrides };
+}
+
+/**
  * @param {string} descDir
  * @param {string | undefined | null} [profileDir]
  */
@@ -153,48 +210,9 @@ export async function loadProject(projectDir, profileDir, replacement, host, pre
   let overrides;
   const effectiveProfileDir = runtimeOptions.isPublicReview ? undefined : (profileDir ?? undefined);
   if (effectiveProfileDir && !readDiagnostics.length) {
-    try {
-      const projectReal = await realpath(projectDir);
-      const descReal = await realpath(descDir);
-      const profileReal = await realpath(effectiveProfileDir);
-      let traversesProject = within(projectReal, profileReal) || within(descReal, profileReal) || within(projectReal, path.resolve(effectiveProfileDir));
-      if (!traversesProject) {
-        let cur = path.resolve(effectiveProfileDir);
-        for (;;) {
-          const curReal = await ignoreExpectedError(realpath(cur), EXPECTED_FS_CODES, null);
-          if (curReal && (within(projectReal, curReal) || within(descReal, curReal))) {
-            traversesProject = true;
-            break;
-          }
-          const parent = path.dirname(cur);
-          if (parent === cur) break;
-          cur = parent;
-        }
-      }
-      if (traversesProject) {
-        issue('profile', 'PROFILE_IN_REPO', '本机配置目录不得位于项目仓库内');
-      } else {
-        for (const [name, optional] of /** @type {Array<[string, boolean]>} */ ([['profile', false], ['overrides', true]])) {
-          const targetFile = path.join(profileReal, name + '.json');
-          const fileStat = await lstat(targetFile).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
-          if (fileStat) {
-            if (fileStat.isSymbolicLink() || !fileStat.isFile()) {
-              issue(name, 'PROFILE_IN_REPO', '本机配置文件必须是普通文件且不得为符号链接');
-              continue;
-            }
-            const fileReal = await realpath(targetFile);
-            if (within(projectReal, fileReal) || within(descReal, fileReal)) {
-              issue(name, 'PROFILE_IN_REPO', '本机配置文件不得位于项目仓库内');
-              continue;
-            }
-          }
-          if (name === 'profile') profile = await document(profileReal, 'profile', optional);
-          else overrides = await document(profileReal, 'overrides', optional);
-        }
-      }
-    } catch {
-      issue('profile', 'FILE_READ_ERROR', '无法读取本机配置目录');
-    }
+    ({ profile, overrides } = await readIsolatedProfileDocs({
+      projectDir, descDir, effectiveProfileDir, document, issue,
+    }));
   }
 
   const canvas = await document(descDir, 'canvas');

@@ -2,6 +2,13 @@
 import { lstat, mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { partitionScopedDiagnostics, patch, read, SCHEMA_VERSION, validate, validateDocumentEnvelope, write } from '@miyoo/schema';
+import {
+  isValidIdentityId,
+  normalizeCredentialCookies,
+  normalizeCredentialHeaders,
+  summarizeIdentities,
+} from '@miyoo/schema/identity-credentials';
+import { sanitizeRecordedResponse } from '@miyoo/schema/mock-sanitizer';
 import { isProxiedServiceSource } from '@miyoo/schema/surface-model';
 import { requestLoopbackEndpoint } from '@miyoo/server/loopback-http';
 import { ignoreExpectedError } from '@miyoo/schema/errors';
@@ -9,18 +16,11 @@ import { projectIdFor, resolveProjectLocation, resolveSafeLocalProfileDir, withi
 import { callServerHttpFastpath } from '../fastpath-client.mjs';
 import { logMcpStderr } from '../stderr-log.mjs';
 import {
-  isValidIdentityId,
-  normalizeCredentialCookies,
-  normalizeCredentialHeaders,
-  summarizeIdentities,
-} from '@miyoo/server/identities';
-import {
   deleteMockProfile,
   isValidMockId,
   loadProjectMocks,
   saveMockProfile,
 } from '@miyoo/server/mock-engine';
-import { sanitizeRecordedResponse } from '@miyoo/server/mock-sanitizer';
 import {
   boardId,
   boolean,

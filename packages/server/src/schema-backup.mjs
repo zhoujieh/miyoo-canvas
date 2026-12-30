@@ -2,7 +2,6 @@
 export {
   backupBeforeSchemaUpgrade,
   compareSchemaVersions,
-  DEFAULT_MAX_SCHEMA_BACKUPS,
   parseSchemaVersion,
   patch,
   read,

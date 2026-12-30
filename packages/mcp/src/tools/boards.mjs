@@ -12,9 +12,10 @@ import {
 } from '@miyoo/schema/canvas-mutations';
 import { disposeQuietly } from '@miyoo/schema/errors';
 import { iconNames } from '@miyoo/schema/layout';
-import { autoBindSessionGroup, resolveBoardGroupId } from '@miyoo/server/agent-sessions';
+import { BUILDING_LEASE_TTL_MS, DONE_LINGER_TTL_MS, sanitizeDisplayName } from '@miyoo/schema/presence';
+import { resolveBoardGroupId } from '@miyoo/schema/runtime-primitives';
+import { autoBindSessionGroup } from '@miyoo/server/agent-sessions';
 import { recordLayoutWriteJournal } from '@miyoo/server/layout-guard';
-import { BUILDING_LEASE_TTL_MS, DONE_LINGER_TTL_MS, sanitizeDisplayName } from '@miyoo/server/presence';
 import { projectIdFor, resolveProjectLocation } from '@miyoo/server/project-location';
 import { callMcpFastpath } from '../fastpath-client.mjs';
 import { DEVICE_PRESETS } from '../layout-helper.mjs';

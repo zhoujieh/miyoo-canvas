@@ -1,10 +1,11 @@
 // @ts-check
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { timingSafeEqual } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { disposeQuietly } from '@miyoo/schema/errors';
+import { expectedOrcaAgentId, isPlainObject } from '@miyoo/schema/runtime-primitives';
 import {
   compareNodeVersions,
   findSystemNode,
@@ -17,7 +18,9 @@ import {
 
 export {
   compareNodeVersions,
+  expectedOrcaAgentId,
   findSystemNode,
+  isPlainObject,
   isSupportedNodeVersion,
   MIN_NODE_VERSION,
   parseNodeVersion,
@@ -75,24 +78,6 @@ export function safeEqualText(provided, expected) {
   const a = Buffer.from(provided, 'utf8');
   const b = Buffer.from(expected, 'utf8');
   return a.length === b.length && timingSafeEqual(a, b);
-}
-
-/**
- * 判断值是否为非数组普通对象。
- * @param {unknown} value
- * @returns {value is Record<string, any>}
- */
-export function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
-
-/**
- * 根据 Orca 会话 ID 推导预期的 `orca-<12位hex>` Agent ID。
- * @param {string} sessionId
- * @returns {string}
- */
-export function expectedOrcaAgentId(sessionId) {
-  return 'orca-' + createHash('sha256').update(sessionId).digest('hex').slice(0, 12);
 }
 
 /**

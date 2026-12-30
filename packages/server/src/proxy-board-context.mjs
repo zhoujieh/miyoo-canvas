@@ -152,11 +152,11 @@ function resolveRunnerVirtualBoardContext(data, service, boardId, frameOverride)
  * @param {any} service
  * @param {any} preview
  * @param {string} requestUrl
- * @param {string | undefined | null} refererHeader
- * @param {string | undefined | null} boardId
- * @param {Record<string, string> | null} [frameOverride]
+ * @param {string | undefined | null} [refererHeader]
+ * @param {...any} boardArgs
  */
-export function resolveProxyBoardContext(data, service, preview, requestUrl, refererHeader, boardId, frameOverride = null) {
+export function resolveProxyBoardContext(data, service, preview, requestUrl, refererHeader = null, ...boardArgs) {
+  const [boardId, frameOverride = null] = boardArgs;
   if (!service) return { isPc: false, safeArea: { ...ZERO_SAFE_AREA } };
   if (isRunnerVirtualBoardId(boardId)) {
     return resolveRunnerVirtualBoardContext(data, service, /** @type {string} */ (boardId), frameOverride);

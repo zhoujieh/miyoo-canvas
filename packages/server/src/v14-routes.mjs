@@ -1,72 +1,37 @@
 // @ts-check
-import { lstat, readFile } from 'node:fs/promises';
-import path from 'node:path';
+import { readFile } from 'node:fs/promises';
 import { createAgentCapabilitiesService } from './agent-capabilities.mjs';
-import { normalizeProjectStage } from './project-stage.mjs';
+import { sharedFallbackBoardCountCache } from './domains/collab/board-count-cache.mjs';
 import { expectedOrcaAgentId } from './host-wakeup.mjs';
+import { handlePostPaneThread, isAllowedPaneThreadKey, reconcileStalePaneTurns } from './pane-chat-api.mjs';
 import { profileDirFor } from './project-location.mjs';
+import { normalizeProjectStage } from './project-stage.mjs';
 import {
   TRUST_DOMAINS,
   enforceZeroTrustRoute,
   redactOutboundPayload,
 } from './security-gateway.mjs';
 import { listThreadTurns, readThreadTurn } from './thread-store.mjs';
-import { handlePostPaneThread, isAllowedPaneThreadKey, reconcileStalePaneTurns } from './pane-chat-api.mjs';
 
-const defaultCapabilitiesService = createAgentCapabilitiesService();
-const MAX_BOARD_COUNT_CACHE = 256;
-// canvasFilePath -> { mtimeMs, size, ino, boardCount }
-/** @type {Map<string, { mtimeMs: number, size: number, ino: number, boardCount: number }>} */
-const boardCountCache = new Map();
+const INLINE_CAPABILITIES_SYM = Symbol.for('miyoo.collab.inlineCapabilitiesService');
 
 export function clearBoardCountCache() {
-  boardCountCache.clear();
+  sharedFallbackBoardCountCache.clear();
 }
 
-/**
- * @param {string} filePath
- * @param {{ mtimeMs: number, size: number, ino: number, boardCount: number }} entry
- */
-function cacheBoardCountEntry(filePath, entry) {
-  if (boardCountCache.has(filePath)) boardCountCache.delete(filePath);
-  boardCountCache.set(filePath, entry);
-  while (boardCountCache.size > MAX_BOARD_COUNT_CACHE) {
-    const oldest = boardCountCache.keys().next().value;
-    if (oldest !== undefined) boardCountCache.delete(oldest);
+/** @param {any} rt */
+function resolveFallbackCapabilitiesService(rt) {
+  if (rt && typeof rt === 'object') {
+    if (!rt[INLINE_CAPABILITIES_SYM]) {
+      Object.defineProperty(rt, INLINE_CAPABILITIES_SYM, {
+        value: createAgentCapabilitiesService(),
+        enumerable: false,
+        configurable: true,
+      });
+    }
+    return rt[INLINE_CAPABILITIES_SYM];
   }
-}
-
-/**
- * @param {string} projectDir
- * @param {(filePath: string) => Promise<any>} [readJsonFile]
- * @returns {Promise<number>}
- */
-async function readCachedBoardCount(projectDir, readJsonFile = readOptionalJsonFile) {
-  const canvasFile = path.join(projectDir, 'canvas', 'canvas.json');
-  let st = null;
-  try {
-    st = await lstat(canvasFile);
-  } catch {
-    boardCountCache.delete(canvasFile);
-    return 0;
-  }
-  if (!st.isFile() || st.isSymbolicLink()) {
-    boardCountCache.delete(canvasFile);
-    return 0;
-  }
-  const hit = boardCountCache.get(canvasFile);
-  if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size && hit.ino === st.ino) {
-    return hit.boardCount;
-  }
-  const canvasJson = await readJsonFile(canvasFile);
-  const boardCount = Array.isArray(canvasJson?.scenes) ? canvasJson.scenes.length : 0;
-  cacheBoardCountEntry(canvasFile, {
-    mtimeMs: st.mtimeMs,
-    size: st.size,
-    ino: st.ino,
-    boardCount,
-  });
-  return boardCount;
+  return createAgentCapabilitiesService();
 }
 
 /**
@@ -119,7 +84,14 @@ export async function readOptionalJsonFile(filePath) {
 }
 
 /**
- * @param {{ syncRegistry: () => Promise<any>, getVisibleMetas: () => Promise<any[]>, runtimes: Map<string, any>, isPublicReview?: boolean, readJsonFile?: (filePath: string) => Promise<any> }} params
+ * @param {{
+ *   syncRegistry: () => Promise<any>,
+ *   getVisibleMetas: () => Promise<any[]>,
+ *   runtimes: Map<string, any>,
+ *   isPublicReview?: boolean,
+ *   readJsonFile?: (filePath: string) => Promise<any>,
+ *   boardCountCache?: { readBoardCount: (projectDir: string, readJsonFile: (filePath: string) => Promise<any>) => Promise<number> } | null,
+ * }} params
  */
 export async function buildProjectsListPayload({
   syncRegistry,
@@ -127,13 +99,15 @@ export async function buildProjectsListPayload({
   runtimes,
   isPublicReview = false,
   readJsonFile = readOptionalJsonFile,
+  boardCountCache = null,
 }) {
+  const activeCache = boardCountCache ?? sharedFallbackBoardCountCache;
   await syncRegistry();
   const visibleMetas = await getVisibleMetas();
   const list = [];
   for (const meta of visibleMetas) {
     const rt = runtimes.get(meta.slug);
-    const boardCount = await readCachedBoardCount(meta.projectDir, readJsonFile);
+    const boardCount = await activeCache.readBoardCount(meta.projectDir, readJsonFile);
     const item = {
       slug: meta.slug,
       projectId: meta.projectId,
@@ -192,8 +166,7 @@ async function handleGetThreads({ request, origin, meta, rt, profileDir, hostAda
 }
 
 /**
- * 分发本地协作接口（`/api/ask-user`、`/api/threads`、`/api/agent-capabilities`），
- * 统一接入 `security-gateway.mjs` 声明式零信任网关（信任域核验 + 同源 + PageToken + 出站递归脱敏）。
+ * 分发本地协作接口（`/api/ask-user`、`/api/threads`、`/api/agent-capabilities`）
  * @param {any} request
  * @param {string} subpath
  * @param {{ origin: string, meta: any, rt: any, profileDir?: string | null, miyooHomeDir?: string, isPublicReview?: boolean, readJsonBody: any, verifyControlToken?: any, capabilitiesResolver?: any, hostAdapter?: any, directManager?: any }} options
@@ -303,13 +276,8 @@ export async function handleV14ProjectRoute(request, subpath, {
       () => {
         const resolver = typeof capabilitiesResolver === 'function'
           ? capabilitiesResolver
-          : /** @param {any} req @param {any} ctx */ (req, ctx) => defaultCapabilitiesService.handleRequest(req, ctx);
-        return resolver(request, {
-          origin,
-          meta,
-          rt,
-          isPublicReview,
-        });
+          : /** @param {any} req @param {any} ctx */ (req, ctx) => resolveFallbackCapabilitiesService(rt).handleRequest(req, ctx);
+        return resolver(request, { origin, meta, rt, isPublicReview });
       },
     );
   }
