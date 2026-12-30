@@ -173,6 +173,43 @@ export function moveProjectInBoard(projects, { slug, toStage, toIndex } = { slug
   return { projects: nextProjects, orderedSlugs, stage };
 }
 
+const LEGACY_ITERATION_PAREN_RE = /^([A-Za-z][A-Za-z0-9_-]*\d[A-Za-z0-9_-]*)\s*[（(]([^）)]+)[）)]$/;
+const LEGACY_ITERATION_SPACE_RE = /^([A-Za-z][A-Za-z0-9_-]*\d[A-Za-z0-9_-]*)\s+(\S.*)$/;
+
+/**
+ * Split a project's title & optional explicit iteration into `{ name, iteration }`.
+ * Falls back to splitting legacy combined titles like `shop265（分享相册海报优化）` or `shop265 分享相册海报优化`.
+ * @param {unknown} title
+ * @param {unknown} [iteration]
+ */
+export function resolveProjectTitleParts(title, iteration = '') {
+  const trimmedTitle = typeof title === 'string' ? title.trim() : '';
+  const trimmedIteration = typeof iteration === 'string' ? iteration.trim() : '';
+  if (trimmedIteration) {
+    return { name: trimmedTitle || trimmedIteration, iteration: trimmedIteration };
+  }
+  if (!trimmedTitle) return { name: '', iteration: '' };
+  const parenMatch = LEGACY_ITERATION_PAREN_RE.exec(trimmedTitle);
+  if (parenMatch) return { name: parenMatch[2].trim(), iteration: parenMatch[1].trim() };
+  const spaceMatch = LEGACY_ITERATION_SPACE_RE.exec(trimmedTitle);
+  if (spaceMatch) return { name: spaceMatch[2].trim(), iteration: spaceMatch[1].trim() };
+  return { name: trimmedTitle, iteration: '' };
+}
+
+/**
+ * Format a project's combined display title (e.g. `shop265（分享相册海报优化）`) for cards, tabs, and tooltips.
+ * @param {unknown} title
+ * @param {unknown} [iteration]
+ */
+export function formatProjectDisplayTitle(title, iteration = '') {
+  const trimmedTitle = typeof title === 'string' ? title.trim() : '';
+  const trimmedIteration = typeof iteration === 'string' ? iteration.trim() : '';
+  if (trimmedIteration && trimmedTitle) {
+    return trimmedTitle.startsWith(trimmedIteration) ? trimmedTitle : `${trimmedIteration}（${trimmedTitle}）`;
+  }
+  return trimmedTitle || trimmedIteration;
+}
+
 /**
  * Build the navigation URL for a project card, preserving `?scene=` when present.
  * @param {any} project
@@ -197,7 +234,7 @@ export function filterProjects(projects, { query = '', status = 'all' } = {}) {
     if (!project) return false;
     if (status === 'loaded' && !project.loaded) return false;
     if (!normalizedQuery) return true;
-    const fields = [project.title, project.slug, project.projectDir];
+    const fields = [project.title, project.iteration, project.slug, project.projectDir];
     return fields.some(value => typeof value === 'string' && value.toLowerCase().includes(normalizedQuery));
   });
 }

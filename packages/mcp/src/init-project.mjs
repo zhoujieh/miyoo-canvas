@@ -384,6 +384,7 @@ export async function initProject({
   }
 
   const title = (typeof args.title === 'string' && args.title.trim()) ? args.title.trim() : path.basename(mainRoot);
+  const iteration = (typeof args.iteration === 'string' && args.iteration.trim()) ? args.iteration.trim() : null;
   const created = { profile: false, canvas: false, layout: false };
 
   let profileRead = hasProfile ? await read(profileFile) : null;
@@ -421,6 +422,7 @@ export async function initProject({
     : {
         schema: SCHEMA_VERSION,
         title,
+        ...(iteration ? { iteration } : {}),
         groups: [],
         pages: [],
         scenes: [],

@@ -24,6 +24,7 @@ import { consumeConnectProxyResume } from './board/direct-board-connect.mjs';
 import { useFloatingPanel } from './workspace/floating-panel.jsx';
 import { WorkspaceInspector } from './workspace/workspace-inspector';
 import { Scenes } from './workspace/scene-nav';
+import { formatProjectDisplayTitle } from './workspace/project-list-model.mjs';
 import { WorkspaceShell } from './workspace/workspace-shell';
 import { useWorkspaceExtensions } from './workspace/use-workspace-extensions';
 import { useWorkspaceLayout } from './workspace/use-workspace-layout';
@@ -91,7 +92,9 @@ function Workspace({
     canWriteAnnotation: capabilities.canWriteAnnotation,
     confirmed: hasConfirmedReviewerEntry(storage(), data.scope),
   }));
-  const title = data.view.title ?? 'MiYoo 画布';
+  const rawTitle = data.view.title ?? 'MiYoo 画布';
+  const iteration = typeof data.view.iteration === 'string' ? data.view.iteration.trim() : '';
+  const title = formatProjectDisplayTitle(rawTitle, iteration) || rawTitle;
   const [connectResume] = useState(() => consumeConnectProxyResume(sessionStorageSafe(), data.scope));
   const { browserStatus, clearBrowserStatus, showTransientStatus } = useWorkspaceTransientStatus();
 
@@ -384,7 +387,7 @@ function Workspace({
 
   return (
     <WorkspaceShell
-      title={title} projectIcon={data.projectIcon ?? null} layout={layout} drawerLayout={drawerLayout}
+      title={title} projectTitle={rawTitle} projectIteration={iteration} projectIcon={data.projectIcon ?? null} layout={layout} drawerLayout={drawerLayout}
       isPublicReview={isPublicReview} navigation={navigation} setNavigation={setNavigation}
       toggleScenePanel={toggleScenePanel}
       onCreateScene={capabilities.canEditCanvas ? sceneActions.createScene : null}

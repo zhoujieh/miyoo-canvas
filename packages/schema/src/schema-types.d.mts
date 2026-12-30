@@ -407,6 +407,7 @@ export interface CanvasDocument {
   schema: 'miyoo/0';
   $schema?: string;
   title?: string;
+  iteration?: string;
   defaults?: Defaults;
   services?: Array<{
     id: string;

@@ -196,7 +196,7 @@ export function createProjectRegistryManager({
   /** @type {Promise<void>} */
   let registerQueue = Promise.resolve();
   /** @param {Record<string, any>} [params] */
-  const registerMeta = ({ projectDir: rawDir, profileDir: rawProfileDir, slug: explicitSlug, title: explicitTitle, isBuiltin, lastUsedAt, stage, stageOrder } = {}) => {
+  const registerMeta = ({ projectDir: rawDir, profileDir: rawProfileDir, slug: explicitSlug, title: explicitTitle, iteration: explicitIteration, isBuiltin, lastUsedAt, stage, stageOrder } = {}) => {
     const run = async () => {
       const resolvedDir = await ignoreExpectedError(() => realpath(rawDir), ['ENOENT', 'ENOTDIR'], path.resolve(rawDir));
       const projectId = projectIdFor(resolvedDir);
@@ -214,6 +214,8 @@ export function createProjectRegistryManager({
       const resolvedTitle = (typeof explicitTitle === 'string' && explicitTitle.trim() ? explicitTitle.trim() : null)
         ?? (typeof canvasJson?.title === 'string' && canvasJson.title.trim() ? canvasJson.title.trim() : null)
         ?? path.basename(resolvedDir);
+      const resolvedIteration = (typeof canvasJson?.iteration === 'string' && canvasJson.iteration.trim() ? canvasJson.iteration.trim() : null)
+        ?? (typeof explicitIteration === 'string' && explicitIteration.trim() ? explicitIteration.trim() : null);
 
       /** @type {any} */
       let existingMeta = null;
@@ -246,6 +248,7 @@ export function createProjectRegistryManager({
         projectDir: resolvedDir,
         profileDir: effectiveProfileDir ?? null,
         title: resolvedTitle,
+        iteration: resolvedIteration,
         isBuiltin: isBuiltin ?? existingMeta?.isBuiltin ?? await isBuiltinExampleProject(resolvedDir),
         lastUsedAt: lastUsedAt ?? existingMeta?.lastUsedAt ?? null,
         ...resolveMetaStageFields(stage, stageOrder, existingMeta),
@@ -268,7 +271,7 @@ export function createProjectRegistryManager({
         if (!(await hasValidCanvasProject(item.projectDir))) continue;
         await registerMeta({
           projectDir: item.projectDir, profileDir: item.profileDir,
-          slug: item.slug ?? undefined, title: item.title ?? undefined,
+          slug: item.slug ?? undefined, title: item.title ?? undefined, iteration: item.iteration ?? undefined,
           isBuiltin: false, lastUsedAt: item.lastUsedAt,
           stage: item.stage, stageOrder: item.stageOrder,
         });
@@ -584,6 +587,7 @@ export async function handleRegisterProject(ctx) {
       projectDir: meta.projectDir,
       profileDir: meta.profileDir,
       title: meta.title,
+      iteration: meta.iteration ?? null,
       stage: normalizeProjectStage(meta.stage),
       stageOrder: typeof meta.stageOrder === 'number' && Number.isFinite(meta.stageOrder) ? meta.stageOrder : null,
       url: `/${meta.slug}/`,

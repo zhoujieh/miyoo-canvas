@@ -223,15 +223,21 @@ async function readProfileSlug(profileDir) {
   }
 }
 
+/** @param {unknown} value */
+const normalizeIteration = value => (typeof value === 'string' && value.trim() ? value.trim() : null);
+
 /** @param {string | null | undefined} projectDir */
-async function readCanvasTitle(projectDir) {
-  if (!projectDir) return null;
+async function readCanvasMeta(projectDir) {
+  if (!projectDir) return { title: null, iteration: null };
   try {
     const parsed = await readJsonFileOptional(path.join(projectDir, 'canvas', 'canvas.json'), '读取项目 canvas.json');
-    return typeof parsed?.title === 'string' && parsed.title.trim() ? parsed.title.trim() : null;
+    return {
+      title: typeof parsed?.title === 'string' && parsed.title.trim() ? parsed.title.trim() : null,
+      iteration: normalizeIteration(parsed?.iteration),
+    };
   } catch (error) {
     if (!isExpectedErrorCode(error, FS_MISSING_CODES)) logUnexpected('读取项目标题失败', error);
-    return null;
+    return { title: null, iteration: null };
   }
 }
 
@@ -386,6 +392,7 @@ export async function readRecentProjects({ miyooHomeDir } = {}) {
         projectDir,
         profileDir,
         title,
+        iteration: normalizeIteration(item.iteration),
         lastUsedAt: typeof item.lastUsedAt === 'string' && item.lastUsedAt.trim() ? item.lastUsedAt : null,
         stage: normalizeProjectStage(item.stage),
         stageOrder: normalizeStageOrder(item.stageOrder),
@@ -530,10 +537,12 @@ export function recordRecentProject({ projectDir, profileDir = null, projectId, 
       profileSlug,
       matchedSlug: matched?.slug,
     });
+    const canvasMeta = await readCanvasMeta(resolvedProjectDir);
     const resolvedTitle = (typeof title === 'string' && title.trim() ? title.trim() : null)
-      ?? (await readCanvasTitle(resolvedProjectDir))
+      ?? canvasMeta.title
       ?? matched?.title
       ?? path.basename(resolvedProjectDir);
+    const resolvedIteration = canvasMeta.iteration ?? normalizeIteration(matched?.iteration);
 
     const entry = {
       slug: resolvedSlug,
@@ -541,6 +550,7 @@ export function recordRecentProject({ projectDir, profileDir = null, projectId, 
       projectDir: resolvedProjectDir,
       profileDir: resolvedProfileDir,
       title: resolvedTitle,
+      iteration: resolvedIteration,
       lastUsedAt: new Date().toISOString(),
       stage: matched ? normalizeProjectStage(matched.stage) : DEFAULT_PROJECT_STAGE,
       stageOrder: matched ? normalizeStageOrder(matched.stageOrder) : null,

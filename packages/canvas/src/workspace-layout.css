@@ -55,11 +55,35 @@ html:not([data-input-modality="keyboard"]) :where(button, a, input, textarea, se
   gap: 0;
   inline-size: 100%;
   min-inline-size: 0;
-  block-size: 32px;
+  min-block-size: 42px;
   padding-block: 0;
   padding-inline: 0;
   box-sizing: border-box;
   overflow: hidden;
+}
+.workspace-left-project-trigger {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 42px;
+  padding-block: var(--spacing-xs, 4px);
+  padding-inline: 0 var(--spacing-md, 12px);
+  box-sizing: border-box;
+  text-decoration: none;
+  color: inherit;
+  border: 0;
+  background: transparent;
+  text-align: start;
+  user-select: none;
+  overflow: hidden;
+}
+button.workspace-left-project-trigger {
+  cursor: pointer;
+}
+.workspace-left-project-trigger[data-collapsed="true"] {
+  padding-inline-end: 0;
 }
 .workspace-left-project-slot {
   display: inline-flex;
@@ -86,21 +110,39 @@ html:not([data-input-modality="keyboard"]) :where(button, a, input, textarea, se
   background: transparent;
   padding: 0;
 }
-.workspace-left-header-title {
-  display: block;
+.workspace-left-header-titles {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
   flex: 1 1 0;
   min-inline-size: 0;
   max-inline-size: 100%;
   padding-inline-start: var(--spacing-1, 4px);
+  gap: 1px;
+  opacity: 1;
+}
+.workspace-left-header-title {
+  display: block;
+  min-inline-size: 0;
+  max-inline-size: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font: var(--typography-label);
   font-weight: var(--font-weight-semibold);
   color: var(--colors-text);
-  opacity: 1;
 }
-.workspace-left-header[data-collapsed="true"] .workspace-left-header-title {
+.workspace-left-header-iteration {
+  display: block;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--typography-caption);
+  color: var(--colors-text-secondary);
+}
+.workspace-left-header[data-collapsed="true"] .workspace-left-header-titles {
   flex: 0 1 0;
   max-inline-size: 0;
   padding-inline-start: 0;

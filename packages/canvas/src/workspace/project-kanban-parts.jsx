@@ -19,6 +19,7 @@ import { Glyph as RawGlyph } from '../ui/icons';
 import {
   PROJECT_KANBAN_COLUMNS,
   formatLastUsed,
+  formatProjectDisplayTitle,
 } from './project-list-model.mjs';
 
 const AstryxHeading = /** @type {import('react').ComponentType<any>} */ (RawAstryxHeading);
@@ -43,7 +44,7 @@ const preventNativeDrag = event => {
 
 /** @param {any} props */
 export function ProjectCardBody({ project, stage, onOpen, onMove }) {
-  const title = project.title || project.slug;
+  const title = formatProjectDisplayTitle(project.title || project.slug, project.iteration) || project.slug;
   const lastUsedLabel = formatLastUsed(project.lastUsedAt);
   const hasLastUsed = Boolean(lastUsedLabel && lastUsedLabel !== '—');
 
@@ -90,7 +91,7 @@ export function ProjectCardBody({ project, stage, onOpen, onMove }) {
 
 /** @param {any} props */
 export function ProjectBoardCard({ project, stage, cardRef, onPointerDown, onOpen, onMove }) {
-  const title = project.title || project.slug;
+  const title = formatProjectDisplayTitle(project.title || project.slug, project.iteration) || project.slug;
   return (
     <SurfaceCard
       ref={cardRef}

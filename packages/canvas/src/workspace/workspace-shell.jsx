@@ -64,6 +64,8 @@ export function createBuiltinRightPaneRegistry(extraRegistry = workspaceRightPan
  */
 export function WorkspaceShell({
   title,
+  projectTitle = title,
+  projectIteration = '',
   projectIcon = null,
   layout,
   drawerLayout,
@@ -137,7 +139,8 @@ export function WorkspaceShell({
     >
       {!drawerLayout && !layout.canvasFullscreen && (
         <WorkspaceLeftNav
-          title={title}
+          title={projectTitle}
+          iteration={projectIteration}
           projectIcon={projectIcon}
           collapsed={layout.leftEffectiveCollapsed}
           width={layout.leftEffectiveWidth}

@@ -485,3 +485,9 @@ dialog.ui-drawer .ui-panel {
 :is(a, button).workspace-left-project-anchor:active {
   opacity: 0.68;
 }
+button.workspace-left-project-trigger:hover {
+  background: var(--fill-hover);
+}
+button.workspace-left-project-trigger:active {
+  background: var(--fill-selected);
+}
