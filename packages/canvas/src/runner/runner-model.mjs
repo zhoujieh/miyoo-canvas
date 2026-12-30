@@ -119,6 +119,18 @@ export function discoverRunnerCapabilities({ data = null, model = null, isPublic
     }
   }
   const nativeByPlatform = new Map(nativeApps.map((/** @type {any} */ app) => [app.platform, app]));
+  /** @type {Map<string, string>} */
+  const nativePosterByPlatform = new Map();
+  for (const board of boards) {
+    const src = board?.source;
+    if (src?.kind !== 'native-app') continue;
+    const pf = normalizeNativePlatform(src.platform, '');
+    if (!pf || nativePosterByPlatform.has(pf)) continue;
+    const poster = (typeof src.snapshotSrc === 'string' && src.snapshotSrc.trim())
+      || (typeof board.poster === 'string' && board.poster.trim())
+      || '';
+    if (poster) nativePosterByPlatform.set(pf, poster);
+  }
 
   /** @type {any[]} */
   const miniappEntries = [];
@@ -188,6 +200,7 @@ export function discoverRunnerCapabilities({ data = null, model = null, isPublic
     serviceMap,
     nativeApps,
     nativeByPlatform,
+    nativePosterByPlatform,
     miniappEntries,
     webEntries,
     hasNative,
@@ -322,8 +335,18 @@ export function computeStageScale({ availW, availH, shellW, shellH, adaptive = f
 }
 
 /**
+ * 判定当前 H5/平板场景是否应激活服务声明的 App 容器（保留 JSBridge、容器参数与页面栈）。
+ * @param {{ mode?: string, serviceContainerKind?: string | null, entryHost?: string | null }} params
+ */
+export function shouldUseRunnerAppContainer({ mode, serviceContainerKind = null, entryHost = null }) {
+  return (mode === 'h5' || mode === 'tablet')
+    && serviceContainerKind === 'app'
+    && entryHost !== 'browser';
+}
+
+/**
  * 生成发送给 `/api/frame-context` 的 `X-Miyoo-Frame-Override` 白名单对象。
- * @param {{ mode: string, h5Preset?: string, tabletPreset?: string, orientation?: string, serviceId?: string | null }} state
+ * @param {{ mode: string, h5Preset?: string, tabletPreset?: string, orientation?: string, serviceId?: string | null, serviceContainerKind?: string | null, entryHost?: string | null }} state
  */
 export function buildRunnerFrameOverride(state) {
   if (!state || state.mode === 'native') return null;
@@ -344,10 +367,21 @@ export function buildRunnerFrameOverride(state) {
       ...(state.serviceId ? { serviceId: state.serviceId } : {}),
     };
   }
+  const useAppContainer = shouldUseRunnerAppContainer({
+    mode: state.mode,
+    serviceContainerKind: state.serviceContainerKind ?? null,
+    entryHost: state.entryHost ?? null,
+  });
+  const explicitAppHost = useAppContainer
+    && (state.entryHost === 'app-ios' || state.entryHost === 'app-android' || state.entryHost === 'app-harmony')
+    ? state.entryHost
+    : null;
+  const hostField = useAppContainer ? (explicitAppHost ? { host: explicitAppHost } : {}) : { host: 'browser' };
+
   if (state.mode === 'tablet') {
     return {
       devicePreset: state.tabletPreset || DEFAULT_TABLET_PRESET,
-      host: 'browser',
+      ...hostField,
       orientation: state.orientation === 'landscape' ? 'landscape' : 'portrait',
       safeAreaMode: 'cover',
       ...(state.serviceId ? { serviceId: state.serviceId } : {}),
@@ -355,7 +389,7 @@ export function buildRunnerFrameOverride(state) {
   }
   return {
     devicePreset: state.h5Preset || DEFAULT_H5_PRESET,
-    host: 'browser',
+    ...hostField,
     orientation: state.orientation === 'landscape' ? 'landscape' : 'portrait',
     safeAreaMode: 'cover',
     ...(state.serviceId ? { serviceId: state.serviceId } : {}),
@@ -374,20 +408,22 @@ export function buildRunnerFrameOverride(state) {
  */
 export function buildRunnerBoardAndSource({ state, capabilities, data, previews = null, stageSize = { w: 1280, h: 800 } }) {
   const mode = state?.mode ?? 'h5';
-  const theme = typeof document !== 'undefined' && document.documentElement?.dataset?.theme === 'dark' ? 'dark' : 'light';
+  const defaultBoardTheme = data?.canvas?.defaults?.theme === 'dark' ? 'dark' : 'light';
 
   if (mode === 'native') {
     const platform = normalizeNativePlatform(state?.nativePlatform, 'ios');
     const appConfig = capabilities.nativeByPlatform.get(platform) ?? null;
+    const nativePoster = capabilities.nativePosterByPlatform?.get(platform) ?? null;
     const preset = platform === 'android' ? 'pixel-8' : (platform === 'harmony' ? 'phone' : 'iphone-15-pro');
     const geom = deviceGeometry({ device: preset }, null, null, data?.devices);
     const boardId = runnerVirtualBoardId(platform);
     const board = {
       id: boardId,
       title: `${NATIVE_PLATFORM_LABELS[/** @type {keyof typeof NATIVE_PLATFORM_LABELS} */ (platform)] || platform} 模拟器`,
-      theme,
+      theme: defaultBoardTheme,
       device: geom,
       surfaceKind: 'native-app',
+      ...(nativePoster ? { poster: nativePoster } : {}),
       source: {
         kind: 'native-app',
         platform,
@@ -395,6 +431,7 @@ export function buildRunnerBoardAndSource({ state, capabilities, data, previews 
         ...(appConfig?.appId ? { appId: appConfig.appId } : {}),
         ...(appConfig?.entryRoute ? { route: appConfig.entryRoute } : {}),
         ...(appConfig?.entryScheme ? { scheme: appConfig.entryScheme } : {}),
+        ...(nativePoster ? { snapshotSrc: nativePoster } : {}),
         liveAttach: {
           mode: platform === 'android' ? 'emulator' : (platform === 'harmony' ? 'previewer' : 'simulator'),
           interactive: true,
@@ -409,7 +446,7 @@ export function buildRunnerBoardAndSource({ state, capabilities, data, previews 
       ...(appConfig?.entryScheme ? { scheme: appConfig.entryScheme } : {}),
       viewport: { w: geom.w, h: geom.h },
     };
-    return { board, source: null, nativeTarget, appConfig, entry: null, adaptive: false };
+    return { board, source: null, nativeTarget, appConfig, nativePoster, entry: null, adaptive: false };
   }
 
   const pool = mode === 'miniapp'
@@ -417,12 +454,19 @@ export function buildRunnerBoardAndSource({ state, capabilities, data, previews 
     : (capabilities.webEntries.length > 0 ? capabilities.webEntries : capabilities.miniappEntries);
   const entry = pool.find((/** @type {any} */ item) => item.id === state?.entryId) ?? pool[0] ?? null;
   if (!entry) {
-    return { board: null, source: null, nativeTarget: null, appConfig: null, entry: null, adaptive: false };
+    return { board: null, source: null, nativeTarget: null, appConfig: null, nativePoster: null, entry: null, adaptive: false };
   }
 
   const service = entry.serviceId ? (capabilities.serviceMap.get(entry.serviceId) ?? null) : null;
   const orientation = state?.orientation === 'landscape' ? 'landscape' : 'portrait';
   const adaptive = mode === 'pc' && (state?.pcViewport ?? 'adaptive') === 'adaptive';
+  const entryHost = entry?.board?.context?.host ?? null;
+  const useAppContainer = shouldUseRunnerAppContainer({
+    mode,
+    serviceContainerKind: service?.container?.kind ?? null,
+    entryHost,
+  });
+  const boardTheme = entry?.board?.theme ?? defaultBoardTheme;
 
   let geom;
   if (mode === 'pc') {
@@ -457,14 +501,20 @@ export function buildRunnerBoardAndSource({ state, capabilities, data, previews 
     ? { kind: mode === 'miniapp' ? 'miniapp' : 'url', service: entry.serviceId, path: entry.path || '/' }
     : { kind: mode === 'miniapp' ? 'miniapp' : 'url', url: entry.url };
 
+  const explicitAppHost = useAppContainer
+    && (entryHost === 'app-ios' || entryHost === 'app-android' || entryHost === 'app-harmony')
+    ? entryHost
+    : null;
   const board = {
     id: RUNNER_VIRTUAL_BOARD_ID,
     title: entry.label || RUNNER_TITLE,
-    theme,
+    theme: boardTheme,
     device: geom,
     surfaceKind: mode === 'miniapp' ? 'miniapp' : 'web',
     context: {
-      host: mode === 'pc' ? 'pc' : 'browser',
+      ...(mode === 'pc' ? { host: 'pc' } : (useAppContainer ? (explicitAppHost ? { host: explicitAppHost } : {}) : { host: 'browser' })),
+      ...(useAppContainer && typeof entry?.board?.context?.clientType === 'string' && entry.board.context.clientType ? { clientType: entry.board.context.clientType } : {}),
+      ...(useAppContainer && typeof entry?.board?.context?.version === 'string' && entry.board.context.version ? { version: entry.board.context.version } : {}),
       ...(mode !== 'pc' && mode !== 'miniapp' && orientation === 'landscape' ? { orientation: 'landscape' } : {}),
       ...(mode !== 'pc' ? { safeAreaMode: 'cover' } : {}),
     },
@@ -472,11 +522,11 @@ export function buildRunnerBoardAndSource({ state, capabilities, data, previews 
   };
 
   const resolvedSource = liveSource(board, capabilities.serviceMap, previews, data?.runtime);
-  const cleanedSource = resolvedSource?.url
+  const cleanedSource = (!useAppContainer && resolvedSource?.url)
     ? { ...resolvedSource, url: stripContainerQueryParams(resolvedSource.url, service) }
     : resolvedSource;
 
-  return { board, source: cleanedSource, nativeTarget: null, appConfig: null, entry, adaptive };
+  return { board, source: cleanedSource, nativeTarget: null, appConfig: null, nativePoster: null, entry, adaptive };
 }
 
 export function getRunnerDeviceOptions(/** @type {'mobile' | 'tablet'} */ category) {

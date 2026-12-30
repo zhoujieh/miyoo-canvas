@@ -571,7 +571,7 @@ export function NativeLiveContainer(/** @type {any} */ {
           referrerPolicy="no-referrer"
           onError={() => setBroken(true)}
         />
-      ) : (
+      ) : showStatusPill ? null : (
         <StateView
           isCompact
           kind={rawSrc ? 'image-failed' : 'unconnected'}
