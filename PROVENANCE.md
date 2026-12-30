@@ -293,6 +293,9 @@
 - `packages/canvas/src/canvas/project-path.mjs`
 - `packages/canvas/src/workspace/project-list.jsx`
 - `packages/canvas/src/workspace/project-list-model.mjs`
+- `packages/canvas/src/workspace/project-kanban-parts.jsx`
+- `packages/canvas/src/workspace/project-kanban.css`
+- `packages/canvas/src/workspace/use-project-kanban-drag.jsx`
 - `packages/canvas/src/board/device-selector.jsx`
 - `packages/canvas/src/board/snapshot-controller.mjs`
 - `packages/canvas/src/board/snapshot-store.mjs`

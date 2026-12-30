@@ -125,14 +125,16 @@ test('[业务] #130 P1 回归：retractingPinId 260ms 兜底定时器不被自�
           plugin.onResolve({ filter: /^\.\.\/review\/world-avatar-pins$/ }, () => ({ path: 'wap', namespace: 'wap' }));
           plugin.onLoad({ filter: /.*/, namespace: 'wap' }, () => ({ contents: 'export const WorldAvatarPinLayer = props => ({ type: "WorldAvatarPinLayer", props }); export const clearDoneStyleRulesOnBridges = () => {}; export const undoPendingStyleItems = async () => ({ ok: true });', loader: 'js' }));
           plugin.onResolve({ filter: /^\.\/companion-entry$/ }, () => ({ path: 'ce', namespace: 'ce' }));
-          plugin.onLoad({ filter: /.*/, namespace: 'ce' }, () => ({ contents: 'export const CompanionEntryPortal = props => ({ type: "CompanionEntryPortal", props });', loader: 'js' }));
+          plugin.onLoad({ filter: /.*/, namespace: 'ce' }, () => ({ contents: 'export const CompanionEntryPortal = props => ({ type: "CompanionEntryPortal", props }); export const preloadCompanionSessionCard = () => Promise.resolve();', loader: 'js' }));
+          plugin.onResolve({ filter: /^\.\/companion-entry-views$/ }, () => ({ path: 'cev', namespace: 'cev' }));
+          plugin.onLoad({ filter: /.*/, namespace: 'cev' }, () => ({ contents: 'export const isCompanionSessionCardLoaded = () => false; export const preloadCompanionSessionCard = () => Promise.resolve();', loader: 'js' }));
           plugin.onResolve({ filter: /^\.\.\/board\/board-bridge$/ }, () => ({ path: 'bb', namespace: 'bb' }));
           plugin.onLoad({ filter: /.*/, namespace: 'bb' }, () => ({ contents: 'export const subscribeAllBridgeInspections = () => () => {};', loader: 'js' }));
           plugin.onResolve({ filter: /^\.\.\/review\/canvas-review$/ }, () => ({ path: 'cr', namespace: 'cr' }));
           plugin.onLoad({ filter: /.*/, namespace: 'cr' }, () => ({ contents: 'export const waitForFrame = async () => null;', loader: 'js' }));
           plugin.onResolve({ filter: /^\.\.\/review\/anchor-crop-uploader\.mjs$/ }, () => ({ path: 'acu', namespace: 'acu' }));
           plugin.onLoad({ filter: /.*/, namespace: 'acu' }, () => ({ contents: 'export const uploadAnchorCrop = async () => null;', loader: 'js' }));
-          plugin.onResolve({ filter: /^\.\.\/ui\// }, () => ({ path: 'ui', namespace: 'ui' }));
+          plugin.onResolve({ filter: /^\.\.\/ui(?:\/|$)/ }, () => ({ path: 'ui', namespace: 'ui' }));
           plugin.onLoad({ filter: /.*/, namespace: 'ui' }, () => ({
             contents: `
               export const motion = new Proxy({}, { get: (_t, tag) => props => ({ type: String(tag), props }) });
@@ -152,6 +154,8 @@ test('[业务] #130 P1 回归：retractingPinId 260ms 兜底定时器不被自�
               export const Popover = ({ children }) => children;
               export const Text = ({ children }) => children;
               export const TextInput = props => ({ type: 'input', props });
+              export const OverlayPortal = ({ children }) => children;
+              export const SelectableRow = ({ children }) => children;
               export default {};
             `,
             loader: 'js',
