@@ -248,7 +248,7 @@ test('[业务] SceneIconPicker：工作态原位保留场景图标不替换且�
     let trigger = findNode(tree, n => n.type === 'button' && n.props?.['data-testid'] === 'scene-icon-trigger-share');
     assert.ok(trigger);
     assert.equal(trigger.props['data-working'], 'true');
-    assert.equal(trigger.props.title, 'Claude · 构建中（分享引导页）');
+    assert.equal(trigger.props.title, undefined);
     assert.equal(trigger.props.children.props.name, 'Share');
 
     // 打开图标选择器期间工作态翻转：浮层保持打开不闪退
@@ -311,10 +311,8 @@ test('[业务] SceneNav：二级场景无左侧图标直齐分组名、平铺顶
     assert.equal(nestedStatus?.props?.children?.props?.size, 14);
     assert.equal(nestedStatus?.props?.children?.props?.color, '#435AA8');
     const tooltip = findNode(nestedTree, n => n.type === 'Tooltip' || (typeof n.type === 'function' && n.type.name === 'Tooltip'));
-    assert.ok(tooltip, '工作态场景行应展示悬停详情 Tooltip');
-    const tooltipText = JSON.stringify(tooltip.props?.content ?? '');
-    assert.match(tooltipText, /Claude/);
-    assert.match(tooltipText, /分享引导页/);
+    assert.equal(tooltip, null, '工作态未截断场景行不应弹出 Agent 活动提示气泡');
+    assert.equal(findNode(nestedTree, n => n.props?.className === 'scene-activity-tooltip'), null, '不应渲染 .scene-activity-tooltip');
 
     reset();
     const flatTree = SceneEntry({

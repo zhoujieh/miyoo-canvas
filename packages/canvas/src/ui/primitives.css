@@ -1218,9 +1218,6 @@ button.agent-avatar-button:hover {
   border-radius: var(--rounded-full);
   box-shadow: 0 0 5px color-mix(in srgb, var(--scene-ring-color, var(--colors-inspect)) 45%, transparent);
 }
-.scene-activity-tooltip-dot {
-  border-radius: var(--rounded-full);
-}
 .empty-scene-agent-banner {
   border-radius: var(--rounded-full);
   box-shadow: var(--elevation-float);

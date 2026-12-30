@@ -66,30 +66,6 @@ export function buildCategoryMenuItems({
   ];
 }
 
-/** @param {any} activity @param {string | null} [heading] */
-function renderSceneActivityTooltip(activity, heading = null) {
-  if (!activity?.active) return null;
-  const rows = Array.isArray(activity.agents) ? activity.agents : [];
-  return (
-    <span className="scene-activity-tooltip">
-      {heading && <span className="scene-activity-tooltip-heading">{heading}</span>}
-      {rows.length > 0 ? rows.map((/** @type {any} */ agent) => {
-        const status = agent.label || agent.actionLabel;
-        const boards = Array.isArray(agent.boardTitles) && agent.boardTitles.length > 0
-          ? `（${agent.boardTitles.join('、')}）`
-          : '';
-        return (
-          <span key={agent.agentId} className="scene-activity-tooltip-row">
-            <span className="scene-activity-tooltip-dot" aria-hidden="true"
-              style={agent.color ? /** @type {import('react').CSSProperties} */ ({ '--agent-color': agent.color }) : undefined} />
-            <span>{agent.name} · {status}{boards}</span>
-          </span>
-        );
-      }) : <span>{activity.tooltipText || '构建中'}</span>}
-    </span>
-  );
-}
-
 /** @param {any} props */
 export function SceneDragOverlayRow({ scene, selected = false, width, workingActivity = null, showIcon = false }) {
   if (!scene) return null;
@@ -231,9 +207,6 @@ export function SceneEntry({
   const labelTooltip = !editing && isTruncated
     ? <Tooltip content={displayLabel} placement="after" alignment="center" focusTrigger="never" hasHoverIndication={false}>{labelContent}</Tooltip>
     : labelContent;
-  const wrappedLabel = !editing && isWorking
-    ? <Tooltip content={renderSceneActivityTooltip(workingActivity, isTruncated ? displayLabel : null)} placement="after" alignment="center" focusTrigger="never" hasHoverIndication={false}>{labelContent}</Tooltip>
-    : labelTooltip;
   const menuItems = canManage && !editing ? [
     ...(onRenameGroup ? [{ id: 'scene-rename', label: '重命名', icon: <Glyph name="Pencil" />, onClick: () => onStartEdit?.(scene.id) }] : []),
     ...(onDeleteGroup ? [{ id: 'scene-delete', label: '删除场景', icon: <Glyph name="Trash2" />, onClick: () => { void onDeleteGroup(scene.id); } }] : []),
@@ -258,7 +231,7 @@ export function SceneEntry({
           ) : iconNode}
         </span>
       )}
-      {wrappedLabel}
+      {labelTooltip}
       {isWorking && (
         <span className="bm-item-status" aria-hidden="true">
           <SceneWorkingRing size={14} color={workingActivity.primaryColor} />

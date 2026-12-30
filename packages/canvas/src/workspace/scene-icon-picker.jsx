@@ -181,7 +181,6 @@ export function SceneIconPicker({
         data-open={open || undefined}
         data-working={working ? 'true' : undefined}
         aria-label={working && workingTitle ? `更换「${sceneTitle}」图标（${workingTitle}）` : `更换「${sceneTitle}」图标`}
-        title={working && !open && workingTitle ? workingTitle : undefined}
         aria-haspopup="dialog"
         aria-expanded={open}
         disabled={disabled}

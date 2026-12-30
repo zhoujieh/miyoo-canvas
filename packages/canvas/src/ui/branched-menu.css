@@ -396,27 +396,6 @@ html[data-input-modality="keyboard"] .bm-item-icon-slot .scene-nav-icon-trigger:
 .bm-section[data-has-working="true"] .bm-chevron {
   color: var(--colors-text-secondary);
 }
-.scene-activity-tooltip {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-xxs);
-}
-.scene-activity-tooltip-heading {
-  font-weight: var(--font-weight-medium);
-}
-.scene-activity-tooltip-row {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--spacing-xs);
-  white-space: nowrap;
-}
-.scene-activity-tooltip-dot {
-  display: inline-block;
-  flex: none;
-  inline-size: 6px;
-  block-size: 6px;
-  background: var(--agent-color, var(--colors-primary));
-}
 /* 0 画板空场景非侵入式 AI 准备胶囊（不抢占指针事件，不硬造假画板） */
 .empty-scene-agent-banner-anchor {
   position: absolute;
