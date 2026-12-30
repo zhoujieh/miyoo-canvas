@@ -26,8 +26,8 @@ export const RUNNER_HIDDEN_STORAGE_PREFIX = 'miyoo-runner-hidden:';
 export const RUNNER_MODES = Object.freeze(['native', 'miniapp', 'h5', 'tablet', 'pc']);
 export const RUNNER_PC_VIEWPORTS = Object.freeze(['adaptive', '1440', '1920']);
 
-const DEFAULT_H5_PRESET = 'iphone-15-pro';
-const DEFAULT_MINIAPP_PRESET = 'iphone-15-pro';
+const DEFAULT_H5_PRESET = 'iphone-14';
+const DEFAULT_MINIAPP_PRESET = 'iphone-14';
 const DEFAULT_TABLET_PRESET = 'ipad-air-11';
 const SCALE_SNAP_THRESHOLD = 0.98;
 const SCALE_MIN = 0.2;
