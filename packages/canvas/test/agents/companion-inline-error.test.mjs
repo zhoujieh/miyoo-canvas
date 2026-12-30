@@ -165,3 +165,72 @@ test('[业务] companion-session-card：preloadCompanionSessionCard 幂等复用
   assert.equal(shouldWaitForPinPrewarm({ openSessionCard: true, hasPrewarmPromise: true, cardLoaded: true, existingTurns: [{ turnId: 't1', anchorId: 'a1' }], pin: { turnId: 't1', anchorId: 'a2' } }), true);
   assert.equal(shouldWaitForPinPrewarm({ openSessionCard: true, hasPrewarmPromise: true, cardLoaded: true, existingTurns: [{ turnId: 't1', anchorId: 'a1' }], pin: { turnId: 't1', anchorId: 'a1' } }), false);
 });
+
+test('[业务] ChangeItemActionRow 与 dismissCompanionItem：acked prompt 显示「终止并清除」，走 forceDismissItems 且失败显式透出错误', async () => {
+  const {
+    ChangeItemActionRow,
+    dismissCompanionItem,
+  } = await loadBundledModule('src/agents/companion-inline-error.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+
+  // 1) acked / notified 态渲染「终止并清除」，pending 态渲染「清除」
+  const ackedHtml = renderToStaticMarkup(React.createElement(ChangeItemActionRow, {
+    item: { id: 'prompt:acked-1', kind: 'prompt', status: 'acked', unifiedState: 'processing' },
+    onDismissItem: () => true,
+  }));
+  assert.match(ackedHtml, /data-testid="companion-dismiss-item"/);
+  assert.match(ackedHtml, /终止并清除/);
+
+  const pendingHtml = renderToStaticMarkup(React.createElement(ChangeItemActionRow, {
+    item: { id: 'prompt:pending-1', kind: 'prompt', status: 'pending' },
+    onDismissItem: () => true,
+  }));
+  assert.match(pendingHtml, /data-testid="companion-dismiss-item"/);
+  assert.doesNotMatch(pendingHtml, /终止并清除/);
+  assert.match(pendingHtml, /清除/);
+
+  // 2) acked prompt 成功路径：调用 forceDismissItems 而不调用 onFallbackVerify，并自动收起气泡
+  let fallbackCalled = 0;
+  let forceDismissCalls = [];
+  let pinDismissed = 0;
+  const okRes = await dismissCompanionItem(
+    { id: 'prompt:acked-1', kind: 'prompt', status: 'acked', activeBatchId: 'batch-1' },
+    {
+      changeSheet: {
+        forceDismissItems: async (ids) => { forceDismissCalls.push(ids); return true; },
+        getLastError: () => '',
+      },
+      shouldDismissAfterVerify: () => true,
+      onDismissPin: () => { pinDismissed += 1; },
+      onFallbackVerify: async () => { fallbackCalled += 1; return true; },
+    },
+  );
+  assert.equal(okRes, true);
+  assert.deepEqual(forceDismissCalls, [['prompt:acked-1']]);
+  assert.equal(fallbackCalled, 0);
+  assert.equal(pinDismissed, 1);
+
+  // 3) acked prompt 失败路径：返回 false、不收起气泡、且通过 showTransientStatus 显式透出错误
+  let transientMessages = [];
+  let pinDismissedOnFail = 0;
+  const failRes = await dismissCompanionItem(
+    { id: 'prompt:acked-2', kind: 'prompt', status: 'acked', activeBatchId: 'batch-2' },
+    {
+      changeSheet: {
+        forceDismissItems: async () => false,
+        getLastError: () => 'ETAG_CONFLICT: 文件已变更',
+      },
+      shouldDismissAfterVerify: () => true,
+      onDismissPin: () => { pinDismissedOnFail += 1; },
+      onFallbackVerify: async () => { fallbackCalled += 1; return true; },
+      showTransientStatus: (msg) => { transientMessages.push(msg); },
+      getLastError: () => 'ETAG_CONFLICT: 文件已变更',
+    },
+  );
+  assert.equal(failRes, false);
+  assert.equal(fallbackCalled, 0);
+  assert.equal(pinDismissedOnFail, 0);
+  assert.deepEqual(transientMessages, ['ETAG_CONFLICT: 文件已变更']);
+});

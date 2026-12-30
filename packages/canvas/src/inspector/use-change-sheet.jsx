@@ -365,9 +365,7 @@ export function useChangeSheet(/** @type {any} */ {
     toggleOpen: () => setOpen(prev => !prev),
     error,
     loadError,
-    clearError: () => {
-      reportError('');
-    },
+    clearError: () => reportError(''),
     getLastError: () => errorRef.current,
     getLastNotice: () => noticeRef.current,
     missingTargetIds,
@@ -391,6 +389,7 @@ export function useChangeSheet(/** @type {any} */ {
     completeItem: (/** @type {any} */ id) => delivery.verifyItems([id], { allowPending: true }),
     verifyItems: delivery.verifyItems,
     markHandled: delivery.markHandled,
+    forceDismissItems: delivery.forceDismissItems,
     addFollowUpReply: delivery.addFollowUpReply,
   };
 }
