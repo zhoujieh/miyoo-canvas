@@ -30,6 +30,7 @@ export function DeviceFrame(/** @type {any} */ {
   isPublicReview = false, onRetryBoard = null, onResumeInterruptedBoard = null,
   selected = false, visible = undefined, selectedNodeId = null, onSelectSurfaceNode = null,
   frameOverride = null, skipFrameContext = false, disableSnapshots = false, frameReloadKey = '',
+  fillContainer = false,
   children,
 }) {
   const warm = state === 'warm';
@@ -126,10 +127,13 @@ export function DeviceFrame(/** @type {any} */ {
   const showMiniappCapsule = surfaceInfo.kind === 'miniapp' && surfaceInfo.driver.supportsCapsule && !board.device.isPc;
 
   const AnyText = /** @type {any} */ (Text);
+  const screenStyle = fillContainer
+    ? { '--screen-width': '100%', '--device-safe-bottom': '0px', width: '100%', height: '100%', position: 'relative' }
+    : { '--screen-width': w + 'px', '--device-safe-bottom': (contentLayout.isInset ? 0 : bottom) + 'px', width: w, height: h };
   return <div className="device-screen" data-device={kind} data-board-theme={board.theme}
     data-surface-kind={surfaceInfo.kind}
     data-safe-area-mode={effectiveSafeAreaMode}
-    style={{ '--screen-width': w + 'px', '--device-safe-bottom': (contentLayout.isInset ? 0 : bottom) + 'px', width: w, height: h }}>
+    style={/** @type {any} */ (screenStyle)}>
     {!hideChromeBars && statusPosition !== 'right' && top > 0 && <div className="device-status" data-overlay="true"
       style={{ height: top, ...(stripBg && { background: stripBg }) }} aria-hidden="true">
       {kind !== 'none' && <>
@@ -164,9 +168,11 @@ export function DeviceFrame(/** @type {any} */ {
     const holdingCurtain = isCurtainHoldingLoad(curtain.phase);
     const interrupted = curtain.phase === CURTAIN_PHASES.INTERRUPTED;
     const liveAttachRenderer = surfaceInfo.useLiveAttach ? surfaceInfo.liveAttachDriver?.render : null;
-    const contentStyle = contentLayout.isInset
-      ? { top: contentLayout.insetTop, left: contentLayout.insetLeft, width: contentLayout.contentW, height: contentLayout.contentH }
-      : { width: w, height: h };
+    const contentStyle = fillContainer
+      ? { width: '100%', height: '100%' }
+      : (contentLayout.isInset
+        ? { top: contentLayout.insetTop, left: contentLayout.insetLeft, width: contentLayout.contentW, height: contentLayout.contentH }
+        : { width: w, height: h });
     return <div className="device-content" data-safe-area-mode={effectiveSafeAreaMode} ref={content} inert={warm} style={contentStyle}>
       {source?.offline ? <PreviewOffline key={'offline:' + source.previewId} board={board} previewId={source.previewId}
           isPublicReview={isPublicReview} onRetry={() => { if (onRetryBoard) onRetryBoard(); else bridges?.changed?.(); }} />

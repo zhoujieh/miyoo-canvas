@@ -158,10 +158,14 @@ test('[业务] runner-model：App 容器服务保留 query、PC 模式清理 que
     assert.match(h5Built.source?.url ?? '', /client_type=ios/);
 
     const pcBuilt = buildRunnerBoardAndSource({
-      state: { mode: 'pc', pcViewport: 'adaptive', entryId: 'svc:goods-dev:/goods?is_full=1&client_type=ios&tab=1' },
+      state: { mode: 'pc', entryId: 'svc:goods-dev:/goods?is_full=1&client_type=ios&tab=1' },
       capabilities,
       data,
+      stageSize: { w: 1600, h: 920 },
     });
+    assert.equal(pcBuilt.adaptive, true);
+    assert.equal(pcBuilt.board?.device?.w, 1600);
+    assert.equal(pcBuilt.board?.device?.h, 920);
     assert.equal(pcBuilt.board?.context?.host, 'pc');
     assert.doesNotMatch(pcBuilt.source?.url ?? '', /is_full=1/);
     assert.doesNotMatch(pcBuilt.source?.url ?? '', /client_type=ios/);

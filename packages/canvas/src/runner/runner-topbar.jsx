@@ -20,12 +20,6 @@ const SegmentedControlItem = /** @type {import('react').ComponentType<any>} */ (
 const Selector = /** @type {import('react').ComponentType<any>} */ (RawSelector);
 const ToolButton = /** @type {import('react').ComponentType<any>} */ (RawToolButton);
 
-const PC_VIEWPORT_OPTIONS = [
-  { value: 'adaptive', label: '自适应' },
-  { value: '1440', label: '1440' },
-  { value: '1920', label: '1920' },
-];
-
 /** @param {any} props */
 function RunnerTopbarLeft({ state, entryOptions, showEntrySelector, canGoBack, canGoForward, onBack, onForward, onReload, onHome, onNativeBack, onNativeHome, onNativeReload, onChangeEntry }) {
   return (
@@ -62,7 +56,7 @@ function RunnerTopbarLeft({ state, entryOptions, showEntrySelector, canGoBack, c
 }
 
 /** @param {any} props */
-function RunnerModeSubControls({ state, capabilities, isPublicReview, mobileOptions, tabletOptions, onChangeNativePlatform, onChangeH5Preset, onChangeTabletPreset, onToggleOrientation, onChangePcViewport }) {
+function RunnerModeSubControls({ state, capabilities, isPublicReview, mobileOptions, tabletOptions, onChangeNativePlatform, onChangeH5Preset, onChangeTabletPreset, onToggleOrientation }) {
   if (state.mode === 'native' && !isPublicReview) {
     return (
       <SegmentedControl
@@ -110,25 +104,6 @@ function RunnerModeSubControls({ state, capabilities, isPublicReview, mobileOpti
       </div>
     );
   }
-  if (state.mode === 'pc') {
-    return (
-      <SegmentedControl
-        label="桌面视口"
-        size="sm"
-        value={state.pcViewport}
-        onChange={(/** @type {string} */ next) => onChangePcViewport(next)}
-      >
-        {PC_VIEWPORT_OPTIONS.map(opt => (
-          <SegmentedControlItem
-            key={opt.value}
-            value={opt.value}
-            label={opt.label}
-            data-testid={`runner-pc-${opt.value}`}
-          />
-        ))}
-      </SegmentedControl>
-    );
-  }
   return null;
 }
 
@@ -156,7 +131,6 @@ export function RunnerTopbar({
   onChangeH5Preset,
   onChangeTabletPreset,
   onToggleOrientation,
-  onChangePcViewport,
   onClose,
 }) {
   const mobileOptions = useMemo(() => getRunnerDeviceOptions('mobile'), []);
@@ -223,7 +197,6 @@ export function RunnerTopbar({
           onChangeH5Preset={onChangeH5Preset}
           onChangeTabletPreset={onChangeTabletPreset}
           onToggleOrientation={onToggleOrientation}
-          onChangePcViewport={onChangePcViewport}
         />
       </div>
 

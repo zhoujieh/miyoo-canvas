@@ -147,6 +147,7 @@ function RunnerStageContent({
       frameOverride={frameOverride}
       disableSnapshots
       frameReloadKey={frameReloadKey}
+      fillContainer={adaptive}
     />
   );
   return (
@@ -170,24 +171,26 @@ function RunnerStageContent({
   );
 }
 
-/** @param {import('react').RefObject<HTMLDivElement | null>} stageRef */
-function useRunnerStageSize(stageRef) {
+/**
+ * 经 callback ref 追踪 OverlayPortal 异步挂载后的舞台真实宽高。
+ */
+function useRunnerStageSize() {
+  const [stageEl, setStageEl] = useState(/** @type {HTMLDivElement | null} */ (null));
   const [stageSize, setStageSize] = useState({ w: 1280, h: 800 });
   useEffect(() => {
-    const el = stageRef.current;
-    if (!el || typeof ResizeObserver !== 'function') return undefined;
+    if (!stageEl || typeof ResizeObserver !== 'function') return undefined;
     const update = () => {
-      const rect = el.getBoundingClientRect();
+      const rect = stageEl.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
         setStageSize(prev => (Math.abs(prev.w - rect.width) < 1 && Math.abs(prev.h - rect.height) < 1 ? prev : { w: rect.width, h: rect.height }));
       }
     };
     update();
     const ro = new ResizeObserver(update);
-    ro.observe(el);
+    ro.observe(stageEl);
     return () => ro.disconnect();
-  }, [stageRef]);
-  return stageSize;
+  }, [stageEl]);
+  return { stageSize, setStageEl };
 }
 
 /**
@@ -208,10 +211,9 @@ function MultiDeviceRunnerSession({ data, model, previews, isPublicReview, onClo
   const [loadingSimStatus, setLoadingSimStatus] = useState(false);
 
   const overlayRef = useRef(/** @type {HTMLDivElement | null} */ (null));
-  const stageRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const nativeActionRef = useRef(/** @type {any} */ (null));
   const runnerPagesRef = useRef(new Map());
-  const stageSize = useRunnerStageSize(stageRef);
+  const { stageSize, setStageEl } = useRunnerStageSize();
   const runnerBridges = useBoardBridges({ isPublicReview });
   useBridgeUpdates(runnerBridges);
 
@@ -351,10 +353,9 @@ function MultiDeviceRunnerSession({ data, model, previews, isPublicReview, onClo
           onChangeH5Preset={(/** @type {string} */ h5Preset) => applyStateUpdate(p => ({ ...p, h5Preset }))}
           onChangeTabletPreset={(/** @type {string} */ tabletPreset) => applyStateUpdate(p => ({ ...p, tabletPreset }))}
           onToggleOrientation={() => applyStateUpdate(p => ({ ...p, orientation: p.orientation === 'landscape' ? 'portrait' : 'landscape' }))}
-          onChangePcViewport={(/** @type {string} */ pcViewport) => applyStateUpdate(p => ({ ...p, pcViewport }))}
           onClose={onClose}
         />
-        <div ref={stageRef} className={adaptive ? 'runner-stage runner-stage--adaptive' : 'runner-stage'} data-testid="runner-stage">
+        <div ref={setStageEl} className={adaptive ? 'runner-stage runner-stage--adaptive' : 'runner-stage'} data-testid="runner-stage">
           <RunnerStageContent
             state={state}
             isPublicReview={isPublicReview}
