@@ -380,10 +380,31 @@
 }
 
 /* 详情页 */
+.comp-lib-detail-viewport {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-block-size: 0;
+  min-inline-size: 0;
+  overflow: hidden;
+  padding: var(--side-pane-pad, 20px) var(--comp-lib-pad-x) calc(var(--pane-dock-height, 148px) + var(--side-pane-pad, 20px));
+}
+
+.comp-lib-detail-viewport--no-dock {
+  padding-block-end: var(--side-pane-pad, 20px);
+}
+
 .comp-lib-detail {
   gap: var(--spacing-xl);
   max-inline-size: 920px;
   margin-inline: auto;
+}
+
+.comp-lib-detail--preview {
+  flex: 1 1 0;
+  min-block-size: 0;
+  gap: var(--spacing-md);
+  max-inline-size: none;
 }
 
 .comp-lib-detail-bar {
@@ -391,6 +412,7 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--spacing-sm);
+  flex: none;
   flex-wrap: wrap;
 }
 
@@ -410,12 +432,61 @@
   padding: var(--spacing-md);
 }
 
+.comp-lib-demo-full {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-block-size: 0;
+  gap: var(--spacing-sm);
+  inline-size: 100%;
+}
+
+.comp-lib-demo-tabs {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  flex: none;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-block-end: 2px;
+}
+
+.comp-lib-demo-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.comp-lib-demo-tab {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  block-size: 26px;
+  padding: 0 var(--spacing-sm);
+  border: 0;
+  background: var(--fill-control);
+  color: var(--colors-text-secondary);
+  font: var(--typography-caption);
+  font-weight: var(--font-weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.comp-lib-demo-tab:hover {
+  background: var(--fill-selected);
+  color: var(--colors-text);
+}
+
+.comp-lib-demo-tab[data-active="true"] {
+  background: var(--colors-primary);
+  color: var(--colors-on-primary);
+}
+
 .comp-lib-preview-notice {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--spacing-sm);
+  flex: none;
   padding: var(--spacing-sm) var(--spacing-md);
   background: color-mix(in srgb, var(--colors-warning) 10%, var(--colors-surface));
   color: var(--colors-text);
@@ -429,6 +500,13 @@
   max-block-size: none;
   background: var(--fill-control);
   overflow: hidden;
+}
+
+.comp-lib-iframe-wrap--full {
+  flex: 1 1 0;
+  block-size: auto;
+  min-block-size: 320px;
+  inline-size: 100%;
 }
 
 .comp-lib-iframe {

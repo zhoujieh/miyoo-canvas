@@ -5,6 +5,7 @@ import { PaneCompanionDock as RawPaneCompanionDock } from '../agents/pane-compan
 import { Badge as RawBadge } from '../ui/controls';
 import { Glyph as RawGlyph } from '../ui/icons';
 import { ComponentLibraryCatalog } from './component-library-catalog';
+import { resolveComponentPreviewState } from './component-demo-frame';
 import { ComponentLibraryDetail } from './component-library-detail';
 import { ComponentLibraryEmpty } from './component-library-empty';
 import {
@@ -85,12 +86,18 @@ export function ComponentLibraryPane({
   const source = useMemo(() => library?.source ?? {}, [library?.source]);
   const activeComponent = useMemo(() => (activeComponentId ? (components.find((/** @type {any} */ c) => c?.id === activeComponentId) ?? null) : null), [activeComponentId, components]);
   const componentLookup = useMemo(() => buildComponentLookupMap(components), [components]);
+  const activePreviewState = useMemo(
+    () => (activeComponent ? resolveComponentPreviewState(activeComponent, { allowedFrameOrigins }) : null),
+    [activeComponent, allowedFrameOrigins],
+  );
+  const hasActivePreview = Boolean(activePreviewState?.hasContent);
 
-  useEffect(() => { if (activeComponent) void onLoadComponentDoc?.(activeComponent); }, [activeComponent, onLoadComponentDoc]);
+  useEffect(() => { if (activeComponent && !hasActivePreview) void onLoadComponentDoc?.(activeComponent); }, [activeComponent, hasActivePreview, onLoadComponentDoc]);
 
   const hasContent = hasComponentLibraryContent(library);
   const view = !hasContent ? 'empty' : (activeComponent ? 'detail' : 'catalog');
   const hasDock = !isPublicReview && canCollaborateAgent;
+  const usePreviewViewport = view === 'detail' && hasActivePreview;
   const enqueueQuickPrompt = useCallback((/** @type {string} */ text) => { setQuickPrompt(prev => ({ text, nonce: (prev?.nonce ?? 0) + 1 })); }, []);
   const handleCopyText = useCallback(async (/** @type {string} */ text, label = '已复制') => {
     onNotify?.((await copyToClipboard(text)) ? label : '复制失败，请手动选中复制');
@@ -112,9 +119,15 @@ export function ComponentLibraryPane({
           : view === 'empty'
             ? <ComponentLibraryEmpty isPublicReview={isPublicReview} canCollaborateAgent={canCollaborateAgent} hasDock={hasDock} onQuickPrompt={hasDock ? enqueueQuickPrompt : null} />
             : (
-              <div className={['comp-lib-scroll', !hasDock && 'comp-lib-scroll--no-dock'].filter(Boolean).join(' ')}>
+              <div
+                className={
+                  usePreviewViewport
+                    ? ['comp-lib-detail-viewport', !hasDock && 'comp-lib-detail-viewport--no-dock'].filter(Boolean).join(' ')
+                    : ['comp-lib-scroll', !hasDock && 'comp-lib-scroll--no-dock'].filter(Boolean).join(' ')
+                }
+              >
                 {view === 'detail' && activeComponent
-                  ? <ComponentLibraryDetail component={activeComponent} categories={categories} isPublicReview={isPublicReview} allowedFrameOrigins={allowedFrameOrigins} docState={docState} onBack={() => setActiveComponentId(null)} onCopyComponent={handleCopyComponent} onCopyText={handleCopyText} onOpenReference={onOpenReference} />
+                  ? <ComponentLibraryDetail key={activeComponent.id} component={activeComponent} categories={categories} isPublicReview={isPublicReview} allowedFrameOrigins={allowedFrameOrigins} docState={docState} onBack={() => setActiveComponentId(null)} onCopyComponent={handleCopyComponent} onCopyText={handleCopyText} onOpenReference={onOpenReference} />
                   : <ComponentLibraryCatalog library={library} selectedCategory={selectedCategory} recommendation={recommendation} onSelectCategory={setSelectedCategory} onSelectComponent={(/** @type {any} */ comp) => setActiveComponentId(comp?.id ?? null)} onCopyComponent={handleCopyComponent} onClearRecommendation={onClearRecommendation} />}
               </div>
             )}

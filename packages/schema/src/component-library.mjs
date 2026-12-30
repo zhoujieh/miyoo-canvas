@@ -31,6 +31,7 @@ export const COMPONENT_LIBRARY_LIMITS = Object.freeze({
   maxComponents: 400,
   maxProps: 60,
   maxWhenItems: 12,
+  maxPreviewDemos: 12,
   maxPreviewImages: 12,
   maxRules: 20,
   maxMatchHintItems: 24,
@@ -164,6 +165,30 @@ function normalizeMatchHints(raw, compId, errors) {
 }
 
 /** @param {any} raw @param {string} compId @param {string[]} errors @param {boolean} strict */
+function normalizePreviewDemos(raw, compId, errors, strict) {
+  if (!Array.isArray(raw)) return [];
+  /** @type {Array<{ url: string, label?: string }>} */
+  const out = [];
+  const seen = new Set();
+  for (const [idx, item] of raw.slice(0, COMPONENT_LIBRARY_LIMITS.maxPreviewDemos).entries()) {
+    if (!isPlainObject(item)) {
+      if (strict) errors.push(`components[${compId}].previewDemos[${idx}] 必须是对象`);
+      continue;
+    }
+    const url = sanitizeSafeUrl(item.url);
+    if (!url) {
+      if (strict) errors.push(`components[${compId}].previewDemos[${idx}].url 仅支持有效的 http/https 链接`);
+      continue;
+    }
+    if (seen.has(url)) continue;
+    seen.add(url);
+    const label = cleanOptionalText(item.label, 80);
+    out.push(label ? { url, label } : { url });
+  }
+  return out;
+}
+
+/** @param {any} raw @param {string} compId @param {string[]} errors @param {boolean} strict */
 function normalizePreviewImages(raw, compId, errors, strict) {
   if (!Array.isArray(raw)) return [];
   /** @type {Array<{ url: string, label?: string }>} */
@@ -231,6 +256,8 @@ function normalizeComponent(raw, index, errors, { strict, now }) {
     if (safeUrl) out[urlField] = safeUrl;
     else if (strict) errors.push(`components[${id}].${urlField} 仅支持有效的 http/https 链接`);
   }
+  const previewDemos = normalizePreviewDemos(raw.previewDemos, id, errors, strict);
+  if (previewDemos.length) out.previewDemos = previewDemos;
   const previewImages = normalizePreviewImages(raw.previewImages, id, errors, strict);
   if (previewImages.length) out.previewImages = previewImages;
   if (Array.isArray(raw.rules) && raw.rules.length) {
@@ -388,6 +415,15 @@ export function projectPublicComponentLibrary(doc) {
       if (c[key]) out[key] = c[key];
     }
     if (isPublicHttpsUrl(c.previewUrl)) out.previewUrl = sanitizeSafeUrl(c.previewUrl);
+    if (Array.isArray(c.previewDemos)) {
+      const publicDemos = c.previewDemos
+        .filter((/** @type {any} */ demo) => isPublicHttpsUrl(demo?.url))
+        .map((/** @type {any} */ demo) => {
+          const url = sanitizeSafeUrl(demo.url);
+          return demo.label ? { url, label: demo.label } : { url };
+        });
+      if (publicDemos.length) out.previewDemos = publicDemos;
+    }
     if (isPublicHttpsUrl(c.docUrl)) out.docUrl = sanitizeSafeUrl(c.docUrl);
     if (Array.isArray(c.previewImages)) {
       const publicImgs = c.previewImages.filter((/** @type {any} */ img) => {

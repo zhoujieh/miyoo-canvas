@@ -1863,7 +1863,8 @@ button.workspace-left-project-trigger,
 }
 .pane-dock-comp-chip,
 .comp-lib-cat-pill,
-.comp-lib-gallery-chip {
+.comp-lib-gallery-chip,
+.comp-lib-demo-tab {
   border-radius: var(--rounded-full);
 }
 .side-pane-card,

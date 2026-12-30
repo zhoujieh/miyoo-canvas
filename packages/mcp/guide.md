@@ -76,7 +76,7 @@ MiYoo Canvas 是嵌入式实时界面画布。画布中的层级结构为：**�
   - `options[].id`、`snapshot.kpis[].deltaLabel` ≤ 48。
   - `components[].matchHints.keywords[]`、`components[].matchHints.slots[]` ≤ 60。
   - `iteration`、`canvasDir`、`diffHash`、`identityId`、`name`、`mockId`、`boardIds[]`、`boardId`、`ruleId`、`sceneId`、`parent`、`after`、`identity`、`mock`、`agentId`、`boards[].boardId`、`boards[].after`、`boards[].branchOf`、`sectionId`、`sectionIds[]`、`linkId`、`from`、`to`、`planHash`、`id`、`targets[].boardId`、`removeBoardIds[]`、`snapshot.capturedAt`、`snapshot.kpis[].baselineValue`、`snapshot.kpis[].targetValue`、`snapshot.kpis[].currentValue`、`snapshot.charts[].launchMarker`、`snapshot.charts[].categories[]`、`snapshot.charts[].series[].name`、`source.version` ≤ 64。
-  - `services[].label`、`label`、`name`、`targets[].label`、`snapshotId`、`overview.scopeItems[].id`、`tracking[].id`、`references[].id`、`snapshot.id`、`snapshot.kpis[].id`、`snapshot.charts[].id`、`snapshot.charts[].items[].label`、`componentIds[]`、`category`、`categories[].id`、`categories[].label`、`components[].id`、`components[].zhName`、`components[].category`、`components[].props[].name`、`components[].previewImages[].label`、`components[].rules[].id`、`components[].matchHints.legacyNames[]`、`removeComponentIds[]`、`recommend.items[].componentId` ≤ 80。
+  - `services[].label`、`label`、`name`、`targets[].label`、`snapshotId`、`overview.scopeItems[].id`、`tracking[].id`、`references[].id`、`snapshot.id`、`snapshot.kpis[].id`、`snapshot.charts[].id`、`snapshot.charts[].items[].label`、`componentIds[]`、`category`、`categories[].id`、`categories[].label`、`components[].id`、`components[].zhName`、`components[].category`、`components[].props[].name`、`components[].previewDemos[].label`、`components[].previewImages[].label`、`components[].rules[].id`、`components[].matchHints.legacyNames[]`、`removeComponentIds[]`、`recommend.items[].componentId` ≤ 80。
   - `title`、`parentTitle`、`boards[].title`、`options[].label`、`snapshot.label`、`snapshot.windowLabel`、`snapshot.kpis[].label`、`snapshot.charts[].title`、`source.name`、`source.standard`、`components[].name` ≤ 120。
   - `services[].loggedInCookie`、`loggedInCookie`、`deviceId`、`appId`、`bundleId`、`sceneId`、`targets[].sceneId`、`batchId`、`payloadHash`、`anchorId`、`turnId`、`overview.scopeItems[].linkedSceneId`、`overview.scopeItems[].linkedBoardId` ≤ 128。
   - `overview.scopeItems[].title`、`tracking[].event`、`references[].title`、`components[].props[].type`、`components[].props[].defaultValue` ≤ 160。
@@ -93,7 +93,7 @@ MiYoo Canvas 是嵌入式实时界面画布。画布中的层级结构为：**�
   - `project`、`localMount.repoPath` ≤ 1024。
   - `overview.currentState`、`overview.progress`、`snapshot.summaryNote` ≤ 1500。
   - `steps`、`notes`、`snapshot.kpis[].detail` ≤ 2000。
-  - `targets[].itemId`、`references[].url`、`localMount.localPreviewBaseUrl`、`source.previewBaseUrl`、`source.docsUrl`、`components[].previewUrl`、`components[].previewImages[].url`、`components[].docUrl` ≤ 2048。
+  - `targets[].itemId`、`references[].url`、`localMount.localPreviewBaseUrl`、`source.previewBaseUrl`、`source.docsUrl`、`components[].previewUrl`、`components[].previewDemos[].url`、`components[].previewImages[].url`、`components[].docUrl` ≤ 2048。
   - `tracking[].detail` ≤ 3000。
   - `overview.background`、`overview.scopeItems[].detail`、`components[].usageNotes`、`components[].usageExample` ≤ 4000。
   - `overview.notes` ≤ 6000。

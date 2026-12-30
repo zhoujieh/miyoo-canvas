@@ -175,7 +175,19 @@ test('component-library-api: /doc 软链逃逸拦截与截断、/asset SVG sandb
           source: { name: 'Mock UI', version: '2.0.0', standard: 'latest', docsUrl: 'https://docs.example.com' },
           categories: [{ id: 'base', label: '基础' }],
           components: [
-            { id: 'btn', name: 'Button', category: 'base', summary: '按钮', sourceFile: 'src/btn.ts', docFile: 'docs/button.md', previewUrl: 'http://127.0.0.1:6006/btn' },
+            {
+              id: 'btn',
+              name: 'Button',
+              category: 'base',
+              summary: '按钮',
+              sourceFile: 'src/btn.ts',
+              docFile: 'docs/button.md',
+              previewUrl: 'http://127.0.0.1:6006/btn',
+              previewDemos: [
+                { label: '本地态', url: 'http://127.0.0.1:6006/btn-local' },
+                { label: '公网态', url: 'https://demo.example.com/btn-public' },
+              ],
+            },
             { id: 'big', name: 'Big', category: 'base', summary: '超长文档', docFile: 'docs/big.md' },
             { id: 'leak', name: 'Leak', category: 'base', summary: '软链测试', docFile: 'docs/leak.md' },
           ],
@@ -227,9 +239,10 @@ test('component-library-api: /doc 软链逃逸拦截与截断、/asset SVG sandb
     const pubGet = await (await fetch(`${pubFx.origin}/api/component-library`)).json();
     assert.equal(pubGet.mountStatus, 'public-readonly');
     assert.equal(pubGet.repoMounted, false);
-    assert.deepEqual(pubGet.allowedFrameOrigins, []);
+    assert.deepEqual(pubGet.allowedFrameOrigins, ['https://demo.example.com:443']);
     assert.equal('sourceFile' in pubGet.library.components[0], false);
     assert.equal('previewUrl' in pubGet.library.components[0], false);
+    assert.deepEqual(pubGet.library.components[0].previewDemos, [{ url: 'https://demo.example.com/btn-public', label: '公网态' }]);
     assert.equal((await fetch(`${pubFx.origin}/api/component-library/doc?componentId=btn`)).status, 403);
     assert.equal((await fetch(`${pubFx.origin}/api/component-library/asset?path=assets/icon.svg`)).status, 403);
   } finally {
