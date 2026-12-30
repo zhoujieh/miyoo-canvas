@@ -139,6 +139,7 @@ export async function buildProjectsListPayload({
       projectId: meta.projectId,
       ...(isPublicReview ? {} : { projectDir: meta.projectDir, profileDir: meta.profileDir }),
       title: typeof meta.title === 'string' ? redactOutboundPayload(meta.title) : meta.title,
+      iteration: typeof meta.iteration === 'string' && meta.iteration.trim() ? redactOutboundPayload(meta.iteration.trim()) : null,
       lastUsedAt: meta.lastUsedAt,
       stage: normalizeProjectStage(meta.stage),
       stageOrder: typeof meta.stageOrder === 'number' && Number.isFinite(meta.stageOrder) ? meta.stageOrder : null,

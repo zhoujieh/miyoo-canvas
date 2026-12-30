@@ -233,3 +233,45 @@ test('[鉴权] 公网评审模式下 PATCH /api/projects/:slug 返回 403', asyn
   });
   assert.equal(status, 403);
 });
+
+test('[业务] canvas.json 显式 iteration 双字段经 recent-projects.json 与 /api/projects 正确透传', async t => {
+  const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-kanban-iter-'));
+  const miyooHome = path.join(tmp, 'home');
+  const projNew = path.join(tmp, 'share-poster');
+  const projOld = path.join(tmp, 'legacy-app');
+  await cp(fixture, projNew, { recursive: true });
+  await cp(fixture, projOld, { recursive: true });
+  await writeFile(path.join(projNew, 'canvas/canvas.json'), JSON.stringify({
+    schema: 'miyoo/0',
+    title: '分享相册海报优化',
+    iteration: 'shop265',
+    scenes: [{ id: 's-1', title: '首页', source: { kind: 'url', url: 'https://example.com/' } }],
+  }, null, 2));
+  await writeFile(path.join(projOld, 'canvas/canvas.json'), JSON.stringify({
+    schema: 'miyoo/0',
+    title: '微柚相册',
+    scenes: [{ id: 's-1', title: '首页', source: { kind: 'url', url: 'https://example.com/' } }],
+  }, null, 2));
+  const prevHome = process.env.MIYOO_HOME;
+  process.env.MIYOO_HOME = miyooHome;
+
+  let app = null;
+  t.after(async () => {
+    await app?.close().catch(() => {});
+    if (prevHome === undefined) delete process.env.MIYOO_HOME;
+    else process.env.MIYOO_HOME = prevHome;
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  await recordRecentProject({ projectDir: projNew, slug: 'share-poster', miyooHomeDir: miyooHome });
+  await recordRecentProject({ projectDir: projOld, slug: 'legacy-app', miyooHomeDir: miyooHome });
+  const recent = await readRecentProjects({ miyooHomeDir: miyooHome });
+  assert.equal(recent.projects.find(p => p.slug === 'share-poster').iteration, 'shop265');
+  assert.equal(recent.projects.find(p => p.slug === 'legacy-app').iteration, null);
+
+  app = await start({ port: 0, lock: true });
+  const body = await (await fetch(app.origin + '/api/projects')).json();
+  assert.equal(body.projects.find(p => p.slug === 'share-poster').title, '分享相册海报优化');
+  assert.equal(body.projects.find(p => p.slug === 'share-poster').iteration, 'shop265');
+  assert.equal(body.projects.find(p => p.slug === 'legacy-app').iteration, null);
+});

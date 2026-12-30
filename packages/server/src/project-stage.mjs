@@ -70,6 +70,9 @@ export async function applyProjectStageUpdate(sourceProjects, {
         title: typeof fallbackEntry.title === 'string' && fallbackEntry.title.trim()
           ? fallbackEntry.title.trim()
           : path.basename(resolvedDir),
+        iteration: typeof fallbackEntry.iteration === 'string' && fallbackEntry.iteration.trim()
+          ? fallbackEntry.iteration.trim()
+          : null,
         lastUsedAt: typeof fallbackEntry.lastUsedAt === 'string' && fallbackEntry.lastUsedAt.trim()
           ? fallbackEntry.lastUsedAt
           : new Date().toISOString(),

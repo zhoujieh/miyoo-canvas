@@ -107,6 +107,7 @@ export function buildScopedCanvasState({
     const identityIds = identities.map((/** @type {any} */ i) => i?.id).filter(Boolean);
     return {
       scope: 'summary', title: canvas.title ?? '',
+      ...(typeof canvas.iteration === 'string' && canvas.iteration.trim() ? { iteration: canvas.iteration.trim() } : {}),
       sceneCount: sceneEntries.length, sectionCount: groupEntries.length - sceneEntries.length,
       pageCount: pages.length, boardCount: scenes.length, linkCount: links.length,
       surfaceCounts,

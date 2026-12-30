@@ -10,10 +10,12 @@ import {
   buildProjectUrl,
   filterProjects,
   formatLastUsed,
+  formatProjectDisplayTitle,
   formatProjectPath,
   groupProjectsByStage,
   moveProjectInBoard,
   normalizeProjectStage,
+  resolveProjectTitleParts,
 } from '../../src/workspace/project-list-model.mjs';
 import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 
@@ -317,6 +319,39 @@ test('ProjectCardBody 精简为标题、更多菜单与最近使用，去掉画�
   assert.doesNotMatch(html, /运行中/);
   assert.doesNotMatch(html, /未运行/);
   assert.doesNotMatch(html, /\/workspace\/examples\/demo-shop/);
+
+  const withIterHtml = renderToStaticMarkup(React.createElement(ProjectCardBody, {
+    project: {
+      slug: 'share-poster',
+      title: '分享相册海报优化',
+      iteration: 'shop265',
+      boardCount: 2,
+      lastUsedAt: null,
+    },
+    stage: 'in-progress',
+    onOpen: () => {},
+    onMove: () => {},
+  }));
+  assert.match(withIterHtml, /shop265（分享相册海报优化）/);
+});
+
+test('resolveProjectTitleParts 与 formatProjectDisplayTitle 支持显式双字段、老数据拆分与拼接去重', () => {
+  assert.deepEqual(resolveProjectTitleParts('分享相册海报优化', 'shop265'), { name: '分享相册海报优化', iteration: 'shop265' });
+  assert.deepEqual(resolveProjectTitleParts('', 'shop265'), { name: 'shop265', iteration: 'shop265' });
+  assert.deepEqual(resolveProjectTitleParts('shop265（分享相册海报优化）'), { name: '分享相册海报优化', iteration: 'shop265' });
+  assert.deepEqual(resolveProjectTitleParts('shop265 (分享相册海报优化)'), { name: '分享相册海报优化', iteration: 'shop265' });
+  assert.deepEqual(resolveProjectTitleParts('proj_12 需求优化'), { name: '需求优化', iteration: 'proj_12' });
+  assert.deepEqual(resolveProjectTitleParts('微柚相册'), { name: '微柚相册', iteration: '' });
+
+  assert.equal(formatProjectDisplayTitle('分享相册海报优化', 'shop265'), 'shop265（分享相册海报优化）');
+  assert.equal(formatProjectDisplayTitle('shop265（分享相册海报优化）', 'shop265'), 'shop265（分享相册海报优化）');
+  assert.equal(formatProjectDisplayTitle('微柚相册', ''), '微柚相册');
+
+  const hitByIter = filterProjects([
+    { slug: 'share-poster', title: '分享相册海报优化', iteration: 'shop265', projectDir: '/tmp/a' },
+    { slug: 'other', title: '订单中心', iteration: 'order101', projectDir: '/tmp/b' },
+  ], { query: 'SHOP265', status: 'all' });
+  assert.deepEqual(hitByIter.map(item => item.slug), ['share-poster']);
 });
 
 test('resolveStableDropIndex 在卡片中点交界处应用滞回防抖', async () => {

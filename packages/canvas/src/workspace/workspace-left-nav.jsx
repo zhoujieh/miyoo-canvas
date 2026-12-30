@@ -18,6 +18,7 @@ import { useEscapeDismiss } from '../ui/use-overlay-dismiss';
 import { LeftTopSlot } from './workspace-slots';
 import { ThemeToggle } from './theme-toggle';
 import { projectUrl } from '../canvas/project-path.mjs';
+import { formatProjectDisplayTitle, resolveProjectTitleParts } from './project-list-model.mjs';
 import {
   LEFT_DEFAULT_WIDTH,
   LEFT_RAIL_WIDTH,
@@ -279,31 +280,64 @@ export function ProjectIconBadge({ title = '', projectIcon = null } = {}) {
 }
 
 /**
- * 左侧栏左上角项目图标锚点：本地可点打开我的项目看板抽屉，公网评审保持静态不可点。
- * @param {{ title?: string, projectIcon?: any, collapsed?: boolean, isPublicReview?: boolean, projectBoardOpen?: boolean, onOpenProjectBoard?: (() => void) | null }} props
+ * 左侧栏左上角项目入口（整块图标+文字热区）：本地可点打开我的项目看板抽屉，公网评审保持静态不可点。
+ * @param {{ title?: string, iteration?: string, projectIcon?: any, collapsed?: boolean, isPublicReview?: boolean, projectBoardOpen?: boolean, onOpenProjectBoard?: (() => void) | null }} props
  */
-function ProjectAnchor({
+function ProjectHeaderTrigger({
   title = '',
+  iteration = '',
   projectIcon = null,
   collapsed = false,
   isPublicReview = false,
   projectBoardOpen = false,
   onOpenProjectBoard = null,
 }) {
-  const badge = <ProjectIconBadge title={title} projectIcon={projectIcon} />;
-  if (isPublicReview) return <span className="workspace-left-project-anchor" title={title} aria-label={title}>{badge}</span>;
+  const parts = resolveProjectTitleParts(title, iteration);
+  const displayTitle = formatProjectDisplayTitle(title, iteration) || parts.name;
+  const inner = (
+    <>
+      <div className="workspace-left-project-slot">
+        <span className="workspace-left-project-anchor">
+          <ProjectIconBadge title={parts.name || title} projectIcon={projectIcon} />
+        </span>
+      </div>
+      <span className="workspace-left-header-titles" aria-hidden={collapsed || undefined}>
+        <span className="workspace-left-header-title" title={displayTitle}>
+          {parts.name}
+        </span>
+        {parts.iteration && (
+          <span className="workspace-left-header-iteration" title={parts.iteration}>
+            {parts.iteration}
+          </span>
+        )}
+      </span>
+    </>
+  );
+  if (isPublicReview) {
+    return (
+      <div
+        className="workspace-left-project-trigger"
+        data-collapsed={collapsed ? 'true' : undefined}
+        title={displayTitle}
+        aria-label={displayTitle}
+      >
+        {inner}
+      </div>
+    );
+  }
   return (
     <Tooltip content="我的项目看板" placement={collapsed ? 'after' : 'below'} alignment="start" hasHoverIndication={false}>
       <button
         type="button"
-        className="workspace-left-project-anchor"
+        className="workspace-left-project-trigger"
+        data-collapsed={collapsed ? 'true' : undefined}
         data-testid="left-nav-project-home-link"
         aria-label="打开我的项目看板"
         aria-haspopup="dialog"
         aria-expanded={projectBoardOpen}
         onClick={onOpenProjectBoard ?? undefined}
       >
-        {badge}
+        {inner}
       </button>
     </Tooltip>
   );
@@ -315,6 +349,7 @@ function ProjectAnchor({
  */
 export function WorkspaceLeftNav({
   title,
+  iteration = '',
   projectIcon = null,
   collapsed = false,
   width = LEFT_DEFAULT_WIDTH,
@@ -391,23 +426,15 @@ export function WorkspaceLeftNav({
       data-collapsed={collapsed ? 'true' : undefined}
       data-testid="left-nav-header"
     >
-      <div className="workspace-left-project-slot">
-        <ProjectAnchor
-          title={title}
-          projectIcon={projectIcon}
-          collapsed={collapsed}
-          isPublicReview={isPublicReview}
-          projectBoardOpen={projectBoardOpen}
-          onOpenProjectBoard={onOpenProjectBoard}
-        />
-      </div>
-      <span
-        className="workspace-left-header-title"
+      <ProjectHeaderTrigger
         title={title}
-        aria-hidden={collapsed || undefined}
-      >
-        {title}
-      </span>
+        iteration={iteration}
+        projectIcon={projectIcon}
+        collapsed={collapsed}
+        isPublicReview={isPublicReview}
+        projectBoardOpen={projectBoardOpen}
+        onOpenProjectBoard={onOpenProjectBoard}
+      />
     </div>
   );
 
