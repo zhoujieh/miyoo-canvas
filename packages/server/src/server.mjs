@@ -569,11 +569,32 @@ export async function start(options = {}) {
     for (const response of proxyResponses) response.destroy();
     wsRegistry.closeAll();
     for (const socket of upgrades) socket.destroy();
-    if (server.listening) {
-      server.closeIdleConnections?.();
-      await new Promise((resolve, reject) => server.close(error => (error ? reject(error) : resolve(undefined))));
+    try {
+      if (server.listening) {
+        server.closeIdleConnections?.();
+        let forceCloseTimer;
+        let timeoutTimer;
+        try {
+          await new Promise((resolve, reject) => {
+            server.close(error => (error ? reject(error) : resolve(undefined)));
+            forceCloseTimer = setTimeout(() => {
+              server.closeAllConnections?.();
+            }, 300);
+            forceCloseTimer.unref?.();
+            timeoutTimer = setTimeout(() => {
+              server.closeAllConnections?.();
+              resolve(undefined);
+            }, 1500);
+            timeoutTimer.unref?.();
+          });
+        } finally {
+          clearTimeout(forceCloseTimer);
+          clearTimeout(timeoutTimer);
+        }
+      }
+    } finally {
+      await release?.();
     }
-    await release?.();
   };
 
   try {
