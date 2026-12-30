@@ -40,8 +40,11 @@ export function derivePinVisualState(/** @type {any} */ pin, /** @type {any} */ 
   if (pin.lifecycle === PIN_LIFECYCLES.ERROR || pin.hasDeliveryError) {
     return { mode: 'avatar', status: 'error' };
   }
-  if (pin.lifecycle === PIN_LIFECYCLES.WORKING && pin.placement === PIN_PLACEMENTS.CANVAS) {
-    return { mode: 'avatar-ip', status: 'working' };
+  if (pin.lifecycle === PIN_LIFECYCLES.WORKING) {
+    return {
+      mode: pin.placement === PIN_PLACEMENTS.CANVAS ? 'avatar-ip' : 'avatar',
+      status: 'working',
+    };
   }
   return { mode: 'avatar', status: null };
 }
@@ -213,7 +216,7 @@ function findActiveAgentForItems(/** @type {any} */ items, /** @type {any} */ ac
  * - `draft`: 仅未发送草稿；
  * - `verified`: 全部已验收 → 播放收起微动效后从画布消失。
  */
-export function derivePinLifecycle(/** @type {any} */ items = [], /** @type {any} */ activeAgents = [], /** @type {any} */ { failedItemIds = null } = {}) {
+export function derivePinLifecycle(/** @type {any} */ items = [], /** @type {any} */ activeAgents = [], /** @type {any} */ { failedItemIds = null, inFlightItemIds = null } = {}) {
   const active = (Array.isArray(items) ? items : []).filter(isVisiblePinItem);
   if (!active.length) return PIN_LIFECYCLES.VERIFIED;
 
@@ -221,7 +224,7 @@ export function derivePinLifecycle(/** @type {any} */ items = [], /** @type {any
     IN_FLIGHT_ITEM_STATUSES.has(item.status)
     || item.unifiedState === 'queued'
     || item.unifiedState === 'processing'
-    || (item.status === 'pending' && Boolean(item.activeBatchId))
+    || (item.status === 'pending' && (Boolean(item.activeBatchId) || Boolean(inFlightItemIds && item.id && inFlightItemIds.has(item.id))))
   ));
   if (hasInFlight || Boolean(findActiveAgentForItems(active, activeAgents))) {
     return PIN_LIFECYCLES.WORKING;
@@ -290,12 +293,16 @@ export function deriveUnifiedAvatarPins(/** @type {any} */ {
       latestBatchByItemId.set(id, batch);
     }
   }
+  const IN_FLIGHT_BATCH_STATUSES = new Set(['notified', 'acked', 'queued', 'processing']);
+  const inFlightItemIds = new Set();
   const failedItemIds = new Set();
   const failedMessageByItemId = new Map();
   for (const [id, batch] of latestBatchByItemId.entries()) {
     if (batch.status === 'delivery_failed' || batch.deliveryState === 'failed_not_sent') {
       failedItemIds.add(id);
       if (batch.errorMessage) failedMessageByItemId.set(id, batch.errorMessage);
+    } else if (IN_FLIGHT_BATCH_STATUSES.has(batch.status)) {
+      inFlightItemIds.add(id);
     }
   }
 
@@ -382,7 +389,7 @@ export function deriveUnifiedAvatarPins(/** @type {any} */ {
     );
     if (!hasValidTarget) continue;
     const hasTurnOrSession = Boolean(enriched.turnId || enriched.sessionId);
-    const isInFlight = Boolean(IN_FLIGHT_ITEM_STATUSES.has(enriched.status) || enriched.activeBatchId);
+    const isInFlight = Boolean(IN_FLIGHT_ITEM_STATUSES.has(enriched.status) || enriched.activeBatchId || (enriched.id && inFlightItemIds.has(enriched.id)));
     const hasPendingAskRef = Boolean(
       (enriched.id && pendingAskItemIds.has(enriched.id))
       || (enriched.anchorId && pendingAskAnchorIds.has(enriched.anchorId))
@@ -436,7 +443,7 @@ export function deriveUnifiedAvatarPins(/** @type {any} */ {
     const latest = sorted.at(-1);
     const placement = resolvePinPlacement(latest, sectionSet, sceneGroupSet);
     const anchorId = resolveBareAnchorId(latest, placement);
-    const lifecycle = derivePinLifecycle(sorted, activeAgents, { failedItemIds });
+    const lifecycle = derivePinLifecycle(sorted, activeAgents, { failedItemIds, inFlightItemIds });
     if (lifecycle === PIN_LIFECYCLES.VERIFIED) continue;
 
     const errorMessage = [...sorted].reverse().map(item => (

@@ -382,6 +382,7 @@ export function ChangeItemActionRow(/** @type {any} */ { item, onRestoreAnchor, 
       padding={1}
       data-change-item-id={item?.id}
       data-status={status}
+      data-tone={canVerify ? 'warning' : 'neutral'}
     >
       <HStack align="center" justify="between" gap={1} width="100%">
         <Text size="sm" weight="medium" className="csc-change-label" maxLines={1}>
@@ -392,6 +393,7 @@ export function ChangeItemActionRow(/** @type {any} */ { item, onRestoreAnchor, 
             <IconButton
               size="sm"
               variant="ghost"
+              className="csc-change-restore-btn"
               label="回到现场"
               tooltip="回到现场"
               data-testid="companion-restore-anchor"
@@ -403,6 +405,7 @@ export function ChangeItemActionRow(/** @type {any} */ { item, onRestoreAnchor, 
             <Button
               size="sm"
               variant="secondary"
+              className="csc-change-verify-btn"
               label="验收通过"
               isLoading={pending}
               data-testid="companion-verify-item"
