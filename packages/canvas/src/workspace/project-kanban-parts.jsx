@@ -1,8 +1,11 @@
 // @ts-check
 import React, { useMemo } from 'react';
 import {
+  AstryxHeading as RawAstryxHeading,
+  AstryxHStack as RawAstryxHStack,
+  AstryxText as RawAstryxText,
+  AstryxVStack as RawAstryxVStack,
   Badge as RawBadge,
-  HStack,
   InfoTip as RawInfoTip,
   Layout as RawLayout,
   LayoutContent as RawLayoutContent,
@@ -11,8 +14,6 @@ import {
   MoreMenu as RawMoreMenu,
   StatusDot as RawStatusDot,
   SurfaceCard as RawSurfaceCard,
-  Text as RawText,
-  VStack,
 } from '../ui/controls';
 import { Glyph as RawGlyph } from '../ui/icons';
 import {
@@ -21,6 +22,10 @@ import {
   formatProjectPath,
 } from './project-list-model.mjs';
 
+const AstryxHeading = /** @type {import('react').ComponentType<any>} */ (RawAstryxHeading);
+const AstryxHStack = /** @type {import('react').ComponentType<any>} */ (RawAstryxHStack);
+const AstryxText = /** @type {import('react').ComponentType<any>} */ (RawAstryxText);
+const AstryxVStack = /** @type {import('react').ComponentType<any>} */ (RawAstryxVStack);
 const Badge = /** @type {import('react').ComponentType<any>} */ (RawBadge);
 const InfoTip = /** @type {import('react').ComponentType<any>} */ (RawInfoTip);
 const Layout = /** @type {import('react').ComponentType<any>} */ (RawLayout);
@@ -30,7 +35,6 @@ const LibraryEmptyState = /** @type {import('react').ComponentType<any>} */ (Raw
 const MoreMenu = /** @type {import('react').ComponentType<any>} */ (RawMoreMenu);
 const StatusDot = /** @type {import('react').ComponentType<any>} */ (RawStatusDot);
 const SurfaceCard = /** @type {import('react').ComponentType<any>} */ (RawSurfaceCard);
-const Text = /** @type {import('react').ComponentType<any>} */ (RawText);
 const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
 
 /** @param {any} props */
@@ -55,14 +59,13 @@ export function ProjectCardBody({ project, stage, onOpen, onMove }) {
   ], [onMove, onOpen, project, stage]);
 
   return (
-    <VStack gap={1.5}>
-      <HStack align="center" justify="between" gap={1}>
-        <HStack align="center" gap={1} wrap="wrap">
+    <AstryxVStack gap={2}>
+      <AstryxHStack hAlign="between" vAlign="start">
+        <AstryxHStack gap={1} vAlign="center" wrap="wrap">
           <Badge variant={loaded ? 'success' : 'neutral'} label={loaded ? '运行中' : '未运行'} />
           <Badge variant="neutral" label={`${boardCount} 个画板`} />
-        </HStack>
-        <div
-          className="project-board-card-menu"
+        </AstryxHStack>
+        <span
           onPointerDown={event => event.stopPropagation()}
           onClick={event => event.stopPropagation()}
           onKeyDown={event => event.stopPropagation()}
@@ -74,28 +77,24 @@ export function ProjectCardBody({ project, stage, onOpen, onMove }) {
             alignment="end"
             items={menuItems}
           />
-        </div>
-      </HStack>
+        </span>
+      </AstryxHStack>
 
-      <VStack gap={0.5} className="project-board-card-main">
-        <Text as="h3" type="title" maxLines={1} title={title} className="project-board-card-title">
+      <AstryxVStack gap={1}>
+        <AstryxHeading level={4} accessibilityLevel={3} maxLines={1}>
           {title}
-        </Text>
+        </AstryxHeading>
         {shortDir && (
-          <HStack align="center" gap={0.5} className="project-board-card-path" title={project.projectDir || ''}>
-            <Glyph name="Folder" size={13} />
-            <Text as="code" type="mono" color="tertiary" maxLines={1} className="project-board-card-path-text">
-              {shortDir}
-            </Text>
-          </HStack>
+          <AstryxText type="supporting" color="secondary" maxLines={2}>
+            {shortDir}
+          </AstryxText>
         )}
-      </VStack>
+      </AstryxVStack>
 
-      <HStack align="center" gap={0.5} className="project-board-card-footer">
-        <Glyph name="Clock" size={12} />
-        <Text size="sm" color="secondary">{hasLastUsed ? lastUsedLabel : '暂无记录'}</Text>
-      </HStack>
-    </VStack>
+      <AstryxText type="supporting" color="secondary">
+        {hasLastUsed ? `最近使用 ${lastUsedLabel}` : '暂无使用记录'}
+      </AstryxText>
+    </AstryxVStack>
   );
 }
 
@@ -106,8 +105,7 @@ export function ProjectBoardCard({ project, stage, cardRef, onPointerDown, onOpe
     <SurfaceCard
       ref={cardRef}
       padding={3}
-      elevation="low"
-      className="project-board-card"
+      className={isCarried ? 'project-board-card project-board-card--carried' : 'project-board-card'}
       data-project-slug={project.slug}
       data-project-stage={stage}
       data-carried={isCarried ? 'true' : undefined}
@@ -140,18 +138,20 @@ export function ProjectBoardColumn({ meta, count, contentRef, isEmpty, children 
         height="fill"
         header={
           <LayoutHeader hasDivider padding={3}>
-            <HStack align="center" justify="between" gap={1}>
-              <HStack align="center" gap={1}>
+            <AstryxHStack hAlign="between" vAlign="center">
+              <AstryxHStack gap={2} vAlign="center">
                 <StatusDot variant={meta.variant} label={`${meta.title}状态`} />
-                <Text as="h2" type="title" className="project-board-column-title">{meta.title}</Text>
-                <InfoTip content={meta.tooltip} label={`关于${meta.title}`} size="sm" />
-              </HStack>
+                <AstryxHeading level={4} accessibilityLevel={2}>
+                  {meta.title}
+                </AstryxHeading>
+                <InfoTip content={meta.tooltip} label={`关于${meta.title}`} />
+              </AstryxHStack>
               <Badge variant="neutral" label={String(count)} />
-            </HStack>
+            </AstryxHStack>
           </LayoutHeader>
         }
         content={
-          <LayoutContent ref={contentRef} padding={2} className="project-board-column-content">
+          <LayoutContent ref={contentRef} padding={3}>
             {isEmpty ? (
               <LibraryEmptyState
                 isCompact

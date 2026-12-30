@@ -7,7 +7,7 @@ const DRAG_THRESHOLD_PX = 5;
 /** @param {EventTarget | null} target */
 function isInteractiveTarget(target) {
   if (!(target instanceof Element)) return false;
-  return Boolean(target.closest('button, a, [role="menu"], [role="menuitem"], .project-board-card-menu'));
+  return Boolean(target.closest('button, a, [role="menu"], [role="menuitem"]'));
 }
 
 /**

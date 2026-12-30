@@ -17,6 +17,10 @@ import { Popover as AstryxPopover } from '@astryxdesign/core/Popover';
 
 export { Badge } from '@astryxdesign/core/Badge';
 export { Card as SurfaceCard } from '@astryxdesign/core/Card';
+export { HStack as AstryxHStack, VStack as AstryxVStack } from '@astryxdesign/core/Layout';
+export { Text as AstryxText, Heading as AstryxHeading } from '@astryxdesign/core/Text';
+export { TextInput as AstryxTextInput } from '@astryxdesign/core/TextInput';
+export { Selector as AstryxSelector } from '@astryxdesign/core/Selector';
 export { MoreMenu } from '@astryxdesign/core/MoreMenu';
 export { InfoTip } from '@astryxdesign/core/InfoTip';
 export { Toolbar } from '@astryxdesign/core/Toolbar';
