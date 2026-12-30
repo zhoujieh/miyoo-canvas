@@ -78,6 +78,7 @@ describe('全局设置单层面板、快捷键编排、渲染隔离与语音运�
     assert.ok(sections.some(s => s.id === 'canvas-bg' && s.categoryId === 'appearance'));
     assert.ok(sections.some(s => s.id === 'hide-device-notch' && s.categoryId === 'appearance'));
     assert.ok(sections.some(s => s.id === 'board-glow' && s.categoryId === 'appearance' && s.groupId === 'appearance-canvas'));
+    assert.ok(sections.some(s => s.id === 'companion-pill' && s.categoryId === 'appearance' && s.groupId === 'appearance-canvas'));
     assert.ok(sections.some(s => s.id === 'comment-default-input' && s.categoryId === 'ai-voice'));
     assert.ok(sections.some(s => s.id === 'voice-polish-toggles' && s.categoryId === 'ai-voice'));
     assert.ok(sections.some(s => s.id === 'voice-api-config' && s.categoryId === 'ai-voice'));
@@ -648,6 +649,16 @@ describe('全局设置单层面板、快捷键编排、渲染隔离与语音运�
       assert.equal(boardGlowInput.checked, false, '点击画板光效开关应立即关闭');
       assert.equal(window.localStorage.getItem('miyoo-board-glow-enabled'), 'false');
       assert.equal(document.documentElement.dataset.boardGlow, 'off');
+
+      const companionPillInput = document.body.querySelector('[data-testid="global-settings-companion-pill"] input[type="checkbox"]');
+      assert.ok(companionPillInput, '应渲染随行 AI 悬浮球开关 input');
+      assert.equal(companionPillInput.checked, false, '随行 AI 悬浮球开关应默认关闭');
+      await act(async () => {
+        dispatchClick(companionPillInput);
+      });
+      assert.equal(companionPillInput.checked, true, '点击随行 AI 悬浮球开关应立即开启');
+      assert.equal(window.localStorage.getItem('miyoo-companion-pill-enabled'), 'true');
+      assert.equal(document.documentElement.dataset.companionPill, 'on');
 
       await act(async () => {
         root.unmount();

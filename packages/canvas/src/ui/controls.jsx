@@ -16,14 +16,27 @@ import { ContextMenu as AstryxContextMenu } from '@astryxdesign/core/ContextMenu
 import { Popover as AstryxPopover } from '@astryxdesign/core/Popover';
 
 export { Badge } from '@astryxdesign/core/Badge';
+export { Card as SurfaceCard } from '@astryxdesign/core/Card';
+export { HStack as AstryxHStack, VStack as AstryxVStack } from '@astryxdesign/core/Layout';
+export { Text as AstryxText, Heading as AstryxHeading } from '@astryxdesign/core/Text';
+export { TextInput as AstryxTextInput } from '@astryxdesign/core/TextInput';
+export { Selector as AstryxSelector } from '@astryxdesign/core/Selector';
+/** @param {any} props */
+export function SearchPillInput(/** @type {any} */ { controlClassName, ...props }) {
+  const merged = ['ui-search-pill', controlClassName].filter(Boolean).join(' ');
+  return <AstryxTextInput type="search" {...props} controlClassName={merged} />;
+}
+export { MoreMenu } from '@astryxdesign/core/MoreMenu';
+export { InfoTip } from '@astryxdesign/core/InfoTip';
+export { Toolbar } from '@astryxdesign/core/Toolbar';
+export { Section } from '@astryxdesign/core/Section';
+export { Divider as AstryxDivider } from '@astryxdesign/core/Divider';
 export { Avatar } from '@astryxdesign/core/Avatar';
 /** @public */
 export { AvatarGroup, AvatarGroupOverflow } from '@astryxdesign/core/AvatarGroup';
 export { Token } from '@astryxdesign/core/Token';
 export { ClickableCard } from '@astryxdesign/core/ClickableCard';
 export { EmptyState as LibraryEmptyState } from '@astryxdesign/core/EmptyState';
-export { Grid } from '@astryxdesign/core/Grid';
-export { AspectRatio } from '@astryxdesign/core/AspectRatio';
 export { StatusDot } from '@astryxdesign/core/StatusDot';
 export { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
 /** @public */
@@ -155,8 +168,6 @@ export function Text(/** @type {any} */ { as: Element = 'span', className, type,
   return <Element className={['ui-text', className].filter(Boolean).join(' ')} data-tone={tone}
     data-type={type ?? (size === 'sm' ? 'body-sm' : undefined)} data-weight={weight} data-lines={maxLines} {...props} />;
 }
-/** @param {any} props */
-export const Heading = (/** @type {any} */ { level = 2, ...props }) => <Text as={'h' + level} type="title" {...props} />;
 /** @public @param {any} props */
 export const Code = props => <Text as="code" type="mono" {...props} />;
 /** @type {Record<string, string>} */

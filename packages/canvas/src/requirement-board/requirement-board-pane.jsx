@@ -1,16 +1,11 @@
 // @ts-check
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { COMPANION_ANCHOR_KINDS } from '../agents/companion-entry-model.mjs';
-import { resolveSubmitOutcome } from '../agents/companion-inline-error';
 import { PaneCompanionDock as RawPaneCompanionDock } from '../agents/pane-companion-dock';
-import { Badge as RawBadge, DropdownMenu, IconButton as RawIconButton, StatusDot as RawStatusDot, Tab, TabList, Tooltip } from '../ui/controls';
-import { Glyph as RawGlyph, MorphGlyph as RawMorphGlyph } from '../ui/icons';
+import { Badge as RawBadge, StatusDot as RawStatusDot, Tab, TabList } from '../ui/controls';
 import { AnimatePresence, MOTION_DURATION, MOTION_EASE, motion, useReducedMotion } from '../ui/motion';
-import { RequirementBoardEditor } from './requirement-board-editor';
 import { RequirementBoardEmpty } from './requirement-board-empty';
 import { RequirementBoardMetrics } from './requirement-board-metrics';
 import {
-  REQUIREMENT_BOARD_PROMPTS,
   REQUIREMENT_BOARD_TITLE,
   STAGE_LABELS,
   formatShortTime,
@@ -24,10 +19,7 @@ import { RequirementBoardTracking } from './requirement-board-tracking';
 import '../ui/requirement-board.css';
 
 const Badge = /** @type {import('react').ComponentType<any>} */ (RawBadge);
-const IconButton = /** @type {import('react').ComponentType<any>} */ (RawIconButton);
 const StatusDot = /** @type {import('react').ComponentType<any>} */ (RawStatusDot);
-const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
-const MorphGlyph = /** @type {import('react').ComponentType<any>} */ (RawMorphGlyph);
 const PaneCompanionDock = /** @type {import('react').ComponentType<any>} */ (RawPaneCompanionDock);
 const REQUIREMENT_BOARD_THREAD_KEY = '@pane:requirement-board';
 
@@ -51,16 +43,14 @@ function RequirementBoardDock({ boardTitle, activeTab, ...rest }) {
 }
 
 /**
- * 需求看板主面板：有数直看、空态引导、模块快捷切换（概览 / 数据看板 / 埋点与资料）、AI 更新与轻量编辑。
+ * 需求看板主面板：有数直看、空态引导、模块快捷切换（概览 / 数据看板 / 埋点与资料）与底部统一 AI 入口。
  * @param {any} props
  */
 export function RequirementBoardPane({
   board = null,
   metrics = null,
   loading = false,
-  saving = false,
   error = '',
-  projectTitle = '',
   isPublicReview = false,
   canCollaborateAgent = false,
   agents = [],
@@ -77,14 +67,12 @@ export function RequirementBoardPane({
   onSelectSession = null,
   onConfirmLaunch = null,
   onSubmitPrompt = null,
-  onSaveBoard = null,
   onLocateBoard = null,
   onOpenReference = null,
   onNotify = null,
 }) {
   const reduced = Boolean(useReducedMotion());
   const [requestedTab, setRequestedTab] = useState('overview');
-  const [editing, setEditing] = useState(false);
   const [aiWorkingMeta, setAiWorkingMeta] = useState(/** @type {{ source: string, startedBoardAt: any, startedMetricsAt: any } | null} */ (null));
 
   const boardUpdatedAt = board?.updatedAt ?? null;
@@ -119,74 +107,13 @@ export function RequirementBoardPane({
   const activeTab = resolveActiveBoardTab(requestedTab, tabs);
   const stageInfo = board?.stage ? STAGE_LABELS[board.stage] : null;
   const updatedText = formatShortTime(board?.updatedAt || metrics?.updatedAt);
-  const hasMetaRow = Boolean(board?.iteration || stageInfo || updatedText);
-  const isWideTab = !editing && activeTab === 'metrics';
-
-  /** @param {string} prompt @param {string} successText @param {string} [source] */
-  const triggerAgentAction = async (prompt, successText, source = 'custom') => {
-    if (!canCollaborateAgent || typeof onSubmitPrompt !== 'function') {
-      onNotify?.('当前未启用 Agent 协作');
-      return;
-    }
-    const effectiveTargetId = (selectedBot?.agentId ?? targetAgent?.agentId) || null;
-    /** @type {any} */
-    let capturedError = null;
-    let result = false;
-    try {
-      const anchor = { kind: COMPANION_ANCHOR_KINDS.EMPTY_SCENE, sceneId: sceneId ?? ':overview' };
-      result = await onSubmitPrompt({
-        text: prompt,
-        targetAgentId: effectiveTargetId,
-        anchor,
-        onError: (/** @type {any} */ err) => { capturedError = err; },
-      });
-    } catch (err) {
-      capturedError = err;
-      result = false;
-    }
-    const outcome = resolveSubmitOutcome(result, capturedError);
-    if (outcome.ok) {
-      setAiWorkingMeta({
-        source,
-        startedBoardAt: boardUpdatedAt,
-        startedMetricsAt: metricsUpdatedAt,
-      });
-      onNotify?.(successText);
-    } else {
-      setAiWorkingMeta(null);
-      onNotify?.(outcome.message || '发送失败，请稍后重试');
-    }
-  };
-
-  const aiMenuItems = [
-    {
-      id: 'sync-doc',
-      label: '同步需求文档',
-      icon: <Glyph name="FileText" size={14} />,
-      onClick: () => void triggerAgentAction(REQUIREMENT_BOARD_PROMPTS.syncDoc, '已发送需求文档同步指令', 'overview'),
-    },
-    {
-      id: 'sync-metrics',
-      label: '更新数据快照',
-      icon: <Glyph name="BarChart3" size={14} />,
-      onClick: () => void triggerAgentAction(REQUIREMENT_BOARD_PROMPTS.syncMetrics, '已发送指标快照更新指令', 'metrics'),
-    },
-  ];
-
-  /** @param {any} payload */
-  const handleSave = async payload => {
-    const res = await onSaveBoard?.(payload, { merge: false });
-    if (res?.ok) {
-      setEditing(false);
-      onNotify?.('需求看板已保存');
-    }
-    return res;
-  };
+  const hasMetaRow = Boolean(stageInfo || updatedText);
+  const isWideTab = activeTab === 'metrics';
 
   const glowEnterDuration = reduced ? MOTION_DURATION.reduced : 0.34; const glowExitDuration = reduced ? MOTION_DURATION.reduced : 0.22;
   const stageTransition = /** @type {any} */ ({ duration: reduced ? MOTION_DURATION.reduced : MOTION_DURATION.base, ease: MOTION_EASE.out });
   const glowEnterTransition = /** @type {any} */ ({ duration: glowEnterDuration, ease: MOTION_EASE.out }); const glowExitTransition = /** @type {any} */ ({ duration: glowExitDuration, ease: MOTION_EASE.in });
-  const paneKey = (loading && !hasContent) ? 'loading' : (!hasContent && !editing) ? 'empty' : 'content';
+  const paneKey = (loading && !hasContent) ? 'loading' : !hasContent ? 'empty' : 'content';
 
   const hasDock = paneKey === 'content' && !isPublicReview && canCollaborateAgent;
   return (
@@ -255,54 +182,18 @@ export function RequirementBoardPane({
               <div className="req-board-header-inner">
                 <div className="req-board-header-top">
                   <h2 className="req-board-title">{board?.title || REQUIREMENT_BOARD_TITLE}</h2>
-                  {!isPublicReview && (
+                  {!isPublicReview && aiWorking && (
                     <div className="req-board-actions">
-                      {aiWorking && (
-                        <span className="req-board-ai-status" data-testid="req-board-ai-status" role="status">
-                          <span className="req-board-ai-status-dot" aria-hidden="true" />
-                          <span>AI 更新中…</span>
-                        </span>
-                      )}
-                      {canCollaborateAgent && (
-                        <DropdownMenu
-                          placement="below"
-                          alignment="end"
-                          presentation="popover"
-                          hasChevron={false}
-                          menuWidth={164}
-                          items={aiMenuItems}
-                          renderTrigger={props => (
-                            <Tooltip content="AI 更新" placement="below" alignment="end" hasHoverIndication={false}>
-                              <IconButton
-                                {...props}
-                                size="sm"
-                                variant="ghost"
-                                data-testid="req-board-ai-update-btn"
-                                label="AI 更新"
-                                icon={<Glyph name="Sparkles" size={15} />}
-                              />
-                            </Tooltip>
-                          )}
-                        />
-                      )}
-                      <Tooltip content={editing ? '退出编辑' : '编辑'} placement="below" alignment="end" hasHoverIndication={false}>
-                        <IconButton
-                          size="sm"
-                          variant={editing ? 'secondary' : 'ghost'}
-                          data-testid="req-board-edit-btn"
-                          label={editing ? '退出编辑' : '编辑'}
-                          aria-pressed={editing}
-                          icon={<MorphGlyph kind="edit-toggle" name={editing ? 'X' : 'Pencil'} size={15} />}
-                          onClick={() => setEditing(prev => !prev)}
-                        />
-                      </Tooltip>
+                      <span className="req-board-ai-status" data-testid="req-board-ai-status" role="status">
+                        <span className="req-board-ai-status-dot" aria-hidden="true" />
+                        <span>AI 更新中…</span>
+                      </span>
                     </div>
                   )}
                 </div>
 
                 {hasMetaRow && (
                   <div className="req-board-meta-row">
-                    {board?.iteration && <Badge variant="neutral" label={board.iteration} />}
                     {stageInfo && (
                       <span className="req-board-status-inline">
                         <StatusDot variant={toDotVariant(stageInfo.tone)} label={stageInfo.label} />
@@ -313,7 +204,7 @@ export function RequirementBoardPane({
                   </div>
                 )}
 
-                {!editing && tabs.length > 1 && (
+                {tabs.length > 1 && (
                   <div className="req-board-tabs">
                     <TabList
                       value={activeTab}
@@ -340,19 +231,7 @@ export function RequirementBoardPane({
               </div>
             )}
 
-            {editing ? (
-              <div className="req-board-body">
-                <div className="req-board-content-inner">
-                  <RequirementBoardEditor
-                    board={board}
-                    fallbackTitle={projectTitle}
-                    saving={saving}
-                    onSave={handleSave}
-                    onCancel={() => setEditing(false)}
-                  />
-                </div>
-              </div>
-            ) : activeTab === 'metrics' ? (
+            {activeTab === 'metrics' ? (
               <RequirementBoardMetrics metrics={metrics} />
             ) : activeTab === 'tracking' ? (
               <RequirementBoardTracking

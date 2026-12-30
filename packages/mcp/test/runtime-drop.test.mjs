@@ -327,3 +327,42 @@ test('[持久化] 长驻读者跨升级：先落盘 A 起长驻 MCP 读 guide，
   rl.close();
   assert.equal(exitCode, 0, stderr);
 });
+
+test('[持久化] local-main 同版本运行时被外部不同 chunk 哈希的常规插件跳过保护', { timeout: 30000 }, async t => {
+  const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-runtime-local-main-'));
+  const miyooHome = path.join(tmp, 'miyoo-home');
+  const localMainPlugin = path.join(tmp, 'plugin-local-main');
+  const externalPlugin = path.join(tmp, 'plugin-external');
+  const prevHome = process.env.MIYOO_HOME;
+  process.env.MIYOO_HOME = miyooHome;
+
+  t.after(async () => {
+    if (prevHome === undefined) delete process.env.MIYOO_HOME;
+    else process.env.MIYOO_HOME = prevHome;
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  await createTaggedPluginRoot(localMainPlugin, '0.17.0');
+  await createTaggedPluginRoot(externalPlugin, '0.17.0');
+  // 模拟外部已安装插件拥有不同的私有 chunk 哈希文件
+  await writeFile(path.join(externalPlugin, 'packages/canvas/dist/chunk-old-hash.js'), 'export const oldChunk = true;\n', 'utf8');
+
+  const synced = await ensureRuntimeDropped(localMainPlugin, {
+    version: '0.17.0',
+    force: true,
+    source: 'local-main',
+    commit: 'bd9a559a',
+  });
+  assert.equal(synced.updated, true);
+
+  const externalAttempt = await ensureRuntimeDropped(externalPlugin, {
+    version: '0.17.0',
+  });
+  assert.equal(externalAttempt.updated, false);
+  assert.equal(externalAttempt.version, '0.17.0');
+  assert.equal(externalAttempt.skippedReason, 'local-main-protected');
+
+  const versionAfter = JSON.parse(await readFile(path.join(synced.runtime, 'version.json'), 'utf8'));
+  assert.equal(versionAfter.source, 'local-main');
+  assert.equal(versionAfter.commit, 'bd9a559a');
+});

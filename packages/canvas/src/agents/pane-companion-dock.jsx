@@ -22,7 +22,11 @@ import { CompanionSessionCard as RawCompanionSessionCard } from './companion-ses
 import { companionStreamStore, useCompanionStreamStore } from './companion-stream-store.mjs';
 import { useInlineVoiceField } from '../review/use-inline-voice-field.mjs';
 import { SLASH_ITEM_KINDS } from './slash-command-model.mjs';
+import { shouldAutoCollapsePaneDock, usePaneDockAutoCollapse } from './pane-companion-dock-effects';
 import './pane-companion-dock.css';
+
+/** @public */
+export { shouldAutoCollapsePaneDock };
 
 const CompanionCapsule = /** @type {import('react').ComponentType<any>} */ (RawCompanionCapsule);
 const CompanionSessionCard = /** @type {import('react').ComponentType<any>} */ (RawCompanionSessionCard);
@@ -97,7 +101,7 @@ export function resolvePaneDockSubmitTarget({ launchedAgentId = null, options = 
 }
 
 /** @param {any} params */
-function usePaneDockLifecycle({ threadKey, isPublicReview, canCollaborateAgent, promptVoiceResult, commandBus, expanded, quickPrompt, dispatch, sendDirect, dockRef, capsuleWrapRef, store }) {
+function usePaneDockLifecycle({ threadKey, isPublicReview, canCollaborateAgent, promptVoiceResult, commandBus, expanded, hasCard, quickPrompt, dispatch, sendDirect, dockRef, capsuleWrapRef, store }) {
   const lastVoiceNonceRef = useRef(0);
   const lastQuickNonceRef = useRef(0);
 
@@ -125,6 +129,8 @@ function usePaneDockLifecycle({ threadKey, isPublicReview, canCollaborateAgent, 
     return () => controller.abort();
   }, [commandBus, expanded, dispatch]);
 
+  usePaneDockAutoCollapse({ expanded, dockRef, dispatch });
+
   useEffect(() => {
     if (quickPrompt?.nonce && quickPrompt.nonce !== lastQuickNonceRef.current) {
       lastQuickNonceRef.current = quickPrompt.nonce;
@@ -134,14 +140,23 @@ function usePaneDockLifecycle({ threadKey, isPublicReview, canCollaborateAgent, 
     const capsuleEl = capsuleWrapRef.current;
     if (!rootEl || !capsuleEl || typeof ResizeObserver !== 'function') return undefined;
     const update = () => {
+      const style = typeof getComputedStyle === 'function' ? getComputedStyle(rootEl) : null;
+      const padY = style
+        ? (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0)
+        : 44;
       const capsuleHeight = Math.ceil(capsuleEl.offsetHeight || 56);
-      rootEl.parentElement?.style.setProperty('--pane-dock-height', `${capsuleHeight + 36}px`);
+      const headEl = rootEl.querySelector('.pane-dock-card-head');
+      const headHeight = headEl instanceof HTMLElement ? Math.ceil(headEl.offsetHeight) : 0;
+      const totalHeight = Math.ceil(capsuleHeight + headHeight + (padY > 0 ? padY : 44));
+      rootEl.parentElement?.style.setProperty('--pane-dock-height', `${totalHeight}px`);
     };
     update();
     const ro = new ResizeObserver(update);
     ro.observe(capsuleEl);
+    const headEl = rootEl.querySelector('.pane-dock-card-head');
+    if (headEl instanceof HTMLElement) ro.observe(headEl);
     return () => ro.disconnect();
-  }, [dockRef, capsuleWrapRef, quickPrompt, sendDirect]);
+  }, [dockRef, capsuleWrapRef, hasCard, quickPrompt, sendDirect]);
 }
 
 /** @param {any} props */
@@ -270,7 +285,8 @@ export function PaneCompanionDock({
     } finally { dispatch({ type: 'PATCH', patch: { submitting: false } }); }
   }, [st.submitting, st.pendingLaunchConfig, st.selectedSkills, st.selectedMcps, isPublicReview, dismissCanvasOverlay, onConfirmLaunch, activeSelectedBot, effectiveTargetAgent, threadKey, contextEnvelope, store, voiceField]);
 
-  usePaneDockLifecycle({ threadKey, isPublicReview, canCollaborateAgent, promptVoiceResult, commandBus, expanded: st.expanded, quickPrompt, dispatch, sendDirect, dockRef, capsuleWrapRef, store });
+  const hasCard = turns.length > 0 || st.expanded;
+  usePaneDockLifecycle({ threadKey, isPublicReview, canCollaborateAgent, promptVoiceResult, commandBus, expanded: st.expanded, hasCard, quickPrompt, dispatch, sendDirect, dockRef, capsuleWrapRef, store });
 
   const handleToggleVoice = voiceField.toggleVoice;
 
@@ -285,54 +301,56 @@ export function PaneCompanionDock({
 
   return (
     <div ref={dockRef} className="pane-dock-root" data-testid={`pane-companion-dock-${threadKey}`}>
-      {(turns.length > 0 || st.expanded) && (
-        <PaneDockExpandedCard
-          threadKey={threadKey}
-          title={title}
-          expanded={st.expanded}
-          agents={agents}
-          activeSession={effectiveTargetAgent}
-          launchState={launchState}
-          storage={storage}
-          canCollaborateAgent={canCollaborateAgent}
-          activeSelectedBot={activeSelectedBot}
-          onSelectBot={onSelectBot}
-          onSelectSession={onSelectSession}
-          renderInlineChips={renderInlineChips}
-          store={store}
-          onToggle={() => dispatch({ type: 'PATCH', patch: { expanded: !st.expanded } })}
-          onCollapse={() => dispatch({ type: 'PATCH', patch: { expanded: false } })}
-        />
-      )}
-      <div ref={capsuleWrapRef} className="pane-dock-capsule-wrap ui-glass">
-        <CompanionCapsule
-          text={st.text} onChangeText={handleChangeDockText}
-          placeholder={placeholder} submitting={st.submitting} canSubmit={!st.submitting && Boolean(st.text.trim() || voiceField.isListening || voiceField.hasContent)}
-          selectedSkills={st.selectedSkills} selectedMcps={st.selectedMcps} selectedSlashIds={selectedSlashIds}
-          skills={capabilities?.skills ?? EMPTY} mcps={capabilities?.mcps ?? EMPTY} slashCandidates={capabilities?.slashCandidates ?? null}
-          agents={agents} sceneSessions={agents} targetAgent={effectiveTargetAgent} selectedBotId={activeSelectedBot?.botId ?? null}
-          launchState={launchState} sceneId={sceneId ?? threadKey} sceneTitle={sceneTitle || title} storage={storage}
-          voice={voice} captureIdPrefix={voicePrefix} promptVoicePhase={voiceField.voicePhase} activeDraftId={threadKey} autoFocus={false} alwaysMultiline
-          agentPickerOpen={st.agentPickerOpen} agentPickerView={st.agentPickerView} hasPendingSubmit={st.hasPendingSubmit} selectedLaunchConfig={st.pendingLaunchConfig}
-          onInputFocusChange={(/** @type {boolean} */ f) => { if (f) dismissCanvasOverlay(); }}
-          onExpandSession={turns.length > 0 ? () => dispatch({ type: 'PATCH', patch: { expanded: !st.expanded } }) : null}
-          onAgentPickerViewChange={(/** @type {any} */ v) => dispatch({ type: 'PATCH', patch: { agentPickerView: v, ...(v === 'sessions' ? { pendingLaunchConfig: null } : null) } })}
-          onAgentPickerOpenChange={(/** @type {any} */ open) => {
-            if (!open) { pendingSubmitRef.current = null; dispatch({ type: 'PATCH', patch: { agentPickerOpen: false, hasPendingSubmit: false } }); return; }
-            dismissCanvasOverlay();
-            dispatch({ type: 'PATCH', patch: { agentPickerOpen: true, agentPickerView: resolveInitialPickerView({ agents, launchAvailable: Boolean(launchState?.available), pendingLaunchConfig: st.pendingLaunchConfig, hasBots: onlineBotCount > 0 }) } });
-          }}
-          onSelectionChange={(/** @type {any} */ cfg) => { if (cfg?.agent) dispatch({ type: 'SET_LAUNCH', cfg }); }}
-          onSelectBot={(/** @type {any} */ bot) => { const n = buildSelectedBotDisplayAgent(bot); dispatch({ type: 'SELECT_BOT', bot: n }); onSelectBot?.(bot); consumePending({ targetBotId: n?.botId ?? n?.agentId ?? null }); }}
-          onSelectSession={(/** @type {any} */ agent) => { dispatch({ type: 'SELECT_SESSION' }); onSelectSession?.(agent); consumePending({ targetAgentId: agent?.agentId ?? null }); }}
-          onConfirmLaunch={onConfirmLaunch ? async (/** @type {any} */ cfg) => { const res = await onConfirmLaunch(cfg); if (res?.ok) { dispatch({ type: 'SELECT_SESSION' }); consumePending({ targetAgentId: res.agentId ?? res.agent?.agentId ?? res.session?.agentId ?? null }); } return res; } : null}
-          onToggleSkill={(/** @type {string} */ id) => dispatch({ type: 'TOGGLE_SKILL', id })} onToggleMcp={(/** @type {string} */ id) => dispatch({ type: 'TOGGLE_MCP', id })}
-          onSelectSlashItem={(/** @type {any} */ item) => dispatch({ type: 'ADD_ITEM', item })} onToggleVoice={handleToggleVoice}
-          onSubmit={(/** @type {string} */ val) => { void sendDirect(val); }}
-          submitError={st.submitError?.message || ''} submitErrorCode={st.submitError?.code ?? null}
-          onRetrySubmit={() => { const last = lastFailedSubmitRef.current; void sendDirect(last?.value ?? st.text, last?.options ?? null); }}
-          onClearSubmitError={() => { lastFailedSubmitRef.current = null; dispatch({ type: 'PATCH', patch: { submitError: null } }); }}
-        />
+      <div className="pane-dock-shell" data-testid={`pane-companion-shell-${threadKey}`}>
+        {hasCard && (
+          <PaneDockExpandedCard
+            threadKey={threadKey}
+            title={title}
+            expanded={st.expanded}
+            agents={agents}
+            activeSession={effectiveTargetAgent}
+            launchState={launchState}
+            storage={storage}
+            canCollaborateAgent={canCollaborateAgent}
+            activeSelectedBot={activeSelectedBot}
+            onSelectBot={onSelectBot}
+            onSelectSession={onSelectSession}
+            renderInlineChips={renderInlineChips}
+            store={store}
+            onToggle={() => dispatch({ type: 'PATCH', patch: { expanded: !st.expanded } })}
+            onCollapse={() => dispatch({ type: 'PATCH', patch: { expanded: false } })}
+          />
+        )}
+        <div ref={capsuleWrapRef} className="pane-dock-capsule-wrap">
+          <CompanionCapsule
+            text={st.text} onChangeText={handleChangeDockText}
+            placeholder={placeholder} submitting={st.submitting} canSubmit={!st.submitting && Boolean(st.text.trim() || voiceField.isListening || voiceField.hasContent)}
+            selectedSkills={st.selectedSkills} selectedMcps={st.selectedMcps} selectedSlashIds={selectedSlashIds}
+            skills={capabilities?.skills ?? EMPTY} mcps={capabilities?.mcps ?? EMPTY} slashCandidates={capabilities?.slashCandidates ?? null}
+            agents={agents} sceneSessions={agents} targetAgent={effectiveTargetAgent} selectedBotId={activeSelectedBot?.botId ?? null}
+            launchState={launchState} sceneId={sceneId ?? threadKey} sceneTitle={sceneTitle || title} storage={storage}
+            voice={voice} captureIdPrefix={voicePrefix} promptVoicePhase={voiceField.voicePhase} activeDraftId={threadKey} autoFocus={false} alwaysMultiline
+            agentPickerOpen={st.agentPickerOpen} agentPickerView={st.agentPickerView} hasPendingSubmit={st.hasPendingSubmit} selectedLaunchConfig={st.pendingLaunchConfig}
+            onInputFocusChange={(/** @type {boolean} */ f) => { if (f) dismissCanvasOverlay(); }}
+            onExpandSession={turns.length > 0 ? () => dispatch({ type: 'PATCH', patch: { expanded: !st.expanded } }) : null}
+            onAgentPickerViewChange={(/** @type {any} */ v) => dispatch({ type: 'PATCH', patch: { agentPickerView: v, ...(v === 'sessions' ? { pendingLaunchConfig: null } : null) } })}
+            onAgentPickerOpenChange={(/** @type {any} */ open) => {
+              if (!open) { pendingSubmitRef.current = null; dispatch({ type: 'PATCH', patch: { agentPickerOpen: false, hasPendingSubmit: false } }); return; }
+              dismissCanvasOverlay();
+              dispatch({ type: 'PATCH', patch: { agentPickerOpen: true, agentPickerView: resolveInitialPickerView({ agents, launchAvailable: Boolean(launchState?.available), pendingLaunchConfig: st.pendingLaunchConfig, hasBots: onlineBotCount > 0 }) } });
+            }}
+            onSelectionChange={(/** @type {any} */ cfg) => { if (cfg?.agent) dispatch({ type: 'SET_LAUNCH', cfg }); }}
+            onSelectBot={(/** @type {any} */ bot) => { const n = buildSelectedBotDisplayAgent(bot); dispatch({ type: 'SELECT_BOT', bot: n }); onSelectBot?.(bot); consumePending({ targetBotId: n?.botId ?? n?.agentId ?? null }); }}
+            onSelectSession={(/** @type {any} */ agent) => { dispatch({ type: 'SELECT_SESSION' }); onSelectSession?.(agent); consumePending({ targetAgentId: agent?.agentId ?? null }); }}
+            onConfirmLaunch={onConfirmLaunch ? async (/** @type {any} */ cfg) => { const res = await onConfirmLaunch(cfg); if (res?.ok) { dispatch({ type: 'SELECT_SESSION' }); consumePending({ targetAgentId: res.agentId ?? res.agent?.agentId ?? res.session?.agentId ?? null }); } return res; } : null}
+            onToggleSkill={(/** @type {string} */ id) => dispatch({ type: 'TOGGLE_SKILL', id })} onToggleMcp={(/** @type {string} */ id) => dispatch({ type: 'TOGGLE_MCP', id })}
+            onSelectSlashItem={(/** @type {any} */ item) => dispatch({ type: 'ADD_ITEM', item })} onToggleVoice={handleToggleVoice}
+            onSubmit={(/** @type {string} */ val) => { void sendDirect(val); }}
+            submitError={st.submitError?.message || ''} submitErrorCode={st.submitError?.code ?? null}
+            onRetrySubmit={() => { const last = lastFailedSubmitRef.current; void sendDirect(last?.value ?? st.text, last?.options ?? null); }}
+            onClearSubmitError={() => { lastFailedSubmitRef.current = null; dispatch({ type: 'PATCH', patch: { submitError: null } }); }}
+          />
+        </div>
       </div>
     </div>
   );

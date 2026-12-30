@@ -55,7 +55,7 @@
 .desktop-panel,
 .workspace :is(.workspace-topbar, .workspace-pill, .workspace-connection, .ui-tool-capsule),
 .ui-panel:not(dialog .ui-panel, .desktop-panel .ui-panel, .change-sheet-popover--embedded),
-:is(dialog, [role="tooltip"]):not([hidden]),
+:is(dialog:not(.project-board-drawer), [role="tooltip"]):not([hidden]),
 [popover]:not([role="tooltip"]) > :is(div, [role="menu"], [role="dialog"], [role="listbox"]):not([hidden]) {
   background-color: var(--glass-surface);
   color: var(--colors-text);
@@ -430,13 +430,31 @@ dialog.ui-drawer .ui-panel {
 .ui-icon-button.workspace-right-restore-btn.ui-glass,
 .ui-icon-button.workspace-right-restore-btn.ui-glass[data-variant="ghost"],
 .workspace-fullscreen-restore-btn.ui-glass {
-  background-color: var(--glass-surface);
+  inline-size: var(--tool-button-size);
+  min-inline-size: var(--tool-button-size);
+  block-size: var(--tool-button-size);
+  min-block-size: var(--tool-button-size);
+  padding: 0;
+  background-color: var(--restore-btn-surface);
+  color: color-mix(in srgb, var(--colors-text) 85%, transparent);
   -webkit-backdrop-filter: var(--glass-filter);
   backdrop-filter: var(--glass-filter);
 }
+.ui-icon-button.workspace-right-restore-btn.ui-glass svg,
+.ui-icon-button.workspace-right-restore-btn.ui-glass[data-variant="ghost"] svg,
+.workspace-fullscreen-restore-btn.ui-glass svg {
+  color: color-mix(in srgb, var(--colors-text) 85%, transparent);
+}
+.ui-icon-button.workspace-right-restore-btn.ui-glass:not(:disabled, [aria-disabled="true"]):hover,
 .ui-icon-button.workspace-right-restore-btn.ui-glass[data-variant="ghost"]:not(:disabled, [aria-disabled="true"]):hover,
 .workspace-fullscreen-restore-btn.ui-glass:not(:disabled, [aria-disabled="true"]):hover {
-  background-color: color-mix(in srgb, var(--glass-surface) 88%, var(--fill-hover));
+  background-color: var(--restore-btn-surface-hover);
+  color: var(--colors-text);
+}
+.ui-icon-button.workspace-right-restore-btn.ui-glass:not(:disabled, [aria-disabled="true"]):hover svg,
+.ui-icon-button.workspace-right-restore-btn.ui-glass[data-variant="ghost"]:not(:disabled, [aria-disabled="true"]):hover svg,
+.workspace-fullscreen-restore-btn.ui-glass:not(:disabled, [aria-disabled="true"]):hover svg {
+  color: var(--colors-text);
 }
 .workspace-right-tab-close:hover {
   background: var(--fill-hover);
@@ -461,9 +479,15 @@ dialog.ui-drawer .ui-panel {
 .workspace-left-project-badge[data-kind="emoji"] {
   background: transparent;
 }
-a.workspace-left-project-anchor:hover {
+:is(a, button).workspace-left-project-anchor:hover {
   opacity: 0.84;
 }
-a.workspace-left-project-anchor:active {
+:is(a, button).workspace-left-project-anchor:active {
   opacity: 0.68;
+}
+button.workspace-left-project-trigger:hover {
+  background: var(--fill-hover);
+}
+button.workspace-left-project-trigger:active {
+  background: var(--fill-selected);
 }

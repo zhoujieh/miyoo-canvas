@@ -4,8 +4,6 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { buildAndStop, canvasRoot, loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 import {
-  buildBoardSavePayload,
-  draftFromBoard,
   groupTrackingByStatus,
   hasRequirementBoardContent,
   readRequirementBoardHidden,
@@ -43,7 +41,7 @@ test('requirement-board model: 左栏默认展示、按项目隐藏/恢复与公
   assert.equal(shouldShowRequirementBoardEntry({ isPublicReview: true, hidden: false, hasContent: true }), true);
 });
 
-test('requirement-board model: 模块快捷切换动态显现、URL 安全校验与轻量编辑载荷保留其他字段', () => {
+test('requirement-board model: 模块快捷切换动态显现与 URL 安全校验', () => {
   assert.equal(hasRequirementBoardContent(null, { snapshots: [] }), false);
   assert.deepEqual(resolveRequirementBoardTabs({ title: 'T' }, { snapshots: [] }).map(t => t.id), ['overview']);
   assert.deepEqual(
@@ -63,23 +61,6 @@ test('requirement-board model: 模块快捷切换动态显现、URL 安全校验
     { id: '3', event: 'c', status: 'legacy' },
   ]);
   assert.deepEqual(grouped.map(g => g.status), ['ready', 'pending', 'legacy']);
-
-  const existing = {
-    title: '原需求',
-    stage: 'review',
-    overview: { summary: '旧摘要', background: '背景', goals: ['G1'], scopeItems: [{ id: 's1', title: 'S1', detail: '明细', linkedBoardId: 'b1' }] },
-    tracking: [{ id: 't1', event: 'e1', description: 'd1' }],
-    references: [{ id: 'r1', title: 'PRD', url: 'https://example.com/prd' }],
-  };
-  const draft = draftFromBoard(existing);
-  draft.summary = '新摘要';
-  const saved = buildBoardSavePayload(draft, existing);
-  assert.equal(saved.overview.summary, '新摘要');
-  assert.deepEqual(saved.overview.goals, ['G1']);
-  assert.equal(saved.overview.scopeItems[0].detail, '明细');
-  assert.equal(saved.overview.scopeItems[0].linkedBoardId, 'b1');
-  assert.equal(saved.tracking.length, 1);
-  assert.equal(saved.references.length, 1);
 });
 
 test('requirement-board ui: 4 类 SVG 图表渲染、空态容错与明细表切换按钮', async () => {
@@ -200,7 +181,7 @@ test('requirement-board ui: 概览、数据看板、埋点与空态/有数状态
   assert.ok(overviewHtml.includes('data-testid="req-scope-progress"'));
   assert.ok(overviewHtml.includes('已完成 1 / 1'));
   assert.ok(overviewHtml.includes('data-status="done"'));
-  assert.match(overviewHtml, /req-board-lead[\s\S]*req-board-goals-panel[\s\S]*01[\s\S]*首屏加载 &lt; 1s[\s\S]*req-scope-item-home-card[\s\S]*旧版路径长、跳出率高/);
+  assert.match(overviewHtml, /req-board-brief-grid[\s\S]*旧版路径长、跳出率高[\s\S]*首屏加载 &lt; 1s[\s\S]*req-board-lead[\s\S]*req-scope-item-home-card/);
   assert.equal(overviewHtml.includes('req-board-summary-card'), false);
   // 默认先核心后明细：detail 默认收起
   assert.equal(overviewHtml.includes('展开后的详细说明内容'), false);
@@ -253,6 +234,10 @@ test('requirement-board ui: 概览、数据看板、埋点与空态/有数状态
   }));
   assert.ok(trackingHtml.includes('card_click'));
   assert.ok(trackingHtml.includes('需求文档'));
+  assert.ok(trackingHtml.includes('data-testid="req-ref-r1"'));
+  assert.ok(trackingHtml.includes('req-board-ref-arrow'));
+  assert.equal(trackingHtml.includes('req-board-ref-url'), false);
+  assert.equal(trackingHtml.includes('>https://example.com/prd<'), false);
   assert.equal(trackingHtml.includes('javascript:alert(1)'), false);
 
   const emptyPaneHtml = renderToStaticMarkup(React.createElement(RequirementBoardPane, {
@@ -677,9 +662,9 @@ test('requirement-board pane: AI 工作四周光效点亮、返回熄灭与 SSE 
         }));
         plugin.onResolve({ filter: /pane-companion-dock$/ }, () => ({ path: 'mock-dock', namespace: 'mock-dock' }));
         plugin.onLoad({ filter: /.*/, namespace: 'mock-dock' }, () => ({ contents: 'export function PaneCompanionDock() { return null; }', loader: 'js' }));
-        plugin.onResolve({ filter: /requirement-board-(editor|metrics|overview|tracking)$/ }, args => ({ path: args.path, namespace: 'mock-sub' }));
+        plugin.onResolve({ filter: /requirement-board-(metrics|overview|tracking)$/ }, args => ({ path: args.path, namespace: 'mock-sub' }));
         plugin.onLoad({ filter: /.*/, namespace: 'mock-sub' }, () => ({
-          contents: 'export function RequirementBoardEditor() { return null; } export function RequirementBoardMetrics() { return null; } export function RequirementBoardOverview() { return null; } export function RequirementBoardTracking() { return null; }',
+          contents: 'export function RequirementBoardMetrics() { return null; } export function RequirementBoardOverview() { return null; } export function RequirementBoardTracking() { return null; }',
           loader: 'js',
         }));
       },
@@ -712,7 +697,7 @@ test('requirement-board pane: AI 工作四周光效点亮、返回熄灭与 SSE 
     assert.equal(findNode(tree, n => n.props?.['data-testid'] === 'req-board-ai-glow'), null, '返回输入后应熄灭光效');
   }
 
-  // 场景 B：内容态触发「AI 更新」点亮光效与状态指示，SSE 回写 updatedAt 变化后自动熄灭
+  // 场景 B：内容态顶栏无编辑/AI 更新按钮，底部保留统一 AI Dock
   {
     const h = createHookHarness();
     globalThis[fakeKey] = h.api;
@@ -723,24 +708,13 @@ test('requirement-board pane: AI 工作四周光效点亮、返回熄灭与 SSE 
       targetAgent: { agentId: 'a1' },
       onSubmitPrompt: async () => ({ ok: true }),
     };
-    let tree = h.render(RequirementBoardPane, baseProps);
-    const menu = findNode(tree, n => n.type?.name === 'DropdownMenu');
-    assert.ok(menu, '内容态应渲染 AI 更新菜单');
-    menu.props.items[0].onClick();
-    await new Promise(resolve => setImmediate(resolve));
-    tree = h.render(RequirementBoardPane, baseProps);
-    assert.ok(findNode(tree, n => n.props?.['data-testid'] === 'req-board-ai-glow'), 'AI 更新提交后应点亮四周光效');
-    assert.ok(findNode(tree, n => n.props?.['data-testid'] === 'req-board-ai-status'), 'AI 更新提交后应显示顶栏更新态指示');
-
-    // 模拟 SSE 回写新的 board.updatedAt
-    const updatedProps = {
-      ...baseProps,
-      board: { ...baseProps.board, updatedAt: '2026-12-27T10:01:00.000Z' },
-    };
-    h.render(RequirementBoardPane, updatedProps);
-    tree = h.render(RequirementBoardPane, updatedProps);
-    assert.equal(findNode(tree, n => n.props?.['data-testid'] === 'req-board-ai-glow'), null, 'SSE 回写后应自动熄灭光效');
-    assert.equal(findNode(tree, n => n.props?.['data-testid'] === 'req-board-ai-status'), null, 'SSE 回写后应隐藏更新态指示');
+    const tree = h.render(RequirementBoardPane, baseProps);
+    assert.equal(findNode(tree, n => n.props?.['data-testid'] === 'req-board-ai-update-btn'), null, '内容态顶栏不应再渲染 AI 更新按钮');
+    assert.equal(findNode(tree, n => n.props?.['data-testid'] === 'req-board-edit-btn'), null, '内容态顶栏不应再渲染编辑按钮');
+    assert.equal(findNode(tree, n => n.type?.name === 'DropdownMenu'), null, '内容态顶栏不应再渲染 AI 更新下拉菜单');
+    assert.ok(findNode(tree, n => n.type?.name === 'RequirementBoardDock'), '内容态底部应保留统一 AI Dock');
+    assert.equal(findNode(tree, n => n.props?.['data-testid'] === 'req-board-ai-glow'), null);
+    assert.equal(findNode(tree, n => n.props?.['data-testid'] === 'req-board-ai-status'), null);
   }
 
   delete globalThis[fakeKey];
@@ -759,20 +733,30 @@ test('resolveSubmitOutcome: 传入函数回调时直接抛 TypeError 杜绝静�
   );
 });
 
-test('requirement-board ui: 编辑切换按钮接入 MorphGlyph 并保留 data-glyph 语义属性', async () => {
+test('requirement-board ui: 内容态顶栏无编辑与 AI 更新入口且保留底部 Dock', async () => {
   const { RequirementBoardPane } = await loadBundledModule('src/requirement-board/requirement-board-pane.jsx', {
     shimReactDom: true,
     jsx: 'automatic',
   });
   const html = renderToStaticMarkup(React.createElement(RequirementBoardPane, {
-    board: { title: '迭代看板', overview: { summary: '初版' } },
+    board: {
+      title: '迭代看板',
+      iteration: 'shop265',
+      stage: 'dev',
+      updatedAt: '2026-12-27T10:00:00.000Z',
+      overview: { summary: '初版' },
+    },
     metrics: { snapshots: [], updatedAt: null },
-    canEdit: true,
+    canCollaborateAgent: true,
+    targetAgent: { agentId: 'a1' },
   }));
-  assert.match(
-    html,
-    /data-testid="req-board-edit-btn"[\s\S]*?class="ui-morph-glyph"[^>]*data-morph="edit-toggle"[\s\S]*?data-glyph="Pencil"/,
-  );
+  assert.equal(html.includes('data-testid="req-board-edit-btn"'), false);
+  assert.equal(html.includes('data-testid="req-board-ai-update-btn"'), false);
+  assert.equal(html.includes('shop265'), false, '头部不应渲染迭代号标签胶囊');
+  assert.ok(html.includes('req-board-meta-row'));
+  assert.ok(html.includes('req-board-status-inline'), '头部仍应渲染阶段状态');
+  assert.ok(html.includes('req-board-meta'), '头部仍应渲染更新时间');
+  assert.ok(html.includes('req-board-shell--with-dock'));
 });
 
 test('resolveSubmitOutcome: #266 unconfirmed 与 failed_not_sent 一律判失败并保留可读错误', async () => {

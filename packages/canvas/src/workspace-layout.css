@@ -36,6 +36,7 @@ html:not([data-input-modality="keyboard"]) :where(button, a, input, textarea, se
   min-inline-size: calc(180px * var(--ui-font-scale, 1));
   max-inline-size: calc(340px * var(--ui-font-scale, 1));
   block-size: 100%;
+  padding-block-start: 8px;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -54,11 +55,43 @@ html:not([data-input-modality="keyboard"]) :where(button, a, input, textarea, se
   gap: 0;
   inline-size: 100%;
   min-inline-size: 0;
-  block-size: 32px;
+  min-block-size: 42px;
   padding-block: 0;
   padding-inline: 0;
   box-sizing: border-box;
   overflow: hidden;
+}
+.workspace-left-project-trigger {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 42px;
+  padding-block: var(--spacing-xs, 4px);
+  padding-inline: 0 var(--spacing-md, 12px);
+  box-sizing: border-box;
+  text-decoration: none;
+  color: inherit;
+  border: 0;
+  background: transparent;
+  text-align: start;
+  user-select: none;
+  overflow: hidden;
+}
+button.workspace-left-project-trigger {
+  cursor: pointer;
+}
+.workspace-left-project-trigger[data-collapsed="true"] {
+  padding-inline-end: 0;
+}
+.workspace-left-project-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  inline-size: calc(48px * var(--ui-font-scale, 1) - 2 * var(--spacing-2, 8px));
+  block-size: 100%;
 }
 .workspace-left-project-anchor {
   display: inline-flex;
@@ -67,29 +100,49 @@ html:not([data-input-modality="keyboard"]) :where(button, a, input, textarea, se
   inline-size: 24px;
   block-size: 24px;
   flex: none;
-  margin-inline-start: 4px;
   user-select: none;
 }
-a.workspace-left-project-anchor {
+:is(a, button).workspace-left-project-anchor {
   text-decoration: none;
   color: inherit;
   cursor: pointer;
+  border: 0;
+  background: transparent;
+  padding: 0;
 }
-.workspace-left-header-title {
-  display: block;
+.workspace-left-header-titles {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
   flex: 1 1 0;
   min-inline-size: 0;
   max-inline-size: 100%;
-  padding-inline-start: var(--spacing-2);
+  padding-inline-start: var(--spacing-1, 4px);
+  gap: 1px;
+  opacity: 1;
+}
+.workspace-left-header-title {
+  display: block;
+  min-inline-size: 0;
+  max-inline-size: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font: var(--typography-label);
   font-weight: var(--font-weight-semibold);
   color: var(--colors-text);
-  opacity: 1;
 }
-.workspace-left-header[data-collapsed="true"] .workspace-left-header-title {
+.workspace-left-header-iteration {
+  display: block;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--typography-caption);
+  color: var(--colors-text-secondary);
+}
+.workspace-left-header[data-collapsed="true"] .workspace-left-header-titles {
   flex: 0 1 0;
   max-inline-size: 0;
   padding-inline-start: 0;
@@ -330,8 +383,9 @@ a.workspace-left-project-anchor {
   min-inline-size: 0;
   min-block-size: 0;
   box-sizing: border-box;
-  --colors-surface-opaque: var(--workspace-canvas-background);
-  background: var(--workspace-canvas-background);
+  --workspace-canvas-background: var(--workspace-right-pane-bg);
+  --colors-surface-opaque: var(--workspace-right-pane-bg);
+  background: var(--workspace-right-pane-bg);
   background-image: none;
   z-index: 4;
 }
@@ -340,7 +394,7 @@ a.workspace-left-project-anchor {
   position: absolute;
   inset-block: 0;
   inset-inline-start: 0;
-  inline-size: 1px;
+  inline-size: var(--hairline-width);
   background: var(--workspace-card-border);
   pointer-events: none;
   z-index: 7;

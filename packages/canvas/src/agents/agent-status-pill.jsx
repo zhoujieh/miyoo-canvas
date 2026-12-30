@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Tooltip } from '../ui/controls';
 import { AgentBrandGlyph } from '../ui/icons';
 import { projectUrl } from '../canvas/project-path.mjs';
+import { parseBotAgentId, resolveBotAvatarUrl } from './agent-launch-model.mjs';
 import { agentAction } from './agent-presence';
 import { agentDisplayColor } from './agent-palette.mjs';
 import { agentAvatarInitial, formatAgentSessionLabels, resolveAgentBrand } from './agent-target.mjs';
@@ -44,10 +45,17 @@ function AgentAvatarFace(/** @type {any} */ { agent, iconSize = 13 }) {
  * 派单/发送入口按钮内的接单 Agent / Bot 图标；Bot 优先渲染圆形头像，失败或无图回退首字；未知目标时回退到默认通用图标。
  */
 export function AgentTargetIcon(/** @type {any} */ { agent = null, size = 14, fallback = null }) {
-  const isBot = Boolean(agent && (agent.kind === 'bot' || agent.connectionMode === 'bot' || agent.botId));
-  const avatarUrl = isBot && typeof agent?.avatarUrl === 'string' && agent.avatarUrl.trim()
-    ? agent.avatarUrl.trim()
-    : null;
+  const isBot = Boolean(
+    agent && (
+      agent.kind === 'bot'
+      || agent.connectionMode === 'bot'
+      || agent.botId
+      || parseBotAgentId(agent.agentId)
+    ),
+  );
+  const avatarUrl = isBot && agent?.avatarUrl !== null
+    ? (resolveBotAvatarUrl(agent) || undefined)
+    : undefined;
   const [avatarFailed, setAvatarFailed] = useState(false);
 
   useEffect(() => {

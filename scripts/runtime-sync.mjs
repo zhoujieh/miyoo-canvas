@@ -10,7 +10,9 @@ import {
   stopRunningServer,
 } from '@miyoo/server/control';
 import { DEFAULT_SERVER_PORT, runtimeDir } from '@miyoo/server/project-location';
+import { RUNTIME_VERSION } from '@miyoo/server/version';
 import { ensureRuntimeDropped } from '../packages/plugin/src/runtime-dropper.mjs';
+import { parseSemver } from '../packages/plugin/src/update-helper.mjs';
 
 const defaultRoot = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 const FORBIDDEN_DEV_PORT = 47632;
@@ -183,6 +185,15 @@ export function collectRunningProjects(status) {
   return ordered;
 }
 
+export function resolveLocalSyncVersion(baseVersion = RUNTIME_VERSION, shortSha = 'dev') {
+  const parsed = parseSemver(baseVersion) ?? parseSemver(RUNTIME_VERSION);
+  if (!parsed) {
+    throw new Error(`无法解析基准版本号：${baseVersion}`);
+  }
+  const cleanSha = String(shortSha ?? '').trim().replace(/[^0-9A-Za-z-]+/g, '') || 'dev';
+  return `${parsed.major}.${parsed.minor}.${parsed.patch + 1}-local.${cleanSha}`;
+}
+
 export async function runRuntimeSync({
   rootDir = defaultRoot,
   port = DEFAULT_SERVER_PORT,
@@ -229,10 +240,13 @@ export async function runRuntimeSync({
   const projects = wasRunning ? collectRunningProjects(status) : [];
   const shouldRestart = wasRunning && restart && projects.length > 0;
   const shortSha = getShortSha(resolvedRoot);
+  const syncVersion = source === 'local-main'
+    ? resolveLocalSyncVersion(deps.baseVersion ?? RUNTIME_VERSION, shortSha)
+    : null;
 
   const plan = [
     ...(build ? ['npm run build'] : []),
-    `ensureRuntimeDropped(${resolvedRoot}, { force: true, source: "${source}", commit: "${shortSha}" }) -> ${targetRuntimeDir}`,
+    `ensureRuntimeDropped(${resolvedRoot}, { ${syncVersion ? `version: "${syncVersion}", ` : ''}force: true, source: "${source}", commit: "${shortSha}" }) -> ${targetRuntimeDir}`,
     ...(shouldRestart
       ? [
           `stopRunningServer(port=${port})`,
@@ -250,6 +264,7 @@ export async function runRuntimeSync({
       port,
       origin,
       runtimeDir: targetRuntimeDir,
+      version: syncVersion,
       commit: shortSha,
       source,
       build,
@@ -266,6 +281,7 @@ export async function runRuntimeSync({
   }
 
   const dropResult = await dropRuntime(resolvedRoot, {
+    ...(syncVersion ? { version: syncVersion } : {}),
     force: true,
     source,
     commit: shortSha,

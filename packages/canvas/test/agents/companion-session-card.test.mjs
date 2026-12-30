@@ -121,6 +121,8 @@ test('[业务] companion-session-card：消息流、高亮轮次、长对话提�
   assert.match(html, /data-testid="companion-verify-item"[\s\S]*?验收通过/);
   assert.match(html, /请确认此改动是否验收通过？/);
   assert.match(html, /ui-card csc-change-row/, '验收确认条须使用标准 Card 原语');
+  assert.match(html, /data-tone="warning"/, '待验收态须带 warning 提醒语义属性');
+  assert.match(html, /csc-change-verify-btn/, '验收通过按钮须带提醒样式类');
   assert.match(html, /ui-card companion-ask-card/, '拍板卡须使用标准 Card 原语');
   assert.match(html, /ui-selectable-row/, '拍板选项须复用标准 SelectableRow');
   assert.doesNotMatch(html, /csc-bubble--/, '气泡不得叠加手写 csc-bubble--* 覆写类');

@@ -3,6 +3,213 @@
  * Pure view-model helpers for the project library dashboard (`ProjectListPage`).
  */
 
+export const PROJECT_STAGES = Object.freeze(['todo', 'in-progress', 'in-review', 'done']);
+export const DEFAULT_PROJECT_STAGE = 'in-progress';
+const PROJECT_STAGE_SET = new Set(PROJECT_STAGES);
+
+export const PROJECT_KANBAN_COLUMNS = Object.freeze([
+  Object.freeze({
+    id: 'todo',
+    title: '计划中',
+    variant: 'neutral',
+    tooltip: '计划要做的项目与需求',
+    emptyTitle: '暂无计划中项目',
+    emptyDescription: '待排期启动的项目可移入此列',
+    emptyIcon: 'ListTodo',
+  }),
+  Object.freeze({
+    id: 'in-progress',
+    title: '进行中',
+    variant: 'accent',
+    tooltip: '正在推进中的项目与需求',
+    emptyTitle: '暂无进行中项目',
+    emptyDescription: '当前正在推进的项目会显示在这里',
+    emptyIcon: 'RefreshCw',
+  }),
+  Object.freeze({
+    id: 'in-review',
+    title: '验收中',
+    variant: 'warning',
+    tooltip: '正在验收确认的项目与需求',
+    emptyTitle: '暂无验收中项目',
+    emptyDescription: '进入体验确认与验收的项目可移入此列',
+    emptyIcon: 'ClipboardCheck',
+  }),
+  Object.freeze({
+    id: 'done',
+    title: '已完成',
+    variant: 'success',
+    tooltip: '已完成交付的项目与需求',
+    emptyTitle: '暂无已完成项目',
+    emptyDescription: '已完成交付的项目会沉淀在这里',
+    emptyIcon: 'Check',
+  }),
+]);
+
+export const PROJECT_SORT_OPTIONS = Object.freeze([
+  { value: 'manual', label: '手动排序' },
+  { value: 'lastUsed', label: '最近使用' },
+  { value: 'boards', label: '画板数' },
+  { value: 'title', label: '名称' },
+]);
+
+/**
+ * Normalize a project's kanban stage, falling back to `'in-progress'` for missing or invalid values.
+ * @param {unknown} stage
+ */
+export function normalizeProjectStage(stage) {
+  return typeof stage === 'string' && PROJECT_STAGE_SET.has(stage) ? stage : DEFAULT_PROJECT_STAGE;
+}
+
+/** @param {any} value */
+function parseTimestamp(value) {
+  if (value === null || value === undefined || value === '') return -Infinity;
+  const time = typeof value === 'number' ? value : Date.parse(value);
+  return Number.isFinite(time) ? time : -Infinity;
+}
+
+/** @param {any} project */
+function parseBoardCount(project) {
+  const n = Number(project?.boardCount);
+  return Number.isFinite(n) ? n : 0;
+}
+
+/** @param {any} project */
+function parseStageOrder(project) {
+  return typeof project?.stageOrder === 'number' && Number.isFinite(project.stageOrder)
+    ? project.stageOrder
+    : null;
+}
+
+/**
+ * Compare two projects in manual column order (explicit stageOrder asc, then lastUsedAt desc).
+ * @param {any} a
+ * @param {any} b
+ */
+function compareManual(a, b) {
+  const ao = parseStageOrder(a);
+  const bo = parseStageOrder(b);
+  if (ao !== null && bo !== null) return ao - bo;
+  if (ao !== null) return -1;
+  if (bo !== null) return 1;
+  const timeDiff = parseTimestamp(b?.lastUsedAt) - parseTimestamp(a?.lastUsedAt);
+  if (timeDiff !== 0) return timeDiff;
+  return String(a?.title || a?.slug || '').localeCompare(String(b?.title || b?.slug || ''), 'zh-CN');
+}
+
+/**
+ * Group and sort projects into the 4 kanban columns.
+ * @param {any[]} projects
+ * @param {{ query?: string, status?: string, sort?: string }} [options]
+ * @returns {Record<string, any[]>}
+ */
+export function groupProjectsByStage(projects, { query = '', status = 'all', sort = 'manual' } = {}) {
+  /** @type {Record<string, any[]>} */
+  const groups = {
+    todo: [],
+    'in-progress': [],
+    'in-review': [],
+    done: [],
+  };
+  const filtered = filterProjects(projects, { query, status });
+  for (const project of filtered) {
+    groups[normalizeProjectStage(project.stage)].push(project);
+  }
+  const comparator = (/** @type {any} */ a, /** @type {any} */ b) => {
+    if (sort === 'lastUsed') {
+      const diff = parseTimestamp(b?.lastUsedAt) - parseTimestamp(a?.lastUsedAt);
+      if (diff !== 0) return diff;
+    } else if (sort === 'boards') {
+      const diff = parseBoardCount(b) - parseBoardCount(a);
+      if (diff !== 0) return diff;
+      const timeDiff = parseTimestamp(b?.lastUsedAt) - parseTimestamp(a?.lastUsedAt);
+      if (timeDiff !== 0) return timeDiff;
+    } else if (sort === 'title') {
+      const diff = String(a?.title || a?.slug || '').localeCompare(String(b?.title || b?.slug || ''), 'zh-CN');
+      if (diff !== 0) return diff;
+    }
+    return compareManual(a, b);
+  };
+  for (const stage of PROJECT_STAGES) {
+    groups[stage].sort(comparator);
+  }
+  return groups;
+}
+
+/**
+ * Compute updated project list and target column order after moving a card across or within columns.
+ * @param {any[]} projects
+ * @param {{ slug: string, toStage: string, toIndex?: number }} move
+ */
+export function moveProjectInBoard(projects, { slug, toStage, toIndex } = { slug: '', toStage: DEFAULT_PROJECT_STAGE }) {
+  const stage = normalizeProjectStage(toStage);
+  if (!Array.isArray(projects)) {
+    return { projects: [], orderedSlugs: [], stage };
+  }
+  const moving = projects.find(item => item?.slug === slug);
+  if (!moving) {
+    return { projects: [...projects], orderedSlugs: [], stage };
+  }
+  const targetItems = projects
+    .filter(item => item && item.slug !== slug && normalizeProjectStage(item.stage) === stage)
+    .sort(compareManual);
+
+  const rawIndex = typeof toIndex === 'number' && Number.isFinite(toIndex)
+    ? Math.floor(toIndex)
+    : targetItems.length;
+  const insertAt = Math.max(0, Math.min(rawIndex, targetItems.length));
+  targetItems.splice(insertAt, 0, { ...moving, stage });
+
+  const orderedSlugs = targetItems.map(item => item.slug);
+  const orderBySlug = new Map(orderedSlugs.map((itemSlug, index) => [itemSlug, index]));
+  const nextProjects = projects.map(item => {
+    if (!item || !orderBySlug.has(item.slug)) return item;
+    return {
+      ...item,
+      stage,
+      stageOrder: orderBySlug.get(item.slug),
+    };
+  });
+  return { projects: nextProjects, orderedSlugs, stage };
+}
+
+const LEGACY_ITERATION_PAREN_RE = /^([A-Za-z][A-Za-z0-9_-]*\d[A-Za-z0-9_-]*)\s*[（(]([^）)]+)[）)]$/;
+const LEGACY_ITERATION_SPACE_RE = /^([A-Za-z][A-Za-z0-9_-]*\d[A-Za-z0-9_-]*)\s+(\S.*)$/;
+
+/**
+ * Split a project's title & optional explicit iteration into `{ name, iteration }`.
+ * Falls back to splitting legacy combined titles like `shop265（分享相册海报优化）` or `shop265 分享相册海报优化`.
+ * @param {unknown} title
+ * @param {unknown} [iteration]
+ */
+export function resolveProjectTitleParts(title, iteration = '') {
+  const trimmedTitle = typeof title === 'string' ? title.trim() : '';
+  const trimmedIteration = typeof iteration === 'string' ? iteration.trim() : '';
+  if (trimmedIteration) {
+    return { name: trimmedTitle || trimmedIteration, iteration: trimmedIteration };
+  }
+  if (!trimmedTitle) return { name: '', iteration: '' };
+  const parenMatch = LEGACY_ITERATION_PAREN_RE.exec(trimmedTitle);
+  if (parenMatch) return { name: parenMatch[2].trim(), iteration: parenMatch[1].trim() };
+  const spaceMatch = LEGACY_ITERATION_SPACE_RE.exec(trimmedTitle);
+  if (spaceMatch) return { name: spaceMatch[2].trim(), iteration: spaceMatch[1].trim() };
+  return { name: trimmedTitle, iteration: '' };
+}
+
+/**
+ * Format a project's combined display title (e.g. `shop265（分享相册海报优化）`) for cards, tabs, and tooltips.
+ * @param {unknown} title
+ * @param {unknown} [iteration]
+ */
+export function formatProjectDisplayTitle(title, iteration = '') {
+  const trimmedTitle = typeof title === 'string' ? title.trim() : '';
+  const trimmedIteration = typeof iteration === 'string' ? iteration.trim() : '';
+  if (trimmedIteration && trimmedTitle) {
+    return trimmedTitle.startsWith(trimmedIteration) ? trimmedTitle : `${trimmedIteration}（${trimmedTitle}）`;
+  }
+  return trimmedTitle || trimmedIteration;
+}
+
 /**
  * Build the navigation URL for a project card, preserving `?scene=` when present.
  * @param {any} project
@@ -27,7 +234,7 @@ export function filterProjects(projects, { query = '', status = 'all' } = {}) {
     if (!project) return false;
     if (status === 'loaded' && !project.loaded) return false;
     if (!normalizedQuery) return true;
-    const fields = [project.title, project.slug, project.projectDir];
+    const fields = [project.title, project.iteration, project.slug, project.projectDir];
     return fields.some(value => typeof value === 'string' && value.toLowerCase().includes(normalizedQuery));
   });
 }

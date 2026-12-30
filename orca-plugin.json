@@ -3,7 +3,7 @@
   "execution": "trusted-worker",
   "id": "miyoo-canvas",
   "name": "MiYoo Canvas",
-  "version": "0.17.0",
+  "version": "0.18.0",
   "license": "Apache-2.0",
   "description": "面向 AI Coding 与全链路产品的可视化交互画布：本地服务、MCP 接入与按需增量建板。",
   "icon": "assets/icon-512.png",
@@ -21,8 +21,8 @@
           "viewBox": "0 0 24 24",
           "mode": "fill"
         },
-        "entry": "packages/plugin/panels/panel.tsx",
-        "ui": "components"
+        "entry": "packages/plugin/panels/panel.html",
+        "ui": "html"
       }
     ],
     "commands": [

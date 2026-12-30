@@ -18,6 +18,15 @@ import { filterShortcutGroups } from './capabilities.mjs';
 import { preferencesStore } from './preferences.mjs';
 import { themeStore } from './theme.mjs';
 import { useGlobalSettingsRuntime } from './global-settings-runtime.mjs';
+import {
+  FONT_SIZE_OPTIONS,
+  SETTINGS_CATEGORIES,
+  THEME_OPTIONS,
+  ThemePreviewGraphic,
+  filterOnlineBots,
+} from './global-settings-parts';
+
+export { FONT_SIZE_OPTIONS, SETTINGS_CATEGORIES, THEME_OPTIONS, filterOnlineBots };
 
 /** @param {any} c @returns {import('react').ComponentType<any>} */
 const asComp = c => c;
@@ -25,30 +34,12 @@ const [Glyph, Button, IconButton, StatusDot, Switch, Text, TextInput, Selectable
   RawGlyph, RawButton, RawIconButton, RawStatusDot, RawSwitch, RawText, RawTextInput, RawSelectableRow, RawBaseSettingsGroup, RawSettingsSheet, RawSettingsCategoryStage, RawReviewAuthorEditor, RawReviewAvatar, RawShortcutRowList,
 ].map(asComp);
 
-export const SETTINGS_CATEGORIES = Object.freeze([
-  Object.freeze({ id: 'appearance', label: '外观与画布', icon: 'SlidersHorizontal' }),
-  Object.freeze({ id: 'ai-voice', label: 'AI 与语音', icon: 'Sparkles' }),
-  Object.freeze({ id: 'shortcuts', label: '快捷键', icon: 'CircleHelp' }),
-  Object.freeze({ id: 'profile', label: '个人资料', icon: 'User' }),
-]);
-
-export const THEME_OPTIONS = Object.freeze([
-  Object.freeze({ value: 'system', label: '跟随系统' }),
-  Object.freeze({ value: 'light', label: '浅色' }),
-  Object.freeze({ value: 'dark', label: '深色' }),
-]);
-
-export const FONT_SIZE_OPTIONS = Object.freeze([
-  Object.freeze({ value: 'standard', label: '标准' }),
-  Object.freeze({ value: 'large', label: '大号' }),
-  Object.freeze({ value: 'xlarge', label: '超大' }),
-]);
-
 const defaultPreferencesSnapshot = {
   fontSize: 'standard',
   canvasBg: 'default',
   hideDeviceNotch: true,
   boardGlowEnabled: true,
+  companionPillEnabled: false,
   localVoiceEnabled: true,
   commentDefaultInput: 'text',
   voiceApiConfig: { apiBaseUrl: '', apiKey: '', model: '' },
@@ -56,12 +47,6 @@ const defaultPreferencesSnapshot = {
   voiceAutoStructure: true,
 };
 const defaultThemeSnapshot = { preference: 'system', mode: 'light' };
-const ONLINE_BOT_STATUSES = new Set(['available', 'online', 'ready', 'active', 'idle', 'busy', 'working']);
-
-/** @param {any[]} [bots] */
-export function filterOnlineBots(bots = []) {
-  return Array.isArray(bots) ? bots.filter(bot => ONLINE_BOT_STATUSES.has(bot?.status)) : [];
-}
 
 /**
  * 全局设置唯一分组容器原语：直接复用底座 SettingsGroup，4 个 Tab 共享同一标题字阶与实底无框卡片节奏。
@@ -99,37 +84,6 @@ function prewarmLocalVoiceSilently() {
   for (const subpath of ['/api/voice/stream/prepare', '/api/voice/polish/prepare']) {
     void disposeQuietly(globalThis.fetch(projectUrl(subpath), { method: 'POST', headers, body: '{}' }));
   }
-}
-
-/** @param {{ mode: string }} props */
-function ThemePreviewGraphic({ mode }) {
-  if (mode === 'system') {
-    return (
-      <span className="global-settings-theme-preview global-settings-theme-preview--system" data-theme-preview="system" aria-hidden="true">
-        <span className="global-settings-theme-half global-settings-theme-half--light">
-          <span className="global-settings-theme-half-canvas"><span className="global-settings-theme-board" /></span>
-        </span>
-        <span className="global-settings-theme-half global-settings-theme-half--dark">
-          <span className="global-settings-theme-half-canvas"><span className="global-settings-theme-board" /></span>
-        </span>
-      </span>
-    );
-  }
-  return (
-    <span className={`global-settings-theme-preview global-settings-theme-preview--${mode}`} data-theme-preview={mode} aria-hidden="true">
-      <span className={`global-settings-theme-scene global-settings-theme-scene--${mode}`}>
-        <span className="global-settings-theme-rail">
-          <span className="global-settings-theme-rail-dot" />
-          <span className="global-settings-theme-rail-line" />
-          <span className="global-settings-theme-rail-line global-settings-theme-rail-line--short" />
-        </span>
-        <span className="global-settings-theme-canvas">
-          <span className="global-settings-theme-board" />
-          <span className="global-settings-theme-board global-settings-theme-board--secondary" />
-        </span>
-      </span>
-    </span>
-  );
 }
 
 /**
@@ -275,6 +229,18 @@ export function useGlobalSettingsSections({
           </div>
         ),
       },
+      {
+        id: 'companion-pill', categoryId: 'appearance', groupId: 'appearance-canvas', groupLabel: '画布',
+        label: '随行 AI 悬浮球', icon: <Glyph name="Sparkles" size={14} />,
+        content: (
+          <div className="global-settings-switch-row">
+            <Switch size="sm" label="随行 AI 悬浮球" labelPosition="start" labelSpacing="spread" width="100%"
+              data-testid="global-settings-companion-pill"
+              value={Boolean(preferences.companionPillEnabled)}
+              onChange={(/** @type {boolean} */ checked) => preferencesStore?.setCompanionPillEnabled(checked)} />
+          </div>
+        ),
+      },
     ];
 
     if (showCommentInputMode) {
@@ -386,7 +352,7 @@ export function useGlobalSettingsSections({
 
     return list;
   }, [
-    theme.preference, preferences.fontSize, activeCanvasBg, canvasBgPresets, preferences.hideDeviceNotch, preferences.boardGlowEnabled,
+    theme.preference, preferences.fontSize, activeCanvasBg, canvasBgPresets, preferences.hideDeviceNotch, preferences.boardGlowEnabled, preferences.companionPillEnabled,
     preferences.localVoiceEnabled, preferences.commentDefaultInput, preferences.voiceAutoPolish, preferences.voiceAutoStructure,
     themeControlId, fontSizeControlId, canvasBgControlId,
     showCommentInputMode, isPublicReview, voiceApi, onSelectVoiceMode,

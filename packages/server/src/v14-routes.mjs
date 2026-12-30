@@ -2,6 +2,7 @@
 import { lstat, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createAgentCapabilitiesService } from './agent-capabilities.mjs';
+import { normalizeProjectStage } from './project-stage.mjs';
 import { expectedOrcaAgentId } from './host-wakeup.mjs';
 import { profileDirFor } from './project-location.mjs';
 import {
@@ -138,7 +139,10 @@ export async function buildProjectsListPayload({
       projectId: meta.projectId,
       ...(isPublicReview ? {} : { projectDir: meta.projectDir, profileDir: meta.profileDir }),
       title: typeof meta.title === 'string' ? redactOutboundPayload(meta.title) : meta.title,
+      iteration: typeof meta.iteration === 'string' && meta.iteration.trim() ? redactOutboundPayload(meta.iteration.trim()) : null,
       lastUsedAt: meta.lastUsedAt,
+      stage: normalizeProjectStage(meta.stage),
+      stageOrder: typeof meta.stageOrder === 'number' && Number.isFinite(meta.stageOrder) ? meta.stageOrder : null,
       loaded: Boolean(rt),
       boardCount,
       url: `/${meta.slug}/`,

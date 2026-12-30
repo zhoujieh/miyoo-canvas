@@ -91,6 +91,7 @@ motion:
 - **表面层级清晰**：遵循「画布底 `--colors-canvas` → 面板/卡片 `--colors-surface` → 交互态填充 `--fill-hover` / `--fill-selected` / `--fill-control` → 悬浮毛玻璃 `--glass-surface`」层级；不透明设置侧栏遵循「面板 → 分组卡片 → 控件」三级表面。列表悬停/键盘焦点胶囊（`--fill-hover`）与已选中行底色（`--fill-selected`）分离并存（hover 更浅、select 更深，悬停已选行不叠黑），键盘方向键只移 hover 胶囊、回车才选中；圆角与容器内边距同心配合（悬浮弹层 `22px` 外 + `10px` 边距 → `12px` 内圆角）。
 - **浮层材质全局托管**：所有浮层、抽屉、弹窗、右键菜单与 Tooltip 的毛玻璃、边框与遮罩由全局主题统一控制（集中承载于 `packages/canvas/src/ui/shell.css`），业务侧禁写不透明覆写或独立阴影；设置抽屉使用更通透的 `--glass-drawer-surface` / `--glass-drawer-filter` 并以 `--glass-card-surface` + `--glass-card-border` 衬托分组白卡；在不支持 `backdrop-filter` 或开启 `prefers-reduced-transparency: reduce` 时统一回退为 `--glass-surface-opaque`。
 - **浮层与胶囊单层材质**：胶囊（`ToolCapsule` / `.workspace-topbar` / `.workspace-pill`）内图标一律使用无壳 `ToolButton`，禁止内嵌 `.workspace-pill` 或二次施加毛玻璃与阴影。
+- **0.5px 发丝线规范**：全画布面板容器边框、悬浮/弹层外轮廓与内容分割线统一使用 `--hairline-width: 0.5px`（及引用它的 `--divider-height`）；Tab 选中下划线、2px 选中/焦点强调框、拖拽 hover 2px 提示线与 AI 呼吸光环明确豁免，保持原有粗细。
 
 ### 画布组件库与主题 4 条工程铁律
 
@@ -139,3 +140,14 @@ motion:
 | `packages/canvas/audit/ui-boundary.mjs` | `src/ui/` 依赖边界、业务 CSS 样式禁令、业务 JSX 内联 `style` 外观拦截、全量 `.css` 的 `.astryx-*` 棘轮门禁 |
 | `packages/canvas/test/ui/design-tokens.test.mjs` | 双主题语义色成对完整性、核心文本 WCAG AA 对比度、降敏/降透/`@supports` 回退块、核心定高与栅格变量 |
 | `scripts/check-repo-conventions.mjs` | 文件命名 `kebab-case`、包版本一致性与仓库规范 |
+
+## 7. 右侧边栏通用内容规范
+
+所有右侧内容面板（需求看板、组件库及后续同类侧栏）统一复用 `packages/canvas/src/ui/side-pane.css` 底座并遵守以下 5 条硬标准：
+
+1. **顶栏极简**：不放与底部悬浮 Chat 重复的 AI/同步入口，不重复挂与外层 Tab 同义的截断大标题；滚动区接入 `--review-scroll-mask` 顶部渐隐蒙层与底部 Dock 安全留白
+2. **标题外置 + 统一圆角浅底卡片**：每个内容区块采用 `.side-pane-section` → 卡片外 `.side-pane-section-head` / `.side-pane-section-title` → 下方 `.side-pane-card`（`border-radius: var(--rounded-lg)`、`background: var(--fill-hover)`、零边框）
+3. **单卡多行列表不切碎，外链去裸 URL**：同组条目收敛在单张卡片内逐行呈现，不拆成碎片小卡；外部文档/演示链接隐藏裸 URL，统一用右侧外链箭头图标（`↗`）触发
+4. **正文零圆点零缩进**：列表使用 `.side-pane-prose-list` / `.side-pane-prose-item`（零圆点、零序号、0px 贴左轴）；Markdown 内容挂载 `.side-pane-markdown`，一级主色正文 `--colors-text` 配次级柔和说明 `--colors-text-secondary`
+5. **空区块不渲染废占位卡**：无真实内容的区块直接返回 `null` 隐藏，不画「暂未补充 / 暂未配置」空壳占位卡
+6. **统一内边距与底部悬浮 Chat 避让**：统一由右侧边栏（`.workspace-right-body`）声明 `--side-pane-pad: 20px` 与 `--side-pane-dock-clearance`，各右栏面板统一消费上下左右 `20px` 与底部 Chat 自动避让，禁止各面板私自定义多档跳变边距

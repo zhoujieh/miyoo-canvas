@@ -64,8 +64,16 @@ export function reduceCompanionWorkspaceUi(state, action) {
     }
     case 'SET_PROMPT_VOICE_RESULT':
       return { ...state, promptVoiceResult: action.result ?? null };
-    case 'SET_POINTER_POINT':
-      return { ...state, lastPointerPoint: action.point ?? null };
+    case 'SET_POINTER_POINT': {
+      const nextPoint = action.point ?? null;
+      if (!nextPoint && !state.lastPointerPoint) return state;
+      if (nextPoint && state.lastPointerPoint
+        && state.lastPointerPoint.x === nextPoint.x
+        && state.lastPointerPoint.y === nextPoint.y) {
+        return state;
+      }
+      return { ...state, lastPointerPoint: nextPoint };
+    }
     case 'BUMP_LAYOUT':
       return { ...state, layoutVersion: state.layoutVersion + 1 };
     case 'COMMIT_SPACE_PAN_POINT':
@@ -200,4 +208,25 @@ export function buildHotwordsContext({ current, scene, styles, mergedAgents, act
     activeBotNames: mergedAgents.map(a => a?.displayName || a?.name).filter(Boolean),
     sessionNames: activeAgents.map(a => a?.sessionTitle || a?.name).filter(Boolean),
   };
+}
+
+const COMPANION_PILL_EXEMPT_ANCHOR_KINDS = new Set([
+  COMPANION_ANCHOR_KINDS.COMMENT_DRAFT,
+  COMPANION_ANCHOR_KINDS.PIN,
+]);
+
+/**
+ * 根据「随行 AI 悬浮球」开关过滤锚点：
+ * - 开启时原样放行全部锚点；
+ * - 关闭时仅放行评论草稿、已有评论/状态头像钉与显式 expandIntentId，
+ *   其余自动随行悬浮球锚点（单画板、多画板、元素、分组、空场景/新建场景左栏停靠球等）一律返回 null。
+ * @param {any} anchor
+ * @param {boolean} companionPillEnabled
+ */
+export function filterAnchorByCompanionPillEnabled(anchor, companionPillEnabled) {
+  if (companionPillEnabled || !anchor) return anchor ?? null;
+  if (COMPANION_PILL_EXEMPT_ANCHOR_KINDS.has(anchor.kind) || Boolean(anchor.expandIntentId)) {
+    return anchor;
+  }
+  return null;
 }

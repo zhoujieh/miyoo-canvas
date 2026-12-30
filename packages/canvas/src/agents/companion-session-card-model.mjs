@@ -255,3 +255,87 @@ export function resolveCardStyleContext(/** @type {any} */ { styleDiffs, styleSu
   const hasStyleSummaryOnly = !hasStyleDiffs && Boolean(styleSummary);
   return { normalizedStyleDiffs, hasStyleContext: hasStyleDiffs || hasStyleSummaryOnly };
 }
+
+const SCROLL_KIND_RANK = Object.freeze({
+  bottom: 0,
+  turn: 1,
+  'change-row': 2,
+  'verify-row': 3,
+});
+
+export function getFocusScrollKindRank(/** @type {string | null | undefined} */ kind) {
+  return (kind && Object.hasOwn(SCROLL_KIND_RANK, kind)) ? SCROLL_KIND_RANK[/** @type {keyof typeof SCROLL_KIND_RANK} */ (kind)] : -1;
+}
+
+function escapeSelectorAttr(/** @type {any} */ value) {
+  const str = String(value ?? '');
+  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+    return CSS.escape(str);
+  }
+  return str.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
+/**
+ * 按严格优先级查找气泡展开后的滚动定位目标：
+ * 1. 对应气泡的待验收操作条（done/replied），若无则退回 focusTurnId 下的待验收操作条
+ * 2. 对应气泡的任意改动操作条
+ * 3. focusTurnId 对应的整轮对话块
+ * @param {{ querySelector?: (selector: string) => any } | null | undefined} container
+ * @param {{ focusTurnId?: string | null, focusItemIds?: readonly string[] }} [options]
+ * @returns {{ element: any, kind: 'verify-row' | 'change-row' | 'turn' } | null}
+ */
+export function resolveCompanionFocusScrollTarget(container, { focusTurnId = null, focusItemIds = EMPTY } = {}) {
+  if (!container || typeof container.querySelector !== 'function') return null;
+  const ids = Array.isArray(focusItemIds) ? focusItemIds.filter(Boolean) : EMPTY;
+
+  // 优先 1：具体待验收操作条
+  for (const id of ids) {
+    const escId = escapeSelectorAttr(id);
+    const el = container.querySelector(`[data-change-item-id="${escId}"][data-status="done"], [data-change-item-id="${escId}"][data-status="replied"]`);
+    if (el) return { element: el, kind: 'verify-row' };
+  }
+  if (focusTurnId) {
+    const escTurn = escapeSelectorAttr(focusTurnId);
+    const el = container.querySelector(`#turn-${escTurn} .csc-change-row[data-status="done"], #turn-${escTurn} .csc-change-row[data-status="replied"]`);
+    if (el) return { element: el, kind: 'verify-row' };
+  }
+
+  // 优先 2：对应气泡的任意改动操作条
+  for (const id of ids) {
+    const escId = escapeSelectorAttr(id);
+    const el = container.querySelector(`[data-change-item-id="${escId}"]`);
+    if (el) return { element: el, kind: 'change-row' };
+  }
+
+  // 优先 3：整轮对话块
+  if (focusTurnId) {
+    const escTurn = escapeSelectorAttr(focusTurnId);
+    const el = container.querySelector(`#turn-${escTurn}`);
+    if (el) return { element: el, kind: 'turn' };
+  }
+
+  return null;
+}
+
+/**
+ * 基于 getBoundingClientRect() 差值计算目标元素在滚动容器内的最佳 scrollTop，
+ * 确保目标完整落在底部追问框之上的可视区域内（不被顶部淡出遮罩或底部输入框遮挡）
+ * @param {any} container
+ * @param {any} target
+ * @returns {number}
+ */
+export function computeScrollTopForTarget(container, target) {
+  if (!container || !target) return 0;
+  const containerRect = container.getBoundingClientRect?.();
+  const targetRect = target.getBoundingClientRect?.();
+  if (!containerRect || !targetRect) return 0;
+
+  const footer = container.querySelector?.('.csc-footer');
+  const footerHeight = footer?.getBoundingClientRect?.()?.height ?? 0;
+  const targetTopInContent = container.scrollTop + (targetRect.top - containerRect.top);
+  const maxScrollTop = Math.max(0, (container.scrollHeight ?? 0) - (container.clientHeight ?? 0));
+  const visibleHeight = Math.max(targetRect.height ?? 0, (container.clientHeight ?? 0) - footerHeight);
+  const idealOffset = Math.max(12, (visibleHeight - (targetRect.height ?? 0)) / 2);
+  const desired = targetTopInContent - idealOffset;
+  return Math.max(0, Math.min(maxScrollTop, Math.round(desired)));
+}

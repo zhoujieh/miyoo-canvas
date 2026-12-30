@@ -18,13 +18,13 @@ function ConnectedRequirementBoardPane({ workspaceStore, commandBus, reqBoard, p
   const ctx = workspaceStore.getPaneContext?.(REQUIREMENT_BOARD_PANE_KIND) ?? workspaceStore.getReqBoardContext?.() ?? null;
   return (
     <RequirementBoardPaneContainer
-      board={reqBoard.board} metrics={reqBoard.metrics} loading={reqBoard.loading} saving={reqBoard.saving} error={reqBoard.error}
+      board={reqBoard.board} metrics={reqBoard.metrics} loading={reqBoard.loading} error={reqBoard.error}
       projectTitle={projectTitle} isPublicReview={isPublicReview} canCollaborateAgent={canCollaborateAgent}
       agents={ctx?.agents ?? []} targetAgent={ctx?.targetAgent ?? null} launchState={ctx?.launchState ?? null}
       sceneId={ctx?.current?.id ?? null} sceneTitle={ctx?.current?.title ?? ''} storage={storage}
       voice={ctx?.voice ?? null} promptVoiceResult={ctx?.promptVoiceResult ?? null} selectedBot={ctx?.selectedBot}
       commandBus={commandBus} onSelectBot={ctx?.onSelectBot} onSelectSession={ctx?.onSelectSession} onConfirmLaunch={ctx?.onConfirmLaunch}
-      onSubmitPrompt={ctx?.onSubmitPrompt} onSaveBoard={reqBoard.saveBoard} onLocateBoard={onLocateBoard} onOpenReference={onOpenReference} onNotify={showTransientStatus}
+      onSubmitPrompt={ctx?.onSubmitPrompt} onLocateBoard={onLocateBoard} onOpenReference={onOpenReference} onNotify={showTransientStatus}
     />
   );
 }

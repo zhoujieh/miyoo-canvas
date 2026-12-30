@@ -140,7 +140,9 @@ test('[鉴权] Issue #302: bot:orca:<id> 可携真实 sessionId 注册、多会�
   });
   assert.equal(delChild.status, 200);
   const listAfterChild = await (await fetch(`${app.origin}/${app.slug}/api/agents`)).json();
-  assert.ok(listAfterChild.agents.some(a => a.agentId === BOT_AGENT_ID && a.name === 'WEGO'));
+  const wegoEntry = listAfterChild.agents.find(a => a.agentId === BOT_AGENT_ID && a.name === 'WEGO');
+  assert.ok(wegoEntry);
+  assert.equal(wegoEntry.avatarUrl, `/api/agents/bots/avatar?host=orca&id=${encodeURIComponent(BOT_UUID)}`);
 
   const delHome = await fetch(`${app.origin}/${app.slug}/api/agents/${encodeURIComponent(BOT_AGENT_ID)}`, {
     method: 'DELETE',

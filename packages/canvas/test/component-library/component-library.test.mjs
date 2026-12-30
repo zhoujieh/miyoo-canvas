@@ -175,6 +175,14 @@ test('ComponentDemoFrame: 同源拦截、CSP 降级与安全沙箱 iframe', asyn
   assert.match(embedHtml, /referrerPolicy="no-referrer"|referrerpolicy="no-referrer"/i);
   assert.match(embedHtml, /sandbox="allow-scripts allow-same-origin"/);
   assert.doesNotMatch(embedHtml, /allow-top-navigation|allow-popups-to-escape-sandbox/);
+
+  // 无预览地址、无样图、无提示时直接返回 null，不渲染空占位卡
+  const emptyPreviewHtml = renderToStaticMarkup(React.createElement(ComponentDemoFrame, {
+    component: { name: 'Divider', previewImages: [] },
+    windowOrigin: 'http://127.0.0.1:4310',
+    allowedFrameOrigins: [],
+  }));
+  assert.equal(emptyPreviewHtml, '');
 });
 
 test('ComponentLibraryPane: 空态、目录态（含推荐条）与详情态渲染', async () => {
@@ -212,7 +220,7 @@ test('ComponentLibraryPane: 空态、目录态（含推荐条）与详情态渲�
   assert.doesNotMatch(catalogHtml, /<input[^>]*type="search"/);
   assert.doesNotMatch(catalogHtml, /pane-companion-dock-@pane:component-library/);
 
-  // 详情态（返回 + 一键复制三态按钮 + 适用/避坑 + Props + 代码示例）
+  // 详情态（无仓内文档）：极简单行操作条 + 无冗余标题/适用卡片/外层卡片包裹 + 兜底 Markdown 直出
   const detailHtml = renderToStaticMarkup(React.createElement(ComponentLibraryDetail, {
     component: SAMPLE_LIBRARY.components[0],
     categories: SAMPLE_LIBRARY.categories,
@@ -220,11 +228,68 @@ test('ComponentLibraryPane: 空态、目录态（含推荐条）与详情态渲�
     onCopyComponent: () => {},
   }));
   assert.match(detailHtml, /comp-lib-back-btn/);
-  assert.match(detailHtml, /comp-lib-copy-split/);
+  assert.doesNotMatch(detailHtml, /comp-lib-copy-split/);
+  assert.doesNotMatch(detailHtml, /comp-lib-copy-menu-btn/);
   assert.match(detailHtml, /comp-lib-copy-summary-btn/);
-  assert.match(detailHtml, /comp-lib-decision-grid/);
-  assert.match(detailHtml, /comp-lib-props-section/);
-  assert.match(detailHtml, /comp-lib-example-section/);
+  assert.match(detailHtml, /复制给 Agent/);
+  assert.doesNotMatch(detailHtml, /comp-lib-detail-titles/);
+  assert.doesNotMatch(detailHtml, /comp-lib-decision-grid/);
+  assert.doesNotMatch(detailHtml, /用法与规范/);
+  assert.doesNotMatch(detailHtml, /class="[^"]*side-pane-card[^"]*comp-lib-doc/);
+  assert.doesNotMatch(detailHtml, /comp-lib-doc-box/);
+  assert.doesNotMatch(detailHtml, /comp-lib-props-section/);
+  assert.doesNotMatch(detailHtml, /comp-lib-example-section/);
+  assert.match(detailHtml, /class="side-pane-markdown comp-lib-doc-plain" data-testid="comp-lib-doc-section" data-doc-source="fallback"/);
+  assert.match(detailHtml, /按钮 · Button/);
+  assert.match(detailHtml, /适用场景/);
+  assert.match(detailHtml, /不适用/);
+  assert.match(detailHtml, /关键约束/);
+  assert.match(detailHtml, /Props/);
+  assert.match(detailHtml, /代码示例/);
+
+  // 详情态（有仓内 Markdown 文档）：直接渲染仓内文档，不重复叠渲染外层 rules/props/usageExample/usageNotes
+  const repoDocHtml = renderToStaticMarkup(React.createElement(ComponentLibraryDetail, {
+    component: SAMPLE_LIBRARY.components[0],
+    categories: SAMPLE_LIBRARY.categories,
+    allowedFrameOrigins: [],
+    docState: { componentId: 'button', loading: false, error: null, content: '# Button 仓内原文档\n\n仅此一份正文' },
+    onCopyComponent: () => {},
+  }));
+  assert.doesNotMatch(repoDocHtml, /comp-lib-detail-titles/);
+  assert.doesNotMatch(repoDocHtml, /comp-lib-decision-grid/);
+  assert.doesNotMatch(repoDocHtml, /用法与规范/);
+  assert.doesNotMatch(repoDocHtml, /class="[^"]*side-pane-card[^"]*comp-lib-doc/);
+  assert.doesNotMatch(repoDocHtml, /comp-lib-doc-box/);
+  assert.match(repoDocHtml, /class="side-pane-markdown comp-lib-doc-plain" data-testid="comp-lib-doc-section" data-doc-source="repo"/);
+  assert.match(repoDocHtml, /Button 仓内原文档/);
+  assert.match(repoDocHtml, /仅此一份正文/);
+  assert.doesNotMatch(repoDocHtml, /同一操作区最多一个主按钮/);
+  assert.doesNotMatch(repoDocHtml, /严禁无文字无 aria-label 的纯图标按钮/);
+
+  // 无预览内容时不渲染废占位卡，外链入口退回顶栏
+  const sparseDetailHtml = renderToStaticMarkup(React.createElement(ComponentLibraryDetail, {
+    component: {
+      id: 'divider',
+      name: 'Divider',
+      zhName: '分隔线',
+      category: 'base',
+      summary: '内容区块分隔',
+      docUrl: 'https://docs.example.com/divider',
+      whenToUse: ['同级模块分隔'],
+      whenNotToUse: [],
+    },
+    categories: SAMPLE_LIBRARY.categories,
+    allowedFrameOrigins: [],
+    onCopyComponent: () => {},
+    onOpenReference: () => {},
+  }));
+  assert.doesNotMatch(sparseDetailHtml, /component-demo-frame/);
+  assert.doesNotMatch(sparseDetailHtml, /comp-lib-preview-placeholder/);
+  assert.doesNotMatch(sparseDetailHtml, /暂未补充/);
+  assert.doesNotMatch(sparseDetailHtml, /暂未配置/);
+  assert.doesNotMatch(sparseDetailHtml, /comp-lib-decision-grid/);
+  assert.match(sparseDetailHtml, /comp-lib-open-doc-btn/);
+  assert.match(sparseDetailHtml, /同级模块分隔/);
 });
 
 test('Phase 4: 语音作用域隔离、ESCAPE_PRIORITIES.PANE_COMPANION、虚拟桶流隔离与 RequirementBoardPane 底部 dock', async () => {
@@ -529,7 +594,7 @@ test('component-library polish (#326): 标本匹配、文档防破图、CSP meta
     'same_origin_rejected',
   );
 
-  // 极简顶栏 + 真外观预览 2 个图标按钮 + csp_pending 一键刷新按钮
+  // 已移除冗余顶栏与右上角同步下拉菜单；有内容时预览区渲染 2 个图标按钮 + csp_pending 一键刷新按钮
   const { ComponentLibraryPane } = await loadBundledModule('src/component-library/component-library-pane.jsx', {
     shimReactDom: true,
     jsx: 'automatic',
@@ -539,8 +604,9 @@ test('component-library polish (#326): 标本匹配、文档防破图、CSP meta
     canCollaborateAgent: true,
     isPublicReview: false,
   }));
-  assert.match(headerHtml, /comp-lib-title/);
-  assert.match(headerHtml, /comp-lib-sync-btn/);
+  assert.doesNotMatch(headerHtml, /comp-lib-header/);
+  assert.doesNotMatch(headerHtml, /comp-lib-title/);
+  assert.doesNotMatch(headerHtml, /comp-lib-sync-btn/);
   assert.doesNotMatch(headerHtml, /唯一基准/);
   assert.doesNotMatch(headerHtml, /comp-lib-source-status/);
   assert.doesNotMatch(headerHtml, /comp-lib-meta-row/);

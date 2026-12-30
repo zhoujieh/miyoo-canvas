@@ -24,12 +24,10 @@ export function useRequirementBoard({
   projectSlug = 'default',
   storage = null,
   eventKey = 0,
-  isPublicReview = false,
 } = {}) {
   const [board, setBoard] = useState(/** @type {any} */ (null));
   const [metrics, setMetrics] = useState(/** @type {() => any} */ (createEmptyMetricsDoc));
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [hidden, setHiddenState] = useState(() => readRequirementBoardHidden(storage, projectSlug));
 
@@ -58,32 +56,6 @@ export function useRequirementBoard({
     void refresh();
   }, [refresh, eventKey, projectSlug]);
 
-  const saveBoard = useCallback(async (/** @type {any} */ nextBoard, { merge = false } = {}) => {
-    if (isPublicReview) return { ok: false, message: '公网评审模式只读' };
-    setSaving(true);
-    try {
-      const { ok, payload } = await requestJsonResponse('/api/requirement-board', {
-        method: 'PUT',
-        withPageToken: true,
-        body: { board: nextBoard, merge },
-      });
-      if (!ok) {
-        const message = payload?.message || '保存需求看板失败';
-        setError(message);
-        return { ok: false, message };
-      }
-      if (payload?.board) setBoard(payload.board);
-      setError('');
-      return { ok: true, board: payload?.board ?? null };
-    } catch {
-      const message = '保存需求看板失败';
-      setError(message);
-      return { ok: false, message };
-    } finally {
-      setSaving(false);
-    }
-  }, [isPublicReview]);
-
   const setHidden = useCallback((/** @type {boolean} */ nextHidden) => {
     const value = Boolean(nextHidden);
     setHiddenState(value);
@@ -96,12 +68,10 @@ export function useRequirementBoard({
     board,
     metrics,
     loading,
-    saving,
     error,
     hidden,
     hasContent,
     refresh,
-    saveBoard,
     setHidden,
   };
 }

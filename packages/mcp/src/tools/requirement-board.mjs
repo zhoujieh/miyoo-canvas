@@ -164,7 +164,7 @@ export const requirementBoardTools = [
   ),
   tool(
     'miyoo_upsert_requirement_board',
-    '创建或更新当前项目需求看板（canvas/requirement-board.json），默认 merge: true 局部合并更新，避免误清空已有章节；概览优先用 overview.markdown 自由书写（参考范本：背景与目标 / 核心改动 / 关键流程与边界 / 验收重点，但不写死固定框架，允许按项目实际需求灵活编排），同时兼容旧结构化字段与 scopeItems 画板快捷定位。',
+    '创建或更新当前项目需求看板（canvas/requirement-board.json），默认 merge: true 局部合并更新，避免误清空已有章节。写作硬规范（5 条）：1）4 要素必填分工：overview.background（背景）1–2 句讲清为什么做（≤ 20 字/条）；overview.currentState（现状）1–2 句讲清目前卡点或当前版本现状（≤ 20 字/条）；overview.goals（目标）2–3 条动词开头、可核验的产出结果（≤ 20 字/条）；overview.progress（当前进度）1–2 句讲清正在做什么、做到哪一步、还差什么（≤ 20 字/条）；overview.markdown 为可选精简补充，仅放「## 核心改动（3–4 条）」与「## 边界与不做（1–2 条）」；overview.scopeItems 只给精简短标题（≤ 12 字）与定位字段（linkedSceneId/linkedBoardId），不写与正文重复的长副标题。2）极简控字：整篇概览精简克制，每条要点 ≤ 1 句（尽量 ≤ 20 字，侧栏 1 行扫完不折行），不复述 PRD 流水账、不写像素值/字段名/细节交互说明。3）排版硬禁令：overview.markdown 只允许 ## 二级标题与一级短要点（或 2–3 列简表），严禁多层嵌套缩进列表、严禁超过 2 行的长段落、单个章节不超过 5 条。4）不重复：background/currentState/goals/progress 已写的内容，不要在 markdown 中重复再写一遍。5）标点风格：短句与条目末尾不加中文句号',
     {
       merge: { type: 'boolean', description: '默认 true（局部合并更新）；传 false 时整表替换。' },
       title: stringSchema(120),
@@ -177,11 +177,30 @@ export const requirementBoardTools = [
           markdown: {
             type: 'string',
             maxLength: 64000,
-            description: '自由 Markdown 概览正文（推荐优先使用，不写死固定框架，可按项目实际灵活编排）。参考范本：\n## 背景与目标\n- 说明痛点与要达成的核心目标\n\n## 核心改动\n- 按模块或用户路径简述改动要点\n\n## 关键流程与边界\n- 关键状态流转、异常与不做什么\n\n## 验收重点\n- 上线前必测与数据回看指标',
+            description: '可选精简 Markdown 补充：仅放「## 核心改动（3–4 条）」与「## 边界与不做（1–2 条）」，可按需使用 2–3 列紧凑简表。只允许 ## 二级标题与一级短要点，严禁多层嵌套缩进列表、严禁超过 2 行的长段落、单章节不超过 5 条；每条要点 ≤ 1 句（尽量 ≤ 20 字，侧栏 1 行扫完不折行），不重复 4 要素（background/currentState/goals/progress）已写内容，末尾不加中文句号。',
           },
           summary: stringSchema(500),
-          background: stringSchema(4000),
-          goals: { type: 'array', maxItems: 20, items: stringSchema(300) },
+          background: {
+            type: 'string',
+            maxLength: 4000,
+            description: '背景：1–2 句讲清为什么做，换行分隔（\\n）；每条 ≤ 20 字，末尾不加中文句号，不要在 overview.markdown 中重复。',
+          },
+          currentState: {
+            type: 'string',
+            maxLength: 1500,
+            description: '现状：1–2 句讲清目前卡点或当前版本现状，换行分隔（\\n）；每条 ≤ 20 字，末尾不加中文句号，不要在 overview.markdown 中重复。',
+          },
+          goals: {
+            type: 'array',
+            maxItems: 20,
+            items: stringSchema(300),
+            description: '目标：2–3 条动词开头、可核验的产出结果，禁空泛口号；每条 ≤ 20 字，末尾不加中文句号，不要在 overview.markdown 中重复。',
+          },
+          progress: {
+            type: 'string',
+            maxLength: 1500,
+            description: '当前进度：1–2 句讲清正在做什么、做到哪一步、还差什么，换行分隔（\\n）；每条 ≤ 20 字，末尾不加中文句号，不要在 overview.markdown 中重复。',
+          },
           scopeItems: { type: 'array', maxItems: 80, items: scopeItemSchema },
           notes: stringSchema(6000),
         },

@@ -37,14 +37,6 @@ export const KPI_STATUS_LABELS = Object.freeze({
   baseline: { label: '基线', tone: 'neutral' },
 });
 
-/** @type {Readonly<Record<string, string>>} */
-export const REFERENCE_KIND_LABELS = Object.freeze({
-  prd: 'PRD',
-  design: '设计稿',
-  analytics: '数据分析',
-  other: '参考资料',
-});
-
 /**
  * 将语义 tone 映射为 StatusDot 的 variant。
  * @param {string | undefined} tone
@@ -57,9 +49,7 @@ export function toDotVariant(tone) {
 }
 
 export const REQUIREMENT_BOARD_PROMPTS = Object.freeze({
-  syncDoc: '请读取当前项目相关的需求文档与代码上下文，通过 miyoo_upsert_requirement_board 工具同步需求看板：优先使用 overview.markdown 自由编排正文（参考范本：背景与目标 / 核心改动 / 关键流程与边界 / 验收重点，但不写死固定框架，按项目实际灵活组织），可按需保留 scopeItems 关联画布 sceneId/boardId 快捷定位以及埋点与资料链接。',
-  syncMetrics: '请根据当前项目可用数据源或已有分析结果，通过 miyoo_upsert_metrics_snapshot 工具写入或更新最新一期指标快照（含核心 KPI 与可选 priority 优先级排序及适用图表），不要覆盖需求文档内容。',
-  generateOverview: '请从当前项目需求文档出发生成初版需求看板概览，优先用 overview.markdown 自由编排（可参考：背景与目标 / 核心改动 / 关键流程与边界 / 验收重点，不写死固定框架），并调用 miyoo_upsert_requirement_board 写入画布。',
+  generateOverview: '请从当前项目需求文档出发生成精简版需求看板概览，并调用 miyoo_upsert_requirement_board 写入画布。严格遵守以下 5 条写作规范：1）4 要素必填分工：overview.background（背景）1–2 句讲清为什么做（≤ 20 字/条）；overview.currentState（现状）1–2 句讲清目前卡点或当前版本现状（≤ 20 字/条）；overview.goals（目标）2–3 条动词开头、可核验的产出结果（≤ 20 字/条）；overview.progress（当前进度）1–2 句讲清正在做什么、做到哪一步、还差什么（≤ 20 字/条）；overview.markdown 为可选精简补充，仅放「## 核心改动（3–4 条）」与「## 边界与不做（1–2 条）」；overview.scopeItems 只给精简短标题（≤ 12 字）与定位字段（linkedSceneId/linkedBoardId），不写与正文重复的长副标题。2）极简控字：整篇概览精简克制，每条要点 ≤ 1 句（尽量 ≤ 20 字，侧栏 1 行扫完不折行），不复述 PRD 流水账、不写像素值/字段名/细节交互说明。3）排版硬禁令：overview.markdown 只允许 ## 二级标题与一级短要点（或 2–3 列简表），严禁多层嵌套缩进列表、严禁超过 2 行的长段落、单个章节不超过 5 条。4）不重复：background/currentState/goals/progress 已写的内容，不要在 markdown 中重复再写一遍。5）标点风格：短句与条目末尾不加中文句号',
   fetchMetrics: '请拉取或整理本迭代核心指标与适用图表（可设置 KPI priority 数字越小越靠前），并调用 miyoo_upsert_metrics_snapshot 写入指标快照。',
 });
 
@@ -177,63 +167,4 @@ export function groupTrackingByStatus(tracking = []) {
 /** @param {unknown} raw */
 export function safeReferenceUrl(raw) {
   return sanitizeHttpUrl(raw);
-}
-
-/** @param {any} board @param {string} [fallbackTitle] */
-export function draftFromBoard(board, fallbackTitle = '') {
-  const overview = board?.overview ?? {};
-  return {
-    title: board?.title ?? fallbackTitle ?? '',
-    iteration: board?.iteration ?? '',
-    stage: board?.stage ?? 'draft',
-    markdown: overview.markdown ?? '',
-    summary: overview.summary ?? '',
-    background: overview.background ?? '',
-    scopeItems: Array.isArray(overview.scopeItems)
-      ? overview.scopeItems.map((/** @type {any} */ item) => ({
-          id: item.id,
-          title: item.title ?? '',
-          summary: item.summary ?? '',
-          status: item.status ?? 'planned',
-          ...(item.detail ? { detail: item.detail } : {}),
-          ...(item.linkedSceneId ? { linkedSceneId: item.linkedSceneId } : {}),
-          ...(item.linkedBoardId ? { linkedBoardId: item.linkedBoardId } : {}),
-        }))
-      : [],
-  };
-}
-
-/** @param {any} draft @param {any} [existingBoard] */
-export function buildBoardSavePayload(draft, existingBoard = null) {
-  const baseOverview = existingBoard?.overview ?? {};
-  const scopeItems = (Array.isArray(draft?.scopeItems) ? draft.scopeItems : [])
-    .map((/** @type {any} */ item, /** @type {number} */ idx) => ({
-      id: item.id || `scope-${idx + 1}`,
-      title: String(item.title ?? '').trim(),
-      ...(String(item.summary ?? '').trim() ? { summary: String(item.summary).trim() } : {}),
-      ...(item.detail ? { detail: item.detail } : {}),
-      ...(item.status ? { status: item.status } : {}),
-      ...(item.linkedSceneId ? { linkedSceneId: item.linkedSceneId } : {}),
-      ...(item.linkedBoardId ? { linkedBoardId: item.linkedBoardId } : {}),
-    }))
-    .filter((/** @type {any} */ item) => item.title);
-  const nextOverview = {
-    ...baseOverview,
-    summary: String(draft?.summary ?? '').trim(),
-    background: String(draft?.background ?? '').trim(),
-    goals: Array.isArray(baseOverview.goals) ? baseOverview.goals : [],
-    scopeItems,
-  };
-  const nextMarkdown = String(draft?.markdown ?? '').trim();
-  if (nextMarkdown) nextOverview.markdown = nextMarkdown;
-  else if ('markdown' in nextOverview) delete nextOverview.markdown;
-
-  return {
-    title: String(draft?.title ?? '').trim(),
-    ...(String(draft?.iteration ?? '').trim() ? { iteration: String(draft.iteration).trim() } : {}),
-    ...(draft?.stage ? { stage: draft.stage } : {}),
-    overview: nextOverview,
-    tracking: Array.isArray(existingBoard?.tracking) ? existingBoard.tracking : [],
-    references: Array.isArray(existingBoard?.references) ? existingBoard.references : [],
-  };
 }

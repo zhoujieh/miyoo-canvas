@@ -14,14 +14,14 @@
 - **依赖与协议**：Apache-2.0 协议；新增正式依赖须说明用途，非 MIT / Apache-2.0 先取得维护者同意。
 
 ## 2. 构建、测试与门禁（Node `>= 22.13.0`，推荐 Node 24）
-- **一键验证**：`npm run verify`（串联 `build` + `npm test` + `npm run lint`）。
-- **全量单测与规范**：`npm test`、`npm run lint`（覆盖命名、文档治理、`AGENTS.md` 体积棘轮、跨包依赖与测试守卫、增量代码规则、来源登记、MCP 指南同步）。
+- **一键验证**：`npm run verify`（串联 `build` + `npm test` + 轻量 `npm run lint`）。
+- **日常 `lint` 与全量 `lint:full`**：日常 `npm run lint` 仅跑核心防事故门禁（增量规则、跨包桥接、品牌真源、官网同步、UI 边界、MCP 指南、Schema 类型、类型与 AST）；体量/复杂度/死代码/文档棘轮收口至 `npm run lint:full`（发版前跑）。
 - **测试隔离**：测试须使用临时端口与独立 `MIYOO_HOME`，Node 子进程一律用 `process.execPath`（固定预览端口占用已由 `check-code-rules.mjs` 硬控）。
 - **测试分工**：自动化测试收口到 `npm test` 单测，不再写也不再跑浏览器 E2E，真浏览器体验由维护者在预览环境亲测。
 - **发版门禁**：统一执行 `npm run release:publish -- <x.y.z>`（校验更新日志精简度并运行 `build`、`npm test`、`lint`、`check:conventions:dist`）。
 
 ## 3. 分支、提交与交付
-- **分支与提交**：常驻主干 `main`（只读 `release` 仅由发版脚本更新），开发切短分支（`version/v<x.y.z>`、`hotfix/v<x.y.z>`、`feat|fix|refactor|chore|docs/<topic>`）；提交格式 `<type>(<scope>): <中文简述> (Refs #<n>)`（封板可用 `release:`），强推/直推/关单关键词已由 `.githooks/` 硬控。
+- **本地直改与攒批同步**：唯一常驻主干 `main`（只读 `release` 仅由发版脚本更新）；日常迭代与小修直接在本地完成并合回 `main` 跑 `npm run runtime:sync` 刷新本机 `47631`（并行多任务才切本地短分支防撞文件）；攒批备份可直接快进 `git push origin main`，仅对外发版或外部协作评审开 PR；严禁强推（已由 `.githooks/pre-push` 与 `.claude/hooks/guard-git.sh` 硬控）。
 - **更新日志**：遵循 [`docs/release/发版流程.md`](docs/release/发版流程.md)；须包含 `### 新增功能` 或 `### 优化与修复`、总条目 `≤ 8` 条、单条正文 `≤ 35` 字（发版门禁硬控）。
 - **交付汇报**：编码 Worker 仅在受阻或最终交付时汇报（`≤ 15` 行），测试与构建输出只取尾部摘要。
 

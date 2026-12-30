@@ -75,7 +75,7 @@ MiYoo Canvas 是嵌入式实时界面画布。画布中的层级结构为：**�
   - `device`、`theme`、`agentName`、`boards[].device`、`boards[].theme`、`name` ≤ 40。
   - `options[].id`、`snapshot.kpis[].deltaLabel` ≤ 48。
   - `components[].matchHints.keywords[]`、`components[].matchHints.slots[]` ≤ 60。
-  - `canvasDir`、`diffHash`、`identityId`、`name`、`mockId`、`boardIds[]`、`boardId`、`ruleId`、`sceneId`、`parent`、`after`、`identity`、`mock`、`agentId`、`boards[].boardId`、`boards[].after`、`boards[].branchOf`、`sectionId`、`sectionIds[]`、`linkId`、`from`、`to`、`planHash`、`id`、`targets[].boardId`、`removeBoardIds[]`、`iteration`、`snapshot.capturedAt`、`snapshot.kpis[].baselineValue`、`snapshot.kpis[].targetValue`、`snapshot.kpis[].currentValue`、`snapshot.charts[].launchMarker`、`snapshot.charts[].categories[]`、`snapshot.charts[].series[].name`、`source.version` ≤ 64。
+  - `iteration`、`canvasDir`、`diffHash`、`identityId`、`name`、`mockId`、`boardIds[]`、`boardId`、`ruleId`、`sceneId`、`parent`、`after`、`identity`、`mock`、`agentId`、`boards[].boardId`、`boards[].after`、`boards[].branchOf`、`sectionId`、`sectionIds[]`、`linkId`、`from`、`to`、`planHash`、`id`、`targets[].boardId`、`removeBoardIds[]`、`snapshot.capturedAt`、`snapshot.kpis[].baselineValue`、`snapshot.kpis[].targetValue`、`snapshot.kpis[].currentValue`、`snapshot.charts[].launchMarker`、`snapshot.charts[].categories[]`、`snapshot.charts[].series[].name`、`source.version` ≤ 64。
   - `services[].label`、`label`、`name`、`targets[].label`、`snapshotId`、`overview.scopeItems[].id`、`tracking[].id`、`references[].id`、`snapshot.id`、`snapshot.kpis[].id`、`snapshot.charts[].id`、`snapshot.charts[].items[].label`、`componentIds[]`、`category`、`categories[].id`、`categories[].label`、`components[].id`、`components[].zhName`、`components[].category`、`components[].props[].name`、`components[].previewImages[].label`、`components[].rules[].id`、`components[].matchHints.legacyNames[]`、`removeComponentIds[]`、`recommend.items[].componentId` ≤ 80。
   - `title`、`parentTitle`、`boards[].title`、`options[].label`、`snapshot.label`、`snapshot.windowLabel`、`snapshot.kpis[].label`、`snapshot.charts[].title`、`source.name`、`source.standard`、`components[].name` ≤ 120。
   - `services[].loggedInCookie`、`loggedInCookie`、`deviceId`、`appId`、`bundleId`、`sceneId`、`targets[].sceneId`、`batchId`、`payloadHash`、`anchorId`、`turnId`、`overview.scopeItems[].linkedSceneId`、`overview.scopeItems[].linkedBoardId` ≤ 128。
@@ -91,7 +91,7 @@ MiYoo Canvas 是嵌入式实时界面画布。画布中的层级结构为：**�
   - `services[].origin`、`services[].command`、`services[].loginPath`、`serviceOrigin`、`serviceUrl`、`origin`、`aliases[]`、`loginPath`、`path`、`anchor.selector`、`anchor.route`、`route`、`scheme`、`entryPath`、`url`、`snapshotSrc`、`targets[].selector`、`results[].id` ≤ 512。
   - `results[].summary`、`expected`、`actual` ≤ 1000。
   - `project`、`localMount.repoPath` ≤ 1024。
-  - `snapshot.summaryNote` ≤ 1500。
+  - `overview.currentState`、`overview.progress`、`snapshot.summaryNote` ≤ 1500。
   - `steps`、`notes`、`snapshot.kpis[].detail` ≤ 2000。
   - `targets[].itemId`、`references[].url`、`localMount.localPreviewBaseUrl`、`source.previewBaseUrl`、`source.docsUrl`、`components[].previewUrl`、`components[].previewImages[].url`、`components[].docUrl` ≤ 2048。
   - `tracking[].detail` ≤ 3000。
@@ -249,7 +249,12 @@ iPhone Air 安全区为推测。iPhone Duo 内外屏沿用旧原型画布取值�
 项目支持通用需求看板文档（`canvas/requirement-board.json`）与多期指标快照（`canvas/metrics-snapshots.json`）分离存储，互不覆盖：
 
 1. **读取现状**：调用 `miyoo_get_requirement_board` 查看当前看板内容与各期快照摘要；传入 `snapshotId` 可获取单期完整 KPI 与图表数据。
-2. **写入或局部更新需求概览**：调用 `miyoo_upsert_requirement_board`（默认 `merge: true` 局部合并更新，避免误清空未传入的 `overview`、`tracking` 或 `references`；外部链接仅允许 `http:` / `https:`）。
+2. **写入或局部更新需求概览**：调用 `miyoo_upsert_requirement_board`（默认 `merge: true` 局部合并更新，避免误清空未传入的 `overview`、`tracking` 或 `references`；外部链接仅允许 `http:` / `https:`）。概览写作须严格遵守以下 5 条规范：
+   - **4 要素必填分工**：`overview.background`（背景）1–2 句讲清为什么做（≤ 20 字/条）；`overview.currentState`（现状）1–2 句讲清目前卡点或当前版本现状（≤ 20 字/条）；`overview.goals`（目标）2–3 条动词开头、可核验的产出结果（≤ 20 字/条）；`overview.progress`（当前进度）1–2 句讲清正在做什么、做到哪一步、还差什么（≤ 20 字/条）；`overview.markdown` 为可选精简补充，仅放「核心改动（3–4 条）」与「边界与不做（1–2 条）」；`overview.scopeItems` 只给精简短标题（≤ 12 字）与定位字段（`linkedSceneId`/`linkedBoardId`），不写与正文重复的长副标题
+   - **极简控字**：整篇概览精简克制，每条要点 ≤ 1 句（尽量 ≤ 20 字，侧栏 1 行扫完不折行），不复述 PRD 流水账、不写像素值/字段名/细节交互说明
+   - **排版硬禁令**：`overview.markdown` 只允许 `##` 二级标题与一级短要点（或 2–3 列简表），严禁多层嵌套缩进列表、严禁超过 2 行的长段落、单个章节不超过 5 条
+   - **不重复**：`background` / `currentState` / `goals` / `progress` 已写的内容，不要在 `markdown` 中重复再写一遍
+   - **标点风格**：短句与条目末尾不加中文句号
 3. **新增或更新单期数据快照**：调用 `miyoo_upsert_metrics_snapshot({ snapshot })`，按 `snapshot.id` 幂等更新一期快照（保留历史期次，支持 `comparison-bar` / `trend-line` / `distribution-bar` / `funnel` 四类通用图表）。
 4. **刷新机制**：当画布服务在线时，工具优先走本地 HTTP API 写入并通过 SSE 实时刷新所有打开该项目的客户端；服务离线时自动回退原子落盘 `canvas/`。
 
@@ -259,5 +264,5 @@ iPhone Air 安全区为推测。iPhone Duo 内外屏沿用旧原型画布取值�
 
 1. **单一最新基准原则**：多端或多库项目只收录业务认定的唯一最新基准库（如跨端项目以最终基准端组件库为准），严禁混收旧库与待淘汰老封装；废弃组件通过 `removeComponentIds` 显式下架。
 2. **真实源码直连与零污染**：本机源码目录通过 `localMount.repoPath` 写入 `profileDir`（L0），共享索引存于 `~/.miyoo/component-libraries/`（L2），绝不往组件库仓库写入任何未跟踪配置文件，也绝不把宿主机绝对路径写入项目 Git 快照 `canvas/component-library.json`。
-3. **面向场景组织内容**：每个组件必须写清一句话 `summary`、适用场景 `whenToUse` 与不适用/避坑 `whenNotToUse`；有独立演示页 URL 填 `previewUrl`，有样图存入项目 `canvas/assets/components/` 并填入相对路径。
+3. **面向场景组织内容**：`source.name` 精炼简短；每个组件必须写清一句话 `summary`、适用场景 `whenToUse` 与不适用 `whenNotToUse`（每条 ≤ 20 字、段尾不加句号、不写空泛套话）；有独立演示页 URL 填 `previewUrl`，有样图存入项目 `canvas/assets/components/` 并填入相对路径。
 4. **双向迭代闭环**：查选型时先调 `miyoo_get_component_library`（默认返回紧凑目录摘要，避免大库爆上下文；传 `componentIds` 可拉取完整 `props`/`usageExample`/`rules` 及实时 `docContent`）再作答，并通过 `miyoo_upsert_component_library({ recommend })` 广播内存瞬态推荐（TTL 30 分钟，零写盘）；发现组件缺能力或需沉淀新组件时，直接修改 `repoPath` 内组件源码与文档，完成后调用 `miyoo_upsert_component_library` 刷新索引。

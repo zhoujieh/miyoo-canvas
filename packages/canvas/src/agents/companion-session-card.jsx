@@ -14,11 +14,14 @@ import { companionStreamStore, useCompanionStreamStore } from './companion-strea
 import { formatUserBubbleText, normalizeDirectErrorCopy } from './direct-error-copy.mjs';
 import {
   TERMINAL_TURN_STATUSES,
+  computeScrollTopForTarget,
   createSessionCardUiState,
+  getFocusScrollKindRank,
   groupItemsByTurnId,
   reduceSessionCardUi,
   resolveCardStyleContext,
   resolveCardVisibleAsks,
+  resolveCompanionFocusScrollTarget,
   resolveFallbackFocusItems,
   resolveTurnPresentation,
 } from './companion-session-card-model.mjs';
@@ -31,6 +34,44 @@ export { formatUserBubbleText, normalizeDirectErrorCopy, resolveTurnPresentation
 const EMPTY = /** @type {readonly any[]} */ (Object.freeze([]));
 const COMPOSER_MAX_HEIGHT = 120;
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+
+/** @param {any} params */
+function useSessionCardFocusScroll({ layoutRef, settledScrollKindRef, prevFocusKeyRef, sceneId, focusTurnId, focusItemIds, focusKey, turnsLength, changeItemsLength }) {
+  useIsomorphicLayoutEffect(() => { settledScrollKindRef.current = null; }, [sceneId, settledScrollKindRef]);
+  useIsomorphicLayoutEffect(() => {
+    const container = layoutRef.current;
+    if (!container) return;
+    const hasFocusTarget = Boolean(focusTurnId || focusItemIds.length > 0);
+    if (focusKey !== prevFocusKeyRef.current) {
+      prevFocusKeyRef.current = focusKey;
+      if (hasFocusTarget || settledScrollKindRef.current === null) settledScrollKindRef.current = null;
+    }
+    if (hasFocusTarget) {
+      const matched = resolveCompanionFocusScrollTarget(container, { focusTurnId, focusItemIds });
+      if (!matched) return;
+      if (settledScrollKindRef.current !== null && getFocusScrollKindRank(matched.kind) <= getFocusScrollKindRank(settledScrollKindRef.current)) return;
+      container.scrollTop = computeScrollTopForTarget(container, matched.element);
+      settledScrollKindRef.current = matched.kind;
+      return;
+    }
+    if (settledScrollKindRef.current !== null || turnsLength === 0) return;
+    container.scrollTop = container.scrollHeight;
+    settledScrollKindRef.current = 'bottom';
+  }, [layoutRef, settledScrollKindRef, prevFocusKeyRef, sceneId, focusTurnId, focusItemIds, focusKey, turnsLength, changeItemsLength]);
+
+  useEffect(() => {
+    if ((!focusTurnId && !focusItemIds.length) || typeof requestAnimationFrame !== 'function') return undefined;
+    const rafId = requestAnimationFrame(() => {
+      const container = layoutRef.current;
+      if (!container) return;
+      const matched = resolveCompanionFocusScrollTarget(container, { focusTurnId, focusItemIds });
+      if (!matched) return;
+      container.scrollTop = computeScrollTopForTarget(container, matched.element);
+      settledScrollKindRef.current = matched.kind;
+    });
+    return () => { cancelAnimationFrame(rafId); };
+  }, [layoutRef, settledScrollKindRef, sceneId, focusTurnId, focusItemIds, focusKey, turnsLength, changeItemsLength]);
+}
 
 /**
  * 随行 AI 阶段 ③ 完整会话卡（严格对齐 `@astryxdesign/core/Chat` 官方组件规范）。
@@ -100,8 +141,8 @@ export function CompanionSessionCard(/** @type {any} */ {
   const layoutRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const inputRef = useRef(/** @type {HTMLTextAreaElement | null} */ (null));
   const composerShellRef = useRef(/** @type {HTMLDivElement | null} */ (null));
-  const initialScrollSettledRef = useRef(false);
-  const prevFocusTurnIdRef = useRef(focusTurnId);
+  const settledScrollKindRef = useRef(/** @type {'bottom' | 'turn' | 'change-row' | 'verify-row' | null} */ (null));
+  const prevFocusKeyRef = useRef('');
   const prevFollowUpKeyRef = useRef(initialFollowUpKey);
   const lastVoiceNonceRef = useRef(0);
 
@@ -176,31 +217,17 @@ export function CompanionSessionCard(/** @type {any} */ {
     });
   }, [ui.inputFocused, hasFollowUpText, ui.composing, anyMenuOpen, hasPendingAsk, onDirtyChange]);
 
-  useIsomorphicLayoutEffect(() => { initialScrollSettledRef.current = false; }, [sceneId]);
-  useIsomorphicLayoutEffect(() => {
-    const container = layoutRef.current;
-    if (!container) return;
-    if (!initialScrollSettledRef.current) {
-      if (turns.length === 0) return;
-      if (focusTurnId && typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
-        const target = /** @type {HTMLElement | null} */ (container.querySelector(`#turn-${CSS.escape(focusTurnId)}`));
-        if (target) {
-          container.scrollTop = Math.max(0, target.offsetTop - Math.max(0, (container.clientHeight - target.offsetHeight) / 2));
-          initialScrollSettledRef.current = true;
-          prevFocusTurnIdRef.current = focusTurnId;
-          return;
-        }
-      }
-      container.scrollTop = container.scrollHeight;
-      initialScrollSettledRef.current = true;
-      prevFocusTurnIdRef.current = focusTurnId;
-      return;
-    }
-    if (focusTurnId && focusTurnId !== prevFocusTurnIdRef.current && typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
-      prevFocusTurnIdRef.current = focusTurnId;
-      container.querySelector(`#turn-${CSS.escape(focusTurnId)}`)?.scrollIntoView?.({ block: 'center', behavior: 'auto' });
-    }
-  }, [sceneId, focusTurnId, turns.length]);
+  const focusItemIds = useMemo(
+    () => (Array.isArray(focusItems) ? focusItems.map((/** @type {any} */ item) => item?.id).filter(Boolean) : EMPTY),
+    [focusItems],
+  );
+  const focusItemIdsKey = focusItemIds.join('\0');
+  const focusKey = `${focusTurnId || ''}\n${focusItemIdsKey}`;
+
+  useSessionCardFocusScroll({
+    layoutRef, settledScrollKindRef, prevFocusKeyRef, sceneId, focusTurnId,
+    focusItemIds, focusKey, turnsLength: turns.length, changeItemsLength: changeItems.length,
+  });
 
   const itemsByTurnId = useMemo(() => groupItemsByTurnId(changeItems, ui.verifiedItemIds), [changeItems, ui.verifiedItemIds]);
   const fallbackFocusItems = useMemo(() => resolveFallbackFocusItems(focusItems, focusTurnId, turns, ui.verifiedItemIds), [focusItems, focusTurnId, turns, ui.verifiedItemIds]);
@@ -213,7 +240,7 @@ export function CompanionSessionCard(/** @type {any} */ {
   const displayFollowUpText = voiceField.displayText;
   const effectiveToggleVoice = onToggleVoice ?? (voice ? voiceField.toggleVoice : null);
   const hasVoiceTrigger = Boolean(voiceVisible && effectiveToggleVoice && (isInlineVoice || voiceField.voicePhase !== 'recording'));
-  useComposerMultiline({ inputRef, text: displayFollowUpText, singleLineBudgetPx: hasVoiceTrigger ? 256 : 288, singleLineHeight: CAPSULE_SINGLE_LINE_HEIGHT, maxHeight: COMPOSER_MAX_HEIGHT, resetKey: initialFollowUpKey });
+  useComposerMultiline({ inputRef, text: displayFollowUpText, singleLineBudgetPx: hasVoiceTrigger ? 256 : 288, singleLineHeight: CAPSULE_SINGLE_LINE_HEIGHT, maxHeight: COMPOSER_MAX_HEIGHT, alwaysMultiline: true, resetKey: initialFollowUpKey });
 
   const hasPendingStyles = Array.isArray(pendingStyleItemIds) && pendingStyleItemIds.length > 0;
   const isBotControlled = selectedBot !== undefined;

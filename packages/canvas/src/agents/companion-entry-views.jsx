@@ -14,7 +14,23 @@ import { SLASH_ITEM_KINDS } from './slash-command-model.mjs';
 import { CompanionPillButton } from './use-companion-pill-interaction';
 import { COMPANION_STATES, isCompanionDirtyLocked, isCompanionPointerInside, shouldPromptAgentPickOnSubmit } from './companion-entry-model.mjs';
 /** @type {import('react').ComponentType<any> | null} */ let resolvedSessionCard = null;
-export const preloadCompanionSessionCard = () => import('./companion-session-card').then(m => { resolvedSessionCard = m.CompanionSessionCard; return { default: m.CompanionSessionCard }; });
+/** @type {Promise<{ default: import('react').ComponentType<any> }> | null} */ let sessionCardPreloadPromise = null;
+export const isCompanionSessionCardLoaded = () => Boolean(resolvedSessionCard);
+export const preloadCompanionSessionCard = () => {
+  if (resolvedSessionCard) return Promise.resolve({ default: resolvedSessionCard });
+  if (!sessionCardPreloadPromise) {
+    sessionCardPreloadPromise = import('./companion-session-card')
+      .then((m) => {
+        resolvedSessionCard = m.CompanionSessionCard;
+        return { default: m.CompanionSessionCard };
+      })
+      .catch((err) => {
+        sessionCardPreloadPromise = null;
+        throw err;
+      });
+  }
+  return sessionCardPreloadPromise;
+};
 const LazyCompanionSessionCard = /** @type {import('react').ComponentType<any>} */ (lazy(preloadCompanionSessionCard));
 const EMPTY = /** @type {readonly any[]} */ (Object.freeze([]));
 const ICON_MORPH_SPRING = { type: /** @type {const} */ ('spring'), stiffness: 460, damping: 28, mass: 0.65 };
@@ -46,7 +62,7 @@ export function useCompanionOutsideDismiss(/** @type {any} */ {
         target.closest('[data-draft-pin], [data-testid="inline-parked-pin"], [data-testid="free-canvas-parked-pin"]')
         || (target.closest('.canvas-plane[data-mode="comment"]') && !target.closest('[data-canvas-controls]'))
       )) return;
-      dismissRef.current?.({ hideCompletely: !isPinPopover, fromOutside: !isPinPopover });
+      dismissRef.current?.({ hideCompletely: true, forceHideAll: true, fromOutside: true });
     };
     const onKeyDown = (/** @type {KeyboardEvent} */ event) => {
       if (event.defaultPrevented || !(listenPin || listenExpanded) || submenuOpenRef.current || slashOpenRef.current || isImeComposingKeyEvent(event)) return;
@@ -526,51 +542,38 @@ export function useCompanionSurfaceActions(/** @type {any} */ {
 
   const handleDismiss = useCallback((opts = /** @type {any} */ (null)) => {
     if (isCommentDraft) onDismissCommentDraft?.(ui.text);
-    if (isParkedPinDraft && state.anchor?.draftId && !String(isCard ? latestFreeDraftTextRef.current : ui.text).trim() && !hasPendingStylesToSend) {
-      void onDeleteDraftPin?.({ anchor: state.anchor, pinId: state.focusPinId, autoReclaimEmpty: true });
-    }
+    if (isParkedPinDraft && state.anchor?.draftId && !String(isCard ? latestFreeDraftTextRef.current : ui.text).trim() && !hasPendingStylesToSend) void onDeleteDraftPin?.({ anchor: state.anchor, pinId: state.focusPinId, autoReclaimEmpty: true });
     const hideSceneEntry = Boolean(isSceneEntryAnchor && state.anchor?.preferSceneNavDock);
     if (hideSceneEntry) onDismissSceneEntry?.();
     if (isExpandIntent) onDismissExpandIntent?.();
-    if (opts?.fromOutside && !isPinPopover && !isCommentDraft) onOutsideDismiss?.();
+    if (opts?.fromOutside && !isCommentDraft) onOutsideDismiss?.();
     submenuOpenRef.current = false; slashOpenRef.current = false;
     dispatchUi({ type: 'RESET_ON_DISMISS' });
-    dispatch({ type: 'DISMISS', hideCompletely: Boolean(opts?.hideCompletely || isCommentDraft || hideSceneEntry || isExpandIntent) });
-  }, [isCommentDraft, isExpandIntent, isParkedPinDraft, isPinPopover, isCard, state.anchor, state.focusPinId, hasPendingStylesToSend, isSceneEntryAnchor, onDismissCommentDraft, onDeleteDraftPin, onDismissSceneEntry, onDismissExpandIntent, onOutsideDismiss, ui.text, dispatch, dispatchUi, submenuOpenRef, slashOpenRef, latestFreeDraftTextRef]);
+    dispatch({ type: 'DISMISS', hideCompletely: Boolean(opts?.hideCompletely || isCommentDraft || hideSceneEntry || isExpandIntent), forceHideAll: Boolean(opts?.forceHideAll) });
+  }, [isCommentDraft, isExpandIntent, isParkedPinDraft, isCard, state.anchor, state.focusPinId, hasPendingStylesToSend, isSceneEntryAnchor, onDismissCommentDraft, onDeleteDraftPin, onDismissSceneEntry, onDismissExpandIntent, onOutsideDismiss, ui.text, dispatch, dispatchUi, submenuOpenRef, slashOpenRef, latestFreeDraftTextRef]);
 
   const hasParkedDraftContent = Boolean(String(isCard ? (latestFreeDraftTextRef.current || state.anchor?.draftText || '') : ui.text).trim());
   const canDeleteCurrentDraft = Boolean(onDeleteDraftPin && isPinAnchor && (isParkedPinDraft ? hasParkedDraftContent : (state.anchor?.isUnsentDraft || (focusPin?.lifecycle === PIN_LIFECYCLES.DRAFT && !focusPin?.hasDeliveryError))));
-  const handleDeleteDraft = canDeleteCurrentDraft ? async () => {
+  const runPinResetAction = (/** @type {() => Promise<any>} */ runner, { clearText = false } = {}) => async () => {
     if (ui.submitting) return false;
     dispatchUi({ type: 'SET_FIELD', key: 'submitting', value: true });
     try {
-      const ok = await onDeleteDraftPin({ anchor: state.anchor, pinId: state.focusPinId ?? null });
-      if (ok !== false) { latestFreeDraftTextRef.current = ''; submenuOpenRef.current = false; dispatchUi({ type: 'RESET_ON_DISMISS' }); dispatch({ type: 'DISMISS', hideCompletely: !isPinPopover }); }
+      const ok = await runner();
+      if (ok !== false) { if (clearText) latestFreeDraftTextRef.current = ''; submenuOpenRef.current = false; dispatchUi({ type: 'RESET_ON_DISMISS' }); dispatch({ type: 'DISMISS', hideCompletely: !isPinPopover }); }
       return ok;
     } finally { dispatchUi({ type: 'SET_FIELD', key: 'submitting', value: false }); }
-  } : null;
-
-  const handleUndoStyles = onUndoPendingStyles && (hasPendingStylesToSend || state.styleSummary || state.styleDiffs?.length) ? async () => {
-    if (ui.submitting) return false;
-    dispatchUi({ type: 'SET_FIELD', key: 'submitting', value: true });
-    try {
-      const ok = await onUndoPendingStyles({ itemIds: state.pendingStyleItemIds ?? EMPTY, pinId: state.focusPinId ?? null, anchor: state.anchor });
-      if (ok !== false) { submenuOpenRef.current = false; dispatchUi({ type: 'RESET_ON_DISMISS' }); dispatch({ type: 'DISMISS', hideCompletely: !isPinPopover }); }
-      return ok;
-    } finally { dispatchUi({ type: 'SET_FIELD', key: 'submitting', value: false }); }
-  } : null;
-
+  };
+  const handleDeleteDraft = canDeleteCurrentDraft ? runPinResetAction(() => onDeleteDraftPin({ anchor: state.anchor, pinId: state.focusPinId ?? null }), { clearText: true }) : null;
+  const handleUndoStyles = onUndoPendingStyles && (hasPendingStylesToSend || state.styleSummary || state.styleDiffs?.length) ? runPinResetAction(() => onUndoPendingStyles({ itemIds: state.pendingStyleItemIds ?? EMPTY, pinId: state.focusPinId ?? null, anchor: state.anchor })) : null;
   const handleExpandToCard = isPinPopover ? () => {
     if (onExpandPinToSessionCard) { onExpandPinToSessionCard({ currentDraftText: ui.text, side: activeSide }); return; }
     dispatch({ type: 'OPEN_SESSION_CARD', anchor: isParkedPinDraft ? { ...state.anchor, draftText: ui.text } : state.anchor, pinId: state.focusPinId, turnId: state.focusTurnId, locked: true, side: activeSide });
   } : null;
 
   return {
-    handleToggleSkill, handleToggleMcp, handleAddCapabilityItem, handleSlashOpenChange,
-    handleAgentPickerOpenChange, handleAgentPickerViewChange, handleLaunchSelectionChange,
-    handleCardDirtyChange, handleTogglePromptVoice, handleSubmit,
-    handleCapsuleSelectBot, handleCapsuleSelectSession, handleCapsuleConfirmLaunch,
-    handleChangeComposerText, handleChangeCardFollowUpText, handleDismiss,
-    handleDeleteDraft, handleUndoStyles, handleExpandToCard,
+    handleToggleSkill, handleToggleMcp, handleAddCapabilityItem, handleSlashOpenChange, handleAgentPickerOpenChange,
+    handleAgentPickerViewChange, handleLaunchSelectionChange, handleCardDirtyChange, handleTogglePromptVoice, handleSubmit,
+    handleCapsuleSelectBot, handleCapsuleSelectSession, handleCapsuleConfirmLaunch, handleChangeComposerText,
+    handleChangeCardFollowUpText, handleDismiss, handleDeleteDraft, handleUndoStyles, handleExpandToCard,
   };
 }

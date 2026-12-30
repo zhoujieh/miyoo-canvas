@@ -6,12 +6,15 @@ import test from 'node:test';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_SERVER_PORT } from '@miyoo/server/project-location';
+import { RUNTIME_VERSION } from '@miyoo/server/version';
 import { ensureRuntimeDropped } from '../packages/plugin/src/runtime-dropper.mjs';
+import { compareSemver } from '../packages/plugin/src/update-helper.mjs';
 import {
   collectRunningProjects,
   defaultVerifyGitSource,
   formatSummary,
   parseCliArgs,
+  resolveLocalSyncVersion,
   runRuntimeSync,
 } from './runtime-sync.mjs';
 
@@ -228,7 +231,12 @@ test('runRuntimeSync 强制落盘并按主项目+已登记项目顺序平滑重�
   assert.equal(res.restarted, true);
   assert.deepEqual(res.verifiedStatus, { ok: true, pid: 2002, version: '0.15.0' });
   assert.deepEqual(calls.map(c => c.step), ['build', 'drop', 'stop', 'start', 'start']);
-  assert.deepEqual(calls[1].opts, { force: true, source: 'local-main', commit: 'cafebabe' });
+  assert.deepEqual(calls[1].opts, {
+    version: resolveLocalSyncVersion(RUNTIME_VERSION, 'cafebabe'),
+    force: true,
+    source: 'local-main',
+    commit: 'cafebabe',
+  });
   assert.equal(calls[3].slug, 'alpha');
   assert.equal(calls[3].serverScript, path.join('/tmp/fake-miyoo/runtime', 'server', 'server.mjs'));
   assert.equal(calls[3].canvasDist, path.join('/tmp/fake-miyoo/runtime', 'canvas-dist'));
@@ -391,4 +399,12 @@ test('#297 ensureRuntimeDropped 非 force 高版本防倒退、linked worktree �
     rmSync(tempHome, { recursive: true, force: true });
     rmSync(pluginDir, { recursive: true, force: true });
   }
+});
+
+test('resolveLocalSyncVersion 生成兼容旧插件防回滚且不阻挡未来正式版的 SemVer', () => {
+  const syncVer = resolveLocalSyncVersion('0.17.0', 'abc12345');
+  assert.equal(syncVer, '0.17.1-local.abc12345');
+  assert.ok(compareSemver(syncVer, '0.17.0') > 0);
+  assert.ok(compareSemver(syncVer, '0.17.1') < 0);
+  assert.ok(compareSemver(syncVer, '0.18.0') < 0);
 });

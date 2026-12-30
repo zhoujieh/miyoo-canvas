@@ -2,8 +2,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Center, LayoutPanel as RawLayoutPanel, Text as RawText } from './ui/controls';
 import { Canvas as RawCanvas } from './canvas/canvas';
-import { useBoardBridges } from './board/board-bridge';
-import { BACK_BOUNDARY_NOTICE } from './board/back-boundary.mjs';
+import { BACK_BOUNDARY_NOTICE, useBoardBridges } from './board/board-bridge';
 import { useBoardMoves, useCanvasData } from './canvas/canvas-data';
 import { useCanvasHistory } from './history/use-canvas-history';
 import { createBoardMoveCommand } from './history/canvas-commands.mjs';
@@ -24,6 +23,7 @@ import { consumeConnectProxyResume } from './board/direct-board-connect.mjs';
 import { useFloatingPanel } from './workspace/floating-panel.jsx';
 import { WorkspaceInspector } from './workspace/workspace-inspector';
 import { Scenes } from './workspace/scene-nav';
+import { formatProjectDisplayTitle } from './workspace/project-list-model.mjs';
 import { WorkspaceShell } from './workspace/workspace-shell';
 import { useWorkspaceExtensions } from './workspace/use-workspace-extensions';
 import { useWorkspaceLayout } from './workspace/use-workspace-layout';
@@ -91,7 +91,9 @@ function Workspace({
     canWriteAnnotation: capabilities.canWriteAnnotation,
     confirmed: hasConfirmedReviewerEntry(storage(), data.scope),
   }));
-  const title = data.view.title ?? 'MiYoo 画布';
+  const rawTitle = data.view.title ?? 'MiYoo 画布';
+  const iteration = typeof data.view.iteration === 'string' ? data.view.iteration.trim() : '';
+  const title = formatProjectDisplayTitle(rawTitle, iteration) || rawTitle;
   const [connectResume] = useState(() => consumeConnectProxyResume(sessionStorageSafe(), data.scope));
   const { browserStatus, clearBrowserStatus, showTransientStatus } = useWorkspaceTransientStatus();
 
@@ -104,10 +106,7 @@ function Workspace({
   const { rightPaneRegistry, addablePaneItems } = extensions;
   const canvasActive = true;
   const bridges = useBoardBridges({ isPublicReview });
-  useEffect(() => {
-    const off = bridges.onBackBoundary(() => showTransientStatus(BACK_BOUNDARY_NOTICE));
-    return () => { off?.(); };
-  }, [bridges, showTransientStatus]);
+  useEffect(() => { const off = bridges.onBackBoundary(() => showTransientStatus(BACK_BOUNDARY_NOTICE)); return () => { off?.(); }; }, [bridges, showTransientStatus]);
   const onActivateCanvas = useCallback(() => { commandBus.dispatch(WORKSPACE_COMMANDS.ACTIVATE_CANVAS); }, [commandBus]);
 
   const sceneNav = useSceneNavigation({ data, storage: storage(), connectResume, commandBus, onActivateCanvas });
@@ -384,7 +383,7 @@ function Workspace({
 
   return (
     <WorkspaceShell
-      title={title} projectIcon={data.projectIcon ?? null} layout={layout} drawerLayout={drawerLayout}
+      title={title} projectTitle={rawTitle} projectIteration={iteration} projectIcon={data.projectIcon ?? null} layout={layout} drawerLayout={drawerLayout}
       isPublicReview={isPublicReview} navigation={navigation} setNavigation={setNavigation}
       toggleScenePanel={toggleScenePanel}
       onCreateScene={capabilities.canEditCanvas ? sceneActions.createScene : null}

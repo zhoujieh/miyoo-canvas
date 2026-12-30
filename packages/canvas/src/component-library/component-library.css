@@ -15,7 +15,7 @@
 .comp-lib-pane {
   container-type: inline-size;
   container-name: comp-lib;
-  --comp-lib-pad-x: var(--spacing-xxl);
+  --comp-lib-pad-x: var(--side-pane-pad, 20px);
   display: flex;
   flex-direction: column;
   flex: 1 1 0;
@@ -26,42 +26,6 @@
   background: var(--workspace-canvas-background);
   color: var(--colors-text);
   overflow: hidden;
-}
-
-.comp-lib-header {
-  flex: none;
-  padding: var(--spacing-lg) var(--comp-lib-pad-x) var(--spacing-sm);
-  background: var(--workspace-canvas-background);
-}
-
-.comp-lib-header-inner {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-xs);
-  inline-size: 100%;
-  max-inline-size: 1160px;
-  margin-inline: auto;
-  min-inline-size: 0;
-}
-
-.comp-lib-header-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--spacing-md);
-  min-inline-size: 0;
-}
-
-.comp-lib-title {
-  margin: 0;
-  font: var(--typography-page-title);
-  letter-spacing: -0.02em;
-  color: var(--colors-text);
-  min-inline-size: 0;
-  flex: 1 1 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .comp-lib-meta {
@@ -84,7 +48,7 @@
   inline-size: 100%;
   max-inline-size: calc(1160px + 2 * var(--comp-lib-pad-x));
   margin-inline: auto;
-  padding: 0 var(--comp-lib-pad-x) var(--spacing-sm);
+  padding: var(--spacing-sm) var(--comp-lib-pad-x) 0;
 }
 
 .comp-lib-scroll {
@@ -95,11 +59,13 @@
   min-inline-size: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: var(--spacing-sm) var(--comp-lib-pad-x) calc(var(--pane-dock-height, 84px) + var(--spacing-lg));
+  padding: var(--side-pane-pad, 20px) var(--comp-lib-pad-x) calc(var(--pane-dock-height, 148px) + var(--side-pane-pad, 20px));
+  -webkit-mask-image: var(--review-scroll-mask);
+  mask-image: var(--review-scroll-mask);
 }
 
 .comp-lib-scroll--no-dock {
-  padding-block-end: var(--spacing-xxl);
+  padding-block-end: var(--side-pane-pad, 20px);
 }
 
 .comp-lib-stack {
@@ -120,12 +86,12 @@
   justify-content: center;
   flex: 1 1 0;
   min-block-size: 0;
-  padding: var(--spacing-xl) var(--comp-lib-pad-x) calc(var(--pane-dock-height, 84px) + var(--spacing-xxl) + var(--spacing-lg));
+  padding: var(--side-pane-pad, 20px) var(--comp-lib-pad-x) calc(var(--pane-dock-height, 148px) + var(--side-pane-pad, 20px));
   text-align: center;
 }
 
 .comp-lib-empty--no-dock {
-  padding-block-end: var(--spacing-xxl);
+  padding-block-end: var(--side-pane-pad, 20px);
 }
 
 .comp-lib-empty-stage {
@@ -420,13 +386,6 @@
   margin-inline: auto;
 }
 
-.comp-lib-detail-head {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-md);
-  min-inline-size: 0;
-}
-
 .comp-lib-detail-bar {
   display: flex;
   align-items: center;
@@ -439,91 +398,16 @@
   margin-inline-start: calc(-1 * (var(--spacing-sm) + var(--spacing-xxs)));
 }
 
-.comp-lib-detail-titles {
+.comp-lib-detail-actions {
   display: flex;
-  flex-direction: column;
+  align-items: center;
   gap: var(--spacing-xs);
-  min-inline-size: 0;
-}
-
-.comp-lib-detail-name {
-  margin: 0;
-  font: var(--typography-doc-h2);
-  color: var(--colors-text);
-  letter-spacing: -0.015em;
-}
-
-.comp-lib-detail-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--spacing-sm);
-  font: var(--typography-caption);
-  color: var(--colors-text-tertiary);
-}
-
-.comp-lib-source-code {
-  font: var(--typography-caption);
-  font-family: var(--typography-mono-family);
-  color: var(--colors-text-secondary);
-  background: var(--fill-hover);
-  padding: var(--spacing-xxs) var(--spacing-xs);
-  max-inline-size: 100%;
-  overflow-wrap: anywhere;
-}
-
-.comp-lib-detail-summary {
-  margin: var(--spacing-xxs) 0 0;
-  max-inline-size: 64ch;
-  font: var(--typography-body-sm);
-  color: var(--colors-text-secondary);
-  line-height: 1.55;
-}
-
-/* 一体化分体复制按钮（Split Button） */
-.comp-lib-copy-split {
-  display: inline-flex;
-  align-items: center;
-  gap: 0;
   flex: none;
-  position: relative;
-}
-
-.comp-lib-copy-split-main {
-  min-inline-size: 142px;
-}
-
-.comp-lib-copy-split-sep {
-  position: relative;
-  z-index: 1;
-  flex: none;
-  inline-size: 1px;
-  block-size: 14px;
-  margin-inline: -1px 0;
-  background: color-mix(in srgb, var(--colors-on-primary) 24%, transparent);
-  pointer-events: none;
 }
 
 /* Demo 预览框 */
 .comp-lib-preview {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-sm);
   padding: var(--spacing-md);
-  background: var(--fill-hover);
-}
-
-.comp-lib-preview-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--spacing-sm);
-}
-
-.comp-lib-section-label {
-  margin: 0;
-  font: var(--typography-section-title);
-  color: var(--colors-text);
 }
 
 .comp-lib-preview-notice {
@@ -617,139 +501,11 @@
   color: var(--colors-on-primary);
 }
 
-/* 适用 / 避坑双栏 */
-.comp-lib-decision-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--spacing-md);
-}
-
-.comp-lib-decision-box {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-sm);
-  padding: var(--spacing-md) var(--spacing-lg);
-  background: var(--fill-hover);
-  min-inline-size: 0;
-}
-
-.comp-lib-decision-list {
-  margin: 0;
-  padding-inline-start: var(--spacing-lg);
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-xs);
-  font: var(--typography-body-sm);
-  color: var(--colors-text-secondary);
-  line-height: 1.5;
-}
-
-.comp-lib-rule-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-sm);
-}
-
-.comp-lib-rule-item {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--spacing-sm);
-  font: var(--typography-body-sm);
-  color: var(--colors-text-secondary);
-  line-height: 1.5;
-}
-
-.comp-lib-rule-text {
-  min-inline-size: 0;
-  flex: 1 1 0;
-}
-
-/* 用法与 Props */
-.comp-lib-section {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-sm);
-  min-inline-size: 0;
-}
-
-.comp-lib-section-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--spacing-sm);
-}
-
-.comp-lib-props-wrap {
-  inline-size: 100%;
-  overflow-x: auto;
-  background: var(--fill-hover);
-}
-
-.comp-lib-props-table {
-  inline-size: 100%;
-  border-collapse: collapse;
-  background: transparent;
-  font: var(--typography-caption);
-}
-
-.comp-lib-props-table th,
-.comp-lib-props-table td {
-  padding: var(--spacing-sm) var(--spacing-md);
-  text-align: start;
-  vertical-align: top;
-  line-height: 1.5;
-}
-
-.comp-lib-props-table th {
-  color: var(--colors-text-tertiary);
-  font-weight: var(--font-weight-medium);
-  background: var(--fill-control);
-  white-space: nowrap;
-}
-
-.comp-lib-props-table td {
-  color: var(--colors-text-secondary);
-}
-
-.comp-lib-props-table tbody tr:nth-child(even) td {
-  background: color-mix(in srgb, var(--colors-text) 2.5%, transparent);
-}
-
-.comp-lib-props-name {
-  color: var(--colors-text);
-  font-weight: var(--font-weight-medium);
-  font-family: var(--typography-mono-family);
-  white-space: nowrap;
-}
-
-.comp-lib-props-code {
-  font-family: var(--typography-mono-family);
-  overflow-wrap: break-word;
-}
-
-.comp-lib-props-default {
-  font-family: var(--typography-mono-family);
-  white-space: nowrap;
-}
-
-.comp-lib-code-wrap {
-  inline-size: 100%;
-  min-inline-size: 0;
-  overflow: hidden;
-}
-
-.comp-lib-doc-box {
-  padding: var(--spacing-md) var(--spacing-lg);
-  background: var(--fill-hover);
-  color: var(--colors-text-secondary);
-  min-inline-size: 0;
+.comp-lib-doc-plain {
   overflow-wrap: anywhere;
 }
 
-.comp-lib-doc-box img[data-broken="true"] {
+.comp-lib-doc-plain img[data-broken="true"] {
   display: none;
 }
 
@@ -1011,16 +767,15 @@
 }
 
 @container comp-lib (max-width: 520px) {
-  .comp-lib-header,
-  .comp-lib-alert-bar,
-  .comp-lib-scroll,
-  .comp-lib-empty {
-    --comp-lib-pad-x: var(--spacing-lg);
-  }
-
-  .comp-lib-rec-list,
-  .comp-lib-decision-grid {
+  .comp-lib-rec-list {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container comp-lib (min-width: 640px) {
+  .comp-lib-decision-grid[data-decision-count="2"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
   }
 }
 
@@ -1059,14 +814,5 @@
 
   .comp-lib-grid[data-count="2"] {
     grid-template-columns: repeat(2, minmax(0, 440px));
-  }
-}
-
-@container comp-lib (min-width: 1280px) {
-  .comp-lib-header,
-  .comp-lib-alert-bar,
-  .comp-lib-scroll,
-  .comp-lib-empty {
-    --comp-lib-pad-x: calc(var(--spacing-xxl) + var(--spacing-md));
   }
 }

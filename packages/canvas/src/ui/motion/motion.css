@@ -222,6 +222,26 @@
 dialog.ui-drawer {
   --motion-from: translateY(8px);
 }
+dialog.ui-drawer.project-board-drawer {
+  --motion-from: translate3d(-100%, 0, 0);
+  --motion-to: translate3d(0, 0, 0);
+  --motion-origin: left center;
+  opacity: 1;
+  transform: var(--motion-from);
+  transition: transform var(--motion-base) var(--ease-in),
+    display var(--motion-base) allow-discrete, overlay var(--motion-base) allow-discrete;
+}
+dialog.ui-drawer.project-board-drawer[open] {
+  opacity: 1;
+  transform: var(--motion-to);
+  transition: transform var(--motion-slow) var(--ease-out);
+}
+@starting-style {
+  dialog.ui-drawer.project-board-drawer[open] {
+    opacity: 1;
+    transform: var(--motion-from);
+  }
+}
 dialog.ui-dialog.ui-shortcut-guide {
   --motion-from: translateY(20px) scale(.985);
   --motion-to: translateY(0) scale(1);
@@ -372,7 +392,9 @@ dialog.ui-dialog.ui-shortcut-guide[data-state="closing"]::backdrop {
   }
   dialog.ui-dialog.ui-shortcut-guide,
   dialog.ui-dialog.ui-shortcut-guide[data-state="open"],
-  dialog.ui-dialog.ui-shortcut-guide[data-state="closing"] {
+  dialog.ui-dialog.ui-shortcut-guide[data-state="closing"],
+  dialog.ui-drawer.project-board-drawer,
+  dialog.ui-drawer.project-board-drawer[open] {
     --motion-from: none;
     --motion-to: none;
     transform: none;
@@ -810,8 +832,14 @@ dialog:is(.ui-dialog, .ui-drawer):not([open])::backdrop {
   transition: background var(--motion-fast-duration, 120ms) var(--ease-out, ease-out),
     color var(--motion-fast-duration, 120ms) var(--ease-out, ease-out);
 }
-.req-board-ref-row {
-  transition: background var(--motion-fast) var(--ease-out);
+.req-board-ref-row,
+.req-board-linked-item {
+  transition: background-color var(--motion-fast-duration, var(--motion-fast)) var(--ease-out);
+}
+.req-board-locate-btn,
+.req-board-linked-title,
+.req-board-ref-arrow {
+  transition: color var(--motion-fast-duration, var(--motion-fast)) var(--ease-out);
 }
 @keyframes ui-loading-overlay-spin {
   from { transform: rotate(0deg); }

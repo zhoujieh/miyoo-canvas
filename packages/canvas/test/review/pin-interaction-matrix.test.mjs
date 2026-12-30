@@ -598,6 +598,8 @@ test('[业务] #130Z 返修回归：FREE_CANVAS_PARKED 展开抑制、发送后�
               export const MiyooAvatar = props => ({ type: 'span', props }); export const AVATAR_LOOK_RADIUS_PX = 3;
               export const computeAvatarLookOffset = () => ({ x: 0, y: 0 });
               export const COMPANION_PANEL_RADIUS = 22;
+              export const useUiFontScale = () => 1;
+              export const resolveCompanionSurfaceRadius = ({ isComposer, multiline, hasContextBar, measuredHeight, fontScale = 1 } = {}) => (!isComposer || multiline || hasContextBar ? 22 : Math.max(22, Math.ceil((measuredHeight ?? Math.round(48 * fontScale)) / 2)));
               export const PinMorphSurface = props => ({ type: 'PinMorphSurface', props });
               export const renderPinMorphSurface = props => ({ type: 'div', props });
               export const useMeasuredMorphHeight = () => null;
@@ -784,6 +786,11 @@ test('[业务] #130Z 返修回归：FREE_CANVAS_PARKED 展开抑制、发送后�
     pointerDownHandler({ target: { closest: () => null } });
     assert.equal(dismissCalls.length, 1);
     assert.equal(dismissCalls[0].type, 'DISMISS');
+    assert.equal(dismissCalls[0].hideCompletely, true, '点击外部收起头像钉浮层应完全隐藏');
+    assert.equal(dismissCalls[0].forceHideAll, true, '点击外部收起头像钉浮层应强制透传 forceHideAll');
+    const dismissedState = reduceCompanionEntry(entryState, dismissCalls[0]);
+    assert.equal(dismissedState.phase, COMPANION_STATES.HIDDEN);
+    assert.equal(dismissedState.anchor, null);
   } finally {
     cleanupEffects();
     if (prevWin === undefined) delete globalThis.window; else globalThis.window = prevWin;

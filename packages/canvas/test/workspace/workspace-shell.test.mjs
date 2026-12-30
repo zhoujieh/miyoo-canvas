@@ -560,44 +560,44 @@ test('左侧栏项目图标：展开态与 48px 窄条态均渲染真实图片�
     jsx: 'automatic',
   });
 
-  // 1) 展开态传入 url 项目图标：统一 24×24 圆角图（带 referrerPolicy="no-referrer"），外层为返回全部项目的链接
+  // 1) 展开态传入 url 项目图标：整块图标+文字作为打开看板按钮，名称在上、迭代号在下（无迭代号仅单行）
   const expandedWithUrl = renderToStaticMarkup(React.createElement(WorkspaceLeftNav, {
-    title: '微购相册',
+    title: '分享相册海报优化',
+    iteration: 'shop265',
     projectIcon: { kind: 'url', url: 'https://example.com/logo.png', source: 'orca' },
     collapsed: false,
   }));
   assert.match(expandedWithUrl, /data-testid="left-nav-header"/);
-  assert.match(expandedWithUrl, /<a[^>]*href="\/"[^>]*class="workspace-left-project-anchor"[^>]*data-testid="left-nav-project-home-link"/);
-  assert.match(expandedWithUrl, /class="workspace-left-project-anchor"/);
+  assert.match(expandedWithUrl, /<button[^>]*type="button"[^>]*class="workspace-left-project-trigger"[^>]*data-testid="left-nav-project-home-link"[^>]*aria-label="打开我的项目看板"[^>]*aria-haspopup="dialog"[^>]*aria-expanded="false"/);
   assert.match(expandedWithUrl, /data-testid="left-nav-project-icon"/);
   assert.match(expandedWithUrl, /src="https:\/\/example\.com\/logo\.png"/);
   assert.match(expandedWithUrl, /referrerPolicy="no-referrer"/i);
   assert.doesNotMatch(expandedWithUrl, /data-testid="left-nav-project-badge"/);
-  assert.match(expandedWithUrl, /class="workspace-left-header-title"[^>]*>微购相册<\/span>/);
+  assert.match(expandedWithUrl, /class="workspace-left-header-title"[^>]*>分享相册海报优化<\/span><span class="workspace-left-header-iteration"[^>]*>shop265<\/span>/);
 
-  // 2) 48px 窄条收起态复用同一顶部结构与同一 24×24 头像链接节点，仅标记 data-collapsed 并折叠标题
+  // 2) 48px 窄条收起态复用同一顶部结构与整行按钮，仅标记 data-collapsed 并折叠文字区
   const railWithAsset = renderToStaticMarkup(React.createElement(WorkspaceLeftNav, {
     title: '微购相册',
     projectIcon: { kind: 'asset', url: '/shop/api/project-icon', source: 'canvas-asset' },
     collapsed: true,
   }));
   assert.match(railWithAsset, /class="workspace-left-header"[^>]*data-collapsed="true"/);
-  assert.match(railWithAsset, /<a[^>]*href="\/"[^>]*class="workspace-left-project-anchor"[^>]*data-testid="left-nav-project-home-link"/);
-  assert.match(railWithAsset, /class="workspace-left-project-anchor"/);
+  assert.match(railWithAsset, /<button[^>]*type="button"[^>]*class="workspace-left-project-trigger"[^>]*data-collapsed="true"[^>]*data-testid="left-nav-project-home-link"[^>]*aria-label="打开我的项目看板"[^>]*aria-haspopup="dialog"[^>]*aria-expanded="false"/);
   assert.match(railWithAsset, /data-testid="left-nav-project-icon"/);
   assert.doesNotMatch(railWithAsset, /workspace-left-header--rail/);
   assert.doesNotMatch(railWithAsset, /workspace-left-project-icon--rail/);
   assert.match(railWithAsset, /src="\/shop\/api\/project-icon"/);
-  assert.match(railWithAsset, /class="workspace-left-header-title"[^>]*aria-hidden="true"[^>]*>微购相册<\/span>/);
+  assert.match(railWithAsset, /class="workspace-left-header-titles"[^>]*aria-hidden="true"/);
+  assert.doesNotMatch(railWithAsset, /workspace-left-header-iteration/);
 
-  // 2b) 公网评审模式保持静态不可点 span，严禁渲染 href="/" 或 home link
+  // 2b) 公网评审模式保持静态不可点 div，严禁渲染 href="/" 或 home link
   const publicReviewMarkup = renderToStaticMarkup(React.createElement(WorkspaceLeftNav, {
     title: '微购相册',
     projectIcon: { kind: 'url', url: 'https://example.com/logo.png', source: 'orca' },
     collapsed: false,
     isPublicReview: true,
   }));
-  assert.match(publicReviewMarkup, /<span[^>]*class="workspace-left-project-anchor"[^>]*title="微购相册"[^>]*aria-label="微购相册"/);
+  assert.match(publicReviewMarkup, /<div[^>]*class="workspace-left-project-trigger"[^>]*title="微购相册"[^>]*aria-label="微购相册"/);
   assert.doesNotMatch(publicReviewMarkup, /href="\/"/);
   assert.doesNotMatch(publicReviewMarkup, /data-testid="left-nav-project-home-link"/);
 
@@ -661,11 +661,21 @@ test('左侧栏项目图标：展开态与 48px 窄条态均渲染真实图片�
     }
   }
 
-  // 6) 尺寸与样式规则断言：展开/收起统一 24×24px、无边框无线条、rounded-sm
+  // 6) 尺寸与样式规则断言：展开/收起统一 24×24px、无边框无线条、rounded-sm，外层槽位随字号与底部收起按钮同中轴居中
+  const projectSlot = distCssDeclarations('.workspace-left-project-slot');
+  assert.equal(projectSlot.get('display'), 'inline-flex');
+  assert.equal(projectSlot.get('align-items'), 'center');
+  assert.equal(projectSlot.get('justify-content'), 'center');
+  assert.equal(projectSlot.get('flex'), 'none');
+  assert.equal(
+    projectSlot.get('inline-size'),
+    'calc(48px * var(--ui-font-scale, 1) - 2 * var(--spacing-2, 8px))',
+  );
+  assert.equal(projectSlot.get('block-size'), '100%');
   const anchor = distCssDeclarations('.workspace-left-project-anchor');
   assert.equal(anchor.get('inline-size'), '24px');
   assert.equal(anchor.get('block-size'), '24px');
-  assert.equal(anchor.get('margin-inline-start'), '4px');
+  assert.equal(anchor.get('margin-inline-start'), undefined);
   const icon = distCssDeclarations('.workspace-left-project-icon');
   assert.equal(icon.get('inline-size'), '24px');
   assert.equal(icon.get('block-size'), '24px');

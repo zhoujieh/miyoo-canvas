@@ -1,33 +1,30 @@
 // @ts-check
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Divider as RawDivider,
   DropdownMenu as RawDropdownMenu,
-  IconButton as RawIconButton,
   SideNav as RawSideNav,
   SideNavCollapseButton as RawSideNavCollapseButton,
   SideNavItem as RawSideNavItem,
   SideNavSection as RawSideNavSection,
   Tooltip as RawTooltip,
-  canvasTheme,
 } from '../ui/controls';
 import { Glyph as RawGlyph, MorphGlyph as RawMorphGlyph } from '../ui/icons';
-import { OverlayPortal as RawOverlayPortal, PanelShell as RawPanelShell } from '../ui';
-import { Presence as RawPresence } from '../ui/motion';
-import { useEscapeDismiss } from '../ui/use-overlay-dismiss';
 import { LeftTopSlot } from './workspace-slots';
 import { ThemeToggle } from './theme-toggle';
-import { projectUrl } from '../canvas/project-path.mjs';
 import {
   LEFT_DEFAULT_WIDTH,
   LEFT_RAIL_WIDTH,
   normalizeLeftBaseWidth,
   resolveLeftBounds,
 } from './workspace-layout-model.mjs';
+import { CollapsedSceneRail, ProjectHeaderTrigger, ProjectIconBadge } from './workspace-left-nav-parts';
+
+/** @public */
+export { ProjectIconBadge };
 
 const Divider = /** @type {import('react').ComponentType<any>} */ (RawDivider);
 const DropdownMenu = /** @type {import('react').ComponentType<any>} */ (RawDropdownMenu);
-const IconButton = /** @type {import('react').ComponentType<any>} */ (RawIconButton);
 const SideNav = /** @type {import('react').ComponentType<any>} */ (RawSideNav);
 const SideNavCollapseButton = /** @type {import('react').ComponentType<any>} */ (RawSideNavCollapseButton);
 const SideNavItem = /** @type {import('react').ComponentType<any>} */ (RawSideNavItem);
@@ -35,9 +32,6 @@ const SideNavSection = /** @type {import('react').ComponentType<any>} */ (RawSid
 const Tooltip = /** @type {import('react').ComponentType<any>} */ (RawTooltip);
 const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
 const MorphGlyph = /** @type {import('react').ComponentType<any>} */ (RawMorphGlyph);
-const OverlayPortal = /** @type {import('react').ComponentType<any>} */ (RawOverlayPortal);
-const PanelShell = /** @type {import('react').ComponentType<any>} */ (RawPanelShell);
-const Presence = /** @type {import('react').ComponentType<any>} */ (RawPresence);
 
 /**
  * 构建左栏「+ 新建」统一菜单条目：上段为场景/分组创建，下段为右栏扩展面板类型（无下段时不加分割线）。
@@ -74,222 +68,34 @@ export function buildLeftNewMenuItems({
 }
 
 /**
- * 48px 窄条收起态的「场景」图标触发器与悬停悬浮场景菜单
- * @param {{ activeSceneTitle?: string, children: any }} props
+ * 左栏宽幅拖拽 Hook。
+ * @param {number} fontScale
+ * @param {((w: number) => void) | undefined} onWidthChange
  */
-function CollapsedSceneRail({ activeSceneTitle = '场景', children }) {
-  const [flyoutOpen, setFlyoutOpen] = useState(false);
-  const [flyoutPos, setFlyoutPos] = useState({ x: 56, y: 84 });
-  /** @type {import('react').MutableRefObject<HTMLDivElement | null>} */
-  const regionRef = useRef(null);
-  /** @type {import('react').MutableRefObject<HTMLElement | null>} */
-  const triggerRef = useRef(null);
-  /** @type {import('react').MutableRefObject<HTMLDivElement | null>} */
-  const flyoutRef = useRef(null);
-  /** @type {import('react').MutableRefObject<ReturnType<typeof setTimeout> | null>} */
-  const closeTimerRef = useRef(null);
-
-  const clearCloseTimer = useCallback(() => {
-    if (closeTimerRef.current != null) {
-      clearTimeout(closeTimerRef.current);
-      closeTimerRef.current = null;
-    }
-  }, []);
-
-  const syncFlyoutPos = useCallback(() => {
-    const triggerEl = triggerRef.current;
-    if (!triggerEl || typeof triggerEl.getBoundingClientRect !== 'function') return;
-    const rect = triggerEl.getBoundingClientRect();
-    const shellRect = triggerEl.closest?.('.workspace-left-shell')?.getBoundingClientRect?.();
-    const x = Math.round((shellRect ? shellRect.right : rect.right) + 8);
-    const y = Math.max(8, Math.round(rect.top - 4));
-    setFlyoutPos(prev => (prev.x === x && prev.y === y ? prev : { x, y }));
-  }, []);
-
-  const openFlyout = useCallback(() => {
-    clearCloseTimer();
-    syncFlyoutPos();
-    setFlyoutOpen(true);
-  }, [clearCloseTimer, syncFlyoutPos]);
-
-  const scheduleClose = useCallback(() => {
-    clearCloseTimer();
-    closeTimerRef.current = setTimeout(() => {
-      closeTimerRef.current = null;
-      setFlyoutOpen(false);
-    }, 150);
-  }, [clearCloseTimer]);
-
-  useEffect(() => () => clearCloseTimer(), [clearCloseTimer]);
-
+function useLeftNavResize(fontScale, onWidthChange) {
+  const [resizing, setResizing] = useState(false);
+  /** @type {import('react').MutableRefObject<{ startX: number, startWidth: number } | null>} */
+  const dragRef = useRef(null);
   useEffect(() => {
-    if (!flyoutOpen || typeof window === 'undefined') return undefined;
-    const onResize = () => syncFlyoutPos();
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, [flyoutOpen, syncFlyoutPos]);
-
-  useEscapeDismiss(/** @type {any} */ ({
-    active: flyoutOpen,
-    capture: true,
-    shouldIgnore: (/** @type {KeyboardEvent} */ event) => Boolean(event.defaultPrevented || document.querySelector('dialog[open], [popover]:popover-open')),
-    onEscape: (/** @type {KeyboardEvent} */ event) => {
-      event.preventDefault();
-      clearCloseTimer();
-      setFlyoutOpen(false);
-      triggerRef.current?.focus?.();
-    },
-  }));
-
-  const handleBlur = useCallback((/** @type {any} */ event) => {
-    const next = event.relatedTarget;
-    if (regionRef.current?.contains?.(next) || flyoutRef.current?.contains?.(next)) return;
-    clearCloseTimer();
-    setFlyoutOpen(false);
-  }, [clearCloseTimer]);
-
-  const flyoutNode = (
-    <Presence
-      show={flyoutOpen}
-      as="div"
-      motion="menu-end"
-      ref={flyoutRef}
-      id="workspace-rail-scenes-flyout"
-      className="workspace-rail-scenes-flyout"
-      data-testid="rail-scenes-flyout"
-      role="region"
-      aria-label="场景菜单"
-      style={/** @type {import('react').CSSProperties} */ ({ '--rail-flyout-x': `${flyoutPos.x}px`, '--rail-flyout-y': `${flyoutPos.y}px` })}
-      onPointerEnter={clearCloseTimer}
-      onPointerLeave={(/** @type {any} */ event) => {
-        if (event.pointerType === 'mouse') scheduleClose();
-      }}
-      onBlur={handleBlur}
-      onClick={(/** @type {any} */ event) => {
-        if (/** @type {Element | null} */ (event.target)?.closest?.('.bm-item')) {
-          clearCloseTimer();
-          setFlyoutOpen(false);
-        }
-      }}
-    >
-      <PanelShell className="workspace-rail-scenes-surface">
-        {children}
-      </PanelShell>
-    </Presence>
-  );
-
-  const triggerButton = (
-    <IconButton
-      ref={triggerRef}
-      size="sm"
-      variant="ghost"
-      className="workspace-rail-scene-trigger"
-      data-testid="rail-scenes-trigger"
-      label="场景列表"
-      aria-expanded={flyoutOpen}
-      aria-controls="workspace-rail-scenes-flyout"
-      icon={<Glyph name="Layers" size={16} />}
-      onPointerEnter={(/** @type {any} */ event) => {
-        if (event.pointerType === 'mouse' && event.buttons === 0) openFlyout();
-      }}
-      onFocus={openFlyout}
-      onClick={() => {
-        clearCloseTimer();
-        if (flyoutOpen) {
-          setFlyoutOpen(false);
-        } else {
-          syncFlyoutPos();
-          setFlyoutOpen(true);
-        }
-      }}
-    />
-  );
-
-  return (
-    <div
-      ref={regionRef}
-      className="workspace-rail-scene-region"
-      onPointerLeave={event => {
-        if (event.pointerType === 'mouse') scheduleClose();
-      }}
-      onBlur={handleBlur}
-    >
-      {flyoutOpen ? triggerButton : (
-        <Tooltip content={`场景 · ${activeSceneTitle}`} placement="after" alignment="center" hasHoverIndication={false}>
-          {triggerButton}
-        </Tooltip>
-      )}
-      <OverlayPortal theme={canvasTheme} disabled={typeof document === 'undefined'}>
-        {flyoutNode}
-      </OverlayPortal>
-    </div>
-  );
-}
-
-/**
- * 项目图标渲染：支持 url / asset / emoji，加载失败或无图标时自动回退干净的圆角首字徽标。
- * @param {{ title?: string, projectIcon?: any }} [props]
- */
-export function ProjectIconBadge({ title = '', projectIcon = null } = {}) {
-  const [failedSrc, setFailedSrc] = useState(/** @type {string | null} */ (null));
-  const rawSrc = (projectIcon?.kind === 'url' || projectIcon?.kind === 'asset')
-    ? (typeof projectIcon.url === 'string' && projectIcon.url.trim()
-      ? projectIcon.url.trim()
-      : (projectIcon.kind === 'asset' ? projectUrl('/api/project-icon') : null))
-    : null;
-  const showImage = Boolean(rawSrc && failedSrc !== rawSrc);
-
-  if (showImage) {
-    return (
-      <img
-        className="workspace-left-project-icon"
-        data-testid="left-nav-project-icon"
-        src={rawSrc}
-        alt=""
-        aria-hidden="true"
-        referrerPolicy="no-referrer"
-        decoding="async"
-        onError={() => setFailedSrc(rawSrc)}
-      />
-    );
-  }
-  if (projectIcon?.kind === 'emoji' && typeof projectIcon.value === 'string' && projectIcon.value.trim()) {
-    return (
-      <span
-        className="workspace-left-project-badge"
-        data-kind="emoji"
-        data-testid="left-nav-project-icon"
-        aria-hidden="true"
-      >
-        {projectIcon.value.trim()}
-      </span>
-    );
-  }
-  const initial = typeof title === 'string' && title.trim() ? title.trim().slice(0, 1) : '?';
-  return (
-    <span
-      className="workspace-left-project-badge"
-      data-kind="initial"
-      data-testid="left-nav-project-badge"
-      aria-hidden="true"
-    >
-      {initial}
-    </span>
-  );
-}
-
-/**
- * 左侧栏左上角项目图标锚点：本地可点回全部项目列表，公网评审保持静态不可点。
- * @param {{ title?: string, projectIcon?: any, collapsed?: boolean, isPublicReview?: boolean }} props
- */
-function ProjectAnchor({ title = '', projectIcon = null, collapsed = false, isPublicReview = false }) {
-  const badge = <ProjectIconBadge title={title} projectIcon={projectIcon} />;
-  if (isPublicReview) return <span className="workspace-left-project-anchor" title={title} aria-label={title}>{badge}</span>;
-  return (
-    <Tooltip content="全部项目" placement={collapsed ? 'after' : 'below'} alignment="start" hasHoverIndication={false}>
-      <a href="/" className="workspace-left-project-anchor" data-testid="left-nav-project-home-link" aria-label="返回全部项目列表">{badge}</a>
-    </Tooltip>
-  );
+    if (!resizing) return undefined;
+    /** @param {PointerEvent} event */
+    function onMove(event) {
+      if (!dragRef.current) return;
+      const bounds = resolveLeftBounds(fontScale);
+      const next = Math.max(bounds.minWidth, Math.min(bounds.maxWidth, Math.round(dragRef.current.startWidth + (event.clientX - dragRef.current.startX))));
+      onWidthChange?.(next);
+    }
+    function onUp() { dragRef.current = null; setResizing(false); }
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+  }, [resizing, fontScale, onWidthChange]);
+  return { resizing, setResizing, dragRef };
 }
 
 /**
@@ -298,6 +104,7 @@ function ProjectAnchor({ title = '', projectIcon = null, collapsed = false, isPu
  */
 export function WorkspaceLeftNav({
   title,
+  iteration = '',
   projectIcon = null,
   collapsed = false,
   width = LEFT_DEFAULT_WIDTH,
@@ -307,6 +114,8 @@ export function WorkspaceLeftNav({
   onWidthChange,
   onResetWidth = null,
   isPublicReview = false,
+  projectBoardOpen = false,
+  onOpenProjectBoard = null,
   onCreateScene = null,
   onCreateCategory = null,
   paneMenuItems = [],
@@ -317,39 +126,13 @@ export function WorkspaceLeftNav({
   activeSceneTitle = '场景',
   children,
 }) {
-  const [resizing, setResizing] = useState(false);
-  /** @type {import('react').MutableRefObject<{ startX: number, startWidth: number } | null>} */
-  const dragRef = useRef(null);
+  const { resizing, setResizing, dragRef } = useLeftNavResize(fontScale, onWidthChange);
   const effectiveBaseWidth = baseWidth ?? normalizeLeftBaseWidth(width, fontScale);
   const leftBounds = resolveLeftBounds(fontScale);
   const renderedWidth = collapsed ? leftBounds.railWidth : Math.round(effectiveBaseWidth * leftBounds.fontScale);
   const leftWidthCssVar = collapsed
     ? `calc(${LEFT_RAIL_WIDTH}px * var(--ui-font-scale, 1))`
     : `calc(${effectiveBaseWidth}px * var(--ui-font-scale, 1))`;
-
-  useEffect(() => {
-    if (!resizing) return undefined;
-    /** @param {PointerEvent} event */
-    function onMove(event) {
-      if (!dragRef.current) return;
-      const bounds = resolveLeftBounds(fontScale);
-      const delta = event.clientX - dragRef.current.startX;
-      const next = Math.max(bounds.minWidth, Math.min(bounds.maxWidth, Math.round(dragRef.current.startWidth + delta)));
-      onWidthChange?.(next);
-    }
-    function onUp() {
-      dragRef.current = null;
-      setResizing(false);
-    }
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
-    return () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
-    };
-  }, [resizing, fontScale, onWidthChange]);
 
   const newMenuItems = isPublicReview
     ? []
@@ -372,14 +155,15 @@ export function WorkspaceLeftNav({
       data-collapsed={collapsed ? 'true' : undefined}
       data-testid="left-nav-header"
     >
-      <ProjectAnchor title={title} projectIcon={projectIcon} collapsed={collapsed} isPublicReview={isPublicReview} />
-      <span
-        className="workspace-left-header-title"
+      <ProjectHeaderTrigger
         title={title}
-        aria-hidden={collapsed || undefined}
-      >
-        {title}
-      </span>
+        iteration={iteration}
+        projectIcon={projectIcon}
+        collapsed={collapsed}
+        isPublicReview={isPublicReview}
+        projectBoardOpen={projectBoardOpen}
+        onOpenProjectBoard={onOpenProjectBoard}
+      />
     </div>
   );
 

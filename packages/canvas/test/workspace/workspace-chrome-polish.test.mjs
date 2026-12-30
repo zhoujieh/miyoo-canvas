@@ -19,13 +19,20 @@ test('[业务] 右栏全屏隐藏态下 .canvas-scene-slot[inert] 不得将画�
 test('[业务] 左栏遵循 Astryx SideNav 原生 railMotion（无左栏宽度过渡）且整列图标锁死中轴线', () => {
   const distCss = loadDistCss();
   assert.doesNotMatch(distCss, /\.workspace-left-shell\{[^}]*transition:/);
+  assert.equal(distCssDeclarations('.workspace-left-shell').get('padding-block-start'), '8px');
   assert.doesNotMatch(distCss, /\.workspace-left-header-title\{[^}]*transition:/);
   assert.ok(distCssHasRule(/\.workspace-right-pane\b/, /transition:/));
 
+  const projectSlot = distCssDeclarations('.workspace-left-project-slot');
+  assert.equal(
+    projectSlot.get('inline-size'),
+    'calc(48px * var(--ui-font-scale, 1) - 2 * var(--spacing-2, 8px))',
+  );
+  assert.equal(projectSlot.get('justify-content'), 'center');
   const anchor = distCssDeclarations('.workspace-left-project-anchor');
   assert.equal(anchor.get('inline-size'), '24px');
   assert.equal(anchor.get('block-size'), '24px');
-  assert.equal(anchor.get('margin-inline-start'), '4px');
+  assert.equal(anchor.get('margin-inline-start'), undefined);
   assert.equal(distCssDeclarations('.workspace-left-top-slot').get('inline-size'), '100%');
   assert.equal(distCssDeclarations('.workspace-rail-scene-region').get('inline-size'), '100%');
   assert.equal(
@@ -169,4 +176,22 @@ test('[业务] 工作台左右侧边栏渲染 ChevronsLeft/ChevronsRight 极简�
     onOpen: () => {},
   }));
   assert.doesNotMatch(reqEntryHtml, /aria-current="page"|data-selected="true"/);
+});
+
+test('[业务] 全屏与右侧收起恢复入口具备柔和克制背景、主色图标与轻盈轮廓环', () => {
+  const restore = distCssDeclarations('.workspace-fullscreen-restore');
+  assert.equal(restore.get('opacity'), '1');
+
+  const btnBase = distCssDeclarations('.workspace-fullscreen-restore-btn.ui-glass');
+  assert.match(btnBase.get('color') ?? '', /color-mix\(in srgb,\s*var\(--colors-text\) 85%,\s*transparent\)/);
+  assert.equal(btnBase.get('background-color'), 'var(--restore-btn-surface)');
+  assert.equal(btnBase.get('inline-size'), 'var(--tool-button-size)');
+  assert.equal(btnBase.get('block-size'), 'var(--tool-button-size)');
+  assert.match(btnBase.get('box-shadow') ?? '', /color-mix\(in srgb,\s*var\(--colors-text\) 11%,\s*transparent\)/);
+
+  const distCss = loadDistCss();
+  assert.match(distCss, /:root\{[^}]*--restore-btn-surface:\s*rgb\(255 255 255 \/ 78%\)/);
+  assert.match(distCss, /:root\[data-theme="?dark"?\]\{[^}]*--restore-btn-surface:\s*color-mix\(in srgb,\s*var\(--colors-surface\) 91%,\s*var\(--colors-text\) 9%\)/);
+  assert.match(distCss, /\.workspace-right-restore-btn\.ui-glass/);
+  assert.match(distCss, /\.workspace-fullscreen-restore-btn\.ui-glass:not\(:disabled,\[aria-disabled="?true"?\]\):hover\{[^}]*box-shadow:[^}]*20%/);
 });

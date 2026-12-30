@@ -1,6 +1,7 @@
 // @ts-check
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { IconButton, Text } from '../ui/controls';
+import { useCapsuleAutoFocus, useCapsuleFrameTransition } from './companion-capsule-effects';
 import { ChatSendButton } from '../ui/rich-controls';
 import { CompanionInlineError } from './companion-inline-error';
 import { Glyph } from '../ui/icons';
@@ -39,8 +40,6 @@ export {
 };
 
 const ICON_MORPH_SPRING = { type: /** @type {const} */ ('spring'), stiffness: 460, damping: 28, mass: 0.65 };
-const BAR_REFLOW_SPRING = { type: /** @type {const} */ ('spring'), stiffness: 460, damping: 38, mass: 0.65 };
-const HEIGHT_EASE_TRANSITION = { duration: 0.18, ease: MOTION_EASE.out };
 
 /**
  * 决定 `/` 斜杠命令菜单的弹出方向：胶囊靠近视口顶部（top < 240px）时自动翻转向下展开，避免被顶边裁切。
@@ -139,14 +138,10 @@ export function CompanionCapsule(/** @type {any} */ {
     setInternalPickerView(nextView);
     onAgentPickerViewChange?.(nextView);
   };
-  const [frameHeight, setFrameHeight] = useState(/** @type {any} */ (null));
-  const [heightAnimating, setHeightAnimating] = useState(false);
   const [dismissedMorphSeq, setDismissedMorphSeq] = useState(-1);
 
   const capsuleRef = useRef(/** @type {any} */ (null));
-  const innerRef = useRef(/** @type {any} */ (null));
   const inputRef = useRef(/** @type {any} */ (null));
-  const frameHeightRef = useRef(/** @type {any} */ (null));
 
   const isSessionFollowUp = Boolean(pinContext && onExpandSession);
   const voiceField = resolveInlineVoiceFieldState({ voice, captureIdPrefix, text, legacyVoicePhase: promptVoicePhase });
@@ -165,7 +160,8 @@ export function CompanionCapsule(/** @type {any} */ {
   const autoMultiline = useComposerMultiline({
     inputRef, text: displayComposerText, singleLineBudgetPx,
     singleLineHeight: CAPSULE_SINGLE_LINE_HEIGHT, maxHeight: CAPSULE_MAX_HEIGHT,
-    resetKey: activeDraftId, onMultilineChange: alwaysMultiline ? null : onMultilineChange,
+    alwaysMultiline, resetKey: activeDraftId, reduced,
+    onMultilineChange: alwaysMultiline ? null : onMultilineChange,
   });
   const multiline = alwaysMultiline || autoMultiline;
 
@@ -178,40 +174,12 @@ export function CompanionCapsule(/** @type {any} */ {
   const visibleStyleDiffs = Array.isArray(styleDiffs) ? styleDiffs.slice(0, 2) : EMPTY;
   const hasStyleBar = Boolean(visibleStyleDiffs.length > 0 || styleSummary);
   const hasContextBar = Boolean(hasStyleBar || hasActiveTags || hasExpandContext);
-  const isSingleRowSteady = !multiline && !hasContextBar;
+
+  const frameRef = useCapsuleFrameTransition({ multiline, hasContextBar, reduced, activeDraftId, displayComposerText });
 
   const showPillGhost = Boolean(morphFromPill && !reduced && morphSeq > dismissedMorphSeq);
 
-  useLayoutEffect(() => {
-    const el = inputRef.current;
-    if (!el || !autoFocus || (promptVoicePhase === 'recording' && !isInlineVoice)) return;
-    if (typeof document !== 'undefined' && document.activeElement !== el) {
-      el.focus?.({ preventScroll: true });
-    }
-  }, [activeDraftId, autoFocus, promptVoicePhase, isInlineVoice]);
-
-  useLayoutEffect(() => {
-    const inner = innerRef.current;
-    if (!inner || reduced) {
-      frameHeightRef.current = null;
-      setFrameHeight(null);
-      setHeightAnimating(false);
-      return undefined;
-    }
-    const syncFrame = () => {
-      const nextH = Math.ceil(inner.offsetHeight || 0);
-      if (nextH > 0 && nextH !== frameHeightRef.current) {
-        if (frameHeightRef.current !== null) setHeightAnimating(true);
-        frameHeightRef.current = nextH;
-        setFrameHeight(nextH);
-      }
-    };
-    syncFrame();
-    if (typeof ResizeObserver !== 'function') return undefined;
-    const observer = new ResizeObserver(syncFrame);
-    observer.observe(inner);
-    return () => observer.disconnect();
-  }, [reduced, multiline, hasContextBar]);
+  useCapsuleAutoFocus({ inputRef, activeDraftId, autoFocus, promptVoicePhase, isInlineVoice });
 
   const slash = useSlashCommandTrigger({
     text,
@@ -259,10 +227,8 @@ export function CompanionCapsule(/** @type {any} */ {
       : `当前会话：${linkedAgent.displayName || linkedAgent.name || linkedAgent.brandLabel || 'AI'}`)
     : '选择会话与模型';
 
-  const layoutSpring = reduced
-    ? { duration: MOTION_DURATION.reduced }
-    : { layout: BAR_REFLOW_SPRING };
-  const layoutMode = reduced || (!multiline && !heightAnimating) ? undefined : 'position';
+  const layoutSpring = { duration: 0 };
+  const layoutMode = undefined;
 
   const triggerIconNode = (
     <span className="companion-trigger-morph-slot">
@@ -455,15 +421,8 @@ export function CompanionCapsule(/** @type {any} */ {
         />
       )}
 
-      <motion.div
-        className="companion-capsule-frame"
-        data-height-animating={heightAnimating ? 'true' : undefined}
-        initial={false}
-        animate={reduced ? undefined : (isSingleRowSteady && !heightAnimating ? { height: 'auto' } : (frameHeight ? { height: frameHeight } : undefined))}
-        transition={reduced ? { duration: 0 } : HEIGHT_EASE_TRANSITION}
-        onAnimationComplete={() => setHeightAnimating(false)}
-      >
-        <div ref={innerRef} className="companion-capsule-inner">
+      <div ref={frameRef} className="companion-capsule-frame">
+        <div className="companion-capsule-inner">
           <CompanionInlineError
             message={submitError}
             code={submitErrorCode}
@@ -577,7 +536,7 @@ export function CompanionCapsule(/** @type {any} */ {
             ),
           })}
         </div>
-      </motion.div>
+      </div>
     </motion.div>
   );
 }

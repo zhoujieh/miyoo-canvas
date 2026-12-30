@@ -30,6 +30,7 @@ import {
   verifySameOriginAndPageToken,
 } from './security-gateway.mjs';
 import { createProjectRequestHandler } from './server-project-routes.mjs';
+import { handlePatchProject } from './server-project-patch.mjs';
 import { acquireLock, createProjectRegistryManager, handleRegisterProject } from './server-registry.mjs';
 import { appendOpLog, closeAllLedgers, getOpLogSince, listOpLog } from './sqlite-ledger.mjs';
 import { buildProjectsListPayload, readJsonBodyLimited as readJsonBody } from './v14-routes.mjs';
@@ -449,6 +450,19 @@ export async function start(options = {}) {
           primaryMeta, projectsBySlug, syncRegistry, registerMeta, reconcileProject,
         });
       }
+      const projectItemMatch = /^\/api\/projects\/([^/]+)$/.exec(pathname);
+      if (projectItemMatch) {
+        return await handlePatchProject({
+          request, response, send, json, readJsonBody,
+          slug: projectItemMatch[1],
+          origin: boundNetwork.origin,
+          isPublicReview: network.isPublicReview,
+          capturedMiyooHome,
+          projectsBySlug,
+          syncRegistry,
+          listProjectsPayload,
+        });
+      }
 
       lastActivity = Date.now();
       if (pathname === '/') {
@@ -543,11 +557,32 @@ export async function start(options = {}) {
     for (const response of proxyResponses) response.destroy();
     wsRegistry.closeAll();
     for (const socket of upgrades) socket.destroy();
-    if (server.listening) {
-      server.closeIdleConnections?.();
-      await new Promise((resolve, reject) => server.close(error => (error ? reject(error) : resolve(undefined))));
+    try {
+      if (server.listening) {
+        server.closeIdleConnections?.();
+        let forceCloseTimer;
+        let timeoutTimer;
+        try {
+          await new Promise((resolve, reject) => {
+            server.close(error => (error ? reject(error) : resolve(undefined)));
+            forceCloseTimer = setTimeout(() => {
+              server.closeAllConnections?.();
+            }, 300);
+            forceCloseTimer.unref?.();
+            timeoutTimer = setTimeout(() => {
+              server.closeAllConnections?.();
+              resolve(undefined);
+            }, 1500);
+            timeoutTimer.unref?.();
+          });
+        } finally {
+          clearTimeout(forceCloseTimer);
+          clearTimeout(timeoutTimer);
+        }
+      }
+    } finally {
+      await release?.();
     }
-    await release?.();
   };
 
   try {

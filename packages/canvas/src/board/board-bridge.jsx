@@ -6,6 +6,7 @@ import { compileSafeAreaAdaptCss, resolveContainerClientType } from '@miyoo/sche
 import { measureViewport } from '../workspace/viewport-insets.mjs';
 import { emitBoardAuthRequired } from '../workspace/service-login-model.mjs';
 import { resumePage } from './route-recovery.mjs';
+export { BACK_BOUNDARY_NOTICE } from './back-boundary.mjs';
 import { shouldExpectAppContainer } from './container-handshake.mjs';
 import { connect, sanitizeCanvasZoomMessage } from './board-bridge-connect.mjs';
 import {

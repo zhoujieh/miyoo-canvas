@@ -117,7 +117,10 @@
   opacity: 1;
 }
 .companion-morph-surface[data-stage="pill"] {
+  inline-size: 44px;
+  block-size: 44px;
   min-block-size: 44px;
+  max-block-size: 44px;
 }
 .companion-morph-surface[data-stage="pill"][data-draggable="true"] {
   touch-action: none;
@@ -189,9 +192,6 @@
 .companion-capsule-frame {
   position: relative;
   inline-size: 100%;
-}
-.companion-capsule-frame[data-height-animating="true"] {
-  overflow: hidden;
 }
 .companion-capsule-inner {
   display: flex;
@@ -325,7 +325,7 @@
     "field field field"
     "leading . actions";
   align-items: center;
-  row-gap: var(--spacing-sm);
+  row-gap: var(--spacing-md);
 }
 .companion-composer-leading,
 .companion-capsule-leading {
@@ -472,6 +472,7 @@ html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
   box-sizing: border-box;
   inline-size: 100%;
   min-block-size: 20px;
+  min-block-size: 1lh;
   max-block-size: 140px;
   margin: 0;
   padding: 0 var(--spacing-xxs);

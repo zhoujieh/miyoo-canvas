@@ -1,16 +1,16 @@
 // @ts-check
 import React, { useState } from 'react';
-import { Badge as RawBadge, StatusDot as RawStatusDot } from '../ui/controls';
+import { StatusDot as RawStatusDot } from '../ui/controls';
+import { Glyph as RawGlyph } from '../ui/icons';
 import { AnimatePresence, MOTION_DURATION, MOTION_EASE, motion, useReducedMotion } from '../ui/motion';
 import {
-  REFERENCE_KIND_LABELS,
   groupTrackingByStatus,
   safeReferenceUrl,
   toDotVariant,
 } from './requirement-board-model.mjs';
 
-const Badge = /** @type {import('react').ComponentType<any>} */ (RawBadge);
 const StatusDot = /** @type {import('react').ComponentType<any>} */ (RawStatusDot);
+const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
 
 /** @param {{ item: any }} props */
 function TrackingItemRow({ item }) {
@@ -94,15 +94,13 @@ export function RequirementBoardTracking({ board, onOpenReference }) {
                   type="button"
                   className="req-board-ref-row"
                   data-testid={`req-ref-${ref.id}`}
+                  title={ref.safeUrl}
                   onClick={() => onOpenReference?.(ref.safeUrl, ref.title)}
                 >
-                  <div className="req-board-item-title-wrap">
-                    <span className="req-board-item-title req-board-ref-title">{ref.title}</span>
-                    {ref.kind && (
-                      <Badge variant="neutral" label={REFERENCE_KIND_LABELS[ref.kind] ?? ref.kind} />
-                    )}
-                  </div>
-                  <span className="req-board-ref-url">{ref.safeUrl}</span>
+                  <span className="req-board-item-title req-board-ref-title">{ref.title}</span>
+                  <span className="req-board-ref-arrow" aria-hidden="true">
+                    <Glyph name="ArrowUpRight" size={14} />
+                  </span>
                 </button>
               ))}
             </div>

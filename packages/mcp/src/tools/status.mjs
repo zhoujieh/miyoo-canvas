@@ -344,6 +344,11 @@ export const statusTools = [
   tool('miyoo_guide', '获取 MiYoo Canvas 完整中文使用说明书（工作流、设备选择、命名与默认摆放规则）。'),
   tool('miyoo_init_project', '初始化当前项目画布骨架（项目内 canvas/ 与本机 ~/.miyoo/projects/<id>/profile.json），并按需登记到多项目画布服务（不重启其他项目）。幂等且不覆盖已有文件。', {
     title,
+    iteration: {
+      type: 'string',
+      maxLength: 64,
+      description: '可选迭代号（如 shop265），写入 canvas.json 根字段 iteration，用于与需求名称双字段展示。',
+    },
     slug: {
       type: 'string',
       minLength: 2,

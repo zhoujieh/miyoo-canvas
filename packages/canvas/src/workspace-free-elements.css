@@ -10,56 +10,107 @@
   background: var(--colors-surface);
   padding: var(--spacing-2) var(--spacing-3);
 }
-.project-library-page {
-  min-height: 100dvh;
-  background: var(--colors-canvas);
-  color: var(--colors-text);
-  overflow-y: auto;
-  padding: var(--spacing-xl) var(--spacing-lg);
-}
-.project-library-container {
-  max-width: 1120px;
-  margin-inline: auto;
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-lg);
-}
-.project-library-header {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-md);
-}
-.project-library-title-bar {
-  min-height: var(--panel-header-height);
-}
-.project-library-title {
+dialog.project-board-drawer {
+  background: var(--project-board-bg);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  inset-block: var(--spacing-sm);
+  inset-inline-start: var(--spacing-sm);
+  block-size: calc(100dvh - 2 * var(--spacing-sm));
+  max-block-size: calc(100dvh - 2 * var(--spacing-sm));
+  max-inline-size: calc(100vw - 2 * var(--spacing-sm));
   margin: 0;
-  font: var(--typography-page-title);
+  overflow: hidden;
 }
-.project-library-toolbar {
+.project-board-surface {
+  background: var(--project-board-bg);
+}
+.project-board-header {
+  block-size: 56px;
+  min-block-size: 56px;
+  padding-block: 0;
+  padding-inline: var(--spacing-md, 12px);
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+}
+.project-board-header > * {
+  inline-size: 100%;
+}
+.project-board-sort-spacer {
+  display: inline-block;
+  inline-size: 14px;
+  block-size: 14px;
+}
+.project-board-columns {
+  flex-direction: column;
+  overflow-x: hidden;
+  overflow-y: auto;
+  height: 100%;
+  padding: var(--spacing-5, 20px);
+}
+.project-board-column-slot {
+  flex-shrink: 0;
   width: 100%;
+  height: auto;
 }
-.project-library-search {
-  flex: 1 1 260px;
-  max-width: 420px;
+.project-board-column {
+  width: 100%;
+  height: auto;
+}
+@media (min-width: 768px) {
+  .project-board-columns {
+    flex-direction: row;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+  .project-board-column-slot {
+    flex: 1 1 0;
+    min-inline-size: 260px;
+    height: 100%;
+  }
+  .project-board-column {
+    width: 100%;
+    height: 100%;
+  }
+}
+.project-board-card {
+  cursor: grab;
+  user-select: none;
+  touch-action: manipulation;
+}
+.project-board-card-title {
+  flex: 1 1 auto;
   min-inline-size: 0;
 }
-.project-library-empty {
+.project-board-card-menu {
+  flex: none;
+}
+.project-board-floating {
+  position: fixed;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  pointer-events: none;
+  cursor: grabbing;
+  z-index: 1000;
+}
+.project-board-toolbar-divider {
+  height: auto;
+  margin-block: var(--spacing-xs);
+  align-self: stretch;
+}
+.project-board-column-empty {
   padding-block: var(--spacing-xxl);
+}
+.project-board-empty-screen {
+  height: 100%;
   display: flex;
+  align-items: center;
   justify-content: center;
+  padding: var(--spacing-xxl) var(--spacing-lg);
 }
-.project-library-grid {
-  width: 100%;
-}
-.project-library-card {
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-.project-library-card-cover-box {
-  width: 100%;
-  overflow: hidden;
+.project-board-error {
+  padding: var(--spacing-sm) var(--spacing-lg);
 }
 .project-card-cover {
   width: 100%;
@@ -70,48 +121,6 @@
   display: block;
   width: 100%;
   height: 100%;
-}
-.project-library-card-body {
-  flex: 1;
-  min-inline-size: 0;
-}
-.project-library-card-title-row {
-  min-height: 24px;
-  min-inline-size: 0;
-}
-.project-library-card-title {
-  margin: 0;
-  min-inline-size: 0;
-  flex: 1;
-}
-.project-library-card-meta {
-  color: var(--colors-text-secondary);
-}
-.project-library-card-path {
-  color: var(--colors-text-tertiary);
-  min-inline-size: 0;
-}
-.project-library-card-path-text {
-  min-inline-size: 0;
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.project-library-card-footer {
-  padding-top: var(--spacing-xxs);
-  min-inline-size: 0;
-}
-.project-library-card-slug {
-  min-inline-size: 0;
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.project-library-card-open {
-  flex: none;
-  color: var(--colors-text);
 }
 .canvas-plane[data-mode="text"] {
   cursor: text;
@@ -213,7 +222,7 @@
 .canvas-free-text-body hr {
   margin: 0.75em 0;
   border: 0;
-  block-size: 1px;
+  block-size: var(--hairline-width);
   background: color-mix(in srgb, var(--colors-text) 16%, transparent);
 }
 .canvas-free-text-body :not(pre) > code {

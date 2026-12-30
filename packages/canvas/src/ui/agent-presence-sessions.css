@@ -243,7 +243,7 @@ html[data-input-modality="keyboard"] .agent-picker-footer-action:focus-visible {
   white-space: nowrap;
 }
 .agent-picker-section-divider {
-  block-size: 1px;
+  block-size: var(--hairline-width);
   margin: 6px var(--spacing-sm);
   background: var(--edge-weak);
   flex: none;

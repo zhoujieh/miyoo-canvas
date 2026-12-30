@@ -9,10 +9,12 @@ import { createBoardSnapshots } from './board-snapshots.mjs';
 import { reconcileInterruptedBatches, resumePendingDirectWaits } from './changes.mjs';
 import { buildCloudProfile, resolveEffectiveMaxMediaBytes } from './cloud-config.mjs';
 import {
+  DEFAULT_PROJECT_STAGE,
   allocateSlugInList,
   directoryExists,
   hasValidCanvasProject,
   isBuiltinExampleProject,
+  normalizeProjectStage,
   readRecentProjects,
   samePath,
   verifyLockHolder,
@@ -98,6 +100,20 @@ export async function acquireLock(port, meta = {}, miyooHomeDir) {
   };
 }
 
+/**
+ * @param {any} stage
+ * @param {any} stageOrder
+ * @param {any} existingMeta
+ */
+function resolveMetaStageFields(stage, stageOrder, existingMeta) {
+  return {
+    stage: stage !== undefined ? normalizeProjectStage(stage) : (existingMeta?.stage ?? DEFAULT_PROJECT_STAGE),
+    stageOrder: stageOrder !== undefined
+      ? (typeof stageOrder === 'number' && Number.isFinite(stageOrder) ? stageOrder : null)
+      : (existingMeta?.stageOrder ?? null),
+  };
+}
+
 /** @param {Record<string, any>} deps */
 export function createProjectRegistryManager({
   network,
@@ -180,7 +196,7 @@ export function createProjectRegistryManager({
   /** @type {Promise<void>} */
   let registerQueue = Promise.resolve();
   /** @param {Record<string, any>} [params] */
-  const registerMeta = ({ projectDir: rawDir, profileDir: rawProfileDir, slug: explicitSlug, title: explicitTitle, isBuiltin, lastUsedAt } = {}) => {
+  const registerMeta = ({ projectDir: rawDir, profileDir: rawProfileDir, slug: explicitSlug, title: explicitTitle, iteration: explicitIteration, isBuiltin, lastUsedAt, stage, stageOrder } = {}) => {
     const run = async () => {
       const resolvedDir = await ignoreExpectedError(() => realpath(rawDir), ['ENOENT', 'ENOTDIR'], path.resolve(rawDir));
       const projectId = projectIdFor(resolvedDir);
@@ -198,6 +214,8 @@ export function createProjectRegistryManager({
       const resolvedTitle = (typeof explicitTitle === 'string' && explicitTitle.trim() ? explicitTitle.trim() : null)
         ?? (typeof canvasJson?.title === 'string' && canvasJson.title.trim() ? canvasJson.title.trim() : null)
         ?? path.basename(resolvedDir);
+      const resolvedIteration = (typeof canvasJson?.iteration === 'string' && canvasJson.iteration.trim() ? canvasJson.iteration.trim() : null)
+        ?? (typeof explicitIteration === 'string' && explicitIteration.trim() ? explicitIteration.trim() : null);
 
       /** @type {any} */
       let existingMeta = null;
@@ -230,8 +248,10 @@ export function createProjectRegistryManager({
         projectDir: resolvedDir,
         profileDir: effectiveProfileDir ?? null,
         title: resolvedTitle,
+        iteration: resolvedIteration,
         isBuiltin: isBuiltin ?? existingMeta?.isBuiltin ?? await isBuiltinExampleProject(resolvedDir),
         lastUsedAt: lastUsedAt ?? existingMeta?.lastUsedAt ?? null,
+        ...resolveMetaStageFields(stage, stageOrder, existingMeta),
         profileId: typeof profileJson?.id === 'string' ? profileJson.id : projectId,
       };
       projectsBySlug.set(resolvedSlug, meta);
@@ -250,12 +270,10 @@ export function createProjectRegistryManager({
         if (!(await directoryExists(item.projectDir))) continue;
         if (!(await hasValidCanvasProject(item.projectDir))) continue;
         await registerMeta({
-          projectDir: item.projectDir,
-          profileDir: item.profileDir,
-          slug: item.slug ?? undefined,
-          title: item.title ?? undefined,
-          isBuiltin: false,
-          lastUsedAt: item.lastUsedAt,
+          projectDir: item.projectDir, profileDir: item.profileDir,
+          slug: item.slug ?? undefined, title: item.title ?? undefined, iteration: item.iteration ?? undefined,
+          isBuiltin: false, lastUsedAt: item.lastUsedAt,
+          stage: item.stage, stageOrder: item.stageOrder,
         });
       } catch (error) {
         console.warn(`[miyoo-server] 跳过无效或已损坏的登记项: ${redactHeadersAndSecrets(formatErrorMessage(error))}`);
@@ -302,20 +320,13 @@ export function createProjectRegistryManager({
       isPublicReview: network.isPublicReview,
     });
     const maxMediaBytes = resolveEffectiveMaxMediaBytes({
-      isPublicReview: network.isPublicReview,
-      cloudProject: cloudConfig.projects.get(meta.slug) ?? null,
-      cloudConfig,
-      overrideBytes: options.maxMediaBytes,
-      localDefaultBytes: DEFAULT_MAX_VIDEO_BYTES,
-      publicDefaultBytes: DEFAULT_PUBLIC_MAX_VIDEO_BYTES,
+      isPublicReview: network.isPublicReview, cloudProject: cloudConfig.projects.get(meta.slug) ?? null,
+      cloudConfig, overrideBytes: options.maxMediaBytes,
+      localDefaultBytes: DEFAULT_MAX_VIDEO_BYTES, publicDefaultBytes: DEFAULT_PUBLIC_MAX_VIDEO_BYTES,
     });
     const media = createReviewMedia({
-      projectDir: meta.projectDir,
-      descDir,
-      profileDir,
-      homeDir: capturedMiyooHome,
-      maxVideoBytes: maxMediaBytes,
-      maxTotalBytes: options.maxMediaTotalBytes,
+      projectDir: meta.projectDir, descDir, profileDir, homeDir: capturedMiyooHome,
+      maxVideoBytes: maxMediaBytes, maxTotalBytes: options.maxMediaTotalBytes,
     });
     const snapshots = createBoardSnapshots();
     const { snapshotImages, snapshotAssets } = createSnapshotExternalProxies(options, network.isPublicReview);
@@ -569,6 +580,9 @@ export async function handleRegisterProject(ctx) {
       projectDir: meta.projectDir,
       profileDir: meta.profileDir,
       title: meta.title,
+      iteration: meta.iteration ?? null,
+      stage: normalizeProjectStage(meta.stage),
+      stageOrder: typeof meta.stageOrder === 'number' && Number.isFinite(meta.stageOrder) ? meta.stageOrder : null,
       url: `/${meta.slug}/`,
     },
   });

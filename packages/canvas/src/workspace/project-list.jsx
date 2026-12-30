@@ -1,242 +1,320 @@
 // @ts-check
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AspectRatio,
+  AstryxDivider as RawAstryxDivider,
+  AstryxHeading as RawAstryxHeading,
+  AstryxHStack as RawAstryxHStack,
+  AstryxText as RawAstryxText,
+  AstryxVStack as RawAstryxVStack,
   Badge as RawBadge,
   Button as RawButton,
   Center,
-  ClickableCard as RawClickableCard,
-  Grid,
-  Heading,
-  HStack,
-  LibraryEmptyState,
-  SegmentedControl,
-  SegmentedControlItem,
-  Text as RawText,
-  TextInput as RawTextInput,
-  VStack,
+  DropdownMenu as RawDropdownMenu,
+  IconButton as RawIconButton,
+  Layout as RawLayout,
+  LayoutContent as RawLayoutContent,
+  LayoutHeader as RawLayoutHeader,
+  LibraryEmptyState as RawLibraryEmptyState,
+  SearchPillInput as RawSearchPillInput,
+  Section as RawSection,
+  SurfaceCard as RawSurfaceCard,
+  Toolbar as RawToolbar,
+  Tooltip as RawTooltip,
 } from '../ui/controls';
-import { Glyph as RawGlyph, ProjectBoardCover as RawProjectBoardCover } from '../ui/icons';
+import { Glyph as RawGlyph } from '../ui/icons';
+import { LayoutGroup, SHARED_LAYOUT_SPRING, motion, useReducedMotion } from '../ui/motion';
 import { StateView as RawStateView } from '../ui';
-import { buildProjectUrl, filterProjects, formatLastUsed, formatProjectPath } from './project-list-model.mjs';
+import {
+  PROJECT_KANBAN_COLUMNS,
+  PROJECT_SORT_OPTIONS,
+  buildProjectUrl,
+  groupProjectsByStage,
+  moveProjectInBoard,
+  normalizeProjectStage,
+} from './project-list-model.mjs';
+import { ProjectBoardCard, ProjectBoardColumn, ProjectCardBody } from './project-kanban-parts';
+import { useProjectKanbanDrag } from './use-project-kanban-drag';
 import { ThemeToggle } from './theme-toggle';
 
+const AstryxDivider = /** @type {import('react').ComponentType<any>} */ (RawAstryxDivider);
+const AstryxHeading = /** @type {import('react').ComponentType<any>} */ (RawAstryxHeading);
+const AstryxHStack = /** @type {import('react').ComponentType<any>} */ (RawAstryxHStack);
+const AstryxText = /** @type {import('react').ComponentType<any>} */ (RawAstryxText);
+const AstryxVStack = /** @type {import('react').ComponentType<any>} */ (RawAstryxVStack);
+const SearchPillInput = /** @type {import('react').ComponentType<any>} */ (RawSearchPillInput);
 const Badge = /** @type {import('react').ComponentType<any>} */ (RawBadge);
 const Button = /** @type {import('react').ComponentType<any>} */ (RawButton);
-const ClickableCard = /** @type {import('react').ComponentType<any>} */ (RawClickableCard);
-const Text = /** @type {import('react').ComponentType<any>} */ (RawText);
-const TextInput = /** @type {import('react').ComponentType<any>} */ (RawTextInput);
+const DropdownMenu = /** @type {import('react').ComponentType<any>} */ (RawDropdownMenu);
+const IconButton = /** @type {import('react').ComponentType<any>} */ (RawIconButton);
+const Layout = /** @type {import('react').ComponentType<any>} */ (RawLayout);
+const LayoutContent = /** @type {import('react').ComponentType<any>} */ (RawLayoutContent);
+const LayoutHeader = /** @type {import('react').ComponentType<any>} */ (RawLayoutHeader);
+const LibraryEmptyState = /** @type {import('react').ComponentType<any>} */ (RawLibraryEmptyState);
+const Section = /** @type {import('react').ComponentType<any>} */ (RawSection);
+const SurfaceCard = /** @type {import('react').ComponentType<any>} */ (RawSurfaceCard);
+const Toolbar = /** @type {import('react').ComponentType<any>} */ (RawToolbar);
+const Tooltip = /** @type {import('react').ComponentType<any>} */ (RawTooltip);
 const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
-const ProjectBoardCover = /** @type {import('react').ComponentType<any>} */ (RawProjectBoardCover);
 const StateView = /** @type {import('react').ComponentType<any>} */ (RawStateView);
 
-export function ProjectListPage() {
+export const PROJECT_BOARD_TITLE = '我的项目看板';
+
+const CARD_LIFT_SPRING = /** @type {any} */ ({ type: 'spring', stiffness: 420, damping: 32 });
+
+/** @param {Response} response */
+async function parseResponseJson(response) {
+  const text = await response.text();
+  if (!text) return {};
+  try {
+    return JSON.parse(text);
+  } catch (err) {
+    return { message: err instanceof Error ? err.message : '响应格式无效' };
+  }
+}
+
+/** @param {any} props */
+export function ProjectBoardToolbar({ totalCount, filters, onUpdateFilters, inDrawer = false, onClose = null }) {
+  return (
+    <Toolbar
+      label="项目看板操作"
+      gap={2}
+      startContent={
+        <>
+          <AstryxHeading level={3} accessibilityLevel={1}>{PROJECT_BOARD_TITLE}</AstryxHeading>
+          <Badge label={String(totalCount)} variant="neutral" />
+        </>
+      }
+      endContent={
+        <AstryxHStack gap={2} wrap="wrap" vAlign="center">
+          <SearchPillInput
+            label="搜索项目"
+            isLabelHidden
+            width={192}
+            value={filters.query}
+            onChange={(/** @type {string} */ query) => onUpdateFilters({ query })}
+            placeholder="搜索项目"
+            startIcon={<Glyph name="Search" size={14} />}
+            hasClear
+          />
+          <DropdownMenu
+            placement="below"
+            alignment="end"
+            items={PROJECT_SORT_OPTIONS.map(option => ({
+              id: `sort-${option.value}`,
+              label: option.label,
+              icon: filters.sort === option.value
+                ? <Glyph name="Check" size={14} />
+                : <span className="project-board-sort-spacer" aria-hidden="true" />,
+              onClick: () => onUpdateFilters({ sort: option.value }),
+            }))}
+            renderTrigger={(/** @type {any} */ triggerProps) => (
+              <Tooltip content="排序方式" placement="below" alignment="center" hasHoverIndication={false}>
+                <IconButton
+                  {...triggerProps}
+                  variant="ghost"
+                  size="sm"
+                  icon={<Glyph name="ArrowDownUp" size={16} />}
+                  label="排序方式"
+                />
+              </Tooltip>
+            )}
+          />
+          {inDrawer ? (
+            <IconButton
+              variant="ghost"
+              size="sm"
+              icon={<Glyph name="X" size={16} />}
+              label="关闭项目看板"
+              onClick={onClose ?? undefined}
+            />
+          ) : (
+            <>
+              <AstryxDivider variant="strong" orientation="vertical" className="project-board-toolbar-divider" />
+              <ThemeToggle />
+            </>
+          )}
+        </AstryxHStack>
+      }
+    />
+  );
+}
+
+/** @param {{ groupedProjects: Record<string, any[]>, colId: string, drag: any, reduced: boolean, handlers: any }} props */
+function renderBoardColumnCards({ groupedProjects, colId, drag, reduced, handlers }) {
+  const colItems = groupedProjects[colId] ?? [];
+  const remaining = drag ? colItems.filter(item => item.slug !== drag.slug) : colItems;
+  const showGhost = Boolean(drag?.target && drag.target.stage === colId);
+  const layoutTransition = /** @type {any} */ (reduced ? { duration: 0.06 } : SHARED_LAYOUT_SPRING);
+
+  const nodes = remaining.map(project => (
+    <motion.div
+      key={project.slug}
+      layoutId={reduced ? undefined : `project-card-${project.slug}`}
+      layout="position"
+      transition={layoutTransition}
+    >
+      <ProjectBoardCard
+        project={project}
+        stage={colId}
+        cardRef={handlers.getCardRef(project.slug)}
+        onPointerDown={handlers.handleCardPointerDown}
+        onOpen={handlers.openProject}
+        onMove={handlers.handleMenuMove}
+      />
+    </motion.div>
+  ));
+  if (showGhost && drag) {
+    nodes.splice(
+      Math.min(drag.target.index, nodes.length),
+      0,
+      <motion.div key="drag-ghost" layout="position" transition={layoutTransition} data-drag-ghost="true">
+        <div style={{ height: drag.height }} aria-hidden="true" />
+      </motion.div>,
+    );
+  }
+  return <AstryxVStack gap={2}>{nodes}</AstryxVStack>;
+}
+
+/**
+ * 项目看板主体（支持在画布左侧抽屉内 `inDrawer` 与独立 `/` 页面两种宿主模式复用）。
+ * @param {{ inDrawer?: boolean, currentSlug?: string | null, onClose?: (() => void) | null, refreshKey?: number }} [props]
+ */
+export function ProjectKanbanBoard({ inDrawer = false, currentSlug = null, onClose = null, refreshKey = 0 } = {}) {
+  const reduced = Boolean(useReducedMotion());
   const [projects, setProjects] = useState(/** @type {any[] | null} */ (null));
-  const [error, setError] = useState('');
-  const [query, setQuery] = useState('');
-  const [status, setStatus] = useState('all');
+  const [statusMsg, setStatusMsg] = useState({ fatal: '', persist: '' });
+  const [filters, setFilters] = useState({ query: '', status: 'all', sort: 'manual' });
+  const projectsRef = useRef(/** @type {any[] | null} */ (null));
+  projectsRef.current = projects;
 
   useEffect(() => {
     const controller = new AbortController();
     fetch('/api/projects', { signal: controller.signal })
       .then(async response => {
-        let data = {};
-        try {
-          data = await response.json();
-        } catch {
-          data = {};
-        }
-        const payload = /** @type {any} */ (data);
+        const payload = /** @type {any} */ (await parseResponseJson(response));
         if (!response.ok) throw new Error(payload.message || 'HTTP ' + response.status);
+        setStatusMsg(prev => (prev.fatal ? { ...prev, fatal: '' } : prev));
         setProjects(Array.isArray(payload.projects) ? payload.projects : []);
       })
       .catch(err => {
-        if (err.name !== 'AbortError') setError(err.message || '无法读取项目列表');
+        if (err.name !== 'AbortError') setStatusMsg(prev => ({ ...prev, fatal: err.message || '无法读取项目列表' }));
       });
     return () => controller.abort();
-  }, []);
-
-  const filteredProjects = useMemo(
-    () => filterProjects(projects ?? [], { query, status }),
-    [projects, query, status],
-  );
-
-  if (error) {
-    return (
-      <Center axis="both" minHeight="100dvh" padding={4}>
-        <StateView
-          kind="project-list-failed"
-          diagnostic={{ summary: error }}
-          onReload={() => window.location.reload()}
-          onBackToProjects={() => { window.location.href = '/'; }}
-        />
-      </Center>
-    );
-  }
-
-  if (projects === null) {
-    return (
-      <Center axis="both" minHeight="100dvh" padding={4}>
-        <Text role="status">正在读取…</Text>
-      </Center>
-    );
-  }
+  }, [refreshKey]);
 
   const search = typeof window !== 'undefined' ? window.location.search : '';
-  const hasActiveFilter = query.trim().length > 0 || status !== 'all';
+  const updateFilters = useCallback((/** @type {Partial<typeof filters>} */ patch) => setFilters(prev => ({ ...prev, ...patch })), []);
+  const groupedProjects = useMemo(() => groupProjectsByStage(projects ?? [], filters), [projects, filters]);
+  const filteredTotal = useMemo(() => PROJECT_KANBAN_COLUMNS.reduce((sum, col) => sum + (groupedProjects[col.id]?.length ?? 0), 0), [groupedProjects]);
+  const openProject = useCallback((/** @type {any} */ project) => {
+    if (inDrawer && currentSlug && project?.slug === currentSlug) {
+      onClose?.();
+      return;
+    }
+    window.location.href = buildProjectUrl(project, search);
+  }, [currentSlug, inDrawer, onClose, search]);
+
+  const persistMove = useCallback(async (/** @type {string} */ slug, /** @type {string} */ toStage, /** @type {number | undefined} */ toIndex) => {
+    const prevProjects = projectsRef.current;
+    if (!Array.isArray(prevProjects)) return;
+    const prevTarget = prevProjects.find(item => item?.slug === slug);
+    if (!prevTarget) return;
+    const prevManual = groupProjectsByStage(prevProjects, { query: '', status: 'all', sort: 'manual' });
+    const moveResult = moveProjectInBoard(prevProjects, { slug, toStage, toIndex });
+    const prevOrder = (prevManual[moveResult.stage] ?? []).map(item => item.slug);
+    if (normalizeProjectStage(prevTarget.stage) === moveResult.stage && prevOrder.length === moveResult.orderedSlugs.length && prevOrder.every((s, i) => s === moveResult.orderedSlugs[i])) return;
+
+    setStatusMsg(prev => ({ ...prev, persist: '' }));
+    setProjects(moveResult.projects);
+    try {
+      const response = await fetch(`/api/projects/${encodeURIComponent(slug)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ stage: moveResult.stage, orderedSlugs: moveResult.orderedSlugs }) });
+      const payload = /** @type {any} */ (await parseResponseJson(response));
+      if (!response.ok) throw new Error(payload.message || 'HTTP ' + response.status);
+      if (Array.isArray(payload.projects)) setProjects(payload.projects);
+    } catch (err) {
+      setProjects(prevProjects);
+      setStatusMsg(prev => ({ ...prev, persist: `保存阶段失败：${err instanceof Error ? err.message : '网络异常'}` }));
+    }
+  }, []);
+
+  const handleMenuMove = useCallback((/** @type {string} */ slug, /** @type {string} */ toStage) => { void persistMove(slug, toStage, undefined); }, [persistMove]);
+  const cardDrag = useProjectKanbanDrag({ groupedProjects, projectsRef, reduced, onOpen: openProject, onPersistMove: persistMove });
+
+  const containerHeight = inDrawer ? '100%' : '100dvh';
+  if (statusMsg.fatal) {
+    return (
+      <Center axis="both" minHeight={containerHeight} padding={4}>
+        <StateView kind="project-list-failed" diagnostic={{ summary: statusMsg.fatal }} onReload={() => window.location.reload()} onBackToProjects={() => { if (inDrawer && onClose) onClose(); else window.location.href = '/'; }} />
+      </Center>
+    );
+  }
+  if (projects === null) {
+    return <Center axis="both" minHeight={containerHeight} padding={4}><AstryxText role="status">正在读取…</AstryxText></Center>;
+  }
+
+  const hasActiveFilter = filters.query.trim().length > 0;
+  const activeCardDrag = cardDrag.drag;
+  const draggedProject = activeCardDrag ? projects.find(item => item.slug === activeCardDrag.slug) ?? null : null;
+  const handlers = { getCardRef: cardDrag.getCardRef, handleCardPointerDown: cardDrag.handleCardPointerDown, openProject, handleMenuMove };
+  const cardTransition = reduced ? { duration: 0.06 } : CARD_LIFT_SPRING;
 
   return (
-    <main className="project-library-page">
-      <div className="project-library-container">
-        <header className="project-library-header">
-          <HStack className="project-library-title-bar" align="center" justify="between" gap={2}>
-            <HStack align="center" gap={1.5}>
-              <Heading level={1} className="project-library-title">项目</Heading>
-              <Badge variant="neutral" label={String(projects.length)} />
-            </HStack>
-            <ThemeToggle />
-          </HStack>
-
-          <HStack className="project-library-toolbar" align="center" justify="between" gap={2} wrap="wrap">
-            <div className="project-library-search">
-              <TextInput
-                type="search"
-                label="搜索项目"
-                isLabelHidden
-                size="sm"
-                width="100%"
-                value={query}
-                onChange={setQuery}
-                placeholder="搜索项目名、路径或目录…"
-                startIcon={<Glyph name="Search" size={14} />}
-                hasClear
-              />
-            </div>
-            <SegmentedControl
-              size="sm"
-              label="项目状态"
-              value={status}
-              onChange={setStatus}
+    <LayoutGroup id={inDrawer ? 'project-kanban-drawer' : 'project-kanban'}>
+      <Section height={containerHeight} className="project-board-surface">
+        <Layout
+          height="fill"
+          header={<LayoutHeader hasDivider padding={0} className="project-board-header"><ProjectBoardToolbar totalCount={projects.length} filters={filters} onUpdateFilters={updateFilters} inDrawer={inDrawer} onClose={onClose} /></LayoutHeader>}
+          content={
+            <LayoutContent role="main" padding={0}>
+              {statusMsg.persist && <div className="project-board-error" role="alert"><AstryxText type="supporting" color="secondary">{statusMsg.persist}</AstryxText></div>}
+              {projects.length === 0 ? (
+                <div className="project-board-empty-screen"><LibraryEmptyState icon={<Glyph name="FolderOpen" size={24} />} title="暂无已登记项目" description="在项目目录启动画布服务后会自动显示在这里" /></div>
+              ) : hasActiveFilter && filteredTotal === 0 ? (
+                <div className="project-board-empty-screen"><LibraryEmptyState icon={<Glyph name="Search" size={24} />} title="未找到匹配项目" actions={<Button size="sm" variant="ghost" label="清除筛选" onClick={() => updateFilters({ query: '' })} />} /></div>
+              ) : (
+                <AstryxHStack gap={4} className="project-board-columns" aria-label="项目阶段看板">
+                  {PROJECT_KANBAN_COLUMNS.map(meta => (
+                    <div key={meta.id} className="project-board-column-slot">
+                      <ProjectBoardColumn
+                        meta={meta}
+                        count={(groupedProjects[meta.id] ?? []).length}
+                        contentRef={cardDrag.getColumnRef(meta.id)}
+                        isEmpty={(groupedProjects[meta.id] ?? []).length === 0 && !(activeCardDrag?.target && activeCardDrag.target.stage === meta.id)}
+                      >
+                        {renderBoardColumnCards({ groupedProjects, colId: meta.id, drag: activeCardDrag, reduced, handlers })}
+                      </ProjectBoardColumn>
+                    </div>
+                  ))}
+                </AstryxHStack>
+              )}
+            </LayoutContent>
+          }
+        />
+        {activeCardDrag && draggedProject ? (
+          <motion.div className="project-board-floating" style={{ width: activeCardDrag.width, x: cardDrag.dragX, y: cardDrag.dragY }}>
+            <motion.div
+              layoutId={reduced ? undefined : `project-card-${activeCardDrag.slug}`}
+              initial={reduced ? false : { scale: 1 }}
+              animate={reduced ? { scale: 1 } : { scale: 1.02 }}
+              style={reduced ? undefined : { rotate: cardDrag.dragRotate }}
+              transition={cardTransition}
             >
-              <SegmentedControlItem value="all" label="全部" />
-              <SegmentedControlItem value="loaded" label="运行中" />
-            </SegmentedControl>
-          </HStack>
-        </header>
-
-        {projects.length === 0 ? (
-          <div className="project-library-empty">
-            <LibraryEmptyState
-              icon={<Glyph name="FolderOpen" size={24} />}
-              title="暂无项目"
-            />
-          </div>
-        ) : filteredProjects.length === 0 ? (
-          <div className="project-library-empty">
-            <LibraryEmptyState
-              icon={<Glyph name="Search" size={24} />}
-              title="未找到匹配项目"
-              actions={hasActiveFilter ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  label="清除筛选"
-                  onClick={() => {
-                    setQuery('');
-                    setStatus('all');
-                  }}
+              <SurfaceCard variant="muted" padding={3} elevation="low" className="project-board-card">
+                <ProjectCardBody
+                  project={draggedProject}
+                  stage={normalizeProjectStage(draggedProject.stage)}
+                  onOpen={() => {}}
+                  onMove={() => {}}
                 />
-              ) : undefined}
-            />
-          </div>
-        ) : (
-          <nav className="project-library-grid" aria-label="项目列表">
-            <Grid columns={{ minWidth: 280, max: 3 }} gap={3}>
-              {filteredProjects.map(project => {
-                const title = project.title || project.slug;
-                const loaded = Boolean(project.loaded);
-                const boardCount = Number.isFinite(Number(project.boardCount)) ? Number(project.boardCount) : 0;
-                const href = buildProjectUrl(project, search);
-                const lastUsedLabel = formatLastUsed(project.lastUsedAt);
-                const hasLastUsed = Boolean(lastUsedLabel && lastUsedLabel !== '—');
-                const shortDir = formatProjectPath(project.projectDir);
-
-                return (
-                  <ClickableCard
-                    key={project.slug}
-                    className="project-library-card"
-                    label={title}
-                    href={href}
-                    padding={0}
-                    elevation="low"
-                  >
-                    <AspectRatio ratio={16 / 9} className="project-library-card-cover-box">
-                      <ProjectBoardCover boardCount={boardCount} loaded={loaded} />
-                    </AspectRatio>
-                    <VStack className="project-library-card-body" gap={1.5} padding={2}>
-                      <HStack className="project-library-card-title-row" align="center" justify="between" gap={1}>
-                        <Text
-                          as="h2"
-                          className="project-library-card-title"
-                          type="title"
-                          maxLines={1}
-                          title={title}
-                        >
-                          {title}
-                        </Text>
-                        <Badge
-                          variant={loaded ? 'success' : 'neutral'}
-                          label={loaded ? '运行中' : '未运行'}
-                        />
-                      </HStack>
-
-                      <HStack className="project-library-card-meta" align="center" gap={2} wrap="wrap">
-                        <HStack align="center" gap={0.5}>
-                          <Glyph name="Layers" size={13} />
-                          <Text size="sm" color="secondary">{`${boardCount} 个画板`}</Text>
-                        </HStack>
-                        {hasLastUsed && (
-                          <HStack align="center" gap={0.5}>
-                            <Glyph name="Clock" size={13} />
-                            <Text size="sm" color="secondary">{lastUsedLabel}</Text>
-                          </HStack>
-                        )}
-                      </HStack>
-
-                      {shortDir && (
-                        <HStack
-                          className="project-library-card-path"
-                          align="center"
-                          gap={0.5}
-                          title={project.projectDir || ''}
-                        >
-                          <Glyph name="Folder" size={13} />
-                          <Text
-                            as="code"
-                            type="mono"
-                            color="tertiary"
-                            className="project-library-card-path-text"
-                            maxLines={1}
-                          >
-                            {shortDir}
-                          </Text>
-                        </HStack>
-                      )}
-
-                      <HStack className="project-library-card-footer" align="center" justify="end" gap={1}>
-                        <HStack className="project-library-card-open" align="center" gap={0.5}>
-                          <Text size="sm" weight="medium">打开画布</Text>
-                          <Glyph name="ArrowRight" size={14} />
-                        </HStack>
-                      </HStack>
-                    </VStack>
-                  </ClickableCard>
-                );
-              })}
-            </Grid>
-          </nav>
-        )}
-      </div>
-    </main>
+              </SurfaceCard>
+            </motion.div>
+          </motion.div>
+        ) : null}
+      </Section>
+    </LayoutGroup>
   );
+}
+
+export function ProjectListPage() {
+  return <ProjectKanbanBoard />;
 }

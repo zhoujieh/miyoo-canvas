@@ -21,6 +21,46 @@ const BOT_STATUS_META = /** @type {Record<string, any>} */ (Object.freeze({
 }));
 
 const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
+const BOT_AGENT_ID_RE = /^bot:([a-z0-9_-]+):([a-zA-Z0-9._-]+)$/i;
+
+/**
+ * 解析 `bot:<host>:<id>` 形式的 Bot agentId。
+ */
+export function parseBotAgentId(/** @type {any} */ agentId) {
+  if (typeof agentId !== 'string') return null;
+  const match = BOT_AGENT_ID_RE.exec(agentId.trim());
+  if (!match) return null;
+  return { host: match[1].toLowerCase(), id: match[2] };
+}
+
+/**
+ * 根据 `bot:<host>:<id>` 或 `kind === 'bot' && botId` 推导头像 API 相对路径。
+ */
+export function deriveBotAvatarApiPath(/** @type {any} */ agent) {
+  const parsed = parseBotAgentId(agent?.agentId);
+  if (parsed) {
+    return `/api/agents/bots/avatar?host=${encodeURIComponent(parsed.host)}&id=${encodeURIComponent(parsed.id)}`;
+  }
+  if ((agent?.kind === 'bot' || agent?.connectionMode === 'bot') && typeof agent?.botId === 'string' && agent.botId.trim()) {
+    const host = typeof agent?.host === 'string' && agent.host.trim()
+      ? agent.host.trim().toLowerCase()
+      : (typeof agent?.agentType === 'string' && agent.agentType.trim() ? agent.agentType.trim().toLowerCase() : 'orca');
+    return `/api/agents/bots/avatar?host=${encodeURIComponent(host)}&id=${encodeURIComponent(agent.botId.trim())}`;
+  }
+  return null;
+}
+
+/**
+ * 统一解析 Agent / Bot 头像地址：优先 avatarUrl/avatar，其次自动推导 Bot 头像接口，并补齐 `/<slug>` 前缀。
+ */
+export function resolveBotAvatarUrl(/** @type {any} */ agent, /** @type {any} */ pathname = undefined) {
+  const raw = typeof agent?.avatarUrl === 'string' && agent.avatarUrl.trim()
+    ? agent.avatarUrl.trim()
+    : (typeof agent?.avatar === 'string' && agent.avatar.trim() ? agent.avatar.trim() : '');
+  const candidate = raw || deriveBotAvatarApiPath(agent);
+  if (!candidate) return '';
+  return sanitizeBotAvatarUrl(candidate, pathname) || '';
+}
 
 /**
  * 校验 Bot 头像地址，仅放行同源相对路径（/api/ 自动补全项目 slug）、http(s) URL 与安全的位图 data URL。
@@ -633,60 +673,7 @@ export function shouldJumpHighlightPill(/** @type {any} */ {
   return false;
 }
 
-/**
- * 公共列表滚动定位：确保高亮项完全处于滚动容器可视区内，并返回滚动前后 `scrollTop`。
- */
-export function scrollListActiveItemIntoView(/** @type {any} */ listEl, activeIndex = 0, /** @type {any} */ { selector = '[data-active="true"]', pad = 4 } = {}) {
-  const prevScrollTop = Number.isFinite(listEl?.scrollTop) ? listEl.scrollTop : 0;
-  if (!listEl) return { scrolled: false, prevScrollTop, nextScrollTop: prevScrollTop };
-  if (activeIndex <= 0) {
-    const changed = prevScrollTop !== 0;
-    if (changed) listEl.scrollTop = 0;
-    return { scrolled: changed, prevScrollTop, nextScrollTop: 0 };
-  }
-  const activeEl = listEl.querySelector?.(selector);
-  if (!activeEl) return { scrolled: false, prevScrollTop, nextScrollTop: prevScrollTop };
-  let scrolled = false;
-  if (
-    activeEl.offsetParent === listEl
-    && Number.isFinite(activeEl.offsetTop)
-    && Number.isFinite(activeEl.offsetHeight)
-    && activeEl.offsetHeight > 0
-    && Number.isFinite(listEl.clientHeight)
-    && listEl.clientHeight > 0
-  ) {
-    const itemTop = activeEl.offsetTop;
-    const itemBottom = itemTop + activeEl.offsetHeight;
-    if (itemTop < listEl.scrollTop + pad) {
-      listEl.scrollTop = Math.max(0, itemTop - pad);
-      scrolled = true;
-    } else if (itemBottom > listEl.scrollTop + listEl.clientHeight - pad) {
-      listEl.scrollTop = itemBottom - listEl.clientHeight + pad;
-      scrolled = true;
-    }
-  } else {
-    const listRect = listEl.getBoundingClientRect?.();
-    const itemRect = activeEl.getBoundingClientRect?.();
-    if (listRect && itemRect && listRect.height > 0 && itemRect.height > 0) {
-      const scale = (Number.isFinite(listEl.clientHeight) && listEl.clientHeight > 0)
-        ? (listRect.height / listEl.clientHeight)
-        : 1;
-      const scaledPad = pad * scale;
-      if (itemRect.top < listRect.top + scaledPad) {
-        listEl.scrollTop -= (listRect.top + scaledPad - itemRect.top) / scale;
-        scrolled = true;
-      } else if (itemRect.bottom > listRect.bottom - scaledPad) {
-        listEl.scrollTop += (itemRect.bottom - (listRect.bottom - scaledPad)) / scale;
-        scrolled = true;
-      }
-    } else if (typeof activeEl.scrollIntoView === 'function') {
-      activeEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-      scrolled = true;
-    }
-  }
-  const nextScrollTop = Number.isFinite(listEl.scrollTop) ? listEl.scrollTop : prevScrollTop;
-  return { scrolled: scrolled || Math.abs(nextScrollTop - prevScrollTop) > 0.5, prevScrollTop, nextScrollTop };
-}
+export { scrollListActiveItemIntoView } from './agent-list-scroll.mjs';
 
 /** 统一解析 AgentPickerPopover / AgentPickerPanel 的实际生效视图。 */
 export function resolveEffectivePickerView(/** @type {any} */ { view = 'create', linkOpen = false, hasActions = false, sessionCount = 0, botCount = 0, hasBots = false, canCreate = true } = {}) {

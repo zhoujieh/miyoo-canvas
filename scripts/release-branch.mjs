@@ -82,7 +82,7 @@ function mapRuntimeRequiredToReleaseRel(rel) {
 
 /**
  * Rewrite root `orca-plugin.json` for the slim release layout so its worker
- * entrypoint and panel entrypoint point to `worker/main.mjs` and `panels/panel.tsx`.
+ * entrypoint and panel entrypoint point to `worker/main.mjs` and `panels/panel.html`.
  */
 export function transformReleaseManifest(rawManifest) {
   const manifest = JSON.parse(JSON.stringify(rawManifest));
@@ -91,7 +91,7 @@ export function transformReleaseManifest(rawManifest) {
     manifest.contributes.panels = manifest.contributes.panels.map((panel, index) => {
       if (!panel || typeof panel !== 'object') return panel;
       if (panel.id === 'miyoo-status' || index === 0) {
-        return { ...panel, entry: 'panels/panel.tsx' };
+        return { ...panel, entry: 'panels/panel.html' };
       }
       return panel;
     });
@@ -257,7 +257,10 @@ export function buildReleaseTree({ rootDir = defaultRoot, outDir, checkDist = tr
     ['assets/starter-project/canvas/layout.json', 'assets/starter-project/canvas/layout.json'],
     ['packages/plugin/dist/main.mjs', 'worker/main.mjs'],
     ['packages/plugin/dist/update-runner.mjs', 'worker/update-runner.mjs'],
-    ['packages/plugin/panels/panel.tsx', 'panels/panel.tsx'],
+    ['packages/plugin/panels/panel.html', 'panels/panel.html'],
+    ['packages/plugin/panels/panel.css', 'panels/panel.css'],
+    ['packages/plugin/panels/panel.mjs', 'panels/panel.mjs'],
+    ['packages/plugin/panels/panel-render.mjs', 'panels/panel-render.mjs'],
   ];
 
   const distFiles = [

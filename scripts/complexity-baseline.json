@@ -355,9 +355,6 @@
       "refHooks": 8,
       "stateHooks": 8
     },
-    "packages/canvas/src/requirement-board/requirement-board-editor.jsx": {
-      "maxFnLines": 192
-    },
     "packages/canvas/src/requirement-board/requirement-board-empty.jsx": {
       "maxFnLines": 425,
       "stateHooks": 12

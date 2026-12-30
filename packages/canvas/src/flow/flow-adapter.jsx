@@ -477,7 +477,9 @@ function graphOf(/** @type {any} */ scene, /** @type {any} */ onFollow, /** @typ
 }
 
 export const FlowScene = memo(function FlowScene(/** @type {any} */ { adapter, scene, active = true, selected, inspectedBoardId, onSelect, onInspectBoard, onFitSection, onFollow, overlays, onAnnotate, onUnbridgedEditAttempt, onPickSurfaceNode = null, selectedNodeId = null, mode, inspecting, hostPick = false, isPublicReview = false, onRetryBoard = null, onResumeInterruptedBoard = null, sources, live, bridges, parkedBoards = [], boardOrder = null, agents, changeItems = noChangeItems, changeBatches, activeGlowBoardIds = null, previews, identities, mocks, moving, movingSectionId, canMoveBoards, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth, flowLinks }) {
-  const boardGlowEnabled = useBoardGlowEnabled(); const [zoomReady, setZoomReady] = useState(() => (adapter.initialViewport?.zoom ?? 1) >= 0.25);
+  const boardGlowEnabled = useBoardGlowEnabled();
+  const effectiveBoardGlowEnabled = Boolean(boardGlowEnabled && overlays);
+  const [zoomReady, setZoomReady] = useState(() => (adapter.initialViewport?.zoom ?? 1) >= 0.25);
   const resolvedAnchors = useResolvedLinkAnchors({ scene, live, bridges, overlays, zoomReady });
   const { nodes, edges, boardLeads } = useMemo(() => graphOf(scene, onFollow, moving, resolvedAnchors, parkedBoards, boardOrder), [scene, onFollow, moving, resolvedAnchors, parkedBoards, boardOrder]);
   const parkedIds = useMemo(() => new Set((parkedBoards ?? []).map((/** @type {any} */ board) => board.id)), [parkedBoards]);
@@ -488,21 +490,16 @@ export const FlowScene = memo(function FlowScene(/** @type {any} */ { adapter, s
   const linkEmphasis = flowLinks?.emphasis;
   const arrivalGlow = useMemo(() => {
     const activeFollow = flowLinks?.followingLink;
-    if (!activeFollow || !activeFollow.arrived) return null;
+    if (!activeFollow?.arrived) return null;
     if (activeFollow.arrivalPoint) return activeFollow;
     const routedEdge = edges.find((/** @type {any} */ item) => item.id === activeFollow.linkId);
-    if (!routedEdge?.data) return activeFollow;
-    return {
-      ...activeFollow,
-      arrivalPoint: routedEdge.data.targetLocalEnd ?? null,
-      targetSide: activeFollow.targetSide ?? routedEdge.data.targetSide ?? 'left',
-    };
+    return routedEdge?.data ? { ...activeFollow, arrivalPoint: routedEdge.data.targetLocalEnd ?? null, targetSide: activeFollow.targetSide ?? routedEdge.data.targetSide ?? 'left' } : activeFollow;
   }, [flowLinks?.followingLink, edges]);
   const onHoverBoard = flowLinks?.setHoveredBoardId;
-  const stableConfig = useMemo(() => ({ active, onSelect, onInspectBoard, onFitSection, onAnnotate, onUnbridgedEditAttempt, onPickSurfaceNode, selectedNodeId, mode, inspecting, hostPick, isPublicReview, onRetryBoard, onResumeInterruptedBoard, sources, live, bridges, previews, identities, mocks, canMoveBoards, onHoverBoard, boardGlowEnabled, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth }),
-    [active, onSelect, onInspectBoard, onFitSection, onAnnotate, onUnbridgedEditAttempt, onPickSurfaceNode, selectedNodeId, mode, inspecting, hostPick, isPublicReview, onRetryBoard, onResumeInterruptedBoard, sources, live, bridges, previews, identities, mocks, canMoveBoards, onHoverBoard, boardGlowEnabled, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth]);
-  const selectionState = useMemo(() => ({ selectedSet, inspectedSet, agents, changeItems, changeBatches, activeGlowBoardIds: activeGlowBoardIdSet, movingSectionId, boardLeads, linkEmphasis, arrivalGlow, editingElementId }),
-    [selectedSet, inspectedSet, agents, changeItems, changeBatches, activeGlowBoardIdSet, movingSectionId, boardLeads, linkEmphasis, arrivalGlow, editingElementId]);
+  const stableConfig = useMemo(() => ({ active, onSelect, onInspectBoard, onFitSection, onAnnotate, onUnbridgedEditAttempt, onPickSurfaceNode, selectedNodeId, mode, inspecting, hostPick, isPublicReview, onRetryBoard, onResumeInterruptedBoard, sources, live, bridges, previews, identities, mocks, canMoveBoards, onHoverBoard, boardGlowEnabled: effectiveBoardGlowEnabled, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth }),
+    [active, onSelect, onInspectBoard, onFitSection, onAnnotate, onUnbridgedEditAttempt, onPickSurfaceNode, selectedNodeId, mode, inspecting, hostPick, isPublicReview, onRetryBoard, onResumeInterruptedBoard, sources, live, bridges, previews, identities, mocks, canMoveBoards, onHoverBoard, effectiveBoardGlowEnabled, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth]);
+  const selectionState = useMemo(() => ({ selectedSet, inspectedSet, agents, changeItems, changeBatches, activeGlowBoardIds: activeGlowBoardIdSet, movingSectionId, boardLeads: overlays ? boardLeads : null, linkEmphasis, arrivalGlow, editingElementId }),
+    [selectedSet, inspectedSet, agents, changeItems, changeBatches, activeGlowBoardIdSet, movingSectionId, overlays, boardLeads, linkEmphasis, arrivalGlow, editingElementId]);
   const init = useCallback((/** @type {any} */ flow) => adapter.init(flow), [adapter]);
   return <div className="flow-viewport">
     <Schedule.Provider value={schedule}>

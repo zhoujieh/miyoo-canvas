@@ -23,19 +23,12 @@ function runHook(command) {
   };
 }
 
-test('guard-git.sh：拦截直推 main、强推与 Closes/Fixes/Resolves #n 提交', () => {
+test('guard-git.sh：仅拦截强推（--force / -f / --force-with-lease）', () => {
   const deniedCommands = [
-    'git push origin main',
-    'git push -u origin main',
-    'git push origin HEAD:main',
-    'git push origin refs/heads/main',
     'git push --force origin feat/demo',
     'git push -f origin feat/demo',
     'git push --force-with-lease origin feat/demo',
-    'git commit -m "fix(canvas): 修复闪烁 (Closes #221)"',
-    'git commit -m "fix(server): fixes #45"',
-    'git commit -m "chore: RESOLVES #9"',
-    'git add -A && git commit -m "feat: ok\n\nCloses #123"',
+    'git push --force origin main',
   ];
 
   for (const cmd of deniedCommands) {
@@ -45,15 +38,14 @@ test('guard-git.sh：拦截直推 main、强推与 Closes/Fixes/Resolves #n 提�
   }
 });
 
-test('guard-git.sh：放行正常推短分支、Refs 提交与其他命令', () => {
+test('guard-git.sh：放行快进推 main、常规提交与普通命令', () => {
   const allowedCommands = [
     'git status',
-    'git push origin chore/rule-governance-lint',
-    'git push -u origin feat/v0.13.0-demo',
-    'git push origin main-backup',
-    'git push origin feat/main-fix',
-    'git commit -m "chore(lint): 规则治理 (Refs #223)"',
-    'git commit -m "fix(canvas): 修复问题 -f 参数解析 (Refs #100)"',
+    'git push origin main',
+    'git push -u origin main',
+    'git push origin feat/demo',
+    'git commit -m "fix(canvas): 修复闪烁 (Closes #221)"',
+    'git commit -m "fix(canvas): 修复问题 -f 参数解析"',
     'npm run lint',
   ];
 

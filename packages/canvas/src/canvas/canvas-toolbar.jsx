@@ -59,7 +59,7 @@ export function CanvasToolbar(/** @type {any} */ {
   canEditCanvas = true,
   canWriteAnnotation = true,
 }) {
-  const overlaysLabel = overlays ? '隐藏连线和标注气泡' : '显示连线和标注气泡';
+  const overlaysLabel = overlays ? '隐藏连线、气泡和 Agent 动效' : '显示连线、气泡和 Agent 动效';
   const dockRef = useRef(/** @type {any} */ (null));
   const pointerY = useMotionValue(Infinity);
   const reducedMotion = useReducedMotion();

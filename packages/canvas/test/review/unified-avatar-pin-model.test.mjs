@@ -384,6 +384,43 @@ test('[业务] unified-avatar-pin-model：画板干活态（suppressedBoardIds�
     hasPendingAsk: true,
   });
   assert.deepEqual(needsYouVisual, { mode: 'avatar-ip', status: 'needs-you' });
+
+  // ③ 元素/画板/分组级在 WORKING 态均保留圆形用户头像并挂接 working AI 光效环，CANVAS 仍切 avatar-ip
+  for (const placement of [PIN_PLACEMENTS.ELEMENT, PIN_PLACEMENTS.BOARD, PIN_PLACEMENTS.SECTION]) {
+    assert.deepEqual(
+      derivePinVisualState({ placement, lifecycle: PIN_LIFECYCLES.WORKING }),
+      { mode: 'avatar', status: 'working' },
+    );
+    assert.deepEqual(
+      derivePinVisualState({ placement, lifecycle: PIN_LIFECYCLES.AWAITING_VERIFY }),
+      { mode: 'avatar', status: null },
+    );
+  }
+  assert.deepEqual(
+    derivePinVisualState({ placement: PIN_PLACEMENTS.CANVAS, lifecycle: PIN_LIFECYCLES.WORKING }),
+    { mode: 'avatar-ip', status: 'working' },
+  );
+
+  // ④ 修改单处于 notified/acked 批次内但条目本身仍为 pending 时，可靠推导为 WORKING
+  const batchWorkingPins = deriveUnifiedAvatarPins({
+    changeItems: [{
+      id: 'comment:batch-in-flight',
+      kind: 'comment',
+      sceneId: 'b-home',
+      selector: '.header-btn',
+      targetType: 'element',
+      status: 'pending',
+      text: '把按钮改圆角',
+    }],
+    changeBatches: [{
+      batchId: 'batch-1',
+      status: 'notified',
+      itemIds: ['comment:batch-in-flight'],
+      updatedAt: '2026-12-29T10:00:00.000Z',
+    }],
+  });
+  assert.equal(batchWorkingPins.length, 1);
+  assert.equal(batchWorkingPins[0].lifecycle, PIN_LIFECYCLES.WORKING);
 });
 
 test('[业务] unified-avatar-pin-model：画布空白处世界坐标气泡（CANVAS）按场景过滤，并支持待拍板 needs-you 状态推导', () => {
