@@ -46,7 +46,7 @@ export function useCompanionOutsideDismiss(/** @type {any} */ {
         target.closest('[data-draft-pin], [data-testid="inline-parked-pin"], [data-testid="free-canvas-parked-pin"]')
         || (target.closest('.canvas-plane[data-mode="comment"]') && !target.closest('[data-canvas-controls]'))
       )) return;
-      dismissRef.current?.({ hideCompletely: !isPinPopover, fromOutside: !isPinPopover });
+      dismissRef.current?.({ hideCompletely: true, forceHideAll: true, fromOutside: true });
     };
     const onKeyDown = (/** @type {KeyboardEvent} */ event) => {
       if (event.defaultPrevented || !(listenPin || listenExpanded) || submenuOpenRef.current || slashOpenRef.current || isImeComposingKeyEvent(event)) return;
@@ -532,11 +532,15 @@ export function useCompanionSurfaceActions(/** @type {any} */ {
     const hideSceneEntry = Boolean(isSceneEntryAnchor && state.anchor?.preferSceneNavDock);
     if (hideSceneEntry) onDismissSceneEntry?.();
     if (isExpandIntent) onDismissExpandIntent?.();
-    if (opts?.fromOutside && !isPinPopover && !isCommentDraft) onOutsideDismiss?.();
+    if (opts?.fromOutside && !isCommentDraft) onOutsideDismiss?.();
     submenuOpenRef.current = false; slashOpenRef.current = false;
     dispatchUi({ type: 'RESET_ON_DISMISS' });
-    dispatch({ type: 'DISMISS', hideCompletely: Boolean(opts?.hideCompletely || isCommentDraft || hideSceneEntry || isExpandIntent) });
-  }, [isCommentDraft, isExpandIntent, isParkedPinDraft, isPinPopover, isCard, state.anchor, state.focusPinId, hasPendingStylesToSend, isSceneEntryAnchor, onDismissCommentDraft, onDeleteDraftPin, onDismissSceneEntry, onDismissExpandIntent, onOutsideDismiss, ui.text, dispatch, dispatchUi, submenuOpenRef, slashOpenRef, latestFreeDraftTextRef]);
+    dispatch({
+      type: 'DISMISS',
+      hideCompletely: Boolean(opts?.hideCompletely || isCommentDraft || hideSceneEntry || isExpandIntent),
+      forceHideAll: Boolean(opts?.forceHideAll),
+    });
+  }, [isCommentDraft, isExpandIntent, isParkedPinDraft, isCard, state.anchor, state.focusPinId, hasPendingStylesToSend, isSceneEntryAnchor, onDismissCommentDraft, onDeleteDraftPin, onDismissSceneEntry, onDismissExpandIntent, onOutsideDismiss, ui.text, dispatch, dispatchUi, submenuOpenRef, slashOpenRef, latestFreeDraftTextRef]);
 
   const hasParkedDraftContent = Boolean(String(isCard ? (latestFreeDraftTextRef.current || state.anchor?.draftText || '') : ui.text).trim());
   const canDeleteCurrentDraft = Boolean(onDeleteDraftPin && isPinAnchor && (isParkedPinDraft ? hasParkedDraftContent : (state.anchor?.isUnsentDraft || (focusPin?.lifecycle === PIN_LIFECYCLES.DRAFT && !focusPin?.hasDeliveryError))));

@@ -117,7 +117,10 @@
   opacity: 1;
 }
 .companion-morph-surface[data-stage="pill"] {
+  inline-size: 44px;
+  block-size: 44px;
   min-block-size: 44px;
+  max-block-size: 44px;
 }
 .companion-morph-surface[data-stage="pill"][data-draggable="true"] {
   touch-action: none;
