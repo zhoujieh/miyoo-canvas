@@ -11,19 +11,38 @@
   padding: var(--spacing-2) var(--spacing-3);
 }
 dialog.project-board-drawer {
-  background: var(--colors-surface);
+  background: var(--project-board-bg);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
+  inset-block: var(--spacing-sm);
+  inset-inline-start: var(--spacing-sm);
+  block-size: calc(100dvh - 2 * var(--spacing-sm));
+  max-block-size: calc(100dvh - 2 * var(--spacing-sm));
+  max-inline-size: calc(100vw - 2 * var(--spacing-sm));
+  margin: 0;
+  overflow: hidden;
 }
 .project-board-surface {
-  background: var(--colors-surface);
+  background: var(--project-board-bg);
+}
+.project-board-header {
+  min-block-size: 64px;
+  padding-block: var(--spacing-md);
+  padding-inline: var(--spacing-lg);
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+}
+.project-board-header > * {
+  inline-size: 100%;
 }
 .project-board-columns {
   flex-direction: column;
   overflow-x: hidden;
   overflow-y: auto;
   height: 100%;
-  padding: var(--spacing-lg);
+  padding-block: var(--spacing-lg);
+  padding-inline: var(--spacing-xl);
 }
 .project-board-column-slot {
   flex-shrink: 0;
@@ -31,7 +50,7 @@ dialog.project-board-drawer {
   height: auto;
 }
 .project-board-column {
-  background: var(--colors-canvas);
+  background: var(--project-board-col-bg);
   width: 100%;
   height: auto;
 }

@@ -275,6 +275,9 @@ test('ProjectListPage 组件可正常加载并渲染初始状态，顶栏标题�
   }));
   assert.match(toolbarHtml, /我的项目看板/);
   assert.match(toolbarHtml, />4</);
+  assert.match(toolbarHtml, /placeholder="搜索项目"/);
+  assert.match(toolbarHtml, /aria-label="排序方式"/);
+  assert.doesNotMatch(toolbarHtml, /运行中/);
   assert.match(toolbarHtml, /data-testid="workspace-theme-toggle"/);
 
   const drawerToolbarHtml = renderToStaticMarkup(React.createElement(ProjectBoardToolbar, {
@@ -285,6 +288,9 @@ test('ProjectListPage 组件可正常加载并渲染初始状态，顶栏标题�
     onClose: () => {},
   }));
   assert.match(drawerToolbarHtml, /我的项目看板/);
+  assert.match(drawerToolbarHtml, /placeholder="搜索项目"/);
+  assert.match(drawerToolbarHtml, /aria-label="排序方式"/);
+  assert.doesNotMatch(drawerToolbarHtml, /运行中/);
   assert.match(drawerToolbarHtml, /aria-label="关闭项目看板"/);
   assert.doesNotMatch(drawerToolbarHtml, /data-testid="workspace-theme-toggle"/);
 });
