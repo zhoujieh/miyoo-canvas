@@ -248,7 +248,7 @@ function parseOrcaUpdateOutput({ code = 0, stdout = "", stderr = "", pluginKey =
     return {
       ok: true,
       status: "succeeded",
-      message: "\u63D2\u4EF6\u5DF2\u66F4\u65B0\u5230\u6700\u65B0\u7248\u672C\u3002",
+      message: "\u63D2\u4EF6\u5DF2\u66F4\u65B0\u5230\u6700\u65B0\u7248\u672C",
       result: json?.result ?? json
     };
   }
