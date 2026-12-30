@@ -181,7 +181,7 @@ function usePaneDockLifecycle({ threadKey, isPublicReview, canCollaborateAgent, 
       const capsuleHeight = Math.ceil(capsuleEl.offsetHeight || 56);
       const headEl = rootEl.querySelector('.pane-dock-card-head');
       const headHeight = headEl instanceof HTMLElement ? Math.ceil(headEl.offsetHeight) : 0;
-      rootEl.parentElement?.style.setProperty('--pane-dock-height', `${capsuleHeight + headHeight + 28}px`);
+      rootEl.parentElement?.style.setProperty('--pane-dock-height', `${capsuleHeight + headHeight + 36}px`);
     };
     update();
     const ro = new ResizeObserver(update);

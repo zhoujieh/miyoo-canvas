@@ -1,4 +1,6 @@
-/* 右侧边栏通用内容底座（纯 CSS Token，无硬编码色值、无边框线、亮暗双主题自适应） */
+/* 右侧边栏通用内容底座（纯 CSS Token，无硬编码色值、无边框线、亮暗双主题自适应）
+ * 所有右侧面板统一消费外层 .workspace-right-body 声明的 --side-pane-pad（默认回退 20px）
+ * 与 --side-pane-dock-clearance（避开底部悬浮 Chat + 20px 呼吸） */
 .side-pane-section {
   display: flex;
   flex-direction: column;
