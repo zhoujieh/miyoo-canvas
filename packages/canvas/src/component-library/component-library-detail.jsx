@@ -145,7 +145,7 @@ function ComponentCopyButton({ component, onCopyComponent }) {
 }
 
 /**
- * 组件详情页：极简单行操作条 + 按需 Demo 预览 + 纯 Markdown 正文直出
+ * 组件详情页：预览优先全高铺满、无预览自动退化为纯 Markdown 正文直出
  * @param {any} props
  */
 export function ComponentLibraryDetail({
@@ -156,17 +156,24 @@ export function ComponentLibraryDetail({
   onCopyComponent = null,
   onOpenReference = null,
 }) {
+  const [activeDemoIndex, setActiveDemoIndex] = useState(0);
+  useEffect(() => { setActiveDemoIndex(0); }, [component?.id]);
+
   const previewState = useMemo(
-    () => (component ? resolveComponentPreviewState(component, { allowedFrameOrigins }) : null),
-    [component, allowedFrameOrigins],
+    () => (component ? resolveComponentPreviewState(component, { allowedFrameOrigins, activeDemoIndex }) : null),
+    [component, allowedFrameOrigins, activeDemoIndex],
   );
   if (!component) return null;
   const title = component.zhName || component.name || '组件';
-  const showHeaderExternalActions = !previewState?.hasContent;
+  const hasPreview = Boolean(previewState?.hasContent);
   const rawDocUrl = component.docUrl ?? '';
 
   return (
-    <div className="comp-lib-stack comp-lib-detail" data-testid="component-library-detail">
+    <div
+      className={['comp-lib-stack comp-lib-detail', hasPreview && 'comp-lib-detail--preview'].filter(Boolean).join(' ')}
+      data-testid="component-library-detail"
+      data-detail-mode={hasPreview ? 'preview' : 'doc'}
+    >
       <header className="comp-lib-detail-bar">
         <Button
           size="sm"
@@ -178,12 +185,12 @@ export function ComponentLibraryDetail({
           onClick={() => onBack?.()}
         />
         <div className="comp-lib-detail-actions">
-          {showHeaderExternalActions && rawDocUrl && typeof onOpenReference === 'function' && (
+          {rawDocUrl && typeof onOpenReference === 'function' && (
             <Tooltip content="打开原文档" placement="below" alignment="end" hasHoverIndication={false}>
               <IconButton size="sm" variant="ghost" data-testid="comp-lib-open-doc-btn" label="打开原文档" icon={<Glyph name="BookOpen" size={15} />} onClick={() => onOpenReference(rawDocUrl, title)} />
             </Tooltip>
           )}
-          {showHeaderExternalActions && previewState?.canOpenExternalDemo && (
+          {hasPreview && previewState?.canOpenExternalDemo && (
             <Tooltip content="新标签页打开 Demo" placement="below" alignment="end" hasHoverIndication={false}>
               <IconButton size="sm" variant="ghost" data-testid="comp-lib-open-demo-btn" label="新标签页打开 Demo" icon={<Glyph name="ExternalLink" size={15} />} onClick={() => openExternalDemo(previewState.previewCheck?.url || '')} />
             </Tooltip>
@@ -191,8 +198,18 @@ export function ComponentLibraryDetail({
           <ComponentCopyButton component={component} onCopyComponent={onCopyComponent} />
         </div>
       </header>
-      <ComponentDemoFrame component={component} allowedFrameOrigins={allowedFrameOrigins} onOpenReference={onOpenReference} />
-      <ComponentDocSection component={component} docState={docState} />
+      {hasPreview
+        ? (
+          <ComponentDemoFrame
+            component={component}
+            allowedFrameOrigins={allowedFrameOrigins}
+            fullHeight
+            activeDemoIndex={previewState?.activeIndex ?? 0}
+            onSelectDemo={setActiveDemoIndex}
+            onOpenReference={onOpenReference}
+          />
+        )
+        : <ComponentDocSection component={component} docState={docState} />}
     </div>
   );
 }

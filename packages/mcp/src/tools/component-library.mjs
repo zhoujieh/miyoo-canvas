@@ -54,6 +54,16 @@ const ruleSchema = {
   },
 };
 
+const previewDemoSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['url'],
+  properties: {
+    url: stringSchema(2048),
+    label: stringSchema(80),
+  },
+};
+
 const previewImageSchema = {
   type: 'object',
   additionalProperties: false,
@@ -92,6 +102,7 @@ const componentSchema = {
     sourceFile: stringSchema(320),
     docFile: stringSchema(320),
     previewUrl: stringSchema(2048),
+    previewDemos: { type: 'array', maxItems: COMPONENT_LIBRARY_LIMITS.maxPreviewDemos, items: previewDemoSchema },
     previewImages: { type: 'array', maxItems: COMPONENT_LIBRARY_LIMITS.maxPreviewImages, items: previewImageSchema },
     docUrl: stringSchema(2048),
     rules: { type: 'array', maxItems: COMPONENT_LIBRARY_LIMITS.maxRules, items: ruleSchema },
