@@ -1703,19 +1703,19 @@ dialog.ui-drawer .ui-panel {
 .workspace-fullscreen-restore-btn.ui-glass {
   border-radius: var(--rounded-md);
   box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--colors-text) 20%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--colors-text) 11%, transparent),
     inset 0 1px 0 var(--edge-highlight),
-    0 4px 12px var(--glass-shadow-popup),
+    0 2px 8px var(--glass-shadow-popup),
     0 1px 2px var(--edge-shadow-soft);
 }
 .ui-icon-button.workspace-right-restore-btn.ui-glass:not(:disabled, [aria-disabled="true"]):hover,
 .ui-icon-button.workspace-right-restore-btn.ui-glass[data-variant="ghost"]:not(:disabled, [aria-disabled="true"]):hover,
 .workspace-fullscreen-restore-btn.ui-glass:not(:disabled, [aria-disabled="true"]):hover {
   box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--colors-text) 32%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--colors-text) 20%, transparent),
     inset 0 1px 0 var(--edge-highlight),
-    0 6px 16px var(--glass-shadow-popup),
-    0 2px 4px var(--edge-shadow-soft);
+    0 4px 12px var(--glass-shadow-popup),
+    0 1px 3px var(--edge-shadow-soft);
 }
 .workspace-right-tab-close {
   border-radius: var(--rounded-sm);
