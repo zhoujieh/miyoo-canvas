@@ -21,6 +21,11 @@ export { HStack as AstryxHStack, VStack as AstryxVStack } from '@astryxdesign/co
 export { Text as AstryxText, Heading as AstryxHeading } from '@astryxdesign/core/Text';
 export { TextInput as AstryxTextInput } from '@astryxdesign/core/TextInput';
 export { Selector as AstryxSelector } from '@astryxdesign/core/Selector';
+/** @param {any} props */
+export function SearchPillInput(/** @type {any} */ { controlClassName, ...props }) {
+  const merged = ['ui-search-pill', controlClassName].filter(Boolean).join(' ');
+  return <AstryxTextInput type="search" {...props} controlClassName={merged} />;
+}
 export { MoreMenu } from '@astryxdesign/core/MoreMenu';
 export { InfoTip } from '@astryxdesign/core/InfoTip';
 export { Toolbar } from '@astryxdesign/core/Toolbar';
@@ -35,7 +40,7 @@ export { EmptyState as LibraryEmptyState } from '@astryxdesign/core/EmptyState';
 export { Grid } from '@astryxdesign/core/Grid';
 export { AspectRatio } from '@astryxdesign/core/AspectRatio';
 export { StatusDot } from '@astryxdesign/core/StatusDot';
-export { DropdownMenu, DropdownMenuRadioGroup, DropdownMenuRadioItem } from '@astryxdesign/core/DropdownMenu';
+export { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
 /** @public */
 export { AlertDialog } from '@astryxdesign/core/AlertDialog';
 /** @public */

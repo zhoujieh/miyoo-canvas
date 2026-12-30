@@ -5,19 +5,17 @@ import {
   AstryxHeading as RawAstryxHeading,
   AstryxHStack as RawAstryxHStack,
   AstryxText as RawAstryxText,
-  AstryxTextInput as RawAstryxTextInput,
   AstryxVStack as RawAstryxVStack,
   Badge as RawBadge,
   Button as RawButton,
   Center,
   DropdownMenu as RawDropdownMenu,
-  DropdownMenuRadioGroup as RawDropdownMenuRadioGroup,
-  DropdownMenuRadioItem as RawDropdownMenuRadioItem,
   IconButton as RawIconButton,
   Layout as RawLayout,
   LayoutContent as RawLayoutContent,
   LayoutHeader as RawLayoutHeader,
   LibraryEmptyState as RawLibraryEmptyState,
+  SearchPillInput as RawSearchPillInput,
   Section as RawSection,
   SurfaceCard as RawSurfaceCard,
   Toolbar as RawToolbar,
@@ -42,13 +40,11 @@ const AstryxDivider = /** @type {import('react').ComponentType<any>} */ (RawAstr
 const AstryxHeading = /** @type {import('react').ComponentType<any>} */ (RawAstryxHeading);
 const AstryxHStack = /** @type {import('react').ComponentType<any>} */ (RawAstryxHStack);
 const AstryxText = /** @type {import('react').ComponentType<any>} */ (RawAstryxText);
-const AstryxTextInput = /** @type {import('react').ComponentType<any>} */ (RawAstryxTextInput);
 const AstryxVStack = /** @type {import('react').ComponentType<any>} */ (RawAstryxVStack);
+const SearchPillInput = /** @type {import('react').ComponentType<any>} */ (RawSearchPillInput);
 const Badge = /** @type {import('react').ComponentType<any>} */ (RawBadge);
 const Button = /** @type {import('react').ComponentType<any>} */ (RawButton);
 const DropdownMenu = /** @type {import('react').ComponentType<any>} */ (RawDropdownMenu);
-const DropdownMenuRadioGroup = /** @type {import('react').ComponentType<any>} */ (RawDropdownMenuRadioGroup);
-const DropdownMenuRadioItem = /** @type {import('react').ComponentType<any>} */ (RawDropdownMenuRadioItem);
 const IconButton = /** @type {import('react').ComponentType<any>} */ (RawIconButton);
 const Layout = /** @type {import('react').ComponentType<any>} */ (RawLayout);
 const LayoutContent = /** @type {import('react').ComponentType<any>} */ (RawLayoutContent);
@@ -90,8 +86,7 @@ export function ProjectBoardToolbar({ totalCount, filters, onUpdateFilters, inDr
       }
       endContent={
         <AstryxHStack gap={2} wrap="wrap" vAlign="center">
-          <AstryxTextInput
-            type="search"
+          <SearchPillInput
             label="搜索项目"
             isLabelHidden
             width={192}
@@ -104,6 +99,14 @@ export function ProjectBoardToolbar({ totalCount, filters, onUpdateFilters, inDr
           <DropdownMenu
             placement="below"
             alignment="end"
+            items={PROJECT_SORT_OPTIONS.map(option => ({
+              id: `sort-${option.value}`,
+              label: option.label,
+              icon: filters.sort === option.value
+                ? <Glyph name="Check" size={14} />
+                : <span className="project-board-sort-spacer" aria-hidden="true" />,
+              onClick: () => onUpdateFilters({ sort: option.value }),
+            }))}
             renderTrigger={(/** @type {any} */ triggerProps) => (
               <Tooltip content="排序方式" placement="below" alignment="center" hasHoverIndication={false}>
                 <IconButton
@@ -115,17 +118,7 @@ export function ProjectBoardToolbar({ totalCount, filters, onUpdateFilters, inDr
                 />
               </Tooltip>
             )}
-          >
-            <DropdownMenuRadioGroup
-              label="排序方式"
-              value={filters.sort}
-              onChange={(/** @type {string} */ sort) => onUpdateFilters({ sort })}
-            >
-              {PROJECT_SORT_OPTIONS.map(option => (
-                <DropdownMenuRadioItem key={option.value} value={option.value} label={option.label} />
-              ))}
-            </DropdownMenuRadioGroup>
-          </DropdownMenu>
+          />
           {inDrawer ? (
             <IconButton
               variant="ghost"
@@ -306,7 +299,7 @@ export function ProjectKanbanBoard({ inDrawer = false, currentSlug = null, onClo
               style={reduced ? undefined : { rotate: cardDrag.dragRotate }}
               transition={cardTransition}
             >
-              <SurfaceCard variant="transparent" padding={3} elevation="low" className="project-board-card">
+              <SurfaceCard variant="muted" padding={3} elevation="low" className="project-board-card">
                 <ProjectCardBody
                   project={draggedProject}
                   stage={normalizeProjectStage(draggedProject.stage)}

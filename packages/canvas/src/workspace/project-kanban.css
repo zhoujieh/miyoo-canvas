@@ -1,0 +1,9 @@
+.project-board-column {
+  --color-background-muted: var(--project-board-col-bg);
+}
+.project-board-card {
+  --color-background-muted: var(--surface-card-bg);
+}
+.project-board-card:hover {
+  --color-background-muted: var(--surface-card-hover);
+}

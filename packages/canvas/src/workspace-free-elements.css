@@ -26,9 +26,10 @@ dialog.project-board-drawer {
   background: var(--project-board-bg);
 }
 .project-board-header {
-  min-block-size: 64px;
-  padding-block: var(--spacing-md);
-  padding-inline: var(--spacing-lg);
+  block-size: 56px;
+  min-block-size: 56px;
+  padding-block: 0;
+  padding-inline: var(--spacing-md, 12px);
   display: flex;
   align-items: center;
   box-sizing: border-box;
@@ -36,13 +37,17 @@ dialog.project-board-drawer {
 .project-board-header > * {
   inline-size: 100%;
 }
+.project-board-sort-spacer {
+  display: inline-block;
+  inline-size: 14px;
+  block-size: 14px;
+}
 .project-board-columns {
   flex-direction: column;
   overflow-x: hidden;
   overflow-y: auto;
   height: 100%;
-  padding-block: var(--spacing-lg);
-  padding-inline: var(--spacing-xl);
+  padding: var(--spacing-5, 20px);
 }
 .project-board-column-slot {
   flex-shrink: 0;
@@ -50,7 +55,6 @@ dialog.project-board-drawer {
   height: auto;
 }
 .project-board-column {
-  background: var(--project-board-col-bg);
   width: 100%;
   height: auto;
 }
@@ -71,13 +75,9 @@ dialog.project-board-drawer {
   }
 }
 .project-board-card {
-  background: var(--surface-card-bg);
   cursor: grab;
   user-select: none;
   touch-action: manipulation;
-}
-.project-board-card:hover {
-  background: var(--surface-card-hover);
 }
 .project-board-card-title {
   flex: 1 1 auto;

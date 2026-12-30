@@ -95,7 +95,7 @@ export function ProjectBoardCard({ project, stage, cardRef, onPointerDown, onOpe
   return (
     <SurfaceCard
       ref={cardRef}
-      variant="transparent"
+      variant="muted"
       elevation="none"
       padding={3}
       className="project-board-card"
@@ -128,7 +128,7 @@ export function ProjectBoardCard({ project, stage, cardRef, onPointerDown, onOpe
 export function ProjectBoardColumn({ meta, count, contentRef, isEmpty, children }) {
   return (
     <SurfaceCard
-      variant="transparent"
+      variant="muted"
       elevation="none"
       padding={0}
       className="project-board-column"

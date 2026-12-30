@@ -1420,6 +1420,10 @@ html:not([data-input-modality="keyboard"]) .ui-input:not(:has([role="spinbutton"
 .ui-segmented {
   border-radius: var(--rounded-full);
 }
+.ui-search-pill {
+  border-radius: var(--rounded-full);
+  padding-inline: var(--spacing-3, 12px);
+}
 .ui-segmented button[role="radio"] {
   border-radius: var(--rounded-full);
 }

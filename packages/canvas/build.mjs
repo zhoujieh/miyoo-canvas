@@ -17,6 +17,7 @@ const WORKSPACE_CSS_IMPORTS = [
   '@xyflow/react/dist/style.css',
   './src/tokens.css',
   './src/workspace.css',
+  './src/workspace/project-kanban.css',
   './src/ui/shell.css',
   './src/ui/agent-presence.css',
   './src/ui/branched-menu.css',
