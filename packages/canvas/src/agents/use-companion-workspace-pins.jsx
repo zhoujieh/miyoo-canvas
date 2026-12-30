@@ -12,6 +12,7 @@ import {
   restoreAnchorWithCrossRouteReplay as replayAnchorCrossRoute,
 } from '../review/pin-interaction-matrix.mjs';
 import { companionStreamStore } from './companion-stream-store.mjs';
+import { isCompanionSessionCardLoaded, preloadCompanionSessionCard } from './companion-entry-views';
 import { buildParkedBoardDraftAnchor, deleteCompanionDraftPin } from './use-companion-pill-interaction';
 import {
   COMPANION_ANCHOR_KINDS,
@@ -27,6 +28,26 @@ import { buildFreeDraftPinAnchor } from './companion-workspace-model.mjs';
  */
 export function restoreAnchorWithCrossRouteReplay(/** @type {any} */ options = {}) {
   return replayAnchorCrossRoute({ waitForFrameImpl: waitForFrame, ...options });
+}
+
+/**
+ * 判断首次 hover 打开会话卡前是否需要等待预热（会话卡 chunk 或目标轮次/锚点数据尚未就绪）。
+ * @param {any} params
+ */
+export function shouldWaitForPinPrewarm({
+  openSessionCard = false,
+  hasPrewarmPromise = false,
+  cardLoaded = false,
+  existingTurns = [],
+  pin = null,
+} = {}) {
+  if (!openSessionCard || !hasPrewarmPromise) return false;
+  if (!cardLoaded) return true;
+  const turns = Array.isArray(existingTurns) ? existingTurns : [];
+  if (!turns.length) return true;
+  if (pin?.turnId && !turns.some((/** @type {any} */ t) => t?.turnId === pin.turnId)) return true;
+  if (pin?.anchorId && !turns.some((/** @type {any} */ t) => t?.anchorId === pin.anchorId || (Array.isArray(t?.anchorIds) && t.anchorIds.includes(pin.anchorId)))) return true;
+  return false;
 }
 
 /**
@@ -57,12 +78,15 @@ export function useCompanionWorkspacePins(/** @type {any} */ {
   locateBoard,
 }) {
   const pinHoverArmTimerRef = useRef(/** @type {ReturnType<typeof setTimeout> | null} */ (null));
+  const pinHoverSeqRef = useRef(0);
 
   useEffect(() => () => {
+    pinHoverSeqRef.current += 1;
     if (pinHoverArmTimerRef.current) clearTimeout(pinHoverArmTimerRef.current);
   }, []);
 
   const cancelPinHoverArm = useCallback(() => {
+    pinHoverSeqRef.current += 1;
     if (pinHoverArmTimerRef.current) clearTimeout(pinHoverArmTimerRef.current);
     pinHoverArmTimerRef.current = null;
   }, []);
@@ -187,20 +211,30 @@ export function useCompanionWorkspacePins(/** @type {any} */ {
   }, [bridges, locateBoard, isPublicReview, setRestoreNotice]);
 
   const prewarmPinThreads = useCallback((/** @type {any} */ pin) => {
-    if (isPublicReview || !canCollaborateAgent || !current?.id || !pin) return;
+    if (isPublicReview || !canCollaborateAgent || !pin) return null;
+    const cardPromise = preloadCompanionSessionCard().catch((/** @type {unknown} */ err) => {
+      console.debug?.('[companion-pins] 预热会话卡失败', err);
+      return null;
+    });
+    if (!current?.id) return cardPromise;
     const existingTurns = companionStreamStore.getSnapshot().turnsByScene?.[current.id] ?? [];
     const targetTurnId = pin.turnId ?? null;
     const needTurnFetch = Boolean(targetTurnId && !existingTurns.some((/** @type {any} */ t) => t?.turnId === targetTurnId));
     const needAnchorFetch = Boolean(pin.anchorId && !existingTurns.some((/** @type {any} */ t) => t?.anchorId === pin.anchorId || (Array.isArray(t?.anchorIds) && t.anchorIds.includes(pin.anchorId))));
     if (!existingTurns.length || needTurnFetch || needAnchorFetch) {
-      void companionStreamStore.loadSceneThreads({
+      const threadsPromise = companionStreamStore.loadSceneThreads({
         sceneId: current.id,
         agentId: pin.agentId ?? sceneBoundAgent?.agentId ?? null,
         turnId: needTurnFetch ? targetTurnId : null,
         anchorId: pin.anchorId ?? null,
         isPublicReview,
+      }).catch((/** @type {unknown} */ err) => {
+        console.debug?.('[companion-pins] 预热线程失败', err);
+        return null;
       });
+      return Promise.all([cardPromise, threadsPromise]);
     }
+    return cardPromise;
   }, [isPublicReview, canCollaborateAgent, current?.id, sceneBoundAgent?.agentId]);
 
   const handlePinInteraction = useCallback((/** @type {string} */ eventType, /** @type {any} */ pin, /** @type {any} */ screenPoint, /** @type {any} */ anchorVisible, /** @type {any} */ { side = null } = {}) => {
@@ -268,7 +302,7 @@ export function useCompanionWorkspacePins(/** @type {any} */ {
   const handleHoverPin = useCallback((/** @type {any} */ pin, /** @type {any} */ screenPoint, /** @type {any} */ visible) => {
     if (!pin || !canCollaborateAgent || isPublicReview) return;
     if (visible === false && pin.placement === 'element') return;
-    prewarmPinThreads(pin);
+    const prewarmPromise = prewarmPinThreads(pin);
     const cur = stateRef.current;
     if (cur.anchor?.kind === COMPANION_ANCHOR_KINDS.PIN && cur.focusPinId === pin.id) {
       cancelPinHoverArm();
@@ -277,10 +311,28 @@ export function useCompanionWorkspacePins(/** @type {any} */ {
     }
     if (cur.anchor?.kind === COMPANION_ANCHOR_KINDS.PIN && cur.pinLocked) return;
     cancelPinHoverArm();
+    const seq = pinHoverSeqRef.current;
     pinHoverArmTimerRef.current = setTimeout(() => {
+      pinHoverArmTimerRef.current = null;
+      const currentRoute = pin.sceneId ? (bridges?.get?.(pin.sceneId)?.state?.route ?? null) : null;
+      const plan = resolvePinMatrixInteraction({ eventType: 'hover', pin, isPublicReview, currentRoute, anchorVisible: visible });
+      const existingTurns = current?.id ? (companionStreamStore.getSnapshot().turnsByScene?.[current.id] ?? []) : [];
+      if (prewarmPromise && shouldWaitForPinPrewarm({
+        openSessionCard: plan.openSessionCard,
+        hasPrewarmPromise: true,
+        cardLoaded: isCompanionSessionCardLoaded(),
+        existingTurns,
+        pin,
+      })) {
+        void prewarmPromise.then(() => {
+          if (pinHoverSeqRef.current !== seq) return;
+          handlePinInteraction('hover', pin, screenPoint, visible);
+        });
+        return;
+      }
       handlePinInteraction('hover', pin, screenPoint, visible);
     }, PIN_HOVER_ARM_DELAY_MS);
-  }, [canCollaborateAgent, isPublicReview, prewarmPinThreads, stateRef, cancelPinHoverArm, dispatch, handlePinInteraction]);
+  }, [canCollaborateAgent, isPublicReview, prewarmPinThreads, stateRef, cancelPinHoverArm, dispatch, bridges, current?.id, handlePinInteraction]);
 
   const handleClickPin = useCallback((/** @type {any} */ pin, /** @type {any} */ screenPoint, /** @type {any} */ visible) => {
     if (visible === false && pin?.placement === 'element' && !isPublicReview) {

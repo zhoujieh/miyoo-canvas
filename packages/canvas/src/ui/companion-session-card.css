@@ -95,13 +95,10 @@
   background: var(--surface-card-subtle);
   color: var(--colors-text);
 }
-/* 待验收态恢复琥珀提醒色阶（同色相融合、无硬描边，双主题均清晰醒目） */
+/* 待验收态恢复琥珀提醒色阶（同色相融合、无硬描边，双主题均清晰醒目，整条静态不可点击） */
 .csc-change-row.ui-card[data-tone="warning"] {
   background: var(--status-warning-bg);
   color: var(--status-warning-fg);
-}
-.csc-change-row.ui-card[data-tone="warning"]:hover {
-  background: color-mix(in srgb, var(--status-warning-bg) 82%, var(--status-warning-fg) 18%);
 }
 .csc-change-row.ui-card[data-tone="warning"] .csc-change-label {
   color: var(--status-warning-fg);
@@ -113,6 +110,10 @@
 }
 .csc-change-row.ui-card[data-tone="warning"] .csc-change-restore-btn.ui-icon-button:not(:disabled, [aria-disabled="true"]):hover {
   background: color-mix(in srgb, var(--status-warning-fg) 14%, transparent);
+  color: var(--status-warning-fg);
+}
+.csc-change-row.ui-card[data-tone="warning"] .csc-change-restore-btn.ui-icon-button:not(:disabled, [aria-disabled="true"]):active {
+  background: color-mix(in srgb, var(--status-warning-fg) 22%, transparent);
   color: var(--status-warning-fg);
 }
 .csc-change-row.ui-card[data-tone="warning"] .csc-change-verify-btn.ui-button {

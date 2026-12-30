@@ -7,7 +7,7 @@ import { canvasCameraStore, worldToScreen } from '../canvas/canvas-camera-store.
 import { uploadAnchorCrop } from '../review/anchor-crop-uploader.mjs';
 import { WorldAvatarPinLayer, undoPendingStyleItems } from '../review/world-avatar-pins';
 import { deriveUnifiedAvatarPins } from '../review/unified-avatar-pin-model.mjs';
-import { CompanionEntryPortal } from './companion-entry';
+import { CompanionEntryPortal, preloadCompanionSessionCard } from './companion-entry';
 import { submitExpandBoardIntent } from '../flow/expand-board-intent.mjs';
 import { useExpandBoardCompanionSync } from '../flow/use-expand-board';
 import { buildSelectedBotDisplayAgent, dismissCompanionItem, useDefaultBotTarget, useTerminalBatchStreamSync } from './companion-inline-error';
@@ -142,6 +142,9 @@ export function useCompanionWorkspace(/** @type {any} */ {
   useEffect(() => {
     if (!canCollaborateAgent || isPublicReview) return;
     void companionStreamStore.prewarmCapabilities({ isPublicReview: false });
+    void preloadCompanionSessionCard().catch((/** @type {unknown} */ err) => {
+      console.debug?.('[companion] 预热会话卡失败', err);
+    });
   }, [canCollaborateAgent, isPublicReview]);
 
   useEffect(() => {
