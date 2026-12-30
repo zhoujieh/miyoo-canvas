@@ -1,7 +1,7 @@
 // @ts-check
 import { MotionList, Presence } from '../ui/motion';
 import React, { useEffect, useRef, useState } from 'react';
-import { Tooltip } from '../ui/controls';
+import { Tooltip } from '../ui/workspace-controls';
 import { AgentBrandGlyph } from '../ui/icons';
 import { projectUrl } from '../canvas/project-path.mjs';
 import { parseBotAgentId, resolveBotAvatarUrl } from './agent-launch-model.mjs';

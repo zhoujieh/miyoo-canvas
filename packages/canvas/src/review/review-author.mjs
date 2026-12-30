@@ -69,6 +69,14 @@ export function confirmReviewerEntry(/** @type {any} */ storage, /** @type {any}
   }
 }
 
+/**
+ * 判定是否应在首次进入画布时展示公网评论者昵称入场卡片
+ * @param {{ serverMode?: string, canWriteAnnotation?: boolean, confirmed?: boolean }} params
+ */
+export function shouldShowReviewerEntry({ serverMode, canWriteAnnotation, confirmed }) {
+  return serverMode === 'public-review' && Boolean(canWriteAnnotation) && !confirmed;
+}
+
 const DEFAULT_NAME = '我';
 const DATA_URL_RE = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/;
 

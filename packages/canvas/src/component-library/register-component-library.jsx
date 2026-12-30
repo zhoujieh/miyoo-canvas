@@ -22,7 +22,7 @@ export const COMPONENT_LIBRARY_MENU_ITEM = Object.freeze({
   order: 6,
 });
 
-/** @param {{ renderPane: (ctx: { tab: any, active: boolean }) => any }} params */
+/** @param {{ renderPane: (ctx: { tab: any, active: boolean, paneActive: boolean }) => any }} params */
 export function createComponentLibraryPaneDefinition({ renderPane }) {
   return Object.freeze({
     kind: COMPONENT_LIBRARY_PANE_KIND,
@@ -33,7 +33,9 @@ export function createComponentLibraryPaneDefinition({ renderPane }) {
     defaultWidth: COMPONENT_LIBRARY_DEFAULT_WIDTH,
     minWidth: COMPONENT_LIBRARY_MIN_WIDTH,
     maxWidth: COMPONENT_LIBRARY_MAX_WIDTH,
-    render: (/** @type {{ tab: any, active: boolean }} */ { tab, active }) => renderPane({ tab, active }),
+    render: (/** @type {{ tab: any, active: boolean, paneActive?: boolean }} */ { tab, active, paneActive }) => (
+      renderPane({ tab, active, paneActive: paneActive ?? Boolean(active) })
+    ),
   });
 }
 

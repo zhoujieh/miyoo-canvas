@@ -1,6 +1,6 @@
 // @ts-check
 import React, { useEffect, useRef, useState } from 'react';
-import { Button, LibraryEmptyState, MiYooProvider, canvasTheme } from './controls';
+import { Button, LibraryEmptyState, MiYooProvider, canvasTheme } from './core-controls';
 import { Glyph } from './icons';
 import {
   buildAiErrorPrompt,

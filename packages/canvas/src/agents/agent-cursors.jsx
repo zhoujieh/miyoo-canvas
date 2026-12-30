@@ -650,8 +650,16 @@ export function useAgentElementBoxes(/** @type {any} */ { agents = [], scene, br
 }
 
 export function AgentCursorsLayer(/** @type {any} */ {
-  agents, scene, elementBoxes = {}, cameraStore = canvasCameraStore, anchorStore = canvasAnchorStore,
+  agents, scene, elementBoxes: elementBoxesProp = undefined, bridges = null, planeRef = null,
+  cameraStore = canvasCameraStore, anchorStore = canvasAnchorStore,
 }) {
+  const internalBoxes = useAgentElementBoxes({
+    agents: elementBoxesProp === undefined && bridges ? agents : [],
+    scene,
+    bridges,
+    planeRef,
+  });
+  const elementBoxes = elementBoxesProp ?? internalBoxes;
   const boards = useMemo(() => new Map(scene.boards.map((/** @type {any} */ board) => [board.id, board])), [scene.boards]);
   const expanded = useMemo(() => expandAgentCursorTargets(agents), [agents]);
   if (!expanded.length) return null;

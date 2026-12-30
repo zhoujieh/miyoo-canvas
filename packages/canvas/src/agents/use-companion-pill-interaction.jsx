@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { deriveBoardPointFromAnchor } from '@miyoo/schema/element-anchor';
 import { canvasCameraStore, worldToScreen } from '../canvas/canvas-camera-store.mjs';
 import { resolveAuthorIdentity } from '../review/review-author.mjs';
-import { ReviewAvatar } from '../review/review-author-popover';
+import { ReviewAvatar } from '../review/review-avatar';
 import { PIN_SIZE } from '../review/review-geometry.mjs';
 import { PIN_LIFECYCLES, derivePinVisualState } from '../review/unified-avatar-pin-model.mjs';
 import { undoPendingStyleItems } from '../review/world-avatar-pins';

@@ -10,14 +10,8 @@ import { resolveSceneEntryById } from './scene-navigation-model.mjs';
 import { ESCAPE_PRIORITIES, WORKSPACE_COMMANDS } from './workspace-store.mjs';
 
 /**
- * 清除当前选中的变更项并同步清理评审高亮与页面桥选中态。
- * @param {{
- *   changeSheet: any,
- *   locating: { current: number },
- *   review: any,
- *   styles: any,
- *   bridges: any,
- * }} deps
+ * 清除当前选中的变更项并同步清理评审高亮与页面桥选中态
+ * @param {{ changeSheet: any, locating: { current: number }, review: any, styles: any, bridges: any }} deps
  * @returns {boolean}
  */
 export function clearWorkspaceSelectedChangeItem({ changeSheet, locating, review, styles, bridges }) {
@@ -34,87 +28,190 @@ export function clearWorkspaceSelectedChangeItem({ changeSheet, locating, review
   if (selectedItem?.sceneId) {
     void disposeQuietly(bridges.get(selectedItem.sceneId)?.request?.(clearSelectionCmd));
   } else {
-    for (const bridge of bridges.values()) {
-      void disposeQuietly(bridge?.request?.(clearSelectionCmd));
-    }
+    for (const bridge of bridges.values()) void disposeQuietly(bridge?.request?.(clearSelectionCmd));
   }
   return true;
 }
 
+/** @param {any} payload @param {any} cur */
+function locateWorkspaceBoardPayload(payload, cur) {
+  if (!payload || typeof payload !== 'object') return false;
+  if ('sceneId' in payload || 'boardId' in payload) {
+    const { layout: l, model: m, entries: es, current: c, chooseScene: cs, locateBoard: lb } = cur;
+    if (l?.rightPane?.fullscreen) l.toggleRightFullscreen();
+    const inferredSceneId = payload.sceneId || (payload.boardId ? m?.groupOf?.(payload.boardId) : null);
+    if (inferredSceneId && inferredSceneId !== c?.id) {
+      const entry = resolveSceneEntryById(inferredSceneId, es ?? []);
+      if (entry) cs?.(entry);
+    }
+    if (payload.boardId) {
+      if (typeof lb === 'function') lb(payload.boardId, payload.animate);
+      else {
+        cur.selectionMode?.setSelectedIds?.(selectSingleBoard(payload.boardId));
+        cur.selectionMode?.setBoardFocus?.({ id: payload.boardId, animate: payload.animate });
+      }
+    }
+    return true;
+  }
+  if (!payload.id) return false;
+  cur.selectionMode.setSelectedIds(selectSingleBoard(payload.id));
+  cur.selectionMode.setBoardFocus({ id: payload.id, animate: payload.animate });
+  return true;
+}
+
+/** @param {boolean} redo @param {any} cur */
+function restoreWorkspaceCanvas(redo, cur) {
+  const { canvasHistory: ch, history: h, boardMoves: bm, styles: s, selectionMode: sm } = cur;
+  if (ch) {
+    void ch.restore(redo);
+    return true;
+  }
+  const order = redo ? 'redoOrder' : 'undoOrder';
+  const target = resolveCanvasRestoreTarget({
+    historyPending: h.pending,
+    boardMovesPending: bm.pending,
+    stylePending: s.pending,
+    boardMovesOrder: bm[order],
+    historyOrder: h[order],
+    styleOrder: s[order],
+    hasStyleElement: Boolean(s.element),
+    mode: sm.mode,
+  });
+  if (target === 'busy') return true;
+  if (target === 'styles') return Boolean(s.restore(redo));
+  if (target === 'boardMoves') return Boolean(bm.restore(redo));
+  return Boolean(h.restore(redo));
+}
+
 /**
- * 统一挂载工作区跨子域状态同步与优先级 CommandBus 订阅，彻底消除 4 处渲染期 bind* 环。
- * @param {{
- *   workspaceStore: import('./workspace-store.mjs').WorkspaceStore,
- *   commandBus: import('../lib/command-bus.mjs').CommandBus,
- *   layout: any,
- *   model: any,
- *   entries: any[],
- *   current: any,
- *   chooseScene: (next: any) => void,
- *   locateBoard: (id: string, animate?: boolean) => boolean,
- *   selectionMode: any,
- *   panelToggles: any,
- *   changeSheet: any,
- *   review: any,
- *   voice: any,
- *   styles: any,
- *   history: any,
- *   boardMoves: any,
- *   canvasHistory: any,
- *   companion: any,
- *   mergedAgents: any[],
- *   inspectorTargetAgent: any,
- *   commentTargetAgent: any,
- *   agentLaunch: any,
- *   handleLaunchedSession: (res: any, boardId: string | null) => void,
- *   clearSelectedChangeItem: () => boolean,
- * }} params
+ * @param {import('../lib/command-bus.mjs').CommandBus} commandBus
+ * @param {import('./workspace-store.mjs').WorkspaceStore} workspaceStore
+ * @param {{ current: any }} latestRef
+ */
+function registerWorkspaceBusCommands(commandBus, workspaceStore, latestRef) {
+  const controller = new AbortController();
+  const opts = { signal: controller.signal };
+
+  commandBus.register(WORKSPACE_COMMANDS.ESCAPE_DISMISS_EXPANDED, ESCAPE_PRIORITIES.CHANGE_SHEET, () => (
+    Boolean(latestRef.current.clearSelectedChangeItem())
+  ), opts);
+  commandBus.register(WORKSPACE_COMMANDS.ESCAPE_DISMISS_EXPANDED, ESCAPE_PRIORITIES.VOICE, () => (
+    Boolean(latestRef.current.voice.handleEscape())
+  ), opts);
+  commandBus.register(WORKSPACE_COMMANDS.ESCAPE_DISMISS_EXPANDED, ESCAPE_PRIORITIES.STYLE_DRAFTS, () => (
+    Boolean(latestRef.current.styles.dismissSelection())
+  ), opts);
+  commandBus.register(WORKSPACE_COMMANDS.ESCAPE_DISMISS_EXPANDED, ESCAPE_PRIORITIES.REVIEW, () => (
+    Boolean(latestRef.current.review.dismissExpanded())
+  ), opts);
+  commandBus.register(WORKSPACE_COMMANDS.ESCAPE_DISMISS_EXPANDED, ESCAPE_PRIORITIES.COMPANION, () => (
+    Boolean(latestRef.current.companion.dismissSceneEntry?.())
+  ), opts);
+
+  commandBus.register(WORKSPACE_COMMANDS.ACTIVATE_CANVAS, 10, () => {
+    const l = latestRef.current.layout;
+    if (l.rightPane.fullscreen) l.toggleRightFullscreen();
+    return true;
+  }, opts);
+  commandBus.register(WORKSPACE_COMMANDS.CLOSE_NAVIGATION_DRAWERS, 10, () => {
+    latestRef.current.panelToggles.setNavigation(false);
+    latestRef.current.panelToggles.setTemporaryScenes(false);
+    return true;
+  }, opts);
+  commandBus.register(WORKSPACE_COMMANDS.LEAVE_REVIEW, 10, () => {
+    latestRef.current.review.leave();
+    return true;
+  }, opts);
+  commandBus.register(WORKSPACE_COMMANDS.SWITCH_SCENE_BOARD, 10, boardId => {
+    latestRef.current.selectionMode.setBoardFocus(null);
+    latestRef.current.selectionMode.setSelectedIds(selectSingleBoard(boardId));
+    return true;
+  }, opts);
+  commandBus.register(WORKSPACE_COMMANDS.LOCATE_BOARD, 10, payload => (
+    locateWorkspaceBoardPayload(payload, latestRef.current)
+  ), opts);
+  commandBus.register(WORKSPACE_COMMANDS.DISMISS_STYLE_SELECTION, 10, () => (
+    Boolean(latestRef.current.styles.dismissSelection())
+  ), opts);
+  commandBus.register(WORKSPACE_COMMANDS.CLEAR_SELECTED_CHANGE_ITEM, 10, () => (
+    Boolean(latestRef.current.clearSelectedChangeItem())
+  ), opts);
+  commandBus.register(WORKSPACE_COMMANDS.SELECT_BOARD, 10, boardId => {
+    latestRef.current.selectionMode.selectBoard(boardId);
+    return true;
+  }, opts);
+  commandBus.register(WORKSPACE_COMMANDS.CLEAR_MULTI_SELECTION, 10, () => {
+    latestRef.current.selectionMode.clearMultiSelection();
+    return true;
+  }, opts);
+  commandBus.register(WORKSPACE_COMMANDS.CHANGE_MODE, 10, nextMode => {
+    latestRef.current.selectionMode.changeMode(nextMode);
+    return true;
+  }, opts);
+  commandBus.register(WORKSPACE_COMMANDS.SET_INSPECTOR_VISIBILITY, 10, patch => {
+    if (!patch || typeof patch !== 'object') return false;
+    if ('showingBoard' in patch) latestRef.current.panelToggles.setShowingBoard(patch.showingBoard);
+    if ('open' in patch) latestRef.current.panelToggles.setInspectorOpen(patch.open);
+    return true;
+  }, opts);
+  commandBus.register(WORKSPACE_COMMANDS.CLOSE_CHANGE_SHEET, 10, () => {
+    latestRef.current.changeSheet.setOpen(false);
+    return true;
+  }, opts);
+  commandBus.register(WORKSPACE_COMMANDS.TOGGLE_CANVAS_FULLSCREEN, 10, () => {
+    latestRef.current.layout.toggleCanvasFullscreen();
+    return true;
+  }, opts);
+  commandBus.register(WORKSPACE_COMMANDS.RESTORE_CANVAS, 10, payload => (
+    restoreWorkspaceCanvas(Boolean(payload?.redo), latestRef.current)
+  ), opts);
+  commandBus.register(WORKSPACE_COMMANDS.OPEN_RIGHT_TAB, 10, payload => {
+    if (!payload?.kind) return false;
+    latestRef.current.layout.openTab(payload.kind, payload.options);
+    return true;
+  }, opts);
+  commandBus.register(WORKSPACE_COMMANDS.CLOSE_RIGHT_TABS_BY_KIND, 10, kind => {
+    if (!kind) return false;
+    latestRef.current.layout.closeTabsByKind(kind);
+    return true;
+  }, opts);
+  commandBus.register(WORKSPACE_COMMANDS.RENAME_RIGHT_TAB, 10, payload => {
+    if (!payload?.tabId) return false;
+    latestRef.current.layout.renameTab(payload.tabId, payload.title);
+    return true;
+  }, opts);
+  commandBus.register(WORKSPACE_COMMANDS.OPEN_OVERLAY, 10, payload => {
+    const overlayId = typeof payload === 'string' ? payload : payload?.id;
+    if (!overlayId) return false;
+    workspaceStore.setState({ activeOverlayId: overlayId });
+    return true;
+  }, opts);
+  commandBus.register(WORKSPACE_COMMANDS.CLOSE_OVERLAY, 10, payload => {
+    const targetId = typeof payload === 'string' ? payload : payload?.id;
+    const curId = workspaceStore.getState().activeOverlayId;
+    if (!curId || (targetId && curId !== targetId)) return false;
+    workspaceStore.setState({ activeOverlayId: null });
+    return true;
+  }, opts);
+
+  return () => controller.abort();
+}
+
+/**
+ * 统一挂载工作区跨子域状态同步与优先级 CommandBus 订阅
+ * @param {any} params
  */
 export function useWorkspaceBusWiring({
-  workspaceStore,
-  commandBus,
-  layout,
-  model,
-  entries,
-  current,
-  chooseScene,
-  locateBoard,
-  selectionMode,
-  panelToggles,
-  changeSheet,
-  review,
-  voice,
-  styles,
-  history,
-  boardMoves,
-  canvasHistory,
-  companion,
-  mergedAgents,
-  inspectorTargetAgent,
-  commentTargetAgent,
-  agentLaunch,
-  handleLaunchedSession,
-  clearSelectedChangeItem,
+  workspaceStore, commandBus, layout, model, entries, current, chooseScene, locateBoard,
+  selectionMode, panelToggles, changeSheet, review, voice, styles, history, boardMoves,
+  canvasHistory, companion, mergedAgents, inspectorTargetAgent, commentTargetAgent,
+  agentLaunch, handleLaunchedSession, clearSelectedChangeItem,
 }) {
   const latestRef = useRef(/** @type {any} */ (null));
   latestRef.current = {
-    layout,
-    model,
-    entries,
-    current,
-    chooseScene,
-    locateBoard,
-    selectionMode,
-    panelToggles,
-    changeSheet,
-    review,
-    voice,
-    styles,
-    history,
-    boardMoves,
-    canvasHistory,
-    companion,
-    clearSelectedChangeItem,
+    layout, model, entries, current, chooseScene, locateBoard, selectionMode, panelToggles,
+    changeSheet, review, voice, styles, history, boardMoves, canvasHistory, companion,
+    agentLaunch, handleLaunchedSession, clearSelectedChangeItem,
   };
 
   const {
@@ -122,43 +219,49 @@ export function useWorkspaceBusWiring({
     sceneBoundAgent: companionSceneBoundAgent,
     promptVoiceResult: companionPromptVoiceResult,
     handleSelectBot: companionHandleSelectBot,
-    handleSelectSession: companionHandleSelectSession,
     handleSubmitPrompt: companionHandleSubmitPrompt,
   } = companion;
 
-  const onConfirmLaunch = agentLaunch?.launchSession
-    ? async (/** @type {any} */ cfg) => {
-        const res = await agentLaunch.launchSession({
-          ...cfg,
-          boardId: null,
-          groupId: current?.id && !String(current.id).startsWith(':') ? current.id : null,
-          groupTitle: current?.title ?? null,
-        });
-        if (res?.ok) handleLaunchedSession?.(res, null);
-        return res;
-      }
-    : null;
+  const hasLaunchSession = typeof agentLaunch?.launchSession === 'function';
+  const onSelectSession = useCallback((/** @type {any} */ agent) => {
+    latestRef.current.companion?.handleSelectSession?.(agent, null);
+  }, []);
+  const onConfirmLaunch = useCallback(async (/** @type {any} */ cfg) => {
+    const cur = latestRef.current.current;
+    const launcher = latestRef.current.agentLaunch?.launchSession;
+    if (typeof launcher !== 'function') return null;
+    const res = await launcher({
+      ...cfg,
+      boardId: null,
+      groupId: cur?.id && !String(cur.id).startsWith(':') ? cur.id : null,
+      groupTitle: cur?.title ?? null,
+    });
+    if (res?.ok) latestRef.current.handleLaunchedSession?.(res, null);
+    return res;
+  }, []);
 
-  workspaceStore.setReqBoardContext({
-    agents: mergedAgents,
-    targetAgent: companionSelectedBot ?? companionSceneBoundAgent ?? inspectorTargetAgent ?? commentTargetAgent,
-    selectedBot: companionSelectedBot,
-    launchState: agentLaunch,
-    current,
-    voice,
-    promptVoiceResult: companionPromptVoiceResult,
-    onSelectBot: companionHandleSelectBot,
-    onSelectSession: (/** @type {any} */ agent) => companionHandleSelectSession(agent, null),
-    onConfirmLaunch,
-    onSubmitPrompt: companionHandleSubmitPrompt,
-  });
-
+  const targetAgent = companionSelectedBot ?? companionSceneBoundAgent ?? inspectorTargetAgent ?? commentTargetAgent;
   const selectedTarget = selectionMode.selected ?? selectionMode.selectedSection ?? null;
   const selectedListLength = selectionMode.selectedList.length;
   const hasStyleElement = Boolean(styles.element);
   const changeSheetOpen = Boolean(changeSheet.open);
 
   useLayoutEffect(() => {
+    const nextCollab = {
+      agents: mergedAgents,
+      targetAgent,
+      selectedBot: companionSelectedBot,
+      launchState: agentLaunch,
+      current,
+      voice,
+      promptVoiceResult: companionPromptVoiceResult,
+      onSelectBot: companionHandleSelectBot,
+      onSelectSession,
+      onConfirmLaunch: hasLaunchSession ? onConfirmLaunch : null,
+      onSubmitPrompt: companionHandleSubmitPrompt,
+    };
+    if (typeof workspaceStore.setCollabContext === 'function') workspaceStore.setCollabContext(nextCollab);
+    else workspaceStore.setReqBoardContext?.(nextCollab);
     workspaceStore.setState({
       mode: selectionMode.mode,
       selected: selectedTarget,
@@ -172,171 +275,17 @@ export function useWorkspaceBusWiring({
       changeSheetOpen,
     });
   }, [
-    workspaceStore,
-    selectionMode.mode,
-    selectedTarget,
-    selectedListLength,
-    hasStyleElement,
-    panelToggles.inspectorPinned,
-    panelToggles.inspectorOpen,
-    panelToggles.showingBoard,
-    panelToggles.drawerLayout,
-    panelToggles.helpOpen,
-    changeSheetOpen,
+    workspaceStore, mergedAgents, targetAgent, companionSelectedBot, agentLaunch, current, voice,
+    companionPromptVoiceResult, companionHandleSelectBot, onSelectSession, hasLaunchSession,
+    onConfirmLaunch, companionHandleSubmitPrompt, selectionMode.mode, selectedTarget, selectedListLength,
+    hasStyleElement, panelToggles.inspectorPinned, panelToggles.inspectorOpen, panelToggles.showingBoard,
+    panelToggles.drawerLayout, panelToggles.helpOpen, changeSheetOpen,
   ]);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    const opts = { signal: controller.signal };
-
-    // 5 级 Escape 短路链：changeSheet (50) > voice (40) > styleDrafts (30) > review (20) > companion (10)
-    commandBus.register(WORKSPACE_COMMANDS.ESCAPE_DISMISS_EXPANDED, ESCAPE_PRIORITIES.CHANGE_SHEET, () => (
-      Boolean(latestRef.current.clearSelectedChangeItem())
-    ), opts);
-    commandBus.register(WORKSPACE_COMMANDS.ESCAPE_DISMISS_EXPANDED, ESCAPE_PRIORITIES.VOICE, () => (
-      Boolean(latestRef.current.voice.handleEscape())
-    ), opts);
-    commandBus.register(WORKSPACE_COMMANDS.ESCAPE_DISMISS_EXPANDED, ESCAPE_PRIORITIES.STYLE_DRAFTS, () => (
-      Boolean(latestRef.current.styles.dismissSelection())
-    ), opts);
-    commandBus.register(WORKSPACE_COMMANDS.ESCAPE_DISMISS_EXPANDED, ESCAPE_PRIORITIES.REVIEW, () => (
-      Boolean(latestRef.current.review.dismissExpanded())
-    ), opts);
-    commandBus.register(WORKSPACE_COMMANDS.ESCAPE_DISMISS_EXPANDED, ESCAPE_PRIORITIES.COMPANION, () => (
-      Boolean(latestRef.current.companion.dismissSceneEntry?.())
-    ), opts);
-
-    commandBus.register(WORKSPACE_COMMANDS.ACTIVATE_CANVAS, 10, () => {
-      const l = latestRef.current.layout;
-      if (l.rightPane.fullscreen) l.toggleRightFullscreen();
-      return true;
-    }, opts);
-
-    commandBus.register(WORKSPACE_COMMANDS.CLOSE_NAVIGATION_DRAWERS, 10, () => {
-      latestRef.current.panelToggles.setNavigation(false);
-      latestRef.current.panelToggles.setTemporaryScenes(false);
-      return true;
-    }, opts);
-
-    commandBus.register(WORKSPACE_COMMANDS.LEAVE_REVIEW, 10, () => {
-      latestRef.current.review.leave();
-      return true;
-    }, opts);
-
-    commandBus.register(WORKSPACE_COMMANDS.SWITCH_SCENE_BOARD, 10, boardId => {
-      latestRef.current.selectionMode.setBoardFocus(null);
-      latestRef.current.selectionMode.setSelectedIds(selectSingleBoard(boardId));
-      return true;
-    }, opts);
-
-    commandBus.register(WORKSPACE_COMMANDS.LOCATE_BOARD, 10, payload => {
-      if (!payload?.id) return false;
-      latestRef.current.selectionMode.setSelectedIds(selectSingleBoard(payload.id));
-      latestRef.current.selectionMode.setBoardFocus({ id: payload.id, animate: payload.animate });
-      return true;
-    }, opts);
-
-    commandBus.register(WORKSPACE_COMMANDS.DISMISS_STYLE_SELECTION, 10, () => (
-      Boolean(latestRef.current.styles.dismissSelection())
-    ), opts);
-
-    commandBus.register(WORKSPACE_COMMANDS.CLEAR_SELECTED_CHANGE_ITEM, 10, () => (
-      Boolean(latestRef.current.clearSelectedChangeItem())
-    ), opts);
-
-    commandBus.register(WORKSPACE_COMMANDS.SELECT_BOARD, 10, boardId => {
-      latestRef.current.selectionMode.selectBoard(boardId);
-      return true;
-    }, opts);
-
-    commandBus.register(WORKSPACE_COMMANDS.CLEAR_MULTI_SELECTION, 10, () => {
-      latestRef.current.selectionMode.clearMultiSelection();
-      return true;
-    }, opts);
-
-    commandBus.register(WORKSPACE_COMMANDS.CHANGE_MODE, 10, nextMode => {
-      latestRef.current.selectionMode.changeMode(nextMode);
-      return true;
-    }, opts);
-
-    commandBus.register(WORKSPACE_COMMANDS.SET_INSPECTOR_VISIBILITY, 10, patch => {
-      if (!patch || typeof patch !== 'object') return false;
-      if ('showingBoard' in patch) latestRef.current.panelToggles.setShowingBoard(patch.showingBoard);
-      if ('open' in patch) latestRef.current.panelToggles.setInspectorOpen(patch.open);
-      return true;
-    }, opts);
-
-    commandBus.register(WORKSPACE_COMMANDS.CLOSE_CHANGE_SHEET, 10, () => {
-      latestRef.current.changeSheet.setOpen(false);
-      return true;
-    }, opts);
-
-    commandBus.register(WORKSPACE_COMMANDS.TOGGLE_CANVAS_FULLSCREEN, 10, () => {
-      latestRef.current.layout.toggleCanvasFullscreen();
-      return true;
-    }, opts);
-
-    commandBus.register(WORKSPACE_COMMANDS.RESTORE_CANVAS, 10, payload => {
-      const redo = Boolean(payload?.redo);
-      const { canvasHistory: ch, history: h, boardMoves: bm, styles: s, selectionMode: sm } = latestRef.current;
-      if (ch) {
-        void ch.restore(redo);
-        return true;
-      }
-      const order = redo ? 'redoOrder' : 'undoOrder';
-      const target = resolveCanvasRestoreTarget({
-        historyPending: h.pending,
-        boardMovesPending: bm.pending,
-        stylePending: s.pending,
-        boardMovesOrder: bm[order],
-        historyOrder: h[order],
-        styleOrder: s[order],
-        hasStyleElement: Boolean(s.element),
-        mode: sm.mode,
-      });
-      if (target === 'busy') return true;
-      if (target === 'styles') return Boolean(s.restore(redo));
-      if (target === 'boardMoves') return Boolean(bm.restore(redo));
-      return Boolean(h.restore(redo));
-    }, opts);
-
-    commandBus.register(WORKSPACE_COMMANDS.OPEN_RIGHT_TAB, 10, payload => {
-      if (!payload?.kind) return false;
-      latestRef.current.layout.openTab(payload.kind, payload.options);
-      return true;
-    }, opts);
-
-    commandBus.register(WORKSPACE_COMMANDS.CLOSE_RIGHT_TABS_BY_KIND, 10, kind => {
-      if (!kind) return false;
-      latestRef.current.layout.closeTabsByKind(kind);
-      return true;
-    }, opts);
-
-    commandBus.register(WORKSPACE_COMMANDS.RENAME_RIGHT_TAB, 10, payload => {
-      if (!payload?.tabId) return false;
-      latestRef.current.layout.renameTab(payload.tabId, payload.title);
-      return true;
-    }, opts);
-
-    commandBus.register(WORKSPACE_COMMANDS.LOCATE_REQUIREMENT_BOARD, 10, payload => {
-      const { layout: l, model: m, entries: es, current: cur, chooseScene: cs, locateBoard: lb } = latestRef.current;
-      if (l?.rightPane?.fullscreen) l.toggleRightFullscreen();
-      const inferredSceneId = payload?.sceneId || (payload?.boardId ? m?.groupOf?.(payload.boardId) : null);
-      if (inferredSceneId && inferredSceneId !== cur?.id) {
-        const entry = resolveSceneEntryById(inferredSceneId, es ?? []);
-        if (entry) cs?.(entry);
-      }
-      if (payload?.boardId) lb?.(payload.boardId);
-      return true;
-    }, opts);
-
-    return () => controller.abort();
-  }, [commandBus]);
+  useEffect(() => registerWorkspaceBusCommands(commandBus, workspaceStore, latestRef), [commandBus, workspaceStore]);
 }
 
-/**
- * 管理底部状态栏瞬时提示与定时清理。
- */
+/** 管理底部状态栏瞬时提示与定时清理 */
 export function useWorkspaceTransientStatus() {
   /** @type {[any, import('react').Dispatch<import('react').SetStateAction<any>>]} */
   const [browserStatus, setBrowserStatus] = useState('');
@@ -363,25 +312,11 @@ export function useWorkspaceTransientStatus() {
 }
 
 /**
- * 同步右栏属性面板与修改单页签开关状态。
- * @param {{
- *   drawerLayout: boolean,
- *   inspectorPinned: boolean,
- *   inspectorVisible: boolean,
- *   canManageChanges: boolean,
- *   changeSheetOpen: boolean,
- *   setChangeSheetOpen: (open: boolean) => void,
- *   layout: any,
- * }} params
+ * 同步右栏属性面板与修改单页签开关状态
+ * @param {any} params
  */
 export function useWorkspaceRightTabSync({
-  drawerLayout,
-  inspectorPinned,
-  inspectorVisible,
-  canManageChanges,
-  changeSheetOpen,
-  setChangeSheetOpen,
-  layout,
+  drawerLayout, inspectorPinned, inspectorVisible, canManageChanges, changeSheetOpen, setChangeSheetOpen, layout,
 }) {
   const { openTab, closeTabsByKind, rightPane } = layout;
   useEffect(() => {
@@ -406,20 +341,8 @@ export function useWorkspaceRightTabSync({
 }
 
 /**
- * 直发单条评论至 Agent（含按需新建会话并派发）。
- * @param {{
- *   canCollaborateAgent: boolean,
- *   agentLaunch: any,
- *   selected: string | null,
- *   model: any,
- *   entries: any[],
- *   current: any,
- *   handleLaunchedSession: (res: any, boardId: string | null) => void,
- *   review: any,
- *   changeSheet: any,
- *   showTransientStatus: (msg: any, durationMs?: number) => void,
- *   dispatchTargetItems: (params: any) => Promise<boolean>,
- * }} deps
+ * 直发单条评论至 Agent（含按需新建会话并派发）
+ * @param {any} deps
  * @param {string} annotationId
  * @param {string | null} [targetAgentId]
  * @param {any} [options]
@@ -464,7 +387,7 @@ export async function dispatchWorkspaceComment(deps, annotationId, targetAgentId
 }
 
 /**
- * 封装系统浏览器打开外部链接回调。
+ * 封装系统浏览器打开外部链接回调
  * @param {{ currentId: string | null | undefined, clearBrowserStatus: () => void, showTransientStatus: (msg: any, durationMs?: number) => void }} params
  */
 export function useOpenExternalBrowser({ currentId, clearBrowserStatus, showTransientStatus }) {

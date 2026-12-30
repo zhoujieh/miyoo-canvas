@@ -1,5 +1,5 @@
 // @ts-check
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
 import { BoardContext } from '../board/board-context';
 import { CanvasAnnotations } from '../review/canvas-review';
@@ -10,24 +10,29 @@ import { broadcastBridgeCommand, useCanvasViewportInput } from './use-canvas-vie
 import { useCanvasBridgeSubscriptions, useCanvasCameraController, useCanvasCommentPointer, useCanvasLiveRuntime, useCanvasNativeLive, useCanvasViewportObserver } from './use-canvas-runtime';
 import { FlowScene } from '../flow/flow-adapter';
 import { useFlowLinks } from '../flow/use-flow-links';
-import { dispatchCanvasDeleteKeydown } from '../review/review-tools';
+import { dispatchCanvasDeleteKeydown } from '../review/review-shortcuts.mjs';
 import { isClientPointInCommentSafeZone } from '../review/review-geometry.mjs';
 import { useCanvasZoomTool } from './use-canvas-zoom-tool';
 import { elementsInMarquee, mergePaintedScene, resolveEffectiveSelection, resolveTextToolbar } from './free-elements-model.mjs';
 import { useFreeElements } from './use-free-elements';
 import { useBoardResize } from './use-board-resize';
 import { useSections } from './use-sections';
-import { FreeTextToolbar } from './free-text-toolbar';
-import { AgentCursorsLayer, useAgentElementBoxes } from '../agents/agent-cursors';
 import { agentInScene, deriveAgentCursors, noAgents } from '../agents/agent-presence';
+
+const FreeTextToolbar = /** @type {import('react').ComponentType<any>} */ (
+  lazy(() => import('./free-text-toolbar').then(m => ({ default: m.FreeTextToolbar })))
+);
+const AgentCursorsLayer = /** @type {import('react').ComponentType<any>} */ (
+  lazy(() => import('../agents/agent-cursors').then(m => ({ default: m.AgentCursorsLayer })))
+);
 import { titleGeometry } from './camera-session.mjs';
 import { canvasAnchorStore } from './canvas-anchor-store.mjs';
 import { canvasCameraStore } from './canvas-camera-store.mjs';
 import { applySelectAll } from './top-level-selection.mjs';
 import { forwardBoardAnnotation, marqueeRect, normalizeSelection, resolveMarqueeHits, sameSelection, screenRectToWorld } from './board-selection.mjs';
 import { createCanvasGestureController, createCommentPointerStore } from './gesture-controller.mjs';
-import { EmptyState as _EmptyState } from '../ui';
-import { Button as _Button } from '../ui/controls';
+import { EmptyState as _EmptyState } from '../ui/workspace-ui';
+import { Button as _Button } from '../ui/workspace-controls';
 import { formatNativePresentationLabel, formatNativeTargetDisplayName } from '../board/native-live-model.mjs';
 
 const EmptyState = /** @type {any} */ (_EmptyState);
@@ -95,7 +100,6 @@ export const Canvas = React.memo(function Canvas(/** @type {any} */ { data, mode
     if (activeGlowBoardIds instanceof Set) return [...activeGlowBoardIds];
     return null;
   }, [canCollaborateAgent, activeGlowBoardIds]);
-  const elementBoxes = useAgentElementBoxes({ agents: active && overlays ? sceneAgents : noAgents, scene, bridges, planeRef: area });
 
   const {
     adapter, camera, behavior, clusterZoom, zoomTier, enteringScene,
@@ -457,11 +461,11 @@ export const Canvas = React.memo(function Canvas(/** @type {any} */ { data, mode
         style={{ left: zoomTool.zoomBox.left, top: zoomTool.zoomBox.top, width: zoomTool.zoomBox.width, height: zoomTool.zoomBox.height }} aria-hidden="true" />}
       {sections.drawPreview && <div className="canvas-section-draw-preview" data-testid="section-draw-preview"
         style={{ left: sections.drawPreview.box.left, top: sections.drawPreview.box.top, width: sections.drawPreview.box.width, height: sections.drawPreview.box.height }} aria-hidden="true" />}
-      {canMoveBoards && toolbarTextIds.length > 0 && <FreeTextToolbar area={area} id={toolbarTextIds[0]} fontSize={toolbarFontSize}
+      {canMoveBoards && toolbarTextIds.length > 0 && <Suspense fallback={null}><FreeTextToolbar area={area} id={toolbarTextIds[0]} fontSize={toolbarFontSize}
         hasFixedWidth={toolbarHasFixedWidth} cameraStore={cameraStore} anchorStore={anchorStore}
         onChange={(/** @type {any} */ value) => { void free.setFontSize(toolbarTextIds, value); }}
-        onResetAutoWidth={() => { void free.resetTextAutoWidth(toolbarTextIds); }} />}
-      {active && canCollaborateAgent && overlays && <AgentCursorsLayer agents={sceneAgents} scene={paintedScene} elementBoxes={elementBoxes} cameraStore={cameraStore} anchorStore={anchorStore} />}
+        onResetAutoWidth={() => { void free.resetTextAutoWidth(toolbarTextIds); }} /></Suspense>}
+      {active && canCollaborateAgent && overlays && sceneAgents.length > 0 && <Suspense fallback={null}><AgentCursorsLayer agents={sceneAgents} scene={paintedScene} bridges={bridges} planeRef={area} cameraStore={cameraStore} anchorStore={anchorStore} /></Suspense>}
       {worldPinLayer}
       {pendingNativePrompt ? (
         <div className="native-bridge-prompt" role="status" data-testid="open-native-prompt">

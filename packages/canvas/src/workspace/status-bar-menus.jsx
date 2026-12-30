@@ -7,8 +7,8 @@ import {
   Popover as RawPopover,
   Switch as RawSwitch,
   VStack,
-} from '../ui/controls';
-import { ListRow as RawListRow } from '../ui';
+} from '../ui/workspace-controls';
+import { ListRow as RawListRow } from '../ui/workspace-ui';
 import { Glyph as RawGlyph, PlatformGlyph as RawPlatformGlyph } from '../ui/icons';
 
 const Divider = /** @type {import('react').ComponentType<any>} */ (RawDivider);

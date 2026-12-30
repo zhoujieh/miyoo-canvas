@@ -1,5 +1,5 @@
 // @ts-check
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 import { disposeQuietly } from '@miyoo/schema/errors';
 import { hasNavigatedAwayFromLogin } from '@miyoo/schema/service-login';
@@ -17,9 +17,8 @@ import {
   useBoardBridges,
   useBridgeUpdates,
 } from '../board/board-bridge';
-import { imageUrl } from '../board/board-content-layers';
+import { LazyNativeLiveContainer, getResolvedNativeLiveContainer, imageUrl } from '../board/board-content-layers';
 import { DeviceFrame } from '../board/device-frame';
-import { NativeLiveContainer } from '../board/native-live-container';
 import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
 import { fetchServiceAuthState, subscribeBoardAuthRequired } from '../workspace/service-login-model.mjs';
 import {
@@ -103,25 +102,17 @@ function RunnerStageContent({
       );
     }
     const posterUrl = nativePoster ? imageUrl(nativePoster) : null;
+    const NativeContainer = getResolvedNativeLiveContainer() ?? LazyNativeLiveContainer;
     return (
       <div className="runner-scale-wrapper" style={{ width: Math.round(shellW * stageScale), height: Math.round(shellH * stageScale) }}>
         <div className="runner-scale-inner" style={{ width: shellW, height: shellH, transform: stageScale < 1 ? `scale(${stageScale})` : undefined }}>
           <div className="board-surface runner-device-bezel" style={bezelStyle}>
             <div className="device-screen" data-device={board.device.kind} data-board-theme={board.theme} data-surface-kind="native-app" style={{ width: shellW, height: shellH }}>
-              <NativeLiveContainer
-                key={`${board.id}:${state.nativePlatform}`}
-                board={board}
-                posterUrl={posterUrl}
-                rawSrc={nativePoster || ''}
-                selected
-                visible
-                interactive
-                mode="preview"
-                isPublicReview={false}
-                stageScale={stageScale}
-                nativeTarget={nativeTarget}
-                actionRef={nativeActionRef}
-              />
+              <Suspense fallback={null}>
+                <NativeContainer key={`${board.id}:${state.nativePlatform}`} board={board} posterUrl={posterUrl}
+                  rawSrc={nativePoster || ''} selected visible interactive mode="preview"
+                  isPublicReview={false} stageScale={stageScale} nativeTarget={nativeTarget} actionRef={nativeActionRef} />
+              </Suspense>
             </div>
           </div>
         </div>

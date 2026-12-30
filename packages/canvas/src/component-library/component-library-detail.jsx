@@ -336,6 +336,7 @@ function ComponentDetailBar({
  * @param {any} props
  */
 export function ComponentLibraryDetail({
+  paneActive = true,
   component,
   source = null,
   allowedFrameOrigins = [],
@@ -414,6 +415,7 @@ export function ComponentLibraryDetail({
         ? (
           <>
             <ComponentDemoFrame
+              paneActive={paneActive}
               component={component}
               allowedFrameOrigins={allowedFrameOrigins}
               fullHeight

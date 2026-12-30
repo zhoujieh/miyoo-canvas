@@ -1,6 +1,6 @@
 // @ts-check
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { editingEvent } from '../review/review-tools';
+import { editingEvent } from '../review/review-shortcuts.mjs';
 import { overviewId } from '../workspace/scene-model.mjs';
 import { projectUrl } from './project-path.mjs';
 import {

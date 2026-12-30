@@ -1,8 +1,8 @@
 // @ts-check
-import { createStore } from '../lib/create-store.mjs';
+import { createStore, shallowEqual } from '../lib/create-store.mjs';
 
 /**
- * 工作区跨子域命令常量（通过 WorkspaceCommandBus 替代渲染期 bind* 回填环）。
+ * 工作区跨子域命令常量（通过 WorkspaceCommandBus 替代渲染期 bind* 回填环）
  */
 export const WORKSPACE_COMMANDS = Object.freeze({
   ESCAPE_DISMISS_EXPANDED: 'escape:dismiss-expanded',
@@ -11,6 +11,7 @@ export const WORKSPACE_COMMANDS = Object.freeze({
   LEAVE_REVIEW: 'workspace:leave-review',
   SWITCH_SCENE_BOARD: 'workspace:switch-scene-board',
   LOCATE_BOARD: 'workspace:locate-board',
+  LOCATE_REQUIREMENT_BOARD: 'workspace:locate-board',
   DISMISS_STYLE_SELECTION: 'workspace:dismiss-style-selection',
   CLEAR_SELECTED_CHANGE_ITEM: 'workspace:clear-selected-change-item',
   SELECT_BOARD: 'workspace:select-board',
@@ -23,7 +24,8 @@ export const WORKSPACE_COMMANDS = Object.freeze({
   RENAME_RIGHT_TAB: 'workspace:rename-right-tab',
   SET_INSPECTOR_VISIBILITY: 'workspace:set-inspector-visibility',
   CLOSE_CHANGE_SHEET: 'workspace:close-change-sheet',
-  LOCATE_REQUIREMENT_BOARD: 'workspace:locate-requirement-board',
+  OPEN_OVERLAY: 'workspace:open-overlay',
+  CLOSE_OVERLAY: 'workspace:close-overlay',
 });
 
 /**
@@ -38,6 +40,8 @@ export const ESCAPE_PRIORITIES = Object.freeze({
   PANE_COMPANION: 15,
   COMPANION: 10,
 });
+
+const EMPTY_COLLAB_AGENTS = /** @type {readonly any[]} */ (Object.freeze([]));
 
 /**
  * @typedef {object} PaneExtensionContext
@@ -57,6 +61,12 @@ export const ESCAPE_PRIORITIES = Object.freeze({
 /** @typedef {PaneExtensionContext} RequirementBoardPaneContext */
 
 /**
+ * @typedef {object} CollabContextStoreState
+ * @property {PaneExtensionContext | null} shared
+ * @property {Record<string, PaneExtensionContext>} byKind
+ */
+
+/**
  * @typedef {object} WorkspaceStoreState
  * @property {string} scope
  * @property {string} mode
@@ -69,10 +79,13 @@ export const ESCAPE_PRIORITIES = Object.freeze({
  * @property {boolean} drawerLayout
  * @property {boolean} helpOpen
  * @property {boolean} changeSheetOpen
+ * @property {string | null} activeOverlayId
  */
 
 /**
  * @typedef {import('../lib/create-store.mjs').ExternalStore<WorkspaceStoreState> & {
+ *   collabContextStore: import('../lib/create-store.mjs').ExternalStore<CollabContextStoreState>,
+ *   setCollabContext: (next: PaneExtensionContext | null) => void,
  *   setPaneContext: (kind: string, next: PaneExtensionContext | null) => void,
  *   getPaneContext: (kind: string) => PaneExtensionContext | null,
  *   setReqBoardContext: (next: RequirementBoardPaneContext | null) => void,
@@ -81,8 +94,44 @@ export const ESCAPE_PRIORITIES = Object.freeze({
  */
 
 /**
- * 创建按项目 scope 隔离的 WorkspaceStore 实例。
- * 响应式 state 仅保留扁平原始值/稳定引用字段；paneContexts 走非响应式 Map ref 通道（更新绝不触发 notify）。
+ * 从 collabContextStore 快照解析指定面板的协作上下文对象
+ * @param {CollabContextStoreState | null | undefined} state
+ * @param {string} [kind]
+ * @returns {PaneExtensionContext | null}
+ */
+export function resolvePaneCollabContext(state, kind = '') {
+  if (!state) return null;
+  if (kind && state.byKind && state.byKind[kind]) return state.byKind[kind];
+  return state.shared ?? state.byKind?.['requirement-board'] ?? null;
+}
+
+/**
+ * 供扩展面板通过 `useStoreSelector(workspaceStore.collabContextStore, s => selectPaneCollabSlice(s, kind))` 按需细粒度订阅
+ * @param {CollabContextStoreState | null | undefined} state
+ * @param {string} [kind]
+ */
+export function selectPaneCollabSlice(state, kind = '') {
+  const ctx = resolvePaneCollabContext(state, kind);
+  return {
+    agents: /** @type {any[]} */ (ctx?.agents ?? EMPTY_COLLAB_AGENTS),
+    targetAgent: ctx?.targetAgent ?? null,
+    selectedBot: ctx?.selectedBot,
+    launchState: ctx?.launchState ?? null,
+    current: ctx?.current ?? null,
+    sceneId: ctx?.current?.id ?? null,
+    sceneTitle: ctx?.current?.title ?? '',
+    voice: ctx?.voice ?? null,
+    promptVoiceResult: ctx?.promptVoiceResult ?? null,
+    onSelectBot: ctx?.onSelectBot,
+    onSelectSession: ctx?.onSelectSession,
+    onConfirmLaunch: ctx?.onConfirmLaunch ?? null,
+    onSubmitPrompt: ctx?.onSubmitPrompt,
+  };
+}
+
+/**
+ * 创建按项目 scope 隔离的 WorkspaceStore 实例
+ * 核心布局状态与响应式 collabContextStore 物理分域，互不串扰订阅通知
  * @param {string} scope
  * @returns {WorkspaceStore}
  */
@@ -100,17 +149,40 @@ export function createWorkspaceStore(scope = 'default') {
     drawerLayout: false,
     helpOpen: false,
     changeSheetOpen: false,
+    activeOverlayId: null,
   }));
-  /** @type {Map<string, PaneExtensionContext>} */
-  const paneContextsMap = new Map();
+  const collabContextStore = createStore(/** @returns {CollabContextStoreState} */ () => ({
+    shared: null,
+    byKind: {},
+  }));
+
+  const setCollabContext = (/** @type {PaneExtensionContext | null} */ next) => {
+    const prev = collabContextStore.getState();
+    if (shallowEqual(prev.shared, next)) return;
+    collabContextStore.setState({ shared: next });
+  };
+
   const setPaneContext = (/** @type {string} */ kind, /** @type {PaneExtensionContext | null} */ next) => {
     if (!kind) return;
-    if (next == null) paneContextsMap.delete(kind);
-    else paneContextsMap.set(kind, next);
+    const prev = collabContextStore.getState();
+    const cur = prev.byKind[kind] ?? null;
+    if (next == null) {
+      if (!(kind in prev.byKind)) return;
+      const nextByKind = { ...prev.byKind };
+      delete nextByKind[kind];
+      collabContextStore.setState({ byKind: nextByKind });
+      return;
+    }
+    if (shallowEqual(cur, next)) return;
+    collabContextStore.setState({ byKind: { ...prev.byKind, [kind]: next } });
   };
-  const getPaneContext = (/** @type {string} */ kind) => (kind ? (paneContextsMap.get(kind) ?? null) : null);
+
+  const getPaneContext = (/** @type {string} */ kind) => resolvePaneCollabContext(collabContextStore.getState(), kind);
+
   return {
     ...store,
+    collabContextStore,
+    setCollabContext,
     setPaneContext,
     getPaneContext,
     setReqBoardContext(next) {

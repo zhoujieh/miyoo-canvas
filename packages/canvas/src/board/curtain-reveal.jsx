@@ -1,6 +1,6 @@
 // @ts-check
 import React, { useEffect, useReducer, useRef } from 'react';
-import { Button, Text } from '../ui/controls';
+import { Button, Text } from '../ui/workspace-controls';
 import { Glyph } from '../ui/icons';
 import { MOTION_DURATION, MOTION_EASE, motion, useReducedMotion } from '../ui/motion';
 import { AgentBoardSkeleton } from '../agents/agent-presence';

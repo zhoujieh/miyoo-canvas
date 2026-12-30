@@ -1,8 +1,8 @@
 // @ts-check
 import React, { useMemo } from 'react';
 import { AgentPlaceholderGlyph, Glyph } from '../ui/icons';
-import { Button, Tooltip } from '../ui/controls';
-import { Pill } from '../ui';
+import { Button, Tooltip } from '../ui/workspace-controls';
+import { Pill } from '../ui/workspace-ui';
 import { AgentAvatarStack, formatAgentsSummary } from '../agents/agent-status-pill';
 import { formatAgentSessionLabels } from '../agents/agent-target.mjs';
 

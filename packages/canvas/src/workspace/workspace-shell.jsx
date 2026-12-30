@@ -1,26 +1,21 @@
 // @ts-check
 import React, { Suspense, lazy, useCallback, useState } from 'react';
-import { Drawer as RawDrawer, IconButton as RawIconButton, Text as RawText, Tooltip as RawTooltip } from '../ui/controls';
+import { IconButton as RawIconButton, Tooltip as RawTooltip } from '../ui/workspace-controls';
 import { Glyph as RawGlyph } from '../ui/icons';
-import { LiquidGlassDefs, PanelClose, PanelHeader as RawPanelHeader, PanelShell as RawPanelShell, ToolButton as RawToolButton } from '../ui';
-import { projectSlugFromLocation } from '../canvas/project-path.mjs';
+import { LiquidGlassDefs, ToolButton as RawToolButton } from '../ui/workspace-ui';
 import { WorkspaceLeftNav } from './workspace-left-nav';
 import { WorkspaceRightPane } from './workspace-right-pane';
 import { StatusBar } from './status-bar';
-import { WorkspaceChangeSheetLayer } from './workspace-change-sheet';
 import { LEFT_DEFAULT_WIDTH, LEFT_RAIL_WIDTH } from './workspace-layout-model.mjs';
 import { createRightPaneRegistry } from './workspace-registry.mjs';
 import { workspaceRightPanes } from './workspace-slots';
 
-const ProjectKanbanBoard = lazy(() => import('./project-list').then(m => ({ default: m.ProjectKanbanBoard })));
-
-const Drawer = /** @type {import('react').ComponentType<any>} */ (RawDrawer);
+const WorkspaceShellDrawers = /** @type {import('react').ComponentType<any>} */ (
+  lazy(() => import('./workspace-shell-drawers').then(m => ({ default: m.WorkspaceShellDrawers })))
+);
 const IconButton = /** @type {import('react').ComponentType<any>} */ (RawIconButton);
-const Text = /** @type {import('react').ComponentType<any>} */ (RawText);
 const Tooltip = /** @type {import('react').ComponentType<any>} */ (RawTooltip);
 const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
-const PanelHeader = /** @type {import('react').ComponentType<any>} */ (RawPanelHeader);
-const PanelShell = /** @type {import('react').ComponentType<any>} */ (RawPanelShell);
 const ToolButton = /** @type {import('react').ComponentType<any>} */ (RawToolButton);
 
 /**
@@ -56,34 +51,6 @@ export function createBuiltinRightPaneRegistry(extraRegistry = workspaceRightPan
     if (!registry.get(ext.kind)) registry.register(ext);
   }
   return registry;
-}
-
-/** @param {any} props */
-function WorkspaceShellDrawers({ drawerLayout, navigation, setNavigation, scenesEmpty, scenePanelContent, hasInspector, inspectorOpen, setInspectorOpen, inspectorClose, inspector, canManageChanges, changeSheetOpen, changeSheetProps, isPublicReview, projectBoardOpen, handleProjectBoardOpenChange, boardState, closeProjectBoard }) {
-  return <>
-    {drawerLayout && (
-      <Drawer isOpen={navigation} onOpenChange={setNavigation} side="start" label="场景" padding={0} className="workspace-glass workspace-drawer">
-        <PanelShell className="workspace-scene-drawer-content" header={<PanelHeader title="场景" onClose={() => setNavigation(false)} />} data-design-empty-state={scenesEmpty || undefined}>
-          {scenePanelContent}
-        </PanelShell>
-      </Drawer>
-    )}
-    {drawerLayout && hasInspector && (
-      <Drawer isOpen={inspectorOpen} onOpenChange={setInspectorOpen} side="end" label="检查器" padding={0} className="workspace-glass workspace-drawer workspace-review-drawer">
-        <PanelClose.Provider value={inspectorClose}>{inspector}</PanelClose.Provider>
-      </Drawer>
-    )}
-    {drawerLayout && <WorkspaceChangeSheetLayer show={canManageChanges && changeSheetOpen} {...changeSheetProps} />}
-    {!isPublicReview && (
-      <Drawer isOpen={projectBoardOpen} onOpenChange={handleProjectBoardOpenChange} side="start" width="min(94vw, 1360px)" hasScrim padding={0} label="我的项目看板" className="project-board-drawer">
-        {boardState.mounted ? (
-          <Suspense fallback={<div className="project-board-empty-screen"><Text role="status">正在读取…</Text></div>}>
-            <ProjectKanbanBoard inDrawer currentSlug={projectSlugFromLocation()} onClose={closeProjectBoard} refreshKey={boardState.refreshKey} />
-          </Suspense>
-        ) : null}
-      </Drawer>
-    )}
-  </>;
 }
 
 /**
@@ -274,15 +241,19 @@ export function WorkspaceShell({
         )}
         {companionOverlay}
       </main>
-      <WorkspaceShellDrawers
-        drawerLayout={drawerLayout} navigation={navigation} setNavigation={setNavigation}
-        scenesEmpty={scenesEmpty} scenePanelContent={scenePanelContent}
-        hasInspector={hasInspector} inspectorOpen={inspectorOpen} setInspectorOpen={setInspectorOpen}
-        inspectorClose={inspectorClose} inspector={inspector}
-        canManageChanges={canManageChanges} changeSheetOpen={changeSheetOpen} changeSheetProps={changeSheetProps}
-        isPublicReview={isPublicReview} projectBoardOpen={projectBoardOpen}
-        handleProjectBoardOpenChange={handleProjectBoardOpenChange} boardState={boardState} closeProjectBoard={closeProjectBoard}
-      />
+      {(drawerLayout || projectBoardOpen || boardState.mounted) && (
+        <Suspense fallback={null}>
+          <WorkspaceShellDrawers
+            drawerLayout={drawerLayout} navigation={navigation} setNavigation={setNavigation}
+            scenesEmpty={scenesEmpty} scenePanelContent={scenePanelContent}
+            hasInspector={hasInspector} inspectorOpen={inspectorOpen} setInspectorOpen={setInspectorOpen}
+            inspectorClose={inspectorClose} inspector={inspector}
+            canManageChanges={canManageChanges} changeSheetOpen={changeSheetOpen} changeSheetProps={changeSheetProps}
+            isPublicReview={isPublicReview} projectBoardOpen={projectBoardOpen}
+            handleProjectBoardOpenChange={handleProjectBoardOpenChange} boardState={boardState} closeProjectBoard={closeProjectBoard}
+          />
+        </Suspense>
+      )}
       {overlaysFooter}
       <LiquidGlassDefs />
     </div>

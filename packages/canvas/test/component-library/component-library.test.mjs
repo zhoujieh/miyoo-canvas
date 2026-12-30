@@ -519,10 +519,11 @@ test('PaneCompanionDock (#320): 展开卡无重复输入框、running 无首包�
   assert.equal(withRealTool[0].key, 't1');
 
   // 展开态仅底部胶囊渲染 1 个 <textarea>，展开卡内部 0 个 <textarea>
-  const { PaneCompanionDock, PaneDockExpandedCard } = await loadBundledModule('src/agents/pane-companion-dock.jsx', {
+  const { PaneCompanionDock, PaneDockExpandedCard, preloadCompanionSessionCard } = await loadBundledModule('src/agents/pane-companion-dock.jsx', {
     shimReactDom: true,
     jsx: 'automatic',
   });
+  await preloadCompanionSessionCard();
   const dockHtml = renderToStaticMarkup(React.createElement(PaneCompanionDock, {
     threadKey: '@pane:component-library',
     title: '组件库助手',

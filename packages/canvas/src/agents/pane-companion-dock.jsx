@@ -1,5 +1,5 @@
 // @ts-check
-import React, { useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
 import { requestJsonResponse } from '../lib/request-json.mjs';
 import { ESCAPE_PRIORITIES, WORKSPACE_COMMANDS } from '../workspace/workspace-store.mjs';
 import { Glyph as RawGlyph } from '../ui/icons';
@@ -18,7 +18,11 @@ import {
   launchPendingConfigIfNeeded,
   useDefaultBotTarget,
 } from './companion-inline-error';
-import { CompanionSessionCard as RawCompanionSessionCard } from './companion-session-card';
+import {
+  LazyCompanionSessionCard,
+  getResolvedCompanionSessionCard,
+  preloadCompanionSessionCard,
+} from './companion-session-card-loader.mjs';
 import { companionStreamStore, useCompanionStreamStore } from './companion-stream-store.mjs';
 import { useInlineVoiceField } from '../review/use-inline-voice-field.mjs';
 import { SLASH_ITEM_KINDS } from './slash-command-model.mjs';
@@ -26,10 +30,9 @@ import { shouldAutoCollapsePaneDock, usePaneDockAutoCollapse } from './pane-comp
 import './pane-companion-dock.css';
 
 /** @public */
-export { shouldAutoCollapsePaneDock };
+export { preloadCompanionSessionCard, shouldAutoCollapsePaneDock };
 
 const CompanionCapsule = /** @type {import('react').ComponentType<any>} */ (RawCompanionCapsule);
-const CompanionSessionCard = /** @type {import('react').ComponentType<any>} */ (RawCompanionSessionCard);
 const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
 const EMPTY = /** @type {readonly any[]} */ (Object.freeze([]));
 
@@ -106,10 +109,15 @@ function usePaneDockLifecycle({ threadKey, isPublicReview, canCollaborateAgent, 
   const lastQuickNonceRef = useRef(0);
 
   useEffect(() => {
+    if (!isPublicReview && canCollaborateAgent && hasCard) {
+      void preloadCompanionSessionCard().catch((/** @type {unknown} */ err) => {
+        console.debug?.('[pane-dock] 预热会话卡失败', err);
+      });
+    }
     if (!isPublicReview && canCollaborateAgent && threadKey) {
       void store.loadSceneThreads({ sceneId: threadKey, sceneGroupId: threadKey, anchorId: threadKey, isPublicReview });
     }
-  }, [isPublicReview, canCollaborateAgent, threadKey, store]);
+  }, [isPublicReview, canCollaborateAgent, hasCard, threadKey, store]);
 
   useEffect(() => {
     if (!isVoiceResultForPaneCapsule(promptVoiceResult, threadKey) || promptVoiceResult.nonce === lastVoiceNonceRef.current) return;
@@ -183,8 +191,18 @@ export function PaneDockExpandedCard({
     ? { duration: MOTION_DURATION.reduced, ease: isExpanded ? MOTION_EASE.out : MOTION_EASE.in }
     : { duration: MOTION_DURATION.base, ease: MOTION_EASE.out };
 
+  const SessionCard = getResolvedCompanionSessionCard() ?? LazyCompanionSessionCard;
   return (
-    <div className="pane-dock-card" data-testid={`pane-companion-card-${threadKey}`} data-expanded={isExpanded ? 'true' : 'false'}>
+    <div
+      className="pane-dock-card"
+      data-testid={`pane-companion-card-${threadKey}`}
+      data-expanded={isExpanded ? 'true' : 'false'}
+      onPointerEnter={() => {
+        void preloadCompanionSessionCard().catch((/** @type {unknown} */ err) => {
+          console.debug?.('[pane-dock] 悬停预热会话卡失败', err);
+        });
+      }}
+    >
       <button
         type="button"
         className="pane-dock-card-head"
@@ -213,12 +231,14 @@ export function PaneDockExpandedCard({
             transition={bodyTransition}
           >
             <div className="pane-dock-card-body">
-              <CompanionSessionCard
-                sceneId={threadKey} sceneTitle={title} agents={agents} activeSession={activeSession} launchState={launchState}
-                storage={storage} canCollaborateAgent={canCollaborateAgent}
-                selectedBot={activeSelectedBot} onSelectBot={onSelectBot} onSelectSession={onSelectSession}
-                onSendFollowUp={null} renderInlineChips={renderInlineChips} store={store}
-              />
+              <Suspense fallback={null}>
+                <SessionCard
+                  sceneId={threadKey} sceneTitle={title} agents={agents} activeSession={activeSession} launchState={launchState}
+                  storage={storage} canCollaborateAgent={canCollaborateAgent}
+                  selectedBot={activeSelectedBot} onSelectBot={onSelectBot} onSelectSession={onSelectSession}
+                  onSendFollowUp={null} renderInlineChips={renderInlineChips} store={store}
+                />
+              </Suspense>
             </div>
           </motion.div>
         )}

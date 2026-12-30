@@ -124,8 +124,20 @@ await build({
   outfile: 'dist/voice-stt-worker.js',
 });
 
+const STATIC_DIST_ASSETS = [
+  'favicon.svg',
+  'icon-192.png',
+  'icon-512.png',
+  'apple-touch-icon.png',
+  'portrait-miyoo-1.png',
+  'portrait-miyoo-2.png',
+  'portrait-miyoo-3.png',
+  'portrait-miyoo-4.png',
+  'portrait-miyoo-5.png',
+  'portrait-miyoo-6.png',
+];
 await copyFile(new URL('index.html', import.meta.url), new URL('dist/index.html', import.meta.url));
-for (const asset of ['favicon.svg', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png']) {
+for (const asset of STATIC_DIST_ASSETS) {
   await copyFile(new URL(`assets/${asset}`, import.meta.url), new URL(`dist/${asset}`, import.meta.url));
 }
 

@@ -1,53 +1,222 @@
 // @ts-check
-import React, { useCallback, useMemo, useState } from 'react';
-import { useComponentLibraryWorkspace } from '../component-library/use-component-library-workspace';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { sseTopicHub } from '../canvas/canvas-data';
+import { createStore, useStoreSelector } from '../lib/create-store.mjs';
+import { safeReferenceUrl } from '../requirement-board/requirement-board-model.mjs';
+import { ContextMenu as RawContextMenu, SideNavItem as RawSideNavItem, Tooltip as RawTooltip } from '../ui/workspace-controls';
+import { Glyph as RawGlyph } from '../ui/icons';
+import { builtinExtensionRegistry } from './builtin-extensions.mjs';
 import {
-  REQUIREMENT_BOARD_MENU_ITEM,
-  RequirementBoardPaneContainer,
-  createRequirementBoardPaneDefinition,
-  createRequirementBoardSlotEntry,
-} from '../requirement-board/register-requirement-board';
-import { REQUIREMENT_BOARD_PANE_KIND, safeReferenceUrl } from '../requirement-board/requirement-board-model.mjs';
-import { useRequirementBoard } from '../requirement-board/use-requirement-board';
-import { RUNNER_MENU_ITEM, createMultiDeviceRunnerSlotEntry } from '../runner/runner-entry';
-import { discoverRunnerCapabilities, readRunnerHidden, writeRunnerHidden } from '../runner/runner-model.mjs';
+  buildExtensionRestoreMenuItem,
+  dispatchExtensionHideCleanup,
+  dispatchExtensionOpen,
+  readExtensionHidden,
+  shouldShowExtensionLeftEntry,
+  shouldShowExtensionRestoreItem,
+  writeExtensionHidden,
+} from './extension-descriptor.mjs';
 import { createLeftTopSlotRegistry } from './workspace-registry.mjs';
 import { createBuiltinRightPaneRegistry } from './workspace-shell';
 import { WORKSPACE_COMMANDS } from './workspace-store.mjs';
 
-/** @param {any} props */
-function ConnectedRequirementBoardPane({ workspaceStore, commandBus, reqBoard, projectTitle, isPublicReview, canCollaborateAgent, storage, showTransientStatus, onLocateBoard, onOpenReference }) {
-  const ctx = workspaceStore.getPaneContext?.(REQUIREMENT_BOARD_PANE_KIND) ?? workspaceStore.getReqBoardContext?.() ?? null;
-  return (
-    <RequirementBoardPaneContainer
-      board={reqBoard.board} metrics={reqBoard.metrics} loading={reqBoard.loading} error={reqBoard.error}
-      projectTitle={projectTitle} isPublicReview={isPublicReview} canCollaborateAgent={canCollaborateAgent}
-      agents={ctx?.agents ?? []} targetAgent={ctx?.targetAgent ?? null} launchState={ctx?.launchState ?? null}
-      sceneId={ctx?.current?.id ?? null} sceneTitle={ctx?.current?.title ?? ''} storage={storage}
-      voice={ctx?.voice ?? null} promptVoiceResult={ctx?.promptVoiceResult ?? null} selectedBot={ctx?.selectedBot}
-      commandBus={commandBus} onSelectBot={ctx?.onSelectBot} onSelectSession={ctx?.onSelectSession} onConfirmLaunch={ctx?.onConfirmLaunch}
-      onSubmitPrompt={ctx?.onSubmitPrompt} onLocateBoard={onLocateBoard} onOpenReference={onOpenReference} onNotify={showTransientStatus}
+const ContextMenu = /** @type {import('react').ComponentType<any>} */ (RawContextMenu);
+const SideNavItem = /** @type {import('react').ComponentType<any>} */ (RawSideNavItem);
+const Tooltip = /** @type {import('react').ComponentType<any>} */ (RawTooltip);
+const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
+
+/**
+ * 通用扩展左栏入口底座（统一处理展开态、48px 窄条折叠 Tooltip 与本地模式右键隐藏）
+ * @param {{
+ *   descriptor: import('./extension-descriptor.mjs').WorkspaceExtensionDescriptor,
+ *   collapsed?: boolean,
+ *   isPublicReview?: boolean,
+ *   onOpen?: (() => void) | null,
+ *   onHide?: (() => void) | null,
+ * }} props
+ */
+export function ExtensionLeftNavEntry({
+  descriptor,
+  collapsed = false,
+  isPublicReview = false,
+  onOpen = null,
+  onHide = null,
+}) {
+  const slot = descriptor.leftTopSlot;
+  const entryClass = slot?.entryClass || `ext-${descriptor.id}-entry`;
+  const wrapClass = slot?.wrapClass || `ext-${descriptor.id}-entry-wrap`;
+  const item = (
+    <SideNavItem
+      className={[entryClass, collapsed && `${entryClass}-rail`].filter(Boolean).join(' ')}
+      data-testid={slot?.testId || `left-nav-${descriptor.id}-btn`}
+      icon={<Glyph name={descriptor.icon} size={16} />}
+      label={descriptor.label}
+      onClick={() => onOpen?.()}
     />
+  );
+  const wrapped = collapsed
+    ? (
+      <Tooltip content={descriptor.label} placement="after" alignment="center" hasHoverIndication={false}>
+        {item}
+      </Tooltip>
+    )
+    : item;
+  if (isPublicReview || typeof onHide !== 'function') return wrapped;
+  return (
+    <ContextMenu
+      items={[{
+        id: slot?.hideItemId || `hide-${descriptor.id}`,
+        label: slot?.hideLabel || `隐藏${descriptor.label}`,
+        icon: <Glyph name="EyeOff" size={14} />,
+        onClick: () => onHide(),
+      }]}
+    >
+      <div className={collapsed ? `${wrapClass} ${wrapClass}--rail` : wrapClass}>
+        {wrapped}
+      </div>
+    </ContextMenu>
   );
 }
 
-/** @param {any} params */
-function buildExtensionLeftTopSlots({ leftTopSlots, activeTabKind, isPublicReview, reqBoard, compLibWs, runnerSlotEntry, commandBus }) {
-  const registry = createLeftTopSlotRegistry(leftTopSlots?.entries?.() ?? []);
-  const reqEntry = createRequirementBoardSlotEntry({
-    isPublicReview, hidden: reqBoard.hidden, hasContent: reqBoard.hasContent, active: activeTabKind === REQUIREMENT_BOARD_PANE_KIND,
-    onOpen: () => commandBus?.dispatch(WORKSPACE_COMMANDS.OPEN_RIGHT_TAB, { kind: REQUIREMENT_BOARD_PANE_KIND }),
-    onHide: () => { reqBoard.setHidden(true); commandBus?.dispatch(WORKSPACE_COMMANDS.CLOSE_RIGHT_TABS_BY_KIND, REQUIREMENT_BOARD_PANE_KIND); },
-  });
-  if (reqEntry && !registry.entries().some(item => item.id === reqEntry.id)) registry.register(reqEntry);
-  const compEntry = compLibWs.createSlotEntry(activeTabKind);
-  if (compEntry && !registry.entries().some(item => item.id === compEntry.id)) registry.register(compEntry);
-  if (runnerSlotEntry && !registry.entries().some(item => item.id === runnerSlotEntry.id)) registry.register(runnerSlotEntry);
+/** @param {{ descriptor: any, runtimeStore: any, envRef: { current: any }, active: boolean, paneActive: boolean, tab: any }} props */
+function ConnectedExtensionRightPane({ descriptor, runtimeStore, envRef, active, paneActive, tab }) {
+  const payload = useStoreSelector(runtimeStore, (/** @type {any} */ s) => s.payloadById[descriptor.id] ?? null);
+  return descriptor.rightPane.render({ tab, active, paneActive, payload, env: envRef.current });
+}
+
+/** @param {{ descriptor: any, runtimeStore: any, env: any }} props */
+function ExtensionRuntimeMount({ descriptor, runtimeStore, env }) {
+  const Runtime = descriptor.Runtime;
+  const handleUpdate = useCallback((/** @type {{ hasContent?: boolean, payload?: any }} */ patch) => {
+    runtimeStore.setState((/** @type {any} */ prev) => {
+      const nextHasContent = typeof patch.hasContent === 'boolean'
+        ? (prev.hasContentById[descriptor.id] === patch.hasContent
+          ? prev.hasContentById
+          : { ...prev.hasContentById, [descriptor.id]: patch.hasContent })
+        : prev.hasContentById;
+      const nextPayload = 'payload' in patch
+        ? (Object.is(prev.payloadById[descriptor.id], patch.payload)
+          ? prev.payloadById
+          : { ...prev.payloadById, [descriptor.id]: patch.payload })
+        : prev.payloadById;
+      if (nextHasContent === prev.hasContentById && nextPayload === prev.payloadById) return prev;
+      return { ...prev, hasContentById: nextHasContent, payloadById: nextPayload };
+    });
+  }, [descriptor.id, runtimeStore]);
+  return Runtime ? <Runtime env={env} onUpdate={handleUpdate} /> : null;
+}
+
+/**
+ * 兼容旧版单测直接向 `<Workspace>` 传入事件 props 的转发桥（常规运行时均为默认值，零触发）
+ * @param {{ topicHub: any, requirementBoardEventKey?: number, componentLibraryEventKey?: number, componentLibraryRecommendation?: any }} params
+ */
+function useLegacySsePropBridge({
+  topicHub,
+  requirementBoardEventKey = 0,
+  componentLibraryEventKey = 0,
+  componentLibraryRecommendation = null,
+}) {
+  const prevRef = useRef({ reqKey: 0, compKey: 0, compRec: /** @type {any} */ (null) });
+  useEffect(() => {
+    const prev = prevRef.current;
+    if (requirementBoardEventKey > 0 && requirementBoardEventKey !== prev.reqKey) {
+      topicHub?.emit?.('requirement-board', { kind: 'refresh', key: requirementBoardEventKey });
+    }
+    if (componentLibraryEventKey > 0 && componentLibraryEventKey !== prev.compKey) {
+      topicHub?.emit?.('component-library', { kind: 'refresh', key: componentLibraryEventKey });
+    }
+    if (componentLibraryRecommendation && componentLibraryRecommendation !== prev.compRec) {
+      topicHub?.emit?.('component-library', { kind: 'recommendation', recommendation: componentLibraryRecommendation });
+    }
+    prevRef.current = { reqKey: requirementBoardEventKey, compKey: componentLibraryEventKey, compRec: componentLibraryRecommendation };
+  }, [topicHub, requirementBoardEventKey, componentLibraryEventKey, componentLibraryRecommendation]);
+}
+
+/** @param {{ descriptors: any[], activeOverlayId: string | null, runtimeStore: any, env: any, commandBus: any }} props */
+function ExtensionOverlayHost({ descriptors, activeOverlayId, runtimeStore, env, commandBus }) {
+  return (
+    <>
+      {descriptors.map(descriptor => (descriptor.Runtime
+        ? <ExtensionRuntimeMount key={`rt:${descriptor.id}`} descriptor={descriptor} runtimeStore={runtimeStore} env={env} />
+        : null))}
+      {descriptors.map(descriptor => {
+        if (!descriptor.overlay) return null;
+        const overlayId = descriptor.overlay.id;
+        const open = activeOverlayId === overlayId;
+        if (!open) return null;
+        const payload = runtimeStore.getState().payloadById[descriptor.id] ?? null;
+        return (
+          <React.Fragment key={`ov:${overlayId}`}>
+            {descriptor.overlay.render({
+              open,
+              onClose: () => commandBus?.dispatch(WORKSPACE_COMMANDS.CLOSE_OVERLAY, overlayId),
+              payload,
+              env,
+            })}
+          </React.Fragment>
+        );
+      })}
+    </>
+  );
+}
+
+/** @param {any} rightPanes @param {any[]} descriptors @param {any} runtimeStore @param {{ current: any }} envRef */
+function buildExtensionRightPaneRegistry(rightPanes, descriptors, runtimeStore, envRef) {
+  const registry = createBuiltinRightPaneRegistry(rightPanes);
+  for (const descriptor of descriptors) {
+    if (!descriptor.rightPane || registry.get(descriptor.rightPane.kind)) continue;
+    registry.register({
+      kind: descriptor.rightPane.kind,
+      label: descriptor.label,
+      icon: descriptor.icon,
+      singleton: descriptor.rightPane.singleton,
+      addable: descriptor.rightPane.addable,
+      defaultWidth: descriptor.rightPane.defaultWidth,
+      minWidth: descriptor.rightPane.minWidth,
+      maxWidth: descriptor.rightPane.maxWidth,
+      render: (/** @type {{ tab: any, active: boolean, paneActive?: boolean }} */ { tab, active, paneActive }) => (
+        <ConnectedExtensionRightPane
+          descriptor={descriptor}
+          runtimeStore={runtimeStore}
+          envRef={envRef}
+          tab={tab}
+          active={Boolean(active)}
+          paneActive={paneActive ?? Boolean(active)}
+        />
+      ),
+    });
+  }
   return registry;
 }
 
 /** @param {any} params */
-function buildExtensionAddableItems({ newMenu, rightPaneRegistry, isPublicReview, reqBoardHidden, setReqBoardHidden, commandBus, compLibRestoreItem, runnerRestoreItem }) {
+function buildExtensionLeftTopSlots({ leftTopSlots, descriptors, isPublicReview, hiddenById, resolveHasContent, onOpen, onHide }) {
+  const registry = createLeftTopSlotRegistry(leftTopSlots?.entries?.() ?? []);
+  const existingIds = new Set(registry.entries().map(item => item.id));
+  for (const descriptor of descriptors) {
+    if (existingIds.has(descriptor.id)) continue;
+    const hasContent = resolveHasContent(descriptor);
+    const hidden = Boolean(hiddenById[descriptor.id]);
+    if (!shouldShowExtensionLeftEntry(descriptor, { isPublicReview, hidden, hasContent })) continue;
+    registry.register({
+      id: descriptor.id,
+      order: descriptor.order,
+      showInPublicReview: isPublicReview && hasContent,
+      render: (/** @type {{ collapsed: boolean }} */ { collapsed }) => (
+        <ExtensionLeftNavEntry
+          descriptor={descriptor}
+          collapsed={collapsed}
+          isPublicReview={isPublicReview}
+          onOpen={() => onOpen(descriptor)}
+          onHide={isPublicReview ? null : () => onHide(descriptor)}
+        />
+      ),
+    });
+  }
+  return registry;
+}
+
+/** @param {any} params */
+function buildAddableItems({ newMenu, rightPaneRegistry, descriptors, isPublicReview, hiddenById, hasContentOf, onRestore }) {
   const fromMenu = newMenu?.paneItems?.() ?? [];
   const registeredIds = new Set(fromMenu.map((/** @type {any} */ item) => item.paneKind ?? item.kind ?? item.id));
   const fromPanes = rightPaneRegistry.addable()
@@ -56,26 +225,52 @@ function buildExtensionAddableItems({ newMenu, rightPaneRegistry, isPublicReview
   const base = [...fromMenu, ...fromPanes];
   /** @type {any[]} */
   const restores = [];
-  if (!isPublicReview && reqBoardHidden && !base.some(item => item.id === REQUIREMENT_BOARD_PANE_KIND)) {
-    restores.push({ ...REQUIREMENT_BOARD_MENU_ITEM, onSelect: () => { setReqBoardHidden(false); commandBus?.dispatch(WORKSPACE_COMMANDS.OPEN_RIGHT_TAB, { kind: REQUIREMENT_BOARD_PANE_KIND }); } });
+  for (const descriptor of descriptors) {
+    const hasContent = hasContentOf(descriptor);
+    const hidden = Boolean(hiddenById[descriptor.id]);
+    if (shouldShowExtensionRestoreItem(descriptor, { isPublicReview, hidden, hasContent }) && !base.some(item => item.id === descriptor.id)) {
+      restores.push(buildExtensionRestoreMenuItem(descriptor, { onRestore: () => onRestore(descriptor) }));
+    }
   }
-  if (compLibRestoreItem && !base.some(item => item.id === compLibRestoreItem.id)) restores.push(compLibRestoreItem);
-  if (runnerRestoreItem && !base.some(item => item.id === runnerRestoreItem.id)) restores.push(runnerRestoreItem);
   return restores.length > 0 ? [...restores, ...base] : base;
 }
 
 /**
- * 统一装配工作台右栏扩展（RequirementBoard / ComponentLibrary）与左栏多端体验入口。
+ * 声明式工作台扩展装配底座：统一驱动自注册描述符的左栏入口、按 scope 隐藏与恢复菜单、右栏 `{ tab, active, paneActive }` 注入与全屏遮罩
  * @param {any} params
  */
 export function useWorkspaceExtensions({
-  rightPanes, leftTopSlots, newMenu, capabilities, isPublicReview, data, storage, sessionStorage = null,
+  rightPanes, leftTopSlots, newMenu, capabilities, isPublicReview, data, model = null, previews = null,
+  storage, sessionStorage = null,
   requirementBoardEventKey = 0, componentLibraryEventKey = 0, componentLibraryRecommendation = null,
-  showTransientStatus, projectTitle, workspaceStore, commandBus, onOpenRunner = null,
+  showTransientStatus, projectTitle, workspaceStore, commandBus,
+  extensionRegistry = builtinExtensionRegistry, topicHub = sseTopicHub,
 }) {
-  const reqBoard = useRequirementBoard({ projectSlug: data.scope, storage, eventKey: requirementBoardEventKey, isPublicReview });
+  const scope = data?.scope ?? 'default';
+  const descriptors = useMemo(() => extensionRegistry.list(), [extensionRegistry]);
+  useLegacySsePropBridge({ topicHub, requirementBoardEventKey, componentLibraryEventKey, componentLibraryRecommendation });
+
+  const [runtimeStore] = useState(() => createStore(() => ({
+    hasContentById: /** @type {Record<string, boolean>} */ ({}),
+    payloadById: /** @type {Record<string, any>} */ ({}),
+  })));
+  const hasContentById = useStoreSelector(runtimeStore, s => s.hasContentById);
+
+  const [hiddenById, setHiddenById] = useState(() => Object.fromEntries(
+    descriptors.map((/** @type {any} */ d) => [d.id, readExtensionHidden(storage, d, scope)]),
+  ));
+  useEffect(() => {
+    setHiddenById(Object.fromEntries(descriptors.map((/** @type {any} */ d) => [d.id, readExtensionHidden(storage, d, scope)])));
+  }, [descriptors, storage, scope]);
+
+  const setExtensionHidden = useCallback((/** @type {any} */ descriptor, /** @type {boolean} */ nextHidden) => {
+    const val = Boolean(nextHidden);
+    setHiddenById(prev => (prev[descriptor.id] === val ? prev : { ...prev, [descriptor.id]: val }));
+    writeExtensionHidden(storage, descriptor, scope, val);
+  }, [storage, scope]);
+
   const handleLocateBoard = useCallback((/** @type {string | null} */ sceneId, /** @type {string | null} */ boardId) => {
-    commandBus?.dispatch(WORKSPACE_COMMANDS.LOCATE_REQUIREMENT_BOARD, { sceneId, boardId });
+    commandBus?.dispatch(WORKSPACE_COMMANDS.LOCATE_BOARD, { sceneId, boardId });
   }, [commandBus]);
   const handleOpenReference = useCallback((/** @type {string} */ rawUrl) => {
     const safeUrl = safeReferenceUrl(rawUrl);
@@ -83,63 +278,66 @@ export function useWorkspaceExtensions({
     if (typeof window !== 'undefined') window.open(safeUrl, '_blank', 'noopener,noreferrer');
   }, [showTransientStatus]);
 
-  const compLibWs = useComponentLibraryWorkspace({
-    capabilities, isPublicReview, data, storage, sessionStorage,
-    eventKey: componentLibraryEventKey, recommendationEvent: componentLibraryRecommendation,
-    showTransientStatus, workspaceStore, commandBus, onOpenReference: handleOpenReference,
-  });
-  const reqPropsRef = useMemo(() => ({ current: /** @type {any} */ (null) }), []);
-  reqPropsRef.current = {
-    reqBoard, projectTitle, isPublicReview, canCollaborateAgent: capabilities.canCollaborateAgent,
-    storage, showTransientStatus,
+  const env = useMemo(() => ({
+    scope, data, model, previews, capabilities, isPublicReview,
+    storage, sessionStorage, projectTitle, showTransientStatus,
+    workspaceStore, commandBus, topicHub,
     onLocateBoard: handleLocateBoard, onOpenReference: handleOpenReference,
-  };
-  const rightPaneRegistry = useMemo(() => {
-    const registry = createBuiltinRightPaneRegistry(rightPanes);
-    registry.register(createRequirementBoardPaneDefinition({
-      renderPane: () => <ConnectedRequirementBoardPane workspaceStore={workspaceStore} commandBus={commandBus} {...reqPropsRef.current} />,
-    }));
-    registry.register(compLibWs.paneDefinition);
-    return registry;
-  }, [rightPanes, commandBus, workspaceStore, reqPropsRef, compLibWs.paneDefinition]);
+  }), [
+    scope, data, model, previews, capabilities, isPublicReview,
+    storage, sessionStorage, projectTitle, showTransientStatus,
+    workspaceStore, commandBus, topicHub, handleLocateBoard, handleOpenReference,
+  ]);
+  const envRef = useRef(env);
+  envRef.current = env;
 
-  const [runnerHidden, setRunnerHiddenState] = useState(() => readRunnerHidden(storage, data?.scope));
-  const setRunnerHidden = useCallback((/** @type {boolean} */ nextHidden) => {
-    setRunnerHiddenState(Boolean(nextHidden));
-    writeRunnerHidden(storage, data?.scope, Boolean(nextHidden));
-  }, [storage, data?.scope]);
-  const runnerCaps = useMemo(
-    () => discoverRunnerCapabilities({ data, isPublicReview }),
-    [data, isPublicReview],
+  const rightPaneRegistry = useMemo(
+    () => buildExtensionRightPaneRegistry(rightPanes, descriptors, runtimeStore, envRef),
+    [rightPanes, descriptors, runtimeStore],
   );
-  const runnerSlotEntry = useMemo(() => createMultiDeviceRunnerSlotEntry({
-    isPublicReview,
-    hidden: runnerHidden,
-    hasContent: runnerCaps.hasAnyContent,
-    onOpen: () => onOpenRunner?.(),
-    onHide: () => setRunnerHidden(true),
-  }), [isPublicReview, runnerHidden, runnerCaps.hasAnyContent, onOpenRunner, setRunnerHidden]);
-  const runnerRestoreItem = useMemo(() => (
-    !isPublicReview && runnerHidden && runnerCaps.hasAnyContent
-      ? {
-          ...RUNNER_MENU_ITEM,
-          onSelect: () => {
-            setRunnerHidden(false);
-            onOpenRunner?.();
-          },
-        }
-      : null
-  ), [isPublicReview, runnerHidden, runnerCaps.hasAnyContent, setRunnerHidden, onOpenRunner]);
+  const resolveHasContent = useCallback((/** @type {any} */ descriptor) => (
+    descriptor.deriveHasContent ? Boolean(descriptor.deriveHasContent(env)) : Boolean(hasContentById[descriptor.id])
+  ), [env, hasContentById]);
+  const handleOpenExtension = useCallback((/** @type {any} */ descriptor) => {
+    dispatchExtensionOpen(descriptor, commandBus);
+  }, [commandBus]);
+  const handleHideExtension = useCallback((/** @type {any} */ descriptor) => {
+    setExtensionHidden(descriptor, true);
+    dispatchExtensionHideCleanup(descriptor, commandBus);
+  }, [setExtensionHidden, commandBus]);
+  const handleRestoreExtension = useCallback((/** @type {any} */ descriptor) => {
+    setExtensionHidden(descriptor, false);
+    dispatchExtensionOpen(descriptor, commandBus);
+  }, [setExtensionHidden, commandBus]);
 
-  const resolveLeftTopSlots = (/** @type {string | undefined} */ activeTabKind) => buildExtensionLeftTopSlots({
-    leftTopSlots, activeTabKind, isPublicReview, reqBoard, compLibWs, runnerSlotEntry, commandBus,
-  });
-  const { hidden: reqBoardHidden, setHidden: setReqBoardHidden } = reqBoard;
-  const compLibRestoreItem = compLibWs.restoreMenuItem;
-  const addablePaneItems = useMemo(() => buildExtensionAddableItems({
-    newMenu, rightPaneRegistry,
-    isPublicReview, reqBoardHidden, setReqBoardHidden, commandBus, compLibRestoreItem, runnerRestoreItem,
-  }), [newMenu, rightPaneRegistry, isPublicReview, reqBoardHidden, setReqBoardHidden, commandBus, compLibRestoreItem, runnerRestoreItem]);
+  const resolveLeftTopSlots = useCallback((/** @type {string | undefined} */ _activeTabKind) => (
+    buildExtensionLeftTopSlots({
+      leftTopSlots, descriptors, isPublicReview, hiddenById,
+      resolveHasContent, onOpen: handleOpenExtension, onHide: handleHideExtension,
+    })
+  ), [leftTopSlots, descriptors, resolveHasContent, hiddenById, isPublicReview, handleOpenExtension, handleHideExtension]);
 
-  return { reqBoard, compLib: compLibWs.compLib, rightPaneRegistry, resolveLeftTopSlots, addablePaneItems };
+  const addablePaneItems = useMemo(() => buildAddableItems({
+    newMenu, rightPaneRegistry, descriptors, isPublicReview, hiddenById,
+    hasContentOf: resolveHasContent, onRestore: handleRestoreExtension,
+  }), [newMenu, rightPaneRegistry, descriptors, isPublicReview, hiddenById, resolveHasContent, handleRestoreExtension]);
+
+  const activeOverlayId = useStoreSelector(
+    workspaceStore ?? { getState: () => ({ activeOverlayId: null }), subscribe: () => () => {} },
+    (/** @type {any} */ s) => s?.activeOverlayId ?? null,
+  );
+  const overlaysNode = (
+    <ExtensionOverlayHost
+      descriptors={descriptors}
+      activeOverlayId={activeOverlayId}
+      runtimeStore={runtimeStore}
+      env={env}
+      commandBus={commandBus}
+    />
+  );
+
+  return {
+    rightPaneRegistry, resolveLeftTopSlots, addablePaneItems,
+    activeOverlayId, hasActiveOverlay: Boolean(activeOverlayId), overlaysNode, runtimeStore,
+  };
 }

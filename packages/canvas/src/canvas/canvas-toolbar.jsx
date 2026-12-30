@@ -1,9 +1,9 @@
 // @ts-check
 import React, { createContext, useContext, useRef } from 'react';
 import { motion, motionValue, useMotionValue, useReducedMotion, useSpring, useTransform } from 'motion/react';
-import { Tooltip } from '../ui/controls';
+import { Tooltip } from '../ui/workspace-controls';
 import { ShortcutTooltip } from '../workspace/shortcut-tooltip';
-import { ToolButton, ToolCapsule } from '../ui';
+import { ToolButton, ToolCapsule } from '../ui/workspace-ui';
 
 // Magic UI Dock 同款邻近放大：基础尺寸为 --tool-button-size，图标最大放大 1.38 倍（32px → ~44px），
 // 背景槽位宽度仅做 1.15 倍克制伸缩（32px → ~37px）以减小悬停时胶囊背景宽度变化，影响半径 104px。

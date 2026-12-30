@@ -1,6 +1,6 @@
 // @ts-check
 import React from 'react';
-import { KbdCombo as RawKbdCombo, Tooltip as RawTooltip } from '../ui/controls';
+import { KbdCombo as RawKbdCombo, Tooltip as RawTooltip } from '../ui/workspace-controls';
 
 const KbdCombo = /** @type {import('react').ComponentType<any>} */ (RawKbdCombo);
 const Tooltip = /** @type {import('react').ComponentType<any>} */ (RawTooltip);

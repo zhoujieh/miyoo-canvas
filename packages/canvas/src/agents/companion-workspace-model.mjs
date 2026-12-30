@@ -230,3 +230,19 @@ export function filterAnchorByCompanionPillEnabled(anchor, companionPillEnabled)
   }
   return null;
 }
+
+/**
+ * 判断是否应在画布中央展示首次启动/空画布全局 Chat 入口
+ */
+export function shouldShowEmptyCanvasChat(/** @type {any} */ {
+  entries = [],
+  scene = null,
+  canCollaborateAgent = true,
+  isPublicReview = false,
+} = {}) {
+  if (!canCollaborateAgent || isPublicReview) return false;
+  if (!Array.isArray(entries) || entries.length === 0) return true;
+  const boardCount = Array.isArray(scene?.boards) ? scene.boards.length : 0;
+  const elementCount = Array.isArray(scene?.elements) ? scene.elements.length : 0;
+  return boardCount === 0 && elementCount === 0;
+}

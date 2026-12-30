@@ -2,7 +2,7 @@
 import { useEffect } from 'react';
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
 import { disposeQuietly } from '@miyoo/schema/errors';
-import { composingEvent, dispatchCanvasDeleteKeydown, editingEvent, openLayer } from '../review/review-tools';
+import { composingEvent, dispatchCanvasDeleteKeydown, editingEvent, openLayer } from '../review/review-shortcuts.mjs';
 import { bindCanvasZoom } from './canvas-zoom-input.mjs';
 import { dispatchCanvasSelectAllKeydown } from './top-level-selection.mjs';
 

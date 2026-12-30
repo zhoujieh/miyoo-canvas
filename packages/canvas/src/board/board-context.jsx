@@ -5,9 +5,9 @@ import { disposeQuietly } from '@miyoo/schema/errors';
 import { isLiveWebLikeSource } from '@miyoo/schema/surface-model';
 import { Glyph as _Glyph, MorphGlyph as _MorphGlyph } from '../ui/icons';
 import { flushSync } from 'react-dom';
-import { ContextMenu as _ContextMenu } from '../ui/controls';
+import { ContextMenu as _ContextMenu } from '../ui/workspace-controls';
 import { contextKind } from '../canvas/canvas-guides.mjs';
-import { composingEvent } from '../review/review-tools';
+import { composingEvent } from '../review/review-shortcuts.mjs';
 import { getCanvasBgPresetsForMode, resolveCanvasBgForMode } from '../workspace/canvas-background.mjs';
 import { preferencesStore } from '../workspace/preferences.mjs';
 import { themeStore } from '../workspace/theme.mjs';
@@ -15,7 +15,7 @@ import { consumeContextMenuExpandableElement } from '../flow/expand-board-model.
 import { useBridgeUpdates } from './board-bridge';
 import { openBoardInNewTab, resolveBoardOpenUrl } from './board-open-url.mjs';
 import { notifyBoardReloadEpoch } from '../workspace/use-board-refresh';
-import { buildScenarioDataPatch } from './board-scenario-section';
+import { buildScenarioDataPatch } from './board-scenario-model.mjs';
 import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
 import {
   NATIVE_LIVE_RELOAD_EVENT,

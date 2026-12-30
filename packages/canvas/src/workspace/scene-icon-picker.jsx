@@ -2,7 +2,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { disposeQuietly } from '@miyoo/schema/errors';
 import { Glyph as RawGlyph, preloadLucideIcons, useLucideIcons } from '../ui/icons';
-import { Button as RawButton, HStack, Popover as RawPopover, Text as RawText, TextInput as RawTextInput, VStack } from '../ui/controls';
+import { Button as RawButton, HStack, Popover as RawPopover, Text as RawText, TextInput as RawTextInput, VStack } from '../ui/workspace-controls';
 import { buildFullSceneIconCatalog, filterSceneIcons } from './scene-nav-icons.mjs';
 
 const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);

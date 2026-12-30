@@ -68,6 +68,9 @@ function useCompanionHoverTimers({ phase, pendingAskCount, isParkedPinDraft, anc
   useEffect(() => {
     clearArmTimer();
     if (phase !== COMPANION_STATES.HOVER_ARMING) return undefined;
+    void preloadCompanionSessionCard().catch((/** @type {unknown} */ err) => {
+      console.debug?.('[companion-entry] 悬停预热会话卡失败', err);
+    });
     const armId = setTimeout(() => dispatch({ type: 'HOVER_ARM_TIMER_FIRED', targetPhase: pendingAskCount > 0 ? COMPANION_STATES.SESSION_CARD : COMPANION_STATES.COMPOSER, side: placementSideRef.current ?? 'bottom' }), HOVER_ARM_DELAY_MS);
     timersRef.current.arm = armId;
     return () => clearTimeout(armId);

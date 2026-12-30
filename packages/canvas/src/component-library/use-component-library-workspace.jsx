@@ -1,5 +1,6 @@
 // @ts-check
 import React, { useMemo } from 'react';
+import { useReactivePaneCollabContext } from '../workspace/builtin-extensions.mjs';
 import { WORKSPACE_COMMANDS } from '../workspace/workspace-store.mjs';
 import {
   COMPONENT_LIBRARY_MENU_ITEM,
@@ -20,12 +21,12 @@ function ConnectedComponentLibraryPane({
   storage,
   showTransientStatus,
   onOpenReference,
+  paneActive = true,
 }) {
-  const ctx = workspaceStore.getPaneContext?.(COMPONENT_LIBRARY_PANE_KIND)
-    ?? workspaceStore.getReqBoardContext?.()
-    ?? null;
+  const ctx = useReactivePaneCollabContext(workspaceStore, COMPONENT_LIBRARY_PANE_KIND);
   return (
     <ComponentLibraryPaneContainer
+      paneActive={paneActive}
       library={compLib.library}
       repoMounted={compLib.repoMounted}
       allowedFrameOrigins={compLib.allowedFrameOrigins}
@@ -35,19 +36,19 @@ function ConnectedComponentLibraryPane({
       docState={compLib.docState}
       isPublicReview={isPublicReview}
       canCollaborateAgent={canCollaborateAgent}
-      agents={ctx?.agents ?? []}
-      targetAgent={ctx?.targetAgent ?? null}
-      launchState={ctx?.launchState ?? null}
-      sceneId={ctx?.current?.id ?? null}
-      sceneTitle={ctx?.current?.title ?? ''}
+      agents={ctx.agents}
+      targetAgent={ctx.targetAgent}
+      launchState={ctx.launchState}
+      sceneId={ctx.sceneId}
+      sceneTitle={ctx.sceneTitle}
       storage={storage}
-      voice={ctx?.voice ?? null}
-      promptVoiceResult={ctx?.promptVoiceResult ?? null}
-      selectedBot={ctx?.selectedBot}
+      voice={ctx.voice}
+      promptVoiceResult={ctx.promptVoiceResult}
+      selectedBot={ctx.selectedBot}
       commandBus={commandBus}
-      onSelectBot={ctx?.onSelectBot}
-      onSelectSession={ctx?.onSelectSession}
-      onConfirmLaunch={ctx?.onConfirmLaunch}
+      onSelectBot={ctx.onSelectBot}
+      onSelectSession={ctx.onSelectSession}
+      onConfirmLaunch={ctx.onConfirmLaunch}
       onEnsureLoaded={compLib.ensureLoaded}
       onRefresh={compLib.refresh}
       onClearRecommendation={compLib.clearRecommendation}
@@ -95,10 +96,11 @@ export function useComponentLibraryWorkspace({
   };
 
   const paneDefinition = useMemo(() => createComponentLibraryPaneDefinition({
-    renderPane: () => (
+    renderPane: ({ paneActive = true }) => (
       <ConnectedComponentLibraryPane
         workspaceStore={workspaceStore}
         commandBus={commandBus}
+        paneActive={paneActive}
         {...propsRef.current}
       />
     ),

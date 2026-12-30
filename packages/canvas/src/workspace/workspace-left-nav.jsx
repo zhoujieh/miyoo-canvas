@@ -8,7 +8,7 @@ import {
   SideNavItem as RawSideNavItem,
   SideNavSection as RawSideNavSection,
   Tooltip as RawTooltip,
-} from '../ui/controls';
+} from '../ui/workspace-controls';
 import { Glyph as RawGlyph, MorphGlyph as RawMorphGlyph } from '../ui/icons';
 import { LeftTopSlot } from './workspace-slots';
 import { ThemeToggle } from './theme-toggle';

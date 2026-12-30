@@ -15,15 +15,11 @@ import { OverlayPortal } from '../ui';
 import { canvasTheme } from '../ui/controls';
 import { animateMotionValue, motion, MOTION_DURATION, MOTION_EASE, MOTION_PRESETS, useMotionValue, useReducedMotion } from '../ui/motion';
 import {
-  applySlashSelection,
   clampActiveIndex,
-  filterSlashItems,
   handleSlashKeyDown,
-  parseSlashTrigger,
-  prepareSlashCandidates,
-  shouldHideEmptySlashMenu,
   SLASH_ITEM_KINDS,
 } from './slash-command-model.mjs';
+import { useSlashCommandTrigger } from './use-slash-command-trigger.mjs';
 import { scrollListActiveItemIntoView, shouldJumpHighlightPill } from './agent-launch-model.mjs';
 import '../ui/slash-command-menu.css';
 
@@ -31,7 +27,7 @@ const EMPTY = /** @type {readonly any[]} */ (Object.freeze([]));
 const SLASH_HIGHLIGHT_SPRING = Object.freeze({ type: 'spring', stiffness: 580, damping: 42, mass: 0.45 });
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
-export { handleSlashKeyDown };
+export { handleSlashKeyDown, useSlashCommandTrigger };
 
 /**
  * 键盘方向键切换激活项时仅滚动命令列表自身，确保选中行（及首行分组头）始终完全落入可视区。
@@ -124,143 +120,6 @@ const SlashCommandItemRow = memo(function SlashCommandItemRow(/** @type {any} */
   );
 });
 
-/**
- * 共享 `/` 斜杠触发状态与列表检索 Hook（`CompanionCapsule` 与 `CompanionSessionCard` 复用）：
- * - 无 `/` 字符时跳过光标状态同步与触发解析，常规打字零额外重绘；
- * - 键盘上下移动完全收口在 `SlashCommandMenu` 内部，父级胶囊与完整会话卡零重渲染。
- */
-export function useSlashCommandTrigger(/** @type {any} */ {
-  text = '',
-  skills = EMPTY,
-  mcps = EMPTY,
-  slashCandidates = null,
-  inputRef = null,
-  onChangeText = null,
-  onSelectSlashItem = null,
-  onOpenChange = null,
-  enabled = true,
-} = {}) {
-  const [caret, setCaret] = useState(() => (typeof text === 'string' ? text.length : 0));
-  const [dismissedSig, setDismissedSig] = useState('');
-  const menuRef = useRef(/** @type {any} */ (null));
-  const hasSlashChar = Boolean(enabled && typeof text === 'string' && text.includes('/'));
-
-  if (!hasSlashChar && dismissedSig !== '') {
-    setDismissedSig('');
-  }
-
-  const slashTrigger = useMemo(
-    () => (hasSlashChar ? parseSlashTrigger(text, caret) : null),
-    [hasSlashChar, text, caret],
-  );
-  const slashSig = slashTrigger ? `${slashTrigger.start}:${slashTrigger.query}` : '';
-  const slashCandidateOpen = Boolean(slashTrigger && slashSig !== dismissedSig);
-
-  const preparedCandidates = useMemo(
-    () => (slashCandidates || (hasSlashChar ? prepareSlashCandidates({ skills, mcps }) : null)),
-    [slashCandidates, hasSlashChar, skills, mcps],
-  );
-  const slashQuery = slashTrigger?.query ?? null;
-  const slashItems = useMemo(
-    () => (slashCandidateOpen && slashQuery !== null ? filterSlashItems({ skills, mcps, candidates: preparedCandidates, query: slashQuery }) : EMPTY),
-    [slashCandidateOpen, skills, mcps, preparedCandidates, slashQuery],
-  );
-  const slashOpen = slashCandidateOpen && !shouldHideEmptySlashMenu(text, slashTrigger, slashItems.length);
-
-  const onOpenChangeRef = useRef(onOpenChange);
-  onOpenChangeRef.current = onOpenChange;
-  const prevOpenRef = useRef(false);
-
-  useIsomorphicLayoutEffect(() => {
-    if (prevOpenRef.current !== slashOpen) {
-      prevOpenRef.current = slashOpen;
-      onOpenChangeRef.current?.(slashOpen);
-    }
-  }, [slashOpen]);
-
-  useIsomorphicLayoutEffect(() => () => {
-    if (prevOpenRef.current) {
-      prevOpenRef.current = false;
-      onOpenChangeRef.current?.(false);
-    }
-  }, []);
-
-  const handleInputChange = useCallback((/** @type {any} */ nextValue, /** @type {any} */ nextCaret) => {
-    if (typeof nextValue === 'string' && nextValue.includes('/')) {
-      const resolvedCaret = Number.isFinite(nextCaret) ? nextCaret : nextValue.length;
-      setCaret(prev => (prev === resolvedCaret ? prev : resolvedCaret));
-    }
-    setDismissedSig(prev => (prev === '' ? prev : ''));
-  }, []);
-
-  const handleInputSelect = useCallback((/** @type {any} */ event) => {
-    if (!hasSlashChar) return;
-    const nextCaret = event?.currentTarget?.selectionStart;
-    if (Number.isFinite(nextCaret)) {
-      setCaret(prev => (prev === nextCaret ? prev : nextCaret));
-    }
-  }, [hasSlashChar]);
-
-  const closeSlashMenu = useCallback(() => {
-    if (slashSig) setDismissedSig(slashSig);
-  }, [slashSig]);
-
-  const handleChooseSlashItem = useCallback((/** @type {any} */ item) => {
-    if (!item) return;
-    onSelectSlashItem?.(item);
-    if (!slashTrigger) return;
-    const { nextText, nextCaret } = applySlashSelection(text, slashTrigger, item);
-    onChangeText?.(nextText);
-    setCaret(nextCaret);
-    setDismissedSig('');
-    if (typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(() => {
-        const el = inputRef?.current;
-        if (el) {
-          el.focus?.({ preventScroll: true });
-          el.setSelectionRange?.(nextCaret, nextCaret);
-        }
-      });
-    }
-  }, [onSelectSlashItem, slashTrigger, text, onChangeText, inputRef]);
-
-  const handleKeyDown = useCallback((/** @type {any} */ event) => {
-    if (!slashOpen) return false;
-    const handled = menuRef.current
-      ? menuRef.current.handleKeyDown(event)
-      : handleSlashKeyDown(event, {
-          items: slashItems,
-          activeIndex: 0,
-          onSelect: handleChooseSlashItem,
-          onClose: closeSlashMenu,
-        });
-    if (handled) {
-      event.stopPropagation?.();
-      return true;
-    }
-    return false;
-  }, [slashOpen, slashItems, handleChooseSlashItem, closeSlashMenu]);
-
-  return {
-    menuRef,
-    slashOpen,
-    slashSig,
-    slashItems,
-    query: slashTrigger?.query ?? '',
-    handleInputChange,
-    handleInputSelect,
-    handleKeyDown,
-    handleChooseSlashItem,
-    closeSlashMenu,
-  };
-}
-
-/**
- * `/` 斜杠命令浮层菜单，支持按 Skill / MCP 分组展示、选中态高亮与自托管高频键盘导航：
- * - 当未显式传入受控 `activeIndex` 时，内部自治维护 `activeIndex` 并通过 `ref` 暴露 `handleKeyDown`，
- *   连续长按 `ArrowUp` / `ArrowDown` 或鼠标悬停仅重绘受影响的两个菜单项，绝不触发父级胶囊/会话卡重渲染；
- * - 当传入 `anchorRef` 且运行于浏览器环境时，通过 `createPortal(..., document.body)` 脱离父层毛玻璃嵌套。
- */
 /**
  * 统一绑定 `/` 斜杠命令菜单的关闭监听（对齐 `AgentPickerPopover`）：
  * - 菜单外部 `pointerdown` / `contextmenu`（含点击回到输入框本体）立即关闭，且绝不 `preventDefault` 吞掉聚焦；

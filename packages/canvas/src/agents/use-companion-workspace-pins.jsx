@@ -12,7 +12,7 @@ import {
   restoreAnchorWithCrossRouteReplay as replayAnchorCrossRoute,
 } from '../review/pin-interaction-matrix.mjs';
 import { companionStreamStore } from './companion-stream-store.mjs';
-import { isCompanionSessionCardLoaded, preloadCompanionSessionCard } from './companion-entry-views';
+import { isCompanionSessionCardLoaded, preloadCompanionSessionCard } from './companion-session-card-loader.mjs';
 import { buildParkedBoardDraftAnchor, deleteCompanionDraftPin } from './use-companion-pill-interaction';
 import {
   COMPANION_ANCHOR_KINDS,

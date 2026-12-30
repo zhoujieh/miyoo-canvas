@@ -1,6 +1,6 @@
 // @ts-check
 import React, { useCallback, useMemo, useState } from 'react';
-import { Button, IconButton, Text, Tooltip } from '../ui/controls';
+import { Button, IconButton, Text, Tooltip } from '../ui/workspace-controls';
 import { Glyph } from '../ui/icons';
 import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
 
