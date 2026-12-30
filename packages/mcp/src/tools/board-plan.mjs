@@ -7,9 +7,10 @@ import {
   buildPlanBoardsDraft,
 } from '@miyoo/schema/canvas-mutations';
 import { disposeQuietly } from '@miyoo/schema/errors';
-import { autoBindSessionGroup, resolveBoardGroupId } from '@miyoo/server/agent-sessions';
+import { BUILDING_LEASE_TTL_MS, sanitizeDisplayName } from '@miyoo/schema/presence';
+import { resolveBoardGroupId } from '@miyoo/schema/runtime-primitives';
+import { autoBindSessionGroup } from '@miyoo/server/agent-sessions';
 import { recordLayoutWriteJournal } from '@miyoo/server/layout-guard';
-import { BUILDING_LEASE_TTL_MS, sanitizeDisplayName } from '@miyoo/server/presence';
 import { projectIdFor, resolveProjectLocation, resolveSafeLocalProfileDir } from '@miyoo/server/project-location';
 import { callMcpFastpath } from '../fastpath-client.mjs';
 import { logMcpStderr } from '../stderr-log.mjs';

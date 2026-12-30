@@ -4,9 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { disposeQuietly, ignoreExpectedError, isExpectedErrorCode } from '@miyoo/schema/errors';
+import { sanitizeDisplayName } from '@miyoo/schema/presence';
 import { CANVAS_HOSTNAME, readServerLock } from '@miyoo/server/control';
 import { findNearestCanvasProjectRoot, projectIdFor, resolveProjectLocation } from '@miyoo/server/project-location';
-import { sanitizeDisplayName } from '@miyoo/server/presence';
 import { logMcpStderr } from './stderr-log.mjs';
 import {
   object,

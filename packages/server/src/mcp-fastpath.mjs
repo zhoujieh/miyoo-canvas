@@ -19,25 +19,19 @@ import {
   formatRequirementBoardView,
   realignBatchLayoutDraft,
 } from '@miyoo/schema/canvas-mutations';
-import {
-  buildFeedbackReportPayload,
-  buildSanitizedDiagnosticsSummary,
-  validateAndRedactFeedbackArgs,
-} from '@miyoo/schema/feedback-report';
 import { planArrangeSections } from '@miyoo/schema/layout';
 import { ignoreExpectedError } from '@miyoo/schema/errors';
-import { resolveBoardGroupId } from './agent-sessions.mjs';
+import { isPlainObject, resolveBoardGroupId } from '@miyoo/schema/runtime-primitives';
+import { summarizeIdentities } from '@miyoo/schema/identity-credentials';
 import { agentAckChanges, agentGetChanges, agentReportChanges } from './changes.mjs';
 import { readComponentDocFile, readComponentLibraryState } from './component-library-store.mjs';
-import { summarizeIdentities } from './identities.mjs';
+import { executeServerFeedbackReport } from './domains/changes/changes-mcp-feedback.mjs';
 import { recordLayoutWriteJournal } from './layout-guard.mjs';
 import { loadProjectMocks } from './mock-engine.mjs';
 import { acquireProjectDocsLock } from './mutation-coordinator.mjs';
 import { readRequirementBoardState } from './requirement-board-api.mjs';
-import { isPlainObject } from './runtime-utils.mjs';
 import { verifySameOriginAndPageToken } from './security-gateway.mjs';
 import { appendOpLog } from './sqlite-ledger.mjs';
-import { RUNTIME_VERSION } from './version.mjs';
 
 const LOOPBACK_ADDRS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const MAX_CONFLICT_RETRIES = 8;
@@ -540,22 +534,7 @@ async function executeAuxiliaryFastpath({ body, rt, profileDir, miyooHomeDir, se
       categories: state.library.categories, totalCount: state.library.components.length, components,
     };
   }
-  const prepared = validateAndRedactFeedbackArgs({ args: body });
-  let diagnostics = null;
-  if (body.includeDiagnostics !== false) {
-    const loaded = await rt.load();
-    const profile = await readProfileSafe(profileDir);
-    const rawServices = Array.isArray(loaded?.routing?.summary?.services) && loaded.routing.summary.services.length
-      ? loaded.routing.summary.services
-      : (Array.isArray(profile?.services) ? profile.services : []);
-    diagnostics = buildSanitizedDiagnosticsSummary({
-      canvasVersion: RUNTIME_VERSION, nodeVersion: process.version, platform: `${process.platform}/${process.arch}`,
-      serverRunning: true, port: Number(serverPort || 47631),
-      boardCount: Array.isArray(loaded?.canvas?.scenes) ? loaded.canvas.scenes.length : null,
-      rawServices, rawDiagnostics: Array.isArray(loaded?.diagnostics) ? loaded.diagnostics : [], tracker: prepared.tracker,
-    });
-  }
-  return buildFeedbackReportPayload({ args: body, prepared, diagnostics });
+  return executeServerFeedbackReport({ body, rt, profileDir, serverPort });
 }
 
 /** @param {{ body: any, headers: any, tokenAgent: any, authedByToken: boolean, meta: any, rt: any, profileDir: any, hostAdapter: any }} params */

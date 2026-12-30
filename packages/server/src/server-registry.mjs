@@ -118,9 +118,16 @@ function resolveMetaStageFields(stage, stageOrder, existingMeta) {
 export function createProjectRegistryManager({
   network, cloudConfig, capturedMiyooHome, serverInstanceId, hostAdapter, directManager,
   validControlToken, getHost, flatBoardRoutes, wsRegistry,
+  getSharedSnapshotRenderer = null,
   onProjectClose = null, options,
 }) {
-  const sharedSnapshotRenderer = options?.sharedSnapshotRenderer ?? createSharedBrowserRenderer(options?.sharedSnapshotRendererOptions);
+  /** @type {any} */
+  let localFallbackRenderer = null;
+  const resolveSharedSnapshotRenderer = () => {
+    if (typeof getSharedSnapshotRenderer === 'function') return getSharedSnapshotRenderer();
+    localFallbackRenderer ??= options?.sharedSnapshotRenderer ?? createSharedBrowserRenderer(options?.sharedSnapshotRendererOptions);
+    return localFallbackRenderer;
+  };
   /** @type {Map<string, any>} */
   const projectsBySlug = new Map();
   /** @type {Map<string, any>} */
@@ -321,7 +328,8 @@ export function createProjectRegistryManager({
       projectDir: meta.projectDir, descDir, profileDir, homeDir: capturedMiyooHome,
       maxVideoBytes: maxMediaBytes, maxTotalBytes: options.maxMediaTotalBytes,
     });
-    const snapshots = createBoardSnapshots(sharedSnapshotRenderer ? { sharedRenderer: sharedSnapshotRenderer } : undefined);
+    const sharedRenderer = resolveSharedSnapshotRenderer();
+    const snapshots = createBoardSnapshots(sharedRenderer ? { sharedRenderer } : undefined);
     const { snapshotImages, snapshotAssets, snapshotExternalCache } = createSnapshotExternalProxies(options, network.isPublicReview);
     const identityStore = createIdentityStore(network.isPublicReview ? { isPublicReview: true, ...(options.identityStoreLimits ?? {}) } : undefined);
     const traffic = network.isPublicReview ? null : createTrafficRecorder();
@@ -436,7 +444,7 @@ export function createProjectRegistryManager({
     getOrLoadRuntime,
     resolveRuntimeForProxyHost,
     resolveRuntimeForLegacyHost,
-    closeSharedResources: () => sharedSnapshotRenderer.close(),
+    closeSharedResources: () => (localFallbackRenderer ? localFallbackRenderer.close() : Promise.resolve()),
   };
 }
 

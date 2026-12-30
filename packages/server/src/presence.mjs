@@ -1,12 +1,15 @@
 // @ts-check
 import { disposeQuietly } from '@miyoo/schema/errors';
+import {
+  deriveBatchPresence,
+  isUnfinishedPresenceItem as isUnfinishedItem,
+} from '@miyoo/schema/presence';
 import { deriveAggregatedBatchPresence } from './presence-batch.mjs';
 import {
   ANNOUNCE_WRITE_TTL_MS,
   BUILDING_LEASE_MAX_AGE_MS,
   BUILDING_LEASE_TTL_MS,
   DONE_LINGER_TTL_MS,
-  PRESENCE_ACTIONS,
   PRESENCE_MAX_TARGETS,
   PRESENCE_MAX_TTL_MS,
   PresenceError,
@@ -23,7 +26,6 @@ import {
   sanitizeDisplayName,
   snapshotTargetFromState,
   stripTopLevelTargetFields,
-  trimTargets,
   validAgentId,
   validatePresenceInput,
 } from './presence-targets.mjs';
@@ -37,6 +39,7 @@ export {
   PRESENCE_MAX_TARGETS,
   PRESENCE_MAX_TTL_MS,
   deriveAggregatedBatchPresence,
+  deriveBatchPresence,
   deriveTargetKey,
   sanitizeDisplayName,
   validAgentId,
@@ -408,129 +411,6 @@ export function announceWrite(hub, headers, boardId, identityOverride = null) {
   } catch (error) {
     if (!(error instanceof PresenceError)) throw error;
   }
-}
-
-/** @param {any} item */
-function normalizeAnchorPoint(item) {
-  const candidate = item?.point && typeof item.point === 'object' ? item.point : item?.anchor;
-  if (!candidate || !Number.isFinite(candidate.x) || !Number.isFinite(candidate.y)) return undefined;
-  return {
-    x: Math.max(0, Math.min(1, candidate.x)),
-    y: Math.max(0, Math.min(1, candidate.y)),
-  };
-}
-
-/** @param {any} item */
-function resolveItemSelector(item) {
-  if (typeof item?.selector === 'string' && item.selector.trim()) return item.selector.trim().slice(0, 512);
-  if (typeof item?.anchor?.selector === 'string' && item.anchor.selector.trim()) return item.anchor.selector.trim().slice(0, 512);
-  if (typeof item?.anchor?.target === 'string' && item.anchor.target.trim()) return item.anchor.target.trim().slice(0, 512);
-  if (typeof item?.anchor?.target?.css === 'string' && item.anchor.target.css.trim()) return item.anchor.target.css.trim().slice(0, 512);
-  return undefined;
-}
-
-/**
- * @param {any} item
- * @param {string} effectiveAction
- * @param {number} ttlMs
- */
-function itemToPresenceTarget(item, effectiveAction, ttlMs) {
-  const boardId = item.boardId ?? item.sceneId;
-  const selector = resolveItemSelector(item);
-  const anchor = normalizeAnchorPoint(item);
-  const route = typeof item.route === 'string' && item.route ? item.route.slice(0, 256) : undefined;
-  const target = {
-    ...(boardId ? { boardId } : {}),
-    ...(item.sceneId ? { sceneId: item.sceneId } : {}),
-    ...(item.id ? { itemId: item.id } : {}),
-    ...(selector ? { selector } : {}),
-    ...(anchor ? { anchor, x: anchor.x, y: anchor.y } : {}),
-    ...(route ? { route } : {}),
-    action: effectiveAction,
-    ttlMs,
-  };
-  return { ...target, targetKey: deriveTargetKey(target) };
-}
-
-/** @param {any} item */
-function isUnfinishedItem(item) {
-  return Boolean(
-    item
-    && item.status !== 'done'
-    && item.status !== 'verified'
-    && item.status !== 'replied'
-    && !item.legacyResolved,
-  );
-}
-
-/**
- * @param {Record<string, any>} [params]
- * @returns {{ mode: 'clear' } | { mode: 'active', payload: any } | { mode: 'done', payload: any }}
- */
-export function deriveBatchPresence({
-  agentId,
-  name,
-  color,
-  agentType,
-  batchId,
-  items = [],
-  action = 'editing',
-  ttlMs = PRESENCE_MAX_TTL_MS,
-  doneTtlMs = DONE_LINGER_TTL_MS,
-} = {}) {
-  if (!validAgentId(agentId)) return { mode: 'clear' };
-  const safeName = sanitizeDisplayName(name, 40) ?? agentId.slice(0, 40);
-  const safeType = agentType ? sanitizeDisplayName(agentType, 64) : undefined;
-  const list = Array.isArray(items) ? items.filter(Boolean) : [];
-  const activeItems = list.filter(isUnfinishedItem);
-  if (activeItems.length > 0) {
-    const effectiveAction = PRESENCE_ACTIONS.includes(action) ? action : 'editing';
-    const nextItem = activeItems[0];
-    const boardId = nextItem.boardId ?? nextItem.sceneId;
-    const selector = resolveItemSelector(nextItem);
-    const anchor = normalizeAnchorPoint(nextItem);
-    const route = typeof nextItem.route === 'string' && nextItem.route ? nextItem.route.slice(0, 256) : undefined;
-    const targets = trimTargets(
-      activeItems.map(item => itemToPresenceTarget(item, effectiveAction, ttlMs)),
-      PRESENCE_MAX_TARGETS,
-    );
-    return {
-      mode: 'active',
-      payload: {
-        agentId,
-        name: safeName,
-        ...(color ? { color } : {}),
-        ...(safeType ? { agentType: safeType } : {}),
-        ...(boardId ? { boardId } : {}),
-        ...(nextItem.sceneId ? { sceneId: nextItem.sceneId } : {}),
-        ...(nextItem.id ? { itemId: nextItem.id } : {}),
-        ...(batchId ? { batchId } : {}),
-        ...(selector ? { selector } : {}),
-        ...(anchor ? { anchor, x: anchor.x, y: anchor.y } : {}),
-        ...(route ? { route } : {}),
-        targets,
-        action: effectiveAction,
-        ttlMs,
-      },
-    };
-  }
-  const lastItem = [...list].reverse().find(item => item.boardId ?? item.sceneId);
-  const boardId = lastItem?.boardId ?? lastItem?.sceneId;
-  if (!boardId) return { mode: 'clear' };
-  return {
-    mode: 'done',
-    payload: {
-      agentId,
-      name: safeName,
-      ...(color ? { color } : {}),
-      ...(safeType ? { agentType: safeType } : {}),
-      boardId,
-      ...(lastItem?.sceneId ? { sceneId: lastItem.sceneId } : {}),
-      ...(batchId ? { batchId } : {}),
-      action: 'done',
-      ttlMs: doneTtlMs,
-    },
-  };
 }
 
 /**

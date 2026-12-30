@@ -2,7 +2,7 @@
 import path from 'node:path';
 import { read, validateDocumentEnvelope } from '@miyoo/schema';
 import { buildScopedCanvasStateView } from '@miyoo/schema/canvas-mutations';
-import { summarizeIdentities } from '@miyoo/server/identities';
+import { summarizeIdentities } from '@miyoo/schema/identity-credentials';
 import { loadProjectMocks } from '@miyoo/server/mock-engine';
 import { callMcpFastpath } from '../fastpath-client.mjs';
 import {

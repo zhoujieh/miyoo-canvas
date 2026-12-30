@@ -6,14 +6,12 @@
 import path from 'node:path';
 import { handleAgentsBotsRoute } from './agents-bots-api.mjs';
 import { handleChangesRequest } from './changes.mjs';
-import { COMPONENT_LIBRARY_ROUTE_IDS, createComponentLibraryRecommendations, handleComponentLibraryRoute } from './component-library-api.mjs';
+import { COMPONENT_LIBRARY_ROUTE_IDS, handleComponentLibraryRoute } from './component-library-api.mjs';
 import { runWithComponentLibraryWriteContext } from './component-library-store.mjs';
 import { handleConnectProxyRequest } from './connect-proxy.mjs';
 import { handleServiceLoginConfigRequest } from './service-login-config.mjs';
 import { handleLayoutGuardRoute } from './layout-guard.mjs';
 import { handleMcpFastpath } from './mcp-fastpath.mjs';
-import { createMockGateway } from './mock-gateway.mjs';
-import { createNativeSurfaceRegistry } from './native-surfaces.mjs';
 import { normalizeOrcaSessionId } from './orca-workspace.mjs';
 import { handlePresence } from './presence.mjs';
 import { handlePreviews } from './previews.mjs';
@@ -32,9 +30,6 @@ import {
  * @typedef {import('./project-routes-registry.mjs').ProjectRouteContext} ProjectRouteContext
  * @typedef {import('./project-routes-registry.mjs').ProjectRouteHandler} ProjectRouteHandler
  */
-
-const surfaceServicesByRt = new WeakMap();
-const componentRecsByRt = new WeakMap();
 
 /** @param {any} rt */
 function resolveRtInternalWrite(rt) {
@@ -69,33 +64,6 @@ function buildRtOnMutated(rt) {
   };
 }
 
-/** @param {any} rt */
-function getOrCreateComponentRecs(rt) {
-  let recs = componentRecsByRt.get(rt);
-  if (!recs) {
-    recs = createComponentLibraryRecommendations();
-    componentRecsByRt.set(rt, recs);
-  }
-  return recs;
-}
-
-/**
- * @param {any} rt
- * @param {any} [sharedNativeLive]
- */
-function getOrCreateSurfaceServices(rt, sharedNativeLive = null) {
-  let services = surfaceServicesByRt.get(rt);
-  if (!services) {
-    services = {
-      nativeSurfaces: createNativeSurfaceRegistry(),
-      nativeLive: sharedNativeLive,
-      mockGateway: createMockGateway(),
-    };
-    surfaceServicesByRt.set(rt, services);
-  }
-  return services;
-}
-
 /**
  * 统一委托 `handleRequirementBoardRoute`。
  * @param {ProjectRouteContext} ctx
@@ -123,8 +91,9 @@ async function handleRequirementBoard(ctx) {
  * @param {ProjectRouteContext} ctx
  */
 async function handleComponentLibrary(ctx) {
-  const { request, response, meta, rt, subpath, rawSearch, origin, deps } = ctx;
+  const { request, response, meta, rt, subpath, rawSearch, origin, deps, shared } = ctx;
   const withInternalWrite = resolveRtInternalWrite(rt);
+  const collabState = shared.getCollabProjectState(meta);
   /** @type {any} */
   const result = await runWithComponentLibraryWriteContext({ withInternalWrite }, () => handleComponentLibraryRoute(request, /** @type {any} */ ({
     subpath,
@@ -137,7 +106,7 @@ async function handleComponentLibrary(ctx) {
     verifyPageToken: rt.verifyPageToken,
     verifyControlToken: (/** @type {any} */ token) => deps.security.validControlToken(token, deps.security.controlToken),
     readJson: readJsonBody,
-    recommendations: getOrCreateComponentRecs(rt),
+    recommendations: collabState.componentRecommendations,
     knownDirs: [meta.projectDir, deps.runtime.resolveEffectiveProfileDir(meta)].filter(Boolean),
     onUpdated: (/** @type {any} */ payload) => rt.events.emitComponentLibrary?.(payload),
     onWatchTargetsChanged: (/** @type {string[]} */ files) => rt.events.rebindComponentLibraryWatchers?.(files),
@@ -153,7 +122,8 @@ async function handleComponentLibrary(ctx) {
  * @param {ProjectRouteContext} ctx
  */
 async function handleV14(ctx) {
-  const { request, response, meta, rt, subpath, origin, deps } = ctx;
+  const { request, response, meta, rt, subpath, origin, deps, shared } = ctx;
+  const collabState = shared.getCollabProjectState(meta);
   /** @type {any} */
   const v14Result = await handleV14ProjectRoute(request, subpath, /** @type {any} */ ({
     origin,
@@ -164,6 +134,9 @@ async function handleV14(ctx) {
     isPublicReview: deps.network.isPublicReview,
     readJsonBody,
     verifyControlToken: (/** @type {any} */ token) => deps.security.validControlToken(token, deps.security.controlToken),
+    capabilitiesResolver: collabState?.capabilitiesService
+      ? (/** @type {any} */ req, /** @type {any} */ routeCtx) => collabState.capabilitiesService.handleRequest(req, routeCtx)
+      : null,
     hostAdapter: deps.services.hostAdapter,
     directManager: deps.services.directManager,
   }));
@@ -177,7 +150,7 @@ async function handleV14(ctx) {
  */
 async function handleSurfaces(ctx) {
   const { request, response, meta, rt, subpath, origin, deps, shared } = ctx;
-  const surfaceServices = getOrCreateSurfaceServices(rt, shared.sharedNativeLive);
+  const surfaceState = shared.getSurfaceProjectState(meta);
   const surfaceResult = await handleSurfaceProjectRoutes(request, subpath, {
     origin,
     meta,
@@ -187,9 +160,10 @@ async function handleSurfaces(ctx) {
     readJsonBody,
     verifyControlToken: (/** @type {any} */ token) => deps.security.validControlToken(token, deps.security.controlToken),
     verifyAgentToken: (/** @type {any} */ token) => Boolean(typeof token === 'string' && token && rt.events.agents.getByLeaseToken(token)),
-    nativeSurfaces: surfaceServices.nativeSurfaces,
-    nativeLive: surfaceServices.nativeLive,
-    mockGateway: surfaceServices.mockGateway,
+    nativeSurfaces: surfaceState.nativeSurfaces,
+    nativeLive: shared.sharedNativeLive,
+    mockGateway: surfaceState.mockGateway,
+    simulatorStatusCache: surfaceState.simulatorStatusCache,
   });
   if (!surfaceResult) return ROUTE_PASS_THROUGH;
   if (typeof surfaceResult.stream === 'function') {
@@ -242,9 +216,10 @@ async function authorizeDelegatedPresenceTarget({ tokenAgent, payload, targetId,
 
 /** @param {ProjectRouteContext} ctx */
 async function handleMcpFastpathRoute(ctx) {
-  const { request, response, meta, rt, origin, deps } = ctx;
+  const { request, response, meta, rt, origin, deps, shared } = ctx;
   const resolvedProfileDir = deps.runtime.resolveEffectiveProfileDir(meta)
     ?? (meta?.projectId ? profileDirFor(meta.projectId, deps.runtime.capturedMiyooHome) : null);
+  const collabState = shared.getCollabProjectState(meta);
   /** @type {any} */
   const fastpathResult = await handleMcpFastpath(request, /** @type {any} */ ({
     origin,
@@ -254,7 +229,7 @@ async function handleMcpFastpathRoute(ctx) {
     miyooHomeDir: deps.runtime.capturedMiyooHome,
     hostAdapter: deps.services.hostAdapter,
     serverPort: deps.runtime.getServerPort?.() ?? null,
-    componentRecommendations: getOrCreateComponentRecs(rt),
+    componentRecommendations: collabState.componentRecommendations,
     isPublicReview: deps.network.isPublicReview,
     readJsonBody,
     verifyControlToken: (/** @type {any} */ token) => deps.security.validControlToken(token, deps.security.controlToken),
