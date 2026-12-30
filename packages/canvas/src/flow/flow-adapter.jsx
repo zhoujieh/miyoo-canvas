@@ -503,8 +503,8 @@ export const FlowScene = memo(function FlowScene(/** @type {any} */ { adapter, s
   const onHoverBoard = flowLinks?.setHoveredBoardId;
   const stableConfig = useMemo(() => ({ active, onSelect, onInspectBoard, onFitSection, onAnnotate, onUnbridgedEditAttempt, onPickSurfaceNode, selectedNodeId, mode, inspecting, hostPick, isPublicReview, onRetryBoard, onResumeInterruptedBoard, sources, live, bridges, previews, identities, mocks, canMoveBoards, onHoverBoard, boardGlowEnabled: effectiveBoardGlowEnabled, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth }),
     [active, onSelect, onInspectBoard, onFitSection, onAnnotate, onUnbridgedEditAttempt, onPickSurfaceNode, selectedNodeId, mode, inspecting, hostPick, isPublicReview, onRetryBoard, onResumeInterruptedBoard, sources, live, bridges, previews, identities, mocks, canMoveBoards, onHoverBoard, effectiveBoardGlowEnabled, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth]);
-  const selectionState = useMemo(() => ({ selectedSet, inspectedSet, agents, changeItems, changeBatches, activeGlowBoardIds: activeGlowBoardIdSet, movingSectionId, boardLeads, linkEmphasis, arrivalGlow, editingElementId }),
-    [selectedSet, inspectedSet, agents, changeItems, changeBatches, activeGlowBoardIdSet, movingSectionId, boardLeads, linkEmphasis, arrivalGlow, editingElementId]);
+  const selectionState = useMemo(() => ({ selectedSet, inspectedSet, agents, changeItems, changeBatches, activeGlowBoardIds: activeGlowBoardIdSet, movingSectionId, boardLeads: overlays ? boardLeads : null, linkEmphasis, arrivalGlow, editingElementId }),
+    [selectedSet, inspectedSet, agents, changeItems, changeBatches, activeGlowBoardIdSet, movingSectionId, overlays, boardLeads, linkEmphasis, arrivalGlow, editingElementId]);
   const init = useCallback((/** @type {any} */ flow) => adapter.init(flow), [adapter]);
   return <div className="flow-viewport">
     <Schedule.Provider value={schedule}>

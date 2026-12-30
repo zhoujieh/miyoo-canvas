@@ -30,8 +30,8 @@ export function LinkAnchorZoomGuard({ onChange }) {
   return null;
 }
 
-/** @param {{ scene: any, live: Map<string, string>, bridges: any, overlays: boolean, zoomReady: boolean }} params */
-export function useResolvedLinkAnchors({ scene, live, bridges, overlays, zoomReady }) {
+/** @param {{ scene: any, live: Map<string, string>, bridges: any, overlays?: boolean, zoomReady: boolean }} params */
+export function useResolvedLinkAnchors({ scene, live, bridges, zoomReady }) {
   const bridgeVersion = useLinkAnchorUpdates(bridges);
   /** @type {React.RefObject<Map<string, string>>} */
   const synced = useRef(new Map());
@@ -39,7 +39,6 @@ export function useResolvedLinkAnchors({ scene, live, bridges, overlays, zoomRea
   const anchorsByBoard = useMemo(() => {
     /** @type {Map<string, any[]>} */
     const grouped = new Map();
-    if (!overlays) return grouped;
     for (const edge of scene.edges) {
       if (!hasAnchorQuery(edge.anchor)) continue;
       const list = grouped.get(edge.from) ?? [];
@@ -56,7 +55,7 @@ export function useResolvedLinkAnchors({ scene, live, bridges, overlays, zoomRea
       grouped.set(edge.from, list);
     }
     return grouped;
-  }, [scene.edges, overlays]);
+  }, [scene.edges]);
 
   useLayoutEffect(() => {
     const boardIds = new Set(scene.boards.map((/** @type {any} */ board) => board.id));
@@ -82,7 +81,7 @@ export function useResolvedLinkAnchors({ scene, live, bridges, overlays, zoomRea
 
   return useMemo(() => {
     void bridgeVersion;
-    if (!overlays || !zoomReady) return null;
+    if (!zoomReady) return null;
     const boardsById = new Map(scene.boards.map((/** @type {any} */ board) => [board.id, board]));
     const resolved = new Map();
     for (const edge of scene.edges) {
@@ -107,7 +106,7 @@ export function useResolvedLinkAnchors({ scene, live, bridges, overlays, zoomRea
       }
     }
     return resolved.size ? resolved : null;
-  }, [scene.boards, scene.edges, live, bridges, bridgeVersion, overlays, zoomReady]);
+  }, [scene.boards, scene.edges, live, bridges, bridgeVersion, zoomReady]);
 }
 
 const BoardLinkLeadsInner = memo(function BoardLinkLeadsInner(/** @type {{ board: any, leads: any[], emphasis: any, flowLinks: any }} */ { board, leads, emphasis, flowLinks }) {

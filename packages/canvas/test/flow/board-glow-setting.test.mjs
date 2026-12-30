@@ -359,3 +359,176 @@ test('[业务] Canvas 在 overlays=false 时不渲染 AgentCursorsLayer，切回
     }
   }
 });
+
+test('[回归] FlowScene 在 overlays true→false→true 切换期间保留 DOM 连线锚点，不发空 SYNC_LINK_ANCHORS 且首帧 d 完全一致', async () => {
+  const { window } = parseHTML('<!doctype html><html><head></head><body><div class="workspace"><div id="root"></div></div></body></html>');
+  Object.defineProperty(window, 'localStorage', {
+    configurable: true,
+    value: { getItem: () => 'true', setItem() {}, removeItem() {} },
+  });
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    value: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+  });
+  Object.defineProperty(window, 'location', {
+    configurable: true,
+    value: { origin: 'http://127.0.0.1:1234', pathname: '/', search: '', hash: '' },
+  });
+
+  const prevAct = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  const prevDescriptors = {};
+  const keys = ['window', 'document', 'localStorage', 'HTMLElement', 'SVGElement', 'Element', 'Node', 'Event', 'MouseEvent', 'ResizeObserver', 'DOMMatrixReadOnly', 'requestAnimationFrame', 'cancelAnimationFrame', 'getComputedStyle', 'MutationObserver', 'innerWidth', 'innerHeight'];
+  for (const key of keys) prevDescriptors[key] = Object.getOwnPropertyDescriptor(globalThis, key);
+
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  for (const [key, val] of [
+    ['window', window],
+    ['document', window.document],
+    ['localStorage', window.localStorage],
+    ['HTMLElement', window.HTMLElement],
+    ['SVGElement', window.SVGElement],
+    ['Element', window.Element],
+    ['Node', window.Node],
+    ['Event', window.Event],
+    ['MouseEvent', window.MouseEvent],
+    ['getComputedStyle', () => ({ getPropertyValue: () => '' })],
+    ['requestAnimationFrame', cb => setTimeout(cb, 0)],
+    ['cancelAnimationFrame', id => clearTimeout(id)],
+    ['DOMMatrixReadOnly', class DOMMatrixReadOnly { constructor() { this.m22 = 1; } }],
+    ['MutationObserver', class MutationObserver { observe() {} disconnect() {} takeRecords() { return []; } }],
+    ['ResizeObserver', class ResizeObserver { observe() {} unobserve() {} disconnect() {} }],
+    ['innerWidth', 1440],
+    ['innerHeight', 900],
+  ]) {
+    Object.defineProperty(globalThis, key, { configurable: true, value: val });
+  }
+
+  try {
+    const mod = await loadFlowScene('link-anchor-preserve');
+    const syncCalls = [];
+    const boardA = {
+      id: 'b1',
+      title: '列表页',
+      x: 0,
+      y: 0,
+      w: 390,
+      h: 844,
+      device: { radius: 24, kind: 'phone' },
+      source: { kind: 'url', url: 'http://127.0.0.1:4100/list' },
+    };
+    const boardB = {
+      id: 'b2',
+      title: '详情页',
+      x: 560,
+      y: 40,
+      w: 390,
+      h: 844,
+      device: { radius: 24, kind: 'phone' },
+      source: { kind: 'url', url: 'http://127.0.0.1:4100/detail' },
+    };
+    const edge = {
+      id: 'e1',
+      from: 'b1',
+      to: 'b2',
+      anchor: { selector: '#cta-btn' },
+      label: '进入详情',
+    };
+    const scene = { id: 's1', boards: [boardA, boardB], edges: [edge], captions: [], elements: [] };
+    const bridgeA = {
+      ready: true,
+      documentKey: 'doc-1',
+      linkAnchors: {
+        e1: {
+          status: 'resolved',
+          rect: { x: 40, y: 200, w: 120, h: 44 },
+          viewport: { w: 390, h: 844 },
+        },
+      },
+      request(cmd, payload) {
+        syncCalls.push({ cmd, payload });
+        return Promise.resolve({ ok: true });
+      },
+    };
+    const bridges = {
+      get: id => (id === 'b1' ? bridgeA : null),
+      getStack: () => null,
+      clearStack() {},
+      mount: () => () => {},
+      entries: () => [['b1', bridgeA]],
+      subscribe: () => () => {},
+      version: () => 1,
+    };
+    const adapter = { initialViewport: { x: 0, y: 0, zoom: 1 }, init() {}, bindViewportStore() {} };
+    const baseProps = {
+      adapter,
+      scene,
+      selected: null,
+      inspectedBoardId: null,
+      onSelect() {},
+      onInspectBoard() {},
+      onFitSection() {},
+      onFollow() {},
+      onAnnotate: null,
+      onUnbridgedEditAttempt() {},
+      mode: 'preview',
+      inspecting: false,
+      sources: new Map([['b1', { url: 'http://127.0.0.1:4100/list' }]]),
+      live: new Map([['b1', 'live']]),
+      bridges,
+      agents: [],
+      changeBatches: [],
+      activeGlowBoardIds: null,
+      previews: [],
+      identities: [],
+      mocks: [],
+      moving: null,
+      movingSectionId: null,
+      canMoveBoards: false,
+      flowLinks: { followingLink: null, emphasis: { active: false } },
+    };
+
+    const extractLeadPaths = () => [...window.document.querySelectorAll('.flow-link-lead')].map(el => el.getAttribute('d'));
+    const extractLinkPaths = () => [...window.document.querySelectorAll('.flow-link-hit')].map(el => el.getAttribute('d'));
+
+    const rootEl = window.document.getElementById('root');
+    const root = createRoot(rootEl);
+
+    try {
+      await act(async () => {
+        root.render(React.createElement(mod.FlowScene, { ...baseProps, overlays: true }));
+      });
+      const beforeLeads = extractLeadPaths();
+      assert.ok(beforeLeads.length >= 1 && beforeLeads.every(Boolean), '初始 overlays=true 应渲染出 .flow-link-lead 及其 d 路径');
+      assert.equal(syncCalls.some(call => Array.isArray(call.payload?.anchors) && call.payload.anchors.length === 0), false);
+
+      const callsBeforeHide = syncCalls.length;
+      await act(async () => {
+        root.render(React.createElement(mod.FlowScene, { ...baseProps, overlays: false }));
+      });
+      assert.deepEqual(extractLeadPaths(), [], 'overlays=false 时不应渲染 .flow-link-lead');
+      assert.deepEqual(extractLinkPaths(), [], 'overlays=false 时不应渲染连线');
+      assert.equal(syncCalls.length, callsBeforeHide, '隐藏覆盖层时不应再触发 SYNC_LINK_ANCHORS 请求');
+      assert.equal(
+        syncCalls.some(call => Array.isArray(call.payload?.anchors) && call.payload.anchors.length === 0),
+        false,
+        '绝不能向 bridge 发送 { anchors: [] } 清空锚点缓存',
+      );
+
+      await act(async () => {
+        root.render(React.createElement(mod.FlowScene, { ...baseProps, overlays: true }));
+      });
+      assert.deepEqual(extractLeadPaths(), beforeLeads, '切回 overlays=true 首帧 .flow-link-lead d 应与隐藏前完全一致');
+      assert.equal(syncCalls.length, callsBeforeHide, '切回 overlays=true 时不应重新发起 SYNC_LINK_ANCHORS');
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+    }
+  } finally {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = prevAct;
+    for (const key of keys) {
+      if (prevDescriptors[key]) Object.defineProperty(globalThis, key, prevDescriptors[key]);
+      else delete globalThis[key];
+    }
+  }
+});
