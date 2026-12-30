@@ -139,3 +139,13 @@ motion:
 | `packages/canvas/audit/ui-boundary.mjs` | `src/ui/` 依赖边界、业务 CSS 样式禁令、业务 JSX 内联 `style` 外观拦截、全量 `.css` 的 `.astryx-*` 棘轮门禁 |
 | `packages/canvas/test/ui/design-tokens.test.mjs` | 双主题语义色成对完整性、核心文本 WCAG AA 对比度、降敏/降透/`@supports` 回退块、核心定高与栅格变量 |
 | `scripts/check-repo-conventions.mjs` | 文件命名 `kebab-case`、包版本一致性与仓库规范 |
+
+## 7. 右侧边栏通用内容规范
+
+所有右侧内容面板（需求看板、组件库及后续同类侧栏）统一复用 `packages/canvas/src/ui/side-pane.css` 底座并遵守以下 5 条硬标准：
+
+1. **顶栏极简**：不放与底部悬浮 Chat 重复的 AI/同步入口，不重复挂与外层 Tab 同义的截断大标题；滚动区接入 `--review-scroll-mask` 顶部渐隐蒙层与底部 Dock 安全留白
+2. **标题外置 + 统一圆角浅底卡片**：每个内容区块采用 `.side-pane-section` → 卡片外 `.side-pane-section-head` / `.side-pane-section-title` → 下方 `.side-pane-card`（`border-radius: var(--rounded-lg)`、`background: var(--fill-hover)`、零边框）
+3. **单卡多行列表不切碎，外链去裸 URL**：同组条目收敛在单张卡片内逐行呈现，不拆成碎片小卡；外部文档/演示链接隐藏裸 URL，统一用右侧外链箭头图标（`↗`）触发
+4. **正文零圆点零缩进**：列表使用 `.side-pane-prose-list` / `.side-pane-prose-item`（零圆点、零序号、0px 贴左轴）；Markdown 内容挂载 `.side-pane-markdown`，一级主色正文 `--colors-text` 配次级柔和说明 `--colors-text-secondary`
+5. **空区块不渲染废占位卡**：无真实内容的区块直接返回 `null` 隐藏，不画「暂未补充 / 暂未配置」空壳占位卡

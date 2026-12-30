@@ -12,8 +12,8 @@ const HIDDEN_KEY_PREFIX = 'miyoo:component-library-hidden:';
 const REC_KEY_PREFIX = 'miyoo:comp-rec:';
 
 export const COMPONENT_LIBRARY_PROMPTS = Object.freeze({
-  syncLatest: '请同步当前项目最新基准组件库，整理分类、适用场景、避坑规则与预览地址后写入组件库',
-  bindRepo: '请协助绑定并接入当前项目的组件库源码仓路径（localMount.repoPath），然后刷新组件库清单',
+  syncLatest: '请同步当前项目最新基准组件库：名称精炼简短，摘要与场景要点一句话说清（≤ 20 字）、段尾不加句号、不写空泛套话',
+  bindRepo: '请协助绑定当前项目的组件库源码仓路径（localMount.repoPath），然后刷新组件库清单',
 });
 
 /** @param {string} [slug] */

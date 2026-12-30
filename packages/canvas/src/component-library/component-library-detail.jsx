@@ -1,14 +1,15 @@
 // @ts-check
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Badge as RawBadge, Button as RawButton, DropdownMenu, IconButton as RawIconButton } from '../ui/controls';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Badge as RawBadge, Button as RawButton, IconButton as RawIconButton, Tooltip as RawTooltip } from '../ui/controls';
 import { CodeBlock, Markdown } from '../ui/rich-controls';
 import { Glyph as RawGlyph } from '../ui/icons';
-import { ComponentDemoFrame } from './component-demo-frame';
+import { ComponentDemoFrame, openExternalDemo, resolveComponentPreviewState } from './component-demo-frame';
 import { sanitizeComponentDocMarkdown } from './component-library-model.mjs';
 
 const Badge = /** @type {import('react').ComponentType<any>} */ (RawBadge);
 const Button = /** @type {import('react').ComponentType<any>} */ (RawButton);
 const IconButton = /** @type {import('react').ComponentType<any>} */ (RawIconButton);
+const Tooltip = /** @type {import('react').ComponentType<any>} */ (RawTooltip);
 const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
 
 /**
@@ -32,18 +33,33 @@ function useTransientCopied(durationMs = 1600) {
 
 /** @param {{ whenToUse: string[], whenNotToUse: string[] }} props */
 function ComponentDecisionSection({ whenToUse, whenNotToUse }) {
-  if (whenToUse.length === 0 && whenNotToUse.length === 0) return null;
+  const hasUse = whenToUse.length > 0;
+  const hasNotUse = whenNotToUse.length > 0;
+  const count = (hasUse ? 1 : 0) + (hasNotUse ? 1 : 0);
+  if (count === 0) return null;
   return (
-    <section className="comp-lib-decision-grid" data-testid="comp-lib-decision-grid">
-      <div className="comp-lib-decision-box">
-        <h4 className="comp-lib-section-label">适用场景</h4>
-        {whenToUse.length > 0 ? <ul className="comp-lib-decision-list">{whenToUse.map((item, idx) => <li key={idx}>{item}</li>)}</ul> : <span className="comp-lib-meta">暂未补充</span>}
-      </div>
-      <div className="comp-lib-decision-box">
-        <h4 className="comp-lib-section-label">不适用与避坑</h4>
-        {whenNotToUse.length > 0 ? <ul className="comp-lib-decision-list">{whenNotToUse.map((item, idx) => <li key={idx}>{item}</li>)}</ul> : <span className="comp-lib-meta">暂未补充</span>}
-      </div>
-    </section>
+    <div className="comp-lib-decision-grid" data-decision-count={count} data-testid="comp-lib-decision-grid">
+      {hasUse && (
+        <section className="side-pane-section comp-lib-decision-group">
+          <h4 className="side-pane-section-title">适用场景</h4>
+          <div className="side-pane-card">
+            <ul className="side-pane-prose-list">
+              {whenToUse.map((item, idx) => <li key={idx} className="side-pane-prose-item">{item}</li>)}
+            </ul>
+          </div>
+        </section>
+      )}
+      {hasNotUse && (
+        <section className="side-pane-section comp-lib-decision-group">
+          <h4 className="side-pane-section-title">不适用</h4>
+          <div className="side-pane-card">
+            <ul className="side-pane-prose-list">
+              {whenNotToUse.map((item, idx) => <li key={idx} className="side-pane-prose-item">{item}</li>)}
+            </ul>
+          </div>
+        </section>
+      )}
+    </div>
   );
 }
 
@@ -51,9 +67,9 @@ function ComponentDecisionSection({ whenToUse, whenNotToUse }) {
 function ComponentPropsSection({ propsList }) {
   if (propsList.length === 0) return null;
   return (
-    <section className="comp-lib-section" data-testid="comp-lib-props-section">
-      <h4 className="comp-lib-section-label">Props 参数</h4>
-      <div className="comp-lib-props-wrap">
+    <section className="side-pane-section" data-testid="comp-lib-props-section">
+      <h4 className="side-pane-section-title">Props</h4>
+      <div className="side-pane-card comp-lib-props-wrap">
         <table className="comp-lib-props-table">
           <thead><tr><th>属性</th><th>类型</th><th>默认</th><th>说明</th></tr></thead>
           <tbody>
@@ -85,9 +101,9 @@ function ComponentDocSection({ component, docState }) {
     }
   };
   return (
-    <section className="comp-lib-section" data-testid="comp-lib-doc-section">
-      <h4 className="comp-lib-section-label">用法与规范</h4>
-      <div className="comp-lib-doc-box" onErrorCapture={handleImgErrorCapture}>
+    <section className="side-pane-section" data-testid="comp-lib-doc-section">
+      <h4 className="side-pane-section-title">用法与规范</h4>
+      <div className="side-pane-card side-pane-markdown comp-lib-doc-box" onErrorCapture={handleImgErrorCapture}>
         {safeUsageNotes && <Markdown contentWidth="100%">{safeUsageNotes}</Markdown>}
         {docMatches && docState?.loading && <span className="comp-lib-meta">正在读取仓内文档…</span>}
         {docMatches && docState?.error && <Badge variant="warning" label={docState.error} />}
@@ -98,49 +114,22 @@ function ComponentDocSection({ component, docState }) {
 }
 
 /** @param {{ component: any, onCopyComponent: any }} props */
-function ComponentCopySplitButton({ component, onCopyComponent }) {
+function ComponentCopyButton({ component, onCopyComponent }) {
   const [copied, markCopied] = useTransientCopied(1600);
   if (typeof onCopyComponent !== 'function') return null;
-  const triggerCopy = async (/** @type {'summary' | 'select' | 'fix'} */ mode) => {
-    await onCopyComponent(component, mode);
+  const handleClick = async () => {
+    await onCopyComponent(component, 'summary');
     markCopied();
   };
-  const copyMenuItems = [
-    { id: 'copy-select', label: '复制设计选用指令', icon: <Glyph name="Sparkles" size={14} />, onClick: () => { void triggerCopy('select'); } },
-    { id: 'copy-fix', label: '复制走查修改指令', icon: <Glyph name="Pencil" size={14} />, onClick: () => { void triggerCopy('fix'); } },
-  ];
   return (
-    <div className="comp-lib-copy-split" data-copied={copied ? 'true' : undefined} data-testid="comp-lib-copy-split">
-      <Button
-        size="sm"
-        variant="primary"
-        className="comp-lib-copy-split-main"
-        data-testid="comp-lib-copy-summary-btn"
-        label={copied ? '已复制给 Agent' : '一键复制给 Agent'}
-        icon={<Glyph name={copied ? 'Check' : 'Copy'} size={14} />}
-        onClick={() => { void triggerCopy('summary'); }}
-      />
-      <span className="comp-lib-copy-split-sep" aria-hidden="true" />
-      <DropdownMenu
-        placement="below"
-        alignment="end"
-        presentation="popover"
-        hasChevron={false}
-        menuWidth={184}
-        items={copyMenuItems}
-        renderTrigger={props => (
-          <IconButton
-            {...props}
-            size="sm"
-            variant="primary"
-            className="comp-lib-copy-split-menu"
-            data-testid="comp-lib-copy-menu-btn"
-            label="更多复制指令"
-            icon={<Glyph name="ChevronDown" size={14} />}
-          />
-        )}
-      />
-    </div>
+    <Button
+      size="sm"
+      variant="primary"
+      data-testid="comp-lib-copy-summary-btn"
+      label={copied ? '已复制' : '复制给 Agent'}
+      icon={<Glyph name={copied ? 'Check' : 'Copy'} size={14} />}
+      onClick={() => { void handleClick(); }}
+    />
   );
 }
 
@@ -153,20 +142,20 @@ function ComponentExampleSection({ code, onCopyText }) {
     markCopied();
   };
   return (
-    <section className="comp-lib-section" data-testid="comp-lib-example-section">
-      <div className="comp-lib-section-head">
-        <h4 className="comp-lib-section-label">最小代码示例</h4>
+    <section className="side-pane-section" data-testid="comp-lib-example-section">
+      <div className="side-pane-section-head">
+        <h4 className="side-pane-section-title">代码示例</h4>
         {typeof onCopyText === 'function' && (
           <Button
             size="sm"
             variant="ghost"
-            label={copied ? '已复制代码' : '复制代码'}
+            label={copied ? '已复制' : '复制'}
             icon={<Glyph name={copied ? 'Check' : 'Copy'} size={14} />}
             onClick={() => { void handleCopy(); }}
           />
         )}
       </div>
-      <div className="comp-lib-code-wrap">
+      <div className="side-pane-card comp-lib-code-wrap">
         <CodeBlock code={code} language="tsx" width="100%" size="sm" hasCopyButton={false} />
       </div>
     </section>
@@ -174,7 +163,7 @@ function ComponentExampleSection({ code, onCopyText }) {
 }
 
 /**
- * 组件详情页：返回目录 + 分体一键复制给 Agent + 真预览 + 场景决策 + Props + 代码示例 + 仓内文档
+ * 组件详情页：返回 + 单按钮复制给 Agent + 标题外置卡片规范区块
  * @param {any} props
  */
 export function ComponentLibraryDetail({
@@ -188,12 +177,19 @@ export function ComponentLibraryDetail({
   onCopyText = null,
   onOpenReference = null,
 }) {
+  const previewState = useMemo(
+    () => (component ? resolveComponentPreviewState(component, { allowedFrameOrigins }) : null),
+    [component, allowedFrameOrigins],
+  );
   if (!component) return null;
+  const title = component.zhName || component.name || '组件';
   const categoryLabel = categories.find((/** @type {any} */ c) => c?.id === component.category)?.label || component.category || '';
   const whenToUse = Array.isArray(component.whenToUse) ? component.whenToUse : [];
   const whenNotToUse = Array.isArray(component.whenNotToUse) ? component.whenNotToUse : [];
   const propsList = Array.isArray(component.props) ? component.props : [];
   const rules = Array.isArray(component.rules) ? component.rules : [];
+  const showHeaderExternalActions = !previewState?.hasContent;
+  const rawDocUrl = component.docUrl ?? '';
 
   return (
     <div className="comp-lib-stack comp-lib-detail" data-testid="component-library-detail">
@@ -204,15 +200,27 @@ export function ComponentLibraryDetail({
             variant="ghost"
             className="comp-lib-back-btn"
             data-testid="comp-lib-back-btn"
-            label="返回目录"
+            label="返回"
             icon={<Glyph name="ArrowLeft" size={14} />}
             onClick={() => onBack?.()}
           />
-          <ComponentCopySplitButton component={component} onCopyComponent={onCopyComponent} />
+          <div className="comp-lib-detail-actions">
+            {showHeaderExternalActions && rawDocUrl && typeof onOpenReference === 'function' && (
+              <Tooltip content="打开原文档" placement="below" alignment="end" hasHoverIndication={false}>
+                <IconButton size="sm" variant="ghost" data-testid="comp-lib-open-doc-btn" label="打开原文档" icon={<Glyph name="BookOpen" size={15} />} onClick={() => onOpenReference(rawDocUrl, title)} />
+              </Tooltip>
+            )}
+            {showHeaderExternalActions && previewState?.canOpenExternalDemo && (
+              <Tooltip content="新标签页打开 Demo" placement="below" alignment="end" hasHoverIndication={false}>
+                <IconButton size="sm" variant="ghost" data-testid="comp-lib-open-demo-btn" label="新标签页打开 Demo" icon={<Glyph name="ExternalLink" size={15} />} onClick={() => openExternalDemo(previewState.previewCheck?.url || '')} />
+              </Tooltip>
+            )}
+            <ComponentCopyButton component={component} onCopyComponent={onCopyComponent} />
+          </div>
         </div>
         <div className="comp-lib-detail-titles">
           <h3 className="comp-lib-detail-name">
-            {component.zhName || component.name}
+            {title}
             {component.zhName && component.name && component.zhName !== component.name ? ` · ${component.name}` : ''}
           </h3>
           <div className="comp-lib-detail-meta">
@@ -225,9 +233,9 @@ export function ComponentLibraryDetail({
       <ComponentDemoFrame component={component} allowedFrameOrigins={allowedFrameOrigins} onOpenReference={onOpenReference} />
       <ComponentDecisionSection whenToUse={whenToUse} whenNotToUse={whenNotToUse} />
       {rules.length > 0 && (
-        <section className="comp-lib-section">
-          <h4 className="comp-lib-section-label">关键约束</h4>
-          <div className="comp-lib-decision-box">
+        <section className="side-pane-section">
+          <h4 className="side-pane-section-title">关键约束</h4>
+          <div className="side-pane-card">
             <ul className="comp-lib-rule-list">
               {rules.map((/** @type {any} */ rule, /** @type {number} */ idx) => (
                 <li key={rule?.id || idx} className="comp-lib-rule-item">

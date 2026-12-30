@@ -28,6 +28,7 @@ const WORKSPACE_CSS_IMPORTS = [
   './src/ui/miyoo-status-ring.css',
   './src/ui/motion/motion.css',
   './src/ui/primitives.css',
+  './src/ui/side-pane.css',
   './src/ui/requirement-board.css',
   './src/ui/service-login.css',
   './src/ui/slash-command-menu.css',

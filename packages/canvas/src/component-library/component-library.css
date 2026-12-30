@@ -28,42 +28,6 @@
   overflow: hidden;
 }
 
-.comp-lib-header {
-  flex: none;
-  padding: var(--spacing-lg) var(--comp-lib-pad-x) var(--spacing-sm);
-  background: var(--workspace-canvas-background);
-}
-
-.comp-lib-header-inner {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-xs);
-  inline-size: 100%;
-  max-inline-size: 1160px;
-  margin-inline: auto;
-  min-inline-size: 0;
-}
-
-.comp-lib-header-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--spacing-md);
-  min-inline-size: 0;
-}
-
-.comp-lib-title {
-  margin: 0;
-  font: var(--typography-page-title);
-  letter-spacing: -0.02em;
-  color: var(--colors-text);
-  min-inline-size: 0;
-  flex: 1 1 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 .comp-lib-meta {
   font: var(--typography-caption);
   color: var(--colors-text-tertiary);
@@ -84,7 +48,7 @@
   inline-size: 100%;
   max-inline-size: calc(1160px + 2 * var(--comp-lib-pad-x));
   margin-inline: auto;
-  padding: 0 var(--comp-lib-pad-x) var(--spacing-sm);
+  padding: var(--spacing-sm) var(--comp-lib-pad-x) 0;
 }
 
 .comp-lib-scroll {
@@ -95,7 +59,9 @@
   min-inline-size: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: var(--spacing-sm) var(--comp-lib-pad-x) calc(var(--pane-dock-height, 84px) + var(--spacing-lg));
+  padding: var(--spacing-lg) var(--comp-lib-pad-x) calc(var(--pane-dock-height, 84px) + var(--spacing-xl));
+  -webkit-mask-image: var(--review-scroll-mask);
+  mask-image: var(--review-scroll-mask);
 }
 
 .comp-lib-scroll--no-dock {
@@ -480,50 +446,16 @@
   line-height: 1.55;
 }
 
-/* 一体化分体复制按钮（Split Button） */
-.comp-lib-copy-split {
-  display: inline-flex;
+.comp-lib-detail-actions {
+  display: flex;
   align-items: center;
-  gap: 0;
+  gap: var(--spacing-xs);
   flex: none;
-  position: relative;
-}
-
-.comp-lib-copy-split-main {
-  min-inline-size: 142px;
-}
-
-.comp-lib-copy-split-sep {
-  position: relative;
-  z-index: 1;
-  flex: none;
-  inline-size: 1px;
-  block-size: 14px;
-  margin-inline: -1px 0;
-  background: color-mix(in srgb, var(--colors-on-primary) 24%, transparent);
-  pointer-events: none;
 }
 
 /* Demo 预览框 */
 .comp-lib-preview {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-sm);
   padding: var(--spacing-md);
-  background: var(--fill-hover);
-}
-
-.comp-lib-preview-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--spacing-sm);
-}
-
-.comp-lib-section-label {
-  margin: 0;
-  font: var(--typography-section-title);
-  color: var(--colors-text);
 }
 
 .comp-lib-preview-notice {
@@ -617,31 +549,16 @@
   color: var(--colors-on-primary);
 }
 
-/* 适用 / 避坑双栏 */
+/* 适用 / 不适用（默认单列，宽容器且 2 项时并排等高） */
 .comp-lib-decision-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--spacing-md);
-}
-
-.comp-lib-decision-box {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-sm);
-  padding: var(--spacing-md) var(--spacing-lg);
-  background: var(--fill-hover);
   min-inline-size: 0;
 }
 
-.comp-lib-decision-list {
-  margin: 0;
-  padding-inline-start: var(--spacing-lg);
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-xs);
-  font: var(--typography-body-sm);
-  color: var(--colors-text-secondary);
-  line-height: 1.5;
+.comp-lib-decision-group > .side-pane-card {
+  flex: 1 1 auto;
 }
 
 .comp-lib-rule-list {
@@ -667,25 +584,11 @@
   flex: 1 1 0;
 }
 
-/* 用法与 Props */
-.comp-lib-section {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-sm);
-  min-inline-size: 0;
-}
-
-.comp-lib-section-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--spacing-sm);
-}
-
+/* Props 与代码示例 */
 .comp-lib-props-wrap {
   inline-size: 100%;
+  padding: 0;
   overflow-x: auto;
-  background: var(--fill-hover);
 }
 
 .comp-lib-props-table {
@@ -737,15 +640,11 @@
 
 .comp-lib-code-wrap {
   inline-size: 100%;
-  min-inline-size: 0;
+  padding: 0;
   overflow: hidden;
 }
 
 .comp-lib-doc-box {
-  padding: var(--spacing-md) var(--spacing-lg);
-  background: var(--fill-hover);
-  color: var(--colors-text-secondary);
-  min-inline-size: 0;
   overflow-wrap: anywhere;
 }
 
@@ -1011,16 +910,21 @@
 }
 
 @container comp-lib (max-width: 520px) {
-  .comp-lib-header,
   .comp-lib-alert-bar,
   .comp-lib-scroll,
   .comp-lib-empty {
     --comp-lib-pad-x: var(--spacing-lg);
   }
 
-  .comp-lib-rec-list,
-  .comp-lib-decision-grid {
+  .comp-lib-rec-list {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container comp-lib (min-width: 640px) {
+  .comp-lib-decision-grid[data-decision-count="2"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
   }
 }
 
@@ -1063,7 +967,6 @@
 }
 
 @container comp-lib (min-width: 1280px) {
-  .comp-lib-header,
   .comp-lib-alert-bar,
   .comp-lib-scroll,
   .comp-lib-empty {
