@@ -192,7 +192,7 @@
 .canvas-free-text-body hr {
   margin: 0.75em 0;
   border: 0;
-  block-size: 1px;
+  block-size: var(--hairline-width);
   background: color-mix(in srgb, var(--colors-text) 16%, transparent);
 }
 .canvas-free-text-body :not(pre) > code {

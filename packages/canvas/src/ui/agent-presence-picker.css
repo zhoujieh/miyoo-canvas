@@ -173,7 +173,7 @@
 .agent-picker-rail-divider {
   display: block;
   inline-size: 24px;
-  block-size: 1px;
+  block-size: var(--hairline-width);
   margin-block: 8px 0;
   background: var(--edge-weak);
 }
