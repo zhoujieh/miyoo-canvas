@@ -598,6 +598,8 @@ test('[业务] #130Z 返修回归：FREE_CANVAS_PARKED 展开抑制、发送后�
               export const MiyooAvatar = props => ({ type: 'span', props }); export const AVATAR_LOOK_RADIUS_PX = 3;
               export const computeAvatarLookOffset = () => ({ x: 0, y: 0 });
               export const COMPANION_PANEL_RADIUS = 22;
+              export const useUiFontScale = () => 1;
+              export const resolveCompanionSurfaceRadius = ({ isComposer, multiline, hasContextBar, measuredHeight, fontScale = 1 } = {}) => (!isComposer || multiline || hasContextBar ? 22 : Math.max(22, Math.ceil((measuredHeight ?? Math.round(48 * fontScale)) / 2)));
               export const PinMorphSurface = props => ({ type: 'PinMorphSurface', props });
               export const renderPinMorphSurface = props => ({ type: 'div', props });
               export const useMeasuredMorphHeight = () => null;

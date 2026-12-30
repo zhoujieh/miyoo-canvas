@@ -9,6 +9,57 @@ export const CAPSULE_COLLAPSE_HYSTERESIS_RATIO = 0.78;
 export const CAPSULE_COLLAPSE_HYSTERESIS_PX = 44;
 export const COMPANION_PANEL_RADIUS = 22;
 
+/**
+ * 读取根节点当前生效的 `--ui-font-scale` 数值（SSR/非浏览器环境回退至 1）。
+ */
+export function readUiFontScale() {
+  if (typeof document === 'undefined' || typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') {
+    return 1;
+  }
+  const raw = window.getComputedStyle(document.documentElement).getPropertyValue('--ui-font-scale');
+  const parsed = parseFloat(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
+}
+
+/**
+ * 订阅根节点 `data-font-size` 切换并返回当前 `--ui-font-scale`，
+ * 保障大号/超大字号实时切换时胶囊圆角同步重算。
+ */
+export function useUiFontScale() {
+  const [fontScale, setFontScale] = useState(readUiFontScale);
+  useIsomorphicLayoutEffect(() => {
+    setFontScale(readUiFontScale());
+    if (typeof document === 'undefined' || typeof MutationObserver !== 'function') return undefined;
+    const observer = new MutationObserver(() => {
+      setFontScale(readUiFontScale());
+    });
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-font-size'] });
+    return () => observer.disconnect();
+  }, []);
+  return fontScale;
+}
+
+/**
+ * 计算单行极简输入胶囊在当前字号/实测高度下的精确半高全圆角；
+ * 多行态、展开上下文抽屉/报错或会话卡态统一回退至面板圆角（22px）。
+ * 避免向 Framer Motion 传入 9999px 造成形变过渡前 95% 无视觉变化再突跳。
+ * @param {{ isComposer?: boolean, multiline?: boolean, hasContextBar?: boolean, measuredHeight?: number | null, fontScale?: number }} [options]
+ */
+export function resolveCompanionSurfaceRadius({
+  isComposer = false,
+  multiline = false,
+  hasContextBar = false,
+  measuredHeight = null,
+  fontScale = 1,
+} = {}) {
+  if (!isComposer || multiline || hasContextBar) return COMPANION_PANEL_RADIUS;
+  const scale = Number.isFinite(fontScale) && fontScale > 0 ? fontScale : 1;
+  const height = typeof measuredHeight === 'number' && Number.isFinite(measuredHeight) && measuredHeight > 0
+    ? measuredHeight
+    : Math.round(48 * scale);
+  return Math.max(COMPANION_PANEL_RADIUS, Math.ceil(height / 2));
+}
+
 export const PIN_EXPAND_SPRING = Object.freeze({
   type: 'spring',
   stiffness: 420,

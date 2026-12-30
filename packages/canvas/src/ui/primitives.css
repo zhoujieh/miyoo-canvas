@@ -1240,6 +1240,9 @@ button.agent-avatar-button:hover {
 .companion-morph-surface {
   border-radius: var(--rounded-panel);
 }
+.companion-morph-surface[data-stage="composer"]:not([data-multiline="true"]):not(:has(.companion-capsule-drawer-wrap)):not(:has(.companion-inline-error)) {
+  border-radius: var(--rounded-full);
+}
 .companion-card-content {
   border-radius: inherit;
 }
@@ -1292,6 +1295,11 @@ button.agent-avatar-button:hover {
   border-radius: var(--rounded-lg);
 }
 .empty-canvas-chat-composer {
+  border-radius: var(--rounded-full);
+}
+.empty-canvas-chat-composer:has(.companion-capsule[data-multiline="true"]),
+.empty-canvas-chat-composer:has(.companion-capsule-drawer-wrap),
+.empty-canvas-chat-composer:has(.companion-inline-error) {
   border-radius: var(--rounded-panel);
 }
 .empty-canvas-chat-composer.ui-glass {

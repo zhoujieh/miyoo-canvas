@@ -159,6 +159,8 @@ test('[业务] 回归：CompanionEntrySurface 从头像钉切回 pill 时使用�
         build.onLoad({ filter: /.*/, namespace: 'm-comp' }, () => ({
           contents: `
             export const COMPANION_PANEL_RADIUS = 22;
+            export const useUiFontScale = () => 1;
+            export const resolveCompanionSurfaceRadius = ({ isComposer, multiline, hasContextBar, measuredHeight, fontScale = 1 } = {}) => (!isComposer || multiline || hasContextBar ? 22 : Math.max(22, Math.ceil((measuredHeight ?? Math.round(48 * fontScale)) / 2)));
             export const renderPinMorphSurface = props => {
               globalThis.__CAPTURED_PIN_REFS__.push(props.innerRef);
               return { type: 'PinMorphSurface', props };

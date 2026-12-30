@@ -541,7 +541,7 @@ test('[业务] companion-entry（#130K）：368px 舒展胶囊、展开保留极
     store,
   }));
   assert.equal(capturedSurface.props.animate.width, 368);
-  assert.equal(capturedSurface.props.animate.borderRadius, 22);
+  assert.equal(capturedSurface.props.animate.borderRadius, 24);
   assert.match(composerHtml, /data-testid="companion-pill-brand-ring"/, '展开为胶囊后持续保留极光边框');
   assert.match(composerHtml, /data-testid="companion-trigger-plus"/, '左侧触发器默认为干净 + 号');
   assert.match(composerHtml, /data-glyph="Plus"/);

@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, us
 import { createPortal } from 'react-dom';
 import { canvasAnchorStore } from '../canvas/canvas-anchor-store.mjs';
 import { canvasCameraStore } from '../canvas/canvas-camera-store.mjs';
-import { COMPANION_PANEL_RADIUS, renderPinMorphSurface, useMeasuredMorphHeight } from '../ui/companion-composer';
+import { renderPinMorphSurface, resolveCompanionSurfaceRadius, useMeasuredMorphHeight, useUiFontScale } from '../ui/companion-composer';
 import { MiYooProvider, canvasTheme } from '../ui/controls';
 import { MiyooStatusRing } from '../ui/miyoo-status-ring';
 import { AnimatePresence, MOTION_DURATION, MOTION_EASE, animateMotionValue, motion, useMotionValue, useReducedMotion } from '../ui/motion';
@@ -311,14 +311,31 @@ export function CompanionEntrySurface(/** @type {any} */ {
   }, [agents, sceneId]);
   const pinContext = useMemo(() => (!isPinPopover || !isComposer || !focusPin) ? null : buildPinCapsuleContextModel(focusPin, { activeAgents, askUserQueue: askQueue, turnsByScene, sceneId, streamingByTurn }), [isPinPopover, isComposer, focusPin, activeAgents, askQueue, turnsByScene, sceneId, streamingByTurn]);
 
+  const fontScale = useUiFontScale();
+  const hasComposerContextBar = Boolean(
+    state.styleSummary
+    || (Array.isArray(state.styleDiffs) && state.styleDiffs.length > 0)
+    || ui.selectedSkills.length > 0
+    || ui.selectedMcps.length > 0
+    || (isExpandIntent && state.anchor?.expandIntentLabel)
+    || ui.submitError,
+  );
   const morphInnerRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const pinMorphInnerRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const isSteadyComposer = isComposer && (isPinPopover ? ui.pinMorphSettled : !ui.morphing);
   const shouldMeasureMorphHeight = isVisible && !reduced && !isCommentDraft && !isSteadyComposer && !isPill;
   const measuredMorphHeight = useMeasuredMorphHeight(isPinPopover ? pinMorphInnerRef : morphInnerRef, { enabled: shouldMeasureMorphHeight, depsKey: `${isPinPopover ? state.focusPinId ?? '' : 'main'}:${stageName}:${ui.capsuleMultiline ? 'm' : 's'}` });
+  const shouldMeasureComposerRadiusHeight = isVisible && isComposer && !ui.capsuleMultiline && !hasComposerContextBar;
+  const measuredComposerRadiusHeight = useMeasuredMorphHeight(isPinPopover ? pinMorphInnerRef : morphInnerRef, { enabled: shouldMeasureComposerRadiusHeight, depsKey: `${isPinPopover ? state.focusPinId ?? '' : 'main'}:r:${fontScale}:${stageName}:${ui.capsuleMultiline ? 'm' : 's'}` });
   if (!canCollaborateAgent) return null;
 
-  const targetRadius = COMPANION_PANEL_RADIUS;
+  const targetRadius = resolveCompanionSurfaceRadius({
+    isComposer,
+    multiline: ui.capsuleMultiline,
+    hasContextBar: hasComposerContextBar,
+    measuredHeight: measuredComposerRadiusHeight ?? measuredMorphHeight,
+    fontScale,
+  });
   const isPillVisualHover = Boolean(isPill && !pillInteraction.isDragging && (state.phase === COMPANION_STATES.HOVER_ARMING || ui.pillHovered));
   const pillAvatarStatus = resolveCompanionPillAvatarStatus({ pendingAskCount, isSceneWorking, isHovering: isPillVisualHover, isDragging: pillInteraction.isDragging, voiceReady, isVoiceRecording });
   const ringStatus = resolveCompanionRingStatus({ connected, pendingAskCount, isSceneWorking, isHovering: isPillVisualHover, isDragging: pillInteraction.isDragging });

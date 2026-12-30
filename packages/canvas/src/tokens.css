@@ -254,6 +254,7 @@
   --field-height: calc(28px * var(--ui-font-scale, 1));
   --edge-label-max-width: calc(96px * var(--ui-font-scale, 1));
   --empty-state-max-height: calc(96px * var(--ui-font-scale, 1));
+  --rounded-capsule: calc(26px * var(--ui-font-scale, 1));
 }
 
 :root[data-font-size="large"] {
