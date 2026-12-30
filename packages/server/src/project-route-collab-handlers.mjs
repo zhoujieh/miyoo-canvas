@@ -7,6 +7,7 @@ import path from 'node:path';
 import { handleAgentsBotsRoute } from './agents-bots-api.mjs';
 import { handleChangesRequest } from './changes.mjs';
 import { COMPONENT_LIBRARY_ROUTE_IDS, createComponentLibraryRecommendations, handleComponentLibraryRoute } from './component-library-api.mjs';
+import { runWithComponentLibraryWriteContext } from './component-library-store.mjs';
 import { handleConnectProxyRequest } from './connect-proxy.mjs';
 import { handleServiceLoginConfigRequest } from './service-login-config.mjs';
 import { handleLayoutGuardRoute } from './layout-guard.mjs';
@@ -16,6 +17,7 @@ import { createNativeSurfaceRegistry } from './native-surfaces.mjs';
 import { normalizeOrcaSessionId } from './orca-workspace.mjs';
 import { handlePresence } from './presence.mjs';
 import { handlePreviews } from './previews.mjs';
+import { profileDirFor } from './project-location.mjs';
 import { ROUTE_PASS_THROUGH } from './project-routes-registry.mjs';
 import { handleRequirementBoardRoute } from './requirement-board-api.mjs';
 import { handleScenariosRequest, matchScenariosRoute } from './scenarios-api.mjs';
@@ -33,6 +35,39 @@ import {
 
 const surfaceServicesByRt = new WeakMap();
 const componentRecsByRt = new WeakMap();
+
+/** @param {any} rt */
+function resolveRtInternalWrite(rt) {
+  return rt?.events?.withInternalWrite ?? rt?.events?.stateEngine?.withInternalWrite ?? null;
+}
+
+/** @param {any} rt */
+function buildRtOnMutated(rt) {
+  return (/** @type {any} */ info) => {
+    if (info && typeof info === 'object' && typeof info.doc === 'string') {
+      const entry = rt.events.notifyMutation?.({
+        doc: info.doc,
+        etag: info.etag,
+        stat: info.stat ?? null,
+        patch: info.patch ?? null,
+      });
+      if (info.checkAnnotations) {
+        if (info.annotationsEtag) {
+          rt.events.notifyMutation?.({
+            doc: 'annotations',
+            etag: info.annotationsEtag,
+            stat: info.annotationsStat ?? null,
+            patch: info.patch ?? null,
+          });
+        } else {
+          void rt.events.stateEngine?.checkNow?.(['annotations'], { source: 'mutation' });
+        }
+      }
+      return entry;
+    }
+    return rt.events.notifyChangesUpdated?.(info);
+  };
+}
 
 /** @param {any} rt */
 function getOrCreateComponentRecs(rt) {
@@ -89,8 +124,9 @@ async function handleRequirementBoard(ctx) {
  */
 async function handleComponentLibrary(ctx) {
   const { request, response, meta, rt, subpath, rawSearch, origin, deps } = ctx;
+  const withInternalWrite = resolveRtInternalWrite(rt);
   /** @type {any} */
-  const result = await handleComponentLibraryRoute(request, /** @type {any} */ ({
+  const result = await runWithComponentLibraryWriteContext({ withInternalWrite }, () => handleComponentLibraryRoute(request, /** @type {any} */ ({
     subpath,
     rawSearch,
     origin,
@@ -105,7 +141,7 @@ async function handleComponentLibrary(ctx) {
     knownDirs: [meta.projectDir, deps.runtime.resolveEffectiveProfileDir(meta)].filter(Boolean),
     onUpdated: (/** @type {any} */ payload) => rt.events.emitComponentLibrary?.(payload),
     onWatchTargetsChanged: (/** @type {string[]} */ files) => rt.events.rebindComponentLibraryWatchers?.(files),
-  }));
+  })));
   if (!result) return ROUTE_PASS_THROUGH;
   return result.raw
     ? deps.http.send(response, result.status, result.body, result.headers)
@@ -204,6 +240,29 @@ async function authorizeDelegatedPresenceTarget({ tokenAgent, payload, targetId,
   return Boolean(batch && batch.agentId === targetId && normalizeOrcaSessionId(batch.executorSessionId) === callerSid);
 }
 
+/** @param {ProjectRouteContext} ctx */
+async function handleMcpFastpathRoute(ctx) {
+  const { request, response, meta, rt, origin, deps } = ctx;
+  const resolvedProfileDir = deps.runtime.resolveEffectiveProfileDir(meta)
+    ?? (meta?.projectId ? profileDirFor(meta.projectId, deps.runtime.capturedMiyooHome) : null);
+  /** @type {any} */
+  const fastpathResult = await handleMcpFastpath(request, /** @type {any} */ ({
+    origin,
+    meta,
+    rt,
+    profileDir: resolvedProfileDir,
+    miyooHomeDir: deps.runtime.capturedMiyooHome,
+    hostAdapter: deps.services.hostAdapter,
+    serverPort: deps.runtime.getServerPort?.() ?? null,
+    componentRecommendations: getOrCreateComponentRecs(rt),
+    isPublicReview: deps.network.isPublicReview,
+    readJsonBody,
+    verifyControlToken: (/** @type {any} */ token) => deps.security.validControlToken(token, deps.security.controlToken),
+    verifyAgentToken: (/** @type {any} */ token) => rt.events.agents.getByLeaseToken(token),
+  }));
+  return deps.http.json(response, fastpathResult.status, fastpathResult.body, fastpathResult.headers);
+}
+
 /**
  * 构建协作、场景与多端 Surface 路由处理器映射表（按声明式注册表 id 索引）。
  * @returns {Record<string, ProjectRouteHandler>}
@@ -297,7 +356,8 @@ export function createCollabRouteHandlers() {
         directManager: deps.services.directManager,
         serverInstanceId: deps.runtime.serverInstanceId,
         verifyPageToken: rt.verifyPageToken,
-        onMutated: rt.events.notifyChangesUpdated,
+        withInternalWrite: resolveRtInternalWrite(rt),
+        onMutated: buildRtOnMutated(rt),
         onDirectSettled: (/** @type {{ sessionId?: string }} */ { sessionId } = {}) => rt.events.sessionsBridge.clearLaunching(sessionId),
         hasActiveSseClients: () => rt.events.clientCount() > 0,
         onObserverUpdate: rt.events.emitThreadStream,
@@ -323,7 +383,7 @@ export function createCollabRouteHandlers() {
       const result = await handleConnectProxyRequest(request, {
         subpath, origin, meta, profileDir: deps.runtime.resolveEffectiveProfileDir(meta),
         miyooHomeDir: deps.runtime.capturedMiyooHome, verifyPageToken: rt.verifyPageToken,
-        loadRuntime: rt.load, onMutated: rt.events.notifyChangesUpdated,
+        loadRuntime: rt.load, withInternalWrite: resolveRtInternalWrite(rt), onMutated: buildRtOnMutated(rt),
       });
       if (!result) return ROUTE_PASS_THROUGH;
       return deps.http.json(response, result.status, result.body, result.headers);
@@ -390,20 +450,6 @@ export function createCollabRouteHandlers() {
       return ctx.deps.http.json(ctx.response, layoutGuardResult.status, layoutGuardResult.body, layoutGuardResult.headers);
     },
 
-    'mcp-fastpath': async ctx => {
-      const { request, response, meta, rt, origin, deps } = ctx;
-      /** @type {any} */
-      const fastpathResult = await handleMcpFastpath(request, /** @type {any} */ ({
-        origin,
-        meta,
-        rt,
-        profileDir: deps.runtime.resolveEffectiveProfileDir(meta),
-        isPublicReview: deps.network.isPublicReview,
-        readJsonBody,
-        verifyControlToken: (/** @type {any} */ token) => deps.security.validControlToken(token, deps.security.controlToken),
-        verifyAgentToken: (/** @type {any} */ token) => rt.events.agents.getByLeaseToken(token),
-      }));
-      return deps.http.json(response, fastpathResult.status, fastpathResult.body, fastpathResult.headers);
-    },
+    'mcp-fastpath': handleMcpFastpathRoute,
   };
 }

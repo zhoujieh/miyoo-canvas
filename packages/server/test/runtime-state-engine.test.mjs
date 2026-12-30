@@ -159,6 +159,8 @@ test('[持久化] runtime-state-engine：外部进程原子替换单文件经 fs
   });
   t.after(() => engine.dispose());
   const initial = await engine.prime();
+  // macOS FSEvents 在 libuv 后台线程异步完成挂载，留出挂载稳定窗口后再执行外部原子替换
+  await new Promise(resolve => setTimeout(resolve, 60));
 
   const layoutFile = path.join(descDir, 'layout.json');
   const tmpFile = `${layoutFile}.ext.tmp`;
@@ -170,7 +172,7 @@ test('[持久化] runtime-state-engine：外部进程原子替换单文件经 fs
 
   const observed = await Promise.race([
     nextEvent,
-    new Promise((_, reject) => setTimeout(() => reject(new Error('等待 fs.watch 外部变更超时')), 2000)),
+    new Promise((_, reject) => setTimeout(() => reject(new Error('等待 fs.watch 外部变更超时')), 5000)),
   ]);
   assert.equal(observed.doc, 'layout');
   assert.notEqual(observed.etag, initial.etags.layout);

@@ -1,11 +1,20 @@
 // @ts-check
 import { createHash } from 'node:crypto';
-import { lstat, mkdir, realpath } from 'node:fs/promises';
-import path from 'node:path';
-import { patch, read, SCHEMA_VERSION, StoreError, write } from './schema-backup.mjs';
-import { within } from './project-location.mjs';
-import { isPlainObject as isObject } from './runtime-utils.mjs';
-import { upsertLedgerDeliveryReceipt } from './sqlite-ledger.mjs';
+import { SCHEMA_VERSION } from '@miyoo/schema';
+import {
+  DEFAULT_MAX_DELIVERY_RECEIPTS,
+  getLedgerDeliveryReceipt,
+  listLedgerDeliveryReceipts,
+  markLedgerDeliveryBatchesRead,
+  upsertLedgerDeliveryReceipt,
+} from './sqlite-ledger.mjs';
+
+export { DEFAULT_MAX_DELIVERY_RECEIPTS };
+
+export const receiptStoreHooks = {
+  /** @param {{ projectDir: string, profileDir?: string | null, projectId: string, receipt: any }} _ctx */
+  async beforeSave(_ctx) {},
+};
 
 export function hashDeliveryPayload(/** @type {any} */ payload) {
   return createHash('sha256').update(JSON.stringify(payload)).digest('hex');
@@ -40,177 +49,71 @@ export function canReplayHostDelivery(receipt, {
   );
 }
 
-async function ensureSafeProfileDeliveryFile(/** @type {string} */ projectDir, /** @type {string | null | undefined} */ profileDir) {
-  if (!profileDir) return null;
-  const projectReal = await realpath(projectDir);
-  const parentDir = path.dirname(profileDir);
-  const parentStat = await lstat(parentDir).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
-  if (parentStat?.isSymbolicLink()) {
-    throw new Error('本机配置父目录禁止符号链接');
-  }
-  await mkdir(profileDir, { recursive: true, mode: 0o700 });
-  const profileStat = await lstat(profileDir);
-  if (profileStat.isSymbolicLink() || !profileStat.isDirectory()) {
-    throw new Error('本机配置目录必须是普通目录');
-  }
-  const profileReal = await realpath(profileDir);
-  if (within(projectReal, profileReal)) {
-    throw new Error('本机配置目录不得位于项目仓库内');
-  }
-  const file = path.join(profileReal, 'change-deliveries.json');
-  const fileStat = await lstat(file).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
-  if (fileStat && (fileStat.isSymbolicLink() || !fileStat.isFile())) {
-    throw new Error('宿主投递回执文件必须是普通文件');
-  }
-  return file;
-}
-
 /** @param {{ projectDir?: string, profileDir?: string | null }} [opts] */
 export async function readAllDeliveryReceipts({ projectDir = '', profileDir } = {}) {
   if (!profileDir) return {};
-  const profileStat = await lstat(profileDir).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
-  if (!profileStat) return {};
-  if (profileStat.isSymbolicLink() || !profileStat.isDirectory()) {
-    throw new Error('本机配置目录必须是普通目录');
-  }
-  const projectReal = await realpath(projectDir);
-  const profileReal = await realpath(profileDir);
-  if (within(projectReal, profileReal)) {
-    throw new Error('本机配置目录不得位于项目仓库内');
-  }
-  const file = path.join(profileReal, 'change-deliveries.json');
-  const fileStat = await lstat(file).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
-  if (!fileStat) return {};
-  if (fileStat.isSymbolicLink() || !fileStat.isFile()) {
-    throw new Error('宿主投递回执文件必须是普通文件');
-  }
-  const { data } = await read(file);
-  return isObject(data?.deliveries) ? data.deliveries : {};
+  return listLedgerDeliveryReceipts({ projectDir: projectDir || null, profileDir });
 }
 
 /** @param {{ projectDir: string, profileDir?: string | null, batchId: string }} opts */
 export async function readDeliveryReceipt({ projectDir, profileDir, batchId }) {
-  const file = await ensureSafeProfileDeliveryFile(projectDir, profileDir);
-  if (!file) return null;
-  try {
-    const { data } = await read(file);
-    return isObject(data?.deliveries) ? (data.deliveries[batchId] ?? null) : null;
-  } catch (error) {
-    if (/** @type {NodeJS.ErrnoException} */ (error)?.code === 'ENOENT') return null;
-    throw error;
-  }
+  if (!profileDir) return null;
+  return getLedgerDeliveryReceipt({ projectDir: projectDir || null, profileDir, batchId });
 }
 
-/** @param {{ projectDir: string, profileDir?: string | null, projectId: string, receipt: any }} opts */
-export async function saveDeliveryReceipt({ projectDir, profileDir, projectId, receipt }) {
-  const file = await ensureSafeProfileDeliveryFile(projectDir, profileDir);
-  if (!file) return null;
-  const mutate = (/** @type {any} */ doc) => {
-    if (doc.projectId && doc.projectId !== projectId) {
-      throw new Error('投递回执文件的 projectId 与当前项目不一致');
-    }
-    doc.projectId = projectId;
-    doc.deliveries ??= {};
-    if (['sending', 'notified'].includes(receipt.state) && ['acked', 'done', 'superseded'].includes(doc.deliveries[receipt.batchId]?.state)) return;
-    doc.deliveries[receipt.batchId] = receipt;
+/** @param {{ projectDir: string, profileDir?: string | null, projectId: string, receipt: any, maxReceipts?: number }} opts */
+export async function saveDeliveryReceipt({
+  projectDir,
+  profileDir,
+  projectId,
+  receipt,
+  maxReceipts = DEFAULT_MAX_DELIVERY_RECEIPTS,
+}) {
+  if (!profileDir) return null;
+  await receiptStoreHooks.beforeSave({ projectDir, profileDir, projectId, receipt });
+  const committed = upsertLedgerDeliveryReceipt({
+    projectDir: projectDir || null,
+    profileDir,
+    projectId,
+    receipt,
+    maxReceipts,
+  });
+  if (!committed) return null;
+  return {
+    data: {
+      schema: SCHEMA_VERSION,
+      projectId,
+      deliveries: { [committed.batchId]: committed },
+    },
+    receipt: committed,
   };
-  for (let attempt = 0; attempt < 8; attempt++) {
-    /** @type {any} */
-    let existing = null;
-    try {
-      existing = await read(file);
-    } catch (error) {
-      if (/** @type {NodeJS.ErrnoException} */ (error)?.code !== 'ENOENT') throw error;
-    }
-    try {
-      const saved = !existing
-        ? await write(file, { schema: SCHEMA_VERSION, projectId, deliveries: { [receipt.batchId]: receipt } }, { expectedEtag: null })
-        : await patch(file, mutate, { expectedEtag: existing.etag });
-      const committed = saved?.data?.deliveries?.[receipt.batchId] ?? receipt;
-      try { upsertLedgerDeliveryReceipt(/** @type {any} */ ({ projectDir, profileDir, projectId, receipt: committed })); } catch { /* SQLite 镜像写入异常不影响主流程 */ }
-      return saved;
-    } catch (error) {
-      if (error instanceof StoreError && error.code === 'ETAG_CONFLICT' && attempt < 7) continue;
-      throw error;
-    }
-  }
-  throw new Error('保存宿主投递回执冲突重试耗尽');
 }
 
-/** @param {{ projectDir: string, profileDir?: string | null, projectId: string, batches?: any[], readAt?: string }} opts */
+/** @param {{ projectDir: string, profileDir?: string | null, projectId: string, batches?: any[], readAt?: string, maxReceipts?: number }} opts */
 export async function markDeliveryBatchesRead({
   projectDir,
   profileDir,
   projectId,
   batches = [],
   readAt = new Date().toISOString(),
+  maxReceipts = DEFAULT_MAX_DELIVERY_RECEIPTS,
 }) {
   const targetBatches = (batches ?? []).filter(batch => batch && typeof batch.batchId === 'string' && batch.batchId);
   if (!profileDir || !targetBatches.length) return null;
-  const file = await ensureSafeProfileDeliveryFile(projectDir, profileDir);
-  if (!file) return null;
-
-  const applyReadAt = (/** @type {any} */ doc) => {
-    if (doc.projectId && doc.projectId !== projectId) {
-      throw new Error('投递回执文件的 projectId 与当前项目不一致');
-    }
-    doc.projectId = projectId;
-    doc.deliveries ??= {};
-    let changed = false;
-    for (const batch of targetBatches) {
-      const existing = doc.deliveries[batch.batchId];
-      if (existing) {
-        if (!existing.readAt) {
-          doc.deliveries[batch.batchId] = { ...existing, readAt };
-          changed = true;
-        }
-      } else {
-        doc.deliveries[batch.batchId] = {
-          batchId: batch.batchId,
-          agentId: batch.agentId ?? null,
-          state: 'notified',
-          readAt,
-          createdAt: batch.frozenAt ?? readAt,
-          updatedAt: readAt,
-        };
-        changed = true;
-      }
-    }
-    return changed;
+  const updated = markLedgerDeliveryBatchesRead({
+    projectDir: projectDir || null,
+    profileDir,
+    projectId,
+    batches: targetBatches,
+    readAt,
+    maxReceipts,
+  });
+  const deliveries = Object.fromEntries(updated.map(item => [item.batchId, item]));
+  return {
+    data: {
+      schema: SCHEMA_VERSION,
+      projectId,
+      deliveries,
+    },
   };
-
-  for (let attempt = 0; attempt < 8; attempt++) {
-    /** @type {any} */
-    let existing = null;
-    try {
-      existing = await read(file);
-    } catch (error) {
-      if (/** @type {NodeJS.ErrnoException} */ (error)?.code !== 'ENOENT') throw error;
-    }
-    try {
-      let saved;
-      if (!existing) {
-        const fresh = { schema: SCHEMA_VERSION, projectId, deliveries: {} };
-        applyReadAt(fresh);
-        saved = await write(file, fresh, { expectedEtag: null });
-      } else {
-        const needsWrite = targetBatches.some(batch => !existing.data?.deliveries?.[batch.batchId]?.readAt);
-        if (!needsWrite) return existing;
-        saved = await patch(file, doc => {
-          applyReadAt(doc);
-        }, { expectedEtag: existing.etag });
-      }
-      for (const batch of targetBatches) {
-        const rec = saved?.data?.deliveries?.[batch.batchId];
-        if (rec) {
-          try { upsertLedgerDeliveryReceipt(/** @type {any} */ ({ projectDir, profileDir, projectId, receipt: rec })); } catch { /* ignore */ }
-        }
-      }
-      return saved;
-    } catch (error) {
-      if (error instanceof StoreError && error.code === 'ETAG_CONFLICT' && attempt < 7) continue;
-      throw error;
-    }
-  }
-  throw new Error('标记批次已读时间戳冲突重试耗尽');
 }

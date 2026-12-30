@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
+import { readAllDeliveryReceipts } from '../../server/src/host-wakeup-receipts.mjs';
 import { projectIdFor } from '../../server/src/project-location.mjs';
 import { start } from '../../server/src/server.mjs';
 import { cleanMcpEnv, httpJson, launchMcp } from './helpers/mcp-changes-harness.mjs';
@@ -290,9 +291,9 @@ test('[隔离] 隔离端到端验收：项目隔离、未送出草稿拒读、�
   assert.equal(afterRestart.json.summary.verified, 2);
   assert.equal(afterRestart.json.data.batches.length, 2);
 
-  const persistedDeliveries = JSON.parse(await readFile(path.join(profileDirA, 'change-deliveries.json'), 'utf8'));
-  assert.equal(persistedDeliveries.deliveries[batch1Id].requestId, 'req-1');
-  assert.equal(persistedDeliveries.deliveries[batch2Id].requestId, 'req-2');
+  const persistedDeliveries = await readAllDeliveryReceipts({ projectDir: projectA, profileDir: profileDirA });
+  assert.equal(persistedDeliveries[batch1Id].requestId, 'req-1');
+  assert.equal(persistedDeliveries[batch2Id].requestId, 'req-2');
 });
 
 test('[隔离] 双真实运行服务与双真实 stdio MCP 进程隔离、M1 可信会话校验、Low-2 --profile 支持、unconfirmed->supersede->renotify 与重启恢复', { timeout: 25000 }, async t => {

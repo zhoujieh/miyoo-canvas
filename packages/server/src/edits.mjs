@@ -5,6 +5,7 @@ import { formatErrorMessage } from '@miyoo/schema/errors'; import { validateSafe
 import { patch, read, SCHEMA_VERSION, StoreError, write } from './schema-backup.mjs';
 import { loadProject } from './project.mjs';
 import { markAnnotationRemovedInChanges, syncAnnotationStatusEdit, unmarkAnnotationRemovedInChanges } from './changes.mjs';
+import { acquireProjectDocsLock } from './mutation-coordinator.mjs';
 import { applyAddLink, applyAddScene, mergeSceneData } from './edits-expand.mjs';
 import { applyGroupOp, GROUP_OPS, resolveDefaultsTarget } from './edits-groups.mjs';
 import {
@@ -628,20 +629,9 @@ async function latest(/** @type {string} */ file) {
 export async function editDocument(
   request,
   {
-    projectDir,
-    profileDir,
-    descDir,
-    name,
-    origin,
-    media,
-    verifyPageToken = null,
-    requirePageToken = false,
-    publicActor = null,
-    skipChangesSync = false,
-    withInternalWrite = null,
-    events = null,
-    maxAnnotationItems = DEFAULT_MAX_ANNOTATION_ITEMS,
-    maxAnnotationBytes = DEFAULT_MAX_ANNOTATION_BYTES,
+    projectDir, profileDir, descDir, name, origin, media, verifyPageToken = null, requirePageToken = false,
+    publicActor = null, skipChangesSync = false, withInternalWrite = null, events = null,
+    maxAnnotationItems = DEFAULT_MAX_ANNOTATION_ITEMS, maxAnnotationBytes = DEFAULT_MAX_ANNOTATION_BYTES,
   },
 ) {
   let file;
@@ -689,16 +679,18 @@ export async function editDocument(
       } else {
         result = await patch(file, mutate, { expectedEtag });
       }
+      let finalStat = result.stat ?? null;
       if (name === 'annotations' && ['delete', 'deleteReply'].includes(body.op)) {
-        // 延迟媒体 GC：删评论/删回复时不立即删除刚脱引的媒体文件（供 ⌘Z 撤销后完整回放），仅清理 24h TTL 过期孤儿与临时文件。
+        // 延迟媒体 GC：删评论/删回复时不立即删除刚脱引的媒体文件（供 ⌘Z 撤销后完整回放），仅清理 24h TTL 过期孤儿与临时文件
         try {
           let etag = result.etag;
           for (;;) {
             try {
-              await patch(file, async current => {
+              const gcRes = await patch(file, async current => {
                 await safeTarget(descDir, name);
                 await media.collect(current, previous, { deferRemoved: true });
               }, { expectedEtag: etag });
+              if (gcRes.etag === result.etag && gcRes.stat) finalStat = gcRes.stat;
               break;
             } catch (error) {
               const e = /** @type {any} */ (error);
@@ -720,14 +712,20 @@ export async function editDocument(
         ? /** @type {any} */ (previous)?.items?.find((/** @type {any} */ entry) => entry?.id === body.id) ?? null
         : null;
       const statusEdit = !skipChangesSync && name === 'annotations' && body.op === 'update' && ['open', 'resolved'].includes(body.changes.status);
+      const changesMetaHolder = /** @type {{ current: { etag: string | null, stat: any } | null }} */ ({ current: null });
       const changesMutated = statusEdit && await syncAnnotationStatusEdit(projectDir, {
         id: body.id, status: body.changes.status, etag: result.etag,
         previousStatus: /** @type {any} */ (previous)?.items?.find((/** @type {any} */ item) => item.id === body.id)?.status,
+        withInternalWrite: internalWrite,
+        onChangesSaved: (/** @type {any} */ meta) => { changesMetaHolder.current = meta; },
       });
       return {
         status: 200,
         body: { data: result.data, etag: result.etag, diagnostics },
+        stat: finalStat,
         changesMutated,
+        changesEtag: changesMetaHolder.current?.etag ?? null,
+        changesStat: changesMetaHolder.current?.stat ?? null,
         targets,
         deletedNote,
         appliedPatch: body,
@@ -737,31 +735,32 @@ export async function editDocument(
     const finalize = (/** @type {any} */ res) => (publicActor && res?.body
       ? { ...res, body: sanitizePublicEditResponseBody(res.body, { knownDirs: knownPublicDirs }) }
       : res);
-    const runSave = () => (name === 'annotations' ? media.transaction(save) : save());
-    const saved = await (typeof internalWrite === 'function'
-      ? internalWrite(name === 'annotations' && !skipChangesSync ? [name, 'changes'] : [name], runSave)
-      : runSave());
-    if (!skipChangesSync && saved.status === 200 && name === 'annotations' && body.op === 'delete') {
-      const removal = await markAnnotationRemovedInChanges(/** @type {any} */ ({
-        projectDir,
-        annotationId: body.id,
-        noteText: saved.deletedNote?.text,
-      })).catch(error => {
-        logEditsError('markAnnotationRemovedInChanges', error);
-        return { changed: false };
-      });
-      if (removal.changed) saved.changesMutated = true;
-    }
-    if (!skipChangesSync && saved.status === 200 && name === 'annotations' && body.op === 'restore' && body.item?.id) {
-      const restored = await unmarkAnnotationRemovedInChanges(/** @type {any} */ ({
-        projectDir,
-        annotationId: body.item.id,
-      })).catch(error => {
-        logEditsError('unmarkAnnotationRemovedInChanges', error);
-        return { changed: false };
-      });
-      if (restored.changed) saved.changesMutated = true;
-    }
+    const targetDocs = name === 'annotations' && !skipChangesSync ? ['annotations', 'changes'] : [name];
+    const runSaveAndSync = async () => {
+      const saved = await (name === 'annotations' ? media.transaction(save) : save());
+      if (!skipChangesSync && saved.status === 200 && name === 'annotations' && body.op === 'delete') {
+        const removal = await markAnnotationRemovedInChanges(/** @type {any} */ ({
+          projectDir, annotationId: body.id, noteText: saved.deletedNote?.text, withInternalWrite: internalWrite,
+        })).catch(error => {
+          logEditsError('markAnnotationRemovedInChanges', error);
+          return { changed: false, etag: null, stat: null };
+        });
+        if (removal.changed) { saved.changesMutated = true; saved.changesEtag = removal.etag; saved.changesStat = removal.stat; }
+      }
+      if (!skipChangesSync && saved.status === 200 && name === 'annotations' && body.op === 'restore' && body.item?.id) {
+        const restored = await unmarkAnnotationRemovedInChanges(/** @type {any} */ ({
+          projectDir, annotationId: body.item.id, withInternalWrite: internalWrite,
+        })).catch(error => {
+          logEditsError('unmarkAnnotationRemovedInChanges', error);
+          return { changed: false, etag: null, stat: null };
+        });
+        if (restored.changed) { saved.changesMutated = true; saved.changesEtag = restored.etag; saved.changesStat = restored.stat; }
+      }
+      return saved;
+    };
+    const saved = await acquireProjectDocsLock(projectDir, targetDocs, () => (
+      typeof internalWrite === 'function' ? internalWrite(targetDocs, runSaveAndSync) : runSaveAndSync()
+    ));
     return finalize(saved);
   } catch (error) {
     const knownPublicDirs = [projectDir, profileDir].filter(/** @type {(v: string | null | undefined) => v is string} */ (v => Boolean(v)));

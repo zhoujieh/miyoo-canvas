@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
+import { readAllDeliveryReceipts, readDeliveryReceipt, receiptStoreHooks } from '../../server/src/host-wakeup-receipts.mjs';
 import { projectIdFor } from '../../server/src/project-location.mjs';
 import { start } from '../../server/src/server.mjs';
 import { cleanMcpEnv, httpJson, launchMcp, ownerFixture } from './helpers/mcp-changes-harness.mjs';
@@ -184,17 +185,17 @@ for (const retry of [false, true]) {
       events.push('预检失败，确认未发送');
     }
 
-    // 只暂停本项目第一次回执账本加锁，原文件操作照常执行。来源由真实 HTTP 接口修改。
+    // 只暂停本项目第一次回执账本写入前，原文件操作照常执行，来源由真实 HTTP 接口修改
     const waiting = Promise.withResolvers();
     const resume = Promise.withResolvers();
-    const { link, rename } = fs;
-    const ledgerLock = path.join(profile, 'change-deliveries.json.lock');
-    t.mock.method(fs, 'link', async (from, to) => {
-      if (to === ledgerLock) {
+    const { rename } = fs;
+    let pausedFirstReceipt = false;
+    t.mock.method(receiptStoreHooks, 'beforeSave', async ({ profileDir: targetProfile, receipt }) => {
+      if (!pausedFirstReceipt && targetProfile === profile && receipt?.state === 'sending') {
+        pausedFirstReceipt = true;
         waiting.resolve();
         await resume.promise;
       }
-      return link(from, to);
     });
     t.mock.method(fs, 'rename', async (from, to) => {
       await rename(from, to);
@@ -256,21 +257,16 @@ for (const retry of [false, true]) {
       await rename(from, to);
       if (to === source) events.push('annotations.json 已原子替换');
     });
-    t.mock.method(fs, 'link', async (from, to) => {
-      try {
-        await link(from, to);
-        if (competing && to === source + '.lock') attempted.resolve('acquired');
-      } catch (error) {
-        if (competing && to === source + '.lock') attempted.resolve(error.code);
-        throw error;
-      }
-    });
     syncBuiltinESMExports();
     const next = notify();
     try {
       await Promise.race([committing.promise, next.then(() => assert.fail('未到达发送提交点'))]);
       const editing = update('pending');
-      assert.equal(await Promise.race([attempted.promise, editing.then(() => '提前返回')]), 'EEXIST');
+      assert.equal(await Promise.race([
+        editing.then(() => '提前返回'),
+        new Promise(resolve => setTimeout(() => resolve('blocked'), 35)),
+      ]), 'blocked');
+      attempted.resolve();
       await started.promise;
       await editing;
       assert.deepEqual(events, ['hostAdapter.send 开始', 'annotations.json 已原子替换', 'pending PATCH 返回 200']);
@@ -428,15 +424,14 @@ for (const scenario of ['同端口失败后处理评论', '异端口启动后再
     const notify = origin => httpJson(origin + '/' + app.slug, '/api/changes/notify', { method: 'POST', body: { projectId } });
     // 同步点只暂停 A 的账本写入，B 独立运行，不改磁盘状态。
     if (!sending) {
-      const { link } = fs;
-      t.mock.method(fs, 'link', async (from, to) => {
-        if (to === path.join(profile, 'change-deliveries.json.lock')) {
+      let pausedOwnerReceipt = false;
+      t.mock.method(receiptStoreHooks, 'beforeSave', async ({ profileDir: targetProfile, receipt }) => {
+        if (!pausedOwnerReceipt && targetProfile === profile && receipt?.state === 'sending') {
+          pausedOwnerReceipt = true;
           waiting.resolve();
           await resume.promise;
         }
-        return link(from, to);
       });
-      syncBuiltinESMExports();
     }
     const request = notify(app.origin);
     let before, after, competitor, newBatch, peerCalls = [];
@@ -530,8 +525,8 @@ for (const scenario of ['同端口失败后处理评论', '异端口启动后再
       assert.equal(status, 'superseded');
       assert.equal(item.activeBatchId, newBatch);
       assert.equal(item.status, 'acked');
-      const ledger = JSON.parse(await readFile(path.join(profile, 'change-deliveries.json'), 'utf8'));
-      assert.equal(ledger.deliveries[batchId].state, 'acked', '迟到的宿主结果不能重写原批接单回执');
+      const ledger = await readAllDeliveryReceipts({ projectDir: project, profileDir: profile });
+      assert.equal(ledger[batchId].state, 'acked', '迟到的宿主结果不能重写原批接单回执');
       const stale = await mcp.tool('miyoo_report_changes', {
         batchId, results: [{ id: item.id, revision: before.items[0].revision, summary: '过期结果' }],
       }, { fail: true });
@@ -617,8 +612,7 @@ for (const outcome of ['acked', 'done', 'superseded']) {
     const first = await post('notify', { projectId });
     assert.equal(first.status, 202);
     const { batchId } = first.json;
-    const ledger = path.join(profile, 'change-deliveries.json');
-    const receipt = async () => JSON.parse(await readFile(ledger, 'utf8')).deliveries[batchId];
+    const receipt = async () => readDeliveryReceipt({ projectDir: project, profileDir: profile, batchId });
     const original = await receipt();
     assert.equal(original.state, 'unconfirmed');
     assert.equal(original.requestId, 'req-early-ack');
@@ -627,17 +621,14 @@ for (const outcome of ['acked', 'done', 'superseded']) {
     const [{ id, revision }] = frozen;
     const pause = Promise.withResolvers();
     const resume = Promise.withResolvers();
-    const { link } = fs;
     let paused = false;
-    t.mock.method(fs, 'link', async (from, to) => {
-      if (!paused && to === ledger + '.lock') {
+    t.mock.method(receiptStoreHooks, 'beforeSave', async ({ profileDir: targetProfile, receipt: nextRec }) => {
+      if (!paused && targetProfile === profile && nextRec?.batchId === batchId && nextRec?.state === 'sending') {
         paused = true;
         pause.resolve();
         await resume.promise;
       }
-      return link(from, to);
     });
-    syncBuiltinESMExports();
     const retry = post('retry', { batchId });
     let confirmed, before, newId;
     try {

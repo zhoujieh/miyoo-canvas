@@ -12,7 +12,6 @@
     ".": "./src/server.mjs",
     "./agent-sessions": "./src/agent-sessions.mjs",
     "./changes": "./src/changes.mjs",
-    "./component-library-api": "./src/component-library-api.mjs",
     "./component-library-store": "./src/component-library-store.mjs",
     "./control": "./src/control.mjs",
     "./identities": "./src/identities.mjs",
@@ -24,7 +23,6 @@
     "./project-location": "./src/project-location.mjs",
     "./requirement-board-api": "./src/requirement-board-api.mjs",
     "./runtime-utils": "./src/runtime-utils.mjs",
-    "./schema-backup": "./src/schema-backup.mjs",
     "./surface-capture": "./src/surface-capture.mjs",
     "./surface-doctor": "./src/surface-doctor.mjs",
     "./version": "./src/version.mjs"

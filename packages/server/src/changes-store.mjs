@@ -1,25 +1,36 @@
 // @ts-check
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { formatErrorMessage } from '@miyoo/schema/errors';
 import { applyDraftOperation } from './changes-drafts.mjs';
 import { buildFrozenSnapshotItem } from './changes-prompt.mjs';
-import {
-  BATCH_STATUS,
-  CHANGE_STATUS,
-  commentItemKey,
-  syncCommentResolutions,
-} from './changes-sync.mjs';
-import {
-  FORBIDDEN_HOST_REQUEST_KEYS,
-  readAllDeliveryReceipts,
-  resolveHostAdapter,
-} from './host-wakeup.mjs';
-import { mutateProjectDocument, runPureDocumentMutation } from './mutation-coordinator.mjs';
+import { BATCH_STATUS, CHANGE_STATUS, commentItemKey, syncCommentResolutions } from './changes-sync.mjs';
+import { FORBIDDEN_HOST_REQUEST_KEYS, readAllDeliveryReceipts, resolveHostAdapter } from './host-wakeup.mjs';
+import { acquireProjectDocsLock, mutateProjectDocument, runPureDocumentMutation } from './mutation-coordinator.mjs';
 import { projectIdFor, within } from './project-location.mjs';
 import { redactHeadersAndSecrets } from './public-proxy-policy.mjs';
 import { isPlainObject as isObject } from './runtime-utils.mjs';
 import { patch, read, SCHEMA_VERSION, StoreError, validateDocument, write } from './schema-backup.mjs';
+
+/** @type {AsyncLocalStorage<{ withInternalWrite?: any, onMutated?: any, projectDir?: string | null, recordedStats: Map<string, any> }>} */
+const changesWriteAls = new AsyncLocalStorage();
+
+export function getChangesWriteContext() {
+  return changesWriteAls.getStore() ?? null;
+}
+
+/** @template T @param {{ withInternalWrite?: any, onMutated?: any, projectDir?: string | null }} ctx @param {() => Promise<T>} fn */
+export function runWithChangesWriteContext(ctx, fn) {
+  const prev = changesWriteAls.getStore();
+  const store = {
+    withInternalWrite: ctx?.withInternalWrite ?? prev?.withInternalWrite ?? null,
+    onMutated: ctx?.onMutated ?? prev?.onMutated ?? null,
+    projectDir: ctx?.projectDir ?? prev?.projectDir ?? null,
+    recordedStats: prev?.recordedStats ?? new Map(),
+  };
+  return changesWriteAls.run(store, fn);
+}
 
 function logChangesStoreError(/** @type {string} */ scope, /** @type {unknown} */ error) {
   console.warn(`[miyoo-changes-store] ${scope}: ${redactHeadersAndSecrets(formatErrorMessage(error))}`);
@@ -198,13 +209,7 @@ export async function readOptionalDoc(file) {
 }
 
 export function emptyChangesDoc(/** @type {string} */ projectId) {
-  return {
-    schema: SCHEMA_VERSION,
-    projectId,
-    selectedItemId: null,
-    items: [],
-    batches: [],
-  };
+  return { schema: SCHEMA_VERSION, projectId, selectedItemId: null, items: [], batches: [] };
 }
 
 export function sanitizeAttachmentSummary(/** @type {any} */ att) {
@@ -229,96 +234,111 @@ function assertValidChangesSchema(/** @type {any} */ doc) {
   }
 }
 
-/** @param {{ changesFile: string, projectId: string, expectedEtag: string | null, mutator: (doc: any) => any }} opts */
-export async function saveChangesWithEtag({ changesFile, projectId, expectedEtag, mutator }) {
-  if (expectedEtag === null) {
-    const existing = await readOptionalDoc(changesFile);
-    if (existing) {
-      throw new StoreError('ETAG_CONFLICT', '修改单文件已存在', { currentEtag: existing.etag });
+/** @param {{ changesFile: string, projectId: string, expectedEtag: string | null, mutator: (doc: any) => any, withInternalWrite?: any }} opts */
+export async function saveChangesWithEtag({ changesFile, projectId, expectedEtag, mutator, withInternalWrite = null }) {
+  const ctx = getChangesWriteContext();
+  const internalWrite = withInternalWrite ?? ctx?.withInternalWrite ?? null;
+  const projectKey = ctx?.projectDir ?? path.dirname(path.dirname(changesFile));
+  const exec = async () => {
+    if (expectedEtag === null) {
+      const existing = await readOptionalDoc(changesFile);
+      if (existing) throw new StoreError('ETAG_CONFLICT', '修改单文件已存在', { currentEtag: existing.etag });
+      const base = emptyChangesDoc(projectId);
+      const next = (await mutator(base)) ?? base;
+      assertValidChangesSchema(next);
+      return write(changesFile, next, { expectedEtag: null });
     }
-    const base = emptyChangesDoc(projectId);
-    const next = (await mutator(base)) ?? base;
-    assertValidChangesSchema(next);
-    return write(changesFile, next, { expectedEtag: null });
-  }
-  return patch(changesFile, async current => {
-    if (current.projectId && current.projectId !== projectId) {
-      reject(403, 'PROJECT_MISMATCH', 'changes.json 的 projectId 与当前项目不一致');
-    }
-    const next = (await mutator(current)) ?? current;
-    assertValidChangesSchema(next);
-    return next;
-  }, { expectedEtag });
+    return patch(changesFile, async current => {
+      if (current.projectId && current.projectId !== projectId) reject(403, 'PROJECT_MISMATCH', 'changes.json 的 projectId 与当前项目不一致');
+      const next = (await mutator(current)) ?? current;
+      assertValidChangesSchema(next);
+      return next;
+    }, { expectedEtag });
+  };
+  const saved = await acquireProjectDocsLock(projectKey, ['changes'], () => (
+    typeof internalWrite === 'function' ? internalWrite(['changes'], exec) : exec()
+  ));
+  if (saved?.etag && saved?.stat) ctx?.recordedStats?.set(saved.etag, saved.stat);
+  return saved;
 }
 
 /** @param {{ changesFile: string, projectId: string, withInternalWrite?: any, mutator: (doc: any, ctx?: any) => any, maxAttempts?: number }} opts */
-export async function mutateAtomicChanges({
-  changesFile,
-  projectId,
-  withInternalWrite = null,
-  mutator,
-  maxAttempts = 12,
-}) {
-  return mutateProjectDocument({
+export async function mutateAtomicChanges({ changesFile, projectId, withInternalWrite = null, mutator, maxAttempts = 12 }) {
+  const ctx = getChangesWriteContext();
+  const outcome = await mutateProjectDocument({
     filePath: changesFile,
+    projectKey: ctx?.projectDir ?? path.dirname(path.dirname(changesFile)),
     docs: ['changes'],
-    withInternalWrite,
+    withInternalWrite: withInternalWrite ?? ctx?.withInternalWrite ?? null,
     createInitialDoc: () => emptyChangesDoc(projectId),
     validateDoc: next => {
-      if (next?.projectId && next.projectId !== projectId) {
-        reject(403, 'PROJECT_MISMATCH', 'changes.json 的 projectId 与当前项目不一致');
-      }
+      if (next?.projectId && next.projectId !== projectId) reject(403, 'PROJECT_MISMATCH', 'changes.json 的 projectId 与当前项目不一致');
       assertValidChangesSchema(next);
     },
-    mutator: async (current, ctx) => {
-      if (current?.projectId && current.projectId !== projectId) {
-        reject(403, 'PROJECT_MISMATCH', 'changes.json 的 projectId 与当前项目不一致');
-      }
-      return mutator(current, ctx);
+    mutator: async (current, mCtx) => {
+      if (current?.projectId && current.projectId !== projectId) reject(403, 'PROJECT_MISMATCH', 'changes.json 的 projectId 与当前项目不一致');
+      return mutator(current, mCtx);
     },
     maxAttempts,
   });
+  if (outcome?.etag && outcome?.stat) ctx?.recordedStats?.set(outcome.etag, outcome.stat);
+  return outcome;
 }
 
 /** @param {{ changesFile: string, projectId: string, mutator: (doc: any) => any, withInternalWrite?: any }} opts */
 export async function retryAtomicChanges({ changesFile, projectId, mutator, withInternalWrite = null }) {
+  const ctx = getChangesWriteContext();
+  const effectiveInternalWrite = withInternalWrite ?? ctx?.withInternalWrite ?? null;
   const result = await runPureDocumentMutation({
-    withInternalWrite,
+    projectKey: ctx?.projectDir ?? path.dirname(path.dirname(changesFile)),
+    withInternalWrite: effectiveInternalWrite,
     docs: ['changes'],
     maxAttempts: 12,
     runAttempt: async () => {
       const existing = await readOptionalDoc(changesFile);
       const etag = existing ? existing.etag : null;
-      const saved = await saveChangesWithEtag({ changesFile, projectId, expectedEtag: etag, mutator });
-      return { persisted: true, doc: saved.data, etag: saved.etag, decision: null };
+      const saved = await saveChangesWithEtag({ changesFile, projectId, expectedEtag: etag, mutator, withInternalWrite: null });
+      return { persisted: true, doc: saved.data, etag: saved.etag, stat: saved.stat ?? null, decision: null };
     },
   });
-  return { data: result.doc, etag: result.etag };
+  if (result?.etag && result?.stat) ctx?.recordedStats?.set(result.etag, result.stat);
+  return { data: result.doc, etag: result.etag, stat: result.stat ?? null };
 }
 
-/** @param {string} file @param {(annotations: any, etag: string | null) => any} action */
-export async function withLockedAnnotations(file, action) {
-  for (let attempt = 0; ; attempt++) {
-    const source = await readOptionalDoc(file);
-    if (!source) throw new StoreError('FILE_MISSING', '标注文件不存在');
-    let entered = false;
-    try {
-      await patch(file, async annotations => {
-        entered = true;
-        await action(annotations, source.etag);
-      }, { expectedEtag: source.etag });
-      return;
-    } catch (error) {
-      if (entered || /** @type {NodeJS.ErrnoException} */ (error)?.code !== 'ETAG_CONFLICT' || attempt >= 11) throw error;
-    }
-  }
+/** @param {string} file @param {(annotations: any, etag: string | null) => any} action @param {{ withInternalWrite?: any }} [opts] */
+export async function withLockedAnnotations(file, action, { withInternalWrite = null } = {}) {
+  const ctx = getChangesWriteContext();
+  const internalWrite = withInternalWrite ?? ctx?.withInternalWrite ?? null;
+  const projectKey = ctx?.projectDir ?? path.dirname(path.dirname(file));
+  return acquireProjectDocsLock(projectKey, ['annotations'], async () => {
+    const loop = async () => {
+      for (let attempt = 0; ; attempt++) {
+        const source = await readOptionalDoc(file);
+        if (!source) throw new StoreError('FILE_MISSING', '标注文件不存在');
+        let entered = false;
+        try {
+          const saved = await patch(file, async annotations => {
+            entered = true;
+            await action(annotations, source.etag);
+          }, { expectedEtag: source.etag });
+          if (saved?.etag) ctx?.recordedStats?.set('__last_annotations__', { etag: saved.etag, stat: saved.stat ?? null });
+          return saved;
+        } catch (error) {
+          if (entered || /** @type {NodeJS.ErrnoException} */ (error)?.code !== 'ETAG_CONFLICT' || attempt >= 11) throw error;
+        }
+      }
+    };
+    return typeof internalWrite === 'function' ? internalWrite(['annotations'], loop) : loop();
+  });
 }
 
-/** @param {{ projectId: string, changesFile: string, annotationsFile: string, event?: any }} opts */
-export async function persistCommentResolutions({ projectId, changesFile, annotationsFile, event }) {
-  return retryAtomicChanges({
+/** @param {{ projectId: string, changesFile: string, annotationsFile: string, event?: any, withInternalWrite?: any }} opts */
+export async function persistCommentResolutions({ projectId, changesFile, annotationsFile, event, withInternalWrite = null }) {
+  const projectKey = path.dirname(path.dirname(changesFile));
+  return acquireProjectDocsLock(projectKey, ['annotations', 'changes'], () => retryAtomicChanges({
     projectId,
     changesFile,
+    withInternalWrite,
     mutator: async current => {
       const source = await readOptionalDoc(annotationsFile);
       const now = new Date().toISOString();
@@ -332,7 +352,7 @@ export async function persistCommentResolutions({ projectId, changesFile, annota
       const items = synced.items.map((/** @type {any} */ item) => (item === target ? { ...item, legacyStatus: 'open' } : item));
       return applyDraftOperation({ ...synced, items }, { op: 'reopen', id: target.id }, { projectId, now, reject });
     },
-  });
+  }));
 }
 
 /** @param {{ changesFile: string, annotationsFile?: string, projectId: string, batchId: string, mutator: (doc: any) => any, pure?: boolean, withInternalWrite?: any }} opts */
@@ -394,52 +414,56 @@ export async function lockBatchInFlightMutation({
   }
 }
 
-/** @param {{ projectDir: string, annotationId: string, transform: (item: any) => any }} opts */
-async function updateAnnotationRemovalFlag({ projectDir, annotationId, transform }) {
-  if (typeof annotationId !== 'string' || !annotationId.trim()) return { changed: false };
-  const { projectId, changesFile } = await assertSafeProjectDir(projectDir ?? '');
-  const existing = await readOptionalDoc(changesFile);
-  const targetId = commentItemKey(annotationId);
-  if (!existing || !(existing.data.items ?? []).some((/** @type {any} */ item) => item?.id === targetId)) return { changed: false };
-  const outcome = await mutateAtomicChanges({
-    changesFile,
-    projectId,
-    mutator: current => {
-      let localChanged = false;
-      const items = (current.items ?? []).map((/** @type {any} */ item) => {
-        if (item?.id !== targetId) return item;
-        const next = transform(item);
-        if (!next) return item;
-        localChanged = true;
-        return next;
-      });
-      if (!localChanged) return { abort: true, decision: { changed: false } };
-      return { nextDoc: { ...current, items }, decision: { changed: true } };
-    },
+/** @param {{ projectDir: string, annotationId: string, transform: (item: any) => any, withInternalWrite?: any }} opts */
+async function updateAnnotationRemovalFlag({ projectDir, annotationId, transform, withInternalWrite = null }) {
+  if (typeof annotationId !== 'string' || !annotationId.trim()) return { changed: false, etag: null, stat: null };
+  const { projectReal, projectId, changesFile } = await assertSafeProjectDir(projectDir ?? '');
+  return acquireProjectDocsLock(projectReal, ['annotations', 'changes'], async () => {
+    const existing = await readOptionalDoc(changesFile);
+    const targetId = commentItemKey(annotationId);
+    if (!existing || !(existing.data.items ?? []).some((/** @type {any} */ item) => item?.id === targetId)) {
+      return { changed: false, etag: null, stat: null };
+    }
+    const outcome = await mutateAtomicChanges({
+      changesFile,
+      projectId,
+      withInternalWrite,
+      mutator: current => {
+        let localChanged = false;
+        const items = (current.items ?? []).map((/** @type {any} */ item) => {
+          if (item?.id !== targetId) return item;
+          const next = transform(item);
+          if (!next) return item;
+          localChanged = true;
+          return next;
+        });
+        if (!localChanged) return { abort: true, decision: { changed: false } };
+        return { nextDoc: { ...current, items }, decision: { changed: true } };
+      },
+    });
+    const changed = Boolean(outcome.persisted && outcome.decision?.changed);
+    return { changed, etag: changed ? outcome.etag : null, stat: changed ? (outcome.stat ?? null) : null };
   });
-  return { changed: Boolean(outcome.persisted && outcome.decision?.changed) };
 }
 
-/** @param {{ projectDir?: string, annotationId?: string, noteText?: any, now?: string }} [opts] */
-export const markAnnotationRemovedInChanges = ({ projectDir = '', annotationId = '', noteText, now = new Date().toISOString() } = {}) =>
+/** @param {{ projectDir?: string, annotationId?: string, noteText?: any, now?: string, withInternalWrite?: any }} [opts] */
+export const markAnnotationRemovedInChanges = ({ projectDir = '', annotationId = '', noteText, now = new Date().toISOString(), withInternalWrite = null } = {}) =>
   updateAnnotationRemovalFlag({
     projectDir,
     annotationId,
+    withInternalWrite,
     transform: item => ({
-      ...item,
-      anchorState: 'removed',
-      removedFromSource: true,
-      legacyStatus: 'removed',
-      ...(noteText !== undefined ? { textSnapshot: noteText } : {}),
-      updatedAt: now,
+      ...item, anchorState: 'removed', removedFromSource: true, legacyStatus: 'removed',
+      ...(noteText !== undefined ? { textSnapshot: noteText } : {}), updatedAt: now,
     }),
   });
 
-/** @param {{ projectDir?: string, annotationId?: string, now?: string }} [opts] */
-export const unmarkAnnotationRemovedInChanges = ({ projectDir = '', annotationId = '', now = new Date().toISOString() } = {}) =>
+/** @param {{ projectDir?: string, annotationId?: string, now?: string, withInternalWrite?: any }} [opts] */
+export const unmarkAnnotationRemovedInChanges = ({ projectDir = '', annotationId = '', now = new Date().toISOString(), withInternalWrite = null } = {}) =>
   updateAnnotationRemovalFlag({
     projectDir,
     annotationId,
+    withInternalWrite,
     transform: item => (item.removedFromSource && !item.activeBatchId
       ? { ...item, anchorState: 'located', removedFromSource: false, legacyStatus: 'open', updatedAt: now }
       : null),
@@ -447,15 +471,18 @@ export const unmarkAnnotationRemovedInChanges = ({ projectDir = '', annotationId
 
 export async function syncAnnotationStatusEdit(/** @type {string} */ projectDir, /** @type {any} */ event) {
   const paths = await assertSafeProjectDir(projectDir);
-  const previous = await readOptionalDoc(paths.changesFile);
-  if (!previous?.data.items?.some((/** @type {any} */ item) => item.annotationId === event.id)) return false;
-  let changed = false;
-  await withLockedAnnotations(paths.annotationsFile, async (_, etag) => {
-    if (etag !== event.etag) return;
-    const saved = await persistCommentResolutions({ ...paths, event });
-    changed = saved.etag !== previous.etag;
+  return acquireProjectDocsLock(paths.projectReal, ['annotations', 'changes'], async () => {
+    const previous = await readOptionalDoc(paths.changesFile);
+    if (!previous?.data.items?.some((/** @type {any} */ item) => item.annotationId === event.id)) return false;
+    let changed = false;
+    await withLockedAnnotations(paths.annotationsFile, async (_, etag) => {
+      if (etag !== event.etag) return;
+      const saved = await persistCommentResolutions({ ...paths, event, withInternalWrite: event.withInternalWrite ?? null });
+      changed = saved.etag !== previous.etag;
+      if (changed) event.onChangesSaved?.({ etag: saved.etag, stat: saved.stat ?? null });
+    }, { withInternalWrite: event.withInternalWrite ?? null });
+    return changed;
   });
-  return changed;
 }
 
 export function assertNoForbiddenCanvasFields(/** @type {any} */ body) {
@@ -474,34 +501,18 @@ export function assertProjectMatches(/** @type {any} */ requestedProjectId, /** 
 }
 
 /** @param {{ projectDir?: string, serverInstanceId?: any, now?: string }} [opts] */
-export async function reconcileInterruptedBatches({
-  projectDir,
-  serverInstanceId = null,
-  now = new Date().toISOString(),
-} = {}) {
+export async function reconcileInterruptedBatches({ projectDir, serverInstanceId = null, now = new Date().toISOString() } = {}) {
   const { projectId, changesFile } = await assertSafeProjectDir(projectDir ?? '');
   const existing = await readOptionalDoc(changesFile);
   if (!existing) return { changed: false, projectId, etag: null, data: null };
-  if (existing.data.projectId && existing.data.projectId !== projectId) {
-    reject(403, 'PROJECT_MISMATCH', 'changes.json 所属项目与工作区不一致');
-  }
+  if (existing.data.projectId && existing.data.projectId !== projectId) reject(403, 'PROJECT_MISMATCH', 'changes.json 所属项目与工作区不一致');
   const preview = reconcileInFlightDoc(existing.data, { serverInstanceId, now });
-  if (!preview.changed) {
-    return { changed: false, projectId, etag: existing.etag, data: existing.data };
-  }
-  const saved = await retryAtomicChanges({
-    changesFile,
-    projectId,
-    mutator: current => reconcileInFlightDoc(current, { serverInstanceId, now }).doc,
-  });
+  if (!preview.changed) return { changed: false, projectId, etag: existing.etag, data: existing.data };
+  const saved = await retryAtomicChanges({ changesFile, projectId, mutator: current => reconcileInFlightDoc(current, { serverInstanceId, now }).doc });
   return { changed: true, projectId, etag: saved.etag, data: saved.data };
 }
 
-const VALID_OWNER_BATCH_STATUSES = new Set([
-  BATCH_STATUS.NOTIFIED,
-  BATCH_STATUS.ACKED,
-  BATCH_STATUS.DONE,
-]);
+const VALID_OWNER_BATCH_STATUSES = new Set([BATCH_STATUS.NOTIFIED, BATCH_STATUS.ACKED, BATCH_STATUS.DONE]);
 
 /** @param {{ doc?: any, deliveries?: Record<string, any>, hostAdapter?: any }} [opts] */
 export function derivePersistedBoardOwners({ doc, deliveries = {}, hostAdapter = null } = {}) {
@@ -551,12 +562,8 @@ export function derivePersistedBoardOwners({ doc, deliveries = {}, hostAdapter =
   const owners = {};
   for (const [targetId, entry] of bestByTarget.entries()) {
     owners[targetId] = {
-      agentId: entry.agentId,
-      ...(entry.extraFields ?? {}),
-      agentLabel: entry.agentLabel,
-      batchId: entry.batchId,
-      status: entry.status,
-      updatedAt: entry.updatedAt,
+      agentId: entry.agentId, ...(entry.extraFields ?? {}), agentLabel: entry.agentLabel,
+      batchId: entry.batchId, status: entry.status, updatedAt: entry.updatedAt,
     };
   }
   return owners;
@@ -567,12 +574,8 @@ export async function readPersistedBoardOwners({ projectDir = '', profileDir, ho
   const { projectReal, projectId, changesFile } = await assertSafeProjectDir(projectDir ?? '');
   const [changesRes, deliveries] = await Promise.all([
     readOptionalDoc(changesFile),
-    readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(error => {
-      logChangesStoreError('readPersistedBoardOwners-receipts', error);
-      return {};
-    }),
+    readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(error => { logChangesStoreError('readPersistedBoardOwners-receipts', error); return {}; }),
   ]);
-  if (!changesRes?.data) return {};
-  if (changesRes.data.projectId && changesRes.data.projectId !== projectId) return {};
+  if (!changesRes?.data || (changesRes.data.projectId && changesRes.data.projectId !== projectId)) return {};
   return derivePersistedBoardOwners({ doc: changesRes.data, deliveries, hostAdapter });
 }

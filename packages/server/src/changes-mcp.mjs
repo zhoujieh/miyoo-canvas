@@ -82,6 +82,8 @@ export function createChangesMcpHandlers(/** @type {any} */ deps) {
     attachSharedStyleGuidance,
     readBatchTimestamps,
     readBatchKey,
+    acquireProjectDocsLock = async (/** @type {any} */ _p, /** @type {any} */ _d, /** @type {any} */ fn) => fn(),
+    runWithChangesWriteContext = async (/** @type {any} */ _c, /** @type {any} */ fn) => fn(),
   } = deps;
 
   /**
@@ -259,21 +261,12 @@ export function createChangesMcpHandlers(/** @type {any} */ deps) {
    */
   /** @param {Record<string, any>} [opts] */
   async function agentAckChanges({
-    projectDir,
-    profileDir,
-    agentId,
-    trustedCaller = null,
-    projectId: reqProjectId,
-    batchId,
-    payloadHash,
-    note = '',
-    hostAdapter = createDefaultHostAdapter(),
-    now = new Date().toISOString(),
-    presenceHub = null,
-    onPresence = null,
-    onObserverUpdate = null,
+    projectDir, profileDir, agentId, trustedCaller = null, projectId: reqProjectId, batchId, payloadHash, note = '',
+    hostAdapter = createDefaultHostAdapter(), now = new Date().toISOString(),
+    presenceHub = null, onPresence = null, onObserverUpdate = null, withInternalWrite = null, onMutated = null,
   } = {}) {
     const { projectReal, projectId, changesFile, annotationsFile } = await assertSafeProjectDir(projectDir);
+    return acquireProjectDocsLock(projectReal, ['annotations', 'changes'], () => runWithChangesWriteContext({ withInternalWrite, onMutated, projectDir: projectReal }, async () => {
     const profile = await readSafeProfile({ projectReal, profileDir, projectId });
     const existingChanges = await readOptionalDoc(changesFile);
     const explicitBatchId = typeof batchId === 'string' && batchId.trim() ? batchId.trim() : null;
@@ -443,17 +436,12 @@ export function createChangesMcpHandlers(/** @type {any} */ deps) {
       });
     }
 
+    if (!idempotent) onMutated?.({ doc: 'changes', etag: saved.etag, stat: saved.stat ?? null, patch: { op: 'ack_changes', batchId } });
     return {
-      ok: true,
-      idempotent,
-      projectId,
-      batchId,
-      turnId: effectiveTurnId,
-      agentId: bound.agentId,
-      ackedCount,
-      status: 'acked',
-      items: attachSharedStyleGuidance(ackedBatch?.frozenItems),
+      ok: true, idempotent, projectId, batchId, turnId: effectiveTurnId,
+      agentId: bound.agentId, ackedCount, status: 'acked', items: attachSharedStyleGuidance(ackedBatch?.frozenItems),
     };
+    }));
   }
 
   /**
@@ -463,23 +451,13 @@ export function createChangesMcpHandlers(/** @type {any} */ deps) {
    */
   /** @param {Record<string, any>} [opts] */
   async function agentReportChanges({
-    projectDir,
-    profileDir,
-    agentId,
-    trustedCaller = null,
-    projectId: reqProjectId,
-    batchId,
-    results = [],
-    hostAdapter = createDefaultHostAdapter(),
-    now = new Date().toISOString(),
-    presenceHub = null,
-    onPresence = null,
-    onObserverUpdate = null,
+    projectDir, profileDir, agentId, trustedCaller = null, projectId: reqProjectId, batchId, results = [],
+    hostAdapter = createDefaultHostAdapter(), now = new Date().toISOString(),
+    presenceHub = null, onPresence = null, onObserverUpdate = null, withInternalWrite = null, onMutated = null,
   } = {}) {
-    if (!Array.isArray(results) || !results.length) {
-      reject(422, 'PATCH_INVALID', 'miyoo_report_changes 必须提供非空 results 数组');
-    }
+    if (!Array.isArray(results) || !results.length) reject(422, 'PATCH_INVALID', 'miyoo_report_changes 必须提供非空 results 数组');
     const { projectReal, projectId, changesFile, annotationsFile, canvasFile } = await assertSafeProjectDir(projectDir);
+    return acquireProjectDocsLock(projectReal, ['annotations', 'changes'], () => runWithChangesWriteContext({ withInternalWrite, onMutated, projectDir: projectReal }, async () => {
     const profile = await readSafeProfile({ projectReal, profileDir, projectId });
     const existingChanges = await readOptionalDoc(changesFile);
     const explicitBatchId = typeof batchId === 'string' && batchId.trim() ? batchId.trim() : null;
@@ -747,18 +725,13 @@ export function createChangesMcpHandlers(/** @type {any} */ deps) {
       }
     }
 
+    if (applied.length > 0) onMutated?.({ doc: 'changes', etag: savedReport.etag, stat: savedReport.stat ?? null, patch: { op: 'report_changes', batchId, applied } });
     return {
-      ok: applied.length > 0,
-      projectId,
-      batchId,
-      turnId: effectiveTurnId,
-      agentId: bound.agentId,
-      applied,
-      ignored,
-      nextStatus: applied.length > 0 ? CHANGE_STATUS.DONE : null,
-      pendingBatchCount: pendingBatches.length,
-      nextBatchIds: pendingBatches.map((/** @type {any} */ entry) => entry.batchId),
+      ok: applied.length > 0, projectId, batchId, turnId: effectiveTurnId, agentId: bound.agentId,
+      applied, ignored, nextStatus: applied.length > 0 ? CHANGE_STATUS.DONE : null,
+      pendingBatchCount: pendingBatches.length, nextBatchIds: pendingBatches.map((/** @type {any} */ entry) => entry.batchId),
     };
+    }));
   }
 
   return { agentGetChanges, agentAckChanges, agentReportChanges };
