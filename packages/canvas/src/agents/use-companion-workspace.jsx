@@ -229,6 +229,7 @@ export function useCompanionWorkspace(/** @type {any} */ {
   }, [editingSceneId, current?.id, isSceneWorking, settledSceneIds]);
 
   const activateSceneEntry = useCallback((/** @type {string | null} */ sceneId) => {
+    if (!companionPillEnabledRef.current) return;
     const sid = sceneId ?? current?.id ?? null;
     if (!sid || String(sid).startsWith(':')) return;
     lastAnchorSigRef.current = '';
@@ -315,9 +316,12 @@ export function useCompanionWorkspace(/** @type {any} */ {
     lastAnchorSigRef.current = '';
     outsideDismissSigRef.current = null;
     const curAnchor = stateRef.current?.anchor;
-    if (turnedOff && curAnchor && !filterAnchorByCompanionPillEnabled(curAnchor, false)) {
-      autoExpandedKeyRef.current = '';
-      dispatch({ type: 'SET_ANCHOR', anchor: null, forceClear: true });
+    if (turnedOff) {
+      dispatchUi({ type: 'APPLY_SCENE_ENTRY_TRANSITION', sceneEntryVisible: false, recentlyCreatedSceneId: null });
+      if (curAnchor && !filterAnchorByCompanionPillEnabled(curAnchor, false)) {
+        autoExpandedKeyRef.current = '';
+        dispatch({ type: 'SET_ANCHOR', anchor: null, forceClear: true });
+      }
     }
     syncAnchor();
   }, [companionPillEnabled, syncAnchor]);
@@ -472,7 +476,7 @@ export function useCompanionWorkspace(/** @type {any} */ {
   const overlay = (canCollaborateAgent && !isPublicReview) ? (
     <CompanionEntryPortal
       state={state} dispatch={dispatch} sceneId={current?.id} sceneTitle={current?.title} sceneBoardIds={sceneBoardIds}
-      connected={connected} canCollaborateAgent={canCollaborateAgent} agents={mergedAgents} activeAgents={activeAgents}
+      connected={connected} canCollaborateAgent={canCollaborateAgent} companionPillEnabled={companionPillEnabled} agents={mergedAgents} activeAgents={activeAgents}
       targetAgent={effectiveSelectedBot ?? sceneBoundAgent ?? targetAgent} selectedBot={effectiveSelectedBot} authorProfile={review?.authorProfile} isSceneWorking={isSceneWorking} launchState={agentLaunch}
       storage={storage} changeItems={changeSheet?.state?.items ?? []} focusItems={activeFocusItems} focusPin={activeFocusPin} anchorStore={anchorStore} cameraStore={cameraStore} bridges={bridges}
       voice={voice} promptVoiceResult={ui.promptVoiceResult} restoreNotice={ui.restoreNotice} lastPointerPoint={ui.lastPointerPoint} layoutVersion={ui.layoutVersion} layoutSnapshot={ui.layoutSnapshot}

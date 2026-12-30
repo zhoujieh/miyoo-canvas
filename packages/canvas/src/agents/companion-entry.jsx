@@ -60,6 +60,7 @@ export function CompanionEntrySurface(/** @type {any} */ {
   onDeleteDraftPin = null, onChangeFreeDraftText = null, onExpandPinToSessionCard = null,
   initialDraftText = '', onChangeDraftText = null, onDismissCommentDraft = null, onDismissSceneEntry = null, onOutsideDismiss = null, onDismissExpandIntent = null,
   isHoverPreviewDraft = false, onEnterFreeDraft = null, onLeaveFreeDraft = null, onLockFreeDraft = null,
+  companionPillEnabled = true,
   store = companionStreamStore,
 }) {
   const reduced = Boolean(useReducedMotion());
@@ -159,7 +160,7 @@ export function CompanionEntrySurface(/** @type {any} */ {
   const liveCamera = useSyncExternalStore(trackLiveCamera && cameraStore ? cameraStore.subscribe : NOOP_SUBSCRIBE, () => (trackLiveCamera && cameraStore ? cameraStore.getSnapshot() : null), () => (trackLiveCamera && cameraStore ? cameraStore.getSnapshot() : null));
   const liveAnchorSnap = useSyncExternalStore(trackLiveCamera && anchorStore ? anchorStore.subscribe : NOOP_SUBSCRIBE, () => (trackLiveCamera && anchorStore ? anchorStore.getSnapshot() : null), () => null);
   const liveIsCameraMoving = Boolean(state.gestureSuppressed || (isCommentDraft && (liveCamera?.moving || layoutSnapshot?.cameraMoving)));
-  const canPossiblyShow = Boolean(state.phase !== COMPANION_STATES.HIDDEN && state.anchor && !(isCommentDraft && liveIsCameraMoving));
+  const canPossiblyShow = Boolean(state.phase !== COMPANION_STATES.HIDDEN && state.anchor && !(isCommentDraft && liveIsCameraMoving) && (companionPillEnabled || !isPill));
   const selectedSlashIds = useMemo(() => new Set([...ui.selectedSkills.map(id => `${SLASH_ITEM_KINDS.SKILL}:${id}`), ...ui.selectedMcps.map(id => `${SLASH_ITEM_KINDS.MCP}:${id}`)]), [ui.selectedSkills, ui.selectedMcps]);
   const anySubmenuOpen = Boolean(ui.submenuOpen || ui.agentPickerOpen);
   const hasUserEditedText = isUnlockedPinHover && isPinDraftComposer ? ui.text !== resolvedInitialDraftText : Boolean(ui.text.trim());
