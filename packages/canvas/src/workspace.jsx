@@ -2,8 +2,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Center, LayoutPanel as RawLayoutPanel, Text as RawText } from './ui/controls';
 import { Canvas as RawCanvas } from './canvas/canvas';
-import { useBoardBridges } from './board/board-bridge';
-import { BACK_BOUNDARY_NOTICE } from './board/back-boundary.mjs';
+import { BACK_BOUNDARY_NOTICE, useBoardBridges } from './board/board-bridge';
 import { useBoardMoves, useCanvasData } from './canvas/canvas-data';
 import { useCanvasHistory } from './history/use-canvas-history';
 import { createBoardMoveCommand } from './history/canvas-commands.mjs';
@@ -107,10 +106,7 @@ function Workspace({
   const { rightPaneRegistry, addablePaneItems } = extensions;
   const canvasActive = true;
   const bridges = useBoardBridges({ isPublicReview });
-  useEffect(() => {
-    const off = bridges.onBackBoundary(() => showTransientStatus(BACK_BOUNDARY_NOTICE));
-    return () => { off?.(); };
-  }, [bridges, showTransientStatus]);
+  useEffect(() => { const off = bridges.onBackBoundary(() => showTransientStatus(BACK_BOUNDARY_NOTICE)); return () => { off?.(); }; }, [bridges, showTransientStatus]);
   const onActivateCanvas = useCallback(() => { commandBus.dispatch(WORKSPACE_COMMANDS.ACTIVATE_CANVAS); }, [commandBus]);
 
   const sceneNav = useSceneNavigation({ data, storage: storage(), connectResume, commandBus, onActivateCanvas });

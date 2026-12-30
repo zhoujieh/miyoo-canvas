@@ -662,10 +662,7 @@ export async function handleMcpFastpath(request, {
         const errors = (loaded?.diagnostics ?? []).filter((/** @type {any} */ item) => item.level === 'error');
         const onlyProfileErrors = errors.length > 0 && errors.every((/** @type {any} */ item) => String(item.path ?? '').startsWith('/profile.json'));
         if (!onlyProfileErrors) {
-          return {
-            status: 422,
-            body: { code: 'PROJECT_LOAD_ERROR', message: errors.map((/** @type {any} */ i) => `${i.path} ${i.message}`).join('\n') || '画布描述文件加载失败' },
-          };
+        return { status: 422, body: { code: 'PROJECT_LOAD_ERROR', message: errors.map((/** @type {any} */ i) => `${i.path} ${i.message}`).join('\n') || '画布描述文件加载失败' } };
         }
         canvasData = (await read(path.join(rt.descDir, 'canvas.json'))).data;
         layoutData = (await readLayoutSafe(path.join(rt.descDir, 'layout.json'))).data;

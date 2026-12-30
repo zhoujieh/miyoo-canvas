@@ -45,6 +45,32 @@ const MORPH_SPRING = { type: /** @type {const} */ ('spring'), stiffness: 420, da
 /** @public */
 export { COMPANION_CHROME_SELECTORS, preloadCompanionSessionCard, readCompanionChromeRects, resolveCompanionPillAvatarStatus, resolveCompanionRingStatus };
 
+/** @param {any} params */
+function useCompanionHoverTimers({ phase, pendingAskCount, isParkedPinDraft, anchor, focusPinId, latestFreeDraftTextRef, hasPendingStylesToSend, placementSideRef, onDeleteDraftPin, dispatch }) {
+  const timersRef = useRef(/** @type {{ arm: ReturnType<typeof setTimeout> | null, leave: ReturnType<typeof setTimeout> | null }} */ ({ arm: null, leave: null }));
+  const clearArmTimer = useCallback(() => { if (timersRef.current.arm) clearTimeout(timersRef.current.arm); }, []);
+  useEffect(() => {
+    clearArmTimer();
+    if (phase !== COMPANION_STATES.HOVER_ARMING) return undefined;
+    const armId = setTimeout(() => dispatch({ type: 'HOVER_ARM_TIMER_FIRED', targetPhase: pendingAskCount > 0 ? COMPANION_STATES.SESSION_CARD : COMPANION_STATES.COMPOSER, side: placementSideRef.current ?? 'bottom' }), HOVER_ARM_DELAY_MS);
+    timersRef.current.arm = armId;
+    return () => clearTimeout(armId);
+  }, [phase, pendingAskCount, placementSideRef, clearArmTimer, dispatch]);
+  useEffect(() => {
+    if (timersRef.current.leave) clearTimeout(timersRef.current.leave);
+    if (phase !== COMPANION_STATES.HOVER_LEAVING) return undefined;
+    const leaveId = setTimeout(() => {
+      if (isParkedPinDraft && anchor?.draftId && !String(latestFreeDraftTextRef.current ?? '').trim() && !hasPendingStylesToSend) {
+        void onDeleteDraftPin?.({ anchor, pinId: focusPinId, autoReclaimEmpty: true });
+      }
+      dispatch({ type: 'LEAVE_TIMER_FIRED' });
+    }, HOVER_LEAVE_DELAY_MS);
+    timersRef.current.leave = leaveId;
+    return () => clearTimeout(leaveId);
+  }, [phase, isParkedPinDraft, anchor, focusPinId, latestFreeDraftTextRef, hasPendingStylesToSend, onDeleteDraftPin, dispatch]);
+  return clearArmTimer;
+}
+
 /**
  * 随行 MiYoo AI 入口与头像钉容器双向形变统一渲染器。
  * @param {any} props
@@ -83,8 +109,6 @@ export function CompanionEntrySurface(/** @type {any} */ {
   const activeSelectedBot = isBotControlled ? selectedBot : (ui.preferSessionTarget ? null : (ui.localSelectedBot ?? (targetAgent?.kind === 'bot' ? targetAgent : defaultBot)));
   const effectiveTargetAgent = ui.pendingLaunchConfig?.agent ? buildPendingLaunchDisplayAgent(ui.pendingLaunchConfig, launchState) : (activeSelectedBot ?? targetAgent);
 
-  const armTimerRef = useRef(/** @type {ReturnType<typeof setTimeout> | null} */ (null));
-  const leaveTimerRef = useRef(/** @type {ReturnType<typeof setTimeout> | null} */ (null));
   const portalRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const submenuOpenRef = useRef(false);
   const slashOpenRef = useRef(false);
@@ -173,25 +197,12 @@ export function CompanionEntrySurface(/** @type {any} */ {
     dispatch({ type: 'SET_DIRTY', patch: { hasInputFocus: ui.capsuleInputFocused, hasText: hasUserEditedText, isComposing: ui.composing, isRecording: isVoiceRecording, hasOpenSubmenu: anySubmenuOpen, hasPendingAskUser: hasPendingAskLock } });
   }, [isCard, state.phase, nextCapsuleDirtyLocked, ui.capsuleInputFocused, hasUserEditedText, ui.composing, isVoiceRecording, anySubmenuOpen, hasPendingAskLock, dispatch]);
 
-  useEffect(() => {
-    if (armTimerRef.current) clearTimeout(armTimerRef.current);
-    if (state.phase !== COMPANION_STATES.HOVER_ARMING) return undefined;
-    armTimerRef.current = setTimeout(() => dispatch({ type: 'HOVER_ARM_TIMER_FIRED', targetPhase: pendingAskCount > 0 ? COMPANION_STATES.SESSION_CARD : COMPANION_STATES.COMPOSER, side: placementSideRef.current ?? 'bottom' }), HOVER_ARM_DELAY_MS);
-    return () => { if (armTimerRef.current) clearTimeout(armTimerRef.current); };
-  }, [state.phase, pendingAskCount, dispatch]);
-
   const hasPendingStylesToSend = Array.isArray(state.pendingStyleItemIds) && state.pendingStyleItemIds.length > 0;
-  useEffect(() => {
-    if (leaveTimerRef.current) clearTimeout(leaveTimerRef.current);
-    if (state.phase !== COMPANION_STATES.HOVER_LEAVING) return undefined;
-    leaveTimerRef.current = setTimeout(() => {
-      if (isParkedPinDraft && state.anchor?.draftId && !String(latestFreeDraftTextRef.current ?? '').trim() && !hasPendingStylesToSend) {
-        void onDeleteDraftPin?.({ anchor: state.anchor, pinId: state.focusPinId, autoReclaimEmpty: true });
-      }
-      dispatch({ type: 'LEAVE_TIMER_FIRED' });
-    }, HOVER_LEAVE_DELAY_MS);
-    return () => { if (leaveTimerRef.current) clearTimeout(leaveTimerRef.current); };
-  }, [state.phase, isParkedPinDraft, state.anchor, state.focusPinId, hasPendingStylesToSend, onDeleteDraftPin, dispatch]);
+  const clearArmTimer = useCompanionHoverTimers({
+    phase: state.phase, pendingAskCount, isParkedPinDraft, anchor: state.anchor,
+    focusPinId: state.focusPinId, latestFreeDraftTextRef, hasPendingStylesToSend,
+    placementSideRef, onDeleteDraftPin, dispatch,
+  });
 
   const placementPhase = (effectivePhase === COMPANION_STATES.PILL || effectivePhase === COMPANION_STATES.HOVER_ARMING) ? COMPANION_STATES.PILL : effectivePhase;
   const anchorTargetKey = state.anchor ? `${state.anchor.kind}:${Array.isArray(state.anchor.boardIds) ? state.anchor.boardIds.join(',') : (state.anchor.boardId ?? '')}:${state.anchor.sectionId ?? ''}:${state.anchor.draftId ?? ''}:${state.anchor.selector ?? ''}:${state.anchor.sceneId ?? ''}:${state.focusPinId ?? state.anchor.anchorId ?? ''}` : '';
@@ -200,10 +211,10 @@ export function CompanionEntrySurface(/** @type {any} */ {
   const canDragPill = Boolean(isPill && canPossiblyShow && !isCommentDraft && !isPinPopover);
 
   const handleDragThresholdCrossed = useCallback(() => {
-    if (armTimerRef.current) clearTimeout(armTimerRef.current);
+    clearArmTimer();
     dispatchUi({ type: 'SET_FIELD', key: 'pillHovered', value: false });
     dispatch({ type: 'POINTER_LEAVE' });
-  }, [dispatch]);
+  }, [clearArmTimer, dispatch]);
 
   const pillInteraction = useCompanionPillInteraction({ isPill, isVisible: canPossiblyShow, canDragPill, anchorTargetKey, pointerKey, reduced, onDragThresholdCrossed: handleDragThresholdCrossed });
   const activeDraggedPos = (!isCommentDraft && !isPinPopover) ? pillInteraction.activeDraggedPos : null;
@@ -322,21 +333,14 @@ export function CompanionEntrySurface(/** @type {any} */ {
     || ui.submitError,
   );
   const morphInnerRef = useRef(/** @type {HTMLDivElement | null} */ (null));
-  const pinMorphInnerRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const isSteadyComposer = isComposer && (isPinPopover ? ui.pinMorphSettled : !ui.morphing);
   const shouldMeasureMorphHeight = isVisible && !reduced && !isCommentDraft && !isSteadyComposer && !isPill;
-  const measuredMorphHeight = useMeasuredMorphHeight(isPinPopover ? pinMorphInnerRef : morphInnerRef, { enabled: shouldMeasureMorphHeight, depsKey: `${isPinPopover ? state.focusPinId ?? '' : 'main'}:${stageName}:${ui.capsuleMultiline ? 'm' : 's'}` });
+  const measuredMorphHeight = useMeasuredMorphHeight(morphInnerRef, { enabled: shouldMeasureMorphHeight, depsKey: `${isPinPopover ? state.focusPinId ?? '' : 'main'}:${stageName}:${ui.capsuleMultiline ? 'm' : 's'}` });
   const shouldMeasureComposerRadiusHeight = isVisible && isComposer && !ui.capsuleMultiline && !hasComposerContextBar;
-  const measuredComposerRadiusHeight = useMeasuredMorphHeight(isPinPopover ? pinMorphInnerRef : morphInnerRef, { enabled: shouldMeasureComposerRadiusHeight, depsKey: `${isPinPopover ? state.focusPinId ?? '' : 'main'}:r:${fontScale}:${stageName}:${ui.capsuleMultiline ? 'm' : 's'}` });
+  const measuredComposerRadiusHeight = useMeasuredMorphHeight(morphInnerRef, { enabled: shouldMeasureComposerRadiusHeight, depsKey: `${isPinPopover ? state.focusPinId ?? '' : 'main'}:r:${fontScale}:${stageName}:${ui.capsuleMultiline ? 'm' : 's'}` });
   if (!canCollaborateAgent) return null;
 
-  const targetRadius = resolveCompanionSurfaceRadius({
-    isComposer,
-    multiline: ui.capsuleMultiline,
-    hasContextBar: hasComposerContextBar,
-    measuredHeight: measuredComposerRadiusHeight ?? measuredMorphHeight,
-    fontScale,
-  });
+  const targetRadius = resolveCompanionSurfaceRadius({ isComposer, multiline: ui.capsuleMultiline, hasContextBar: hasComposerContextBar, measuredHeight: measuredComposerRadiusHeight ?? measuredMorphHeight, fontScale });
   const isPillVisualHover = Boolean(isPill && !pillInteraction.isDragging && (state.phase === COMPANION_STATES.HOVER_ARMING || ui.pillHovered));
   const pillAvatarStatus = resolveCompanionPillAvatarStatus({ pendingAskCount, isSceneWorking, isHovering: isPillVisualHover, isDragging: pillInteraction.isDragging, voiceReady, isVoiceRecording });
   const ringStatus = resolveCompanionRingStatus({ connected, pendingAskCount, isSceneWorking, isHovering: isPillVisualHover, isDragging: pillInteraction.isDragging });
@@ -376,7 +380,7 @@ export function CompanionEntrySurface(/** @type {any} */ {
       {isVisible && isPinPopover && pinMorph?.hoverBridge && renderHoverBridge(pinMorph.hoverBridge)}
       <AnimatePresence>
         {isVisible && isPinPopover && pinMorph && renderPinMorphSurface({
-          surfaceKey: `pin-popover-${state.focusPinId ?? 'active'}`, portalRef, innerRef: pinMorphInnerRef, targetHeight: shouldMeasureMorphHeight ? measuredMorphHeight : null, phase: state.phase, stageName,
+          surfaceKey: `pin-popover-${state.focusPinId ?? 'active'}`, portalRef, innerRef: morphInnerRef, targetHeight: shouldMeasureMorphHeight ? measuredMorphHeight : null, phase: state.phase, stageName,
           pinMorph, targetRadius, reduced, hasAsk: pendingAskCount > 0, multiline: isComposer && ui.capsuleMultiline,
           morphing: !ui.pinMorphSettled, avatarNode: renderPinMorphAvatar({ isPinPopover, focusPin, isParkedPinDraft, authorProfile }),
           ringNode: <MiyooStatusRing status={ringStatus} variant={ringVariant} reduced={reduced} data-testid="companion-pill-brand-ring" />,

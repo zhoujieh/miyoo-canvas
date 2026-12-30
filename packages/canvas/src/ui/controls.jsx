@@ -37,8 +37,6 @@ export { AvatarGroup, AvatarGroupOverflow } from '@astryxdesign/core/AvatarGroup
 export { Token } from '@astryxdesign/core/Token';
 export { ClickableCard } from '@astryxdesign/core/ClickableCard';
 export { EmptyState as LibraryEmptyState } from '@astryxdesign/core/EmptyState';
-export { Grid } from '@astryxdesign/core/Grid';
-export { AspectRatio } from '@astryxdesign/core/AspectRatio';
 export { StatusDot } from '@astryxdesign/core/StatusDot';
 export { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
 /** @public */
@@ -170,8 +168,6 @@ export function Text(/** @type {any} */ { as: Element = 'span', className, type,
   return <Element className={['ui-text', className].filter(Boolean).join(' ')} data-tone={tone}
     data-type={type ?? (size === 'sm' ? 'body-sm' : undefined)} data-weight={weight} data-lines={maxLines} {...props} />;
 }
-/** @param {any} props */
-export const Heading = (/** @type {any} */ { level = 2, ...props }) => <Text as={'h' + level} type="title" {...props} />;
 /** @public @param {any} props */
 export const Code = props => <Text as="code" type="mono" {...props} />;
 /** @type {Record<string, string>} */

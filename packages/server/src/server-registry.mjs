@@ -320,20 +320,13 @@ export function createProjectRegistryManager({
       isPublicReview: network.isPublicReview,
     });
     const maxMediaBytes = resolveEffectiveMaxMediaBytes({
-      isPublicReview: network.isPublicReview,
-      cloudProject: cloudConfig.projects.get(meta.slug) ?? null,
-      cloudConfig,
-      overrideBytes: options.maxMediaBytes,
-      localDefaultBytes: DEFAULT_MAX_VIDEO_BYTES,
-      publicDefaultBytes: DEFAULT_PUBLIC_MAX_VIDEO_BYTES,
+      isPublicReview: network.isPublicReview, cloudProject: cloudConfig.projects.get(meta.slug) ?? null,
+      cloudConfig, overrideBytes: options.maxMediaBytes,
+      localDefaultBytes: DEFAULT_MAX_VIDEO_BYTES, publicDefaultBytes: DEFAULT_PUBLIC_MAX_VIDEO_BYTES,
     });
     const media = createReviewMedia({
-      projectDir: meta.projectDir,
-      descDir,
-      profileDir,
-      homeDir: capturedMiyooHome,
-      maxVideoBytes: maxMediaBytes,
-      maxTotalBytes: options.maxMediaTotalBytes,
+      projectDir: meta.projectDir, descDir, profileDir, homeDir: capturedMiyooHome,
+      maxVideoBytes: maxMediaBytes, maxTotalBytes: options.maxMediaTotalBytes,
     });
     const snapshots = createBoardSnapshots();
     const { snapshotImages, snapshotAssets } = createSnapshotExternalProxies(options, network.isPublicReview);

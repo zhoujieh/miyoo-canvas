@@ -35,6 +35,44 @@ const EMPTY = /** @type {readonly any[]} */ (Object.freeze([]));
 const COMPOSER_MAX_HEIGHT = 120;
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
+/** @param {any} params */
+function useSessionCardFocusScroll({ layoutRef, settledScrollKindRef, prevFocusKeyRef, sceneId, focusTurnId, focusItemIds, focusKey, turnsLength, changeItemsLength }) {
+  useIsomorphicLayoutEffect(() => { settledScrollKindRef.current = null; }, [sceneId, settledScrollKindRef]);
+  useIsomorphicLayoutEffect(() => {
+    const container = layoutRef.current;
+    if (!container) return;
+    const hasFocusTarget = Boolean(focusTurnId || focusItemIds.length > 0);
+    if (focusKey !== prevFocusKeyRef.current) {
+      prevFocusKeyRef.current = focusKey;
+      if (hasFocusTarget || settledScrollKindRef.current === null) settledScrollKindRef.current = null;
+    }
+    if (hasFocusTarget) {
+      const matched = resolveCompanionFocusScrollTarget(container, { focusTurnId, focusItemIds });
+      if (!matched) return;
+      if (settledScrollKindRef.current !== null && getFocusScrollKindRank(matched.kind) <= getFocusScrollKindRank(settledScrollKindRef.current)) return;
+      container.scrollTop = computeScrollTopForTarget(container, matched.element);
+      settledScrollKindRef.current = matched.kind;
+      return;
+    }
+    if (settledScrollKindRef.current !== null || turnsLength === 0) return;
+    container.scrollTop = container.scrollHeight;
+    settledScrollKindRef.current = 'bottom';
+  }, [layoutRef, settledScrollKindRef, prevFocusKeyRef, sceneId, focusTurnId, focusItemIds, focusKey, turnsLength, changeItemsLength]);
+
+  useEffect(() => {
+    if ((!focusTurnId && !focusItemIds.length) || typeof requestAnimationFrame !== 'function') return undefined;
+    const rafId = requestAnimationFrame(() => {
+      const container = layoutRef.current;
+      if (!container) return;
+      const matched = resolveCompanionFocusScrollTarget(container, { focusTurnId, focusItemIds });
+      if (!matched) return;
+      container.scrollTop = computeScrollTopForTarget(container, matched.element);
+      settledScrollKindRef.current = matched.kind;
+    });
+    return () => { cancelAnimationFrame(rafId); };
+  }, [layoutRef, settledScrollKindRef, sceneId, focusTurnId, focusItemIds, focusKey, turnsLength, changeItemsLength]);
+}
+
 /**
  * 随行 AI 阶段 ③ 完整会话卡（严格对齐 `@astryxdesign/core/Chat` 官方组件规范）。
  * @param {any} props
@@ -186,48 +224,10 @@ export function CompanionSessionCard(/** @type {any} */ {
   const focusItemIdsKey = focusItemIds.join('\0');
   const focusKey = `${focusTurnId || ''}\n${focusItemIdsKey}`;
 
-  useIsomorphicLayoutEffect(() => { settledScrollKindRef.current = null; }, [sceneId]);
-  useIsomorphicLayoutEffect(() => {
-    const container = layoutRef.current;
-    if (!container) return;
-    const hasFocusTarget = Boolean(focusTurnId || focusItemIds.length > 0);
-    if (focusKey !== prevFocusKeyRef.current) {
-      prevFocusKeyRef.current = focusKey;
-      if (hasFocusTarget || settledScrollKindRef.current === null) {
-        settledScrollKindRef.current = null;
-      }
-    }
-    if (hasFocusTarget) {
-      const matched = resolveCompanionFocusScrollTarget(container, { focusTurnId, focusItemIds });
-      if (!matched) return;
-      const settledRank = getFocusScrollKindRank(settledScrollKindRef.current);
-      const nextRank = getFocusScrollKindRank(matched.kind);
-      if (settledScrollKindRef.current !== null && nextRank <= settledRank) return;
-      container.scrollTop = computeScrollTopForTarget(container, matched.element);
-      settledScrollKindRef.current = matched.kind;
-      return;
-    }
-    if (settledScrollKindRef.current !== null) return;
-    if (turns.length === 0) return;
-    container.scrollTop = container.scrollHeight;
-    settledScrollKindRef.current = 'bottom';
-  }, [sceneId, focusTurnId, focusItemIds, focusKey, turns.length, changeItems.length]);
-
-  // ChatLayout 内部 useChatStreamScroll 会在挂载 useEffect 中排入一帧 rAF 强行滚到底部；
-  // 父组件 useEffect 晚于子组件执行，故此处同帧后排 rAF 精准回正到待验收条并触发其自动解锁跟随
-  useEffect(() => {
-    const hasFocusTarget = Boolean(focusTurnId || focusItemIds.length > 0);
-    if (!hasFocusTarget || typeof requestAnimationFrame !== 'function') return undefined;
-    const rafId = requestAnimationFrame(() => {
-      const container = layoutRef.current;
-      if (!container) return;
-      const matched = resolveCompanionFocusScrollTarget(container, { focusTurnId, focusItemIds });
-      if (!matched) return;
-      container.scrollTop = computeScrollTopForTarget(container, matched.element);
-      settledScrollKindRef.current = matched.kind;
-    });
-    return () => { cancelAnimationFrame(rafId); };
-  }, [sceneId, focusTurnId, focusItemIds, focusKey, turns.length, changeItems.length]);
+  useSessionCardFocusScroll({
+    layoutRef, settledScrollKindRef, prevFocusKeyRef, sceneId, focusTurnId,
+    focusItemIds, focusKey, turnsLength: turns.length, changeItemsLength: changeItems.length,
+  });
 
   const itemsByTurnId = useMemo(() => groupItemsByTurnId(changeItems, ui.verifiedItemIds), [changeItems, ui.verifiedItemIds]);
   const fallbackFocusItems = useMemo(() => resolveFallbackFocusItems(focusItems, focusTurnId, turns, ui.verifiedItemIds), [focusItems, focusTurnId, turns, ui.verifiedItemIds]);

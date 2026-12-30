@@ -298,6 +298,14 @@
 - `packages/canvas/src/workspace/use-project-kanban-drag.jsx`
 - `packages/canvas/src/board/device-selector.jsx`
 - `packages/canvas/src/board/snapshot-controller.mjs`
+- `packages/canvas/src/ui/companion-composer-motion.jsx`
+- `packages/canvas/src/ui/companion-composer-multiline.jsx`
+- `packages/canvas/src/workspace/global-settings-parts.jsx`
+- `packages/canvas/src/workspace/workspace-left-nav-parts.jsx`
+- `packages/canvas/src/agents/companion-capsule-effects.jsx`
+- `packages/canvas/src/agents/pane-companion-dock-effects.jsx`
+- `packages/canvas/src/agents/use-companion-workspace-effects.jsx`
+- `packages/canvas/src/agents/agent-list-scroll.mjs`
 - `packages/canvas/src/board/snapshot-store.mjs`
 - `packages/canvas/src/board/batch-board-properties.jsx`
 - `packages/canvas/src/workspace/inspector-state.mjs`

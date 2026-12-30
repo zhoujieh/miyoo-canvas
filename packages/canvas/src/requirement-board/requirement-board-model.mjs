@@ -37,14 +37,6 @@ export const KPI_STATUS_LABELS = Object.freeze({
   baseline: { label: '基线', tone: 'neutral' },
 });
 
-/** @type {Readonly<Record<string, string>>} */
-export const REFERENCE_KIND_LABELS = Object.freeze({
-  prd: 'PRD',
-  design: '设计稿',
-  analytics: '数据分析',
-  other: '参考资料',
-});
-
 /**
  * 将语义 tone 映射为 StatusDot 的 variant。
  * @param {string | undefined} tone

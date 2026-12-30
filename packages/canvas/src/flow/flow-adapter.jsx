@@ -490,15 +490,10 @@ export const FlowScene = memo(function FlowScene(/** @type {any} */ { adapter, s
   const linkEmphasis = flowLinks?.emphasis;
   const arrivalGlow = useMemo(() => {
     const activeFollow = flowLinks?.followingLink;
-    if (!activeFollow || !activeFollow.arrived) return null;
+    if (!activeFollow?.arrived) return null;
     if (activeFollow.arrivalPoint) return activeFollow;
     const routedEdge = edges.find((/** @type {any} */ item) => item.id === activeFollow.linkId);
-    if (!routedEdge?.data) return activeFollow;
-    return {
-      ...activeFollow,
-      arrivalPoint: routedEdge.data.targetLocalEnd ?? null,
-      targetSide: activeFollow.targetSide ?? routedEdge.data.targetSide ?? 'left',
-    };
+    return routedEdge?.data ? { ...activeFollow, arrivalPoint: routedEdge.data.targetLocalEnd ?? null, targetSide: activeFollow.targetSide ?? routedEdge.data.targetSide ?? 'left' } : activeFollow;
   }, [flowLinks?.followingLink, edges]);
   const onHoverBoard = flowLinks?.setHoveredBoardId;
   const stableConfig = useMemo(() => ({ active, onSelect, onInspectBoard, onFitSection, onAnnotate, onUnbridgedEditAttempt, onPickSurfaceNode, selectedNodeId, mode, inspecting, hostPick, isPublicReview, onRetryBoard, onResumeInterruptedBoard, sources, live, bridges, previews, identities, mocks, canMoveBoards, onHoverBoard, boardGlowEnabled: effectiveBoardGlowEnabled, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth }),

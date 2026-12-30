@@ -50,6 +50,50 @@ export function shouldWaitForPinPrewarm({
   return false;
 }
 
+/** @param {any} params */
+function buildPinInteractionAnchor({ sceneId, pin, plan, screenPoint }) {
+  return {
+    kind: COMPANION_ANCHOR_KINDS.PIN,
+    sceneId,
+    boardId: pin.sceneId,
+    route: pin.route ?? null,
+    selector: pin.selector ?? null,
+    anchor: pin.anchor ?? null,
+    anchorId: pin.anchorId ?? null,
+    normalizedPoint: pin.point ?? deriveBoardPointFromAnchor(pin.anchor) ?? null,
+    point: screenPoint,
+    isUnsentDraft: plan.isUnsentDraft,
+    ...(plan.draftId ? { draftId: plan.draftId, draftText: plan.draftText } : {}),
+    ...(plan.commentItemId ? { commentItemId: plan.commentItemId, commentAnnotationId: plan.commentAnnotationId } : {}),
+  };
+}
+
+/** @param {any} params */
+function dispatchPinMatrixPlan({ pin, plan, pinAnchor, side, sceneId, sceneBoundAgent, isPublicReview, bridges, model, lastAnchorSigRef, setRestoreNotice, dispatch, prewarmPinThreads, executeRestoreAnchor }) {
+  if (plan.openComposer) {
+    lastAnchorSigRef.current = '';
+    setRestoreNotice(null);
+    dispatch({
+      type: 'OPEN_COMPOSER', anchor: pinAnchor, pinId: pin.id, locked: false,
+      ...(side ? { side } : null),
+      styleSummary: plan.styleSummary, styleDiffs: plan.styleDiffs, pendingStyleItemIds: plan.pendingStyleItemIds,
+    });
+    prewarmPinThreads(pin);
+    return;
+  }
+  if (!plan.openSessionCard) return;
+  lastAnchorSigRef.current = '';
+  if (plan.clearStyleItems.length > 0) clearDoneStyleRulesOnBridges({ bridges, boards: model?.boards, items: plan.clearStyleItems });
+  setRestoreNotice(plan.fallbackHint);
+  dispatch({
+    type: 'OPEN_SESSION_CARD', anchor: pinAnchor, turnId: plan.scrollToTurnId, pinId: pin.id, locked: Boolean(plan.locked),
+    ...(side ? { side } : null),
+    styleSummary: plan.styleSummary, styleDiffs: plan.styleDiffs, pendingStyleItemIds: plan.pendingStyleItemIds,
+  });
+  void companionStreamStore.loadSceneThreads({ sceneId, agentId: pin.agentId ?? sceneBoundAgent?.agentId ?? null, turnId: plan.scrollToTurnId, anchorId: pin.anchorId, isPublicReview });
+  if (plan.shouldRestoreAnchor) void executeRestoreAnchor(pin, { boardId: pin.sceneId, route: pin.route });
+}
+
 /**
  * 封装随行工作区的头像钉交互、锚点恢复、停靠草稿与撤销/删除动作编排。
  * @param {any} params
@@ -242,62 +286,9 @@ export function useCompanionWorkspacePins(/** @type {any} */ {
     cancelPinHoverArm();
     const currentRoute = pin.sceneId ? (bridges?.get?.(pin.sceneId)?.state?.route ?? null) : null;
     const plan = resolvePinMatrixInteraction({ eventType, pin, isPublicReview, currentRoute, anchorVisible });
-    const pinAnchor = {
-      kind: COMPANION_ANCHOR_KINDS.PIN,
-      sceneId: current?.id,
-      boardId: pin.sceneId,
-      route: pin.route ?? null,
-      selector: pin.selector ?? null,
-      anchor: pin.anchor ?? null,
-      anchorId: pin.anchorId ?? null,
-      normalizedPoint: pin.point ?? deriveBoardPointFromAnchor(pin.anchor) ?? null,
-      point: screenPoint,
-      isUnsentDraft: plan.isUnsentDraft,
-      ...(plan.draftId ? { draftId: plan.draftId, draftText: plan.draftText } : {}),
-      ...(plan.commentItemId ? { commentItemId: plan.commentItemId, commentAnnotationId: plan.commentAnnotationId } : {}),
-    };
-    if (plan.openComposer) {
-      lastAnchorSigRef.current = '';
-      setRestoreNotice(null);
-      dispatch({
-        type: 'OPEN_COMPOSER',
-        anchor: pinAnchor,
-        pinId: pin.id,
-        locked: false,
-        ...(side ? { side } : null),
-        styleSummary: plan.styleSummary,
-        styleDiffs: plan.styleDiffs,
-        pendingStyleItemIds: plan.pendingStyleItemIds,
-      });
-      prewarmPinThreads(pin);
-      return;
-    }
-    if (!plan.openSessionCard) return;
-    lastAnchorSigRef.current = '';
-    if (plan.clearStyleItems.length > 0) {
-      clearDoneStyleRulesOnBridges({ bridges, boards: model?.boards, items: plan.clearStyleItems });
-    }
-    setRestoreNotice(plan.fallbackHint);
-    dispatch({
-      type: 'OPEN_SESSION_CARD',
-      anchor: pinAnchor,
-      turnId: plan.scrollToTurnId,
-      pinId: pin.id,
-      locked: Boolean(plan.locked),
-      ...(side ? { side } : null),
-      styleSummary: plan.styleSummary,
-      styleDiffs: plan.styleDiffs,
-      pendingStyleItemIds: plan.pendingStyleItemIds,
-    });
-    void companionStreamStore.loadSceneThreads({
-      sceneId: current?.id,
-      agentId: pin.agentId ?? sceneBoundAgent?.agentId ?? null,
-      turnId: plan.scrollToTurnId,
-      anchorId: pin.anchorId,
-      isPublicReview,
-    });
-    if (plan.shouldRestoreAnchor) void executeRestoreAnchor(pin, { boardId: pin.sceneId, route: pin.route });
-  }, [cancelPinHoverArm, bridges, model?.boards, isPublicReview, current?.id, sceneBoundAgent?.agentId, lastAnchorSigRef, setRestoreNotice, dispatch, prewarmPinThreads, executeRestoreAnchor]);
+    const pinAnchor = buildPinInteractionAnchor({ sceneId: current?.id, pin, plan, screenPoint });
+    dispatchPinMatrixPlan({ pin, plan, pinAnchor, side, sceneId: current?.id, sceneBoundAgent, isPublicReview, bridges, model, lastAnchorSigRef, setRestoreNotice, dispatch, prewarmPinThreads, executeRestoreAnchor });
+  }, [cancelPinHoverArm, bridges, model, isPublicReview, current?.id, sceneBoundAgent, lastAnchorSigRef, setRestoreNotice, dispatch, prewarmPinThreads, executeRestoreAnchor]);
 
   const handleHoverPin = useCallback((/** @type {any} */ pin, /** @type {any} */ screenPoint, /** @type {any} */ visible) => {
     if (!pin || !canCollaborateAgent || isPublicReview) return;

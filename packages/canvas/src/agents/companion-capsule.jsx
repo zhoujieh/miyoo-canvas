@@ -1,6 +1,7 @@
 // @ts-check
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { IconButton, Text } from '../ui/controls';
+import { useCapsuleAutoFocus, useCapsuleFrameTransition } from './companion-capsule-effects';
 import { ChatSendButton } from '../ui/rich-controls';
 import { CompanionInlineError } from './companion-inline-error';
 import { Glyph } from '../ui/icons';
@@ -140,11 +141,6 @@ export function CompanionCapsule(/** @type {any} */ {
   const [dismissedMorphSeq, setDismissedMorphSeq] = useState(-1);
 
   const capsuleRef = useRef(/** @type {any} */ (null));
-  const frameRef = useRef(/** @type {HTMLDivElement | null} */ (null));
-  const frameAnimRef = useRef(/** @type {any} */ (null));
-  const lastStableFrameHeightRef = useRef(/** @type {number | null} */ (null));
-  const prevLayoutSigRef = useRef(/** @type {string | null} */ (null));
-  const prevFrameDraftIdRef = useRef(activeDraftId);
   const inputRef = useRef(/** @type {any} */ (null));
 
   const isSessionFollowUp = Boolean(pinContext && onExpandSession);
@@ -179,82 +175,11 @@ export function CompanionCapsule(/** @type {any} */ {
   const hasStyleBar = Boolean(visibleStyleDiffs.length > 0 || styleSummary);
   const hasContextBar = Boolean(hasStyleBar || hasActiveTags || hasExpandContext);
 
-  useEffect(() => () => {
-    frameAnimRef.current?.cancel?.();
-    frameAnimRef.current = null;
-  }, []);
-
-  useLayoutEffect(() => {
-    const frame = frameRef.current;
-    if (!frame) return;
-    const layoutSig = `${multiline ? 'm' : 's'}:${hasContextBar ? 'c' : 'n'}`;
-    if (prevFrameDraftIdRef.current !== activeDraftId) {
-      prevFrameDraftIdRef.current = activeDraftId;
-      frameAnimRef.current?.cancel?.();
-      frameAnimRef.current = null;
-      prevLayoutSigRef.current = layoutSig;
-      const h = Math.ceil(frame.offsetHeight || 0);
-      lastStableFrameHeightRef.current = h > 0 ? h : null;
-      return;
-    }
-    const prevSig = prevLayoutSigRef.current;
-    prevLayoutSigRef.current = layoutSig;
-    if (prevSig === null || prevSig === layoutSig) {
-      if (!frameAnimRef.current) {
-        const h = Math.ceil(frame.offsetHeight || 0);
-        if (h > 0) lastStableFrameHeightRef.current = h;
-      }
-      return;
-    }
-    const activeAnim = frameAnimRef.current;
-    const rectH = activeAnim ? frame.getBoundingClientRect?.().height : NaN;
-    const fromH = Number.isFinite(rectH) && rectH > 0 ? rectH : (lastStableFrameHeightRef.current ?? 0);
-    if (activeAnim) {
-      activeAnim.cancel?.();
-      frameAnimRef.current = null;
-    }
-    const toH = Math.ceil(frame.offsetHeight || frame.getBoundingClientRect?.().height || 0);
-    const isReduced = Boolean(
-      reduced
-      || (typeof window !== 'undefined'
-        && typeof window.matchMedia === 'function'
-        && window.matchMedia('(prefers-reduced-motion: reduce)').matches),
-    );
-    if (!isReduced && fromH > 0 && toH > 0 && Math.abs(fromH - toH) >= 2 && typeof frame.animate === 'function') {
-      const anim = frame.animate(
-        [{ height: `${fromH}px`, overflow: 'hidden' }, { height: `${toH}px`, overflow: 'hidden' }],
-        { duration: 170, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
-      );
-      frameAnimRef.current = anim ?? null;
-      if (anim) {
-        const clear = () => {
-          if (frameAnimRef.current === anim) frameAnimRef.current = null;
-          if (toH > 0) lastStableFrameHeightRef.current = toH;
-        };
-        anim.onfinish = clear;
-        anim.oncancel = clear;
-      }
-    } else {
-      lastStableFrameHeightRef.current = toH > 0 ? toH : null;
-    }
-  }, [multiline, hasContextBar, reduced, activeDraftId]);
-
-  useLayoutEffect(() => {
-    const frame = frameRef.current;
-    if (!frame || frameAnimRef.current) return;
-    const h = Math.ceil(frame.offsetHeight || 0);
-    if (h > 0) lastStableFrameHeightRef.current = h;
-  }, [displayComposerText, multiline, hasContextBar]);
+  const frameRef = useCapsuleFrameTransition({ multiline, hasContextBar, reduced, activeDraftId, displayComposerText });
 
   const showPillGhost = Boolean(morphFromPill && !reduced && morphSeq > dismissedMorphSeq);
 
-  useLayoutEffect(() => {
-    const el = inputRef.current;
-    if (!el || !autoFocus || (promptVoicePhase === 'recording' && !isInlineVoice)) return;
-    if (typeof document !== 'undefined' && document.activeElement !== el) {
-      el.focus?.({ preventScroll: true });
-    }
-  }, [activeDraftId, autoFocus, promptVoicePhase, isInlineVoice]);
+  useCapsuleAutoFocus({ inputRef, activeDraftId, autoFocus, promptVoicePhase, isInlineVoice });
 
   const slash = useSlashCommandTrigger({
     text,

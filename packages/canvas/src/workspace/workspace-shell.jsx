@@ -58,6 +58,34 @@ export function createBuiltinRightPaneRegistry(extraRegistry = workspaceRightPan
   return registry;
 }
 
+/** @param {any} props */
+function WorkspaceShellDrawers({ drawerLayout, navigation, setNavigation, scenesEmpty, scenePanelContent, hasInspector, inspectorOpen, setInspectorOpen, inspectorClose, inspector, canManageChanges, changeSheetOpen, changeSheetProps, isPublicReview, projectBoardOpen, handleProjectBoardOpenChange, boardState, closeProjectBoard }) {
+  return <>
+    {drawerLayout && (
+      <Drawer isOpen={navigation} onOpenChange={setNavigation} side="start" label="场景" padding={0} className="workspace-glass workspace-drawer">
+        <PanelShell className="workspace-scene-drawer-content" header={<PanelHeader title="场景" onClose={() => setNavigation(false)} />} data-design-empty-state={scenesEmpty || undefined}>
+          {scenePanelContent}
+        </PanelShell>
+      </Drawer>
+    )}
+    {drawerLayout && hasInspector && (
+      <Drawer isOpen={inspectorOpen} onOpenChange={setInspectorOpen} side="end" label="检查器" padding={0} className="workspace-glass workspace-drawer workspace-review-drawer">
+        <PanelClose.Provider value={inspectorClose}>{inspector}</PanelClose.Provider>
+      </Drawer>
+    )}
+    {drawerLayout && <WorkspaceChangeSheetLayer show={canManageChanges && changeSheetOpen} {...changeSheetProps} />}
+    {!isPublicReview && (
+      <Drawer isOpen={projectBoardOpen} onOpenChange={handleProjectBoardOpenChange} side="start" width="min(94vw, 1360px)" hasScrim padding={0} label="我的项目看板" className="project-board-drawer">
+        {boardState.mounted ? (
+          <Suspense fallback={<div className="project-board-empty-screen"><Text role="status">正在读取…</Text></div>}>
+            <ProjectKanbanBoard inDrawer currentSlug={projectSlugFromLocation()} onClose={closeProjectBoard} refreshKey={boardState.refreshKey} />
+          </Suspense>
+        ) : null}
+      </Drawer>
+    )}
+  </>;
+}
+
 /**
  * 工作台左右两大列布局壳
  * @param {any} props
@@ -245,66 +273,16 @@ export function WorkspaceShell({
           </div>
         )}
         {companionOverlay}
-        {drawerLayout && (
-          <Drawer
-            isOpen={navigation}
-            onOpenChange={setNavigation}
-            side="start"
-            label="场景"
-            padding={0}
-            className="workspace-glass workspace-drawer"
-          >
-            <PanelShell
-              className="workspace-scene-drawer-content"
-              header={<PanelHeader title="场景" onClose={() => setNavigation(false)} />}
-              data-design-empty-state={scenesEmpty || undefined}
-            >
-              {scenePanelContent}
-            </PanelShell>
-          </Drawer>
-        )}
-        {drawerLayout && hasInspector && (
-          <Drawer
-            isOpen={inspectorOpen}
-            onOpenChange={setInspectorOpen}
-            side="end"
-            label="检查器"
-            padding={0}
-            className="workspace-glass workspace-drawer workspace-review-drawer"
-          >
-            <PanelClose.Provider value={inspectorClose}>{inspector}</PanelClose.Provider>
-          </Drawer>
-        )}
       </main>
-      {drawerLayout && (
-        <WorkspaceChangeSheetLayer
-          show={canManageChanges && changeSheetOpen}
-          {...changeSheetProps}
-        />
-      )}
-      {!isPublicReview && (
-        <Drawer
-          isOpen={projectBoardOpen}
-          onOpenChange={handleProjectBoardOpenChange}
-          side="start"
-          width="min(94vw, 1360px)"
-          hasScrim
-          padding={0}
-          label="我的项目看板"
-          className="project-board-drawer"
-        >
-          {boardState.mounted ? (
-            <Suspense fallback={<div className="project-board-empty-screen"><Text role="status">正在读取…</Text></div>}>
-              <ProjectKanbanBoard
-                inDrawer
-                currentSlug={projectSlugFromLocation()}
-                onClose={closeProjectBoard}
-                refreshKey={boardState.refreshKey}
-              />
-            </Suspense>
-          ) : null}
-        </Drawer>
-      )}
+      <WorkspaceShellDrawers
+        drawerLayout={drawerLayout} navigation={navigation} setNavigation={setNavigation}
+        scenesEmpty={scenesEmpty} scenePanelContent={scenePanelContent}
+        hasInspector={hasInspector} inspectorOpen={inspectorOpen} setInspectorOpen={setInspectorOpen}
+        inspectorClose={inspectorClose} inspector={inspector}
+        canManageChanges={canManageChanges} changeSheetOpen={changeSheetOpen} changeSheetProps={changeSheetProps}
+        isPublicReview={isPublicReview} projectBoardOpen={projectBoardOpen}
+        handleProjectBoardOpenChange={handleProjectBoardOpenChange} boardState={boardState} closeProjectBoard={closeProjectBoard}
+      />
       {overlaysFooter}
       <LiquidGlassDefs />
     </div>

@@ -542,55 +542,38 @@ export function useCompanionSurfaceActions(/** @type {any} */ {
 
   const handleDismiss = useCallback((opts = /** @type {any} */ (null)) => {
     if (isCommentDraft) onDismissCommentDraft?.(ui.text);
-    if (isParkedPinDraft && state.anchor?.draftId && !String(isCard ? latestFreeDraftTextRef.current : ui.text).trim() && !hasPendingStylesToSend) {
-      void onDeleteDraftPin?.({ anchor: state.anchor, pinId: state.focusPinId, autoReclaimEmpty: true });
-    }
+    if (isParkedPinDraft && state.anchor?.draftId && !String(isCard ? latestFreeDraftTextRef.current : ui.text).trim() && !hasPendingStylesToSend) void onDeleteDraftPin?.({ anchor: state.anchor, pinId: state.focusPinId, autoReclaimEmpty: true });
     const hideSceneEntry = Boolean(isSceneEntryAnchor && state.anchor?.preferSceneNavDock);
     if (hideSceneEntry) onDismissSceneEntry?.();
     if (isExpandIntent) onDismissExpandIntent?.();
     if (opts?.fromOutside && !isCommentDraft) onOutsideDismiss?.();
     submenuOpenRef.current = false; slashOpenRef.current = false;
     dispatchUi({ type: 'RESET_ON_DISMISS' });
-    dispatch({
-      type: 'DISMISS',
-      hideCompletely: Boolean(opts?.hideCompletely || isCommentDraft || hideSceneEntry || isExpandIntent),
-      forceHideAll: Boolean(opts?.forceHideAll),
-    });
+    dispatch({ type: 'DISMISS', hideCompletely: Boolean(opts?.hideCompletely || isCommentDraft || hideSceneEntry || isExpandIntent), forceHideAll: Boolean(opts?.forceHideAll) });
   }, [isCommentDraft, isExpandIntent, isParkedPinDraft, isCard, state.anchor, state.focusPinId, hasPendingStylesToSend, isSceneEntryAnchor, onDismissCommentDraft, onDeleteDraftPin, onDismissSceneEntry, onDismissExpandIntent, onOutsideDismiss, ui.text, dispatch, dispatchUi, submenuOpenRef, slashOpenRef, latestFreeDraftTextRef]);
 
   const hasParkedDraftContent = Boolean(String(isCard ? (latestFreeDraftTextRef.current || state.anchor?.draftText || '') : ui.text).trim());
   const canDeleteCurrentDraft = Boolean(onDeleteDraftPin && isPinAnchor && (isParkedPinDraft ? hasParkedDraftContent : (state.anchor?.isUnsentDraft || (focusPin?.lifecycle === PIN_LIFECYCLES.DRAFT && !focusPin?.hasDeliveryError))));
-  const handleDeleteDraft = canDeleteCurrentDraft ? async () => {
+  const runPinResetAction = (/** @type {() => Promise<any>} */ runner, { clearText = false } = {}) => async () => {
     if (ui.submitting) return false;
     dispatchUi({ type: 'SET_FIELD', key: 'submitting', value: true });
     try {
-      const ok = await onDeleteDraftPin({ anchor: state.anchor, pinId: state.focusPinId ?? null });
-      if (ok !== false) { latestFreeDraftTextRef.current = ''; submenuOpenRef.current = false; dispatchUi({ type: 'RESET_ON_DISMISS' }); dispatch({ type: 'DISMISS', hideCompletely: !isPinPopover }); }
+      const ok = await runner();
+      if (ok !== false) { if (clearText) latestFreeDraftTextRef.current = ''; submenuOpenRef.current = false; dispatchUi({ type: 'RESET_ON_DISMISS' }); dispatch({ type: 'DISMISS', hideCompletely: !isPinPopover }); }
       return ok;
     } finally { dispatchUi({ type: 'SET_FIELD', key: 'submitting', value: false }); }
-  } : null;
-
-  const handleUndoStyles = onUndoPendingStyles && (hasPendingStylesToSend || state.styleSummary || state.styleDiffs?.length) ? async () => {
-    if (ui.submitting) return false;
-    dispatchUi({ type: 'SET_FIELD', key: 'submitting', value: true });
-    try {
-      const ok = await onUndoPendingStyles({ itemIds: state.pendingStyleItemIds ?? EMPTY, pinId: state.focusPinId ?? null, anchor: state.anchor });
-      if (ok !== false) { submenuOpenRef.current = false; dispatchUi({ type: 'RESET_ON_DISMISS' }); dispatch({ type: 'DISMISS', hideCompletely: !isPinPopover }); }
-      return ok;
-    } finally { dispatchUi({ type: 'SET_FIELD', key: 'submitting', value: false }); }
-  } : null;
-
+  };
+  const handleDeleteDraft = canDeleteCurrentDraft ? runPinResetAction(() => onDeleteDraftPin({ anchor: state.anchor, pinId: state.focusPinId ?? null }), { clearText: true }) : null;
+  const handleUndoStyles = onUndoPendingStyles && (hasPendingStylesToSend || state.styleSummary || state.styleDiffs?.length) ? runPinResetAction(() => onUndoPendingStyles({ itemIds: state.pendingStyleItemIds ?? EMPTY, pinId: state.focusPinId ?? null, anchor: state.anchor })) : null;
   const handleExpandToCard = isPinPopover ? () => {
     if (onExpandPinToSessionCard) { onExpandPinToSessionCard({ currentDraftText: ui.text, side: activeSide }); return; }
     dispatch({ type: 'OPEN_SESSION_CARD', anchor: isParkedPinDraft ? { ...state.anchor, draftText: ui.text } : state.anchor, pinId: state.focusPinId, turnId: state.focusTurnId, locked: true, side: activeSide });
   } : null;
 
   return {
-    handleToggleSkill, handleToggleMcp, handleAddCapabilityItem, handleSlashOpenChange,
-    handleAgentPickerOpenChange, handleAgentPickerViewChange, handleLaunchSelectionChange,
-    handleCardDirtyChange, handleTogglePromptVoice, handleSubmit,
-    handleCapsuleSelectBot, handleCapsuleSelectSession, handleCapsuleConfirmLaunch,
-    handleChangeComposerText, handleChangeCardFollowUpText, handleDismiss,
-    handleDeleteDraft, handleUndoStyles, handleExpandToCard,
+    handleToggleSkill, handleToggleMcp, handleAddCapabilityItem, handleSlashOpenChange, handleAgentPickerOpenChange,
+    handleAgentPickerViewChange, handleLaunchSelectionChange, handleCardDirtyChange, handleTogglePromptVoice, handleSubmit,
+    handleCapsuleSelectBot, handleCapsuleSelectSession, handleCapsuleConfirmLaunch, handleChangeComposerText,
+    handleChangeCardFollowUpText, handleDismiss, handleDeleteDraft, handleUndoStyles, handleExpandToCard,
   };
 }

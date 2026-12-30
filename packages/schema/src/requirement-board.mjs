@@ -614,22 +614,12 @@ export function upsertMetricsSnapshotInDoc(existingDoc, rawSnapshot, { now = () 
   const base = normalizeMetricsSnapshotsDoc(existingDoc, { now, strict: false });
   const nextSnapshots = [...base.snapshots];
   const existingIdx = nextSnapshots.findIndex(/** @param {any} item */ item => item.id === checked.data.id);
-  if (existingIdx >= 0) {
-    nextSnapshots[existingIdx] = checked.data;
-  } else {
-    nextSnapshots.push(checked.data);
-  }
-  if (nextSnapshots.length > MAX_SNAPSHOTS) {
-    nextSnapshots.splice(0, nextSnapshots.length - MAX_SNAPSHOTS);
-  }
+  if (existingIdx >= 0) nextSnapshots[existingIdx] = checked.data;
+  else nextSnapshots.push(checked.data);
+  if (nextSnapshots.length > MAX_SNAPSHOTS) nextSnapshots.splice(0, nextSnapshots.length - MAX_SNAPSHOTS);
   return {
-    ok: true,
-    snapshot: checked.data,
-    data: {
-      schemaVersion: REQUIREMENT_BOARD_SCHEMA_VERSION,
-      updatedAt: now(),
-      snapshots: nextSnapshots,
-    },
+    ok: true, snapshot: checked.data,
+    data: { schemaVersion: REQUIREMENT_BOARD_SCHEMA_VERSION, updatedAt: now(), snapshots: nextSnapshots },
     errors: [],
   };
 }

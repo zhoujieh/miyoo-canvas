@@ -290,6 +290,85 @@ async function checkSkipRuntimeDrop({
 }
 
 /**
+ * @param {{
+ *   runtime: string,
+ *   releasesDir: string,
+ *   pluginRoot: string,
+ *   mcpDist: string,
+ *   serverDist: string,
+ *   canvasDist: string,
+ *   manifestPath: string,
+ *   manifest: any,
+ *   requiredRelatives: string[],
+ *   targetVersion: string,
+ *   releaseName: string,
+ *   token: string,
+ *   source: string | null,
+ *   commit: string | null,
+ * }} ctx
+ */
+async function stageRuntimeRelease({
+  runtime,
+  releasesDir,
+  pluginRoot,
+  mcpDist,
+  serverDist,
+  canvasDist,
+  manifestPath,
+  manifest,
+  requiredRelatives,
+  targetVersion,
+  releaseName,
+  token,
+  source,
+  commit,
+}) {
+  const stagingDir = path.join(runtime, `.staging-${token}`);
+  const releaseDir = path.join(releasesDir, releaseName);
+  try {
+    await mkdir(stagingDir, { recursive: true });
+    await Promise.all([
+      copyFile(path.join(mcpDist, 'mcp-stdio.mjs'), path.join(stagingDir, 'mcp-stdio.mjs')),
+      copyFile(path.join(mcpDist, 'guide.md'), path.join(stagingDir, 'guide.md')),
+      ...(manifest ? [copyFile(manifestPath, path.join(stagingDir, 'runtime-manifest.json'))] : []),
+      copyDirFiles(path.join(mcpDist, 'schema'), path.join(stagingDir, 'schema')),
+      copyDirFiles(serverDist, path.join(stagingDir, 'server')),
+      copyDirFiles(canvasDist, path.join(stagingDir, 'canvas-dist')),
+    ]);
+
+    const checks = await Promise.all(requiredRelatives.map(async rel => ({
+      rel,
+      ok: await existsNonEmptyReadable(path.join(stagingDir, rel)),
+    })));
+    const missing = checks.filter(item => !item.ok).map(item => item.rel);
+    if (missing.length) {
+      throw new Error(`运行时落盘校验失败，缺少或为空的文件: ${missing.join(', ')}`);
+    }
+
+    // 所有文件写完并校验通过后，最后写入 version.json（含 pluginRoot 供安装版运行时识别自带示例）。
+    const versionPayload = {
+      version: targetVersion,
+      release: releaseName,
+      pluginRoot: path.resolve(pluginRoot),
+      ...(source ? { source } : {}),
+      ...(commit ? { commit } : {}),
+    };
+    await writeFile(
+      path.join(stagingDir, 'version.json'),
+      JSON.stringify(versionPayload, null, 2) + '\n',
+      'utf8',
+    );
+    await rename(stagingDir, releaseDir);
+  } catch (error) {
+    await disposeQuietly(
+      () => rm(stagingDir, { recursive: true, force: true }),
+      (err) => logPluginError('清理 staging 目录失败', err),
+    );
+    throw error;
+  }
+}
+
+/**
  * @param {string} [pluginRoot]
  * @param {{
  *   version?: string,
@@ -382,51 +461,22 @@ export async function ensureRuntimeDropped(pluginRoot = PLUGIN_ROOT, options = {
   const token = `${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
   const safeVer = String(targetVersion).replace(/[^a-zA-Z0-9._-]+/g, '_') || 'v0';
   const releaseName = `${safeVer}-${token}`;
-  const stagingDir = path.join(runtime, `.staging-${token}`);
-  const releaseDir = path.join(releasesDir, releaseName);
-
-  try {
-    await mkdir(stagingDir, { recursive: true });
-    await Promise.all([
-      copyFile(path.join(mcpDist, 'mcp-stdio.mjs'), path.join(stagingDir, 'mcp-stdio.mjs')),
-      copyFile(path.join(mcpDist, 'guide.md'), path.join(stagingDir, 'guide.md')),
-      ...(manifest ? [copyFile(manifestPath, path.join(stagingDir, 'runtime-manifest.json'))] : []),
-      copyDirFiles(path.join(mcpDist, 'schema'), path.join(stagingDir, 'schema')),
-      copyDirFiles(serverDist, path.join(stagingDir, 'server')),
-      copyDirFiles(canvasDist, path.join(stagingDir, 'canvas-dist')),
-    ]);
-
-    const checks = await Promise.all(requiredRelatives.map(async rel => ({
-      rel,
-      ok: await existsNonEmptyReadable(path.join(stagingDir, rel)),
-    })));
-    const missing = checks.filter(item => !item.ok).map(item => item.rel);
-    if (missing.length) {
-      throw new Error(`运行时落盘校验失败，缺少或为空的文件: ${missing.join(', ')}`);
-    }
-
-    // 所有文件写完并校验通过后，最后写入 version.json（含 pluginRoot 供安装版运行时识别自带示例）。
-    const versionPayload = {
-      version: targetVersion,
-      release: releaseName,
-      pluginRoot: path.resolve(pluginRoot),
-      ...(source ? { source } : {}),
-      ...(commit ? { commit } : {}),
-    };
-    await writeFile(
-      path.join(stagingDir, 'version.json'),
-      JSON.stringify(versionPayload, null, 2) + '\n',
-      'utf8',
-    );
-
-    await rename(stagingDir, releaseDir);
-  } catch (error) {
-    await disposeQuietly(
-      () => rm(stagingDir, { recursive: true, force: true }),
-      (err) => logPluginError('清理 staging 目录失败', err),
-    );
-    throw error;
-  }
+  await stageRuntimeRelease({
+    runtime,
+    releasesDir,
+    pluginRoot,
+    mcpDist,
+    serverDist,
+    canvasDist,
+    manifestPath,
+    manifest,
+    requiredRelatives,
+    targetVersion,
+    releaseName,
+    token,
+    source,
+    commit,
+  });
 
   const symlinkType = process.platform === 'win32' ? 'junction' : undefined;
   const tmpCurrent = path.join(runtime, `.current.tmp-${token}`);
