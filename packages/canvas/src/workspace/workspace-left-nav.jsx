@@ -372,7 +372,9 @@ export function WorkspaceLeftNav({
       data-collapsed={collapsed ? 'true' : undefined}
       data-testid="left-nav-header"
     >
-      <ProjectAnchor title={title} projectIcon={projectIcon} collapsed={collapsed} isPublicReview={isPublicReview} />
+      <div className="workspace-left-project-slot">
+        <ProjectAnchor title={title} projectIcon={projectIcon} collapsed={collapsed} isPublicReview={isPublicReview} />
+      </div>
       <span
         className="workspace-left-header-title"
         title={title}

@@ -661,11 +661,21 @@ test('左侧栏项目图标：展开态与 48px 窄条态均渲染真实图片�
     }
   }
 
-  // 6) 尺寸与样式规则断言：展开/收起统一 24×24px、无边框无线条、rounded-sm
+  // 6) 尺寸与样式规则断言：展开/收起统一 24×24px、无边框无线条、rounded-sm，外层槽位随字号与底部收起按钮同中轴居中
+  const projectSlot = distCssDeclarations('.workspace-left-project-slot');
+  assert.equal(projectSlot.get('display'), 'inline-flex');
+  assert.equal(projectSlot.get('align-items'), 'center');
+  assert.equal(projectSlot.get('justify-content'), 'center');
+  assert.equal(projectSlot.get('flex'), 'none');
+  assert.equal(
+    projectSlot.get('inline-size'),
+    'calc(48px * var(--ui-font-scale, 1) - 2 * var(--spacing-2, 8px))',
+  );
+  assert.equal(projectSlot.get('block-size'), '100%');
   const anchor = distCssDeclarations('.workspace-left-project-anchor');
   assert.equal(anchor.get('inline-size'), '24px');
   assert.equal(anchor.get('block-size'), '24px');
-  assert.equal(anchor.get('margin-inline-start'), '4px');
+  assert.equal(anchor.get('margin-inline-start'), undefined);
   const icon = distCssDeclarations('.workspace-left-project-icon');
   assert.equal(icon.get('inline-size'), '24px');
   assert.equal(icon.get('block-size'), '24px');
