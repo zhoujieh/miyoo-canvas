@@ -7,7 +7,7 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: var(--spacing-xl) var(--spacing-lg) var(--spacing-md);
+  padding: var(--spacing-xl) var(--side-pane-pad, 20px) var(--side-pane-pad, 20px);
   pointer-events: none;
   background: linear-gradient(
     to top,

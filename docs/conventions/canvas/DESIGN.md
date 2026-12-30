@@ -149,3 +149,4 @@ motion:
 3. **单卡多行列表不切碎，外链去裸 URL**：同组条目收敛在单张卡片内逐行呈现，不拆成碎片小卡；外部文档/演示链接隐藏裸 URL，统一用右侧外链箭头图标（`↗`）触发
 4. **正文零圆点零缩进**：列表使用 `.side-pane-prose-list` / `.side-pane-prose-item`（零圆点、零序号、0px 贴左轴）；Markdown 内容挂载 `.side-pane-markdown`，一级主色正文 `--colors-text` 配次级柔和说明 `--colors-text-secondary`
 5. **空区块不渲染废占位卡**：无真实内容的区块直接返回 `null` 隐藏，不画「暂未补充 / 暂未配置」空壳占位卡
+6. **统一内边距与底部悬浮 Chat 避让**：统一由右侧边栏（`.workspace-right-body`）声明 `--side-pane-pad: 20px` 与 `--side-pane-dock-clearance`，各右栏面板统一消费上下左右 `20px` 与底部 Chat 自动避让，禁止各面板私自定义多档跳变边距
