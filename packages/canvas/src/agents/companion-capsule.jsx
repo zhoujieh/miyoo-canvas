@@ -8,7 +8,7 @@ import { Glyph } from '../ui/icons';
 import { MiyooAvatar } from '../ui/miyoo-avatar';
 import { VoiceInlineStatusAction, VoiceInlineTextEditor } from '../ui/voice-inline-editor';
 import { VoiceMicIcon, VoicePill } from '../ui/voice-pill';
-import { createInlineVoiceEditorHandlers, resolveInlineVoiceFieldState } from '../review/use-inline-voice-field.mjs';
+import { createInlineVoiceEditorHandlers, useVoiceFieldState } from '../review/use-inline-voice-field.mjs';
 import {
   CAPSULE_COLLAPSE_HYSTERESIS_PX, CAPSULE_COLLAPSE_HYSTERESIS_RATIO, CAPSULE_MAX_HEIGHT,
   CAPSULE_SINGLE_LINE_HEIGHT, CompanionContextDrawer, estimateCapsuleTextWidthPx,
@@ -144,7 +144,7 @@ export function CompanionCapsule(/** @type {any} */ {
   const inputRef = useRef(/** @type {any} */ (null));
 
   const isSessionFollowUp = Boolean(pinContext && onExpandSession);
-  const voiceField = resolveInlineVoiceFieldState({ voice, captureIdPrefix, text, legacyVoicePhase: promptVoicePhase });
+  const voiceField = useVoiceFieldState({ voice, captureIdPrefix, text, legacyVoicePhase: promptVoicePhase });
   const isInlineVoice = voiceField.isInlineVoice;
   const isInlineListening = voiceField.isListening;
   const displayComposerText = voiceField.displayText;
@@ -339,7 +339,7 @@ export function CompanionCapsule(/** @type {any} */ {
           tooltip={isInlineListening ? '暂停语音输入（可随时改字续录）' : '语音输入'}
           data-testid="companion-voice-trigger"
           data-recording={isInlineListening ? 'true' : undefined}
-          icon={<VoiceMicIcon active={isInlineListening} size={18} levels={voice?.levels} />}
+          icon={<VoiceMicIcon active={isInlineListening} size={18} levels={voice?.levels} telemetryStore={voice?.telemetryStore} />}
           isDisabled={submitting || promptVoicePhase === 'summarizing'}
           onClick={onToggleVoice}
         />
@@ -485,6 +485,7 @@ export function CompanionCapsule(/** @type {any} */ {
                 testId="companion-voice-pill"
                 elapsedMs={voice?.state?.elapsedMs ?? 0}
                 levels={voice?.levels}
+                telemetryStore={voice?.telemetryStore}
                 warned={Boolean(voice?.state?.warned)}
                 confirmCancel={Boolean(voice?.state?.confirmCancel)}
                 onStop={() => { void voice?.stopAndSummarize?.(); }}

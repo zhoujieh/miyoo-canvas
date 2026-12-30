@@ -1,11 +1,20 @@
 // @ts-check
+import { createStore } from '../lib/create-store.mjs';
+import { isVoiceRecordingSupported } from './voice-audio.mjs';
 import {
   createPausePolishController,
   deterministicPausePolishClient,
   insertTextAtOffset,
   replaceFinalizedSegmentInText,
   splitTextForInlineRender,
+  startLocalStreamPcmCapture,
 } from './voice-companion-model.mjs';
+import { createVoiceLocalStreamClient } from './voice-local-stream-client.mjs';
+import {
+  handleBrowserDictationError,
+  shouldAutoFinalizeDictationOnEnd,
+  startBrowserDictation,
+} from './voice-speech-recognition.mjs';
 import { preferencesStore } from '../workspace/preferences.mjs';
 
 export const SEND_LLM_PREEMPT_MS = 350;
@@ -26,6 +35,30 @@ export const INITIAL_LIVE_VOICE = Object.freeze({
   canRetry: false,
   target: /** @type {string | null} */ (null),
 });
+
+/** @param {any} live */
+export function computeLiveVoiceView(live) {
+  const split = splitTextForInlineRender(live.finalText, live.activeClause, live.insertOffset);
+  return {
+    ...live,
+    combinedText: split.combinedText,
+    hasDraft: split.hasDraft,
+    hasContent: Boolean(split.combinedText.trim()),
+    canUndoPolish: Boolean(live.undoSnapshot?.rawText && live.finalText === live.undoSnapshot.polishedText),
+    canRedoPolish: Boolean(live.redoSnapshot?.polishedText && live.finalText === live.redoSnapshot.rawText),
+  };
+}
+
+export const INITIAL_LIVE_VOICE_VIEW = Object.freeze(computeLiveVoiceView(INITIAL_LIVE_VOICE));
+
+/** @param {readonly number[]} idleLevels */
+export function createVoiceTelemetryStore(idleLevels) {
+  return createStore({
+    levels: idleLevels,
+    elapsedMs: 0,
+    live: INITIAL_LIVE_VOICE_VIEW,
+  });
+}
 
 /** @param {any} prev @param {Map<string, any>} segMap @param {string} segId @param {string} refinedText */
 export function applyRefinedSegment(prev, segMap, segId, refinedText) {
@@ -114,9 +147,9 @@ export function createInlinePauseController({ ioRef, liveRef, trackingRef, setLi
   });
 }
 
-/** 跨框切换后台独立闭包封口并写回旧框。 @param {Record<string, any>} params */
+/** 跨框切换后台独立闭包封口并写回旧框 @param {Record<string, any>} params */
 export function runDetachedBackgroundHandoff({
-  pcm, stream, dict, oldLive, hotwords, serverMode, runtime, notifyFieldSink,
+  pcm, stream, dict, oldLive, hotwords, serverMode, runtime, notifyFieldSink, signal = undefined, onSettled = undefined,
 }) {
   const oldCaptureId = oldLive.captureId;
   const split = splitTextForInlineRender(oldLive.finalText, oldLive.activeClause, oldLive.insertOffset);
@@ -124,19 +157,22 @@ export function runDetachedBackgroundHandoff({
     ? { start: split.beforeText.length, end: split.beforeText.length + split.draftText.length, text: split.draftText }
     : null;
   const baseText = split.combinedText;
-  if (oldCaptureId && baseText) notifyFieldSink(oldCaptureId, baseText);
+  if (oldCaptureId && baseText && !signal?.aborted) notifyFieldSink(oldCaptureId, baseText);
 
   void (async () => {
     try {
+      if (signal?.aborted) return;
       if (pcm) await (pcm.stopAsync ? pcm.stopAsync() : Promise.resolve(pcm.stop()));
+      if (signal?.aborted) return;
       let tailText = '';
       if (stream) {
-        const fin = await stream.finish().catch(() => ({ text: '' }));
+        const fin = await stream.finish({ signal }).catch(() => ({ text: '' }));
         tailText = String(fin?.text || '').trim();
       } else if (dict) {
         const fin = await dict.stop().catch(() => ({ text: '' }));
         tailText = String(fin?.text || '').trim();
       }
+      if (signal?.aborted) return;
       const merged = reconcileTailSegment(baseText, optimisticSpan, tailText, oldLive.insertOffset).trim();
       let finalText = merged;
       if (merged && serverMode !== 'public-review' && preferencesStore?.getSnapshot()?.voiceAutoPolish !== false) {
@@ -146,12 +182,17 @@ export function runDetachedBackgroundHandoff({
           hotwords,
           lockedSegments: oldLive.lockedSegments,
           voiceAutoStructure: preferencesStore?.getSnapshot()?.voiceAutoStructure !== false,
+          signal,
         });
         if (res?.text) finalText = res.text;
       }
-      if (oldCaptureId && finalText) notifyFieldSink(oldCaptureId, finalText);
+      if (!signal?.aborted && oldCaptureId && finalText) notifyFieldSink(oldCaptureId, finalText);
     } catch (err) {
-      console.debug?.('[voice-inline] background handoff failed', err);
+      if (!signal?.aborted) console.debug?.('[voice-inline] background handoff failed', err);
+    } finally {
+      if (signal?.aborted) void stream?.dispose?.();
+      else stream?.confirmSent?.();
+      onSettled?.();
     }
   })();
 }
@@ -265,6 +306,8 @@ export async function executeInlineFinalizeForSend(deps, currentText, cleanupLeg
   }
 
   pausePolishRef.current?.invalidate();
+  trackingRef.current.captureEpoch = (trackingRef.current.captureEpoch ?? 0) + 1;
+  trackingRef.current.starting = false;
   trackingRef.current.segments.clear();
   stopWaveTimer();
   ioRef.current.pcm = null;
@@ -295,5 +338,105 @@ export async function executeInlineFinalizeForSend(deps, currentText, cleanupLeg
   setLevels(idleLevels);
   if (stateRef.current.phase !== 'idle') dispatch({ type: 'COMMIT_SUCCESS' });
   return { text: finalText };
+}
+
+/** 执行内联流式启动并按 captureEpoch 在每段 await 后拦截迟到复活 @param {Record<string, any>} deps @param {Record<string, any>} req */
+export async function executeInlinePromptCaptureStart(deps, req) {
+  const {
+    ioRef, liveRef, trackingRef, runtimeRef, pausePolishRef, stateRef, serverMode, browserDictationSupported,
+    getCurrentHotwords, notifyFieldSink, clearUndoFadeTimer, resetTracking, stopWaveTimer, startWaveTimer,
+    setLive, setLevels, updatePartial, pauseForManualEdit, cancelInlineCapture, dispatch, onFallbackRef, statusRef,
+  } = deps;
+  const { id, captureId = null, targetKind, replyNoteId, sceneTabId, anchor, draftText, insertOffset } = req;
+  if (trackingRef.current.starting) return { ok: false, busy: true };
+  if (ioRef.current.pcm || ioRef.current.stream || ioRef.current.dict) {
+    const { pcm, stream, dict } = ioRef.current;
+    stopWaveTimer(); pausePolishRef.current?.invalidate();
+    ioRef.current.pcm = null; ioRef.current.stream = null; ioRef.current.dict = null;
+    const handoffAbort = new AbortController();
+    trackingRef.current.handoffAborts.add(handoffAbort);
+    runDetachedBackgroundHandoff({
+      pcm, stream, dict, oldLive: liveRef.current, hotwords: getCurrentHotwords(), serverMode,
+      runtime: runtimeRef.current, notifyFieldSink, signal: handoffAbort.signal,
+      onSettled: () => trackingRef.current.handoffAborts.delete(handoffAbort),
+    });
+    if (stateRef.current.phase === 'recording') dispatch({ type: 'DISMISS' });
+  }
+  resetTracking(); clearUndoFadeTimer();
+  trackingRef.current.finalize?.abortPolish?.(); trackingRef.current.finalize = null;
+  const myEpoch = ++trackingRef.current.captureEpoch;
+  trackingRef.current.starting = true;
+
+  try {
+    const resolvedCaptureId = captureId ?? id ?? null;
+    const seedText = typeof draftText === 'string' ? draftText : liveRef.current.finalText;
+    const seedOffset = Number.isInteger(insertOffset) ? insertOffset : seedText.length;
+    const target = targetKind === 'reply' ? 'reply' : targetKind === 'new' ? 'new' : (String(resolvedCaptureId || '').includes(':followup:') || String(resolvedCaptureId || '').includes(':card:') ? 'followup' : 'composer');
+    setLive({ ...INITIAL_LIVE_VOICE, captureId: resolvedCaptureId, inlineStatus: 'recording', finalText: seedText, lockedSegments: liveRef.current.captureId === resolvedCaptureId ? liveRef.current.lockedSegments : [], insertOffset: seedOffset, target });
+
+    const localVoiceEnabled = preferencesStore?.getSnapshot()?.localVoiceEnabled !== false;
+    const streamStatus = localVoiceEnabled ? await runtimeRef.current.checkAndPrepareStream() : { state: 'disabled' };
+    if (myEpoch !== trackingRef.current.captureEpoch) return { ok: false, cancelled: true };
+    if (localVoiceEnabled) void runtimeRef.current.checkAndPreparePolish();
+
+    if (localVoiceEnabled && streamStatus?.state === 'ready' && isVoiceRecordingSupported()) {
+      /** @type {any} */ let client = null;
+      /** @type {any} */ let pcm = null;
+      try {
+        client = createVoiceLocalStreamClient({
+          chunkFormat: 'pcm_s16le',
+          onPartial: (/** @type {any} */ partial) => { if (ioRef.current.stream === client) updatePartial(partial); },
+          onError: (/** @type {any} */ _err, /** @type {any} */ info) => { if (ioRef.current.stream === client && !info?.transient) setLive((/** @type {any} */ prev) => ({ ...prev, canRetry: Boolean(info?.canRetry) })); },
+        });
+        await client.start();
+        if (myEpoch !== trackingRef.current.captureEpoch) {
+          await client.dispose().catch((/** @type {unknown} */ err) => { console.debug?.('[voice-inline] dispose cancelled client', err); });
+          return { ok: false, cancelled: true };
+        }
+        pcm = await startLocalStreamPcmCapture({
+          onChunk: (/** @type {any} */ samples) => { if (ioRef.current.stream === client) void client.pushAudioChunk(samples).catch((/** @type {unknown} */ err) => { console.debug?.('[voice-inline] pushChunk', err); }); },
+          onLevels: (/** @type {any} */ nextLevels) => setLevels(nextLevels),
+          onTrackEnded: () => { if (ioRef.current.pcm === pcm) pauseForManualEdit(null, null, null, { statusNotice: '麦克风已断开，已保留当前文稿' }); },
+        });
+        if (myEpoch !== trackingRef.current.captureEpoch) {
+          pcm?.cancel?.();
+          await client.dispose().catch((/** @type {unknown} */ err) => { console.debug?.('[voice-inline] dispose cancelled client', err); });
+          return { ok: false, cancelled: true };
+        }
+        if (ioRef.current.lastClient && ioRef.current.lastClient !== client) void ioRef.current.lastClient.dispose?.();
+        ioRef.current.stream = client; ioRef.current.pcm = pcm; ioRef.current.lastClient = client;
+        trackingRef.current.starting = false;
+        setLive((/** @type {any} */ prev) => ({ ...prev, captureId: resolvedCaptureId, backend: 'local-stream', inlineStatus: 'recording' }));
+        dispatch({ type: 'START', id, captureId: resolvedCaptureId, targetKind, replyNoteId, sceneTabId, anchor, draftText: seedText, startedAt: Date.now() });
+        return { ok: true, backend: 'local-stream' };
+      } catch {
+        pcm?.cancel?.();
+        if (client) void client.dispose?.();
+        if (myEpoch !== trackingRef.current.captureEpoch) return { ok: false, cancelled: true };
+        cancelInlineCapture();
+      }
+    }
+
+    if (myEpoch !== trackingRef.current.captureEpoch) return { ok: false, cancelled: true };
+    if (browserDictationSupported) {
+      try {
+        const dict = startBrowserDictation({
+          onInterim: (/** @type {any} */ interim) => { if (ioRef.current.dict === dict) updatePartial(interim); },
+          onError: (/** @type {any} */ { message }) => {
+            if (ioRef.current.dict !== dict) return;
+            handleBrowserDictationError({ snapshot: stateRef.current, message, cleanupCapture: cancelInlineCapture, onDismiss: () => dispatch({ type: 'DISMISS' }), onFallbackToText: (/** @type {any} */ snap) => onFallbackRef.current?.(snap), onStatus: (/** @type {any} */ msg) => statusRef.current?.(msg) });
+          },
+          onEnd: () => { if (ioRef.current.dict === dict && shouldAutoFinalizeDictationOnEnd(stateRef.current)) pauseForManualEdit(); },
+        });
+        ioRef.current.dict = dict; trackingRef.current.starting = false; startWaveTimer();
+        setLive((/** @type {any} */ prev) => ({ ...prev, captureId: resolvedCaptureId, backend: 'browser-dictation', inlineStatus: 'recording' }));
+        dispatch({ type: 'START', id, captureId: resolvedCaptureId, targetKind, replyNoteId, sceneTabId, anchor, draftText: seedText, startedAt: Date.now() });
+        return { ok: true, backend: 'browser-dictation' };
+      } catch { cancelInlineCapture(); }
+    }
+    return null;
+  } finally {
+    if (myEpoch === trackingRef.current.captureEpoch) trackingRef.current.starting = false;
+  }
 }
 

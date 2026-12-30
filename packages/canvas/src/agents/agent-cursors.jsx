@@ -10,6 +10,9 @@ import {
 } from './agent-presence';
 import { agentDisplayColor } from './agent-palette.mjs';
 import { resolveAgentBrand } from './agent-target.mjs';
+import { canvasAnchorStore } from '../canvas/canvas-anchor-store.mjs';
+import { canvasCameraStore } from '../canvas/canvas-camera-store.mjs';
+import { PIN_SIZE } from '../review/review-geometry.mjs';
 import '../ui/agent-presence.css';
 
 const CURSOR_SPRING = { stiffness: 190, damping: 26, mass: 0.75, restDelta: 0.25 };
@@ -20,42 +23,23 @@ const ANCHOR_VIRTUAL_RADIUS = 28;
 export const CURSOR_POINTER_ANGLE_OFFSET = 135;
 export const WANDERING_ACTIONS = new Set(['editing', 'thinking', 'generating', 'queued']);
 export const CURSOR_EMOTIONAL_PHRASES = Object.freeze([
-  '马上安排',
-  '精细打磨',
-  '微调像素',
-  '灵感来了',
-  '认真雕琢',
-  '打磨细节',
-  '立刻搞定',
-  '润色一下',
+  '马上安排', '精细打磨', '微调像素', '灵感来了', '认真雕琢', '打磨细节', '立刻搞定', '润色一下',
 ]);
 
 export function pickCursorEmotionalPhrase(/** @type {any} */ previous = null, random = Math.random) {
-  const pool = previous
-    ? CURSOR_EMOTIONAL_PHRASES.filter(item => item !== previous)
-    : CURSOR_EMOTIONAL_PHRASES;
+  const pool = previous ? CURSOR_EMOTIONAL_PHRASES.filter(item => item !== previous) : CURSOR_EMOTIONAL_PHRASES;
   const list = pool.length ? pool : CURSOR_EMOTIONAL_PHRASES;
-  const idx = Math.max(0, Math.min(list.length - 1, Math.floor(random() * list.length)));
-  return list[idx];
+  return list[Math.max(0, Math.min(list.length - 1, Math.floor(random() * list.length)))];
 }
 
 export function pickCursorTitlePosition(/** @type {any} */ {
-  candidates = [],
-  width = 0,
-  height = 0,
-  viewportWidth = 1280,
-  viewportHeight = 800,
-  pins = [],
-  gap = 4,
+  candidates = [], width = 0, height = 0, viewportWidth = 1280, viewportHeight = 800, pins = [], gap = 4,
 } = {}) {
   const inViewport = (/** @type {any} */ [x, y]) => x >= 0 && x + width <= viewportWidth && y >= 0 && y + height <= viewportHeight;
   const clearOfPins = (/** @type {any} */ [x, y]) => pins.every((/** @type {any} */ pin) =>
     x + width <= pin.left - gap || x >= pin.right + gap || y + height <= pin.top - gap || y >= pin.bottom + gap,
   );
-  return candidates.find((/** @type {any} */ pos) => inViewport(pos) && clearOfPins(pos))
-    ?? candidates.find(inViewport)
-    ?? candidates[0]
-    ?? null;
+  return candidates.find((/** @type {any} */ pos) => inViewport(pos) && clearOfPins(pos)) ?? candidates.find(inViewport) ?? candidates[0] ?? null;
 }
 
 /**
@@ -170,29 +154,16 @@ export function pickWanderPoint(/** @type {any} */ region, /** @type {any} */ pr
  * 并对 angleDiff 做 [-180, 180] 归一化后累加到 accumulatedRotation，避免跨 ±180° 抽搐。
  */
 export function computeSmoothCursorRotation(/** @type {any} */ {
-  vx,
-  vy,
-  previousAngle = 0,
-  accumulatedRotation = 0,
-  offset = CURSOR_POINTER_ANGLE_OFFSET,
-  minSpeed = 12,
+  vx, vy, previousAngle = 0, accumulatedRotation = 0, offset = CURSOR_POINTER_ANGLE_OFFSET, minSpeed = 12,
 } = {}) {
-  if (!Number.isFinite(vx) || !Number.isFinite(vy)) {
-    return { moving: false, angle: previousAngle, accumulatedRotation };
-  }
-  const speed = Math.hypot(vx, vy);
-  if (speed < minSpeed) {
+  if (!Number.isFinite(vx) || !Number.isFinite(vy) || Math.hypot(vx, vy) < minSpeed) {
     return { moving: false, angle: previousAngle, accumulatedRotation };
   }
   const currentAngle = Math.atan2(vy, vx) * (180 / Math.PI) + offset;
   let angleDiff = currentAngle - previousAngle;
   while (angleDiff > 180) angleDiff -= 360;
   while (angleDiff < -180) angleDiff += 360;
-  return {
-    moving: true,
-    angle: currentAngle,
-    accumulatedRotation: accumulatedRotation + angleDiff,
-  };
+  return { moving: true, angle: currentAngle, accumulatedRotation: accumulatedRotation + angleDiff };
 }
 
 /**
@@ -265,17 +236,45 @@ export function resolveCursorOverlapOffsets(
   return result;
 }
 
+function projectScreenPinRects(/** @type {any} */ originNode, /** @type {any} */ cameraStore, /** @type {any} */ anchorStore) {
+  if (!anchorStore?.projectVisiblePinPoints) return [];
+  const plane = cameraStore?.getPlane?.() ?? originNode?.closest?.('.canvas-plane') ?? null;
+  const planeRect = plane?.getBoundingClientRect?.() ?? { left: 0, top: 0 };
+  const pts = anchorStore.projectVisiblePinPoints(cameraStore?.getSnapshot?.() ?? null, planeRect);
+  const half = PIN_SIZE / 2;
+  return pts.map((/** @type {any} */ pt) => ({
+    left: pt.x - half, right: pt.x + half, top: pt.y - half, bottom: pt.y + half,
+  }));
+}
+
+function placeAgentCursorTitle(/** @type {any} */ { pointerNode, originNode, titleNode, cameraStore, anchorStore }) {
+  if (!pointerNode || !originNode || !titleNode) return;
+  const cursor = pointerNode.getBoundingClientRect();
+  const origin = originNode.getBoundingClientRect();
+  const w = titleNode.offsetWidth, h = titleNode.offsetHeight, gap = 6;
+  const pins = projectScreenPinRects(originNode, cameraStore, anchorStore);
+  const candidates = [
+    ...[cursor.top + 4, cursor.bottom - h, cursor.top + (cursor.height - h) / 2]
+      .flatMap(py => [[cursor.right + gap, py], [cursor.left - w - gap, py]]),
+    ...[cursor.left + 8, cursor.right - w, cursor.left + (cursor.width - w) / 2]
+      .flatMap(px => [[px, cursor.bottom + gap], [px, cursor.top - h - gap]]),
+  ];
+  const position = pickCursorTitlePosition({
+    candidates, width: w, height: h,
+    viewportWidth: typeof innerWidth === 'number' ? innerWidth : 1280,
+    viewportHeight: typeof innerHeight === 'number' ? innerHeight : 800,
+    pins, gap,
+  });
+  titleNode.style.visibility = '';
+  if (position) {
+    const [tx, ty] = position;
+    titleNode.style.translate = `${tx - origin.left}px ${ty - origin.top}px`;
+  }
+}
+
 const AgentCursor = memo(function AgentCursor(/** @type {any} */ {
-  id,
-  targetKey: cursorTargetKey = null,
-  name: _name,
-  brand,
-  color,
-  action,
-  label,
-  x,
-  y,
-  wanderRegion = null,
+  id, targetKey: cursorTargetKey = null, name: _name, brand, color, action, label, x, y,
+  wanderRegion = null, cameraStore = canvasCameraStore, anchorStore = canvasAnchorStore,
 }) {
   const element = useRef(/** @type {any} */ (null));
   const pointer = useRef(/** @type {any} */ (null));
@@ -345,61 +344,30 @@ const AgentCursor = memo(function AgentCursor(/** @type {any} */ {
   }, []);
 
   useLayoutEffect(() => {
-    const node = title.current;
-    /** @type {number} */
-    let frame;
-    function place() {
-      if (!pointer.current || !element.current || !node) return;
-      const cursor = pointer.current.getBoundingClientRect();
-      const origin = element.current.getBoundingClientRect();
-      const w = node.offsetWidth, h = node.offsetHeight, gap = 6;
-      const pins = [...document.querySelectorAll('.canvas-screen-pin')].map(pin => pin.getBoundingClientRect());
-      const candidates = [
-        ...[cursor.top + 4, cursor.bottom - h, cursor.top + (cursor.height - h) / 2]
-          .flatMap(py => [[cursor.right + gap, py], [cursor.left - w - gap, py]]),
-        ...[cursor.left + 8, cursor.right - w, cursor.left + (cursor.width - w) / 2]
-          .flatMap(px => [[px, cursor.bottom + gap], [px, cursor.top - h - gap]]),
-      ];
-      const position = pickCursorTitlePosition({
-        candidates,
-        width: w,
-        height: h,
-        viewportWidth: innerWidth,
-        viewportHeight: innerHeight,
-        pins,
-        gap,
-      });
-      node.style.visibility = '';
-      if (position) {
-        const [tx, ty] = position;
-        node.style.translate = `${tx - origin.left}px ${ty - origin.top}px`;
-      }
-      frame = requestAnimationFrame(place);
-    }
-    place();
-    return () => cancelAnimationFrame(frame);
-  }, []);
-
-  useLayoutEffect(() => {
     const node = element.current;
     if (!node) return undefined;
     let settleTimer = /** @type {any} */ (null);
+    let rafId = /** @type {any} */ (null);
+    const placeNow = () => placeAgentCursorTitle({
+      pointerNode: pointer.current, originNode: element.current, titleNode: title.current, cameraStore, anchorStore,
+    });
+    const schedulePlace = () => {
+      if (rafId !== null || typeof requestAnimationFrame !== 'function') return;
+      let syncRan = false;
+      const id = requestAnimationFrame(() => { syncRan = true; rafId = null; placeNow(); });
+      rafId = syncRan ? null : id;
+    };
+    /** @type {any} */ (node).__schedulePlace = schedulePlace;
     const paint = (/** @type {any} */ nx, /** @type {any} */ ny) => {
       if (element.current !== node || !Number.isFinite(nx) || !Number.isFinite(ny)) return;
       node.style.setProperty('--agent-world-x', `${nx}px`);
       node.style.setProperty('--agent-world-y', `${ny}px`);
     };
     const updateMotion = () => {
-      if (reducedRef.current) {
-        rawRotation.jump(0);
-        rawScale.jump(1);
-        return;
-      }
+      if (reducedRef.current) { rawRotation.jump(0); rawScale.jump(1); return; }
       const next = computeSmoothCursorRotation({
-        vx: springX.getVelocity(),
-        vy: springY.getVelocity(),
-        previousAngle: previousAngleRef.current,
-        accumulatedRotation: accumulatedRotationRef.current,
+        vx: springX.getVelocity(), vy: springY.getVelocity(),
+        previousAngle: previousAngleRef.current, accumulatedRotation: accumulatedRotationRef.current,
       });
       if (next.moving) {
         previousAngleRef.current = next.angle;
@@ -407,27 +375,46 @@ const AgentCursor = memo(function AgentCursor(/** @type {any} */ {
         rawRotation.set(next.accumulatedRotation);
         rawScale.set(0.94);
         if (settleTimer) clearTimeout(settleTimer);
-        settleTimer = setTimeout(() => {
-          settleTimer = null;
-          rawScale.set(1);
-        }, 150);
+        settleTimer = setTimeout(() => { settleTimer = null; rawScale.set(1); }, 150);
       }
     };
     paint(springX.get(), springY.get());
-    const unsubX = springX.on('change', nx => {
-      paint(nx, springY.get());
-      updateMotion();
-    });
-    const unsubY = springY.on('change', ny => {
-      paint(springX.get(), ny);
-      updateMotion();
-    });
+    placeNow();
+    const unsubX = springX.on('change', nx => { paint(nx, springY.get()); updateMotion(); schedulePlace(); });
+    const unsubY = springY.on('change', ny => { paint(springX.get(), ny); updateMotion(); schedulePlace(); });
+    const unsubCam = cameraStore?.subscribe?.(schedulePlace);
+    const unsubAnc = anchorStore?.subscribe?.(schedulePlace);
+    const titleEl = title.current;
+    const planeEl = cameraStore?.getPlane?.() ?? node.closest?.('.canvas-plane') ?? null;
+    let lastTitleSize = titleEl ? `${titleEl.offsetWidth}x${titleEl.offsetHeight}` : '';
+    let lastPlaneSize = planeEl ? `${planeEl.clientWidth}x${planeEl.clientHeight}` : '';
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
+      const nextTitle = titleEl ? `${titleEl.offsetWidth}x${titleEl.offsetHeight}` : '';
+      const nextPlane = planeEl ? `${planeEl.clientWidth}x${planeEl.clientHeight}` : '';
+      if (nextTitle !== lastTitleSize || nextPlane !== lastPlaneSize) {
+        lastTitleSize = nextTitle; lastPlaneSize = nextPlane;
+        schedulePlace();
+      }
+    }) : null;
+    if (ro && titleEl) ro.observe(titleEl);
+    if (ro && planeEl) ro.observe(planeEl);
+    if (typeof window !== 'undefined') window.addEventListener('resize', schedulePlace);
     return () => {
-      unsubX();
-      unsubY();
+      delete /** @type {any} */ (node).__schedulePlace;
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      unsubX(); unsubY(); unsubCam?.(); unsubAnc?.(); ro?.disconnect();
+      if (typeof window !== 'undefined') window.removeEventListener('resize', schedulePlace);
       if (settleTimer) clearTimeout(settleTimer);
     };
-  }, [springX, springY, rawRotation, rawScale]);
+  }, [springX, springY, rawRotation, rawScale, cameraStore, anchorStore]);
+
+  useLayoutEffect(() => {
+    const prevCaption = /** @type {any} */ (title.current)?.__lastCaption;
+    if (title.current) /** @type {any} */ (title.current).__lastCaption = captionText;
+    if (prevCaption !== undefined && prevCaption !== captionText) {
+      /** @type {any} */ (element.current)?.__schedulePlace?.();
+    }
+  }, [captionText]);
 
   useLayoutEffect(() => {
     const shouldSnap = shouldSnapCursorToTarget({
@@ -662,7 +649,9 @@ export function useAgentElementBoxes(/** @type {any} */ { agents = [], scene, br
   return boxes;
 }
 
-export function AgentCursorsLayer(/** @type {any} */ { agents, scene, elementBoxes = {} }) {
+export function AgentCursorsLayer(/** @type {any} */ {
+  agents, scene, elementBoxes = {}, cameraStore = canvasCameraStore, anchorStore = canvasAnchorStore,
+}) {
   const boards = useMemo(() => new Map(scene.boards.map((/** @type {any} */ board) => [board.id, board])), [scene.boards]);
   const expanded = useMemo(() => expandAgentCursorTargets(agents), [agents]);
   if (!expanded.length) return null;
@@ -715,6 +704,8 @@ export function AgentCursorsLayer(/** @type {any} */ { agents, scene, elementBox
               x={finalPoint[0]}
               y={finalPoint[1]}
               wanderRegion={wanderRegion}
+              cameraStore={cameraStore}
+              anchorStore={anchorStore}
             />
           );
         })}

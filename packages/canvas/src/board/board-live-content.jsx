@@ -3,13 +3,9 @@ import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, us
 import { BRIDGE_COMMANDS, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 import { AppTabBar } from './app-tab-bar';
 import { matchesSnapshot } from './route-recovery.mjs';
-import { PageRecovery, LiveFrame, useAppStackState, useBridgeUpdates } from './board-bridge';
+import { PageRecovery, LiveFrame, useAppStackState } from './board-bridge';
 import {
-  boardLoadDeadline,
-  boardSlowAfter,
-  buildBoardSnapshotKey,
-  canCaptureLiveSnapshot,
-  resolveSnapshotFetchPlan,
+  boardLoadDeadline, boardSlowAfter, buildBoardSnapshotKey, canCaptureLiveSnapshot, resolveSnapshotFetchPlan,
 } from './board-status.mjs';
 import { projectUrl } from '../canvas/project-path.mjs';
 import { preferencesStore } from '../workspace/preferences.mjs';
@@ -23,6 +19,13 @@ const DEPARTURE_FREEZE_TIMEOUT_MS = 800;
 const DEPARTURE_FETCH_BUDGET_MS = 450;
 
 const noopSubscribe = () => () => {};
+function selectLayerStackSignature(/** @type {any} */ bridges, /** @type {any} */ ctx) {
+  const stack = bridges?.getStack?.(ctx.boardId);
+  const frame = bridges?.getLayer?.(ctx.boardId, ctx.layerId) ?? (ctx.isTop ? bridges?.get?.(ctx.boardId) : null);
+  const route = frame?.state?.route ?? '';
+  return stack ? `${stack.activeTabId ?? ''}|${stack.activeLayerId ?? ''}|${stack.depth ?? 0}|${stack.exitingLayer?.id ?? ''}|${route}` : route;
+}
+
 const useBridgeSelector = (/** @type {any} */ bridges, /** @type {any} */ selector) =>
   useSyncExternalStore(bridges?.subscribe ?? noopSubscribe, selector, selector);
 
@@ -48,7 +51,7 @@ function LiveLayer(/** @type {any} */ {
     () => ({ top: deviceTop, right: deviceRight, bottom: deviceBottom, left: deviceLeft }),
     [deviceTop, deviceRight, deviceBottom, deviceLeft],
   );
-  useBridgeUpdates(bridges);
+  useBridgeSelector(bridges, () => selectLayerStackSignature(bridges, { boardId: board.id, layerId: layer.id, isTop }));
   const ready = status === 'ready';
   const showSnapshot = index === 0 ? snapshot : null;
   const loadStatus = status;
@@ -162,17 +165,12 @@ export function LiveContent(/** @type {any} */ {
   const appContainer = Boolean(tabBar || stackActive);
   const snapshotScale = board.device?.kind === 'phone' ? 2 : 1;
   const taskPriority = resolveSnapshotTaskPriority({
-    selected: Boolean(selected),
-    visible: visible !== undefined ? Boolean(visible) : (display === 'live' || display === 'snapshot'),
+    selected: Boolean(selected), visible: visible !== undefined ? Boolean(visible) : (display === 'live' || display === 'snapshot'),
   });
   const priorityRef = useRef(taskPriority);
   priorityRef.current = taskPriority;
-
   const { top, bottom, left, right } = board.device;
-  const deviceSafeArea = useMemo(
-    () => ({ top, right, bottom, left }),
-    [top, right, bottom, left],
-  );
+  const deviceSafeArea = useMemo(() => ({ top, right, bottom, left }), [top, right, bottom, left]);
   const poster = board.poster && !posterBroken ? imageUrl(board.poster) : null;
   useEffect(() => setPosterBroken(false), [board.poster]);
   const stack = useAppStackState(bridges, board.id);
@@ -180,18 +178,11 @@ export function LiveContent(/** @type {any} */ {
   const entry = stack?.layers.at(-1)?.url ?? source.url;
   const basePage = matchesSnapshot(source, entry, pages?.get(stack?.activeLayerId));
   const hideDeviceNotch = useSyncExternalStore(
-    preferencesStore?.subscribe ?? noopSubscribe,
-    () => preferencesStore?.getSnapshot()?.hideDeviceNotch ?? true,
-    () => true,
+    preferencesStore?.subscribe ?? noopSubscribe, () => preferencesStore?.getSnapshot()?.hideDeviceNotch ?? true, () => true,
   );
-  const snapshotKey = buildBoardSnapshotKey(board.id, {
-    source, context: board.context, theme: board.theme, device: board.device, hideDeviceNotch,
-  });
+  const snapshotKey = buildBoardSnapshotKey(board.id, { source, context: board.context, theme: board.theme, device: board.device, hideDeviceNotch });
   const hasControllerSnapshots = typeof bridges?.peekSnapshot === 'function';
-  const controllerSnapshot = useBridgeSelector(
-    bridges,
-    () => (hasControllerSnapshots ? bridges.peekSnapshot(snapshotKey) : (bridges?.getSnapshot?.(snapshotKey) ?? null)),
-  );
+  const controllerSnapshot = useBridgeSelector(bridges, () => (hasControllerSnapshots ? bridges.peekSnapshot(snapshotKey) : (bridges?.getSnapshot?.(snapshotKey) ?? null)));
   const cached = controllerSnapshot ?? localSnapshot;
   image.current = cached;
   const snapshot = basePage ? cached : null;

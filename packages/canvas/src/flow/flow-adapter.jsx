@@ -125,12 +125,12 @@ const toIdSet = (/** @type {any} */ value) => (
 /** @type {any[]} */
 const noChangeItems = [];
 
-const BoardNode = memo(function BoardNode(/** @type {any} */ { id, data: board, offscreen, parked = false }) {
+const BoardNode = memo(function BoardNode(/** @type {any} */ { id, data: board, offscreen = false, parked = false }) {
   const flowLinks = useContext(FlowLinksContext);
   const { active = true, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, onPickSurfaceNode = null, selectedNodeId = null, mode, inspecting, hostPick = false, isPublicReview = false, onRetryBoard = null, onResumeInterruptedBoard = null, sources, live, bridges, previews, identities, mocks, canMoveBoards, onHoverBoard, boardGlowEnabled = true } = useContext(BoardStableContext);
   const { selectedSet, inspectedSet, agents, changeBatches, activeGlowBoardIds = null, boardLeads, linkEmphasis, arrivalGlow } = useContext(SelectionStateContext);
   const work = parked ? null : boardWork(board, agents, changeBatches);
-  const showBoardGlow = boardGlowEnabled && !parked && /** @type {any} */ (shouldShowBoardGlow)({ board, work, activeGlowBoardIds });
+  const showBoardGlow = Boolean(active) && !offscreen && boardGlowEnabled && !parked && /** @type {any} */ (shouldShowBoardGlow)({ board, work, activeGlowBoardIds });
   const boardArrival = boardGlowEnabled && !parked && arrivalGlow?.targetBoardId === id ? arrivalGlow : null;
   const preview = previewBadge(board, previews);
   const scenarios = scenarioBadges(board, { identities, mocks });

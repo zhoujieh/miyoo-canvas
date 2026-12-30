@@ -1,4 +1,5 @@
 // @ts-check
+import { createStore } from '../lib/create-store.mjs';
 import {
   finishMarqueeGesture,
   mergeMarqueeSelection,
@@ -492,5 +493,42 @@ export function createCanvasGestureController() {
     handleEscape,
     shouldRecapture,
     shouldKeepSpaceOnBridgeBlur,
+  };
+}
+
+/**
+ * 评论模式高频指针坐标外部 Store：下沉跟随鼠标头像渲染并直写 `.canvas-plane` 的 `data-marker-cursor`，避免击穿 `<Canvas>` 全树重绘
+ */
+export function createCommentPointerStore() {
+  const store = createStore({ pointer: /** @type {any} */ (null) });
+  let areaEl = /** @type {any} */ (null);
+  let isActive = false;
+  let currentMode = 'preview';
+
+  const syncAttr = (/** @type {any} */ pt = store.getState().pointer) => {
+    if (!areaEl) return;
+    const show = Boolean(isActive && currentMode === 'comment' && pt && !pt.frame);
+    if (show) areaEl.setAttribute?.('data-marker-cursor', 'true');
+    else areaEl.removeAttribute?.('data-marker-cursor');
+  };
+
+  return {
+    ...store,
+    syncContext(/** @type {{ area?: any, active?: boolean, mode?: string }} */ { area, active, mode } = {}) {
+      areaEl = area ?? null;
+      isActive = Boolean(active);
+      currentMode = mode ?? 'preview';
+      syncAttr();
+    },
+    setPointer(/** @type {any} */ nextOrUpdater) {
+      const prev = store.getState().pointer;
+      const next = typeof nextOrUpdater === 'function' ? nextOrUpdater(prev) : nextOrUpdater;
+      if (prev === next || (prev && next && prev.x === next.x && prev.y === next.y && prev.frame === next.frame)) {
+        syncAttr(prev);
+        return;
+      }
+      store.setState({ pointer: next }, true);
+      syncAttr(next);
+    },
   };
 }

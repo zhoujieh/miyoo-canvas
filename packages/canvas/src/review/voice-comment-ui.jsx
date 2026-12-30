@@ -247,6 +247,7 @@ export function VoiceComposerCapsule(/** @type {any} */ { voice }) {
       <VoicePill
         elapsedMs={voice.state.elapsedMs}
         levels={voice.levels}
+        telemetryStore={voice.telemetryStore}
         warned={voice.state.warned}
         confirmCancel={voice.state.confirmCancel}
         onStop={voice.stopAndSummarize}
@@ -270,6 +271,7 @@ export function VoiceReplyBar(/** @type {any} */ { voice }) {
         <VoicePill
           elapsedMs={voice.state.elapsedMs}
           levels={voice.levels}
+          telemetryStore={voice.telemetryStore}
           warned={voice.state.warned}
           confirmCancel={voice.state.confirmCancel}
           onStop={voice.stopAndSummarize}

@@ -1,46 +1,33 @@
 // @ts-check
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { BRIDGE_COMMANDS, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
-import { subscribeAllBridgeInspections, useBridgeUpdates } from '../board/board-bridge';
+import { subscribeAllBridgeInspections } from '../board/board-bridge';
 import { historyOrder } from '../canvas/canvas-data';
 import { activeDraftPage, clearDeletedStylePreview as clearDeletedStylePreviewOnBridges, collectDraftSnapshots, diffDrafts, historyFrame, hydrateDraftsFromSheet, lookupBoard, nextPlayback, pruneDeliveredDrafts, resetBoardStyles, styleItemDraftKey, unsentDraftMatcher } from './draft-playback.mjs';
 import { stylePageKey, buildHandoff, draftPatch, elementDraft, historyPatch, moveHistory, pageDraft, recordHistory, replaceDraft, sameStylePatch } from './style-handoff-model.mjs';
 import { createStyleClearCommand, createStyleDeleteItemCommand, createStyleEditCommand, createStyleNoteCommand, pruneDeliveredStyleCommands } from '../history/style-commands.mjs';
 import {
-  adaptPatchForLiveDom,
-  broadcastSharedStylePatch,
-  buildSurfaceNodeSelection,
-  buildUpdatedPageReplayList,
-  computeOfflineSurfaceChanges,
-  emptyHistory,
-  filterHistoryForNextDrafts,
-  mergeRuleMetaIntoChanges,
-  pageInfo,
-  restoreSurfaceUnitsInChanges,
-  revertRemovedPageDrafts,
-  runApplyDraftState,
-  runReplayOnFrame,
-  selectionAt,
-  surfacePageInfo,
+  adaptPatchForLiveDom, broadcastSharedStylePatch, buildSurfaceNodeSelection, buildUpdatedPageReplayList,
+  computeOfflineSurfaceChanges, emptyHistory, filterHistoryForNextDrafts, mergeRuleMetaIntoChanges,
+  pageInfo, restoreSurfaceUnitsInChanges, revertRemovedPageDrafts, runApplyDraftState,
+  runReplayOnFrame, selectionAt, surfacePageInfo,
 } from './style-draft-helpers.mjs';
 
+const noopSubscribe = () => () => {};
+const docKeyTokens = new WeakMap();
+let docKeySeq = 0;
+function formatBridgeDocKey(/** @type {any} */ docKey) {
+  if (!docKey) return '';
+  if (typeof docKey !== 'object') return String(docKey);
+  let token = docKeyTokens.get(docKey);
+  if (!token) { token = ++docKeySeq; docKeyTokens.set(docKey, token); }
+  return `obj:${token}`;
+}
+
 export function useStyleDrafts(/** @type {any} */ {
-  bridges,
-  board,
-  locateBoard,
-  onPick,
-  mode,
-  active,
-  onSyncDraftChange,
-  onSyncNoteChange,
-  onSyncClearDrafts,
-  sheetItems,
-  sheetLoaded = false,
-  boards,
-  historyEngine = null,
-  sceneScopeId = null,
+  bridges, board, locateBoard, onPick, mode, active, onSyncDraftChange, onSyncNoteChange,
+  onSyncClearDrafts, sheetItems, sheetLoaded = false, boards, historyEngine = null, sceneScopeId = null,
 }) {
-  useBridgeUpdates(bridges);
   const engineState = useSyncExternalStore(
     listener => (historyEngine ? historyEngine.subscribe(listener) : () => {}),
     () => (historyEngine ? historyEngine.getState() : null),
@@ -49,6 +36,17 @@ export function useStyleDrafts(/** @type {any} */ {
   const [selection, setSelection] = useState(/** @type {any} */ (null));
   const [location, setLocation] = useState(/** @type {any} */ (null));
   const [drafts, setDrafts] = useState(() => /** @type {Map<any, any>} */ (new Map()));
+  const boardId = board?.id;
+  const shouldTrackBridge = mode === 'edit' || drafts.size > 0;
+  useSyncExternalStore(
+    shouldTrackBridge && bridges?.subscribe ? bridges.subscribe : noopSubscribe,
+    () => {
+      if (!shouldTrackBridge || !boardId) return '';
+      const f = bridges?.get?.(boardId);
+      return f ? `${formatBridgeDocKey(f.documentKey)}|${f.state?.route ?? ''}|${f.state?.scrollX ?? 0},${f.state?.scrollY ?? 0}` : '';
+    },
+    () => '',
+  );
   const [history, setHistory] = useState(emptyHistory);
   const [pending, setPending] = useState(false);
   const [noteSyncing, setNoteSyncing] = useState(false);
@@ -72,7 +70,6 @@ export function useStyleDrafts(/** @type {any} */ {
   const latestSheet = useRef({ sheetItems, sheetLoaded, boards });
   latestSheet.current = { sheetItems, sheetLoaded, boards };
 
-  const boardId = board?.id;
   const bridgeFrame = bridges.get(boardId);
   const key = bridgeFrame?.documentKey;
   const isSurfaceSelection = Boolean(selection?.isSurfaceNode && selection.boardId === boardId);
@@ -176,7 +173,7 @@ export function useStyleDrafts(/** @type {any} */ {
     });
   }, [active, bridges]);
 
-  function selectSurfaceNode(/** @type {any} */ targetBoard, /** @type {any} */ payload, /** @type {any} */ { enterEdit = true } = {}) {
+  const selectSurfaceNode = useCallback((/** @type {any} */ targetBoard, /** @type {any} */ payload, /** @type {any} */ { enterEdit = true } = {}) => {
     if (!targetBoard?.id || !payload) return null;
     const next = buildSurfaceNodeSelection(targetBoard, payload);
     if (!next) return null;
@@ -184,7 +181,7 @@ export function useStyleDrafts(/** @type {any} */ {
     setSelection(next);
     shortcuts.current.onPick?.({ boardId: targetBoard.id, enterEdit });
     return next;
-  }
+  }, []);
 
   function locate(/** @type {any} */ page, /** @type {any} */ target) {
     dismissSelection();
@@ -239,22 +236,25 @@ export function useStyleDrafts(/** @type {any} */ {
     });
   }
 
-  const revision = bridges.version();
   useEffect(() => {
-    if (!active) return;
-    for (const id of drafts.keys()) {
-      const target = bridges.get(id);
-      const next = nextPlayback(displayed.current.get(id), id, target, drafts, owners.current, applied.current);
-      if (!next) continue;
-      displayed.current.set(id, next.current);
-      if (!next.replay) continue;
-      const { key: docKey, route } = next.current;
-      void run(async () => {
-        if (target.documentKey !== docKey || target.state.route !== route) return;
-        await shortcuts.current.replay(id, target);
-      }, { preserveNotice: true });
-    }
-  }, [active, bridges, revision, drafts]);
+    if (!active || !drafts.size) return undefined;
+    const syncDraftPlayback = () => {
+      for (const id of drafts.keys()) {
+        const target = bridges.get(id);
+        const next = nextPlayback(displayed.current.get(id), id, target, drafts, owners.current, applied.current);
+        if (!next) continue;
+        displayed.current.set(id, next.current);
+        if (!next.replay) continue;
+        const { key: docKey, route } = next.current;
+        void run(async () => {
+          if (target.documentKey !== docKey || target.state.route !== route) return;
+          await shortcuts.current.replay(id, target);
+        }, { preserveNotice: true });
+      }
+    };
+    syncDraftPlayback();
+    return bridges?.subscribe?.(syncDraftPlayback);
+  }, [active, bridges, drafts]);
 
   useEffect(() => {
     if (!sheetLoaded || pending || noteSyncing) return;
