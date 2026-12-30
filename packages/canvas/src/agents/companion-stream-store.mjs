@@ -34,6 +34,39 @@ function mergeTurnStreamMessages(prevMessages, deltaMessages, fullText, updatedA
   }
   return merged;
 }
+
+function mergeIncomingSceneTurns(/** @type {any} */ baseTurnsByScene, /** @type {string} */ sceneId, /** @type {any[]} */ incoming, /** @type {boolean} */ merge) {
+  const existing = merge ? (baseTurnsByScene[sceneId] ?? EMPTY_TURNS) : EMPTY_TURNS;
+  const byId = new Map();
+  for (const t of existing) { if (t?.turnId) byId.set(t.turnId, t); }
+  for (const t of incoming) { if (t?.turnId) byId.set(t.turnId, { ...(byId.get(t.turnId) ?? {}), ...t }); }
+  return [...byId.values()].sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')));
+}
+
+function clearPendingTurnInMap(/** @type {Map<string, Map<string, any>>} */ map, /** @type {string} */ turnId) {
+  if (!turnId || !map.size) return;
+  for (const [sceneId, turnMap] of map.entries()) {
+    turnMap.delete(turnId);
+    if (!turnMap.size) map.delete(sceneId);
+  }
+}
+
+function buildStreamTurnPatch(/** @type {{ event: any, turnId: string, text: string, status: string, prevTurn: any }} */ { event, turnId, text, status, prevTurn }) {
+  const updatedAt = event.updatedAt ?? new Date().toISOString();
+  const messages = mergeTurnStreamMessages(prevTurn?.messages ?? EMPTY_LIST, event.delta, text, updatedAt);
+  return {
+    turnId,
+    sessionId: event.sessionId ?? prevTurn?.sessionId ?? null,
+    agentId: event.agentId ?? prevTurn?.agentId ?? null,
+    batchId: event.batchId ?? prevTurn?.batchId ?? null,
+    itemIds: event.itemId ? [...new Set([...(prevTurn?.itemIds ?? []), event.itemId])] : (prevTurn?.itemIds ?? []),
+    replyExcerpt: text || prevTurn?.replyExcerpt || '',
+    messages,
+    status: status === 'done' ? 'replied' : status,
+    createdAt: prevTurn?.createdAt ?? updatedAt,
+    updatedAt,
+  };
+}
 const DEFAULT_CAPABILITIES = Object.freeze({
   loaded: false,
   loading: false,
@@ -84,6 +117,8 @@ export function createCompanionStreamStore(/** @type {any} */ {
 
   let rafHandle = /** @type {any} */ (null);
   let pendingStreamDeltas = new Map();
+  /** @type {Map<string, Map<string, any>>} */
+  let pendingSceneTurns = new Map();
   let capabilitiesPromise = /** @type {any} */ (null);
 
   const schedule = typeof scheduleFrame === 'function'
@@ -119,17 +154,17 @@ export function createCompanionStreamStore(/** @type {any} */ {
 
   function flushPendingStream() {
     rafHandle = null;
-    if (!pendingStreamDeltas.size) return;
-    const nextStreaming = /** @type {Record<string, any>} */ ({ ...snapshot.streamingByTurn });
-    let changed = false;
+    if (!pendingStreamDeltas.size && !pendingSceneTurns.size) return;
+    let nextStreaming = snapshot.streamingByTurn, streamingCopied = false, changed = false;
     for (const [turnId, patch] of pendingStreamDeltas.entries()) {
       if (TERMINAL_TURN_STATUSES.has(patch.status) || isTurnAlreadyTerminal(turnId)) {
         if (Object.hasOwn(nextStreaming, turnId)) {
-          delete nextStreaming[turnId];
-          changed = true;
+          if (!streamingCopied) { nextStreaming = { ...nextStreaming }; streamingCopied = true; }
+          delete nextStreaming[turnId]; changed = true;
         }
         continue;
       }
+      if (!streamingCopied) { nextStreaming = { ...nextStreaming }; streamingCopied = true; }
       const prev = nextStreaming[turnId] ?? { text: '', progress: '', updatedAt: 0 };
       nextStreaming[turnId] = {
         text: patch.replace ? patch.text : (prev.text + patch.text),
@@ -140,16 +175,26 @@ export function createCompanionStreamStore(/** @type {any} */ {
       changed = true;
     }
     pendingStreamDeltas = new Map();
-    if (!changed) return;
-    setSnapshot({
-      ...snapshot,
-      streamingByTurn: nextStreaming,
-    });
+    let nextTurnsByScene = snapshot.turnsByScene;
+    if (pendingSceneTurns.size) {
+      let turnsCopied = false;
+      for (const [sceneId, turnMap] of pendingSceneTurns.entries()) {
+        const validTurns = [...turnMap.values()].filter(t => t?.turnId && !isTurnAlreadyTerminal(t.turnId));
+        if (!validTurns.length) continue;
+        if (!turnsCopied) { nextTurnsByScene = { ...nextTurnsByScene }; turnsCopied = true; }
+        nextTurnsByScene[sceneId] = mergeIncomingSceneTurns(nextTurnsByScene, sceneId, validTurns, true);
+        changed = true;
+      }
+      pendingSceneTurns = new Map();
+    }
+    if (changed) setSnapshot({ ...snapshot, streamingByTurn: nextStreaming, turnsByScene: nextTurnsByScene });
   }
 
   function scheduleStreamFlush() {
     if (rafHandle !== null) return;
-    rafHandle = schedule(flushPendingStream);
+    let syncRan = false;
+    const handle = schedule(() => { syncRan = true; flushPendingStream(); });
+    rafHandle = syncRan ? null : handle;
   }
 
   function pushStreamDelta(/** @type {any} */ turnId, /** @type {any} */ { delta = '', replaceText = null, progress, status } = {}) {
@@ -178,6 +223,7 @@ export function createCompanionStreamStore(/** @type {any} */ {
   function clearStreamTurn(/** @type {any} */ turnId) {
     if (!turnId) return;
     pendingStreamDeltas.delete(turnId);
+    clearPendingTurnInMap(pendingSceneTurns, turnId);
     if (!Object.hasOwn(snapshot.streamingByTurn, turnId)) return;
     const nextStreaming = /** @type {Record<string, any>} */ ({ ...snapshot.streamingByTurn });
     delete nextStreaming[turnId];
@@ -186,33 +232,18 @@ export function createCompanionStreamStore(/** @type {any} */ {
 
   function upsertSceneTurns(/** @type {any} */ sceneId, /** @type {any} */ turns = [], /** @type {any} */ { merge = false } = {}) {
     if (!sceneId) return;
-    const incoming = Array.isArray(turns) ? turns.filter(Boolean) : [];
-    const existing = merge ? (snapshot.turnsByScene[sceneId] ?? EMPTY_TURNS) : EMPTY_TURNS;
-    const byId = new Map();
-    for (const t of existing) {
-      if (t?.turnId) byId.set(t.turnId, t);
-    }
-    for (const t of incoming) {
-      if (t?.turnId) byId.set(t.turnId, { ...(byId.get(t.turnId) ?? {}), ...t });
-    }
-    const sorted = [...byId.values()].sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')));
+    const sorted = mergeIncomingSceneTurns(snapshot.turnsByScene, sceneId, Array.isArray(turns) ? turns.filter(Boolean) : [], merge);
     let nextStreaming = snapshot.streamingByTurn;
     for (const t of sorted) {
       if (!t?.turnId || !TERMINAL_TURN_STATUSES.has(t.status)) continue;
       pendingStreamDeltas.delete(t.turnId);
+      clearPendingTurnInMap(pendingSceneTurns, t.turnId);
       if (Object.hasOwn(nextStreaming, t.turnId)) {
         if (nextStreaming === snapshot.streamingByTurn) nextStreaming = { ...snapshot.streamingByTurn };
         delete nextStreaming[t.turnId];
       }
     }
-    setSnapshot({
-      ...snapshot,
-      streamingByTurn: nextStreaming,
-      turnsByScene: {
-        ...snapshot.turnsByScene,
-        [sceneId]: sorted,
-      },
-    });
+    setSnapshot({ ...snapshot, streamingByTurn: nextStreaming, turnsByScene: { ...snapshot.turnsByScene, [sceneId]: sorted } });
   }
 
   async function loadSceneThreads(/** @type {any} */ {
@@ -271,37 +302,30 @@ export function createCompanionStreamStore(/** @type {any} */ {
     const text = typeof event.text === 'string' ? event.text : '';
     const status = typeof event.status === 'string' && event.status.trim() ? event.status.trim() : 'streaming';
     const isTerminal = TERMINAL_TURN_STATUSES.has(status);
-    const progress = typeof event.progress === 'string'
-      ? event.progress
-      : (status === 'streaming' ? '正在生成回复…' : '');
-    if (!isTerminal && !isTurnAlreadyTerminal(turnId)) {
+    if (!isTerminal && isTurnAlreadyTerminal(turnId)) return;
+    const progress = typeof event.progress === 'string' ? event.progress : (status === 'streaming' ? '正在生成回复…' : '');
+    const sceneId = typeof event.sceneGroupId === 'string' && event.sceneGroupId.trim() ? event.sceneGroupId.trim() : null;
+    const inSnapshotTurn = sceneId ? ((snapshot.turnsByScene[sceneId] ?? EMPTY_TURNS).find((/** @type {any} */ t) => t?.turnId === turnId) ?? null) : null;
+    const prevTurn = (sceneId ? pendingSceneTurns.get(sceneId)?.get(turnId) : null) ?? inSnapshotTurn;
+    const nextTurnPatch = sceneId ? buildStreamTurnPatch({ event, turnId, text, status, prevTurn }) : null;
+    if (!isTerminal) {
+      if (status === 'running' && sceneId && nextTurnPatch && !inSnapshotTurn && !text && !Array.isArray(event.delta)) {
+        const sorted = mergeIncomingSceneTurns(snapshot.turnsByScene, sceneId, [nextTurnPatch], true);
+        setSnapshot({ ...snapshot, streamingByTurn: { ...snapshot.streamingByTurn, [turnId]: { text: '', progress, status, updatedAt: Date.now() } }, turnsByScene: { ...snapshot.turnsByScene, [sceneId]: sorted } });
+        return;
+      }
+      if (sceneId && nextTurnPatch) {
+        let turnMap = pendingSceneTurns.get(sceneId);
+        if (!turnMap) { turnMap = new Map(); pendingSceneTurns.set(sceneId, turnMap); }
+        turnMap.set(turnId, nextTurnPatch);
+      }
       pushStreamDelta(turnId, { replaceText: text, progress, status });
+      return;
     }
-
-    const sceneId = typeof event.sceneGroupId === 'string' && event.sceneGroupId.trim()
-      ? event.sceneGroupId.trim()
-      : null;
-    if (sceneId) {
-      const existing = snapshot.turnsByScene[sceneId] ?? EMPTY_TURNS;
-      const prevTurn = existing.find((/** @type {any} */ t) => t?.turnId === turnId) ?? null;
-      const updatedAt = event.updatedAt ?? new Date().toISOString();
-      const messages = mergeTurnStreamMessages(prevTurn?.messages ?? EMPTY_LIST, event.delta, text, updatedAt);
-      upsertSceneTurns(sceneId, [{
-        turnId,
-        sessionId: event.sessionId ?? prevTurn?.sessionId ?? null,
-        agentId: event.agentId ?? prevTurn?.agentId ?? null,
-        batchId: event.batchId ?? prevTurn?.batchId ?? null,
-        itemIds: event.itemId ? [...new Set([...(prevTurn?.itemIds ?? []), event.itemId])] : (prevTurn?.itemIds ?? []),
-        replyExcerpt: text || prevTurn?.replyExcerpt || '',
-        messages,
-        status: status === 'done' ? 'replied' : status,
-        createdAt: prevTurn?.createdAt ?? updatedAt,
-        updatedAt,
-      }], { merge: true });
-    }
-    if (isTerminal) {
-      clearStreamTurn(turnId);
-    }
+    pendingStreamDeltas.delete(turnId);
+    clearPendingTurnInMap(pendingSceneTurns, turnId);
+    if (sceneId && nextTurnPatch) upsertSceneTurns(sceneId, [nextTurnPatch], { merge: true });
+    else clearStreamTurn(turnId);
   }
 
   function setAnchorCrop(/** @type {any} */ anchorId, /** @type {any} */ cropRef) {
@@ -497,6 +521,7 @@ export function createCompanionStreamStore(/** @type {any} */ {
       rafHandle = null;
     }
     pendingStreamDeltas = new Map();
+    pendingSceneTurns = new Map();
     capabilitiesPromise = null;
     setSnapshot({
       turnsByScene: {},

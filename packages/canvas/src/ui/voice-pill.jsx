@@ -1,5 +1,5 @@
 // @ts-check
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { IconButton } from './controls';
 import { Glyph } from './icons';
 import { AnimatePresence, MOTION_DURATION, MOTION_EASE, motion, useReducedMotion } from './motion';
@@ -17,6 +17,15 @@ const FADE_ZONE_RATIO = 0.55;
 const SWIPE_CANCEL_THRESHOLD = 36;
 const VOICE_ENTER_EASE = /** @type {[number, number, number, number]} */ ([0.23, 1, 0.32, 1]);
 const DEFAULT_LEVELS = Object.freeze(new Array(BAR_COUNT).fill(0.18));
+const NOOP_SUB = () => () => {};
+
+function useVoiceElapsed(/** @type {any} */ telemetryStore, /** @type {number} */ fallbackMs) {
+  return useSyncExternalStore(
+    telemetryStore ? telemetryStore.subscribe : NOOP_SUB,
+    () => (telemetryStore ? telemetryStore.getState().elapsedMs : fallbackMs),
+    () => fallbackMs,
+  );
+}
 
 export function formatVoiceClock(/** @type {any} */ ms) {
   const safe = Number.isFinite(ms) && ms > 0 ? Math.floor(ms / 1000) : 0;
@@ -65,10 +74,12 @@ function drawRoundedBar(/** @type {any} */ ctx, /** @type {any} */ x, /** @type 
   ctx.fill();
 }
 
-function VoiceRollingWave(/** @type {any} */ { levels, reduced }) {
+function VoiceRollingWave(/** @type {any} */ { levels, telemetryStore = null, reduced }) {
   const canvasRef = useRef(/** @type {any} */ (null));
   const levelsRef = useRef(levels);
   levelsRef.current = levels;
+  const storeRef = useRef(telemetryStore);
+  storeRef.current = telemetryStore;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -143,7 +154,7 @@ function VoiceRollingWave(/** @type {any} */ { levels, reduced }) {
       const dt = Math.max(0, Math.min(100, now - lastTime));
       lastTime = now;
 
-      const raw = computePeakLevel(levelsRef.current);
+      const raw = computePeakLevel(storeRef.current ? storeRef.current.getState().levels : levelsRef.current);
       const tau = raw > env ? ATTACK_MS : RELEASE_MS;
       const alpha = 1 - Math.exp(-dt / tau);
       env += (raw - env) * alpha;
@@ -186,33 +197,15 @@ function VoiceRollingWave(/** @type {any} */ { levels, reduced }) {
     };
   }, [reduced]);
 
-  return (
-    <canvas
-      ref={canvasRef}
-      className="ui-voice-pill-wave"
-      aria-hidden="true"
-    />
-  );
+  return <canvas ref={canvasRef} className="ui-voice-pill-wave" aria-hidden="true" />;
 }
 
-/**
- * 无嵌套录音条（还原 React Bits VoicePill 样式与动效）：
- * - 流式滚动波形 canvas + 计时 + 圆角停止方块 + 左滑取消微交互；
- * - 动效统一经 ui/motion 驱动，颜色全部绑定主题令牌。
- */
+/** 无嵌套录音条：滚动波形 canvas + 计时 + 停止方块 + 左滑取消 */
 export function VoicePill(/** @type {any} */ {
-  elapsedMs = 0,
-  levels = DEFAULT_LEVELS,
-  warned = false,
-  confirmCancel = false,
-  onStop,
-  onCancel,
-  onConfirmCancel,
-  onKeepRecording,
-  onCollapse,
-  className = '',
-  testId = 'voice-pill',
+  elapsedMs = 0, levels = DEFAULT_LEVELS, telemetryStore = null, warned = false, confirmCancel = false,
+  onStop, onCancel, onConfirmCancel, onKeepRecording, onCollapse, className = '', testId = 'voice-pill',
 }) {
+  const liveElapsedMs = useVoiceElapsed(telemetryStore, elapsedMs);
   const reduced = Boolean(useReducedMotion());
   const dragStartX = useRef(/** @type {any} */ (null));
   const [dragOffset, setDragOffset] = useState(0);
@@ -278,9 +271,9 @@ export function VoicePill(/** @type {any} */ {
               animate={{ opacity: 1 - dragProgress, x: 0, filter: 'blur(0px)' }}
               transition={{ duration: reduced ? MOTION_DURATION.reduced : 0.2, ease: VOICE_ENTER_EASE }}
             >
-              <VoiceRollingWave levels={levels} reduced={reduced} />
+              <VoiceRollingWave levels={levels} telemetryStore={telemetryStore} reduced={reduced} />
               <span className="ui-voice-pill-timer" data-testid="voice-pill-timer">
-                {formatVoiceClock(elapsedMs)}
+                {formatVoiceClock(liveElapsedMs)}
               </span>
             </motion.div>
             <motion.span
@@ -411,29 +404,19 @@ export function VoiceAudioButton(/** @type {any} */ { src, durationMs = null, la
   );
 }
 
-/**
- * 完整会话卡音字同框专用紧凑动态波浪声波条（仅保留滚动声波与计时，不重复放停止/取消按钮）。
- */
+/** 完整会话卡音字同框专用紧凑动态波浪声波条 */
 export function VoiceWaveStrip(/** @type {any} */ {
-  elapsedMs = 0,
-  levels = DEFAULT_LEVELS,
-  warned = false,
-  className = '',
-  testId = 'companion-voice-wave-strip',
+  elapsedMs = 0, levels = DEFAULT_LEVELS, telemetryStore = null, warned = false,
+  className = '', testId = 'companion-voice-wave-strip',
 }) {
   const reduced = Boolean(useReducedMotion());
+  const liveElapsedMs = useVoiceElapsed(telemetryStore, elapsedMs);
   const classes = ['ui-voice-wave-strip', className].filter(Boolean).join(' ');
   return (
-    <div
-      className={classes}
-      data-testid={testId}
-      data-warned={warned ? 'true' : undefined}
-      role="status"
-      aria-label="正在实时听写"
-    >
-      <VoiceRollingWave levels={levels} reduced={reduced} />
+    <div className={classes} data-testid={testId} data-warned={warned ? 'true' : undefined} role="status" aria-label="正在实时听写">
+      <VoiceRollingWave levels={levels} telemetryStore={telemetryStore} reduced={reduced} />
       <span className="ui-voice-pill-timer" data-testid="voice-wave-strip-timer">
-        {formatVoiceClock(elapsedMs)}
+        {formatVoiceClock(liveElapsedMs)}
       </span>
     </div>
   );
@@ -443,23 +426,18 @@ const VOICE_MIC_BAR_WIDTH = 3.2;
 const VOICE_MIC_BAR_GAP = 2.6;
 const VOICE_MIC_CENTER_Y = 12;
 
-/**
- * 随行语音右侧麦克风图标：
- * - 非录音态：干净 `<Glyph name="Mic" />`；
- * - 录音态：通过 Motion 弹簧平滑变形为 4 根音量驱动动态竖条 `<motion.svg>`（静音收拢为极短呼吸点，高音量中间两柱点亮鸢尾紫）；
- * - 严格遵守 prefers-reduced-motion 自动降级为静态声纹竖条。
- */
-export function VoiceMicIcon(/** @type {any} */ { active = false, size = 18, levels = null }) {
+/** 随行语音右侧麦克风图标：非录音态为 Mic，录音态弹簧变形为 4 根音量驱动竖条 */
+export function VoiceMicIcon(/** @type {any} */ { active = false, size = 18, levels = null, telemetryStore = null }) {
   const reduced = Boolean(useReducedMotion());
+  const liveLevels = useSyncExternalStore(
+    active && telemetryStore ? telemetryStore.subscribe : NOOP_SUB,
+    () => (active && telemetryStore ? telemetryStore.getState().levels : levels),
+    () => levels,
+  );
   const barsModel = active
     ? computeVoiceBars({
-      barCount: 4,
-      mode: 'recording',
-      levels,
-      minHeight: VOICE_MIC_BAR_WIDTH,
-      maxHeight: 17,
-      barWidth: VOICE_MIC_BAR_WIDTH,
-      reduced,
+      barCount: 4, mode: 'recording', levels: liveLevels,
+      minHeight: VOICE_MIC_BAR_WIDTH, maxHeight: 17, barWidth: VOICE_MIC_BAR_WIDTH, reduced,
     })
     : null;
   const morphTransition = reduced ? VOICE_BAR_TRANSITIONS.reduced : VOICE_BAR_TRANSITIONS.morphIn;
@@ -513,11 +491,10 @@ export function VoiceMicIcon(/** @type {any} */ { active = false, size = 18, lev
   );
 }
 
-/**
- * 切去其他场景时的顶角极克制迷你呼吸入口：点击一键跳回原录音落点并展开。
- */
-export function VoiceRecordingBeacon(/** @type {any} */ { elapsedMs = 0, onJumpBack }) {
+/** 切去其他场景时的顶角迷你呼吸入口：点击一键跳回原录音落点并展开 */
+export function VoiceRecordingBeacon(/** @type {any} */ { elapsedMs = 0, telemetryStore = null, onJumpBack }) {
   const reduced = Boolean(useReducedMotion());
+  const liveElapsedMs = useVoiceElapsed(telemetryStore, elapsedMs);
   return (
     <motion.button
       type="button"
@@ -537,7 +514,7 @@ export function VoiceRecordingBeacon(/** @type {any} */ { elapsedMs = 0, onJumpB
         transition={reduced ? undefined : { duration: 1.2, repeat: Infinity, ease: 'easeInOut' }}
       />
       <Glyph name="Mic" size={12} />
-      <span className="ui-voice-pill-timer">{formatVoiceClock(elapsedMs)}</span>
+      <span className="ui-voice-pill-timer">{formatVoiceClock(liveElapsedMs)}</span>
     </motion.button>
   );
 }

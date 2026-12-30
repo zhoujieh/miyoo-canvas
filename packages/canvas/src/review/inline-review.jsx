@@ -1,5 +1,5 @@
 // @ts-check
-import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Glyph } from '../ui/icons';
 import { DropdownMenu, IconButton, Text, VStack } from '../ui/controls';
 import { AnimatePresence, ExpandingSurface, MOTION_EASE, MotionList, Presence, motion, useArrival, usePinLanding, usePointerMotion, useReducedMotion } from '../ui/motion';
@@ -26,19 +26,26 @@ import {
 import './review-inline.css';
 
 const emptyList = /** @type {any[]} */ ([]);
+const noopSubscribe = () => () => {};
 const repliesOf = (/** @type {any} */ note) => (Array.isArray(note?.['x-replies'])
   ? note['x-replies'].filter(reply => typeof reply?.id === 'string' && typeof reply.text === 'string')
   : emptyList);
 
 /**
- * 评论工具激活时跟随指针的头像提示，固定屏幕尺寸且不遮挡落点本身。
+ * 评论工具激活时跟随指针的头像提示，固定屏幕尺寸且不遮挡落点本身
  */
-export function CommentPointerAvatar(/** @type {any} */ { visible, point, authorProfile }) {
+export function CommentPointerAvatar(/** @type {any} */ { visible, point, pointerStore = null, authorProfile }) {
+  const storePoint = useSyncExternalStore(
+    visible && pointerStore ? pointerStore.subscribe : noopSubscribe,
+    () => (visible && pointerStore ? pointerStore.getState().pointer : null),
+    () => null,
+  );
+  const effectivePoint = pointerStore ? storePoint : point;
   const shellRef = useRef(/** @type {any} */ (null)), lastPointRef = useRef(/** @type {any} */ (null)), reduced = Boolean(useReducedMotion());
-  const active = Boolean(visible && point && Number.isFinite(point.x) && Number.isFinite(point.y));
-  if (active) lastPointRef.current = point;
-  const renderPoint = active ? point : lastPointRef.current;
-  usePointerMotion(shellRef, active ? point : null, active);
+  const active = Boolean(visible && effectivePoint && Number.isFinite(effectivePoint.x) && Number.isFinite(effectivePoint.y));
+  if (active) lastPointRef.current = effectivePoint;
+  const renderPoint = active ? effectivePoint : lastPointRef.current;
+  usePointerMotion(shellRef, active ? effectivePoint : null, active);
   const author = resolveAuthorIdentity({ author: authorProfile?.name }, authorProfile);
   const motionProps = reduced
     ? { initial: { opacity: 0 }, animate: { opacity: 1, transition: { duration: 0.06 } }, exit: { opacity: 0, transition: { duration: 0.06 } } }
@@ -495,6 +502,7 @@ export function InlineReviewOverlay(/** @type {any} */ {
   launchContext = null,
   onSelectTargetAgent = null,
   pointer = null,
+  pointerStore = null,
   pins = emptyList,
   itemsById,
   agents = emptyList,
@@ -568,7 +576,13 @@ export function InlineReviewOverlay(/** @type {any} */ {
   }
   // 穿过跨源 iframe 边界时浏览器不一定派发父文档的 pointerleave。
   const hoverStateRef = useRef({ hasPreview: false, leavePin, cancelLeave, activeNote: null, draft: null }); hoverStateRef.current = { hasPreview: Boolean(preview), leavePin, cancelLeave, activeNote, draft };
-  useLayoutEffect(() => { if (hoverStateRef.current.hasPreview && pointer) hoverStateRef.current.leavePin(); }, [pointer]);
+  useLayoutEffect(() => {
+    if (hoverStateRef.current.hasPreview && pointer) hoverStateRef.current.leavePin();
+    if (!pointerStore) return undefined;
+    return pointerStore.subscribe(() => {
+      if (hoverStateRef.current.hasPreview && pointerStore.getState().pointer) hoverStateRef.current.leavePin();
+    });
+  }, [pointer, pointerStore]);
   const activeCursorItemIds = useMemo(() => {
     const ids = new Set();
     for (const agent of agents ?? emptyList) {
@@ -671,7 +685,7 @@ export function InlineReviewOverlay(/** @type {any} */ {
     )}
 
     <CommentPointerAvatar visible={canWriteAnnotation && commentMode}
-      point={pointer} authorProfile={authorProfile} />
+      point={pointer} pointerStore={pointerStore} authorProfile={authorProfile} />
 
     <Presence show={shown} motion="anchor" className="ui-annotation-presence">
       {surfacePos && shown && (

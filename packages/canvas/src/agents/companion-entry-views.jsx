@@ -1,5 +1,5 @@
 // @ts-check
-import React, { Suspense, lazy, useCallback, useEffect } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useSyncExternalStore } from 'react';
 import { Glyph } from '../ui/icons';
 import { MOTION_EASE, motion } from '../ui/motion';
 import { isImeComposingKeyEvent } from '../review/annotation-input';
@@ -33,7 +33,18 @@ export const preloadCompanionSessionCard = () => {
 };
 const LazyCompanionSessionCard = /** @type {import('react').ComponentType<any>} */ (lazy(preloadCompanionSessionCard));
 const EMPTY = /** @type {readonly any[]} */ (Object.freeze([]));
+const NOOP_SUB = () => () => {};
 const ICON_MORPH_SPRING = { type: /** @type {const} */ ('spring'), stiffness: 460, damping: 28, mass: 0.65 };
+
+/** @param {any} props */
+function LiveCompanionPillButton({ voiceTelemetryStore = null, isVoiceRecording = false, voiceLevels = null, ...rest }) {
+  const liveLevels = useSyncExternalStore(
+    isVoiceRecording && voiceTelemetryStore ? voiceTelemetryStore.subscribe : NOOP_SUB,
+    () => (isVoiceRecording && voiceTelemetryStore ? voiceTelemetryStore.getState().levels : voiceLevels),
+    () => voiceLevels,
+  );
+  return <CompanionPillButton {...rest} isVoiceRecording={isVoiceRecording} voiceLevels={liveLevels} />;
+}
 
 /** 监听全局点击外侧与 Esc 键以收起随行入口。@param {any} params */
 export function useCompanionOutsideDismiss(/** @type {any} */ {
@@ -185,11 +196,12 @@ export function renderCompanionSurfaceBody(/** @type {any} */ {
             animate={{ opacity: 1, scale: 1, rotate: 0 }}
             transition={reduced ? { duration: 0 } : ICON_MORPH_SPRING}
           >
-            <CompanionPillButton
+            <LiveCompanionPillButton
               pendingAskCount={pendingAskCount}
               connected={connected}
               voiceReady={voiceReady}
               isVoiceRecording={isVoiceRecording}
+              voiceTelemetryStore={voice?.telemetryStore ?? null}
               voiceLevels={voice?.levels ?? null}
               pillAvatarStatus={pillAvatarStatus}
               lookOffset={pillInteraction.lookOffset}
@@ -527,7 +539,9 @@ export function useCompanionSurfaceActions(/** @type {any} */ {
   }, [isParkedPinDraft, state.anchor?.draftId, ui.submitError, onChangeFreeDraftText, setSubmitError, latestFreeDraftTextRef]);
 
   const handleDismiss = useCallback((opts = /** @type {any} */ (null)) => {
-    const pausedText = isVoiceRecording ? voice?.pauseForManualEdit?.()?.text : null;
+    let pausedText = null;
+    if (isVoiceRecording) pausedText = voice?.pauseForManualEdit?.()?.text ?? null;
+    else if (voice?.hasActiveInlineCapture?.()) { voice.cancelInlineCapture?.(); voice.resetLiveDraft?.(); }
     const latestText = typeof pausedText === 'string' && pausedText ? (latestFreeDraftTextRef.current = pausedText) : ui.text;
     if (isCommentDraft) onDismissCommentDraft?.(latestText);
     if (isParkedPinDraft && state.anchor?.draftId && !String(isCard ? latestFreeDraftTextRef.current : latestText).trim() && !hasPendingStylesToSend) void onDeleteDraftPin?.({ anchor: state.anchor, pinId: state.focusPinId, autoReclaimEmpty: true });

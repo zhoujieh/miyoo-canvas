@@ -8,6 +8,8 @@ import {
   MAX_FREE_FONT_SIZE,
   MIN_FREE_FONT_SIZE,
 } from './free-elements-model.mjs';
+import { canvasAnchorStore } from './canvas-anchor-store.mjs';
+import { canvasCameraStore } from './canvas-camera-store.mjs';
 
 const TOOLBAR_HEIGHT = 36;
 const TOOLBAR_WIDTH = 188;
@@ -29,10 +31,61 @@ export function resolveFontSizeCommit(/** @type {any} */ raw, /** @type {any} */
 }
 
 /**
- * 选中文本元素时浮在选中框上方的紧凑字号工具条：减/增步进 + 数值输入 + 常用预设。
- * 屏幕坐标定位（不随画布缩放），按元素 DOM 位置每帧跟随，空间不足时翻到下方。
+ * 事件驱动单帧合并测量自由文本元素外框，静止态主线程 0 rAF
  */
-export function FreeTextToolbar(/** @type {any} */ { area, id, fontSize, hasFixedWidth = false, onChange, onResetAutoWidth }) {
+function observeFreeTextElementBox(/** @type {any} */ { area, id, cameraStore, anchorStore, onBox }) {
+  let frame = /** @type {any} */ (null);
+  const measure = () => {
+    const plane = area.current;
+    const esc = typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(id) : String(id);
+    const host = plane?.querySelector?.(`[data-element="${esc}"]`);
+    if (!host || !plane) return;
+    const r = host.getBoundingClientRect();
+    const p = plane.getBoundingClientRect();
+    const next = {
+      left: Math.round(r.left - p.left),
+      top: Math.round(r.top - p.top),
+      bottom: Math.round(r.bottom - p.top),
+      width: Math.round(p.width),
+    };
+    onBox((/** @type {any} */ old) => (old && old.left === next.left && old.top === next.top
+      && old.bottom === next.bottom && old.width === next.width ? old : next));
+  };
+  const schedule = () => {
+    if (frame !== null || typeof requestAnimationFrame !== 'function') return;
+    let syncRan = false;
+    const id = requestAnimationFrame(() => { syncRan = true; frame = null; measure(); });
+    frame = syncRan ? null : id;
+  };
+  measure();
+  const unsubCam = cameraStore?.subscribe?.(schedule);
+  const unsubAnc = anchorStore?.subscribe?.(schedule);
+  const plane = area.current;
+  const esc = typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(id) : String(id);
+  const host = plane?.querySelector?.(`[data-element="${esc}"]`);
+  let lastSig = `${host?.clientWidth ?? 0}x${host?.clientHeight ?? 0}|${plane?.clientWidth ?? 0}x${plane?.clientHeight ?? 0}`;
+  const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
+    const nextSig = `${host?.clientWidth ?? 0}x${host?.clientHeight ?? 0}|${plane?.clientWidth ?? 0}x${plane?.clientHeight ?? 0}`;
+    if (nextSig !== lastSig) { lastSig = nextSig; schedule(); }
+  }) : null;
+  if (ro && host) ro.observe(host);
+  if (ro && plane) ro.observe(plane);
+  if (typeof window !== 'undefined') window.addEventListener('resize', schedule);
+  return () => {
+    if (frame !== null) cancelAnimationFrame(frame);
+    unsubCam?.(); unsubAnc?.(); ro?.disconnect();
+    if (typeof window !== 'undefined') window.removeEventListener('resize', schedule);
+  };
+}
+
+/**
+ * 选中文本元素时浮在选中框上方的紧凑字号工具条：减/增步进 + 数值输入 + 常用预设
+ * 屏幕坐标定位（不随画布缩放），事件驱动单帧跟随，空间不足时翻到下方
+ */
+export function FreeTextToolbar(/** @type {any} */ {
+  area, id, fontSize, hasFixedWidth = false, onChange, onResetAutoWidth,
+  cameraStore = canvasCameraStore, anchorStore = canvasAnchorStore,
+}) {
   const [box, setBox] = useState(/** @type {any} */ (null));
   const committedSize = clampFontSize(fontSize);
   const [optimisticSize, setOptimisticSize] = useState(/** @type {any} */ (null));
@@ -48,28 +101,10 @@ export function FreeTextToolbar(/** @type {any} */ { area, id, fontSize, hasFixe
     setResetEpoch((/** @type {any} */ epoch) => epoch + 1);
   }, [id, committedSize]);
 
-  useLayoutEffect(() => {
-    let frame = 0;
-    const tick = () => {
-      const host = area.current?.querySelector(`[data-element="${CSS.escape(id)}"]`);
-      const plane = area.current;
-      if (host && plane) {
-        const r = host.getBoundingClientRect();
-        const p = plane.getBoundingClientRect();
-        const next = {
-          left: Math.round(r.left - p.left),
-          top: Math.round(r.top - p.top),
-          bottom: Math.round(r.bottom - p.top),
-          width: Math.round(p.width),
-        };
-        setBox((/** @type {any} */ old) => (old && old.left === next.left && old.top === next.top &&
-          old.bottom === next.bottom && old.width === next.width ? old : next));
-      }
-      frame = requestAnimationFrame(tick);
-    };
-    tick();
-    return () => cancelAnimationFrame(frame);
-  }, [area, id]);
+  useLayoutEffect(
+    () => observeFreeTextElementBox({ area, id, cameraStore, anchorStore, onBox: setBox }),
+    [area, id, cameraStore, anchorStore],
+  );
 
   if (!box) return null;
   const toolbarWidth = hasFixedWidth ? TOOLBAR_WIDTH + 34 : TOOLBAR_WIDTH;

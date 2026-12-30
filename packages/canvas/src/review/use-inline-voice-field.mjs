@@ -1,6 +1,9 @@
 // @ts-check
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { shouldAutoPauseOnKeyDown } from './voice-companion-model.mjs';
+import { INITIAL_LIVE_VOICE_VIEW } from './voice-inline-session-helpers.mjs';
+
+const NOOP_SUBSCRIBE = () => () => {};
 
 /**
  * 判断语音会话 captureId 是否归属于指定输入框前缀。
@@ -14,18 +17,45 @@ export function matchesVoiceCapture(captureId, prefix) {
 }
 
 /**
- * 计算单个输入框的内联语音归属与双色展示视图（严格按 captureId 隔离多框并发挂载）。
- * @param {{ voice?: any, captureIdPrefix?: string, text?: string, legacyVoicePhase?: string }} params
+ * 按 captureIdPrefix 切片订阅外部语音遥测 Store 中的 live 快照（非归属输入框零重绘）
+ * @param {any} voice
+ * @param {string} [captureIdPrefix]
+ */
+export function useVoiceLiveForPrefix(voice, captureIdPrefix = '') {
+  const store = voice?.telemetryStore ?? null;
+  return useSyncExternalStore(
+    store ? store.subscribe : NOOP_SUBSCRIBE,
+    () => {
+      if (!store) return null;
+      const lv = store.getState().live;
+      if (!captureIdPrefix) return lv;
+      return matchesVoiceCapture(lv.captureId, captureIdPrefix) ? lv : INITIAL_LIVE_VOICE_VIEW;
+    },
+    () => (store ? INITIAL_LIVE_VOICE_VIEW : null),
+  );
+}
+
+/**
+ * 计算单个输入框的内联语音归属与双色展示视图（严格按 captureId 隔离多框并发挂载）
+ * @param {{ voice?: any, liveOverride?: any, captureIdPrefix?: string, text?: string, legacyVoicePhase?: string }} params
  */
 export function resolveInlineVoiceFieldState({
   voice = null,
+  liveOverride = undefined,
   captureIdPrefix = '',
   text = '',
   legacyVoicePhase = 'idle',
 } = {}) {
   const isInlineVoice = Boolean(voice?.inlineVoiceEnabled);
   const statePhase = voice?.state?.phase ?? 'idle';
-  const rawLiveCaptureId = voice?.live?.captureId ?? null;
+  const liveObj = liveOverride !== undefined && liveOverride !== null
+    ? {
+        ...liveOverride,
+        captureId: statePhase === 'recording' ? (voice?.state?.captureId ?? voice?.state?.id ?? liveOverride.captureId) : liveOverride.captureId,
+        isListening: statePhase === 'recording' && liveOverride.backend !== 'idle',
+      }
+    : voice?.live;
+  const rawLiveCaptureId = liveObj?.captureId ?? null;
   const rawStateCaptureId = voice?.state?.captureId ?? voice?.state?.id ?? null;
   const activeCaptureId = rawLiveCaptureId || rawStateCaptureId || null;
   const hasExplicitId = Boolean(activeCaptureId);
@@ -37,38 +67,38 @@ export function resolveInlineVoiceFieldState({
   // 兼容旧单测 Mock（未填 captureId 但显式传了 promptVoicePhase='recording'）
   const isLegacyMockOwner = Boolean(
     !hasExplicitId
-      && (legacyVoicePhase === 'recording' || (!captureIdPrefix && voice?.live?.isListening)),
+      && (legacyVoicePhase === 'recording' || (!captureIdPrefix && liveObj?.isListening)),
   );
   const isMyVoiceSession = Boolean(isStrictOwner || isLegacyMockOwner);
-  const liveBackend = voice?.live?.backend;
+  const liveBackend = liveObj?.backend;
   const isInlineStreaming = liveBackend !== 'idle';
-  const inlineStatus = isStrictOwner ? (voice?.live?.inlineStatus ?? (voice?.live?.isListening ? 'recording' : 'idle')) : 'idle';
+  const inlineStatus = isStrictOwner ? (liveObj?.inlineStatus ?? (liveObj?.isListening ? 'recording' : 'idle')) : 'idle';
   const isMyLiveListening = Boolean(
     isInlineVoice
       && isMyVoiceSession
-      && (voice?.live?.isListening || inlineStatus === 'recording' || (statePhase === 'recording' && isInlineStreaming)),
+      && (liveObj?.isListening || inlineStatus === 'recording' || (statePhase === 'recording' && isInlineStreaming)),
   );
-  const isFinalizingAsr = Boolean(isInlineVoice && isStrictOwner && (inlineStatus === 'finalizing_asr' || voice?.live?.isFinalizingAsr));
-  const isPolishing = Boolean(isInlineVoice && isStrictOwner && (inlineStatus === 'polishing' || voice?.live?.isPolishing));
+  const isFinalizingAsr = Boolean(isInlineVoice && isStrictOwner && (inlineStatus === 'finalizing_asr' || liveObj?.isFinalizingAsr));
+  const isPolishing = Boolean(isInlineVoice && isStrictOwner && (inlineStatus === 'polishing' || liveObj?.isPolishing));
   const isReady = Boolean(isInlineVoice && isStrictOwner && inlineStatus === 'ready');
   const isLegacyRecording = Boolean(isMyVoiceSession && statePhase === 'recording' && !isMyLiveListening);
-  const hasDraft = Boolean(isMyLiveListening && voice?.live?.hasDraft);
+  const hasDraft = Boolean(isMyLiveListening && liveObj?.hasDraft);
   const hasContent = Boolean(
-    isMyVoiceSession && (isMyLiveListening ? voice?.live?.hasContent : Boolean(String(text ?? '').trim())),
+    isMyVoiceSession && (isMyLiveListening ? liveObj?.hasContent : Boolean(String(text ?? '').trim())),
   );
-  const displayText = hasDraft && typeof voice?.live?.combinedText === 'string'
-    ? voice.live.combinedText
+  const displayText = hasDraft && typeof liveObj?.combinedText === 'string'
+    ? liveObj.combinedText
     : text;
   const voicePhase = isMyVoiceSession ? (statePhase !== 'idle' ? statePhase : legacyVoicePhase) : 'idle';
-  const undoSnapshot = isStrictOwner ? (voice?.live?.undoSnapshot ?? null) : null;
-  const redoSnapshot = isStrictOwner ? (voice?.live?.redoSnapshot ?? null) : null;
+  const undoSnapshot = isStrictOwner ? (liveObj?.undoSnapshot ?? null) : null;
+  const redoSnapshot = isStrictOwner ? (liveObj?.redoSnapshot ?? null) : null;
   const canUndoPolish = Boolean(
     isInlineVoice && isStrictOwner && undoSnapshot?.rawText && String(text) === String(undoSnapshot.polishedText),
   );
   const canRedoPolish = Boolean(
     isInlineVoice && isStrictOwner && redoSnapshot?.polishedText && String(text) === String(redoSnapshot.rawText),
   );
-  const canRetry = Boolean(isInlineVoice && isStrictOwner && voice?.live?.canRetry);
+  const canRetry = Boolean(isInlineVoice && isStrictOwner && liveObj?.canRetry);
 
   return {
     isInlineVoice,
@@ -83,15 +113,27 @@ export function resolveInlineVoiceFieldState({
     hasDraft,
     hasContent,
     voicePhase,
-    finalText: isMyLiveListening ? (voice?.live?.finalText ?? text) : text,
-    activeClause: isMyLiveListening ? (voice?.live?.activeClause ?? '') : '',
-    insertOffset: isMyVoiceSession ? (voice?.live?.insertOffset ?? null) : null,
+    finalText: isMyLiveListening ? (liveObj?.finalText ?? text) : text,
+    activeClause: isMyLiveListening ? (liveObj?.activeClause ?? '') : '',
+    insertOffset: isMyVoiceSession ? (liveObj?.insertOffset ?? null) : null,
     displayText,
     undoSnapshot,
     canUndoPolish,
     canRedoPolish,
     canRetry,
   };
+}
+
+/**
+ * 订阅外部语音遥测并计算输入框内联语音状态
+ * @param {{ voice?: any, captureIdPrefix?: string, text?: string, legacyVoicePhase?: string }} params
+ */
+export function useVoiceFieldState({ voice = null, captureIdPrefix = '', text = '', legacyVoicePhase = 'idle' } = {}) {
+  const liveSlice = useVoiceLiveForPrefix(voice, captureIdPrefix);
+  return useMemo(
+    () => resolveInlineVoiceFieldState({ voice, liveOverride: liveSlice, captureIdPrefix, text, legacyVoicePhase }),
+    [voice, liveSlice, captureIdPrefix, text, legacyVoicePhase],
+  );
 }
 
 /**
@@ -190,10 +232,12 @@ export function useInlineVoiceField({
   onChangeText = null,
   legacyVoicePhase = 'idle',
 } = {}) {
+  const liveSlice = useVoiceLiveForPrefix(voice, captureIdPrefix);
   const field = useMemo(
-    () => resolveInlineVoiceFieldState({ voice, captureIdPrefix, text, legacyVoicePhase }),
-    [voice, captureIdPrefix, text, legacyVoicePhase],
+    () => resolveInlineVoiceFieldState({ voice, liveOverride: liveSlice, captureIdPrefix, text, legacyVoicePhase }),
+    [voice, liveSlice, captureIdPrefix, text, legacyVoicePhase],
   );
+  const activeLive = liveSlice ?? voice?.live;
   const textRef = useRef(text);
   textRef.current = text;
   const onChangeRef = useRef(onChangeText);
@@ -210,8 +254,8 @@ export function useInlineVoiceField({
     });
   }, [voice, captureIdPrefix]);
 
-  const liveFinalText = voice?.live?.finalText;
-  const liveHasDraft = Boolean(voice?.live?.hasDraft);
+  const liveFinalText = activeLive?.finalText;
+  const liveHasDraft = Boolean(activeLive?.hasDraft);
   const shouldSyncFinalText = Boolean(
     field.isInlineVoice
       && field.isStrictOwner
@@ -330,6 +374,11 @@ export function toggleCompanionPromptVoice({
   if (!voice) return;
   const prefix = captureIdPrefix || `companion:${target}:`;
   const activeCaptureId = voice.live?.captureId ?? voice.state?.captureId ?? voice.state?.id ?? null;
+  if (!opts?.forceStart && voice.state?.phase !== 'recording' && voice.hasActiveInlineCapture?.() && activeCaptureId && matchesVoiceCapture(activeCaptureId, prefix)) {
+    voice.cancelInlineCapture?.();
+    voice.resetLiveDraft?.();
+    return;
+  }
   const isMyRecording = voice.state?.phase === 'recording'
     && voice.state?.targetKind === targetKind
     && (activeCaptureId ? matchesVoiceCapture(activeCaptureId, prefix) : true);

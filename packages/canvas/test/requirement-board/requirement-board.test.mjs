@@ -310,6 +310,7 @@ test('requirement-board empty: 点击快捷芯片真实调用 onSubmitPrompt、�
           return slots[i].value;
         },
         useEffect() {},
+        useSyncExternalStore(_sub, getSnap) { return getSnap(); },
         createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
         Fragment: Symbol.for('react.fragment'),
       },
@@ -363,8 +364,9 @@ test('requirement-board empty: 点击快捷芯片真实调用 onSubmitPrompt、�
             export const useMemo = (...a) => g().useMemo(...a);
             export const useCallback = (...a) => g().useCallback(...a);
             export const useEffect = (...a) => g().useEffect(...a);
+            export const useSyncExternalStore = (...a) => g().useSyncExternalStore(...a);
             export const createElement = (...a) => g().createElement(...a);
-            export default { useState, useRef, useMemo, useCallback, useEffect, createElement };
+            export default { useState, useRef, useMemo, useCallback, useEffect, useSyncExternalStore, createElement };
           `,
           loader: 'js',
         }));

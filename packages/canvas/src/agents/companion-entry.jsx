@@ -39,11 +39,27 @@ import { matchesVoiceCapture, preloadCompanionSessionCard, renderCompanionSurfac
 import '../ui/companion-entry.css';
 
 const EMPTY = /** @type {readonly any[]} */ (Object.freeze([]));
+const EMPTY_OBJ = /** @type {Readonly<Record<string, any>>} */ (Object.freeze({}));
 const NOOP_SUBSCRIBE = () => () => {};
 const MORPH_SPRING = { type: /** @type {const} */ ('spring'), stiffness: 420, damping: 34, mass: 0.75 };
 
 /** @public */
 export { COMPANION_CHROME_SELECTORS, preloadCompanionSessionCard, readCompanionChromeRects, resolveCompanionPillAvatarStatus, resolveCompanionRingStatus };
+
+/** @param {any} s @param {any} ctx */
+function countPendingAsksForScene(s, ctx) {
+  const queue = s.askUserQueue;
+  if (!Array.isArray(queue) || queue.length === 0) return 0;
+  const turns = ctx.sceneId ? (s.turnsByScene?.[ctx.sceneId] ?? EMPTY) : EMPTY;
+  let turnIds = null;
+  let count = 0;
+  for (const ask of queue) {
+    if (ask?.status !== 'pending') continue;
+    if (!turnIds && turns.length > 0) turnIds = new Set(turns.map((/** @type {any} */ t) => t?.turnId).filter(Boolean));
+    if (isAskVisibleForScene(ask, { ...ctx, sceneTurnIds: turnIds })) count += 1;
+  }
+  return count;
+}
 
 /** @param {any} params */
 function useCompanionHoverTimers({ phase, pendingAskCount, isParkedPinDraft, anchor, focusPinId, latestFreeDraftTextRef, hasPendingStylesToSend, placementSideRef, onDeleteDraftPin, dispatch }) {
@@ -134,15 +150,22 @@ export function CompanionEntrySurface(/** @type {any} */ {
     latestFreeDraftTextRef.current = String(state.anchor.draftText);
   }
 
-  const askQueue = useCompanionStreamStore(s => s.askUserQueue, store);
-  const turnsByScene = useCompanionStreamStore(s => s.turnsByScene, store);
-  const streamingByTurn = useCompanionStreamStore(s => s.streamingByTurn, store);
-  const capabilities = useCompanionStreamStore(s => s.capabilities, store);
-  const sceneTurns = turnsByScene?.[sceneId] ?? EMPTY;
-  const sceneTurnIds = useMemo(() => new Set(sceneTurns.map((/** @type {any} */ t) => t?.turnId).filter(Boolean)), [sceneTurns]);
-  const pendingAskCount = useMemo(() => askQueue.filter((/** @type {any} */ ask) => ask?.status === 'pending' && isAskVisibleForScene(ask, {
-    sceneId, sceneBoardIds, agentId: targetAgent?.agentId ?? null, focusTurnId: state.focusTurnId ?? null, sceneTurnIds,
-  })).length, [askQueue, sceneId, sceneBoardIds, targetAgent?.agentId, state.focusTurnId, sceneTurnIds]);
+  const effectivePhase = state.phase === COMPANION_STATES.HOVER_LEAVING ? (state.returnPhase || COMPANION_STATES.COMPOSER) : state.phase;
+  const isCameraMoving = Boolean(state.gestureSuppressed || (isCommentDraft && layoutSnapshot?.cameraMoving));
+  const { isPill, isCard, isComposer } = resolveCompanionSurfaceFlags({ effectivePhase, phase: state.phase, hasAnchor: Boolean(state.anchor), isCommentDraft, isCameraMoving });
+  const isExpandedSurface = Boolean(isComposer || isCard);
+  const isPinPopover = Boolean(isPinAnchor && isExpandedSurface);
+
+  const selectPendingAskCount = useCallback(
+    (/** @type {any} */ s) => countPendingAsksForScene(s, { sceneId, sceneBoardIds, agentId: targetAgent?.agentId ?? null, focusTurnId: state.focusTurnId ?? null }),
+    [sceneId, sceneBoardIds, targetAgent?.agentId, state.focusTurnId],
+  );
+  const pendingAskCount = useCompanionStreamStore(selectPendingAskCount, store);
+  const needPinContext = Boolean(isPinPopover && isComposer && focusPin);
+  const askQueue = useCompanionStreamStore(s => (needPinContext ? s.askUserQueue : EMPTY), store);
+  const sceneTurns = useCompanionStreamStore(s => (isExpandedSurface && sceneId ? (s.turnsByScene?.[sceneId] ?? EMPTY) : EMPTY), store);
+  const streamingByTurn = useCompanionStreamStore(s => (needPinContext ? s.streamingByTurn : EMPTY_OBJ), store);
+  const capabilities = useCompanionStreamStore(s => (isExpandedSurface ? s.capabilities : null), store);
   const skills = capabilities?.skills ?? EMPTY;
   const mcps = capabilities?.mcps ?? EMPTY;
   const slashCandidates = capabilities?.slashCandidates ?? null;
@@ -175,10 +198,6 @@ export function CompanionEntrySurface(/** @type {any} */ {
     }
   }, [state.phase, state.gestureSuppressed, activeDraftId]);
 
-  const effectivePhase = state.phase === COMPANION_STATES.HOVER_LEAVING ? (state.returnPhase || COMPANION_STATES.COMPOSER) : state.phase;
-  const isCameraMoving = Boolean(state.gestureSuppressed || (isCommentDraft && layoutSnapshot?.cameraMoving));
-  const { isPill, isCard, isComposer } = resolveCompanionSurfaceFlags({ effectivePhase, phase: state.phase, hasAnchor: Boolean(state.anchor), isCommentDraft, isCameraMoving });
-  const isPinPopover = Boolean(isPinAnchor && (isCard || isComposer));
   const isUnlockedPinHover = Boolean(isPinPopover && !state.pinLocked);
   const trackLiveCamera = Boolean((isPinPopover || isCommentDraft) && state.phase !== COMPANION_STATES.HIDDEN);
   const liveCamera = useSyncExternalStore(trackLiveCamera && cameraStore ? cameraStore.subscribe : NOOP_SUBSCRIBE, () => (trackLiveCamera && cameraStore ? cameraStore.getSnapshot() : null), () => (trackLiveCamera && cameraStore ? cameraStore.getSnapshot() : null));
@@ -322,7 +341,9 @@ export function CompanionEntrySurface(/** @type {any} */ {
     const bound = agents.filter((/** @type {any} */ item) => Array.isArray(item?.groupIds) && item.groupIds.includes(sceneId));
     return bound.length ? bound : agents;
   }, [agents, sceneId]);
-  const pinContext = useMemo(() => (!isPinPopover || !isComposer || !focusPin) ? null : buildPinCapsuleContextModel(focusPin, { activeAgents, askUserQueue: askQueue, turnsByScene, sceneId, streamingByTurn }), [isPinPopover, isComposer, focusPin, activeAgents, askQueue, turnsByScene, sceneId, streamingByTurn]);
+  const pinContext = useMemo(() => (!needPinContext ? null : buildPinCapsuleContextModel(focusPin, {
+    activeAgents, askUserQueue: askQueue, turnsByScene: sceneId ? { [sceneId]: sceneTurns } : EMPTY_OBJ, sceneId, streamingByTurn,
+  })), [needPinContext, focusPin, activeAgents, askQueue, sceneTurns, sceneId, streamingByTurn]);
 
   const fontScale = useUiFontScale();
   const hasComposerContextBar = Boolean(

@@ -2,37 +2,21 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
 import { safeRandomUUID } from '@miyoo/schema/uuid';
+import { useStoreSelector } from '../lib/create-store.mjs';
 import { preferencesStore } from '../workspace/preferences.mjs';
 import { useOutsidePointerDown } from '../ui/use-overlay-dismiss';
 import {
-  VOICE_MAX_BYTES,
-  VOICE_MAX_DURATION_MS,
-  VOICE_MIN_DURATION_MS,
-  VOICE_WAVE_BARS,
-  audioExtForMime,
-  isVoiceRecordingSupported,
-  normalizeBaseAudioMime,
-  startVoiceCapture,
-  transcodeAudioBlobToWav,
+  VOICE_MAX_BYTES, VOICE_MAX_DURATION_MS, VOICE_MIN_DURATION_MS, VOICE_WARN_DURATION_MS, VOICE_WAVE_BARS,
+  audioExtForMime, isVoiceRecordingSupported, normalizeBaseAudioMime, startVoiceCapture, transcodeAudioBlobToWav,
 } from './voice-audio.mjs';
+import { INITIAL_BROWSER_STT_STATUS, browserSttClient, browserSttStore } from './voice-browser-stt.mjs';
 import {
-  INITIAL_BROWSER_STT_STATUS,
-  browserSttClient,
-  browserSttStore,
-} from './voice-browser-stt.mjs';
-import {
-  INITIAL_VOICE_COMMENT_STATE,
-  VOICE_MODEL_DOWNLOAD_FAILED_MESSAGE,
-  VOICE_MODEL_DOWNLOADING_MESSAGE,
-  executeVoiceSummarizeFlow,
-  reduceVoiceComment,
-  resolveVoiceAvailability,
-  resolveWaitingForModelTransition,
-  shouldShowVoiceBeacon,
-  startCompanionDictationSafely,
-  stopCompanionDictationSafely,
+  INITIAL_VOICE_COMMENT_STATE, VOICE_MODEL_DOWNLOAD_FAILED_MESSAGE, VOICE_MODEL_DOWNLOADING_MESSAGE,
+  executeVoiceSummarizeFlow, reduceVoiceComment, resolveVoiceAvailability, resolveWaitingForModelTransition,
+  shouldShowVoiceBeacon, startCompanionDictationSafely, stopCompanionDictationSafely,
 } from './voice-comment-model.mjs';
 import { useVoiceInlineSession } from './use-voice-inline-session';
+import { createVoiceTelemetryStore } from './voice-inline-session-helpers.mjs';
 import {
   finalizeBrowserDictation,
   handleBrowserDictationError,
@@ -78,7 +62,9 @@ export function useVoiceComment(/** @type {any} */ {
     }
   }, [serverMode, browserStt]);
   const [state, dispatch] = useReducer(reduceVoiceComment, INITIAL_VOICE_COMMENT_STATE);
-  const [levels, setLevels] = useState(IDLE_LEVELS);
+  const [telemetryStore] = useState(() => createVoiceTelemetryStore(IDLE_LEVELS));
+  const setLevels = useCallback((/** @type {any} */ nextLevels) => telemetryStore.setState({ levels: nextLevels }), [telemetryStore]);
+  const inlineBackend = useStoreSelector(telemetryStore, (/** @type {any} */ s) => s.live.backend, Object.is);
   const stateRef = useRef(state);
   stateRef.current = state;
 
@@ -101,37 +87,28 @@ export function useVoiceComment(/** @type {any} */ {
   const browserDictationSupported = useMemo(() => isBrowserDictationSupported(), []);
   const effectiveBrowserSttState = serverMode === 'public-review' ? 'not_installed' : browserSttStatus.state;
   const availability = useMemo(() => resolveVoiceAvailability({
-    serverMode,
-    voiceSummarizeEnabled,
-    voiceApiConfig: prefs?.voiceApiConfig,
-    recordingSupported,
-    browserDictationSupported,
-    browserSttState: effectiveBrowserSttState,
+    serverMode, voiceSummarizeEnabled, voiceApiConfig: prefs?.voiceApiConfig,
+    recordingSupported, browserDictationSupported, browserSttState: effectiveBrowserSttState,
   }), [serverMode, voiceSummarizeEnabled, prefs?.voiceApiConfig, recordingSupported, browserDictationSupported, effectiveBrowserSttState]);
-
-  const commentDefaultInput = availability.visible && prefs?.commentDefaultInput === 'voice'
-    ? 'voice'
-    : 'text';
-
+  const commentDefaultInput = availability.visible && prefs?.commentDefaultInput === 'voice' ? 'voice' : 'text';
   const stopDictationWave = useCallback(() => {
-    if (dictationWaveTimerRef.current) {
-      clearInterval(dictationWaveTimerRef.current);
-      dictationWaveTimerRef.current = null;
-    }
+    if (dictationWaveTimerRef.current) { clearInterval(dictationWaveTimerRef.current); dictationWaveTimerRef.current = null; }
   }, []);
 
   const stopAndSummarizeRef = useRef(/** @type {any} */ (null));
   const {
-    liveView: inlineLiveSnapshot, hasActiveInlineCapture, startInlinePromptCapture, stopInlineCaptureAndCommit, cancelInlineCapture,
+    hasActiveInlineCapture, isStartingInlineCapture, startInlinePromptCapture, stopInlineCaptureAndCommit, cancelInlineCapture,
     pauseForManualEdit: pauseInlineForManualEdit, syncManualEdit, setInsertOffset, setImeComposing,
     undoPolish, redoPolish, retryLastCapture, registerFieldSink,
     finalizeForSend: finalizeInlineForSend, resetLiveDraft, setHotwordsContextProvider,
   } = useVoiceInlineSession({
     serverMode, currentSceneTabId, browserDictationSupported, stateRef, dispatch,
-    setLevels, idleLevels: IDLE_LEVELS, onFallbackRef, statusRef,
+    setLevels, idleLevels: IDLE_LEVELS, onFallbackRef, statusRef, telemetryStore,
   });
 
   const cleanupLegacyCapture = useCallback(() => {
+    /** @type {any} */ (captureRef).epoch = ((/** @type {any} */ (captureRef)).epoch ?? 0) + 1;
+    /** @type {any} */ (captureRef).starting = false;
     stopDictationWave();
     const cap = captureRef.current; captureRef.current = null; if (cap) cap.cancel();
     const dict = dictationRef.current; dictationRef.current = null; if (dict) dict.cancel();
@@ -139,8 +116,8 @@ export function useVoiceComment(/** @type {any} */ {
   }, [stopDictationWave]);
 
   const cleanupCapture = useCallback(() => {
-    cancelInlineCapture(); cleanupLegacyCapture(); setLevels(IDLE_LEVELS);
-  }, [cancelInlineCapture, cleanupLegacyCapture]);
+    cancelInlineCapture(); cleanupLegacyCapture(); telemetryStore.setState({ levels: IDLE_LEVELS, elapsedMs: 0 });
+  }, [cancelInlineCapture, cleanupLegacyCapture, telemetryStore]);
 
   const runSummarize = useCallback(async (/** @type {any} */ snapshot) => {
     if (!snapshot?.audioBlob) return;
@@ -292,7 +269,7 @@ export function useVoiceComment(/** @type {any} */ {
     captureRef.current = null;
     const currentSnapshot = stateRef.current;
     const durationMs = Math.max(0, Date.now() - currentSnapshot.startedAt);
-    setLevels(IDLE_LEVELS);
+    telemetryStore.setState({ levels: IDLE_LEVELS, elapsedMs: 0 });
 
     try {
       if (await stopInlineCaptureAndCommit(currentSnapshot, opts ?? undefined)) return;
@@ -335,7 +312,7 @@ export function useVoiceComment(/** @type {any} */ {
     } finally {
       stoppingRef.current = false;
     }
-  }, [runSummarize, stopDictationWave, stopInlineCaptureAndCommit]);
+  }, [runSummarize, stopDictationWave, stopInlineCaptureAndCommit, telemetryStore]);
 
   stopAndSummarizeRef.current = stopAndSummarize;
 
@@ -368,18 +345,25 @@ export function useVoiceComment(/** @type {any} */ {
     }
   }, [state.waitingForModel, state.phase, state.id, effectiveBrowserSttState, runSummarize]);
 
-  // 录音计时与 5 分钟自动停录（内联模式优雅留框保稿，绝不自动发出半截话）
+  // 录音计时与 5 分钟自动停录（高频 elapsedMs 仅写入外部 telemetryStore，顶层仅在 4:30 提醒阈值触发一次）
   useEffect(() => {
-    if (state.phase !== 'recording') return undefined;
+    if (state.phase !== 'recording') {
+      telemetryStore.setState({ elapsedMs: 0 });
+      return undefined;
+    }
+    telemetryStore.setState({ elapsedMs: 0 });
     const timer = setInterval(() => {
       const elapsed = Math.max(0, Date.now() - stateRef.current.startedAt);
-      dispatch({ type: 'TICK', elapsedMs: elapsed });
+      telemetryStore.setState({ elapsedMs: elapsed });
+      if (!stateRef.current.warned && elapsed >= VOICE_WARN_DURATION_MS) {
+        dispatch({ type: 'TICK', elapsedMs: elapsed });
+      }
       if (elapsed >= VOICE_MAX_DURATION_MS) {
         void stopAndSummarizeRef.current({ reason: 'max-duration' });
       }
     }, 200);
     return () => clearInterval(timer);
-  }, [state.phase]);
+  }, [state.phase, telemetryStore]);
 
   // 卸载时幂等释放录音流与上游请求（仅在真正 unmount 时通过 ref 执行，绝不随 render 重跑）
   /** @type {any} */ (stopAndSummarizeRef).cleanupCapture = cleanupCapture;
@@ -407,13 +391,14 @@ export function useVoiceComment(/** @type {any} */ {
     onOutside: () => dispatch({ type: 'COLLAPSE' }),
   });
   useEffect(() => {
-    if (!voiceExpandedActive || state.targetKind === 'prompt' || inlineLiveSnapshot.backend !== 'idle') return undefined;
+    if (!voiceExpandedActive || state.targetKind === 'prompt' || inlineBackend !== 'idle') return undefined;
     const onWheel = (/** @type {any} */ event) => { if (event.target?.closest?.('#workspace-panel-canvas')) dispatch({ type: 'COLLAPSE' }); };
     window.addEventListener('wheel', onWheel, { passive: true, capture: true });
     return () => { window.removeEventListener('wheel', onWheel, true); };
-  }, [voiceExpandedActive, state.targetKind, inlineLiveSnapshot.backend]);
+  }, [voiceExpandedActive, state.targetKind, inlineBackend]);
   const startCaptureSession = useCallback(async (/** @type {any} */ { id, captureId = null, targetKind = 'new', replyNoteId = null, anchor = null, draftText = '', sceneTabId = currentSceneTabId, insertOffset = null, inlineMode = true }) => {
     const resolvedCaptureId = captureId ?? id ?? null;
+    if (isStartingInlineCapture() || /** @type {any} */ (captureRef).starting) return { ok: false, busy: true };
     const canInlineHandoff = Boolean(
       serverMode !== 'public-review'
       && inlineMode !== false
@@ -427,7 +412,7 @@ export function useVoiceComment(/** @type {any} */ {
     }
     if (serverMode !== 'public-review' && inlineMode !== false && (targetKind === 'prompt' || targetKind === 'new' || targetKind === 'reply')) {
       const started = await startInlinePromptCapture({ id, captureId: resolvedCaptureId, targetKind, replyNoteId, sceneTabId, anchor, draftText, insertOffset });
-      if (started?.ok) return started;
+      if (started !== null) return started;
     }
     if (!availability.canRecord) {
       statusRef.current?.(availability.unavailableReason || '当前无法使用语音评论，已切换文本输入');
@@ -462,15 +447,7 @@ export function useVoiceComment(/** @type {any} */ {
           )));
         }, 160);
         dispatch({
-          type: 'START',
-          id,
-          captureId: resolvedCaptureId,
-          targetKind,
-          replyNoteId,
-          sceneTabId,
-          anchor,
-          draftText,
-          startedAt: Date.now(),
+          type: 'START', id, captureId: resolvedCaptureId, targetKind, replyNoteId, sceneTabId, anchor, draftText, startedAt: Date.now(),
         });
         return { ok: true };
       } catch {
@@ -479,47 +456,42 @@ export function useVoiceComment(/** @type {any} */ {
         return { ok: false, fallbackText: true };
       }
     }
+    const myLegacyEpoch = ((/** @type {any} */ (captureRef)).epoch ?? 0) + 1;
+    /** @type {any} */ (captureRef).epoch = myLegacyEpoch;
+    /** @type {any} */ (captureRef).starting = true;
     try {
       const cap = await startVoiceCapture({
         onLevels: (/** @type {any} */ nextLevels) => setLevels(nextLevels),
         onBytesRecorded: (/** @type {any} */ totalBytes) => {
-          if (totalBytes >= VOICE_MAX_BYTES && stateRef.current.phase === 'recording') {
-            void stopAndSummarizeRef.current();
-          }
+          if (totalBytes >= VOICE_MAX_BYTES && stateRef.current.phase === 'recording') void stopAndSummarizeRef.current();
         },
         onTrackEnded: () => {
-          if (stateRef.current.phase === 'recording') {
-            void stopAndSummarizeRef.current();
-          }
+          if (stateRef.current.phase === 'recording') void stopAndSummarizeRef.current();
         },
         onError: () => {
-          if (stateRef.current.phase === 'recording') {
-            void stopAndSummarizeRef.current();
-          }
+          if (stateRef.current.phase === 'recording') void stopAndSummarizeRef.current();
         },
       });
+      if (/** @type {any} */ (captureRef).epoch !== myLegacyEpoch) {
+        cap?.cancel?.();
+        return { ok: false, cancelled: true };
+      }
       captureRef.current = cap;
+      /** @type {any} */ (captureRef).starting = false;
       companionDictationRef.current = startCompanionDictationSafely({
         startDictation: startBrowserDictation,
         enabled: serverMode !== 'public-review' && browserDictationSupported,
       });
-      dispatch({
-        type: 'START',
-        id,
-        captureId: resolvedCaptureId,
-        targetKind,
-        replyNoteId,
-        sceneTabId,
-        anchor,
-        draftText,
-        startedAt: Date.now(),
-      });
+      dispatch({ type: 'START', id, captureId: resolvedCaptureId, targetKind, replyNoteId, sceneTabId, anchor, draftText, startedAt: Date.now() });
       return { ok: true };
     } catch {
+      if (/** @type {any} */ (captureRef).epoch !== myLegacyEpoch) return { ok: false, cancelled: true };
       statusRef.current?.('无法访问麦克风，已切换文本输入');
       return { ok: false, fallbackText: true };
+    } finally {
+      if (/** @type {any} */ (captureRef).epoch === myLegacyEpoch) /** @type {any} */ (captureRef).starting = false;
     }
-  }, [availability, browserDictationSupported, cleanupCapture, currentSceneTabId, hasActiveInlineCapture, serverMode, startInlinePromptCapture]);
+  }, [availability, browserDictationSupported, cleanupCapture, currentSceneTabId, hasActiveInlineCapture, isStartingInlineCapture, serverMode, setLevels, startInlinePromptCapture]);
 
   const updateAnchor = useCallback((/** @type {any} */ id, /** @type {any} */ patch) => {
     dispatch({ type: 'UPDATE_ANCHOR', id, patch });
@@ -552,6 +524,11 @@ export function useVoiceComment(/** @type {any} */ {
   }, []);
 
   const handleEscape = useCallback(() => {
+    if (isStartingInlineCapture() || /** @type {any} */ (captureRef).starting) {
+      cleanupCapture();
+      resetLiveDraft();
+      return true;
+    }
     const cur = stateRef.current;
     if (cur.phase === 'recording' && (cur.confirmCancel || cur.expanded)) {
       dispatch({ type: 'ESCAPE' });
@@ -562,7 +539,7 @@ export function useVoiceComment(/** @type {any} */ {
       return true;
     }
     return false;
-  }, []);
+  }, [cleanupCapture, isStartingInlineCapture, resetLiveDraft]);
 
   const retry = useCallback(() => {
     const cur = stateRef.current;
@@ -606,48 +583,20 @@ export function useVoiceComment(/** @type {any} */ {
     [pauseInlineForManualEdit, cleanupLegacyCapture],
   );
 
-  const inlineLiveView = useMemo(() => ({
-    ...inlineLiveSnapshot,
-    captureId: state.phase === 'recording' ? (state.captureId ?? state.id ?? inlineLiveSnapshot.captureId) : inlineLiveSnapshot.captureId,
-    isListening: state.phase === 'recording' && inlineLiveSnapshot.backend !== 'idle',
-  }), [inlineLiveSnapshot, state.phase, state.captureId, state.id]);
-
   return {
-    state,
-    levels,
-    availability,
-    commentDefaultInput,
-    inlineVoiceEnabled: serverMode !== 'public-review',
-    live: inlineLiveView,
-    isActive: state.phase !== 'idle',
-    isRecording: state.phase === 'recording',
-    isSummarizing: state.phase === 'summarizing',
-    isWaitingForModel: Boolean(state.waitingForModel),
-    isError: state.phase === 'error',
-    isOnOtherScene,
-    shouldShowBeacon,
-    startCaptureSession,
-    pauseForManualEdit,
-    syncManualEdit,
-    setInsertOffset,
-    setImeComposing,
-    undoPolish,
-    redoPolish,
-    retryLastCapture,
-    registerFieldSink,
-    finalizeForSend,
-    resetLiveDraft,
-    setHotwordsContextProvider,
-    updateAnchor,
-    stopAndSummarize,
-    collapse,
-    expand,
-    requestCancel,
-    confirmCancel,
-    keepRecording,
-    handleEscape,
-    retry,
-    dismiss,
-    jumpBack,
+    state, telemetryStore,
+    get levels() { return telemetryStore.getState().levels; },
+    get elapsedMs() { return telemetryStore.getState().elapsedMs || state.elapsedMs; },
+    availability, commentDefaultInput, inlineVoiceEnabled: serverMode !== 'public-review',
+    get live() {
+      const lv = telemetryStore.getState().live, cur = stateRef.current;
+      return { ...lv, captureId: cur.phase === 'recording' ? (cur.captureId ?? cur.id ?? lv.captureId) : lv.captureId, isListening: cur.phase === 'recording' && lv.backend !== 'idle' };
+    },
+    isActive: state.phase !== 'idle', isRecording: state.phase === 'recording', isSummarizing: state.phase === 'summarizing',
+    isWaitingForModel: Boolean(state.waitingForModel), isError: state.phase === 'error', isOnOtherScene, shouldShowBeacon,
+    hasActiveInlineCapture, cancelInlineCapture, startCaptureSession, pauseForManualEdit, syncManualEdit, setInsertOffset,
+    setImeComposing, undoPolish, redoPolish, retryLastCapture, registerFieldSink, finalizeForSend, resetLiveDraft,
+    setHotwordsContextProvider, updateAnchor, stopAndSummarize, collapse, expand, requestCancel, confirmCancel,
+    keepRecording, handleEscape, retry, dismiss, jumpBack,
   };
 }

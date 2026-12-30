@@ -240,3 +240,103 @@ test('[业务] companion-stream-store (#330)：收到仅含助手增量的 delta
   assert.equal(turn.messages.filter(m => m.role === 'user').length, 1, '终态后仍须保留用户消息气泡');
   assert.equal(turn.messages.find(m => m.role === 'assistant').text, finalMd);
 });
+
+test('[业务] companion-stream-store：流式增量合批写轮次 → 单帧零同步通知', () => {
+  const frames = [];
+  const store = createCompanionStreamStore({
+    scheduleFrame: cb => { frames.push(cb); return frames.length; },
+    cancelFrame: () => {},
+  });
+  let notifications = 0;
+  const unsub = store.subscribe(() => { notifications += 1; });
+
+  store.applyThreadStreamEvent({
+    turnId: 'turn_batch_1',
+    sceneGroupId: 'scene-a',
+    status: 'streaming',
+    text: '正在分析',
+    delta: [{ id: 'a-1', role: 'assistant', kind: 'message', text: '正在分析' }],
+  });
+  store.applyThreadStreamEvent({
+    turnId: 'turn_batch_1',
+    sceneGroupId: 'scene-a',
+    status: 'streaming',
+    text: '正在分析布局结构',
+    progress: '扫描节点',
+  });
+
+  assert.equal(notifications, 0, '非终态流式增量在 rAF 触发前不得同步写穿 setSnapshot');
+  assert.equal(frames.length, 1, '同帧多条流式事件仅调度 1 次 rAF');
+  assert.equal(store.getSnapshot().turnsByScene['scene-a'], undefined);
+
+  frames.shift()();
+  assert.equal(notifications, 1, '单次 rAF 合并提交 streamingByTurn 与 turnsByScene');
+  assert.equal(store.getSnapshot().streamingByTurn.turn_batch_1.text, '正在分析布局结构');
+  assert.equal(store.getSnapshot().streamingByTurn.turn_batch_1.progress, '扫描节点');
+  assert.equal(store.getSnapshot().turnsByScene['scene-a'][0].replyExcerpt, '正在分析布局结构');
+  unsub();
+});
+
+test('[业务] CompanionEntrySurface：收起态仅订阅待拍板计数 → 流式增量零重绘', async () => {
+  const { parseHTML } = await import('linkedom');
+  const React = (await import('react')).default;
+  const { createRoot } = await import('react-dom/client');
+  const { loadBundledModule } = await import('../helpers/esbuild-test-helper.mjs');
+  const { COMPANION_ANCHOR_KINDS, COMPANION_STATES, createCompanionEntryState } = await import('../../src/agents/companion-entry-model.mjs');
+  const { CompanionEntrySurface } = await loadBundledModule('src/agents/companion-entry.jsx', { jsx: 'automatic' });
+
+  const { window, document } = parseHTML('<!doctype html><html><body><div id="root"></div></body></html>');
+  window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+  window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+  window.requestAnimationFrame = () => 1;
+  window.cancelAnimationFrame = () => {};
+  const keys = ['window', 'document', 'HTMLElement', 'SVGElement', 'Element', 'Node', 'Event', 'MouseEvent', 'matchMedia', 'ResizeObserver', 'requestAnimationFrame', 'cancelAnimationFrame', 'IS_REACT_ACT_ENVIRONMENT'];
+  const prev = {};
+  for (const k of keys) prev[k] = Object.getOwnPropertyDescriptor(globalThis, k);
+  for (const [k, v] of [['window', window], ['document', document], ['HTMLElement', window.HTMLElement], ['SVGElement', window.SVGElement], ['Element', window.Element], ['Node', window.Node], ['Event', window.Event], ['MouseEvent', window.MouseEvent], ['matchMedia', window.matchMedia], ['ResizeObserver', window.ResizeObserver], ['requestAnimationFrame', window.requestAnimationFrame], ['cancelAnimationFrame', window.cancelAnimationFrame], ['IS_REACT_ACT_ENVIRONMENT', true]]) {
+    Object.defineProperty(globalThis, k, { configurable: true, writable: true, value: v });
+  }
+
+  try {
+    const frames = [];
+    const store = createCompanionStreamStore({ scheduleFrame: cb => { frames.push(cb); return frames.length; }, cancelFrame: () => {} });
+    let pillRenders = 0;
+    function PillHost({ state }) {
+      pillRenders += 1;
+      return React.createElement(CompanionEntrySurface, {
+        state,
+        dispatch: () => {},
+        sceneId: 'scene-pill',
+        companionPillEnabled: true,
+        viewportRect: { left: 0, top: 0, width: 1280, height: 800 },
+        leftPanelRect: { left: 12, top: 48, width: 220, height: 640 },
+        store,
+      });
+    }
+    const pillState = createCompanionEntryState({
+      phase: COMPANION_STATES.PILL,
+      anchor: { kind: COMPANION_ANCHOR_KINDS.EMPTY_SCENE, sceneId: 'scene-pill', sceneNavItemRect: { left: 20, top: 180, width: 200, height: 32 } },
+    });
+    const root = createRoot(document.getElementById('root'));
+    await React.act(async () => { root.render(React.createElement(PillHost, { state: pillState })); });
+    const baselineRenders = pillRenders;
+
+    await React.act(async () => {
+      store.applyThreadStreamEvent({ turnId: 't_bg', sceneGroupId: 'scene-pill', status: 'streaming', text: '后台流式增量 1' });
+      store.applyThreadStreamEvent({ turnId: 't_bg', sceneGroupId: 'scene-other', status: 'streaming', text: '其他场景增量 2' });
+      while (frames.length) frames.shift()();
+    });
+    assert.equal(pillRenders, baselineRenders, 'pill 收起态在 pendingAskCount 未变时收到流式增量零重绘');
+
+    await React.act(async () => {
+      store.applyAskUserEvent({ type: 'created', ask: { askId: 'ask_p1', sceneId: 'scene-pill', question: '确认圆角', options: [{ id: 'o1', label: '12px' }] } });
+    });
+    assert.ok(document.body.innerHTML.includes('companion-entry-portal'), 'pendingAskCount 变化时正常响应更新');
+    await React.act(async () => { root.unmount(); });
+  } finally {
+    for (const k of keys) {
+      if (prev[k]) Object.defineProperty(globalThis, k, prev[k]);
+      else delete globalThis[k];
+    }
+  }
+});

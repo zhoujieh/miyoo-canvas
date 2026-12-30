@@ -211,13 +211,24 @@ export function CommentComposerBar(/** @type {any} */ {
   };
   const showInlineMic = Boolean(useInlineVoice && voiceVisible && voice?.availability?.visible);
 
+  const handleDismissWithVoice = () => {
+    if (useInlineVoice && voice?.hasActiveInlineCapture?.() && !voiceField.isListening) {
+      voice.cancelInlineCapture?.();
+      voice.resetLiveDraft?.();
+    } else if (useInlineVoice && voiceField.isListening) {
+      const paused = voice?.pauseForManualEdit?.();
+      if (typeof paused?.text === 'string') onChange?.(paused.text);
+    }
+    onDismiss?.();
+  };
+
   return (
     <form ref={setMergedFormRef} className={['comment-composer-bar', className].filter(Boolean).join(' ')}
       data-testid={testId || undefined} data-multiline={isMultiline ? 'true' : undefined}
       onSubmit={onDirectSubmit ? handleDirect : handleSave} onClick={event => event.stopPropagation()}
       onKeyDown={event => {
         if (useInlineVoice) voiceField.editorHandlers.onKeyDown(event);
-        handleCommentTextareaKeyDown(event, { canSubmit, onSubmit: handleSave, onDirectSubmit: onDirectSubmit ? handleDirect : undefined, canDirectSubmit: canSubmit && Boolean(onDirectSubmit), onDismiss });
+        handleCommentTextareaKeyDown(event, { canSubmit, onSubmit: handleSave, onDirectSubmit: onDirectSubmit ? handleDirect : undefined, canDirectSubmit: canSubmit && Boolean(onDirectSubmit), onDismiss: onDismiss ? handleDismissWithVoice : undefined });
       }}>
       {leading ? <div className="canvas-inline-composer-leading">{leading}</div> : null}
       <div className="canvas-inline-composer-field">
@@ -252,7 +263,7 @@ export function CommentComposerBar(/** @type {any} */ {
             <IconButton size="sm" variant="ghost" label={voiceField.isListening ? '暂停语音输入' : (voiceField.isLegacyRecording ? '结束录音' : voiceLabel)}
               tooltip={voiceField.isListening ? '暂停语音输入（可随时改字续录）' : (voiceField.isLegacyRecording ? '结束录音' : voiceLabel)}
               data-testid={voiceTestId} data-recording={micActive ? 'true' : undefined}
-              icon={<VoiceMicIcon active={micActive} size={16} levels={voice?.levels} />}
+              icon={<VoiceMicIcon active={micActive} size={16} levels={voice?.levels} telemetryStore={voice?.telemetryStore} />}
               isDisabled={busy} onClick={() => voiceField.toggleVoice(cleanVoiceId ? { id: cleanVoiceId } : undefined)} />
           );
         })()}

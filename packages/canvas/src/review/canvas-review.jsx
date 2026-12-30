@@ -707,7 +707,7 @@ export function CanvasAnnotations(/** @type {any} */ {
   scene, review, bridges, area, visible, overlays = true, hidePassivePins = false, hideDraftComposer = false,
   suppressedBoardIds = null, mode = 'preview', hasWakeableAgent = true, canCreateSession = false,
   directTargetAgent = null, directNeedsAgentPick = false, directLaunchContext = null, directAgents = emptyItems,
-  onSelectDirectTargetAgent = null, agents = emptyItems, pointer = null, changeItemsByAnnotationId = null,
+  onSelectDirectTargetAgent = null, agents = emptyItems, pointer = null, pointerStore = null, changeItemsByAnnotationId = null,
   onMarkVerified, onCompleteComment, onMarkHandled, onZoomCluster, onPositionMarker, voice: voiceProp = null, parkedDraftHandlers = null,
 }) {
   const voice = voiceProp ?? review.voice ?? null;
@@ -771,7 +771,7 @@ export function CanvasAnnotations(/** @type {any} */ {
       hideDraftComposer={hideDraftComposer} suppressedBoardIds={suppressedBoards} commentMode={mode === 'comment'}
       hasWakeableAgent={hasWakeableAgent} canCreateSession={canCreateSession} targetAgent={directTargetAgent}
       needsAgentPick={directNeedsAgentPick} launchContext={directLaunchContext} onSelectTargetAgent={onSelectDirectTargetAgent}
-      pointer={pointer} pins={anchoredPins} itemsById={itemsById} agents={directAgents.length ? directAgents : agents}
+      pointer={pointer} pointerStore={pointerStore} pins={anchoredPins} itemsById={itemsById} agents={directAgents.length ? directAgents : agents}
       changeItemsByAnnotationId={changeItemsByAnnotationId} activeNote={activeNote} replying={review.replying}
       activePoint={!isAdding && activeNote ? projection?.anchor : null} draft={review.draft}
       draftPoint={isAdding ? projection?.anchor : null} moving={projection?.moving} parked={projection?.parked ?? []}

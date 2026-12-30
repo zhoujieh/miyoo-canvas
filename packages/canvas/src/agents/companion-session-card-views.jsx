@@ -345,7 +345,7 @@ export function renderCompanionSessionComposerView(/** @type {any} */ {
                     tooltip={isInlineListening ? '暂停语音输入（可随时改字续录）' : '中文语音追问'}
                     data-testid="companion-followup-voice-trigger"
                     data-recording={isInlineListening ? 'true' : undefined}
-                    icon={<VoiceMicIcon active={isInlineListening} size={18} levels={voice?.levels} />}
+                    icon={<VoiceMicIcon active={isInlineListening} size={18} levels={voice?.levels} telemetryStore={voice?.telemetryStore} />}
                     isDisabled={ui.sending || voicePhase === 'summarizing'}
                     onClick={onToggleVoice}
                   />
@@ -366,6 +366,7 @@ export function renderCompanionSessionComposerView(/** @type {any} */ {
                 testId="companion-followup-voice-pill"
                 elapsedMs={voice?.state?.elapsedMs ?? voiceElapsedMs}
                 levels={voice?.levels}
+                telemetryStore={voice?.telemetryStore}
                 warned={Boolean(voice?.state?.warned)}
                 confirmCancel={Boolean(voice?.state?.confirmCancel)}
                 onStop={() => { void voice?.stopAndSummarize?.(); }}
@@ -417,7 +418,7 @@ export function renderCompanionSessionComposerView(/** @type {any} */ {
                   onBlur={() => dispatchUi({ type: 'SET_FIELD', key: 'inputFocused', value: false })}
                   onSelect={(/** @type {any} */ event) => { voiceField?.editorHandlers?.onSelect?.(event); if (inputCaretChange) emitCaretChange(event); else slash.handleInputSelect(event); }}
                 />
-                {isInlineListening && <VoiceWaveStrip elapsedMs={voice?.state?.elapsedMs ?? voiceElapsedMs} levels={voice?.levels} warned={Boolean(voice?.state?.warned)} />}
+                {isInlineListening && <VoiceWaveStrip elapsedMs={voice?.state?.elapsedMs ?? voiceElapsedMs} levels={voice?.levels} telemetryStore={voice?.telemetryStore} warned={Boolean(voice?.state?.warned)} />}
               </div>
             ) : (
               <textarea
