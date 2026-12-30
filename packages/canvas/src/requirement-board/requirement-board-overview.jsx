@@ -137,20 +137,22 @@ function CollapseReveal({ open, testId, children }) {
 /** @param {{ kind: string, testId: string, title: string, lines: string[] }} props */
 function BriefCard({ kind, testId, title, lines }) {
   return (
-    <article className="req-board-brief-card" data-brief-kind={kind} data-testid={testId}>
-      <h3 className="req-board-brief-title">{title}</h3>
-      {lines.length > 1 ? (
-        <ul className="req-board-brief-list">
-          {lines.map((line, idx) => (
-            <li key={`${idx}-${line.slice(0, 12)}`} className="req-board-brief-list-item">
-              <span className="req-board-brief-text">{line}</span>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="req-board-brief-prose">{lines[0]}</p>
-      )}
-    </article>
+    <section className="req-board-brief-group" data-brief-kind={kind} data-testid={testId}>
+      <h3 className="req-board-section-title">{title}</h3>
+      <div className="req-board-brief-card">
+        {lines.length > 1 ? (
+          <ul className="req-board-brief-list">
+            {lines.map((line, idx) => (
+              <li key={`${idx}-${line.slice(0, 12)}`} className="req-board-brief-list-item">
+                <span className="req-board-brief-text">{line}</span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="req-board-brief-prose">{lines[0]}</p>
+        )}
+      </div>
+    </section>
   );
 }
 
@@ -319,20 +321,22 @@ export function RequirementBoardOverview({ board, onLocateBoard }) {
 
           <div className="req-board-md-cards" data-testid="req-board-markdown">
             {mdSections.map((section, idx) => (
-              <article
+              <section
                 key={`${idx}-${section.title ?? 'intro'}`}
-                className="req-board-section-card"
+                className="req-board-section"
                 data-testid="req-board-md-card"
               >
                 {section.title && (
-                  <h3 className="req-board-brief-title">{section.title}</h3>
+                  <h3 className="req-board-section-title">{section.title}</h3>
                 )}
                 {section.body && (
-                  <div className="req-board-markdown">
-                    <Markdown contentWidth="100%" components={MARKDOWN_COMPONENTS}>{section.body}</Markdown>
+                  <div className="req-board-section-card">
+                    <div className="req-board-markdown">
+                      <Markdown contentWidth="100%" components={MARKDOWN_COMPONENTS}>{section.body}</Markdown>
+                    </div>
                   </div>
                 )}
-              </article>
+              </section>
             ))}
           </div>
 
@@ -342,7 +346,7 @@ export function RequirementBoardOverview({ board, onLocateBoard }) {
                 <h3 className="req-board-section-title">关联画板</h3>
                 <span className="req-board-section-meta">{linkedScopeItems.length}</span>
               </div>
-              <div className="req-board-scope-list req-board-linked-grid" data-linked-count={linkedScopeItems.length}>
+              <div className="req-board-linked-card" data-linked-count={linkedScopeItems.length}>
                 {linkedScopeItems.map((/** @type {any} */ item) => (
                   <LinkedBoardItem key={item.id} item={item} onLocateBoard={onLocateBoard} />
                 ))}

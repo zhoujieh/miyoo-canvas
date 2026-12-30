@@ -531,14 +531,15 @@ button.ui-section-header {
 .req-board-brief-card,
 .req-board-section-card,
 .req-board-item-card,
-.req-board-linked-item,
+.req-board-linked-card,
 .req-board-kpi-card,
 .req-board-ref-row,
 .req-empty-illu-back,
 .req-empty-illu-card {
   border-radius: var(--rounded-lg);
 }
-.req-board-item-detail {
+.req-board-item-detail,
+.req-board-linked-item {
   border-radius: var(--rounded-md);
 }
 .req-board-text-toggle,
