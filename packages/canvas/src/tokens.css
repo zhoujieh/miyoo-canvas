@@ -3,6 +3,7 @@
   --colors-surface: #FFFFFF;
   --project-board-bg: var(--colors-surface);
   --project-board-col-bg: var(--colors-canvas);
+  --pane-dock-input-bg: var(--colors-canvas);
   --workspace-shell-bg: var(--canvas-shell-bg, var(--colors-canvas));
   --workspace-stage-bg: color-mix(in srgb, var(--colors-surface) 78%, var(--colors-canvas) 22%);
   --workspace-card-border: color-mix(in srgb, var(--colors-text) 10%, transparent);
@@ -304,6 +305,7 @@
   --colors-surface: #1A1A1D;
   --project-board-bg: color-mix(in srgb, var(--colors-canvas) 65%, var(--colors-surface) 35%);
   --project-board-col-bg: var(--colors-surface);
+  --pane-dock-input-bg: var(--fill-input);
   --workspace-shell-bg: var(--canvas-shell-bg, var(--colors-canvas));
   --workspace-stage-bg: color-mix(in srgb, var(--colors-surface) 68%, var(--colors-canvas) 32%);
   --workspace-card-border: color-mix(in srgb, var(--colors-text) 9%, transparent);

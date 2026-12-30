@@ -109,7 +109,7 @@
 }
 
 .pane-dock-card + .pane-dock-capsule-wrap {
-  background: color-mix(in srgb, var(--fill-hover) 32%, transparent);
+  background: var(--pane-dock-input-bg);
 }
 
 .pane-dock-chip-row {
