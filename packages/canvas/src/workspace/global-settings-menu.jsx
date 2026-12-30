@@ -49,6 +49,7 @@ const defaultPreferencesSnapshot = {
   canvasBg: 'default',
   hideDeviceNotch: true,
   boardGlowEnabled: true,
+  companionPillEnabled: false,
   localVoiceEnabled: true,
   commentDefaultInput: 'text',
   voiceApiConfig: { apiBaseUrl: '', apiKey: '', model: '' },
@@ -275,6 +276,18 @@ export function useGlobalSettingsSections({
           </div>
         ),
       },
+      {
+        id: 'companion-pill', categoryId: 'appearance', groupId: 'appearance-canvas', groupLabel: '画布',
+        label: '随行 AI 悬浮球', icon: <Glyph name="Sparkles" size={14} />,
+        content: (
+          <div className="global-settings-switch-row">
+            <Switch size="sm" label="随行 AI 悬浮球" labelPosition="start" labelSpacing="spread" width="100%"
+              data-testid="global-settings-companion-pill"
+              value={Boolean(preferences.companionPillEnabled)}
+              onChange={(/** @type {boolean} */ checked) => preferencesStore?.setCompanionPillEnabled(checked)} />
+          </div>
+        ),
+      },
     ];
 
     if (showCommentInputMode) {
@@ -386,7 +399,7 @@ export function useGlobalSettingsSections({
 
     return list;
   }, [
-    theme.preference, preferences.fontSize, activeCanvasBg, canvasBgPresets, preferences.hideDeviceNotch, preferences.boardGlowEnabled,
+    theme.preference, preferences.fontSize, activeCanvasBg, canvasBgPresets, preferences.hideDeviceNotch, preferences.boardGlowEnabled, preferences.companionPillEnabled,
     preferences.localVoiceEnabled, preferences.commentDefaultInput, preferences.voiceAutoPolish, preferences.voiceAutoStructure,
     themeControlId, fontSizeControlId, canvasBgControlId,
     showCommentInputMode, isPublicReview, voiceApi, onSelectVoiceMode,
