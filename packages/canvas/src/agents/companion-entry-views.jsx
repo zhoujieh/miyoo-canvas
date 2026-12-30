@@ -1,5 +1,5 @@
 // @ts-check
-import React, { Suspense, lazy, useCallback, useEffect, useSyncExternalStore } from 'react';
+import React, { Suspense, useCallback, useEffect, useSyncExternalStore } from 'react';
 import { Glyph } from '../ui/icons';
 import { MOTION_EASE, motion } from '../ui/motion';
 import { isImeComposingKeyEvent } from '../review/annotation-input';
@@ -13,25 +13,18 @@ import { buildSelectedBotDisplayAgent, launchPendingConfigIfNeeded, resolveSubmi
 import { SLASH_ITEM_KINDS } from './slash-command-model.mjs';
 import { CompanionPillButton } from './use-companion-pill-interaction';
 import { COMPANION_STATES, isCompanionDirtyLocked, isCompanionPointerInside, shouldPromptAgentPickOnSubmit } from './companion-entry-model.mjs';
-/** @type {import('react').ComponentType<any> | null} */ let resolvedSessionCard = null;
-/** @type {Promise<{ default: import('react').ComponentType<any> }> | null} */ let sessionCardPreloadPromise = null;
-export const isCompanionSessionCardLoaded = () => Boolean(resolvedSessionCard);
-export const preloadCompanionSessionCard = () => {
-  if (resolvedSessionCard) return Promise.resolve({ default: resolvedSessionCard });
-  if (!sessionCardPreloadPromise) {
-    sessionCardPreloadPromise = import('./companion-session-card')
-      .then((m) => {
-        resolvedSessionCard = m.CompanionSessionCard;
-        return { default: m.CompanionSessionCard };
-      })
-      .catch((err) => {
-        sessionCardPreloadPromise = null;
-        throw err;
-      });
-  }
-  return sessionCardPreloadPromise;
+import {
+  LazyCompanionSessionCard,
+  getResolvedCompanionSessionCard,
+  isCompanionSessionCardLoaded,
+  preloadCompanionSessionCard,
+} from './companion-session-card-loader.mjs';
+export {
+  LazyCompanionSessionCard,
+  getResolvedCompanionSessionCard,
+  isCompanionSessionCardLoaded,
+  preloadCompanionSessionCard,
 };
-const LazyCompanionSessionCard = /** @type {import('react').ComponentType<any>} */ (lazy(preloadCompanionSessionCard));
 const EMPTY = /** @type {readonly any[]} */ (Object.freeze([]));
 const NOOP_SUB = () => () => {};
 const ICON_MORPH_SPRING = { type: /** @type {const} */ ('spring'), stiffness: 460, damping: 28, mass: 0.65 };
@@ -171,7 +164,7 @@ export function renderCompanionSurfaceBody(/** @type {any} */ {
   handleCardDirtyChange,
   store,
 }) {
-  const SessionCard = resolvedSessionCard ?? LazyCompanionSessionCard;
+  const SessionCard = getResolvedCompanionSessionCard() ?? LazyCompanionSessionCard;
   return (
     <>
       {isPill && (

@@ -1,20 +1,44 @@
 // @ts-check
-import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { Presence } from '../ui/motion';
-import { Button as _Button, Text as _Text } from '../ui/controls';
-import { StateView as _StateView } from '../ui';
+import { Button as _Button, Text as _Text } from '../ui/workspace-controls';
+import { StateView as _StateView } from '../ui/workspace-ui';
 import { openBoardInNewTab, resolveBoardOpenUrl } from './board-open-url.mjs';
 import { boardLoadDeadline, boardLoadLabels, boardSlowAfter } from './board-status.mjs';
 import { projectUrl } from '../canvas/project-path.mjs';
-import { SurfaceTreeOverlay as _SurfaceTreeOverlay } from '../review/surface-tree-overlay';
-import { NativeLiveContainer } from './native-live-container';
 import { getSurfaceDriver } from './surface-drivers.mjs';
 import './surface-chrome.css';
 
 const Button = /** @type {any} */ (_Button);
 const Text = /** @type {any} */ (_Text);
 const StateView = /** @type {any} */ (_StateView);
-const SurfaceTreeOverlay = /** @type {any} */ (_SurfaceTreeOverlay);
+const SurfaceTreeOverlay = /** @type {import('react').ComponentType<any>} */ (
+  lazy(() => import('../review/surface-tree-overlay').then(m => ({ default: m.SurfaceTreeOverlay })))
+);
+
+/** @type {import('react').ComponentType<any> | null} */
+let resolvedNativeLiveContainer = null;
+/** @type {Promise<{ default: import('react').ComponentType<any> }> | null} */
+let nativeLivePreloadPromise = null;
+
+export function preloadNativeLiveContainer() {
+  if (resolvedNativeLiveContainer) return Promise.resolve({ default: resolvedNativeLiveContainer });
+  if (!nativeLivePreloadPromise) {
+    nativeLivePreloadPromise = import('./native-live-container')
+      .then((m) => {
+        resolvedNativeLiveContainer = m.NativeLiveContainer;
+        return { default: m.NativeLiveContainer };
+      })
+      .catch((err) => {
+        nativeLivePreloadPromise = null;
+        throw err;
+      });
+  }
+  return nativeLivePreloadPromise;
+}
+
+export const getResolvedNativeLiveContainer = () => resolvedNativeLiveContainer;
+export const LazyNativeLiveContainer = /** @type {import('react').ComponentType<any>} */ (lazy(preloadNativeLiveContainer));
 
 export function sourceLabel(/** @type {any} */ source) {
   if (!source) return '';
@@ -52,19 +76,22 @@ export function BoardContent(/** @type {any} */ {
   const hasUiTree = Boolean(driver.supportsUiTree && board?.source?.uiTree);
 
   if (kind === 'native-app') {
+    const NativeContainer = resolvedNativeLiveContainer ?? LazyNativeLiveContainer;
     return (
-      <NativeLiveContainer
-        board={board}
-        posterUrl={url}
-        rawSrc={rawSrc || ''}
-        selected={selected}
-        visible={visible}
-        interactive={interactive}
-        mode={mode}
-        isPublicReview={isPublicReview}
-        selectedNodeId={selectedNodeId}
-        onSelectSurfaceNode={onSelectSurfaceNode}
-      />
+      <Suspense fallback={null}>
+        <NativeContainer
+          board={board}
+          posterUrl={url}
+          rawSrc={rawSrc || ''}
+          selected={selected}
+          visible={visible}
+          interactive={interactive}
+          mode={mode}
+          isPublicReview={isPublicReview}
+          selectedNodeId={selectedNodeId}
+          onSelectSurfaceNode={onSelectSurfaceNode}
+        />
+      </Suspense>
     );
   }
 
@@ -104,13 +131,15 @@ export function BoardContent(/** @type {any} */ {
           />
         )}
         {hasUiTree && (
-          <SurfaceTreeOverlay
-            board={board}
-            viewport={board.device ? { w: board.device.w, h: board.device.h } : null}
-            interactive={interactive}
-            selectedNodeId={selectedNodeId}
-            onSelectNode={onSelectSurfaceNode}
-          />
+          <Suspense fallback={null}>
+            <SurfaceTreeOverlay
+              board={board}
+              viewport={board.device ? { w: board.device.w, h: board.device.h } : null}
+              interactive={interactive}
+              selectedNodeId={selectedNodeId}
+              onSelectNode={onSelectSurfaceNode}
+            />
+          </Suspense>
         )}
       </>
     );

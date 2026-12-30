@@ -1,6 +1,6 @@
 // @ts-check
 import React from 'react';
-import { Button as RawButton, LibraryEmptyState } from '../ui/controls';
+import { Button as RawButton, LibraryEmptyState } from '../ui/workspace-controls';
 import { Glyph as RawGlyph } from '../ui/icons';
 
 const Button = /** @type {import('react').ComponentType<any>} */ (RawButton);

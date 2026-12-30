@@ -5,7 +5,7 @@ import { canvasCameraStore } from '../canvas/canvas-camera-store.mjs';
 import { WorldAvatarPinLayer, undoPendingStyleItems } from '../review/world-avatar-pins';
 import { deriveUnifiedAvatarPins } from '../review/unified-avatar-pin-model.mjs';
 import { preferencesStore } from '../workspace/preferences.mjs';
-import { CompanionEntryPortal, preloadCompanionSessionCard } from './companion-entry';
+import { CompanionEntryPortal, preloadCompanionEntryPortal, preloadCompanionSessionCard } from './companion-entry-portal';
 import { submitExpandBoardIntent } from '../flow/expand-board-intent.mjs';
 import { useExpandBoardCompanionSync } from '../flow/use-expand-board';
 import { buildSelectedBotDisplayAgent, dismissCompanionItem, useDefaultBotTarget, useTerminalBatchStreamSync } from './companion-inline-error';
@@ -112,11 +112,23 @@ export function useCompanionWorkspace(/** @type {any} */ {
   );
 
   useEffect(() => {
-    if (!canCollaborateAgent || isPublicReview) return;
+    if (!canCollaborateAgent || isPublicReview) return undefined;
     void companionStreamStore.prewarmCapabilities({ isPublicReview: false });
-    void preloadCompanionSessionCard().catch((/** @type {unknown} */ err) => {
-      console.debug?.('[companion] 预热会话卡失败', err);
-    });
+    const prewarmCard = () => {
+      void preloadCompanionEntryPortal().catch((/** @type {unknown} */ err) => {
+        console.debug?.('[companion] 空闲预热随行入口失败', err);
+      });
+      void preloadCompanionSessionCard().catch((/** @type {unknown} */ err) => {
+        console.debug?.('[companion] 空闲预热会话卡失败', err);
+      });
+    };
+    const win = typeof window !== 'undefined' ? /** @type {any} */ (window) : null;
+    if (win && typeof win.requestIdleCallback === 'function') {
+      const idleId = win.requestIdleCallback(prewarmCard, { timeout: 2000 });
+      return () => { win.cancelIdleCallback?.(idleId); };
+    }
+    const timerId = setTimeout(prewarmCard, 1500);
+    return () => clearTimeout(timerId);
   }, [canCollaborateAgent, isPublicReview]);
 
   const activateSceneEntry = useCallback((/** @type {string | null} */ sceneId) => {

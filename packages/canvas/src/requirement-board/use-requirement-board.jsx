@@ -1,6 +1,7 @@
 // @ts-check
 import { useCallback, useEffect, useState } from 'react';
 import { createEmptyMetricsDoc } from '@miyoo/schema/requirement-board';
+import { sseTopicHub } from '../canvas/canvas-data';
 import { requestJsonResponse } from '../lib/request-json.mjs';
 import {
   hasRequirementBoardContent,
@@ -18,12 +19,14 @@ import {
  *   storage?: Storage | null,
  *   eventKey?: number,
  *   isPublicReview?: boolean,
+ *   topicHub?: any,
  * }} [options]
  */
 export function useRequirementBoard({
   projectSlug = 'default',
   storage = null,
   eventKey = 0,
+  topicHub = sseTopicHub,
 } = {}) {
   const [board, setBoard] = useState(/** @type {any} */ (null));
   const [metrics, setMetrics] = useState(/** @type {() => any} */ (createEmptyMetricsDoc));
@@ -55,6 +58,13 @@ export function useRequirementBoard({
   useEffect(() => {
     void refresh();
   }, [refresh, eventKey, projectSlug]);
+
+  useEffect(() => {
+    if (!topicHub?.subscribe) return undefined;
+    return topicHub.subscribe('requirement-board', () => {
+      void refresh();
+    });
+  }, [topicHub, refresh]);
 
   const setHidden = useCallback((/** @type {boolean} */ nextHidden) => {
     const value = Boolean(nextHidden);

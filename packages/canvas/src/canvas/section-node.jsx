@@ -1,6 +1,6 @@
 // @ts-check
 import React, { memo } from 'react';
-import { IconButton } from '../ui/controls';
+import { IconButton } from '../ui/workspace-controls';
 import { Glyph } from '../ui/icons';
 import { ResizeHandles } from './resize-handles';
 import { SECTION_DEFAULT_RADIUS } from './section-model.mjs';

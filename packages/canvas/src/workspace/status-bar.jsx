@@ -1,12 +1,12 @@
 // @ts-check
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Glyph as RawGlyph } from '../ui/icons';
-import { Button as RawButton, IconButton as RawIconButton } from '../ui/controls';
+import { Button as RawButton, IconButton as RawIconButton } from '../ui/workspace-controls';
 import { ConnectionStatus } from './status-bar-connection';
 import { SimulatorStatusItem, VoiceStatusItem } from './status-bar-menus';
 import { WorkspaceSlot } from './workspace-slots';
 import { Presence as RawPresence } from '../ui/motion';
-import { Pill as RawPill } from '../ui';
+import { Pill as RawPill } from '../ui/workspace-ui';
 import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
 import { preferencesStore } from './preferences.mjs';
 import { prepareLocalVoiceShared, useLocalVoiceStatus } from './global-settings-runtime.mjs';

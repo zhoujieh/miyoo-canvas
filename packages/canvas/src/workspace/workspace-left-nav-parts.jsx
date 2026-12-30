@@ -4,9 +4,9 @@ import {
   IconButton as RawIconButton,
   Tooltip as RawTooltip,
   canvasTheme,
-} from '../ui/controls';
+} from '../ui/workspace-controls';
 import { Glyph as RawGlyph } from '../ui/icons';
-import { OverlayPortal as RawOverlayPortal, PanelShell as RawPanelShell } from '../ui';
+import { OverlayPortal as RawOverlayPortal, PanelShell as RawPanelShell } from '../ui/workspace-ui';
 import { Presence as RawPresence } from '../ui/motion';
 import { useEscapeDismiss } from '../ui/use-overlay-dismiss';
 import { projectUrl } from '../canvas/project-path.mjs';

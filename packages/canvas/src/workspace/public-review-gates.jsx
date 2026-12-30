@@ -12,7 +12,8 @@ import {
 } from '../ui/controls';
 import { PanelHeader as RawPanelHeader, PanelShell as RawPanelShell } from '../ui';
 import { ReviewAuthorEditor as RawReviewAuthorEditor, ReviewAvatar as RawReviewAvatar } from '../review/review-author-popover';
-import { normalizeAuthorName } from '../review/review-author.mjs';
+import { normalizeAuthorName, shouldShowReviewerEntry } from '../review/review-author.mjs';
+export { shouldShowReviewerEntry };
 
 const Button = /** @type {import('react').ComponentType<any>} */ (RawButton);
 const Dialog = /** @type {import('react').ComponentType<any>} */ (RawDialog);
@@ -22,14 +23,6 @@ const PanelHeader = /** @type {import('react').ComponentType<any>} */ (RawPanelH
 const PanelShell = /** @type {import('react').ComponentType<any>} */ (RawPanelShell);
 const ReviewAuthorEditor = /** @type {import('react').ComponentType<any>} */ (RawReviewAuthorEditor);
 const ReviewAvatar = /** @type {import('react').ComponentType<any>} */ (RawReviewAvatar);
-
-/**
- * 判定是否应在首次进入画布时展示公网评论者昵称入场卡片。
- * @param {{ serverMode?: string, canWriteAnnotation?: boolean, confirmed?: boolean }} params
- */
-export function shouldShowReviewerEntry({ serverMode, canWriteAnnotation, confirmed }) {
-  return serverMode === 'public-review' && Boolean(canWriteAnnotation) && !confirmed;
-}
 
 /**
  * 默认整页刷新回调：口令登录种下 HttpOnly Cookie 后，重新拉取 HTML 壳以获取 miyoo-page-token 与完整 frame-src CSP。

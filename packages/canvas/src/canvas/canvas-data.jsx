@@ -10,6 +10,9 @@ import { sameJson } from './shared-utils.mjs';
 import { clearProjectPersistentSnapshots } from '../board/snapshot-store.mjs';
 import { createCapabilityGate } from '../workspace/capabilities.mjs';
 import { companionStreamStore } from '../agents/companion-stream-store.mjs';
+import { createSseTopicHub, sseTopicHub } from './sse-topic-hub.mjs';
+
+export { createSseTopicHub, sseTopicHub };
 
 export const historyOrder = () => performance.timeOrigin + performance.now();
 
@@ -291,8 +294,6 @@ export function useCanvasData() {
   const [previews, setPreviews] = useState(noPreviews);
   const [oversizedServices, setOversizedServices] = useState(noOversized);
   const [changesEventKey, setChangesEventKey] = useState(0);
-  const [extEvents, setExtEvents] = useState(/** @type {{ reqKey: number, compKey: number, compRec: any }} */ ({ reqKey: 0, compKey: 0, compRec: null }));
-  const { reqKey: requirementBoardEventKey, compKey: componentLibraryEventKey, compRec: componentLibraryRecommendation } = extEvents;
   const [state, setState] = useState(/** @type {any} */ ({}));
   // 乐观布局覆盖：id -> { token, value }，保存成功并刷新后移除；失败则回退并由调用方提示。
   const [overrides, setOverrides] = useState(/** @type {any} */ (null));
@@ -341,12 +342,15 @@ export function useCanvasData() {
     setChangesEventKey((/** @type {any} */ prev) => prev + 1);
   }, []);
 
-  const receiveRequirementBoard = useCallback(() => { setExtEvents(prev => ({ ...prev, reqKey: prev.reqKey + 1 })); }, []);
-  const receiveAskUser = useCallback((/** @type {any} */ event) => { try { companionStreamStore.applyAskUserEvent(JSON.parse(event.data)); } catch { /* 忽略格式异常的拍板事件。 */ } }, []);
-  const receiveThreadStream = useCallback((/** @type {any} */ event) => { try { companionStreamStore.applyThreadStreamEvent(JSON.parse(event.data)); } catch { /* 忽略格式异常的对话流式事件。 */ } }, []);
+  const receiveRequirementBoard = useCallback((/** @type {any} */ event) => {
+    let p = null; try { p = event?.data ? JSON.parse(event.data) : null; } catch { /* 忽略异常事件 */ }
+    sseTopicHub.emit('requirement-board', p ?? { kind: 'refresh' });
+  }, []);
+  const receiveAskUser = useCallback((/** @type {any} */ event) => { try { companionStreamStore.applyAskUserEvent(JSON.parse(event.data)); } catch { /* 忽略格式异常的拍板事件 */ } }, []);
+  const receiveThreadStream = useCallback((/** @type {any} */ event) => { try { companionStreamStore.applyThreadStreamEvent(JSON.parse(event.data)); } catch { /* 忽略格式异常的对话流式事件 */ } }, []);
   const receiveComponentLibrary = useCallback((/** @type {any} */ event) => {
-    let rec = null; try { const p = event?.data ? JSON.parse(event.data) : null; if (p?.kind === 'recommendation' && Array.isArray(p.items)) rec = { query: typeof p.query === 'string' ? p.query : '', items: p.items, updatedAt: typeof p.updatedAt === 'string' ? p.updatedAt : new Date().toISOString() }; } catch { /* 忽略格式异常事件 */ }
-    setExtEvents(prev => (rec ? { ...prev, compRec: rec } : { ...prev, compKey: prev.compKey + 1 }));
+    let rec = null; try { const p = event?.data ? JSON.parse(event.data) : null; if (p?.kind === 'recommendation' && Array.isArray(p.items)) rec = { query: typeof p.query === 'string' ? p.query : '', items: p.items, updatedAt: typeof p.updatedAt === 'string' ? p.updatedAt : new Date().toISOString() }; } catch { /* 忽略异常事件 */ }
+    sseTopicHub.emit('component-library', rec ? { kind: 'recommendation', recommendation: rec } : { kind: 'refresh' });
   }, []);
 
   const refresh = useCallback((/** @type {any} */ signal = undefined) => {
@@ -602,7 +606,7 @@ export function useCanvasData() {
   return {
     ...state, data, connected, authRequired, authError, authPending, submitAuthToken,
     agents, connectedAgents, previews, oversizedServices,
-    changesEventKey, requirementBoardEventKey, componentLibraryEventKey, componentLibraryRecommendation, patchDocument, withDeferredRefresh, refresh, getLatestSnapshot,
+    changesEventKey, patchDocument, withDeferredRefresh, refresh, getLatestSnapshot,
   };
 }
 

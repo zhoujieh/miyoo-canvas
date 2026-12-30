@@ -9,28 +9,12 @@ import { COMPANION_ANCHOR_KINDS, shouldPromptAgentPickOnSubmit } from './compani
 import { SLASH_ITEM_KINDS } from './slash-command-model.mjs';
 import { companionStreamStore, useCompanionStreamStore } from './companion-stream-store.mjs';
 import { matchesVoiceCapture, useInlineVoiceField } from '../review/use-inline-voice-field.mjs';
+import { shouldShowEmptyCanvasChat } from './companion-workspace-model.mjs';
 import '../ui/companion-entry.css';
 
-const EMPTY = /** @type {readonly any[]} */ (Object.freeze([]));
+export { shouldShowEmptyCanvasChat };
 
-/**
- * 判断是否应在画布中央展示首次启动/空画布全局 Chat 入口：
- * - 公网评审或无协作权限（只读）时严禁渲染可写输入框；
- * - 0 场景（entries.length === 0）或当前场景无画板且无自由元素时展示；
- * - 一旦画布存在任意画板（含 building 占位板）或元素，自动退场交回正常画布随行入口。
- */
-export function shouldShowEmptyCanvasChat(/** @type {any} */ {
-  entries = EMPTY,
-  scene = null,
-  canCollaborateAgent = true,
-  isPublicReview = false,
-} = {}) {
-  if (!canCollaborateAgent || isPublicReview) return false;
-  if (!Array.isArray(entries) || entries.length === 0) return true;
-  const boardCount = Array.isArray(scene?.boards) ? scene.boards.length : 0;
-  const elementCount = Array.isArray(scene?.elements) ? scene.elements.length : 0;
-  return boardCount === 0 && elementCount === 0;
-}
+const EMPTY = /** @type {readonly any[]} */ (Object.freeze([]));
 
 /**
  * 空画布 / 新用户首次启动居中全局 Chat 入口（参考 Astryx ai-chat-landing 结构）：

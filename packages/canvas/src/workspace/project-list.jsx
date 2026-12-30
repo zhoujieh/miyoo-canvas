@@ -20,10 +20,10 @@ import {
   SurfaceCard as RawSurfaceCard,
   Toolbar as RawToolbar,
   Tooltip as RawTooltip,
-} from '../ui/controls';
+} from '../ui/core-controls';
 import { Glyph as RawGlyph } from '../ui/icons';
 import { LayoutGroup, SHARED_LAYOUT_SPRING, motion, useReducedMotion } from '../ui/motion';
-import { StateView as RawStateView } from '../ui';
+import { StateView as RawStateView } from '../ui/state-view';
 import {
   PROJECT_KANBAN_COLUMNS,
   PROJECT_SORT_OPTIONS,

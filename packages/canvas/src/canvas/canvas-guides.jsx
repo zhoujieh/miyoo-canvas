@@ -2,7 +2,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AlignmentLayer } from '../ui/icons';
 import { MotionList } from '../ui/motion';
-import { editingEvent } from '../review/review-tools';
+import { editingEvent } from '../review/review-shortcuts.mjs';
 import { guideScreenPosition, guideWorldPosition, readGuides, writeGuides } from './canvas-guides.mjs';
 import { createGuideCommand } from '../history/guide-commands.mjs';
 import { safeRandomUUID } from '@miyoo/schema/uuid';

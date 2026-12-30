@@ -1,8 +1,7 @@
 // @ts-check
-import React, { useEffect, useRef, useState } from 'react';
-import { IconButton, Text } from '../ui/controls';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { ChatSendButton, IconButton, Text } from '../ui/controls';
 import { useCapsuleAutoFocus, useCapsuleFrameTransition } from './companion-capsule-effects';
-import { ChatSendButton } from '../ui/rich-controls';
 import { CompanionInlineError } from './companion-inline-error';
 import { Glyph } from '../ui/icons';
 import { MiyooAvatar } from '../ui/miyoo-avatar';
@@ -17,9 +16,24 @@ import {
 } from '../ui/companion-composer';
 import { AnimatePresence, MOTION_DURATION, MOTION_EASE, SHARED_LAYOUT_SPRING, motion } from '../ui/motion';
 import { isImeComposingKeyEvent } from '../review/annotation-input';
-import { AgentPickerPopover } from './agent-picker-popover';
 import { AgentTargetIcon } from './agent-status-pill';
-import { SlashCommandMenu, useSlashCommandTrigger } from './slash-command-menu';
+import { useSlashCommandTrigger } from './use-slash-command-trigger.mjs';
+
+const AgentPickerPopover = /** @type {import('react').ComponentType<any>} */ (
+  lazy(() => import('./agent-picker-popover').then(m => ({ default: m.AgentPickerPopover })))
+);
+/** @param {any} props */
+function LazyAgentPickerPopover({ open, ...props }) {
+  if (!open) return null;
+  return (
+    <Suspense fallback={null}>
+      <AgentPickerPopover open={open} {...props} />
+    </Suspense>
+  );
+}
+const SlashCommandMenu = /** @type {import('react').ComponentType<any>} */ (
+  lazy(() => import('./slash-command-menu').then(m => ({ default: m.SlashCommandMenu })))
+);
 
 const EMPTY = /** @type {readonly any[]} */ (Object.freeze([]));
 export const CAPSULE_EXPANDED_WIDTH = 368;
@@ -374,26 +388,28 @@ export function CompanionCapsule(/** @type {any} */ {
         voiceHandlers.onCompositionEnd();
       }}
     >
-      <AnimatePresence>
-        {slash.slashOpen && (
-          <SlashCommandMenu
-            key="slash-menu"
-            ref={slash.menuRef}
-            anchorRef={capsuleRef}
-            inputRef={inputRef}
-            items={slash.slashItems}
-            selectedIds={selectedSlashIds}
-            query={slash.query}
-            resetKey={slash.slashSig}
-            placement="top"
-            onSelect={slash.handleChooseSlashItem}
-            onClose={slash.closeSlashMenu}
-          />
-        )}
-      </AnimatePresence>
+      <Suspense fallback={null}>
+        <AnimatePresence>
+          {slash.slashOpen && (
+            <SlashCommandMenu
+              key="slash-menu"
+              ref={slash.menuRef}
+              anchorRef={capsuleRef}
+              inputRef={inputRef}
+              items={slash.slashItems}
+              selectedIds={selectedSlashIds}
+              query={slash.query}
+              resetKey={slash.slashSig}
+              placement="top"
+              onSelect={slash.handleChooseSlashItem}
+              onClose={slash.closeSlashMenu}
+            />
+          )}
+        </AnimatePresence>
+      </Suspense>
 
       {!isSessionFollowUp && (
-        <AgentPickerPopover
+        <LazyAgentPickerPopover
           open={agentPickerOpen}
           anchorRef={capsuleRef}
           triggerSelector='[data-testid="companion-agent-trigger"]'

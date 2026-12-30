@@ -19,7 +19,7 @@ export const REQUIREMENT_BOARD_MENU_ITEM = Object.freeze({
   order: 5,
 });
 
-/** @param {{ renderPane: (ctx: { tab: any, active: boolean }) => any }} params */
+/** @param {{ renderPane: (ctx: { tab: any, active: boolean, paneActive: boolean }) => any }} params */
 export function createRequirementBoardPaneDefinition({ renderPane }) {
   return Object.freeze({
     kind: REQUIREMENT_BOARD_PANE_KIND,
@@ -30,7 +30,9 @@ export function createRequirementBoardPaneDefinition({ renderPane }) {
     defaultWidth: 680,
     minWidth: 420,
     maxWidth: 1120,
-    render: (/** @type {{ tab: any, active: boolean }} */ { tab, active }) => renderPane({ tab, active }),
+    render: (/** @type {{ tab: any, active: boolean, paneActive?: boolean }} */ { tab, active, paneActive }) => (
+      renderPane({ tab, active, paneActive: paneActive ?? Boolean(active) })
+    ),
   });
 }
 

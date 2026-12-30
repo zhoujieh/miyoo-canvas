@@ -1,6 +1,6 @@
 // @ts-check
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { editingEvent, composingEvent } from '../review/review-tools';
+import { editingEvent, composingEvent } from '../review/review-shortcuts.mjs';
 import { overviewId } from '../workspace/scene-model.mjs';
 import { writeMessage } from './canvas-data';
 import { boardGrid } from './canvas-guides.mjs';

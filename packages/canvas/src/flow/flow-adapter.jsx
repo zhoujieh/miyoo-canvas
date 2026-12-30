@@ -5,7 +5,7 @@ import { Position, ReactFlow, useReactFlowStoreApi, useViewportStore } from '@xy
 import '@xyflow/react/dist/style.css';
 import { createLayerRecovery } from '../board/route-recovery.mjs';
 import { PageRecovery, useAppStackState, useBridgeDocument } from '../board/board-bridge';
-import { IconButton } from '../ui/controls';
+import { IconButton } from '../ui/workspace-controls';
 import { Glyph } from '../ui/icons';
 import { DeviceFrame } from '../board/device-frame';
 import { previewBadge, scenarioBadges } from '../board/board-status.mjs';

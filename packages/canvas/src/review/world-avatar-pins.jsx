@@ -2,14 +2,14 @@
 import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { BOARD_CORNER_PIN_OFFSET, canvasAnchorStore } from '../canvas/canvas-anchor-store.mjs';
 import { canvasCameraStore, worldToScreen } from '../canvas/canvas-camera-store.mjs';
-import { Tooltip } from '../ui/controls';
+import { Tooltip } from '../ui/workspace-controls';
 import { MiyooAvatar } from '../ui/miyoo-avatar';
 import { MiyooStatusRing } from '../ui/miyoo-status-ring';
 import { usePinLanding, useReducedMotion } from '../ui/motion';
 import { projectWorldPointToScreen } from '../agents/companion-anchor-dom.mjs';
 import { clearDeletedStylePreview } from '../inspector/draft-playback.mjs';
 import { resolveAuthorIdentity } from './review-author.mjs';
-import { ReviewAvatar } from './review-author-popover';
+import { ReviewAvatar } from './review-avatar';
 import { PIN_SIZE, resolveDensePinLayouts } from './review-geometry.mjs';
 import { PIN_LIFECYCLES, PIN_PLACEMENTS, derivePinVisualState } from './unified-avatar-pin-model.mjs';
 import { aggregateOffscreenBoardEntries, formatOffscreenPinHint } from './pin-interaction-matrix.mjs';

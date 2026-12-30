@@ -130,7 +130,8 @@ test('[业务] resolveMiniappCapsuleState 推导默认 87×32 胶囊安全禁区
 
 test('[业务] DeviceFrame 渲染 native-app 零 iframe 叠加层与 miniapp 胶囊碰撞告警角标', async () => {
   resetSurfaceDrivers();
-  const { DeviceFrame } = await loadBundledModule('src/board/device-frame.jsx', { shimReactDom: true });
+  const { DeviceFrame, preloadNativeLiveContainer } = await loadBundledModule('src/board/device-frame.jsx', { shimReactDom: true });
+  await preloadNativeLiveContainer();
   const stubBridges = {
     subscribe: () => () => {},
     version: () => 0,

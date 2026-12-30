@@ -2,7 +2,6 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
 import { BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 import { subscribeAllBridgeInspections } from '../board/board-bridge';
-import { percent, pixel, useResizable } from '../ui/controls';
 import { createPositionTransition } from '../ui/motion';
 import { inspectorPinKey } from './floating-panel.jsx';
 import {
@@ -23,10 +22,6 @@ import { initialWorkspaceVisibility, workspaceVisibility } from './workspace-vis
 
 const matchDrawerLayout = '(max-width: 600px), (pointer: coarse) and (hover: none), (any-pointer: coarse) and (any-hover: none)';
 const scenePanelExpandedKey = 'miyoo-scene-panel-expanded';
-const sidebarWidths = {
-  scene: { defaultSize: 240, minSize: 200, maxSize: 360 },
-  inspector: { defaultSize: 280, minSize: 240, maxSize: percent(100, { max: pixel(400) }) },
-};
 
 /** @param {string} query */
 function useMediaQuery(query) {
@@ -91,8 +86,6 @@ export function usePanelToggles({
   const inspectorRef = useRef(null);
   const [inspectorMotion] = useState(createPositionTransition);
   const drawerLayout = useMediaQuery(matchDrawerLayout);
-  const scenePanel = useResizable({ ...sidebarWidths.scene, autoSaveId: 'miyoo-canvas-scene-panel' });
-  const editorPanel = useResizable({ ...sidebarWidths.inspector, autoSaveId: 'miyoo-canvas-editor-panel' });
 
   /** @param {boolean} next */
   function setSceneExpanded(next) {
@@ -256,8 +249,6 @@ export function usePanelToggles({
     inspectorRef,
     inspectorMotion,
     drawerLayout,
-    scenePanel,
-    editorPanel,
     toggleInspectorPin,
     toggleScenePanel,
     togglePanels,

@@ -1,8 +1,14 @@
 // @ts-check
 import React, { Suspense, lazy, useEffect, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Center, MiYooProvider, SizeProvider, Text as RawText, canvasTheme } from './ui/controls';
-import { ErrorBoundary as RawErrorBoundary } from './ui/error-boundary';
+import {
+  BootErrorBoundary as RawErrorBoundary,
+  Center,
+  MiYooProvider,
+  SizeProvider,
+  Text as RawText,
+  canvasBootTheme,
+} from './ui/app-shell-boot';
 import { projectSlugFromLocation } from './canvas/project-path.mjs';
 import { themeStore } from './workspace/theme.mjs';
 import { installInputModalityListeners, preferencesStore } from './workspace/preferences.mjs';
@@ -18,7 +24,7 @@ const defaultPrefSnap = { fontSize: 'standard' };
 const noopSub = () => () => {};
 
 /**
- * 顶层路由壳：按 `/` 项目列表与 `/<slug>/` 画布工作台动态分块加载，避免首屏同步打包画布重型引擎。
+ * 顶层路由壳：按 `/` 项目列表与 `/<slug>/` 画布工作台动态分块加载，首屏启动仅直连轻量壳
  */
 function App() {
   const { mode } = useSyncExternalStore(
@@ -37,7 +43,7 @@ function App() {
     </Center>
   );
   return (
-    <MiYooProvider theme={canvasTheme} mode={mode === 'dark' ? 'dark' : 'light'}>
+    <MiYooProvider theme={canvasBootTheme} mode={mode === 'dark' ? 'dark' : 'light'}>
       <SizeProvider value={fontSize === 'standard' ? 'md' : 'lg'}>
         <ErrorBoundary kind={slug ? 'canvas-open-failed' : 'project-list-failed'} project={slug}>
           <Suspense fallback={fallback}>

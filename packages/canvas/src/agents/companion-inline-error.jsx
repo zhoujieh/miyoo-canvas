@@ -1,6 +1,6 @@
 // @ts-check
 import React, { useEffect, useMemo, useState } from 'react';
-import { Button, Card, HStack, IconButton, Text } from '../ui/controls';
+import { Button, Card, HStack, IconButton, Text } from '../ui/workspace-controls';
 import { Glyph } from '../ui/icons';
 import {
   filterOnlineBots,

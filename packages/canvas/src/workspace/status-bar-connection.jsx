@@ -6,8 +6,8 @@ import {
   HStack,
   Popover as RawPopover,
   VStack,
-} from '../ui/controls';
-import { ListRow as RawListRow } from '../ui';
+} from '../ui/workspace-controls';
+import { ListRow as RawListRow } from '../ui/workspace-ui';
 import { Glyph as RawGlyph, getBrandAvatarDataUrl } from '../ui/icons';
 import { resolveBotAvatarUrl } from '../agents/agent-launch-model.mjs';
 import { resolveAgentBrand } from '../agents/agent-target.mjs';

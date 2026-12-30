@@ -6,6 +6,9 @@ import { Field as _Field } from '../ui';
 import { Glyph as _Glyph } from '../ui/icons';
 import { InspectorSection as _InspectorSection } from '../inspector/canvas-inspector-controls';
 import { usePanelState } from '../ui/use-panel-state';
+import { buildScenarioDataPatch } from './board-scenario-model.mjs';
+
+export { buildScenarioDataPatch };
 
 const Selector = /** @type {any} */ (_Selector);
 const Text = /** @type {any} */ (_Text);
@@ -15,23 +18,6 @@ const InspectorSection = /** @type {any} */ (_InspectorSection);
 
 const DEFAULT_VALUE = '__default__';
 const NONE_MOCK_VALUE = '__none__';
-
-/**
- * 构造画板 `data` 字段的局部更新补丁（合并写入 identity / mock，并顺手收口旧 data.mode）。
- */
-export function buildScenarioDataPatch(/** @type {any} */ currentData, /** @type {any} */ { identity, mock }) {
-  const patch = /** @type {Record<string, any>} */ ({});
-  if (identity !== undefined) {
-    patch.identity = identity || null;
-  }
-  if (mock !== undefined) {
-    patch.mock = mock || null;
-    if (currentData?.mode !== undefined) {
-      patch.mode = null;
-    }
-  }
-  return Object.keys(patch).length ? patch : null;
-}
 
 function resolveScenarioContext(/** @type {any} */ data, /** @type {any} */ id) {
   const item = data?.canvas?.scenes?.find((/** @type {any} */ scene) => scene.id === id);

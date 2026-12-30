@@ -77,10 +77,11 @@ test('PaneCompanionDock (#327): 无历史对话时不渲染卡片，底部胶囊
 });
 
 test('PaneCompanionDock (#327): 有历史对话时默认折叠仅留标题行，展开/折叠态 aria-expanded 与箭头状态正确', async () => {
-  const { PaneCompanionDock, PaneDockExpandedCard } = await loadBundledModule('src/agents/pane-companion-dock.jsx', {
+  const { PaneCompanionDock, PaneDockExpandedCard, preloadCompanionSessionCard } = await loadBundledModule('src/agents/pane-companion-dock.jsx', {
     shimReactDom: true,
     jsx: 'automatic',
   });
+  await preloadCompanionSessionCard();
   const threadKey = '@pane:component-library';
   const store = makeStoreWithTurns(threadKey, [{
     turnId: 'turn_pane_hist_1',

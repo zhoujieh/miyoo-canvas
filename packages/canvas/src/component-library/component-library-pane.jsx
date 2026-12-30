@@ -68,6 +68,7 @@ function renderComponentChips(replyText, lookup, onSelect) {
  * @param {any} props
  */
 export function ComponentLibraryPane({
+  paneActive = true,
   library = null, allowedFrameOrigins = [], recommendation = null,
   loading = false, error = '', docState = null, isPublicReview = false, canCollaborateAgent = false,
   agents = [], targetAgent = null, launchState = null, sceneId = null, sceneTitle = '',
@@ -130,7 +131,7 @@ export function ComponentLibraryPane({
                 }
               >
                 {view === 'detail' && activeComponent
-                  ? <ComponentLibraryDetail key={activeComponent.id} component={activeComponent} source={source} categories={categories} isPublicReview={isPublicReview} allowedFrameOrigins={allowedFrameOrigins} docState={docState} onBack={() => setActiveComponentId(null)} onCopyComponent={handleCopyComponent} onCopyText={handleCopyText} onOpenReference={onOpenReference} onRequestDoc={onLoadComponentDoc} onDetailModeChange={setDetailMode} />
+                  ? <ComponentLibraryDetail key={activeComponent.id} paneActive={paneActive} component={activeComponent} source={source} categories={categories} isPublicReview={isPublicReview} allowedFrameOrigins={allowedFrameOrigins} docState={docState} onBack={() => setActiveComponentId(null)} onCopyComponent={handleCopyComponent} onCopyText={handleCopyText} onOpenReference={onOpenReference} onRequestDoc={onLoadComponentDoc} onDetailModeChange={setDetailMode} />
                   : <ComponentLibraryCatalog library={library} selectedCategory={selectedCategory} recommendation={recommendation} onSelectCategory={setSelectedCategory} onSelectComponent={(/** @type {any} */ comp) => setActiveComponentId(comp?.id ?? null)} onCopyComponent={handleCopyComponent} onClearRecommendation={onClearRecommendation} />}
               </div>
             )}

@@ -1,15 +1,15 @@
 // @ts-check
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { BRIDGE_COMMANDS, BRIDGE_INSPECTION_EVENTS, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 import { safeRandomUUID } from '@miyoo/schema/uuid';
 import { createPortal } from 'react-dom';
-import { MiYooProvider, canvasTheme } from '../ui/controls';
+import { MiYooProvider, canvasTheme } from '../ui/workspace-controls';
 import { themeStore } from '../workspace/theme.mjs';
 import { writeMessage } from '../canvas/canvas-data';
 import { contentSize, shouldRunReviewProjection, useReviewProjection } from './review-position';
-import { attachmentsOf, submitAttachments, useReplyDrafts } from './review-attachments';
+import { attachmentsOf, submitAttachments, useReplyDrafts } from './review-attachments-model.mjs';
 import { PIN_SIZE, createFreeCanvasDraft, filterVisibleReviewItems, isClientPointInCommentSafeZone, markerCameraShift, parkDraftEntry, waitForFrame } from './review-geometry.mjs'; export { filterVisibleReviewItems, waitForFrame };
-import { InlineReviewOverlay } from './inline-review';
+const InlineReviewOverlay = /** @type {import('react').ComponentType<any>} */ (lazy(() => import('./inline-review').then(m => ({ default: m.InlineReviewOverlay }))));
 import {
   derivePublicReviewerDefaults,
   loadAuthorProfile,
@@ -756,15 +756,10 @@ export function CanvasAnnotations(/** @type {any} */ {
   const canVerify = Boolean(activeChangeItem && canVerifyItem(activeChangeItem));
   const replyDraft = activeNote ? review.replies.get(activeNote.id) : undefined;
 
-  const themeSnapshot = useSyncExternalStore(
-    themeStore ? themeStore.subscribe : () => () => {},
-    themeStore ? themeStore.getSnapshot : () => ({ mode: 'light' }),
-    () => ({ mode: 'light' }),
-  );
+  const themeSnapshot = useSyncExternalStore(themeStore ? themeStore.subscribe : () => () => {}, themeStore ? themeStore.getSnapshot : () => ({ mode: 'light' }), () => ({ mode: 'light' }));
   const themeMode = themeSnapshot?.mode === 'dark' ? 'dark' : 'light';
-
-  return createPortal(<MiYooProvider theme={canvasTheme} mode={themeMode}>
-    <InlineReviewOverlay
+  if (!visible && !displayed && !review.draft && !review.remove && mode !== 'comment') return null;
+  return createPortal(<MiYooProvider theme={canvasTheme} mode={themeMode}><Suspense fallback={null}><InlineReviewOverlay
       visible={Boolean(visible)} onHoverChange={review.setPinHighlight} rowHighlight={review.rowHighlight}
       onResolve={review.resolveComment} onCompleteComment={(/** @type {any} */ note) => (onCompleteComment ? onCompleteComment(note) : review.resolveComment(note?.id))}
       onMarkHandled={onMarkHandled} showPassivePins={overlays && !hidePassivePins} showParkedPins={overlays}
@@ -791,6 +786,5 @@ export function CanvasAnnotations(/** @type {any} */ {
       onStartReplyVoice={review.startReplyVoice} canWriteAnnotation={review.canWriteAnnotation ?? true}
       canManageAnnotation={review.canManageAnnotation ?? true} canEditEntry={review.canEditEntry ?? null}
       defaultAuthorName={review.defaultAuthorName ?? '我'}
-    />
-  </MiYooProvider>, document.body);
+    /></Suspense></MiYooProvider>, document.body);
 }

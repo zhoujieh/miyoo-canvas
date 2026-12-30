@@ -19,7 +19,7 @@ export function openExternalDemo(url) {
 }
 
 /**
- * 合并组件的 `previewDemos` 与 `previewUrl`（去重、保留顺序）。
+ * 合并组件的 `previewDemos` 与 `previewUrl`（去重、保留顺序）
  * @param {any} component
  * @returns {Array<{ key: string, label: string, url: string }>}
  */
@@ -49,7 +49,7 @@ export function resolveComponentPreviewDemos(component) {
 }
 
 /**
- * 判断组件预览区块是否包含可展示内容（可嵌 iframe、样图或安全/CSP 提示）。
+ * 判断组件预览区块是否包含可展示内容（可嵌 iframe、样图或安全/CSP 提示）
  * @param {any} component
  * @param {{ allowedFrameOrigins?: string[], documentFrameSources?: string[] | null, windowOrigin?: string | null, activeDemoIndex?: number }} [options]
  */
@@ -183,9 +183,10 @@ function ComponentDemoTabs({ demos, activeIndex, onSelect }) {
 
 const STAGE_MIN_HEIGHT = 160;
 const STAGE_MAX_HEIGHT = 1600;
+export const DEMO_IFRAME_HIBERNATE_MS = 3000;
 
 /**
- * 校验并钳制来自嵌入舞台 iframe 的尺寸同步消息。
+ * 校验并钳制来自嵌入舞台 iframe 的尺寸同步消息
  * @param {any} event
  * @param {any} iframeWindow
  * @returns {number | null}
@@ -198,25 +199,77 @@ export function parseStageResizeMessage(event, iframeWindow) {
   return Math.max(STAGE_MIN_HEIGHT, Math.min(STAGE_MAX_HEIGHT, Math.ceil(data.height)));
 }
 
+/** @param {any} params */
+function useDemoIframeRuntime({ paneActive, hibernateDelayMs, hasEmbed, resolvedIframeSrc, flow, viewportMode, iframeRef }) {
+  const [measuredHeight, setMeasuredHeight] = useState(/** @type {number | null} */ (null));
+  const [hibernated, setHibernated] = useState(false);
+
+  useEffect(() => {
+    setMeasuredHeight(null);
+  }, [resolvedIframeSrc, flow, viewportMode]);
+
+  useEffect(() => {
+    if (paneActive) {
+      setHibernated(false);
+      return undefined;
+    }
+    const timer = setTimeout(() => { setHibernated(true); }, hibernateDelayMs);
+    return () => clearTimeout(timer);
+  }, [paneActive, hibernateDelayMs]);
+
+  const shouldMountIframe = Boolean(hasEmbed && resolvedIframeSrc && (paneActive || !hibernated));
+
+  useEffect(() => {
+    if (!flow || !shouldMountIframe || typeof window === 'undefined') return undefined;
+    const handleMessage = (/** @type {MessageEvent} */ event) => {
+      const nextHeight = parseStageResizeMessage(event, iframeRef.current?.contentWindow);
+      if (nextHeight === null) return;
+      setMeasuredHeight(prev => (prev === nextHeight ? prev : nextHeight));
+    };
+    window.addEventListener('message', handleMessage);
+    return () => window.removeEventListener('message', handleMessage);
+  }, [flow, shouldMountIframe, iframeRef]);
+
+  return { measuredHeight, shouldMountIframe };
+}
+
+/** @param {any} props */
+function ComponentDemoSectionCard({ title, rawDocUrl, onOpenReference, canOpenExternalDemo, externalUrl, children }) {
+  return (
+    <section className="side-pane-section" data-testid="component-demo-frame">
+      <div className="side-pane-section-head">
+        <h4 className="side-pane-section-title">预览</h4>
+        {((rawDocUrl && typeof onOpenReference === 'function') || canOpenExternalDemo) && (
+          <div className="comp-lib-actions">
+            {rawDocUrl && typeof onOpenReference === 'function' && (
+              <Tooltip content="打开原文档" placement="below" alignment="end" hasHoverIndication={false}>
+                <IconButton size="sm" variant="ghost" data-testid="comp-lib-open-doc-btn" label="打开原文档" icon={<Glyph name="BookOpen" size={15} />} onClick={() => onOpenReference(rawDocUrl, title)} />
+              </Tooltip>
+            )}
+            {canOpenExternalDemo && (
+              <Tooltip content="新标签页打开 Demo" placement="below" alignment="end" hasHoverIndication={false}>
+                <IconButton size="sm" variant="ghost" data-testid="comp-lib-open-demo-btn" label="新标签页打开 Demo" icon={<Glyph name="ExternalLink" size={15} />} onClick={() => openExternalDemo(externalUrl)} />
+              </Tooltip>
+            )}
+          </div>
+        )}
+      </div>
+      <div className="side-pane-card comp-lib-preview">{children}</div>
+    </section>
+  );
+}
+
 /**
- * 组件安全预览框（严守 P0-2）：无内容直接返回 null，不渲染废占位卡。
- * @param {{ component: any, allowedFrameOrigins?: string[], documentFrameSources?: string[] | null, windowOrigin?: string | null, fullHeight?: boolean, flow?: boolean, viewportMode?: 'auto' | 'mobile', stageTheme?: 'light' | 'dark' | null, activeDemoIndex?: number, onSelectDemo?: ((idx: number) => void) | null, onOpenReference?: ((url: string, title?: string) => void) | null }} props
+ * 组件安全预览框（严守 P0-2）：无内容直接返回 null，失活超过 3000ms 自动休眠卸载跨源 iframe，重新激活时无缝恢复
+ * @param {{ component: any, paneActive?: boolean, hibernateDelayMs?: number, allowedFrameOrigins?: string[], documentFrameSources?: string[] | null, windowOrigin?: string | null, fullHeight?: boolean, flow?: boolean, viewportMode?: 'auto' | 'mobile', stageTheme?: 'light' | 'dark' | null, activeDemoIndex?: number, onSelectDemo?: ((idx: number) => void) | null, onOpenReference?: ((url: string, title?: string) => void) | null }} props
  */
 export function ComponentDemoFrame({
-  component,
-  allowedFrameOrigins = [],
-  documentFrameSources = undefined,
-  windowOrigin = null,
-  fullHeight = false,
-  flow = false,
-  viewportMode = 'auto',
-  stageTheme = null,
-  activeDemoIndex = undefined,
-  onSelectDemo = null,
-  onOpenReference = null,
+  component, paneActive = true, hibernateDelayMs = DEMO_IFRAME_HIBERNATE_MS,
+  allowedFrameOrigins = [], documentFrameSources = undefined, windowOrigin = null,
+  fullHeight = false, flow = false, viewportMode = 'auto', stageTheme = null,
+  activeDemoIndex = undefined, onSelectDemo = null, onOpenReference = null,
 }) {
   const [localDemoIndex, setLocalDemoIndex] = useState(0);
-  const [measuredHeight, setMeasuredHeight] = useState(/** @type {number | null} */ (null));
   const iframeRef = useRef(/** @type {HTMLIFrameElement | null} */ (null));
   const currentDemoIndex = typeof activeDemoIndex === 'number' ? activeDemoIndex : localDemoIndex;
   const handleSelectDemo = (/** @type {number} */ idx) => {
@@ -227,10 +280,7 @@ export function ComponentDemoFrame({
   const rawDocUrl = component?.docUrl ?? '';
   const { demos, activeIndex, previewCheck, images, hasEmbed, hasContent, canOpenExternalDemo } = useMemo(
     () => resolveComponentPreviewState(component, {
-      allowedFrameOrigins,
-      documentFrameSources,
-      windowOrigin,
-      activeDemoIndex: currentDemoIndex,
+      allowedFrameOrigins, documentFrameSources, windowOrigin, activeDemoIndex: currentDemoIndex,
     }),
     [component, allowedFrameOrigins, documentFrameSources, windowOrigin, currentDemoIndex],
   );
@@ -239,46 +289,35 @@ export function ComponentDemoFrame({
   const resolvedIframeSrc = previewCheck?.url && stageTheme
     ? appendStageThemeParam(previewCheck.url, stageTheme)
     : (previewCheck?.url || '');
-
-  useEffect(() => {
-    setMeasuredHeight(null);
-  }, [resolvedIframeSrc, flow, viewportMode]);
-
-  useEffect(() => {
-    if (!flow || !hasEmbed || typeof window === 'undefined') return undefined;
-    const handleMessage = (/** @type {MessageEvent} */ event) => {
-      const nextHeight = parseStageResizeMessage(event, iframeRef.current?.contentWindow);
-      if (nextHeight === null) return;
-      setMeasuredHeight(prev => (prev === nextHeight ? prev : nextHeight));
-    };
-    window.addEventListener('message', handleMessage);
-    return () => window.removeEventListener('message', handleMessage);
-  }, [flow, hasEmbed]);
+  const { measuredHeight, shouldMountIframe } = useDemoIframeRuntime({
+    paneActive, hibernateDelayMs, hasEmbed, resolvedIframeSrc, flow, viewportMode, iframeRef,
+  });
 
   if (!hasContent) return null;
 
   const flowHeightStyle = flow && measuredHeight !== null ? { blockSize: `${measuredHeight}px` } : undefined;
   const iframeWrapClass = [
-    'comp-lib-iframe-wrap',
-    fullHeight && 'comp-lib-iframe-wrap--full',
-    isMobileViewport && 'comp-lib-iframe-wrap--mobile',
+    'comp-lib-iframe-wrap', fullHeight && 'comp-lib-iframe-wrap--full', isMobileViewport && 'comp-lib-iframe-wrap--mobile',
   ].filter(Boolean).join(' ');
   const iframeNode = hasEmbed && resolvedIframeSrc ? (
     <div
       className={iframeWrapClass}
       data-viewport={isMobileViewport ? 'mobile' : 'auto'}
+      data-hibernated={!shouldMountIframe ? 'true' : undefined}
       style={!isMobileViewport ? flowHeightStyle : undefined}
     >
-      <iframe
-        ref={iframeRef}
-        className="comp-lib-iframe"
-        data-testid="comp-lib-preview-iframe"
-        title={`${title} 预览`}
-        src={resolvedIframeSrc}
-        referrerPolicy="no-referrer"
-        sandbox="allow-scripts allow-same-origin"
-        loading="lazy"
-      />
+      {shouldMountIframe ? (
+        <iframe
+          ref={iframeRef}
+          className="comp-lib-iframe"
+          data-testid="comp-lib-preview-iframe"
+          title={`${title} 预览`}
+          src={resolvedIframeSrc}
+          referrerPolicy="no-referrer"
+          sandbox="allow-scripts allow-same-origin"
+          loading="lazy"
+        />
+      ) : null}
     </div>
   ) : null;
 
@@ -289,11 +328,7 @@ export function ComponentDemoFrame({
       {iframeNode && (isMobileViewport
         ? (
           <div
-            className={[
-              'comp-lib-iframe-stage',
-              fullHeight && 'comp-lib-iframe-stage--full',
-              flow && 'comp-lib-iframe-stage--flow',
-            ].filter(Boolean).join(' ')}
+            className={['comp-lib-iframe-stage', fullHeight && 'comp-lib-iframe-stage--full', flow && 'comp-lib-iframe-stage--flow'].filter(Boolean).join(' ')}
             style={flowHeightStyle}
           >
             {iframeNode}
@@ -315,29 +350,15 @@ export function ComponentDemoFrame({
       </div>
     );
   }
-
   return (
-    <section className="side-pane-section" data-testid="component-demo-frame">
-      <div className="side-pane-section-head">
-        <h4 className="side-pane-section-title">预览</h4>
-        {((rawDocUrl && typeof onOpenReference === 'function') || canOpenExternalDemo) && (
-          <div className="comp-lib-actions">
-            {rawDocUrl && typeof onOpenReference === 'function' && (
-              <Tooltip content="打开原文档" placement="below" alignment="end" hasHoverIndication={false}>
-                <IconButton size="sm" variant="ghost" data-testid="comp-lib-open-doc-btn" label="打开原文档" icon={<Glyph name="BookOpen" size={15} />} onClick={() => onOpenReference(rawDocUrl, title)} />
-              </Tooltip>
-            )}
-            {canOpenExternalDemo && (
-              <Tooltip content="新标签页打开 Demo" placement="below" alignment="end" hasHoverIndication={false}>
-                <IconButton size="sm" variant="ghost" data-testid="comp-lib-open-demo-btn" label="新标签页打开 Demo" icon={<Glyph name="ExternalLink" size={15} />} onClick={() => openExternalDemo(previewCheck?.url || '')} />
-              </Tooltip>
-            )}
-          </div>
-        )}
-      </div>
-      <div className="side-pane-card comp-lib-preview">
-        {previewBody}
-      </div>
-    </section>
+    <ComponentDemoSectionCard
+      title={title}
+      rawDocUrl={rawDocUrl}
+      onOpenReference={onOpenReference}
+      canOpenExternalDemo={canOpenExternalDemo}
+      externalUrl={previewCheck?.url || ''}
+    >
+      {previewBody}
+    </ComponentDemoSectionCard>
   );
 }

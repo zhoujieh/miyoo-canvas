@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   DEFAULT_PORTRAIT_ID,
   PRESET_PORTRAITS,
@@ -35,14 +38,17 @@ const VALID_TINY_PNG_URL = 'data:image/png;base64,' + VALID_TINY_PNG_BASE64;
 
 test('提供 6 款裁切完成的 MiYoo 圆形插画资源，且无本地或外部链接', () => {
   assert.equal(PRESET_PORTRAITS.length, 6);
+  const assetsDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../assets');
   const ids = new Set();
   for (const preset of PRESET_PORTRAITS) {
     assert.ok(preset.id && !ids.has(preset.id));
     ids.add(preset.id);
     assert.equal(isPresetPortraitId(preset.id), true);
-    assert.ok(preset.src.startsWith('data:image/png;base64,'));
-    assert.equal(isSafeAvatarDataUrl(preset.src), true);
+    assert.match(preset.src, /^\/ui\/portrait-miyoo-[1-6]\.png$/);
     assert.doesNotMatch(preset.src, /\/Users\/|http:|https:/i);
+    const assetFile = path.join(assetsDir, path.basename(preset.src));
+    const bytes = fs.readFileSync(assetFile);
+    assert.ok(bytes.length > 100 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47, `合法 PNG 头：${assetFile}`);
   }
   assert.equal(portraitById('nonexistent').id, DEFAULT_PORTRAIT_ID);
   assert.ok(isPresetPortraitId(defaultPortraitForName('阿杰').id));

@@ -3,8 +3,8 @@ import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef,
 import { DndContext, DragOverlay, MeasuringStrategy, MouseSensor, TouchSensor, pointerWithin, rectIntersection, useDroppable, useSensor, useSensors } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { Glyph as RawGlyph } from '../ui/icons';
-import { OverlayPortal as RawOverlayPortal } from '../ui';
-import { ContextMenu as RawContextMenu, SideNavSection as RawSideNavSection, Tooltip as RawTooltip, canvasTheme } from '../ui/controls';
+import { OverlayPortal as RawOverlayPortal } from '../ui/workspace-ui';
+import { ContextMenu as RawContextMenu, SideNavSection as RawSideNavSection, Tooltip as RawTooltip, canvasTheme } from '../ui/workspace-controls';
 import { LayoutGroup, animateMotionValue, motion, reducedMotion, useMotionValue } from '../ui/motion';
 import { collectVisibleNavSceneIds, handleSceneNavKeyDown, shouldJumpHighlightPill } from '../ui/use-sliding-highlight.mjs';
 import { usePanelState } from '../ui/use-panel-state';

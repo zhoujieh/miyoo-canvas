@@ -1,6 +1,6 @@
 // @ts-check
 import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { HStack, Text } from '../ui/controls';
+import { HStack, Text } from '../ui/workspace-controls';
 import cellular from '../../assets/status-cellular.svg';
 import wifi from '../../assets/status-wifi.svg';
 import battery from '../../assets/status-battery.svg';
@@ -10,7 +10,7 @@ import { resolveLockedStatusAppearance } from './board-status.mjs';
 import { contrastTone, parseStatusBarColor } from './devices.mjs';
 import { BoardCurtainOverlay, BoardInterruptedOverlay, useCurtainReveal } from './curtain-reveal';
 import { CURTAIN_PHASES, isCurtainHoldingLoad } from './curtain-reveal-model.mjs';
-import { BoardContent, LayerCover, PreviewOffline, sourceLabel } from './board-content-layers';
+import { BoardContent, LayerCover, PreviewOffline, preloadNativeLiveContainer, sourceLabel } from './board-content-layers';
 import { LiveContent } from './board-live-content';
 import { MiniappCapsuleOverlay } from './miniapp-capsule';
 import {
@@ -23,7 +23,7 @@ import { resolveBoardSurfaceDriver } from './surface-drivers.mjs';
 import './surface-chrome.css';
 
 /** @public */
-export { LayerCover, resolveDeviceContentLayout, resolveEffectiveSafeAreaMode, sourceLabel };
+export { LayerCover, preloadNativeLiveContainer, resolveDeviceContentLayout, resolveEffectiveSafeAreaMode, sourceLabel };
 
 export function DeviceFrame(/** @type {any} */ {
   board, source, display: state, interactive: enabled, mode, bridges,
@@ -67,31 +67,16 @@ export function DeviceFrame(/** @type {any} */ {
   const liveViewportFit = useBridgeViewportFit(bridges, board.id);
   const viewportFitCacheRef = useRef({ url: null, fit: null });
   const sourceUrl = source?.url ?? null;
-  if (viewportFitCacheRef.current.url !== sourceUrl) {
-    viewportFitCacheRef.current = { url: sourceUrl, fit: null };
-  }
-  if (liveViewportFit) {
-    viewportFitCacheRef.current.fit = liveViewportFit;
-  }
+  if (viewportFitCacheRef.current.url !== sourceUrl) viewportFitCacheRef.current = { url: sourceUrl, fit: null };
+  if (liveViewportFit) viewportFitCacheRef.current.fit = liveViewportFit;
   const pageViewportFit = liveViewportFit ?? viewportFitCacheRef.current.fit ?? undefined;
   const isAppFullscreen = isAppFullscreenActive(source?.container, board.context);
-  const declaredSafeAreaMode = resolveDeclaredSafeAreaMode({
-    boardMode: board.context?.safeAreaMode,
-    serviceMode: source?.safeAreaMode,
-  });
+  const declaredSafeAreaMode = resolveDeclaredSafeAreaMode({ boardMode: board.context?.safeAreaMode, serviceMode: source?.safeAreaMode });
   const effectiveSafeAreaMode = resolveEffectiveSafeAreaMode({
-    boardMode: board.context?.safeAreaMode,
-    serviceMode: source?.safeAreaMode,
-    pageViewportFit,
-    isAppFullscreen,
-    isPc: board.device.isPc,
-    surfaceKind: surfaceInfo.kind,
+    boardMode: board.context?.safeAreaMode, serviceMode: source?.safeAreaMode, pageViewportFit,
+    isAppFullscreen, isPc: board.device.isPc, surfaceKind: surfaceInfo.kind,
   });
-  const contentLayout = resolveDeviceContentLayout({
-    device: board.device,
-    effectiveSafeAreaMode,
-    surfaceKind: surfaceInfo.kind,
-  });
+  const contentLayout = resolveDeviceContentLayout({ device: board.device, effectiveSafeAreaMode, surfaceKind: surfaceInfo.kind });
   const appearanceCacheRef = useRef({ byLayer: new Map(), lastLive: null });
   const appearance = resolveLockedStatusAppearance(state, activeLayerId, shell.statusAppearance, appearanceCacheRef.current);
 
