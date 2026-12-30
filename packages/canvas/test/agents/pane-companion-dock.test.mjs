@@ -314,6 +314,7 @@ test('PaneCompanionDock: 卡片容器在折叠/展开态切换 data-expanded 且
   }));
   assert.match(collapsedHtml, /<div class="pane-dock-card"[^>]*data-expanded="false"><button type="button" class="pane-dock-card-head"/, '折叠态卡片应为 data-expanded="false" 且标题行直属');
   assert.match(collapsedHtml, /class="pane-dock-capsule-wrap"/, '底部输入区保持纯 pane-dock-capsule-wrap');
+  assert.match(collapsedHtml, /<\/div><div class="pane-dock-capsule-wrap">/, '有历史卡片后应紧邻输入区容器且无内联 margin/radius 覆盖');
 
   const expandedHtml = renderToStaticMarkup(React.createElement(PaneDockExpandedCard, {
     threadKey,
