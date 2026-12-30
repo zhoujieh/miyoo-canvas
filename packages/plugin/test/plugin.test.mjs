@@ -555,7 +555,18 @@ test('panel.tsx 包含「安装插件」与「连接画布」双场景提示词�
   for (const box of cardBoxes) assert.equal(box.props.border, true, '所有 background="card" 的 Box 必须带 border');
   const listItems = nodes.filter(n => n.type === 'ListItem');
   assert.ok(listItems.length >= 2, '应渲染打开画布与最近项目 ListItem');
-  for (const item of listItems) assert.equal(item.props.icon, undefined, `ListItem "${item.props.title}" 不应带冗余 icon`);
+  for (const item of listItems) {
+    assert.equal(item.props.icon, undefined, 'ListItem 不应带冗余 icon');
+    assert.equal(item.props.title, undefined, 'ListItem 不应使用 title prop，避免 children 箭头换行到左下角');
+    assert.equal(item.props.description, undefined, 'ListItem 不应使用 description prop');
+    const row = item.props.children;
+    assert.equal(row?.type, 'Row', 'ListItem 内部应使用 Row 左右排布');
+    assert.equal(row?.props?.justify, 'between', 'ListItem 内部 Row 应 justify="between"');
+    const right = Array.isArray(row?.props?.children) ? row.props.children.at(-1) : null;
+    assert.ok(['›', '↗'].includes(right?.props?.children), `ListItem 右侧应含跳转箭头，实际为 ${right?.props?.children}`);
+  }
+  assert.match(panelSource, /\.replace\(\/。\+\$\/, ''\)/, 'panel.tsx 应对历史缓存 receipt.message 清洗句末句号');
+  assert.match(panelSource, /<SectionCard\s+title="当前项目"/, '当前项目卡片标题应固定为「当前项目」');
 });
 
 test('panel-state-helper：buildPanelStatePayload 与 fetchPendingChangesCount 透传运行态并容错（#277）', async () => {

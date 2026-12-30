@@ -418,7 +418,7 @@ export default function MiyooStatusPanel() {
           {receipt?.status === 'approval_required' && (
             <Callout tone="warning" title="需要授权确认" icon="warning">
               <Stack gap="xs">
-                <Text size="xs">{receipt.message || '新版本需要批准权限后才能完成升级'}</Text>
+                <Text size="xs">{(receipt.message || '新版本需要批准权限后才能完成升级').replace(/。+$/, '')}</Text>
                 <CodeView
                   code={receipt.approval?.command || `orca plugin update ${state.pluginKey} --approve <fingerprint>`}
                   language="bash" label="批准命令" wrap
@@ -429,7 +429,7 @@ export default function MiyooStatusPanel() {
 
           {receipt?.status === 'succeeded' && (
             <Callout tone="success" title="升级完成" icon="check">
-              <Text size="xs">{receipt.message || '插件已更新到最新版本'}</Text>
+              <Text size="xs">{(receipt.message || '插件已更新到最新版本').replace(/。+$/, '')}</Text>
             </Callout>
           )}
 
@@ -437,7 +437,7 @@ export default function MiyooStatusPanel() {
             <Callout tone="warning" title={receipt.status === 'dev_plugin' ? '开发态插件' : '升级未完成'} icon="warning">
               <Stack gap="xs">
                 <Text size="xs">
-                  {receipt.message || (receipt.status === 'dev_plugin' ? '开发态插件请在源码工作区构建更新' : '请稍后重试')}
+                  {(receipt.message || (receipt.status === 'dev_plugin' ? '开发态插件请在源码工作区构建更新' : '请稍后重试')).replace(/。+$/, '')}
                 </Text>
                 {receipt.status === 'failed' && !state.isDev && hasUpdate && (
                   <Button variant="ghost" size="xs" disabled={busy} onPress={handleRunUpdate}>重试升级</Button>
@@ -459,18 +459,22 @@ export default function MiyooStatusPanel() {
 
           <List label="打开画布">
             <ListItem
-              title="在 Orca 中打开画布"
               disabled={busy}
               onPress={() => void runAction(async () => { await handleOpenCanvas('miyoo.openOrcaTab'); })}
             >
-              <Text size="xs" muted>›</Text>
+              <Row justify="between" align="center" gap="xs">
+                <Text size="sm" weight="medium">在 Orca 中打开画布</Text>
+                <Text size="sm" muted>›</Text>
+              </Row>
             </ListItem>
             <ListItem
-              title="在浏览器中打开"
               disabled={busy}
               onPress={() => void runAction(async () => { await handleOpenCanvas('miyoo.openSystem'); })}
             >
-              <Text size="xs" muted>↗</Text>
+              <Row justify="between" align="center" gap="xs">
+                <Text size="sm" weight="medium">在浏览器中打开</Text>
+                <Text size="sm" muted>↗</Text>
+              </Row>
             </ListItem>
           </List>
 
@@ -508,11 +512,14 @@ export default function MiyooStatusPanel() {
           <Stack gap="sm">
             {server.ok ? (
               <SectionCard
-                title={activeProjectTitle || '当前画布项目'}
+                title="当前项目"
                 right={<Badge tone="success">已连接</Badge>}
               >
                 <Stack gap="xs">
-                  <Text size="xs" muted truncate>{activeSlug ? `/${activeSlug}/` : server.origin}</Text>
+                  <Stack gap="none">
+                    <Text size="sm" weight="semibold" truncate>{activeProjectTitle || '当前画布项目'}</Text>
+                    <Text size="xs" muted truncate>{activeSlug ? `/${activeSlug}/` : server.origin}</Text>
+                  </Stack>
                   {services.length > 0 && (
                     <Stack gap="xs">
                       <Separator />
@@ -577,13 +584,17 @@ export default function MiyooStatusPanel() {
                     return (
                       <ListItem
                         key={proj.slug || proj.projectDir || String(idx)}
-                        title={proj.title || proj.slug || '未命名项目'}
-                        description={`${slugText}${boardText}`}
                         current={Boolean(activeSlug && proj.slug === activeSlug)}
                         disabled={busy}
                         onPress={() => void runAction(async () => { await handleOpenProject(proj, 'orca'); })}
                       >
-                        <Text size="xs" muted>↗</Text>
+                        <Row justify="between" align="center" gap="xs">
+                          <Stack gap="none">
+                            <Text size="sm" weight="medium" truncate>{proj.title || proj.slug || '未命名项目'}</Text>
+                            <Text size="xs" muted truncate>{`${slugText}${boardText}`}</Text>
+                          </Stack>
+                          <Text size="sm" muted>↗</Text>
+                        </Row>
                       </ListItem>
                     );
                   })}
