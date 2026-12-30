@@ -19,7 +19,6 @@ import { Glyph as RawGlyph } from '../ui/icons';
 import {
   PROJECT_KANBAN_COLUMNS,
   formatLastUsed,
-  formatProjectPath,
 } from './project-list-model.mjs';
 
 const AstryxHeading = /** @type {import('react').ComponentType<any>} */ (RawAstryxHeading);
@@ -43,33 +42,28 @@ const preventNativeDrag = event => {
 };
 
 /** @param {any} props */
-export function ProjectCardBody({ project, stage, orderedColumns = PROJECT_KANBAN_COLUMNS, onOpen, onMove }) {
+export function ProjectCardBody({ project, stage, onOpen, onMove }) {
   const title = project.title || project.slug;
-  const loaded = Boolean(project.loaded);
   const boardCount = Number.isFinite(Number(project.boardCount)) ? Number(project.boardCount) : 0;
   const lastUsedLabel = formatLastUsed(project.lastUsedAt);
   const hasLastUsed = Boolean(lastUsedLabel && lastUsedLabel !== '—');
-  const shortDir = formatProjectPath(project.projectDir);
 
   const menuItems = useMemo(() => [
     { id: 'open', label: '打开画布', onClick: () => onOpen(project) },
     { type: 'divider' },
-    ...orderedColumns
-      .filter((/** @type {any} */ col) => col.id !== stage)
-      .map((/** @type {any} */ col) => ({
+    ...PROJECT_KANBAN_COLUMNS
+      .filter(col => col.id !== stage)
+      .map(col => ({
         id: `move-${col.id}`,
         label: `移至${col.title}`,
         onClick: () => onMove(project.slug, col.id),
       })),
-  ], [onMove, onOpen, orderedColumns, project, stage]);
+  ], [onMove, onOpen, project, stage]);
 
   return (
     <AstryxVStack gap={2} draggable={false} onDragStart={preventNativeDrag}>
-      <AstryxHStack hAlign="between" vAlign="start">
-        <AstryxHStack gap={1} vAlign="center" wrap="wrap">
-          <Badge variant={loaded ? 'success' : 'neutral'} label={loaded ? '运行中' : '未运行'} />
-          <Badge variant="neutral" label={`${boardCount} 个画板`} />
-        </AstryxHStack>
+      <AstryxHStack hAlign="between" vAlign="center">
+        <Badge variant="neutral" label={`${boardCount} 个画板`} />
         <span
           onPointerDown={event => event.stopPropagation()}
           onClick={event => event.stopPropagation()}
@@ -85,16 +79,9 @@ export function ProjectCardBody({ project, stage, orderedColumns = PROJECT_KANBA
         </span>
       </AstryxHStack>
 
-      <AstryxVStack gap={1}>
-        <AstryxHeading level={4} accessibilityLevel={3} maxLines={1}>
-          {title}
-        </AstryxHeading>
-        {shortDir && (
-          <AstryxText type="supporting" color="secondary" maxLines={2}>
-            {shortDir}
-          </AstryxText>
-        )}
-      </AstryxVStack>
+      <AstryxHeading level={4} accessibilityLevel={3} maxLines={2}>
+        {title}
+      </AstryxHeading>
 
       <AstryxText type="supporting" color="secondary">
         {hasLastUsed ? `最近使用 ${lastUsedLabel}` : '暂无使用记录'}
@@ -104,7 +91,7 @@ export function ProjectCardBody({ project, stage, orderedColumns = PROJECT_KANBA
 }
 
 /** @param {any} props */
-export function ProjectBoardCard({ project, stage, orderedColumns, cardRef, onPointerDown, onOpen, onMove }) {
+export function ProjectBoardCard({ project, stage, cardRef, onPointerDown, onOpen, onMove }) {
   const title = project.title || project.slug;
   return (
     <SurfaceCard
@@ -130,7 +117,6 @@ export function ProjectBoardCard({ project, stage, orderedColumns, cardRef, onPo
       <ProjectCardBody
         project={project}
         stage={stage}
-        orderedColumns={orderedColumns}
         onOpen={onOpen}
         onMove={onMove}
       />
@@ -139,35 +125,25 @@ export function ProjectBoardCard({ project, stage, orderedColumns, cardRef, onPo
 }
 
 /** @param {any} props */
-export function ProjectBoardColumn({ meta, count, contentRef, isEmpty, onHeaderPointerDown, isFloating = false, children }) {
+export function ProjectBoardColumn({ meta, count, contentRef, isEmpty, children }) {
   return (
     <SurfaceCard
       variant="muted"
       padding={0}
-      elevation={isFloating ? 'low' : 'none'}
       className="project-board-column"
-      data-kanban-column={isFloating ? undefined : meta.id}
+      data-kanban-column={meta.id}
     >
       <Layout
         height="fill"
         header={
-          <LayoutHeader
-            hasDivider
-            padding={3}
-            className={isFloating ? 'project-board-column-header--grabbing' : 'project-board-column-header'}
-            draggable={false}
-            onDragStart={preventNativeDrag}
-            onPointerDown={onHeaderPointerDown ? (/** @type {any} */ event) => onHeaderPointerDown(event, meta.id) : undefined}
-          >
+          <LayoutHeader hasDivider padding={3}>
             <AstryxHStack hAlign="between" vAlign="center">
               <AstryxHStack gap={2} vAlign="center">
                 <StatusDot variant={meta.variant} label={`${meta.title}状态`} />
                 <AstryxHeading level={4} accessibilityLevel={2}>
                   {meta.title}
                 </AstryxHeading>
-                <span data-info-tip="true">
-                  <InfoTip content={meta.tooltip} label={`关于${meta.title}`} />
-                </span>
+                <InfoTip content={meta.tooltip} label={`关于${meta.title}`} />
               </AstryxHStack>
               <Badge variant="neutral" label={String(count)} />
             </AstryxHStack>

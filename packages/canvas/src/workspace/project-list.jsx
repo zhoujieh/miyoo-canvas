@@ -25,17 +25,14 @@ import { Glyph as RawGlyph } from '../ui/icons';
 import { LayoutGroup, SHARED_LAYOUT_SPRING, motion, useReducedMotion } from '../ui/motion';
 import { StateView as RawStateView } from '../ui';
 import {
+  PROJECT_KANBAN_COLUMNS,
   PROJECT_SORT_OPTIONS,
-  PROJECT_STAGES,
   buildProjectUrl,
-  getOrderedKanbanColumns,
   groupProjectsByStage,
   moveProjectInBoard,
-  normalizeColumnOrder,
   normalizeProjectStage,
 } from './project-list-model.mjs';
 import { ProjectBoardCard, ProjectBoardColumn, ProjectCardBody } from './project-kanban-parts';
-import { useProjectColumnDrag } from './use-project-column-drag';
 import { useProjectKanbanDrag } from './use-project-kanban-drag';
 import { ThemeToggle } from './theme-toggle';
 
@@ -61,7 +58,6 @@ const StateView = /** @type {import('react').ComponentType<any>} */ (RawStateVie
 export const PROJECT_BOARD_TITLE = '我的项目看板';
 
 const CARD_LIFT_SPRING = /** @type {any} */ ({ type: 'spring', stiffness: 420, damping: 32 });
-const COL_LIFT_SPRING = /** @type {any} */ ({ type: 'spring', stiffness: 400, damping: 32 });
 
 /** @param {Response} response */
 async function parseResponseJson(response) {
@@ -112,8 +108,8 @@ export function ProjectBoardToolbar({ totalCount, filters, onUpdateFilters }) {
   );
 }
 
-/** @param {{ groupedProjects: Record<string, any[]>, colId: string, orderedColumns: any[], drag: any, reduced: boolean, handlers: any }} props */
-function renderBoardColumnCards({ groupedProjects, colId, orderedColumns, drag, reduced, handlers }) {
+/** @param {{ groupedProjects: Record<string, any[]>, colId: string, drag: any, reduced: boolean, handlers: any }} props */
+function renderBoardColumnCards({ groupedProjects, colId, drag, reduced, handlers }) {
   const colItems = groupedProjects[colId] ?? [];
   const remaining = drag ? colItems.filter(item => item.slug !== drag.slug) : colItems;
   const showGhost = Boolean(drag?.target && drag.target.stage === colId);
@@ -129,7 +125,6 @@ function renderBoardColumnCards({ groupedProjects, colId, orderedColumns, drag, 
       <ProjectBoardCard
         project={project}
         stage={colId}
-        orderedColumns={orderedColumns}
         cardRef={handlers.getCardRef(project.slug)}
         onPointerDown={handlers.handleCardPointerDown}
         onOpen={handlers.openProject}
@@ -142,62 +137,16 @@ function renderBoardColumnCards({ groupedProjects, colId, orderedColumns, drag, 
       Math.min(drag.target.index, nodes.length),
       0,
       <motion.div key="drag-ghost" layout="position" transition={layoutTransition} data-drag-ghost="true">
-        <SurfaceCard variant="muted" padding={0} height={drag.height} aria-hidden="true" />
+        <div style={{ height: drag.height }} aria-hidden="true" />
       </motion.div>,
     );
   }
   return <AstryxVStack gap={2}>{nodes}</AstryxVStack>;
 }
 
-/** @param {any} props */
-function FloatingOverlays({ drag, draggedProject, colDrag, draggedColMeta, dragX, dragY, colX, colY, groupedProjects, orderedColumns, reduced }) {
-  const cardTransition = reduced ? { duration: 0.06 } : CARD_LIFT_SPRING;
-  const colTransition = reduced ? { duration: 0.06 } : COL_LIFT_SPRING;
-  return (
-    <>
-      {drag && draggedProject ? (
-        <motion.div className="project-board-floating" style={{ width: drag.width, x: dragX, y: dragY }}>
-          <motion.div
-            layoutId={reduced ? undefined : `project-card-${drag.slug}`}
-            initial={reduced ? false : { scale: 1, rotate: 0 }}
-            animate={reduced ? { scale: 1 } : { scale: 1.02, rotate: 0.5 }}
-            transition={cardTransition}
-          >
-            <SurfaceCard variant="transparent" padding={3} elevation="low" className="project-board-card">
-              <ProjectCardBody project={draggedProject} stage={normalizeProjectStage(draggedProject.stage)} orderedColumns={orderedColumns} onOpen={() => {}} onMove={() => {}} />
-            </SurfaceCard>
-          </motion.div>
-        </motion.div>
-      ) : null}
-      {colDrag && draggedColMeta ? (
-        <motion.div className="project-board-floating" style={{ width: colDrag.width, height: colDrag.height, x: colX, y: colY }}>
-          <motion.div
-            layoutId={reduced ? undefined : `project-col-${colDrag.id}`}
-            initial={reduced ? false : { scale: 1 }}
-            animate={reduced ? { scale: 1 } : { scale: 1.01 }}
-            transition={colTransition}
-            className="project-board-column"
-          >
-            <ProjectBoardColumn meta={draggedColMeta} count={(groupedProjects[colDrag.id] ?? []).length} contentRef={null} isEmpty={(groupedProjects[colDrag.id] ?? []).length === 0} isFloating>
-              <AstryxVStack gap={2}>
-                {(groupedProjects[colDrag.id] ?? []).map((/** @type {any} */ project) => (
-                  <SurfaceCard key={project.slug} variant="transparent" padding={3} className="project-board-card">
-                    <ProjectCardBody project={project} stage={colDrag.id} orderedColumns={orderedColumns} onOpen={() => {}} onMove={() => {}} />
-                  </SurfaceCard>
-                ))}
-              </AstryxVStack>
-            </ProjectBoardColumn>
-          </motion.div>
-        </motion.div>
-      ) : null}
-    </>
-  );
-}
-
 export function ProjectListPage() {
   const reduced = Boolean(useReducedMotion());
   const [projects, setProjects] = useState(/** @type {any[] | null} */ (null));
-  const [columnOrder, setColumnOrder] = useState(/** @type {string[]} */ ([...PROJECT_STAGES]));
   const [statusMsg, setStatusMsg] = useState({ fatal: '', persist: '' });
   const [filters, setFilters] = useState({ query: '', status: 'all', sort: 'manual' });
   const projectsRef = useRef(/** @type {any[] | null} */ (null));
@@ -210,7 +159,6 @@ export function ProjectListPage() {
         const payload = /** @type {any} */ (await parseResponseJson(response));
         if (!response.ok) throw new Error(payload.message || 'HTTP ' + response.status);
         setProjects(Array.isArray(payload.projects) ? payload.projects : []);
-        if (Array.isArray(payload.columnOrder)) setColumnOrder(normalizeColumnOrder(payload.columnOrder));
       })
       .catch(err => {
         if (err.name !== 'AbortError') setStatusMsg(prev => ({ ...prev, fatal: err.message || '无法读取项目列表' }));
@@ -220,9 +168,8 @@ export function ProjectListPage() {
 
   const search = typeof window !== 'undefined' ? window.location.search : '';
   const updateFilters = useCallback((/** @type {Partial<typeof filters>} */ patch) => setFilters(prev => ({ ...prev, ...patch })), []);
-  const orderedColumns = useMemo(() => getOrderedKanbanColumns(columnOrder), [columnOrder]);
   const groupedProjects = useMemo(() => groupProjectsByStage(projects ?? [], filters), [projects, filters]);
-  const filteredTotal = useMemo(() => orderedColumns.reduce((sum, col) => sum + (groupedProjects[col.id]?.length ?? 0), 0), [groupedProjects, orderedColumns]);
+  const filteredTotal = useMemo(() => PROJECT_KANBAN_COLUMNS.reduce((sum, col) => sum + (groupedProjects[col.id]?.length ?? 0), 0), [groupedProjects]);
   const openProject = useCallback((/** @type {any} */ project) => { window.location.href = buildProjectUrl(project, search); }, [search]);
 
   const persistMove = useCallback(async (/** @type {string} */ slug, /** @type {string} */ toStage, /** @type {number | undefined} */ toIndex) => {
@@ -248,24 +195,8 @@ export function ProjectListPage() {
     }
   }, []);
 
-  const persistColumnOrder = useCallback(async (/** @type {string[]} */ nextOrder) => {
-    const prevOrder = columnOrder;
-    setStatusMsg(prev => ({ ...prev, persist: '' }));
-    setColumnOrder(nextOrder);
-    try {
-      const response = await fetch('/api/projects/columns', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ columnOrder: nextOrder }) });
-      const payload = /** @type {any} */ (await parseResponseJson(response));
-      if (!response.ok) throw new Error(payload.message || 'HTTP ' + response.status);
-      if (Array.isArray(payload.columnOrder)) setColumnOrder(normalizeColumnOrder(payload.columnOrder));
-    } catch (err) {
-      setColumnOrder(prevOrder);
-      setStatusMsg(prev => ({ ...prev, persist: `保存列顺序失败：${err instanceof Error ? err.message : '网络异常'}` }));
-    }
-  }, [columnOrder]);
-
   const handleMenuMove = useCallback((/** @type {string} */ slug, /** @type {string} */ toStage) => { void persistMove(slug, toStage, undefined); }, [persistMove]);
-  const cardDrag = useProjectKanbanDrag({ groupedProjects, projectsRef, onOpen: openProject, onPersistMove: persistMove });
-  const columnDrag = useProjectColumnDrag({ columnOrder, disabled: cardDrag.drag !== null, onPersistColumnOrder: persistColumnOrder });
+  const cardDrag = useProjectKanbanDrag({ groupedProjects, projectsRef, reduced, onOpen: openProject, onPersistMove: persistMove });
 
   if (statusMsg.fatal) {
     return <Center axis="both" minHeight="100dvh" padding={4}><StateView kind="project-list-failed" diagnostic={{ summary: statusMsg.fatal }} onReload={() => window.location.reload()} onBackToProjects={() => { window.location.href = '/'; }} /></Center>;
@@ -276,13 +207,9 @@ export function ProjectListPage() {
 
   const hasActiveFilter = filters.query.trim().length > 0 || filters.status !== 'all';
   const activeCardDrag = cardDrag.drag;
-  const activeColDrag = columnDrag.colDrag;
   const draggedProject = activeCardDrag ? projects.find(item => item.slug === activeCardDrag.slug) ?? null : null;
-  const draggedColMeta = activeColDrag ? orderedColumns.find(col => col.id === activeColDrag.id) ?? null : null;
   const handlers = { getCardRef: cardDrag.getCardRef, handleCardPointerDown: cardDrag.handleCardPointerDown, openProject, handleMenuMove };
-  const layoutTransition = /** @type {any} */ (reduced ? { duration: 0.06 } : SHARED_LAYOUT_SPRING);
-  const displaySlots = /** @type {Array<any>} */ (activeColDrag ? orderedColumns.filter(col => col.id !== activeColDrag.id) : orderedColumns.slice());
-  if (activeColDrag) displaySlots.splice(Math.min(activeColDrag.targetIndex, displaySlots.length), 0, { __colGhost: true, id: '__col-ghost__' });
+  const cardTransition = reduced ? { duration: 0.06 } : CARD_LIFT_SPRING;
 
   return (
     <LayoutGroup id="project-kanban">
@@ -298,24 +225,44 @@ export function ProjectListPage() {
               ) : hasActiveFilter && filteredTotal === 0 ? (
                 <div className="project-board-empty-screen"><LibraryEmptyState icon={<Glyph name="Search" size={24} />} title="未找到匹配项目" actions={<Button size="sm" variant="ghost" label="清除筛选" onClick={() => updateFilters({ query: '', status: 'all' })} />} /></div>
               ) : (
-                <AstryxHStack ref={columnDrag.boardRef} gap={4} className="project-board-columns" aria-label="项目阶段看板">
-                  {displaySlots.map(slot => slot.__colGhost ? (
-                    <motion.div key="col-drag-ghost" layout="position" transition={layoutTransition} className="project-board-column-slot" data-col-drag-ghost="true">
-                      <SurfaceCard variant="muted" padding={0} height="100%" aria-hidden="true" />
-                    </motion.div>
-                  ) : (
-                    <motion.div key={slot.id} ref={columnDrag.getSlotRef(slot.id)} layoutId={reduced ? undefined : `project-col-${slot.id}`} layout="position" transition={layoutTransition} className="project-board-column-slot">
-                      <ProjectBoardColumn meta={slot} count={(groupedProjects[slot.id] ?? []).length} contentRef={cardDrag.getColumnRef(slot.id)} isEmpty={(groupedProjects[slot.id] ?? []).length === 0 && !(cardDrag.drag?.target && cardDrag.drag.target.stage === slot.id)} onHeaderPointerDown={columnDrag.handleHeaderPointerDown}>
-                        {renderBoardColumnCards({ groupedProjects, colId: slot.id, orderedColumns, drag: cardDrag.drag, reduced, handlers })}
+                <AstryxHStack gap={4} className="project-board-columns" aria-label="项目阶段看板">
+                  {PROJECT_KANBAN_COLUMNS.map(meta => (
+                    <div key={meta.id} className="project-board-column-slot">
+                      <ProjectBoardColumn
+                        meta={meta}
+                        count={(groupedProjects[meta.id] ?? []).length}
+                        contentRef={cardDrag.getColumnRef(meta.id)}
+                        isEmpty={(groupedProjects[meta.id] ?? []).length === 0 && !(activeCardDrag?.target && activeCardDrag.target.stage === meta.id)}
+                      >
+                        {renderBoardColumnCards({ groupedProjects, colId: meta.id, drag: activeCardDrag, reduced, handlers })}
                       </ProjectBoardColumn>
-                    </motion.div>
+                    </div>
                   ))}
                 </AstryxHStack>
               )}
             </LayoutContent>
           }
         />
-        <FloatingOverlays drag={cardDrag.drag} draggedProject={draggedProject} colDrag={columnDrag.colDrag} draggedColMeta={draggedColMeta} dragX={cardDrag.dragX} dragY={cardDrag.dragY} colX={columnDrag.colX} colY={columnDrag.colY} groupedProjects={groupedProjects} orderedColumns={orderedColumns} reduced={reduced} />
+        {activeCardDrag && draggedProject ? (
+          <motion.div className="project-board-floating" style={{ width: activeCardDrag.width, x: cardDrag.dragX, y: cardDrag.dragY }}>
+            <motion.div
+              layoutId={reduced ? undefined : `project-card-${activeCardDrag.slug}`}
+              initial={reduced ? false : { scale: 1 }}
+              animate={reduced ? { scale: 1 } : { scale: 1.02 }}
+              style={reduced ? undefined : { rotate: cardDrag.dragRotate }}
+              transition={cardTransition}
+            >
+              <SurfaceCard variant="transparent" padding={3} elevation="low" className="project-board-card">
+                <ProjectCardBody
+                  project={draggedProject}
+                  stage={normalizeProjectStage(draggedProject.stage)}
+                  onOpen={() => {}}
+                  onMove={() => {}}
+                />
+              </SurfaceCard>
+            </motion.div>
+          </motion.div>
+        ) : null}
       </Section>
     </LayoutGroup>
   );

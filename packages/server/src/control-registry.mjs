@@ -8,10 +8,10 @@ import { fileURLToPath } from 'node:url';
 import { disposeQuietly, formatErrorMessage, ignoreExpectedError, isExpectedErrorCode } from '@miyoo/schema/errors';
 import { normalizeSlashes, pidAlive } from './control-process.mjs';
 import { allocateSlugInList, hasValidCanvasProject, isValidSlug, projectIdFor, recentProjectsFilePath } from './project-location.mjs';
-import { DEFAULT_PROJECT_STAGE, PROJECT_STAGES, applyProjectStageUpdate, isValidColumnOrder, isValidProjectStage, normalizeColumnOrder, normalizeProjectStage, normalizeStageOrder } from './project-stage.mjs';
+import { DEFAULT_PROJECT_STAGE, PROJECT_STAGES, applyProjectStageUpdate, isValidProjectStage, normalizeProjectStage, normalizeStageOrder } from './project-stage.mjs';
 import { redactHeadersAndSecrets } from './public-redaction.mjs';
 
-export { DEFAULT_PROJECT_STAGE, PROJECT_STAGES, allocateSlugInList, hasValidCanvasProject, isValidColumnOrder, isValidProjectStage, normalizeColumnOrder, normalizeProjectStage };
+export { DEFAULT_PROJECT_STAGE, PROJECT_STAGES, allocateSlugInList, hasValidCanvasProject, isValidProjectStage, normalizeProjectStage };
 
 const RECENT_PROJECTS_VERSION = 1;
 const MAX_RECENT_PROJECTS = 20;
@@ -391,8 +391,7 @@ export async function readRecentProjects({ miyooHomeDir } = {}) {
         stageOrder: normalizeStageOrder(item.stageOrder),
       });
     }
-    const columnOrder = parsed.columnOrder !== undefined ? normalizeColumnOrder(parsed.columnOrder) : undefined;
-    return columnOrder ? { version: RECENT_PROJECTS_VERSION, projects, columnOrder } : { version: RECENT_PROJECTS_VERSION, projects };
+    return { version: RECENT_PROJECTS_VERSION, projects };
   } catch (error) {
     if (error instanceof SyntaxError) {
       logUnexpected('解析 recent-projects.json 失败，已降级为空列表', error);
@@ -462,9 +461,8 @@ export async function cleanRecentProjects({ miyooHomeDir, pluginRoot } = {}) {
       return { version: RECENT_PROJECTS_VERSION, projects: kept, removed: [], cleaned: false };
     }
 
-    const payload = { version: RECENT_PROJECTS_VERSION, projects: kept, ...(existing.columnOrder ? { columnOrder: existing.columnOrder } : {}) };
-    await writeRecentProjectsAtomically(file, payload, verifyLock);
-    return { ...payload, removed, cleaned: true };
+    await writeRecentProjectsAtomically(file, { version: RECENT_PROJECTS_VERSION, projects: kept }, verifyLock);
+    return { version: RECENT_PROJECTS_VERSION, projects: kept, removed, cleaned: true };
   });
   return enqueueRecentWrite(run);
 }
@@ -550,7 +548,6 @@ export function recordRecentProject({ projectDir, profileDir = null, projectId, 
     const next = {
       version: RECENT_PROJECTS_VERSION,
       projects: [entry, ...rest].slice(0, MAX_RECENT_PROJECTS),
-      ...(existing.columnOrder ? { columnOrder: existing.columnOrder } : {}),
     };
 
     const file = recentProjectsFilePath(miyooHomeDir);
@@ -574,19 +571,7 @@ export function updateRecentProjectStage({ slug, stage, orderedSlugs, miyooHomeD
       fallbackEntry, maxProjects: MAX_RECENT_PROJECTS, isBuiltinProject: dir => isBuiltinExampleProject(dir), samePath,
     });
     if (!result) return null;
-    const payload = { version: RECENT_PROJECTS_VERSION, projects: result.projects, ...(existing.columnOrder ? { columnOrder: existing.columnOrder } : {}) };
-    await writeRecentProjectsAtomically(recentProjectsFilePath(miyooHomeDir), payload, verifyLock);
-    return { ...result, ...(existing.columnOrder ? { columnOrder: existing.columnOrder } : {}) };
-  }));
-}
-
-/** @param {{ miyooHomeDir?: string, columnOrder?: unknown }} [options] */
-export function updateRecentProjectColumnOrder({ miyooHomeDir, columnOrder } = {}) {
-  return enqueueRecentWrite(() => withRegistryLock(miyooHomeDir, async ({ verifyLock }) => {
-    if (!isValidColumnOrder(columnOrder)) throw Object.assign(new Error('columnOrder 参数无效'), { code: 'INVALID_COLUMN_ORDER' });
-    const existing = await readRecentProjects({ miyooHomeDir });
-    const next = { version: RECENT_PROJECTS_VERSION, projects: existing.projects, columnOrder: [...columnOrder] };
-    await writeRecentProjectsAtomically(recentProjectsFilePath(miyooHomeDir), next, verifyLock);
-    return next;
+    await writeRecentProjectsAtomically(recentProjectsFilePath(miyooHomeDir), { version: RECENT_PROJECTS_VERSION, projects: result.projects }, verifyLock);
+    return result;
   }));
 }

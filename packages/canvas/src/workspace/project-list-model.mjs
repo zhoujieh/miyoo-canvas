@@ -10,36 +10,36 @@ const PROJECT_STAGE_SET = new Set(PROJECT_STAGES);
 export const PROJECT_KANBAN_COLUMNS = Object.freeze([
   Object.freeze({
     id: 'todo',
-    title: '待开始',
+    title: '计划中',
     variant: 'neutral',
-    tooltip: '待启动或排期中的画布项目',
-    emptyTitle: '暂无待开始项目',
-    emptyDescription: '可将规划中的项目拖入此列',
+    tooltip: '计划要做的项目与需求',
+    emptyTitle: '暂无计划中项目',
+    emptyDescription: '待排期启动的项目可移入此列',
     emptyIcon: 'ListTodo',
   }),
   Object.freeze({
     id: 'in-progress',
     title: '进行中',
     variant: 'accent',
-    tooltip: '正在推进设计的画布项目',
+    tooltip: '正在推进中的项目与需求',
     emptyTitle: '暂无进行中项目',
-    emptyDescription: '当前活跃推进的项目会显示在这里',
+    emptyDescription: '当前正在推进的项目会显示在这里',
     emptyIcon: 'RefreshCw',
   }),
   Object.freeze({
     id: 'in-review',
-    title: '待验收',
+    title: '验收中',
     variant: 'warning',
-    tooltip: '等待体验确认或验收的画布项目',
-    emptyTitle: '暂无待验收项目',
-    emptyDescription: '完成设计待确认的项目可移入此列',
+    tooltip: '正在验收确认的项目与需求',
+    emptyTitle: '暂无验收中项目',
+    emptyDescription: '进入体验确认与验收的项目可移入此列',
     emptyIcon: 'ClipboardCheck',
   }),
   Object.freeze({
     id: 'done',
     title: '已完成',
     variant: 'success',
-    tooltip: '已收尾或归档的画布项目',
+    tooltip: '已完成交付的项目与需求',
     emptyTitle: '暂无已完成项目',
     emptyDescription: '已完成交付的项目会沉淀在这里',
     emptyIcon: 'Check',
@@ -52,56 +52,6 @@ export const PROJECT_SORT_OPTIONS = Object.freeze([
   { value: 'boards', label: '画板数' },
   { value: 'title', label: '名称' },
 ]);
-
-/**
- * Normalize a persisted column order, filling missing stages or falling back to default order.
- * @param {unknown} raw
- * @returns {string[]}
- */
-export function normalizeColumnOrder(raw) {
-  /** @type {string[]} */
-  const out = [];
-  const seen = new Set();
-  if (Array.isArray(raw)) {
-    for (const item of raw) {
-      if (typeof item === 'string' && PROJECT_STAGE_SET.has(item) && !seen.has(item)) {
-        seen.add(item);
-        out.push(item);
-      }
-    }
-  }
-  for (const stage of PROJECT_STAGES) {
-    if (!seen.has(stage)) out.push(stage);
-  }
-  return out;
-}
-
-/**
- * Return the 4 kanban column definitions sorted by the active column order.
- * @param {unknown} columnOrder
- * @returns {any[]}
- */
-export function getOrderedKanbanColumns(columnOrder) {
-  const order = normalizeColumnOrder(columnOrder);
-  /** @type {Map<string, any>} */
-  const byId = new Map(PROJECT_KANBAN_COLUMNS.map(col => [col.id, col]));
-  return order.map(id => byId.get(id)).filter(Boolean);
-}
-
-/**
- * Reorder a column inside the 4-column order list.
- * @param {unknown} columnOrder
- * @param {{ id: string, toIndex: number }} move
- */
-export function reorderColumns(columnOrder, { id, toIndex }) {
-  const current = normalizeColumnOrder(columnOrder);
-  const fromIndex = current.indexOf(id);
-  if (fromIndex < 0) return current;
-  const rest = current.filter(item => item !== id);
-  const clamped = Math.max(0, Math.min(Math.floor(toIndex), rest.length));
-  rest.splice(clamped, 0, id);
-  return rest;
-}
 
 /**
  * Normalize a project's kanban stage, falling back to `'in-progress'` for missing or invalid values.
