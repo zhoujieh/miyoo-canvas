@@ -6,8 +6,10 @@ import path from 'node:path';
 import { test } from 'node:test';
 import {
   cleanRecentProjects,
+  normalizeColumnOrder,
   readRecentProjects,
   recordRecentProject,
+  updateRecentProjectColumnOrder,
   updateRecentProjectStage,
 } from '../src/control.mjs';
 import { recentProjectsFilePath } from '../src/project-location.mjs';
@@ -222,4 +224,102 @@ test('[鉴权] 公网评审模式下 PATCH /api/projects/:slug 返回 403', asyn
     req.end(JSON.stringify({ stage: 'done' }));
   });
   assert.equal(status, 403);
+});
+
+test('[业务] columnOrder 默认归一化、PATCH /api/projects/columns 持久化、重登/清理/改阶段不丢与校验边界', async t => {
+  const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-kanban-cols-'));
+  const miyooHome = path.join(tmp, 'home');
+  const projA = path.join(tmp, 'proj-alpha');
+  await cp(fixture, projA, { recursive: true });
+  const prevHome = process.env.MIYOO_HOME;
+  process.env.MIYOO_HOME = miyooHome;
+
+  let app = null;
+  let restarted = null;
+  let pubApp = null;
+  t.after(async () => {
+    await pubApp?.close().catch(() => {});
+    await restarted?.close().catch(() => {});
+    await app?.close().catch(() => {});
+    if (prevHome === undefined) delete process.env.MIYOO_HOME;
+    else process.env.MIYOO_HOME = prevHome;
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  // normalizeColumnOrder 容错
+  assert.deepEqual(normalizeColumnOrder(undefined), ['todo', 'in-progress', 'in-review', 'done']);
+  assert.deepEqual(normalizeColumnOrder(['done', 'done', 'bad']), ['done', 'todo', 'in-progress', 'in-review']);
+
+  await recordRecentProject({ projectDir: projA, slug: 'proj-alpha', title: 'Alpha', miyooHomeDir: miyooHome });
+  app = await start({ port: 0, lock: true });
+
+  // GET 默认返回标准 4 列顺序
+  const initialRes = await (await fetch(app.origin + '/api/projects')).json();
+  assert.deepEqual(initialRes.columnOrder, ['todo', 'in-progress', 'in-review', 'done']);
+
+  // 非法请求体返回 400
+  for (const badBody of [
+    {},
+    { columnOrder: 'todo' },
+    { columnOrder: ['todo', 'in-progress', 'done'] },
+    { columnOrder: ['todo', 'todo', 'in-progress', 'done'] },
+    { columnOrder: ['todo', 'in-progress', 'in-review', 'bad'] },
+  ]) {
+    const res = await fetch(app.origin + '/api/projects/columns', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(badBody),
+    });
+    assert.equal(res.status, 400);
+  }
+
+  // 正常修改列顺序并落盘
+  const desired = ['in-progress', 'todo', 'done', 'in-review'];
+  const patchRes = await fetch(app.origin + '/api/projects/columns', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ columnOrder: desired }),
+  });
+  assert.equal(patchRes.status, 200);
+  assert.deepEqual((await patchRes.json()).columnOrder, desired);
+
+  // 再次登记项目、更新项目阶段、清理内置示例均不丢失 columnOrder
+  await recordRecentProject({ projectDir: projA, slug: 'proj-alpha', title: 'Alpha 2', miyooHomeDir: miyooHome });
+  await updateRecentProjectStage({ slug: 'proj-alpha', stage: 'done', miyooHomeDir: miyooHome });
+  const fakeBuiltin = path.join(tmp, 'plugins', 'zhoujieh.miyoo-canvas', 'v1', 'examples', 'schema-v0');
+  await cp(fixture, fakeBuiltin, { recursive: true });
+  const regFile = recentProjectsFilePath(miyooHome);
+  const raw = JSON.parse(await readFile(regFile, 'utf8'));
+  raw.projects.push({ slug: 'demo', projectId: 'p-d', projectDir: fakeBuiltin, profileDir: null, title: 'Demo' });
+  await writeFile(regFile, JSON.stringify(raw, null, 2), 'utf8');
+  await cleanRecentProjects({ miyooHomeDir: miyooHome });
+
+  // 重启服务仍返回 persisted columnOrder
+  await app.close();
+  app = null;
+  restarted = await start({ port: 0, lock: true });
+  const afterRestart = await (await fetch(restarted.origin + '/api/projects')).json();
+  assert.deepEqual(afterRestart.columnOrder, desired);
+
+  // 直调 updateRecentProjectColumnOrder 非法值抛错
+  await assert.rejects(() => updateRecentProjectColumnOrder({ miyooHomeDir: miyooHome, columnOrder: ['todo'] }), { code: 'INVALID_COLUMN_ORDER' });
+
+  // 公网评审模式 403
+  pubApp = await start({
+    port: 0, lock: false, miyooHome, serverMode: 'public-review',
+    baseDomain: 'canvas.example.com', publicProtocol: 'https',
+    cloudConfig: {
+      sessionSecret: 'test-session-secret-0123456789abcdef',
+      projects: { 'proj-alpha': { projectDir: projA, viewToken: 'v', reviewToken: 'r', upstreams: {} } },
+    },
+  });
+  const pubStatus = await new Promise((resolve, reject) => {
+    const req = http.request({
+      host: '127.0.0.1', port: pubApp.port, path: '/api/projects/columns', method: 'PATCH',
+      headers: { Host: 'canvas.example.com', 'Content-Type': 'application/json' },
+    }, res => { res.resume(); res.on('end', () => resolve(res.statusCode)); });
+    req.on('error', reject);
+    req.end(JSON.stringify({ columnOrder: desired }));
+  });
+  assert.equal(pubStatus, 403);
 });

@@ -43,7 +43,7 @@ const preventNativeDrag = event => {
 };
 
 /** @param {any} props */
-export function ProjectCardBody({ project, stage, onOpen, onMove }) {
+export function ProjectCardBody({ project, stage, orderedColumns = PROJECT_KANBAN_COLUMNS, onOpen, onMove }) {
   const title = project.title || project.slug;
   const loaded = Boolean(project.loaded);
   const boardCount = Number.isFinite(Number(project.boardCount)) ? Number(project.boardCount) : 0;
@@ -54,14 +54,14 @@ export function ProjectCardBody({ project, stage, onOpen, onMove }) {
   const menuItems = useMemo(() => [
     { id: 'open', label: '打开画布', onClick: () => onOpen(project) },
     { type: 'divider' },
-    ...PROJECT_KANBAN_COLUMNS
-      .filter(col => col.id !== stage)
-      .map(col => ({
+    ...orderedColumns
+      .filter((/** @type {any} */ col) => col.id !== stage)
+      .map((/** @type {any} */ col) => ({
         id: `move-${col.id}`,
         label: `移至${col.title}`,
         onClick: () => onMove(project.slug, col.id),
       })),
-  ], [onMove, onOpen, project, stage]);
+  ], [onMove, onOpen, orderedColumns, project, stage]);
 
   return (
     <AstryxVStack gap={2} draggable={false} onDragStart={preventNativeDrag}>
@@ -104,16 +104,16 @@ export function ProjectCardBody({ project, stage, onOpen, onMove }) {
 }
 
 /** @param {any} props */
-export function ProjectBoardCard({ project, stage, cardRef, onPointerDown, onOpen, onMove, isCarried = false }) {
+export function ProjectBoardCard({ project, stage, orderedColumns, cardRef, onPointerDown, onOpen, onMove }) {
   const title = project.title || project.slug;
   return (
     <SurfaceCard
       ref={cardRef}
+      variant="transparent"
       padding={3}
-      className={isCarried ? 'project-board-card project-board-card--carried' : 'project-board-card'}
+      className="project-board-card"
       data-project-slug={project.slug}
       data-project-stage={stage}
-      data-carried={isCarried ? 'true' : undefined}
       role="link"
       tabIndex={0}
       aria-label={title}
@@ -127,31 +127,47 @@ export function ProjectBoardCard({ project, stage, cardRef, onPointerDown, onOpe
         }
       }}
     >
-      <ProjectCardBody project={project} stage={stage} onOpen={onOpen} onMove={onMove} />
+      <ProjectCardBody
+        project={project}
+        stage={stage}
+        orderedColumns={orderedColumns}
+        onOpen={onOpen}
+        onMove={onMove}
+      />
     </SurfaceCard>
   );
 }
 
 /** @param {any} props */
-export function ProjectBoardColumn({ meta, count, contentRef, isEmpty, children }) {
+export function ProjectBoardColumn({ meta, count, contentRef, isEmpty, onHeaderPointerDown, isFloating = false, children }) {
   return (
     <SurfaceCard
       variant="muted"
       padding={0}
+      elevation={isFloating ? 'low' : 'none'}
       className="project-board-column"
-      data-kanban-column={meta.id}
+      data-kanban-column={isFloating ? undefined : meta.id}
     >
       <Layout
         height="fill"
         header={
-          <LayoutHeader hasDivider padding={3}>
+          <LayoutHeader
+            hasDivider
+            padding={3}
+            className={isFloating ? 'project-board-column-header--grabbing' : 'project-board-column-header'}
+            draggable={false}
+            onDragStart={preventNativeDrag}
+            onPointerDown={onHeaderPointerDown ? (/** @type {any} */ event) => onHeaderPointerDown(event, meta.id) : undefined}
+          >
             <AstryxHStack hAlign="between" vAlign="center">
               <AstryxHStack gap={2} vAlign="center">
                 <StatusDot variant={meta.variant} label={`${meta.title}状态`} />
                 <AstryxHeading level={4} accessibilityLevel={2}>
                   {meta.title}
                 </AstryxHeading>
-                <InfoTip content={meta.tooltip} label={`关于${meta.title}`} />
+                <span data-info-tip="true">
+                  <InfoTip content={meta.tooltip} label={`关于${meta.title}`} />
+                </span>
               </AstryxHStack>
               <Badge variant="neutral" label={String(count)} />
             </AstryxHStack>

@@ -25,6 +25,44 @@ export function normalizeStageOrder(value) {
 }
 
 /**
+ * Strictly validate that `raw` is a full permutation of all 4 project stages without duplicates.
+ * @param {unknown} raw
+ * @returns {raw is string[]}
+ */
+export function isValidColumnOrder(raw) {
+  if (!Array.isArray(raw) || raw.length !== PROJECT_STAGES.length) return false;
+  const seen = new Set();
+  for (const item of raw) {
+    if (typeof item !== 'string' || !PROJECT_STAGE_SET.has(item) || seen.has(item)) return false;
+    seen.add(item);
+  }
+  return seen.size === PROJECT_STAGES.length;
+}
+
+/**
+ * Normalize a persisted column order, filling missing stages or falling back to default order.
+ * @param {unknown} raw
+ * @returns {string[]}
+ */
+export function normalizeColumnOrder(raw) {
+  /** @type {string[]} */
+  const out = [];
+  const seen = new Set();
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (typeof item === 'string' && PROJECT_STAGE_SET.has(item) && !seen.has(item)) {
+        seen.add(item);
+        out.push(item);
+      }
+    }
+  }
+  for (const stage of PROJECT_STAGES) {
+    if (!seen.has(stage)) out.push(stage);
+  }
+  return out;
+}
+
+/**
  * Compute updated stage & intra-column ordering for a projects registry list.
  * @param {any[]} sourceProjects
  * @param {{ slug: string, stage: string, orderedSlugs?: string[], fallbackEntry?: any, maxProjects: number, isBuiltinProject: (dir: string) => Promise<boolean>, samePath: (a: string, b: string) => Promise<boolean> }} options
