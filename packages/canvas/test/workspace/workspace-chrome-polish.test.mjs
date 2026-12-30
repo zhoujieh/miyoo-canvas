@@ -22,10 +22,16 @@ test('[业务] 左栏遵循 Astryx SideNav 原生 railMotion（无左栏宽度�
   assert.doesNotMatch(distCss, /\.workspace-left-header-title\{[^}]*transition:/);
   assert.ok(distCssHasRule(/\.workspace-right-pane\b/, /transition:/));
 
+  const projectSlot = distCssDeclarations('.workspace-left-project-slot');
+  assert.equal(
+    projectSlot.get('inline-size'),
+    'calc(48px * var(--ui-font-scale, 1) - 2 * var(--spacing-2, 8px))',
+  );
+  assert.equal(projectSlot.get('justify-content'), 'center');
   const anchor = distCssDeclarations('.workspace-left-project-anchor');
   assert.equal(anchor.get('inline-size'), '24px');
   assert.equal(anchor.get('block-size'), '24px');
-  assert.equal(anchor.get('margin-inline-start'), '4px');
+  assert.equal(anchor.get('margin-inline-start'), undefined);
   assert.equal(distCssDeclarations('.workspace-left-top-slot').get('inline-size'), '100%');
   assert.equal(distCssDeclarations('.workspace-rail-scene-region').get('inline-size'), '100%');
   assert.equal(

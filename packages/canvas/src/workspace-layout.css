@@ -60,6 +60,14 @@ html:not([data-input-modality="keyboard"]) :where(button, a, input, textarea, se
   box-sizing: border-box;
   overflow: hidden;
 }
+.workspace-left-project-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  inline-size: calc(48px * var(--ui-font-scale, 1) - 2 * var(--spacing-2, 8px));
+  block-size: 100%;
+}
 .workspace-left-project-anchor {
   display: inline-flex;
   align-items: center;
@@ -67,7 +75,6 @@ html:not([data-input-modality="keyboard"]) :where(button, a, input, textarea, se
   inline-size: 24px;
   block-size: 24px;
   flex: none;
-  margin-inline-start: 4px;
   user-select: none;
 }
 a.workspace-left-project-anchor {
@@ -80,7 +87,7 @@ a.workspace-left-project-anchor {
   flex: 1 1 0;
   min-inline-size: 0;
   max-inline-size: 100%;
-  padding-inline-start: var(--spacing-2);
+  padding-inline-start: var(--spacing-1, 4px);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
