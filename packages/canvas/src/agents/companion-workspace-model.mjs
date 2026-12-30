@@ -64,8 +64,16 @@ export function reduceCompanionWorkspaceUi(state, action) {
     }
     case 'SET_PROMPT_VOICE_RESULT':
       return { ...state, promptVoiceResult: action.result ?? null };
-    case 'SET_POINTER_POINT':
-      return { ...state, lastPointerPoint: action.point ?? null };
+    case 'SET_POINTER_POINT': {
+      const nextPoint = action.point ?? null;
+      if (!nextPoint && !state.lastPointerPoint) return state;
+      if (nextPoint && state.lastPointerPoint
+        && state.lastPointerPoint.x === nextPoint.x
+        && state.lastPointerPoint.y === nextPoint.y) {
+        return state;
+      }
+      return { ...state, lastPointerPoint: nextPoint };
+    }
     case 'BUMP_LAYOUT':
       return { ...state, layoutVersion: state.layoutVersion + 1 };
     case 'COMMIT_SPACE_PAN_POINT':
