@@ -439,6 +439,7 @@
 - `packages/canvas/src/ui/voice-inline-editor.jsx`
 - `packages/canvas/src/ui/data-charts.css`
 - `packages/canvas/src/ui/data-charts.jsx`
+- `packages/canvas/src/ui/side-pane.css`
 - `packages/canvas/src/ui/requirement-board.css`
 - `packages/canvas/src/requirement-board/register-requirement-board.jsx`
 - `packages/canvas/src/requirement-board/requirement-board-empty.jsx`

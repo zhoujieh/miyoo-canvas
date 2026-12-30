@@ -2,15 +2,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { formatComponentAgentPrompt } from '@miyoo/schema/component-library';
 import { PaneCompanionDock as RawPaneCompanionDock } from '../agents/pane-companion-dock';
-import { Badge as RawBadge, DropdownMenu, IconButton as RawIconButton, Tooltip as RawTooltip } from '../ui/controls';
+import { Badge as RawBadge } from '../ui/controls';
 import { Glyph as RawGlyph } from '../ui/icons';
 import { ComponentLibraryCatalog } from './component-library-catalog';
 import { ComponentLibraryDetail } from './component-library-detail';
 import { ComponentLibraryEmpty } from './component-library-empty';
 import {
-  COMPONENT_LIBRARY_PROMPTS,
   COMPONENT_LIBRARY_THREAD_KEY,
-  COMPONENT_LIBRARY_TITLE,
   buildComponentLookupMap,
   hasComponentLibraryContent,
   tokenizeInlineComponentChips,
@@ -18,8 +16,6 @@ import {
 import './component-library.css';
 
 const Badge = /** @type {import('react').ComponentType<any>} */ (RawBadge);
-const IconButton = /** @type {import('react').ComponentType<any>} */ (RawIconButton);
-const Tooltip = /** @type {import('react').ComponentType<any>} */ (RawTooltip);
 const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
 const PaneCompanionDock = /** @type {import('react').ComponentType<any>} */ (RawPaneCompanionDock);
 
@@ -43,44 +39,6 @@ async function copyToClipboard(text) {
     } catch { return false; }
   }
   return false;
-}
-
-/** @param {any} props */
-function ComponentLibraryHeader({ source, isPublicReview, canCollaborateAgent, onRefresh, onQuickPrompt }) {
-  const syncMenuItems = useMemo(() => [
-    { id: 'refresh-library', label: '刷新组件库', icon: <Glyph name="RefreshCw" size={14} />, onClick: () => { void onRefresh?.({ silent: false }); } },
-    ...(canCollaborateAgent ? [
-      { id: 'sync-latest', label: '同步最新基准组件库', icon: <Glyph name="Sparkles" size={14} />, onClick: () => onQuickPrompt(COMPONENT_LIBRARY_PROMPTS.syncLatest) },
-      { id: 'bind-repo', label: '绑定组件库源码仓', icon: <Glyph name="FolderOpen" size={14} />, onClick: () => onQuickPrompt(COMPONENT_LIBRARY_PROMPTS.bindRepo) },
-    ] : []),
-  ], [onRefresh, canCollaborateAgent, onQuickPrompt]);
-
-  return (
-    <header className="comp-lib-header">
-      <div className="comp-lib-header-inner">
-        <div className="comp-lib-header-top">
-          <h2 className="comp-lib-title">{source.name || COMPONENT_LIBRARY_TITLE}</h2>
-          {!isPublicReview && (
-            <div className="comp-lib-actions">
-              <DropdownMenu
-                placement="below"
-                alignment="end"
-                presentation="popover"
-                hasChevron={false}
-                menuWidth={196}
-                items={syncMenuItems}
-                renderTrigger={props => (
-                  <Tooltip content="同步更新" placement="below" alignment="end" hasHoverIndication={false}>
-                    <IconButton {...props} size="sm" variant="ghost" data-testid="comp-lib-sync-btn" label="同步更新" icon={<Glyph name="RefreshCw" size={15} />} />
-                  </Tooltip>
-                )}
-              />
-            </div>
-          )}
-        </div>
-      </div>
-    </header>
-  );
 }
 
 /** @param {string} replyText @param {Map<string, any>} lookup @param {(id: string) => void} onSelect */
@@ -109,12 +67,12 @@ function renderComponentChips(replyText, lookup, onSelect) {
  * @param {any} props
  */
 export function ComponentLibraryPane({
-  library = null, repoMounted = false, allowedFrameOrigins = [], recommendation = null,
+  library = null, allowedFrameOrigins = [], recommendation = null,
   loading = false, error = '', docState = null, isPublicReview = false, canCollaborateAgent = false,
   agents = [], targetAgent = null, launchState = null, sceneId = null, sceneTitle = '',
   storage = null, voice = null, promptVoiceResult = null, selectedBot = undefined, commandBus = null,
   onSelectBot = null, onSelectSession = null, onConfirmLaunch = null, onEnsureLoaded = null,
-  onRefresh = null, onClearRecommendation = null, onLoadComponentDoc = null, onOpenReference = null, onNotify = null,
+  onClearRecommendation = null, onLoadComponentDoc = null, onOpenReference = null, onNotify = null,
 }) {
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [activeComponentId, setActiveComponentId] = useState(/** @type {string | null} */ (null));
@@ -148,7 +106,6 @@ export function ComponentLibraryPane({
   return (
     <div className="comp-lib-shell" data-testid="component-library-shell">
       <div className="comp-lib-pane" data-testid="component-library-pane" data-view={view}>
-        <ComponentLibraryHeader source={source} hasContent={hasContent} repoMounted={repoMounted} isPublicReview={isPublicReview} canCollaborateAgent={canCollaborateAgent} onRefresh={onRefresh} onQuickPrompt={enqueueQuickPrompt} />
         {error && <div className="comp-lib-alert-bar"><Badge variant="error" label={error} role="alert" /></div>}
         {loading && !hasContent
           ? <div className="comp-lib-empty" data-testid="component-library-loading"><span className="comp-lib-meta">正在读取组件库…</span></div>

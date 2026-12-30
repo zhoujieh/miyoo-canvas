@@ -171,10 +171,6 @@ test('[业务] 修改单正文按钮不挂载 ui-list-row 且 hover/active 无�
 });
 
 test('[业务] 组件库宽屏居中限宽并按容器宽度切换 3 列 / 4 列网格', () => {
-  const headerInner = distCssDeclarations('.comp-lib-header-inner');
-  assert.equal(headerInner.get('max-inline-size'), '1160px');
-  assert.equal(headerInner.get('margin-inline'), 'auto');
-
   const stack = distCssDeclarations('.comp-lib-stack');
   assert.equal(stack.get('max-inline-size'), '1160px');
   assert.equal(stack.get('margin-inline'), 'auto');

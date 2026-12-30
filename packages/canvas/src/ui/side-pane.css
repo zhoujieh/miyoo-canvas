@@ -1,0 +1,120 @@
+/* 右侧边栏通用内容底座（纯 CSS Token，无硬编码色值、无边框线、亮暗双主题自适应） */
+.side-pane-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  min-inline-size: 0;
+}
+
+.side-pane-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  min-inline-size: 0;
+}
+
+.side-pane-section-title {
+  margin: 0;
+  font: var(--typography-section-title);
+  color: var(--colors-text);
+}
+
+.side-pane-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-md) var(--spacing-lg);
+  background: var(--fill-hover);
+  min-inline-size: 0;
+}
+
+.side-pane-prose-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+}
+
+.side-pane-prose-item {
+  font: var(--typography-body);
+  color: var(--colors-text);
+  line-height: 1.6;
+  min-inline-size: 0;
+}
+
+/* 通用右侧边栏零圆点、零缩进 Markdown 容器 */
+.side-pane-markdown {
+  inline-size: 100%;
+  min-inline-size: 0;
+  color: var(--colors-text-secondary);
+  font: var(--typography-doc-body);
+  overflow-wrap: anywhere;
+}
+
+.side-pane-markdown > :first-child {
+  margin-block-start: 0;
+}
+
+.side-pane-markdown > :last-child {
+  margin-block-end: 0;
+}
+
+.side-pane-markdown strong {
+  font-weight: var(--font-weight-semibold);
+  color: var(--colors-text);
+}
+
+.side-pane-markdown ul,
+.side-pane-markdown ol {
+  margin: 0 0 var(--spacing-md);
+  padding-inline-start: 0;
+  row-gap: var(--spacing-sm);
+  color: var(--colors-text-secondary);
+}
+
+.side-pane-markdown ol {
+  row-gap: var(--spacing-xs);
+}
+
+.side-pane-markdown ul:last-child,
+.side-pane-markdown ol:last-child {
+  margin-block-end: 0;
+}
+
+.side-pane-markdown ul > li {
+  gap: 0;
+}
+
+.side-pane-markdown ul > li > span:first-child {
+  display: none;
+}
+
+.side-pane-markdown li ul,
+.side-pane-markdown li ol {
+  margin: var(--spacing-xs) 0 0;
+  padding-inline-start: var(--spacing-md);
+}
+
+.side-pane-markdown li ul > li > span:first-child {
+  display: inline-flex;
+  inline-size: 10px;
+  justify-content: flex-start;
+}
+
+.side-pane-markdown li ul > li > span:first-child > span:empty {
+  inline-size: 4px;
+  block-size: 4px;
+  background: var(--colors-text-disabled);
+}
+
+.side-pane-markdown li {
+  font: var(--typography-doc-body);
+  color: var(--colors-text-secondary);
+}
+
+.side-pane-markdown p:last-child {
+  margin-block-end: 0;
+}

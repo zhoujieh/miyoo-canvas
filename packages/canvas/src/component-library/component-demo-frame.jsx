@@ -13,8 +13,31 @@ const Tooltip = /** @type {import('react').ComponentType<any>} */ (RawTooltip);
 const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
 
 /** @param {string} url */
-function openExternalDemo(url) {
+export function openExternalDemo(url) {
   if (typeof window !== 'undefined' && url) window.open(url, '_blank', 'noopener,noreferrer');
+}
+
+/**
+ * 判断组件预览区块是否包含可展示内容（可嵌 iframe、样图或安全/CSP 提示）。
+ * @param {any} component
+ * @param {{ allowedFrameOrigins?: string[], documentFrameSources?: string[] | null, windowOrigin?: string | null }} [options]
+ */
+export function resolveComponentPreviewState(component, { allowedFrameOrigins = [], documentFrameSources = undefined, windowOrigin = null } = {}) {
+  const rawPreviewUrl = component?.previewUrl ?? '';
+  const previewCheck = rawPreviewUrl
+    ? resolveSafeComponentPreviewUrl(rawPreviewUrl, { windowOrigin, allowedFrameOrigins, documentFrameSources })
+    : null;
+  const images = (Array.isArray(component?.previewImages) ? component.previewImages : [])
+    .map((/** @type {any} */ item, /** @type {number} */ idx) => {
+      const src = resolveComponentPreviewImageSrc(item?.url);
+      return src ? { key: `${item.label || 'img'}-${idx}`, label: item?.label || `样图 ${idx + 1}`, src } : null;
+    })
+    .filter(Boolean);
+  const hasNotice = previewCheck?.status === 'same_origin_rejected' || previewCheck?.status === 'csp_pending';
+  const hasEmbed = previewCheck?.status === 'embeddable' && Boolean(previewCheck.url);
+  const hasContent = hasEmbed || images.length > 0 || hasNotice;
+  const canOpenExternalDemo = Boolean(previewCheck?.url && previewCheck.status !== 'same_origin_rejected');
+  return { previewCheck, images, hasEmbed, hasNotice, hasContent, canOpenExternalDemo };
 }
 
 /** @param {{ previewCheck: any }} props */
@@ -97,56 +120,46 @@ function ComponentPreviewGallery({ images, title }) {
 }
 
 /**
- * 组件安全预览框（严守 P0-2）：同源拦截 + CSP 白名单降级 + 跨源最小受限 sandbox。
+ * 组件安全预览框（严守 P0-2）：无内容直接返回 null，不渲染废占位卡。
  * @param {{ component: any, allowedFrameOrigins?: string[], documentFrameSources?: string[] | null, windowOrigin?: string | null, onOpenReference?: ((url: string, title?: string) => void) | null }} props
  */
 export function ComponentDemoFrame({ component, allowedFrameOrigins = [], documentFrameSources = undefined, windowOrigin = null, onOpenReference = null }) {
   const title = component?.zhName || component?.name || '组件';
-  const rawPreviewUrl = component?.previewUrl ?? '';
   const rawDocUrl = component?.docUrl ?? '';
-  const previewCheck = useMemo(
-    () => (rawPreviewUrl ? resolveSafeComponentPreviewUrl(rawPreviewUrl, { windowOrigin, allowedFrameOrigins, documentFrameSources }) : null),
-    [rawPreviewUrl, windowOrigin, allowedFrameOrigins, documentFrameSources],
+  const { previewCheck, images, hasEmbed, hasContent, canOpenExternalDemo } = useMemo(
+    () => resolveComponentPreviewState(component, { allowedFrameOrigins, documentFrameSources, windowOrigin }),
+    [component, allowedFrameOrigins, documentFrameSources, windowOrigin],
   );
-  const images = useMemo(() => (
-    (Array.isArray(component?.previewImages) ? component.previewImages : [])
-      .map((/** @type {any} */ item, /** @type {number} */ idx) => {
-        const src = resolveComponentPreviewImageSrc(item?.url);
-        return src ? { key: `${item.label || 'img'}-${idx}`, label: item?.label || `样图 ${idx + 1}`, src } : null;
-      })
-      .filter(Boolean)
-  ), [component?.previewImages]);
-  const canOpenExternalDemo = Boolean(previewCheck?.url && previewCheck.status !== 'same_origin_rejected');
+  if (!hasContent) return null;
 
   return (
-    <section className="comp-lib-preview" data-testid="component-demo-frame">
-      <div className="comp-lib-preview-head">
-        <h4 className="comp-lib-section-label">真外观预览</h4>
-        <div className="comp-lib-actions">
-          {rawDocUrl && typeof onOpenReference === 'function' && (
-            <Tooltip content="打开原文档" placement="below" alignment="end" hasHoverIndication={false}>
-              <IconButton size="sm" variant="ghost" data-testid="comp-lib-open-doc-btn" label="打开原文档" icon={<Glyph name="BookOpen" size={15} />} onClick={() => onOpenReference(rawDocUrl, title)} />
-            </Tooltip>
-          )}
-          {canOpenExternalDemo && (
-            <Tooltip content="新标签页打开 Demo" placement="below" alignment="end" hasHoverIndication={false}>
-              <IconButton size="sm" variant="ghost" data-testid="comp-lib-open-demo-btn" label="新标签页打开 Demo" icon={<Glyph name="ExternalLink" size={15} />} onClick={() => openExternalDemo(previewCheck?.url || '')} />
-            </Tooltip>
-          )}
-        </div>
+    <section className="side-pane-section" data-testid="component-demo-frame">
+      <div className="side-pane-section-head">
+        <h4 className="side-pane-section-title">预览</h4>
+        {((rawDocUrl && typeof onOpenReference === 'function') || canOpenExternalDemo) && (
+          <div className="comp-lib-actions">
+            {rawDocUrl && typeof onOpenReference === 'function' && (
+              <Tooltip content="打开原文档" placement="below" alignment="end" hasHoverIndication={false}>
+                <IconButton size="sm" variant="ghost" data-testid="comp-lib-open-doc-btn" label="打开原文档" icon={<Glyph name="BookOpen" size={15} />} onClick={() => onOpenReference(rawDocUrl, title)} />
+              </Tooltip>
+            )}
+            {canOpenExternalDemo && (
+              <Tooltip content="新标签页打开 Demo" placement="below" alignment="end" hasHoverIndication={false}>
+                <IconButton size="sm" variant="ghost" data-testid="comp-lib-open-demo-btn" label="新标签页打开 Demo" icon={<Glyph name="ExternalLink" size={15} />} onClick={() => openExternalDemo(previewCheck?.url || '')} />
+              </Tooltip>
+            )}
+          </div>
+        )}
       </div>
-      <ComponentPreviewStatusNotice previewCheck={previewCheck} />
-      {previewCheck?.status === 'embeddable' && previewCheck.url && (
-        <div className="comp-lib-iframe-wrap">
-          <iframe className="comp-lib-iframe" data-testid="comp-lib-preview-iframe" title={`${title} 预览`} src={previewCheck.url} referrerPolicy="no-referrer" sandbox="allow-scripts allow-same-origin" loading="lazy" />
-        </div>
-      )}
-      <ComponentPreviewGallery images={images} title={title} />
-      {previewCheck?.status !== 'embeddable' && images.length === 0 && (
-        <div className="comp-lib-gallery-stage" data-testid="comp-lib-preview-placeholder">
-          <span className="comp-lib-meta">暂未配置内嵌 Demo 或实拍样图</span>
-        </div>
-      )}
+      <div className="side-pane-card comp-lib-preview">
+        <ComponentPreviewStatusNotice previewCheck={previewCheck} />
+        {hasEmbed && previewCheck?.url && (
+          <div className="comp-lib-iframe-wrap">
+            <iframe className="comp-lib-iframe" data-testid="comp-lib-preview-iframe" title={`${title} 预览`} src={previewCheck.url} referrerPolicy="no-referrer" sandbox="allow-scripts allow-same-origin" loading="lazy" />
+          </div>
+        )}
+        <ComponentPreviewGallery images={images} title={title} />
+      </div>
     </section>
   );
 }
