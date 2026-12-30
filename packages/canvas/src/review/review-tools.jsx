@@ -48,7 +48,7 @@ export function resolvePlatformShortcutGroups(isMac = true) {
       { keys: [mod, '⏎'], label: '仅存修改单', hint: '仅保存评论到修改单，暂不触发 AI' },
       { keys: ['⇧', '⏎'], label: '评论换行' },
       { keys: [['⇥'], [mod, '\\']], label: '全屏画布', hint: '一键隐藏或恢复左右侧栏与状态栏，保留连线与气泡；非输入态按 Tab 直接切换' },
-      { keys: [mod, '.'], label: '隐藏/显示连线与气泡', hint: '等同点击右侧工具栏眼睛按钮，切换连线与标注气泡显隐' },
+      { keys: [mod, '.'], label: '隐藏/显示连线、气泡与 Agent 动效', hint: '等同点击右侧工具栏眼睛按钮，切换连线、标注气泡与 Agent 动效显隐' },
       { keys: [['↑'], ['↓'], ['Home'], ['End']], label: '菜单导航', hint: '在打开的菜单内上下或首尾移动焦点' },
       { keys: [['⏎'], ['␣']], label: '确认菜单项', hint: '选择当前高亮菜单项或激活聚焦按钮' },
     ]],
