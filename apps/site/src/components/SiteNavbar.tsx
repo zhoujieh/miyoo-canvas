@@ -64,20 +64,20 @@ export function SiteNavbar({ isDark, onToggleTheme }: SiteNavbarProps) {
   return (
     <header className="site-header" data-scrolled={scrolled} data-menu-open={mobileMenuOpen}>
       <div className="site-header-inner">
-        <div className="site-nav-left">
-          <a
-            href="/"
-            className="site-brand-link"
-            aria-label={isZh ? '米由设计首页' : 'MiYoo Canvas Home'}
-            onClick={event => handleNav(event, '/')}
-          >
-            <img
-              className="site-brand-lockup"
-              src={lockupSrc}
-              alt={isZh ? '米由设计' : 'MiYoo Canvas'}
-            />
-          </a>
+        <a
+          href="/"
+          className="site-brand-link"
+          aria-label={isZh ? '米由设计首页' : 'MiYoo Canvas Home'}
+          onClick={event => handleNav(event, '/')}
+        >
+          <img
+            className="site-brand-lockup"
+            src={lockupSrc}
+            alt={isZh ? '米由设计' : 'MiYoo Canvas'}
+          />
+        </a>
 
+        <div className="site-nav-right">
           <nav className="site-nav-links" aria-label={isZh ? '主导航' : 'Primary navigation'}>
             {NAV_ITEMS.map(item => {
               const active = route === item.route;
@@ -104,9 +104,9 @@ export function SiteNavbar({ isDark, onToggleTheme }: SiteNavbarProps) {
               );
             })}
           </nav>
-        </div>
 
-        <div className="site-nav-right">
+          <span className="site-nav-divider" aria-hidden="true" />
+
           <div className="site-utility-group">
             <button
               type="button"
