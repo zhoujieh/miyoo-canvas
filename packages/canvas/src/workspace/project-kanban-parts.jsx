@@ -44,7 +44,6 @@ const preventNativeDrag = event => {
 /** @param {any} props */
 export function ProjectCardBody({ project, stage, onOpen, onMove }) {
   const title = project.title || project.slug;
-  const boardCount = Number.isFinite(Number(project.boardCount)) ? Number(project.boardCount) : 0;
   const lastUsedLabel = formatLastUsed(project.lastUsedAt);
   const hasLastUsed = Boolean(lastUsedLabel && lastUsedLabel !== '—');
 
@@ -61,10 +60,13 @@ export function ProjectCardBody({ project, stage, onOpen, onMove }) {
   ], [onMove, onOpen, project, stage]);
 
   return (
-    <AstryxVStack gap={2} draggable={false} onDragStart={preventNativeDrag}>
-      <AstryxHStack hAlign="between" vAlign="center">
-        <Badge variant="neutral" label={`${boardCount} 个画板`} />
+    <AstryxVStack gap={1.5} draggable={false} onDragStart={preventNativeDrag}>
+      <AstryxHStack hAlign="between" vAlign="start" gap={2}>
+        <AstryxHeading level={4} accessibilityLevel={3} maxLines={2} className="project-board-card-title">
+          {title}
+        </AstryxHeading>
         <span
+          className="project-board-card-menu"
           onPointerDown={event => event.stopPropagation()}
           onClick={event => event.stopPropagation()}
           onKeyDown={event => event.stopPropagation()}
@@ -78,10 +80,6 @@ export function ProjectCardBody({ project, stage, onOpen, onMove }) {
           />
         </span>
       </AstryxHStack>
-
-      <AstryxHeading level={4} accessibilityLevel={3} maxLines={2}>
-        {title}
-      </AstryxHeading>
 
       <AstryxText type="supporting" color="secondary">
         {hasLastUsed ? `最近使用 ${lastUsedLabel}` : '暂无使用记录'}
