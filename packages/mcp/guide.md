@@ -249,7 +249,12 @@ iPhone Air 安全区为推测。iPhone Duo 内外屏沿用旧原型画布取值�
 项目支持通用需求看板文档（`canvas/requirement-board.json`）与多期指标快照（`canvas/metrics-snapshots.json`）分离存储，互不覆盖：
 
 1. **读取现状**：调用 `miyoo_get_requirement_board` 查看当前看板内容与各期快照摘要；传入 `snapshotId` 可获取单期完整 KPI 与图表数据。
-2. **写入或局部更新需求概览**：调用 `miyoo_upsert_requirement_board`（默认 `merge: true` 局部合并更新，避免误清空未传入的 `overview`、`tracking` 或 `references`；外部链接仅允许 `http:` / `https:`）。
+2. **写入或局部更新需求概览**：调用 `miyoo_upsert_requirement_board`（默认 `merge: true` 局部合并更新，避免误清空未传入的 `overview`、`tracking` 或 `references`；外部链接仅允许 `http:` / `https:`）。概览写作须严格遵守以下 5 条规范：
+   - **结构分工**：`overview.background` 写需求背景（2–3 条短句，换行分隔，讲清当前卡点与为什么改，关键数据最多 1–2 个）；`overview.goals` 写核心目标（2–3 条，动词开头、可核验的产出结果，禁空泛口号）；`overview.markdown` 写「核心改动（3–5 条）」与「边界与不做（1–2 条）」，可按需使用 2–3 列紧凑简表；`overview.scopeItems` 仅按需附带画板快捷定位（`linkedSceneId`/`linkedBoardId`）
+   - **极简控字**：整篇概览（背景 + 目标 + 正文合计）控制在 300–500 字以内，每条要点 ≤ 1 句（30 字内），不复述 PRD 流水账、不写像素值/字段名/细节交互说明
+   - **排版硬禁令**：`overview.markdown` 只允许 `##` 二级标题与一级短要点（或 2–3 列简表），严禁多层嵌套缩进列表、严禁超过 2 行的长段落、单个章节不超过 5 条
+   - **不重复**：`background` 与 `goals` 已写的内容，不要在 `markdown` 中重复再写一遍
+   - **标点风格**：短句与条目末尾不加中文句号
 3. **新增或更新单期数据快照**：调用 `miyoo_upsert_metrics_snapshot({ snapshot })`，按 `snapshot.id` 幂等更新一期快照（保留历史期次，支持 `comparison-bar` / `trend-line` / `distribution-bar` / `funnel` 四类通用图表）。
 4. **刷新机制**：当画布服务在线时，工具优先走本地 HTTP API 写入并通过 SSE 实时刷新所有打开该项目的客户端；服务离线时自动回退原子落盘 `canvas/`。
 

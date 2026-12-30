@@ -441,7 +441,6 @@
 - `packages/canvas/src/ui/data-charts.jsx`
 - `packages/canvas/src/ui/requirement-board.css`
 - `packages/canvas/src/requirement-board/register-requirement-board.jsx`
-- `packages/canvas/src/requirement-board/requirement-board-editor.jsx`
 - `packages/canvas/src/requirement-board/requirement-board-empty.jsx`
 - `packages/canvas/src/requirement-board/requirement-board-entry.jsx`
 - `packages/canvas/src/requirement-board/requirement-board-metrics.jsx`

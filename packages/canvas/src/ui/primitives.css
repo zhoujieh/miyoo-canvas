@@ -528,16 +528,16 @@ button.ui-section-header {
 .req-board-md-quote,
 .req-board-markdown div:has(> table),
 .req-board-goals-panel,
+.req-board-brief-card,
 .req-board-item-card,
+.req-board-linked-item,
 .req-board-kpi-card,
 .req-board-ref-row,
 .req-empty-illu-back,
-.req-empty-illu-card,
-.req-board-editor {
+.req-empty-illu-card {
   border-radius: var(--rounded-lg);
 }
-.req-board-item-detail,
-.req-board-editor-scope-item {
+.req-board-item-detail {
   border-radius: var(--rounded-md);
 }
 .req-board-text-toggle,

@@ -91,10 +91,17 @@ test('mcp requirement-board: 工具注册齐全并支持磁盘回退读写与局
     assert.equal(detail.snapshot.id, 'd7');
     assert.equal(detail.snapshot.kpis[0].currentValue, 9.8);
 
-    // 验证工具 schema 暴露 overview.markdown 与 kpi.priority，且支持 markdown 写入与局部合并保留
+    // 验证工具 schema 暴露 overview.markdown 与 kpi.priority，以及精简写作规范
     const upsertDef = toolRegistry.get('miyoo_upsert_requirement_board').spec;
     assert.equal(upsertDef.inputSchema.properties.overview.properties.markdown.maxLength, 64000);
     assert.ok(upsertDef.description.includes('overview.markdown'));
+    assert.ok(upsertDef.description.includes('300–500 字'));
+    assert.ok(upsertDef.description.includes('overview.background'));
+    assert.ok(upsertDef.description.includes('overview.goals'));
+    assert.ok(upsertDef.description.includes('严禁多层嵌套缩进列表'));
+    assert.ok(upsertDef.inputSchema.properties.overview.properties.background.description.includes('2–3 条'));
+    assert.ok(upsertDef.inputSchema.properties.overview.properties.goals.description.includes('2–3 条'));
+    assert.ok(upsertDef.inputSchema.properties.overview.properties.markdown.description.includes('严禁多层嵌套缩进列表'));
     const metricsDef = toolRegistry.get('miyoo_upsert_metrics_snapshot').spec;
     assert.equal(metricsDef.inputSchema.properties.snapshot.properties.kpis.items.properties.priority.type, 'number');
 
