@@ -1865,10 +1865,7 @@ button.workspace-left-project-trigger,
 .comp-lib-empty-icon,
 .comp-lib-rec-banner,
 .comp-lib-card,
-.comp-lib-preview,
-.comp-lib-props-wrap,
-.comp-lib-doc-box,
-.comp-lib-code-wrap {
+.comp-lib-preview {
   border-radius: var(--rounded-lg);
 }
 .comp-lib-card-main {
@@ -1885,7 +1882,6 @@ button.workspace-left-project-trigger,
 .comp-spec-overlay {
   border-radius: var(--rounded-md);
 }
-.comp-lib-source-code,
 .comp-spec-check,
 .comp-spec-list-row,
 .comp-spec-tile {
