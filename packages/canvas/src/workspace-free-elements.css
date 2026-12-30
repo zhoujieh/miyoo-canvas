@@ -48,6 +48,13 @@
   user-select: none;
   touch-action: manipulation;
 }
+.project-board-card-title {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+.project-board-card-menu {
+  flex: none;
+}
 .project-board-floating {
   position: fixed;
   inset-block-start: 0;

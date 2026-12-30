@@ -277,7 +277,7 @@ test('ProjectListPage 组件可正常加载并渲染初始状态，顶栏标题�
   assert.match(toolbarHtml, />4</);
 });
 
-test('ProjectCardBody 精简为画板数徽标、更多菜单、标题与最近使用，去掉运行态徽标与目录路径', async () => {
+test('ProjectCardBody 精简为标题、更多菜单与最近使用，去掉画板数徽标、运行态徽标与目录路径', async () => {
   const { ProjectCardBody } = await loadBundledModule('src/workspace/project-kanban-parts.jsx', { shimReactDom: true });
   const html = renderToStaticMarkup(React.createElement(ProjectCardBody, {
     project: {
@@ -292,10 +292,10 @@ test('ProjectCardBody 精简为画板数徽标、更多菜单、标题与最近�
     onOpen: () => {},
     onMove: () => {},
   }));
-  assert.match(html, /4 个画板/);
   assert.match(html, /微购商城/);
   assert.match(html, /暂无使用记录/);
   assert.match(html, /aria-label="微购商城操作"/);
+  assert.doesNotMatch(html, /个画板/);
   assert.doesNotMatch(html, /运行中/);
   assert.doesNotMatch(html, /未运行/);
   assert.doesNotMatch(html, /\/workspace\/examples\/demo-shop/);
