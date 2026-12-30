@@ -1842,6 +1842,10 @@ dialog.ui-drawer .ui-panel {
 .pane-dock-card-head {
   border-start-start-radius: var(--rounded-panel);
   border-start-end-radius: var(--rounded-panel);
+  box-shadow: none;
+}
+.pane-dock-card[data-expanded="true"] > .pane-dock-card-head {
+  box-shadow: inset 0 calc(-1 * var(--hairline-width)) 0 var(--edge-weak);
 }
 .pane-dock-comp-chip,
 .comp-lib-cat-pill,

@@ -288,3 +288,44 @@ test('shouldAutoCollapsePaneDock: 仅在目标位于 Dock 与关联浮层之外�
     '正文内文本节点应触发收起',
   );
 });
+
+test('PaneCompanionDock: 卡片容器在折叠/展开态切换 data-expanded 且标题行作为直属子元素', async () => {
+  const { PaneCompanionDock, PaneDockExpandedCard } = await loadBundledModule('src/agents/pane-companion-dock.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const threadKey = '@pane:component-library';
+  const store = makeStoreWithTurns(threadKey, [{
+    turnId: 'turn_divider_1',
+    anchorIds: [threadKey],
+    messages: [{ index: 0, id: null, role: 'user', kind: 'message', text: '分割线测试', ts: '2026-12-29T00:00:00.000Z' }],
+    replyExcerpt: '已切换展开态',
+    status: 'replied',
+    source: 'pane-direct',
+    createdAt: '2026-12-29T00:00:00.000Z',
+  }]);
+
+  const collapsedHtml = renderToStaticMarkup(React.createElement(PaneCompanionDock, {
+    threadKey,
+    title: '组件库助手',
+    canCollaborateAgent: true,
+    isPublicReview: false,
+    store,
+  }));
+  assert.match(collapsedHtml, /<div class="pane-dock-card"[^>]*data-expanded="false"><button type="button" class="pane-dock-card-head"/, '折叠态卡片应为 data-expanded="false" 且标题行直属');
+  assert.match(collapsedHtml, /class="pane-dock-capsule-wrap"/, '底部输入区保持纯 pane-dock-capsule-wrap');
+
+  const expandedHtml = renderToStaticMarkup(React.createElement(PaneDockExpandedCard, {
+    threadKey,
+    title: '组件库助手',
+    expanded: true,
+    agents: [],
+    activeSession: null,
+    launchState: null,
+    storage: null,
+    canCollaborateAgent: true,
+    store,
+    onCollapse: () => {},
+  }));
+  assert.match(expandedHtml, /<div class="pane-dock-card"[^>]*data-expanded="true"><button type="button" class="pane-dock-card-head"/, '展开态卡片应为 data-expanded="true" 且标题行直属');
+});
