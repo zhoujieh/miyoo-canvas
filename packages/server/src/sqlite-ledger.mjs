@@ -9,18 +9,25 @@ import { isPlainObject as isObject } from './runtime-utils.mjs';
 
 export const LEDGER_FILENAME = 'runtime-ledger.sqlite';
 export const DEFAULT_MAX_OP_LOG = 1000;
+export const DEFAULT_MAX_DELIVERY_RECEIPTS = 500;
+export const DEFAULT_SQLITE_BUSY_TIMEOUT_MS = 150;
+export const MAX_DYNAMIC_STMT_CACHE = 16;
+export const TERMINAL_TURN_STATUSES = Object.freeze(new Set(['done', 'replied', 'error', 'failed', 'cancelled', 'timeout']));
+export const INFLIGHT_TURN_STATUSES = Object.freeze(new Set(['streaming', 'running']));
+
 const SAFE_TURN_ID_RE = /^[a-zA-Z0-9._:-]{1,96}$/;
 const VALID_ACTOR_KINDS = new Set(['human', 'agent']);
 const READONLY_ERR_CODES = new Set(['EACCES', 'EROFS', 'EPERM']);
 const EXPECTED_FS_ABSENT_CODES = new Set(['ENOENT', 'ENOTDIR']);
+const PROTECTED_RECEIPT_STATES = new Set(['acked', 'done', 'superseded']);
+const EARLY_RECEIPT_STATES = new Set(['sending', 'notified']);
 
 /** @type {Map<string, any>} */
 const ledgerCache = new Map();
 
 /** @param {string} scope @param {unknown} error */
 function logLedgerWarning(scope, error) {
-  const detail = redactHeadersAndSecrets(formatErrorMessage(error));
-  console.warn(`[miyoo-sqlite-ledger] ${scope}: ${detail}`);
+  console.warn(`[miyoo-sqlite-ledger] ${scope}: ${redactHeadersAndSecrets(formatErrorMessage(error))}`);
 }
 
 /** @param {string} raw @param {any} fallback @param {string | null} scope */
@@ -50,155 +57,101 @@ function isReadonlyOpenError(error) {
 }
 
 /**
- * 轻量 SQLite BUSY 重试（不阻塞 Node 主线程）：
- * 同进程本就单线程同步访问 DatabaseSync，跨进程锁竞争由 SQLite C 层 `PRAGMA busy_timeout = 3000` 退避；
- * 此处仅针对 `SQLITE_BUSY_SNAPSHOT` 等不走 busy_timeout 的瞬态返回做有限次无自旋重试。
+ * 轻量 SQLite BUSY 重试（配合 150ms busy_timeout 避免阻塞 Node 主循环数秒）
  * @template T
  * @param {() => T} fn
  * @param {number} [maxAttempts]
  * @returns {T}
  */
-function withSqliteRetry(fn, maxAttempts = 4) {
+function withSqliteRetry(fn, maxAttempts = 3) {
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     try {
       return fn();
     } catch (error) {
-      if (isBusyError(error) && attempt < maxAttempts - 1) {
-        continue;
-      }
+      if (isBusyError(error) && attempt < maxAttempts - 1) continue;
       throw error;
     }
   }
   return fn();
 }
 
-/**
- * 校验并解析运行库落盘目录：
- * - 无 profileDir 时返回 `{ mode: 'memory', key }`，绝不在项目仓库写任何文件；
- * - profileDir 指向符号链接或位于 projectDir 内时抛出显式错误（防污染 Git 仓库与软链越界）；
- * - profileDir 为只读文件系统时安全降级为 `:memory:`。
- * @param {{ projectDir?: string | null, profileDir?: string | null }} [params]
- */
+/** @param {any} ledger @param {string} cacheKey @param {string} sql */
+function getCachedDynamicStmt(ledger, cacheKey, sql) {
+  /** @type {Map<string, any>} */
+  let cache = ledger.dynamicStmts;
+  if (!cache) {
+    cache = new Map();
+    ledger.dynamicStmts = cache;
+  }
+  const hit = cache.get(cacheKey);
+  if (hit) {
+    cache.delete(cacheKey);
+    cache.set(cacheKey, hit);
+    return hit;
+  }
+  const stmt = ledger.db.prepare(sql);
+  if (cache.size >= MAX_DYNAMIC_STMT_CACHE) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(cacheKey, stmt);
+  return stmt;
+}
+
+/** @param {{ projectDir?: string | null, profileDir?: string | null }} [params] */
 function resolveSafeLedgerTarget({ projectDir = null, profileDir = null } = {}) {
   if (!profileDir) {
     const scope = projectDir ? path.resolve(projectDir) : 'default';
     return { mode: 'memory', cacheKey: `memory:${scope}`, dbPath: ':memory:', profileReal: null };
   }
-
   const projectReal = projectDir
     ? ignoreExpectedError(() => realpathSync(projectDir), EXPECTED_FS_ABSENT_CODES, path.resolve(projectDir))
     : null;
-
   const resolvedProfile = path.resolve(profileDir);
   if (projectReal && (resolvedProfile === projectReal || within(projectReal, resolvedProfile))) {
     throw new Error('对话归档与运行库目录不得位于项目仓库内');
   }
 
-  const parentDir = path.dirname(resolvedProfile);
   let parentStat = null;
-  try {
-    parentStat = lstatSync(parentDir);
-  } catch (error) {
+  try { parentStat = lstatSync(path.dirname(resolvedProfile)); }
+  catch (error) {
     if (/** @type {any} */ (error)?.code !== 'ENOENT') {
-      if (isReadonlyOpenError(error)) {
-        return { mode: 'memory', cacheKey: `readonly:${resolvedProfile}`, dbPath: ':memory:', profileReal: null };
-      }
+      if (isReadonlyOpenError(error)) return { mode: 'memory', cacheKey: `readonly:${resolvedProfile}`, dbPath: ':memory:', profileReal: null };
       throw error;
     }
   }
-  if (parentStat?.isSymbolicLink()) {
-    throw new Error('本机配置父目录禁止符号链接');
-  }
-
-  try {
-    mkdirSync(resolvedProfile, { recursive: true, mode: 0o700 });
-  } catch (error) {
-    if (isReadonlyOpenError(error)) {
-      return { mode: 'memory', cacheKey: `readonly:${resolvedProfile}`, dbPath: ':memory:', profileReal: null };
-    }
+  if (parentStat?.isSymbolicLink()) throw new Error('本机配置父目录禁止符号链接');
+  try { mkdirSync(resolvedProfile, { recursive: true, mode: 0o700 }); }
+  catch (error) {
+    if (isReadonlyOpenError(error)) return { mode: 'memory', cacheKey: `readonly:${resolvedProfile}`, dbPath: ':memory:', profileReal: null };
     throw error;
   }
-
   const profileStat = lstatSync(resolvedProfile);
-  if (profileStat.isSymbolicLink() || !profileStat.isDirectory()) {
-    throw new Error('本机配置目录必须是普通目录');
-  }
+  if (profileStat.isSymbolicLink() || !profileStat.isDirectory()) throw new Error('本机配置目录必须是普通目录');
   const profileReal = realpathSync(resolvedProfile);
   if (projectReal && (profileReal === projectReal || within(projectReal, profileReal))) {
     throw new Error('对话归档与运行库目录不得位于项目仓库内');
   }
-
   const dbPath = path.join(profileReal, LEDGER_FILENAME);
   let existingDbStat = null;
-  try {
-    existingDbStat = lstatSync(dbPath);
-  } catch (error) {
-    if (/** @type {any} */ (error)?.code !== 'ENOENT') throw error;
-  }
-  if (existingDbStat && (existingDbStat.isSymbolicLink() || !existingDbStat.isFile())) {
-    throw new Error('运行库文件必须是普通文件');
-  }
-
+  try { existingDbStat = lstatSync(dbPath); }
+  catch (error) { if (/** @type {any} */ (error)?.code !== 'ENOENT') throw error; }
+  if (existingDbStat && (existingDbStat.isSymbolicLink() || !existingDbStat.isFile())) throw new Error('运行库文件必须是普通文件');
   return { mode: 'wal', cacheKey: `file:${dbPath}`, dbPath, profileReal };
 }
 
 const SCHEMA_DDL = `
-  CREATE TABLE IF NOT EXISTS ledger_meta (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS thread_turns (
-    turn_id TEXT PRIMARY KEY,
-    project_id TEXT,
-    batch_id TEXT,
-    session_id TEXT,
-    agent_id TEXT,
-    status TEXT NOT NULL DEFAULT 'replied',
-    source TEXT NOT NULL DEFAULT 'cursor-slice',
-    item_ids_json TEXT NOT NULL DEFAULT '[]',
-    anchor_ids_json TEXT NOT NULL DEFAULT '[]',
-    reply_excerpt TEXT NOT NULL DEFAULT '',
-    payload_json TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-  );
+  CREATE TABLE IF NOT EXISTS ledger_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS thread_turns (turn_id TEXT PRIMARY KEY, project_id TEXT, batch_id TEXT, session_id TEXT, agent_id TEXT, status TEXT NOT NULL DEFAULT 'replied', source TEXT NOT NULL DEFAULT 'cursor-slice', item_ids_json TEXT NOT NULL DEFAULT '[]', anchor_ids_json TEXT NOT NULL DEFAULT '[]', reply_excerpt TEXT NOT NULL DEFAULT '', payload_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
   CREATE INDEX IF NOT EXISTS idx_thread_turns_created ON thread_turns(created_at);
   CREATE INDEX IF NOT EXISTS idx_thread_turns_session ON thread_turns(session_id, created_at);
   CREATE INDEX IF NOT EXISTS idx_thread_turns_agent ON thread_turns(agent_id, created_at);
   CREATE INDEX IF NOT EXISTS idx_thread_turns_batch ON thread_turns(batch_id);
-
-  CREATE TABLE IF NOT EXISTS op_log (
-    op_id INTEGER PRIMARY KEY AUTOINCREMENT,
-    rev INTEGER NOT NULL,
-    actor_kind TEXT NOT NULL CHECK (actor_kind IN ('human', 'agent')),
-    actor_id TEXT,
-    doc TEXT NOT NULL DEFAULT 'canvas',
-    op_type TEXT,
-    scene_id TEXT,
-    footprint_json TEXT,
-    command_json TEXT NOT NULL,
-    undone INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL
-  );
+  CREATE TABLE IF NOT EXISTS op_log (op_id INTEGER PRIMARY KEY AUTOINCREMENT, rev INTEGER NOT NULL, actor_kind TEXT NOT NULL CHECK (actor_kind IN ('human', 'agent')), actor_id TEXT, doc TEXT NOT NULL DEFAULT 'canvas', op_type TEXT, scene_id TEXT, footprint_json TEXT, command_json TEXT NOT NULL, undone INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
   CREATE INDEX IF NOT EXISTS idx_op_log_rev ON op_log(rev);
   CREATE INDEX IF NOT EXISTS idx_op_log_actor ON op_log(actor_kind, rev DESC);
   CREATE INDEX IF NOT EXISTS idx_op_log_scene ON op_log(scene_id, rev DESC);
-
-  CREATE TABLE IF NOT EXISTS delivery_receipts (
-    batch_id TEXT PRIMARY KEY,
-    project_id TEXT,
-    agent_id TEXT,
-    session_id TEXT,
-    state TEXT NOT NULL,
-    request_id TEXT,
-    payload_hash TEXT,
-    text_hash TEXT,
-    read_at TEXT,
-    receipt_json TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-  );
+  CREATE TABLE IF NOT EXISTS delivery_receipts (batch_id TEXT PRIMARY KEY, project_id TEXT, agent_id TEXT, session_id TEXT, state TEXT NOT NULL, request_id TEXT, payload_hash TEXT, text_hash TEXT, read_at TEXT, receipt_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
   CREATE INDEX IF NOT EXISTS idx_delivery_receipts_agent ON delivery_receipts(agent_id, updated_at);
   CREATE INDEX IF NOT EXISTS idx_delivery_receipts_state ON delivery_receipts(state);
 `;
@@ -207,11 +160,9 @@ const SCHEMA_DDL = `
 function initDatabase(dbPath, isMemory) {
   const db = new DatabaseSync(dbPath);
   try {
-    db.exec('PRAGMA busy_timeout = 3000;');
+    db.exec(`PRAGMA busy_timeout = ${DEFAULT_SQLITE_BUSY_TIMEOUT_MS};`);
     withSqliteRetry(() => {
-      if (!isMemory) {
-        db.exec('PRAGMA journal_mode = WAL;');
-      }
+      if (!isMemory) db.exec('PRAGMA journal_mode = WAL;');
       db.exec('PRAGMA synchronous = NORMAL;');
       db.exec(SCHEMA_DDL);
     });
@@ -228,70 +179,43 @@ function buildStatements(db) {
     getMeta: db.prepare('SELECT value FROM ledger_meta WHERE key = ?'),
     setMeta: db.prepare('INSERT OR REPLACE INTO ledger_meta (key, value) VALUES (?, ?)'),
     getTurn: db.prepare('SELECT payload_json FROM thread_turns WHERE turn_id = ?'),
-    upsertTurn: db.prepare(`
-      INSERT INTO thread_turns (
-        turn_id, project_id, batch_id, session_id, agent_id, status, source,
-        item_ids_json, anchor_ids_json, reply_excerpt, payload_json, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(turn_id) DO UPDATE SET
-        project_id = excluded.project_id,
-        batch_id = excluded.batch_id,
-        session_id = excluded.session_id,
-        agent_id = excluded.agent_id,
-        status = excluded.status,
-        source = excluded.source,
-        item_ids_json = excluded.item_ids_json,
-        anchor_ids_json = excluded.anchor_ids_json,
-        reply_excerpt = excluded.reply_excerpt,
-        payload_json = excluded.payload_json,
-        created_at = excluded.created_at,
-        updated_at = excluded.updated_at
-    `),
-    insertTurnIfMissing: db.prepare(`
-      INSERT OR IGNORE INTO thread_turns (
-        turn_id, project_id, batch_id, session_id, agent_id, status, source,
-        item_ids_json, anchor_ids_json, reply_excerpt, payload_json, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `),
+    upsertTurn: db.prepare(`INSERT INTO thread_turns (turn_id, project_id, batch_id, session_id, agent_id, status, source, item_ids_json, anchor_ids_json, reply_excerpt, payload_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(turn_id) DO UPDATE SET project_id = excluded.project_id, batch_id = excluded.batch_id, session_id = excluded.session_id, agent_id = excluded.agent_id, status = excluded.status, source = excluded.source, item_ids_json = excluded.item_ids_json, anchor_ids_json = excluded.anchor_ids_json, reply_excerpt = excluded.reply_excerpt, payload_json = excluded.payload_json, created_at = excluded.created_at, updated_at = excluded.updated_at`),
+    insertTurnIfMissing: db.prepare(`INSERT OR IGNORE INTO thread_turns (turn_id, project_id, batch_id, session_id, agent_id, status, source, item_ids_json, anchor_ids_json, reply_excerpt, payload_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
     countTurns: db.prepare('SELECT COUNT(*) AS cnt FROM thread_turns'),
     listOldestTurnIds: db.prepare('SELECT turn_id FROM thread_turns ORDER BY created_at ASC, rowid ASC LIMIT ?'),
     deleteTurnById: db.prepare('DELETE FROM thread_turns WHERE turn_id = ?'),
     listAllTurns: db.prepare('SELECT turn_id, session_id, agent_id, item_ids_json, anchor_ids_json, payload_json, created_at FROM thread_turns ORDER BY created_at ASC, rowid ASC'),
     listTurnsBySession: db.prepare('SELECT turn_id, session_id, agent_id, item_ids_json, anchor_ids_json, payload_json, created_at FROM thread_turns WHERE session_id = ? ORDER BY created_at ASC, rowid ASC'),
     maxOpRev: db.prepare('SELECT COALESCE(MAX(rev), 0) AS maxRev FROM op_log'),
-    insertOp: db.prepare(`
-      INSERT INTO op_log (rev, actor_kind, actor_id, doc, op_type, scene_id, footprint_json, command_json, undone, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
-    `),
+    insertOp: db.prepare('INSERT INTO op_log (rev, actor_kind, actor_id, doc, op_type, scene_id, footprint_json, command_json, undone, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)'),
     countOps: db.prepare('SELECT COUNT(*) AS cnt FROM op_log'),
     pruneOldOps: db.prepare('DELETE FROM op_log WHERE op_id IN (SELECT op_id FROM op_log ORDER BY op_id ASC LIMIT ?)'),
     markOpUndone: db.prepare('UPDATE op_log SET undone = ? WHERE op_id = ?'),
-    upsertReceipt: db.prepare(`
-      INSERT INTO delivery_receipts (
-        batch_id, project_id, agent_id, session_id, state, request_id,
-        payload_hash, text_hash, read_at, receipt_json, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(batch_id) DO UPDATE SET
-        project_id = excluded.project_id,
-        agent_id = excluded.agent_id,
-        session_id = excluded.session_id,
-        state = excluded.state,
-        request_id = excluded.request_id,
-        payload_hash = excluded.payload_hash,
-        text_hash = excluded.text_hash,
-        read_at = COALESCE(excluded.read_at, delivery_receipts.read_at),
-        receipt_json = excluded.receipt_json,
-        updated_at = excluded.updated_at
-    `),
+    upsertReceipt: db.prepare(`INSERT INTO delivery_receipts (batch_id, project_id, agent_id, session_id, state, request_id, payload_hash, text_hash, read_at, receipt_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(batch_id) DO UPDATE SET project_id = excluded.project_id, agent_id = excluded.agent_id, session_id = excluded.session_id, state = excluded.state, request_id = excluded.request_id, payload_hash = excluded.payload_hash, text_hash = excluded.text_hash, read_at = COALESCE(excluded.read_at, delivery_receipts.read_at), receipt_json = excluded.receipt_json, updated_at = excluded.updated_at`),
+    insertReceiptIfMissing: db.prepare(`INSERT OR IGNORE INTO delivery_receipts (batch_id, project_id, agent_id, session_id, state, request_id, payload_hash, text_hash, read_at, receipt_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
     getReceipt: db.prepare('SELECT receipt_json FROM delivery_receipts WHERE batch_id = ?'),
     listReceipts: db.prepare('SELECT batch_id, receipt_json FROM delivery_receipts ORDER BY updated_at ASC'),
+    countReceipts: db.prepare('SELECT COUNT(*) AS cnt FROM delivery_receipts'),
+    pruneOldReceipts: db.prepare('DELETE FROM delivery_receipts WHERE batch_id IN (SELECT batch_id FROM delivery_receipts ORDER BY updated_at ASC, rowid ASC LIMIT ?)'),
   };
 }
 
-/**
- * @param {any} ledger
- * @param {string | null} [profileReal]
- */
+/** @template T @param {any} ledger @param {() => T} fn @returns {T} */
+function runInTransaction(ledger, fn) {
+  return withSqliteRetry(() => {
+    ledger.db.exec('BEGIN IMMEDIATE;');
+    try {
+      const result = fn();
+      ledger.db.exec('COMMIT;');
+      return result;
+    } catch (error) {
+      disposeQuietly(() => ledger.db.exec('ROLLBACK;'));
+      throw error;
+    }
+  });
+}
+
+/** @param {any} ledger @param {string | null} [profileReal] */
 export function absorbLegacyThreadFiles(ledger, profileReal = ledger?.profileReal) {
   if (!ledger || ledger.legacyMigrated || !profileReal) return 0;
   ledger.legacyMigrated = true;
@@ -309,7 +233,6 @@ export function absorbLegacyThreadFiles(ledger, profileReal = ledger?.profileRea
   if (!dirReal || !within(profileReal, dirReal)) return 0;
 
   const entries = ignoreExpectedError(() => readdirSync(dirReal, { withFileTypes: true }), EXPECTED_FS_ABSENT_CODES, []);
-
   /** @type {any[]} */
   const imported = [];
   for (const entry of entries) {
@@ -325,80 +248,104 @@ export function absorbLegacyThreadFiles(ledger, profileReal = ledger?.profileRea
       const turnId = typeof parsed.turnId === 'string' && SAFE_TURN_ID_RE.test(parsed.turnId) ? parsed.turnId : rawTurnId;
       imported.push({ ...parsed, turnId });
     } catch (error) {
-      if (!EXPECTED_FS_ABSENT_CODES.has(/** @type {any} */ (error)?.code)) {
-        logLedgerWarning(`skip-corrupt-legacy-thread(${entry.name})`, error);
-      }
+      if (!EXPECTED_FS_ABSENT_CODES.has(/** @type {any} */ (error)?.code)) logLedgerWarning(`skip-corrupt-legacy-thread(${entry.name})`, error);
     }
   }
 
-  withSqliteRetry(() => {
-    ledger.db.exec('BEGIN IMMEDIATE;');
-    try {
-      for (const item of imported) {
-        const createdAt = item.createdAt ?? new Date().toISOString();
-        const updatedAt = item.updatedAt ?? createdAt;
-        ledger.stmts.insertTurnIfMissing.run(
-          item.turnId,
-          item.projectId ?? null,
-          item.batchId ?? null,
-          item.sessionId ?? null,
-          item.agentId ?? null,
-          item.status ?? 'replied',
-          item.source ?? 'cursor-slice',
-          JSON.stringify(Array.isArray(item.itemIds) ? item.itemIds : []),
-          JSON.stringify(Array.isArray(item.anchorIds) ? item.anchorIds : []),
-          String(item.replyExcerpt ?? ''),
-          JSON.stringify(item),
-          createdAt,
-          updatedAt,
-        );
-      }
-      ledger.stmts.setMeta.run('legacy_threads_migrated', '1');
-      ledger.db.exec('COMMIT;');
-    } catch (error) {
-      disposeQuietly(() => ledger.db.exec('ROLLBACK;'));
-      throw error;
+  runInTransaction(ledger, () => {
+    for (const item of imported) {
+      const createdAt = item.createdAt ?? new Date().toISOString();
+      ledger.stmts.insertTurnIfMissing.run(
+        item.turnId, item.projectId ?? null, item.batchId ?? null, item.sessionId ?? null, item.agentId ?? null,
+        item.status ?? 'replied', item.source ?? 'cursor-slice',
+        JSON.stringify(Array.isArray(item.itemIds) ? item.itemIds : []),
+        JSON.stringify(Array.isArray(item.anchorIds) ? item.anchorIds : []),
+        String(item.replyExcerpt ?? ''), JSON.stringify(item), createdAt, item.updatedAt ?? createdAt,
+      );
     }
+    ledger.stmts.setMeta.run('legacy_threads_migrated', '1');
   });
   return imported.length;
 }
 
-/**
- * @param {{ projectDir?: string | null, profileDir?: string | null, create?: boolean }} [params]
- * @returns {any}
- */
+/** @param {any} ledger @param {string | null} [profileReal] */
+export function absorbLegacyDeliveryReceipts(ledger, profileReal = ledger?.profileReal) {
+  if (!ledger || ledger.legacyReceiptsMigrated || !profileReal) return 0;
+  ledger.legacyReceiptsMigrated = true;
+  if (ledger.stmts.getMeta.get('legacy_receipts_migrated')?.value === '1') return 0;
+  const legacyFile = path.join(profileReal, 'change-deliveries.json');
+  const fileStat = ignoreExpectedError(() => lstatSync(legacyFile), EXPECTED_FS_ABSENT_CODES, null);
+  if (!fileStat) {
+    withSqliteRetry(() => ledger.stmts.setMeta.run('legacy_receipts_migrated', '1'));
+    return 0;
+  }
+  if (fileStat.isSymbolicLink() || !fileStat.isFile()) throw new Error('宿主投递回执文件必须是普通文件');
+  const parsed = parseJsonWithWarning(readFileSync(legacyFile, 'utf8'), null, 'skip-corrupt-legacy-receipts');
+  if (!parsed) {
+    withSqliteRetry(() => ledger.stmts.setMeta.run('legacy_receipts_migrated', '1'));
+    return 0;
+  }
+  const deliveries = isObject(parsed?.deliveries) ? parsed.deliveries : {};
+  const legacyProjectId = typeof parsed?.projectId === 'string' && parsed.projectId ? parsed.projectId : null;
+  const entries = Object.entries(deliveries).filter(([bid, rec]) => Boolean(bid && isObject(rec)));
+  const now = new Date().toISOString();
+  runInTransaction(ledger, () => {
+    if (legacyProjectId && !ledger.stmts.getMeta.get('receipts_project_id')?.value) {
+      ledger.stmts.setMeta.run('receipts_project_id', legacyProjectId);
+    }
+    for (const [batchId, rec] of entries) {
+      const n = { ...rec, batchId };
+      const createdAt = n.createdAt ?? now;
+      ledger.stmts.insertReceiptIfMissing.run(
+        batchId, legacyProjectId ?? n.projectId ?? null, n.agentId ?? null, n.sessionId ?? null,
+        n.state ?? 'notified', n.requestId ?? null, n.payloadHash ?? null, n.textHash ?? null,
+        n.readAt ?? null, JSON.stringify(n), createdAt, n.updatedAt ?? createdAt,
+      );
+    }
+    const total = Number(ledger.stmts.countReceipts.get()?.cnt ?? 0);
+    if (total > DEFAULT_MAX_DELIVERY_RECEIPTS) ledger.stmts.pruneOldReceipts.run(total - DEFAULT_MAX_DELIVERY_RECEIPTS);
+    ledger.stmts.setMeta.run('legacy_receipts_migrated', '1');
+  });
+  return entries.length;
+}
+
+/** @param {{ projectDir?: string | null, profileDir: string }} params */
+function probeExistingProfileLedger({ projectDir = null, profileDir }) {
+  const resolvedProfile = path.resolve(profileDir);
+  const projectReal = projectDir ? ignoreExpectedError(() => realpathSync(projectDir), EXPECTED_FS_ABSENT_CODES, path.resolve(projectDir)) : null;
+  if (projectReal && (resolvedProfile === projectReal || within(projectReal, resolvedProfile))) {
+    throw new Error('对话归档与运行库目录不得位于项目仓库内');
+  }
+  try {
+    if (lstatSync(path.dirname(resolvedProfile)).isSymbolicLink()) throw new Error('本机配置父目录禁止符号链接');
+    const profSt = lstatSync(resolvedProfile);
+    if (profSt.isSymbolicLink() || !profSt.isDirectory()) throw new Error('本机配置目录必须是普通目录');
+    const profReal = realpathSync(resolvedProfile);
+    if (projectReal && (profReal === projectReal || within(projectReal, profReal))) throw new Error('对话归档与运行库目录不得位于项目仓库内');
+    const legacyRecSt = ignoreExpectedError(() => lstatSync(path.join(profReal, 'change-deliveries.json')), EXPECTED_FS_ABSENT_CODES, null);
+    if (legacyRecSt && (legacyRecSt.isSymbolicLink() || !legacyRecSt.isFile())) throw new Error('宿主投递回执文件必须是普通文件');
+    const dbCandidate = path.join(profReal, LEDGER_FILENAME);
+    const dbSt = ignoreExpectedError(() => lstatSync(dbCandidate), EXPECTED_FS_ABSENT_CODES, null);
+    if (dbSt && (dbSt.isSymbolicLink() || !dbSt.isFile())) throw new Error('运行库文件必须是普通文件');
+    const hasLegacyDir = Boolean(ignoreExpectedError(() => lstatSync(path.join(profReal, 'threads')), EXPECTED_FS_ABSENT_CODES, null)?.isDirectory());
+    return { resolvedProfile, profReal, dbCandidate, hasDb: Boolean(dbSt), hasLegacyDir, hasLegacyRec: Boolean(legacyRecSt) };
+  } catch (error) {
+    if (/** @type {any} */ (error)?.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+/** @param {{ projectDir?: string | null, profileDir?: string | null, create?: boolean }} [params] */
 export function openLedger({ projectDir = null, profileDir = null, create = true } = {}) {
   if (!create && !profileDir) {
-    const target = resolveSafeLedgerTarget({ projectDir, profileDir: null });
-    return ledgerCache.get(target.cacheKey) ?? null;
+    return ledgerCache.get(resolveSafeLedgerTarget({ projectDir, profileDir: null }).cacheKey) ?? null;
   }
   if (!create && profileDir) {
-    const resolvedProfile = path.resolve(profileDir);
-    const roKey = `readonly:${resolvedProfile}`;
+    const roKey = `readonly:${path.resolve(profileDir)}`;
     if (ledgerCache.has(roKey)) return ledgerCache.get(roKey);
-    const projectReal = projectDir
-      ? ignoreExpectedError(() => realpathSync(projectDir), EXPECTED_FS_ABSENT_CODES, path.resolve(projectDir))
-      : null;
-    if (projectReal && (resolvedProfile === projectReal || within(projectReal, resolvedProfile))) {
-      throw new Error('对话归档与运行库目录不得位于项目仓库内');
-    }
-    try {
-      const parentSt = lstatSync(path.dirname(resolvedProfile));
-      if (parentSt.isSymbolicLink()) throw new Error('本机配置父目录禁止符号链接');
-      const profSt = lstatSync(resolvedProfile);
-      if (profSt.isSymbolicLink() || !profSt.isDirectory()) throw new Error('本机配置目录必须是普通目录');
-      const profReal = realpathSync(resolvedProfile);
-      if (projectReal && (profReal === projectReal || within(projectReal, profReal))) {
-        throw new Error('对话归档与运行库目录不得位于项目仓库内');
-      }
-      const dbCandidate = path.join(profReal, LEDGER_FILENAME);
-      const hasDb = Boolean(ignoreExpectedError(() => lstatSync(dbCandidate), EXPECTED_FS_ABSENT_CODES, null)?.isFile());
-      const hasLegacyDir = Boolean(ignoreExpectedError(() => lstatSync(path.join(profReal, 'threads')), EXPECTED_FS_ABSENT_CODES, null)?.isDirectory());
-      if (!hasDb && !hasLegacyDir && !ledgerCache.has(`file:${dbCandidate}`)) return null;
-    } catch (error) {
-      if (/** @type {any} */ (error)?.code === 'ENOENT') return null;
-      throw error;
-    }
+    const probed = probeExistingProfileLedger({ projectDir, profileDir });
+    if (!probed) return null;
+    if (!probed.hasDb && !probed.hasLegacyDir && !probed.hasLegacyRec && !ledgerCache.has(`file:${probed.dbCandidate}`)) return null;
   }
   const target = resolveSafeLedgerTarget({ projectDir, profileDir });
   const existing = ledgerCache.get(target.cacheKey);
@@ -429,18 +376,13 @@ export function openLedger({ projectDir = null, profileDir = null, create = true
   }
 
   const ledger = {
-    mode: actualMode,
-    cacheKey: target.cacheKey,
-    dbPath: actualPath,
-    profileReal: target.profileReal,
-    ino,
-    db,
-    stmts: buildStatements(db),
-    legacyMigrated: false,
+    mode: actualMode, cacheKey: target.cacheKey, dbPath: actualPath, profileReal: target.profileReal,
+    ino, db, stmts: buildStatements(db), dynamicStmts: new Map(), legacyMigrated: false, legacyReceiptsMigrated: false,
   };
   ledgerCache.set(target.cacheKey, ledger);
   if (ledger.profileReal) {
     absorbLegacyThreadFiles(ledger, ledger.profileReal);
+    absorbLegacyDeliveryReceipts(ledger, ledger.profileReal);
   }
   return ledger;
 }
@@ -452,6 +394,7 @@ export function closeLedger({ projectDir = null, profileDir = null } = {}) {
     const entry = ledgerCache.get(target.cacheKey);
     if (!entry) return false;
     ledgerCache.delete(target.cacheKey);
+    entry.dynamicStmts?.clear?.();
     entry.db.close();
     return true;
   } catch (error) {
@@ -465,6 +408,7 @@ export function closeAllLedgers() {
   for (const [key, entry] of ledgerCache.entries()) {
     ledgerCache.delete(key);
     disposeQuietly(() => {
+      entry.dynamicStmts?.clear?.();
       entry.db.close();
       closed += 1;
     }, error => logLedgerWarning('closeAllLedgers', error));
@@ -472,48 +416,78 @@ export function closeAllLedgers() {
   return closed;
 }
 
-/** @param {{ projectDir?: string | null, profileDir?: string | null, turnId: string }} params */
-export function getLedgerThreadTurn({ projectDir = null, profileDir = null, turnId }) {
+/** @template T @param {{ projectDir?: string | null, profileDir?: string | null }} opts @param {T} fallback @param {(stmts: any) => T} fn @returns {T} */
+function withExistingLedgerRead({ projectDir = null, profileDir = null }, fallback, fn) {
+  if (!profileDir) {
+    const mem = openLedger({ projectDir, profileDir: null, create: false });
+    return mem ? fn(mem.stmts) : fallback;
+  }
+  const roKey = `readonly:${path.resolve(profileDir)}`;
+  if (ledgerCache.has(roKey)) return fn(ledgerCache.get(roKey).stmts);
+  const probed = probeExistingProfileLedger({ projectDir, profileDir });
+  if (!probed) return fallback;
+  const cached = ledgerCache.get(`file:${probed.dbCandidate}`);
+  if (cached) {
+    const st = ignoreExpectedError(() => statSync(cached.dbPath), EXPECTED_FS_ABSENT_CODES, null);
+    if (st && st.ino === cached.ino) return fn(cached.stmts);
+  }
+  if (probed.hasDb && !probed.hasLegacyDir && !probed.hasLegacyRec) {
+    /** @type {DatabaseSync | null} */
+    let roDb = null;
+    try {
+      roDb = new DatabaseSync(probed.dbCandidate, { readOnly: true });
+      return fn({
+        getTurn: roDb.prepare('SELECT payload_json FROM thread_turns WHERE turn_id = ?'),
+        listAllTurns: roDb.prepare('SELECT turn_id, session_id, agent_id, item_ids_json, anchor_ids_json, payload_json, created_at FROM thread_turns ORDER BY created_at ASC, rowid ASC'),
+        listTurnsBySession: roDb.prepare('SELECT turn_id, session_id, agent_id, item_ids_json, anchor_ids_json, payload_json, created_at FROM thread_turns WHERE session_id = ? ORDER BY created_at ASC, rowid ASC'),
+        getReceipt: roDb.prepare('SELECT receipt_json FROM delivery_receipts WHERE batch_id = ?'),
+        listReceipts: roDb.prepare('SELECT batch_id, receipt_json FROM delivery_receipts ORDER BY updated_at ASC'),
+      });
+    } catch (err) {
+      if (isReadonlyOpenError(err) || EXPECTED_FS_ABSENT_CODES.has(/** @type {any} */ (err)?.code)) return fallback;
+      throw err;
+    } finally {
+      if (roDb) { const db = roDb; disposeQuietly(() => db.close()); }
+    }
+  }
   const ledger = openLedger({ projectDir, profileDir, create: false });
-  if (!ledger) return null;
-  const row = ledger.stmts.getTurn.get(turnId);
-  if (!row?.payload_json) return null;
-  return parseJsonWithWarning(row.payload_json, null, 'getLedgerThreadTurn-parse');
+  return ledger ? fn(ledger.stmts) : fallback;
 }
 
-/**
- * @template T
- * @param {any} ledger
- * @param {() => T} fn
- * @returns {T}
- */
-function runInTransaction(ledger, fn) {
-  return withSqliteRetry(() => {
-    ledger.db.exec('BEGIN IMMEDIATE;');
-    try {
-      const result = fn();
-      ledger.db.exec('COMMIT;');
-      return result;
-    } catch (error) {
-      disposeQuietly(() => ledger.db.exec('ROLLBACK;'));
-      throw error;
-    }
+/** @param {{ projectDir?: string | null, profileDir?: string | null, turnId: string }} params */
+export function getLedgerThreadTurn({ projectDir = null, profileDir = null, turnId }) {
+  return withExistingLedgerRead({ projectDir, profileDir }, null, stmts => {
+    const row = stmts.getTurn.get(turnId);
+    return row?.payload_json ? parseJsonWithWarning(row.payload_json, null, 'getLedgerThreadTurn-parse') : null;
   });
 }
 
-/** @param {{ projectDir?: string | null, profileDir?: string | null, payload: any, maxTurns?: number }} params */
-export function upsertLedgerThreadTurn({ projectDir = null, profileDir = null, payload, maxTurns = 300 }) {
+/**
+ * 单事务读取旧轮次、终态单调守卫、合并字段、UPSERT 与容量修剪
+ * @param {{ projectDir?: string | null, profileDir?: string | null, turnId: string, incomingStatus?: string, maxTurns?: number, buildPayload: (existing: any) => any }} params
+ */
+export function mutateLedgerThreadTurn({
+  projectDir = null, profileDir = null, turnId, incomingStatus = undefined, maxTurns = 300, buildPayload,
+}) {
   const ledger = openLedger({ projectDir, profileDir });
   const retentionLimit = Math.max(1, Number(maxTurns) || 300);
-  runInTransaction(ledger, () => {
+  return runInTransaction(ledger, () => {
+    const row = ledger.stmts.getTurn.get(turnId);
+    const existing = row?.payload_json ? parseJsonWithWarning(row.payload_json, null, 'mutateLedgerThreadTurn-parse') : null;
+    if (existing && TERMINAL_TURN_STATUSES.has(existing.status) && incomingStatus !== undefined && INFLIGHT_TURN_STATUSES.has(incomingStatus)) {
+      return existing;
+    }
+    const payload = buildPayload(existing);
+    if (existing && TERMINAL_TURN_STATUSES.has(existing.status) && INFLIGHT_TURN_STATUSES.has(payload?.status)) {
+      return existing;
+    }
     ledger.stmts.upsertTurn.run(
       payload.turnId, payload.projectId ?? null, payload.batchId ?? null,
       payload.sessionId ?? null, payload.agentId ?? null, payload.status ?? 'replied',
       payload.source ?? 'cursor-slice',
       JSON.stringify(Array.isArray(payload.itemIds) ? payload.itemIds : []),
       JSON.stringify(Array.isArray(payload.anchorIds) ? payload.anchorIds : []),
-      String(payload.replyExcerpt ?? ''), JSON.stringify(payload),
-      payload.createdAt, payload.updatedAt,
+      String(payload.replyExcerpt ?? ''), JSON.stringify(payload), payload.createdAt, payload.updatedAt,
     );
     const total = Number(ledger.stmts.countTurns.get()?.cnt ?? 0);
     if (total > retentionLimit) {
@@ -521,8 +495,13 @@ export function upsertLedgerThreadTurn({ projectDir = null, profileDir = null, p
         if (old?.turn_id && old.turn_id !== payload.turnId) ledger.stmts.deleteTurnById.run(old.turn_id);
       }
     }
+    return payload;
   });
-  return payload;
+}
+
+/** @param {{ projectDir?: string | null, profileDir?: string | null, payload: any, maxTurns?: number }} params */
+export function upsertLedgerThreadTurn({ projectDir = null, profileDir = null, payload, maxTurns = 300 }) {
+  return mutateLedgerThreadTurn({ projectDir, profileDir, turnId: payload.turnId, incomingStatus: payload.status, maxTurns, buildPayload: () => payload });
 }
 
 /** @param {{ projectDir?: string | null, profileDir?: string | null, maxTurns?: number }} [params] */
@@ -546,75 +525,51 @@ export function compactLedgerThreadTurns({ projectDir = null, profileDir = null,
   return { kept, evicted: evictedTurnIds.length, evictedTurnIds };
 }
 
-/**
- * @param {{ projectDir?: string | null, profileDir?: string | null, normSessionId?: string | null, cleanAgentId?: string | null, allowedSessionIds?: Set<string> | null, anchorId?: string | null, itemId?: string | null, limit?: number }} [params]
- */
+/** @param {Record<string, any>} [params] */
 export function listLedgerThreadTurns({
-  projectDir = null,
-  profileDir = null,
-  normSessionId = null,
-  cleanAgentId = null,
-  allowedSessionIds = null,
-  anchorId = null,
-  itemId = null,
-  limit = 50,
+  projectDir = null, profileDir = null, normSessionId = null, cleanAgentId = null,
+  allowedSessionIds = null, anchorId = null, itemId = null, limit = 50,
 } = {}) {
-  const ledger = openLedger({ projectDir, profileDir, create: false });
-  if (!ledger) return [];
-  const rows = normSessionId
-    ? ledger.stmts.listTurnsBySession.all(normSessionId)
-    : ledger.stmts.listAllTurns.all();
-
-  const matched = [];
-  for (const row of rows) {
-    if (!row?.turn_id) continue;
-    if (cleanAgentId) {
-      const matchesAgent = row.agent_id === cleanAgentId;
-      const matchesMapped = Boolean(row.session_id && allowedSessionIds?.has(row.session_id));
-      if (!matchesAgent && !matchesMapped) continue;
-    } else if (allowedSessionIds && allowedSessionIds.size > 0 && (!row.session_id || !allowedSessionIds.has(row.session_id))) {
-      continue;
+  return withExistingLedgerRead({ projectDir, profileDir }, [], stmts => {
+    const rows = normSessionId ? stmts.listTurnsBySession.all(normSessionId) : stmts.listAllTurns.all();
+    const matched = [];
+    for (const row of rows) {
+      if (!row?.turn_id) continue;
+      if (cleanAgentId) {
+        if (row.agent_id !== cleanAgentId && !(row.session_id && allowedSessionIds?.has(row.session_id))) continue;
+      } else if (allowedSessionIds && allowedSessionIds.size > 0 && (!row.session_id || !allowedSessionIds.has(row.session_id))) {
+        continue;
+      }
+      if (anchorId) {
+        const anchors = parseJsonWithWarning(row.anchor_ids_json || '[]', null, 'listLedgerThreadTurns-anchors');
+        if (!Array.isArray(anchors) || !anchors.includes(anchorId)) continue;
+      }
+      if (itemId) {
+        const items = parseJsonWithWarning(row.item_ids_json || '[]', null, 'listLedgerThreadTurns-items');
+        if (!Array.isArray(items) || !items.includes(itemId)) continue;
+      }
+      matched.push(row);
     }
-    if (anchorId) {
-      const anchors = parseJsonWithWarning(row.anchor_ids_json || '[]', null, 'listLedgerThreadTurns-anchors');
-      if (!Array.isArray(anchors) || !anchors.includes(anchorId)) continue;
+    const maxItems = Math.max(1, Math.min(200, Number(limit) || 50));
+    const parsed = [];
+    for (const row of matched.slice(-maxItems)) {
+      const obj = parseJsonWithWarning(row.payload_json, null, 'listLedgerThreadTurns-payload');
+      if (obj) parsed.push(obj);
     }
-    if (itemId) {
-      const items = parseJsonWithWarning(row.item_ids_json || '[]', null, 'listLedgerThreadTurns-items');
-      if (!Array.isArray(items) || !items.includes(itemId)) continue;
-    }
-    matched.push(row);
-  }
-
-  const maxItems = Math.max(1, Math.min(200, Number(limit) || 50));
-  const selected = matched.slice(-maxItems);
-  const parsed = [];
-  for (const row of selected) {
-    const obj = parseJsonWithWarning(row.payload_json, null, 'listLedgerThreadTurns-payload');
-    if (obj) parsed.push(obj);
-  }
-  return parsed;
+    return parsed;
+  });
 }
 
 /** @param {any} row */
 function parseOpRow(row) {
   if (!row) return null;
   const command = parseJsonWithWarning(row.command_json, row.command_json, null);
-  const footprint = row.footprint_json
-    ? parseJsonWithWarning(row.footprint_json, null, 'parseOpRow-footprint')
-    : null;
+  const footprint = row.footprint_json ? parseJsonWithWarning(row.footprint_json, null, 'parseOpRow-footprint') : null;
   return {
-    opId: Number(row.op_id),
-    rev: Number(row.rev),
-    actorKind: row.actor_kind,
-    actorId: row.actor_id ?? null,
-    doc: row.doc,
-    opType: row.op_type ?? null,
-    sceneId: row.scene_id ?? null,
-    footprint,
-    command,
-    undone: Boolean(row.undone),
-    createdAt: row.created_at,
+    opId: Number(row.op_id), rev: Number(row.rev), actorKind: row.actor_kind,
+    actorId: row.actor_id ?? null, doc: row.doc, opType: row.op_type ?? null,
+    sceneId: row.scene_id ?? null, footprint, command,
+    undone: Boolean(row.undone), createdAt: row.created_at,
   };
 }
 
@@ -666,10 +621,9 @@ export function listOpLog({
   if (!includeUndone) clauses.push('undone = 0');
   const whereSql = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
   const maxRows = Math.max(1, Math.min(1000, Number(limit) || 100));
-  const rows = ledger.db.prepare(
-    `SELECT * FROM (SELECT * FROM op_log ${whereSql} ORDER BY op_id DESC LIMIT ?) ORDER BY op_id ASC`,
-  ).all(...params, maxRows);
-  return rows.map(parseOpRow).filter(Boolean);
+  const sql = `SELECT * FROM (SELECT * FROM op_log ${whereSql} ORDER BY op_id DESC LIMIT ?) ORDER BY op_id ASC`;
+  const stmt = getCachedDynamicStmt(ledger, `listOp:${whereSql}`, sql);
+  return stmt.all(...params, maxRows).map(parseOpRow).filter(Boolean);
 }
 
 /** @param {any} [firstArg] @param {Record<string, any>} [secondArg] */
@@ -682,11 +636,11 @@ export function getOpLogSince(firstArg = {}, secondArg = {}) {
   const params = [baselineRev];
   if (actorKind) { clauses.push('actor_kind = ?'); params.push(actorKind); }
   if (!includeUndone) clauses.push('undone = 0');
+  const whereClause = clauses.join(' AND ');
   const maxRows = Math.max(1, Math.min(2000, Number(limit) || 500));
-  const rows = ledger.db.prepare(
-    `SELECT * FROM op_log WHERE ${clauses.join(' AND ')} ORDER BY rev ASC, op_id ASC LIMIT ?`,
-  ).all(...params, maxRows);
-  return rows.map(parseOpRow).filter(Boolean);
+  const sql = `SELECT * FROM op_log WHERE ${whereClause} ORDER BY rev ASC, op_id ASC LIMIT ?`;
+  const stmt = getCachedDynamicStmt(ledger, `opSince:${whereClause}`, sql);
+  return stmt.all(...params, maxRows).map(parseOpRow).filter(Boolean);
 }
 
 /** @param {{ projectDir?: string | null, profileDir?: string | null, opId?: number, undone?: boolean }} [params] */
@@ -696,51 +650,91 @@ export function markOpLogUndone({ projectDir = null, profileDir = null, opId, un
   return Number(res.changes) > 0;
 }
 
-/** @param {{ projectDir?: string | null, profileDir?: string | null, projectId?: string | null, receipt: any }} params */
-export function upsertLedgerDeliveryReceipt({ projectDir = null, profileDir = null, projectId = null, receipt }) {
+/** @param {any} ledger @param {string | null | undefined} projectId */
+function checkAndBindReceiptsProjectId(ledger, projectId) {
+  if (!projectId) return;
+  const bound = ledger.stmts.getMeta.get('receipts_project_id')?.value ?? null;
+  if (bound && bound !== projectId) throw new Error('投递回执文件的 projectId 与当前项目不一致');
+  if (!bound) ledger.stmts.setMeta.run('receipts_project_id', projectId);
+}
+
+/** @param {{ projectDir?: string | null, profileDir?: string | null, projectId?: string | null, receipt: any, maxReceipts?: number }} params */
+export function upsertLedgerDeliveryReceipt({
+  projectDir = null, profileDir = null, projectId = null, receipt, maxReceipts = DEFAULT_MAX_DELIVERY_RECEIPTS,
+}) {
   if (!isObject(receipt) || typeof receipt.batchId !== 'string' || !receipt.batchId) return null;
   const ledger = openLedger({ projectDir, profileDir });
+  const cap = Math.max(10, Number(maxReceipts) || DEFAULT_MAX_DELIVERY_RECEIPTS);
   const now = new Date().toISOString();
-  const createdAt = receipt.createdAt ?? now;
-  const updatedAt = receipt.updatedAt ?? now;
-  withSqliteRetry(() => {
+  return runInTransaction(ledger, () => {
+    checkAndBindReceiptsProjectId(ledger, projectId);
+    const existingRow = ledger.stmts.getReceipt.get(receipt.batchId);
+    const existing = existingRow?.receipt_json ? parseJsonWithWarning(existingRow.receipt_json, null, 'upsertLedgerDeliveryReceipt-existing') : null;
+    if (existing && EARLY_RECEIPT_STATES.has(receipt.state) && PROTECTED_RECEIPT_STATES.has(existing.state)) return existing;
+    const m = existing?.readAt && !receipt.readAt ? { ...receipt, readAt: existing.readAt } : receipt;
     ledger.stmts.upsertReceipt.run(
-      receipt.batchId,
-      projectId ?? receipt.projectId ?? null,
-      receipt.agentId ?? null,
-      receipt.sessionId ?? null,
-      receipt.state ?? 'notified',
-      receipt.requestId ?? null,
-      receipt.payloadHash ?? null,
-      receipt.textHash ?? null,
-      receipt.readAt ?? null,
-      JSON.stringify(receipt),
-      createdAt,
-      updatedAt,
+      m.batchId, projectId ?? m.projectId ?? existing?.projectId ?? null, m.agentId ?? null, m.sessionId ?? null,
+      m.state ?? 'notified', m.requestId ?? null, m.payloadHash ?? null, m.textHash ?? null,
+      m.readAt ?? null, JSON.stringify(m), m.createdAt ?? existing?.createdAt ?? now, m.updatedAt ?? now,
     );
+    const total = Number(ledger.stmts.countReceipts.get()?.cnt ?? 0);
+    if (total > cap) ledger.stmts.pruneOldReceipts.run(total - cap);
+    return m;
   });
-  return receipt;
+}
+
+/** @param {{ projectDir?: string | null, profileDir?: string | null, projectId?: string | null, batches?: any[], readAt?: string, maxReceipts?: number }} params */
+export function markLedgerDeliveryBatchesRead({
+  projectDir = null, profileDir = null, projectId = null, batches = [],
+  readAt = new Date().toISOString(), maxReceipts = DEFAULT_MAX_DELIVERY_RECEIPTS,
+}) {
+  const targetBatches = (batches ?? []).filter(b => b && typeof b.batchId === 'string' && b.batchId);
+  if (!targetBatches.length) return [];
+  const ledger = openLedger({ projectDir, profileDir });
+  const cap = Math.max(10, Number(maxReceipts) || DEFAULT_MAX_DELIVERY_RECEIPTS);
+  return runInTransaction(ledger, () => {
+    checkAndBindReceiptsProjectId(ledger, projectId);
+    /** @type {any[]} */
+    const updated = [];
+    for (const batch of targetBatches) {
+      const row = ledger.stmts.getReceipt.get(batch.batchId);
+      const existing = row?.receipt_json ? parseJsonWithWarning(row.receipt_json, null, 'markLedgerDeliveryBatchesRead-parse') : null;
+      if (existing?.readAt) { updated.push(existing); continue; }
+      const next = existing
+        ? { ...existing, readAt }
+        : { batchId: batch.batchId, agentId: batch.agentId ?? null, state: 'notified', readAt, createdAt: batch.frozenAt ?? readAt, updatedAt: readAt };
+      ledger.stmts.upsertReceipt.run(
+        next.batchId, projectId ?? next.projectId ?? null, next.agentId ?? null, next.sessionId ?? null,
+        next.state ?? 'notified', next.requestId ?? null, next.payloadHash ?? null, next.textHash ?? null,
+        next.readAt ?? null, JSON.stringify(next), next.createdAt ?? readAt, next.updatedAt ?? readAt,
+      );
+      updated.push(next);
+    }
+    const total = Number(ledger.stmts.countReceipts.get()?.cnt ?? 0);
+    if (total > cap) ledger.stmts.pruneOldReceipts.run(total - cap);
+    return updated;
+  });
 }
 
 /** @param {{ projectDir?: string | null, profileDir?: string | null, batchId: string }} params */
 export function getLedgerDeliveryReceipt({ projectDir = null, profileDir = null, batchId }) {
   if (typeof batchId !== 'string' || !batchId) return null;
-  const ledger = openLedger({ projectDir, profileDir });
-  const row = ledger.stmts.getReceipt.get(batchId);
-  if (!row?.receipt_json) return null;
-  return parseJsonWithWarning(row.receipt_json, null, 'getLedgerDeliveryReceipt-parse');
+  return withExistingLedgerRead({ projectDir, profileDir }, null, stmts => {
+    const row = stmts.getReceipt.get(batchId);
+    return row?.receipt_json ? parseJsonWithWarning(row.receipt_json, null, 'getLedgerDeliveryReceipt-parse') : null;
+  });
 }
 
 /** @param {{ projectDir?: string | null, profileDir?: string | null }} [params] */
 export function listLedgerDeliveryReceipts({ projectDir = null, profileDir = null } = {}) {
-  const ledger = openLedger({ projectDir, profileDir });
-  const rows = ledger.stmts.listReceipts.all();
-  /** @type {Record<string, any>} */
-  const map = {};
-  for (const row of rows) {
-    if (!row?.batch_id || !row.receipt_json) continue;
-    const parsed = parseJsonWithWarning(row.receipt_json, null, `listLedgerDeliveryReceipts-parse(${row.batch_id})`);
-    if (parsed !== null) map[row.batch_id] = parsed;
-  }
-  return map;
+  return withExistingLedgerRead({ projectDir, profileDir }, {}, stmts => {
+    /** @type {Record<string, any>} */
+    const map = {};
+    for (const row of stmts.listReceipts.all()) {
+      if (!row?.batch_id || !row.receipt_json) continue;
+      const parsed = parseJsonWithWarning(row.receipt_json, null, `listLedgerDeliveryReceipts-parse(${row.batch_id})`);
+      if (parsed !== null) map[row.batch_id] = parsed;
+    }
+    return map;
+  });
 }

@@ -1,6 +1,6 @@
 // @ts-check
 import { createHash } from 'node:crypto';
-import { watch } from 'node:fs';
+import { lstatSync, watch } from 'node:fs';
 import { lstat, readFile, readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { disposeQuietly, ignoreExpectedError } from '@miyoo/schema/errors';
@@ -34,13 +34,7 @@ function sameStat(cached, st) {
 }
 
 /**
- * 零轮询内存权威项目状态机：
- * - 内存热缓存各文档 ETag 与 `stat` 签名（`mtimeMs:size` + `ino`）；
- * - 服务端自身写入经 `notifyMutation({ doc, etag, patch })` **0ms 同步直推 SSE**（含单调递增 `rev`、最新 `etags` 与轻量 `delta`），
- *   并仅以 `lstat` 刷新签名缓存，避免后续 `fs.watch` 回调重复 `readFile`；
- * - 外部进程（Git / 编辑器 / 独立 MCP 子进程）改动磁盘文件时，由 `fs.watch` 防抖后先 `lstat` 比对，
- *   仅对真正发生变化的单个文件执行 `readFile` + `sha256` 并推送增量事件；
- * - 静置期零定时器、零 `readFile`。
+ * 零轮询内存权威项目状态机：内存热缓存 ETag 与 stat 签名（mtimeMs:size + ino），自写 0ms 直推 SSE，静置零读盘
  * @param {Record<string, any>} [options]
  */
 export function createProjectStateEngine({
@@ -219,29 +213,34 @@ export function createProjectStateEngine({
     return true;
   }
 
-  /** @param {string} docKey @param {string} knownEtag */
-  async function refreshFileStatOnly(docKey, knownEtag) {
+  /** @param {string} docKey @param {string} knownEtag @param {number | null} [expectedIno] */
+  async function refreshFileStatOnly(docKey, knownEtag, expectedIno = null) {
     const file = resolveDocFilePath(docKey);
-    if (!file || disposed) return;
+    if (!file || disposed || etags[docKey] !== knownEtag) return;
     try {
       const st = await lstat(file);
-      if (st.isFile() && !st.isSymbolicLink()) {
-        statCache.set(file, {
-          mtimeMs: st.mtimeMs,
-          size: st.size,
-          ino: st.ino,
-          sig: statSignature(st),
-          etag: knownEtag,
-        });
-      }
+      if (disposed || etags[docKey] !== knownEtag || !st.isFile() || st.isSymbolicLink()) return;
+      const prev = statCache.get(file);
+      if (expectedIno !== null && st.ino !== expectedIno) return;
+      if (prev && prev.etag === knownEtag && prev.ino !== undefined && st.ino !== prev.ino) return;
+      statCache.set(file, { mtimeMs: st.mtimeMs, size: st.size, ino: st.ino, sig: statSignature(st), etag: knownEtag });
     } catch (error) {
-      if (/** @type {any} */ (error)?.code === 'ENOENT') statCache.delete(file);
+      if (/** @type {any} */ (error)?.code === 'ENOENT' && etags[docKey] === knownEtag) statCache.delete(file);
     }
   }
 
   /** @param {string} docKey @param {string} knownEtag */
   function queueStatRefresh(docKey, knownEtag) {
-    const run = () => refreshFileStatOnly(docKey, knownEtag);
+    const file = resolveDocFilePath(docKey);
+    /** @type {number | null} */
+    let expectedIno = null;
+    if (file) {
+      try {
+        const snap = lstatSync(file);
+        if (snap.isFile() && !snap.isSymbolicLink()) expectedIno = snap.ino;
+      } catch { /* ignore */ }
+    }
+    const run = () => refreshFileStatOnly(docKey, knownEtag, expectedIno);
     const next = flushChain.then(run, run);
     flushChain = Promise.resolve(disposeQuietly(next));
     return next;
@@ -562,6 +561,7 @@ export function createProjectStateEngine({
     if (primed) return getSsePayload();
     if (primingPromise) return primingPromise;
     primingPromise = (async () => {
+      await syncWatchers();
       const allTargets = [
         ...trackedWritable,
         'mocks',
@@ -629,28 +629,13 @@ export function createProjectStateEngine({
   /** @param {number} sinceRev */
   function getDeltaSince(sinceRev) {
     if (!Number.isInteger(sinceRev) || sinceRev < 0 || sinceRev > rev) {
-      return {
-        fullReloadRequired: true,
-        currentRev: rev,
-        deltas: [],
-        etags: getPublicEtags(),
-      };
+      return { fullReloadRequired: true, currentRev: rev, deltas: [], etags: getPublicEtags() };
     }
     if (sinceRev === rev) {
-      return {
-        fullReloadRequired: false,
-        currentRev: rev,
-        deltas: [],
-        etags: getPublicEtags(),
-      };
+      return { fullReloadRequired: false, currentRev: rev, deltas: [], etags: getPublicEtags() };
     }
     if (!deltaLog.length || sinceRev < deltaLog[0].rev - 1) {
-      return {
-        fullReloadRequired: true,
-        currentRev: rev,
-        deltas: [],
-        etags: getPublicEtags(),
-      };
+      return { fullReloadRequired: true, currentRev: rev, deltas: [], etags: getPublicEtags() };
     }
     return {
       fullReloadRequired: false,

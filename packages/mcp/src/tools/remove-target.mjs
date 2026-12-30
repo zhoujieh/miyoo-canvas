@@ -1,10 +1,12 @@
 // @ts-check
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { patch, read, validate, validateDocument, write } from '@miyoo/schema';
-import { ignoreExpectedError } from '@miyoo/schema/errors';
+import { partitionScopedDiagnostics, read, validate, validateDocumentEnvelope, write } from '@miyoo/schema';
+import { applyCascadeRemoveToDraft, computePinnedUnplacedNodes, deepEqualJson } from '@miyoo/schema/canvas-mutations';
+import { disposeQuietly, ignoreExpectedError } from '@miyoo/schema/errors';
 import { recordLayoutWriteJournal } from '@miyoo/server/layout-guard';
-import { pinUnplacedBoardsInLayout, resolveSafeJournalDir } from './board-plan.mjs';
+import { logMcpStderr } from '../stderr-log.mjs';
+import { resolveSafeJournalDir } from './board-plan.mjs';
 import {
   agentId,
   boardId,
@@ -12,6 +14,7 @@ import {
   checkDiagnostics,
   enumeration,
   name,
+  readLayout,
   readOptionalProfile,
   retryConflict,
   tool,
@@ -31,104 +34,112 @@ export const removeTool = tool(
 );
 
 /**
+ * 离线删除目标：支持存量无关脏画板自愈降级告警，且 layout.json 写入失败时回滚 canvas.json
  * @param {any} file
  * @param {Record<string, any>} args
  * @param {string | undefined} profileOpt
  * @param {string | undefined} miyooHomeDir
  * @param {((data: any) => void) | null} [onRemoved]
+ * @returns {Promise<{ removed: { id: string, type: string | undefined, removedIds: string[] }, warnings?: Array<Record<string, any>> }>}
  */
 export async function removeTarget(file, args, profileOpt, miyooHomeDir, onRemoved = null) {
-  const { id, targetType, cascade = false } = args;
+  const { id } = args;
   const canvasFile = await file('canvas');
   const layoutFile = await file('layout');
-  const { profile } = await readOptionalProfile(file.projectRoot, profileOpt, miyooHomeDir);
+  const descDir = path.dirname(canvasFile);
+  const { profileDir, profile } = await readOptionalProfile(file.projectRoot, profileOpt, miyooHomeDir);
   const journalDir = await resolveSafeJournalDir(file.projectRoot, profileOpt, miyooHomeDir);
-  /** @type {Record<string, string>} */
-  const typeMap = { board: 'scenes', link: 'links', group: 'groups', page: 'pages' };
-  const expectedCollection = targetType ? typeMap[targetType] : null;
-  /** @type {string | undefined} */
-  let removedKind;
-  /** @type {Set<string>} */
-  let removedNodeIds = new Set();
+  const devices = profile?.devices ?? {};
 
-  const writtenCanvas = await retryConflict(async () => {
-    const { data: priorCanvas, etag } = await read(canvasFile);
-    removedNodeIds = new Set();
-    return patch(canvasFile, async (/** @type {any} */ canvas) => {
-      checkDiagnostics(validateDocument('canvas', canvas));
-      const collections = expectedCollection ? [expectedCollection] : ['scenes', 'links', 'pages', 'groups'];
-      removedKind = collections.find(col => (canvas[col] ?? []).some((/** @type {any} */ item) => item.id === id));
-      if (!removedKind) {
-        throw new Error('找不到要删除的目标：' + id);
-      }
-      if (removedKind === 'groups' && cascade !== true) {
-        throw new Error('删除分组需显式传入 cascade: true 确认，默认拒绝');
-      }
-      if (removedKind === 'links') {
-        canvas.links = (canvas.links ?? []).filter((/** @type {any} */ item) => item.id !== id);
-      } else if (removedKind === 'scenes') {
-        removedNodeIds.add(id);
-        canvas.scenes = (canvas.scenes ?? []).filter((/** @type {any} */ item) => item.id !== id);
-        canvas.links = (canvas.links ?? []).filter((/** @type {any} */ item) => item.from !== id && item.to !== id);
-      } else {
-        const childPages = (canvas.pages ?? []).filter((/** @type {any} */ item) => item.parent === id);
-        const childScenes = (canvas.scenes ?? []).filter((/** @type {any} */ item) => item.parent === id);
-        if (removedKind === 'pages' && (childPages.length || childScenes.length) && cascade !== true) {
-          throw new Error('该页面下存在子节点，删除需显式传入 cascade: true 确认');
-        }
-        removedNodeIds.add(id);
-        let added = true;
-        while (added) {
-          added = false;
-          for (const item of [...(canvas.pages ?? []), ...(canvas.scenes ?? [])]) {
-            if (removedNodeIds.has(item.parent) && !removedNodeIds.has(item.id)) {
-              removedNodeIds.add(item.id);
-              added = true;
-            }
-          }
-        }
-        canvas.groups = (canvas.groups ?? []).filter((/** @type {any} */ item) => !removedNodeIds.has(item.id));
-        canvas.pages = (canvas.pages ?? []).filter((/** @type {any} */ item) => !removedNodeIds.has(item.id));
-        canvas.scenes = (canvas.scenes ?? []).filter((/** @type {any} */ item) => !removedNodeIds.has(item.id));
-        canvas.links = (canvas.links ?? []).filter((/** @type {any} */ item) => !removedNodeIds.has(item.from) && !removedNodeIds.has(item.to));
-      }
-      checkDiagnostics(await validate({ canvas }, { descDir: path.dirname(canvasFile), realpath }));
-      await /** @type {any} */ (pinUnplacedBoardsInLayout)({
-        canvas: priorCanvas,
-        layoutFile,
-        profile,
-        journalDir,
-        excludeIds: removedNodeIds,
-      });
-    }, { expectedEtag: etag });
+  const { priorCanvas, initialLayoutEtag, layoutExisted, built, writtenCanvas } = await retryConflict(async () => {
+    const { data: pCanvas, etag: canvasEtag } = await read(canvasFile);
+    const layoutEntry = await ignoreExpectedError(() => lstat(layoutFile), ['ENOENT', 'ENOTDIR'], null);
+    const { data: pLayout, etag: layoutEtag } = await readLayout(layoutFile);
+    checkDiagnostics(validateDocumentEnvelope('canvas', pCanvas));
+    checkDiagnostics(validateDocumentEnvelope('layout', pLayout));
+
+    const draftCanvas = structuredClone(pCanvas);
+    const draftLayout = structuredClone(pLayout);
+    const hadPriorNodes = pLayout?.nodes !== undefined;
+    draftLayout.nodes ??= {};
+
+    const removed = applyCascadeRemoveToDraft({ draftCanvas, draftLayout, args });
+    const pinned = computePinnedUnplacedNodes(pCanvas, draftLayout, devices, removed.removedNodeIds);
+    let layoutChanged = removed.layoutMutated;
+    if (pinned) {
+      Object.assign(draftLayout.nodes, pinned);
+      layoutChanged = true;
+    }
+    if (!hadPriorNodes && Object.keys(draftLayout.nodes).length === 0) delete draftLayout.nodes;
+    if (!layoutEntry && !pinned) layoutChanged = false;
+    else if (layoutChanged && deepEqualJson(draftLayout, pLayout)) layoutChanged = false;
+
+    const removedIds = [id, ...removed.removedNodeIds, ...removed.removedLinkIds];
+    const diagnostics = await validate(
+      { canvas: draftCanvas, ...(layoutChanged ? { layout: draftLayout } : {}), ...(profile !== undefined ? { profile } : {}) },
+      { origin: profile !== undefined ? 'local' : 'repo', profileDir: profileDir ?? '.', descDir, realpath },
+    );
+    const nonProfile = diagnostics.filter(item => !item.path.startsWith('/profile.json'));
+    const { blockingErrors, legacyWarnings } = partitionScopedDiagnostics(nonProfile, {
+      removedIds,
+      canvas: draftCanvas,
+      layout: layoutChanged ? draftLayout : pLayout,
+    });
+    checkDiagnostics(blockingErrors);
+
+    const wCanvas = await write(canvasFile, draftCanvas, { expectedEtag: canvasEtag });
+    return {
+      priorCanvas: pCanvas,
+      initialLayoutEtag: layoutEtag,
+      layoutExisted: Boolean(layoutEntry),
+      built: { draftLayout, layoutChanged, removed, pinned, warnings: legacyWarnings },
+      writtenCanvas: wCanvas,
+    };
   });
 
-  if (removedNodeIds.size) {
-    await retryConflict(async () => {
-      const entry = await ignoreExpectedError(() => lstat(layoutFile), ['ENOENT', 'ENOTDIR'], null);
-      if (!entry) return;
-      const { data, etag } = await read(layoutFile);
-      let changed = false;
-      if (data.nodes) {
-        for (const nodeId of removedNodeIds) {
-          if (Object.hasOwn(data.nodes, nodeId)) {
-            delete data.nodes[nodeId];
-            changed = true;
+  if (built.layoutChanged) {
+    let firstAttempt = true;
+    try {
+      const writtenLayout = await retryConflict(async () => {
+        if (firstAttempt) {
+          firstAttempt = false;
+          return write(layoutFile, built.draftLayout, { expectedEtag: initialLayoutEtag });
+        }
+        const entry = await ignoreExpectedError(() => lstat(layoutFile), ['ENOENT', 'ENOTDIR'], null);
+        if (!entry && !built.pinned) return null;
+        const latestLayout = await readLayout(layoutFile);
+        checkDiagnostics(validateDocumentEnvelope('layout', latestLayout.data));
+        const nextLayout = structuredClone(latestLayout.data);
+        nextLayout.nodes ??= {};
+        if (built.pinned) {
+          for (const [nid, pos] of Object.entries(built.pinned)) {
+            if (!Object.hasOwn(nextLayout.nodes, nid)) nextLayout.nodes[nid] = pos;
           }
         }
-      }
-      if (data.view?.focus && removedNodeIds.has(data.view.focus)) {
-        delete data.view.focus;
-        changed = true;
-      }
-      if (changed) {
-        checkDiagnostics(validateDocument('layout', data));
-        const written = await write(layoutFile, data, { expectedEtag: etag });
-        if (journalDir) await recordLayoutWriteJournal(journalDir, written.etag, 'mcp');
-      }
-    });
+        for (const nodeId of built.removed.removedNodeIds) delete nextLayout.nodes[nodeId];
+        if (nextLayout.view?.focus && built.removed.removedNodeIds.has(nextLayout.view.focus)) {
+          delete nextLayout.view.focus;
+        }
+        if (!layoutExisted && Object.keys(nextLayout.nodes).length === 0) return null;
+        return write(layoutFile, nextLayout, { expectedEtag: latestLayout.etag });
+      });
+      if (writtenLayout && journalDir) await recordLayoutWriteJournal(journalDir, writtenLayout.etag, 'mcp');
+    } catch (layoutErr) {
+      await disposeQuietly(
+        () => write(canvasFile, priorCanvas, { expectedEtag: writtenCanvas.etag }),
+        err => logMcpStderr('回滚删除操作 canvas.json 失败', err),
+      );
+      throw layoutErr;
+    }
   }
 
   onRemoved?.(writtenCanvas.data);
-  return { removed: { id, type: removedKind, removedIds: [...removedNodeIds] } };
+  return {
+    removed: {
+      id,
+      type: built.removed.removedKind,
+      removedIds: [...built.removed.removedNodeIds],
+    },
+    ...(built.warnings.length ? { warnings: built.warnings } : {}),
+  };
 }

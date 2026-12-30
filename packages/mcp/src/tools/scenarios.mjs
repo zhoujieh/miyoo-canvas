@@ -1,12 +1,12 @@
 // @ts-check
 import { lstat, mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { patch, read, SCHEMA_VERSION, validate, validateDocument, write } from '@miyoo/schema';
+import { partitionScopedDiagnostics, patch, read, SCHEMA_VERSION, validate, validateDocumentEnvelope, write } from '@miyoo/schema';
 import { isProxiedServiceSource } from '@miyoo/schema/surface-model';
-import { localRequest } from '@miyoo/server/control';
 import { requestLoopbackEndpoint } from '@miyoo/server/loopback-http';
 import { ignoreExpectedError } from '@miyoo/schema/errors';
 import { projectIdFor, resolveProjectLocation, resolveSafeLocalProfileDir, within } from '@miyoo/server/project-location';
+import { callServerHttpFastpath } from '../fastpath-client.mjs';
 import { logMcpStderr } from '../stderr-log.mjs';
 import {
   isValidIdentityId,
@@ -29,7 +29,6 @@ import {
   object,
   projectFiles,
   readOptionalProfile,
-  resolveBoundSlug,
   resolveEffectiveProfileDir,
   retryConflict,
   serviceId,
@@ -163,7 +162,7 @@ async function mountMockToBoards(canvasFile, mockId, boardIds, { unmount = false
     mounted.length = 0;
     const { etag } = await read(canvasFile);
     await patch(canvasFile, async canvas => {
-      checkDiagnostics(validateDocument('canvas', canvas));
+      checkDiagnostics(validateDocumentEnvelope('canvas', canvas));
       canvas.scenes ??= [];
       if (unmount) {
         for (const scene of canvas.scenes) {
@@ -181,7 +180,8 @@ async function mountMockToBoards(canvasFile, mockId, boardIds, { unmount = false
           mounted.push(targetId);
         }
       }
-      checkDiagnostics(await validate({ canvas }, { descDir: path.dirname(canvasFile), realpath }));
+      const diagnostics = await validate({ canvas }, { descDir: path.dirname(canvasFile), realpath });
+      checkDiagnostics(partitionScopedDiagnostics(diagnostics, { targetIds: mounted, canvas }).blockingErrors);
     }, { expectedEtag: etag });
   });
   return mounted;
@@ -244,7 +244,7 @@ async function handleManageIdentity(args, ctx) {
     const updated = await retryConflict(async () => {
       const { etag } = await read(canvasFile);
       return patch(canvasFile, async canvas => {
-        checkDiagnostics(validateDocument('canvas', canvas));
+        checkDiagnostics(validateDocumentEnvelope('canvas', canvas));
         canvas.identities ??= [];
         if (entry.isDefault) {
           for (const item of canvas.identities) {
@@ -254,7 +254,8 @@ async function handleManageIdentity(args, ctx) {
         const idx = canvas.identities.findIndex((/** @type {any} */ item) => item.id === identityId);
         if (idx >= 0) canvas.identities[idx] = entry;
         else canvas.identities.push(entry);
-        checkDiagnostics(await validate({ canvas }, { descDir: path.dirname(canvasFile), realpath }));
+        const diagnostics = await validate({ canvas }, { descDir: path.dirname(canvasFile), realpath });
+        checkDiagnostics(partitionScopedDiagnostics(diagnostics, { targetIds: [identityId], canvas }).blockingErrors);
       }, { expectedEtag: etag });
     });
     const { profile } = await readOptionalProfile(file.projectRoot, ctx.profile, ctx.miyooHomeDir);
@@ -265,16 +266,10 @@ async function handleManageIdentity(args, ctx) {
   }
 
   if (action === 'set_credentials' || action === 'clear_credentials') {
-    const target = await resolveSafeLocalProfileTarget({
-      project: ctx.project,
-      profile: ctx.profile,
-      miyooHomeDir: ctx.miyooHomeDir,
-    });
+    const target = await resolveSafeLocalProfileTarget({ project: ctx.project, profile: ctx.profile, miyooHomeDir: ctx.miyooHomeDir });
     await mkdir(target.profileDir, { recursive: true, mode: 0o700 });
     const dirStat = await lstat(target.profileDir);
-    if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
-      throw new Error('本机配置目录必须是普通目录且禁止符号链接');
-    }
+    if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) throw new Error('本机配置目录必须是普通目录且禁止符号链接');
     const dirReal = await realpath(target.profileDir);
     if (within(target.projectReal, dirReal) || within(target.descDir, dirReal)) {
       throw new Error('安全边界拒绝：场景账号凭据严禁写入业务项目仓库或其子目录');
@@ -326,7 +321,7 @@ async function handleManageIdentity(args, ctx) {
     await retryConflict(async () => {
       const { etag } = await read(canvasFile);
       return patch(canvasFile, async canvas => {
-        checkDiagnostics(validateDocument('canvas', canvas));
+        checkDiagnostics(validateDocumentEnvelope('canvas', canvas));
         if (Array.isArray(canvas.identities)) {
           canvas.identities = canvas.identities.filter((/** @type {any} */ item) => item.id !== identityId);
           if (!canvas.identities.length) delete canvas.identities;
@@ -337,7 +332,8 @@ async function handleManageIdentity(args, ctx) {
             if (!Object.keys(scene.data).length) delete scene.data;
           }
         }
-        checkDiagnostics(await validate({ canvas }, { descDir: path.dirname(canvasFile), realpath }));
+        const diagnostics = await validate({ canvas }, { descDir: path.dirname(canvasFile), realpath });
+        checkDiagnostics(partitionScopedDiagnostics(diagnostics, { removedIds: [identityId], canvas }).blockingErrors);
       }, { expectedEtag: etag });
     });
     const target = await resolveSafeLocalProfileTarget({
@@ -415,37 +411,30 @@ async function handleRecordMock(args, ctx) {
   const descDir = path.dirname(canvasFile);
 
   let result = null;
-  // 优先走运行中的画布服务，以支持从近期代理流量直接脱敏录制。
-  try {
-    const slug = await resolveBoundSlug({
-      project: ctx.project,
-      origin: ctx.origin,
-      profile: ctx.profile,
-      miyooHomeDir: ctx.miyooHomeDir,
-    });
-    const res = await /** @type {any} */ (localRequest)(ctx.origin.href, '/' + encodeURIComponent(slug) + '/api/mocks/record', {
-      method: 'POST',
-      body: {
-        mockId,
-        path: reqPath,
-        method,
-        serviceId: args.serviceId,
-        boardId: targetBoardId,
-        identityId: args.identityId,
-        name: args.name,
-        description: args.description,
-        ruleId: args.ruleId,
-        fromRecent: args.fromRecent,
-      },
-      timeoutMs: 12_000,
-    });
-    if (res && res.status >= 200 && res.status < 300 && res.json?.ok) {
-      result = res.json;
-    } else if (res && args.fromRecent === true) {
-      throw new Error(res.json?.message ?? `录制接口返回 HTTP ${res.status}`);
-    }
-  } catch (error) {
-    if (args.fromRecent === true) throw error;
+  const remoteRecord = await callServerHttpFastpath({
+    ctx,
+    method: 'POST',
+    subpath: '/api/mocks/record',
+    body: {
+      mockId,
+      path: reqPath,
+      method,
+      serviceId: args.serviceId,
+      boardId: targetBoardId,
+      identityId: args.identityId,
+      name: args.name,
+      description: args.description,
+      ruleId: args.ruleId,
+      fromRecent: args.fromRecent,
+    },
+    timeoutMs: 12_000,
+    rethrowNotFound: args.fromRecent === true,
+    errorLabel: '录制接口返回',
+  });
+  if (remoteRecord.hit && remoteRecord.data?.ok) {
+    result = remoteRecord.data;
+  } else if (args.fromRecent === true) {
+    throw new Error('画布服务未运行或无法读取近期代理流量');
   }
 
   if (!result) {

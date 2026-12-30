@@ -8,7 +8,7 @@ import {
   compactLedgerThreadTurns,
   getLedgerThreadTurn,
   listLedgerThreadTurns,
-  upsertLedgerThreadTurn,
+  mutateLedgerThreadTurn,
 } from './sqlite-ledger.mjs';
 
 export const THREADS_DIRNAME = 'threads';
@@ -303,8 +303,7 @@ export function extractTurnReplyMarkdown(deltaMessages = [], maxLen = 16000) {
 }
 
 /**
- * 将单轮增量归因切片写入本机 `profileDir` 下的 `node:sqlite` WAL 运行库（亚毫秒级，绝不污染项目 `canvas/`），
- * 自动合并既有轮次字段并按上限淘汰最旧记录（默认保留最近 300 轮）。
+ * 单事务合并写入会话轮次切片至 `node:sqlite` WAL 运行库，内置终态单调守卫与容量修剪
  * @param {{ projectDir?: any, profileDir?: any, projectId?: any, turn: any, maxTurns?: number }} params
  */
 export async function saveThreadTurn({ projectDir, profileDir, projectId = null, turn, maxTurns = MAX_STORED_THREAD_TURNS }) {
@@ -313,44 +312,43 @@ export async function saveThreadTurn({ projectDir, profileDir, projectId = null,
     ? turn.turnId
     : `turn_${randomUUID().slice(0, 12)}`;
 
-  const existingPayload = getLedgerThreadTurn({ projectDir, profileDir, turnId });
   const now = new Date().toISOString();
-  const payload = {
-    turnId,
-    projectId: projectId ?? turn.projectId ?? existingPayload?.projectId ?? null,
-    batchId: turn.batchId ?? existingPayload?.batchId ?? null,
-    sessionId: normalizeOrcaSessionId(turn.sessionId) ?? turn.sessionId ?? existingPayload?.sessionId ?? null,
-    agentId: turn.agentId ?? existingPayload?.agentId ?? null,
-    itemIds: Array.isArray(turn.itemIds)
-      ? [...new Set(turn.itemIds.filter(Boolean))]
-      : (Array.isArray(existingPayload?.itemIds) ? existingPayload.itemIds : []),
-    anchorIds: Array.isArray(turn.anchorIds)
-      ? [...new Set(turn.anchorIds.filter(Boolean))]
-      : (Array.isArray(existingPayload?.anchorIds) ? existingPayload.anchorIds : []),
-    cursorBefore: turn.cursorBefore !== undefined ? turn.cursorBefore : (existingPayload?.cursorBefore ?? null),
-    cursorAfter: turn.cursorAfter !== undefined ? turn.cursorAfter : (existingPayload?.cursorAfter ?? null),
-    messages: Array.isArray(turn.messages)
-      ? turn.messages.slice(-100).map(msg => (
-        isObject(msg) && typeof msg.text === 'string'
-          ? { ...msg, text: cleanMultilineMarkdown(msg.text, 16000) }
-          : msg
-      ))
-      : (Array.isArray(existingPayload?.messages) ? existingPayload.messages : []),
-    replyExcerpt: cleanInlineText(turn.replyExcerpt ?? existingPayload?.replyExcerpt ?? '', 600),
-    status: turn.status ?? existingPayload?.status ?? 'replied',
-    source: turn.source ?? existingPayload?.source ?? 'cursor-slice',
-    ...(turn.systemNotice
-      ? { systemNotice: cleanInlineText(turn.systemNotice, 240) }
-      : (existingPayload?.systemNotice ? { systemNotice: existingPayload.systemNotice } : {})),
-    createdAt: turn.createdAt ?? existingPayload?.createdAt ?? now,
-    updatedAt: now,
-  };
-
-  return upsertLedgerThreadTurn({
+  return mutateLedgerThreadTurn({
     projectDir,
     profileDir,
-    payload,
+    turnId,
+    incomingStatus: turn.status,
     maxTurns: Math.max(1, Number(maxTurns) || MAX_STORED_THREAD_TURNS),
+    buildPayload: existingPayload => ({
+      turnId,
+      projectId: projectId ?? turn.projectId ?? existingPayload?.projectId ?? null,
+      batchId: turn.batchId ?? existingPayload?.batchId ?? null,
+      sessionId: normalizeOrcaSessionId(turn.sessionId) ?? turn.sessionId ?? existingPayload?.sessionId ?? null,
+      agentId: turn.agentId ?? existingPayload?.agentId ?? null,
+      itemIds: Array.isArray(turn.itemIds)
+        ? [...new Set(turn.itemIds.filter(Boolean))]
+        : (Array.isArray(existingPayload?.itemIds) ? existingPayload.itemIds : []),
+      anchorIds: Array.isArray(turn.anchorIds)
+        ? [...new Set(turn.anchorIds.filter(Boolean))]
+        : (Array.isArray(existingPayload?.anchorIds) ? existingPayload.anchorIds : []),
+      cursorBefore: turn.cursorBefore !== undefined ? turn.cursorBefore : (existingPayload?.cursorBefore ?? null),
+      cursorAfter: turn.cursorAfter !== undefined ? turn.cursorAfter : (existingPayload?.cursorAfter ?? null),
+      messages: Array.isArray(turn.messages)
+        ? turn.messages.slice(-100).map((/** @type {any} */ msg) => (
+          isObject(msg) && typeof msg.text === 'string'
+            ? { ...msg, text: cleanMultilineMarkdown(msg.text, 16000) }
+            : msg
+        ))
+        : (Array.isArray(existingPayload?.messages) ? existingPayload.messages : []),
+      replyExcerpt: cleanInlineText(turn.replyExcerpt ?? existingPayload?.replyExcerpt ?? '', 600),
+      status: turn.status ?? existingPayload?.status ?? 'replied',
+      source: turn.source ?? existingPayload?.source ?? 'cursor-slice',
+      ...(turn.systemNotice
+        ? { systemNotice: cleanInlineText(turn.systemNotice, 240) }
+        : (existingPayload?.systemNotice ? { systemNotice: existingPayload.systemNotice } : {})),
+      createdAt: turn.createdAt ?? existingPayload?.createdAt ?? now,
+      updatedAt: now,
+    }),
   });
 }
 

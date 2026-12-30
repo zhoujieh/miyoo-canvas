@@ -1,5 +1,6 @@
 // @ts-check
 import { createHash, randomUUID } from 'node:crypto';
+import { lstatSync } from 'node:fs';
 import { link, lstat, open, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -78,6 +79,15 @@ function decode(bytes) {
 export async function read(file) {
   const { data, etag, raw } = decode(await readFile(file));
   return { data, etag, raw };
+}
+
+/** @param {string} file */
+function tryLstatSync(file) {
+  try {
+    return lstatSync(file);
+  } catch {
+    return null;
+  }
 }
 
 /** @param {string} file */
@@ -320,16 +330,21 @@ async function save(
       if (latestEtag !== currentEtag) throw conflict(currentEtag, latestEtag, latest, data);
     }
     if (raw === current?.raw) {
+      const beforeStat = tryLstatSync(target);
       await confirmUnchanged();
-      return { data: current.data, etag: current.etag, raw };
+      const afterStat = tryLstatSync(target);
+      const stat = beforeStat && afterStat && beforeStat.ino === afterStat.ino ? afterStat : null;
+      return { data: current.data, etag: current.etag, raw, stat };
     }
     const targetInfo = current ? await lstat(target) : null;
     const mode = targetInfo?.isFile() ? targetInfo.mode & 0o777 : 0o600;
+    let tempStat = null;
     try {
       const handle = await open(temporary, 'wx', mode);
       try {
         await handle.writeFile(raw, 'utf8');
         await handle.sync();
+        tempStat = await handle.stat();
       } finally {
         await handle.close();
       }
@@ -341,7 +356,9 @@ async function save(
     } finally {
       await unlinkIfPresent(temporary);
     }
-    return { data: JSON.parse(raw), etag: etagOf(raw), raw };
+    const afterStat = tryLstatSync(target);
+    const stat = afterStat && (!tempStat || afterStat.ino === tempStat.ino) ? afterStat : tempStat;
+    return { data: JSON.parse(raw), etag: etagOf(raw), raw, stat };
   });
 }
 

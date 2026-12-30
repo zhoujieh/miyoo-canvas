@@ -1,4 +1,5 @@
 // @ts-check
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -34,6 +35,14 @@ export {
   readUpstreamManifest,
   validateRepoPath,
 };
+
+/** @type {AsyncLocalStorage<{ withInternalWrite?: any }>} */
+const componentLibraryWriteAls = new AsyncLocalStorage();
+
+/** @template T @param {{ withInternalWrite?: any }} ctx @param {() => Promise<T>} fn */
+export function runWithComponentLibraryWriteContext(ctx, fn) {
+  return componentLibraryWriteAls.run({ withInternalWrite: ctx?.withInternalWrite ?? null }, fn);
+}
 
 /** @param {string} repoRealPath */
 export function computeLibraryKey(repoRealPath) {
@@ -226,8 +235,8 @@ export async function readComponentLibraryState({ descDir, profileDir = null, mi
 }
 
 /**
- * 写入 L0（可选）+ 并发锁写 L2 + 强制脱敏双写 L3 快照（绝不落盘 `repoPath`）。
- * @param {{ descDir: string, profileDir?: string | null, miyooHomeDir?: string, localMount?: any, library?: any, merge?: boolean, removeComponentIds?: string[], now?: () => string }} options
+ * 写入 L0（可选）+ 并发锁写 L2 + 强制脱敏双写 L3 快照（绝不落盘 `repoPath`）
+ * @param {{ descDir: string, profileDir?: string | null, miyooHomeDir?: string, localMount?: any, library?: any, merge?: boolean, removeComponentIds?: string[], withInternalWrite?: ((docs: string[], fn: () => Promise<any>) => Promise<any>) | null, now?: () => string }} options
  */
 export async function writeComponentLibraryState({
   descDir,
@@ -237,51 +246,60 @@ export async function writeComponentLibraryState({
   library,
   merge = true,
   removeComponentIds = [],
+  withInternalWrite = null,
   now = () => new Date().toISOString(),
 }) {
-  if (localMount !== undefined) {
-    const mountRes = await writeLocalMount(profileDir, localMount);
-    if (!mountRes.ok) return { ok: false, errors: [mountRes.message] };
-  }
-  const hasLibraryPatch = library !== undefined || (Array.isArray(removeComponentIds) && removeComponentIds.length > 0);
-  if (!hasLibraryPatch) {
+  const effectiveInternalWrite = typeof withInternalWrite === 'function'
+    ? withInternalWrite
+    : (componentLibraryWriteAls.getStore()?.withInternalWrite ?? null);
+  const executeWrite = async () => {
+    if (localMount !== undefined) {
+      const mountRes = await writeLocalMount(profileDir, localMount);
+      if (!mountRes.ok) return { ok: false, errors: [mountRes.message] };
+    }
+    const hasLibraryPatch = library !== undefined || (Array.isArray(removeComponentIds) && removeComponentIds.length > 0);
+    if (!hasLibraryPatch) {
+      const state = await readComponentLibraryState({ descDir, profileDir, miyooHomeDir, isPublicReview: false });
+      return { ok: true, state, updatedAt: state.library?.source?.updatedAt ?? now(), revision: state.library?.revision ?? 0 };
+    }
+    const src = library?.source;
+    if (src && typeof src === 'object' && typeof src.repoPath === 'string' && src.repoPath.trim()) {
+      return { ok: false, errors: ['source.repoPath 禁止写入项目级 component-library.json，请改用 localMount.repoPath'] };
+    }
+    const currentMount = await readLocalMount(profileDir);
+    const validMount = currentMount?.repoPath ? await validateRepoPath(currentMount.repoPath) : null;
+    const repoReal = validMount?.ok ? validMount.repoPath : null;
+    const snapshotFile = snapshotFilePath(descDir);
+    const sharedFile = repoReal ? sharedLibraryFilePath(computeLibraryKey(repoReal), miyooHomeDir) : null;
+    const lockTarget = sharedFile ?? snapshotFile;
+
+    await mkdir(path.dirname(lockTarget), { recursive: true });
+    const writeResult = await withFileLock(lockTarget, async () => {
+      const rawL3 = await readJsonIfExists(snapshotFile);
+      const l3 = rawL3 ? normalizeComponentLibrary(rawL3, { strict: false }) : null;
+      const rawL2 = sharedFile ? await readJsonIfExists(sharedFile) : null;
+      const l2 = rawL2 ? normalizeComponentLibrary(rawL2, { strict: false }) : null;
+      const base = l2 && l3 ? (timestampOf(l3) > timestampOf(l2) ? l3 : l2) : (l2 ?? l3 ?? createEmptyComponentLibrary());
+      const incoming = library && typeof library === 'object' ? library : {};
+      const candidate = merge
+        ? mergeComponentLibrary(base, incoming, { now, removeComponentIds })
+        : { ...incoming, revision: base.revision };
+      const checked = validateComponentLibrary(candidate, { now });
+      if (!checked.ok) return checked;
+
+      const nextRevision = Math.max(l2?.revision ?? 0, l3?.revision ?? 0) + 1;
+      const cleanDoc = { ...checked.data, revision: nextRevision, source: { ...checked.data.source, updatedAt: now() } };
+      if (sharedFile) await atomicWriteJson(sharedFile, cleanDoc);
+      await atomicWriteJson(snapshotFile, cleanDoc);
+      return { ok: true, data: cleanDoc };
+    });
+    if (!writeResult.ok) return writeResult;
     const state = await readComponentLibraryState({ descDir, profileDir, miyooHomeDir, isPublicReview: false });
-    return { ok: true, state, updatedAt: state.library?.source?.updatedAt ?? now(), revision: state.library?.revision ?? 0 };
-  }
-  const src = library?.source;
-  if (src && typeof src === 'object' && typeof src.repoPath === 'string' && src.repoPath.trim()) {
-    return { ok: false, errors: ['source.repoPath 禁止写入项目级 component-library.json，请改用 localMount.repoPath'] };
-  }
-  const currentMount = await readLocalMount(profileDir);
-  const validMount = currentMount?.repoPath ? await validateRepoPath(currentMount.repoPath) : null;
-  const repoReal = validMount?.ok ? validMount.repoPath : null;
-  const snapshotFile = snapshotFilePath(descDir);
-  const sharedFile = repoReal ? sharedLibraryFilePath(computeLibraryKey(repoReal), miyooHomeDir) : null;
-  const lockTarget = sharedFile ?? snapshotFile;
-
-  await mkdir(path.dirname(lockTarget), { recursive: true });
-  const writeResult = await withFileLock(lockTarget, async () => {
-    const rawL3 = await readJsonIfExists(snapshotFile);
-    const l3 = rawL3 ? normalizeComponentLibrary(rawL3, { strict: false }) : null;
-    const rawL2 = sharedFile ? await readJsonIfExists(sharedFile) : null;
-    const l2 = rawL2 ? normalizeComponentLibrary(rawL2, { strict: false }) : null;
-    const base = l2 && l3 ? (timestampOf(l3) > timestampOf(l2) ? l3 : l2) : (l2 ?? l3 ?? createEmptyComponentLibrary());
-    const incoming = library && typeof library === 'object' ? library : {};
-    const candidate = merge
-      ? mergeComponentLibrary(base, incoming, { now, removeComponentIds })
-      : { ...incoming, revision: base.revision };
-    const checked = validateComponentLibrary(candidate, { now });
-    if (!checked.ok) return checked;
-
-    const nextRevision = Math.max(l2?.revision ?? 0, l3?.revision ?? 0) + 1;
-    const cleanDoc = { ...checked.data, revision: nextRevision, source: { ...checked.data.source, updatedAt: now() } };
-    if (sharedFile) await atomicWriteJson(sharedFile, cleanDoc);
-    await atomicWriteJson(snapshotFile, cleanDoc);
-    return { ok: true, data: cleanDoc };
-  });
-  if (!writeResult.ok) return writeResult;
-  const state = await readComponentLibraryState({ descDir, profileDir, miyooHomeDir, isPublicReview: false });
-  return { ok: true, state, updatedAt: writeResult.data.source.updatedAt, revision: writeResult.data.revision };
+    return { ok: true, state, updatedAt: writeResult.data.source.updatedAt, revision: writeResult.data.revision };
+  };
+  return typeof effectiveInternalWrite === 'function'
+    ? effectiveInternalWrite(['component-library'], executeWrite)
+    : executeWrite();
 }
 
 /** @param {{ descDir: string, profileDir?: string | null, miyooHomeDir?: string, isPublicReview?: boolean }} options */

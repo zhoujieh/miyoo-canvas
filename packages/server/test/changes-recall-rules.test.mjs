@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { createOrcaHostAdapter } from '../src/host-wakeup.mjs';
+import { createOrcaHostAdapter, readAllDeliveryReceipts } from '../src/host-wakeup.mjs';
 import { CANVAS_HOSTNAME } from '../src/control.mjs';
 import { projectIdFor } from '../src/project-location.mjs';
 import { start } from '../src/server.mjs';
@@ -71,7 +71,7 @@ test('[持久化] #71 未接单前支持部分/全量撤回，已接单及 ETag 
   const deadBatch = fullRecall.json.data.batches.find(b => b.batchId === batchId);
   assert.equal(deadBatch.status, 'superseded');
   assert.equal(deadBatch.errorReason, 'recalled_by_user');
-  const ledger = JSON.parse(await readFile(path.join(env.profileDir, 'change-deliveries.json'), 'utf8')).deliveries;
+  const ledger = await readAllDeliveryReceipts({ projectDir: env.projectDir, profileDir: env.profileDir });
   assert.equal(ledger[batchId].state, 'superseded');
   await assert.rejects(
     () => agentGetChanges({ projectDir: env.projectDir, profileDir: env.profileDir, trustedCaller: { agentId: 'agent-shop', sessionId }, batchId }),
@@ -153,7 +153,7 @@ test('[持久化] #71 M1：get 后再次直发不再静默合并且不改写 ETa
   const etagAfterGet = (await httpJson(app.origin + '/' + app.slug, '/api/changes')).json.etag;
   assert.equal(etagAfterGet, etagBeforeGet, 'agentGetChanges 严禁修改 changes.json 以免破坏画布 ETag');
 
-  const deliveriesAfterGet = JSON.parse(await readFile(path.join(env.profileDir, 'change-deliveries.json'), 'utf8')).deliveries;
+  const deliveriesAfterGet = await readAllDeliveryReceipts({ projectDir: env.projectDir, profileDir: env.profileDir });
   assert.ok(deliveriesAfterGet[batch1Id]?.readAt, 'agentGetChanges 应在本机账本记录 readAt');
 
   const n2 = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { createOrcaHostAdapter } from '../src/host-wakeup.mjs';
+import { createOrcaHostAdapter, readAllDeliveryReceipts } from '../src/host-wakeup.mjs';
 import { CANVAS_HOSTNAME } from '../src/control.mjs';
 import { projectIdFor } from '../src/project-location.mjs';
 import { start } from '../src/server.mjs';
@@ -96,8 +96,8 @@ test('[持久化] H2 真实 Orca JSON 包装格式检测、未确认批 supersed
   assert.equal(noReqIdRes.json.deliveryState, 'notified_unconfirmed');
   const unconfirmedBatchId = noReqIdRes.json.batchId;
 
-  const deliveriesBefore = JSON.parse(await readFile(path.join(env.profileDir, 'change-deliveries.json'), 'utf8'));
-  assert.equal(deliveriesBefore.deliveries[unconfirmedBatchId].requestId, null);
+  const deliveriesBefore = await readAllDeliveryReceipts({ projectDir: env.projectDir, profileDir: env.profileDir });
+  assert.equal(deliveriesBefore[unconfirmedBatchId].requestId, null);
 
   // supersede 校验：缺少 If-Match 返回 428；缺少 confirmDuplicateRisk 返回 422
   const view1 = await httpJson(app.origin + '/' + app.slug, '/api/changes');
@@ -133,9 +133,9 @@ test('[持久化] H2 真实 Orca JSON 包装格式检测、未确认批 supersed
   const newBatchId = supRes.json.batchId;
   assert.notEqual(newBatchId, unconfirmedBatchId);
 
-  const deliveriesAfter = JSON.parse(await readFile(path.join(env.profileDir, 'change-deliveries.json'), 'utf8'));
-  assert.equal(deliveriesAfter.deliveries[unconfirmedBatchId].state, 'superseded');
-  assert.equal(deliveriesAfter.deliveries[newBatchId].requestId, 'real-req-42');
+  const deliveriesAfter = await readAllDeliveryReceipts({ projectDir: env.projectDir, profileDir: env.profileDir });
+  assert.equal(deliveriesAfter[unconfirmedBatchId].state, 'superseded');
+  assert.equal(deliveriesAfter[newBatchId].requestId, 'real-req-42');
 
   // 已废止批次被 MCP 工具拒绝，且已接单的批次禁止被 supersede
   const caller = { agentId: 'agent-shop', sessionId: 'orca_session_id:11111111-2222-4333-8444-555555555555' };
@@ -245,8 +245,8 @@ test('[业务] 新建空聊天会话（places: []）通过 inspectSession 预检
   assert.equal(notifyRes.json.deliveryState, 'notified');
   assert.equal(sendCount, 1);
 
-  const deliveries = JSON.parse(await readFile(path.join(env.profileDir, 'change-deliveries.json'), 'utf8'));
-  assert.equal(deliveries.deliveries[notifyRes.json.batchId].requestId, 'req-fresh-1');
+  const deliveries = await readAllDeliveryReceipts({ projectDir: env.projectDir, profileDir: env.profileDir });
+  assert.equal(deliveries[notifyRes.json.batchId].requestId, 'req-fresh-1');
 });
 
 test('[持久化] M2/M3/M4/M5 与 Low-1/Low-3：禁用 body.now 与远端环境、不可信 canvas.title 不注入唤醒文本、重放漂移拦截、orphaned/删除保留、防伪造核验与幂等 ack/reopen', async t => {
@@ -337,7 +337,6 @@ test('[持久化] M2/M3/M4/M5 与 Low-1/Low-3：禁用 body.now 与远端环境�
   assert.equal(n1.json.batch.frozenItems.some(fi => fi.id === 'comment:c-orphan'), false);
 
   // M3: 通过真实适配器未确认回执写账本后，仅修改 profile.json（改变 now / sessionId）触发重放漂移拦截，还原后原样重放
-  const deliveriesPath = path.join(env.profileDir, 'change-deliveries.json');
   const profilePath = path.join(env.profileDir, 'profile.json');
   const origProfile = JSON.parse(await readFile(profilePath, 'utf8'));
   const mutatedProfile = structuredClone(origProfile);
@@ -421,9 +420,9 @@ test('[持久化] M2/M3/M4/M5 与 Low-1/Low-3：禁用 body.now 与远端环境�
   const ackDup = await agentAckChanges({ projectDir: env.projectDir, profileDir: env.profileDir, trustedCaller: caller, batchId: b2 });
   assert.equal(ackDup.ackedCount, 0);
   assert.equal(ackDup.idempotent, true);
-  const delAfterAck = JSON.parse(await readFile(deliveriesPath, 'utf8'));
-  assert.equal(delAfterAck.deliveries[b2].caller, 'miyoo-server');
-  assert.ok(delAfterAck.deliveries[b2].messageText);
+  const delAfterAck = await readAllDeliveryReceipts({ projectDir: env.projectDir, profileDir: env.profileDir });
+  assert.equal(delAfterAck[b2].caller, 'miyoo-server');
+  assert.ok(delAfterAck[b2].messageText);
 
   // M5: 服务端直调 agentReportChanges 伪造 status: 'verified' 仍必须返回 403 VERIFY_USER_ONLY
   await assert.rejects(
