@@ -98,7 +98,7 @@ export function NativeLiveContainer(/** @type {any} */ {
   nativeTargetRef.current = nativeTarget;
   const nativeTargetKey = nativeTarget ? JSON.stringify(nativeTarget) : '';
 
-  const liveActive = shouldActivateNativeLive({ board, selected, visible, mode, isPublicReview });
+  const liveActive = shouldActivateNativeLive({ board, selected, visible, interactive, mode, isPublicReview });
   const liveReady = liveActive && attachPhase === 'live' && hasLiveCanvasFrame;
   const inspectActive = selected && !isPublicReview && (mode === 'edit' || mode === 'comment');
 

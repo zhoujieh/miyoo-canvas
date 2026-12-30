@@ -141,7 +141,6 @@ function RunnerStageContent({
             selected
             visible
             frameOverride={frameOverride}
-            skipFrameContext={isPublicReview}
             disableSnapshots
             frameReloadKey={frameReloadKey}
           />
@@ -213,6 +212,12 @@ function MultiDeviceRunnerSession({ data, model, previews, isPublicReview, onClo
   useEffect(() => {
     const onKeyDown = (/** @type {KeyboardEvent} */ event) => {
       if (event.key === 'Escape' && !event.defaultPrevented) {
+        const targetEl = event.target instanceof Element ? event.target : null;
+        const popupOpen = Boolean(
+          targetEl?.closest?.('[role="listbox"], [role="menu"], [popover]')
+          || document.querySelector('[role="listbox"], [role="menu"], [popover]:popover-open'),
+        );
+        if (popupOpen) return;
         event.preventDefault();
         event.stopPropagation();
         onClose();
@@ -231,12 +236,21 @@ function MultiDeviceRunnerSession({ data, model, previews, isPublicReview, onClo
   );
   const currentService = entry?.serviceId ? (capabilities.serviceMap.get(entry.serviceId) ?? null) : null;
   const frameOverride = useMemo(
-    () => (isPublicReview ? null : buildRunnerFrameOverride({
+    () => buildRunnerFrameOverride({
       mode: state.mode, h5Preset: state.h5Preset, tabletPreset: state.tabletPreset,
       orientation: state.orientation, serviceId: entry?.serviceId ?? null,
-    })),
-    [isPublicReview, state.mode, state.h5Preset, state.tabletPreset, state.orientation, entry?.serviceId],
+    }),
+    [state.mode, state.h5Preset, state.tabletPreset, state.orientation, entry?.serviceId],
   );
+
+  const prevReloadSeqRef = useRef(0);
+  useEffect(() => {
+    const seq = state.reloadSeq ?? 0;
+    if (seq !== prevReloadSeqRef.current) {
+      prevReloadSeqRef.current = seq;
+      runnerBridges.clearStack(RUNNER_VIRTUAL_BOARD_ID);
+    }
+  }, [state.reloadSeq, runnerBridges]);
 
   const applyStateUpdate = useCallback((/** @type {(prev: any) => any} */ updater) => {
     setState(prev => {

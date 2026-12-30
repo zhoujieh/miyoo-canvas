@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   buildExpandedNativeSceneAndLink,
   classifyPointerGesture,
+  shouldActivateNativeLive,
   wheelDeltaToSwipe,
 } from '../../src/board/native-live-model.mjs';
 import { pauseLiveDisplays } from '../../src/board/live-pool.mjs';
@@ -125,10 +126,15 @@ test('[业务] runner-entry + live-pool：左栏入口顺序 order=7、隐藏显
   assert.equal(shouldShowRunnerEntry({ isPublicReview: true, hidden: true, hasContent: true }), true);
   assert.equal(shouldShowRunnerEntry({ isPublicReview: true, hidden: false, hasContent: false }), false);
 
-  // 打开多端体验导致 canvasActive = false 时，主画布活页全部降级为 snapshot 且卸载停泊页
+  // 打开多端体验导致 canvasActive = false 时，主画布活页全部降级为 snapshot 且卸载停泊页，同时主画布已选原生画板退出 liveActive
   const previous = new Map([['b1', 'live'], ['parked-1', 'warm']]);
   const sources = new Map([['b1', { url: 'http://a' }], ['parked-1', { url: 'http://b' }]]);
   const paused = pauseLiveDisplays({ previous, sceneBoardIds: new Set(['b1']), sources });
   assert.equal(paused.get('b1'), 'snapshot');
   assert.equal(paused.has('parked-1'), false);
+
+  const nativeBoard = { id: 'ios-1', source: { kind: 'native-app', platform: 'ios' } };
+  assert.equal(shouldActivateNativeLive({ board: nativeBoard, selected: true, visible: true, interactive: false, mode: 'preview' }), false);
+  assert.equal(shouldActivateNativeLive({ board: nativeBoard, selected: true, visible: false, interactive: true, mode: 'preview' }), false);
+  assert.equal(shouldActivateNativeLive({ board: nativeBoard, selected: true, visible: true, interactive: true, mode: 'preview' }), true);
 });

@@ -44,6 +44,14 @@ test('[业务] canvas.schema.json：合法 nativeApps 校验通过且拒绝本�
   };
   const badIssues = await validate({ canvas: invalidCanvas }, { origin: 'repo' });
   assert.ok(badIssues.some(i => i.level === 'error'), 'canvas.nativeApps 应拦截本机 deviceId 字段');
+
+  const leadingHyphenCanvas = {
+    schema: SCHEMA_VERSION,
+    nativeApps: { ios: { bundleId: '-com.bad.flag' } },
+    scenes: [],
+  };
+  const hyphenIssues = await validate({ canvas: leadingHyphenCanvas }, { origin: 'repo' });
+  assert.ok(hyphenIssues.some(i => i.level === 'error'), 'canvas.nativeApps 应拦截前导连字符 bundleId');
 });
 
 test('[业务] profile.schema.json：合法 nativeApps（含 deviceId 与 launchArgs）校验通过且拦截非法值', async () => {
@@ -72,9 +80,17 @@ test('[业务] profile.schema.json：合法 nativeApps（含 deviceId 与 launch
   };
   const badIssues = validateDocument('profile', invalidProfile);
   assert.ok(badIssues.some(i => i.level === 'error'), 'profile.nativeApps 应拒绝包含换行符的 launchArgs');
+
+  const badHyphenProfile = {
+    schema: SCHEMA_VERSION,
+    id: 'demo-app',
+    nativeApps: { android: { appId: '-com.bad.app' } },
+  };
+  const hyphenProfileIssues = validateDocument('profile', badHyphenProfile);
+  assert.ok(hyphenProfileIssues.some(i => i.level === 'error'), 'profile.nativeApps 应拒绝前导连字符 appId');
 });
 
-test('[业务] resolveProjectNativeApp：严格遵循 L1 profile > L2 canvas > L3 scenes 三层优先级与兜底聚合', () => {
+test('[业务] resolveProjectNativeApp：严格遵循 L1 profile > L2 canvas > L3 scenes 三层优先级与原子组回退', () => {
   const canvasWithScenes = {
     nativeApps: {
       ios: { bundleId: 'com.team.ios', entryRoute: '/canvas-home' },
@@ -92,15 +108,16 @@ test('[业务] resolveProjectNativeApp：严格遵循 L1 profile > L2 canvas > L
   };
   const profile = {
     nativeApps: {
-      ios: { bundleId: 'com.local.ios', deviceId: 'SIM-001', launchArgs: ['-debug'] },
+      ios: { appId: 'com.local.ios.appid', deviceId: 'SIM-001', launchArgs: ['-debug'] },
     },
   };
 
+  // P1-4 原子组回退：L1 声明 appId 时整组采用 L1（不被 L2/L3 bundleId 反超）；L2 声明 entryRoute 时不被 L3 entryScheme 劫持
   const ios = resolveProjectNativeApp({ profile, canvas: canvasWithScenes, platform: 'ios' });
-  assert.equal(ios?.bundleId, 'com.local.ios');
+  assert.equal(ios?.appId, 'com.local.ios.appid');
+  assert.equal(ios?.bundleId, undefined);
   assert.equal(ios?.entryRoute, '/canvas-home');
-  assert.equal(ios?.entryScheme, 'myapp://detail/1');
-  assert.equal(ios?.schemePrefix, 'myapp://');
+  assert.equal(ios?.entryScheme, undefined);
   assert.equal(ios?.deviceId, 'SIM-001');
   assert.deepEqual(ios?.launchArgs, ['-debug']);
   assert.equal(ios?.sourceLayer, 'profile');

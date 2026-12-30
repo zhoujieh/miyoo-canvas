@@ -10,6 +10,7 @@ export const DEFAULT_FRAME_CONTEXT_LIFETIME = 20000;
 const MAX_FRAME_OVERRIDE_HEADER_BYTES = 512;
 const ALLOWED_FRAME_OVERRIDE_KEYS = new Set(['devicePreset', 'host', 'orientation', 'safeAreaMode', 'serviceId']);
 const ALLOWED_FRAME_HOSTS = new Set(['browser', 'app-ios', 'app-android', 'app-harmony', 'miniapp', 'pc']);
+const ALLOWED_PUBLIC_FRAME_HOSTS = new Set(['browser', 'miniapp', 'pc']);
 const ALLOWED_FRAME_ORIENTATIONS = new Set(['portrait', 'landscape']);
 const ALLOWED_FRAME_SAFE_AREA_MODES = new Set(['auto', 'inset', 'cover']);
 const DEVICE_PRESET_KEY_RE = /^[a-z0-9][a-z0-9-]{0,47}$/;
@@ -17,10 +18,12 @@ const KNOWN_DEVICE_PRESET_KEYS = new Set(Object.keys(devicePresets));
 
 /**
  * 严格白名单解析并校验 `X-Miyoo-Frame-Override` 请求头，拒收未知字段与非法枚举值。
+ * 公网评审模式进一步收窄 `host` 仅允许 `browser | miniapp | pc`。
  * @param {unknown} rawHeader
+ * @param {{ isPublicReview?: boolean }} [options]
  * @returns {{ ok: true, value: Record<string, string> | null } | { ok: false }}
  */
-export function parseFrameOverrideHeader(rawHeader) {
+export function parseFrameOverrideHeader(rawHeader, { isPublicReview = false } = {}) {
   if (rawHeader === undefined || rawHeader === null || rawHeader === '') {
     return { ok: true, value: null };
   }
@@ -35,6 +38,7 @@ export function parseFrameOverrideHeader(rawHeader) {
     return { ok: false };
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { ok: false };
+  const allowedHosts = isPublicReview ? ALLOWED_PUBLIC_FRAME_HOSTS : ALLOWED_FRAME_HOSTS;
   /** @type {Record<string, string>} */
   const out = {};
   for (const [key, val] of Object.entries(parsed)) {
@@ -47,7 +51,7 @@ export function parseFrameOverrideHeader(rawHeader) {
       if (!KNOWN_DEVICE_PRESET_KEYS.has(clean) && !DEVICE_PRESET_KEY_RE.test(clean)) return { ok: false };
       out.devicePreset = clean;
     } else if (key === 'host') {
-      if (!ALLOWED_FRAME_HOSTS.has(clean)) return { ok: false };
+      if (!allowedHosts.has(clean)) return { ok: false };
       out.host = clean;
     } else if (key === 'orientation') {
       if (!ALLOWED_FRAME_ORIENTATIONS.has(clean)) return { ok: false };
@@ -153,8 +157,9 @@ export function createFrameContexts({
   /**
    * @param {import('node:http').IncomingMessage} request
    * @param {string} canvasOrigin
+   * @param {{ isPublicReview?: boolean, allowedServiceIds?: Set<string> | null }} [options]
    */
-  function bind(request, canvasOrigin) {
+  function bind(request, canvasOrigin, options = {}) {
     if (request.method !== 'POST') return 405;
     const headers = request.headers;
     if (headers.origin !== canvasOrigin || headers['sec-fetch-site'] !== 'same-origin') return 403;
@@ -170,8 +175,17 @@ export function createFrameContexts({
     let boardId;
     const rawBoard = typeof headers['x-miyoo-board'] === 'string' ? headers['x-miyoo-board'] : '';
     try { boardId = decodeURIComponent(rawBoard); } catch { return 400; }
-    const parsedOverride = parseFrameOverrideHeader(headers['x-miyoo-frame-override']);
+    const isPublicReview = Boolean(options?.isPublicReview);
+    const parsedOverride = parseFrameOverrideHeader(headers['x-miyoo-frame-override'], { isPublicReview });
     if (!parsedOverride.ok) return 400;
+    if (
+      isPublicReview
+      && parsedOverride.value?.serviceId
+      && options?.allowedServiceIds instanceof Set
+      && !options.allowedServiceIds.has(parsedOverride.value.serviceId)
+    ) {
+      return 403;
+    }
     entry.bound = true;
     entry.resolve({ boardId: boardId || null, override: parsedOverride.value });
     return 204;

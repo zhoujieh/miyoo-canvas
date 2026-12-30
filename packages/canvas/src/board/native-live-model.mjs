@@ -119,10 +119,11 @@ export function shouldActivateNativeLive(/** @type {any} */ {
   board,
   selected = false,
   visible = true,
+  interactive = true,
   mode = 'preview',
   isPublicReview = false,
 } = {}) {
-  if (isPublicReview || !selected || !visible || mode !== 'preview') return false;
+  if (isPublicReview || !selected || !visible || !interactive || mode !== 'preview') return false;
   if (board?.source?.kind !== 'native-app') return false;
   if (board?.source?.liveAttach?.interactive === false) return false;
   return true;

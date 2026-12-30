@@ -251,7 +251,14 @@ export function buildCanvasApiResponse({
     const resolvedNativeApps = listProjectNativeApps({
       profile: data?.profileNativeApps ? { nativeApps: data.profileNativeApps } : null,
       canvas: data?.view ?? data?.canvas ?? null,
-    });
+    }).map((/** @type {any} */ app) => ({
+      platform: app.platform,
+      ...(app.bundleId ? { bundleId: app.bundleId } : {}),
+      ...(app.appId ? { appId: app.appId } : {}),
+      ...(app.entryRoute ? { entryRoute: app.entryRoute } : {}),
+      ...(app.entryScheme ? { entryScheme: app.entryScheme } : {}),
+      sourceLayer: app.sourceLayer,
+    }));
     runtimeInfo = {
       ...(baseSummary ?? { id: null, slug: meta.slug, services: [], previews: [], identities: [], mocks: [], policy: { liveBudget: {} } }),
       nativeApps: resolvedNativeApps,

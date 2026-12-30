@@ -99,31 +99,34 @@ export function resolveProjectNativeApp({ profile = null, canvas = null, platfor
     }
   }
 
-  const bundleId = nonEmptyTrimmedString(l1?.bundleId) || nonEmptyTrimmedString(l2?.bundleId) || l3BundleId;
-  const appId = nonEmptyTrimmedString(l1?.appId) || nonEmptyTrimmedString(l2?.appId) || l3AppId;
-  const entryScheme = nonEmptyTrimmedString(l2?.entryScheme) || l3EntryScheme;
-  const entryRoute = nonEmptyTrimmedString(l2?.entryRoute) || l3EntryRoute;
-  const schemePrefix = nonEmptyTrimmedString(l1?.schemePrefix)
-    || nonEmptyTrimmedString(l2?.schemePrefix)
-    || l3SchemePrefix
-    || (entryScheme ? deriveSchemePrefix(entryScheme) : '');
+  const l1BundleId = nonEmptyTrimmedString(l1?.bundleId);
+  const l1AppId = nonEmptyTrimmedString(l1?.appId);
+  const l1SchemePrefix = nonEmptyTrimmedString(l1?.schemePrefix);
+  const l2BundleId = nonEmptyTrimmedString(l2?.bundleId);
+  const l2AppId = nonEmptyTrimmedString(l2?.appId);
+  const l2SchemePrefix = nonEmptyTrimmedString(l2?.schemePrefix);
+  const l2EntryRoute = nonEmptyTrimmedString(l2?.entryRoute);
+  const l2EntryScheme = nonEmptyTrimmedString(l2?.entryScheme);
+
+  // 标识组（bundleId / appId）按原子组回退：高优先级层只要声明任一标识，就整组采用该层，不被低优先级层反超混拼
+  const hasL1Id = Boolean(l1BundleId || l1AppId);
+  const hasL2Id = Boolean(l2BundleId || l2AppId);
+  const bundleId = hasL1Id ? l1BundleId : (hasL2Id ? l2BundleId : l3BundleId);
+  const appId = hasL1Id ? l1AppId : (hasL2Id ? l2AppId : l3AppId);
+
+  // 启动入口组（entryRoute / entryScheme）按原子组回退：L2 只要声明任一入口，就不再混入 L3 画板的 scheme/route
+  const hasL2Entry = Boolean(l2EntryRoute || l2EntryScheme);
+  const entryRoute = hasL2Entry ? l2EntryRoute : l3EntryRoute;
+  const entryScheme = hasL2Entry ? l2EntryScheme : l3EntryScheme;
+
+  const schemePrefix = l1SchemePrefix
+    || l2SchemePrefix
+    || (hasL2Entry ? (l2EntryScheme ? deriveSchemePrefix(l2EntryScheme) : '') : (l3SchemePrefix || (entryScheme ? deriveSchemePrefix(entryScheme) : '')));
   const deviceId = nonEmptyTrimmedString(l1?.deviceId);
   const launchArgs = normalizeLaunchArgs(l1?.launchArgs);
 
-  const hasL1 = Boolean(
-    nonEmptyTrimmedString(l1?.bundleId)
-    || nonEmptyTrimmedString(l1?.appId)
-    || nonEmptyTrimmedString(l1?.schemePrefix)
-    || deviceId
-    || launchArgs.length > 0,
-  );
-  const hasL2 = Boolean(
-    nonEmptyTrimmedString(l2?.bundleId)
-    || nonEmptyTrimmedString(l2?.appId)
-    || nonEmptyTrimmedString(l2?.schemePrefix)
-    || nonEmptyTrimmedString(l2?.entryRoute)
-    || nonEmptyTrimmedString(l2?.entryScheme),
-  );
+  const hasL1 = Boolean(hasL1Id || l1SchemePrefix || deviceId || launchArgs.length > 0);
+  const hasL2 = Boolean(hasL2Id || l2SchemePrefix || hasL2Entry);
   const hasL3 = Boolean(l3BundleId || l3AppId || l3SchemePrefix || l3EntryRoute || l3EntryScheme);
 
   if (!hasL1 && !hasL2 && !hasL3) return null;

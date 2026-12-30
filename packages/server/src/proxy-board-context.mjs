@@ -170,7 +170,11 @@ export function resolveProxyBoardContext(data, service, preview, requestUrl, ref
     return preview ? previewId === preview.previewId : !previewId;
   });
   if (!candidates.length) {
-    return { isPc: false, safeArea: { ...ZERO_SAFE_AREA } };
+    return {
+      isPc: false,
+      safeArea: { ...ZERO_SAFE_AREA },
+      canBind: service.proxy !== false,
+    };
   }
 
   const containerQueryKeys = collectContainerQueryParams(service);
