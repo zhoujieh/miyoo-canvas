@@ -311,6 +311,7 @@
   --pane-dock-input-bg: color-mix(in srgb, var(--colors-surface) 92%, var(--colors-text) 8%);
   --workspace-shell-bg: var(--canvas-shell-bg, var(--colors-canvas));
   --workspace-stage-bg: color-mix(in srgb, var(--colors-surface) 68%, var(--colors-canvas) 32%);
+  --workspace-right-pane-bg: color-mix(in srgb, var(--canvas-bg, var(--workspace-stage-bg)) 96.5%, var(--colors-text) 3.5%);
   --workspace-card-border: color-mix(in srgb, var(--colors-text) 9%, transparent);
   --fill-hover: rgb(120 120 128 / 14%);
   --fill-selected: rgb(120 120 128 / 24%);
@@ -397,6 +398,8 @@
   --canvas-shell-bg: #F4F4F6;
   --canvas-bg: #FFFFFF;
   --canvas-dot: #DFDFE4;
+}
+:root:not([data-theme="dark"])[data-canvas-bg="pure"] {
   --workspace-right-pane-bg: color-mix(in srgb, var(--colors-canvas) 45%, var(--colors-surface) 55%);
 }
 :root[data-theme="dark"][data-canvas-bg="pure"] {
