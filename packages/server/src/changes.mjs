@@ -19,8 +19,10 @@ import { createChangesHttpHandler, createChangesHttpHelpers } from './changes-ht
 import { createChangesMcpHandlers } from './changes-mcp.mjs';
 import { attachCropRefToAnnotations } from './changes-prompt.mjs';
 import {
+  DEFAULT_ACKED_STALE_TIMEOUT_MS,
   DEFAULT_UNACKED_TIMEOUT_MS,
   reconcileAndUnlockChanges,
+  runForceDismissChangeItems,
   runMarkChangeItemsHandled,
 } from './changes-recovery.mjs';
 import {
@@ -105,6 +107,7 @@ export async function loadChangeSheet({
   hostAdapter = null,
   now = new Date().toISOString(),
   unackedTimeoutMs = DEFAULT_UNACKED_TIMEOUT_MS,
+  ackedStaleTimeoutMs = DEFAULT_ACKED_STALE_TIMEOUT_MS,
   presenceHub = null,
   directManager = defaultOrcaDirectManager,
 } = {}) {
@@ -112,7 +115,7 @@ export async function loadChangeSheet({
   let changesRes = await readOptionalDoc(changesFile);
   const reconciledRes = await reconcileAndUnlockChanges(
     { reject, reconcileInFlightDoc, retryAtomicChanges },
-    { changesRes, changesFile, projectId, serverInstanceId, now, unackedTimeoutMs, presenceHub, directManager },
+    { changesRes, changesFile, projectId, projectDir: projectReal, profileDir, serverInstanceId, now, unackedTimeoutMs, ackedStaleTimeoutMs, presenceHub, directManager },
   );
   changesRes = reconciledRes.changesRes;
   const autoUnlockedNotice = reconciledRes.autoUnlockedNotice;
@@ -397,11 +400,18 @@ export async function verifyChangeItems({
   };
 }
 
+const recoveryDeps = {
+  reject, assertNoForbiddenCanvasFields, assertSafeProjectDir, assertProjectMatches, readSafeProfile,
+  readOptionalDoc, retryAtomicChanges, saveChangesWithEtag, withLockedAnnotations, syncCommentResolutions,
+  syncDocumentWithAnnotations, readDeliveryReceipt, saveDeliveryReceipt, hydrateItemsForView, summarizeView,
+};
+
 export async function markChangeItemsHandled(/** @type {Record<string, any>} */ opts = {}) {
-  return runMarkChangeItemsHandled(
-    { reject, assertSafeProjectDir, retryAtomicChanges, readOptionalDoc, syncCommentResolutions, readDeliveryReceipt, saveDeliveryReceipt, hydrateItemsForView, summarizeView },
-    opts,
-  );
+  return runMarkChangeItemsHandled(recoveryDeps, opts);
+}
+
+export async function forceDismissChangeItems(/** @type {Record<string, any>} */ opts = {}) {
+  return runForceDismissChangeItems(recoveryDeps, opts);
 }
 
 /** @param {Record<string, any>} [opts] */
@@ -644,17 +654,7 @@ const { readChangesJsonBody, parseChangesIfMatch, assertBrowserWriteAuthorized }
 export { readChangesJsonBody, parseChangesIfMatch, assertBrowserWriteAuthorized };
 
 export const handleChangesRequest = createChangesHttpHandler({
-  ChangesError,
-  reject,
-  readChangesJsonBody,
-  parseChangesIfMatch,
-  assertBrowserWriteAuthorized,
-  loadChangeSheet,
-  mutateChangeSheetDrafts,
-  notifyChanges,
-  retryBatchDelivery,
-  supersedeUnconfirmedBatch,
-  recallChangeItems,
-  verifyChangeItems,
-  markChangeItemsHandled,
+  ChangesError, reject, readChangesJsonBody, parseChangesIfMatch, assertBrowserWriteAuthorized,
+  loadChangeSheet, mutateChangeSheetDrafts, notifyChanges, retryBatchDelivery,
+  supersedeUnconfirmedBatch, recallChangeItems, verifyChangeItems, markChangeItemsHandled, forceDismissChangeItems,
 });
