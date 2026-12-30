@@ -11,12 +11,9 @@ import {
   filterProjects,
   formatLastUsed,
   formatProjectPath,
-  getOrderedKanbanColumns,
   groupProjectsByStage,
   moveProjectInBoard,
-  normalizeColumnOrder,
   normalizeProjectStage,
-  reorderColumns,
 } from '../../src/workspace/project-list-model.mjs';
 import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 
@@ -87,11 +84,17 @@ const sampleProjects = [
   },
 ];
 
-test('PROJECT_KANBAN_COLUMNS 固定 4 列元数据且文案不含句末中文句号', () => {
+test('PROJECT_KANBAN_COLUMNS 固定 4 列排期口径且文案不含句末中文句号', () => {
   assert.deepEqual([...PROJECT_STAGES], ['todo', 'in-progress', 'in-review', 'done']);
   assert.deepEqual(PROJECT_KANBAN_COLUMNS.map(c => c.id), ['todo', 'in-progress', 'in-review', 'done']);
-  assert.deepEqual(PROJECT_KANBAN_COLUMNS.map(c => c.title), ['待开始', '进行中', '待验收', '已完成']);
+  assert.deepEqual(PROJECT_KANBAN_COLUMNS.map(c => c.title), ['计划中', '进行中', '验收中', '已完成']);
   assert.deepEqual(PROJECT_KANBAN_COLUMNS.map(c => c.variant), ['neutral', 'accent', 'warning', 'success']);
+  assert.deepEqual(PROJECT_KANBAN_COLUMNS.map(c => c.tooltip), [
+    '计划要做的项目与需求',
+    '正在推进中的项目与需求',
+    '正在验收确认的项目与需求',
+    '已完成交付的项目与需求',
+  ]);
   assert.deepEqual(PROJECT_SORT_OPTIONS.map(o => o.value), ['manual', 'lastUsed', 'boards', 'title']);
   for (const col of PROJECT_KANBAN_COLUMNS) {
     assert.doesNotMatch(col.tooltip, /。$/);
@@ -274,50 +277,40 @@ test('ProjectListPage 组件可正常加载并渲染初始状态，顶栏标题�
   assert.match(toolbarHtml, />4</);
 });
 
+test('ProjectCardBody 精简为画板数徽标、更多菜单、标题与最近使用，去掉运行态徽标与目录路径', async () => {
+  const { ProjectCardBody } = await loadBundledModule('src/workspace/project-kanban-parts.jsx', { shimReactDom: true });
+  const html = renderToStaticMarkup(React.createElement(ProjectCardBody, {
+    project: {
+      slug: 'demo-shop',
+      title: '微购商城',
+      projectDir: '/workspace/examples/demo-shop',
+      loaded: true,
+      boardCount: 4,
+      lastUsedAt: null,
+    },
+    stage: 'in-progress',
+    onOpen: () => {},
+    onMove: () => {},
+  }));
+  assert.match(html, /4 个画板/);
+  assert.match(html, /微购商城/);
+  assert.match(html, /暂无使用记录/);
+  assert.match(html, /aria-label="微购商城操作"/);
+  assert.doesNotMatch(html, /运行中/);
+  assert.doesNotMatch(html, /未运行/);
+  assert.doesNotMatch(html, /\/workspace\/examples\/demo-shop/);
+});
+
 test('resolveStableDropIndex 在卡片中点交界处应用滞回防抖', async () => {
   const { resolveStableDropIndex } = await loadBundledModule('src/workspace/use-project-kanban-drag.jsx', { shimReactDom: true });
   const midpoints = [100, 260, 420];
-  // 首次进入无滞回
   assert.equal(resolveStableDropIndex(95, midpoints, null), 0);
   assert.equal(resolveStableDropIndex(105, midpoints, null), 1);
-  // 已在第 0 槽位，轻微越过 100（<= 116）保持不动防抖动
   assert.equal(resolveStableDropIndex(112, midpoints, 0), 0);
-  // 明显越过 100（> 116）切换到第 1 槽位
   assert.equal(resolveStableDropIndex(118, midpoints, 0), 1);
-  // 已在第 1 槽位，轻微回退到 100 上方（>= 84）保持不动
   assert.equal(resolveStableDropIndex(88, midpoints, 1), 1);
-  // 明显回退（< 84）切回第 0 槽位
   assert.equal(resolveStableDropIndex(82, midpoints, 1), 0);
-  // 空列始终落第 0 槽位
   assert.equal(resolveStableDropIndex(300, [], null), 0);
-});
-
-test('normalizeColumnOrder / getOrderedKanbanColumns / reorderColumns 支持列序归一化与重排', () => {
-  assert.deepEqual(normalizeColumnOrder(null), ['todo', 'in-progress', 'in-review', 'done']);
-  assert.deepEqual(normalizeColumnOrder(['done', 'unknown', 'done', 'todo']), ['done', 'todo', 'in-progress', 'in-review']);
-  assert.deepEqual(
-    getOrderedKanbanColumns(['in-progress', 'done', 'todo', 'in-review']).map(col => col.id),
-    ['in-progress', 'done', 'todo', 'in-review'],
-  );
-  assert.deepEqual(
-    reorderColumns(['todo', 'in-progress', 'in-review', 'done'], { id: 'in-progress', toIndex: 0 }),
-    ['in-progress', 'todo', 'in-review', 'done'],
-  );
-  assert.deepEqual(
-    reorderColumns(['todo', 'in-progress', 'in-review', 'done'], { id: 'todo', toIndex: 99 }),
-    ['in-progress', 'in-review', 'done', 'todo'],
-  );
-});
-
-test('resolveStableColumnIndex 在列中点交界处应用滞回防抖', async () => {
-  const { resolveStableColumnIndex } = await loadBundledModule('src/workspace/use-project-column-drag.jsx', { shimReactDom: true });
-  const centers = [150, 450, 750, 1050];
-  assert.equal(resolveStableColumnIndex(100, centers, null), 0);
-  assert.equal(resolveStableColumnIndex(300, centers, null), 1);
-  assert.equal(resolveStableColumnIndex(165, centers, 0), 0);
-  assert.equal(resolveStableColumnIndex(175, centers, 0), 1);
-  assert.equal(resolveStableColumnIndex(135, centers, 1), 1);
-  assert.equal(resolveStableColumnIndex(125, centers, 1), 0);
 });
 
 test('[业务] #130Y：formatProjectPath 精简宿主目录前缀', () => {

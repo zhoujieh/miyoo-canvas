@@ -42,14 +42,6 @@
     height: 100%;
   }
 }
-.project-board-column-header {
-  cursor: grab;
-  user-select: none;
-}
-.project-board-column-header--grabbing {
-  cursor: grabbing;
-  user-select: none;
-}
 .project-board-card {
   background: var(--colors-surface);
   cursor: grab;
