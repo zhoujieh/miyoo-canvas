@@ -1,8 +1,9 @@
 // @ts-check
-import React from 'react';
-import { Drawer as RawDrawer, IconButton as RawIconButton, Tooltip as RawTooltip } from '../ui/controls';
+import React, { Suspense, lazy, useCallback, useState } from 'react';
+import { Drawer as RawDrawer, IconButton as RawIconButton, Text as RawText, Tooltip as RawTooltip } from '../ui/controls';
 import { Glyph as RawGlyph } from '../ui/icons';
 import { LiquidGlassDefs, PanelClose, PanelHeader as RawPanelHeader, PanelShell as RawPanelShell, ToolButton as RawToolButton } from '../ui';
+import { projectSlugFromLocation } from '../canvas/project-path.mjs';
 import { WorkspaceLeftNav } from './workspace-left-nav';
 import { WorkspaceRightPane } from './workspace-right-pane';
 import { StatusBar } from './status-bar';
@@ -11,8 +12,11 @@ import { LEFT_DEFAULT_WIDTH, LEFT_RAIL_WIDTH } from './workspace-layout-model.mj
 import { createRightPaneRegistry } from './workspace-registry.mjs';
 import { workspaceRightPanes } from './workspace-slots';
 
+const ProjectKanbanBoard = lazy(() => import('./project-list').then(m => ({ default: m.ProjectKanbanBoard })));
+
 const Drawer = /** @type {import('react').ComponentType<any>} */ (RawDrawer);
 const IconButton = /** @type {import('react').ComponentType<any>} */ (RawIconButton);
+const Text = /** @type {import('react').ComponentType<any>} */ (RawText);
 const Tooltip = /** @type {import('react').ComponentType<any>} */ (RawTooltip);
 const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
 const PanelHeader = /** @type {import('react').ComponentType<any>} */ (RawPanelHeader);
@@ -100,6 +104,17 @@ export function WorkspaceShell({
   overlaysFooter,
   children,
 }) {
+  const [projectBoardOpen, setProjectBoardOpen] = useState(false);
+  const [boardState, setBoardState] = useState({ mounted: false, refreshKey: 0 });
+  const openProjectBoard = useCallback(() => {
+    setBoardState(prev => ({ mounted: true, refreshKey: prev.refreshKey + 1 }));
+    setProjectBoardOpen(true);
+  }, []);
+  const handleProjectBoardOpenChange = useCallback((/** @type {boolean} */ nextOpen) => {
+    setProjectBoardOpen(Boolean(nextOpen));
+    if (nextOpen) setBoardState(prev => ({ mounted: true, refreshKey: prev.refreshKey + 1 }));
+  }, []);
+  const closeProjectBoard = useCallback(() => setProjectBoardOpen(false), []);
   const leftWidthCssVar = drawerLayout || layout.canvasFullscreen
     ? '0px'
     : (layout.leftEffectiveCollapsed
@@ -132,6 +147,8 @@ export function WorkspaceShell({
           onWidthChange={layout.setLeftWidth}
           onResetWidth={layout.resetLeftWidth}
           isPublicReview={isPublicReview}
+          projectBoardOpen={projectBoardOpen}
+          onOpenProjectBoard={openProjectBoard}
           onCreateScene={onCreateScene}
           onCreateCategory={onCreateCategory}
           paneMenuItems={addablePaneItems}
@@ -261,6 +278,29 @@ export function WorkspaceShell({
           show={canManageChanges && changeSheetOpen}
           {...changeSheetProps}
         />
+      )}
+      {!isPublicReview && (
+        <Drawer
+          isOpen={projectBoardOpen}
+          onOpenChange={handleProjectBoardOpenChange}
+          side="start"
+          width="min(94vw, 1360px)"
+          hasScrim
+          padding={0}
+          label="我的项目看板"
+          className="project-board-drawer"
+        >
+          {boardState.mounted ? (
+            <Suspense fallback={<div className="project-board-empty-screen"><Text role="status">正在读取…</Text></div>}>
+              <ProjectKanbanBoard
+                inDrawer
+                currentSlug={projectSlugFromLocation()}
+                onClose={closeProjectBoard}
+                refreshKey={boardState.refreshKey}
+              />
+            </Suspense>
+          ) : null}
+        </Drawer>
       )}
       {overlaysFooter}
       <LiquidGlassDefs />

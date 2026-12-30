@@ -275,6 +275,18 @@ test('ProjectListPage 组件可正常加载并渲染初始状态，顶栏标题�
   }));
   assert.match(toolbarHtml, /我的项目看板/);
   assert.match(toolbarHtml, />4</);
+  assert.match(toolbarHtml, /data-testid="workspace-theme-toggle"/);
+
+  const drawerToolbarHtml = renderToStaticMarkup(React.createElement(ProjectBoardToolbar, {
+    totalCount: 4,
+    filters: { query: '', status: 'all', sort: 'manual' },
+    onUpdateFilters: () => {},
+    inDrawer: true,
+    onClose: () => {},
+  }));
+  assert.match(drawerToolbarHtml, /我的项目看板/);
+  assert.match(drawerToolbarHtml, /aria-label="关闭项目看板"/);
+  assert.doesNotMatch(drawerToolbarHtml, /data-testid="workspace-theme-toggle"/);
 });
 
 test('ProjectCardBody 精简为标题、更多菜单与最近使用，去掉画板数徽标、运行态徽标与目录路径', async () => {

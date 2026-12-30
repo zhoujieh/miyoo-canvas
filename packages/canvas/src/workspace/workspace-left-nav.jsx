@@ -279,15 +279,32 @@ export function ProjectIconBadge({ title = '', projectIcon = null } = {}) {
 }
 
 /**
- * 左侧栏左上角项目图标锚点：本地可点回全部项目列表，公网评审保持静态不可点。
- * @param {{ title?: string, projectIcon?: any, collapsed?: boolean, isPublicReview?: boolean }} props
+ * 左侧栏左上角项目图标锚点：本地可点打开我的项目看板抽屉，公网评审保持静态不可点。
+ * @param {{ title?: string, projectIcon?: any, collapsed?: boolean, isPublicReview?: boolean, projectBoardOpen?: boolean, onOpenProjectBoard?: (() => void) | null }} props
  */
-function ProjectAnchor({ title = '', projectIcon = null, collapsed = false, isPublicReview = false }) {
+function ProjectAnchor({
+  title = '',
+  projectIcon = null,
+  collapsed = false,
+  isPublicReview = false,
+  projectBoardOpen = false,
+  onOpenProjectBoard = null,
+}) {
   const badge = <ProjectIconBadge title={title} projectIcon={projectIcon} />;
   if (isPublicReview) return <span className="workspace-left-project-anchor" title={title} aria-label={title}>{badge}</span>;
   return (
-    <Tooltip content="全部项目" placement={collapsed ? 'after' : 'below'} alignment="start" hasHoverIndication={false}>
-      <a href="/" className="workspace-left-project-anchor" data-testid="left-nav-project-home-link" aria-label="返回全部项目列表">{badge}</a>
+    <Tooltip content="我的项目看板" placement={collapsed ? 'after' : 'below'} alignment="start" hasHoverIndication={false}>
+      <button
+        type="button"
+        className="workspace-left-project-anchor"
+        data-testid="left-nav-project-home-link"
+        aria-label="打开我的项目看板"
+        aria-haspopup="dialog"
+        aria-expanded={projectBoardOpen}
+        onClick={onOpenProjectBoard ?? undefined}
+      >
+        {badge}
+      </button>
     </Tooltip>
   );
 }
@@ -307,6 +324,8 @@ export function WorkspaceLeftNav({
   onWidthChange,
   onResetWidth = null,
   isPublicReview = false,
+  projectBoardOpen = false,
+  onOpenProjectBoard = null,
   onCreateScene = null,
   onCreateCategory = null,
   paneMenuItems = [],
@@ -373,7 +392,14 @@ export function WorkspaceLeftNav({
       data-testid="left-nav-header"
     >
       <div className="workspace-left-project-slot">
-        <ProjectAnchor title={title} projectIcon={projectIcon} collapsed={collapsed} isPublicReview={isPublicReview} />
+        <ProjectAnchor
+          title={title}
+          projectIcon={projectIcon}
+          collapsed={collapsed}
+          isPublicReview={isPublicReview}
+          projectBoardOpen={projectBoardOpen}
+          onOpenProjectBoard={onOpenProjectBoard}
+        />
       </div>
       <span
         className="workspace-left-header-title"

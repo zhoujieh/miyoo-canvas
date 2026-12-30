@@ -78,10 +78,13 @@ html:not([data-input-modality="keyboard"]) :where(button, a, input, textarea, se
   flex: none;
   user-select: none;
 }
-a.workspace-left-project-anchor {
+:is(a, button).workspace-left-project-anchor {
   text-decoration: none;
   color: inherit;
   cursor: pointer;
+  border: 0;
+  background: transparent;
+  padding: 0;
 }
 .workspace-left-header-title {
   display: block;

@@ -11,6 +11,7 @@ import {
   Badge as RawBadge,
   Button as RawButton,
   Center,
+  IconButton as RawIconButton,
   Layout as RawLayout,
   LayoutContent as RawLayoutContent,
   LayoutHeader as RawLayoutHeader,
@@ -45,6 +46,7 @@ const AstryxTextInput = /** @type {import('react').ComponentType<any>} */ (RawAs
 const AstryxVStack = /** @type {import('react').ComponentType<any>} */ (RawAstryxVStack);
 const Badge = /** @type {import('react').ComponentType<any>} */ (RawBadge);
 const Button = /** @type {import('react').ComponentType<any>} */ (RawButton);
+const IconButton = /** @type {import('react').ComponentType<any>} */ (RawIconButton);
 const Layout = /** @type {import('react').ComponentType<any>} */ (RawLayout);
 const LayoutContent = /** @type {import('react').ComponentType<any>} */ (RawLayoutContent);
 const LayoutHeader = /** @type {import('react').ComponentType<any>} */ (RawLayoutHeader);
@@ -71,7 +73,7 @@ async function parseResponseJson(response) {
 }
 
 /** @param {any} props */
-export function ProjectBoardToolbar({ totalCount, filters, onUpdateFilters }) {
+export function ProjectBoardToolbar({ totalCount, filters, onUpdateFilters, inDrawer = false, onClose = null }) {
   return (
     <Toolbar
       label="项目看板操作"
@@ -100,8 +102,20 @@ export function ProjectBoardToolbar({ totalCount, filters, onUpdateFilters }) {
             <SegmentedControlItem value="loaded" label="运行中" />
           </SegmentedControl>
           <AstryxSelector label="排序方式" isLabelHidden width={132} value={filters.sort} onChange={(/** @type {string} */ sort) => onUpdateFilters({ sort })} options={PROJECT_SORT_OPTIONS} />
-          <AstryxDivider variant="strong" orientation="vertical" className="project-board-toolbar-divider" />
-          <ThemeToggle />
+          {inDrawer ? (
+            <IconButton
+              variant="ghost"
+              size="sm"
+              icon={<Glyph name="X" size={16} />}
+              label="关闭项目看板"
+              onClick={onClose ?? undefined}
+            />
+          ) : (
+            <>
+              <AstryxDivider variant="strong" orientation="vertical" className="project-board-toolbar-divider" />
+              <ThemeToggle />
+            </>
+          )}
         </AstryxHStack>
       }
     />
@@ -144,7 +158,11 @@ function renderBoardColumnCards({ groupedProjects, colId, drag, reduced, handler
   return <AstryxVStack gap={2}>{nodes}</AstryxVStack>;
 }
 
-export function ProjectListPage() {
+/**
+ * 项目看板主体（支持在画布左侧抽屉内 `inDrawer` 与独立 `/` 页面两种宿主模式复用）。
+ * @param {{ inDrawer?: boolean, currentSlug?: string | null, onClose?: (() => void) | null, refreshKey?: number }} [props]
+ */
+export function ProjectKanbanBoard({ inDrawer = false, currentSlug = null, onClose = null, refreshKey = 0 } = {}) {
   const reduced = Boolean(useReducedMotion());
   const [projects, setProjects] = useState(/** @type {any[] | null} */ (null));
   const [statusMsg, setStatusMsg] = useState({ fatal: '', persist: '' });
@@ -158,19 +176,26 @@ export function ProjectListPage() {
       .then(async response => {
         const payload = /** @type {any} */ (await parseResponseJson(response));
         if (!response.ok) throw new Error(payload.message || 'HTTP ' + response.status);
+        setStatusMsg(prev => (prev.fatal ? { ...prev, fatal: '' } : prev));
         setProjects(Array.isArray(payload.projects) ? payload.projects : []);
       })
       .catch(err => {
         if (err.name !== 'AbortError') setStatusMsg(prev => ({ ...prev, fatal: err.message || '无法读取项目列表' }));
       });
     return () => controller.abort();
-  }, []);
+  }, [refreshKey]);
 
   const search = typeof window !== 'undefined' ? window.location.search : '';
   const updateFilters = useCallback((/** @type {Partial<typeof filters>} */ patch) => setFilters(prev => ({ ...prev, ...patch })), []);
   const groupedProjects = useMemo(() => groupProjectsByStage(projects ?? [], filters), [projects, filters]);
   const filteredTotal = useMemo(() => PROJECT_KANBAN_COLUMNS.reduce((sum, col) => sum + (groupedProjects[col.id]?.length ?? 0), 0), [groupedProjects]);
-  const openProject = useCallback((/** @type {any} */ project) => { window.location.href = buildProjectUrl(project, search); }, [search]);
+  const openProject = useCallback((/** @type {any} */ project) => {
+    if (inDrawer && currentSlug && project?.slug === currentSlug) {
+      onClose?.();
+      return;
+    }
+    window.location.href = buildProjectUrl(project, search);
+  }, [currentSlug, inDrawer, onClose, search]);
 
   const persistMove = useCallback(async (/** @type {string} */ slug, /** @type {string} */ toStage, /** @type {number | undefined} */ toIndex) => {
     const prevProjects = projectsRef.current;
@@ -198,11 +223,16 @@ export function ProjectListPage() {
   const handleMenuMove = useCallback((/** @type {string} */ slug, /** @type {string} */ toStage) => { void persistMove(slug, toStage, undefined); }, [persistMove]);
   const cardDrag = useProjectKanbanDrag({ groupedProjects, projectsRef, reduced, onOpen: openProject, onPersistMove: persistMove });
 
+  const containerHeight = inDrawer ? '100%' : '100dvh';
   if (statusMsg.fatal) {
-    return <Center axis="both" minHeight="100dvh" padding={4}><StateView kind="project-list-failed" diagnostic={{ summary: statusMsg.fatal }} onReload={() => window.location.reload()} onBackToProjects={() => { window.location.href = '/'; }} /></Center>;
+    return (
+      <Center axis="both" minHeight={containerHeight} padding={4}>
+        <StateView kind="project-list-failed" diagnostic={{ summary: statusMsg.fatal }} onReload={() => window.location.reload()} onBackToProjects={() => { if (inDrawer && onClose) onClose(); else window.location.href = '/'; }} />
+      </Center>
+    );
   }
   if (projects === null) {
-    return <Center axis="both" minHeight="100dvh" padding={4}><AstryxText role="status">正在读取…</AstryxText></Center>;
+    return <Center axis="both" minHeight={containerHeight} padding={4}><AstryxText role="status">正在读取…</AstryxText></Center>;
   }
 
   const hasActiveFilter = filters.query.trim().length > 0 || filters.status !== 'all';
@@ -212,11 +242,11 @@ export function ProjectListPage() {
   const cardTransition = reduced ? { duration: 0.06 } : CARD_LIFT_SPRING;
 
   return (
-    <LayoutGroup id="project-kanban">
-      <Section height="100dvh">
+    <LayoutGroup id={inDrawer ? 'project-kanban-drawer' : 'project-kanban'}>
+      <Section height={containerHeight} className="project-board-surface">
         <Layout
           height="fill"
-          header={<LayoutHeader hasDivider padding={4}><ProjectBoardToolbar totalCount={projects.length} filters={filters} onUpdateFilters={updateFilters} /></LayoutHeader>}
+          header={<LayoutHeader hasDivider padding={4}><ProjectBoardToolbar totalCount={projects.length} filters={filters} onUpdateFilters={updateFilters} inDrawer={inDrawer} onClose={onClose} /></LayoutHeader>}
           content={
             <LayoutContent role="main" padding={0}>
               {statusMsg.persist && <div className="project-board-error" role="alert"><AstryxText type="supporting" color="secondary">{statusMsg.persist}</AstryxText></div>}
@@ -266,4 +296,8 @@ export function ProjectListPage() {
       </Section>
     </LayoutGroup>
   );
+}
+
+export function ProjectListPage() {
+  return <ProjectKanbanBoard />;
 }

@@ -567,7 +567,7 @@ test('左侧栏项目图标：展开态与 48px 窄条态均渲染真实图片�
     collapsed: false,
   }));
   assert.match(expandedWithUrl, /data-testid="left-nav-header"/);
-  assert.match(expandedWithUrl, /<a[^>]*href="\/"[^>]*class="workspace-left-project-anchor"[^>]*data-testid="left-nav-project-home-link"/);
+  assert.match(expandedWithUrl, /<button[^>]*type="button"[^>]*class="workspace-left-project-anchor"[^>]*data-testid="left-nav-project-home-link"[^>]*aria-label="打开我的项目看板"[^>]*aria-haspopup="dialog"[^>]*aria-expanded="false"/);
   assert.match(expandedWithUrl, /class="workspace-left-project-anchor"/);
   assert.match(expandedWithUrl, /data-testid="left-nav-project-icon"/);
   assert.match(expandedWithUrl, /src="https:\/\/example\.com\/logo\.png"/);
@@ -582,7 +582,7 @@ test('左侧栏项目图标：展开态与 48px 窄条态均渲染真实图片�
     collapsed: true,
   }));
   assert.match(railWithAsset, /class="workspace-left-header"[^>]*data-collapsed="true"/);
-  assert.match(railWithAsset, /<a[^>]*href="\/"[^>]*class="workspace-left-project-anchor"[^>]*data-testid="left-nav-project-home-link"/);
+  assert.match(railWithAsset, /<button[^>]*type="button"[^>]*class="workspace-left-project-anchor"[^>]*data-testid="left-nav-project-home-link"[^>]*aria-label="打开我的项目看板"[^>]*aria-haspopup="dialog"[^>]*aria-expanded="false"/);
   assert.match(railWithAsset, /class="workspace-left-project-anchor"/);
   assert.match(railWithAsset, /data-testid="left-nav-project-icon"/);
   assert.doesNotMatch(railWithAsset, /workspace-left-header--rail/);
