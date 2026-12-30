@@ -64,6 +64,22 @@
         }
       }
     },
+    "nativeApps": {
+      "type": "object",
+      "description": "项目级原生 App 共享运行配置（按平台声明，严禁写入本机 deviceId 或私有凭证）。",
+      "additionalProperties": false,
+      "properties": {
+        "ios": {
+          "$ref": "#/$defs/canvasNativeApp"
+        },
+        "android": {
+          "$ref": "#/$defs/canvasNativeApp"
+        },
+        "harmony": {
+          "$ref": "#/$defs/canvasNativeApp"
+        }
+      }
+    },
     "identities": {
       "type": "array",
       "items": {
@@ -725,6 +741,39 @@
           }
         }
       ]
+    },
+    "canvasNativeApp": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "bundleId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "appId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "schemePrefix": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "entryRoute": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "format": "miyoo-native-route"
+        },
+        "entryScheme": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024,
+          "format": "miyoo-native-scheme"
+        }
+      }
     },
     "capsuleSafeArea": {
       "type": "object",

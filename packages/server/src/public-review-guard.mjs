@@ -1,6 +1,7 @@
 // @ts-check
 import { createHash } from 'node:crypto';
 import { stripPublicAnchorFields } from '@miyoo/schema/element-anchor';
+import { listProjectNativeApps } from '@miyoo/schema/surface-model';
 import { summarizeIdentities } from './identities.mjs';
 import { isValidSlug } from './project-location.mjs';
 import {
@@ -247,8 +248,13 @@ export function buildCanvasApiResponse({
       ...voiceCapabilityField,
     };
   } else {
+    const resolvedNativeApps = listProjectNativeApps({
+      profile: data?.profileNativeApps ? { nativeApps: data.profileNativeApps } : null,
+      canvas: data?.view ?? data?.canvas ?? null,
+    });
     runtimeInfo = {
       ...(baseSummary ?? { id: null, slug: meta.slug, services: [], previews: [], identities: [], mocks: [], policy: { liveBudget: {} } }),
+      nativeApps: resolvedNativeApps,
       oversizedServices,
       serverMode,
       capabilities,
@@ -260,8 +266,9 @@ export function buildCanvasApiResponse({
   }
 
   if (!isPublicReview) {
+    const { profileNativeApps: _omitProfileNativeApps, ...publicSafeLocalData } = data ?? {};
     return {
-      ...data,
+      ...publicSafeLocalData,
       slug: meta.slug,
       title: meta.title,
       runtime: runtimeInfo,

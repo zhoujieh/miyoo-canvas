@@ -61,6 +61,9 @@ export function NativeLiveContainer(/** @type {any} */ {
   isPublicReview = false,
   selectedNodeId = null,
   onSelectSurfaceNode = null,
+  stageScale = 1,
+  nativeTarget = null,
+  actionRef = null,
 }) {
   const cachedEntry = sharedFrameCache.get(board.id);
   const [liveFrameUrl, setLiveFrameUrl] = useState(cachedEntry?.objectUrl ?? null);
@@ -91,6 +94,9 @@ export function NativeLiveContainer(/** @type {any} */ {
   const forceReloadNextRef = useRef(false);
   const pendingLaunchRef = useRef(/** @type {any} */ (null));
   const prevAttachPhaseRef = useRef(attachPhase);
+  const nativeTargetRef = useRef(nativeTarget);
+  nativeTargetRef.current = nativeTarget;
+  const nativeTargetKey = nativeTarget ? JSON.stringify(nativeTarget) : '';
 
   const liveActive = shouldActivateNativeLive({ board, selected, visible, mode, isPublicReview });
   const liveReady = liveActive && attachPhase === 'live' && hasLiveCanvasFrame;
@@ -362,6 +368,7 @@ export function NativeLiveContainer(/** @type {any} */ {
       {
         action: 'attach',
         boardId: board.id,
+        ...(nativeTargetRef.current ? { nativeTarget: nativeTargetRef.current } : {}),
         ...(forceReload ? { forceReload: true } : {}),
         ...(pendingLaunch?.overrideRoute ? { overrideRoute: pendingLaunch.overrideRoute } : {}),
         ...(pendingLaunch?.overrideScheme ? { overrideScheme: pendingLaunch.overrideScheme } : {}),
@@ -411,7 +418,7 @@ export function NativeLiveContainer(/** @type {any} */ {
         void disposeQuietly(postNativeLive({ action: 'detach', boardId: board.id }, { keepalive: true }));
       }
     };
-  }, [liveActive, board.id, flushPendingText, markBurst, paintJpegBytes, retryNonce]);
+  }, [liveActive, board.id, nativeTargetKey, flushPendingText, markBurst, paintJpegBytes, retryNonce]);
 
   // 切到 V / C 时同步实时屏幕控件树
   useEffect(() => {
@@ -427,6 +434,27 @@ export function NativeLiveContainer(/** @type {any} */ {
       }));
     return () => { cancelled = true; };
   }, [inspectActive, board.id]);
+
+  useEffect(() => {
+    if (!actionRef) return undefined;
+    actionRef.current = {
+      reload: () => {
+        forceReloadNextRef.current = true;
+        setRetryNonce((/** @type {any} */ n) => n + 1);
+      },
+      sendKey: (/** @type {string} */ key) => {
+        if (!liveReady || !key) return;
+        sendInput({ kind: 'key', key });
+      },
+      sendSwipeBack: () => {
+        if (!liveReady) return;
+        sendInput({ kind: 'swipe', x1: 0.02, y1: 0.5, x2: 0.72, y2: 0.5, durationMs: 220 });
+      },
+    };
+    return () => {
+      if (actionRef) actionRef.current = null;
+    };
+  }, [actionRef, liveReady, sendInput]);
 
   // 原生非被动 wheel 监听：在激活的原生容器内滚动直接驱动 App 滑动
   useEffect(() => {
@@ -444,6 +472,7 @@ export function NativeLiveContainer(/** @type {any} */ {
         deltaY: event.deltaY,
         rectWidth: rect.width,
         rectHeight: rect.height,
+        stageScale,
       });
       if (!swipe) return;
       wheelPendingRef.current = true;
@@ -452,7 +481,7 @@ export function NativeLiveContainer(/** @type {any} */ {
     };
     el.addEventListener('wheel', handleWheel, { passive: false });
     return () => el.removeEventListener('wheel', handleWheel);
-  }, [liveReady, sendInput]);
+  }, [liveReady, sendInput, stageScale]);
 
   const handlePointerDown = useCallback((/** @type {any} */ event) => {
     if (!liveReady || event.button !== 0) return;
@@ -477,14 +506,18 @@ export function NativeLiveContainer(/** @type {any} */ {
     const start = pointerRef.current;
     pointerRef.current = null;
     if (!liveReady || !start || start.pointerId !== event.pointerId) return;
-    const gesture = classifyPointerGesture(start, {
-      clientX: event.clientX,
-      clientY: event.clientY,
-      timestamp: Date.now(),
-    });
+    const gesture = classifyPointerGesture(
+      start,
+      {
+        clientX: event.clientX,
+        clientY: event.clientY,
+        timestamp: Date.now(),
+      },
+      { stageScale },
+    );
     if (gesture) sendInput(gesture);
     inputRef.current?.focus({ preventScroll: true });
-  }, [liveReady, sendInput]);
+  }, [liveReady, sendInput, stageScale]);
 
   const handleKeyDown = useCallback((/** @type {any} */ event) => {
     if (!liveReady || composingRef.current) return;

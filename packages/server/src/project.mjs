@@ -282,6 +282,7 @@ export async function loadProject(projectDir, profileDir, replacement, host, pre
     annotations: annotations ?? null,
     view,
     devices: profile?.devices ?? {},
+    profileNativeApps: runtimeOptions.isPublicReview ? null : (profile?.nativeApps ?? null),
     diagnostics,
     scope,
     etags: publicEtags,

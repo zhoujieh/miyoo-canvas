@@ -113,9 +113,11 @@ export async function serveScript(request, response, pathname, service, boardCon
     if (localScript) {
       headers['cross-origin-resource-policy'] = 'same-origin';
       const pageViewportFit = boardContext.frames.peekViewportFit?.(nonce, service.proxyOrigin) ?? 'auto';
-      const id = await boardContext.frames.take(nonce, service.proxyOrigin, response);
+      const taken = typeof boardContext.frames.takeWithMeta === 'function'
+        ? await boardContext.frames.takeWithMeta(nonce, service.proxyOrigin, response)
+        : { boardId: await boardContext.frames.take(nonce, service.proxyOrigin, response), override: null };
       if (response.destroyed) return;
-      const bound = confirmedFrame(service, boardContext, id);
+      const bound = confirmedFrame(service, boardContext, taken?.boardId ?? null, taken?.override ?? null);
       if (!bound) return response.writeHead(200, headers).end(deferredTools);
       const isFullscreen = isAppFullscreenActive(bound.container, bound.context);
       const externalMode = bound.isPc
@@ -438,9 +440,10 @@ export function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) 
  * @param {any} service
  * @param {any} boardContext
  * @param {string | null | undefined} id
+ * @param {Record<string, string> | null} [override]
  */
-export function confirmedFrame(service, boardContext, id) {
-  const frame = id && boardContext.resolveFrame(id);
+export function confirmedFrame(service, boardContext, id, override = null) {
+  const frame = id && boardContext.resolveFrame(id, override);
   if (!id || frame?.boardId !== id) return null;
   const container = containerPayload(service, frame.context, frame.isPc, frame.device);
   const serviceSafeAreaMode = normalizeSafeAreaMode(service.safeAreaMode);
@@ -468,9 +471,11 @@ export function confirmedFrame(service, boardContext, id) {
  * @param {any} body
  */
 export async function finishFrame(response, service, boardContext, nonce, body) {
-  const pending = boardContext.frames.take(nonce, service.proxyOrigin, response);
+  const pending = typeof boardContext.frames.takeWithMeta === 'function'
+    ? boardContext.frames.takeWithMeta(nonce, service.proxyOrigin, response)
+    : boardContext.frames.take(nonce, service.proxyOrigin, response).then((/** @type {any} */ boardId) => ({ boardId, override: null }));
   response.write(body.prefix);
-  const id = await pending;
+  const taken = await pending;
   if (response.destroyed) return;
-  response.end(body.finish(confirmedFrame(service, boardContext, id)));
+  response.end(body.finish(confirmedFrame(service, boardContext, taken?.boardId ?? null, taken?.override ?? null)));
 }

@@ -73,6 +73,9 @@ const [Canvas, LayoutPanel, Text, EmptyCanvasChatLanding, EmptySceneAgentBanner,
 const GlobalSettingsMenu = /** @type {import('react').ComponentType<any>} */ (
   lazy(() => import('./workspace/global-settings-menu').then(m => ({ default: m.GlobalSettingsMenu })))
 );
+const MultiDeviceRunnerOverlay = /** @type {import('react').ComponentType<any>} */ (
+  lazy(() => import('./runner/runner-overlay').then(m => ({ default: m.MultiDeviceRunnerOverlay })))
+);
 
 function storage() { try { return window.localStorage; } catch { return undefined; } }
 function sessionStorageSafe() { try { return window.sessionStorage; } catch { return undefined; } }
@@ -98,14 +101,18 @@ function Workspace({
   const [connectResume] = useState(() => consumeConnectProxyResume(sessionStorageSafe(), data.scope));
   const { browserStatus, clearBrowserStatus, showTransientStatus } = useWorkspaceTransientStatus();
 
+  const [runnerOpen, setRunnerOpen] = useState(false);
+  const openRunner = useCallback(() => setRunnerOpen(true), []);
+  const closeRunner = useCallback(() => setRunnerOpen(false), []);
+
   const extensions = useWorkspaceExtensions({
     rightPanes, leftTopSlots, newMenu, capabilities, isPublicReview, data,
     storage: storage(), sessionStorage: sessionStorageSafe(),
     requirementBoardEventKey, componentLibraryEventKey, componentLibraryRecommendation,
-    showTransientStatus, projectTitle: title, workspaceStore, commandBus,
+    showTransientStatus, projectTitle: title, workspaceStore, commandBus, onOpenRunner: openRunner,
   });
   const { rightPaneRegistry, addablePaneItems } = extensions;
-  const canvasActive = true;
+  const canvasActive = !runnerOpen;
   const bridges = useBoardBridges({ isPublicReview });
   useEffect(() => {
     const off = bridges.onBackBoundary(() => showTransientStatus(BACK_BOUNDARY_NOTICE));
@@ -405,6 +412,18 @@ function Workspace({
       overlaysFooter={<>
         <ShortcutGuide open={helpOpen} setOpen={setHelpOpen} capabilities={capabilities} />
         <ServiceLoginOverlay login={serviceLogin} />
+        {runnerOpen && (
+          <Suspense fallback={null}>
+            <MultiDeviceRunnerOverlay
+              open={runnerOpen}
+              data={data}
+              model={model}
+              previews={previews}
+              isPublicReview={isPublicReview}
+              onClose={closeRunner}
+            />
+          </Suspense>
+        )}
         {reviewerEntryOpen && <PublicReviewerEntryDialog isOpen profile={review.authorProfile} defaultName={review.defaultAuthorName}
           onChangeName={review.changeAuthorName} onSelectPreset={review.selectAuthorPreset}
           onUploadFile={review.uploadAuthorAvatar} onResetAvatar={review.resetAuthorAvatar}

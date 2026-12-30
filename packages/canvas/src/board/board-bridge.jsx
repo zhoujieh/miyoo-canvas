@@ -40,11 +40,14 @@ export function LiveFrame(/** @type {any} */ {
   board, source, url, layerId, isTop = true, stackEnabled = false, hasStackParent = false,
   interactive, mode, bridges, hidden, onStatus, onStackEvent, deviceSafeArea,
   effectiveSafeAreaMode = 'cover', declaredSafeAreaMode = 'auto',
+  frameOverride = null, skipFrameContext = false,
 }) {
   const ref = useRef(/** @type {any} */ (null));
   const theme = useRef(board.theme);
   const controller = useRef(/** @type {any} */ (null));
   const stackEventRef = useRef(onStackEvent);
+  const frameOverrideRef = useRef(frameOverride);
+  frameOverrideRef.current = frameOverride;
   const [frameInstance, setFrameInstance] = useState(/** @type {any} */ (null));
   stackEventRef.current = onStackEvent;
   const pages = /** @type {any} */ (useContext(PageRecovery));
@@ -78,6 +81,8 @@ export function LiveFrame(/** @type {any} */ {
       },
       {
         expectAppContainer,
+        frameOverride: () => frameOverrideRef.current,
+        skipFrameContext,
         onAuthRequired: () => emitBoardAuthRequired(bridges, board.id),
         onAnchorPoints: (/** @type {any} */ pts, /** @type {any} */ route) => bridges.recordAnchorPoints?.(board.id, pts, route),
         onOpenNative: (/** @type {any} */ payload) => bridges.emitOpenNative?.(board.id, payload),
@@ -92,7 +97,7 @@ export function LiveFrame(/** @type {any} */ {
       controller.current = null;
       setFrameInstance(null);
     };
-  }, [board.id, bridges, expectAppContainer, frameUrl, source.bridgeOrigin, source.disabledBridgeOrigin, source.themeVia, onStatus]);
+  }, [board.id, bridges, expectAppContainer, frameUrl, skipFrameContext, source.bridgeOrigin, source.disabledBridgeOrigin, source.themeVia, onStatus]);
 
   useLayoutEffect(() => {
     if (!frameInstance) return undefined;
@@ -123,7 +128,8 @@ export function LiveFrame(/** @type {any} */ {
     let prior;
     function measure() {
       const rect = node.getBoundingClientRect();
-      const { bounds } = measureViewport(node.closest('.canvas-plane'));
+      const hostPlane = node.closest('.canvas-plane') ?? node.closest('.runner-stage') ?? node;
+      const { bounds } = measureViewport(hostPlane);
       const metrics = {
         x: rect.left, y: rect.top, sx: rect.width / node.clientWidth, sy: rect.height / node.clientHeight,
         dpr: window.devicePixelRatio || 1,

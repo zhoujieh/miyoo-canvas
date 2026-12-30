@@ -7,6 +7,7 @@ declare global {
     __MIYOO_SAFE_AREA__?: Readonly<{ top: number; right: number; bottom: number; left: number }>;
     navigation?: {
       canGoBack?: boolean;
+      canGoForward?: boolean;
       currentEntry?: { index?: number };
       addEventListener?: (type: string, listener: (event: any) => void, options?: any) => void;
     };

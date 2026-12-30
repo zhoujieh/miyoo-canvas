@@ -1,0 +1,338 @@
+// @ts-check
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
+import { disposeQuietly } from '@miyoo/schema/errors';
+import {
+  Button as RawButton,
+  OverlayPortal as RawOverlayPortal,
+  Text as RawText,
+  canvasTheme,
+} from '../ui/controls';
+import { Glyph as RawGlyph } from '../ui/icons';
+import { MOTION_DURATION, MOTION_EASE, motion, useReducedMotion } from '../ui/motion';
+import {
+  PageRecovery,
+  subscribeAllBridgeInspections,
+  useBoardBridges,
+  useBridgeUpdates,
+} from '../board/board-bridge';
+import { DeviceFrame } from '../board/device-frame';
+import { NativeLiveContainer } from '../board/native-live-container';
+import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
+import {
+  NATIVE_PLATFORM_LABELS,
+  RUNNER_VIRTUAL_BOARD_ID,
+  buildRunnerBoardAndSource,
+  buildRunnerFrameOverride,
+  classifyRunnerSwitch,
+  computeStageScale,
+  discoverRunnerCapabilities,
+  resolveInitialRunnerState,
+} from './runner-model.mjs';
+import { RunnerTopbar } from './runner-topbar';
+
+const OverlayPortal = /** @type {import('react').ComponentType<any>} */ (RawOverlayPortal);
+const Button = /** @type {import('react').ComponentType<any>} */ (RawButton);
+const Text = /** @type {import('react').ComponentType<any>} */ (RawText);
+const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
+
+const STAGE_PADDING_PX = 40;
+
+/** @param {any} props */
+function NativeSimulatorEmptyGuide({ platform, simStatus, loadingStatus, onRefreshStatus, onSwitchToWeb, hasWebFallback }) {
+  const label = NATIVE_PLATFORM_LABELS[/** @type {keyof typeof NATIVE_PLATFORM_LABELS} */ (platform)] || platform;
+  const platformStatus = simStatus?.[platform] ?? null;
+  const devices = Array.isArray(platformStatus?.devices) ? platformStatus.devices : [];
+  const availableText = devices.length > 0
+    ? `已检测到 ${devices.length} 台本机 ${label} 模拟器（如 ${devices[0]?.name || devices[0]?.id}）`
+    : (platform === 'harmony'
+      ? '鸿蒙端侧预览需在项目配置 nativeApps.harmony 与 DevEco Previewer'
+      : `暂未检测到可用的本机 ${label} 模拟器或应用标识`);
+
+  return (
+    <div className="runner-empty-guide" data-testid="runner-native-empty">
+      <div className="runner-empty-icon">
+        <Glyph name="Smartphone" size={28} />
+      </div>
+      <Text as="h3" className="runner-empty-title">{`${label} 端暂未配置应用标识`}</Text>
+      <Text className="runner-empty-desc">{availableText}</Text>
+      <Text className="runner-empty-hint">{`可在 canvas.json 或 profile.json 的 nativeApps.${platform} 中配置 bundleId / appId`}</Text>
+      <div className="runner-empty-actions">
+        <Button size="sm" variant="secondary" onClick={onRefreshStatus} isDisabled={loadingStatus}>
+          {loadingStatus ? '正在检测…' : '重新检测模拟器'}
+        </Button>
+        {hasWebFallback && (
+          <Button size="sm" variant="primary" onClick={onSwitchToWeb}>
+            切到 H5 预览
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** @param {any} props */
+function RunnerStageContent({
+  state, isPublicReview, hasNativeConfig, board, source, nativeTarget, nativeActionRef,
+  simStatus, loadingSimStatus, onRefreshSimStatus, capabilities, onSwitchToWeb,
+  runnerPagesRef, runnerBridges, frameOverride, frameReloadKey, adaptive, shellW, shellH, stageScale,
+}) {
+  if (state.mode === 'native' && !isPublicReview) {
+    if (!hasNativeConfig || !board) {
+      return (
+        <NativeSimulatorEmptyGuide
+          platform={state.nativePlatform}
+          simStatus={simStatus}
+          loadingStatus={loadingSimStatus}
+          onRefreshStatus={onRefreshSimStatus}
+          hasWebFallback={capabilities.hasWeb || capabilities.hasMiniapp}
+          onSwitchToWeb={onSwitchToWeb}
+        />
+      );
+    }
+    return (
+      <div className="runner-scale-wrapper" style={{ width: Math.round(shellW * stageScale), height: Math.round(shellH * stageScale) }}>
+        <div className="runner-scale-inner" style={{ width: shellW, height: shellH, transform: stageScale < 1 ? `scale(${stageScale})` : undefined }}>
+          <div className="device-screen" data-device={board.device.kind} data-board-theme={board.theme} data-surface-kind="native-app" style={{ width: shellW, height: shellH }}>
+            <NativeLiveContainer
+              key={`${board.id}:${state.nativePlatform}`}
+              board={board}
+              selected
+              visible
+              interactive
+              mode="preview"
+              isPublicReview={false}
+              stageScale={stageScale}
+              nativeTarget={nativeTarget}
+              actionRef={nativeActionRef}
+            />
+          </div>
+        </div>
+      </div>
+    );
+  }
+  if (!board || !source) {
+    return (
+      <div className="runner-empty-guide" data-testid="runner-web-empty">
+        <div className="runner-empty-icon"><Glyph name="MonitorSmartphone" size={28} /></div>
+        <Text as="h3" className="runner-empty-title">当前端暂无可预览内容</Text>
+        <Text className="runner-empty-desc">请先绑定本地开发服务或添加对应画板后再体验</Text>
+      </div>
+    );
+  }
+  return (
+    <PageRecovery.Provider value={/** @type {any} */ (runnerPagesRef.current)}>
+      <div
+        className={adaptive ? 'runner-scale-wrapper runner-scale-wrapper--adaptive' : 'runner-scale-wrapper'}
+        style={adaptive ? undefined : { width: Math.round(shellW * stageScale), height: Math.round(shellH * stageScale) }}
+      >
+        <div
+          className={adaptive ? 'runner-scale-inner runner-scale-inner--adaptive' : 'runner-scale-inner'}
+          style={adaptive ? undefined : { width: shellW, height: shellH, transform: stageScale < 1 ? `scale(${stageScale})` : undefined }}
+        >
+          <DeviceFrame
+            board={board}
+            source={source}
+            display="live"
+            interactive
+            mode="preview"
+            bridges={runnerBridges}
+            isPublicReview={isPublicReview}
+            selected
+            visible
+            frameOverride={frameOverride}
+            skipFrameContext={isPublicReview}
+            disableSnapshots
+            frameReloadKey={frameReloadKey}
+          />
+        </div>
+      </div>
+    </PageRecovery.Provider>
+  );
+}
+
+/** @param {import('react').RefObject<HTMLDivElement | null>} stageRef */
+function useRunnerStageSize(stageRef) {
+  const [stageSize, setStageSize] = useState({ w: 1280, h: 800 });
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el || typeof ResizeObserver !== 'function') return undefined;
+    const update = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setStageSize(prev => (Math.abs(prev.w - rect.width) < 1 && Math.abs(prev.h - rect.height) < 1 ? prev : { w: rect.width, h: rect.height }));
+      }
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [stageRef]);
+  return stageSize;
+}
+
+/**
+ * 多端体验独立全屏双引擎容器（经 OverlayPortal 挂载，物理隔离主画布桥接与状态）。
+ * @param {{ open: boolean, data: any, model: any, previews?: any, isPublicReview?: boolean, onClose: () => void }} props
+ */
+export function MultiDeviceRunnerOverlay({ open, data, model, previews = null, isPublicReview = false, onClose }) {
+  if (!open) return null;
+  return <MultiDeviceRunnerSession data={data} model={model} previews={previews} isPublicReview={isPublicReview} onClose={onClose} />;
+}
+
+/** @param {any} props */
+function MultiDeviceRunnerSession({ data, model, previews, isPublicReview, onClose }) {
+  const reducedMotion = Boolean(useReducedMotion());
+  const capabilities = useMemo(() => discoverRunnerCapabilities({ data, model, isPublicReview }), [data, model, isPublicReview]);
+  const [state, setState] = useState(() => ({ ...resolveInitialRunnerState({ capabilities, isPublicReview }), reloadSeq: 0 }));
+  const [simStatus, setSimStatus] = useState(/** @type {any} */ (null));
+  const [loadingSimStatus, setLoadingSimStatus] = useState(false);
+
+  const stageRef = useRef(/** @type {HTMLDivElement | null} */ (null));
+  const nativeActionRef = useRef(/** @type {any} */ (null));
+  const runnerPagesRef = useRef(new Map());
+  const stageSize = useRunnerStageSize(stageRef);
+  const runnerBridges = useBoardBridges({ isPublicReview });
+  useBridgeUpdates(runnerBridges);
+
+  const fetchSimulatorStatus = useCallback(() => {
+    if (isPublicReview) return;
+    setLoadingSimStatus(true);
+    void disposeQuietly(
+      fetch(projectUrl('/api/native-simulators/status'), { headers: withPageTokenHeaders() })
+        .then(res => (res.ok ? res.json() : null))
+        .then(payload => { if (payload?.ok) setSimStatus(payload.platforms ?? payload); })
+        .finally(() => setLoadingSimStatus(false)),
+    );
+  }, [isPublicReview]);
+
+  useEffect(() => {
+    if (!isPublicReview && state.mode === 'native' && !simStatus) fetchSimulatorStatus();
+  }, [isPublicReview, state.mode, simStatus, fetchSimulatorStatus]);
+
+  useEffect(() => {
+    const onKeyDown = (/** @type {KeyboardEvent} */ event) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) {
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    const unsubBridge = subscribeAllBridgeInspections(runnerBridges, (/** @type {any} */ _b, /** @type {any} */ _f, /** @type {any} */ msg) => {
+      if (msg?.type === BRIDGE_PAGE_TYPES.SHORTCUT && msg?.key === 'escape') onClose();
+    });
+    return () => { window.removeEventListener('keydown', onKeyDown, true); unsubBridge?.(); };
+  }, [onClose, runnerBridges]);
+
+  const { board, source, nativeTarget, appConfig, entry, adaptive } = useMemo(
+    () => buildRunnerBoardAndSource({ state, capabilities, data, previews, stageSize }),
+    [state, capabilities, data, previews, stageSize],
+  );
+  const currentService = entry?.serviceId ? (capabilities.serviceMap.get(entry.serviceId) ?? null) : null;
+  const frameOverride = useMemo(
+    () => (isPublicReview ? null : buildRunnerFrameOverride({
+      mode: state.mode, h5Preset: state.h5Preset, tabletPreset: state.tabletPreset,
+      orientation: state.orientation, serviceId: entry?.serviceId ?? null,
+    })),
+    [isPublicReview, state.mode, state.h5Preset, state.tabletPreset, state.orientation, entry?.serviceId],
+  );
+
+  const applyStateUpdate = useCallback((/** @type {(prev: any) => any} */ updater) => {
+    setState(prev => {
+      const next = updater(prev);
+      const poolOf = (/** @type {string} */ m) => (m === 'miniapp'
+        ? (capabilities.miniappEntries.length > 0 ? capabilities.miniappEntries : capabilities.webEntries)
+        : (capabilities.webEntries.length > 0 ? capabilities.webEntries : capabilities.miniappEntries));
+      const pEntry = poolOf(prev.mode).find((/** @type {any} */ e) => e.id === prev.entryId) ?? poolOf(prev.mode)[0] ?? null;
+      const nEntry = poolOf(next.mode).find((/** @type {any} */ e) => e.id === next.entryId) ?? poolOf(next.mode)[0] ?? null;
+      const pSvc = pEntry?.serviceId ? capabilities.serviceMap.get(pEntry.serviceId) : null;
+      const nSvc = nEntry?.serviceId ? capabilities.serviceMap.get(nEntry.serviceId) : null;
+      const kind = classifyRunnerSwitch(
+        { mode: prev.mode, entryId: pEntry?.id, serviceId: pEntry?.serviceId ?? null, serviceContainerKind: pSvc?.container?.kind ?? null },
+        { mode: next.mode, entryId: nEntry?.id, serviceId: nEntry?.serviceId ?? null, serviceContainerKind: nSvc?.container?.kind ?? null },
+      );
+      if (kind === 'reload') {
+        runnerPagesRef.current.clear();
+        return { ...next, reloadSeq: (prev.reloadSeq ?? 0) + 1 };
+      }
+      return next;
+    });
+  }, [capabilities]);
+
+  const shellW = board?.device?.w ?? 393;
+  const shellH = board?.device?.h ?? 852;
+  const stageScale = computeStageScale({
+    availW: Math.max(240, stageSize.w - (adaptive ? 0 : STAGE_PADDING_PX)),
+    availH: Math.max(240, stageSize.h - (adaptive ? 0 : STAGE_PADDING_PX)),
+    shellW, shellH, adaptive,
+  });
+  const activeFrame = runnerBridges.get(RUNNER_VIRTUAL_BOARD_ID);
+  const stackState = runnerBridges.getStack(RUNNER_VIRTUAL_BOARD_ID);
+  const hasNativeConfig = Boolean(appConfig && (appConfig.bundleId || appConfig.appId || appConfig.entryScheme || appConfig.entryRoute));
+  const hostTag = state.mode === 'pc' ? 'pc' : (state.mode === 'miniapp' ? 'miniapp' : (currentService?.container?.kind === 'app' ? 'app' : 'browser'));
+
+  return (
+    <OverlayPortal theme={canvasTheme}>
+      <motion.div
+        className="runner-overlay"
+        data-testid="multi-device-runner-overlay"
+        data-runner-mode={state.mode}
+        role="dialog"
+        aria-modal="true"
+        aria-label="多端体验"
+        initial={reducedMotion ? { opacity: 1 } : { y: 10 }}
+        animate={{ y: 0, opacity: 1 }}
+        transition={reducedMotion ? { duration: MOTION_DURATION.reduced } : { duration: MOTION_DURATION.base, ease: MOTION_EASE.out }}
+      >
+        <RunnerTopbar
+          state={state}
+          capabilities={capabilities}
+          isPublicReview={isPublicReview}
+          canGoBack={Boolean(activeFrame?.canGoBack || (stackState && stackState.depth > 1))}
+          canGoForward={Boolean(activeFrame?.canGoForward)}
+          stageScale={stageScale}
+          onBack={() => runnerBridges.back(RUNNER_VIRTUAL_BOARD_ID)}
+          onForward={() => runnerBridges.forward(RUNNER_VIRTUAL_BOARD_ID)}
+          onReload={() => { const f = runnerBridges.get(RUNNER_VIRTUAL_BOARD_ID); if (f) f.reload(); else setState(p => ({ ...p, reloadSeq: (p.reloadSeq ?? 0) + 1 })); }}
+          onHome={() => { runnerPagesRef.current.clear(); runnerBridges.clearStack(RUNNER_VIRTUAL_BOARD_ID); setState(p => ({ ...p, reloadSeq: (p.reloadSeq ?? 0) + 1 })); }}
+          onNativeBack={() => nativeActionRef.current?.sendSwipeBack?.()}
+          onNativeHome={() => nativeActionRef.current?.sendKey?.('Home')}
+          onNativeReload={() => nativeActionRef.current?.reload?.()}
+          onChangeMode={(/** @type {string} */ m) => applyStateUpdate(p => ({ ...p, mode: m }))}
+          onChangeNativePlatform={(/** @type {string} */ pf) => applyStateUpdate(p => ({ ...p, nativePlatform: pf }))}
+          onChangeEntry={(/** @type {string} */ id) => applyStateUpdate(p => ({ ...p, entryId: id }))}
+          onChangeH5Preset={(/** @type {string} */ h5Preset) => applyStateUpdate(p => ({ ...p, h5Preset }))}
+          onChangeTabletPreset={(/** @type {string} */ tabletPreset) => applyStateUpdate(p => ({ ...p, tabletPreset }))}
+          onToggleOrientation={() => applyStateUpdate(p => ({ ...p, orientation: p.orientation === 'landscape' ? 'portrait' : 'landscape' }))}
+          onChangePcViewport={(/** @type {string} */ pcViewport) => applyStateUpdate(p => ({ ...p, pcViewport }))}
+          onClose={onClose}
+        />
+        <div ref={stageRef} className={adaptive ? 'runner-stage runner-stage--adaptive' : 'runner-stage'} data-testid="runner-stage">
+          <RunnerStageContent
+            state={state}
+            isPublicReview={isPublicReview}
+            hasNativeConfig={hasNativeConfig}
+            board={board}
+            source={source}
+            nativeTarget={nativeTarget}
+            nativeActionRef={nativeActionRef}
+            simStatus={simStatus}
+            loadingSimStatus={loadingSimStatus}
+            onRefreshSimStatus={fetchSimulatorStatus}
+            capabilities={capabilities}
+            onSwitchToWeb={() => applyStateUpdate(p => ({ ...p, mode: capabilities.hasMiniapp ? 'miniapp' : 'h5' }))}
+            runnerPagesRef={runnerPagesRef}
+            runnerBridges={runnerBridges}
+            frameOverride={frameOverride}
+            frameReloadKey={`${state.reloadSeq ?? 0}:${hostTag}:${entry?.id ?? ''}`}
+            adaptive={adaptive}
+            shellW={shellW}
+            shellH={shellH}
+            stageScale={stageScale}
+          />
+        </div>
+      </motion.div>
+    </OverlayPortal>
+  );
+}

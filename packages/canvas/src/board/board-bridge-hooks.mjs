@@ -162,6 +162,11 @@ export function useBoardBridges(/** @type {any} */ { isPublicReview = false } = 
         if (frame?.ready) { void disposeQuietly(frame.request(BRIDGE_COMMANDS.NAVIGATE, { action: 'back' })); return true; }
         return false;
       },
+      forward(/** @type {any} */ id) {
+        const frame = frames.get(id);
+        if (frame?.ready) { void disposeQuietly(frame.request(BRIDGE_COMMANDS.NAVIGATE, { action: 'forward' })); return true; }
+        return false;
+      },
       selectTab(/** @type {any} */ id, /** @type {any} */ item, /** @type {any} */ source) {
         const prev = stacks.get(id);
         if (!prev) return;

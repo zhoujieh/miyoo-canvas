@@ -107,6 +107,7 @@ export function connect(/** @type {any} */ iframe, /** @type {any} */ source, /*
   let loadingNonce, hasLoader = false;
   let space = false;
   let canGoBack = false;
+  let canGoForward = false;
   /** @type {any} */
   let state;
   /** @type {any} */
@@ -152,6 +153,7 @@ export function connect(/** @type {any} */ iframe, /** @type {any} */ source, /*
     state = undefined;
     contentRevision = 0;
     canGoBack = false;
+    canGoForward = false;
     appliedTheme = undefined;
     appliedSafeAreaSig = '';
     detectedViewportFit = null;
@@ -261,13 +263,19 @@ export function connect(/** @type {any} */ iframe, /** @type {any} */ source, /*
         loadingNonce = data.nonce;
         hasLoader = true;
       }
+      if (options?.skipFrameContext) return;
+      const rawOverride = typeof options?.frameOverride === 'function' ? options.frameOverride() : options?.frameOverride;
+      const frameHeaders = {
+        'X-Miyoo-Frame': data.nonce,
+        'X-Miyoo-Origin': event.origin,
+        'X-Miyoo-Board': !nested && source.bridgeOrigin ? encodeURIComponent(boardId) : '',
+        ...(!nested && source.bridgeOrigin && rawOverride && typeof rawOverride === 'object'
+          ? { 'X-Miyoo-Frame-Override': JSON.stringify(rawOverride) }
+          : {}),
+      };
       void disposeQuietly(fetch(projectUrl('/api/frame-context'), {
         method: 'POST',
-        headers: {
-          'X-Miyoo-Frame': data.nonce,
-          'X-Miyoo-Origin': event.origin,
-          'X-Miyoo-Board': !nested && source.bridgeOrigin ? encodeURIComponent(boardId) : '',
-        },
+        headers: frameHeaders,
       })); // 宿主关闭或请求中断时，代理按文档独立超时放行。
       return;
     }
@@ -406,8 +414,10 @@ export function connect(/** @type {any} */ iframe, /** @type {any} */ source, /*
       attachContextMenuExpandableElement(contextEvent, data.element);
       iframe.closest('[data-board-surface]')?.dispatchEvent(contextEvent);
     } else if (data.type === BRIDGE_PAGE_TYPES.NAVIGATION_STATE && typeof data.canGoBack === 'boolean') {
-      if (canGoBack !== data.canGoBack) {
+      const nextForward = typeof data.canGoForward === 'boolean' ? data.canGoForward : canGoForward;
+      if (canGoBack !== data.canGoBack || canGoForward !== nextForward) {
         canGoBack = data.canGoBack;
+        canGoForward = nextForward;
         changed();
       }
     } else if (data.type === BRIDGE_PAGE_TYPES.PUSH_PAGE && typeof data.url === 'string' && data.url) {
@@ -446,6 +456,7 @@ export function connect(/** @type {any} */ iframe, /** @type {any} */ source, /*
     get resumedRoute() { return state && resume?.route; },
     returnToEntry() { if (resume) fallback(); },
     get canGoBack() { return canGoBack; },
+    get canGoForward() { return canGoForward; },
     get documentKey() { return state ? binding.token : undefined; },
     get shellState() { return shellSnapshot; },
     get viewportFit() { return state?.viewportFit ?? detectedViewportFit; },
