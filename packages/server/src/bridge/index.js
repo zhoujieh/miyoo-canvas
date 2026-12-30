@@ -17,8 +17,117 @@ import { createStylesModule } from './styles.js';
 /**
  * @param {import('./bridge-env.d.ts').BridgeEnv} env
  * @param {import('./bridge-env.d.ts').BridgeState} state
+ * @param {any} hooks
  */
-function createBridgeKernel(env, state) {
+function createLazyEditTools(env, state, hooks) {
+  const { find, getSelection, getAnchors, getNestedFrames, nestedPost } = hooks;
+  /** @type {ReturnType<typeof createStylesModule> | null} */
+  let stylesInst = null;
+  /** @type {ReturnType<typeof createMeasureModule> | null} */
+  let measureInst = null;
+
+  const peekStyles = () => stylesInst;
+  const peekMeasure = () => measureInst;
+  const getStyles = () => {
+    stylesInst ??= createStylesModule(env, {
+      find,
+      describe: (/** @type {any} */ el, /** @type {any} */ sel, /** @type {any} */ includeTokens) =>
+        getSelection()?.describe(el, sel, includeTokens) ?? null,
+      renderOverlay: () => getSelection()?.renderOverlay(),
+      getNestedFrames,
+      nestedPost,
+    });
+    return stylesInst;
+  };
+  const getMeasure = () => {
+    measureInst ??= createMeasureModule(env, state, {
+      find,
+      visible: (/** @type {any} */ el) => getAnchors()?.visible(el) ?? false,
+    });
+    return measureInst;
+  };
+  const renderMeasurement = () => {
+    if ((state.canvasTool === 'edit' || state.locatingElement) && state.editTarget) {
+      getMeasure().renderMeasurement();
+    } else {
+      measureInst?.renderMeasurement();
+    }
+  };
+  return { peekStyles, peekMeasure, getStyles, getMeasure, renderMeasurement };
+}
+
+/**
+ * @param {import('./bridge-env.d.ts').BridgeEnv} env
+ * @param {import('./bridge-env.d.ts').BridgeState} state
+ * @param {any} hooks
+ */
+function wireAnchorAndSelectionModules(env, state, hooks) {
+  const {
+    signal, find, updatePage, scheduleAnchors, getNestedFrames, nestedPost,
+    getNested, getNavigation, container, lazyTools,
+  } = hooks;
+  /** @type {ReturnType<typeof createAnchorsModule> | null} */
+  let anchors = null;
+
+  const anchorReplay = createAnchorReplayModule(env, state, {
+    signal,
+    find,
+    visible: (/** @type {any} */ el) => anchors?.visible(el) ?? false,
+    point: (/** @type {any} */ el, /** @type {any} */ anchor) => anchors?.point(el, anchor) ?? null,
+    isUnsafeReplayTarget: (/** @type {any} */ el) => anchors?.isUnsafeReplayTarget(el) ?? false,
+    scheduleAnchors,
+    presentationOf: (/** @type {string} */ url) => container.presentationOf(url),
+    classifyStackNavigation: (/** @type {any} */ rawHref, /** @type {any} */ targetAttr, /** @type {any} */ options) =>
+      getNavigation()?.classifyStackNavigation(rawHref, targetAttr, options),
+    updatePage,
+    getNestedFrames,
+    nestedRequest: (/** @type {any} */ record, /** @type {string} */ cmd, /** @type {any} */ payload) =>
+      getNested()?.nestedRequest(record, cmd, payload),
+  });
+
+  anchors = createAnchorsModule(env, state, {
+    signal,
+    find,
+    getNestedFrames,
+    nestedDocument: (/** @type {any} */ record) => getNested()?.nestedDocument(record) ?? null,
+    nestedNotes: (/** @type {any} */ record) => getNested()?.nestedNotes(record) ?? [],
+    nestedPoint: (/** @type {any} */ record, /** @type {any} */ pt) => getNested()?.nestedPoint(record, pt) ?? null,
+    nestedPost,
+    pushTrailStep: (/** @type {any} */ step) => anchorReplay.pushTrailStep(step),
+    recordRouteTransition: (/** @type {any} */ prev, /** @type {any} */ next, /** @type {any} */ meta) =>
+      anchorReplay.recordRouteTransition(prev, next, meta),
+    resolveByFingerprint: (/** @type {any} */ anchor, /** @type {any} */ opts) => anchorReplay.resolveByFingerprint(anchor, opts),
+    restoreAnchorV2: (/** @type {any} */ payload) => anchorReplay.restoreAnchorV2(payload),
+    scheduleAsyncCropCapture: (/** @type {any} */ el, /** @type {any} */ cb) => anchorReplay.scheduleAsyncCropCapture(el, cb),
+  });
+
+  const selection = createSelectionModule(env, state, {
+    signal,
+    clearSharedOutlines: () => lazyTools.peekStyles()?.clearSharedOutlines(),
+    renderMeasurement: lazyTools.renderMeasurement,
+    onEnterEditMode: () => { lazyTools.getStyles(); lazyTools.getMeasure(); },
+    buildElementAnchorV2: (/** @type {any} */ el, /** @type {number} */ x, /** @type {number} */ y, /** @type {any} */ opts) =>
+      anchors?.buildElementAnchorV2(el, x, y, opts),
+    context: (/** @type {any} */ el, /** @type {number} */ x, /** @type {number} */ y, /** @type {any} */ opts) =>
+      anchors?.context(el, x, y, opts),
+    findMatchingLinkAnchor: (/** @type {any} */ target) => anchors?.findMatchingLinkAnchor(target) ?? null,
+    scheduleAnchors,
+    buildExpandableElementInfo: (/** @type {any} */ node, /** @type {any} */ sel, /** @type {any} */ computed) =>
+      getNavigation()?.buildExpandableElementInfo(node, sel, computed) ?? null,
+    resolveExpandableTarget: (/** @type {any} */ rawTarget, /** @type {any} */ opts) =>
+      getNavigation()?.resolveExpandableTarget(rawTarget, opts) ?? null,
+    getNestedFrames,
+    nestedPost,
+  });
+
+  return { anchorReplay, anchors, selection };
+}
+
+/**
+ * @param {import('./bridge-env.d.ts').BridgeEnv} env
+ * @param {import('./bridge-env.d.ts').BridgeState} state
+ */
+export function createBridgeKernel(env, state) {
   /** @type {ReturnType<typeof createMessagingModule> | null} */
   let messaging = null;
   /** @type {ReturnType<typeof createSelectionModule> | null} */
@@ -53,91 +162,43 @@ function createBridgeKernel(env, state) {
    */
   const nestedPost = (record, cmd, payload, id) => nested?.nestedPost(record, cmd, payload, id);
 
+  const lazyTools = createLazyEditTools(env, state, {
+    find, getSelection: () => selection, getAnchors: () => anchors, getNestedFrames, nestedPost,
+  });
+  const { peekStyles, peekMeasure, getStyles, getMeasure, renderMeasurement } = lazyTools;
+
   const container = createContainerModule(env, state, {
     signal,
     applyNavigationSafeAreaUpdate: (/** @type {any} */ data) => navigation?.applyNavigationSafeAreaUpdate(data),
-    classifyStackNavigation: (/** @type {any} */ rawHref, /** @type {any} */ targetAttr, /** @type {any} */ options) => navigation?.classifyStackNavigation(rawHref, targetAttr, options),
+    classifyStackNavigation: (/** @type {any} */ rawHref, /** @type {any} */ targetAttr, /** @type {any} */ options) =>
+      navigation?.classifyStackNavigation(rawHref, targetAttr, options),
     performLayerBack: (/** @type {any} */ args) => navigation?.performLayerBack(args),
     markSnapshotDirty: (/** @type {string} */ reason) => snapshot?.markSnapshotDirty(reason),
     syncNestedSafeArea: () => nested?.syncNestedSafeArea(),
   });
 
-  const styles = createStylesModule(env, {
-    find,
-    describe: (/** @type {any} */ el, /** @type {any} */ sel, /** @type {any} */ includeTokens) => selection?.describe(el, sel, includeTokens) ?? null,
-    renderOverlay: () => selection?.renderOverlay(),
-    getNestedFrames,
-    nestedPost,
-  });
-
-  const measure = createMeasureModule(env, state, {
-    find,
-    visible: (/** @type {any} */ el) => anchors?.visible(el) ?? false,
-  });
-
-  snapshot = createSnapshotModule(env, state, {
-    signal,
-    waitForSafeArea: () => container.waitForSafeArea(),
-  });
+  snapshot = createSnapshotModule(env, state, { signal, waitForSafeArea: () => container.waitForSafeArea() });
 
   nested = createNestedModule(env, state, {
-    signal,
-    find,
-    selectorOf,
+    signal, find, selectorOf,
     pointerEnabled: () => Boolean(selection?.pointerEnabled()),
     clearCommentPointer: () => selection?.clearCommentPointer(),
-    commentPointer: (/** @type {number} */ x, /** @type {number} */ y, /** @type {any} */ owner) => selection?.commentPointer(x, y, owner),
-    renderMeasurement: () => measure.renderMeasurement(),
+    commentPointer: (/** @type {number} */ x, /** @type {number} */ y, /** @type {any} */ owner) =>
+      selection?.commentPointer(x, y, owner),
+    renderMeasurement,
     scheduleAnchors,
   });
 
-  const anchorReplay = createAnchorReplayModule(env, state, {
-    signal,
-    find,
-    visible: (/** @type {any} */ el) => anchors?.visible(el) ?? false,
-    point: (/** @type {any} */ el, /** @type {any} */ anchor) => anchors?.point(el, anchor) ?? null,
-    isUnsafeReplayTarget: (/** @type {any} */ el) => anchors?.isUnsafeReplayTarget(el) ?? false,
-    scheduleAnchors,
-    presentationOf: (/** @type {string} */ url) => container.presentationOf(url),
-    classifyStackNavigation: (/** @type {any} */ rawHref, /** @type {any} */ targetAttr, /** @type {any} */ options) => navigation?.classifyStackNavigation(rawHref, targetAttr, options),
-    updatePage,
-    getNestedFrames,
-    nestedRequest: (/** @type {any} */ record, /** @type {string} */ cmd, /** @type {any} */ payload) => nested?.nestedRequest(record, cmd, payload),
+  const wired = wireAnchorAndSelectionModules(env, state, {
+    signal, find, updatePage, scheduleAnchors, getNestedFrames, nestedPost,
+    getNested: () => nested, getNavigation: () => navigation, container, lazyTools,
   });
-
-  anchors = createAnchorsModule(env, state, {
-    signal,
-    find,
-    getNestedFrames,
-    nestedDocument: (/** @type {any} */ record) => nested?.nestedDocument(record) ?? null,
-    nestedNotes: (/** @type {any} */ record) => nested?.nestedNotes(record) ?? [],
-    nestedPoint: (/** @type {any} */ record, /** @type {any} */ pt) => nested?.nestedPoint(record, pt) ?? null,
-    nestedPost,
-    pushTrailStep: (/** @type {any} */ step) => anchorReplay.pushTrailStep(step),
-    recordRouteTransition: (/** @type {any} */ prev, /** @type {any} */ next, /** @type {any} */ meta) => anchorReplay.recordRouteTransition(prev, next, meta),
-    resolveByFingerprint: (/** @type {any} */ anchor, /** @type {any} */ opts) => anchorReplay.resolveByFingerprint(anchor, opts),
-    restoreAnchorV2: (/** @type {any} */ payload) => anchorReplay.restoreAnchorV2(payload),
-    scheduleAsyncCropCapture: (/** @type {any} */ el, /** @type {any} */ cb) => anchorReplay.scheduleAsyncCropCapture(el, cb),
-  });
-
-  selection = createSelectionModule(env, state, {
-    signal,
-    clearSharedOutlines: () => styles.clearSharedOutlines(),
-    renderMeasurement: () => measure.renderMeasurement(),
-    buildElementAnchorV2: (/** @type {any} */ el, /** @type {number} */ x, /** @type {number} */ y, /** @type {any} */ opts) => anchors?.buildElementAnchorV2(el, x, y, opts),
-    context: (/** @type {any} */ el, /** @type {number} */ x, /** @type {number} */ y, /** @type {any} */ opts) => anchors?.context(el, x, y, opts),
-    findMatchingLinkAnchor: (/** @type {any} */ target) => anchors?.findMatchingLinkAnchor(target) ?? null,
-    scheduleAnchors,
-    buildExpandableElementInfo: (/** @type {any} */ node, /** @type {any} */ sel, /** @type {any} */ computed) => navigation?.buildExpandableElementInfo(node, sel, computed) ?? null,
-    resolveExpandableTarget: (/** @type {any} */ rawTarget, /** @type {any} */ opts) => navigation?.resolveExpandableTarget(rawTarget, opts) ?? null,
-    getNestedFrames,
-    nestedPost,
-  });
+  const { anchorReplay } = wired;
+  anchors = wired.anchors;
+  selection = wired.selection;
 
   navigation = createNavigationModule(env, state, {
-    signal,
-    find,
-    selectorOf,
+    signal, find, selectorOf,
     presentationOf: (/** @type {string} */ url) => container.presentationOf(url),
     updatePage,
     onScroll: () => container.notifyScrollActivity(),
@@ -146,91 +207,76 @@ function createBridgeKernel(env, state) {
   const loginMonitor = createLoginMonitor(env, state);
 
   messaging = createMessagingModule(env, state, {
-    container,
-    styles,
-    measure,
-    snapshot,
-    nested,
-    anchorReplay,
-    anchors,
-    selection,
-    navigation,
-    loginMonitor,
+    container, getStyles, peekStyles, getMeasure, peekMeasure,
+    snapshot, nested, anchorReplay, anchors, selection, navigation, loginMonitor,
   });
 
   return {
-    env,
-    state,
-    container,
-    styles,
-    measure,
-    snapshot,
-    nested,
-    anchorReplay,
-    anchors,
-    selection,
-    navigation,
-    loginMonitor,
-    messaging,
+    env, state, container, getStyles, peekStyles, getMeasure, peekMeasure,
+    snapshot, nested, anchorReplay, anchors, selection, navigation, loginMonitor, messaging,
   };
 }
 
-/** @param {HTMLScriptElement | null} [entry] */
-function installBridge(entry) {
-  'use strict';
-  // 同源子页的设计脚本可异步到达，解析期只登记回调。模块入口传回原标签及其来源信息。
-  const script = /** @type {HTMLScriptElement | null} */ (
-    entry ?? document.currentScript ?? (typeof miyooDeferredEntry === 'undefined' ? null : miyooDeferredEntry)
-  );
-  if (script?.hasAttribute?.('async') && document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => installBridge(script), { once: true });
-    return;
-  }
-  // 强制 Trusted Types 时，子页只使用代理随 HTML 发出的静态桥，不向空白子页动态写入脚本 URL。
-  const bridgeURL = script?.dataset.miyooTrustedTypes === 'true' ? null : script?.src?.split('?')[0];
-  function parentBridgeOrigin() {
-    try {
-      const root = window.parent.document.documentElement;
-      if (window.parent.origin === window.origin && window.origin !== 'null' &&
-          (root.hasAttribute('data-miyoo-loader') || root.hasAttribute('data-miyoo-bridge'))) return window.origin;
-    } catch { /* 跨源父页不能作为同源设计桥。 */ }
-    return null;
-  }
-  installPhishingHint(document, script?.dataset?.miyooPhishingMode);
-  const canvasOrigin = parentBridgeOrigin() ?? script?.dataset.miyooCanvasOrigin;
-  if (!canvasOrigin || window.parent === window || document.documentElement.hasAttribute('data-miyoo-bridge')) return;
-  document.documentElement.setAttribute('data-miyoo-bridge', '');
+function parentBridgeOrigin() {
+  try {
+    const root = window.parent.document.documentElement;
+    if (
+      window.parent.origin === window.origin
+      && window.origin !== 'null'
+      && (root.hasAttribute('data-miyoo-loader') || root.hasAttribute('data-miyoo-bridge'))
+    ) {
+      return window.origin;
+    }
+  } catch { /* 跨源父页不能作为同源设计桥 */ }
+  return null;
+}
 
+/**
+ * @param {string} search
+ * @param {string} name
+ * @param {string} value
+ */
+function appendRawParam(search, name, value) {
+  const pair = encodeURIComponent(name) + '=' + encodeURIComponent(value);
+  return search ? search + '&' + pair : '?' + pair;
+}
+
+/** @param {string} part */
+function paramName(part) {
+  const key = part.split('=', 1)[0];
+  try { return decodeURIComponent(key.replace(/\+/g, ' ')); } catch { return key; }
+}
+
+function stripInitialBoardParam() {
   const boardParam = '__miyoo_board';
-  // 仅按第一个 ? 分割地址。后续 ? 属于值，不能当作分隔符，也不重新序列化原始查询串。
-  /**
-   * @param {string} search
-   * @param {string} name
-   * @param {string} value
-   */
-  function appendRawParam(search, name, value) {
-    const pair = encodeURIComponent(name) + '=' + encodeURIComponent(value);
-    return search ? search + '&' + pair : '?' + pair;
-  }
-  /** @param {string} part */
-  function paramName(part) {
-    const key = part.split('=', 1)[0];
-    try { return decodeURIComponent(key.replace(/\+/g, ' ')); } catch { return key; }
-  }
   const searchParts = location.search ? location.search.slice(1).split('&') : [];
   const businessParts = searchParts.filter(part => paramName(part) !== boardParam);
   if (businessParts.length !== searchParts.length) {
     const cleanSearch = businessParts.length ? '?' + businessParts.join('&') : '';
     try {
       history.replaceState(history.state, '', location.pathname + cleanSearch + location.hash);
-    } catch { /* 沙箱可能禁止改写地址。 */ }
+    } catch { /* 沙箱可能禁止改写地址 */ }
   }
+}
 
+/**
+ * @param {HTMLScriptElement | null} script
+ * @param {string} canvasOrigin
+ */
+function buildBridgeEnvAndState(script, canvasOrigin) {
+  const bridgeURL = script?.dataset.miyooTrustedTypes === 'true' ? null : script?.src?.split('?')[0];
   let currentSafeArea = { top: 0, right: 0, bottom: 0, left: 0 };
   try {
     const initial = script?.dataset.miyooSafeArea && JSON.parse(script.dataset.miyooSafeArea);
     if (initial && typeof initial === 'object') currentSafeArea = normalizeSafeArea(initial);
-  } catch { /* 忽略格式异常的初始安全区。 */ }
+  } catch { /* 忽略格式异常的初始安全区 */ }
+
+  /** @type {Record<string, any> | null} */
+  let loadError = null;
+  try {
+    const rawLoadError = script?.dataset.miyooLoadError && JSON.parse(script.dataset.miyooLoadError);
+    if (rawLoadError && typeof rawLoadError === 'object' && !Array.isArray(rawLoadError)) loadError = rawLoadError;
+  } catch { /* 忽略格式异常的错误元数据 */ }
 
   /**
    * @param {() => void} fn
@@ -244,13 +290,6 @@ function installBridge(entry) {
   const wait = ms => new Promise(/** @param {(value?: void) => void} r */ r => setTimeout(r, ms));
   /** @param {Event} event */
   const block = event => { if (event.cancelable) event.preventDefault(); event.stopImmediatePropagation(); };
-
-  /** @type {Record<string, any> | null} */
-  let loadError = null;
-  try {
-    const rawLoadError = script?.dataset.miyooLoadError && JSON.parse(script.dataset.miyooLoadError);
-    if (rawLoadError && typeof rawLoadError === 'object' && !Array.isArray(rawLoadError)) loadError = rawLoadError;
-  } catch { /* 忽略格式异常的错误元数据。 */ }
 
   /** @type {import('./bridge-env.d.ts').BridgeEnv} */
   const env = Object.freeze({
@@ -283,7 +322,8 @@ function installBridge(entry) {
   const state = {
     canvasOrigin,
     currentSafeArea,
-    safeAreaMode: undefined, safeAreaAdaptCss: '',
+    safeAreaMode: undefined,
+    safeAreaAdaptCss: '',
     isPc: script?.dataset.miyooPc === 'true',
     boardTheme: 'light',
     containerBound: false,
@@ -327,13 +367,27 @@ function installBridge(entry) {
     themeParam: script?.dataset?.miyooThemeParam || '',
   };
 
-  const kernel = createBridgeKernel(env, state);
+  return { env, state };
+}
 
-  if (typeof globalThis !== 'undefined' && script?.dataset?.miyooTestHooks === 'true') {
-    /** @type {any} */ (globalThis).__miyooClassifyStackNavigation = kernel.navigation.classifyStackNavigation;
-    /** @type {any} */ (globalThis).__miyooValidateExpandTarget = kernel.navigation.validateSafeSameOriginTarget;
-    /** @type {any} */ (globalThis).__miyooIsExpandableElement = kernel.navigation.isExpandableElement;
+/** @param {HTMLScriptElement | null} [entry] */
+function installBridge(entry) {
+  'use strict';
+  if (typeof document === 'undefined' || typeof window === 'undefined') return;
+  const script = /** @type {HTMLScriptElement | null} */ (
+    entry ?? document.currentScript ?? (typeof miyooDeferredEntry === 'undefined' ? null : miyooDeferredEntry)
+  );
+  if (script?.hasAttribute?.('async') && document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => installBridge(script), { once: true });
+    return;
   }
+  installPhishingHint(document, script?.dataset?.miyooPhishingMode);
+  const canvasOrigin = parentBridgeOrigin() ?? script?.dataset.miyooCanvasOrigin;
+  if (!canvasOrigin || window.parent === window || document.documentElement.hasAttribute('data-miyoo-bridge')) return;
+  document.documentElement.setAttribute('data-miyoo-bridge', '');
+  stripInitialBoardParam();
+  const { env, state } = buildBridgeEnvAndState(script, canvasOrigin);
+  createBridgeKernel(env, state);
 }
 
 installBridge();

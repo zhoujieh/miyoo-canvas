@@ -49,8 +49,10 @@ function isLinkTargetVisible(el) {
  * @param {(el: Element | null, visitor: (p: Element, ox: boolean, oy: boolean) => boolean | void) => boolean} forEachClippingAncestor
  */
 function clipRectToAncestors(rect, referenceEl, forEachClippingAncestor) {
-  let left = Math.max(rect.left, 0), top = Math.max(rect.top, 0);
-  let right = Math.min(rect.right, innerWidth), bottom = Math.min(rect.bottom, innerHeight);
+  let left = Math.max(rect.left, 0);
+  let top = Math.max(rect.top, 0);
+  let right = Math.min(rect.right, innerWidth);
+  let bottom = Math.min(rect.bottom, innerHeight);
   forEachClippingAncestor(referenceEl, (p, overflowX, overflowY) => {
     const b = p.getBoundingClientRect();
     if (overflowX) { left = Math.max(left, b.left); right = Math.min(right, b.right); }
@@ -59,6 +61,196 @@ function clipRectToAncestors(rect, referenceEl, forEachClippingAncestor) {
   });
   if (right <= left || bottom <= top) return null;
   return { x: roundCoord(left), y: roundCoord(top), w: roundCoord(right - left), h: roundCoord(bottom - top) };
+}
+
+/**
+ * @param {string} rawText
+ * @param {{
+ *   cache: Map<string, { el: Element | null, rev: number }>,
+ *   rev: number,
+ *   miyooOverlaySelector: string,
+ * }} ctx
+ */
+function resolveLinkByTextCached(rawText, { cache, rev, miyooOverlaySelector }) {
+  const target = normAnchorText(rawText);
+  if (!target) return null;
+  const cached = cache.get(target);
+  if (cached && cached.rev === rev) {
+    if (!cached.el) return null;
+    if (cached.el.isConnected) {
+      const cur = readElementAnchorTexts(cached.el);
+      if (cur.aria === target || cur.text === target) return cached.el;
+    }
+  }
+  /**
+   * @param {string} key
+   * @param {Element | null} el
+   */
+  const remember = (key, el) => {
+    if (cache.size >= 128) {
+      const oldest = cache.keys().next().value;
+      if (oldest !== undefined) cache.delete(oldest);
+    }
+    cache.set(key, { el, rev });
+    return el;
+  };
+  /** @type {Element[]} */
+  const matches = [];
+  for (const el of document.querySelectorAll('*')) {
+    if (el === document.documentElement || el === document.body) continue;
+    if (el.closest(miyooOverlaySelector + ',script,style,noscript,template,svg')) continue;
+    const { aria, text } = readElementAnchorTexts(el);
+    if (aria === target || text === target) matches.push(el);
+  }
+  if (!matches.length) return remember(target, null);
+  /**
+   * @param {Element} el
+   * @param {boolean} onlyInteractive
+   */
+  const hasChildMatch = (el, onlyInteractive) => matches.some(other =>
+    other !== el && el.contains(other) && (!onlyInteractive || other.matches(INTERACTIVE_ANCHOR_SELECTOR)));
+  matches.sort((a, b) => {
+    const visDiff = Number(isLinkTargetVisible(b)) - Number(isLinkTargetVisible(a));
+    if (visDiff) return visDiff;
+    const intLeafA = a.matches(INTERACTIVE_ANCHOR_SELECTOR) && !hasChildMatch(a, true) ? 0 : 1;
+    const intLeafB = b.matches(INTERACTIVE_ANCHOR_SELECTOR) && !hasChildMatch(b, true) ? 0 : 1;
+    if (intLeafA !== intLeafB) return intLeafA - intLeafB;
+    const leafDiff = (hasChildMatch(a, false) ? 1 : 0) - (hasChildMatch(b, false) ? 1 : 0);
+    if (leafDiff) return leafDiff;
+    const ra = a.getBoundingClientRect();
+    const rb = b.getBoundingClientRect();
+    return (ra.width * ra.height) - (rb.width * rb.height);
+  });
+  return remember(target, matches[0]);
+}
+
+/**
+ * @param {{ x?: number, y?: number } | null | undefined} pt
+ * @param {string} miyooOverlaySelector
+ */
+function resolveLinkByPoint(pt, miyooOverlaySelector) {
+  if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) return null;
+  const xRatio = /** @type {number} */ (pt.x);
+  const yRatio = /** @type {number} */ (pt.y);
+  if (xRatio < 0 || xRatio > 1 || yRatio < 0 || yRatio > 1) return null;
+  const px = Math.min(Math.max(xRatio * innerWidth, 0), Math.max(0, innerWidth - 0.5));
+  const py = Math.min(Math.max(yRatio * innerHeight, 0), Math.max(0, innerHeight - 0.5));
+  const vpArea = innerWidth * innerHeight || 1;
+  for (const hit of document.elementsFromPoint(px, py)) {
+    if (!hit || hit === document.documentElement || hit === document.body || hit.closest(miyooOverlaySelector)) continue;
+    const interactive = hit.closest(INTERACTIVE_ANCHOR_SELECTOR);
+    const candidate = interactive && interactive !== document.body && interactive !== document.documentElement ? interactive : hit;
+    const r = candidate.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0 && (r.width * r.height) / vpArea < 0.85) return candidate;
+  }
+  return null;
+}
+
+/**
+ * @param {any} entry
+ * @param {{ w: number, h: number }} viewport
+ * @param {{
+ *   anchorRouteMatches: (expected: unknown) => boolean,
+ *   find: (sel: string) => Element | null,
+ *   getNestedFrames: () => Map<Element, any>,
+ *   nestedDocument: (record: any) => Document | null,
+ *   forEachClippingAncestor: any,
+ *   resolveLinkElement: (anchor: any) => Element | null,
+ * }} ctx
+ */
+function measureSingleLinkAnchor(entry, viewport, ctx) {
+  const { anchorRouteMatches, find, getNestedFrames, nestedDocument, forEachClippingAncestor, resolveLinkElement } = ctx;
+  const id = entry?.id;
+  const anchor = entry?.anchor;
+  if (typeof id !== 'string' || !anchor || typeof anchor !== 'object' || !anchorRouteMatches(anchor.route)) {
+    return { status: 'not-found', rect: null, viewport };
+  }
+  const sel = typeof anchor.selector === 'string' ? anchor.selector.trim() : '';
+  const nested = parseNestedLinkSelector(sel);
+  if (nested) {
+    const frame = /** @type {HTMLIFrameElement | null} */ (find(nested.frameSelector));
+    const record = frame && getNestedFrames().get(frame);
+    if (!frame || !record || !nestedDocument(record)) return { status: 'not-found', rect: null, viewport };
+    if (!isLinkTargetVisible(frame)) return { status: 'hidden', rect: null, viewport };
+    const inner = record.linkAnchors?.[id];
+    if (!inner) return { status: 'not-found', rect: null, viewport };
+    if (inner.status !== 'resolved' || !inner.rect) return { status: inner.status ?? 'not-found', rect: null, viewport };
+    const fr = frame.getBoundingClientRect();
+    const sx = frame.offsetWidth ? fr.width / frame.offsetWidth : 1;
+    const sy = frame.offsetHeight ? fr.height / frame.offsetHeight : 1;
+    const ox = fr.left + frame.clientLeft * sx + inner.rect.x * sx;
+    const oy = fr.top + frame.clientTop * sy + inner.rect.y * sy;
+    const clipped = clipRectToAncestors(
+      { left: ox, top: oy, right: ox + inner.rect.w * sx, bottom: oy + inner.rect.h * sy },
+      frame,
+      forEachClippingAncestor,
+    );
+    return clipped ? { status: 'resolved', rect: clipped, viewport } : { status: 'offscreen', rect: null, viewport };
+  }
+  const el = resolveLinkElement(anchor);
+  if (!el) return { status: 'not-found', rect: null, viewport };
+  if (!isLinkTargetVisible(el)) return { status: 'hidden', rect: null, viewport };
+  const clipped = clipRectToAncestors(el.getBoundingClientRect(), el, forEachClippingAncestor);
+  return clipped ? { status: 'resolved', rect: clipped, viewport } : { status: 'offscreen', rect: null, viewport };
+}
+
+/**
+ * @param {EventTarget | null} target
+ * @param {any[]} entries
+ * @param {(anchor: any) => Element | null} resolveLinkElement
+ */
+function matchLinkAnchorFromEntries(target, entries, resolveLinkElement) {
+  if (!(target instanceof Element) || !entries.length) return null;
+  /** @type {Array<{ id: string, el: Element }>} */
+  const matches = [];
+  for (const entry of entries) {
+    if (typeof entry?.id !== 'string') continue;
+    const el = resolveLinkElement(entry.anchor);
+    if (el && isLinkTargetVisible(el) && (el === target || el.contains(target))) matches.push({ id: entry.id, el });
+  }
+  if (!matches.length) return null;
+  if (matches.length === 1) return matches[0];
+  matches.sort((a, b) => {
+    if (a.el !== b.el) {
+      if (b.el.contains(a.el)) return -1;
+      if (a.el.contains(b.el)) return 1;
+    }
+    const ra = a.el.getBoundingClientRect();
+    const rb = b.el.getBoundingClientRect();
+    return (ra.width * ra.height) - (rb.width * rb.height);
+  });
+  return matches[0];
+}
+
+/**
+ * @param {MessageEvent} event
+ * @param {any} ctx
+ */
+function handleNestedLinkMessage(event, ctx) {
+  const { state, sandboxed, getNestedFrames, nestedDocument, nestedPost, getEntries, nestedLinkAnchors, scheduleLinkAnchors } = ctx;
+  if (!state.binding || sandboxed || event.origin !== window.origin) return;
+  const data = event.data;
+  if (data?.channel !== BRIDGE_CHANNEL) return;
+  const record = [...getNestedFrames().values()].find(item => event.source === item.frame.contentWindow);
+  if (!record) return;
+  const hasEntries = () => getEntries().length > 0;
+  if (data.type === BRIDGE_PAGE_TYPES.PAGEHIDE) {
+    record.linkAnchors = {};
+    record.linkToken = undefined;
+    if (hasEntries()) scheduleLinkAnchors();
+    return;
+  }
+  if (!nestedDocument(record) || !record.connected || data.frameId !== record.frameId || data.token !== record.token) return;
+  if (data.type === BRIDGE_PAGE_TYPES.STATE) {
+    if (record.linkToken !== record.token) {
+      record.linkToken = record.token;
+      if (hasEntries()) nestedPost(record, BRIDGE_COMMANDS.SYNC_LINK_ANCHORS, { anchors: nestedLinkAnchors(record) });
+    }
+    if (hasEntries()) scheduleLinkAnchors();
+  } else if (data.type === BRIDGE_PAGE_TYPES.LINK_ANCHORS) {
+    record.linkAnchors = data.anchors && typeof data.anchors === 'object' ? data.anchors : {};
+    if (hasEntries()) scheduleLinkAnchors();
+  }
 }
 
 /**
@@ -100,71 +292,20 @@ export function createLinkAnchorsController(env, state, deps) {
     return current === target || (!/[?#]/.test(target) && location.pathname === target);
   }
 
-  /** @param {string} target @param {Element | null} el */
-  function cacheTextMatch(target, el) {
-    if (textLookupCache.size >= 128) {
-      const oldest = textLookupCache.keys().next().value;
-      if (oldest !== undefined) textLookupCache.delete(oldest);
+  /** @param {any} anchor */
+  function resolveLinkElement(anchor) {
+    if (!anchor || typeof anchor !== 'object' || !anchorRouteMatches(anchor.route)) return null;
+    const sel = typeof anchor.selector === 'string' ? anchor.selector.trim() : '';
+    if (parseNestedLinkSelector(sel)) return null;
+    if (sel) return find(sel);
+    if (typeof anchor.text === 'string' && anchor.text.trim()) {
+      return resolveLinkByTextCached(anchor.text, { cache: textLookupCache, rev: textDomRevision, miyooOverlaySelector });
     }
-    textLookupCache.set(target, { el, rev: textDomRevision });
-    return el;
+    return anchor.point ? resolveLinkByPoint(anchor.point, miyooOverlaySelector) : null;
   }
 
-  /** @param {string} rawText */
-  function resolveLinkByText(rawText) {
-    const target = normAnchorText(rawText);
-    if (!target) return null;
-    const cached = textLookupCache.get(target);
-    if (cached && cached.rev === textDomRevision) {
-      if (!cached.el) return null;
-      if (cached.el.isConnected) {
-        const cur = readElementAnchorTexts(cached.el);
-        if (cur.aria === target || cur.text === target) return cached.el;
-      }
-    }
-    /** @type {Element[]} */
-    const matches = [];
-    for (const el of document.querySelectorAll('*')) {
-      if (el === document.documentElement || el === document.body) continue;
-      if (el.closest(miyooOverlaySelector + ',script,style,noscript,template,svg')) continue;
-      const { aria, text } = readElementAnchorTexts(el);
-      if (aria === target || text === target) matches.push(el);
-    }
-    if (!matches.length) return cacheTextMatch(target, null);
-    /** @param {Element} el @param {boolean} onlyInteractive */
-    const hasChildMatch = (el, onlyInteractive) => matches.some(other =>
-      other !== el && el.contains(other) && (!onlyInteractive || other.matches(INTERACTIVE_ANCHOR_SELECTOR)));
-    matches.sort((a, b) => {
-      const visDiff = Number(isLinkTargetVisible(b)) - Number(isLinkTargetVisible(a));
-      if (visDiff) return visDiff;
-      const intLeafA = a.matches(INTERACTIVE_ANCHOR_SELECTOR) && !hasChildMatch(a, true) ? 0 : 1;
-      const intLeafB = b.matches(INTERACTIVE_ANCHOR_SELECTOR) && !hasChildMatch(b, true) ? 0 : 1;
-      if (intLeafA !== intLeafB) return intLeafA - intLeafB;
-      const leafDiff = (hasChildMatch(a, false) ? 1 : 0) - (hasChildMatch(b, false) ? 1 : 0);
-      if (leafDiff) return leafDiff;
-      const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
-      return (ra.width * ra.height) - (rb.width * rb.height);
-    });
-    return cacheTextMatch(target, matches[0]);
-  }
-
-  /** @param {{ x?: number, y?: number } | null | undefined} pt */
-  function resolveLinkByPoint(pt) {
-    if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) return null;
-    const xRatio = /** @type {number} */ (pt.x), yRatio = /** @type {number} */ (pt.y);
-    if (xRatio < 0 || xRatio > 1 || yRatio < 0 || yRatio > 1) return null;
-    const px = Math.min(Math.max(xRatio * innerWidth, 0), Math.max(0, innerWidth - 0.5));
-    const py = Math.min(Math.max(yRatio * innerHeight, 0), Math.max(0, innerHeight - 0.5));
-    const vpArea = innerWidth * innerHeight || 1;
-    for (const hit of document.elementsFromPoint(px, py)) {
-      if (!hit || hit === document.documentElement || hit === document.body || hit.closest(miyooOverlaySelector)) continue;
-      const interactive = hit.closest(INTERACTIVE_ANCHOR_SELECTOR);
-      const candidate = interactive && interactive !== document.body && interactive !== document.documentElement ? interactive : hit;
-      const r = candidate.getBoundingClientRect();
-      if (r.width > 0 && r.height > 0 && (r.width * r.height) / vpArea < 0.85) return candidate;
-    }
-    return null;
-  }
+  /** @param {EventTarget | null} target */
+  const findMatchingLinkAnchor = target => matchLinkAnchorFromEntries(target, linkAnchorEntries, resolveLinkElement);
 
   /** @param {any} record */
   function nestedLinkAnchors(record) {
@@ -178,79 +319,6 @@ export function createLinkAnchorsController(env, state, deps) {
     return out;
   }
 
-  /** @param {any} anchor */
-  function resolveLinkElement(anchor) {
-    if (!anchor || typeof anchor !== 'object' || !anchorRouteMatches(anchor.route)) return null;
-    const sel = typeof anchor.selector === 'string' ? anchor.selector.trim() : '';
-    if (parseNestedLinkSelector(sel)) return null;
-    if (sel) return find(sel);
-    if (typeof anchor.text === 'string' && anchor.text.trim()) return resolveLinkByText(anchor.text);
-    return anchor.point ? resolveLinkByPoint(anchor.point) : null;
-  }
-
-  /** @param {EventTarget | null} target */
-  function findMatchingLinkAnchor(target) {
-    if (!(target instanceof Element) || !linkAnchorEntries.length) return null;
-    /** @type {Array<{ id: string, el: Element }>} */
-    const matches = [];
-    for (const entry of linkAnchorEntries) {
-      if (typeof entry?.id !== 'string') continue;
-      const el = resolveLinkElement(entry.anchor);
-      if (el && isLinkTargetVisible(el) && (el === target || el.contains(target))) matches.push({ id: entry.id, el });
-    }
-    if (!matches.length) return null;
-    if (matches.length === 1) return matches[0];
-    matches.sort((a, b) => {
-      if (a.el !== b.el) {
-        if (b.el.contains(a.el)) return -1;
-        if (a.el.contains(b.el)) return 1;
-      }
-      const ra = a.el.getBoundingClientRect(), rb = b.el.getBoundingClientRect();
-      return (ra.width * ra.height) - (rb.width * rb.height);
-    });
-    return matches[0];
-  }
-
-  /** @param {any} entry @param {{ w: number, h: number }} viewport */
-  function measureLinkAnchor(entry, viewport) {
-    const id = entry?.id, anchor = entry?.anchor;
-    if (typeof id !== 'string' || !anchor || typeof anchor !== 'object' || !anchorRouteMatches(anchor.route)) {
-      return { status: 'not-found', rect: null, viewport };
-    }
-    const sel = typeof anchor.selector === 'string' ? anchor.selector.trim() : '';
-    const nested = parseNestedLinkSelector(sel);
-    if (nested) {
-      const frame = /** @type {HTMLIFrameElement | null} */ (find(nested.frameSelector));
-      const record = frame && getNestedFrames().get(frame);
-      if (!frame || !record || !nestedDocument(record)) return { status: 'not-found', rect: null, viewport };
-      if (!isLinkTargetVisible(frame)) return { status: 'hidden', rect: null, viewport };
-      const inner = record.linkAnchors?.[id];
-      if (!inner) return { status: 'not-found', rect: null, viewport };
-      if (inner.status !== 'resolved' || !inner.rect) return { status: inner.status ?? 'not-found', rect: null, viewport };
-      const fr = frame.getBoundingClientRect();
-      const sx = frame.offsetWidth ? fr.width / frame.offsetWidth : 1;
-      const sy = frame.offsetHeight ? fr.height / frame.offsetHeight : 1;
-      const ox = fr.left + frame.clientLeft * sx + inner.rect.x * sx;
-      const oy = fr.top + frame.clientTop * sy + inner.rect.y * sy;
-      const clipped = clipRectToAncestors({ left: ox, top: oy, right: ox + inner.rect.w * sx, bottom: oy + inner.rect.h * sy }, frame, forEachClippingAncestor);
-      return clipped ? { status: 'resolved', rect: clipped, viewport } : { status: 'offscreen', rect: null, viewport };
-    }
-    const el = resolveLinkElement(anchor);
-    if (!el) return { status: 'not-found', rect: null, viewport };
-    if (!isLinkTargetVisible(el)) return { status: 'hidden', rect: null, viewport };
-    const clipped = clipRectToAncestors(el.getBoundingClientRect(), el, forEachClippingAncestor);
-    return clipped ? { status: 'resolved', rect: clipped, viewport } : { status: 'offscreen', rect: null, viewport };
-  }
-
-  function updateLinkResizeObserver() {
-    if (typeof ResizeObserver === 'undefined') return;
-    if (!linkAnchorEntries.length) { linkResizeObserver?.disconnect(); return; }
-    linkResizeObserver ??= new ResizeObserver(() => scheduleLinkAnchors());
-    linkResizeObserver.disconnect();
-    linkResizeObserver.observe(document.documentElement);
-    if (document.body) linkResizeObserver.observe(document.body);
-  }
-
   function flushLinkAnchors() {
     if (linkAnchorFrame) {
       if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(linkAnchorFrame);
@@ -258,10 +326,11 @@ export function createLinkAnchorsController(env, state, deps) {
     }
     if (!state.binding || (!linkAnchorEntries.length && !linkAnchorSignature)) return;
     const viewport = { w: innerWidth, h: innerHeight };
+    const measureCtx = { anchorRouteMatches, find, getNestedFrames, nestedDocument, forEachClippingAncestor, resolveLinkElement };
     /** @type {Record<string, unknown>} */
     const anchors = Object.create(null);
     for (const entry of linkAnchorEntries) {
-      if (typeof entry?.id === 'string') anchors[entry.id] = measureLinkAnchor(entry, viewport);
+      if (typeof entry?.id === 'string') anchors[entry.id] = measureSingleLinkAnchor(entry, viewport, measureCtx);
     }
     const signature = JSON.stringify(anchors);
     if (signature !== linkAnchorSignature) {
@@ -282,7 +351,15 @@ export function createLinkAnchorsController(env, state, deps) {
     for (const record of getNestedFrames().values()) {
       if (record.connected) nestedPost(record, BRIDGE_COMMANDS.SYNC_LINK_ANCHORS, { anchors: nestedLinkAnchors(record) });
     }
-    updateLinkResizeObserver();
+    if (typeof ResizeObserver !== 'undefined') {
+      if (!linkAnchorEntries.length) linkResizeObserver?.disconnect();
+      else {
+        linkResizeObserver ??= new ResizeObserver(() => scheduleLinkAnchors());
+        linkResizeObserver.disconnect();
+        linkResizeObserver.observe(document.documentElement);
+        if (document.body) linkResizeObserver.observe(document.body);
+      }
+    }
     scheduleLinkAnchors();
   }
 
@@ -299,30 +376,10 @@ export function createLinkAnchorsController(env, state, deps) {
   }
 
   /** @param {MessageEvent} event */
-  function receiveNestedLinkEvent(event) {
-    if (!state.binding || sandboxed || event.origin !== window.origin) return;
-    const data = event.data;
-    if (data?.channel !== BRIDGE_CHANNEL) return;
-    const record = [...getNestedFrames().values()].find(item => event.source === item.frame.contentWindow);
-    if (!record) return;
-    if (data.type === BRIDGE_PAGE_TYPES.PAGEHIDE) {
-      record.linkAnchors = {};
-      record.linkToken = undefined;
-      if (linkAnchorEntries.length) scheduleLinkAnchors();
-      return;
-    }
-    if (!nestedDocument(record) || !record.connected || data.frameId !== record.frameId || data.token !== record.token) return;
-    if (data.type === BRIDGE_PAGE_TYPES.STATE) {
-      if (record.linkToken !== record.token) {
-        record.linkToken = record.token;
-        if (linkAnchorEntries.length) nestedPost(record, BRIDGE_COMMANDS.SYNC_LINK_ANCHORS, { anchors: nestedLinkAnchors(record) });
-      }
-      if (linkAnchorEntries.length) scheduleLinkAnchors();
-    } else if (data.type === BRIDGE_PAGE_TYPES.LINK_ANCHORS) {
-      record.linkAnchors = data.anchors && typeof data.anchors === 'object' ? data.anchors : {};
-      if (linkAnchorEntries.length) scheduleLinkAnchors();
-    }
-  }
+  const receiveNestedLinkEvent = event => handleNestedLinkMessage(event, {
+    state, sandboxed, getNestedFrames, nestedDocument, nestedPost,
+    getEntries: () => linkAnchorEntries, nestedLinkAnchors, scheduleLinkAnchors,
+  });
 
   return {
     findMatchingLinkAnchor,

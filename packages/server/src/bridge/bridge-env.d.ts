@@ -16,12 +16,6 @@ declare global {
     };
     [key: string]: any;
   }
-
-  interface GlobalThis {
-    __miyooClassifyStackNavigation?: any;
-    __miyooValidateExpandTarget?: any;
-    __miyooIsExpandableElement?: any;
-  }
 }
 
 export interface BridgeSafeArea {

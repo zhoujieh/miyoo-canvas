@@ -1,6 +1,5 @@
 // @ts-check
 import { BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
-import { settleBrowserPromise } from './browser-errors.js';
 import {
   extractCssUrls,
   isSafeImageDataUrl,
@@ -9,6 +8,7 @@ import {
   snapshotToken,
   TRANSPARENT_PIXEL,
 } from '@miyoo/schema/snapshot-css';
+import { settleBrowserPromise } from './browser-errors.js';
 import {
   createSnapshotAssetFetcher,
   DIRECT_FETCH_TIMEOUT_MS,
@@ -19,13 +19,7 @@ import {
 } from './snapshot-assets.js';
 import { inlineSnapshotStyles } from './snapshot-styles.js';
 
-export {
-  extractCssUrls,
-  isSafeImageDataUrl,
-  replaceCssUrls,
-  shouldProxyExternalUrl,
-  TRANSPARENT_PIXEL,
-};
+export { extractCssUrls, isSafeImageDataUrl, replaceCssUrls, shouldProxyExternalUrl, TRANSPARENT_PIXEL };
 
 const HIGH_PRIORITY_REASONS = new Set(['route', 'auth', 'image', 'storage', 'load', 'safe-area']);
 const MAX_EXTERNAL_URLS = 32;
@@ -53,8 +47,13 @@ function isMiyooNode(node) {
   return Boolean(node.closest?.('[data-miyoo-overlay],[data-miyoo-vscroll]'));
 }
 
+/** @param {Element} el */
+function safeRectOf(el) {
+  try { return el.getBoundingClientRect(); } catch { return null; }
+}
+
 /**
- * Returns true when a MutationRecord originates purely from Miyoo's own overlays/attributes.
+ * Returns true when a MutationRecord originates purely from Miyoo's own overlays/attributes
  * @param {any} mutation
  */
 export function isMiyooMutation(mutation) {
@@ -81,6 +80,401 @@ export function isMiyooMutation(mutation) {
     return !added.some(nonMiyoo) && !removed.some(nonMiyoo);
   }
   return false;
+}
+
+/**
+ * @param {HTMLImageElement} img
+ * @param {number} [displayW]
+ * @param {number} [displayH]
+ */
+function toCanvasDataUrl(img, displayW = 0, displayH = 0) {
+  const size = imageTargetSize(img.naturalWidth || img.width, img.naturalHeight || img.height, displayW, displayH);
+  if (!size) return null;
+  const c = document.createElement('canvas');
+  c.width = size.width;
+  c.height = size.height;
+  c.getContext('2d')?.drawImage(img, 0, 0, c.width, c.height);
+  return c.toDataURL('image/webp', 0.85);
+}
+
+/**
+ * @param {string} absUrl
+ * @param {number} displayW
+ * @param {number} displayH
+ * @returns {Promise<string | null>}
+ */
+function loadSameOriginImage(absUrl, displayW, displayH) {
+  return new Promise(resolve => {
+    const img = new Image();
+    let done = false;
+    /** @param {string | null} value */
+    const finish = value => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      img.onload = null;
+      img.onerror = null;
+      resolve(value);
+    };
+    const timer = setTimeout(() => finish(null), SAME_ORIGIN_IMAGE_TIMEOUT_MS);
+    img.onload = () => {
+      try { finish(toCanvasDataUrl(img, displayW, displayH)); } catch { finish(null); }
+    };
+    img.onerror = () => finish(null);
+    img.src = absUrl;
+  });
+}
+
+/**
+ * @param {string} raw
+ * @param {string} baseHref
+ * @param {{ pageHref: string, pageOrigin: string, canvasOrigin: string }} origins
+ */
+function classifySnapshotUrl(raw, baseHref, { pageHref, pageOrigin, canvasOrigin }) {
+  if (!raw || raw.startsWith('#')) return { kind: 'keep', value: raw };
+  if (raw.startsWith('data:')) {
+    return isSafeImageDataUrl(raw) ? { kind: 'keep', value: raw } : { kind: 'drop' };
+  }
+  if (raw.startsWith('blob:')) return { kind: 'same-origin', url: raw };
+  let parsed;
+  try { parsed = new URL(raw, baseHref); } catch { return { kind: 'drop' }; }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return { kind: 'drop' };
+  if (parsed.origin === pageOrigin) return { kind: 'same-origin', url: parsed.href };
+  const external = shouldProxyExternalUrl(parsed.href, pageHref, pageOrigin, canvasOrigin);
+  return external ? { kind: 'external', url: external } : { kind: 'drop' };
+}
+
+/** @param {{ origRoot: HTMLElement, root: HTMLElement, width: number, height: number, requestCssImages: (bg: string, rect: DOMRect | null) => void }} ctx */
+function collectSnapshotBackgroundTargets({ origRoot, root, width, height, requestCssImages }) {
+  /** @type {Array<{ clone: any, bg: string }>} */
+  const bgTargets = [];
+  /** @type {Array<{ clone: any, pseudo: string, bg: string }>} */
+  const pseudoTargets = [];
+  const allOrig = origRoot.querySelectorAll('*');
+  const allClone = root.querySelectorAll('*');
+  const allCount = Math.min(allOrig.length, allClone.length);
+
+  /**
+   * @param {any} orig
+   * @param {any} clone
+   */
+  const collectFor = (orig, clone) => {
+    if (!orig || !clone || SKIP_BG_TAGS.has(orig.tagName) || isMiyooNode(orig)) return;
+    let bg;
+    try { bg = getComputedStyle(orig).backgroundImage; } catch { return; }
+    const hasBgUrl = Boolean(bg && bg !== 'none' && bg.includes('url('));
+    const rect = safeRectOf(orig);
+    const visible = isRectInViewport(rect, width, height);
+    if (hasBgUrl && !visible) clone.style?.setProperty?.('background-image', 'none', 'important');
+    if (!visible) return;
+    if (hasBgUrl) {
+      bgTargets.push({ clone, bg });
+      requestCssImages(bg, rect);
+    }
+    for (const pseudo of PSEUDO_ELEMENTS) {
+      let pseudoBg;
+      try { pseudoBg = getComputedStyle(orig, pseudo).backgroundImage; } catch { continue; }
+      if (pseudoBg && pseudoBg !== 'none' && pseudoBg.includes('url(')) {
+        pseudoTargets.push({ clone, pseudo, bg: pseudoBg });
+        requestCssImages(pseudoBg, rect);
+      }
+    }
+  };
+
+  collectFor(origRoot, root);
+  for (let i = 0; i < allCount; i++) collectFor(allOrig[i], allClone[i]);
+  return { bgTargets, pseudoTargets };
+}
+
+/** @param {any} ctx */
+function syncSnapshotFormAndMediaFields(ctx) {
+  const { origRoot, root, width, height, pageHref, pageOrigin, canvasOrigin, quality, requestImage } = ctx;
+  /**
+   * @param {string} origSelector
+   * @param {(orig: any, clone: any) => void} apply
+   */
+  const syncFields = (origSelector, apply) => {
+    const origNodes = origRoot.querySelectorAll(origSelector);
+    const cloneNodes = root.querySelectorAll(origSelector);
+    const count = Math.min(origNodes.length, cloneNodes.length);
+    for (let i = 0; i < count; i++) apply(origNodes[i], cloneNodes[i]);
+  };
+
+  syncFields('input', (orig, clone) => {
+    if (orig.type === 'checkbox' || orig.type === 'radio') {
+      if (orig.checked) clone.setAttribute('checked', '');
+      else clone.removeAttribute('checked');
+    } else if (orig.type !== 'file' && orig.type !== 'password') {
+      clone.setAttribute('value', orig.value);
+    } else if (orig.type === 'password') {
+      clone.removeAttribute('value');
+    }
+  });
+  syncFields('textarea', (orig, clone) => { clone.textContent = orig.value; });
+  syncFields('select', (orig, clone) => {
+    const origOpts = orig.querySelectorAll('option');
+    const cloneOpts = clone.querySelectorAll('option');
+    const count = Math.min(origOpts.length, cloneOpts.length);
+    for (let i = 0; i < count; i++) {
+      if (origOpts[i].selected) cloneOpts[i].setAttribute('selected', '');
+      else cloneOpts[i].removeAttribute('selected');
+    }
+  });
+
+  /** @type {Array<{ clone: any, url: string }>} */
+  const imgTargets = [];
+  syncFields('img', (orig, clone) => {
+    clone.removeAttribute('srcset');
+    clone.removeAttribute('loading');
+    const rect = safeRectOf(orig);
+    if (!rect || !isRectInViewport(rect, width, height)) {
+      clone.removeAttribute('src');
+      return;
+    }
+    const src = orig.currentSrc || orig.getAttribute('src') || '';
+    if (!orig.complete) {
+      if (src) {
+        quality.droppedImages += 1;
+        quality.pendingImages = (quality.pendingImages || 0) + 1;
+      }
+      clone.removeAttribute('src');
+      return;
+    }
+    if (!orig.naturalWidth || !orig.naturalHeight || !src) {
+      clone.removeAttribute('src');
+      return;
+    }
+    if (src.startsWith('data:')) {
+      if (!isSafeImageDataUrl(src)) clone.removeAttribute('src');
+      return;
+    }
+    try {
+      const dataUrl = toCanvasDataUrl(orig, rect.width, rect.height);
+      if (dataUrl) clone.setAttribute('src', dataUrl);
+      else clone.removeAttribute('src');
+    } catch {
+      const external = shouldProxyExternalUrl(src, pageHref, pageOrigin, canvasOrigin);
+      if (external) {
+        imgTargets.push({ clone, url: external });
+        requestImage({ kind: 'external', url: external }, rect);
+      } else {
+        clone.removeAttribute('src');
+      }
+    }
+  });
+
+  syncFields('canvas', (orig, clone) => {
+    if (!isRectInViewport(safeRectOf(orig), width, height)) return;
+    try {
+      const dataUrl = orig.toDataURL('image/png');
+      const img = document.createElement('img');
+      img.setAttribute('src', dataUrl);
+      if (clone.hasAttribute('class')) img.setAttribute('class', clone.getAttribute('class'));
+      if (clone.hasAttribute('style')) img.setAttribute('style', clone.getAttribute('style'));
+      img.style.width = (orig.clientWidth || orig.width) + 'px';
+      img.style.height = (orig.clientHeight || orig.height) + 'px';
+      clone.replaceWith(img);
+    } catch { /* 跨域画布不可导出时忽略 */ }
+  });
+
+  return imgTargets;
+}
+
+/** @param {{ origRoot: HTMLElement, root: HTMLElement, width: number, height: number, miyooOverlaySelector: string, boardTheme: 'light' | 'dark' }} opts */
+function sanitizeAndSerializeSnapshotSvg({ origRoot, root, width, height, miyooOverlaySelector, boardTheme }) {
+  for (const node of root.querySelectorAll('script,noscript,iframe,object,embed,video,audio,picture > source,' + miyooOverlaySelector)) {
+    node.remove();
+  }
+  root.removeAttribute('data-miyoo-comment-pointer');
+  root.removeAttribute('data-miyoo-canvas-pick');
+  for (const node of root.querySelectorAll('*')) {
+    if (node.hasAttribute('data-miyoo-canvas-hover')) node.removeAttribute('data-miyoo-canvas-hover');
+    if (node.hasAttribute('data-miyoo-canvas-selected')) node.removeAttribute('data-miyoo-canvas-selected');
+    for (const attr of Array.from(node.attributes ?? [])) {
+      if (/^on/i.test(attr.name)) node.removeAttribute(attr.name);
+    }
+    if (node.localName === 'image' || node.localName === 'use') {
+      for (const attrName of ['href', 'xlink:href']) {
+        const val = node.getAttribute(attrName);
+        if (val && !val.startsWith('#') && !isSafeImageDataUrl(val)) node.removeAttribute(attrName);
+      }
+    }
+  }
+  root.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml');
+  root.style.width = width + 'px';
+  root.style.height = height + 'px';
+  root.style.overflow = 'hidden';
+  if (window.scrollX || window.scrollY) {
+    const cloneBody = root.querySelector('body');
+    if (cloneBody && document.body) {
+      const cs = getComputedStyle(document.body);
+      cloneBody.style.marginTop = (parseFloat(cs.marginTop || '0') - window.scrollY) + 'px';
+      cloneBody.style.marginLeft = (parseFloat(cs.marginLeft || '0') - window.scrollX) + 'px';
+    }
+  }
+
+  const freezeStyle = document.createElement('style');
+  freezeStyle.setAttribute('data-miyoo-snapshot-freeze', '');
+  freezeStyle.textContent = SNAPSHOT_FREEZE_CSS;
+  (root.querySelector('head') || root).appendChild(freezeStyle);
+
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(svgNS, 'svg');
+  svg.setAttribute('width', String(width));
+  svg.setAttribute('height', String(height));
+  svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+  const foreign = document.createElementNS(svgNS, 'foreignObject');
+  foreign.setAttribute('x', '0');
+  foreign.setAttribute('y', '0');
+  foreign.setAttribute('width', String(width));
+  foreign.setAttribute('height', String(height));
+  foreign.appendChild(root);
+  svg.appendChild(foreign);
+
+  const svgXml = new XMLSerializer().serializeToString(svg);
+  const rootBg = getComputedStyle(origRoot).backgroundColor;
+  const bodyBg = document.body ? getComputedStyle(document.body).backgroundColor : 'rgba(0, 0, 0, 0)';
+  /** @param {string} color */
+  const transparent = color => !color || color === 'transparent' || color === 'rgba(0, 0, 0, 0)';
+  const bgColor = transparent(rootBg) && transparent(bodyBg)
+    ? (boardTheme === 'dark' ? '#111111' : '#ffffff')
+    : null;
+  return { svgXml, bgColor };
+}
+
+/**
+ * @param {{
+ *   assets: ReturnType<typeof createSnapshotAssetFetcher>,
+ *   state: Pick<import('./bridge-env.d.ts').BridgeState, 'canvasOrigin' | 'boardTheme'>,
+ *   miyooOverlaySelector: string,
+ *   waitForSafeArea?: () => Promise<void>,
+ * }} ctx
+ * @param {{ scale?: number, fetchBudgetMs?: number }} [payload]
+ */
+async function captureSnapshotDom(ctx, payload = {}) {
+  const { assets, state, miyooOverlaySelector, waitForSafeArea } = ctx;
+  if (typeof waitForSafeArea === 'function') {
+    await settleBrowserPromise(waitForSafeArea(), undefined);
+  }
+  await settleBrowserPromise(Promise.race([document.fonts?.ready, new Promise(resolve => setTimeout(resolve, 100))]), undefined);
+  const width = Math.max(1, Math.round(window.innerWidth || document.documentElement.clientWidth || 390));
+  const height = Math.max(1, Math.round(window.innerHeight || document.documentElement.clientHeight || 844));
+  const scale = resolveSnapshotScale(width, height, Number(payload?.scale));
+  const outW = Math.max(1, Math.round(width * scale));
+  const outH = Math.max(1, Math.round(height * scale));
+  const budgetMs = typeof payload?.fetchBudgetMs === 'number' && Number.isFinite(payload.fetchBudgetMs)
+    ? Math.max(100, Math.min(DIRECT_FETCH_TIMEOUT_MS, payload.fetchBudgetMs))
+    : DIRECT_FETCH_TIMEOUT_MS;
+  const origRoot = document.documentElement;
+  const root = /** @type {HTMLElement} */ (origRoot.cloneNode(true));
+  const pageHref = location.href;
+  const pageOrigin = location.origin;
+  const nonce = randomNonce();
+  /** @type {{ unresolvedStyles: number, unresolvedFonts: number, droppedImages: number, pendingImages?: number }} */
+  const quality = { unresolvedStyles: 0, unresolvedFonts: 0, droppedImages: 0 };
+
+  /**
+   * @param {string} raw
+   * @param {string} baseHref
+   */
+  const classifyUrl = (raw, baseHref) =>
+    classifySnapshotUrl(raw, baseHref, { pageHref, pageOrigin, canvasOrigin: state.canvasOrigin });
+
+  /** @type {Map<string, Promise<{ value: string | null, external: boolean }>>} */
+  const imageJobs = new Map();
+  /**
+   * @param {{ kind: string, url?: string }} info
+   * @param {DOMRect | null} rect
+   */
+  const requestImage = (info, rect) => {
+    if (!info.url || imageJobs.has(info.url)) return;
+    const displayW = rect?.width || 0;
+    const displayH = rect?.height || 0;
+    imageJobs.set(info.url, info.kind === 'same-origin'
+      ? loadSameOriginImage(info.url, displayW, displayH).then(value => ({ value, external: false }))
+      : assets.fetchImage(info.url, { displayW, displayH, budgetMs }).then(value => ({ value, external: true })));
+  };
+  /**
+   * @param {string} bg
+   * @param {DOMRect | null} rect
+   */
+  const requestCssImages = (bg, rect) => {
+    for (const raw of extractCssUrls(bg)) {
+      const info = classifyUrl(raw, pageHref);
+      if (info.kind === 'same-origin' || info.kind === 'external') requestImage(info, rect);
+    }
+  };
+
+  const { bgTargets, pseudoTargets } = collectSnapshotBackgroundTargets({
+    origRoot, root, width, height, requestCssImages,
+  });
+  const imgTargets = syncSnapshotFormAndMediaFields({
+    origRoot, root, width, height, pageHref, pageOrigin, canvasOrigin: state.canvasOrigin, quality, requestImage,
+  });
+
+  const imageEntries = [...imageJobs.entries()];
+  const [styleResult, imageResults] = await Promise.all([
+    inlineSnapshotStyles({ origRoot, root, assets, budgetMs, nonce, quality, canvasOrigin: state.canvasOrigin }),
+    Promise.all(imageEntries.map(([, job]) => settleBrowserPromise(job, null))),
+  ]);
+
+  /** @type {Array<{ token: string, url: string }>} */
+  const externalImages = [];
+  /** @type {Map<string, string>} */
+  const resolvedImages = new Map();
+  imageEntries.forEach(([url], index) => {
+    const result = imageResults[index];
+    if (result?.value && isSafeImageDataUrl(result.value)) {
+      resolvedImages.set(url, result.value);
+    } else if (result?.external && externalImages.length < MAX_EXTERNAL_URLS) {
+      const token = snapshotToken('img', externalImages.length, nonce);
+      externalImages.push({ token, url });
+      resolvedImages.set(url, token);
+    } else {
+      quality.droppedImages += 1;
+    }
+  });
+
+  /** @param {string} raw */
+  const resolveCssTarget = raw => {
+    const info = classifyUrl(raw, pageHref);
+    if (info.kind === 'keep') return undefined;
+    if (info.kind === 'drop') return TRANSPARENT_PIXEL;
+    return (info.url ? resolvedImages.get(info.url) : null) || TRANSPARENT_PIXEL;
+  };
+  for (const target of bgTargets) {
+    target.clone.style.setProperty('background-image', replaceCssUrls(target.bg, resolveCssTarget), 'important');
+  }
+  for (const item of imgTargets) {
+    item.clone.setAttribute('src', resolvedImages.get(item.url) || TRANSPARENT_PIXEL);
+  }
+  if (pseudoTargets.length) {
+    const ids = new Map();
+    let rules = '';
+    for (const target of pseudoTargets) {
+      if (!ids.has(target.clone)) {
+        ids.set(target.clone, ids.size);
+        target.clone.setAttribute('data-miyoo-snap-pe', String(ids.get(target.clone)));
+      }
+      const rewritten = replaceCssUrls(target.bg, resolveCssTarget);
+      rules += `[data-miyoo-snap-pe="${ids.get(target.clone)}"]${target.pseudo}{background-image:${rewritten} !important}\n`;
+    }
+    const style = document.createElement('style');
+    style.textContent = rules;
+    (root.querySelector('head') || root).appendChild(style);
+  }
+
+  const { svgXml, bgColor } = sanitizeAndSerializeSnapshotSvg({
+    origRoot, root, width, height, miyooOverlaySelector, boardTheme: state.boardTheme,
+  });
+
+  return {
+    svgXml, outW, outH, bgColor, nonce, externalImages,
+    externalStyles: styleResult.externalStyles,
+    externalFonts: styleResult.externalFonts,
+    usedFontFamilies: styleResult.usedFontFamilies,
+    quality,
+  };
 }
 
 /**
@@ -142,383 +536,18 @@ export function createSnapshotModule(env, state, deps = {}) {
     window.addEventListener?.('load', () => markSnapshotDirty('load'));
     window.addEventListener?.('storage', () => markSnapshotDirty('storage'));
     try {
-      // 仅感知 Cookie 变更事件，严禁读取或上报任何 Cookie 名称与值。
       window.cookieStore?.addEventListener?.('change', () => markSnapshotDirty('auth'));
-    } catch { /* 不支持或受限时忽略。 */ }
+    } catch { /* 不支持或受限时忽略 */ }
     try {
       if (document.fonts?.status === 'loading') {
         void settleBrowserPromise(document.fonts.ready.then(() => markSnapshotDirty('font')), undefined);
       }
-    } catch { /* 忽略字体监听异常。 */ }
+    } catch { /* 忽略字体监听异常 */ }
   }
 
-  /**
-   * @param {HTMLImageElement} img
-   * @param {number} [displayW]
-   * @param {number} [displayH]
-   */
-  function toCanvasDataUrl(img, displayW = 0, displayH = 0) {
-    const size = imageTargetSize(img.naturalWidth || img.width, img.naturalHeight || img.height, displayW, displayH);
-    if (!size) return null;
-    const c = document.createElement('canvas');
-    c.width = size.width;
-    c.height = size.height;
-    c.getContext('2d')?.drawImage(img, 0, 0, c.width, c.height);
-    return c.toDataURL('image/webp', 0.85);
-  }
-
-  /**
-   * @param {string} absUrl
-   * @param {number} displayW
-   * @param {number} displayH
-   * @returns {Promise<string | null>}
-   */
-  function loadSameOriginImage(absUrl, displayW, displayH) {
-    return new Promise(resolve => {
-      const img = new Image();
-      let done = false;
-      /** @param {string | null} value */
-      const finish = value => {
-        if (done) return;
-        done = true;
-        clearTimeout(timer);
-        img.onload = null;
-        img.onerror = null;
-        resolve(value);
-      };
-      const timer = setTimeout(() => finish(null), SAME_ORIGIN_IMAGE_TIMEOUT_MS);
-      img.onload = () => {
-        try { finish(toCanvasDataUrl(img, displayW, displayH)); } catch { finish(null); }
-      };
-      img.onerror = () => finish(null);
-      img.src = absUrl;
-    });
-  }
-
-  /**
-   * 冻结：只克隆首屏，返回 SVG 克隆稿与待宿主补全的资源清单（不在业务页内光栅化）。
-   * payload.scale（1～2）决定输出倍率；payload.fetchBudgetMs 收紧直连等待（离场冻结用）。
-   * @param {{ scale?: number, fetchBudgetMs?: number }} [payload]
-   */
-  async function captureSnapshot(payload = {}) {
-    if (typeof waitForSafeArea === 'function') {
-      await settleBrowserPromise(waitForSafeArea(), undefined);
-    }
-    await settleBrowserPromise(Promise.race([document.fonts?.ready, new Promise(resolve => setTimeout(resolve, 100))]), undefined);
-    const width = Math.max(1, Math.round(window.innerWidth || document.documentElement.clientWidth || 390));
-    const height = Math.max(1, Math.round(window.innerHeight || document.documentElement.clientHeight || 844));
-    const scale = resolveSnapshotScale(width, height, Number(payload?.scale));
-    const outW = Math.max(1, Math.round(width * scale));
-    const outH = Math.max(1, Math.round(height * scale));
-    const budgetMs = typeof payload?.fetchBudgetMs === 'number' && Number.isFinite(payload.fetchBudgetMs)
-      ? Math.max(100, Math.min(DIRECT_FETCH_TIMEOUT_MS, payload.fetchBudgetMs))
-      : DIRECT_FETCH_TIMEOUT_MS;
-    const origRoot = document.documentElement;
-    const root = /** @type {HTMLElement} */ (origRoot.cloneNode(true));
-    const pageHref = location.href;
-    const pageOrigin = location.origin;
-    const nonce = randomNonce();
-    /** @type {{ unresolvedStyles: number, unresolvedFonts: number, droppedImages: number, pendingImages?: number }} */
-    const quality = { unresolvedStyles: 0, unresolvedFonts: 0, droppedImages: 0 };
-
-    /**
-     * @param {string} raw
-     * @param {string} baseHref
-     */
-    const classifyUrl = (raw, baseHref) => {
-      if (!raw || raw.startsWith('#')) return { kind: 'keep', value: raw };
-      if (raw.startsWith('data:')) {
-        return isSafeImageDataUrl(raw) ? { kind: 'keep', value: raw } : { kind: 'drop' };
-      }
-      if (raw.startsWith('blob:')) return { kind: 'same-origin', url: raw };
-      let parsed;
-      try { parsed = new URL(raw, baseHref); } catch { return { kind: 'drop' }; }
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return { kind: 'drop' };
-      if (parsed.origin === pageOrigin) return { kind: 'same-origin', url: parsed.href };
-      const external = shouldProxyExternalUrl(parsed.href, pageHref, pageOrigin, state.canvasOrigin);
-      return external ? { kind: 'external', url: external } : { kind: 'drop' };
-    };
-
-    // 可见图片：同源直接转码；跨域先 CORS 直连缩放，失败才登记占位交宿主（按发起顺序编号，保证指纹稳定）。
-    /** @type {Map<string, Promise<{ value: string | null, external: boolean }>>} */
-    const imageJobs = new Map();
-    /**
-     * @param {{ kind: string, url?: string }} info
-     * @param {DOMRect | null} rect
-     */
-    const requestImage = (info, rect) => {
-      if (!info.url || imageJobs.has(info.url)) return;
-      const displayW = rect?.width || 0;
-      const displayH = rect?.height || 0;
-      imageJobs.set(info.url, info.kind === 'same-origin'
-        ? loadSameOriginImage(info.url, displayW, displayH).then(value => ({ value, external: false }))
-        : assets.fetchImage(info.url, { displayW, displayH, budgetMs }).then(value => ({ value, external: true })));
-    };
-    /**
-     * @param {string} bg
-     * @param {DOMRect | null} rect
-     */
-    const requestCssImages = (bg, rect) => {
-      for (const raw of extractCssUrls(bg)) {
-        const info = classifyUrl(raw, pageHref);
-        if (info.kind === 'same-origin' || info.kind === 'external') requestImage(info, rect);
-      }
-    };
-    /** @param {Element} el */
-    const rectOf = el => {
-      try { return el.getBoundingClientRect(); } catch { return null; }
-    };
-
-    // 1. 在替换任何节点之前按 1:1 索引扫描计算背景图；视口外元素背景置空，可见元素连同伪元素背景一并登记。
-    /** @type {Array<{ clone: any, bg: string }>} */
-    const bgTargets = [];
-    /** @type {Array<{ clone: any, pseudo: string, bg: string }>} */
-    const pseudoTargets = [];
-    const allOrig = origRoot.querySelectorAll('*');
-    const allClone = root.querySelectorAll('*');
-    const allCount = Math.min(allOrig.length, allClone.length);
-    /**
-     * @param {any} orig
-     * @param {any} clone
-     */
-    const collectFor = (orig, clone) => {
-      if (!orig || !clone || SKIP_BG_TAGS.has(orig.tagName) || isMiyooNode(orig)) return;
-      let bg;
-      try { bg = getComputedStyle(orig).backgroundImage; } catch { return; }
-      const hasBgUrl = Boolean(bg && bg !== 'none' && bg.includes('url('));
-      const rect = rectOf(orig);
-      const visible = isRectInViewport(rect, width, height);
-      if (hasBgUrl && !visible) clone.style?.setProperty?.('background-image', 'none', 'important');
-      if (!visible) return;
-      if (hasBgUrl) {
-        bgTargets.push({ clone, bg });
-        requestCssImages(bg, rect);
-      }
-      for (const pseudo of PSEUDO_ELEMENTS) {
-        let pseudoBg;
-        try { pseudoBg = getComputedStyle(orig, pseudo).backgroundImage; } catch { continue; }
-        if (pseudoBg && pseudoBg !== 'none' && pseudoBg.includes('url(')) {
-          pseudoTargets.push({ clone, pseudo, bg: pseudoBg });
-          requestCssImages(pseudoBg, rect);
-        }
-      }
-    };
-    collectFor(origRoot, root);
-    for (let i = 0; i < allCount; i++) collectFor(allOrig[i], allClone[i]);
-
-    /**
-     * @param {string} origSelector
-     * @param {(orig: any, clone: any) => void} apply
-     */
-    const syncFields = (origSelector, apply) => {
-      const origNodes = origRoot.querySelectorAll(origSelector);
-      const cloneNodes = root.querySelectorAll(origSelector);
-      const count = Math.min(origNodes.length, cloneNodes.length);
-      for (let i = 0; i < count; i++) apply(origNodes[i], cloneNodes[i]);
-    };
-
-    syncFields('input', (orig, clone) => {
-      if (orig.type === 'checkbox' || orig.type === 'radio') {
-        if (orig.checked) clone.setAttribute('checked', '');
-        else clone.removeAttribute('checked');
-      } else if (orig.type !== 'file' && orig.type !== 'password') {
-        clone.setAttribute('value', orig.value);
-      } else if (orig.type === 'password') {
-        clone.removeAttribute('value');
-      }
-    });
-    syncFields('textarea', (orig, clone) => { clone.textContent = orig.value; });
-    syncFields('select', (orig, clone) => {
-      const origOpts = orig.querySelectorAll('option');
-      const cloneOpts = clone.querySelectorAll('option');
-      const count = Math.min(origOpts.length, cloneOpts.length);
-      for (let i = 0; i < count; i++) {
-        if (origOpts[i].selected) cloneOpts[i].setAttribute('selected', '');
-        else cloneOpts[i].removeAttribute('selected');
-      }
-    });
-
-    // 2. 处理 <img>：视口外移除 src；可见的同源 / CORS 干净图直接按显示尺寸转码，被污染的跨域图走直连 / 占位。
-    /** @type {Array<{ clone: any, url: string }>} */
-    const imgTargets = [];
-    syncFields('img', (orig, clone) => {
-      clone.removeAttribute('srcset');
-      clone.removeAttribute('loading');
-      const rect = rectOf(orig);
-      if (!rect || !isRectInViewport(rect, width, height)) {
-        clone.removeAttribute('src');
-        return;
-      }
-      const src = orig.currentSrc || orig.getAttribute('src') || '';
-      if (!orig.complete) {
-        if (src) {
-          quality.droppedImages += 1;
-          quality.pendingImages = (quality.pendingImages || 0) + 1;
-        }
-        clone.removeAttribute('src');
-        return;
-      }
-      if (!orig.naturalWidth || !orig.naturalHeight || !src) {
-        clone.removeAttribute('src');
-        return;
-      }
-      if (src.startsWith('data:')) {
-        if (!isSafeImageDataUrl(src)) clone.removeAttribute('src');
-        return;
-      }
-      try {
-        const dataUrl = toCanvasDataUrl(orig, rect.width, rect.height);
-        if (dataUrl) clone.setAttribute('src', dataUrl);
-        else clone.removeAttribute('src');
-      } catch {
-        const external = shouldProxyExternalUrl(src, pageHref, pageOrigin, state.canvasOrigin);
-        if (external) {
-          const info = { kind: 'external', url: external };
-          imgTargets.push({ clone, url: external });
-          requestImage(info, rect);
-        } else {
-          clone.removeAttribute('src');
-        }
-      }
-    });
-
-    syncFields('canvas', (orig, clone) => {
-      if (!isRectInViewport(rectOf(orig), width, height)) return;
-      try {
-        const dataUrl = orig.toDataURL('image/png');
-        const img = document.createElement('img');
-        img.setAttribute('src', dataUrl);
-        if (clone.hasAttribute('class')) img.setAttribute('class', clone.getAttribute('class'));
-        if (clone.hasAttribute('style')) img.setAttribute('style', clone.getAttribute('style'));
-        img.style.width = (orig.clientWidth || orig.width) + 'px';
-        img.style.height = (orig.clientHeight || orig.height) + 'px';
-        clone.replaceWith(img);
-      } catch { /* 跨域画布不可导出时忽略。 */ }
-    });
-
-    // 3. 样式表与图标字体（与图片直连并行）。
-    const imageEntries = [...imageJobs.entries()];
-    const [styleResult, imageResults] = await Promise.all([
-      inlineSnapshotStyles({ origRoot, root, assets, budgetMs, nonce, quality, canvasOrigin: state.canvasOrigin }),
-      Promise.all(imageEntries.map(([, job]) => settleBrowserPromise(job, null))),
-    ]);
-    /** @type {Array<{ token: string, url: string }>} */
-    const externalImages = [];
-    /** @type {Map<string, string>} */
-    const resolvedImages = new Map();
-    imageEntries.forEach(([url], index) => {
-      const result = imageResults[index];
-      if (result?.value && isSafeImageDataUrl(result.value)) {
-        resolvedImages.set(url, result.value);
-      } else if (result?.external && externalImages.length < MAX_EXTERNAL_URLS) {
-        const token = snapshotToken('img', externalImages.length, nonce);
-        externalImages.push({ token, url });
-        resolvedImages.set(url, token);
-      } else {
-        quality.droppedImages += 1;
-      }
-    });
-    /** @param {string} raw */
-    const resolveCssTarget = raw => {
-      const info = classifyUrl(raw, pageHref);
-      if (info.kind === 'keep') return undefined;
-      if (info.kind === 'drop') return TRANSPARENT_PIXEL;
-      return (info.url ? resolvedImages.get(info.url) : null) || TRANSPARENT_PIXEL;
-    };
-    for (const target of bgTargets) {
-      target.clone.style.setProperty('background-image', replaceCssUrls(target.bg, resolveCssTarget), 'important');
-    }
-    for (const item of imgTargets) {
-      item.clone.setAttribute('src', resolvedImages.get(item.url) || TRANSPARENT_PIXEL);
-    }
-    if (pseudoTargets.length) {
-      const ids = new Map();
-      let rules = '';
-      for (const target of pseudoTargets) {
-        if (!ids.has(target.clone)) {
-          ids.set(target.clone, ids.size);
-          target.clone.setAttribute('data-miyoo-snap-pe', String(ids.get(target.clone)));
-        }
-        const rewritten = replaceCssUrls(target.bg, resolveCssTarget);
-        rules += `[data-miyoo-snap-pe="${ids.get(target.clone)}"]${target.pseudo}{background-image:${rewritten} !important}\n`;
-      }
-      const style = document.createElement('style');
-      style.textContent = rules;
-      (root.querySelector('head') || root).appendChild(style);
-    }
-
-    // 4. 清理脚本、嵌入节点、覆盖层与内联事件处理器。
-    for (const node of root.querySelectorAll('script,noscript,iframe,object,embed,video,audio,picture > source,' + miyooOverlaySelector)) {
-      node.remove();
-    }
-    root.removeAttribute('data-miyoo-comment-pointer');
-    root.removeAttribute('data-miyoo-canvas-pick');
-    for (const node of root.querySelectorAll('*')) {
-      if (node.hasAttribute('data-miyoo-canvas-hover')) node.removeAttribute('data-miyoo-canvas-hover');
-      if (node.hasAttribute('data-miyoo-canvas-selected')) node.removeAttribute('data-miyoo-canvas-selected');
-      for (const attr of Array.from(node.attributes ?? [])) {
-        if (/^on/i.test(attr.name)) node.removeAttribute(attr.name);
-      }
-      if (node.localName === 'image' || node.localName === 'use') {
-        for (const attrName of ['href', 'xlink:href']) {
-          const val = node.getAttribute(attrName);
-          if (val && !val.startsWith('#') && !isSafeImageDataUrl(val)) node.removeAttribute(attrName);
-        }
-      }
-    }
-    root.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml');
-    root.style.width = width + 'px';
-    root.style.height = height + 'px';
-    root.style.overflow = 'hidden';
-    if (window.scrollX || window.scrollY) {
-      const cloneBody = root.querySelector('body');
-      if (cloneBody && document.body) {
-        const cs = getComputedStyle(document.body);
-        cloneBody.style.marginTop = (parseFloat(cs.marginTop || '0') - window.scrollY) + 'px';
-        cloneBody.style.marginLeft = (parseFloat(cs.marginLeft || '0') - window.scrollX) + 'px';
-      }
-    }
-
-    const freezeStyle = document.createElement('style');
-    freezeStyle.setAttribute('data-miyoo-snapshot-freeze', '');
-    freezeStyle.textContent = SNAPSHOT_FREEZE_CSS;
-    (root.querySelector('head') || root).appendChild(freezeStyle);
-
-    const svgNS = 'http://www.w3.org/2000/svg';
-    const svg = document.createElementNS(svgNS, 'svg');
-    // 固有尺寸保持真实视口以对齐 100vw/100vh 与媒体查询，宿主 drawImage 按 outW × outH 矢量光栅化不发糊。
-    svg.setAttribute('width', String(width));
-    svg.setAttribute('height', String(height));
-    svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
-    const foreign = document.createElementNS(svgNS, 'foreignObject');
-    foreign.setAttribute('x', '0');
-    foreign.setAttribute('y', '0');
-    foreign.setAttribute('width', String(width));
-    foreign.setAttribute('height', String(height));
-    foreign.appendChild(root);
-    svg.appendChild(foreign);
-
-    const svgXml = new XMLSerializer().serializeToString(svg);
-    const rootBg = getComputedStyle(origRoot).backgroundColor;
-    const bodyBg = document.body ? getComputedStyle(document.body).backgroundColor : 'rgba(0, 0, 0, 0)';
-    /** @param {string} color */
-    const transparent = color => !color || color === 'transparent' || color === 'rgba(0, 0, 0, 0)';
-    const bgColor = transparent(rootBg) && transparent(bodyBg)
-      ? (state.boardTheme === 'dark' ? '#111111' : '#ffffff')
-      : null;
-    return {
-      svgXml,
-      outW,
-      outH,
-      bgColor,
-      nonce,
-      externalImages,
-      externalStyles: styleResult.externalStyles,
-      externalFonts: styleResult.externalFonts,
-      usedFontFamilies: styleResult.usedFontFamilies,
-      quality,
-    };
-  }
+  /** @param {{ scale?: number, fetchBudgetMs?: number }} [payload] */
+  const captureSnapshot = (payload = {}) =>
+    captureSnapshotDom({ assets, state, miyooOverlaySelector, waitForSafeArea }, payload);
 
   return {
     markSnapshotDirty,

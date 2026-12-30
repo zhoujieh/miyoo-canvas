@@ -5,37 +5,15 @@ import {
   BRIDGE_HOST_TYPES,
   BRIDGE_PAGE_TYPES,
 } from '@miyoo/schema/bridge-messages';
+import {
+  createBridgeDomObserver,
+  createPageFrameScheduler,
+  hasTransparentBackground,
+  RAF_SETTLE_FALLBACK_MS,
+} from './bridge-dom-observer.js';
+import { createMessagingCommands } from './messaging-commands.js';
 
-export const RAF_SETTLE_FALLBACK_MS = 60;
-
-const RELEVANT_ATTRS = [
-  'style', 'class', 'hidden', 'open', 'data-miyoo-status-bar-tone',
-  'content', 'aria-hidden', 'aria-expanded', 'aria-selected',
-];
-const RELEVANT_ATTR_SET = new Set(RELEVANT_ATTRS);
-
-/** @param {string | null | undefined} value */
-function isTransparentColor(value) {
-  if (!value || value === 'transparent') return true;
-  const rgbaComma = /^rgba\(\s*[\d.]+\s*,\s*[\d.]+\s*,\s*[\d.]+\s*,\s*([\d.]+)\s*\)$/i.exec(value);
-  if (rgbaComma) return Number(rgbaComma[1]) === 0;
-  const slashAlpha = /\/\s*([\d.]+)(%?)\s*\)$/i.exec(value);
-  return slashAlpha ? Number(slashAlpha[1]) === 0 : false;
-}
-
-/** @param {Element | null | undefined} el */
-function isElementBgOpaque(el) {
-  if (!el || typeof getComputedStyle !== 'function') return true;
-  const style = getComputedStyle(el);
-  if (!style) return true;
-  return Boolean((style.backgroundImage && style.backgroundImage !== 'none') || !isTransparentColor(style.backgroundColor));
-}
-
-function hasTransparentBackground() {
-  if (typeof getComputedStyle !== 'function') return false;
-  if (isElementBgOpaque(document.documentElement)) return false;
-  return !(document.body && isElementBgOpaque(document.body));
-}
+export { RAF_SETTLE_FALLBACK_MS };
 
 /** @param {any} ctx */
 function installSpaceAndFocusListeners(ctx) {
@@ -119,7 +97,8 @@ function handleInitialBinding(ctx) {
   snapshotMod.startSnapshotObserver?.();
   if (!sandboxed) nested.startNested?.();
 
-  let postHydrationDone = false, initialEmitted = false;
+  let postHydrationDone = false;
+  let initialEmitted = false;
   /** @type {any} */ let initialFallbackTimer = 0;
   /** @type {any} */ let postHydrationFallbackTimer = 0;
 
@@ -186,229 +165,18 @@ function handleInitialBinding(ctx) {
   }
 }
 
-/**
- * @param {import('./bridge-env.d.ts').BridgeEnv} env
- * @param {import('./bridge-env.d.ts').BridgeState} state
- * @param {Record<string, any>} [modules]
- */
-export function createMessagingModule(env, state, modules = {}) {
-  const { sandboxed, loadFailed, loadError, block, parentBridgeOrigin, cleanURL, rewriteEnabled, miyooOverlaySelector } = env;
-  /** @type {(fn: () => void, ms: number) => any} */
-  const later = env.later ?? (typeof setTimeout === 'function' ? (fn, ms) => setTimeout(fn, ms) : () => 0);
-  /** @type {(id: any) => void} */
-  const unlater = env.unlater ?? (typeof clearTimeout === 'function' ? id => clearTimeout(id) : () => {});
+/** @param {any} ctx */
+function installMessagingLifecycleListeners(ctx) {
   const {
-    container = {}, styles = {}, measure = {}, snapshot: snapshotMod = {}, nested = {},
-    anchorReplay = {}, anchors = {}, selection = {}, navigation = {}, loginMonitor = {},
-  } = modules;
-  container.setHydrationManaged?.(true);
+    state, sandboxed, parentBridgeOrigin, later, unlater, send, signal, snapshot,
+    container, selection, snapshotMod, nested, anchors, navigation, loginMonitor,
+    peekStyles, scheduler, domObserver, commands, releaseSpace,
+  } = ctx;
 
-  const getNestedFrames = () => /** @type {Map<Element, any>} */ (nested.nestedFrames ?? new Map());
-  let pageFlushScheduled = false, pageFlushRaf = 0, pageDirty = false, dirtyForceAnchors = false, stateDirtyOnly = false;
-  /** @type {any} */ let publishFallbackTimer = 0;
-
-  /** @param {Record<string, unknown>} message */
-  const send = message => {
-    if (typeof window === 'undefined') return;
-    try { window?.parent?.postMessage?.({ channel: BRIDGE_CHANNEL, ...message }, state.canvasOrigin); } catch { /* detached frame */ }
-  };
-  /** @param {string} type @param {Record<string, unknown>} [detail] */
-  const signal = (type, detail) => { if (state.binding) send({ type, ...state.binding, ...detail }); };
-
-  const snapshot = () => {
-    const root = document.documentElement;
-    const transparentBackground = hasTransparentBackground();
+  const announce = () => later(() => {
     const viewportFit = typeof container.detectViewportFit === 'function' ? container.detectViewportFit() : undefined;
-    return {
-      url: location.href, route: location.pathname + location.search + location.hash,
-      ...(loadFailed && { loadFailed }), ...(loadFailed && loadError && { loadError }),
-      ...(transparentBackground && { transparentBackground }), ...(viewportFit && { viewportFit }),
-      title: document.title, scrollX: window.scrollX, scrollY: window.scrollY,
-      viewport: { w: window.innerWidth, h: window.innerHeight },
-      documentSize: { w: root.scrollWidth, h: root.scrollHeight }, sandboxed,
-    };
-  };
-
-  function flushScheduledFrame() {
-    if (!pageFlushScheduled) return;
-    pageFlushScheduled = false;
-    if (publishFallbackTimer) { unlater(publishFallbackTimer); publishFallbackTimer = 0; }
-    if (pageFlushRaf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(pageFlushRaf);
-    pageFlushRaf = 0;
-    const runFullPage = pageDirty, forceAnchors = dirtyForceAnchors, runState = stateDirtyOnly || runFullPage;
-    pageDirty = dirtyForceAnchors = stateDirtyOnly = false;
-    if (!state.binding || typeof document === 'undefined' || !document?.documentElement) return;
-    if (runFullPage) {
-      if (styles.hasStyleEntries?.()) styles.reconcileStyles?.();
-      selection.renderOverlay?.({ skipScheduleAnchors: typeof anchors.flushAnchors === 'function' });
-      styles.repositionSharedOutlines?.();
-      if (typeof anchors.flushAnchors === 'function') anchors.flushAnchors(forceAnchors);
-      else if (forceAnchors) anchors.scheduleAnchors?.(true);
-      if (typeof anchors.flushLinkAnchors === 'function') anchors.flushLinkAnchors();
-      else anchors.refreshLinkAnchors?.();
-      for (const record of getNestedFrames().values()) {
-        nested.nestedPost?.(record, BRIDGE_COMMANDS.CANVAS_METRICS, { active: state.canvasInteractive, metrics: nested.nestedMetrics?.(record) });
-      }
-      navigation.publishNavigationState?.();
-      container.scheduleStatusSample?.();
-    }
-    if (runState) {
-      const pageState = snapshot();
-      const signature = JSON.stringify(pageState);
-      if (signature !== state.publishedState) {
-        state.publishedState = signature;
-        signal(BRIDGE_PAGE_TYPES.STATE, { state: pageState });
-      }
-    }
-  }
-
-  function ensureFrameScheduled() {
-    if (!state.binding || pageFlushScheduled) return;
-    pageFlushScheduled = true;
-    publishFallbackTimer = later(flushScheduledFrame, RAF_SETTLE_FALLBACK_MS);
-    publishFallbackTimer?.unref?.();
-    if (typeof requestAnimationFrame === 'function') pageFlushRaf = requestAnimationFrame(flushScheduledFrame);
-  }
-
-  function publish() {
-    if (!state.binding) return;
-    stateDirtyOnly = true;
-    ensureFrameScheduled();
-  }
-
-  function announce() {
-    later(() => {
-      const viewportFit = typeof container.detectViewportFit === 'function' ? container.detectViewportFit() : undefined;
-      send({ type: BRIDGE_PAGE_TYPES.HELLO, sandboxed, containerBound: Boolean(state.containerBound), ...(viewportFit && { viewportFit }) });
-    }, 0);
-  }
-
-  function updatePage() {
-    if (!state.binding) return;
-    const nextRoute = cleanURL();
-    if (state.lastRoute !== nextRoute) {
-      anchorReplay.recordRouteTransition?.(state.lastRoute, nextRoute);
-      state.lastRoute = nextRoute;
-      snapshotMod.markSnapshotDirty?.('route');
-      if (styles.hasStyleEntries?.()) styles.reconcileStyles?.();
-      dirtyForceAnchors = true;
-    }
-    pageDirty = true;
-    ensureFrameScheduled();
-  }
-
-  /** @param {any} localPayload */
-  function applyStylesLocal(localPayload) {
-    if (localPayload.expected) {
-      const { route, tag, text } = localPayload.expected;
-      if (route !== undefined && route !== cleanURL()) return null;
-      const target = selection.find(localPayload.selector);
-      if (!target || target.localName !== tag || selection.describe(target, localPayload.selector, false)?.text !== text) return null;
-    }
-    const { route: _route, expected: _expected, ruleSelector, fallbackSignature, highlightShared, ...patch } = localPayload;
-    if (ruleSelector || fallbackSignature) {
-      const targets = styles.findSharedTargets({ selector: patch.selector, ruleSelector, fallbackSignature });
-      const foundPrimary = selection.find(patch.selector);
-      const primaryEl = foundPrimary && targets.includes(foundPrimary) ? foundPrimary : null;
-      const primaryResult = primaryEl ? styles.applyStyles(patch, primaryEl) : null;
-      for (const el of targets) if (el !== primaryEl) styles.applyStyles(patch, el, true);
-      if (highlightShared) styles.renderSharedOutlines(targets, primaryEl);
-      else if (highlightShared === false) styles.clearSharedOutlines();
-      return { ...(primaryResult || {}), applied: true, affectedCount: targets.length };
-    }
-    if (highlightShared === false) styles.clearSharedOutlines();
-    return styles.applyStyles(patch);
-  }
-
-  // 注意：变量名 commands 供 check-bridge-contract.mjs 静态校验全部已登记指令
-  /** @type {Record<string, (payload: any) => any>} */
-  const commands = {
-    [BRIDGE_COMMANDS.SET_INSPECT_MODE]: (/** @type {any} */ { active }) => selection.changeCanvasTool(active ? 'edit' : 'preview'),
-    [BRIDGE_COMMANDS.SET_CANVAS_TOOL](/** @type {any} */ { tool, preserveSelection }) {
-      if (!['preview', 'edit', 'comment'].includes(tool)) throw new Error('画布工具无效');
-      selection.changeCanvasTool(tool, { preserveSelection });
-    },
-    [BRIDGE_COMMANDS.CANVAS_ZOOM_SHORTCUTS]: (/** @type {any} */ { active }) => nested.setCanvasZoomShortcuts(active === true),
-    [BRIDGE_COMMANDS.CANVAS_SPACE]: (/** @type {any} */ { active }) => selection.setSpaceOverlay(active === true),
-    [BRIDGE_COMMANDS.CANVAS_PICK]: (/** @type {any} */ { active }) => selection.setCanvasPick(active === true),
-    [BRIDGE_COMMANDS.CLEAR_HOVER]() {
-      selection.setCanvasHover(null);
-      for (const record of getNestedFrames().values()) nested.nestedPost(record, BRIDGE_COMMANDS.CLEAR_HOVER);
-    },
-    [BRIDGE_COMMANDS.CANVAS_METRICS](/** @type {any} */ { active, metrics }) {
-      if (!metrics || !(metrics.sx > 0 && metrics.sy > 0 && metrics.dpr > 0)) return;
-      state.canvasInteractive = active === true;
-      state.canvasMetrics = metrics;
-      if (!state.canvasInteractive) selection.setCanvasHover(null);
-      if (!selection.pointerEnabled()) selection.clearCommentPointer();
-      for (const record of getNestedFrames().values()) {
-        nested.nestedPost(record, BRIDGE_COMMANDS.CANVAS_METRICS, { active: state.canvasInteractive, metrics: nested.nestedMetrics(record) });
-      }
-      selection.renderOverlay();
-    },
-    [BRIDGE_COMMANDS.CANVAS_SELECT_PARENT]: () => (state.activeNested
-      ? nested.nestedRequest(state.activeNested, BRIDGE_COMMANDS.CANVAS_SELECT_PARENT)
-      : selection.selectForEdit(state.editTarget?.parentElement)),
-    [BRIDGE_COMMANDS.PICK_AT]: (/** @type {any} */ { x, y }) => selection.selectForEdit(selection.targetAt(x, y)),
-    [BRIDGE_COMMANDS.SELECT_ELEMENT]: (/** @type {any} */ payload) => nested.viaNested(BRIDGE_COMMANDS.SELECT_ELEMENT, payload, (/** @type {any} */ { selector }) => {
-      const element = selection.find(selector);
-      element?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
-      return selection.selectForEdit(element, selector, true);
-    }),
-    [BRIDGE_COMMANDS.MEASURE_ELEMENT]: (/** @type {any} */ payload) => nested.viaNested(BRIDGE_COMMANDS.MEASURE_ELEMENT, payload, measure.measureElement),
-    [BRIDGE_COMMANDS.CLEAR_SELECTION]: () => selection.clearSelection?.(),
-    [BRIDGE_COMMANDS.APPLY_STYLES]: (/** @type {any} */ payload) => {
-      if (payload.route !== undefined && cleanURL() !== payload.route) return null;
-      if (payload.expected && payload.expected.route !== undefined && payload.expected.route !== cleanURL()) return null;
-      const isNestedTarget = Boolean(payload.selector?.startsWith?.('miyoo-frame:'));
-      const forwarded = isNestedTarget
-        ? { ...payload, route: undefined, ...(payload.expected ? { expected: { ...payload.expected, route: undefined } } : {}) }
-        : payload;
-      return nested.viaNested(BRIDGE_COMMANDS.APPLY_STYLES, forwarded, applyStylesLocal);
-    },
-    [BRIDGE_COMMANDS.RESOLVE_SHARED_STYLE]: (/** @type {any} */ payload) => nested.viaNested(
-      BRIDGE_COMMANDS.RESOLVE_SHARED_STYLE, payload,
-      (/** @type {any} */ { selector, prop }) => {
-        const el = selection.find(selector);
-        return el ? styles.resolveEffectiveRule(el, prop) : { mode: 'single', reason: 'no-element', count: 1 };
-      },
-    ),
-    [BRIDGE_COMMANDS.CLEAR_SHARED_OUTLINES]: () => styles.clearSharedOutlines?.(),
-    [BRIDGE_COMMANDS.RESET_ALL_STYLES]: () => styles.resetAllStyles?.(),
-    [BRIDGE_COMMANDS.SYNC_ANCHORS]: (/** @type {any} */ payload) => anchors.syncAnchors?.(payload),
-    [BRIDGE_COMMANDS.SYNC_LINK_ANCHORS]: (/** @type {any} */ payload) => anchors.syncLinkAnchors?.(payload),
-    [BRIDGE_COMMANDS.CAPTURE_ANCHOR](/** @type {any} */ { x, y }) {
-      const el = selection.targetAt(x, y);
-      return el ? anchors.context(el, x, y) : null;
-    },
-    [BRIDGE_COMMANDS.FOCUS_ANCHOR]: (/** @type {any} */ { note, request }) => anchors.focus(note, request),
-    [BRIDGE_COMMANDS.RESTORE_ANCHOR_V2]: (/** @type {any} */ payload) => nested.viaNested(BRIDGE_COMMANDS.RESTORE_ANCHOR_V2, payload, anchorReplay.restoreAnchorV2),
-    [BRIDGE_COMMANDS.PING]: () => 'pong',
-    [BRIDGE_COMMANDS.GET_STATE]: snapshot,
-    [BRIDGE_COMMANDS.CAPTURE_SNAPSHOT]: (/** @type {any} */ payload) => snapshotMod.captureSnapshot?.(payload),
-    [BRIDGE_COMMANDS.NAVIGATE](/** @type {any} */ { action }) {
-      if (!Object.hasOwn(navigation.navigation, action)) throw new Error('导航操作无效');
-      if (action === 'back' && state.stackEnabled) { setTimeout(() => navigation.performLayerBack(), 0); return; }
-      setTimeout(navigation.navigation[action], 0);
-    },
-    [BRIDGE_COMMANDS.PROBE_ELEMENT_NAVIGATION]: (/** @type {any} */ payload) => nested.viaNested(BRIDGE_COMMANDS.PROBE_ELEMENT_NAVIGATION, payload, navigation.probeElementNavigation),
-    [BRIDGE_COMMANDS.SCROLL_TO](/** @type {any} */ { x, y, restoreRoute }) {
-      if (restoreRoute !== undefined && (cleanURL() !== restoreRoute || window.scrollX || window.scrollY)) return { scrollX: window.scrollX, scrollY: window.scrollY };
-      if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('滚动坐标无效');
-      window.scrollTo({ left: x, top: y, behavior: 'instant' });
-      updatePage();
-      return { scrollX: window.scrollX, scrollY: window.scrollY };
-    },
-    [BRIDGE_COMMANDS.SET_THEME](/** @type {any} */ { theme }) {
-      if (typeof theme !== 'string') throw new Error('主题无效');
-      state.boardTheme = theme === 'dark' ? 'dark' : 'light';
-      if (typeof CustomEvent === 'function') window.dispatchEvent?.(new CustomEvent('miyoo:theme', { detail: { theme } }));
-      container.scheduleStatusSample?.();
-    },
-    [BRIDGE_COMMANDS.CHECK_AUTH_STATE]: () => loginMonitor.checkAuthState?.() ?? { hasLoginCookie: null, route: cleanURL() },
-  };
-
-  const { releaseSpace } = installSpaceAndFocusListeners({ state, block, selection, nested, getNestedFrames, signal });
+    send({ type: BRIDGE_PAGE_TYPES.HELLO, sandboxed, containerBound: Boolean(state.containerBound), ...(viewportFit && { viewportFit }) });
+  }, 0);
 
   window.addEventListener('pageshow', event => {
     if (event.persisted) state.binding = undefined;
@@ -417,119 +185,18 @@ export function createMessagingModule(env, state, modules = {}) {
   if (document.readyState === 'complete') announce();
 
   window.addEventListener('pagehide', () => {
-    if (publishFallbackTimer) { unlater(publishFallbackTimer); publishFallbackTimer = 0; }
-    if (pageFlushRaf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(pageFlushRaf);
-    pageFlushRaf = 0;
-    pageFlushScheduled = pageDirty = dirtyForceAnchors = stateDirtyOnly = false;
+    scheduler.cancelScheduledFrame();
     state.modifierPickPress = false;
     selection.setCanvasPick?.(false);
     releaseSpace('hidden');
     selection.changeCanvasTool?.('preview');
-    styles.resetAllStyles?.();
+    peekStyles()?.resetAllStyles?.();
     anchors.clearLinkAnchors?.();
     nested.resetAllNested?.();
     signal(BRIDGE_PAGE_TYPES.PAGEHIDE);
     state.binding = undefined;
     state.canvas = false;
   });
-
-  function rewriteAllDomCssNodes() {
-    if (typeof container.rewriteAllDomCssNodes === 'function') container.rewriteAllDomCssNodes();
-    else if (!state.isPc && rewriteEnabled && container.rewriteDomCssNode) document.querySelectorAll?.('style, [style]')?.forEach?.(container.rewriteDomCssNode);
-  }
-
-  /** @param {any} node */
-  const isOverlayMutationTarget = node => Boolean(miyooOverlaySelector && (node?.nodeType === 1 ? node : node?.parentElement)?.closest?.(miyooOverlaySelector));
-
-  /** @type {Set<any>} */
-  const fallbackPendingRewrites = new Set();
-  let fallbackRewriteQueued = false;
-  /** @param {any} node */
-  function enqueueNodeRewrite(node) {
-    if (!node) return;
-    if (typeof container.queueRewriteDomCssNode === 'function') { container.queueRewriteDomCssNode(node); return; }
-    if (!container.rewriteDomCssNode) return;
-    fallbackPendingRewrites.add(node);
-    if (!fallbackRewriteQueued) {
-      fallbackRewriteQueued = true;
-      const flush = () => {
-        fallbackRewriteQueued = false;
-        const batch = [...fallbackPendingRewrites];
-        fallbackPendingRewrites.clear();
-        if (!state.isPc && rewriteEnabled) for (const item of batch) container.rewriteDomCssNode(item);
-      };
-      if (typeof queueMicrotask === 'function') queueMicrotask(flush);
-      else Promise.resolve().then(flush);
-    }
-  }
-
-  /** @param {MutationRecord[]} mutations */
-  function rewriteMutations(mutations) {
-    if (state.isPc || !rewriteEnabled || (!container.queueRewriteDomCssNode && !container.rewriteDomCssNode)) return;
-    for (const m of mutations) {
-      if (isOverlayMutationTarget(m.target)) continue;
-      if (m.type === 'attributes') {
-        if (!m.attributeName || m.attributeName === 'style') enqueueNodeRewrite(m.target);
-      } else if (m.type === 'characterData') {
-        if (m.target?.parentElement?.localName === 'style') enqueueNodeRewrite(m.target.parentElement);
-      } else if (m.type === 'childList') {
-        if (/** @type {any} */ (m.target)?.localName === 'style') enqueueNodeRewrite(m.target);
-        for (const node of m.addedNodes ?? []) {
-          if (container.isElementNode ? container.isElementNode(node) : Boolean(node && node.nodeType === 1)) {
-            const el = /** @type {Element} */ (node);
-            if (el.localName === 'style' || Boolean(el.getAttribute?.('style'))) enqueueNodeRewrite(el);
-            el.querySelectorAll?.('style, [style]')?.forEach?.(enqueueNodeRewrite);
-          }
-        }
-      }
-    }
-  }
-
-  /** @param {MutationRecord[]} mutations */
-  function checkMeasureCacheMutations(mutations) {
-    if (!measure.invalidateLayoutSizeCache) return;
-    for (const m of mutations) {
-      if (isOverlayMutationTarget(m.target)) continue;
-      if (m.type === 'attributes' && (!m.attributeName || m.attributeName === 'class' || m.attributeName === 'style')) {
-        if (state.editTarget && (m.target === state.editTarget || /** @type {any} */ (m.target)?.contains?.(state.editTarget))) {
-          measure.invalidateLayoutSizeCache();
-          return;
-        }
-      } else if ((m.type === 'childList' && (/** @type {any} */ (m.target)?.localName === 'style' || /** @type {any} */ (m.target)?.localName === 'head'))
-        || (m.type === 'characterData' && m.target?.parentElement?.localName === 'style')) {
-        measure.invalidateLayoutSizeCache();
-        return;
-      }
-    }
-  }
-
-  /** @param {MutationRecord[]} mutations */
-  function hasPageUpdateRelevantMutation(mutations) {
-    for (const m of mutations) {
-      if (isOverlayMutationTarget(m.target)) continue;
-      if (m.type === 'childList') return true;
-      if (m.type === 'characterData') { if (m.target?.parentElement?.localName === 'style') return true; continue; }
-      if (m.type === 'attributes' && (!m.attributeName || RELEVANT_ATTR_SET.has(m.attributeName))) return true;
-    }
-    return false;
-  }
-
-  /** @type {MutationObserver | undefined} */ let pageObserver;
-  let pageObserverAttached = false;
-  function attachPageObserver() {
-    if (pageObserverAttached || typeof MutationObserver !== 'function' || !document?.documentElement) return;
-    pageObserver ??= new MutationObserver(mutations => {
-      rewriteMutations(mutations);
-      checkMeasureCacheMutations(mutations);
-      if (!state.binding) return;
-      if (!sandboxed) nested.notifyNestedMutations?.(mutations);
-      anchors.notifyAnchorMutations?.(mutations);
-      snapshotMod.notifySnapshotMutations?.(mutations);
-      if (hasPageUpdateRelevantMutation(mutations)) updatePage();
-    });
-    pageObserver.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: RELEVANT_ATTRS, characterData: false });
-    pageObserverAttached = true;
-  }
 
   window.addEventListener('message', async event => {
     const data = event.data;
@@ -547,13 +214,15 @@ export function createMessagingModule(env, state, modules = {}) {
     if (initial) {
       handleInitialBinding({
         data, state, sandboxed, container, selection, snapshotMod, nested,
-        navigation, loginMonitor, later, unlater, snapshot, signal, rewriteAllDomCssNodes, attachPageObserver,
+        navigation, loginMonitor, later, unlater, snapshot, signal,
+        rewriteAllDomCssNodes: domObserver.rewriteAllDomCssNodes,
+        attachPageObserver: domObserver.attachPageObserver,
       });
       return;
     }
     if (state.binding && data.frameId === state.binding.frameId && data.token === state.binding.token && data.type === BRIDGE_HOST_TYPES.SAFE_AREA_UPDATE) {
       container.applyContainerSafeAreaUpdate?.(data);
-      publish();
+      scheduler.publish();
       navigation.publishNavigationState?.();
       container.scheduleStatusSample?.();
       return;
@@ -570,6 +239,94 @@ export function createMessagingModule(env, state, modules = {}) {
     }
     if (received === state.binding) signal(BRIDGE_PAGE_TYPES.RESPONSE, { id: data.id, ...reply });
   });
+}
 
-  return { send, signal, updatePage };
+/**
+ * @param {import('./bridge-env.d.ts').BridgeEnv} env
+ * @param {import('./bridge-env.d.ts').BridgeState} state
+ * @param {Record<string, any>} [modules]
+ */
+export function createMessagingModule(env, state, modules = {}) {
+  const { sandboxed, loadFailed, loadError, block, parentBridgeOrigin, cleanURL, rewriteEnabled, miyooOverlaySelector } = env;
+  /** @type {(fn: () => void, ms: number) => any} */
+  const later = env.later ?? (typeof setTimeout === 'function' ? (fn, ms) => setTimeout(fn, ms) : () => 0);
+  /** @type {(id: any) => void} */
+  const unlater = env.unlater ?? (typeof clearTimeout === 'function' ? id => clearTimeout(id) : () => {});
+  const {
+    container = {},
+    snapshot: snapshotMod = {},
+    nested = {},
+    anchorReplay = {},
+    anchors = {},
+    selection = {},
+    navigation = {},
+    loginMonitor = {},
+  } = modules;
+  const getStyles = typeof modules.getStyles === 'function' ? modules.getStyles : () => modules.styles ?? {};
+  const peekStyles = typeof modules.peekStyles === 'function' ? modules.peekStyles : () => modules.styles ?? null;
+  const getMeasure = typeof modules.getMeasure === 'function' ? modules.getMeasure : () => modules.measure ?? {};
+  const peekMeasure = typeof modules.peekMeasure === 'function' ? modules.peekMeasure : () => modules.measure ?? null;
+
+  container.setHydrationManaged?.(true);
+  const getNestedFrames = () => /** @type {Map<Element, any>} */ (nested.nestedFrames ?? new Map());
+
+  /** @param {Record<string, unknown>} message */
+  const send = message => {
+    if (typeof window === 'undefined') return;
+    try { window?.parent?.postMessage?.({ channel: BRIDGE_CHANNEL, ...message }, state.canvasOrigin); } catch { /* detached frame */ }
+  };
+  /**
+   * @param {string} type
+   * @param {Record<string, unknown>} [detail]
+   */
+  const signal = (type, detail) => { if (state.binding) send({ type, ...state.binding, ...detail }); };
+
+  const snapshot = () => {
+    const root = document.documentElement;
+    const transparentBackground = hasTransparentBackground();
+    const viewportFit = typeof container.detectViewportFit === 'function' ? container.detectViewportFit() : undefined;
+    return {
+      url: location.href,
+      route: location.pathname + location.search + location.hash,
+      ...(loadFailed && { loadFailed }),
+      ...(loadFailed && loadError && { loadError }),
+      ...(transparentBackground && { transparentBackground }),
+      ...(viewportFit && { viewportFit }),
+      title: document.title,
+      scrollX: window.scrollX,
+      scrollY: window.scrollY,
+      viewport: { w: window.innerWidth, h: window.innerHeight },
+      documentSize: { w: root.scrollWidth, h: root.scrollHeight },
+      sandboxed,
+    };
+  };
+
+  const scheduler = createPageFrameScheduler({
+    state, cleanURL, later, unlater, snapshot, signal,
+    peekStyles, selection, anchors, nested, getNestedFrames,
+    navigation, container, anchorReplay, snapshotMod,
+  });
+
+  const domObserver = createBridgeDomObserver({
+    state, sandboxed, rewriteEnabled, miyooOverlaySelector,
+    container, peekMeasure, nested, anchors, snapshotMod,
+    updatePage: scheduler.updatePage,
+  });
+
+  const commands = createMessagingCommands({
+    state, cleanURL, selection, nested, getNestedFrames,
+    getStyles, getMeasure, anchors, anchorReplay, snapshot,
+    snapshotMod, navigation, container, loginMonitor,
+    updatePage: scheduler.updatePage,
+  });
+
+  const { releaseSpace } = installSpaceAndFocusListeners({ state, block, selection, nested, getNestedFrames, signal });
+
+  installMessagingLifecycleListeners({
+    state, sandboxed, parentBridgeOrigin, later, unlater, send, signal, snapshot,
+    container, selection, snapshotMod, nested, anchors, navigation, loginMonitor,
+    peekStyles, scheduler, domObserver, commands, releaseSpace,
+  });
+
+  return { send, signal, updatePage: scheduler.updatePage };
 }

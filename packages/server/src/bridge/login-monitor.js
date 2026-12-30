@@ -18,17 +18,109 @@ function isSameOriginUrl(rawUrl) {
 }
 
 /**
- * 安装服务登录态轻量监测模块（仅被动观测，绝不改动业务请求/响应/Cookie）：
- * - 通过同源 GET /__miyoo/auth-state 探测布尔登录态（永不读取或回传 Cookie 值）；
- * - 在直属登录弹窗 iframe（unbound）内上报路由变化与登录态变化（供自动关窗判断）；
- * - 在画板 iframe（bound）内捕获同源 HTTP 401，上报 auth-required（供聚光灯引导触发）。
+ * @param {{
+ *   state: Pick<import('./bridge-env.d.ts').BridgeState, 'binding'>,
+ *   emitLoginRoute: (force?: boolean) => void,
+ *   scheduleLoginCheck: () => void,
+ *   checkAuthState: (opts?: { emitUnbound?: boolean }) => Promise<any>,
+ * }} ctx
+ */
+function installUnboundLoginRouteWatchers({ state, emitLoginRoute, scheduleLoginCheck, checkAuthState }) {
+  const onRouteEvent = () => {
+    if (state.binding) return;
+    emitLoginRoute();
+    scheduleLoginCheck();
+  };
+  window.addEventListener('popstate', onRouteEvent);
+  window.addEventListener('hashchange', onRouteEvent);
+  const reportCurrentAuth = () => {
+    if (state.binding) return;
+    emitLoginRoute(true);
+    void checkAuthState({ emitUnbound: true });
+  };
+  window.addEventListener('load', reportCurrentAuth);
+  if (document.readyState === 'complete') reportCurrentAuth();
+  if (typeof history?.pushState === 'function') {
+    const origPushState = history.pushState;
+    history.pushState = function (...args) {
+      const result = Reflect.apply(origPushState, this, args);
+      onRouteEvent();
+      return result;
+    };
+  }
+  if (typeof history?.replaceState === 'function') {
+    const origReplaceState = history.replaceState;
+    history.replaceState = function (...args) {
+      const result = Reflect.apply(origReplaceState, this, args);
+      onRouteEvent();
+      return result;
+    };
+  }
+}
+
+/**
+ * @param {{
+ *   isDirectTopChild: boolean,
+ *   state: Pick<import('./bridge-env.d.ts').BridgeState, 'binding'>,
+ *   emit401: () => void,
+ *   scheduleLoginCheck: () => void,
+ * }} ctx
+ */
+function installSameOriginAuthInterceptors({ isDirectTopChild, state, emit401, scheduleLoginCheck }) {
+  if (typeof window.fetch === 'function') {
+    const origFetch = window.fetch;
+    window.fetch = function (...args) {
+      const first = /** @type {any} */ (args[0]);
+      const reqUrl = typeof first === 'string' ? first : (first && typeof first.url === 'string' ? first.url : '');
+      const promise = Reflect.apply(origFetch, this, args);
+      if (isSameOriginUrl(reqUrl)) {
+        promise.then(res => {
+          if (res?.status === 401) emit401();
+          else if (res && res.status >= 200 && res.status < 400 && isDirectTopChild && !state.binding) {
+            scheduleLoginCheck();
+          }
+        }, () => {});
+      }
+      return promise;
+    };
+  }
+
+  if (typeof XMLHttpRequest === 'function' && XMLHttpRequest.prototype?.open && XMLHttpRequest.prototype?.send) {
+    const origOpen = XMLHttpRequest.prototype.open;
+    const origSend = XMLHttpRequest.prototype.send;
+    /** @type {WeakMap<XMLHttpRequest, string>} */
+    const xhrUrls = new WeakMap();
+    /** @type {any} */ (XMLHttpRequest.prototype).open = function (/** @type {string} */ method, /** @type {string | URL} */ url, /** @type {any[]} */ ...rest) {
+      xhrUrls.set(this, typeof url === 'string' ? url : String(url ?? ''));
+      return Reflect.apply(origOpen, this, [method, url, ...rest]);
+    };
+    XMLHttpRequest.prototype.send = function (/** @type {any[]} */ ...args) {
+      const url = xhrUrls.get(this) ?? '';
+      if (isSameOriginUrl(url)) {
+        this.addEventListener?.('load', () => {
+          if (this.status === 401) emit401();
+          else if (this.status >= 200 && this.status < 400 && isDirectTopChild && !state.binding) {
+            scheduleLoginCheck();
+          }
+        }, { once: true });
+      }
+      return Reflect.apply(origSend, this, args);
+    };
+  }
+}
+
+/**
+ * 安装服务登录态轻量监测模块（仅被动观测，绝不改动业务请求/响应/Cookie）
  * @param {Pick<import('./bridge-env.d.ts').BridgeEnv, 'later' | 'unlater' | 'loadError'>} env
  * @param {Pick<import('./bridge-env.d.ts').BridgeState, 'canvasOrigin' | 'binding'>} state
  */
 export function createLoginMonitor(env, state) {
   const { later, unlater, loadError } = env;
   /** @param {Record<string, unknown>} message */
-  const send = message => window.parent.postMessage({ channel: BRIDGE_CHANNEL, ...message }, state.canvasOrigin);
+  const send = message => {
+    if (typeof window === 'undefined') return;
+    try { window?.parent?.postMessage?.({ channel: BRIDGE_CHANNEL, ...message }, state.canvasOrigin); } catch { /* detached frame */ }
+  };
   /**
    * @param {string} type
    * @param {Record<string, unknown>} [detail]
@@ -36,7 +128,7 @@ export function createLoginMonitor(env, state) {
   const signal = (type, detail) => {
     if (state.binding) send({ type, ...state.binding, ...detail });
   };
-  const currentRoute = () => `${location.pathname}${location.search}${location.hash}`;
+  const currentRoute = () => (typeof location !== 'undefined' && location ? `${location.pathname}${location.search}${location.hash}` : '');
   const isDirectTopChild = window.parent === window.top && window.parent !== window;
 
   let pending401 = false;
@@ -66,10 +158,6 @@ export function createLoginMonitor(env, state) {
     }
   }
 
-  function notifyPendingAuthRequired() {
-    if (pending401 && state.binding) emit401();
-  }
-
   function emitLoginRoute(force = false) {
     if (!isDirectTopChild || state.binding) return;
     const route = currentRoute();
@@ -84,11 +172,7 @@ export function createLoginMonitor(env, state) {
     }
     if (!lastAuthCheckInFlight) {
       lastAuthCheckInFlight = settleBrowserPromise(
-        fetch(AUTH_STATE_URL, {
-          method: 'GET',
-          credentials: 'include',
-          cache: 'no-store',
-        })
+        fetch(AUTH_STATE_URL, { method: 'GET', credentials: 'include', cache: 'no-store' })
           .then(res => (res.ok ? settleBrowserPromise(res.json(), null) : null))
           .then(body => {
             const val = body?.ok === true ? body.hasLoginCookie : null;
@@ -125,85 +209,12 @@ export function createLoginMonitor(env, state) {
   });
 
   if (isDirectTopChild) {
-    const onRouteEvent = () => {
-      if (state.binding) return;
-      emitLoginRoute();
-      scheduleLoginCheck();
-    };
-    window.addEventListener('popstate', onRouteEvent);
-    window.addEventListener('hashchange', onRouteEvent);
-    const reportCurrentAuth = () => {
-      if (state.binding) return;
-      emitLoginRoute(true);
-      void checkAuthState({ emitUnbound: true });
-    };
-    window.addEventListener('load', reportCurrentAuth);
-    if (document.readyState === 'complete') {
-      reportCurrentAuth();
-    }
-    if (typeof history?.pushState === 'function') {
-      const origPushState = history.pushState;
-      history.pushState = function (...args) {
-        const result = Reflect.apply(origPushState, this, args);
-        onRouteEvent();
-        return result;
-      };
-    }
-    if (typeof history?.replaceState === 'function') {
-      const origReplaceState = history.replaceState;
-      history.replaceState = function (...args) {
-        const result = Reflect.apply(origReplaceState, this, args);
-        onRouteEvent();
-        return result;
-      };
-    }
+    installUnboundLoginRouteWatchers({ state, emitLoginRoute, scheduleLoginCheck, checkAuthState });
   }
-
-  if (typeof window.fetch === 'function') {
-    const origFetch = window.fetch;
-    window.fetch = function (...args) {
-      const first = /** @type {any} */ (args[0]);
-      const reqUrl = typeof first === 'string'
-        ? first
-        : (first && typeof first.url === 'string' ? first.url : '');
-      const promise = Reflect.apply(origFetch, this, args);
-      if (isSameOriginUrl(reqUrl)) {
-        promise.then(res => {
-          if (res?.status === 401) emit401();
-          else if (res && res.status >= 200 && res.status < 400 && isDirectTopChild && !state.binding) {
-            scheduleLoginCheck();
-          }
-        }, () => {});
-      }
-      return promise;
-    };
-  }
-
-  if (typeof XMLHttpRequest === 'function' && XMLHttpRequest.prototype?.open && XMLHttpRequest.prototype?.send) {
-    const origOpen = XMLHttpRequest.prototype.open;
-    const origSend = XMLHttpRequest.prototype.send;
-    /** @type {WeakMap<XMLHttpRequest, string>} */
-    const xhrUrls = new WeakMap();
-    /** @type {any} */ (XMLHttpRequest.prototype).open = function (/** @type {string} */ method, /** @type {string | URL} */ url, /** @type {any[]} */ ...rest) {
-      xhrUrls.set(this, typeof url === 'string' ? url : String(url ?? ''));
-      return Reflect.apply(origOpen, this, [method, url, ...rest]);
-    };
-    XMLHttpRequest.prototype.send = function (/** @type {any[]} */ ...args) {
-      const url = xhrUrls.get(this) ?? '';
-      if (isSameOriginUrl(url)) {
-        this.addEventListener?.('load', () => {
-          if (this.status === 401) emit401();
-          else if (this.status >= 200 && this.status < 400 && isDirectTopChild && !state.binding) {
-            scheduleLoginCheck();
-          }
-        }, { once: true });
-      }
-      return Reflect.apply(origSend, this, args);
-    };
-  }
+  installSameOriginAuthInterceptors({ isDirectTopChild, state, emit401, scheduleLoginCheck });
 
   return {
     checkAuthState: () => checkAuthState({ emitUnbound: false }),
-    notifyPendingAuthRequired,
+    notifyPendingAuthRequired: () => { if (pending401 && state.binding) emit401(); },
   };
 }
