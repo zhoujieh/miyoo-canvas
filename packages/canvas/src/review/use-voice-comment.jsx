@@ -121,14 +121,14 @@ export function useVoiceComment(/** @type {any} */ {
   }, []);
 
   const stopAndSummarizeRef = useRef(/** @type {any} */ (null));
-  const handleInlineStopRequested = useCallback(() => { void stopAndSummarizeRef.current?.(); }, []);
   const {
-    liveView: inlineLiveSnapshot, startInlinePromptCapture, stopInlineCaptureAndCommit, cancelInlineCapture,
-    pauseForManualEdit: pauseInlineForManualEdit, syncManualEdit, setInsertOffset, finalizeForSend: finalizeInlineForSend, resetLiveDraft, setHotwordsContextProvider,
+    liveView: inlineLiveSnapshot, hasActiveInlineCapture, startInlinePromptCapture, stopInlineCaptureAndCommit, cancelInlineCapture,
+    pauseForManualEdit: pauseInlineForManualEdit, syncManualEdit, setInsertOffset, setImeComposing,
+    undoPolish, redoPolish, retryLastCapture, registerFieldSink,
+    finalizeForSend: finalizeInlineForSend, resetLiveDraft, setHotwordsContextProvider,
   } = useVoiceInlineSession({
     serverMode, currentSceneTabId, browserDictationSupported, stateRef, dispatch,
-    setLevels, idleLevels: IDLE_LEVELS, onCommitRef, onFallbackRef, statusRef,
-    onStopRequested: handleInlineStopRequested,
+    setLevels, idleLevels: IDLE_LEVELS, onFallbackRef, statusRef,
   });
 
   const cleanupLegacyCapture = useCallback(() => {
@@ -280,7 +280,7 @@ export function useVoiceComment(/** @type {any} */ {
     }
   }, [availability.configured, effectiveBrowserSttState, prefs?.voiceApiConfig, serverMode, voiceSttSource, voiceSummarizeProtocol]);
 
-  const stopAndSummarize = useCallback(async () => {
+  const stopAndSummarize = useCallback(async (/** @type {{ reason?: string } | null} */ opts = null) => {
     if (stoppingRef.current || stateRef.current.phase !== 'recording') return;
     stoppingRef.current = true;
     stopDictationWave();
@@ -295,7 +295,7 @@ export function useVoiceComment(/** @type {any} */ {
     setLevels(IDLE_LEVELS);
 
     try {
-      if (await stopInlineCaptureAndCommit(currentSnapshot)) return;
+      if (await stopInlineCaptureAndCommit(currentSnapshot, opts ?? undefined)) return;
       if (dict) {
         await finalizeBrowserDictation({
           dictation: dict,
@@ -368,14 +368,14 @@ export function useVoiceComment(/** @type {any} */ {
     }
   }, [state.waitingForModel, state.phase, state.id, effectiveBrowserSttState, runSummarize]);
 
-  // 录音计时与 5 分钟自动停录
+  // 录音计时与 5 分钟自动停录（内联模式优雅留框保稿，绝不自动发出半截话）
   useEffect(() => {
     if (state.phase !== 'recording') return undefined;
     const timer = setInterval(() => {
       const elapsed = Math.max(0, Date.now() - stateRef.current.startedAt);
       dispatch({ type: 'TICK', elapsedMs: elapsed });
       if (elapsed >= VOICE_MAX_DURATION_MS) {
-        void stopAndSummarizeRef.current();
+        void stopAndSummarizeRef.current({ reason: 'max-duration' });
       }
     }, 200);
     return () => clearInterval(timer);
@@ -414,7 +414,13 @@ export function useVoiceComment(/** @type {any} */ {
   }, [voiceExpandedActive, state.targetKind, inlineLiveSnapshot.backend]);
   const startCaptureSession = useCallback(async (/** @type {any} */ { id, captureId = null, targetKind = 'new', replyNoteId = null, anchor = null, draftText = '', sceneTabId = currentSceneTabId, insertOffset = null, inlineMode = true }) => {
     const resolvedCaptureId = captureId ?? id ?? null;
-    if (stateRef.current.phase !== 'idle') {
+    const canInlineHandoff = Boolean(
+      serverMode !== 'public-review'
+      && inlineMode !== false
+      && (targetKind === 'prompt' || targetKind === 'new' || targetKind === 'reply')
+      && hasActiveInlineCapture(),
+    );
+    if (stateRef.current.phase !== 'idle' && !canInlineHandoff) {
       if (stateRef.current.phase === 'recording') dispatch({ type: stateRef.current.expanded ? 'COLLAPSE' : 'EXPAND' });
       statusRef.current?.('已有进行中的语音评论');
       return { ok: false, busy: true };
@@ -513,7 +519,7 @@ export function useVoiceComment(/** @type {any} */ {
       statusRef.current?.('无法访问麦克风，已切换文本输入');
       return { ok: false, fallbackText: true };
     }
-  }, [availability, browserDictationSupported, cleanupCapture, currentSceneTabId, serverMode, startInlinePromptCapture]);
+  }, [availability, browserDictationSupported, cleanupCapture, currentSceneTabId, hasActiveInlineCapture, serverMode, startInlinePromptCapture]);
 
   const updateAnchor = useCallback((/** @type {any} */ id, /** @type {any} */ patch) => {
     dispatch({ type: 'UPDATE_ANCHOR', id, patch });
@@ -624,6 +630,11 @@ export function useVoiceComment(/** @type {any} */ {
     pauseForManualEdit,
     syncManualEdit,
     setInsertOffset,
+    setImeComposing,
+    undoPolish,
+    redoPolish,
+    retryLastCapture,
+    registerFieldSink,
     finalizeForSend,
     resetLiveDraft,
     setHotwordsContextProvider,

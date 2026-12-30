@@ -6,7 +6,7 @@ import { ChatSendButton } from '../ui/rich-controls';
 import { CompanionInlineError } from './companion-inline-error';
 import { Glyph } from '../ui/icons';
 import { MiyooAvatar } from '../ui/miyoo-avatar';
-import { VoiceInlineTextEditor } from '../ui/voice-inline-editor';
+import { VoiceInlineStatusAction, VoiceInlineTextEditor } from '../ui/voice-inline-editor';
 import { VoiceMicIcon, VoicePill } from '../ui/voice-pill';
 import { createInlineVoiceEditorHandlers, resolveInlineVoiceFieldState } from '../review/use-inline-voice-field.mjs';
 import {
@@ -317,6 +317,19 @@ export function CompanionCapsule(/** @type {any} */ {
           }}
         />
       )}
+      {isInlineVoice && (
+        <VoiceInlineStatusAction
+          isFinalizingAsr={voiceField.isFinalizingAsr}
+          isPolishing={voiceField.isPolishing}
+          canUndoPolish={voiceField.canUndoPolish}
+          canRetry={voiceField.canRetry}
+          onUndoPolish={() => {
+            const res = voice?.undoPolish?.();
+            if (res?.changed && typeof res.text === 'string') onChangeText?.(res.text);
+          }}
+          onRetry={() => voice?.retryLastCapture?.()}
+        />
+      )}
       {hasVoiceTrigger && (
         <IconButton
           size="sm"
@@ -354,9 +367,12 @@ export function CompanionCapsule(/** @type {any} */ {
       transition={contentFadeTransition}
       onCompositionStart={() => {
         onComposingChange?.(true);
-        if (isInlineListening) voiceHandlers.pauseFromElement(inputRef.current, displayComposerText);
+        voiceHandlers.onCompositionStart({ currentTarget: inputRef.current });
       }}
-      onCompositionEnd={() => onComposingChange?.(false)}
+      onCompositionEnd={() => {
+        onComposingChange?.(false);
+        voiceHandlers.onCompositionEnd();
+      }}
     >
       <AnimatePresence>
         {slash.slashOpen && (
@@ -501,6 +517,8 @@ export function CompanionCapsule(/** @type {any} */ {
                 onPointerDown={voiceHandlers.onPointerDown}
                 onPaste={voiceHandlers.onPaste}
                 onCut={voiceHandlers.onCut}
+                onCompositionStart={voiceHandlers.onCompositionStart}
+                onCompositionEnd={voiceHandlers.onCompositionEnd}
                 onChange={(/** @type {any} */ event) => {
                   const { nextVal, nextCaret } = voiceHandlers.onChange(event);
                   slash.handleInputChange(nextVal, nextCaret);

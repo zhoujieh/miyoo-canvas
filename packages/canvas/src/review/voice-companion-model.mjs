@@ -1,20 +1,21 @@
 // @ts-check
 import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
 import { normalizeVoiceApiConfig, preferencesStore } from '../workspace/preferences.mjs';
-import { VOICE_WAVE_BARS } from './voice-audio.mjs';
-import { VOICE_STREAM_DEFAULT_CHUNK_MS, VOICE_STREAM_SAMPLE_RATE } from './voice-local-stream-client.mjs';
 import {
   VOICE_PAUSE_POLISH_MS,
   createPausePolishController,
   deterministicPausePolishClient,
   replaceFinalizedSegmentInText,
 } from './voice-pause-polish.mjs';
+import { resamplePcmLinear, startLocalStreamPcmCapture } from './voice-pcm-capture.mjs';
 
 export {
   VOICE_PAUSE_POLISH_MS,
   createPausePolishController,
   deterministicPausePolishClient,
   replaceFinalizedSegmentInText,
+  resamplePcmLinear,
+  startLocalStreamPcmCapture,
 };
 export const VOICE_STATUS_CACHE_MS = 30_000;
 export const MAX_VOICE_LOCKED_SEGMENTS = 32;
@@ -43,24 +44,6 @@ export function shouldTriggerRuntimePrepare(/** @type {any} */ status) {
   if (status.supported === false || status.state === 'unsupported') return false;
   if (status.state === 'not_installed') return true;
   return status.state === 'idle' && !status.offlineReady;
-}
-
-/**
- * 从会话累计转写文本中剥离已定稿消费的原始前缀，仅返回尚未定稿的新增片段（防止每次停顿后重复拼接前句）。
- */
-export function extractUnconsumedTranscriptDelta(cumulativeText = '', consumedPrefix = '') {
-  const full = typeof cumulativeText === 'string' ? cumulativeText.trim() : '';
-  const consumed = typeof consumedPrefix === 'string' ? consumedPrefix.trim() : '';
-  if (!full) return '';
-  if (!consumed) return full;
-  if (full.startsWith(consumed)) return full.slice(consumed.length).trimStart();
-  let lcp = 0;
-  const minLen = Math.min(full.length, consumed.length);
-  while (lcp < minLen && full[lcp] === consumed[lcp]) lcp += 1;
-  if (lcp > 0 && lcp >= Math.floor(consumed.length * 0.6)) {
-    return full.slice(lcp).trimStart();
-  }
-  return full.length <= consumed.length ? '' : full.slice(consumed.length).trimStart();
 }
 
 /**
@@ -186,28 +169,6 @@ export function shouldAutoPauseOnKeyDown(/** @type {any} */ event) {
 }
 
 /**
- * 将任意采样率 Float32 PCM 线性重采样为目标采样率（默认 16kHz）。
- */
-export function resamplePcmLinear(/** @type {any} */ samples, /** @type {any} */ sourceRate, targetRate = VOICE_STREAM_SAMPLE_RATE) {
-  const src = samples instanceof Float32Array ? samples : Float32Array.from(samples || []);
-  if (!src.length || !Number.isFinite(sourceRate) || sourceRate <= 0 || sourceRate === targetRate) {
-    return src;
-  }
-  const ratio = sourceRate / targetRate;
-  const outLength = Math.max(1, Math.round(src.length / ratio));
-  const out = new Float32Array(outLength);
-  for (let i = 0; i < outLength; i += 1) {
-    const pos = i * ratio;
-    const idx = Math.floor(pos);
-    const frac = pos - idx;
-    const a = src[idx] ?? 0;
-    const b = src[Math.min(src.length - 1, idx + 1)] ?? a;
-    out[i] = a + (b - a) * frac;
-  }
-  return out;
-}
-
-/**
  * 创建本地流式语音与顺句小模型运行时协调器：
  * - 自动查询 `/api/voice/stream/status` 与 `/api/voice/polish/status`；
  * - 未安装时在后台静默触发 `prepare`，绝不阻塞用户也绝不弹报错；
@@ -299,24 +260,26 @@ export function createVoiceRuntimeCoordinator(/** @type {any} */ {
     return checkStatus('polish', '/api/voice/polish/status', '/api/voice/polish/prepare', opts);
   }
 
-  async function requestPolish(/** @type {any} */ { mode = 'pause', text = '', hotwords = [], lockedSegments = [], signal } = {}) {
+  async function requestPolish(/** @type {any} */ { mode = 'pause', text = '', hotwords = [], lockedSegments = [], voiceAutoStructure = true, signal } = {}) {
     const raw = typeof text === 'string' ? text.trim() : '';
-    if (!raw) return { ok: false, text: '', source: 'empty', degraded: true, runtimeState: 'idle' };
-    if (isPublicReview) return { ok: false, text: raw, source: 'disabled', degraded: true, runtimeState: 'unavailable' };
+    if (!raw) return { ok: false, text: '', rawText: '', changed: false, tier: 'tier1', source: 'empty', degraded: true, runtimeState: 'idle' };
+    if (isPublicReview) return { ok: false, text: raw, rawText: raw, changed: false, tier: 'deterministic-fallback', source: 'disabled', degraded: true, runtimeState: 'unavailable' };
     try {
       const cfg = normalizeVoiceApiConfig(typeof getVoiceApiConfig === 'function' ? getVoiceApiConfig() : null);
       /** @type {Record<string, string>} */ const extraHeaders = {};
       if (cfg.apiBaseUrl) extraHeaders['X-Miyoo-Voice-Api-Base-Url'] = cfg.apiBaseUrl;
       if (cfg.apiKey) extraHeaders['X-Miyoo-Voice-Api-Key'] = cfg.apiKey;
       if (cfg.model) extraHeaders['X-Miyoo-Voice-Model'] = cfg.model;
+      const resolvedMode = mode === 'submit' || mode === 'stop' ? mode : 'pause';
       const payload = await requestJson('/api/voice/polish', {
         method: 'POST',
         extraHeaders,
         body: {
-          mode: mode === 'submit' ? 'submit' : 'pause',
+          mode: resolvedMode,
           text: raw,
           hotwords: Array.isArray(hotwords) ? hotwords : [],
           lockedSegments: Array.isArray(lockedSegments) ? lockedSegments : [],
+          voiceAutoStructure: voiceAutoStructure !== false,
         },
         signal,
       });
@@ -331,15 +294,19 @@ export function createVoiceRuntimeCoordinator(/** @type {any} */ {
         return {
           ok: true,
           text: polished,
+          rawText: typeof payload.rawText === 'string' ? payload.rawText : raw,
+          changed: typeof payload.changed === 'boolean' ? payload.changed : polished !== raw,
+          tier: typeof payload.tier === 'string' ? payload.tier : 'tier1',
           source: payload.source || 'local-llm',
           degraded: Boolean(payload.degraded),
+          guardrailTriggered: Boolean(payload.guardrailTriggered),
           runtimeState,
         };
       }
     } catch {
       // 网络或中止异常静默回退原文
     }
-    return { ok: false, text: raw, source: 'fallback', degraded: true, runtimeState: 'unavailable' };
+    return { ok: false, text: raw, rawText: raw, changed: false, tier: 'deterministic-fallback', source: 'fallback', degraded: true, runtimeState: 'unavailable' };
   }
 
   function resetCache() {
@@ -357,159 +324,3 @@ export function createVoiceRuntimeCoordinator(/** @type {any} */ {
   };
 }
 
-/**
- * 启动 16kHz 单声道 PCM 实时采集（供本地 Zipformer 流式听写 + 声波可视化共用同一麦克风流）。
- * 通过静音 GainNode 驱动 ScriptProcessorNode，零回声啸叫；停止或取消时幂等释放全部音轨与 AudioContext。
- */
-export async function startLocalStreamPcmCapture(/** @type {any} */ {
-  onChunk,
-  onLevels,
-  onTrackEnded,
-  targetSampleRate = VOICE_STREAM_SAMPLE_RATE,
-  chunkMs = VOICE_STREAM_DEFAULT_CHUNK_MS,
-} = {}) {
-  const nav = typeof navigator !== 'undefined' ? navigator : null;
-  if (!nav?.mediaDevices?.getUserMedia) {
-    throw new Error('当前浏览器不支持麦克风采集');
-  }
-  const AudioCtx = typeof AudioContext !== 'undefined' ? AudioContext : /** @type {any} */ (globalThis).webkitAudioContext;
-  if (!AudioCtx) {
-    throw new Error('当前浏览器不支持 AudioContext');
-  }
-
-  const stream = await nav.mediaDevices.getUserMedia({ audio: true });
-  let audioCtx = /** @type {any} */ (null);
-  let source = /** @type {any} */ (null);
-  let processor = /** @type {any} */ (null);
-  let mutedGain = /** @type {any} */ (null);
-  let rafId = /** @type {any} */ (null);
-  let disposed = false;
-
-  const chunkSamples = Math.max(160, Math.round((targetSampleRate * chunkMs) / 1000));
-  let pcmQueue = /** @type {any[]} */ ([]);
-  let pcmQueueLen = 0;
-
-  function flushQueue(forceAll = false) {
-    if (pcmQueueLen === 0) return;
-    if (!forceAll && pcmQueueLen < chunkSamples) return;
-    const merged = new Float32Array(pcmQueueLen);
-    let offset = 0;
-    for (const part of pcmQueue) {
-      merged.set(part, offset);
-      offset += part.length;
-    }
-    pcmQueue = [];
-    pcmQueueLen = 0;
-    let cursor = 0;
-    while (cursor + chunkSamples <= merged.length) {
-      onChunk?.(merged.slice(cursor, cursor + chunkSamples));
-      cursor += chunkSamples;
-    }
-    if (cursor < merged.length) {
-      if (forceAll) {
-        onChunk?.(merged.slice(cursor));
-      } else {
-        const rest = merged.slice(cursor);
-        pcmQueue.push(rest);
-        pcmQueueLen = rest.length;
-      }
-    }
-  }
-
-  const handleTrackEnded = () => {
-    if (!disposed) onTrackEnded?.();
-  };
-
-  function dispose() {
-    if (disposed) return;
-    disposed = true;
-    if (rafId !== null) {
-      cancelAnimationFrame(rafId);
-      rafId = null;
-    }
-    if (processor) {
-      processor.onaudioprocess = null;
-      try { processor.disconnect(); } catch { /* 清理忽略 */ }
-      processor = null;
-    }
-    try { source?.disconnect(); } catch { /* 清理忽略 */ }
-    try { mutedGain?.disconnect(); } catch { /* 清理忽略 */ }
-    source = null;
-    mutedGain = null;
-    for (const track of stream.getTracks()) {
-      track.removeEventListener?.('ended', handleTrackEnded);
-      track.stop();
-    }
-    if (audioCtx) {
-      const ctx = audioCtx;
-      audioCtx = null;
-      void ctx.close().catch((/** @type {unknown} */ err) => { console.debug?.("[voice-companion] close", err); });
-    }
-  }
-
-  try {
-    audioCtx = new AudioCtx();
-    source = audioCtx.createMediaStreamSource(stream);
-
-    if (typeof onLevels === 'function') {
-      const analyser = audioCtx.createAnalyser();
-      analyser.fftSize = 64;
-      analyser.smoothingTimeConstant = 0.72;
-      source.connect(analyser);
-      const freqData = new Uint8Array(analyser.frequencyBinCount);
-      const tick = () => {
-        if (disposed) return;
-        analyser.getByteFrequencyData(freqData);
-        const levels = [];
-        const bucketSize = Math.max(1, Math.floor(freqData.length / VOICE_WAVE_BARS));
-        for (let i = 0; i < VOICE_WAVE_BARS; i += 1) {
-          let sum = 0;
-          for (let j = 0; j < bucketSize; j += 1) sum += freqData[i * bucketSize + j] || 0;
-          const avg = sum / (bucketSize * 255);
-          levels.push(Math.max(0.18, Math.min(1, avg * 1.45 + 0.16)));
-        }
-        onLevels(levels);
-        rafId = requestAnimationFrame(tick);
-      };
-      rafId = requestAnimationFrame(tick);
-    }
-
-    if (typeof audioCtx.createScriptProcessor === 'function') {
-      processor = audioCtx.createScriptProcessor(2048, 1, 1);
-      mutedGain = audioCtx.createGain();
-      mutedGain.gain.value = 0;
-      processor.onaudioprocess = (/** @type {any} */ event) => {
-        if (disposed) return;
-        const input = event?.inputBuffer?.getChannelData?.(0);
-        if (!input || !input.length) return;
-        const resampled = resamplePcmLinear(input, audioCtx.sampleRate, targetSampleRate);
-        pcmQueue.push(resampled);
-        pcmQueueLen += resampled.length;
-        flushQueue(false);
-      };
-      source.connect(processor);
-      processor.connect(mutedGain);
-      mutedGain.connect(audioCtx.destination);
-    }
-
-    for (const track of stream.getAudioTracks()) {
-      track.addEventListener?.('ended', handleTrackEnded);
-    }
-  } catch (err) {
-    dispose();
-    throw err;
-  }
-
-  return {
-    stop() {
-      flushQueue(true);
-      dispose();
-    },
-    cancel() {
-      pcmQueue = [];
-      pcmQueueLen = 0;
-      dispose();
-    },
-    dispose,
-  };
-}

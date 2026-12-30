@@ -207,15 +207,17 @@ export function CompanionSessionCard(/** @type {any} */ {
   const anyMenuOpen = Boolean(ui.composerPickerOpen || slash.slashOpen);
   const hasFollowUpText = Boolean(ui.followUpText.trim());
 
+  const isVoiceBusy = Boolean(voiceField.isListening || voiceField.isFinalizingAsr || voiceField.isPolishing);
   useEffect(() => {
     onDirtyChange?.({
       hasInputFocus: ui.inputFocused,
       hasText: hasFollowUpText,
       isComposing: ui.composing,
+      isRecording: isVoiceBusy,
       hasOpenSubmenu: anyMenuOpen,
       hasPendingAskUser: hasPendingAsk,
     });
-  }, [ui.inputFocused, hasFollowUpText, ui.composing, anyMenuOpen, hasPendingAsk, onDirtyChange]);
+  }, [ui.inputFocused, hasFollowUpText, ui.composing, isVoiceBusy, anyMenuOpen, hasPendingAsk, onDirtyChange]);
 
   const focusItemIds = useMemo(
     () => (Array.isArray(focusItems) ? focusItems.map((/** @type {any} */ item) => item?.id).filter(Boolean) : EMPTY),
@@ -251,7 +253,8 @@ export function CompanionSessionCard(/** @type {any} */ {
 
   const handleSend = async (submittedValue = displayFollowUpText) => {
     const trimmed = String(submittedValue ?? displayFollowUpText ?? '').trim();
-    if ((!trimmed && !hasPendingStyles && !isInlineListening && !voiceField.hasContent) || ui.sending || !onSendFollowUp) return;
+    if (/** @type {any} */ (lastVoiceNonceRef).sendingLock || (!trimmed && !hasPendingStyles && !isInlineListening && !voiceField.hasContent) || ui.sending || !onSendFollowUp) return;
+    /** @type {any} */ (lastVoiceNonceRef).sendingLock = true;
     dispatchUi({ type: 'SET_FIELD', key: 'sending', value: true });
     try {
       let targetAgentId = activeBotTarget?.agentId ?? null;
@@ -269,6 +272,7 @@ export function CompanionSessionCard(/** @type {any} */ {
         inputCaretChange?.(0, '');
       }
     } finally {
+      /** @type {any} */ (lastVoiceNonceRef).sendingLock = false;
       dispatchUi({ type: 'SET_FIELD', key: 'sending', value: false });
     }
   };
