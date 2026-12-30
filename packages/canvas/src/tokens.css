@@ -53,6 +53,8 @@
 
   --glass-surface-opaque: #FAFAFB;
   --glass-surface: rgb(250 250 252 / 92%);
+  --restore-btn-surface: var(--colors-surface);
+  --restore-btn-surface-hover: color-mix(in srgb, var(--colors-surface) 92%, var(--colors-text) 8%);
   --glass-drawer-surface: var(--surface-floating-bg);
   --glass-drawer-filter: var(--surface-floating-filter);
   --glass-card-surface: var(--surface-card-bg);
@@ -330,6 +332,8 @@
   --colors-pin-summary-text: var(--colors-text);
   --glass-surface-opaque: #202024;
   --glass-surface: rgb(24 24 28 / 92%);
+  --restore-btn-surface: color-mix(in srgb, var(--colors-surface) 80%, var(--colors-text) 20%);
+  --restore-btn-surface-hover: color-mix(in srgb, var(--colors-surface) 70%, var(--colors-text) 30%);
   --glass-drawer-surface: var(--surface-floating-bg);
   --glass-drawer-filter: var(--surface-floating-filter);
   --glass-card-surface: var(--surface-card-bg);

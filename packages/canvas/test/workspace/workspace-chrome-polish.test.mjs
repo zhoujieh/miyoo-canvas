@@ -176,3 +176,21 @@ test('[业务] 工作台左右侧边栏渲染 ChevronsLeft/ChevronsRight 极简�
   }));
   assert.doesNotMatch(reqEntryHtml, /aria-current="page"|data-selected="true"/);
 });
+
+test('[业务] 全屏与右侧收起恢复入口具备高对比度主色、深浅抬升背景与清晰轮廓环', () => {
+  const restore = distCssDeclarations('.workspace-fullscreen-restore');
+  assert.equal(restore.get('opacity'), '1');
+
+  const btnBase = distCssDeclarations('.workspace-fullscreen-restore-btn.ui-glass');
+  assert.equal(btnBase.get('color'), 'var(--colors-text)');
+  assert.equal(btnBase.get('background-color'), 'var(--restore-btn-surface)');
+  assert.equal(btnBase.get('inline-size'), 'var(--tool-button-size)');
+  assert.equal(btnBase.get('block-size'), 'var(--tool-button-size)');
+  assert.match(btnBase.get('box-shadow') ?? '', /color-mix\(in srgb,var\(--colors-text\) 20%,transparent\)|color-mix\(in srgb, var\(--colors-text\) 20%, transparent\)/);
+
+  const distCss = loadDistCss();
+  assert.match(distCss, /:root\{[^}]*--restore-btn-surface:\s*var\(--colors-surface\)/);
+  assert.match(distCss, /:root\[data-theme="?dark"?\]\{[^}]*--restore-btn-surface:\s*color-mix\(in srgb,\s*var\(--colors-surface\) 80%,\s*var\(--colors-text\) 20%\)/);
+  assert.match(distCss, /\.workspace-right-restore-btn\.ui-glass/);
+  assert.match(distCss, /\.workspace-fullscreen-restore-btn\.ui-glass:not\(:disabled,\[aria-disabled="?true"?\]\):hover\{[^}]*box-shadow:[^}]*32%/);
+});
