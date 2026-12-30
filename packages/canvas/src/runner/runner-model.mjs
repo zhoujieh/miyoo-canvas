@@ -24,7 +24,6 @@ export const RUNNER_ENTRY_ORDER = 7;
 export const RUNNER_HIDDEN_STORAGE_PREFIX = 'miyoo-runner-hidden:';
 
 export const RUNNER_MODES = Object.freeze(['native', 'miniapp', 'h5', 'tablet', 'pc']);
-export const RUNNER_PC_VIEWPORTS = Object.freeze(['adaptive', '1440', '1920']);
 
 const DEFAULT_H5_PRESET = 'iphone-14';
 const DEFAULT_MINIAPP_PRESET = 'iphone-14';
@@ -250,7 +249,6 @@ export function resolveInitialRunnerState({ capabilities, isPublicReview = false
     h5Preset: DEFAULT_H5_PRESET,
     tabletPreset: DEFAULT_TABLET_PRESET,
     orientation: 'portrait',
-    pcViewport: 'adaptive',
     entryId: activeEntry?.id ?? '',
   };
 }
@@ -459,7 +457,7 @@ export function buildRunnerBoardAndSource({ state, capabilities, data, previews 
 
   const service = entry.serviceId ? (capabilities.serviceMap.get(entry.serviceId) ?? null) : null;
   const orientation = state?.orientation === 'landscape' ? 'landscape' : 'portrait';
-  const adaptive = mode === 'pc' && (state?.pcViewport ?? 'adaptive') === 'adaptive';
+  const adaptive = mode === 'pc';
   const entryHost = entry?.board?.context?.host ?? null;
   const useAppContainer = shouldUseRunnerAppContainer({
     mode,
@@ -471,20 +469,14 @@ export function buildRunnerBoardAndSource({ state, capabilities, data, previews 
   let geom;
   if (mode === 'pc') {
     const basePc = deviceGeometry({ device: 'desktop' }, null, null, data?.devices);
-    if (adaptive) {
-      geom = {
-        ...basePc,
-        w: Math.max(640, Math.round(stageSize?.w || 1280)),
-        h: Math.max(480, Math.round(stageSize?.h || 800)),
-        isPc: true,
-        kind: 'pc',
-        category: 'pc',
-      };
-    } else {
-      const targetW = state?.pcViewport === '1920' ? 1920 : 1440;
-      const targetH = state?.pcViewport === '1920' ? 1080 : 900;
-      geom = { ...basePc, w: targetW, h: targetH, isPc: true, kind: 'pc', category: 'pc' };
-    }
+    geom = {
+      ...basePc,
+      w: Math.max(640, Math.round(stageSize?.w || 1280)),
+      h: Math.max(480, Math.round(stageSize?.h || 800)),
+      isPc: true,
+      kind: 'pc',
+      category: 'pc',
+    };
   } else {
     const preset = mode === 'miniapp'
       ? DEFAULT_MINIAPP_PRESET
