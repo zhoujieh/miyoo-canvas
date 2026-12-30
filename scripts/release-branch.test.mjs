@@ -56,12 +56,12 @@ test('transformReleaseManifest 将 worker 与 panel 入口收敛到 Orca 发布�
     icon: 'assets/icon-512.png',
     main: 'packages/plugin/src/main.mjs',
     contributes: {
-      panels: [{ id: 'miyoo-status', entry: 'packages/plugin/panels/panel.tsx', ui: 'components' }],
+      panels: [{ id: 'miyoo-status', entry: 'packages/plugin/panels/panel.html', ui: 'html' }],
     },
   };
   const next = transformReleaseManifest(source);
   assert.equal(next.main, 'worker/main.mjs');
-  assert.equal(next.contributes.panels[0].entry, 'panels/panel.tsx');
+  assert.equal(next.contributes.panels[0].entry, 'panels/panel.html');
   assert.equal(next.icon, 'assets/icon-512.png');
   assert.equal(next.license, 'Apache-2.0');
   assert.equal(source.main, 'packages/plugin/src/main.mjs');
@@ -89,7 +89,10 @@ test('buildReleaseTree 生成严格精简发布目录、覆盖 runtime-manifest 
       'assets/starter-project/canvas/layout.json',
       'worker/main.mjs',
       'worker/update-runner.mjs',
-      'panels/panel.tsx',
+      'panels/panel.html',
+      'panels/panel.css',
+      'panels/panel.mjs',
+      'panels/panel-render.mjs',
       'packages/server/dist/server.mjs',
       'packages/server/dist/bridge.js',
       'packages/mcp/dist/mcp-stdio.mjs',
@@ -109,7 +112,7 @@ test('buildReleaseTree 生成严格精简发布目录、覆盖 runtime-manifest 
 
     const releaseManifest = JSON.parse(await readFile(path.join(outDir, 'orca-plugin.json'), 'utf8'));
     assert.equal(releaseManifest.main, 'worker/main.mjs');
-    assert.equal(releaseManifest.contributes.panels[0].entry, 'panels/panel.tsx');
+    assert.equal(releaseManifest.contributes.panels[0].entry, 'panels/panel.html');
     assert.equal(releaseManifest.icon, 'assets/icon-512.png');
 
     // 重复生成应得到完全一致的文件清单与字节大小。
