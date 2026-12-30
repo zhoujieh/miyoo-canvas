@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events';
 import test from 'node:test';
 import { createFrameContexts, parseFrameOverrideHeader } from '../src/frame-context.mjs';
 import { resolveProxyBoardContext } from '../src/proxy-board-context.mjs';
+import { containerPayload } from '../src/proxy-html-inject.mjs';
 import { buildCanvasApiResponse } from '../src/public-review-guard.mjs';
 import { handleSurfaceProjectRoutes } from '../src/server-surfaces-routes.mjs';
 import { createNavigationModule } from '../src/bridge/navigation.js';
@@ -94,6 +95,22 @@ test('[代理] frame-context + resolveProxyBoardContext：虚拟 __runner__ 经 
   assert.equal(miniappCtx.isPc, false);
   assert.equal(miniappCtx.surfaceKind, 'miniapp');
   assert.ok(miniappCtx.capsuleSafeArea?.enabled);
+
+  // App 容器服务在 H5/平板模式下省略 host 时，服务端正常激活 App 容器与页面栈（stack: true）
+  const appH5Ctx = resolveProxyBoardContext(
+    { canvas: { scenes: [] } },
+    service,
+    null,
+    '/goods/detail',
+    null,
+    '__runner__',
+    { devicePreset: 'iphone-14', orientation: 'portrait', safeAreaMode: 'cover', serviceId: 'web' },
+  );
+  assert.equal(appH5Ctx.isPc, false);
+  assert.equal(appH5Ctx.stack, true);
+  const appContainer = containerPayload(service, appH5Ctx.context, appH5Ctx.isPc, appH5Ctx.device);
+  assert.equal(appContainer?.kind, 'app');
+  assert.equal(appContainer?.vars?.clientType, 'ios');
 
   // P1-1：空 scenes 但已配合法代理服务时仍返回 canBind: true 以签发 frame nonce
   const emptyScenesCtx = resolveProxyBoardContext({ canvas: { scenes: [] } }, service, null, '/', null, undefined);

@@ -11,6 +11,7 @@ import { pauseLiveDisplays } from '../../src/board/live-pool.mjs';
 import {
   RUNNER_ENTRY_ID,
   RUNNER_ENTRY_ORDER,
+  buildRunnerBoardAndSource,
   buildRunnerFrameOverride,
   classifyRunnerSwitch,
   computeStageScale,
@@ -99,8 +100,82 @@ test('[业务] runner-model：两级切端（同宿主热切 vs 跨宿主重载�
   );
   assert.equal(cleaned, 'http://web.demo.localhost:47632/home?tab=1');
 
-  const pcOverride = buildRunnerFrameOverride({ mode: 'pc', serviceId: 'web' });
+  const pcOverride = buildRunnerFrameOverride({ mode: 'pc', serviceId: 'web', serviceContainerKind: 'app' });
   assert.deepEqual(pcOverride, { devicePreset: 'desktop', host: 'pc', orientation: 'landscape', serviceId: 'web' });
+
+  // App 容器服务在 H5/平板模式下省略 host（不硬写 host: 'browser'），入口显式 browser 时才保留 browser
+  const appH5Override = buildRunnerFrameOverride({ mode: 'h5', serviceId: 'goods-dev', serviceContainerKind: 'app' });
+  assert.equal('host' in (appH5Override ?? {}), false);
+  const appTabletOverride = buildRunnerFrameOverride({ mode: 'tablet', serviceId: 'goods-dev', serviceContainerKind: 'app' });
+  assert.equal('host' in (appTabletOverride ?? {}), false);
+  const explicitBrowserOverride = buildRunnerFrameOverride({
+    mode: 'h5', serviceId: 'goods-dev', serviceContainerKind: 'app', entryHost: 'browser',
+  });
+  assert.equal(explicitBrowserOverride?.host, 'browser');
+});
+
+test('[业务] runner-model：App 容器服务保留 query、PC 模式清理 query、board.theme 默认 light 不随暗黑工作台反色', () => {
+  const prevDoc = globalThis.document;
+  try {
+    /** @type {any} */ (globalThis).document = { documentElement: { dataset: { theme: 'dark' } } };
+    const data = {
+      runtime: {
+        services: [{
+          id: 'goods-dev',
+          label: '微购商品',
+          proxyOrigin: 'http://goods-dev.demo.localhost:48123',
+          proxy: true,
+          container: { kind: 'app', fullscreenParam: 'is_full', query: { client_type: 'ios' } },
+        }],
+        nativeApps: [{ platform: 'ios', bundleId: 'com.demo.app' }],
+      },
+      view: {
+        scenes: [
+          {
+            id: 'goods-home',
+            title: '商品首页',
+            source: { kind: 'url', service: 'goods-dev', path: '/goods?is_full=1&client_type=ios&tab=1' },
+          },
+          {
+            id: 'ios-home',
+            title: 'iOS 首页',
+            poster: '/assets/ios-poster.png',
+            source: { kind: 'native-app', platform: 'ios', bundleId: 'com.demo.app' },
+          },
+        ],
+      },
+    };
+    const capabilities = discoverRunnerCapabilities({ data, isPublicReview: false });
+
+    const h5Built = buildRunnerBoardAndSource({
+      state: { mode: 'h5', h5Preset: 'iphone-14', orientation: 'portrait', entryId: 'svc:goods-dev:/goods?is_full=1&client_type=ios&tab=1' },
+      capabilities,
+      data,
+    });
+    assert.equal(h5Built.board?.context?.host, undefined);
+    assert.equal(h5Built.board?.theme, 'light');
+    assert.match(h5Built.source?.url ?? '', /is_full=1/);
+    assert.match(h5Built.source?.url ?? '', /client_type=ios/);
+
+    const pcBuilt = buildRunnerBoardAndSource({
+      state: { mode: 'pc', pcViewport: 'adaptive', entryId: 'svc:goods-dev:/goods?is_full=1&client_type=ios&tab=1' },
+      capabilities,
+      data,
+    });
+    assert.equal(pcBuilt.board?.context?.host, 'pc');
+    assert.doesNotMatch(pcBuilt.source?.url ?? '', /is_full=1/);
+    assert.doesNotMatch(pcBuilt.source?.url ?? '', /client_type=ios/);
+    assert.match(pcBuilt.source?.url ?? '', /tab=1/);
+
+    const nativeBuilt = buildRunnerBoardAndSource({
+      state: { mode: 'native', nativePlatform: 'ios' },
+      capabilities,
+      data,
+    });
+    assert.equal(nativeBuilt.nativePoster, '/assets/ios-poster.png');
+  } finally {
+    globalThis.document = prevDoc;
+  }
 });
 
 test('[业务] runner-model + native-live-model：舞台等比缩放、手势校准与展开原生画板 bundleId 兜底', () => {

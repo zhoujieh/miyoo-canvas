@@ -16,6 +16,7 @@ import {
   useBoardBridges,
   useBridgeUpdates,
 } from '../board/board-bridge';
+import { imageUrl } from '../board/board-content-layers';
 import { DeviceFrame } from '../board/device-frame';
 import { NativeLiveContainer } from '../board/native-live-container';
 import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
@@ -73,10 +74,17 @@ function NativeSimulatorEmptyGuide({ platform, simStatus, loadingStatus, onRefre
 
 /** @param {any} props */
 function RunnerStageContent({
-  state, isPublicReview, hasNativeConfig, board, source, nativeTarget, nativeActionRef,
+  state, isPublicReview, hasNativeConfig, board, source, nativeTarget, nativePoster, nativeActionRef,
   simStatus, loadingSimStatus, onRefreshSimStatus, capabilities, onSwitchToWeb,
   runnerPagesRef, runnerBridges, frameOverride, frameReloadKey, adaptive, shellW, shellH, stageScale,
 }) {
+  const bezelStyle = /** @type {import('react').CSSProperties} */ ({
+    width: shellW,
+    height: shellH,
+    '--board-radius': `${board?.device?.radius ?? 0}px`,
+    '--board-outline-idle': 'var(--hairline-width)',
+  });
+
   if (state.mode === 'native' && !isPublicReview) {
     if (!hasNativeConfig || !board) {
       return (
@@ -90,22 +98,27 @@ function RunnerStageContent({
         />
       );
     }
+    const posterUrl = nativePoster ? imageUrl(nativePoster) : null;
     return (
       <div className="runner-scale-wrapper" style={{ width: Math.round(shellW * stageScale), height: Math.round(shellH * stageScale) }}>
         <div className="runner-scale-inner" style={{ width: shellW, height: shellH, transform: stageScale < 1 ? `scale(${stageScale})` : undefined }}>
-          <div className="device-screen" data-device={board.device.kind} data-board-theme={board.theme} data-surface-kind="native-app" style={{ width: shellW, height: shellH }}>
-            <NativeLiveContainer
-              key={`${board.id}:${state.nativePlatform}`}
-              board={board}
-              selected
-              visible
-              interactive
-              mode="preview"
-              isPublicReview={false}
-              stageScale={stageScale}
-              nativeTarget={nativeTarget}
-              actionRef={nativeActionRef}
-            />
+          <div className="board-surface runner-device-bezel" style={bezelStyle}>
+            <div className="device-screen" data-device={board.device.kind} data-board-theme={board.theme} data-surface-kind="native-app" style={{ width: shellW, height: shellH }}>
+              <NativeLiveContainer
+                key={`${board.id}:${state.nativePlatform}`}
+                board={board}
+                posterUrl={posterUrl}
+                rawSrc={nativePoster || ''}
+                selected
+                visible
+                interactive
+                mode="preview"
+                isPublicReview={false}
+                stageScale={stageScale}
+                nativeTarget={nativeTarget}
+                actionRef={nativeActionRef}
+              />
+            </div>
           </div>
         </div>
       </div>
@@ -120,6 +133,22 @@ function RunnerStageContent({
       </div>
     );
   }
+  const frameEl = (
+    <DeviceFrame
+      board={board}
+      source={source}
+      display="live"
+      interactive
+      mode="preview"
+      bridges={runnerBridges}
+      isPublicReview={isPublicReview}
+      selected
+      visible
+      frameOverride={frameOverride}
+      disableSnapshots
+      frameReloadKey={frameReloadKey}
+    />
+  );
   return (
     <PageRecovery.Provider value={/** @type {any} */ (runnerPagesRef.current)}>
       <div
@@ -130,20 +159,11 @@ function RunnerStageContent({
           className={adaptive ? 'runner-scale-inner runner-scale-inner--adaptive' : 'runner-scale-inner'}
           style={adaptive ? undefined : { width: shellW, height: shellH, transform: stageScale < 1 ? `scale(${stageScale})` : undefined }}
         >
-          <DeviceFrame
-            board={board}
-            source={source}
-            display="live"
-            interactive
-            mode="preview"
-            bridges={runnerBridges}
-            isPublicReview={isPublicReview}
-            selected
-            visible
-            frameOverride={frameOverride}
-            disableSnapshots
-            frameReloadKey={frameReloadKey}
-          />
+          {adaptive ? frameEl : (
+            <div className="board-surface runner-device-bezel" style={bezelStyle}>
+              {frameEl}
+            </div>
+          )}
         </div>
       </div>
     </PageRecovery.Provider>
@@ -235,7 +255,7 @@ function MultiDeviceRunnerSession({ data, model, previews, isPublicReview, onClo
     return () => { window.removeEventListener('keydown', onKeyDown, true); unsubBridge?.(); };
   }, [onClose, runnerBridges]);
 
-  const { board, source, nativeTarget, appConfig, entry, adaptive } = useMemo(
+  const { board, source, nativeTarget, appConfig, nativePoster, entry, adaptive } = useMemo(
     () => buildRunnerBoardAndSource({ state, capabilities, data, previews, stageSize }),
     [state, capabilities, data, previews, stageSize],
   );
@@ -244,8 +264,10 @@ function MultiDeviceRunnerSession({ data, model, previews, isPublicReview, onClo
     () => buildRunnerFrameOverride({
       mode: state.mode, h5Preset: state.h5Preset, tabletPreset: state.tabletPreset,
       orientation: state.orientation, serviceId: entry?.serviceId ?? null,
+      serviceContainerKind: currentService?.container?.kind ?? null,
+      entryHost: entry?.board?.context?.host ?? null,
     }),
-    [state.mode, state.h5Preset, state.tabletPreset, state.orientation, entry?.serviceId],
+    [state.mode, state.h5Preset, state.tabletPreset, state.orientation, entry?.serviceId, currentService?.container?.kind, entry?.board?.context?.host],
   );
 
   const prevReloadSeqRef = useRef(0);
@@ -340,6 +362,7 @@ function MultiDeviceRunnerSession({ data, model, previews, isPublicReview, onClo
             board={board}
             source={source}
             nativeTarget={nativeTarget}
+            nativePoster={nativePoster}
             nativeActionRef={nativeActionRef}
             simStatus={simStatus}
             loadingSimStatus={loadingSimStatus}
