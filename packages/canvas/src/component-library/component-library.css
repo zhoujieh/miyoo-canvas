@@ -409,7 +409,7 @@
 
 .comp-lib-detail--preview.comp-lib-detail--flow {
   flex: none;
-  gap: var(--spacing-xl);
+  gap: var(--spacing-md);
 }
 
 .comp-lib-detail-bar {
@@ -587,7 +587,12 @@
 .comp-lib-iframe-stage--flow,
 .comp-lib-demo-full--flow > .comp-lib-iframe-wrap--full {
   flex: none;
-  block-size: clamp(460px, 58vh, 560px);
+  block-size: clamp(340px, 46vh, 460px);
+  min-block-size: 160px;
+}
+
+.comp-lib-iframe-stage--flow > .comp-lib-iframe-wrap--mobile {
+  min-block-size: 160px;
 }
 
 .comp-lib-iframe-wrap {

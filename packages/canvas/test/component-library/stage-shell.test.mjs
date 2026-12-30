@@ -68,6 +68,8 @@ test('ComponentLibraryDetail: 极简顶栏收归更多菜单、正反例按需�
   assert.match(defaultHtml, /comp-lib-back-btn/);
   assert.match(defaultHtml, /comp-lib-detail-more-btn/);
   assert.match(defaultHtml, /comp-lib-copy-summary-btn/);
+  assert.match(defaultHtml, /data-variant="ghost"[^>]*data-testid="comp-lib-copy-summary-btn"|data-testid="comp-lib-copy-summary-btn"[^>]*data-variant="ghost"/);
+  assert.doesNotMatch(defaultHtml, /data-variant="primary"[^>]*data-testid="comp-lib-copy-summary-btn"|data-testid="comp-lib-copy-summary-btn"[^>]*data-variant="primary"/);
   // 旧顶栏直铺控件不再直接出现在顶栏
   assert.doesNotMatch(defaultHtml, /comp-lib-mode-toggle/);
   assert.doesNotMatch(defaultHtml, /comp-lib-viewport-toggle/);
@@ -102,4 +104,113 @@ test('ComponentLibraryDetail: 极简顶栏收归更多菜单、正反例按需�
   assert.match(dualThemeHtml, /comp-lib-iframe-wrap--mobile/);
   assert.match(dualThemeHtml, /data-viewport="mobile"/);
   assert.match(dualThemeHtml, /theme=light/);
+});
+
+test('parseStageResizeMessage: 严格校验来源与类型并钳制高度至 [160, 1600]', async () => {
+  const { parseStageResizeMessage } = await loadBundledModule('src/component-library/component-demo-frame.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const fakeWin = {};
+  const otherWin = {};
+
+  assert.equal(parseStageResizeMessage({ source: fakeWin, data: { type: 'miyoo-stage:resize', height: 280.2 } }, fakeWin), 281);
+  assert.equal(parseStageResizeMessage({ source: fakeWin, data: { type: 'miyoo-stage:resize', height: 40 } }, fakeWin), 160);
+  assert.equal(parseStageResizeMessage({ source: fakeWin, data: { type: 'miyoo-stage:resize', height: 3000 } }, fakeWin), 1600);
+
+  // 忽略其他来源或非法载荷
+  assert.equal(parseStageResizeMessage({ source: otherWin, data: { type: 'miyoo-stage:resize', height: 300 } }, fakeWin), null);
+  assert.equal(parseStageResizeMessage({ source: fakeWin, data: { type: 'miyoo-stage:other', height: 300 } }, fakeWin), null);
+  assert.equal(parseStageResizeMessage({ source: fakeWin, data: { type: 'miyoo-stage:resize', height: 0 } }, fakeWin), null);
+  assert.equal(parseStageResizeMessage({ source: fakeWin, data: { type: 'miyoo-stage:resize', height: -50 } }, fakeWin), null);
+  assert.equal(parseStageResizeMessage({ source: fakeWin, data: { type: 'miyoo-stage:resize', height: Number.NaN } }, fakeWin), null);
+  assert.equal(parseStageResizeMessage({ source: fakeWin, data: { type: 'miyoo-stage:resize', height: Number.POSITIVE_INFINITY } }, fakeWin), null);
+  assert.equal(parseStageResizeMessage({ source: fakeWin, data: { type: 'miyoo-stage:resize', height: '300' } }, fakeWin), null);
+  assert.equal(parseStageResizeMessage({ source: fakeWin, data: { type: 'miyoo-stage:resize', height: 300 } }, null), null);
+});
+
+test('miyoo-stage-kit: 嵌入模式通过 postMessage 上报 miyoo-stage:resize 高度并在 destroy 时断开监听', async () => {
+  const { mountMiyooStage } = await import('../../../mcp/stage-kit/miyoo-stage-kit.js');
+  const prevWindow = globalThis.window;
+  const prevDocument = globalThis.document;
+  const prevResizeObserver = globalThis.ResizeObserver;
+  const prevRaf = globalThis.requestAnimationFrame;
+
+  /** @type {Array<{ payload: any, targetOrigin: string }>} */
+  const posted = [];
+  let disconnected = false;
+  let currentHeight = 268.4;
+  /** @type {(() => void) | null} */
+  let roCallback = null;
+
+  const makeEl = (tag) => {
+    const el = {
+      tagName: String(tag).toUpperCase(),
+      className: '',
+      textContent: '',
+      dataset: {},
+      style: {},
+      children: [],
+      hidden: false,
+      innerHTML: '',
+      appendChild(child) { this.children.push(child); return child; },
+      append(...nodes) { this.children.push(...nodes); },
+      addEventListener() {},
+      querySelectorAll() { return []; },
+      getBoundingClientRect() { return { height: currentHeight }; },
+    };
+    return el;
+  };
+
+  const parentWin = {
+    postMessage(payload, targetOrigin) {
+      posted.push({ payload, targetOrigin });
+    },
+  };
+  const fakeWindow = {
+    location: { search: '?c=demo&embed=1&theme=dark' },
+    parent: parentWin,
+  };
+  fakeWindow.self = fakeWindow;
+  fakeWindow.top = parentWin;
+
+  globalThis.window = /** @type {any} */ (fakeWindow);
+  globalThis.document = /** @type {any} */ ({
+    documentElement: { style: {} },
+    createElement: makeEl,
+  });
+  globalThis.requestAnimationFrame = (cb) => { cb(0); return 1; };
+  globalThis.ResizeObserver = /** @type {any} */ (class {
+    constructor(cb) { roCallback = cb; }
+    observe() {}
+    disconnect() { disconnected = true; }
+  });
+
+  try {
+    const root = makeEl('div');
+    const handle = mountMiyooStage({
+      root: /** @type {any} */ (root),
+      stories: { demo: { id: 'demo', render() {} } },
+    });
+    assert.equal(posted.length, 1);
+    assert.deepEqual(posted[0], { payload: { type: 'miyoo-stage:resize', height: 269 }, targetOrigin: '*' });
+
+    // 同高度不重复上报
+    roCallback?.();
+    assert.equal(posted.length, 1);
+
+    // 高度变化后上报新值
+    currentHeight = 312.1;
+    roCallback?.();
+    assert.equal(posted.length, 2);
+    assert.deepEqual(posted[1], { payload: { type: 'miyoo-stage:resize', height: 313 }, targetOrigin: '*' });
+
+    handle.destroy();
+    assert.equal(disconnected, true);
+  } finally {
+    globalThis.window = prevWindow;
+    globalThis.document = prevDocument;
+    globalThis.ResizeObserver = prevResizeObserver;
+    globalThis.requestAnimationFrame = prevRaf;
+  }
 });

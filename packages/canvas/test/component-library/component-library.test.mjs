@@ -232,6 +232,7 @@ test('ComponentLibraryPane: 空态、目录态（含推荐条）与详情态渲�
   assert.match(previewDetailHtml, /comp-lib-back-btn/);
   assert.match(previewDetailHtml, /comp-lib-detail-more-btn/);
   assert.match(previewDetailHtml, /comp-lib-copy-summary-btn/);
+  assert.doesNotMatch(previewDetailHtml, /data-variant="primary"[^>]*data-testid="comp-lib-copy-summary-btn"|data-testid="comp-lib-copy-summary-btn"[^>]*data-variant="primary"/);
   assert.doesNotMatch(previewDetailHtml, /comp-lib-open-demo-btn/);
   assert.match(previewDetailHtml, /data-testid="comp-lib-guidelines"/);
   assert.match(previewDetailHtml, /data-testid="component-demo-frame" data-full-height="true"/);

@@ -1,5 +1,5 @@
 // @ts-check
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Button as RawButton, IconButton as RawIconButton, Tooltip as RawTooltip } from '../ui/controls';
 import { Glyph as RawGlyph } from '../ui/icons';
 import {
@@ -181,6 +181,23 @@ function ComponentDemoTabs({ demos, activeIndex, onSelect }) {
   );
 }
 
+const STAGE_MIN_HEIGHT = 160;
+const STAGE_MAX_HEIGHT = 1600;
+
+/**
+ * 校验并钳制来自嵌入舞台 iframe 的尺寸同步消息。
+ * @param {any} event
+ * @param {any} iframeWindow
+ * @returns {number | null}
+ */
+export function parseStageResizeMessage(event, iframeWindow) {
+  if (!iframeWindow || event?.source !== iframeWindow) return null;
+  const data = event?.data;
+  if (!data || typeof data !== 'object' || data.type !== 'miyoo-stage:resize') return null;
+  if (typeof data.height !== 'number' || !Number.isFinite(data.height) || data.height <= 0) return null;
+  return Math.max(STAGE_MIN_HEIGHT, Math.min(STAGE_MAX_HEIGHT, Math.ceil(data.height)));
+}
+
 /**
  * 组件安全预览框（严守 P0-2）：无内容直接返回 null，不渲染废占位卡。
  * @param {{ component: any, allowedFrameOrigins?: string[], documentFrameSources?: string[] | null, windowOrigin?: string | null, fullHeight?: boolean, flow?: boolean, viewportMode?: 'auto' | 'mobile', stageTheme?: 'light' | 'dark' | null, activeDemoIndex?: number, onSelectDemo?: ((idx: number) => void) | null, onOpenReference?: ((url: string, title?: string) => void) | null }} props
@@ -199,6 +216,8 @@ export function ComponentDemoFrame({
   onOpenReference = null,
 }) {
   const [localDemoIndex, setLocalDemoIndex] = useState(0);
+  const [measuredHeight, setMeasuredHeight] = useState(/** @type {number | null} */ (null));
+  const iframeRef = useRef(/** @type {HTMLIFrameElement | null} */ (null));
   const currentDemoIndex = typeof activeDemoIndex === 'number' ? activeDemoIndex : localDemoIndex;
   const handleSelectDemo = (/** @type {number} */ idx) => {
     if (typeof onSelectDemo === 'function') onSelectDemo(idx);
@@ -215,20 +234,51 @@ export function ComponentDemoFrame({
     }),
     [component, allowedFrameOrigins, documentFrameSources, windowOrigin, currentDemoIndex],
   );
-  if (!hasContent) return null;
 
   const isMobileViewport = viewportMode === 'mobile';
   const resolvedIframeSrc = previewCheck?.url && stageTheme
     ? appendStageThemeParam(previewCheck.url, stageTheme)
     : (previewCheck?.url || '');
+
+  useEffect(() => {
+    setMeasuredHeight(null);
+  }, [resolvedIframeSrc, flow, viewportMode]);
+
+  useEffect(() => {
+    if (!flow || !hasEmbed || typeof window === 'undefined') return undefined;
+    const handleMessage = (/** @type {MessageEvent} */ event) => {
+      const nextHeight = parseStageResizeMessage(event, iframeRef.current?.contentWindow);
+      if (nextHeight === null) return;
+      setMeasuredHeight(prev => (prev === nextHeight ? prev : nextHeight));
+    };
+    window.addEventListener('message', handleMessage);
+    return () => window.removeEventListener('message', handleMessage);
+  }, [flow, hasEmbed]);
+
+  if (!hasContent) return null;
+
+  const flowHeightStyle = flow && measuredHeight !== null ? { blockSize: `${measuredHeight}px` } : undefined;
   const iframeWrapClass = [
     'comp-lib-iframe-wrap',
     fullHeight && 'comp-lib-iframe-wrap--full',
     isMobileViewport && 'comp-lib-iframe-wrap--mobile',
   ].filter(Boolean).join(' ');
   const iframeNode = hasEmbed && resolvedIframeSrc ? (
-    <div className={iframeWrapClass} data-viewport={isMobileViewport ? 'mobile' : 'auto'}>
-      <iframe className="comp-lib-iframe" data-testid="comp-lib-preview-iframe" title={`${title} 预览`} src={resolvedIframeSrc} referrerPolicy="no-referrer" sandbox="allow-scripts allow-same-origin" loading="lazy" />
+    <div
+      className={iframeWrapClass}
+      data-viewport={isMobileViewport ? 'mobile' : 'auto'}
+      style={!isMobileViewport ? flowHeightStyle : undefined}
+    >
+      <iframe
+        ref={iframeRef}
+        className="comp-lib-iframe"
+        data-testid="comp-lib-preview-iframe"
+        title={`${title} 预览`}
+        src={resolvedIframeSrc}
+        referrerPolicy="no-referrer"
+        sandbox="allow-scripts allow-same-origin"
+        loading="lazy"
+      />
     </div>
   ) : null;
 
@@ -244,6 +294,7 @@ export function ComponentDemoFrame({
               fullHeight && 'comp-lib-iframe-stage--full',
               flow && 'comp-lib-iframe-stage--flow',
             ].filter(Boolean).join(' ')}
+            style={flowHeightStyle}
           >
             {iframeNode}
           </div>

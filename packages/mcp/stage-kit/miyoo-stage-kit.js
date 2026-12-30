@@ -113,6 +113,23 @@ export function mountMiyooStage({ root, stories, defaultStory = '' }) {
   });
   codeWrap.append(codeTextEl, copyBtn);
 
+  let resizeObserver = null;
+  let lastNotifiedHeight = 0;
+  const shouldNotifyParent = stage.dataset.embed === 'true'
+    && typeof window !== 'undefined'
+    && window.parent
+    && window.parent !== window;
+
+  function notifyHeight() {
+    if (!shouldNotifyParent || typeof stage.getBoundingClientRect !== 'function') return;
+    const rawHeight = stage.getBoundingClientRect().height;
+    if (!Number.isFinite(rawHeight) || rawHeight <= 0) return;
+    const height = Math.ceil(rawHeight);
+    if (height <= 0 || height === lastNotifiedHeight) return;
+    lastNotifiedHeight = height;
+    window.parent.postMessage({ type: 'miyoo-stage:resize', height }, '*');
+  }
+
   function renderStory(trigger = null) {
     if (typeof story.render === 'function') story.render(mountEl, { ...state }, { trigger });
     if (typeof story.code === 'function') {
@@ -122,6 +139,7 @@ export function mountMiyooStage({ root, stories, defaultStory = '' }) {
     } else {
       codeWrap.hidden = true;
     }
+    notifyHeight();
   }
 
   const dock = createEl('footer', 'miyoo-stage-dock');
@@ -195,12 +213,27 @@ export function mountMiyooStage({ root, stories, defaultStory = '' }) {
 
   root.appendChild(stage);
   renderStory(null);
+  if (shouldNotifyParent) {
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => notifyHeight());
+    } else {
+      notifyHeight();
+    }
+    if (typeof ResizeObserver === 'function') {
+      resizeObserver = new ResizeObserver(() => notifyHeight());
+      resizeObserver.observe(stage);
+    }
+  }
   return {
     setState(patch = {}) {
       Object.assign(state, patch);
       renderStory(null);
     },
     destroy() {
+      if (resizeObserver) {
+        resizeObserver.disconnect();
+        resizeObserver = null;
+      }
       root.innerHTML = '';
     },
   };

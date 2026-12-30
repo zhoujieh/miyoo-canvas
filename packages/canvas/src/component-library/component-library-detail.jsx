@@ -140,7 +140,7 @@ function ComponentCopyButton({ component, onCopyComponent }) {
   return (
     <Button
       size="sm"
-      variant="primary"
+      variant="ghost"
       data-testid="comp-lib-copy-summary-btn"
       label={copied ? '已复制' : '复制给 Agent'}
       icon={<Glyph name={copied ? 'Check' : 'Copy'} size={14} />}
