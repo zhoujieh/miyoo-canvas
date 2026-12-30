@@ -1,5 +1,5 @@
 // @ts-check
-import React, { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef } from 'react';
+import React, { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useSyncExternalStore } from 'react';
 import { BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 import { subscribeAllBridgeInspections } from '../board/board-bridge';
 import { canvasAnchorStore } from '../canvas/canvas-anchor-store.mjs';
@@ -7,6 +7,7 @@ import { canvasCameraStore, worldToScreen } from '../canvas/canvas-camera-store.
 import { uploadAnchorCrop } from '../review/anchor-crop-uploader.mjs';
 import { WorldAvatarPinLayer, undoPendingStyleItems } from '../review/world-avatar-pins';
 import { deriveUnifiedAvatarPins } from '../review/unified-avatar-pin-model.mjs';
+import { preferencesStore } from '../workspace/preferences.mjs';
 import { CompanionEntryPortal, preloadCompanionSessionCard } from './companion-entry';
 import { submitExpandBoardIntent } from '../flow/expand-board-intent.mjs';
 import { useExpandBoardCompanionSync } from '../flow/use-expand-board';
@@ -28,6 +29,7 @@ import {
   collectModelEntityIds,
   computeCachedPlaneRect,
   createCompanionWorkspaceUiState,
+  filterAnchorByCompanionPillEnabled,
   reduceCompanionWorkspaceUi,
   resolveSceneBoundAgent,
   resolveSceneEntryTransition,
@@ -35,7 +37,10 @@ import {
 import { restoreAnchorWithCrossRouteReplay, useCompanionWorkspacePins } from './use-companion-workspace-pins';
 
 /** @public */
-export { buildFreeCanvasPromptPayload, ensureAnchorCropAttached, resolveChangeItemLocateAction, resolveRestoreTrustDomain, restoreAnchorWithCrossRouteReplay, undoPendingStyleItems };
+export { buildFreeCanvasPromptPayload, ensureAnchorCropAttached, filterAnchorByCompanionPillEnabled, resolveChangeItemLocateAction, resolveRestoreTrustDomain, restoreAnchorWithCrossRouteReplay, undoPendingStyleItems };
+
+const subscribeCompanionPillPref = (/** @type {() => void} */ listener) => (preferencesStore ? preferencesStore.subscribe(listener) : () => {});
+const getCompanionPillEnabled = () => Boolean(preferencesStore?.getSnapshot?.()?.companionPillEnabled);
 
 /**
  * 工作区随行 MiYoo AI 入口 + 世界锚点层统一头像钉 + 评论权限升级编排 Hook。
@@ -53,6 +58,10 @@ export function useCompanionWorkspace(/** @type {any} */ {
 }) {
   const [state, dispatch] = useReducer(reduceCompanionEntry, undefined, createCompanionEntryState);
   const [ui, dispatchUi] = useReducer(reduceCompanionWorkspaceUi, undefined, createCompanionWorkspaceUiState);
+  const companionPillEnabled = useSyncExternalStore(subscribeCompanionPillPref, getCompanionPillEnabled, () => false);
+  const companionPillEnabledRef = useRef(companionPillEnabled);
+  companionPillEnabledRef.current = companionPillEnabled;
+  const prevCompanionPillEnabledRef = useRef(companionPillEnabled);
   const setRestoreNotice = useCallback((/** @type {any} */ notice) => dispatchUi({ type: 'SET_RESTORE_NOTICE', notice }), []);
 
   const { defaultBot } = useDefaultBotTarget({ launchState: agentLaunch, storage, sceneId: current?.id ?? null });
@@ -158,7 +167,7 @@ export function useCompanionWorkspace(/** @type {any} */ {
           pendingPointerRef.current = pt;
           if (isExpandedCompanionPhase(cur.phase) && cur.anchor?.kind !== COMPANION_ANCHOR_KINDS.COMMENT_DRAFT) {
             const isPin = cur.anchor?.kind === COMPANION_ANCHOR_KINDS.PIN;
-            if (!isPin && syncInputsRef.current) outsideDismissSigRef.current = companionAnchorSignature(measureDomAnchor(syncInputsRef.current));
+            if (!isPin && syncInputsRef.current) outsideDismissSigRef.current = companionAnchorSignature(filterAnchorByCompanionPillEnabled(measureDomAnchor(syncInputsRef.current), companionPillEnabledRef.current));
             dispatch({ type: 'DISMISS', hideCompletely: !isPin });
           }
           return;
@@ -273,7 +282,7 @@ export function useCompanionWorkspace(/** @type {any} */ {
     )) return;
     const inputs = syncInputsRef.current;
     if (!inputs) return;
-    const anchor = measureDomAnchor(inputs);
+    const anchor = filterAnchorByCompanionPillEnabled(measureDomAnchor(inputs), companionPillEnabledRef.current);
     const nextSig = companionAnchorSignature(anchor);
     if (outsideDismissSigRef.current !== null) {
       if (nextSig === outsideDismissSigRef.current) return;
@@ -298,6 +307,20 @@ export function useCompanionWorkspace(/** @type {any} */ {
     }
   }, []);
   syncAnchorRef.current = syncAnchor;
+
+  useEffect(() => {
+    if (prevCompanionPillEnabledRef.current === companionPillEnabled) return;
+    const turnedOff = prevCompanionPillEnabledRef.current && !companionPillEnabled;
+    prevCompanionPillEnabledRef.current = companionPillEnabled;
+    lastAnchorSigRef.current = '';
+    outsideDismissSigRef.current = null;
+    const curAnchor = stateRef.current?.anchor;
+    if (turnedOff && curAnchor && !filterAnchorByCompanionPillEnabled(curAnchor, false)) {
+      autoExpandedKeyRef.current = '';
+      dispatch({ type: 'SET_ANCHOR', anchor: null, forceClear: true });
+    }
+    syncAnchor();
+  }, [companionPillEnabled, syncAnchor]);
 
   useEffect(() => {
     if (!canCollaborateAgent || !canvasActive || isPublicReview || typeof document === 'undefined') return undefined;
@@ -463,7 +486,7 @@ export function useCompanionWorkspace(/** @type {any} */ {
         return res;
       } : null}
       onSubmitPrompt={handleSubmitPrompt} onDismissSceneEntry={dismissSceneEntry} onDismissExpandIntent={expandBoard?.clearIntent}
-      onOutsideDismiss={() => { flushPendingParkedText(); if (syncInputsRef.current) outsideDismissSigRef.current = companionAnchorSignature(measureDomAnchor(syncInputsRef.current)); }}
+      onOutsideDismiss={() => { flushPendingParkedText(); if (syncInputsRef.current) outsideDismissSigRef.current = companionAnchorSignature(filterAnchorByCompanionPillEnabled(measureDomAnchor(syncInputsRef.current), companionPillEnabledRef.current)); }}
       onDismissCommentDraft={(/** @type {string} */ draftText) => {
         pinsApi.cancelPinHoverArm(); lastAnchorSigRef.current = ''; autoExpandedKeyRef.current = '';
         if (review?.draft?.type === 'add') (typeof review.closeDraft === 'function' ? review.closeDraft({ text: draftText }) : review.leave?.());

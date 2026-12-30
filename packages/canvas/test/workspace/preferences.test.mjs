@@ -16,6 +16,7 @@ function environment(saved = {}) {
 
 const defaultVoiceFields = {
   boardGlowEnabled: true,
+  companionPillEnabled: false,
   localVoiceEnabled: true,
   commentDefaultInput: 'text',
   voiceApiConfig: { apiBaseUrl: '', apiKey: '', model: '' },
@@ -134,6 +135,33 @@ test('[持久化] 画板光效开关默认开启，关闭后写入 dataset.board
   const fallbackStore = createPreferencesStore(corrupted);
   assert.equal(fallbackStore.getSnapshot().boardGlowEnabled, true);
   assert.equal(corrupted.document.documentElement.dataset.boardGlow, undefined);
+});
+
+test('[持久化] 随行 AI 悬浮球开关默认关闭，开启后写入 dataset 与 localStorage 并可持久化恢复', () => {
+  const browser = environment();
+  const store = createPreferencesStore(browser);
+
+  assert.equal(store.getSnapshot().companionPillEnabled, false);
+  assert.equal(browser.document.documentElement.dataset.companionPill, undefined);
+
+  store.setCompanionPillEnabled(true);
+  assert.equal(store.getSnapshot().companionPillEnabled, true);
+  assert.equal(browser.document.documentElement.dataset.companionPill, 'on');
+  assert.equal(browser.localStorage.getItem('miyoo-companion-pill-enabled'), 'true');
+
+  const restored = createPreferencesStore(browser);
+  assert.equal(restored.getSnapshot().companionPillEnabled, true);
+  assert.equal(browser.document.documentElement.dataset.companionPill, 'on');
+
+  restored.setCompanionPillEnabled(false);
+  assert.equal(restored.getSnapshot().companionPillEnabled, false);
+  assert.equal(browser.document.documentElement.dataset.companionPill, undefined);
+  assert.equal(browser.localStorage.getItem('miyoo-companion-pill-enabled'), 'false');
+
+  const corrupted = environment({ 'miyoo-companion-pill-enabled': 'corrupted' });
+  const fallbackStore = createPreferencesStore(corrupted);
+  assert.equal(fallbackStore.getSnapshot().companionPillEnabled, false);
+  assert.equal(corrupted.document.documentElement.dataset.companionPill, undefined);
 });
 
 test('[业务] preferences：键盘模态切换 → Space/Enter/Esc 不切 keyboard，Tab 与 pointer 正确切换（#214）', () => {

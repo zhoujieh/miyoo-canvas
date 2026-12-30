@@ -5,6 +5,7 @@ const fontSizeStorageKey = 'miyoo-font-size';
 const canvasBgStorageKey = 'miyoo-canvas-bg';
 const hideDeviceNotchStorageKey = 'miyoo-hide-device-notch';
 const boardGlowEnabledStorageKey = 'miyoo-board-glow-enabled';
+const companionPillEnabledStorageKey = 'miyoo-companion-pill-enabled';
 const localVoiceEnabledStorageKey = 'miyoo-local-voice-enabled';
 const commentDefaultInputStorageKey = 'miyoo-comment-default-input';
 const voiceApiConfigStorageKey = 'miyoo-voice-api-config';
@@ -83,6 +84,7 @@ export function createPreferencesStore(browser) {
   let canvasBg = 'default';
   let hideDeviceNotch = true;
   let boardGlowEnabled = true;
+  let companionPillEnabled = false;
   let localVoiceEnabled = true;
   let commentDefaultInput = 'text';
   let voiceApiConfig = { ...EMPTY_VOICE_API_CONFIG };
@@ -96,6 +98,7 @@ export function createPreferencesStore(browser) {
     if (savedCanvasBg && canvasBgIds.includes(savedCanvasBg)) canvasBg = savedCanvasBg;
     hideDeviceNotch = readSavedBool(browser.localStorage, hideDeviceNotchStorageKey, true);
     boardGlowEnabled = readSavedBool(browser.localStorage, boardGlowEnabledStorageKey, true);
+    companionPillEnabled = readSavedBool(browser.localStorage, companionPillEnabledStorageKey, false);
     localVoiceEnabled = readSavedBool(browser.localStorage, localVoiceEnabledStorageKey, true);
     const savedCommentInput = browser.localStorage.getItem(commentDefaultInputStorageKey);
     if (savedCommentInput && COMMENT_INPUT_MODES.includes(savedCommentInput)) {
@@ -125,11 +128,14 @@ export function createPreferencesStore(browser) {
     else delete root.dataset.hideDeviceNotch;
     if (!boardGlowEnabled) root.dataset.boardGlow = 'off';
     else delete root.dataset.boardGlow;
+    if (companionPillEnabled) root.dataset.companionPill = 'on';
+    else delete root.dataset.companionPill;
     if (
       snapshot?.fontSize === fontSize
       && snapshot.canvasBg === canvasBg
       && snapshot.hideDeviceNotch === hideDeviceNotch
       && snapshot.boardGlowEnabled === boardGlowEnabled
+      && snapshot.companionPillEnabled === companionPillEnabled
       && snapshot.localVoiceEnabled === localVoiceEnabled
       && snapshot.commentDefaultInput === commentDefaultInput
       && snapshot.voiceApiConfig?.apiBaseUrl === voiceApiConfig.apiBaseUrl
@@ -143,6 +149,7 @@ export function createPreferencesStore(browser) {
       canvasBg,
       hideDeviceNotch,
       boardGlowEnabled,
+      companionPillEnabled,
       localVoiceEnabled,
       commentDefaultInput,
       voiceApiConfig: { ...voiceApiConfig },
@@ -216,6 +223,14 @@ export function createPreferencesStore(browser) {
       if (boardGlowEnabled === value) return;
       boardGlowEnabled = value;
       writeSavedBool(browser, boardGlowEnabledStorageKey, boardGlowEnabled);
+      apply();
+    },
+    /** @param {boolean} next */
+    setCompanionPillEnabled(next) {
+      const value = Boolean(next);
+      if (companionPillEnabled === value) return;
+      companionPillEnabled = value;
+      writeSavedBool(browser, companionPillEnabledStorageKey, companionPillEnabled);
       apply();
     },
     /** @param {boolean} next */
