@@ -7,20 +7,11 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { disposeQuietly, formatErrorMessage, ignoreExpectedError, isExpectedErrorCode } from '@miyoo/schema/errors';
 import { normalizeSlashes, pidAlive } from './control-process.mjs';
-import {
-  RESERVED_SLUGS,
-  SLUG_MAX_LENGTH,
-  deriveBaseSlug,
-  hasValidCanvasProject,
-  isValidSlug,
-  normalizeSlugSegment,
-  projectIdFor,
-  recentProjectsFilePath,
-  truncateSlug,
-} from './project-location.mjs';
+import { allocateSlugInList, hasValidCanvasProject, isValidSlug, projectIdFor, recentProjectsFilePath } from './project-location.mjs';
+import { DEFAULT_PROJECT_STAGE, PROJECT_STAGES, applyProjectStageUpdate, isValidProjectStage, normalizeProjectStage, normalizeStageOrder } from './project-stage.mjs';
 import { redactHeadersAndSecrets } from './public-redaction.mjs';
 
-export { hasValidCanvasProject };
+export { DEFAULT_PROJECT_STAGE, PROJECT_STAGES, allocateSlugInList, hasValidCanvasProject, isValidProjectStage, normalizeProjectStage };
 
 const RECENT_PROJECTS_VERSION = 1;
 const MAX_RECENT_PROJECTS = 20;
@@ -359,46 +350,6 @@ export async function withRegistryLock(miyooHomeDir, fn) {
   }
 }
 
-/**
- * @param {string} projectDir
- * @param {Array<{ slug?: string | null, projectDir?: string }>} existingEntries
- * @param {{ explicitSlug?: string, profileSlug?: string | null, matchedSlug?: string | null }} [options]
- */
-export function allocateSlugInList(projectDir, existingEntries, { explicitSlug, profileSlug, matchedSlug } = {}) {
-  const taken = new Set(existingEntries.map(item => item.slug).filter(Boolean));
-  if (explicitSlug !== undefined) {
-    const valid = deriveBaseSlug(projectDir, explicitSlug);
-    if (taken.has(valid)) {
-      const owner = existingEntries.find(item => item.slug === valid);
-      /** @type {Error & { code?: string }} */
-      const err = new Error(`项目短名「${valid}」已被其他项目（${owner?.projectDir ?? '未知路径'}）占用，请换一个 slug`);
-      err.code = 'SLUG_CONFLICT';
-      throw err;
-    }
-    return valid;
-  }
-  if (matchedSlug && isValidSlug(matchedSlug) && !taken.has(matchedSlug)) return matchedSlug;
-  if (profileSlug && isValidSlug(profileSlug) && !taken.has(profileSlug)) return profileSlug;
-  const base = deriveBaseSlug(projectDir);
-  if (!taken.has(base)) return base;
-
-  const parentRaw = path.basename(path.dirname(path.resolve(projectDir)));
-  const parentNorm = normalizeSlugSegment(parentRaw);
-  if (parentNorm) {
-    let withParent = truncateSlug(`${parentNorm}-${base}`, SLUG_MAX_LENGTH);
-    if (withParent.startsWith('xn-')) withParent = truncateSlug('p-' + withParent, SLUG_MAX_LENGTH);
-    if (RESERVED_SLUGS.has(withParent)) withParent = truncateSlug(withParent, SLUG_MAX_LENGTH - 4) + '-app';
-    if (isValidSlug(withParent) && !taken.has(withParent)) return withParent;
-  }
-
-  for (let n = 2; n < 1000; n++) {
-    const suffix = `-${n}`;
-    const candidate = truncateSlug(base, SLUG_MAX_LENGTH - suffix.length) + suffix;
-    if (isValidSlug(candidate) && !taken.has(candidate)) return candidate;
-  }
-  throw new Error('无法为项目分配不冲突的短名：' + projectDir);
-}
-
 /** @param {{ miyooHomeDir?: string }} [options] */
 export async function readRecentProjects({ miyooHomeDir } = {}) {
   const file = recentProjectsFilePath(miyooHomeDir);
@@ -436,6 +387,8 @@ export async function readRecentProjects({ miyooHomeDir } = {}) {
         profileDir,
         title,
         lastUsedAt: typeof item.lastUsedAt === 'string' && item.lastUsedAt.trim() ? item.lastUsedAt : null,
+        stage: normalizeProjectStage(item.stage),
+        stageOrder: normalizeStageOrder(item.stageOrder),
       });
     }
     return { version: RECENT_PROJECTS_VERSION, projects };
@@ -511,6 +464,11 @@ export async function cleanRecentProjects({ miyooHomeDir, pluginRoot } = {}) {
     await writeRecentProjectsAtomically(file, { version: RECENT_PROJECTS_VERSION, projects: kept }, verifyLock);
     return { version: RECENT_PROJECTS_VERSION, projects: kept, removed, cleaned: true };
   });
+  return enqueueRecentWrite(run);
+}
+
+/** @param {() => Promise<any>} run */
+function enqueueRecentWrite(run) {
   const task = recentWriteQueue.then(run, run);
   recentWriteQueue = task.then(() => undefined, () => undefined);
   return task;
@@ -584,6 +542,8 @@ export function recordRecentProject({ projectDir, profileDir = null, projectId, 
       profileDir: resolvedProfileDir,
       title: resolvedTitle,
       lastUsedAt: new Date().toISOString(),
+      stage: matched ? normalizeProjectStage(matched.stage) : DEFAULT_PROJECT_STAGE,
+      stageOrder: matched ? normalizeStageOrder(matched.stageOrder) : null,
     };
     const next = {
       version: RECENT_PROJECTS_VERSION,
@@ -594,7 +554,32 @@ export function recordRecentProject({ projectDir, profileDir = null, projectId, 
     await writeRecentProjectsAtomically(file, next, verifyLock);
     return entry;
   });
-  const task = recentWriteQueue.then(run, run);
-  recentWriteQueue = task.then(() => undefined, () => undefined);
-  return task;
+  return enqueueRecentWrite(run);
+}
+
+/**
+ * Update a project's kanban stage (and optional intra-column order) atomically in recent-projects.json.
+ * @param {{ slug?: string, stage?: unknown, orderedSlugs?: unknown, miyooHomeDir?: string, fallbackEntry?: any }} [options]
+ */
+export function updateRecentProjectStage({ slug, stage, orderedSlugs, miyooHomeDir, fallbackEntry } = {}) {
+  return enqueueRecentWrite(() => withRegistryLock(miyooHomeDir, async ({ verifyLock }) => {
+    if (typeof slug !== 'string' || !slug.trim()) throw Object.assign(new Error('项目短名无效'), { code: 'INVALID_SLUG' });
+    if (!isValidProjectStage(stage)) throw Object.assign(new Error('项目阶段参数无效'), { code: 'INVALID_STAGE' });
+    if (orderedSlugs !== undefined && (!Array.isArray(orderedSlugs) || !orderedSlugs.every(item => typeof item === 'string'))) {
+      throw Object.assign(new Error('orderedSlugs 必须是字符串数组'), { code: 'INVALID_ORDERED_SLUGS' });
+    }
+    const existing = await readRecentProjects({ miyooHomeDir });
+    const result = await applyProjectStageUpdate(existing.projects, {
+      slug,
+      stage: /** @type {string} */ (stage),
+      orderedSlugs: /** @type {string[] | undefined} */ (orderedSlugs),
+      fallbackEntry,
+      maxProjects: MAX_RECENT_PROJECTS,
+      isBuiltinProject: dir => isBuiltinExampleProject(dir),
+      samePath,
+    });
+    if (!result) return null;
+    await writeRecentProjectsAtomically(recentProjectsFilePath(miyooHomeDir), { version: RECENT_PROJECTS_VERSION, projects: result.projects }, verifyLock);
+    return result;
+  }));
 }

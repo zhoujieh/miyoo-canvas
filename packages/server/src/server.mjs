@@ -30,6 +30,7 @@ import {
   verifySameOriginAndPageToken,
 } from './security-gateway.mjs';
 import { createProjectRequestHandler } from './server-project-routes.mjs';
+import { handlePatchProject } from './server-project-patch.mjs';
 import { acquireLock, createProjectRegistryManager, handleRegisterProject } from './server-registry.mjs';
 import { appendOpLog, closeAllLedgers, getOpLogSince, listOpLog } from './sqlite-ledger.mjs';
 import { buildProjectsListPayload, readJsonBodyLimited as readJsonBody } from './v14-routes.mjs';
@@ -447,6 +448,19 @@ export async function start(options = {}) {
           lock, controlToken, validControlToken,
           boundPort, capturedMiyooHome, runtimeVersion: RUNTIME_VERSION,
           primaryMeta, projectsBySlug, syncRegistry, registerMeta, reconcileProject,
+        });
+      }
+      const projectItemMatch = /^\/api\/projects\/([^/]+)$/.exec(pathname);
+      if (projectItemMatch) {
+        return await handlePatchProject({
+          request, response, send, json, readJsonBody,
+          slug: projectItemMatch[1],
+          origin: boundNetwork.origin,
+          isPublicReview: network.isPublicReview,
+          capturedMiyooHome,
+          projectsBySlug,
+          syncRegistry,
+          listProjectsPayload,
         });
       }
 

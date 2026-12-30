@@ -3,6 +3,176 @@
  * Pure view-model helpers for the project library dashboard (`ProjectListPage`).
  */
 
+export const PROJECT_STAGES = Object.freeze(['todo', 'in-progress', 'in-review', 'done']);
+export const DEFAULT_PROJECT_STAGE = 'in-progress';
+const PROJECT_STAGE_SET = new Set(PROJECT_STAGES);
+
+export const PROJECT_KANBAN_COLUMNS = Object.freeze([
+  Object.freeze({
+    id: 'todo',
+    title: '待开始',
+    variant: 'neutral',
+    tooltip: '待启动或排期中的画布项目',
+    emptyTitle: '暂无待开始项目',
+    emptyDescription: '可将规划中的项目拖入此列',
+    emptyIcon: 'ListTodo',
+  }),
+  Object.freeze({
+    id: 'in-progress',
+    title: '进行中',
+    variant: 'accent',
+    tooltip: '正在推进设计的画布项目',
+    emptyTitle: '暂无进行中项目',
+    emptyDescription: '当前活跃推进的项目会显示在这里',
+    emptyIcon: 'RefreshCw',
+  }),
+  Object.freeze({
+    id: 'in-review',
+    title: '待验收',
+    variant: 'warning',
+    tooltip: '等待体验确认或验收的画布项目',
+    emptyTitle: '暂无待验收项目',
+    emptyDescription: '完成设计待确认的项目可移入此列',
+    emptyIcon: 'ClipboardCheck',
+  }),
+  Object.freeze({
+    id: 'done',
+    title: '已完成',
+    variant: 'success',
+    tooltip: '已收尾或归档的画布项目',
+    emptyTitle: '暂无已完成项目',
+    emptyDescription: '已完成交付的项目会沉淀在这里',
+    emptyIcon: 'Check',
+  }),
+]);
+
+export const PROJECT_SORT_OPTIONS = Object.freeze([
+  { value: 'manual', label: '手动排序' },
+  { value: 'lastUsed', label: '最近使用' },
+  { value: 'boards', label: '画板数' },
+  { value: 'title', label: '名称' },
+]);
+
+/**
+ * Normalize a project's kanban stage, falling back to `'in-progress'` for missing or invalid values.
+ * @param {unknown} stage
+ */
+export function normalizeProjectStage(stage) {
+  return typeof stage === 'string' && PROJECT_STAGE_SET.has(stage) ? stage : DEFAULT_PROJECT_STAGE;
+}
+
+/** @param {any} value */
+function parseTimestamp(value) {
+  if (value === null || value === undefined || value === '') return -Infinity;
+  const time = typeof value === 'number' ? value : Date.parse(value);
+  return Number.isFinite(time) ? time : -Infinity;
+}
+
+/** @param {any} project */
+function parseBoardCount(project) {
+  const n = Number(project?.boardCount);
+  return Number.isFinite(n) ? n : 0;
+}
+
+/** @param {any} project */
+function parseStageOrder(project) {
+  return typeof project?.stageOrder === 'number' && Number.isFinite(project.stageOrder)
+    ? project.stageOrder
+    : null;
+}
+
+/**
+ * Compare two projects in manual column order (explicit stageOrder asc, then lastUsedAt desc).
+ * @param {any} a
+ * @param {any} b
+ */
+function compareManual(a, b) {
+  const ao = parseStageOrder(a);
+  const bo = parseStageOrder(b);
+  if (ao !== null && bo !== null) return ao - bo;
+  if (ao !== null) return -1;
+  if (bo !== null) return 1;
+  const timeDiff = parseTimestamp(b?.lastUsedAt) - parseTimestamp(a?.lastUsedAt);
+  if (timeDiff !== 0) return timeDiff;
+  return String(a?.title || a?.slug || '').localeCompare(String(b?.title || b?.slug || ''), 'zh-CN');
+}
+
+/**
+ * Group and sort projects into the 4 kanban columns.
+ * @param {any[]} projects
+ * @param {{ query?: string, status?: string, sort?: string }} [options]
+ * @returns {Record<string, any[]>}
+ */
+export function groupProjectsByStage(projects, { query = '', status = 'all', sort = 'manual' } = {}) {
+  /** @type {Record<string, any[]>} */
+  const groups = {
+    todo: [],
+    'in-progress': [],
+    'in-review': [],
+    done: [],
+  };
+  const filtered = filterProjects(projects, { query, status });
+  for (const project of filtered) {
+    groups[normalizeProjectStage(project.stage)].push(project);
+  }
+  const comparator = (/** @type {any} */ a, /** @type {any} */ b) => {
+    if (sort === 'lastUsed') {
+      const diff = parseTimestamp(b?.lastUsedAt) - parseTimestamp(a?.lastUsedAt);
+      if (diff !== 0) return diff;
+    } else if (sort === 'boards') {
+      const diff = parseBoardCount(b) - parseBoardCount(a);
+      if (diff !== 0) return diff;
+      const timeDiff = parseTimestamp(b?.lastUsedAt) - parseTimestamp(a?.lastUsedAt);
+      if (timeDiff !== 0) return timeDiff;
+    } else if (sort === 'title') {
+      const diff = String(a?.title || a?.slug || '').localeCompare(String(b?.title || b?.slug || ''), 'zh-CN');
+      if (diff !== 0) return diff;
+    }
+    return compareManual(a, b);
+  };
+  for (const stage of PROJECT_STAGES) {
+    groups[stage].sort(comparator);
+  }
+  return groups;
+}
+
+/**
+ * Compute updated project list and target column order after moving a card across or within columns.
+ * @param {any[]} projects
+ * @param {{ slug: string, toStage: string, toIndex?: number }} move
+ */
+export function moveProjectInBoard(projects, { slug, toStage, toIndex } = { slug: '', toStage: DEFAULT_PROJECT_STAGE }) {
+  const stage = normalizeProjectStage(toStage);
+  if (!Array.isArray(projects)) {
+    return { projects: [], orderedSlugs: [], stage };
+  }
+  const moving = projects.find(item => item?.slug === slug);
+  if (!moving) {
+    return { projects: [...projects], orderedSlugs: [], stage };
+  }
+  const targetItems = projects
+    .filter(item => item && item.slug !== slug && normalizeProjectStage(item.stage) === stage)
+    .sort(compareManual);
+
+  const rawIndex = typeof toIndex === 'number' && Number.isFinite(toIndex)
+    ? Math.floor(toIndex)
+    : targetItems.length;
+  const insertAt = Math.max(0, Math.min(rawIndex, targetItems.length));
+  targetItems.splice(insertAt, 0, { ...moving, stage });
+
+  const orderedSlugs = targetItems.map(item => item.slug);
+  const orderBySlug = new Map(orderedSlugs.map((itemSlug, index) => [itemSlug, index]));
+  const nextProjects = projects.map(item => {
+    if (!item || !orderBySlug.has(item.slug)) return item;
+    return {
+      ...item,
+      stage,
+      stageOrder: orderBySlug.get(item.slug),
+    };
+  });
+  return { projects: nextProjects, orderedSlugs, stage };
+}
+
 /**
  * Build the navigation URL for a project card, preserving `?scene=` when present.
  * @param {any} project

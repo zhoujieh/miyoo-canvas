@@ -3,11 +3,17 @@ import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
+  PROJECT_KANBAN_COLUMNS,
+  PROJECT_SORT_OPTIONS,
+  PROJECT_STAGES,
   buildBoardCoverLayout,
   buildProjectUrl,
   filterProjects,
   formatLastUsed,
   formatProjectPath,
+  groupProjectsByStage,
+  moveProjectInBoard,
+  normalizeProjectStage,
 } from '../../src/workspace/project-list-model.mjs';
 import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 
@@ -19,6 +25,8 @@ const sampleProjects = [
     loaded: true,
     boardCount: 4,
     lastUsedAt: '2026-12-15T09:50:00Z',
+    stage: 'in-progress',
+    stageOrder: 1,
     url: '/demo-shop/',
   },
   {
@@ -28,7 +36,20 @@ const sampleProjects = [
     loaded: false,
     boardCount: 1,
     lastUsedAt: '2026-12-10T09:50:00Z',
+    stage: 'todo',
+    stageOrder: 0,
     url: '/billing-portal/',
+  },
+  {
+    slug: 'alpha-app',
+    title: 'Alpha App',
+    projectDir: '/workspace/apps/alpha-app',
+    loaded: true,
+    boardCount: 8,
+    lastUsedAt: '2026-12-12T09:50:00Z',
+    stage: 'in-progress',
+    stageOrder: 0,
+    url: '/alpha-app/',
   },
   {
     slug: 'empty-app',
@@ -39,13 +60,123 @@ const sampleProjects = [
     lastUsedAt: null,
     url: '/empty-app/',
   },
+  {
+    slug: 'review-app',
+    title: 'Review App',
+    projectDir: '/workspace/apps/review-app',
+    loaded: false,
+    boardCount: 3,
+    lastUsedAt: '2026-12-14T09:50:00Z',
+    stage: 'in-review',
+    stageOrder: 0,
+    url: '/review-app/',
+  },
+  {
+    slug: 'done-app',
+    title: 'Done App',
+    projectDir: '/workspace/apps/done-app',
+    loaded: false,
+    boardCount: 5,
+    lastUsedAt: '2026-12-09T09:50:00Z',
+    stage: 'done',
+    stageOrder: 0,
+    url: '/done-app/',
+  },
 ];
 
+test('PROJECT_KANBAN_COLUMNS 固定 4 列元数据且文案不含句末中文句号', () => {
+  assert.deepEqual([...PROJECT_STAGES], ['todo', 'in-progress', 'in-review', 'done']);
+  assert.deepEqual(PROJECT_KANBAN_COLUMNS.map(c => c.id), ['todo', 'in-progress', 'in-review', 'done']);
+  assert.deepEqual(PROJECT_KANBAN_COLUMNS.map(c => c.title), ['待开始', '进行中', '待验收', '已完成']);
+  assert.deepEqual(PROJECT_KANBAN_COLUMNS.map(c => c.variant), ['neutral', 'accent', 'warning', 'success']);
+  assert.deepEqual(PROJECT_SORT_OPTIONS.map(o => o.value), ['manual', 'lastUsed', 'boards', 'title']);
+  for (const col of PROJECT_KANBAN_COLUMNS) {
+    assert.doesNotMatch(col.tooltip, /。$/);
+    assert.doesNotMatch(col.emptyTitle, /。$/);
+    assert.doesNotMatch(col.emptyDescription, /。$/);
+  }
+});
+
+test('normalizeProjectStage 对缺失与非法阶段回退 in-progress', () => {
+  assert.equal(normalizeProjectStage('todo'), 'todo');
+  assert.equal(normalizeProjectStage('in-progress'), 'in-progress');
+  assert.equal(normalizeProjectStage('in-review'), 'in-review');
+  assert.equal(normalizeProjectStage('done'), 'done');
+  assert.equal(normalizeProjectStage(undefined), 'in-progress');
+  assert.equal(normalizeProjectStage(null), 'in-progress');
+  assert.equal(normalizeProjectStage('archived'), 'in-progress');
+  assert.equal(normalizeProjectStage(123), 'in-progress');
+});
+
+test('groupProjectsByStage 支持 4 列分组、默认回退、搜索筛选与 4 种排序', () => {
+  const manual = groupProjectsByStage(sampleProjects, { query: '', status: 'all', sort: 'manual' });
+  assert.deepEqual(manual.todo.map(p => p.slug), ['billing-portal']);
+  assert.deepEqual(manual['in-progress'].map(p => p.slug), ['alpha-app', 'demo-shop', 'empty-app']);
+  assert.deepEqual(manual['in-review'].map(p => p.slug), ['review-app']);
+  assert.deepEqual(manual.done.map(p => p.slug), ['done-app']);
+
+  const byLastUsed = groupProjectsByStage(sampleProjects, { sort: 'lastUsed' });
+  assert.deepEqual(byLastUsed['in-progress'].map(p => p.slug), ['demo-shop', 'alpha-app', 'empty-app']);
+
+  const byBoards = groupProjectsByStage(sampleProjects, { sort: 'boards' });
+  assert.deepEqual(byBoards['in-progress'].map(p => p.slug), ['alpha-app', 'demo-shop', 'empty-app']);
+
+  const byTitle = groupProjectsByStage(sampleProjects, { sort: 'title' });
+  assert.deepEqual(byTitle['in-progress'].map(p => p.slug), ['alpha-app', 'demo-shop', 'empty-app']);
+
+  const loadedOnly = groupProjectsByStage(sampleProjects, { status: 'loaded', sort: 'manual' });
+  assert.deepEqual(loadedOnly.todo, []);
+  assert.deepEqual(loadedOnly['in-progress'].map(p => p.slug), ['alpha-app', 'demo-shop']);
+  assert.deepEqual(loadedOnly['in-review'], []);
+  assert.deepEqual(loadedOnly.done, []);
+
+  const searched = groupProjectsByStage(sampleProjects, { query: '结算', status: 'all' });
+  assert.deepEqual(searched.todo.map(p => p.slug), ['billing-portal']);
+  assert.deepEqual(searched['in-progress'], []);
+});
+
+test('moveProjectInBoard 正确计算跨列与列内移动及 orderedSlugs', () => {
+  const cross = moveProjectInBoard(sampleProjects, {
+    slug: 'billing-portal',
+    toStage: 'in-progress',
+    toIndex: 1,
+  });
+  assert.equal(cross.stage, 'in-progress');
+  assert.deepEqual(cross.orderedSlugs, ['alpha-app', 'billing-portal', 'demo-shop', 'empty-app']);
+  const movedBilling = cross.projects.find(p => p.slug === 'billing-portal');
+  assert.equal(movedBilling.stage, 'in-progress');
+  assert.equal(movedBilling.stageOrder, 1);
+
+  const intra = moveProjectInBoard(sampleProjects, {
+    slug: 'empty-app',
+    toStage: 'in-progress',
+    toIndex: 0,
+  });
+  assert.deepEqual(intra.orderedSlugs, ['empty-app', 'alpha-app', 'demo-shop']);
+  assert.equal(intra.projects.find(p => p.slug === 'empty-app').stageOrder, 0);
+  assert.equal(intra.projects.find(p => p.slug === 'alpha-app').stageOrder, 1);
+  assert.equal(intra.projects.find(p => p.slug === 'demo-shop').stageOrder, 2);
+
+  const fallback = moveProjectInBoard(sampleProjects, {
+    slug: 'review-app',
+    toStage: 'invalid-stage',
+  });
+  assert.equal(fallback.stage, 'in-progress');
+  assert.equal(fallback.orderedSlugs.at(-1), 'review-app');
+
+  const unchanged = moveProjectInBoard(sampleProjects, {
+    slug: 'missing-slug',
+    toStage: 'done',
+  });
+  assert.deepEqual(unchanged.orderedSlugs, []);
+  assert.equal(unchanged.projects.length, sampleProjects.length);
+});
+
 test('filterProjects 按名称、slug、目录路径即时过滤并支持运行状态筛选', () => {
-  assert.equal(filterProjects(sampleProjects, { query: '', status: 'all' }).length, 3);
+  assert.equal(filterProjects(sampleProjects, { query: '', status: 'all' }).length, 6);
   assert.deepEqual(
     filterProjects(sampleProjects, { query: '', status: 'loaded' }).map(p => p.slug),
-    ['demo-shop'],
+    ['demo-shop', 'alpha-app'],
   );
   assert.deepEqual(
     filterProjects(sampleProjects, { query: '结算', status: 'all' }).map(p => p.slug),
