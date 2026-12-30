@@ -53,3 +53,64 @@ test('[守卫] 反向拦截：桥源码发送未登记消息类型与 board-brid
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('[守卫] 反向拦截（门禁 ③a）：AST 检测 nestedMode=viaNested 指令漏转与指令错配会被精准拦截', () => {
+  const tmp = createRepoFixture();
+  try {
+    const cmdFile = path.join(tmp, 'packages/server/src/bridge/messaging-commands.js');
+    const original = readFileSync(cmdFile, 'utf8');
+    const mutated = original
+      .replace(
+        /\[BRIDGE_COMMANDS\.SELECT_ELEMENT\]:[\s\S]*?\}\),/,
+        '[BRIDGE_COMMANDS.SELECT_ELEMENT]: () => null,',
+      )
+      .replace(
+        /nested\.viaNested\(BRIDGE_COMMANDS\.MEASURE_ELEMENT,/,
+        'nested.viaNested(BRIDGE_COMMANDS.SELECT_ELEMENT,',
+      );
+    assert.notEqual(mutated, original, '测试夹具应成功篡改 messaging-commands.js');
+    writeFileSync(cmdFile, mutated, 'utf8');
+
+    const result = checkBridgeContract(tmp);
+    assert.equal(result.ok, false);
+    assert.ok(
+      result.errors.some(err => err.includes('[viaNested 漏转]') && err.includes('selectElement')),
+      result.errors.join('\n'),
+    );
+    assert.ok(
+      result.errors.some(err => err.includes('[viaNested 指令错配]') && err.includes('measureElement')),
+      result.errors.join('\n'),
+    );
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('[守卫] 反向拦截（门禁 ③b）：AST 检测 send/signal 发送超出 pageMessages[type].fields 契约的未登记顶层字段', () => {
+  const tmp = createRepoFixture();
+  try {
+    const msgFile = path.join(tmp, 'packages/server/src/bridge/messaging.js');
+    const extra = [
+      '',
+      'function __rogueContractCheck(send, signal) {',
+      '  send({ type: BRIDGE_PAGE_TYPES.HELLO, sandboxed: false, rogueSecretField: 123 });',
+      '  signal(BRIDGE_PAGE_TYPES.SPACE, { active: true, undocumentedFlag: true });',
+      '}',
+      '',
+    ].join('\n');
+    writeFileSync(msgFile, `${readFileSync(msgFile, 'utf8')}${extra}`, 'utf8');
+
+    const result = checkBridgeContract(tmp);
+    assert.equal(result.ok, false);
+    assert.ok(
+      result.errors.some(err => err.includes('[消息字段越界]') && err.includes("'hello'") && err.includes('rogueSecretField')),
+      result.errors.join('\n'),
+    );
+    assert.ok(
+      result.errors.some(err => err.includes('[消息字段越界]') && err.includes("'space'") && err.includes('undocumentedFlag')),
+      result.errors.join('\n'),
+    );
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});

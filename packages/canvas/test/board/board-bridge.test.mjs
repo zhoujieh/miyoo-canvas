@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { BRIDGE_CHANNEL, BRIDGE_COMMANDS, BRIDGE_HOST_TYPES, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
+import { BRIDGE_CHANNEL, BRIDGE_COMMANDS, BRIDGE_HOST_TYPES, BRIDGE_MESSAGE_CATALOG, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 import {
   createBoardAnchorCache,
@@ -211,4 +211,11 @@ test('[业务] board-bridge：connect 真实消息通道合并多源锚点并在
     { nx: 0.5, ny: 0.5, route: '/home' },
   );
   assert.equal(cache.getLastKnownAnchor('b-home', 'a-comment')?.nx, 0.2);
+});
+
+test('[守卫] BridgeRpcMap 契约覆盖全部 29 项 BRIDGE_COMMANDS 且与目录一致', () => {
+  const commandNames = Object.values(BRIDGE_COMMANDS).sort();
+  const catalogCommands = Object.keys(BRIDGE_MESSAGE_CATALOG.commands).sort();
+  assert.equal(commandNames.length, 29);
+  assert.deepEqual(commandNames, catalogCommands);
 });

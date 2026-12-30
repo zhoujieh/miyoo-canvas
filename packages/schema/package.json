@@ -15,6 +15,9 @@
     "./canvas-mutations": "./src/canvas-mutations.mjs",
     "./component-library": "./src/component-library.mjs",
     "./container": "./src/container.mjs",
+    "./document-types": {
+      "types": "./src/document-types.d.mts"
+    },
     "./element-anchor": "./src/element-anchor.mjs",
     "./errors": "./src/errors.mjs",
     "./feedback-report": "./src/feedback-report.mjs",
@@ -27,6 +30,9 @@
     "./redaction": "./src/redaction.mjs",
     "./requirement-board": "./src/requirement-board.mjs",
     "./runtime-primitives": "./src/runtime-primitives.mjs",
+    "./schema-types": {
+      "types": "./src/schema-types.d.mts"
+    },
     "./security-constants": "./src/security-constants.mjs",
     "./service-login": "./src/service-login.mjs",
     "./snapshot-css": "./src/snapshot-css.mjs",

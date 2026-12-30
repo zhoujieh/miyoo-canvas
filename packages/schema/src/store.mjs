@@ -13,6 +13,53 @@ import {
 } from './schema-backup.mjs';
 import { DOCUMENT_NAMES, migrateDocumentToVersion, SCHEMA_VERSION } from './validate-schema.mjs';
 
+/**
+ * @typedef {import('./schema-types.d.mts').DocumentName} DocumentName
+ * @typedef {import('./schema-types.d.mts').DocumentSchemaMap} DocumentSchemaMap
+ * @typedef {import('./schema-types.d.mts').ProfileDocument} ProfileDocument
+ * @typedef {import('./schema-types.d.mts').CanvasDocument} CanvasDocument
+ * @typedef {import('./schema-types.d.mts').LayoutDocument} LayoutDocument
+ * @typedef {import('./schema-types.d.mts').AnnotationsDocument} AnnotationsDocument
+ * @typedef {import('./schema-types.d.mts').OverridesDocument} OverridesDocument
+ * @typedef {import('./schema-types.d.mts').ChangesDocument} ChangesDocument
+ * @typedef {DocumentSchemaMap[DocumentName]} KnownSchemaDocument
+ * @typedef {KnownSchemaDocument | (Record<string, any> & { schema: string })} StoreDocument
+ * @typedef {NonNullable<LayoutDocument['nodes']>[string]} LayoutNodeEntry
+ * @typedef {Record<string, Partial<LayoutNodeEntry> | Record<string, any> | null>} LayoutNodeChanges
+ * @typedef {{
+ *   expectedEtag?: string | null,
+ *   targetVersion?: string | number,
+ *   maxBackups?: number,
+ * }} StoreWriteOptions
+ */
+
+/**
+ * @template [T=StoreDocument]
+ * @typedef {{ data: T, etag: string, raw: string }} StoreReadResult
+ */
+
+/**
+ * @template [T=StoreDocument]
+ * @typedef {{ data: T, etag: string, raw: string, stat: import('node:fs').Stats | null }} StoreWriteResult
+ */
+
+/**
+ * @template {DocumentName | string | null | undefined} [D=undefined]
+ * @typedef {{
+ *   expectedEtag?: string | null,
+ *   targetVersion?: string | number,
+ *   maxBackups?: number,
+ *   autoMigrate?: boolean,
+ *   docName?: D,
+ * }} StorePatchOptions
+ */
+
+/**
+ * @template [T=any]
+ * @template {DocumentName | string | null | undefined} [D=undefined]
+ * @typedef {D extends DocumentName ? DocumentSchemaMap[D] : T} ResolvedStoreDocument
+ */
+
 const staleAfterMs = 5_000;
 const lockTimeoutMs = 6_000;
 const tokenPattern = /^[0-9a-f-]{36}$/;
@@ -72,6 +119,7 @@ function decode(bytes) {
 }
 
 /**
+ * 读取并校验单个 Schema 文档（支持通过泛型参数指定具体文档模型，如 `CanvasDocument` / `LayoutDocument` / `ProfileDocument`）。
  * @template [T=any]
  * @param {string} file
  * @returns {Promise<{ data: T, etag: string, raw: string }>}
@@ -363,24 +411,25 @@ async function save(
 }
 
 /**
+ * 写入单个 Schema 文档（自动沿用入参文档类型，或显式指定 `CanvasDocument` / `LayoutDocument` 等泛型）。
+ * @template [T=StoreDocument]
  * @param {string} file
- * @param {any} data
- * @param {{ expectedEtag?: string | null, targetVersion?: string | number, maxBackups?: number }} [options]
+ * @param {T} data
+ * @param {StoreWriteOptions} [options]
+ * @returns {Promise<{ data: T, etag: string, raw: string, stat: import('node:fs').Stats | null }>}
  */
 export function write(file, data, { expectedEtag, targetVersion = SCHEMA_VERSION, maxBackups = DEFAULT_MAX_SCHEMA_BACKUPS } = {}) {
   return save(file, data, expectedEtag, undefined, true, { targetVersion, maxBackups });
 }
 
 /**
+ * 在文件锁内读取并原地/返回修改单个 Schema 文档；传入 `docName` 时自动按 `DocumentSchemaMap` 推导草稿与返回值类型。
+ * @template [T=any]
+ * @template {DocumentName | string | null | undefined} [D=undefined]
  * @param {string} file
- * @param {(draft: any) => any} mutator
- * @param {{
- *   expectedEtag?: string | null,
- *   targetVersion?: string | number,
- *   maxBackups?: number,
- *   autoMigrate?: boolean,
- *   docName?: import('./schema-types.d.mts').DocumentName | string | null,
- * }} [options]
+ * @param {(draft: D extends DocumentName ? DocumentSchemaMap[D] : T) => NoInfer<D extends DocumentName ? DocumentSchemaMap[D] : T> | void | Promise<NoInfer<D extends DocumentName ? DocumentSchemaMap[D] : T> | void>} mutator
+ * @param {StorePatchOptions<D>} [options]
+ * @returns {Promise<{ data: D extends DocumentName ? DocumentSchemaMap[D] : T, etag: string, raw: string, stat: import('node:fs').Stats | null }>}
  */
 export function patch(file, mutator, {
   expectedEtag,
@@ -414,8 +463,10 @@ function merge(target, changes) {
 }
 
 /**
+ * 合并局部节点坐标补丁至 `layout.json` 并返回最新 `LayoutDocument` 写入结果。
  * @param {string} file
- * @param {Record<string, any>} nodeChanges
+ * @param {LayoutNodeChanges} nodeChanges
+ * @returns {Promise<{ data: LayoutDocument, etag: string, raw: string, stat: import('node:fs').Stats | null }>}
  */
 export function mergePatchLayout(file, nodeChanges) {
   if (!object(nodeChanges)) throw new TypeError('布局补丁必须是以节点 ID 为键的对象');

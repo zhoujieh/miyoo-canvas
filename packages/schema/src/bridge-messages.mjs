@@ -677,11 +677,11 @@ export const isKnownBridgeInspectionEvent = type => inspectionEventSet.has(type)
  *   resolveSharedStyle: { selector: string, prop: string },
  *   clearSharedOutlines: Record<string, never> | Record<string, unknown>,
  *   resetAllStyles: Record<string, never> | Record<string, unknown>,
- *   syncAnchors: { notes?: unknown[] },
+ *   syncAnchors: { notes?: unknown[], source?: string },
  *   syncLinkAnchors: { anchors?: unknown[] },
  *   captureAnchor: { x: number, y: number },
- *   focusAnchor: { note?: unknown, request?: Record<string, unknown> },
- *   restoreAnchorV2: { anchor?: unknown, note?: unknown, request?: Record<string, unknown>, trustDomain?: string },
+ *   focusAnchor: { note?: unknown, request?: Record<string, unknown> | number },
+ *   restoreAnchorV2: { anchor?: unknown, note?: unknown, request?: Record<string, unknown> | number, trustDomain?: string },
  *   ping: Record<string, never> | Record<string, unknown>,
  *   getState: Record<string, never> | Record<string, unknown>,
  *   captureSnapshot: { scale?: number, fetchBudgetMs?: number },
@@ -724,12 +724,8 @@ export const isKnownBridgeInspectionEvent = type => inspectionEventSet.has(type)
  *   checkAuthState: { hasLoginCookie: boolean | null, route: string },
  * }} BridgeCommandResultMap
  *
- * @typedef {{
- *   [K in BridgeCommand]: {
- *     payload: BridgeCommandPayloadMap[K],
- *     result: BridgeCommandResultMap[K],
- *   }
- * }} BridgeRpcMap
+ * @typedef {{ [K in BridgeCommand]: { request: BridgeCommandPayloadMap[K], response: BridgeCommandResultMap[K], payload: BridgeCommandPayloadMap[K], result: BridgeCommandResultMap[K] } }} BridgeRpcMap
+ * @typedef {<K extends keyof BridgeRpcMap>(cmd: K, payload?: BridgeRpcMap[K]['request'], timeoutMs?: number) => Promise<BridgeRpcMap[K]['response']>} BridgeRequestFn
  *
  * @typedef {{
  *   channel: BridgeChannel,

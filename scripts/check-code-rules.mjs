@@ -5,6 +5,18 @@ import { builtinModules } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { countLines, walkFiles } from './fs-utils.mjs';
+import {
+  CROSS_PACKAGE_SUBPATH_ALLOWLIST,
+  findCrossPackageAnyCasts,
+  findDeadServerExportSubpaths,
+  reconcileCrossPackageAnyCasts,
+} from './check-code-rules-cross-pkg.mjs';
+
+export {
+  CROSS_PACKAGE_SUBPATH_ALLOWLIST,
+  findCrossPackageAnyCasts,
+  findDeadServerExportSubpaths,
+};
 
 const defaultRoot = fileURLToPath(new URL('../', import.meta.url));
 export const DEFAULT_BASELINE_REL = 'scripts/code-rules-baseline.json';
@@ -349,6 +361,7 @@ function readBaseline(baselinePath) {
       maxTestLines: MAX_TEST_LINES,
       deepImports: [],
       circularDeps: [],
+      crossPackageAnyCasts: {},
       oversizedTests: {},
       sourceReadTests: [],
       missing: true,
@@ -359,6 +372,9 @@ function readBaseline(baselinePath) {
     maxTestLines: Number.isInteger(raw.maxTestLines) && raw.maxTestLines > 0 ? raw.maxTestLines : MAX_TEST_LINES,
     deepImports: Array.isArray(raw.deepImports) ? raw.deepImports : [],
     circularDeps: Array.isArray(raw.circularDeps) ? raw.circularDeps : [],
+    crossPackageAnyCasts: raw.crossPackageAnyCasts && typeof raw.crossPackageAnyCasts === 'object' && !Array.isArray(raw.crossPackageAnyCasts)
+      ? raw.crossPackageAnyCasts
+      : {},
     oversizedTests: raw.oversizedTests && typeof raw.oversizedTests === 'object' && !Array.isArray(raw.oversizedTests)
       ? raw.oversizedTests
       : {},
@@ -394,21 +410,30 @@ export function checkCodeRules(
     return { errors, changed: false, stats: null };
   }
 
-  // 1) esbuild metafile DAG + ghost dependency + cross-package deep import + intra-package SCC + isomorphic boundary check
+  // 1) esbuild metafile DAG + subpath allowlist + ghost dependency + cross-package deep import + cross-package any-cast + intra-package SCC + isomorphic boundary check
   const baseDeepSet = new Set(baseline.deepImports);
   const baseCircularSet = new Set(baseline.circularDeps);
+  const baseAnyCasts = baseline.crossPackageAnyCasts;
   const foundDeepImports = new Set();
   const foundCircularDeps = new Set();
+  const foundAnyCastHits = new Map();
+  const allSrcFiles = new Set();
   for (const pkg of INTERNAL_PKGS) {
     const allowedTargets = PACKAGE_DAG_ALLOWLIST[pkg];
+    const allowedSubpaths = CROSS_PACKAGE_SUBPATH_ALLOWLIST[pkg] ?? null;
     const declaredDeps = readDeclaredDeps(rootDir, pkg);
     const pkgFiles = collectPackageSrcFiles(rootDir, pkg);
     const pkgFileSet = new Set(pkgFiles);
     const adjMap = new Map(pkgFiles.map(file => [file, new Set()]));
     for (const rel of pkgFiles) {
+      allSrcFiles.add(rel);
       const code = readFileSync(path.join(rootDir, rel), 'utf8');
       if (pkg === 'canvas' && /\.[cm]?[jt]sx?$/.test(rel)) {
         errors.push(...findBareQueryFocusViolations(code, rel));
+      }
+      const anyHits = findCrossPackageAnyCasts(code, rel);
+      if (anyHits.length > 0) {
+        foundAnyCastHits.set(rel, anyHits);
       }
       let specs;
       try {
@@ -448,13 +473,15 @@ export function checkCodeRules(
 
         const pkgName = parsePackageName(spec);
 
-        // 1c) Internal @miyoo/* DAG allowlist
+        // 1c) Internal @miyoo/* DAG allowlist + explicit cross-package subpath allowlist
         if (pkgName.startsWith('@miyoo/')) {
           const targetPkg = pkgName.slice('@miyoo/'.length);
           if (pkg === 'schema') {
             errors.push(`[@miyoo/schema 反向依赖] 禁止依赖其他内部包：${rel} -> ${spec}`);
           } else if (targetPkg !== pkg && !allowedTargets.has(targetPkg)) {
             errors.push(`[包依赖 DAG] @miyoo/${pkg} 不允许依赖 ${pkgName}：${rel} -> ${spec}`);
+          } else if (targetPkg !== pkg && allowedSubpaths && !allowedSubpaths.has(spec)) {
+            errors.push(`[跨包子路径白名单] @miyoo/${pkg} 未授权导入跨包子路径 ${spec}：${rel}`);
           }
         }
 
@@ -468,6 +495,9 @@ export function checkCodeRules(
       foundCircularDeps.add(cycle);
     }
   }
+
+  // 1e) Dead subpath check for packages/server/package.json#exports
+  errors.push(...findDeadServerExportSubpaths(rootDir));
 
   const nextDeepImports = [];
   const nextCircularDeps = [];
@@ -602,11 +632,24 @@ export function checkCodeRules(
     }
   }
 
+  const { nextAnyCasts, changed: anyCastsChanged } = reconcileCrossPackageAnyCasts({
+    foundAnyCastHits,
+    baseAnyCasts,
+    allSrcFiles,
+    update,
+    allowNewExemption,
+    errors,
+  });
+  if (anyCastsChanged) changed = true;
+
   if (update && changed) {
     const payload = {
       maxTestLines: baseline.maxTestLines,
       deepImports: nextDeepImports,
       circularDeps: nextCircularDeps,
+      crossPackageAnyCasts: Object.fromEntries(
+        Object.entries(nextAnyCasts).sort(([a], [b]) => a.localeCompare(b)),
+      ),
       oversizedTests: Object.fromEntries(
         Object.entries(nextOversized).sort(([a], [b]) => a.localeCompare(b)),
       ),
@@ -621,6 +664,7 @@ export function checkCodeRules(
     stats: {
       deepImports: nextDeepImports.length,
       circularDeps: nextCircularDeps.length,
+      crossPackageAnyCasts: Object.keys(nextAnyCasts).length,
       oversizedTests: Object.keys(nextOversized).length,
       sourceReadTests: nextSourceReadTests.length,
     },

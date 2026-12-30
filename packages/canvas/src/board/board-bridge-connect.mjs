@@ -10,6 +10,14 @@ import { createFrameAnchorController } from '../canvas/canvas-anchor-store.mjs';
 import { attachContextMenuExpandableElement } from '../flow/expand-board-model.mjs';
 import { sanitizeOpenNativeMessage } from './native-live-model.mjs';
 
+/**
+ * @typedef {import('@miyoo/schema/bridge-messages').BridgeCommand} BridgeCommand
+ * @typedef {import('@miyoo/schema/bridge-messages').BridgeRpcMap} BridgeRpcMap
+ * @typedef {import('@miyoo/schema/bridge-messages').BridgePageState} BridgePageState
+ * @typedef {import('@miyoo/schema/bridge-messages').BridgeViewportFit} BridgeViewportFit
+ * @typedef {ReturnType<typeof connect> & { pageOwner?: string }} BridgeFrameController
+ */
+
 const channel = BRIDGE_CHANNEL;
 const CANVAS_ZOOM_MIN_FACTOR = 0.25;
 const CANVAS_ZOOM_MAX_FACTOR = 4;
@@ -175,9 +183,10 @@ export function connect(/** @type {any} */ iframe, /** @type {any} */ source, /*
     changed();
   }
 
-  function sendRequest(/** @type {any} */ cmd, /** @type {any} */ payload, /** @type {any} */ timeoutMs = (cmd === BRIDGE_COMMANDS.FOCUS_ANCHOR || cmd === BRIDGE_COMMANDS.RESTORE_ANCHOR_V2) ? 16000 : 1500) {
+  /** @template {keyof BridgeRpcMap} K @param {K} cmd @param {BridgeRpcMap[K]['request']} [payload] @param {number} [timeoutMs] @returns {Promise<BridgeRpcMap[K]['response']>} */
+  function sendRequest(cmd, payload, timeoutMs = (cmd === BRIDGE_COMMANDS.FOCUS_ANCHOR || cmd === BRIDGE_COMMANDS.RESTORE_ANCHOR_V2) ? 16000 : 1500) {
     const id = safeRandomUUID();
-    return new Promise((/** @type {any} */ resolve, /** @type {any} */ reject) => {
+    return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         pending.delete(id);
         reject(new Error('页面桥响应超时'));
@@ -470,9 +479,10 @@ export function connect(/** @type {any} */ iframe, /** @type {any} */ source, /*
       inspectionListeners.add(listener);
       return () => inspectionListeners.delete(listener);
     },
-    request(/** @type {any} */ cmd, /** @type {any} */ payload = undefined, /** @type {any} */ timeoutMs = undefined) {
+    /** @template {keyof BridgeRpcMap} K @param {K} cmd @param {BridgeRpcMap[K]['request']} [payload] @param {number} [timeoutMs] @returns {Promise<BridgeRpcMap[K]['response']>} */
+    request(cmd, payload = undefined, timeoutMs = undefined) {
       if (!state) return Promise.reject(new Error('页面桥尚未就绪'));
-      return sendRequest(cmd, cmd === BRIDGE_COMMANDS.SYNC_ANCHORS ? anchorCtrl.prepareSyncPayload(payload) : payload, timeoutMs);
+      return sendRequest(cmd, cmd === BRIDGE_COMMANDS.SYNC_ANCHORS ? /** @type {BridgeRpcMap[K]['request']} */ (anchorCtrl.prepareSyncPayload(payload)) : payload, timeoutMs);
     },
     applyTheme(/** @type {any} */ theme) {
       if (!this.ready || source.themeVia !== 'bridge' || appliedTheme === theme) return;

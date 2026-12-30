@@ -117,3 +117,48 @@ test('反向拦截 4：位置入参 > 4 或单函数 > 140 行被维度 4 精准
   assert.ok(result.errors.some(e => e.includes('bad-fn.mjs') && e.includes('函数位置入参数')), JSON.stringify(result.errors));
   assert.ok(result.errors.some(e => e.includes('bad-fn.mjs') && e.includes('单函数行数')), JSON.stringify(result.errors));
 });
+
+test('反向拦截 5（门禁 ④）：--enforce-ratchet 拦截已降至阈值内但未从基线移出的陈旧指标，部分瘦身不误报', async () => {
+  const slimCode = 'export function slim() {\n  return 1;\n}\n';
+  const partialCode = [
+    'export function partial() {',
+    ...Array.from({ length: 150 }, (_, i) => `  const v${i} = ${i};`),
+    '  return v0;',
+    '}',
+  ].join('\n');
+
+  const files = {
+    'scripts/complexity-baseline.json': {
+      version: 1,
+      files: {
+        'packages/canvas/src/board/slimmed.mjs': { maxFnLines: 170 },
+        'packages/canvas/src/board/partial.mjs': { maxFnLines: 180 },
+      },
+    },
+    'packages/canvas/src/board/slimmed.mjs': slimCode,
+    'packages/canvas/src/board/partial.mjs': partialCode,
+  };
+
+  // 默认模式保持兼容：仅记录 improved，不阻断
+  const compatRes = await withSandbox(files, dir => checkComplexity({ rootDir: dir }));
+  assert.equal(compatRes.ok, true, compatRes.errors.join('\n'));
+  assert.ok(compatRes.improved.some(i => i.file.endsWith('slimmed.mjs') && i.metric === 'maxFnLines'));
+
+  // enforceRatchet 模式：已完全降至阈值内的 slimmed.mjs 必须被硬拦，仍超阈值的 partial.mjs 不误报
+  const strictRes = await withSandbox(files, dir => checkComplexity({ rootDir: dir, enforceRatchet: true }));
+  assert.equal(strictRes.ok, false);
+  assert.ok(
+    strictRes.errors.some(e =>
+      e.includes('[基线未收紧]')
+      && e.includes('packages/canvas/src/board/slimmed.mjs')
+      && e.includes('maxFnLines')
+      && e.includes('已降至阈值内')
+      && e.includes('node scripts/check-complexity.mjs --update'),
+    ),
+    JSON.stringify(strictRes.errors),
+  );
+  assert.ok(
+    !strictRes.errors.some(e => e.includes('partial.mjs')),
+    JSON.stringify(strictRes.errors),
+  );
+});

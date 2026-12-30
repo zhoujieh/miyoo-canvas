@@ -12,6 +12,10 @@ import {
 import { createBoardAnchorCache } from '../canvas/canvas-anchor-store.mjs';
 import { defaultShellSnapshot } from './board-bridge-connect.mjs';
 
+/**
+ * @typedef {import('./board-bridge-connect.mjs').BridgeFrameController} BridgeFrameController
+ */
+
 export const PageRecovery = createContext(null);
 
 const noopSubscribe = () => () => {};
@@ -28,11 +32,124 @@ function toStackSnapshot(/** @type {any} */ stack) {
   };
 }
 
+/**
+ * @param {{
+ *   frames: Map<string, BridgeFrameController>,
+ *   layerFrames: Map<string, Map<string, BridgeFrameController>>,
+ *   stacks: Map<string, any>,
+ *   exitTimers: Map<string, any>,
+ *   snapshotFor: (stack: any) => any,
+ *   clearExitTimer: (id: string) => void,
+ *   changed: () => void,
+ * }} ctx
+ */
+function createBoardStackActions(ctx) {
+  const { frames, layerFrames, stacks, exitTimers, snapshotFor, clearExitTimer, changed } = ctx;
+  const stackApi = {
+    peekOrInitStack(/** @type {string} */ id, /** @type {any} */ baseUrl, /** @type {any} */ tabBar, /** @type {any} */ stackActive) {
+      let current = stacks.get(id);
+      if (!current) {
+        current = createStackState(baseUrl, tabBar, { stackActive });
+        stacks.set(id, current);
+      }
+      return snapshotFor(current);
+    },
+    syncStack(/** @type {string} */ id, /** @type {any} */ baseUrl, /** @type {any} */ tabBar, /** @type {any} */ stackActive) {
+      const prev = stacks.get(id);
+      const next = prev ? syncStackConfig(prev, { baseUrl, tabBar, stackActive }) : createStackState(baseUrl, tabBar, { stackActive });
+      if (next !== prev) {
+        if (prev && next.layers.length === 1 && prev.baseUrl !== next.baseUrl) clearExitTimer(id);
+        stacks.set(id, next);
+        changed();
+      }
+      return snapshotFor(next);
+    },
+    getStack: (/** @type {string} */ id) => snapshotFor(stacks.get(id)),
+    pushPage(/** @type {string} */ id, /** @type {any} */ payload) {
+      const prev = stacks.get(id);
+      if (!prev) return { pushed: false };
+      const next = pushStackLayer(prev, payload);
+      if (next === prev) return { pushed: false, depth: prev.layers.length };
+      if (next.layers.length > prev.layers.length) clearExitTimer(id);
+      stacks.set(id, next);
+      changed();
+      return { pushed: next.layers.length > prev.layers.length, depth: next.layers.length };
+    },
+    popPage(/** @type {string} */ id) {
+      const prev = stacks.get(id);
+      if (!prev || prev.layers.length <= 1) return false;
+      const next = popStackLayer(prev);
+      if (next === prev) return false;
+      stacks.set(id, next);
+      const topLayerId = next.layers[next.layers.length - 1]?.id;
+      const nextFrame = topLayerId ? layerFrames.get(id)?.get(topLayerId) : undefined;
+      if (nextFrame) frames.set(id, nextFrame);
+      else frames.delete(id);
+      clearExitTimer(id);
+      const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+      exitTimers.set(id, setTimeout(() => stackApi.clearExit(id), reduced ? 16 : 360));
+      changed();
+      return true;
+    },
+    // 统一的「返回」：画板右键菜单、App 标题栏返回键、桥的 back / close 都走这一处——先消费当前页自己的历史，用尽后弹栈。
+    back(/** @type {string} */ id) {
+      const frame = frames.get(id);
+      const stack = stacks.get(id);
+      // 实际回收重建的同层详情没有原浏览历史，先退到该层入口，再按原栈处理。
+      if (frame?.resumedRoute && !frame.canGoBack) { frame.returnToEntry(); return true; }
+      if (stack && stack.layers.length > 1 && !frame?.ready) return stackApi.popPage(id);
+      if (frame?.ready) { void disposeQuietly(frame.request(BRIDGE_COMMANDS.NAVIGATE, { action: 'back' })); return true; }
+      return false;
+    },
+    forward(/** @type {string} */ id) {
+      const frame = frames.get(id);
+      if (frame?.ready) { void disposeQuietly(frame.request(BRIDGE_COMMANDS.NAVIGATE, { action: 'forward' })); return true; }
+      return false;
+    },
+    selectTab(/** @type {string} */ id, /** @type {any} */ item, /** @type {any} */ source) {
+      const prev = stacks.get(id);
+      if (!prev) return;
+      const next = switchStackTab(prev, item, source);
+      if (next !== prev) {
+        clearExitTimer(id);
+        stacks.set(id, next);
+        changed();
+      }
+    },
+    markStackUnloaded(/** @type {string} */ id) {
+      const prev = stacks.get(id);
+      if (!prev) return;
+      const next = markStackUnloaded(prev);
+      if (next !== prev) {
+        clearExitTimer(id);
+        stacks.set(id, next);
+        changed();
+      }
+    },
+    clearExit(/** @type {string} */ id) {
+      clearExitTimer(id);
+      const prev = stacks.get(id);
+      const next = clearExitingLayer(prev);
+      if (next && next !== prev) {
+        stacks.set(id, next);
+        changed();
+      }
+    },
+    clearStack(/** @type {string} */ id) {
+      clearExitTimer(id);
+      if (stacks.delete(id)) changed();
+    },
+  };
+  return stackApi;
+}
+
 export function useBoardBridges(/** @type {any} */ { isPublicReview = false } = {}) {
   const isPublicReviewRef = useRef(isPublicReview);
   isPublicReviewRef.current = isPublicReview;
   const [bridges] = useState(() => {
+    /** @type {Map<string, BridgeFrameController>} */
     const frames = new Map();
+    /** @type {Map<string, Map<string, BridgeFrameController>>} */
     const layerFrames = new Map();
     const stacks = new Map();
     const stackSnapshots = new WeakMap();
@@ -47,7 +164,7 @@ export function useBoardBridges(/** @type {any} */ { isPublicReview = false } = 
     };
     const snapshotCtrl = createBoardSnapshotController({ isPublicReviewRef, changed });
     const anchorCache = createBoardAnchorCache();
-    const clearExitTimer = (/** @type {any} */ id) => {
+    const clearExitTimer = (/** @type {string} */ id) => {
       const timer = exitTimers.get(id);
       if (timer) {
         clearTimeout(timer);
@@ -63,10 +180,19 @@ export function useBoardBridges(/** @type {any} */ { isPublicReview = false } = 
       }
       return snap;
     };
+    const stackActions = createBoardStackActions({
+      frames,
+      layerFrames,
+      stacks,
+      exitTimers,
+      snapshotFor,
+      clearExitTimer,
+      changed,
+    });
     const api = {
-      get: (/** @type {any} */ id) => frames.get(id),
+      get: (/** @type {string} */ id) => frames.get(id),
       entries: () => frames.entries(),
-      getLayer: (/** @type {any} */ id, /** @type {any} */ layerId) => layerFrames.get(id)?.get(layerId),
+      getLayer: (/** @type {string} */ id, /** @type {string} */ layerId) => layerFrames.get(id)?.get(layerId),
       version: () => version,
       subscribe(/** @type {any} */ listener) {
         listeners.add(listener);
@@ -77,7 +203,7 @@ export function useBoardBridges(/** @type {any} */ { isPublicReview = false } = 
       emitBackBoundary: backBoundary.emit,
       onOpenNative: openNative.subscribe,
       emitOpenNative: openNative.emit,
-      mount(/** @type {any} */ id, /** @type {any} */ frame) {
+      mount(/** @type {string} */ id, /** @type {BridgeFrameController} */ frame) {
         frames.set(id, frame);
         changed();
         return () => {
@@ -87,7 +213,7 @@ export function useBoardBridges(/** @type {any} */ { isPublicReview = false } = 
           }
         };
       },
-      mountLayer(/** @type {any} */ id, /** @type {any} */ layerId, /** @type {any} */ isTop, /** @type {any} */ frame) {
+      mountLayer(/** @type {string} */ id, /** @type {string} */ layerId, /** @type {boolean} */ isTop, /** @type {BridgeFrameController} */ frame) {
         let boardLayers = layerFrames.get(id);
         if (!boardLayers) {
           boardLayers = new Map();
@@ -107,99 +233,7 @@ export function useBoardBridges(/** @type {any} */ { isPublicReview = false } = 
           changed();
         };
       },
-      peekOrInitStack(/** @type {any} */ id, /** @type {any} */ baseUrl, /** @type {any} */ tabBar, /** @type {any} */ stackActive) {
-        let current = stacks.get(id);
-        if (!current) {
-          current = createStackState(baseUrl, tabBar, { stackActive });
-          stacks.set(id, current);
-        }
-        return snapshotFor(current);
-      },
-      syncStack(/** @type {any} */ id, /** @type {any} */ baseUrl, /** @type {any} */ tabBar, /** @type {any} */ stackActive) {
-        const prev = stacks.get(id);
-        const next = prev ? syncStackConfig(prev, { baseUrl, tabBar, stackActive }) : createStackState(baseUrl, tabBar, { stackActive });
-        if (next !== prev) {
-          if (prev && next.layers.length === 1 && prev.baseUrl !== next.baseUrl) clearExitTimer(id);
-          stacks.set(id, next);
-          changed();
-        }
-        return snapshotFor(next);
-      },
-      getStack: (/** @type {any} */ id) => snapshotFor(stacks.get(id)),
-      pushPage(/** @type {any} */ id, /** @type {any} */ payload) {
-        const prev = stacks.get(id);
-        if (!prev) return { pushed: false };
-        const next = pushStackLayer(prev, payload);
-        if (next === prev) return { pushed: false, depth: prev.layers.length };
-        if (next.layers.length > prev.layers.length) clearExitTimer(id);
-        stacks.set(id, next);
-        changed();
-        return { pushed: next.layers.length > prev.layers.length, depth: next.layers.length };
-      },
-      popPage(/** @type {any} */ id) {
-        const prev = stacks.get(id);
-        if (!prev || prev.layers.length <= 1) return false;
-        const next = popStackLayer(prev);
-        if (next === prev) return false;
-        stacks.set(id, next);
-        const topLayerId = next.layers[next.layers.length - 1]?.id;
-        const nextFrame = topLayerId ? layerFrames.get(id)?.get(topLayerId) : undefined;
-        if (nextFrame) frames.set(id, nextFrame);
-        else frames.delete(id);
-        clearExitTimer(id);
-        const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
-        exitTimers.set(id, setTimeout(() => api.clearExit(id), reduced ? 16 : 360));
-        changed();
-        return true;
-      },
-      // 统一的「返回」：画板右键菜单、App 标题栏返回键、桥的 back / close 都走这一处——先消费当前页自己的历史，用尽后弹栈。
-      back(/** @type {any} */ id) {
-        const frame = frames.get(id);
-        const stack = stacks.get(id);
-        // 实际回收重建的同层详情没有原浏览历史，先退到该层入口，再按原栈处理。
-        if (frame?.resumedRoute && !frame.canGoBack) { frame.returnToEntry(); return true; }
-        if (stack && stack.layers.length > 1 && !frame?.ready) return api.popPage(id);
-        if (frame?.ready) { void disposeQuietly(frame.request(BRIDGE_COMMANDS.NAVIGATE, { action: 'back' })); return true; }
-        return false;
-      },
-      forward(/** @type {any} */ id) {
-        const frame = frames.get(id);
-        if (frame?.ready) { void disposeQuietly(frame.request(BRIDGE_COMMANDS.NAVIGATE, { action: 'forward' })); return true; }
-        return false;
-      },
-      selectTab(/** @type {any} */ id, /** @type {any} */ item, /** @type {any} */ source) {
-        const prev = stacks.get(id);
-        if (!prev) return;
-        const next = switchStackTab(prev, item, source);
-        if (next !== prev) {
-          clearExitTimer(id);
-          stacks.set(id, next);
-          changed();
-        }
-      },
-      markStackUnloaded(/** @type {any} */ id) {
-        const prev = stacks.get(id);
-        if (!prev) return;
-        const next = markStackUnloaded(prev);
-        if (next !== prev) {
-          clearExitTimer(id);
-          stacks.set(id, next);
-          changed();
-        }
-      },
-      clearExit(/** @type {any} */ id) {
-        clearExitTimer(id);
-        const prev = stacks.get(id);
-        const next = clearExitingLayer(prev);
-        if (next && next !== prev) {
-          stacks.set(id, next);
-          changed();
-        }
-      },
-      clearStack(/** @type {any} */ id) {
-        clearExitTimer(id);
-        if (stacks.delete(id)) changed();
-      },
+      ...stackActions,
       ...snapshotCtrl,
       ...anchorCache,
       get isPublicReview() { return Boolean(isPublicReviewRef.current); },
