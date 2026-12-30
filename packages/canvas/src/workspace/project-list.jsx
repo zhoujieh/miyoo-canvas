@@ -22,6 +22,12 @@ import {
   Toolbar as RawToolbar,
 } from '../ui/controls';
 import { Glyph as RawGlyph } from '../ui/icons';
+import {
+  LayoutGroup,
+  SHARED_LAYOUT_SPRING,
+  motion,
+  useReducedMotion,
+} from '../ui/motion';
 import { StateView as RawStateView } from '../ui';
 import {
   PROJECT_KANBAN_COLUMNS,
@@ -55,6 +61,8 @@ const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
 const StateView = /** @type {import('react').ComponentType<any>} */ (RawStateView);
 
 export const PROJECT_BOARD_TITLE = '我的项目看板';
+
+const FLOAT_LIFT_SPRING = /** @type {any} */ ({ type: 'spring', stiffness: 420, damping: 30 });
 
 /** @param {any} props */
 export function ProjectBoardToolbar({ totalCount, filters, onUpdateFilters }) {
@@ -110,35 +118,47 @@ export function ProjectBoardToolbar({ totalCount, filters, onUpdateFilters }) {
   );
 }
 
-/** @param {{ groupedProjects: Record<string, any[]>, colId: string, drag: any, handlers: any }} props */
-function renderBoardColumnCards({ groupedProjects, colId, drag, handlers }) {
+/** @param {{ groupedProjects: Record<string, any[]>, colId: string, drag: any, reduced: boolean, handlers: any }} props */
+function renderBoardColumnCards({ groupedProjects, colId, drag, reduced, handlers }) {
   const colItems = groupedProjects[colId] ?? [];
   const remaining = drag ? colItems.filter(item => item.slug !== drag.slug) : colItems;
   const carried = drag ? colItems.find(item => item.slug === drag.slug) ?? null : null;
   const showGhost = Boolean(drag?.target && drag.target.stage === colId);
+  const layoutTransition = /** @type {any} */ (reduced ? { duration: 0.06 } : SHARED_LAYOUT_SPRING);
 
   const nodes = remaining.map(project => (
-    <ProjectBoardCard
+    <motion.div
       key={project.slug}
-      project={project}
-      stage={colId}
-      cardRef={handlers.getCardRef(project.slug)}
-      onPointerDown={handlers.handleCardPointerDown}
-      onOpen={handlers.openProject}
-      onMove={handlers.handleMenuMove}
-    />
+      layout="position"
+      transition={layoutTransition}
+    >
+      <ProjectBoardCard
+        project={project}
+        stage={colId}
+        cardRef={handlers.getCardRef(project.slug)}
+        onPointerDown={handlers.handleCardPointerDown}
+        onOpen={handlers.openProject}
+        onMove={handlers.handleMenuMove}
+      />
+    </motion.div>
   ));
   if (showGhost && drag) {
     nodes.splice(
       Math.min(drag.target.index, nodes.length),
       0,
-      <SurfaceCard
+      <motion.div
         key="drag-ghost"
-        variant="muted"
-        padding={0}
-        height={drag.height}
-        aria-hidden="true"
-      />,
+        layout="position"
+        transition={layoutTransition}
+        data-drag-ghost="true"
+      >
+        <SurfaceCard
+          variant="muted"
+          padding={0}
+          height={drag.height}
+          aria-hidden="true"
+        />
+      </motion.div>,
     );
   }
   if (carried) {
@@ -159,6 +179,7 @@ function renderBoardColumnCards({ groupedProjects, colId, drag, handlers }) {
 }
 
 export function ProjectListPage() {
+  const reduced = Boolean(useReducedMotion());
   const [projects, setProjects] = useState(/** @type {any[] | null} */ (null));
   const [error, setError] = useState('');
   const [persistError, setPersistError] = useState('');
@@ -290,43 +311,51 @@ export function ProjectListPage() {
                 <LibraryEmptyState icon={<Glyph name="Search" size={24} />} title="未找到匹配项目" actions={<Button size="sm" variant="ghost" label="清除筛选" onClick={() => updateFilters({ query: '', status: 'all' })} />} />
               </div>
             ) : (
-              <AstryxHStack gap={4} className="project-board-columns" aria-label="项目阶段看板">
-                {PROJECT_KANBAN_COLUMNS.map(meta => {
-                  const colItems = groupedProjects[meta.id] ?? [];
-                  return (
-                    <ProjectBoardColumn
-                      key={meta.id}
-                      meta={meta}
-                      count={colItems.length}
-                      contentRef={getColumnRef(meta.id)}
-                      isEmpty={colItems.length === 0 && !(drag?.target && drag.target.stage === meta.id)}
-                    >
-                      {renderBoardColumnCards({ groupedProjects, colId: meta.id, drag, handlers })}
-                    </ProjectBoardColumn>
-                  );
-                })}
-              </AstryxHStack>
+              <LayoutGroup id="project-kanban">
+                <AstryxHStack gap={4} className="project-board-columns" aria-label="项目阶段看板">
+                  {PROJECT_KANBAN_COLUMNS.map(meta => {
+                    const colItems = groupedProjects[meta.id] ?? [];
+                    return (
+                      <ProjectBoardColumn
+                        key={meta.id}
+                        meta={meta}
+                        count={colItems.length}
+                        contentRef={getColumnRef(meta.id)}
+                        isEmpty={colItems.length === 0 && !(drag?.target && drag.target.stage === meta.id)}
+                      >
+                        {renderBoardColumnCards({ groupedProjects, colId: meta.id, drag, reduced, handlers })}
+                      </ProjectBoardColumn>
+                    );
+                  })}
+                </AstryxHStack>
+              </LayoutGroup>
             )}
           </LayoutContent>
         }
       />
       {drag && draggedProject ? (
-        <SurfaceCard
-          padding={3}
-          elevation="high"
+        <div
           className="project-board-floating"
           style={{
             width: drag.width,
             transform: `translate(${drag.pointerX - drag.offsetX}px, ${drag.pointerY - drag.offsetY}px)`,
           }}
         >
-          <ProjectCardBody
-            project={draggedProject}
-            stage={normalizeProjectStage(draggedProject.stage)}
-            onOpen={() => {}}
-            onMove={() => {}}
-          />
-        </SurfaceCard>
+          <motion.div
+            initial={reduced ? false : { scale: 1, rotate: 0 }}
+            animate={reduced ? { scale: 1 } : { scale: 1.02, rotate: 1 }}
+            transition={reduced ? { duration: 0.06 } : FLOAT_LIFT_SPRING}
+          >
+            <SurfaceCard padding={3} elevation="high">
+              <ProjectCardBody
+                project={draggedProject}
+                stage={normalizeProjectStage(draggedProject.stage)}
+                onOpen={() => {}}
+                onMove={() => {}}
+              />
+            </SurfaceCard>
+          </motion.div>
+        </div>
       ) : null}
     </Section>
   );

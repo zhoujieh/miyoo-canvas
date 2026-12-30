@@ -271,6 +271,24 @@ test('ProjectListPage 组件可正常加载并渲染初始状态，顶栏标题�
   assert.match(toolbarHtml, />4</);
 });
 
+test('resolveStableDropIndex 在卡片中点交界处应用滞回防抖', async () => {
+  const { resolveStableDropIndex } = await loadBundledModule('src/workspace/use-project-kanban-drag.jsx', { shimReactDom: true });
+  const midpoints = [100, 260, 420];
+  // 首次进入无滞回
+  assert.equal(resolveStableDropIndex(95, midpoints, null), 0);
+  assert.equal(resolveStableDropIndex(105, midpoints, null), 1);
+  // 已在第 0 槽位，轻微越过 100（<= 116）保持不动防抖动
+  assert.equal(resolveStableDropIndex(112, midpoints, 0), 0);
+  // 明显越过 100（> 116）切换到第 1 槽位
+  assert.equal(resolveStableDropIndex(118, midpoints, 0), 1);
+  // 已在第 1 槽位，轻微回退到 100 上方（>= 84）保持不动
+  assert.equal(resolveStableDropIndex(88, midpoints, 1), 1);
+  // 明显回退（< 84）切回第 0 槽位
+  assert.equal(resolveStableDropIndex(82, midpoints, 1), 0);
+  // 空列始终落第 0 槽位
+  assert.equal(resolveStableDropIndex(300, [], null), 0);
+});
+
 test('[业务] #130Y：formatProjectPath 精简宿主目录前缀', () => {
   const sampleMacPath = ['', 'Users', 'alice', 'code', 'demo-shop'].join('/');
   const sampleLinuxPath = ['', 'home', 'dev', 'apps', 'mall'].join('/');

@@ -37,6 +37,11 @@ const StatusDot = /** @type {import('react').ComponentType<any>} */ (RawStatusDo
 const SurfaceCard = /** @type {import('react').ComponentType<any>} */ (RawSurfaceCard);
 const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
 
+/** @param {any} event */
+const preventNativeDrag = event => {
+  event.preventDefault();
+};
+
 /** @param {any} props */
 export function ProjectCardBody({ project, stage, onOpen, onMove }) {
   const title = project.title || project.slug;
@@ -59,7 +64,7 @@ export function ProjectCardBody({ project, stage, onOpen, onMove }) {
   ], [onMove, onOpen, project, stage]);
 
   return (
-    <AstryxVStack gap={2}>
+    <AstryxVStack gap={2} draggable={false} onDragStart={preventNativeDrag}>
       <AstryxHStack hAlign="between" vAlign="start">
         <AstryxHStack gap={1} vAlign="center" wrap="wrap">
           <Badge variant={loaded ? 'success' : 'neutral'} label={loaded ? '运行中' : '未运行'} />
@@ -112,6 +117,8 @@ export function ProjectBoardCard({ project, stage, cardRef, onPointerDown, onOpe
       role="link"
       tabIndex={0}
       aria-label={title}
+      draggable={false}
+      onDragStart={preventNativeDrag}
       onPointerDown={(/** @type {any} */ event) => onPointerDown(event, project)}
       onKeyDown={(/** @type {any} */ event) => {
         if (event.key === 'Enter' || event.key === ' ') {

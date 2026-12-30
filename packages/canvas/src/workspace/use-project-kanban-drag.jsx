@@ -3,11 +3,65 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { groupProjectsByStage } from './project-list-model.mjs';
 
 const DRAG_THRESHOLD_PX = 5;
+const HYSTERESIS_PX = 16;
 
 /** @param {EventTarget | null} target */
 function isInteractiveTarget(target) {
   if (!(target instanceof Element)) return false;
   return Boolean(target.closest('button, a, [role="menu"], [role="menuitem"]'));
+}
+
+/**
+ * Resolve insertion index against stable un-ghosted card midpoints with hysteresis
+ * so Motion layout springs never trigger boundary oscillation while dragging.
+ * @param {number} pointerY
+ * @param {number[]} midpoints
+ * @param {number | null} prevIndex
+ * @param {number} [hysteresisPx]
+ */
+export function resolveStableDropIndex(pointerY, midpoints, prevIndex = null, hysteresisPx = HYSTERESIS_PX) {
+  if (!midpoints.length) return 0;
+  let index = midpoints.length;
+  for (let i = 0; i < midpoints.length; i++) {
+    if (pointerY < midpoints[i]) {
+      index = i;
+      break;
+    }
+  }
+  if (prevIndex === null || prevIndex === index || prevIndex < 0 || prevIndex > midpoints.length) {
+    return index;
+  }
+  if (index > prevIndex && prevIndex < midpoints.length && pointerY <= midpoints[prevIndex] + hysteresisPx) {
+    return prevIndex;
+  }
+  if (index < prevIndex && prevIndex - 1 >= 0 && pointerY >= midpoints[prevIndex - 1] - hysteresisPx) {
+    return prevIndex;
+  }
+  return index;
+}
+
+/**
+ * Compute baseline midpoints for visible cards inside a column using layout heights
+ * (immune to active Motion CSS transform animations and the floating drag ghost slot).
+ * @param {HTMLElement} columnContentEl
+ * @param {Array<HTMLElement | null>} visibleCardEls
+ */
+function measureColumnMidpoints(columnContentEl, visibleCardEls) {
+  const rect = columnContentEl.getBoundingClientRect();
+  const styles = getComputedStyle(columnContentEl);
+  const paddingTop = Number.parseFloat(styles.paddingTop) || 0;
+  const stackEl = columnContentEl.firstElementChild;
+  const stackStyles = stackEl instanceof HTMLElement ? getComputedStyle(stackEl) : null;
+  const gap = stackStyles ? (Number.parseFloat(stackStyles.rowGap || stackStyles.gap) || 8) : 8;
+  let cursorY = rect.top + paddingTop - columnContentEl.scrollTop;
+  /** @type {number[]} */
+  const midpoints = [];
+  for (const cardEl of visibleCardEls) {
+    const height = cardEl ? cardEl.offsetHeight : 0;
+    midpoints.push(cursorY + height / 2);
+    cursorY += height + gap;
+  }
+  return midpoints;
 }
 
 /**
@@ -23,6 +77,16 @@ export function useProjectKanbanDrag({ groupedProjects, projectsRef, onOpen, onP
   const teardownRef = useRef(/** @type {(() => void) | null} */ (null));
   const columnsRef = useRef(groupedProjects);
   columnsRef.current = groupedProjects;
+
+  const isDraggingState = drag !== null;
+  useEffect(() => {
+    if (!isDraggingState) return;
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.userSelect = 'none';
+    return () => {
+      document.body.style.userSelect = prevUserSelect;
+    };
+  }, [isDraggingState]);
 
   useEffect(() => () => {
     teardownRef.current?.();
@@ -53,23 +117,16 @@ export function useProjectKanbanDrag({ groupedProjects, projectsRef, onOpen, onP
     return cb;
   }, []);
 
-  const computeDropTarget = useCallback((/** @type {number} */ px, /** @type {number} */ py, /** @type {string} */ draggedSlug) => {
+  const computeDropTarget = useCallback((/** @type {number} */ px, /** @type {number} */ py, /** @type {string} */ draggedSlug, /** @type {{ stage: string, index: number, beforeSlug: string | null } | null} */ prevTarget) => {
     for (const [colId, el] of columnEls.current.entries()) {
       const rect = el.getBoundingClientRect();
       if (px < rect.left || px > rect.right || py < rect.top || py > rect.bottom) continue;
       const visibleItems = (columnsRef.current[colId] ?? []).filter(item => item.slug !== draggedSlug);
-      let index = visibleItems.length;
-      let beforeSlug = null;
-      for (let i = 0; i < visibleItems.length; i++) {
-        const cardEl = cardEls.current.get(visibleItems[i].slug);
-        if (!cardEl) continue;
-        const cardRect = cardEl.getBoundingClientRect();
-        if (py < cardRect.top + cardRect.height / 2) {
-          index = i;
-          beforeSlug = visibleItems[i].slug;
-          break;
-        }
-      }
+      const visibleEls = visibleItems.map(item => cardEls.current.get(item.slug) ?? null);
+      const midpoints = measureColumnMidpoints(el, visibleEls);
+      const prevIndex = prevTarget && prevTarget.stage === colId ? prevTarget.index : null;
+      const index = resolveStableDropIndex(py, midpoints, prevIndex);
+      const beforeSlug = index < visibleItems.length ? visibleItems[index].slug : null;
       return { stage: colId, index, beforeSlug };
     }
     return null;
@@ -103,7 +160,7 @@ export function useProjectKanbanDrag({ groupedProjects, projectsRef, onOpen, onP
         isDragging = true;
       }
       moveEvent.preventDefault();
-      lastTarget = computeDropTarget(moveEvent.clientX, moveEvent.clientY, project.slug);
+      lastTarget = computeDropTarget(moveEvent.clientX, moveEvent.clientY, project.slug, lastTarget);
       setDrag({
         slug: project.slug,
         width: rect.width,
