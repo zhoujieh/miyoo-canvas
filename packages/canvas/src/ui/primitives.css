@@ -1802,15 +1802,25 @@ a.workspace-left-project-anchor,
 }
 
 /* 收口自 component-library/component-library.css 与 agents/pane-companion-dock.css */
-.pane-dock-capsule-wrap {
+.pane-dock-shell {
   border-radius: var(--rounded-panel);
+  box-shadow: 0 4px 16px -4px var(--glass-shadow-popup), 0 1px 3px var(--edge-shadow-soft);
 }
-.pane-dock-capsule-wrap.ui-glass {
-  box-shadow: var(--liquid-glass-shadow);
+.pane-dock-capsule-wrap {
+  border-radius: 0;
+  box-shadow: none;
+}
+.pane-dock-card + .pane-dock-capsule-wrap {
+  border-end-start-radius: var(--rounded-panel);
+  border-end-end-radius: var(--rounded-panel);
 }
 .pane-dock-card {
-  border-radius: var(--rounded-panel);
-  box-shadow: var(--elevation-popup);
+  border-radius: 0;
+  box-shadow: none;
+}
+.pane-dock-card-head {
+  border-start-start-radius: var(--rounded-panel);
+  border-start-end-radius: var(--rounded-panel);
 }
 .pane-dock-comp-chip,
 .comp-lib-cat-pill,
