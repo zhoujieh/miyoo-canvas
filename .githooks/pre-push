@@ -1,5 +1,5 @@
 #!/bin/sh
-# 仓内 Git pre-push Hook（全通道生效）：硬拦直推 main 与强推/非快进推送。
+# 仓内 Git pre-push Hook（全通道生效）：硬拦强推与非快进历史改写（允许快进直推 main）。
 set -eu
 
 ZERO_SHA="0000000000000000000000000000000000000000"
@@ -18,9 +18,9 @@ done
 while read -r _local_ref local_sha remote_ref remote_sha; do
   [ -n "${remote_ref:-}" ] || continue
 
-  # 硬拦直推或删除 main 分支
-  if [ "$remote_ref" = "refs/heads/main" ]; then
-    echo "已拦截：严禁直推 main 分支，请推送至短分支后合入。" >&2
+  # 硬拦删除 main 分支
+  if [ "$remote_ref" = "refs/heads/main" ] && [ "${local_sha:-$ZERO_SHA}" = "$ZERO_SHA" ]; then
+    echo "已拦截：严禁删除远端 main 分支。" >&2
     exit 1
   fi
 
