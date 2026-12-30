@@ -325,7 +325,7 @@
     "field field field"
     "leading . actions";
   align-items: center;
-  row-gap: var(--spacing-sm);
+  row-gap: var(--spacing-md);
 }
 .companion-composer-leading,
 .companion-capsule-leading {
