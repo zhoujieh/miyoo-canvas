@@ -392,6 +392,9 @@
   white-space: nowrap;
   line-height: 1;
 }
+.workspace-status-connection {
+  max-inline-size: calc(220px * var(--ui-font-scale, 1));
+}
 .workspace-status-sim,
 .workspace-status-voice,
 .workspace-status-connection {
@@ -600,6 +603,26 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   line-height: 1;
+}
+.workspace-status-label {
+  display: inline-flex;
+  align-items: center;
+  max-inline-size: calc(168px * var(--ui-font-scale, 1));
+}
+.workspace-status-label-name {
+  min-inline-size: 0;
+  max-inline-size: calc(120px * var(--ui-font-scale, 1));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.workspace-status-label-suffix {
+  flex: 0 0 auto;
+  margin-inline-start: 0.25em;
+  white-space: nowrap;
+}
+.workspace-status-agent-text {
+  max-inline-size: calc(180px * var(--ui-font-scale, 1));
 }
 .workspace-sim-error {
   padding: var(--spacing-xs) var(--spacing-sm);

@@ -106,8 +106,11 @@ function AgentConnectionMenu({ open, setOpen, list, activeCount, failedSrcs = {}
   const effectiveActiveCount = activeCount > 0 ? activeCount : workingList.length;
   const names = list.map((/** @type {any} */ a) => a?.displayName || a?.name || a?.agentId).filter(Boolean);
   const workingNames = workingList.map((/** @type {any} */ a) => a?.displayName || a?.name || a?.agentId).filter(Boolean);
+  const singleWorkingName = effectiveActiveCount > 0 && list.length === 1
+    ? (workingNames[0] || names[0] || 'Agent')
+    : '';
   const label = effectiveActiveCount > 0
-    ? (list.length > 1 ? `${effectiveActiveCount} Agent 处理中` : `${workingNames[0] || names[0] || 'Agent'} 处理中`)
+    ? (list.length > 1 ? `${effectiveActiveCount} Agent 处理中` : `${singleWorkingName} 处理中`)
     : (list.length > 1 ? `${list.length} Agent 已连接` : 'Agent 已连接');
   const title = names.length > 0 ? names.join('、') : label;
 
@@ -198,7 +201,14 @@ function AgentConnectionMenu({ open, setOpen, list, activeCount, failedSrcs = {}
             )}
           </span>
         )}
-        <span className="workspace-status-label">{label}</span>
+        <span className="workspace-status-label">
+          {singleWorkingName ? (
+            <>
+              <span className="workspace-status-label-name">{singleWorkingName}</span>
+              <span className="workspace-status-label-suffix"> 处理中</span>
+            </>
+          ) : label}
+        </span>
       </button>
     </Popover>
   );
