@@ -2,11 +2,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AstryxDivider as RawAstryxDivider,
+  AstryxHeading as RawAstryxHeading,
+  AstryxHStack as RawAstryxHStack,
+  AstryxSelector as RawAstryxSelector,
+  AstryxText as RawAstryxText,
+  AstryxTextInput as RawAstryxTextInput,
+  AstryxVStack as RawAstryxVStack,
   Badge as RawBadge,
   Button as RawButton,
   Center,
-  Heading,
-  HStack,
   Layout as RawLayout,
   LayoutContent as RawLayoutContent,
   LayoutHeader as RawLayoutHeader,
@@ -14,14 +18,16 @@ import {
   Section as RawSection,
   SegmentedControl,
   SegmentedControlItem,
-  Selector as RawSelector,
   SurfaceCard as RawSurfaceCard,
-  Text as RawText,
-  TextInput as RawTextInput,
   Toolbar as RawToolbar,
-  VStack,
 } from '../ui/controls';
 import { Glyph as RawGlyph } from '../ui/icons';
+import {
+  LayoutGroup,
+  SHARED_LAYOUT_SPRING,
+  motion,
+  useReducedMotion,
+} from '../ui/motion';
 import { StateView as RawStateView } from '../ui';
 import {
   PROJECT_KANBAN_COLUMNS,
@@ -36,6 +42,12 @@ import { useProjectKanbanDrag } from './use-project-kanban-drag';
 import { ThemeToggle } from './theme-toggle';
 
 const AstryxDivider = /** @type {import('react').ComponentType<any>} */ (RawAstryxDivider);
+const AstryxHeading = /** @type {import('react').ComponentType<any>} */ (RawAstryxHeading);
+const AstryxHStack = /** @type {import('react').ComponentType<any>} */ (RawAstryxHStack);
+const AstryxSelector = /** @type {import('react').ComponentType<any>} */ (RawAstryxSelector);
+const AstryxText = /** @type {import('react').ComponentType<any>} */ (RawAstryxText);
+const AstryxTextInput = /** @type {import('react').ComponentType<any>} */ (RawAstryxTextInput);
+const AstryxVStack = /** @type {import('react').ComponentType<any>} */ (RawAstryxVStack);
 const Badge = /** @type {import('react').ComponentType<any>} */ (RawBadge);
 const Button = /** @type {import('react').ComponentType<any>} */ (RawButton);
 const Layout = /** @type {import('react').ComponentType<any>} */ (RawLayout);
@@ -43,43 +55,40 @@ const LayoutContent = /** @type {import('react').ComponentType<any>} */ (RawLayo
 const LayoutHeader = /** @type {import('react').ComponentType<any>} */ (RawLayoutHeader);
 const LibraryEmptyState = /** @type {import('react').ComponentType<any>} */ (RawLibraryEmptyState);
 const Section = /** @type {import('react').ComponentType<any>} */ (RawSection);
-const Selector = /** @type {import('react').ComponentType<any>} */ (RawSelector);
 const SurfaceCard = /** @type {import('react').ComponentType<any>} */ (RawSurfaceCard);
-const Text = /** @type {import('react').ComponentType<any>} */ (RawText);
-const TextInput = /** @type {import('react').ComponentType<any>} */ (RawTextInput);
 const Toolbar = /** @type {import('react').ComponentType<any>} */ (RawToolbar);
 const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
 const StateView = /** @type {import('react').ComponentType<any>} */ (RawStateView);
 
+export const PROJECT_BOARD_TITLE = '我的项目看板';
+
+const FLOAT_LIFT_SPRING = /** @type {any} */ ({ type: 'spring', stiffness: 420, damping: 30 });
+
 /** @param {any} props */
-function ProjectBoardToolbar({ totalCount, filters, onUpdateFilters }) {
+export function ProjectBoardToolbar({ totalCount, filters, onUpdateFilters }) {
   return (
     <Toolbar
       label="项目看板操作"
-      size="sm"
       gap={2}
       startContent={
-        <HStack align="center" gap={1.5}>
-          <Heading level={1} className="project-board-title">项目</Heading>
-          <Badge variant="neutral" label={String(totalCount)} />
-        </HStack>
+        <>
+          <AstryxHeading level={3} accessibilityLevel={1}>{PROJECT_BOARD_TITLE}</AstryxHeading>
+          <Badge label={String(totalCount)} variant="neutral" />
+        </>
       }
       endContent={
-        <HStack className="project-board-toolbar-controls" align="center" gap={2} wrap="wrap">
-          <div className="project-board-search">
-            <TextInput
-              type="search"
-              label="搜索项目"
-              isLabelHidden
-              size="sm"
-              width="100%"
-              value={filters.query}
-              onChange={(/** @type {string} */ query) => onUpdateFilters({ query })}
-              placeholder="搜索项目名、路径或目录…"
-              startIcon={<Glyph name="Search" size={14} />}
-              hasClear
-            />
-          </div>
+        <AstryxHStack gap={2} wrap="wrap" vAlign="center">
+          <AstryxTextInput
+            type="search"
+            label="搜索项目"
+            isLabelHidden
+            width={220}
+            value={filters.query}
+            onChange={(/** @type {string} */ query) => onUpdateFilters({ query })}
+            placeholder="搜索项目名、路径或目录…"
+            startIcon={<Glyph name="Search" size={14} />}
+            hasClear
+          />
           <SegmentedControl
             size="sm"
             label="项目状态"
@@ -89,49 +98,67 @@ function ProjectBoardToolbar({ totalCount, filters, onUpdateFilters }) {
             <SegmentedControlItem value="all" label="全部" />
             <SegmentedControlItem value="loaded" label="运行中" />
           </SegmentedControl>
-          <div className="project-board-sort">
-            <Selector
-              label="排序方式"
-              isLabelHidden
-              size="sm"
-              width="100%"
-              value={filters.sort}
-              onChange={(/** @type {string} */ sort) => onUpdateFilters({ sort })}
-              options={PROJECT_SORT_OPTIONS}
-            />
-          </div>
-          <AstryxDivider variant="strong" orientation="vertical" className="project-board-toolbar-divider" />
+          <AstryxSelector
+            label="排序方式"
+            isLabelHidden
+            width={132}
+            value={filters.sort}
+            onChange={(/** @type {string} */ sort) => onUpdateFilters({ sort })}
+            options={PROJECT_SORT_OPTIONS}
+          />
+          <AstryxDivider
+            variant="strong"
+            orientation="vertical"
+            className="project-board-toolbar-divider"
+          />
           <ThemeToggle />
-        </HStack>
+        </AstryxHStack>
       }
     />
   );
 }
 
-/** @param {{ projects: any[], groupedProjects: Record<string, any[]>, colId: string, drag: any, handlers: any }} props */
-function renderBoardColumnCards({ projects, groupedProjects, colId, drag, handlers }) {
-  void projects;
+/** @param {{ groupedProjects: Record<string, any[]>, colId: string, drag: any, reduced: boolean, handlers: any }} props */
+function renderBoardColumnCards({ groupedProjects, colId, drag, reduced, handlers }) {
   const colItems = groupedProjects[colId] ?? [];
   const remaining = drag ? colItems.filter(item => item.slug !== drag.slug) : colItems;
   const carried = drag ? colItems.find(item => item.slug === drag.slug) ?? null : null;
   const showGhost = Boolean(drag?.target && drag.target.stage === colId);
+  const layoutTransition = /** @type {any} */ (reduced ? { duration: 0.06 } : SHARED_LAYOUT_SPRING);
 
   const nodes = remaining.map(project => (
-    <ProjectBoardCard
+    <motion.div
       key={project.slug}
-      project={project}
-      stage={colId}
-      cardRef={handlers.getCardRef(project.slug)}
-      onPointerDown={handlers.handleCardPointerDown}
-      onOpen={handlers.openProject}
-      onMove={handlers.handleMenuMove}
-    />
+      layout="position"
+      transition={layoutTransition}
+    >
+      <ProjectBoardCard
+        project={project}
+        stage={colId}
+        cardRef={handlers.getCardRef(project.slug)}
+        onPointerDown={handlers.handleCardPointerDown}
+        onOpen={handlers.openProject}
+        onMove={handlers.handleMenuMove}
+      />
+    </motion.div>
   ));
   if (showGhost && drag) {
     nodes.splice(
       Math.min(drag.target.index, nodes.length),
       0,
-      <SurfaceCard key="drag-ghost" variant="gray" padding={0} aria-hidden="true" className="project-board-ghost" style={{ height: drag.height }} />,
+      <motion.div
+        key="drag-ghost"
+        layout="position"
+        transition={layoutTransition}
+        data-drag-ghost="true"
+      >
+        <SurfaceCard
+          variant="muted"
+          padding={0}
+          height={drag.height}
+          aria-hidden="true"
+        />
+      </motion.div>,
     );
   }
   if (carried) {
@@ -148,10 +175,11 @@ function renderBoardColumnCards({ projects, groupedProjects, colId, drag, handle
       />,
     );
   }
-  return <VStack gap={2}>{nodes}</VStack>;
+  return <AstryxVStack gap={2}>{nodes}</AstryxVStack>;
 }
 
 export function ProjectListPage() {
+  const reduced = Boolean(useReducedMotion());
   const [projects, setProjects] = useState(/** @type {any[] | null} */ (null));
   const [error, setError] = useState('');
   const [persistError, setPersistError] = useState('');
@@ -249,7 +277,7 @@ export function ProjectListPage() {
   if (projects === null) {
     return (
       <Center axis="both" minHeight="100dvh" padding={4}>
-        <Text role="status">正在读取…</Text>
+        <AstryxText role="status">正在读取…</AstryxText>
       </Center>
     );
   }
@@ -259,13 +287,21 @@ export function ProjectListPage() {
   const handlers = { getCardRef, handleCardPointerDown, openProject, handleMenuMove };
 
   return (
-    <Section className="project-board-page" height="100dvh" variant="transparent" padding={0}>
+    <Section height="100dvh">
       <Layout
         height="fill"
-        header={<LayoutHeader hasDivider padding={0}><div className="project-board-header-inner"><ProjectBoardToolbar totalCount={projects.length} filters={filters} onUpdateFilters={updateFilters} /></div></LayoutHeader>}
+        header={
+          <LayoutHeader hasDivider padding={4}>
+            <ProjectBoardToolbar totalCount={projects.length} filters={filters} onUpdateFilters={updateFilters} />
+          </LayoutHeader>
+        }
         content={
           <LayoutContent role="main" padding={0}>
-            {persistError && <div className="project-board-error" role="alert"><Text size="sm" color="danger">{persistError}</Text></div>}
+            {persistError && (
+              <div className="project-board-error" role="alert">
+                <AstryxText type="supporting" color="secondary">{persistError}</AstryxText>
+              </div>
+            )}
             {projects.length === 0 ? (
               <div className="project-board-empty-screen">
                 <LibraryEmptyState icon={<Glyph name="FolderOpen" size={24} />} title="暂无已登记项目" description="在项目目录启动画布服务后会自动显示在这里" />
@@ -275,24 +311,51 @@ export function ProjectListPage() {
                 <LibraryEmptyState icon={<Glyph name="Search" size={24} />} title="未找到匹配项目" actions={<Button size="sm" variant="ghost" label="清除筛选" onClick={() => updateFilters({ query: '', status: 'all' })} />} />
               </div>
             ) : (
-              <div className="project-board-columns" aria-label="项目阶段看板">
-                {PROJECT_KANBAN_COLUMNS.map(meta => {
-                  const colItems = groupedProjects[meta.id] ?? [];
-                  return (
-                    <ProjectBoardColumn key={meta.id} meta={meta} count={colItems.length} contentRef={getColumnRef(meta.id)} isEmpty={colItems.length === 0 && !(drag?.target && drag.target.stage === meta.id)}>
-                      {renderBoardColumnCards({ projects, groupedProjects, colId: meta.id, drag, handlers })}
-                    </ProjectBoardColumn>
-                  );
-                })}
-              </div>
+              <LayoutGroup id="project-kanban">
+                <AstryxHStack gap={4} className="project-board-columns" aria-label="项目阶段看板">
+                  {PROJECT_KANBAN_COLUMNS.map(meta => {
+                    const colItems = groupedProjects[meta.id] ?? [];
+                    return (
+                      <ProjectBoardColumn
+                        key={meta.id}
+                        meta={meta}
+                        count={colItems.length}
+                        contentRef={getColumnRef(meta.id)}
+                        isEmpty={colItems.length === 0 && !(drag?.target && drag.target.stage === meta.id)}
+                      >
+                        {renderBoardColumnCards({ groupedProjects, colId: meta.id, drag, reduced, handlers })}
+                      </ProjectBoardColumn>
+                    );
+                  })}
+                </AstryxHStack>
+              </LayoutGroup>
             )}
           </LayoutContent>
         }
       />
       {drag && draggedProject ? (
-        <SurfaceCard padding={3} elevation="high" className="project-board-floating" style={{ width: drag.width, transform: `translate(${drag.pointerX - drag.offsetX}px, ${drag.pointerY - drag.offsetY}px)` }}>
-          <ProjectCardBody project={draggedProject} stage={normalizeProjectStage(draggedProject.stage)} onOpen={() => {}} onMove={() => {}} />
-        </SurfaceCard>
+        <div
+          className="project-board-floating"
+          style={{
+            width: drag.width,
+            transform: `translate(${drag.pointerX - drag.offsetX}px, ${drag.pointerY - drag.offsetY}px)`,
+          }}
+        >
+          <motion.div
+            initial={reduced ? false : { scale: 1, rotate: 0 }}
+            animate={reduced ? { scale: 1 } : { scale: 1.02, rotate: 1 }}
+            transition={reduced ? { duration: 0.06 } : FLOAT_LIFT_SPRING}
+          >
+            <SurfaceCard padding={3} elevation="high">
+              <ProjectCardBody
+                project={draggedProject}
+                stage={normalizeProjectStage(draggedProject.stage)}
+                onOpen={() => {}}
+                onMove={() => {}}
+              />
+            </SurfaceCard>
+          </motion.div>
+        </div>
       ) : null}
     </Section>
   );

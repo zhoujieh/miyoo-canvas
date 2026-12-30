@@ -256,10 +256,37 @@ test('ProjectBoardCover 渲染纯前端矢量 SVG 并自动适配主题令牌', 
   assert.match(loadedSvg, /var\(--colors-success\)/);
 });
 
-test('ProjectListPage 组件可正常加载并渲染初始状态', async () => {
-  const { ProjectListPage } = await loadBundledModule('src/workspace/project-list.jsx', { shimReactDom: true });
-  const html = renderToStaticMarkup(React.createElement(ProjectListPage));
-  assert.match(html, /正在读取/);
+test('ProjectListPage 组件可正常加载并渲染初始状态，顶栏标题为我的项目看板', async () => {
+  const { ProjectBoardToolbar, ProjectListPage, PROJECT_BOARD_TITLE } = await loadBundledModule('src/workspace/project-list.jsx', { shimReactDom: true });
+  assert.equal(PROJECT_BOARD_TITLE, '我的项目看板');
+  const loadingHtml = renderToStaticMarkup(React.createElement(ProjectListPage));
+  assert.match(loadingHtml, /正在读取/);
+
+  const toolbarHtml = renderToStaticMarkup(React.createElement(ProjectBoardToolbar, {
+    totalCount: 4,
+    filters: { query: '', status: 'all', sort: 'manual' },
+    onUpdateFilters: () => {},
+  }));
+  assert.match(toolbarHtml, /我的项目看板/);
+  assert.match(toolbarHtml, />4</);
+});
+
+test('resolveStableDropIndex 在卡片中点交界处应用滞回防抖', async () => {
+  const { resolveStableDropIndex } = await loadBundledModule('src/workspace/use-project-kanban-drag.jsx', { shimReactDom: true });
+  const midpoints = [100, 260, 420];
+  // 首次进入无滞回
+  assert.equal(resolveStableDropIndex(95, midpoints, null), 0);
+  assert.equal(resolveStableDropIndex(105, midpoints, null), 1);
+  // 已在第 0 槽位，轻微越过 100（<= 116）保持不动防抖动
+  assert.equal(resolveStableDropIndex(112, midpoints, 0), 0);
+  // 明显越过 100（> 116）切换到第 1 槽位
+  assert.equal(resolveStableDropIndex(118, midpoints, 0), 1);
+  // 已在第 1 槽位，轻微回退到 100 上方（>= 84）保持不动
+  assert.equal(resolveStableDropIndex(88, midpoints, 1), 1);
+  // 明显回退（< 84）切回第 0 槽位
+  assert.equal(resolveStableDropIndex(82, midpoints, 1), 0);
+  // 空列始终落第 0 槽位
+  assert.equal(resolveStableDropIndex(300, [], null), 0);
 });
 
 test('[业务] #130Y：formatProjectPath 精简宿主目录前缀', () => {
