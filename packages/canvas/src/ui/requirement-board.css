@@ -294,26 +294,13 @@
 }
 
 .req-board-brief-list-item {
-  display: flex;
-  align-items: baseline;
-  gap: var(--spacing-xs);
   font: var(--typography-body);
   color: var(--colors-text);
   line-height: 1.6;
   min-inline-size: 0;
 }
 
-.req-board-item-index {
-  flex: none;
-  inline-size: 16px;
-  font: var(--typography-mono-sm);
-  font-variant-numeric: tabular-nums;
-  color: var(--colors-text-tertiary);
-}
-
 .req-board-brief-text {
-  flex: 1 1 0;
-  min-inline-size: 0;
   color: var(--colors-text);
 }
 
@@ -397,24 +384,8 @@
   margin-block-end: 0;
 }
 
-.req-board-markdown > div > div > ul {
-  counter-reset: req-md-item;
-}
-
-.req-board-markdown > div > div > ul > li {
-  counter-increment: req-md-item;
-  display: flex;
-  align-items: baseline;
-  gap: var(--spacing-xs);
-}
-
-.req-board-markdown > div > div > ul > li::before {
-  content: counter(req-md-item) ".";
-  flex: none;
-  inline-size: 18px;
-  font: var(--typography-mono-sm);
-  font-variant-numeric: tabular-nums;
-  color: var(--colors-text-tertiary);
+.req-board-markdown ul > li {
+  gap: 0;
 }
 
 .req-board-markdown ul > li > span:first-child {

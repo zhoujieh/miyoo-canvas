@@ -54,10 +54,9 @@ test('requirement-board #348: 多卡置顶 → 章节卡片 → 紧凑关联画�
   assert.ok(mdHtml.includes('data-brief-count="2"'));
   assert.ok(mdHtml.includes('data-testid="req-board-background-card"'));
   assert.ok(mdHtml.includes('data-testid="req-board-goals-card"'));
-  assert.ok(mdHtml.includes('<ol class="req-board-brief-list">'));
-  assert.ok(mdHtml.includes('req-board-item-index'));
-  assert.ok(mdHtml.includes('>1.</span>'));
-  assert.ok(mdHtml.includes('>2.</span>'));
+  assert.ok(mdHtml.includes('<ul class="req-board-brief-list">'));
+  assert.equal(mdHtml.includes('req-board-item-index'), false, '不再渲染冗余序号');
+  assert.ok(mdHtml.includes('req-board-brief-text'));
   assert.ok(mdHtml.includes('现状链路长'));
   assert.equal(mdHtml.includes('- 现状链路长'), false);
   assert.equal(mdHtml.includes('* 核心指标缺失'), false);

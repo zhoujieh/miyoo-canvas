@@ -140,14 +140,13 @@ function BriefCard({ kind, testId, title, lines }) {
     <article className="req-board-brief-card" data-brief-kind={kind} data-testid={testId}>
       <h3 className="req-board-brief-title">{title}</h3>
       {lines.length > 1 ? (
-        <ol className="req-board-brief-list">
+        <ul className="req-board-brief-list">
           {lines.map((line, idx) => (
             <li key={`${idx}-${line.slice(0, 12)}`} className="req-board-brief-list-item">
-              <span className="req-board-item-index" aria-hidden="true">{idx + 1}.</span>
               <span className="req-board-brief-text">{line}</span>
             </li>
           ))}
-        </ol>
+        </ul>
       ) : (
         <p className="req-board-brief-prose">{lines[0]}</p>
       )}
