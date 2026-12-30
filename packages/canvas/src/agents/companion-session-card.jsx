@@ -213,7 +213,7 @@ export function CompanionSessionCard(/** @type {any} */ {
   const displayFollowUpText = voiceField.displayText;
   const effectiveToggleVoice = onToggleVoice ?? (voice ? voiceField.toggleVoice : null);
   const hasVoiceTrigger = Boolean(voiceVisible && effectiveToggleVoice && (isInlineVoice || voiceField.voicePhase !== 'recording'));
-  useComposerMultiline({ inputRef, text: displayFollowUpText, singleLineBudgetPx: hasVoiceTrigger ? 256 : 288, singleLineHeight: CAPSULE_SINGLE_LINE_HEIGHT, maxHeight: COMPOSER_MAX_HEIGHT, resetKey: initialFollowUpKey });
+  useComposerMultiline({ inputRef, text: displayFollowUpText, singleLineBudgetPx: hasVoiceTrigger ? 256 : 288, singleLineHeight: CAPSULE_SINGLE_LINE_HEIGHT, maxHeight: COMPOSER_MAX_HEIGHT, alwaysMultiline: true, resetKey: initialFollowUpKey });
 
   const hasPendingStyles = Array.isArray(pendingStyleItemIds) && pendingStyleItemIds.length > 0;
   const isBotControlled = selectedBot !== undefined;

@@ -88,3 +88,188 @@ test('[业务] CompanionCapsule：多行态 leading 与 actions 不再挂 layout
   assert.equal(capturedLeading.props.layout, undefined, 'leading 不再挂 layout="position" 弹簧');
   assert.equal(capturedActions.props.layout, undefined, 'actions 不再挂 layout="position" 弹簧');
 });
+
+/**
+ * 轻量 React Hook 执行器：模拟挂载、重渲染与 `useLayoutEffect`/`useEffect` 同步调度，
+ * 避免引入 jsdom 或浏览器 E2E 即可验证 `useComposerMultiline` 的 WAAPI 触发条件。
+ */
+function getReactDispatcherHolder() {
+  if (React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE) {
+    return { obj: React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE, key: 'H' };
+  }
+  if (React.__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED?.ReactCurrentDispatcher) {
+    return { obj: React.__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED.ReactCurrentDispatcher, key: 'current' };
+  }
+  throw new Error('Unsupported React internals for hook harness');
+}
+
+function createHookHarness(useHook) {
+  const slots = [];
+  const effects = [];
+  let cursor = 0;
+  let lastResult = undefined;
+  let dirty = true;
+  let currentProps = undefined;
+  const areDepsEqual = (prev, next) => {
+    if (!prev || !next || prev.length !== next.length) return false;
+    return prev.every((item, idx) => Object.is(item, next[idx]));
+  };
+  const registerEffect = (fn, deps) => {
+    const idx = cursor++;
+    const prev = slots[idx];
+    if (!prev || !areDepsEqual(prev.deps, deps)) {
+      slots[idx] = { fn, deps, cleanup: prev?.cleanup ?? null };
+      effects.push(idx);
+    }
+  };
+  const dispatcher = {
+    useState(init) {
+      const idx = cursor++;
+      if (!(idx in slots)) {
+        slots[idx] = typeof init === 'function' ? init() : init;
+      }
+      const setState = next => {
+        const value = typeof next === 'function' ? next(slots[idx]) : next;
+        if (!Object.is(value, slots[idx])) {
+          slots[idx] = value;
+          dirty = true;
+        }
+      };
+      return [slots[idx], setState];
+    },
+    useRef(init) {
+      const idx = cursor++;
+      if (!(idx in slots)) slots[idx] = { current: init };
+      return slots[idx];
+    },
+    useEffect: registerEffect,
+    useLayoutEffect: registerEffect,
+  };
+  return {
+    render(props) {
+      currentProps = props;
+      dirty = true;
+      const holder = getReactDispatcherHolder();
+      const prevDispatcher = holder.obj[holder.key];
+      holder.obj[holder.key] = dispatcher;
+      try {
+        let guard = 0;
+        while (dirty && guard++ < 6) {
+          dirty = false;
+          cursor = 0;
+          effects.length = 0;
+          lastResult = useHook(currentProps);
+          for (const idx of effects) {
+            const entry = slots[idx];
+            if (typeof entry.cleanup === 'function') entry.cleanup();
+            const cleanup = entry.fn();
+            entry.cleanup = typeof cleanup === 'function' ? cleanup : null;
+          }
+        }
+      } finally {
+        holder.obj[holder.key] = prevDispatcher;
+      }
+      return lastResult;
+    },
+    unmount() {
+      for (const slot of slots) {
+        if (slot && typeof slot.cleanup === 'function') slot.cleanup();
+      }
+    },
+  };
+}
+
+function createFakeTextarea(initialScrollH = 20) {
+  let scrollH = initialScrollH;
+  const animations = [];
+  const el = {
+    clientWidth: 260,
+    scrollTop: 0,
+    style: { height: '', overflowY: '' },
+    get scrollHeight() { return scrollH; },
+    setScrollHeight(next) { scrollH = next; },
+    getBoundingClientRect() {
+      return { height: parseFloat(el.style.height) || scrollH };
+    },
+    animate(keyframes, options) {
+      const record = { keyframes, options, cancelled: false, onfinish: null, oncancel: null };
+      record.cancel = () => {
+        record.cancelled = true;
+        record.oncancel?.();
+      };
+      animations.push(record);
+      return record;
+    },
+  };
+  return { el, animations };
+}
+
+test('[业务] useComposerMultiline：多行内高度变化触发 el.animate（从旧高过渡到新高）', async () => {
+  const { useComposerMultiline } = await loadBundledModule('src/ui/companion-composer.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const { el, animations } = createFakeTextarea(20);
+  const inputRef = { current: el };
+  const harness = createHookHarness(useComposerMultiline);
+
+  harness.render({ inputRef, text: '第一行', alwaysMultiline: true, resetKey: 'draft-1' });
+  assert.equal(animations.length, 0, '首帧不得触发高度动画');
+
+  el.setScrollHeight(40);
+  harness.render({ inputRef, text: '第一行\n第二行', alwaysMultiline: true, resetKey: 'draft-1' });
+  assert.equal(animations.length, 1, '多行内增高应触发 1 次 el.animate');
+  assert.deepEqual(animations[0].keyframes, [{ height: '20px' }, { height: '40px' }]);
+  assert.equal(animations[0].options.duration, 150);
+
+  el.setScrollHeight(60);
+  harness.render({ inputRef, text: '第一行\n第二行\n第三行', alwaysMultiline: true, resetKey: 'draft-1' });
+  assert.equal(animations.length, 2, '继续换行应再次触发 el.animate');
+  assert.equal(animations[0].cancelled, true, '新动画触发前应取消旧动画');
+  harness.unmount();
+});
+
+test('[业务] useComposerMultiline：空文本→1个字高度不变时不触发 el.animate，且 reduced=true 禁用动画', async () => {
+  const { useComposerMultiline } = await loadBundledModule('src/ui/companion-composer.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const { el, animations } = createFakeTextarea(20);
+  const inputRef = { current: el };
+  const harness = createHookHarness(useComposerMultiline);
+
+  harness.render({ inputRef, text: '', alwaysMultiline: false, resetKey: 'draft-2' });
+  harness.render({ inputRef, text: 'a', alwaysMultiline: false, resetKey: 'draft-2' });
+  assert.equal(animations.length, 0, '空文本→单字高度不变不得触发 el.animate');
+
+  el.setScrollHeight(40);
+  harness.render({ inputRef, text: '第一行\n第二行', alwaysMultiline: true, reduced: true, resetKey: 'draft-3' });
+  el.setScrollHeight(60);
+  harness.render({ inputRef, text: '第一行\n第二行\n第三行', alwaysMultiline: true, reduced: true, resetKey: 'draft-3' });
+  assert.equal(animations.length, 0, 'reduced=true 时不得触发 el.animate');
+  harness.unmount();
+});
+
+test('[业务] useComposerMultiline：单行切多行切换帧不触发 textarea.animate（交由外层 frame 动画）', async () => {
+  const { useComposerMultiline } = await loadBundledModule('src/ui/companion-composer.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const { el, animations } = createFakeTextarea(20);
+  const inputRef = { current: el };
+  const harness = createHookHarness(useComposerMultiline);
+
+  harness.render({ inputRef, text: 'a', alwaysMultiline: false, resetKey: 'draft-4' });
+  assert.equal(animations.length, 0);
+
+  el.setScrollHeight(40);
+  const nextMulti = harness.render({ inputRef, text: '第一行\n第二行', alwaysMultiline: false, resetKey: 'draft-4' });
+  assert.equal(nextMulti, true, '应切入多行态');
+  assert.equal(animations.length, 0, '单行→多行切换帧不得在 textarea 上播放 animate');
+
+  el.setScrollHeight(60);
+  harness.render({ inputRef, text: '第一行\n第二行\n第三行', alwaysMultiline: false, resetKey: 'draft-4' });
+  assert.equal(animations.length, 1, '进入多行态后再换行应由 textarea 播放 animate');
+  assert.deepEqual(animations[0].keyframes, [{ height: '40px' }, { height: '60px' }]);
+  harness.unmount();
+});
