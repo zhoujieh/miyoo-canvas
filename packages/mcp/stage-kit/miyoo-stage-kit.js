@@ -49,6 +49,17 @@ async function copyText(text) {
   return ok;
 }
 
+function isEmbeddedStage(search = '') {
+  const query = typeof search === 'string' && search.startsWith('?') ? search.slice(1) : (search || '');
+  const params = new URLSearchParams(query);
+  if (params.get('embed') === '1') return true;
+  try {
+    return typeof window !== 'undefined' && window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
 /**
  * 挂载极简居中展示舞台与底部核心旋钮条（建议 ≤ 5 个旋钮，零顶部导航栏、零调试日志）
  * @param {{ root: HTMLElement, stories: any, defaultStory?: string }} options
@@ -64,7 +75,14 @@ export function mountMiyooStage({ root, stories, defaultStory = '' }) {
 
   root.innerHTML = '';
   const stage = createEl('div', 'miyoo-stage');
-  stage.dataset.theme = params.theme || 'light';
+  const theme = params.theme || 'light';
+  stage.dataset.theme = theme;
+  if (typeof document !== 'undefined' && document.documentElement) {
+    document.documentElement.style.colorScheme = theme;
+  }
+  if (isEmbeddedStage(typeof window !== 'undefined' ? window.location.search : '')) {
+    stage.dataset.embed = 'true';
+  }
 
   if (!story) {
     const empty = createEl('div', 'miyoo-stage-empty', '未找到对应组件舞台');

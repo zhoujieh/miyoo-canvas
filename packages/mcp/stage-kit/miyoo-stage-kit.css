@@ -1,5 +1,6 @@
 /* 零依赖 MiYoo 组件舞台样式（全量 .miyoo-stage-* 前缀隔离，亮暗自适应，无边框无线条） */
 .miyoo-stage {
+  color-scheme: light;
   --ms-bg: #f5f5f7;
   --ms-surface: #ffffff;
   --ms-fill: rgba(0, 0, 0, 0.05);
@@ -18,6 +19,7 @@
 }
 
 .miyoo-stage[data-theme="dark"] {
+  color-scheme: dark;
   --ms-bg: #141416;
   --ms-surface: #1e1e22;
   --ms-fill: rgba(255, 255, 255, 0.08);
@@ -26,6 +28,22 @@
   --ms-text-muted: #a1a1aa;
   --ms-accent: #f4f4f5;
   --ms-on-accent: #18181b;
+}
+
+.miyoo-stage[data-embed="true"] {
+  background: transparent;
+  min-height: auto;
+  padding: 0;
+}
+
+.miyoo-stage[data-embed="true"] .miyoo-stage-canvas {
+  flex: none;
+  padding: 20px 0;
+}
+
+.miyoo-stage[data-embed="true"] .miyoo-stage-dock {
+  padding: 12px 0 0;
+  background: transparent;
 }
 
 .miyoo-stage-canvas {

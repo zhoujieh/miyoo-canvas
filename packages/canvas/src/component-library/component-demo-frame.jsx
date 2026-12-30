@@ -183,7 +183,7 @@ function ComponentDemoTabs({ demos, activeIndex, onSelect }) {
 
 /**
  * 组件安全预览框（严守 P0-2）：无内容直接返回 null，不渲染废占位卡。
- * @param {{ component: any, allowedFrameOrigins?: string[], documentFrameSources?: string[] | null, windowOrigin?: string | null, fullHeight?: boolean, viewportMode?: 'auto' | 'mobile', stageTheme?: 'light' | 'dark' | null, activeDemoIndex?: number, onSelectDemo?: ((idx: number) => void) | null, onOpenReference?: ((url: string, title?: string) => void) | null }} props
+ * @param {{ component: any, allowedFrameOrigins?: string[], documentFrameSources?: string[] | null, windowOrigin?: string | null, fullHeight?: boolean, flow?: boolean, viewportMode?: 'auto' | 'mobile', stageTheme?: 'light' | 'dark' | null, activeDemoIndex?: number, onSelectDemo?: ((idx: number) => void) | null, onOpenReference?: ((url: string, title?: string) => void) | null }} props
  */
 export function ComponentDemoFrame({
   component,
@@ -191,6 +191,7 @@ export function ComponentDemoFrame({
   documentFrameSources = undefined,
   windowOrigin = null,
   fullHeight = false,
+  flow = false,
   viewportMode = 'auto',
   stageTheme = null,
   activeDemoIndex = undefined,
@@ -236,7 +237,17 @@ export function ComponentDemoFrame({
       <ComponentDemoTabs demos={demos} activeIndex={activeIndex} onSelect={handleSelectDemo} />
       <ComponentPreviewStatusNotice previewCheck={previewCheck} />
       {iframeNode && (isMobileViewport
-        ? <div className={['comp-lib-iframe-stage', fullHeight && 'comp-lib-iframe-stage--full'].filter(Boolean).join(' ')}>{iframeNode}</div>
+        ? (
+          <div
+            className={[
+              'comp-lib-iframe-stage',
+              fullHeight && 'comp-lib-iframe-stage--full',
+              flow && 'comp-lib-iframe-stage--flow',
+            ].filter(Boolean).join(' ')}
+          >
+            {iframeNode}
+          </div>
+        )
         : iframeNode)}
       <ComponentPreviewGallery images={images} title={title} />
     </>
@@ -244,7 +255,11 @@ export function ComponentDemoFrame({
 
   if (fullHeight) {
     return (
-      <div className="comp-lib-demo-full" data-testid="component-demo-frame" data-full-height="true">
+      <div
+        className={['comp-lib-demo-full', flow && 'comp-lib-demo-full--flow'].filter(Boolean).join(' ')}
+        data-testid="component-demo-frame"
+        data-full-height="true"
+      >
         {previewBody}
       </div>
     );

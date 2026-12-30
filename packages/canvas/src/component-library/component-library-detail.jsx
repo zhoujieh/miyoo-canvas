@@ -3,10 +3,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Badge as RawBadge,
   Button as RawButton,
+  DropdownMenu as RawDropdownMenu,
   IconButton as RawIconButton,
-  SegmentedControl as RawSegmentedControl,
-  SegmentedControlItem as RawSegmentedControlItem,
-  Tooltip as RawTooltip,
 } from '../ui/controls';
 import { Markdown } from '../ui/rich-controls';
 import { Glyph as RawGlyph } from '../ui/icons';
@@ -15,10 +13,8 @@ import { sanitizeComponentDocMarkdown } from './component-library-model.mjs';
 
 const Badge = /** @type {import('react').ComponentType<any>} */ (RawBadge);
 const Button = /** @type {import('react').ComponentType<any>} */ (RawButton);
+const DropdownMenu = /** @type {import('react').ComponentType<any>} */ (RawDropdownMenu);
 const IconButton = /** @type {import('react').ComponentType<any>} */ (RawIconButton);
-const SegmentedControl = /** @type {import('react').ComponentType<any>} */ (RawSegmentedControl);
-const SegmentedControlItem = /** @type {import('react').ComponentType<any>} */ (RawSegmentedControlItem);
-const Tooltip = /** @type {import('react').ComponentType<any>} */ (RawTooltip);
 const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
 
 /**
@@ -167,6 +163,73 @@ function supportsStageDualTheme(source) {
   return Array.isArray(themes) && themes.includes('light') && themes.includes('dark');
 }
 
+/** @param {unknown} list @returns {string[]} */
+function normalizeGuidelineItems(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .map(item => (typeof item === 'string' ? item.trim() : ''))
+    .filter(Boolean);
+}
+
+/**
+ * 判断组件是否包含「使用正反例」内容。
+ * @param {any} component
+ * @returns {boolean}
+ */
+export function hasComponentGuidelines(component) {
+  if (!component || typeof component !== 'object') return false;
+  return normalizeGuidelineItems(component.whenToUse).length > 0
+    || normalizeGuidelineItems(component.whenNotToUse).length > 0;
+}
+
+/** @param {{ whenToUse?: unknown, whenNotToUse?: unknown }} props */
+function ComponentUsageGuidelines({ whenToUse, whenNotToUse }) {
+  const recommended = normalizeGuidelineItems(whenToUse);
+  const avoid = normalizeGuidelineItems(whenNotToUse);
+  if (recommended.length === 0 && avoid.length === 0) return null;
+  const groupCount = (recommended.length > 0 ? 1 : 0) + (avoid.length > 0 ? 1 : 0);
+
+  return (
+    <section className="side-pane-section comp-lib-guidelines" data-testid="comp-lib-guidelines">
+      <div className="side-pane-section-head">
+        <h4 className="side-pane-section-title">使用正反例</h4>
+      </div>
+      <div className="side-pane-card comp-lib-guidelines-card" data-guideline-groups={groupCount}>
+        {recommended.length > 0 && (
+          <div className="comp-lib-guideline-group" data-guideline-kind="do">
+            <div className="comp-lib-guideline-heading">推荐场景</div>
+            <ul className="comp-lib-guideline-list">
+              {recommended.map((item, idx) => (
+                <li key={`do-${idx}`} className="comp-lib-guideline-item">
+                  <span className="comp-lib-guideline-icon comp-lib-guideline-icon--do" aria-hidden="true">
+                    <Glyph name="Check" size={13} />
+                  </span>
+                  <span>{item}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {avoid.length > 0 && (
+          <div className="comp-lib-guideline-group" data-guideline-kind="dont">
+            <div className="comp-lib-guideline-heading">避免使用</div>
+            <ul className="comp-lib-guideline-list">
+              {avoid.map((item, idx) => (
+                <li key={`dont-${idx}`} className="comp-lib-guideline-item">
+                  <span className="comp-lib-guideline-icon comp-lib-guideline-icon--dont" aria-hidden="true">
+                    <Glyph name="X" size={13} />
+                  </span>
+                  <span>{item}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
 /** @param {any} props */
 function ComponentDetailBar({
   component,
@@ -186,6 +249,48 @@ function ComponentDetailBar({
   onOpenReference,
   onCopyComponent,
 }) {
+  const menuItems = [];
+  if (hasPreview) {
+    menuItems.push({
+      id: 'toggle-mode',
+      label: detailTab === 'preview' ? '查看完整文档' : '返回组件预览',
+      icon: <Glyph name={detailTab === 'preview' ? 'FileText' : 'Eye'} size={14} />,
+      onClick: () => onModeChange?.(detailTab === 'preview' ? 'doc' : 'preview'),
+    });
+  }
+  if (showStageControls) {
+    menuItems.push({
+      id: 'toggle-viewport',
+      label: viewportMode === 'mobile' ? '切换自适应全宽' : '切换移动端 375px 画框',
+      icon: <Glyph name={viewportMode === 'mobile' ? 'Monitor' : 'Smartphone'} size={14} />,
+      onClick: () => onToggleViewport?.(),
+    });
+  }
+  if (showStageControls && dualThemeEnabled) {
+    menuItems.push({
+      id: 'toggle-theme',
+      label: stageTheme === 'dark' ? '切换浅色舞台' : '切换深色舞台',
+      icon: <Glyph name={stageTheme === 'dark' ? 'Sun' : 'Moon'} size={14} />,
+      onClick: () => onToggleTheme?.(),
+    });
+  }
+  if (rawDocUrl && typeof onOpenReference === 'function') {
+    menuItems.push({
+      id: 'open-doc',
+      label: '打开原文档',
+      icon: <Glyph name="BookOpen" size={14} />,
+      onClick: () => onOpenReference(rawDocUrl, title),
+    });
+  }
+  if (hasPreview && previewState?.canOpenExternalDemo) {
+    menuItems.push({
+      id: 'open-demo',
+      label: '新标签页打开 Demo',
+      icon: <Glyph name="ExternalLink" size={14} />,
+      onClick: () => openExternalDemo(previewState.previewCheck?.url || ''),
+    });
+  }
+
   return (
     <header className="comp-lib-detail-bar">
       <div className="comp-lib-detail-nav">
@@ -198,35 +303,27 @@ function ComponentDetailBar({
           icon={<Glyph name="ArrowLeft" size={14} />}
           onClick={() => onBack?.()}
         />
-        {hasPreview && (
-          <div className="comp-lib-mode-toggle" data-testid="comp-lib-mode-toggle">
-            <SegmentedControl size="sm" label="详情视图" value={detailTab} onChange={onModeChange}>
-              <SegmentedControlItem value="preview" label="预览" data-testid="comp-lib-mode-preview" />
-              <SegmentedControlItem value="doc" label="文档" data-testid="comp-lib-mode-doc" />
-            </SegmentedControl>
-          </div>
-        )}
       </div>
       <div className="comp-lib-detail-actions">
-        {showStageControls && (
-          <Tooltip content={viewportMode === 'mobile' ? '切换自适应全宽' : '切换移动端 375px 画框'} placement="below" alignment="end" hasHoverIndication={false}>
-            <IconButton size="sm" variant="ghost" data-testid="comp-lib-viewport-toggle" label={viewportMode === 'mobile' ? '切换自适应全宽' : '切换移动端 375px 画框'} icon={<Glyph name={viewportMode === 'mobile' ? 'Monitor' : 'Smartphone'} size={15} />} onClick={onToggleViewport} />
-          </Tooltip>
-        )}
-        {showStageControls && dualThemeEnabled && (
-          <Tooltip content={stageTheme === 'dark' ? '切换浅色舞台' : '切换深色舞台'} placement="below" alignment="end" hasHoverIndication={false}>
-            <IconButton size="sm" variant="ghost" data-testid="comp-lib-stage-theme-toggle" label={stageTheme === 'dark' ? '切换浅色舞台' : '切换深色舞台'} icon={<Glyph name={stageTheme === 'dark' ? 'Sun' : 'Moon'} size={15} />} onClick={onToggleTheme} />
-          </Tooltip>
-        )}
-        {rawDocUrl && typeof onOpenReference === 'function' && (
-          <Tooltip content="打开原文档" placement="below" alignment="end" hasHoverIndication={false}>
-            <IconButton size="sm" variant="ghost" data-testid="comp-lib-open-doc-btn" label="打开原文档" icon={<Glyph name="BookOpen" size={15} />} onClick={() => onOpenReference(rawDocUrl, title)} />
-          </Tooltip>
-        )}
-        {hasPreview && previewState?.canOpenExternalDemo && (
-          <Tooltip content="新标签页打开 Demo" placement="below" alignment="end" hasHoverIndication={false}>
-            <IconButton size="sm" variant="ghost" data-testid="comp-lib-open-demo-btn" label="新标签页打开 Demo" icon={<Glyph name="ExternalLink" size={15} />} onClick={() => openExternalDemo(previewState.previewCheck?.url || '')} />
-          </Tooltip>
+        {menuItems.length > 0 && (
+          <DropdownMenu
+            placement="below"
+            alignment="end"
+            presentation="popover"
+            hasChevron={false}
+            menuWidth={200}
+            items={menuItems}
+            renderTrigger={(/** @type {any} */ props) => (
+              <IconButton
+                {...props}
+                size="sm"
+                variant="ghost"
+                data-testid="comp-lib-detail-more-btn"
+                label="更多操作"
+                icon={<Glyph name="Ellipsis" size={15} />}
+              />
+            )}
+          />
         )}
         <ComponentCopyButton component={component} onCopyComponent={onCopyComponent} />
       </div>
@@ -235,7 +332,7 @@ function ComponentDetailBar({
 }
 
 /**
- * 组件详情页：默认全高纯净预览，顶栏支持「预览 / 文档」、真实 375px 画框与可选双主题透传
+ * 组件详情页：极简顶栏（返回 + 更多菜单 + 复制给 Agent），预览下方按需展示「使用正反例」
  * @param {any} props
  */
 export function ComponentLibraryDetail({
@@ -277,6 +374,7 @@ export function ComponentLibraryDetail({
   const title = component.zhName || component.name || '组件';
   const showPreviewBody = hasPreview && detailTab === 'preview';
   const showStageControls = showPreviewBody && Boolean(previewState?.hasEmbed);
+  const hasGuidelines = hasComponentGuidelines(component);
 
   const handleModeChange = (/** @type {string} */ next) => {
     const mode = next === 'doc' ? 'doc' : 'preview';
@@ -286,7 +384,11 @@ export function ComponentLibraryDetail({
 
   return (
     <div
-      className={['comp-lib-stack comp-lib-detail', showPreviewBody && 'comp-lib-detail--preview'].filter(Boolean).join(' ')}
+      className={[
+        'comp-lib-stack comp-lib-detail',
+        showPreviewBody && 'comp-lib-detail--preview',
+        showPreviewBody && hasGuidelines && 'comp-lib-detail--flow',
+      ].filter(Boolean).join(' ')}
       data-testid="component-library-detail"
       data-detail-mode={effectiveMode}
     >
@@ -310,16 +412,23 @@ export function ComponentLibraryDetail({
       />
       {showPreviewBody
         ? (
-          <ComponentDemoFrame
-            component={component}
-            allowedFrameOrigins={allowedFrameOrigins}
-            fullHeight
-            viewportMode={viewportMode}
-            stageTheme={dualThemeEnabled ? stageTheme : null}
-            activeDemoIndex={previewState?.activeIndex ?? 0}
-            onSelectDemo={setActiveDemoIndex}
-            onOpenReference={onOpenReference}
-          />
+          <>
+            <ComponentDemoFrame
+              component={component}
+              allowedFrameOrigins={allowedFrameOrigins}
+              fullHeight
+              flow={hasGuidelines}
+              viewportMode={viewportMode}
+              stageTheme={dualThemeEnabled ? stageTheme : null}
+              activeDemoIndex={previewState?.activeIndex ?? 0}
+              onSelectDemo={setActiveDemoIndex}
+              onOpenReference={onOpenReference}
+            />
+            <ComponentUsageGuidelines
+              whenToUse={component.whenToUse}
+              whenNotToUse={component.whenNotToUse}
+            />
+          </>
         )
         : <ComponentDocSection component={component} docState={docState} />}
     </div>

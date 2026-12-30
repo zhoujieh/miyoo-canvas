@@ -6,7 +6,7 @@ import { Badge as RawBadge } from '../ui/controls';
 import { Glyph as RawGlyph } from '../ui/icons';
 import { ComponentLibraryCatalog } from './component-library-catalog';
 import { resolveComponentPreviewState } from './component-demo-frame';
-import { ComponentLibraryDetail } from './component-library-detail';
+import { ComponentLibraryDetail, hasComponentGuidelines } from './component-library-detail';
 import { ComponentLibraryEmpty } from './component-library-empty';
 import {
   COMPONENT_LIBRARY_THREAD_KEY,
@@ -99,7 +99,8 @@ export function ComponentLibraryPane({
   const hasContent = hasComponentLibraryContent(library);
   const view = !hasContent ? 'empty' : (activeComponent ? 'detail' : 'catalog');
   const hasDock = !isPublicReview && canCollaborateAgent;
-  const usePreviewViewport = view === 'detail' && hasActivePreview && detailMode === 'preview';
+  const hasActiveGuidelines = hasComponentGuidelines(activeComponent);
+  const usePreviewViewport = view === 'detail' && hasActivePreview && detailMode === 'preview' && !hasActiveGuidelines;
   const enqueueQuickPrompt = useCallback((/** @type {string} */ text) => { setQuickPrompt(prev => ({ text, nonce: (prev?.nonce ?? 0) + 1 })); }, []);
   const handleCopyText = useCallback(async (/** @type {string} */ text, label = '已复制') => {
     onNotify?.((await copyToClipboard(text)) ? label : '复制失败，请手动选中复制');

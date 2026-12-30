@@ -230,8 +230,10 @@ test('ComponentLibraryPane: 空态、目录态（含推荐条）与详情态渲�
   assert.match(previewDetailHtml, /data-detail-mode="preview"/);
   assert.match(previewDetailHtml, /comp-lib-detail--preview/);
   assert.match(previewDetailHtml, /comp-lib-back-btn/);
+  assert.match(previewDetailHtml, /comp-lib-detail-more-btn/);
   assert.match(previewDetailHtml, /comp-lib-copy-summary-btn/);
-  assert.match(previewDetailHtml, /comp-lib-open-demo-btn/);
+  assert.doesNotMatch(previewDetailHtml, /comp-lib-open-demo-btn/);
+  assert.match(previewDetailHtml, /data-testid="comp-lib-guidelines"/);
   assert.match(previewDetailHtml, /data-testid="component-demo-frame" data-full-height="true"/);
   assert.match(previewDetailHtml, /comp-lib-iframe-wrap--full/);
   assert.match(previewDetailHtml, /comp-lib-preview-iframe/);
@@ -317,7 +319,8 @@ test('ComponentLibraryPane: 空态、目录态（含推荐条）与详情态渲�
   assert.doesNotMatch(sparseDetailHtml, /暂未补充/);
   assert.doesNotMatch(sparseDetailHtml, /暂未配置/);
   assert.doesNotMatch(sparseDetailHtml, /comp-lib-decision-grid/);
-  assert.match(sparseDetailHtml, /comp-lib-open-doc-btn/);
+  assert.match(sparseDetailHtml, /comp-lib-detail-more-btn/);
+  assert.doesNotMatch(sparseDetailHtml, /comp-lib-open-doc-btn/);
   assert.match(sparseDetailHtml, /同级模块分隔/);
 });
 

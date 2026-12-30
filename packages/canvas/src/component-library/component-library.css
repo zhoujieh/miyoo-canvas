@@ -407,13 +407,17 @@
   max-inline-size: none;
 }
 
+.comp-lib-detail--preview.comp-lib-detail--flow {
+  flex: none;
+  gap: var(--spacing-xl);
+}
+
 .comp-lib-detail-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--spacing-sm);
   flex: none;
-  flex-wrap: wrap;
 }
 
 .comp-lib-detail-nav {
@@ -422,16 +426,11 @@
   gap: var(--spacing-sm);
   min-inline-size: 0;
   flex: none;
-}
-
-.comp-lib-mode-toggle {
-  display: inline-flex;
-  align-items: center;
-  flex: none;
+  margin-inline-start: calc(-1 * (var(--spacing-sm) + var(--spacing-xxs)));
 }
 
 .comp-lib-back-btn {
-  margin-inline-start: calc(-1 * (var(--spacing-sm) + var(--spacing-xxs)));
+  flex: none;
 }
 
 .comp-lib-detail-actions {
@@ -439,6 +438,63 @@
   align-items: center;
   gap: var(--spacing-xs);
   flex: none;
+}
+
+/* 使用正反例 */
+.comp-lib-guidelines-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--spacing-lg);
+  padding: var(--spacing-md) var(--spacing-lg);
+  background: var(--colors-surface);
+}
+
+.comp-lib-guideline-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  min-inline-size: 0;
+}
+
+.comp-lib-guideline-heading {
+  font: var(--typography-caption);
+  font-weight: var(--font-weight-semibold);
+  color: var(--colors-text-secondary);
+}
+
+.comp-lib-guideline-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.comp-lib-guideline-item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-xs);
+  font: var(--typography-body-sm);
+  color: var(--colors-text);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.comp-lib-guideline-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  margin-block-start: 3px;
+}
+
+.comp-lib-guideline-icon--do {
+  color: var(--colors-success);
+}
+
+.comp-lib-guideline-icon--dont {
+  color: var(--colors-danger);
 }
 
 /* Demo 预览框 */
@@ -453,6 +509,10 @@
   min-block-size: 0;
   gap: var(--spacing-sm);
   inline-size: 100%;
+}
+
+.comp-lib-demo-full--flow {
+  flex: none;
 }
 
 .comp-lib-demo-tabs {
@@ -513,10 +573,10 @@
   justify-content: center;
   inline-size: 100%;
   min-inline-size: 0;
-  padding: var(--spacing-md);
+  padding: 0;
   box-sizing: border-box;
-  background: color-mix(in srgb, var(--colors-text) 5%, var(--workspace-canvas-background));
-  overflow: auto;
+  background: transparent;
+  overflow: hidden;
 }
 
 .comp-lib-iframe-stage--full {
@@ -524,12 +584,18 @@
   min-block-size: 320px;
 }
 
+.comp-lib-iframe-stage--flow,
+.comp-lib-demo-full--flow > .comp-lib-iframe-wrap--full {
+  flex: none;
+  block-size: clamp(460px, 58vh, 560px);
+}
+
 .comp-lib-iframe-wrap {
   position: relative;
   inline-size: 100%;
   block-size: clamp(340px, 44vh, 480px);
   max-block-size: none;
-  background: var(--fill-control);
+  background: transparent;
   overflow: hidden;
 }
 
@@ -553,7 +619,7 @@
   inline-size: 100%;
   block-size: 100%;
   display: block;
-  background: var(--colors-surface);
+  background: transparent;
 }
 
 .comp-lib-gallery {
@@ -887,6 +953,13 @@
 @container comp-lib (max-width: 520px) {
   .comp-lib-rec-list {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container comp-lib (min-width: 600px) {
+  .comp-lib-guidelines-card[data-guideline-groups="2"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
   }
 }
 

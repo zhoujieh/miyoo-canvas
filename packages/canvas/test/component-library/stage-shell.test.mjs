@@ -50,11 +50,14 @@ test('ComponentDemoFrame: 支持真实 375px 移动端居中画框与 theme 透�
   assert.match(mobileThemedHtml, /src="https:\/\/demo\.example\.com\/stage\?c=button&amp;theme=dark#demo"/);
 });
 
-test('ComponentLibraryDetail: 预览/文档切换、视口切换与可选双主题按钮显隐', async () => {
-  const { ComponentLibraryDetail } = await loadBundledModule('src/component-library/component-library-detail.jsx', {
+test('ComponentLibraryDetail: 极简顶栏收归更多菜单、正反例按需渲染与无多余套壳', async () => {
+  const { ComponentLibraryDetail, hasComponentGuidelines } = await loadBundledModule('src/component-library/component-library-detail.jsx', {
     shimReactDom: true,
     jsx: 'automatic',
   });
+
+  assert.equal(hasComponentGuidelines(STAGE_COMPONENT), true);
+  assert.equal(hasComponentGuidelines({ id: 'plain', name: 'Plain' }), false);
 
   const defaultHtml = renderToStaticMarkup(React.createElement(ComponentLibraryDetail, {
     component: STAGE_COMPONENT,
@@ -62,10 +65,31 @@ test('ComponentLibraryDetail: 预览/文档切换、视口切换与可选双主�
     onCopyComponent: () => {},
   }));
   assert.match(defaultHtml, /data-detail-mode="preview"/);
-  assert.match(defaultHtml, /comp-lib-mode-toggle/);
-  assert.match(defaultHtml, /comp-lib-viewport-toggle/);
+  assert.match(defaultHtml, /comp-lib-back-btn/);
+  assert.match(defaultHtml, /comp-lib-detail-more-btn/);
+  assert.match(defaultHtml, /comp-lib-copy-summary-btn/);
+  // 旧顶栏直铺控件不再直接出现在顶栏
+  assert.doesNotMatch(defaultHtml, /comp-lib-mode-toggle/);
+  assert.doesNotMatch(defaultHtml, /comp-lib-viewport-toggle/);
   assert.doesNotMatch(defaultHtml, /comp-lib-stage-theme-toggle/);
+  assert.doesNotMatch(defaultHtml, /comp-lib-open-demo-btn/);
   assert.match(defaultHtml, /data-viewport="auto"/);
+  // 存在 whenToUse/whenNotToUse 时预览下方渲染使用正反例并走流式高度
+  assert.match(defaultHtml, /comp-lib-detail--flow/);
+  assert.match(defaultHtml, /comp-lib-demo-full--flow/);
+  assert.match(defaultHtml, /data-testid="comp-lib-guidelines"/);
+  assert.match(defaultHtml, /推荐场景/);
+  assert.match(defaultHtml, /提交表单/);
+  assert.match(defaultHtml, /避免使用/);
+  assert.match(defaultHtml, /纯跳转/);
+
+  const noGuidelinesHtml = renderToStaticMarkup(React.createElement(ComponentLibraryDetail, {
+    component: { ...STAGE_COMPONENT, whenToUse: [], whenNotToUse: [] },
+    allowedFrameOrigins: ['https://demo.example.com:443'],
+    onCopyComponent: () => {},
+  }));
+  assert.doesNotMatch(noGuidelinesHtml, /comp-lib-detail--flow/);
+  assert.doesNotMatch(noGuidelinesHtml, /data-testid="comp-lib-guidelines"/);
 
   const dualThemeHtml = renderToStaticMarkup(React.createElement(ComponentLibraryDetail, {
     component: STAGE_COMPONENT,
@@ -73,7 +97,8 @@ test('ComponentLibraryDetail: 预览/文档切换、视口切换与可选双主�
     allowedFrameOrigins: ['https://demo.example.com:443'],
     onCopyComponent: () => {},
   }));
-  assert.match(dualThemeHtml, /comp-lib-stage-theme-toggle/);
+  assert.match(dualThemeHtml, /comp-lib-detail-more-btn/);
+  assert.match(dualThemeHtml, /comp-lib-iframe-stage--flow/);
   assert.match(dualThemeHtml, /comp-lib-iframe-wrap--mobile/);
   assert.match(dualThemeHtml, /data-viewport="mobile"/);
   assert.match(dualThemeHtml, /theme=light/);
