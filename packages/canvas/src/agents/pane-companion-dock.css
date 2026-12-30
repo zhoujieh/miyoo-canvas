@@ -98,6 +98,8 @@
   min-block-size: 0;
   max-block-size: 100%;
   flex: 1 1 auto;
+  background: transparent;
+  --colors-surface: var(--pane-dock-shell-bg);
 }
 
 .pane-dock-capsule-wrap {
