@@ -383,8 +383,9 @@ button.workspace-left-project-trigger {
   min-inline-size: 0;
   min-block-size: 0;
   box-sizing: border-box;
-  --colors-surface-opaque: var(--workspace-canvas-background);
-  background: var(--workspace-canvas-background);
+  --workspace-canvas-background: var(--workspace-right-pane-bg);
+  --colors-surface-opaque: var(--workspace-right-pane-bg);
+  background: var(--workspace-right-pane-bg);
   background-image: none;
   z-index: 4;
 }
