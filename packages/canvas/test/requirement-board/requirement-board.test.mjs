@@ -739,13 +739,23 @@ test('requirement-board ui: 内容态顶栏无编辑与 AI 更新入口且保留
     jsx: 'automatic',
   });
   const html = renderToStaticMarkup(React.createElement(RequirementBoardPane, {
-    board: { title: '迭代看板', overview: { summary: '初版' } },
+    board: {
+      title: '迭代看板',
+      iteration: 'shop265',
+      stage: 'dev',
+      updatedAt: '2026-12-27T10:00:00.000Z',
+      overview: { summary: '初版' },
+    },
     metrics: { snapshots: [], updatedAt: null },
     canCollaborateAgent: true,
     targetAgent: { agentId: 'a1' },
   }));
   assert.equal(html.includes('data-testid="req-board-edit-btn"'), false);
   assert.equal(html.includes('data-testid="req-board-ai-update-btn"'), false);
+  assert.equal(html.includes('shop265'), false, '头部不应渲染迭代号标签胶囊');
+  assert.ok(html.includes('req-board-meta-row'));
+  assert.ok(html.includes('req-board-status-inline'), '头部仍应渲染阶段状态');
+  assert.ok(html.includes('req-board-meta'), '头部仍应渲染更新时间');
   assert.ok(html.includes('req-board-shell--with-dock'));
 });
 

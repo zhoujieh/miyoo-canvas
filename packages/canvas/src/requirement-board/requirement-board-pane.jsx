@@ -107,7 +107,7 @@ export function RequirementBoardPane({
   const activeTab = resolveActiveBoardTab(requestedTab, tabs);
   const stageInfo = board?.stage ? STAGE_LABELS[board.stage] : null;
   const updatedText = formatShortTime(board?.updatedAt || metrics?.updatedAt);
-  const hasMetaRow = Boolean(board?.iteration || stageInfo || updatedText);
+  const hasMetaRow = Boolean(stageInfo || updatedText);
   const isWideTab = activeTab === 'metrics';
 
   const glowEnterDuration = reduced ? MOTION_DURATION.reduced : 0.34; const glowExitDuration = reduced ? MOTION_DURATION.reduced : 0.22;
@@ -194,7 +194,6 @@ export function RequirementBoardPane({
 
                 {hasMetaRow && (
                   <div className="req-board-meta-row">
-                    {board?.iteration && <Badge variant="neutral" label={board.iteration} />}
                     {stageInfo && (
                       <span className="req-board-status-inline">
                         <StatusDot variant={toDotVariant(stageInfo.tone)} label={stageInfo.label} />
