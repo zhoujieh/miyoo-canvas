@@ -17,7 +17,6 @@ interface SiteNavbarProps {
 }
 
 const NAV_ITEMS: Array<{ route: SiteRoute; labelZh: string; labelEn: string }> = [
-  { route: '/', labelZh: '首页', labelEn: 'Home' },
   { route: '/docs', labelZh: '文档', labelEn: 'Docs' },
   { route: '/changelog', labelZh: '更新日志', labelEn: 'Changelog' },
 ];
