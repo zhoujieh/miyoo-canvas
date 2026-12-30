@@ -14,7 +14,23 @@ import { SLASH_ITEM_KINDS } from './slash-command-model.mjs';
 import { CompanionPillButton } from './use-companion-pill-interaction';
 import { COMPANION_STATES, isCompanionDirtyLocked, isCompanionPointerInside, shouldPromptAgentPickOnSubmit } from './companion-entry-model.mjs';
 /** @type {import('react').ComponentType<any> | null} */ let resolvedSessionCard = null;
-export const preloadCompanionSessionCard = () => import('./companion-session-card').then(m => { resolvedSessionCard = m.CompanionSessionCard; return { default: m.CompanionSessionCard }; });
+/** @type {Promise<{ default: import('react').ComponentType<any> }> | null} */ let sessionCardPreloadPromise = null;
+export const isCompanionSessionCardLoaded = () => Boolean(resolvedSessionCard);
+export const preloadCompanionSessionCard = () => {
+  if (resolvedSessionCard) return Promise.resolve({ default: resolvedSessionCard });
+  if (!sessionCardPreloadPromise) {
+    sessionCardPreloadPromise = import('./companion-session-card')
+      .then((m) => {
+        resolvedSessionCard = m.CompanionSessionCard;
+        return { default: m.CompanionSessionCard };
+      })
+      .catch((err) => {
+        sessionCardPreloadPromise = null;
+        throw err;
+      });
+  }
+  return sessionCardPreloadPromise;
+};
 const LazyCompanionSessionCard = /** @type {import('react').ComponentType<any>} */ (lazy(preloadCompanionSessionCard));
 const EMPTY = /** @type {readonly any[]} */ (Object.freeze([]));
 const ICON_MORPH_SPRING = { type: /** @type {const} */ ('spring'), stiffness: 460, damping: 28, mass: 0.65 };

@@ -138,3 +138,30 @@ test('[业务] companion-session-card：气泡展开定位严格优先验收条�
   }));
   assert.match(orphanHtml, /data-tone="neutral"/);
 });
+
+test('[业务] companion-session-card：preloadCompanionSessionCard 幂等复用并配合 shouldWaitForPinPrewarm 门控首次 hover 展开', async () => {
+  const entryViews = await loadBundledModule('src/agents/companion-entry-views.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  assert.equal(typeof entryViews.preloadCompanionSessionCard, 'function');
+  assert.equal(typeof entryViews.isCompanionSessionCardLoaded, 'function');
+  assert.equal(entryViews.isCompanionSessionCardLoaded(), false);
+  const firstPreload = entryViews.preloadCompanionSessionCard();
+  const secondPreload = entryViews.preloadCompanionSessionCard();
+  assert.equal(firstPreload, secondPreload, '并发预热应复用同一个 Promise');
+  await firstPreload;
+  assert.equal(entryViews.isCompanionSessionCardLoaded(), true);
+
+  const { shouldWaitForPinPrewarm } = await loadBundledModule('src/agents/use-companion-workspace-pins.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  assert.equal(shouldWaitForPinPrewarm({ openSessionCard: false, hasPrewarmPromise: true, cardLoaded: false, existingTurns: [] }), false);
+  assert.equal(shouldWaitForPinPrewarm({ openSessionCard: true, hasPrewarmPromise: false, cardLoaded: false, existingTurns: [] }), false);
+  assert.equal(shouldWaitForPinPrewarm({ openSessionCard: true, hasPrewarmPromise: true, cardLoaded: false, existingTurns: [{ turnId: 't1' }] }), true);
+  assert.equal(shouldWaitForPinPrewarm({ openSessionCard: true, hasPrewarmPromise: true, cardLoaded: true, existingTurns: [] }), true);
+  assert.equal(shouldWaitForPinPrewarm({ openSessionCard: true, hasPrewarmPromise: true, cardLoaded: true, existingTurns: [{ turnId: 't1' }], pin: { turnId: 't2' } }), true);
+  assert.equal(shouldWaitForPinPrewarm({ openSessionCard: true, hasPrewarmPromise: true, cardLoaded: true, existingTurns: [{ turnId: 't1', anchorId: 'a1' }], pin: { turnId: 't1', anchorId: 'a2' } }), true);
+  assert.equal(shouldWaitForPinPrewarm({ openSessionCard: true, hasPrewarmPromise: true, cardLoaded: true, existingTurns: [{ turnId: 't1', anchorId: 'a1' }], pin: { turnId: 't1', anchorId: 'a1' } }), false);
+});
