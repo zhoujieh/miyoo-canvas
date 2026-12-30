@@ -109,6 +109,8 @@
 }
 
 .pane-dock-card + .pane-dock-capsule-wrap {
+  inline-size: auto;
+  margin: var(--spacing-xxs) var(--spacing-xs) var(--spacing-xs);
   background: color-mix(in srgb, var(--fill-hover) 32%, transparent);
 }
 

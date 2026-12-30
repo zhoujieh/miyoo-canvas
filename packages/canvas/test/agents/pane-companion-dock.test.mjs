@@ -188,23 +188,48 @@ test('PaneCompanionDock (#327): 聚焦输入框仅关闭浮层，不再强制弹
   }
 });
 
-test('PaneCompanionDock (融合样式): 无历史态同样由 pane-dock-shell 包裹，且内层无重阴影', async () => {
+test('PaneCompanionDock (融合样式): 有/无历史态均由 pane-dock-shell 包裹，且输入区保持纯 pane-dock-capsule-wrap 承载全四角圆角', async () => {
   const { PaneCompanionDock } = await loadBundledModule('src/agents/pane-companion-dock.jsx', {
     shimReactDom: true,
     jsx: 'automatic',
   });
-  const threadKey = '@pane:requirement-board';
-  const store = makeStoreWithTurns(threadKey, []);
-  const html = renderToStaticMarkup(React.createElement(PaneCompanionDock, {
-    threadKey,
+  const emptyKey = '@pane:requirement-board';
+  const emptyStore = makeStoreWithTurns(emptyKey, []);
+  const emptyHtml = renderToStaticMarkup(React.createElement(PaneCompanionDock, {
+    threadKey: emptyKey,
     title: '需求助手',
     canCollaborateAgent: true,
     isPublicReview: false,
-    store,
+    store: emptyStore,
   }));
-  assert.match(html, /class="pane-dock-shell"/);
-  assert.match(html, /data-testid="pane-companion-shell-@pane:requirement-board"/);
-  assert.doesNotMatch(html, /pane-dock-capsule-wrap ui-glass/);
+  assert.match(emptyHtml, /class="pane-dock-shell"/);
+  assert.match(emptyHtml, /data-testid="pane-companion-shell-@pane:requirement-board"/);
+  assert.match(emptyHtml, /class="pane-dock-capsule-wrap"/);
+  assert.doesNotMatch(emptyHtml, /pane-dock-capsule-wrap ui-glass/);
+  assert.doesNotMatch(emptyHtml, /border-(?:top|start)-(?:left|right|start|end)-radius\s*:\s*0/i);
+
+  const histKey = '@pane:component-library';
+  const histStore = makeStoreWithTurns(histKey, [{
+    turnId: 'turn_round_corners_1',
+    anchorIds: [histKey],
+    messages: [{ index: 0, id: null, role: 'user', kind: 'message', text: '圆角检查', ts: '2026-12-29T00:00:00.000Z' }],
+    replyExcerpt: '已保持四角全圆角',
+    status: 'replied',
+    source: 'pane-direct',
+    createdAt: '2026-12-29T00:00:00.000Z',
+  }]);
+  const histHtml = renderToStaticMarkup(React.createElement(PaneCompanionDock, {
+    threadKey: histKey,
+    title: '组件库助手',
+    canCollaborateAgent: true,
+    isPublicReview: false,
+    store: histStore,
+  }));
+  assert.match(histHtml, /class="pane-dock-shell"/);
+  assert.match(histHtml, /class="pane-dock-card"/);
+  assert.match(histHtml, /class="pane-dock-capsule-wrap"/);
+  assert.doesNotMatch(histHtml, /pane-dock-capsule-wrap ui-glass/);
+  assert.doesNotMatch(histHtml, /border-(?:top|start)-(?:left|right|start|end)-radius\s*:\s*0/i);
 });
 
 test('shouldAutoCollapsePaneDock: 仅在目标位于 Dock 与关联浮层之外时自动收起', async () => {

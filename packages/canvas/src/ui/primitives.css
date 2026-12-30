@@ -1829,12 +1829,11 @@ a.workspace-left-project-anchor,
     0 1px 3px var(--edge-shadow-soft);
 }
 .pane-dock-capsule-wrap {
-  border-radius: 0;
+  border-radius: var(--rounded-panel);
   box-shadow: none;
 }
 .pane-dock-card + .pane-dock-capsule-wrap {
-  border-end-start-radius: var(--rounded-panel);
-  border-end-end-radius: var(--rounded-panel);
+  box-shadow: 0 0 0 var(--hairline-width) var(--edge-weak);
 }
 .pane-dock-card {
   border-radius: 0;
