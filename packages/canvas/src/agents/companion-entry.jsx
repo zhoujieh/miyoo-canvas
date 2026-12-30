@@ -266,22 +266,22 @@ export function CompanionEntrySurface(/** @type {any} */ {
   }, [targetWidth, entryNonce, reduced, isVisible, isPinPopover]);
 
   const glideX = useMotionValue(0), glideY = useMotionValue(0);
-  const glidePrevRef = useRef({ x: roundedX, y: roundedY, nonce: entryNonce, ready: false });
+  const glidePrevRef = useRef({ x: roundedX, y: roundedY, nonce: entryNonce, visible: false, ready: false });
   const glideEnabled = Boolean(isVisible && !isPinPopover && !isCommentDraft && isPill && placement);
   const glideInstant = Boolean(liveCamera?.moving || layoutSnapshot?.cameraMoving || pillInteraction.isDragging || activeDraggedPos);
   useLayoutEffect(() => {
     const prev = glidePrevRef.current;
-    if (!glideEnabled || reduced || glideInstant || !prev.ready || prev.nonce !== entryNonce) {
-      glideX.jump(0); glideY.jump(0); glidePrevRef.current = { x: roundedX, y: roundedY, nonce: entryNonce, ready: glideEnabled }; return undefined;
+    if (!glideEnabled || reduced || glideInstant || !prev.ready || !prev.visible || prev.nonce !== entryNonce) {
+      glideX.jump(0); glideY.jump(0); glidePrevRef.current = { x: roundedX, y: roundedY, nonce: entryNonce, visible: isVisible, ready: glideEnabled }; return undefined;
     }
     const dx = (prev.x + glideX.get()) - roundedX, dy = (prev.y + glideY.get()) - roundedY;
-    glidePrevRef.current = { x: roundedX, y: roundedY, nonce: entryNonce, ready: true };
+    glidePrevRef.current = { x: roundedX, y: roundedY, nonce: entryNonce, visible: true, ready: true };
     const dist = Math.hypot(dx, dy);
     if (dist < 1 || dist > COMPANION_ENTRY_GLIDE_MAX_PX) { glideX.jump(0); glideY.jump(0); return undefined; }
     glideX.jump(dx); glideY.jump(dy);
     const ax = animateMotionValue(glideX, 0, COMPANION_ENTRY_GLIDE_TRANSITION), ay = animateMotionValue(glideY, 0, COMPANION_ENTRY_GLIDE_TRANSITION);
     return () => { ax?.stop?.(); ay?.stop?.(); };
-  }, [glideEnabled, reduced, glideInstant, roundedX, roundedY, entryNonce, glideX, glideY]);
+  }, [glideEnabled, isVisible, reduced, glideInstant, roundedX, roundedY, entryNonce, glideX, glideY]);
 
   const allowEmptySubmit = Boolean(state.anchor?.allowEmptySubmit);
   const canSubmitComposer = !ui.submitting && (allowEmptySubmit || Boolean(ui.text.trim()) || hasPendingStylesToSend || Boolean(composerVoice.isListening || composerVoice.hasContent));

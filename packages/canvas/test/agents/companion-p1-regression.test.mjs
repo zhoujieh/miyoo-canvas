@@ -7,11 +7,14 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { buildAndStop, loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 import {
   COMPANION_ANCHOR_KINDS,
+  COMPANION_STATES,
   bindCompanionPointerTracker,
   createCompanionEntryState,
+  isExpandedCompanionPhase,
   reduceCompanionEntry,
   shouldRecordCompanionPointerEvent,
 } from '../../src/agents/companion-entry-model.mjs';
+import { createCompanionWorkspaceUiState, reduceCompanionWorkspaceUi } from '../../src/agents/companion-workspace-model.mjs';
 import { createCompanionStreamStore } from '../../src/agents/companion-stream-store.mjs';
 
 const canvasRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -631,5 +634,92 @@ test('[回归] shouldRecordCompanionPointerEvent 排除设置面板/弹层且 bi
   const clickRemove = removed.find(item => item.type === 'click');
   assert.ok(clickRemove, 'click listener must be removed on dispose');
   assert.equal(clickRemove.opts?.capture, false, 'click listener removal must match capture: false');
+});
+
+test('[回归] 清空选中后再选画板：pendingPointer 同步合批提交、点空白不污染坐标、同 coords 去重', async () => {
+  // 1) SET_POINTER_POINT 相同坐标返回原引用，避免重复渲染
+  const s0 = createCompanionWorkspaceUiState();
+  const s1 = reduceCompanionWorkspaceUi(s0, { type: 'SET_POINTER_POINT', point: { x: 200, y: 300 } });
+  const s2 = reduceCompanionWorkspaceUi(s1, { type: 'SET_POINTER_POINT', point: { x: 200, y: 300 } });
+  assert.strictEqual(s2, s1, '相同坐标 SET_POINTER_POINT 不应产生新 state 对象');
+  assert.strictEqual(reduceCompanionWorkspaceUi(s0, { type: 'SET_POINTER_POINT', point: null }), s0);
+
+  // 2) 模拟真实 pointerdown(capture) -> syncAnchor -> click(bubble) 完整序列
+  const listeners = new Map();
+  const fakeWin = {
+    addEventListener(type, fn) { listeners.set(type, fn); },
+    removeEventListener(type) { listeners.delete(type); },
+  };
+  let entryState = createCompanionEntryState();
+  let uiState = createCompanionWorkspaceUiState();
+  let pendingPointer = null;
+  let uiCommitCount = 0;
+
+  const dispatchUi = action => {
+    const next = reduceCompanionWorkspaceUi(uiState, action);
+    if (next !== uiState) uiCommitCount += 1;
+    uiState = next;
+  };
+  const syncAnchor = anchor => {
+    if (!anchor) {
+      pendingPointer = null;
+    } else if (pendingPointer && !isExpandedCompanionPhase(entryState.phase)) {
+      dispatchUi({ type: 'SET_POINTER_POINT', point: pendingPointer });
+    }
+    entryState = reduceCompanionEntry(entryState, { type: 'SET_ANCHOR', anchor, forceClear: !anchor });
+  };
+  const dispose = bindCompanionPointerTracker({
+    win: fakeWin,
+    doc: null,
+    getState: () => entryState,
+    onCommitPoint: (pt, meta) => {
+      if (meta?.eventType === 'pointerdown') {
+        pendingPointer = pt;
+        return;
+      }
+      if (meta?.eventType === 'click' && !isExpandedCompanionPhase(entryState.phase) && entryState.anchor) {
+        pendingPointer = pt;
+        dispatchUi({ type: 'SET_POINTER_POINT', point: pt });
+      }
+    },
+  });
+
+  const makeEvent = (type, x, y) => ({ type, clientX: x, clientY: y, button: 0, target: { closest: () => null } });
+  const boardA = { kind: COMPANION_ANCHOR_KINDS.BOARD, boardId: 'board-a', rect: { left: 100, top: 100, width: 320, height: 480 } };
+  const boardB = { kind: COMPANION_ANCHOR_KINDS.BOARD, boardId: 'board-b', rect: { left: 460, top: 100, width: 320, height: 480 } };
+
+  // 步骤 1：选画板 A（P1）→ 首帧即落位 P1，冒泡 click 同坐标去重无额外提交
+  listeners.get('pointerdown')(makeEvent('pointerdown', 180, 220));
+  assert.equal(uiState.lastPointerPoint, null, 'pointerdown 阶段不触发 UI state 更新');
+  syncAnchor(boardA);
+  assert.equal(entryState.phase, COMPANION_STATES.PILL);
+  assert.deepEqual(uiState.lastPointerPoint, { x: 180, y: 220 });
+  const commitsAfterA = uiCommitCount;
+  listeners.get('click')(makeEvent('click', 180, 220));
+  assert.equal(uiCommitCount, commitsAfterA, '同坐标冒泡 click 不应重复触发重渲染');
+
+  // 步骤 2：点空白（P2）→ pointerdown 不移球、隐藏时不用 P2 覆盖有效位置、冒泡 click 不写 P2
+  listeners.get('pointerdown')(makeEvent('pointerdown', 50, 50));
+  assert.deepEqual(uiState.lastPointerPoint, { x: 180, y: 220 }, '点空白 pointerdown 阶段球不能跳往 P2');
+  syncAnchor(null);
+  assert.equal(entryState.phase, COMPANION_STATES.HIDDEN);
+  assert.equal(pendingPointer, null);
+  assert.deepEqual(uiState.lastPointerPoint, { x: 180, y: 220 }, '隐藏时不应用空白坐标 P2 覆盖 lastPointerPoint');
+  listeners.get('click')(makeEvent('click', 50, 50));
+  assert.deepEqual(uiState.lastPointerPoint, { x: 180, y: 220 }, '隐藏后冒泡 click 不应写入空白坐标 P2');
+
+  // 步骤 3：再选画板 A（P3）→ 首帧即落位 P3（绝无 P2/P1 残留帧）
+  listeners.get('pointerdown')(makeEvent('pointerdown', 310, 380));
+  syncAnchor(boardA);
+  assert.equal(entryState.phase, COMPANION_STATES.PILL);
+  assert.deepEqual(uiState.lastPointerPoint, { x: 310, y: 380 }, '重新选中首帧必须直接落在 P3');
+  listeners.get('click')(makeEvent('click', 310, 380));
+
+  // 步骤 4：已显示态切到同距内另一目标画板 B（P4）→ 同步落在 P4 且保持可见态
+  listeners.get('pointerdown')(makeEvent('pointerdown', 470, 380));
+  syncAnchor(boardB);
+  assert.equal(entryState.phase, COMPANION_STATES.PILL);
+  assert.deepEqual(uiState.lastPointerPoint, { x: 470, y: 380 });
+  dispose();
 });
 

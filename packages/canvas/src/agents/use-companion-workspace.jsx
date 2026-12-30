@@ -77,6 +77,7 @@ export function useCompanionWorkspace(/** @type {any} */ {
   const syncAnchorRef = useRef(/** @type {(() => void) | null} */ (null));
   const planeRectRef = useRef(/** @type {any} */ (null));
   const pointerTrackerRef = useRef(/** @type {any} */ (null));
+  const pendingPointerRef = useRef(/** @type {{ x: number, y: number } | null} */ (null));
   const outsideDismissSigRef = useRef(/** @type {string | null} */ (null));
   const parkedDraftsRef = useRef(/** @type {any[]} */ ([]));
   parkedDraftsRef.current = review?.parked ?? [];
@@ -106,16 +107,25 @@ export function useCompanionWorkspace(/** @type {any} */ {
       onCommitPoint: (/** @type {any} */ pt, /** @type {any} */ meta) => {
         if (meta?.fromSpacePan) {
           outsideDismissSigRef.current = null;
+          pendingPointerRef.current = pt;
           dispatchUi({ type: 'COMMIT_SPACE_PAN_POINT', point: pt });
+          return;
+        }
+        if (meta?.eventType === 'pointerdown') {
+          pendingPointerRef.current = pt;
           return;
         }
         if (meta?.eventType === 'click') {
           outsideDismissSigRef.current = null;
           if (!isExpandedCompanionPhase(stateRef.current.phase)) {
-            startTransition(() => {
+            if (stateRef.current.anchor) {
+              pendingPointerRef.current = pt;
               dispatchUi({ type: 'SET_POINTER_POINT', point: pt });
-              if (!stateRef.current.anchor) syncAnchorRef.current?.();
-            });
+            } else {
+              startTransition(() => {
+                syncAnchorRef.current?.();
+              });
+            }
           }
         }
       },
@@ -142,6 +152,7 @@ export function useCompanionWorkspace(/** @type {any} */ {
         pointerTrackerRef.current?.setLatestCursor?.(pt);
         const cur = stateRef.current;
         if (message.phase === 'down') {
+          pendingPointerRef.current = pt;
           if (isExpandedCompanionPhase(cur.phase) && cur.anchor?.kind !== COMPANION_ANCHOR_KINDS.COMMENT_DRAFT) {
             const isPin = cur.anchor?.kind === COMPANION_ANCHOR_KINDS.PIN;
             if (!isPin && syncInputsRef.current) outsideDismissSigRef.current = companionAnchorSignature(measureDomAnchor(syncInputsRef.current));
@@ -151,8 +162,13 @@ export function useCompanionWorkspace(/** @type {any} */ {
         }
         outsideDismissSigRef.current = null;
         if (!isExpandedCompanionPhase(cur.phase)) {
-          dispatchUi({ type: 'SET_POINTER_POINT', point: pt });
-          if (!cur.anchor) { lastAnchorSigRef.current = ''; syncAnchorRef.current?.(); }
+          if (cur.anchor) {
+            pendingPointerRef.current = pt;
+            dispatchUi({ type: 'SET_POINTER_POINT', point: pt });
+          } else {
+            lastAnchorSigRef.current = '';
+            syncAnchorRef.current?.();
+          }
         }
         return;
       }
@@ -167,6 +183,7 @@ export function useCompanionWorkspace(/** @type {any} */ {
         if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
           const rounded = { x: Math.round(pt.x), y: Math.round(pt.y) };
           pointerTrackerRef.current?.setLatestCursor?.(rounded);
+          pendingPointerRef.current = rounded;
           dispatchUi({ type: 'SET_POINTER_POINT', point: rounded });
         }
         return;
@@ -267,6 +284,11 @@ export function useCompanionWorkspace(/** @type {any} */ {
     if (!decision.shouldDispatch) return;
     lastAnchorSigRef.current = nextSig; autoExpandedKeyRef.current = decision.nextAutoExpandedKey;
     const sceneChanged = Boolean(curState.anchor?.sceneId && inputs.currentSceneId && curState.anchor.sceneId !== inputs.currentSceneId);
+    if (!anchor) {
+      pendingPointerRef.current = null;
+    } else if (pendingPointerRef.current && !isExpandedCompanionPhase(curState.phase)) {
+      dispatchUi({ type: 'SET_POINTER_POINT', point: pendingPointerRef.current });
+    }
     dispatch({ type: 'SET_ANCHOR', anchor, autoExpandComposer: decision.autoExpandComposer, forceClear: !anchor && (curState.anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT || sceneChanged) });
     if (decision.autoExpandComposer && inputs.recentlyCreatedSceneId === inputs.currentSceneId) {
       dispatchUi({ type: 'SET_RECENTLY_CREATED_SCENE', sceneId: null });
