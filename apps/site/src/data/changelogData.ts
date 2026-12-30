@@ -20,6 +20,81 @@ function stripTrailingZhPeriod(text: string): string {
 }
 
 const CURATED_RELEASES: Record<string, ChangelogRelease> = {
+  'v0.18.0': {
+    version: 'v0.18.0',
+    date: '2026-12-30',
+    headline: {
+      'zh-CN': '4 列看板、实时语音流式交互、画板光效与安全区适配及 Orca 侧边栏重塑',
+      en: '4-column board, streaming voice dictation, glow/safe-area toggles & Orca sidebar redesign',
+    },
+    entries: [
+      {
+        kind: 'feature',
+        title: { 'zh-CN': '项目总览 4 列可拖拽看板', en: '4-column draggable overview board' },
+        detail: {
+          'zh-CN': '升级为 4 列阶段看板与左栏抽屉切项，支持拖拽排序与双字段迭代号存储',
+          en: 'Upgraded to a 4-column stage board with drawer project switching, drag reordering, and dual-field iteration storage',
+        },
+      },
+      {
+        kind: 'feature',
+        title: { 'zh-CN': '全站实时语音流式交互', en: 'Site-wide streaming voice input' },
+        detail: {
+          'zh-CN': '统一多入口实时语音流式上字与停顿自动整理，优化听写交互体验',
+          en: 'Unified live streaming transcription and pause-triggered polish across all dictation entry points',
+        },
+      },
+      {
+        kind: 'feature',
+        title: { 'zh-CN': '画板光效与随行球偏好开关', en: 'Board glow & companion ball toggles' },
+        detail: {
+          'zh-CN': '全局设置支持按需关闭画板四周光效，随行 AI 悬浮球默认关闭可手动开启',
+          en: 'Added global settings to disable board edge glow and kept the floating AI companion ball off by default',
+        },
+      },
+      {
+        kind: 'feature',
+        title: { 'zh-CN': '画板级安全区适配与动效快隐', en: 'Board-level safe-area & quick overlay hide' },
+        detail: {
+          'zh-CN': '支持声明式安全高度适配（#339），隐藏覆盖层时同步隐藏光标与光效',
+          en: 'Added declarative safe-area height adaptation and hid agent cursors and glow while overlays are hidden',
+        },
+        ref: '#339',
+      },
+      {
+        kind: 'fix',
+        title: { 'zh-CN': 'Orca 插件侧边栏重塑', en: 'Redesigned Orca plugin sidebar' },
+        detail: {
+          'zh-CN': '切换至主题化 HTML 卡片面板，补齐官网与更新日志直达入口',
+          en: 'Switched to a themed HTML card panel with direct links to the website and changelog',
+        },
+      },
+      {
+        kind: 'fix',
+        title: { 'zh-CN': '右侧栏与一体化 Chat 精修', en: 'Right sidebar & integrated Chat polish' },
+        detail: {
+          'zh-CN': '看板、组件库与底部 Chat 统一 0.5px 细线，支持滚动自动收起',
+          en: 'Unified 0.5px hairline dividers and fused containers across boards, component library, and Chat with auto-collapse on scroll',
+        },
+      },
+      {
+        kind: 'fix',
+        title: { 'zh-CN': '连线稳定性与气泡交互修复', en: 'Connector stability & pin interaction fixes' },
+        detail: {
+          'zh-CN': '根治显隐重算与拖拽跳边，修复展开直达验收条与 Bot 头像',
+          en: 'Fixed connector jump on toggle/drag, direct verify-bar expand, first-hover transition, and Bot avatar display',
+        },
+      },
+      {
+        kind: 'fix',
+        title: { 'zh-CN': '本地服务与 Bot 协作可靠性', en: 'Local server & Bot collaboration reliability' },
+        detail: {
+          'zh-CN': '修复关服残留连接占锁、Bot 认领租约与多源光标冲突问题',
+          en: 'Fixed lingering shutdown connections holding locks, Bot claim leases, and multi-source cursor conflicts',
+        },
+      },
+    ],
+  },
   'v0.17.0': {
     version: 'v0.17.0',
     date: '2026-12-29',
