@@ -169,7 +169,7 @@
 }
 
 .req-board-shell--with-dock .req-board-body {
-  padding-block-end: var(--side-pane-dock-clearance, calc(var(--pane-dock-height, 84px) + var(--side-pane-pad, 20px)));
+  padding-block-end: calc(var(--pane-dock-height, 148px) + var(--side-pane-pad, 20px));
 }
 
 .req-board-section {

@@ -178,14 +178,21 @@ function usePaneDockLifecycle({ threadKey, isPublicReview, canCollaborateAgent, 
     const capsuleEl = capsuleWrapRef.current;
     if (!rootEl || !capsuleEl || typeof ResizeObserver !== 'function') return undefined;
     const update = () => {
+      const style = typeof getComputedStyle === 'function' ? getComputedStyle(rootEl) : null;
+      const padY = style
+        ? (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0)
+        : 44;
       const capsuleHeight = Math.ceil(capsuleEl.offsetHeight || 56);
       const headEl = rootEl.querySelector('.pane-dock-card-head');
       const headHeight = headEl instanceof HTMLElement ? Math.ceil(headEl.offsetHeight) : 0;
-      rootEl.parentElement?.style.setProperty('--pane-dock-height', `${capsuleHeight + headHeight + 36}px`);
+      const totalHeight = Math.ceil(capsuleHeight + headHeight + (padY > 0 ? padY : 44));
+      rootEl.parentElement?.style.setProperty('--pane-dock-height', `${totalHeight}px`);
     };
     update();
     const ro = new ResizeObserver(update);
     ro.observe(capsuleEl);
+    const headEl = rootEl.querySelector('.pane-dock-card-head');
+    if (headEl instanceof HTMLElement) ro.observe(headEl);
     return () => ro.disconnect();
   }, [dockRef, capsuleWrapRef, hasCard, quickPrompt, sendDirect]);
 }

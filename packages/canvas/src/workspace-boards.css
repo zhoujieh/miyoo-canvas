@@ -18,7 +18,6 @@
 }
 .workspace-right-body {
   --side-pane-pad: 20px;
-  --side-pane-dock-clearance: calc(var(--pane-dock-height, 84px) + var(--side-pane-pad));
   position: relative;
   flex: 1 1 0;
   min-block-size: 0;

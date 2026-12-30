@@ -59,7 +59,7 @@
   min-inline-size: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: var(--side-pane-pad, 20px) var(--comp-lib-pad-x) var(--side-pane-dock-clearance, calc(var(--pane-dock-height, 84px) + var(--side-pane-pad, 20px)));
+  padding: var(--side-pane-pad, 20px) var(--comp-lib-pad-x) calc(var(--pane-dock-height, 148px) + var(--side-pane-pad, 20px));
   -webkit-mask-image: var(--review-scroll-mask);
   mask-image: var(--review-scroll-mask);
 }
@@ -86,7 +86,7 @@
   justify-content: center;
   flex: 1 1 0;
   min-block-size: 0;
-  padding: var(--side-pane-pad, 20px) var(--comp-lib-pad-x) var(--side-pane-dock-clearance, calc(var(--pane-dock-height, 84px) + var(--side-pane-pad, 20px)));
+  padding: var(--side-pane-pad, 20px) var(--comp-lib-pad-x) calc(var(--pane-dock-height, 148px) + var(--side-pane-pad, 20px));
   text-align: center;
 }
 
@@ -386,13 +386,6 @@
   margin-inline: auto;
 }
 
-.comp-lib-detail-head {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-md);
-  min-inline-size: 0;
-}
-
 .comp-lib-detail-bar {
   display: flex;
   align-items: center;
@@ -403,47 +396,6 @@
 
 .comp-lib-back-btn {
   margin-inline-start: calc(-1 * (var(--spacing-sm) + var(--spacing-xxs)));
-}
-
-.comp-lib-detail-titles {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-xs);
-  min-inline-size: 0;
-}
-
-.comp-lib-detail-name {
-  margin: 0;
-  font: var(--typography-doc-h2);
-  color: var(--colors-text);
-  letter-spacing: -0.015em;
-}
-
-.comp-lib-detail-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--spacing-sm);
-  font: var(--typography-caption);
-  color: var(--colors-text-tertiary);
-}
-
-.comp-lib-source-code {
-  font: var(--typography-caption);
-  font-family: var(--typography-mono-family);
-  color: var(--colors-text-secondary);
-  background: var(--fill-hover);
-  padding: var(--spacing-xxs) var(--spacing-xs);
-  max-inline-size: 100%;
-  overflow-wrap: anywhere;
-}
-
-.comp-lib-detail-summary {
-  margin: var(--spacing-xxs) 0 0;
-  max-inline-size: 64ch;
-  font: var(--typography-body-sm);
-  color: var(--colors-text-secondary);
-  line-height: 1.55;
 }
 
 .comp-lib-detail-actions {
@@ -549,106 +501,11 @@
   color: var(--colors-on-primary);
 }
 
-/* 适用 / 不适用（默认单列，宽容器且 2 项时并排等高） */
-.comp-lib-decision-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--spacing-md);
-  min-inline-size: 0;
-}
-
-.comp-lib-decision-group > .side-pane-card {
-  flex: 1 1 auto;
-}
-
-.comp-lib-rule-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-sm);
-}
-
-.comp-lib-rule-item {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--spacing-sm);
-  font: var(--typography-body-sm);
-  color: var(--colors-text-secondary);
-  line-height: 1.5;
-}
-
-.comp-lib-rule-text {
-  min-inline-size: 0;
-  flex: 1 1 0;
-}
-
-/* Props 与代码示例 */
-.comp-lib-props-wrap {
-  inline-size: 100%;
-  padding: 0;
-  overflow-x: auto;
-}
-
-.comp-lib-props-table {
-  inline-size: 100%;
-  border-collapse: collapse;
-  background: transparent;
-  font: var(--typography-caption);
-}
-
-.comp-lib-props-table th,
-.comp-lib-props-table td {
-  padding: var(--spacing-sm) var(--spacing-md);
-  text-align: start;
-  vertical-align: top;
-  line-height: 1.5;
-}
-
-.comp-lib-props-table th {
-  color: var(--colors-text-tertiary);
-  font-weight: var(--font-weight-medium);
-  background: var(--fill-control);
-  white-space: nowrap;
-}
-
-.comp-lib-props-table td {
-  color: var(--colors-text-secondary);
-}
-
-.comp-lib-props-table tbody tr:nth-child(even) td {
-  background: color-mix(in srgb, var(--colors-text) 2.5%, transparent);
-}
-
-.comp-lib-props-name {
-  color: var(--colors-text);
-  font-weight: var(--font-weight-medium);
-  font-family: var(--typography-mono-family);
-  white-space: nowrap;
-}
-
-.comp-lib-props-code {
-  font-family: var(--typography-mono-family);
-  overflow-wrap: break-word;
-}
-
-.comp-lib-props-default {
-  font-family: var(--typography-mono-family);
-  white-space: nowrap;
-}
-
-.comp-lib-code-wrap {
-  inline-size: 100%;
-  padding: 0;
-  overflow: hidden;
-}
-
-.comp-lib-doc-box {
+.comp-lib-doc-plain {
   overflow-wrap: anywhere;
 }
 
-.comp-lib-doc-box img[data-broken="true"] {
+.comp-lib-doc-plain img[data-broken="true"] {
   display: none;
 }
 

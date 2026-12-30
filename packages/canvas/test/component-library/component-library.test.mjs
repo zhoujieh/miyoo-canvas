@@ -220,7 +220,7 @@ test('ComponentLibraryPane: 空态、目录态（含推荐条）与详情态渲�
   assert.doesNotMatch(catalogHtml, /<input[^>]*type="search"/);
   assert.doesNotMatch(catalogHtml, /pane-companion-dock-@pane:component-library/);
 
-  // 详情态（返回 + 单按钮复制给 Agent + 标题外置卡片规范 + 适用/不适用 + Props + 代码示例）
+  // 详情态（无仓内文档）：极简单行操作条 + 无冗余标题/适用卡片/外层卡片包裹 + 兜底 Markdown 直出
   const detailHtml = renderToStaticMarkup(React.createElement(ComponentLibraryDetail, {
     component: SAMPLE_LIBRARY.components[0],
     categories: SAMPLE_LIBRARY.categories,
@@ -232,15 +232,41 @@ test('ComponentLibraryPane: 空态、目录态（含推荐条）与详情态渲�
   assert.doesNotMatch(detailHtml, /comp-lib-copy-menu-btn/);
   assert.match(detailHtml, /comp-lib-copy-summary-btn/);
   assert.match(detailHtml, /复制给 Agent/);
-  assert.match(detailHtml, /comp-lib-decision-grid[^>]*data-decision-count="2"/);
-  assert.match(detailHtml, /side-pane-section-title/);
-  assert.match(detailHtml, /side-pane-card/);
-  assert.match(detailHtml, /side-pane-prose-list/);
-  assert.match(detailHtml, /side-pane-markdown/);
-  assert.match(detailHtml, /comp-lib-props-section/);
-  assert.match(detailHtml, /comp-lib-example-section/);
+  assert.doesNotMatch(detailHtml, /comp-lib-detail-titles/);
+  assert.doesNotMatch(detailHtml, /comp-lib-decision-grid/);
+  assert.doesNotMatch(detailHtml, /用法与规范/);
+  assert.doesNotMatch(detailHtml, /class="[^"]*side-pane-card[^"]*comp-lib-doc/);
+  assert.doesNotMatch(detailHtml, /comp-lib-doc-box/);
+  assert.doesNotMatch(detailHtml, /comp-lib-props-section/);
+  assert.doesNotMatch(detailHtml, /comp-lib-example-section/);
+  assert.match(detailHtml, /class="side-pane-markdown comp-lib-doc-plain" data-testid="comp-lib-doc-section" data-doc-source="fallback"/);
+  assert.match(detailHtml, /按钮 · Button/);
+  assert.match(detailHtml, /适用场景/);
+  assert.match(detailHtml, /不适用/);
+  assert.match(detailHtml, /关键约束/);
+  assert.match(detailHtml, /Props/);
+  assert.match(detailHtml, /代码示例/);
 
-  // 无预览内容时不渲染废占位卡，空 whenToUse / whenNotToUse 不渲染「暂未补充」，外链入口退回顶栏
+  // 详情态（有仓内 Markdown 文档）：直接渲染仓内文档，不重复叠渲染外层 rules/props/usageExample/usageNotes
+  const repoDocHtml = renderToStaticMarkup(React.createElement(ComponentLibraryDetail, {
+    component: SAMPLE_LIBRARY.components[0],
+    categories: SAMPLE_LIBRARY.categories,
+    allowedFrameOrigins: [],
+    docState: { componentId: 'button', loading: false, error: null, content: '# Button 仓内原文档\n\n仅此一份正文' },
+    onCopyComponent: () => {},
+  }));
+  assert.doesNotMatch(repoDocHtml, /comp-lib-detail-titles/);
+  assert.doesNotMatch(repoDocHtml, /comp-lib-decision-grid/);
+  assert.doesNotMatch(repoDocHtml, /用法与规范/);
+  assert.doesNotMatch(repoDocHtml, /class="[^"]*side-pane-card[^"]*comp-lib-doc/);
+  assert.doesNotMatch(repoDocHtml, /comp-lib-doc-box/);
+  assert.match(repoDocHtml, /class="side-pane-markdown comp-lib-doc-plain" data-testid="comp-lib-doc-section" data-doc-source="repo"/);
+  assert.match(repoDocHtml, /Button 仓内原文档/);
+  assert.match(repoDocHtml, /仅此一份正文/);
+  assert.doesNotMatch(repoDocHtml, /同一操作区最多一个主按钮/);
+  assert.doesNotMatch(repoDocHtml, /严禁无文字无 aria-label 的纯图标按钮/);
+
+  // 无预览内容时不渲染废占位卡，外链入口退回顶栏
   const sparseDetailHtml = renderToStaticMarkup(React.createElement(ComponentLibraryDetail, {
     component: {
       id: 'divider',
@@ -261,8 +287,9 @@ test('ComponentLibraryPane: 空态、目录态（含推荐条）与详情态渲�
   assert.doesNotMatch(sparseDetailHtml, /comp-lib-preview-placeholder/);
   assert.doesNotMatch(sparseDetailHtml, /暂未补充/);
   assert.doesNotMatch(sparseDetailHtml, /暂未配置/);
-  assert.match(sparseDetailHtml, /comp-lib-decision-grid[^>]*data-decision-count="1"/);
+  assert.doesNotMatch(sparseDetailHtml, /comp-lib-decision-grid/);
   assert.match(sparseDetailHtml, /comp-lib-open-doc-btn/);
+  assert.match(sparseDetailHtml, /同级模块分隔/);
 });
 
 test('Phase 4: 语音作用域隔离、ESCAPE_PRIORITIES.PANE_COMPANION、虚拟桶流隔离与 RequirementBoardPane 底部 dock', async () => {
