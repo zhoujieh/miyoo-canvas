@@ -400,10 +400,15 @@ test('HTML 面板 panel.mjs 包含双场景提示词、与 README 一致及统�
     { name: 'Web 开发服', port: ':5173' },
   );
 
-  // 通过实际调用 activate 验证 main.mjs 注册 miyoo.copyText 与 miyoo.checkEnvironment
+  // 通过实际调用 activate（隔离临时 MIYOO_HOME 并 skipBoot 防误触本机常驻预览服务）验证 main.mjs 注册核心 handler
+  const { deactivate } = await import('../src/main.mjs');
   assert.equal(typeof activate, 'function');
   const handlers = new Map();
+  const activateTmp = await mkdtemp(path.join(tmpdir(), 'miyoo-plugin-activate-'));
+  const prevMiyooHome = process.env.MIYOO_HOME;
+  process.env.MIYOO_HOME = activateTmp;
   const fakeOrca = {
+    log: () => {},
     statusBar: { createItem: () => ({ show() {}, hide() {}, dispose() {}, text: '', tooltip: '', command: '' }) },
     commands: { register: () => ({ dispose() {} }) },
     panels: {
@@ -419,16 +424,17 @@ test('HTML 面板 panel.mjs 包含双场景提示词、与 README 一致及统�
     window: { showInformationMessage: () => {}, showErrorMessage: () => {}, openExternal: () => {} },
     subscriptions: [],
   };
-  const cleanup = await activate(fakeOrca).catch(() => null);
   try {
-    if (handlers.size > 0) {
-      assert.equal(typeof handlers.get('miyoo.copyText'), 'function');
-      assert.equal(typeof handlers.get('miyoo.checkEnvironment'), 'function');
-      assert.equal(typeof handlers.get('miyoo.openProject'), 'function');
-      assert.equal(typeof handlers.get('miyoo.restartServer'), 'function');
-    }
+    await activate(fakeOrca, { port: 0, skipBoot: true });
+    assert.equal(typeof handlers.get('miyoo.copyText'), 'function');
+    assert.equal(typeof handlers.get('miyoo.checkEnvironment'), 'function');
+    assert.equal(typeof handlers.get('miyoo.openProject'), 'function');
+    assert.equal(typeof handlers.get('miyoo.restartServer'), 'function');
   } finally {
-    if (typeof cleanup === 'function') await cleanup();
+    await deactivate();
+    if (prevMiyooHome === undefined) delete process.env.MIYOO_HOME;
+    else process.env.MIYOO_HOME = prevMiyooHome;
+    await rm(activateTmp, { recursive: true, force: true });
   }
 
   // 渲染面板 HTML 检查三段式当前项目、统一箭头、环境与版本 Tab 以及空态/审批态

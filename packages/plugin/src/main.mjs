@@ -1,5 +1,6 @@
 // @ts-check
 import { spawn } from 'node:child_process';
+import { closeSync, mkdirSync, openSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -132,34 +133,20 @@ async function readUpdateReceipt(receiptPath, { currentVersion = RUNTIME_VERSION
 
 /**
  * @param {any} orca
+ * @param {{ port?: number, skipBoot?: boolean }} [activateOptions]
  */
-export default async function activate(orca) {
+export default async function activate(orca, activateOptions = {}) {
+  const effectivePort = activateOptions.port ?? SERVER_PORT;
+  const effectiveOrigin = effectivePort === SERVER_PORT ? CANVAS_ORIGIN : canvasOriginFor(effectivePort);
   const runtimeInfo = await ensureRuntimeDropped(PLUGIN_ROOT);
   const serverScript = path.join(runtimeInfo.runtime, 'server', 'server.mjs');
   const canvasDist = path.join(runtimeInfo.runtime, 'canvas-dist');
   const changelogData = await loadPluginChangelog(PLUGIN_ROOT, RUNTIME_VERSION);
 
-  /** @type {{
-   *   checking: boolean,
-   *   checkedAt: number | null,
-   *   latestVersion: string | null,
-   *   latestTag: string | null,
-   *   notes: string,
-   *   releaseUrl: string | null,
-   *   source: string | null,
-   *   hasUpdate: boolean,
-   *   error: string | null,
-   * }} */
+  /** @type {{ checking: boolean, checkedAt: number | null, latestVersion: string | null, latestTag: string | null, notes: string, releaseUrl: string | null, source: string | null, hasUpdate: boolean, error: string | null }} */
   const remoteState = {
-    checking: false,
-    checkedAt: null,
-    latestVersion: null,
-    latestTag: null,
-    notes: '',
-    releaseUrl: null,
-    source: null,
-    hasUpdate: false,
-    error: null,
+    checking: false, checkedAt: null, latestVersion: null, latestTag: null,
+    notes: '', releaseUrl: null, source: null, hasUpdate: false, error: null,
   };
   /** @type {Promise<typeof remoteState> | null} */
   let remoteCheckPromise = null;
@@ -171,7 +158,7 @@ export default async function activate(orca) {
   const controller = createServerController({
     orca,
     pluginRoot: PLUGIN_ROOT,
-    port: SERVER_PORT,
+    port: effectivePort,
     serverScript,
     canvasDist,
     expectedVersion: runtimeInfo.version,
@@ -182,7 +169,7 @@ export default async function activate(orca) {
    * @param {any} [statusOverride]
    */
   async function buildPanelState(statusOverride = null) {
-    const status = statusOverride ?? await fetchServerStatus(CANVAS_ORIGIN);
+    const status = statusOverride ?? await fetchServerStatus(effectiveOrigin);
     if (!pluginInfoCache) {
       pluginInfoCache = await resolveInstalledPluginInfo().catch((/** @type {unknown} */ error) => {
         logPluginError('解析已安装插件信息失败', error);
@@ -196,12 +183,12 @@ export default async function activate(orca) {
     const activeUpdating = updateInFlight || receipt?.status === 'running';
     const activeSlug = status?.ok ? normalizeProjectSlug(status?.slug) : null;
     const pendingChangesCount = activeSlug
-      ? await fetchPendingChangesCount(CANVAS_ORIGIN, activeSlug, { timeoutMs: 1200 })
+      ? await fetchPendingChangesCount(effectiveOrigin, activeSlug, { timeoutMs: 1200 })
       : null;
     return buildPanelStatePayload({
       status,
-      port: SERVER_PORT,
-      origin: CANVAS_ORIGIN,
+      port: effectivePort,
+      origin: effectiveOrigin,
       currentVersion: RUNTIME_VERSION,
       pluginKey: process.env.ORCA_PLUGIN_KEY?.trim() || pluginInfoCache?.pluginKey || DEFAULT_PLUGIN_KEY,
       isDev: Boolean(pluginInfoCache?.isDev),
@@ -265,12 +252,14 @@ export default async function activate(orca) {
     return remoteCheckPromise;
   }
 
-  try {
-    await controller.ensureServerRunning();
-  } catch (error) {
-    orca.log(`initial server start failed: ${formatErrorMessage(error)}`);
+  if (!activateOptions.skipBoot) {
+    try {
+      await controller.ensureServerRunning();
+    } catch (error) {
+      orca.log?.(`initial server start failed: ${formatErrorMessage(error)}`);
+    }
+    await controller.refreshStatusBar();
   }
-  await controller.refreshStatusBar();
 
   const heartbeat = setInterval(async () => {
     try {
@@ -587,43 +576,20 @@ export default async function activate(orca) {
       if (blocked) return blocked;
 
       updateInFlight = true;
-      const initialReceipt = {
-        status: 'running',
-        pluginKey: resolved.pluginKey,
-        fromVersion: RUNTIME_VERSION,
-        targetVersion,
-        startedAt: Date.now(),
-      };
+      const initialReceipt = { status: 'running', pluginKey: resolved.pluginKey, fromVersion: RUNTIME_VERSION, targetVersion, startedAt: Date.now() };
       await mkdir(path.dirname(receiptPath), { recursive: true });
       await writeFile(receiptPath, JSON.stringify(initialReceipt, null, 2) + '\n', 'utf8');
       await notifyPanelState();
 
       try {
-        const launch = buildUpdateRunnerLaunch({
-          pluginKey: resolved.pluginKey,
-          receiptPath,
-          fromVersion: RUNTIME_VERSION,
-          targetVersion,
-        });
-        const child = spawn(launch.cmd, launch.args, launch.spawnOpts);
-        child.unref();
-
-        // 等待脱离进程落盘结果（如遇自更新重启 Worker，旧进程会退出而脱离进程继续完成并写入回执）
+        spawnUpdateRunner({ pluginKey: resolved.pluginKey, receiptPath, fromVersion: RUNTIME_VERSION, targetVersion });
         const deadline = Date.now() + 20000;
         while (Date.now() < deadline) {
           await new Promise(resolve => setTimeout(resolve, 250));
-          const current = await readUpdateReceipt(receiptPath, {
-            currentVersion: RUNTIME_VERSION,
-            hasUpdate: Boolean(remoteState.hasUpdate),
-          });
-          if (current && current.status !== 'running') {
-            return current;
-          }
+          const current = await readUpdateReceipt(receiptPath, { currentVersion: RUNTIME_VERSION, hasUpdate: Boolean(remoteState.hasUpdate) });
+          if (current && current.status !== 'running') return current;
         }
-        return await readUpdateReceipt(receiptPath, {
-          currentVersion: RUNTIME_VERSION,
-          hasUpdate: Boolean(remoteState.hasUpdate),
-        }) ?? initialReceipt;
+        return await readUpdateReceipt(receiptPath, { currentVersion: RUNTIME_VERSION, hasUpdate: Boolean(remoteState.hasUpdate) }) ?? initialReceipt;
       } finally {
         updateInFlight = false;
         await notifyPanelState();
@@ -634,50 +600,52 @@ export default async function activate(orca) {
 
 /**
  * @param {{
- *   findNode?: typeof findSystemNode,
- *   baseEnv?: NodeJS.ProcessEnv,
- *   runnerScript?: string,
- *   pluginKey?: string,
- *   receiptPath?: string,
- *   fromVersion?: string,
- *   targetVersion?: string | null,
- *   preferredCwd?: string,
+ *   findNode?: typeof findSystemNode, baseEnv?: NodeJS.ProcessEnv, runnerScript?: string,
+ *   pluginKey?: string, receiptPath?: string, fromVersion?: string, targetVersion?: string | null,
+ *   preferredCwd?: string, stderrFd?: number,
  * }} [options]
  */
 export function buildUpdateRunnerLaunch({
-  findNode = findSystemNode,
-  baseEnv = process.env,
-  runnerScript = path.join(HERE, 'update-runner.mjs'),
-  pluginKey = DEFAULT_PLUGIN_KEY,
-  receiptPath = '',
-  fromVersion = RUNTIME_VERSION,
-  targetVersion = null,
-  preferredCwd = undefined,
+  findNode = findSystemNode, baseEnv = process.env, runnerScript = path.join(HERE, 'update-runner.mjs'),
+  pluginKey = DEFAULT_PLUGIN_KEY, receiptPath = '', fromVersion = RUNTIME_VERSION,
+  targetVersion = null, preferredCwd = undefined, stderrFd = undefined,
 } = {}) {
   const node = findNode();
   /** @type {NodeJS.ProcessEnv} */
   const env = { ...baseEnv, ...node.env };
   if (!node.env?.ELECTRON_RUN_AS_NODE) delete env.ELECTRON_RUN_AS_NODE;
-  const args = [
-    runnerScript,
-    '--plugin-key', pluginKey,
-    '--receipt', receiptPath,
-    '--from', fromVersion,
-  ];
-  if (targetVersion) {
-    args.push('--target', targetVersion);
-  }
+  const args = [runnerScript, '--plugin-key', pluginKey, '--receipt', receiptPath, '--from', fromVersion];
+  if (targetVersion) args.push('--target', targetVersion);
   const safeCwd = resolveSafeCwd(preferredCwd);
+  /** @type {import('node:child_process').StdioOptions} */
+  const stdio = ['ignore', 'ignore', typeof stderrFd === 'number' ? stderrFd : 'pipe'];
   return {
     cmd: node.cmd,
     args,
-    spawnOpts: {
-      detached: true,
-      stdio: /** @type {'ignore'} */ ('ignore'),
-      env,
-      ...(safeCwd ? { cwd: safeCwd } : {}),
-    },
+    spawnOpts: { detached: true, stdio, env, ...(safeCwd ? { cwd: safeCwd } : {}) },
   };
+}
+
+/**
+ * 启动脱离后台更新子进程：将 stderr 重定向至日志 fd 并绑定 error 监听防静默吞错与未捕获崩溃
+ * @param {Parameters<typeof buildUpdateRunnerLaunch>[0] & { spawnImpl?: typeof spawn, logPath?: string }} [options]
+ */
+export function spawnUpdateRunner(options = {}) {
+  const { spawnImpl = spawn, logPath: explicitLogPath, ...launchOpts } = options;
+  const logFile = explicitLogPath || (launchOpts.receiptPath
+    ? path.join(path.dirname(launchOpts.receiptPath), 'plugin-update-runner.log')
+    : path.join(miyooHome(undefined), 'plugin-update-runner.log'));
+  mkdirSync(path.dirname(logFile), { recursive: true });
+  const stderrFd = openSync(logFile, 'a', 0o600);
+  try {
+    const launch = buildUpdateRunnerLaunch({ ...launchOpts, stderrFd });
+    const child = spawnImpl(launch.cmd, launch.args, launch.spawnOpts);
+    child.on?.('error', (/** @type {unknown} */ err) => logPluginError('启动后台更新进程失败', err));
+    child.unref?.();
+    return { child, logFile, launch };
+  } finally {
+    try { closeSync(stderrFd); } catch { /* 父进程释放副本句柄 */ }
+  }
 }
 
 export async function deactivate() {

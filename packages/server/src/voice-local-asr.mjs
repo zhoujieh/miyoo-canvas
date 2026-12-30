@@ -262,10 +262,10 @@ export function createVoiceLocalAsrService({
   let workerPid = null;
   const reaper = createIdleProcessReaper({
     idleTimeoutMs,
-    startProcess: async () => {
+    startProcess: async (/** @type {any} */ ctx) => {
       const worker = typeof startWorker === 'function'
-        ? await startWorker({ versionDir: runtime.versionDir(), runtime })
-        : await defaultStartSherpaWorker(runtime.versionDir(), { logger });
+        ? await startWorker({ versionDir: runtime.versionDir(), runtime, isDisposed: ctx?.isDisposed })
+        : await defaultStartSherpaWorker(runtime.versionDir(), { logger, isDisposed: ctx?.isDisposed });
       workerPid = worker?.pid ?? worker?.child?.pid ?? null;
       return worker;
     },

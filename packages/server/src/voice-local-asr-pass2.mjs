@@ -10,6 +10,12 @@ import {
   assertNoSymlinkSegments,
   createIdleProcessReaper,
 } from './voice-runtime-manager.mjs';
+import {
+  SIDECAR_KILL_GRACE_MS,
+  attachSidecarStderr,
+  terminateSidecarProcess,
+  trackSidecarProcess,
+} from './voice-sidecar-process.mjs';
 
 export const PASS2_SAMPLE_RATE = 16_000;
 export const PASS2_TAIL_SILENCE_MS = 240;
@@ -19,7 +25,6 @@ export const PASS2_SEARCH_WINDOW_SEC = 3;
 export const PASS2_BOUNDARY_OVERLAP_MS = 120;
 export const PASS2_DEFAULT_IDLE_MS = 120_000;
 
-const MAX_WORKER_STDERR_BYTES = 512;
 const META_TAG_RE = /<\|[^|<>]*\|>/g;
 const NOISE_ONLY_RE = /^[\s.,;:!?。，、；：！？…—\-–·"'“”‘’()（）\[\]【】<>《》]*$/;
 const SPECIAL_TOKEN_ONLY_RE = /^(?:\s|<unk>|<sil>|\[blank\]|\[noise\]|\(silence\)|♪|🎵|\.)*$/i;
@@ -188,11 +193,15 @@ function allocateFreePort() {
   });
 }
 
-/** @param {number} port @param {() => boolean} isExited @param {number} timeoutMs @param {() => any} getSpawnError */
-function waitForPortReady(port, isExited, timeoutMs, getSpawnError) {
+/** @param {number} port @param {() => boolean} isExited @param {number} timeoutMs @param {{ getSpawnError?: () => any, isDisposed?: () => boolean }} [hooks] */
+function waitForPortReady(port, isExited, timeoutMs, { getSpawnError = () => null, isDisposed = () => false } = {}) {
   const deadline = Date.now() + timeoutMs;
   return new Promise((resolve, reject) => {
     const attempt = () => {
+      if (isDisposed()) {
+        reject(new VoiceRuntimeError(503, 'RUNTIME_DISPOSED', '本地语音运行时已销毁'));
+        return;
+      }
       const err = getSpawnError();
       if (err) {
         reject(new VoiceRuntimeError(503, 'ASR_PASS2_ERROR', `Pass-2 语音进程启动失败：${err.message || err.code || 'unknown'}`));
@@ -290,16 +299,22 @@ export async function decodePass2ViaWs(wsUrl, float32Samples, {
 }
 
 /**
- * 启动常驻 SenseVoiceSmall 离线 WebSocket 服务进程。
+ * 启动常驻 SenseVoiceSmall 离线 WebSocket 服务进程
  * @param {{ serverBin: string, modelPath: string, tokensPath: string }} assetPaths
- * @param {{ spawnImpl?: any, logger?: any, WebSocketImpl?: any }} [opts]
+ * @param {{ spawnImpl?: any, logger?: any, WebSocketImpl?: any, allocatePortImpl?: () => Promise<number>, readyTimeoutMs?: number, killGraceMs?: number, isDisposed?: () => boolean }} [opts]
  */
 export async function defaultStartPass2Worker(assetPaths, {
   spawnImpl = spawn,
   logger = console,
   WebSocketImpl = globalThis.WebSocket,
+  allocatePortImpl = allocateFreePort,
+  readyTimeoutMs = 15_000,
+  killGraceMs = SIDECAR_KILL_GRACE_MS,
+  isDisposed = () => false,
 } = {}) {
-  const port = await allocateFreePort();
+  if (isDisposed()) throw new VoiceRuntimeError(503, 'RUNTIME_DISPOSED', '本地语音运行时已销毁');
+  const port = await allocatePortImpl();
+  if (isDisposed()) throw new VoiceRuntimeError(503, 'RUNTIME_DISPOSED', '本地语音运行时已销毁');
   const child = spawnImpl(assetPaths.serverBin, [
     `--port=${port}`,
     '--num-io-threads=1',
@@ -311,58 +326,29 @@ export async function defaultStartPass2Worker(assetPaths, {
     '--log-file=/dev/null',
   ], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
 
-  let ready = false;
   let exited = false;
   /** @type {any} */ let spawnError = null;
-  /** @type {Buffer[]} */ let stderrChunks = [];
-  let stderrBytes = 0;
-
-  /** @param {any} chunk */
-  const onStderrData = chunk => {
-    if (ready || !chunk) return;
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    if (buf.length === 0) return;
-    stderrChunks.push(buf);
-    stderrBytes += buf.length;
-    while (stderrBytes > MAX_WORKER_STDERR_BYTES && stderrChunks.length > 0) {
-      const over = stderrBytes - MAX_WORKER_STDERR_BYTES;
-      const first = stderrChunks[0];
-      if (first.length <= over) { stderrChunks.shift(); stderrBytes -= first.length; }
-      else { stderrChunks[0] = first.subarray(over); stderrBytes -= over; }
-    }
-  };
-  const detachStderr = () => {
-    stderrChunks = [];
-    stderrBytes = 0;
-    if (typeof child.stderr?.off === 'function') child.stderr.off('data', onStderrData);
-    else child.stderr?.removeListener?.('data', onStderrData);
-    child.stderr?.resume?.();
-  };
-  /** @param {string} reason */
-  const logStartupStderr = reason => {
-    if (stderrBytes === 0) return;
-    const snippet = Buffer.concat(stderrChunks, stderrBytes).toString('utf8').replace(/\s+/g, ' ').trim();
-    stderrChunks = [];
-    stderrBytes = 0;
-    if (snippet) logger?.error?.(`[miyoo-voice-pass2] SenseVoice 进程${reason} stderr: ${snippet}`);
-  };
-
-  child.stderr?.on?.('data', onStderrData);
-  child.stderr?.resume?.();
-  child.unref?.();
-  child.on?.('error', /** @param {any} err */ err => { exited = true; spawnError = err; });
-  child.once?.('exit', () => {
-    exited = true;
-    if (!ready) logStartupStderr('启动后异常退出');
+  const untrack = trackSidecarProcess(child);
+  const stderrCap = attachSidecarStderr(child, {
+    tag: 'miyoo-voice-pass2',
+    prefix: 'SenseVoice 进程',
+    logger,
   });
 
+  child.unref?.();
+  child.on?.('error', /** @param {any} err */ err => { exited = true; spawnError = err; });
+  child.once?.('exit', () => { exited = true; untrack(); });
+
   try {
-    await waitForPortReady(port, () => exited, 15_000, () => spawnError);
-    ready = true;
-    detachStderr();
+    await waitForPortReady(port, () => exited, readyTimeoutMs, { getSpawnError: () => spawnError, isDisposed });
+    if (isDisposed()) throw new VoiceRuntimeError(503, 'RUNTIME_DISPOSED', '本地语音运行时已销毁');
+    stderrCap.markReady();
   } catch (err) {
-    logStartupStderr('启动失败');
-    detachStderr();
+    if (!isDisposed()) stderrCap.logFailure('启动失败');
+    stderrCap.markStopping();
+    stderrCap.detach();
+    await terminateSidecarProcess(child, { graceMs: killGraceMs, isExited: () => exited });
+    untrack();
     throw err;
   }
 
@@ -377,16 +363,10 @@ export async function defaultStartPass2Worker(assetPaths, {
       return await decodePass2ViaWs(wsUrl, samples, { ...decodeOpts, WebSocketImpl });
     },
     async stop() {
-      if (exited || child.killed) return;
-      child.kill('SIGTERM');
-      await new Promise(resolve => {
-        const timer = setTimeout(() => {
-          try { child.kill('SIGKILL'); } catch { /* 忽略已退出进程 */ }
-          resolve(undefined);
-        }, 2000);
-        timer.unref?.();
-        child.once('exit', () => { clearTimeout(timer); resolve(undefined); });
-      });
+      stderrCap.markStopping();
+      stderrCap.detach();
+      await terminateSidecarProcess(child, { graceMs: killGraceMs, isExited: () => exited });
+      untrack();
     },
   };
 }
@@ -423,14 +403,14 @@ export function createVoicePass2Service({
   let currentPid = null;
   const reaper = createIdleProcessReaper({
     idleTimeoutMs,
-    startProcess: async () => {
+    startProcess: async (/** @type {any} */ ctx) => {
       const assets = resolveAssets();
       if (!assets) {
         throw new VoiceRuntimeError(503, 'ASR_PASS2_NOT_READY', 'SenseVoice Pass-2 模型尚未就绪');
       }
       const worker = typeof startWorker === 'function'
-        ? await startWorker({ assets })
-        : await defaultStartPass2Worker(assets, { logger });
+        ? await startWorker({ assets, isDisposed: ctx?.isDisposed })
+        : await defaultStartPass2Worker(assets, { logger, isDisposed: ctx?.isDisposed });
       currentPid = worker?.pid ?? worker?.child?.pid ?? null;
       return worker;
     },

@@ -8,11 +8,14 @@ import { mock, test } from 'node:test';
 import {
   boardSnapshot,
   createBoardSnapshots,
+  createSharedBrowserRenderer,
   DEFAULT_SNAPSHOT_CONCURRENCY,
   DEFAULT_SNAPSHOT_TTL_MS,
+  launchRenderer,
   mountAppEntry,
   resolveSnapshotConcurrency,
   resolveSnapshotTtlMs,
+  SHARED_BROWSER_IDLE_MS,
 } from '../src/board-snapshots.mjs';
 import { projectIdFor } from '../src/project-location.mjs';
 import { proxyRuntime } from '../src/proxy.mjs';
@@ -585,5 +588,112 @@ test('[隔离] mountAppEntry 对同一 nonce 的重复 board-request 去重，�
       if (saved[key]) Object.defineProperty(globalThis, key, saved[key]);
       else delete globalThis[key];
     }
+  }
+});
+
+test('[代理] launchRenderer：CDP 管道坏帧不击穿主进程并安全强杀坏浏览器，close 超时升级 SIGKILL', async () => {
+  const { EventEmitter } = await import('node:events');
+  const { PassThrough } = await import('node:stream');
+  const errorLogs = [];
+  const signals = [];
+  let pipeIn;
+  let pipeOut;
+
+  const browser = await launchRenderer({
+    executablePath: process.execPath,
+    killGraceMs: 40,
+    logger: { error: msg => errorLogs.push(msg) },
+    spawnImpl: () => {
+      const proc = new EventEmitter();
+      proc.exitCode = null;
+      proc.signalCode = null;
+      proc.stderr = new PassThrough();
+      pipeIn = new PassThrough();
+      pipeOut = new PassThrough();
+      proc.stdio = [null, null, proc.stderr, pipeIn, pipeOut];
+      proc.kill = sig => {
+        signals.push(sig);
+        if (sig === 'SIGKILL') {
+          proc.signalCode = 'SIGKILL';
+          queueMicrotask(() => proc.emit('close', null, 'SIGKILL'));
+        }
+      };
+      return proc;
+    },
+  });
+
+  // 发起 render 请求令 pending 挂起，随后向 CDP 管道注入非法 JSON 坏帧
+  const renderPromise = browser.render({ url: 'http://127.0.0.1:1/', width: 360, height: 640, theme: 'light' });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.ok(pipeIn.read() !== null);
+  pipeOut.write('{corrupted-cdp-json\0');
+
+  await assert.rejects(() => renderPromise, /协议帧损坏|已关闭/);
+  assert.equal(browser.closed, true);
+  assert.equal(errorLogs.length, 1);
+  assert.match(errorLogs[0], /协议坏帧/);
+
+  // 模拟浏览器忽略 SIGTERM，等待 killGraceMs 升级 SIGKILL 收敛
+  await browser.close();
+  assert.deepEqual(signals, ['SIGTERM', 'SIGKILL']);
+});
+
+test('[隔离] createSharedBrowserRenderer：服务级多项目共享单浏览器、重拉失败自愈与 3 分钟空闲关闭', async () => {
+  assert.equal(SHARED_BROWSER_IDLE_MS, 3 * 60_000);
+  let launches = 0;
+  let closes = 0;
+  let failNextLaunch = false;
+  let idleTask = null;
+
+  const shared = createSharedBrowserRenderer({
+    idleMs: SHARED_BROWSER_IDLE_MS,
+    setTimer: fn => { idleTask = fn; return { unref() {} }; },
+    clearTimer: () => { idleTask = null; },
+    launch: async () => {
+      launches += 1;
+      if (failNextLaunch) {
+        failNextLaunch = false;
+        throw new Error('transient-chrome-launch-fail');
+      }
+      const id = launches;
+      let isClosed = false;
+      return {
+        get closed() { return isClosed; },
+        async render(input) { return Buffer.from(`chrome-${id}:${input.tag}`); },
+        async close() { isClosed = true; closes += 1; },
+      };
+    },
+  });
+
+  const projA = createBoardSnapshots({ sharedRenderer: shared });
+  const projB = createBoardSnapshots({ sharedRenderer: shared });
+  try {
+    const [imgA, imgB] = await Promise.all([
+      projA.get('ka', { tag: 'A' }),
+      projB.get('kb', { tag: 'B' }),
+    ]);
+    assert.equal(imgA.toString(), 'chrome-1:A');
+    assert.equal(imgB.toString(), 'chrome-1:B');
+    assert.equal(launches, 1, '两个项目应复用同一个共享无头浏览器实例');
+
+    // 卸载单个项目缓存不应销毁服务级共享浏览器
+    await projA.close();
+    assert.equal(closes, 0);
+
+    // 3 分钟无活跃渲染自动关闭共享浏览器
+    assert.equal(typeof idleTask, 'function');
+    idleTask();
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(closes, 1);
+    assert.equal(shared.isRunning, false);
+
+    // 重拉失败必须清空 renderer 引用，下次请求可自动恢复重拉
+    failNextLaunch = true;
+    await assert.rejects(() => projB.get('kb-2', { tag: 'B2' }, true), /transient-chrome-launch-fail/);
+    const recovered = await projB.get('kb-3', { tag: 'B3' }, true);
+    assert.equal(recovered.toString(), 'chrome-3:B3');
+  } finally {
+    await projB.close();
+    await shared.close();
   }
 });

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { disposeQuietly, formatErrorMessage, ignoreExpectedError, isExpectedErrorCode } from '@miyoo/schema/errors';
 import { createOrcaTitleResolvers } from './agent-sessions-api.mjs';
-import { createBoardSnapshots } from './board-snapshots.mjs';
+import { createBoardSnapshots, createSharedBrowserRenderer } from './board-snapshots.mjs';
 import { reconcileInterruptedBatches, resumePendingDirectWaits } from './changes.mjs';
 import { buildCloudProfile, resolveEffectiveMaxMediaBytes } from './cloud-config.mjs';
 import {
@@ -116,18 +116,11 @@ function resolveMetaStageFields(stage, stageOrder, existingMeta) {
 
 /** @param {Record<string, any>} deps */
 export function createProjectRegistryManager({
-  network,
-  cloudConfig,
-  capturedMiyooHome,
-  serverInstanceId,
-  hostAdapter,
-  directManager,
-  validControlToken,
-  getHost,
-  flatBoardRoutes,
-  wsRegistry,
-  options,
+  network, cloudConfig, capturedMiyooHome, serverInstanceId, hostAdapter, directManager,
+  validControlToken, getHost, flatBoardRoutes, wsRegistry,
+  onProjectClose = null, options,
 }) {
+  const sharedSnapshotRenderer = options?.sharedSnapshotRenderer ?? createSharedBrowserRenderer(options?.sharedSnapshotRendererOptions);
   /** @type {Map<string, any>} */
   const projectsBySlug = new Map();
   /** @type {Map<string, any>} */
@@ -328,27 +321,21 @@ export function createProjectRegistryManager({
       projectDir: meta.projectDir, descDir, profileDir, homeDir: capturedMiyooHome,
       maxVideoBytes: maxMediaBytes, maxTotalBytes: options.maxMediaTotalBytes,
     });
-    const snapshots = createBoardSnapshots();
-    const { snapshotImages, snapshotAssets } = createSnapshotExternalProxies(options, network.isPublicReview);
+    const snapshots = createBoardSnapshots(sharedSnapshotRenderer ? { sharedRenderer: sharedSnapshotRenderer } : undefined);
+    const { snapshotImages, snapshotAssets, snapshotExternalCache } = createSnapshotExternalProxies(options, network.isPublicReview);
     const identityStore = createIdentityStore(network.isPublicReview ? { isPublicReview: true, ...(options.identityStoreLimits ?? {}) } : undefined);
     const traffic = network.isPublicReview ? null : createTrafficRecorder();
     const mainCookieMirror = network.isPublicReview ? null : createMainCookieMirror();
     const mockHitTracker = createMockHitTracker();
     const cssCache = createSafeAreaCssCache();
     const reloadEpochs = createReloadEpochStore(options.reloadEpochOptions);
-    /** @type {string | null} */
-    let lastLoggedMismatch = null;
+    /** @type {string | null} */ let lastLoggedMismatch = null;
     /** @param {any[] | undefined} diagnostics */
     const logProfileDiagnostics = diagnostics => {
       const mismatch = diagnostics?.find(item => item.code === 'PROJECT_MISMATCH');
       if (mismatch) {
-        if (lastLoggedMismatch !== mismatch.message) {
-          lastLoggedMismatch = mismatch.message;
-          console.warn(`[miyoo-server] ${mismatch.message}`);
-        }
-      } else {
-        lastLoggedMismatch = null;
-      }
+        if (lastLoggedMismatch !== mismatch.message) { lastLoggedMismatch = mismatch.message; console.warn(`[miyoo-server] ${mismatch.message}`); }
+      } else lastLoggedMismatch = null;
     };
     const load = async () => {
       const cloudProject = cloudConfig.projects.get(meta.slug) ?? null;
@@ -366,24 +353,9 @@ export function createProjectRegistryManager({
       return data;
     };
     const runtime = {
-      meta,
-      descDir,
-      events,
-      media,
-      snapshots,
-      snapshotImages,
-      snapshotAssets,
-      identityStore,
-      traffic,
-      mainCookieMirror,
-      mockHitTracker,
-      cssCache,
-      reloadEpochs,
-      validPageTokens,
-      issuePageToken,
-      verifyPageToken,
-      load,
-      lastActivity: Date.now(),
+      meta, descDir, events, media, snapshots, snapshotImages, snapshotAssets, snapshotExternalCache,
+      identityStore, traffic, mainCookieMirror, mockHitTracker, cssCache, reloadEpochs,
+      validPageTokens, issuePageToken, verifyPageToken, load, lastActivity: Date.now(),
       async close() {
         disposeQuietly(() => events.close(), logServerCleanupError('关闭项目事件流失败'));
         disposeQuietly(() => identityStore?.close?.(), logServerCleanupError('关闭身份存储失败'));
@@ -391,8 +363,10 @@ export function createProjectRegistryManager({
         disposeQuietly(() => mockHitTracker.clear(), logServerCleanupError('清理 Mock 命中记录失败'));
         disposeQuietly(() => cssCache.clear(), logServerCleanupError('清理 CSS 缓存失败'));
         disposeQuietly(() => reloadEpochs.clear(), logServerCleanupError('清理重载周期记录失败'));
+        disposeQuietly(() => snapshotExternalCache?.clear(), logServerCleanupError('清理快照外链缓存失败'));
         disposeQuietly(() => wsRegistry.disconnectProject(meta.slug), logServerCleanupError('断开项目 WebSocket 失败'));
         disposeQuietly(() => closeLedger({ projectDir: meta.projectDir, profileDir: resolveEffectiveProfileDir(meta) ?? (!network.isPublicReview && meta?.projectId ? profileDirFor(meta.projectId, capturedMiyooHome) : null) }), logServerCleanupError('关闭 SQLite 账本失败'));
+        await disposeQuietly(() => onProjectClose?.(meta), logServerCleanupError('停止项目小程序运行时失败'));
         await disposeQuietly(() => snapshots.close(), logServerCleanupError('关闭快照缓存失败'));
       },
     };
@@ -462,6 +436,7 @@ export function createProjectRegistryManager({
     getOrLoadRuntime,
     resolveRuntimeForProxyHost,
     resolveRuntimeForLegacyHost,
+    closeSharedResources: () => sharedSnapshotRenderer.close(),
   };
 }
 

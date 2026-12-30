@@ -145,29 +145,17 @@ export async function start(options = {}) {
   const wsRegistry = createPublicWsRegistry();
   /** @type {any} */
   let publicAdminHandler;
+  /** @type {any} */
+  let projectRequestHandlerRef = null;
 
   const {
-    projectsBySlug,
-    runtimes,
-    resolveEffectiveProfileDir,
-    reconcileProject,
-    registerMeta,
-    syncRegistry,
-    getVisibleMetas,
-    getOrLoadRuntime,
-    resolveRuntimeForProxyHost,
-    resolveRuntimeForLegacyHost,
+    projectsBySlug, runtimes, resolveEffectiveProfileDir, reconcileProject, registerMeta,
+    syncRegistry, getVisibleMetas, getOrLoadRuntime, resolveRuntimeForProxyHost, resolveRuntimeForLegacyHost,
+    closeSharedResources,
   } = createProjectRegistryManager({
-    network,
-    cloudConfig,
-    capturedMiyooHome,
-    serverInstanceId,
-    hostAdapter,
-    directManager,
-    validControlToken,
-    getHost: () => host,
-    flatBoardRoutes,
-    wsRegistry,
+    network, cloudConfig, capturedMiyooHome, serverInstanceId, hostAdapter, directManager,
+    validControlToken, getHost: () => host, flatBoardRoutes, wsRegistry,
+    onProjectClose: (/** @type {any} */ meta) => projectRequestHandlerRef?.stopForProject?.(meta.projectDir),
     options,
   });
 
@@ -273,6 +261,7 @@ export async function start(options = {}) {
     },
     options,
   });
+  projectRequestHandlerRef = handleProjectRequest;
 
   publicAdminHandler = createPublicAdminHandler({
     network,
@@ -367,6 +356,7 @@ export async function start(options = {}) {
             referer: request.headers.referer ?? '',
             isIsolatedSubdomain: Boolean(resolved.board?.id),
           }),
+          ...(options.proxyFirstByteTimeoutMs !== undefined ? { firstByteTimeoutMs: options.proxyFirstByteTimeoutMs } : {}),
           isPublicReview: network.isPublicReview,
           cssCache: rt.cssCache,
           frames,
@@ -552,6 +542,7 @@ export async function start(options = {}) {
       await disposeQuietly(() => rt.close());
     }
     runtimes.clear();
+    await disposeQuietly(() => closeSharedResources());
     closeAllLedgers();
     frames.close();
     for (const response of proxyResponses) response.destroy();
@@ -629,6 +620,7 @@ export async function start(options = {}) {
       await disposeQuietly(() => rt.close());
     }
     runtimes.clear();
+    await disposeQuietly(() => closeSharedResources());
     closeAllLedgers();
     if (server.listening) server.close();
     throw error;

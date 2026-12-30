@@ -185,6 +185,7 @@ export function createProjectRequestHandler(rawDeps) {
     return http.send(response, 404, '路径不存在');
   };
 
+  handleProjectRequest.stopForProject = (/** @type {string} */ projectDir) => sharedMiniappRuntime?.stopForProject?.(projectDir);
   handleProjectRequest.dispose = () => {
     sharedNativeLive?.dispose?.();
     void sharedMiniappRuntime?.dispose?.();
