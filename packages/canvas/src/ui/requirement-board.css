@@ -164,10 +164,12 @@
   overflow-y: auto;
   overflow-x: hidden;
   padding: var(--spacing-md) var(--req-board-pad-x) var(--spacing-xxl);
+  -webkit-mask-image: var(--review-scroll-mask);
+  mask-image: var(--review-scroll-mask);
 }
 
 .req-board-shell--with-dock .req-board-body {
-  padding-block-end: calc(var(--pane-dock-height, 84px) + var(--spacing-lg));
+  padding-block-end: calc(var(--pane-dock-height, 84px) + var(--spacing-xl));
 }
 
 .req-board-section {
@@ -253,8 +255,8 @@
 .req-board-brief-card {
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-sm);
-  padding: var(--spacing-md) var(--spacing-lg);
+  gap: calc(var(--spacing-sm) + var(--spacing-xxs));
+  padding: var(--spacing-lg);
   background: var(--fill-hover);
   min-inline-size: 0;
 }
@@ -267,15 +269,15 @@
 
 .req-board-brief-prose {
   margin: 0;
-  font: var(--typography-body-sm);
+  font: var(--typography-body);
   color: var(--colors-text-secondary);
-  line-height: 1.65;
+  line-height: 1.6;
 }
 
 .req-board-brief-list {
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-xs);
+  gap: var(--spacing-sm);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -283,8 +285,8 @@
 
 .req-board-brief-list-item {
   position: relative;
-  padding-inline-start: 12px;
-  font: var(--typography-body-sm);
+  padding-inline-start: 14px;
+  font: var(--typography-body);
   color: var(--colors-text-secondary);
   line-height: 1.6;
   min-inline-size: 0;
@@ -294,7 +296,7 @@
   content: "";
   position: absolute;
   inset-inline-start: 0;
-  inset-block-start: 0.72em;
+  inset-block-start: 0.78em;
   inline-size: 5px;
   block-size: 1.5px;
   background: var(--colors-text-tertiary);
@@ -366,62 +368,25 @@
 
 .req-board-markdown ul,
 .req-board-markdown ol {
-  display: flex;
-  flex-direction: column;
   margin: 0 0 var(--spacing-md);
   padding-inline-start: 0;
-  list-style: none;
   color: var(--colors-text-secondary);
-  gap: var(--spacing-xs);
 }
 
-.req-board-markdown ol {
-  counter-reset: req-md-ol;
+.req-board-markdown ul:last-child,
+.req-board-markdown ol:last-child {
+  margin-block-end: 0;
 }
 
 .req-board-markdown li ul,
 .req-board-markdown li ol {
   margin: var(--spacing-xs) 0 0;
-  padding-inline-start: 12px;
+  padding-inline-start: var(--spacing-md);
 }
 
 .req-board-markdown li {
-  position: relative;
   font: var(--typography-doc-body);
   color: var(--colors-text-secondary);
-  padding-block: 3px;
-  line-height: 1.6;
-}
-
-.req-board-markdown ul > li {
-  padding-inline-start: 12px;
-}
-
-.req-board-markdown ul > li::before {
-  content: "";
-  position: absolute;
-  inset-inline-start: 0;
-  inset-block-start: calc(3px + 0.72em);
-  inline-size: 5px;
-  block-size: 1.5px;
-  background: var(--colors-text-tertiary);
-  pointer-events: none;
-}
-
-.req-board-markdown ol > li {
-  counter-increment: req-md-ol;
-  padding-inline-start: 24px;
-}
-
-.req-board-markdown ol > li::before {
-  content: counter(req-md-ol, decimal-leading-zero);
-  position: absolute;
-  inset-inline-start: 0;
-  inset-block-start: calc(3px + 0.1em);
-  font: var(--typography-mono-sm);
-  color: var(--colors-text-tertiary);
-  font-variant-numeric: tabular-nums;
-  pointer-events: none;
 }
 
 .req-board-markdown li > .req-board-md-p {
@@ -439,6 +404,10 @@
   background: var(--fill-hover);
   color: var(--colors-text-secondary);
   overflow: hidden;
+}
+
+.req-board-md-quote:last-child {
+  margin-block-end: 0;
 }
 
 .req-board-md-quote::before {
@@ -485,6 +454,10 @@
   overflow-x: auto;
   margin: var(--spacing-md) 0 var(--spacing-lg);
   background: var(--surface-card-subtle);
+}
+
+.req-board-markdown div:has(> table):last-child {
+  margin-block-end: 0;
 }
 
 .req-board-markdown table {
@@ -554,12 +527,14 @@
   font: var(--typography-mono-sm);
   color: var(--colors-text-tertiary);
   font-variant-numeric: tabular-nums;
+  min-inline-size: 16px;
   flex: none;
 }
 
 .req-board-goal-text {
   font: var(--typography-body);
   color: var(--colors-text);
+  line-height: 1.6;
   min-inline-size: 0;
 }
 
@@ -1177,8 +1152,8 @@
 .req-board-linked-item {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: var(--spacing-sm) var(--spacing-md);
+  gap: var(--spacing-xs);
+  padding: calc(var(--spacing-sm) + var(--spacing-xxs)) var(--spacing-md);
   background: var(--fill-hover);
   min-inline-size: 0;
 }
@@ -1188,7 +1163,15 @@
 }
 
 .req-board-linked-item[data-clickable="true"]:hover {
-  background: color-mix(in srgb, var(--fill-hover) 72%, var(--colors-surface-hover, var(--colors-text)) 6%);
+  background: var(--fill-selected);
+}
+
+.req-board-linked-item[data-clickable="true"]:active {
+  background: var(--fill-control);
+}
+
+.req-board-linked-item[data-clickable="true"]:hover .req-board-locate-btn {
+  color: var(--colors-text);
 }
 
 .req-board-linked-row {
@@ -1202,7 +1185,7 @@
 .req-board-linked-main {
   display: flex;
   align-items: center;
-  gap: var(--spacing-xs);
+  gap: var(--spacing-sm);
   min-inline-size: 0;
   flex: 1 1 0;
 }
@@ -1253,11 +1236,11 @@
   }
 
   .req-board-header {
-    padding: var(--spacing-md) var(--req-board-pad-x) var(--spacing-xs);
+    padding: var(--spacing-md) var(--req-board-pad-x) var(--spacing-sm);
   }
 
   .req-board-body {
-    padding-block-start: var(--spacing-sm);
+    padding-block-start: var(--spacing-md);
     padding-inline: var(--req-board-pad-x);
   }
 
@@ -1297,7 +1280,7 @@
   }
 
   .req-board-header {
-    padding: var(--spacing-lg) var(--req-board-pad-x) var(--spacing-xs);
+    padding: var(--spacing-lg) var(--req-board-pad-x) var(--spacing-sm);
   }
 
   .req-board-body {

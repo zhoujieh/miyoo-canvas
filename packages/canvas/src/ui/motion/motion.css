@@ -810,8 +810,12 @@ dialog:is(.ui-dialog, .ui-drawer):not([open])::backdrop {
   transition: background var(--motion-fast-duration, 120ms) var(--ease-out, ease-out),
     color var(--motion-fast-duration, 120ms) var(--ease-out, ease-out);
 }
-.req-board-ref-row {
-  transition: background var(--motion-fast) var(--ease-out);
+.req-board-ref-row,
+.req-board-linked-item {
+  transition: background-color var(--motion-fast-duration, var(--motion-fast)) var(--ease-out);
+}
+.req-board-locate-btn {
+  transition: color var(--motion-fast-duration, var(--motion-fast)) var(--ease-out);
 }
 @keyframes ui-loading-overlay-spin {
   from { transform: rotate(0deg); }
