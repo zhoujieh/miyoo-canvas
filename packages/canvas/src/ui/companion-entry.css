@@ -190,9 +190,6 @@
   position: relative;
   inline-size: 100%;
 }
-.companion-capsule-frame[data-height-animating="true"] {
-  overflow: hidden;
-}
 .companion-capsule-inner {
   display: flex;
   flex-direction: column;
@@ -472,6 +469,7 @@ html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
   box-sizing: border-box;
   inline-size: 100%;
   min-block-size: 20px;
+  min-block-size: 1lh;
   max-block-size: 140px;
   margin: 0;
   padding: 0 var(--spacing-xxs);

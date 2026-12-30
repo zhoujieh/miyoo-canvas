@@ -312,7 +312,9 @@ export function CompanionEntrySurface(/** @type {any} */ {
   const pinContext = useMemo(() => (!isPinPopover || !isComposer || !focusPin) ? null : buildPinCapsuleContextModel(focusPin, { activeAgents, askUserQueue: askQueue, turnsByScene, sceneId, streamingByTurn }), [isPinPopover, isComposer, focusPin, activeAgents, askQueue, turnsByScene, sceneId, streamingByTurn]);
 
   const morphInnerRef = useRef(/** @type {HTMLDivElement | null} */ (null));
-  const measuredMorphHeight = useMeasuredMorphHeight(morphInnerRef, { enabled: isVisible && !reduced && !isCommentDraft, depsKey: `${isPinPopover ? state.focusPinId ?? '' : 'main'}:${stageName}:${ui.capsuleMultiline ? 'm' : 's'}` });
+  const isSteadyComposer = isComposer && (isPinPopover ? ui.pinMorphSettled : !ui.morphing);
+  const shouldMeasureMorphHeight = isVisible && !reduced && !isCommentDraft && !isSteadyComposer;
+  const measuredMorphHeight = useMeasuredMorphHeight(morphInnerRef, { enabled: shouldMeasureMorphHeight, depsKey: `${isPinPopover ? state.focusPinId ?? '' : 'main'}:${stageName}:${ui.capsuleMultiline ? 'm' : 's'}` });
   if (!canCollaborateAgent) return null;
 
   const targetRadius = COMPANION_PANEL_RADIUS;
@@ -355,7 +357,7 @@ export function CompanionEntrySurface(/** @type {any} */ {
       {isVisible && isPinPopover && pinMorph?.hoverBridge && renderHoverBridge(pinMorph.hoverBridge)}
       <AnimatePresence>
         {isVisible && isPinPopover && pinMorph && renderPinMorphSurface({
-          surfaceKey: `pin-popover-${state.focusPinId ?? 'active'}`, portalRef, innerRef: morphInnerRef, targetHeight: measuredMorphHeight, phase: state.phase, stageName,
+          surfaceKey: `pin-popover-${state.focusPinId ?? 'active'}`, portalRef, innerRef: morphInnerRef, targetHeight: shouldMeasureMorphHeight ? measuredMorphHeight : null, phase: state.phase, stageName,
           pinMorph, targetRadius, reduced, hasAsk: pendingAskCount > 0, multiline: isComposer && ui.capsuleMultiline,
           morphing: !ui.pinMorphSettled, avatarNode: renderPinMorphAvatar({ isPinPopover, focusPin, isParkedPinDraft, authorProfile }),
           ringNode: <MiyooStatusRing status={ringStatus} variant={ringVariant} reduced={reduced} data-testid="companion-pill-brand-ring" />,
@@ -381,7 +383,7 @@ export function CompanionEntrySurface(/** @type {any} */ {
                 onDragStart={canDragPill ? pillInteraction.dragHandlers.onDragStart : undefined} onDrag={canDragPill ? pillInteraction.dragHandlers.onDrag : undefined}
                 onDragEnd={canDragPill ? pillInteraction.dragHandlers.onDragEnd : undefined} onDragTransitionEnd={canDragPill ? pillInteraction.dragHandlers.onDragTransitionEnd : undefined}
                 style={{ transformOrigin: effectiveExpandDir === 'left' ? 'right center' : 'left center', ...(canDragPill ? { x: pillInteraction.dragX, y: pillInteraction.dragY } : null) }}
-                initial={false} animate={{ width: targetWidth, ...(measuredMorphHeight !== null ? { height: measuredMorphHeight } : null), borderRadius: targetRadius }}
+                initial={false} animate={{ width: targetWidth, height: shouldMeasureMorphHeight && measuredMorphHeight !== null ? measuredMorphHeight : 'auto', borderRadius: targetRadius }}
                 transition={morphTransition} onAnimationComplete={() => dispatchUi({ type: 'SET_FIELD', key: 'morphing', value: false })}
                 onPointerDown={isHoverPreviewDraft ? () => onLockFreeDraft?.() : undefined} onPointerDownCapture={markInternalPointerDown}
                 onPointerEnter={isPill ? undefined : handleSurfaceEnter} onPointerLeave={handleSurfaceLeave}

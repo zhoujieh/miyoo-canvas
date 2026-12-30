@@ -65,6 +65,34 @@ test('[业务] AnnotationInput：切多行变宽后同周期重测高度，后�
   currentText = '12345';
   const r5 = measureAnnotationTextarea(node, currentText, state, { multiline: true });
   assert.deepEqual(r5, { height: 28, multiline: false, changed: true });
+
+  // 6. 空文本与单行有字（含亚像素行高 20.0005px + padding 8px = 28.0005px）严格锁死 28px，0px 跳变
+  globalThis.getComputedStyle = () => ({
+    lineHeight: '20.0005px',
+    fontSize: '14px',
+    paddingTop: '4px',
+    paddingBottom: '4px',
+    borderTopWidth: '0px',
+    borderBottomWidth: '0px',
+  });
+  let emptyReads = 0;
+  const subpixelNode = {
+    clientWidth: 200,
+    scrollTop: 0,
+    style: { height: '', width: '', overflowY: '' },
+    get scrollHeight() {
+      emptyReads += 1;
+      return 29;
+    },
+  };
+  const subState = { lastMultiline: null, singleLineWidth: 0, lastWidth: 0 };
+  const emptyRes = measureAnnotationTextarea(subpixelNode, '', subState, { multiline: false });
+  assert.equal(emptyReads, 0, '空文本不得读取可能受 placeholder 折行影响的 scrollHeight');
+  assert.equal(emptyRes.height, 28, '空文本应严格取整锁定 28px');
+  assert.equal(emptyRes.multiline, false);
+  const oneCharRes = measureAnnotationTextarea(subpixelNode, '字', subState, { multiline: false });
+  assert.equal(oneCharRes.height, 28, '亚像素单行有字应严格锁定 28px，0px 跳变');
+  assert.equal(oneCharRes.multiline, false);
 });
 
 test('[业务] InlineCommentComposer：禁用内层 shape motion，避免与 ExpandingSurface 双层高度动画冲突（#206）', async () => {

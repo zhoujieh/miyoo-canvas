@@ -677,7 +677,8 @@ test('[业务] companion-entry（#130K）：368px 舒展胶囊、展开保留极
   assert.equal(capturedPopover.props.alignment, 'start');
   assert.equal(capturedPopover.props.popoverClassName, 'companion-agent-popover');
   assert.ok(capturedPopover.props.anchorRef, 'expected capsule anchorRef for portal positioning');
-  assert.deepEqual(capturedFrame?.props?.animate, { height: 'auto' }, '单行无上下文稳定态释放 height 锁定防 116px 空白洞');
+  assert.equal(capturedFrame?.type, 'div', 'companion-capsule-frame 简化为普通流式容器不再套娃高度补间');
+  assert.equal(capturedFrame?.props?.animate, undefined, 'companion-capsule-frame 不再挂载 animate 高度补间');
   assert.equal(capturedPopover.props.agents.length, 1);
   assert.equal(capturedPopover.props.onExpandSession, undefined);
 });

@@ -64,32 +64,46 @@ export function measureAnnotationTextarea(/** @type {any} */ node, /** @type {an
   if (!state.lastMultiline && !multilineProp && width > 0) {
     state.singleLineWidth = width;
   }
+  const singleLineHeight = Math.round(line + padding + border);
+  const maxHeight = Math.round(line * 8 + padding + border);
+  const text = String(value ?? '');
+  if (text.length === 0) {
+    const emptyStyleHeight = singleLineHeight + 'px';
+    if (node.style.height !== emptyStyleHeight) node.style.height = emptyStyleHeight;
+    if (node.style.overflowY !== 'hidden') node.style.overflowY = 'hidden';
+    const changed = state.lastMultiline !== false;
+    state.lastMultiline = false;
+    return { height: singleLineHeight, multiline: false, changed };
+  }
   node.style.height = '0px';
   const content = node.scrollHeight + border;
-  const singleLineHeight = line + padding + border;
-  const height = Math.max(singleLineHeight, Math.min(line * 8 + padding + border, content));
-  const text = String(value ?? '');
+  const hasNewline = text.includes('\n');
+  const isSingleLine = !hasNewline && content <= singleLineHeight + 2;
+  const height = isSingleLine
+    ? singleLineHeight
+    : Math.max(singleLineHeight, Math.min(maxHeight, content));
   let multiline = false;
-  if (text.length > 0) {
-    if (text.includes('\n')) {
-      multiline = true;
-    } else if (state.lastMultiline && state.singleLineWidth > 0) {
-      const prevWidth = node.style.width;
-      node.style.width = state.singleLineWidth + 'px';
-      node.style.height = '0px';
-      const narrowContent = node.scrollHeight + border;
-      node.style.width = prevWidth;
-      multiline = narrowContent > singleLineHeight + 2;
-    } else {
-      multiline = content > singleLineHeight + 2;
-    }
+  if (hasNewline) {
+    multiline = true;
+  } else if (state.lastMultiline && state.singleLineWidth > 0) {
+    const prevWidth = node.style.width;
+    node.style.width = state.singleLineWidth + 'px';
+    node.style.height = '0px';
+    const narrowContent = node.scrollHeight + border;
+    node.style.width = prevWidth;
+    multiline = narrowContent > singleLineHeight + 2;
+  } else {
+    multiline = content > singleLineHeight + 2;
   }
-  node.style.height = Math.ceil(height) + 'px';
-  node.style.overflowY = content > height + 1 ? 'auto' : 'hidden';
+  const roundedHeight = isSingleLine ? singleLineHeight : Math.ceil(height);
+  const nextStyleHeight = roundedHeight + 'px';
+  if (node.style.height !== nextStyleHeight) node.style.height = nextStyleHeight;
+  const nextOverflowY = content > height + 1 ? 'auto' : 'hidden';
+  if (node.style.overflowY !== nextOverflowY) node.style.overflowY = nextOverflowY;
   node.scrollTop = scroll;
   const changed = state.lastMultiline !== multiline;
   state.lastMultiline = multiline;
-  return { height: Math.ceil(height), multiline, changed };
+  return { height: roundedHeight, multiline, changed };
 }
 
 export function AnnotationInput(/** @type {any} */ { value, className, containerClassName, onMultilineChange, multiline: multilineProp, ...props }) {

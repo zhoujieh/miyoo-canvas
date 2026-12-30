@@ -95,9 +95,47 @@ export function shouldInitialComposerMultiline(/** @type {any} */ text, singleLi
 }
 
 /**
+ * 读取输入框当前字阶下的真实单行像素高度（含行高、上下内边距与上下边框）。
+ * 无样式或 SSR 测试环境下回退至 `fallback`（默认 `CAPSULE_SINGLE_LINE_HEIGHT = 20`）。
+ */
+export function resolveEffectiveSingleLineHeight(/** @type {any} */ el, fallback = CAPSULE_SINGLE_LINE_HEIGHT) {
+  const safeFallback = Number.isFinite(fallback) && fallback > 0 ? fallback : CAPSULE_SINGLE_LINE_HEIGHT;
+  try {
+    const readStyle = typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
+      ? window.getComputedStyle
+      : (typeof getComputedStyle === 'function' ? getComputedStyle : null);
+    if (el && readStyle) {
+      const style = readStyle(el);
+      if (style) {
+        const parsedFont = parseFloat(style.fontSize);
+        const fontSize = Number.isFinite(parsedFont) && parsedFont > 0 ? parsedFont : 0;
+        const rawLine = style.lineHeight;
+        const parsedLine = rawLine && rawLine !== 'normal' ? parseFloat(rawLine) : NaN;
+        const lineHeight = Number.isFinite(parsedLine) && parsedLine > 0
+          ? parsedLine
+          : (fontSize > 0 ? fontSize * 1.5 : 0);
+        if (lineHeight > 0) {
+          const padTop = parseFloat(style.paddingTop) || 0;
+          const padBottom = parseFloat(style.paddingBottom) || 0;
+          const borderTop = parseFloat(style.borderTopWidth) || 0;
+          const borderBottom = parseFloat(style.borderBottomWidth) || 0;
+          const total = Math.round(lineHeight + padTop + padBottom + borderTop + borderBottom);
+          if (Number.isFinite(total) && total > 0) return total;
+        }
+      }
+    }
+  } catch {
+    // 非浏览器/无样式测试环境回退至 fallback
+  }
+  return safeFallback;
+}
+
+/**
  * 统一测量输入框 textarea 高度：
- * - 空文本 `!text` 时直接锁定单行高度，绝不读取 `scrollHeight`（防止展开首帧误撑高）；
- * - 非空文本时按当前实际宽度重测 `scrollHeight`，并在 `[singleLineHeight, maxHeight]` 间自然撑高。
+ * - 先按真实计算行高解析 `effectiveSingle`，保证空文本与单行有字 0px 跳变；
+ * - 空文本 `!text` 时直接锁定 `effectiveSingle`，绝不读取 `scrollHeight`（防止展开首帧误撑高）；
+ * - 非空单行且 `scrollH <= effectiveSingle + 2`（吸收亚像素偏差）时严格锁定 `effectiveSingle`；
+ * - 多行文本在 `[effectiveSingle, maxHeight]` 间自然撑高。
  */
 export function measureComposerTextareaHeight(
   /** @type {any} */ el,
@@ -105,18 +143,27 @@ export function measureComposerTextareaHeight(
   /** @type {any} */ { singleLineHeight = CAPSULE_SINGLE_LINE_HEIGHT, maxHeight = CAPSULE_MAX_HEIGHT } = {},
 ) {
   if (!el) return { height: singleLineHeight, multiline: false };
+  const effectiveSingle = resolveEffectiveSingleLineHeight(el, singleLineHeight);
   const raw = typeof text === 'string' ? text : '';
   if (!raw) {
-    el.style.height = `${singleLineHeight}px`;
-    el.style.overflowY = 'hidden';
-    return { height: singleLineHeight, multiline: false };
+    const emptyStyleHeight = `${effectiveSingle}px`;
+    if (el.style.height !== emptyStyleHeight) el.style.height = emptyStyleHeight;
+    if (el.style.overflowY !== 'hidden') el.style.overflowY = 'hidden';
+    return { height: effectiveSingle, multiline: false };
   }
+  const prevScrollTop = el.scrollTop ?? 0;
   el.style.height = '0px';
   const scrollH = el.scrollHeight;
-  const nextHeight = Math.max(singleLineHeight, Math.min(maxHeight, scrollH));
-  el.style.height = `${nextHeight}px`;
-  el.style.overflowY = scrollH > maxHeight ? 'auto' : 'hidden';
-  const multiline = Boolean(raw.includes('\n') || scrollH > singleLineHeight + 6);
+  const hasNewline = raw.includes('\n');
+  const nextHeight = !hasNewline && scrollH <= effectiveSingle + 2
+    ? effectiveSingle
+    : Math.max(effectiveSingle, Math.min(maxHeight, scrollH));
+  const nextStyleHeight = `${nextHeight}px`;
+  if (el.style.height !== nextStyleHeight) el.style.height = nextStyleHeight;
+  const nextOverflowY = scrollH > maxHeight ? 'auto' : 'hidden';
+  if (el.style.overflowY !== nextOverflowY) el.style.overflowY = nextOverflowY;
+  if (prevScrollTop !== el.scrollTop) el.scrollTop = prevScrollTop;
+  const multiline = Boolean(hasNewline || scrollH > effectiveSingle + 6);
   return { height: nextHeight, multiline };
 }
 
@@ -164,10 +211,11 @@ export function useComposerMultiline(/** @type {any} */ {
   singleLineBudgetPx = 220,
   singleLineHeight = CAPSULE_SINGLE_LINE_HEIGHT,
   maxHeight = CAPSULE_MAX_HEIGHT,
+  alwaysMultiline = false,
   resetKey = '',
   onMultilineChange = null,
 } = {}) {
-  const [multiline, setMultiline] = useState(() => shouldInitialComposerMultiline(text, singleLineBudgetPx));
+  const [multiline, setMultiline] = useState(() => alwaysMultiline || shouldInitialComposerMultiline(text, singleLineBudgetPx));
   const singleLineWidthRef = useRef(singleLineBudgetPx);
   const multilineRef = useRef(multiline);
   multilineRef.current = multiline;
@@ -175,7 +223,7 @@ export function useComposerMultiline(/** @type {any} */ {
 
   if (prevResetKeyRef.current !== resetKey) {
     prevResetKeyRef.current = resetKey;
-    const initialMulti = shouldInitialComposerMultiline(text, singleLineBudgetPx);
+    const initialMulti = alwaysMultiline || shouldInitialComposerMultiline(text, singleLineBudgetPx);
     if (initialMulti !== multiline) {
       multilineRef.current = initialMulti;
       setMultiline(initialMulti);
@@ -185,6 +233,13 @@ export function useComposerMultiline(/** @type {any} */ {
   useIsomorphicLayoutEffect(() => {
     const el = inputRef?.current;
     if (!el) {
+      if (alwaysMultiline) {
+        if (!multilineRef.current) {
+          multilineRef.current = true;
+          setMultiline(true);
+        }
+        return undefined;
+      }
       const fallbackMulti = shouldInitialComposerMultiline(text, singleLineWidthRef.current);
       if (fallbackMulti !== multilineRef.current) {
         multilineRef.current = fallbackMulti;
@@ -195,12 +250,20 @@ export function useComposerMultiline(/** @type {any} */ {
     }
 
     const syncHeight = () => {
+      const effectiveSingle = resolveEffectiveSingleLineHeight(el, singleLineHeight);
+      if (alwaysMultiline) {
+        measureComposerTextareaHeight(el, text, {
+          singleLineHeight: effectiveSingle,
+          maxHeight,
+        });
+        return;
+      }
       const prevMulti = multilineRef.current;
       if (!prevMulti && el.clientWidth > 60) {
         singleLineWidthRef.current = Math.max(60, el.clientWidth - 4);
       }
       const { multiline: measuredMulti } = measureComposerTextareaHeight(el, text, {
-        singleLineHeight,
+        singleLineHeight: effectiveSingle,
         maxHeight,
       });
       const hasNewline = typeof text === 'string' && text.includes('\n');
@@ -220,6 +283,11 @@ export function useComposerMultiline(/** @type {any} */ {
         textWidth,
       });
       if (nextMulti !== prevMulti) {
+        // 单行窄宽切入多行全宽前，先保持单行高度避免窄宽 2 行中间帧触发外层 ResizeObserver 抖动
+        if (!prevMulti && nextMulti) {
+          el.style.height = `${effectiveSingle}px`;
+          el.style.overflowY = 'hidden';
+        }
         multilineRef.current = nextMulti;
         setMultiline(nextMulti);
         onMultilineChange?.(nextMulti);
@@ -237,9 +305,9 @@ export function useComposerMultiline(/** @type {any} */ {
     });
     observer.observe(el);
     return () => observer.disconnect();
-  }, [inputRef, text, multiline, singleLineBudgetPx, singleLineHeight, maxHeight, onMultilineChange]);
+  }, [inputRef, text, multiline, singleLineBudgetPx, singleLineHeight, maxHeight, alwaysMultiline, onMultilineChange]);
 
-  return multiline;
+  return alwaysMultiline ? true : multiline;
 }
 
 /**

@@ -275,6 +275,7 @@
   box-sizing: border-box;
   inline-size: 100%;
   min-block-size: 20px;
+  min-block-size: 1lh;
   max-block-size: 120px;
   margin: 0;
   padding: 0 var(--spacing-xxs);
