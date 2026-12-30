@@ -534,21 +534,21 @@ export function CompanionContextDrawer(/** @type {any} */ {
  * - 仅在启用且非 `reduced` 模式下观测 `ResizeObserver`，SSR 或未挂载时返回 `null` 回退 `'auto'`。
  */
 export function useMeasuredMorphHeight(/** @type {any} */ ref, /** @type {any} */ { enabled = true, depsKey = '' } = {}) {
-  const [measuredHeight, setMeasuredHeight] = useState(/** @type {any} */ (null));
-  const lastHeightRef = useRef(/** @type {any} */ (null));
+  const [measured, setMeasured] = useState(/** @type {{ depsKey: string, height: number | null }} */ ({ depsKey: '', height: null }));
+  const lastHeightRef = useRef(/** @type {{ depsKey: string, height: number | null }} */ ({ depsKey: '', height: null }));
 
   useIsomorphicLayoutEffect(() => {
     const el = ref?.current;
     if (!enabled || !el) {
-      lastHeightRef.current = null;
-      setMeasuredHeight(null);
+      lastHeightRef.current = { depsKey, height: null };
+      setMeasured({ depsKey, height: null });
       return undefined;
     }
     const syncHeight = () => {
       const next = Math.ceil(el.offsetHeight || el.getBoundingClientRect?.().height || 0);
-      if (next > 0 && next !== lastHeightRef.current) {
-        lastHeightRef.current = next;
-        setMeasuredHeight(next);
+      if (next > 0 && (lastHeightRef.current.depsKey !== depsKey || next !== lastHeightRef.current.height)) {
+        lastHeightRef.current = { depsKey, height: next };
+        setMeasured({ depsKey, height: next });
       }
     };
     syncHeight();
@@ -558,7 +558,7 @@ export function useMeasuredMorphHeight(/** @type {any} */ ref, /** @type {any} *
     return () => observer.disconnect();
   }, [enabled, depsKey]);
 
-  return measuredHeight;
+  return enabled && measured.depsKey === depsKey ? measured.height : null;
 }
 
 /**

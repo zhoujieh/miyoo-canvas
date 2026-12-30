@@ -784,6 +784,11 @@ test('[业务] #130Z 返修回归：FREE_CANVAS_PARKED 展开抑制、发送后�
     pointerDownHandler({ target: { closest: () => null } });
     assert.equal(dismissCalls.length, 1);
     assert.equal(dismissCalls[0].type, 'DISMISS');
+    assert.equal(dismissCalls[0].hideCompletely, true, '点击外部收起头像钉浮层应完全隐藏');
+    assert.equal(dismissCalls[0].forceHideAll, true, '点击外部收起头像钉浮层应强制透传 forceHideAll');
+    const dismissedState = reduceCompanionEntry(entryState, dismissCalls[0]);
+    assert.equal(dismissedState.phase, COMPANION_STATES.HIDDEN);
+    assert.equal(dismissedState.anchor, null);
   } finally {
     cleanupEffects();
     if (prevWin === undefined) delete globalThis.window; else globalThis.window = prevWin;
