@@ -100,6 +100,9 @@ test('PaneCompanionDock (#327): 有历史对话时默认折叠仅留标题行，
     isPublicReview: false,
     store,
   }));
+  assert.match(collapsedDockHtml, /class="pane-dock-shell"/);
+  assert.match(collapsedDockHtml, /data-testid="pane-companion-shell-@pane:component-library"/);
+  assert.doesNotMatch(collapsedDockHtml, /pane-dock-capsule-wrap ui-glass/, '内层输入框容器不应再挂载独立 ui-glass 重阴影');
   assert.match(collapsedDockHtml, /pane-companion-card-@pane:component-library/);
   assert.match(collapsedDockHtml, /pane-companion-toggle-@pane:component-library/);
   assert.match(collapsedDockHtml, /aria-expanded="false"/);
@@ -183,4 +186,80 @@ test('PaneCompanionDock (#327): 聚焦输入框仅关闭浮层，不再强制弹
   } finally {
     delete globalThis.__MIYOO_TEST_CAPSULE_SPY__;
   }
+});
+
+test('PaneCompanionDock (融合样式): 无历史态同样由 pane-dock-shell 包裹，且内层无重阴影', async () => {
+  const { PaneCompanionDock } = await loadBundledModule('src/agents/pane-companion-dock.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const threadKey = '@pane:requirement-board';
+  const store = makeStoreWithTurns(threadKey, []);
+  const html = renderToStaticMarkup(React.createElement(PaneCompanionDock, {
+    threadKey,
+    title: '需求助手',
+    canCollaborateAgent: true,
+    isPublicReview: false,
+    store,
+  }));
+  assert.match(html, /class="pane-dock-shell"/);
+  assert.match(html, /data-testid="pane-companion-shell-@pane:requirement-board"/);
+  assert.doesNotMatch(html, /pane-dock-capsule-wrap ui-glass/);
+});
+
+test('shouldAutoCollapsePaneDock: 仅在目标位于 Dock 与关联浮层之外时自动收起', async () => {
+  const { shouldAutoCollapsePaneDock } = await loadBundledModule('src/agents/pane-companion-dock.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const dockEl = {
+    contains: node => Boolean(node?.__insideDock),
+  };
+
+  assert.equal(shouldAutoCollapsePaneDock(null, dockEl), false);
+  assert.equal(shouldAutoCollapsePaneDock(undefined, dockEl), false);
+
+  // 在右侧面板正文内滚动/点击 → 自动收起
+  assert.equal(
+    shouldAutoCollapsePaneDock({ __insideDock: false, closest: () => null }, dockEl),
+    true,
+    '面板正文区域事件应触发自动收起',
+  );
+
+  // 在会话列表内部滚动、点击消息、或点击底部输入框 → 不收起
+  assert.equal(
+    shouldAutoCollapsePaneDock({ __insideDock: true, closest: () => null }, dockEl),
+    false,
+    'Dock 内部事件不应触发收起',
+  );
+
+  // 在斜杠菜单 / Agent 选择器 / 自定义浮层内操作 → 不收起
+  for (const selector of ['.slash-command-menu', '.agent-picker-popover', '[data-agent-picker-popover]', '[data-pane-dock-overlay]']) {
+    assert.equal(
+      shouldAutoCollapsePaneDock(
+        { __insideDock: false, closest: s => (s.includes(selector) ? {} : null) },
+        dockEl,
+      ),
+      false,
+      `${selector} 内事件不应触发收起`,
+    );
+  }
+
+  // 文本节点无 closest 时回退 parentElement
+  assert.equal(
+    shouldAutoCollapsePaneDock(
+      { __insideDock: false, parentElement: { closest: s => (s.includes('.slash-command-menu') ? {} : null) } },
+      dockEl,
+    ),
+    false,
+    '浮层内文本节点不应触发收起',
+  );
+  assert.equal(
+    shouldAutoCollapsePaneDock(
+      { __insideDock: false, parentElement: { closest: () => null } },
+      dockEl,
+    ),
+    true,
+    '正文内文本节点应触发收起',
+  );
 });
