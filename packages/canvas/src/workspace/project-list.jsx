@@ -137,7 +137,7 @@ function renderBoardColumnCards({ groupedProjects, colId, drag, reduced, handler
       Math.min(drag.target.index, nodes.length),
       0,
       <motion.div key="drag-ghost" layout="position" transition={layoutTransition} data-drag-ghost="true">
-        <SurfaceCard variant="muted" padding={0} height={drag.height} aria-hidden="true" />
+        <div style={{ height: drag.height }} aria-hidden="true" />
       </motion.div>,
     );
   }
@@ -196,7 +196,7 @@ export function ProjectListPage() {
   }, []);
 
   const handleMenuMove = useCallback((/** @type {string} */ slug, /** @type {string} */ toStage) => { void persistMove(slug, toStage, undefined); }, [persistMove]);
-  const cardDrag = useProjectKanbanDrag({ groupedProjects, projectsRef, onOpen: openProject, onPersistMove: persistMove });
+  const cardDrag = useProjectKanbanDrag({ groupedProjects, projectsRef, reduced, onOpen: openProject, onPersistMove: persistMove });
 
   if (statusMsg.fatal) {
     return <Center axis="both" minHeight="100dvh" padding={4}><StateView kind="project-list-failed" diagnostic={{ summary: statusMsg.fatal }} onReload={() => window.location.reload()} onBackToProjects={() => { window.location.href = '/'; }} /></Center>;
@@ -247,8 +247,9 @@ export function ProjectListPage() {
           <motion.div className="project-board-floating" style={{ width: activeCardDrag.width, x: cardDrag.dragX, y: cardDrag.dragY }}>
             <motion.div
               layoutId={reduced ? undefined : `project-card-${activeCardDrag.slug}`}
-              initial={reduced ? false : { scale: 1, rotate: 0 }}
-              animate={reduced ? { scale: 1 } : { scale: 1.02, rotate: 0.5 }}
+              initial={reduced ? false : { scale: 1 }}
+              animate={reduced ? { scale: 1 } : { scale: 1.02 }}
+              style={reduced ? undefined : { rotate: cardDrag.dragRotate }}
               transition={cardTransition}
             >
               <SurfaceCard variant="transparent" padding={3} elevation="low" className="project-board-card">

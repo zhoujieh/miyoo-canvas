@@ -313,6 +313,16 @@ test('resolveStableDropIndex 在卡片中点交界处应用滞回防抖', async 
   assert.equal(resolveStableDropIndex(300, [], null), 0);
 });
 
+test('computeDragTiltDeg 按水平速度计算动态倾角并限幅在 ±3.5deg', async () => {
+  const { computeDragTiltDeg } = await loadBundledModule('src/workspace/use-project-kanban-drag.jsx', { shimReactDom: true });
+  assert.equal(computeDragTiltDeg(0), 0);
+  assert.equal(computeDragTiltDeg(Number.NaN), 0);
+  assert.ok(computeDragTiltDeg(600) > 1);
+  assert.ok(computeDragTiltDeg(-600) < -1);
+  assert.ok(computeDragTiltDeg(100_000) <= 3.5);
+  assert.ok(computeDragTiltDeg(-100_000) >= -3.5);
+});
+
 test('[业务] #130Y：formatProjectPath 精简宿主目录前缀', () => {
   const sampleMacPath = ['', 'Users', 'alice', 'code', 'demo-shop'].join('/');
   const sampleLinuxPath = ['', 'home', 'dev', 'apps', 'mall'].join('/');
