@@ -34,6 +34,16 @@ export const OFFICIAL_PULSING_BORDER_DEFAULTS = Object.freeze({
   speed: 1,
 });
 
+export const BOARD_AURORA_GLOW_PRESET = Object.freeze({
+  thickness: 0.05,
+  bloom: 0.12,
+  intensity: 0.12,
+  smoke: 0.14,
+  smokeSize: 0.42,
+  pulse: 0.16,
+  opacity: 0.68,
+});
+
 let cachedWebGL2Support = /** @type {any} */ (null);
 
 export function supportsWebGL2() {
@@ -177,6 +187,12 @@ export function resolvePulsingBorderPreset(/** @type {any} */ {
   speed,
   scale,
   thickness,
+  softness,
+  intensity,
+  bloom,
+  pulse,
+  smoke,
+  smokeSize,
   roundness,
   aspectRatio,
   margin,
@@ -193,6 +209,12 @@ export function resolvePulsingBorderPreset(/** @type {any} */ {
     roundness: resolvedRoundness,
     aspectRatio: aspectRatio ?? OFFICIAL_PULSING_BORDER_DEFAULTS.aspectRatio,
     thickness: Number.isFinite(thickness) ? thickness : OFFICIAL_PULSING_BORDER_DEFAULTS.thickness,
+    softness: Number.isFinite(softness) ? softness : OFFICIAL_PULSING_BORDER_DEFAULTS.softness,
+    intensity: Number.isFinite(intensity) ? intensity : OFFICIAL_PULSING_BORDER_DEFAULTS.intensity,
+    bloom: Number.isFinite(bloom) ? bloom : OFFICIAL_PULSING_BORDER_DEFAULTS.bloom,
+    pulse: Number.isFinite(pulse) ? pulse : OFFICIAL_PULSING_BORDER_DEFAULTS.pulse,
+    smoke: Number.isFinite(smoke) ? smoke : OFFICIAL_PULSING_BORDER_DEFAULTS.smoke,
+    smokeSize: Number.isFinite(smokeSize) ? smokeSize : OFFICIAL_PULSING_BORDER_DEFAULTS.smokeSize,
     scale: Number.isFinite(scale) && scale > 0 ? scale : OFFICIAL_PULSING_BORDER_DEFAULTS.scale,
     margin: Number.isFinite(margin) ? margin : OFFICIAL_PULSING_BORDER_DEFAULTS.margin,
     speed: Number.isFinite(speed) ? speed : OFFICIAL_PULSING_BORDER_DEFAULTS.speed,
@@ -249,6 +271,12 @@ export const AgentAuroraGlow = memo(function AgentAuroraGlow(/** @type {any} */ 
   speed,
   scale,
   thickness,
+  softness,
+  intensity,
+  bloom,
+  pulse,
+  smoke,
+  smokeSize,
   roundness,
   aspectRatio,
   margin,
@@ -260,7 +288,8 @@ export const AgentAuroraGlow = memo(function AgentAuroraGlow(/** @type {any} */ 
   const reducedMotion = useReducedMotion();
   const [webglFailed, setWebglFailed] = useState(false);
   const webglSupported = useMemo(() => (forceFallback ? false : supportsWebGL2()), [forceFallback]);
-  const resolvedPriority = Number.isFinite(priority) ? priority : (variant === 'board' ? 1 : 2);
+  const isBoard = variant === 'board';
+  const resolvedPriority = Number.isFinite(priority) ? priority : (isBoard ? 1 : 2);
   const canRequestSlot = active && !reducedMotion && webglSupported && !webglFailed;
   const hasWebGLSlot = useWebGLGlowSlot(canRequestSlot, resolvedPriority);
   const handleShaderError = useCallback(() => setWebglFailed(true), []);
@@ -286,18 +315,29 @@ export const AgentAuroraGlow = memo(function AgentAuroraGlow(/** @type {any} */ 
       colors,
       speed,
       scale,
-      thickness,
+      thickness: Number.isFinite(thickness) ? thickness : (isBoard ? BOARD_AURORA_GLOW_PRESET.thickness : undefined),
+      softness,
+      intensity: Number.isFinite(intensity) ? intensity : (isBoard ? BOARD_AURORA_GLOW_PRESET.intensity : undefined),
+      bloom: Number.isFinite(bloom) ? bloom : (isBoard ? BOARD_AURORA_GLOW_PRESET.bloom : undefined),
+      pulse: Number.isFinite(pulse) ? pulse : (isBoard ? BOARD_AURORA_GLOW_PRESET.pulse : undefined),
+      smoke: Number.isFinite(smoke) ? smoke : (isBoard ? BOARD_AURORA_GLOW_PRESET.smoke : undefined),
+      smokeSize: Number.isFinite(smokeSize) ? smokeSize : (isBoard ? BOARD_AURORA_GLOW_PRESET.smokeSize : undefined),
       roundness,
       aspectRatio,
       margin,
     }),
-    [width, height, borderRadius, colors, speed, scale, thickness, roundness, aspectRatio, margin],
+    [width, height, borderRadius, colors, speed, scale, thickness, softness, intensity, bloom, pulse, smoke, smokeSize, roundness, aspectRatio, margin, isBoard],
   );
 
   if (!active) return null;
 
   const mergedClass = className ? `agent-aurora-glow ${className}` : 'agent-aurora-glow';
-  const mergedStyle = { '--aurora-scale': String(preset.scale), ...style };
+  const hasExplicitOpacity = style != null && Object.prototype.hasOwnProperty.call(style, 'opacity') && style.opacity !== undefined;
+  const mergedStyle = {
+    '--aurora-scale': String(preset.scale),
+    ...(isBoard && !hasExplicitOpacity ? { opacity: BOARD_AURORA_GLOW_PRESET.opacity } : null),
+    ...style,
+  };
 
   if (!hasWebGLSlot) {
     return (

@@ -22,6 +22,7 @@ const {
 
 const {
   AgentAuroraGlow,
+  BOARD_AURORA_GLOW_PRESET,
   DEFAULT_AURORA_COLORS,
   DEFAULT_RAINBOW_STOPS,
   OFFICIAL_PULSING_BORDER_DEFAULTS,
@@ -345,6 +346,81 @@ test('[业务] Issue #132 / #130S: PulsingBorder 品牌紫蓝系收敛、透明�
 
   const squareBoardPreset = resolvePulsingBorderPreset({ width: 1280, height: 800, borderRadius: 0 });
   assert.equal(squareBoardPreset.roundness, 0);
+});
+
+test('[业务] 画板四周 AI 光效预设调细调淡，支持自定义参数透传且不影响非 board 变体', () => {
+  assert.equal(Object.isFrozen(BOARD_AURORA_GLOW_PRESET), true);
+  assert.deepEqual(BOARD_AURORA_GLOW_PRESET, {
+    thickness: 0.05,
+    bloom: 0.12,
+    intensity: 0.12,
+    smoke: 0.14,
+    smokeSize: 0.42,
+    pulse: 0.16,
+    opacity: 0.68,
+  });
+
+  const customPreset = resolvePulsingBorderPreset({
+    thickness: 0.05,
+    softness: 0.6,
+    intensity: 0.12,
+    bloom: 0.12,
+    pulse: 0.16,
+    smoke: 0.14,
+    smokeSize: 0.42,
+  });
+  assert.equal(customPreset.thickness, 0.05);
+  assert.equal(customPreset.softness, 0.6);
+  assert.equal(customPreset.intensity, 0.12);
+  assert.equal(customPreset.bloom, 0.12);
+  assert.equal(customPreset.pulse, 0.16);
+  assert.equal(customPreset.smoke, 0.14);
+  assert.equal(customPreset.smokeSize, 0.42);
+
+  // 非有限数值回退默认值
+  const invalidPreset = resolvePulsingBorderPreset({
+    thickness: NaN,
+    bloom: undefined,
+    intensity: Infinity,
+    smoke: null,
+    pulse: NaN,
+    softness: undefined,
+  });
+  assert.equal(invalidPreset.thickness, OFFICIAL_PULSING_BORDER_DEFAULTS.thickness);
+  assert.equal(invalidPreset.bloom, OFFICIAL_PULSING_BORDER_DEFAULTS.bloom);
+  assert.equal(invalidPreset.intensity, OFFICIAL_PULSING_BORDER_DEFAULTS.intensity);
+  assert.equal(invalidPreset.smoke, OFFICIAL_PULSING_BORDER_DEFAULTS.smoke);
+  assert.equal(invalidPreset.pulse, OFFICIAL_PULSING_BORDER_DEFAULTS.pulse);
+  assert.equal(invalidPreset.softness, OFFICIAL_PULSING_BORDER_DEFAULTS.softness);
+
+  // variant="board" 自动应用柔和 opacity
+  const boardHtml = renderToStaticMarkup(React.createElement(AgentAuroraGlow, {
+    active: true,
+    variant: 'board',
+    width: 390,
+    height: 844,
+    borderRadius: 40,
+  }));
+  assert.match(boardHtml, /opacity:0\.68/);
+
+  // 显式传入 style.opacity 时以调用方为准
+  const boardOverrideHtml = renderToStaticMarkup(React.createElement(AgentAuroraGlow, {
+    active: true,
+    variant: 'board',
+    style: { opacity: 0.9 },
+  }));
+  assert.match(boardOverrideHtml, /opacity:0\.9/);
+  assert.doesNotMatch(boardOverrideHtml, /opacity:0\.68/);
+
+  // 非 board 变体不受 BOARD_AURORA_GLOW_PRESET opacity 影响
+  const toolbarHtml = renderToStaticMarkup(React.createElement(AgentAuroraGlow, {
+    active: true,
+    variant: 'toolbar',
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+  }));
+  assert.doesNotMatch(toolbarHtml, /opacity:0\.68/);
 });
 
 test('[业务] Issue #132: 精简为仅整板级光效（无元素互斥）', () => {
