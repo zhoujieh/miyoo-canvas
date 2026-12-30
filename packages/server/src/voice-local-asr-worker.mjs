@@ -8,6 +8,12 @@ import {
   assertNoSymlinkSegments,
   ensureSafeRuntimeDir,
 } from './voice-runtime-manager.mjs';
+import {
+  SIDECAR_KILL_GRACE_MS,
+  attachSidecarStderr,
+  terminateSidecarProcess,
+  trackSidecarProcess,
+} from './voice-sidecar-process.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -17,7 +23,6 @@ export const SILENCE_PEAK_THRESHOLD = 0.006;
 
 const NOISE_ONLY_RE = /^[\s.,;:!?。，、；：！？…—\-–·"'“”‘’()（）\[\]【】<>《》]*$/;
 const SPECIAL_TOKEN_ONLY_RE = /^(?:\s|<unk>|<sil>|\[blank\]|\[noise\]|\(silence\)|♪|🎵|\.)*$/i;
-const MAX_WORKER_STDERR_BYTES = 512;
 
 /** 计算单声道 Float32 PCM 片段能量。 @param {any} samples @param {{ rmsThreshold?: number, peakThreshold?: number }} [opts] */
 export function analyzePcmSilence(samples, {
@@ -165,14 +170,15 @@ function joinTranscriptSegments(segments) {
   return out;
 }
 
-/** @param {Buffer} buf */
-function sanitizeWorkerStderr(buf) { return buf.toString('utf8').replace(/\s+/g, ' ').trim(); }
-
-/** @param {number} port @param {() => boolean} isExited @param {number} timeoutMs @param {() => any} [getSpawnError] */
-function waitForPortReady(port, isExited, timeoutMs, getSpawnError = () => null) {
+/** @param {number} port @param {() => boolean} isExited @param {number} timeoutMs @param {{ getSpawnError?: () => any, isDisposed?: () => boolean }} [hooks] */
+function waitForPortReady(port, isExited, timeoutMs, { getSpawnError = () => null, isDisposed = () => false } = {}) {
   const deadline = Date.now() + timeoutMs;
   return new Promise((resolve, reject) => {
     const attempt = () => {
+      if (isDisposed()) {
+        reject(new VoiceRuntimeError(503, 'RUNTIME_DISPOSED', '本地语音运行时已销毁'));
+        return;
+      }
       const err = getSpawnError();
       if (err) {
         reject(new VoiceRuntimeError(503, 'ASR_WORKER_ERROR', `本地流式语音进程启动失败：${err.message || err.code || 'unknown'}`));
@@ -287,11 +293,20 @@ export async function createSherpaWsSession(wsUrl, {
   };
 }
 
-/** @param {string} versionDir @param {{ spawnImpl?: any, logger?: any }} [opts] */
-export function defaultStartSherpaWorker(versionDir, { spawnImpl = spawn, logger = console } = {}) {
+/** @param {string} versionDir @param {{ spawnImpl?: any, logger?: any, allocatePortImpl?: () => Promise<number>, readyTimeoutMs?: number, killGraceMs?: number, isDisposed?: () => boolean }} [opts] */
+export function defaultStartSherpaWorker(versionDir, {
+  spawnImpl = spawn,
+  logger = console,
+  allocatePortImpl = allocateFreePort,
+  readyTimeoutMs = 12_000,
+  killGraceMs = SIDECAR_KILL_GRACE_MS,
+  isDisposed = () => false,
+} = {}) {
   return (async () => {
     const paths = resolveSherpaPaths(versionDir);
-    const port = await allocateFreePort();
+    if (isDisposed()) throw new VoiceRuntimeError(503, 'RUNTIME_DISPOSED', '本地语音运行时已销毁');
+    const port = await allocatePortImpl();
+    if (isDisposed()) throw new VoiceRuntimeError(503, 'RUNTIME_DISPOSED', '本地语音运行时已销毁');
     const child = spawnImpl(paths.serverBin, [
       `--port=${port}`, '--num-io-threads=1', '--num-work-threads=2',
       `--tokens=${paths.tokens}`, `--encoder=${paths.encoder}`,
@@ -299,58 +314,29 @@ export function defaultStartSherpaWorker(versionDir, { spawnImpl = spawn, logger
       '--model-type=zipformer', '--max-batch-size=4', '--loop-interval-ms=10',
       '--log-file=/dev/null',
     ], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
-    let ready = false;
     let exited = false;
     /** @type {any} */ let spawnError = null;
-    /** @type {Buffer[]} */ let stderrChunks = [];
-    let stderrBytes = 0;
-
-    /** @param {any} chunk */
-    const onStderrData = chunk => {
-      if (ready || !chunk) return;
-      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-      if (buf.length === 0) return;
-      stderrChunks.push(buf);
-      stderrBytes += buf.length;
-      while (stderrBytes > MAX_WORKER_STDERR_BYTES && stderrChunks.length > 0) {
-        const overflow = stderrBytes - MAX_WORKER_STDERR_BYTES;
-        const first = stderrChunks[0];
-        if (first.length <= overflow) { stderrChunks.shift(); stderrBytes -= first.length; }
-        else { stderrChunks[0] = first.subarray(overflow); stderrBytes -= overflow; }
-      }
-    };
-    const detachStderr = () => {
-      stderrChunks = [];
-      stderrBytes = 0;
-      if (typeof child.stderr?.off === 'function') child.stderr.off('data', onStderrData);
-      else child.stderr?.removeListener?.('data', onStderrData);
-      child.stderr?.resume?.();
-    };
-    /** @param {string} reason */
-    const logStartupStderr = reason => {
-      if (stderrBytes === 0) return;
-      const snippet = sanitizeWorkerStderr(Buffer.concat(stderrChunks, stderrBytes));
-      stderrChunks = [];
-      stderrBytes = 0;
-      if (snippet) logger?.error?.(`[miyoo-voice-asr] 本地流式语音进程${reason} stderr: ${snippet}`);
-    };
-
-    child.stderr?.on?.('data', onStderrData);
-    child.stderr?.resume?.();
-    child.unref?.();
-    child.on?.('error', /** @param {any} err */ err => { exited = true; spawnError = err; });
-    child.once?.('exit', () => {
-      exited = true;
-      if (!ready) logStartupStderr('启动后异常退出');
+    const untrack = trackSidecarProcess(child);
+    const stderrCap = attachSidecarStderr(child, {
+      tag: 'miyoo-voice-asr',
+      prefix: '本地流式语音进程',
+      logger,
     });
 
+    child.unref?.();
+    child.on?.('error', /** @param {any} err */ err => { exited = true; spawnError = err; });
+    child.once?.('exit', () => { exited = true; untrack(); });
+
     try {
-      await waitForPortReady(port, () => exited, 12_000, () => spawnError);
-      ready = true;
-      detachStderr();
+      await waitForPortReady(port, () => exited, readyTimeoutMs, { getSpawnError: () => spawnError, isDisposed });
+      if (isDisposed()) throw new VoiceRuntimeError(503, 'RUNTIME_DISPOSED', '本地语音运行时已销毁');
+      stderrCap.markReady();
     } catch (err) {
-      logStartupStderr('启动失败');
-      detachStderr();
+      if (!isDisposed()) stderrCap.logFailure('启动失败');
+      stderrCap.markStopping();
+      stderrCap.detach();
+      await terminateSidecarProcess(child, { graceMs: killGraceMs, isExited: () => exited });
+      untrack();
       throw err;
     }
 
@@ -360,13 +346,10 @@ export function defaultStartSherpaWorker(versionDir, { spawnImpl = spawn, logger
       child,
       pid: child.pid ?? null,
       async stop() {
-        if (exited || child.killed) return;
-        child.kill('SIGTERM');
-        await new Promise(resolve => {
-          const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* 已退出忽略 */ } resolve(undefined); }, 2000);
-          timer.unref?.();
-          child.once('exit', () => { clearTimeout(timer); resolve(undefined); });
-        });
+        stderrCap.markStopping();
+        stderrCap.detach();
+        await terminateSidecarProcess(child, { graceMs: killGraceMs, isExited: () => exited });
+        untrack();
       },
       async openSession() { return createSherpaWsSession(`ws://127.0.0.1:${port}`); },
     };

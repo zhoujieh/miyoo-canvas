@@ -32,6 +32,11 @@ import {
   stripSingleShortSentencePeriod,
 } from './voice-polish-rules.mjs';
 import { defaultPinnedRequest, parseVoiceSummarizeResponse } from './voice-summarize.mjs';
+import {
+  SIDECAR_KILL_GRACE_MS,
+  terminateSidecarProcess,
+  trackSidecarProcess,
+} from './voice-sidecar-process.mjs';
 
 export {
   applyLcsContentGuardrail,
@@ -391,6 +396,69 @@ async function executePolishPipeline(deps, {
   });
 }
 
+/** @param {any} entry @param {{ graceMs: number, setTimer: typeof setTimeout, clearTimer: typeof clearTimeout }} opts */
+function terminatePolishEntry(entry, { graceMs, setTimer, clearTimer }) {
+  if (!entry) return Promise.resolve(false);
+  entry.stderrCap.markStopping();
+  entry.stderrCap.detach();
+  return terminateSidecarProcess(entry.proc, {
+    graceMs, isExited: () => entry.exited, setTimer, clearTimer,
+  }).finally(() => entry.untrack());
+}
+
+/** @param {Record<string, any>} ctx */
+async function launchAndProbePolishProcess(ctx) {
+  const { disk, allocatePort, spawnImpl, waitReadyImpl, isAborted, logger, setEntry, clearIfMatch, terminateEntry } = ctx;
+  const port = await allocatePort();
+  if (isAborted()) return null;
+  const proc = spawnImpl(disk.binaryPath, [
+    '-m', disk.modelPath, '--host', '127.0.0.1', '--port', String(port),
+    '-c', '2048', '-ngl', '99', '--threads', '4', '--no-webui',
+  ], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+  const entry = {
+    proc,
+    port,
+    exited: false,
+    untrack: trackSidecarProcess(proc),
+    stderrCap: attachLlamaStartupStderr(proc, { logger }),
+  };
+  setEntry(entry);
+  proc.unref?.();
+  const onProcDown = (/** @type {string} */ reason) => {
+    entry.exited = true;
+    entry.untrack();
+    if (reason) entry.stderrCap.logFailure(reason);
+    clearIfMatch(entry);
+  };
+  proc.once?.('exit', () => onProcDown(''));
+  proc.once?.('error', () => onProcDown('启动失败'));
+  if (isAborted()) {
+    clearIfMatch(entry);
+    await terminateEntry(entry);
+    return null;
+  }
+  let healthy = false;
+  try {
+    healthy = Boolean(await waitReadyImpl(port, {
+      timeoutMs: 15_000,
+      shouldAbort: () => entry.exited || isAborted() || !ctx.isCurrentEntry(entry),
+    }));
+  } catch (err) {
+    if (!isAborted()) entry.stderrCap.logFailure('健康检查异常');
+    clearIfMatch(entry);
+    await terminateEntry(entry);
+    throw err;
+  }
+  if (!healthy || isAborted() || entry.exited) {
+    if (!isAborted()) entry.stderrCap.logFailure('健康检查超时');
+    clearIfMatch(entry);
+    await terminateEntry(entry);
+    return null;
+  }
+  entry.stderrCap.markReady();
+  return entry;
+}
+
 /** @param {Record<string, any>} [opts] */
 export function createLocalPolishManager({
   miyooHomeDir, manifest = LOCAL_POLISH_MANIFEST, manifestVersion = LOCAL_POLISH_MANIFEST_VERSION, modelId = LOCAL_POLISH_MODEL_ID,
@@ -399,7 +467,8 @@ export function createLocalPolishManager({
   downloadRequestImpl = defaultPinnedHttpsStream, extractArchiveImpl = defaultExtractArchive, isAllowedHost = isAllowedPolishHost,
   allocatePort = defaultAllocatePort, spawnImpl = nodeSpawn, chatRequestImpl = defaultLoopbackChatRequest,
   remoteRequestImpl = defaultPinnedRequest, remoteTimeoutMs = undefined,
-  waitReadyImpl = waitForPolishHealth, setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now, logger = console,
+  waitReadyImpl = waitForPolishHealth, killGraceMs = SIDECAR_KILL_GRACE_MS,
+  setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now, logger = console,
 } = {}) {
   const totalBytes = manifest.reduce(/** @param {number} sum @param {any} item */ (sum, item) => sum + item.size, 0);
   const supported = platform === 'darwin' && arch === 'arm64';
@@ -409,7 +478,10 @@ export function createLocalPolishManager({
   /** @type {Promise<any> | null} */ let downloadPromise = null;
   /** @type {AbortController | null} */ let downloadAbort = null;
   /** @type {any} */ let childProc = null;
+  /** @type {any} */ let childEntry = null;
   let childPort = 0;
+  let stopEpoch = 0;
+  let disposed = false;
   /** @type {Promise<any> | null} */ let startPromise = null;
   /** @type {any} */ let idleTimer = null;
   let lastActivityAt = 0;
@@ -439,13 +511,14 @@ export function createLocalPolishManager({
   }
 
   const stopIdleTimer = () => { if (idleTimer !== null) { clearTimer(idleTimer); idleTimer = null; } };
+  const terminateEntry = (/** @type {any} */ entry) => terminatePolishEntry(entry, { graceMs: killGraceMs, setTimer, clearTimer });
   function shutdownProcess() {
-    stopIdleTimer();
-    const proc = childProc;
-    childProc = null;
-    childPort = 0;
+    stopEpoch += 1; stopIdleTimer();
+    const entry = childEntry, proc = childProc ?? entry?.proc ?? null;
+    childProc = null; childEntry = null; childPort = 0;
     if (!proc) return false;
-    try { proc.kill('SIGTERM'); } catch { /* 进程已退出时忽略 */ }
+    if (entry) void terminateEntry(entry);
+    else void terminateSidecarProcess(proc, { graceMs: killGraceMs, setTimer, clearTimer });
     return true;
   }
 
@@ -548,38 +621,29 @@ export function createLocalPolishManager({
   }
 
   async function ensureServerRunning() {
-    if (!supported) return null;
+    if (!supported || disposed) return null;
     if (childProc && childPort > 0) { touchIdleTimer(); return { port: childPort }; }
     if (startPromise) return startPromise;
     const disk = inspectDisk();
     if (!disk.allReady) return null;
+    const epochAtStart = stopEpoch;
+    const isAborted = () => disposed || stopEpoch !== epochAtStart;
     startPromise = (async () => {
       try {
-        const port = await allocatePort();
-        const proc = spawnImpl(disk.binaryPath, [
-          '-m', disk.modelPath, '--host', '127.0.0.1', '--port', String(port),
-          '-c', '2048', '-ngl', '99', '--threads', '4', '--no-webui',
-        ], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
-        let exited = false;
-        const stderrCap = attachLlamaStartupStderr(proc, { logger });
-        proc.unref?.();
-        proc.once?.('exit', () => {
-          exited = true;
-          stderrCap.logFailure('启动后异常退出');
-          if (childProc === proc) { childProc = null; childPort = 0; stopIdleTimer(); }
+        const entry = await launchAndProbePolishProcess({
+          disk, allocatePort, spawnImpl, waitReadyImpl, isAborted, logger, terminateEntry,
+          setEntry: (/** @type {any} */ next) => { childEntry = next; },
+          isCurrentEntry: (/** @type {any} */ target) => childEntry === target,
+          clearIfMatch: (/** @type {any} */ target) => {
+            if (childEntry === target) childEntry = null;
+            if (childProc === target.proc) { childProc = null; childPort = 0; stopIdleTimer(); }
+          },
         });
-        proc.once?.('error', () => {
-          exited = true;
-          stderrCap.logFailure('启动失败');
-          if (childProc === proc) { childProc = null; childPort = 0; stopIdleTimer(); }
-        });
-        childProc = proc;
-        childPort = port;
-        const healthy = await waitReadyImpl(port, { timeoutMs: 15_000, shouldAbort: () => exited || childProc !== proc });
-        if (!healthy) { stderrCap.logFailure('健康检查超时'); shutdownProcess(); return null; }
-        stderrCap.markReady();
+        if (!entry) return null;
+        childProc = entry.proc;
+        childPort = entry.port;
         touchIdleTimer();
-        return { port };
+        return { port: entry.port };
       } finally { startPromise = null; }
     })();
     return startPromise;
@@ -607,21 +671,21 @@ export function createLocalPolishManager({
   }, params);
 
   return {
-    getStatus,
-    startDownload,
-    ensureServerRunning,
-    shutdownProcess,
-    polish,
-    dispose: () => { downloadAbort?.abort(); shutdownProcess(); },
-    versionDir,
+    getStatus, startDownload, ensureServerRunning, shutdownProcess, polish, versionDir,
+    dispose: () => { disposed = true; downloadAbort?.abort(); shutdownProcess(); },
   };
 }
 
-const defaultPolishManager = createLocalPolishManager();
+/** @type {ReturnType<typeof createLocalPolishManager> | null} */
+let defaultPolishManager = null;
+function getDefaultPolishManager() {
+  defaultPolishManager ??= createLocalPolishManager();
+  return defaultPolishManager;
+}
 
 /** @param {any} request @param {any} response @param {Record<string, any>} [ctx] */
 export async function handleVoicePolishRequest(request, response, ctx = {}) {
-  const { origin = 'http://127.0.0.1:47631', verifyPageToken, isPublicReview = false, selfPort = null, subpath = null, manager = defaultPolishManager, logger = console } = ctx;
+  const { origin = 'http://127.0.0.1:47631', verifyPageToken, isPublicReview = false, selfPort = null, subpath = null, manager = getDefaultPolishManager(), logger = console } = ctx;
   /** @param {number} status @param {any} body @param {Record<string, any>} [extraHeaders] */
   const sendJson = (status, body, extraHeaders = {}) => {
     if (response.writableEnded || response.destroyed) return;

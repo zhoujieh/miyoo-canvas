@@ -92,8 +92,10 @@ test('ensureRuntimeDropped 遇损坏 manifest 会记录 [miyoo-plugin] 诊断且
   try {
     const pluginRoot = path.join(tmp, 'plugin');
     const mcpDist = path.join(pluginRoot, 'packages', 'mcp', 'dist');
-    await mkdir(mcpDist, { recursive: true });
+    await mkdir(path.join(mcpDist, 'schema'), { recursive: true });
     await writeFile(path.join(mcpDist, 'runtime-manifest.json'), '{not-json', 'utf8');
+    await writeFile(path.join(mcpDist, 'mcp-stdio.mjs'), 'export {};\n', 'utf8');
+    await writeFile(path.join(mcpDist, 'guide.md'), '# guide\n', 'utf8');
 
     await assert.rejects(() => ensureRuntimeDropped(pluginRoot, { force: true }));
     assert.ok(

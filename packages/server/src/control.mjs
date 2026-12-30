@@ -392,19 +392,41 @@ async function registerProjectOnRunningServer({ origin, port, miyooHomeDir, lock
   return regRes.json.project;
 }
 
-/** @param {{ projectDir: string, profileDir?: string | null, slug?: string, title?: string, port: number, serverScript?: string, canvasDist?: string, expectedVersion?: string, extraEnv?: Record<string, string | undefined>, trackRecent?: boolean, pluginRoot?: string }} options */
+/**
+ * 启动探活超时后，若实例锁文件未指向刚拉起的新子进程 PID，则终止该未持锁子进程防止后台孤儿残留
+ * @param {{ child: any, port: number, miyooHomeDir?: string, killGraceMs?: number }} params
+ */
+async function terminateUnlockedBootChild({ child, port, miyooHomeDir, killGraceMs = 1500 }) {
+  const pid = child?.pid;
+  const currentLock = await ignoreExpectedError(() => readServerLock(port, miyooHomeDir), ['ENOENT', 'ENOTDIR'], null);
+  if (Number.isSafeInteger(pid) && pid > 0 && currentLock?.pid === pid) return false;
+  const signalChild = (/** @type {NodeJS.Signals} */ sig) => {
+    if (!child || (child.exitCode !== null && child.exitCode !== undefined) || (child.signalCode !== null && child.signalCode !== undefined)) return;
+    if (process.platform !== 'win32' && Number.isSafeInteger(pid) && pid > 0) {
+      let sent = false;
+      disposeQuietly(() => { process.kill(-pid, sig); sent = true; });
+      if (sent) return;
+    }
+    if (typeof child.kill === 'function') disposeQuietly(() => child.kill(sig));
+    else if (Number.isSafeInteger(pid) && pid > 0) killQuietly(pid, sig);
+  };
+  signalChild('SIGTERM');
+  const forceTimer = setTimeout(() => {
+    const stillAlive = Number.isSafeInteger(pid) && pid > 0
+      ? pidAlive(pid)
+      : Boolean(child && (child.exitCode === null || child.exitCode === undefined) && (child.signalCode === null || child.signalCode === undefined));
+    if (stillAlive) signalChild('SIGKILL');
+  }, killGraceMs);
+  forceTimer.unref?.();
+  child?.once?.('exit', () => clearTimeout(forceTimer));
+  return true;
+}
+
+/** @param {{ projectDir: string, profileDir?: string | null, slug?: string, title?: string, port: number, serverScript?: string, canvasDist?: string, expectedVersion?: string, extraEnv?: Record<string, string | undefined>, trackRecent?: boolean, pluginRoot?: string, bootTimeoutMs?: number, bootKillGraceMs?: number, spawnImpl?: typeof spawn }} options */
 export async function ensureProjectServer({
-  projectDir,
-  profileDir,
-  slug,
-  title,
-  port,
-  serverScript,
-  canvasDist,
-  expectedVersion = RUNTIME_VERSION,
-  extraEnv = {},
-  trackRecent = true,
-  pluginRoot,
+  projectDir, profileDir, slug, title, port, serverScript, canvasDist,
+  expectedVersion = RUNTIME_VERSION, extraEnv = {}, trackRecent = true, pluginRoot,
+  bootTimeoutMs = 6000, bootKillGraceMs = 1500, spawnImpl = spawn,
 }) {
   const origin = canvasOriginFor(port);
   const miyooHomeDir = extraEnv.MIYOO_HOME ? path.resolve(extraEnv.MIYOO_HOME) : undefined;
@@ -430,22 +452,14 @@ export async function ensureProjectServer({
     if (project) {
       const { registryWarning } = await tryRecordRecent(project?.slug ?? matchedRecentSlug, project?.title ?? title);
       const updatedStatus = await fetchServerStatus(origin) ?? status;
-      return {
-        action: 'running',
-        status: updatedStatus,
-        origin,
-        project,
-        ...(registryWarning && { registryWarning }),
-      };
+      return { action: 'running', status: updatedStatus, origin, project, ...(registryWarning && { registryWarning }) };
     }
   }
 
   let hadRunningServer = Boolean(status);
   if (status || hasLockFile) {
     const stopped = await stopRunningServer({ origin, lock, port, miyooHomeDir });
-    if (!stopped) {
-      throw new Error(`端口 ${port} 上的旧画布服务未响应关闭请求`);
-    }
+    if (!stopped) throw new Error(`端口 ${port} 上的旧画布服务未响应关闭请求`);
   } else if (await stopLegacyProbeIfPresent(origin, miyooHomeDir)) {
     hadRunningServer = true;
   }
@@ -476,39 +490,29 @@ export async function ensureProjectServer({
   });
   let child;
   try {
-    child = spawn(node.cmd, args, { detached: true, stdio: ['ignore', 'ignore', stderrFd], env, ...(safeCwd ? { cwd: safeCwd } : {}) });
+    child = spawnImpl(node.cmd, args, { detached: true, stdio: ['ignore', 'ignore', stderrFd], env, ...(safeCwd ? { cwd: safeCwd } : {}) });
   } catch (error) {
     disposeQuietly(() => closeSync(stderrFd));
     disposeQuietly(() => ignoreExpectedError(() => unlinkSync(stderrLogPath), ['ENOENT', 'EBUSY', 'EPERM']));
     throw error;
   }
-  const onError = (/** @type {unknown} */ error) => {
-    spawnFailure = redactHeadersAndSecrets(formatErrorMessage(error));
-    notifyEarlyExit?.();
-  };
+  const onError = (/** @type {unknown} */ error) => { spawnFailure = redactHeadersAndSecrets(formatErrorMessage(error)); notifyEarlyExit?.(); };
   const onExit = (/** @type {number | null} */ code, /** @type {NodeJS.Signals | null} */ signal) => {
-    if (!spawnFailure) {
-      spawnFailure = `进程提前退出（code=${code ?? 'null'}, signal=${signal ?? 'none'}）`;
-    }
+    if (!spawnFailure) spawnFailure = `进程提前退出（code=${code ?? 'null'}, signal=${signal ?? 'none'}）`;
     notifyEarlyExit?.();
   };
   child.once?.('error', onError);
   child.once?.('exit', onExit);
-  child.unref();
+  child.unref?.();
 
   try {
-    const deadline = performance.now() + 6000;
+    const deadline = performance.now() + bootTimeoutMs;
     while (performance.now() < deadline) {
       if (spawnFailure) {
         const finalCheck = await fetchServerStatus(origin, { timeoutMs: 300 });
         if (finalCheck?.ok) {
           const { registryWarning } = await tryRecordRecent();
-          return {
-            action: hadRunningServer ? 'repointed' : 'started',
-            status: finalCheck,
-            origin,
-            ...(registryWarning && { registryWarning }),
-          };
+          return { action: hadRunningServer ? 'repointed' : 'started', status: finalCheck, origin, ...(registryWarning && { registryWarning }) };
         }
         const tail = readStderrTail();
         throw new Error(`启动画布服务失败：${origin}（${spawnFailure}${tail ? `，stderr: ${tail}` : ''}）`);
@@ -516,16 +520,12 @@ export async function ensureProjectServer({
       const next = await fetchServerStatus(origin);
       if (next?.ok) {
         const { registryWarning } = await tryRecordRecent();
-        return {
-          action: hadRunningServer ? 'repointed' : 'started',
-          status: next,
-          origin,
-          ...(registryWarning && { registryWarning }),
-        };
+        return { action: hadRunningServer ? 'repointed' : 'started', status: next, origin, ...(registryWarning && { registryWarning }) };
       }
       if (spawnFailure) continue;
       await Promise.race([delay(50, undefined, { ref: false }), earlyExitSignal]);
     }
+    await terminateUnlockedBootChild({ child, port, miyooHomeDir, killGraceMs: bootKillGraceMs });
     const tail = readStderrTail();
     throw new Error(`启动画布服务超时：${origin}${tail ? `（stderr: ${tail}）` : ''}`);
   } finally {

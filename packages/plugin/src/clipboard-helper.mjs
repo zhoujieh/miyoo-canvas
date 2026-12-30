@@ -6,21 +6,28 @@ import { formatErrorMessage } from '@miyoo/schema/errors';
  * @typedef {{ ok: true } | { ok: false, error: string }} ClipboardWriteResult
  */
 
+export const DEFAULT_CLIPBOARD_TIMEOUT_MS = 3000;
+
 /**
  * @param {string} cmd
  * @param {string[]} args
  * @param {string} text
- * @param {typeof spawn} [spawnImpl]
- * @param {NodeJS.ProcessEnv} [baseEnv]
+ * @param {{ spawnImpl?: typeof spawn, baseEnv?: NodeJS.ProcessEnv, timeoutMs?: number }} [opts]
  * @returns {Promise<ClipboardWriteResult>}
  */
-function pipeToCommand(cmd, args, text, spawnImpl = spawn, baseEnv = process.env) {
+function pipeToCommand(cmd, args, text, { spawnImpl = spawn, baseEnv = process.env, timeoutMs = DEFAULT_CLIPBOARD_TIMEOUT_MS } = {}) {
   return new Promise((resolve) => {
     let settled = false;
+    /** @type {ReturnType<typeof setTimeout> | null} */
+    let timer = null;
     /** @param {ClipboardWriteResult} result */
     const finish = (result) => {
       if (settled) return;
       settled = true;
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
       resolve(result);
     };
 
@@ -37,6 +44,15 @@ function pipeToCommand(cmd, args, text, spawnImpl = spawn, baseEnv = process.env
     } catch (error) {
       finish({ ok: false, error: formatErrorMessage(error) });
       return;
+    }
+
+    if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+      timer = setTimeout(() => {
+        timer = null;
+        try { child.kill?.('SIGKILL'); } catch { /* 忽略已退出子进程 */ }
+        finish({ ok: false, error: `${cmd} 执行超时（${timeoutMs}ms）` });
+      }, timeoutMs);
+      timer.unref?.();
     }
 
     let stderr = '';
@@ -91,7 +107,7 @@ function getClipboardCommands(platform) {
 
 /**
  * @param {unknown} text
- * @param {{ platform?: NodeJS.Platform | string, spawn?: typeof spawn, env?: NodeJS.ProcessEnv }} [deps]
+ * @param {{ platform?: NodeJS.Platform | string, spawn?: typeof spawn, env?: NodeJS.ProcessEnv, timeoutMs?: number }} [deps]
  * @returns {Promise<ClipboardWriteResult>}
  */
 export async function writeClipboardText(text, deps = {}) {
@@ -102,11 +118,12 @@ export async function writeClipboardText(text, deps = {}) {
   const platform = deps.platform ?? process.platform;
   const spawnImpl = deps.spawn ?? spawn;
   const baseEnv = deps.env ?? process.env;
+  const timeoutMs = deps.timeoutMs ?? DEFAULT_CLIPBOARD_TIMEOUT_MS;
   const commands = getClipboardCommands(platform);
 
   let lastError = '当前系统不支持剪贴板写入。';
   for (const [cmd, args] of commands) {
-    const res = await pipeToCommand(cmd, args, text, spawnImpl, baseEnv);
+    const res = await pipeToCommand(cmd, args, text, { spawnImpl, baseEnv, timeoutMs });
     if (res.ok) return { ok: true };
     if (res.error) lastError = res.error;
   }

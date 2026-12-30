@@ -96,5 +96,6 @@ export function createSnapshotExternalProxies(options = {}, isPublicReview = fal
   return {
     snapshotImages: createSnapshotImageProxy({ ...options.snapshotImageOptions, cache }),
     snapshotAssets: createSnapshotAssetProxy({ ...options.snapshotAssetOptions, cache }),
+    snapshotExternalCache: cache,
   };
 }

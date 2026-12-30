@@ -749,7 +749,7 @@ describe('voice-local-asr 静音拦截、闲置休眠、HTTP 鉴权与前端流�
     assert.ok(Buffer.byteLength(snippet, 'utf8') <= 512);
     assert.equal(crashedStderr.listenerCount('data'), 0);
 
-    // 2. 进程正常就绪：丢弃 stderr 监听且不再触发缓冲或报错
+    // 2. 进程正常就绪：保留 4KB 环形 stderr 缓冲监听，运行期普通噪音与主动停止均不误报且停止后卸载监听
     const readyLogs = [];
     let readyStderr = null;
     let readyServer = null;
@@ -777,9 +777,12 @@ describe('voice-local-asr 静音拦截、闲置休眠、HTTP 鉴权与前端流�
       readyServer?.close();
       await worker.stop();
     });
-    assert.equal(readyStderr.listenerCount('data'), 0);
+    assert.equal(readyStderr.listenerCount('data'), 1);
     assert.equal(readyLogs.length, 0);
     readyStderr.write('post-ready noise\n');
+    assert.equal(readyLogs.length, 0);
+    await worker.stop();
+    assert.equal(readyStderr.listenerCount('data'), 0);
     assert.equal(readyLogs.length, 0);
   });
 });

@@ -265,3 +265,102 @@ test('[Server] miniapp-runtime 单例复用、健康检查、profile 服务登�
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('[隔离] miniapp-runtime：ready 后移除启动 stdout 监听、支持空闲回收与项目卸载回收及 stopAll 等在途启动', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'miyoo-mp-reap-'));
+  try {
+    const projectDir = path.join(root, 'proj');
+    const miyooHomeDir = path.join(root, 'home');
+    await mkdir(path.join(projectDir, 'canvas'), { recursive: true });
+    await seedMiniappProject(projectDir, 'sub-mp');
+
+    const paths = resolveMiniappRuntimePaths({ miyooHomeDir });
+    let spawnedChild = null;
+    let clock = 1000;
+    const timers = [];
+    const mgr = createMiniappRuntimeManager({
+      miyooHomeDir,
+      idleTimeoutMs: 60_000,
+      stopGraceMs: 30,
+      now: () => clock,
+      setTimer: (fn, ms) => {
+        const entry = { fn, ms, cleared: false, unref() {} };
+        timers.push(entry);
+        return entry;
+      },
+      clearTimer: entry => { if (entry) entry.cleared = true; },
+      installImpl: async ({ paths: p }) => {
+        await mkdir(path.dirname(p.entryFile), { recursive: true });
+        await writeFile(p.entryFile, 'export class DevServer {}');
+      },
+      spawnImpl: () => {
+        const child = new EventEmitter();
+        child.pid = 0;
+        child.exitCode = null;
+        child.signalCode = null;
+        child.stdout = new PassThrough();
+        child.stderr = new PassThrough();
+        child.signals = [];
+        child.kill = sig => {
+          child.signals.push(sig);
+          child.signalCode = sig;
+          queueMicrotask(() => child.emit('exit', null, sig));
+        };
+        spawnedChild = child;
+        queueMicrotask(() => {
+          child.stdout.write(JSON.stringify({ type: 'ready', url: 'http://127.0.0.1:45123', port: 45123, pages: ['pages/chat/chat'] }) + '\n');
+        });
+        return child;
+      },
+    });
+
+    await mgr.start({ projectDir, miniappDir: 'sub-mp' });
+    assert.ok(spawnedChild);
+    // ready 后启动期 stdout data 解析监听已卸载，且流处于 flowing 态不阻塞管道
+    assert.equal(spawnedChild.stdout.listenerCount('data'), 0);
+    assert.equal(spawnedChild.stdout.readableFlowing, true);
+
+    // 空闲超时触发自动回收
+    clock += 60_001;
+    const idleTimer = timers.filter(item => !item.cleared && item.ms === 60_000).at(-1);
+    assert.ok(idleTimer);
+    idleTimer.fn();
+    await new Promise(resolve => setTimeout(resolve, 15));
+    assert.equal(mgr.listSessions().length, 0);
+    assert.ok(spawnedChild.signals.includes('SIGTERM'));
+
+    // 子目录小程序会话在项目卸载 stopForProject(projectDir)（不传 miniappDir）时同样精准回收
+    await mgr.start({ projectDir, miniappDir: 'sub-mp' });
+    assert.equal(mgr.listSessions().length, 1);
+    const unloaded = await mgr.stopForProject(projectDir);
+    assert.equal(unloaded.stopped, true);
+    assert.equal(mgr.listSessions().length, 0);
+
+    // stopAll 先等待在途 startingPromises 完成再统一停止，防止滞后插入孤儿会话
+    let releaseStart;
+    const startGate = new Promise(resolve => { releaseStart = resolve; });
+    let slowStopped = 0;
+    const raceMgr = createMiniappRuntimeManager({
+      miyooHomeDir,
+      createSessionImpl: async ({ inspected }) => {
+        await startGate;
+        return {
+          url: 'http://127.0.0.1:45124',
+          port: 45124,
+          pid: 10009,
+          pages: inspected.pages,
+          stop: async () => { slowStopped += 1; },
+        };
+      },
+    });
+    const pendingStart = raceMgr.start({ projectDir, miniappDir: 'sub-mp' });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    const pendingStopAll = raceMgr.stopAll();
+    releaseStart();
+    await Promise.all([pendingStart, pendingStopAll]);
+    assert.equal(slowStopped, 1);
+    assert.equal(raceMgr.listSessions().length, 0);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
