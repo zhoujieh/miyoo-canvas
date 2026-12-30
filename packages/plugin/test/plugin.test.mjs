@@ -477,9 +477,12 @@ test('panel.tsx 包含「安装插件」与「连接画布」双场景提示词�
     if (typeof cleanup === 'function') await cleanup();
   }
 
-  // 渲染完整面板树检查卡片化布局、无折叠、无冗余图标与升级文案无句末句号
+  // 渲染完整面板树检查无边框背景块、无折叠、无分割线、无冗余图标与升级文案无句末句号
   const panelSource = await readFile(panelEntry, 'utf8');
   assert.doesNotMatch(panelSource, /\bCollapsible\b/, 'panel.tsx 不应再引入或使用 Collapsible');
+  assert.doesNotMatch(panelSource, /\bSeparator\b/, 'panel.tsx 不应再引入或使用 Separator');
+  assert.doesNotMatch(panelSource, /title="升级完成"/, 'panel.tsx 不应展示升级完成提示横幅');
+  assert.doesNotMatch(panelSource, /variant="outline"/, 'panel.tsx 不应使用带框线的 outline 按钮');
   const updateHelperSource = await readFile(path.join(pkgRoot, 'src', 'update-helper.mjs'), 'utf8');
   assert.match(updateHelperSource, /message:\s*'插件已更新到最新版本'/);
   assert.doesNotMatch(updateHelperSource, /插件已更新到最新版本。/);
@@ -546,15 +549,19 @@ test('panel.tsx 包含「安装插件」与「连接画布」双场景提示词�
   };
   walk(statefulPanelMod.default());
 
-  assert.equal(nodes.filter(n => ['Input', 'Collapsible'].includes(n.type)).length, 0, 'panel.tsx 不应使用 Input 或 Collapsible 组件');
+  assert.equal(nodes.filter(n => ['Input', 'Collapsible', 'Separator'].includes(n.type)).length, 0, 'panel.tsx 不应使用 Input、Collapsible 或 Separator 组件');
   const tabs = nodes.filter(n => n.type === 'Tab');
   assert.equal(tabs.length, 3, '应保留 项目/环境/版本 3 个 Tab');
   for (const tab of tabs) assert.equal(tab.props.icon, undefined, `Tab ${tab.props.value} 不应带 icon`);
-  const cardBoxes = nodes.filter(n => n.type === 'Box' && n.props.background === 'card');
-  assert.ok(cardBoxes.length >= 4, '应渲染多张卡片容器');
-  for (const box of cardBoxes) assert.equal(box.props.border, true, '所有 background="card" 的 Box 必须带 border');
+  const allBoxes = nodes.filter(n => n.type === 'Box');
+  assert.ok(allBoxes.length >= 4, '应渲染多张背景卡片容器');
+  for (const box of allBoxes) assert.equal(box.props.border, undefined, '所有 Box 都不应带 border 边框');
+  const outlineButtons = nodes.filter(n => n.type === 'Button' && n.props.variant === 'outline');
+  assert.equal(outlineButtons.length, 0, 'panel.tsx 不应渲染 variant="outline" 按钮');
+  const successCallouts = nodes.filter(n => n.type === 'Callout' && n.props.title === '升级完成');
+  assert.equal(successCallouts.length, 0, 'panel.tsx 不应渲染「升级完成」Callout');
   const listItems = nodes.filter(n => n.type === 'ListItem');
-  assert.ok(listItems.length >= 2, '应渲染打开画布与最近项目 ListItem');
+  assert.equal(listItems.length, 3, '应渲染 2 个打开画布入口 + 1 个去重后的其他项目 ListItem');
   for (const item of listItems) {
     assert.equal(item.props.icon, undefined, 'ListItem 不应带冗余 icon');
     assert.equal(item.props.title, undefined, 'ListItem 不应使用 title prop，避免 children 箭头换行到左下角');
@@ -562,9 +569,14 @@ test('panel.tsx 包含「安装插件」与「连接画布」双场景提示词�
     const row = item.props.children;
     assert.equal(row?.type, 'Row', 'ListItem 内部应使用 Row 左右排布');
     assert.equal(row?.props?.justify, 'between', 'ListItem 内部 Row 应 justify="between"');
-    const right = Array.isArray(row?.props?.children) ? row.props.children.at(-1) : null;
-    assert.ok(['›', '↗'].includes(right?.props?.children), `ListItem 右侧应含跳转箭头，实际为 ${right?.props?.children}`);
+    const rowChildren = Array.isArray(row?.props?.children) ? row.props.children : [];
+    assert.equal(rowChildren.length, 2, 'ListItem 内部 Row 应为单行文本 + 右侧箭头');
+    assert.equal(rowChildren[0]?.type, 'Text', 'ListItem 左侧应为单行 Text（无副标题 Stack）');
+    assert.ok(['›', '↗'].includes(rowChildren[1]?.props?.children), `ListItem 右侧应含跳转箭头，实际为 ${rowChildren[1]?.props?.children}`);
   }
+  const otherProjectList = nodes.find(n => n.type === 'List' && n.props.label === '其他项目列表');
+  assert.ok(otherProjectList, 'server.ok 且有 activeSlug 时下方列表应命名为「其他项目列表」');
+  assert.equal(listItems[2]?.props?.children?.props?.children?.[0]?.props?.children, '运营后台原型', '其他项目列表应过滤掉当前项目 demo-shop');
   assert.match(panelSource, /\.replace\(\/。\+\$\/, ''\)/, 'panel.tsx 应对历史缓存 receipt.message 清洗句末句号');
   assert.match(panelSource, /<SectionCard\s+title="当前项目"/, '当前项目卡片标题应固定为「当前项目」');
 });

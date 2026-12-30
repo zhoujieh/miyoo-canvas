@@ -1,6 +1,6 @@
 import {
   atom, Badge, Box, Button, Callout, CodeView, Grid, Heading, IconButton,
-  Image, KeyValue, List, ListItem, Markdown, plugin, read, Row, Separator, set, Spinner, Stack, Tab,
+  Image, KeyValue, List, ListItem, Markdown, plugin, read, Row, set, Spinner, Stack, Tab,
   Tabs, Text, type PanelContext,
 } from 'orca';
 
@@ -201,7 +201,7 @@ function SectionCard({
   children: any;
 }) {
   return (
-    <Box padding="sm" radius="md" background="card" border>
+    <Box padding="sm" radius="md" background="muted">
       <Stack gap="xs">
         {(title || right) && (
           <Row justify="between" align="center" gap="xs">
@@ -315,9 +315,11 @@ export default function MiyooStatusPanel() {
     ? `${server.origin.replace(/\/+$/, '')}/${activeSlug}/`
     : `${server.origin.replace(/\/+$/, '')}/`;
   const activeProjectTitle = server.projectName || projects[0]?.title || null;
-  const statusSubtitle = server.ok
-    ? `运行中 · ${activeProjectTitle || '本地服务正常'}`
-    : '按需启动 · 点击打开自动拉起';
+  const showOtherProjectsOnly = Boolean(server.ok && activeSlug);
+  const listedProjects = showOtherProjectsOnly
+    ? projects.filter((proj) => proj.slug !== activeSlug)
+    : projects;
+  const projectsCardTitle = showOtherProjectsOnly ? '其他项目' : '最近项目';
 
   const services = Array.isArray(server.services) ? server.services : [];
   const diagnostics = server.diagnostics ?? { count: 0, summary: null, items: [] };
@@ -368,140 +370,129 @@ export default function MiyooStatusPanel() {
 
   return (
     <Stack gap="sm">
-      <Box padding="sm" radius="md" background="card" border>
-        <Stack gap="sm">
-          <Row justify="between" align="start" gap="xs">
-            <Row gap="xs" align="center">
-              <Image src="assets/icon-512.png" alt="MiYoo" size="xs" fit="contain" rounded />
-              <Stack gap="none">
-                <Row gap="xs" align="center">
-                  <Heading level={2}>MiYoo Canvas</Heading>
-                  <Badge tone="neutral">{`v${state.currentVersion}`}</Badge>
-                </Row>
-                <Text size="xs" muted truncate>{statusSubtitle}</Text>
-              </Stack>
-            </Row>
-            <Row gap="xs" align="center">
-              <IconButton
-                icon="refresh" label="刷新状态" tooltip="刷新本地画布状态" variant="ghost" size="xs"
-                disabled={busy} onPress={() => void runAction(async () => { await refreshState(); })}
-              />
-              <IconButton
-                icon="zap" label="平滑重启服务" tooltip="平滑重启 47631 本地画布服务" variant="ghost" size="xs"
-                disabled={busy} onPress={() => void runAction(handleRestartServer)}
-              />
-            </Row>
+      <Row justify="between" align="center" gap="sm">
+        <Row gap="sm" align="center">
+          <Image src="assets/icon-512.png" alt="MiYoo" size="xs" fit="contain" rounded />
+          <Stack gap="none">
+            <Heading level={2}>MiYoo Canvas</Heading>
+            <Text size="xs" muted>{`v${state.currentVersion}`}</Text>
+          </Stack>
+        </Row>
+        <Row gap="xs" align="center">
+          <IconButton
+            icon="refresh" label="刷新状态" tooltip="刷新本地画布状态" variant="ghost" size="xs"
+            disabled={busy} onPress={() => void runAction(async () => { await refreshState(); })}
+          />
+          <IconButton
+            icon="zap" label="平滑重启服务" tooltip="平滑重启 47631 本地画布服务" variant="ghost" size="xs"
+            disabled={busy} onPress={() => void runAction(handleRestartServer)}
+          />
+        </Row>
+      </Row>
+
+      {hasUpdate && !isUpdating && (
+        <Callout tone="warning" title={`发现新版本 v${remote.latestVersion}`} icon="download">
+          <Row justify="between" align="center" gap="xs" wrap>
+            <Text size="xs" muted>{state.isDev ? '开发态插件请在源码工作区更新' : '升级后自动重载侧边栏'}</Text>
+            {!state.isDev && (
+              <Button tone="accent" size="xs" disabled={busy || state.updating} onPress={handleRunUpdate}>
+                立即升级
+              </Button>
+            )}
           </Row>
+        </Callout>
+      )}
 
-          {hasUpdate && !isUpdating && (
-            <Callout tone="warning" title={`发现新版本 v${remote.latestVersion}`} icon="download">
-              <Row justify="between" align="center" gap="xs" wrap>
-                <Text size="xs" muted>{state.isDev ? '开发态插件请在源码工作区更新' : '升级后自动重载侧边栏'}</Text>
-                {!state.isDev && (
-                  <Button tone="accent" size="xs" disabled={busy || state.updating} onPress={handleRunUpdate}>
-                    立即升级
-                  </Button>
-                )}
-              </Row>
-            </Callout>
-          )}
+      {isUpdating && (
+        <Callout tone="accent" title="正在升级插件" icon="download">
+          <Row gap="xs" align="center">
+            <Spinner label="升级中" />
+            <Text size="xs">完成后自动同步状态</Text>
+          </Row>
+        </Callout>
+      )}
 
-          {isUpdating && (
-            <Callout tone="accent" title="正在升级插件" icon="download">
-              <Row gap="xs" align="center">
-                <Spinner label="升级中" />
-                <Text size="xs">完成后自动同步状态</Text>
-              </Row>
-            </Callout>
-          )}
+      {receipt?.status === 'approval_required' && (
+        <Callout tone="warning" title="需要授权确认" icon="warning">
+          <Stack gap="xs">
+            <Text size="xs">{(receipt.message || '新版本需要批准权限后才能完成升级').replace(/。+$/, '')}</Text>
+            <CodeView
+              code={receipt.approval?.command || `orca plugin update ${state.pluginKey} --approve <fingerprint>`}
+              language="bash" label="批准命令" wrap
+            />
+          </Stack>
+        </Callout>
+      )}
 
-          {receipt?.status === 'approval_required' && (
-            <Callout tone="warning" title="需要授权确认" icon="warning">
-              <Stack gap="xs">
-                <Text size="xs">{(receipt.message || '新版本需要批准权限后才能完成升级').replace(/。+$/, '')}</Text>
-                <CodeView
-                  code={receipt.approval?.command || `orca plugin update ${state.pluginKey} --approve <fingerprint>`}
-                  language="bash" label="批准命令" wrap
-                />
-              </Stack>
-            </Callout>
-          )}
+      {(receipt?.status === 'failed' || receipt?.status === 'dev_plugin') && (
+        <Callout tone="warning" title={receipt.status === 'dev_plugin' ? '开发态插件' : '升级未完成'} icon="warning">
+          <Stack gap="xs">
+            <Text size="xs">
+              {(receipt.message || (receipt.status === 'dev_plugin' ? '开发态插件请在源码工作区构建更新' : '请稍后重试')).replace(/。+$/, '')}
+            </Text>
+            {receipt.status === 'failed' && !state.isDev && hasUpdate && (
+              <Button variant="ghost" size="xs" disabled={busy} onPress={handleRunUpdate}>重试升级</Button>
+            )}
+          </Stack>
+        </Callout>
+      )}
 
-          {receipt?.status === 'succeeded' && (
-            <Callout tone="success" title="升级完成" icon="check">
-              <Text size="xs">{(receipt.message || '插件已更新到最新版本').replace(/。+$/, '')}</Text>
-            </Callout>
-          )}
+      {actionError && (
+        <Callout tone="danger" title="操作未完成" icon="error">
+          <Row justify="between" align="center" gap="xs" wrap>
+            <Text size="xs">{actionError}</Text>
+            <Button variant="ghost" size="xs" disabled={busy} onPress={() => void runAction(async () => { await refreshState(); })}>
+              重试
+            </Button>
+          </Row>
+        </Callout>
+      )}
 
-          {(receipt?.status === 'failed' || receipt?.status === 'dev_plugin') && (
-            <Callout tone="warning" title={receipt.status === 'dev_plugin' ? '开发态插件' : '升级未完成'} icon="warning">
-              <Stack gap="xs">
-                <Text size="xs">
-                  {(receipt.message || (receipt.status === 'dev_plugin' ? '开发态插件请在源码工作区构建更新' : '请稍后重试')).replace(/。+$/, '')}
-                </Text>
-                {receipt.status === 'failed' && !state.isDev && hasUpdate && (
-                  <Button variant="ghost" size="xs" disabled={busy} onPress={handleRunUpdate}>重试升级</Button>
-                )}
-              </Stack>
-            </Callout>
-          )}
-
-          {actionError && (
-            <Callout tone="danger" title="操作未完成" icon="error">
-              <Row justify="between" align="center" gap="xs" wrap>
-                <Text size="xs">{actionError}</Text>
-                <Button variant="ghost" size="xs" disabled={busy} onPress={() => void runAction(async () => { await refreshState(); })}>
-                  重试
-                </Button>
-              </Row>
-            </Callout>
-          )}
-
-          <List label="打开画布">
-            <ListItem
-              disabled={busy}
-              onPress={() => void runAction(async () => { await handleOpenCanvas('miyoo.openOrcaTab'); })}
-            >
-              <Row justify="between" align="center" gap="xs">
-                <Text size="sm" weight="medium">在 Orca 中打开画布</Text>
-                <Text size="sm" muted>›</Text>
-              </Row>
-            </ListItem>
-            <ListItem
-              disabled={busy}
-              onPress={() => void runAction(async () => { await handleOpenCanvas('miyoo.openSystem'); })}
-            >
-              <Row justify="between" align="center" gap="xs">
-                <Text size="sm" weight="medium">在浏览器中打开</Text>
-                <Text size="sm" muted>↗</Text>
-              </Row>
-            </ListItem>
-          </List>
-
-          {server.ok && (
-            <Grid columns={3} gap="xs">
-              <Box padding="xs" radius="md" background="muted" border align="center" gap="none">
-                <Text size="md" weight="semibold">{boardMetric}</Text>
-                <Text size="xs" muted>当前画板</Text>
-              </Box>
-              <Box padding="xs" radius="md" background="muted" border align="center" gap="none">
-                <Text size="md" weight="semibold" tone={(server.pendingChangesCount ?? 0) > 0 ? 'accent' : 'neutral'}>
-                  {changesMetric}
-                </Text>
-                <Text size="xs" muted>待处理修改</Text>
-              </Box>
-              <Box padding="xs" radius="md" background="muted" border align="center" gap="none">
-                {envReport ? (
-                  <Text size="md" weight="semibold">{surfacesMetric}</Text>
-                ) : (
-                  <Button variant="ghost" size="xs" tone="accent" onPress={() => set(activeTabAtom, 'env')}>待体检</Button>
-                )}
-                <Text size="xs" muted>多端就绪</Text>
-              </Box>
-            </Grid>
-          )}
-        </Stack>
+      <Box padding="xs" radius="md" background="muted">
+        <List label="打开画布">
+          <ListItem
+            disabled={busy}
+            onPress={() => void runAction(async () => { await handleOpenCanvas('miyoo.openOrcaTab'); })}
+          >
+            <Row justify="between" align="center" gap="xs">
+              <Text size="sm" weight="medium">在 Orca 中打开画布</Text>
+              <Text size="sm" muted>›</Text>
+            </Row>
+          </ListItem>
+          <ListItem
+            disabled={busy}
+            onPress={() => void runAction(async () => { await handleOpenCanvas('miyoo.openSystem'); })}
+          >
+            <Row justify="between" align="center" gap="xs">
+              <Text size="sm" weight="medium">在浏览器中打开</Text>
+              <Text size="sm" muted>↗</Text>
+            </Row>
+          </ListItem>
+        </List>
       </Box>
+
+      {server.ok && (
+        <Grid columns={3} gap="xs">
+          <Box padding="xs" radius="md" background="muted" align="center" gap="none">
+            <Text size="md" weight="semibold">{boardMetric}</Text>
+            <Text size="xs" muted>当前画板</Text>
+          </Box>
+          <Box padding="xs" radius="md" background="muted" align="center" gap="none">
+            <Text size="md" weight="semibold" tone={(server.pendingChangesCount ?? 0) > 0 ? 'accent' : 'neutral'}>
+              {changesMetric}
+            </Text>
+            <Text size="xs" muted>待处理修改</Text>
+          </Box>
+          <Box padding="xs" radius="md" background="muted" align="center" gap="none">
+            {envReport ? (
+              <Text size="md" weight="semibold">{surfacesMetric}</Text>
+            ) : (
+              <Button variant="ghost" size="xs" tone="accent" onPress={() => set(activeTabAtom, 'env')}>待体检</Button>
+            )}
+            <Text size="xs" muted>多端就绪</Text>
+          </Box>
+        </Grid>
+      )}
 
       <Tabs
         label="插件视图切换"
@@ -522,7 +513,6 @@ export default function MiyooStatusPanel() {
                   </Stack>
                   {services.length > 0 && (
                     <Stack gap="xs">
-                      <Separator />
                       <Text size="xs" weight="semibold" muted>挂载服务</Text>
                       {services.map((svc) => (
                         <Row key={svc.id} justify="between" align="center" gap="xs">
@@ -536,13 +526,13 @@ export default function MiyooStatusPanel() {
                   )}
                   <Row gap="xs" align="center" wrap>
                     <Button
-                      variant="outline" tone={copiedPrompt === 'url' ? 'success' : 'neutral'} size="xs"
+                      variant="ghost" tone={copiedPrompt === 'url' ? 'success' : 'neutral'} size="xs"
                       onPress={() => void handleCopyPrompt('url', activeProjectUrl)}
                     >
                       {copiedPrompt === 'url' ? '已复制' : '复制地址'}
                     </Button>
                     <Button
-                      variant="outline" tone={copiedPrompt === 'connect' ? 'success' : 'neutral'} size="xs"
+                      variant="ghost" tone={copiedPrompt === 'connect' ? 'success' : 'neutral'} size="xs"
                       onPress={() => void handleCopyPrompt('connect', CONNECT_AI_PROMPT)}
                     >
                       {copiedPrompt === 'connect' ? '已复制' : '复制连接词'}
@@ -556,7 +546,7 @@ export default function MiyooStatusPanel() {
                   <Text size="xs" muted>点击上方「在 Orca 中打开画布」会自动拉起服务，也可复制下方指令交给 Agent 接入</Text>
                   <Row gap="xs" align="center" wrap>
                     <Button
-                      variant="outline" tone={copiedPrompt === 'connect' ? 'success' : 'neutral'} size="xs"
+                      variant="ghost" tone={copiedPrompt === 'connect' ? 'success' : 'neutral'} size="xs"
                       onPress={() => void handleCopyPrompt('connect', CONNECT_AI_PROMPT)}
                     >
                       {copiedPrompt === 'connect' ? '已复制' : '复制连接画布指令'}
@@ -572,32 +562,25 @@ export default function MiyooStatusPanel() {
               </SectionCard>
             )}
 
-            {projects.length > 0 && (
+            {listedProjects.length > 0 && (
               <SectionCard
-                title="最近画布项目"
-                right={<Badge tone="neutral">{`${projects.length} 个`}</Badge>}
+                title={projectsCardTitle}
+                right={<Badge tone="neutral">{`${listedProjects.length} 个`}</Badge>}
               >
-                <List label="最近画布项目列表">
-                  {projects.map((proj, idx) => {
-                    const slugText = proj.slug ? `/${proj.slug}/` : (proj.url || '/');
-                    const boardText = typeof proj.boardCount === 'number' ? ` · ${proj.boardCount} 张画板` : '';
-                    return (
-                      <ListItem
-                        key={proj.slug || proj.projectDir || String(idx)}
-                        current={Boolean(activeSlug && proj.slug === activeSlug)}
-                        disabled={busy}
-                        onPress={() => void runAction(async () => { await handleOpenProject(proj, 'orca'); })}
-                      >
-                        <Row justify="between" align="center" gap="xs">
-                          <Stack gap="none">
-                            <Text size="sm" weight="medium" truncate>{proj.title || proj.slug || '未命名项目'}</Text>
-                            <Text size="xs" muted truncate>{`${slugText}${boardText}`}</Text>
-                          </Stack>
-                          <Text size="sm" muted>↗</Text>
-                        </Row>
-                      </ListItem>
-                    );
-                  })}
+                <List label={`${projectsCardTitle}列表`}>
+                  {listedProjects.map((proj, idx) => (
+                    <ListItem
+                      key={proj.slug || proj.projectDir || String(idx)}
+                      current={Boolean(!showOtherProjectsOnly && activeSlug && proj.slug === activeSlug)}
+                      disabled={busy}
+                      onPress={() => void runAction(async () => { await handleOpenProject(proj, 'orca'); })}
+                    >
+                      <Row justify="between" align="center" gap="xs">
+                        <Text size="sm" weight="medium" truncate>{proj.title || proj.slug || '未命名项目'}</Text>
+                        <Text size="sm" muted>↗</Text>
+                      </Row>
+                    </ListItem>
+                  ))}
                 </List>
               </SectionCard>
             )}
@@ -605,9 +588,7 @@ export default function MiyooStatusPanel() {
             <SectionCard title="AI 协作指令">
               <Stack gap="xs">
                 <CopyPromptRow label="连接当前项目到画布" target="connect" prompt={CONNECT_AI_PROMPT} copiedPrompt={copiedPrompt} />
-                <Separator />
                 <CopyPromptRow label="整备本机多端环境" target="prepare" prompt={PREPARE_SURFACES_PROMPT} copiedPrompt={copiedPrompt} />
-                <Separator />
                 <CopyPromptRow label="新机安装插件引导" target="install" prompt={INSTALL_PLUGIN_PROMPT} copiedPrompt={copiedPrompt} />
               </Stack>
             </SectionCard>
@@ -656,9 +637,8 @@ export default function MiyooStatusPanel() {
             {envReport && envReport.manualGuides.length > 0 && (
               <SectionCard title={`需人工协助（${envReport.manualGuides.length}）`}>
                 <Stack gap="sm">
-                  {envReport.manualGuides.map((guide, idx) => (
+                  {envReport.manualGuides.map((guide) => (
                     <Stack key={guide.id} gap="xs">
-                      {idx > 0 && <Separator />}
                       <Text size="xs" weight="semibold">{guide.title}</Text>
                       <Text size="xs" muted>{guide.why}</Text>
                       <Markdown content={formatBulletMarkdown(guide.steps)} />
@@ -700,7 +680,6 @@ export default function MiyooStatusPanel() {
                 </Row>
                 {hasUpdate && remoteNotes && (
                   <Stack gap="xs">
-                    <Separator />
                     <Text size="xs" weight="semibold" tone="accent">{`v${remote.latestVersion} 预览说明`}</Text>
                     <CategorizedNotesBlock notes={remoteNotes} />
                   </Stack>
@@ -715,9 +694,8 @@ export default function MiyooStatusPanel() {
             {historyChangelog.length > 0 && (
               <SectionCard title={`历史版本（${historyChangelog.length}）`}>
                 <Stack gap="sm">
-                  {historyChangelog.map((entry, idx) => (
+                  {historyChangelog.map((entry) => (
                     <Stack key={entry.version} gap="xs">
-                      {idx > 0 && <Separator />}
                       <Row justify="between" align="center" gap="xs">
                         <Text size="xs" weight="semibold">{`v${entry.version}`}</Text>
                         {entry.date && <Text size="xs" muted>{entry.date}</Text>}
