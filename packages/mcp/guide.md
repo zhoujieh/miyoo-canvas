@@ -266,3 +266,10 @@ iPhone Air 安全区为推测。iPhone Duo 内外屏沿用旧原型画布取值�
 2. **真实源码直连与零污染**：本机源码目录通过 `localMount.repoPath` 写入 `profileDir`（L0），共享索引存于 `~/.miyoo/component-libraries/`（L2），绝不往组件库仓库写入任何未跟踪配置文件，也绝不把宿主机绝对路径写入项目 Git 快照 `canvas/component-library.json`。
 3. **面向场景组织内容**：`source.name` 精炼简短；每个组件必须写清一句话 `summary`、适用场景 `whenToUse` 与不适用 `whenNotToUse`（每条 ≤ 20 字、段尾不加句号、不写空泛套话）；有独立演示页 URL 填 `previewUrl`，有样图存入项目 `canvas/assets/components/` 并填入相对路径。
 4. **双向迭代闭环**：查选型时先调 `miyoo_get_component_library`（默认返回紧凑目录摘要，避免大库爆上下文；传 `componentIds` 可拉取完整 `props`/`usageExample`/`rules` 及实时 `docContent`）再作答，并通过 `miyoo_upsert_component_library({ recommend })` 广播内存瞬态推荐（TTL 30 分钟，零写盘）；发现组件缺能力或需沉淀新组件时，直接修改 `repoPath` 内组件源码与文档，完成后调用 `miyoo_upsert_component_library` 刷新索引。
+
+### 组件旁挂舞台规范
+
+1. **旁挂目录与零侵入**：独立舞台统一放在业务项目 `canvas/stage/` 并配套独立 dev 配置（如 `vite.stage.config.ts` / webpack 旁挂），严禁改动业务 `src/`，严禁进入生产构建产物
+2. **复用 `miyoo-stage-kit` 基座**：引入 `@miyoo/mcp` 提供的 `stage-kit/miyoo-stage-kit.js` 与 `miyoo-stage-kit.css`（`mountMiyooStage({ root, stories })`），支持 `?c=<storyId>&variant=<id>&theme=<light|dark>`；若支持双主题，在 `source.stage` 中显式声明 `{ viewport?: "auto" | "mobile", themes?: ["light", "dark"] }`
+3. **旋钮收敛与真组件驱动**：每个组件只声明 2–5 个核心视觉或状态旋钮（`enum` / `boolean` / `text` / `action`），同进程直接调用真实组件渲染，严禁手画假组件、严禁自画顶栏或调试日志
+4. **兜底策略**：依赖登录态、真实后端接口或原生桥接的组件不强行搭舞台，改用 `previewImages` 样图或文档兜底

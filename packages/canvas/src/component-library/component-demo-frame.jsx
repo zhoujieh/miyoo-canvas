@@ -3,6 +3,7 @@ import React, { useMemo, useState } from 'react';
 import { Button as RawButton, IconButton as RawIconButton, Tooltip as RawTooltip } from '../ui/controls';
 import { Glyph as RawGlyph } from '../ui/icons';
 import {
+  appendStageThemeParam,
   resolveComponentPreviewImageSrc,
   resolveSafeComponentPreviewUrl,
 } from './component-library-model.mjs';
@@ -182,7 +183,7 @@ function ComponentDemoTabs({ demos, activeIndex, onSelect }) {
 
 /**
  * 组件安全预览框（严守 P0-2）：无内容直接返回 null，不渲染废占位卡。
- * @param {{ component: any, allowedFrameOrigins?: string[], documentFrameSources?: string[] | null, windowOrigin?: string | null, fullHeight?: boolean, activeDemoIndex?: number, onSelectDemo?: ((idx: number) => void) | null, onOpenReference?: ((url: string, title?: string) => void) | null }} props
+ * @param {{ component: any, allowedFrameOrigins?: string[], documentFrameSources?: string[] | null, windowOrigin?: string | null, fullHeight?: boolean, viewportMode?: 'auto' | 'mobile', stageTheme?: 'light' | 'dark' | null, activeDemoIndex?: number, onSelectDemo?: ((idx: number) => void) | null, onOpenReference?: ((url: string, title?: string) => void) | null }} props
  */
 export function ComponentDemoFrame({
   component,
@@ -190,6 +191,8 @@ export function ComponentDemoFrame({
   documentFrameSources = undefined,
   windowOrigin = null,
   fullHeight = false,
+  viewportMode = 'auto',
+  stageTheme = null,
   activeDemoIndex = undefined,
   onSelectDemo = null,
   onOpenReference = null,
@@ -213,15 +216,28 @@ export function ComponentDemoFrame({
   );
   if (!hasContent) return null;
 
+  const isMobileViewport = viewportMode === 'mobile';
+  const resolvedIframeSrc = previewCheck?.url && stageTheme
+    ? appendStageThemeParam(previewCheck.url, stageTheme)
+    : (previewCheck?.url || '');
+  const iframeWrapClass = [
+    'comp-lib-iframe-wrap',
+    fullHeight && 'comp-lib-iframe-wrap--full',
+    isMobileViewport && 'comp-lib-iframe-wrap--mobile',
+  ].filter(Boolean).join(' ');
+  const iframeNode = hasEmbed && resolvedIframeSrc ? (
+    <div className={iframeWrapClass} data-viewport={isMobileViewport ? 'mobile' : 'auto'}>
+      <iframe className="comp-lib-iframe" data-testid="comp-lib-preview-iframe" title={`${title} 预览`} src={resolvedIframeSrc} referrerPolicy="no-referrer" sandbox="allow-scripts allow-same-origin" loading="lazy" />
+    </div>
+  ) : null;
+
   const previewBody = (
     <>
       <ComponentDemoTabs demos={demos} activeIndex={activeIndex} onSelect={handleSelectDemo} />
       <ComponentPreviewStatusNotice previewCheck={previewCheck} />
-      {hasEmbed && previewCheck?.url && (
-        <div className={['comp-lib-iframe-wrap', fullHeight && 'comp-lib-iframe-wrap--full'].filter(Boolean).join(' ')}>
-          <iframe className="comp-lib-iframe" data-testid="comp-lib-preview-iframe" title={`${title} 预览`} src={previewCheck.url} referrerPolicy="no-referrer" sandbox="allow-scripts allow-same-origin" loading="lazy" />
-        </div>
-      )}
+      {iframeNode && (isMobileViewport
+        ? <div className={['comp-lib-iframe-stage', fullHeight && 'comp-lib-iframe-stage--full'].filter(Boolean).join(' ')}>{iframeNode}</div>
+        : iframeNode)}
       <ComponentPreviewGallery images={images} title={title} />
     </>
   );

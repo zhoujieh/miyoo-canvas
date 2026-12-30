@@ -25,6 +25,8 @@ export const COMPONENT_LIBRARY_LOCAL_FILENAME = 'component-library.local.json';
 
 export const COMPONENT_RULE_SEVERITIES = Object.freeze(['error', 'warn']);
 export const COMPONENT_PROMPT_MODES = Object.freeze(['summary', 'select', 'fix']);
+export const COMPONENT_STAGE_VIEWPORTS = Object.freeze(['auto', 'mobile']);
+export const COMPONENT_STAGE_THEMES = Object.freeze(['light', 'dark']);
 
 export const COMPONENT_LIBRARY_LIMITS = Object.freeze({
   maxCategories: 32,
@@ -273,6 +275,44 @@ function normalizeComponent(raw, index, errors, { strict, now }) {
   return out;
 }
 
+/** @param {any} rawStage @param {string[]} errors @param {boolean} strict */
+function normalizeStage(rawStage, errors, strict) {
+  if (rawStage === undefined || rawStage === null) return undefined;
+  if (!isPlainObject(rawStage)) {
+    if (strict) errors.push('source.stage 必须是对象');
+    return undefined;
+  }
+  /** @type {Record<string, any>} */
+  const out = {};
+  if (rawStage.viewport !== undefined && rawStage.viewport !== null && rawStage.viewport !== '') {
+    if (COMPONENT_STAGE_VIEWPORTS.includes(rawStage.viewport)) {
+      out.viewport = rawStage.viewport;
+    } else if (strict) {
+      errors.push('source.stage.viewport 仅支持 auto 或 mobile');
+    }
+  }
+  if (rawStage.themes !== undefined && rawStage.themes !== null) {
+    if (!Array.isArray(rawStage.themes)) {
+      if (strict) errors.push('source.stage.themes 必须是数组');
+    } else {
+      /** @type {string[]} */
+      const themes = [];
+      const seen = new Set();
+      for (const item of rawStage.themes) {
+        if (!COMPONENT_STAGE_THEMES.includes(item)) {
+          if (strict) errors.push('source.stage.themes 仅支持 light 或 dark');
+          continue;
+        }
+        if (seen.has(item)) continue;
+        seen.add(item);
+        themes.push(item);
+      }
+      if (themes.length) out.themes = themes;
+    }
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 /** @param {any} rawSource @param {string[]} errors @param {{ strict: boolean, now: () => string }} ctx */
 function normalizeSource(rawSource, errors, { strict, now }) {
   const src = isPlainObject(rawSource) ? rawSource : {};
@@ -308,6 +348,8 @@ function normalizeSource(rawSource, errors, { strict, now }) {
     if (safeUrl) out[field] = safeUrl;
     else if (strict) errors.push(`source.${field} 仅支持有效的 http/https 链接`);
   }
+  const stage = normalizeStage(src.stage, errors, strict);
+  if (stage) out.stage = stage;
   return out;
 }
 
@@ -354,7 +396,16 @@ export function mergeComponentLibrary(existing, patch, { now = () => new Date().
     for (const [key, value] of Object.entries(incoming.source)) {
       if (FORBIDDEN_PROTO_KEYS.has(key) || FORBIDDEN_SOURCE_KEYS.has(key) || value === undefined) continue;
       if (value === null) delete nextSource[key];
-      else nextSource[key] = value;
+      else if (key === 'stage' && isPlainObject(value)) {
+        /** @type {Record<string, any>} */
+        const mergedStage = { ...(isPlainObject(nextSource.stage) ? nextSource.stage : {}) };
+        for (const [sKey, sVal] of Object.entries(value)) {
+          if (FORBIDDEN_PROTO_KEYS.has(sKey) || sVal === undefined) continue;
+          if (sVal === null) delete mergedStage[sKey];
+          else mergedStage[sKey] = sVal;
+        }
+        nextSource.stage = mergedStage;
+      } else nextSource[key] = value;
     }
   }
   nextSource.updatedAt = ts;
@@ -403,6 +454,7 @@ export function projectPublicComponentLibrary(doc) {
   const source = { name: norm.source.name, version: norm.source.version, standard: norm.source.standard, updatedAt: norm.source.updatedAt };
   if (isPublicHttpsUrl(norm.source.previewBaseUrl)) source.previewBaseUrl = sanitizeSafeUrl(norm.source.previewBaseUrl);
   if (isPublicHttpsUrl(norm.source.docsUrl)) source.docsUrl = sanitizeSafeUrl(norm.source.docsUrl);
+  if (norm.source.stage) source.stage = norm.source.stage;
   const categories = norm.categories.map((/** @type {any} */ c) => ({
     id: c.id, label: c.label,
     ...(c.description ? { description: c.description } : {}),

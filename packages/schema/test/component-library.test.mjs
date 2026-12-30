@@ -215,3 +215,37 @@ test('component-library schema: formatComponentAgentPrompt 三态输出', () => 
   assert.ok(fixText.includes('走查并修正'));
   assert.ok(fixText.includes('改造要点：替换旧 LegacyBtn'));
 });
+
+test('component-library schema: source.stage 校验、去重、合并与公网投影透传', () => {
+  const valid = validateComponentLibrary({
+    source: { name: 'Stage UI', version: '1.0.0', stage: { viewport: 'mobile', themes: ['dark', 'light', 'dark'] } },
+    categories: [{ id: 'base', label: '基础' }],
+    components: [{ id: 'btn', name: 'Button', category: 'base', summary: '主按钮' }],
+  }, { now: FIXED_NOW });
+  assert.equal(valid.ok, true);
+  assert.deepEqual(valid.data.source.stage, { viewport: 'mobile', themes: ['dark', 'light'] });
+
+  const invalid = validateComponentLibrary({
+    source: { name: 'Stage UI', version: '1.0.0', stage: { viewport: 'tablet', themes: ['sepia'] } },
+    categories: [],
+    components: [],
+  }, { now: FIXED_NOW });
+  assert.equal(invalid.ok, false);
+  assert.ok(invalid.errors.some(e => e.includes('source.stage.viewport')));
+  assert.ok(invalid.errors.some(e => e.includes('source.stage.themes')));
+
+  const looseEmpty = normalizeComponentLibrary({
+    source: { name: 'Stage UI', version: '1.0.0', stage: { viewport: 'invalid', themes: ['sepia'] } },
+    categories: [],
+    components: [],
+  }, { now: FIXED_NOW, strict: false });
+  assert.equal('stage' in looseEmpty.source, false);
+
+  const merged = mergeComponentLibrary(valid.data, {
+    source: { stage: { viewport: 'auto' } },
+  }, { now: FIXED_NOW });
+  assert.deepEqual(merged.source.stage, { viewport: 'auto', themes: ['dark', 'light'] });
+
+  const pub = projectPublicComponentLibrary(valid.data);
+  assert.deepEqual(pub.source.stage, { viewport: 'mobile', themes: ['dark', 'light'] });
+});

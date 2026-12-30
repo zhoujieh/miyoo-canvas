@@ -10,7 +10,7 @@
   "main": "./src/server.mjs",
   "exports": "./src/server.mjs",
   "bin": { "miyoo-mcp": "./src/server.mjs" },
-  "files": ["src", "dist", "guide.md"],
+  "files": ["src", "dist", "guide.md", "stage-kit"],
   "scripts": {
     "build": "node build.mjs",
     "test": "node --test --import ./test/helpers/guard-miyoo-home.mjs"

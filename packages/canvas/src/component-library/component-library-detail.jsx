@@ -1,6 +1,13 @@
 // @ts-check
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Badge as RawBadge, Button as RawButton, IconButton as RawIconButton, Tooltip as RawTooltip } from '../ui/controls';
+import {
+  Badge as RawBadge,
+  Button as RawButton,
+  IconButton as RawIconButton,
+  SegmentedControl as RawSegmentedControl,
+  SegmentedControlItem as RawSegmentedControlItem,
+  Tooltip as RawTooltip,
+} from '../ui/controls';
 import { Markdown } from '../ui/rich-controls';
 import { Glyph as RawGlyph } from '../ui/icons';
 import { ComponentDemoFrame, openExternalDemo, resolveComponentPreviewState } from './component-demo-frame';
@@ -9,6 +16,8 @@ import { sanitizeComponentDocMarkdown } from './component-library-model.mjs';
 const Badge = /** @type {import('react').ComponentType<any>} */ (RawBadge);
 const Button = /** @type {import('react').ComponentType<any>} */ (RawButton);
 const IconButton = /** @type {import('react').ComponentType<any>} */ (RawIconButton);
+const SegmentedControl = /** @type {import('react').ComponentType<any>} */ (RawSegmentedControl);
+const SegmentedControlItem = /** @type {import('react').ComponentType<any>} */ (RawSegmentedControlItem);
 const Tooltip = /** @type {import('react').ComponentType<any>} */ (RawTooltip);
 const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
 
@@ -144,37 +153,42 @@ function ComponentCopyButton({ component, onCopyComponent }) {
   );
 }
 
-/**
- * 组件详情页：预览优先全高铺满、无预览自动退化为纯 Markdown 正文直出
- * @param {any} props
- */
-export function ComponentLibraryDetail({
+/** @returns {'light' | 'dark'} */
+function readCurrentCanvasTheme() {
+  if (typeof document !== 'undefined' && document.documentElement?.dataset?.theme === 'dark') {
+    return 'dark';
+  }
+  return 'light';
+}
+
+/** @param {any} source @returns {boolean} */
+function supportsStageDualTheme(source) {
+  const themes = source?.stage?.themes;
+  return Array.isArray(themes) && themes.includes('light') && themes.includes('dark');
+}
+
+/** @param {any} props */
+function ComponentDetailBar({
   component,
-  allowedFrameOrigins = [],
-  docState = null,
-  onBack = null,
-  onCopyComponent = null,
-  onOpenReference = null,
+  title,
+  rawDocUrl,
+  hasPreview,
+  previewState,
+  detailTab,
+  showStageControls,
+  viewportMode,
+  dualThemeEnabled,
+  stageTheme,
+  onBack,
+  onModeChange,
+  onToggleViewport,
+  onToggleTheme,
+  onOpenReference,
+  onCopyComponent,
 }) {
-  const [activeDemoIndex, setActiveDemoIndex] = useState(0);
-  useEffect(() => { setActiveDemoIndex(0); }, [component?.id]);
-
-  const previewState = useMemo(
-    () => (component ? resolveComponentPreviewState(component, { allowedFrameOrigins, activeDemoIndex }) : null),
-    [component, allowedFrameOrigins, activeDemoIndex],
-  );
-  if (!component) return null;
-  const title = component.zhName || component.name || '组件';
-  const hasPreview = Boolean(previewState?.hasContent);
-  const rawDocUrl = component.docUrl ?? '';
-
   return (
-    <div
-      className={['comp-lib-stack comp-lib-detail', hasPreview && 'comp-lib-detail--preview'].filter(Boolean).join(' ')}
-      data-testid="component-library-detail"
-      data-detail-mode={hasPreview ? 'preview' : 'doc'}
-    >
-      <header className="comp-lib-detail-bar">
+    <header className="comp-lib-detail-bar">
+      <div className="comp-lib-detail-nav">
         <Button
           size="sm"
           variant="ghost"
@@ -184,26 +198,124 @@ export function ComponentLibraryDetail({
           icon={<Glyph name="ArrowLeft" size={14} />}
           onClick={() => onBack?.()}
         />
-        <div className="comp-lib-detail-actions">
-          {rawDocUrl && typeof onOpenReference === 'function' && (
-            <Tooltip content="打开原文档" placement="below" alignment="end" hasHoverIndication={false}>
-              <IconButton size="sm" variant="ghost" data-testid="comp-lib-open-doc-btn" label="打开原文档" icon={<Glyph name="BookOpen" size={15} />} onClick={() => onOpenReference(rawDocUrl, title)} />
-            </Tooltip>
-          )}
-          {hasPreview && previewState?.canOpenExternalDemo && (
-            <Tooltip content="新标签页打开 Demo" placement="below" alignment="end" hasHoverIndication={false}>
-              <IconButton size="sm" variant="ghost" data-testid="comp-lib-open-demo-btn" label="新标签页打开 Demo" icon={<Glyph name="ExternalLink" size={15} />} onClick={() => openExternalDemo(previewState.previewCheck?.url || '')} />
-            </Tooltip>
-          )}
-          <ComponentCopyButton component={component} onCopyComponent={onCopyComponent} />
-        </div>
-      </header>
-      {hasPreview
+        {hasPreview && (
+          <div className="comp-lib-mode-toggle" data-testid="comp-lib-mode-toggle">
+            <SegmentedControl size="sm" label="详情视图" value={detailTab} onChange={onModeChange}>
+              <SegmentedControlItem value="preview" label="预览" data-testid="comp-lib-mode-preview" />
+              <SegmentedControlItem value="doc" label="文档" data-testid="comp-lib-mode-doc" />
+            </SegmentedControl>
+          </div>
+        )}
+      </div>
+      <div className="comp-lib-detail-actions">
+        {showStageControls && (
+          <Tooltip content={viewportMode === 'mobile' ? '切换自适应全宽' : '切换移动端 375px 画框'} placement="below" alignment="end" hasHoverIndication={false}>
+            <IconButton size="sm" variant="ghost" data-testid="comp-lib-viewport-toggle" label={viewportMode === 'mobile' ? '切换自适应全宽' : '切换移动端 375px 画框'} icon={<Glyph name={viewportMode === 'mobile' ? 'Monitor' : 'Smartphone'} size={15} />} onClick={onToggleViewport} />
+          </Tooltip>
+        )}
+        {showStageControls && dualThemeEnabled && (
+          <Tooltip content={stageTheme === 'dark' ? '切换浅色舞台' : '切换深色舞台'} placement="below" alignment="end" hasHoverIndication={false}>
+            <IconButton size="sm" variant="ghost" data-testid="comp-lib-stage-theme-toggle" label={stageTheme === 'dark' ? '切换浅色舞台' : '切换深色舞台'} icon={<Glyph name={stageTheme === 'dark' ? 'Sun' : 'Moon'} size={15} />} onClick={onToggleTheme} />
+          </Tooltip>
+        )}
+        {rawDocUrl && typeof onOpenReference === 'function' && (
+          <Tooltip content="打开原文档" placement="below" alignment="end" hasHoverIndication={false}>
+            <IconButton size="sm" variant="ghost" data-testid="comp-lib-open-doc-btn" label="打开原文档" icon={<Glyph name="BookOpen" size={15} />} onClick={() => onOpenReference(rawDocUrl, title)} />
+          </Tooltip>
+        )}
+        {hasPreview && previewState?.canOpenExternalDemo && (
+          <Tooltip content="新标签页打开 Demo" placement="below" alignment="end" hasHoverIndication={false}>
+            <IconButton size="sm" variant="ghost" data-testid="comp-lib-open-demo-btn" label="新标签页打开 Demo" icon={<Glyph name="ExternalLink" size={15} />} onClick={() => openExternalDemo(previewState.previewCheck?.url || '')} />
+          </Tooltip>
+        )}
+        <ComponentCopyButton component={component} onCopyComponent={onCopyComponent} />
+      </div>
+    </header>
+  );
+}
+
+/**
+ * 组件详情页：默认全高纯净预览，顶栏支持「预览 / 文档」、真实 375px 画框与可选双主题透传
+ * @param {any} props
+ */
+export function ComponentLibraryDetail({
+  component,
+  source = null,
+  allowedFrameOrigins = [],
+  docState = null,
+  onBack = null,
+  onCopyComponent = null,
+  onOpenReference = null,
+  onRequestDoc = null,
+  onDetailModeChange = null,
+}) {
+  const defaultViewport = source?.stage?.viewport === 'mobile' ? 'mobile' : 'auto';
+  const dualThemeEnabled = supportsStageDualTheme(source);
+  const [activeDemoIndex, setActiveDemoIndex] = useState(0);
+  const [detailTab, setDetailTab] = useState(/** @type {'preview' | 'doc'} */ ('preview'));
+  const [viewportMode, setViewportMode] = useState(/** @type {'auto' | 'mobile'} */ (defaultViewport));
+  const [stageTheme, setStageTheme] = useState(/** @type {() => 'light' | 'dark'} */ (readCurrentCanvasTheme));
+
+  useEffect(() => {
+    setActiveDemoIndex(0);
+    setDetailTab('preview');
+    setViewportMode(defaultViewport);
+  }, [component?.id, defaultViewport]);
+
+  const previewState = useMemo(
+    () => (component ? resolveComponentPreviewState(component, { allowedFrameOrigins, activeDemoIndex }) : null),
+    [component, allowedFrameOrigins, activeDemoIndex],
+  );
+  const hasPreview = Boolean(previewState?.hasContent);
+  const effectiveMode = hasPreview ? detailTab : 'doc';
+
+  useEffect(() => {
+    onDetailModeChange?.(effectiveMode);
+  }, [effectiveMode, onDetailModeChange]);
+
+  if (!component) return null;
+  const title = component.zhName || component.name || '组件';
+  const showPreviewBody = hasPreview && detailTab === 'preview';
+  const showStageControls = showPreviewBody && Boolean(previewState?.hasEmbed);
+
+  const handleModeChange = (/** @type {string} */ next) => {
+    const mode = next === 'doc' ? 'doc' : 'preview';
+    setDetailTab(mode);
+    if (mode === 'doc') void onRequestDoc?.(component);
+  };
+
+  return (
+    <div
+      className={['comp-lib-stack comp-lib-detail', showPreviewBody && 'comp-lib-detail--preview'].filter(Boolean).join(' ')}
+      data-testid="component-library-detail"
+      data-detail-mode={effectiveMode}
+    >
+      <ComponentDetailBar
+        component={component}
+        title={title}
+        rawDocUrl={component.docUrl ?? ''}
+        hasPreview={hasPreview}
+        previewState={previewState}
+        detailTab={detailTab}
+        showStageControls={showStageControls}
+        viewportMode={viewportMode}
+        dualThemeEnabled={dualThemeEnabled}
+        stageTheme={stageTheme}
+        onBack={onBack}
+        onModeChange={handleModeChange}
+        onToggleViewport={() => setViewportMode(prev => (prev === 'mobile' ? 'auto' : 'mobile'))}
+        onToggleTheme={() => setStageTheme(prev => (prev === 'dark' ? 'light' : 'dark'))}
+        onOpenReference={onOpenReference}
+        onCopyComponent={onCopyComponent}
+      />
+      {showPreviewBody
         ? (
           <ComponentDemoFrame
             component={component}
             allowedFrameOrigins={allowedFrameOrigins}
             fullHeight
+            viewportMode={viewportMode}
+            stageTheme={dualThemeEnabled ? stageTheme : null}
             activeDemoIndex={previewState?.activeIndex ?? 0}
             onSelectDemo={setActiveDemoIndex}
             onOpenReference={onOpenReference}

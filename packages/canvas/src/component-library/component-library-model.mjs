@@ -209,6 +209,25 @@ export function resolveSafeComponentPreviewUrl(
   return { status: 'embeddable', url: parsed.href, origin: normalizedTargetOrigin };
 }
 
+/**
+ * 安全向舞台预览 URL 写入 `theme=light|dark` 查询参数，完整保留既有 query 与 `#hash`；非法 URL 原样返回。
+ * @param {string} rawUrl
+ * @param {string | null | undefined} theme
+ * @returns {string}
+ */
+export function appendStageThemeParam(rawUrl, theme) {
+  if (typeof rawUrl !== 'string' || !rawUrl) return rawUrl;
+  if (theme !== 'light' && theme !== 'dark') return rawUrl;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return rawUrl;
+    parsed.searchParams.set('theme', theme);
+    return parsed.href;
+  } catch {
+    return rawUrl;
+  }
+}
+
 const EXPIRED_DOC_IMAGE_RE = /(?:feishu\.cn|larkoffice\.com)\/space\/api\/box\/stream\/download\/asynccode/i;
 const MARKDOWN_IMAGE_RE = /!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
 const HTML_IMG_TAG_RE = /<img\b[^>]*>/gi;

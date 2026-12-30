@@ -27,6 +27,12 @@ await build({
 });
 
 await copyFile(path.join(root, 'guide.md'), path.join(distDir, 'guide.md'));
+const stageKitSrc = path.join(root, 'stage-kit');
+const stageKitDst = path.join(distDir, 'stage-kit');
+await mkdir(stageKitDst, { recursive: true });
+for (const file of ['miyoo-stage-kit.js', 'miyoo-stage-kit.css']) {
+  await copyFile(path.join(stageKitSrc, file), path.join(stageKitDst, file));
+}
 const schemaFiles = (await readdir(schemaSrc)).filter(file => file.endsWith('.json'));
 for (const file of schemaFiles) {
   await copyFile(path.join(schemaSrc, file), path.join(schemaDst, file));
@@ -59,6 +65,8 @@ async function collectFiles(dir, prefix = '', exclude = new Set()) {
 const coreChecks = [
   [path.join(distDir, 'mcp-stdio.mjs'), 'mcp-stdio.mjs'],
   [path.join(distDir, 'guide.md'), 'guide.md'],
+  [path.join(distDir, 'stage-kit', 'miyoo-stage-kit.js'), 'stage-kit/miyoo-stage-kit.js'],
+  [path.join(distDir, 'stage-kit', 'miyoo-stage-kit.css'), 'stage-kit/miyoo-stage-kit.css'],
   [path.join(serverDist, 'server.mjs'), 'server/server.mjs'],
   [path.join(serverDist, 'bridge.js'), 'server/bridge.js'],
   [path.join(canvasDist, 'index.html'), 'canvas-dist/index.html'],

@@ -332,6 +332,9 @@ async function stageRuntimeRelease({
       copyFile(path.join(mcpDist, 'guide.md'), path.join(stagingDir, 'guide.md')),
       ...(manifest ? [copyFile(manifestPath, path.join(stagingDir, 'runtime-manifest.json'))] : []),
       copyDirFiles(path.join(mcpDist, 'schema'), path.join(stagingDir, 'schema')),
+      ...(await existsNonEmptyReadable(path.join(mcpDist, 'stage-kit', 'miyoo-stage-kit.js'))
+        ? [copyDirFiles(path.join(mcpDist, 'stage-kit'), path.join(stagingDir, 'stage-kit'))]
+        : []),
       copyDirFiles(serverDist, path.join(stagingDir, 'server')),
       copyDirFiles(canvasDist, path.join(stagingDir, 'canvas-dist')),
     ]);

@@ -4,6 +4,8 @@ import path from 'node:path';
 import {
   COMPONENT_LIBRARY_LIMITS,
   COMPONENT_RULE_SEVERITIES,
+  COMPONENT_STAGE_THEMES,
+  COMPONENT_STAGE_VIEWPORTS,
 } from '@miyoo/schema/component-library';
 import { localRequest } from '@miyoo/server/control';
 import {
@@ -110,6 +112,15 @@ const componentSchema = {
   },
 };
 
+const stageSchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    viewport: enumeration(...COMPONENT_STAGE_VIEWPORTS),
+    themes: { type: 'array', maxItems: COMPONENT_STAGE_THEMES.length, items: enumeration(...COMPONENT_STAGE_THEMES) },
+  },
+};
+
 const sourceSchema = {
   type: 'object',
   additionalProperties: false,
@@ -120,6 +131,7 @@ const sourceSchema = {
     manifestPath: stringSchema(320),
     previewBaseUrl: stringSchema(2048),
     docsUrl: stringSchema(2048),
+    stage: stageSchema,
   },
 };
 

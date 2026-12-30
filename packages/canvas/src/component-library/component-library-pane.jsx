@@ -77,9 +77,11 @@ export function ComponentLibraryPane({
 }) {
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [activeComponentId, setActiveComponentId] = useState(/** @type {string | null} */ (null));
+  const [detailMode, setDetailMode] = useState(/** @type {'preview' | 'doc'} */ ('preview'));
   const [quickPrompt, setQuickPrompt] = useState(/** @type {{ text: string, nonce: number } | null} */ (null));
 
   useEffect(() => { onEnsureLoaded?.(); }, [onEnsureLoaded]);
+  useEffect(() => { setDetailMode('preview'); }, [activeComponentId]);
 
   const components = useMemo(() => (Array.isArray(library?.components) ? library.components : []), [library?.components]);
   const categories = useMemo(() => (Array.isArray(library?.categories) ? library.categories : []), [library?.categories]);
@@ -97,7 +99,7 @@ export function ComponentLibraryPane({
   const hasContent = hasComponentLibraryContent(library);
   const view = !hasContent ? 'empty' : (activeComponent ? 'detail' : 'catalog');
   const hasDock = !isPublicReview && canCollaborateAgent;
-  const usePreviewViewport = view === 'detail' && hasActivePreview;
+  const usePreviewViewport = view === 'detail' && hasActivePreview && detailMode === 'preview';
   const enqueueQuickPrompt = useCallback((/** @type {string} */ text) => { setQuickPrompt(prev => ({ text, nonce: (prev?.nonce ?? 0) + 1 })); }, []);
   const handleCopyText = useCallback(async (/** @type {string} */ text, label = '已复制') => {
     onNotify?.((await copyToClipboard(text)) ? label : '复制失败，请手动选中复制');
@@ -127,7 +129,7 @@ export function ComponentLibraryPane({
                 }
               >
                 {view === 'detail' && activeComponent
-                  ? <ComponentLibraryDetail key={activeComponent.id} component={activeComponent} categories={categories} isPublicReview={isPublicReview} allowedFrameOrigins={allowedFrameOrigins} docState={docState} onBack={() => setActiveComponentId(null)} onCopyComponent={handleCopyComponent} onCopyText={handleCopyText} onOpenReference={onOpenReference} />
+                  ? <ComponentLibraryDetail key={activeComponent.id} component={activeComponent} source={source} categories={categories} isPublicReview={isPublicReview} allowedFrameOrigins={allowedFrameOrigins} docState={docState} onBack={() => setActiveComponentId(null)} onCopyComponent={handleCopyComponent} onCopyText={handleCopyText} onOpenReference={onOpenReference} onRequestDoc={onLoadComponentDoc} onDetailModeChange={setDetailMode} />
                   : <ComponentLibraryCatalog library={library} selectedCategory={selectedCategory} recommendation={recommendation} onSelectCategory={setSelectedCategory} onSelectComponent={(/** @type {any} */ comp) => setActiveComponentId(comp?.id ?? null)} onCopyComponent={handleCopyComponent} onClearRecommendation={onClearRecommendation} />}
               </div>
             )}
