@@ -14,11 +14,14 @@ import { companionStreamStore, useCompanionStreamStore } from './companion-strea
 import { formatUserBubbleText, normalizeDirectErrorCopy } from './direct-error-copy.mjs';
 import {
   TERMINAL_TURN_STATUSES,
+  computeScrollTopForTarget,
   createSessionCardUiState,
+  getFocusScrollKindRank,
   groupItemsByTurnId,
   reduceSessionCardUi,
   resolveCardStyleContext,
   resolveCardVisibleAsks,
+  resolveCompanionFocusScrollTarget,
   resolveFallbackFocusItems,
   resolveTurnPresentation,
 } from './companion-session-card-model.mjs';
@@ -100,8 +103,8 @@ export function CompanionSessionCard(/** @type {any} */ {
   const layoutRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const inputRef = useRef(/** @type {HTMLTextAreaElement | null} */ (null));
   const composerShellRef = useRef(/** @type {HTMLDivElement | null} */ (null));
-  const initialScrollSettledRef = useRef(false);
-  const prevFocusTurnIdRef = useRef(focusTurnId);
+  const settledScrollKindRef = useRef(/** @type {'bottom' | 'turn' | 'change-row' | 'verify-row' | null} */ (null));
+  const prevFocusKeyRef = useRef('');
   const prevFollowUpKeyRef = useRef(initialFollowUpKey);
   const lastVoiceNonceRef = useRef(0);
 
@@ -176,31 +179,55 @@ export function CompanionSessionCard(/** @type {any} */ {
     });
   }, [ui.inputFocused, hasFollowUpText, ui.composing, anyMenuOpen, hasPendingAsk, onDirtyChange]);
 
-  useIsomorphicLayoutEffect(() => { initialScrollSettledRef.current = false; }, [sceneId]);
+  const focusItemIds = useMemo(
+    () => (Array.isArray(focusItems) ? focusItems.map((/** @type {any} */ item) => item?.id).filter(Boolean) : EMPTY),
+    [focusItems],
+  );
+  const focusItemIdsKey = focusItemIds.join('\0');
+  const focusKey = `${focusTurnId || ''}\n${focusItemIdsKey}`;
+
+  useIsomorphicLayoutEffect(() => { settledScrollKindRef.current = null; }, [sceneId]);
   useIsomorphicLayoutEffect(() => {
     const container = layoutRef.current;
     if (!container) return;
-    if (!initialScrollSettledRef.current) {
-      if (turns.length === 0) return;
-      if (focusTurnId && typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
-        const target = /** @type {HTMLElement | null} */ (container.querySelector(`#turn-${CSS.escape(focusTurnId)}`));
-        if (target) {
-          container.scrollTop = Math.max(0, target.offsetTop - Math.max(0, (container.clientHeight - target.offsetHeight) / 2));
-          initialScrollSettledRef.current = true;
-          prevFocusTurnIdRef.current = focusTurnId;
-          return;
-        }
+    const hasFocusTarget = Boolean(focusTurnId || focusItemIds.length > 0);
+    if (focusKey !== prevFocusKeyRef.current) {
+      prevFocusKeyRef.current = focusKey;
+      if (hasFocusTarget || settledScrollKindRef.current === null) {
+        settledScrollKindRef.current = null;
       }
-      container.scrollTop = container.scrollHeight;
-      initialScrollSettledRef.current = true;
-      prevFocusTurnIdRef.current = focusTurnId;
+    }
+    if (hasFocusTarget) {
+      const matched = resolveCompanionFocusScrollTarget(container, { focusTurnId, focusItemIds });
+      if (!matched) return;
+      const settledRank = getFocusScrollKindRank(settledScrollKindRef.current);
+      const nextRank = getFocusScrollKindRank(matched.kind);
+      if (settledScrollKindRef.current !== null && nextRank <= settledRank) return;
+      container.scrollTop = computeScrollTopForTarget(container, matched.element);
+      settledScrollKindRef.current = matched.kind;
       return;
     }
-    if (focusTurnId && focusTurnId !== prevFocusTurnIdRef.current && typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
-      prevFocusTurnIdRef.current = focusTurnId;
-      container.querySelector(`#turn-${CSS.escape(focusTurnId)}`)?.scrollIntoView?.({ block: 'center', behavior: 'auto' });
-    }
-  }, [sceneId, focusTurnId, turns.length]);
+    if (settledScrollKindRef.current !== null) return;
+    if (turns.length === 0) return;
+    container.scrollTop = container.scrollHeight;
+    settledScrollKindRef.current = 'bottom';
+  }, [sceneId, focusTurnId, focusItemIds, focusKey, turns.length, changeItems.length]);
+
+  // ChatLayout 内部 useChatStreamScroll 会在挂载 useEffect 中排入一帧 rAF 强行滚到底部；
+  // 父组件 useEffect 晚于子组件执行，故此处同帧后排 rAF 精准回正到待验收条并触发其自动解锁跟随
+  useEffect(() => {
+    const hasFocusTarget = Boolean(focusTurnId || focusItemIds.length > 0);
+    if (!hasFocusTarget || typeof requestAnimationFrame !== 'function') return undefined;
+    const rafId = requestAnimationFrame(() => {
+      const container = layoutRef.current;
+      if (!container) return;
+      const matched = resolveCompanionFocusScrollTarget(container, { focusTurnId, focusItemIds });
+      if (!matched) return;
+      container.scrollTop = computeScrollTopForTarget(container, matched.element);
+      settledScrollKindRef.current = matched.kind;
+    });
+    return () => { cancelAnimationFrame(rafId); };
+  }, [sceneId, focusTurnId, focusItemIds, focusKey, turns.length, changeItems.length]);
 
   const itemsByTurnId = useMemo(() => groupItemsByTurnId(changeItems, ui.verifiedItemIds), [changeItems, ui.verifiedItemIds]);
   const fallbackFocusItems = useMemo(() => resolveFallbackFocusItems(focusItems, focusTurnId, turns, ui.verifiedItemIds), [focusItems, focusTurnId, turns, ui.verifiedItemIds]);
