@@ -27,7 +27,18 @@ export const PIN_RETRACT_TRANSITION = Object.freeze({
 });
 
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+const COMPOSER_HEIGHT_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
+const COMPOSER_TEXTAREA_HEIGHT_DURATION_MS = 150;
 let cachedMeasureCanvasCtx = /** @type {any} */ (null);
+
+function isComposerReducedMotion(reduced = false) {
+  return Boolean(
+    reduced
+    || (typeof window !== 'undefined'
+      && typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches),
+  );
+}
 
 /**
  * 估算纯文本在给定字号下的单行渲染像素宽度（供首帧同步多行初始化与无 Canvas 的 SSR / 单测滞回判定使用）。
@@ -213,6 +224,8 @@ export function useComposerMultiline(/** @type {any} */ {
   maxHeight = CAPSULE_MAX_HEIGHT,
   alwaysMultiline = false,
   resetKey = '',
+  reduced = false,
+  animateHeight = true,
   onMultilineChange = null,
 } = {}) {
   const [multiline, setMultiline] = useState(() => alwaysMultiline || shouldInitialComposerMultiline(text, singleLineBudgetPx));
@@ -220,6 +233,10 @@ export function useComposerMultiline(/** @type {any} */ {
   const multilineRef = useRef(multiline);
   multilineRef.current = multiline;
   const prevResetKeyRef = useRef(resetKey);
+  const prevEffectResetKeyRef = useRef(resetKey);
+  const textareaAnimRef = useRef(/** @type {any} */ (null));
+  const prevAppliedHeightRef = useRef(/** @type {number | null} */ (null));
+  const prevAppliedMultiRef = useRef(/** @type {boolean | null} */ (null));
 
   if (prevResetKeyRef.current !== resetKey) {
     prevResetKeyRef.current = resetKey;
@@ -230,7 +247,20 @@ export function useComposerMultiline(/** @type {any} */ {
     }
   }
 
+  useEffect(() => () => {
+    textareaAnimRef.current?.cancel?.();
+    textareaAnimRef.current = null;
+  }, []);
+
   useIsomorphicLayoutEffect(() => {
+    if (prevEffectResetKeyRef.current !== resetKey) {
+      prevEffectResetKeyRef.current = resetKey;
+      textareaAnimRef.current?.cancel?.();
+      textareaAnimRef.current = null;
+      prevAppliedHeightRef.current = null;
+      prevAppliedMultiRef.current = null;
+    }
+
     const el = inputRef?.current;
     if (!el) {
       if (alwaysMultiline) {
@@ -251,18 +281,53 @@ export function useComposerMultiline(/** @type {any} */ {
 
     const syncHeight = () => {
       const effectiveSingle = resolveEffectiveSingleLineHeight(el, singleLineHeight);
+      const activeAnim = textareaAnimRef.current;
+      const rectH = activeAnim ? el.getBoundingClientRect?.().height : NaN;
+      const currentVisualH = Number.isFinite(rectH) && rectH > 0 ? rectH : prevAppliedHeightRef.current;
+      if (activeAnim) {
+        activeAnim.cancel?.();
+        textareaAnimRef.current = null;
+      }
+      const isReduced = isComposerReducedMotion(reduced);
+      const applyHeightTransition = (/** @type {number} */ nextHeight, /** @type {boolean} */ effectiveMultiline) => {
+        if (
+          animateHeight
+          && !isReduced
+          && prevAppliedMultiRef.current === effectiveMultiline
+          && currentVisualH !== null
+          && Math.abs(currentVisualH - nextHeight) >= 1
+          && typeof el.animate === 'function'
+        ) {
+          const anim = el.animate(
+            [{ height: `${currentVisualH}px` }, { height: `${nextHeight}px` }],
+            { duration: COMPOSER_TEXTAREA_HEIGHT_DURATION_MS, easing: COMPOSER_HEIGHT_EASING },
+          );
+          textareaAnimRef.current = anim ?? null;
+          if (anim) {
+            const clear = () => {
+              if (textareaAnimRef.current === anim) textareaAnimRef.current = null;
+            };
+            anim.onfinish = clear;
+            anim.oncancel = clear;
+          }
+        }
+        prevAppliedHeightRef.current = nextHeight;
+        prevAppliedMultiRef.current = effectiveMultiline;
+      };
+
       if (alwaysMultiline) {
-        measureComposerTextareaHeight(el, text, {
+        const { height: nextHeight } = measureComposerTextareaHeight(el, text, {
           singleLineHeight: effectiveSingle,
           maxHeight,
         });
+        applyHeightTransition(nextHeight, true);
         return;
       }
       const prevMulti = multilineRef.current;
       if (!prevMulti && el.clientWidth > 60) {
         singleLineWidthRef.current = Math.max(60, el.clientWidth - 4);
       }
-      const { multiline: measuredMulti } = measureComposerTextareaHeight(el, text, {
+      const { height: measuredHeight, multiline: measuredMulti } = measureComposerTextareaHeight(el, text, {
         singleLineHeight: effectiveSingle,
         maxHeight,
       });
@@ -287,11 +352,18 @@ export function useComposerMultiline(/** @type {any} */ {
         if (!prevMulti && nextMulti) {
           el.style.height = `${effectiveSingle}px`;
           el.style.overflowY = 'hidden';
+          prevAppliedHeightRef.current = effectiveSingle;
+        } else {
+          prevAppliedHeightRef.current = measuredHeight;
         }
+        // 保留旧布局标记，确保紧随其后的切换帧由外层 frame 接管过渡而 textarea 不重复播动画
+        prevAppliedMultiRef.current = prevMulti;
         multilineRef.current = nextMulti;
         setMultiline(nextMulti);
         onMultilineChange?.(nextMulti);
+        return;
       }
+      applyHeightTransition(measuredHeight, prevMulti);
     };
 
     syncHeight();
@@ -305,7 +377,7 @@ export function useComposerMultiline(/** @type {any} */ {
     });
     observer.observe(el);
     return () => observer.disconnect();
-  }, [inputRef, text, multiline, singleLineBudgetPx, singleLineHeight, maxHeight, alwaysMultiline, onMultilineChange]);
+  }, [inputRef, text, multiline, singleLineBudgetPx, singleLineHeight, maxHeight, alwaysMultiline, resetKey, reduced, animateHeight, onMultilineChange]);
 
   return alwaysMultiline ? true : multiline;
 }
