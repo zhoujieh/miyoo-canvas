@@ -16,15 +16,28 @@ test('requirement-board #272: sortKpisByPriority 稳定升序排列', () => {
   assert.deepEqual(sorted.map(item => item.id), ['p1-a', 'p1-b', 'p3', 'unranked-a', 'unranked-b']);
 });
 
-test('requirement-board #348: 双卡置顶 → 正文 → 紧凑关联画板顺序渲染且支持单卡/双卡 data-brief-count', async () => {
-  const { RequirementBoardOverview } = await loadBundledModule('src/requirement-board/requirement-board-overview.jsx');
+test('requirement-board #348: 多卡置顶 → 章节卡片 → 紧凑关联画板顺序渲染且支持序号与章节拆分', async () => {
+  const { RequirementBoardOverview, splitMarkdownIntoSections } = await loadBundledModule('src/requirement-board/requirement-board-overview.jsx');
+
+  const sections = splitMarkdownIntoSections(
+    '引言段\n\n## 核心改动\n\n- 第一项\n\n```md\n## 代码块内标题不应拆分\n```\n\n## 边界与不做\n\n- 第二项',
+  );
+  assert.deepEqual(
+    sections.map(s => s.title),
+    [null, '核心改动', '边界与不做'],
+  );
+  assert.ok(sections[1].body.includes('## 代码块内标题不应拆分'));
+
+  const noHeading = splitMarkdownIntoSections('无标题正文内容');
+  assert.deepEqual(noHeading, [{ title: null, body: '无标题正文内容' }]);
+
   const mdHtml = renderToStaticMarkup(React.createElement(RequirementBoardOverview, {
     board: {
       title: 'Markdown 看板',
       overview: {
         background: '- 现状链路长\n* 核心指标缺失',
         goals: ['压缩首屏信息密度', '统一概览阅读秩序'],
-        markdown: '## 核心改动\n\n- **核心目标**：提升 `tabular-nums` 可读性\n\n> 低噪引用块',
+        markdown: '## 核心改动\n\n- **核心目标**：提升 `tabular-nums` 可读性\n\n> 低噪引用块\n\n## 边界与不做\n\n- 暂不改动后端接口',
         summary: '旧摘要不应抢占主位',
         scopeItems: [
           { id: 'linked-1', title: '首页画板', summary: '单行说明', status: 'in-progress', linkedSceneId: 'home', linkedBoardId: 'b1' },
@@ -37,19 +50,23 @@ test('requirement-board #348: 双卡置顶 → 正文 → 紧凑关联画板顺�
   const briefIdx = mdHtml.indexOf('data-testid="req-board-brief"');
   const mdIdx = mdHtml.indexOf('data-testid="req-board-markdown"');
   const linkedIdx = mdHtml.indexOf('req-board-linked-section');
-  assert.ok(briefIdx >= 0 && mdIdx > briefIdx && linkedIdx > mdIdx, '应按 双卡置顶 → 正文 → 紧凑关联画板 顺序渲染');
+  assert.ok(briefIdx >= 0 && mdIdx > briefIdx && linkedIdx > mdIdx, '应按 多卡置顶 → 章节卡片 → 紧凑关联画板 顺序渲染');
   assert.ok(mdHtml.includes('data-brief-count="2"'));
   assert.ok(mdHtml.includes('data-testid="req-board-background-card"'));
   assert.ok(mdHtml.includes('data-testid="req-board-goals-card"'));
-  assert.ok(mdHtml.includes('req-board-brief-list'));
+  assert.ok(mdHtml.includes('<ol class="req-board-brief-list">'));
+  assert.ok(mdHtml.includes('req-board-item-index'));
+  assert.ok(mdHtml.includes('>1.</span>'));
+  assert.ok(mdHtml.includes('>2.</span>'));
   assert.ok(mdHtml.includes('现状链路长'));
   assert.equal(mdHtml.includes('- 现状链路长'), false);
   assert.equal(mdHtml.includes('* 核心指标缺失'), false);
   assert.ok(mdHtml.includes('压缩首屏信息密度'));
   assert.ok(mdHtml.includes('统一概览阅读秩序'));
   assert.equal(mdHtml.includes('req-board-goal-index'), false);
-  assert.ok(mdHtml.includes('req-board-md-heading'));
-  assert.ok(mdHtml.includes('data-level="2"'));
+  assert.equal((mdHtml.match(/data-testid="req-board-md-card"/g) ?? []).length, 2, '两个 ## 章节应拆分为两张独立卡片');
+  assert.ok(mdHtml.includes('class="req-board-brief-title">核心改动</h3>'));
+  assert.ok(mdHtml.includes('class="req-board-brief-title">边界与不做</h3>'));
   assert.ok(mdHtml.includes('req-board-md-quote'));
   assert.ok(mdHtml.includes('req-board-md-inline-code'));
   assert.ok(mdHtml.includes('req-board-linked-grid'));
@@ -71,6 +88,7 @@ test('requirement-board #348: 双卡置顶 → 正文 → 紧凑关联画板顺�
   }));
   assert.ok(singleCardHtml.includes('data-brief-count="1"'));
   assert.ok(singleCardHtml.includes('req-board-brief-prose'));
+  assert.equal(singleCardHtml.includes('req-board-item-index'), false, '单条内容不应强加孤立的 1.');
   assert.equal(singleCardHtml.includes('data-testid="req-board-goals-card"'), false);
 
   const fourCardHtml = renderToStaticMarkup(React.createElement(RequirementBoardOverview, {

@@ -815,7 +815,8 @@ dialog:is(.ui-dialog, .ui-drawer):not([open])::backdrop {
   transition: background-color var(--motion-fast-duration, var(--motion-fast)) var(--ease-out);
 }
 .req-board-locate-btn,
-.req-board-linked-title {
+.req-board-linked-title,
+.req-board-ref-arrow {
   transition: color var(--motion-fast-duration, var(--motion-fast)) var(--ease-out);
 }
 @keyframes ui-loading-overlay-spin {

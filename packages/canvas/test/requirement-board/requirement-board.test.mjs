@@ -234,6 +234,10 @@ test('requirement-board ui: 概览、数据看板、埋点与空态/有数状态
   }));
   assert.ok(trackingHtml.includes('card_click'));
   assert.ok(trackingHtml.includes('需求文档'));
+  assert.ok(trackingHtml.includes('data-testid="req-ref-r1"'));
+  assert.ok(trackingHtml.includes('req-board-ref-arrow'));
+  assert.equal(trackingHtml.includes('req-board-ref-url'), false);
+  assert.equal(trackingHtml.includes('>https://example.com/prd<'), false);
   assert.equal(trackingHtml.includes('javascript:alert(1)'), false);
 
   const emptyPaneHtml = renderToStaticMarkup(React.createElement(RequirementBoardPane, {

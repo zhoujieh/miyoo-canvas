@@ -529,6 +529,7 @@ button.ui-section-header {
 .req-board-markdown div:has(> table),
 .req-board-goals-panel,
 .req-board-brief-card,
+.req-board-section-card,
 .req-board-item-card,
 .req-board-linked-item,
 .req-board-kpi-card,

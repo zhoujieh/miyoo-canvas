@@ -44,6 +44,61 @@ const MARKDOWN_COMPONENTS = Object.freeze({
   inlineCode: MarkdownInlineCode,
 });
 
+/**
+ * 将 Markdown 文本按顶层一/二级标题拆分为独立章节卡片，正确跳过 fenced code block 内的标题行。
+ * @param {string} markdownText
+ * @returns {Array<{ title: string | null, body: string }>}
+ */
+export function splitMarkdownIntoSections(markdownText) {
+  if (typeof markdownText !== 'string') return [];
+  const trimmed = markdownText.trim();
+  if (!trimmed) return [];
+
+  const lines = trimmed.split('\n');
+  /** @type {Array<{ title: string | null, bodyLines: string[] }>} */
+  const rawSections = [];
+  /** @type {{ title: string | null, bodyLines: string[] } | null} */
+  let current = null;
+  /** @type {{ char: string, len: number } | null} */
+  let activeFence = null;
+
+  for (const line of lines) {
+    const fenceMatch = line.match(/^[ ]{0,3}(`{3,}|~{3,})/);
+    if (fenceMatch) {
+      const marker = fenceMatch[1];
+      if (!activeFence) {
+        activeFence = { char: marker[0], len: marker.length };
+      } else if (marker[0] === activeFence.char && marker.length >= activeFence.len && /^[ ]{0,3}(`+|~+)[ \t]*$/.test(line)) {
+        activeFence = null;
+      }
+    }
+
+    if (!activeFence) {
+      const headingMatch = line.match(/^#{1,2}\s+(.+)$/);
+      if (headingMatch) {
+        if (current) rawSections.push(current);
+        current = { title: headingMatch[1].trim(), bodyLines: [] };
+        continue;
+      }
+    }
+
+    if (!current) {
+      current = { title: null, bodyLines: [] };
+    }
+    current.bodyLines.push(line);
+  }
+  if (current) rawSections.push(current);
+
+  const sections = rawSections
+    .map(section => ({
+      title: section.title,
+      body: section.bodyLines.join('\n').trim(),
+    }))
+    .filter(section => Boolean(section.title || section.body));
+
+  return sections.length > 0 ? sections : [{ title: null, body: trimmed }];
+}
+
 /** @param {unknown} raw */
 function parseBackgroundLines(raw) {
   if (typeof raw !== 'string') return [];
@@ -85,13 +140,14 @@ function BriefCard({ kind, testId, title, lines }) {
     <article className="req-board-brief-card" data-brief-kind={kind} data-testid={testId}>
       <h3 className="req-board-brief-title">{title}</h3>
       {lines.length > 1 ? (
-        <ul className="req-board-brief-list">
+        <ol className="req-board-brief-list">
           {lines.map((line, idx) => (
             <li key={`${idx}-${line.slice(0, 12)}`} className="req-board-brief-list-item">
-              {line}
+              <span className="req-board-item-index" aria-hidden="true">{idx + 1}.</span>
+              <span className="req-board-brief-text">{line}</span>
             </li>
           ))}
-        </ul>
+        </ol>
       ) : (
         <p className="req-board-brief-prose">{lines[0]}</p>
       )}
@@ -251,6 +307,7 @@ export function RequirementBoardOverview({ board, onLocateBoard }) {
   const scopeProgressText = `已完成 ${doneCount} / ${scopeItems.length}${inProgressCount > 0 ? ` · 进行中 ${inProgressCount}` : ''}`;
 
   if (markdownText) {
+    const mdSections = splitMarkdownIntoSections(markdownText);
     return (
       <div className="req-board-body" data-testid="req-board-overview">
         <div className="req-board-content-inner">
@@ -261,9 +318,24 @@ export function RequirementBoardOverview({ board, onLocateBoard }) {
             progressLines={progressLines}
           />
 
-          <section className="req-board-markdown" data-testid="req-board-markdown">
-            <Markdown contentWidth="100%" components={MARKDOWN_COMPONENTS}>{markdownText}</Markdown>
-          </section>
+          <div className="req-board-md-cards" data-testid="req-board-markdown">
+            {mdSections.map((section, idx) => (
+              <article
+                key={`${idx}-${section.title ?? 'intro'}`}
+                className="req-board-section-card"
+                data-testid="req-board-md-card"
+              >
+                {section.title && (
+                  <h3 className="req-board-brief-title">{section.title}</h3>
+                )}
+                {section.body && (
+                  <div className="req-board-markdown">
+                    <Markdown contentWidth="100%" components={MARKDOWN_COMPONENTS}>{section.body}</Markdown>
+                  </div>
+                )}
+              </article>
+            ))}
+          </div>
 
           {linkedScopeItems.length > 0 && (
             <section className="req-board-section req-board-linked-section">
