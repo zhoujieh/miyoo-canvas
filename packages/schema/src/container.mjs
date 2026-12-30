@@ -1,4 +1,4 @@
-import { deviceGeometry } from './layout/devices.mjs';
+import { deviceGeometry, resolveBoardDefaults } from './layout/devices.mjs';
 import {
   DEFAULT_MINIAPP_CAPSULE,
   NATIVE_PRESENTATIONS,
@@ -249,12 +249,7 @@ export function isAppFullscreenActive(container, context) {
  * @param {{ boardMode?: unknown, serviceMode?: unknown, pageViewportFit?: unknown, isAppFullscreen?: boolean, isPc?: boolean, surfaceKind?: string }} [options]
  */
 export function resolveEffectiveSafeAreaMode({
-  boardMode,
-  serviceMode,
-  pageViewportFit,
-  isAppFullscreen = false,
-  isPc = false,
-  surfaceKind = 'web',
+  boardMode, serviceMode, pageViewportFit, isAppFullscreen = false, isPc = false, surfaceKind = 'web',
 } = {}) {
   if (isPc === true) return 'cover';
   if (surfaceKind && surfaceKind !== 'web') return 'cover';
@@ -386,20 +381,39 @@ function derivePlatformSafeArea(platform, geom, explicitSafeArea) {
   const bottom = Number.isFinite(explicitSafeArea?.bottom) ? explicitSafeArea.bottom : presetBase.bottom;
   const left = Number.isFinite(explicitSafeArea?.left) ? explicitSafeArea.left : presetBase.left;
   return {
-    top: roundSafeInset(top),
-    right: roundSafeInset(right),
-    bottom: roundSafeInset(bottom),
-    left: roundSafeInset(left),
+    top: roundSafeInset(top), right: roundSafeInset(right), bottom: roundSafeInset(bottom), left: roundSafeInset(left),
   };
 }
 
 /**
- * 多端统一画板容器运行时上下文唯一解析入口（Web / 小程序 / iOS / Android / HarmonyOS）。
- * 统一推导：设备几何、`isPc`、生效 `platform/clientType`、度量单位、`safeArea` 以及小程序默认 `87x32` 右上角胶囊禁区。
- * @param {{ service?: any, board?: any, device?: any, isPc?: boolean }} [params]
+ * @param {any} board
+ * @param {Record<string, any>} params
+ * @param {any} [extOptions]
  */
-export function resolveBoardRuntimeContext({ service = null, board = null, device = undefined, isPc = undefined } = {}) {
-  const hasExplicitDeviceOnBoard = board?.device !== undefined || device !== undefined;
+function resolveRuntimeDefaultsAndDevices(board, params, extOptions) {
+  const inlineOpts = params?.options && typeof params.options === 'object' ? params.options : undefined;
+  const optObj = extOptions && typeof extOptions === 'object' ? extOptions : inlineOpts;
+  const canvas = params?.canvas
+    ?? optObj?.canvas
+    ?? (optObj && !Object.hasOwn(optObj, 'canvas') && !Object.hasOwn(optObj, 'customDevices')
+      && (optObj.defaults !== undefined || Array.isArray(optObj.scenes) || Array.isArray(optObj.groups))
+      ? optObj
+      : undefined);
+  const customDevices = params?.customDevices ?? params?.devices ?? optObj?.customDevices ?? optObj?.devices ?? undefined;
+  const defaults = canvas ? resolveBoardDefaults(board, canvas) : undefined;
+  return { defaults, customDevices };
+}
+
+/**
+ * 多端统一画板容器运行时上下文唯一解析入口（Web / 小程序 / iOS / Android / HarmonyOS）
+ * 统一推导：设备几何、`isPc`、生效 `platform/clientType`、度量单位、`safeArea` 以及小程序默认 `87x32` 右上角胶囊禁区
+ * @param {{ service?: any, board?: any, device?: any, isPc?: boolean, canvas?: any, customDevices?: Record<string, any>, devices?: Record<string, any>, options?: { canvas?: any, customDevices?: Record<string, any>, devices?: Record<string, any> } }} [params]
+ * @param {{ canvas?: any, customDevices?: Record<string, any>, devices?: Record<string, any> }} [options]
+ */
+export function resolveBoardRuntimeContext(params = {}, options = undefined) {
+  const { service = null, board = null, device = undefined, isPc = undefined } = params ?? {};
+  const { defaults, customDevices } = resolveRuntimeDefaultsAndDevices(board, params, options);
+  const hasExplicitDeviceOnBoard = board?.device !== undefined || device !== undefined || defaults?.device !== undefined;
   const isPrecomputedGeom = Boolean(
     device && typeof device === 'object'
     && Number.isFinite(device.w) && Number.isFinite(device.h)
@@ -407,7 +421,7 @@ export function resolveBoardRuntimeContext({ service = null, board = null, devic
   );
   const geom = isPrecomputedGeom
     ? device
-    : deviceGeometry({ ...(board ?? {}), ...(device !== undefined ? { device } : {}) }, undefined, undefined);
+    : deviceGeometry({ ...(board ?? {}), ...(device !== undefined ? { device } : {}) }, undefined, defaults, customDevices);
 
   const effectiveIsPc = typeof isPc === 'boolean' ? isPc : Boolean(geom.isPc);
   const container = service?.container ?? null;
@@ -449,10 +463,8 @@ export function resolveBoardRuntimeContext({ service = null, board = null, devic
     safeArea = derivePlatformSafeArea(platform, geom, context.safeArea);
   } else {
     safeArea = {
-      top: roundSafeInset(geom.top),
-      right: roundSafeInset(geom.right),
-      bottom: roundSafeInset(geom.bottom),
-      left: roundSafeInset(geom.left),
+      top: roundSafeInset(geom.top), right: roundSafeInset(geom.right),
+      bottom: roundSafeInset(geom.bottom), left: roundSafeInset(geom.left),
     };
   }
 
@@ -473,11 +485,7 @@ export function resolveBoardRuntimeContext({ service = null, board = null, devic
       : (safeArea.top > 0 ? roundSafeInset(safeArea.top + 4) : 24);
     const x = Number.isFinite(rawCap.x) ? Math.max(0, Number(rawCap.x)) : Math.max(0, roundSafeInset(geom.w - right - width));
     capsuleSafeArea = {
-      enabled: true,
-      width,
-      height,
-      top,
-      right,
+      enabled: true, width, height, top, right,
       rect: { x, y: top, w: width, h: height, unit: 'px' },
     };
   }
@@ -516,21 +524,14 @@ export function resolveBoardRuntimeContext({ service = null, board = null, devic
       ...(surface.designWidth ? { designWidth: surface.designWidth } : {}),
     },
     device: {
-      w: geom.w,
-      h: geom.h,
-      kind: geom.kind,
-      category: geom.category,
-      isPc: effectiveIsPc,
-      orientation: geom.orientation,
-      presetId: geom.presetId ?? null,
+      w: geom.w, h: geom.h, kind: geom.kind, category: geom.category,
+      isPc: effectiveIsPc, orientation: geom.orientation, presetId: geom.presetId ?? null,
     },
     safeArea,
     capsuleSafeArea,
     templateVars: {
-      top: String(safeArea.top),
-      right: String(safeArea.right),
-      bottom: String(safeArea.bottom),
-      left: String(safeArea.left),
+      top: String(safeArea.top), right: String(safeArea.right),
+      bottom: String(safeArea.bottom), left: String(safeArea.left),
       ...(clientType ? { clientType } : {}),
       ...(version ? { version } : {}),
     },

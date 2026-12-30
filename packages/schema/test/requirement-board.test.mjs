@@ -189,3 +189,70 @@ test('requirement-board: overview.markdown 自由正文、上限截断、合并�
   assert.equal(snap.data.snapshots[0].kpis[1].priority, 1);
   assert.equal(snap.data.snapshots[0].kpis[2].priority, undefined);
 });
+
+test('[鉴权] requirement-board：mergeRequirementBoard 递归剥离 __proto__/constructor/prototype 危险键', () => {
+  const pollutedExisting = JSON.parse(
+    '{"title":"旧需求","__proto__":{"pollutedBase":true},"overview":{"summary":"旧摘要","constructor":{"bad":1}}}',
+  );
+  const pollutedPatch = JSON.parse(
+    '{"stage":"dev","__proto__":{"pollutedPatch":true},"constructor":{"x":1},"prototype":{"y":2},"overview":{"summary":"新摘要","__proto__":{"pollutedOv":true},"scopeItems":[{"id":"s1","title":"范围1","__proto__":{"pollutedItem":true}}]}}',
+  );
+  const merged = mergeRequirementBoard(pollutedExisting, pollutedPatch, {
+    now: () => '2026-12-30T00:00:00.000Z',
+  });
+
+  assert.equal(({}).pollutedBase, undefined);
+  assert.equal(({}).pollutedPatch, undefined);
+  assert.equal(({}).pollutedOv, undefined);
+  assert.equal(({}).pollutedItem, undefined);
+  assert.equal(Object.hasOwn(merged, '__proto__'), false);
+  assert.equal(Object.hasOwn(merged, 'constructor'), false);
+  assert.equal(Object.hasOwn(merged, 'prototype'), false);
+  assert.equal(Object.hasOwn(merged.overview, '__proto__'), false);
+  assert.equal(Object.hasOwn(merged.overview, 'constructor'), false);
+  assert.equal(Object.hasOwn(merged.overview.scopeItems[0], '__proto__'), false);
+  assert.equal(merged.title, '旧需求');
+  assert.equal(merged.overview.summary, '新摘要');
+});
+
+test('[业务] requirement-board：upsertMetricsSnapshotInDoc 第 41 期淘汰最早普通快照并保留 baseline/target 锚点', () => {
+  let doc = null;
+  let res = upsertMetricsSnapshotInDoc(doc, {
+    id: 'base-0',
+    label: '立项基线',
+    phase: 'baseline',
+    kpis: [{ id: 'k1', label: '转化率', baselineValue: 10 }],
+  });
+  assert.equal(res.ok, true);
+  doc = res.data;
+
+  res = upsertMetricsSnapshotInDoc(doc, {
+    id: 'target-0',
+    label: '上线目标',
+    phase: 'target',
+    kpis: [{ id: 'k1', label: '转化率', targetValue: 15 }],
+  });
+  assert.equal(res.ok, true);
+  doc = res.data;
+
+  // 追加 38 条普通期次凑满 40 条上限，随后写入第 41 期与第 42 期
+  for (let i = 1; i <= 40; i += 1) {
+    res = upsertMetricsSnapshotInDoc(doc, {
+      id: `post-${i}`,
+      label: `上线第 ${i} 期`,
+      phase: i % 2 === 0 ? 'custom' : 'post-launch',
+      kpis: [{ id: 'k1', label: '转化率', currentValue: 10 + i * 0.1 }],
+    });
+    assert.equal(res.ok, true);
+    doc = res.data;
+  }
+
+  assert.equal(doc.snapshots.length, 40);
+  const ids = doc.snapshots.map(item => item.id);
+  assert.equal(ids[0], 'base-0');
+  assert.equal(ids[1], 'target-0');
+  assert.equal(ids.includes('post-1'), false);
+  assert.equal(ids.includes('post-2'), false);
+  assert.equal(ids[2], 'post-3');
+  assert.equal(ids.at(-1), 'post-40');
+});

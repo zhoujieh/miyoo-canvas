@@ -33,6 +33,18 @@ function isPlainObject(value) {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value));
 }
 
+/** @param {any} value @returns {any} */
+function stripForbiddenKeys(value) {
+  if (Array.isArray(value)) return value.map(stripForbiddenKeys);
+  if (!isPlainObject(value)) return value;
+  /** @type {Record<string, any>} */
+  const clean = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (!FORBIDDEN_KEYS.has(key)) clean[key] = stripForbiddenKeys(entry);
+  }
+  return clean;
+}
+
 /**
  * @param {unknown} raw
  * @param {number} maxLength
@@ -140,11 +152,7 @@ export function sanitizeHttpUrl(raw) {
 }
 
 export function createEmptyMetricsDoc() {
-  return {
-    schemaVersion: REQUIREMENT_BOARD_SCHEMA_VERSION,
-    updatedAt: /** @type {string | null} */ (null),
-    snapshots: /** @type {any[]} */ ([]),
-  };
+  return { schemaVersion: REQUIREMENT_BOARD_SCHEMA_VERSION, updatedAt: /** @type {string | null} */ (null), snapshots: /** @type {any[]} */ ([]) };
 }
 
 /**
@@ -163,10 +171,7 @@ function normalizeScopeItem(raw, index, errors) {
     return null;
   }
   /** @type {Record<string, any>} */
-  const item = {
-    id: cleanId(raw.id, `scope-${index + 1}`),
-    title,
-  };
+  const item = { id: cleanId(raw.id, `scope-${index + 1}`), title };
   const summary = cleanOptionalText(raw.summary, 400, { multiline: true });
   if (summary) item.summary = summary;
   const detail = cleanOptionalText(raw.detail, 4000, { multiline: true });
@@ -197,8 +202,7 @@ function normalizeTrackingItem(raw, index, errors) {
   }
   /** @type {Record<string, any>} */
   const item = {
-    id: cleanId(raw.id, `track-${index + 1}`),
-    event,
+    id: cleanId(raw.id, `track-${index + 1}`), event,
     description: cleanText(raw.description, 500, { multiline: true }),
   };
   const status = cleanEnum(raw.status, TRACKING_STATUSES);
@@ -225,11 +229,7 @@ function normalizeReferenceItem(raw, index, errors) {
   }
   const title = cleanText(raw.title, 160) || safeUrl;
   /** @type {Record<string, any>} */
-  const item = {
-    id: cleanId(raw.id, `ref-${index + 1}`),
-    title,
-    url: safeUrl,
-  };
+  const item = { id: cleanId(raw.id, `ref-${index + 1}`), title, url: safeUrl };
   const kind = cleanEnum(raw.kind, REFERENCE_KINDS);
   if (kind) item.kind = kind;
   return item;
@@ -304,12 +304,8 @@ export function normalizeRequirementBoard(raw, { now = () => new Date().toISOStr
 
   /** @type {Record<string, any>} */
   const doc = {
-    schemaVersion: REQUIREMENT_BOARD_SCHEMA_VERSION,
-    updatedAt: cleanIsoDate(raw.updatedAt, now()),
-    title,
-    overview,
-    tracking,
-    references,
+    schemaVersion: REQUIREMENT_BOARD_SCHEMA_VERSION, updatedAt: cleanIsoDate(raw.updatedAt, now()),
+    title, overview, tracking, references,
   };
   const iteration = cleanOptionalText(raw.iteration, 64);
   if (iteration) doc.iteration = iteration;
@@ -336,8 +332,8 @@ export function validateRequirementBoard(raw, options = {}) {
  * @param {{ now?: () => string }} [options]
  */
 export function mergeRequirementBoard(existing, patch, { now = () => new Date().toISOString() } = {}) {
-  const base = isPlainObject(existing) ? existing : {};
-  const incoming = isPlainObject(patch) ? patch : {};
+  const base = isPlainObject(existing) ? stripForbiddenKeys(existing) : {};
+  const incoming = isPlainObject(patch) ? stripForbiddenKeys(patch) : {};
   const baseOverview = isPlainObject(base.overview) ? base.overview : {};
   const incomingOverview = isPlainObject(incoming.overview) ? incoming.overview : {};
   /** @type {Record<string, any>} */
@@ -346,10 +342,7 @@ export function mergeRequirementBoard(existing, patch, { now = () => new Date().
     ...incoming,
     schemaVersion: REQUIREMENT_BOARD_SCHEMA_VERSION,
     updatedAt: now(),
-    overview: {
-      ...baseOverview,
-      ...incomingOverview,
-    },
+    overview: { ...baseOverview, ...incomingOverview },
   };
   if (incoming.title === undefined && base.title !== undefined) merged.title = base.title;
   if (incoming.tracking === undefined && base.tracking !== undefined) merged.tracking = base.tracking;
@@ -381,10 +374,7 @@ function normalizeKpi(raw, index, errors) {
     return null;
   }
   /** @type {Record<string, any>} */
-  const kpi = {
-    id: cleanId(raw.id, `kpi-${index + 1}`),
-    label,
-  };
+  const kpi = { id: cleanId(raw.id, `kpi-${index + 1}`), label };
   const unit = cleanOptionalText(raw.unit, 24);
   if (unit) kpi.unit = unit;
   const baselineValue = cleanMetricValue(raw.baselineValue);
@@ -452,11 +442,7 @@ function normalizeChart(raw, index, errors) {
     return null;
   }
   /** @type {Record<string, any>} */
-  const chart = {
-    id: cleanId(raw.id, `chart-${index + 1}`),
-    title,
-    kind,
-  };
+  const chart = { id: cleanId(raw.id, `chart-${index + 1}`), title, kind };
   const subtitle = cleanOptionalText(raw.subtitle, 240);
   if (subtitle) chart.subtitle = subtitle;
   const launchMarker = cleanOptionalText(raw.launchMarker, 64);
@@ -528,12 +514,7 @@ export function normalizeMetricsSnapshot(raw, { now = () => new Date().toISOStri
     : [];
   /** @type {Record<string, any>} */
   const snapshot = {
-    id,
-    label,
-    phase,
-    capturedAt: cleanIsoDate(raw.capturedAt, now()),
-    kpis,
-    charts,
+    id, label, phase, capturedAt: cleanIsoDate(raw.capturedAt, now()), kpis, charts,
   };
   const windowLabel = cleanOptionalText(raw.windowLabel, 120);
   if (windowLabel) snapshot.windowLabel = windowLabel;
@@ -546,6 +527,15 @@ export function normalizeMetricsSnapshot(raw, { now = () => new Date().toISOStri
     return errors.length > 0 ? { ok: false, data: null, errors } : { ok: true, data: snapshot, errors: [] };
   }
   return snapshot;
+}
+
+/** @param {any[]} list */
+function trimSnapshotsPreservingAnchors(list) {
+  while (list.length > MAX_SNAPSHOTS) {
+    const evictIdx = list.findIndex(item => item.phase !== 'baseline' && item.phase !== 'target');
+    list.splice(evictIdx >= 0 ? evictIdx : 0, 1);
+  }
+  return list;
 }
 
 /**
@@ -568,7 +558,7 @@ export function normalizeMetricsSnapshotsDoc(raw, { now = () => new Date().toISO
   /** @type {any[]} */
   const snapshots = [];
   const seen = new Set();
-  for (const [idx, item] of rawList.slice(0, MAX_SNAPSHOTS).entries()) {
+  for (const [idx, item] of rawList.slice(0, MAX_SNAPSHOTS * 4).entries()) {
     const res = normalizeMetricsSnapshot(item, { now, strict: true });
     if (!res.ok) {
       if (strict) {
@@ -584,6 +574,7 @@ export function normalizeMetricsSnapshotsDoc(raw, { now = () => new Date().toISO
       snapshots.push(res.data);
     }
   }
+  trimSnapshotsPreservingAnchors(snapshots);
   const doc = {
     schemaVersion: REQUIREMENT_BOARD_SCHEMA_VERSION,
     updatedAt: snapshots.length > 0 ? cleanIsoDate(raw.updatedAt, now()) : (raw.updatedAt ? cleanIsoDate(raw.updatedAt, null) : null),
@@ -616,7 +607,7 @@ export function upsertMetricsSnapshotInDoc(existingDoc, rawSnapshot, { now = () 
   const existingIdx = nextSnapshots.findIndex(/** @param {any} item */ item => item.id === checked.data.id);
   if (existingIdx >= 0) nextSnapshots[existingIdx] = checked.data;
   else nextSnapshots.push(checked.data);
-  if (nextSnapshots.length > MAX_SNAPSHOTS) nextSnapshots.splice(0, nextSnapshots.length - MAX_SNAPSHOTS);
+  trimSnapshotsPreservingAnchors(nextSnapshots);
   return {
     ok: true, snapshot: checked.data,
     data: { schemaVersion: REQUIREMENT_BOARD_SCHEMA_VERSION, updatedAt: now(), snapshots: nextSnapshots },

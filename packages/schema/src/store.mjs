@@ -1,3 +1,4 @@
+// @ts-check
 import { createHash, randomUUID } from 'node:crypto';
 import { link, lstat, open, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -9,7 +10,7 @@ import {
   compareSchemaVersions,
   DEFAULT_MAX_SCHEMA_BACKUPS,
 } from './schema-backup.mjs';
-import { SCHEMA_VERSION } from './validate.mjs';
+import { DOCUMENT_NAMES, migrateDocumentToVersion, SCHEMA_VERSION } from './validate-schema.mjs';
 
 const staleAfterMs = 5_000;
 const lockTimeoutMs = 6_000;
@@ -247,12 +248,28 @@ function conflict(expectedEtag, currentEtag, bytes, incoming) {
 }
 
 /**
+ * @param {string} filePath
+ * @returns {import('./schema-types.d.mts').DocumentName | null}
+ */
+function inferDocumentName(filePath) {
+  const stem = path.basename(filePath, '.json');
+  return DOCUMENT_NAMES.includes(/** @type {any} */ (stem))
+    ? /** @type {import('./schema-types.d.mts').DocumentName} */ (stem)
+    : null;
+}
+
+/**
  * @param {string} file
  * @param {any} incoming
  * @param {string | null | undefined} expectedEtag
  * @param {((draft: any) => any) | undefined} mutator
  * @param {boolean} [compare]
- * @param {{ targetVersion?: string | number, maxBackups?: number }} [options]
+ * @param {{
+ *   targetVersion?: string | number,
+ *   maxBackups?: number,
+ *   autoMigrate?: boolean,
+ *   docName?: import('./schema-types.d.mts').DocumentName | string | null,
+ * }} [options]
  */
 async function save(
   file,
@@ -260,7 +277,12 @@ async function save(
   expectedEtag,
   mutator,
   compare = true,
-  { targetVersion = SCHEMA_VERSION, maxBackups = DEFAULT_MAX_SCHEMA_BACKUPS } = {},
+  {
+    targetVersion = SCHEMA_VERSION,
+    maxBackups = DEFAULT_MAX_SCHEMA_BACKUPS,
+    autoMigrate = false,
+    docName = undefined,
+  } = {},
 ) {
   if (compare && expectedEtag !== null &&
       (typeof expectedEtag !== 'string' || !/^[a-f0-9]{64}$/.test(expectedEtag))) {
@@ -275,8 +297,16 @@ async function save(
     let data = incoming;
     if (mutator) {
       if (!current) throw new StoreError('FILE_MISSING', '待修改的描述文件不存在');
-      const draft = structuredClone(current.data);
+      const needsAutoMigrate = Boolean(autoMigrate && compareSchemaVersions(current.data?.schema, targetVersion) === -1);
+      const resolvedDocName = docName ?? inferDocumentName(target);
+      let draft = structuredClone(current.data);
+      if (needsAutoMigrate) {
+        draft = migrateDocumentToVersion(resolvedDocName, draft, targetVersion);
+      }
       data = await mutator(draft) ?? draft;
+      if (needsAutoMigrate && compareSchemaVersions(data?.schema, targetVersion) === -1) {
+        data = migrateDocumentToVersion(resolvedDocName, data, targetVersion);
+      }
     }
 
     checkEnvelope(data, true, { allowLowerMajor: false, targetVersion });
@@ -327,11 +357,23 @@ export function write(file, data, { expectedEtag, targetVersion = SCHEMA_VERSION
 /**
  * @param {string} file
  * @param {(draft: any) => any} mutator
- * @param {{ expectedEtag?: string | null, targetVersion?: string | number, maxBackups?: number }} [options]
+ * @param {{
+ *   expectedEtag?: string | null,
+ *   targetVersion?: string | number,
+ *   maxBackups?: number,
+ *   autoMigrate?: boolean,
+ *   docName?: import('./schema-types.d.mts').DocumentName | string | null,
+ * }} [options]
  */
-export function patch(file, mutator, { expectedEtag, targetVersion = SCHEMA_VERSION, maxBackups = DEFAULT_MAX_SCHEMA_BACKUPS } = {}) {
+export function patch(file, mutator, {
+  expectedEtag,
+  targetVersion = SCHEMA_VERSION,
+  maxBackups = DEFAULT_MAX_SCHEMA_BACKUPS,
+  autoMigrate = false,
+  docName = undefined,
+} = {}) {
   if (typeof mutator !== 'function') throw new TypeError('mutator 必须是函数');
-  return save(file, undefined, expectedEtag, mutator, true, { targetVersion, maxBackups });
+  return save(file, undefined, expectedEtag, mutator, true, { targetVersion, maxBackups, autoMigrate, docName });
 }
 
 /** @param {unknown} value */
