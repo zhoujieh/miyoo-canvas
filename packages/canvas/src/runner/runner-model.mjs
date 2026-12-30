@@ -210,7 +210,16 @@ export function discoverRunnerCapabilities({ data = null, model = null, isPublic
     }
   }
 
-  // 3. 小程序同样按项目级根入口聚合（服务去重 / 外链按 origin 去重），不罗列局部画板
+  // 3. 小程序按项目级根入口聚合：自动发现 container.kind === 'miniapp' 服务与画布内小程序源（均不罗列局部画板）
+  for (const svc of services) {
+    if (!svc?.id || svc.container?.kind !== 'miniapp') continue;
+    const hasProxyOrOrigin = Boolean((svc.proxy !== false && svc.proxyOrigin) || svc.origin);
+    if (!hasProxyOrOrigin) continue;
+    const key = `svc:${svc.id}`;
+    if (seenMiniappKeys.has(key)) continue;
+    seenMiniappKeys.add(key);
+    miniappEntries.push(buildServiceAppEntry(svc, 'miniapp', '/'));
+  }
   for (const board of boards) {
     const src = board?.source;
     if (src?.kind !== 'miniapp' || !isLiveWebLikeSource(src)) continue;
@@ -557,7 +566,7 @@ export function buildRunnerBoardAndSource({ state, capabilities, data, previews 
   }
 
   const pool = mode === 'miniapp'
-    ? (capabilities.miniappEntries.length > 0 ? capabilities.miniappEntries : capabilities.webEntries)
+    ? capabilities.miniappEntries
     : (capabilities.webEntries.length > 0 ? capabilities.webEntries : capabilities.miniappEntries);
   const entry = pool.find((/** @type {any} */ item) => item.id === state?.entryId) ?? pool[0] ?? null;
   if (!entry) {

@@ -189,6 +189,33 @@ test('[业务] runner-model：应用环境模型不列出平铺画板、支持�
   const unboundCaps = discoverRunnerCapabilities({ data: unboundData, isPublicReview: false });
   assert.equal(unboundCaps.webEntries.length, 0);
   assert.deepEqual(unboundCaps.unboundServiceIds, ['album-web']);
+
+  // 无小程序画板时，miniapp 模式不拿 webEntries 冒充小程序（返回 board: null, source: null）
+  const emptyMiniBuilt = buildRunnerBoardAndSource({
+    state: { mode: 'miniapp' },
+    capabilities: singleCaps,
+    data: multiBoardSingleSvc,
+  });
+  assert.equal(emptyMiniBuilt.board, null);
+  assert.equal(emptyMiniBuilt.source, null);
+
+  // 服务声明 container.kind === 'miniapp' 时无需画板即可自动发现为 miniappEntries
+  const miniSvcData = {
+    runtime: {
+      services: [{
+        id: 'wxa-dev',
+        label: '微信小程序',
+        proxyOrigin: 'http://wxa-dev.demo.localhost:48123',
+        proxy: true,
+        container: { kind: 'miniapp' },
+      }],
+    },
+    view: { scenes: [] },
+  };
+  const miniSvcCaps = discoverRunnerCapabilities({ data: miniSvcData, isPublicReview: false });
+  assert.equal(miniSvcCaps.hasMiniapp, true);
+  assert.equal(miniSvcCaps.miniappEntries.length, 1);
+  assert.equal(miniSvcCaps.miniappEntries[0].id, 'svc:wxa-dev');
 });
 
 test('[业务] runner-model：App 容器服务保留 query、PC 模式清理 query、board.theme 默认 light 不随暗黑工作台反色', () => {

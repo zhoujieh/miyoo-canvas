@@ -136,7 +136,7 @@ export function RunnerTopbar({
   const mobileOptions = useMemo(() => getRunnerDeviceOptions('mobile'), []);
   const tabletOptions = useMemo(() => getRunnerDeviceOptions('tablet'), []);
   const entryPool = state.mode === 'miniapp'
-    ? (capabilities.miniappEntries.length > 0 ? capabilities.miniappEntries : capabilities.webEntries)
+    ? capabilities.miniappEntries
     : (capabilities.webEntries.length > 0 ? capabilities.webEntries : capabilities.miniappEntries);
   const showEntrySelector = state.mode !== 'native' && entryPool.length > 1;
   const entryOptions = useMemo(
@@ -144,13 +144,9 @@ export function RunnerTopbar({
     [entryPool],
   );
   const visibleModes = useMemo(() => {
-    /** @type {string[]} */
-    const list = [];
-    if (!isPublicReview) list.push('native');
-    if (capabilities.hasMiniapp) list.push('miniapp');
-    if (capabilities.hasWeb || !capabilities.hasMiniapp) list.push('h5', 'tablet', 'pc');
-    return list;
-  }, [isPublicReview, capabilities.hasMiniapp, capabilities.hasWeb]);
+    if (!isPublicReview) return ['native', 'miniapp', 'h5', 'tablet', 'pc'];
+    return capabilities.hasMiniapp ? ['miniapp', 'h5', 'tablet', 'pc'] : ['h5', 'tablet', 'pc'];
+  }, [isPublicReview, capabilities.hasMiniapp]);
   const showScaleBadge = Number.isFinite(stageScale) && stageScale < 1;
 
   return (

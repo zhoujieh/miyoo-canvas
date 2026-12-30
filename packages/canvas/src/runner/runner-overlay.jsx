@@ -129,6 +129,22 @@ function RunnerStageContent({
     );
   }
   if (!board || !source) {
+    if (state.mode === 'miniapp') {
+      return (
+        <div className="runner-empty-guide" data-testid="runner-miniapp-empty">
+          <div className="runner-empty-icon"><Glyph name="Smartphone" size={28} /></div>
+          <Text as="h3" className="runner-empty-title">暂未接入小程序预览服务</Text>
+          <Text className="runner-empty-desc">可在 profile.json 绑定小程序预览服务或在画布接入小程序源</Text>
+          {capabilities?.hasWeb && (
+            <div className="runner-empty-actions">
+              <Button size="sm" variant="primary" onClick={onSwitchToWeb}>
+                切到 H5 预览
+              </Button>
+            </div>
+          )}
+        </div>
+      );
+    }
     const unboundIds = Array.isArray(capabilities?.unboundServiceIds) ? capabilities.unboundServiceIds : [];
     const hasUnbound = unboundIds.length > 0;
     return (
@@ -359,7 +375,7 @@ function MultiDeviceRunnerSession({ data, model, previews, isPublicReview, onClo
   const activeEntry = useMemo(() => {
     if (state.mode === 'native') return null;
     const pool = state.mode === 'miniapp'
-      ? (capabilities.miniappEntries.length > 0 ? capabilities.miniappEntries : capabilities.webEntries)
+      ? capabilities.miniappEntries
       : (capabilities.webEntries.length > 0 ? capabilities.webEntries : capabilities.miniappEntries);
     return pool.find((/** @type {any} */ item) => item.id === state.entryId) ?? pool[0] ?? null;
   }, [state.mode, state.entryId, capabilities.miniappEntries, capabilities.webEntries]);
@@ -407,7 +423,7 @@ function MultiDeviceRunnerSession({ data, model, previews, isPublicReview, onClo
     setState(prev => {
       const next = updater(prev);
       const poolOf = (/** @type {string} */ m) => (m === 'miniapp'
-        ? (capabilities.miniappEntries.length > 0 ? capabilities.miniappEntries : capabilities.webEntries)
+        ? capabilities.miniappEntries
         : (capabilities.webEntries.length > 0 ? capabilities.webEntries : capabilities.miniappEntries));
       const pEntry = poolOf(prev.mode).find((/** @type {any} */ e) => e.id === prev.entryId) ?? poolOf(prev.mode)[0] ?? null;
       const nEntry = poolOf(next.mode).find((/** @type {any} */ e) => e.id === next.entryId) ?? poolOf(next.mode)[0] ?? null;
@@ -508,7 +524,7 @@ function MultiDeviceRunnerSession({ data, model, previews, isPublicReview, onClo
               loadingSimStatus={loadingSimStatus}
               onRefreshSimStatus={fetchSimulatorStatus}
               capabilities={capabilities}
-              onSwitchToWeb={() => applyStateUpdate(p => ({ ...p, mode: capabilities.hasMiniapp ? 'miniapp' : 'h5' }))}
+              onSwitchToWeb={() => applyStateUpdate(p => ({ ...p, mode: p.mode === 'miniapp' ? 'h5' : (capabilities.hasMiniapp ? 'miniapp' : 'h5') }))}
               runnerPagesRef={runnerPagesRef}
               runnerBridges={runnerBridges}
               frameOverride={frameOverride}
