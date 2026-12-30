@@ -148,46 +148,38 @@ export function EmptyCanvasChatLanding(/** @type {any} */ {
 
   const handleToggleVoice = voiceField.toggleVoice;
 
+  const submitLockRef = useRef(false);
   const handleSubmit = async (submittedValue = text, /** @type {any} */ options = null) => {
     let resolvedText = String(submittedValue ?? text ?? '').trim();
-    if (submitting || (!resolvedText && !voiceField.isListening && !voiceField.hasContent) || !onSubmitPrompt) return;
-    if (voiceField.isListening || voiceField.hasContent) {
-      resolvedText = await voiceField.finalizeBeforeSubmit(resolvedText);
-      if (!resolvedText) return;
-    }
-    let overrideAgentId = options?.targetAgentId ?? null;
-    const effectiveTarget = overrideAgentId ? { agentId: overrideAgentId } : (activeSelectedBot ?? targetAgent);
-    if (!overrideAgentId && pendingLaunchConfig?.agent && onConfirmLaunch) {
-      setSubmitting(true);
-      setSubmitError(null);
-      try {
+    if (submitLockRef.current || submitting || (!resolvedText && !voiceField.isListening && !voiceField.hasContent) || !onSubmitPrompt) return;
+    submitLockRef.current = true;
+    setSubmitting(true);
+    setSubmitError(null);
+    let capturedError = null;
+    try {
+      if (voiceField.isListening || voiceField.isFinalizingAsr || voiceField.isPolishing || voiceField.hasContent) {
+        resolvedText = await voiceField.finalizeBeforeSubmit(resolvedText);
+        if (!resolvedText) return;
+      }
+      let overrideAgentId = options?.targetAgentId ?? null;
+      const effectiveTarget = overrideAgentId ? { agentId: overrideAgentId } : (activeSelectedBot ?? targetAgent);
+      if (!overrideAgentId && pendingLaunchConfig?.agent && onConfirmLaunch) {
         const launched = await launchPendingConfigIfNeeded({ pendingLaunchConfig, onConfirmLaunch, groupId: sceneId, groupTitle: sceneTitle });
         if (!launched.ok) {
           lastFailedSubmitRef.current = { value: resolvedText, options };
           setSubmitError({ message: launched.message, code: launched.code });
-          setSubmitting(false);
           return;
         }
         overrideAgentId = launched.agentId;
         setPendingLaunchConfig(null);
         setAgentPickerOpen(false);
-      } catch (err) {
-        const e = /** @type {any} */ (err);
-        setSubmitError({ message: e?.message || '拉起新会话失败，请重试', code: e?.code ?? null });
-        setSubmitting(false);
+      } else if (!overrideAgentId && shouldPromptAgentPickOnSubmit({ targetAgent: effectiveTarget, agents, launchState })) {
+        pendingSubmitRef.current = resolvedText;
+        setHasPendingSubmit(true);
+        setAgentPickerView(Array.isArray(agents) && agents.some(a => Boolean(a?.canWake)) ? 'sessions' : 'create');
+        setAgentPickerOpen(true);
         return;
       }
-    } else if (!overrideAgentId && shouldPromptAgentPickOnSubmit({ targetAgent: effectiveTarget, agents, launchState })) {
-      pendingSubmitRef.current = resolvedText;
-      setHasPendingSubmit(true);
-      setAgentPickerView(Array.isArray(agents) && agents.some(a => Boolean(a?.canWake)) ? 'sessions' : 'create');
-      setAgentPickerOpen(true);
-      return;
-    }
-    setSubmitting(true);
-    setSubmitError(null);
-    let capturedError = null;
-    try {
       const anchor = { kind: COMPANION_ANCHOR_KINDS.EMPTY_SCENE, sceneId: sceneId ?? ':overview' };
       const result = await onSubmitPrompt({
         text: resolvedText,
@@ -211,6 +203,7 @@ export function EmptyCanvasChatLanding(/** @type {any} */ {
       lastFailedSubmitRef.current = { value: resolvedText, options };
       setSubmitError({ message: e?.message || '发送失败，请稍后重试', code: e?.code ?? null });
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   };

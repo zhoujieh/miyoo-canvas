@@ -189,13 +189,14 @@ export function CompanionEntrySurface(/** @type {any} */ {
   const anySubmenuOpen = Boolean(ui.submenuOpen || ui.agentPickerOpen);
   const hasUserEditedText = isUnlockedPinHover && isPinDraftComposer ? ui.text !== resolvedInitialDraftText : Boolean(ui.text.trim());
   const hasPendingAskLock = (!isPinPopover || isCard) && pendingAskCount > 0;
-  const nextCapsuleDirtyLocked = Boolean(ui.capsuleInputFocused || hasUserEditedText || ui.composing || isVoiceRecording || anySubmenuOpen || hasPendingAskLock);
+  const isVoiceBusy = Boolean(isVoiceRecording || composerVoice.isFinalizingAsr || composerVoice.isPolishing);
+  const nextCapsuleDirtyLocked = Boolean(ui.capsuleInputFocused || hasUserEditedText || ui.composing || isVoiceBusy || anySubmenuOpen || hasPendingAskLock);
 
   useEffect(() => {
     if (isCard || (nextCapsuleDirtyLocked === dirtyLockedRef.current && state.phase !== COMPANION_STATES.HOVER_LEAVING) || (!nextCapsuleDirtyLocked && !dirtyLockedRef.current)) return;
     dirtyLockedRef.current = nextCapsuleDirtyLocked;
-    dispatch({ type: 'SET_DIRTY', patch: { hasInputFocus: ui.capsuleInputFocused, hasText: hasUserEditedText, isComposing: ui.composing, isRecording: isVoiceRecording, hasOpenSubmenu: anySubmenuOpen, hasPendingAskUser: hasPendingAskLock } });
-  }, [isCard, state.phase, nextCapsuleDirtyLocked, ui.capsuleInputFocused, hasUserEditedText, ui.composing, isVoiceRecording, anySubmenuOpen, hasPendingAskLock, dispatch]);
+    dispatch({ type: 'SET_DIRTY', patch: { hasInputFocus: ui.capsuleInputFocused, hasText: hasUserEditedText, isComposing: ui.composing, isRecording: isVoiceBusy, hasOpenSubmenu: anySubmenuOpen, hasPendingAskUser: hasPendingAskLock } });
+  }, [isCard, state.phase, nextCapsuleDirtyLocked, ui.capsuleInputFocused, hasUserEditedText, ui.composing, isVoiceBusy, anySubmenuOpen, hasPendingAskLock, dispatch]);
 
   const hasPendingStylesToSend = Array.isArray(state.pendingStyleItemIds) && state.pendingStyleItemIds.length > 0;
   const clearArmTimer = useCompanionHoverTimers({

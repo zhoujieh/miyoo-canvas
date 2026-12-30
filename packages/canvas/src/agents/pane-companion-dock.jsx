@@ -242,7 +242,7 @@ export function PaneCompanionDock({
 }) {
   const [st, dispatch] = useReducer(reduceDockState, INITIAL_DOCK_STATE);
   const pendingSubmitRef = useRef(/** @type {string | null} */ (null));
-  const lastFailedSubmitRef = useRef(/** @type {{ value: string, options: any } | null} */ (null));
+  const lastFailedSubmitRef = useRef(/** @type {{ value: string, options: any, locked?: boolean } | null} */ (null));
   const dockRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const capsuleWrapRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const turns = useCompanionStreamStore((/** @type {any} */ s) => s.turnsByScene[threadKey] ?? EMPTY, store);
@@ -263,7 +263,8 @@ export function PaneCompanionDock({
 
   const sendDirect = useCallback(async (/** @type {string} */ rawValue, /** @type {any} */ options = null) => {
     let trimmed = String(rawValue ?? '').trim();
-    if ((!trimmed && !voiceField.isListening && !voiceField.hasContent) || st.submitting || isPublicReview) return false;
+    if (/** @type {any} */ (pendingSubmitRef).locked || (!trimmed && !voiceField.isListening && !voiceField.hasContent) || st.submitting || isPublicReview) return false;
+    /** @type {any} */ (pendingSubmitRef).locked = true;
     dispatch({ type: 'PATCH', patch: { submitting: true, submitError: null } });
     dismissCanvasOverlay();
     try {
@@ -282,7 +283,7 @@ export function PaneCompanionDock({
       lastFailedSubmitRef.current = { value: trimmed, options };
       dispatch({ type: 'PATCH', patch: { submitError: { message: '发送失败，请检查服务连接', code: 'NETWORK_ERROR' } } });
       return false;
-    } finally { dispatch({ type: 'PATCH', patch: { submitting: false } }); }
+    } finally { /** @type {any} */ (pendingSubmitRef).locked = false; dispatch({ type: 'PATCH', patch: { submitting: false } }); }
   }, [st.submitting, st.pendingLaunchConfig, st.selectedSkills, st.selectedMcps, isPublicReview, dismissCanvasOverlay, onConfirmLaunch, activeSelectedBot, effectiveTargetAgent, threadKey, contextEnvelope, store, voiceField]);
 
   const hasCard = turns.length > 0 || st.expanded;

@@ -174,20 +174,24 @@ export function RequirementBoardEmpty({
     setPendingLaunchConfig((/** @type {any} */ prev) => (isSameLaunchConfig(prev, cfg) ? prev : cfg));
   }, []);
 
+  const submitLockRef = useRef(false);
   /** @param {string} [submittedValue] @param {any} [options] */
   const handleSubmit = async (submittedValue = text, options = null) => {
     let resolvedText = String(submittedValue ?? text ?? '').trim();
-    if (submitting || (!resolvedText && !voiceField.isListening && !voiceField.hasContent) || !canCollaborateAgent || !onSubmitPrompt) return;
-    if (voiceField.isListening || voiceField.hasContent) {
-      resolvedText = await voiceField.finalizeBeforeSubmit(resolvedText);
-      if (!resolvedText) return;
-    }
-    let overrideAgentId = options?.targetAgentId ?? null;
-    const effectiveTarget = overrideAgentId ? { agentId: overrideAgentId } : (activeSelectedBot ?? targetAgent);
-    if (!overrideAgentId && pendingLaunchConfig?.agent && onConfirmLaunch) {
-      setSubmitting(true);
-      setSubmitError(null);
-      try {
+    if (submitLockRef.current || submitting || (!resolvedText && !voiceField.isListening && !voiceField.hasContent) || !canCollaborateAgent || !onSubmitPrompt) return;
+    submitLockRef.current = true;
+    setSubmitting(true);
+    setSubmitError(null);
+    /** @type {any} */
+    let capturedError = null;
+    try {
+      if (voiceField.isListening || voiceField.isFinalizingAsr || voiceField.isPolishing || voiceField.hasContent) {
+        resolvedText = await voiceField.finalizeBeforeSubmit(resolvedText);
+        if (!resolvedText) return;
+      }
+      let overrideAgentId = options?.targetAgentId ?? null;
+      const effectiveTarget = overrideAgentId ? { agentId: overrideAgentId } : (activeSelectedBot ?? targetAgent);
+      if (!overrideAgentId && pendingLaunchConfig?.agent && onConfirmLaunch) {
         const launched = await launchPendingConfigIfNeeded(/** @type {any} */ ({
           pendingLaunchConfig,
           onConfirmLaunch,
@@ -197,35 +201,23 @@ export function RequirementBoardEmpty({
         if (!launched.ok) {
           lastFailedSubmitRef.current = { value: resolvedText, options };
           setSubmitError({ message: launched.message, code: launched.code });
-          setSubmitting(false);
           return;
         }
         overrideAgentId = launched.agentId;
         setPendingLaunchConfig(null);
         setAgentPickerOpen(false);
-      } catch (err) {
-        const errorObj = /** @type {any} */ (err);
-        setSubmitError({ message: errorObj?.message || '拉起新会话失败，请重试', code: errorObj?.code ?? null });
-        setSubmitting(false);
+      } else if (!overrideAgentId && shouldPromptAgentPickOnSubmit(/** @type {any} */ ({ targetAgent: effectiveTarget, agents, launchState }))) {
+        pendingSubmitRef.current = resolvedText;
+        setHasPendingSubmit(true);
+        setAgentPickerView(resolveInitialPickerView({
+          agents,
+          launchAvailable: Boolean(launchState?.available),
+          pendingLaunchConfig,
+          hasBots: onlineBotCount > 0,
+        }));
+        setAgentPickerOpen(true);
         return;
       }
-    } else if (!overrideAgentId && shouldPromptAgentPickOnSubmit(/** @type {any} */ ({ targetAgent: effectiveTarget, agents, launchState }))) {
-      pendingSubmitRef.current = resolvedText;
-      setHasPendingSubmit(true);
-      setAgentPickerView(resolveInitialPickerView({
-        agents,
-        launchAvailable: Boolean(launchState?.available),
-        pendingLaunchConfig,
-        hasBots: onlineBotCount > 0,
-      }));
-      setAgentPickerOpen(true);
-      return;
-    }
-    setSubmitting(true);
-    setSubmitError(null);
-    /** @type {any} */
-    let capturedError = null;
-    try {
       const anchor = { kind: COMPANION_ANCHOR_KINDS.EMPTY_SCENE, sceneId: sceneId ?? ':overview' };
       const result = await onSubmitPrompt({
         text: resolvedText,
@@ -257,6 +249,7 @@ export function RequirementBoardEmpty({
       onGeneratingChange?.(null);
       setSubmitError({ message: errorObj?.message || '发送失败，请稍后重试', code: errorObj?.code ?? null });
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   };

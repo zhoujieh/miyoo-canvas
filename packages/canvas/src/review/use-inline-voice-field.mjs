@@ -40,14 +40,17 @@ export function resolveInlineVoiceFieldState({
       && (legacyVoicePhase === 'recording' || (!captureIdPrefix && voice?.live?.isListening)),
   );
   const isMyVoiceSession = Boolean(isStrictOwner || isLegacyMockOwner);
-  // 降级到非流式老录音（live.backend === 'idle' 且 !live.isListening）时不得误判为内联流式听写
   const liveBackend = voice?.live?.backend;
   const isInlineStreaming = liveBackend !== 'idle';
+  const inlineStatus = isStrictOwner ? (voice?.live?.inlineStatus ?? (voice?.live?.isListening ? 'recording' : 'idle')) : 'idle';
   const isMyLiveListening = Boolean(
     isInlineVoice
       && isMyVoiceSession
-      && (voice?.live?.isListening || (statePhase === 'recording' && isInlineStreaming)),
+      && (voice?.live?.isListening || inlineStatus === 'recording' || (statePhase === 'recording' && isInlineStreaming)),
   );
+  const isFinalizingAsr = Boolean(isInlineVoice && isStrictOwner && (inlineStatus === 'finalizing_asr' || voice?.live?.isFinalizingAsr));
+  const isPolishing = Boolean(isInlineVoice && isStrictOwner && (inlineStatus === 'polishing' || voice?.live?.isPolishing));
+  const isReady = Boolean(isInlineVoice && isStrictOwner && inlineStatus === 'ready');
   const isLegacyRecording = Boolean(isMyVoiceSession && statePhase === 'recording' && !isMyLiveListening);
   const hasDraft = Boolean(isMyLiveListening && voice?.live?.hasDraft);
   const hasContent = Boolean(
@@ -57,11 +60,25 @@ export function resolveInlineVoiceFieldState({
     ? voice.live.combinedText
     : text;
   const voicePhase = isMyVoiceSession ? (statePhase !== 'idle' ? statePhase : legacyVoicePhase) : 'idle';
+  const undoSnapshot = isStrictOwner ? (voice?.live?.undoSnapshot ?? null) : null;
+  const redoSnapshot = isStrictOwner ? (voice?.live?.redoSnapshot ?? null) : null;
+  const canUndoPolish = Boolean(
+    isInlineVoice && isStrictOwner && undoSnapshot?.rawText && String(text) === String(undoSnapshot.polishedText),
+  );
+  const canRedoPolish = Boolean(
+    isInlineVoice && isStrictOwner && redoSnapshot?.polishedText && String(text) === String(redoSnapshot.rawText),
+  );
+  const canRetry = Boolean(isInlineVoice && isStrictOwner && voice?.live?.canRetry);
+
   return {
     isInlineVoice,
     isStrictOwner,
     isMyVoiceSession,
+    inlineStatus,
     isListening: isMyLiveListening,
+    isFinalizingAsr,
+    isPolishing,
+    isReady,
     isLegacyRecording,
     hasDraft,
     hasContent,
@@ -70,11 +87,15 @@ export function resolveInlineVoiceFieldState({
     activeClause: isMyLiveListening ? (voice?.live?.activeClause ?? '') : '',
     insertOffset: isMyVoiceSession ? (voice?.live?.insertOffset ?? null) : null,
     displayText,
+    undoSnapshot,
+    canUndoPolish,
+    canRedoPolish,
+    canRetry,
   };
 }
 
 /**
- * 统一构造录音期防覆盖事件回调（点击改字、粘贴、剪切、输入法、键盘编辑键命中即自动暂停保稿）。
+ * 统一构造录音期防覆盖 + IME 保护 + `Cmd/Ctrl+Z` 单步还原原话回调。
  * @param {{ voice: any, field: ReturnType<typeof resolveInlineVoiceFieldState>, onChangeText?: ((next: string) => void) | null, onManualPause?: ((paused: any) => void) | null }} params
  */
 export function createInlineVoiceEditorHandlers({ voice, field, onChangeText = null, onManualPause = null }) {
@@ -98,9 +119,33 @@ export function createInlineVoiceEditorHandlers({ voice, field, onChangeText = n
       if (field.isListening) pauseFromElement(event?.currentTarget);
     },
     onCompositionStart: (/** @type {any} */ event) => {
+      voice?.setImeComposing?.(true);
       if (field.isListening) pauseFromElement(event?.currentTarget);
     },
+    onCompositionEnd: () => {
+      voice?.setImeComposing?.(false);
+    },
     onKeyDown: (/** @type {any} */ event) => {
+      if (event && !event.defaultPrevented && (event.metaKey || event.ctrlKey) && !event.altKey) {
+        const lower = String(event.key ?? '').toLowerCase();
+        if (lower === 'z') {
+          if (!event.shiftKey && field.canUndoPolish && typeof voice?.undoPolish === 'function') {
+            const res = voice.undoPolish();
+            if (res?.changed) {
+              event.preventDefault?.();
+              onChangeText?.(res.text);
+              return;
+            }
+          } else if (event.shiftKey && field.canRedoPolish && typeof voice?.redoPolish === 'function') {
+            const res = voice.redoPolish();
+            if (res?.changed) {
+              event.preventDefault?.();
+              onChangeText?.(res.text);
+              return;
+            }
+          }
+        }
+      }
       if (field.isListening && shouldAutoPauseOnKeyDown(event)) pauseFromElement(event?.currentTarget);
     },
     onChange: (/** @type {any} */ eventOrVal) => {
@@ -129,9 +174,9 @@ export function createInlineVoiceEditorHandlers({ voice, field, onChangeText = n
 
 /**
  * 全站 6 个语音入口共用的内联实时听写绑定 Hook：
- * - 严格按 `captureIdPrefix` 隔离多输入框并发挂载；
- * - 监听本框 `live.finalText` 自动回写受控 `onChangeText`（覆盖停顿转正、异步精修与暂停保稿）；
- * - 提供统一的 `toggleVoice` 与 `finalizeBeforeSubmit` 动作。
+ * - 严格按 `captureIdPrefix` 隔离多输入框并发挂载，并注册跨框后台接力写回槽；
+ * - 在 `isStrictOwner && (isListening || isFinalizingAsr || isPolishing || isReady)` 全周期持续把 `live.finalText` 回写受控 `onChangeText`，彻底消除停录丢回包；
+ * - 提供统一的 `toggleVoice`、`finalizeBeforeSubmit`、`undoPolish`、`retryLastCapture` 与 `editorHandlers`。
  * @param {any} opts
  */
 export function useInlineVoiceField({
@@ -155,16 +200,31 @@ export function useInlineVoiceField({
   onChangeRef.current = onChangeText;
   const lastLiveFinalRef = useRef(/** @type {string | null} */ (null));
 
+  // 注册跨框切换后台封口写回槽（框 A 录音时切到框 B，A 的 Pass-2 结果仍可无缝写回 A）
+  useEffect(() => {
+    if (!captureIdPrefix || typeof voice?.registerFieldSink !== 'function') return undefined;
+    return voice.registerFieldSink(captureIdPrefix, (/** @type {string} */ nextText) => {
+      if (typeof nextText !== 'string' || nextText === textRef.current) return;
+      lastLiveFinalRef.current = nextText;
+      onChangeRef.current?.(nextText);
+    });
+  }, [voice, captureIdPrefix]);
+
   const liveFinalText = voice?.live?.finalText;
   const liveHasDraft = Boolean(voice?.live?.hasDraft);
+  const shouldSyncFinalText = Boolean(
+    field.isInlineVoice
+      && field.isStrictOwner
+      && !liveHasDraft
+      && (field.isListening || field.isFinalizingAsr || field.isPolishing || field.isReady),
+  );
   useEffect(() => {
-    if (!field.isInlineVoice || !field.isStrictOwner || liveHasDraft) return;
+    if (!shouldSyncFinalText) return;
     if (typeof liveFinalText !== 'string') return;
-    if (!field.isListening) return;
     if (liveFinalText === textRef.current || liveFinalText === lastLiveFinalRef.current) return;
     lastLiveFinalRef.current = liveFinalText;
     onChangeRef.current?.(liveFinalText);
-  }, [field.isInlineVoice, field.isStrictOwner, field.isListening, liveHasDraft, liveFinalText]);
+  }, [shouldSyncFinalText, liveFinalText]);
 
   const toggleVoice = useCallback((/** @type {any} */ opts = null) => {
     if (!voice) return;
@@ -204,14 +264,30 @@ export function useInlineVoiceField({
     const fallback = typeof rawText === 'string' ? rawText : field.displayText;
     let resolved = String(fallback ?? '').trim();
     const needsFinalize = Boolean(
-      field.isInlineVoice && (field.isListening || (field.isStrictOwner && voice?.live?.hasContent)),
+      field.isInlineVoice && (
+        field.isListening
+        || field.isFinalizingAsr
+        || field.isPolishing
+        || (field.isStrictOwner && voice?.live?.hasContent)
+      ),
     );
     if (needsFinalize) {
       const fin = await voice?.finalizeForSend?.(fallback);
       if (typeof fin?.text === 'string') resolved = fin.text.trim();
     }
     return resolved;
-  }, [voice, field.isInlineVoice, field.isListening, field.isStrictOwner, field.displayText]);
+  }, [voice, field.isInlineVoice, field.isListening, field.isFinalizingAsr, field.isPolishing, field.isStrictOwner, field.displayText]);
+
+  const undoPolish = useCallback(() => {
+    const res = voice?.undoPolish?.();
+    if (res?.changed && typeof res.text === 'string') {
+      lastLiveFinalRef.current = res.text;
+      onChangeRef.current?.(res.text);
+    }
+    return res;
+  }, [voice]);
+
+  const retryLastCapture = useCallback(() => voice?.retryLastCapture?.(), [voice]);
 
   const editorHandlers = useMemo(() => createInlineVoiceEditorHandlers({
     voice,
@@ -229,6 +305,8 @@ export function useInlineVoiceField({
     ...field,
     toggleVoice,
     finalizeBeforeSubmit,
+    undoPolish,
+    retryLastCapture,
     editorHandlers,
   };
 }
@@ -292,5 +370,10 @@ export function shouldFinalizeCompanionVoice(voice, prefix, isVoiceRecording) {
   const activeCaptureId = voice.live?.captureId ?? voice.state?.captureId ?? voice.state?.id ?? null;
   const matchesPrefix = matchesVoiceCapture(activeCaptureId, prefix);
   const isOwner = matchesPrefix || (!activeCaptureId && isVoiceRecording);
-  return Boolean(isOwner && ((isVoiceRecording && voice.live?.backend !== 'idle') || (matchesPrefix && voice.live?.hasContent)));
+  const inlineBusy = Boolean(
+    voice.live?.inlineStatus === 'recording'
+    || voice.live?.inlineStatus === 'finalizing_asr'
+    || voice.live?.inlineStatus === 'polishing',
+  );
+  return Boolean(isOwner && ((isVoiceRecording && voice.live?.backend !== 'idle') || (matchesPrefix && (inlineBusy || voice.live?.hasContent))));
 }
