@@ -348,7 +348,7 @@ a.workspace-left-project-anchor {
   position: absolute;
   inset-block: 0;
   inset-inline-start: 0;
-  inline-size: 1px;
+  inline-size: var(--hairline-width);
   background: var(--workspace-card-border);
   pointer-events: none;
   z-index: 7;

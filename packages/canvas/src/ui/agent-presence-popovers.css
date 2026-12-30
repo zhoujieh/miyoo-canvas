@@ -370,7 +370,7 @@
   color: var(--colors-text-secondary);
 }
 .agent-send-picker-divider {
-  block-size: 1px;
+  block-size: var(--hairline-width);
   margin: var(--spacing-1) var(--spacing-1);
   background: var(--colors-border);
 }

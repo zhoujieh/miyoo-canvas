@@ -335,13 +335,13 @@
   content: '';
   position: absolute;
   inset-inline-start: calc(-1 * var(--spacing-xxs));
-  inline-size: 1px;
+  inline-size: var(--hairline-width);
   block-size: var(--spacing-md);
   background: var(--edge-weak);
 }
 .ui-panel-grid .canvas-inspector-color-field .canvas-inspector-color-alpha::before {
   content: '';
-  inline-size: 1px;
+  inline-size: var(--hairline-width);
   block-size: var(--spacing-md);
   background: var(--edge-weak);
   flex: none;

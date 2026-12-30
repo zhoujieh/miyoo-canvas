@@ -119,7 +119,7 @@
   min-inline-size: 0;
 }
 .ui-panel[data-panel-scrolled] > .ui-panel-header {
-  box-shadow: 0 1px 0 var(--edge-scroll);
+  box-shadow: 0 var(--hairline-width) 0 var(--edge-scroll);
 }
 .ui-dialog-actions {
   margin-block-start: var(--spacing-lg);
@@ -467,7 +467,7 @@ button.ui-section-header {
 }
 /* 增量组件外观收口（border-radius / box-shadow 统一走语义 Token，亮暗双主题自动适配） */
 .workspace-right-header {
-  box-shadow: inset 0 -1px 0 var(--workspace-card-border);
+  box-shadow: inset 0 calc(-1 * var(--hairline-width)) 0 var(--workspace-card-border);
 }
 .workspace-sim-error {
   border-radius: var(--rounded-md);
@@ -1037,7 +1037,7 @@ button.agent-avatar-button:hover {
 .agent-avatar-button[data-agent-brand]:not([data-agent-brand="fallback"]),
 .agent-avatar-popover-item[data-agent-brand]:not([data-agent-brand="fallback"]) .agent-avatar-button--sm {
   box-shadow: 0 0 0 1.5px var(--glass-surface-opaque, var(--colors-surface)),
-    inset 0 0 0 1px var(--edge-weak);
+    inset 0 0 0 var(--hairline-width) var(--edge-weak);
 }
 .agent-avatar-button[data-working="true"] {
   box-shadow: 0 0 0 1.25px var(--glass-surface-opaque, var(--colors-surface)),
@@ -1045,7 +1045,7 @@ button.agent-avatar-button:hover {
 }
 .agent-avatar-button[data-agent-brand]:not([data-agent-brand="fallback"])[data-working="true"] {
   box-shadow: 0 0 0 1.25px var(--glass-surface-opaque, var(--colors-surface)),
-    inset 0 0 0 1px var(--edge-weak),
+    inset 0 0 0 var(--hairline-width) var(--edge-weak),
     0 0 0 2.5px color-mix(in srgb, var(--agent-color) 48%, transparent);
 }
 .agent-avatar-button[data-target-selected="true"],
@@ -1056,7 +1056,7 @@ button.agent-avatar-button:hover {
 .agent-avatar-button[data-agent-brand]:not([data-agent-brand="fallback"])[data-target-selected="true"],
 .agent-avatar-button[data-agent-brand]:not([data-agent-brand="fallback"])[data-target-selected="true"]:hover {
   box-shadow: 0 0 0 1.5px var(--colors-surface),
-    inset 0 0 0 1px var(--edge-weak),
+    inset 0 0 0 var(--hairline-width) var(--edge-weak),
     0 0 0 3px var(--colors-inspect);
 }
 :is(.ui-button, .ui-icon-button)[data-variant="primary"] .agent-target-icon:is([data-agent-brand="claude"], [data-agent-brand="antigravity"]) {
@@ -1064,7 +1064,7 @@ button.agent-avatar-button:hover {
 }
 .agent-target-icon--initial {
   border-radius: var(--rounded-full);
-  box-shadow: 0 0 0 1px color-mix(in srgb, currentColor 24%, transparent);
+  box-shadow: 0 0 0 var(--hairline-width) color-mix(in srgb, currentColor 24%, transparent);
 }
 .agent-target-icon--bot {
   border-radius: var(--rounded-full);
@@ -1136,7 +1136,7 @@ button.agent-avatar-button:hover {
 }
 .effort-elastic-track {
   border-radius: var(--rounded-full);
-  box-shadow: inset 0 0 0 1px var(--edge-weak);
+  box-shadow: inset 0 0 0 var(--hairline-width) var(--edge-weak);
 }
 .effort-elastic-fill {
   border-radius: var(--rounded-full);
@@ -1146,7 +1146,7 @@ button.agent-avatar-button:hover {
 }
 .effort-elastic-thumb {
   border-radius: var(--rounded-full);
-  box-shadow: inset 0 0 0 2px var(--colors-primary), 0 1px 3px var(--glass-shadow-popup), 0 0 0 1px var(--edge-weak);
+  box-shadow: inset 0 0 0 2px var(--colors-primary), 0 1px 3px var(--glass-shadow-popup), 0 0 0 var(--hairline-width) var(--edge-weak);
 }
 .effort-elastic-track-hit:hover .effort-elastic-thumb,
 .effort-elastic-slider[data-dragging="true"] .effort-elastic-thumb {
@@ -1445,7 +1445,7 @@ html:not([data-input-modality="keyboard"]) .ui-input:not(:has([role="spinbutton"
 }
 .ui-diff-swatch[data-low-contrast="true"]::before,
 .canvas-inspector-swatch[data-low-contrast="true"]::after {
-  box-shadow: inset 0 0 0 1px var(--edge-weak);
+  box-shadow: inset 0 0 0 var(--hairline-width) var(--edge-weak);
 }
 .change-sheet-banner,
 .change-sheet-connect-guide {
@@ -1674,7 +1674,7 @@ dialog.ui-drawer .ui-panel {
 }
 .workspace-unified-card::after {
   border-radius: inherit;
-  box-shadow: inset 0 0 0 1px var(--workspace-card-border);
+  box-shadow: inset 0 0 0 var(--hairline-width) var(--workspace-card-border);
 }
 .workspace[data-canvas-fullscreen="true"] .workspace-unified-card,
 .workspace[data-drawer="true"] .workspace-unified-card {
@@ -1703,8 +1703,8 @@ dialog.ui-drawer .ui-panel {
 .workspace-fullscreen-restore-btn.ui-glass {
   border-radius: var(--rounded-md);
   box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--colors-text) 11%, transparent),
-    inset 0 1px 0 var(--edge-highlight),
+    0 0 0 var(--hairline-width) color-mix(in srgb, var(--colors-text) 11%, transparent),
+    inset 0 var(--hairline-width) 0 var(--edge-highlight),
     0 2px 8px var(--glass-shadow-popup),
     0 1px 2px var(--edge-shadow-soft);
 }
@@ -1712,8 +1712,8 @@ dialog.ui-drawer .ui-panel {
 .ui-icon-button.workspace-right-restore-btn.ui-glass[data-variant="ghost"]:not(:disabled, [aria-disabled="true"]):hover,
 .workspace-fullscreen-restore-btn.ui-glass:not(:disabled, [aria-disabled="true"]):hover {
   box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--colors-text) 20%, transparent),
-    inset 0 1px 0 var(--edge-highlight),
+    0 0 0 var(--hairline-width) color-mix(in srgb, var(--colors-text) 20%, transparent),
+    inset 0 var(--hairline-width) 0 var(--edge-highlight),
     0 4px 12px var(--glass-shadow-popup),
     0 1px 3px var(--edge-shadow-soft);
 }
@@ -1771,7 +1771,7 @@ a.workspace-left-project-anchor,
   border-radius: var(--rounded-full);
 }
 .ui-voice-pill-btn[data-kind="stop"] {
-  box-shadow: 0 0 0 1px var(--edge-weak);
+  box-shadow: 0 0 0 var(--hairline-width) var(--edge-weak);
 }
 .ui-voice-pill-stop-square {
   border-radius: 22%;
@@ -1818,13 +1818,13 @@ a.workspace-left-project-anchor,
 .pane-dock-shell {
   border-radius: var(--rounded-panel);
   box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--colors-border-strong) 85%, transparent),
+    0 0 0 var(--hairline-width) color-mix(in srgb, var(--colors-border-strong) 85%, transparent),
     0 4px 16px -4px var(--glass-shadow-popup),
     0 1px 3px var(--edge-shadow-soft);
 }
 .pane-dock-shell:focus-within {
   box-shadow:
-    0 0 0 1px var(--colors-border-strong),
+    0 0 0 var(--hairline-width) var(--colors-border-strong),
     0 4px 16px -4px var(--glass-shadow-popup),
     0 1px 3px var(--edge-shadow-soft);
 }
