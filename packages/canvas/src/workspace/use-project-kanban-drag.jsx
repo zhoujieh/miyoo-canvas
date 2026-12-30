@@ -1,5 +1,6 @@
 // @ts-check
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useMotionValue } from '../ui/motion';
 import { groupProjectsByStage } from './project-list-model.mjs';
 
 const DRAG_THRESHOLD_PX = 5;
@@ -65,18 +66,38 @@ function measureColumnMidpoints(columnContentEl, visibleCardEls) {
 }
 
 /**
- * Pointer-based drag & drop hook for the 4-column project kanban board.
- * @param {{ groupedProjects: Record<string, any[]>, projectsRef: { current: any[] | null }, onOpen: (project: any) => void, onPersistMove: (slug: string, toStage: string, toIndex: number | undefined) => Promise<void> }} options
+ * @param {{ columnEls: Map<string, HTMLElement>, cardEls: Map<string, HTMLElement>, columns: Record<string, any[]>, px: number, py: number, draggedSlug: string, prevTarget: { stage: string, index: number, beforeSlug: string | null } | null }} params
  */
-export function useProjectKanbanDrag({ groupedProjects, projectsRef, onOpen, onPersistMove }) {
+function findCardDropTarget({ columnEls, cardEls, columns, px, py, draggedSlug, prevTarget }) {
+  for (const [colId, el] of columnEls.entries()) {
+    const rect = el.getBoundingClientRect();
+    if (px < rect.left || px > rect.right || py < rect.top || py > rect.bottom) continue;
+    const visibleItems = (columns[colId] ?? []).filter(item => item.slug !== draggedSlug);
+    const visibleEls = visibleItems.map(item => cardEls.get(item.slug) ?? null);
+    const midpoints = measureColumnMidpoints(el, visibleEls);
+    const prevIndex = prevTarget && prevTarget.stage === colId ? prevTarget.index : null;
+    const index = resolveStableDropIndex(py, midpoints, prevIndex);
+    return { stage: colId, index, beforeSlug: index < visibleItems.length ? visibleItems[index].slug : null };
+  }
+  return null;
+}
+
+/**
+ * Pointer-based card drag hook using MotionValues for zero-latency 1:1 follow without per-frame React renders.
+ * @param {{ groupedProjects: Record<string, any[]>, projectsRef: { current: any[] | null }, disabled?: boolean, onOpen: (project: any) => void, onPersistMove: (slug: string, toStage: string, toIndex: number | undefined) => Promise<void> }} options
+ */
+export function useProjectKanbanDrag({ groupedProjects, projectsRef, disabled = false, onOpen, onPersistMove }) {
   const [drag, setDrag] = useState(/** @type {any} */ (null));
+  const dragX = useMotionValue(0);
+  const dragY = useMotionValue(0);
   const columnEls = useRef(new Map());
   const cardEls = useRef(new Map());
-  const columnRefCbs = useRef(new Map());
-  const cardRefCbs = useRef(new Map());
+  const refCbs = useRef({ cols: new Map(), cards: new Map() });
   const teardownRef = useRef(/** @type {(() => void) | null} */ (null));
   const columnsRef = useRef(groupedProjects);
   columnsRef.current = groupedProjects;
+  const disabledRef = useRef(disabled);
+  disabledRef.current = disabled;
 
   const isDraggingState = drag !== null;
   useEffect(() => {
@@ -94,46 +115,35 @@ export function useProjectKanbanDrag({ groupedProjects, projectsRef, onOpen, onP
   }, []);
 
   const getColumnRef = useCallback((/** @type {string} */ id) => {
-    let cb = columnRefCbs.current.get(id);
+    let cb = refCbs.current.cols.get(id);
     if (!cb) {
       cb = (/** @type {HTMLElement | null} */ el) => {
         if (el) columnEls.current.set(id, el);
         else columnEls.current.delete(id);
       };
-      columnRefCbs.current.set(id, cb);
+      refCbs.current.cols.set(id, cb);
     }
     return cb;
   }, []);
 
   const getCardRef = useCallback((/** @type {string} */ slug) => {
-    let cb = cardRefCbs.current.get(slug);
+    let cb = refCbs.current.cards.get(slug);
     if (!cb) {
       cb = (/** @type {HTMLElement | null} */ el) => {
         if (el) cardEls.current.set(slug, el);
         else cardEls.current.delete(slug);
       };
-      cardRefCbs.current.set(slug, cb);
+      refCbs.current.cards.set(slug, cb);
     }
     return cb;
   }, []);
 
-  const computeDropTarget = useCallback((/** @type {number} */ px, /** @type {number} */ py, /** @type {string} */ draggedSlug, /** @type {{ stage: string, index: number, beforeSlug: string | null } | null} */ prevTarget) => {
-    for (const [colId, el] of columnEls.current.entries()) {
-      const rect = el.getBoundingClientRect();
-      if (px < rect.left || px > rect.right || py < rect.top || py > rect.bottom) continue;
-      const visibleItems = (columnsRef.current[colId] ?? []).filter(item => item.slug !== draggedSlug);
-      const visibleEls = visibleItems.map(item => cardEls.current.get(item.slug) ?? null);
-      const midpoints = measureColumnMidpoints(el, visibleEls);
-      const prevIndex = prevTarget && prevTarget.stage === colId ? prevTarget.index : null;
-      const index = resolveStableDropIndex(py, midpoints, prevIndex);
-      const beforeSlug = index < visibleItems.length ? visibleItems[index].slug : null;
-      return { stage: colId, index, beforeSlug };
-    }
-    return null;
-  }, []);
+  const computeDropTarget = useCallback((/** @type {number} */ px, /** @type {number} */ py, /** @type {string} */ draggedSlug, /** @type {{ stage: string, index: number, beforeSlug: string | null } | null} */ prevTarget) => findCardDropTarget({
+    columnEls: columnEls.current, cardEls: cardEls.current, columns: columnsRef.current, px, py, draggedSlug, prevTarget,
+  }), []);
 
   const handleCardPointerDown = useCallback((/** @type {any} */ event, /** @type {any} */ project) => {
-    if (event.button !== 0 || isInteractiveTarget(event.target)) return;
+    if (disabledRef.current || event.button !== 0 || isInteractiveTarget(event.target)) return;
     const el = cardEls.current.get(project.slug);
     if (!el) return;
 
@@ -158,29 +168,33 @@ export function useProjectKanbanDrag({ groupedProjects, projectsRef, onOpen, onP
       if (!isDragging) {
         if (Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) < DRAG_THRESHOLD_PX) return;
         isDragging = true;
+        dragX.set(moveEvent.clientX - offsetX);
+        dragY.set(moveEvent.clientY - offsetY);
+        lastTarget = computeDropTarget(moveEvent.clientX, moveEvent.clientY, project.slug, null);
+        setDrag({ slug: project.slug, width: rect.width, height: rect.height, target: lastTarget });
+        moveEvent.preventDefault();
+        return;
       }
       moveEvent.preventDefault();
-      lastTarget = computeDropTarget(moveEvent.clientX, moveEvent.clientY, project.slug, lastTarget);
-      setDrag({
-        slug: project.slug,
-        width: rect.width,
-        height: rect.height,
-        offsetX,
-        offsetY,
-        pointerX: moveEvent.clientX,
-        pointerY: moveEvent.clientY,
-        target: lastTarget,
-      });
+      dragX.set(moveEvent.clientX - offsetX);
+      dragY.set(moveEvent.clientY - offsetY);
+      const nextTarget = computeDropTarget(moveEvent.clientX, moveEvent.clientY, project.slug, lastTarget);
+      const sameTarget = (nextTarget?.stage ?? null) === (lastTarget?.stage ?? null)
+        && (nextTarget?.index ?? null) === (lastTarget?.index ?? null);
+      if (!sameTarget) {
+        lastTarget = nextTarget;
+        setDrag({ slug: project.slug, width: rect.width, height: rect.height, target: nextTarget });
+      }
     };
 
     const onPointerUp = () => {
       cleanup();
-      setDrag(null);
       if (!isDragging) {
         onOpen(project);
         return;
       }
       const finalTarget = lastTarget;
+      setDrag(null);
       if (!finalTarget) return;
       const allProjects = projectsRef.current ?? [];
       const manualMap = groupProjectsByStage(allProjects, { query: '', status: 'all', sort: 'manual' });
@@ -203,7 +217,7 @@ export function useProjectKanbanDrag({ groupedProjects, projectsRef, onOpen, onP
     window.addEventListener('pointerup', onPointerUp);
     window.addEventListener('pointercancel', onPointerCancel);
     teardownRef.current = cleanup;
-  }, [computeDropTarget, onOpen, onPersistMove, projectsRef]);
+  }, [computeDropTarget, dragX, dragY, onOpen, onPersistMove, projectsRef]);
 
-  return { drag, getColumnRef, getCardRef, handleCardPointerDown };
+  return { drag, dragX, dragY, getColumnRef, getCardRef, handleCardPointerDown };
 }

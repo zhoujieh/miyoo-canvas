@@ -11,9 +11,12 @@ import {
   filterProjects,
   formatLastUsed,
   formatProjectPath,
+  getOrderedKanbanColumns,
   groupProjectsByStage,
   moveProjectInBoard,
+  normalizeColumnOrder,
   normalizeProjectStage,
+  reorderColumns,
 } from '../../src/workspace/project-list-model.mjs';
 import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 
@@ -287,6 +290,34 @@ test('resolveStableDropIndex 在卡片中点交界处应用滞回防抖', async 
   assert.equal(resolveStableDropIndex(82, midpoints, 1), 0);
   // 空列始终落第 0 槽位
   assert.equal(resolveStableDropIndex(300, [], null), 0);
+});
+
+test('normalizeColumnOrder / getOrderedKanbanColumns / reorderColumns 支持列序归一化与重排', () => {
+  assert.deepEqual(normalizeColumnOrder(null), ['todo', 'in-progress', 'in-review', 'done']);
+  assert.deepEqual(normalizeColumnOrder(['done', 'unknown', 'done', 'todo']), ['done', 'todo', 'in-progress', 'in-review']);
+  assert.deepEqual(
+    getOrderedKanbanColumns(['in-progress', 'done', 'todo', 'in-review']).map(col => col.id),
+    ['in-progress', 'done', 'todo', 'in-review'],
+  );
+  assert.deepEqual(
+    reorderColumns(['todo', 'in-progress', 'in-review', 'done'], { id: 'in-progress', toIndex: 0 }),
+    ['in-progress', 'todo', 'in-review', 'done'],
+  );
+  assert.deepEqual(
+    reorderColumns(['todo', 'in-progress', 'in-review', 'done'], { id: 'todo', toIndex: 99 }),
+    ['in-progress', 'in-review', 'done', 'todo'],
+  );
+});
+
+test('resolveStableColumnIndex 在列中点交界处应用滞回防抖', async () => {
+  const { resolveStableColumnIndex } = await loadBundledModule('src/workspace/use-project-column-drag.jsx', { shimReactDom: true });
+  const centers = [150, 450, 750, 1050];
+  assert.equal(resolveStableColumnIndex(100, centers, null), 0);
+  assert.equal(resolveStableColumnIndex(300, centers, null), 1);
+  assert.equal(resolveStableColumnIndex(165, centers, 0), 0);
+  assert.equal(resolveStableColumnIndex(175, centers, 0), 1);
+  assert.equal(resolveStableColumnIndex(135, centers, 1), 1);
+  assert.equal(resolveStableColumnIndex(125, centers, 1), 0);
 });
 
 test('[业务] #130Y：formatProjectPath 精简宿主目录前缀', () => {

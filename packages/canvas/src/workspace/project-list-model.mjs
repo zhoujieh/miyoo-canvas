@@ -54,6 +54,56 @@ export const PROJECT_SORT_OPTIONS = Object.freeze([
 ]);
 
 /**
+ * Normalize a persisted column order, filling missing stages or falling back to default order.
+ * @param {unknown} raw
+ * @returns {string[]}
+ */
+export function normalizeColumnOrder(raw) {
+  /** @type {string[]} */
+  const out = [];
+  const seen = new Set();
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (typeof item === 'string' && PROJECT_STAGE_SET.has(item) && !seen.has(item)) {
+        seen.add(item);
+        out.push(item);
+      }
+    }
+  }
+  for (const stage of PROJECT_STAGES) {
+    if (!seen.has(stage)) out.push(stage);
+  }
+  return out;
+}
+
+/**
+ * Return the 4 kanban column definitions sorted by the active column order.
+ * @param {unknown} columnOrder
+ * @returns {any[]}
+ */
+export function getOrderedKanbanColumns(columnOrder) {
+  const order = normalizeColumnOrder(columnOrder);
+  /** @type {Map<string, any>} */
+  const byId = new Map(PROJECT_KANBAN_COLUMNS.map(col => [col.id, col]));
+  return order.map(id => byId.get(id)).filter(Boolean);
+}
+
+/**
+ * Reorder a column inside the 4-column order list.
+ * @param {unknown} columnOrder
+ * @param {{ id: string, toIndex: number }} move
+ */
+export function reorderColumns(columnOrder, { id, toIndex }) {
+  const current = normalizeColumnOrder(columnOrder);
+  const fromIndex = current.indexOf(id);
+  if (fromIndex < 0) return current;
+  const rest = current.filter(item => item !== id);
+  const clamped = Math.max(0, Math.min(Math.floor(toIndex), rest.length));
+  rest.splice(clamped, 0, id);
+  return rest;
+}
+
+/**
  * Normalize a project's kanban stage, falling back to `'in-progress'` for missing or invalid values.
  * @param {unknown} stage
  */
