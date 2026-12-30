@@ -95,6 +95,7 @@ export function ProjectBoardCard({ project, stage, cardRef, onPointerDown, onOpe
     <SurfaceCard
       ref={cardRef}
       variant="transparent"
+      elevation="none"
       padding={3}
       className="project-board-card"
       data-project-slug={project.slug}
@@ -126,7 +127,8 @@ export function ProjectBoardCard({ project, stage, cardRef, onPointerDown, onOpe
 export function ProjectBoardColumn({ meta, count, contentRef, isEmpty, children }) {
   return (
     <SurfaceCard
-      variant="muted"
+      variant="transparent"
+      elevation="none"
       padding={0}
       className="project-board-column"
       data-kanban-column={meta.id}

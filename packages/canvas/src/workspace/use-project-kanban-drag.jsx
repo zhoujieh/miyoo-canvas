@@ -13,6 +13,29 @@ export function computeDragTiltDeg(vx) {
   return Number.isFinite(vx) ? Math.tanh(vx / 800) * 3.5 : 0;
 }
 
+/**
+ * Detect nearest ancestor creating a containing block for `position: fixed` descendants
+ * (e.g. an open `<dialog>` drawer during slide transform) so floating cards stay 1:1 aligned.
+ * @param {HTMLElement | null} el
+ */
+function measureFixedOriginOffset(el) {
+  let node = el?.parentElement ?? null;
+  while (node && node !== document.documentElement) {
+    const cs = getComputedStyle(node);
+    const isContainingBlock = (cs.transform && cs.transform !== 'none')
+      || (cs.perspective && cs.perspective !== 'none')
+      || (cs.filter && cs.filter !== 'none')
+      || (cs.backdropFilter && cs.backdropFilter !== 'none')
+      || /\b(?:paint|layout|strict|content)\b/.test(cs.contain || '');
+    if (isContainingBlock) {
+      const r = node.getBoundingClientRect();
+      return { x: r.left, y: r.top };
+    }
+    node = node.parentElement;
+  }
+  return { x: 0, y: 0 };
+}
+
 /** @param {EventTarget | null} target */
 function isInteractiveTarget(target) {
   if (!(target instanceof Element)) return false;
@@ -130,6 +153,7 @@ export function useProjectKanbanDrag({ groupedProjects, projectsRef, reduced = f
     const startX = event.clientX;
     const startY = event.clientY;
     const rect = el.getBoundingClientRect();
+    const fixedOrigin = measureFixedOriginOffset(el);
     const offsetX = startX - rect.left;
     const offsetY = startY - rect.top;
     let isDragging = false;
@@ -166,16 +190,16 @@ export function useProjectKanbanDrag({ groupedProjects, projectsRef, reduced = f
         isDragging = true;
         lastSample = { x: moveEvent.clientX, t: performance.now() };
         rawTilt.set(0);
-        dragX.set(moveEvent.clientX - offsetX);
-        dragY.set(moveEvent.clientY - offsetY);
+        dragX.set(moveEvent.clientX - offsetX - fixedOrigin.x);
+        dragY.set(moveEvent.clientY - offsetY - fixedOrigin.y);
         lastTarget = findCardDropTarget({ columnEls: domRefs.current.cols, cardEls: domRefs.current.cards, columns: stateRef.current.columns, px: moveEvent.clientX, py: moveEvent.clientY, draggedSlug: project.slug, prevTarget: null });
         setDrag({ slug: project.slug, width: rect.width, height: rect.height, target: lastTarget });
         moveEvent.preventDefault();
         return;
       }
       moveEvent.preventDefault();
-      dragX.set(moveEvent.clientX - offsetX);
-      dragY.set(moveEvent.clientY - offsetY);
+      dragX.set(moveEvent.clientX - offsetX - fixedOrigin.x);
+      dragY.set(moveEvent.clientY - offsetY - fixedOrigin.y);
       updateTilt(moveEvent.clientX);
       const nextTarget = findCardDropTarget({ columnEls: domRefs.current.cols, cardEls: domRefs.current.cards, columns: stateRef.current.columns, px: moveEvent.clientX, py: moveEvent.clientY, draggedSlug: project.slug, prevTarget: lastTarget });
       if ((nextTarget?.stage ?? null) !== (lastTarget?.stage ?? null) || (nextTarget?.index ?? null) !== (lastTarget?.index ?? null)) {

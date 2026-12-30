@@ -1716,7 +1716,7 @@ dialog.ui-drawer .ui-panel {
   border-radius: 0;
   box-shadow: none;
 }
-a.workspace-left-project-anchor,
+:is(a, button).workspace-left-project-anchor,
 .workspace-left-project-icon,
 .workspace-left-project-badge {
   border-radius: var(--rounded-sm);

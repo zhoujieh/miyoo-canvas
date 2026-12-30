@@ -10,6 +10,14 @@
   background: var(--colors-surface);
   padding: var(--spacing-2) var(--spacing-3);
 }
+dialog.project-board-drawer {
+  background: var(--colors-surface);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.project-board-surface {
+  background: var(--colors-surface);
+}
 .project-board-columns {
   flex-direction: column;
   overflow-x: hidden;
@@ -23,6 +31,7 @@
   height: auto;
 }
 .project-board-column {
+  background: var(--colors-canvas);
   width: 100%;
   height: auto;
 }
@@ -43,10 +52,13 @@
   }
 }
 .project-board-card {
-  background: var(--colors-surface);
+  background: var(--surface-card-bg);
   cursor: grab;
   user-select: none;
   touch-action: manipulation;
+}
+.project-board-card:hover {
+  background: var(--surface-card-hover);
 }
 .project-board-card-title {
   flex: 1 1 auto;

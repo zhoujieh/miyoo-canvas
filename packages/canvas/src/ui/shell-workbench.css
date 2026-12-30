@@ -55,7 +55,7 @@
 .desktop-panel,
 .workspace :is(.workspace-topbar, .workspace-pill, .workspace-connection, .ui-tool-capsule),
 .ui-panel:not(dialog .ui-panel, .desktop-panel .ui-panel, .change-sheet-popover--embedded),
-:is(dialog, [role="tooltip"]):not([hidden]),
+:is(dialog:not(.project-board-drawer), [role="tooltip"]):not([hidden]),
 [popover]:not([role="tooltip"]) > :is(div, [role="menu"], [role="dialog"], [role="listbox"]):not([hidden]) {
   background-color: var(--glass-surface);
   color: var(--colors-text);
@@ -461,9 +461,9 @@ dialog.ui-drawer .ui-panel {
 .workspace-left-project-badge[data-kind="emoji"] {
   background: transparent;
 }
-a.workspace-left-project-anchor:hover {
+:is(a, button).workspace-left-project-anchor:hover {
   opacity: 0.84;
 }
-a.workspace-left-project-anchor:active {
+:is(a, button).workspace-left-project-anchor:active {
   opacity: 0.68;
 }
