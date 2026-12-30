@@ -143,3 +143,36 @@ test('[业务] runnerVirtualBoardId：生成并校验保留虚拟运行态 ID', 
   assert.equal(isRunnerVirtualBoardId('home-page'), false);
   assert.equal(isRunnerVirtualBoardId('__runner_evil__'), false);
 });
+
+test('[鉴权] profile.schema.json：services[].entryPath 与 env 合法放行且拦截越界/凭据/未知环境', () => {
+  const validProfile = {
+    schema: SCHEMA_VERSION,
+    id: 'demo-env',
+    services: [
+      { id: 'shop-dev', origin: 'http://127.0.0.1:3000', env: 'dev', entryPath: '/?share_v2=1' },
+      { id: 'shop-prod', origin: 'http://127.0.0.1:3001', env: 'prod', entryPath: '/home#tab=main' },
+    ],
+  };
+  assert.equal(validateDocument('profile', validProfile).filter(i => i.level === 'error').length, 0);
+
+  const badEnv = {
+    schema: SCHEMA_VERSION,
+    id: 'demo-env',
+    services: [{ id: 'shop-qa', origin: 'http://127.0.0.1:3000', env: 'qa' }],
+  };
+  assert.ok(validateDocument('profile', badEnv).some(i => i.level === 'error'), '应拦截未知 env 枚举');
+
+  const badProtocolRelative = {
+    schema: SCHEMA_VERSION,
+    id: 'demo-env',
+    services: [{ id: 'shop-dev', origin: 'http://127.0.0.1:3000', entryPath: '//evil.com/phish' }],
+  };
+  assert.ok(validateDocument('profile', badProtocolRelative).some(i => i.level === 'error'), '应拦截 // 协议相对 entryPath');
+
+  const badCredPath = {
+    schema: SCHEMA_VERSION,
+    id: 'demo-env',
+    services: [{ id: 'shop-dev', origin: 'http://127.0.0.1:3000', entryPath: '/home?token=abc123' }],
+  };
+  assert.ok(validateDocument('profile', badCredPath).some(i => i.level === 'error'), '应拦截带敏感凭据参数的 entryPath');
+});

@@ -18,6 +18,7 @@ import {
   discoverRunnerCapabilities,
   getRunnerDeviceOptions,
   resolveInitialRunnerState,
+  resolveRunnerStartPath,
   shouldShowRunnerEntry,
   stripContainerQueryParams,
 } from '../../src/runner/runner-model.mjs';
@@ -114,6 +115,58 @@ test('[业务] runner-model：两级切端（同宿主热切 vs 跨宿主重载�
   assert.equal(explicitBrowserOverride?.host, 'browser');
 });
 
+test('[业务] runner-model：应用环境模型不列出平铺画板、支持多环境标签与登录态自动分流', () => {
+  const multiBoardSingleSvc = {
+    runtime: {
+      services: [
+        {
+          id: 'shop-dev',
+          label: '微购主站',
+          env: 'dev',
+          entryPath: '/home?tab=1',
+          loginPath: '/login',
+          hasLoggedInCookieCheck: true,
+          proxyOrigin: 'http://shop-dev.demo.localhost:48123',
+          proxy: true,
+        },
+      ],
+    },
+    view: {
+      scenes: [
+        { id: 'b1', title: '商品详情', source: { kind: 'url', service: 'shop-dev', path: '/goods/1' } },
+        { id: 'b2', title: '购物车', source: { kind: 'url', service: 'shop-dev', path: '/cart' } },
+        { id: 'b3', title: '订单列表', source: { kind: 'url', service: 'shop-dev', path: '/orders' } },
+      ],
+    },
+  };
+  const singleCaps = discoverRunnerCapabilities({ data: multiBoardSingleSvc, isPublicReview: false });
+  assert.equal(singleCaps.webEntries.length, 1, '单服务多画板只生成 1 个应用入口，绝不平铺画板');
+  assert.equal(singleCaps.webEntries[0].id, 'svc:shop-dev');
+  assert.equal(singleCaps.webEntries[0].label, '本地 · 微购主站');
+  assert.equal(singleCaps.webEntries[0].homePath, '/home?tab=1');
+  assert.equal(singleCaps.webEntries[0].loginPath, '/login');
+
+  // 登录态自动分流：未登录进 loginPath，已登录/未知/无 loginPath 进 homePath || '/'
+  assert.equal(resolveRunnerStartPath({ entry: singleCaps.webEntries[0], hasLoginCookie: false }), '/login');
+  assert.equal(resolveRunnerStartPath({ entry: singleCaps.webEntries[0], hasLoginCookie: true }), '/home?tab=1');
+  assert.equal(resolveRunnerStartPath({ entry: singleCaps.webEntries[0], hasLoginCookie: null }), '/home?tab=1');
+  assert.equal(resolveRunnerStartPath({ entry: { homePath: '/', loginPath: null }, hasLoginCookie: false }), '/');
+
+  // 多环境服务生成对应环境列表
+  const multiEnvData = {
+    runtime: {
+      services: [
+        { id: 'shop-dev', label: '商城', env: 'dev', proxyOrigin: 'http://shop-dev.demo.localhost:48123', proxy: true },
+        { id: 'shop-test', label: '商城', env: 'test', proxyOrigin: 'http://shop-test.demo.localhost:48123', proxy: true },
+        { id: 'shop-prod', label: '商城', env: 'prod', proxyOrigin: 'http://shop-prod.demo.localhost:48123', proxy: true },
+      ],
+    },
+    view: { scenes: [] },
+  };
+  const multiCaps = discoverRunnerCapabilities({ data: multiEnvData, isPublicReview: false });
+  assert.deepEqual(multiCaps.webEntries.map(e => e.label), ['本地 · 商城', '测试 · 商城', '现网 · 商城']);
+});
+
 test('[业务] runner-model：App 容器服务保留 query、PC 模式清理 query、board.theme 默认 light 不随暗黑工作台反色', () => {
   const prevDoc = globalThis.document;
   try {
@@ -123,6 +176,9 @@ test('[业务] runner-model：App 容器服务保留 query、PC 模式清理 que
         services: [{
           id: 'goods-dev',
           label: '微购商品',
+          entryPath: '/goods?is_full=1&client_type=ios&tab=1',
+          loginPath: '/login',
+          hasLoggedInCookieCheck: true,
           proxyOrigin: 'http://goods-dev.demo.localhost:48123',
           proxy: true,
           container: { kind: 'app', fullscreenParam: 'is_full', query: { client_type: 'ios' } },
@@ -134,7 +190,7 @@ test('[业务] runner-model：App 容器服务保留 query、PC 模式清理 que
           {
             id: 'goods-home',
             title: '商品首页',
-            source: { kind: 'url', service: 'goods-dev', path: '/goods?is_full=1&client_type=ios&tab=1' },
+            source: { kind: 'url', service: 'goods-dev', path: '/goods/detail' },
           },
           {
             id: 'ios-home',
@@ -147,21 +203,32 @@ test('[业务] runner-model：App 容器服务保留 query、PC 模式清理 que
     };
     const capabilities = discoverRunnerCapabilities({ data, isPublicReview: false });
 
-    const h5Built = buildRunnerBoardAndSource({
-      state: { mode: 'h5', h5Preset: 'iphone-14', orientation: 'portrait', entryId: 'svc:goods-dev:/goods?is_full=1&client_type=ios&tab=1' },
+    const h5LoggedIn = buildRunnerBoardAndSource({
+      state: { mode: 'h5', h5Preset: 'iphone-14', orientation: 'portrait', entryId: 'svc:goods-dev' },
       capabilities,
       data,
+      hasLoginCookie: true,
     });
-    assert.equal(h5Built.board?.context?.host, undefined);
-    assert.equal(h5Built.board?.theme, 'light');
-    assert.match(h5Built.source?.url ?? '', /is_full=1/);
-    assert.match(h5Built.source?.url ?? '', /client_type=ios/);
+    assert.equal(h5LoggedIn.board?.context?.host, undefined);
+    assert.equal(h5LoggedIn.board?.theme, 'light');
+    assert.match(h5LoggedIn.source?.url ?? '', /\/goods\?/);
+    assert.match(h5LoggedIn.source?.url ?? '', /is_full=1/);
+    assert.match(h5LoggedIn.source?.url ?? '', /client_type=ios/);
+
+    const h5LoggedOut = buildRunnerBoardAndSource({
+      state: { mode: 'h5', h5Preset: 'iphone-14', orientation: 'portrait', entryId: 'svc:goods-dev' },
+      capabilities,
+      data,
+      hasLoginCookie: false,
+    });
+    assert.match(h5LoggedOut.source?.url ?? '', /\/login$/);
 
     const pcBuilt = buildRunnerBoardAndSource({
-      state: { mode: 'pc', entryId: 'svc:goods-dev:/goods?is_full=1&client_type=ios&tab=1' },
+      state: { mode: 'pc', entryId: 'svc:goods-dev' },
       capabilities,
       data,
       stageSize: { w: 1600, h: 920 },
+      hasLoginCookie: true,
     });
     assert.equal(pcBuilt.adaptive, true);
     assert.equal(pcBuilt.board?.device?.w, 1600);

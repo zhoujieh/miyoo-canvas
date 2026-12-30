@@ -20,6 +20,7 @@ import { imageUrl } from '../board/board-content-layers';
 import { DeviceFrame } from '../board/device-frame';
 import { NativeLiveContainer } from '../board/native-live-container';
 import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
+import { fetchServiceAuthState } from '../workspace/service-login-model.mjs';
 import {
   NATIVE_PLATFORM_LABELS,
   RUNNER_VIRTUAL_BOARD_ID,
@@ -193,6 +194,65 @@ function useRunnerStageSize() {
   return { stageSize, setStageEl };
 }
 
+const AUTH_PROBE_TIMEOUT_MS = 1500;
+
+/**
+ * 带 1500ms 超时保护的服务登录态探测：不阻塞、不报错，超时静默退化为未知态（直进产品首页）。
+ * @param {any} service
+ * @returns {Promise<boolean | null>}
+ */
+function probeServiceLoginSafe(service) {
+  let timer = 0;
+  const timeoutPromise = new Promise(resolve => {
+    timer = setTimeout(() => resolve({ hasLoginCookie: null }), AUTH_PROBE_TIMEOUT_MS);
+  });
+  return Promise.race([
+    fetchServiceAuthState(service).catch(() => ({ hasLoginCookie: null })),
+    timeoutPromise,
+  ]).then(
+    (/** @type {any} */ res) => {
+      clearTimeout(timer);
+      return res?.hasLoginCookie === true || res?.hasLoginCookie === false ? res.hasLoginCookie : null;
+    },
+    () => {
+      clearTimeout(timer);
+      return null;
+    },
+  );
+}
+
+/**
+ * 打开多端体验或切换环境时自动探测当前服务登录态（仅当声明了 loginPath 且启用 Cookie 探测时才发请求）。
+ * @param {{ mode: string, entry: any, service: any }} params
+ */
+function useRunnerAuthProbe({ mode, entry, service }) {
+  const shouldProbe = Boolean(mode !== 'native' && entry?.loginPath && service?.hasLoggedInCookieCheck);
+  const probeKey = shouldProbe ? `${service.id}:${service.proxyOrigin ?? ''}:${entry.loginPath}` : '';
+  const [authState, setAuthState] = useState(
+    /** @type {{ key: string, hasLoginCookie: boolean | null }} */ ({ key: '', hasLoginCookie: null }),
+  );
+
+  useEffect(() => {
+    if (!shouldProbe || !probeKey) return undefined;
+    let cancelled = false;
+    void probeServiceLoginSafe(service).then(hasLoginCookie => {
+      if (!cancelled) setAuthState({ key: probeKey, hasLoginCookie });
+    });
+    return () => { cancelled = true; };
+  }, [shouldProbe, probeKey, service]);
+
+  const refreshAuth = useCallback(async () => {
+    if (!shouldProbe || !probeKey) return null;
+    const hasLoginCookie = await probeServiceLoginSafe(service);
+    setAuthState({ key: probeKey, hasLoginCookie });
+    return hasLoginCookie;
+  }, [shouldProbe, probeKey, service]);
+
+  const probing = Boolean(shouldProbe && authState.key !== probeKey);
+  const hasLoginCookie = shouldProbe && authState.key === probeKey ? authState.hasLoginCookie : null;
+  return { probing, hasLoginCookie, refreshAuth };
+}
+
 /**
  * 多端体验独立全屏双引擎容器（经 OverlayPortal 挂载，物理隔离主画布桥接与状态）。
  * @param {{ open: boolean, data: any, model: any, previews?: any, isPublicReview?: boolean, onClose: () => void }} props
@@ -257,11 +317,24 @@ function MultiDeviceRunnerSession({ data, model, previews, isPublicReview, onClo
     return () => { window.removeEventListener('keydown', onKeyDown, true); unsubBridge?.(); };
   }, [onClose, runnerBridges]);
 
+  const activeEntry = useMemo(() => {
+    if (state.mode === 'native') return null;
+    const pool = state.mode === 'miniapp'
+      ? (capabilities.miniappEntries.length > 0 ? capabilities.miniappEntries : capabilities.webEntries)
+      : (capabilities.webEntries.length > 0 ? capabilities.webEntries : capabilities.miniappEntries);
+    return pool.find((/** @type {any} */ item) => item.id === state.entryId) ?? pool[0] ?? null;
+  }, [state.mode, state.entryId, capabilities.miniappEntries, capabilities.webEntries]);
+  const currentService = activeEntry?.serviceId ? (capabilities.serviceMap.get(activeEntry.serviceId) ?? null) : null;
+  const { probing: authProbing, hasLoginCookie, refreshAuth } = useRunnerAuthProbe({
+    mode: state.mode,
+    entry: activeEntry,
+    service: currentService,
+  });
+
   const { board, source, nativeTarget, appConfig, nativePoster, entry, adaptive } = useMemo(
-    () => buildRunnerBoardAndSource({ state, capabilities, data, previews, stageSize }),
-    [state, capabilities, data, previews, stageSize],
+    () => buildRunnerBoardAndSource({ state, capabilities, data, previews, stageSize, hasLoginCookie }),
+    [state, capabilities, data, previews, stageSize, hasLoginCookie],
   );
-  const currentService = entry?.serviceId ? (capabilities.serviceMap.get(entry.serviceId) ?? null) : null;
   const frameOverride = useMemo(
     () => buildRunnerFrameOverride({
       mode: state.mode, h5Preset: state.h5Preset, tabletPreset: state.tabletPreset,
@@ -303,6 +376,14 @@ function MultiDeviceRunnerSession({ data, model, previews, isPublicReview, onClo
     });
   }, [capabilities]);
 
+  const handleHome = useCallback(() => {
+    void refreshAuth().finally(() => {
+      runnerPagesRef.current.clear();
+      runnerBridges.clearStack(RUNNER_VIRTUAL_BOARD_ID);
+      setState(p => ({ ...p, reloadSeq: (p.reloadSeq ?? 0) + 1 }));
+    });
+  }, [refreshAuth, runnerBridges]);
+
   const shellW = board?.device?.w ?? 393;
   const shellH = board?.device?.h ?? 852;
   const stageScale = computeStageScale({
@@ -343,7 +424,7 @@ function MultiDeviceRunnerSession({ data, model, previews, isPublicReview, onClo
           onBack={() => runnerBridges.back(RUNNER_VIRTUAL_BOARD_ID)}
           onForward={() => runnerBridges.forward(RUNNER_VIRTUAL_BOARD_ID)}
           onReload={() => { const f = runnerBridges.get(RUNNER_VIRTUAL_BOARD_ID); if (f) f.reload(); else setState(p => ({ ...p, reloadSeq: (p.reloadSeq ?? 0) + 1 })); }}
-          onHome={() => { runnerPagesRef.current.clear(); runnerBridges.clearStack(RUNNER_VIRTUAL_BOARD_ID); setState(p => ({ ...p, reloadSeq: (p.reloadSeq ?? 0) + 1 })); }}
+          onHome={handleHome}
           onNativeBack={() => nativeActionRef.current?.sendSwipeBack?.()}
           onNativeHome={() => nativeActionRef.current?.sendKey?.('Home')}
           onNativeReload={() => nativeActionRef.current?.reload?.()}
@@ -356,29 +437,31 @@ function MultiDeviceRunnerSession({ data, model, previews, isPublicReview, onClo
           onClose={onClose}
         />
         <div ref={setStageEl} className={adaptive ? 'runner-stage runner-stage--adaptive' : 'runner-stage'} data-testid="runner-stage">
-          <RunnerStageContent
-            state={state}
-            isPublicReview={isPublicReview}
-            hasNativeConfig={hasNativeConfig}
-            board={board}
-            source={source}
-            nativeTarget={nativeTarget}
-            nativePoster={nativePoster}
-            nativeActionRef={nativeActionRef}
-            simStatus={simStatus}
-            loadingSimStatus={loadingSimStatus}
-            onRefreshSimStatus={fetchSimulatorStatus}
-            capabilities={capabilities}
-            onSwitchToWeb={() => applyStateUpdate(p => ({ ...p, mode: capabilities.hasMiniapp ? 'miniapp' : 'h5' }))}
-            runnerPagesRef={runnerPagesRef}
-            runnerBridges={runnerBridges}
-            frameOverride={frameOverride}
-            frameReloadKey={`${state.reloadSeq ?? 0}:${hostTag}:${entry?.id ?? ''}`}
-            adaptive={adaptive}
-            shellW={shellW}
-            shellH={shellH}
-            stageScale={stageScale}
-          />
+          {authProbing ? null : (
+            <RunnerStageContent
+              state={state}
+              isPublicReview={isPublicReview}
+              hasNativeConfig={hasNativeConfig}
+              board={board}
+              source={source}
+              nativeTarget={nativeTarget}
+              nativePoster={nativePoster}
+              nativeActionRef={nativeActionRef}
+              simStatus={simStatus}
+              loadingSimStatus={loadingSimStatus}
+              onRefreshSimStatus={fetchSimulatorStatus}
+              capabilities={capabilities}
+              onSwitchToWeb={() => applyStateUpdate(p => ({ ...p, mode: capabilities.hasMiniapp ? 'miniapp' : 'h5' }))}
+              runnerPagesRef={runnerPagesRef}
+              runnerBridges={runnerBridges}
+              frameOverride={frameOverride}
+              frameReloadKey={`${state.reloadSeq ?? 0}:${hostTag}:${entry?.id ?? ''}`}
+              adaptive={adaptive}
+              shellW={shellW}
+              shellH={shellH}
+              stageScale={stageScale}
+            />
+          )}
         </div>
       </motion.div>
     </OverlayPortal>

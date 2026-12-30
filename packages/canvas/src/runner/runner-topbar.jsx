@@ -39,9 +39,9 @@ function RunnerTopbarLeft({ state, entryOptions, showEntrySelector, canGoBack, c
         </div>
       )}
       {showEntrySelector && (
-        <div className="runner-entry-selector">
+        <div className="runner-entry-selector" data-testid="runner-env-selector">
           <Selector
-            label="入口页面"
+            label="切换环境"
             isLabelHidden
             size="sm"
             variant="ghost"

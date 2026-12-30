@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import test from 'node:test';
 import { createFrameContexts, parseFrameOverrideHeader } from '../src/frame-context.mjs';
+import { proxyRuntime } from '../src/proxy.mjs';
 import { resolveProxyBoardContext } from '../src/proxy-board-context.mjs';
 import { containerPayload } from '../src/proxy-html-inject.mjs';
 import { buildCanvasApiResponse } from '../src/public-review-guard.mjs';
@@ -297,6 +298,38 @@ test('[鉴权] /api/native-live：虚拟 __runner_ios__ 支持 attach/prewarm、
   assert.equal(canvasApiResp.runtime.nativeApps[0].bundleId, 'com.team.demo');
   assert.equal(canvasApiResp.runtime.nativeApps[0].deviceId, undefined);
   assert.equal(canvasApiResp.runtime.nativeApps[0].launchArgs, undefined);
+
+  // runtime.services 安全透传合法 entryPath 与 env（本地与公网均过滤非法值）
+  const routing = proxyRuntime(
+    {
+      id: 'demo-env',
+      slug: 'demo-env',
+      services: [
+        { id: 'app-dev', label: '主站', origin: 'http://127.0.0.1:48124', proxy: true, env: 'dev', entryPath: '/?share_v2=1', loginPath: '/login' },
+        { id: 'app-bad', origin: 'http://127.0.0.1:48125', proxy: true, env: 'invalid', entryPath: '//evil.com' },
+      ],
+    },
+    'miyoo.localhost:48123',
+    [],
+    'demo-env',
+  );
+  const devSummary = routing.summary.services.find(s => s.id === 'app-dev');
+  const badSummary = routing.summary.services.find(s => s.id === 'app-bad');
+  assert.equal(devSummary?.env, 'dev');
+  assert.equal(devSummary?.entryPath, '/?share_v2=1');
+  assert.equal(badSummary?.env, undefined);
+  assert.equal(badSummary?.entryPath, undefined);
+
+  const publicCanvasResp = buildCanvasApiResponse({
+    data: { canvas: { scenes: [] }, view: { scenes: [] } },
+    routing,
+    meta: { slug: 'demo-env', title: 'Demo' },
+    isPublicReview: true,
+    sessionSecret: 'test-secret',
+  });
+  const pubDev = publicCanvasResp.runtime.services.find((/** @type {any} */ s) => s.id === 'app-dev');
+  assert.equal(pubDev?.env, 'dev');
+  assert.equal(pubDev?.entryPath, '/?share_v2=1');
 
   const publicRes = await handleSurfaceProjectRoutes(makeReq({
     action: 'attach',

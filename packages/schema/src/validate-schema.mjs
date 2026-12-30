@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import Ajv2020 from 'ajv/dist/2020.js';
 import { parseJson, pointerPart } from './json.mjs';
-import { isValidLoggedInCookieName, isValidServiceLoginPath } from './service-login.mjs';
+import { isValidLoggedInCookieName, isValidServiceEntryPath, isValidServiceLoginPath } from './service-login.mjs';
 import { isValidNativeRoute, isValidNativeScheme } from './container.mjs';
 
 /**
@@ -90,6 +90,7 @@ const ajv = new Ajv2020({ allErrors: true, ownProperties: true });
 ajv.addFormat('miyoo-http-url', /** @param {string} value */ value => httpUrl(value) !== null);
 ajv.addFormat('miyoo-date-time', dateTime);
 ajv.addFormat('miyoo-service-path', isValidServicePath);
+ajv.addFormat('miyoo-service-entry-path', isValidServiceEntryPath);
 ajv.addFormat('miyoo-bridge-url', isValidBridgeUrl);
 ajv.addFormat('miyoo-service-login-path', isValidServiceLoginPath);
 ajv.addFormat('miyoo-logged-in-cookie', isValidLoggedInCookieName);

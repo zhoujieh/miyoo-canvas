@@ -324,6 +324,8 @@ export interface ProfileDocument {
     safeAreaRewrite?: boolean;
     safeAreaMode?: string;
     shareCookies?: boolean;
+    entryPath?: string;
+    env?: 'dev' | 'test' | 'staging' | 'prod';
     loginPath?: string;
     loggedInCookie?: string;
     themeVia?: string;

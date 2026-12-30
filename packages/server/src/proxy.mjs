@@ -11,6 +11,7 @@ import { validPreviewId } from './previews.mjs';
 import { isValidSlug } from './project-location.mjs';
 import { summarizeIdentities } from './identities.mjs';
 import { flatServiceSubdomainLabel } from '@miyoo/schema/board-subdomain';
+import { isValidServiceEntryPath, isValidServiceEnv } from '@miyoo/schema/service-login';
 import { isLiveWebLikeSource } from '@miyoo/schema/surface-model';
 import {
   bindPath, bridgePath, containerPayload, detectViewportFitFromHtml,
@@ -129,6 +130,8 @@ export function proxyRuntime(profile, host, previews = [], projectSlug, scenario
         id: service.id, proxy: service.proxy !== false, proxyOrigin: service.proxyOrigin,
         ...(service.proxy === false && { origin: service.origin }),
         ...(typeof service.label === 'string' && { label: service.label }),
+        ...(isValidServiceEntryPath(service.entryPath) ? { entryPath: service.entryPath } : {}),
+        ...(isValidServiceEnv(service.env) ? { env: service.env } : {}),
         ...buildServiceLoginSummary(service),
         visitorAuthCapable: isVisitorAuthCapableService(service),
         originAgentCluster: service.originAgentCluster !== false,
@@ -150,6 +153,8 @@ export function proxyRuntime(profile, host, previews = [], projectSlug, scenario
         configHash: createHash('sha256').update(JSON.stringify({
           id: service.id, origin: service.origin, proxy: service.proxy !== false,
           label: service.label ?? null, aliases: service.aliases ?? null,
+          entryPath: isValidServiceEntryPath(service.entryPath) ? service.entryPath : null,
+          env: isValidServiceEnv(service.env) ? service.env : null,
           loginPath: service.loginPath ?? null, loggedInCookie: service.loggedInCookie ?? null,
           originAgentCluster: service.originAgentCluster !== false,
           safeAreaRewrite: service.safeAreaRewrite !== false, safeAreaMode: service.safeAreaMode ?? null,

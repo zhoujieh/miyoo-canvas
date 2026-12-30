@@ -1,6 +1,7 @@
 // @ts-check
 import { createHash } from 'node:crypto';
 import { stripPublicAnchorFields } from '@miyoo/schema/element-anchor';
+import { isValidServiceEntryPath, isValidServiceEnv } from '@miyoo/schema/service-login';
 import { listProjectNativeApps } from '@miyoo/schema/surface-model';
 import { summarizeIdentities } from './identities.mjs';
 import { isValidSlug } from './project-location.mjs';
@@ -216,6 +217,8 @@ export function buildCanvasApiResponse({
       proxy: service.proxy !== false,
       proxyOrigin: service.proxyOrigin ?? null,
       ...(typeof service.label === 'string' ? { label: service.label } : {}),
+      ...(isValidServiceEntryPath(service.entryPath) ? { entryPath: service.entryPath } : {}),
+      ...(isValidServiceEnv(service.env) ? { env: service.env } : {}),
       ...(typeof service.loginPath === 'string' ? { loginPath: service.loginPath, hasLoggedInCookieCheck: Boolean(service.hasLoggedInCookieCheck) } : {}),
       originAgentCluster: service.originAgentCluster !== false,
       safeAreaRewrite: service.safeAreaRewrite !== false,

@@ -100,6 +100,7 @@ export {
 export {
   INTERNAL_MIYOO_COOKIE_RE,
   SENSITIVE_LOGIN_VALUE_PATTERNS,
+  SERVICE_ENV_VALUES,
   findSensitiveLoginValueLabel,
   hasCookieNamed,
   hasNavigatedAwayFromLogin,
@@ -108,6 +109,8 @@ export {
   isLoginEligibleService,
   isSensitiveLoginParamKey,
   isValidLoggedInCookieName,
+  isValidServiceEntryPath,
+  isValidServiceEnv,
   isValidServiceLoginPath,
   isVisitorAuthCapableService,
   resolveServiceLoginUrl,

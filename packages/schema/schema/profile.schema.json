@@ -128,6 +128,21 @@
           "shareCookies": {
             "type": "boolean"
           },
+          "entryPath": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "format": "miyoo-service-entry-path"
+          },
+          "env": {
+            "type": "string",
+            "enum": [
+              "dev",
+              "test",
+              "staging",
+              "prod"
+            ]
+          },
           "loginPath": {
             "type": "string",
             "minLength": 1,

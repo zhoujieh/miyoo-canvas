@@ -45,6 +45,43 @@ export const RUNNER_MODE_LABELS = Object.freeze({
   pc: 'PC',
 });
 
+export const RUNNER_ENV_LABELS = Object.freeze({
+  dev: '本地',
+  test: '测试',
+  staging: '预发布',
+  prod: '现网',
+});
+
+/** @param {unknown} rawPath */
+function normalizeSafeRelativePath(rawPath) {
+  if (typeof rawPath !== 'string') return '';
+  const trimmed = rawPath.trim();
+  if (!trimmed || !trimmed.startsWith('/') || trimmed.startsWith('//')) return '';
+  return trimmed;
+}
+
+/** @param {any} svc @param {'web' | 'miniapp'} kind @param {string} [fallbackHomePath] */
+function buildServiceAppEntry(svc, kind, fallbackHomePath = '/') {
+  const env = typeof svc.env === 'string' && Object.hasOwn(RUNNER_ENV_LABELS, svc.env) ? svc.env : null;
+  const envLabel = env ? RUNNER_ENV_LABELS[/** @type {keyof typeof RUNNER_ENV_LABELS} */ (env)] : '';
+  const baseLabel = (typeof svc.label === 'string' && svc.label.trim()) || svc.id;
+  const label = envLabel && !baseLabel.startsWith(envLabel) ? `${envLabel} · ${baseLabel}` : baseLabel;
+  const homePath = normalizeSafeRelativePath(svc.entryPath) || normalizeSafeRelativePath(fallbackHomePath) || '/';
+  const loginPath = normalizeSafeRelativePath(svc.loginPath) || null;
+  return {
+    id: `svc:${svc.id}`,
+    label,
+    env,
+    kind,
+    serviceId: svc.id,
+    homePath,
+    loginPath,
+    path: homePath,
+    hasLoggedInCookieCheck: Boolean(svc.hasLoggedInCookieCheck),
+    board: null,
+  };
+}
+
 /** @param {string | null | undefined} scope */
 export function runnerHiddenStorageKey(scope) {
   return `${RUNNER_HIDDEN_STORAGE_PREFIX}${scope || 'default'}`;
@@ -136,53 +173,72 @@ export function discoverRunnerCapabilities({ data = null, model = null, isPublic
   /** @type {any[]} */
   const webEntries = [];
   const seenMiniappKeys = new Set();
-  const seenWebKeys = new Set();
 
-  for (const board of boards) {
-    const src = board?.source;
-    if (!isLiveWebLikeSource(src)) continue;
-    const isMiniapp = src.kind === 'miniapp';
-    const serviceId = isProxiedServiceSource(src) ? src.service : null;
-    if (serviceId && !serviceMap.has(serviceId)) continue;
-    const pathValue = typeof src.path === 'string' && src.path ? src.path : '/';
-    const urlValue = typeof src.url === 'string' && src.url ? src.url : '';
-    const key = serviceId ? `svc:${serviceId}:${pathValue}` : `url:${urlValue}`;
-    const entry = {
-      id: key,
-      label: board.title || (serviceId ? `${serviceMap.get(serviceId)?.label || serviceId} ${pathValue}` : urlValue),
-      kind: isMiniapp ? 'miniapp' : 'web',
-      serviceId,
-      path: pathValue,
-      url: urlValue || undefined,
-      boardId: board.id,
-      board,
-    };
-    if (isMiniapp) {
-      if (!seenMiniappKeys.has(key)) {
-        seenMiniappKeys.add(key);
-        miniappEntries.push(entry);
-      }
-    } else if (!seenWebKeys.has(key)) {
-      seenWebKeys.add(key);
-      webEntries.push(entry);
+  // 1. 按项目已绑定服务构建完整产品应用环境列表（绝不平铺 canvas.scenes 里的局部画板）
+  for (const svc of services) {
+    if (!svc?.id) continue;
+    const hasProxyOrOrigin = Boolean((svc.proxy !== false && svc.proxyOrigin) || svc.origin);
+    if (!hasProxyOrOrigin) continue;
+    webEntries.push(buildServiceAppEntry(svc, 'web', '/'));
+  }
+
+  // 2. 仅当项目无任何已绑定服务时，才从直连外部 URL 画板按 origin 聚合出应用根入口
+  if (webEntries.length === 0) {
+    const seenOrigins = new Set();
+    for (const board of boards) {
+      const src = board?.source;
+      if (src?.kind !== 'url' || typeof src.url !== 'string' || !src.url) continue;
+      let parsed;
+      try { parsed = new URL(src.url); } catch { continue; }
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') continue;
+      if (seenOrigins.has(parsed.origin)) continue;
+      seenOrigins.add(parsed.origin);
+      webEntries.push({
+        id: `url:${parsed.origin}`,
+        label: parsed.host,
+        env: null,
+        kind: 'web',
+        serviceId: null,
+        homePath: '/',
+        loginPath: null,
+        path: '/',
+        url: `${parsed.origin}/`,
+        hasLoggedInCookieCheck: false,
+        board: null,
+      });
     }
   }
 
-  // 若项目已绑定服务但暂无对应画板，为每个服务补充默认 `/` 入口，确保可直接体验
-  for (const svc of services) {
-    if (!svc?.id) continue;
-    const hasWebForSvc = webEntries.some(item => item.serviceId === svc.id);
-    const hasMiniForSvc = miniappEntries.some(item => item.serviceId === svc.id);
-    if (!hasWebForSvc && !hasMiniForSvc) {
-      const key = `svc:${svc.id}:/`;
-      seenWebKeys.add(key);
-      webEntries.push({
+  // 3. 小程序同样按项目级根入口聚合（服务去重 / 外链按 origin 去重），不罗列局部画板
+  for (const board of boards) {
+    const src = board?.source;
+    if (src?.kind !== 'miniapp' || !isLiveWebLikeSource(src)) continue;
+    if (isProxiedServiceSource(src)) {
+      const svc = serviceMap.get(src.service);
+      if (!svc) continue;
+      const key = `svc:${svc.id}`;
+      if (seenMiniappKeys.has(key)) continue;
+      seenMiniappKeys.add(key);
+      miniappEntries.push(buildServiceAppEntry(svc, 'miniapp', src.entryPath || '/'));
+    } else if (typeof src.url === 'string' && src.url) {
+      let parsed;
+      try { parsed = new URL(src.url); } catch { continue; }
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') continue;
+      const key = `url:${parsed.origin}`;
+      if (seenMiniappKeys.has(key)) continue;
+      seenMiniappKeys.add(key);
+      const rootPath = normalizeSafeRelativePath(src.entryPath) || '/';
+      miniappEntries.push({
         id: key,
-        label: svc.label || svc.id,
-        kind: 'web',
-        serviceId: svc.id,
-        path: '/',
-        boardId: null,
+        label: parsed.host,
+        env: null,
+        kind: 'miniapp',
+        serviceId: null,
+        homePath: rootPath,
+        loginPath: null,
+        path: rootPath,
+        url: `${parsed.origin}${rootPath}`,
+        hasLoggedInCookieCheck: false,
         board: null,
       });
     }
@@ -395,6 +451,20 @@ export function buildRunnerFrameOverride(state) {
 }
 
 /**
+ * 按登录态自动分流产品启动路径：
+ * - 未登录（`hasLoginCookie === false`）且服务声明了 `loginPath` → 从登录页开始；
+ * - 已登录、无 `loginPath` 或探测态未知（`null`）→ 直接从产品真实首页（`homePath || '/'`）开始。
+ * @param {{ entry?: any, hasLoginCookie?: boolean | null }} [params]
+ */
+export function resolveRunnerStartPath({ entry = null, hasLoginCookie = null } = {}) {
+  if (hasLoginCookie === false) {
+    const loginPath = normalizeSafeRelativePath(entry?.loginPath);
+    if (loginPath) return loginPath;
+  }
+  return normalizeSafeRelativePath(entry?.homePath ?? entry?.path) || '/';
+}
+
+/**
  * 为当前多端体验状态合成虚拟 `board` 与 `source`（供 `DeviceFrame` / `NativeLiveContainer` 直接消费）。
  * @param {{
  *   state: any,
@@ -402,9 +472,10 @@ export function buildRunnerFrameOverride(state) {
  *   data: any,
  *   previews?: any,
  *   stageSize?: { w: number, h: number },
+ *   hasLoginCookie?: boolean | null,
  * }} params
  */
-export function buildRunnerBoardAndSource({ state, capabilities, data, previews = null, stageSize = { w: 1280, h: 800 } }) {
+export function buildRunnerBoardAndSource({ state, capabilities, data, previews = null, stageSize = { w: 1280, h: 800 }, hasLoginCookie = null }) {
   const mode = state?.mode ?? 'h5';
   const defaultBoardTheme = data?.canvas?.defaults?.theme === 'dark' ? 'dark' : 'light';
 
@@ -489,8 +560,9 @@ export function buildRunnerBoardAndSource({ state, capabilities, data, previews 
     );
   }
 
+  const startPath = resolveRunnerStartPath({ entry, hasLoginCookie });
   const rawSourceSpec = entry.serviceId
-    ? { kind: mode === 'miniapp' ? 'miniapp' : 'url', service: entry.serviceId, path: entry.path || '/' }
+    ? { kind: mode === 'miniapp' ? 'miniapp' : 'url', service: entry.serviceId, path: startPath }
     : { kind: mode === 'miniapp' ? 'miniapp' : 'url', url: entry.url };
 
   const explicitAppHost = useAppContainer
