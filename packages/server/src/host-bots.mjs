@@ -92,6 +92,32 @@ export function buildBotAvatarUrl({ host, id }) {
   return `/api/agents/bots/avatar?host=${encodeURIComponent(safeHost)}&id=${encodeURIComponent(safeId)}`;
 }
 
+/** @param {unknown} agentId */
+export function parseBotAgentId(agentId) {
+  if (typeof agentId !== 'string') return null;
+  const match = /^bot:([a-z0-9_-]+):([A-Za-z0-9._:-]{1,128})$/i.exec(agentId.trim());
+  if (!match) return null;
+  const host = match[1].toLowerCase();
+  const id = match[2];
+  if (!BOT_HOST_RE.test(host) || !BOT_ID_RE.test(id)) return null;
+  return { host, id };
+}
+
+/** @param {any} entry */
+export function resolveBotAvatarUrlForAgent(entry) {
+  const existing = sanitizeBotAvatarUrl(entry?.avatarUrl ?? null);
+  if (existing) return existing;
+  const parsed = parseBotAgentId(entry?.agentId);
+  if (parsed) return buildBotAvatarUrl(parsed);
+  if (typeof entry?.botId === 'string' && entry.botId.trim()) {
+    const host = typeof entry?.host === 'string' && entry.host.trim()
+      ? entry.host
+      : (typeof entry?.agentType === 'string' && entry.agentType.trim() ? entry.agentType : 'orca');
+    return buildBotAvatarUrl({ host, id: entry.botId });
+  }
+  return null;
+}
+
 export function buildBotAgentId(/** @type {unknown} */ host, /** @type {unknown} */ botId) {
   const safeHost = String(host ?? 'host').trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '') || 'host';
   const safeId = String(botId ?? '').trim().replace(/[^A-Za-z0-9._:-]+/g, '-').replace(/^-+|-+$/g, '');

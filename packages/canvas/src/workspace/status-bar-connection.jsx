@@ -9,6 +9,7 @@ import {
 } from '../ui/controls';
 import { ListRow as RawListRow } from '../ui';
 import { Glyph as RawGlyph, getBrandAvatarDataUrl } from '../ui/icons';
+import { resolveBotAvatarUrl } from '../agents/agent-launch-model.mjs';
 import { resolveAgentBrand } from '../agents/agent-target.mjs';
 
 const Avatar = /** @type {import('react').ComponentType<any>} */ (RawAvatar);
@@ -19,12 +20,10 @@ const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
 
 const STATUS_POPOVER_WIDTH = 228;
 
-/** @param {any} agent */
-function resolveAgentAvatarSrc(agent) {
-  const raw = typeof agent?.avatarUrl === 'string' && agent.avatarUrl.trim()
-    ? agent.avatarUrl.trim()
-    : (typeof agent?.avatar === 'string' && agent.avatar.trim() ? agent.avatar.trim() : '');
-  if (raw) return raw;
+/** @param {any} agent @param {any} [pathname] */
+export function resolveAgentAvatarSrc(agent, pathname = undefined) {
+  const botOrCustom = resolveBotAvatarUrl(agent, pathname);
+  if (botOrCustom) return botOrCustom;
   const brand = agent?.brand ?? resolveAgentBrand(agent)?.brand;
   return getBrandAvatarDataUrl(brand);
 }
@@ -100,7 +99,7 @@ function ServiceConnectionMenu({ open, setOpen, connected, onReload }) {
 }
 
 /** @param {any} props */
-function AgentConnectionMenu({ open, setOpen, list, activeCount }) {
+function AgentConnectionMenu({ open, setOpen, list, activeCount, failedSrcs = {}, onAvatarError }) {
   const visible = list.slice(0, 3);
   const overflow = list.length > 3 ? list.length - 3 : 0;
   const workingList = list.filter(isAgentWorking);
@@ -131,7 +130,8 @@ function AgentConnectionMenu({ open, setOpen, list, activeCount }) {
           <VStack gap={0} className="workspace-status-menu-list" data-testid="workspace-connection-agent-list">
             {list.length > 0 ? list.map((/** @type {any} */ agent, /** @type {number} */ idx) => {
               const name = agent?.displayName || agent?.name || agent?.agentId || 'Agent';
-              const src = resolveAgentAvatarSrc(agent);
+              const rawSrc = resolveAgentAvatarSrc(agent);
+              const src = rawSrc && !failedSrcs[rawSrc] ? rawSrc : '';
               const working = isAgentWorking(agent);
               return (
                 <HStack
@@ -176,11 +176,19 @@ function AgentConnectionMenu({ open, setOpen, list, activeCount }) {
           <span className="workspace-status-avatar-stack" aria-hidden="true">
             {visible.map((/** @type {any} */ agent, /** @type {number} */ idx) => {
               const name = agent?.displayName || agent?.name || agent?.agentId || 'Agent';
-              const src = resolveAgentAvatarSrc(agent);
+              const rawSrc = resolveAgentAvatarSrc(agent);
+              const src = rawSrc && !failedSrcs[rawSrc] ? rawSrc : '';
               return (
                 <span key={agent?.agentId || agent?.id || `${name}-${idx}`} className="workspace-status-avatar">
                   {src
-                    ? <img src={src} alt="" className="workspace-status-avatar-img" />
+                    ? (
+                      <img
+                        src={src}
+                        alt=""
+                        className="workspace-status-avatar-img"
+                        onError={() => onAvatarError?.(rawSrc)}
+                      />
+                    )
                     : <span className="workspace-status-avatar-fallback">{name.slice(0, 1).toUpperCase()}</span>}
                 </span>
               );
@@ -199,9 +207,15 @@ function AgentConnectionMenu({ open, setOpen, list, activeCount }) {
 /** @param {{ connected?: boolean, hasAgents?: boolean, agents?: any[], activeCount?: number }} props */
 export function ConnectionStatus({ connected, hasAgents = false, agents = [], activeCount = 0 }) {
   const [open, setOpen] = useState(false);
+  const [failedSrcs, setFailedSrcs] = useState(/** @type {Record<string, boolean>} */ ({}));
   const isConnected = Boolean(connected);
   const list = Array.isArray(agents) ? agents : [];
   const showAgents = isConnected && (list.length > 0 || hasAgents);
+
+  const handleAvatarError = (/** @type {string} */ rawSrc) => {
+    if (!rawSrc) return;
+    setFailedSrcs(prev => (prev[rawSrc] ? prev : { ...prev, [rawSrc]: true }));
+  };
 
   const handleReload = () => {
     setOpen(false);
@@ -213,5 +227,14 @@ export function ConnectionStatus({ connected, hasAgents = false, agents = [], ac
   if (!isConnected || !showAgents) {
     return <ServiceConnectionMenu open={open} setOpen={setOpen} connected={isConnected} onReload={handleReload} />;
   }
-  return <AgentConnectionMenu open={open} setOpen={setOpen} list={list} activeCount={activeCount} />;
+  return (
+    <AgentConnectionMenu
+      open={open}
+      setOpen={setOpen}
+      list={list}
+      activeCount={activeCount}
+      failedSrcs={failedSrcs}
+      onAvatarError={handleAvatarError}
+    />
+  );
 }

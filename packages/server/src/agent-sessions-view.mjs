@@ -1,4 +1,5 @@
 // @ts-check
+import { resolveBotAvatarUrlForAgent } from './host-bots.mjs';
 import { extractOrcaSessionTitle } from './host-wakeup-bindings.mjs';
 import { normalizeOrcaSessionId } from './orca-workspace.mjs';
 import { expectedOrcaAgentId, isPlainObject as isObject } from './runtime-utils.mjs';
@@ -55,11 +56,13 @@ export function createSessionViewHelpers({
       const persisted = sid ? doc.sessions?.[sid] ?? null : null;
       const orcaMeta = sid && orcaSessionMeta instanceof Map ? orcaSessionMeta.get(sid) : null;
       const groupIds = sid ? getSessionGroupIds(doc, sid) : [];
+      const avatarUrl = resolveBotAvatarUrlForAgent(live);
       const entry = {
         agentId: live.agentId,
         agentType: live.agentType ?? persisted?.provider ?? orcaMeta?.provider ?? null,
         name: live.name || persisted?.label || orcaMeta?.title || live.agentId,
         color: live.color || pickAgentSessionColor(live.agentId),
+        ...(avatarUrl ? { avatarUrl } : {}),
         canWake: Boolean(sid),
         connectionMode: 'mcp',
         launching: false,
@@ -98,11 +101,13 @@ export function createSessionViewHelpers({
       const groupIds = getSessionGroupIds(doc, sid);
       const provider = persisted.provider ?? orcaMeta?.provider ?? null;
       const title = orcaMeta?.title ?? persisted.label ?? null;
+      const avatarUrl = resolveBotAvatarUrlForAgent({ ...persisted, agentId });
       bySessionId.set(sid, {
         agentId,
         agentType: provider,
         name: title || provider || agentId,
         color: pickAgentSessionColor(agentId),
+        ...(avatarUrl ? { avatarUrl } : {}),
         canWake: true,
         connectionMode: 'orca-direct',
         launching: isLaunching,
@@ -136,11 +141,13 @@ export function createSessionViewHelpers({
         const agentId = rawLaunching.agentId || expectedOrcaAgentId(sid);
         const provider = rawLaunching.provider ?? null;
         const title = rawLaunching.label ?? provider ?? agentId;
+        const avatarUrl = resolveBotAvatarUrlForAgent({ ...rawLaunching, agentId });
         bySessionId.set(sid, {
           agentId,
           agentType: provider,
           name: title,
           color: pickAgentSessionColor(agentId),
+          ...(avatarUrl ? { avatarUrl } : {}),
           canWake: true,
           connectionMode: 'orca-direct',
           launching: true,

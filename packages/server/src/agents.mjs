@@ -9,6 +9,7 @@ import {
   pruneEntrySessions,
   removeBotSessionLease,
 } from './bot-session-leases.mjs';
+import { resolveBotAvatarUrlForAgent } from './host-bots.mjs';
 import { expectedOrcaAgentId, ORCA_SESSION_ID_RE, sanitizeSessionTitle } from './host-wakeup.mjs';
 import { sanitizeDisplayName, validAgentId } from './presence.mjs';
 import { readJsonBody } from './runtime-utils.mjs';
@@ -129,11 +130,13 @@ function pushRecentId(/** @type {any} */ list, /** @type {string} */ value, max 
 }
 
 function toPublicAgent(/** @type {any} */ entry) {
+  const avatarUrl = resolveBotAvatarUrlForAgent(entry);
   return {
     agentId: entry.agentId,
     agentType: entry.agentType,
     name: entry.name,
     color: entry.color,
+    ...(avatarUrl ? { avatarUrl } : {}),
     canWake: Boolean(entry.sessionId),
     sessionTitle: entry.sessionTitle ?? null,
     lastBoardId: entry.lastBoardId ?? null,
