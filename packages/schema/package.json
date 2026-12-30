@@ -12,6 +12,7 @@
     "./app-stack": "./src/app-stack.mjs",
     "./board-subdomain": "./src/board-subdomain.mjs",
     "./bridge-messages": "./src/bridge-messages.mjs",
+    "./canvas-mutations": "./src/canvas-mutations.mjs",
     "./component-library": "./src/component-library.mjs",
     "./container": "./src/container.mjs",
     "./element-anchor": "./src/element-anchor.mjs",

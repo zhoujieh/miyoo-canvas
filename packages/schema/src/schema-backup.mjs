@@ -1,64 +1,13 @@
+// @ts-check
 import { randomUUID } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
 import { link, lstat, open, readdir, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { ignoreExpectedError } from './errors.mjs';
-import { SCHEMA_VERSION } from './validate.mjs';
+import { compareSchemaVersions, parseSchemaVersion, SCHEMA_VERSION } from './schema-version.mjs';
 
+export { compareSchemaVersions, parseSchemaVersion };
 export const DEFAULT_MAX_SCHEMA_BACKUPS = 2;
-
-/**
- * Parse supported schema version representations:
- * - "miyoo/<n>" (e.g. "miyoo/0", "miyoo/1")
- * - semver string "x.y" / "x.y.z" (optional leading "v")
- * - non-negative integer
- * @param {unknown} value
- * @returns {{ family: 'numeric' | 'miyoo' | 'semver', parts: number[], tag: string } | null}
- */
-export function parseSchemaVersion(value) {
-  if (typeof value === 'number' && Number.isInteger(value) && value >= 0) {
-    return { family: 'numeric', parts: [value], tag: String(value) };
-  }
-  if (typeof value !== 'string') return null;
-  const trimmed = value.trim();
-  const miyooMatch = /^miyoo\/(\d+)$/.exec(trimmed);
-  if (miyooMatch) {
-    const n = Number(miyooMatch[1]);
-    return { family: 'miyoo', parts: [n], tag: `miyoo-${n}` };
-  }
-  const semverMatch = /^v?(\d+)\.(\d+)(?:\.(\d+))?$/.exec(trimmed);
-  if (semverMatch) {
-    const parts = [
-      Number(semverMatch[1]),
-      Number(semverMatch[2]),
-      semverMatch[3] !== undefined ? Number(semverMatch[3]) : 0,
-    ];
-    const tag = trimmed.startsWith('v') ? trimmed.slice(1) : trimmed;
-    return { family: 'semver', parts, tag };
-  }
-  return null;
-}
-
-/**
- * Compare two schema versions.
- * Returns -1 if a < b, 0 if equal, 1 if a > b, or null if incompatible/invalid.
- * @param {unknown} a
- * @param {unknown} b
- * @returns {-1 | 0 | 1 | null}
- */
-export function compareSchemaVersions(a, b) {
-  const pa = parseSchemaVersion(a);
-  const pb = parseSchemaVersion(b);
-  if (!pa || !pb || pa.family !== pb.family) return null;
-  const len = Math.max(pa.parts.length, pb.parts.length);
-  for (let i = 0; i < len; i += 1) {
-    const da = pa.parts[i] ?? 0;
-    const db = pb.parts[i] ?? 0;
-    if (da < db) return -1;
-    if (da > db) return 1;
-  }
-  return 0;
-}
 
 /** @param {string} tag */
 function backupTagToVersion(tag) {

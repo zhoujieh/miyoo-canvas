@@ -4,12 +4,20 @@ export {
   effectiveEnum,
   findRepoCredentials,
   hasRepoCredentialValue,
+  hasUnsupportedMajor,
   isBasicAuthBase64,
   isRepoCredentialKey,
+  migrateDocumentToVersion,
+  partitionScopedDiagnostics,
   SCHEMA_VERSION,
   validate,
   validateDocument,
+  validateDocumentEnvelope,
 } from './validate.mjs';
+export {
+  mergeBoardContextPatch,
+  normalizeBoardSourceWithServices,
+} from './canvas-mutations.mjs';
 export { mergePatchLayout, patch, read, StoreError, withFileLock, write } from './store.mjs';
 export {
   backupBeforeSchemaUpgrade,

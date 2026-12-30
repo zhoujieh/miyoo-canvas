@@ -28,6 +28,11 @@ const devices = new Set(Object.keys(devicePresets));
 const loopback = new Set(['localhost', '127.0.0.1', '[::1]']);
 export const overrideKeys = ['source', 'status', 'theme', 'device', 'context'];
 
+/** @param {unknown} value @returns {value is Record<string, any>} */
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
 /** @param {string} value */
 function absoluteOnAnyPlatform(value) {
   return path.posix.isAbsolute(value) || path.win32.isAbsolute(value) || /^[a-z]:/i.test(value);
@@ -60,6 +65,7 @@ function checkEnumValue(ctx, field, value, at) {
 
 /** @param {ValidationContext} ctx @param {string} value @param {string} at */
 function registerOrigin(ctx, value, at) {
+  if (typeof value !== 'string') return;
   const url = httpUrl(value);
   if (!url || url.origin !== value) {
     ctx.error(at, 'ORIGIN_NOT_PURE', '服务地址必须是规范的 HTTP(S) 来源');
@@ -73,7 +79,7 @@ function registerOrigin(ctx, value, at) {
 
 /** @param {ValidationContext} ctx @param {string | undefined} id @param {string} at @param {string[]} types @param {string} [wrongTypeCode] */
 function checkContentRef(ctx, id, at, types, wrongTypeCode = 'REF_DANGLING') {
-  if (id === undefined) return;
+  if (id === undefined || typeof id !== 'string') return;
   if (!ctx.ids.has(id)) ctx.error(at, 'REF_DANGLING', '引用的 ID 不存在');
   else if (!types.includes(/** @type {string} */ (ctx.ids.get(id)))) ctx.error(at, wrongTypeCode, '引用目标的类型不符');
 }
@@ -88,7 +94,7 @@ function checkDevicePreset(ctx, value, at) {
 
 /** @param {ValidationContext} ctx @param {string | undefined} value @param {string} at @param {string} base @param {boolean} permitsUrl @param {boolean} [resolveFile] */
 function checkAsset(ctx, value, at, base, permitsUrl, resolveFile = true) {
-  if (value === undefined) return;
+  if (value === undefined || typeof value !== 'string') return;
   if (permitsUrl && /^https?:/i.test(value)) {
     if (!httpUrl(value)) ctx.error(at, 'STRUCTURE_INVALID', '图片 URL 格式无效');
     return;
@@ -110,20 +116,27 @@ function checkAsset(ctx, value, at, base, permitsUrl, resolveFile = true) {
 export function validateProfileSection(ctx, trustedProfileSupplied, project) {
   const { profile, canvas } = ctx.valid;
   if (profile) {
-    if (profile.codeRoot && !absoluteOnAnyPlatform(profile.codeRoot) && pathSegments(profile.codeRoot).split('/').includes('..')) {
+    if (typeof profile.codeRoot === 'string' && profile.codeRoot && !absoluteOnAnyPlatform(profile.codeRoot) && pathSegments(profile.codeRoot).split('/').includes('..')) {
       ctx.warning('/profile.json/codeRoot', 'CODEROOT_RELATIVE_ESCAPE', '相对代码根目录含上级路径，请确认来源可信');
     }
     for (const [index, service] of (profile.services ?? []).entries()) {
+      if (!isPlainObject(service)) continue;
       const at = '/profile.json/services/' + index;
-      if (ctx.services.has(service.id)) ctx.error(at + '/id', 'ID_DUPLICATE', '服务 ID 重复');
-      ctx.services.set(service.id, service);
+      if (typeof service.id === 'string' && service.id) {
+        if (ctx.services.has(service.id)) ctx.error(at + '/id', 'ID_DUPLICATE', '服务 ID 重复');
+        ctx.services.set(service.id, service);
+      }
       registerOrigin(ctx, service.origin, at + '/origin');
-      (service.aliases ?? []).forEach(/** @param {any} alias @param {number} number */ (alias, number) => registerOrigin(ctx, alias, at + '/aliases/' + number));
+      if (Array.isArray(service.aliases)) {
+        service.aliases.forEach(/** @param {any} alias @param {number} number */ (alias, number) => registerOrigin(ctx, alias, at + '/aliases/' + number));
+      }
       if (service.proxy === false) ctx.warning(at + '/proxy', 'DIRECT_LOSES_LAX_COOKIES', '跨站直连可能无法携带 SameSite=Lax Cookie');
       checkEnumValue(ctx, 'themeVia', service.themeVia, at + '/themeVia');
       checkEnumValue(ctx, 'service.safeAreaMode', service.safeAreaMode, at + '/safeAreaMode');
       checkEnumValue(ctx, 'writes.mode', service.writes?.mode, at + '/writes/mode');
-      (service.writes?.allow ?? []).forEach(/** @param {any} rule @param {number} number */ (rule, number) => checkEnumValue(ctx, 'writes.match', rule.match, at + '/writes/allow/' + number + '/match'));
+      if (Array.isArray(service.writes?.allow)) {
+        service.writes.allow.forEach(/** @param {any} rule @param {number} number */ (rule, number) => checkEnumValue(ctx, 'writes.match', rule?.match, at + '/writes/allow/' + number + '/match'));
+      }
     }
     if (Object.hasOwn(profile, 'agentBindings') && Object.hasOwn(profile, 'x-agent-bindings')) {
       ctx.error('/profile.json/agentBindings', 'AGENT_BINDINGS_CONFLICT', '本机 profile.json 禁止同时配置 agentBindings 与 x-agent-bindings');
@@ -181,6 +194,7 @@ function checkContext(ctx, context, at) {
 
 /** @param {ValidationContext} ctx @param {any} source @param {string} at */
 function checkDirectUrlField(ctx, source, at) {
+  if (typeof source.url !== 'string') return;
   const parsedUrl = httpUrl(source.url);
   if (source.service !== undefined || source.path !== undefined) {
     ctx.error(at, 'SOURCE_BOTH_FORMS', '服务路径与绝对 URL 只能填一种');
@@ -275,12 +289,14 @@ export function registerCanvasIds(ctx) {
   const { canvas, profile } = ctx.valid;
   if (!canvas) return;
   for (const type of ['groups', 'pages', 'scenes', 'links', 'elements']) {
-    (canvas[type] ?? []).forEach(/** @param {any} entry @param {number} index */ ({ id }, index) => {
+    (canvas[type] ?? []).forEach(/** @param {any} entry @param {number} index */ (entry, index) => {
+      const id = isPlainObject(entry) ? entry.id : undefined;
+      if (typeof id !== 'string' || !id) return;
       if (ctx.ids.has(id)) ctx.error('/canvas.json/' + type + '/' + index + '/id', 'ID_DUPLICATE', '内容 ID 重复');
       else ctx.ids.set(id, type);
     });
   }
-  for (const sceneId of Object.keys(profile?.agentBindings?.scenes ?? {})) {
+  for (const sceneId of Object.keys(isPlainObject(profile?.agentBindings?.scenes) ? profile.agentBindings.scenes : {})) {
     if (ctx.ids.get(sceneId) !== 'scenes') {
       ctx.warning('/profile.json/agentBindings/scenes/' + pointerPart(sceneId), 'AGENT_BINDING_SCENE_MISSING', 'Agent 绑定引用的画板不存在');
     }
@@ -293,13 +309,16 @@ export function validateCanvasServicesAndIdentities(ctx) {
   checkRepoCredentials(canvas, '/canvas.json', ctx.error);
   const seenCanvasServices = new Set();
   for (const [index, service] of (canvas.services ?? []).entries()) {
+    if (!isPlainObject(service)) continue;
     const at = '/canvas.json/services/' + index;
-    if (seenCanvasServices.has(service.id)) ctx.error(at + '/id', 'ID_DUPLICATE', '项目服务容器声明的 ID 重复');
-    else {
-      seenCanvasServices.add(service.id);
-      if (service.container) ctx.canvasServiceContainers.set(service.id, service.container);
+    if (typeof service.id === 'string' && service.id) {
+      if (seenCanvasServices.has(service.id)) ctx.error(at + '/id', 'ID_DUPLICATE', '项目服务容器声明的 ID 重复');
+      else {
+        seenCanvasServices.add(service.id);
+        if (isPlainObject(service.container)) ctx.canvasServiceContainers.set(service.id, service.container);
+      }
     }
-    if (service.container) {
+    if (isPlainObject(service.container)) {
       for (const hit of findContainerPrototypePollution(service.container, at + '/container')) ctx.error(hit.path, hit.code, hit.message);
     }
     checkEnumValue(ctx, 'service.safeAreaMode', service.safeAreaMode, at + '/safeAreaMode');
@@ -309,9 +328,12 @@ export function validateCanvasServicesAndIdentities(ctx) {
   checkEnumValue(ctx, 'theme', canvas.defaults?.theme, '/canvas.json/defaults/theme');
   let defaultIdentityCount = 0;
   for (const [index, identity] of (canvas.identities ?? []).entries()) {
+    if (!isPlainObject(identity)) continue;
     const at = '/canvas.json/identities/' + index;
-    if (ctx.identityIds.has(identity.id)) ctx.error(at + '/id', 'ID_DUPLICATE', '场景身份 ID 重复');
-    else ctx.identityIds.add(identity.id);
+    if (typeof identity.id === 'string' && identity.id) {
+      if (ctx.identityIds.has(identity.id)) ctx.error(at + '/id', 'ID_DUPLICATE', '场景身份 ID 重复');
+      else ctx.identityIds.add(identity.id);
+    }
     for (const key of Object.keys(identity)) {
       if (ALLOWED_CANVAS_IDENTITY_KEYS.has(key)) continue;
       const fieldAt = at + '/' + pointerPart(key);
@@ -365,30 +387,35 @@ export function validateCanvasGroupsAndPages(ctx) {
 export function validateCanvasEntitiesAndLayout(ctx) {
   const { canvas, layout, profile } = ctx.valid;
   for (const [index, scene] of (canvas.scenes ?? []).entries()) {
+    if (!isPlainObject(scene)) continue;
     const at = '/canvas.json/scenes/' + index;
     checkContentRef(ctx, scene.parent, at + '/parent', ['pages', 'groups'], 'PARENT_INVALID');
     checkContentRef(ctx, scene.variantOf, at + '/variantOf', ['scenes']);
-    if (scene.variantOf === scene.id) ctx.error(at + '/variantOf', 'VARIANT_SELF_REFERENCE', '变体必须引用另一场景');
+    if (typeof scene.id === 'string' && scene.variantOf === scene.id) ctx.error(at + '/variantOf', 'VARIANT_SELF_REFERENCE', '变体必须引用另一场景');
     checkDevicePreset(ctx, scene.device, at + '/device');
     checkEnumValue(ctx, 'scene.status', scene.status, at + '/status');
     checkEnumValue(ctx, 'theme', scene.theme, at + '/theme');
     checkEnumValue(ctx, 'data.mode', scene.data?.mode, at + '/data/mode');
     checkContext(ctx, scene.context, at + '/context');
-    checkSource(ctx, scene.source, at + '/source');
+    if (isPlainObject(scene.source)) checkSource(ctx, scene.source, at + '/source');
     checkSceneScenarioData(ctx, scene, at);
     checkSceneHostAndContainer(ctx, scene, at);
     checkAsset(ctx, scene.poster, at + '/poster', ctx.imageBase, true);
-    (scene.code ?? []).forEach(/** @param {any} location @param {number} number */ (location, number) => {
-      checkAsset(ctx, location.path, at + '/code/' + number + '/path', ctx.codeBase, false, Boolean(profile));
-    });
+    if (Array.isArray(scene.code)) {
+      scene.code.forEach(/** @param {any} location @param {number} number */ (location, number) => {
+        checkAsset(ctx, location?.path, at + '/code/' + number + '/path', ctx.codeBase, false, Boolean(profile));
+      });
+    }
   }
   for (const [index, link] of (canvas.links ?? []).entries()) {
+    if (!isPlainObject(link)) continue;
     const at = '/canvas.json/links/' + index;
     checkEnumValue(ctx, 'link.kind', link.kind, at + '/kind');
     checkEnumValue(ctx, 'link.anchor.side', link.anchor?.side, at + '/anchor/side');
     for (const end of ['from', 'to']) checkContentRef(ctx, link[end], at + '/' + end, ['scenes'], 'LINK_ENDPOINT_NOT_SCENE');
   }
   for (const [index, element] of (canvas.elements ?? []).entries()) {
+    if (!isPlainObject(element)) continue;
     const at = '/canvas.json/elements/' + index;
     if (element.kind === 'image') {
       if (typeof element.src !== 'string' || !element.src) ctx.error(at + '/src', 'STRUCTURE_INVALID', '图片元素缺少 src 字段');
@@ -397,9 +424,9 @@ export function validateCanvasEntitiesAndLayout(ctx) {
   }
   /** @param {string | undefined} id @param {string} at */
   const layoutRef = (id, at) => {
-    if (id !== undefined && (!ctx.ids.has(id) || ctx.ids.get(id) === 'links')) ctx.warning(at, 'LAYOUT_KEY_DANGLING', '布局引用的节点不存在');
+    if (typeof id === 'string' && id && (!ctx.ids.has(id) || ctx.ids.get(id) === 'links')) ctx.warning(at, 'LAYOUT_KEY_DANGLING', '布局引用的节点不存在');
   };
-  for (const id of Object.keys(layout?.nodes ?? {})) layoutRef(id, '/layout.json/nodes/' + pointerPart(id));
+  for (const id of Object.keys(isPlainObject(layout?.nodes) ? layout.nodes : {})) layoutRef(id, '/layout.json/nodes/' + pointerPart(id));
   layoutRef(layout?.view?.focus, '/layout.json/view/focus');
 }
 
@@ -407,32 +434,41 @@ export function validateCanvasEntitiesAndLayout(ctx) {
 export function validateAnnotationsAndChanges(ctx) {
   const { canvas, annotations, changes } = ctx.valid;
   for (const [index, annotation] of (annotations?.items ?? []).entries()) {
+    if (!isPlainObject(annotation)) continue;
     const at = '/annotations.json/items/' + index;
-    if (ctx.annotationIds.has(annotation.id)) ctx.error(at + '/id', 'ID_DUPLICATE', '标注 ID 重复');
-    ctx.annotationIds.add(annotation.id);
-    if (!annotation.text.trim()) ctx.warning(at + '/text', 'ANNOTATION_TEXT_EMPTY', '标注内容为空');
+    if (typeof annotation.id === 'string' && annotation.id) {
+      if (ctx.annotationIds.has(annotation.id)) ctx.error(at + '/id', 'ID_DUPLICATE', '标注 ID 重复');
+      ctx.annotationIds.add(annotation.id);
+    }
+    if (typeof annotation.text === 'string' && !annotation.text.trim()) ctx.warning(at + '/text', 'ANNOTATION_TEXT_EMPTY', '标注内容为空');
     checkEnumValue(ctx, 'annotation.status', annotation.status, at + '/status');
-    if (canvas && ctx.ids.get(annotation.scene) !== 'scenes') ctx.warning(at + '/scene', 'ANNOTATION_SCENE_MISSING', '标注的场景不存在，渲染为孤立标注');
+    if (canvas && typeof annotation.scene === 'string' && ctx.ids.get(annotation.scene) !== 'scenes') ctx.warning(at + '/scene', 'ANNOTATION_SCENE_MISSING', '标注的场景不存在，渲染为孤立标注');
   }
   if (!changes) return;
   const changeItemIds = new Set();
   for (const [index, entry] of (changes.items ?? []).entries()) {
+    if (!isPlainObject(entry)) continue;
     const at = '/changes.json/items/' + index;
-    if (changeItemIds.has(entry.id)) ctx.error(at + '/id', 'ID_DUPLICATE', '变更条目 ID 重复');
-    changeItemIds.add(entry.id);
+    if (typeof entry.id === 'string' && entry.id) {
+      if (changeItemIds.has(entry.id)) ctx.error(at + '/id', 'ID_DUPLICATE', '变更条目 ID 重复');
+      changeItemIds.add(entry.id);
+    }
     if (entry.projectId !== changes.projectId) ctx.error(at + '/projectId', 'PROJECT_ID_MISMATCH', '条目所属项目与修改单不一致');
-    if (canvas && entry.sceneId !== ':overview' && ctx.ids.get(entry.sceneId) !== 'scenes' && ctx.ids.get(entry.sceneId) !== 'groups') {
+    if (canvas && typeof entry.sceneId === 'string' && entry.sceneId !== ':overview' && ctx.ids.get(entry.sceneId) !== 'scenes' && ctx.ids.get(entry.sceneId) !== 'groups') {
       ctx.warning(at + '/sceneId', 'CHANGE_SCENE_MISSING', '变更引用的画板不存在');
     }
-    if (annotations && entry.kind === 'comment' && entry.annotationId && !ctx.annotationIds.has(entry.annotationId)) {
+    if (annotations && entry.kind === 'comment' && typeof entry.annotationId === 'string' && entry.annotationId && !ctx.annotationIds.has(entry.annotationId)) {
       ctx.warning(at + '/annotationId', 'ANNOTATION_MISSING', '评论变更引用的标注不存在');
     }
   }
   const batchIds = new Set();
   for (const [index, batch] of (changes.batches ?? []).entries()) {
+    if (!isPlainObject(batch)) continue;
     const at = '/changes.json/batches/' + index;
-    if (batchIds.has(batch.batchId)) ctx.error(at + '/batchId', 'ID_DUPLICATE', '交付批次 ID 重复');
-    batchIds.add(batch.batchId);
+    if (typeof batch.batchId === 'string' && batch.batchId) {
+      if (batchIds.has(batch.batchId)) ctx.error(at + '/batchId', 'ID_DUPLICATE', '交付批次 ID 重复');
+      batchIds.add(batch.batchId);
+    }
     if (batch.projectId !== changes.projectId) ctx.error(at + '/projectId', 'PROJECT_ID_MISMATCH', '批次所属项目与修改单不一致');
   }
 }
@@ -440,7 +476,8 @@ export function validateAnnotationsAndChanges(ctx) {
 /** @param {ValidationContext} ctx */
 export function validateOverridesSection(ctx) {
   const { canvas, overrides } = ctx.valid;
-  for (const [id, overlay] of Object.entries(overrides?.scenes ?? {})) {
+  for (const [id, overlay] of Object.entries(isPlainObject(overrides?.scenes) ? overrides.scenes : {})) {
+    if (!isPlainObject(overlay)) continue;
     const at = '/overrides.json/scenes/' + pointerPart(id);
     for (const key of Object.keys(overlay)) {
       if (!overrideKeys.includes(key)) ctx.error(at + '/' + pointerPart(key), 'OVERRIDE_KEY_NOT_ALLOWED', '只能覆盖 ' + overrideKeys.join('、'));
