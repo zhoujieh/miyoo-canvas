@@ -616,6 +616,22 @@
           }
         }
       }
+    },
+    "nativeApps": {
+      "type": "object",
+      "description": "本机原生 App 覆盖配置（支持 deviceId、launchArgs 等本机参数，优先级高于 canvas.nativeApps）。",
+      "additionalProperties": false,
+      "properties": {
+        "ios": {
+          "$ref": "#/$defs/profileNativeApp"
+        },
+        "android": {
+          "$ref": "#/$defs/profileNativeApp"
+        },
+        "harmony": {
+          "$ref": "#/$defs/profileNativeApp"
+        }
+      }
     }
   },
   "not": {
@@ -642,6 +658,44 @@
       "minLength": 1,
       "maxLength": 1024,
       "format": "miyoo-native-scheme"
+    },
+    "profileNativeApp": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "bundleId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$"
+        },
+        "appId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$"
+        },
+        "schemePrefix": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "deviceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "launchArgs": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "pattern": "^[^\\r\\n\\x00]+$"
+          }
+        }
+      }
     },
     "agentBindingTarget": {
       "type": "object",

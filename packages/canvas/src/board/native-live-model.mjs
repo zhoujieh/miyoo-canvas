@@ -12,6 +12,7 @@ import {
   isValidNativeRoute,
   isValidNativeScheme,
 } from '@miyoo/schema/container';
+import { resolveProjectNativeApp } from '@miyoo/schema/surface-model';
 import { clamp01 as sharedClamp01 } from '../canvas/shared-utils.mjs';
 
 export const NATIVE_BURST_MS = 2500;
@@ -118,10 +119,11 @@ export function shouldActivateNativeLive(/** @type {any} */ {
   board,
   selected = false,
   visible = true,
+  interactive = true,
   mode = 'preview',
   isPublicReview = false,
 } = {}) {
-  if (isPublicReview || !selected || !visible || mode !== 'preview') return false;
+  if (isPublicReview || !selected || !visible || !interactive || mode !== 'preview') return false;
   if (board?.source?.kind !== 'native-app') return false;
   if (board?.source?.liveAttach?.interactive === false) return false;
   return true;
@@ -129,30 +131,32 @@ export function shouldActivateNativeLive(/** @type {any} */ {
 
 /**
  * 将指针按下/抬起坐标归类为 `tap` 或 `swipe`（输出归一化 `[0, 1]` 坐标）。
+ * 支持可选 `stageScale`：舞台等比缩小时按逻辑尺寸校准 `tapMaxPx` / `swipeMinPx` 阈值。
  */
 export function classifyPointerGesture(
   /** @type {any} */ start,
   /** @type {any} */ end,
-  /** @type {any} */ { tapMaxPx = 6, swipeMinPx = 8, durationMs = 180 } = {},
+  /** @type {any} */ { tapMaxPx = 6, swipeMinPx = 8, durationMs = 180, stageScale = 1 } = {},
 ) {
   if (!start || !end) return null;
+  const safeScale = Number.isFinite(stageScale) && stageScale > 0 ? stageScale : 1;
   const w = Number(start.rectWidth) > 0 ? Number(start.rectWidth) : 1;
   const h = Number(start.rectHeight) > 0 ? Number(start.rectHeight) : 1;
   const dx = Number(end.clientX) - Number(start.clientX);
   const dy = Number(end.clientY) - Number(start.clientY);
-  const dist = Math.hypot(dx, dy);
+  const logicalDist = Math.hypot(dx, dy) / safeScale;
   const elapsed = Number(end.timestamp) > Number(start.timestamp)
     ? Math.max(60, Math.min(1500, Math.round(Number(end.timestamp) - Number(start.timestamp))))
     : durationMs;
 
-  if (dist <= tapMaxPx) {
+  if (logicalDist <= tapMaxPx) {
     return {
       kind: 'tap',
       x: round4(clamp01((Number(end.clientX) - Number(start.rectLeft)) / w)),
       y: round4(clamp01((Number(end.clientY) - Number(start.rectTop)) / h)),
     };
   }
-  if (dist >= swipeMinPx) {
+  if (logicalDist >= swipeMinPx) {
     return {
       kind: 'swipe',
       x1: round4(clamp01((Number(start.clientX) - Number(start.rectLeft)) / w)),
@@ -167,18 +171,23 @@ export function classifyPointerGesture(
 
 /**
  * 将触控板双指滚动/鼠标滚轮转换为归一化手指滑动事件（`deltaY > 0` 内容下滚 = 手指上滑）。
+ * 支持可选 `stageScale`：缩放态下按逻辑尺寸归一化滚轮位移，避免幅度失真。
  */
 export function wheelDeltaToSwipe(/** @type {any} */ {
   deltaX = 0,
   deltaY = 0,
   rectWidth = 390,
   rectHeight = 844,
+  stageScale = 1,
 } = {}) {
   const dx = Number(deltaX) || 0;
   const dy = Number(deltaY) || 0;
   if (Math.abs(dx) < 2 && Math.abs(dy) < 2) return null;
-  const w = Number(rectWidth) > 0 ? Number(rectWidth) : 390;
-  const h = Number(rectHeight) > 0 ? Number(rectHeight) : 844;
+  const safeScale = Number.isFinite(stageScale) && stageScale > 0 ? stageScale : 1;
+  const rawW = Number(rectWidth) > 0 ? Number(rectWidth) : 390;
+  const rawH = Number(rectHeight) > 0 ? Number(rectHeight) : 844;
+  const w = rawW / safeScale;
+  const h = rawH / safeScale;
   const normX = Math.max(-0.35, Math.min(0.35, (-dx / w) * 0.9));
   const normY = Math.max(-0.4, Math.min(0.4, (-dy / h) * 0.9));
   const x1 = round4(clamp01(0.5 - normX / 2));
@@ -554,6 +563,9 @@ export function buildExpandedNativeSceneAndLink(/** @type {any} */ {
   sceneBoards = [],
   payload,
   existingIds = new Set(),
+  projectNativeApps = null,
+  canvas = null,
+  profile = null,
 }) {
   const ids = new Set(existingIds);
   const platform = VALID_NATIVE_PLATFORMS.has(payload?.platform)
@@ -569,9 +581,26 @@ export function buildExpandedNativeSceneAndLink(/** @type {any} */ {
   ids.add(sceneId);
   const linkId = makeUniqueId(`link-${sourceBoard?.id ?? 'src'}-${sceneId}`, ids, 'link-native');
 
+  const resolvedFromList = Array.isArray(projectNativeApps)
+    ? projectNativeApps.find((/** @type {any} */ item) => item?.platform === platform) ?? null
+    : null;
+  const resolvedProjectApp = resolvedFromList ?? resolveProjectNativeApp({
+    profile,
+    canvas: canvas ?? (sceneBoards.length ? { scenes: sceneBoards } : null),
+    platform,
+  });
+  const bundleId = (typeof payload?.bundleId === 'string' && payload.bundleId.trim())
+    || resolvedProjectApp?.bundleId
+    || '';
+  const appId = (typeof payload?.appId === 'string' && payload.appId.trim())
+    || resolvedProjectApp?.appId
+    || '';
+
   const source = {
     kind: 'native-app',
     platform,
+    ...(bundleId ? { bundleId } : {}),
+    ...(appId ? { appId } : {}),
     ...(payload?.route ? { route: payload.route } : {}),
     ...(payload?.scheme ? { scheme: payload.scheme } : {}),
     ...(presentation ? { presentation } : {}),

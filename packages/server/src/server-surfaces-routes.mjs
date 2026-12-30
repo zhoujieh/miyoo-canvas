@@ -1,12 +1,14 @@
 // @ts-check
 import { disposeQuietly } from '@miyoo/schema/errors';
 import { stripPublicAnchorFields } from '@miyoo/schema/element-anchor';
+import { isRunnerVirtualBoardId } from '@miyoo/schema/surface-model';
 import { hitTestUiNodeTree, normalizeUiNodeTree } from '@miyoo/schema/ui-node-tree';
 import { analyzeMiniAppCapsuleCollisions, buildMiniAppSandboxEnv } from './miniapp-sandbox.mjs';
 import { loadProjectMocks } from './mock-engine.mjs';
 import { createMockGateway } from './mock-gateway.mjs';
 import { sanitizeNativeParams, sanitizeOverrideRoute, sanitizeOverrideScheme } from './native-live-helpers.mjs';
 import { createNativeSurfaceRegistry } from './native-surfaces.mjs';
+import { resolveVirtualRunnerNativeBoard } from './runner-native-target.mjs';
 import { isPlainObject } from './runtime-utils.mjs';
 import { TRUST_DOMAINS, enforceZeroTrustRoute } from './security-gateway.mjs';
 import { readJsonBodyLimited } from './v14-routes.mjs';
@@ -541,19 +543,41 @@ export async function handleSurfaceProjectRoutes(request, subpath, ctx = {}) {
         try {
           if (action === 'attach') {
             const loaded = await loadRuntimeSafe(rt);
-            const { board, service, device } = findBoardContext(loaded, boardId);
+            let board = null;
+            let service = null;
+            let device;
+            let targetViewport;
+            let targetRoute;
+            let targetScheme;
+            let targetParams;
+            if (isRunnerVirtualBoardId(boardId)) {
+              const virtualRes = resolveVirtualRunnerNativeBoard(boardId, body.nativeTarget, loaded);
+              if (virtualRes.error) return virtualRes.error;
+              board = virtualRes.board;
+              targetViewport = virtualRes.viewport;
+              targetRoute = virtualRes.route;
+              targetScheme = virtualRes.scheme;
+              targetParams = virtualRes.params;
+            } else {
+              const found = findBoardContext(loaded, boardId);
+              board = found.board;
+              service = found.service;
+              device = found.device;
+            }
             if (!board) return bad(404, 'BOARD_NOT_FOUND', `未找到画板: ${boardId}`);
-            let overrideRoute;
+            let overrideRoute = targetRoute;
             if (body.overrideRoute !== undefined && body.overrideRoute !== null && body.overrideRoute !== '') {
-              overrideRoute = sanitizeOverrideRoute(body.overrideRoute);
-              if (!overrideRoute) return bad(400, 'INVALID_OVERRIDE_ROUTE', 'overrideRoute 格式非法或包含危险字符');
+              const cleanRoute = sanitizeOverrideRoute(body.overrideRoute);
+              if (!cleanRoute) return bad(400, 'INVALID_OVERRIDE_ROUTE', 'overrideRoute 格式非法或包含危险字符');
+              overrideRoute = cleanRoute;
             }
-            let overrideScheme;
+            let overrideScheme = targetScheme;
             if (body.overrideScheme !== undefined && body.overrideScheme !== null && body.overrideScheme !== '') {
-              overrideScheme = sanitizeOverrideScheme(body.overrideScheme);
-              if (!overrideScheme) return bad(400, 'INVALID_OVERRIDE_SCHEME', 'overrideScheme 格式非法或包含危险协议');
+              const cleanScheme = sanitizeOverrideScheme(body.overrideScheme);
+              if (!cleanScheme) return bad(400, 'INVALID_OVERRIDE_SCHEME', 'overrideScheme 格式非法或包含危险协议');
+              overrideScheme = cleanScheme;
             }
-            let params;
+            let params = targetParams;
             if (body.params !== undefined && body.params !== null) {
               if (!isPlainObject(body.params)) return bad(400, 'INVALID_PARAMS', 'params 必须为 JSON 对象');
               params = sanitizeNativeParams(body.params) ?? undefined;
@@ -561,7 +585,7 @@ export async function handleSurfaceProjectRoutes(request, subpath, ctx = {}) {
             const surface = nativeSurfaces.describeBoard(board, { service, device });
             const res = await nativeLive.attach({
               board,
-              viewport: surface?.viewport,
+              viewport: targetViewport ?? surface?.viewport,
               forceReload: Boolean(body.forceReload),
               ...(overrideRoute ? { overrideRoute } : {}),
               ...(overrideScheme ? { overrideScheme } : {}),
@@ -571,11 +595,26 @@ export async function handleSurfaceProjectRoutes(request, subpath, ctx = {}) {
           }
           if (action === 'prewarm') {
             const loaded = await loadRuntimeSafe(rt);
-            const { board, service, device } = findBoardContext(loaded, boardId);
+            let board = null;
+            let service = null;
+            let device;
+            /** @type {any} */
+            let targetViewport;
+            if (isRunnerVirtualBoardId(boardId)) {
+              const virtualRes = resolveVirtualRunnerNativeBoard(boardId, body.nativeTarget, loaded);
+              if (virtualRes.error) return virtualRes.error;
+              board = virtualRes.board;
+              targetViewport = virtualRes.viewport;
+            } else {
+              const found = findBoardContext(loaded, boardId);
+              board = found.board;
+              service = found.service;
+              device = found.device;
+            }
             if (!board) return bad(404, 'BOARD_NOT_FOUND', `未找到画板: ${boardId}`);
             const surface = nativeSurfaces.describeBoard(board, { service, device });
             if (typeof nativeLive.prewarm === 'function') {
-              void disposeQuietly(() => nativeLive.prewarm({ board, viewport: surface?.viewport }));
+              void disposeQuietly(() => nativeLive.prewarm({ board, viewport: targetViewport ?? surface?.viewport }));
             }
             const status = typeof nativeLive.getBoardStatus === 'function'
               ? nativeLive.getBoardStatus(boardId)

@@ -207,7 +207,7 @@ const BoardNode = memo(function BoardNode(/** @type {any} */ { id, data: board, 
       <div data-board-surface="" className="board-surface" data-selected={pressed}
         style={{ width: board.w, height: board.h, '--board-radius': board.device.radius + 'px' }}>
         {React.createElement(/** @type {any} */ (DeviceFrame), {
-          board, source, display: effectiveDisplay, selected: pressed, visible: !offscreen,
+          board, source, display: effectiveDisplay, selected: pressed, visible: active && !offscreen,
           interactive: boardInteractive, mode, bridges, isPublicReview, onRetryBoard, onResumeInterruptedBoard,
           selectedNodeId: singlePressed ? (selectedNodeId ?? null) : null,
           onSelectSurfaceNode: offlineUiTreeActive ? handleSelectSurfaceNode : null,

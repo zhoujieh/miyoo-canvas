@@ -1,0 +1,489 @@
+// @ts-check
+/**
+ * 多端体验独立全屏双引擎容器纯状态机与数据模型（零 DOM/React 强制依赖）。
+ * 负责项目多端能力发现、默认打开优先级、两级切端判定（同宿主热切 vs 跨宿主重载）、
+ * 舞台等比缩放计算、虚拟运行态 board/source/override 合成。
+ */
+
+import {
+  NATIVE_PLATFORMS,
+  RUNNER_VIRTUAL_BOARD_ID,
+  isLiveWebLikeSource,
+  isProxiedServiceSource,
+  listProjectNativeApps,
+  normalizeNativePlatform,
+  runnerVirtualBoardId,
+} from '@miyoo/schema/surface-model';
+import { deviceGeometry, listedPresetsForCategory } from '../board/devices.mjs';
+import { liveSource } from '../board/live-budget.mjs';
+
+export const RUNNER_ENTRY_ID = 'multi-device-runner';
+export const RUNNER_TITLE = '多端体验';
+export const RUNNER_ICON = 'MonitorSmartphone';
+export const RUNNER_ENTRY_ORDER = 7;
+export const RUNNER_HIDDEN_STORAGE_PREFIX = 'miyoo-runner-hidden:';
+
+export const RUNNER_MODES = Object.freeze(['native', 'miniapp', 'h5', 'tablet', 'pc']);
+export const RUNNER_PC_VIEWPORTS = Object.freeze(['adaptive', '1440', '1920']);
+
+const DEFAULT_H5_PRESET = 'iphone-15-pro';
+const DEFAULT_MINIAPP_PRESET = 'iphone-15-pro';
+const DEFAULT_TABLET_PRESET = 'ipad-air-11';
+const SCALE_SNAP_THRESHOLD = 0.98;
+const SCALE_MIN = 0.2;
+
+export const NATIVE_PLATFORM_LABELS = Object.freeze({
+  ios: 'iOS',
+  android: 'Android',
+  harmony: '鸿蒙',
+});
+
+export const RUNNER_MODE_LABELS = Object.freeze({
+  native: '端侧',
+  miniapp: '小程序',
+  h5: 'H5',
+  tablet: '平板',
+  pc: 'PC',
+});
+
+/** @param {string | null | undefined} scope */
+export function runnerHiddenStorageKey(scope) {
+  return `${RUNNER_HIDDEN_STORAGE_PREFIX}${scope || 'default'}`;
+}
+
+/** @param {Storage | null | undefined} storage @param {string | null | undefined} scope */
+export function readRunnerHidden(storage, scope) {
+  try {
+    return storage?.getItem(runnerHiddenStorageKey(scope)) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+/** @param {Storage | null | undefined} storage @param {string | null | undefined} scope @param {boolean} hidden */
+export function writeRunnerHidden(storage, scope, hidden) {
+  try {
+    const key = runnerHiddenStorageKey(scope);
+    if (hidden) storage?.setItem(key, 'true');
+    else storage?.removeItem(key);
+  } catch { /* 存储不可用时静默降级 */ }
+}
+
+/**
+ * 收集项目内全部画板（兼容 `model.boards` Map 与 `data.view.scenes` 数组）。
+ * @param {any} data
+ * @param {any} model
+ */
+function collectAllBoards(data, model) {
+  /** @type {any[]} */
+  const list = [];
+  const seen = new Set();
+  if (model?.boards instanceof Map) {
+    for (const board of model.boards.values()) {
+      if (board?.id && !seen.has(board.id)) {
+        seen.add(board.id);
+        list.push(board);
+      }
+    }
+  }
+  const scenes = data?.view?.scenes ?? data?.canvas?.scenes ?? [];
+  if (Array.isArray(scenes)) {
+    for (const scene of scenes) {
+      if (scene?.id && !seen.has(scene.id)) {
+        seen.add(scene.id);
+        list.push(scene);
+      }
+    }
+  }
+  return list;
+}
+
+/**
+ * 发现当前项目的全部多端体验能力（端侧原生 / 小程序 / Web·H5·平板·PC 服务与入口列表）。
+ * 公网评审模式下物理屏蔽原生端，仅暴露 Web / H5 / 小程序能力。
+ * @param {{ data?: any, model?: any, isPublicReview?: boolean }} [params]
+ */
+export function discoverRunnerCapabilities({ data = null, model = null, isPublicReview = false } = {}) {
+  const services = Array.isArray(data?.runtime?.services) ? data.runtime.services : [];
+  const serviceMap = new Map(services.map((/** @type {any} */ s) => [s.id, s]));
+  const boards = collectAllBoards(data, model);
+
+  // 原生端仅本地模式可见；优先使用服务端三层合并结果 `runtime.nativeApps`，缺失时前端兜底从 canvas 解析
+  /** @type {any[]} */
+  let nativeApps = [];
+  if (!isPublicReview) {
+    if (Array.isArray(data?.runtime?.nativeApps) && data.runtime.nativeApps.length > 0) {
+      nativeApps = data.runtime.nativeApps.filter((/** @type {any} */ item) => Boolean(normalizeNativePlatform(item?.platform, '')));
+    } else {
+      nativeApps = listProjectNativeApps({ canvas: data?.view ?? data?.canvas ?? null });
+    }
+  }
+  const nativeByPlatform = new Map(nativeApps.map((/** @type {any} */ app) => [app.platform, app]));
+
+  /** @type {any[]} */
+  const miniappEntries = [];
+  /** @type {any[]} */
+  const webEntries = [];
+  const seenMiniappKeys = new Set();
+  const seenWebKeys = new Set();
+
+  for (const board of boards) {
+    const src = board?.source;
+    if (!isLiveWebLikeSource(src)) continue;
+    const isMiniapp = src.kind === 'miniapp';
+    const serviceId = isProxiedServiceSource(src) ? src.service : null;
+    if (serviceId && !serviceMap.has(serviceId)) continue;
+    const pathValue = typeof src.path === 'string' && src.path ? src.path : '/';
+    const urlValue = typeof src.url === 'string' && src.url ? src.url : '';
+    const key = serviceId ? `svc:${serviceId}:${pathValue}` : `url:${urlValue}`;
+    const entry = {
+      id: key,
+      label: board.title || (serviceId ? `${serviceMap.get(serviceId)?.label || serviceId} ${pathValue}` : urlValue),
+      kind: isMiniapp ? 'miniapp' : 'web',
+      serviceId,
+      path: pathValue,
+      url: urlValue || undefined,
+      boardId: board.id,
+      board,
+    };
+    if (isMiniapp) {
+      if (!seenMiniappKeys.has(key)) {
+        seenMiniappKeys.add(key);
+        miniappEntries.push(entry);
+      }
+    } else if (!seenWebKeys.has(key)) {
+      seenWebKeys.add(key);
+      webEntries.push(entry);
+    }
+  }
+
+  // 若项目已绑定服务但暂无对应画板，为每个服务补充默认 `/` 入口，确保可直接体验
+  for (const svc of services) {
+    if (!svc?.id) continue;
+    const hasWebForSvc = webEntries.some(item => item.serviceId === svc.id);
+    const hasMiniForSvc = miniappEntries.some(item => item.serviceId === svc.id);
+    if (!hasWebForSvc && !hasMiniForSvc) {
+      const key = `svc:${svc.id}:/`;
+      seenWebKeys.add(key);
+      webEntries.push({
+        id: key,
+        label: svc.label || svc.id,
+        kind: 'web',
+        serviceId: svc.id,
+        path: '/',
+        boardId: null,
+        board: null,
+      });
+    }
+  }
+
+  const hasNative = !isPublicReview && nativeApps.length > 0;
+  const hasMiniapp = miniappEntries.length > 0;
+  const hasWeb = webEntries.length > 0;
+  const hasAnyContent = hasNative || hasMiniapp || hasWeb;
+
+  return {
+    isPublicReview: Boolean(isPublicReview),
+    services,
+    serviceMap,
+    nativeApps,
+    nativeByPlatform,
+    miniappEntries,
+    webEntries,
+    hasNative,
+    hasMiniapp,
+    hasWeb,
+    hasAnyContent,
+  };
+}
+
+/**
+ * 判断左栏「多端体验」入口是否应渲染。
+ * @param {{ isPublicReview?: boolean, hidden?: boolean, hasContent?: boolean }} [params]
+ */
+export function shouldShowRunnerEntry({ isPublicReview = false, hidden = false, hasContent = false } = {}) {
+  if (!hasContent) return false;
+  if (!isPublicReview && hidden) return false;
+  return true;
+}
+
+/**
+ * 根据项目多端能力与运行模式计算容器初始状态：
+ * - 本地模式：优先端侧模拟器（项目首个已配置/发现的平台）→ 小程序 → 纯 H5 → 平板 → PC；
+ * - 公网评审模式：严禁端侧模拟器，按 小程序 → 纯 H5 → 平板 → PC 落地。
+ * @param {{ capabilities: ReturnType<typeof discoverRunnerCapabilities>, isPublicReview?: boolean }} params
+ */
+export function resolveInitialRunnerState({ capabilities, isPublicReview = false }) {
+  const nativePlatform = capabilities.nativeApps[0]?.platform ?? 'ios';
+  const defaultMiniappEntry = capabilities.miniappEntries[0] ?? null;
+  const defaultWebEntry = capabilities.webEntries[0] ?? capabilities.miniappEntries[0] ?? null;
+
+  let mode = 'h5';
+  if (!isPublicReview && capabilities.hasNative) {
+    mode = 'native';
+  } else if (capabilities.hasMiniapp) {
+    mode = 'miniapp';
+  } else if (capabilities.hasWeb) {
+    mode = 'h5';
+  } else {
+    mode = 'h5';
+  }
+
+  const activeEntry = mode === 'miniapp' ? (defaultMiniappEntry ?? defaultWebEntry) : (defaultWebEntry ?? defaultMiniappEntry);
+
+  return {
+    mode,
+    nativePlatform,
+    h5Preset: DEFAULT_H5_PRESET,
+    tabletPreset: DEFAULT_TABLET_PRESET,
+    orientation: 'portrait',
+    pcViewport: 'adaptive',
+    entryId: activeEntry?.id ?? '',
+  };
+}
+
+/**
+ * 计算容器当前场景对应的宿主标识，用于两级切端判定（同宿主热切 vs 跨宿主重载）。
+ * @param {{ mode: string, entryId?: string, serviceId?: string | null, serviceContainerKind?: string | null }} target
+ */
+export function resolveRunnerHostKey(target) {
+  if (!target) return '';
+  if (target.mode === 'pc') return 'pc';
+  if (target.mode === 'miniapp') return 'miniapp';
+  if (target.mode === 'native') return `native:${target.entryId || ''}`;
+  // h5 与 tablet 共用 Web 移动端/平板浏览器宿主（若服务本身声明 app 容器则保持一致）
+  return target.serviceContainerKind === 'app' ? 'browser-app' : 'browser';
+}
+
+/**
+ * 两级切端判定：
+ * - `'hot'`：同宿主仅改尺寸/机型/横竖屏/PC 视口 → 走 `applySafeArea` 零重载热切；
+ * - `'reload'`：跨宿主（PC ↔ H5/小程序、浏览器 ↔ App、服务或入口 URL 变更）→ 清理旧容器 query 后重载 iframe。
+ * @param {{ mode: string, entryId?: string, serviceId?: string | null, serviceContainerKind?: string | null } | null} prev
+ * @param {{ mode: string, entryId?: string, serviceId?: string | null, serviceContainerKind?: string | null } | null} next
+ * @returns {'hot' | 'reload'}
+ */
+export function classifyRunnerSwitch(prev, next) {
+  if (!prev || !next) return 'reload';
+  if (prev.mode === 'native' || next.mode === 'native') return 'reload';
+  if ((prev.entryId ?? '') !== (next.entryId ?? '')) return 'reload';
+  if ((prev.serviceId ?? null) !== (next.serviceId ?? null)) return 'reload';
+  const prevHost = resolveRunnerHostKey(prev);
+  const nextHost = resolveRunnerHostKey(next);
+  return prevHost === nextHost ? 'hot' : 'reload';
+}
+
+/**
+ * 跨宿主切换时清理 URL 中由旧容器自动注入的 query 参数（如 `fullscreenParam`、`__miyoo_board` 等）。
+ * @param {string} rawUrl
+ * @param {any} [service]
+ */
+export function stripContainerQueryParams(rawUrl, service = null) {
+  if (typeof rawUrl !== 'string' || !rawUrl) return rawUrl;
+  let parsed;
+  try {
+    parsed = new URL(rawUrl, 'http://localhost');
+  } catch {
+    return rawUrl;
+  }
+  const hasOrigin = /^[a-z][a-z0-9+.-]*:\/\//i.test(rawUrl);
+  parsed.searchParams.delete('__miyoo_board');
+  const fullscreenParam = service?.container?.fullscreenParam ?? service?.container?.fullscreen?.param;
+  if (typeof fullscreenParam === 'string' && fullscreenParam) {
+    parsed.searchParams.delete(fullscreenParam);
+  }
+  const queryMap = service?.container?.query;
+  if (queryMap && typeof queryMap === 'object' && !Array.isArray(queryMap)) {
+    for (const key of Object.keys(queryMap)) {
+      if (key) parsed.searchParams.delete(key);
+    }
+  }
+  if (hasOrigin) return parsed.href;
+  return parsed.pathname + parsed.search + parsed.hash;
+}
+
+/**
+ * 计算舞台等比自适应缩放比例：`Math.min(1, availW / shellW, availH / shellH)`，`> 0.98` 吸附为 `1`。
+ * PC 自适应模式固定返回 `1`。
+ * @param {{ availW: number, availH: number, shellW: number, shellH: number, adaptive?: boolean }} params
+ */
+export function computeStageScale({ availW, availH, shellW, shellH, adaptive = false }) {
+  if (adaptive) return 1;
+  const aw = Number(availW);
+  const ah = Number(availH);
+  const sw = Number(shellW);
+  const sh = Number(shellH);
+  if (!Number.isFinite(aw) || !Number.isFinite(ah) || !Number.isFinite(sw) || !Number.isFinite(sh) || aw <= 0 || ah <= 0 || sw <= 0 || sh <= 0) {
+    return 1;
+  }
+  const raw = Math.min(1, aw / sw, ah / sh);
+  if (raw > SCALE_SNAP_THRESHOLD) return 1;
+  return Math.max(SCALE_MIN, Math.round(raw * 1000) / 1000);
+}
+
+/**
+ * 生成发送给 `/api/frame-context` 的 `X-Miyoo-Frame-Override` 白名单对象。
+ * @param {{ mode: string, h5Preset?: string, tabletPreset?: string, orientation?: string, serviceId?: string | null }} state
+ */
+export function buildRunnerFrameOverride(state) {
+  if (!state || state.mode === 'native') return null;
+  if (state.mode === 'pc') {
+    return {
+      devicePreset: 'desktop',
+      host: 'pc',
+      orientation: 'landscape',
+      ...(state.serviceId ? { serviceId: state.serviceId } : {}),
+    };
+  }
+  if (state.mode === 'miniapp') {
+    return {
+      devicePreset: DEFAULT_MINIAPP_PRESET,
+      host: 'miniapp',
+      orientation: 'portrait',
+      safeAreaMode: 'cover',
+      ...(state.serviceId ? { serviceId: state.serviceId } : {}),
+    };
+  }
+  if (state.mode === 'tablet') {
+    return {
+      devicePreset: state.tabletPreset || DEFAULT_TABLET_PRESET,
+      host: 'browser',
+      orientation: state.orientation === 'landscape' ? 'landscape' : 'portrait',
+      safeAreaMode: 'cover',
+      ...(state.serviceId ? { serviceId: state.serviceId } : {}),
+    };
+  }
+  return {
+    devicePreset: state.h5Preset || DEFAULT_H5_PRESET,
+    host: 'browser',
+    orientation: state.orientation === 'landscape' ? 'landscape' : 'portrait',
+    safeAreaMode: 'cover',
+    ...(state.serviceId ? { serviceId: state.serviceId } : {}),
+  };
+}
+
+/**
+ * 为当前多端体验状态合成虚拟 `board` 与 `source`（供 `DeviceFrame` / `NativeLiveContainer` 直接消费）。
+ * @param {{
+ *   state: any,
+ *   capabilities: ReturnType<typeof discoverRunnerCapabilities>,
+ *   data: any,
+ *   previews?: any,
+ *   stageSize?: { w: number, h: number },
+ * }} params
+ */
+export function buildRunnerBoardAndSource({ state, capabilities, data, previews = null, stageSize = { w: 1280, h: 800 } }) {
+  const mode = state?.mode ?? 'h5';
+  const theme = typeof document !== 'undefined' && document.documentElement?.dataset?.theme === 'dark' ? 'dark' : 'light';
+
+  if (mode === 'native') {
+    const platform = normalizeNativePlatform(state?.nativePlatform, 'ios');
+    const appConfig = capabilities.nativeByPlatform.get(platform) ?? null;
+    const preset = platform === 'android' ? 'pixel-8' : (platform === 'harmony' ? 'phone' : 'iphone-15-pro');
+    const geom = deviceGeometry({ device: preset }, null, null, data?.devices);
+    const boardId = runnerVirtualBoardId(platform);
+    const board = {
+      id: boardId,
+      title: `${NATIVE_PLATFORM_LABELS[/** @type {keyof typeof NATIVE_PLATFORM_LABELS} */ (platform)] || platform} 模拟器`,
+      theme,
+      device: geom,
+      surfaceKind: 'native-app',
+      source: {
+        kind: 'native-app',
+        platform,
+        ...(appConfig?.bundleId ? { bundleId: appConfig.bundleId } : {}),
+        ...(appConfig?.appId ? { appId: appConfig.appId } : {}),
+        ...(appConfig?.entryRoute ? { route: appConfig.entryRoute } : {}),
+        ...(appConfig?.entryScheme ? { scheme: appConfig.entryScheme } : {}),
+        liveAttach: {
+          mode: platform === 'android' ? 'emulator' : (platform === 'harmony' ? 'previewer' : 'simulator'),
+          interactive: true,
+        },
+      },
+    };
+    const nativeTarget = {
+      platform,
+      ...(appConfig?.bundleId ? { bundleId: appConfig.bundleId } : {}),
+      ...(appConfig?.appId ? { appId: appConfig.appId } : {}),
+      ...(appConfig?.entryRoute ? { route: appConfig.entryRoute } : {}),
+      ...(appConfig?.entryScheme ? { scheme: appConfig.entryScheme } : {}),
+      viewport: { w: geom.w, h: geom.h },
+    };
+    return { board, source: null, nativeTarget, appConfig, entry: null, adaptive: false };
+  }
+
+  const pool = mode === 'miniapp'
+    ? (capabilities.miniappEntries.length > 0 ? capabilities.miniappEntries : capabilities.webEntries)
+    : (capabilities.webEntries.length > 0 ? capabilities.webEntries : capabilities.miniappEntries);
+  const entry = pool.find((/** @type {any} */ item) => item.id === state?.entryId) ?? pool[0] ?? null;
+  if (!entry) {
+    return { board: null, source: null, nativeTarget: null, appConfig: null, entry: null, adaptive: false };
+  }
+
+  const service = entry.serviceId ? (capabilities.serviceMap.get(entry.serviceId) ?? null) : null;
+  const orientation = state?.orientation === 'landscape' ? 'landscape' : 'portrait';
+  const adaptive = mode === 'pc' && (state?.pcViewport ?? 'adaptive') === 'adaptive';
+
+  let geom;
+  if (mode === 'pc') {
+    const basePc = deviceGeometry({ device: 'desktop' }, null, null, data?.devices);
+    if (adaptive) {
+      geom = {
+        ...basePc,
+        w: Math.max(640, Math.round(stageSize?.w || 1280)),
+        h: Math.max(480, Math.round(stageSize?.h || 800)),
+        isPc: true,
+        kind: 'pc',
+        category: 'pc',
+      };
+    } else {
+      const targetW = state?.pcViewport === '1920' ? 1920 : 1440;
+      const targetH = state?.pcViewport === '1920' ? 1080 : 900;
+      geom = { ...basePc, w: targetW, h: targetH, isPc: true, kind: 'pc', category: 'pc' };
+    }
+  } else {
+    const preset = mode === 'miniapp'
+      ? DEFAULT_MINIAPP_PRESET
+      : (mode === 'tablet' ? (state?.tabletPreset || DEFAULT_TABLET_PRESET) : (state?.h5Preset || DEFAULT_H5_PRESET));
+    geom = deviceGeometry(
+      { device: preset, context: { orientation: mode === 'miniapp' ? 'portrait' : orientation } },
+      null,
+      null,
+      data?.devices,
+    );
+  }
+
+  const rawSourceSpec = entry.serviceId
+    ? { kind: mode === 'miniapp' ? 'miniapp' : 'url', service: entry.serviceId, path: entry.path || '/' }
+    : { kind: mode === 'miniapp' ? 'miniapp' : 'url', url: entry.url };
+
+  const board = {
+    id: RUNNER_VIRTUAL_BOARD_ID,
+    title: entry.label || RUNNER_TITLE,
+    theme,
+    device: geom,
+    surfaceKind: mode === 'miniapp' ? 'miniapp' : 'web',
+    context: {
+      host: mode === 'pc' ? 'pc' : 'browser',
+      ...(mode !== 'pc' && mode !== 'miniapp' && orientation === 'landscape' ? { orientation: 'landscape' } : {}),
+      ...(mode !== 'pc' ? { safeAreaMode: 'cover' } : {}),
+    },
+    source: rawSourceSpec,
+  };
+
+  const resolvedSource = liveSource(board, capabilities.serviceMap, previews, data?.runtime);
+  const cleanedSource = resolvedSource?.url
+    ? { ...resolvedSource, url: stripContainerQueryParams(resolvedSource.url, service) }
+    : resolvedSource;
+
+  return { board, source: cleanedSource, nativeTarget: null, appConfig: null, entry, adaptive };
+}
+
+export function getRunnerDeviceOptions(/** @type {'mobile' | 'tablet'} */ category) {
+  return listedPresetsForCategory(category).map(([id, preset]) => ({
+    value: id,
+    label: preset.label || id,
+  }));
+}
+
+export { NATIVE_PLATFORMS, RUNNER_VIRTUAL_BOARD_ID, runnerVirtualBoardId };

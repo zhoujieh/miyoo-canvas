@@ -29,6 +29,7 @@ export function DeviceFrame(/** @type {any} */ {
   board, source, display: state, interactive: enabled, mode, bridges,
   isPublicReview = false, onRetryBoard = null, onResumeInterruptedBoard = null,
   selected = false, visible = undefined, selectedNodeId = null, onSelectSurfaceNode = null,
+  frameOverride = null, skipFrameContext = false, disableSnapshots = false, frameReloadKey = '',
   children,
 }) {
   const warm = state === 'warm';
@@ -170,11 +171,12 @@ export function DeviceFrame(/** @type {any} */ {
       {source?.offline ? <PreviewOffline key={'offline:' + source.previewId} board={board} previewId={source.previewId}
           isPublicReview={isPublicReview} onRetry={() => { if (onRetryBoard) onRetryBoard(); else bridges?.changed?.(); }} />
         : liveAttachRenderer ? liveAttachRenderer({ board, source, display, interactive, mode, isPublicReview, selectedNodeId, onSelectSurfaceNode })
-        : source ? <LiveContent key={source.configHash ? `${source.url}\0${source.configHash}` : source.url}
+        : source ? <LiveContent key={`${frameReloadKey ? `${frameReloadKey}\0` : ''}${source.configHash ? `${source.url}\0${source.configHash}` : source.url}`}
           board={board} source={source} display={display} interactive={interactive} mode={mode} bridges={bridges}
           isPublicReview={isPublicReview} tabBar={tabBar} stackActive={stackActive} selected={selected} visible={visible}
           curtainRetryNonce={curtainRetryNonce} suppressFailureOverlay={holdingCurtain} onFrameStatus={handleFrameStatus}
-          effectiveSafeAreaMode={effectiveSafeAreaMode} declaredSafeAreaMode={declaredSafeAreaMode} />
+          effectiveSafeAreaMode={effectiveSafeAreaMode} declaredSafeAreaMode={declaredSafeAreaMode}
+          frameOverride={frameOverride} skipFrameContext={skipFrameContext} disableSnapshots={disableSnapshots} />
         : interrupted ? <BoardInterruptedOverlay board={board} isPublicReview={isPublicReview} onResume={onResumeInterruptedBoard} />
         : <BoardContent key={board.source?.src ?? board.source?.snapshotSrc ?? board.source?.kind}
             board={board} isPublicReview={isPublicReview} selected={selected} visible={visible !== false} mode={mode}

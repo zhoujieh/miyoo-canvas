@@ -42,6 +42,7 @@ const WORKSPACE_CSS_IMPORTS = [
   './src/flow/flow-links.css',
   './src/inspector/unified-change-sheet.css',
   './src/review/review-inline.css',
+  './src/runner/runner.css',
 ];
 
 const ignoreCssInJsSplitPlugin = {

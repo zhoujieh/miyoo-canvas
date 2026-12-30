@@ -18,6 +18,8 @@ export function createNavigationModule(env, state, deps = {}) {
   let inHistoryCall = 0;
   /** @type {boolean | null} */
   let publishedCanGoBack = null;
+  /** @type {boolean | null} */
+  let publishedCanGoForward = null;
   const layerSeqKey = '__miyooLayerSeq';
   const origHistoryBack = typeof history?.back === 'function' ? history.back : null;
   const origHistoryGo = typeof history?.go === 'function' ? history.go : null;
@@ -488,6 +490,11 @@ export function createNavigationModule(env, state, deps = {}) {
   function canGoBackInLayer() {
     return layerBackSteps() > 0;
   }
+  function canGoForwardInLayer() {
+    const nav = window.navigation;
+    if (nav && typeof nav.canGoForward === 'boolean') return nav.canGoForward;
+    return shadowTrail.cursor < shadowTrail.items.length - 1;
+  }
   // 层内无历史可退：App 页面栈子层弹栈；首层与普通 H5 不弹栈，只发出边界事件，原生返回已被拦截，顶层窗口不会被带走。
   function backWithoutLayerHistory() {
     if (state.stackEnabled && state.hasStackParent) signal(BRIDGE_PAGE_TYPES.POP_PAGE);
@@ -503,10 +510,12 @@ export function createNavigationModule(env, state, deps = {}) {
   }
   function publishNavigationState() {
     if (!state.binding) return;
-    const next = canGoBackInLayer();
-    if (next !== publishedCanGoBack) {
-      publishedCanGoBack = next;
-      signal(BRIDGE_PAGE_TYPES.NAVIGATION_STATE, { canGoBack: next });
+    const nextBack = canGoBackInLayer();
+    const nextForward = canGoForwardInLayer();
+    if (nextBack !== publishedCanGoBack || nextForward !== publishedCanGoForward) {
+      publishedCanGoBack = nextBack;
+      publishedCanGoForward = nextForward;
+      signal(BRIDGE_PAGE_TYPES.NAVIGATION_STATE, { canGoBack: nextBack, canGoForward: nextForward });
     }
   }
 

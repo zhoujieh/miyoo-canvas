@@ -370,8 +370,8 @@ export async function start(options = {}) {
           isPublicReview: network.isPublicReview,
           cssCache: rt.cssCache,
           frames,
-          /** @param {string} id */
-          resolveFrame: id => resolveProxyBoardContext(loaded, resolved.service, resolved.preview, reqUrl, null, id),
+          /** @param {string} id @param {Record<string, string> | null} [override] */
+          resolveFrame: (id, override = null) => resolveProxyBoardContext(loaded, resolved.service, resolved.preview, reqUrl, null, id, override),
           /** @param {string} serviceId */
           onOversized: serviceId => rt.events.markOversized(serviceId),
           /** @param {string} serviceId @param {boolean} includeShared @param {any} meta */

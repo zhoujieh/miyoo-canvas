@@ -125,7 +125,29 @@ export function createCoreRouteHandlers() {
       }));
     },
 
-    'frame-context': ctx => ctx.deps.http.send(ctx.response, ctx.deps.services.frames.bind(ctx.request, ctx.origin)),
+    'frame-context': async ctx => {
+      const isPublicReview = Boolean(ctx.deps.network.isPublicReview);
+      /** @type {Set<string> | null} */
+      let allowedServiceIds = null;
+      if (isPublicReview && ctx.request.headers['x-miyoo-frame-override']) {
+        try {
+          const loaded = await ctx.rt.load();
+          allowedServiceIds = new Set(
+            (loaded?.routing?.summary?.services ?? [])
+              .map((/** @type {any} */ svc) => svc?.id)
+              .filter(Boolean),
+          );
+        } catch (error) {
+          // 公开服务清单加载失败时 fail-closed（空集合），拒绝任何 serviceId 覆写
+          console.error(`[miyoo-frame-context] 读取公网服务白名单失败: ${redactOutboundPayload(/** @type {any} */ (error)?.message ?? String(error))}`);
+          allowedServiceIds = new Set();
+        }
+      }
+      return ctx.deps.http.send(
+        ctx.response,
+        ctx.deps.services.frames.bind(ctx.request, ctx.origin, { isPublicReview, allowedServiceIds }),
+      );
+    },
 
     status: async ctx => {
       const { request, response, meta, rt, origin, deps } = ctx;

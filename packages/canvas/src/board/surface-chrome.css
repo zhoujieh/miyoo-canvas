@@ -129,6 +129,7 @@
   height: 100%;
   overflow: hidden;
   touch-action: none;
+  overscroll-behavior: contain;
 }
 
 .device-native-live[data-native-live-active="true"] {

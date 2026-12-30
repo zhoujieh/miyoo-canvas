@@ -31,6 +31,7 @@ function LiveLayer(/** @type {any} */ {
   activeTabId, display, interactive, mode, bridges, isPublicReview, snapshot, snapshotStatus, poster,
   fallback, onRetrySnapshot, onPosterError, onSelectTab, onClearExit,
   effectiveSafeAreaMode = 'cover', declaredSafeAreaMode = 'auto',
+  frameOverride = null, skipFrameContext = false,
 }) {
   const [liveAttempt, setLiveAttempt] = useState(0);
   const handleLayerDeadline = useCallback(() => {
@@ -94,6 +95,8 @@ function LiveLayer(/** @type {any} */ {
           deviceSafeArea={deviceSafeArea}
           effectiveSafeAreaMode={effectiveSafeAreaMode}
           declaredSafeAreaMode={declaredSafeAreaMode}
+          frameOverride={frameOverride}
+          skipFrameContext={skipFrameContext}
           interactive={interactive}
           mode={mode}
           bridges={bridges}
@@ -139,6 +142,7 @@ export function LiveContent(/** @type {any} */ {
   board, source, display, interactive, mode, bridges, isPublicReview, tabBar, stackActive,
   selected = false, visible = undefined, curtainRetryNonce = 0, suppressFailureOverlay = false, onFrameStatus = null,
   effectiveSafeAreaMode = 'cover', declaredSafeAreaMode = 'auto',
+  frameOverride = null, skipFrameContext = false, disableSnapshots = false,
 }) {
   const [attempt, setAttempt] = useState(0);
   const [liveAttempt, setLiveAttempt] = useState(0);
@@ -286,7 +290,7 @@ export function LiveContent(/** @type {any} */ {
   const effectiveWarmRef = useRef(effectiveWarm);
   effectiveWarmRef.current = effectiveWarm;
   useEffect(() => {
-    if (!canCaptureLive || !frameReady || !canCaptureNow || !frameCanCapture) {
+    if (disableSnapshots || !canCaptureLive || !frameReady || !canCaptureNow || !frameCanCapture) {
       schedulerRef.current?.dispose();
       schedulerRef.current = null;
       return undefined;
@@ -332,7 +336,7 @@ export function LiveContent(/** @type {any} */ {
       scheduler.dispose();
       if (schedulerRef.current === scheduler) schedulerRef.current = null;
     };
-  }, [canCaptureLive, frameReady, frameCanCapture, frameDocKey, canCaptureNow, bridges, board.id, snapshotKey, snapshotRevision, snapshotEpoch, snapshotScale]);
+  }, [disableSnapshots, canCaptureLive, frameReady, frameCanCapture, frameDocKey, canCaptureNow, bridges, board.id, snapshotKey, snapshotRevision, snapshotEpoch, snapshotScale]);
   const prevDisplayRef = useRef(display);
   useEffect(() => {
     const prevDisplay = prevDisplayRef.current;
@@ -379,7 +383,7 @@ export function LiveContent(/** @type {any} */ {
     };
   }, [flushing]);
   useEffect(() => {
-    if (hydratingPersistent) return;
+    if (disableSnapshots || hydratingPersistent) return;
     const prefetch = display === 'prefetch';
     const isQueued = display === 'queued';
     const plan = resolveSnapshotFetchPlan({
@@ -441,7 +445,7 @@ export function LiveContent(/** @type {any} */ {
       stopTimers();
       controller.abort();
     };
-  }, [display, effectiveLive, isPublicReview, board.id, bridges, cached, hasControllerSnapshots, snapshotKey, snapshotRevision, snapshotEpoch, attempt, basePage, hydratingPersistent, hideDeviceNotch]);
+  }, [disableSnapshots, display, effectiveLive, isPublicReview, board.id, bridges, cached, hasControllerSnapshots, snapshotKey, snapshotRevision, snapshotEpoch, attempt, basePage, hydratingPersistent, hideDeviceNotch]);
 
   useLayoutEffect(() => {
     if (appContainer) bridges.syncStack(board.id, source.url, tabBar, stackActive);
@@ -532,6 +536,8 @@ export function LiveContent(/** @type {any} */ {
               onClearExit={() => bridges.clearExit(board.id)}
               effectiveSafeAreaMode={effectiveSafeAreaMode}
               declaredSafeAreaMode={declaredSafeAreaMode}
+              frameOverride={frameOverride}
+              skipFrameContext={skipFrameContext}
             />
           );
         })}
@@ -546,7 +552,8 @@ export function LiveContent(/** @type {any} */ {
   return <>
     {effectiveLive && <LiveFrame key={`${liveAttempt}:${curtainRetryNonce}`} board={board} source={source} interactive={interactive && !flushing} mode={mode} bridges={bridges}
       hidden={!ready} onStatus={liveStatus} deviceSafeArea={deviceSafeArea}
-      effectiveSafeAreaMode={effectiveSafeAreaMode} declaredSafeAreaMode={declaredSafeAreaMode} />}
+      effectiveSafeAreaMode={effectiveSafeAreaMode} declaredSafeAreaMode={declaredSafeAreaMode}
+      frameOverride={frameOverride} skipFrameContext={skipFrameContext} />}
     <LayerCover
       ready={ready}
       snapshot={snapshot}
