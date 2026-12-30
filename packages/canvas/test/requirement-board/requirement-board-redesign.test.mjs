@@ -45,8 +45,9 @@ test('requirement-board #348: 双卡置顶 → 正文 → 紧凑关联画板顺�
   assert.ok(mdHtml.includes('现状链路长'));
   assert.equal(mdHtml.includes('- 现状链路长'), false);
   assert.equal(mdHtml.includes('* 核心指标缺失'), false);
-  assert.ok(mdHtml.includes('01'));
-  assert.ok(mdHtml.includes('02'));
+  assert.ok(mdHtml.includes('压缩首屏信息密度'));
+  assert.ok(mdHtml.includes('统一概览阅读秩序'));
+  assert.equal(mdHtml.includes('req-board-goal-index'), false);
   assert.ok(mdHtml.includes('req-board-md-heading'));
   assert.ok(mdHtml.includes('data-level="2"'));
   assert.ok(mdHtml.includes('req-board-md-quote'));

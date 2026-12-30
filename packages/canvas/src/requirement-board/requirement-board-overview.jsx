@@ -94,7 +94,7 @@ function BriefGrid({ backgroundLines, goals }) {
       aria-label="需求背景与核心目标"
     >
       {hasBackground && (
-        <article className="req-board-brief-card" data-testid="req-board-background-card">
+        <article className="req-board-brief-card" data-brief-kind="background" data-testid="req-board-background-card">
           <h3 className="req-board-brief-title">需求背景</h3>
           {backgroundLines.length > 1 ? (
             <ul className="req-board-brief-list">
@@ -111,18 +111,15 @@ function BriefGrid({ backgroundLines, goals }) {
       )}
 
       {hasGoals && (
-        <article className="req-board-brief-card" data-testid="req-board-goals-card">
+        <article className="req-board-brief-card" data-brief-kind="goals" data-testid="req-board-goals-card">
           <h3 className="req-board-brief-title">核心目标</h3>
-          <ol className="req-board-goal-list">
+          <ul className="req-board-goal-list">
             {goals.map((goal, idx) => (
               <li key={`${idx}-${goal.slice(0, 12)}`} className="req-board-goal-item">
-                <span className="req-board-goal-index" aria-hidden="true">
-                  {String(idx + 1).padStart(2, '0')}
-                </span>
                 <span className="req-board-goal-text">{goal}</span>
               </li>
             ))}
-          </ol>
+          </ul>
         </article>
       )}
     </section>
@@ -143,6 +140,7 @@ function LinkedBoardItem({ item, onLocateBoard }) {
       data-status={item.status ?? 'none'}
       data-clickable={canLocate ? 'true' : undefined}
       data-testid={`req-scope-item-${item.id}`}
+      title={item.summary || item.title}
       onClick={canLocate ? handleLocate : undefined}
     >
       <div className="req-board-linked-row">
@@ -169,7 +167,6 @@ function LinkedBoardItem({ item, onLocateBoard }) {
           </Tooltip>
         )}
       </div>
-      {item.summary && <p className="req-board-linked-summary">{item.summary}</p>}
     </article>
   );
 }

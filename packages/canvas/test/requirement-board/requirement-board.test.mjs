@@ -181,7 +181,7 @@ test('requirement-board ui: 概览、数据看板、埋点与空态/有数状态
   assert.ok(overviewHtml.includes('data-testid="req-scope-progress"'));
   assert.ok(overviewHtml.includes('已完成 1 / 1'));
   assert.ok(overviewHtml.includes('data-status="done"'));
-  assert.match(overviewHtml, /req-board-brief-grid[\s\S]*旧版路径长、跳出率高[\s\S]*01[\s\S]*首屏加载 &lt; 1s[\s\S]*req-board-lead[\s\S]*req-scope-item-home-card/);
+  assert.match(overviewHtml, /req-board-brief-grid[\s\S]*旧版路径长、跳出率高[\s\S]*首屏加载 &lt; 1s[\s\S]*req-board-lead[\s\S]*req-scope-item-home-card/);
   assert.equal(overviewHtml.includes('req-board-summary-card'), false);
   // 默认先核心后明细：detail 默认收起
   assert.equal(overviewHtml.includes('展开后的详细说明内容'), false);
