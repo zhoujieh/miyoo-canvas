@@ -16,6 +16,12 @@ import { ContextMenu as AstryxContextMenu } from '@astryxdesign/core/ContextMenu
 import { Popover as AstryxPopover } from '@astryxdesign/core/Popover';
 
 export { Badge } from '@astryxdesign/core/Badge';
+export { Card as SurfaceCard } from '@astryxdesign/core/Card';
+export { MoreMenu } from '@astryxdesign/core/MoreMenu';
+export { InfoTip } from '@astryxdesign/core/InfoTip';
+export { Toolbar } from '@astryxdesign/core/Toolbar';
+export { Section } from '@astryxdesign/core/Section';
+export { Divider as AstryxDivider } from '@astryxdesign/core/Divider';
 export { Avatar } from '@astryxdesign/core/Avatar';
 /** @public */
 export { AvatarGroup, AvatarGroupOverflow } from '@astryxdesign/core/AvatarGroup';

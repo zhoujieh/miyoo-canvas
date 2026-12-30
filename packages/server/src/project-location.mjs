@@ -523,3 +523,43 @@ export async function hasValidCanvasProject(projectDir) {
     return false;
   }
 }
+
+/**
+ * @param {string} projectDir
+ * @param {Array<{ slug?: string | null, projectDir?: string }>} existingEntries
+ * @param {{ explicitSlug?: string, profileSlug?: string | null, matchedSlug?: string | null }} [options]
+ */
+export function allocateSlugInList(projectDir, existingEntries, { explicitSlug, profileSlug, matchedSlug } = {}) {
+  const taken = new Set(existingEntries.map(item => item.slug).filter(Boolean));
+  if (explicitSlug !== undefined) {
+    const valid = deriveBaseSlug(projectDir, explicitSlug);
+    if (taken.has(valid)) {
+      const owner = existingEntries.find(item => item.slug === valid);
+      /** @type {Error & { code?: string }} */
+      const err = new Error(`项目短名「${valid}」已被其他项目（${owner?.projectDir ?? '未知路径'}）占用，请换一个 slug`);
+      err.code = 'SLUG_CONFLICT';
+      throw err;
+    }
+    return valid;
+  }
+  if (matchedSlug && isValidSlug(matchedSlug) && !taken.has(matchedSlug)) return matchedSlug;
+  if (profileSlug && isValidSlug(profileSlug) && !taken.has(profileSlug)) return profileSlug;
+  const base = deriveBaseSlug(projectDir);
+  if (!taken.has(base)) return base;
+
+  const parentRaw = path.basename(path.dirname(path.resolve(projectDir)));
+  const parentNorm = normalizeSlugSegment(parentRaw);
+  if (parentNorm) {
+    let withParent = truncateSlug(`${parentNorm}-${base}`, SLUG_MAX_LENGTH);
+    if (withParent.startsWith('xn-')) withParent = truncateSlug('p-' + withParent, SLUG_MAX_LENGTH);
+    if (RESERVED_SLUGS.has(withParent)) withParent = truncateSlug(withParent, SLUG_MAX_LENGTH - 4) + '-app';
+    if (isValidSlug(withParent) && !taken.has(withParent)) return withParent;
+  }
+
+  for (let n = 2; n < 1000; n++) {
+    const suffix = `-${n}`;
+    const candidate = truncateSlug(base, SLUG_MAX_LENGTH - suffix.length) + suffix;
+    if (isValidSlug(candidate) && !taken.has(candidate)) return candidate;
+  }
+  throw new Error('无法为项目分配不冲突的短名：' + projectDir);
+}

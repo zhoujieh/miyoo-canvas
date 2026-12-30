@@ -24,14 +24,19 @@ import {
 } from './control-process.mjs';
 import { buildSanitizedOrcaEnv } from './orca-workspace.mjs';
 import {
+  DEFAULT_PROJECT_STAGE,
+  PROJECT_STAGES,
   allocateSlugInList,
   cleanRecentProjects,
   directoryExists,
   hasValidCanvasProject,
   isBuiltinExampleProject,
+  isValidProjectStage,
+  normalizeProjectStage,
   readRecentProjects,
   recordRecentProject,
   samePath,
+  updateRecentProjectStage,
   withRegistryLock,
 } from './control-registry.mjs';
 import {
@@ -77,6 +82,8 @@ export const LEGACY_CANVAS_HOSTNAME = 'canvas.localhost';
 
 export {
   CANVAS_HOSTNAME,
+  DEFAULT_PROJECT_STAGE,
+  PROJECT_STAGES,
   allocateSlugInList,
   canvasOriginFor,
   cleanRecentProjects,
@@ -86,9 +93,11 @@ export {
   hasValidCanvasProject,
   isBuiltinExampleProject,
   isCanvasServerPid,
+  isValidProjectStage,
   localRequest,
   lockFileExists,
   matchCanvasServerCommand,
+  normalizeProjectStage,
   pidAlive,
   portFromOrigin,
   readLegacyServerLock,
@@ -96,6 +105,7 @@ export {
   readServerLock,
   recordRecentProject,
   samePath,
+  updateRecentProjectStage,
   withRegistryLock,
 };
 
