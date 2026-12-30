@@ -44,7 +44,7 @@ const baseChangelog = {
   current: {
     version: '0.16.2',
     date: '2026-12-28',
-    features: ['重设计 Orca 右侧插件侧边栏为三段式随行控制台'],
+    features: ['重设计 Orca 右侧插件侧边栏为无折叠卡片式布局'],
     fixes: ['优化服务运行态指标与多项目切换体验'],
     upgradeTips: [],
   },
@@ -54,6 +54,13 @@ const baseChangelog = {
       date: '2026-12-20',
       features: ['支持需求看板 Markdown 概览'],
       fixes: ['修复精简发布包冷启动无示例的问题'],
+      upgradeTips: [],
+    },
+    {
+      version: '0.16.0',
+      date: '2026-12-12',
+      features: ['新增多端采集环境体检'],
+      fixes: ['优化插件热重载与错误提示文案'],
       upgradeTips: [],
     },
   ],

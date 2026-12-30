@@ -1,6 +1,6 @@
 import {
-  atom, Badge, Box, Button, Callout, CodeView, Collapsible, Grid, Heading, IconButton,
-  Image, KeyValue, List, ListItem, Markdown, plugin, read, Row, set, Spinner, Stack, Tab,
+  atom, Badge, Box, Button, Callout, CodeView, Grid, Heading, IconButton,
+  Image, KeyValue, List, ListItem, Markdown, plugin, read, Row, Separator, set, Spinner, Stack, Tab,
   Tabs, Text, type PanelContext,
 } from 'orca';
 
@@ -191,6 +191,30 @@ function CategorizedNotesBlock({ notes, showTips = true }: { notes: CategorizedN
   );
 }
 
+function SectionCard({
+  title,
+  right,
+  children,
+}: {
+  title?: string;
+  right?: any;
+  children: any;
+}) {
+  return (
+    <Box padding="sm" radius="md" background="card" border>
+      <Stack gap="xs">
+        {(title || right) && (
+          <Row justify="between" align="center" gap="xs">
+            {title ? <Text size="xs" weight="semibold" muted>{title}</Text> : <Text size="xs" />}
+            {right}
+          </Row>
+        )}
+        {children}
+      </Stack>
+    </Box>
+  );
+}
+
 function CopyPromptRow({ label, target, prompt, copiedPrompt }: {
   label: string; target: CopyTarget; prompt: string; copiedPrompt: CopyTarget | null;
 }) {
@@ -200,7 +224,7 @@ function CopyPromptRow({ label, target, prompt, copiedPrompt }: {
       <Text size="xs">{label}</Text>
       <Button
         variant="ghost" tone={copied ? 'success' : 'neutral'} size="xs"
-        icon={copied ? 'check' : 'copy'} onPress={() => void handleCopyPrompt(target, prompt)}
+        onPress={() => void handleCopyPrompt(target, prompt)}
       >
         {copied ? '已复制' : '复制'}
       </Button>
@@ -344,7 +368,7 @@ export default function MiyooStatusPanel() {
 
   return (
     <Stack gap="sm">
-      <Box padding="sm" radius="md" background="card">
+      <Box padding="sm" radius="md" background="card" border>
         <Stack gap="sm">
           <Row justify="between" align="start" gap="xs">
             <Row gap="xs" align="center">
@@ -374,7 +398,7 @@ export default function MiyooStatusPanel() {
               <Row justify="between" align="center" gap="xs" wrap>
                 <Text size="xs" muted>{state.isDev ? '开发态插件请在源码工作区更新' : '升级后自动重载侧边栏'}</Text>
                 {!state.isDev && (
-                  <Button tone="accent" size="xs" icon="download" disabled={busy || state.updating} onPress={handleRunUpdate}>
+                  <Button tone="accent" size="xs" disabled={busy || state.updating} onPress={handleRunUpdate}>
                     立即升级
                   </Button>
                 )}
@@ -416,7 +440,7 @@ export default function MiyooStatusPanel() {
                   {receipt.message || (receipt.status === 'dev_plugin' ? '开发态插件请在源码工作区构建更新' : '请稍后重试')}
                 </Text>
                 {receipt.status === 'failed' && !state.isDev && hasUpdate && (
-                  <Button variant="ghost" size="xs" icon="refresh" disabled={busy} onPress={handleRunUpdate}>重试升级</Button>
+                  <Button variant="ghost" size="xs" disabled={busy} onPress={handleRunUpdate}>重试升级</Button>
                 )}
               </Stack>
             </Callout>
@@ -426,41 +450,43 @@ export default function MiyooStatusPanel() {
             <Callout tone="danger" title="操作未完成" icon="error">
               <Row justify="between" align="center" gap="xs" wrap>
                 <Text size="xs">{actionError}</Text>
-                <Button variant="ghost" size="xs" icon="refresh" disabled={busy} onPress={() => void runAction(async () => { await refreshState(); })}>
+                <Button variant="ghost" size="xs" disabled={busy} onPress={() => void runAction(async () => { await refreshState(); })}>
                   重试
                 </Button>
               </Row>
             </Callout>
           )}
 
-          <Row gap="xs" align="center" wrap>
-            <Button
-              tone="accent" size="sm" icon="layers" disabled={busy}
+          <List label="打开画布">
+            <ListItem
+              title="在 Orca 中打开画布"
+              disabled={busy}
               onPress={() => void runAction(async () => { await handleOpenCanvas('miyoo.openOrcaTab'); })}
             >
-              在 Orca 中打开画布
-            </Button>
-            <Button
-              variant="outline" size="sm" icon="open-external" disabled={busy} tooltip="在系统浏览器中打开画布"
+              <Text size="xs" muted>›</Text>
+            </ListItem>
+            <ListItem
+              title="在浏览器中打开"
+              disabled={busy}
               onPress={() => void runAction(async () => { await handleOpenCanvas('miyoo.openSystem'); })}
             >
-              浏览器
-            </Button>
-          </Row>
+              <Text size="xs" muted>↗</Text>
+            </ListItem>
+          </List>
 
           {server.ok && (
             <Grid columns={3} gap="xs">
-              <Box padding="xs" radius="md" background="muted" align="center" gap="none">
+              <Box padding="xs" radius="md" background="muted" border align="center" gap="none">
                 <Text size="md" weight="semibold">{boardMetric}</Text>
                 <Text size="xs" muted>当前画板</Text>
               </Box>
-              <Box padding="xs" radius="md" background="muted" align="center" gap="none">
+              <Box padding="xs" radius="md" background="muted" border align="center" gap="none">
                 <Text size="md" weight="semibold" tone={(server.pendingChangesCount ?? 0) > 0 ? 'accent' : 'neutral'}>
                   {changesMetric}
                 </Text>
                 <Text size="xs" muted>待处理修改</Text>
               </Box>
-              <Box padding="xs" radius="md" background="muted" align="center" gap="none">
+              <Box padding="xs" radius="md" background="muted" border align="center" gap="none">
                 {envReport ? (
                   <Text size="md" weight="semibold">{surfacesMetric}</Text>
                 ) : (
@@ -478,20 +504,18 @@ export default function MiyooStatusPanel() {
         value={activeTab}
         onChange={(next) => { if (next === 'projects' || next === 'env' || next === 'version') set(activeTabAtom, next); }}
       >
-        <Tab value="projects" label="项目" icon="folder">
+        <Tab value="projects" label="项目">
           <Stack gap="sm">
             {server.ok ? (
-              <Box padding="sm" radius="md" background="card">
+              <SectionCard
+                title={activeProjectTitle || '当前画布项目'}
+                right={<Badge tone="success">已连接</Badge>}
+              >
                 <Stack gap="xs">
-                  <Row justify="between" align="center" gap="xs">
-                    <Stack gap="none">
-                      <Text size="sm" weight="semibold" truncate>{activeProjectTitle || '当前画布项目'}</Text>
-                      <Text size="xs" muted truncate>{activeSlug ? `/${activeSlug}/` : server.origin}</Text>
-                    </Stack>
-                    <Badge tone="success">已连接</Badge>
-                  </Row>
+                  <Text size="xs" muted truncate>{activeSlug ? `/${activeSlug}/` : server.origin}</Text>
                   {services.length > 0 && (
                     <Stack gap="xs">
+                      <Separator />
                       <Text size="xs" weight="semibold" muted>挂载服务</Text>
                       {services.map((svc) => (
                         <Row key={svc.id} justify="between" align="center" gap="xs">
@@ -505,189 +529,184 @@ export default function MiyooStatusPanel() {
                   )}
                   <Row gap="xs" align="center" wrap>
                     <Button
-                      variant="ghost" tone={copiedPrompt === 'url' ? 'success' : 'neutral'} size="xs"
-                      icon={copiedPrompt === 'url' ? 'check' : 'link'} onPress={() => void handleCopyPrompt('url', activeProjectUrl)}
+                      variant="outline" tone={copiedPrompt === 'url' ? 'success' : 'neutral'} size="xs"
+                      onPress={() => void handleCopyPrompt('url', activeProjectUrl)}
                     >
-                      {copiedPrompt === 'url' ? '已复制地址' : '复制地址'}
+                      {copiedPrompt === 'url' ? '已复制' : '复制地址'}
                     </Button>
                     <Button
-                      variant="ghost" tone={copiedPrompt === 'connect' ? 'success' : 'neutral'} size="xs"
-                      icon={copiedPrompt === 'connect' ? 'check' : 'copy'} onPress={() => void handleCopyPrompt('connect', CONNECT_AI_PROMPT)}
+                      variant="outline" tone={copiedPrompt === 'connect' ? 'success' : 'neutral'} size="xs"
+                      onPress={() => void handleCopyPrompt('connect', CONNECT_AI_PROMPT)}
                     >
-                      {copiedPrompt === 'connect' ? '已复制指令' : '复制连接词'}
+                      {copiedPrompt === 'connect' ? '已复制' : '复制连接词'}
                     </Button>
                   </Row>
                 </Stack>
-              </Box>
+              </SectionCard>
             ) : (
-              <Box padding="sm" radius="md" background="card">
+              <SectionCard title="本地画布按需待机">
                 <Stack gap="xs">
-                  <Text size="sm" weight="semibold">本地画布按需待机</Text>
                   <Text size="xs" muted>点击上方「在 Orca 中打开画布」会自动拉起服务，也可复制下方指令交给 Agent 接入</Text>
                   <Row gap="xs" align="center" wrap>
                     <Button
                       variant="outline" tone={copiedPrompt === 'connect' ? 'success' : 'neutral'} size="xs"
-                      icon={copiedPrompt === 'connect' ? 'check' : 'copy'} onPress={() => void handleCopyPrompt('connect', CONNECT_AI_PROMPT)}
+                      onPress={() => void handleCopyPrompt('connect', CONNECT_AI_PROMPT)}
                     >
                       {copiedPrompt === 'connect' ? '已复制' : '复制连接画布指令'}
                     </Button>
                     <Button
                       variant="ghost" tone={copiedPrompt === 'install' ? 'success' : 'neutral'} size="xs"
-                      icon={copiedPrompt === 'install' ? 'check' : 'copy'} onPress={() => void handleCopyPrompt('install', INSTALL_PLUGIN_PROMPT)}
+                      onPress={() => void handleCopyPrompt('install', INSTALL_PLUGIN_PROMPT)}
                     >
                       {copiedPrompt === 'install' ? '已复制' : '复制安装引导'}
                     </Button>
                   </Row>
                 </Stack>
-              </Box>
+              </SectionCard>
             )}
 
             {projects.length > 0 && (
-              <Box padding="sm" radius="md" background="card">
-                <Stack gap="xs">
-                  <Row justify="between" align="center" gap="xs">
-                    <Text size="xs" weight="semibold" muted>最近画布项目</Text>
-                    <Badge tone="neutral">{`${projects.length} 个`}</Badge>
-                  </Row>
-                  <List label="最近画布项目列表">
-                    {projects.map((proj, idx) => {
-                      const slugText = proj.slug ? `/${proj.slug}/` : (proj.url || '/');
-                      const boardText = typeof proj.boardCount === 'number' ? ` · ${proj.boardCount} 张画板` : '';
-                      return (
-                        <ListItem
-                          key={proj.slug || proj.projectDir || String(idx)}
-                          title={proj.title || proj.slug || '未命名项目'}
-                          description={`${slugText}${boardText}`}
-                          icon="layers"
-                          current={Boolean(activeSlug && proj.slug === activeSlug)}
-                          disabled={busy}
-                          onPress={() => void runAction(async () => { await handleOpenProject(proj, 'orca'); })}
-                        />
-                      );
-                    })}
-                  </List>
-                </Stack>
-              </Box>
+              <SectionCard
+                title="最近画布项目"
+                right={<Badge tone="neutral">{`${projects.length} 个`}</Badge>}
+              >
+                <List label="最近画布项目列表">
+                  {projects.map((proj, idx) => {
+                    const slugText = proj.slug ? `/${proj.slug}/` : (proj.url || '/');
+                    const boardText = typeof proj.boardCount === 'number' ? ` · ${proj.boardCount} 张画板` : '';
+                    return (
+                      <ListItem
+                        key={proj.slug || proj.projectDir || String(idx)}
+                        title={proj.title || proj.slug || '未命名项目'}
+                        description={`${slugText}${boardText}`}
+                        current={Boolean(activeSlug && proj.slug === activeSlug)}
+                        disabled={busy}
+                        onPress={() => void runAction(async () => { await handleOpenProject(proj, 'orca'); })}
+                      >
+                        <Text size="xs" muted>↗</Text>
+                      </ListItem>
+                    );
+                  })}
+                </List>
+              </SectionCard>
             )}
 
-            <Collapsible title="AI 协作快捷指令" defaultOpen={false}>
+            <SectionCard title="AI 协作指令">
               <Stack gap="xs">
                 <CopyPromptRow label="连接当前项目到画布" target="connect" prompt={CONNECT_AI_PROMPT} copiedPrompt={copiedPrompt} />
+                <Separator />
                 <CopyPromptRow label="整备本机多端环境" target="prepare" prompt={PREPARE_SURFACES_PROMPT} copiedPrompt={copiedPrompt} />
+                <Separator />
                 <CopyPromptRow label="新机安装插件引导" target="install" prompt={INSTALL_PLUGIN_PROMPT} copiedPrompt={copiedPrompt} />
               </Stack>
-            </Collapsible>
+            </SectionCard>
           </Stack>
         </Tab>
 
-        <Tab value="env" label="环境" icon="wrench">
+        <Tab value="env" label="环境">
           <Stack gap="sm">
-            <Box padding="sm" radius="md" background="card">
-              <Stack gap="xs">
-                <Row justify="between" align="center" gap="xs">
-                  <Text size="xs" weight="semibold" muted>五端采集环境体检</Text>
-                  <Row gap="xs" align="center">
-                    <Button variant="ghost" size="xs" icon="refresh" disabled={busy || envChecking} onPress={() => void handleCheckEnvironment()}>
-                      {envChecking ? '体检中…' : '重新体检'}
-                    </Button>
-                    <Button
-                      variant="ghost" tone={copiedPrompt === 'prepare' ? 'success' : 'neutral'} size="xs"
-                      icon={copiedPrompt === 'prepare' ? 'check' : 'copy'} onPress={() => void handleCopyPrompt('prepare', PREPARE_SURFACES_PROMPT)}
-                    >
-                      {copiedPrompt === 'prepare' ? '已复制' : '复制整备'}
-                    </Button>
-                  </Row>
+            <SectionCard
+              title="五端采集环境"
+              right={(
+                <Row gap="xs" align="center">
+                  <Button variant="ghost" size="xs" disabled={busy || envChecking} onPress={() => void handleCheckEnvironment()}>
+                    {envChecking ? '体检中…' : '重新体检'}
+                  </Button>
+                  <Button
+                    variant="ghost" tone={copiedPrompt === 'prepare' ? 'success' : 'neutral'} size="xs"
+                    onPress={() => void handleCopyPrompt('prepare', PREPARE_SURFACES_PROMPT)}
+                  >
+                    {copiedPrompt === 'prepare' ? '已复制' : '复制整备'}
+                  </Button>
                 </Row>
-
-                {envReport ? (
-                  <Stack gap="xs">
-                    {SURFACE_LABELS.map(([key, name]) => {
-                      const item = envReport.surfaces[key];
-                      if (!item) return null;
-                      return (
-                        <Row key={key} justify="between" align="center" gap="xs">
-                          <Stack gap="none">
-                            <Text size="xs" weight="medium">{name}</Text>
-                            <Text size="xs" muted truncate>{item.summary}</Text>
-                          </Stack>
-                          <Badge tone={surfaceTone(item.status)}>{item.badge}</Badge>
-                        </Row>
-                      );
-                    })}
-                    {envReport.manualGuides.length > 0 && (
-                      <Collapsible title={`需人工协助（${envReport.manualGuides.length}）`} defaultOpen={false}>
-                        <Stack gap="xs">
-                          {envReport.manualGuides.map((guide) => (
-                            <Stack key={guide.id} gap="xs">
-                              <Text size="xs" weight="semibold">{guide.title}</Text>
-                              <Text size="xs" muted>{guide.why}</Text>
-                              <Markdown content={formatBulletMarkdown(guide.steps)} />
-                            </Stack>
-                          ))}
+              )}
+            >
+              {envReport ? (
+                <Stack gap="xs">
+                  {SURFACE_LABELS.map(([key, name]) => {
+                    const item = envReport.surfaces[key];
+                    if (!item) return null;
+                    return (
+                      <Row key={key} justify="between" align="center" gap="xs">
+                        <Stack gap="none">
+                          <Text size="xs" weight="medium">{name}</Text>
+                          <Text size="xs" muted truncate>{item.summary}</Text>
                         </Stack>
-                      </Collapsible>
-                    )}
-                  </Stack>
-                ) : (
-                  <Text size="xs" muted>尚未执行体检，点击「重新体检」检测 Web / 小程序 / iOS / Android / 鸿蒙工具链</Text>
-                )}
-              </Stack>
-            </Box>
+                        <Badge tone={surfaceTone(item.status)}>{item.badge}</Badge>
+                      </Row>
+                    );
+                  })}
+                </Stack>
+              ) : (
+                <Text size="xs" muted>尚未执行体检，点击「重新体检」检测 Web / 小程序 / iOS / Android / 鸿蒙工具链</Text>
+              )}
+            </SectionCard>
 
-            <Box padding="sm" radius="md" background="card">
-              <Stack gap="xs">
-                <Text size="xs" weight="semibold" muted>本地服务运行态</Text>
-                <KeyValue label="本地服务运行态" items={runtimeKvItems} />
-              </Stack>
-            </Box>
+            {envReport && envReport.manualGuides.length > 0 && (
+              <SectionCard title={`需人工协助（${envReport.manualGuides.length}）`}>
+                <Stack gap="sm">
+                  {envReport.manualGuides.map((guide, idx) => (
+                    <Stack key={guide.id} gap="xs">
+                      {idx > 0 && <Separator />}
+                      <Text size="xs" weight="semibold">{guide.title}</Text>
+                      <Text size="xs" muted>{guide.why}</Text>
+                      <Markdown content={formatBulletMarkdown(guide.steps)} />
+                    </Stack>
+                  ))}
+                </Stack>
+              </SectionCard>
+            )}
+
+            <SectionCard title="本地服务运行态">
+              <KeyValue label="本地服务运行态" items={runtimeKvItems} />
+            </SectionCard>
           </Stack>
         </Tab>
 
-        <Tab value="version" label="版本" icon="package">
+        <Tab value="version" label="版本">
           <Stack gap="sm">
-            <Box padding="sm" radius="md" background="card">
+            <SectionCard
+              title="版本与更新"
+              right={(
+                <Row gap="xs" align="center">
+                  <Button variant="ghost" size="xs" disabled={busy || remote?.checking} onPress={handleCheckUpdate}>
+                    {remote?.checking ? '检查中…' : '检查更新'}
+                  </Button>
+                  {hasUpdate && !state.isDev && !isUpdating && (
+                    <Button tone="accent" size="xs" disabled={busy || state.updating} onPress={handleRunUpdate}>
+                      立即升级
+                    </Button>
+                  )}
+                </Row>
+              )}
+            >
               <Stack gap="xs">
                 <Row justify="between" align="center" gap="xs">
-                  <Stack gap="none">
-                    <Text size="sm" weight="semibold">{`当前版本 v${state.currentVersion}`}</Text>
-                    <Text size="xs" muted>
-                      {hasUpdate ? `可升级至 v${remote.latestVersion}` : (remote?.checking ? '正在检查远端版本…' : '已是最新版本')}
-                    </Text>
-                  </Stack>
-                  <Row gap="xs" align="center">
-                    <Button variant="ghost" size="xs" icon="refresh" disabled={busy || remote?.checking} onPress={handleCheckUpdate}>
-                      {remote?.checking ? '检查中…' : '检查更新'}
-                    </Button>
-                    {hasUpdate && !state.isDev && !isUpdating && (
-                      <Button tone="accent" size="xs" icon="download" disabled={busy || state.updating} onPress={handleRunUpdate}>
-                        立即升级
-                      </Button>
-                    )}
-                  </Row>
+                  <Text size="sm" weight="semibold">{`v${state.currentVersion}`}</Text>
+                  <Badge tone={hasUpdate ? 'warning' : 'neutral'}>
+                    {hasUpdate ? `可升级至 v${remote.latestVersion}` : (remote?.checking ? '检查中…' : '已是最新')}
+                  </Badge>
                 </Row>
                 {hasUpdate && remoteNotes && (
                   <Stack gap="xs">
+                    <Separator />
                     <Text size="xs" weight="semibold" tone="accent">{`v${remote.latestVersion} 预览说明`}</Text>
                     <CategorizedNotesBlock notes={remoteNotes} />
                   </Stack>
                 )}
               </Stack>
-            </Box>
+            </SectionCard>
 
-            <Box padding="sm" radius="md" background="card">
-              <Stack gap="xs">
-                <Text size="xs" weight="semibold" muted>
-                  {currentChangelog ? `更新日志 · v${currentChangelog.version}` : `更新日志 · v${state.currentVersion}`}
-                </Text>
-                {currentChangelog ? <CategorizedNotesBlock notes={currentChangelog} /> : <Text size="xs" muted>暂无当前版本的更新日志</Text>}
-              </Stack>
-            </Box>
+            <SectionCard title={currentChangelog ? `更新日志 · v${currentChangelog.version}` : `更新日志 · v${state.currentVersion}`}>
+              {currentChangelog ? <CategorizedNotesBlock notes={currentChangelog} /> : <Text size="xs" muted>暂无当前版本的更新日志</Text>}
+            </SectionCard>
 
             {historyChangelog.length > 0 && (
-              <Collapsible title={`历史版本（${historyChangelog.length}）`} defaultOpen={false}>
+              <SectionCard title={`历史版本（${historyChangelog.length}）`}>
                 <Stack gap="sm">
-                  {historyChangelog.map((entry) => (
+                  {historyChangelog.map((entry, idx) => (
                     <Stack key={entry.version} gap="xs">
+                      {idx > 0 && <Separator />}
                       <Row justify="between" align="center" gap="xs">
                         <Text size="xs" weight="semibold">{`v${entry.version}`}</Text>
                         {entry.date && <Text size="xs" muted>{entry.date}</Text>}
@@ -696,7 +715,7 @@ export default function MiyooStatusPanel() {
                     </Stack>
                   ))}
                 </Stack>
-              </Collapsible>
+              </SectionCard>
             )}
           </Stack>
         </Tab>

@@ -405,7 +405,6 @@ test('panel.tsx 包含「安装插件」与「连接画布」双场景提示词�
             export const Button = 'Button';
             export const Callout = 'Callout';
             export const CodeView = 'CodeView';
-            export const Collapsible = 'Collapsible';
             export const Grid = 'Grid';
             export const Heading = 'Heading';
             export const IconButton = 'IconButton';
@@ -415,6 +414,7 @@ test('panel.tsx 包含「安装插件」与「连接画布」双场景提示词�
             export const ListItem = 'ListItem';
             export const Markdown = 'Markdown';
             export const Row = 'Row';
+            export const Separator = 'Separator';
             export const Spinner = 'Spinner';
             export const Stack = 'Stack';
             export const Tab = 'Tab';
@@ -477,31 +477,85 @@ test('panel.tsx 包含「安装插件」与「连接画布」双场景提示词�
     if (typeof cleanup === 'function') await cleanup();
   }
 
-  // 渲染面板树检查三段式 Tabs 结构、运行态指标与禁用组件
-  const renderPanel = panelMod.default;
-  if (typeof renderPanel === 'function') {
-    const nodes = [];
-    const walk = node => {
-      if (!node || typeof node !== 'object') return;
-      if (Array.isArray(node)) { node.forEach(walk); return; }
-      nodes.push(node);
-      if (node.props?.children) walk(node.props.children);
-    };
-    const tree = renderPanel({
-      state: {
-        currentVersion: '0.16.2',
-        pluginKey: 'miyoo-canvas',
-        isDev: false,
-        server: { ok: false, port: 0, origin: '', version: null, projectDir: null, projectName: null, projects: [] },
-        remote: { checking: false, checkedAt: null, latestVersion: null, latestTag: null, notes: '', releaseUrl: null, source: null, hasUpdate: false, error: null },
-        updating: false,
-        receipt: null,
+  // 渲染完整面板树检查卡片化布局、无折叠、无冗余图标与升级文案无句末句号
+  const panelSource = await readFile(panelEntry, 'utf8');
+  assert.doesNotMatch(panelSource, /\bCollapsible\b/, 'panel.tsx 不应再引入或使用 Collapsible');
+  const updateHelperSource = await readFile(path.join(pkgRoot, 'src', 'update-helper.mjs'), 'utf8');
+  assert.match(updateHelperSource, /message:\s*'插件已更新到最新版本'/);
+  assert.doesNotMatch(updateHelperSource, /插件已更新到最新版本。/);
+
+  // 使用带状态注入的 stub 渲染完整面板树
+  const builtWithState = await build({
+    entryPoints: [panelEntry], bundle: true, write: false, format: 'esm', platform: 'node', jsx: 'automatic',
+    plugins: [{
+      name: 'stub-orca-panel-stateful',
+      setup(b) {
+        b.onResolve({ filter: /^orca$/ }, () => ({ path: 'orca', namespace: 'stub-orca-stateful' }));
+        b.onLoad({ filter: /.*/, namespace: 'stub-orca-stateful' }, () => ({
+          loader: 'js',
+          contents: `
+            const statePayload = ${JSON.stringify({
+              currentVersion: '0.16.2', pluginKey: 'zhoujieh.miyoo-canvas', isDev: false,
+              server: {
+                ok: true, port: 50123, origin: 'http://miyoo.localhost:50123', version: '0.16.2', pid: 48210,
+                slug: 'demo-shop', projectDir: '/tmp/miyoo-demo-project', projectName: '演示商城画布',
+                boardCount: 24, pendingChangesCount: 3,
+                services: [{ id: 'web', label: 'Web 开发服', proxy: true, status: 'proxied' }],
+                diagnostics: { count: 0, summary: null, items: [] },
+                projects: [
+                  { slug: 'demo-shop', title: '演示商城画布', projectDir: '/tmp/miyoo-demo-project', boardCount: 24, loaded: true, url: '/demo-shop/' },
+                  { slug: 'admin-portal', title: '运营后台原型', projectDir: '/tmp/miyoo-admin-portal', boardCount: 12, loaded: false, url: '/admin-portal/' },
+                ],
+              },
+              remote: { checking: false, checkedAt: null, latestVersion: null, latestTag: null, notes: '', releaseUrl: null, source: null, hasUpdate: false, error: null },
+              updating: false, receipt: null,
+              changelog: {
+                current: { version: '0.16.2', date: '2026-12-28', features: ['卡片化侧边栏'], fixes: [], upgradeTips: [] },
+                history: [{ version: '0.16.1', date: '2026-12-20', features: ['历史条目'], fixes: [], upgradeTips: [] }],
+                remote: null,
+              },
+            })};
+            let idx = 0;
+            export const atom = init => ({ value: idx++ === 0 ? statePayload : (idx === 2 ? false : init) });
+            export const read = a => a.value;
+            export const set = (a, v) => { a.value = v; };
+            export const plugin = { request: async () => null, on: () => ({ dispose() {} }) };
+            export const useAtom = a => a.value;
+            export const Badge = 'Badge', Box = 'Box', Button = 'Button', Callout = 'Callout', CodeView = 'CodeView';
+            export const Grid = 'Grid', Heading = 'Heading', IconButton = 'IconButton', Image = 'Image', KeyValue = 'KeyValue';
+            export const List = 'List', ListItem = 'ListItem', Markdown = 'Markdown', Row = 'Row', Separator = 'Separator';
+            export const Spinner = 'Spinner', Stack = 'Stack', Tab = 'Tab', Tabs = 'Tabs', Text = 'Text';
+          `,
+        }));
+        b.onResolve({ filter: /^react\/jsx-runtime$/ }, () => ({ path: 'jsx', namespace: 'stub-jsx' }));
+        b.onLoad({ filter: /.*/, namespace: 'stub-jsx' }, () => ({
+          loader: 'js',
+          contents: `export const Fragment = 'Fragment'; export const jsx = (t, p) => ({ type: t, props: p || {} }); export const jsxs = jsx;`,
+        }));
       },
-    });
-    walk(tree);
-    const forbidden = nodes.filter(n => ['Input'].includes(n.type));
-    assert.equal(forbidden.length, 0, 'panel.tsx 不应使用 Input 组件');
-  }
+    }],
+  });
+  const statefulPanelMod = await import(`data:text/javascript;base64,${Buffer.from(builtWithState.outputFiles[0].text, 'utf8').toString('base64')}`);
+  const nodes = [];
+  const walk = node => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) { node.forEach(walk); return; }
+    if (typeof node.type === 'function') { walk(node.type(node.props || {})); return; }
+    nodes.push(node);
+    if (node.props?.children) walk(node.props.children);
+  };
+  walk(statefulPanelMod.default());
+
+  assert.equal(nodes.filter(n => ['Input', 'Collapsible'].includes(n.type)).length, 0, 'panel.tsx 不应使用 Input 或 Collapsible 组件');
+  const tabs = nodes.filter(n => n.type === 'Tab');
+  assert.equal(tabs.length, 3, '应保留 项目/环境/版本 3 个 Tab');
+  for (const tab of tabs) assert.equal(tab.props.icon, undefined, `Tab ${tab.props.value} 不应带 icon`);
+  const cardBoxes = nodes.filter(n => n.type === 'Box' && n.props.background === 'card');
+  assert.ok(cardBoxes.length >= 4, '应渲染多张卡片容器');
+  for (const box of cardBoxes) assert.equal(box.props.border, true, '所有 background="card" 的 Box 必须带 border');
+  const listItems = nodes.filter(n => n.type === 'ListItem');
+  assert.ok(listItems.length >= 2, '应渲染打开画布与最近项目 ListItem');
+  for (const item of listItems) assert.equal(item.props.icon, undefined, `ListItem "${item.props.title}" 不应带冗余 icon`);
 });
 
 test('panel-state-helper：buildPanelStatePayload 与 fetchPendingChangesCount 透传运行态并容错（#277）', async () => {

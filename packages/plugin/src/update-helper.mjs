@@ -552,7 +552,7 @@ export function parseOrcaUpdateOutput({ code = 0, stdout = '', stderr = '', plug
     return {
       ok: true,
       status: 'succeeded',
-      message: '插件已更新到最新版本。',
+      message: '插件已更新到最新版本',
       result: json?.result ?? json,
     };
   }
