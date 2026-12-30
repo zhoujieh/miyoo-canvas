@@ -187,6 +187,7 @@ function MultiDeviceRunnerSession({ data, model, previews, isPublicReview, onClo
   const [simStatus, setSimStatus] = useState(/** @type {any} */ (null));
   const [loadingSimStatus, setLoadingSimStatus] = useState(false);
 
+  const overlayRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const stageRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const nativeActionRef = useRef(/** @type {any} */ (null));
   const runnerPagesRef = useRef(new Map());
@@ -213,11 +214,15 @@ function MultiDeviceRunnerSession({ data, model, previews, isPublicReview, onClo
     const onKeyDown = (/** @type {KeyboardEvent} */ event) => {
       if (event.key === 'Escape' && !event.defaultPrevented) {
         const targetEl = event.target instanceof Element ? event.target : null;
-        const popupOpen = Boolean(
-          targetEl?.closest?.('[role="listbox"], [role="menu"], [popover]')
-          || document.querySelector('[role="listbox"], [role="menu"], [popover]:popover-open'),
+        const overlayPopupOpen = Boolean(
+          overlayRef.current?.querySelector(
+            '[aria-expanded="true"][role="combobox"], [aria-expanded="true"][aria-haspopup="listbox"], [aria-expanded="true"][aria-haspopup="menu"]',
+          ),
         );
-        if (popupOpen) return;
+        const targetInVisiblePopup = Boolean(
+          targetEl?.closest?.('[role="listbox"], [role="menu"], [popover]:popover-open'),
+        );
+        if (overlayPopupOpen || targetInVisiblePopup) return;
         event.preventDefault();
         event.stopPropagation();
         onClose();
@@ -284,11 +289,16 @@ function MultiDeviceRunnerSession({ data, model, previews, isPublicReview, onClo
   const activeFrame = runnerBridges.get(RUNNER_VIRTUAL_BOARD_ID);
   const stackState = runnerBridges.getStack(RUNNER_VIRTUAL_BOARD_ID);
   const hasNativeConfig = Boolean(appConfig && (appConfig.bundleId || appConfig.appId || appConfig.entryScheme || appConfig.entryRoute));
+  const showingDeviceShell = state.mode === 'native'
+    ? (!isPublicReview && hasNativeConfig && Boolean(board))
+    : Boolean(board && source);
+  const topbarStageScale = showingDeviceShell ? stageScale : 1;
   const hostTag = state.mode === 'pc' ? 'pc' : (state.mode === 'miniapp' ? 'miniapp' : (currentService?.container?.kind === 'app' ? 'app' : 'browser'));
 
   return (
     <OverlayPortal theme={canvasTheme}>
       <motion.div
+        ref={overlayRef}
         className="runner-overlay"
         data-testid="multi-device-runner-overlay"
         data-runner-mode={state.mode}
@@ -305,7 +315,7 @@ function MultiDeviceRunnerSession({ data, model, previews, isPublicReview, onClo
           isPublicReview={isPublicReview}
           canGoBack={Boolean(activeFrame?.canGoBack || (stackState && stackState.depth > 1))}
           canGoForward={Boolean(activeFrame?.canGoForward)}
-          stageScale={stageScale}
+          stageScale={topbarStageScale}
           onBack={() => runnerBridges.back(RUNNER_VIRTUAL_BOARD_ID)}
           onForward={() => runnerBridges.forward(RUNNER_VIRTUAL_BOARD_ID)}
           onReload={() => { const f = runnerBridges.get(RUNNER_VIRTUAL_BOARD_ID); if (f) f.reload(); else setState(p => ({ ...p, reloadSeq: (p.reloadSeq ?? 0) + 1 })); }}

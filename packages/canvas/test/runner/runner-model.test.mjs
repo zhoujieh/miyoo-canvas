@@ -15,6 +15,7 @@ import {
   classifyRunnerSwitch,
   computeStageScale,
   discoverRunnerCapabilities,
+  getRunnerDeviceOptions,
   resolveInitialRunnerState,
   shouldShowRunnerEntry,
   stripContainerQueryParams,
@@ -54,7 +55,15 @@ test('[业务] runner-model：本地优先端侧模拟器，无原生按 小程�
   const h5Caps = discoverRunnerCapabilities({ data: h5OnlyData, isPublicReview: false });
   assert.equal(h5Caps.hasNative, false);
   assert.equal(h5Caps.hasWeb, true);
-  assert.equal(resolveInitialRunnerState({ capabilities: h5Caps, isPublicReview: false }).mode, 'h5');
+  const h5Init = resolveInitialRunnerState({ capabilities: h5Caps, isPublicReview: false });
+  assert.equal(h5Init.mode, 'h5');
+
+  // 默认 H5 / 小程序 / 平板机型必须全部命中各自下拉列表选项（避免顶栏显示 Select…）
+  const mobileValues = new Set(getRunnerDeviceOptions('mobile').map(opt => opt.value));
+  const tabletValues = new Set(getRunnerDeviceOptions('tablet').map(opt => opt.value));
+  assert.equal(mobileValues.has(h5Init.h5Preset), true);
+  assert.equal(mobileValues.has(buildRunnerFrameOverride({ mode: 'miniapp' })?.devicePreset ?? ''), true);
+  assert.equal(tabletValues.has(h5Init.tabletPreset), true);
 
   const emptyCaps = discoverRunnerCapabilities({ data: { runtime: { services: [] }, view: { scenes: [] } }, isPublicReview: false });
   assert.equal(emptyCaps.hasAnyContent, false);
