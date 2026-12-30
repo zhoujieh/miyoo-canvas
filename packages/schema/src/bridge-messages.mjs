@@ -467,7 +467,7 @@ export const BRIDGE_MESSAGE_CATALOG = deepFreeze({
     },
     [BRIDGE_COMMANDS.RESOLVE_SHARED_STYLE]: {
       payloadFields: ['selector', 'prop'],
-      nestedMode: 'none',
+      nestedMode: 'viaNested',
     },
     [BRIDGE_COMMANDS.CLEAR_SHARED_OUTLINES]: {
       payloadFields: [],

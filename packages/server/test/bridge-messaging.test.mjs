@@ -316,6 +316,29 @@ test('[代理] bridge-selection：iframe 内非输入态纯 Tab 拦截并转发 
       };
     };
 
+    // 1. preview 态：仅非交互元素（如普通 DIV）且无浮层时冒泡转发 toggle-panels；交互元素一律零抢键
+    const plainDivTab = makeEv('Tab', { tag: 'DIV' });
+    for (const fn of keyListeners) fn(plainDivTab);
+    assert.equal(plainDivTab.defaultPrevented, true);
+    assert.equal(signals.filter(s => s.type === 'shortcut' && s.payload?.key === 'toggle-panels').length, 1);
+
+    for (const opts of [
+      { tag: 'BUTTON' },
+      { tag: 'INPUT', type: 'checkbox' },
+      { tag: 'INPUT', type: 'radio' },
+      { tag: 'SELECT' },
+      { tag: 'BUTTON', role: 'combobox', expanded: 'false' },
+      { tag: 'DIV', role: 'button' },
+      { tag: 'DIV', role: 'tab' },
+    ]) {
+      const ev = makeEv('Tab', opts);
+      for (const fn of keyListeners) fn(ev);
+      assert.equal(ev.defaultPrevented, false, JSON.stringify(opts));
+    }
+    assert.equal(signals.filter(s => s.type === 'shortcut' && s.payload?.key === 'toggle-panels').length, 1);
+
+    // 2. edit 态：非文本输入控件保持捕获接管 toggle-panels，文本输入框仍放行
+    ctx.canvasTool = 'edit';
     for (const opts of [
       { tag: 'DIV' },
       { tag: 'INPUT', type: 'checkbox' },
@@ -327,7 +350,8 @@ test('[代理] bridge-selection：iframe 内非输入态纯 Tab 拦截并转发 
       for (const fn of keyListeners) fn(ev);
       assert.equal(ev.defaultPrevented, true, JSON.stringify(opts));
     }
-    assert.equal(signals.filter(s => s.type === 'shortcut' && s.payload?.key === 'toggle-panels').length, 5);
+    assert.equal(signals.filter(s => s.type === 'shortcut' && s.payload?.key === 'toggle-panels').length, 6);
+    ctx.canvasTool = 'preview';
 
     for (const opts of [
       { tag: 'INPUT', type: 'text' },
@@ -352,7 +376,7 @@ test('[代理] bridge-selection：iframe 内非输入态纯 Tab 拦截并转发 
     const ctrlDot = makeEv('.', { ctrlKey: true });
     for (const fn of keyListeners) fn(ctrlDot);
     assert.equal(signals.filter(s => s.type === 'shortcut' && s.payload?.key === 'toggle-overlays').length, 2);
-    assert.equal(signals.filter(s => s.type === 'shortcut' && s.payload?.key === 'toggle-panels').length, 5);
+    assert.equal(signals.filter(s => s.type === 'shortcut' && s.payload?.key === 'toggle-panels').length, 6);
 
     hasDialog = true;
     const dialogTab = makeEv('Tab');
@@ -363,7 +387,7 @@ test('[代理] bridge-selection：iframe 内非输入态纯 Tab 拦截并转发 
     for (const fn of keyListeners) fn(dialogCmdDot);
     assert.equal(signals.filter(s => s.type === 'shortcut' && s.payload?.key === 'toggle-overlays').length, 2);
 
-    assert.equal(signals.length, 7);
+    assert.equal(signals.length, 8);
   } finally {
     globalThis.window = savedWindow;
     globalThis.document = savedDoc;
@@ -412,9 +436,15 @@ test('[代理] bridge-messaging：收敛 MutationObserver 过滤无效 character
     observe(target, opts) { this.observed.push({ target, opts }); }
     disconnect() {}
   };
-  globalThis.requestAnimationFrame = () => 1;
+  const rafQueue = [];
+  globalThis.requestAnimationFrame = fn => { rafQueue.push(fn); return rafQueue.length; };
+  const flushRaf = () => {
+    const batch = rafQueue.splice(0, rafQueue.length);
+    for (const fn of batch) fn();
+  };
 
   try {
+    let nestedScans = 0;
     const ctx = {
       canvasOrigin: 'http://canvas.local',
       sandboxed: false,
@@ -438,6 +468,16 @@ test('[代理] bridge-messaging：收敛 MutationObserver 过滤无效 character
       rewriteDomCssNode: () => { rewriteCalls += 1; },
       notifySnapshotMutations: () => { notifyCalls += 1; },
     };
+    const { createNestedModule } = await import('../src/bridge/nested.js');
+    const nestedMod = createNestedModule(
+      { bridgeURL: null, sandboxed: false, rewriteEnabled: true, cleanURL: () => '/home' },
+      ctx,
+      { scheduleAnchors: () => {} },
+    );
+    globalThis.document.querySelectorAll = sel => {
+      if (sel === 'iframe') { nestedScans += 1; return []; }
+      return [];
+    };
     createMessagingModule(ctx, ctx, {
       container: {
         flushNativeCalls: ctx.flushNativeCalls,
@@ -449,30 +489,35 @@ test('[代理] bridge-messaging：收敛 MutationObserver 过滤无效 character
         hasStyleEntries: ctx.hasStyleEntries,
       },
       snapshot: { notifySnapshotMutations: ctx.notifySnapshotMutations },
-      nested: { startNested: ctx.startNested, nestedFrames: ctx.nestedFrames },
+      nested: nestedMod,
       anchors: { refreshLinkAnchors: ctx.refreshLinkAnchors },
       selection: { mountSurface: ctx.mountSurface, renderOverlay: ctx.renderOverlay },
       navigation: { publishNavigationState: ctx.publishNavigationState },
     });
-    assert.equal(observers.length, 1);
-    const { opts } = observers[0].observed[0];
-    assert.equal(opts.characterData, false);
-    assert.ok(Array.isArray(opts.attributeFilter) && opts.attributeFilter.includes('style'));
-    assert.ok(!opts.attributeFilter.includes('aria-label'));
+    assert.equal(observers.length, 0, 'INIT 前不提前挂载根观察器');
 
     await listeners.get('message')({
       source: parentWin,
       origin: 'http://canvas.local',
       data: { channel: 'miyoo-bridge/1', type: 'init', frameId: 'f-mo', token: 'tok-mo' },
     });
+    flushRaf();
+    assert.equal(observers.length, 1, '三套观察器合一后仅挂载 1 个共享根观察器');
+    const { opts } = observers[0].observed[0];
+    assert.equal(opts.characterData, false);
+    assert.ok(Array.isArray(opts.attributeFilter) && opts.attributeFilter.includes('style'));
+    assert.ok(!opts.attributeFilter.includes('aria-label'));
+
     statusSamples = 0;
     rewriteCalls = 0;
     notifyCalls = 0;
+    nestedScans = 0;
 
     const overlayEl = { nodeType: 1, closest: () => ({}) };
     const textParent = { nodeType: 1, localName: 'span', closest: () => null };
     const styleParent = { nodeType: 1, localName: 'style', closest: () => null };
-    const normalEl = { nodeType: 1, localName: 'div', closest: () => null };
+    const normalEl = { nodeType: 1, localName: 'div', closest: () => null, querySelector: () => null };
+    const iframeEl = { nodeType: 1, tagName: 'IFRAME', localName: 'iframe', closest: () => null };
 
     // 浮层自身变更 + 非 style 文本变更均不触发 updatePage 与 rewriteDomCssNode
     observers[0].cb([
@@ -480,17 +525,33 @@ test('[代理] bridge-messaging：收敛 MutationObserver 过滤无效 character
       { type: 'characterData', target: { parentElement: textParent } },
       { type: 'attributes', attributeName: 'data-random', target: normalEl },
     ]);
+    await Promise.resolve();
+    flushRaf();
     assert.equal(statusSamples, 0);
     assert.equal(rewriteCalls, 0);
     assert.equal(notifyCalls, 1);
 
-    // style 属性变更触发改写与 updatePage
-    observers[0].cb([{ type: 'attributes', attributeName: 'style', target: normalEl }]);
-    assert.equal(rewriteCalls, 1);
-    assert.equal(statusSamples, 1);
+    // 普通 DIV 增删不触发 scanNested，同帧多次 style 变更在微任务与单帧 rAF 内合并执行
+    observers[0].cb([
+      { type: 'childList', target: normalEl, addedNodes: [normalEl], removedNodes: [] },
+      { type: 'attributes', attributeName: 'style', target: normalEl },
+      { type: 'attributes', attributeName: 'style', target: normalEl },
+    ]);
+    await Promise.resolve();
+    assert.equal(rewriteCalls, 1, '同节点多次 style 变更在单个微任务中去重批处理');
+    assert.equal(nestedScans, 0, '非 iframe 节点增删不得触发 scanNested');
+    assert.equal(statusSamples, 0, 'updatePage 置脏位等待单帧 rAF 合并');
+    flushRaf();
+    assert.equal(statusSamples, 1, '单帧 rAF 合并执行 1 次状态刷新');
 
-    // <style> 标签内文本变更触发改写与 updatePage
-    observers[0].cb([{ type: 'characterData', target: { parentElement: styleParent } }]);
+    // 新增 IFRAME 节点才触发 scanNested，<style> 标签内文本变更正常改写
+    observers[0].cb([
+      { type: 'childList', target: normalEl, addedNodes: [iframeEl], removedNodes: [] },
+      { type: 'characterData', target: { parentElement: styleParent } },
+    ]);
+    await Promise.resolve();
+    flushRaf();
+    assert.equal(nestedScans, 1);
     assert.equal(rewriteCalls, 2);
     assert.equal(statusSamples, 2);
   } finally {
@@ -500,4 +561,171 @@ test('[代理] bridge-messaging：收敛 MutationObserver 过滤无效 character
     globalThis.MutationObserver = savedMO;
     globalThis.requestAnimationFrame = savedRaf;
   }
+});
+
+test('[代理] nested + messaging：子 iframe 早于父页 INIT 发来的 HELLO 暂存待绑，bfcache pageshow 重发 HELLO 强制重新下发 INIT 且透传扩展安全区字段', async () => {
+  const { createNestedModule } = await import('../src/bridge/nested.js');
+  const savedWindow = globalThis.window;
+  const savedDoc = globalThis.document;
+  const savedLoc = globalThis.location;
+  const savedRaf = globalThis.requestAnimationFrame;
+
+  const parentPosted = [];
+  const childPosted = [];
+  const listeners = new Map();
+  const parentWin = { postMessage: msg => parentPosted.push(msg) };
+  const childWin = { origin: 'http://app.local', postMessage: msg => childPosted.push(msg) };
+  const childDoc = {
+    URL: 'http://app.local/sub',
+    head: { append() {} },
+    documentElement: { hasAttribute: () => false },
+    querySelector: () => null,
+  };
+  const childFrame = {
+    isConnected: true,
+    hasAttribute: () => true,
+    contentWindow: childWin,
+    contentDocument: childDoc,
+    addEventListener() {},
+    removeEventListener() {},
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 300, height: 400 }),
+    offsetWidth: 300,
+    offsetHeight: 400,
+    clientLeft: 0,
+    clientTop: 0,
+  };
+
+  globalThis.window = {
+    parent: parentWin,
+    top: parentWin,
+    origin: 'http://app.local',
+    innerWidth: 390,
+    innerHeight: 844,
+    scrollX: 0,
+    scrollY: 0,
+    addEventListener: (type, fn) => listeners.set(type, fn),
+  };
+  globalThis.document = {
+    title: 'Nested Early Hello',
+    readyState: 'complete',
+    documentElement: { scrollWidth: 390, scrollHeight: 844 },
+    querySelectorAll: sel => (sel === 'iframe' ? [childFrame] : []),
+    addEventListener: () => {},
+  };
+  globalThis.location = { href: 'http://app.local/home', pathname: '/home', search: '', hash: '' };
+  globalThis.requestAnimationFrame = fn => { fn(); return 1; };
+
+  try {
+    const state = {
+      canvasOrigin: 'http://canvas.local',
+      isPc: false,
+      currentSafeArea: { top: 59, right: 0, bottom: 34, left: 0 },
+      safeAreaMode: 'cover',
+      safeAreaAdaptCss: '.hdr{padding-top:var(--miyoo-safe-top)!important}',
+      clientType: 'ios',
+      version: '9.8.0',
+      themeParam: 'app_theme',
+      boardTheme: 'dark',
+      canvasMetrics: { x: 0, y: 0, sx: 1, sy: 1, dpr: 2 },
+      notes: [],
+    };
+    const env = {
+      bridgeURL: null,
+      sandboxed: false,
+      rewriteEnabled: true,
+      cleanURL: () => '/home',
+      later: () => 0,
+      unlater: () => {},
+    };
+    const nestedMod = createNestedModule(env, state, {
+      signal: () => {},
+      find: () => childFrame,
+      selectorOf: () => '#sub',
+      scheduleAnchors: () => {},
+    });
+    createMessagingModule(env, state, {
+      nested: nestedMod,
+      container: {},
+      styles: { hasStyleEntries: () => false },
+      selection: { mountSurface: () => {} },
+      navigation: { publishNavigationState: () => {} },
+    });
+
+    const onMessage = listeners.get('message');
+    // 1. 子 iframe 早于父页 INIT 发来 HELLO -> 暂存不丢
+    await onMessage({
+      source: childWin,
+      origin: 'http://app.local',
+      data: { channel: 'miyoo-bridge/1', type: 'hello', sandboxed: false },
+    });
+    assert.equal(childPosted.length, 0);
+
+    // 2. 父页收到 INIT -> 立即补发子 iframe INIT 且完整透传 safeAreaAdaptCss / clientType / version / themeParam
+    await onMessage({
+      source: parentWin,
+      origin: 'http://canvas.local',
+      data: { channel: 'miyoo-bridge/1', type: 'init', frameId: 'p1', token: 'ptok' },
+    });
+    assert.equal(childPosted.length, 1);
+    assert.equal(childPosted[0].type, 'init');
+    const firstToken = childPosted[0].token;
+    assert.equal(childPosted[0].initialSafeArea.safeAreaAdaptCss, '.hdr{padding-top:var(--miyoo-safe-top)!important}');
+    assert.equal(childPosted[0].initialSafeArea.clientType, 'ios');
+    assert.equal(childPosted[0].initialSafeArea.version, '9.8.0');
+    assert.equal(childPosted[0].initialSafeArea.themeParam, 'app_theme');
+
+    // 3. 已连接子 iframe 触发 bfcache pageshow 重发 HELLO -> 强制重新签发新 token 下发 INIT，不被 record.connected 卡死
+    await onMessage({
+      source: childWin,
+      origin: 'http://app.local',
+      data: { channel: 'miyoo-bridge/1', type: 'hello', sandboxed: false },
+    });
+    assert.equal(childPosted.length, 2);
+    assert.equal(childPosted[1].type, 'init');
+    assert.notEqual(childPosted[1].token, firstToken);
+  } finally {
+    globalThis.window = savedWindow;
+    globalThis.document = savedDoc;
+    globalThis.location = savedLoc;
+    globalThis.requestAnimationFrame = savedRaf;
+  }
+});
+
+test('[鉴权] replay-write-guard：异步回放期间业务后装 SDK 包装 win.fetch 时，release 置直通保留后装 wrapper 不粗暴覆盖', async () => {
+  const { installReplayWriteGuard } = await import('../src/bridge/replay-write-guard.js');
+  const calls = [];
+  const sdkTraces = [];
+  const origFetch = async (url, init) => {
+    calls.push({ url, method: init?.method ?? 'GET' });
+    return { ok: true };
+  };
+  const fakeWin = {
+    location: { href: 'http://app.local/orders' },
+    fetch: origFetch,
+  };
+
+  const guard = installReplayWriteGuard(fakeWin);
+  assert.notEqual(fakeWin.fetch, origFetch);
+
+  // 模拟回放等待异步期间，业务 APM / 鉴权 SDK 后装包装了 window.fetch
+  const guardedRef = fakeWin.fetch;
+  const sdkWrapper = function sdkFetch(input, init) {
+    sdkTraces.push(String(input));
+    return guardedRef.apply(this, arguments);
+  };
+  fakeWin.fetch = sdkWrapper;
+
+  // 回放期内：写请求仍被守卫拦截，同时经过了后装 wrapper
+  await assert.rejects(() => fakeWin.fetch('/api/orders/create', { method: 'POST' }), /回放禁写护栏已拦截 POST/);
+  assert.deepEqual(sdkTraces, ['/api/orders/create']);
+  assert.equal(calls.length, 0);
+
+  // 释放守卫：检测到 win.fetch !== guardedFetch，保留 sdkWrapper 并置 state.active = false 直通
+  guard.release();
+  assert.equal(fakeWin.fetch, sdkWrapper, '不得覆盖回放期间后装的业务 fetch wrapper');
+
+  const res = await fakeWin.fetch('/api/orders/create', { method: 'POST' });
+  assert.equal(res.ok, true);
+  assert.deepEqual(sdkTraces, ['/api/orders/create', '/api/orders/create']);
+  assert.deepEqual(calls, [{ url: '/api/orders/create', method: 'POST' }]);
 });

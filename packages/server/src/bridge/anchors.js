@@ -32,8 +32,6 @@ export function createAnchorsModule(env, state, deps = {}) {
   let anchorFrame = 0, anchorSignature = '';
   /** @type {ResizeObserver | null} */
   let anchorResizeObserver = null;
-  /** @type {MutationObserver | null} */
-  let anchorMutationObserver = null;
   /** @type {any} */
   let anchorMutationTimer = 0;
   /** @type {any} */
@@ -81,7 +79,7 @@ export function createAnchorsModule(env, state, deps = {}) {
       try { cssHits = [...document.querySelectorAll(l.css)]; } catch { cssHits = []; }
     }
     if (!cssHits.length && l.css && typeof document?.querySelector === 'function') {
-      try { const single = document.querySelector(l.css); if (single) cssHits = [single]; } catch { /* 非法选择器降级跳过。 */ }
+      try { const single = document.querySelector(l.css); if (single) cssHits = [single]; } catch { /* 非法选择器降级跳过 */ }
     }
     const tagPool = l.tag ? cssHits.filter(x => !x?.tagName || x.tagName === l.tag) : cssHits;
     const visCss = tagPool.filter(visible);
@@ -137,7 +135,6 @@ export function createAnchorsModule(env, state, deps = {}) {
       if (overflowX || overflowY) {
         if (visitor(p, overflowX, overflowY) === false) return false;
       }
-      // Top-layer <dialog open> 不受外层 DOM 祖先裁剪
       if (p.tagName === 'DIALOG' && /** @type {HTMLDialogElement} */ (p).open) break;
     }
     return true;
@@ -197,7 +194,6 @@ export function createAnchorsModule(env, state, deps = {}) {
     const winY = typeof window.scrollY === 'number' ? window.scrollY : 0;
     return { window: { x: winX, y: winY }, containers: out };
   }
-  // Track cross-page navigation & UI disclosure actions (modal/drawer/tab/accordion/popover) without clearing trail on route change.
   const overlaySelector = '[role="dialog"],[aria-modal="true"],dialog[open],[popover]:popover-open,[class*="modal"],[class*="Modal"],[class*="drawer"],[class*="Drawer"],[class*="popup"],[class*="Popup"],[class*="sheet"],[class*="Sheet"]';
   const overlays = () => [...document.querySelectorAll(overlaySelector)].filter(visible);
   state.trail = [];
@@ -246,29 +242,11 @@ export function createAnchorsModule(env, state, deps = {}) {
           ts: Date.now(),
         });
       } else if (roleAttr === 'tab' || el.hasAttribute?.('aria-selected')) {
-        pushTrailStep?.({
-          kind: 'tab',
-          route: sanitizeAnchorRoute(currentRoute),
-          target,
-          replayable: true,
-          ts: Date.now(),
-        });
+        pushTrailStep?.({ kind: 'tab', route: sanitizeAnchorRoute(currentRoute), target, replayable: true, ts: Date.now() });
       } else if (isSummary || (wasExpanded !== null && el.getAttribute?.('aria-expanded') !== wasExpanded)) {
-        pushTrailStep?.({
-          kind: 'accordion',
-          route: sanitizeAnchorRoute(currentRoute),
-          target,
-          replayable: true,
-          ts: Date.now(),
-        });
+        pushTrailStep?.({ kind: 'accordion', route: sanitizeAnchorRoute(currentRoute), target, replayable: true, ts: Date.now() });
       } else if (hasPopup) {
-        pushTrailStep?.({
-          kind: 'popover',
-          route: sanitizeAnchorRoute(currentRoute),
-          target,
-          replayable: true,
-          ts: Date.now(),
-        });
+        pushTrailStep?.({ kind: 'popover', route: sanitizeAnchorRoute(currentRoute), target, replayable: true, ts: Date.now() });
       }
     }, 180);
   }, true);
@@ -367,7 +345,6 @@ export function createAnchorsModule(env, state, deps = {}) {
   function attachAnchorDirtyObservers() {
     if (!state.notes.length) {
       anchorResizeObserver?.disconnect();
-      anchorMutationObserver?.disconnect();
       if (anchorMutationTimer) { clearTimeout(anchorMutationTimer); anchorMutationTimer = 0; }
       if (anchorSettleTimer) { clearTimeout(anchorSettleTimer); anchorSettleTimer = 0; }
       return;
@@ -390,34 +367,49 @@ export function createAnchorsModule(env, state, deps = {}) {
       if (document.documentElement) anchorResizeObserver.observe(document.documentElement);
       if (document.body) anchorResizeObserver.observe(document.body);
     }
-    if (typeof MutationObserver !== 'undefined' && document.documentElement) {
-      anchorMutationObserver ??= new MutationObserver(mutations => {
-        if (!state.notes.length) return;
-        if (!anchorMutationTimer) {
-          anchorMutationTimer = setTimeout(() => {
-            anchorMutationTimer = 0;
-            if (state.notes.length) scheduleAnchors();
-          }, 120);
+  }
+
+  const linkAnchors = createLinkAnchorsController(
+    { miyooOverlaySelector, sandboxed, cleanURL },
+    state,
+    { signal, find, forEachClippingAncestor, getNestedFrames, nestedDocument, nestedPost },
+  );
+
+  /** @param {MutationRecord[]} mutations */
+  function notifyAnchorMutations(mutations) {
+    if (!Array.isArray(mutations) || !mutations.length) return;
+    let hasBusinessMutation = false;
+    let hasLinkStructureChange = false;
+    let hasOverlayToggle = false;
+    for (const m of mutations) {
+      const targetEl = /** @type {any} */ (/** @type {any} */ (m.target)?.nodeType === 1 ? m.target : m.target?.parentElement);
+      if (miyooOverlaySelector && targetEl?.closest?.(miyooOverlaySelector)) continue;
+      hasBusinessMutation = true;
+      if (m.type === 'childList' || m.type === 'characterData') {
+        hasLinkStructureChange = true;
+      } else if (m.type === 'attributes') {
+        if (m.attributeName === 'hidden' || m.attributeName === 'open' || m.attributeName === 'aria-hidden' || m.attributeName === 'class') {
+          hasLinkStructureChange = true;
         }
-        const hasOverlayToggle = Array.isArray(mutations) && mutations.some(m => (
-          m.attributeName === 'open' || /** @type {any} */ (m.target)?.tagName === 'DIALOG'
-        ));
-        if (hasOverlayToggle) {
-          if (anchorSettleTimer) clearTimeout(anchorSettleTimer);
-          anchorSettleTimer = setTimeout(() => {
-            anchorSettleTimer = 0;
-            if (state.notes.length) scheduleAnchors();
-          }, 340);
+        if (m.attributeName === 'open' || m.attributeName === 'aria-hidden' || /** @type {any} */ (m.target)?.tagName === 'DIALOG') {
+          hasOverlayToggle = true;
         }
-      });
-      anchorMutationObserver.disconnect();
-      anchorMutationObserver.observe(document.documentElement, {
-        childList: true,
-        subtree: true,
-        characterData: true,
-        attributes: true,
-        attributeFilter: ['style', 'class', 'hidden', 'open', 'aria-hidden', 'aria-expanded', 'aria-selected'],
-      });
+      }
+    }
+    if (hasLinkStructureChange) linkAnchors.invalidateLinkTextCache();
+    if (!hasBusinessMutation || !state.notes.length) return;
+    if (!anchorMutationTimer) {
+      anchorMutationTimer = setTimeout(() => {
+        anchorMutationTimer = 0;
+        if (state.notes.length) scheduleAnchors();
+      }, 120);
+    }
+    if (hasOverlayToggle) {
+      if (anchorSettleTimer) clearTimeout(anchorSettleTimer);
+      anchorSettleTimer = setTimeout(() => {
+        anchorSettleTimer = 0;
+        if (state.notes.length) scheduleAnchors();
+      }, 340);
     }
   }
 
@@ -429,57 +421,58 @@ export function createAnchorsModule(env, state, deps = {}) {
     scheduleAnchors(true);
   }
 
+  function flushAnchors(force = false) {
+    if (force) anchorSignature = '';
+    if (anchorFrame) {
+      if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(anchorFrame);
+      anchorFrame = 0;
+    }
+    if (!state.binding || (!state.notes.length && !anchorSignature)) return;
+    const rawRoute = cleanURL();
+    const route = normalizeAnchorRouteKey(rawRoute);
+    /** @type {Record<string, unknown>} */
+    const points = Object.create(null);
+    for (const { id, anchor } of state.notes) {
+      const anchorRoute = normalizeAnchorRouteKey(anchor?.topology?.route ?? anchor?.route ?? '');
+      if (anchorRoute && anchorRoute !== route) continue;
+      const frames = anchor?.topology?.frames?.length ? anchor.topology.frames : (anchor?.frames ?? []);
+      if (frames.length) {
+        const record = getNestedFrames().get(find(frames[0].selector));
+        const local = record?.points?.[id];
+        if (local === null || (record && !visible(record.frame))) points[id] = null;
+        else if (local) {
+          const screen = nestedPoint(record, local);
+          const hit = screen ? document.elementFromPoint(screen.x, screen.y) : null;
+          points[id] = hit === record.frame ? screen : null;
+        }
+        continue;
+      }
+      const legacyTarget = anchor?.target ?? (anchor?.element ? { css: anchor.element.selector, tag: anchor.element.tag, text: anchor.element.text } : null);
+      const el = resolve(legacyTarget) ?? resolveByFingerprint?.(anchor, { allowHidden: false }) ?? null;
+      if (!el) {
+        const hasDeepDisclosure = Boolean(anchor?.overlay || anchor?.trail?.some((/** @type {any} */ step) => step?.replayable === true));
+        if (hasDeepDisclosure) points[id] = null;
+        continue;
+      }
+      const ptAnchor = anchor?.element?.point ?? anchor;
+      const visiblePoint = point(el, ptAnchor);
+      points[id] = visiblePoint ? { x: visiblePoint.x, y: visiblePoint.y, width: innerWidth, height: innerHeight } : null;
+    }
+    const signature = `${route}::${JSON.stringify(points)}`;
+    if (signature !== anchorSignature) {
+      anchorSignature = signature;
+      signal(BRIDGE_PAGE_TYPES.ANCHOR_POINTS, { points, route: rawRoute });
+    }
+  }
+
   function scheduleAnchors(force = false) {
     if (force) anchorSignature = '';
     if (!state.binding || anchorFrame || (!state.notes.length && !anchorSignature)) return;
     anchorFrame = requestAnimationFrame(() => {
       anchorFrame = 0;
-      if (!state.binding) return;
-      const rawRoute = cleanURL();
-      const route = normalizeAnchorRouteKey(rawRoute);
-      /** @type {Record<string, unknown>} */
-      const points = Object.create(null);
-      for (const { id, anchor } of state.notes) {
-        const anchorRoute = normalizeAnchorRouteKey(anchor?.topology?.route ?? anchor?.route ?? '');
-        if (anchorRoute && anchorRoute !== route) continue;
-        const frames = anchor?.topology?.frames?.length ? anchor.topology.frames : (anchor?.frames ?? []);
-        if (frames.length) {
-          const record = getNestedFrames().get(find(frames[0].selector));
-          const local = record?.points?.[id];
-          if (local === null || (record && !visible(record.frame))) points[id] = null;
-          else if (local) {
-            const screen = nestedPoint(record, local);
-            const hit = screen ? document.elementFromPoint(screen.x, screen.y) : null;
-            points[id] = hit === record.frame ? screen : null;
-          }
-          continue;
-        }
-        const legacyTarget = anchor?.target ?? (anchor?.element ? { css: anchor.element.selector, tag: anchor.element.tag, text: anchor.element.text } : null);
-        const el = resolve(legacyTarget) ?? resolveByFingerprint?.(anchor, { allowHidden: false }) ?? null;
-        if (!el) {
-          // 仅明确属于未打开弹窗/深层步骤的元素上报 null（聚合到左上角待下钻）；普通当前页元素未命中时保留静态回退落点，避免抢占跨页下钻入口
-          const hasDeepDisclosure = Boolean(anchor?.overlay || anchor?.trail?.some((/** @type {any} */ step) => step?.replayable === true));
-          if (hasDeepDisclosure) points[id] = null;
-          continue;
-        }
-        const ptAnchor = anchor?.element?.point ?? anchor;
-        const visiblePoint = point(el, ptAnchor);
-        points[id] = visiblePoint ? { x: visiblePoint.x, y: visiblePoint.y, width: innerWidth, height: innerHeight } : null;
-      }
-      const signature = `${route}::${JSON.stringify(points)}`;
-      if (signature !== anchorSignature) {
-        anchorSignature = signature;
-        signal(BRIDGE_PAGE_TYPES.ANCHOR_POINTS, { points, route: rawRoute });
-      }
-      // 事件驱动脏调度：绝不再自递归 requestAnimationFrame，页面静止时 CPU 占用 0%
+      flushAnchors();
     });
   }
-
-  const linkAnchors = createLinkAnchorsController(
-    { miyooOverlaySelector, sandboxed, cleanURL },
-    state,
-    { signal, find, forEachClippingAncestor, getNestedFrames, nestedDocument, nestedPost },
-  );
 
   return {
     visible,
@@ -490,6 +483,8 @@ export function createAnchorsModule(env, state, deps = {}) {
     focus,
     syncAnchors,
     scheduleAnchors,
+    flushAnchors,
+    notifyAnchorMutations,
     ...linkAnchors,
   };
 }

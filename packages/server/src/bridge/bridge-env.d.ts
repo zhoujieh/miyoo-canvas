@@ -76,6 +76,8 @@ export interface BridgeState {
   currentSafeArea: BridgeSafeArea;
   safeAreaMode: 'inset' | 'cover' | undefined;
   safeAreaAdaptCss: string;
+  clientType?: string;
+  version?: string;
   isPc: boolean;
   boardTheme: 'light' | 'dark';
   containerBound: boolean;

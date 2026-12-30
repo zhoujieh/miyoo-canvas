@@ -349,3 +349,155 @@ test('[业务] anchors：translate/rotate/scale 与 will-change: backdrop-filter
     assert.equal(linkMsg?.anchors?.[`l-${item.id}`]?.status, 'offscreen', item.id);
   }
 });
+
+test('[业务] link-anchors + status-sampler：按文案查找复用连通节点缓存避免每帧 querySelectorAll，连续滚动延后至滚动停顿采样', async () => {
+  const { createLinkAnchorsController } = await import('../src/bridge/link-anchors.js');
+  const { createStatusSampler } = await import('../src/bridge/status-sampler.js');
+  const savedWindow = globalThis.window;
+  const savedDoc = globalThis.document;
+  const savedLoc = globalThis.location;
+  const savedRaf = globalThis.requestAnimationFrame;
+  const savedCancelRaf = globalThis.cancelAnimationFrame;
+  const savedSetTimeout = globalThis.setTimeout;
+  const savedClearTimeout = globalThis.clearTimeout;
+  const savedElement = globalThis.Element;
+  const savedGetComputedStyle = globalThis.getComputedStyle;
+
+  let qsaStarCalls = 0;
+  let getImageDataCalls = 0;
+  let btnTop = 200;
+  const rafMap = new Map();
+  let nextRafId = 0;
+  const timerMap = new Map();
+  let nextTimerId = 0;
+
+  class FakeEl {}
+  globalThis.Element = FakeEl;
+  const btn = Object.assign(new FakeEl(), {
+    nodeType: 1,
+    tagName: 'BUTTON',
+    localName: 'button',
+    isConnected: true,
+    parentElement: null,
+    textContent: '立即下单',
+    hasAttribute: () => false,
+    getAttribute: () => null,
+    closest: () => null,
+    contains: other => other === btn,
+    matches: sel => sel.includes('button'),
+    getBoundingClientRect: () => ({ left: 20, top: btnTop, right: 180, bottom: btnTop + 44, width: 160, height: 44 }),
+  });
+  const topHeader = Object.assign(new FakeEl(), {
+    nodeType: 1,
+    tagName: 'DIV',
+    localName: 'div',
+    parentElement: null,
+    closest: () => null,
+    getAttribute: () => null,
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 390, bottom: 60, width: 390, height: 60 }),
+  });
+
+  globalThis.innerWidth = 390;
+  globalThis.innerHeight = 844;
+  globalThis.getComputedStyle = () => ({
+    display: 'block', visibility: 'visible', opacity: '1', backgroundImage: 'none', backgroundColor: 'rgb(15, 23, 42)',
+    getPropertyValue: () => '',
+  });
+  globalThis.window = { innerWidth: 390, innerHeight: 844, addEventListener() {} };
+  globalThis.document = {
+    hidden: false,
+    documentElement: {},
+    body: {},
+    addEventListener() {},
+    querySelectorAll: sel => {
+      if (sel === '*') { qsaStarCalls += 1; return [btn]; }
+      return [];
+    },
+    elementsFromPoint: () => [topHeader],
+    createElement: tag => (tag === 'canvas' ? {
+      width: 1,
+      height: 1,
+      getContext: () => ({
+        fillStyle: '#000',
+        clearRect() {},
+        fillRect() {},
+        getImageData: () => { getImageDataCalls += 1; return { data: [15, 23, 42, 255] }; },
+      }),
+    } : {}),
+  };
+  globalThis.location = { pathname: '/shop', href: 'http://app.local/shop' };
+  globalThis.requestAnimationFrame = fn => { const id = ++nextRafId; rafMap.set(id, fn); return id; };
+  globalThis.cancelAnimationFrame = id => { rafMap.delete(id); };
+  globalThis.setTimeout = (fn, ms) => { const id = ++nextTimerId; timerMap.set(id, { fn, ms }); return id; };
+  globalThis.clearTimeout = id => { timerMap.delete(id); };
+
+  const flushRaf = () => {
+    for (const [id, fn] of [...rafMap.entries()]) { rafMap.delete(id); fn(); }
+  };
+
+  try {
+    const linkSignals = [];
+    const linkCtrl = createLinkAnchorsController(
+      { miyooOverlaySelector: '[data-miyoo-overlay]', sandboxed: false, cleanURL: () => '/shop' },
+      { binding: { frameId: 'f1', token: 't1' } },
+      {
+        signal: (type, detail) => linkSignals.push({ type, detail }),
+        find: () => null,
+        forEachClippingAncestor: () => true,
+        getNestedFrames: () => new Map(),
+        nestedDocument: () => null,
+        nestedPost: () => {},
+      },
+    );
+    linkCtrl.syncLinkAnchors({ anchors: [{ id: 'e-buy', anchor: { text: '立即下单', route: '/shop' } }] });
+    flushRaf();
+    assert.equal(qsaStarCalls, 1);
+
+    // 连续滚动 + hover 查找：复用连通节点缓存，零额外 querySelectorAll('*')
+    for (let i = 0; i < 6; i += 1) {
+      btnTop -= 15;
+      linkCtrl.flushLinkAnchors();
+      assert.equal(linkCtrl.findMatchingLinkAnchor(btn)?.id, 'e-buy');
+    }
+    assert.equal(qsaStarCalls, 1, '节点仍连通且 DOM 结构未变时应命中文本缓存，不每帧重扫全树');
+
+    // 状态栏采样：连续滚动期间延后采样，滚动停顿后才执行 getImageData
+    let clock = 500;
+    const statusSignals = [];
+    const sampler = createStatusSampler({
+      binding: { frameId: 'f1', token: 't1' },
+      boardTheme: 'light',
+      currentSafeArea: { top: 47, right: 0, bottom: 34, left: 0 },
+      isPc: false,
+      miyooOverlaySelector: '[data-miyoo-overlay]',
+      signal: (type, detail) => statusSignals.push({ type, detail }),
+    }, { scanQuoted: (_s, i) => i + 1, now: () => clock });
+
+    for (let i = 0; i < 5; i += 1) {
+      clock += 16;
+      sampler.notifyScrollActivity();
+      sampler.scheduleStatusSample();
+      flushRaf();
+    }
+    assert.equal(getImageDataCalls, 0, '连续滚动期间不得执行 getImageData 采样');
+    assert.equal(timerMap.size, 1, '仅保留最后一次滚动停顿定时器');
+
+    // 滚动停顿到期：单次完成采样上报
+    const [, idleEntry] = [...timerMap.entries()][0];
+    timerMap.clear();
+    idleEntry.fn();
+    flushRaf();
+    assert.ok(getImageDataCalls > 0);
+    assert.equal(statusSignals.length, 1);
+  } finally {
+    globalThis.window = savedWindow;
+    globalThis.document = savedDoc;
+    globalThis.location = savedLoc;
+    globalThis.requestAnimationFrame = savedRaf;
+    globalThis.cancelAnimationFrame = savedCancelRaf;
+    globalThis.setTimeout = savedSetTimeout;
+    globalThis.clearTimeout = savedClearTimeout;
+    globalThis.Element = savedElement;
+    globalThis.getComputedStyle = savedGetComputedStyle;
+  }
+});

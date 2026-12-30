@@ -7,6 +7,102 @@ import {
 } from '@miyoo/schema/bridge-messages';
 import { safeRandomUUID } from '@miyoo/schema/uuid';
 
+/** @param {any} node */
+function isIframeNode(node) {
+  return Boolean(node && node.nodeType === 1 && (node.tagName === 'IFRAME' || node.localName === 'iframe'));
+}
+
+/** @param {any} node */
+function hasIframeInSubtree(node) {
+  return isIframeNode(node) || Boolean(node && node.nodeType === 1 && typeof node.querySelector === 'function' && node.querySelector('iframe'));
+}
+
+/**
+ * @param {MutationRecord[]} mutations
+ * @param {Map<Element, any>} nestedFrames
+ */
+function hasNestedFrameMutation(mutations, nestedFrames) {
+  for (const m of mutations) {
+    if (m.type !== 'childList') continue;
+    for (const added of m.addedNodes ?? []) {
+      if (hasIframeInSubtree(added)) return true;
+    }
+    if (m.removedNodes?.length) {
+      for (const removed of m.removedNodes) {
+        if (isIframeNode(removed)) return true;
+        if (nestedFrames.size > 0 && hasIframeInSubtree(removed)) return true;
+      }
+      if (nestedFrames.size > 0) {
+        for (const frame of nestedFrames.keys()) {
+          if (!frame.isConnected) return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+/** @param {any} record @param {import('./bridge-env.d.ts').BridgeCanvasMetrics} canvasMetrics */
+function computeNestedMetrics(record, canvasMetrics) {
+  const rect = record.frame.getBoundingClientRect(), sx = rect.width / record.frame.offsetWidth, sy = rect.height / record.frame.offsetHeight;
+  return {
+    x: canvasMetrics.x + (rect.left + record.frame.clientLeft * sx) * canvasMetrics.sx,
+    y: canvasMetrics.y + (rect.top + record.frame.clientTop * sy) * canvasMetrics.sy,
+    sx: canvasMetrics.sx * sx,
+    sy: canvasMetrics.sy * sy,
+    dpr: canvasMetrics.dpr,
+    clip: canvasMetrics.clip,
+  };
+}
+
+/** @param {any} record @param {{ x: number, y: number } | null | undefined} point */
+function computeNestedPoint(record, point) {
+  if (!point) return null;
+  const rect = record.frame.getBoundingClientRect(), scaleX = rect.width / record.frame.offsetWidth, scaleY = rect.height / record.frame.offsetHeight;
+  return {
+    x: rect.left + (record.frame.clientLeft + point.x) * scaleX,
+    y: rect.top + (record.frame.clientTop + point.y) * scaleY,
+    width: innerWidth,
+    height: innerHeight,
+  };
+}
+
+/** @param {any} record @param {any[]} notes @param {{ selectorOf: (el: Element) => string, find?: (sel: string) => Element | null }} helpers */
+function filterNestedNotes(record, notes, { selectorOf, find }) {
+  const css = selectorOf(record.frame);
+  return notes.flatMap(note => {
+    const frames = note?.anchor?.topology?.frames?.length ? note.anchor.topology.frames : (note?.anchor?.frames ?? []);
+    const first = frames[0];
+    if (!first || (first.selector !== css && find?.(first.selector) !== record.frame)) return [];
+    const restFrames = frames.slice(1);
+    return [{
+      ...note,
+      anchor: {
+        ...note.anchor,
+        route: first.route,
+        frames: restFrames,
+        ...(note.anchor?.topology ? { topology: { ...note.anchor.topology, route: first.route, frames: restFrames } } : {}),
+      },
+    }];
+  });
+}
+
+/** @param {import('./bridge-env.d.ts').BridgeState} state */
+function formatNestedSafeAreaUpdate(state) {
+  const safeArea = state.currentSafeArea ?? { top: 0, right: 0, bottom: 0, left: 0 };
+  return {
+    safeArea: { ...safeArea },
+    deviceSafeArea: { ...safeArea },
+    isPc: Boolean(state.isPc),
+    theme: state.boardTheme === 'dark' ? 'dark' : 'light',
+    ...(state.safeAreaMode === 'inset' || state.safeAreaMode === 'cover' ? { safeAreaMode: state.safeAreaMode } : {}),
+    ...(typeof state.safeAreaAdaptCss === 'string' ? { safeAreaAdaptCss: state.safeAreaAdaptCss } : {}),
+    ...(typeof state.clientType === 'string' && state.clientType ? { clientType: state.clientType } : {}),
+    ...(typeof state.version === 'string' && state.version ? { version: state.version } : {}),
+    ...(typeof state.themeParam === 'string' ? { themeParam: state.themeParam } : {}),
+  };
+}
+
 /**
  * @param {Pick<import('./bridge-env.d.ts').BridgeEnv, 'bridgeURL' | 'sandboxed' | 'rewriteEnabled' | 'cleanURL'>} env
  * @param {import('./bridge-env.d.ts').BridgeState} state
@@ -26,28 +122,14 @@ export function createNestedModule(env, state, deps = {}) {
   } = deps;
   /** @type {Map<Element, any>} */
   const nestedFrames = new Map();
-  /** @type {MutationObserver | undefined} */
-  let nestedObserver;
+  /** @type {Set<any>} */
+  const pendingEarlyHellos = new Set();
+  let nestedStarted = false;
 
   /** @param {any} record */
-  function nestedMetrics(record) {
-    const rect = record.frame.getBoundingClientRect(), sx = rect.width / record.frame.offsetWidth, sy = rect.height / record.frame.offsetHeight;
-    return {
-      x: state.canvasMetrics.x + (rect.left + record.frame.clientLeft * sx) * state.canvasMetrics.sx,
-      y: state.canvasMetrics.y + (rect.top + record.frame.clientTop * sy) * state.canvasMetrics.sy,
-      sx: state.canvasMetrics.sx * sx,
-      sy: state.canvasMetrics.sy * sy,
-      dpr: state.canvasMetrics.dpr,
-      clip: state.canvasMetrics.clip,
-    };
-  }
+  const nestedMetrics = record => computeNestedMetrics(record, state.canvasMetrics);
 
-  /**
-   * @param {any} record
-   * @param {string} cmd
-   * @param {Record<string, unknown>} [payload]
-   * @param {string} [id]
-   */
+  /** @param {any} record @param {string} cmd @param {Record<string, unknown>} [payload] @param {string} [id] */
   function nestedPost(record, cmd, payload = {}, id = safeRandomUUID()) {
     if (!record.connected) return;
     try {
@@ -57,12 +139,7 @@ export function createNestedModule(env, state, deps = {}) {
     } catch { /* detached nested frame */ }
   }
 
-  /**
-   * @param {any} record
-   * @param {string} cmd
-   * @param {Record<string, unknown>} [payload]
-   * @returns {Promise<any>}
-   */
+  /** @param {any} record @param {string} cmd @param {Record<string, unknown>} [payload] @returns {Promise<any>} */
   function nestedRequest(record, cmd, payload) {
     if (!record.connected) throw new Error('组件页面尚未就绪');
     const id = safeRandomUUID();
@@ -76,20 +153,8 @@ export function createNestedModule(env, state, deps = {}) {
     });
   }
 
-  /**
-   * @param {any} record
-   * @param {{ x: number, y: number } | null | undefined} point
-   */
-  function nestedPoint(record, point) {
-    if (!point) return null;
-    const rect = record.frame.getBoundingClientRect(), scaleX = rect.width / record.frame.offsetWidth, scaleY = rect.height / record.frame.offsetHeight;
-    return {
-      x: rect.left + (record.frame.clientLeft + point.x) * scaleX,
-      y: rect.top + (record.frame.clientTop + point.y) * scaleY,
-      width: innerWidth,
-      height: innerHeight,
-    };
-  }
+  /** @param {any} record @param {{ x: number, y: number } | null | undefined} point */
+  const nestedPoint = (record, point) => computeNestedPoint(record, point);
 
   /** @param {boolean} active */
   function setCanvasZoomShortcuts(active) {
@@ -99,36 +164,7 @@ export function createNestedModule(env, state, deps = {}) {
   }
 
   /** @param {any} record */
-  function nestedNotes(record) {
-    const css = selectorOf(record.frame);
-    return state.notes.flatMap(note => {
-      const frames = note?.anchor?.topology?.frames?.length
-        ? note.anchor.topology.frames
-        : (note?.anchor?.frames ?? []);
-      const first = frames[0];
-      if (!first) return [];
-      const matchesFrame = first.selector === css || find?.(first.selector) === record.frame;
-      if (!matchesFrame) return [];
-      const restFrames = frames.slice(1);
-      return [{
-        ...note,
-        anchor: {
-          ...note.anchor,
-          route: first.route,
-          frames: restFrames,
-          ...(note.anchor?.topology
-            ? {
-                topology: {
-                  ...note.anchor.topology,
-                  route: first.route,
-                  frames: restFrames,
-                },
-              }
-            : {}),
-        },
-      }];
-    });
-  }
+  const nestedNotes = record => filterNestedNotes(record, state.notes, { selectorOf, find });
 
   /** @param {any} record */
   function syncNested(record) {
@@ -174,6 +210,27 @@ export function createNestedModule(env, state, deps = {}) {
     return doc;
   }
 
+  const buildNestedSafeAreaUpdate = () => formatNestedSafeAreaUpdate(state);
+
+  /**
+   * @param {any} record
+   * @param {{ force?: boolean }} [options]
+   */
+  function bindNested(record, { force = false } = {}) {
+    if (record.connected && !force) return;
+    if (record.connected) disconnectNested(record);
+    record.token = safeRandomUUID();
+    record.connected = true;
+    record.synced = false;
+    record.frame.contentWindow.postMessage({
+      channel: BRIDGE_CHANNEL,
+      type: BRIDGE_HOST_TYPES.INIT,
+      frameId: record.frameId,
+      token: record.token,
+      ...(state.currentSafeArea ? { initialSafeArea: buildNestedSafeAreaUpdate() } : {}),
+    }, window.origin);
+  }
+
   function scanNested() {
     for (const [frame, record] of nestedFrames) if (!frame.isConnected) {
       disconnectNested(record);
@@ -199,7 +256,9 @@ export function createNestedModule(env, state, deps = {}) {
             if (state.safeAreaMode === 'inset' || state.safeAreaMode === 'cover') {
               script.dataset.miyooSafeAreaMode = state.safeAreaMode;
             }
+            if (state.safeAreaAdaptCss) script.dataset.miyooSafeAreaAdapt = state.safeAreaAdaptCss;
           }
+          if (state.themeParam) script.dataset.miyooThemeParam = state.themeParam;
           if (!rewriteEnabled) script.dataset.miyooSafeAreaRewrite = 'false';
           script.src = bridgeURL;
           doc.head.append(script);
@@ -212,11 +271,38 @@ export function createNestedModule(env, state, deps = {}) {
     }
   }
 
+  function flushPendingEarlyHellos() {
+    if (!state.binding || sandboxed || !pendingEarlyHellos.size) return;
+    const sources = [...pendingEarlyHellos];
+    pendingEarlyHellos.clear();
+    for (const sourceWin of sources) {
+      let record = [...nestedFrames.values()].find(item => item.frame?.contentWindow === sourceWin);
+      if (!record) {
+        scanNested();
+        record = [...nestedFrames.values()].find(item => item.frame?.contentWindow === sourceWin);
+      }
+      if (record && nestedDocument(record) && !record.connected) {
+        bindNested(record);
+      }
+    }
+  }
+
   function startNested() {
-    if (nestedObserver) return;
-    nestedObserver = new MutationObserver(scanNested);
-    nestedObserver.observe(document.documentElement, { childList: true, subtree: true });
+    nestedStarted = true;
     scanNested();
+    flushPendingEarlyHellos();
+  }
+
+  function resetAllNested() {
+    nestedStarted = false;
+    pendingEarlyHellos.clear();
+    for (const record of nestedFrames.values()) disconnectNested(record);
+  }
+
+  /** @param {MutationRecord[]} mutations */
+  function notifyNestedMutations(mutations) {
+    if (!nestedStarted || sandboxed || !Array.isArray(mutations)) return;
+    if (hasNestedFrameMutation(mutations, nestedFrames)) scanNested();
   }
 
   /**
@@ -233,22 +319,14 @@ export function createNestedModule(env, state, deps = {}) {
    * @param {(payload: any) => any} local
    */
   function viaNested(cmd, payload, local) {
-    if (!payload.selector?.startsWith?.('miyoo-frame:')) return local(payload);
-    const [frame, selector] = JSON.parse(payload.selector.slice('miyoo-frame:'.length));
+    if (!payload?.selector?.startsWith?.('miyoo-frame:')) return local(payload);
+    let parsed;
+    try { parsed = JSON.parse(payload.selector.slice('miyoo-frame:'.length)); } catch { return null; }
+    if (!Array.isArray(parsed) || parsed.length !== 2) return null;
+    const [frame, selector] = parsed;
     const record = nestedFrames.get(find(frame));
     if (!record?.connected || !nestedDocument(record)) return null;
     return nestedRequest(record, cmd, { ...payload, selector });
-  }
-
-  function buildNestedSafeAreaUpdate() {
-    const safeArea = state.currentSafeArea ?? { top: 0, right: 0, bottom: 0, left: 0 };
-    return {
-      safeArea: { ...safeArea },
-      deviceSafeArea: { ...safeArea },
-      isPc: Boolean(state.isPc),
-      theme: state.boardTheme === 'dark' ? 'dark' : 'light',
-      ...(state.safeAreaMode === 'inset' || state.safeAreaMode === 'cover' ? { safeAreaMode: state.safeAreaMode } : {}),
-    };
   }
 
   function syncNestedSafeArea() {
@@ -267,25 +345,17 @@ export function createNestedModule(env, state, deps = {}) {
     }
   }
 
-  /** @param {any} record */
-  function bindNested(record) {
-    if (record.connected) return;
-    record.token = safeRandomUUID();
-    record.connected = true;
-    record.frame.contentWindow.postMessage({
-      channel: BRIDGE_CHANNEL,
-      type: BRIDGE_HOST_TYPES.INIT,
-      frameId: record.frameId,
-      token: record.token,
-      ...(state.currentSafeArea ? { initialSafeArea: buildNestedSafeAreaUpdate() } : {}),
-    }, window.origin);
-  }
-
   /** @param {MessageEvent} event */
   function receiveNested(event) {
-    if (!state.binding || sandboxed || event.origin !== window.origin) return;
+    if (sandboxed || event.origin !== window.origin) return;
     const data = event.data;
     if (data?.channel !== BRIDGE_CHANNEL) return;
+    if (!state.binding) {
+      if (data.type === BRIDGE_PAGE_TYPES.HELLO && data.sandboxed === false && event.source && pendingEarlyHellos.size < 32) {
+        pendingEarlyHellos.add(event.source);
+      }
+      return;
+    }
     let record = [...nestedFrames.values()].find(item => event.source === item.frame.contentWindow);
     if (!record && data.type === BRIDGE_PAGE_TYPES.HELLO) {
       scanNested();
@@ -293,7 +363,7 @@ export function createNestedModule(env, state, deps = {}) {
     }
     if (!record || !nestedDocument(record)) return;
     if (data.type === BRIDGE_PAGE_TYPES.HELLO && data.sandboxed === false) {
-      bindNested(record);
+      bindNested(record, { force: true });
       return;
     }
     if (!record.connected || data.frameId !== record.frameId || data.token !== record.token) return;
@@ -364,14 +434,14 @@ export function createNestedModule(env, state, deps = {}) {
         if (state.pointerOwner === record) clearCommentPointer?.();
       } else if (Number.isFinite(point?.x) && Number.isFinite(point?.y) &&
           point.x >= 0 && point.x < record.frame.clientWidth && point.y >= 0 && point.y < record.frame.clientHeight) {
-      const mapped = nestedPoint(record, point);
-      if (mapped) {
-        if (data.released === true) {
-          if (document.elementFromPoint(mapped.x, mapped.y) === record.frame) {
-            signal(BRIDGE_PAGE_TYPES.COMMENT_POINTER, { point: { x: mapped.x, y: mapped.y }, released: true });
-          }
-        } else commentPointer?.(mapped.x, mapped.y, record);
-      }
+        const mapped = nestedPoint(record, point);
+        if (mapped) {
+          if (data.released === true) {
+            if (document.elementFromPoint(mapped.x, mapped.y) === record.frame) {
+              signal(BRIDGE_PAGE_TYPES.COMMENT_POINTER, { point: { x: mapped.x, y: mapped.y }, released: true });
+            }
+          } else commentPointer?.(mapped.x, mapped.y, record);
+        }
       }
     } else if (data.type === BRIDGE_PAGE_TYPES.ANNOTATION_ADD && state.canvasTool === 'comment') {
       const { anchor, point } = data;
@@ -426,10 +496,13 @@ export function createNestedModule(env, state, deps = {}) {
     nestedNotes,
     syncNested,
     syncNestedSafeArea,
+     buildNestedSafeAreaUpdate,
     disconnectNested,
     nestedDocument,
     scanNested,
     startNested,
+    resetAllNested,
+    notifyNestedMutations,
     nestedSelector,
     viaNested,
     bindNested,

@@ -140,6 +140,7 @@ function createBridgeKernel(env, state) {
     selectorOf,
     presentationOf: (/** @type {string} */ url) => container.presentationOf(url),
     updatePage,
+    onScroll: () => container.notifyScrollActivity(),
   });
 
   const loginMonitor = createLoginMonitor(env, state);

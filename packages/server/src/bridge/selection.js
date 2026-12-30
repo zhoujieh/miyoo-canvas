@@ -1,8 +1,50 @@
 // @ts-check
 import { BRIDGE_COMMANDS, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 import { buildSafeSelector } from './anchor-fingerprint.js';
-import { hasPickModifier, installGesturesAndKeys, isEditableEvent, isSpaceKey } from './gestures-zoom.js';
+import { hasOpenOverlay, hasPickModifier, installGesturesAndKeys, isEditableEvent, isPreviewInteractiveFocus, isSpaceKey } from './gestures-zoom.js';
 import { STYLE_PROPERTIES, TOKEN_NAME_RE } from './styles.js';
+
+/** @param {any} element @param {CSSStyleDeclaration} computed */
+function collectTokens(element, computed) {
+  const tokens = new Map(), names = new Set(), visited = new Set();
+  let budget = 8192;
+  const canScan = () => tokens.size < 256 && budget > 0;
+  /** @param {CSSStyleDeclaration | undefined} style */
+  function scanStyle(style) {
+    for (let i = 0; style && i < style.length && canScan(); i += 1) {
+      budget -= 1;
+      const name = style.item(i);
+      if (!TOKEN_NAME_RE.test(name) || names.has(name)) continue;
+      names.add(name);
+      const value = computed.getPropertyValue(name).trim();
+      if (value && !/\bvar\s*\(/i.test(value)) tokens.set(name, value);
+    }
+  }
+  /** @param {any} rules */
+  function scanRules(rules) {
+    for (let i = 0; rules && i < rules.length && canScan(); i += 1) {
+      budget -= 1;
+      const rule = rules[i];
+      scanStyle(rule.style);
+      if (rule.cssRules) scanRules(rule.cssRules);
+      if (rule.styleSheet) scanSheet(rule.styleSheet);
+    }
+  }
+  /** @param {any} sheet */
+  function scanSheet(sheet) {
+    if (visited.has(sheet)) return;
+    visited.add(sheet);
+    try { scanRules(sheet.cssRules); } catch { /* 跨域样式表不可读 */ }
+  }
+  scanStyle(element.style);
+  scanStyle(document.documentElement.style);
+  for (const sheet of document.styleSheets) {
+    if (!canScan()) break;
+    budget -= 1;
+    scanSheet(sheet);
+  }
+  return [...tokens].map(([name, value]) => ({ name, value }));
+}
 
 /**
  * @param {import('./bridge-env.d.ts').BridgeEnv} env
@@ -25,7 +67,6 @@ export function createSelectionModule(env, state, deps = {}) {
     nestedPost,
   } = deps;
   const properties = STYLE_PROPERTIES;
-  const tokenName = TOKEN_NAME_RE;
 
   /** @param {string} selector */
   function find(selector) {
@@ -33,61 +74,12 @@ export function createSelectionModule(env, state, deps = {}) {
     try {
       const element = document.querySelector(selector);
       return element?.closest(miyooOverlaySelector) ? null : element;
-    } catch {
-      return null;
-    }
+    } catch { return null; }
   }
 
   /** @param {Element} element */
   function selectorOf(element) {
     return buildSafeSelector(element, find, { preserveShortFull: true }) || '';
-  }
-
-  /**
-   * @param {any} element
-   * @param {CSSStyleDeclaration} computed
-   */
-  function collectTokens(element, computed) {
-    const tokens = new Map();
-    const names = new Set();
-    const visited = new Set();
-    let budget = 8192;
-    const canScan = () => tokens.size < 256 && budget > 0;
-    /** @param {CSSStyleDeclaration | undefined} style */
-    function scanStyle(style) {
-      for (let i = 0; style && i < style.length && canScan(); i += 1) {
-        budget -= 1;
-        const name = style.item(i);
-        if (!tokenName.test(name) || names.has(name)) continue;
-        names.add(name);
-        const value = computed.getPropertyValue(name).trim();
-        if (value && !/\bvar\s*\(/i.test(value)) tokens.set(name, value);
-      }
-    }
-    /** @param {any} rules */
-    function scanRules(rules) {
-      for (let i = 0; rules && i < rules.length && canScan(); i += 1) {
-        budget -= 1;
-        const rule = rules[i];
-        scanStyle(rule.style);
-        if (rule.cssRules) scanRules(rule.cssRules);
-        if (rule.styleSheet) scanSheet(rule.styleSheet);
-      }
-    }
-    /** @param {any} sheet */
-    function scanSheet(sheet) {
-      if (visited.has(sheet)) return;
-      visited.add(sheet);
-      try { scanRules(sheet.cssRules); } catch { /* 跨域样式表不可读。 */ }
-    }
-    scanStyle(element.style);
-    scanStyle(document.documentElement.style);
-    for (const sheet of document.styleSheets) {
-      if (!canScan()) break;
-      budget -= 1;
-      scanSheet(sheet);
-    }
-    return [...tokens].map(([name, value]) => ({ name, value }));
   }
 
   /**
@@ -160,13 +152,14 @@ export function createSelectionModule(env, state, deps = {}) {
     (document.head || document.documentElement).append(selectionStyle);
   }
 
-  function renderOverlay() {
+  /** @param {{ skipScheduleAnchors?: boolean }} [options] */
+  function renderOverlay(options) {
     if (!state.host) return;
     const modal = document.querySelector('dialog:modal');
     const container = modal || document.body || document.documentElement;
     if (state.host.parentElement !== container) container.append(state.host);
     renderMeasurement();
-    scheduleAnchors();
+    if (!options?.skipScheduleAnchors) scheduleAnchors();
   }
 
   /** @param {any} event */
@@ -628,7 +621,9 @@ export function createSelectionModule(env, state, deps = {}) {
 
   return {
     find, selectorOf, describe, mountSurface, renderOverlay, setCanvasHover,
-    hasPickModifier, isSpaceKey, isEditableEvent, setSpaceOverlay, setCanvasPick,
+    hasPickModifier, isSpaceKey, isEditableEvent, isPreviewInteractiveFocus,
+    hasOpenOverlay: () => hasOpenOverlay(miyooOverlaySelector),
+    setSpaceOverlay, setCanvasPick,
     clearCommentPointer, pointerEnabled, commentPointer, setCanvasTool,
     changeCanvasTool, selectForEdit, clearSelection, targetAt,
   };
