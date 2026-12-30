@@ -273,3 +273,43 @@ test('[业务] useComposerMultiline：单行切多行切换帧不触发 textarea
   assert.deepEqual(animations[0].keyframes, [{ height: '40px' }, { height: '60px' }]);
   harness.unmount();
 });
+
+test('[业务] resolveCompanionSurfaceRadius 与全场景 CSS 契约：三档字号单行极简胶囊全圆，多行/上下文抽屉/会话卡切回 22px', async () => {
+  const { COMPANION_PANEL_RADIUS, resolveCompanionSurfaceRadius } = await loadBundledModule('src/ui/companion-composer.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const { distCssDeclarations, loadDistCss } = await import('../helpers/dist-css-contract.mjs');
+
+  assert.equal(COMPANION_PANEL_RADIUS, 22);
+  // 1) 三档字号默认回退半径（48 * scale / 2 向上取整）
+  assert.equal(resolveCompanionSurfaceRadius({ isComposer: true, fontScale: 1.0 }), 24);
+  assert.equal(resolveCompanionSurfaceRadius({ isComposer: true, fontScale: 1.15 }), 28);
+  assert.equal(resolveCompanionSurfaceRadius({ isComposer: true, fontScale: 1.3 }), 31);
+  // 2) 实测高度优先（如超大字号 64px → 32px）且不小于 22px
+  assert.equal(resolveCompanionSurfaceRadius({ isComposer: true, measuredHeight: 40, fontScale: 1.0 }), 22);
+  assert.equal(resolveCompanionSurfaceRadius({ isComposer: true, measuredHeight: 54, fontScale: 1.15 }), 27);
+  assert.equal(resolveCompanionSurfaceRadius({ isComposer: true, measuredHeight: 64, fontScale: 1.3 }), 32);
+  // 3) 多行 / 上下文抽屉 / 非输入胶囊态统一切回面板圆角 22px
+  assert.equal(resolveCompanionSurfaceRadius({ isComposer: true, multiline: true, measuredHeight: 120, fontScale: 1.3 }), 22);
+  assert.equal(resolveCompanionSurfaceRadius({ isComposer: true, hasContextBar: true, measuredHeight: 96, fontScale: 1.3 }), 22);
+  assert.equal(resolveCompanionSurfaceRadius({ isComposer: false, measuredHeight: 64, fontScale: 1.3 }), 22);
+
+  // 4) 构建产物 CSS 契约
+  const css = loadDistCss();
+  assert.equal(distCssDeclarations('.empty-canvas-chat-composer').get('border-radius'), 'var(--rounded-full)');
+  assert.equal(
+    distCssDeclarations('.empty-canvas-chat-composer:has(.companion-capsule[data-multiline="true"])').get('border-radius'),
+    'var(--rounded-panel)',
+  );
+  assert.equal(
+    distCssDeclarations('.empty-canvas-chat-composer:has(.companion-capsule-drawer-wrap)').get('border-radius'),
+    'var(--rounded-panel)',
+  );
+  assert.equal(
+    distCssDeclarations('.companion-morph-surface[data-stage="composer"]:not([data-multiline="true"]):not(:has(.companion-capsule-drawer-wrap)):not(:has(.companion-inline-error))').get('border-radius'),
+    'var(--rounded-full)',
+  );
+  assert.equal(distCssDeclarations('.miyoo-status-ring[data-variant="expanded"]').get('border-radius'), 'inherit');
+  assert.match(css, /:root:is\(\[data-font-size="?large"?\],\[data-font-size="?xlarge"?\]\)\{[^}]*--rounded-capsule:\s*calc\(26px\s*\*\s*var\(--ui-font-scale,\s*1\)\)/);
+});
