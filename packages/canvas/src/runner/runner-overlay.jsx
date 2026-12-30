@@ -2,6 +2,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 import { disposeQuietly } from '@miyoo/schema/errors';
+import { hasNavigatedAwayFromLogin } from '@miyoo/schema/service-login';
 import {
   Button as RawButton,
   OverlayPortal as RawOverlayPortal,
@@ -20,7 +21,7 @@ import { imageUrl } from '../board/board-content-layers';
 import { DeviceFrame } from '../board/device-frame';
 import { NativeLiveContainer } from '../board/native-live-container';
 import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
-import { fetchServiceAuthState } from '../workspace/service-login-model.mjs';
+import { fetchServiceAuthState, subscribeBoardAuthRequired } from '../workspace/service-login-model.mjs';
 import {
   NATIVE_PLATFORM_LABELS,
   RUNNER_VIRTUAL_BOARD_ID,
@@ -29,7 +30,9 @@ import {
   classifyRunnerSwitch,
   computeStageScale,
   discoverRunnerCapabilities,
+  isRunnerOnLoginRoute,
   resolveInitialRunnerState,
+  resolveRunnerEffectiveLogin,
 } from './runner-model.mjs';
 import { RunnerTopbar } from './runner-topbar';
 
@@ -126,11 +129,19 @@ function RunnerStageContent({
     );
   }
   if (!board || !source) {
+    const unboundIds = Array.isArray(capabilities?.unboundServiceIds) ? capabilities.unboundServiceIds : [];
+    const hasUnbound = unboundIds.length > 0;
     return (
       <div className="runner-empty-guide" data-testid="runner-web-empty">
         <div className="runner-empty-icon"><Glyph name="MonitorSmartphone" size={28} /></div>
-        <Text as="h3" className="runner-empty-title">当前端暂无可预览内容</Text>
-        <Text className="runner-empty-desc">请先绑定本地开发服务或添加对应画板后再体验</Text>
+        <Text as="h3" className="runner-empty-title">
+          {hasUnbound ? '本地开发服务尚未绑定' : '当前端暂无可预览内容'}
+        </Text>
+        <Text className="runner-empty-desc">
+          {hasUnbound
+            ? `当前画布引用的服务（${unboundIds.join('、')}）尚未绑定本地开发地址`
+            : '请先绑定本地开发服务或添加对应画板后再体验'}
+        </Text>
       </div>
     );
   }
@@ -222,15 +233,17 @@ function probeServiceLoginSafe(service) {
 }
 
 /**
- * 打开多端体验或切换环境时自动探测当前服务登录态（仅当声明了 loginPath 且启用 Cookie 探测时才发请求）。
- * @param {{ mode: string, entry: any, service: any }} params
+ * 打开多端体验或切换环境时自动探测当前服务登录态，并结合真实路由跳离与 401 回落防止死锁在登录页。
+ * @param {{ mode: string, entry: any, service: any, runnerBridges: any, activeRoute: string | null, onAuthExpired?: () => void }} params
  */
-function useRunnerAuthProbe({ mode, entry, service }) {
+function useRunnerAuthProbe({ mode, entry, service, runnerBridges, activeRoute, onAuthExpired }) {
+  const serviceId = service?.id ?? '';
   const shouldProbe = Boolean(mode !== 'native' && entry?.loginPath && service?.hasLoggedInCookieCheck);
-  const probeKey = shouldProbe ? `${service.id}:${service.proxyOrigin ?? ''}:${entry.loginPath}` : '';
+  const probeKey = shouldProbe ? `${serviceId}:${service.proxyOrigin ?? ''}:${entry.loginPath}` : '';
   const [authState, setAuthState] = useState(
     /** @type {{ key: string, hasLoginCookie: boolean | null }} */ ({ key: '', hasLoginCookie: null }),
   );
+  const [sessionOverrides, setSessionOverrides] = useState(/** @type {Record<string, boolean>} */ ({}));
 
   useEffect(() => {
     if (!shouldProbe || !probeKey) return undefined;
@@ -241,16 +254,42 @@ function useRunnerAuthProbe({ mode, entry, service }) {
     return () => { cancelled = true; };
   }, [shouldProbe, probeKey, service]);
 
+  const setSessionLogin = useCallback((/** @type {string} */ sid, /** @type {boolean} */ loggedIn) => {
+    if (!sid) return;
+    setSessionOverrides(prev => (prev[sid] === loggedIn ? prev : { ...prev, [sid]: loggedIn }));
+  }, []);
+
+  const probedHasLoginCookie = shouldProbe && authState.key === probeKey ? authState.hasLoginCookie : null;
+  const sessionOverride = serviceId && Object.hasOwn(sessionOverrides, serviceId) ? sessionOverrides[serviceId] : null;
+  const hasLoginCookie = resolveRunnerEffectiveLogin({ probedHasLoginCookie, sessionOverride });
+
+  // 一旦从 loginPath 真实跳离，立即记录本会话已登录，切端重载或点首页不再被旧 Cookie 探测踢回登录页
+  useEffect(() => {
+    if (!serviceId || !entry?.loginPath || !activeRoute) return;
+    if (hasLoginCookie === false && hasNavigatedAwayFromLogin(entry.loginPath, activeRoute)) {
+      setSessionLogin(serviceId, true);
+    }
+  }, [serviceId, entry?.loginPath, activeRoute, hasLoginCookie, setSessionLogin]);
+
+  // 收到真实 401 时，若服务配置了 loginPath 则回落登录页引导登录
+  useEffect(() => {
+    if (!runnerBridges || !serviceId || !entry?.loginPath) return undefined;
+    return subscribeBoardAuthRequired(runnerBridges, (/** @type {string} */ boardId) => {
+      if (boardId !== RUNNER_VIRTUAL_BOARD_ID) return;
+      setSessionLogin(serviceId, false);
+      onAuthExpired?.();
+    });
+  }, [runnerBridges, serviceId, entry?.loginPath, setSessionLogin, onAuthExpired]);
+
   const refreshAuth = useCallback(async () => {
     if (!shouldProbe || !probeKey) return null;
-    const hasLoginCookie = await probeServiceLoginSafe(service);
-    setAuthState({ key: probeKey, hasLoginCookie });
-    return hasLoginCookie;
+    const nextCookie = await probeServiceLoginSafe(service);
+    setAuthState({ key: probeKey, hasLoginCookie: nextCookie });
+    return nextCookie;
   }, [shouldProbe, probeKey, service]);
 
-  const probing = Boolean(shouldProbe && authState.key !== probeKey);
-  const hasLoginCookie = shouldProbe && authState.key === probeKey ? authState.hasLoginCookie : null;
-  return { probing, hasLoginCookie, refreshAuth };
+  const probing = Boolean(shouldProbe && sessionOverride === null && authState.key !== probeKey);
+  return { probing, hasLoginCookie, refreshAuth, setSessionLogin };
 }
 
 /**
@@ -325,10 +364,20 @@ function MultiDeviceRunnerSession({ data, model, previews, isPublicReview, onClo
     return pool.find((/** @type {any} */ item) => item.id === state.entryId) ?? pool[0] ?? null;
   }, [state.mode, state.entryId, capabilities.miniappEntries, capabilities.webEntries]);
   const currentService = activeEntry?.serviceId ? (capabilities.serviceMap.get(activeEntry.serviceId) ?? null) : null;
-  const { probing: authProbing, hasLoginCookie, refreshAuth } = useRunnerAuthProbe({
+  const activeFrame = runnerBridges.get(RUNNER_VIRTUAL_BOARD_ID);
+  const activeRoute = typeof activeFrame?.state?.route === 'string' ? activeFrame.state.route : null;
+  const triggerAuthExpiredReload = useCallback(() => {
+    runnerPagesRef.current.clear();
+    runnerBridges.clearStack(RUNNER_VIRTUAL_BOARD_ID);
+    setState(p => ({ ...p, reloadSeq: (p.reloadSeq ?? 0) + 1 }));
+  }, [runnerBridges]);
+  const { probing: authProbing, hasLoginCookie, refreshAuth, setSessionLogin } = useRunnerAuthProbe({
     mode: state.mode,
     entry: activeEntry,
     service: currentService,
+    runnerBridges,
+    activeRoute,
+    onAuthExpired: triggerAuthExpiredReload,
   });
 
   const { board, source, nativeTarget, appConfig, nativePoster, entry, adaptive } = useMemo(
@@ -377,12 +426,21 @@ function MultiDeviceRunnerSession({ data, model, previews, isPublicReview, onClo
   }, [capabilities]);
 
   const handleHome = useCallback(() => {
+    const onLoginPage = isRunnerOnLoginRoute({ entry: activeEntry, currentRoute: activeRoute }) || hasLoginCookie === false;
+    if (onLoginPage && currentService?.id) {
+      // 用户当前停留在登录页且主动点首页时，直接放行至 homePath 防死锁
+      setSessionLogin(currentService.id, true);
+      runnerPagesRef.current.clear();
+      runnerBridges.clearStack(RUNNER_VIRTUAL_BOARD_ID);
+      setState(p => ({ ...p, reloadSeq: (p.reloadSeq ?? 0) + 1 }));
+      return;
+    }
     void refreshAuth().finally(() => {
       runnerPagesRef.current.clear();
       runnerBridges.clearStack(RUNNER_VIRTUAL_BOARD_ID);
       setState(p => ({ ...p, reloadSeq: (p.reloadSeq ?? 0) + 1 }));
     });
-  }, [refreshAuth, runnerBridges]);
+  }, [activeEntry, activeRoute, hasLoginCookie, currentService?.id, setSessionLogin, refreshAuth, runnerBridges]);
 
   const shellW = board?.device?.w ?? 393;
   const shellH = board?.device?.h ?? 852;
@@ -391,7 +449,6 @@ function MultiDeviceRunnerSession({ data, model, previews, isPublicReview, onClo
     availH: Math.max(240, stageSize.h - (adaptive ? 0 : STAGE_PADDING_PX)),
     shellW, shellH, adaptive,
   });
-  const activeFrame = runnerBridges.get(RUNNER_VIRTUAL_BOARD_ID);
   const stackState = runnerBridges.getStack(RUNNER_VIRTUAL_BOARD_ID);
   const hasNativeConfig = Boolean(appConfig && (appConfig.bundleId || appConfig.appId || appConfig.entryScheme || appConfig.entryRoute));
   const showingDeviceShell = state.mode === 'native'

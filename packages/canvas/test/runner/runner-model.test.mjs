@@ -17,7 +17,9 @@ import {
   computeStageScale,
   discoverRunnerCapabilities,
   getRunnerDeviceOptions,
+  isRunnerOnLoginRoute,
   resolveInitialRunnerState,
+  resolveRunnerEffectiveLogin,
   resolveRunnerStartPath,
   shouldShowRunnerEntry,
   stripContainerQueryParams,
@@ -165,6 +167,28 @@ test('[业务] runner-model：应用环境模型不列出平铺画板、支持�
   };
   const multiCaps = discoverRunnerCapabilities({ data: multiEnvData, isPublicReview: false });
   assert.deepEqual(multiCaps.webEntries.map(e => e.label), ['本地 · 商城', '测试 · 商城', '现网 · 商城']);
+  assert.deepEqual(multiCaps.unboundServiceIds, []);
+
+  // 会话内实测登录态覆盖旧 Cookie 探测（防登录后切端/点首页死锁，同时支持真实 401 回落登录页）
+  assert.equal(resolveRunnerEffectiveLogin({ probedHasLoginCookie: false, sessionOverride: true }), true);
+  assert.equal(resolveRunnerEffectiveLogin({ probedHasLoginCookie: true, sessionOverride: false }), false);
+  assert.equal(resolveRunnerEffectiveLogin({ probedHasLoginCookie: false, sessionOverride: null }), false);
+  assert.equal(isRunnerOnLoginRoute({ entry: { loginPath: '/login' }, currentRoute: '/login?redirect=%2Fhome' }), true);
+  assert.equal(isRunnerOnLoginRoute({ entry: { loginPath: '/login' }, currentRoute: '/home' }), false);
+
+  // 画布引用未绑定服务时收集 unboundServiceIds，供 H5/平板/PC 空态精准提示
+  const unboundData = {
+    runtime: { services: [], nativeApps: [{ platform: 'ios', bundleId: 'com.album.app' }] },
+    view: {
+      scenes: [
+        { id: 'a1', title: '相册首页', source: { kind: 'url', service: 'album-web', path: '/' } },
+        { id: 'a2', title: '相册详情', source: { kind: 'url', service: 'album-web', path: '/detail' } },
+      ],
+    },
+  };
+  const unboundCaps = discoverRunnerCapabilities({ data: unboundData, isPublicReview: false });
+  assert.equal(unboundCaps.webEntries.length, 0);
+  assert.deepEqual(unboundCaps.unboundServiceIds, ['album-web']);
 });
 
 test('[业务] runner-model：App 容器服务保留 query、PC 模式清理 query、board.theme 默认 light 不随暗黑工作台反色', () => {

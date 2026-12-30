@@ -14,6 +14,7 @@ import {
   normalizeNativePlatform,
   runnerVirtualBoardId,
 } from '@miyoo/schema/surface-model';
+import { hasNavigatedAwayFromLogin } from '@miyoo/schema/service-login';
 import { deviceGeometry, listedPresetsForCategory } from '../board/devices.mjs';
 import { liveSource } from '../board/live-budget.mjs';
 
@@ -244,6 +245,21 @@ export function discoverRunnerCapabilities({ data = null, model = null, isPublic
     }
   }
 
+  // 收集画布中引用但未在 profile.services 中绑定本地地址的服务 ID（供空态精准提示）
+  /** @type {string[]} */
+  const unboundServiceIds = [];
+  const seenUnboundIds = new Set();
+  for (const board of boards) {
+    const src = board?.source;
+    if (!isProxiedServiceSource(src)) continue;
+    const svc = serviceMap.get(src.service);
+    const hasEndpoint = Boolean(svc && ((svc.proxy !== false && svc.proxyOrigin) || svc.origin));
+    if (!hasEndpoint && !seenUnboundIds.has(src.service)) {
+      seenUnboundIds.add(src.service);
+      unboundServiceIds.push(src.service);
+    }
+  }
+
   const hasNative = !isPublicReview && nativeApps.length > 0;
   const hasMiniapp = miniappEntries.length > 0;
   const hasWeb = webEntries.length > 0;
@@ -258,6 +274,7 @@ export function discoverRunnerCapabilities({ data = null, model = null, isPublic
     nativePosterByPlatform,
     miniappEntries,
     webEntries,
+    unboundServiceIds,
     hasNative,
     hasMiniapp,
     hasWeb,
@@ -448,6 +465,27 @@ export function buildRunnerFrameOverride(state) {
     safeAreaMode: 'cover',
     ...(state.serviceId ? { serviceId: state.serviceId } : {}),
   };
+}
+
+/**
+ * 结合 Cookie 探测值与会话内实测结果（跳离登录页 / 真实 401）计算最终生效的登录态布尔值。
+ * 会话内实测结果优先级高于静态 Cookie 探测，防止登录 Cookie 名偏差导致死锁在登录页。
+ * @param {{ probedHasLoginCookie?: boolean | null, sessionOverride?: boolean | null }} [params]
+ * @returns {boolean | null}
+ */
+export function resolveRunnerEffectiveLogin({ probedHasLoginCookie = null, sessionOverride = null } = {}) {
+  if (sessionOverride === true || sessionOverride === false) return sessionOverride;
+  return probedHasLoginCookie === true || probedHasLoginCookie === false ? probedHasLoginCookie : null;
+}
+
+/**
+ * 判断当前帧路由是否正停留在服务的 loginPath 登录页。
+ * @param {{ entry?: any, currentRoute?: string | null }} [params]
+ */
+export function isRunnerOnLoginRoute({ entry = null, currentRoute = null } = {}) {
+  const loginPath = normalizeSafeRelativePath(entry?.loginPath);
+  if (!loginPath || typeof currentRoute !== 'string' || !currentRoute) return false;
+  return !hasNavigatedAwayFromLogin(loginPath, currentRoute);
 }
 
 /**
