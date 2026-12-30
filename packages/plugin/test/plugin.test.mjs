@@ -375,66 +375,10 @@ test('clipboard-helper 写入系统剪贴板并处理空输入与命令回退', 
   assert.match(failRes.error, /pbcopy failed/);
 });
 
-test('panel.tsx 包含「安装插件」与「连接画布」双场景提示词、与 README 一致及复制反馈，且 main.mjs 注册 copyText', async () => {
-  const { build } = await import('esbuild');
+test('HTML 面板 panel.mjs 包含双场景提示词、与 README 一致及统一渲染逻辑，且 main.mjs 注册核心 handler', async () => {
   const { default: activate } = await import('../src/main.mjs');
+  const panelMod = await import('../panels/panel.mjs');
   const readmeSource = await readFile(path.join(repoRoot, 'README.md'), 'utf8');
-
-  const panelEntry = path.join(pkgRoot, 'panels', 'panel.tsx');
-  const built = await build({
-    entryPoints: [panelEntry],
-    bundle: true,
-    write: false,
-    format: 'esm',
-    platform: 'node',
-    jsx: 'automatic',
-    plugins: [{
-      name: 'stub-orca-panel',
-      setup(b) {
-        b.onResolve({ filter: /^orca$/ }, () => ({ path: 'orca', namespace: 'stub-orca' }));
-        b.onLoad({ filter: /.*/, namespace: 'stub-orca' }, () => ({
-          loader: 'js',
-          contents: `
-            export const atom = init => ({ value: init });
-            export const read = a => a.value;
-            export const set = (a, v) => { a.value = v; };
-            export const plugin = { request: async () => null, on: () => ({ dispose() {} }) };
-            export const useAtom = a => a.value;
-            export const Badge = 'Badge';
-            export const Box = 'Box';
-            export const Button = 'Button';
-            export const Callout = 'Callout';
-            export const CodeView = 'CodeView';
-            export const Collapsible = 'Collapsible';
-            export const Grid = 'Grid';
-            export const Heading = 'Heading';
-            export const IconButton = 'IconButton';
-            export const Image = 'Image';
-            export const KeyValue = 'KeyValue';
-            export const List = 'List';
-            export const ListItem = 'ListItem';
-            export const Markdown = 'Markdown';
-            export const Row = 'Row';
-            export const Spinner = 'Spinner';
-            export const Stack = 'Stack';
-            export const Tab = 'Tab';
-            export const Tabs = 'Tabs';
-            export const Text = 'Text';
-          `,
-        }));
-        b.onResolve({ filter: /^react\/jsx-runtime$/ }, () => ({ path: 'jsx', namespace: 'stub-jsx' }));
-        b.onLoad({ filter: /.*/, namespace: 'stub-jsx' }, () => ({
-          loader: 'js',
-          contents: `
-            export const Fragment = 'Fragment';
-            export const jsx = (type, props) => ({ type, props: props || {} });
-            export const jsxs = jsx;
-          `,
-        }));
-      },
-    }],
-  });
-  const panelMod = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text, 'utf8').toString('base64')}`);
 
   const expectedConnectPrompt =
     '请调用 miyoo-canvas 的 miyoo_guide，帮我把当前项目连接到 MiYoo 画板（未初始化则先初始化），并告知当前画板状态。';
@@ -443,8 +387,18 @@ test('panel.tsx 包含「安装插件」与「连接画布」双场景提示词�
 
   assert.equal(panelMod.CONNECT_AI_PROMPT, expectedConnectPrompt, 'CONNECT_AI_PROMPT 应与预期一致');
   assert.equal(panelMod.INSTALL_PLUGIN_PROMPT, expectedInstallPrompt, 'INSTALL_PLUGIN_PROMPT 应与预期一致');
-  assert.ok(readmeSource.includes(expectedInstallPrompt), 'README.md 应包含与 panel.tsx 完全一致的通用安装插件提示词');
-  assert.ok(typeof panelMod.PREPARE_SURFACES_PROMPT === 'string' && panelMod.PREPARE_SURFACES_PROMPT.length > 0, 'panel.tsx 应导出多端整备提示词');
+  assert.ok(readmeSource.includes(expectedInstallPrompt), 'README.md 应包含与 panel.mjs 完全一致的通用安装插件提示词');
+  assert.ok(typeof panelMod.PREPARE_SURFACES_PROMPT === 'string' && panelMod.PREPARE_SURFACES_PROMPT.length > 0, 'panel.mjs 应导出多端整备提示词');
+
+  // 服务名与端口拆分
+  assert.deepEqual(
+    panelMod.splitServiceLabelAndPort({ id: 'h5', label: '微购相册 H5 本地开发 (8081)' }),
+    { name: '微购相册 H5 本地开发', port: ':8081' },
+  );
+  assert.deepEqual(
+    panelMod.splitServiceLabelAndPort({ id: 'web', label: 'Web 开发服', origin: 'http://127.0.0.1:5173' }),
+    { name: 'Web 开发服', port: ':5173' },
+  );
 
   // 通过实际调用 activate 验证 main.mjs 注册 miyoo.copyText 与 miyoo.checkEnvironment
   assert.equal(typeof activate, 'function');
@@ -477,31 +431,145 @@ test('panel.tsx 包含「安装插件」与「连接画布」双场景提示词�
     if (typeof cleanup === 'function') await cleanup();
   }
 
-  // 渲染面板树检查三段式 Tabs 结构、运行态指标与禁用组件
-  const renderPanel = panelMod.default;
-  if (typeof renderPanel === 'function') {
-    const nodes = [];
-    const walk = node => {
-      if (!node || typeof node !== 'object') return;
-      if (Array.isArray(node)) { node.forEach(walk); return; }
-      nodes.push(node);
-      if (node.props?.children) walk(node.props.children);
-    };
-    const tree = renderPanel({
-      state: {
-        currentVersion: '0.16.2',
-        pluginKey: 'miyoo-canvas',
-        isDev: false,
-        server: { ok: false, port: 0, origin: '', version: null, projectDir: null, projectName: null, projects: [] },
-        remote: { checking: false, checkedAt: null, latestVersion: null, latestTag: null, notes: '', releaseUrl: null, source: null, hasUpdate: false, error: null },
-        updating: false,
-        receipt: null,
+  // 渲染面板 HTML 检查三段式当前项目、统一箭头、环境与版本 Tab 以及空态/审批态
+  const sampleState = {
+    currentVersion: '0.17.0',
+    pluginKey: 'zhoujieh.miyoo-canvas',
+    isDev: false,
+    server: {
+      ok: true,
+      port: 50123,
+      origin: 'http://miyoo.localhost:50123',
+      version: '0.17.0',
+      pid: 48210,
+      slug: 'shop265',
+      projectDir: '/tmp/shop265',
+      projectName: 'shop265（分享相册海报优化）',
+      boardCount: 116,
+      pendingChangesCount: 6,
+      services: [
+        { id: 'album-dev', label: '微购相册 H5 本地开发 (8081)', proxy: true, status: 'proxied' },
+        { id: 'iso', label: '隔离异常状态预览 (24215)', proxy: true, status: 'proxied' },
+      ],
+      diagnostics: { count: 0, summary: null, items: [] },
+      projects: [
+        { slug: 'shop265', title: 'shop265（分享相册海报优化）', projectDir: '/tmp/shop265', boardCount: 116 },
+        { slug: 'shop277', title: 'shop277（美学朋友圈优化）', projectDir: '/tmp/shop277', boardCount: 24 },
+      ],
+    },
+    remote: { checking: false, checkedAt: null, latestVersion: '0.17.1', latestTag: 'v0.17.1', notes: '', releaseUrl: null, source: null, hasUpdate: true, error: null },
+    updating: false,
+    receipt: null,
+    changelog: {
+      current: { version: '0.17.0', date: '2026-12-29', features: ['精修侧边栏'], fixes: ['对齐左轴'], upgradeTips: [] },
+      history: [{ version: '0.16.3', date: '2026-12-20', features: [], fixes: ['修复旧问题'], upgradeTips: [] }],
+      remote: { features: ['远端新特性'], fixes: [], upgradeTips: [] },
+    },
+  };
+
+  const projectsHtml = panelMod.renderPanelHtml({
+    loading: false,
+    state: sampleState,
+    busy: false,
+    actionError: null,
+    localReceipt: null,
+    copiedPrompt: null,
+    envReport: null,
+    envChecking: false,
+    activeTab: 'projects',
+  });
+  assert.match(projectsHtml, /当前项目/);
+  assert.match(projectsHtml, /已连接/);
+  assert.match(projectsHtml, /挂载服务/);
+  assert.match(projectsHtml, /:8081/);
+  assert.match(projectsHtml, /复制地址/);
+  assert.match(projectsHtml, /复制连接词/);
+  assert.match(projectsHtml, /其他项目/);
+  assert.match(projectsHtml, /AI 协作指令/);
+  assert.match(projectsHtml, /MiYoo Canvas 官网/);
+  assert.match(projectsHtml, /data-url="https:\/\/canvas\.miyoox\.com"/);
+  assert.doesNotMatch(projectsHtml, /›/, '不应再使用参差不齐的文本尖括号 ›');
+  assert.equal((projectsHtml.match(/class="miyoo-arrow"/g) || []).length, 4, '顶部 2 项 + 其他项目 1 项 + 底部官网 1 项应共用同一套 14x14 箭头 SVG');
+
+  const envHtml = panelMod.renderPanelHtml({
+    loading: false,
+    state: sampleState,
+    busy: false,
+    actionError: null,
+    localReceipt: null,
+    copiedPrompt: null,
+    envReport: {
+      ok: true,
+      surfaces: {
+        web: { relevant: true, status: 'ready', badge: '已就绪', summary: '浏览器就绪' },
+        miniapp: { relevant: true, status: 'manual_required', badge: '需人工协助', summary: '未检测到微信工具' },
       },
-    });
-    walk(tree);
-    const forbidden = nodes.filter(n => ['Input'].includes(n.type));
-    assert.equal(forbidden.length, 0, 'panel.tsx 不应使用 Input 组件');
-  }
+      manualGuides: [{ id: 'g1', surface: 'miniapp', title: '开启端口', why: '需要扫码登录', steps: ['打开工具'] }],
+    },
+    envChecking: false,
+    activeTab: 'env',
+  });
+  assert.match(envHtml, /五端采集环境/);
+  assert.match(envHtml, /需人工协助（1）/);
+  assert.match(envHtml, /本地服务运行态/);
+
+  const versionHtml = panelMod.renderPanelHtml({
+    loading: false,
+    state: sampleState,
+    busy: false,
+    actionError: null,
+    localReceipt: null,
+    copiedPrompt: null,
+    envReport: null,
+    envChecking: false,
+    activeTab: 'version',
+  });
+  assert.match(versionHtml, /版本与更新/);
+  assert.match(versionHtml, /v0\.17\.1 预览说明/);
+  assert.match(versionHtml, /历史版本/);
+  assert.match(versionHtml, /查看官网更新日志/);
+  assert.match(versionHtml, /data-url="https:\/\/canvas\.miyoox\.com\/changelog"/);
+  assert.doesNotMatch(versionHtml, /历史版本（1）/, '版本 Tab 不应再平铺历史版本列表');
+  assert.doesNotMatch(versionHtml, /修复旧问题/, '版本 Tab 不应再展开历史版本正文');
+
+  // 外链打开行为：允许官网与官网更新日志，静默忽略取消，拦截未登记 URL
+  const openedUrls = [];
+  const fakeShellApi = {
+    shell: {
+      openExternal: async (url) => {
+        openedUrls.push(url);
+        return { opened: true };
+      },
+    },
+  };
+  await panelMod.openExternalUrl('https://canvas.miyoox.com/changelog', fakeShellApi);
+  await panelMod.openExternalUrl('https://canvas.miyoox.com', fakeShellApi);
+  assert.deepEqual(openedUrls, ['https://canvas.miyoox.com/changelog', 'https://canvas.miyoox.com']);
+
+  const cancelRes = await panelMod.openExternalUrl('https://canvas.miyoox.com', {
+    shell: { openExternal: async () => ({ opened: false, reason: 'cancelled' }) },
+  });
+  assert.equal(cancelRes.opened, false);
+  await assert.rejects(
+    () => panelMod.openExternalUrl('https://example.com', fakeShellApi),
+    /不允许打开未登记的外部链接/,
+  );
+
+  const idleHtml = panelMod.renderPanelHtml({
+    loading: false,
+    state: { ...sampleState, server: { ...sampleState.server, ok: false, projects: [] } },
+    busy: false,
+    actionError: '测试错误提示',
+    localReceipt: { status: 'approval_required', message: '需批准权限', approval: { command: 'orca plugin update zhoujieh.miyoo-canvas --approve fp1' } },
+    copiedPrompt: 'connect',
+    envReport: null,
+    envChecking: false,
+    activeTab: 'projects',
+  });
+  assert.match(idleHtml, /本地画布按需待机/);
+  assert.match(idleHtml, /需要授权确认/);
+  assert.match(idleHtml, /测试错误提示/);
+  assert.match(idleHtml, /已复制/);
 });
 
 test('panel-state-helper：buildPanelStatePayload 与 fetchPendingChangesCount 透传运行态并容错（#277）', async () => {

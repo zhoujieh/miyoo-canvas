@@ -21,8 +21,8 @@
           "viewBox": "0 0 24 24",
           "mode": "fill"
         },
-        "entry": "packages/plugin/panels/panel.tsx",
-        "ui": "components"
+        "entry": "packages/plugin/panels/panel.html",
+        "ui": "html"
       }
     ],
     "commands": [
