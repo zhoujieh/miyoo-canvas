@@ -411,7 +411,7 @@ test('[业务] dispatchReviewKeydown：非输入态纯 Tab 跨按钮/画板/非�
 
   const flatShortcuts = SHORTCUT_GROUPS.flatMap(([, items]) => items);
   const panelToggleRow = flatShortcuts.find(item => item.label === '全屏画布');
-  const overlayToggleRow = flatShortcuts.find(item => item.label === '隐藏/显示连线与气泡');
+  const overlayToggleRow = flatShortcuts.find(item => item.label === '隐藏/显示连线、气泡与 Agent 动效');
   assert.ok(panelToggleRow);
   assert.ok(overlayToggleRow);
   assert.doesNotMatch(panelToggleRow.hint, /画布空白处/);

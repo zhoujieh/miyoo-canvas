@@ -96,7 +96,7 @@ export function Canvas(/** @type {any} */ { data, model, onChooseScene: _onChoos
     if (activeGlowBoardIds instanceof Set) return [...activeGlowBoardIds];
     return null;
   }, [canCollaborateAgent, activeGlowBoardIds]);
-  const elementBoxes = useAgentElementBoxes({ agents: sceneAgents, scene, bridges, planeRef: area });
+  const elementBoxes = useAgentElementBoxes({ agents: overlays ? sceneAgents : noAgents, scene, bridges, planeRef: area });
 
   const {
     adapter, camera, behavior, clusterZoom, zoomTier, enteringScene,
@@ -465,7 +465,7 @@ export function Canvas(/** @type {any} */ { data, model, onChooseScene: _onChoos
       {canMoveBoards && toolbarTextIds.length > 0 && <FreeTextToolbar area={area} id={toolbarTextIds[0]} fontSize={toolbarFontSize}
         hasFixedWidth={toolbarHasFixedWidth} onChange={(/** @type {any} */ value) => { void free.setFontSize(toolbarTextIds, value); }}
         onResetAutoWidth={() => { void free.resetTextAutoWidth(toolbarTextIds); }} />}
-      {canCollaborateAgent && <AgentCursorsLayer agents={sceneAgents} scene={paintedScene} elementBoxes={elementBoxes} />}
+      {canCollaborateAgent && overlays && <AgentCursorsLayer agents={sceneAgents} scene={paintedScene} elementBoxes={elementBoxes} />}
       {worldPinLayer}
       {pendingNativePrompt ? (
         <div className="native-bridge-prompt" role="status" data-testid="open-native-prompt">
