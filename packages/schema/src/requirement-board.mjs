@@ -286,6 +286,10 @@ export function normalizeRequirementBoard(raw, { now = () => new Date().toISOStr
     goals,
     scopeItems,
   };
+  const currentState = cleanOptionalText(rawOverview.currentState, 1500, { multiline: true });
+  if (currentState) overview.currentState = currentState;
+  const progress = cleanOptionalText(rawOverview.progress, 1500, { multiline: true });
+  if (progress) overview.progress = progress;
   const markdown = cleanOptionalText(rawOverview.markdown, MAX_OVERVIEW_MARKDOWN, { multiline: true });
   if (markdown) overview.markdown = markdown;
   const notes = cleanOptionalText(rawOverview.notes, 6000, { multiline: true });
@@ -354,6 +358,8 @@ export function mergeRequirementBoard(existing, patch, { now = () => new Date().
   if (incomingOverview.scopeItems === undefined && baseOverview.scopeItems !== undefined) merged.overview.scopeItems = baseOverview.scopeItems;
   if (incomingOverview.summary === undefined && baseOverview.summary !== undefined) merged.overview.summary = baseOverview.summary;
   if (incomingOverview.background === undefined && baseOverview.background !== undefined) merged.overview.background = baseOverview.background;
+  if (incomingOverview.currentState === undefined && baseOverview.currentState !== undefined) merged.overview.currentState = baseOverview.currentState;
+  if (incomingOverview.progress === undefined && baseOverview.progress !== undefined) merged.overview.progress = baseOverview.progress;
   if (incomingOverview.markdown === undefined && baseOverview.markdown !== undefined) merged.overview.markdown = baseOverview.markdown;
   if (incomingOverview.notes === undefined && baseOverview.notes !== undefined) merged.overview.notes = baseOverview.notes;
   return merged;

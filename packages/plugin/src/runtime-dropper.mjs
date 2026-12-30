@@ -247,10 +247,30 @@ async function cleanupRuntimeLeftovers(runtime, activeReleaseName, {
 }
 
 /**
- * @param {{ pluginRoot: string, runtime: string, installedVersion: string | null, targetVersion: string, currentStat: any, allPresent: boolean }} ctx
+ * @param {{
+ *   pluginRoot: string,
+ *   runtime: string,
+ *   installedVersion: string | null,
+ *   installedSource: string | null,
+ *   targetVersion: string,
+ *   source: string | null,
+ *   currentStat: any,
+ *   allPresent: boolean,
+ *   corePresent: boolean,
+ * }} ctx
  * @returns {Promise<{ runtime: string, updated: false, version: string, skippedReason?: string } | null>}
  */
-async function checkSkipRuntimeDrop({ pluginRoot, runtime, installedVersion, targetVersion, currentStat, allPresent }) {
+async function checkSkipRuntimeDrop({
+  pluginRoot,
+  runtime,
+  installedVersion,
+  installedSource,
+  targetVersion,
+  source,
+  currentStat,
+  allPresent,
+  corePresent,
+}) {
   if (installedVersion && compareSemver(installedVersion, targetVersion) > 0) {
     return { runtime, updated: false, version: installedVersion, skippedReason: 'older-version' };
   }
@@ -259,6 +279,9 @@ async function checkSkipRuntimeDrop({ pluginRoot, runtime, installedVersion, tar
   const hasExistingRuntime = installedVersion !== null || Boolean(currentStat?.isSymbolicLink());
   if (gitEntryStat?.isFile() && (isDefaultGlobalRuntime || hasExistingRuntime)) {
     return { runtime, updated: false, version: installedVersion ?? targetVersion, skippedReason: 'linked-worktree' };
+  }
+  if (installedSource === 'local-main' && installedVersion === targetVersion && !source && corePresent) {
+    return { runtime, updated: false, version: installedVersion, skippedReason: 'local-main-protected' };
   }
   if (installedVersion === targetVersion && allPresent) {
     return { runtime, updated: false, version: targetVersion };
@@ -317,9 +340,12 @@ export async function ensureRuntimeDropped(pluginRoot = PLUGIN_ROOT, options = {
   const currentLink = path.join(runtime, 'current');
   /** @type {string | null} */
   let installedVersion = null;
+  /** @type {string | null} */
+  let installedSource = null;
   try {
     const versionData = JSON.parse(await readFile(versionFile, 'utf8'));
     installedVersion = typeof versionData?.version === 'string' ? versionData.version : null;
+    installedSource = typeof versionData?.source === 'string' ? versionData.source : null;
   } catch (error) {
     if (!isExpectedErrorCode(error, MISSING_PATH_CODES)) {
       logPluginError('读取已安装 version.json 失败，将重新落盘', error);
@@ -327,11 +353,25 @@ export async function ensureRuntimeDropped(pluginRoot = PLUGIN_ROOT, options = {
   }
 
   const currentStat = await ignoreExpectedError(() => lstat(currentLink), MISSING_PATH_CODES, null);
-  const allPresent = hasSchemaFiles && hasServerSchemaFiles &&
+  const coreRelativeSet = new Set(CORE_RUNTIME_FILES);
+  const extraRelatives = requiredRelatives.filter(rel => !coreRelativeSet.has(rel));
+  const corePresent = hasSchemaFiles && hasServerSchemaFiles &&
     Boolean(currentStat?.isSymbolicLink()) &&
-    (await Promise.all(requiredRelatives.map(rel => existsNonEmptyReadable(path.join(runtime, rel))))).every(Boolean);
+    (await Promise.all(CORE_RUNTIME_FILES.map(rel => existsNonEmptyReadable(path.join(runtime, rel))))).every(Boolean);
+  const allPresent = corePresent &&
+    (await Promise.all(extraRelatives.map(rel => existsNonEmptyReadable(path.join(runtime, rel))))).every(Boolean);
   if (!force) {
-    const skipped = await checkSkipRuntimeDrop({ pluginRoot, runtime, installedVersion, targetVersion, currentStat, allPresent });
+    const skipped = await checkSkipRuntimeDrop({
+      pluginRoot,
+      runtime,
+      installedVersion,
+      installedSource,
+      targetVersion,
+      source,
+      currentStat,
+      allPresent,
+      corePresent,
+    });
     if (skipped) return skipped;
   }
 

@@ -366,26 +366,39 @@
   color: var(--colors-text-secondary);
 }
 
+.req-board-markdown ul {
+  row-gap: var(--spacing-sm);
+}
+
 .req-board-markdown ul:last-child,
 .req-board-markdown ol:last-child {
   margin-block-end: 0;
 }
 
-.req-board-markdown ul > li > span:first-child {
-  inline-size: 10px;
-  justify-content: flex-start;
+.req-board-markdown ul > li {
+  gap: 0;
 }
 
-.req-board-markdown ul > li > span:first-child > span:empty {
-  inline-size: 4px;
-  block-size: 4px;
-  background: var(--colors-text-disabled);
+.req-board-markdown ul > li > span:first-child {
+  display: none;
 }
 
 .req-board-markdown li ul,
 .req-board-markdown li ol {
   margin: var(--spacing-xs) 0 0;
   padding-inline-start: var(--spacing-md);
+}
+
+.req-board-markdown li ul > li > span:first-child {
+  display: inline-flex;
+  inline-size: 10px;
+  justify-content: flex-start;
+}
+
+.req-board-markdown li ul > li > span:first-child > span:empty {
+  inline-size: 4px;
+  block-size: 4px;
+  background: var(--colors-text-disabled);
 }
 
 .req-board-markdown li {
@@ -1308,9 +1321,15 @@
 }
 
 @container req-board (min-width: 640px) {
-  .req-board-brief-grid[data-brief-count="2"] {
+  .req-board-brief-grid[data-brief-count="2"],
+  .req-board-brief-grid[data-brief-count="3"],
+  .req-board-brief-grid[data-brief-count="4"] {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: stretch;
+  }
+
+  .req-board-brief-grid[data-brief-count="3"] > :last-child {
+    grid-column: 1 / -1;
   }
 }
 

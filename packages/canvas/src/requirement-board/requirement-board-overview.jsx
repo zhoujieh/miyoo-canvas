@@ -79,49 +79,46 @@ function CollapseReveal({ open, testId, children }) {
   );
 }
 
-/** @param {{ backgroundLines: string[], goals: string[] }} props */
-function BriefGrid({ backgroundLines, goals }) {
-  const hasBackground = backgroundLines.length > 0;
-  const hasGoals = goals.length > 0;
-  const briefCount = (hasBackground ? 1 : 0) + (hasGoals ? 1 : 0);
-  if (briefCount === 0) return null;
+/** @param {{ kind: string, testId: string, title: string, lines: string[] }} props */
+function BriefCard({ kind, testId, title, lines }) {
+  return (
+    <article className="req-board-brief-card" data-brief-kind={kind} data-testid={testId}>
+      <h3 className="req-board-brief-title">{title}</h3>
+      {lines.length > 1 ? (
+        <ul className="req-board-brief-list">
+          {lines.map((line, idx) => (
+            <li key={`${idx}-${line.slice(0, 12)}`} className="req-board-brief-list-item">
+              {line}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="req-board-brief-prose">{lines[0]}</p>
+      )}
+    </article>
+  );
+}
+
+/** @param {{ backgroundLines: string[], currentStateLines: string[], goals: string[], progressLines: string[] }} props */
+function BriefGrid({ backgroundLines, currentStateLines, goals, progressLines }) {
+  const cards = [
+    { kind: 'background', testId: 'req-board-background-card', title: '背景', lines: backgroundLines },
+    { kind: 'current-state', testId: 'req-board-current-state-card', title: '现状', lines: currentStateLines },
+    { kind: 'goals', testId: 'req-board-goals-card', title: '目标', lines: goals },
+    { kind: 'progress', testId: 'req-board-progress-card', title: '当前进度', lines: progressLines },
+  ].filter(card => card.lines.length > 0);
+  if (cards.length === 0) return null;
 
   return (
     <section
       className="req-board-brief-grid"
       data-testid="req-board-brief"
-      data-brief-count={briefCount}
-      aria-label="需求背景与核心目标"
+      data-brief-count={cards.length}
+      aria-label="需求背景、现状、目标与当前进度"
     >
-      {hasBackground && (
-        <article className="req-board-brief-card" data-brief-kind="background" data-testid="req-board-background-card">
-          <h3 className="req-board-brief-title">需求背景</h3>
-          {backgroundLines.length > 1 ? (
-            <ul className="req-board-brief-list">
-              {backgroundLines.map((line, idx) => (
-                <li key={`${idx}-${line.slice(0, 12)}`} className="req-board-brief-list-item">
-                  {line}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="req-board-brief-prose">{backgroundLines[0]}</p>
-          )}
-        </article>
-      )}
-
-      {hasGoals && (
-        <article className="req-board-brief-card" data-brief-kind="goals" data-testid="req-board-goals-card">
-          <h3 className="req-board-brief-title">核心目标</h3>
-          <ul className="req-board-goal-list">
-            {goals.map((goal, idx) => (
-              <li key={`${idx}-${goal.slice(0, 12)}`} className="req-board-goal-item">
-                <span className="req-board-goal-text">{goal}</span>
-              </li>
-            ))}
-          </ul>
-        </article>
-      )}
+      {cards.map(card => (
+        <BriefCard key={card.kind} kind={card.kind} testId={card.testId} title={card.title} lines={card.lines} />
+      ))}
     </section>
   );
 }
@@ -242,6 +239,8 @@ export function RequirementBoardOverview({ board, onLocateBoard }) {
   const overview = board?.overview ?? {};
   const markdownText = typeof overview.markdown === 'string' ? overview.markdown.trim() : '';
   const backgroundLines = parseBackgroundLines(overview.background);
+  const currentStateLines = parseBackgroundLines(overview.currentState);
+  const progressLines = parseBackgroundLines(overview.progress);
   const goals = Array.isArray(overview.goals)
     ? overview.goals.filter((/** @type {any} */ g) => typeof g === 'string' && g.trim()).map((/** @type {string} */ g) => g.trim())
     : [];
@@ -255,7 +254,12 @@ export function RequirementBoardOverview({ board, onLocateBoard }) {
     return (
       <div className="req-board-body" data-testid="req-board-overview">
         <div className="req-board-content-inner">
-          <BriefGrid backgroundLines={backgroundLines} goals={goals} />
+          <BriefGrid
+            backgroundLines={backgroundLines}
+            currentStateLines={currentStateLines}
+            goals={goals}
+            progressLines={progressLines}
+          />
 
           <section className="req-board-markdown" data-testid="req-board-markdown">
             <Markdown contentWidth="100%" components={MARKDOWN_COMPONENTS}>{markdownText}</Markdown>
@@ -282,7 +286,12 @@ export function RequirementBoardOverview({ board, onLocateBoard }) {
   return (
     <div className="req-board-body" data-testid="req-board-overview">
       <div className="req-board-content-inner">
-        <BriefGrid backgroundLines={backgroundLines} goals={goals} />
+        <BriefGrid
+          backgroundLines={backgroundLines}
+          currentStateLines={currentStateLines}
+          goals={goals}
+          progressLines={progressLines}
+        />
 
         {overview.summary && (
           <section className="req-board-lead" aria-label="核心摘要">

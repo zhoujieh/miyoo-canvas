@@ -57,7 +57,7 @@ export function toDotVariant(tone) {
 }
 
 export const REQUIREMENT_BOARD_PROMPTS = Object.freeze({
-  generateOverview: '请从当前项目需求文档出发生成精简版需求看板概览，并调用 miyoo_upsert_requirement_board 写入画布。严格遵守以下 5 条写作规范：1）结构分工：overview.background 写需求背景（2–3 条短句，换行分隔，讲清当前卡点与为什么改，关键数据最多 1–2 个）；overview.goals 写核心目标（2–3 条，动词开头、可核验的产出结果，禁空泛口号）；overview.markdown 写「## 核心改动（3–5 条）」与「## 边界与不做（1–2 条）」，可按需使用 2–3 列紧凑简表；overview.scopeItems 仅按需附带画板快捷定位（linkedSceneId/linkedBoardId）。2）极简控字：整篇概览（背景 + 目标 + 正文合计）控制在 300–500 字以内，每条要点 ≤ 1 句（30 字内），不复述 PRD 流水账、不写像素值/字段名/细节交互说明。3）排版硬禁令：overview.markdown 只允许 ## 二级标题与一级短要点（或 2–3 列简表），严禁多层嵌套缩进列表、严禁超过 2 行的长段落、单个章节不超过 5 条。4）不重复：background 与 goals 已写的内容，不要在 markdown 中重复再写一遍。5）标点风格：短句与条目末尾不加中文句号',
+  generateOverview: '请从当前项目需求文档出发生成精简版需求看板概览，并调用 miyoo_upsert_requirement_board 写入画布。严格遵守以下 5 条写作规范：1）4 要素必填分工：overview.background（背景）1–2 句讲清为什么做（≤ 20 字/条）；overview.currentState（现状）1–2 句讲清目前卡点或当前版本现状（≤ 20 字/条）；overview.goals（目标）2–3 条动词开头、可核验的产出结果（≤ 20 字/条）；overview.progress（当前进度）1–2 句讲清正在做什么、做到哪一步、还差什么（≤ 20 字/条）；overview.markdown 为可选精简补充，仅放「## 核心改动（3–4 条）」与「## 边界与不做（1–2 条）」；overview.scopeItems 只给精简短标题（≤ 12 字）与定位字段（linkedSceneId/linkedBoardId），不写与正文重复的长副标题。2）极简控字：整篇概览精简克制，每条要点 ≤ 1 句（尽量 ≤ 20 字，侧栏 1 行扫完不折行），不复述 PRD 流水账、不写像素值/字段名/细节交互说明。3）排版硬禁令：overview.markdown 只允许 ## 二级标题与一级短要点（或 2–3 列简表），严禁多层嵌套缩进列表、严禁超过 2 行的长段落、单个章节不超过 5 条。4）不重复：background/currentState/goals/progress 已写的内容，不要在 markdown 中重复再写一遍。5）标点风格：短句与条目末尾不加中文句号',
   fetchMetrics: '请拉取或整理本迭代核心指标与适用图表（可设置 KPI priority 数字越小越靠前），并调用 miyoo_upsert_metrics_snapshot 写入指标快照。',
 });
 

@@ -72,6 +72,24 @@ test('requirement-board #348: 双卡置顶 → 正文 → 紧凑关联画板顺�
   assert.ok(singleCardHtml.includes('data-brief-count="1"'));
   assert.ok(singleCardHtml.includes('req-board-brief-prose'));
   assert.equal(singleCardHtml.includes('data-testid="req-board-goals-card"'), false);
+
+  const fourCardHtml = renderToStaticMarkup(React.createElement(RequirementBoardOverview, {
+    board: {
+      title: '四要素看板',
+      overview: {
+        background: '为什么做',
+        currentState: '当前卡点',
+        goals: ['产出目标'],
+        progress: '已完成一半',
+      },
+    },
+  }));
+  assert.ok(fourCardHtml.includes('data-brief-count="4"'));
+  const bgPos = fourCardHtml.indexOf('data-testid="req-board-background-card"');
+  const csPos = fourCardHtml.indexOf('data-testid="req-board-current-state-card"');
+  const goalPos = fourCardHtml.indexOf('data-testid="req-board-goals-card"');
+  const progPos = fourCardHtml.indexOf('data-testid="req-board-progress-card"');
+  assert.ok(bgPos >= 0 && csPos > bgPos && goalPos > csPos && progPos > goalPos, '4 要素卡应按 背景 → 现状 → 目标 → 当前进度 顺序渲染');
 });
 
 test('requirement-board #272: 数据看板按 priority 升序渲染极简 KPI 卡片且无杂乱小文字', async () => {
