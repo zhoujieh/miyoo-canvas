@@ -1,0 +1,1 @@
+function u(...o){return f=>{let t=[];for(let n of o)if(typeof n=="function"){let e=n(f);t.push(typeof e=="function"?e:()=>n(null))}else if(n!=null){let e=n;e.current=f,t.push(()=>{e.current=null})}if(f!=null&&t.length>0)return()=>{for(let n of t)n()}}}export{u as a};

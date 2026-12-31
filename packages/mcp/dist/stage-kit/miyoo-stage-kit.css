@@ -1,0 +1,174 @@
+/* 零依赖 MiYoo 组件舞台样式（全量 .miyoo-stage-* 前缀隔离，亮暗自适应，无边框无线条） */
+.miyoo-stage {
+  color-scheme: light;
+  --ms-bg: #f5f5f7;
+  --ms-surface: #ffffff;
+  --ms-fill: rgba(0, 0, 0, 0.05);
+  --ms-fill-hover: rgba(0, 0, 0, 0.09);
+  --ms-text: #18181b;
+  --ms-text-muted: #71717a;
+  --ms-accent: #18181b;
+  --ms-on-accent: #ffffff;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  background: var(--ms-bg);
+  color: var(--ms-text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.miyoo-stage[data-theme="dark"] {
+  color-scheme: dark;
+  --ms-bg: #141416;
+  --ms-surface: #1e1e22;
+  --ms-fill: rgba(255, 255, 255, 0.08);
+  --ms-fill-hover: rgba(255, 255, 255, 0.14);
+  --ms-text: #f4f4f5;
+  --ms-text-muted: #a1a1aa;
+  --ms-accent: #f4f4f5;
+  --ms-on-accent: #18181b;
+}
+
+.miyoo-stage[data-embed="true"] {
+  background: transparent;
+  min-height: auto;
+  padding: 0;
+}
+
+.miyoo-stage[data-embed="true"] .miyoo-stage-canvas {
+  flex: none;
+  padding: 20px 0;
+}
+
+.miyoo-stage[data-embed="true"] .miyoo-stage-dock {
+  padding: 12px 0 0;
+  background: transparent;
+}
+
+.miyoo-stage-canvas {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  min-height: 0;
+}
+
+.miyoo-stage-mount {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+}
+
+.miyoo-stage-empty {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  color: var(--ms-text-muted);
+}
+
+.miyoo-stage-dock {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px 16px;
+  background: var(--ms-surface);
+}
+
+.miyoo-stage-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px 14px;
+}
+
+.miyoo-stage-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.miyoo-stage-label {
+  font-size: 12px;
+  color: var(--ms-text-muted);
+  white-space: nowrap;
+}
+
+.miyoo-stage-seg {
+  display: inline-flex;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 999px;
+  background: var(--ms-fill);
+}
+
+.miyoo-stage-seg-btn,
+.miyoo-stage-toggle,
+.miyoo-stage-action,
+.miyoo-stage-copy-btn {
+  border: 0;
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 12px;
+  line-height: 1.4;
+  background: var(--ms-fill);
+  color: var(--ms-text);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.miyoo-stage-seg-btn {
+  background: transparent;
+}
+
+.miyoo-stage-seg-btn[data-active="true"],
+.miyoo-stage-toggle[data-active="true"],
+.miyoo-stage-action {
+  background: var(--ms-accent);
+  color: var(--ms-on-accent);
+}
+
+.miyoo-stage-seg-btn:hover:not([data-active="true"]),
+.miyoo-stage-toggle:hover:not([data-active="true"]),
+.miyoo-stage-copy-btn:hover {
+  background: var(--ms-fill-hover);
+}
+
+.miyoo-stage-input {
+  width: 140px;
+  border: 0;
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 12px;
+  background: var(--ms-fill);
+  color: var(--ms-text);
+  outline: none;
+}
+
+.miyoo-stage-code {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--ms-fill);
+}
+
+.miyoo-stage-code[hidden] {
+  display: none;
+}
+
+.miyoo-stage-code-text {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  color: var(--ms-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

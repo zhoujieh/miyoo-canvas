@@ -1,5 +1,6 @@
 // src/main.mjs
 import { spawn as spawn3 } from "node:child_process";
+import { closeSync as closeSync2, mkdirSync, openSync as openSync2 } from "node:fs";
 import { mkdir as mkdir4, readFile as readFile8, writeFile as writeFile4 } from "node:fs/promises";
 import path12 from "node:path";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
@@ -448,7 +449,7 @@ import { homedir, tmpdir } from "node:os";
 import path2 from "node:path";
 
 // ../server/src/version.mjs
-var RUNTIME_VERSION = "0.18.0";
+var RUNTIME_VERSION = "0.19.0";
 var MIN_NODE_VERSION = "22.13.0";
 var MIN_NODE_ENGINE = `>=${MIN_NODE_VERSION}`;
 
@@ -1159,7 +1160,7 @@ function isValidStatusPayload(status) {
 import { execFile as execFile3 } from "node:child_process";
 import { promisify as promisify3 } from "node:util";
 
-// ../server/src/presence-targets.mjs
+// ../schema/src/presence.mjs
 var BUILDING_LEASE_MAX_AGE_MS = 20 * 6e4;
 
 // ../server/src/presence.mjs
@@ -1991,6 +1992,32 @@ async function registerProjectOnRunningServer({ origin, port, miyooHomeDir, lock
   }
   return regRes.json.project;
 }
+async function terminateUnlockedBootChild({ child, port, miyooHomeDir, killGraceMs = 1500 }) {
+  const pid = child?.pid;
+  const currentLock = await ignoreExpectedError(() => readServerLock(port, miyooHomeDir), ["ENOENT", "ENOTDIR"], null);
+  if (Number.isSafeInteger(pid) && pid > 0 && currentLock?.pid === pid) return false;
+  const signalChild = (sig) => {
+    if (!child || child.exitCode !== null && child.exitCode !== void 0 || child.signalCode !== null && child.signalCode !== void 0) return;
+    if (process.platform !== "win32" && Number.isSafeInteger(pid) && pid > 0) {
+      let sent = false;
+      disposeQuietly(() => {
+        process.kill(-pid, sig);
+        sent = true;
+      });
+      if (sent) return;
+    }
+    if (typeof child.kill === "function") disposeQuietly(() => child.kill(sig));
+    else if (Number.isSafeInteger(pid) && pid > 0) killQuietly(pid, sig);
+  };
+  signalChild("SIGTERM");
+  const forceTimer = setTimeout(() => {
+    const stillAlive = Number.isSafeInteger(pid) && pid > 0 ? pidAlive(pid) : Boolean(child && (child.exitCode === null || child.exitCode === void 0) && (child.signalCode === null || child.signalCode === void 0));
+    if (stillAlive) signalChild("SIGKILL");
+  }, killGraceMs);
+  forceTimer.unref?.();
+  child?.once?.("exit", () => clearTimeout(forceTimer));
+  return true;
+}
 async function ensureProjectServer({
   projectDir,
   profileDir,
@@ -2002,7 +2029,10 @@ async function ensureProjectServer({
   expectedVersion = RUNTIME_VERSION,
   extraEnv = {},
   trackRecent = true,
-  pluginRoot
+  pluginRoot,
+  bootTimeoutMs = 6e3,
+  bootKillGraceMs = 1500,
+  spawnImpl = spawn
 }) {
   const origin = canvasOriginFor(port);
   const miyooHomeDir = extraEnv.MIYOO_HOME ? path5.resolve(extraEnv.MIYOO_HOME) : void 0;
@@ -2029,21 +2059,13 @@ async function ensureProjectServer({
     if (project) {
       const { registryWarning } = await tryRecordRecent(project?.slug ?? matchedRecentSlug, project?.title ?? title);
       const updatedStatus = await fetchServerStatus(origin) ?? status;
-      return {
-        action: "running",
-        status: updatedStatus,
-        origin,
-        project,
-        ...registryWarning && { registryWarning }
-      };
+      return { action: "running", status: updatedStatus, origin, project, ...registryWarning && { registryWarning } };
     }
   }
   let hadRunningServer = Boolean(status);
   if (status || hasLockFile) {
     const stopped = await stopRunningServer({ origin, lock, port, miyooHomeDir });
-    if (!stopped) {
-      throw new Error(`\u7AEF\u53E3 ${port} \u4E0A\u7684\u65E7\u753B\u5E03\u670D\u52A1\u672A\u54CD\u5E94\u5173\u95ED\u8BF7\u6C42`);
-    }
+    if (!stopped) throw new Error(`\u7AEF\u53E3 ${port} \u4E0A\u7684\u65E7\u753B\u5E03\u670D\u52A1\u672A\u54CD\u5E94\u5173\u95ED\u8BF7\u6C42`);
   } else if (await stopLegacyProbeIfPresent(origin, miyooHomeDir)) {
     hadRunningServer = true;
   }
@@ -2069,7 +2091,7 @@ async function ensureProjectServer({
   });
   let child;
   try {
-    child = spawn(node.cmd, args, { detached: true, stdio: ["ignore", "ignore", stderrFd], env, ...safeCwd ? { cwd: safeCwd } : {} });
+    child = spawnImpl(node.cmd, args, { detached: true, stdio: ["ignore", "ignore", stderrFd], env, ...safeCwd ? { cwd: safeCwd } : {} });
   } catch (error) {
     disposeQuietly(() => closeSync(stderrFd));
     disposeQuietly(() => ignoreExpectedError(() => unlinkSync(stderrLogPath), ["ENOENT", "EBUSY", "EPERM"]));
@@ -2080,27 +2102,20 @@ async function ensureProjectServer({
     notifyEarlyExit?.();
   };
   const onExit = (code, signal) => {
-    if (!spawnFailure) {
-      spawnFailure = `\u8FDB\u7A0B\u63D0\u524D\u9000\u51FA\uFF08code=${code ?? "null"}, signal=${signal ?? "none"}\uFF09`;
-    }
+    if (!spawnFailure) spawnFailure = `\u8FDB\u7A0B\u63D0\u524D\u9000\u51FA\uFF08code=${code ?? "null"}, signal=${signal ?? "none"}\uFF09`;
     notifyEarlyExit?.();
   };
   child.once?.("error", onError);
   child.once?.("exit", onExit);
-  child.unref();
+  child.unref?.();
   try {
-    const deadline = performance.now() + 6e3;
+    const deadline = performance.now() + bootTimeoutMs;
     while (performance.now() < deadline) {
       if (spawnFailure) {
         const finalCheck = await fetchServerStatus(origin, { timeoutMs: 300 });
         if (finalCheck?.ok) {
           const { registryWarning } = await tryRecordRecent();
-          return {
-            action: hadRunningServer ? "repointed" : "started",
-            status: finalCheck,
-            origin,
-            ...registryWarning && { registryWarning }
-          };
+          return { action: hadRunningServer ? "repointed" : "started", status: finalCheck, origin, ...registryWarning && { registryWarning } };
         }
         const tail2 = readStderrTail();
         throw new Error(`\u542F\u52A8\u753B\u5E03\u670D\u52A1\u5931\u8D25\uFF1A${origin}\uFF08${spawnFailure}${tail2 ? `\uFF0Cstderr: ${tail2}` : ""}\uFF09`);
@@ -2108,16 +2123,12 @@ async function ensureProjectServer({
       const next = await fetchServerStatus(origin);
       if (next?.ok) {
         const { registryWarning } = await tryRecordRecent();
-        return {
-          action: hadRunningServer ? "repointed" : "started",
-          status: next,
-          origin,
-          ...registryWarning && { registryWarning }
-        };
+        return { action: hadRunningServer ? "repointed" : "started", status: next, origin, ...registryWarning && { registryWarning } };
       }
       if (spawnFailure) continue;
       await Promise.race([delay2(50, void 0, { ref: false }), earlyExitSignal]);
     }
+    await terminateUnlockedBootChild({ child, port, miyooHomeDir, killGraceMs: bootKillGraceMs });
     const tail = readStderrTail();
     throw new Error(`\u542F\u52A8\u753B\u5E03\u670D\u52A1\u8D85\u65F6\uFF1A${origin}${tail ? `\uFF08stderr: ${tail}\uFF09` : ""}`);
   } finally {
@@ -2140,6 +2151,10 @@ import os3 from "node:os";
 import path6 from "node:path";
 import { promisify as promisify4 } from "node:util";
 
+// ../schema/src/native-apps.mjs
+var NATIVE_PLATFORM_LIST = Object.freeze(["ios", "android", "harmony"]);
+var NATIVE_PLATFORM_SET = new Set(NATIVE_PLATFORM_LIST);
+
 // ../schema/src/surface-model.mjs
 var SURFACE_KINDS = Object.freeze(["web", "miniapp", "native-app", "image", "placeholder"]);
 var SOURCE_KINDS = Object.freeze(["url", "miniapp", "native-app", "image", "placeholder"]);
@@ -2155,7 +2170,7 @@ var DEFAULT_MINIAPP_CAPSULE = Object.freeze({
 });
 var SURFACE_KIND_SET = new Set(SURFACE_KINDS);
 var SURFACE_UNIT_SET = new Set(SURFACE_UNITS);
-var NATIVE_PLATFORM_SET = new Set(NATIVE_PLATFORMS);
+var NATIVE_PLATFORM_SET2 = new Set(NATIVE_PLATFORMS);
 var PLATFORM_DEFAULT_UNIT = Object.freeze({
   ios: "pt",
   android: "dp",
@@ -2417,6 +2432,7 @@ var iconNames = Object.freeze([
   "Minimize2",
   "Minus",
   "Monitor",
+  "MonitorSmartphone",
   "Moon",
   "MousePointer2",
   "Music",
@@ -3896,12 +3912,18 @@ async function ensureServerForOpen({ origin, fetchStatus, controller }) {
 
 // src/clipboard-helper.mjs
 import { spawn as spawn2 } from "node:child_process";
-function pipeToCommand(cmd, args, text, spawnImpl = spawn2, baseEnv = process.env) {
+var DEFAULT_CLIPBOARD_TIMEOUT_MS = 3e3;
+function pipeToCommand(cmd, args, text, { spawnImpl = spawn2, baseEnv = process.env, timeoutMs = DEFAULT_CLIPBOARD_TIMEOUT_MS } = {}) {
   return new Promise((resolve) => {
     let settled = false;
+    let timer = null;
     const finish = (result) => {
       if (settled) return;
       settled = true;
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
       resolve(result);
     };
     const env = {
@@ -3915,6 +3937,17 @@ function pipeToCommand(cmd, args, text, spawnImpl = spawn2, baseEnv = process.en
     } catch (error) {
       finish({ ok: false, error: formatErrorMessage(error) });
       return;
+    }
+    if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+      timer = setTimeout(() => {
+        timer = null;
+        try {
+          child.kill?.("SIGKILL");
+        } catch {
+        }
+        finish({ ok: false, error: `${cmd} \u6267\u884C\u8D85\u65F6\uFF08${timeoutMs}ms\uFF09` });
+      }, timeoutMs);
+      timer.unref?.();
     }
     let stderr = "";
     child.stderr?.on("data", (chunk) => {
@@ -3966,10 +3999,11 @@ async function writeClipboardText(text, deps = {}) {
   const platform = deps.platform ?? process.platform;
   const spawnImpl = deps.spawn ?? spawn2;
   const baseEnv = deps.env ?? process.env;
+  const timeoutMs = deps.timeoutMs ?? DEFAULT_CLIPBOARD_TIMEOUT_MS;
   const commands = getClipboardCommands(platform);
   let lastError = "\u5F53\u524D\u7CFB\u7EDF\u4E0D\u652F\u6301\u526A\u8D34\u677F\u5199\u5165\u3002";
   for (const [cmd, args] of commands) {
-    const res = await pipeToCommand(cmd, args, text, spawnImpl, baseEnv);
+    const res = await pipeToCommand(cmd, args, text, { spawnImpl, baseEnv, timeoutMs });
     if (res.ok) return { ok: true };
     if (res.error) lastError = res.error;
   }
@@ -4025,7 +4059,7 @@ var CORE_RUNTIME_FILES = [
   "canvas-dist/workspace.js",
   "canvas-dist/workspace.css"
 ];
-var RUNTIME_ENTRYPOINTS = ["mcp-stdio.mjs", "guide.md", "schema", "server", "canvas-dist", "version.json"];
+var RUNTIME_ENTRYPOINTS = ["mcp-stdio.mjs", "guide.md", "schema", "stage-kit", "server", "canvas-dist", "version.json"];
 var DEFAULT_KEEP_RELEASES = 3;
 var DEFAULT_RELEASE_MAX_AGE_MS = 24 * 60 * 60 * 1e3;
 function parseTempRuntimeOwnerPid(name) {
@@ -4226,6 +4260,7 @@ async function stageRuntimeRelease({
       copyFile(path9.join(mcpDist, "guide.md"), path9.join(stagingDir, "guide.md")),
       ...manifest ? [copyFile(manifestPath, path9.join(stagingDir, "runtime-manifest.json"))] : [],
       copyDirFiles(path9.join(mcpDist, "schema"), path9.join(stagingDir, "schema")),
+      ...await existsNonEmptyReadable(path9.join(mcpDist, "stage-kit", "miyoo-stage-kit.js")) ? [copyDirFiles(path9.join(mcpDist, "stage-kit"), path9.join(stagingDir, "stage-kit"))] : [],
       copyDirFiles(serverDist, path9.join(stagingDir, "server")),
       copyDirFiles(canvasDist, path9.join(stagingDir, "canvas-dist"))
     ]);
@@ -4794,7 +4829,9 @@ async function readUpdateReceipt(receiptPath, { currentVersion = RUNTIME_VERSION
     return null;
   }
 }
-async function activate(orca) {
+async function activate(orca, activateOptions = {}) {
+  const effectivePort = activateOptions.port ?? SERVER_PORT;
+  const effectiveOrigin = effectivePort === SERVER_PORT ? CANVAS_ORIGIN : canvasOriginFor(effectivePort);
   const runtimeInfo = await ensureRuntimeDropped(PLUGIN_ROOT);
   const serverScript = path12.join(runtimeInfo.runtime, "server", "server.mjs");
   const canvasDist = path12.join(runtimeInfo.runtime, "canvas-dist");
@@ -4817,14 +4854,14 @@ async function activate(orca) {
   const controller = createServerController({
     orca,
     pluginRoot: PLUGIN_ROOT,
-    port: SERVER_PORT,
+    port: effectivePort,
     serverScript,
     canvasDist,
     expectedVersion: runtimeInfo.version,
     getUpdateState: () => remoteState
   });
   async function buildPanelState(statusOverride = null) {
-    const status = statusOverride ?? await fetchServerStatus(CANVAS_ORIGIN);
+    const status = statusOverride ?? await fetchServerStatus(effectiveOrigin);
     if (!pluginInfoCache) {
       pluginInfoCache = await resolveInstalledPluginInfo().catch((error) => {
         logPluginError("\u89E3\u6790\u5DF2\u5B89\u88C5\u63D2\u4EF6\u4FE1\u606F\u5931\u8D25", error);
@@ -4837,11 +4874,11 @@ async function activate(orca) {
     });
     const activeUpdating = updateInFlight || receipt?.status === "running";
     const activeSlug = status?.ok ? normalizeProjectSlug(status?.slug) : null;
-    const pendingChangesCount = activeSlug ? await fetchPendingChangesCount(CANVAS_ORIGIN, activeSlug, { timeoutMs: 1200 }) : null;
+    const pendingChangesCount = activeSlug ? await fetchPendingChangesCount(effectiveOrigin, activeSlug, { timeoutMs: 1200 }) : null;
     return buildPanelStatePayload({
       status,
-      port: SERVER_PORT,
-      origin: CANVAS_ORIGIN,
+      port: effectivePort,
+      origin: effectiveOrigin,
       currentVersion: RUNTIME_VERSION,
       pluginKey: process.env.ORCA_PLUGIN_KEY?.trim() || pluginInfoCache?.pluginKey || DEFAULT_PLUGIN_KEY,
       isDev: Boolean(pluginInfoCache?.isDev),
@@ -4899,12 +4936,14 @@ async function activate(orca) {
     })();
     return remoteCheckPromise;
   }
-  try {
-    await controller.ensureServerRunning();
-  } catch (error) {
-    orca.log(`initial server start failed: ${formatErrorMessage(error)}`);
+  if (!activateOptions.skipBoot) {
+    try {
+      await controller.ensureServerRunning();
+    } catch (error) {
+      orca.log?.(`initial server start failed: ${formatErrorMessage(error)}`);
+    }
+    await controller.refreshStatusBar();
   }
-  await controller.refreshStatusBar();
   const heartbeat = setInterval(async () => {
     try {
       await controller.checkAndRestartIfNeeded();
@@ -5189,40 +5228,19 @@ async function activate(orca) {
       });
       if (blocked) return blocked;
       updateInFlight = true;
-      const initialReceipt = {
-        status: "running",
-        pluginKey: resolved.pluginKey,
-        fromVersion: RUNTIME_VERSION,
-        targetVersion,
-        startedAt: Date.now()
-      };
+      const initialReceipt = { status: "running", pluginKey: resolved.pluginKey, fromVersion: RUNTIME_VERSION, targetVersion, startedAt: Date.now() };
       await mkdir4(path12.dirname(receiptPath), { recursive: true });
       await writeFile4(receiptPath, JSON.stringify(initialReceipt, null, 2) + "\n", "utf8");
       await notifyPanelState();
       try {
-        const launch = buildUpdateRunnerLaunch({
-          pluginKey: resolved.pluginKey,
-          receiptPath,
-          fromVersion: RUNTIME_VERSION,
-          targetVersion
-        });
-        const child = spawn3(launch.cmd, launch.args, launch.spawnOpts);
-        child.unref();
+        spawnUpdateRunner({ pluginKey: resolved.pluginKey, receiptPath, fromVersion: RUNTIME_VERSION, targetVersion });
         const deadline = Date.now() + 2e4;
         while (Date.now() < deadline) {
           await new Promise((resolve) => setTimeout(resolve, 250));
-          const current = await readUpdateReceipt(receiptPath, {
-            currentVersion: RUNTIME_VERSION,
-            hasUpdate: Boolean(remoteState.hasUpdate)
-          });
-          if (current && current.status !== "running") {
-            return current;
-          }
+          const current = await readUpdateReceipt(receiptPath, { currentVersion: RUNTIME_VERSION, hasUpdate: Boolean(remoteState.hasUpdate) });
+          if (current && current.status !== "running") return current;
         }
-        return await readUpdateReceipt(receiptPath, {
-          currentVersion: RUNTIME_VERSION,
-          hasUpdate: Boolean(remoteState.hasUpdate)
-        }) ?? initialReceipt;
+        return await readUpdateReceipt(receiptPath, { currentVersion: RUNTIME_VERSION, hasUpdate: Boolean(remoteState.hasUpdate) }) ?? initialReceipt;
       } finally {
         updateInFlight = false;
         await notifyPanelState();
@@ -5238,37 +5256,39 @@ function buildUpdateRunnerLaunch({
   receiptPath = "",
   fromVersion = RUNTIME_VERSION,
   targetVersion = null,
-  preferredCwd = void 0
+  preferredCwd = void 0,
+  stderrFd = void 0
 } = {}) {
   const node = findNode();
   const env = { ...baseEnv, ...node.env };
   if (!node.env?.ELECTRON_RUN_AS_NODE) delete env.ELECTRON_RUN_AS_NODE;
-  const args = [
-    runnerScript,
-    "--plugin-key",
-    pluginKey,
-    "--receipt",
-    receiptPath,
-    "--from",
-    fromVersion
-  ];
-  if (targetVersion) {
-    args.push("--target", targetVersion);
-  }
+  const args = [runnerScript, "--plugin-key", pluginKey, "--receipt", receiptPath, "--from", fromVersion];
+  if (targetVersion) args.push("--target", targetVersion);
   const safeCwd = resolveSafeCwd(preferredCwd);
+  const stdio = ["ignore", "ignore", typeof stderrFd === "number" ? stderrFd : "pipe"];
   return {
     cmd: node.cmd,
     args,
-    spawnOpts: {
-      detached: true,
-      stdio: (
-        /** @type {'ignore'} */
-        "ignore"
-      ),
-      env,
-      ...safeCwd ? { cwd: safeCwd } : {}
-    }
+    spawnOpts: { detached: true, stdio, env, ...safeCwd ? { cwd: safeCwd } : {} }
   };
+}
+function spawnUpdateRunner(options = {}) {
+  const { spawnImpl = spawn3, logPath: explicitLogPath, ...launchOpts } = options;
+  const logFile = explicitLogPath || (launchOpts.receiptPath ? path12.join(path12.dirname(launchOpts.receiptPath), "plugin-update-runner.log") : path12.join(miyooHome(void 0), "plugin-update-runner.log"));
+  mkdirSync(path12.dirname(logFile), { recursive: true });
+  const stderrFd = openSync2(logFile, "a", 384);
+  try {
+    const launch = buildUpdateRunnerLaunch({ ...launchOpts, stderrFd });
+    const child = spawnImpl(launch.cmd, launch.args, launch.spawnOpts);
+    child.on?.("error", (err) => logPluginError("\u542F\u52A8\u540E\u53F0\u66F4\u65B0\u8FDB\u7A0B\u5931\u8D25", err));
+    child.unref?.();
+    return { child, logFile, launch };
+  } finally {
+    try {
+      closeSync2(stderrFd);
+    } catch {
+    }
+  }
 }
 async function deactivate() {
   for (const timer of activeTimers) {
@@ -5291,5 +5311,6 @@ export {
   resolveInitialTarget,
   resolvePluginRoot,
   runExec,
-  runOrcaCli
+  runOrcaCli,
+  spawnUpdateRunner
 };
