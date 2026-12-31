@@ -90,3 +90,14 @@ test('clampRunnerChatWidth and readSavedRunnerChatWidth enforce bounds and defau
   mem.set(RUNNER_CHAT_WIDTH_STORAGE_KEY, '9999');
   assert.equal(readSavedRunnerChatWidth(storage), RUNNER_CHAT_MAX_WIDTH);
 });
+
+test('hasInFlightRunnerTurn detects running/streaming turns and stops when all settle', async () => {
+  const { hasInFlightRunnerTurn } = await loadBundledModule(
+    'src/runner/runner-chat-pane.jsx',
+    { shimReactDom: true, jsx: 'automatic' },
+  );
+  assert.equal(hasInFlightRunnerTurn([]), false);
+  assert.equal(hasInFlightRunnerTurn([{ status: 'replied' }, { status: 'failed' }]), false);
+  assert.equal(hasInFlightRunnerTurn([{ status: 'replied' }, { status: 'running' }]), true);
+  assert.equal(hasInFlightRunnerTurn([{ status: 'streaming' }]), true);
+});

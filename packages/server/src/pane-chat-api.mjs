@@ -243,11 +243,16 @@ function startPaneReplyWatcher(params) {
 
   const scheduleObserver = () => {
     if (stopped || !ctx.sessionId || typeof adapter.readSession !== 'function') return;
-    if (typeof rt?.events?.clientCount === 'function' && rt.events.clientCount() <= 0) return;
     const delayMs = OBSERVER_BACKOFF_MS[Math.min(observerStep, OBSERVER_BACKOFF_MS.length - 1)];
     observerTimer = setTimeout(async () => {
       observerTimer = null;
       if (stopped) return;
+      // SSE 客户端短暂断线重连期间跳过本次拉取但不终止轮询，重连后立刻恢复流式推送
+      if (typeof rt?.events?.clientCount === 'function' && rt.events.clientCount() <= 0) {
+        observerStep = Math.min(observerStep + 1, OBSERVER_BACKOFF_MS.length - 1);
+        scheduleObserver();
+        return;
+      }
       let gotSlice = false;
       try {
         const obs = await readSessionDelta(ctx, { isFinal: false });

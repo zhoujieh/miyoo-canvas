@@ -19,6 +19,16 @@ export const RUNNER_CHAT_DEFAULT_WIDTH = 440;
 export const RUNNER_CHAT_MIN_WIDTH = 320;
 export const RUNNER_CHAT_MAX_WIDTH = 760;
 const RUNNER_STAGE_MIN_WIDTH = 320;
+const RUNNER_INFLIGHT_SYNC_MS = 4000;
+const INFLIGHT_TURN_STATUSES = new Set(['running', 'streaming', 'pending']);
+
+/**
+ * 判断多端体验聊天线程中是否存在仍在处理中的轮次（用于开启低频兜底对账）。
+ * @param {readonly any[]} turns
+ */
+export function hasInFlightRunnerTurn(turns) {
+  return Array.isArray(turns) && turns.some(t => t && INFLIGHT_TURN_STATUSES.has(t.status));
+}
 
 const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
 const EMPTY = /** @type {readonly any[]} */ (Object.freeze([]));
@@ -217,6 +227,8 @@ function useRunnerChatController({ contextEnvelope, isPublicReview, canCollabora
   const lastFailedRef = useRef(/** @type {{ text: string, options: any } | null} */ (null));
 
   const capabilities = useCompanionStreamStore((/** @type {any} */ s) => s.capabilities, store);
+  const turns = useCompanionStreamStore((/** @type {any} */ s) => s.turnsByScene[RUNNER_CHAT_THREAD_KEY] ?? EMPTY, store);
+  const hasInFlight = hasInFlightRunnerTurn(turns);
   const targetAgent = collab?.targetAgent ?? null;
   const launchState = collab?.launchState ?? null;
   const selectedBot = collab?.selectedBot;
@@ -231,11 +243,8 @@ function useRunnerChatController({ contextEnvelope, isPublicReview, canCollabora
     : (targetAgent?.kind === 'bot' ? targetAgent : defaultBot);
   const effectiveTargetAgent = activeSelectedBot ?? targetAgent;
 
-  useEffect(() => {
+  const syncRunnerThreads = useCallback(() => {
     if (isPublicReview || !canCollaborateAgent) return;
-    void preloadCompanionSessionCard().catch((/** @type {unknown} */ err) => {
-      console.debug?.('[runner-chat] 预热会话卡失败', err);
-    });
     void store.loadSceneThreads({
       sceneId: RUNNER_CHAT_THREAD_KEY,
       sceneGroupId: RUNNER_CHAT_THREAD_KEY,
@@ -243,6 +252,29 @@ function useRunnerChatController({ contextEnvelope, isPublicReview, canCollabora
       isPublicReview,
     });
   }, [isPublicReview, canCollaborateAgent, store]);
+
+  useEffect(() => {
+    if (isPublicReview || !canCollaborateAgent) return undefined;
+    void preloadCompanionSessionCard().catch((/** @type {unknown} */ err) => {
+      console.debug?.('[runner-chat] 预热会话卡失败', err);
+    });
+    syncRunnerThreads();
+    const onResume = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') syncRunnerThreads();
+    };
+    window.addEventListener('online', onResume);
+    document.addEventListener('visibilitychange', onResume);
+    return () => {
+      window.removeEventListener('online', onResume);
+      document.removeEventListener('visibilitychange', onResume);
+    };
+  }, [isPublicReview, canCollaborateAgent, syncRunnerThreads]);
+
+  useEffect(() => {
+    if (isPublicReview || !canCollaborateAgent || !hasInFlight) return undefined;
+    const timer = setInterval(syncRunnerThreads, RUNNER_INFLIGHT_SYNC_MS);
+    return () => clearInterval(timer);
+  }, [isPublicReview, canCollaborateAgent, hasInFlight, syncRunnerThreads]);
 
   const selectedSlashIds = useMemo(
     () => new Set([
