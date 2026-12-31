@@ -2,14 +2,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { disposeQuietly } from '@miyoo/schema/errors';
 import { Glyph as RawGlyph, preloadLucideIcons, useLucideIcons } from '../ui/icons';
-import { Button as RawButton, HStack, Popover as RawPopover, Text as RawText, TextInput as RawTextInput, VStack } from '../ui/workspace-controls';
+import { Button as RawButton, HStack, Popover as RawPopover, SearchInput as RawSearchInput, Text as RawText, VStack } from '../ui/workspace-controls';
 import { buildFullSceneIconCatalog, filterSceneIcons } from './scene-nav-icons.mjs';
 
 const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
 const Button = /** @type {import('react').ComponentType<any>} */ (RawButton);
 const Popover = /** @type {import('react').ComponentType<any>} */ (RawPopover);
+const SearchInput = /** @type {import('react').ComponentType<any>} */ (RawSearchInput);
 const Text = /** @type {import('react').ComponentType<any>} */ (RawText);
-const TextInput = /** @type {import('react').ComponentType<any>} */ (RawTextInput);
 
 const INITIAL_ICON_BATCH = 96;
 const ICON_BATCH_STEP = 72;
@@ -116,16 +116,12 @@ export function SceneIconPicker({
           onClick={stopRowEvent}
           onDoubleClick={stopRowEvent}
         >
-          <TextInput
-            label="搜索图标"
-            isLabelHidden
-            size="sm"
-            width="100%"
+          <SearchInput
+            shape="rounded" size="sm" width="100%"
+            label="搜索图标" isLabelHidden
             placeholder="搜索图标（如：购物、订单、alarm）"
-            startIcon={<Glyph name="Search" size={14} />}
-            value={query}
-            onChange={setQuery}
-            hasAutoFocus
+            value={query} onChange={setQuery}
+            hasAutoFocus hasClear
             data-testid="scene-icon-search"
           />
           {visibleItems.length > 0 ? (

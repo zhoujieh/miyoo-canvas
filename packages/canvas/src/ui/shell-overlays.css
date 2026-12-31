@@ -166,6 +166,17 @@ html[data-input-modality="keyboard"] :is(.ui-button, .ui-icon-button)[data-varia
 :where(.ui-input) :where(input, textarea)::placeholder {
   color: var(--colors-text-tertiary);
 }
+:is([data-astryx-theme="canvas"], .ui-anchored-panel, :root) .ui-input.ui-search-input {
+  background-color: var(--fill-input);
+}
+:is([data-astryx-theme="canvas"], .ui-anchored-panel, :root) .ui-input.ui-search-input:hover:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]) {
+  background-color: var(--fill-input-hover);
+}
+.ui-search-input input[type="search"]::-webkit-search-decoration,
+.ui-search-input input[type="search"]::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
 .ui-input:has(:disabled, [aria-disabled="true"], [data-disabled="true"]) {
   background-color: var(--fill-hover);
   color: var(--colors-text-disabled);
@@ -194,16 +205,16 @@ html[data-input-modality="keyboard"] :is(.ui-button, .ui-icon-button)[data-varia
 }
 /* 单层输入表面契约（单一源头）：凡位于自带表面的复合输入壳内的内层输入控件，在常态/悬停/聚焦/禁用全状态下清零重复表面；零 !important 且特异性胜过主题 (0,5,0) 规则。 */
 :is([data-astryx-theme="canvas"], .ui-anchored-panel, :root)
-  :is(.ui-field, .canvas-comment-input, .canvas-token-search)
+  :is(.ui-field, .canvas-comment-input)
   :is(.ui-input, input, textarea, [role="combobox"]):not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
 :is([data-astryx-theme="canvas"], .ui-anchored-panel, :root)
-  :is(.ui-field, .canvas-comment-input, .canvas-token-search)
+  :is(.ui-field, .canvas-comment-input)
   :is(.ui-input, input, textarea, [role="combobox"]):is(:hover, :focus-within):not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
 :is([data-astryx-theme="canvas"], .ui-anchored-panel, :root)
-  :is(.ui-field, .canvas-comment-input, .canvas-token-search)
+  :is(.ui-field, .canvas-comment-input)
   :is(.ui-input, input, textarea, [role="combobox"]):is(:disabled, [aria-disabled="true"], [data-disabled="true"], :has(:disabled, [aria-disabled="true"], [data-disabled="true"])),
 :is([data-astryx-theme="canvas"], .ui-anchored-panel, :root)
-  :is(.ui-field, .canvas-comment-input, .canvas-token-search)
+  :is(.ui-field, .canvas-comment-input)
   :is(.ui-input, input, textarea, [role="combobox"]):is(:disabled, [aria-disabled="true"], [data-disabled="true"], :has(:disabled, [aria-disabled="true"], [data-disabled="true"])):is(:hover, :focus-within) {
   background-color: transparent;
   background-image: none;

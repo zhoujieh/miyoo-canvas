@@ -306,6 +306,7 @@ test('排版区按 字重|字号 -> 行高|字距 -> 对齐 顺序渲染，且�
     assert.ok(!/>\s*px\s*</i.test(baseMarkup), '普通视图不得渲染 px 单位文本');
     assert.ok(!/Increment |Decrement /i.test(baseMarkup), '不得渲染步进箭头按钮');
     assert.ok(!typoSection.includes('垂直对齐'), '本期不得新增垂直对齐');
+    assert.ok(typoSection.includes('ui-segmented--rounded'), '排版对齐分段切换器应使用 shape="rounded"');
 
     const weightPos = typoSection.indexOf('字重');
     const sizePos = typoSection.indexOf('字号');
@@ -481,14 +482,14 @@ test('填充与描边按元素动态显示，三段颜色组与移除/分别设�
 test('颜色输入组内嵌文本输入经单一源头契约清除重复底色、圆角与阴影，且覆盖主题底色规则', () => {
   assert.ok(
     distCssHasRule(
-      /:is\(\[data-astryx-theme=canvas\],\.ui-anchored-panel,:root\)\s*:is\(\.ui-field,\.canvas-comment-input,\.canvas-token-search\)\s*:is\(\.ui-input,input,textarea,\[role=combobox\]\)/,
+      /:is\(\[data-astryx-theme=canvas\],\.ui-anchored-panel,:root\)\s*:is\(\.ui-field,\.canvas-comment-input\)\s*:is\(\.ui-input,input,textarea,\[role=combobox\]\)/,
       /background-color:transparent/,
     ),
     'dist/workspace.css 须包含复合输入壳单层表面清零契约',
   );
   assert.ok(
     distCssHasRule(
-      /:is\(\.ui-field,\.canvas-comment-input,\.canvas-token-search\)\s*:is\(\.ui-input/,
+      /:is\(\.ui-field,\.canvas-comment-input\)\s*:is\(\.ui-input/,
       /border-radius:0.*box-shadow:none|box-shadow:none.*border-radius:0/,
     ),
     'dist/workspace.css 须包含复合输入壳圆角与阴影清零契约',

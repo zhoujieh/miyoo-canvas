@@ -114,6 +114,7 @@ async function loadMockedSceneModule(entry) {
             export const Popover = props => ({ type: 'Popover', props });
             export const Text = props => ({ type: 'Text', props });
             export const TextInput = props => ({ type: 'TextInput', props });
+            export const SearchInput = props => ({ type: 'SearchInput', props });
             export const ContextMenu = props => ({ type: 'ContextMenu', props });
             export const Tooltip = props => ({ type: 'Tooltip', props });
             export const OverlayPortal = ({ children }) => children;

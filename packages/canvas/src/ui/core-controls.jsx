@@ -3,6 +3,7 @@ import React from 'react';
 import { Button as AstryxButton } from '@astryxdesign/core/Button';
 import { IconButton as AstryxIconButton } from '@astryxdesign/core/IconButton';
 import { TextInput as AstryxTextInput } from '@astryxdesign/core/TextInput';
+import { Glyph } from './icons';
 
 export { Badge } from '@astryxdesign/core/Badge';
 export { Card as SurfaceCard } from '@astryxdesign/core/Card';
@@ -28,9 +29,30 @@ export { MiYooProvider, OverlayPortal } from '@zhoujieh/miyoo-design';
 export { canvasTheme } from '@zhoujieh/miyoo-design/themes/canvas';
 
 /** @param {any} props */
-export function SearchPillInput(/** @type {any} */ { controlClassName, ...props }) {
-  const merged = ['ui-search-pill', controlClassName].filter(Boolean).join(' ');
-  return <AstryxTextInput type="search" {...props} controlClassName={merged} />;
+export function SearchInput(/** @type {any} */ {
+  shape = 'rounded',
+  controlClassName,
+  startIcon,
+  hasClear = true,
+  type = 'search',
+  ...props
+}) {
+  const shapeClass = shape === 'pill' ? 'ui-search-pill' : 'ui-search-rounded';
+  const merged = ['ui-input', 'ui-search-input', shapeClass, controlClassName].filter(Boolean).join(' ');
+  return (
+    <AstryxTextInput
+      type={type}
+      startIcon={startIcon === undefined ? <Glyph name="Search" size={14} /> : startIcon}
+      hasClear={hasClear}
+      {...props}
+      controlClassName={merged}
+    />
+  );
+}
+
+/** @param {any} props */
+export function SearchPillInput(/** @type {any} */ props) {
+  return <SearchInput {...props} shape="pill" />;
 }
 
 /** @param {any} Component @param {string} base @param {boolean} [control] @returns {React.ComponentType<any>} */

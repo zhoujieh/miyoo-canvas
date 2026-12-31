@@ -356,17 +356,17 @@ html[data-input-modality="keyboard"] [role="menu"][aria-label="画板操作"] [r
 [popover] > .canvas-token-picker--sidebar {
   --canvas-token-gutter: var(--spacing-2);
   position: fixed;
-  inline-size: 240px;
+  inline-size: 248px;
   position-area: none;
   position-try-fallbacks: none;
   inset: var(--canvas-token-top) auto auto calc(var(--canvas-token-edge) - var(--canvas-token-gutter));
   margin: 0;
   translate: -100% min(0px, calc(100dvb - var(--canvas-token-gutter) - var(--canvas-token-top) - 100%));
 }
-.canvas-token-picker-heading { order: -1; }
-.canvas-token-search input {
-  flex: 1; min-inline-size: 0; align-self: stretch; border: 0; padding: 0;
-  background: transparent; color: var(--colors-text, inherit); font: inherit; outline: 0;
+.canvas-token-picker-heading { order: -1; padding-inline-start: var(--spacing-xs); }
+.canvas-token-empty {
+  padding: var(--spacing-md) var(--spacing-xs);
+  text-align: center;
 }
 .canvas-token-result-status {
   position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%);

@@ -142,6 +142,7 @@ test('SceneEntry 提交改名后立即乐观展示新标题不闪回，服务端
               export const Popover = props => ({ type: 'Popover', props });
               export const Text = props => ({ type: 'Text', props });
               export const TextInput = props => ({ type: 'TextInput', props });
+              export const SearchInput = props => ({ type: 'SearchInput', props });
               export const ListRow = props => ({ type: 'ListRow', props });
               export const SectionHeader = props => ({ type: 'SectionHeader', props });
               export const ContextMenu = props => ({ type: 'ContextMenu', props });

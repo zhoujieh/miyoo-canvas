@@ -23,6 +23,8 @@ export {
   MiYooProvider,
   OverlayPortal,
   Popover,
+  SearchInput,
+  SearchPillInput,
   StackItem,
   StatusDot,
   Switch,

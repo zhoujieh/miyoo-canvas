@@ -1425,6 +1425,9 @@ html:not([data-input-modality="keyboard"]) :where(.ui-input):focus-within {
 .ui-segmented {
   border-radius: var(--rounded-full);
 }
+.ui-search-rounded {
+  border-radius: var(--rounded-md);
+}
 .ui-search-pill {
   border-radius: var(--rounded-full);
   padding-inline: var(--spacing-3, 12px);
@@ -1435,6 +1438,13 @@ html:not([data-input-modality="keyboard"]) :where(.ui-input):focus-within {
 .ui-segment-thumb {
   border-radius: var(--rounded-full);
   box-shadow: none;
+}
+.ui-segmented.ui-segmented--rounded {
+  border-radius: var(--rounded-md);
+}
+.ui-segmented.ui-segmented--rounded button[role="radio"],
+.ui-segmented.ui-segmented--rounded .ui-segment-thumb {
+  border-radius: var(--rounded-sm);
 }
 .ui-dialog, .ui-drawer {
   border-radius: var(--rounded-panel);
@@ -1609,9 +1619,6 @@ dialog.ui-drawer .ui-panel {
 .canvas-token-swatch {
   border-radius: var(--rounded-sm);
 }
-.canvas-token-search {
-  border-radius: var(--rounded-md);
-}
 .canvas-token-option {
   border-radius: var(--rounded-hover-card-item);
 }
@@ -1657,8 +1664,8 @@ dialog.ui-drawer .ui-panel {
   box-shadow: none;
 }
 /* 单层输入表面契约（外轮廓/阴影归 primitives.css）：复合输入壳内嵌套控件统一清零圆角与阴影。 */
-:is(.ui-field, .canvas-comment-input, .canvas-token-search) :is(.ui-input, .ui-input input, .ui-input textarea, .ui-input [role="combobox"], input, textarea, [role="combobox"]),
-:is(.ui-field, .canvas-comment-input, .canvas-token-search) :is(.ui-input, input, textarea, [role="combobox"]):is(:hover, :focus-within, :disabled, [aria-disabled="true"], [data-disabled="true"]) {
+:is(.ui-field, .canvas-comment-input) :is(.ui-input, .ui-input input, .ui-input textarea, .ui-input [role="combobox"], input, textarea, [role="combobox"]),
+:is(.ui-field, .canvas-comment-input) :is(.ui-input, input, textarea, [role="combobox"]):is(:hover, :focus-within, :disabled, [aria-disabled="true"], [data-disabled="true"]) {
   border-radius: 0;
   box-shadow: none;
 }

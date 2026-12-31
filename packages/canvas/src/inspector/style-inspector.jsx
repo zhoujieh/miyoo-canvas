@@ -205,7 +205,7 @@ function AlignmentField(/** @type {any} */ { item, onChange }) {
   const value = /** @type {Record<string, string>} */ ({ left: 'start', right: 'end' })[item.value] || item.value;
   if (!alignments.some((/** @type {any} */ [candidate]) => candidate === value)) return <CssInput item={item} icon="AlignLeft" onChange={onChange} />;
   return <StackItem size="fill">
-    <Segmented label={item.label} layout="fill" value={value} isDisabled={item.disabled} onChange={onChange}
+    <Segmented shape="rounded" label={item.label} layout="fill" value={value} isDisabled={item.disabled} onChange={onChange}
       options={alignments.map((/** @type {any} */ [value, label, icon]) => ({ value, label, icon }))} />
   </StackItem>;
 }

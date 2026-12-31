@@ -1,7 +1,7 @@
 // @ts-check
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Glyph } from '../ui/icons';
-import { Button, HStack, IconButton, Popover, Selector, Text, Tooltip, VStack, useCombobox } from '../ui/controls';
+import { Button, HStack, IconButton, Popover, SearchInput, Selector, Text, Tooltip, VStack, useCombobox } from '../ui/controls';
 import { colorProperties, isStyleValue } from './style-handoff-model.mjs';
 
 const patterns = /** @type {Record<string, any>} */ ({
@@ -75,19 +75,27 @@ function TokenOptions(/** @type {any} */ { group, value, heading, propertySelect
     if (activeId) document.getElementById(activeId)?.scrollIntoView({ block: 'nearest' });
   }, [activeId]);
 
-  return <VStack gap={2}>
-    <HStack gap={2} vAlign="center" className="canvas-token-search">
-      <Glyph name="Search" />
-      <input {...fieldProps} type="text" aria-label="搜索 Token" placeholder="搜索名称、用途或值"
-        value={query} autoComplete="off" data-autofocus
-        onChange={event => {
-          setQuery(event.target.value);
-          combobox.setHighlightedIndex(event.target.value.trim() ? 0 : -1);
-        }}
-        onKeyDown={event => {
-          if (['ArrowDown', 'ArrowUp', 'Enter'].includes(event.key)) onKeyDown(event);
-        }} />
-    </HStack>
+  return <VStack gap={2} className="canvas-token-picker-body">
+    <SearchInput
+      {...fieldProps}
+      shape="rounded"
+      size="sm"
+      width="100%"
+      label="搜索 Token"
+      isLabelHidden
+      placeholder="搜索名称、用途或值"
+      value={query}
+      autoComplete="off"
+      hasAutoFocus
+      hasClear
+      onChange={(/** @type {string} */ nextValue) => {
+        setQuery(nextValue);
+        combobox.setHighlightedIndex(nextValue.trim() ? 0 : -1);
+      }}
+      onKeyDown={(/** @type {any} */ event) => {
+        if (['ArrowDown', 'ArrowUp', 'Enter'].includes(event.key)) onKeyDown(event);
+      }}
+    />
     {propertySelector}
     <div role="status" className="canvas-token-result-status">
       {query.trim() && (items.length ? `${items.length} 个匹配的 Token` : '没有匹配的 Token')}
@@ -113,7 +121,7 @@ function TokenOptions(/** @type {any} */ { group, value, heading, propertySelect
           </div>;
         })}
       </div>)}
-    </div> : <Text type="caption" color="secondary">没有匹配的 Token</Text>}
+    </div> : <Text type="caption" color="secondary" className="canvas-token-empty">没有匹配的 Token</Text>}
     {heading}
   </VStack>;
 }
@@ -138,7 +146,7 @@ export function TokenPicker(/** @type {any} */ { groups, title, boundName, getVa
     setOpen(next);
   }
 
-  const picker = <Popover label={label} placement="start" alignment="start" presentation="adaptive" width={240}
+  const picker = <Popover label={label} placement="start" alignment="start" presentation="adaptive" width={248} padding={2}
     className={anchor ? 'canvas-token-picker--sidebar' : undefined}
     style={anchor ? /** @type {any} */ ({ '--canvas-token-edge': anchor.edge + 'px', '--canvas-token-top': anchor.top + 'px' }) : undefined}
     isOpen={isOpen} onOpenChange={changeOpen}

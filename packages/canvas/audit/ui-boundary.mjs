@@ -563,8 +563,8 @@ export function nestedHasViolations(source, relative) {
 export const INPUT_SINGLE_SURFACE_OUTLET_FILE = 'ui/shell-overlays.css';
 const magicInputExclusionRe = /\.ui-input\b[^,{]*:not\(\s*:has\(/;
 const magicInputNestedExclusionRe = /:not\(\s*:is\([^)]*\)\s*[^)]*\.ui-input\b/;
-const compositeInputShellPatchRe = /\.(?:ui-board-select|canvas-inspector-color-field|canvas-comment-input|ui-field|canvas-token-search)\b[^{,]*\.ui-input\b/;
-const unifiedInputContractSelectorRe = /:is\([^)]*\.ui-field[^)]*\.canvas-comment-input[^)]*\.canvas-token-search[^)]*\)/;
+const compositeInputShellPatchRe = /\.(?:ui-board-select|canvas-inspector-color-field|canvas-comment-input|ui-field)\b[^{,]*\.ui-input\b/;
+const unifiedInputContractSelectorRe = /:is\([^)]*\.ui-field[^)]*\.canvas-comment-input[^)]*\)/;
 const transparentBgDeclRe = /(?:^|;)\s*background(?:-color)?\s*:\s*(?:transparent|none)\b/i;
 
 function splitTopLevelSelectors(rawSelector) {

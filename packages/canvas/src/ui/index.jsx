@@ -88,9 +88,11 @@ export function EdgeLabel(/** @type {any} */ { text, className, ...props }) {
   return <button type="button" title={text} className={classes('ui-pill ui-edge-label', className)} {...props}>{text}</button>;
 }
 
-export function Segmented(/** @type {any} */ { renderIcon, ...props }) {
+export function Segmented(/** @type {any} */ { shape = 'pill', className, renderIcon, ...props }) {
+  const shapeClass = shape === 'rounded' ? 'ui-segmented--rounded' : 'ui-segmented--pill';
   return (
     <MiyooSegmented
+      className={classes(shapeClass, className)}
       renderIcon={renderIcon ?? (icon => (typeof icon === 'string' ? <Glyph name={icon} /> : icon))}
       {...props}
     />

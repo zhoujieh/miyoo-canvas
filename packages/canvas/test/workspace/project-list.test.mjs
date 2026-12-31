@@ -278,6 +278,7 @@ test('ProjectListPage 组件可正常加载并渲染初始状态，顶栏标题�
   assert.match(toolbarHtml, /我的项目看板/);
   assert.match(toolbarHtml, />4</);
   assert.match(toolbarHtml, /placeholder="搜索项目"/);
+  assert.match(toolbarHtml, /ui-input ui-search-input ui-search-pill/);
   assert.match(toolbarHtml, /aria-label="排序方式"/);
   assert.doesNotMatch(toolbarHtml, /运行中/);
   assert.match(toolbarHtml, /data-testid="workspace-theme-toggle"/);

@@ -299,11 +299,6 @@ dialog.ui-drawer .ui-panel {
   background: repeating-conic-gradient(var(--colors-border) 0% 25%, var(--colors-surface) 0% 50%)
     0 0 / var(--spacing-2) var(--spacing-2);
 }
-.canvas-token-search {
-  min-block-size: var(--size-element-md);
-  padding-inline: var(--spacing-2);
-  color: var(--colors-text-secondary);
-}
 .canvas-token-option {
   display: flex;
   align-items: center;

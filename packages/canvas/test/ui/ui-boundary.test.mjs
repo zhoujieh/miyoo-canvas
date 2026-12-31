@@ -230,7 +230,7 @@ test('拦截 胶囊或顶栏内嵌套 .workspace-pill 与二次毛玻璃/阴影�
 
 test('ui-boundary：拦截高特异性 .ui-input 黑名单排除链与散落局部透明补丁，放行单一源头契约', async () => {
   const okErrors = await withTempSrc({
-    'ui/shell-overlays.css': ':is([data-astryx-theme="canvas"], .ui-anchored-panel, :root) :is(.ui-field, .canvas-comment-input, .canvas-token-search) :is(.ui-input, input, textarea, [role="combobox"]):not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]) { background-color: transparent; background-image: none; border: 0; }\n',
+    'ui/shell-overlays.css': ':is([data-astryx-theme="canvas"], .ui-anchored-panel, :root) :is(.ui-field, .canvas-comment-input) :is(.ui-input, input, textarea, [role="combobox"]):not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]) { background-color: transparent; background-image: none; border: 0; }\n',
     'ui/shell-controls.css': '.ui-board-properties .ui-board-select .ui-input { flex: 1; min-inline-size: 0; padding: 0; }\n',
   }, uiBoundaryViolations);
   assert.deepEqual(okErrors, []);

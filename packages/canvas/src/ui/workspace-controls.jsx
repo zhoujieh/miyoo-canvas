@@ -16,6 +16,8 @@ export {
   LibraryEmptyState,
   MiYooProvider,
   OverlayPortal,
+  SearchInput,
+  SearchPillInput,
   StackItem,
   StatusDot,
   Text,
