@@ -6,7 +6,11 @@ import { StateView as _StateView } from '../ui/workspace-ui';
 import { openBoardInNewTab, resolveBoardOpenUrl } from './board-open-url.mjs';
 import { boardLoadDeadline, boardLoadLabels, boardSlowAfter } from './board-status.mjs';
 import { projectUrl } from '../canvas/project-path.mjs';
-import { getSurfaceDriver } from './surface-drivers.mjs';
+import {
+  formatBoardSourceLabel,
+  getSurfaceDriver,
+  resolveUnconnectedBoardDiagnostic,
+} from './surface-drivers.mjs';
 import './surface-chrome.css';
 
 const Button = /** @type {any} */ (_Button);
@@ -41,13 +45,7 @@ export const getResolvedNativeLiveContainer = () => resolvedNativeLiveContainer;
 export const LazyNativeLiveContainer = /** @type {import('react').ComponentType<any>} */ (lazy(preloadNativeLiveContainer));
 
 export function sourceLabel(/** @type {any} */ source) {
-  if (!source) return '';
-  if (source.kind === 'url') return source.url ?? (source.service + ' · ' + source.path);
-  if (source.kind === 'frame') return source.path ?? source.frameId ?? '';
-  if (source.kind === 'image') return source.src;
-  if (source.kind === 'miniapp') return source.entryPath ?? source.appId ?? source.service ?? '';
-  if (source.kind === 'native-app') return source.route ?? source.scheme ?? source.bundleId ?? '';
-  return source.reason;
+  return formatBoardSourceLabel(source);
 }
 
 export function imageUrl(/** @type {any} */ value) {
@@ -150,16 +148,10 @@ export function BoardContent(/** @type {any} */ {
     return <img key={imgAttempt} className="board-image" src={url} alt={board.title} draggable={false}
       referrerPolicy="no-referrer" onError={() => setBroken(true)} />;
   }
-  const isImage = kind === 'image';
-  const isFrame = kind === 'frame';
-  return <StateView isCompact kind={isImage ? 'image-failed' : 'unconnected'} theme={board.theme} isPublicReview={isPublicReview}
-    diagnostic={{
-      boardTitle: board.title, boardId: board.id, filePath: isImage ? board.source.src : (isFrame ? (board.source?.path ?? '') : ''),
-      summary: isImage
-        ? (url ? '图片资源加载失败' : '图片路径无效或不在项目素材目录中')
-        : (isFrame ? '本地 Frame 静态服务尚未就绪' : (board.source?.reason || '尚未配置有效的页面地址')),
-    }}
-    onRetry={isImage ? () => { setBroken(false); setImgAttempt((/** @type {any} */ value) => value + 1); } : undefined} />;
+  const fallbackInfo = resolveUnconnectedBoardDiagnostic(board, { url });
+  return <StateView isCompact kind={fallbackInfo.stateKind} theme={board.theme} isPublicReview={isPublicReview}
+    diagnostic={fallbackInfo.diagnostic}
+    onRetry={fallbackInfo.canRetry ? () => { setBroken(false); setImgAttempt((/** @type {any} */ value) => value + 1); } : undefined} />;
 }
 
 export function PreviewOffline(/** @type {any} */ { board, previewId, isPublicReview = false, onRetry }) {

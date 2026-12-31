@@ -19,7 +19,7 @@ import { FreeElementNode } from '../canvas/free-element-node';
 import { ResizeHandles } from '../canvas/resize-handles';
 import { SectionNode } from '../canvas/section-node';
 import { isSectionGroup } from '../canvas/section-model.mjs';
-import { hasOfflineSurfaceUiTree, resolveBoardInteractive } from '../canvas/board-selection.mjs';
+import { hasOfflineSurfaceUiTree, isNativeAppSurface, resolveBoardInteractive } from '../canvas/board-selection.mjs';
 import { syncPlaneCameraVars } from '../canvas/canvas-camera-store.mjs';
 import { PARKED_BOARD_POSITION, resolveBoardNodeDisplay } from '../board/live-pool.mjs';
 export const minimumZoom = 0.02;
@@ -146,7 +146,7 @@ const BoardNode = memo(function BoardNode(/** @type {any} */ { id, data: board, 
   const effectiveDisplay = resolveBoardNodeDisplay(display, parked);
   const source = sources.get(id);
   const liveSurface = !parked && effectiveDisplay === 'live' && Boolean(source) && !source.offline;
-  const isNativeBoard = board?.source?.kind === 'native-app';
+  const isNativeBoard = isNativeAppSurface(board);
   const hasOfflineUiTree = hasOfflineSurfaceUiTree(board);
   const offlineUiTreeActive = !parked && hasOfflineUiTree && !liveSurface && !(isNativeBoard && mode === 'preview' && !hostPick);
   const bridgedComment = mode === 'comment' && singlePressed && Boolean(frameDocument);

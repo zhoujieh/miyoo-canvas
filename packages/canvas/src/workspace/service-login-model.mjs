@@ -8,10 +8,11 @@ import {
   resolveServiceLoginUrl,
 } from '@miyoo/schema/service-login';
 
+import { supportsBoardServiceLogin } from '../board/surface-drivers.mjs';
+
 /** @param {any} source */
 function hasBoardServiceRef(source) {
-  return Boolean(source && (source.kind === 'url' || source.kind === 'miniapp')
-    && typeof source.service === 'string' && source.service.length > 0 && source.url === undefined);
+  return supportsBoardServiceLogin(source);
 }
 
 const GUIDE_STORAGE_PREFIX = 'miyoo-login-guide:';

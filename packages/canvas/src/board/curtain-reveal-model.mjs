@@ -7,6 +7,8 @@
  * - 兼容 #226 僵尸 building 落盘的 `x-agent-status: 'interrupted'` 中断恢复态。
  */
 
+import { isPlaceholderSurface } from './surface-drivers.mjs';
+
 export const CURTAIN_RETRY_DELAY_MS = 600;
 export const CURTAIN_REVEAL_DURATION_MS = 220;
 export const CURTAIN_RETRYABLE_STATUSES = Object.freeze(new Set([404, 502, 503, 504]));
@@ -28,7 +30,7 @@ export function isBoardPlaceholderBuilding(/** @type {any} */ board) {
   if (!board) return false;
   if (board['x-agent-status'] === 'interrupted') return false;
   if (board['x-agent-status'] === 'building') return true;
-  return board.source?.kind === 'placeholder';
+  return isPlaceholderSurface(board);
 }
 
 export function isRetryableCurtainFailure(/** @type {any} */ loadError = null) {

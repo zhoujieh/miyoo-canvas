@@ -8,6 +8,7 @@ import { emitBoardAuthRequired } from '../workspace/service-login-model.mjs';
 import { resumePage } from './route-recovery.mjs';
 export { BACK_BOUNDARY_NOTICE } from './back-boundary.mjs';
 import { shouldExpectAppContainer } from './container-handshake.mjs';
+import { getSurfaceDriver } from './surface-drivers.mjs';
 import { connect, sanitizeCanvasZoomMessage } from './board-bridge-connect.mjs';
 import {
   PageRecovery,
@@ -67,9 +68,8 @@ function computeSafeAreaSpec({
   const effectiveInset = !isPc && effectiveSafeAreaMode === 'inset';
   const compiledSafeAreaAdaptCss = (
     !isPc
-    && board.surfaceKind !== 'miniapp'
-    && board.surfaceKind !== 'native-app'
-    && board.source?.kind !== 'miniapp'
+    && getSurfaceDriver(board.surfaceKind ?? board.source?.kind).supportsSafeAreaAdapt
+    && getSurfaceDriver(board.source?.kind ?? board.surfaceKind).supportsSafeAreaAdapt
   )
     ? compileSafeAreaAdaptCss(board.context?.safeAreaAdapt)
     : '';
