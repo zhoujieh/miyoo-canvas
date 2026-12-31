@@ -13,6 +13,15 @@ export {
   resolveProjectNativeApp,
   runnerVirtualBoardId,
 } from './native-apps.mjs';
+export {
+  CHAT_ENABLED_PANE_IDS,
+  PANE_THREAD_KEY_PREFIX,
+  PANE_THREAD_KEY_RE,
+  WORKSPACE_PANE_IDS,
+  buildPaneThreadKey,
+  isAllowedPaneThreadKey,
+  parsePaneThreadKey,
+} from './workspace-panes.mjs';
 
 export const SURFACE_KINDS = Object.freeze(['web', 'miniapp', 'native-app', 'image', 'placeholder']);
 export const SOURCE_KINDS = Object.freeze(['url', 'frame', 'miniapp', 'native-app', 'image', 'placeholder']);

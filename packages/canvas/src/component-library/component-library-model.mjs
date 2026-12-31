@@ -1,9 +1,10 @@
 // @ts-check
+import { WORKSPACE_PANE_IDS, buildPaneThreadKey } from '@miyoo/schema/surface-model';
 import { projectUrl } from '../canvas/project-path.mjs';
 
-export const COMPONENT_LIBRARY_PANE_KIND = 'component-library';
+export const COMPONENT_LIBRARY_PANE_KIND = WORKSPACE_PANE_IDS.COMPONENT_LIBRARY;
 export const COMPONENT_LIBRARY_TITLE = '组件库';
-export const COMPONENT_LIBRARY_THREAD_KEY = '@pane:component-library';
+export const COMPONENT_LIBRARY_THREAD_KEY = buildPaneThreadKey(WORKSPACE_PANE_IDS.COMPONENT_LIBRARY);
 export const COMPONENT_LIBRARY_DEFAULT_WIDTH = 680;
 export const COMPONENT_LIBRARY_MIN_WIDTH = 420;
 export const COMPONENT_LIBRARY_MAX_WIDTH = 1120;

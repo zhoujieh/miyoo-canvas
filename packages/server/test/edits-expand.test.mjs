@@ -147,6 +147,9 @@ test('[业务] addScene 支持 placeholder 占位画板与 x-agent-status，拒�
     { id: 'bad-reason', title: '非法 reason', source: { kind: 'placeholder', reason: 123 } },
     { id: 'bad-frame-id', title: '非法 frameId', source: { kind: 'frame', frameId: '../escape', path: 'frames/../escape.html' } },
     { id: 'bad-frame-path', title: '路径不匹配', source: { kind: 'frame', frameId: 'frame-ok1', path: 'frames/frame-other.html' } },
+    { id: 'blocked-miniapp', title: '未开放 miniapp', source: { kind: 'miniapp', entryPath: '/pages/index' } },
+    { id: 'blocked-native', title: '未开放 native-app', source: { kind: 'native-app', platform: 'ios', bundleId: 'com.demo.app' } },
+    { id: 'blocked-image', title: '未开放 image', source: { kind: 'image', src: 'assets/demo.png' } },
   ]) {
     const res = await send(frameAdded.body.etag, { op: 'addScene', scene: invalidScene });
     assert.equal(res.status, 422, `应拒绝 ${invalidScene.id}`);

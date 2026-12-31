@@ -1,4 +1,5 @@
 // @ts-check
+import { WORKSPACE_PANE_IDS, parsePaneThreadKey } from '@miyoo/schema/surface-model';
 import { readComponentLibraryState, readLocalMount } from './component-library-store.mjs';
 
 const MAX_CONTEXT_TEXT_CHARS = 2400;
@@ -62,6 +63,75 @@ function appendRunnerPromptContext(headerLines, env) {
 }
 
 /**
+ * 注入「组件库」面板实时上下文与服务端安全解析的本地组件源码路径。
+ * @param {{
+ *   headerLines: string[],
+ *   env: Record<string, unknown> | null,
+ *   descDir: string | null,
+ *   profileDir: string | null,
+ *   miyooHomeDir: string | undefined,
+ *   onWarning: ((scope: string, error: unknown) => void) | null,
+ * }} ctx
+ */
+async function appendComponentLibraryPromptContext({ headerLines, env, descDir, profileDir, miyooHomeDir, onWarning }) {
+  const view = typeof env?.view === 'string' ? clipPaneText(env.view, 40) : '';
+  const componentId = typeof env?.componentId === 'string' ? clipPaneText(env.componentId, 80) : '';
+  const componentName = typeof env?.componentName === 'string' ? clipPaneText(env.componentName, 120) : '';
+  const category = typeof env?.category === 'string' ? clipPaneText(env.category, 80) : '';
+  if (view) headerLines.push(`当前视图：${view}`);
+  if (category) headerLines.push(`当前分类：${category}`);
+  if (componentId || componentName) {
+    headerLines.push(`当前聚焦组件：${[componentName, componentId ? `(${componentId})` : ''].filter(Boolean).join(' ')}`);
+  }
+
+  const mount = profileDir ? await readLocalMount(profileDir).catch((/** @type {unknown} */ error) => { onWarning?.('async-op', error); return null; }) : null;
+  if (mount?.repoPath) {
+    headerLines.push(`组件库源码仓路径：${mount.repoPath}`);
+    if (descDir && componentId) {
+      const state = await readComponentLibraryState({
+        descDir, profileDir, miyooHomeDir, isPublicReview: false,
+      }).catch((/** @type {unknown} */ error) => { onWarning?.('async-op', error); return null; });
+      const comp = state?.library?.components?.find((/** @type {{ id?: string }} */ c) => c?.id === componentId) ?? null;
+      if (comp?.sourceFile) headerLines.push(`目标组件源码：${comp.sourceFile}`);
+      if (comp?.docFile) headerLines.push(`目标组件文档：${comp.docFile}`);
+    }
+  }
+}
+
+/**
+ * 注入「需求看板」面板实时上下文。
+ * @param {{ headerLines: string[], env: Record<string, unknown> | null }} ctx
+ */
+function appendRequirementBoardPromptContext({ headerLines, env }) {
+  const boardTitle = typeof env?.boardTitle === 'string' ? clipPaneText(env.boardTitle, 120) : '';
+  const tab = typeof env?.tab === 'string' ? clipPaneText(env.tab, 40) : '';
+  const sceneTitle = typeof env?.sceneTitle === 'string' ? clipPaneText(env.sceneTitle, 120) : '';
+  const sceneId = typeof env?.sceneId === 'string' ? clipPaneText(env.sceneId, 80) : '';
+  if (boardTitle) headerLines.push(`当前需求看板：${boardTitle}`);
+  if (tab) headerLines.push(`当前页签：${tab}`);
+  if (sceneTitle || sceneId) {
+    headerLines.push(`当前画布场景：${[sceneTitle, sceneId ? `(${sceneId})` : ''].filter(Boolean).join(' ')}`);
+  }
+}
+
+/**
+ * 按面板 ID 分发上下文格式化器（键与 `@miyoo/schema` 的 `WORKSPACE_PANE_IDS` 同源）。
+ * @type {Readonly<Record<string, (ctx: {
+ *   headerLines: string[],
+ *   env: Record<string, unknown> | null,
+ *   descDir: string | null,
+ *   profileDir: string | null,
+ *   miyooHomeDir: string | undefined,
+ *   onWarning: ((scope: string, error: unknown) => void) | null,
+ * }) => Promise<void> | void>>}
+ */
+export const PANE_ENVELOPE_FORMATTERS = Object.freeze({
+  [WORKSPACE_PANE_IDS.COMPONENT_LIBRARY]: appendComponentLibraryPromptContext,
+  [WORKSPACE_PANE_IDS.REQUIREMENT_BOARD]: appendRequirementBoardPromptContext,
+  [WORKSPACE_PANE_IDS.MULTI_DEVICE_RUNNER]: ({ headerLines, env }) => appendRunnerPromptContext(headerLines, env),
+});
+
+/**
  * 仅在服务端安全读取可选的本机 `repoPath` 与目标组件文件路径，绝不接受客户端传入宿主机路径。
  * @param {{
  *   threadKey: string,
@@ -94,41 +164,10 @@ export async function buildPanePromptEnvelope({
     '说明：本消息来自右侧功能面板底部对话，请直接回复用户（勿写入 canvas/changes.json 或画布大头针）',
   ];
 
-  if (threadKey === '@pane:component-library') {
-    const view = typeof env?.view === 'string' ? clipPaneText(env.view, 40) : '';
-    const componentId = typeof env?.componentId === 'string' ? clipPaneText(env.componentId, 80) : '';
-    const componentName = typeof env?.componentName === 'string' ? clipPaneText(env.componentName, 120) : '';
-    const category = typeof env?.category === 'string' ? clipPaneText(env.category, 80) : '';
-    if (view) headerLines.push(`当前视图：${view}`);
-    if (category) headerLines.push(`当前分类：${category}`);
-    if (componentId || componentName) {
-      headerLines.push(`当前聚焦组件：${[componentName, componentId ? `(${componentId})` : ''].filter(Boolean).join(' ')}`);
-    }
-
-    const mount = profileDir ? await readLocalMount(profileDir).catch((/** @type {unknown} */ error) => { onWarning?.('async-op', error); return null; }) : null;
-    if (mount?.repoPath) {
-      headerLines.push(`组件库源码仓路径：${mount.repoPath}`);
-      if (descDir && componentId) {
-        const state = await readComponentLibraryState({
-          descDir, profileDir, miyooHomeDir, isPublicReview: false,
-        }).catch((/** @type {unknown} */ error) => { onWarning?.('async-op', error); return null; });
-        const comp = state?.library?.components?.find((/** @type {any} */ c) => c?.id === componentId) ?? null;
-        if (comp?.sourceFile) headerLines.push(`目标组件源码：${comp.sourceFile}`);
-        if (comp?.docFile) headerLines.push(`目标组件文档：${comp.docFile}`);
-      }
-    }
-  } else if (threadKey === '@pane:requirement-board') {
-    const boardTitle = typeof env?.boardTitle === 'string' ? clipPaneText(env.boardTitle, 120) : '';
-    const tab = typeof env?.tab === 'string' ? clipPaneText(env.tab, 40) : '';
-    const sceneTitle = typeof env?.sceneTitle === 'string' ? clipPaneText(env.sceneTitle, 120) : '';
-    const sceneId = typeof env?.sceneId === 'string' ? clipPaneText(env.sceneId, 80) : '';
-    if (boardTitle) headerLines.push(`当前需求看板：${boardTitle}`);
-    if (tab) headerLines.push(`当前页签：${tab}`);
-    if (sceneTitle || sceneId) {
-      headerLines.push(`当前画布场景：${[sceneTitle, sceneId ? `(${sceneId})` : ''].filter(Boolean).join(' ')}`);
-    }
-  } else if (threadKey === '@pane:multi-device-runner') {
-    appendRunnerPromptContext(headerLines, env);
+  const paneId = parsePaneThreadKey(threadKey);
+  const formatter = paneId ? PANE_ENVELOPE_FORMATTERS[paneId] : null;
+  if (formatter) {
+    await formatter({ headerLines, env, descDir, profileDir, miyooHomeDir, onWarning });
   }
 
   if (typeof env?.summary === 'string' && env.summary.trim()) {

@@ -7,6 +7,7 @@ import {
   inheritExpandedSceneProps,
   makeUniqueCanvasId,
 } from './expand-board-model.mjs';
+import { isPlaceholderSurface } from '../board/surface-drivers.mjs';
 import { persistExpandedSceneAndLink } from './expand-board-ops.mjs';
 
 export const EXPAND_INTENT_KINDS = Object.freeze({
@@ -171,8 +172,8 @@ function formatBoardInventory(/** @type {any} */ boards = []) {
   if (!list.length) return '- （暂无其他画板）';
   return list.map((/** @type {any} */ board) => {
     const title = cleanText(board.title, 40) || board.id;
-    const pathOrUrl = board.source?.kind === 'placeholder'
-      ? `placeholder（${board.source.reason || '待生成'}）`
+    const pathOrUrl = isPlaceholderSurface(board)
+      ? `placeholder（${board.source?.reason || '待生成'}）`
       : (board.source?.path || board.source?.url || '未知来源');
     return `- id: \`${board.id}\` | 标题: ${title} | 路径/来源: \`${pathOrUrl}\``;
   }).join('\n');

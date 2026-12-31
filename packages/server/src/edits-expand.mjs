@@ -1,10 +1,19 @@
 // @ts-check
+import { checkSource } from '@miyoo/schema';
+
 const NEW_SCENE_FIELDS = [
   'id', 'parent', 'title', 'source', 'device', 'radius', 'theme',
   'locale', 'data', 'status', 'context', 'embed', 'variantOf', 'notes', 'x-agent-status',
 ];
 const AGENT_STATUS_VALUES = new Set(['building', 'ready', 'interrupted']);
 const SCENE_DATA_FIELDS = ['identity', 'mock', 'note', 'mode'];
+
+/**
+ * `PATCH /api/canvas { op: 'addScene' }` 允许新建的画板来源类型策略表：
+ * - `url`（画布连线扩板）、`frame`（本地空白 Frame）、`placeholder`（AI/人工占位画板）
+ * - `miniapp`、`native-app`、`image` 经 MCP 采集/建板链路写入，此处保持与现网一致显式拦截
+ */
+export const ADD_SCENE_ALLOWED_SOURCE_KINDS = Object.freeze(['url', 'frame', 'placeholder']);
 
 /** @param {any} target @param {any} patchData @param {string} at @param {any} helpers */
 export function mergeSceneData(target, patchData, at, { object, requireObject, requireId, reject, assignFields }) {
@@ -25,68 +34,6 @@ export function mergeSceneData(target, patchData, at, { object, requireObject, r
 }
 const NEW_LINK_FIELDS = ['id', 'kind', 'from', 'to', 'label', 'labelPosition', 'anchor'];
 const ANCHOR_FIELDS = ['selector', 'text', 'route', 'side', 'point'];
-
-const FRAME_SOURCE_ID_RE = /^frame-[a-z0-9][a-z0-9_-]{1,56}$/;
-const FRAME_ORIGINS = new Set(['manual', 'figma']);
-
-/** @param {any} source @param {string} at @param {any} helpers */
-function validateFrameSceneSource(source, at, { object, requireObject, reject }) {
-  requireObject(source, ['kind', 'frameId', 'path', 'origin', 'figma'], at, false);
-  if (typeof source.frameId !== 'string' || !FRAME_SOURCE_ID_RE.test(source.frameId)) {
-    reject(422, 'STRUCTURE_INVALID', at + '/frameId', 'frameId 格式无效');
-  }
-  if (source.path !== `frames/${source.frameId}.html`) {
-    reject(422, 'STRUCTURE_INVALID', at + '/path', 'path 必须与 frameId 严格匹配');
-  }
-  if (Object.hasOwn(source, 'origin') && (typeof source.origin !== 'string' || !FRAME_ORIGINS.has(source.origin))) {
-    reject(422, 'STRUCTURE_INVALID', at + '/origin', 'origin 必须是 manual 或 figma');
-  }
-  if (Object.hasOwn(source, 'figma') && !object(source.figma)) {
-    reject(422, 'STRUCTURE_INVALID', at + '/figma', 'figma 元数据必须是对象');
-  }
-}
-
-/** @param {any} source @param {string} at @param {any} helpers */
-function validateSceneSource(source, at, helpers) {
-  const { object, requireObject, reject } = helpers;
-  if (!object(source)) reject(422, 'STRUCTURE_INVALID', at, '场景来源必须是对象');
-  if (source.kind === 'placeholder') {
-    requireObject(source, ['kind', 'reason'], at, false);
-    if (Object.hasOwn(source, 'reason') && typeof source.reason !== 'string') {
-      reject(422, 'STRUCTURE_INVALID', at + '/reason', 'reason 必须是字符串');
-    }
-    return;
-  }
-  if (source.kind === 'frame') {
-    validateFrameSceneSource(source, at, helpers);
-    return;
-  }
-  if (source.kind !== 'url') {
-    reject(422, 'STRUCTURE_INVALID', at + '/kind', '场景来源 kind 必须是 url、frame 或 placeholder');
-  }
-  const hasService = Object.hasOwn(source, 'service');
-  const hasUrl = Object.hasOwn(source, 'url');
-  if (hasService === hasUrl) {
-    reject(422, 'SOURCE_BOTH_FORMS', at, '场景来源必须在 service/path 与 url 中二选一');
-  }
-  if (hasService) {
-    if (typeof source.service !== 'string' || !source.service.trim()) {
-      reject(422, 'STRUCTURE_INVALID', at + '/service', 'service 必须是非空字符串');
-    }
-    if (Object.hasOwn(source, 'path') && (
-      typeof source.path !== 'string'
-      || !source.path.startsWith('/')
-      || /^\/[/\\]/.test(source.path)
-      || source.path.split(/[?#]/, 1)[0].includes('\\')
-    )) {
-      reject(422, 'STRUCTURE_INVALID', at + '/path', 'path 必须是以 / 开头的安全站内路径');
-    }
-    return;
-  }
-  if (typeof source.url !== 'string' || !/^https?:\/\//i.test(source.url.trim())) {
-    reject(422, 'STRUCTURE_INVALID', at + '/url', 'url 必须是合法的 http(s) 地址');
-  }
-}
 
 /** @param {any} anchor @param {string} at @param {any} helpers */
 function validateLinkAnchor(anchor, at, helpers) {
@@ -150,7 +97,15 @@ function validateNewScene(scene, data, existingIds, at, helpers) {
   if (Object.hasOwn(scene, 'title') && typeof scene.title !== 'string') {
     reject(422, 'STRUCTURE_INVALID', at + '/title', '画板标题必须是字符串');
   }
-  validateSceneSource(scene.source, at + '/source', helpers);
+  const sourceCheck = checkSource(scene.source, {
+    at: at + '/source',
+    allowedKinds: ADD_SCENE_ALLOWED_SOURCE_KINDS,
+    rejectUnknownFields: true,
+  });
+  if (!sourceCheck.ok) {
+    const first = sourceCheck.errors[0];
+    reject(422, first.code, first.path, first.message);
+  }
   if (Object.hasOwn(scene, 'device') && typeof scene.device !== 'string') {
     requireDevice(scene.device, at + '/device');
   }

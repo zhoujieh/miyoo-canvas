@@ -5,10 +5,11 @@
  * 舞台等比缩放计算与虚拟运行态 board/source/override 导出。
  */
 
-import { isSystemReservedServiceId } from '@miyoo/schema/board-subdomain';
+import { isSystemReservedServiceId, isUserRunnableService } from '@miyoo/schema/board-subdomain';
 import {
   NATIVE_PLATFORMS,
   RUNNER_VIRTUAL_BOARD_ID,
+  WORKSPACE_PANE_IDS,
   isLiveWebLikeSource,
   isProxiedServiceSource,
   listProjectNativeApps,
@@ -29,7 +30,7 @@ import {
   stripContainerQueryParams,
 } from './runner-board-builder.mjs';
 
-export const RUNNER_ENTRY_ID = 'multi-device-runner';
+export const RUNNER_ENTRY_ID = WORKSPACE_PANE_IDS.MULTI_DEVICE_RUNNER;
 export const RUNNER_ICON = 'MonitorSmartphone';
 export const RUNNER_ENTRY_ORDER = 7;
 export const RUNNER_HIDDEN_STORAGE_PREFIX = 'miyoo-runner-hidden:';
@@ -126,17 +127,12 @@ function collectNativeCapabilities(data, boards, isPublicReview) {
   return { nativeApps, nativeByPlatform, nativePosterByPlatform };
 }
 
-/** @param {any} svc */
-function isBuiltinReservedService(svc) {
-  return Boolean(svc?.builtin === true || isSystemReservedServiceId(svc?.id));
-}
-
 /** @param {any[]} services @param {any[]} boards */
 function collectWebEntries(services, boards) {
   /** @type {any[]} */
   const webEntries = [];
   for (const svc of services) {
-    if (!svc?.id || isBuiltinReservedService(svc)) continue;
+    if (!isUserRunnableService(svc)) continue;
     if (!((svc.proxy !== false && svc.proxyOrigin) || svc.origin)) continue;
     webEntries.push(buildServiceAppEntry(svc, 'web', '/'));
   }
@@ -174,7 +170,7 @@ function collectMiniappEntries(services, serviceMap, boards) {
   const miniappEntries = [];
   const seenKeys = new Set();
   for (const svc of services) {
-    if (!svc?.id || isBuiltinReservedService(svc) || svc.container?.kind !== 'miniapp') continue;
+    if (!isUserRunnableService(svc) || svc.container?.kind !== 'miniapp') continue;
     if (!((svc.proxy !== false && svc.proxyOrigin) || svc.origin)) continue;
     const key = `svc:${svc.id}`;
     if (seenKeys.has(key)) continue;
@@ -186,7 +182,7 @@ function collectMiniappEntries(services, serviceMap, boards) {
     if (src?.kind !== 'miniapp' || !isLiveWebLikeSource(src)) continue;
     if (isProxiedServiceSource(src)) {
       const svc = serviceMap.get(src.service);
-      if (!svc || isBuiltinReservedService(svc)) continue;
+      if (!isUserRunnableService(svc)) continue;
       const key = `svc:${svc.id}`;
       if (seenKeys.has(key)) continue;
       seenKeys.add(key);
@@ -243,7 +239,7 @@ function collectUnboundServiceIds(boards, serviceMap) {
  */
 export function discoverRunnerCapabilities({ data = null, model = null, isPublicReview = false } = {}) {
   const services = (Array.isArray(data?.runtime?.services) ? data.runtime.services : [])
-    .filter((/** @type {any} */ svc) => svc && !isBuiltinReservedService(svc));
+    .filter(isUserRunnableService);
   const serviceMap = new Map(services.map((/** @type {any} */ s) => [s.id, s]));
   const boards = collectAllBoards(data, model);
   const { nativeApps, nativeByPlatform, nativePosterByPlatform } = collectNativeCapabilities(data, boards, isPublicReview);

@@ -47,7 +47,7 @@ import { useAgentSelection } from './workspace/use-agent-selection';
 import { createCapabilityGate } from './workspace/capabilities.mjs';
 import { confirmReviewerEntry, hasConfirmedReviewerEntry, shouldShowReviewerEntry } from './review/review-author.mjs';
 import { useExpandBoard } from './flow/use-expand-board';
-import { FigmaImportOverlays, useWorkspaceFrameFigma } from './figma/use-workspace-frame-figma';
+import { FigmaImportOverlays, useWorkspaceFrameFigma } from './workspace/use-workspace-frame-figma';
 import { WORKSPACE_COMMANDS, createWorkspaceStore } from './workspace/workspace-store.mjs';
 import {
   clearWorkspaceSelectedChangeItem,
