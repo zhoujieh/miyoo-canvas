@@ -131,6 +131,9 @@ export function RunnerTopbar({
   onChangeH5Preset,
   onChangeTabletPreset,
   onToggleOrientation,
+  showChatToggle = false,
+  chatOpen = false,
+  onToggleChat = null,
   onClose,
 }) {
   const mobileOptions = useMemo(() => getRunnerDeviceOptions('mobile'), []);
@@ -201,6 +204,16 @@ export function RunnerTopbar({
           <span data-testid="runner-scale-badge">
             <Badge variant="neutral" label={`${Math.round(stageScale * 100)}%`} />
           </span>
+        )}
+        {showChatToggle && (
+          <ToolButton
+            size={16}
+            icon="MessagesSquare"
+            label={chatOpen ? '收起 AI 聊天' : '展开 AI 聊天'}
+            selected={chatOpen}
+            onClick={onToggleChat}
+            data-testid="runner-chat-toggle"
+          />
         )}
         <ToolButton size={16} icon="X" label="关闭多端体验" onClick={onClose} data-testid="runner-close-btn" />
       </div>

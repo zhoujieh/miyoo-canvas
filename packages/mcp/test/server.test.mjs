@@ -58,7 +58,7 @@ test('[MCP] stdio MCP 协议与项目增量写入，并行 Presence 经真实 HT
     'miyoo_get_changes',
     'miyoo_ack_changes',
     'miyoo_report_changes', 'miyoo_report_feedback', 'miyoo_ask_user', 'miyoo_get_requirement_board', 'miyoo_upsert_requirement_board', 'miyoo_upsert_metrics_snapshot',
-    'miyoo_get_component_library', 'miyoo_upsert_component_library',
+    'miyoo_get_component_library', 'miyoo_upsert_component_library', 'miyoo_import_figma',
   ]);
   const prior = await c.tool('miyoo_get_state', {});
   assert.ok(prior.groups.length && prior.pages.length && prior.boards.length);

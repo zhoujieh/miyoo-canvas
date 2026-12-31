@@ -1,0 +1,57 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
+
+test('buildRunnerChatContextEnvelope includes mode, native platform, route and viewport', async () => {
+  const {
+    RUNNER_CHAT_THREAD_KEY,
+    buildRunnerChatContextEnvelope,
+  } = await loadBundledModule('src/runner/runner-chat-pane.jsx', { shimReactDom: true, jsx: 'automatic' });
+
+  assert.equal(RUNNER_CHAT_THREAD_KEY, '__multi_device_runner__');
+
+  const h5Env = buildRunnerChatContextEnvelope({
+    mode: 'h5',
+    entryLabel: '主应用',
+    route: '/album/list',
+    shellW: 393,
+    shellH: 852,
+    orientation: 'portrait',
+  });
+  assert.deepEqual(h5Env, {
+    source: 'multi-device-runner',
+    mode: 'h5',
+    entryLabel: '主应用',
+    route: '/album/list',
+    viewport: { width: 393, height: 852, orientation: 'portrait' },
+  });
+
+  const nativeEnv = buildRunnerChatContextEnvelope({
+    mode: 'native',
+    nativePlatform: 'ios',
+  });
+  assert.deepEqual(nativeEnv, {
+    source: 'multi-device-runner',
+    mode: 'native',
+    nativePlatform: 'ios',
+  });
+});
+
+test('formatRunnerContextSummary prioritizes active route over entry label', async () => {
+  const { formatRunnerContextSummary } = await loadBundledModule(
+    'src/runner/runner-chat-pane.jsx',
+    { shimReactDom: true, jsx: 'automatic' },
+  );
+  assert.equal(
+    formatRunnerContextSummary({ mode: 'h5', entryLabel: '主应用', route: '/profile' }),
+    'H5 · /profile',
+  );
+  assert.equal(
+    formatRunnerContextSummary({ mode: 'miniapp', entryLabel: '相册小程序' }),
+    '小程序 · 相册小程序',
+  );
+  assert.equal(
+    formatRunnerContextSummary({ mode: 'native', nativePlatform: 'ios' }),
+    'iOS',
+  );
+});

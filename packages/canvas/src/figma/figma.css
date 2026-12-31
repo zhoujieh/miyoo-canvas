@@ -3,64 +3,23 @@
 .figma-token-card {
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-md);
+  gap: var(--spacing-sm);
   padding: var(--spacing-lg);
   background: var(--fill-hover);
   min-inline-size: 0;
 }
 
 .figma-token-card--compact {
-  gap: var(--spacing-sm);
+  gap: var(--spacing-xs);
   padding: var(--spacing-md);
 }
 
-.figma-token-card--embedded {
-  gap: var(--spacing-sm);
-  padding: 0;
-  background: transparent;
-}
-
-.figma-token-connected-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--spacing-md);
-  min-inline-size: 0;
-}
-
-.figma-token-dialog-head {
-  display: flex;
-  align-items: center;
+.figma-token-embedded {
   gap: var(--spacing-xs);
-  min-inline-size: 0;
 }
 
-.figma-token-form-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-xs);
-  min-inline-size: 0;
-}
-
-.figma-token-field-label {
-  flex: 0 0 68px;
-  font: var(--typography-body-sm);
-  color: var(--colors-text);
-  white-space: nowrap;
-}
-
-.figma-token-identity {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-sm);
-  min-inline-size: 0;
-}
-
-.figma-token-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-inline-size: 0;
+.figma-token-subrow {
+  align-items: start;
 }
 
 .figma-token-hint {
@@ -70,28 +29,11 @@
   line-height: 1.45;
 }
 
-.figma-token-masked {
-  font: var(--typography-mono-sm);
-  color: var(--colors-text-tertiary);
-}
-
-.figma-token-form {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-sm);
-  min-inline-size: 0;
-}
-
-.figma-token-input-wrap {
-  flex: 1;
-  min-inline-size: 0;
-}
-
-.figma-token-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-xs);
-  flex: none;
+.figma-token-connected-text {
+  margin: 0;
+  color: var(--colors-text-secondary);
+  font: var(--typography-caption);
+  line-height: 1.45;
 }
 
 .figma-dialog-body {

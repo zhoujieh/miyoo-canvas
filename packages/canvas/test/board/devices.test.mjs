@@ -290,11 +290,19 @@ test('画板与 Section 圆角下拉选项匹配阶梯并兼容非预设历史�
   assert.doesNotMatch(selectorHtml, /<select\b/i, '严禁使用原生 <select>');
   assert.doesNotMatch(selectorHtml, /<input[^>]*aria-label="画板圆角"/, '画板圆角应为下拉选择而非文本框');
 
-  const groupHtml = renderToStaticMarkup(React.createElement(GroupProperties, {
-    id: 'sec-1',
-    data: { canvas: { groups: [{ id: 'sec-1', title: '分组 A', radius: 40 }] } },
-    history: { pending: false, updateGroup: async () => ({ ok: true }) },
-  }));
+  const savedCss = globalThis.CSS;
+  globalThis.CSS = { supports: () => true };
+  let groupHtml = '';
+  try {
+    groupHtml = renderToStaticMarkup(React.createElement(GroupProperties, {
+      id: 'sec-1',
+      data: { canvas: { groups: [{ id: 'sec-1', title: '分组 A', radius: 40 }] } },
+      history: { pending: false, updateGroup: async () => ({ ok: true }) },
+    }));
+  } finally {
+    if (savedCss === undefined) delete globalThis.CSS;
+    else globalThis.CSS = savedCss;
+  }
   assert.match(groupHtml, /aria-label="分组圆角"/);
   assert.doesNotMatch(groupHtml, /<select\b/i);
   assert.doesNotMatch(groupHtml, /<input[^>]*aria-label="分组圆角"/);

@@ -14,6 +14,7 @@
     "./changes": "./src/changes.mjs",
     "./component-library-store": "./src/component-library-store.mjs",
     "./control": "./src/control.mjs",
+    "./figma-import": "./src/figma/figma-import-service.mjs",
     "./layout-guard": "./src/layout-guard.mjs",
     "./loopback-http": "./src/loopback-http.mjs",
     "./mock-engine": "./src/mock-engine.mjs",

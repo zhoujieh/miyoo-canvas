@@ -532,6 +532,7 @@
 - `packages/canvas/src/review/review-avatar.jsx`
 - `packages/canvas/src/review/review-shortcuts.mjs`
 - `packages/canvas/src/runner/runner-board-builder.mjs`
+- `packages/canvas/src/runner/runner-chat-pane.jsx`
 - `packages/canvas/src/runner/runner-model.mjs`
 - `packages/canvas/src/runner/runner-overlay.jsx`
 - `packages/canvas/src/runner/runner-stage-content.jsx`

@@ -15,6 +15,7 @@ import { scenarioTools, handleScenarioTool } from './tools/scenarios.mjs';
 import { feedbackTools, handleFeedbackTool } from './tools/feedback.mjs';
 import { askUserTools, handleAskUserTool } from './tools/ask-user.mjs';
 import { componentLibraryTools, handleComponentLibraryTool } from './tools/component-library.mjs';
+import { figmaTools, handleFigmaTool } from './tools/figma.mjs';
 import { handleRequirementBoardTool, requirementBoardTools } from './tools/requirement-board.mjs';
 import { handleStatusTool, statusTools } from './tools/status.mjs';
 
@@ -34,6 +35,7 @@ export const toolRegistry = new Map(/** @type {Array<[string, { spec: any, handl
   ...askUserTools.map(spec => [spec.name, { spec, handle: handleAskUserTool }]),
   ...requirementBoardTools.map(spec => [spec.name, { spec, handle: handleRequirementBoardTool }]),
   ...componentLibraryTools.map(spec => [spec.name, { spec, handle: handleComponentLibraryTool }]),
+  ...figmaTools.map(spec => [spec.name, { spec, handle: handleFigmaTool }]),
 ]));
 
 export const TOOL_ORDER = [
@@ -67,6 +69,7 @@ export const TOOL_ORDER = [
   'miyoo_upsert_metrics_snapshot',
   'miyoo_get_component_library',
   'miyoo_upsert_component_library',
+  'miyoo_import_figma',
 ];
 
 export const tools = TOOL_ORDER.map(toolName => {
@@ -91,7 +94,8 @@ export const SERVER_INSTRUCTIONS =
   '【零口令自动上墙】用户只需描述要做或要改的功能，无需专门提醒“摆到画布/重抓截图”。先调 miyoo_get_state 选定最匹配的顶层导航场景（含 0 画板空场景）作 parent，并严格区分两类场景：（A）【已有页面直上墙，严禁先摆空板】当目标页面在项目代码中已存在时，必须先完成本机服务落盘，再直接用 miyoo_batch_mutate 或 miyoo_upsert_board 一次性写入真实 source，严禁对已有页面先铺 building 空占位板，严禁在等确认期间先落空板；（B）【新写/大改多页代码才先规划占位】仅在从零编写或大改多页新代码、需要展示逐页编码进度时才先调 miyoo_plan_boards——（1）串行逐页做（干一点放一点）：先调 miyoo_plan_boards({ mode: "sequential", ... }) 一次摆好空画板（x-agent-status: "building"），然后每写完 1 页代码立刻自动同步点亮——Web 调 miyoo_upsert_board 填入真实 url 与 x-agent-status: "ready"；小程序自动调 miyoo_capture_surface({ mode: "miniapp", ... }) 挂接配置/活页与胶囊体检；iOS/Android/Harmony 原生 App 在编译跑起模拟器或真机后自动调 miyoo_capture_surface 抓最新高清截图与控件树点亮（光标自动接力下一块；复用已运行开发服的热更新，严禁全部页面写完最后才一起建板或最后才重启服务）；（2）并行一起做（先全摆好板再出）：动笔前先调 miyoo_plan_boards({ mode: "parallel", ... }) 一次摆好全部空画板，各自完工各自点亮。' +
   '【排版铁律】业务流程必须从真实上游入口页起排；miyoo_plan_boards 第一排（row: 0）固定定位核心主线流程从左往右排布；分支流程、弹窗/二级子页、异常/辅助状态页必须通过 branchOf 或 row: 1, 2... 往下分多行排布，禁止把所有页面无脑排成一长排。' +
   '新增画板优先省略 x/y 或使用 after/row/branchOf 语义定位；已有画板坐标由用户掌控（同父容器更新传入 x/y/after/row/branchOf 会被忽略），严禁直接编辑 canvas/layout.json 或先删再建已有画板。在共享 MCP 进程或多项目会话下，可在工具参数中传入目标项目目录的绝对路径 project 以避免连错项目。' +
-  '【多端环境体检与业务零侵入红线】采集原生或小程序页面前，如不确定设备/依赖是否就绪，先调用 miyoo_doctor({ action: "diagnose" })：第 1 档零风险动作（自动寻路、拉起已安装模拟器 auto_prepare、采集完串行单端关闭释放内存 cleanup_resources）直接完成；第 2 档补装本机工具须先拿 planHash 向用户说明内容并获同意后再传 confirm: true，如需为模拟器微调业务项目文件须先调 miyoo_ask_user 列清改动文件/行数/影响与还原方式，严禁静默修改业务代码；第 3 档系统权限、手机 USB 信任弹窗、VPN 或私有凭证直接按 manualGuides 用大白话引导用户完成，严禁伪造登录态或绕过鉴权。';
+  '【多端环境体检与业务零侵入红线】采集原生或小程序页面前，如不确定设备/依赖是否就绪，先调用 miyoo_doctor({ action: "diagnose" })：第 1 档零风险动作（自动寻路、拉起已安装模拟器 auto_prepare、采集完串行单端关闭释放内存 cleanup_resources）直接完成；第 2 档补装本机工具须先拿 planHash 向用户说明内容并获同意后再传 confirm: true，如需为模拟器微调业务项目文件须先调 miyoo_ask_user 列清改动文件/行数/影响与还原方式，严禁静默修改业务代码；第 3 档系统权限、手机 USB 信任弹窗、VPN 或私有凭证直接按 manualGuides 用大白话引导用户完成，严禁伪造登录态或绕过鉴权。' +
+  '【Figma 设计稿直导】收到用户的 Figma 设计稿链接要摆上画布时，直接调用 miyoo_import_figma（复用画布内置确定性 HTML 编译器与本机 Token，无需外部 Figma MCP，严禁自己手写 HTML 或截图冒充）。';
 
 export function loadGuideText() {
   for (const rel of ['./guide.md', '../guide.md']) {

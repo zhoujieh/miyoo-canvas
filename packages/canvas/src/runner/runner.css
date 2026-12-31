@@ -78,6 +78,15 @@
   min-inline-size: 0;
 }
 
+.runner-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: row;
+  overflow: hidden;
+}
+
 .runner-stage {
   flex: 1 1 auto;
   min-height: 0;
@@ -88,6 +97,86 @@
   padding: var(--spacing-lg);
   overflow: hidden;
   overscroll-behavior: contain;
+}
+
+.runner-chat-pane {
+  position: relative;
+  flex: 0 0 368px;
+  inline-size: 368px;
+  max-inline-size: 42%;
+  min-inline-size: 300px;
+  min-block-size: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--workspace-right-pane-bg);
+  overflow: hidden;
+}
+
+.runner-chat-pane::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  inline-size: var(--hairline-width);
+  background: var(--edge-weak);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.runner-chat-head {
+  position: relative;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  min-block-size: 36px;
+  padding: 0 var(--spacing-md);
+}
+
+.runner-chat-head::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 0;
+  block-size: var(--hairline-width);
+  background: var(--edge-weak);
+  pointer-events: none;
+}
+
+.runner-chat-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  font: var(--typography-label);
+  color: var(--colors-text);
+  flex: none;
+}
+
+.runner-chat-context {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--typography-caption);
+  color: var(--colors-text-tertiary);
+}
+
+.runner-chat-body {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.runner-chat-body .companion-session-card.csc-root {
+  flex: 1 1 auto;
+  block-size: 100%;
+  min-block-size: 0;
+  max-block-size: none;
+  background: transparent;
 }
 
 .runner-stage--adaptive {
