@@ -10,7 +10,7 @@ import {
   COMPANION_COMPOSER_HEIGHT,
   COMPANION_COMPOSER_WIDTH,
   COMPANION_ENTRY_EASE_OUT,
-  COMPANION_ENTRY_JUMP_THRESHOLD_PX,
+  COMPANION_ENTRY_GLIDE_MAX_PX,
   COMPANION_ENTRY_SPRING,
   COMPANION_PILL_SIZE,
   COMPANION_STATES,
@@ -659,7 +659,7 @@ test('[业务] companion-entry-model：弹簧入场动效（毛玻璃首帧 opac
   assert.deepEqual(reducedMotion.transition.ease, COMPANION_ENTRY_EASE_OUT);
 
   // 同目标在 PILL / HOVER_ARMING / COMPOSER / SESSION_CARD / HOVER_LEAVING 之间展开收缩（含 side=left 280px 坐标跳变）绝不重播
-  assert.equal(COMPANION_ENTRY_JUMP_THRESHOLD_PX, 220);
+  assert.equal(COMPANION_ENTRY_GLIDE_MAX_PX, 220);
   for (const [prev, next] of [
     [{ visible: true, targetKey: 'board:b1', stage: 'pill', x: 348, y: 200 }, { visible: true, targetKey: 'board:b1', stage: 'composer', x: 68, y: 200 }],
     [{ visible: true, targetKey: 'board:b1', stage: 'composer', x: 68, y: 200 }, { visible: true, targetKey: 'board:b1', stage: 'session-card', x: 12, y: 200 }],

@@ -1,0 +1,388 @@
+/* 收口自 ui/agent-presence.css */
+.agent-cursor-ripple {
+  border-radius: var(--rounded-full);
+  box-shadow: inset 0 0 0 1.5px var(--agent-color);
+}
+.agent-cursor-title {
+  border-radius: var(--rounded-full);
+  box-shadow: var(--elevation-float);
+}
+.agent-board-aurora {
+  border-radius: var(--agent-board-radius, 0px);
+}
+.agent-board-aurora > .agent-aurora-fallback {
+  border-radius: calc(var(--agent-board-radius, 0px) + 3 * var(--board-outline-width, 1px));
+}
+.agent-board-badge {
+  border-radius: var(--rounded-full);
+}
+.scenario-board-badge {
+  border-radius: var(--rounded-full);
+}
+.agent-skeleton-preview, .agent-skeleton-lines {
+  border-radius: var(--rounded-md);
+}
+.agent-placeholder-circle {
+  border-radius: var(--rounded-full);
+}
+.agent-connect-trigger {
+  border-radius: var(--rounded-full);
+}
+.agent-avatar-button {
+  border-radius: var(--rounded-full);
+  box-shadow: 0 0 0 1.5px var(--glass-surface-opaque, var(--colors-surface));
+}
+button.agent-avatar-button:hover {
+  box-shadow: 0 0 0 1.5px var(--glass-surface-opaque, var(--colors-surface)),
+    0 0 0 2.5px var(--edge-weak);
+}
+.agent-avatar-button--sm {
+  box-shadow: none;
+}
+.agent-avatar-button[data-agent-brand]:not([data-agent-brand="fallback"]),
+.agent-avatar-popover-item[data-agent-brand]:not([data-agent-brand="fallback"]) .agent-avatar-button--sm {
+  box-shadow: 0 0 0 1.5px var(--glass-surface-opaque, var(--colors-surface)),
+    inset 0 0 0 var(--hairline-width) var(--edge-weak);
+}
+.agent-avatar-button[data-working="true"] {
+  box-shadow: 0 0 0 1.25px var(--glass-surface-opaque, var(--colors-surface)),
+    0 0 0 2.5px color-mix(in srgb, var(--agent-color) 48%, transparent);
+}
+.agent-avatar-button[data-agent-brand]:not([data-agent-brand="fallback"])[data-working="true"] {
+  box-shadow: 0 0 0 1.25px var(--glass-surface-opaque, var(--colors-surface)),
+    inset 0 0 0 var(--hairline-width) var(--edge-weak),
+    0 0 0 2.5px color-mix(in srgb, var(--agent-color) 48%, transparent);
+}
+.agent-avatar-button[data-target-selected="true"],
+.agent-avatar-button[data-target-selected="true"]:hover {
+  box-shadow: 0 0 0 1.5px var(--colors-surface),
+    0 0 0 3px var(--colors-inspect);
+}
+.agent-avatar-button[data-agent-brand]:not([data-agent-brand="fallback"])[data-target-selected="true"],
+.agent-avatar-button[data-agent-brand]:not([data-agent-brand="fallback"])[data-target-selected="true"]:hover {
+  box-shadow: 0 0 0 1.5px var(--colors-surface),
+    inset 0 0 0 var(--hairline-width) var(--edge-weak),
+    0 0 0 3px var(--colors-inspect);
+}
+:is(.ui-button, .ui-icon-button)[data-variant="primary"] .agent-target-icon:is([data-agent-brand="claude"], [data-agent-brand="antigravity"]) {
+  border-radius: var(--rounded-full);
+}
+.agent-target-icon--initial {
+  border-radius: var(--rounded-full);
+  box-shadow: 0 0 0 var(--hairline-width) color-mix(in srgb, currentColor 24%, transparent);
+}
+.agent-target-icon--bot {
+  border-radius: var(--rounded-full);
+}
+.agent-avatar-activity {
+  border-radius: var(--rounded-full);
+  box-shadow: 0 0 0 1.25px var(--glass-surface-opaque, var(--colors-surface));
+}
+.agent-avatar-popover {
+  border-radius: var(--rounded-lg);
+}
+.agent-avatar-popover-item {
+  border-radius: var(--rounded-hover-card-item);
+}
+.agent-hover-popover-row {
+  border-radius: var(--rounded-hover-card-item);
+}
+.agent-session-tag {
+  border-radius: var(--rounded-sm);
+}
+.agent-bind-picker {
+  border-radius: var(--rounded-md);
+}
+.agent-bind-picker-option {
+  border-radius: var(--rounded-hover-card-item);
+}
+.agent-link-candidate {
+  border-radius: var(--rounded-hover-popover-item);
+}
+.workspace .canvas-controls .agent-toolbar-trigger[data-layout="toolbar"] {
+  border-radius: var(--rounded-full);
+}
+.workspace .canvas-controls .agent-toolbar-trigger[data-layout="toolbar"]:is(:hover, [data-hovered]):not([aria-expanded="true"]) {
+  box-shadow: none;
+}
+.workspace .canvas-controls .agent-toolbar-trigger[data-layout="toolbar"][data-connected="false"]::before {
+  border-radius: var(--rounded-full);
+}
+.agent-toolbar-avatar {
+  border-radius: var(--rounded-full);
+}
+.agent-toolbar-aurora {
+  border-radius: var(--rounded-full);
+}
+.agent-toolbar-aurora > .agent-aurora-fallback {
+  border-radius: var(--rounded-full);
+}
+.agent-picker-popover,
+.agent-picker-popover.ui-glass {
+  border-radius: var(--rounded-panel);
+}
+.agent-picker-rail-back {
+  border-radius: var(--rounded-hover-popover-item);
+}
+.agent-picker-provider-btn {
+  border-radius: var(--rounded-hover-popover-item);
+}
+.agent-picker-rail-indicator {
+  border-radius: var(--rounded-hover-popover-item);
+}
+.agent-picker-model-pill {
+  border-radius: var(--rounded-hover-popover-item);
+}
+.agent-picker-model-item {
+  border-radius: var(--rounded-hover-popover-item);
+}
+.effort-elastic-track-hit {
+  border-radius: var(--rounded-full);
+}
+.effort-elastic-track {
+  border-radius: var(--rounded-full);
+  box-shadow: inset 0 0 0 var(--hairline-width) var(--edge-weak);
+}
+.effort-elastic-fill {
+  border-radius: var(--rounded-full);
+}
+.effort-elastic-tick {
+  border-radius: var(--rounded-full);
+}
+.effort-elastic-thumb {
+  border-radius: var(--rounded-full);
+  box-shadow: inset 0 0 0 2px var(--colors-primary), 0 1px 3px var(--glass-shadow-popup), 0 0 0 var(--hairline-width) var(--edge-weak);
+}
+.effort-elastic-track-hit:hover .effort-elastic-thumb,
+.effort-elastic-slider[data-dragging="true"] .effort-elastic-thumb {
+  box-shadow: inset 0 0 0 2px var(--colors-primary),
+    0 2px 6px var(--glass-shadow-popup),
+    0 0 0 2px color-mix(in srgb, var(--colors-primary) 18%, transparent);
+}
+.agent-picker-submit-btn.ui-icon-button {
+  border-radius: var(--rounded-full);
+}
+.agent-picker-active-pill {
+  border-radius: var(--rounded-hover-popover-item);
+}
+.agent-picker-session-row-wrap {
+  border-radius: var(--rounded-hover-popover-item);
+}
+.agent-picker-session-row {
+  border-radius: var(--rounded-hover-popover-item);
+}
+.agent-picker-footer-action {
+  border-radius: var(--rounded-hover-popover-item);
+}
+.agent-picker-bot-item {
+  border-radius: var(--rounded-hover-popover-item);
+}
+.agent-picker-bot-avatar {
+  border-radius: var(--rounded-full);
+}
+.change-sheet-session-trigger {
+  border-radius: var(--rounded-hover-card-item);
+}
+.agent-status-dot {
+  border-radius: var(--rounded-full);
+}
+.board-interrupted-icon {
+  border-radius: var(--rounded-full);
+}
+
+/* 收口自 ui/branched-menu.css */
+.bm-section-head {
+  border-radius: var(--rounded-hover-panel-item);
+}
+.bm-section-head::before {
+  border-radius: var(--rounded-hover-panel-item);
+}
+.bm-hover-pill {
+  border-radius: var(--rounded-hover-panel-item);
+}
+.bm-item-row {
+  border-radius: var(--rounded-hover-panel-item);
+}
+.bm-item-row::before {
+  border-radius: var(--rounded-hover-panel-item);
+}
+.bm-item {
+  border-radius: var(--rounded-hover-panel-item);
+}
+:is(.bm-item-row, .bm-section-head) .bm-inline-input {
+  box-shadow: none;
+}
+:is(.bm-item-row, .bm-section-head) .bm-inline-input:is(:focus, :focus-visible) {
+  box-shadow: none;
+}
+.bm-section-working-dot {
+  border-radius: var(--rounded-full);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--colors-inspect) 55%, transparent);
+}
+.scene-working-ring-dot {
+  border-radius: var(--rounded-full);
+  box-shadow: 0 0 5px color-mix(in srgb, var(--scene-ring-color, var(--colors-inspect)) 45%, transparent);
+}
+.empty-scene-agent-banner {
+  border-radius: var(--rounded-full);
+  box-shadow: var(--elevation-float);
+}
+
+/* 收口自 ui/companion-entry.css */
+.companion-entry-portal--pin-morph.companion-morph-surface--pin {
+  border-radius: var(--rounded-panel);
+}
+.companion-pin-morph-inner,
+.companion-morph-surface-inner {
+  border-radius: inherit;
+}
+.companion-pin-morph-avatar {
+  border-radius: var(--rounded-full);
+}
+.companion-morph-surface {
+  border-radius: var(--rounded-panel);
+}
+.companion-morph-surface[data-stage="composer"]:not([data-multiline="true"]):not(:has(.companion-capsule-drawer-wrap)):not(:has(.companion-inline-error)) {
+  border-radius: var(--rounded-full);
+}
+.companion-card-content {
+  border-radius: inherit;
+}
+.companion-morph-surface:not(.companion-morph-surface--pin)::before {
+  border-radius: inherit;
+}
+.companion-morph-surface[data-stage="pill"] {
+  box-shadow: var(--companion-pill-shadow);
+}
+.companion-morph-surface[data-stage="pill"][data-pill-hovered="true"],
+.companion-morph-surface[data-stage="pill"][data-dragging="true"] {
+  box-shadow: var(--companion-pill-hover-shadow);
+}
+.companion-morph-surface[data-has-ask="true"][data-stage="pill"] {
+  box-shadow: 0 0 0 1.5px var(--colors-warning), 0 0 18px color-mix(in srgb, var(--colors-warning) 32%, transparent), var(--elevation-float);
+}
+.companion-pill-btn {
+  border-radius: var(--rounded-full);
+}
+.companion-pill-ask-dot {
+  border-radius: var(--rounded-full);
+  box-shadow: 0 0 0 1.5px var(--colors-surface);
+}
+.companion-capsule {
+  border-radius: inherit;
+}
+.companion-capsule-frame {
+  border-radius: inherit;
+}
+.companion-style-summary-bar {
+  border-radius: var(--rounded-md);
+}
+.companion-style-undo-btn {
+  border-radius: var(--rounded-hover-compact);
+}
+.companion-active-chip {
+  border-radius: var(--rounded-full);
+}
+.companion-pin-avatar-trigger {
+  border-radius: var(--rounded-full);
+}
+.companion-capsule .companion-capsule-icon-btn.ui-icon-button,
+.companion-capsule-icon-btn {
+  border-radius: var(--rounded-full);
+}
+.companion-capsule-icon-btn[data-has-echo="true"] .agent-target-icon--initial {
+  box-shadow: none;
+}
+.companion-capsule-drawer-wrap > .companion-capsule-drawer {
+  border-radius: var(--rounded-lg);
+}
+.empty-canvas-chat-composer {
+  border-radius: var(--rounded-full);
+}
+.empty-canvas-chat-composer:has(.companion-capsule[data-multiline="true"]),
+.empty-canvas-chat-composer:has(.companion-capsule-drawer-wrap),
+.empty-canvas-chat-composer:has(.companion-inline-error) {
+  border-radius: var(--rounded-panel);
+}
+.empty-canvas-chat-composer.ui-glass {
+  box-shadow: var(--liquid-glass-shadow);
+}
+.unified-avatar-pin {
+  border-radius: var(--rounded-full);
+  box-shadow: var(--pin-elevation);
+}
+.unified-avatar-pin[data-selected="true"]:not([data-pin-morphed="true"]) {
+  box-shadow: 0 0 0 2px var(--colors-inspect), var(--pin-elevation);
+}
+.unified-avatar-pin-badge {
+  border-radius: var(--rounded-full);
+  box-shadow: 0 0 0 1.5px var(--colors-cursor-outline);
+}
+
+/* 收口自 ui/companion-session-card.css */
+.companion-session-card.csc-root {
+  border-radius: inherit;
+}
+.companion-context-drawer {
+  border-start-start-radius: var(--_chat-composer-radius, var(--rounded-composer-multiline));
+  border-start-end-radius: var(--_chat-composer-radius, var(--rounded-composer-multiline));
+}
+.companion-context-drawer-count {
+  border-radius: var(--rounded-full);
+}
+.companion-context-drawer-handle {
+  border-radius: var(--rounded-full);
+}
+.csc-composer-shell {
+  border-radius: var(--_chat-composer-radius, var(--rounded-composer-multiline));
+  box-shadow: none;
+}
+.companion-inline-error {
+  border-radius: var(--rounded-lg);
+}
+
+/* 收口自 ui/miyoo-status-ring.css */
+.miyoo-status-ring[data-variant="pill"] {
+  border-radius: inherit;
+}
+.miyoo-status-ring[data-variant="expanded"] {
+  border-radius: inherit;
+}
+.miyoo-status-ring[data-variant="pin"] {
+  border-radius: var(--rounded-full);
+}
+
+/* 收口自 ui/motion/motion.css */
+[data-motion-surface] {
+  border-radius: var(--rounded-full);
+}
+.ui-glass[data-motion-surface] {
+  border-radius: var(--rounded-lg);
+}
+.canvas-inline-stage .canvas-inline-composer,
+.canvas-inline-surface[data-stage="compose"] > [data-motion-surface] {
+  border-radius: var(--rounded-capsule);
+}
+.canvas-inline-stage .canvas-inline-composer[data-multiline="true"],
+.canvas-inline-surface[data-stage="compose"]:has([data-multiline="true"]) > [data-motion-surface] {
+  border-radius: var(--rounded-composer-multiline);
+}
+.ui-board-selection {
+  border-radius: var(--board-radius);
+}
+.ui-board-swap-handle {
+  border-radius: var(--rounded-full);
+}
+.ui-board-swap-handle::after {
+  border-radius: var(--rounded-full);
+  box-shadow: inset 0 0 0 2px var(--canvas-highlight), 0 1px 4px var(--colors-cursor-shadow);
+}
+
+/* 收口自 ui/service-login.css */
+.ui-dialog.service-login-dialog {
+  border-radius: var(--rounded-lg);
+  box-shadow: var(--elevation-popup);
+}
+.service-login-remember-banner {
+  border-radius: var(--rounded-md);
+}

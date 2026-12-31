@@ -36,7 +36,6 @@ export const HOVER_LEAVE_DELAY_MS = 180;
 export const POINTER_SPEED_THRESHOLD = 0.35; // px/ms
 export const PIN_HOVER_SUPPRESS_RADIUS_PX = 48;
 export const COMPANION_ENTRY_GLIDE_MAX_PX = 220;
-export const COMPANION_ENTRY_JUMP_THRESHOLD_PX = COMPANION_ENTRY_GLIDE_MAX_PX;
 export const COMPANION_ENTRY_EASE_OUT = Object.freeze([0.2, 0.8, 0.2, 1]);
 export const COMPANION_ENTRY_GLIDE_TRANSITION = Object.freeze({ duration: 0.16, ease: /** @type {[number, number, number, number]} */ ([0.22, 1, 0.36, 1]) });
 export const COMPANION_ENTRY_EXIT_TRANSITION = Object.freeze({ duration: 0.075, ease: /** @type {[number, number, number, number]} */ ([0.4, 0, 1, 1]) });

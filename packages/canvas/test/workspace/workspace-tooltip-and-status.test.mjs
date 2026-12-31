@@ -27,8 +27,8 @@ test('右列底部状态栏收窄至 22px、垂直居中、已连接移至右侧
 
   assert.equal(workspaceBlock.get('--workspace-card-border'), undefined, '主工作区边框统一继承 tokens.css 单一真源');
   assert.doesNotMatch(distCss, /:root\[data-theme=dark\]\s*\.workspace\{/, 'workspace 不再写局部暗色补丁');
-  assert.match(distCss, /:root\{[^}]*--workspace-card-border:\s*color-mix\(in srgb,\s*var\(--colors-text\)\s+10%,\s*transparent\)/, '浅色主工作区边框使用 10% 半透明墨黑');
-  assert.match(distCss, /:root\[data-theme=dark\]\{[^}]*--workspace-card-border:\s*color-mix\(in srgb,\s*var\(--colors-text\)\s+12%,\s*transparent\)/, '深色主工作区边框使用 12% 半透明白');
+  assert.match(distCss, /:root(?:,[^{]*)?\{[^}]*--workspace-card-border:\s*color-mix\(\s*in srgb,\s*var\(--color-text-primary,[^)]+\)\s+10%,\s*transparent\s*\)/, '浅色主工作区边框使用 10% 半透明墨黑');
+  assert.match(distCss, /:root\[data-theme=dark\](?:,[^{]*)?\{[^}]*--workspace-card-border:\s*color-mix\(\s*in srgb,\s*var\(--color-text-primary,[^)]+\)\s+12%,\s*transparent\s*\)/, '深色主工作区边框使用 12% 半透明白');
   assert.match(distCss, /--workspace-shell-bg:\s*var\(--canvas-shell-bg,\s*var\(--colors-canvas\)\)/, '外层背景变量通过 --canvas-shell-bg 联动预设');
   assert.equal(workspaceBlock.get('--workspace-shell-bg'), undefined, '.workspace 不应写死遮蔽 --workspace-shell-bg');
   assert.match(distCss, /:root\[data-canvas-bg=sage\]\{[^}]*--canvas-shell-bg:[^;]+;--canvas-bg:[^;]+/);

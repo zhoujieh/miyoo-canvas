@@ -211,7 +211,11 @@
 - `packages/canvas/src/ui/motion/settings-stack.jsx`
 - `packages/canvas/src/ui/motion/spring-world.mjs`
 - `packages/canvas/src/ui/panel-state.mjs`
-- `packages/canvas/src/ui/primitives.css`
+- `packages/canvas/src/ui/primitives/agent-companion.css`
+- `packages/canvas/src/ui/primitives/core.css`
+- `packages/canvas/src/ui/primitives/settings.css`
+- `packages/canvas/src/ui/primitives/shell-appearance.css`
+- `packages/canvas/src/ui/primitives/toolbar.css`
 - `packages/canvas/src/ui/shell.css`
 - `packages/canvas/src/ui/state-view-model.mjs`
 - `packages/canvas/src/ui/state-view.css`

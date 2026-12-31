@@ -6,7 +6,7 @@ colors:
   surface-hover: "var(--fill-hover)"
   text: "#18181B"
   text-secondary: "#52525B"
-  text-tertiary: "#6B6B74"
+  text-tertiary: "#71717A"
   text-disabled: "#A1A1AA"
   border: "#E4E4E7"
   border-strong: "#D4D4D8"
