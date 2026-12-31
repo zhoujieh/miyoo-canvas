@@ -12,6 +12,7 @@ import {
   isFrameDragThresholdMet,
   MINIAPP_FRAME_PRESET,
   nextFrameTitle,
+  resolveFramePresetPlacement,
   screenToWorldPoint,
   snapToGrid,
 } from '../../src/frame/frame-preset-model.mjs';
@@ -104,4 +105,22 @@ test('[业务] Frame 拖拽拉框几何：阈值判定、世界坐标换算与�
     snap: false,
   });
   assert.deepEqual(unsnapped.worldRect, { x: 10, y: 10, w: 103, h: 83 });
+});
+
+test('[业务] 预设新建 Frame 落位：放在全部内容（画板/分组/自由元素）最右侧空白处且顶部与最上内容对齐', () => {
+  assert.deepEqual(resolveFramePresetPlacement({ boards: [] }), { x: 0, y: 0 });
+  // 最右侧画板在第二排 y=960，但整体内容最上边在 y=80，且右侧分组框延伸到 x=1600
+  const placed = resolveFramePresetPlacement({
+    boards: [
+      { id: 'b1', x: 100, y: 80, w: 390, h: 844 },
+      { id: 'b2', x: 600, y: 960, w: 390, h: 844 },
+    ],
+    captions: [
+      { id: 'sec1', kind: 'section', frame: { x: 1100, y: 120, w: 500, h: 600 } },
+    ],
+    elements: [
+      { id: 'el1', x: 120, y: 40, w: 200, h: 32 },
+    ],
+  });
+  assert.deepEqual(placed, { x: 1664, y: 40 });
 });

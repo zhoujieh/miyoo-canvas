@@ -213,3 +213,44 @@ export function computeFrameDrawGeometry({
     distance,
   };
 }
+
+export const FRAME_PRESET_PLACEMENT_GAP = 64;
+
+/**
+ * 计算点击右侧设备预设新建 Frame 的落位：
+ * 放在当前场景所有已有内容（画板 / 分组框 / 自由元素）的最右侧空白位置（间隔 64px），
+ * 顶部与场景内容的最上边对齐；空场景默认落在 `(0, 0)`。
+ * @param {any} scene
+ * @returns {{ x: number, y: number }}
+ */
+export function resolveFramePresetPlacement(scene) {
+  /** @type {Array<{ x: number, y: number, w: number }>} */
+  const boxes = [];
+  for (const board of Array.isArray(scene?.boards) ? scene.boards : []) {
+    if (Number.isFinite(board?.x) && Number.isFinite(board?.y) && Number.isFinite(board?.w)) {
+      boxes.push({ x: board.x, y: board.y, w: board.w });
+    }
+  }
+  for (const caption of Array.isArray(scene?.captions) ? scene.captions : []) {
+    const f = caption?.frame;
+    if (caption?.kind === 'section' && Number.isFinite(f?.x) && Number.isFinite(f?.y) && Number.isFinite(f?.w)) {
+      boxes.push({ x: f.x, y: f.y, w: f.w });
+    }
+  }
+  for (const el of Array.isArray(scene?.elements) ? scene.elements : []) {
+    if (Number.isFinite(el?.x) && Number.isFinite(el?.y) && Number.isFinite(el?.w)) {
+      boxes.push({ x: el.x, y: el.y, w: el.w });
+    }
+  }
+  if (boxes.length === 0) return { x: 0, y: 0 };
+  let maxRight = -Infinity;
+  let minTop = Infinity;
+  for (const box of boxes) {
+    maxRight = Math.max(maxRight, box.x + box.w);
+    minTop = Math.min(minTop, box.y);
+  }
+  return {
+    x: snapToGrid(maxRight + FRAME_PRESET_PLACEMENT_GAP),
+    y: snapToGrid(minTop),
+  };
+}

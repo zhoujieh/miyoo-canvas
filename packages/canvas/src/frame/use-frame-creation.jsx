@@ -2,34 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createBlankFrame } from '../figma/figma-api-client.mjs';
 import { collectCanvasItemIds, makeUniqueCanvasId } from '../flow/expand-board-model.mjs';
-import { clampFrameSize, nextFrameTitle, snapToGrid } from './frame-preset-model.mjs';
-
-const PRESET_PLACEMENT_GAP = 64;
-
-/**
- * 为点击预设创建的 Frame 计算不与当前场景画板重叠的世界坐标
- * @param {any} scene
- * @returns {{ x: number, y: number }}
- */
-export function resolveFramePresetPlacement(scene) {
-  const boards = Array.isArray(scene?.boards) ? scene.boards : [];
-  if (boards.length === 0) return { x: 0, y: 0 };
-  let maxRight = -Infinity;
-  let alignY = 0;
-  for (const board of boards) {
-    if (!Number.isFinite(board?.x) || !Number.isFinite(board?.w)) continue;
-    const right = board.x + board.w;
-    if (right > maxRight) {
-      maxRight = right;
-      alignY = Number.isFinite(board?.y) ? board.y : 0;
-    }
-  }
-  if (!Number.isFinite(maxRight)) return { x: 0, y: 0 };
-  return {
-    x: snapToGrid(maxRight + PRESET_PLACEMENT_GAP),
-    y: snapToGrid(alignY),
-  };
-}
+import { clampFrameSize, nextFrameTitle, resolveFramePresetPlacement } from './frame-preset-model.mjs';
 
 /**
  * 新建 Frame 胶水 Hook（预设点击与画布拖拽拉框共用）：
