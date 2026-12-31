@@ -89,7 +89,7 @@ export function createCapabilityGate(runtime = null) {
 }
 
 const EDIT_SHORTCUT_LABELS = new Set([
-  '新建 Frame',
+  '新建画板',
   '元素编辑',
   '文本工具',
   '点选元素',

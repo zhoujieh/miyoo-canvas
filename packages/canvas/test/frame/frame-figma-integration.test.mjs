@@ -110,9 +110,9 @@ test('[业务] 快捷键 A 切换新建 Frame 模式：零冲突 Cmd+A 全选、
   assert.equal(viewerGate.canChangeMode('frame'), false);
 
   const allLabels = resolvePlatformShortcutGroups(true).flatMap(([, list]) => list.map(item => item.label));
-  assert.ok(allLabels.includes('新建 Frame'));
+  assert.ok(allLabels.includes('新建画板'));
   const viewerLabels = filterShortcutGroups(resolvePlatformShortcutGroups(true), viewerGate).flatMap(([, list]) => list.map(item => item.label));
-  assert.equal(viewerLabels.includes('新建 Frame'), false);
+  assert.equal(viewerLabels.includes('新建画板'), false);
 });
 
 test('[业务] 剪贴板粘贴分流：figmeta HTML、Figma URL、普通文本与 PNG 图片精准路由', async () => {

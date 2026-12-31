@@ -438,7 +438,7 @@ test('右侧操作栏恢复抓手/鼠标箭头图标、默认不选中、空格�
   assert.match(buttons[2], /aria-label="添加标注"/);
   assert.match(buttons[2], /aria-keyshortcuts="C"/);
   assert.match(buttons[2], /aria-pressed="false"/);
-  assert.match(buttons[3], /aria-label="新建 Frame"/);
+  assert.match(buttons[3], /aria-label="新建画板"/);
   assert.match(buttons[3], /aria-keyshortcuts="A"/);
   assert.match(buttons[3], /aria-pressed="false"/);
   assert.match(buttons[4], /aria-label="文本"/);

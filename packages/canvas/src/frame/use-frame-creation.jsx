@@ -92,7 +92,7 @@ export function useFrameCreation({
       if (cur.locateBoard) setPendingFocusId(sceneId);
       return sceneId;
     } catch (/** @type {any} */ error) {
-      const msg = error?.message || '新建 Frame 失败';
+      const msg = error?.message || '新建画板失败';
       setNotice(msg);
       cur.showTransientStatus?.(msg);
       return null;

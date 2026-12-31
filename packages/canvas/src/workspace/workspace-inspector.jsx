@@ -55,7 +55,7 @@ export function WorkspaceInspector({
 }) {
   if (canEditCanvas && mode === 'frame') {
     return (
-      <InspectorPanel title="新建 Frame" notice={fileError || frameCreation?.notice || history.notice}>
+      <InspectorPanel title="新建画板" notice={fileError || frameCreation?.notice || history.notice}>
         <FramePresetInspector onSelectPreset={frameCreation?.createFromPreset} pending={Boolean(frameCreation?.pending)} />
       </InspectorPanel>
     );
