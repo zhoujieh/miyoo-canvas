@@ -155,7 +155,9 @@ test('[持久化] connect-proxy 鉴权、安全边界、未点击前不静默修
   const beforeCanvasRes = await fetch(`${app.origin}/${app.slug}/api/canvas`);
   assert.equal(beforeCanvasRes.status, 200);
   const beforeCanvas = await beforeCanvasRes.json();
-  assert.equal(beforeCanvas.runtime.services.length, 1);
+  const nonBuiltinServices = beforeCanvas.runtime.services.filter(svc => svc.id !== 'miyoo-frames');
+  assert.equal(nonBuiltinServices.length, 1);
+  assert.equal(beforeCanvas.runtime.services.some(svc => svc.id === 'miyoo-frames'), true);
 
   const pageToken = await fetchPageToken(app.origin, app.slug);
   const endpoint = `/${app.slug}/api/boards/local-checkout/connect-proxy`;

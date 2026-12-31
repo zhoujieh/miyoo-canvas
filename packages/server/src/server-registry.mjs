@@ -353,7 +353,7 @@ export function createProjectRegistryManager({
         flatSubdomains: network.useFlatSubdomains,
         isPublicReview: network.isPublicReview,
         sessionSecret: network.isPublicReview ? cloudConfig.sessionSecret : null,
-        cloudProfile: network.isPublicReview ? buildCloudProfile(cloudProject, meta.slug) : null,
+        cloudProfile: network.isPublicReview ? buildCloudProfile(cloudProject, meta.slug, descDir) : null,
       });
       mockHitTracker.syncEtag(data.etags?.mocks ?? null);
       if (network.useFlatSubdomains && data.routing) flatBoardRoutes.sync(meta.slug, data.routing);

@@ -120,7 +120,9 @@ export function createStylesModule(env, deps) {
 
   function resetAllStyles() {
     for (const element of modified) {
-      for (const original of originals.get(element).inline.values()) restoreInline(element.style, original);
+      const orig = originals.get(element);
+      for (const original of orig.inline.values()) restoreInline(element.style, original);
+      if (orig.textState) element.textContent = orig.textState.before;
       originals.delete(element);
     }
     modified.clear();
@@ -137,6 +139,7 @@ export function createStylesModule(env, deps) {
       const previous = originals.get(entry.element);
       if (entry.element !== el && previous) {
         for (const original of previous.inline.values()) restoreInline(entry.element.style, original);
+        if (previous.textState) entry.element.textContent = previous.textState.before;
         originals.delete(entry.element);
         modified.delete(entry.element);
       }
@@ -150,7 +153,8 @@ export function createStylesModule(env, deps) {
         (/** @type {[string, string, string]} */ [name, value, priority]) =>
           el.style.getPropertyValue(name) !== value || el.style.getPropertyPriority(name) !== priority,
       ));
-      if (current && !overwritten.length) continue;
+      const textDrifted = Boolean(current?.textState && el.textContent !== current.textState.value);
+      if (current && !overwritten.length && !textDrifted) continue;
       try {
         applyStyles({ selector, patch: entry.properties }, el, true, overwritten.map(([family]) => family));
         entry.element = el;

@@ -162,6 +162,15 @@ export function createSseBroadcastHub({
   return { broadcast, register, disconnectAll, size: () => clients.size, hasActiveTimer: () => heartbeatTimer !== null };
 }
 
+/** @param {(message: string, meta?: { coalesceKey?: string | null } | null) => void} broadcast @param {boolean} isPublicReview */
+function createFigmaProgressEmitter(broadcast, isPublicReview) {
+  return (/** @type {any} */ payload) => {
+    if (!payload || typeof payload !== 'object' || isPublicReview) return;
+    const jobKey = typeof payload.jobId === 'string' && payload.jobId.trim() ? `figma-import:${payload.jobId.trim()}` : null;
+    broadcast('event: figma-import-progress\ndata: ' + JSON.stringify(payload) + '\n\n', jobKey ? { coalesceKey: jobKey } : null);
+  };
+}
+
 /**
  * @param {string} descDir
  * @param {Record<string, any>} [options]
@@ -284,7 +293,7 @@ export function createProjectEvents(descDir, {
     oversizedServices: () => [...oversized],
     /** @param {any} payload */
     notifyMutation: payload => stateEngine.notifyMutation(payload),
-    notifyChangesUpdated,
+    withInternalWrite: stateEngine.withInternalWrite, notifyChangesUpdated,
     /** @param {number} sinceRev */
     getDeltaSince: sinceRev => stateEngine.getDeltaSince(sinceRev),
     getRev: () => stateEngine.getRev(),
@@ -304,8 +313,8 @@ export function createProjectEvents(descDir, {
         ...(typeof payload.snapshotId === 'string' ? { snapshotId: payload.snapshotId } : {}),
       }));
     },
-    /** @param {any} payload */
-    emitComponentLibrary: payload => componentLibrary.emit(payload),
+    emitFigmaImportProgress: createFigmaProgressEmitter(broadcast, isPublicReview),
+    emitComponentLibrary: (/** @type {any} */ payload) => componentLibrary.emit(payload),
     /** @param {string[]} files */
     rebindComponentLibraryWatchers: files => componentLibrary.rebind(files),
     getComponentLibraryFrameOrigins: () => componentLibrary.getFrameOrigins(),

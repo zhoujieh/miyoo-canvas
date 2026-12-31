@@ -1,5 +1,30 @@
 // @ts-check
+import { MIYOO_NODE_ID_RE } from './anchor-fingerprint.js';
 import { STYLE_PROPERTIES, TOKEN_NAME_RE } from './styles-rule-winner.js';
+
+const NON_TEXT_LEAF_TAGS = new Set([
+  'img', 'svg', 'video', 'audio', 'canvas', 'iframe', 'input', 'textarea', 'select', 'br', 'hr', 'script', 'style', 'link',
+]);
+const MAX_LEAF_TEXT_LENGTH = 10000;
+
+/**
+ * 判断元素是否为不含子元素节点的可安全编辑纯文本叶子节点。
+ * @param {any} element
+ * @param {{ hasDirectText?: boolean, allowEmpty?: boolean }} [options]
+ */
+export function isEditableLeafTextElement(element, { hasDirectText = false, allowEmpty = false } = {}) {
+  if (!element) return false;
+  if (element.namespaceURI === 'http://www.w3.org/2000/svg') return false;
+  const tag = String(element.localName ?? element.tagName ?? '').toLowerCase();
+  if (!tag || NON_TEXT_LEAF_TAGS.has(tag)) return false;
+  const hasElementChildren = element.children
+    ? element.children.length > 0
+    : (element.childNodes ? [...element.childNodes].some(node => node.nodeType === 1) : false);
+  if (hasElementChildren) return false;
+  if (allowEmpty) return true;
+  const rawText = typeof element.textContent === 'string' ? element.textContent : '';
+  return Boolean(hasDirectText || rawText.trim().length > 0);
+}
 
 /**
  * @param {any} element
@@ -112,11 +137,20 @@ export function describeElement(element, opts) {
   const anchor = includeTokens && typeof buildElementAnchorV2 === 'function'
     ? buildElementAnchorV2(element, x + w / 2, y + h / 2, { includeSourceHint: true })
     : null;
+  const rawMiyooNodeId = element.getAttribute?.('data-miyoo-node');
+  const miyooNodeId = typeof rawMiyooNodeId === 'string' && MIYOO_NODE_ID_RE.test(rawMiyooNodeId)
+    ? rawMiyooNodeId
+    : null;
+  const rawTextContent = typeof element.textContent === 'string' ? element.textContent : '';
+  const isLeafText = isEditableLeafTextElement(element, { hasDirectText });
   return {
     selector,
     canSelectParent: Boolean(element.parentElement),
     tag: element.localName,
     id: element.id,
+    miyooNodeId,
+    isLeafText,
+    textContent: rawTextContent.slice(0, MAX_LEAF_TEXT_LENGTH),
     classes: [...element.classList],
     text,
     hasDirectText,

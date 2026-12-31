@@ -400,7 +400,7 @@ export async function handleFigmaApiRequest(ctx) {
   const miyooHomeOverride = ctx.miyooHome ?? ctx.deps?.runtime?.capturedMiyooHome;
   const fetchImpl = ctx.fetchImpl ?? globalThis.fetch;
   const readBody = ctx.readJsonBody ?? ((/** @type {any} */ req) => defaultReadJsonBody(req, { maxBytes: 8 * 1024 * 1024 }));
-  const manager = ctx.figmaManager ?? createFigmaImportManager({ fetchImpl, sleepImpl: ctx.sleepImpl, miyooHome: miyooHomeOverride });
+  const manager = ctx.figmaManager ?? ctx.figmaImportManager ?? createFigmaImportManager({ fetchImpl, sleepImpl: ctx.sleepImpl, miyooHome: miyooHomeOverride });
 
   try {
     if (subpath === '/api/figma/token') {
@@ -432,9 +432,13 @@ export async function handleFigmaApiRequest(ctx) {
       const body = await readBody(request);
       const descDir = ctx.descDir ?? ctx.rt?.descDir;
       if (!descDir) return replyJson(ctx, 500, { ok: false, message: '缺少项目画布目录上下文' });
-      const notifyProgress = ctx.notifyProgress ?? (ctx.rt?.events?.broadcast
-        ? (/** @type {any} */ ev) => ctx.rt.events.broadcast(JSON.stringify(ev))
-        : undefined);
+      const notifyProgress = ctx.notifyProgress ?? (
+        typeof ctx.rt?.events?.emitFigmaImportProgress === 'function'
+          ? (/** @type {any} */ ev) => ctx.rt.events.emitFigmaImportProgress(ev)
+          : (ctx.rt?.events?.broadcast
+            ? (/** @type {any} */ ev) => ctx.rt.events.broadcast(JSON.stringify(ev))
+            : undefined)
+      );
       const started = manager.startImport({
         descDir,
         fileKey: body?.fileKey,

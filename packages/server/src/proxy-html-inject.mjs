@@ -309,13 +309,13 @@ export function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) 
     phishingMode = null,
     loadError = null,
     surfaceKind = null,
-    capsuleSafeArea = null,
+    capsuleSafeArea = null, scriptNonce: explicitScriptNonce = null,
   } = options;
   const pageViewportFit = detectViewportFitFromHtml(html);
   const scriptPolicies = [csp, options.reportOnly].filter(Boolean).flat();
   const { nonce, inlineAllowed } = cspNonce(scriptPolicies, ['script-src-elem', 'script-src', 'default-src']);
   const fromHtml = /<script\b(?:[^>"']|"[^"]*"|'[^']*')*?\snonce\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/i.exec(html);
-  const scriptNonce = nonce ?? (fromHtml?.[1] || fromHtml?.[2] || fromHtml?.[3]);
+  const scriptNonce = (typeof explicitScriptNonce === 'string' && explicitScriptNonce) || nonce || (fromHtml?.[1] || fromHtml?.[2] || fromHtml?.[3]);
   const { nonce: styleNonce, inlineAllowed: styleInlineAllowed } = cspNonce(csp, ['style-src-elem', 'style-src', 'default-src']);
   const themeParamAttr = themeParam ? ' data-miyoo-theme-param="' + escapeAttribute(themeParam) + '"' : '';
   const loadErrorAttr = loadError ? ' data-miyoo-load-error="' + escapeAttribute(JSON.stringify(loadError)) + '"' : '';

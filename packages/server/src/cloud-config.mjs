@@ -4,7 +4,8 @@ import { lookup } from 'node:dns';
 import { isIP } from 'node:net';
 import path from 'node:path';
 import { isPlainObject } from './runtime-utils.mjs';
-import { RESERVED_SERVICE_IDS, SERVICE_ID_PATTERN } from '@miyoo/schema/board-subdomain';
+import { RESERVED_SERVICE_IDS, SERVICE_ID_PATTERN, SYSTEM_RESERVED_SERVICE_IDS } from '@miyoo/schema/board-subdomain';
+import { mergeBuiltinFramesServices } from './frames/frame-static-service.mjs';
 import {
   FORBIDDEN_IDENTITY_HEADERS as FORBIDDEN_UPSTREAM_HEADERS,
   HTTP_HEADER_NAME_PATTERN as HTTP_HEADER_NAME_RE,
@@ -36,12 +37,8 @@ const BLOCKED_REMOTE_SUFFIXES = ['.localhost', '.local', '.internal', '.home.arp
 
 /** @param {unknown} id */
 function validServiceId(id) {
-  return typeof id === 'string' &&
-    id.length >= 2 &&
-    id.length <= 30 &&
-    !id.includes('--') &&
-    SERVICE_ID_RE.test(id) &&
-    !RESERVED_SERVICE_IDS.has(id);
+  return typeof id === 'string' && id.length >= 2 && id.length <= 30 && !id.includes('--') &&
+    SERVICE_ID_RE.test(id) && !RESERVED_SERVICE_IDS.has(id) && !SYSTEM_RESERVED_SERVICE_IDS.has(id);
 }
 
 /** @param {string} hostname */
@@ -647,11 +644,11 @@ export function resolveEffectiveMaxMediaBytes({
 }
 
 /**
- * 为公网评审模式构造受控代理 profile（严格仅包含管理员白名单声明的上游服务与云端场景凭据）。
+ * 为公网评审模式构造受控代理 profile（严格仅包含管理员白名单声明的上游服务、内置只读 Frame 静态服务与云端场景凭据）。
  */
-/** @param {any} projectConfig @param {string} slug */
-export function buildCloudProfile(projectConfig, slug) {
-  const services = projectConfig ? [...projectConfig.upstreams.values()] : [];
+/** @param {any} projectConfig @param {string} slug @param {string | null} [descDir] */
+export function buildCloudProfile(projectConfig, slug, descDir = null) {
+  const services = mergeBuiltinFramesServices(projectConfig ? [...projectConfig.upstreams.values()] : [], descDir);
   const identities = projectConfig?.identities && typeof projectConfig.identities === 'object'
     ? projectConfig.identities
     : {};

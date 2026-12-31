@@ -37,8 +37,8 @@ import { allowsUpstreamWrite, lookupPublicOnly, parseControlledRemoteTarget } fr
 import { filterUpstreamSetCookies, rejectUpgradeSocket, stripInternalCookiesFromHeaders } from './public-auth.mjs';
 import {
   buildSafeAreaCssCacheKey, createSafeAreaCssCache, formatSafeAreaKey, isHashedImmutableStaticPath, isHmrPath,
-  isStaticCacheablePath, mergeResponseVary, mergeVaryHeader, normalizeUpstreamIfNoneMatch, resolveSafeAreaCssCache,
-  sendSafeAreaCssResponse, serveStaticUpstream, staticCacheControlFor, streamProxyStaticResponse,
+  isStaticCacheablePath, mergeBuiltinFramesServices, mergeResponseVary, mergeVaryHeader, normalizeUpstreamIfNoneMatch,
+  resolveSafeAreaCssCache, sendSafeAreaCssResponse, serveStaticUpstream, staticCacheControlFor, streamProxyStaticResponse,
 } from './static-upstream.mjs';
 import { AUTH_STATE_PATH, buildServiceLoginSummary, handleAuthStateRequest, isVisitorAuthCapableService, notifyProxyAuthChanged } from './proxy-auth-state.mjs';
 
@@ -118,12 +118,12 @@ export function proxyRuntime(profile, host, previews = [], projectSlug, scenario
     : (isValidSlug(profile?.slug) ? profile.slug : (isValidSlug(profile?.id) ? profile.id : null));
   const canvasHostname = URL.parse(`${protocol}://${host}`)?.hostname ?? String(host ?? '').split(':')[0];
   const projectCookieDomain = flatSubdomains ? null : (resolvedSlug && canvasHostname ? `${resolvedSlug}.${canvasHostname}` : null);
-  for (const service of profile?.services ?? []) {
+  for (const service of mergeBuiltinFramesServices(profile?.services, scenarioContext.descDir)) {
     if (!resolvedSlug) continue;
     const prefix = flatSubdomains ? flatServiceSubdomainLabel(service.id, resolvedSlug) : `${service.id}.${resolvedSlug}`;
     if (!prefix) continue;
     const proxyHost = `${prefix}.${host}`;
-    const shareCookies = !flatSubdomains && service.shareCookies !== false;
+    const shareCookies = !flatSubdomains && !service.builtin && service.shareCookies !== false;
     const cookieDomain = service.proxy === false || !shareCookies ? null : projectCookieDomain;
     services.set(proxyHost, {
       ...service,

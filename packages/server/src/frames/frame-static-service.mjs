@@ -4,6 +4,7 @@
  * 供 `proxy.mjs` / `cloud-config.mjs`（Wave 2A）挂载受控只读静态托管，严禁暴露 canvas.json 等敏感文档。
  */
 
+import { randomBytes } from 'node:crypto';
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { MIYOO_FRAMES_SERVICE_ID } from '@miyoo/schema/board-subdomain';
@@ -216,5 +217,58 @@ export function createBuiltinFramesStaticService(descDir, { proxyOrigin, configH
     isAllowedPath: isAllowedFrameStaticPath,
     resolveFile: /** @param {string} pathname */ pathname => resolveFrameStaticFile(descDir, pathname),
     buildResponseHeaders: buildFrameStaticResponseHeaders,
+  };
+}
+
+/**
+ * 过滤用户 profile 伪造的 `miyoo-frames` 项，并在提供 `descDir` 时自动追加内置只读静态服务。
+ * @param {any[] | null | undefined} rawServices
+ * @param {string | null | undefined} descDir
+ */
+export function mergeBuiltinFramesServices(rawServices, descDir) {
+  const list = Array.isArray(rawServices) ? rawServices : [];
+  const filtered = list.filter(
+    /** @param {any} svc */ svc => svc && (svc.id !== MIYOO_FRAMES_SERVICE_ID || svc.builtin === true),
+  );
+  if (typeof descDir === 'string' && descDir && !filtered.some(/** @param {any} svc */ svc => svc.id === MIYOO_FRAMES_SERVICE_ID)) {
+    filtered.push(createBuiltinFramesStaticService(descDir));
+  }
+  return filtered;
+}
+
+/**
+ * 统一解析内置受控静态服务（如 `miyoo-frames`）的文件目标与严格安全响应头（含一次性 bridge nonce）。
+ * @param {any} service
+ * @param {string} rawPath
+ * @returns {Promise<
+ *   | { ok: true, target: { kind: 'file', filePath: string, stat: import('node:fs').Stats }, bridgeNonce: string | null, headers: Record<string, string> }
+ *   | { ok: false, status: 403 | 404, body: string, headers: Record<string, string> }
+ * >}
+ */
+export async function resolveBuiltinStaticRequest(service, rawPath) {
+  const resolved = await service.resolveFile(rawPath);
+  if (!resolved?.ok) {
+    const status = resolved?.status === 403 ? 403 : 404;
+    return {
+      ok: false,
+      status,
+      body: status === 403 ? '禁止访问越界路径' : '静态资源不存在',
+      headers: {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      },
+    };
+  }
+  const kind = resolved.kind === 'figma-asset' ? 'figma-asset' : 'frame-html';
+  const bridgeNonce = kind === 'frame-html' ? randomBytes(16).toString('base64url') : null;
+  const headers = typeof service.buildResponseHeaders === 'function'
+    ? service.buildResponseHeaders({ kind, ...(bridgeNonce ? { nonce: bridgeNonce } : {}) })
+    : {};
+  return {
+    ok: true,
+    target: { kind: 'file', filePath: resolved.filePath, stat: resolved.stat },
+    bridgeNonce,
+    headers,
   };
 }

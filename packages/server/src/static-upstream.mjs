@@ -6,8 +6,11 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import { createGzip, gzip as gzipCallback } from 'node:zlib';
+import { mergeBuiltinFramesServices, resolveBuiltinStaticRequest } from './frames/frame-static-service.mjs';
 import { within } from './project-location.mjs';
 import { detectViewportFitFromHtml } from './proxy-html-inject.mjs';
+
+export { mergeBuiltinFramesServices };
 
 const gzipAsync = promisify(gzipCallback);
 
@@ -594,35 +597,28 @@ export async function serveStaticUpstream(request, response, service, runtime, b
   }
   const qIdx = request.url.indexOf('?');
   const rawPath = qIdx === -1 ? request.url : request.url.slice(0, qIdx);
-  const segments = decodeStaticSegments(rawPath);
-  if (!segments) {
-    response.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
-    response.end('请求路径无效');
-    return;
-  }
-
-  let rootReal;
-  try {
-    rootReal = await realpath(service.staticRoot);
-  } catch {
-    response.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
-    response.end('静态上游目录不可用');
-    return;
-  }
-
-  let target = await resolveSafeFile(rootReal, segments);
-  if (target.kind === 'missing' && service.spaFallback !== false && shouldSpaFallback(rawPath, request.headers.accept)) {
-    target = await resolveSafeFile(rootReal, ['index.html']);
-  }
-  if (target.kind === 'forbidden') {
-    response.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
-    response.end('禁止访问越界路径');
-    return;
-  }
-  if (target.kind !== 'file') {
-    response.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-    response.end('静态资源不存在');
-    return;
+  let target;
+  /** @type {string | null} */
+  let bridgeNonce = null;
+  /** @type {Record<string, string> | null} */
+  let builtinHeaders = null;
+  if (typeof service.resolveFile === 'function') {
+    const builtin = await resolveBuiltinStaticRequest(service, rawPath);
+    if (!builtin.ok) { response.writeHead(builtin.status, builtin.headers).end(builtin.body); return; }
+    target = builtin.target;
+    bridgeNonce = builtin.bridgeNonce;
+    builtinHeaders = builtin.headers;
+  } else {
+    const segments = decodeStaticSegments(rawPath);
+    if (!segments) { response.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' }).end('请求路径无效'); return; }
+    let rootReal;
+    try { rootReal = await realpath(service.staticRoot); } catch { response.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' }).end('静态上游目录不可用'); return; }
+    target = await resolveSafeFile(rootReal, segments);
+    if (target.kind === 'missing' && service.spaFallback !== false && shouldSpaFallback(rawPath, request.headers.accept)) {
+      target = await resolveSafeFile(rootReal, ['index.html']);
+    }
+    if (target.kind === 'forbidden') { response.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' }).end('禁止访问越界路径'); return; }
+    if (target.kind !== 'file') { response.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('静态资源不存在'); return; }
   }
 
   const ext = path.extname(target.filePath ?? '').toLowerCase();
@@ -633,6 +629,7 @@ export async function serveStaticUpstream(request, response, service, runtime, b
     'cache-control': 'no-store',
     'x-content-type-options': 'nosniff',
     ...(service.originAgentCluster !== false ? { 'origin-agent-cluster': '?1' } : {}),
+    ...(builtinHeaders ?? {}),
   };
 
   const isPc = Boolean(boardContext.isPc);
@@ -676,7 +673,7 @@ export async function serveStaticUpstream(request, response, service, runtime, b
       acceptsGzip(request.headers['accept-encoding']) &&
       isCompressibleStaticMime(contentType);
     const effectiveEtag = willGzip ? appendGzipEtag(fileEtag) : fileEtag;
-    headers['cache-control'] = staticCacheControlFor(rawPath, headers.vary);
+    if (!builtinHeaders?.['cache-control']) headers['cache-control'] = staticCacheControlFor(rawPath, headers.vary);
     headers.etag = effectiveEtag;
     headers['last-modified'] = target.stat.mtime.toUTCString();
     headers.vary = mergeResponseVary(headers);
@@ -700,7 +697,7 @@ export async function serveStaticUpstream(request, response, service, runtime, b
     const rewritten = rewriteEnabled ? helpers.rewriteSafeAreaHtml(text) : text;
     const themeParam = service.themeVia === 'query' && service.themeParam ? service.themeParam : '';
     const frame = boardContext.canBind && request.headers['sec-fetch-dest'] === 'iframe' ? boardContext.frames.issue(service.proxyOrigin, { pageViewportFit: detectViewportFitFromHtml(rewritten) }) : null;
-    const body = helpers.injectBridge(rewritten, null, runtime.canvasOrigin, false, {
+    const body = helpers.injectBridge(rewritten, headers['content-security-policy'] ?? null, runtime.canvasOrigin, false, {
       safeArea,
       safeAreaMode: boardContext.context?.safeAreaMode,
       safeAreaAdapt: boardContext.context?.safeAreaAdapt,
@@ -709,7 +706,7 @@ export async function serveStaticUpstream(request, response, service, runtime, b
       isPc,
       rewriteEnabled,
       themeParam,
-      frame,
+      frame, ...(bridgeNonce ? { scriptNonce: bridgeNonce } : {}),
       phishingMode: boardContext.phishingMode ?? null,
       surfaceKind: boardContext.surfaceKind ?? null,
       capsuleSafeArea: boardContext.capsuleSafeArea ?? null,

@@ -5,6 +5,8 @@
  */
 
 import { collabDomain } from './domains/collab/index.mjs';
+import { createFigmaImportManager } from './figma/figma-import-service.mjs';
+import { createFramesFigmaRouteHandlers } from './frames/frame-figma-routes.mjs';
 import { createProjectIconResolver } from './project-icon.mjs';
 import { createDomainServiceContainer } from './domains/service-container.mjs';
 import { surfacesDomain } from './domains/surfaces/index.mjs';
@@ -143,6 +145,7 @@ export function createProjectRequestHandler(rawDeps) {
   const { runtime, http, options = {} } = deps;
   const { container, ownsContainer } = resolveRouteDomainContainer(deps);
   let fallbackIconResolver = null;
+  let figmaImportManager = options.figmaImportManager ?? null;
 
   /** @type {ProjectRouteSharedServices} */
   const shared = {
@@ -160,11 +163,16 @@ export function createProjectRequestHandler(rawDeps) {
     getLocalPolishManager: () => container.get('localPolishManager'),
     getSurfaceProjectState: meta => container.getProjectService(meta, 'surfaceProjectState'),
     getCollabProjectState: meta => container.getProjectService(meta, 'collabProjectState'),
+    getFigmaImportManager: () => (figmaImportManager ??= createFigmaImportManager({
+      miyooHome: deps.runtime.capturedMiyooHome,
+      ...(options.figmaImportOptions ?? {}),
+    })),
   };
 
   const dispatchRoute = createProjectRouteDispatcher(PROJECT_ROUTE_REGISTRY, {
     ...createCoreRouteHandlers(),
     ...createCollabRouteHandlers(),
+    ...createFramesFigmaRouteHandlers(),
   });
 
   /**

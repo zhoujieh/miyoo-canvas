@@ -313,7 +313,7 @@ export async function loadProject(projectDir, profileDir, replacement, host, pre
         publicProtocol: runtimeOptions.publicProtocol,
         flatSubdomains: runtimeOptions.flatSubdomains,
         isPublicReview: Boolean(runtimeOptions.isPublicReview),
-        identityHmacKey: runtimeOptions.sessionSecret ?? null,
+        identityHmacKey: runtimeOptions.sessionSecret ?? null, descDir,
       }),
     }),
   };
