@@ -60,6 +60,84 @@ function isEmbeddedStage(search = '') {
   }
 }
 
+function buildStageControls(controls, state, onTrigger) {
+  const controlSyncers = [];
+  const bar = createEl('div', 'miyoo-stage-controls');
+  for (const ctrl of controls) {
+    if (!ctrl || !ctrl.type) continue;
+    const group = createEl('div', 'miyoo-stage-control');
+    if (ctrl.label && ctrl.type !== 'action') {
+      group.appendChild(createEl('span', 'miyoo-stage-label', ctrl.label));
+    }
+    if (ctrl.type === 'enum' && Array.isArray(ctrl.options)) {
+      const seg = createEl('div', 'miyoo-stage-seg');
+      const syncSeg = () => {
+        for (const btn of seg.querySelectorAll('button')) {
+          btn.dataset.active = btn.dataset.value === String(state[ctrl.key]) ? 'true' : 'false';
+        }
+      };
+      for (const opt of ctrl.options) {
+        const value = typeof opt === 'object' ? opt.value : opt;
+        const label = typeof opt === 'object' ? (opt.label ?? opt.value) : opt;
+        const btn = createEl('button', 'miyoo-stage-seg-btn', label);
+        btn.type = 'button';
+        btn.dataset.value = String(value);
+        btn.addEventListener('click', () => {
+          state[ctrl.key] = value;
+          syncSeg();
+          onTrigger(ctrl.key);
+        });
+        seg.appendChild(btn);
+      }
+      syncSeg();
+      controlSyncers.push(syncSeg);
+      group.appendChild(seg);
+    } else if (ctrl.type === 'boolean') {
+      const btn = createEl('button', 'miyoo-stage-toggle');
+      btn.type = 'button';
+      const syncBool = () => {
+        const on = Boolean(state[ctrl.key]);
+        btn.dataset.active = on ? 'true' : 'false';
+        btn.textContent = on ? (ctrl.onLabel || '开') : (ctrl.offLabel || '关');
+      };
+      btn.addEventListener('click', () => {
+        state[ctrl.key] = !state[ctrl.key];
+        syncBool();
+        onTrigger(ctrl.key);
+      });
+      syncBool();
+      controlSyncers.push(syncBool);
+      group.appendChild(btn);
+    } else if (ctrl.type === 'text') {
+      const input = createEl('input', 'miyoo-stage-input');
+      input.type = 'text';
+      const syncText = () => {
+        input.value = state[ctrl.key] == null ? '' : String(state[ctrl.key]);
+      };
+      syncText();
+      controlSyncers.push(syncText);
+      if (ctrl.placeholder) input.placeholder = ctrl.placeholder;
+      input.addEventListener('input', () => {
+        state[ctrl.key] = input.value;
+        onTrigger(ctrl.key);
+      });
+      group.appendChild(input);
+    } else if (ctrl.type === 'action') {
+      const btn = createEl('button', 'miyoo-stage-action', ctrl.label || '触发');
+      btn.type = 'button';
+      btn.addEventListener('click', () => onTrigger(ctrl.key || ctrl.id || ctrl.label || 'action'));
+      group.appendChild(btn);
+    }
+    bar.appendChild(group);
+  }
+  return {
+    bar,
+    syncControls() {
+      for (const sync of controlSyncers) sync();
+    },
+  };
+}
+
 /**
  * 挂载极简居中展示舞台与底部核心旋钮条（建议 ≤ 5 个旋钮，零顶部导航栏、零调试日志）
  * @param {{ root: HTMLElement, stories: any, defaultStory?: string }} options
@@ -131,82 +209,38 @@ export function mountMiyooStage({ root, stories, defaultStory = '' }) {
   }
 
   function renderStory(trigger = null) {
-    if (typeof story.render === 'function') story.render(mountEl, { ...state }, { trigger });
+    if (typeof story.render === 'function') {
+      try {
+        story.render(mountEl, { ...state }, { trigger });
+      } catch (err) {
+        mountEl.innerHTML = '';
+        const message = err instanceof Error ? (err.message || err.name) : String(err ?? '未知错误');
+        const errorEl = createEl('div', 'miyoo-stage-error', `组件渲染异常：${message}`);
+        errorEl.setAttribute('role', 'alert');
+        mountEl.appendChild(errorEl);
+      }
+    }
     if (typeof story.code === 'function') {
-      const snippet = String(story.code({ ...state }) || '').trim();
-      codeTextEl.textContent = snippet;
-      codeWrap.hidden = !snippet;
+      try {
+        const snippet = String(story.code({ ...state }) || '').trim();
+        codeTextEl.textContent = snippet;
+        codeWrap.hidden = !snippet;
+      } catch {
+        codeTextEl.textContent = '';
+        codeWrap.hidden = true;
+      }
     } else {
       codeWrap.hidden = true;
     }
     notifyHeight();
   }
 
+  let syncControls = () => {};
   const dock = createEl('footer', 'miyoo-stage-dock');
   if (controls.length > 0) {
-    const bar = createEl('div', 'miyoo-stage-controls');
-    for (const ctrl of controls) {
-      if (!ctrl || !ctrl.type) continue;
-      const group = createEl('div', 'miyoo-stage-control');
-      if (ctrl.label && ctrl.type !== 'action') {
-        group.appendChild(createEl('span', 'miyoo-stage-label', ctrl.label));
-      }
-      if (ctrl.type === 'enum' && Array.isArray(ctrl.options)) {
-        const seg = createEl('div', 'miyoo-stage-seg');
-        const syncSeg = () => {
-          for (const btn of seg.querySelectorAll('button')) {
-            btn.dataset.active = btn.dataset.value === String(state[ctrl.key]) ? 'true' : 'false';
-          }
-        };
-        for (const opt of ctrl.options) {
-          const value = typeof opt === 'object' ? opt.value : opt;
-          const label = typeof opt === 'object' ? (opt.label ?? opt.value) : opt;
-          const btn = createEl('button', 'miyoo-stage-seg-btn', label);
-          btn.type = 'button';
-          btn.dataset.value = String(value);
-          btn.addEventListener('click', () => {
-            state[ctrl.key] = value;
-            syncSeg();
-            renderStory(ctrl.key);
-          });
-          seg.appendChild(btn);
-        }
-        syncSeg();
-        group.appendChild(seg);
-      } else if (ctrl.type === 'boolean') {
-        const btn = createEl('button', 'miyoo-stage-toggle');
-        btn.type = 'button';
-        const syncBool = () => {
-          const on = Boolean(state[ctrl.key]);
-          btn.dataset.active = on ? 'true' : 'false';
-          btn.textContent = on ? (ctrl.onLabel || '开') : (ctrl.offLabel || '关');
-        };
-        btn.addEventListener('click', () => {
-          state[ctrl.key] = !state[ctrl.key];
-          syncBool();
-          renderStory(ctrl.key);
-        });
-        syncBool();
-        group.appendChild(btn);
-      } else if (ctrl.type === 'text') {
-        const input = createEl('input', 'miyoo-stage-input');
-        input.type = 'text';
-        input.value = state[ctrl.key] ?? '';
-        if (ctrl.placeholder) input.placeholder = ctrl.placeholder;
-        input.addEventListener('input', () => {
-          state[ctrl.key] = input.value;
-          renderStory(ctrl.key);
-        });
-        group.appendChild(input);
-      } else if (ctrl.type === 'action') {
-        const btn = createEl('button', 'miyoo-stage-action', ctrl.label || '触发');
-        btn.type = 'button';
-        btn.addEventListener('click', () => renderStory(ctrl.key || ctrl.id || ctrl.label || 'action'));
-        group.appendChild(btn);
-      }
-      bar.appendChild(group);
-    }
-    dock.appendChild(bar);
+    const built = buildStageControls(controls, state, renderStory);
+    syncControls = built.syncControls;
+    dock.appendChild(built.bar);
   }
   dock.appendChild(codeWrap);
   if (controls.length > 0 || typeof story.code === 'function') stage.appendChild(dock);
@@ -227,6 +261,7 @@ export function mountMiyooStage({ root, stories, defaultStory = '' }) {
   return {
     setState(patch = {}) {
       Object.assign(state, patch);
+      syncControls();
       renderStory(null);
     },
     destroy() {

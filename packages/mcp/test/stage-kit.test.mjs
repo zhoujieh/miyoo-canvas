@@ -169,10 +169,15 @@ test('stage-kit DOM: 多 variant 挂载、四类控件改参重绘、5 旋钮上
     actionBtn.click();
     assert.equal(renders.at(-1).trigger, 'replay');
 
-    // setState 更新渲染状态（已知现象：不会同步控件 UI 的 dataset.active/value，仅触发重绘）
-    handle.setState({ label: '外部更新' });
-    assert.equal(mountEl.textContent, 'sm:true:外部更新');
+    // setState 同步回刷 enum/boolean/text 控件 UI 状态并触发重绘
+    handle.setState({ size: 'lg', disabled: false, label: '外部更新' });
+    assert.equal(mountEl.textContent, 'lg:false:外部更新');
     assert.equal(renders.at(-1).trigger, null);
+    assert.equal(root.querySelector('.miyoo-stage-seg-btn[data-value="lg"]').dataset.active, 'true');
+    assert.equal(root.querySelector('.miyoo-stage-seg-btn[data-value="sm"]').dataset.active, 'false');
+    assert.equal(toggleBtn.dataset.active, 'false');
+    assert.equal(toggleBtn.textContent, '可用');
+    assert.equal(input.value, '外部更新');
 
     handle.destroy();
   });
@@ -227,19 +232,39 @@ test('stage-kit DOM: embed=1 启用内嵌标记、上报去重高度并在 destr
   }, { embedded: true });
 });
 
-test('stage-kit DOM: 组件 render 抛错当前未被 try/catch 隔离（锁定现行真实行为供后续修复）', () => {
+test('stage-kit DOM: 组件 render 抛错被隔离并输出错误提示，修正状态后可恢复渲染', () => {
   withDom('?c=boom', ({ root }) => {
-    assert.throws(
-      () => mountMiyooStage({
-        root,
-        stories: [{
-          id: 'boom',
-          render() {
-            throw new Error('组件渲染异常');
-          },
-        }],
-      }),
-      /组件渲染异常/,
-    );
+    const handle = mountMiyooStage({
+      root,
+      stories: [{
+        id: 'boom',
+        defaultState: { broken: true },
+        controls: [{ type: 'boolean', key: 'broken', label: '故障' }],
+        render(el, state) {
+          if (state.broken) throw new Error('组件渲染异常');
+          el.textContent = '已恢复';
+        },
+        code(state) {
+          if (state.broken) throw new Error('代码片段异常');
+          return '<Demo />';
+        },
+      }],
+    });
+
+    const errEl = root.querySelector('.miyoo-stage-error');
+    assert.ok(errEl);
+    assert.equal(errEl.getAttribute('role'), 'alert');
+    assert.match(errEl.textContent, /组件渲染异常/);
+    assert.equal(root.querySelector('.miyoo-stage-code').hidden, true);
+    assert.ok(root.querySelector('.miyoo-stage-toggle'));
+
+    handle.setState({ broken: false });
+    assert.equal(root.querySelector('.miyoo-stage-error'), null);
+    assert.equal(root.querySelector('.miyoo-stage-mount').textContent, '已恢复');
+    assert.equal(root.querySelector('.miyoo-stage-toggle').dataset.active, 'false');
+    assert.equal(root.querySelector('.miyoo-stage-code-text').textContent, '<Demo />');
+    assert.equal(root.querySelector('.miyoo-stage-code').hidden, false);
+
+    handle.destroy();
   });
 });
