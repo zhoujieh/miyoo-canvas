@@ -106,9 +106,44 @@ export function buildFigmaAssetFilename(fileKey, keyPart, ext) {
 }
 
 /**
+ * 渲染 Gate A/B（SVG/PNG 切图）与 IMAGE_REF 叶子节点。
+ * @param {{ node: any, gate: string, nodeId: string, nodeAttr: string, safeAlt: string, zIndexStyle: Record<string, string>, ctx: any }} params
+ * @returns {string}
+ */
+function renderLeafMediaNode({ node, gate, nodeId, nodeAttr, safeAlt, zIndexStyle, ctx }) {
+  if (gate === 'GATE_A_SVG' || gate === 'GATE_B_PNG') {
+    const src = sanitizeAssetSrc(ctx.assetsByNodeId[nodeId] ?? '');
+    const placement = buildNodePlacementStyles({
+      node, parent: ctx.parent, parentGate: ctx.parentGate, isRoot: false, isAssetImage: true, isText: false,
+    });
+    const styleAttr = escapeHtmlText(serializeCssDeclarations({
+      ...placement, ...zIndexStyle, display: 'block', 'object-fit': 'contain', 'pointer-events': 'auto',
+    }));
+    return src
+      ? `<img data-miyoo-node="${escapeHtmlText(nodeAttr)}" src="${escapeHtmlText(src)}" alt="${safeAlt}" draggable="false" style="${styleAttr}" />`
+      : `<div data-miyoo-node="${escapeHtmlText(nodeAttr)}" role="img" aria-label="${safeAlt}" style="${styleAttr}"></div>`;
+  }
+
+  const imgInfo = analyzeImageFill(node);
+  const src = imgInfo.imageRef ? sanitizeAssetSrc(ctx.imageRefPaths[imgInfo.imageRef] ?? '') : '';
+  const topImg = getVisibleFills(node).filter(f => f.type === 'IMAGE').pop();
+  const placement = buildNodePlacementStyles({
+    node, parent: ctx.parent, parentGate: ctx.parentGate, isRoot: false, isAssetImage: false, isText: false,
+  });
+  const radius = buildBorderRadiusStyles(node);
+  const { styles: strokeEffects } = buildStrokeAndEffectsStyles(node);
+  const styleAttr = escapeHtmlText(serializeCssDeclarations({
+    ...placement, ...zIndexStyle, ...radius, ...strokeEffects, display: 'block', 'object-fit': topImg?.scaleMode === 'FIT' ? 'contain' : 'cover',
+  }));
+  return src
+    ? `<img data-miyoo-node="${escapeHtmlText(nodeAttr)}" src="${escapeHtmlText(src)}" alt="${safeAlt}" draggable="false" style="${styleAttr}" />`
+    : `<div data-miyoo-node="${escapeHtmlText(nodeAttr)}" role="img" aria-label="${safeAlt}" style="${styleAttr}"></div>`;
+}
+
+/**
  * 递归将单个 Figma 节点渲染为受控 HTML 片段。
  * @param {any} node
- * @param {{ parent: any, parentGate: string | null, isRoot: boolean, gateMap: Map<string, string>, assetsByNodeId: Record<string, string>, imageRefPaths: Record<string, string>, nonSystemFonts: Set<string>, counters: { nodes: number } }} ctx
+ * @param {{ parent: any, parentGate: string | null, isRoot: boolean, zIndex?: number, gateMap: Map<string, string>, assetsByNodeId: Record<string, string>, imageRefPaths: Record<string, string>, nonSystemFonts: Set<string>, counters: { nodes: number } }} ctx
  * @returns {string}
  */
 function renderFigmaNode(node, ctx) {
@@ -120,60 +155,11 @@ function renderFigmaNode(node, ctx) {
   ctx.counters.nodes += 1;
   const nodeAttr = toMiyooNodeAttr(nodeId, ctx.isRoot);
   const safeAlt = escapeHtmlText(typeof node.name === 'string' ? node.name : '');
+  /** @type {Record<string, string>} */
+  const zIndexStyle = Number.isInteger(ctx.zIndex) ? { 'z-index': String(ctx.zIndex) } : {};
 
-  // 1. Gate A（SVG 独立文件 <img>）与 Gate B（2x PNG 独立文件 <img>）
-  if (gate === 'GATE_A_SVG' || gate === 'GATE_B_PNG') {
-    const src = sanitizeAssetSrc(ctx.assetsByNodeId[nodeId] ?? '');
-    const placement = buildNodePlacementStyles({
-      node,
-      parent: ctx.parent,
-      parentGate: ctx.parentGate,
-      isRoot: false,
-      isAssetImage: true,
-      isText: false,
-    });
-    const styleObj = {
-      ...placement,
-      display: 'block',
-      'object-fit': 'contain',
-      'pointer-events': 'auto',
-    };
-    const styleAttr = escapeHtmlText(serializeCssDeclarations(styleObj));
-    if (src) {
-      return `<img data-miyoo-node="${escapeHtmlText(nodeAttr)}" src="${escapeHtmlText(src)}" alt="${safeAlt}" draggable="false" style="${styleAttr}" />`;
-    }
-    return `<div data-miyoo-node="${escapeHtmlText(nodeAttr)}" role="img" aria-label="${safeAlt}" style="${styleAttr}"></div>`;
-  }
-
-  // 2. 纯 IMAGE fill 叶子节点
-  if (gate === 'IMAGE_REF') {
-    const imgInfo = analyzeImageFill(node);
-    const src = imgInfo.imageRef ? sanitizeAssetSrc(ctx.imageRefPaths[imgInfo.imageRef] ?? '') : '';
-    const fills = getVisibleFills(node);
-    const topImg = fills.filter(f => f.type === 'IMAGE').pop();
-    const objectFit = topImg?.scaleMode === 'FIT' ? 'contain' : 'cover';
-    const placement = buildNodePlacementStyles({
-      node,
-      parent: ctx.parent,
-      parentGate: ctx.parentGate,
-      isRoot: false,
-      isAssetImage: false,
-      isText: false,
-    });
-    const radius = buildBorderRadiusStyles(node);
-    const { styles: strokeEffects } = buildStrokeAndEffectsStyles(node);
-    const styleObj = {
-      ...placement,
-      ...radius,
-      ...strokeEffects,
-      display: 'block',
-      'object-fit': objectFit,
-    };
-    const styleAttr = escapeHtmlText(serializeCssDeclarations(styleObj));
-    if (src) {
-      return `<img data-miyoo-node="${escapeHtmlText(nodeAttr)}" src="${escapeHtmlText(src)}" alt="${safeAlt}" draggable="false" style="${styleAttr}" />`;
-    }
-    return `<div data-miyoo-node="${escapeHtmlText(nodeAttr)}" role="img" aria-label="${safeAlt}" style="${styleAttr}"></div>`;
+  if (gate === 'GATE_A_SVG' || gate === 'GATE_B_PNG' || gate === 'IMAGE_REF') {
+    return renderLeafMediaNode({ node, gate, nodeId, nodeAttr, safeAlt, zIndexStyle, ctx });
   }
 
   // 3. 文本节点
@@ -196,6 +182,7 @@ function renderFigmaNode(node, ctx) {
     });
     const styleObj = {
       ...placement,
+      ...zIndexStyle,
       ...strokeEffects,
       ...textStyles,
     };
@@ -218,23 +205,33 @@ function renderFigmaNode(node, ctx) {
   const flexStyles = gate === 'GATE_C_FLEX'
     ? buildAutoLayoutContainerStyles(node, paddingDeduction)
     : {};
+  const visibleChildren = (Array.isArray(node.children) ? node.children : [])
+    .filter((/** @type {any} */ child) => child && child.visible !== false);
+  const needsFlexStacking = gate === 'GATE_C_FLEX'
+    && (node.itemReverseZIndex === true || visibleChildren.some((/** @type {any} */ c) => c.layoutPositioning === 'ABSOLUTE'));
 
+  /** @type {Record<string, string>} */
+  const isolationStyle = needsFlexStacking ? { isolation: 'isolate' } : {};
   const styleObj = {
     ...placement,
+    ...zIndexStyle,
     ...flexStyles,
+    ...isolationStyle,
     ...fillsStyles,
     ...radiusStyles,
     ...strokeEffects,
   };
   const styleAttr = escapeHtmlText(serializeCssDeclarations(styleObj));
 
-  const children = Array.isArray(node.children) ? node.children : [];
-  const childHtml = children
-    .map((/** @type {any} */ child) => renderFigmaNode(child, {
+  const childHtml = visibleChildren
+    .map((/** @type {any} */ child, /** @type {number} */ idx) => renderFigmaNode(child, {
       ...ctx,
       parent: node,
       parentGate: gate,
       isRoot: false,
+      zIndex: needsFlexStacking
+        ? (node.itemReverseZIndex === true ? (visibleChildren.length - idx) : (idx + 1))
+        : undefined,
     }))
     .filter(Boolean)
     .join('\n');

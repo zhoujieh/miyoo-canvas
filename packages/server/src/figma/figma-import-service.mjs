@@ -12,7 +12,7 @@ import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { readJsonBody as defaultReadJsonBody } from '../runtime-utils.mjs';
 import { verifySameOriginAndPageToken } from '../security-gateway.mjs';
-import { collectFrameExportPlan } from './figma-compiler-gates.mjs';
+import { collectFrameExportPlan, deduplicateSvgNodeIds } from './figma-compiler-gates.mjs';
 import {
   buildFigmaAssetFilename,
   buildSafeFrameId,
@@ -24,6 +24,7 @@ import {
   defaultCommitProjectDocs,
   extFromContentType,
   extractImportUnits,
+  readExistingCanvasIds,
   runWithConcurrency,
 } from './figma-import-commit.mjs';
 import { assertValidFileKey, createFigmaRestClient, FigmaApiError } from './figma-rest-client.mjs';
@@ -38,7 +39,7 @@ import {
 import { normalizeFigmaNodeId, parseFigmaInput } from './figma-url-clipboard.mjs';
 
 const DEFAULT_JOB_TTL_MS = 10 * 60 * 1000;
-const ASSET_DOWNLOAD_CONCURRENCY = 6;
+const ASSET_DOWNLOAD_CONCURRENCY = 10;
 
 /**
  * 批量下载并落盘所有 Gate A（SVG）、Gate B（2x PNG）与纯 IMAGE fill 资源。
@@ -61,9 +62,22 @@ async function exportAndDownloadAssets(params) {
   const imageRefPaths = {};
   if (totalAssets === 0) return { assetsByNodeId, imageRefPaths };
 
+  const pendingSvgIds = [];
+  for (const id of svgIds) {
+    const fn = buildFigmaAssetFilename(fileKey, id, 'svg');
+    if (existsSync(path.join(assetsDir, fn))) assetsByNodeId[id] = `../assets/figma/${fn}`;
+    else pendingSvgIds.push(id);
+  }
+  const pendingPngIds = [];
+  for (const id of pngIds) {
+    const fn = buildFigmaAssetFilename(fileKey, id, 'png');
+    if (existsSync(path.join(assetsDir, fn))) assetsByNodeId[id] = `../assets/figma/${fn}`;
+    else pendingPngIds.push(id);
+  }
+
   const [svgUrls, pngUrls, imageFillUrls] = await Promise.all([
-    svgIds.length > 0 ? client.getImageUrls(fileKey, svgIds, { format: 'svg' }) : Promise.resolve(/** @type {Record<string, string>} */ ({})),
-    pngIds.length > 0 ? client.getImageUrls(fileKey, pngIds, { format: 'png', scale: 2 }) : Promise.resolve(/** @type {Record<string, string>} */ ({})),
+    pendingSvgIds.length > 0 ? client.getImageUrls(fileKey, pendingSvgIds, { format: 'svg' }) : Promise.resolve(/** @type {Record<string, string>} */ ({})),
+    pendingPngIds.length > 0 ? client.getImageUrls(fileKey, pendingPngIds, { format: 'png', scale: 2 }) : Promise.resolve(/** @type {Record<string, string>} */ ({})),
     imageRefs.length > 0 ? client.getImageFills(fileKey) : Promise.resolve(/** @type {Record<string, string>} */ ({})),
   ]);
 
@@ -150,16 +164,22 @@ async function executeImportPipeline(job, ctx) {
       for (const ref of plan.imageRefs) allImageRefs.add(ref);
     }
 
+    const { uniqueSvgIds, aliasToRepresentative } = deduplicateSvgNodeIds(allFrames, Array.from(allSvgIds));
     const { assetsByNodeId, imageRefPaths } = await exportAndDownloadAssets({
       client,
       descDir,
       fileKey,
-      svgIds: Array.from(allSvgIds),
+      svgIds: uniqueSvgIds,
       pngIds: Array.from(allPngIds),
       imageRefs: Array.from(allImageRefs),
       job,
       emit,
     });
+    for (const [aliasId, repId] of aliasToRepresentative) {
+      if (!assetsByNodeId[aliasId] && assetsByNodeId[repId]) {
+        assetsByNodeId[aliasId] = assetsByNodeId[repId];
+      }
+    }
 
     const framesDir = path.join(descDir, 'frames');
     await mkdir(framesDir, { recursive: true });
@@ -195,6 +215,7 @@ async function executeImportPipeline(job, ctx) {
     job.message = '正在写入画布结构与坐标…';
     emit();
 
+    const existingIds = await readExistingCanvasIds(descDir);
     const patchData = buildCanvasAndLayoutPatch({
       units,
       compiledByFigmaId,
@@ -203,6 +224,7 @@ async function executeImportPipeline(job, ctx) {
       targetSceneId,
       importPrototypeLinks: importPrototypeLinks !== false,
       pastePoint,
+      existingIds,
     });
 
     const commitFn = typeof ctx.commitProjectDocs === 'function' ? ctx.commitProjectDocs : defaultCommitProjectDocs;

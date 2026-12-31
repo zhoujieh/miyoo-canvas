@@ -196,13 +196,33 @@ export async function defaultCommitProjectDocs(descDir, patchData) {
 }
 
 /**
+ * 读取现有 `canvas.json` 已占用的全部 ID 集合，避免二次导入发生 ID 碰撞。
+ * @param {string} descDir
+ * @returns {Promise<Set<string>>}
+ */
+export async function readExistingCanvasIds(descDir) {
+  const taken = new Set();
+  const canvasPath = path.join(descDir, 'canvas.json');
+  if (!existsSync(canvasPath)) return taken;
+  try {
+    const doc = JSON.parse(await readFile(canvasPath, 'utf8'));
+    for (const key of ['groups', 'pages', 'scenes', 'links', 'elements']) {
+      for (const item of doc?.[key] ?? []) {
+        if (item?.id) taken.add(String(item.id));
+      }
+    }
+  } catch { /* 无效 JSON 由后续写盘校验兜底 */ }
+  return taken;
+}
+
+/**
  * 构建要写入 `canvas.json` + `layout.json` 的场景分组、画板与 Prototype 连线结构。
- * @param {{ units: ReturnType<typeof extractImportUnits>, compiledByFigmaId: Map<string, any>, fileKey: string, fileName: string, targetSceneId: string | null, importPrototypeLinks: boolean, pastePoint: { x: number, y: number } | null }} params
+ * @param {{ units: ReturnType<typeof extractImportUnits>, compiledByFigmaId: Map<string, any>, fileKey: string, fileName: string, targetSceneId: string | null, importPrototypeLinks: boolean, pastePoint: { x: number, y: number } | null, existingIds?: Set<string> }} params
  */
 export function buildCanvasAndLayoutPatch(params) {
-  const { units, compiledByFigmaId, fileKey, fileName, targetSceneId, importPrototypeLinks, pastePoint } = params;
+  const { units, compiledByFigmaId, fileKey, fileName, targetSceneId, importPrototypeLinks, pastePoint, existingIds } = params;
   const importedAt = new Date().toISOString();
-  const usedIds = new Set();
+  const usedIds = new Set(existingIds ?? []);
   /** @type {any[]} */
   const groupsToAdd = [];
   /** @type {any[]} */
@@ -240,8 +260,9 @@ export function buildCanvasAndLayoutPatch(params) {
     /**
      * @param {any} frame
      * @param {string} parentId
+     * @param {{ x: number, y: number } | null} [sectionBox]
      */
-    const registerFrame = (frame, parentId) => {
+    const registerFrame = (frame, parentId, sectionBox = null) => {
       const compiled = compiledByFigmaId.get(String(frame.id));
       if (!compiled) return;
       const boardId = buildSafeCanvasId('board-fig', `${frame.name || 'frame'}-${frame.id}`, usedIds);
@@ -261,7 +282,10 @@ export function buildCanvasAndLayoutPatch(params) {
         },
       });
       const box = getNodeBox(frame, false);
-      layoutNodes[boardId] = { x: Math.round(box.x + baseOffsetX), y: Math.round(box.y + baseOffsetY) };
+      // Section 内直接子画板在 layout.json 中保存相对 Section 原点的局部坐标；Page 顶层散板保存世界坐标。
+      layoutNodes[boardId] = sectionBox
+        ? { x: Math.round(box.x - sectionBox.x), y: Math.round(box.y - sectionBox.y) }
+        : { x: Math.round(box.x + baseOffsetX), y: Math.round(box.y + baseOffsetY) };
       if (importPrototypeLinks) {
         for (const link of compiled.prototypeLinks) {
           pendingLinks.push({
@@ -276,14 +300,14 @@ export function buildCanvasAndLayoutPatch(params) {
 
     for (const sec of unit.sections) {
       const secId = buildSafeCanvasId('sec-fig', `${sec.name}-${sec.figmaId}`, usedIds);
-      groupsToAdd.push({ id: secId, title: sec.name, kind: 'section', parent: pageGroupId });
+      groupsToAdd.push({ id: secId, title: sec.name, kind: 'section', nav: false, parent: pageGroupId });
       layoutNodes[secId] = {
         x: Math.round(sec.box.x + baseOffsetX),
         y: Math.round(sec.box.y + baseOffsetY),
         w: Math.max(100, Math.round(sec.box.width)),
         h: Math.max(100, Math.round(sec.box.height)),
       };
-      for (const frame of sec.frames) registerFrame(frame, secId);
+      for (const frame of sec.frames) registerFrame(frame, secId, sec.box);
     }
 
     for (const frame of unit.looseFrames) registerFrame(frame, pageGroupId);

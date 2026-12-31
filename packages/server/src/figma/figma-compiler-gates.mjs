@@ -8,6 +8,8 @@
  * 并同步汇总需导出的 SVG/PNG 节点清单、imageRef 清单及简单 1-to-1 Prototype 跳转连线。
  */
 
+import { createHash } from 'node:crypto';
+
 const ALWAYS_SVG_TYPES = new Set([
   'VECTOR',
   'BOOLEAN_OPERATION',
@@ -358,4 +360,88 @@ export function collectFrameExportPlan(rootFrame) {
     imageRefs: Array.from(imageRefSet),
     prototypeLinks,
   };
+}
+
+/**
+ * 提取单个节点及其子树的规范化结构指纹（仅剥离实例前缀 ID，非实例自定义矢量保留自身 ID 防路径碰撞）。
+ * @param {any} node
+ * @param {{ x: number, y: number }} rootBox
+ * @returns {any}
+ */
+function canonicalSvgShape(node, rootBox) {
+  if (!node || node.visible === false) return null;
+  const b = node.absoluteBoundingBox || {};
+  const rawId = String(node.id || '');
+  const idTail = rawId.includes(';')
+    ? rawId.split(';').slice(1).join(';')
+    : (node.componentId ? '' : rawId);
+  return {
+    t: node.type,
+    c: node.componentId || null,
+    it: idTail || null,
+    x: Math.round(((b.x || 0) - (rootBox.x || 0)) * 10),
+    y: Math.round(((b.y || 0) - (rootBox.y || 0)) * 10),
+    w: Math.round((b.width || 0) * 10),
+    h: Math.round((b.height || 0) * 10),
+    r: Math.round((node.rotation || 0) * 100),
+    op: node.opacity ?? 1,
+    bm: node.blendMode || null,
+    cr: node.cornerRadius ?? node.rectangleCornerRadii ?? null,
+    f: node.fills || null,
+    s: node.strokes || null,
+    sw: node.strokeWeight ?? null,
+    sa: node.strokeAlign || null,
+    ef: node.effects || null,
+    ch: typeof node.characters === 'string' ? node.characters : null,
+    kids: Array.isArray(node.children)
+      ? node.children.map((/** @type {any} */ k) => canonicalSvgShape(k, rootBox)).filter(Boolean)
+      : null,
+  };
+}
+
+/**
+ * 对跨 Frame 重复出现的相同组件实例/图标做无损结构去重，仅向 Figma 请求唯一代表节点。
+ * @param {any[]} frames
+ * @param {string[]} svgNodeIds
+ * @returns {{ uniqueSvgIds: string[], aliasToRepresentative: Map<string, string> }}
+ */
+export function deduplicateSvgNodeIds(frames, svgNodeIds) {
+  /** @type {Map<string, any>} */
+  const nodeIndex = new Map();
+  /** @param {any} cur */
+  const indexTree = cur => {
+    if (!cur) return;
+    if (cur.id) nodeIndex.set(String(cur.id), cur);
+    if (Array.isArray(cur.children)) {
+      for (const child of cur.children) indexTree(child);
+    }
+  };
+  for (const frame of frames) indexTree(frame);
+
+  /** @type {Map<string, string>} */
+  const fpToRep = new Map();
+  /** @type {Map<string, string>} */
+  const aliasToRepresentative = new Map();
+  /** @type {string[]} */
+  const uniqueSvgIds = [];
+
+  for (const id of svgNodeIds) {
+    const node = nodeIndex.get(id);
+    if (!node) {
+      uniqueSvgIds.push(id);
+      aliasToRepresentative.set(id, id);
+      continue;
+    }
+    const box = node.absoluteBoundingBox || { x: 0, y: 0 };
+    const fp = createHash('sha1').update(JSON.stringify(canonicalSvgShape(node, box))).digest('hex').slice(0, 20);
+    const existing = fpToRep.get(fp);
+    if (existing) {
+      aliasToRepresentative.set(id, existing);
+    } else {
+      fpToRep.set(fp, id);
+      uniqueSvgIds.push(id);
+      aliasToRepresentative.set(id, id);
+    }
+  }
+  return { uniqueSvgIds, aliasToRepresentative };
 }

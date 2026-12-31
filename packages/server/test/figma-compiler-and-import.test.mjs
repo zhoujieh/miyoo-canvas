@@ -521,9 +521,10 @@ describe('figma-import-service & handleFigmaApiRequest', () => {
     // 5. 校验落盘 canvas.json / layout.json / frames/*.html / assets/figma/*.svg
     const canvasDoc = JSON.parse(await readFile(path.join(descDir, 'canvas.json'), 'utf8'));
     const layoutDoc = JSON.parse(await readFile(path.join(descDir, 'layout.json'), 'utf8'));
-    assert.equal(canvasDoc.groups.length, 2); // 1 Page (nav:true) + 1 Section
+    assert.equal(canvasDoc.groups.length, 2); // 1 Page (nav:true) + 1 Section (nav:false)
     assert.equal(canvasDoc.groups[0].nav, true);
     assert.equal(canvasDoc.groups[1].kind, 'section');
+    assert.equal(canvasDoc.groups[1].nav, false);
     assert.equal(canvasDoc.scenes.length, 2);
     assert.equal(canvasDoc.scenes[0].source.kind, 'frame');
     assert.equal(canvasDoc.scenes[0].source.origin, 'figma');
@@ -533,9 +534,35 @@ describe('figma-import-service & handleFigmaApiRequest', () => {
 
     const frameHtmlPath = path.join(descDir, canvasDoc.scenes[0].source.path);
     assert.equal(existsSync(frameHtmlPath), true);
-    assert.ok(layoutDoc.nodes[canvasDoc.scenes[0].id]);
+    const secNode = layoutDoc.nodes[canvasDoc.groups[1].id];
+    const boardNode = layoutDoc.nodes[canvasDoc.scenes[0].id];
+    assert.ok(secNode && boardNode);
+    // Section 内子画板坐标必须是相对 Section 原点的局部坐标（frameA 100,200 - sec 80,180 = 20,20）
+    assert.equal(boardNode.x, 20);
+    assert.equal(boardNode.y, 20);
     assert.ok(progressEvents.some(ev => ev.phase === 'compiling_html'));
     assert.ok(progressEvents.some(ev => ev.phase === 'done'));
+  });
+
+  it('honors Figma itemReverseZIndex=true stacking order with isolation:isolate', () => {
+    const revFrame = {
+      id: '900:1',
+      name: 'ReverseStack',
+      type: 'FRAME',
+      layoutMode: 'VERTICAL',
+      itemReverseZIndex: true,
+      absoluteBoundingBox: { x: 0, y: 0, width: 375, height: 812 },
+      children: [
+        { id: '900:2', name: 'TabBar', type: 'FRAME', layoutPositioning: 'ABSOLUTE', absoluteBoundingBox: { x: 0, y: 722, width: 375, height: 90 }, children: [] },
+        { id: '900:3', name: 'Body', type: 'FRAME', absoluteBoundingBox: { x: 0, y: 0, width: 375, height: 722 }, children: [] },
+        { id: '900:4', name: 'Bg', type: 'FRAME', layoutPositioning: 'ABSOLUTE', absoluteBoundingBox: { x: 0, y: 0, width: 375, height: 812 }, children: [] },
+      ],
+    };
+    const { html } = compileFigmaFrameToHtml(revFrame, { title: 'ReverseStack' });
+    assert.match(html, /data-miyoo-node="root"[^>]*isolation: isolate/);
+    assert.match(html, /data-miyoo-node="n-900-2"[^>]*z-index: 3/);
+    assert.match(html, /data-miyoo-node="n-900-3"[^>]*z-index: 2/);
+    assert.match(html, /data-miyoo-node="n-900-4"[^>]*z-index: 1/);
   });
 
   it('never writes dirty canvas.json when upstream Figma API fails', async () => {
