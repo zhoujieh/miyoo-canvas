@@ -370,7 +370,7 @@ export function createRegistrationManager({
         profile: entry.profile,
         miyooHomeDir: entry.miyooHomeDir,
       });
-      if (!remove && isClosed()) return false;
+      if (!slug || (!remove && isClosed())) return false;
       const endpoint = '/' + encodeURIComponent(slug) + '/api/agents'
         + (remove ? '/' + encodeURIComponent(regAgentId) : '');
       const clientType = getClientType();

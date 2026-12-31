@@ -25,6 +25,7 @@ import { isPlainObject, resolveBoardGroupId } from '@miyoo/schema/runtime-primit
 import { summarizeIdentities } from '@miyoo/schema/identity-credentials';
 import { agentAckChanges, agentGetChanges, agentReportChanges } from './changes.mjs';
 import { readComponentDocFile, readComponentLibraryState } from './component-library-store.mjs';
+import { samePath } from './control-registry.mjs';
 import { executeServerFeedbackReport } from './domains/changes/changes-mcp-feedback.mjs';
 import { recordLayoutWriteJournal } from './layout-guard.mjs';
 import { loadProjectMocks } from './mock-engine.mjs';
@@ -610,6 +611,15 @@ export async function handleMcpFastpath(request, {
   }
   if (!isPlainObject(body) || typeof body.action !== 'string') {
     return { status: 400, body: { code: 'INVALID_ACTION', message: '缺少必填字段 action' } };
+  }
+  if (body.projectDir !== undefined) {
+    const requestedDir = typeof body.projectDir === 'string' ? body.projectDir.trim() : '';
+    if (!requestedDir || !meta?.projectDir || !(await samePath(requestedDir, meta.projectDir))) {
+      return {
+        status: 409,
+        body: { code: 'PROJECT_MISMATCH', message: '请求目标项目目录与当前画布 slug 绑定路径不一致' },
+      };
+    }
   }
   const actorId = tokenAgent?.agentId ?? (typeof body.agentId === 'string' && body.agentId ? body.agentId : 'mcp-agent');
   const mutCtx = { projectDir: meta?.projectDir, descDir: rt?.descDir, profileDir, rt, body, actorId };

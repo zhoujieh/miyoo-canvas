@@ -362,6 +362,11 @@ export async function resolveBoundSlug({ project, origin, profile, miyooHomeDir,
         return item.slug;
       }
     }
+    // 服务在线且已返回真实项目列表，但当前项目路径未注册：禁止按目录名/旧缓存猜 slug 防同名项目串改
+    return '';
+  }
+  if (requireReachable) {
+    return '';
   }
   const profileDir = resolveEffectiveProfileDir(projectRoot, profile, miyooHomeDir);
   try {
