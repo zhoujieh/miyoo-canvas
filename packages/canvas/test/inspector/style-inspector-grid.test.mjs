@@ -478,10 +478,21 @@ test('填充与描边按元素动态显示，三段颜色组与移除/分别设�
   assert.ok(!svgRect.includes('移除图形描边'));
 });
 
-test('颜色输入组内嵌文本输入清除重复底色与内阴影，且覆盖通用控件底色规则', () => {
-  const colorInput = distCssDeclarations('.ui-panel-grid .canvas-inspector-color-field .ui-input');
-  assert.equal(colorInput.get('background-color'), 'transparent', '颜色输入组内 .ui-input 应声明 background-color: transparent');
-  assert.equal(colorInput.get('box-shadow'), 'none', '颜色输入组内 .ui-input 应声明 box-shadow: none');
+test('颜色输入组内嵌文本输入经单一源头契约清除重复底色、圆角与阴影，且覆盖主题底色规则', () => {
+  assert.ok(
+    distCssHasRule(
+      /:is\(\[data-astryx-theme=canvas\],\.ui-anchored-panel,:root\)\s*:is\(\.ui-field,\.canvas-comment-input,\.canvas-token-search\)\s*:is\(\.ui-input,input,textarea,\[role=combobox\]\)/,
+      /background-color:transparent/,
+    ),
+    'dist/workspace.css 须包含复合输入壳单层表面清零契约',
+  );
+  assert.ok(
+    distCssHasRule(
+      /:is\(\.ui-field,\.canvas-comment-input,\.canvas-token-search\)\s*:is\(\.ui-input/,
+      /border-radius:0.*box-shadow:none|box-shadow:none.*border-radius:0/,
+    ),
+    'dist/workspace.css 须包含复合输入壳圆角与阴影清零契约',
+  );
   assert.ok(
     distCssHasRule(/:is\(\[data-astryx-theme=canvas\],\.ui-anchored-panel\)\s*:is\([^)]*\.astryx-text-input/, /background-color:var\(--surface-input-bg\)/),
     '通用控件底色规则须已打包进 dist/workspace.css',

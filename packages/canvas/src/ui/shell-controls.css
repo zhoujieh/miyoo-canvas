@@ -233,7 +233,6 @@
   flex: 1;
   min-inline-size: 0;
   padding: 0;
-  background: transparent;
 }
 [data-group-properties] .ui-panel-grid-span-2 {
   grid-column: 1 / -1;
@@ -257,7 +256,6 @@
 }
 .ui-panel-grid .ui-board-select .ui-input {
   padding-inline: 0;
-  background-color: transparent;
 }
 .ui-panel-grid .ui-panel-grid-action.ui-icon-button {
   inline-size: var(--grid-action);

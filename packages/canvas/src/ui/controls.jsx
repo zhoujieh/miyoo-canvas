@@ -56,7 +56,7 @@ export { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/Segme
 export { ChatSendButton } from '@astryxdesign/core/Chat';
 
 export const NumberInput = /* @__PURE__ */ skin(AstryxNumberInput, 'ui-input', true);
-export const TextArea = /* @__PURE__ */ skin(AstryxTextArea, 'ui-input');
+export const TextArea = /* @__PURE__ */ skin(AstryxTextArea, 'ui-input', true);
 export const Selector = /* @__PURE__ */ skin(AstryxSelector, 'ui-input', true);
 export const Dialog = /* @__PURE__ */ skin(AstryxDialog, 'ui-dialog');
 export const Drawer = /* @__PURE__ */ skin(AstryxDrawer, 'ui-drawer');

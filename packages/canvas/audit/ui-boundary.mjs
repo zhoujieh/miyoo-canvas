@@ -560,6 +560,50 @@ export function nestedHasViolations(source, relative) {
   return found;
 }
 
+export const INPUT_SINGLE_SURFACE_OUTLET_FILE = 'ui/shell-overlays.css';
+const magicInputExclusionRe = /\.ui-input\b[^,{]*:not\(\s*:has\(/;
+const magicInputNestedExclusionRe = /:not\(\s*:is\([^)]*\)\s*[^)]*\.ui-input\b/;
+const compositeInputShellPatchRe = /\.(?:ui-board-select|canvas-inspector-color-field|canvas-comment-input|ui-field|canvas-token-search)\b[^{,]*\.ui-input\b/;
+const unifiedInputContractSelectorRe = /:is\([^)]*\.ui-field[^)]*\.canvas-comment-input[^)]*\.canvas-token-search[^)]*\)/;
+const transparentBgDeclRe = /(?:^|;)\s*background(?:-color)?\s*:\s*(?:transparent|none)\b/i;
+
+function splitTopLevelSelectors(rawSelector) {
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < rawSelector.length; i++) {
+    const ch = rawSelector[i];
+    if (ch === '(') depth++;
+    else if (ch === ')' && depth > 0) depth--;
+    else if (ch === ',' && depth === 0) {
+      parts.push(rawSelector.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  parts.push(rawSelector.slice(start).trim());
+  return parts.filter(Boolean);
+}
+
+export function inputSingleSurfaceViolations(css, relative) {
+  const found = [];
+  for (const [, rawSelector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const hasTransparentBg = transparentBgDeclRe.test(body);
+    for (const sel of splitTopLevelSelectors(rawSelector.trim())) {
+      if (magicInputExclusionRe.test(sel) && magicInputNestedExclusionRe.test(sel)) {
+        found.push(`${relative} ${sel} 禁止重新引入高特异性 .ui-input 黑名单排除链（请走 :where(.ui-input) 与单一源头契约）`);
+        continue;
+      }
+      if (!hasTransparentBg) continue;
+      if (!compositeInputShellPatchRe.test(sel)) continue;
+      const isUnifiedOutlet = relative === INPUT_SINGLE_SURFACE_OUTLET_FILE && unifiedInputContractSelectorRe.test(sel);
+      if (!isUnifiedOutlet) {
+        found.push(`${relative} ${sel} 禁止散落局部透明 .ui-input 补丁（复合输入壳清零须收敛至 ${INPUT_SINGLE_SURFACE_OUTLET_FILE} 单一源头契约）`);
+      }
+    }
+  }
+  return found;
+}
+
 export async function uiBoundaryViolations(root = sourceRoot) {
   const errors = [];
   const entries = await readdir(root, { recursive: true, withFileTypes: true });
@@ -595,6 +639,7 @@ export async function uiBoundaryViolations(root = sourceRoot) {
       });
       errors.push(...capsuleNestingViolations(source, relative));
       errors.push(...focusRingViolations(css, relative));
+      errors.push(...inputSingleSurfaceViolations(css, relative));
       errors.push(...nestedHasViolations(source, relative));
       checkRatchet(errors, {
         count: importantViolations(css, relative).length,
