@@ -141,7 +141,16 @@ test('编译产物无非法嵌套 :has() 且非 Tooltip [popover] 透明壳与�
   assert.equal(depth2Reset.get('backdrop-filter'), 'none');
   assert.equal(depth2Reset.get('box-shadow'), 'none');
   // 4) 源码层无非法嵌套 :has() 且无 :not(:has(> 兜底
-  for (const rel of ['../../src/ui/shell-workbench.css', '../../src/ui/primitives.css', '../../src/ui/shell-overlays.css', '../../src/ui/motion/motion.css']) {
+  for (const rel of [
+    '../../src/ui/shell-workbench.css',
+    '../../src/ui/primitives/core.css',
+    '../../src/ui/primitives/toolbar.css',
+    '../../src/ui/primitives/settings.css',
+    '../../src/ui/primitives/agent-companion.css',
+    '../../src/ui/primitives/shell-appearance.css',
+    '../../src/ui/shell-overlays.css',
+    '../../src/ui/motion/motion.css',
+  ]) {
     const src = readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
     assert.deepEqual(nestedHasViolations(src, rel), [], `${rel} 不应包含非法嵌套 :has()`);
     assert.doesNotMatch(

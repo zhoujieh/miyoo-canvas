@@ -11,7 +11,11 @@ import {
 import { Glyph, LiquidGlassDefs, MorphGlyph, PathGlyph } from './icons';
 import { Button, Center, IconButton, LayoutPanel, Text } from './core-controls';
 import { StateView } from './state-view';
-import './primitives.css';
+import './primitives/core.css';
+import './primitives/toolbar.css';
+import './primitives/settings.css';
+import './primitives/agent-companion.css';
+import './primitives/shell-appearance.css';
 
 export { Button, Center, LayoutPanel, Text };
 

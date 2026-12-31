@@ -16,7 +16,13 @@ const css = file => {
   return raw.replace(/@import\s+['"]\.\/([^'"]+)['"]\s*;/g, (_, rel) => css(dir + rel));
 };
 const source = css('tokens.css');
-const primitives = css('ui/primitives.css');
+const primitives = [
+  'ui/primitives/core.css',
+  'ui/primitives/toolbar.css',
+  'ui/primitives/settings.css',
+  'ui/primitives/agent-companion.css',
+  'ui/primitives/shell-appearance.css',
+].map(css).join('\n');
 function declarations(text, selector) {
   const result = new Map();
   const normalizedTarget = selector.replace(/'/g, '"');
@@ -306,8 +312,8 @@ test('3 级边框层级、0.5px 浮窗外框与移除顶部高光契约', () => 
 
   const distCss = readFileSync(new URL('../../dist/workspace.css', import.meta.url), 'utf8');
   assert.doesNotMatch(distCss, /--edge-highlight\b/, 'dist/workspace.css 不得残留 --edge-highlight');
-  assert.match(distCss, /:root\{[^}]*--edge-float:\s*rgb\(24 24 27 \/ 8%\)/, 'dist 浅色 --edge-float 应为 8%');
-  assert.match(distCss, /:root\[data-theme=dark\]\{[^}]*--edge-float:\s*rgb\(255 255 255 \/ 16%\)/, 'dist 深色 --edge-float 应为 16%');
+  assert.match(distCss, /:root(?:,[^{]*)?\{[^}]*--edge-float:\s*rgb\(24 24 27 \/ 8%\)/, 'dist 浅色 --edge-float 应为 8%');
+  assert.match(distCss, /:root\[data-theme=dark\](?:,[^{]*)?\{[^}]*--edge-float:\s*rgb\(255 255 255 \/ 16%\)/, 'dist 深色 --edge-float 应为 16%');
 });
 
 test('世界锚点层层级低于左右侧栏、Chat 圆角继承裁切与 14px 输入字阶守卫', () => {

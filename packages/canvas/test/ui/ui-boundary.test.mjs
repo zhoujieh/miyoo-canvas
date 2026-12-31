@@ -273,24 +273,24 @@ test('ui-boundary：拦截 JS/JSX/TS 内 .astryx-* 规则覆写与 Object.assign
   ]);
 });
 
-test('L1 棘轮与按需豁免：存量已清零，motion.css 仅豁免过渡/keyframes，primitives.css 仅豁免外轮廓，其余 ui/ 零容忍', async () => {
+test('L1 棘轮与选择器/属性级白名单：存量已清零，motion.css 仅白名单动效，primitives/*.css 仅白名单外轮廓，其余 ui/ 零容忍', async () => {
   assert.deepEqual(uiStyleBaseline, {});
   const okErrors = await withTempSrc({
-    'ui/motion/motion.css': '@keyframes pop { to { opacity: 1; } }\n.m { transition: opacity 120ms; }\n',
-    'ui/primitives.css': '.ui-card { border-radius: var(--rounded-md); box-shadow: none; }\n',
+    'ui/motion/motion.css': '@keyframes ui-pop { to { opacity: 1; } }\n.ui-card { transition: opacity 120ms; }\n',
+    'ui/primitives/core.css': '.ui-card { border-radius: var(--rounded-md); box-shadow: none; }\n',
     'ui/clean.css': '.c { color: var(--colors-text); }\n',
   }, uiBoundaryViolations);
   assert.deepEqual(okErrors, []);
 
   const badErrors = await withTempSrc({
-    'ui/motion/motion.css': '.m-0 { border-radius: 4px; }\n',
-    'ui/primitives.css': '.p-0 { transition: opacity 120ms; }\n',
+    'ui/motion/motion.css': '@keyframes rogue-pop { to { opacity: 1; } }\n.ui-card { transition: all 120ms; }\n.rogue-m { transition: opacity 120ms; }\n.ui-m { border-radius: 4px; }\n',
+    'ui/primitives/core.css': '.ui-p { transition: opacity 120ms; }\n.rogue-card { border-radius: var(--rounded-md); }\n',
     'ui/new-leak.css': '.leak { color: #123456; }\n',
   }, uiBoundaryViolations);
   assert.deepEqual(badErrors, [
-    'ui/motion/motion.css 禁止新增 ui/ 样式外观/颜色字面量/过渡与 keyframes 违例（发现 1 处）',
+    'ui/motion/motion.css 禁止新增 ui/ 样式外观/颜色字面量/过渡与 keyframes 违例（发现 4 处）',
     'ui/new-leak.css 禁止新增 ui/ 样式外观/颜色字面量/过渡与 keyframes 违例（发现 1 处）',
-    'ui/primitives.css 禁止新增 ui/ 样式外观/颜色字面量/过渡与 keyframes 违例（发现 1 处）',
+    'ui/primitives/core.css 禁止新增 ui/ 样式外观/颜色字面量/过渡与 keyframes 违例（发现 2 处）',
   ]);
 });
 
