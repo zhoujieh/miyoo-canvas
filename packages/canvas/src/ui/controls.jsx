@@ -11,61 +11,33 @@ import { Drawer as AstryxDrawer } from '@astryxdesign/core/Drawer';
 import { skin } from './workspace-controls';
 
 export {
-  AstryxDivider,
-  AstryxHeading,
-  AstryxHStack,
-  AstryxText,
-  AstryxTextInput,
-  AstryxVStack,
-  Avatar,
   Badge,
   Button,
   Card,
   Center,
-  Code,
-  ContextMenu,
-  Divider,
   DropdownMenu,
   HStack,
   IconButton,
-  InfoTip,
-  Kbd,
   KbdCombo,
-  Layout,
-  LayoutContent,
-  LayoutFooter,
-  LayoutHeader,
-  LayoutPanel,
   LibraryEmptyState,
   MiYooProvider,
-  MoreMenu,
   OverlayPortal,
   Popover,
-  SearchPillInput,
-  Section,
-  SideNav,
-  SideNavCollapseButton,
-  SideNavHeading,
-  SideNavItem,
-  SideNavSection,
-  SizeProvider,
   StackItem,
   StatusDot,
-  SurfaceCard,
   Switch,
   Tab,
   TabList,
-  TabMenu,
   Text,
   TextInput,
-  Toolbar,
   Tooltip,
   VStack,
   canvasTheme,
   redoKeys,
   undoKeys,
-  useMiYooTheme,
 } from './workspace-controls';
+/** @public */
+export { ContextMenu, SideNavItem } from './workspace-controls';
 export { Selector as AstryxSelector, useCombobox } from '@astryxdesign/core/Selector';
 /** @public */
 export { AvatarGroup, AvatarGroupOverflow } from '@astryxdesign/core/AvatarGroup';
@@ -80,7 +52,6 @@ export { FormLayout } from '@astryxdesign/core/FormLayout';
 export { Slider } from '@astryxdesign/core/Slider';
 /** @public */
 export { ResizeHandle, useResizable } from '@astryxdesign/core/Resizable';
-export { percent, pixel } from '@astryxdesign/core/Resizable/utils';
 export { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 export { ChatSendButton } from '@astryxdesign/core/Chat';
 

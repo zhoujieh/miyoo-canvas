@@ -4,44 +4,25 @@ import { ContextMenu as AstryxContextMenu } from '@astryxdesign/core/ContextMenu
 import { Popover as AstryxPopover } from '@astryxdesign/core/Popover';
 
 export {
-  AstryxDivider,
-  AstryxHeading,
-  AstryxHStack,
-  AstryxText,
-  AstryxTextInput,
-  AstryxVStack,
   Badge,
   Button,
   Card,
   Center,
-  Code,
   Divider,
   DropdownMenu,
   HStack,
   IconButton,
-  InfoTip,
-  Layout,
-  LayoutContent,
-  LayoutFooter,
-  LayoutHeader,
   LayoutPanel,
   LibraryEmptyState,
   MiYooProvider,
-  MoreMenu,
   OverlayPortal,
-  SearchPillInput,
-  Section,
-  SizeProvider,
   StackItem,
   StatusDot,
-  SurfaceCard,
   Text,
   TextInput,
-  Toolbar,
   Tooltip,
   VStack,
   skin,
-  useMiYooTheme,
 } from './core-controls';
 export { Avatar } from '@astryxdesign/core/Avatar';
 export { Switch } from '@astryxdesign/core/Switch';
@@ -113,7 +94,7 @@ export const undoKeys = [['⌘', 'Z'], ['⌃', 'Z']];
 export const redoKeys = [['⌘', '⇧', 'Z'], ['⌃', '⇧', 'Z']];
 
 /** @param {any} props */
-export function Kbd(/** @type {any} */ { children }) {
+function Kbd(/** @type {any} */ { children }) {
   return <kbd className="ui-shortcut-key" aria-hidden="true">{children}</kbd>;
 }
 

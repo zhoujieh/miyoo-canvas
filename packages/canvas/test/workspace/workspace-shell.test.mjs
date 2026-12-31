@@ -345,8 +345,15 @@ test('毛玻璃首帧直出与全局 .ui-glass 复用、右侧工具栏 hover �
   globalThis.document = { body: {} };
   try {
     const pickerHook = mountHook(AgentPickerPopover, [{ open: true, view: 'sessions', agents: [], onClose: () => {} }]);
-    const glassPopover = findElements(pickerHook.result, el => typeof el?.props?.className === 'string' && el.props.className.includes('agent-picker-popover') && el.props.className.includes('ui-glass'));
+    const activePickerHook = typeof pickerHook.result?.type === 'function'
+      ? mountHook(pickerHook.result.type, [pickerHook.result.props])
+      : null;
+    const glassPopover = findElements(
+      activePickerHook ? activePickerHook.result : pickerHook.result,
+      el => typeof el?.props?.className === 'string' && el.props.className.includes('agent-picker-popover') && el.props.className.includes('ui-glass'),
+    );
     assert.ok(glassPopover.length >= 1, 'AgentPickerPopover 应复用全局 .ui-glass');
+    activePickerHook?.unmount();
     pickerHook.unmount();
 
     const stackHook = mountHook(AgentAvatarStack, [{

@@ -12,8 +12,7 @@ import {
 } from '../ui/controls';
 import { PanelHeader as RawPanelHeader, PanelShell as RawPanelShell } from '../ui';
 import { ReviewAuthorEditor as RawReviewAuthorEditor, ReviewAvatar as RawReviewAvatar } from '../review/review-author-popover';
-import { normalizeAuthorName, shouldShowReviewerEntry } from '../review/review-author.mjs';
-export { shouldShowReviewerEntry };
+import { normalizeAuthorName } from '../review/review-author.mjs';
 
 const Button = /** @type {import('react').ComponentType<any>} */ (RawButton);
 const Dialog = /** @type {import('react').ComponentType<any>} */ (RawDialog);

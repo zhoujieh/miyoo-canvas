@@ -4,6 +4,8 @@ import test from 'node:test';
 import {
   buildExpandedNativeSceneAndLink,
   classifyPointerGesture,
+  createLiveFrameCache,
+  persistCanvasSnapshotWithEpoch,
   shouldActivateNativeLive,
   wheelDeltaToSwipe,
 } from '../../src/board/native-live-model.mjs';
@@ -343,4 +345,70 @@ test('[业务] runner-entry + live-pool：左栏入口顺序 order=7、隐藏显
   assert.equal(shouldActivateNativeLive({ board: nativeBoard, selected: true, visible: true, interactive: false, mode: 'preview' }), false);
   assert.equal(shouldActivateNativeLive({ board: nativeBoard, selected: true, visible: false, interactive: true, mode: 'preview' }), false);
   assert.equal(shouldActivateNativeLive({ board: nativeBoard, selected: true, visible: true, interactive: true, mode: 'preview' }), true);
+});
+
+test('[业务] native-live-model：persistCanvasSnapshotWithEpoch 单调世代号拦截切换会话/卸载后的晚到旧帧', () => {
+  const revoked = [];
+  const cache = createLiveFrameCache(8, { revoke: url => revoked.push(url) });
+  let currentEpoch = 1;
+  let mounted = true;
+  let createdUrls = 0;
+  const committed = [];
+  /** @type {Array<(blob: any) => void>} */
+  const pendingCallbacks = [];
+  const fakeCanvas = {
+    toBlob: cb => { pendingCallbacks.push(cb); },
+  };
+  const createObjectUrl = () => `blob:frame-${++createdUrls}`;
+
+  // 第 1 次截图在 epoch=1 时发起，但会话在回调到达前已切到 epoch=2
+  persistCanvasSnapshotWithEpoch({
+    canvas: fakeCanvas,
+    boardId: 'ios-1',
+    etag: 'etag-old',
+    frameCache: cache,
+    expectedEpoch: 1,
+    isEpochCurrent: expected => mounted && currentEpoch === expected,
+    createObjectUrl,
+    onCommit: url => committed.push(url),
+  });
+  currentEpoch = 2;
+  pendingCallbacks.shift()({ size: 2048 });
+  assert.equal(createdUrls, 0, '过时世代的晚到旧帧不得创建 ObjectURL');
+  assert.equal(cache.get('ios-1'), null, '过时世代不得污染帧缓存');
+  assert.deepEqual(committed, []);
+
+  // 第 2 次截图在 epoch=2 时正常落盘
+  persistCanvasSnapshotWithEpoch({
+    canvas: fakeCanvas,
+    boardId: 'ios-1',
+    etag: 'etag-new',
+    frameCache: cache,
+    expectedEpoch: 2,
+    isEpochCurrent: expected => mounted && currentEpoch === expected,
+    createObjectUrl,
+    onCommit: url => committed.push(url),
+  });
+  pendingCallbacks.shift()({ size: 4096 });
+  assert.equal(createdUrls, 1);
+  assert.deepEqual(cache.get('ios-1'), { objectUrl: 'blob:frame-1', etag: 'etag-new' });
+  assert.deepEqual(committed, ['blob:frame-1']);
+
+  // 第 3 次截图在卸载后才回调，不得覆盖缓存或触发 setState
+  persistCanvasSnapshotWithEpoch({
+    canvas: fakeCanvas,
+    boardId: 'ios-1',
+    etag: 'etag-unmount',
+    frameCache: cache,
+    expectedEpoch: 2,
+    isEpochCurrent: expected => mounted && currentEpoch === expected,
+    createObjectUrl,
+    onCommit: url => committed.push(url),
+  });
+  mounted = false;
+  pendingCallbacks.shift()({ size: 1024 });
+  assert.equal(createdUrls, 1);
+  assert.deepEqual(cache.get('ios-1'), { objectUrl: 'blob:frame-1', etag: 'etag-new' });
+  assert.deepEqual(committed, ['blob:frame-1']);
+  assert.deepEqual(revoked, []);
 });

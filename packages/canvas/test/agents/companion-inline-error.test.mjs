@@ -140,18 +140,18 @@ test('[业务] companion-session-card：气泡展开定位严格优先验收条�
 });
 
 test('[业务] companion-session-card：preloadCompanionSessionCard 幂等复用并配合 shouldWaitForPinPrewarm 门控首次 hover 展开', async () => {
-  const entryViews = await loadBundledModule('src/agents/companion-entry-views.jsx', {
+  const loader = await loadBundledModule('src/agents/companion-session-card-loader.mjs', {
     shimReactDom: true,
     jsx: 'automatic',
   });
-  assert.equal(typeof entryViews.preloadCompanionSessionCard, 'function');
-  assert.equal(typeof entryViews.isCompanionSessionCardLoaded, 'function');
-  assert.equal(entryViews.isCompanionSessionCardLoaded(), false);
-  const firstPreload = entryViews.preloadCompanionSessionCard();
-  const secondPreload = entryViews.preloadCompanionSessionCard();
+  assert.equal(typeof loader.preloadCompanionSessionCard, 'function');
+  assert.equal(typeof loader.isCompanionSessionCardLoaded, 'function');
+  assert.equal(loader.isCompanionSessionCardLoaded(), false);
+  const firstPreload = loader.preloadCompanionSessionCard();
+  const secondPreload = loader.preloadCompanionSessionCard();
   assert.equal(firstPreload, secondPreload, '并发预热应复用同一个 Promise');
   await firstPreload;
-  assert.equal(entryViews.isCompanionSessionCardLoaded(), true);
+  assert.equal(loader.isCompanionSessionCardLoaded(), true);
 
   const { shouldWaitForPinPrewarm } = await loadBundledModule('src/agents/use-companion-workspace-pins.jsx', {
     shimReactDom: true,
