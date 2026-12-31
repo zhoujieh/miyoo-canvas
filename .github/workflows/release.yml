@@ -87,11 +87,21 @@ jobs:
       - name: Run tests
         run: npm test
 
-      - name: Run lint
-        run: npm run lint
+      - name: Run full lint
+        run: npm run lint:full
+
+      - name: Run coverage ratchet
+        run: npm run check:coverage
 
       - name: Run dist conventions and smoke
         run: npm run check:conventions:dist
+
+      - name: Install, typecheck and build site
+        working-directory: apps/site
+        run: |
+          npm ci
+          npm run typecheck
+          npm run build
 
       - name: Configure git identity
         run: |

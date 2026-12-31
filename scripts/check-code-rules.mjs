@@ -499,6 +499,38 @@ export function checkCodeRules(
   // 1e) Dead subpath check for packages/server/package.json#exports
   errors.push(...findDeadServerExportSubpaths(rootDir));
 
+  // 1f) Ensure every workspace & root scripts.test invoking `node --test` loads test-guard-miyoo-home.mjs
+  const guardPkgRels = new Set(['package.json', ...INTERNAL_PKGS.map(pkg => `packages/${pkg}/package.json`)]);
+  const rootPkgJsonPath = path.join(rootDir, 'package.json');
+  if (existsSync(rootPkgJsonPath)) {
+    try {
+      const rootPkgJson = JSON.parse(readFileSync(rootPkgJsonPath, 'utf8'));
+      for (const ws of rootPkgJson.workspaces ?? []) {
+        guardPkgRels.add(`${String(ws).replace(/\/$/, '')}/package.json`);
+      }
+    } catch {
+      // Invalid package.json is handled elsewhere.
+    }
+  }
+  const testGuardRe = /\bnode\s+--test\b[^\n;&|]*--import(?:=|\s+)[^\s;&|]*test-guard-miyoo-home\.mjs/;
+  for (const pkgRel of [...guardPkgRels].sort()) {
+    const pkgFull = path.join(rootDir, pkgRel);
+    if (!existsSync(pkgFull)) continue;
+    let pkgJson;
+    try {
+      pkgJson = JSON.parse(readFileSync(pkgFull, 'utf8'));
+    } catch {
+      continue;
+    }
+    const testScript = pkgJson?.scripts?.test;
+    if (typeof testScript !== 'string') continue;
+    for (const seg of testScript.split(/&&|\|\||;|\n/)) {
+      if (/\bnode\s+--test\b/.test(seg) && !testGuardRe.test(seg)) {
+        errors.push(`[测试隔离守卫] ${pkgRel} 的 scripts.test 调用 node --test 缺少 --import test-guard-miyoo-home.mjs`);
+      }
+    }
+  }
+
   const nextDeepImports = [];
   const nextCircularDeps = [];
   let changed = baseline.missing;

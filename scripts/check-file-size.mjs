@@ -12,7 +12,7 @@ export const DEFAULT_TOLERANCE = 0;
 export const EXEMPT_MAX_LINES = 1200;
 export const EXEMPT_REASON_RE = /状态机|协议表|纯数据映射/;
 
-const SOURCE_EXTS = new Set(['.js', '.mjs', '.jsx', '.ts', '.tsx']);
+const SOURCE_EXTS = new Set(['.js', '.mjs', '.jsx', '.ts', '.tsx', '.css']);
 const SKIP_DIRS = new Set([
   '.artifacts',
   '.git',
@@ -21,7 +21,7 @@ const SKIP_DIRS = new Set([
   'node_modules',
   'test',
 ]);
-const SKIP_REL_PREFIXES = ['packages/canvas/audit'];
+const SKIP_REL_PREFIXES = [];
 const TEST_FILE_PATTERN = /\.test\.[^/]+$/;
 
 export function collectSourceFiles(rootDir = defaultRoot) {

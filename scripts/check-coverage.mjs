@@ -7,9 +7,9 @@ const defaultRoot = fileURLToPath(new URL('../', import.meta.url));
 export const DEFAULT_TOLERANCE = 0.5;
 
 export const CORE_PACKAGES = Object.freeze([
-  { name: '@miyoo/schema', dir: 'packages/schema', extraArgs: [] },
-  { name: '@miyoo/server', dir: 'packages/server', extraArgs: [] },
-  { name: '@miyoo/mcp', dir: 'packages/mcp', extraArgs: ['--import', './test/helpers/guard-miyoo-home.mjs'] },
+  { name: '@miyoo/schema', dir: 'packages/schema', extraArgs: ['--import', '../../scripts/test-guard-miyoo-home.mjs'] },
+  { name: '@miyoo/server', dir: 'packages/server', extraArgs: ['--import', '../../scripts/test-guard-miyoo-home.mjs'] },
+  { name: '@miyoo/mcp', dir: 'packages/mcp', extraArgs: ['--import', '../../scripts/test-guard-miyoo-home.mjs'] },
 ]);
 
 function round2(value) {

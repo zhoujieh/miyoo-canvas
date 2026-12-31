@@ -390,3 +390,26 @@ test('反向拦截 10（门禁 ②）：packages/server/package.json#exports 存
     JSON.stringify(bad),
   );
 });
+
+test('反向拦截 11：根或 workspace scripts.test 调用 node --test 缺 test-guard-miyoo-home.mjs 时拦截', async () => {
+  const bad = await withTempRepo({
+    'scripts/code-rules-baseline.json': emptyBaseline,
+    'package.json': {
+      name: 'miyoo-canvas',
+      workspaces: ['packages/server', 'packages/mcp'],
+      scripts: { test: 'node --test scripts/*.test.mjs' },
+    },
+    'packages/server/package.json': {
+      name: '@miyoo/server',
+      scripts: { test: 'node build.mjs && node --test' },
+    },
+    'packages/mcp/package.json': {
+      name: '@miyoo/mcp',
+      scripts: { test: 'node --test --import ../../scripts/test-guard-miyoo-home.mjs' },
+    },
+  }, dir => codeRuleViolations(dir));
+
+  assert.ok(bad.some(e => e.includes('[测试隔离守卫]') && e.includes('package.json')), JSON.stringify(bad));
+  assert.ok(bad.some(e => e.includes('[测试隔离守卫]') && e.includes('packages/server/package.json')), JSON.stringify(bad));
+  assert.ok(!bad.some(e => e.includes('packages/mcp/package.json')), JSON.stringify(bad));
+});

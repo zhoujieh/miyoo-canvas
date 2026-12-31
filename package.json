@@ -18,7 +18,7 @@
     "prepare": "git config core.hooksPath .githooks || true",
     "verify": "npm run build && npm test && npm run lint",
     "build": "node scripts/check-node-version.mjs && npm run build -w @miyoo/canvas && npm run build -w @miyoo/server && npm run build -w @miyoo/mcp && npm run build -w @miyoo/plugin",
-    "test": "node scripts/check-node-version.mjs && npm test --workspaces --if-present && node scripts/check-repo-conventions.mjs && node --test scripts/*.test.mjs",
+    "test": "node scripts/check-node-version.mjs && npm test --workspaces --if-present && node scripts/check-repo-conventions.mjs && node --test --import ./scripts/test-guard-miyoo-home.mjs scripts/*.test.mjs",
     "test:docs": "node --test scripts/check-docs.test.mjs",
     "start": "node packages/server/src/server.mjs",
     "mcp": "node packages/mcp/src/server.mjs",
