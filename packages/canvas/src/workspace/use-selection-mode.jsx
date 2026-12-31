@@ -156,11 +156,8 @@ export function useSelectionMode({
         nextPrompt: editPrompt,
         boardId: board?.id,
       }));
-    } else if (next === 'frame') {
-      setInspectorVisibility({ showingBoard: false, open: true });
-      setDirectPrompt(null);
     } else {
-      setInspectorVisibility({ showingBoard: false, open: false });
+      setInspectorVisibility({ showingBoard: false, open: next === 'frame' });
       setDirectPrompt(null);
     }
     setMode(next);

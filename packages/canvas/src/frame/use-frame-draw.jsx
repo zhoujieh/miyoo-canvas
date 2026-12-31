@@ -9,6 +9,22 @@ import './frame-draw.css';
 
 const INTERACTIVE_TARGET_SELECTOR = '[data-canvas-controls], [data-board], [data-element], [data-section]';
 
+/** @param {any} cam */
+function normalizeDrawCamera(cam) {
+  if (!cam) return { x: 0, y: 0, zoom: 1 };
+  if (Number.isFinite(cam.zoom)) return cam;
+  const zoom = Number.isFinite(cam.s) && cam.s > 0 ? cam.s : 1;
+  const wx = Number.isFinite(cam.x) ? cam.x : 0;
+  const wy = Number.isFinite(cam.y) ? cam.y : 0;
+  return { x: -wx * zoom, y: -wy * zoom, zoom };
+}
+
+/** @param {any} drag */
+function releaseDragCapture(drag) {
+  if (!drag?.target?.releasePointerCapture) return;
+  try { drag.target.releasePointerCapture(drag.pointerId); } catch { /* 忽略捕获释放异常 */ }
+}
+
 /**
  * 画布空白处拖拽绘制 Frame 交互 Hook（8px 网格对齐、最小 64×64、Esc 取消）
  * @param {{
@@ -37,20 +53,8 @@ export function useFrameDraw({
   const cancel = useCallback(() => {
     const drag = gestureRef.current;
     gestureRef.current = null;
-    if (drag?.target?.releasePointerCapture) {
-      try { drag.target.releasePointerCapture(drag.pointerId); } catch { /* 忽略捕获释放异常 */ }
-    }
+    releaseDragCapture(drag);
     setPreviewRect(null);
-  }, []);
-
-  const readCamera = useCallback(() => {
-    const cam = stateRef.current.adapter?.getCamera?.();
-    if (!cam) return { x: 0, y: 0, zoom: 1 };
-    if (Number.isFinite(cam.zoom)) return cam;
-    const zoom = Number.isFinite(cam.s) && cam.s > 0 ? cam.s : 1;
-    const wx = Number.isFinite(cam.x) ? cam.x : 0;
-    const wy = Number.isFinite(cam.y) ? cam.y : 0;
-    return { x: -wx * zoom, y: -wy * zoom, zoom };
   }, []);
 
   const handlePointerDown = useCallback((/** @type {PointerEvent | any} */ event) => {
@@ -60,14 +64,13 @@ export function useFrameDraw({
     if (event.target?.closest?.(INTERACTIVE_TARGET_SELECTOR)) return false;
     const host = s.area?.current;
     if (!host || host.hasAttribute?.('data-space-pan')) return false;
-    const rect = host.getBoundingClientRect();
     const point = { x: event.clientX, y: event.clientY };
     gestureRef.current = {
       pointerId: event.pointerId,
       origin: point,
       current: point,
-      rect,
-      camera: readCamera(),
+      rect: host.getBoundingClientRect(),
+      camera: normalizeDrawCamera(s.adapter?.getCamera?.()),
       snap: !event.altKey,
       dragging: false,
       target: host,
@@ -77,7 +80,7 @@ export function useFrameDraw({
     event.preventDefault?.();
     event.stopPropagation?.();
     return true;
-  }, [readCamera]);
+  }, []);
 
   const handlePointerMove = useCallback((/** @type {PointerEvent | any} */ event) => {
     const drag = gestureRef.current;

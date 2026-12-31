@@ -6,8 +6,7 @@ import { historyOrder } from '../canvas/canvas-data';
 import { activeDraftPage, clearDeletedStylePreview as clearDeletedStylePreviewOnBridges, collectDraftSnapshots, diffDrafts, historyFrame, hydrateDraftsFromSheet, lookupBoard, nextPlayback, pruneDeliveredDrafts, resetBoardStyles, styleItemDraftKey, unsentDraftMatcher } from './draft-playback.mjs';
 import { stylePageKey, buildHandoff, draftPatch, elementDraft, historyPatch, moveHistory, pageDraft, recordHistory, replaceDraft, sameStylePatch } from './style-handoff-model.mjs';
 import { createStyleClearCommand, createStyleDeleteItemCommand, createStyleEditCommand, createStyleNoteCommand, pruneDeliveredStyleCommands } from '../history/style-commands.mjs';
-import { isLocalFrameBoard } from '../frame/frame-style-persistence.mjs';
-import { useFrameStyleBridge } from '../frame/use-frame-style-bridge';
+import { isLocalFrameBoard, useFrameStyleBridge } from '../frame/use-frame-style-bridge';
 import {
   adaptPatchForLiveDom, broadcastSharedStylePatch, buildSurfaceNodeSelection, buildUpdatedPageReplayList,
   computeOfflineSurfaceChanges, emptyHistory, filterHistoryForNextDrafts, mergeRuleMetaIntoChanges,
@@ -380,46 +379,26 @@ export function useStyleDrafts(/** @type {any} */ {
         }
         const documentKey = targetFrame.documentKey;
         const targetBoard = lookupBoard(boards, sceneId) ?? (board?.id === sceneId ? board : null);
-        const targetIsLocalFrame = isLocalFrameBoard(targetBoard);
         const firstProp = Object.keys(patch)[0];
-        const sharedInfo = !targetIsLocalFrame && firstProp && !reset && !reverting
+        const sharedInfo = !isLocalFrameBoard(targetBoard) && firstProp && !reset && !reverting
           ? await targetFrame.request(BRIDGE_COMMANDS.RESOLVE_SHARED_STYLE, { selector: target.selector, prop: firstProp }).catch((/** @type {unknown} */ err) => { console.debug?.("[style-drafts] shared style", err); return null; })
           : null;
         const isShared = sharedInfo && (sharedInfo.mode === 'rule' || sharedInfo.mode === 'fallback');
         const livePatch = adaptPatchForLiveDom(patch, targetBoard);
         const result = await targetFrame.request(BRIDGE_COMMANDS.APPLY_STYLES, {
-          selector: target.selector,
-          patch: livePatch,
-          reset,
-          route: page.route,
-          ...(isShared ? {
-            ruleSelector: sharedInfo.ruleSelector,
-            fallbackSignature: sharedInfo.fallbackSignature,
-            highlightShared: true,
-          } : { highlightShared: false }),
+          selector: target.selector, patch: livePatch, reset, route: page.route,
+          ...(isShared ? { ruleSelector: sharedInfo.ruleSelector, fallbackSignature: sharedInfo.fallbackSignature, highlightShared: true } : { highlightShared: false }),
         });
         if (!result) throw new Error('当前页面找不到元素：' + target.selector);
         if (isShared) {
           const broadcast = await broadcastSharedStylePatch({
-            bridges,
-            boards,
-            originSceneId: sceneId,
-            serviceId: page.serviceId,
-            selector: target.selector,
-            patch: livePatch,
-            reset,
-            ruleSelector: sharedInfo.ruleSelector,
-            fallbackSignature: sharedInfo.fallbackSignature,
-            collectScenes: true,
+            bridges, boards, originSceneId: sceneId, serviceId: page.serviceId, selector: target.selector,
+            patch: livePatch, reset, ruleSelector: sharedInfo.ruleSelector, fallbackSignature: sharedInfo.fallbackSignature, collectScenes: true,
           });
           setSharedCount(result.affectedCount ?? sharedInfo.count ?? 1);
           sharedMeta = {
-            scopeMode: sharedInfo.mode,
-            ruleSelector: sharedInfo.ruleSelector,
-            fallbackSignature: sharedInfo.fallbackSignature,
-            serviceId: page.serviceId,
-            affectedCount: (result.affectedCount ?? sharedInfo.count ?? 1) + broadcast.addedCount,
-            affectedScenes: broadcast.affectedScenes,
+            scopeMode: sharedInfo.mode, ruleSelector: sharedInfo.ruleSelector, fallbackSignature: sharedInfo.fallbackSignature,
+            serviceId: page.serviceId, affectedCount: (result.affectedCount ?? sharedInfo.count ?? 1) + broadcast.addedCount, affectedScenes: broadcast.affectedScenes,
           };
         } else {
           setSharedCount(1);
@@ -466,7 +445,7 @@ export function useStyleDrafts(/** @type {any} */ {
         }
       }
       const editBoard = lookupBoard(boards, sceneId) ?? (board?.id === sceneId ? board : null);
-      if (!frameBridge.persistEdit(editBoard, target, before, patch, reset)) {
+      if (!frameBridge.persistEdit({ board: editBoard, target, before, patch, reset })) {
         await onSyncDraftChange?.({ page, element: target, beforeDraft: before, afterDraft: after, sharedMeta });
       }
     });

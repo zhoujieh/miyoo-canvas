@@ -133,13 +133,9 @@ export function usePanelToggles({
   }
 
   function closeInspector() {
-    if (workspaceStore?.getState()?.mode === 'frame') {
-      commandBus?.dispatch(WORKSPACE_COMMANDS.CHANGE_MODE, 'preview');
-    }
+    if (workspaceStore?.getState()?.mode === 'frame') commandBus?.dispatch(WORKSPACE_COMMANDS.CHANGE_MODE, 'preview');
     const next = closeInspectorState({ pinned: inspectorPinned, open: inspectorOpen, showingBoard });
-    setInspectorPinned(next.pinned);
-    setInspectorOpen(next.open);
-    setShowingBoard(next.showingBoard);
+    setInspectorPinned(next.pinned); setInspectorOpen(next.open); setShowingBoard(next.showingBoard);
     setTitleFocusRequest(null);
     /** @type {HTMLElement | null} */ (document.querySelector('.canvas-plane'))?.focus({ preventScroll: true });
   }

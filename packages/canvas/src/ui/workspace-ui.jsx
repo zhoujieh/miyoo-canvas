@@ -9,9 +9,11 @@ import {
   ToolCapsule,
 } from '@zhoujieh/miyoo-design';
 import { Glyph, LiquidGlassDefs, MorphGlyph, PathGlyph } from './icons';
-import { Button, IconButton } from './core-controls';
+import { Button, Center, IconButton, LayoutPanel, Text } from './core-controls';
 import { StateView } from './state-view';
 import './primitives.css';
+
+export { Button, Center, LayoutPanel, Text };
 
 const classes = (/** @type {any} */ base, /** @type {any} */ extra) => (extra ? `${base} ${extra}` : base);
 

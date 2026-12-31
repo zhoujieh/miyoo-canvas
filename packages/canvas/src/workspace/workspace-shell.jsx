@@ -70,8 +70,7 @@ export function WorkspaceShell({
   setNavigation,
   toggleScenePanel,
   onCreateScene,
-  onCreateCategory,
-  onImportFigma = null,
+  onCreateCategory, onImportFigma = null,
   addablePaneItems,
   leftTopSlots,
   serviceLoginAction,
@@ -148,8 +147,7 @@ export function WorkspaceShell({
           projectBoardOpen={projectBoardOpen}
           onOpenProjectBoard={openProjectBoard}
           onCreateScene={onCreateScene}
-          onCreateCategory={onCreateCategory}
-          onImportFigma={onImportFigma}
+          onCreateCategory={onCreateCategory} onImportFigma={onImportFigma}
           paneMenuItems={addablePaneItems}
           onOpenPane={(/** @type {string} */ kind) => { onCloseStageOverlay?.(); layout.openTab(kind); }}
           leftTopSlotRegistry={leftTopSlots}

@@ -9,6 +9,8 @@ import {
   isLocalFrameBoard,
 } from './frame-style-persistence.mjs';
 
+export { isLocalFrameBoard };
+
 /**
  * 本地 HTML Frame 样式与文本直存桥接 Hook（封装在 `src/frame/` 以保持 `style-drafts.jsx` 薄挂载）
  * @param {{
@@ -52,7 +54,13 @@ export function useFrameStyleBridge({
 
   useEffect(() => () => persistRef.current?.dispose(), []);
 
-  const persistEdit = useCallback((/** @type {any} */ targetBoard, /** @type {any} */ target, /** @type {any} */ before, /** @type {any} */ patch, /** @type {boolean} */ reset) => {
+  const persistEdit = useCallback((/** @type {{ board: any, target: any, before: any, patch: any, reset?: boolean }} */ {
+    board: targetBoard,
+    target,
+    before,
+    patch,
+    reset = false,
+  }) => {
     if (!isLocalFrameBoard(targetBoard)) return false;
     const nodeId = extractFrameNodeId(target);
     if (nodeId) {
