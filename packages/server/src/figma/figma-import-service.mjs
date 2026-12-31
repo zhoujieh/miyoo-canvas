@@ -1,0 +1,478 @@
+// @ts-check
+/**
+ * Figma 异步导入任务编排器与 HTTP API 处理器：
+ * - 导出 `createFigmaImportManager()` 管理异步导入任务、切图下载、HTML 编译与 `canvas.json`/`layout.json` 原子合并；
+ * - 导出 `handleFigmaApiRequest(ctx)` 承接 `/api/figma/token`、`/api/figma/inspect`、`/api/figma/import`、`/api/figma/import/:jobId`；
+ * - 公网评审模式物理返回 403；本地请求统一经 `verifySameOriginAndPageToken` 校验。
+ */
+
+import { randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { mkdir } from 'node:fs/promises';
+import path from 'node:path';
+import { readJsonBody as defaultReadJsonBody } from '../runtime-utils.mjs';
+import { verifySameOriginAndPageToken } from '../security-gateway.mjs';
+import { collectFrameExportPlan } from './figma-compiler-gates.mjs';
+import {
+  buildFigmaAssetFilename,
+  buildSafeFrameId,
+  compileFigmaFrameToHtml,
+} from './figma-html-compiler.mjs';
+import {
+  atomicWriteFile,
+  buildCanvasAndLayoutPatch,
+  defaultCommitProjectDocs,
+  extFromContentType,
+  extractImportUnits,
+  runWithConcurrency,
+} from './figma-import-commit.mjs';
+import { assertValidFileKey, createFigmaRestClient, FigmaApiError } from './figma-rest-client.mjs';
+import {
+  clearFigmaToken,
+  FigmaTokenError,
+  getFigmaTokenStatus,
+  resolveFigmaToken,
+  saveFigmaToken,
+  verifyFigmaToken,
+} from './figma-token-store.mjs';
+import { normalizeFigmaNodeId, parseFigmaInput } from './figma-url-clipboard.mjs';
+
+const DEFAULT_JOB_TTL_MS = 10 * 60 * 1000;
+const ASSET_DOWNLOAD_CONCURRENCY = 6;
+
+/**
+ * 批量下载并落盘所有 Gate A（SVG）、Gate B（2x PNG）与纯 IMAGE fill 资源。
+ * @param {{ client: ReturnType<typeof createFigmaRestClient>, descDir: string, fileKey: string, svgIds: string[], pngIds: string[], imageRefs: string[], job: any, emit: () => void }} params
+ */
+async function exportAndDownloadAssets(params) {
+  const { client, descDir, fileKey, svgIds, pngIds, imageRefs, job, emit } = params;
+  const assetsDir = path.join(descDir, 'assets', 'figma');
+  const totalAssets = svgIds.length + pngIds.length + imageRefs.length;
+
+  job.phase = 'exporting_assets';
+  job.completed = 0;
+  job.total = Math.max(1, totalAssets);
+  job.message = totalAssets > 0 ? `正在导出并下载 ${totalAssets} 个切图资源…` : '无需额外切图资源，准备编译…';
+  emit();
+
+  /** @type {Record<string, string>} */
+  const assetsByNodeId = {};
+  /** @type {Record<string, string>} */
+  const imageRefPaths = {};
+  if (totalAssets === 0) return { assetsByNodeId, imageRefPaths };
+
+  const [svgUrls, pngUrls, imageFillUrls] = await Promise.all([
+    svgIds.length > 0 ? client.getImageUrls(fileKey, svgIds, { format: 'svg' }) : Promise.resolve(/** @type {Record<string, string>} */ ({})),
+    pngIds.length > 0 ? client.getImageUrls(fileKey, pngIds, { format: 'png', scale: 2 }) : Promise.resolve(/** @type {Record<string, string>} */ ({})),
+    imageRefs.length > 0 ? client.getImageFills(fileKey) : Promise.resolve(/** @type {Record<string, string>} */ ({})),
+  ]);
+
+  /** @type {Array<{ kind: 'node' | 'ref', key: string, url: string, fixedExt?: 'svg' | 'png' }>} */
+  const tasks = [];
+  for (const [nodeId, url] of Object.entries(svgUrls)) tasks.push({ kind: 'node', key: nodeId, url, fixedExt: 'svg' });
+  for (const [nodeId, url] of Object.entries(pngUrls)) tasks.push({ kind: 'node', key: nodeId, url, fixedExt: 'png' });
+  for (const ref of imageRefs) {
+    if (imageFillUrls[ref]) tasks.push({ kind: 'ref', key: ref, url: imageFillUrls[ref] });
+  }
+
+  if (tasks.length === 0) return { assetsByNodeId, imageRefPaths };
+  await mkdir(assetsDir, { recursive: true });
+
+  await runWithConcurrency(tasks, ASSET_DOWNLOAD_CONCURRENCY, async task => {
+    try {
+      const { buffer, contentType } = await client.downloadBinary(task.url);
+      const ext = task.fixedExt ?? extFromContentType(contentType);
+      const filename = buildFigmaAssetFilename(fileKey, task.key, ext);
+      const diskPath = path.join(assetsDir, filename);
+      if (!existsSync(diskPath)) {
+        await atomicWriteFile(diskPath, buffer);
+      }
+      const relFromFrame = `../assets/figma/${filename}`;
+      if (task.kind === 'node') assetsByNodeId[task.key] = relFromFrame;
+      else imageRefPaths[task.key] = relFromFrame;
+    } catch (dlErr) {
+      const msg = dlErr instanceof Error ? dlErr.message : String(dlErr);
+      job.warnings.push(`资源 ${task.key} 下载失败已跳过：${msg}`);
+    }
+    job.completed += 1;
+    emit();
+  });
+
+  return { assetsByNodeId, imageRefPaths };
+}
+
+/**
+ * 后台执行完整导入管线（拉取节点 → 批量切图下载 → 编译落盘 → 原子提交画布）。
+ * @param {any} job
+ * @param {any} ctx
+ */
+async function executeImportPipeline(job, ctx) {
+  const {
+    descDir, fileKey, scope, targetIds, targetSceneId = null,
+    importPrototypeLinks = true, pastePoint = null, emit,
+    fetchImpl, sleepImpl, defaultMiyooHome,
+  } = ctx;
+
+  try {
+    emit();
+    const token = ctx.token ?? (await resolveFigmaToken({
+      serverMode: ctx.serverMode,
+      miyooHome: ctx.miyooHome ?? defaultMiyooHome,
+    })).token;
+    if (!token) throw new FigmaTokenError(401, 'FIGMA_TOKEN_MISSING', '尚未配置 Figma Personal Access Token');
+
+    const client = createFigmaRestClient({
+      token,
+      fetchImpl,
+      sleepImpl,
+      onRetry: ({ attempt, delayMs }) => {
+        job.message = `触发 Figma 限流，第 ${attempt} 次退避等待 ${Math.ceil(delayMs / 1000)}s…`;
+        emit();
+      },
+    });
+
+    const fetched = await client.getNodes(fileKey, targetIds);
+    const units = extractImportUnits(fetched.nodes, targetIds, scope);
+    const allFrames = units.flatMap(u => [...u.sections.flatMap(s => s.frames), ...u.looseFrames]);
+    if (allFrames.length === 0) {
+      throw new FigmaApiError(404, 'FIGMA_NO_IMPORTABLE_FRAMES', '所选范围内未找到可导入的顶层 Frame');
+    }
+
+    const plansByFrameId = new Map();
+    const allSvgIds = new Set();
+    const allPngIds = new Set();
+    const allImageRefs = new Set();
+    for (const frame of allFrames) {
+      const plan = collectFrameExportPlan(frame);
+      plansByFrameId.set(String(frame.id), plan);
+      for (const id of plan.svgNodeIds) allSvgIds.add(id);
+      for (const id of plan.pngNodeIds) allPngIds.add(id);
+      for (const ref of plan.imageRefs) allImageRefs.add(ref);
+    }
+
+    const { assetsByNodeId, imageRefPaths } = await exportAndDownloadAssets({
+      client,
+      descDir,
+      fileKey,
+      svgIds: Array.from(allSvgIds),
+      pngIds: Array.from(allPngIds),
+      imageRefs: Array.from(allImageRefs),
+      job,
+      emit,
+    });
+
+    const framesDir = path.join(descDir, 'frames');
+    await mkdir(framesDir, { recursive: true });
+    job.phase = 'compiling_html';
+    job.completed = 0;
+    job.total = allFrames.length;
+    job.message = `正在编译 ${allFrames.length} 个设计稿 Frame…`;
+    emit();
+
+    const usedFrameIds = new Set();
+    const compiledByFigmaId = new Map();
+    /** @type {Set<string>} */
+    const nonSystemFonts = new Set();
+    for (const frame of allFrames) {
+      const frameId = buildSafeFrameId(fileKey, String(frame.id), usedFrameIds);
+      const compiled = compileFigmaFrameToHtml(frame, {
+        plan: plansByFrameId.get(String(frame.id)),
+        assetsByNodeId,
+        imageRefPaths,
+        title: String(frame.name || 'Figma Frame'),
+      });
+      for (const font of compiled.nonSystemFonts) nonSystemFonts.add(font);
+      await atomicWriteFile(path.join(framesDir, `${frameId}.html`), compiled.html);
+      compiledByFigmaId.set(String(frame.id), { ...compiled, frameId });
+      job.completed += 1;
+      emit();
+    }
+    if (nonSystemFonts.size > 0) {
+      job.warnings.push(`设计稿使用了非系统字体（已自动回退系统字体）：${Array.from(nonSystemFonts).join('、')}`);
+    }
+
+    job.phase = 'committing_canvas';
+    job.message = '正在写入画布结构与坐标…';
+    emit();
+
+    const patchData = buildCanvasAndLayoutPatch({
+      units,
+      compiledByFigmaId,
+      fileKey,
+      fileName: fetched.fileName,
+      targetSceneId,
+      importPrototypeLinks: importPrototypeLinks !== false,
+      pastePoint,
+    });
+
+    const commitFn = typeof ctx.commitProjectDocs === 'function' ? ctx.commitProjectDocs : defaultCommitProjectDocs;
+    await commitFn(descDir, patchData);
+
+    job.createdSceneIds = patchData.createdSceneIds;
+    job.createdBoardIds = patchData.createdBoardIds;
+    job.status = 'completed';
+    job.phase = 'done';
+    job.completed = allFrames.length;
+    job.total = allFrames.length;
+    job.message = `已成功导入 ${patchData.createdBoardIds.length} 个 Frame`;
+    emit();
+  } catch (err) {
+    job.status = 'failed';
+    job.error = err instanceof Error ? err.message : String(err);
+    job.message = `导入失败：${job.error}`;
+    emit();
+  }
+}
+
+/**
+ * 创建 Figma 导入任务管理器（维护内存态任务进度与 TTL 清理）。
+ * @param {{ jobTtlMs?: number, fetchImpl?: typeof globalThis.fetch, sleepImpl?: (ms: number) => Promise<void>, miyooHome?: string }} [options]
+ */
+export function createFigmaImportManager(options = {}) {
+  const jobTtlMs = options.jobTtlMs ?? DEFAULT_JOB_TTL_MS;
+  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  const sleepImpl = options.sleepImpl;
+  const defaultMiyooHome = options.miyooHome;
+  /** @type {Map<string, any>} */
+  const jobs = new Map();
+
+  function pruneExpiredJobs() {
+    const now = Date.now();
+    for (const [id, job] of jobs) {
+      if (job.status !== 'running' && now - job.updatedAt > jobTtlMs) jobs.delete(id);
+    }
+  }
+
+  /** @param {any} job */
+  function snapshotJob(job) {
+    return {
+      jobId: job.jobId,
+      status: job.status,
+      phase: job.phase,
+      completed: job.completed,
+      total: job.total,
+      message: job.message,
+      warnings: [...job.warnings],
+      createdSceneIds: [...job.createdSceneIds],
+      createdBoardIds: [...job.createdBoardIds],
+      error: job.error,
+    };
+  }
+
+  /**
+   * 解析 URL 或剪贴板，并用 `?depth=2` 拉取 Figma 文件 Page 骨架。
+   * @param {{ url?: string, clipboardHtml?: string, token?: string, serverMode?: string, miyooHome?: string }} params
+   */
+  async function inspect(params) {
+    const parsed = parseFigmaInput({ url: params.url, clipboardHtml: params.clipboardHtml });
+    if (!parsed) throw new FigmaApiError(400, 'FIGMA_INVALID_INPUT', '请提供有效的 Figma 设计稿链接或剪贴板数据');
+    const token = params.token ?? (await resolveFigmaToken({
+      serverMode: params.serverMode,
+      miyooHome: params.miyooHome ?? defaultMiyooHome,
+    })).token;
+    if (!token) throw new FigmaTokenError(401, 'FIGMA_TOKEN_MISSING', '尚未配置 Figma Personal Access Token');
+    const client = createFigmaRestClient({ token, fetchImpl, sleepImpl });
+    const summary = await client.getFileSummary(parsed.fileKey);
+    return {
+      ok: true,
+      mode: parsed.mode,
+      fileKey: summary.fileKey,
+      fileName: summary.fileName,
+      targetNodeIds: parsed.targetNodeIds,
+      warning: parsed.warning ?? null,
+      pages: summary.pages.map((/** @type {{ id: string, name: string, frameCount: number, sectionCount: number }} */ p) => ({
+        id: p.id,
+        name: p.name,
+        frameCount: p.frameCount,
+        sectionCount: p.sectionCount,
+      })),
+    };
+  }
+
+  /**
+   * 启动异步 Figma 导入任务并立即返回 `{ ok: true, jobId }`。
+   * @param {Record<string, any>} params
+   */
+  function startImport(params) {
+    pruneExpiredJobs();
+    const fileKey = assertValidFileKey(params.fileKey);
+    const scope = params.scope === 'nodes' ? 'nodes' : 'pages';
+    const rawIds = scope === 'nodes'
+      ? (Array.isArray(params.nodeIds) ? params.nodeIds : [])
+      : (Array.isArray(params.pageIds) ? params.pageIds : []);
+    const targetIds = rawIds.map((/** @type {any} */ id) => normalizeFigmaNodeId(id) ?? String(id ?? '').trim()).filter(Boolean);
+    if (targetIds.length === 0) throw new FigmaApiError(400, 'FIGMA_EMPTY_SELECTION', '请至少选择一个要导入的页面或画板');
+
+    const jobId = `figjob-${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
+    const job = {
+      jobId,
+      status: 'running',
+      phase: 'fetching_nodes',
+      completed: 0,
+      total: targetIds.length,
+      message: '正在从 Figma 拉取设计稿节点…',
+      warnings: /** @type {string[]} */ ([]),
+      createdSceneIds: /** @type {string[]} */ ([]),
+      createdBoardIds: /** @type {string[]} */ ([]),
+      error: /** @type {string | null} */ (null),
+      updatedAt: Date.now(),
+      _promise: /** @type {Promise<void> | null} */ (null),
+    };
+    jobs.set(jobId, job);
+
+    const emit = () => {
+      job.updatedAt = Date.now();
+      if (typeof params.notifyProgress === 'function') {
+        try {
+          params.notifyProgress({ type: 'figma-import-progress', ...snapshotJob(job) });
+        } catch {
+          // 进度广播异常不阻断导入管线。
+        }
+      }
+    };
+
+    job._promise = executeImportPipeline(job, {
+      ...params,
+      fileKey,
+      scope,
+      targetIds,
+      emit,
+      fetchImpl,
+      sleepImpl,
+      defaultMiyooHome,
+    });
+    return { ok: true, jobId };
+  }
+
+  /** @param {string} jobId */
+  function getJob(jobId) {
+    pruneExpiredJobs();
+    const job = jobs.get(jobId);
+    return job ? snapshotJob(job) : null;
+  }
+
+  /** @param {string} jobId */
+  async function waitForJob(jobId) {
+    const job = jobs.get(jobId);
+    if (job?._promise) await job._promise;
+    return getJob(jobId);
+  }
+
+  return { inspect, startImport, getJob, waitForJob };
+}
+
+/**
+ * 统一发送 JSON 响应的辅助器（兼容 ProjectRouteContext 与原生 http.ServerResponse）。
+ * @param {any} ctx
+ * @param {number} status
+ * @param {any} body
+ * @param {Record<string, string>} [headers]
+ */
+function replyJson(ctx, status, body, headers = {}) {
+  if (typeof ctx.deps?.http?.json === 'function') return ctx.deps.http.json(ctx.response, status, body, headers);
+  if (typeof ctx.json === 'function') return ctx.json(ctx.response, status, body, headers);
+  ctx.response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', ...headers });
+  ctx.response.end(JSON.stringify(body));
+}
+
+/**
+ * Figma HTTP API 统一入口 Handler。
+ * @param {Record<string, any>} ctx
+ */
+export async function handleFigmaApiRequest(ctx) {
+  const { request, subpath = '', origin = '' } = ctx;
+  const method = String(request?.method ?? 'GET').toUpperCase();
+  const isPublicReview = Boolean(ctx.isPublicReview ?? ctx.deps?.network?.isPublicReview ?? (ctx.serverMode === 'public-review'));
+  const serverMode = isPublicReview ? 'public-review' : 'local';
+
+  if (isPublicReview) {
+    return replyJson(ctx, 403, { ok: false, code: 'PUBLIC_REVIEW_FORBIDDEN', message: '公网评审模式禁止访问 Figma 导入接口' });
+  }
+
+  const verifyPageToken = ctx.verifyPageToken ?? ctx.rt?.verifyPageToken ?? null;
+  const originErr = verifySameOriginAndPageToken(request, origin, {
+    allowFetchSiteNone: true,
+    verifyPageToken,
+    crossSiteMessage: '禁止跨站访问 Figma 接口',
+  });
+  if (originErr) return replyJson(ctx, originErr.status, { ok: false, ...originErr.body });
+
+  const miyooHomeOverride = ctx.miyooHome ?? ctx.deps?.runtime?.capturedMiyooHome;
+  const fetchImpl = ctx.fetchImpl ?? globalThis.fetch;
+  const readBody = ctx.readJsonBody ?? ((/** @type {any} */ req) => defaultReadJsonBody(req, { maxBytes: 8 * 1024 * 1024 }));
+  const manager = ctx.figmaManager ?? createFigmaImportManager({ fetchImpl, sleepImpl: ctx.sleepImpl, miyooHome: miyooHomeOverride });
+
+  try {
+    if (subpath === '/api/figma/token') {
+      if (method === 'GET') {
+        return replyJson(ctx, 200, { ok: true, ...(await getFigmaTokenStatus({ serverMode, miyooHome: miyooHomeOverride, env: ctx.env })) });
+      }
+      if (method === 'PUT') {
+        const body = await readBody(request);
+        const rawToken = typeof body?.token === 'string' ? body.token.trim() : '';
+        const account = await verifyFigmaToken(rawToken, { fetchImpl });
+        const saved = await saveFigmaToken({ token: rawToken, account, miyooHome: miyooHomeOverride });
+        return replyJson(ctx, 200, { ok: true, ...saved });
+      }
+      if (method === 'DELETE') {
+        return replyJson(ctx, 200, { ok: true, ...(await clearFigmaToken({ miyooHome: miyooHomeOverride })) });
+      }
+      return replyJson(ctx, 405, { ok: false, message: '请求方法不受支持' }, { Allow: 'GET, PUT, DELETE' });
+    }
+
+    if (subpath === '/api/figma/inspect') {
+      if (method !== 'POST') return replyJson(ctx, 405, { ok: false, message: '请求方法不受支持' }, { Allow: 'POST' });
+      const body = await readBody(request);
+      const result = await manager.inspect({ url: body?.url, clipboardHtml: body?.clipboardHtml, serverMode, miyooHome: miyooHomeOverride });
+      return replyJson(ctx, 200, result);
+    }
+
+    if (subpath === '/api/figma/import') {
+      if (method !== 'POST') return replyJson(ctx, 405, { ok: false, message: '请求方法不受支持' }, { Allow: 'POST' });
+      const body = await readBody(request);
+      const descDir = ctx.descDir ?? ctx.rt?.descDir;
+      if (!descDir) return replyJson(ctx, 500, { ok: false, message: '缺少项目画布目录上下文' });
+      const notifyProgress = ctx.notifyProgress ?? (ctx.rt?.events?.broadcast
+        ? (/** @type {any} */ ev) => ctx.rt.events.broadcast(JSON.stringify(ev))
+        : undefined);
+      const started = manager.startImport({
+        descDir,
+        fileKey: body?.fileKey,
+        scope: body?.scope,
+        pageIds: body?.pageIds,
+        nodeIds: body?.nodeIds,
+        targetSceneId: body?.targetSceneId ?? null,
+        importPrototypeLinks: body?.importPrototypeLinks !== false,
+        pastePoint: body?.pastePoint ?? null,
+        serverMode,
+        miyooHome: miyooHomeOverride,
+        notifyProgress,
+        commitProjectDocs: ctx.commitProjectDocs,
+      });
+      return replyJson(ctx, 202, started);
+    }
+
+    const jobMatch = /^\/api\/figma\/import\/([A-Za-z0-9_-]{4,80})$/.exec(subpath);
+    if (jobMatch) {
+      if (method !== 'GET') return replyJson(ctx, 405, { ok: false, message: '请求方法不受支持' }, { Allow: 'GET' });
+      const job = manager.getJob(jobMatch[1]);
+      if (!job) return replyJson(ctx, 404, { ok: false, code: 'FIGMA_JOB_NOT_FOUND', message: '未找到对应的 Figma 导入任务' });
+      return replyJson(ctx, 200, { ok: true, job });
+    }
+
+    return replyJson(ctx, 404, { ok: false, message: '未知的 Figma API 路由' });
+  } catch (err) {
+    if (err instanceof FigmaTokenError || err instanceof FigmaApiError) {
+      return replyJson(ctx, err.status, {
+        ok: false,
+        code: err.code,
+        message: err.message,
+        ...(err instanceof FigmaApiError && err.retryAfterSeconds !== null ? { retryAfterSeconds: err.retryAfterSeconds } : {}),
+      });
+    }
+    const status = err && typeof err === 'object' && 'status' in err && Number.isInteger(err.status)
+      ? /** @type {number} */ (err.status)
+      : 500;
+    return replyJson(ctx, status, { ok: false, message: err instanceof Error ? err.message : 'Figma 接口处理异常' });
+  }
+}
