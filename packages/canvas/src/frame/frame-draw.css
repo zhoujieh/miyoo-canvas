@@ -97,3 +97,14 @@
   gap: var(--spacing-xs);
   color: var(--colors-text);
 }
+
+.frame-inspector-panel {
+  inset-block-start: var(--spacing-md);
+  inset-inline-end: calc(var(--tool-button-size) + var(--spacing-xl) + var(--spacing-md));
+  inline-size: 280px;
+  max-block-size: calc(100% - 2 * var(--spacing-md));
+}
+
+.frame-inspector-panel > .workspace-inspector {
+  inline-size: 100%;
+}

@@ -43,6 +43,7 @@ export const LazyNativeLiveContainer = /** @type {import('react').ComponentType<
 export function sourceLabel(/** @type {any} */ source) {
   if (!source) return '';
   if (source.kind === 'url') return source.url ?? (source.service + ' · ' + source.path);
+  if (source.kind === 'frame') return source.path ?? source.frameId ?? '';
   if (source.kind === 'image') return source.src;
   if (source.kind === 'miniapp') return source.entryPath ?? source.appId ?? source.service ?? '';
   if (source.kind === 'native-app') return source.route ?? source.scheme ?? source.bundleId ?? '';
@@ -150,10 +151,13 @@ export function BoardContent(/** @type {any} */ {
       referrerPolicy="no-referrer" onError={() => setBroken(true)} />;
   }
   const isImage = kind === 'image';
+  const isFrame = kind === 'frame';
   return <StateView isCompact kind={isImage ? 'image-failed' : 'unconnected'} theme={board.theme} isPublicReview={isPublicReview}
     diagnostic={{
-      boardTitle: board.title, boardId: board.id, filePath: isImage ? board.source.src : '',
-      summary: isImage ? (url ? '图片资源加载失败' : '图片路径无效或不在项目素材目录中') : (board.source?.reason || '尚未配置有效的页面地址'),
+      boardTitle: board.title, boardId: board.id, filePath: isImage ? board.source.src : (isFrame ? (board.source?.path ?? '') : ''),
+      summary: isImage
+        ? (url ? '图片资源加载失败' : '图片路径无效或不在项目素材目录中')
+        : (isFrame ? '本地 Frame 静态服务尚未就绪' : (board.source?.reason || '尚未配置有效的页面地址')),
     }}
     onRetry={isImage ? () => { setBroken(false); setImgAttempt((/** @type {any} */ value) => value + 1); } : undefined} />;
 }

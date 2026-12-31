@@ -142,6 +142,13 @@ dialog.project-board-drawer {
   pointer-events: none;
   cursor: crosshair;
 }
+.canvas-plane[data-mode="frame"]:not([data-space-pan]) {
+  cursor: crosshair;
+}
+.canvas-plane[data-mode="frame"]:not([data-space-pan]) :is(.react-flow, .canvas-board, .board-surface, .board-heading, .canvas-section, .canvas-free-element) {
+  pointer-events: none;
+  cursor: crosshair;
+}
 .canvas-plane:not([data-mode="preview"]) :is(.section-surface, .section-resize-handles) {
   pointer-events: none;
 }

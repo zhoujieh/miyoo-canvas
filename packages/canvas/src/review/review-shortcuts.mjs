@@ -23,6 +23,7 @@ export function resolvePlatformShortcutGroups(isMac = true) {
     ]],
     ['编辑与撤销', [
       { keys: [mod, 'A'], label: '全选', hint: '分组内画板先全选本组，再按升级为全选顶层对象' },
+      { keys: ['A'], label: '新建 Frame', hint: '进入或退出新建 Frame 模式，可选择设备预设或拖拽绘制' },
       { keys: ['V'], label: '元素编辑', hint: '进入或退出元素属性编辑模式' },
       { keys: ['T'], label: '文本工具', hint: '进入或退出自由文本工具' },
       { keys: [mod, '点击'], label: '点选元素', hint: '进入属性编辑并直接点选画板内元素' },
@@ -163,7 +164,10 @@ export function dispatchReviewKeydown(/** @type {any} */ event, /** @type {any} 
   } else if (editable) return false;
   else if (key === '?') openHelp();
   else if (event.shiftKey) return false;
-  else if (key === 'v') {
+  else if (key === 'a') {
+    if (!canEditCanvas) return false;
+    changeMode(mode === 'frame' ? 'preview' : 'frame');
+  } else if (key === 'v') {
     if (mode === 'zoom') changeMode('preview');
     else if (!canEditCanvas) return false;
     else changeMode(mode === 'edit' ? 'preview' : 'edit');

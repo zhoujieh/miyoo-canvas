@@ -527,7 +527,7 @@ export function resolveBoardInteractive(/** @type {any} */ {
   mode = 'preview',
 } = {}) {
   if (!active) return false;
-  if (mode === 'section' || mode === 'zoom') return false;
+  if (mode === 'section' || mode === 'zoom' || mode === 'frame') return false;
   if (hasOfflineUiTree && !liveSurface) {
     if (mode === 'comment' || mode === 'edit' || hostPick || singlePressed) return true;
   }
