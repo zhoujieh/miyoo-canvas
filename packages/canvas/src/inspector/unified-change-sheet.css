@@ -63,16 +63,7 @@
   min-block-size: var(--tool-button-size);
   padding: 0;
   gap: 0;
-  background-color: transparent;
   overflow: visible;
-}
-
-.workspace .canvas-controls .change-sheet-trigger[data-layout="toolbar"]:is(:hover, [data-hovered]):not([aria-expanded="true"]) {
-  background-color: transparent;
-}
-
-.workspace .canvas-controls .change-sheet-trigger[data-layout="toolbar"][aria-expanded="true"] {
-  background-color: var(--fill-selected);
 }
 
 .workspace .canvas-controls .change-sheet-trigger[data-layout="toolbar"][data-connected="false"]::before {

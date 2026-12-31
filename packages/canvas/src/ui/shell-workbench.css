@@ -213,9 +213,6 @@ dialog.ui-drawer .ui-panel {
 .workspace .workspace-connection.change-sheet-trigger:not(:disabled, [aria-disabled="true"]):hover {
   transform: none;
 }
-.workspace .canvas-controls .change-sheet-trigger[data-layout="toolbar"]:not([aria-expanded="true"]):hover {
-  background-color: transparent;
-}
 .workspace-toast-action.ui-button {
   color: var(--colors-inspect);
 }

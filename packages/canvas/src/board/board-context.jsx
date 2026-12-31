@@ -472,7 +472,7 @@ export function BoardContext(/** @type {any} */ {
       if (event.defaultPrevented) return;
       const kind = contextKind(event.target);
       if (event.shiftKey || kind === 'native') {
-        event.stopPropagation();
+        if (event.shiftKey || !event.target.closest?.('.canvas-controls')) event.stopPropagation();
         return;
       }
       if (document.activeElement === document.body) plane.focus({ preventScroll: true });

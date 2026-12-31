@@ -5,7 +5,7 @@ import { Glyph as RawGlyph } from '../ui/icons';
 import {
   Button as RawButton, HStack, IconButton as RawIconButton, StatusDot as RawStatusDot, Switch as RawSwitch, Text as RawText, TextInput as RawTextInput, VStack, canvasTheme,
 } from '../ui/controls';
-import { SelectableRow as RawSelectableRow, SettingsGroup as RawBaseSettingsGroup, SettingsSheet as RawSettingsSheet } from '../ui';
+import { Segmented as RawSegmented, SelectableRow as RawSelectableRow, SettingsGroup as RawBaseSettingsGroup, SettingsSheet as RawSettingsSheet } from '../ui';
 import { useEscapeDismiss } from '../ui/use-overlay-dismiss';
 import { SettingsCategoryStage as RawSettingsCategoryStage } from '../ui/motion';
 import { ReviewAuthorEditor as RawReviewAuthorEditor, ReviewAvatar as RawReviewAvatar } from '../review/review-author-popover';
@@ -23,6 +23,8 @@ import {
   SETTINGS_CATEGORIES,
   THEME_OPTIONS,
   ThemePreviewGraphic,
+  buildToolbarAppearanceSections,
+  defaultPreferencesSnapshot,
   filterOnlineBots,
 } from './global-settings-parts';
 
@@ -30,22 +32,10 @@ export { FONT_SIZE_OPTIONS, SETTINGS_CATEGORIES, THEME_OPTIONS, filterOnlineBots
 
 /** @param {any} c @returns {import('react').ComponentType<any>} */
 const asComp = c => c;
-const [Glyph, Button, IconButton, StatusDot, Switch, Text, TextInput, SelectableRow, BaseSettingsGroup, SettingsSheet, SettingsCategoryStage, ReviewAuthorEditor, ReviewAvatar, ShortcutRowList] = [
-  RawGlyph, RawButton, RawIconButton, RawStatusDot, RawSwitch, RawText, RawTextInput, RawSelectableRow, RawBaseSettingsGroup, RawSettingsSheet, RawSettingsCategoryStage, RawReviewAuthorEditor, RawReviewAvatar, RawShortcutRowList,
+const [Glyph, Button, IconButton, StatusDot, Switch, Text, TextInput, Segmented, SelectableRow, BaseSettingsGroup, SettingsSheet, SettingsCategoryStage, ReviewAuthorEditor, ReviewAvatar, ShortcutRowList] = [
+  RawGlyph, RawButton, RawIconButton, RawStatusDot, RawSwitch, RawText, RawTextInput, RawSegmented, RawSelectableRow, RawBaseSettingsGroup, RawSettingsSheet, RawSettingsCategoryStage, RawReviewAuthorEditor, RawReviewAvatar, RawShortcutRowList,
 ].map(asComp);
 
-const defaultPreferencesSnapshot = {
-  fontSize: 'standard',
-  canvasBg: 'default',
-  hideDeviceNotch: true,
-  boardGlowEnabled: true,
-  companionPillEnabled: false,
-  localVoiceEnabled: true,
-  commentDefaultInput: 'text',
-  voiceApiConfig: { apiBaseUrl: '', apiKey: '', model: '' },
-  voiceAutoPolish: true,
-  voiceAutoStructure: true,
-};
 const defaultThemeSnapshot = { preference: 'system', mode: 'light' };
 
 /**
@@ -107,6 +97,7 @@ export function useGlobalSettingsSections({
   const themeControlId = useId();
   const fontSizeControlId = useId();
   const canvasBgControlId = useId();
+  const toolbarPositionControlId = useId();
   const preferences = useSyncExternalStore(subscribePreferences, getPreferencesSnapshot, getServerPreferencesSnapshot);
   const theme = useSyncExternalStore(subscribeTheme, getThemeSnapshot, getServerThemeSnapshot);
   const browserSttStatus = useSyncExternalStore(subscribeBrowserStt, getBrowserSttSnapshot, getServerBrowserSttSnapshot);
@@ -241,6 +232,12 @@ export function useGlobalSettingsSections({
           </div>
         ),
       },
+      ...buildToolbarAppearanceSections({
+        toolbarPositionControlId,
+        toolbarPosition: preferences.toolbarPosition,
+        toolbarDockMagnify: preferences.toolbarDockMagnify,
+        preferencesStore, Segmented, Switch, Glyph,
+      }),
     ];
 
     if (showCommentInputMode) {
@@ -353,8 +350,9 @@ export function useGlobalSettingsSections({
     return list;
   }, [
     theme.preference, preferences.fontSize, activeCanvasBg, canvasBgPresets, preferences.hideDeviceNotch, preferences.boardGlowEnabled, preferences.companionPillEnabled,
+    preferences.toolbarPosition, preferences.toolbarDockMagnify,
     preferences.localVoiceEnabled, preferences.commentDefaultInput, preferences.voiceAutoPolish, preferences.voiceAutoStructure,
-    themeControlId, fontSizeControlId, canvasBgControlId,
+    themeControlId, fontSizeControlId, canvasBgControlId, toolbarPositionControlId,
     showCommentInputMode, isPublicReview, voiceApi, onSelectVoiceMode,
     showLegacyBrowserStt, browserSttStatus.state, browserSttUi, sttActionBusy,
   ]);

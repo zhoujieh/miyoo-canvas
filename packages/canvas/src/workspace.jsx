@@ -474,7 +474,7 @@ function Workspace({
         scope={data.scope} cameraSession={cameraSession} boardMoves={boardMoves} restoreCanvas={restoreCanvas} canMoveBoards={capabilities.canEditCanvas}
         canWriteAnnotation={capabilities.canWriteAnnotation} canCollaborateAgent={capabilities.canCollaborateAgent} canManageScenarios={capabilities.canManageScenarios}
         cameraOrigin={cameraOrigin.current} initialView={current.id === model.initialGroup ? data.layout?.view : undefined}
-        changeSheetTrigger={changeSheetTrigger} />
+        changeSheetTrigger={changeSheetTrigger} onOpenCanvasSettings={() => globalSettingsRef.current?.openCategory?.('appearance')} />
       {!drawerLayout && hasInspector && !inspectorPinned && (
         <MotionPanel id="canvas-inspector" panelRef={inspectorRef} className="desktop-panel desktop-panel--floating" preset={MOTION_PRESETS.panelFloating} visible={inspectorVisible && !floatingHidden}>
           <LayoutPanel padding={0} isScrollable={false} role="complementary" label="检查器" className="desktop-panel-surface workspace-inspector">

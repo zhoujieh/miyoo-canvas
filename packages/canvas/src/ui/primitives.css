@@ -366,27 +366,51 @@ button.ui-section-header {
   background: var(--colors-primary);
   color: var(--colors-on-primary);
 }
-/* 右侧工具栏 Dock 邻近放大：槽位宽高与内容缩放由 motion 驱动，向右对齐并向左侧放大，胶囊背景随槽位一并伸缩；选中态保留背景与图标过渡动效。 */
+/* 画布工具栏（右侧竖排 / 底部横排）统一 5 态矩阵与 Dock 邻近放大；零 !important，特异性胜过上游 workbench.css (0,3,0)。 */
 .canvas-controls .ui-tool-capsule {
   justify-items: end;
   min-inline-size: var(--workspace-toolbar-width);
   inline-size: max-content;
   overflow: visible;
 }
-@media (hover: hover) {
-  /* 右侧工具栏 hover 保持胶囊与按钮背景色不变，仅保留柔光毛玻璃与阴影。 */
-  .workspace .canvas-controls .ui-tool-capsule:hover {
-    -webkit-backdrop-filter: var(--liquid-glass-filter);
-    backdrop-filter: var(--liquid-glass-filter);
-    box-shadow: var(--liquid-glass-shadow);
-  }
-  .workspace .canvas-controls .ui-tool-button:not([aria-pressed="true"]):hover {
-    background-color: transparent;
-  }
-}
 .canvas-controls .ui-tool-capsule > [role="group"] {
   justify-items: end;
   overflow: visible;
+}
+.canvas-controls[data-toolbar-position="bottom"] .ui-tool-capsule {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-end;
+  gap: var(--spacing-sm);
+  min-inline-size: 0;
+  min-block-size: var(--workspace-toolbar-width);
+  inline-size: max-content;
+  block-size: max-content;
+  overflow: visible;
+}
+.canvas-controls[data-toolbar-position="bottom"] .ui-tool-capsule > [role="group"] {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-end;
+  justify-items: center;
+  gap: 0;
+  overflow: visible;
+}
+.canvas-controls[data-toolbar-position="bottom"] .ui-tool-capsule > [role="group"] + [role="group"] {
+  position: relative;
+  padding-inline-start: var(--spacing-sm);
+  margin-inline-start: 0;
+  border-inline-start: 0;
+}
+.canvas-controls[data-toolbar-position="bottom"] .ui-tool-capsule > [role="group"] + [role="group"]::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-end: calc((var(--tool-button-size) - 16px) / 2);
+  inline-size: var(--divider-short-width);
+  block-size: 16px;
+  background-color: var(--edge-weak);
+  pointer-events: none;
 }
 .canvas-controls .canvas-dock-slot {
   display: grid;
@@ -395,12 +419,9 @@ button.ui-section-header {
   flex: none;
   overflow: visible;
 }
-@media (hover: hover) {
-  .canvas-controls .ui-tool-capsule:has(.canvas-dock-slot:hover) .canvas-dock-slot:not(:hover) .ui-tool-button > :is(svg, .ui-morph-glyph),
-  .canvas-controls .ui-tool-capsule:has(.canvas-dock-slot:hover) .canvas-dock-slot:not(:hover) .agent-toolbar-trigger-icon,
-  .canvas-controls .ui-tool-capsule:has(.canvas-dock-slot:hover) .canvas-dock-slot:not(:hover) .change-sheet-trigger-content > :not(.change-sheet-trigger-count) {
-    opacity: .48;
-  }
+.canvas-controls[data-toolbar-position="bottom"] .canvas-dock-slot {
+  justify-items: center;
+  align-items: end;
 }
 .canvas-controls .canvas-dock-slot[data-fluid-block] {
   height: auto;
@@ -410,6 +431,71 @@ button.ui-section-header {
   place-items: center;
   transform-origin: right center;
   overflow: visible;
+}
+.canvas-controls[data-toolbar-position="bottom"] .canvas-dock-item {
+  transform-origin: bottom center;
+}
+/* 1) 默认态（Default） */
+.canvas-controls .ui-tool-button,
+.workspace .canvas-controls :is(.ui-tool-button, .agent-toolbar-trigger[data-layout="toolbar"], .change-sheet-trigger[data-layout="toolbar"]) {
+  background-color: transparent;
+  color: var(--colors-text);
+  border-radius: var(--rounded-full);
+}
+@media (hover: hover) {
+  /* 胶囊外框 hover 保持背景色不变，仅呈现柔光毛玻璃与阴影。 */
+  .workspace .canvas-controls .ui-tool-capsule:hover {
+    -webkit-backdrop-filter: var(--liquid-glass-filter);
+    backdrop-filter: var(--liquid-glass-filter);
+    box-shadow: var(--liquid-glass-shadow);
+  }
+  /* 2) 未选中/未展开悬停态（Hover） */
+  .workspace .canvas-controls :is(.ui-tool-button, .agent-toolbar-trigger[data-layout="toolbar"], .change-sheet-trigger[data-layout="toolbar"]):not([aria-pressed="true"]):not([aria-expanded="true"]):not(:disabled):not([aria-disabled="true"]):hover,
+  .workspace .canvas-controls :is(.agent-toolbar-trigger[data-layout="toolbar"], .change-sheet-trigger[data-layout="toolbar"])[data-hovered]:not([aria-expanded="true"]):not(:disabled):not([aria-disabled="true"]) {
+    background-color: var(--fill-hover);
+    color: var(--colors-text);
+  }
+  /* 邻近 hover 弱化：仅弱化未选中、未展开且非禁用图标，且关闭 Dock 放大时不弱化。 */
+  .canvas-controls:not([data-dock-magnify="off"]) .ui-tool-capsule:has(.canvas-dock-slot:hover) .canvas-dock-slot:not(:hover) .ui-tool-button:not([aria-pressed="true"]):not([aria-expanded="true"]):not(:disabled):not([aria-disabled="true"]) > :is(svg, .ui-morph-glyph),
+  .canvas-controls:not([data-dock-magnify="off"]) .ui-tool-capsule:has(.canvas-dock-slot:hover) .canvas-dock-slot:not(:hover) .agent-toolbar-trigger[data-layout="toolbar"]:not([aria-expanded="true"]):not(:disabled):not([aria-disabled="true"]) .agent-toolbar-trigger-icon,
+  .canvas-controls:not([data-dock-magnify="off"]) .ui-tool-capsule:has(.canvas-dock-slot:hover) .canvas-dock-slot:not(:hover) .change-sheet-trigger[data-layout="toolbar"]:not([aria-expanded="true"]):not(:disabled):not([aria-disabled="true"]) .change-sheet-trigger-content > :not(.change-sheet-trigger-count) {
+    opacity: .48;
+  }
+}
+/* 3) 按压态（Active） */
+.workspace .canvas-controls :is(.ui-tool-button, .agent-toolbar-trigger[data-layout="toolbar"], .change-sheet-trigger[data-layout="toolbar"]):not(:disabled):not([aria-disabled="true"]):active {
+  transform: scale(0.95);
+}
+/* 4a) 选中态（[aria-pressed="true"]）及选中态 hover/active（保持实心主色不透明） */
+.canvas-controls .ui-tool-button[aria-pressed="true"],
+.workspace .canvas-controls .ui-tool-button[aria-pressed="true"] {
+  background-color: var(--colors-primary);
+  color: var(--colors-on-primary);
+}
+.canvas-controls .ui-tool-button[aria-pressed="true"]:hover:not(:disabled):not([aria-disabled="true"]),
+.workspace .canvas-controls .ui-tool-button[aria-pressed="true"]:hover:not(:disabled):not([aria-disabled="true"]) {
+  background-color: color-mix(in srgb, var(--colors-primary) 90%, var(--colors-on-primary));
+  color: var(--colors-on-primary);
+}
+.canvas-controls .ui-tool-button[aria-pressed="true"]:active:not(:disabled):not([aria-disabled="true"]),
+.workspace .canvas-controls .ui-tool-button[aria-pressed="true"]:active:not(:disabled):not([aria-disabled="true"]) {
+  background-color: color-mix(in srgb, var(--colors-primary) 82%, var(--colors-on-primary));
+  color: var(--colors-on-primary);
+  transform: scale(0.95);
+}
+/* 4b) 面板触发器展开态（[aria-expanded="true"]）及展开态 hover（不退回透明） */
+.workspace .canvas-controls :is(.agent-toolbar-trigger[data-layout="toolbar"], .change-sheet-trigger[data-layout="toolbar"])[aria-expanded="true"],
+.workspace .canvas-controls :is(.agent-toolbar-trigger[data-layout="toolbar"], .change-sheet-trigger[data-layout="toolbar"])[aria-expanded="true"]:is(:hover, [data-hovered]):not(:disabled):not([aria-disabled="true"]) {
+  background-color: var(--fill-selected);
+  color: var(--colors-text);
+}
+/* 5) 禁用态（统一 :disabled 与 [aria-disabled="true"]） */
+.workspace .canvas-controls :is(.ui-tool-button, .agent-toolbar-trigger[data-layout="toolbar"], .change-sheet-trigger[data-layout="toolbar"]):is(:disabled, [aria-disabled="true"]),
+.workspace .canvas-controls :is(.ui-tool-button, .agent-toolbar-trigger[data-layout="toolbar"], .change-sheet-trigger[data-layout="toolbar"]):is(:disabled, [aria-disabled="true"]):is(:hover, :active, [data-hovered]) {
+  opacity: 0.4;
+  cursor: not-allowed;
+  background-color: transparent;
+  transform: none;
 }
 .canvas-controls .agent-toolbar-trigger[data-layout="toolbar"] {
   box-sizing: border-box;
@@ -432,6 +518,11 @@ button.ui-section-header {
   animation: canvas-tool-icon-select var(--motion-base) var(--ease-out);
 }
 @media (prefers-reduced-motion: reduce) {
+  .workspace .canvas-controls :is(.ui-tool-button, .agent-toolbar-trigger[data-layout="toolbar"], .change-sheet-trigger[data-layout="toolbar"]):not(:disabled):not([aria-disabled="true"]):active,
+  .canvas-controls .ui-tool-button[aria-pressed="true"]:active:not(:disabled):not([aria-disabled="true"]),
+  .workspace .canvas-controls .ui-tool-button[aria-pressed="true"]:active:not(:disabled):not([aria-disabled="true"]) {
+    transform: none;
+  }
   .canvas-controls .ui-tool-button[aria-pressed="true"],
   .canvas-controls .agent-toolbar-trigger[data-layout="toolbar"][aria-expanded="true"],
   .canvas-controls .change-sheet-trigger[data-layout="toolbar"][aria-expanded="true"],

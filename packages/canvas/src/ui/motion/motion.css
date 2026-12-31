@@ -1046,7 +1046,8 @@ dialog:is(.ui-dialog, .ui-drawer):not([open])::backdrop {
 .canvas-controls .change-sheet-trigger[data-layout="toolbar"] {
   transition: background-color var(--motion-fast-duration) var(--ease-out),
     color var(--motion-fast-duration) var(--ease-out),
-    box-shadow var(--motion-fast-duration) var(--ease-out);
+    box-shadow var(--motion-fast-duration) var(--ease-out),
+    transform var(--motion-fast-duration) var(--ease-out);
 }
 @keyframes canvas-tool-select {
   0% { transform: scale(.86); }
