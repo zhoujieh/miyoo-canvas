@@ -2,7 +2,7 @@ import { build } from 'esbuild';
 import { readdir, readFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
-import { layeringImportViolations } from './layering-boundary.mjs';
+import { apiPathRatchetViolations, layeringImportViolations } from './layering-boundary.mjs';
 
 const sourceRoot = fileURLToPath(new URL('../src/', import.meta.url));
 const packageImport = pkg => new RegExp(`^(?:${pkg})(?:/|$)`);
@@ -668,6 +668,7 @@ export async function uiBoundaryViolations(root = sourceRoot) {
         }
       }
       errors.push(...layeringImportViolations(relative, paths));
+      errors.push(...apiPathRatchetViolations(source, relative));
       errors.push(...astryxJsOverrideViolations(source, relative));
     }
     if (relative.endsWith('.css')) {

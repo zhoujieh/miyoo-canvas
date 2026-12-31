@@ -1,14 +1,13 @@
 // @ts-check
 import { useSyncExternalStore } from 'react';
-import { isPageTokenError, projectUrl, refreshPageToken, withPageTokenHeaders } from '../canvas/project-path.mjs';
+import { isPageTokenError, projectUrl, refreshPageToken, withPageTokenHeaders } from '../lib/project-path.mjs';
+import { AGENTS_API, buildAskUserAnswerPath, buildThreadsPath } from './agents-api.mjs';
 import { prepareSlashCandidates } from './slash-command-model.mjs';
 
 const EMPTY_TURNS = /** @type {readonly any[]} */ (Object.freeze([]));
 const EMPTY_LIST = /** @type {readonly any[]} */ (Object.freeze([]));
 const EMPTY_SLASH_CANDIDATES = prepareSlashCandidates();
-const TERMINAL_TURN_STATUSES = new Set([
-  'replied', 'done', 'failed', 'error', 'returned', 'rejected', 'delivery_failed', 'cancelled', 'timeout',
-]);
+const TERMINAL_TURN_STATUSES = new Set(['replied', 'done', 'failed', 'error', 'returned', 'rejected', 'delivery_failed', 'cancelled', 'timeout']);
 const NOISE_MESSAGE_KINDS = new Set(['tool', 'tool_call', 'tool_use', 'tool_result', 'system', 'thinking', 'reasoning', 'status']);
 /** @param {any[]} prevMessages @param {any[]} deltaMessages @param {string} fullText @param {string} updatedAt */
 function mergeTurnStreamMessages(prevMessages, deltaMessages, fullText, updatedAt) {
@@ -272,7 +271,7 @@ export function createCompanionStreamStore(/** @type {any} */ {
     });
     try {
       const query = buildSceneThreadsQuery({ agentId: normalizedAgentId, sessionId: normalizedSessionId, sceneGroupId: normalizedGroupId, anchorId, itemId, turnId, limit });
-      const response = await doFetch(urlBuilder(`/api/threads${query ? `?${query}` : ''}`), {
+      const response = await doFetch(urlBuilder(buildThreadsPath(query)), {
         method: 'GET',
         headers: headerBuilder({}),
       });
@@ -408,7 +407,7 @@ export function createCompanionStreamStore(/** @type {any} */ {
       )),
     });
     try {
-      const response = await doFetch(urlBuilder(`/api/ask-user/${encodeURIComponent(askId)}/answer`), {
+      const response = await doFetch(urlBuilder(buildAskUserAnswerPath(askId)), {
         method: 'POST',
         headers: headerBuilder({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ selectedIds, customText, cancelled }),
@@ -464,7 +463,7 @@ export function createCompanionStreamStore(/** @type {any} */ {
 
     capabilitiesPromise = (async () => {
       try {
-        const response = await doFetch(urlBuilder('/api/agent-capabilities'), {
+        const response = await doFetch(urlBuilder(AGENTS_API.agentCapabilities), {
           method: 'GET',
           headers: headerBuilder({}),
         });

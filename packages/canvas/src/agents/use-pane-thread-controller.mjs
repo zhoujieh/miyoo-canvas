@@ -1,6 +1,7 @@
 // @ts-check
 import { useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
 import { requestJsonResponse } from '../lib/request-json.mjs';
+import { AGENTS_API } from './agents-api.mjs';
 import { isSameLaunchConfig } from './agent-launch-model.mjs';
 import {
   buildPendingLaunchDisplayAgent,
@@ -342,7 +343,7 @@ export function usePaneThreadController({
       const { targetAgentId, targetBotId } = resolvePaneThreadSubmitTarget({
         launchedAgentId: launched.agentId ?? null, options, activeSelectedBot, effectiveTargetAgent,
       });
-      const { ok, payload } = await requestJsonResponse('/api/threads', {
+      const { ok, payload } = await requestJsonResponse(AGENTS_API.threads, {
         method: 'POST',
         withPageToken: true,
         body: {

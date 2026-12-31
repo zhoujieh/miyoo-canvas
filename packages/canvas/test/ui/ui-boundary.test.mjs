@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { apiPathBaseline } from '../../audit/layering-boundary.mjs';
 import {
   astryxSelectorBaseline,
   darkThemePatchBaseline,
@@ -409,5 +410,26 @@ test('L6 拦截 lib/ 外部目录引用与 ui/ 反向引用业务域，放行 ui
     'ui/bad-css.css 禁止 ui/ 反向引用业务域：../review/review-inline.css',
     'ui/bad-review.jsx 禁止 ui/ 反向引用业务域：../review/voice-companion-model.mjs',
     'ui/bad-workspace.jsx 禁止 ui/ 反向引用业务域：../workspace/project-list-model.mjs',
+  ]);
+});
+
+test('L7 拦截 *-api.mjs / *-api-client.mjs 之外新增或超基线的 /api/ 字面量，放行领域 API 模块与注释', async () => {
+  const okErrors = await withTempSrc({
+    'review/demo-api.mjs': "export const URL = '/api/review/demo';\n",
+    'figma/demo-api-client.mjs': "export const URL = `/api/figma/${'1'}`;\n",
+    'review/comment-only.mjs': "// '/api/should-ignore'\nexport const ok = true;\n",
+  }, uiBoundaryViolations);
+  assert.deepEqual(okErrors, []);
+
+  const cap = apiPathBaseline['canvas/canvas-data.jsx'];
+  assert.ok(Number.isInteger(cap) && cap > 0, '基线应记录存量文件上限');
+  const overLines = Array.from({ length: cap + 1 }, (_, i) => `export const u${i} = '/api/test/${i}';`).join('\n');
+  const badErrors = await withTempSrc({
+    'review/new-bad.mjs': "export const url = '/api/review/leak';\nexport const tpl = `/api/review/${1}`;\n",
+    'canvas/canvas-data.jsx': overLines + '\n',
+  }, uiBoundaryViolations);
+  assert.deepEqual(badErrors, [
+    `canvas/canvas-data.jsx 散落 '/api/' 路径字面量超出存量棘轮上限（当前 ${cap + 1} 处，上限 ${cap} 处）`,
+    "review/new-bad.mjs 禁止在 *-api.mjs / *-api-client.mjs 之外新增 '/api/' 路径字面量（发现 2 处，请收口至所属领域 *-api.mjs）",
   ]);
 });

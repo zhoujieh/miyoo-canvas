@@ -4,7 +4,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Tooltip } from '../ui/workspace-controls';
 import { AgentBrandGlyph } from '../ui/icons';
 import { SlidingHighlightList } from '../ui/sliding-highlight';
-import { projectUrl } from '../canvas/project-path.mjs';
+import { projectUrl } from '../lib/project-path.mjs';
+import { AGENTS_API } from './agents-api.mjs';
 import { parseBotAgentId, resolveBotAvatarUrl } from './agent-launch-model.mjs';
 import { agentAction } from './agent-presence';
 import { agentDisplayColor } from './agent-palette.mjs';
@@ -273,7 +274,7 @@ export function triggerAgentTitlesRefresh(minIntervalMs = AGENT_REFRESH_THROTTLE
   const now = Date.now();
   if (now - lastAgentRefreshAt < minIntervalMs) return;
   lastAgentRefreshAt = now;
-  void fetch(projectUrl('/api/agents/refresh'), { method: 'POST' }).catch((/** @type {unknown} */ err) => {
+  void fetch(projectUrl(AGENTS_API.refresh), { method: 'POST' }).catch((/** @type {unknown} */ err) => {
     console.debug?.('[agent-status-pill] 刷新会话标题失败', err);
   });
 }

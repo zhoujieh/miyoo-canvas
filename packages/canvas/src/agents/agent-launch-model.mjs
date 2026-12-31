@@ -2,6 +2,7 @@
 import { projectUrl } from '../lib/project-path.mjs';
 import { resolveNextListIndex, scrollListActiveItemIntoView, shouldJumpHighlightPill } from '../ui/list-navigation.mjs';
 import { resolveAgentBrand } from './agent-target.mjs';
+import { buildBotAvatarPath, isApiRelativePath } from './agents-api.mjs';
 
 export const AGENT_LAUNCH_PREF_KEY = 'miyoo:agent-launch-pref:v1';
 export const BOT_PICKER_PREF_KEY = 'miyoo:bot-picker-pref:v1';
@@ -40,13 +41,13 @@ export function parseBotAgentId(/** @type {any} */ agentId) {
 export function deriveBotAvatarApiPath(/** @type {any} */ agent) {
   const parsed = parseBotAgentId(agent?.agentId);
   if (parsed) {
-    return `/api/agents/bots/avatar?host=${encodeURIComponent(parsed.host)}&id=${encodeURIComponent(parsed.id)}`;
+    return buildBotAvatarPath(parsed.host, parsed.id);
   }
   if ((agent?.kind === 'bot' || agent?.connectionMode === 'bot') && typeof agent?.botId === 'string' && agent.botId.trim()) {
     const host = typeof agent?.host === 'string' && agent.host.trim()
       ? agent.host.trim().toLowerCase()
       : (typeof agent?.agentType === 'string' && agent.agentType.trim() ? agent.agentType.trim().toLowerCase() : 'orca');
-    return `/api/agents/bots/avatar?host=${encodeURIComponent(host)}&id=${encodeURIComponent(agent.botId.trim())}`;
+    return buildBotAvatarPath(host, agent.botId.trim());
   }
   return null;
 }
@@ -70,7 +71,7 @@ export function sanitizeBotAvatarUrl(/** @type {any} */ rawUrl, /** @type {any} 
   if (typeof rawUrl !== 'string') return null;
   const trimmed = rawUrl.trim();
   if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return null;
-  if (trimmed.startsWith('/api/')) return projectUrl(trimmed, pathname);
+  if (isApiRelativePath(trimmed)) return projectUrl(trimmed, pathname);
   if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed;
   if (SAFE_DATA_IMAGE_RE.test(trimmed)) return trimmed;
   try {

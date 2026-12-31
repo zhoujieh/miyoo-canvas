@@ -3,7 +3,8 @@ import React, { useCallback, useMemo, useState } from 'react';
 import { Button, IconButton, Text, Tooltip } from '../ui/workspace-controls';
 import { Glyph } from '../ui/icons';
 import { SlidingHighlightList } from '../ui/sliding-highlight';
-import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
+import { projectUrl, withPageTokenHeaders } from '../lib/project-path.mjs';
+import { AGENTS_API } from './agents-api.mjs';
 
 const UNGROUPED_LABEL = '项目默认';
 
@@ -30,7 +31,7 @@ export function useAgentSessionActions(/** @type {any} */ { onNotify = null } = 
     setLoadingCandidates(true);
     setCandidatesError('');
     try {
-      const response = await fetch(projectUrl('/api/agents/orca-candidates'));
+      const response = await fetch(projectUrl(AGENTS_API.orcaCandidates));
       const data = await response.json().catch((/** @type {unknown} */ err) => { console.debug?.('[agent-session] 解析 JSON 失败', err); return {}; });
       if (!response.ok || data.ok === false) {
         setCandidates([]);
@@ -53,7 +54,7 @@ export function useAgentSessionActions(/** @type {any} */ { onNotify = null } = 
     if (!agentIds.length) return false;
     setBusy(true);
     try {
-      const response = await fetch(projectUrl('/api/agents/sessions/link'), {
+      const response = await fetch(projectUrl(AGENTS_API.sessionsLink), {
         method: 'POST',
         headers: withPageTokenHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ agentIds, groupId }),
@@ -76,7 +77,7 @@ export function useAgentSessionActions(/** @type {any} */ { onNotify = null } = 
   const bindGroup = useCallback(async (/** @type {any} */ { agentId = null, groupId = null } = {}) => {
     setBusy(true);
     try {
-      const response = await fetch(projectUrl('/api/agents/sessions/bind'), {
+      const response = await fetch(projectUrl(AGENTS_API.sessionsBind), {
         method: 'POST',
         headers: withPageTokenHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ agentId, groupId }),
@@ -100,7 +101,7 @@ export function useAgentSessionActions(/** @type {any} */ { onNotify = null } = 
     if (!agentId) return false;
     setBusy(true);
     try {
-      const response = await fetch(projectUrl('/api/agents/sessions/unlink'), {
+      const response = await fetch(projectUrl(AGENTS_API.sessionsUnlink), {
         method: 'POST',
         headers: withPageTokenHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ agentId }),

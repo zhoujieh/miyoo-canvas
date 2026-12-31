@@ -1,6 +1,7 @@
 // @ts-check
 import { projectUrl, withPageTokenHeaders } from '../lib/project-path.mjs';
 import { mergeConfirmedAndDraft, splitTextForInlineRender } from '../lib/voice-inline-text.mjs';
+import { VOICE_API } from './voice-api.mjs';
 import { normalizeVoiceApiConfig, preferencesStore } from '../workspace/preferences.mjs';
 import {
   VOICE_PAUSE_POLISH_MS,
@@ -206,11 +207,11 @@ export function createVoiceRuntimeCoordinator(/** @type {any} */ {
   }
 
   async function checkAndPrepareStream(/** @type {any} */ opts) {
-    return checkStatus('stream', '/api/voice/stream/status', '/api/voice/stream/prepare', opts);
+    return checkStatus('stream', VOICE_API.streamStatus, VOICE_API.streamPrepare, opts);
   }
 
   async function checkAndPreparePolish(/** @type {any} */ opts) {
-    return checkStatus('polish', '/api/voice/polish/status', '/api/voice/polish/prepare', opts);
+    return checkStatus('polish', VOICE_API.polishStatus, VOICE_API.polishPrepare, opts);
   }
 
   async function requestPolish(/** @type {any} */ { mode = 'pause', text = '', hotwords = [], lockedSegments = [], voiceAutoStructure = true, signal } = {}) {
@@ -224,7 +225,7 @@ export function createVoiceRuntimeCoordinator(/** @type {any} */ {
       if (cfg.apiKey) extraHeaders['X-Miyoo-Voice-Api-Key'] = cfg.apiKey;
       if (cfg.model) extraHeaders['X-Miyoo-Voice-Model'] = cfg.model;
       const resolvedMode = mode === 'submit' || mode === 'stop' ? mode : 'pause';
-      const payload = await requestJson('/api/voice/polish', {
+      const payload = await requestJson(VOICE_API.polish, {
         method: 'POST',
         extraHeaders,
         body: {
@@ -239,7 +240,7 @@ export function createVoiceRuntimeCoordinator(/** @type {any} */ {
       if (payload && typeof payload === 'object') {
         const runtimeState = typeof payload.runtimeState === 'string' ? payload.runtimeState : 'unknown';
         if (shouldTriggerRuntimePrepare({ state: runtimeState, offlineReady: runtimeState === 'ready' })) {
-          triggerPrepareSilently('polish', '/api/voice/polish/prepare');
+          triggerPrepareSilently('polish', VOICE_API.polishPrepare);
         }
         const polished = typeof payload.text === 'string' && payload.text.trim()
           ? payload.text.trim()
