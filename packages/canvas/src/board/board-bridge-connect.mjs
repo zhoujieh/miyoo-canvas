@@ -3,7 +3,7 @@ import { BRIDGE_CHANNEL, BRIDGE_COMMANDS, BRIDGE_HOST_TYPES, BRIDGE_INSPECTION_E
 import { disposeQuietly } from '@miyoo/schema/errors';
 import { isSnapshotDirtyReason } from '@miyoo/schema/snapshot-css';
 import { safeRandomUUID } from '@miyoo/schema/uuid';
-import { projectUrl } from '../canvas/project-path.mjs';
+import { projectUrl } from '../lib/project-path.mjs';
 import { createContainerHandshakeGuard, createIframeReloader } from './container-handshake.mjs';
 import { markPointerModality } from '../workspace/preferences.mjs';
 import { createFrameAnchorController } from '../canvas/canvas-anchor-store.mjs';

@@ -34,7 +34,7 @@ import { ChangeSheetToolbarButton as RawChangeSheetToolbarButton } from './inspe
 import { useChangeSheet } from './inspector/use-change-sheet';
 import { useStyleDrafts } from './inspector/style-drafts';
 import { MOTION_PRESETS, MotionPanel as RawMotionPanel } from './ui/motion';
-import { projectSlugFromLocation } from './canvas/project-path.mjs';
+import { projectSlugFromLocation } from './lib/project-path.mjs';
 import { resolveRestoreSceneTarget, resolveSceneEntryById } from './workspace/scene-navigation-model.mjs';
 import { EmptyScenesGuide } from './workspace/empty-scenes-guide';
 import { WorkspaceChangeSheetContent, createWorkspaceNoteHandlers, locateWorkspaceChangeItem } from './workspace/workspace-change-sheet';

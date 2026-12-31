@@ -12,7 +12,7 @@ import { ReviewAuthorEditor as RawReviewAuthorEditor, ReviewAvatar as RawReviewA
 import { normalizeAuthorName } from '../review/review-author.mjs';
 import { ShortcutRowList as RawShortcutRowList, composingEvent, detectMacPlatform, resolvePlatformShortcutGroups } from '../review/review-tools';
 import { INITIAL_BROWSER_STT_STATUS, browserSttStore, describeBrowserSttStatus } from '../review/voice-browser-stt.mjs';
-import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
+import { projectUrl, withPageTokenHeaders } from '../lib/project-path.mjs';
 import { getCanvasBgPresetsForMode, resolveCanvasBgForMode } from './canvas-background.mjs';
 import { filterShortcutGroups } from './capabilities.mjs';
 import { preferencesStore } from './preferences.mjs';

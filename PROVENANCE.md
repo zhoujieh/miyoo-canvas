@@ -291,7 +291,6 @@
 - `packages/canvas/src/ui/companion-entry.css`
 - `packages/canvas/src/ui/slash-command-menu.css`
 - `packages/canvas/src/ui/companion-session-card.css`
-- `packages/canvas/src/canvas/project-path.mjs`
 - `packages/canvas/src/workspace/project-list.jsx`
 - `packages/canvas/src/workspace/project-list-model.mjs`
 - `packages/canvas/src/workspace/project-kanban-parts.jsx`
@@ -344,7 +343,6 @@
 - `packages/canvas/src/canvas/section-model.mjs`
 - `packages/canvas/src/canvas/section-node.jsx`
 - `packages/canvas/src/canvas/section-scope-freeze.mjs`
-- `packages/canvas/src/canvas/shared-utils.mjs`
 - `packages/canvas/src/canvas/top-level-selection.mjs`
 - `packages/canvas/src/canvas/use-board-resize.jsx`
 - `packages/canvas/src/canvas/use-free-elements.jsx`
@@ -588,7 +586,7 @@
 - `packages/canvas/src/lib/shared-utils.mjs`
 - `packages/canvas/src/lib/voice-inline-text.mjs`
 - `packages/canvas/src/ui/board-cover-layout.mjs`
-- `packages/canvas/src/ui/list-navigation.mjs`
+- `packages/canvas/src/lib/list-navigation.mjs`
 - `packages/canvas/src/canvas/canvas-bags.mjs`
 - `packages/canvas/src/inspector/changes-api.mjs`
 - `packages/canvas/src/agents/agents-api.mjs`

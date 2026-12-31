@@ -15,7 +15,7 @@ import {
   renderMarkdownReact,
   resolveClipboardText,
 } from './free-text-markdown.mjs';
-import { projectUrl } from './project-path.mjs';
+import { projectUrl } from '../lib/project-path.mjs';
 import { ResizeHandles } from './resize-handles';
 
 function isComposingKey(/** @type {any} */ event) {

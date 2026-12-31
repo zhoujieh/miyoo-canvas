@@ -1,6 +1,6 @@
 // @ts-check
 import { projectUrl } from '../lib/project-path.mjs';
-import { resolveNextListIndex, scrollListActiveItemIntoView, shouldJumpHighlightPill } from '../ui/list-navigation.mjs';
+import { resolveNextListIndex, scrollListActiveItemIntoView, shouldJumpHighlightPill } from '../lib/list-navigation.mjs';
 import { resolveAgentBrand } from './agent-target.mjs';
 import { buildBotAvatarPath, isApiRelativePath } from './agents-api.mjs';
 

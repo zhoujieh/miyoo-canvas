@@ -2,7 +2,7 @@
 import { createSceneModel, nodeRectOf } from '@miyoo/schema/layout';
 import { commitLayoutOrRollback, runExtraCanvasSteps, withDeferredDualWrite } from '../canvas/dual-write.mjs';
 import { freezeUnplacedScopeNodes } from '../canvas/section-scope-freeze.mjs';
-import { sameJson as same } from '../canvas/shared-utils.mjs';
+import { sameJson as same } from '../lib/shared-utils.mjs';
 
 /** @param {any[]} groups @param {string[]} rootIds */
 function collectCascadeGroupIds(groups = [], rootIds) {

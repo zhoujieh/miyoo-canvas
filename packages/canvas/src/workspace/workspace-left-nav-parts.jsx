@@ -9,7 +9,7 @@ import { Glyph as RawGlyph } from '../ui/icons';
 import { OverlayPortal as RawOverlayPortal, PanelShell as RawPanelShell } from '../ui/workspace-ui';
 import { Presence as RawPresence } from '../ui/motion';
 import { useEscapeDismiss } from '../ui/use-overlay-dismiss';
-import { projectUrl } from '../canvas/project-path.mjs';
+import { projectUrl } from '../lib/project-path.mjs';
 import { formatProjectDisplayTitle, resolveProjectTitleParts } from './project-list-model.mjs';
 
 const SideNavItem = /** @type {import('react').ComponentType<any>} */ (RawSideNavItem);
