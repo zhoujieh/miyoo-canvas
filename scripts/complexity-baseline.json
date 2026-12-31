@@ -165,8 +165,8 @@
       "maxFnLines": 256
     },
     "packages/canvas/src/canvas/canvas-data.jsx": {
-      "lines": 617,
-      "maxFnLines": 318,
+      "lines": 613,
+      "maxFnLines": 314,
       "maxParams": 5,
       "refHooks": 15,
       "stateHooks": 13
@@ -297,8 +297,8 @@
     },
     "packages/canvas/src/inspector/style-drafts.jsx": {
       "effectHooks": 9,
-      "lines": 636,
-      "maxFnLines": 610,
+      "lines": 628,
+      "maxFnLines": 600,
       "maxParams": 5,
       "refHooks": 16,
       "stateHooks": 8
@@ -393,7 +393,7 @@
     },
     "packages/canvas/src/ui/motion/index.jsx": {
       "effectHooks": 13,
-      "lines": 749,
+      "lines": 745,
       "maxFnLines": 200,
       "maxParams": 6,
       "refHooks": 13
@@ -410,7 +410,7 @@
     },
     "packages/canvas/src/workspace.jsx": {
       "imports": 54,
-      "maxFnLines": 385
+      "maxFnLines": 382
     },
     "packages/canvas/src/workspace/branched-menu-geometry.mjs": {
       "maxParams": 5
@@ -449,7 +449,7 @@
       "maxFnLines": 146
     },
     "packages/canvas/src/workspace/use-panel-toggles.jsx": {
-      "maxFnLines": 201,
+      "maxFnLines": 200,
       "stateHooks": 12
     },
     "packages/canvas/src/workspace/use-selection-mode.jsx": {
@@ -462,16 +462,16 @@
       "effectHooks": 5
     },
     "packages/canvas/src/workspace/use-workspace-layout.jsx": {
-      "maxFnLines": 173
+      "maxFnLines": 171
     },
     "packages/canvas/src/workspace/workspace-change-sheet.jsx": {
       "maxFnLines": 146
     },
     "packages/canvas/src/workspace/workspace-left-nav.jsx": {
-      "maxFnLines": 160
+      "maxFnLines": 159
     },
     "packages/canvas/src/workspace/workspace-right-pane.jsx": {
-      "maxFnLines": 216
+      "maxFnLines": 215
     },
     "packages/canvas/src/workspace/workspace-shell.jsx": {
       "maxFnLines": 201
@@ -480,7 +480,7 @@
       "maxFnLines": 194
     },
     "packages/mcp/src/project-routing.mjs": {
-      "maxFnLines": 144
+      "maxFnLines": 142
     },
     "packages/mcp/src/server.mjs": {
       "lines": 613,
@@ -626,7 +626,7 @@
       "maxFnLines": 216
     },
     "packages/server/src/cloud-config.mjs": {
-      "lines": 715,
+      "lines": 712,
       "maxFnLines": 171
     },
     "packages/server/src/connect-proxy.mjs": {
@@ -668,7 +668,7 @@
       "maxFnLines": 340
     },
     "packages/server/src/mcp-fastpath.mjs": {
-      "lines": 675
+      "lines": 674
     },
     "packages/server/src/miniapp-runtime.mjs": {
       "lines": 639,
@@ -774,7 +774,7 @@
       "lines": 740
     },
     "packages/server/src/static-upstream.mjs": {
-      "lines": 738,
+      "lines": 735,
       "maxFnLines": 156,
       "maxParams": 6
     },
@@ -783,7 +783,7 @@
       "maxFnLines": 150
     },
     "packages/server/src/surface-doctor-plans.mjs": {
-      "lines": 609,
+      "lines": 606,
       "maxParams": 6
     },
     "packages/server/src/surface-doctor.mjs": {
@@ -798,7 +798,7 @@
       "lines": 635
     },
     "packages/server/src/voice-local-asr.mjs": {
-      "maxFnLines": 304
+      "maxFnLines": 299
     },
     "packages/server/src/voice-local-polish.mjs": {
       "lines": 730,
