@@ -1,74 +1,66 @@
 // @ts-check
 import React, { useCallback, useEffect, useState } from 'react';
-import { Badge, Button, Text, TextInput } from '../ui/controls';
-import { Glyph } from '../ui/icons';
+import { Button, StatusDot, Text, TextInput } from '../ui/controls';
 import { clearFigmaToken, getFigmaTokenStatus, saveFigmaToken } from './figma-api-client.mjs';
 import './figma.css';
 
 /**
- * Figma Token 连接状态头与操作区
+ * 已配置态：单行左右结构（左状态点 + 账号/脱敏掩码，右明确操作按钮）
  * @param {{
  *   status: any,
- *   loading: boolean,
- *   configured: boolean,
  *   editing: boolean,
  *   clearing: boolean,
  *   onStartEdit: () => void,
  *   onClear: () => void,
  * }} props
  */
-function FigmaTokenHeader({ status, loading, configured, editing, clearing, onStartEdit, onClear }) {
-  const sourceLabel = status?.source === 'env' ? '环境变量' : '本地配置';
+function FigmaTokenConnectedRow({ status, editing, clearing, onStartEdit, onClear }) {
+  const handle = status?.account?.handle || status?.handle || '';
+  const isEnv = status?.source === 'env';
+  const title = handle ? `已连接 · ${handle}` : '已连接 Figma';
+  const subParts = [status?.maskedHint, isEnv ? '环境变量' : ''].filter(Boolean);
   return (
-    <div className="figma-token-header">
+    <div className="figma-token-connected-row">
       <div className="figma-token-identity">
-        <span className={configured ? 'figma-token-icon-ok' : 'figma-token-icon-idle'} aria-hidden="true">
-          <Glyph name={configured ? 'CircleCheck' : 'KeyRound'} size={16} />
-        </span>
+        <StatusDot variant="success" label="已连接" />
         <div className="figma-token-meta">
-          <Text size="sm" weight="medium">
-            {loading
-              ? '正在检查 Figma 连接状态'
-              : (configured ? (status?.handle || '已连接 Figma') : '连接 Figma 账号')}
-          </Text>
-          {configured && status?.maskedHint && (
+          <Text size="sm" weight="medium">{title}</Text>
+          {subParts.length > 0 && (
             <span className="figma-token-masked" data-testid="figma-token-masked">
-              {status.maskedHint}
+              {subParts.join(' · ')}
             </span>
           )}
         </div>
       </div>
-      {configured && (
-        <div className="figma-token-actions">
-          <Badge variant="neutral" label={sourceLabel} />
-          {!editing && (
-            <Button
-              size="sm"
-              variant="ghost"
-              label="更换"
-              data-testid="figma-token-replace"
-              onClick={onStartEdit}
-            />
-          )}
-          {status?.source !== 'env' && (
-            <Button
-              size="sm"
-              variant="ghost"
-              label="清除"
-              isLoading={clearing}
-              data-testid="figma-token-clear"
-              onClick={onClear}
-            />
-          )}
-        </div>
-      )}
+      <div className="figma-token-actions">
+        {!editing && (
+          <Button
+            size="sm"
+            variant="secondary"
+            label="更换"
+            data-testid="figma-token-replace"
+            onClick={onStartEdit}
+          />
+        )}
+        {!isEnv && (
+          <Button
+            size="sm"
+            variant="ghost"
+            label="清除"
+            isLoading={clearing}
+            data-testid="figma-token-clear"
+            onClick={onClear}
+          />
+        )}
+      </div>
     </div>
   );
 }
 
 /**
- * Figma Token 输入与保存表单
+ * 未配置或更换态：原生设置行（左 Token 标签 + 右输入框与主按钮）+ 单行极简指引
  * @param {{
+ *   embedded: boolean,
  *   configured: boolean,
  *   tokenInput: string,
  *   saving: boolean,
@@ -77,19 +69,26 @@ function FigmaTokenHeader({ status, loading, configured, editing, clearing, onSt
  *   onCancel: () => void,
  * }} props
  */
-function FigmaTokenForm({ configured, tokenInput, saving, onInputChange, onSave, onCancel }) {
+function FigmaTokenForm({ embedded, configured, tokenInput, saving, onInputChange, onSave, onCancel }) {
   return (
-    <>
+    <div className="figma-token-form-wrap">
+      {!embedded && !configured && (
+        <div className="figma-token-dialog-head">
+          <StatusDot variant="neutral" label="未连接" />
+          <Text size="sm" weight="medium">先配置 Figma Personal Access Token</Text>
+        </div>
+      )}
       <div className="figma-token-form">
+        {embedded && <span className="figma-token-field-label">Token</span>}
         <div className="figma-token-input-wrap">
           <TextInput
-            size="sm"
+            size={embedded ? 'lg' : 'sm'}
             width="100%"
             type="password"
             label="Figma Personal Access Token"
             isLabelHidden
             autoComplete="off"
-            placeholder="粘贴 figd_ 开头的 Personal Access Token"
+            placeholder="粘贴 figd_ 开头的令牌"
             value={tokenInput}
             onChange={onInputChange}
             onKeyDown={(/** @type {KeyboardEvent} */ event) => {
@@ -104,7 +103,7 @@ function FigmaTokenForm({ configured, tokenInput, saving, onInputChange, onSave,
         <Button
           size="sm"
           variant="primary"
-          label="验证并保存"
+          label="保存"
           isLoading={saving}
           data-testid="figma-token-save"
           onClick={onSave}
@@ -114,20 +113,21 @@ function FigmaTokenForm({ configured, tokenInput, saving, onInputChange, onSave,
         )}
       </div>
       <p className="figma-token-hint">
-        打开 Figma → Settings → Security → Personal access tokens 生成令牌（仅需只读权限 file_content:read）
+        Figma → Settings → Security → Personal access tokens（仅需 file_content:read）
       </p>
-    </>
+    </div>
   );
 }
 
 /**
- * Figma Personal Access Token 连接与引导卡片（同时适配全局设置与导入弹窗内嵌态）
+ * Figma Personal Access Token 配置区（`embedded` 模式无外框直接融入设置组卡片，非 `embedded` 用于导入弹窗）
  * @param {{
  *   compact?: boolean,
+ *   embedded?: boolean,
  *   onConfigured?: ((status: any) => void) | null,
  * }} props
  */
-export function FigmaTokenCard({ compact = false, onConfigured = null }) {
+export function FigmaTokenCard({ compact = false, embedded = false, onConfigured = null }) {
   const [state, setState] = useState(/** @type {{
     status: any,
     loading: boolean,
@@ -193,31 +193,41 @@ export function FigmaTokenCard({ compact = false, onConfigured = null }) {
 
   const configured = Boolean(state.status?.configured);
   const showForm = !configured || state.editing;
+  const rootClass = embedded
+    ? 'figma-token-card figma-token-card--embedded'
+    : ['ui-card figma-token-card', compact && 'figma-token-card--compact'].filter(Boolean).join(' ');
 
   return (
     <div
-      className={['ui-card figma-token-card', compact && 'figma-token-card--compact'].filter(Boolean).join(' ')}
+      className={rootClass}
       data-testid="figma-token-card"
       data-configured={configured ? 'true' : 'false'}
     >
-      <FigmaTokenHeader
-        status={state.status}
-        loading={state.loading}
-        configured={configured}
-        editing={state.editing}
-        clearing={state.busy === 'clearing'}
-        onStartEdit={() => setState(prev => ({ ...prev, editing: true, error: '' }))}
-        onClear={() => { void handleClear(); }}
-      />
-      {!state.loading && showForm && (
-        <FigmaTokenForm
-          configured={configured}
-          tokenInput={state.tokenInput}
-          saving={state.busy === 'saving'}
-          onInputChange={(/** @type {string} */ value) => setState(prev => ({ ...prev, tokenInput: value, error: '' }))}
-          onSave={() => { void handleSave(); }}
-          onCancel={() => setState(prev => ({ ...prev, editing: false, tokenInput: '', error: '' }))}
-        />
+      {state.loading ? (
+        <span className="figma-token-hint">正在检查 Figma 连接状态</span>
+      ) : (
+        <>
+          {configured && (
+            <FigmaTokenConnectedRow
+              status={state.status}
+              editing={state.editing}
+              clearing={state.busy === 'clearing'}
+              onStartEdit={() => setState(prev => ({ ...prev, editing: true, error: '' }))}
+              onClear={() => { void handleClear(); }}
+            />
+          )}
+          {showForm && (
+            <FigmaTokenForm
+              embedded={embedded}
+              configured={configured}
+              tokenInput={state.tokenInput}
+              saving={state.busy === 'saving'}
+              onInputChange={(/** @type {string} */ value) => setState(prev => ({ ...prev, tokenInput: value, error: '' }))}
+              onSave={() => { void handleSave(); }}
+              onCancel={() => setState(prev => ({ ...prev, editing: false, tokenInput: '', error: '' }))}
+            />
+          )}
+        </>
       )}
       {state.error && (
         <p className="figma-dialog-error" role="alert" data-testid="figma-token-error">{state.error}</p>

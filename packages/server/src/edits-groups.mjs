@@ -1,8 +1,9 @@
 // @ts-check
 import { isValidSceneNavIcon } from '@miyoo/schema/layout';
 
-const GROUP_FIELDS = ['id', 'title', 'kind', 'radius', 'parent', 'nav', 'navIcon', 'category'];
-const GROUP_PATCH_FIELDS = ['title', 'kind', 'radius', 'parent', 'nav', 'navIcon', 'category'];
+const GROUP_FIELDS = ['id', 'title', 'kind', 'radius', 'fill', 'stroke', 'parent', 'nav', 'navIcon', 'category'];
+const GROUP_PATCH_FIELDS = ['title', 'kind', 'radius', 'fill', 'stroke', 'parent', 'nav', 'navIcon', 'category'];
+const GROUP_COLOR_RE = /^(?:#[0-9a-fA-F]{3,8}|rgba?\([0-9.,\s%]+\)|transparent)$/;
 const GROUP_KINDS = new Set(['flow', 'state', 'free', 'section']);
 const MAX_TITLE_LENGTH = 200;
 const MAX_CATEGORY_LENGTH = 64;
@@ -38,6 +39,13 @@ function validateGroupKind(/** @type {any} */ kind, /** @type {string} */ at, /*
 function validateGroupRadius(/** @type {any} */ radius, /** @type {string} */ at, /** @type {any} */ reject) {
   if (radius !== null && (typeof radius !== 'number' || !Number.isFinite(radius) || radius < MIN_GROUP_RADIUS || radius > MAX_GROUP_RADIUS)) {
     reject(422, 'STRUCTURE_INVALID', at, `分组圆角必须是 ${MIN_GROUP_RADIUS} 到 ${MAX_GROUP_RADIUS} 的数字`);
+  }
+}
+
+function validateGroupColor(/** @type {any} */ value, /** @type {string} */ at, /** @type {any} */ reject) {
+  if (value === null) return;
+  if (typeof value !== 'string' || value.length > 64 || !GROUP_COLOR_RE.test(value.trim())) {
+    reject(422, 'STRUCTURE_INVALID', at, '分组颜色格式无效，仅支持 #hex、rgb/rgba 或 transparent');
   }
 }
 
@@ -137,6 +145,12 @@ function applyAddGroup(data, body, helpers) {
   if (Object.hasOwn(body.group, 'radius') && body.group.radius !== undefined) {
     validateGroupRadius(body.group.radius, `${groupAt}/radius`, reject);
   }
+  if (Object.hasOwn(body.group, 'fill') && body.group.fill !== undefined) {
+    validateGroupColor(body.group.fill, `${groupAt}/fill`, reject);
+  }
+  if (Object.hasOwn(body.group, 'stroke') && body.group.stroke !== undefined) {
+    validateGroupColor(body.group.stroke, `${groupAt}/stroke`, reject);
+  }
   if (Object.hasOwn(body.group, 'nav') && body.group.nav !== undefined) {
     validateGroupNav(body.group.nav, `${groupAt}/nav`, reject);
   }
@@ -179,7 +193,7 @@ function applyAddGroup(data, body, helpers) {
   }
 
   const created = structuredClone(body.group);
-  for (const key of ['title', 'kind', 'radius', 'parent', 'nav', 'navIcon', 'category']) {
+  for (const key of ['title', 'kind', 'radius', 'fill', 'stroke', 'parent', 'nav', 'navIcon', 'category']) {
     if (created[key] === null) delete created[key];
   }
   data.groups ??= [];
@@ -208,6 +222,8 @@ function applyUpdateGroup(data, body, helpers) {
   if (Object.hasOwn(body.changes, 'title')) validateGroupTitle(body.changes.title, `${at}/title`, reject);
   if (Object.hasOwn(body.changes, 'kind')) validateGroupKind(body.changes.kind, `${at}/kind`, reject);
   if (Object.hasOwn(body.changes, 'radius')) validateGroupRadius(body.changes.radius, `${at}/radius`, reject);
+  if (Object.hasOwn(body.changes, 'fill')) validateGroupColor(body.changes.fill, `${at}/fill`, reject);
+  if (Object.hasOwn(body.changes, 'stroke')) validateGroupColor(body.changes.stroke, `${at}/stroke`, reject);
   if (Object.hasOwn(body.changes, 'nav')) validateGroupNav(body.changes.nav, `${at}/nav`, reject);
   if (Object.hasOwn(body.changes, 'navIcon')) validateGroupNavIcon(body.changes.navIcon, `${at}/navIcon`, reject);
   const nextKind = Object.hasOwn(body.changes, 'kind') ? body.changes.kind : target.kind;

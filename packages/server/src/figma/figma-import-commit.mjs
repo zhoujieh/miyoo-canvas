@@ -8,7 +8,34 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { getNodeBox, toMiyooNodeAttr } from './figma-compiler-layout.mjs';
+import { figmaColorToCss } from './figma-compiler-paint-text.mjs';
 import { buildSafeCanvasId } from './figma-html-compiler.mjs';
+
+/**
+ * 提取 Figma SECTION 节点的可见填充色、描边色与显式圆角，映射为画布 Section 样式。
+ * @param {any} node
+ * @returns {{ fill?: string, stroke?: string, radius?: number }}
+ */
+function extractSectionStyle(node) {
+  /** @type {{ fill?: string, stroke?: string, radius?: number }} */
+  const style = {};
+  const fills = Array.isArray(node?.fills) ? node.fills.filter((/** @type {any} */ f) => f && f.visible !== false && f.type === 'SOLID' && f.color) : [];
+  if (fills.length > 0) {
+    const topFill = fills[fills.length - 1];
+    const css = figmaColorToCss(topFill.color, topFill.opacity ?? 1);
+    if (css) style.fill = css;
+  }
+  const strokes = Array.isArray(node?.strokes) ? node.strokes.filter((/** @type {any} */ s) => s && s.visible !== false && s.type === 'SOLID' && s.color) : [];
+  if (strokes.length > 0) {
+    const topStroke = strokes[strokes.length - 1];
+    const css = figmaColorToCss(topStroke.color, topStroke.opacity ?? 1);
+    if (css) style.stroke = css;
+  }
+  if (typeof node?.cornerRadius === 'number' && Number.isFinite(node.cornerRadius)) {
+    style.radius = Math.max(0, Math.min(64, Math.round(node.cornerRadius)));
+  }
+  return style;
+}
 
 const TOP_FRAME_TYPES = new Set(['FRAME', 'COMPONENT', 'COMPONENT_SET', 'INSTANCE']);
 
@@ -83,6 +110,7 @@ function collectPageChildren(node, seenFrameIds) {
           figmaId: String(child.id),
           name: String(child.name || 'Section'),
           box: getNodeBox(child, false),
+          style: extractSectionStyle(child),
           frames: secFrames,
         });
       }
@@ -101,12 +129,12 @@ function collectPageChildren(node, seenFrameIds) {
  * @param {'pages' | 'nodes'} scope
  */
 export function extractImportUnits(nodesMap, requestedIds, scope) {
-  /** @type {Array<{ pageFigmaId: string, pageName: string, sections: Array<{ figmaId: string, name: string, box: { x: number, y: number, width: number, height: number }, frames: any[] }>, looseFrames: any[] }>} */
+  /** @type {Array<{ pageFigmaId: string, pageName: string, sections: Array<{ figmaId: string, name: string, box: { x: number, y: number, width: number, height: number }, style?: { fill?: string, stroke?: string, radius?: number }, frames: any[] }>, looseFrames: any[] }>} */
   const groups = [];
   const seenFrameIds = new Set();
   /** @type {any[]} */
   const standaloneFrames = [];
-  /** @type {Array<{ figmaId: string, name: string, box: { x: number, y: number, width: number, height: number }, frames: any[] }>} */
+  /** @type {Array<{ figmaId: string, name: string, box: { x: number, y: number, width: number, height: number }, style?: { fill?: string, stroke?: string, radius?: number }, frames: any[] }>} */
   const standaloneSections = [];
 
   for (const reqId of requestedIds) {
@@ -131,6 +159,7 @@ export function extractImportUnits(nodesMap, requestedIds, scope) {
           figmaId: String(doc.id),
           name: String(doc.name || 'Section'),
           box: getNodeBox(doc, false),
+          style: extractSectionStyle(doc),
           frames: secFrames,
         });
       }
@@ -300,7 +329,17 @@ export function buildCanvasAndLayoutPatch(params) {
 
     for (const sec of unit.sections) {
       const secId = buildSafeCanvasId('sec-fig', `${sec.name}-${sec.figmaId}`, usedIds);
-      groupsToAdd.push({ id: secId, title: sec.name, kind: 'section', nav: false, parent: pageGroupId });
+      const secStyle = /** @type {any} */ (sec).style ?? {};
+      groupsToAdd.push({
+        id: secId,
+        title: sec.name,
+        kind: 'section',
+        nav: false,
+        parent: pageGroupId,
+        ...(secStyle.fill ? { fill: secStyle.fill } : {}),
+        ...(secStyle.stroke ? { stroke: secStyle.stroke } : {}),
+        ...(Number.isFinite(secStyle.radius) ? { radius: secStyle.radius } : {}),
+      });
       layoutNodes[secId] = {
         x: Math.round(sec.box.x + baseOffsetX),
         y: Math.round(sec.box.y + baseOffsetY),

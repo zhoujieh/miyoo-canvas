@@ -467,6 +467,8 @@ export interface CanvasDocument {
     navIcon?: string;
     category?: string;
     radius?: number;
+    fill?: string;
+    stroke?: string;
     defaults?: Defaults;
     parent?: Id | null | '';
   }>;

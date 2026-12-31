@@ -77,7 +77,7 @@ export function buildFigmaImportSection({ Glyph }) {
     icon: <Glyph name="FileCode2" size={14} />,
     content: (
       <div className="global-settings-block" data-testid="global-settings-figma-import">
-        <FigmaTokenCard compact />
+        <FigmaTokenCard embedded />
       </div>
     ),
   };

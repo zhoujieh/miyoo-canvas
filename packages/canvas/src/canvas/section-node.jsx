@@ -33,6 +33,13 @@ export const SectionNode = memo(function SectionNode(/** @type {any} */ {
   const empty = Boolean(frame.empty);
   const title = section.title || id;
   const radius = Number.isFinite(section.radius) ? section.radius : SECTION_DEFAULT_RADIUS;
+  const sectionStyle = /** @type {any} */ ({
+    width: frame.w,
+    height: frame.h,
+    '--section-radius': `${radius}px`,
+    ...(typeof section.fill === 'string' && section.fill ? { '--section-fill': section.fill } : {}),
+    ...(typeof section.stroke === 'string' && section.stroke ? { '--section-stroke': section.stroke } : {}),
+  });
 
   return (
     <section
@@ -44,7 +51,7 @@ export const SectionNode = memo(function SectionNode(/** @type {any} */ {
       data-section-moving={moving || undefined}
       data-section-drop-target={section.dropTarget || undefined}
       aria-label={`分组 ${title}`}
-      style={{ width: frame.w, height: frame.h, '--section-radius': `${radius}px` }}
+      style={sectionStyle}
     >
       <div className="section-heading" style={{ '--section-heading-world-width': `${frame.w}px` }}>
         <div className="section-title-capsule" data-selected={selected || undefined}>
