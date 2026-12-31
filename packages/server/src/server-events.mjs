@@ -10,6 +10,7 @@ import { createPresenceHub } from './presence.mjs';
 import { createPreviewHub } from './previews.mjs';
 import { createDisabledLayoutGuard } from './public-review-guard.mjs';
 import { createProjectStateEngine } from './runtime-state-engine.mjs';
+import { getMaxOpLogRev } from './sqlite-ledger.mjs';
 
 export const SSE_MAX_BACKLOG_BYTES = 512 * 1024;
 export const SSE_DRAIN_TIMEOUT_MS = 15_000;
@@ -260,12 +261,11 @@ export function createProjectEvents(descDir, {
 
   stateEngine = createProjectStateEngine({
     descDir, profileDir, resolveProfileDir, writableDocs: writable, isPublicReview,
+    initialRev: !isPublicReview && profileDir ? getMaxOpLogRev({ projectDir, profileDir }) : 0,
     /** @param {any} event */
     onEvent(event) {
-      if (event.doc === 'changes') {
-        if (!isPublicReview) broadcast(changesEvent({ etag: event.etag, rev: event.rev, delta: event.delta }));
-        return;
-      }
+      if (event.doc === 'changes') { if (!isPublicReview) broadcast(changesEvent({ etag: event.etag, rev: event.rev, delta: event.delta })); return; }
+      if (event.doc === 'requirementBoard' || event.doc === 'metricsSnapshots') { broadcast(requirementBoardEvent({ kind: event.doc === 'metricsSnapshots' ? 'metrics' : 'board', updatedAt: new Date().toISOString() })); return; }
       if (event.doc === 'agentSessions') {
         if (!isPublicReview) {
           if (event.source === 'fs-watch') void disposeQuietly(sessionsBridge.reloadDoc().then(() => broadcast(agentsEvent(sessionsBridge.snapshot()))));

@@ -17,7 +17,7 @@ import { handlePublicSyncAnnotations } from './public-sync.mjs';
 import { ROUTE_PASS_THROUGH } from './project-routes-registry.mjs';
 import { redactOutboundPayload, verifySameOriginAndPageToken } from './security-gateway.mjs';
 import { shouldIssuePageToken } from './snapshot-image.mjs';
-import { appendOpLog } from './sqlite-ledger.mjs';
+import { appendOpLog, getLedgerStatusDiagnostics } from './sqlite-ledger.mjs';
 import { readJsonBodyLimited as readJsonBody } from './v14-routes.mjs';
 import { RUNTIME_VERSION } from './version.mjs';
 import { handleVoiceStreamRequest } from './voice-local-asr.mjs';
@@ -210,19 +210,14 @@ export function createCoreRouteHandlers() {
       const data = await rt.load().catch((/** @type {any} */ error) => ({
         diagnostics: [{ level: 'error', path: '/', code: 'LOAD_ERROR', message: redactOutboundPayload(error.message) }],
       }));
+      const effectiveProfile = deps.runtime.resolveEffectiveProfileDir(meta) ?? null;
+      const ledgerDiags = deps.network.isPublicReview ? [] : getLedgerStatusDiagnostics({ projectDir: meta.projectDir, profileDir: effectiveProfile });
       return deps.http.json(response, 200, {
-        ok: true,
-        version: RUNTIME_VERSION,
-        pid: process.pid,
-        port: deps.runtime.getServerPort(),
-        origin,
-        slug: meta.slug,
-        projectDir: meta.projectDir,
-        profileDir: deps.runtime.resolveEffectiveProfileDir(meta) ?? null,
-        projectId: meta.projectId,
+        ok: true, version: RUNTIME_VERSION, pid: process.pid, port: deps.runtime.getServerPort(), origin,
+        slug: meta.slug, projectDir: meta.projectDir, profileDir: effectiveProfile, projectId: meta.projectId,
         boardCount: data.canvas?.scenes?.length ?? 0,
         services: (data.routing?.summary?.services ?? []).filter(isUserRunnableService),
-        diagnostics: redactOutboundPayload(data.diagnostics ?? []),
+        diagnostics: redactOutboundPayload([...(data.diagnostics ?? []), ...ledgerDiags]),
         frameHandshake: deps.services.frames.stats(),
       });
     },

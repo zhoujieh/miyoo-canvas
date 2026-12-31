@@ -3,9 +3,15 @@ import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { disposeQuietly, formatErrorMessage, ignoreExpectedError } from '@miyoo/schema/errors';
+import {
+  clearLedgerReadonlyFallback, ensureLedgerUserVersion, getLedgerStatusDiagnostics,
+  LEDGER_DEGRADED_DIAG_CODE, LEDGER_USER_VERSION, queryLedgerThreadTurnsSql, recordLedgerReadonlyFallback,
+} from './domains/storage/sqlite-ledger-queries.mjs';
 import { within } from './project-location.mjs';
 import { redactHeadersAndSecrets } from './public-proxy-policy.mjs';
 import { isPlainObject as isObject } from './runtime-utils.mjs';
+
+export { getLedgerStatusDiagnostics, LEDGER_DEGRADED_DIAG_CODE, LEDGER_USER_VERSION };
 
 export const LEDGER_FILENAME = 'runtime-ledger.sqlite';
 export const DEFAULT_MAX_OP_LOG = 1000;
@@ -116,14 +122,14 @@ function resolveSafeLedgerTarget({ projectDir = null, profileDir = null } = {}) 
   try { parentStat = lstatSync(path.dirname(resolvedProfile)); }
   catch (error) {
     if (/** @type {any} */ (error)?.code !== 'ENOENT') {
-      if (isReadonlyOpenError(error)) return { mode: 'memory', cacheKey: `readonly:${resolvedProfile}`, dbPath: ':memory:', profileReal: null };
+      if (isReadonlyOpenError(error)) return { mode: 'memory', readonlyFallback: true, fallbackReason: formatErrorMessage(error), cacheKey: `readonly:${resolvedProfile}`, dbPath: ':memory:', profileReal: null };
       throw error;
     }
   }
   if (parentStat?.isSymbolicLink()) throw new Error('本机配置父目录禁止符号链接');
   try { mkdirSync(resolvedProfile, { recursive: true, mode: 0o700 }); }
   catch (error) {
-    if (isReadonlyOpenError(error)) return { mode: 'memory', cacheKey: `readonly:${resolvedProfile}`, dbPath: ':memory:', profileReal: null };
+    if (isReadonlyOpenError(error)) return { mode: 'memory', readonlyFallback: true, fallbackReason: formatErrorMessage(error), cacheKey: `readonly:${resolvedProfile}`, dbPath: ':memory:', profileReal: null };
     throw error;
   }
   const profileStat = lstatSync(resolvedProfile);
@@ -165,6 +171,7 @@ function initDatabase(dbPath, isMemory) {
       if (!isMemory) db.exec('PRAGMA journal_mode = WAL;');
       db.exec('PRAGMA synchronous = NORMAL;');
       db.exec(SCHEMA_DDL);
+      ensureLedgerUserVersion(db);
     });
     return db;
   } catch (error) {
@@ -184,8 +191,6 @@ function buildStatements(db) {
     countTurns: db.prepare('SELECT COUNT(*) AS cnt FROM thread_turns'),
     listOldestTurnIds: db.prepare('SELECT turn_id FROM thread_turns ORDER BY created_at ASC, rowid ASC LIMIT ?'),
     deleteTurnById: db.prepare('DELETE FROM thread_turns WHERE turn_id = ?'),
-    listAllTurns: db.prepare('SELECT turn_id, session_id, agent_id, item_ids_json, anchor_ids_json, payload_json, created_at FROM thread_turns ORDER BY created_at ASC, rowid ASC'),
-    listTurnsBySession: db.prepare('SELECT turn_id, session_id, agent_id, item_ids_json, anchor_ids_json, payload_json, created_at FROM thread_turns WHERE session_id = ? ORDER BY created_at ASC, rowid ASC'),
     maxOpRev: db.prepare('SELECT COALESCE(MAX(rev), 0) AS maxRev FROM op_log'),
     insertOp: db.prepare('INSERT INTO op_log (rev, actor_kind, actor_id, doc, op_type, scene_id, footprint_json, command_json, undone, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)'),
     countOps: db.prepare('SELECT COUNT(*) AS cnt FROM op_log'),
@@ -361,22 +366,29 @@ export function openLedger({ projectDir = null, profileDir = null, create = true
   let actualMode = target.mode;
   let actualPath = target.dbPath;
   let ino = null;
+  let degradedToMemory = Boolean(/** @type {{ readonlyFallback?: boolean }} */ (target).readonlyFallback);
   if (target.mode === 'memory') {
     db = initDatabase(':memory:', true);
+    if (degradedToMemory) {
+      recordLedgerReadonlyFallback({ projectDir, profileDir, reason: /** @type {{ fallbackReason?: string }} */ (target).fallbackReason ?? '' });
+    }
   } else {
     try {
       db = initDatabase(target.dbPath, false);
       ino = statSync(target.dbPath).ino;
+      clearLedgerReadonlyFallback({ projectDir, profileDir });
     } catch (error) {
       if (!isReadonlyOpenError(error)) throw error;
       actualMode = 'memory';
       actualPath = ':memory:';
+      degradedToMemory = true;
+      recordLedgerReadonlyFallback({ projectDir, profileDir, reason: formatErrorMessage(error) });
       db = initDatabase(':memory:', true);
     }
   }
 
   const ledger = {
-    mode: actualMode, cacheKey: target.cacheKey, dbPath: actualPath, profileReal: target.profileReal,
+    mode: actualMode, degradedToMemory, cacheKey: target.cacheKey, dbPath: actualPath, profileReal: target.profileReal,
     ino, db, stmts: buildStatements(db), dynamicStmts: new Map(), legacyMigrated: false, legacyReceiptsMigrated: false,
   };
   ledgerCache.set(target.cacheKey, ledger);
@@ -416,20 +428,20 @@ export function closeAllLedgers() {
   return closed;
 }
 
-/** @template T @param {{ projectDir?: string | null, profileDir?: string | null }} opts @param {T} fallback @param {(stmts: any) => T} fn @returns {T} */
+/** @template T @param {{ projectDir?: string | null, profileDir?: string | null }} opts @param {T} fallback @param {(stmts: any, db: DatabaseSync) => T} fn @returns {T} */
 function withExistingLedgerRead({ projectDir = null, profileDir = null }, fallback, fn) {
   if (!profileDir) {
     const mem = openLedger({ projectDir, profileDir: null, create: false });
-    return mem ? fn(mem.stmts) : fallback;
+    return mem ? fn(mem.stmts, mem.db) : fallback;
   }
   const roKey = `readonly:${path.resolve(profileDir)}`;
-  if (ledgerCache.has(roKey)) return fn(ledgerCache.get(roKey).stmts);
+  if (ledgerCache.has(roKey)) { const c = ledgerCache.get(roKey); return fn(c.stmts, c.db); }
   const probed = probeExistingProfileLedger({ projectDir, profileDir });
   if (!probed) return fallback;
   const cached = ledgerCache.get(`file:${probed.dbCandidate}`);
   if (cached) {
     const st = ignoreExpectedError(() => statSync(cached.dbPath), EXPECTED_FS_ABSENT_CODES, null);
-    if (st && st.ino === cached.ino) return fn(cached.stmts);
+    if (st && st.ino === cached.ino) return fn(cached.stmts, cached.db);
   }
   if (probed.hasDb && !probed.hasLegacyDir && !probed.hasLegacyRec) {
     /** @type {DatabaseSync | null} */
@@ -438,11 +450,10 @@ function withExistingLedgerRead({ projectDir = null, profileDir = null }, fallba
       roDb = new DatabaseSync(probed.dbCandidate, { readOnly: true });
       return fn({
         getTurn: roDb.prepare('SELECT payload_json FROM thread_turns WHERE turn_id = ?'),
-        listAllTurns: roDb.prepare('SELECT turn_id, session_id, agent_id, item_ids_json, anchor_ids_json, payload_json, created_at FROM thread_turns ORDER BY created_at ASC, rowid ASC'),
-        listTurnsBySession: roDb.prepare('SELECT turn_id, session_id, agent_id, item_ids_json, anchor_ids_json, payload_json, created_at FROM thread_turns WHERE session_id = ? ORDER BY created_at ASC, rowid ASC'),
+        maxOpRev: roDb.prepare('SELECT COALESCE(MAX(rev), 0) AS maxRev FROM op_log'),
         getReceipt: roDb.prepare('SELECT receipt_json FROM delivery_receipts WHERE batch_id = ?'),
         listReceipts: roDb.prepare('SELECT batch_id, receipt_json FROM delivery_receipts ORDER BY updated_at ASC'),
-      });
+      }, roDb);
     } catch (err) {
       if (isReadonlyOpenError(err) || EXPECTED_FS_ABSENT_CODES.has(/** @type {any} */ (err)?.code)) return fallback;
       throw err;
@@ -451,7 +462,7 @@ function withExistingLedgerRead({ projectDir = null, profileDir = null }, fallba
     }
   }
   const ledger = openLedger({ projectDir, profileDir, create: false });
-  return ledger ? fn(ledger.stmts) : fallback;
+  return ledger ? fn(ledger.stmts, ledger.db) : fallback;
 }
 
 /** @param {{ projectDir?: string | null, profileDir?: string | null, turnId: string }} params */
@@ -525,39 +536,24 @@ export function compactLedgerThreadTurns({ projectDir = null, profileDir = null,
   return { kept, evicted: evictedTurnIds.length, evictedTurnIds };
 }
 
+/** @param {{ projectDir?: string | null, profileDir?: string | null }} [params] */
+export function getMaxOpLogRev({ projectDir = null, profileDir = null } = {}) {
+  try {
+    return withExistingLedgerRead({ projectDir, profileDir }, 0, stmts => Number(stmts.maxOpRev?.get()?.maxRev ?? 0));
+  } catch (error) {
+    logLedgerWarning('getMaxOpLogRev', error);
+    return 0;
+  }
+}
+
 /** @param {Record<string, any>} [params] */
 export function listLedgerThreadTurns({
   projectDir = null, profileDir = null, normSessionId = null, cleanAgentId = null,
   allowedSessionIds = null, anchorId = null, itemId = null, limit = 50,
 } = {}) {
-  return withExistingLedgerRead({ projectDir, profileDir }, [], stmts => {
-    const rows = normSessionId ? stmts.listTurnsBySession.all(normSessionId) : stmts.listAllTurns.all();
-    const matched = [];
-    for (const row of rows) {
-      if (!row?.turn_id) continue;
-      if (cleanAgentId) {
-        if (row.agent_id !== cleanAgentId && !(row.session_id && allowedSessionIds?.has(row.session_id))) continue;
-      } else if (allowedSessionIds && allowedSessionIds.size > 0 && (!row.session_id || !allowedSessionIds.has(row.session_id))) {
-        continue;
-      }
-      if (anchorId) {
-        const anchors = parseJsonWithWarning(row.anchor_ids_json || '[]', null, 'listLedgerThreadTurns-anchors');
-        if (!Array.isArray(anchors) || !anchors.includes(anchorId)) continue;
-      }
-      if (itemId) {
-        const items = parseJsonWithWarning(row.item_ids_json || '[]', null, 'listLedgerThreadTurns-items');
-        if (!Array.isArray(items) || !items.includes(itemId)) continue;
-      }
-      matched.push(row);
-    }
-    const maxItems = Math.max(1, Math.min(200, Number(limit) || 50));
-    const parsed = [];
-    for (const row of matched.slice(-maxItems)) {
-      const obj = parseJsonWithWarning(row.payload_json, null, 'listLedgerThreadTurns-payload');
-      if (obj) parsed.push(obj);
-    }
-    return parsed;
-  });
+  return withExistingLedgerRead({ projectDir, profileDir }, [], (_stmts, db) => queryLedgerThreadTurnsSql(db, {
+    normSessionId, cleanAgentId, allowedSessionIds, anchorId, itemId, limit, parseJson: parseJsonWithWarning,
+  }));
 }
 
 /** @param {any} row */
@@ -589,7 +585,7 @@ export function appendOpLog({
 
   const { assignedOpId, assignedRev } = runInTransaction(ledger, () => {
     const currentMax = Number(ledger.stmts.maxOpRev.get()?.maxRev ?? 0);
-    const nextRev = Number.isInteger(rev) && rev > 0 ? rev : (currentMax + 1);
+    const nextRev = Number.isInteger(rev) && rev > currentMax ? rev : (currentMax + 1);
     const res = ledger.stmts.insertOp.run(
       nextRev, actorKind, actorId ?? null, String(doc || 'canvas'),
       opType ?? null, sceneId ?? null, footprintJson, commandJson, createdAt,

@@ -337,7 +337,13 @@ export async function handleComponentLibraryRoute(request, {
       descDir, profileDir, miyooHomeDir, localMount: payload?.localMount, library: payload?.library,
       merge: payload?.merge !== false, removeComponentIds: Array.isArray(payload?.removeComponentIds) ? payload.removeComponentIds : [],
     });
-    if (!result.ok) return { status: 400, body: { code: 'VALIDATION_FAILED', message: result.errors.join('；'), errors: result.errors } };
+    if (!result.ok) {
+      const unsupported = result.code === 'SCHEMA_VERSION_UNSUPPORTED';
+      return {
+        status: unsupported ? 409 : 400,
+        body: { code: unsupported ? 'SCHEMA_VERSION_UNSUPPORTED' : 'VALIDATION_FAILED', message: result.errors.join('；'), errors: result.errors },
+      };
+    }
     if (typeof onWatchTargetsChanged === 'function') {
       const targets = await getComponentLibraryWatchTargets({ descDir, profileDir, miyooHomeDir, isPublicReview: false });
       onWatchTargetsChanged(targets.files);

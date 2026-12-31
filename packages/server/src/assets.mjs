@@ -4,6 +4,7 @@ import { constants } from 'node:fs';
 import { lstat, mkdir, open, readdir, realpath, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
+import { cleanupOrphanFramesAndFigmaAssets } from './domains/storage/orphan-frames-cleanup.mjs';
 import { within } from './project-location.mjs';
 
 const MiB = 1024 ** 2;
@@ -142,11 +143,12 @@ function normalizeAssetFileName(src) {
  * 清理 canvas/assets/ 下不再被画布元素引用且不在待恢复撤销栈中的孤儿图片文件。
  */
 /**
- * @param {{ projectDir: string, descDir: string, elements?: any[], protectedSrcs?: string[], targetSrcs?: string[] | null, minAgeMs?: number }} options
+ * @param {{ projectDir: string, descDir: string, scenes?: Array<Record<string, unknown>>, elements?: any[], protectedSrcs?: string[], targetSrcs?: string[] | null, minAgeMs?: number }} options
  */
 export async function cleanupOrphanAssets({
   projectDir,
   descDir,
+  scenes = [],
   elements = [],
   protectedSrcs = [],
   targetSrcs = null,
@@ -158,56 +160,67 @@ export async function cleanupOrphanAssets({
     return { status: 403, body: { message: '项目描述目录无效' } };
   }
   const assetsDir = path.join(expectedDesc, 'assets');
-  let dirStat;
+  let dirStat = null;
   try {
     dirStat = await lstat(assetsDir);
   } catch (error) {
-    if (/** @type {NodeJS.ErrnoException} */ (error)?.code === 'ENOENT') return { status: 200, body: { removed: [] } };
-    throw error;
+    if (/** @type {NodeJS.ErrnoException} */ (error)?.code !== 'ENOENT') throw error;
   }
-  if (dirStat.isSymbolicLink() || !dirStat.isDirectory() || await realpath(assetsDir) !== assetsDir) {
+  if (dirStat && (dirStat.isSymbolicLink() || !dirStat.isDirectory() || await realpath(assetsDir) !== assetsDir)) {
     return { status: 403, body: { message: '素材目录路径无效' } };
   }
 
-  const referenced = new Set();
-  for (const el of elements ?? []) {
-    if (el?.kind === 'image') {
-      const name = normalizeAssetFileName(el.src);
-      if (name) referenced.add(name);
-    }
-  }
-  const protectedNames = new Set();
-  for (const src of protectedSrcs ?? []) {
-    const name = normalizeAssetFileName(src);
-    if (name) protectedNames.add(name);
-  }
-
-  const targeted = Array.isArray(targetSrcs);
-  /** @type {string[]} */
-  const candidates = targeted
-    ? [...new Set(targetSrcs.map(normalizeAssetFileName).filter(/** @type {(v: string | null) => v is string} */ (v => v !== null)))]
-    : (await readdir(assetsDir, { withFileTypes: true }))
-      .filter(entry => entry.isFile() && entry.name.startsWith('pasted-'))
-      .map(entry => entry.name);
-
-  const now = Date.now();
   /** @type {string[]} */
   const removed = [];
-  for (const fileName of candidates) {
-    if (referenced.has(fileName) || protectedNames.has(fileName)) continue;
-    const target = path.join(assetsDir, fileName);
-    let stat;
-    try {
-      stat = await lstat(target);
-    } catch (error) {
-      if (/** @type {NodeJS.ErrnoException} */ (error)?.code === 'ENOENT') continue;
-      throw error;
+  if (dirStat) {
+    const referenced = new Set();
+    for (const el of elements ?? []) {
+      if (el?.kind === 'image') {
+        const name = normalizeAssetFileName(el.src);
+        if (name) referenced.add(name);
+      }
     }
-    if (stat.isSymbolicLink() || !stat.isFile()) continue;
-    if (!targeted && minAgeMs > 0 && now - stat.mtimeMs < minAgeMs) continue;
-    await unlink(target);
-    removed.push('assets/' + fileName);
+    const protectedNames = new Set();
+    for (const src of protectedSrcs ?? []) {
+      const name = normalizeAssetFileName(src);
+      if (name) protectedNames.add(name);
+    }
+
+    const targeted = Array.isArray(targetSrcs);
+    /** @type {string[]} */
+    const candidates = targeted
+      ? [...new Set(targetSrcs.map(normalizeAssetFileName).filter(/** @type {(v: string | null) => v is string} */ (v => v !== null)))]
+      : (await readdir(assetsDir, { withFileTypes: true }))
+        .filter(entry => entry.isFile() && entry.name.startsWith('pasted-'))
+        .map(entry => entry.name);
+
+    const now = Date.now();
+    for (const fileName of candidates) {
+      if (referenced.has(fileName) || protectedNames.has(fileName)) continue;
+      const target = path.join(assetsDir, fileName);
+      let stat;
+      try {
+        stat = await lstat(target);
+      } catch (error) {
+        if (/** @type {NodeJS.ErrnoException} */ (error)?.code === 'ENOENT') continue;
+        throw error;
+      }
+      if (stat.isSymbolicLink() || !stat.isFile()) continue;
+      if (!targeted && minAgeMs > 0 && now - stat.mtimeMs < minAgeMs) continue;
+      await unlink(target);
+      removed.push('assets/' + fileName);
+    }
   }
+
+  const extraRemoved = await cleanupOrphanFramesAndFigmaAssets({
+    expectedDesc,
+    scenes,
+    elements,
+    protectedSrcs,
+    targetSrcs,
+    minAgeMs,
+  });
+  removed.push(...extraRemoved);
   return { status: 200, body: { removed } };
 }
 
@@ -244,6 +257,7 @@ export async function handleAssetCleanup(request, { projectDir, descDir, origin,
   return cleanupOrphanAssets({
     projectDir,
     descDir,
+    scenes: loaded?.canvas?.scenes ?? [],
     elements: loaded?.canvas?.elements ?? [],
     protectedSrcs: Array.isArray(payload?.protectedSrcs) ? payload.protectedSrcs : [],
     targetSrcs: Array.isArray(payload?.targetSrcs) ? payload.targetSrcs : null,

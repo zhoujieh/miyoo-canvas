@@ -4,6 +4,7 @@ import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { isValidProjectUuid } from '@miyoo/schema';
 import { formatErrorMessage } from '@miyoo/schema/errors';
+import { appendBatchesToArchive, partitionArchivedBatches } from './domains/changes/changes-archive.mjs';
 import {
   assertChangesDocOwnership as assertChangesDocOwnershipCore,
   canvasFileForChanges,
@@ -275,6 +276,15 @@ function assertValidChangesSchema(/** @type {any} */ doc) {
     isValidProjectUuid(projectUuid) ? projectUuid.trim().toLowerCase() : readCanvasProjectUuid(canvasFileForChanges(changesFile))
   );
 
+  /** @template {Record<string, unknown>} T @param {T} doc @param {{ changesFile: string, projectId: string, projectUuid: string | null }} info */
+  async function archiveOverflowBatches(doc, { changesFile, projectId, projectUuid }) {
+    const { prunedDoc, overflowBatches } = partitionArchivedBatches(doc);
+    if (overflowBatches.length > 0) {
+      await appendBatchesToArchive({ descDir: path.dirname(changesFile), projectId, projectUuid, batches: overflowBatches });
+    }
+    return prunedDoc;
+  }
+
 /** @param {{ changesFile: string, projectId: string, projectUuid?: string | null, expectedEtag: string | null, mutator: (doc: any) => any, withInternalWrite?: any }} opts */
 export async function saveChangesWithEtag({ changesFile, projectId, projectUuid = null, expectedEtag, mutator, withInternalWrite = null }) {
   const ctx = getChangesWriteContext();
@@ -288,7 +298,8 @@ export async function saveChangesWithEtag({ changesFile, projectId, projectUuid 
       const base = emptyChangesDoc(projectId, resolvedUuid);
       const next = normalizeChangesDocOwnership((await mutator(base)) ?? base, { projectId, projectUuid: resolvedUuid });
       assertValidChangesSchema(next);
-      return write(changesFile, next, { expectedEtag: null });
+      const finalDoc = await archiveOverflowBatches(next, { changesFile, projectId, projectUuid: resolvedUuid });
+      return write(changesFile, finalDoc, { expectedEtag: null });
     }
     return patch(changesFile, async current => {
       assertChangesDocOwnership(current, { projectId, projectUuid: resolvedUuid });
@@ -296,7 +307,7 @@ export async function saveChangesWithEtag({ changesFile, projectId, projectUuid 
       const rawNext = (await mutator(normalizedCurrent)) ?? normalizedCurrent;
       const next = normalizeChangesDocOwnership(rawNext, { projectId, projectUuid: resolvedUuid });
       assertValidChangesSchema(next);
-      return next;
+      return archiveOverflowBatches(next, { changesFile, projectId, projectUuid: resolvedUuid });
     }, { expectedEtag });
   };
   const saved = await acquireProjectDocsLock(projectKey, ['changes'], () => (
@@ -319,9 +330,9 @@ export async function mutateAtomicChanges({ changesFile, projectId, projectUuid 
     mutator: async (current, mCtx) => {
       assertChangesDocOwnership(current, { projectId, projectUuid: resolvedUuid });
       const step = await mutator(normalizeChangesDocOwnership(current, { projectId, projectUuid: resolvedUuid }), mCtx);
-      return step && typeof step === 'object' && !step.abort && step.nextDoc
-        ? { ...step, nextDoc: normalizeChangesDocOwnership(step.nextDoc, { projectId, projectUuid: resolvedUuid }) }
-        : step;
+      if (!step || typeof step !== 'object' || step.abort || !step.nextDoc) return step;
+      const normalized = normalizeChangesDocOwnership(step.nextDoc, { projectId, projectUuid: resolvedUuid });
+      return { ...step, nextDoc: await archiveOverflowBatches(normalized, { changesFile, projectId, projectUuid: resolvedUuid }) };
     },
   });
   if (outcome?.etag && outcome?.stat) ctx?.recordedStats?.set(outcome.etag, outcome.stat);

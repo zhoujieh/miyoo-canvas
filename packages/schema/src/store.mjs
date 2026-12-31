@@ -1,7 +1,7 @@
 // @ts-check
 import { createHash, randomUUID } from 'node:crypto';
 import { lstatSync } from 'node:fs';
-import { link, lstat, open, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
+import { link, lstat, mkdir, open, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -267,6 +267,61 @@ async function withLock(file, update) {
  */
 export async function withFileLock(file, fn) {
   return withLock(file, () => fn());
+}
+
+/**
+ * 按规范路径字典序依次获取多把跨进程文件锁，避免并发双写死锁或锁目标错位。
+ * @template T
+ * @param {readonly (string | null | undefined)[]} files
+ * @param {() => Promise<T>} fn
+ * @returns {Promise<T>}
+ */
+export async function withFileLocks(files, fn) {
+  /** @type {string[]} */
+  const normalized = [];
+  for (const raw of files) {
+    if (typeof raw !== 'string' || !raw.trim()) continue;
+    await mkdir(path.dirname(raw), { recursive: true });
+    const parent = await realpath(path.dirname(raw));
+    normalized.push(path.join(parent, path.basename(raw)));
+  }
+  const ordered = [...new Set(normalized)].sort();
+  /** @param {number} idx @returns {Promise<T>} */
+  const acquire = idx => (idx >= ordered.length ? fn() : withLock(ordered[idx], () => acquire(idx + 1)));
+  return acquire(0);
+}
+
+/**
+ * 通用受保护 JSON 原子写入原语：持跨进程文件锁（默认）执行 `open('wx') + fsync + rename`。
+ * 若外层已通过 `withFileLock` / `withFileLocks` 持有目标锁，可传 `{ holdLock: false }` 避免重入。
+ * @param {string} file
+ * @param {unknown} value
+ * @param {{ mode?: number, holdLock?: boolean }} [options]
+ * @returns {Promise<{ raw: string, etag: string }>}
+ */
+export async function writeLockedJson(file, value, { mode = 0o600, holdLock = true } = {}) {
+  await mkdir(path.dirname(file), { recursive: true });
+  const raw = `${JSON.stringify(value, null, 2)}\n`;
+  /** @param {string} target @param {string} temporary */
+  const persist = async (target, temporary) => {
+    try {
+      const handle = await open(temporary, 'wx', mode);
+      try {
+        await handle.writeFile(raw, 'utf8');
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      await rename(temporary, target);
+    } finally {
+      await unlinkIfPresent(temporary);
+    }
+    return { raw, etag: etagOf(raw) };
+  };
+  if (holdLock) return withLock(file, persist);
+  const parent = await realpath(path.dirname(file));
+  const target = path.join(parent, path.basename(file));
+  return persist(target, tempFile(target, randomUUID()));
 }
 
 /** @param {string} file */

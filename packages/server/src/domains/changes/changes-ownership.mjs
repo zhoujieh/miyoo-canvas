@@ -96,12 +96,23 @@ export function normalizeChangesDocOwnership(doc, { projectId, projectUuid = nul
         : item
     ));
   }
+  const batches = Array.isArray(doc.batches) ? doc.batches : null;
+  let nextBatches = batches;
+  if (batches && batches.some(b => b && typeof b === 'object' && /** @type {{ projectId?: unknown }} */ (b).projectId !== projectId)) {
+    changed = true;
+    nextBatches = batches.map(b => (
+      b && typeof b === 'object' && /** @type {{ projectId?: unknown }} */ (b).projectId !== projectId
+        ? { ...b, projectId }
+        : b
+    ));
+  }
   if (!changed) return doc;
   return /** @type {T} */ ({
     ...doc,
     projectId,
     ...(targetUuid ? { projectUuid: targetUuid } : {}),
     ...(nextItems ? { items: nextItems } : {}),
+    ...(nextBatches ? { batches: nextBatches } : {}),
   });
 }
 

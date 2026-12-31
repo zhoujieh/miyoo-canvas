@@ -1,14 +1,17 @@
 // @ts-check
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { withFileLock } from '@miyoo/schema';
+import { withFileLock, withFileLocks, writeLockedJson } from '@miyoo/schema';
 import {
   COMPONENT_LIBRARY_FILENAME,
   COMPONENT_LIBRARY_LOCAL_FILENAME,
+  COMPONENT_LIBRARY_SCHEMA_UNSUPPORTED_CODE,
+  COMPONENT_LIBRARY_SCHEMA_VERSION,
   collectAllowedFrameOrigins,
   createEmptyComponentLibrary,
+  isUnsupportedComponentLibrarySchemaVersion,
   mergeComponentLibrary,
   normalizeComponentLibrary,
   projectPublicComponentLibrary,
@@ -16,7 +19,6 @@ import {
   sanitizeSafeUrl,
   validateComponentLibrary,
 } from '@miyoo/schema/component-library';
-import { disposeQuietly } from '@miyoo/schema/errors';
 import {
   COMPONENT_LIBRARY_MAX_ASSET_BYTES,
   COMPONENT_LIBRARY_MAX_DOC_BYTES,
@@ -71,18 +73,13 @@ async function readJsonIfExists(filePath) {
   }
 }
 
-/** @param {string} filePath @param {any} value */
-async function atomicWriteJson(filePath, value) {
-  const dir = path.dirname(filePath);
-  await mkdir(dir, { recursive: true });
-  const tempFile = path.join(dir, `.${path.basename(filePath)}.${randomUUID()}.tmp`);
-  try {
-    await writeFile(tempFile, `${JSON.stringify(value, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
-    await rename(tempFile, filePath);
-  } catch (error) {
-    await disposeQuietly(unlink(tempFile));
-    throw error;
-  }
+/** @param {number} version */
+function unsupportedLibrarySchemaResult(version) {
+  return {
+    ok: false,
+    code: COMPONENT_LIBRARY_SCHEMA_UNSUPPORTED_CODE,
+    errors: [`组件库 schemaVersion (${version}) 高于当前支持版本 (${COMPONENT_LIBRARY_SCHEMA_VERSION})，仅允许只读访问`],
+  };
 }
 
 /** @param {any} a */
@@ -116,33 +113,45 @@ export async function readLocalMount(profileDir) {
  */
 export async function writeLocalMount(profileDir, patch) {
   if (!profileDir) return { ok: false, message: '缺少本机 profileDir，无法保存组件库挂载指针' };
-  const existing = (await readLocalMount(profileDir)) ?? { repoPath: null, updatedAt: null };
-  /** @type {{ repoPath: string | null, localPreviewBaseUrl?: string, updatedAt: string }} */
-  const next = {
-    repoPath: existing.repoPath,
-    ...(existing.localPreviewBaseUrl ? { localPreviewBaseUrl: existing.localPreviewBaseUrl } : {}),
-    updatedAt: new Date().toISOString(),
-  };
-  if (Object.hasOwn(patch, 'repoPath')) {
-    if (patch.repoPath === null || patch.repoPath === '') {
-      next.repoPath = null;
-    } else {
-      const check = await validateRepoPath(patch.repoPath);
-      if (!check.ok) return check;
-      next.repoPath = check.repoPath;
+  const mountFile = localMountFilePath(profileDir);
+  await mkdir(path.dirname(mountFile), { recursive: true });
+  return withFileLock(mountFile, async () => {
+    const existingRaw = await readJsonIfExists(mountFile);
+    if (isUnsupportedComponentLibrarySchemaVersion(existingRaw)) {
+      return {
+        ok: false,
+        code: COMPONENT_LIBRARY_SCHEMA_UNSUPPORTED_CODE,
+        message: `组件库挂载配置 schemaVersion (${existingRaw.schemaVersion}) 高于当前支持版本 (${COMPONENT_LIBRARY_SCHEMA_VERSION})，仅允许只读访问`,
+      };
     }
-  }
-  if (Object.hasOwn(patch, 'localPreviewBaseUrl')) {
-    if (patch.localPreviewBaseUrl === null || patch.localPreviewBaseUrl === '') {
-      delete next.localPreviewBaseUrl;
-    } else {
-      const safe = sanitizeSafeUrl(patch.localPreviewBaseUrl);
-      if (!safe) return { ok: false, message: 'localPreviewBaseUrl 仅支持有效的 http/https 链接' };
-      next.localPreviewBaseUrl = safe;
+    const existing = (await readLocalMount(profileDir)) ?? { repoPath: null, updatedAt: null };
+    /** @type {{ repoPath: string | null, localPreviewBaseUrl?: string, updatedAt: string }} */
+    const next = {
+      repoPath: existing.repoPath,
+      ...(existing.localPreviewBaseUrl ? { localPreviewBaseUrl: existing.localPreviewBaseUrl } : {}),
+      updatedAt: new Date().toISOString(),
+    };
+    if (Object.hasOwn(patch, 'repoPath')) {
+      if (patch.repoPath === null || patch.repoPath === '') {
+        next.repoPath = null;
+      } else {
+        const check = await validateRepoPath(patch.repoPath);
+        if (!check.ok) return check;
+        next.repoPath = check.repoPath;
+      }
     }
-  }
-  await atomicWriteJson(localMountFilePath(profileDir), next);
-  return { ok: true, localMount: next };
+    if (Object.hasOwn(patch, 'localPreviewBaseUrl')) {
+      if (patch.localPreviewBaseUrl === null || patch.localPreviewBaseUrl === '') {
+        delete next.localPreviewBaseUrl;
+      } else {
+        const safe = sanitizeSafeUrl(patch.localPreviewBaseUrl);
+        if (!safe) return { ok: false, message: 'localPreviewBaseUrl 仅支持有效的 http/https 链接' };
+        next.localPreviewBaseUrl = safe;
+      }
+    }
+    await writeLockedJson(mountFile, next, { holdLock: false });
+    return { ok: true, localMount: next };
+  });
 }
 
 /**
@@ -186,16 +195,26 @@ export async function readComponentLibraryState({ descDir, profileDir = null, mi
   const rawL2 = sharedFile ? await readJsonIfExists(sharedFile) : null;
   let l2 = rawL2 ? normalizeComponentLibrary(rawL2, { strict: false }) : null;
 
-  if (sharedFile && l3 && hasLibraryContent(l3) && (!l2 || timestampOf(l3) > timestampOf(l2))) {
+  if (
+    sharedFile
+    && l3
+    && hasLibraryContent(l3)
+    && !isUnsupportedComponentLibrarySchemaVersion(rawL3)
+    && !isUnsupportedComponentLibrarySchemaVersion(rawL2)
+    && (!l2 || timestampOf(l3) > timestampOf(l2))
+  ) {
     try {
       await mkdir(path.dirname(sharedFile), { recursive: true });
       l2 = await withFileLock(sharedFile, async () => {
         const latestRaw = await readJsonIfExists(sharedFile);
+        if (isUnsupportedComponentLibrarySchemaVersion(latestRaw)) {
+          return normalizeComponentLibrary(latestRaw, { strict: false });
+        }
         const latest = latestRaw ? normalizeComponentLibrary(latestRaw, { strict: false }) : null;
         if (latest && timestampOf(latest) >= timestampOf(l3)) return latest;
         const warmed = mergeComponentLibrary(latest ?? createEmptyComponentLibrary(), l3, { now: () => l3.source.updatedAt || new Date().toISOString() });
         warmed.revision = Math.max(latest?.revision ?? 0, l3.revision ?? 0);
-        await atomicWriteJson(sharedFile, warmed);
+        await writeLockedJson(sharedFile, warmed, { holdLock: false });
         return warmed;
       });
     } catch { /* 预热失败不阻断只读展示 */ }
@@ -271,13 +290,20 @@ export async function writeComponentLibraryState({
     const repoReal = validMount?.ok ? validMount.repoPath : null;
     const snapshotFile = snapshotFilePath(descDir);
     const sharedFile = repoReal ? sharedLibraryFilePath(computeLibraryKey(repoReal), miyooHomeDir) : null;
-    const lockTarget = sharedFile ?? snapshotFile;
+    if (isUnsupportedComponentLibrarySchemaVersion(library)) {
+      return unsupportedLibrarySchemaResult(library.schemaVersion);
+    }
 
-    await mkdir(path.dirname(lockTarget), { recursive: true });
-    const writeResult = await withFileLock(lockTarget, async () => {
+    const writeResult = await withFileLocks([snapshotFile, sharedFile], async () => {
       const rawL3 = await readJsonIfExists(snapshotFile);
-      const l3 = rawL3 ? normalizeComponentLibrary(rawL3, { strict: false }) : null;
+      if (isUnsupportedComponentLibrarySchemaVersion(rawL3)) {
+        return unsupportedLibrarySchemaResult(rawL3.schemaVersion);
+      }
       const rawL2 = sharedFile ? await readJsonIfExists(sharedFile) : null;
+      if (isUnsupportedComponentLibrarySchemaVersion(rawL2)) {
+        return unsupportedLibrarySchemaResult(rawL2.schemaVersion);
+      }
+      const l3 = rawL3 ? normalizeComponentLibrary(rawL3, { strict: false }) : null;
       const l2 = rawL2 ? normalizeComponentLibrary(rawL2, { strict: false }) : null;
       const base = l2 && l3 ? (timestampOf(l3) > timestampOf(l2) ? l3 : l2) : (l2 ?? l3 ?? createEmptyComponentLibrary());
       const incoming = library && typeof library === 'object' ? library : {};
@@ -289,8 +315,8 @@ export async function writeComponentLibraryState({
 
       const nextRevision = Math.max(l2?.revision ?? 0, l3?.revision ?? 0) + 1;
       const cleanDoc = { ...checked.data, revision: nextRevision, source: { ...checked.data.source, updatedAt: now() } };
-      if (sharedFile) await atomicWriteJson(sharedFile, cleanDoc);
-      await atomicWriteJson(snapshotFile, cleanDoc);
+      if (sharedFile) await writeLockedJson(sharedFile, cleanDoc, { holdLock: false });
+      await writeLockedJson(snapshotFile, cleanDoc, { holdLock: false });
       return { ok: true, data: cleanDoc };
     });
     if (!writeResult.ok) return writeResult;
