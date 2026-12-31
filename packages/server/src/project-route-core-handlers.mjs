@@ -3,6 +3,7 @@
  * 项目内核心路由处理器：文档读写、画布快照、媒体/语音、SSE、静态资源与首页 HTML。
  */
 
+import { BUILTIN_FRAMES_SERVICE_ID } from '@miyoo/schema/board-subdomain';
 import { handleAssetsRoute, serveAsset } from './assets.mjs';
 import { boardSnapshot } from './board-snapshots.mjs';
 import { editDocument } from './edits.mjs';
@@ -220,7 +221,9 @@ export function createCoreRouteHandlers() {
         profileDir: deps.runtime.resolveEffectiveProfileDir(meta) ?? null,
         projectId: meta.projectId,
         boardCount: data.canvas?.scenes?.length ?? 0,
-        services: data.routing?.summary?.services ?? [],
+        services: (data.routing?.summary?.services ?? []).filter(
+          (/** @type {any} */ service) => service?.id !== BUILTIN_FRAMES_SERVICE_ID,
+        ),
         diagnostics: redactOutboundPayload(data.diagnostics ?? []),
         frameHandshake: deps.services.frames.stats(),
       });

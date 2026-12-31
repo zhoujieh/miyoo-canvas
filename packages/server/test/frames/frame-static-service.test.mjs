@@ -6,7 +6,7 @@ import { Readable } from 'node:stream';
 import test from 'node:test';
 import { createBlankFrameHtml } from '../../src/frames/frame-html-store.mjs';
 import {
-  MIYOO_FRAMES_SERVICE_ID,
+  BUILTIN_FRAMES_SERVICE_ID,
   buildFrameCspHeader,
   buildFrameStaticResponseHeaders,
   createBuiltinFramesStaticService,
@@ -126,7 +126,7 @@ test('buildFrameCspHeader and createBuiltinFramesStaticService produce strict sc
   const svc = createBuiltinFramesStaticService('/tmp/mock-desc', {
     proxyOrigin: 'http://miyoo-frames.demo.miyoo.localhost:47631',
   });
-  assert.equal(svc.id, MIYOO_FRAMES_SERVICE_ID);
+  assert.equal(svc.id, BUILTIN_FRAMES_SERVICE_ID);
   assert.equal(svc.upstreamType, 'static');
   assert.equal(svc.readOnly, true);
   assert.equal(svc.spaFallback, false);

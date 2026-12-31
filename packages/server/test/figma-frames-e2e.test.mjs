@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { parseHTML } from 'linkedom';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { flatServiceSubdomainLabel, MIYOO_FRAMES_SERVICE_ID } from '@miyoo/schema/board-subdomain';
+import { flatServiceSubdomainLabel, BUILTIN_FRAMES_SERVICE_ID } from '@miyoo/schema/board-subdomain';
 import { buildSafeSelector } from '../src/bridge/anchor-fingerprint.js';
 import { describeElement } from '../src/bridge/selection-describe.js';
 import { applyInlineStylePatch } from '../src/bridge/styles-inline-patch.js';
@@ -175,7 +175,7 @@ test('[代理] 本地模式（无 profile.json）：自动挂载 miyoo-frames �
     await rm(base, { recursive: true, force: true });
   });
 
-  const framesHost = `${MIYOO_FRAMES_SERVICE_ID}.${app.slug}.${CANVAS_HOSTNAME}:${app.port}`;
+  const framesHost = `${BUILTIN_FRAMES_SERVICE_ID}.${app.slug}.${CANVAS_HOSTNAME}:${app.port}`;
   const expectedFramesOrigin = `http://${framesHost}`;
 
   // 1) 无 profile.json 时首页 CSP frame-src 与 /api/canvas runtime.services 自动包含 miyoo-frames
@@ -187,11 +187,20 @@ test('[代理] 本地模式（无 profile.json）：自动挂载 miyoo-frames �
   const canvasRes = await fetch(`${app.origin}/${app.slug}/api/canvas`);
   assert.equal(canvasRes.status, 200);
   const canvasBody = await canvasRes.json();
-  const framesSvc = canvasBody.runtime.services.find(svc => svc.id === MIYOO_FRAMES_SERVICE_ID);
+  const framesSvc = canvasBody.runtime.services.find(svc => svc.id === BUILTIN_FRAMES_SERVICE_ID);
   assert.ok(framesSvc, 'runtime.services 必须自动挂载 miyoo-frames');
   assert.equal(framesSvc.proxy, true);
   assert.equal(framesSvc.proxyOrigin, expectedFramesOrigin);
   assert.equal(framesSvc.shareCookies, false);
+
+  const statusRes = await fetch(`${app.origin}/${app.slug}/api/status`);
+  assert.equal(statusRes.status, 200);
+  const statusBody = await statusRes.json();
+  assert.equal(
+    statusBody.services.some(svc => svc.id === BUILTIN_FRAMES_SERVICE_ID),
+    false,
+    '/api/status services 不得暴露内置 miyoo-frames',
+  );
 
   const pageToken = await fetchPageToken(app.origin, app.slug);
   const apiHeaders = {
@@ -459,7 +468,7 @@ test('[业务] 本地模式 Figma 导入端到端：Token 保存 → inspect →
   assert.equal(importedBoard?.source?.kind, 'frame');
 
   // 导入产物可直接经 miyoo-frames 代理打开
-  const framesHost = `${MIYOO_FRAMES_SERVICE_ID}.${app.slug}.${CANVAS_HOSTNAME}:${app.port}`;
+  const framesHost = `${BUILTIN_FRAMES_SERVICE_ID}.${app.slug}.${CANVAS_HOSTNAME}:${app.port}`;
   const htmlRes = await rawHttpRequest(app.port, {
     path: `/${importedBoard.source.path}`,
     headers: { Host: framesHost },
@@ -538,7 +547,7 @@ test('[鉴权] 公网评审模式（public-review）：禁止写接口 403，且
   };
 
   // 2) 主站首页 CSP frame-src 自动包含公网单层子域 p--miyoo-frames--demo.canvas.example.com
-  const flatLabel = flatServiceSubdomainLabel(MIYOO_FRAMES_SERVICE_ID, 'demo');
+  const flatLabel = flatServiceSubdomainLabel(BUILTIN_FRAMES_SERVICE_ID, 'demo');
   assert.equal(flatLabel, 'p--miyoo-frames--demo');
   const flatHost = `${flatLabel}.canvas.example.com`;
   const indexRes = await rawHttpRequest(app.port, { path: '/demo/', headers: authHeaders });

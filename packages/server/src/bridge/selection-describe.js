@@ -1,5 +1,5 @@
 // @ts-check
-import { MIYOO_NODE_ID_RE } from './anchor-fingerprint.js';
+import { FRAME_NODE_ID_RE } from './anchor-fingerprint.js';
 import { STYLE_PROPERTIES, TOKEN_NAME_RE } from './styles-rule-winner.js';
 
 const NON_TEXT_LEAF_TAGS = new Set([
@@ -138,7 +138,7 @@ export function describeElement(element, opts) {
     ? buildElementAnchorV2(element, x + w / 2, y + h / 2, { includeSourceHint: true })
     : null;
   const rawMiyooNodeId = element.getAttribute?.('data-miyoo-node');
-  const miyooNodeId = typeof rawMiyooNodeId === 'string' && MIYOO_NODE_ID_RE.test(rawMiyooNodeId)
+  const miyooNodeId = typeof rawMiyooNodeId === 'string' && FRAME_NODE_ID_RE.test(rawMiyooNodeId)
     ? rawMiyooNodeId
     : null;
   const rawTextContent = typeof element.textContent === 'string' ? element.textContent : '';

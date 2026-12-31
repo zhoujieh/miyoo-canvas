@@ -7,11 +7,11 @@
 import { randomBytes } from 'node:crypto';
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { MIYOO_FRAMES_SERVICE_ID } from '@miyoo/schema/board-subdomain';
+import { BUILTIN_FRAMES_SERVICE_ID } from '@miyoo/schema/board-subdomain';
 import { within } from '../project-location.mjs';
 import { FRAME_ID_RE } from './frame-html-store.mjs';
 
-export { MIYOO_FRAMES_SERVICE_ID };
+export { BUILTIN_FRAMES_SERVICE_ID };
 
 export const FIGMA_ASSET_FILENAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,120}\.(?:png|jpe?g|webp|svg|gif|avif|woff2?|ttf|otf)$/i;
 
@@ -204,7 +204,7 @@ export function buildFrameStaticResponseHeaders({ kind = 'frame-html', nonce = n
  */
 export function createBuiltinFramesStaticService(descDir, { proxyOrigin, configHash } = {}) {
   return {
-    id: MIYOO_FRAMES_SERVICE_ID,
+    id: BUILTIN_FRAMES_SERVICE_ID,
     builtin: true,
     readOnly: true,
     upstreamType: 'static',
@@ -228,9 +228,9 @@ export function createBuiltinFramesStaticService(descDir, { proxyOrigin, configH
 export function mergeBuiltinFramesServices(rawServices, descDir) {
   const list = Array.isArray(rawServices) ? rawServices : [];
   const filtered = list.filter(
-    /** @param {any} svc */ svc => svc && (svc.id !== MIYOO_FRAMES_SERVICE_ID || svc.builtin === true),
+    /** @param {any} svc */ svc => svc && (svc.id !== BUILTIN_FRAMES_SERVICE_ID || svc.builtin === true),
   );
-  if (typeof descDir === 'string' && descDir && !filtered.some(/** @param {any} svc */ svc => svc.id === MIYOO_FRAMES_SERVICE_ID)) {
+  if (typeof descDir === 'string' && descDir && !filtered.some(/** @param {any} svc */ svc => svc.id === BUILTIN_FRAMES_SERVICE_ID)) {
     filtered.push(createBuiltinFramesStaticService(descDir));
   }
   return filtered;

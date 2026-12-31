@@ -15,9 +15,9 @@ const DIRECT_LABEL_PATTERN = /^[a-z][a-z0-9-]{1,59}$/;
 const VALID_SUBDOMAIN_LABEL_PATTERN = /^b--[a-z0-9]+(?:-[a-z0-9]+)*(?:--[0-9a-f]{10})?$/;
 const FLAT_BOARD_LABEL_PATTERN = /^b--[0-9a-f]{12}$/;
 export const SERVICE_ID_PATTERN = /^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$/;
-export const MIYOO_FRAMES_SERVICE_ID = 'miyoo-frames';
+export const BUILTIN_FRAMES_SERVICE_ID = 'miyoo-frames';
 export const RESERVED_SERVICE_IDS = Object.freeze(new Set(['canvas', 'www', 'api', 'miyoo']));
-export const SYSTEM_RESERVED_SERVICE_IDS = Object.freeze(new Set([MIYOO_FRAMES_SERVICE_ID]));
+export const SYSTEM_RESERVED_SERVICE_IDS = Object.freeze(new Set([BUILTIN_FRAMES_SERVICE_ID]));
 export const SLUG_PATTERN = /^(?!xn-)(?!.*--)[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 /**

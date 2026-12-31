@@ -1,6 +1,6 @@
 // @ts-check
 import { isStackActive } from '@miyoo/schema/app-stack';
-import { MIYOO_FRAMES_SERVICE_ID } from '@miyoo/schema/board-subdomain';
+import { BUILTIN_FRAMES_SERVICE_ID } from '@miyoo/schema/board-subdomain';
 import { resolveBoardRuntimeContext } from '@miyoo/schema/container';
 import { deviceGeometry, resolveBoardDefaults } from '@miyoo/schema/layout';
 import { isProxiedServiceSource, isRunnerVirtualBoardId } from '@miyoo/schema/surface-model';
@@ -165,7 +165,7 @@ export function resolveProxyBoardContext(data, service, preview, requestUrl, ref
   const doc = data?.view ?? data?.canvas;
   /** @type {any[]} */
   const scenes = doc?.scenes ?? [];
-  const isBuiltinFrames = service.id === MIYOO_FRAMES_SERVICE_ID;
+  const isBuiltinFrames = service.id === BUILTIN_FRAMES_SERVICE_ID;
   const candidates = scenes.filter(scene => {
     if (isBuiltinFrames) {
       return scene?.source?.kind === 'frame'

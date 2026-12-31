@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  MIYOO_FRAMES_SERVICE_ID,
+  BUILTIN_FRAMES_SERVICE_ID,
   SYSTEM_RESERVED_SERVICE_IDS,
   flatServiceSubdomainLabel,
   isSystemReservedServiceId,
@@ -109,14 +109,14 @@ test('canvas.schema rejects invalid frameId, path traversal, and mismatched fram
   assert.ok(issues.some(item => item.level === 'error' && item.code === 'FRAME_PATH_MISMATCH'));
 });
 
-test('MIYOO_FRAMES_SERVICE_ID is blocked in user profile.json/canvas.services but allowed for system mounting', async () => {
-  assert.equal(MIYOO_FRAMES_SERVICE_ID, 'miyoo-frames');
+test('BUILTIN_FRAMES_SERVICE_ID is blocked in user profile.json/canvas.services but allowed for system mounting', async () => {
+  assert.equal(BUILTIN_FRAMES_SERVICE_ID, 'miyoo-frames');
   assert.equal(SYSTEM_RESERVED_SERVICE_IDS.has('miyoo-frames'), true);
   assert.equal(isSystemReservedServiceId('miyoo-frames'), true);
   assert.equal(validServiceId('miyoo-frames'), false);
   assert.equal(validServiceId('miyoo-frames', { allowSystem: true }), true);
 
-  const flatLabel = flatServiceSubdomainLabel(MIYOO_FRAMES_SERVICE_ID, 'demo-app');
+  const flatLabel = flatServiceSubdomainLabel(BUILTIN_FRAMES_SERVICE_ID, 'demo-app');
   assert.equal(flatLabel, 'p--miyoo-frames--demo-app');
   assert.deepEqual(parseFlatServiceSubdomainLabel(flatLabel), {
     serviceId: 'miyoo-frames',
@@ -166,8 +166,8 @@ test('surface-model and effectiveEnum handle frame while preserving SURFACE_KIND
 
 test('liveSource routes kind frame to builtin miyoo-frames service', () => {
   const services = new Map([
-    [MIYOO_FRAMES_SERVICE_ID, {
-      id: MIYOO_FRAMES_SERVICE_ID,
+    [BUILTIN_FRAMES_SERVICE_ID, {
+      id: BUILTIN_FRAMES_SERVICE_ID,
       proxy: true,
       proxyOrigin: 'http://miyoo-frames.demo.miyoo.localhost:47631',
       configHash: 'frames-v1',

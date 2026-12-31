@@ -6,7 +6,7 @@ import {
   sanitizeSourceHint,
 } from '@miyoo/schema/element-anchor';
 
-export const MIYOO_NODE_ID_RE = /^(?:root|n-[a-zA-Z0-9_-]{1,80})$/;
+export const FRAME_NODE_ID_RE = /^(?:root|n-[a-zA-Z0-9_-]{1,80})$/;
 
 const CROP_CONTEXT_PADDING = 24;
 const CROP_STYLE_PROPS = [
@@ -101,7 +101,7 @@ export function buildSafeSelector(element, findFn = null, { preserveShortFull = 
     }
   };
   const miyooNodeId = element.getAttribute?.('data-miyoo-node');
-  if (typeof miyooNodeId === 'string' && MIYOO_NODE_ID_RE.test(miyooNodeId)) {
+  if (typeof miyooNodeId === 'string' && FRAME_NODE_ID_RE.test(miyooNodeId)) {
     const nodeSel = '[data-miyoo-node="' + miyooNodeId + '"]';
     if (matchesUnique(nodeSel)) return nodeSel;
   }
@@ -127,7 +127,7 @@ export function buildSafeSelector(element, findFn = null, { preserveShortFull = 
     if (node !== element) {
       let anchor = null;
       const ancestorNodeId = node.getAttribute?.('data-miyoo-node');
-      if (typeof ancestorNodeId === 'string' && MIYOO_NODE_ID_RE.test(ancestorNodeId)) {
+      if (typeof ancestorNodeId === 'string' && FRAME_NODE_ID_RE.test(ancestorNodeId)) {
         anchor = '[data-miyoo-node="' + ancestorNodeId + '"]';
       } else if (node.id && !isEphemeralId(node.id)) anchor = '#' + cssEscape(node.id);
       else if (node.getAttribute?.('data-testid')) {

@@ -1,6 +1,6 @@
 import {
   BOARD_SUBDOMAIN_PREFIX,
-  MIYOO_FRAMES_SERVICE_ID,
+  BUILTIN_FRAMES_SERVICE_ID,
   boardNeedsIsolatedSubdomain,
   buildBoardProxyOrigin,
   effectiveBoardIdentityId,
@@ -38,7 +38,7 @@ export function liveSource(board, services, previews = [], scenarios = null) {
   if (!source || (source.kind !== 'url' && source.kind !== 'miniapp' && source.kind !== 'frame')) return null;
   if (source.kind === 'frame') {
     if (typeof source.path !== 'string' || !source.path) return null;
-    const service = services.get(MIYOO_FRAMES_SERVICE_ID);
+    const service = services.get(BUILTIN_FRAMES_SERVICE_ID);
     if (!service) return null;
     const origin = service.proxy ? service.proxyOrigin : service.origin;
     if (!origin) return null;
