@@ -18,11 +18,9 @@ export const DARK_CANVAS_BG_PRESETS = Object.freeze([
   Object.freeze({ id: 'sage', label: '青灰' }),
 ]);
 
-export const CANVAS_BG_PRESETS = LIGHT_CANVAS_BG_PRESETS;
-
 export const lightCanvasBgIds = LIGHT_CANVAS_BG_PRESETS.map(preset => preset.id);
 export const darkCanvasBgIds = DARK_CANVAS_BG_PRESETS.map(preset => preset.id);
-export const canvasBgIds = CANVAS_BG_PRESETS.map(preset => preset.id);
+export const canvasBgIds = LIGHT_CANVAS_BG_PRESETS.map(preset => preset.id);
 
 export function getCanvasBgPresetsForMode(mode = 'light') {
   return mode === 'dark' ? DARK_CANVAS_BG_PRESETS : LIGHT_CANVAS_BG_PRESETS;
