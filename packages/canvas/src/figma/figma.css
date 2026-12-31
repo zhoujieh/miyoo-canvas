@@ -1,0 +1,298 @@
+/* Figma 导入弹窗、Token 卡片与进度胶囊样式（仅布局定位与 CSS 变量引用，零硬编码外观值） */
+
+.figma-token-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+  padding: var(--spacing-lg);
+  background: var(--fill-hover);
+  min-inline-size: 0;
+}
+
+.figma-token-card--compact {
+  gap: var(--spacing-sm);
+  padding: var(--spacing-md);
+}
+
+.figma-token-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  min-inline-size: 0;
+}
+
+.figma-token-identity {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  min-inline-size: 0;
+}
+
+.figma-token-icon-ok {
+  flex: none;
+  color: var(--colors-success);
+}
+
+.figma-token-icon-idle {
+  flex: none;
+  color: var(--colors-text-secondary);
+}
+
+.figma-token-meta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xxs);
+  min-inline-size: 0;
+}
+
+.figma-token-hint {
+  margin: 0;
+  color: var(--colors-text-secondary);
+  font: var(--typography-caption);
+  line-height: 1.5;
+}
+
+.figma-token-masked {
+  font: var(--typography-mono-sm);
+  color: var(--colors-text-tertiary);
+}
+
+.figma-token-form {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  min-inline-size: 0;
+}
+
+.figma-token-input-wrap {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.figma-token-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  flex: none;
+}
+
+.figma-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+  min-inline-size: 0;
+}
+
+.figma-dialog-url-row {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  min-inline-size: 0;
+}
+
+.figma-dialog-url-input {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.figma-dialog-summary {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-md);
+  background: var(--fill-hover);
+  min-inline-size: 0;
+}
+
+.figma-dialog-summary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  min-inline-size: 0;
+}
+
+.figma-dialog-file-title {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--typography-title);
+  color: var(--colors-text);
+}
+
+.figma-page-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  min-inline-size: 0;
+}
+
+.figma-page-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xxs);
+  max-block-size: 220px;
+  overflow: auto;
+  min-inline-size: 0;
+}
+
+.figma-page-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  inline-size: 100%;
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border: 0;
+  background: transparent;
+  color: var(--colors-text);
+  text-align: start;
+  cursor: pointer;
+  min-inline-size: 0;
+}
+
+.figma-page-row:hover {
+  background: var(--fill-hover);
+}
+
+.figma-page-row[aria-pressed="true"] {
+  background: var(--fill-selected);
+}
+
+.figma-page-row-left {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  min-inline-size: 0;
+}
+
+.figma-page-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 16px;
+  block-size: 16px;
+  flex: none;
+  background: var(--fill-control);
+  color: var(--colors-on-primary);
+}
+
+.figma-page-row[aria-pressed="true"] .figma-page-check {
+  background: var(--colors-primary);
+}
+
+.figma-page-name {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--typography-label);
+  color: var(--colors-text);
+}
+
+.figma-page-counts {
+  flex: none;
+  font: var(--typography-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--colors-text-tertiary);
+  white-space: nowrap;
+}
+
+.figma-dialog-switch-row {
+  padding: var(--spacing-xs) 0;
+}
+
+.figma-dialog-note {
+  margin: 0;
+  color: var(--colors-text-secondary);
+  font: var(--typography-caption);
+  line-height: 1.5;
+}
+
+.figma-dialog-error {
+  margin: 0;
+  color: var(--colors-danger);
+  font: var(--typography-caption);
+  line-height: 1.5;
+}
+
+.figma-progress-pill {
+  position: fixed;
+  inset-block-end: var(--spacing-xl);
+  inset-inline-end: var(--spacing-xl);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  inline-size: min(320px, calc(100vw - var(--spacing-xxl)));
+  padding: var(--spacing-md) var(--spacing-lg);
+  background: var(--colors-surface);
+  color: var(--colors-text);
+}
+
+.figma-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  min-inline-size: 0;
+}
+
+.figma-progress-title {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-inline-size: 0;
+}
+
+.figma-progress-bar {
+  position: relative;
+  inline-size: 100%;
+  block-size: 4px;
+  background: var(--fill-control);
+  overflow: hidden;
+}
+
+.figma-progress-fill {
+  block-size: 100%;
+  background: var(--colors-inspect);
+}
+
+.figma-progress-fill--done {
+  background: var(--colors-success);
+}
+
+.figma-progress-fill--error {
+  background: var(--colors-danger);
+}
+
+.figma-progress-warnings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xxs);
+  color: var(--colors-warning);
+  font: var(--typography-caption);
+  line-height: 1.45;
+}
+
+.figma-progress-warning-head {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+
+.figma-progress-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+}
+
+.figma-progress-count {
+  font: var(--typography-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--colors-text-tertiary);
+}
