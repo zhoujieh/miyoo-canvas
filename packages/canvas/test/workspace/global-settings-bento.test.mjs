@@ -125,7 +125,7 @@ describe('全局设置单层面板、快捷键编排、渲染隔离与语音运�
     assert.match(lightSectionsHtml, /data-bg="sage"[^>]*data-canvas-bg-swatch="sage"/, '浅色模式包含青灰画布背景预设');
     assert.doesNotMatch(lightSectionsHtml, /data-bg="charcoal"|data-canvas-bg-swatch="charcoal"/, '浅色模式严禁出现深炭画布背景选项');
     assert.equal((lightSectionsHtml.match(/data-canvas-bg-swatch="/g) ?? []).length, 6, '浅色模式包含 6 套画布背景预设');
-    assert.match(lightSectionsHtml, /data-testid="global-settings-toolbar-position"/);
+    assert.match(lightSectionsHtml, /data-testid="global-settings-toolbar-position"[\s\S]*?data-layout="intrinsic"[\s\S]*?data-shape="rounded"/);
     assert.match(lightSectionsHtml, /data-testid="global-settings-toolbar-magnify"/);
     assert.doesNotMatch(lightSectionsHtml, /global-settings-voice-source/, '个人语音 API 不再展示顶部冗余长来源说明');
     assert.doesNotMatch(lightSectionsHtml, /astryx-segmented-control/, '外观与画布分类不再使用 SegmentedControl 切换主题或字号');

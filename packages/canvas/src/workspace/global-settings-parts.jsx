@@ -41,7 +41,7 @@ export function buildToolbarAppearanceSections({
               label="工具栏位置"
               aria-labelledby={toolbarPositionControlId}
               shape="rounded"
-              layout="fill"
+              layout="intrinsic"
               options={TOOLBAR_POSITION_OPTIONS}
               value={toolbarPosition === 'bottom' ? 'bottom' : 'right'}
               onChange={(/** @type {string} */ value) => preferencesStore?.setToolbarPosition(value)}

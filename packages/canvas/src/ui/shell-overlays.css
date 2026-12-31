@@ -172,11 +172,6 @@ html[data-input-modality="keyboard"] :is(.ui-button, .ui-icon-button)[data-varia
 :is([data-astryx-theme="canvas"], .ui-anchored-panel, :root) .ui-input.ui-search-input:hover:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]) {
   background-color: var(--fill-input-hover);
 }
-.ui-search-input input[type="search"]::-webkit-search-decoration,
-.ui-search-input input[type="search"]::-webkit-search-cancel-button {
-  -webkit-appearance: none;
-  appearance: none;
-}
 .ui-input:has(:disabled, [aria-disabled="true"], [data-disabled="true"]) {
   background-color: var(--fill-hover);
   color: var(--colors-text-disabled);
@@ -247,26 +242,11 @@ html[data-input-modality="keyboard"] :is(.ui-button, .ui-icon-button)[data-varia
   font: var(--typography-label-strong);
 }
 .ui-segmented {
-  position: relative;
-  isolation: isolate;
-  display: grid;
-  grid-template-columns: repeat(var(--segment-count), 1fr);
-  align-self: start;
-  padding: var(--spacing-xs);
   min-inline-size: 0;
   background: var(--fill-control);
 }
-.ui-segmented[data-layout="fill"] {
-  align-self: stretch;
-}
 .ui-segmented button[role="radio"] {
-  display: grid;
-  place-items: center;
   padding-inline: var(--spacing-sm);
-  min-block-size: 24px;
-  min-inline-size: 24px;
-  border: 0;
-  background: transparent;
   color: var(--colors-text);
   font: var(--typography-body-sm);
   white-space: nowrap;
@@ -275,11 +255,6 @@ html[data-input-modality="keyboard"] :is(.ui-button, .ui-icon-button)[data-varia
   background: var(--fill-hover);
 }
 .ui-segment-thumb {
-  position: absolute;
-  z-index: -1;
-  inset-block: var(--spacing-xs);
-  inset-inline-start: var(--spacing-xs);
-  inline-size: var(--segment-thumb-width, calc((100% - 2 * var(--spacing-xs)) / var(--segment-count)));
   background: var(--fill-thumb);
 }
 .ui-dialog, .ui-drawer {

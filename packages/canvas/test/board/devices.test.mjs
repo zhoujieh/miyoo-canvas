@@ -224,11 +224,13 @@ test('[业务] DeviceSelector 分段保持单行、横竖屏按钮带填充背�
   assert.match(landscapeMarkup, /ui-board-orientation-btn[\s\S]*data-glyph="RectangleHorizontal"/);
 
   assert.equal(distCssDeclarations('.ui-segmented button[role="radio"]').get('white-space'), 'nowrap');
-  assert.equal(distCssDeclarations('.ui-segmented.ui-segmented--rounded').get('border-radius'), 'var(--rounded-md)');
-  assert.equal(distCssDeclarations('.ui-segmented.ui-segmented--rounded button[role="radio"]').get('border-radius'), 'var(--rounded-sm)');
-  assert.equal(distCssDeclarations('.ui-segmented.ui-segmented--rounded .ui-segment-thumb').get('border-radius'), 'var(--rounded-sm)');
+  assert.equal(distCssDeclarations('.ui-segmented').get('border-radius'), 'var(--control-radius, var(--radius-element, 8px))');
+  assert.equal(distCssDeclarations('.ui-segmented>button[role=radio]').get('border-radius'), 'max(2px,calc(var(--control-radius, 8px) - var(--control-inset, 3px)))');
+  assert.equal(distCssDeclarations('.ui-segment-thumb').get('border-radius'), 'max(2px,calc(var(--control-radius, 8px) - var(--control-inset, 3px)))');
+  assert.equal(distCssDeclarations('.ui-board-properties').get('--control-radius'), 'var(--control-radius-compact, 6px)');
   assert.equal(distCssDeclarations('.ui-board-properties .ui-segmented button[role="radio"]').get('flex'), '1 0 auto');
   assert.equal(distCssDeclarations('.ui-board-properties .ui-board-orientation-btn').get('background-color'), 'var(--fill-control)');
+  assert.equal(distCssDeclarations('.ui-board-properties .ui-board-orientation-btn').get('border-radius'), 'var(--control-radius)');
   assert.ok(distCssHasRule(/\.ui-segment-thumb\b/, /--segment-thumb-offset/));
 });
 

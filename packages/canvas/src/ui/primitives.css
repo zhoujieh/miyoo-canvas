@@ -125,21 +125,13 @@
   margin-block-start: var(--spacing-lg);
 }
 .ui-section-header {
-  display: flex;
-  align-items: center;
   gap: var(--spacing-xs);
   min-block-size: var(--section-header-height);
   inline-size: 100%;
   margin: 0;
   padding: 0;
-  border: 0;
   color: var(--colors-text-secondary);
-  background: transparent;
   font: var(--typography-label-strong);
-  text-align: start;
-}
-button.ui-section-header {
-  cursor: pointer;
 }
 .ui-section-header > .ui-morph-glyph {
   order: 1;
@@ -254,7 +246,7 @@ button.ui-section-header {
   block-size: var(--field-height);
   min-block-size: var(--field-height);
   padding-inline: var(--spacing-sm);
-  border-radius: var(--rounded-sm);
+  border-radius: var(--control-radius);
   background: var(--fill-control);
   color: var(--colors-text);
   font: var(--typography-body);
@@ -736,12 +728,29 @@ button.ui-section-header {
   gap: 10px;
   padding: 4px;
 }
+.global-settings-toolbar-position {
+  display: flex;
+  justify-content: flex-end;
+  min-inline-size: 0;
+}
+.global-settings-toolbar-position .ui-segmented {
+  inline-size: max-content;
+  max-inline-size: 100%;
+  flex: none;
+}
+.global-settings-toolbar-position .ui-segmented > button[role="radio"] {
+  min-block-size: calc(22px * var(--ui-font-scale, 1));
+  padding-block: 2px;
+  padding-inline: 12px;
+  font: var(--typography-body-sm);
+}
 .global-settings-bg-row {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
-  gap: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
   padding: 4px;
+  min-inline-size: 0;
 }
 .global-settings-graphic-option {
   position: relative;
@@ -883,6 +892,8 @@ button.ui-section-header {
   font: var(--typography-font-sample-xlarge);
 }
 .global-settings-bg-option {
+  flex: 0 0 36px;
+  inline-size: 36px;
   block-size: 36px;
   background-color: var(--canvas-swatch);
   background-image: radial-gradient(circle, var(--canvas-swatch-dot) 1px, transparent 1px);
@@ -1076,10 +1087,6 @@ button.ui-section-header {
     min-block-size: 0;
   }
   .global-settings-graphic-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-  .global-settings-bg-row {
-    grid-auto-flow: row;
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
@@ -1494,14 +1501,18 @@ button.agent-avatar-button:hover {
 :is(.ui-button, .ui-icon-button) {
   border-radius: var(--rounded-full);
 }
+.ui-board-properties {
+  --control-radius: var(--control-radius-compact, 6px);
+  --control-inset: 3px;
+}
 .ui-board-properties .ui-board-orientation-btn {
-  border-radius: var(--rounded-hover-compact);
+  border-radius: var(--control-radius);
 }
 :is(.ui-button, .ui-icon-button):not(:disabled, [aria-disabled="true"], .workspace-pill):hover {
   box-shadow: none;
 }
 :where(.ui-input) {
-  border-radius: var(--rounded-md);
+  border-radius: var(--control-radius);
   box-shadow: none;
 }
 :where(.ui-input) :where(input, textarea, [role="combobox"]) {
@@ -1511,31 +1522,10 @@ html:not([data-input-modality="keyboard"]) :where(.ui-input):focus-within {
   box-shadow: none;
 }
 .canvas-inspector-field :is(.ui-input, .ui-input input, .ui-input textarea, .ui-input [role="combobox"]) {
-  border-radius: var(--rounded-sm);
-}
-.ui-segmented {
-  border-radius: var(--rounded-full);
-}
-.ui-search-rounded {
-  border-radius: var(--rounded-md);
+  border-radius: var(--control-radius);
 }
 .ui-search-pill {
-  border-radius: var(--rounded-full);
   padding-inline: var(--spacing-3, 12px);
-}
-.ui-segmented button[role="radio"] {
-  border-radius: var(--rounded-full);
-}
-.ui-segment-thumb {
-  border-radius: var(--rounded-full);
-  box-shadow: none;
-}
-.ui-segmented.ui-segmented--rounded {
-  border-radius: var(--rounded-md);
-}
-.ui-segmented.ui-segmented--rounded button[role="radio"],
-.ui-segmented.ui-segmented--rounded .ui-segment-thumb {
-  border-radius: var(--rounded-sm);
 }
 .ui-dialog, .ui-drawer {
   border-radius: var(--rounded-panel);
@@ -1733,7 +1723,7 @@ dialog.ui-drawer .ui-panel {
   border-radius: var(--rounded-md);
 }
 .canvas-inline-stage .ui-input {
-  border-radius: var(--rounded-md);
+  border-radius: var(--control-radius);
 }
 .canvas-marquee {
   box-shadow: inset 0 0 0 1px var(--colors-inspect);

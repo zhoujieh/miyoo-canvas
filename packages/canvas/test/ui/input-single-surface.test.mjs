@@ -80,23 +80,43 @@ test('dist/workspace.css 单层输入表面契约覆盖常态/hover/focus-within
   );
   assert.match(
     distCss,
-    /\.ui-search-pill\{border-radius:var\(--rounded-full\)/,
-    'SearchInput pill 形态应使用 --rounded-full',
+    /\.ui-search-input\{border-radius:var\(--control-radius,\s*8px\)\}/,
+    'SearchInput 默认形态应消费主题变量 --control-radius',
   );
   assert.match(
     distCss,
-    /\.ui-search-rounded\{border-radius:var\(--rounded-md\)\}/,
-    'SearchInput rounded 形态应使用 --rounded-md',
+    /\.ui-search-input\[data-shape=pill\][^{]*\{border-radius:var\(--control-radius-pill,\s*9999px\)\}/,
+    'SearchInput pill 形态应消费主题变量 --control-radius-pill (9999px)',
   );
   assert.match(
     distCss,
-    /\.ui-segmented\.ui-segmented--rounded\{border-radius:var\(--rounded-md\)\}/,
-    'Segmented rounded 外轨应使用 --rounded-md (8px)',
+    /\.ui-segmented\{[^}]*border-radius:var\(--control-radius,\s*var\(--radius-element,\s*8px\)\)/,
+    'Segmented 外轨应消费主题变量 --control-radius',
   );
   assert.match(
     distCss,
-    /\.ui-segmented\.ui-segmented--rounded button\[role=radio\],\.ui-segmented\.ui-segmented--rounded \.ui-segment-thumb\{border-radius:var\(--rounded-sm\)\}/,
-    'Segmented rounded 滑块与选项应使用同心 --rounded-sm (4px)',
+    /\.ui-segment-thumb\{[^}]*border-radius:max\(2px,\s*calc\(var\(--control-radius,\s*8px\) - var\(--control-inset,\s*3px\)\)\)/,
+    'Segmented 滑块应消费同心圆角公式',
+  );
+  assert.match(
+    distCss,
+    /\.ui-field\{[^}]*border-radius:var\(--control-radius\)/,
+    '复合输入框 .ui-field 应消费主题变量 --control-radius',
+  );
+  assert.match(
+    distCss,
+    /button\.ui-section-header:hover\{background-color:transparent;/,
+    '折叠面板标题 hover 须保持透明无灰底',
+  );
+  assert.match(
+    distCss,
+    /\.global-settings-bg-row\{[^}]*display:flex;flex-wrap:wrap;justify-content:flex-end/,
+    '画布背景色块行须改为 flex-wrap 换行',
+  );
+  assert.match(
+    distCss,
+    /\.global-settings-bg-option\{[^}]*flex:0 0 36px;inline-size:36px;block-size:36px/,
+    '画布背景色块须固定 36x36 正方形',
   );
 });
 
@@ -117,6 +137,7 @@ test('SearchInput 支持 pill/rounded 双形态与默认图标清空，SearchPil
     onChange() {},
   }));
   assert.match(roundedHtml, /ui-input ui-search-input ui-search-rounded/);
+  assert.match(roundedHtml, /data-shape="rounded"/);
   assert.match(roundedHtml, /data-glyph="Search"/);
   assert.match(roundedHtml, /type="button"/, '有值时默认 hasClear 应渲染清空按钮');
 
@@ -128,7 +149,8 @@ test('SearchInput 支持 pill/rounded 双形态与默认图标清空，SearchPil
     hasClear: false,
     onChange() {},
   }));
-  assert.match(pillHtml, /ui-input ui-search-input ui-search-pill/);
+  assert.match(pillHtml, /ui-input ui-search-input ui-search-input-pill ui-search-pill/);
+  assert.match(pillHtml, /data-shape="pill"/);
   assert.match(pillHtml, /data-glyph="Search"/);
   assert.doesNotMatch(pillHtml, /type="button"/, 'hasClear=false 时不应渲染清空按钮');
 
@@ -138,7 +160,7 @@ test('SearchInput 支持 pill/rounded 双形态与默认图标清空，SearchPil
     value: '',
     onChange() {},
   }));
-  assert.match(aliasHtml, /ui-input ui-search-input ui-search-pill/);
+  assert.match(aliasHtml, /ui-input ui-search-input ui-search-input-pill ui-search-pill/);
 
   const options = [{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }];
   const segDefaultHtml = renderToStaticMarkup(React.createElement(Segmented, {
@@ -147,7 +169,7 @@ test('SearchInput 支持 pill/rounded 双形态与默认图标清空，SearchPil
     value: 'a',
     onChange() {},
   }));
-  assert.match(segDefaultHtml, /class="ui-segmented ui-segmented--pill"/);
+  assert.match(segDefaultHtml, /class="ui-segmented ui-segmented--pill"[^>]*data-shape="pill"/);
 
   const segRoundedHtml = renderToStaticMarkup(React.createElement(Segmented, {
     shape: 'rounded',
@@ -156,5 +178,5 @@ test('SearchInput 支持 pill/rounded 双形态与默认图标清空，SearchPil
     value: 'a',
     onChange() {},
   }));
-  assert.match(segRoundedHtml, /class="ui-segmented ui-segmented--rounded"/);
+  assert.match(segRoundedHtml, /class="ui-segmented ui-segmented--rounded"[^>]*data-shape="rounded"/);
 });

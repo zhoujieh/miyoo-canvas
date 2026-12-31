@@ -92,6 +92,7 @@ export function Segmented(/** @type {any} */ { shape = 'pill', className, render
   const shapeClass = shape === 'rounded' ? 'ui-segmented--rounded' : 'ui-segmented--pill';
   return (
     <MiyooSegmented
+      shape={shape}
       className={classes(shapeClass, className)}
       renderIcon={renderIcon ?? (icon => (typeof icon === 'string' ? <Glyph name={icon} /> : icon))}
       {...props}

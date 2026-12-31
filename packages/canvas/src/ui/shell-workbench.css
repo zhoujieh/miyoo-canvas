@@ -95,8 +95,7 @@ dialog.ui-drawer .ui-panel {
   overflow: hidden;
   pointer-events: none;
 }
-:is(.ui-button, .ui-icon-button,
-  .ui-segmented, .ui-segmented button) {
+:is(.ui-button, .ui-icon-button) {
   border: 0;
 }
 /* 外壳组件的形状与表面。 */
