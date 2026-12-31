@@ -49,8 +49,7 @@ export function useFreeElements(/** @type {any} */ {
   selectedSet = null,
   suppressBoardClick = null,
   onSelect,
-  onElementPreview,
-  onFigmaPaste = null,
+  onElementPreview, onFigmaPaste = null,
   canEditCanvas = true,
 }) {
   const scene = useMeasuredTextScene(rawScene);

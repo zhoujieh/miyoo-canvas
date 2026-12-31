@@ -1,4 +1,5 @@
 // @ts-check
+import { disposeQuietly } from '@miyoo/schema/errors';
 import { patchFrameHtml } from '../figma/figma-api-client.mjs';
 
 export const FRAME_PATCH_DEBOUNCE_MS = 180;
@@ -147,6 +148,100 @@ export function buildFrameUndoStylePatch(currentDraft, targetDraft) {
 }
 
 /**
+ * 归一化待排队的样式键值对
+ * @param {Record<string, string | null> | null | undefined} styles
+ * @returns {Record<string, string | null>}
+ */
+function normalizeQueuedStyles(styles) {
+  /** @type {Record<string, string | null>} */
+  const normalized = {};
+  for (const [rawProp, rawValue] of Object.entries(styles ?? {})) {
+    const prop = normalizeStylePropToKebab(rawProp);
+    if (!prop) continue;
+    normalized[prop] = rawValue === null || rawValue === undefined ? null : String(rawValue);
+  }
+  return normalized;
+}
+
+/**
+ * 将节点桶序列化为 `PATCH /api/frames/:frameId` 所需的 ops 列表
+ * @param {Map<string, { nodeId: string, styles?: Record<string, string | null>, text?: string }>} opsByNode
+ */
+function serializeFrameBucketOps(opsByNode) {
+  return [...opsByNode.values()].map(entry => ({
+    nodeId: entry.nodeId,
+    ...(entry.styles && Object.keys(entry.styles).length > 0 ? { styles: { ...entry.styles } } : {}),
+    ...(entry.text !== undefined ? { text: entry.text } : {}),
+  }));
+}
+
+/**
+ * 调度防抖刷新或立即刷新
+ * @param {any} bucket
+ * @param {boolean} immediate
+ * @param {number} debounceMs
+ * @param {() => Promise<any>} flushFn
+ */
+function scheduleBucketFlush(bucket, immediate, debounceMs, flushFn) {
+  if (immediate || debounceMs <= 0) return flushFn();
+  return new Promise(resolve => {
+    bucket.resolvers.push(resolve);
+    if (bucket.timer) clearTimeout(bucket.timer);
+    bucket.timer = setTimeout(() => {
+      bucket.timer = null;
+      void flushFn();
+    }, debounceMs);
+  });
+}
+
+/**
+ * 执行单次 Frame 补丁落盘并通知所有等待方
+ * @param {{
+ *   frameId: string,
+ *   boardId: string | null,
+ *   ops: Array<Record<string, any>>,
+ *   resolvers: Array<(res: any) => void>,
+ *   isDisposed: () => boolean,
+ *   patchFn: (frameId: string, ops: Array<Record<string, any>>) => Promise<any>,
+ *   onSaved: any,
+ *   onError: any,
+ *   onStateChange: any,
+ * }} params
+ */
+async function executeFramePatchTask({
+  frameId,
+  boardId,
+  ops,
+  resolvers,
+  isDisposed,
+  patchFn,
+  onSaved,
+  onError,
+  onStateChange,
+}) {
+  if (isDisposed()) {
+    const cancelled = { ok: false, cancelled: true };
+    for (const resolve of resolvers) resolve(cancelled);
+    return cancelled;
+  }
+  onStateChange?.('saving');
+  try {
+    const result = await patchFn(frameId, ops);
+    onStateChange?.('saved');
+    onSaved?.({ frameId, boardId, ops, result });
+    const payload = { ok: true, result, ops };
+    for (const resolve of resolvers) resolve(payload);
+    return payload;
+  } catch (error) {
+    onStateChange?.('error');
+    onError?.(error, { frameId, boardId, ops });
+    const payload = { ok: false, error, ops };
+    for (const resolve of resolvers) resolve(payload);
+    return payload;
+  }
+}
+
+/**
  * 创建按 `frameId` 隔离的 180ms 防抖批量落盘队列（串行执行 `PATCH /api/frames/:frameId` 防并发覆盖）
  * @param {{
  *   patchFn?: ((frameId: string, ops: Array<Record<string, any>>) => Promise<any>),
@@ -171,13 +266,7 @@ export function createFrameStylePersistence({
   function ensureBucket(frameId) {
     let bucket = buckets.get(frameId);
     if (!bucket) {
-      bucket = {
-        opsByNode: new Map(),
-        boardId: null,
-        timer: null,
-        resolvers: [],
-        inFlight: Promise.resolve(),
-      };
+      bucket = { opsByNode: new Map(), boardId: null, timer: null, resolvers: [], inFlight: Promise.resolve() };
       buckets.set(frameId, bucket);
     }
     return bucket;
@@ -187,46 +276,26 @@ export function createFrameStylePersistence({
   function flushFrame(frameId) {
     const bucket = buckets.get(frameId);
     if (!bucket) return Promise.resolve({ ok: true, skipped: true });
-    if (bucket.timer) {
-      clearTimeout(bucket.timer);
-      bucket.timer = null;
-    }
-    if (bucket.opsByNode.size === 0) {
-      return bucket.inFlight;
-    }
+    if (bucket.timer) { clearTimeout(bucket.timer); bucket.timer = null; }
+    if (bucket.opsByNode.size === 0) return bucket.inFlight;
 
-    const ops = [...bucket.opsByNode.values()].map(entry => ({
-      nodeId: entry.nodeId,
-      ...(entry.styles && Object.keys(entry.styles).length > 0 ? { styles: { ...entry.styles } } : {}),
-      ...(entry.text !== undefined ? { text: entry.text } : {}),
-    }));
+    const ops = serializeFrameBucketOps(bucket.opsByNode);
     const boardId = bucket.boardId;
     const resolvers = bucket.resolvers.splice(0, bucket.resolvers.length);
     bucket.opsByNode.clear();
 
-    const task = bucket.inFlight.then(async () => {
-      if (disposed) {
-        const cancelled = { ok: false, cancelled: true };
-        for (const resolve of resolvers) resolve(cancelled);
-        return cancelled;
-      }
-      onStateChange?.('saving');
-      try {
-        const result = await patchFn(frameId, ops);
-        onStateChange?.('saved');
-        onSaved?.({ frameId, boardId, ops, result });
-        const payload = { ok: true, result, ops };
-        for (const resolve of resolvers) resolve(payload);
-        return payload;
-      } catch (error) {
-        onStateChange?.('error');
-        onError?.(error, { frameId, boardId, ops });
-        const payload = { ok: false, error, ops };
-        for (const resolve of resolvers) resolve(payload);
-        return payload;
-      }
-    });
-    bucket.inFlight = task.catch(() => {});
+    const task = bucket.inFlight.then(() => executeFramePatchTask({
+      frameId,
+      boardId,
+      ops,
+      resolvers,
+      isDisposed: () => disposed,
+      patchFn,
+      onSaved,
+      onError,
+      onStateChange,
+    }));
+    bucket.inFlight = Promise.resolve(disposeQuietly(task));
     return task;
   }
 
@@ -241,34 +310,14 @@ export function createFrameStylePersistence({
     if (disposed || !frameId || !nodeId || !FRAME_NODE_ID_RE.test(nodeId)) {
       return Promise.resolve({ ok: false, skipped: true });
     }
-    /** @type {Record<string, string | null>} */
-    const normalized = {};
-    for (const [rawProp, rawValue] of Object.entries(styles ?? {})) {
-      const prop = normalizeStylePropToKebab(rawProp);
-      if (!prop) continue;
-      normalized[prop] = rawValue === null || rawValue === undefined ? null : String(rawValue);
-    }
-    if (Object.keys(normalized).length === 0) {
-      return Promise.resolve({ ok: true, skipped: true });
-    }
-
+    const normalized = normalizeQueuedStyles(styles);
+    if (Object.keys(normalized).length === 0) return Promise.resolve({ ok: true, skipped: true });
     const bucket = ensureBucket(frameId);
     if (boardId) bucket.boardId = boardId;
     const prev = bucket.opsByNode.get(nodeId) ?? { nodeId };
     prev.styles = { ...(prev.styles ?? {}), ...normalized };
     bucket.opsByNode.set(nodeId, prev);
-
-    if (immediate || debounceMs <= 0) {
-      return flushFrame(frameId);
-    }
-    return new Promise(resolve => {
-      bucket.resolvers.push(resolve);
-      if (bucket.timer) clearTimeout(bucket.timer);
-      bucket.timer = setTimeout(() => {
-        bucket.timer = null;
-        void flushFrame(frameId);
-      }, debounceMs);
-    });
+    return scheduleBucketFlush(bucket, immediate, debounceMs, () => flushFrame(frameId));
   }
 
   /**
@@ -287,47 +336,25 @@ export function createFrameStylePersistence({
     const prev = bucket.opsByNode.get(nodeId) ?? { nodeId };
     prev.text = text;
     bucket.opsByNode.set(nodeId, prev);
-
-    if (immediate || debounceMs <= 0) {
-      return flushFrame(frameId);
-    }
-    return new Promise(resolve => {
-      bucket.resolvers.push(resolve);
-      if (bucket.timer) clearTimeout(bucket.timer);
-      bucket.timer = setTimeout(() => {
-        bucket.timer = null;
-        void flushFrame(frameId);
-      }, debounceMs);
-    });
+    return scheduleBucketFlush(bucket, immediate, debounceMs, () => flushFrame(frameId));
   }
 
   /** @param {string} [frameId] */
   function flush(frameId = undefined) {
-    if (frameId) return flushFrame(frameId);
-    return Promise.all([...buckets.keys()].map(id => flushFrame(id)));
+    return frameId ? flushFrame(frameId) : Promise.all([...buckets.keys()].map(id => flushFrame(id)));
   }
 
   function dispose() {
     disposed = true;
     for (const bucket of buckets.values()) {
-      if (bucket.timer) {
-        clearTimeout(bucket.timer);
-        bucket.timer = null;
-      }
-      for (const resolve of bucket.resolvers.splice(0, bucket.resolvers.length)) {
-        resolve({ ok: false, cancelled: true });
-      }
+      if (bucket.timer) { clearTimeout(bucket.timer); bucket.timer = null; }
+      for (const resolve of bucket.resolvers.splice(0, bucket.resolvers.length)) resolve({ ok: false, cancelled: true });
       bucket.opsByNode.clear();
     }
     buckets.clear();
   }
 
-  return {
-    queueStylePatch,
-    queueTextPatch,
-    flush,
-    dispose,
-  };
+  return { queueStylePatch, queueTextPatch, flush, dispose };
 }
 
 /**

@@ -1,6 +1,6 @@
 // @ts-check
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Center, LayoutPanel as RawLayoutPanel, Text as RawText } from './ui/workspace-controls';
+import { Center, LayoutPanel as RawLayoutPanel, PanelClose, Text as RawText, ToolButton as RawToolButton } from './ui/workspace-ui';
 import { Canvas as RawCanvas } from './canvas/canvas';
 import { BACK_BOUNDARY_NOTICE, useBoardBridges } from './board/board-bridge';
 import { useBoardMoves, useCanvasData } from './canvas/canvas-data';
@@ -33,7 +33,6 @@ import { countChangeSheetEntryItems, hasChangeSheetDeliveryFallback, isChangeShe
 import { ChangeSheetToolbarButton as RawChangeSheetToolbarButton } from './inspector/change-sheet-trigger';
 import { useChangeSheet } from './inspector/use-change-sheet';
 import { useStyleDrafts } from './inspector/style-drafts';
-import { PanelClose, ToolButton as RawToolButton } from './ui/workspace-ui';
 import { MOTION_PRESETS, MotionPanel as RawMotionPanel } from './ui/motion';
 import { projectSlugFromLocation } from './canvas/project-path.mjs';
 import { resolveRestoreSceneTarget, resolveSceneEntryById } from './workspace/scene-navigation-model.mjs';
@@ -48,8 +47,7 @@ import { useAgentSelection } from './workspace/use-agent-selection';
 import { createCapabilityGate } from './workspace/capabilities.mjs';
 import { confirmReviewerEntry, hasConfirmedReviewerEntry, shouldShowReviewerEntry } from './review/review-author.mjs';
 import { useExpandBoard } from './flow/use-expand-board';
-import { useFrameCreation } from './frame/use-frame-creation';
-import { FigmaImportOverlays, useFigmaImportController } from './figma/use-figma-import-controller';
+import { FigmaImportOverlays, useWorkspaceFrameFigma } from './figma/use-workspace-frame-figma';
 import { WORKSPACE_COMMANDS, createWorkspaceStore } from './workspace/workspace-store.mjs';
 import {
   clearWorkspaceSelectedChangeItem,
@@ -231,8 +229,7 @@ function Workspace({
   }));
 
   const hasInspector = capabilities.canEditCanvas
-    ? (mode === 'frame'
-      || (mode === 'edit' ? (Boolean(styles.element) || (showingBoard && (Boolean(board) || Boolean(sectionItem)))) : (mode === 'preview' && (Boolean(board) || Boolean(sectionItem) || selectedBoardIds.length >= 2))))
+    ? (mode === 'frame' || (mode === 'edit' ? (Boolean(styles.element) || (showingBoard && (Boolean(board) || Boolean(sectionItem)))) : (mode === 'preview' && (Boolean(board) || Boolean(sectionItem) || selectedBoardIds.length >= 2))))
     : (capabilities.canManageScenarios && mode === 'preview' && Boolean(board) && Boolean(selected));
   const inspectorVisible = hasInspector && inspectorOpen && (mode !== 'preview' || showingBoard) && (mode !== 'edit' || Boolean(styles.element) || showingBoard);
   const floating = !inspectorPinned && !drawerLayout && (mode === 'edit' || showingBoard || !inspectorOpen);
@@ -326,8 +323,7 @@ function Workspace({
     onClearSelection: () => handleSelectBoard(null, true),
   });
   const expandBoard = useExpandBoard(/** @type {any} */ ({ data, model, scene, styles, history, patchDocument, locateBoard, changeMode, showTransientStatus }));
-  const frameCreation = useFrameCreation({ data, scene, current, history, changeMode, onSelect: handleSelectBoard, showTransientStatus, canEditCanvas: capabilities.canEditCanvas });
-  const figmaImport = useFigmaImportController({ enabled: capabilities.canEditCanvas && !isPublicReview, currentSceneId: current.id, entries, model, chooseScene, selectBoard: handleSelectBoard, refreshData, showTransientStatus });
+  const { frameCreation, figmaImport } = useWorkspaceFrameFigma({ data, scene, current, entries, model, history, changeMode, chooseScene, selectBoard: handleSelectBoard, refreshData, showTransientStatus, canEditCanvas: capabilities.canEditCanvas, isPublicReview });
   const companionSuppressedBoardIds = useMemo(() => new Set([...refreshingBoardIds, ...workspaceActivity.activeGlowBoardIds]), [refreshingBoardIds, workspaceActivity.activeGlowBoardIds]);
   const showEmptyCanvasChat = shouldShowEmptyCanvasChat(/** @type {any} */ ({ entries, scene, canCollaborateAgent: capabilities.canCollaborateAgent, isPublicReview }));
   const companion = useCompanionWorkspace(/** @type {any} */ ({
@@ -421,8 +417,7 @@ function Workspace({
     <WorkspaceShell
       title={title} projectTitle={rawTitle} projectIteration={iteration} projectIcon={data.projectIcon ?? null} layout={layout} drawerLayout={drawerLayout}
       isPublicReview={isPublicReview} navigation={navigation} setNavigation={setNavigation} toggleScenePanel={toggleScenePanel}
-      onCreateScene={capabilities.canEditCanvas ? sceneActions.createScene : null}
-      onCreateCategory={capabilities.canEditCanvas ? sceneActions.createCategory : null}
+      onCreateScene={capabilities.canEditCanvas ? sceneActions.createScene : null} onCreateCategory={capabilities.canEditCanvas ? sceneActions.createCategory : null}
       onImportFigma={capabilities.canEditCanvas && !isPublicReview ? () => figmaImport.openDialog() : null}
       addablePaneItems={addablePaneItems} leftTopSlots={extensions.resolveLeftTopSlots(layout.activeRightTab?.kind)}
       serviceLoginAction={serviceLogin.headerAction} globalSettingsTrigger={globalSettingsTrigger}
@@ -472,13 +467,9 @@ function Workspace({
         onMarkHandled={capabilities.canManageChanges && capabilities.canManageAnnotation ? handleCanvasMarkHandled : undefined}
         onRefreshScene={refreshCurrentScene} refreshingScene={refreshingScene} onRefreshAll={refreshData}
         onOpenExternal={showOpenExternal ? handleOpenExternal : null}
-        onExpandElement={capabilities.canEditCanvas ? expandBoard.expandSelectedElement : null}
-        onExpandBranches={capabilities.canEditCanvas ? expandBoard.expandElementBranches : null}
-        expandingElement={expandBoard.expanding}
-        onResumeInterruptedBoard={capabilities.canCollaborateAgent ? companion.handleResumeInterruptedBoard : null}
-        onFreeCanvasChat={capabilities.canCollaborateAgent && !isPublicReview ? companion.openFreeCanvasChat : null}
-        onCreateFrame={capabilities.canEditCanvas ? frameCreation.createFromRect : null}
-        onFigmaPaste={capabilities.canEditCanvas && !isPublicReview ? figmaImport.handleFigmaPaste : null}
+        onExpandElement={capabilities.canEditCanvas ? expandBoard.expandSelectedElement : null} onExpandBranches={capabilities.canEditCanvas ? expandBoard.expandElementBranches : null} expandingElement={expandBoard.expanding}
+        onResumeInterruptedBoard={capabilities.canCollaborateAgent ? companion.handleResumeInterruptedBoard : null} onFreeCanvasChat={capabilities.canCollaborateAgent && !isPublicReview ? companion.openFreeCanvasChat : null}
+        onCreateFrame={capabilities.canEditCanvas ? frameCreation.createFromRect : null} onFigmaPaste={capabilities.canEditCanvas && !isPublicReview ? figmaImport.handleFigmaPaste : null}
         history={styles.element ? styles : history} propertyHistory={history} styleHistory={styles} historyEngine={canvasHistory.engine} historyNotice={canvasHistory.notice} onHelp={openHelp}
         scope={data.scope} cameraSession={cameraSession} boardMoves={boardMoves} restoreCanvas={restoreCanvas} canMoveBoards={capabilities.canEditCanvas}
         canWriteAnnotation={capabilities.canWriteAnnotation} canCollaborateAgent={capabilities.canCollaborateAgent} canManageScenarios={capabilities.canManageScenarios}

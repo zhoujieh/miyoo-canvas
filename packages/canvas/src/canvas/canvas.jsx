@@ -32,8 +32,7 @@ import { canvasCameraStore } from './canvas-camera-store.mjs';
 import { applySelectAll } from './top-level-selection.mjs';
 import { forwardBoardAnnotation, marqueeRect, normalizeSelection, resolveMarqueeHits, sameSelection, screenRectToWorld } from './board-selection.mjs';
 import { createCanvasGestureController, createCommentPointerStore } from './gesture-controller.mjs';
-import { EmptyState as _EmptyState } from '../ui/workspace-ui';
-import { Button as _Button } from '../ui/workspace-controls';
+import { Button as _Button, EmptyState as _EmptyState } from '../ui/workspace-ui';
 import { formatNativePresentationLabel, formatNativeTargetDisplayName } from '../board/native-live-model.mjs';
 
 const EmptyState = /** @type {any} */ (_EmptyState);
@@ -204,10 +203,8 @@ export const Canvas = React.memo(function Canvas(/** @type {any} */ { data, mode
   }, [behavior, onSelect]);
 
   const free = useFreeElements({ active, data, scene, model, mode, onMode, area, adapter, lastPointer: gestureCtrl.lastPointerRef, history, boardMoves, selectedList, selectedSet, suppressBoardClick: gestureCtrl.suppressBoardClickRef, onSelect: select, onElementPreview: setElementPreview, onFigmaPaste, canEditCanvas: Boolean(canMoveBoards) });
-  latestRef.current.free = free;
-  latestRef.current.isFreeTextEditing = Boolean(free.editingElementId);
+  latestRef.current.free = free; latestRef.current.isFreeTextEditing = Boolean(free.editingElementId);
   const frameDraw = useFrameDraw({ active, mode, area, adapter, onCreateFrame, canEditCanvas: Boolean(canMoveBoards) });
-
   const sections = useSections({ active, data, model, scene, elements: free.geometryScene.elements, mode, onMode, area, camera, adapter, canMoveBoards, selectedList, boardPreview: preview, boardMoves, propertyHistory, suppressBoardClick: gestureCtrl.suppressBoardClickRef, onSelect: select, onInspectSection: onInspectBoard, onStopCamera: stopCamera, onSectionGuides: setSectionGuides });
   latestRef.current.sections = sections;
 

@@ -130,9 +130,7 @@ function LazyGlyph(/** @type {any} */ { name, size, className, ref }) {
     className={className} data-glyph={name} data-glyph-size={size} />;
 }
 
-const uiOnlyIcons = /** @type {Record<string, any>} */ (Object.freeze({
-  CircleAlert, CircleCheck, FileCode2, Frame, KeyRound, LogIn, Mic, MicOff, Pause, Play, TriangleAlert, WifiOff,
-}));
+const uiOnlyIcons = /** @type {Record<string, any>} */ (Object.freeze({ CircleAlert, CircleCheck, FileCode2, Frame, KeyRound, LogIn, Mic, MicOff, Pause, Play, TriangleAlert, WifiOff }));
 
 /** @param {any} props */
 export function Glyph(/** @type {any} */ { name, size = 16, className, ref }) {

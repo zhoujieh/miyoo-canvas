@@ -10,7 +10,7 @@ import { sameJson } from './shared-utils.mjs';
 import { clearProjectPersistentSnapshots } from '../board/snapshot-store.mjs';
 import { createCapabilityGate } from '../workspace/capabilities.mjs';
 import { companionStreamStore } from '../agents/companion-stream-store.mjs';
-import { sseTopicHub } from './sse-topic-hub.mjs';
+import { forwardFigmaImportSseEvent, sseTopicHub, tryForwardFigmaProgressMessage } from './sse-topic-hub.mjs';
 
 export { sseTopicHub };
 /** @typedef {import('@miyoo/schema/document-types').DocumentName} DocumentName @typedef {import('@miyoo/schema/document-types').DocumentSchemaMap} DocumentSchemaMap @typedef {import('@miyoo/schema/document-types').LayoutDocument} LayoutDocument @typedef {import('@miyoo/schema/document-types').CanvasEtagMap} CanvasEtagMap @typedef {import('@miyoo/schema/document-types').CanvasDataSnapshot} CanvasDataSnapshot @typedef {import('@miyoo/schema/document-types').PatchDocumentOptions} PatchDocumentOptions @typedef {import('@miyoo/schema/document-types').PatchDocumentResult} PatchDocumentResult @typedef {import('@miyoo/schema/document-types').PatchDocumentFn} PatchDocumentFn */
@@ -354,9 +354,6 @@ export function useCanvasData() {
     let rec = null; try { const p = event?.data ? JSON.parse(event.data) : null; if (p?.kind === 'recommendation' && Array.isArray(p.items)) rec = { query: typeof p.query === 'string' ? p.query : '', items: p.items, updatedAt: typeof p.updatedAt === 'string' ? p.updatedAt : new Date().toISOString() }; } catch { /* 忽略异常事件 */ }
     sseTopicHub.emit('component-library', rec ? { kind: 'recommendation', recommendation: rec } : { kind: 'refresh' });
   }, []);
-  const receiveFigmaImportProgress = useCallback((/** @type {any} */ event) => {
-    try { const p = event?.data ? JSON.parse(event.data) : null; if (p) sseTopicHub.emit('figma-import-progress', p); } catch { /* 忽略格式异常的导入进度事件 */ }
-  }, []);
 
   const refresh = useCallback((/** @type {any} */ signal = undefined) => {
     const revision = ++sequence.current;
@@ -430,7 +427,7 @@ export function useCanvasData() {
     events.addEventListener('thread-stream', receiveThreadStream);
     events.addEventListener('requirement-board', receiveRequirementBoard);
     events.addEventListener('component-library', receiveComponentLibrary);
-    events.addEventListener('figma-import-progress', receiveFigmaImportProgress);
+    events.addEventListener('figma-import-progress', forwardFigmaImportSseEvent);
     events.onopen = () => {
       setConnected(true);
       if (deferredRefresh.current?.isDeferred()) {
@@ -444,18 +441,9 @@ export function useCanvasData() {
       resetPresence();
     };
     events.onmessage = (/** @type {any} */ event) => {
-      try {
-        const raw = typeof event.data === 'string' ? JSON.parse(event.data) : null;
-        if (raw?.type === 'figma-import-progress') { sseTopicHub.emit('figma-import-progress', raw); return; }
-      } catch { /* 按常规状态事件处理 */ }
+      if (tryForwardFigmaProgressMessage(event.data)) return;
       const payload = parseSseStateEvent(event.data);
-      const decision = shouldRefreshForSseEvent({
-        payload,
-        lastRev: lastStateRevRef.current,
-        currentEtags: current.current?.etags,
-        failed: failed.current,
-        staleView: staleViewRef.current,
-      });
+      const decision = shouldRefreshForSseEvent({ payload, lastRev: lastStateRevRef.current, currentEtags: current.current?.etags, failed: failed.current, staleView: staleViewRef.current });
       lastStateRevRef.current = decision.nextRev;
       if (!decision.refresh) return;
       if (deferredRefresh.current?.isDeferred()) {
@@ -469,7 +457,7 @@ export function useCanvasData() {
       controller.abort();
       events.close();
     };
-  }, [authRequired, scopeSlug, refresh, receiveAgents, receiveAskUser, receiveChanges, receiveComponentLibrary, receiveFigmaImportProgress, receivePresence, receivePreviews, receiveRequirementBoard, receiveSafeAreaStatus, receiveThreadStream, resetPresence]);
+  }, [authRequired, scopeSlug, refresh, receiveAgents, receiveAskUser, receiveChanges, receiveComponentLibrary, receivePresence, receivePreviews, receiveRequirementBoard, receiveSafeAreaStatus, receiveThreadStream, resetPresence]);
 
   const flushRefresh = useCallback(async () => {
     // An SSE refresh can supersede this request before the saved layout reaches the canvas.

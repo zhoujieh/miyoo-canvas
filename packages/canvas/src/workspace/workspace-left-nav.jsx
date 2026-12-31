@@ -179,8 +179,7 @@ export function WorkspaceLeftNav({
   projectBoardOpen = false,
   onOpenProjectBoard = null,
   onCreateScene = null,
-  onCreateCategory = null,
-  onImportFigma = null,
+  onCreateCategory = null, onImportFigma = null,
   paneMenuItems = [],
   onOpenPane = null,
   leftTopSlotRegistry = null,
@@ -201,9 +200,7 @@ export function WorkspaceLeftNav({
   const newMenuItems = isPublicReview
     ? []
     : buildLeftNewMenuItems({
-      onCreateScene,
-      onCreateCategory,
-      onImportFigma,
+      onCreateScene, onCreateCategory, onImportFigma,
       paneItems: paneMenuItems,
       onOpenPane,
     });

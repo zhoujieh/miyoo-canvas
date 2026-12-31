@@ -41,3 +41,30 @@ export function createSseTopicHub() {
 }
 
 export const sseTopicHub = createSseTopicHub();
+
+/**
+ * 转发具名 `figma-import-progress` SSE 事件到主题总线
+ * @param {any} event
+ */
+export function forwardFigmaImportSseEvent(event) {
+  try {
+    const payload = event?.data ? JSON.parse(event.data) : null;
+    if (payload) sseTopicHub.emit('figma-import-progress', payload);
+  } catch { /* 忽略格式异常的导入进度事件 */ }
+}
+
+/**
+ * 若默认 `message` SSE 载荷为 `figma-import-progress`，转发并返回 `true`
+ * @param {unknown} rawData
+ * @returns {boolean}
+ */
+export function tryForwardFigmaProgressMessage(rawData) {
+  try {
+    const raw = typeof rawData === 'string' ? JSON.parse(rawData) : null;
+    if (raw?.type === 'figma-import-progress') {
+      sseTopicHub.emit('figma-import-progress', raw);
+      return true;
+    }
+  } catch { /* 按常规状态事件处理 */ }
+  return false;
+}
