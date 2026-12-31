@@ -2,13 +2,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 import { disposeQuietly } from '@miyoo/schema/errors';
+import { requestJsonResponse } from '../lib/request-json.mjs';
 import { MOTION_DURATION, MOTION_EASE, motion, useReducedMotion } from '../ui/motion';
 import {
   subscribeAllBridgeInspections,
   useBoardBridges,
   useBridgeUpdates,
 } from '../board/board-bridge';
-import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
 import {
   RUNNER_VIRTUAL_BOARD_ID,
   buildRunnerBoardAndSource,
@@ -146,6 +146,29 @@ function deriveRunnerChatContext({ state, entry, activeRoute, frozenStartPath, b
   });
 }
 
+/** @param {any} simStatus @param {any} state */
+function resolveNativeDeviceSelection(simStatus, state) {
+  const platform = state?.nativePlatform || 'ios';
+  const info = simStatus?.[platform] ?? null;
+  const rawList = Array.isArray(info?.availableDevices) && info.availableDevices.length > 0
+    ? info.availableDevices
+    : (Array.isArray(info?.devices) ? info.devices : []);
+  const options = rawList
+    .filter((/** @type {any} */ d) => d && typeof d.id === 'string' && d.id)
+    .map((/** @type {any} */ d) => {
+      const booted = String(d.state || '').toLowerCase() === 'booted' || String(d.state || '').toLowerCase() === 'device';
+      const baseName = d.name || d.id;
+      return { value: d.id, label: booted ? `${baseName} · 已开机` : baseName, raw: d };
+    });
+  const savedId = state?.nativeDeviceByPlatform?.[platform] || '';
+  const selectedOpt = (savedId ? options.find((/** @type {any} */ o) => o.value === savedId) : null) ?? options[0] ?? null;
+  return {
+    nativeDeviceOptions: options.map((/** @type {any} */ o) => ({ value: o.value, label: o.label })),
+    selectedNativeDeviceId: selectedOpt?.value || '',
+    selectedNativeDevice: selectedOpt?.raw ?? null,
+  };
+}
+
 /** @param {any} props */
 function renderRunnerSessionView({
   overlayRef, reducedMotion, state, capabilities, isPublicReview, activeFrame, stackState,
@@ -153,6 +176,7 @@ function renderRunnerSessionView({
   applyStateUpdate, onClose, setStageEl, adaptive, authProbing, hasNativeConfig, board,
   source, nativeTarget, nativePoster, simStatus, loadingSimStatus, fetchSimulatorStatus,
   runnerPagesRef, frameOverride, hostTag, entry, shellW, shellH,
+  nativeDeviceOptions, selectedNativeDeviceId, onChangeNativeDevice,
   canCollaborateAgent, chatOpen, chatResizing, onToggleChat, onChatResizingChange, collab, storage, chatContextEnvelope, chatContextSummary,
 }) {
   const showChatFeature = !isPublicReview && Boolean(canCollaborateAgent);
@@ -173,6 +197,9 @@ function renderRunnerSessionView({
         onNativeHome={() => nativeActionRef.current?.sendKey?.('Home')} onNativeReload={() => nativeActionRef.current?.reload?.()}
         onChangeMode={(/** @type {string} */ m) => applyStateUpdate((/** @type {any} */ p) => ({ ...p, mode: m }))}
         onChangeNativePlatform={(/** @type {string} */ pf) => applyStateUpdate((/** @type {any} */ p) => ({ ...p, nativePlatform: pf }))}
+        nativeDeviceOptions={nativeDeviceOptions}
+        selectedNativeDeviceId={selectedNativeDeviceId}
+        onChangeNativeDevice={onChangeNativeDevice}
         onChangeEntry={(/** @type {string} */ id) => applyStateUpdate((/** @type {any} */ p) => ({ ...p, entryId: id }))}
         onChangeH5Preset={(/** @type {string} */ h5Preset) => applyStateUpdate((/** @type {any} */ p) => ({ ...p, h5Preset }))}
         onChangeTabletPreset={(/** @type {string} */ tabletPreset) => applyStateUpdate((/** @type {any} */ p) => ({ ...p, tabletPreset }))}
@@ -239,9 +266,8 @@ function MultiDeviceRunnerSession({ data, model, previews, isPublicReview, canCo
     if (isPublicReview) return;
     setLoadingSimStatus(true);
     void disposeQuietly(
-      fetch(projectUrl('/api/native-simulators/status'), { headers: withPageTokenHeaders() })
-        .then(res => (res.ok ? res.json() : null))
-        .then(payload => { if (payload?.ok) setSimStatus(payload.platforms ?? payload); })
+      requestJsonResponse('/api/native-simulators/status', { method: 'GET', withPageToken: true })
+        .then(({ ok, payload }) => { if (ok && payload?.ok) setSimStatus(payload.platforms ?? payload); })
         .finally(() => setLoadingSimStatus(false)),
     );
   }, [isPublicReview]);
@@ -281,9 +307,13 @@ function MultiDeviceRunnerSession({ data, model, previews, isPublicReview, canCo
     sessionKey: runnerSessionKey, entry: activeEntry, hasLoginCookie, probing: authProbing,
   });
 
+  const { nativeDeviceOptions, selectedNativeDeviceId, selectedNativeDevice } = useMemo(
+    () => resolveNativeDeviceSelection(simStatus, state),
+    [simStatus, state],
+  );
   const { board, source, nativeTarget, appConfig, nativePoster, entry, adaptive } = useMemo(
-    () => buildRunnerBoardAndSource({ state, capabilities, data, previews, stageSize, hasLoginCookie, startPathOverride: frozenStartPath }),
-    [state, capabilities, data, previews, stageSize, hasLoginCookie, frozenStartPath],
+    () => buildRunnerBoardAndSource({ state, capabilities, data, previews, stageSize, hasLoginCookie, startPathOverride: frozenStartPath, selectedNativeDevice }),
+    [state, capabilities, data, previews, stageSize, hasLoginCookie, frozenStartPath, selectedNativeDevice],
   );
   const frameOverride = useMemo(
     () => buildRunnerFrameOverride({
@@ -335,10 +365,11 @@ function MultiDeviceRunnerSession({ data, model, previews, isPublicReview, canCo
     entryLabel: entry?.label ?? '',
     route: activeRoute,
   }), [state.mode, state.nativePlatform, entry?.label, activeRoute]);
-  const handleToggleChat = useCallback(() => setChatUiState(prev => ({ ...prev, open: !prev.open, resizing: false })), []);
-  const handleChatResizingChange = useCallback((/** @type {boolean} */ resizing) => {
-    setChatUiState(prev => (prev.resizing === resizing ? prev : { ...prev, resizing }));
+  const handleChangeNativeDevice = useCallback((/** @type {string} */ deviceId) => {
+    setState((/** @type {any} */ prev) => ({ ...prev, nativeDeviceByPlatform: { ...(prev.nativeDeviceByPlatform || {}), [prev.nativePlatform]: deviceId } }));
   }, []);
+  const handleToggleChat = useCallback(() => setChatUiState(prev => ({ ...prev, open: !prev.open, resizing: false })), []);
+  const handleChatResizingChange = useCallback((/** @type {boolean} */ resizing) => setChatUiState(prev => (prev.resizing === resizing ? prev : { ...prev, resizing })), []);
 
   return renderRunnerSessionView({
     overlayRef, reducedMotion, state, capabilities, isPublicReview, activeFrame, stackState,
@@ -346,6 +377,7 @@ function MultiDeviceRunnerSession({ data, model, previews, isPublicReview, canCo
     applyStateUpdate, onClose, setStageEl, adaptive, authProbing, hasNativeConfig, board,
     source, nativeTarget, nativePoster, simStatus, loadingSimStatus, fetchSimulatorStatus,
     runnerPagesRef, frameOverride, hostTag, entry, shellW, shellH,
+    nativeDeviceOptions, selectedNativeDeviceId, onChangeNativeDevice: handleChangeNativeDevice,
     canCollaborateAgent, chatOpen: chatUiState.open, chatResizing: chatUiState.resizing,
     onToggleChat: handleToggleChat, onChatResizingChange: handleChatResizingChange,
     collab, storage, chatContextEnvelope, chatContextSummary,

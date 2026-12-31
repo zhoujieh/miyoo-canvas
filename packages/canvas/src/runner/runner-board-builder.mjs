@@ -154,17 +154,46 @@ export function resolveRunnerStartPath({ entry = null, hasLoginCookie = null } =
   return normalizeSafeRelativePath(entry?.homePath ?? entry?.path) || '/';
 }
 
+/**
+ * 根据端侧平台与设备型号名推断最贴合的画板外壳预设（覆盖 iPhone / iPad / Android / 折叠屏）。
+ * @param {string} platform
+ * @param {string} [deviceName]
+ */
+export function inferNativeDevicePreset(platform, deviceName = '') {
+  const name = String(deviceName ?? '').toLowerCase();
+  if (name.includes('ipad')) {
+    if (name.includes('mini')) return 'ipad-mini';
+    if (name.includes('13')) return 'ipad-pro-13';
+    return 'ipad-air-11';
+  }
+  if (name.includes('iphone')) {
+    if (name.includes('max') || name.includes('plus')) return 'iphone-16-pro-max';
+    if (name.includes('air')) return 'iphone-air';
+    if (name.includes('se')) return 'iphone-se';
+    if (/\b(16|17|18)\b/.test(name)) return 'iphone-16-pro';
+    return 'iphone-15-pro';
+  }
+  if (name.includes('tablet') || name.includes('pad') || /\btab\b/.test(name)) return 'tablet';
+  if (name.includes('fold')) return 'iphone-duo-unfolded';
+  if (platform === 'android') return 'pixel-8';
+  if (platform === 'harmony') return 'phone';
+  return 'iphone-15-pro';
+}
+
 /** @param {any} params */
-function buildNativeRunnerTarget({ state, capabilities, data, defaultBoardTheme }) {
+function buildNativeRunnerTarget({ state, capabilities, data, defaultBoardTheme, selectedNativeDevice = null }) {
   const platform = normalizeNativePlatform(state?.nativePlatform, 'ios');
   const appConfig = capabilities.nativeByPlatform.get(platform) ?? null;
   const nativePoster = capabilities.nativePosterByPlatform?.get(platform) ?? null;
-  const preset = platform === 'android' ? 'pixel-8' : (platform === 'harmony' ? 'phone' : 'iphone-15-pro');
+  const explicitDeviceId = typeof selectedNativeDevice?.id === 'string' && selectedNativeDevice.id.trim()
+    ? selectedNativeDevice.id.trim()
+    : (typeof state?.nativeDeviceByPlatform?.[platform] === 'string' ? state.nativeDeviceByPlatform[platform].trim() : '');
+  const preset = inferNativeDevicePreset(platform, selectedNativeDevice?.name || '');
   const geom = deviceGeometry({ device: preset }, null, null, data?.devices);
   const boardId = runnerVirtualBoardId(platform);
   const board = {
     id: boardId,
-    title: `${NATIVE_PLATFORM_LABELS[/** @type {keyof typeof NATIVE_PLATFORM_LABELS} */ (platform)] || platform} 模拟器`,
+    title: selectedNativeDevice?.name || `${NATIVE_PLATFORM_LABELS[/** @type {keyof typeof NATIVE_PLATFORM_LABELS} */ (platform)] || platform} 模拟器`,
     theme: defaultBoardTheme,
     device: geom,
     surfaceKind: 'native-app',
@@ -180,6 +209,7 @@ function buildNativeRunnerTarget({ state, capabilities, data, defaultBoardTheme 
       liveAttach: {
         mode: platform === 'android' ? 'emulator' : (platform === 'harmony' ? 'previewer' : 'simulator'),
         interactive: true,
+        ...(explicitDeviceId ? { deviceId: explicitDeviceId } : {}),
       },
     },
   };
@@ -189,6 +219,7 @@ function buildNativeRunnerTarget({ state, capabilities, data, defaultBoardTheme 
     ...(appConfig?.appId ? { appId: appConfig.appId } : {}),
     ...(appConfig?.entryRoute ? { route: appConfig.entryRoute } : {}),
     ...(appConfig?.entryScheme ? { scheme: appConfig.entryScheme } : {}),
+    ...(explicitDeviceId ? { deviceId: explicitDeviceId } : {}),
     viewport: { w: geom.w, h: geom.h },
   };
   return { board, source: null, nativeTarget, appConfig, nativePoster, entry: null, adaptive: false };
@@ -198,12 +229,12 @@ function buildNativeRunnerTarget({ state, capabilities, data, defaultBoardTheme 
  * 为当前多端体验状态合成虚拟 `board` 与 `source`（供 `DeviceFrame` / `NativeLiveContainer` 直接消费）。
  * @param {any} params
  */
-export function buildRunnerBoardAndSource({ state, capabilities, data, previews = null, stageSize = { w: 1280, h: 800 }, hasLoginCookie = null, startPathOverride = null }) {
+export function buildRunnerBoardAndSource({ state, capabilities, data, previews = null, stageSize = { w: 1280, h: 800 }, hasLoginCookie = null, startPathOverride = null, selectedNativeDevice = null }) {
   const mode = state?.mode ?? 'h5';
   const defaultBoardTheme = data?.canvas?.defaults?.theme === 'dark' ? 'dark' : 'light';
 
   if (mode === 'native') {
-    return buildNativeRunnerTarget({ state, capabilities, data, defaultBoardTheme });
+    return buildNativeRunnerTarget({ state, capabilities, data, defaultBoardTheme, selectedNativeDevice });
   }
 
   const pool = mode === 'miniapp'

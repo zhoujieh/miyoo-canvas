@@ -101,3 +101,18 @@ test('hasInFlightRunnerTurn detects running/streaming turns and stops when all s
   assert.equal(hasInFlightRunnerTurn([{ status: 'replied' }, { status: 'running' }]), true);
   assert.equal(hasInFlightRunnerTurn([{ status: 'streaming' }]), true);
 });
+
+test('inferNativeDevicePreset maps iPhone/iPad/Android device names to matching bezel presets', async () => {
+  const { inferNativeDevicePreset } = await loadBundledModule(
+    'src/runner/runner-board-builder.mjs',
+    { shimReactDom: true, jsx: 'automatic' },
+  );
+  assert.equal(inferNativeDevicePreset('ios', 'iPhone 18 Pro'), 'iphone-16-pro');
+  assert.equal(inferNativeDevicePreset('ios', 'iPhone 18 Pro Max'), 'iphone-16-pro-max');
+  assert.equal(inferNativeDevicePreset('ios', 'iPhone Air'), 'iphone-air');
+  assert.equal(inferNativeDevicePreset('ios', 'iPad mini (A20 Pro)'), 'ipad-mini');
+  assert.equal(inferNativeDevicePreset('ios', 'iPad Pro 13-inch (M5)'), 'ipad-pro-13');
+  assert.equal(inferNativeDevicePreset('ios', 'iPad Air 11-inch (M4)'), 'ipad-air-11');
+  assert.equal(inferNativeDevicePreset('android', 'Pixel 8'), 'pixel-8');
+  assert.equal(inferNativeDevicePreset('android', 'Galaxy Tab S9'), 'tablet');
+});

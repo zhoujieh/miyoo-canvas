@@ -580,30 +580,27 @@ export async function probeNativeSimulators({ execFileImpl, platform = process.p
     ? '检测到 Android 设备未授权 USB 调试，请在手机上点击允许'
     : '';
   const androidState = !androidInstalled ? 'unavailable' : (androidStates.online.length > 0 ? 'booted' : (androidAvds.length > 0 ? 'shutdown' : 'unavailable'));
+  /** @param {any[]} list */
+  const collectUniqueDevices = list => [...new Map(list.filter(d => d?.id).map(d => [d.id, toPublicDeviceInfo(d)])).values()].slice(0, 24);
+  const iosAllDevices = collectUniqueDevices([...iosDevices.booted, ...sortIosCandidates(iosDevices.available)]);
+  const androidAllDevices = collectUniqueDevices([...androidStates.online, ...androidAvds.map(name => ({ id: name, name, state: 'Shutdown', platform: 'android' }))]);
   /** @type {Record<string, any>} */
   const platforms = {
     ios: {
-      installed: iosInstalled,
-      state: iosState,
-      phase: 'idle',
+      installed: iosInstalled, state: iosState, phase: 'idle',
       devices: (iosDevices.booted.length > 0 ? iosDevices.booted : sortIosCandidates(iosDevices.available).slice(0, 3)).map(toPublicDeviceInfo),
-      availableCount: iosAvailableCount,
+      availableDevices: iosAllDevices, availableCount: iosAvailableCount,
       error: iosState === 'unavailable' && iosInstalled ? (iosError || '未找到可用 iOS 模拟器镜像') : '',
     },
     android: {
-      installed: androidInstalled,
-      state: androidState,
-      phase: 'idle',
-      devices: (androidStates.online.length > 0
-        ? androidStates.online
-        : androidAvds.slice(0, 3).map(name => ({ id: name, name, state: 'Shutdown', platform: 'android' }))
-      ).map(toPublicDeviceInfo),
-      availableCount: androidAvailableCount,
-      error: androidError,
+      installed: androidInstalled, state: androidState, phase: 'idle',
+      devices: (androidStates.online.length > 0 ? androidStates.online : androidAvds.slice(0, 3).map(name => ({ id: name, name, state: 'Shutdown', platform: 'android' }))).map(toPublicDeviceInfo),
+      availableDevices: androidAllDevices, availableCount: androidAvailableCount, error: androidError,
     },
   };
   if (hdcAvailable && harmonyTargets.length > 0) {
-    platforms.harmony = { installed: true, state: 'booted', phase: 'idle', devices: harmonyTargets.map(toPublicDeviceInfo), availableCount: harmonyTargets.length, error: '' };
+    const harmonyList = harmonyTargets.map(toPublicDeviceInfo);
+    platforms.harmony = { installed: true, state: 'booted', phase: 'idle', devices: harmonyList, availableDevices: harmonyList, availableCount: harmonyTargets.length, error: '' };
   }
   return platforms;
 }

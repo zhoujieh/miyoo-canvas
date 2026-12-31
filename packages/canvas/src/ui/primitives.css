@@ -571,6 +571,9 @@
 .ui-chart-table-wrap {
   border-radius: var(--rounded-md);
 }
+.ui-loading-overlay {
+  border-radius: inherit;
+}
 .ui-loading-overlay-spinner-dot,
 .ui-loading-overlay-error-icon,
 .ui-loading-overlay-action {

@@ -56,28 +56,47 @@ function RunnerTopbarLeft({ state, entryOptions, showEntrySelector, canGoBack, c
 }
 
 /** @param {any} props */
-function RunnerModeSubControls({ state, capabilities, isPublicReview, mobileOptions, tabletOptions, onChangeNativePlatform, onChangeH5Preset, onChangeTabletPreset, onToggleOrientation }) {
+function RunnerModeSubControls({
+  state, capabilities, isPublicReview, mobileOptions, tabletOptions,
+  nativeDeviceOptions, selectedNativeDeviceId,
+  onChangeNativePlatform, onChangeNativeDevice, onChangeH5Preset, onChangeTabletPreset, onToggleOrientation,
+}) {
   if (state.mode === 'native' && !isPublicReview) {
     return (
-      <SegmentedControl
-        label="端侧平台"
-        size="sm"
-        value={state.nativePlatform}
-        onChange={(/** @type {string} */ next) => onChangeNativePlatform(next)}
-      >
-        {NATIVE_PLATFORMS.map(platform => {
-          const configured = capabilities.nativeByPlatform.has(platform);
-          const label = NATIVE_PLATFORM_LABELS[/** @type {keyof typeof NATIVE_PLATFORM_LABELS} */ (platform)];
-          return (
-            <SegmentedControlItem
-              key={platform}
-              value={platform}
-              label={configured ? `${label} · 已配` : label}
-              data-testid={`runner-platform-${platform}`}
+      <div className="runner-sub-controls">
+        <SegmentedControl
+          label="端侧平台"
+          size="sm"
+          value={state.nativePlatform}
+          onChange={(/** @type {string} */ next) => onChangeNativePlatform(next)}
+        >
+          {NATIVE_PLATFORMS.map(platform => {
+            const configured = capabilities.nativeByPlatform.has(platform);
+            const label = NATIVE_PLATFORM_LABELS[/** @type {keyof typeof NATIVE_PLATFORM_LABELS} */ (platform)];
+            return (
+              <SegmentedControlItem
+                key={platform}
+                value={platform}
+                label={configured ? `${label} · 已配` : label}
+                data-testid={`runner-platform-${platform}`}
+              />
+            );
+          })}
+        </SegmentedControl>
+        {nativeDeviceOptions.length > 0 && (
+          <div className="runner-native-device-selector" data-testid="runner-native-device-selector">
+            <Selector
+              label="设备类型"
+              isLabelHidden
+              size="sm"
+              variant="ghost"
+              value={selectedNativeDeviceId}
+              options={nativeDeviceOptions}
+              onChange={(/** @type {string | null} */ next) => { if (next) onChangeNativeDevice?.(next); }}
             />
-          );
-        })}
-      </SegmentedControl>
+          </div>
+        )}
+      </div>
     );
   }
   if (state.mode === 'h5' || state.mode === 'tablet') {
@@ -127,6 +146,9 @@ export function RunnerTopbar({
   onNativeReload,
   onChangeMode,
   onChangeNativePlatform,
+  nativeDeviceOptions = [],
+  selectedNativeDeviceId = '',
+  onChangeNativeDevice = null,
   onChangeEntry,
   onChangeH5Preset,
   onChangeTabletPreset,
@@ -192,7 +214,10 @@ export function RunnerTopbar({
           isPublicReview={isPublicReview}
           mobileOptions={mobileOptions}
           tabletOptions={tabletOptions}
+          nativeDeviceOptions={nativeDeviceOptions}
+          selectedNativeDeviceId={selectedNativeDeviceId}
           onChangeNativePlatform={onChangeNativePlatform}
+          onChangeNativeDevice={onChangeNativeDevice}
           onChangeH5Preset={onChangeH5Preset}
           onChangeTabletPreset={onChangeTabletPreset}
           onToggleOrientation={onToggleOrientation}

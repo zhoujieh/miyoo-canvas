@@ -78,6 +78,11 @@
   min-inline-size: 0;
 }
 
+.runner-native-device-selector {
+  max-inline-size: 210px;
+  min-inline-size: 0;
+}
+
 .runner-body {
   flex: 1 1 auto;
   min-height: 0;

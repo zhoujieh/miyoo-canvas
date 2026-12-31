@@ -2,8 +2,9 @@
 import { normalizeNativePlatform, resolveProjectNativeApp } from '@miyoo/schema/surface-model';
 import { sanitizeNativeParams, sanitizeOverrideRoute, sanitizeOverrideScheme } from './native-live-helpers.mjs';
 import { isPlainObject } from './runtime-utils.mjs';
+import { DEVICE_ID_RE } from './surface-doctor-plans.mjs';
 
-const ALLOWED_NATIVE_TARGET_KEYS = new Set(['platform', 'route', 'scheme', 'params', 'bundleId', 'appId', 'viewport']);
+const ALLOWED_NATIVE_TARGET_KEYS = new Set(['platform', 'route', 'scheme', 'params', 'bundleId', 'appId', 'viewport', 'deviceId']);
 const SAFE_BUNDLE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$/;
 const VIRTUAL_PLATFORM_SUFFIX_RE = /^__runner_(ios|android|harmony)__$/;
 
@@ -64,6 +65,13 @@ export function resolveVirtualRunnerNativeBoard(boardId, rawTarget, loaded) {
     }
     requestedAppId = rawTarget.appId.trim();
   }
+  let requestedDeviceId = '';
+  if (rawTarget.deviceId !== undefined && rawTarget.deviceId !== null && rawTarget.deviceId !== '') {
+    if (typeof rawTarget.deviceId !== 'string' || !DEVICE_ID_RE.test(rawTarget.deviceId.trim())) {
+      return { error: bad(400, 'INVALID_DEVICE_ID', 'nativeTarget.deviceId 格式非法') };
+    }
+    requestedDeviceId = rawTarget.deviceId.trim();
+  }
   let viewport;
   if (rawTarget.viewport !== undefined && rawTarget.viewport !== null) {
     const vp = rawTarget.viewport;
@@ -95,6 +103,7 @@ export function resolveVirtualRunnerNativeBoard(boardId, rawTarget, loaded) {
   const effectiveScheme = scheme || projectApp.entryScheme || '';
   const liveMode = platform === 'android' ? 'emulator' : (platform === 'harmony' ? 'previewer' : 'simulator');
 
+  const effectiveDeviceId = requestedDeviceId || projectApp?.deviceId || '';
   const board = {
     id: boardId,
     title: `多端体验 (${platform})`,
@@ -109,7 +118,7 @@ export function resolveVirtualRunnerNativeBoard(boardId, rawTarget, loaded) {
       liveAttach: {
         mode: liveMode,
         interactive: true,
-        ...(projectApp?.deviceId ? { deviceId: projectApp.deviceId } : {}),
+        ...(effectiveDeviceId ? { deviceId: effectiveDeviceId } : {}),
         ...(projectApp?.launchArgs?.length ? { launchArgs: projectApp.launchArgs } : {}),
       },
     },
