@@ -221,9 +221,7 @@ export function createCoreRouteHandlers() {
         profileDir: deps.runtime.resolveEffectiveProfileDir(meta) ?? null,
         projectId: meta.projectId,
         boardCount: data.canvas?.scenes?.length ?? 0,
-        services: (data.routing?.summary?.services ?? []).filter(
-          (/** @type {any} */ service) => service?.id !== BUILTIN_FRAMES_SERVICE_ID,
-        ),
+        services: (data.routing?.summary?.services ?? []).filter((/** @type {any} */ s) => s?.id !== BUILTIN_FRAMES_SERVICE_ID),
         diagnostics: redactOutboundPayload(data.diagnostics ?? []),
         frameHandshake: deps.services.frames.stats(),
       });
