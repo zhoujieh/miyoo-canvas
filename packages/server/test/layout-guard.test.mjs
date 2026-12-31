@@ -119,7 +119,7 @@ test('[隔离] HTTP 路由：无 AI 在线放行外部变动不脏 Git、AI 在�
   const app = await start({
     project: projA.project,
     port: 0,
-    miyooHomeDir: projA.miyooHome,
+    miyooHome: projA.miyooHome,
   });
   t.after(() => app.close());
 
@@ -221,7 +221,7 @@ test('[持久化] 服务端自身 PATCH 新增画板后同步刷新 baseline.can
   const app = await start({
     project: proj.project,
     port: 0,
-    miyooHomeDir: proj.miyooHome,
+    miyooHome: proj.miyooHome,
   });
   t.after(() => app.close());
 

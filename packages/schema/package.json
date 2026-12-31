@@ -43,7 +43,7 @@
   },
   "files": ["schema", "src"],
   "scripts": {
-    "test": "node --test"
+    "test": "node --test --import ../../scripts/test-guard-miyoo-home.mjs"
   },
   "dependencies": {
     "ajv": "8.20.0"

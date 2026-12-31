@@ -234,7 +234,8 @@ test('prepare 阶段：拦截脏源码/缺日志、支持 dry-run、真实提交
     assert.deepEqual(ranCommands, [
       'npm run build',
       'npm test',
-      'npm run lint',
+      'npm run lint:full',
+      'npm run check:coverage',
       'npm run check:conventions:dist',
     ]);
     assert.equal(git(env.workDir, ['log', '-1', '--format=%s']).trim(), 'release: prepare v1.0.1');

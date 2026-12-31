@@ -227,3 +227,19 @@ test('check-docs：拦截 AGENTS.md 超 120 行或超 6000 字符，并放行 en
   }, dir => docGovernanceViolations(dir));
   assert.deepEqual(okChars, []);
 });
+
+test('check-docs：拦截架构地图漏登记 packages/canvas/src/* 与 packages/server/src/domains/* 一级子目录', async () => {
+  const bad = await withTempDocsRepo({
+    'AGENTS.md': '# 规则\n',
+    'docs/architecture/架构与功能地图.md': '# 地图\n已登记 `packages/canvas/src/ui/` 与 `packages/server/src/domains/kernel/`\n',
+    'packages/canvas/src/ui/button.jsx': 'export {};\n',
+    'packages/canvas/src/unlisted-mod/index.jsx': 'export {};\n',
+    'packages/server/src/domains/kernel/index.mjs': 'export {};\n',
+    'packages/server/src/domains/unlisted-domain/index.mjs': 'export {};\n',
+  }, dir => docGovernanceViolations(dir));
+
+  assert.ok(bad.some(e => e.includes('packages/canvas/src/unlisted-mod')), JSON.stringify(bad));
+  assert.ok(bad.some(e => e.includes('packages/server/src/domains/unlisted-domain')), JSON.stringify(bad));
+  assert.ok(!bad.some(e => e.includes('packages/canvas/src/ui')), JSON.stringify(bad));
+  assert.ok(!bad.some(e => e.includes('packages/server/src/domains/kernel')), JSON.stringify(bad));
+});

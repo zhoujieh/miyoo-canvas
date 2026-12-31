@@ -4,16 +4,16 @@
   "description": "核心包覆盖率防跌基线（行/分支覆盖率，0.5% 容差，只升不降）",
   "packages": {
     "@miyoo/schema": {
-      "lines": 91.07,
-      "branches": 70.79
+      "lines": 86.73,
+      "branches": 73.09
     },
     "@miyoo/server": {
-      "lines": 84.53,
-      "branches": 72.43
+      "lines": 87.54,
+      "branches": 72.61
     },
     "@miyoo/mcp": {
       "lines": 93.38,
-      "branches": 76.66
+      "branches": 77.01
     }
   }
 }

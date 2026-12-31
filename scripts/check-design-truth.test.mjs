@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { checkDesignTruth } from './check-design-truth.mjs';
+
+const scriptPath = fileURLToPath(new URL('./check-design-truth.mjs', import.meta.url));
 
 const sha256 = text => crypto.createHash('sha256').update(text).digest('hex');
 
@@ -58,4 +62,20 @@ test('check-design-truth：缺少 design-truth.json 时明确报错', async () =
   const result = await withFixture({}, null, ({ root, truthPath }) => checkDesignTruth({ root, truthPath }));
   assert.equal(result.ok, false);
   assert.match(result.errors[0], /^MISSING_TRUTH:/);
+});
+
+test('check-design-truth CLI：找不到跨仓品牌校验器时直接红灯（禁静默跳过）', async () => {
+  const svg = '<svg><circle r="10"/></svg>';
+  const truth = { brandAssets: { 'miyoo-mark.svg': { sha256: sha256(svg) } }, bannedAssetPatterns: [] };
+  await withFixture({ 'apps/site/public/miyoo-mark.svg': svg }, truth, ({ root, truthPath }) => {
+    assert.throws(
+      () => execFileSync(process.execPath, [
+        scriptPath,
+        '--target', root,
+        '--truth', truthPath,
+        '--brand-checker', path.join(root, 'missing-checker.mjs'),
+      ], { encoding: 'utf8', stdio: 'pipe' }),
+      error => error.status !== 0 && /MISSING_BRAND_CHECKER/.test(String(error.stderr) + String(error.stdout)),
+    );
+  });
 });

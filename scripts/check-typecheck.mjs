@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { IGNORED_SYSTEM_FILES, walkFiles } from './fs-utils.mjs';
+import { checkAnyRatchet } from './check-any-ratchet.mjs';
 
 const defaultRoot = fileURLToPath(new URL('../', import.meta.url));
 const defaultBaselinePath = path.join(defaultRoot, 'scripts/typecheck-baseline.json');
@@ -119,8 +120,13 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     console.error(ratchet.errors.join('\n'));
     process.exit(1);
   }
+  const anyRatchet = checkAnyRatchet(rootDir);
+  if (!anyRatchet.ok) {
+    console.error(anyRatchet.errors.join('\n'));
+    process.exit(1);
+  }
   const shrinkHint = ratchet.removed.length > 0
     ? `（检测到 ${ratchet.removed.length} 个存量文件已收敛，可运行 node scripts/check-typecheck.mjs --update 锁定新低）`
     : '';
-  console.log(`实测 TypeScript 类型检查与渐进棘轮通过（存量未检 JS：${ratchet.current.length} 个）${shrinkHint}`);
+  console.log(`实测 TypeScript 类型检查与渐进棘轮通过（存量未检 JS：${ratchet.current.length} 个，存量 any：${anyRatchet.total} 处）${shrinkHint}`);
 }
