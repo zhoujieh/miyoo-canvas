@@ -184,8 +184,7 @@ export function createCoreRouteHandlers() {
           const loaded = await ctx.rt.load();
           allowedServiceIds = new Set(
             (loaded?.routing?.summary?.services ?? [])
-              .map((/** @type {any} */ svc) => svc?.id)
-              .filter(Boolean),
+              .flatMap((/** @type {any} */ svc) => (svc?.id && !svc.builtin && svc.id !== BUILTIN_FRAMES_SERVICE_ID ? [svc.id] : [])),
           );
         } catch (error) {
           // 公开服务清单加载失败时 fail-closed（空集合），拒绝任何 serviceId 覆写

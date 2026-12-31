@@ -5,6 +5,7 @@
  * 舞台等比缩放计算与虚拟运行态 board/source/override 导出。
  */
 
+import { isSystemReservedServiceId } from '@miyoo/schema/board-subdomain';
 import {
   NATIVE_PLATFORMS,
   RUNNER_VIRTUAL_BOARD_ID,
@@ -125,12 +126,17 @@ function collectNativeCapabilities(data, boards, isPublicReview) {
   return { nativeApps, nativeByPlatform, nativePosterByPlatform };
 }
 
+/** @param {any} svc */
+function isBuiltinReservedService(svc) {
+  return Boolean(svc?.builtin === true || isSystemReservedServiceId(svc?.id));
+}
+
 /** @param {any[]} services @param {any[]} boards */
 function collectWebEntries(services, boards) {
   /** @type {any[]} */
   const webEntries = [];
   for (const svc of services) {
-    if (!svc?.id) continue;
+    if (!svc?.id || isBuiltinReservedService(svc)) continue;
     if (!((svc.proxy !== false && svc.proxyOrigin) || svc.origin)) continue;
     webEntries.push(buildServiceAppEntry(svc, 'web', '/'));
   }
@@ -168,7 +174,7 @@ function collectMiniappEntries(services, serviceMap, boards) {
   const miniappEntries = [];
   const seenKeys = new Set();
   for (const svc of services) {
-    if (!svc?.id || svc.container?.kind !== 'miniapp') continue;
+    if (!svc?.id || isBuiltinReservedService(svc) || svc.container?.kind !== 'miniapp') continue;
     if (!((svc.proxy !== false && svc.proxyOrigin) || svc.origin)) continue;
     const key = `svc:${svc.id}`;
     if (seenKeys.has(key)) continue;
@@ -180,7 +186,7 @@ function collectMiniappEntries(services, serviceMap, boards) {
     if (src?.kind !== 'miniapp' || !isLiveWebLikeSource(src)) continue;
     if (isProxiedServiceSource(src)) {
       const svc = serviceMap.get(src.service);
-      if (!svc) continue;
+      if (!svc || isBuiltinReservedService(svc)) continue;
       const key = `svc:${svc.id}`;
       if (seenKeys.has(key)) continue;
       seenKeys.add(key);
@@ -219,6 +225,7 @@ function collectUnboundServiceIds(boards, serviceMap) {
   for (const board of boards) {
     const src = board?.source;
     if (!isProxiedServiceSource(src)) continue;
+    if (isSystemReservedServiceId(src.service)) continue;
     const svc = serviceMap.get(src.service);
     const hasEndpoint = Boolean(svc && ((svc.proxy !== false && svc.proxyOrigin) || svc.origin));
     if (!hasEndpoint && !seen.has(src.service)) {
@@ -235,7 +242,8 @@ function collectUnboundServiceIds(boards, serviceMap) {
  * @param {{ data?: any, model?: any, isPublicReview?: boolean }} [params]
  */
 export function discoverRunnerCapabilities({ data = null, model = null, isPublicReview = false } = {}) {
-  const services = Array.isArray(data?.runtime?.services) ? data.runtime.services : [];
+  const services = (Array.isArray(data?.runtime?.services) ? data.runtime.services : [])
+    .filter((/** @type {any} */ svc) => svc && !isBuiltinReservedService(svc));
   const serviceMap = new Map(services.map((/** @type {any} */ s) => [s.id, s]));
   const boards = collectAllBoards(data, model);
   const { nativeApps, nativeByPlatform, nativePosterByPlatform } = collectNativeCapabilities(data, boards, isPublicReview);

@@ -188,6 +188,7 @@ test('[代理] 本地模式（无 profile.json）：自动挂载 miyoo-frames �
   const canvasBody = await canvasRes.json();
   const framesSvc = canvasBody.runtime.services.find(svc => svc.id === BUILTIN_FRAMES_SERVICE_ID);
   assert.ok(framesSvc, 'runtime.services 必须自动挂载 miyoo-frames');
+  assert.equal(framesSvc.builtin, true);
   assert.equal(framesSvc.proxy, true);
   assert.equal(framesSvc.proxyOrigin, expectedFramesOrigin);
   assert.equal(framesSvc.shareCookies, false);
@@ -199,6 +200,15 @@ test('[代理] 本地模式（无 profile.json）：自动挂载 miyoo-frames �
     statusBody.services.some(svc => svc.id === BUILTIN_FRAMES_SERVICE_ID),
     false,
     '/api/status services 不得暴露内置 miyoo-frames',
+  );
+
+  const rootStatusRes = await fetch(`${app.origin}/api/status`);
+  assert.equal(rootStatusRes.status, 200);
+  const rootStatusBody = await rootStatusRes.json();
+  assert.equal(
+    rootStatusBody.services.some(svc => svc.id === BUILTIN_FRAMES_SERVICE_ID),
+    false,
+    '根 /api/status services 不得暴露内置 miyoo-frames',
   );
 
   const pageToken = await fetchPageToken(app.origin, app.slug);

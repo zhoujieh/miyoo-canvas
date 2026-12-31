@@ -152,7 +152,7 @@ export function proxyRuntime(profile, host, previews = [], projectSlug, scenario
       id: profile?.id ?? null,
       slug: resolvedSlug,
       services: [...services.values()].map(service => ({
-        id: service.id, proxy: service.proxy !== false, proxyOrigin: service.proxyOrigin,
+        id: service.id, proxy: service.proxy !== false, proxyOrigin: service.proxyOrigin, ...(service.builtin ? { builtin: true } : {}),
         ...(service.proxy === false && { origin: service.origin }),
         ...(typeof service.label === 'string' && { label: service.label }),
         ...(isValidServiceEntryPath(service.entryPath) ? { entryPath: service.entryPath } : {}),

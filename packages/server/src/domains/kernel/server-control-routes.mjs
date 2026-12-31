@@ -1,6 +1,7 @@
 // @ts-check
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { BUILTIN_FRAMES_SERVICE_ID } from '@miyoo/schema/board-subdomain';
 import { enforcePublicRootAccess } from '../../public-auth.mjs';
 import { redactHeadersAndSecrets } from '../../public-proxy-policy.mjs';
 import {
@@ -122,7 +123,7 @@ async function handleRootStatusRequest(ctx) {
     profileDir: primaryMeta ? resolveEffectiveProfileDir(primaryMeta) ?? null : null,
     projectId: primaryMeta?.projectId ?? null,
     boardCount: data.canvas?.scenes?.length ?? 0,
-    services: data.routing?.summary?.services ?? [],
+    services: (data.routing?.summary?.services ?? []).filter((/** @type {any} */ s) => s && !s.builtin && s.id !== BUILTIN_FRAMES_SERVICE_ID),
     diagnostics: redactOutboundPayload(data.diagnostics ?? []),
     projects,
   });
