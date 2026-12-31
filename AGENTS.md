@@ -17,7 +17,7 @@
 - **一键验证**：`npm run verify`（串联 `build` + `npm test` + 轻量 `npm run lint`）。
 - **日常 `lint` 与全量 `lint:full`**：日常 `npm run lint` 仅跑核心防事故门禁（增量规则、跨包桥接、品牌真源、官网同步、UI 边界、MCP 指南、Schema 类型、类型与 AST）；体量/复杂度/死代码/文档棘轮收口至 `npm run lint:full`（发版前跑）。
 - **测试隔离**：测试须使用临时端口与独立 `MIYOO_HOME`，Node 子进程一律用 `process.execPath`（固定预览端口占用已由 `check-code-rules.mjs` 硬控）。
-- **测试分工**：自动化测试收口到 `npm test` 单测，不再写也不再跑浏览器 E2E，真浏览器体验由维护者在预览环境亲测。
+- **测试分工**：`npm test` 守底层逻辑（不写重型 E2E 套件）；**凡涉及页面/交互/服务改动，交卷前必须用 `orca browser` 或真实请求把本次新增/修改的主入口亲手跑通 1 遍（确认能打开、不卡死、0 控制台/接口报错），严禁把未跑通的基础逻辑甩给维护者亲测**。
 - **发版门禁**：统一执行 `npm run release:publish -- <x.y.z>`（校验更新日志精简度并运行 `build`、`npm test`、`lint`、`check:conventions:dist`）。
 
 ## 3. 分支、提交与交付

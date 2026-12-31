@@ -173,6 +173,7 @@ function summarizeExceeding(exceedingObj) {
 export function checkComplexity({
   rootDir = defaultRoot,
   baselinePath = path.join(rootDir, 'scripts/complexity-baseline.json'),
+  enforceRatchet = false,
 } = {}) {
   const { metricsByFile, exceedingByFile } = collectComplexityMetrics(rootDir);
   const errors = [];
@@ -219,6 +220,11 @@ export function checkComplexity({
       if (currentVal < baseVal) {
         improved.push({ file: rel, metric: key, from: baseVal, to: currentVal });
       }
+      if (enforceRatchet && !Object.hasOwn(actualEntry, key)) {
+        errors.push(
+          `[基线未收紧] ${rel} 的 ${key}（${METRIC_LABELS[key] ?? key}）已降至阈值内，请运行 node scripts/check-complexity.mjs --update 锁死棘轮`,
+        );
+      }
     }
   }
 
@@ -255,6 +261,7 @@ function buildBaselineDoc(exceedingByFile) {
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const args = process.argv.slice(2);
   const updateMode = args.includes('--update') || args.includes('--write');
+  const enforceRatchet = args.includes('--enforce-ratchet');
   const rootArg = args.find(arg => !arg.startsWith('--'));
   const rootDir = rootArg ? path.resolve(rootArg) : defaultRoot;
   const baselinePath = path.join(rootDir, 'scripts/complexity-baseline.json');
@@ -276,7 +283,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     process.exit(0);
   }
 
-  const result = checkComplexity({ rootDir, baselinePath });
+  const result = checkComplexity({ rootDir, baselinePath, enforceRatchet });
   if (!result.ok) {
     console.error(result.errors.join('\n'));
     process.exit(1);

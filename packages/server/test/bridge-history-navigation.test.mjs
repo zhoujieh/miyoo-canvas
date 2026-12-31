@@ -353,3 +353,178 @@ test('[业务] 恢复请求到达前已滚动或已切换路由时不覆盖，�
   await scroll(42);
   assert.equal(window.scrollY, 42);
 });
+
+test('[业务] navigation：非页面栈普通 H5（!stackEnabled）绝不拦截 MPA 二级页业务返回按钮调用的 history.back()，回退至首层无历史边界才通知', async () => {
+  const { createNavigationModule } = await import('../src/bridge/navigation.js');
+  const savedWindow = globalThis.window;
+  const savedDoc = globalThis.document;
+  const savedLoc = globalThis.location;
+  const savedHistory = globalThis.history;
+  const savedSession = globalThis.sessionStorage;
+
+  const sessionMap = new Map();
+  globalThis.sessionStorage = {
+    getItem: k => sessionMap.get(k) ?? null,
+    setItem: (k, v) => sessionMap.set(k, String(v)),
+    removeItem: k => sessionMap.delete(k),
+  };
+
+  function bootMpaPage(pathname, onNativeBack) {
+    const signals = [];
+    const loc = { href: `${appOrigin}${pathname}`, pathname, search: '', hash: '', origin: appOrigin };
+    const hist = { state: null, back: onNativeBack, forward() {}, go() {}, pushState() {}, replaceState() {} };
+    globalThis.window = { origin: appOrigin, innerWidth: 390, innerHeight: 844, addEventListener() {}, removeEventListener() {} };
+    globalThis.document = { referrer: '', documentElement: {}, addEventListener() {}, removeEventListener() {} };
+    globalThis.location = loc;
+    globalThis.history = hist;
+    const state = {
+      canvasOrigin: 'http://canvas.local',
+      binding: { frameId: 'f-mpa', token: 't-mpa' },
+      isPc: false,
+      stackEnabled: false,
+      stackDeclared: true,
+      hasStackParent: false,
+      themeParam: '',
+    };
+    const env = { script: { dataset: { miyooBoard: 'b-mpa' } }, boardId: 'b-mpa', miyooOverlaySelector: '', later: () => 0, unlater: () => {} };
+    createNavigationModule(env, state, {
+      signal: (type, detail) => signals.push({ type, detail }),
+      find: () => null,
+      selectorOf: () => '',
+      presentationOf: () => 'push',
+      updatePage: () => {},
+    });
+    return { hist, signals };
+  }
+
+  try {
+    let nativeBacks = 0;
+    // 1. 首层 /list 加载（无前置历史）
+    bootMpaPage('/list', () => { nativeBacks += 1; });
+
+    // 2. MPA 整页跳转加载二级页 /detail：点击二级页返回按钮调用 history.back() 必须直接放行原生返回，绝不发 POP_PAGE 或拦截吞掉
+    const detailPage = bootMpaPage('/detail', () => { nativeBacks += 1; });
+    detailPage.hist.back();
+    assert.equal(nativeBacks, 1, 'MPA 二级页 history.back() 必须放行给浏览器原生回退');
+    assert.equal(detailPage.signals.filter(s => s.type === 'pop-page').length, 0);
+    assert.equal(detailPage.signals.filter(s => s.type === 'back-boundary').length, 0);
+
+    // 3. 浏览器原生回退重新加载首层 /list 后，再次按返回才触发无历史边界通知
+    const backAtRoot = bootMpaPage('/list', () => { nativeBacks += 1; });
+    backAtRoot.hist.back();
+    assert.equal(nativeBacks, 1);
+    assert.equal(backAtRoot.signals.filter(s => s.type === 'back-boundary').length, 1);
+    assert.equal(backAtRoot.signals.filter(s => s.type === 'pop-page').length, 0);
+  } finally {
+    globalThis.window = savedWindow;
+    globalThis.document = savedDoc;
+    globalThis.location = savedLoc;
+    globalThis.history = savedHistory;
+    globalThis.sessionStorage = savedSession;
+  }
+});
+
+test('[业务] navigation：App 页面栈模式下 __miyooLayerSeq 同步镜像至 sessionStorage，兼容数组与原始值类型的 history.state', async () => {
+  const { createNavigationModule } = await import('../src/bridge/navigation.js');
+  const savedWindow = globalThis.window;
+  const savedDoc = globalThis.document;
+  const savedLoc = globalThis.location;
+  const savedHistory = globalThis.history;
+  const savedSession = globalThis.sessionStorage;
+
+  const sessionMap = new Map();
+  const winListeners = new Map();
+  const signals = [];
+  const entries = [{ href: `${appOrigin}/home`, state: ['init-array'] }];
+  let idx = 0;
+  let nativeBacks = 0;
+
+  globalThis.sessionStorage = {
+    getItem: k => sessionMap.get(k) ?? null,
+    setItem: (k, v) => sessionMap.set(k, String(v)),
+    removeItem: k => sessionMap.delete(k),
+  };
+  globalThis.location = {
+    get href() { return entries[idx].href; },
+    get pathname() { return new URL(entries[idx].href).pathname; },
+    search: '',
+    hash: '',
+    origin: appOrigin,
+  };
+  globalThis.history = {
+    get state() { return entries[idx].state; },
+    pushState(st, _u, url) {
+      entries.splice(idx + 1, entries.length - idx - 1, { href: new URL(String(url), entries[idx].href).href, state: st });
+      idx += 1;
+    },
+    replaceState(st, _u, url) {
+      entries[idx] = { href: url ? new URL(String(url), entries[idx].href).href : entries[idx].href, state: st };
+    },
+    back() {
+      nativeBacks += 1;
+      if (idx > 0) {
+        idx -= 1;
+        winListeners.get('popstate')?.({ state: entries[idx].state });
+      }
+    },
+    forward() {},
+    go() {},
+  };
+  globalThis.window = {
+    origin: appOrigin,
+    innerWidth: 390,
+    innerHeight: 844,
+    addEventListener: (name, fn) => winListeners.set(name, fn),
+    removeEventListener() {},
+  };
+  globalThis.document = { referrer: '', documentElement: {}, addEventListener() {}, removeEventListener() {} };
+
+  try {
+    const state = {
+      canvasOrigin: 'http://canvas.local',
+      binding: { frameId: 'f-seq', token: 't-seq' },
+      isPc: false,
+      stackEnabled: true,
+      stackDeclared: true,
+      hasStackParent: true,
+      themeParam: '',
+    };
+    const env = { script: { dataset: { miyooBoard: 'b-seq', miyooStack: 'true' } }, boardId: 'b-seq', miyooOverlaySelector: '', later: () => 0, unlater: () => {} };
+    createNavigationModule(env, state, {
+      signal: (type, detail) => signals.push({ type, detail }),
+      find: () => null,
+      selectorOf: () => '',
+      presentationOf: () => 'push',
+      updatePage: () => {},
+    });
+
+    // pushState 传入数组与字符串原始值：不篡改原 state 类型，同时同步镜像层序号至 sessionStorage
+    globalThis.history.pushState([1, 2, 3], '', '/arr-step');
+    assert.equal(Array.isArray(globalThis.history.state), true);
+    assert.deepEqual(globalThis.history.state, [1, 2, 3]);
+
+    globalThis.history.pushState('primitive-step', '', '/str-step');
+    assert.equal(globalThis.history.state, 'primitive-step');
+    const mirrored = JSON.parse(sessionMap.get('__miyooLayerSeq:b-seq'));
+    assert.equal(mirrored.currentSeq, 2);
+
+    // 连续两次 back 均准确消费层内历史，第三次到达层根才触发 POP_PAGE
+    globalThis.history.back();
+    assert.equal(nativeBacks, 1);
+    assert.equal(signals.filter(s => s.type === 'pop-page').length, 0);
+
+    globalThis.history.back();
+    assert.equal(nativeBacks, 2);
+    assert.equal(signals.filter(s => s.type === 'pop-page').length, 0);
+
+    globalThis.history.back();
+    assert.equal(nativeBacks, 2);
+    assert.equal(signals.filter(s => s.type === 'pop-page').length, 1);
+  } finally {
+    globalThis.window = savedWindow;
+    globalThis.document = savedDoc;
+    globalThis.location = savedLoc;
+    globalThis.history = savedHistory;
+    globalThis.sessionStorage = savedSession;
+  }
+});

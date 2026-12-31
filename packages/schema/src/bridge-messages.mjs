@@ -336,7 +336,7 @@ export const BRIDGE_MESSAGE_CATALOG = deepFreeze({
       direction: 'page->host',
       sender: 'bridge',
       envelopeAuth: true,
-      fields: ['canGoBack'],
+      fields: ['canGoBack', 'canGoForward'],
       nestedForwarding: false,
     },
     [BRIDGE_PAGE_TYPES.PUSH_PAGE]: {
@@ -467,7 +467,7 @@ export const BRIDGE_MESSAGE_CATALOG = deepFreeze({
     },
     [BRIDGE_COMMANDS.RESOLVE_SHARED_STYLE]: {
       payloadFields: ['selector', 'prop'],
-      nestedMode: 'none',
+      nestedMode: 'viaNested',
     },
     [BRIDGE_COMMANDS.CLEAR_SHARED_OUTLINES]: {
       payloadFields: [],
@@ -677,11 +677,11 @@ export const isKnownBridgeInspectionEvent = type => inspectionEventSet.has(type)
  *   resolveSharedStyle: { selector: string, prop: string },
  *   clearSharedOutlines: Record<string, never> | Record<string, unknown>,
  *   resetAllStyles: Record<string, never> | Record<string, unknown>,
- *   syncAnchors: { notes?: unknown[] },
+ *   syncAnchors: { notes?: unknown[], source?: string },
  *   syncLinkAnchors: { anchors?: unknown[] },
  *   captureAnchor: { x: number, y: number },
- *   focusAnchor: { note?: unknown, request?: Record<string, unknown> },
- *   restoreAnchorV2: { anchor?: unknown, note?: unknown, request?: Record<string, unknown>, trustDomain?: string },
+ *   focusAnchor: { note?: unknown, request?: Record<string, unknown> | number },
+ *   restoreAnchorV2: { anchor?: unknown, note?: unknown, request?: Record<string, unknown> | number, trustDomain?: string },
  *   ping: Record<string, never> | Record<string, unknown>,
  *   getState: Record<string, never> | Record<string, unknown>,
  *   captureSnapshot: { scale?: number, fetchBudgetMs?: number },
@@ -724,12 +724,8 @@ export const isKnownBridgeInspectionEvent = type => inspectionEventSet.has(type)
  *   checkAuthState: { hasLoginCookie: boolean | null, route: string },
  * }} BridgeCommandResultMap
  *
- * @typedef {{
- *   [K in BridgeCommand]: {
- *     payload: BridgeCommandPayloadMap[K],
- *     result: BridgeCommandResultMap[K],
- *   }
- * }} BridgeRpcMap
+ * @typedef {{ [K in BridgeCommand]: { request: BridgeCommandPayloadMap[K], response: BridgeCommandResultMap[K], payload: BridgeCommandPayloadMap[K], result: BridgeCommandResultMap[K] } }} BridgeRpcMap
+ * @typedef {<K extends keyof BridgeRpcMap>(cmd: K, payload?: BridgeRpcMap[K]['request'], timeoutMs?: number) => Promise<BridgeRpcMap[K]['response']>} BridgeRequestFn
  *
  * @typedef {{
  *   channel: BridgeChannel,
@@ -775,7 +771,7 @@ export const isKnownBridgeInspectionEvent = type => inspectionEventSet.has(type)
  *   | { channel: BridgeChannel, type: 'link-anchor-hover', frameId: string, token: string, edgeId: string | null }
  *   | { channel: BridgeChannel, type: 'space', frameId: string, token: string, active: boolean, reason?: string }
  *   | { channel: BridgeChannel, type: 'contextmenu', frameId: string, token: string, x: number, y: number, element?: unknown }
- *   | { channel: BridgeChannel, type: 'navigationState', frameId: string, token: string, canGoBack: boolean }
+ *   | { channel: BridgeChannel, type: 'navigationState', frameId: string, token: string, canGoBack: boolean, canGoForward?: boolean }
  *   | { channel: BridgeChannel, type: 'push-page', frameId: string, token: string, url: string, presentation?: string }
  *   | { channel: BridgeChannel, type: 'pop-page', frameId: string, token: string }
  *   | { channel: BridgeChannel, type: 'open-native', frameId: string, token: string, route?: string, scheme?: string, params?: Record<string, unknown>, platform?: string, presentation?: string, targetBoardId?: string, targetTitle?: string, label?: string }

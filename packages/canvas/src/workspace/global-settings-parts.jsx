@@ -20,6 +20,66 @@ export const FONT_SIZE_OPTIONS = Object.freeze([
   Object.freeze({ value: 'xlarge', label: '超大' }),
 ]);
 
+export const TOOLBAR_POSITION_OPTIONS = Object.freeze([
+  Object.freeze({ value: 'right', label: '右侧' }),
+  Object.freeze({ value: 'bottom', label: '底部' }),
+]);
+
+/** @param {any} opts */
+export function buildToolbarAppearanceSections({
+  toolbarPositionControlId, toolbarPosition, toolbarDockMagnify, preferencesStore, Segmented, Switch, Glyph,
+}) {
+  return [
+    {
+      id: 'toolbar-position', categoryId: 'appearance', groupId: 'appearance-canvas', groupLabel: '画布',
+      label: '工具栏位置', icon: <Glyph name="PanelRight" size={14} />,
+      content: (
+        <div className="global-settings-row">
+          <span id={toolbarPositionControlId} className="global-settings-field-label">工具栏位置</span>
+          <div className="global-settings-toolbar-position" data-testid="global-settings-toolbar-position">
+            <Segmented
+              label="工具栏位置"
+              aria-labelledby={toolbarPositionControlId}
+              shape="rounded"
+              layout="intrinsic"
+              options={TOOLBAR_POSITION_OPTIONS}
+              value={toolbarPosition === 'bottom' ? 'bottom' : 'right'}
+              onChange={(/** @type {string} */ value) => preferencesStore?.setToolbarPosition(value)}
+            />
+          </div>
+        </div>
+      ),
+    },
+    {
+      id: 'toolbar-dock-magnify', categoryId: 'appearance', groupId: 'appearance-canvas', groupLabel: '画布',
+      label: '工具栏悬停放大', icon: <Glyph name="Maximize2" size={14} />,
+      content: (
+        <div className="global-settings-switch-row">
+          <Switch size="sm" label="工具栏悬停放大" labelPosition="start" labelSpacing="spread" width="100%"
+            data-testid="global-settings-toolbar-magnify"
+            value={toolbarDockMagnify !== false}
+            onChange={(/** @type {boolean} */ checked) => preferencesStore?.setToolbarDockMagnify(checked)} />
+        </div>
+      ),
+    },
+  ];
+}
+
+export const defaultPreferencesSnapshot = Object.freeze({
+  fontSize: 'standard',
+  canvasBg: 'default',
+  hideDeviceNotch: true,
+  boardGlowEnabled: true,
+  companionPillEnabled: false,
+  toolbarPosition: 'right',
+  toolbarDockMagnify: true,
+  localVoiceEnabled: true,
+  commentDefaultInput: 'text',
+  voiceApiConfig: Object.freeze({ apiBaseUrl: '', apiKey: '', model: '' }),
+  voiceAutoPolish: true,
+  voiceAutoStructure: true,
+});
+
 const ONLINE_BOT_STATUSES = new Set(['available', 'online', 'ready', 'active', 'idle', 'busy', 'working']);
 
 /** @param {any[]} [bots] */

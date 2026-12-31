@@ -11,6 +11,8 @@ import {
 } from './redaction.mjs';
 
 export const INTERNAL_MIYOO_COOKIE_RE = /^(?:__(?:host|secure)-)?miyoo_/i;
+export const SERVICE_ENV_VALUES = Object.freeze(['dev', 'test', 'staging', 'prod']);
+const SERVICE_ENV_SET = new Set(SERVICE_ENV_VALUES);
 const COOKIE_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const UNSAFE_LOGIN_PATH_CHARS_RE = /[\s\x00-\x1f\x7f\\]/;
 const MAX_LOGIN_PATH_LENGTH = 512;
@@ -142,6 +144,26 @@ export function isValidServiceLoginPath(value) {
   if (parsed.username || parsed.password) return false;
   if (!parsed.pathname.startsWith('/') || parsed.pathname.startsWith('//')) return false;
   return true;
+}
+
+/**
+ * 校验服务级 entryPath：必须是 `/` 开头的站内相对路径（可含 query/hash），
+ * 严禁 `//`、反斜杠、控制字符、空白与敏感凭据参数/值。
+ * @param {unknown} value
+ */
+export function isValidServiceEntryPath(value) {
+  if (!isValidServiceLoginPath(value)) return false;
+  if (hasSensitiveLoginPathParam(value)) return false;
+  if (findSensitiveLoginValueLabel(value)) return false;
+  return true;
+}
+
+/**
+ * 校验服务环境枚举值（`dev | test | staging | prod`）。
+ * @param {unknown} value
+ */
+export function isValidServiceEnv(value) {
+  return typeof value === 'string' && SERVICE_ENV_SET.has(value);
 }
 
 /**

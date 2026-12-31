@@ -5,6 +5,53 @@ import { serializeAvatarExtension } from '../review/review-author.mjs';
 import { requestJson, requestJsonResponse } from '../lib/request-json.mjs';
 import { safeRandomUUID } from '@miyoo/schema/uuid';
 
+/** @param {any} opts */
+async function postChangesWithEtagRetry({
+  url,
+  itemIds,
+  fallbackError = '',
+  payloadRef,
+  etagRef,
+  fetchChanges,
+  applyServerPayload,
+  onError,
+}) {
+  onError('');
+  const execute = async () => {
+    const current = payloadRef.current ?? await fetchChanges();
+    return requestJson(url, {
+      method: 'POST',
+      etag: etagRef.current ?? 'missing',
+      withPageToken: true,
+      body: { projectId: current.projectId, itemIds },
+    });
+  };
+  try {
+    const result = await execute();
+    applyServerPayload({ ...(payloadRef.current ?? {}), ...result });
+    return true;
+  } catch (err) {
+    const e = /** @type {any} */ (err);
+    if (e?.status === 409 && e?.code === 'ETAG_CONFLICT') {
+      try {
+        await fetchChanges();
+        const retried = await execute();
+        applyServerPayload({ ...(payloadRef.current ?? {}), ...retried });
+        return true;
+      } catch (retryErr) {
+        const re = /** @type {any} */ (retryErr);
+        if (re?.payload?.data) applyServerPayload({ ...(payloadRef.current ?? {}), ...re.payload });
+        onError(re.message || fallbackError);
+        return false;
+      }
+    }
+    if (e?.payload?.data) applyServerPayload({ ...(payloadRef.current ?? {}), ...e.payload });
+    onError(e.message || fallbackError);
+    await fetchChanges().catch((/** @type {unknown} */ refreshErr) => { console.debug?.('[change-sheet-actions] refresh', refreshErr); });
+    return false;
+  }
+}
+
 export function useChangeSheetDeliveryActions(/** @type {any} */ {
   enqueue,
   fetchChanges,
@@ -93,50 +140,9 @@ export function useChangeSheetDeliveryActions(/** @type {any} */ {
   const recallItems = useCallback(async (/** @type {any} */ itemIds) => {
     const ids = Array.isArray(itemIds) ? itemIds.filter(Boolean) : [itemIds].filter(Boolean);
     if (!ids.length) return false;
-    return enqueue(async () => {
-      setError('');
-      const execute = async () => {
-        const current = payloadRef.current ?? await fetchChanges();
-        const etag = etagRef.current ?? 'missing';
-        return requestJson('/api/changes/recall', {
-          method: 'POST',
-          etag,
-          withPageToken: true,
-          body: {
-            projectId: current.projectId,
-            itemIds: ids,
-          },
-        });
-      };
-      try {
-        const result = await execute();
-        applyServerPayload({ ...(payloadRef.current ?? {}), ...result });
-        return true;
-      } catch (err) {
-        const e = /** @type {any} */ (err);
-        if (e?.status === 409 && e?.code === 'ETAG_CONFLICT') {
-          try {
-            await fetchChanges();
-            const retried = await execute();
-            applyServerPayload({ ...(payloadRef.current ?? {}), ...retried });
-            return true;
-          } catch (retryErr) {
-            const re = /** @type {any} */ (retryErr);
-            if (re?.payload?.data) {
-              applyServerPayload({ ...(payloadRef.current ?? {}), ...re.payload });
-            }
-            setError(re.message);
-            return false;
-          }
-        }
-        if (e?.payload?.data) {
-          applyServerPayload({ ...(payloadRef.current ?? {}), ...e.payload });
-        }
-        setError(e.message);
-        await fetchChanges().catch((/** @type {unknown} */ err) => { console.debug?.("[change-sheet-actions] refresh", err); });
-        return false;
-      }
-    });
+    return enqueue(() => postChangesWithEtagRetry({
+      url: '/api/changes/recall', itemIds: ids, payloadRef, etagRef, fetchChanges, applyServerPayload, onError: setError,
+    }));
   }, [enqueue, fetchChanges, applyServerPayload, etagRef, payloadRef, setError]);
 
   const retryBatch = useCallback(async (/** @type {any} */ batchId) => {
@@ -352,6 +358,21 @@ export function useChangeSheetDeliveryActions(/** @type {any} */ {
     return false;
   }, [annotationsEtag, enqueue, fetchChanges, mutateDraftWithRetry, patchDocument, payloadRef, setError]);
 
+  const forceDismissItems = useCallback(async (/** @type {any} */ itemIds) => {
+    const ids = Array.isArray(itemIds) ? itemIds.filter(Boolean) : [itemIds].filter(Boolean);
+    if (!ids.length) return false;
+    return enqueue(() => postChangesWithEtagRetry({
+      url: '/api/changes/force-dismiss',
+      itemIds: ids,
+      fallbackError: '终止并清除失败，请稍后重试',
+      payloadRef,
+      etagRef,
+      fetchChanges,
+      applyServerPayload,
+      onError: reportError,
+    }));
+  }, [enqueue, fetchChanges, applyServerPayload, etagRef, payloadRef, reportError]);
+
   return {
     notifyAgent,
     recallItems,
@@ -359,6 +380,7 @@ export function useChangeSheetDeliveryActions(/** @type {any} */ {
     supersedeBatch,
     verifyItems,
     markHandled,
+    forceDismissItems,
     addFollowUpReply,
   };
 }

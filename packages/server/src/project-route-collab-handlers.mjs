@@ -6,16 +6,16 @@
 import path from 'node:path';
 import { handleAgentsBotsRoute } from './agents-bots-api.mjs';
 import { handleChangesRequest } from './changes.mjs';
-import { COMPONENT_LIBRARY_ROUTE_IDS, createComponentLibraryRecommendations, handleComponentLibraryRoute } from './component-library-api.mjs';
+import { COMPONENT_LIBRARY_ROUTE_IDS, handleComponentLibraryRoute } from './component-library-api.mjs';
+import { runWithComponentLibraryWriteContext } from './component-library-store.mjs';
 import { handleConnectProxyRequest } from './connect-proxy.mjs';
 import { handleServiceLoginConfigRequest } from './service-login-config.mjs';
 import { handleLayoutGuardRoute } from './layout-guard.mjs';
 import { handleMcpFastpath } from './mcp-fastpath.mjs';
-import { createMockGateway } from './mock-gateway.mjs';
-import { createNativeSurfaceRegistry } from './native-surfaces.mjs';
 import { normalizeOrcaSessionId } from './orca-workspace.mjs';
 import { handlePresence } from './presence.mjs';
 import { handlePreviews } from './previews.mjs';
+import { profileDirFor } from './project-location.mjs';
 import { ROUTE_PASS_THROUGH } from './project-routes-registry.mjs';
 import { handleRequirementBoardRoute } from './requirement-board-api.mjs';
 import { handleScenariosRequest, matchScenariosRoute } from './scenarios-api.mjs';
@@ -31,34 +31,37 @@ import {
  * @typedef {import('./project-routes-registry.mjs').ProjectRouteHandler} ProjectRouteHandler
  */
 
-const surfaceServicesByRt = new WeakMap();
-const componentRecsByRt = new WeakMap();
-
 /** @param {any} rt */
-function getOrCreateComponentRecs(rt) {
-  let recs = componentRecsByRt.get(rt);
-  if (!recs) {
-    recs = createComponentLibraryRecommendations();
-    componentRecsByRt.set(rt, recs);
-  }
-  return recs;
+function resolveRtInternalWrite(rt) {
+  return rt?.events?.withInternalWrite ?? rt?.events?.stateEngine?.withInternalWrite ?? null;
 }
 
-/**
- * @param {any} rt
- * @param {any} [sharedNativeLive]
- */
-function getOrCreateSurfaceServices(rt, sharedNativeLive = null) {
-  let services = surfaceServicesByRt.get(rt);
-  if (!services) {
-    services = {
-      nativeSurfaces: createNativeSurfaceRegistry(),
-      nativeLive: sharedNativeLive,
-      mockGateway: createMockGateway(),
-    };
-    surfaceServicesByRt.set(rt, services);
-  }
-  return services;
+/** @param {any} rt */
+function buildRtOnMutated(rt) {
+  return (/** @type {any} */ info) => {
+    if (info && typeof info === 'object' && typeof info.doc === 'string') {
+      const entry = rt.events.notifyMutation?.({
+        doc: info.doc,
+        etag: info.etag,
+        stat: info.stat ?? null,
+        patch: info.patch ?? null,
+      });
+      if (info.checkAnnotations) {
+        if (info.annotationsEtag) {
+          rt.events.notifyMutation?.({
+            doc: 'annotations',
+            etag: info.annotationsEtag,
+            stat: info.annotationsStat ?? null,
+            patch: info.patch ?? null,
+          });
+        } else {
+          void rt.events.stateEngine?.checkNow?.(['annotations'], { source: 'mutation' });
+        }
+      }
+      return entry;
+    }
+    return rt.events.notifyChangesUpdated?.(info);
+  };
 }
 
 /**
@@ -88,9 +91,11 @@ async function handleRequirementBoard(ctx) {
  * @param {ProjectRouteContext} ctx
  */
 async function handleComponentLibrary(ctx) {
-  const { request, response, meta, rt, subpath, rawSearch, origin, deps } = ctx;
+  const { request, response, meta, rt, subpath, rawSearch, origin, deps, shared } = ctx;
+  const withInternalWrite = resolveRtInternalWrite(rt);
+  const collabState = shared.getCollabProjectState(meta);
   /** @type {any} */
-  const result = await handleComponentLibraryRoute(request, /** @type {any} */ ({
+  const result = await runWithComponentLibraryWriteContext({ withInternalWrite }, () => handleComponentLibraryRoute(request, /** @type {any} */ ({
     subpath,
     rawSearch,
     origin,
@@ -101,11 +106,11 @@ async function handleComponentLibrary(ctx) {
     verifyPageToken: rt.verifyPageToken,
     verifyControlToken: (/** @type {any} */ token) => deps.security.validControlToken(token, deps.security.controlToken),
     readJson: readJsonBody,
-    recommendations: getOrCreateComponentRecs(rt),
+    recommendations: collabState.componentRecommendations,
     knownDirs: [meta.projectDir, deps.runtime.resolveEffectiveProfileDir(meta)].filter(Boolean),
     onUpdated: (/** @type {any} */ payload) => rt.events.emitComponentLibrary?.(payload),
     onWatchTargetsChanged: (/** @type {string[]} */ files) => rt.events.rebindComponentLibraryWatchers?.(files),
-  }));
+  })));
   if (!result) return ROUTE_PASS_THROUGH;
   return result.raw
     ? deps.http.send(response, result.status, result.body, result.headers)
@@ -117,7 +122,8 @@ async function handleComponentLibrary(ctx) {
  * @param {ProjectRouteContext} ctx
  */
 async function handleV14(ctx) {
-  const { request, response, meta, rt, subpath, origin, deps } = ctx;
+  const { request, response, meta, rt, subpath, origin, deps, shared } = ctx;
+  const collabState = shared.getCollabProjectState(meta);
   /** @type {any} */
   const v14Result = await handleV14ProjectRoute(request, subpath, /** @type {any} */ ({
     origin,
@@ -128,6 +134,9 @@ async function handleV14(ctx) {
     isPublicReview: deps.network.isPublicReview,
     readJsonBody,
     verifyControlToken: (/** @type {any} */ token) => deps.security.validControlToken(token, deps.security.controlToken),
+    capabilitiesResolver: collabState?.capabilitiesService
+      ? (/** @type {any} */ req, /** @type {any} */ routeCtx) => collabState.capabilitiesService.handleRequest(req, routeCtx)
+      : null,
     hostAdapter: deps.services.hostAdapter,
     directManager: deps.services.directManager,
   }));
@@ -141,7 +150,7 @@ async function handleV14(ctx) {
  */
 async function handleSurfaces(ctx) {
   const { request, response, meta, rt, subpath, origin, deps, shared } = ctx;
-  const surfaceServices = getOrCreateSurfaceServices(rt, shared.sharedNativeLive);
+  const surfaceState = shared.getSurfaceProjectState(meta);
   const surfaceResult = await handleSurfaceProjectRoutes(request, subpath, {
     origin,
     meta,
@@ -151,9 +160,10 @@ async function handleSurfaces(ctx) {
     readJsonBody,
     verifyControlToken: (/** @type {any} */ token) => deps.security.validControlToken(token, deps.security.controlToken),
     verifyAgentToken: (/** @type {any} */ token) => Boolean(typeof token === 'string' && token && rt.events.agents.getByLeaseToken(token)),
-    nativeSurfaces: surfaceServices.nativeSurfaces,
-    nativeLive: surfaceServices.nativeLive,
-    mockGateway: surfaceServices.mockGateway,
+    nativeSurfaces: surfaceState.nativeSurfaces,
+    nativeLive: shared.sharedNativeLive,
+    mockGateway: surfaceState.mockGateway,
+    simulatorStatusCache: surfaceState.simulatorStatusCache,
   });
   if (!surfaceResult) return ROUTE_PASS_THROUGH;
   if (typeof surfaceResult.stream === 'function') {
@@ -202,6 +212,30 @@ async function authorizeDelegatedPresenceTarget({ tokenAgent, payload, targetId,
     ? changesDoc.batches.find((/** @type {any} */ b) => b?.batchId === reqBatchId)
     : null;
   return Boolean(batch && batch.agentId === targetId && normalizeOrcaSessionId(batch.executorSessionId) === callerSid);
+}
+
+/** @param {ProjectRouteContext} ctx */
+async function handleMcpFastpathRoute(ctx) {
+  const { request, response, meta, rt, origin, deps, shared } = ctx;
+  const resolvedProfileDir = deps.runtime.resolveEffectiveProfileDir(meta)
+    ?? (meta?.projectId ? profileDirFor(meta.projectId, deps.runtime.capturedMiyooHome) : null);
+  const collabState = shared.getCollabProjectState(meta);
+  /** @type {any} */
+  const fastpathResult = await handleMcpFastpath(request, /** @type {any} */ ({
+    origin,
+    meta,
+    rt,
+    profileDir: resolvedProfileDir,
+    miyooHomeDir: deps.runtime.capturedMiyooHome,
+    hostAdapter: deps.services.hostAdapter,
+    serverPort: deps.runtime.getServerPort?.() ?? null,
+    componentRecommendations: collabState.componentRecommendations,
+    isPublicReview: deps.network.isPublicReview,
+    readJsonBody,
+    verifyControlToken: (/** @type {any} */ token) => deps.security.validControlToken(token, deps.security.controlToken),
+    verifyAgentToken: (/** @type {any} */ token) => rt.events.agents.getByLeaseToken(token),
+  }));
+  return deps.http.json(response, fastpathResult.status, fastpathResult.body, fastpathResult.headers);
 }
 
 /**
@@ -297,7 +331,8 @@ export function createCollabRouteHandlers() {
         directManager: deps.services.directManager,
         serverInstanceId: deps.runtime.serverInstanceId,
         verifyPageToken: rt.verifyPageToken,
-        onMutated: rt.events.notifyChangesUpdated,
+        withInternalWrite: resolveRtInternalWrite(rt),
+        onMutated: buildRtOnMutated(rt),
         onDirectSettled: (/** @type {{ sessionId?: string }} */ { sessionId } = {}) => rt.events.sessionsBridge.clearLaunching(sessionId),
         hasActiveSseClients: () => rt.events.clientCount() > 0,
         onObserverUpdate: rt.events.emitThreadStream,
@@ -323,7 +358,7 @@ export function createCollabRouteHandlers() {
       const result = await handleConnectProxyRequest(request, {
         subpath, origin, meta, profileDir: deps.runtime.resolveEffectiveProfileDir(meta),
         miyooHomeDir: deps.runtime.capturedMiyooHome, verifyPageToken: rt.verifyPageToken,
-        loadRuntime: rt.load, onMutated: rt.events.notifyChangesUpdated,
+        loadRuntime: rt.load, withInternalWrite: resolveRtInternalWrite(rt), onMutated: buildRtOnMutated(rt),
       });
       if (!result) return ROUTE_PASS_THROUGH;
       return deps.http.json(response, result.status, result.body, result.headers);
@@ -390,20 +425,6 @@ export function createCollabRouteHandlers() {
       return ctx.deps.http.json(ctx.response, layoutGuardResult.status, layoutGuardResult.body, layoutGuardResult.headers);
     },
 
-    'mcp-fastpath': async ctx => {
-      const { request, response, meta, rt, origin, deps } = ctx;
-      /** @type {any} */
-      const fastpathResult = await handleMcpFastpath(request, /** @type {any} */ ({
-        origin,
-        meta,
-        rt,
-        profileDir: deps.runtime.resolveEffectiveProfileDir(meta),
-        isPublicReview: deps.network.isPublicReview,
-        readJsonBody,
-        verifyControlToken: (/** @type {any} */ token) => deps.security.validControlToken(token, deps.security.controlToken),
-        verifyAgentToken: (/** @type {any} */ token) => rt.events.agents.getByLeaseToken(token),
-      }));
-      return deps.http.json(response, fastpathResult.status, fastpathResult.body, fastpathResult.headers);
-    },
+    'mcp-fastpath': handleMcpFastpathRoute,
   };
 }

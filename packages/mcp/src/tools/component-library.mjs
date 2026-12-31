@@ -1,19 +1,21 @@
 // @ts-check
 import { realpath } from 'node:fs/promises';
 import path from 'node:path';
+import { filterComponentLibraryComponents } from '@miyoo/schema/canvas-mutations';
 import {
   COMPONENT_LIBRARY_LIMITS,
   COMPONENT_RULE_SEVERITIES,
+  COMPONENT_STAGE_THEMES,
+  COMPONENT_STAGE_VIEWPORTS,
 } from '@miyoo/schema/component-library';
-import { localRequest } from '@miyoo/server/control';
 import {
   readComponentDocFile,
   readComponentLibraryState,
   writeComponentLibraryState,
 } from '@miyoo/server/component-library-store';
 import { profileDirFor, projectIdFor, resolveProjectLocation } from '@miyoo/server/project-location';
-import { resolvePreviewAuthHeaders } from '../project-routing.mjs';
-import { enumeration, resolveBoundSlug, tool } from './common.mjs';
+import { callMcpFastpath, callServerHttpFastpath } from '../fastpath-client.mjs';
+import { enumeration, tool } from './common.mjs';
 
 /** @param {number} maxLength */
 const stringSchema = maxLength => ({ type: 'string', maxLength });
@@ -54,14 +56,18 @@ const ruleSchema = {
   },
 };
 
+const previewDemoSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['url'],
+  properties: { url: stringSchema(2048), label: stringSchema(80) },
+};
+
 const previewImageSchema = {
   type: 'object',
   additionalProperties: false,
   required: ['url'],
-  properties: {
-    url: stringSchema(2048),
-    label: stringSchema(80),
-  },
+  properties: { url: stringSchema(2048), label: stringSchema(80) },
 };
 
 const matchHintsSchema = {
@@ -92,10 +98,20 @@ const componentSchema = {
     sourceFile: stringSchema(320),
     docFile: stringSchema(320),
     previewUrl: stringSchema(2048),
+    previewDemos: { type: 'array', maxItems: COMPONENT_LIBRARY_LIMITS.maxPreviewDemos, items: previewDemoSchema },
     previewImages: { type: 'array', maxItems: COMPONENT_LIBRARY_LIMITS.maxPreviewImages, items: previewImageSchema },
     docUrl: stringSchema(2048),
     rules: { type: 'array', maxItems: COMPONENT_LIBRARY_LIMITS.maxRules, items: ruleSchema },
     matchHints: matchHintsSchema,
+  },
+};
+
+const stageSchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    viewport: enumeration(...COMPONENT_STAGE_VIEWPORTS),
+    themes: { type: 'array', maxItems: COMPONENT_STAGE_THEMES.length, items: enumeration(...COMPONENT_STAGE_THEMES) },
   },
 };
 
@@ -109,6 +125,7 @@ const sourceSchema = {
     manifestPath: stringSchema(320),
     previewBaseUrl: stringSchema(2048),
     docsUrl: stringSchema(2048),
+    stage: stageSchema,
   },
 };
 
@@ -134,10 +151,7 @@ const recommendSchema = {
         type: 'object',
         additionalProperties: false,
         required: ['componentId'],
-        properties: {
-          componentId: stringSchema(80),
-          reason: stringSchema(240),
-        },
+        properties: { componentId: stringSchema(80), reason: stringSchema(240) },
       },
     },
   },
@@ -149,10 +163,7 @@ export const componentLibraryTools = [
     '读取当前项目组件库。默认返回紧凑目录视图（source、repoMounted、categories 与精简 components 摘要），防大库爆上下文；传入 componentIds（1–10 项）或 detail: "full" 可获取完整 props/usageExample/rules/matchHints，且在本地 repoPath 已挂载时自动附带实时读取的 docContent 与源码路径。',
     {
       componentIds: {
-        type: 'array',
-        minItems: 1,
-        maxItems: 10,
-        items: stringSchema(80),
+        type: 'array', minItems: 1, maxItems: 10, items: stringSchema(80),
         description: '按需拉取完整详情与实时文档内容的组件 ID 列表（最多 10 项）。',
       },
       detail: enumeration('summary', 'full'),
@@ -179,137 +190,47 @@ export const componentLibraryTools = [
 async function resolveProjectLocations(project) {
   const location = await /** @type {any} */ (resolveProjectLocation)(project);
   const projectRoot = await realpath(location.root);
-  const descDir = path.join(projectRoot, 'canvas');
-  return { projectRoot, descDir };
+  return { projectRoot, descDir: path.join(projectRoot, 'canvas') };
 }
 
-/**
- * @param {string} projectRoot
- * @param {string | null | undefined} profile
- * @param {string | undefined} miyooHomeDir
- */
+/** @param {string} projectRoot @param {string | null | undefined} profile @param {string | undefined} miyooHomeDir */
 function resolveEffectiveProfileDir(projectRoot, profile, miyooHomeDir) {
   if (typeof profile === 'string' && profile.trim()) return path.resolve(profile.trim());
-  const projectId = projectIdFor(projectRoot);
-  return profileDirFor(projectId, miyooHomeDir);
+  return profileDirFor(projectIdFor(projectRoot), miyooHomeDir);
 }
 
-/** @param {any} comp */
-function toDigestComponent(comp) {
-  return {
-    id: comp.id,
-    name: comp.name,
-    ...(comp.zhName ? { zhName: comp.zhName } : {}),
-    category: comp.category,
-    summary: comp.summary,
-    whenToUse: comp.whenToUse ?? [],
-    whenNotToUse: comp.whenNotToUse ?? [],
-  };
-}
-
-/** @param {any} comp @param {string} queryLower */
-function matchesQuery(comp, queryLower) {
-  if (!queryLower) return true;
-  const hay = [
-    comp.id,
-    comp.name,
-    comp.zhName,
-    comp.summary,
-    ...(comp.whenToUse ?? []),
-    ...(comp.whenNotToUse ?? []),
-    ...(comp.matchHints?.keywords ?? []),
-    ...(comp.matchHints?.legacyNames ?? []),
-  ].filter(Boolean).join(' ').toLowerCase();
-  return hay.includes(queryLower);
-}
-
-/**
- * @param {import('../mcp-types.mjs').McpToolContext} ctx
- * @param {'PUT' | 'POST'} method
- * @param {string} subpath
- * @param {unknown} body
- */
-async function callServerMutation(ctx, method, subpath, body) {
-  if (!ctx?.origin || !ctx?.project) return { hit: false };
-  try {
-    const slug = await resolveBoundSlug({
-      project: ctx.project,
-      origin: ctx.origin,
-      profile: ctx.profile,
-      miyooHomeDir: ctx.miyooHomeDir,
-    });
-    const headers = await resolvePreviewAuthHeaders({
-      origin: ctx.origin,
-      miyooHomeDir: ctx.miyooHomeDir,
-      leaseToken: ctx.getLeaseToken?.() ?? null,
-      baseHeaders: { 'Content-Type': 'application/json' },
-    });
-    const res = await /** @type {any} */ (localRequest)(ctx.origin.href, '/' + encodeURIComponent(slug) + subpath, {
-      method,
-      headers,
-      body: JSON.stringify(body),
-      timeoutMs: 8000,
-    });
-    if (!res || res.status === 404 || res.status === 405) return { hit: false };
-    if (res.status >= 200 && res.status < 300) return { hit: true, data: res.json };
-    if (res.status >= 400 && res.status < 500 && res.status !== 403) {
-      throw new Error(res.json?.message || `组件库接口返回 HTTP ${res.status}`);
-    }
-    return { hit: false };
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error ?? '');
-    if (/HTTP 4\d\d|校验|不能为空|仅支持|必须是|禁止/.test(message)) throw error;
-    return { hit: false };
-  }
-}
-
-/**
- * @param {Record<string, any>} args
- * @param {import('../mcp-types.mjs').McpToolContext} ctx
- */
+/** @param {Record<string, any>} args @param {import('../mcp-types.mjs').McpToolContext} ctx */
 async function handleGetComponentLibrary(args, ctx) {
   await ctx.waitForPendingWrite?.();
+  const fp = await callMcpFastpath({ action: 'get_component_library', ...args }, ctx);
+  if (fp.hit) return fp.data;
+
   const { projectRoot, descDir } = await resolveProjectLocations(ctx.project);
   const profileDir = resolveEffectiveProfileDir(projectRoot, ctx.profile, ctx.miyooHomeDir);
   const state = await readComponentLibraryState({
-    descDir,
-    profileDir,
-    miyooHomeDir: ctx.miyooHomeDir,
-    isPublicReview: false,
+    descDir, profileDir, miyooHomeDir: ctx.miyooHomeDir, isPublicReview: false,
   });
   const library = state.library;
   if (!library) {
     return { ok: true, source: null, repoMounted: state.repoMounted, mountStatus: state.mountStatus, categories: [], components: [] };
   }
-  const filterIds = Array.isArray(args.componentIds) && args.componentIds.length
-    ? new Set(args.componentIds.map(/** @param {string} id */ id => String(id).trim()))
-    : null;
-  const category = typeof args.category === 'string' && args.category.trim() ? args.category.trim() : null;
-  const queryLower = typeof args.query === 'string' ? args.query.trim().toLowerCase() : '';
-  const wantFull = Boolean(filterIds) || args.detail === 'full';
-  const filtered = library.components.filter((/** @type {any} */ comp) => {
-    if (filterIds && !filterIds.has(comp.id)) return false;
-    if (category && comp.category !== category) return false;
-    return matchesQuery(comp, queryLower);
-  });
+  const { filterIds, wantFull, filtered, toDigest } = filterComponentLibraryComponents({ library, args });
   const components = wantFull
     ? await Promise.all(filtered.map(async (/** @type {any} */ comp) => {
-        /** @type {Record<string, any>} */
-        const item = { ...comp };
+        /** @type {Record<string, any>} */ const item = { ...comp };
         if (filterIds && state.repoMounted && state.localMount?.repoPath) {
           if (comp.sourceFile) item.resolvedSourcePath = path.join(state.localMount.repoPath, comp.sourceFile);
           if (comp.docFile) {
             const doc = await readComponentDocFile(state.localMount.repoPath, comp.docFile);
             if (doc.ok) {
-              const okDoc = /** @type {any} */ (doc);
-              item.docContent = okDoc.content;
-              item.docTruncated = okDoc.truncated;
+              item.docContent = /** @type {any} */ (doc).content;
+              item.docTruncated = /** @type {any} */ (doc).truncated;
             }
           }
         }
         return item;
       }))
-    : filtered.map(toDigestComponent);
+    : filtered.map(toDigest);
   return {
     ok: true,
     source: library.source,
@@ -321,10 +242,7 @@ async function handleGetComponentLibrary(args, ctx) {
   };
 }
 
-/**
- * @param {Record<string, any>} args
- * @param {import('../mcp-types.mjs').McpToolContext} ctx
- */
+/** @param {Record<string, any>} args @param {import('../mcp-types.mjs').McpToolContext} ctx */
 async function handleUpsertComponentLibrary(args, ctx) {
   const { merge = true, localMount, source, categories, components, removeComponentIds, recommend, project: _project } = args;
   const hasLibraryFields = source !== undefined
@@ -333,8 +251,7 @@ async function handleUpsertComponentLibrary(args, ctx) {
     || (Array.isArray(removeComponentIds) && removeComponentIds.length > 0);
   const hasMutation = localMount !== undefined || hasLibraryFields;
   let mode = 'memory';
-  /** @type {any} */
-  let stateOut = null;
+  /** @type {any} */ let stateOut = null;
 
   if (hasMutation) {
     /** @type {Record<string, any>} */
@@ -348,7 +265,9 @@ async function handleUpsertComponentLibrary(args, ctx) {
       };
     }
     if (Array.isArray(removeComponentIds) && removeComponentIds.length > 0) body.removeComponentIds = removeComponentIds;
-    const remote = await callServerMutation(ctx, 'PUT', '/api/component-library', body);
+    const remote = await callServerHttpFastpath({
+      ctx, method: 'PUT', subpath: '/api/component-library', body, errorLabel: '组件库接口返回',
+    });
     if (remote.hit) {
       mode = 'server';
       stateOut = remote.data;
@@ -365,10 +284,11 @@ async function handleUpsertComponentLibrary(args, ctx) {
     }
   }
 
-  /** @type {any} */
-  let recommendation = null;
+  /** @type {any} */ let recommendation = null;
   if (recommend !== undefined) {
-    const recRes = await callServerMutation(ctx, 'POST', '/api/component-library/recommend', recommend);
+    const recRes = await callServerHttpFastpath({
+      ctx, method: 'POST', subpath: '/api/component-library/recommend', body: recommend, errorLabel: '组件库推荐接口返回',
+    });
     recommendation = recRes.hit
       ? recRes.data.recommendation
       : {
@@ -393,11 +313,7 @@ async function handleUpsertComponentLibrary(args, ctx) {
   };
 }
 
-/**
- * @param {string} toolName
- * @param {Record<string, any>} args
- * @param {import('../mcp-types.mjs').McpToolContext} ctx
- */
+/** @param {string} toolName @param {Record<string, any>} args @param {import('../mcp-types.mjs').McpToolContext} ctx */
 export async function handleComponentLibraryTool(toolName, args, ctx) {
   if (toolName === 'miyoo_get_component_library') return handleGetComponentLibrary(args, ctx);
   if (toolName === 'miyoo_upsert_component_library') return ctx.runSerializedWrite(() => handleUpsertComponentLibrary(args, ctx));

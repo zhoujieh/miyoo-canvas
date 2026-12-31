@@ -7,36 +7,54 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { disposeQuietly } from '@miyoo/schema/errors';
-import { assertValidPublicSessionSecret, loadCloudConfig } from './cloud-config.mjs';
-import { cleanRecentProjects, isBuiltinExampleProject } from './control.mjs';
-import { createFrameContexts } from './frame-context.mjs';
-import { createOrcaHostAdapter } from './host-wakeup.mjs';
-import { createOrcaDirectManager } from './orca-direct.mjs';
-import { DEFAULT_SERVER_PORT, miyooHome, resolveProjectLocation } from './project-location.mjs';
-import { proxyRequest, proxyUpgrade, resolveProxyBoardContext, resolveProxyTarget } from './proxy.mjs';
-import { buildScenarioProxyContext } from './proxy-scenarios.mjs';
-import { enforcePublicRootAccess } from './public-auth.mjs';
-import { createPublicAdminHandler } from './public-admin.mjs';
-import { createFlatBoardRouteIndex, handleLegacyProxyRedirect, parsePublicPort, resolveServerNetworkConfig } from './public-host.mjs';
-import { authorizePublicProxyHttp, redactHeadersAndSecrets } from './public-proxy-policy.mjs';
-import { createPublicWsRegistry, handleWsUpgradeRequest } from './public-ws-upgrade.mjs';
-import { createRateLimiter } from './rate-limit.mjs';
-import { createProjectStateEngine } from './runtime-state-engine.mjs';
-import { ensureSafeProcessCwd, isMainEntry, safeEqualText } from './runtime-utils.mjs';
+import { agentsHostDomain } from './domains/agents-host/index.mjs';
+import { changesDomain } from './domains/changes/index.mjs';
+import { collabDomain } from './domains/collab/index.mjs';
 import {
-  TRUST_DOMAINS,
+  acquireLock,
+  cleanRecentProjects,
+  createCanvasShellRenderer,
+  createProjectRegistryManager,
+  createProjectRequestHandler,
+  createServerControlRouteHandler,
+  createServerProxyDispatcher,
+  DEFAULT_SERVER_PORT,
+  ensureSafeProcessCwd,
+  isBuiltinExampleProject,
+  isMainEntry,
+  kernelDomain,
+  miyooHome,
+  resolveProjectLocation,
+  RUNTIME_VERSION,
+  safeEqualText,
+  sendHttpResponse,
+  sendJsonResponse,
+  STATIC_MIME_TYPES,
+} from './domains/kernel/index.mjs';
+import { proxySnapshotDomain } from './domains/proxy-snapshot/index.mjs';
+import {
+  assertValidPublicSessionSecret,
+  createPublicAdminHandler,
   enforceZeroTrustRoute,
+  loadCloudConfig,
+  parsePublicPort,
+  redactHeadersAndSecrets,
   redactOutboundPayload,
-  verifySameOriginAndPageToken,
-} from './security-gateway.mjs';
-import { createProjectRequestHandler } from './server-project-routes.mjs';
-import { handlePatchProject } from './server-project-patch.mjs';
-import { acquireLock, createProjectRegistryManager, handleRegisterProject } from './server-registry.mjs';
-import { appendOpLog, closeAllLedgers, getOpLogSince, listOpLog } from './sqlite-ledger.mjs';
-import { buildProjectsListPayload, readJsonBodyLimited as readJsonBody } from './v14-routes.mjs';
-import { RUNTIME_VERSION } from './version.mjs';
-import { createBrowserSttManager } from './voice-browser-stt.mjs';
-import { createVoiceSummarizer } from './voice-summarize.mjs';
+  resolveServerNetworkConfig,
+  securityPublicDomain,
+  TRUST_DOMAINS,
+} from './domains/security-public/index.mjs';
+import { createDomainServiceContainer } from './domains/service-container.mjs';
+import {
+  appendOpLog,
+  closeAllLedgers,
+  createProjectStateEngine,
+  getOpLogSince,
+  listOpLog,
+  storageDomain,
+} from './domains/storage/index.mjs';
+import { surfacesDomain } from './domains/surfaces/index.mjs';
+import { voiceDomain } from './domains/voice/index.mjs';
 
 export {
   acquireLock,
@@ -50,7 +68,18 @@ export {
   TRUST_DOMAINS,
 };
 
-const defaultPort = DEFAULT_SERVER_PORT;
+const SERVER_DOMAINS = Object.freeze([
+  storageDomain,
+  securityPublicDomain,
+  proxySnapshotDomain,
+  agentsHostDomain,
+  voiceDomain,
+  surfacesDomain,
+  collabDomain,
+  changesDomain,
+  kernelDomain,
+]);
+
 /**
  * @param {string[]} candidates
  * @param {string} relFile
@@ -61,48 +90,154 @@ function firstReadable(candidates, relFile, fallbackIndex = 0) {
     try {
       accessSync(path.join(dir, relFile), constants.R_OK);
       return dir;
-    } catch { /* 尝试下一候选目录。 */ }
+    } catch { /* 尝试下一候选目录 */ }
   }
   return candidates.at(fallbackIndex);
 }
-const defaultProject = firstReadable([
-  fileURLToPath(new URL('../test/fixtures/schema-v0/', import.meta.url)),
-], path.join('canvas', 'canvas.json'), 0);
-const resolveCanvasDist = () => firstReadable([
-  process.env.MIYOO_CANVAS_DIST,
-  fileURLToPath(new URL('../canvas-dist/', import.meta.url)),
-  fileURLToPath(new URL('../canvas/dist/', import.meta.url)),
-  fileURLToPath(new URL('../../canvas/dist/', import.meta.url)),
-].filter(/** @param {string | undefined} v @returns {v is string} */ v => Boolean(v)), 'index.html', -1);
 
-/** @type {Record<string, string>} */
-const types = {
-  '.html': 'text/html; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf',
-  '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
-  '.gif': 'image/gif', '.webp': 'image/webp', '.avif': 'image/avif', '.ico': 'image/x-icon',
-};
-
-/** @type {import('./server-types-b.d.mts').SendFn} */
-const send = (response, status, body, headers = {}) => {
-  const hasContentType = Object.keys(headers).some(key => key.toLowerCase() === 'content-type');
-  const nextHeaders = typeof body === 'string' && !hasContentType
-    ? { 'Content-Type': 'text/plain; charset=utf-8', ...headers }
-    : headers;
-  response.writeHead(status, nextHeaders);
-  response.end(body);
-};
-/** @type {import('./server-types-b.d.mts').JsonFn} */
-const json = (response, status, body, headers) => send(
-  response,
-  status,
-  JSON.stringify(body),
-  { 'Content-Type': 'application/json; charset=utf-8', ...headers },
+const defaultProject = firstReadable(
+  [fileURLToPath(new URL('../test/fixtures/schema-v0/', import.meta.url))],
+  path.join('canvas', 'canvas.json'),
+  0,
+);
+const resolveCanvasDist = () => firstReadable(
+  [
+    process.env.MIYOO_CANVAS_DIST,
+    fileURLToPath(new URL('../canvas-dist/', import.meta.url)),
+    fileURLToPath(new URL('../canvas/dist/', import.meta.url)),
+    fileURLToPath(new URL('../../canvas/dist/', import.meta.url)),
+  ].filter(/** @param {string | undefined} v @returns {v is string} */ v => Boolean(v)),
+  'index.html',
+  -1,
 );
 
-const validControlToken = safeEqualText;
+/** @param {Record<string, any>} ctx */
+async function bootstrapRegisteredProjects(ctx) {
+  const {
+    network, cloudConfig, capturedMiyooHome, explicitProjectProvided,
+    project, profile, options, registry,
+  } = ctx;
+  if (!network.isPublicReview) {
+    try {
+      await cleanRecentProjects({ miyooHomeDir: capturedMiyooHome });
+    } catch (error) {
+      console.warn(`[miyoo-server] 清理项目登记表失败，已跳过继续启动: ${redactHeadersAndSecrets(/** @type {any} */ (error)?.message ?? String(error))}`);
+    }
+    await registry.syncRegistry();
+  } else {
+    for (const cfg of cloudConfig.projects.values()) {
+      if (cfg.projectDir) await registry.registerMeta({ projectDir: cfg.projectDir, profileDir: null, slug: cfg.slug, isBuiltin: false });
+    }
+  }
+  if (explicitProjectProvided || registry.projectsBySlug.size === 0) {
+    const location = await resolveProjectLocation(project);
+    return registry.registerMeta({
+      projectDir: location.root,
+      profileDir: network.isPublicReview ? null : (profile === undefined ? undefined : path.resolve(profile)),
+      slug: options.slug,
+      isBuiltin: await isBuiltinExampleProject(location.root),
+    });
+  }
+  return registry.projectsBySlug.values().next().value;
+}
+
+/** @param {import('node:http').Server} server */
+async function closeHttpServerGracefully(server) {
+  if (!server.listening) return;
+  server.closeIdleConnections?.();
+  /** @type {NodeJS.Timeout | undefined} */ let forceCloseTimer;
+  /** @type {NodeJS.Timeout | undefined} */ let timeoutTimer;
+  try {
+    await new Promise((resolve, reject) => {
+      server.close(error => (error ? reject(error) : resolve(undefined)));
+      forceCloseTimer = setTimeout(() => server.closeAllConnections?.(), 300);
+      forceCloseTimer.unref?.();
+      timeoutTimer = setTimeout(() => {
+        server.closeAllConnections?.();
+        resolve(undefined);
+      }, 1500);
+      timeoutTimer.unref?.();
+    });
+  } finally {
+    clearTimeout(forceCloseTimer);
+    clearTimeout(timeoutTimer);
+  }
+}
+
+/** @param {Record<string, any>} ctx */
+function startIdleEvictionLoop(ctx) {
+  const { idleMs, runtimes, domainContainer, getLastActivity, close } = ctx;
+  const projectIdleMs = Number.isFinite(idleMs) && idleMs > 0 ? idleMs : 300000;
+  const interval = Math.min(5000, Math.max(200, Math.floor(projectIdleMs / 4)));
+  return setInterval(() => {
+    const now = Date.now();
+    void domainContainer.idleTick(now);
+    for (const [slug, rt] of runtimes) {
+      if (rt.events.clientCount() === 0 && now - rt.lastActivity > projectIdleMs) {
+        runtimes.delete(slug);
+        void disposeQuietly(() => rt.close());
+      }
+    }
+    if (Number.isFinite(idleMs) && idleMs > 0) {
+      let totalClients = 0;
+      for (const rt of runtimes.values()) totalClients += rt.events.clientCount();
+      if (totalClients === 0 && now - getLastActivity() > idleMs) void close();
+    }
+  }, interval).unref();
+}
+
+/** @param {Record<string, any>} ctx */
+async function bindAndActivateServer(ctx) {
+  const {
+    server, port, lock, idleMs, network, primaryMeta, controlToken,
+    capturedMiyooHome, registry, domainContainer, state, close,
+  } = ctx;
+  try {
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(port, network.bindHost, () => resolve(undefined));
+    });
+    const addr = server.address();
+    state.boundPort = addr && typeof addr === 'object' ? addr.port : port;
+    state.boundNetwork = network.bind(state.boundPort);
+    state.host = state.boundNetwork.host;
+    state.release = lock
+      ? await acquireLock(state.boundPort, {
+          version: RUNTIME_VERSION, projectDir: primaryMeta?.projectDir ?? null,
+          profileDir: primaryMeta?.profileDir ?? null, projectId: primaryMeta?.projectId ?? null,
+          slug: primaryMeta?.slug ?? null, token: controlToken,
+        }, capturedMiyooHome)
+      : async () => {};
+    for (const meta of registry.projectsBySlug.values()) await registry.reconcileProject(meta);
+    state.idleTimer = startIdleEvictionLoop({
+      idleMs, runtimes: registry.runtimes, domainContainer, getLastActivity: () => state.lastActivity, close,
+    });
+  } catch (error) {
+    clearInterval(state.idleTimer);
+    for (const rt of registry.runtimes.values()) await disposeQuietly(() => rt.close());
+    registry.runtimes.clear();
+    await domainContainer.dispose();
+    await disposeQuietly(() => registry.closeSharedResources());
+    if (server.listening) server.close();
+    throw error;
+  }
+}
+
+/** @param {Record<string, any>} ctx */
+function createServerCloser({ state, registry, domainContainer, proxyDispatcher, getServer }) {
+  return async () => {
+    if (state.closing) return;
+    state.closing = true;
+    clearInterval(state.idleTimer);
+    for (const rt of registry.runtimes.values()) await disposeQuietly(() => rt.close());
+    registry.runtimes.clear();
+    await domainContainer.dispose();
+    await disposeQuietly(() => registry.closeSharedResources());
+    proxyDispatcher.closeAll();
+    try { await closeHttpServerGracefully(getServer()); }
+    finally { await state.release?.(); }
+  };
+}
 
 /** @param {Record<string, any>} [options] */
 export async function start(options = {}) {
@@ -110,541 +245,117 @@ export async function start(options = {}) {
   const {
     project = defaultProject,
     profile,
-    port = defaultPort,
+    port = DEFAULT_SERVER_PORT,
     lock = port > 0,
     idleMs = Number(process.env.MIYOO_IDLE_MS) || 0,
-    hostAdapter = network.isPublicReview ? null : createOrcaHostAdapter(),
-    directManager = network.isPublicReview ? { close() {} } : createOrcaDirectManager(),
   } = options;
   const cloudConfig = await loadCloudConfig(options);
   if (network.isPublicReview) assertValidPublicSessionSecret(cloudConfig.sessionSecret);
-  const rateLimiter = createRateLimiter(options.rateLimits);
   const capturedMiyooHome = miyooHome(options.miyooHome);
-  const voiceSummarizer = createVoiceSummarizer({ miyooHomeDir: capturedMiyooHome, ...options.voiceSummarizerOptions });
-  const browserSttManager = createBrowserSttManager({ miyooHomeDir: capturedMiyooHome, ...options.browserSttOptions });
-  const explicitProjectProvided = options.project !== undefined;
   const dist = options.dist ?? resolveCanvasDist();
   const controlToken = randomBytes(32).toString('hex');
   const serverInstanceId = randomUUID();
-  /** @type {(() => Promise<void>) | undefined} */
-  let release;
-  /** @type {string | undefined} */
-  let host;
-  /** @type {any} */
-  let boundNetwork;
-  let boundPort = port;
-  /** @type {NodeJS.Timeout | undefined} */
-  let idleTimer;
-  /** @type {http.Server} */
-  let server;
-  let lastActivity = Date.now(), closing = false;
-  /** @type {Set<any>} */
-  const proxyResponses = new Set();
-  const frames = createFrameContexts();
-  const flatBoardRoutes = createFlatBoardRouteIndex();
-  const wsRegistry = createPublicWsRegistry();
-  /** @type {any} */
-  let publicAdminHandler;
+  const domainContainer = createDomainServiceContainer(SERVER_DOMAINS, {
+    network, cloudConfig, capturedMiyooHome, options,
+  });
 
-  const {
-    projectsBySlug,
-    runtimes,
-    resolveEffectiveProfileDir,
-    reconcileProject,
-    registerMeta,
-    syncRegistry,
-    getVisibleMetas,
-    getOrLoadRuntime,
-    resolveRuntimeForProxyHost,
-    resolveRuntimeForLegacyHost,
-  } = createProjectRegistryManager({
-    network,
-    cloudConfig,
-    capturedMiyooHome,
-    serverInstanceId,
-    hostAdapter,
-    directManager,
-    validControlToken,
-    getHost: () => host,
-    flatBoardRoutes,
-    wsRegistry,
+  const hostAdapter = domainContainer.get('hostAdapter');
+  const directManager = domainContainer.get('directManager');
+  const rateLimiter = domainContainer.get('rateLimiter');
+  const frames = domainContainer.get('frames');
+  const wsRegistry = domainContainer.get('wsRegistry');
+
+  const state = {
+    /** @type {(() => Promise<void>) | undefined} */ release: undefined,
+    /** @type {string | undefined} */ host: undefined,
+    /** @type {any} */ boundNetwork: undefined,
+    boundPort: port,
+    /** @type {NodeJS.Timeout | undefined} */ idleTimer: undefined,
+    lastActivity: Date.now(),
+    closing: false,
+  };
+
+  const registry = createProjectRegistryManager({
+    network, cloudConfig, capturedMiyooHome, serverInstanceId, hostAdapter, directManager,
+    validControlToken: safeEqualText, getHost: () => state.host,
+    flatBoardRoutes: domainContainer.get('flatBoardRoutes'), wsRegistry,
+    getSharedSnapshotRenderer: () => domainContainer.get('sharedSnapshotRenderer'),
+    onProjectClose: (/** @type {any} */ meta) => domainContainer.unloadProject(meta),
     options,
   });
-
-  if (!network.isPublicReview) {
-    try {
-      await cleanRecentProjects({ miyooHomeDir: capturedMiyooHome });
-    } catch (error) {
-      console.warn(`[miyoo-server] 清理项目登记表失败，已跳过继续启动: ${redactHeadersAndSecrets(/** @type {any} */ (error)?.message ?? String(error))}`);
-    }
-    await syncRegistry();
-  } else {
-    for (const cfg of cloudConfig.projects.values()) {
-      if (cfg.projectDir) await registerMeta({ projectDir: cfg.projectDir, profileDir: null, slug: cfg.slug, isBuiltin: false });
-    }
-  }
-
-  let primaryMeta;
-  if (explicitProjectProvided || projectsBySlug.size === 0) {
-    const location = await resolveProjectLocation(project);
-    primaryMeta = await registerMeta({
-      projectDir: location.root,
-      profileDir: network.isPublicReview ? null : (profile === undefined ? undefined : path.resolve(profile)),
-      slug: options.slug,
-      isBuiltin: await isBuiltinExampleProject(location.root),
-    });
-  } else {
-    primaryMeta = projectsBySlug.values().next().value;
-  }
-
-  const listProjectsPayload = () => buildProjectsListPayload({
-    syncRegistry,
-    getVisibleMetas,
-    runtimes,
-    isPublicReview: network.isPublicReview,
+  const primaryMeta = await bootstrapRegisteredProjects({
+    network, cloudConfig, capturedMiyooHome, explicitProjectProvided: options.project !== undefined,
+    project, profile, options, registry,
   });
 
-  /** @param {string} rawSources */
-  const formatFrameOriginMeta = rawSources => {
-    const safeTokens = String(rawSources || '')
-      .split(/\s+/)
-      .filter(token => token && /^[A-Za-z0-9.:/*_-]+$/.test(token));
-    if (!safeTokens.length) return null;
-    return `<meta name="miyoo-csp-frame-origins" content="${safeTokens.join(' ')}">`;
-  };
-
-  /** @param {any} response @param {{ pageToken?: string | null, sources?: string, connectSources?: string | null }} [opts] */
-  const serveHtml = async (response, { pageToken = null, sources = "'none'", connectSources = null } = {}) => {
-    const file = path.join(dist, 'index.html');
-    let body = await readFile(file);
-    const frameOriginMeta = sources && sources !== "'none'" ? formatFrameOriginMeta(sources) : null;
-    const metas = [
-      ...(network.isPublicReview ? ['<meta name="miyoo-server-mode" content="public-review">'] : []),
-      ...(pageToken ? [`<meta name="miyoo-page-token" content="${pageToken}">`] : []),
-      ...(frameOriginMeta ? [frameOriginMeta] : []),
-    ];
-    if (metas.length) {
-      body = Buffer.from(
-        body.toString('utf8').replace(/<head>/i, `<head>\n  ${metas.join('\n  ')}`),
-        'utf8',
-      );
-    }
-    return send(response, 200, body, {
-      'Content-Type': types['.html'],
-      'Content-Security-Policy': "default-src 'self'; " + (connectSources ? `connect-src ${connectSources}; ` : '') + "img-src 'self' data: blob: http: https:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-src " +
-        sources + "; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
-    });
-  };
-
+  /** @type {import('node:http').Server} */ let server;
+  const serveHtml = createCanvasShellRenderer({ dist, isPublicReview: network.isPublicReview });
   const handleProjectRequest = createProjectRequestHandler({
     network,
     cloudConfig,
-    security: {
-      controlToken,
-      validControlToken,
-      rateLimiter,
-    },
+    domainContainer,
+    security: { controlToken, validControlToken: safeEqualText, rateLimiter },
     services: {
-      hostAdapter,
-      directManager,
-      voiceSummarizer,
-      browserSttManager,
-      frames,
-      wsRegistry,
+      hostAdapter, directManager, frames, wsRegistry,
+      get voiceSummarizer() { return domainContainer.get('voiceSummarizer'); },
+      get browserSttManager() { return domainContainer.get('browserSttManager'); },
     },
     runtime: {
-      capturedMiyooHome,
-      serverInstanceId,
-      runtimes,
-      getOrLoadRuntime,
-      resolveEffectiveProfileDir,
-      getBoundNetwork: () => boundNetwork,
-      getHost: () => host,
+      capturedMiyooHome, serverInstanceId, runtimes: registry.runtimes,
+      getOrLoadRuntime: registry.getOrLoadRuntime,
+      resolveEffectiveProfileDir: registry.resolveEffectiveProfileDir,
+      getBoundNetwork: () => state.boundNetwork, getHost: () => state.host,
       getServerPort: () => {
         const addr = server?.address();
         return addr && typeof addr === 'object' ? addr.port : null;
       },
     },
-    http: {
-      serveHtml,
-      send,
-      json,
-      types,
-    },
+    http: { serveHtml, send: sendHttpResponse, json: sendJsonResponse, types: STATIC_MIME_TYPES },
     options,
   });
 
-  publicAdminHandler = createPublicAdminHandler({
-    network,
-    cloudConfig,
-    rateLimiter,
-    capturedMiyooHome,
-    projectsBySlug,
-    runtimes,
-    wsRegistry,
-    getBoundNetwork: () => boundNetwork,
-    send,
-    json,
+  const publicAdminHandler = createPublicAdminHandler({
+    network, cloudConfig, rateLimiter, capturedMiyooHome,
+    projectsBySlug: registry.projectsBySlug, runtimes: registry.runtimes, wsRegistry,
+    getBoundNetwork: () => state.boundNetwork, send: sendHttpResponse, json: sendJsonResponse,
+  });
+  const proxyDispatcher = createServerProxyDispatcher({
+    network, cloudConfig, rateLimiter, frames, wsRegistry,
+    resolveRuntimeForProxyHost: registry.resolveRuntimeForProxyHost,
+    resolveRuntimeForLegacyHost: registry.resolveRuntimeForLegacyHost,
+    getBoundNetwork: () => state.boundNetwork, getHost: () => state.host, getRelease: () => state.release,
+    touchActivity: () => { state.lastActivity = Date.now(); },
+    send: sendHttpResponse, json: sendJsonResponse, options,
   });
 
-  /** @type {() => Promise<void>} */
-  let close;
-  server = http.createServer(async (request, response) => {
-    response.setHeader('X-Content-Type-Options', 'nosniff');
-    response.setHeader('Cache-Control', 'no-store');
-    const reqHost = request.headers.host ?? '';
-    const hostMatch = boundNetwork ? boundNetwork.matchHost(reqHost) : { kind: 'invalid' };
-    const isMainHost = hostMatch.kind === 'main';
-    if (!host || hostMatch.kind === 'invalid') {
-      return send(response, 421, boundNetwork ? `Host 不匹配，请使用 ${boundNetwork.origin}` : 'Host 不匹配');
-    }
-    if (!release) return send(response, 503, '服务正在启动');
-    const reqUrl = request.url ?? '/';
-    const qIdx = reqUrl.indexOf('?');
-    const rawPath = qIdx === -1 ? reqUrl : reqUrl.slice(0, qIdx);
-    const rawSearch = qIdx === -1 ? '' : reqUrl.slice(qIdx + 1);
-    let pathname;
-    try {
-      pathname = decodeURIComponent(rawPath);
-    } catch {
-      return send(response, 400, '请求路径无效');
-    }
-    if (pathname === '/api/frame-context') {
-      if (!isMainHost) return send(response, 421);
-      if (network.isPublicReview) return json(response, 403, { ok: false, code: 'PUBLIC_ROUTE_FORBIDDEN', message: '公网评审模式禁止访问该接口' });
-      return send(response, frames.bind(request, boundNetwork.origin));
-    }
-    if (!isMainHost) {
-      lastActivity = Date.now();
-      if (/^\/api\/(?:annotations\/media|open-external|board-snapshot|snapshot-(?:image|asset)|status|shutdown)$|^\/api\/(?:projects|changes|previews|boards|services|identities|mocks|component-library|requirement-board)(?:\/|$)|^\/[a-z0-9-]+\/api\/(?:boards\/|services(?:\/|$)|identities(?:\/|$)|mocks(?:\/|$)|component-library(?:\/|$)|requirement-board(?:\/|$)|snapshot-(?:image|asset)$|project-icon$)/.test(pathname)) {
-        return send(response, 421, `Host 不匹配，请使用 ${boundNetwork.origin}`);
-      }
-      if (hostMatch.kind === 'legacy-proxy') {
-        return handleLegacyProxyRedirect({ request, response, hostMatch, network, host, boundNetwork, resolveRuntimeForLegacyHost, send });
-      }
-      proxyResponses.add(response);
-      response.once('close', () => proxyResponses.delete(response));
-      try {
-        const rt = await resolveRuntimeForProxyHost(hostMatch);
-        if (!rt) return send(response, network.isPublicReview ? 401 : 421, network.isPublicReview ? '请先通过项目口令验证' : `Host 不匹配，请使用 ${boundNetwork.origin}`);
-        const publicSession = network.isPublicReview ? authorizePublicProxyHttp({
-          request,
-          response,
-          slug: rt.meta.slug,
-          projectConfig: cloudConfig.projects.get(rt.meta.slug) ?? null,
-          globalSecret: cloudConfig.sessionSecret,
-          rateLimiter,
-          send,
-          json,
-        }) : null;
-        if (network.isPublicReview && !publicSession) return;
-        rt.lastActivity = Date.now();
-        const loaded = await rt.load();
-        const { routing } = loaded;
-        const resolved = resolveProxyTarget(routing, hostMatch.canonicalHost, rt.events.previews.active());
-        if (resolved.kind === 'preview-offline') return send(response, 503, '预览未登记或已下线');
-        if (resolved.kind === 'invalid') return send(response, 421, `Host 不匹配，请使用 ${boundNetwork.origin}`);
-        const resolvedBoardContext = resolveProxyBoardContext(loaded, resolved.service, resolved.preview, reqUrl, request.headers.referer, resolved.board?.id);
-        const boardContext = {
-          ...resolvedBoardContext,
-          ...buildScenarioProxyContext({
-            resolved,
-            routing,
-            identityStore: rt.identityStore,
-            traffic: rt.traffic,
-            mainCookieMirror: rt.mainCookieMirror,
-            mockHitTracker: rt.mockHitTracker,
-            publicSession,
-            isPublicReview: network.isPublicReview,
-          }),
-          trafficBoardId: resolved.board?.id || resolvedBoardContext.boardId || null,
-          isIsolatedBoardSubdomain: Boolean(resolved.board?.id),
-          bypassStaticCache: rt.reloadEpochs.isActive({
-            serviceId: resolved.service.id,
-            boardId: resolved.board?.id ?? null,
-            resolvedBoardId: resolvedBoardContext.boardId || null,
-            requestUrl: request.url,
-            referer: request.headers.referer ?? '',
-            isIsolatedSubdomain: Boolean(resolved.board?.id),
-          }),
-          isPublicReview: network.isPublicReview,
-          cssCache: rt.cssCache,
-          frames,
-          /** @param {string} id */
-          resolveFrame: id => resolveProxyBoardContext(loaded, resolved.service, resolved.preview, reqUrl, null, id),
-          /** @param {string} serviceId */
-          onOversized: serviceId => rt.events.markOversized(serviceId),
-          /** @param {string} serviceId @param {boolean} includeShared @param {any} meta */
-          onAuthChanged: (serviceId, includeShared, meta) => (meta?.isolatedBoardId ? rt.snapshots.invalidateBoard?.(meta.isolatedBoardId) : rt.snapshots.notifyAuthChanged?.(serviceId, includeShared)),
-        };
-        return proxyRequest(request, response, resolved.service, routing, boardContext);
-      } catch {
-        if (response.headersSent) return response.destroy();
-        return send(response, 502, '无法加载代理服务');
-      }
-    }
-    try {
-      if (network.isPublicReview && publicAdminHandler.canHandle(pathname)) {
-        const handled = await publicAdminHandler.handle(request, response, pathname);
-        if (handled) return;
-      }
-      if (network.isPublicReview && enforcePublicRootAccess({ request, response, pathname, send, json })) return;
-      if (pathname === '/api/status') {
-        if (request.method !== 'GET') return send(response, 405, '请求方法不受支持', { Allow: 'GET' });
-        const originErr = verifySameOriginAndPageToken(request, boundNetwork.origin, {
-          allowFetchSiteNone: true,
-          crossSiteMessage: '禁止跨站访问状态接口',
-        });
-        if (originErr) return json(response, originErr.status, originErr.body);
-        let primaryRt = null;
-        if (primaryMeta) {
-          try { primaryRt = await getOrLoadRuntime(primaryMeta); } catch { primaryRt = null; }
-        }
-        const data = primaryRt
-          ? await primaryRt.load().catch(/** @param {any} error */ error => ({ diagnostics: [{ level: 'error', path: '/', code: 'LOAD_ERROR', message: redactOutboundPayload(error.message) }] }))
-          : { diagnostics: [] };
-        const projects = await listProjectsPayload();
-        const addr = server.address();
-        const boundPortNum = addr && typeof addr === 'object' ? addr.port : port;
-        return json(response, 200, {
-          ok: true,
-          version: RUNTIME_VERSION,
-          pid: process.pid,
-          port: boundPortNum,
-          origin: boundNetwork.origin,
-          slug: primaryMeta?.slug ?? null,
-          projectDir: primaryMeta?.projectDir ?? null,
-          profileDir: primaryMeta ? resolveEffectiveProfileDir(primaryMeta) ?? null : null,
-          projectId: primaryMeta?.projectId ?? null,
-          boardCount: data.canvas?.scenes?.length ?? 0,
-          services: data.routing?.summary?.services ?? [],
-          diagnostics: redactOutboundPayload(data.diagnostics ?? []),
-          projects,
-        });
-      }
-      if (pathname === '/api/shutdown') {
-        if (request.method !== 'POST') return send(response, 405, '请求方法不受支持', { Allow: 'POST' });
-        if (request.headers.origin !== undefined || request.headers['sec-fetch-site'] !== undefined) {
-          return json(response, 403, { message: '禁止浏览器来源调用关闭接口' });
-        }
-        if (!validControlToken(request.headers['x-miyoo-control-token'], controlToken)) {
-          return json(response, 403, { message: '控制令牌无效' });
-        }
-        response.once('finish', () => { void close(); });
-        return json(response, 200, { ok: true, pid: process.pid });
-      }
-      if (pathname === '/api/projects') {
-        if (request.method !== 'GET') return send(response, 405, '请求方法不受支持', { Allow: 'GET' });
-        const originErr = verifySameOriginAndPageToken(request, boundNetwork.origin, {
-          allowFetchSiteNone: true,
-          crossSiteMessage: '禁止跨站访问项目列表接口',
-        });
-        if (originErr) return json(response, originErr.status, originErr.body);
-        return json(response, 200, { ok: true, projects: await listProjectsPayload() });
-      }
-      if (pathname === '/api/projects/register') {
-        return await handleRegisterProject({
-          request, response, send, json, readJsonBody,
-          lock, controlToken, validControlToken,
-          boundPort, capturedMiyooHome, runtimeVersion: RUNTIME_VERSION,
-          primaryMeta, projectsBySlug, syncRegistry, registerMeta, reconcileProject,
-        });
-      }
-      const projectItemMatch = /^\/api\/projects\/([^/]+)$/.exec(pathname);
-      if (projectItemMatch) {
-        return await handlePatchProject({
-          request, response, send, json, readJsonBody,
-          slug: projectItemMatch[1],
-          origin: boundNetwork.origin,
-          isPublicReview: network.isPublicReview,
-          capturedMiyooHome,
-          projectsBySlug,
-          syncRegistry,
-          listProjectsPayload,
-        });
-      }
-
-      lastActivity = Date.now();
-      if (pathname === '/') {
-        if (request.method !== 'GET') return send(response, 405, '请求方法不受支持', { Allow: 'GET' });
-        if (rawSearch && new URLSearchParams(rawSearch).get('scene')) {
-          if (projectsBySlug.size === 0) await syncRegistry();
-          const visible = await getVisibleMetas();
-          if (visible.length === 1) {
-            response.writeHead(302, { Location: `/${visible[0].slug}/?${rawSearch}` });
-            return response.end();
-          }
-        }
-        return await serveHtml(response);
-      }
-      if (pathname.startsWith('/api/')) {
-        return json(response, 404, {
-          ok: false,
-          code: 'LEGACY_CLIENT',
-          message: '画布已升级为多项目按短名分路径（/<slug>/api/...），请升级插件并刷新页面',
-        });
-      }
-      if (/^\/ui\/[\w.-]+\.(?:js|css|svg|png|woff2?|ttf)$/.test(pathname)) {
-        if (request.method !== 'GET') return send(response, 405, '请求方法不受支持', { Allow: 'GET' });
-        const file = path.join(dist, pathname.slice(4));
-        const body = await readFile(file);
-        const workerExtra = !network.isPublicReview && pathname === '/ui/voice-stt-worker.js' ? " script-src 'self' 'wasm-unsafe-eval';" : '';
-        return send(response, 200, body, {
-          'Content-Type': types[path.extname(file)],
-          'Content-Security-Policy': `default-src 'self';${workerExtra} img-src 'self' data: blob: http: https:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`,
-        });
-      }
-
-      const slugMatch = /^\/([^/]+)(\/.*)?$/.exec(pathname);
-      if (slugMatch) {
-        const slug = slugMatch[1];
-        const hasTrailing = slugMatch[2] !== undefined;
-        const subpath = slugMatch[2] || '/';
-        let meta = projectsBySlug.get(slug);
-        if (!meta && !network.isPublicReview) {
-          await syncRegistry();
-          meta = projectsBySlug.get(slug);
-        }
-        if (!meta) return send(response, 404, '项目不存在');
-        if (!hasTrailing && request.method === 'GET') {
-          response.writeHead(302, { Location: '/' + slug + '/' + (rawSearch ? '?' + rawSearch : '') });
-          return response.end();
-        }
-        return await handleProjectRequest(request, response, meta, subpath, rawSearch);
-      }
-      return send(response, 404, '路径不存在');
-    } catch (error) {
-      const err = /** @type {any} */ (error);
-      if (response.headersSent) return response.destroy();
-      if (err?.status === 413) return json(response, 413, { message: err.message }, { Connection: 'close' });
-      if (err?.code === 'ENOENT') return send(response, 404, '文件不存在');
-      console.error('[miyoo-server]', redactHeadersAndSecrets(err?.message ?? String(error)));
-      return send(response, 500, '文件操作失败');
-    }
+  const close = createServerCloser({
+    state, registry, domainContainer, proxyDispatcher, getServer: () => server,
   });
-  const upgrades = new Set();
-  server.on('upgrade', (request, socket, head) => {
-    void handleWsUpgradeRequest({
-      request,
-      socket,
-      head,
-      boundNetwork,
-      release,
-      network,
-      cloudConfig,
-      rateLimiter,
-      resolveRuntimeForProxyHost,
-      resolveProxyTarget,
-      proxyUpgrade,
-      wsRegistry,
-      upgrades,
-    });
+  server = http.createServer(createServerControlRouteHandler({
+    network, dist, lock, controlToken, validControlToken: safeEqualText, capturedMiyooHome,
+    primaryMeta, registry, frames, boardCountCache: domainContainer.get('boardCountCache'),
+    publicAdminHandler, handleProjectRequest, proxyDispatcher, serveHtml,
+    getBoundNetwork: () => state.boundNetwork, getHost: () => state.host,
+    getBoundPort: () => {
+      const addr = server.address();
+      return addr && typeof addr === 'object' ? addr.port : state.boundPort;
+    },
+    getRelease: () => state.release,
+    touchActivity: () => { state.lastActivity = Date.now(); },
+    requestClose: () => close(),
+  }));
+  proxyDispatcher.attachUpgradeHandler(server);
+
+  await bindAndActivateServer({
+    server, port, lock, idleMs, network, primaryMeta, controlToken,
+    capturedMiyooHome, registry, domainContainer, state, close,
   });
 
-  close = async () => {
-    if (closing) return;
-    closing = true;
-    clearInterval(idleTimer);
-    handleProjectRequest.dispose?.();
-    directManager.close();
-    await disposeQuietly(() => browserSttManager.cancelDownload());
-    for (const rt of runtimes.values()) {
-      await disposeQuietly(() => rt.close());
-    }
-    runtimes.clear();
-    closeAllLedgers();
-    frames.close();
-    for (const response of proxyResponses) response.destroy();
-    wsRegistry.closeAll();
-    for (const socket of upgrades) socket.destroy();
-    try {
-      if (server.listening) {
-        server.closeIdleConnections?.();
-        let forceCloseTimer;
-        let timeoutTimer;
-        try {
-          await new Promise((resolve, reject) => {
-            server.close(error => (error ? reject(error) : resolve(undefined)));
-            forceCloseTimer = setTimeout(() => {
-              server.closeAllConnections?.();
-            }, 300);
-            forceCloseTimer.unref?.();
-            timeoutTimer = setTimeout(() => {
-              server.closeAllConnections?.();
-              resolve(undefined);
-            }, 1500);
-            timeoutTimer.unref?.();
-          });
-        } finally {
-          clearTimeout(forceCloseTimer);
-          clearTimeout(timeoutTimer);
-        }
-      }
-    } finally {
-      await release?.();
-    }
-  };
-
-  try {
-    await new Promise((resolve, reject) => {
-      server.once('error', reject);
-      server.listen(port, network.bindHost, () => resolve(undefined));
-    });
-    const addr = server.address();
-    boundPort = addr && typeof addr === 'object' ? addr.port : port;
-    boundNetwork = network.bind(boundPort);
-    host = boundNetwork.host;
-    release = lock
-      ? await acquireLock(boundPort, {
-          version: RUNTIME_VERSION,
-          projectDir: primaryMeta?.projectDir ?? null,
-          profileDir: primaryMeta?.profileDir ?? null,
-          projectId: primaryMeta?.projectId ?? null,
-          slug: primaryMeta?.slug ?? null,
-          token: controlToken,
-        }, capturedMiyooHome)
-      : async () => {};
-    for (const meta of projectsBySlug.values()) await reconcileProject(meta);
-    const projectIdleMs = Number.isFinite(idleMs) && idleMs > 0 ? idleMs : 300000;
-    const interval = Math.min(5000, Math.max(200, Math.floor(projectIdleMs / 4)));
-    idleTimer = setInterval(() => {
-      const now = Date.now();
-      for (const [slug, rt] of runtimes) {
-        if (rt.events.clientCount() === 0 && now - rt.lastActivity > projectIdleMs) {
-          runtimes.delete(slug);
-          void disposeQuietly(() => rt.close());
-        }
-      }
-      if (Number.isFinite(idleMs) && idleMs > 0) {
-        let totalClients = 0;
-        for (const rt of runtimes.values()) totalClients += rt.events.clientCount();
-        if (totalClients === 0 && now - lastActivity > idleMs) void close();
-      }
-    }, interval).unref();
-  } catch (error) {
-    clearInterval(idleTimer);
-    handleProjectRequest.dispose?.();
-    directManager.close();
-    for (const rt of runtimes.values()) {
-      await disposeQuietly(() => rt.close());
-    }
-    runtimes.clear();
-    closeAllLedgers();
-    if (server.listening) server.close();
-    throw error;
-  }
-  const finalAddr = server.address();
   return {
-    server,
-    directManager,
-    port: finalAddr && typeof finalAddr === 'object' ? finalAddr.port : port,
-    origin: boundNetwork.origin,
-    slug: primaryMeta?.slug ?? null,
-    projectDir: primaryMeta?.projectDir ?? null,
-    profileDir: primaryMeta?.profileDir ?? null,
-    projectId: primaryMeta?.projectId ?? null,
-    controlToken,
-    close,
+    server, directManager, port: state.boundPort, origin: state.boundNetwork.origin,
+    slug: primaryMeta?.slug ?? null, projectDir: primaryMeta?.projectDir ?? null,
+    profileDir: primaryMeta?.profileDir ?? null, projectId: primaryMeta?.projectId ?? null,
+    controlToken, close,
   };
 }
 
@@ -654,27 +365,19 @@ async function main() {
   await readFile(path.join(dist, 'index.html'));
   const { values } = parseArgs({
     options: {
-      project: { type: 'string' },
-      profile: { type: 'string' },
-      port: { type: 'string' },
-      'public-port': { type: 'string' },
-      lock: { type: 'boolean' },
-      'idle-ms': { type: 'string' },
+      project: { type: 'string' }, profile: { type: 'string' }, port: { type: 'string' },
+      'public-port': { type: 'string' }, lock: { type: 'boolean' }, 'idle-ms': { type: 'string' },
     },
   });
   const rawPort = values.port ?? (process.env.MIYOO_PORT?.trim() ? process.env.MIYOO_PORT.trim() : undefined);
-  const port = rawPort === undefined ? defaultPort : Number(rawPort);
+  const port = rawPort === undefined ? DEFAULT_SERVER_PORT : Number(rawPort);
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('端口无效');
   const publicPort = values['public-port'] !== undefined
     ? parsePublicPort(values['public-port'], '--public-port')
-    : (process.env.MIYOO_PUBLIC_PORT?.trim()
-      ? parsePublicPort(process.env.MIYOO_PUBLIC_PORT.trim(), 'MIYOO_PUBLIC_PORT')
-      : undefined);
+    : (process.env.MIYOO_PUBLIC_PORT?.trim() ? parsePublicPort(process.env.MIYOO_PUBLIC_PORT.trim(), 'MIYOO_PUBLIC_PORT') : undefined);
   const idleMs = values['idle-ms'] === undefined ? (Number(process.env.MIYOO_IDLE_MS) || 0) : Number(values['idle-ms']);
   const app = await start({
-    project: values.project,
-    profile: values.profile,
-    port,
+    project: values.project, profile: values.profile, port,
     ...(publicPort !== undefined ? { publicPort } : {}),
     lock: values.lock || (port > 0 && process.env.MIYOO_SERVER_MODE?.trim().toLowerCase() !== 'public-review'),
     idleMs,

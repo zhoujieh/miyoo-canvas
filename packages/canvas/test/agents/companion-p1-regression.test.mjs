@@ -124,9 +124,9 @@ test('[业务] #130 P1 回归：retractingPinId 260ms 兜底定时器不被自�
           plugin.onLoad({ filter: /.*/, namespace: 'rdom' }, () => ({ contents: 'export const createPortal = n => n; export const flushSync = fn => fn();', loader: 'js' }));
           plugin.onResolve({ filter: /^\.\.\/review\/world-avatar-pins$/ }, () => ({ path: 'wap', namespace: 'wap' }));
           plugin.onLoad({ filter: /.*/, namespace: 'wap' }, () => ({ contents: 'export const WorldAvatarPinLayer = props => ({ type: "WorldAvatarPinLayer", props }); export const clearDoneStyleRulesOnBridges = () => {}; export const undoPendingStyleItems = async () => ({ ok: true });', loader: 'js' }));
-          plugin.onResolve({ filter: /^\.\/companion-entry$/ }, () => ({ path: 'ce', namespace: 'ce' }));
-          plugin.onLoad({ filter: /.*/, namespace: 'ce' }, () => ({ contents: 'export const CompanionEntryPortal = props => ({ type: "CompanionEntryPortal", props }); export const preloadCompanionSessionCard = () => Promise.resolve();', loader: 'js' }));
-          plugin.onResolve({ filter: /^\.\/companion-entry-views$/ }, () => ({ path: 'cev', namespace: 'cev' }));
+          plugin.onResolve({ filter: /^\.\/companion-entry(?:-portal)?$/ }, () => ({ path: 'ce', namespace: 'ce' }));
+          plugin.onLoad({ filter: /.*/, namespace: 'ce' }, () => ({ contents: 'export const CompanionEntryPortal = props => ({ type: "CompanionEntryPortal", props }); export const preloadCompanionEntryPortal = () => Promise.resolve(); export const preloadCompanionSessionCard = () => Promise.resolve();', loader: 'js' }));
+          plugin.onResolve({ filter: /^\.\/companion-(?:entry-views|session-card-loader(?:\.mjs)?)$/ }, () => ({ path: 'cev', namespace: 'cev' }));
           plugin.onLoad({ filter: /.*/, namespace: 'cev' }, () => ({ contents: 'export const isCompanionSessionCardLoaded = () => false; export const preloadCompanionSessionCard = () => Promise.resolve();', loader: 'js' }));
           plugin.onResolve({ filter: /^\.\.\/board\/board-bridge$/ }, () => ({ path: 'bb', namespace: 'bb' }));
           plugin.onLoad({ filter: /.*/, namespace: 'bb' }, () => ({ contents: 'export const subscribeAllBridgeInspections = () => () => {};', loader: 'js' }));

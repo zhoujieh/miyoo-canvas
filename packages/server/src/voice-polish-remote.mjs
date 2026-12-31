@@ -8,18 +8,27 @@ import {
   DEFAULT_OPENAI_BASE_URL,
   DEFAULT_OPENAI_TEXT_MODEL,
   DEFAULT_VOICE_MODEL,
-  DEFAULT_VOICE_TEXT_SYSTEM_PROMPT,
   buildGeminiTargetUrl,
   isOpenAiCompatibleEndpoint,
   trimVoiceString,
 } from './voice-config.mjs';
 import { buildOpenAiChatTargetUrl } from './voice-endpoint-utils.mjs';
 import {
+  applyLcsContentGuardrail,
+  selectTopHotwords,
+  stripSingleShortSentencePeriod,
+} from './voice-polish-rules.mjs';
+import {
   defaultPinnedRequest,
   parseVoiceSummarizeResponse,
   scrubVoiceText,
   validateAndPinVoiceEndpoint,
 } from './voice-summarize.mjs';
+import {
+  SIDECAR_STDERR_LOG_MAX_BYTES,
+  SIDECAR_STDERR_RING_BYTES,
+  attachSidecarStderr,
+} from './voice-sidecar-process.mjs';
 
 export const DEFAULT_REMOTE_POLISH_TIMEOUT_MS = 8_000;
 const THINK_BLOCK_RE = /<think>[\s\S]*?<\/think>/gi;
@@ -64,9 +73,12 @@ export async function requestRemoteCustomPolish({
   customApi,
   mode,
   text,
+  rawText = '',
   hotwords = [],
   lockedSegments = [],
   pauseSystemPrompt,
+  polishSystemPrompt = '',
+  allowSelfCorrection = false,
   splitLockedSegments,
   restoreLockedTokens,
   isWithinPauseLengthGuardrail,
@@ -96,14 +108,15 @@ export async function requestRemoteCustomPolish({
   if (!customApi.apiKey && !pinned.isLocalInference && !pinned.isPrivateLan) return null;
 
   const isPause = mode === 'pause';
+  const topHotwords = selectTopHotwords(text, hotwords, 12);
   const { maskedText, tokens } = splitLockedSegments(text, lockedSegments);
-  const hotwordLine = hotwords.length ? `\n${isPause ? '热词表' : '专有名词参考'}：${hotwords.join('、')}` : '';
-  const systemPrompt = isPause ? pauseSystemPrompt : DEFAULT_VOICE_TEXT_SYSTEM_PROMPT;
+  const hotwordLine = topHotwords.length ? `\n热词：${topHotwords.join('、')}` : '';
+  const systemPrompt = isPause ? pauseSystemPrompt : (polishSystemPrompt || pauseSystemPrompt);
   const userContent = isPause
     ? `待整理语音：${maskedText}${hotwordLine}`
-    : `以下是用户口述的 UI/UX 评审语音逐字稿：\n\n${maskedText}${hotwordLine}`;
-  const maxTokens = isPause ? 256 : 512;
-  const temperature = isPause ? 0 : 0.1;
+    : `请整理以下语音口述：\n${maskedText}${hotwordLine}`;
+  const maxTokens = isPause ? 220 : 384;
+  const temperature = 0;
 
   const headers = openAiMode
     ? { 'Content-Type': 'application/json', ...(customApi.apiKey ? { Authorization: `Bearer ${customApi.apiKey}` } : {}) }
@@ -113,7 +126,7 @@ export async function requestRemoteCustomPolish({
     : JSON.stringify({
       systemInstruction: { parts: [{ text: systemPrompt }] },
       contents: [{ role: 'user', parts: [{ text: userContent }] }],
-      generationConfig: { maxOutputTokens: maxTokens, temperature, ...(!isPause ? { responseMimeType: 'application/json' } : {}) },
+      generationConfig: { maxOutputTokens: maxTokens, temperature },
     });
 
   const abortController = new AbortController();
@@ -125,29 +138,29 @@ export async function requestRemoteCustomPolish({
       logger?.error?.(`[miyoo-voice-polish] 个人 API 返回异常 status=${upstream?.status ?? 0}`);
       return null;
     }
-    if (isPause) {
-      const restored = restoreLockedTokens(stripThinkAndFences(extractRemoteChatText(String(upstream.text || ''), protocol)), tokens);
-      if (!restored.ok || !isWithinPauseLengthGuardrail(text, restored.text)) return null;
-      return { text: restored.text, summary: restored.text, transcript: text, source: 'custom-api', degraded: false, guardrailTriggered: false, lockedPreserved: true };
+    const rawContent = stripThinkAndFences(extractRemoteChatText(String(upstream.text || ''), protocol));
+    let candidate = rawContent;
+    if (candidate.startsWith('{') && candidate.includes('"summary"')) {
+      try {
+        const parsed = parseVoiceSummarizeResponse(String(upstream.text || ''), protocol, { mode: 'text', fallbackTranscript: maskedText });
+        if (parsed.status === 'ok' && parsed.summary) candidate = parsed.summary.trim();
+      } catch { /* 纯文本兜底 */ }
     }
-    const parsed = parseVoiceSummarizeResponse(String(upstream.text || ''), protocol, { mode: 'text', fallbackTranscript: maskedText });
-    if (parsed.status === 'ok' && parsed.summary) {
-      const restoredSummary = restoreLockedTokens(parsed.summary, tokens);
-      if (!restoredSummary.ok) return null;
-      const restoredTranscript = tokens.length
-        ? restoreLockedTokens(parsed.transcript || maskedText, tokens)
-        : { ok: true, text: parsed.transcript || text };
-      return {
-        text: restoredSummary.text,
-        summary: restoredSummary.text,
-        transcript: restoredTranscript.ok ? restoredTranscript.text : text,
-        source: 'custom-api',
-        degraded: false,
-        guardrailTriggered: false,
-        lockedPreserved: true,
-      };
-    }
-    return null;
+    const restored = restoreLockedTokens(candidate, tokens);
+    if (!restored.ok) return null;
+    if (isPause && !isWithinPauseLengthGuardrail(text, restored.text)) return null;
+    const guarded = applyLcsContentGuardrail(text, restored.text, { hotwords, allowSelfCorrection });
+    const finalText = stripSingleShortSentencePeriod(guarded.text);
+    if (!finalText) return null;
+    return {
+      text: finalText,
+      summary: finalText,
+      transcript: rawText || text,
+      source: 'custom-api',
+      degraded: false,
+      guardrailTriggered: guarded.guardrailTriggered,
+      lockedPreserved: true,
+    };
   } catch (err) {
     logger?.error?.(`[miyoo-voice-polish] 个人 API 调用失败: ${scrubVoiceText(/** @type {any} */ (err)?.message || 'error', secretsToRedact)}`);
     return null;
@@ -157,44 +170,21 @@ export async function requestRemoteCustomPolish({
 }
 
 /**
- * 启动本地 llama-server 子进程并保留启动阶段尾行 stderr（上限 512B）。
+ * 挂载本地 llama-server 固定 4KB 环形 stderr 尾部缓冲（仅启动失败或非预期退出时打印脱敏尾行）
  * @param {any} proc
- * @param {{ logger?: any, maxBytes?: number }} [opts]
+ * @param {{ logger?: any, maxBytes?: number, ringBytes?: number }} [opts]
  */
-export function attachLlamaStartupStderr(proc, { logger = console, maxBytes = 512 } = {}) {
-  let ready = false;
-  /** @type {Buffer[]} */ let chunks = [];
-  let bytes = 0;
-  const onData = /** @param {any} chunk */ chunk => {
-    if (ready || !chunk) return;
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    if (!buf.length) return;
-    chunks.push(buf);
-    bytes += buf.length;
-    while (bytes > maxBytes && chunks.length) {
-      const over = bytes - maxBytes;
-      const first = chunks[0];
-      if (first.length <= over) { chunks.shift(); bytes -= first.length; }
-      else { chunks[0] = first.subarray(over); bytes -= over; }
-    }
-  };
-  const log = (/** @type {string} */ reason) => {
-    if (!bytes) return;
-    const msg = Buffer.concat(chunks, bytes).toString('utf8').replace(/\s+/g, ' ').trim();
-    chunks = []; bytes = 0;
-    if (msg) logger?.error?.(`[miyoo-voice-polish] ${reason} stderr: ${msg}`);
-  };
-  const detach = () => {
-    chunks = []; bytes = 0;
-    proc.stderr?.off?.('data', onData) ?? proc.stderr?.removeListener?.('data', onData);
-    proc.stderr?.resume?.();
-  };
-  proc.stderr?.on?.('data', onData);
-  proc.stderr?.resume?.();
-  return {
-    markReady() { ready = true; detach(); },
-    logFailure(/** @type {string} */ reason) { if (!ready) log(reason); detach(); },
-  };
+export function attachLlamaStartupStderr(proc, {
+  logger = console,
+  maxBytes = SIDECAR_STDERR_LOG_MAX_BYTES,
+  ringBytes = SIDECAR_STDERR_RING_BYTES,
+} = {}) {
+  return attachSidecarStderr(proc, {
+    tag: 'miyoo-voice-polish',
+    logger,
+    ringBytes,
+    maxLogBytes: maxBytes,
+  });
 }
 
 const MAX_REDIRECTS = 5;

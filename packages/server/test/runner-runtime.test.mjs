@@ -1,0 +1,390 @@
+// @ts-check
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import test from 'node:test';
+import { createFrameContexts, parseFrameOverrideHeader } from '../src/frame-context.mjs';
+import { proxyRuntime } from '../src/proxy.mjs';
+import { resolveProxyBoardContext } from '../src/proxy-board-context.mjs';
+import { containerPayload } from '../src/proxy-html-inject.mjs';
+import { buildCanvasApiResponse } from '../src/public-review-guard.mjs';
+import { handleSurfaceProjectRoutes } from '../src/server-surfaces-routes.mjs';
+import { createNavigationModule } from '../src/bridge/navigation.js';
+
+function fakeResponse() {
+  const res = /** @type {any} */ (new EventEmitter());
+  res.destroyed = false;
+  return res;
+}
+
+test('[代理] parseFrameOverrideHeader：放行白名单枚举与合法值，拒绝未知字段与非法输入', () => {
+  const ok = parseFrameOverrideHeader(JSON.stringify({
+    devicePreset: 'iphone-15-pro',
+    host: 'browser',
+    orientation: 'landscape',
+    safeAreaMode: 'cover',
+    serviceId: 'web-app',
+  }));
+  assert.equal(ok.ok, true);
+  assert.deepEqual(ok.value, {
+    devicePreset: 'iphone-15-pro',
+    host: 'browser',
+    orientation: 'landscape',
+    safeAreaMode: 'cover',
+    serviceId: 'web-app',
+  });
+
+  assert.equal(parseFrameOverrideHeader('{"unknownKey":"x"}').ok, false);
+  assert.equal(parseFrameOverrideHeader('{"host":"evil-host"}').ok, false);
+  assert.equal(parseFrameOverrideHeader('{"orientation":"diagonal"}').ok, false);
+  assert.equal(parseFrameOverrideHeader('{"serviceId":"api"}').ok, false);
+  assert.equal(parseFrameOverrideHeader('not-json').ok, false);
+  assert.equal(parseFrameOverrideHeader('x'.repeat(600)).ok, false);
+});
+
+test('[代理] frame-context + resolveProxyBoardContext：虚拟 __runner__ 经 X-Miyoo-Frame-Override 合成多端上下文', async () => {
+  const frames = createFrameContexts({ timeout: 2000, lifetime: 5000 });
+  const origin = 'http://web.demo.localhost:48123';
+  const canvasOrigin = 'http://localhost:48123';
+  const issued = frames.issue(origin);
+  assert.ok(issued);
+
+  const badStatus = frames.bind(/** @type {any} */ ({
+    method: 'POST',
+    headers: {
+      origin: canvasOrigin,
+      'sec-fetch-site': 'same-origin',
+      'x-miyoo-frame': issued.nonce,
+      'x-miyoo-origin': origin,
+      'x-miyoo-board': '__runner__',
+      'x-miyoo-frame-override': '{"injected":"nope"}',
+    },
+  }), canvasOrigin);
+  assert.equal(badStatus, 400);
+
+  const okStatus = frames.bind(/** @type {any} */ ({
+    method: 'POST',
+    headers: {
+      origin: canvasOrigin,
+      'sec-fetch-site': 'same-origin',
+      'x-miyoo-frame': issued.nonce,
+      'x-miyoo-origin': origin,
+      'x-miyoo-board': '__runner__',
+      'x-miyoo-frame-override': JSON.stringify({ devicePreset: 'desktop', host: 'pc', orientation: 'landscape', serviceId: 'web' }),
+    },
+  }), canvasOrigin);
+  assert.equal(okStatus, 204);
+
+  const meta = await frames.takeWithMeta(issued.nonce, origin, fakeResponse());
+  assert.equal(meta.boardId, '__runner__');
+  assert.equal(meta.override?.host, 'pc');
+
+  const service = { id: 'web', proxyOrigin: origin, container: { kind: 'app', defaults: { clientType: 'ios' } } };
+  const pcCtx = resolveProxyBoardContext({ canvas: { scenes: [] } }, service, null, '/', null, meta.boardId, meta.override);
+  assert.equal(pcCtx.boardId, '__runner__');
+  assert.equal(pcCtx.isPc, true);
+  assert.equal(pcCtx.surfaceKind, 'web');
+
+  const miniappCtx = resolveProxyBoardContext(
+    { canvas: { scenes: [] } },
+    service,
+    null,
+    '/pages/home',
+    null,
+    '__runner__',
+    { devicePreset: 'iphone-15-pro', host: 'miniapp', orientation: 'portrait', safeAreaMode: 'cover' },
+  );
+  assert.equal(miniappCtx.isPc, false);
+  assert.equal(miniappCtx.surfaceKind, 'miniapp');
+  assert.ok(miniappCtx.capsuleSafeArea?.enabled);
+
+  // App 容器服务在 H5/平板模式下省略 host 时，服务端正常激活 App 容器与页面栈（stack: true）
+  const appH5Ctx = resolveProxyBoardContext(
+    { canvas: { scenes: [] } },
+    service,
+    null,
+    '/goods/detail',
+    null,
+    '__runner__',
+    { devicePreset: 'iphone-14', orientation: 'portrait', safeAreaMode: 'cover', serviceId: 'web' },
+  );
+  assert.equal(appH5Ctx.isPc, false);
+  assert.equal(appH5Ctx.stack, true);
+  const appContainer = containerPayload(service, appH5Ctx.context, appH5Ctx.isPc, appH5Ctx.device);
+  assert.equal(appContainer?.kind, 'app');
+  assert.equal(appContainer?.vars?.clientType, 'ios');
+
+  // P1-1：空 scenes 但已配合法代理服务时仍返回 canBind: true 以签发 frame nonce
+  const emptyScenesCtx = resolveProxyBoardContext({ canvas: { scenes: [] } }, service, null, '/', null, undefined);
+  assert.equal(emptyScenesCtx.canBind, true);
+
+  // P0-1：公网评审模式下 frame-context 放行公开服务与 browser/miniapp/pc，拒绝 app-* 与非公开服务
+  const pubIssued1 = frames.issue(origin);
+  assert.ok(pubIssued1);
+  assert.equal(frames.bind(/** @type {any} */ ({
+    method: 'POST',
+    headers: {
+      origin: canvasOrigin,
+      'sec-fetch-site': 'same-origin',
+      'x-miyoo-frame': pubIssued1.nonce,
+      'x-miyoo-origin': origin,
+      'x-miyoo-board': '__runner__',
+      'x-miyoo-frame-override': JSON.stringify({ host: 'app-ios', serviceId: 'web' }),
+    },
+  }), canvasOrigin, { isPublicReview: true, allowedServiceIds: new Set(['web']) }), 400);
+
+  assert.equal(frames.bind(/** @type {any} */ ({
+    method: 'POST',
+    headers: {
+      origin: canvasOrigin,
+      'sec-fetch-site': 'same-origin',
+      'x-miyoo-frame': pubIssued1.nonce,
+      'x-miyoo-origin': origin,
+      'x-miyoo-board': '__runner__',
+      'x-miyoo-frame-override': JSON.stringify({ host: 'miniapp', serviceId: 'private-admin' }),
+    },
+  }), canvasOrigin, { isPublicReview: true, allowedServiceIds: new Set(['web']) }), 403);
+
+  assert.equal(frames.bind(/** @type {any} */ ({
+    method: 'POST',
+    headers: {
+      origin: canvasOrigin,
+      'sec-fetch-site': 'same-origin',
+      'x-miyoo-frame': pubIssued1.nonce,
+      'x-miyoo-origin': origin,
+      'x-miyoo-board': '__runner__',
+      'x-miyoo-frame-override': JSON.stringify({ host: 'miniapp', serviceId: 'web', devicePreset: 'iphone-15-pro' }),
+    },
+  }), canvasOrigin, { isPublicReview: true, allowedServiceIds: new Set(['web']) }), 204);
+  frames.close();
+});
+
+test('[鉴权] /api/native-live：虚拟 __runner_ios__ 支持 attach/prewarm、拦截非法 nativeTarget 且公网模式返回 403', async () => {
+  /** @type {any[]} */
+  const calls = [];
+  const nativeLive = {
+    attach: async (/** @type {any} */ arg) => { calls.push({ op: 'attach', arg }); return { ok: true, boardId: arg.board.id, phase: 'live' }; },
+    prewarm: async (/** @type {any} */ arg) => { calls.push({ op: 'prewarm', arg }); },
+    getBoardStatus: (/** @type {string} */ boardId) => ({ boardId, attached: false, phase: 'booting_simulator', message: '', deviceId: '', deviceName: '', error: '' }),
+  };
+  const rt = {
+    descDir: '/tmp/miyoo-test',
+    verifyPageToken: () => true,
+    load: async () => ({
+      canvas: { scenes: [], nativeApps: { ios: { bundleId: 'com.team.demo', entryRoute: '/home' } } },
+      view: { scenes: [], nativeApps: { ios: { bundleId: 'com.team.demo', entryRoute: '/home' } } },
+      profileNativeApps: { ios: { deviceId: 'LOCAL-SIM-1' } },
+      devices: {},
+    }),
+  };
+
+  const makeReq = (/** @type {any} */ body) => ({
+    method: 'POST',
+    url: '/api/native-live',
+    headers: {
+      host: 'localhost:48123',
+      origin: 'http://localhost:48123',
+      'sec-fetch-site': 'same-origin',
+      'x-miyoo-page-token': 'valid-token',
+    },
+    __body: body,
+  });
+  const readJsonBody = async (/** @type {any} */ req) => req.__body;
+
+  const attachRes = await handleSurfaceProjectRoutes(makeReq({
+    action: 'attach',
+    boardId: '__runner_ios__',
+    nativeTarget: { platform: 'ios', viewport: { w: 393, h: 852 } },
+  }), '/api/native-live', {
+    rt,
+    origin: 'http://localhost:48123',
+    isPublicReview: false,
+    nativeLive,
+    readJsonBody,
+    verifyPageToken: () => true,
+  });
+  assert.equal(attachRes.status, 200);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].arg.board.source.bundleId, 'com.team.demo');
+  assert.equal(calls[0].arg.board.source.liveAttach.deviceId, 'LOCAL-SIM-1');
+
+  const prewarmRes = await handleSurfaceProjectRoutes(makeReq({
+    action: 'prewarm',
+    boardId: '__runner_ios__',
+    nativeTarget: { platform: 'ios' },
+  }), '/api/native-live', {
+    rt,
+    origin: 'http://localhost:48123',
+    isPublicReview: false,
+    nativeLive,
+    readJsonBody,
+    verifyPageToken: () => true,
+  });
+  assert.equal(prewarmRes.status, 200);
+
+  const badTargetRes = await handleSurfaceProjectRoutes(makeReq({
+    action: 'attach',
+    boardId: '__runner_ios__',
+    nativeTarget: { platform: 'ios', evilField: '1' },
+  }), '/api/native-live', {
+    rt,
+    origin: 'http://localhost:48123',
+    isPublicReview: false,
+    nativeLive,
+    readJsonBody,
+    verifyPageToken: () => true,
+  });
+  assert.equal(badTargetRes.status, 400);
+
+  // P1-3：虚拟 boardId 平台后缀与 nativeTarget.platform 不一致 -> 400 PLATFORM_MISMATCH
+  const mismatchRes = await handleSurfaceProjectRoutes(makeReq({
+    action: 'attach',
+    boardId: '__runner_ios__',
+    nativeTarget: { platform: 'android' },
+  }), '/api/native-live', {
+    rt,
+    origin: 'http://localhost:48123',
+    isPublicReview: false,
+    nativeLive,
+    readJsonBody,
+    verifyPageToken: () => true,
+  });
+  assert.equal(mismatchRes.status, 400);
+  assert.equal(mismatchRes.body.code, 'PLATFORM_MISMATCH');
+
+  // P1-3：拒绝未在项目三层配置中登记的任意 bundleId -> 403 UNREGISTERED_BUNDLE_ID
+  const unregisteredRes = await handleSurfaceProjectRoutes(makeReq({
+    action: 'attach',
+    boardId: '__runner_ios__',
+    nativeTarget: { platform: 'ios', bundleId: 'com.apple.mobilesafari' },
+  }), '/api/native-live', {
+    rt,
+    origin: 'http://localhost:48123',
+    isPublicReview: false,
+    nativeLive,
+    readJsonBody,
+    verifyPageToken: () => true,
+  });
+  assert.equal(unregisteredRes.status, 403);
+  assert.equal(unregisteredRes.body.code, 'UNREGISTERED_BUNDLE_ID');
+
+  // P2-1：前导连字符 bundleId -> 400 INVALID_BUNDLE_ID
+  const hyphenRes = await handleSurfaceProjectRoutes(makeReq({
+    action: 'attach',
+    boardId: '__runner_ios__',
+    nativeTarget: { platform: 'ios', bundleId: '-com.evil.flag' },
+  }), '/api/native-live', {
+    rt,
+    origin: 'http://localhost:48123',
+    isPublicReview: false,
+    nativeLive,
+    readJsonBody,
+    verifyPageToken: () => true,
+  });
+  assert.equal(hyphenRes.status, 400);
+  assert.equal(hyphenRes.body.code, 'INVALID_BUNDLE_ID');
+
+  // P1-3：本地 /api/canvas 响应的 runtime.nativeApps 严禁下发本机 deviceId 与 launchArgs
+  const canvasApiResp = buildCanvasApiResponse({
+    data: {
+      canvas: { scenes: [], nativeApps: { ios: { bundleId: 'com.team.demo', entryRoute: '/home' } } },
+      view: { scenes: [], nativeApps: { ios: { bundleId: 'com.team.demo', entryRoute: '/home' } } },
+      profileNativeApps: { ios: { deviceId: 'SECRET-UDID-999', launchArgs: ['-token', 'secret'] } },
+    },
+    routing: null,
+    meta: { slug: 'demo', title: 'Demo' },
+    isPublicReview: false,
+  });
+  assert.equal(canvasApiResp.runtime.nativeApps?.length, 1);
+  assert.equal(canvasApiResp.runtime.nativeApps[0].bundleId, 'com.team.demo');
+  assert.equal(canvasApiResp.runtime.nativeApps[0].deviceId, undefined);
+  assert.equal(canvasApiResp.runtime.nativeApps[0].launchArgs, undefined);
+
+  // runtime.services 安全透传合法 entryPath 与 env（本地与公网均过滤非法值）
+  const routing = proxyRuntime(
+    {
+      id: 'demo-env',
+      slug: 'demo-env',
+      services: [
+        { id: 'app-dev', label: '主站', origin: 'http://127.0.0.1:48124', proxy: true, env: 'dev', entryPath: '/?share_v2=1', loginPath: '/login' },
+        { id: 'app-bad', origin: 'http://127.0.0.1:48125', proxy: true, env: 'invalid', entryPath: '//evil.com' },
+      ],
+    },
+    'miyoo.localhost:48123',
+    [],
+    'demo-env',
+  );
+  const devSummary = routing.summary.services.find(s => s.id === 'app-dev');
+  const badSummary = routing.summary.services.find(s => s.id === 'app-bad');
+  assert.equal(devSummary?.env, 'dev');
+  assert.equal(devSummary?.entryPath, '/?share_v2=1');
+  assert.equal(badSummary?.env, undefined);
+  assert.equal(badSummary?.entryPath, undefined);
+
+  const publicCanvasResp = buildCanvasApiResponse({
+    data: { canvas: { scenes: [] }, view: { scenes: [] } },
+    routing,
+    meta: { slug: 'demo-env', title: 'Demo' },
+    isPublicReview: true,
+    sessionSecret: 'test-secret',
+  });
+  const pubDev = publicCanvasResp.runtime.services.find((/** @type {any} */ s) => s.id === 'app-dev');
+  assert.equal(pubDev?.env, 'dev');
+  assert.equal(pubDev?.entryPath, '/?share_v2=1');
+
+  const publicRes = await handleSurfaceProjectRoutes(makeReq({
+    action: 'attach',
+    boardId: '__runner_ios__',
+    nativeTarget: { platform: 'ios' },
+  }), '/api/native-live', {
+    rt,
+    origin: 'https://review.example.com',
+    isPublicReview: true,
+    nativeLive,
+    readJsonBody,
+    verifyPageToken: () => true,
+  });
+  assert.equal(publicRes.status, 403);
+});
+
+test('[业务] bridge/navigation：publishNavigationState 同步上报 canGoBack 与 canGoForward', () => {
+  const prevWindow = globalThis.window;
+  const prevDocument = globalThis.document;
+  const prevHistory = globalThis.history;
+  const prevLocation = globalThis.location;
+  /** @type {any[]} */
+  const signals = [];
+  const navState = { canGoBack: false, canGoForward: false, currentEntry: { index: 0 }, addEventListener: () => {} };
+  try {
+    /** @type {any} */ (globalThis).window = {
+      navigation: navState,
+      addEventListener: () => {},
+      origin: 'http://localhost:48123',
+    };
+    /** @type {any} */ (globalThis).document = { addEventListener: () => {} };
+    /** @type {any} */ (globalThis).history = { state: null, back: () => {}, go: () => {}, pushState: () => {}, replaceState: () => {} };
+    /** @type {any} */ (globalThis).location = { href: 'http://localhost:48123/a' };
+
+    const mod = createNavigationModule(
+      /** @type {any} */ ({ script: null, miyooOverlaySelector: '', later: setTimeout, unlater: clearTimeout }),
+      /** @type {any} */ ({ binding: { token: 't' }, isPc: false, stackEnabled: false, stackDeclared: false }),
+      {
+        signal: (/** @type {string} */ type, /** @type {any} */ payload) => signals.push({ type, payload }),
+        updatePage: () => {},
+      },
+    );
+
+    mod.publishNavigationState();
+    assert.deepEqual(signals.at(-1)?.payload, { canGoBack: false, canGoForward: false });
+
+    navState.canGoBack = true;
+    navState.canGoForward = true;
+    navState.currentEntry = { index: 1 };
+    mod.publishNavigationState();
+    assert.deepEqual(signals.at(-1)?.payload, { canGoBack: true, canGoForward: true });
+  } finally {
+    globalThis.window = prevWindow;
+    globalThis.document = prevDocument;
+    globalThis.history = prevHistory;
+    globalThis.location = prevLocation;
+  }
+});

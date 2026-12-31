@@ -2,7 +2,7 @@
 import { isStackActive } from '@miyoo/schema/app-stack';
 import { resolveBoardRuntimeContext } from '@miyoo/schema/container';
 import { deviceGeometry, resolveBoardDefaults } from '@miyoo/schema/layout';
-import { isProxiedServiceSource } from '@miyoo/schema/surface-model';
+import { isProxiedServiceSource, isRunnerVirtualBoardId } from '@miyoo/schema/surface-model';
 
 const ZERO_SAFE_AREA = { top: 0, right: 0, bottom: 0, left: 0 };
 
@@ -85,15 +85,82 @@ function resolveUnanimousGeometry(list, geomOf, service) {
 }
 
 /**
+ * 为多端体验独立运行态容器合成代理上下文（基于经白名单校验的 `X-Miyoo-Frame-Override`）。
+ * @param {any} data
+ * @param {any} service
+ * @param {string} boardId
+ * @param {Record<string, string> | null | undefined} frameOverride
+ */
+function resolveRunnerVirtualBoardContext(data, service, boardId, frameOverride) {
+  const ov = frameOverride && typeof frameOverride === 'object' ? frameOverride : null;
+  if (ov?.serviceId && ov.serviceId !== service.id) {
+    return { isPc: false, safeArea: { ...ZERO_SAFE_AREA } };
+  }
+  const host = typeof ov?.host === 'string' && ov.host ? ov.host : undefined;
+  const orientation = ov?.orientation === 'landscape' ? 'landscape' : 'portrait';
+  const safeAreaMode = ov?.safeAreaMode && ['auto', 'inset', 'cover'].includes(ov.safeAreaMode)
+    ? ov.safeAreaMode
+    : undefined;
+  const devicePreset = typeof ov?.devicePreset === 'string' && ov.devicePreset
+    ? ov.devicePreset
+    : (host === 'pc' ? 'desktop' : 'iphone-15-pro');
+  const isMiniapp = host === 'miniapp';
+  const syntheticContext = {
+    ...(host && host !== 'miniapp' && host !== 'pc' ? { host } : {}),
+    ...(orientation === 'landscape' ? { orientation } : {}),
+    ...(safeAreaMode ? { safeAreaMode } : {}),
+  };
+  const syntheticBoard = {
+    id: boardId,
+    device: devicePreset,
+    context: syntheticContext,
+    source: isMiniapp
+      ? { kind: 'miniapp', service: service.id, path: '/' }
+      : { kind: 'url', service: service.id, path: '/' },
+  };
+  const geom = deviceGeometry(syntheticBoard, null, null, data?.devices);
+  const effectiveGeom = host === 'pc' ? { ...geom, isPc: true, kind: 'pc', category: 'pc' } : geom;
+  const runtimeCtx = resolveBoardRuntimeContext({
+    service,
+    board: syntheticBoard,
+    device: effectiveGeom,
+  });
+  const context = Object.keys(syntheticContext).length > 0 ? syntheticContext : null;
+  return {
+    boardId,
+    canBind: true,
+    isPc: runtimeCtx.isPc,
+    context,
+    device: {
+      isPc: runtimeCtx.device.isPc,
+      kind: runtimeCtx.device.kind,
+      category: runtimeCtx.device.category,
+      presetId: runtimeCtx.device.presetId,
+    },
+    stack: !runtimeCtx.isPc && isStackActive(
+      { context: context ?? {}, device: { isPc: runtimeCtx.isPc, kind: runtimeCtx.device.kind } },
+      { url: true, offline: false, container: service.container },
+    ),
+    safeArea: runtimeCtx.safeArea,
+    surfaceKind: runtimeCtx.surfaceKind,
+    capsuleSafeArea: runtimeCtx.capsuleSafeArea ?? null,
+  };
+}
+
+/**
  * @param {any} data
  * @param {any} service
  * @param {any} preview
  * @param {string} requestUrl
- * @param {string | undefined | null} refererHeader
- * @param {string | undefined | null} boardId
+ * @param {string | undefined | null} [refererHeader]
+ * @param {...any} boardArgs
  */
-export function resolveProxyBoardContext(data, service, preview, requestUrl, refererHeader, boardId) {
+export function resolveProxyBoardContext(data, service, preview, requestUrl, refererHeader = null, ...boardArgs) {
+  const [boardId, frameOverride = null] = boardArgs;
   if (!service) return { isPc: false, safeArea: { ...ZERO_SAFE_AREA } };
+  if (isRunnerVirtualBoardId(boardId)) {
+    return resolveRunnerVirtualBoardContext(data, service, /** @type {string} */ (boardId), frameOverride);
+  }
   const doc = data?.view ?? data?.canvas;
   /** @type {any[]} */
   const scenes = doc?.scenes ?? [];
@@ -103,7 +170,11 @@ export function resolveProxyBoardContext(data, service, preview, requestUrl, ref
     return preview ? previewId === preview.previewId : !previewId;
   });
   if (!candidates.length) {
-    return { isPc: false, safeArea: { ...ZERO_SAFE_AREA } };
+    return {
+      isPc: false,
+      safeArea: { ...ZERO_SAFE_AREA },
+      canBind: service.proxy !== false,
+    };
   }
 
   const containerQueryKeys = collectContainerQueryParams(service);

@@ -461,3 +461,260 @@ test('[业务] 容器桥 openPage 优先入参 urlPath、缺省/空串回退静�
   assert.equal(currentHref, 'https://example.com/external');
 });
 
+
+test('[业务] nested + styles：命中 miyoo-frame: 前缀时 RESOLVE_SHARED_STYLE 与带 ruleSelector/fallbackSignature 的 APPLY_STYLES 统一经 viaNested 转发', async () => {
+  const { createMessagingModule } = await import('../src/bridge/messaging.js');
+  const { createNestedModule } = await import('../src/bridge/nested.js');
+  const savedWindow = globalThis.window;
+  const savedDoc = globalThis.document;
+  const savedLoc = globalThis.location;
+  const savedRaf = globalThis.requestAnimationFrame;
+
+  const parentReplies = [];
+  const childRequests = [];
+  const listeners = new Map();
+  const parentWin = { postMessage: msg => parentReplies.push(msg) };
+  const childWin = {
+    origin: 'http://app.local',
+    postMessage(msg) {
+      if (msg.type === 'request') {
+        childRequests.push(msg);
+        queueMicrotask(() => {
+          const result = msg.cmd === 'resolveSharedStyle'
+            ? { mode: 'rule', ruleSelector: '.sub-card', count: 4 }
+            : { element: { selector: msg.payload.selector }, applied: true, affectedCount: 4 };
+          listeners.get('message')?.({
+            source: childWin,
+            origin: 'http://app.local',
+            data: { channel: 'miyoo-bridge/1', type: 'response', frameId: msg.frameId, token: msg.token, id: msg.id, ok: true, result },
+          });
+        });
+      }
+    },
+  };
+  const childDoc = { URL: 'http://app.local/child', head: {}, documentElement: { hasAttribute: () => true }, querySelector: () => null };
+  const childFrame = {
+    isConnected: true,
+    hasAttribute: () => true,
+    contentWindow: childWin,
+    contentDocument: childDoc,
+    addEventListener() {},
+    removeEventListener() {},
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 300, height: 300 }),
+    offsetWidth: 300,
+    offsetHeight: 300,
+    clientLeft: 0,
+    clientTop: 0,
+  };
+
+  globalThis.window = {
+    parent: parentWin,
+    top: parentWin,
+    origin: 'http://app.local',
+    innerWidth: 390,
+    innerHeight: 844,
+    scrollX: 0,
+    scrollY: 0,
+    addEventListener: (type, fn) => listeners.set(type, fn),
+  };
+  globalThis.document = {
+    title: 'Nested Shared Styles',
+    readyState: 'complete',
+    documentElement: { scrollWidth: 390, scrollHeight: 844 },
+    querySelectorAll: sel => (sel === 'iframe' ? [childFrame] : []),
+    addEventListener: () => {},
+  };
+  globalThis.location = { href: 'http://app.local/parent', pathname: '/parent', search: '', hash: '' };
+  globalThis.requestAnimationFrame = fn => { fn(); return 1; };
+
+  try {
+    const state = {
+      canvasOrigin: 'http://canvas.local',
+      isPc: false,
+      currentSafeArea: { top: 0, right: 0, bottom: 0, left: 0 },
+      boardTheme: 'light',
+      canvasMetrics: { x: 0, y: 0, sx: 1, sy: 1, dpr: 1 },
+      notes: [],
+    };
+    const env = { bridgeURL: null, sandboxed: false, rewriteEnabled: false, cleanURL: () => '/parent', later: () => 0, unlater: () => {} };
+    const nestedMod = createNestedModule(env, state, {
+      signal: () => {},
+      find: sel => (sel === '#child-frame' ? childFrame : null),
+      selectorOf: () => '#child-frame',
+      scheduleAnchors: () => {},
+    });
+    createMessagingModule(env, state, {
+      nested: nestedMod,
+      container: {},
+      styles: { hasStyleEntries: () => false },
+      selection: { find: sel => (sel === '#child-frame' ? childFrame : null), mountSurface: () => {} },
+      navigation: { publishNavigationState: () => {} },
+    });
+
+    const onMessage = listeners.get('message');
+    await onMessage({ source: parentWin, origin: 'http://canvas.local', data: { channel: 'miyoo-bridge/1', type: 'init', frameId: 'pf', token: 'pt' } });
+
+    const nestedSel = 'miyoo-frame:["#child-frame",".sub-card:nth-of-type(1)"]';
+    await onMessage({
+      source: parentWin,
+      origin: 'http://canvas.local',
+      data: { channel: 'miyoo-bridge/1', type: 'request', frameId: 'pf', token: 'pt', id: 'r-resolve', cmd: 'resolveSharedStyle', payload: { selector: nestedSel, prop: 'borderRadius' } },
+    });
+    const resolveReply = parentReplies.find(r => r.id === 'r-resolve');
+    assert.equal(resolveReply?.ok, true);
+    assert.equal(resolveReply?.result?.ruleSelector, '.sub-card');
+    assert.equal(childRequests[0].cmd, 'resolveSharedStyle');
+    assert.equal(childRequests[0].payload.selector, '.sub-card:nth-of-type(1)');
+
+    await onMessage({
+      source: parentWin,
+      origin: 'http://canvas.local',
+      data: {
+        channel: 'miyoo-bridge/1',
+        type: 'request',
+        frameId: 'pf',
+        token: 'pt',
+        id: 'r-apply',
+        cmd: 'applyStyles',
+        payload: {
+          selector: nestedSel,
+          route: '/parent',
+          patch: { borderRadius: '12px' },
+          ruleSelector: '.sub-card',
+          highlightShared: true,
+        },
+      },
+    });
+    const applyReply = parentReplies.find(r => r.id === 'r-apply');
+    assert.equal(applyReply?.ok, true);
+    assert.equal(applyReply?.result?.affectedCount, 4);
+    assert.equal(applyReply?.result?.element?.selector, nestedSel);
+    assert.equal(childRequests[1].cmd, 'applyStyles');
+    assert.equal(childRequests[1].payload.ruleSelector, '.sub-card');
+    assert.equal(childRequests[1].payload.selector, '.sub-card:nth-of-type(1)');
+  } finally {
+    globalThis.window = savedWindow;
+    globalThis.document = savedDoc;
+    globalThis.location = savedLoc;
+    globalThis.requestAnimationFrame = savedRaf;
+  }
+});
+
+test('[业务] measure：编辑态缓存当前选中目标的 layoutSizeMode，纯滚动期间零 styleSheets 重复扫描，切换目标或变更 class/style 时按需重扫', async () => {
+  const { createMeasureModule } = await import('../src/bridge/measure.js');
+  const savedDoc = globalThis.document;
+  const savedGetComputedStyle = globalThis.getComputedStyle;
+  const savedInnerW = globalThis.innerWidth;
+  const savedInnerH = globalThis.innerHeight;
+
+  let sheetAccessCount = 0;
+  let scrollOffset = 0;
+  const makeNode = (tag = 'div', cls = 'card') => {
+    let classAttr = cls;
+    let styleAttr = '';
+    const children = [];
+    return {
+      nodeType: 1,
+      localName: tag,
+      isConnected: true,
+      parentElement: null,
+      children,
+      style: {
+        cssText: '',
+        getPropertyValue: () => '',
+        getPropertyPriority: () => '',
+      },
+      offsetWidth: 120,
+      offsetHeight: 48,
+      getAttribute: name => (name === 'class' ? classAttr : name === 'style' ? styleAttr : null),
+      setAttribute: (name, val) => {
+        if (name === 'class') classAttr = String(val);
+        if (name === 'style') styleAttr = String(val);
+      },
+      matches: sel => sel === `.${classAttr}`,
+      getBoundingClientRect: () => ({ left: 20, top: 100 - scrollOffset, right: 140, bottom: 148 - scrollOffset, width: 120, height: 48 }),
+      append(...nodes) { children.push(...nodes); },
+      replaceChildren(...nodes) { children.length = 0; children.push(...nodes); },
+      querySelectorAll: () => [],
+    };
+  };
+
+  const targetA = makeNode('div', 'card');
+  const targetB = makeNode('div', 'banner');
+  const measurement = makeNode('div', 'measure');
+  const sheet = {
+    disabled: false,
+    cssRules: [{
+      type: 1,
+      selectorText: '.card',
+      style: { getPropertyValue: prop => (prop === 'width' ? '100%' : ''), getPropertyPriority: () => '' },
+    }],
+  };
+
+  globalThis.innerWidth = 390;
+  globalThis.innerHeight = 844;
+  globalThis.getComputedStyle = () => ({
+    transform: 'none',
+    position: 'static',
+    float: 'none',
+    display: 'block',
+    flexGrow: '0',
+    alignSelf: 'auto',
+    paddingTop: '0px', paddingRight: '0px', paddingBottom: '0px', paddingLeft: '0px',
+    borderTopWidth: '0px', borderRightWidth: '0px', borderBottomWidth: '0px', borderLeftWidth: '0px',
+    width: '120px', height: '48px', boxSizing: 'border-box',
+  });
+  globalThis.document = {
+    documentElement: makeNode('html', ''),
+    createElement: tag => makeNode(tag, ''),
+    createElementNS: (_ns, tag) => makeNode(tag, ''),
+    createDocumentFragment: () => makeNode('#frag', ''),
+    get styleSheets() {
+      sheetAccessCount += 1;
+      return [sheet];
+    },
+  };
+
+  try {
+    const state = {
+      canvasTool: 'edit',
+      editTarget: targetA,
+      canvasHover: null,
+      measurement,
+      canvasMetrics: { x: 0, y: 0, sx: 1, sy: 1, dpr: 1 },
+    };
+    const mod = createMeasureModule({ accentBlue: '#009bff', cleanURL: () => '/' }, state, {
+      find: () => null,
+      visible: () => true,
+    });
+
+    // 首次选中测量：扫描 width 与 height 各一次
+    mod.renderMeasurement();
+    const baselineScans = sheetAccessCount;
+    assert.ok(baselineScans > 0);
+
+    // 连续滚动 10 帧（坐标持续变化触发 SVG 重绘）：纯滚动期间零 styleSheets 扫描
+    for (let step = 1; step <= 10; step += 1) {
+      scrollOffset = step * 8;
+      mod.renderMeasurement();
+    }
+    assert.equal(sheetAccessCount, baselineScans, '纯滚动期间不得重复扫描 document.styleSheets');
+
+    // 目标自身 class 变更：自动失效缓存并重新扫描
+    targetA.setAttribute('class', 'card-active');
+    scrollOffset += 4;
+    mod.renderMeasurement();
+    const afterClassScans = sheetAccessCount;
+    assert.ok(afterClassScans > baselineScans, '选中目标 class 变更后应重新扫描样式表');
+
+    // 切换选中目标：重新扫描新目标的样式规则
+    state.editTarget = targetB;
+    mod.renderMeasurement();
+    assert.ok(sheetAccessCount > afterClassScans, '切换选中元素后应重新扫描样式表');
+  } finally {
+    globalThis.document = savedDoc;
+    globalThis.getComputedStyle = savedGetComputedStyle;
+    globalThis.innerWidth = savedInnerW;
+    globalThis.innerHeight = savedInnerH;
+  }
+});

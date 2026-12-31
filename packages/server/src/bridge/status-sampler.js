@@ -1,23 +1,52 @@
 // @ts-check
 import { BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
+import {
+  cacheSet,
+  chooseTone,
+  colorsClose,
+  formatRgb,
+  sampleGradient,
+  sampleGridColor,
+  splitTopLevel,
+  srgbLuminance,
+} from './status-color-math.js';
+
+const SCROLL_IDLE_SAMPLE_MS = 140;
 
 /** @param {any} node */
 export const isElementNode = node => (typeof Element !== 'undefined' ? node instanceof Element : Boolean(node && node.nodeType === 1));
 
+/** @param {any} el @returns {el is HTMLImageElement} */
+const isImageEl = el => typeof HTMLImageElement !== 'undefined' && el instanceof HTMLImageElement;
+/** @param {any} el */
+const isMediaOrCanvasEl = el => isImageEl(el)
+  || (typeof HTMLVideoElement !== 'undefined' && el instanceof HTMLVideoElement)
+  || (typeof HTMLCanvasElement !== 'undefined' && el instanceof HTMLCanvasElement);
+
 /**
- * 采样页面顶部状态栏左右区及底部安全区背景亮度，上报反色 tone（light / dark）。
- * @param {{
- *   binding?: { frameId: string, token: string },
- *   boardTheme?: 'light' | 'dark',
- *   currentSafeArea: { top: number, right: number, bottom: number, left: number },
- *   isPc: boolean,
- *   miyooOverlaySelector: string,
- *   signal: (type: string, detail?: Record<string, unknown>) => void,
- * }} ctx
- * @param {{ scanQuoted: (source: string, start: number) => number, now: () => number }} helpers
+ * @param {Element[]} elements
+ * @param {string} miyooOverlaySelector
+ * @returns {'light' | 'dark' | null}
  */
-export function createStatusSampler(ctx, { scanQuoted, now }) {
-  const { miyooOverlaySelector } = ctx;
+function explicitToneFor(elements, miyooOverlaySelector) {
+  for (const el of elements) {
+    if (el.closest?.(miyooOverlaySelector)) continue;
+    for (let /** @type {Element | null} */ node = el; node; node = node.parentElement) {
+      const attr = node.getAttribute?.('data-miyoo-status-bar-tone');
+      if (attr === 'light' || attr === 'dark') return attr;
+      const cssTone = getComputedStyle(node).getPropertyValue('--miyoo-status-bar-tone').trim().replace(/^["']|["']$/g, '');
+      if (cssTone === 'light' || cssTone === 'dark') return cssTone;
+    }
+  }
+  return null;
+}
+
+/**
+ * @param {{
+ *   onAsyncReady: () => void,
+ * }} deps
+ */
+function createDomColorSampler({ onAsyncReady }) {
   /** @type {Map<string, [number, number, number, number]>} */
   const colorCache = new Map();
   /** @type {Map<any, any>} */
@@ -33,32 +62,6 @@ export function createStatusSampler(ctx, { scanQuoted, now }) {
   let imageSampleCtx;
 
   /**
-   * @template K, V
-   * @param {Map<K, V>} map
-   * @param {K} key
-   * @param {V} value
-   * @param {number} [max]
-   */
-  function cacheSet(map, key, value, max = 64) {
-    if (map.has(key)) map.delete(key);
-    map.set(key, value);
-    while (map.size > max) {
-      const firstKey = map.keys().next().value;
-      if (firstKey !== undefined) map.delete(firstKey);
-    }
-  }
-
-  function ensureSampleCtx() {
-    if (!sampleCtx) {
-      sampleCanvas = document.createElement('canvas');
-      sampleCanvas.width = 1;
-      sampleCanvas.height = 1;
-      sampleCtx = sampleCanvas.getContext('2d', { willReadFrequently: true });
-    }
-    return sampleCtx;
-  }
-
-  /**
    * @param {string | null | undefined} raw
    * @returns {[number, number, number, number] | null}
    */
@@ -66,190 +69,26 @@ export function createStatusSampler(ctx, { scanQuoted, now }) {
     if (!raw || raw === 'transparent' || raw === 'none') return [0, 0, 0, 0];
     const cached = colorCache.get(raw);
     if (cached) return cached;
-    const context2d = ensureSampleCtx();
-    if (!context2d) return null;
-    context2d.clearRect(0, 0, 1, 1);
-    context2d.fillStyle = '#000000';
-    context2d.fillStyle = raw;
-    const before = context2d.fillStyle;
-    context2d.fillStyle = '#ffffff';
-    context2d.fillStyle = raw;
-    if (context2d.fillStyle !== before && raw.toLowerCase() !== '#ffffff' && raw.toLowerCase() !== 'white') return null;
-    context2d.fillRect(0, 0, 1, 1);
-    const data = context2d.getImageData(0, 0, 1, 1).data;
+    if (sampleCtx === undefined) {
+      sampleCanvas = document.createElement('canvas');
+      sampleCanvas.width = 1;
+      sampleCanvas.height = 1;
+      sampleCtx = sampleCanvas.getContext?.('2d', { willReadFrequently: true }) ?? null;
+    }
+    if (!sampleCtx) return null;
+    sampleCtx.clearRect(0, 0, 1, 1);
+    sampleCtx.fillStyle = '#000000';
+    sampleCtx.fillStyle = raw;
+    const before = sampleCtx.fillStyle;
+    sampleCtx.fillStyle = '#ffffff';
+    sampleCtx.fillStyle = raw;
+    if (sampleCtx.fillStyle !== before && raw.toLowerCase() !== '#ffffff' && raw.toLowerCase() !== 'white') return null;
+    sampleCtx.fillRect(0, 0, 1, 1);
+    const data = sampleCtx.getImageData(0, 0, 1, 1).data;
     /** @type {[number, number, number, number]} */
     const parsed = [data[0], data[1], data[2], data[3] / 255];
     cacheSet(colorCache, raw, parsed, 128);
     return parsed;
-  }
-
-  /**
-   * @param {number} r
-   * @param {number} g
-   * @param {number} b
-   */
-  function srgbLuminance(r, g, b) {
-    /** @param {number} c */
-    const lin = c => {
-      const s = c / 255;
-      return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
-    };
-    return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
-  }
-
-  /**
-   * @param {string} input
-   * @param {string} [sep]
-   */
-  function splitTopLevel(input, sep = ',') {
-    const parts = [];
-    let depth = 0;
-    let start = 0;
-    for (let i = 0; i < input.length; i++) {
-      const c = input[i];
-      if (c === '"' || c === "'") {
-        i = scanQuoted(input, i) - 1;
-        continue;
-      }
-      if (c === '(') depth += 1;
-      else if (c === ')') depth = Math.max(0, depth - 1);
-      else if (c === sep && depth === 0) {
-        parts.push(input.slice(start, i).trim());
-        start = i + 1;
-      }
-    }
-    parts.push(input.slice(start).trim());
-    return parts.filter(Boolean);
-  }
-
-  /**
-   * @param {Array<{ color: [number, number, number, number], pos: number }>} stops
-   * @param {number} t
-   * @returns {[number, number, number, number] | null}
-   */
-  function interpolateStops(stops, t) {
-    if (!stops.length) return null;
-    if (t <= stops[0].pos) return stops[0].color;
-    const lastStop = stops[stops.length - 1];
-    if (t >= lastStop.pos) return lastStop.color;
-    for (let i = 0; i < stops.length - 1; i++) {
-      const a = stops[i];
-      const b = stops[i + 1];
-      if (t >= a.pos && t <= b.pos) {
-        const span = b.pos - a.pos || 1;
-        const k = (t - a.pos) / span;
-        return [
-          a.color[0] + (b.color[0] - a.color[0]) * k,
-          a.color[1] + (b.color[1] - a.color[1]) * k,
-          a.color[2] + (b.color[2] - a.color[2]) * k,
-          a.color[3] + (b.color[3] - a.color[3]) * k,
-        ];
-      }
-    }
-    return stops[0].color;
-  }
-
-  /**
-   * @param {string[]} tokens
-   * @param {number} spanPx
-   * @returns {Array<{ color: [number, number, number, number], pos: number }> | null}
-   */
-  function parseGradientStops(tokens, spanPx) {
-    const rawParsed = tokens.map(token => {
-      const parts = splitTopLevel(token, ' ');
-      const colorToken = parts[0];
-      const posToken = parts[1];
-      const color = parseCssColor(colorToken);
-      if (!color) return null;
-      /** @type {number | null} */
-      let pos = null;
-      if (posToken?.endsWith('%')) pos = parseFloat(posToken) / 100;
-      else if (posToken?.endsWith('px') && spanPx > 0) pos = parseFloat(posToken) / spanPx;
-      return { color, pos };
-    }).filter((/** @type {{ color: [number, number, number, number], pos: number | null } | null} */ item) => Boolean(item));
-    const parsed = /** @type {Array<{ color: [number, number, number, number], pos: number | null }>} */ (rawParsed);
-    if (!parsed.length) return null;
-    if (parsed[0].pos === null) parsed[0].pos = 0;
-    const lastItem = parsed[parsed.length - 1];
-    if (lastItem.pos === null) lastItem.pos = 1;
-    let lastIdx = 0;
-    for (let i = 1; i < parsed.length; i++) {
-      const curPos = parsed[i].pos;
-      const prevPos = parsed[lastIdx].pos;
-      if (curPos !== null && prevPos !== null) {
-        const count = i - lastIdx;
-        if (count > 1) {
-          const step = (curPos - prevPos) / count;
-          for (let j = lastIdx + 1; j < i; j++) parsed[j].pos = prevPos + step * (j - lastIdx);
-        }
-        lastIdx = i;
-      }
-    }
-    return /** @type {Array<{ color: [number, number, number, number], pos: number }>} */ (parsed);
-  }
-
-  /**
-   * @param {string} layer
-   * @param {DOMRect} rect
-   * @param {number} x
-   * @param {number} y
-   */
-  function sampleGradient(layer, rect, x, y) {
-    const open = layer.indexOf('(');
-    const fn = layer.slice(0, open).trim().toLowerCase();
-    const inner = layer.slice(open + 1, -1);
-    const parts = splitTopLevel(inner, ',');
-    if (parts.length < 2) return null;
-    if (fn === 'linear-gradient' || fn === 'repeating-linear-gradient') {
-      let angle = 180;
-      let stopStart = 0;
-      const first = parts[0].toLowerCase();
-      if (first.startsWith('to ')) {
-        stopStart = 1;
-        const dirs = first.slice(3).trim().split(/\s+/);
-        let dx = 0;
-        let dy = 0;
-        if (dirs.includes('right')) dx = 1;
-        else if (dirs.includes('left')) dx = -1;
-        if (dirs.includes('bottom')) dy = 1;
-        else if (dirs.includes('top')) dy = -1;
-        angle = Math.atan2(dx, -dy) * 180 / Math.PI;
-      } else if (/^-?[\d.]+(?:deg|rad|turn|grad)$/.test(first)) {
-        stopStart = 1;
-        if (first.endsWith('deg')) angle = parseFloat(first);
-        else if (first.endsWith('turn')) angle = parseFloat(first) * 360;
-        else if (first.endsWith('rad')) angle = parseFloat(first) * 180 / Math.PI;
-        else if (first.endsWith('grad')) angle = parseFloat(first) * 0.9;
-      }
-      const rad = angle * Math.PI / 180;
-      const vx = Math.sin(rad);
-      const vy = -Math.cos(rad);
-      const halfSpan = (Math.abs(rect.width * vx) + Math.abs(rect.height * vy)) / 2 || 1;
-      const stops = parseGradientStops(parts.slice(stopStart), halfSpan * 2);
-      if (!stops) return null;
-      const cx = rect.left + rect.width / 2;
-      const cy = rect.top + rect.height / 2;
-      const proj = (x - cx) * vx + (y - cy) * vy;
-      let t = (proj + halfSpan) / (2 * halfSpan);
-      const lastStop = stops[stops.length - 1];
-      if (fn.startsWith('repeating-') && lastStop.pos > stops[0].pos) {
-        const span = lastStop.pos - stops[0].pos;
-        t = ((t - stops[0].pos) % span + span) % span + stops[0].pos;
-      }
-      return interpolateStops(stops, Math.max(0, Math.min(1, t)));
-    }
-    if (fn === 'radial-gradient') {
-      const hasShape = !parseCssColor(splitTopLevel(parts[0], ' ')[0]);
-      const stopStart = hasShape ? 1 : 0;
-      const cx = rect.left + rect.width / 2;
-      const cy = rect.top + rect.height / 2;
-      const radius = Math.hypot(rect.width / 2, rect.height / 2) || 1;
-      const stops = parseGradientStops(parts.slice(stopStart), radius);
-      if (!stops) return null;
-      const t = Math.max(0, Math.min(1, Math.hypot(x - cx, y - cy) / radius));
-      return interpolateStops(stops, t);
-    }
-    return null;
   }
 
   /**
@@ -258,24 +97,26 @@ export function createStatusSampler(ctx, { scanQuoted, now }) {
    */
   function getImageGrid(source, key) {
     const cached = imageCache.get(key);
-    if (cached) {
-      cacheSet(imageCache, key, cached);
-      return cached;
-    }
-    if (!imageSampleCtx) {
+    if (cached) { cacheSet(imageCache, key, cached); return cached; }
+    if (imageSampleCtx === undefined) {
       imageSampleCanvas = document.createElement('canvas');
       imageSampleCanvas.width = 48;
       imageSampleCanvas.height = 48;
-      imageSampleCtx = imageSampleCanvas.getContext('2d', { willReadFrequently: true });
+      imageSampleCtx = imageSampleCanvas.getContext?.('2d', { willReadFrequently: true }) ?? null;
     }
-    const w = 48;
-    const h = 48;
     try {
       if (!imageSampleCtx) return { status: 'tainted' };
-      imageSampleCtx.clearRect(0, 0, w, h);
-      imageSampleCtx.drawImage(source, 0, 0, w, h);
-      const data = imageSampleCtx.getImageData(0, 0, w, h).data;
-      const entry = { status: 'ok', w, h, data, nw: source.naturalWidth || source.videoWidth || source.width, nh: source.naturalHeight || source.videoHeight || source.height };
+      imageSampleCtx.clearRect(0, 0, 48, 48);
+      imageSampleCtx.drawImage(source, 0, 0, 48, 48);
+      const data = imageSampleCtx.getImageData(0, 0, 48, 48).data;
+      const entry = {
+        status: 'ok',
+        w: 48,
+        h: 48,
+        data,
+        nw: source.naturalWidth || source.videoWidth || source.width,
+        nh: source.naturalHeight || source.videoHeight || source.height,
+      };
       cacheSet(imageCache, key, entry);
       return entry;
     } catch {
@@ -285,216 +126,157 @@ export function createStatusSampler(ctx, { scanQuoted, now }) {
     }
   }
 
-  /** @param {any} el @returns {el is HTMLImageElement} */
-  const isImageEl = el => typeof HTMLImageElement !== 'undefined' && el instanceof HTMLImageElement;
-  /** @param {any} el */
-  const isMediaOrCanvasEl = el => isImageEl(el)
-    || (typeof HTMLVideoElement !== 'undefined' && el instanceof HTMLVideoElement)
-    || (typeof HTMLCanvasElement !== 'undefined' && el instanceof HTMLCanvasElement);
-
-  /**
-   * @param {any} grid
-   * @param {DOMRect} rect
-   * @param {number} x
-   * @param {number} y
-   * @param {string} [fit]
-   */
-  function sampleGridColor(grid, rect, x, y, fit = 'fill') {
-    const nw = grid.nw || rect.width;
-    const nh = grid.nh || rect.height;
-    let drawW = rect.width;
-    let drawH = rect.height;
-    let ox = rect.left;
-    let oy = rect.top;
-    if (fit === 'cover' || fit === 'contain') {
-      const scale = fit === 'cover' ? Math.max(rect.width / nw, rect.height / nh) : Math.min(rect.width / nw, rect.height / nh);
-      drawW = nw * scale;
-      drawH = nh * scale;
-      ox = rect.left + (rect.width - drawW) / 2;
-      oy = rect.top + (rect.height - drawH) / 2;
-    }
-    const u = (x - ox) / (drawW || 1);
-    const v = (y - oy) / (drawH || 1);
-    if (u < 0 || u > 1 || v < 0 || v > 1) return null;
-    const px = Math.min(grid.w - 1, Math.max(0, Math.floor(u * grid.w)));
-    const py = Math.min(grid.h - 1, Math.max(0, Math.floor(v * grid.h)));
-    const idx = (py * grid.w + px) * 4;
-    return { status: 'ok', color: [grid.data[idx], grid.data[idx + 1], grid.data[idx + 2], grid.data[idx + 3] / 255] };
-  }
-
   /**
    * @param {any} el
    * @param {DOMRect} rect
-   * @param {number} x
-   * @param {number} y
+   * @param {{ x: number, y: number }} pt
    * @param {string} [fit]
    */
-  function sampleImageElement(el, rect, x, y, fit = 'fill') {
+  function sampleImageElement(el, rect, pt, fit = 'fill') {
     if (isImageEl(el) && (!el.complete || !el.naturalWidth)) {
       if (!el.dataset.miyooWatchLoad) {
         el.dataset.miyooWatchLoad = '1';
-        el.addEventListener('load', () => scheduleStatusSample(), { once: true });
+        el.addEventListener('load', () => onAsyncReady(), { once: true });
       }
       return { status: 'pending' };
     }
-    const key = isImageEl(el) ? el.currentSrc || el.src : el;
-    const grid = getImageGrid(el, key);
-    return grid.status === 'ok' ? sampleGridColor(grid, rect, x, y, fit) : grid;
+    const grid = getImageGrid(el, isImageEl(el) ? el.currentSrc || el.src : el);
+    return grid.status === 'ok' ? sampleGridColor(grid, rect, pt, fit) : grid;
   }
 
   /**
    * @param {string} rawUrl
    * @param {DOMRect} rect
-   * @param {number} x
-   * @param {number} y
+   * @param {{ x: number, y: number }} pt
    * @param {string} bgSize
    */
-  function sampleUrlBackground(rawUrl, rect, x, y, bgSize) {
+  function sampleUrlBackground(rawUrl, rect, pt, bgSize) {
     let abs = '';
     try { abs = new URL(rawUrl, location.href).href; } catch { return null; }
     if (!abs) return null;
     const cached = imageCache.get(abs);
     if (cached?.status === 'tainted') return cached;
-    if (cached?.status === 'ok') return sampleGridColor(cached, rect, x, y, bgSize);
+    if (cached?.status === 'ok') return sampleGridColor(cached, rect, pt, bgSize);
     if (!bgProbes.has(abs)) {
       const img = new Image();
-      try { if (new URL(abs).origin !== location.origin) img.crossOrigin = 'anonymous'; } catch { /* ignore */ }
-      img.onload = () => {
-        getImageGrid(img, abs);
-        scheduleStatusSample();
-      };
-      img.onerror = () => {
-        cacheSet(imageCache, abs, { status: 'tainted' });
-        scheduleStatusSample();
-      };
+      try { if (new URL(abs).origin !== location.origin) img.crossOrigin = 'anonymous'; } catch { /* 忽略跨源构造 */ }
+      img.onload = () => { getImageGrid(img, abs); onAsyncReady(); };
+      img.onerror = () => { cacheSet(imageCache, abs, { status: 'tainted' }); onAsyncReady(); };
       img.src = abs;
       bgProbes.set(abs, img);
     }
     return { status: 'pending' };
   }
 
-  /**
-   * @param {Element[]} elements
-   * @returns {'light' | 'dark' | null}
-   */
-  function explicitToneFor(elements) {
-    for (const el of elements) {
-      if (el.closest?.(miyooOverlaySelector)) continue;
-      for (let /** @type {Element | null} */ node = el; node; node = node.parentElement) {
-        const attr = node.getAttribute?.('data-miyoo-status-bar-tone');
-        if (attr === 'light' || attr === 'dark') return attr;
-        const cssTone = getComputedStyle(node).getPropertyValue('--miyoo-status-bar-tone').trim().replace(/^["']|["']$/g, '');
-        if (cssTone === 'light' || cssTone === 'dark') return cssTone;
-      }
-    }
-    return null;
-  }
+  return { parseCssColor, sampleImageElement, sampleUrlBackground };
+}
 
-  /**
-   * @param {number} x
-   * @param {number} y
-   */
-  function samplePoint(x, y) {
-    const cx = Math.min(Math.max(1, x), Math.max(1, window.innerWidth - 1));
-    const cy = Math.min(Math.max(1, y), Math.max(1, window.innerHeight - 1));
-    const hit = document.elementsFromPoint(cx, cy).filter(el => isElementNode(el) && !el.closest?.(miyooOverlaySelector));
-    const explicit = explicitToneFor(hit);
-    if (explicit) return { explicit, confidence: 'high' };
-    let r = 0;
-    let g = 0;
-    let b = 0;
-    let a = 0;
-    let taintedHero = false;
-    /** @param {[number, number, number, number] | null | undefined} color */
-    const blendBehind = color => {
-      if (!color || color[3] <= 0) return;
-      const w = color[3] * (1 - a);
-      r += color[0] * w;
-      g += color[1] * w;
-      b += color[2] * w;
-      a += w;
-    };
-    for (const el of hit) {
-      const cs = getComputedStyle(el);
-      const elOpacity = Math.max(0, Math.min(1, parseFloat(cs.opacity) || 0));
-      if (cs.visibility === 'hidden' || elOpacity === 0) continue;
-      const rect = el.getBoundingClientRect();
-      if (isMediaOrCanvasEl(el)) {
-        const sampled = sampleImageElement(el, rect, cx, cy, cs.objectFit || 'fill');
-        if (sampled?.status === 'tainted' && rect.width >= window.innerWidth * 0.8 && rect.height >= 64 && rect.top <= 4) {
-          taintedHero = true;
-        } else if (sampled?.status === 'ok') {
-          blendBehind([sampled.color[0], sampled.color[1], sampled.color[2], sampled.color[3] * elOpacity]);
-        }
-      }
-      if (a < 0.98 && cs.backgroundImage && cs.backgroundImage !== 'none') {
-        const layers = splitTopLevel(cs.backgroundImage, ',');
-        for (const layer of layers) {
-          if (a >= 0.98) break;
-          if (/^url\(/i.test(layer)) {
-            const match = /^url\(\s*("([^"]*)"|'([^']*)'|([^)]*))\s*\)/i.exec(layer);
-            const url = match?.[2] ?? match?.[3] ?? match?.[4];
-            if (url) {
-              const sampled = sampleUrlBackground(url, rect, cx, cy, cs.backgroundSize);
-              if (sampled?.status === 'tainted' && rect.width >= window.innerWidth * 0.8 && rect.height >= 64 && rect.top <= 4) {
-                taintedHero = true;
-              } else if (sampled?.status === 'ok') {
-                blendBehind([sampled.color[0], sampled.color[1], sampled.color[2], sampled.color[3] * elOpacity]);
-              }
-            }
-          } else if (/gradient\(/i.test(layer)) {
-            const gc = sampleGradient(layer, rect, cx, cy);
-            if (gc) blendBehind([gc[0], gc[1], gc[2], gc[3] * elOpacity]);
+/**
+ * @param {{
+ *   ctx: { boardTheme?: 'light' | 'dark', miyooOverlaySelector: string },
+ *   sampler: ReturnType<typeof createDomColorSampler>,
+ *   scanQuoted: (source: string, start: number) => number,
+ * }} deps
+ * @param {number} x
+ * @param {number} y
+ */
+function sampleViewportPoint({ ctx, sampler, scanQuoted }, x, y) {
+  const cx = Math.min(Math.max(1, x), Math.max(1, window.innerWidth - 1));
+  const cy = Math.min(Math.max(1, y), Math.max(1, window.innerHeight - 1));
+  const hit = document.elementsFromPoint(cx, cy).filter(el => isElementNode(el) && !el.closest?.(ctx.miyooOverlaySelector));
+  const explicit = explicitToneFor(hit, ctx.miyooOverlaySelector);
+  if (explicit) return { explicit, confidence: 'high' };
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  let a = 0;
+  let taintedHero = false;
+  const pt = { x: cx, y: cy };
+  /** @param {[number, number, number, number] | null | undefined} color */
+  const blendBehind = color => {
+    if (!color || color[3] <= 0) return;
+    const w = color[3] * (1 - a);
+    r += color[0] * w;
+    g += color[1] * w;
+    b += color[2] * w;
+    a += w;
+  };
+  /** @param {DOMRect} rect */
+  const isTaintedHeroRect = rect => rect.width >= window.innerWidth * 0.8 && rect.height >= 64 && rect.top <= 4;
+
+  for (const el of hit) {
+    const cs = getComputedStyle(el);
+    const elOpacity = Math.max(0, Math.min(1, parseFloat(cs.opacity) || 0));
+    if (cs.visibility === 'hidden' || elOpacity === 0) continue;
+    const rect = el.getBoundingClientRect();
+    if (isMediaOrCanvasEl(el)) {
+      const sampled = sampler.sampleImageElement(el, rect, pt, cs.objectFit || 'fill');
+      if (sampled?.status === 'tainted' && isTaintedHeroRect(rect)) taintedHero = true;
+      else if (sampled?.status === 'ok') blendBehind([sampled.color[0], sampled.color[1], sampled.color[2], sampled.color[3] * elOpacity]);
+    }
+    if (a < 0.98 && cs.backgroundImage && cs.backgroundImage !== 'none') {
+      for (const layer of splitTopLevel(cs.backgroundImage, ',', scanQuoted)) {
+        if (a >= 0.98) break;
+        if (/^url\(/i.test(layer)) {
+          const match = /^url\(\s*("([^"]*)"|'([^']*)'|([^)]*))\s*\)/i.exec(layer);
+          const url = match?.[2] ?? match?.[3] ?? match?.[4];
+          if (url) {
+            const sampled = sampler.sampleUrlBackground(url, rect, pt, cs.backgroundSize);
+            if (sampled?.status === 'tainted' && isTaintedHeroRect(rect)) taintedHero = true;
+            else if (sampled?.status === 'ok') blendBehind([sampled.color[0], sampled.color[1], sampled.color[2], sampled.color[3] * elOpacity]);
           }
+        } else if (/gradient\(/i.test(layer)) {
+          const gc = sampleGradient(layer, rect, pt, { parseColor: sampler.parseCssColor, scanQuoted });
+          if (gc) blendBehind([gc[0], gc[1], gc[2], gc[3] * elOpacity]);
         }
       }
-      if (a < 0.98) {
-        const bg = parseCssColor(cs.backgroundColor);
-        if (bg && bg[3] > 0) blendBehind([bg[0], bg[1], bg[2], bg[3] * elOpacity]);
-      }
-      if (a >= 0.98) break;
     }
     if (a < 0.98) {
-      blendBehind(ctx.boardTheme === 'dark' ? [28, 32, 38, 1] : [255, 255, 255, 1]);
+      const bg = sampler.parseCssColor(cs.backgroundColor);
+      if (bg && bg[3] > 0) blendBehind([bg[0], bg[1], bg[2], bg[3] * elOpacity]);
     }
-    return {
-      color: [Math.round(r), Math.round(g), Math.round(b)],
-      luminance: srgbLuminance(r, g, b),
-      taintedHero,
-      confidence: taintedHero ? 'low' : 'high',
-    };
+    if (a >= 0.98) break;
   }
+  if (a < 0.98) blendBehind(ctx.boardTheme === 'dark' ? [28, 32, 38, 1] : [255, 255, 255, 1]);
+  return {
+    color: /** @type {[number, number, number]} */ ([Math.round(r), Math.round(g), Math.round(b)]),
+    luminance: srgbLuminance(r, g, b),
+    taintedHero,
+    confidence: taintedHero ? 'low' : 'high',
+  };
+}
 
-  /** @type {'light' | 'dark' | null} */
-  let prevLeftTone = null;
-  /** @type {'light' | 'dark' | null} */
-  let prevRightTone = null;
-  /** @type {'light' | 'dark' | null} */
-  let prevBottomTone = null;
-
-  /**
-   * @param {{ explicit?: 'light' | 'dark', taintedHero?: boolean, luminance: number }} sample
-   * @param {'light' | 'dark' | null} prevTone
-   * @returns {'light' | 'dark'}
-   */
-  function chooseTone(sample, prevTone) {
-    if (sample.explicit) return sample.explicit;
-    if (sample.taintedHero) return 'light';
-    const lum = sample.luminance;
-    if (prevTone === 'dark') return lum < 0.18 ? 'light' : 'dark';
-    if (prevTone === 'light') return lum > 0.24 ? 'dark' : 'light';
-    return lum < 0.2094 ? 'light' : 'dark';
-  }
+/**
+ * 采样页面顶部状态栏左右区及底部安全区背景亮度，上报反色 tone（light / dark）
+ * 连续滚动期间延后至滚动停顿采样，避免滚动过程中高频触发 getImageData
+ * @param {{
+ *   binding?: { frameId: string, token: string },
+ *   boardTheme?: 'light' | 'dark',
+ *   currentSafeArea: { top: number, right: number, bottom: number, left: number },
+ *   isPc: boolean,
+ *   miyooOverlaySelector: string,
+ *   signal: (type: string, detail?: Record<string, unknown>) => void,
+ * }} ctx
+ * @param {{ scanQuoted: (source: string, start: number) => number, now: () => number }} helpers
+ */
+export function createStatusSampler(ctx, { scanQuoted, now }) {
+  const sampler = createDomColorSampler({ onAsyncReady: () => scheduleStatusSample() });
+  /** @type {'light' | 'dark' | null} */ let prevLeftTone = null;
+  /** @type {'light' | 'dark' | null} */ let prevRightTone = null;
+  /** @type {'light' | 'dark' | null} */ let prevBottomTone = null;
+  let lastSampleTime = 0;
+  /** @type {any} */ let sampleTimer = 0;
+  /** @type {any} */ let scrollIdleTimer = 0;
+  let sampleRaf = 0;
+  let publishedAppearance = '';
 
   /**
    * @param {number[]} xs
    * @param {number} y
    * @param {'light' | 'dark' | null} prevTone
-   * @returns {{ tone: 'light' | 'dark', color: [number, number, number] | null, confidence: string, explicit?: 'light' | 'dark' }}
    */
   function sampleSlot(xs, y, prevTone) {
-    /** @type {'light' | 'dark' | null} */
-    let explicit = null;
+    /** @type {'light' | 'dark' | null} */ let explicit = null;
     let taintedHero = false;
     let sumLum = 0;
     let sumR = 0;
@@ -502,11 +284,8 @@ export function createStatusSampler(ctx, { scanQuoted, now }) {
     let sumB = 0;
     let count = 0;
     for (const x of xs) {
-      const s = samplePoint(x, y);
-      if (s.explicit) {
-        explicit = s.explicit;
-        break;
-      }
+      const s = sampleViewportPoint({ ctx, sampler, scanQuoted }, x, y);
+      if (s.explicit) { explicit = s.explicit; break; }
       if (s.taintedHero) taintedHero = true;
       if (s.color && typeof s.luminance === 'number') {
         sumR += s.color[0];
@@ -516,48 +295,22 @@ export function createStatusSampler(ctx, { scanQuoted, now }) {
         count += 1;
       }
     }
-    if (explicit) return { explicit, tone: /** @type {'light' | 'dark'} */ (explicit), confidence: 'high', color: /** @type {[number, number, number] | null} */ (null) };
+    if (explicit) return { explicit, tone: explicit, confidence: 'high', color: null };
     /** @type {{ luminance: number, color: [number, number, number] | null, taintedHero: boolean }} */
-    const avg = count ? {
-      luminance: sumLum / count,
-      color: [Math.round(sumR / count), Math.round(sumG / count), Math.round(sumB / count)],
-      taintedHero,
-    } : { luminance: ctx.boardTheme === 'dark' ? 0.014 : 1, color: null, taintedHero };
-    return {
-      tone: chooseTone(avg, prevTone),
-      color: avg.color,
-      confidence: taintedHero ? 'low' : 'high',
-    };
-  }
-
-  let lastSampleTime = 0;
-  /** @type {any} */
-  let sampleTimer = 0;
-  let sampleRaf = 0;
-  let publishedAppearance = '';
-
-  /** @param {number[] | null | undefined} color */
-  function formatRgb(color) {
-    if (!Array.isArray(color) || color.length < 3) return null;
-    /** @param {number} v */
-    const clamp = v => Math.max(0, Math.min(255, Math.round(v)));
-    return `rgb(${clamp(color[0])}, ${clamp(color[1])}, ${clamp(color[2])})`;
-  }
-
-  /**
-   * @param {[number, number, number] | null} a
-   * @param {[number, number, number] | null} b
-   * @param {number} [maxDiff]
-   */
-  function colorsClose(a, b, maxDiff = 32) {
-    if (!a || !b) return false;
-    return Math.abs(a[0] - b[0]) <= maxDiff && Math.abs(a[1] - b[1]) <= maxDiff && Math.abs(a[2] - b[2]) <= maxDiff;
+    const avg = count
+      ? {
+          luminance: sumLum / count,
+          color: [Math.round(sumR / count), Math.round(sumG / count), Math.round(sumB / count)],
+          taintedHero,
+        }
+      : { luminance: ctx.boardTheme === 'dark' ? 0.014 : 1, color: null, taintedHero };
+    return { tone: chooseTone(avg, prevTone), color: avg.color, confidence: taintedHero ? 'low' : 'high' };
   }
 
   function runStatusSample() {
     sampleTimer = 0;
     sampleRaf = 0;
-    if (!ctx.binding || document.hidden || ctx.isPc || typeof document.elementsFromPoint !== 'function') return;
+    if (!ctx.binding || document.hidden || ctx.isPc || scrollIdleTimer || typeof document.elementsFromPoint !== 'function') return;
     lastSampleTime = now();
     const w = window.innerWidth;
     const h = window.innerHeight;
@@ -576,14 +329,12 @@ export function createStatusSampler(ctx, { scanQuoted, now }) {
     prevBottomTone = bottomRes.tone;
     const topBg = leftRes.confidence === 'high' && rightRes.confidence === 'high' && leftRes.color && rightRes.color && colorsClose(leftRes.color, rightRes.color)
       ? formatRgb([
-        (leftRes.color[0] + rightRes.color[0]) / 2,
-        (leftRes.color[1] + rightRes.color[1]) / 2,
-        (leftRes.color[2] + rightRes.color[2]) / 2,
-      ])
+          (leftRes.color[0] + rightRes.color[0]) / 2,
+          (leftRes.color[1] + rightRes.color[1]) / 2,
+          (leftRes.color[2] + rightRes.color[2]) / 2,
+        ])
       : null;
-    const bottomBg = bottomRes.confidence === 'high' && bottomRes.color
-      ? formatRgb(bottomRes.color)
-      : null;
+    const bottomBg = bottomRes.confidence === 'high' && bottomRes.color ? formatRgb(bottomRes.color) : null;
     const appearance = {
       leftTone: leftRes.tone,
       rightTone: rightRes.tone,
@@ -600,22 +351,38 @@ export function createStatusSampler(ctx, { scanQuoted, now }) {
   }
 
   function scheduleStatusSample() {
-    if (!ctx.binding || document.hidden || ctx.isPc || sampleRaf || sampleTimer) return;
+    if (!ctx.binding || document.hidden || ctx.isPc || scrollIdleTimer || sampleRaf || sampleTimer) return;
     if (typeof document.elementsFromPoint !== 'function' || typeof requestAnimationFrame !== 'function') return;
     const waitMs = Math.max(0, 125 - (now() - lastSampleTime));
     if (waitMs > 0 && typeof setTimeout === 'function') {
       sampleTimer = setTimeout(() => {
         sampleTimer = 0;
-        if (!document.hidden && !sampleRaf) sampleRaf = requestAnimationFrame(runStatusSample);
+        if (!document.hidden && !scrollIdleTimer && !sampleRaf) sampleRaf = requestAnimationFrame(runStatusSample);
       }, waitMs);
     } else {
       sampleRaf = requestAnimationFrame(runStatusSample);
     }
   }
 
-  document.addEventListener?.('visibilitychange', () => {
-    if (!document.hidden) scheduleStatusSample();
-  });
+  function notifyScrollActivity() {
+    if (!ctx.binding || document?.hidden || ctx.isPc || typeof setTimeout !== 'function') return;
+    if (sampleRaf && typeof cancelAnimationFrame === 'function') { cancelAnimationFrame(sampleRaf); sampleRaf = 0; }
+    if (sampleTimer && typeof clearTimeout === 'function') { clearTimeout(sampleTimer); sampleTimer = 0; }
+    if (scrollIdleTimer && typeof clearTimeout === 'function') clearTimeout(scrollIdleTimer);
+    scrollIdleTimer = setTimeout(() => {
+      scrollIdleTimer = 0;
+      scheduleStatusSample();
+    }, SCROLL_IDLE_SAMPLE_MS);
+  }
 
-  return { scheduleStatusSample };
+  if (typeof window !== 'undefined') {
+    window?.addEventListener?.('scroll', notifyScrollActivity, { capture: true, passive: true });
+  }
+  if (typeof document !== 'undefined') {
+    document?.addEventListener?.('visibilitychange', () => {
+      if (!document.hidden) scheduleStatusSample();
+    });
+  }
+
+  return { scheduleStatusSample, notifyScrollActivity };
 }

@@ -131,6 +131,11 @@ export function collectAllowedFrameOrigins(doc, { isPublicReview = false, localP
   if (!isPublicReview && localPreviewBaseUrl) add(localPreviewBaseUrl);
   for (const comp of doc?.components ?? []) {
     if (comp?.previewUrl) add(comp.previewUrl);
+    if (Array.isArray(comp?.previewDemos)) {
+      for (const demo of comp.previewDemos) {
+        if (demo?.url) add(demo.url);
+      }
+    }
   }
   return [...origins];
 }

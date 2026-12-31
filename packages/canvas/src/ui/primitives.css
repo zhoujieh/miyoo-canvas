@@ -125,21 +125,13 @@
   margin-block-start: var(--spacing-lg);
 }
 .ui-section-header {
-  display: flex;
-  align-items: center;
   gap: var(--spacing-xs);
   min-block-size: var(--section-header-height);
   inline-size: 100%;
   margin: 0;
   padding: 0;
-  border: 0;
   color: var(--colors-text-secondary);
-  background: transparent;
   font: var(--typography-label-strong);
-  text-align: start;
-}
-button.ui-section-header {
-  cursor: pointer;
 }
 .ui-section-header > .ui-morph-glyph {
   order: 1;
@@ -254,12 +246,12 @@ button.ui-section-header {
   block-size: var(--field-height);
   min-block-size: var(--field-height);
   padding-inline: var(--spacing-sm);
-  border-radius: var(--rounded-sm);
+  border-radius: var(--control-radius);
   background: var(--fill-control);
   color: var(--colors-text);
   font: var(--typography-body);
 }
-.ui-field:has(:disabled, [aria-disabled="true"]) {
+.ui-field:has(:disabled, [aria-disabled="true"], [data-disabled="true"]) {
   background: var(--fill-hover);
   color: var(--colors-text-disabled);
 }
@@ -366,27 +358,51 @@ button.ui-section-header {
   background: var(--colors-primary);
   color: var(--colors-on-primary);
 }
-/* 右侧工具栏 Dock 邻近放大：槽位宽高与内容缩放由 motion 驱动，向右对齐并向左侧放大，胶囊背景随槽位一并伸缩；选中态保留背景与图标过渡动效。 */
+/* 画布工具栏（右侧竖排 / 底部横排）统一 5 态矩阵与 Dock 邻近放大；零 !important，特异性胜过上游 workbench.css (0,3,0)。 */
 .canvas-controls .ui-tool-capsule {
   justify-items: end;
   min-inline-size: var(--workspace-toolbar-width);
   inline-size: max-content;
   overflow: visible;
 }
-@media (hover: hover) {
-  /* 右侧工具栏 hover 保持胶囊与按钮背景色不变，仅保留柔光毛玻璃与阴影。 */
-  .workspace .canvas-controls .ui-tool-capsule:hover {
-    -webkit-backdrop-filter: var(--liquid-glass-filter);
-    backdrop-filter: var(--liquid-glass-filter);
-    box-shadow: var(--liquid-glass-shadow);
-  }
-  .workspace .canvas-controls .ui-tool-button:not([aria-pressed="true"]):hover {
-    background-color: transparent;
-  }
-}
 .canvas-controls .ui-tool-capsule > [role="group"] {
   justify-items: end;
   overflow: visible;
+}
+.canvas-controls[data-toolbar-position="bottom"] .ui-tool-capsule {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-end;
+  gap: var(--spacing-sm);
+  min-inline-size: 0;
+  min-block-size: var(--workspace-toolbar-width);
+  inline-size: max-content;
+  block-size: max-content;
+  overflow: visible;
+}
+.canvas-controls[data-toolbar-position="bottom"] .ui-tool-capsule > [role="group"] {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-end;
+  justify-items: center;
+  gap: 0;
+  overflow: visible;
+}
+.canvas-controls[data-toolbar-position="bottom"] .ui-tool-capsule > [role="group"] + [role="group"] {
+  position: relative;
+  padding-inline-start: var(--spacing-sm);
+  margin-inline-start: 0;
+  border-inline-start: 0;
+}
+.canvas-controls[data-toolbar-position="bottom"] .ui-tool-capsule > [role="group"] + [role="group"]::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-end: calc((var(--tool-button-size) - 16px) / 2);
+  inline-size: var(--divider-short-width);
+  block-size: 16px;
+  background-color: var(--edge-weak);
+  pointer-events: none;
 }
 .canvas-controls .canvas-dock-slot {
   display: grid;
@@ -395,12 +411,9 @@ button.ui-section-header {
   flex: none;
   overflow: visible;
 }
-@media (hover: hover) {
-  .canvas-controls .ui-tool-capsule:has(.canvas-dock-slot:hover) .canvas-dock-slot:not(:hover) .ui-tool-button > :is(svg, .ui-morph-glyph),
-  .canvas-controls .ui-tool-capsule:has(.canvas-dock-slot:hover) .canvas-dock-slot:not(:hover) .agent-toolbar-trigger-icon,
-  .canvas-controls .ui-tool-capsule:has(.canvas-dock-slot:hover) .canvas-dock-slot:not(:hover) .change-sheet-trigger-content > :not(.change-sheet-trigger-count) {
-    opacity: .48;
-  }
+.canvas-controls[data-toolbar-position="bottom"] .canvas-dock-slot {
+  justify-items: center;
+  align-items: end;
 }
 .canvas-controls .canvas-dock-slot[data-fluid-block] {
   height: auto;
@@ -410,6 +423,71 @@ button.ui-section-header {
   place-items: center;
   transform-origin: right center;
   overflow: visible;
+}
+.canvas-controls[data-toolbar-position="bottom"] .canvas-dock-item {
+  transform-origin: bottom center;
+}
+/* 1) 默认态（Default） */
+.canvas-controls .ui-tool-button,
+.workspace .canvas-controls :is(.ui-tool-button, .agent-toolbar-trigger[data-layout="toolbar"], .change-sheet-trigger[data-layout="toolbar"]) {
+  background-color: transparent;
+  color: var(--colors-text);
+  border-radius: var(--rounded-full);
+}
+@media (hover: hover) {
+  /* 胶囊外框 hover 保持背景色不变，仅呈现柔光毛玻璃与阴影。 */
+  .workspace .canvas-controls .ui-tool-capsule:hover {
+    -webkit-backdrop-filter: var(--liquid-glass-filter);
+    backdrop-filter: var(--liquid-glass-filter);
+    box-shadow: var(--liquid-glass-shadow);
+  }
+  /* 2) 未选中/未展开悬停态（Hover） */
+  .workspace .canvas-controls :is(.ui-tool-button, .agent-toolbar-trigger[data-layout="toolbar"], .change-sheet-trigger[data-layout="toolbar"]):not([aria-pressed="true"]):not([aria-expanded="true"]):not(:disabled):not([aria-disabled="true"]):hover,
+  .workspace .canvas-controls :is(.agent-toolbar-trigger[data-layout="toolbar"], .change-sheet-trigger[data-layout="toolbar"])[data-hovered]:not([aria-expanded="true"]):not(:disabled):not([aria-disabled="true"]) {
+    background-color: var(--fill-hover);
+    color: var(--colors-text);
+  }
+  /* 邻近 hover 弱化：仅弱化未选中、未展开且非禁用图标，且关闭 Dock 放大时不弱化。 */
+  .canvas-controls:not([data-dock-magnify="off"]) .ui-tool-capsule:has(.canvas-dock-slot:hover) .canvas-dock-slot:not(:hover) .ui-tool-button:not([aria-pressed="true"]):not([aria-expanded="true"]):not(:disabled):not([aria-disabled="true"]) > :is(svg, .ui-morph-glyph),
+  .canvas-controls:not([data-dock-magnify="off"]) .ui-tool-capsule:has(.canvas-dock-slot:hover) .canvas-dock-slot:not(:hover) .agent-toolbar-trigger[data-layout="toolbar"]:not([aria-expanded="true"]):not(:disabled):not([aria-disabled="true"]) .agent-toolbar-trigger-icon,
+  .canvas-controls:not([data-dock-magnify="off"]) .ui-tool-capsule:has(.canvas-dock-slot:hover) .canvas-dock-slot:not(:hover) .change-sheet-trigger[data-layout="toolbar"]:not([aria-expanded="true"]):not(:disabled):not([aria-disabled="true"]) .change-sheet-trigger-content > :not(.change-sheet-trigger-count) {
+    opacity: .48;
+  }
+}
+/* 3) 按压态（Active） */
+.workspace .canvas-controls :is(.ui-tool-button, .agent-toolbar-trigger[data-layout="toolbar"], .change-sheet-trigger[data-layout="toolbar"]):not(:disabled):not([aria-disabled="true"]):active {
+  transform: scale(0.95);
+}
+/* 4a) 选中态（[aria-pressed="true"]）及选中态 hover/active（保持实心主色不透明） */
+.canvas-controls .ui-tool-button[aria-pressed="true"],
+.workspace .canvas-controls .ui-tool-button[aria-pressed="true"] {
+  background-color: var(--colors-primary);
+  color: var(--colors-on-primary);
+}
+.canvas-controls .ui-tool-button[aria-pressed="true"]:hover:not(:disabled):not([aria-disabled="true"]),
+.workspace .canvas-controls .ui-tool-button[aria-pressed="true"]:hover:not(:disabled):not([aria-disabled="true"]) {
+  background-color: color-mix(in srgb, var(--colors-primary) 90%, var(--colors-on-primary));
+  color: var(--colors-on-primary);
+}
+.canvas-controls .ui-tool-button[aria-pressed="true"]:active:not(:disabled):not([aria-disabled="true"]),
+.workspace .canvas-controls .ui-tool-button[aria-pressed="true"]:active:not(:disabled):not([aria-disabled="true"]) {
+  background-color: color-mix(in srgb, var(--colors-primary) 82%, var(--colors-on-primary));
+  color: var(--colors-on-primary);
+  transform: scale(0.95);
+}
+/* 4b) 面板触发器展开态（[aria-expanded="true"]）及展开态 hover（不退回透明） */
+.workspace .canvas-controls :is(.agent-toolbar-trigger[data-layout="toolbar"], .change-sheet-trigger[data-layout="toolbar"])[aria-expanded="true"],
+.workspace .canvas-controls :is(.agent-toolbar-trigger[data-layout="toolbar"], .change-sheet-trigger[data-layout="toolbar"])[aria-expanded="true"]:is(:hover, [data-hovered]):not(:disabled):not([aria-disabled="true"]) {
+  background-color: var(--fill-selected);
+  color: var(--colors-text);
+}
+/* 5) 禁用态（统一 :disabled 与 [aria-disabled="true"]） */
+.workspace .canvas-controls :is(.ui-tool-button, .agent-toolbar-trigger[data-layout="toolbar"], .change-sheet-trigger[data-layout="toolbar"]):is(:disabled, [aria-disabled="true"]),
+.workspace .canvas-controls :is(.ui-tool-button, .agent-toolbar-trigger[data-layout="toolbar"], .change-sheet-trigger[data-layout="toolbar"]):is(:disabled, [aria-disabled="true"]):is(:hover, :active, [data-hovered]) {
+  opacity: 0.4;
+  cursor: not-allowed;
+  background-color: transparent;
+  transform: none;
 }
 .canvas-controls .agent-toolbar-trigger[data-layout="toolbar"] {
   box-sizing: border-box;
@@ -432,6 +510,11 @@ button.ui-section-header {
   animation: canvas-tool-icon-select var(--motion-base) var(--ease-out);
 }
 @media (prefers-reduced-motion: reduce) {
+  .workspace .canvas-controls :is(.ui-tool-button, .agent-toolbar-trigger[data-layout="toolbar"], .change-sheet-trigger[data-layout="toolbar"]):not(:disabled):not([aria-disabled="true"]):active,
+  .canvas-controls .ui-tool-button[aria-pressed="true"]:active:not(:disabled):not([aria-disabled="true"]),
+  .workspace .canvas-controls .ui-tool-button[aria-pressed="true"]:active:not(:disabled):not([aria-disabled="true"]) {
+    transform: none;
+  }
   .canvas-controls .ui-tool-button[aria-pressed="true"],
   .canvas-controls .agent-toolbar-trigger[data-layout="toolbar"][aria-expanded="true"],
   .canvas-controls .change-sheet-trigger[data-layout="toolbar"][aria-expanded="true"],
@@ -645,12 +728,29 @@ button.ui-section-header {
   gap: 10px;
   padding: 4px;
 }
+.global-settings-toolbar-position {
+  display: flex;
+  justify-content: flex-end;
+  min-inline-size: 0;
+}
+.global-settings-toolbar-position .ui-segmented {
+  inline-size: max-content;
+  max-inline-size: 100%;
+  flex: none;
+}
+.global-settings-toolbar-position .ui-segmented > button[role="radio"] {
+  min-block-size: calc(22px * var(--ui-font-scale, 1));
+  padding-block: 2px;
+  padding-inline: 12px;
+  font: var(--typography-body-sm);
+}
 .global-settings-bg-row {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
-  gap: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
   padding: 4px;
+  min-inline-size: 0;
 }
 .global-settings-graphic-option {
   position: relative;
@@ -792,6 +892,8 @@ button.ui-section-header {
   font: var(--typography-font-sample-xlarge);
 }
 .global-settings-bg-option {
+  flex: 0 0 36px;
+  inline-size: 36px;
   block-size: 36px;
   background-color: var(--canvas-swatch);
   background-image: radial-gradient(circle, var(--canvas-swatch-dot) 1px, transparent 1px);
@@ -985,10 +1087,6 @@ button.ui-section-header {
     min-block-size: 0;
   }
   .global-settings-graphic-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-  .global-settings-bg-row {
-    grid-auto-flow: row;
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
@@ -1403,38 +1501,31 @@ button.agent-avatar-button:hover {
 :is(.ui-button, .ui-icon-button) {
   border-radius: var(--rounded-full);
 }
+.ui-board-properties {
+  --control-radius: var(--control-radius-compact, 6px);
+  --control-inset: 3px;
+}
 .ui-board-properties .ui-board-orientation-btn {
-  border-radius: var(--rounded-hover-compact);
+  border-radius: var(--control-radius);
 }
 :is(.ui-button, .ui-icon-button):not(:disabled, [aria-disabled="true"], .workspace-pill):hover {
   box-shadow: none;
 }
-.ui-input:not(:has([role="spinbutton"])):not(:is(.canvas-inspector-field, .canvas-annotation-overlay) .ui-input) {
-  border-radius: var(--rounded-md);
+:where(.ui-input) {
+  border-radius: var(--control-radius);
   box-shadow: none;
 }
-.ui-input:not(:has([role="spinbutton"])):not(:is(.canvas-inspector-field, .canvas-annotation-overlay) .ui-input) :is(input, textarea, [role="combobox"]) {
+:where(.ui-input) :where(input, textarea, [role="combobox"]) {
   box-shadow: none;
 }
-html:not([data-input-modality="keyboard"]) .ui-input:not(:has([role="spinbutton"])):not(:is(.canvas-inspector-field, .canvas-annotation-overlay) .ui-input):focus-within {
+html:not([data-input-modality="keyboard"]) :where(.ui-input):focus-within {
   box-shadow: none;
 }
 .canvas-inspector-field :is(.ui-input, .ui-input input, .ui-input textarea, .ui-input [role="combobox"]) {
-  border-radius: var(--rounded-sm);
-}
-.ui-segmented {
-  border-radius: var(--rounded-full);
+  border-radius: var(--control-radius);
 }
 .ui-search-pill {
-  border-radius: var(--rounded-full);
   padding-inline: var(--spacing-3, 12px);
-}
-.ui-segmented button[role="radio"] {
-  border-radius: var(--rounded-full);
-}
-.ui-segment-thumb {
-  border-radius: var(--rounded-full);
-  box-shadow: none;
 }
 .ui-dialog, .ui-drawer {
   border-radius: var(--rounded-panel);
@@ -1597,24 +1688,33 @@ dialog.ui-drawer .ui-panel {
 .canvas-comment-composer {
   border-radius: var(--rounded-md);
 }
-.canvas-comment-input .ui-input,
-.canvas-comment-input .ui-input:focus-within {
-  box-shadow: none;
-}
 .canvas-comment-input textarea {
   box-shadow:none;
 }
 .element-color-swatch {
-  border-radius: var(--rounded-full);
+  border-radius: var(--rounded-sm);
 }
 .canvas-inspector-color-field {
-  border-radius: var(--rounded-md);
+  border-radius: var(--control-radius, var(--rounded-sm));
+}
+.ui-icon-button.canvas-inspector-swatch,
+.ui-icon-button.canvas-inspector-swatch::after {
+  border-radius: max(2px, calc(var(--control-radius, 6px) - var(--control-inset, 3px)));
+}
+.ui-sliding-hover-pill {
+  border-radius: var(--rounded-hover-card-item);
+}
+.ui-sliding-hover-pill--popover {
+  border-radius: var(--rounded-hover-popover-item);
+}
+.ui-sliding-hover-pill--panel {
+  border-radius: var(--rounded-hover-panel-item);
+}
+.ui-sliding-hover-pill--compact {
+  border-radius: var(--rounded-hover-compact);
 }
 .canvas-token-swatch {
   border-radius: var(--rounded-sm);
-}
-.canvas-token-search {
-  border-radius: var(--rounded-md);
 }
 .canvas-token-option {
   border-radius: var(--rounded-hover-card-item);
@@ -1629,12 +1729,6 @@ dialog.ui-drawer .ui-panel {
 .scene-edge-trigger .scene-edge-mark {
   border-radius: var(--rounded-full);
 }
-.ui-panel-grid .canvas-inspector-color-field .ui-input {
-  box-shadow: none;
-}
-.change-sheet-popover .canvas-comment-input .ui-input {
-  box-shadow: none;
-}
 :is(.canvas-inline-stage, .change-sheet-popover) :is(.canvas-inline-composer, .canvas-inline-reply-bar, .comment-composer-bar) {
   border-radius: var(--rounded-capsule);
 }
@@ -1645,7 +1739,7 @@ dialog.ui-drawer .ui-panel {
   border-radius: var(--rounded-md);
 }
 .canvas-inline-stage .ui-input {
-  border-radius: var(--rounded-md);
+  border-radius: var(--control-radius);
 }
 .canvas-marquee {
   box-shadow: inset 0 0 0 1px var(--colors-inspect);
@@ -1664,6 +1758,12 @@ dialog.ui-drawer .ui-panel {
 }
 .canvas-free-text-toolbar .canvas-free-text-size .ui-input {
   border-radius: var(--rounded-full);
+  box-shadow: none;
+}
+/* 单层输入表面契约（外轮廓/阴影归 primitives.css）：复合输入壳内嵌套控件统一清零圆角与阴影。 */
+:is(.ui-field, .canvas-comment-input) :is(.ui-input, .ui-input input, .ui-input textarea, .ui-input [role="combobox"], input, textarea, [role="combobox"]),
+:is(.ui-field, .canvas-comment-input) :is(.ui-input, input, textarea, [role="combobox"]):is(:hover, :focus-within, :disabled, [aria-disabled="true"], [data-disabled="true"]) {
+  border-radius: 0;
   box-shadow: none;
 }
 .section-surface {
@@ -1716,8 +1816,7 @@ dialog.ui-drawer .ui-panel {
 .workspace-fullscreen-restore-btn.ui-glass {
   border-radius: var(--rounded-md);
   box-shadow:
-    0 0 0 var(--hairline-width) color-mix(in srgb, var(--colors-text) 11%, transparent),
-    inset 0 var(--hairline-width) 0 var(--edge-highlight),
+    0 0 0 var(--hairline-width) var(--edge-float),
     0 2px 8px var(--glass-shadow-popup),
     0 1px 2px var(--edge-shadow-soft);
 }
@@ -1726,7 +1825,6 @@ dialog.ui-drawer .ui-panel {
 .workspace-fullscreen-restore-btn.ui-glass:not(:disabled, [aria-disabled="true"]):hover {
   box-shadow:
     0 0 0 var(--hairline-width) color-mix(in srgb, var(--colors-text) 20%, transparent),
-    inset 0 var(--hairline-width) 0 var(--edge-highlight),
     0 4px 12px var(--glass-shadow-popup),
     0 1px 3px var(--edge-shadow-soft);
 }
@@ -1863,7 +1961,8 @@ button.workspace-left-project-trigger,
 }
 .pane-dock-comp-chip,
 .comp-lib-cat-pill,
-.comp-lib-gallery-chip {
+.comp-lib-gallery-chip,
+.comp-lib-demo-tab {
   border-radius: var(--rounded-full);
 }
 .side-pane-card,
@@ -1880,7 +1979,9 @@ button.workspace-left-project-trigger,
 .comp-lib-rec-item,
 .comp-lib-card-thumb-placeholder,
 .comp-lib-preview-notice,
+.comp-lib-iframe-stage,
 .comp-lib-iframe-wrap,
+.comp-lib-iframe-wrap--mobile,
 .comp-lib-gallery-stage,
 .comp-spec-input,
 .comp-spec-media,

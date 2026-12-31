@@ -1,6 +1,6 @@
 {
   "name": "@miyoo/server",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -12,19 +12,14 @@
     ".": "./src/server.mjs",
     "./agent-sessions": "./src/agent-sessions.mjs",
     "./changes": "./src/changes.mjs",
-    "./component-library-api": "./src/component-library-api.mjs",
     "./component-library-store": "./src/component-library-store.mjs",
     "./control": "./src/control.mjs",
-    "./identities": "./src/identities.mjs",
     "./layout-guard": "./src/layout-guard.mjs",
     "./loopback-http": "./src/loopback-http.mjs",
     "./mock-engine": "./src/mock-engine.mjs",
-    "./mock-sanitizer": "./src/mock-sanitizer.mjs",
-    "./presence": "./src/presence.mjs",
     "./project-location": "./src/project-location.mjs",
     "./requirement-board-api": "./src/requirement-board-api.mjs",
     "./runtime-utils": "./src/runtime-utils.mjs",
-    "./schema-backup": "./src/schema-backup.mjs",
     "./surface-capture": "./src/surface-capture.mjs",
     "./surface-doctor": "./src/surface-doctor.mjs",
     "./version": "./src/version.mjs"
@@ -35,6 +30,6 @@
     "test": "node build.mjs && node --test"
   },
   "dependencies": {
-    "@miyoo/schema": "0.18.0"
+    "@miyoo/schema": "0.19.0"
   }
 }

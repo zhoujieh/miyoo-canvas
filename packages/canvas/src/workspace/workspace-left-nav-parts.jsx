@@ -1,18 +1,18 @@
 // @ts-check
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  IconButton as RawIconButton,
+  SideNavItem as RawSideNavItem,
   Tooltip as RawTooltip,
   canvasTheme,
-} from '../ui/controls';
+} from '../ui/workspace-controls';
 import { Glyph as RawGlyph } from '../ui/icons';
-import { OverlayPortal as RawOverlayPortal, PanelShell as RawPanelShell } from '../ui';
+import { OverlayPortal as RawOverlayPortal, PanelShell as RawPanelShell } from '../ui/workspace-ui';
 import { Presence as RawPresence } from '../ui/motion';
 import { useEscapeDismiss } from '../ui/use-overlay-dismiss';
 import { projectUrl } from '../canvas/project-path.mjs';
 import { formatProjectDisplayTitle, resolveProjectTitleParts } from './project-list-model.mjs';
 
-const IconButton = /** @type {import('react').ComponentType<any>} */ (RawIconButton);
+const SideNavItem = /** @type {import('react').ComponentType<any>} */ (RawSideNavItem);
 const Tooltip = /** @type {import('react').ComponentType<any>} */ (RawTooltip);
 const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
 const OverlayPortal = /** @type {import('react').ComponentType<any>} */ (RawOverlayPortal);
@@ -68,9 +68,9 @@ function renderRailSceneFlyout({ flyoutOpen, flyoutRef, flyoutPos, clearCloseTim
 
 /**
  * 48px 窄条收起态的「场景」图标触发器与悬停悬浮场景菜单
- * @param {{ activeSceneTitle?: string, children: any }} props
+ * @param {{ activeSceneTitle?: string, isActive?: boolean, children: any }} props
  */
-export function CollapsedSceneRail({ activeSceneTitle = '场景', children }) {
+export function CollapsedSceneRail({ activeSceneTitle = '场景', isActive = true, children }) {
   const [flyoutOpen, setFlyoutOpen] = useState(false);
   const [flyoutPos, setFlyoutPos] = useState({ x: 56, y: 84 });
   /** @type {import('react').MutableRefObject<HTMLDivElement | null>} */
@@ -136,17 +136,18 @@ export function CollapsedSceneRail({ activeSceneTitle = '场景', children }) {
     setFlyoutOpen(false);
   }, [clearCloseTimer]);
 
+  const isSelected = Boolean(isActive || flyoutOpen);
   const triggerButton = (
-    <IconButton
+    <SideNavItem
       ref={triggerRef}
-      size="sm"
-      variant="ghost"
-      className="workspace-rail-scene-trigger"
+      className="workspace-rail-scene-trigger workspace-rail-scene-trigger--rail"
       data-testid="rail-scenes-trigger"
-      label="场景列表"
+      data-active={isSelected ? 'true' : undefined}
+      isSelected={isSelected}
       aria-expanded={flyoutOpen}
       aria-controls="workspace-rail-scenes-flyout"
       icon={<Glyph name="Layers" size={16} />}
+      label="场景列表"
       onPointerEnter={(/** @type {any} */ event) => {
         if (event.pointerType === 'mouse' && event.buttons === 0) openFlyout();
       }}

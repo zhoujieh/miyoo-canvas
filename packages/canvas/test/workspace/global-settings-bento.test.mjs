@@ -79,6 +79,8 @@ describe('全局设置单层面板、快捷键编排、渲染隔离与语音运�
     assert.ok(sections.some(s => s.id === 'hide-device-notch' && s.categoryId === 'appearance'));
     assert.ok(sections.some(s => s.id === 'board-glow' && s.categoryId === 'appearance' && s.groupId === 'appearance-canvas'));
     assert.ok(sections.some(s => s.id === 'companion-pill' && s.categoryId === 'appearance' && s.groupId === 'appearance-canvas'));
+    assert.ok(sections.some(s => s.id === 'toolbar-position' && s.categoryId === 'appearance' && s.groupId === 'appearance-canvas'));
+    assert.ok(sections.some(s => s.id === 'toolbar-dock-magnify' && s.categoryId === 'appearance' && s.groupId === 'appearance-canvas'));
     assert.ok(sections.some(s => s.id === 'comment-default-input' && s.categoryId === 'ai-voice'));
     assert.ok(sections.some(s => s.id === 'voice-polish-toggles' && s.categoryId === 'ai-voice'));
     assert.ok(sections.some(s => s.id === 'voice-api-config' && s.categoryId === 'ai-voice'));
@@ -123,6 +125,8 @@ describe('全局设置单层面板、快捷键编排、渲染隔离与语音运�
     assert.match(lightSectionsHtml, /data-bg="sage"[^>]*data-canvas-bg-swatch="sage"/, '浅色模式包含青灰画布背景预设');
     assert.doesNotMatch(lightSectionsHtml, /data-bg="charcoal"|data-canvas-bg-swatch="charcoal"/, '浅色模式严禁出现深炭画布背景选项');
     assert.equal((lightSectionsHtml.match(/data-canvas-bg-swatch="/g) ?? []).length, 6, '浅色模式包含 6 套画布背景预设');
+    assert.match(lightSectionsHtml, /data-testid="global-settings-toolbar-position"[\s\S]*?data-layout="intrinsic"[\s\S]*?data-shape="rounded"/);
+    assert.match(lightSectionsHtml, /data-testid="global-settings-toolbar-magnify"/);
     assert.doesNotMatch(lightSectionsHtml, /global-settings-voice-source/, '个人语音 API 不再展示顶部冗余长来源说明');
     assert.doesNotMatch(lightSectionsHtml, /astryx-segmented-control/, '外观与画布分类不再使用 SegmentedControl 切换主题或字号');
 
@@ -487,7 +491,7 @@ describe('全局设置单层面板、快捷键编排、渲染隔离与语音运�
     const keys = [
       'window', 'document', 'navigator', 'HTMLElement', 'Element', 'Node',
       'Event', 'MouseEvent', 'IS_REACT_ACT_ENVIRONMENT',
-      'requestAnimationFrame', 'cancelAnimationFrame', 'matchMedia', 'ResizeObserver',
+      'requestAnimationFrame', 'cancelAnimationFrame', 'matchMedia', 'ResizeObserver', 'getComputedStyle',
     ];
     for (const key of keys) {
       prevDescriptors[key] = Object.getOwnPropertyDescriptor(globalThis, key);
@@ -540,6 +544,7 @@ describe('全局设置单层面板、快捷键编排、渲染隔离与语音运�
       cancelAnimationFrame: window.cancelAnimationFrame,
       matchMedia: window.matchMedia,
       ResizeObserver: window.ResizeObserver,
+      getComputedStyle: window.getComputedStyle?.bind(window) ?? (() => ({ paddingInlineStart: '0px', paddingLeft: '0px' })),
     };
     for (const [k, v] of Object.entries(nextGlobals)) {
       Object.defineProperty(globalThis, k, { configurable: true, writable: true, value: v });

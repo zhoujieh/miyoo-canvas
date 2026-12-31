@@ -7,6 +7,7 @@ import { SCHEMA_VERSION } from '@miyoo/schema';
 import { createOrcaHostAdapter } from '../src/host-wakeup.mjs';
 import { CANVAS_HOSTNAME } from '../src/control.mjs';
 import { projectIdFor } from '../src/project-location.mjs';
+import { readAllDeliveryReceipts } from '../src/host-wakeup-receipts.mjs';
 import { start } from '../src/server.mjs';
 import {
   agentAckChanges,
@@ -353,10 +354,9 @@ test('[持久化] Orca 宿主唤醒适配器（R3 生产路径）：首次不传
   assert.equal(supRenotify.json.deliveryState, 'notified_unconfirmed');
   const prodBatchId = supRenotify.json.batchId;
 
-  const deliveriesPath = path.join(env.profileDir, 'change-deliveries.json');
-  const deliveriesProd = JSON.parse(await readFile(deliveriesPath, 'utf8'));
-  assert.equal(deliveriesProd.deliveries[prodBatchId].requestId, 'orca-req-prod-777');
-  assert.equal(deliveriesProd.deliveries[prodBatchId].state, 'unconfirmed');
+  const deliveriesProd = await readAllDeliveryReceipts({ projectDir: env.projectDir, profileDir: env.profileDir });
+  assert.equal(deliveriesProd[prodBatchId].requestId, 'orca-req-prod-777');
+  assert.equal(deliveriesProd[prodBatchId].state, 'unconfirmed');
 
   sendMode = 'ok';
   const replay = await httpJson(app.origin + '/' + app.slug, '/api/changes/retry', {

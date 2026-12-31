@@ -560,6 +560,97 @@ export function nestedHasViolations(source, relative) {
   return found;
 }
 
+export const INPUT_SINGLE_SURFACE_OUTLET_FILE = 'ui/shell-overlays.css';
+const magicInputExclusionRe = /\.ui-input\b[^,{]*:not\(\s*:has\(/;
+const magicInputNestedExclusionRe = /:not\(\s*:is\([^)]*\)\s*[^)]*\.ui-input\b/;
+const compositeInputShellPatchRe = /\.(?:ui-board-select|canvas-inspector-color-field|canvas-comment-input|ui-field)\b[^{,]*\.ui-input\b/;
+const unifiedInputContractSelectorRe = /:is\([^)]*\.ui-field[^)]*\.canvas-comment-input[^)]*\)/;
+const transparentBgDeclRe = /(?:^|;)\s*background(?:-color)?\s*:\s*(?:transparent|none)\b/i;
+
+function splitTopLevelSelectors(rawSelector) {
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < rawSelector.length; i++) {
+    const ch = rawSelector[i];
+    if (ch === '(') depth++;
+    else if (ch === ')' && depth > 0) depth--;
+    else if (ch === ',' && depth === 0) {
+      parts.push(rawSelector.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  parts.push(rawSelector.slice(start).trim());
+  return parts.filter(Boolean);
+}
+
+const LIST_HOVER_ITEM_RE = /(?:\[role=["'](?:option|menuitem|menuitemcheckbox|menuitemradio)["']\]|\.ui-preset-option\b|\.canvas-token-option\b|\.scene-icon-picker-item\b|\.ui-list-row\b|\.bm-item(?:-row)?\b|\.slash-command-item\b|\.agent-picker-(?:model|bot|session)-item\b|\.agent-picker-session-row-wrap\b|\.agent-bind-picker-option\b|\.agent-link-candidate\b|\.agent-avatar-popover-item\b|\.agent-hover-popover-row\b|\.agent-send-picker-item\b|\.ui-settings-sheet-tab\b)/;
+const LIST_HOVER_STATE_RE = /:hover\b|\[data-highlighted\b/;
+const FORBIDDEN_HOVER_FILL_RE = /var\(\s*--fill-(?:selected|control)\s*\)/;
+
+function stripNotPseudoArgs(selector) {
+  let out = '';
+  let i = 0;
+  while (i < selector.length) {
+    if (selector.slice(i, i + 5) === ':not(') {
+      let depth = 1;
+      i += 5;
+      while (i < selector.length && depth > 0) {
+        if (selector[i] === '(') depth++;
+        else if (selector[i] === ')') depth--;
+        i++;
+      }
+      continue;
+    }
+    out += selector[i];
+    i++;
+  }
+  return out;
+}
+
+export function listHoverFillViolations(css, relative) {
+  if (relative === 'tokens.css') return [];
+  const found = [];
+  for (const [, rawSelector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const hasForbiddenFill = body.split(';').some(rawDecl => {
+      const colon = rawDecl.indexOf(':');
+      if (colon < 0) return false;
+      const prop = rawDecl.slice(0, colon).trim().toLowerCase();
+      if (prop !== 'background' && prop !== 'background-color') return false;
+      const val = rawDecl.slice(colon + 1);
+      return FORBIDDEN_HOVER_FILL_RE.test(val);
+    });
+    if (!hasForbiddenFill) continue;
+    for (const sel of splitTopLevelSelectors(rawSelector.trim())) {
+      const positiveSel = stripNotPseudoArgs(sel);
+      if (LIST_HOVER_ITEM_RE.test(positiveSel) && LIST_HOVER_STATE_RE.test(positiveSel)) {
+        found.push(`${relative} ${sel} 禁止在选择列表项的 :hover / [data-highlighted] 上错用 --fill-selected 或 --fill-control（须使用 --fill-hover 滑动胶囊与独立已选态分离）`);
+      }
+    }
+  }
+  return found;
+}
+
+export function inputSingleSurfaceViolations(css, relative) {
+  const found = [];
+  for (const [, rawSelector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const hasTransparentBg = transparentBgDeclRe.test(body);
+    for (const sel of splitTopLevelSelectors(rawSelector.trim())) {
+      if (magicInputExclusionRe.test(sel) && magicInputNestedExclusionRe.test(sel)) {
+        found.push(`${relative} ${sel} 禁止重新引入高特异性 .ui-input 黑名单排除链（请走 :where(.ui-input) 与单一源头契约）`);
+        continue;
+      }
+      if (!hasTransparentBg) continue;
+      if (!compositeInputShellPatchRe.test(sel)) continue;
+      const isUnifiedOutlet = relative === INPUT_SINGLE_SURFACE_OUTLET_FILE && unifiedInputContractSelectorRe.test(sel);
+      if (!isUnifiedOutlet) {
+        found.push(`${relative} ${sel} 禁止散落局部透明 .ui-input 补丁（复合输入壳清零须收敛至 ${INPUT_SINGLE_SURFACE_OUTLET_FILE} 单一源头契约）`);
+      }
+    }
+  }
+  return found;
+}
+
 export async function uiBoundaryViolations(root = sourceRoot) {
   const errors = [];
   const entries = await readdir(root, { recursive: true, withFileTypes: true });
@@ -595,6 +686,8 @@ export async function uiBoundaryViolations(root = sourceRoot) {
       });
       errors.push(...capsuleNestingViolations(source, relative));
       errors.push(...focusRingViolations(css, relative));
+      errors.push(...inputSingleSurfaceViolations(css, relative));
+      errors.push(...listHoverFillViolations(css, relative));
       errors.push(...nestedHasViolations(source, relative));
       checkRatchet(errors, {
         count: importantViolations(css, relative).length,

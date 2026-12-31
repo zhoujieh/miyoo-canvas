@@ -120,6 +120,12 @@ test('component-library schema: projectPublicComponentLibrary 白名单投影与
       sourceFile: 'packages/ui/src/card.tsx',
       docFile: 'docs/card.md',
       previewUrl: 'https://192.168.10.5:8443/card',
+      previewDemos: [
+        { label: '内网态', url: 'https://192.168.10.5:8443/card-lan' },
+        { label: 'HTTP态', url: 'http://demo.example.com/card-http' },
+        { label: '公网态', url: 'https://demo.example.com/card-pub' },
+        { label: '重复公网', url: 'https://demo.example.com/card-pub' },
+      ],
       docUrl: 'https://docs.example.com/card',
       previewImages: [
         { url: './assets/components/card.png', label: '默认态' },
@@ -139,12 +145,45 @@ test('component-library schema: projectPublicComponentLibrary 白名单投影与
   assert.equal('sourceFile' in comp, false);
   assert.equal('docFile' in comp, false);
   assert.equal('previewUrl' in comp, false);
+  assert.deepEqual(comp.previewDemos, [{ url: 'https://demo.example.com/card-pub', label: '公网态' }]);
   assert.equal(comp.docUrl, 'https://docs.example.com/card');
   assert.deepEqual(comp.previewImages.map(i => i.url), ['./assets/components/card.png', 'https://cdn.example.com/card.webp']);
 
   const localOrigins = collectAllowedFrameOrigins(doc, { isPublicReview: false, localPreviewBaseUrl: 'http://127.0.0.1:6007' });
-  assert.deepEqual(localOrigins.sort(), ['http://127.0.0.1:6007', 'http://localhost:6006', 'https://192.168.10.5:8443']);
-  assert.deepEqual(collectAllowedFrameOrigins(doc, { isPublicReview: true }), []);
+  assert.deepEqual(localOrigins.sort(), ['http://127.0.0.1:6007', 'http://demo.example.com:80', 'http://localhost:6006', 'https://192.168.10.5:8443', 'https://demo.example.com:443']);
+  assert.deepEqual(collectAllowedFrameOrigins(doc, { isPublicReview: true }), ['https://demo.example.com:443']);
+});
+
+test('component-library schema: previewDemos 校验、去重与上限截断', () => {
+  const bad = validateComponentLibrary({
+    source: { name: 'Demo Kit', version: '1.0.0', standard: 'v1' },
+    categories: [{ id: 'base', label: '基础' }],
+    components: [{
+      id: 'sheet',
+      name: 'ActionSheet',
+      category: 'base',
+      summary: '底部操作面板',
+      previewDemos: [{ label: '非法协议', url: 'javascript:alert(1)' }],
+    }],
+  }, { now: FIXED_NOW });
+  assert.equal(bad.ok, false);
+  assert.ok(bad.errors.some(e => e.includes('previewDemos[0].url')));
+
+  const manyDemos = Array.from({ length: 15 }, (_, idx) => ({ label: `D${idx + 1}`, url: `https://demo.example.com/${idx + 1}` }));
+  const valid = validateComponentLibrary({
+    source: { name: 'Demo Kit', version: '1.0.0', standard: 'v1' },
+    categories: [{ id: 'base', label: '基础' }],
+    components: [{
+      id: 'sheet',
+      name: 'ActionSheet',
+      category: 'base',
+      summary: '底部操作面板',
+      previewDemos: [{ label: '重复1', url: 'https://demo.example.com/1' }, ...manyDemos],
+    }],
+  }, { now: FIXED_NOW });
+  assert.equal(valid.ok, true);
+  assert.equal(valid.data.components[0].previewDemos.length, 11);
+  assert.equal(valid.data.components[0].previewDemos[0].label, '重复1');
 });
 
 test('component-library schema: formatComponentAgentPrompt 三态输出', () => {
@@ -175,4 +214,38 @@ test('component-library schema: formatComponentAgentPrompt 三态输出', () => 
   const fixText = formatComponentAgentPrompt(comp, source, { mode: 'fix', activeScene: '结算页' });
   assert.ok(fixText.includes('走查并修正'));
   assert.ok(fixText.includes('改造要点：替换旧 LegacyBtn'));
+});
+
+test('component-library schema: source.stage 校验、去重、合并与公网投影透传', () => {
+  const valid = validateComponentLibrary({
+    source: { name: 'Stage UI', version: '1.0.0', stage: { viewport: 'mobile', themes: ['dark', 'light', 'dark'] } },
+    categories: [{ id: 'base', label: '基础' }],
+    components: [{ id: 'btn', name: 'Button', category: 'base', summary: '主按钮' }],
+  }, { now: FIXED_NOW });
+  assert.equal(valid.ok, true);
+  assert.deepEqual(valid.data.source.stage, { viewport: 'mobile', themes: ['dark', 'light'] });
+
+  const invalid = validateComponentLibrary({
+    source: { name: 'Stage UI', version: '1.0.0', stage: { viewport: 'tablet', themes: ['sepia'] } },
+    categories: [],
+    components: [],
+  }, { now: FIXED_NOW });
+  assert.equal(invalid.ok, false);
+  assert.ok(invalid.errors.some(e => e.includes('source.stage.viewport')));
+  assert.ok(invalid.errors.some(e => e.includes('source.stage.themes')));
+
+  const looseEmpty = normalizeComponentLibrary({
+    source: { name: 'Stage UI', version: '1.0.0', stage: { viewport: 'invalid', themes: ['sepia'] } },
+    categories: [],
+    components: [],
+  }, { now: FIXED_NOW, strict: false });
+  assert.equal('stage' in looseEmpty.source, false);
+
+  const merged = mergeComponentLibrary(valid.data, {
+    source: { stage: { viewport: 'auto' } },
+  }, { now: FIXED_NOW });
+  assert.deepEqual(merged.source.stage, { viewport: 'auto', themes: ['dark', 'light'] });
+
+  const pub = projectPublicComponentLibrary(valid.data);
+  assert.deepEqual(pub.source.stage, { viewport: 'mobile', themes: ['dark', 'light'] });
 });

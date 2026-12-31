@@ -66,20 +66,23 @@
   --glass-card-border: rgb(24 24 27 / 6%);
   --glass-filter: blur(24px) saturate(1.5);
   --hairline-width: 0.5px;
+  --divider-short-width: 1px;
   --liquid-glass-surface: rgb(255 255 255 / 66%);
   --liquid-glass-filter: blur(32px) saturate(1.75);
   --liquid-glass-filter-refract: blur(32px) saturate(1.75);
-  --liquid-glass-shadow: 0 0 0 var(--hairline-width) rgb(24 24 27 / 6%), inset 0 var(--hairline-width) 0 rgb(255 255 255 / 42%),
+  --edge-weak: rgb(24 24 27 / 6%);
+  --edge-float: rgb(24 24 27 / 8%);
+  --edge-scroll: var(--edge-weak);
+  --liquid-glass-shadow: 0 0 0 var(--hairline-width) var(--edge-float),
     0 8px 24px rgb(15 23 42 / 10%), 0 2px 6px rgb(15 23 42 / 5%);
   --liquid-glass-bubble-bg: rgb(255 255 255 / 44%);
-  --liquid-glass-bubble-shadow: inset 0 var(--hairline-width) 0 rgb(255 255 255 / 45%), 0 1px 4px rgb(15 23 42 / 6%);
-  --edge-weak: rgb(24 24 27 / 6%);
-  --edge-highlight: rgb(255 255 255 / 55%);
-  --edge-scroll: var(--edge-weak);
+  --liquid-glass-bubble-shadow: 0 1px 4px rgb(15 23 42 / 6%);
   --glass-shadow-popup: rgb(0 0 0 / 8%);
   --edge-shadow-soft: rgb(0 0 0 / 6%);
-  --elevation-float: 0 0 0 var(--hairline-width) var(--edge-weak), inset 0 var(--hairline-width) 0 var(--edge-highlight),
+  --elevation-float: 0 0 0 var(--hairline-width) var(--edge-float),
     0 4px 12px var(--glass-shadow-popup), 0 1px 2px var(--edge-shadow-soft);
+  --surface-elevation-float: 0 0 0 var(--hairline-width) var(--edge-float),
+    0 12px 32px rgb(0 0 0 / 10%), 0 2px 8px rgb(0 0 0 / 5%);
   --pin-elevation: 0 0 0 var(--hairline-width) rgb(15 23 42 / 12%), 0 2px 6px rgb(15 23 42 / 14%), 0 6px 16px rgb(15 23 42 / 10%);
   --dialog-backdrop: color-mix(in srgb, var(--colors-black) 22%, transparent);
   --settings-backdrop: color-mix(in srgb, var(--colors-black) 10%, transparent);
@@ -209,8 +212,8 @@
   --motion-base-duration: var(--motion-base);
   --motion-base-timing-function: cubic-bezier(0.2, 0, 0, 1);
 
-  --elevation-outline: color-mix(in srgb, var(--colors-text) 6%, transparent);
-  --elevation-floating: 0 1px 2px var(--elevation-outline), 0 0 0 var(--hairline-width) var(--elevation-outline);
+  --elevation-outline: var(--edge-float);
+  --elevation-floating: 0 1px 2px var(--edge-shadow-soft), 0 0 0 var(--hairline-width) var(--elevation-outline);
   --elevation-popup: 0 8px 24px color-mix(in srgb, var(--colors-text) 12%, transparent), 0 0 0 var(--hairline-width) var(--elevation-outline);
   --panel-header-height: 48px;
   --panel-header-subtitle-height: 56px;
@@ -313,7 +316,7 @@
   --workspace-shell-bg: var(--canvas-shell-bg, var(--colors-canvas));
   --workspace-stage-bg: color-mix(in srgb, var(--colors-surface) 68%, var(--colors-canvas) 32%);
   --workspace-right-pane-bg: color-mix(in srgb, var(--canvas-bg, var(--workspace-stage-bg)) 96.5%, var(--colors-text) 3.5%);
-  --workspace-card-border: color-mix(in srgb, var(--colors-text) 9%, transparent);
+  --workspace-card-border: color-mix(in srgb, var(--colors-text) 12%, transparent);
   --fill-hover: rgb(120 120 128 / 14%);
   --fill-selected: rgb(120 120 128 / 24%);
   --fill-control: rgb(120 120 128 / 28%);
@@ -349,15 +352,17 @@
   --glass-drawer-surface: var(--surface-floating-bg);
   --glass-drawer-filter: var(--surface-floating-filter);
   --glass-card-surface: var(--surface-card-bg);
-  --glass-card-border: rgb(255 255 255 / 9%);
+  --glass-card-border: rgb(255 255 255 / 12%);
   --liquid-glass-surface: rgb(36 36 42 / 72%);
-  --liquid-glass-shadow: 0 0 0 var(--hairline-width) rgb(255 255 255 / 8%), inset 0 var(--hairline-width) 0 rgb(255 255 255 / 10%),
+  --edge-weak: rgb(255 255 255 / 8%);
+  --edge-float: rgb(255 255 255 / 16%);
+  --edge-scroll: rgb(255 255 255 / 6%);
+  --liquid-glass-shadow: 0 0 0 var(--hairline-width) var(--edge-float),
     0 10px 28px rgb(0 0 0 / 36%), 0 2px 8px rgb(0 0 0 / 20%);
   --liquid-glass-bubble-bg: rgb(255 255 255 / 10%);
-  --liquid-glass-bubble-shadow: inset 0 var(--hairline-width) 0 rgb(255 255 255 / 12%), 0 2px 6px rgb(0 0 0 / 20%);
-  --edge-weak: rgb(255 255 255 / 8%);
-  --edge-highlight: rgb(255 255 255 / 5%);
-  --edge-scroll: rgb(255 255 255 / 6%);
+  --liquid-glass-bubble-shadow: 0 2px 6px rgb(0 0 0 / 20%);
+  --surface-elevation-float: 0 0 0 var(--hairline-width) var(--edge-float),
+    0 16px 40px rgb(0 0 0 / 48%), 0 4px 12px rgb(0 0 0 / 28%);
   --glass-shadow-popup: rgb(0 0 0 / 32%);
   --pin-elevation: 0 0 0 var(--hairline-width) rgb(0 0 0 / 32%), 0 3px 8px rgb(0 0 0 / 38%), 0 8px 20px rgb(0 0 0 / 28%);
   --settings-backdrop: color-mix(in srgb, var(--colors-black) 24%, transparent);

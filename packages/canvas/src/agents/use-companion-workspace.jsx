@@ -5,7 +5,7 @@ import { canvasCameraStore } from '../canvas/canvas-camera-store.mjs';
 import { WorldAvatarPinLayer, undoPendingStyleItems } from '../review/world-avatar-pins';
 import { deriveUnifiedAvatarPins } from '../review/unified-avatar-pin-model.mjs';
 import { preferencesStore } from '../workspace/preferences.mjs';
-import { CompanionEntryPortal, preloadCompanionSessionCard } from './companion-entry';
+import { CompanionEntryPortal, preloadCompanionEntryPortal, preloadCompanionSessionCard } from './companion-entry-portal';
 import { submitExpandBoardIntent } from '../flow/expand-board-intent.mjs';
 import { useExpandBoardCompanionSync } from '../flow/use-expand-board';
 import { buildSelectedBotDisplayAgent, dismissCompanionItem, useDefaultBotTarget, useTerminalBatchStreamSync } from './companion-inline-error';
@@ -112,11 +112,23 @@ export function useCompanionWorkspace(/** @type {any} */ {
   );
 
   useEffect(() => {
-    if (!canCollaborateAgent || isPublicReview) return;
+    if (!canCollaborateAgent || isPublicReview) return undefined;
     void companionStreamStore.prewarmCapabilities({ isPublicReview: false });
-    void preloadCompanionSessionCard().catch((/** @type {unknown} */ err) => {
-      console.debug?.('[companion] 预热会话卡失败', err);
-    });
+    const prewarmCard = () => {
+      void preloadCompanionEntryPortal().catch((/** @type {unknown} */ err) => {
+        console.debug?.('[companion] 空闲预热随行入口失败', err);
+      });
+      void preloadCompanionSessionCard().catch((/** @type {unknown} */ err) => {
+        console.debug?.('[companion] 空闲预热会话卡失败', err);
+      });
+    };
+    const win = typeof window !== 'undefined' ? /** @type {any} */ (window) : null;
+    if (win && typeof win.requestIdleCallback === 'function') {
+      const idleId = win.requestIdleCallback(prewarmCard, { timeout: 2000 });
+      return () => { win.cancelIdleCallback?.(idleId); };
+    }
+    const timerId = setTimeout(prewarmCard, 1500);
+    return () => clearTimeout(timerId);
   }, [canCollaborateAgent, isPublicReview]);
 
   const activateSceneEntry = useCallback((/** @type {string | null} */ sceneId) => {
@@ -331,7 +343,7 @@ export function useCompanionWorkspace(/** @type {any} */ {
   const sceneBoardIds = useMemo(() => (scene?.boards ?? []).map((/** @type {any} */ b) => b?.id).filter(Boolean), [scene?.boards]);
   const activeFocusPin = useMemo(() => (state.focusPinId ? (unifiedPins.find((/** @type {any} */ p) => p.id === state.focusPinId) ?? null) : null), [state.focusPinId, unifiedPins]);
   const handleVerifyCompanionItem = usePinVerifyAutoDismiss({ state, stateRef, activeFocusPin, handleVerifyItem, cancelPinHoverArm: pinsApi.cancelPinHoverArm, setRestoreNotice, lastAnchorSigRef, dispatch, showTransientStatus, getLastError: () => changeSheet?.getLastError?.() || '' });
-  const handleDismissCompanionItem = useCallback((/** @type {any} */ item) => dismissCompanionItem(item, { review, changeSheet, stateRef, activeFocusPin, shouldDismissAfterVerify: shouldDismissPinAfterVerify, onDismissPin: () => { pinsApi.cancelPinHoverArm(); setRestoreNotice(null); lastAnchorSigRef.current = ''; dispatch({ type: 'DISMISS' }); }, onFallbackVerify: handleVerifyCompanionItem }), [review, changeSheet, activeFocusPin, pinsApi, setRestoreNotice, handleVerifyCompanionItem]);
+  const handleDismissCompanionItem = useCallback((/** @type {any} */ item) => dismissCompanionItem(item, { review, changeSheet, stateRef, activeFocusPin, shouldDismissAfterVerify: shouldDismissPinAfterVerify, onDismissPin: () => { pinsApi.cancelPinHoverArm(); setRestoreNotice(null); lastAnchorSigRef.current = ''; dispatch({ type: 'DISMISS' }); }, onFallbackVerify: handleVerifyCompanionItem, showTransientStatus, getLastError: () => changeSheet?.getLastError?.() || '' }), [review, changeSheet, activeFocusPin, pinsApi, setRestoreNotice, handleVerifyCompanionItem, showTransientStatus]);
   const activeFocusItems = activeFocusPin?.items ?? [];
   const visibleParkedFreeDrafts = useMemo(() => (!parkedFreeDrafts.length ? [] : (current?.id ? parkedFreeDrafts.filter((/** @type {any} */ e) => !e.sceneId || e.sceneId === current.id) : parkedFreeDrafts)), [parkedFreeDrafts, current?.id]);
   const flushPendingParkedText = useCallback(() => { for (const [id, val] of pendingParkedTextRef.current.entries()) review?.updateParkedDraftText?.(id, val); pendingParkedTextRef.current.clear(); }, [review]);

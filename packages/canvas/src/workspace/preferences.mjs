@@ -6,12 +6,16 @@ const canvasBgStorageKey = 'miyoo-canvas-bg';
 const hideDeviceNotchStorageKey = 'miyoo-hide-device-notch';
 const boardGlowEnabledStorageKey = 'miyoo-board-glow-enabled';
 const companionPillEnabledStorageKey = 'miyoo-companion-pill-enabled';
+const toolbarPositionStorageKey = 'miyoo-toolbar-position';
+const toolbarDockMagnifyStorageKey = 'miyoo-toolbar-dock-magnify';
 const localVoiceEnabledStorageKey = 'miyoo-local-voice-enabled';
 const commentDefaultInputStorageKey = 'miyoo-comment-default-input';
 const voiceApiConfigStorageKey = 'miyoo-voice-api-config';
 const voiceAutoPolishStorageKey = 'miyoo-voice-auto-polish';
 const voiceAutoStructureStorageKey = 'miyoo-voice-auto-structure';
 const fontSizes = ['standard', 'large', 'xlarge'];
+/** @type {readonly string[]} */
+export const TOOLBAR_POSITIONS = Object.freeze(['right', 'bottom']);
 /** @type {Readonly<Record<string, number>>} */
 export const FONT_SIZE_SCALES = Object.freeze({
   standard: 1,
@@ -76,87 +80,108 @@ function writeSavedBool(browser, key, value) {
   }
 }
 
+/** @param {any} browser @param {string} key @param {string} value */
+function writeSavedString(browser, key, value) {
+  try {
+    browser.localStorage.setItem(key, value);
+  } catch {
+    // 仍然在当前会话应用选择。
+  }
+}
+
+/** @param {any} storage */
+function readInitialPreferences(storage) {
+  const state = {
+    fontSize: 'standard',
+    canvasBg: 'default',
+    hideDeviceNotch: true,
+    boardGlowEnabled: true,
+    companionPillEnabled: false,
+    toolbarPosition: 'right',
+    toolbarDockMagnify: true,
+    localVoiceEnabled: true,
+    commentDefaultInput: 'text',
+    voiceApiConfig: { ...EMPTY_VOICE_API_CONFIG },
+    voiceAutoPolish: true,
+    voiceAutoStructure: true,
+  };
+  try {
+    const savedFontSize = storage.getItem(fontSizeStorageKey);
+    if (savedFontSize && fontSizes.includes(savedFontSize)) state.fontSize = savedFontSize;
+    const savedCanvasBg = storage.getItem(canvasBgStorageKey);
+    if (savedCanvasBg && canvasBgIds.includes(savedCanvasBg)) state.canvasBg = savedCanvasBg;
+    state.hideDeviceNotch = readSavedBool(storage, hideDeviceNotchStorageKey, true);
+    state.boardGlowEnabled = readSavedBool(storage, boardGlowEnabledStorageKey, true);
+    state.companionPillEnabled = readSavedBool(storage, companionPillEnabledStorageKey, false);
+    const savedToolbarPosition = storage.getItem(toolbarPositionStorageKey);
+    if (savedToolbarPosition && TOOLBAR_POSITIONS.includes(savedToolbarPosition)) {
+      state.toolbarPosition = savedToolbarPosition;
+    }
+    state.toolbarDockMagnify = readSavedBool(storage, toolbarDockMagnifyStorageKey, true);
+    state.localVoiceEnabled = readSavedBool(storage, localVoiceEnabledStorageKey, true);
+    const savedCommentInput = storage.getItem(commentDefaultInputStorageKey);
+    if (savedCommentInput && COMMENT_INPUT_MODES.includes(savedCommentInput)) {
+      state.commentDefaultInput = savedCommentInput;
+    }
+    const savedVoiceApiRaw = storage.getItem(voiceApiConfigStorageKey);
+    if (savedVoiceApiRaw) state.voiceApiConfig = normalizeVoiceApiConfig(JSON.parse(savedVoiceApiRaw));
+    state.voiceAutoPolish = readSavedBool(storage, voiceAutoPolishStorageKey, true);
+    state.voiceAutoStructure = readSavedBool(storage, voiceAutoStructureStorageKey, true);
+  } catch {
+    // 存储不可用或损坏时仍可使用默认偏好。
+  }
+  return state;
+}
+
 /** @param {any} browser */
 export function createPreferencesStore(browser) {
   /** @type {Set<() => void>} */
   const listeners = new Set();
-  let fontSize = 'standard';
-  let canvasBg = 'default';
-  let hideDeviceNotch = true;
-  let boardGlowEnabled = true;
-  let companionPillEnabled = false;
-  let localVoiceEnabled = true;
-  let commentDefaultInput = 'text';
-  let voiceApiConfig = { ...EMPTY_VOICE_API_CONFIG };
-  let voiceAutoPolish = true;
-  let voiceAutoStructure = true;
-
-  try {
-    const savedFontSize = browser.localStorage.getItem(fontSizeStorageKey);
-    if (savedFontSize && fontSizes.includes(savedFontSize)) fontSize = savedFontSize;
-    const savedCanvasBg = browser.localStorage.getItem(canvasBgStorageKey);
-    if (savedCanvasBg && canvasBgIds.includes(savedCanvasBg)) canvasBg = savedCanvasBg;
-    hideDeviceNotch = readSavedBool(browser.localStorage, hideDeviceNotchStorageKey, true);
-    boardGlowEnabled = readSavedBool(browser.localStorage, boardGlowEnabledStorageKey, true);
-    companionPillEnabled = readSavedBool(browser.localStorage, companionPillEnabledStorageKey, false);
-    localVoiceEnabled = readSavedBool(browser.localStorage, localVoiceEnabledStorageKey, true);
-    const savedCommentInput = browser.localStorage.getItem(commentDefaultInputStorageKey);
-    if (savedCommentInput && COMMENT_INPUT_MODES.includes(savedCommentInput)) {
-      commentDefaultInput = savedCommentInput;
-    }
-    const savedVoiceApiRaw = browser.localStorage.getItem(voiceApiConfigStorageKey);
-    if (savedVoiceApiRaw) {
-      voiceApiConfig = normalizeVoiceApiConfig(JSON.parse(savedVoiceApiRaw));
-    }
-    voiceAutoPolish = readSavedBool(browser.localStorage, voiceAutoPolishStorageKey, true);
-    voiceAutoStructure = readSavedBool(browser.localStorage, voiceAutoStructureStorageKey, true);
-  } catch {
-    // 存储不可用或损坏时仍可使用默认偏好。
-  }
-
+  const state = readInitialPreferences(
+    (() => { try { return browser.localStorage; } catch { return null; } })(),
+  );
   /** @type {any} */
   let snapshot;
   function apply() {
     const root = browser.document.documentElement;
-    if (!root.dataset.inputModality) {
-      root.dataset.inputModality = 'pointer';
-    }
+    if (!root.dataset.inputModality) root.dataset.inputModality = 'pointer';
     delete root.dataset.a11y;
-    root.dataset.fontSize = fontSize;
-    root.dataset.canvasBg = canvasBg;
-    if (hideDeviceNotch) root.dataset.hideDeviceNotch = 'true';
+    root.dataset.fontSize = state.fontSize;
+    root.dataset.canvasBg = state.canvasBg;
+    if (state.hideDeviceNotch) root.dataset.hideDeviceNotch = 'true';
     else delete root.dataset.hideDeviceNotch;
-    if (!boardGlowEnabled) root.dataset.boardGlow = 'off';
+    if (!state.boardGlowEnabled) root.dataset.boardGlow = 'off';
     else delete root.dataset.boardGlow;
-    if (companionPillEnabled) root.dataset.companionPill = 'on';
+    if (state.companionPillEnabled) root.dataset.companionPill = 'on';
     else delete root.dataset.companionPill;
+    root.dataset.toolbarPosition = state.toolbarPosition;
     if (
-      snapshot?.fontSize === fontSize
-      && snapshot.canvasBg === canvasBg
-      && snapshot.hideDeviceNotch === hideDeviceNotch
-      && snapshot.boardGlowEnabled === boardGlowEnabled
-      && snapshot.companionPillEnabled === companionPillEnabled
-      && snapshot.localVoiceEnabled === localVoiceEnabled
-      && snapshot.commentDefaultInput === commentDefaultInput
-      && snapshot.voiceApiConfig?.apiBaseUrl === voiceApiConfig.apiBaseUrl
-      && snapshot.voiceApiConfig?.apiKey === voiceApiConfig.apiKey
-      && snapshot.voiceApiConfig?.model === voiceApiConfig.model
-      && snapshot.voiceAutoPolish === voiceAutoPolish
-      && snapshot.voiceAutoStructure === voiceAutoStructure
+      snapshot?.fontSize === state.fontSize
+      && snapshot.canvasBg === state.canvasBg
+      && snapshot.hideDeviceNotch === state.hideDeviceNotch
+      && snapshot.boardGlowEnabled === state.boardGlowEnabled
+      && snapshot.companionPillEnabled === state.companionPillEnabled
+      && snapshot.toolbarPosition === state.toolbarPosition
+      && snapshot.toolbarDockMagnify === state.toolbarDockMagnify
+      && snapshot.localVoiceEnabled === state.localVoiceEnabled
+      && snapshot.commentDefaultInput === state.commentDefaultInput
+      && snapshot.voiceApiConfig?.apiBaseUrl === state.voiceApiConfig.apiBaseUrl
+      && snapshot.voiceApiConfig?.apiKey === state.voiceApiConfig.apiKey
+      && snapshot.voiceApiConfig?.model === state.voiceApiConfig.model
+      && snapshot.voiceAutoPolish === state.voiceAutoPolish
+      && snapshot.voiceAutoStructure === state.voiceAutoStructure
     ) return;
-    snapshot = {
-      fontSize,
-      canvasBg,
-      hideDeviceNotch,
-      boardGlowEnabled,
-      companionPillEnabled,
-      localVoiceEnabled,
-      commentDefaultInput,
-      voiceApiConfig: { ...voiceApiConfig },
-      voiceAutoPolish,
-      voiceAutoStructure,
-    };
+    snapshot = { ...state, voiceApiConfig: { ...state.voiceApiConfig } };
     for (const listener of listeners) listener();
+  }
+
+  /** @param {'hideDeviceNotch' | 'boardGlowEnabled' | 'companionPillEnabled' | 'toolbarDockMagnify' | 'localVoiceEnabled' | 'voiceAutoPolish' | 'voiceAutoStructure'} field @param {string} key @param {boolean} next */
+  function setBool(field, key, next) {
+    const value = Boolean(next);
+    if (state[field] === value) return;
+    state[field] = value;
+    writeSavedBool(browser, key, value);
+    apply();
   }
 
   apply();
@@ -166,128 +191,78 @@ export function createPreferencesStore(browser) {
     subscribe(listener) {
       listeners.add(listener);
       apply();
-      return () => {
-        listeners.delete(listener);
-      };
+      return () => { listeners.delete(listener); };
     },
     /** @param {string} next */
     setFontSize(next) {
-      if (!fontSizes.includes(next) || fontSize === next) return;
-      fontSize = next;
-      try {
-        browser.localStorage.setItem(fontSizeStorageKey, fontSize);
-      } catch {
-        // 仍然在当前会话应用选择。
-      }
+      if (!fontSizes.includes(next) || state.fontSize === next) return;
+      state.fontSize = next;
+      writeSavedString(browser, fontSizeStorageKey, next);
       apply();
     },
     /** @param {string} next */
     setCanvasBg(next) {
       if (!/** @type {readonly string[]} */ (canvasBgIds).includes(next)) return;
       const activeMode = browser.document?.documentElement?.dataset?.theme;
-      const resolved = activeMode === 'light' || activeMode === 'dark'
-        ? resolveCanvasBgForMode(next, activeMode)
-        : next;
-      if (canvasBg === resolved) return;
-      canvasBg = resolved;
-      try {
-        browser.localStorage.setItem(canvasBgStorageKey, canvasBg);
-      } catch {
-        // 仍然在当前会话应用选择。
-      }
+      const resolved = activeMode === 'light' || activeMode === 'dark' ? resolveCanvasBgForMode(next, activeMode) : next;
+      if (state.canvasBg === resolved) return;
+      state.canvasBg = resolved;
+      writeSavedString(browser, canvasBgStorageKey, resolved);
       apply();
     },
     /** @param {string} mode */
     reconcileThemeMode(mode) {
-      const resolved = resolveCanvasBgForMode(canvasBg, mode === 'dark' ? 'dark' : 'light');
-      if (resolved === canvasBg) return;
-      canvasBg = resolved;
-      try {
-        browser.localStorage.setItem(canvasBgStorageKey, canvasBg);
-      } catch {
-        // 仍然在当前会话应用选择。
-      }
+      const resolved = resolveCanvasBgForMode(state.canvasBg, mode === 'dark' ? 'dark' : 'light');
+      if (resolved === state.canvasBg) return;
+      state.canvasBg = resolved;
+      writeSavedString(browser, canvasBgStorageKey, resolved);
       apply();
     },
     /** @param {boolean} next */
-    setHideDeviceNotch(next) {
-      const value = Boolean(next);
-      if (hideDeviceNotch === value) return;
-      hideDeviceNotch = value;
-      writeSavedBool(browser, hideDeviceNotchStorageKey, hideDeviceNotch);
+    setHideDeviceNotch: next => setBool('hideDeviceNotch', hideDeviceNotchStorageKey, next),
+    /** @param {boolean} next */
+    setBoardGlowEnabled: next => setBool('boardGlowEnabled', boardGlowEnabledStorageKey, next),
+    /** @param {boolean} next */
+    setCompanionPillEnabled: next => setBool('companionPillEnabled', companionPillEnabledStorageKey, next),
+    /** @param {string} next */
+    setToolbarPosition(next) {
+      if (!TOOLBAR_POSITIONS.includes(next) || state.toolbarPosition === next) return;
+      state.toolbarPosition = next;
+      writeSavedString(browser, toolbarPositionStorageKey, next);
       apply();
     },
     /** @param {boolean} next */
-    setBoardGlowEnabled(next) {
-      const value = Boolean(next);
-      if (boardGlowEnabled === value) return;
-      boardGlowEnabled = value;
-      writeSavedBool(browser, boardGlowEnabledStorageKey, boardGlowEnabled);
-      apply();
-    },
+    setToolbarDockMagnify: next => setBool('toolbarDockMagnify', toolbarDockMagnifyStorageKey, next),
     /** @param {boolean} next */
-    setCompanionPillEnabled(next) {
-      const value = Boolean(next);
-      if (companionPillEnabled === value) return;
-      companionPillEnabled = value;
-      writeSavedBool(browser, companionPillEnabledStorageKey, companionPillEnabled);
-      apply();
-    },
-    /** @param {boolean} next */
-    setLocalVoiceEnabled(next) {
-      const value = Boolean(next);
-      if (localVoiceEnabled === value) return;
-      localVoiceEnabled = value;
-      writeSavedBool(browser, localVoiceEnabledStorageKey, localVoiceEnabled);
-      apply();
-    },
+    setLocalVoiceEnabled: next => setBool('localVoiceEnabled', localVoiceEnabledStorageKey, next),
     /** @param {string} next */
     setCommentDefaultInput(next) {
-      if (!COMMENT_INPUT_MODES.includes(next) || commentDefaultInput === next) return;
-      commentDefaultInput = next;
-      try {
-        browser.localStorage.setItem(commentDefaultInputStorageKey, commentDefaultInput);
-      } catch {
-        // 仍然在当前会话应用选择。
-      }
+      if (!COMMENT_INPUT_MODES.includes(next) || state.commentDefaultInput === next) return;
+      state.commentDefaultInput = next;
+      writeSavedString(browser, commentDefaultInputStorageKey, next);
       apply();
     },
     /** @param {any} patch */
     setVoiceApiConfig(patch) {
-      const merged = normalizeVoiceApiConfig({ ...voiceApiConfig, ...(patch ?? {}) });
+      const merged = normalizeVoiceApiConfig({ ...state.voiceApiConfig, ...(patch ?? {}) });
       if (
-        merged.apiBaseUrl === voiceApiConfig.apiBaseUrl
-        && merged.apiKey === voiceApiConfig.apiKey
-        && merged.model === voiceApiConfig.model
+        merged.apiBaseUrl === state.voiceApiConfig.apiBaseUrl
+        && merged.apiKey === state.voiceApiConfig.apiKey
+        && merged.model === state.voiceApiConfig.model
       ) return;
-      voiceApiConfig = merged;
+      state.voiceApiConfig = merged;
       try {
-        if (!merged.apiBaseUrl && !merged.apiKey && !merged.model) {
-          browser.localStorage.removeItem(voiceApiConfigStorageKey);
-        } else {
-          browser.localStorage.setItem(voiceApiConfigStorageKey, JSON.stringify(merged));
-        }
+        if (!merged.apiBaseUrl && !merged.apiKey && !merged.model) browser.localStorage.removeItem(voiceApiConfigStorageKey);
+        else browser.localStorage.setItem(voiceApiConfigStorageKey, JSON.stringify(merged));
       } catch {
         // 仍然在当前会话应用选择。
       }
       apply();
     },
     /** @param {boolean} next */
-    setVoiceAutoPolish(next) {
-      const value = Boolean(next);
-      if (voiceAutoPolish === value) return;
-      voiceAutoPolish = value;
-      writeSavedBool(browser, voiceAutoPolishStorageKey, voiceAutoPolish);
-      apply();
-    },
+    setVoiceAutoPolish: next => setBool('voiceAutoPolish', voiceAutoPolishStorageKey, next),
     /** @param {boolean} next */
-    setVoiceAutoStructure(next) {
-      const value = Boolean(next);
-      if (voiceAutoStructure === value) return;
-      voiceAutoStructure = value;
-      writeSavedBool(browser, voiceAutoStructureStorageKey, voiceAutoStructure);
-      apply();
-    },
+    setVoiceAutoStructure: next => setBool('voiceAutoStructure', voiceAutoStructureStorageKey, next),
   };
 }
 

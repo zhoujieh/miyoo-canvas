@@ -322,10 +322,12 @@ export function createHostDeliverySettler(/** @type {any} */ deps) {
         await (hostResult.ok ? saved : disposeQuietly(saved));
       }
 
+      let shouldSaveHostResult = false;
       const finalSaved = await retryAtomicChanges({
         changesFile,
         projectId,
         mutator: async (/** @type {any} */ current) => {
+          shouldSaveHostResult = false;
           if (!replayMode) {
             const source = await readOptionalDoc(annotationsFile);
             current = syncCommentResolutions(current, source?.data, settleNow);
@@ -333,7 +335,7 @@ export function createHostDeliverySettler(/** @type {any} */ deps) {
           const currentBatch = (current.batches ?? []).find((/** @type {any} */ b) => b.batchId === batchId);
           if ([BATCH_STATUS.ACKED, BATCH_STATUS.DONE].includes(currentBatch?.status)) return current;
           requireOwner(currentBatch, delivery ? BATCH_STATUS.SENDING : BATCH_STATUS.PREPARING);
-          await saveHostResult();
+          shouldSaveHostResult = true;
 
           const batches = (current.batches ?? []).map((/** @type {any} */ batch) => {
             if (batch.batchId !== batchId) return batch;
@@ -383,6 +385,9 @@ export function createHostDeliverySettler(/** @type {any} */ deps) {
           return { ...current, items, batches };
         },
       });
+      if (shouldSaveHostResult) {
+        await saveHostResult();
+      }
 
       const annotationsRes = await readOptionalDoc(annotationsFile);
       const hydratedItems = hydrateItemsForView(finalSaved.data, annotationsRes?.data ?? null, { connectedAgents });
@@ -446,22 +451,14 @@ export function createHostDeliverySettler(/** @type {any} */ deps) {
             : (['terminal_unsupported', 'offline', 'mcp_unavailable'].includes(finalBatch.errorReason) ? 422 : 502));
 
       return {
-        ok: isDelivered,
-        statusCode,
-        projectId,
-        batchId,
-        deliveryState: finalBatch.deliveryState,
-        unconfirmed: finalBatch.status === BATCH_STATUS.UNCONFIRMED,
-        connectionMode: isDirect ? 'orca-direct' : 'mcp',
+        ok: isDelivered, statusCode, projectId, batchId, deliveryState: finalBatch.deliveryState,
+        unconfirmed: finalBatch.status === BATCH_STATUS.UNCONFIRMED, connectionMode: isDirect ? 'orca-direct' : 'mcp',
         reason: finalBatch.errorReason,
         message: finalBatch.errorMessage || (isDirect
           ? `已通过直发模式发送给 ${activeRouting.agentLabel}，正在等待回复`
           : `已通过 ${activeRouting.host} 唤醒 ${activeRouting.agentLabel}，等待 MCP 接单`),
-        etag: finalSaved.etag,
-        batch: finalBatch,
-        boardOwners,
-        data: { ...finalSaved.data, items: hydratedItems },
-        summary: summarizeView(hydratedItems, finalSaved.data.batches),
+        etag: finalSaved.etag, stat: finalSaved.stat ?? null, batch: finalBatch, boardOwners,
+        data: { ...finalSaved.data, items: hydratedItems }, summary: summarizeView(hydratedItems, finalSaved.data.batches),
       };
     } finally {
       directManager.releaseReservation?.(routing?.sessionId, batchId);

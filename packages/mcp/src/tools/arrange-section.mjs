@@ -1,7 +1,8 @@
 // @ts-check
-import { read, validateDocument, write } from '@miyoo/schema';
+import { read, validateDocument, validateDocumentEnvelope, write } from '@miyoo/schema';
 import { planArrangeSections } from '@miyoo/schema/layout';
 import { recordLayoutWriteJournal } from '@miyoo/server/layout-guard';
+import { callMcpFastpath } from '../fastpath-client.mjs';
 import { resolveSafeJournalDir } from './board-plan.mjs';
 import {
   boardId,
@@ -64,6 +65,14 @@ export async function handleArrangeSectionTool(toolName, args, ctx) {
   const fitOnly = args.fitOnly === true;
 
   return ctx.runSerializedWrite(async () => {
+    const fp = await callMcpFastpath({
+      action: 'arrange_section',
+      sectionIds,
+      fitOnly,
+      ...(ctx.registeredAgentId ? { agentId: ctx.registeredAgentId } : {}),
+    }, ctx);
+    if (fp.hit) return fp.data;
+
     const file = await projectFiles(ctx.project);
     const canvasFile = await file('canvas');
     const layoutFile = await file('layout');
@@ -71,8 +80,10 @@ export async function handleArrangeSectionTool(toolName, args, ctx) {
     const journalDir = await resolveSafeJournalDir(file.projectRoot, ctx.profile, ctx.miyooHomeDir);
 
     const { data: canvas } = await read(canvasFile);
+    checkDiagnostics(validateDocumentEnvelope('canvas', canvas));
     return retryConflict(async () => {
       const { data: currentLayout, etag } = await readLayout(layoutFile);
+      checkDiagnostics(validateDocumentEnvelope('layout', currentLayout));
       const plan = planArrangeSections({
         canvas,
         layout: currentLayout,

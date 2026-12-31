@@ -301,3 +301,92 @@ test('反向拦截 7：knip.json 完整覆盖 5 个工作区及动态入口且�
     assert.match(`${run.stdout}\n${run.stderr}`, /deadUnused/);
   });
 });
+
+test('反向拦截 8（门禁 ①a）：跨包子路径白名单拦截 @miyoo/mcp 与 @miyoo/plugin 未授权跨包导入', async () => {
+  const bad = await withTempRepo({
+    'scripts/code-rules-baseline.json': emptyBaseline,
+    'packages/mcp/package.json': { name: '@miyoo/mcp', dependencies: { '@miyoo/schema': '0.1.0', '@miyoo/server': '0.1.0' } },
+    'packages/plugin/package.json': { name: '@miyoo/plugin', dependencies: { '@miyoo/schema': '0.1.0', '@miyoo/server': '0.1.0' } },
+    'packages/mcp/src/rogue.mjs': "import { secret } from '@miyoo/server/internal-secret';\nexport { secret };\n",
+    'packages/plugin/src/rogue.mjs': "import { mock } from '@miyoo/server/mock-engine';\nexport { mock };\n",
+    'packages/plugin/src/ok.mjs': "import { RUNTIME_VERSION } from '@miyoo/server/version';\nexport { RUNTIME_VERSION };\n",
+  }, dir => codeRuleViolations(dir));
+
+  assert.ok(
+    bad.some(e => e.includes('[跨包子路径白名单]') && e.includes('packages/mcp/src/rogue.mjs') && e.includes('@miyoo/server/internal-secret')),
+    JSON.stringify(bad),
+  );
+  assert.ok(
+    bad.some(e => e.includes('[跨包子路径白名单]') && e.includes('packages/plugin/src/rogue.mjs') && e.includes('@miyoo/server/mock-engine')),
+    JSON.stringify(bad),
+  );
+  assert.ok(
+    !bad.some(e => e.includes('packages/plugin/src/ok.mjs')),
+    JSON.stringify(bad),
+  );
+});
+
+test('反向拦截 9（门禁 ①b）：拦截对 @miyoo/schema* / @miyoo/server* 导入符号套 /** @type {any} */ 强转并执行单文件棘轮', async () => {
+  const bad = await withTempRepo({
+    'scripts/code-rules-baseline.json': JSON.stringify({
+      maxTestLines: 800,
+      deepImports: [],
+      circularDeps: [],
+      crossPackageAnyCasts: {
+        'packages/mcp/src/ratchet-grow.mjs': 1,
+        'packages/mcp/src/ratchet-cleared.mjs': 1,
+      },
+      oversizedTests: {},
+      sourceReadTests: [],
+    }),
+    'packages/server/package.json': { name: '@miyoo/server', dependencies: { '@miyoo/schema': '0.1.0' } },
+    'packages/mcp/package.json': { name: '@miyoo/mcp', dependencies: { '@miyoo/schema': '0.1.0', '@miyoo/server': '0.1.0' } },
+    'packages/server/src/new-cast.mjs': "import { read } from '@miyoo/schema';\nexport const run = () => /** @type {any} */ (read)('a');\n",
+    'packages/server/src/ok-local.mjs': "import { read } from '@miyoo/schema';\nconst local = () => 1;\nexport const ok = () => /** @type {any} */ (local)() && read('a');\n",
+    'packages/mcp/src/ratchet-grow.mjs': "import { localRequest } from '@miyoo/server/control';\nexport const a = () => /** @type {any} */ (localRequest)();\nexport const b = () => /** @type {any} */ (localRequest)();\n",
+    'packages/mcp/src/ratchet-cleared.mjs': "import { localRequest } from '@miyoo/server/control';\nexport const a = () => localRequest();\n",
+  }, dir => codeRuleViolations(dir));
+
+  assert.ok(
+    bad.some(e => e.includes('[跨包裸 any 强转]') && e.includes('packages/server/src/new-cast.mjs') && e.includes('read@L2')),
+    JSON.stringify(bad),
+  );
+  assert.ok(
+    bad.some(e => e.includes('[跨包裸 any 强转]') && e.includes('packages/mcp/src/ratchet-grow.mjs') && e.includes('只减不增')),
+    JSON.stringify(bad),
+  );
+  assert.ok(
+    bad.some(e => e.includes('[跨包裸 any 强转]') && e.includes('packages/mcp/src/ratchet-cleared.mjs') && e.includes('已清零')),
+    JSON.stringify(bad),
+  );
+  assert.ok(
+    !bad.some(e => e.includes('packages/server/src/ok-local.mjs')),
+    JSON.stringify(bad),
+  );
+});
+
+test('反向拦截 10（门禁 ②）：packages/server/package.json#exports 存在 0 外部引用的死子路径时精准拦截', async () => {
+  const bad = await withTempRepo({
+    'scripts/code-rules-baseline.json': emptyBaseline,
+    'packages/server/package.json': {
+      name: '@miyoo/server',
+      dependencies: {},
+      exports: {
+        '.': './src/server.mjs',
+        './control': './src/control.mjs',
+        './dead-orphan': './src/dead-orphan.mjs',
+      },
+    },
+    'packages/mcp/package.json': { name: '@miyoo/mcp', dependencies: { '@miyoo/server': '0.1.0' } },
+    'packages/mcp/src/consumer.mjs': "// 注释提及 '@miyoo/server/dead-orphan' 不算真实引用\nimport { localRequest } from '@miyoo/server/control';\nexport { localRequest };\n",
+  }, dir => codeRuleViolations(dir));
+
+  assert.ok(
+    bad.some(e => e.includes('[零死子路径]') && e.includes('./dead-orphan') && e.includes('@miyoo/server/dead-orphan')),
+    JSON.stringify(bad),
+  );
+  assert.ok(
+    !bad.some(e => e.includes('./control')),
+    JSON.stringify(bad),
+  );
+});

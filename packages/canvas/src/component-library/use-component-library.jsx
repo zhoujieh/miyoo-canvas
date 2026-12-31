@@ -1,5 +1,6 @@
 // @ts-check
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { sseTopicHub } from '../canvas/canvas-data';
 import { requestJsonResponse } from '../lib/request-json.mjs';
 import {
   clearComponentRecommendation,
@@ -22,7 +23,7 @@ const INITIAL_LIB_STATE = /** @type {{ library: any, repoMounted: boolean, mount
 
 /**
  * 组件库数据与实时同步 Hook（首次打开懒加载、SSE 刷新与推荐、按需拉取 docFile）。
- * @param {{ projectSlug?: string, storage?: Storage | null, sessionStorage?: Storage | null, eventKey?: number, recommendationEvent?: any, isPublicReview?: boolean }} [options]
+ * @param {{ projectSlug?: string, storage?: Storage | null, sessionStorage?: Storage | null, eventKey?: number, recommendationEvent?: any, isPublicReview?: boolean, topicHub?: any }} [options]
  */
 export function useComponentLibrary({
   projectSlug = 'default',
@@ -31,6 +32,7 @@ export function useComponentLibrary({
   eventKey = 0,
   recommendationEvent = null,
   isPublicReview = false,
+  topicHub = sseTopicHub,
 } = {}) {
   const [libState, setLibState] = useState(INITIAL_LIB_STATE);
   const [docState, setDocState] = useState(INITIAL_DOC_STATE);
@@ -78,18 +80,33 @@ export function useComponentLibrary({
     if (!loadedOnceRef.current) void refresh({ silent: false });
   }, [refresh]);
 
+  const applyRecommendation = useCallback((/** @type {any} */ incoming) => {
+    if (!incoming || typeof incoming !== 'object') return;
+    const nextRec = incoming.items?.length ? incoming : null;
+    setRecommendation(nextRec);
+    if (nextRec) writeComponentRecommendation(sessionStorage, projectSlug, nextRec);
+    else clearComponentRecommendation(sessionStorage, projectSlug);
+  }, [sessionStorage, projectSlug]);
+
   useEffect(() => {
     if (eventKey > 0 && (activatedRef.current || isPublicReview)) void refresh({ silent: loadedOnceRef.current });
     else if (isPublicReview && !loadedOnceRef.current) void refresh({ silent: true });
   }, [eventKey, isPublicReview, refresh]);
 
   useEffect(() => {
-    if (!recommendationEvent || typeof recommendationEvent !== 'object') return;
-    const nextRec = recommendationEvent.items?.length ? recommendationEvent : null;
-    setRecommendation(nextRec);
-    if (nextRec) writeComponentRecommendation(sessionStorage, projectSlug, nextRec);
-    else clearComponentRecommendation(sessionStorage, projectSlug);
-  }, [recommendationEvent, sessionStorage, projectSlug]);
+    if (recommendationEvent && typeof recommendationEvent === 'object') applyRecommendation(recommendationEvent);
+  }, [recommendationEvent, applyRecommendation]);
+
+  useEffect(() => {
+    if (!topicHub?.subscribe) return undefined;
+    return topicHub.subscribe('component-library', (/** @type {any} */ msg) => {
+      if (msg?.kind === 'recommendation' && msg.recommendation) {
+        applyRecommendation(msg.recommendation);
+        return;
+      }
+      if (activatedRef.current || isPublicReview) void refresh({ silent: loadedOnceRef.current });
+    });
+  }, [topicHub, isPublicReview, refresh, applyRecommendation]);
 
   const clearRecommendation = useCallback(() => {
     setRecommendation(null);

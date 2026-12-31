@@ -326,7 +326,7 @@ test('[业务] #229 P1-2：useCanvasReview 统一收敛 board-element 与 free-c
         name: 'fake-react',
         setup(build) {
           build.onResolve({ filter: /^react$/ }, args => (
-            args.importer && /src\/review\/(canvas-review|review-attachments)\.jsx$/.test(args.importer)
+            args.importer && /src\/review\/(canvas-review|review-attachments(?:-model)?)\.(?:jsx|mjs)$/.test(args.importer)
               ? { path: 'react', namespace: 'fake-react' }
               : null
           ));
@@ -339,6 +339,8 @@ test('[业务] #229 P1-2：useCanvasReview 统一收敛 board-element 与 free-c
               export const useEffect = (...a) => globalThis.__FAKE_REACT_229__.useEffect(...a);
               export const useLayoutEffect = (...a) => globalThis.__FAKE_REACT_229__.useEffect(...a);
               export const useSyncExternalStore = (_s, get) => get();
+              export const Suspense = ({ children }) => children;
+              export const lazy = fn => fn;
               export default globalThis.__FAKE_REACT_229__;
             `,
             loader: 'js',

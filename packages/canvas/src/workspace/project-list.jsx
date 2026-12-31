@@ -15,15 +15,15 @@ import {
   LayoutContent as RawLayoutContent,
   LayoutHeader as RawLayoutHeader,
   LibraryEmptyState as RawLibraryEmptyState,
-  SearchPillInput as RawSearchPillInput,
+  SearchInput as RawSearchInput,
   Section as RawSection,
   SurfaceCard as RawSurfaceCard,
   Toolbar as RawToolbar,
   Tooltip as RawTooltip,
-} from '../ui/controls';
+} from '../ui/core-controls';
 import { Glyph as RawGlyph } from '../ui/icons';
 import { LayoutGroup, SHARED_LAYOUT_SPRING, motion, useReducedMotion } from '../ui/motion';
-import { StateView as RawStateView } from '../ui';
+import { StateView as RawStateView } from '../ui/state-view';
 import {
   PROJECT_KANBAN_COLUMNS,
   PROJECT_SORT_OPTIONS,
@@ -41,7 +41,7 @@ const AstryxHeading = /** @type {import('react').ComponentType<any>} */ (RawAstr
 const AstryxHStack = /** @type {import('react').ComponentType<any>} */ (RawAstryxHStack);
 const AstryxText = /** @type {import('react').ComponentType<any>} */ (RawAstryxText);
 const AstryxVStack = /** @type {import('react').ComponentType<any>} */ (RawAstryxVStack);
-const SearchPillInput = /** @type {import('react').ComponentType<any>} */ (RawSearchPillInput);
+const SearchInput = /** @type {import('react').ComponentType<any>} */ (RawSearchInput);
 const Badge = /** @type {import('react').ComponentType<any>} */ (RawBadge);
 const Button = /** @type {import('react').ComponentType<any>} */ (RawButton);
 const DropdownMenu = /** @type {import('react').ComponentType<any>} */ (RawDropdownMenu);
@@ -86,14 +86,14 @@ export function ProjectBoardToolbar({ totalCount, filters, onUpdateFilters, inDr
       }
       endContent={
         <AstryxHStack gap={2} wrap="wrap" vAlign="center">
-          <SearchPillInput
+          <SearchInput
+            shape="pill"
             label="搜索项目"
             isLabelHidden
             width={192}
             value={filters.query}
             onChange={(/** @type {string} */ query) => onUpdateFilters({ query })}
             placeholder="搜索项目"
-            startIcon={<Glyph name="Search" size={14} />}
             hasClear
           />
           <DropdownMenu

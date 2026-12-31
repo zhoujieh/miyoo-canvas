@@ -310,6 +310,7 @@ test('requirement-board empty: 点击快捷芯片真实调用 onSubmitPrompt、�
           return slots[i].value;
         },
         useEffect() {},
+        useSyncExternalStore(_sub, getSnap) { return getSnap(); },
         createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
         Fragment: Symbol.for('react.fragment'),
       },
@@ -363,8 +364,9 @@ test('requirement-board empty: 点击快捷芯片真实调用 onSubmitPrompt、�
             export const useMemo = (...a) => g().useMemo(...a);
             export const useCallback = (...a) => g().useCallback(...a);
             export const useEffect = (...a) => g().useEffect(...a);
+            export const useSyncExternalStore = (...a) => g().useSyncExternalStore(...a);
             export const createElement = (...a) => g().createElement(...a);
-            export default { useState, useRef, useMemo, useCallback, useEffect, createElement };
+            export default { useState, useRef, useMemo, useCallback, useEffect, useSyncExternalStore, createElement };
           `,
           loader: 'js',
         }));
@@ -382,7 +384,7 @@ test('requirement-board empty: 点击快捷芯片真实调用 onSubmitPrompt、�
           contents: 'export function CompanionCapsule(props) { return { type: "CompanionCapsule", props }; }',
           loader: 'js',
         }));
-        plugin.onResolve({ filter: /ui\/controls$/ }, () => ({ path: 'mock-controls', namespace: 'mock-controls' }));
+        plugin.onResolve({ filter: /ui\/(?:controls|workspace-controls|core-controls)$/ }, () => ({ path: 'mock-controls', namespace: 'mock-controls' }));
         plugin.onLoad({ filter: /.*/, namespace: 'mock-controls' }, () => ({
           contents: 'export function Button(props) { return { type: "Button", props }; } export function IconButton(props) { return { type: "IconButton", props }; } export function Card(props) { return { type: "Card", props }; } export function HStack(props) { return { type: "HStack", props }; } export function Text(props) { return { type: "Text", props }; }',
           loader: 'js',
@@ -617,7 +619,7 @@ test('requirement-board pane: AI 工作四周光效点亮、返回熄灭与 SSE 
           `,
           loader: 'js',
         }));
-        plugin.onResolve({ filter: /ui\/controls$/ }, () => ({ path: 'mock-controls', namespace: 'mock-controls' }));
+        plugin.onResolve({ filter: /ui\/(?:controls|workspace-controls|core-controls)$/ }, () => ({ path: 'mock-controls', namespace: 'mock-controls' }));
         plugin.onLoad({ filter: /.*/, namespace: 'mock-controls' }, () => ({
           contents: `
             export function Badge(props) { return { type: 'Badge', props }; }

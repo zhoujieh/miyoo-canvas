@@ -4,12 +4,20 @@ export {
   effectiveEnum,
   findRepoCredentials,
   hasRepoCredentialValue,
+  hasUnsupportedMajor,
   isBasicAuthBase64,
   isRepoCredentialKey,
+  migrateDocumentToVersion,
+  partitionScopedDiagnostics,
   SCHEMA_VERSION,
   validate,
   validateDocument,
+  validateDocumentEnvelope,
 } from './validate.mjs';
+export {
+  mergeBoardContextPatch,
+  normalizeBoardSourceWithServices,
+} from './canvas-mutations.mjs';
 export { mergePatchLayout, patch, read, StoreError, withFileLock, write } from './store.mjs';
 export {
   backupBeforeSchemaUpgrade,
@@ -100,6 +108,7 @@ export {
 export {
   INTERNAL_MIYOO_COOKIE_RE,
   SENSITIVE_LOGIN_VALUE_PATTERNS,
+  SERVICE_ENV_VALUES,
   findSensitiveLoginValueLabel,
   hasCookieNamed,
   hasNavigatedAwayFromLogin,
@@ -108,6 +117,8 @@ export {
   isLoginEligibleService,
   isSensitiveLoginParamKey,
   isValidLoggedInCookieName,
+  isValidServiceEntryPath,
+  isValidServiceEnv,
   isValidServiceLoginPath,
   isVisitorAuthCapableService,
   resolveServiceLoginUrl,
@@ -143,13 +154,18 @@ export {
   DEFAULT_MINIAPP_CAPSULE,
   DEFAULT_MINIAPP_DESIGN_WIDTH,
   NATIVE_PLATFORMS,
+  RUNNER_VIRTUAL_BOARD_ID,
   SOURCE_KINDS,
   SURFACE_KINDS,
   SURFACE_UNITS,
   convertSurfaceUnit,
+  isRunnerVirtualBoardId,
+  listProjectNativeApps,
   normalizeBoardSurface,
   normalizeNativePlatform,
   normalizeSurfaceKind,
+  resolveProjectNativeApp,
+  runnerVirtualBoardId,
   surfaceUnitForBoard,
   toCanonicalSceneGraph,
 } from './surface-model.mjs';

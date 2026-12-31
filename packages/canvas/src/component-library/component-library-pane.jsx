@@ -5,7 +5,8 @@ import { PaneCompanionDock as RawPaneCompanionDock } from '../agents/pane-compan
 import { Badge as RawBadge } from '../ui/controls';
 import { Glyph as RawGlyph } from '../ui/icons';
 import { ComponentLibraryCatalog } from './component-library-catalog';
-import { ComponentLibraryDetail } from './component-library-detail';
+import { resolveComponentPreviewState } from './component-demo-frame';
+import { ComponentLibraryDetail, hasComponentGuidelines } from './component-library-detail';
 import { ComponentLibraryEmpty } from './component-library-empty';
 import {
   COMPONENT_LIBRARY_THREAD_KEY,
@@ -67,6 +68,7 @@ function renderComponentChips(replyText, lookup, onSelect) {
  * @param {any} props
  */
 export function ComponentLibraryPane({
+  paneActive = true,
   library = null, allowedFrameOrigins = [], recommendation = null,
   loading = false, error = '', docState = null, isPublicReview = false, canCollaborateAgent = false,
   agents = [], targetAgent = null, launchState = null, sceneId = null, sceneTitle = '',
@@ -76,21 +78,30 @@ export function ComponentLibraryPane({
 }) {
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [activeComponentId, setActiveComponentId] = useState(/** @type {string | null} */ (null));
+  const [detailMode, setDetailMode] = useState(/** @type {'preview' | 'doc'} */ ('preview'));
   const [quickPrompt, setQuickPrompt] = useState(/** @type {{ text: string, nonce: number } | null} */ (null));
 
   useEffect(() => { onEnsureLoaded?.(); }, [onEnsureLoaded]);
+  useEffect(() => { setDetailMode('preview'); }, [activeComponentId]);
 
   const components = useMemo(() => (Array.isArray(library?.components) ? library.components : []), [library?.components]);
   const categories = useMemo(() => (Array.isArray(library?.categories) ? library.categories : []), [library?.categories]);
   const source = useMemo(() => library?.source ?? {}, [library?.source]);
   const activeComponent = useMemo(() => (activeComponentId ? (components.find((/** @type {any} */ c) => c?.id === activeComponentId) ?? null) : null), [activeComponentId, components]);
   const componentLookup = useMemo(() => buildComponentLookupMap(components), [components]);
+  const activePreviewState = useMemo(
+    () => (activeComponent ? resolveComponentPreviewState(activeComponent, { allowedFrameOrigins }) : null),
+    [activeComponent, allowedFrameOrigins],
+  );
+  const hasActivePreview = Boolean(activePreviewState?.hasContent);
 
-  useEffect(() => { if (activeComponent) void onLoadComponentDoc?.(activeComponent); }, [activeComponent, onLoadComponentDoc]);
+  useEffect(() => { if (activeComponent && !hasActivePreview) void onLoadComponentDoc?.(activeComponent); }, [activeComponent, hasActivePreview, onLoadComponentDoc]);
 
   const hasContent = hasComponentLibraryContent(library);
   const view = !hasContent ? 'empty' : (activeComponent ? 'detail' : 'catalog');
   const hasDock = !isPublicReview && canCollaborateAgent;
+  const hasActiveGuidelines = hasComponentGuidelines(activeComponent);
+  const usePreviewViewport = view === 'detail' && hasActivePreview && detailMode === 'preview' && !hasActiveGuidelines;
   const enqueueQuickPrompt = useCallback((/** @type {string} */ text) => { setQuickPrompt(prev => ({ text, nonce: (prev?.nonce ?? 0) + 1 })); }, []);
   const handleCopyText = useCallback(async (/** @type {string} */ text, label = '已复制') => {
     onNotify?.((await copyToClipboard(text)) ? label : '复制失败，请手动选中复制');
@@ -112,9 +123,15 @@ export function ComponentLibraryPane({
           : view === 'empty'
             ? <ComponentLibraryEmpty isPublicReview={isPublicReview} canCollaborateAgent={canCollaborateAgent} hasDock={hasDock} onQuickPrompt={hasDock ? enqueueQuickPrompt : null} />
             : (
-              <div className={['comp-lib-scroll', !hasDock && 'comp-lib-scroll--no-dock'].filter(Boolean).join(' ')}>
+              <div
+                className={
+                  usePreviewViewport
+                    ? ['comp-lib-detail-viewport', !hasDock && 'comp-lib-detail-viewport--no-dock'].filter(Boolean).join(' ')
+                    : ['comp-lib-scroll', !hasDock && 'comp-lib-scroll--no-dock'].filter(Boolean).join(' ')
+                }
+              >
                 {view === 'detail' && activeComponent
-                  ? <ComponentLibraryDetail component={activeComponent} categories={categories} isPublicReview={isPublicReview} allowedFrameOrigins={allowedFrameOrigins} docState={docState} onBack={() => setActiveComponentId(null)} onCopyComponent={handleCopyComponent} onCopyText={handleCopyText} onOpenReference={onOpenReference} />
+                  ? <ComponentLibraryDetail key={activeComponent.id} paneActive={paneActive} component={activeComponent} source={source} categories={categories} isPublicReview={isPublicReview} allowedFrameOrigins={allowedFrameOrigins} docState={docState} onBack={() => setActiveComponentId(null)} onCopyComponent={handleCopyComponent} onCopyText={handleCopyText} onOpenReference={onOpenReference} onRequestDoc={onLoadComponentDoc} onDetailModeChange={setDetailMode} />
                   : <ComponentLibraryCatalog library={library} selectedCategory={selectedCategory} recommendation={recommendation} onSelectCategory={setSelectedCategory} onSelectComponent={(/** @type {any} */ comp) => setActiveComponentId(comp?.id ?? null)} onCopyComponent={handleCopyComponent} onClearRecommendation={onClearRecommendation} />}
               </div>
             )}

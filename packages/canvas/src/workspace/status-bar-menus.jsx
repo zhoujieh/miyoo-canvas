@@ -7,8 +7,9 @@ import {
   Popover as RawPopover,
   Switch as RawSwitch,
   VStack,
-} from '../ui/controls';
-import { ListRow as RawListRow } from '../ui';
+} from '../ui/workspace-controls';
+import { ListRow as RawListRow } from '../ui/workspace-ui';
+import { SlidingHighlightList } from '../ui/sliding-highlight';
 import { Glyph as RawGlyph, PlatformGlyph as RawPlatformGlyph } from '../ui/icons';
 
 const Divider = /** @type {import('react').ComponentType<any>} */ (RawDivider);
@@ -93,7 +94,7 @@ function SimulatorPopoverContent({ item, busy, busyAction, actionError, onRefres
       {hasActions && (
         <>
           <Divider />
-          <VStack gap={0} className="workspace-status-menu-list">
+          <SlidingHighlightList className="workspace-status-menu-list" itemSelector=".ui-list-row">
             {showOpenWindow && (
               <ListRow
                 compact
@@ -127,7 +128,7 @@ function SimulatorPopoverContent({ item, busy, busyAction, actionError, onRefres
                 onClick={() => onAction?.(item.key, 'stop')}
               />
             )}
-          </VStack>
+          </SlidingHighlightList>
         </>
       )}
       {(noteLine || item.hasOnlyPhysicalAndroid || item.error || actionError) && (
@@ -281,7 +282,7 @@ export function VoiceStatusItem({
             </div>
           )}
           <Divider />
-          <VStack gap={0} className="workspace-status-menu-list">
+          <SlidingHighlightList className="workspace-status-menu-list" itemSelector=".ui-list-row">
             {canRetryPrepare && (
               <ListRow
                 compact
@@ -303,7 +304,7 @@ export function VoiceStatusItem({
                 onOpenVoiceSettings?.();
               }}
             />
-          </VStack>
+          </SlidingHighlightList>
         </VStack>
       )}
     >

@@ -532,3 +532,143 @@ test('[回归] FlowScene 在 overlays true→false→true 切换期间保留 DOM
     }
   }
 });
+
+test('[业务] FlowScene：画布失活或离屏卸载极光层 → 释放 WebGL2 着色器槽位', async () => {
+  const { window } = parseHTML('<!doctype html><html><head></head><body><div class="workspace"><div id="root"></div></div></body></html>');
+  Object.defineProperty(window, 'localStorage', {
+    configurable: true,
+    value: { getItem: () => 'true', setItem() {}, removeItem() {} },
+  });
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    value: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+  });
+  Object.defineProperty(window, 'location', {
+    configurable: true,
+    value: { origin: 'http://127.0.0.1:1234', pathname: '/', search: '', hash: '' },
+  });
+
+  const prevAct = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  const prevDescriptors = {};
+  const keys = ['window', 'document', 'localStorage', 'HTMLElement', 'SVGElement', 'Element', 'Node', 'Event', 'MouseEvent', 'ResizeObserver', 'DOMMatrixReadOnly', 'requestAnimationFrame', 'cancelAnimationFrame', 'getComputedStyle', 'MutationObserver', 'innerWidth', 'innerHeight'];
+  for (const key of keys) prevDescriptors[key] = Object.getOwnPropertyDescriptor(globalThis, key);
+
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  for (const [key, val] of [
+    ['window', window],
+    ['document', window.document],
+    ['localStorage', window.localStorage],
+    ['HTMLElement', window.HTMLElement],
+    ['SVGElement', window.SVGElement],
+    ['Element', window.Element],
+    ['Node', window.Node],
+    ['Event', window.Event],
+    ['MouseEvent', window.MouseEvent],
+    ['getComputedStyle', () => ({ getPropertyValue: () => '' })],
+    ['requestAnimationFrame', cb => setTimeout(cb, 0)],
+    ['cancelAnimationFrame', id => clearTimeout(id)],
+    ['DOMMatrixReadOnly', class DOMMatrixReadOnly { constructor() { this.m22 = 1; } }],
+    ['MutationObserver', class MutationObserver { observe() {} disconnect() {} takeRecords() { return []; } }],
+    ['ResizeObserver', class ResizeObserver { observe() {} unobserve() {} disconnect() {} }],
+    ['innerWidth', 1440],
+    ['innerHeight', 900],
+  ]) {
+    Object.defineProperty(globalThis, key, { configurable: true, value: val });
+  }
+
+  try {
+    const mod = await loadFlowScene('active-offscreen-glow');
+    const onScreenBoard = {
+      id: 'b-on',
+      title: '视口内画板',
+      x: 40,
+      y: 40,
+      w: 390,
+      h: 844,
+      device: { radius: 24, kind: 'phone' },
+      source: { kind: 'placeholder' },
+      'x-agent-status': 'building',
+    };
+    const offScreenBoard = {
+      id: 'b-off',
+      title: '视口外保活画板',
+      x: 4200,
+      y: 4200,
+      w: 390,
+      h: 844,
+      device: { radius: 24, kind: 'phone' },
+      source: { kind: 'placeholder' },
+      'x-agent-status': 'building',
+    };
+    const scene = { id: 's-glow', boards: [onScreenBoard, offScreenBoard], edges: [], captions: [], elements: [] };
+    const adapter = {
+      initialViewport: { x: 0, y: 0, zoom: 1 },
+      init() {},
+      bindViewportStore(store) {
+        store?.setState?.({ width: 1440, height: 900, transform: [0, 0, 1] });
+      },
+    };
+    const baseProps = {
+      adapter,
+      scene,
+      selected: null,
+      inspectedBoardId: null,
+      onSelect() {},
+      onInspectBoard() {},
+      onFitSection() {},
+      onFollow() {},
+      overlays: true,
+      onAnnotate: null,
+      onUnbridgedEditAttempt() {},
+      mode: 'preview',
+      inspecting: false,
+      sources: new Map([
+        ['b-on', { url: 'http://127.0.0.1:4100/on', offline: true }],
+        ['b-off', { url: 'http://127.0.0.1:4100/off', offline: true }],
+      ]),
+      live: new Map([['b-on', 'live'], ['b-off', 'warm']]),
+      bridges: { get: () => null, getStack: () => null, clearStack() {}, markStackUnloaded() {}, mount: () => () => {}, entries: () => [], subscribe: () => () => {}, version: () => 0 },
+      agents: [
+        { agentId: 'a1', boardId: 'b-on', name: 'Bot', action: 'editing' },
+        { agentId: 'a2', boardId: 'b-off', name: 'Bot2', action: 'editing' },
+      ],
+      changeBatches: [],
+      activeGlowBoardIds: new Set(['b-on', 'b-off']),
+      previews: [],
+      identities: [],
+      mocks: [],
+      moving: null,
+      movingSectionId: null,
+      canMoveBoards: false,
+      flowLinks: { followingLink: null, emphasis: { active: false } },
+    };
+
+    const rootEl = window.document.getElementById('root');
+    const root = createRoot(rootEl);
+    await act(async () => {
+      root.render(React.createElement(mod.FlowScene, { ...baseProps, active: true }));
+    });
+    const onEl = rootEl.querySelector('[data-board="b-on"]');
+    const offEl = rootEl.querySelector('[data-board="b-off"]');
+    assert.ok(onEl && offEl, '视口内与 warm 保活离屏画板节点均已挂载');
+    assert.ok(onEl.querySelector('.agent-board-aurora'), 'active=true 且视口内画板挂载极光层');
+    assert.equal(offEl.querySelector('.agent-board-aurora'), null, '离屏保活画板立即卸载极光层释放 WebGL2 槽位');
+
+    await act(async () => {
+      root.render(React.createElement(mod.FlowScene, { ...baseProps, active: false }));
+    });
+    assert.equal(rootEl.querySelectorAll('.agent-board-aurora').length, 0, '画布失活休眠时全部画板立即卸载极光层');
+
+    await act(async () => {
+      root.render(React.createElement(mod.FlowScene, { ...baseProps, active: true }));
+    });
+    assert.equal(rootEl.querySelectorAll('.agent-board-aurora').length, 1, '画布恢复活跃后仅视口内画板恢复极光层');
+    await act(async () => { root.unmount(); });
+  } finally {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = prevAct;
+    for (const key of keys) {
+      if (prevDescriptors[key]) Object.defineProperty(globalThis, key, prevDescriptors[key]);
+      else delete globalThis[key];
+    }
+  }
+});

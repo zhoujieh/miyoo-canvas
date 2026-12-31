@@ -696,3 +696,77 @@ test('[Server] prewarm 并行预热 idb_companion、复用运行态且不触发�
     mgr.dispose();
   }
 });
+
+test('[隔离] native-live-session：detach 立即停流保会话缓存 → 空闲到期统一休眠清理并重置伴生连接', async () => {
+  const readyJpeg = Buffer.alloc(36 * 1024, 0x22);
+  let streamClosed = 0;
+  let resetTargets = [];
+  let simctlShutdowns = 0;
+
+  const companionPool = {
+    isAvailable: () => true,
+    warmup: async () => true,
+    screenshot: async () => ({ buffer: readyJpeg, mime: 'image/jpeg' }),
+    openMjpegStream: async () => ({ close: () => { streamClosed += 1; } }),
+    resetTarget: async id => { resetTargets.push(id); },
+    dispose: () => {},
+  };
+
+  const fakeExec = async (cmd, args) => {
+    if (cmd === 'xcrun' && args.includes('available')) {
+      return {
+        stdout: JSON.stringify({
+          devices: { 'iOS 18': [{ udid: 'IOS-HIB-1', name: 'iPhone 18 Pro', state: 'Booted', isAvailable: true }] },
+        }),
+      };
+    }
+    if (cmd === 'xcrun' && args.includes('booted')) {
+      return {
+        stdout: JSON.stringify({
+          devices: { 'iOS 18': [{ udid: 'IOS-HIB-1', name: 'iPhone 18 Pro', state: 'Booted' }] },
+        }),
+      };
+    }
+    if (cmd === 'xcrun' && args[1] === 'shutdown') {
+      simctlShutdowns += 1;
+      return { stdout: '' };
+    }
+    return { stdout: '' };
+  };
+
+  const mgr = createNativeLiveSessionManager({
+    execFileImpl: fakeExec,
+    companionPool,
+    idleHibernateMs: 50,
+    checkIntervalMs: 15,
+    waitReadyTimeoutMs: 100,
+    waitReadyPollMs: 10,
+  });
+  try {
+    const board = { id: 'ios-hib', w: 402, h: 874, source: { kind: 'native-app', platform: 'ios', bundleId: 'com.demo.app' } };
+    await mgr.attach({ board });
+    const unsub = mgr.subscribeFrames({ boardId: 'ios-hib', onFrame: () => {} });
+    await new Promise(resolve => setTimeout(resolve, 25));
+    assert.equal(mgr.hasCachedSession('ios'), true);
+
+    // 活跃观察期间即使超过 idleHibernateMs 也绝不误休眠
+    await new Promise(resolve => setTimeout(resolve, 65));
+    assert.equal(mgr.hasCachedSession('ios'), true);
+    assert.equal(resetTargets.length, 0);
+
+    // detach 立即关闭 MJPEG 流、保留 sessionsByPlatform 记录供热重连，随后空闲到期触发休眠清理
+    const det = mgr.detach({ boardId: 'ios-hib' });
+    assert.equal(det.detached, true);
+    assert.equal(streamClosed, 1);
+    assert.equal(mgr.hasCachedSession('ios'), true);
+    assert.equal(mgr.getActiveSessions().length, 0);
+    unsub();
+
+    await new Promise(resolve => setTimeout(resolve, 90));
+    assert.equal(mgr.hasCachedSession('ios'), false);
+    assert.deepEqual(resetTargets, ['IOS-HIB-1']);
+    assert.ok(simctlShutdowns >= 1);
+  } finally {
+    mgr.dispose();
+  }
+});

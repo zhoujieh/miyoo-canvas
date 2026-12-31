@@ -4,7 +4,10 @@ import { runInNewContext } from 'node:vm';
 import test from 'node:test';
 import { startFrameLoader } from '../src/frame-loader.mjs';
 import { CANVAS_HOSTNAME } from '../src/control.mjs';
-import { appOrigin, bridge, linkBridge, source, stackBridge, style } from './helpers/bridge-harness.mjs';
+import { createBridgeKernel } from '../src/bridge/index.js';
+import { classifyStackNavigation, resolveExpandableTarget } from '../src/bridge/navigation-policy.js';
+import { chooseTone, colorsClose, formatRgb, sampleGradient, srgbLuminance } from '../src/bridge/status-color-math.js';
+import { appOrigin, bridge, linkBridge, stackBridge, style } from './helpers/bridge-harness.mjs';
 
 test('[鉴权] 页面桥只在帧鉴权后允许合法变量，保留引用、解析值和原内联优先级', async () => {
   const { apply, bind, inline } = bridge();
@@ -221,10 +224,10 @@ test('[鉴权] syncLinkAnchors 支持同源嵌套子帧并在跨源子帧安全�
 
 
 test('[业务] 页面桥私有参数过滤、大小写与分词边界及同文档判定', () => {
-  const b = stackBridge({ route: '/list?page=1' });
   const origin = appOrigin;
   const currentHref = origin + '/list?page=1';
-  const classify = (href, target = '', opts = {}) => b.classify(href, target, { currentHref, origin, themeParam: 'theme', ...opts });
+  const classify = (href, target = '', opts = {}) =>
+    classifyStackNavigation(href, target, { currentHref, origin, themeParam: 'theme', ...opts });
 
   // 正常同源整页导航与 target="_blank" 允许压栈
   assert.deepEqual(classify('/detail?id=9'), { intercept: true, url: origin + '/detail?id=9' });
@@ -352,4 +355,199 @@ test('[业务] 精简 DOM 下页面桥仍能回读 SVG 填色、编辑并还原'
       assert.equal(inline.getPropertyValue('fill'), fill ?? '');
     }
   }
+});
+
+test('[业务] status-color-math 与 navigation-policy：纯算法模块独立验证亮度滞回、渐变采样与祖先可展开解析', () => {
+  assert.ok(srgbLuminance(255, 255, 255) > 0.99);
+  assert.equal(srgbLuminance(0, 0, 0), 0);
+  assert.equal(chooseTone({ luminance: 0.05 }, null), 'light');
+  assert.equal(chooseTone({ luminance: 0.8 }, null), 'dark');
+  // 滞回区间 0.18~0.24 保持原 tone 防闪烁
+  assert.equal(chooseTone({ luminance: 0.21 }, 'dark'), 'dark');
+  assert.equal(chooseTone({ luminance: 0.21 }, 'light'), 'light');
+  assert.equal(chooseTone({ luminance: 0.9, explicit: 'light' }, 'dark'), 'light');
+  assert.equal(chooseTone({ luminance: 0.9, taintedHero: true }, 'dark'), 'light');
+  assert.equal(formatRgb([12.4, 260, -3]), 'rgb(12, 255, 0)');
+  assert.equal(colorsClose([100, 100, 100], [120, 110, 90], 32), true);
+  assert.equal(colorsClose([100, 100, 100], [150, 100, 100], 32), false);
+
+  const parseColor = raw => {
+    if (raw === '#000') return [0, 0, 0, 1];
+    if (raw === '#fff') return [255, 255, 255, 1];
+    return null;
+  };
+  const mid = sampleGradient('linear-gradient(to bottom, #000 0%, #fff 100%)', { left: 0, top: 0, width: 100, height: 100 }, { x: 50, y: 50 }, { parseColor });
+  assert.ok(mid && Math.round(mid[0]) === 128 && mid[3] === 1);
+
+  const btn = {
+    nodeType: 1,
+    localName: 'button',
+    isConnected: true,
+    parentElement: null,
+    hasAttribute: () => false,
+    getAttribute: () => null,
+    closest: () => null,
+  };
+  const span = {
+    nodeType: 1,
+    localName: 'span',
+    isConnected: true,
+    parentElement: btn,
+    hasAttribute: () => false,
+    getAttribute: () => null,
+    closest: () => null,
+  };
+  const hit = resolveExpandableTarget(span, { selectorOf: el => (el === btn ? '#act-btn' : '') });
+  assert.equal(hit?.node, btn);
+  assert.equal(hit?.selector, '#act-btn');
+});
+
+async function withLazyKernelHarness(fn) {
+  const saved = {
+    window: globalThis.window, document: globalThis.document, location: globalThis.location,
+    history: globalThis.history, raf: globalThis.requestAnimationFrame, cancelRaf: globalThis.cancelAnimationFrame,
+    getComputedStyle: globalThis.getComputedStyle, CSS: globalThis.CSS, innerW: globalThis.innerWidth, innerH: globalThis.innerHeight,
+    setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout, fetch: globalThis.fetch,
+  };
+  globalThis.fetch = undefined;
+  const pendingTimers = new Set();
+  globalThis.setTimeout = (cb, ms, ...args) => {
+    const id = saved.setTimeout(() => { pendingTimers.delete(id); cb(...args); }, ms);
+    pendingTimers.add(id);
+    return id;
+  };
+  globalThis.clearTimeout = id => {
+    pendingTimers.delete(id);
+    saved.clearTimeout(id);
+  };
+  const replies = [];
+  const winListeners = new Map();
+  const parentWin = { postMessage: msg => replies.push(msg) };
+  const targetStyle = style({ color: 'rgb(10, 10, 10)' });
+  const targetEl = {
+    nodeType: 1, localName: 'div', tagName: 'DIV', id: 'box', classList: [], children: [],
+    parentElement: null, isConnected: true, style: targetStyle, offsetWidth: 100, offsetHeight: 40,
+    hasAttribute: () => false, getAttribute: () => null, setAttribute() {}, removeAttribute() {},
+    closest: () => null, matches: () => false, scrollIntoView() {},
+    getClientRects: () => [{ x: 10, y: 10, width: 100, height: 40 }],
+    getBoundingClientRect: () => ({ x: 10, y: 10, left: 10, top: 10, right: 110, bottom: 50, width: 100, height: 40 }),
+  };
+  const makeHostNode = () => ({
+    style: {}, dataset: {}, children: [],
+    setAttribute() {}, removeAttribute() {}, toggleAttribute() {},
+    hasAttribute: () => false, getAttribute: () => null,
+    append() {}, appendChild() {}, replaceChildren() {}, querySelectorAll: () => [],
+    attachShadow: () => ({ append() {}, appendChild() {}, querySelectorAll: () => [] }),
+  });
+
+  globalThis.innerWidth = 390;
+  globalThis.innerHeight = 844;
+  globalThis.requestAnimationFrame = cb => { cb(); return 1; };
+  globalThis.cancelAnimationFrame = () => {};
+  globalThis.CSS = { supports: () => true, escape: s => String(s) };
+  globalThis.getComputedStyle = () => ({
+    visibility: 'visible', display: 'block', opacity: '1', transform: 'none', position: 'static',
+    float: 'none', flexGrow: '0', alignSelf: 'auto', boxSizing: 'border-box', width: '100px', height: '40px',
+    paddingTop: '0px', paddingRight: '0px', paddingBottom: '0px', paddingLeft: '0px',
+    borderTopWidth: '0px', borderRightWidth: '0px', borderBottomWidth: '0px', borderLeftWidth: '0px',
+    borderTopLeftRadius: '4px', borderTopRightRadius: '4px', borderBottomRightRadius: '4px', borderBottomLeftRadius: '4px',
+    backgroundColor: 'rgb(255, 255, 255)', backgroundImage: 'none',
+    getPropertyValue: name => targetStyle.getPropertyValue(name) || '',
+  });
+  globalThis.location = { href: 'http://app.local/home', origin: 'http://app.local', pathname: '/home', search: '', hash: '', reload() {} };
+  globalThis.history = { state: null, back() {}, forward() {}, go() {}, pushState() {}, replaceState() {} };
+  globalThis.window = {
+    parent: parentWin, top: parentWin, origin: 'http://app.local', innerWidth: 390, innerHeight: 844, scrollX: 0, scrollY: 0,
+    addEventListener: (type, cb) => { if (!winListeners.has(type)) winListeners.set(type, []); winListeners.get(type).push(cb); },
+    removeEventListener() {},
+  };
+  globalThis.document = {
+    title: 'Lazy Check', readyState: 'complete', hidden: false,
+    documentElement: Object.assign(makeHostNode(), { scrollWidth: 390, scrollHeight: 844, clientWidth: 390, clientHeight: 844 }),
+    body: makeHostNode(), head: makeHostNode(), styleSheets: [],
+    querySelector: sel => (sel === '#box' ? targetEl : null), querySelectorAll: () => [],
+    elementsFromPoint: () => [targetEl], elementFromPoint: () => targetEl,
+    createElement: () => makeHostNode(), createElementNS: () => makeHostNode(), createDocumentFragment: () => makeHostNode(),
+    addEventListener() {}, removeEventListener() {},
+  };
+
+  const env = {
+    script: { dataset: {} }, bridgeURL: null, parentBridgeOrigin: () => null, channel: 'miyoo-bridge/1',
+    miyooOverlaySelector: '[data-miyoo-overlay],[data-miyoo-vscroll]', sandboxed: false, loadFailed: false, loadError: null,
+    boardId: 'b-lazy', serviceId: '', identityId: '', mockId: '', entryRoute: '/home', stackDepth: 0,
+    rewriteEnabled: false, accentBlue: '#009bff',
+    appendRawParam: (s, k, v) => (s ? `${s}&${k}=${v}` : `?${k}=${v}`),
+    paramName: p => p.split('=', 1)[0],
+    later: () => 0, unlater: () => {}, cleanURL: () => '/home', wait: async () => {}, block: ev => ev.preventDefault?.(),
+  };
+  const makeState = () => ({
+    canvasOrigin: 'http://canvas.local', currentSafeArea: { top: 0, right: 0, bottom: 0, left: 0 },
+    safeAreaMode: 'inset', safeAreaAdaptCss: '', isPc: false, boardTheme: 'light', containerBound: false,
+    hasReceivedSafeAreaUpdate: false, binding: undefined, publishedState: undefined, lastRoute: undefined,
+    canvas: false, canvasInteractive: false, canvasTool: 'preview', canvasZoomShortcuts: false,
+    editTarget: undefined, editHit: undefined, canvasHover: undefined, restoring: 0, locatingElement: false,
+    mode: false, disclosureAction: 0, hostSpace: false, space: false, modifierPick: false, modifierPickPress: false,
+    lastPointerClient: null, pendingEditTarget: null, pendingEnterEdit: false,
+    canvasMetrics: { x: 0, y: 0, sx: 1, sy: 1, dpr: 1 }, suppressTouchClick: false, host: undefined,
+    measurement: undefined, activeNested: undefined, pointerOwner: null, notes: [], trail: [], pendingClick: null,
+    stackEnabled: false, stackDeclared: false, hasStackParent: false, probingNavigation: false, navProbe: null,
+    lastRestoredStackPushUrl: null, themeParam: '',
+  });
+  let reqSeq = 0;
+  const sendHost = async data => {
+    for (const cb of winListeners.get('message') ?? []) {
+      await cb({ source: parentWin, origin: 'http://canvas.local', data: { channel: 'miyoo-bridge/1', frameId: 'f-lazy', token: 'tok-lazy', ...data } });
+    }
+  };
+  const rpc = async (cmd, payload = {}) => {
+    const id = `r-${++reqSeq}`;
+    await sendHost({ type: 'request', id, cmd, payload });
+    return replies.find(r => r.type === 'response' && r.id === id);
+  };
+
+  try {
+    await fn({ env, makeState, targetStyle, sendHost, rpc });
+  } finally {
+    for (const id of pendingTimers) saved.clearTimeout(id);
+    pendingTimers.clear();
+    globalThis.setTimeout = saved.setTimeout; globalThis.clearTimeout = saved.clearTimeout; globalThis.fetch = saved.fetch;
+    globalThis.window = saved.window; globalThis.document = saved.document; globalThis.location = saved.location;
+    globalThis.history = saved.history; globalThis.requestAnimationFrame = saved.raf; globalThis.cancelAnimationFrame = saved.cancelRaf;
+    globalThis.getComputedStyle = saved.getComputedStyle; globalThis.CSS = saved.CSS;
+    globalThis.innerWidth = saved.innerW; globalThis.innerHeight = saved.innerH;
+  }
+}
+
+test('[业务] bridge/index：预览态与评论态首帧零实例化 styles/measure，收到编辑或测量指令时按需惰性初始化', async () => {
+  await withLazyKernelHarness(async ({ env, makeState, targetStyle, sendHost, rpc }) => {
+    const kernel = createBridgeKernel(env, makeState());
+    assert.equal(kernel.peekStyles(), null);
+    assert.equal(kernel.peekMeasure(), null);
+
+    await sendHost({ type: 'init' });
+    await sendHost({ type: 'safeAreaUpdate', safeArea: { top: 47, right: 0, bottom: 34, left: 0 }, isPc: false });
+    await rpc('canvas-metrics', { active: true, metrics: { x: 0, y: 0, sx: 1, sy: 1, dpr: 1 } });
+    await rpc('setCanvasTool', { tool: 'comment' });
+    await rpc('setCanvasTool', { tool: 'preview' });
+    kernel.messaging.updatePage();
+    assert.equal(kernel.peekStyles(), null, '预览与评论态不得提前实例化 styles');
+    assert.equal(kernel.peekMeasure(), null, '预览与评论态不得提前实例化 measure');
+
+    const mRes = await rpc('measureElement', { selector: '#box' });
+    assert.equal(mRes?.ok, true);
+    assert.notEqual(kernel.peekMeasure(), null);
+    assert.equal(kernel.peekStyles(), null);
+
+    const sRes = await rpc('applyStyles', { selector: '#box', patch: { color: 'rgb(20, 30, 40)' } });
+    assert.equal(sRes?.ok, true);
+    assert.notEqual(kernel.peekStyles(), null);
+    assert.equal(targetStyle.getPropertyValue('color'), 'rgb(20, 30, 40)');
+
+    const kernel2 = createBridgeKernel(env, makeState());
+    assert.equal(kernel2.peekStyles(), null);
+    assert.equal(kernel2.peekMeasure(), null);
+    kernel2.selection.changeCanvasTool('edit');
+    assert.notEqual(kernel2.peekStyles(), null);
+    assert.notEqual(kernel2.peekMeasure(), null);
+  });
 });

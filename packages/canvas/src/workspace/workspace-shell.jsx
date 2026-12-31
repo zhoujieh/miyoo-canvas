@@ -1,26 +1,22 @@
 // @ts-check
 import React, { Suspense, lazy, useCallback, useState } from 'react';
-import { Drawer as RawDrawer, IconButton as RawIconButton, Text as RawText, Tooltip as RawTooltip } from '../ui/controls';
+import { IconButton as RawIconButton, Tooltip as RawTooltip } from '../ui/workspace-controls';
 import { Glyph as RawGlyph } from '../ui/icons';
-import { LiquidGlassDefs, PanelClose, PanelHeader as RawPanelHeader, PanelShell as RawPanelShell, ToolButton as RawToolButton } from '../ui';
-import { projectSlugFromLocation } from '../canvas/project-path.mjs';
+import { LiquidGlassDefs, ToolButton as RawToolButton } from '../ui/workspace-ui';
+import { PopoverListHighlightObserver } from '../ui/popover-list-highlight.mjs';
 import { WorkspaceLeftNav } from './workspace-left-nav';
 import { WorkspaceRightPane } from './workspace-right-pane';
 import { StatusBar } from './status-bar';
-import { WorkspaceChangeSheetLayer } from './workspace-change-sheet';
 import { LEFT_DEFAULT_WIDTH, LEFT_RAIL_WIDTH } from './workspace-layout-model.mjs';
 import { createRightPaneRegistry } from './workspace-registry.mjs';
 import { workspaceRightPanes } from './workspace-slots';
 
-const ProjectKanbanBoard = lazy(() => import('./project-list').then(m => ({ default: m.ProjectKanbanBoard })));
-
-const Drawer = /** @type {import('react').ComponentType<any>} */ (RawDrawer);
+const WorkspaceShellDrawers = /** @type {import('react').ComponentType<any>} */ (
+  lazy(() => import('./workspace-shell-drawers').then(m => ({ default: m.WorkspaceShellDrawers })))
+);
 const IconButton = /** @type {import('react').ComponentType<any>} */ (RawIconButton);
-const Text = /** @type {import('react').ComponentType<any>} */ (RawText);
 const Tooltip = /** @type {import('react').ComponentType<any>} */ (RawTooltip);
 const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
-const PanelHeader = /** @type {import('react').ComponentType<any>} */ (RawPanelHeader);
-const PanelShell = /** @type {import('react').ComponentType<any>} */ (RawPanelShell);
 const ToolButton = /** @type {import('react').ComponentType<any>} */ (RawToolButton);
 
 /**
@@ -56,34 +52,6 @@ export function createBuiltinRightPaneRegistry(extraRegistry = workspaceRightPan
     if (!registry.get(ext.kind)) registry.register(ext);
   }
   return registry;
-}
-
-/** @param {any} props */
-function WorkspaceShellDrawers({ drawerLayout, navigation, setNavigation, scenesEmpty, scenePanelContent, hasInspector, inspectorOpen, setInspectorOpen, inspectorClose, inspector, canManageChanges, changeSheetOpen, changeSheetProps, isPublicReview, projectBoardOpen, handleProjectBoardOpenChange, boardState, closeProjectBoard }) {
-  return <>
-    {drawerLayout && (
-      <Drawer isOpen={navigation} onOpenChange={setNavigation} side="start" label="场景" padding={0} className="workspace-glass workspace-drawer">
-        <PanelShell className="workspace-scene-drawer-content" header={<PanelHeader title="场景" onClose={() => setNavigation(false)} />} data-design-empty-state={scenesEmpty || undefined}>
-          {scenePanelContent}
-        </PanelShell>
-      </Drawer>
-    )}
-    {drawerLayout && hasInspector && (
-      <Drawer isOpen={inspectorOpen} onOpenChange={setInspectorOpen} side="end" label="检查器" padding={0} className="workspace-glass workspace-drawer workspace-review-drawer">
-        <PanelClose.Provider value={inspectorClose}>{inspector}</PanelClose.Provider>
-      </Drawer>
-    )}
-    {drawerLayout && <WorkspaceChangeSheetLayer show={canManageChanges && changeSheetOpen} {...changeSheetProps} />}
-    {!isPublicReview && (
-      <Drawer isOpen={projectBoardOpen} onOpenChange={handleProjectBoardOpenChange} side="start" width="min(94vw, 1360px)" hasScrim padding={0} label="我的项目看板" className="project-board-drawer">
-        {boardState.mounted ? (
-          <Suspense fallback={<div className="project-board-empty-screen"><Text role="status">正在读取…</Text></div>}>
-            <ProjectKanbanBoard inDrawer currentSlug={projectSlugFromLocation()} onClose={closeProjectBoard} refreshKey={boardState.refreshKey} />
-          </Suspense>
-        ) : null}
-      </Drawer>
-    )}
-  </>;
 }
 
 /**
@@ -131,8 +99,7 @@ export function WorkspaceShell({
   canManageChanges,
   changeSheetOpen,
   changeSheetProps,
-  overlaysFooter,
-  children,
+  stageOverlay = null, hasStageOverlay = Boolean(stageOverlay), onCloseStageOverlay = null, overlaysFooter, children,
 }) {
   const [projectBoardOpen, setProjectBoardOpen] = useState(false);
   const [boardState, setBoardState] = useState({ mounted: false, refreshKey: 0 });
@@ -155,9 +122,7 @@ export function WorkspaceShell({
   const rightAllowedInViewport = !drawerLayout && (!layout.canvasFullscreen || Boolean(layout.canvasFullscreenRightPeek));
   const rightRestoreTooltip = `展开分屏${layout.activeRightTab?.title ? ` · ${layout.activeRightTab.title}` : ''}${layout.rightPane?.tabs?.length > 1 ? ` (${layout.rightPane.tabs.length})` : ''}`;
   return (
-    <div
-      className="workspace"
-      data-canvas-fullscreen={layout.canvasFullscreen ? 'true' : undefined}
+    <div className="workspace" data-canvas-fullscreen={layout.canvasFullscreen ? 'true' : undefined}
       data-right-open={rightAllowedInViewport && layout.rightOpen ? 'true' : undefined}
       data-right-collapsed={!drawerLayout && !layout.canvasFullscreen && rightCollapsed ? 'true' : undefined}
       data-right-fullscreen={rightAllowedInViewport && layout.rightOpen && layout.rightPane.fullscreen ? 'true' : undefined}
@@ -165,6 +130,7 @@ export function WorkspaceShell({
       data-testid="workspace-root"
       style={/** @type {import('react').CSSProperties} */ ({ '--workspace-left-width': leftWidthCssVar })}
     >
+      <PopoverListHighlightObserver />
       {!drawerLayout && !layout.canvasFullscreen && (
         <WorkspaceLeftNav
           title={projectTitle}
@@ -183,11 +149,11 @@ export function WorkspaceShell({
           onCreateScene={onCreateScene}
           onCreateCategory={onCreateCategory}
           paneMenuItems={addablePaneItems}
-          onOpenPane={(/** @type {string} */ kind) => layout.openTab(kind)}
+          onOpenPane={(/** @type {string} */ kind) => { onCloseStageOverlay?.(); layout.openTab(kind); }}
           leftTopSlotRegistry={leftTopSlots}
           serviceLogin={serviceLoginAction}
           globalSettings={globalSettingsTrigger}
-          activeSceneTitle={activeSceneTitle}
+          activeSceneTitle={activeSceneTitle} sceneActive={!hasStageOverlay}
         >
           {scenePanelContent}
         </WorkspaceLeftNav>
@@ -206,18 +172,18 @@ export function WorkspaceShell({
             {!isPublicReview && globalSettingsTrigger}
           </div>
         )}
-        <div className="workspace-unified-card" data-testid="workspace-unified-card">
+        <div className="workspace-unified-card" data-testid="workspace-unified-card" data-stage-overlay={hasStageOverlay ? 'true' : undefined}>
           <section
             className="canvas-scene-slot workspace-canvas-stage"
             id="workspace-panel-canvas"
             aria-label="画布"
             data-hidden-by-right-fullscreen={rightAllowedInViewport && layout.rightOpen && layout.rightPane.fullscreen ? 'true' : undefined}
-            inert={(rightAllowedInViewport && layout.rightOpen && layout.rightPane.fullscreen) || undefined}
+            aria-hidden={hasStageOverlay || undefined} inert={(rightAllowedInViewport && layout.rightOpen && layout.rightPane.fullscreen) || hasStageOverlay || undefined}
           >
             {children}
           </section>
           {!drawerLayout && !layout.canvasFullscreen && rightCollapsed && (
-            <div className="workspace-right-restore" data-testid="workspace-right-restore">
+            <div className="workspace-right-restore" data-testid="workspace-right-restore" aria-hidden={hasStageOverlay || undefined} inert={hasStageOverlay || undefined}>
               <Tooltip content={rightRestoreTooltip} placement="before" alignment="center" hasHoverIndication={false}>
                 <IconButton
                   size="sm"
@@ -236,7 +202,7 @@ export function WorkspaceShell({
               tabs={layout.rightPane.tabs}
               activeTabId={layout.rightPane.activeTabId}
               fullscreen={layout.rightPane.fullscreen}
-              collapsed={rightCollapsed}
+              collapsed={rightCollapsed} dormant={hasStageOverlay}
               width={layout.rightEffectiveWidth}
               maxWidth={layout.rightMaxWidth}
               registry={rightPaneRegistry}
@@ -250,6 +216,7 @@ export function WorkspaceShell({
               renderTabContent={renderRightTabContent}
             />
           )}
+          {stageOverlay}
         </div>
         <StatusBar
           connected={connected}
@@ -274,15 +241,19 @@ export function WorkspaceShell({
         )}
         {companionOverlay}
       </main>
-      <WorkspaceShellDrawers
-        drawerLayout={drawerLayout} navigation={navigation} setNavigation={setNavigation}
-        scenesEmpty={scenesEmpty} scenePanelContent={scenePanelContent}
-        hasInspector={hasInspector} inspectorOpen={inspectorOpen} setInspectorOpen={setInspectorOpen}
-        inspectorClose={inspectorClose} inspector={inspector}
-        canManageChanges={canManageChanges} changeSheetOpen={changeSheetOpen} changeSheetProps={changeSheetProps}
-        isPublicReview={isPublicReview} projectBoardOpen={projectBoardOpen}
-        handleProjectBoardOpenChange={handleProjectBoardOpenChange} boardState={boardState} closeProjectBoard={closeProjectBoard}
-      />
+      {(drawerLayout || projectBoardOpen || boardState.mounted) && (
+        <Suspense fallback={null}>
+          <WorkspaceShellDrawers
+            drawerLayout={drawerLayout} navigation={navigation} setNavigation={setNavigation}
+            scenesEmpty={scenesEmpty} scenePanelContent={scenePanelContent}
+            hasInspector={hasInspector} inspectorOpen={inspectorOpen} setInspectorOpen={setInspectorOpen}
+            inspectorClose={inspectorClose} inspector={inspector}
+            canManageChanges={canManageChanges} changeSheetOpen={changeSheetOpen} changeSheetProps={changeSheetProps}
+            isPublicReview={isPublicReview} projectBoardOpen={projectBoardOpen}
+            handleProjectBoardOpenChange={handleProjectBoardOpenChange} boardState={boardState} closeProjectBoard={closeProjectBoard}
+          />
+        </Suspense>
+      )}
       {overlaysFooter}
       <LiquidGlassDefs />
     </div>

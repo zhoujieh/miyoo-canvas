@@ -1,6 +1,8 @@
 // @ts-check
 import { createHash } from 'node:crypto';
 import { stripPublicAnchorFields } from '@miyoo/schema/element-anchor';
+import { isValidServiceEntryPath, isValidServiceEnv } from '@miyoo/schema/service-login';
+import { listProjectNativeApps } from '@miyoo/schema/surface-model';
 import { summarizeIdentities } from './identities.mjs';
 import { isValidSlug } from './project-location.mjs';
 import {
@@ -215,6 +217,8 @@ export function buildCanvasApiResponse({
       proxy: service.proxy !== false,
       proxyOrigin: service.proxyOrigin ?? null,
       ...(typeof service.label === 'string' ? { label: service.label } : {}),
+      ...(isValidServiceEntryPath(service.entryPath) ? { entryPath: service.entryPath } : {}),
+      ...(isValidServiceEnv(service.env) ? { env: service.env } : {}),
       ...(typeof service.loginPath === 'string' ? { loginPath: service.loginPath, hasLoggedInCookieCheck: Boolean(service.hasLoggedInCookieCheck) } : {}),
       originAgentCluster: service.originAgentCluster !== false,
       safeAreaRewrite: service.safeAreaRewrite !== false,
@@ -247,8 +251,20 @@ export function buildCanvasApiResponse({
       ...voiceCapabilityField,
     };
   } else {
+    const resolvedNativeApps = listProjectNativeApps({
+      profile: data?.profileNativeApps ? { nativeApps: data.profileNativeApps } : null,
+      canvas: data?.view ?? data?.canvas ?? null,
+    }).map((/** @type {any} */ app) => ({
+      platform: app.platform,
+      ...(app.bundleId ? { bundleId: app.bundleId } : {}),
+      ...(app.appId ? { appId: app.appId } : {}),
+      ...(app.entryRoute ? { entryRoute: app.entryRoute } : {}),
+      ...(app.entryScheme ? { entryScheme: app.entryScheme } : {}),
+      sourceLayer: app.sourceLayer,
+    }));
     runtimeInfo = {
       ...(baseSummary ?? { id: null, slug: meta.slug, services: [], previews: [], identities: [], mocks: [], policy: { liveBudget: {} } }),
+      nativeApps: resolvedNativeApps,
       oversizedServices,
       serverMode,
       capabilities,
@@ -260,8 +276,9 @@ export function buildCanvasApiResponse({
   }
 
   if (!isPublicReview) {
+    const { profileNativeApps: _omitProfileNativeApps, ...publicSafeLocalData } = data ?? {};
     return {
-      ...data,
+      ...publicSafeLocalData,
       slug: meta.slug,
       title: meta.title,
       runtime: runtimeInfo,

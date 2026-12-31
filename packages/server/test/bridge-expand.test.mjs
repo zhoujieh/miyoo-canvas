@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 import test from 'node:test';
 import { BRIDGE_CHANNEL, BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
+import { isExpandableElement, validateSafeSameOriginTarget } from '../src/bridge/navigation-policy.js';
 
 const source = await readFile(new URL('../dist/bridge.js', import.meta.url), 'utf8');
 const plain = value => JSON.parse(JSON.stringify(value));
@@ -275,12 +276,11 @@ function createExpandBridge({
 }
 
 test('[鉴权] validateSafeSameOriginTarget 严格放行同源路径并拦截不安全协议、凭据与跨域跳转', () => {
-  const b = createExpandBridge({
-    initialUrl: 'https://app.example/home?__miyoo_board=b1&theme=dark&tab=1',
-    themeParam: 'theme',
-  });
-  const validate = (...args) => plain(b.sandbox.__miyooValidateExpandTarget(...args));
-  assert.equal(typeof validate, 'function');
+  // 直接调用顶层导出的纯策略函数，零业务 globalThis 测试后门依赖
+  const currentHref = 'https://app.example/home?tab=1';
+  const validate = (rawUrl, opts = {}) =>
+    validateSafeSameOriginTarget(rawUrl, { currentHref, origin: 'https://app.example', themeParam: 'theme', ...opts });
+  assert.equal(typeof validateSafeSameOriginTarget, 'function');
 
   // 合法同源路径：相对路径、绝对路径、带查询串与 hash、清理内部参数
   assert.deepEqual(validate('/detail?id=42&__miyoo_board=x&theme=light#info'), {
@@ -330,9 +330,9 @@ test('[鉴权] validateSafeSameOriginTarget 严格放行同源路径并拦截不
 });
 
 test('[业务] isExpandableElement 精准区分可点击入口与普通文字/图片/容器', () => {
-  const b = createExpandBridge();
-  const check = b.sandbox.__miyooIsExpandableElement;
-  assert.equal(typeof check, 'function');
+  const check = el =>
+    isExpandableElement(el, undefined, { viewportWidth: 390, viewportHeight: 844, computeStyle: node => node?.__computed ?? makeStyle() });
+  assert.equal(typeof isExpandableElement, 'function');
 
   // 不可展开：普通文字、图片、布局容器、文本输入框、禁用按钮、危险协议或下载链接
   assert.equal(check(makeElement({ tag: 'p', text: '普通正文' })), false);

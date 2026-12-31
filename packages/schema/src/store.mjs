@@ -1,4 +1,6 @@
+// @ts-check
 import { createHash, randomUUID } from 'node:crypto';
+import { lstatSync } from 'node:fs';
 import { link, lstat, open, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -9,7 +11,54 @@ import {
   compareSchemaVersions,
   DEFAULT_MAX_SCHEMA_BACKUPS,
 } from './schema-backup.mjs';
-import { SCHEMA_VERSION } from './validate.mjs';
+import { DOCUMENT_NAMES, migrateDocumentToVersion, SCHEMA_VERSION } from './validate-schema.mjs';
+
+/**
+ * @typedef {import('./schema-types.d.mts').DocumentName} DocumentName
+ * @typedef {import('./schema-types.d.mts').DocumentSchemaMap} DocumentSchemaMap
+ * @typedef {import('./schema-types.d.mts').ProfileDocument} ProfileDocument
+ * @typedef {import('./schema-types.d.mts').CanvasDocument} CanvasDocument
+ * @typedef {import('./schema-types.d.mts').LayoutDocument} LayoutDocument
+ * @typedef {import('./schema-types.d.mts').AnnotationsDocument} AnnotationsDocument
+ * @typedef {import('./schema-types.d.mts').OverridesDocument} OverridesDocument
+ * @typedef {import('./schema-types.d.mts').ChangesDocument} ChangesDocument
+ * @typedef {DocumentSchemaMap[DocumentName]} KnownSchemaDocument
+ * @typedef {KnownSchemaDocument | (Record<string, any> & { schema: string })} StoreDocument
+ * @typedef {NonNullable<LayoutDocument['nodes']>[string]} LayoutNodeEntry
+ * @typedef {Record<string, Partial<LayoutNodeEntry> | Record<string, any> | null>} LayoutNodeChanges
+ * @typedef {{
+ *   expectedEtag?: string | null,
+ *   targetVersion?: string | number,
+ *   maxBackups?: number,
+ * }} StoreWriteOptions
+ */
+
+/**
+ * @template [T=StoreDocument]
+ * @typedef {{ data: T, etag: string, raw: string }} StoreReadResult
+ */
+
+/**
+ * @template [T=StoreDocument]
+ * @typedef {{ data: T, etag: string, raw: string, stat: import('node:fs').Stats | null }} StoreWriteResult
+ */
+
+/**
+ * @template {DocumentName | string | null | undefined} [D=undefined]
+ * @typedef {{
+ *   expectedEtag?: string | null,
+ *   targetVersion?: string | number,
+ *   maxBackups?: number,
+ *   autoMigrate?: boolean,
+ *   docName?: D,
+ * }} StorePatchOptions
+ */
+
+/**
+ * @template [T=any]
+ * @template {DocumentName | string | null | undefined} [D=undefined]
+ * @typedef {D extends DocumentName ? DocumentSchemaMap[D] : T} ResolvedStoreDocument
+ */
 
 const staleAfterMs = 5_000;
 const lockTimeoutMs = 6_000;
@@ -70,6 +119,7 @@ function decode(bytes) {
 }
 
 /**
+ * 读取并校验单个 Schema 文档（支持通过泛型参数指定具体文档模型，如 `CanvasDocument` / `LayoutDocument` / `ProfileDocument`）。
  * @template [T=any]
  * @param {string} file
  * @returns {Promise<{ data: T, etag: string, raw: string }>}
@@ -77,6 +127,15 @@ function decode(bytes) {
 export async function read(file) {
   const { data, etag, raw } = decode(await readFile(file));
   return { data, etag, raw };
+}
+
+/** @param {string} file */
+function tryLstatSync(file) {
+  try {
+    return lstatSync(file);
+  } catch {
+    return null;
+  }
 }
 
 /** @param {string} file */
@@ -247,12 +306,28 @@ function conflict(expectedEtag, currentEtag, bytes, incoming) {
 }
 
 /**
+ * @param {string} filePath
+ * @returns {import('./schema-types.d.mts').DocumentName | null}
+ */
+function inferDocumentName(filePath) {
+  const stem = path.basename(filePath, '.json');
+  return DOCUMENT_NAMES.includes(/** @type {any} */ (stem))
+    ? /** @type {import('./schema-types.d.mts').DocumentName} */ (stem)
+    : null;
+}
+
+/**
  * @param {string} file
  * @param {any} incoming
  * @param {string | null | undefined} expectedEtag
  * @param {((draft: any) => any) | undefined} mutator
  * @param {boolean} [compare]
- * @param {{ targetVersion?: string | number, maxBackups?: number }} [options]
+ * @param {{
+ *   targetVersion?: string | number,
+ *   maxBackups?: number,
+ *   autoMigrate?: boolean,
+ *   docName?: import('./schema-types.d.mts').DocumentName | string | null,
+ * }} [options]
  */
 async function save(
   file,
@@ -260,7 +335,12 @@ async function save(
   expectedEtag,
   mutator,
   compare = true,
-  { targetVersion = SCHEMA_VERSION, maxBackups = DEFAULT_MAX_SCHEMA_BACKUPS } = {},
+  {
+    targetVersion = SCHEMA_VERSION,
+    maxBackups = DEFAULT_MAX_SCHEMA_BACKUPS,
+    autoMigrate = false,
+    docName = undefined,
+  } = {},
 ) {
   if (compare && expectedEtag !== null &&
       (typeof expectedEtag !== 'string' || !/^[a-f0-9]{64}$/.test(expectedEtag))) {
@@ -275,8 +355,16 @@ async function save(
     let data = incoming;
     if (mutator) {
       if (!current) throw new StoreError('FILE_MISSING', '待修改的描述文件不存在');
-      const draft = structuredClone(current.data);
+      const needsAutoMigrate = Boolean(autoMigrate && compareSchemaVersions(current.data?.schema, targetVersion) === -1);
+      const resolvedDocName = docName ?? inferDocumentName(target);
+      let draft = structuredClone(current.data);
+      if (needsAutoMigrate) {
+        draft = migrateDocumentToVersion(resolvedDocName, draft, targetVersion);
+      }
       data = await mutator(draft) ?? draft;
+      if (needsAutoMigrate && compareSchemaVersions(data?.schema, targetVersion) === -1) {
+        data = migrateDocumentToVersion(resolvedDocName, data, targetVersion);
+      }
     }
 
     checkEnvelope(data, true, { allowLowerMajor: false, targetVersion });
@@ -290,16 +378,21 @@ async function save(
       if (latestEtag !== currentEtag) throw conflict(currentEtag, latestEtag, latest, data);
     }
     if (raw === current?.raw) {
+      const beforeStat = tryLstatSync(target);
       await confirmUnchanged();
-      return { data: current.data, etag: current.etag, raw };
+      const afterStat = tryLstatSync(target);
+      const stat = beforeStat && afterStat && beforeStat.ino === afterStat.ino ? afterStat : null;
+      return { data: current.data, etag: current.etag, raw, stat };
     }
     const targetInfo = current ? await lstat(target) : null;
     const mode = targetInfo?.isFile() ? targetInfo.mode & 0o777 : 0o600;
+    let tempStat = null;
     try {
       const handle = await open(temporary, 'wx', mode);
       try {
         await handle.writeFile(raw, 'utf8');
         await handle.sync();
+        tempStat = await handle.stat();
       } finally {
         await handle.close();
       }
@@ -311,27 +404,42 @@ async function save(
     } finally {
       await unlinkIfPresent(temporary);
     }
-    return { data: JSON.parse(raw), etag: etagOf(raw), raw };
+    const afterStat = tryLstatSync(target);
+    const stat = afterStat && (!tempStat || afterStat.ino === tempStat.ino) ? afterStat : tempStat;
+    return { data: JSON.parse(raw), etag: etagOf(raw), raw, stat };
   });
 }
 
 /**
+ * 写入单个 Schema 文档（自动沿用入参文档类型，或显式指定 `CanvasDocument` / `LayoutDocument` 等泛型）。
+ * @template [T=StoreDocument]
  * @param {string} file
- * @param {any} data
- * @param {{ expectedEtag?: string | null, targetVersion?: string | number, maxBackups?: number }} [options]
+ * @param {T} data
+ * @param {StoreWriteOptions} [options]
+ * @returns {Promise<{ data: T, etag: string, raw: string, stat: import('node:fs').Stats | null }>}
  */
 export function write(file, data, { expectedEtag, targetVersion = SCHEMA_VERSION, maxBackups = DEFAULT_MAX_SCHEMA_BACKUPS } = {}) {
   return save(file, data, expectedEtag, undefined, true, { targetVersion, maxBackups });
 }
 
 /**
+ * 在文件锁内读取并原地/返回修改单个 Schema 文档；传入 `docName` 时自动按 `DocumentSchemaMap` 推导草稿与返回值类型。
+ * @template [T=any]
+ * @template {DocumentName | string | null | undefined} [D=undefined]
  * @param {string} file
- * @param {(draft: any) => any} mutator
- * @param {{ expectedEtag?: string | null, targetVersion?: string | number, maxBackups?: number }} [options]
+ * @param {(draft: D extends DocumentName ? DocumentSchemaMap[D] : T) => NoInfer<D extends DocumentName ? DocumentSchemaMap[D] : T> | void | Promise<NoInfer<D extends DocumentName ? DocumentSchemaMap[D] : T> | void>} mutator
+ * @param {StorePatchOptions<D>} [options]
+ * @returns {Promise<{ data: D extends DocumentName ? DocumentSchemaMap[D] : T, etag: string, raw: string, stat: import('node:fs').Stats | null }>}
  */
-export function patch(file, mutator, { expectedEtag, targetVersion = SCHEMA_VERSION, maxBackups = DEFAULT_MAX_SCHEMA_BACKUPS } = {}) {
+export function patch(file, mutator, {
+  expectedEtag,
+  targetVersion = SCHEMA_VERSION,
+  maxBackups = DEFAULT_MAX_SCHEMA_BACKUPS,
+  autoMigrate = false,
+  docName = undefined,
+} = {}) {
   if (typeof mutator !== 'function') throw new TypeError('mutator 必须是函数');
-  return save(file, undefined, expectedEtag, mutator, true, { targetVersion, maxBackups });
+  return save(file, undefined, expectedEtag, mutator, true, { targetVersion, maxBackups, autoMigrate, docName });
 }
 
 /** @param {unknown} value */
@@ -355,8 +463,10 @@ function merge(target, changes) {
 }
 
 /**
+ * 合并局部节点坐标补丁至 `layout.json` 并返回最新 `LayoutDocument` 写入结果。
  * @param {string} file
- * @param {Record<string, any>} nodeChanges
+ * @param {LayoutNodeChanges} nodeChanges
+ * @returns {Promise<{ data: LayoutDocument, etag: string, raw: string, stat: import('node:fs').Stats | null }>}
  */
 export function mergePatchLayout(file, nodeChanges) {
   if (!object(nodeChanges)) throw new TypeError('布局补丁必须是以节点 ID 为键的对象');

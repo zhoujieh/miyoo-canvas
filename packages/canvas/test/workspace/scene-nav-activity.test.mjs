@@ -104,6 +104,9 @@ async function loadMockedSceneModule(entry) {
             export const collectVisibleNavSceneIds = () => [];
             export const handleSceneNavKeyDown = () => false;
             export const shouldJumpHighlightPill = () => true;
+            export const useSlidingHighlightPill = () => ({ x: 0, y: 0, width: 0, height: 0, opacity: 0 });
+            export const SlidingHighlightPill = props => ({ type: 'SlidingHighlightPill', props });
+            export const useListSlidingHighlight = () => ({ containerRef: { current: null }, containerProps: {}, pillProps: {}, highlightElement: () => {}, hide: () => {} });
             export const SceneWorkingArcSvg = props => ({ type: 'SceneWorkingArcSvg', props });
             export const preloadLucideIcons = () => Promise.resolve({ loaded: false, icons: null, names: [] });
             export const useLucideIcons = () => ({ loaded: false, icons: null, names: [] });
@@ -114,6 +117,7 @@ async function loadMockedSceneModule(entry) {
             export const Popover = props => ({ type: 'Popover', props });
             export const Text = props => ({ type: 'Text', props });
             export const TextInput = props => ({ type: 'TextInput', props });
+            export const SearchInput = props => ({ type: 'SearchInput', props });
             export const ContextMenu = props => ({ type: 'ContextMenu', props });
             export const Tooltip = props => ({ type: 'Tooltip', props });
             export const OverlayPortal = ({ children }) => children;

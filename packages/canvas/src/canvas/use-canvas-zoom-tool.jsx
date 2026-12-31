@@ -1,6 +1,6 @@
 // @ts-check
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { openLayer } from '../review/review-tools';
+import { openLayer } from '../review/review-shortcuts.mjs';
 import { animateCamera } from '../ui/motion';
 import { measureViewport } from '../workspace/viewport-insets.mjs';
 import { clampZoom } from '../flow/flow-adapter';

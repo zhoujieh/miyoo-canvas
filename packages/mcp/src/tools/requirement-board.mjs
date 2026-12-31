@@ -1,14 +1,7 @@
 // @ts-check
 import { realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { localRequest } from '@miyoo/server/control';
-import { resolveProjectLocation } from '@miyoo/server/project-location';
-import {
-  readRequirementBoardState,
-  writeMetricsSnapshots,
-  writeRequirementBoard,
-} from '@miyoo/server/requirement-board-api';
-import { resolvePreviewAuthHeaders } from '../project-routing.mjs';
+import { formatRequirementBoardView } from '@miyoo/schema/canvas-mutations';
 import {
   CHART_KINDS,
   CHART_TONES,
@@ -19,7 +12,14 @@ import {
   SNAPSHOT_PHASES,
   TRACKING_STATUSES,
 } from '@miyoo/schema/requirement-board';
-import { enumeration, resolveBoundSlug, tool } from './common.mjs';
+import { resolveProjectLocation } from '@miyoo/server/project-location';
+import {
+  readRequirementBoardState,
+  writeMetricsSnapshots,
+  writeRequirementBoard,
+} from '@miyoo/server/requirement-board-api';
+import { callMcpFastpath, callServerHttpFastpath } from '../fastpath-client.mjs';
+import { enumeration, tool } from './common.mjs';
 
 /** @param {number} maxLength */
 const stringSchema = maxLength => ({ type: 'string', maxLength });
@@ -125,13 +125,8 @@ const chartSchema = {
       },
     },
     detailRows: {
-      type: 'array',
-      maxItems: 120,
-      maxDepth: 3,
-      maxProperties: 20,
-      maxStringLength: 240,
-      maxBytes: 65536,
-      items: { type: 'object' },
+      type: 'array', maxItems: 120, maxDepth: 3, maxProperties: 20,
+      maxStringLength: 240, maxBytes: 65536, items: { type: 'object' },
     },
   },
 };
@@ -157,9 +152,7 @@ export const requirementBoardTools = [
   tool(
     'miyoo_get_requirement_board',
     '读取当前项目需求看板（canvas/requirement-board.json）与多期指标快照摘要；传入 snapshotId 时返回对应单期快照完整 KPI 与图表数据。',
-    {
-      snapshotId: stringSchema(80),
-    },
+    { snapshotId: stringSchema(80) },
     [],
   ),
   tool(
@@ -213,9 +206,7 @@ export const requirementBoardTools = [
   tool(
     'miyoo_upsert_metrics_snapshot',
     '按 snapshot.id 新增或更新一期指标快照到 canvas/metrics-snapshots.json，保留其他历史期次且不覆盖需求看板文档。',
-    {
-      snapshot: snapshotSchema,
-    },
+    { snapshot: snapshotSchema },
     ['snapshot'],
   ),
 ];
@@ -227,95 +218,26 @@ async function resolveProjectDescDir(project) {
   return path.join(projectRoot, 'canvas');
 }
 
-/**
- * @param {import('../mcp-types.mjs').McpToolContext} ctx
- * @param {string} subpath
- * @param {unknown} body
- */
-async function callServerWrite(ctx, subpath, body) {
-  if (!ctx?.origin || !ctx?.project) return { hit: false };
-  try {
-    const slug = await resolveBoundSlug({
-      project: ctx.project,
-      origin: ctx.origin,
-      profile: ctx.profile,
-      miyooHomeDir: ctx.miyooHomeDir,
-    });
-    const headers = await resolvePreviewAuthHeaders({
-      origin: ctx.origin,
-      miyooHomeDir: ctx.miyooHomeDir,
-      leaseToken: ctx.getLeaseToken?.() ?? null,
-      baseHeaders: { 'Content-Type': 'application/json' },
-    });
-    const res = await /** @type {any} */ (localRequest)(ctx.origin.href, '/' + encodeURIComponent(slug) + subpath, {
-      method: 'PUT',
-      headers,
-      body: JSON.stringify(body),
-      timeoutMs: 8000,
-    });
-    if (!res) return { hit: false };
-    if (res.status === 404 || res.status === 405) return { hit: false };
-    if (res.status >= 200 && res.status < 300) {
-      return { hit: true, data: res.json };
-    }
-    if (res.status >= 400 && res.status < 500 && res.status !== 403) {
-      throw new Error(res.json?.message || `需求看板接口返回 HTTP ${res.status}`);
-    }
-    return { hit: false };
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error ?? '');
-    if (/HTTP 4\d\d|校验|不能为空|仅支持|必须是/.test(message)) {
-      throw error;
-    }
-    return { hit: false };
-  }
-}
-
-/**
- * @param {string} toolName
- * @param {Record<string, any>} args
- * @param {import('../mcp-types.mjs').McpToolContext} ctx
- */
+/** @param {string} toolName @param {Record<string, any>} args @param {import('../mcp-types.mjs').McpToolContext} ctx */
 export async function handleRequirementBoardTool(toolName, args, ctx) {
   if (toolName === 'miyoo_get_requirement_board') {
     await ctx.waitForPendingWrite?.();
+    const fp = await callMcpFastpath({
+      action: 'get_requirement_board',
+      ...(args.snapshotId !== undefined ? { snapshotId: args.snapshotId } : {}),
+    }, ctx);
+    if (fp.hit) return fp.data;
     const descDir = await resolveProjectDescDir(ctx.project);
     const { board, metrics } = await readRequirementBoardState(descDir);
-    if (args.snapshotId) {
-      const snapshot = metrics.snapshots.find((/** @type {any} */ item) => item.id === args.snapshotId) ?? null;
-      return {
-        ok: true,
-        board,
-        updatedAt: metrics.updatedAt,
-        snapshot,
-      };
-    }
-    return {
-      ok: true,
-      board,
-      metrics: {
-        schemaVersion: metrics.schemaVersion,
-        updatedAt: metrics.updatedAt,
-        snapshotCount: metrics.snapshots.length,
-        snapshots: metrics.snapshots.map((/** @type {any} */ item) => ({
-          id: item.id,
-          label: item.label,
-          phase: item.phase,
-          capturedAt: item.capturedAt,
-          windowLabel: item.windowLabel ?? null,
-          kpiCount: item.kpis.length,
-          chartCount: item.charts.length,
-        })),
-      },
-    };
+    return formatRequirementBoardView({ board, metrics, snapshotId: args.snapshotId ?? null });
   }
 
   return ctx.runSerializedWrite(async () => {
     if (toolName === 'miyoo_upsert_requirement_board') {
       const { merge = true, project: _project, ...boardPatch } = args;
-      const remote = await callServerWrite(ctx, '/api/requirement-board', {
-        board: boardPatch,
-        merge: merge !== false,
+      const remote = await callServerHttpFastpath({
+        ctx, method: 'PUT', subpath: '/api/requirement-board',
+        body: { board: boardPatch, merge: merge !== false }, errorLabel: '需求看板接口返回',
       });
       if (remote.hit) return { ok: true, mode: 'server', board: remote.data.board };
       const descDir = await resolveProjectDescDir(ctx.project);
@@ -325,8 +247,9 @@ export async function handleRequirementBoardTool(toolName, args, ctx) {
     }
 
     if (toolName === 'miyoo_upsert_metrics_snapshot') {
-      const remote = await callServerWrite(ctx, '/api/requirement-board/metrics', {
-        snapshot: args.snapshot,
+      const remote = await callServerHttpFastpath({
+        ctx, method: 'PUT', subpath: '/api/requirement-board/metrics',
+        body: { snapshot: args.snapshot }, errorLabel: '需求看板指标接口返回',
       });
       if (remote.hit) {
         return {

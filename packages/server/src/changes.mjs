@@ -19,56 +19,26 @@ import { createChangesHttpHandler, createChangesHttpHelpers } from './changes-ht
 import { createChangesMcpHandlers } from './changes-mcp.mjs';
 import { attachCropRefToAnnotations } from './changes-prompt.mjs';
 import {
+  DEFAULT_ACKED_STALE_TIMEOUT_MS,
   DEFAULT_UNACKED_TIMEOUT_MS,
   reconcileAndUnlockChanges,
+  runForceDismissChangeItems,
   runMarkChangeItemsHandled,
 } from './changes-recovery.mjs';
 import {
-  activeInFlightDeliveries,
-  assertNoForbiddenCanvasFields,
-  assertProjectMatches,
-  assertSafeProjectDir,
-  ChangesError,
-  derivePersistedBoardOwners,
-  emptyChangesDoc,
-  lockBatchInFlightMutation,
-  makeFrozenSnapshotItem,
-  markAnnotationRemovedInChanges,
-  persistCommentResolutions,
-  readBatchKey,
-  readBatchTimestamps,
-  readOptionalDoc,
-  readPersistedBoardOwners,
-  readSafeProfile,
-  reconcileInFlightDoc,
-  reconcileInterruptedBatches,
-  reject,
-  restoreItemFromNotSentBatch,
-  retryAtomicChanges,
-  saveChangesWithEtag,
-  syncAnnotationStatusEdit,
-  unmarkAnnotationRemovedInChanges,
-  withLockedAnnotations,
+  activeInFlightDeliveries, assertNoForbiddenCanvasFields, assertProjectMatches, assertSafeProjectDir,
+  ChangesError, derivePersistedBoardOwners, emptyChangesDoc, getChangesWriteContext, lockBatchInFlightMutation,
+  makeFrozenSnapshotItem, markAnnotationRemovedInChanges, persistCommentResolutions, readBatchKey, readBatchTimestamps,
+  readOptionalDoc, readPersistedBoardOwners, readSafeProfile, reconcileInFlightDoc, reconcileInterruptedBatches,
+  reject, restoreItemFromNotSentBatch, retryAtomicChanges, runWithChangesWriteContext, saveChangesWithEtag,
+  syncAnnotationStatusEdit, unmarkAnnotationRemovedInChanges, withLockedAnnotations,
 } from './changes-store.mjs';
 import {
-  BATCH_STATUS,
-  CHANGE_STATUS,
-  commentItemKey,
-  hydrateItemsForView,
-  resolveUnifiedChangeItemState,
-  selectDeliverableItems,
-  summarizeView,
-  syncCommentResolutions,
-  syncDocumentWithAnnotations,
-  UNIFIED_CHANGE_STATE,
+  BATCH_STATUS, CHANGE_STATUS, commentItemKey, hydrateItemsForView, resolveUnifiedChangeItemState,
+  selectDeliverableItems, summarizeView, syncCommentResolutions, syncDocumentWithAnnotations, UNIFIED_CHANGE_STATE,
 } from './changes-sync.mjs';
-import {
-  hashDeliveryPayload,
-  readAllDeliveryReceipts,
-  readDeliveryReceipt,
-  resolveHostAdapter,
-  saveDeliveryReceipt,
-} from './host-wakeup.mjs';
+import { hashDeliveryPayload, readAllDeliveryReceipts, readDeliveryReceipt, resolveHostAdapter, saveDeliveryReceipt } from './host-wakeup.mjs';
+import { acquireProjectDocsLock } from './mutation-coordinator.mjs';
 import { defaultOrcaDirectManager } from './orca-direct.mjs';
 import { applyBatchPresence, reconcileZombiePresence } from './presence.mjs';
 import { redactHeadersAndSecrets } from './public-proxy-policy.mjs';
@@ -79,110 +49,82 @@ function logChangesError(/** @type {string} */ scope, /** @type {unknown} */ err
 }
 
 export {
-  BATCH_STATUS,
-  buildSharedStyleGuidance,
-  CHANGE_STATUS,
-  ChangesError,
-  commentItemKey,
-  derivePersistedBoardOwners,
-  markAnnotationRemovedInChanges,
-  readPersistedBoardOwners,
-  reconcileInterruptedBatches,
-  resolveStyleItemId,
-  resolveUnifiedChangeItemState,
-  styleItemKey,
-  syncAnnotationStatusEdit,
-  UNIFIED_CHANGE_STATE,
-  unmarkAnnotationRemovedInChanges,
+  BATCH_STATUS, buildSharedStyleGuidance, CHANGE_STATUS, ChangesError, commentItemKey, derivePersistedBoardOwners,
+  markAnnotationRemovedInChanges, readPersistedBoardOwners, reconcileInterruptedBatches, resolveStyleItemId,
+  resolveUnifiedChangeItemState, styleItemKey, syncAnnotationStatusEdit, UNIFIED_CHANGE_STATE, unmarkAnnotationRemovedInChanges,
 };
 
 /** @param {Record<string, any>} [opts] */
 export async function loadChangeSheet({
-  projectDir,
-  profileDir,
-  serverInstanceId = null,
-  connectedAgents = [],
-  hostAdapter = null,
-  now = new Date().toISOString(),
-  unackedTimeoutMs = DEFAULT_UNACKED_TIMEOUT_MS,
-  presenceHub = null,
-  directManager = defaultOrcaDirectManager,
+  projectDir, profileDir, serverInstanceId = null, connectedAgents = [], hostAdapter = null,
+  now = new Date().toISOString(), unackedTimeoutMs = DEFAULT_UNACKED_TIMEOUT_MS,
+  ackedStaleTimeoutMs = DEFAULT_ACKED_STALE_TIMEOUT_MS, presenceHub = null, directManager = defaultOrcaDirectManager,
+  withInternalWrite = null, onMutated = null,
 } = {}) {
-  const { projectReal, projectId, changesFile, annotationsFile, canvasFile } = await assertSafeProjectDir(projectDir);
-  let changesRes = await readOptionalDoc(changesFile);
-  const reconciledRes = await reconcileAndUnlockChanges(
-    { reject, reconcileInFlightDoc, retryAtomicChanges },
-    { changesRes, changesFile, projectId, serverInstanceId, now, unackedTimeoutMs, presenceHub, directManager },
-  );
-  changesRes = reconciledRes.changesRes;
-  const autoUnlockedNotice = reconciledRes.autoUnlockedNotice;
-  const [annotationsRes, canvasRes, profile, deliveries] = await Promise.all([
-    readOptionalDoc(annotationsFile),
-    readOptionalDoc(canvasFile),
-    readSafeProfile({ projectReal, profileDir, projectId }),
-    readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(error => {
-      logChangesError('loadChangeSheet-receipts', error);
-      return {};
-    }),
-  ]);
-  let rawDoc = changesRes?.data ?? emptyChangesDoc(projectId);
-  let annotations = annotationsRes?.data ?? null;
-  if (rawDoc.projectId !== projectId) {
-    reject(403, 'PROJECT_MISMATCH', 'changes.json 所属项目与工作区不一致');
-  }
-  if (syncCommentResolutions(rawDoc, annotations, new Date().toISOString()) !== rawDoc) {
-    changesRes = await persistCommentResolutions({ projectId, changesFile, annotationsFile });
-    rawDoc = changesRes.data;
-    annotations = (await readOptionalDoc(annotationsFile))?.data ?? null;
-  }
-  const reconciled = syncDocumentWithAnnotations(rawDoc, {
-    projectId,
-    canvas: canvasRes?.data ?? null,
-    annotations,
-    now: new Date().toISOString(),
-  });
-  const adapter = resolveHostAdapter(hostAdapter);
-  const items = hydrateItemsForView(reconciled, annotations, { connectedAgents });
-  const deliverable = selectDeliverableItems(items);
-  const targetItems = deliverable.length ? deliverable : items.slice(0, 1);
-  const explicitBinding = adapter.resolveBatchBinding({ profile, projectId, items: targetItems, includeDefault: false });
-  const binding = explicitBinding.ok
-    ? explicitBinding
-    : adapter.resolveBatchBinding({ profile, projectId, items: targetItems, includeDefault: true });
-  const explicitConflict = !explicitBinding.ok && explicitBinding.reason !== 'unbound' && explicitBinding.reason !== 'empty';
-  const boardOwners = derivePersistedBoardOwners({ doc: reconciled, deliveries, hostAdapter });
+  return runWithChangesWriteContext({ withInternalWrite, onMutated, projectDir }, async () => {
+    const ctx = getChangesWriteContext();
+    const { projectReal, projectId, changesFile, annotationsFile, canvasFile } = await assertSafeProjectDir(projectDir);
+    let changesRes = await readOptionalDoc(changesFile);
+    const beforeEtag = changesRes?.etag ?? null;
+    const reconciledRes = await reconcileAndUnlockChanges(
+      { reject, reconcileInFlightDoc, retryAtomicChanges },
+      { changesRes, changesFile, projectId, projectDir: projectReal, profileDir, serverInstanceId, now, unackedTimeoutMs, ackedStaleTimeoutMs, presenceHub, directManager },
+    );
+    changesRes = reconciledRes.changesRes;
+    const autoUnlockedNotice = reconciledRes.autoUnlockedNotice;
+    const [annotationsRes, canvasRes, profile, deliveries] = await Promise.all([
+      readOptionalDoc(annotationsFile),
+      readOptionalDoc(canvasFile),
+      readSafeProfile({ projectReal, profileDir, projectId }),
+      readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(error => {
+        logChangesError('loadChangeSheet-receipts', error);
+        return {};
+      }),
+    ]);
+    let rawDoc = changesRes?.data ?? emptyChangesDoc(projectId);
+    let annotations = annotationsRes?.data ?? null;
+    if (rawDoc.projectId !== projectId) reject(403, 'PROJECT_MISMATCH', 'changes.json 所属项目与工作区不一致');
+    if (syncCommentResolutions(rawDoc, annotations, new Date().toISOString()) !== rawDoc) {
+      changesRes = await persistCommentResolutions({ projectId, changesFile, annotationsFile, withInternalWrite: ctx?.withInternalWrite ?? null });
+      rawDoc = changesRes.data;
+      annotations = (await readOptionalDoc(annotationsFile))?.data ?? null;
+    }
+    const afterEtag = changesRes?.etag ?? null;
+    if (afterEtag && afterEtag !== beforeEtag) {
+      const notify = onMutated ?? ctx?.onMutated;
+      notify?.({ doc: 'changes', etag: afterEtag, stat: changesRes?.stat ?? ctx?.recordedStats?.get(afterEtag) ?? null, patch: { op: 'reconcile' } });
+    }
+    const reconciled = syncDocumentWithAnnotations(rawDoc, { projectId, canvas: canvasRes?.data ?? null, annotations, now: new Date().toISOString() });
+    const adapter = resolveHostAdapter(hostAdapter);
+    const items = hydrateItemsForView(reconciled, annotations, { connectedAgents });
+    const deliverable = selectDeliverableItems(items);
+    const targetItems = deliverable.length ? deliverable : items.slice(0, 1);
+    const explicitBinding = adapter.resolveBatchBinding({ profile, projectId, items: targetItems, includeDefault: false });
+    const binding = explicitBinding.ok ? explicitBinding : adapter.resolveBatchBinding({ profile, projectId, items: targetItems, includeDefault: true });
+    const explicitConflict = !explicitBinding.ok && explicitBinding.reason !== 'unbound' && explicitBinding.reason !== 'empty';
+    const boardOwners = derivePersistedBoardOwners({ doc: reconciled, deliveries, hostAdapter });
 
-  return {
-    projectId,
-    etag: changesRes?.etag ?? null,
-    data: {
-      schema: SCHEMA_VERSION,
+    return {
       projectId,
-      selectedItemId: reconciled.selectedItemId ?? null,
-      items,
-      batches: reconciled.batches,
-    },
-    summary: summarizeView(items, reconciled.batches),
-    ...(autoUnlockedNotice ? { autoUnlockedNotice } : {}),
-    boardOwners,
-    bindingSummary: explicitBinding.ok
-      ? { bound: true, explicit: true, agentId: explicitBinding.agentId, agentLabel: explicitBinding.agentLabel, host: explicitBinding.host }
-      : explicitConflict
-        ? { bound: false, explicit: false, explicitConflict: true, reason: explicitBinding.reason, message: explicitBinding.message }
-        : binding.ok
-          ? { bound: true, explicit: false, agentId: binding.agentId, agentLabel: binding.agentLabel, host: binding.host }
-          : { bound: false, explicit: false, reason: binding.reason, message: binding.message },
-  };
+      etag: afterEtag,
+      data: { schema: SCHEMA_VERSION, projectId, selectedItemId: reconciled.selectedItemId ?? null, items, batches: reconciled.batches },
+      summary: summarizeView(items, reconciled.batches),
+      ...(autoUnlockedNotice ? { autoUnlockedNotice } : {}),
+      boardOwners,
+      bindingSummary: explicitBinding.ok
+        ? { bound: true, explicit: true, agentId: explicitBinding.agentId, agentLabel: explicitBinding.agentLabel, host: explicitBinding.host }
+        : explicitConflict
+          ? { bound: false, explicit: false, explicitConflict: true, reason: explicitBinding.reason, message: explicitBinding.message }
+          : binding.ok
+            ? { bound: true, explicit: false, agentId: binding.agentId, agentLabel: binding.agentLabel, host: binding.host }
+            : { bound: false, explicit: false, reason: binding.reason, message: binding.message },
+    };
+  });
 }
 
 /** @param {Record<string, any>} opts */
 export async function mutateChangeSheetDrafts({
-  projectDir,
-  profileDir,
-  expectedEtag,
-  body,
-  connectedAgents = [],
-  now = new Date().toISOString(),
+  projectDir, profileDir, expectedEtag, body, connectedAgents = [], withInternalWrite = null, now = new Date().toISOString(),
 }) {
   assertNoForbiddenCanvasFields(body);
   if (Object.hasOwn(body, 'status') || Object.hasOwn(body, 'batches') || Object.hasOwn(body, 'deliveredRevision')) {
@@ -191,44 +133,31 @@ export async function mutateChangeSheetDrafts({
   const { projectReal, projectId, changesFile, annotationsFile, canvasFile } = await assertSafeProjectDir(projectDir);
   assertProjectMatches(body.projectId, projectId);
   await readSafeProfile({ projectReal, profileDir, projectId });
-
-  const [annotationsRes, canvasRes] = await Promise.all([
-    readOptionalDoc(annotationsFile),
-    readOptionalDoc(canvasFile),
-  ]);
-  const canvas = canvasRes?.data ?? null;
-  let annotations = annotationsRes?.data ?? null;
-
-  const result = await saveChangesWithEtag({
-    changesFile,
-    projectId,
-    expectedEtag,
-    mutator: (/** @type {any} */ current) => {
-      const synced = syncDocumentWithAnnotations(current, { projectId, canvas, annotations, now });
-      return applyDraftOperation(synced, body, { projectId, canvas, now, reject });
-    },
-  });
-
-  if (body.op === 'attachAnchorCrop' && typeof body.anchorId === 'string' && body.anchorId.trim() && body.cropRef?.id) {
-    await withLockedAnnotations(annotationsFile, async (/** @type {any} */ annotationsDoc) => {
-      const { changed, doc: updatedAnn } = attachCropRefToAnnotations(annotationsDoc, {
-        anchorId: body.anchorId.trim(),
-        cropRef: body.cropRef,
-      });
-      if (changed) {
-        annotationsDoc.items = updatedAnn.items;
-        annotations = updatedAnn;
-      }
-    }).catch(error => logChangesError('mutateChangeSheetDrafts-attachAnchorCrop', error));
-  }
-
-  const hydratedItems = hydrateItemsForView(result.data, annotations, { connectedAgents });
-  return {
-    projectId,
-    etag: result.etag,
-    data: { ...result.data, items: hydratedItems },
-    summary: summarizeView(hydratedItems, result.data.batches),
-  };
+  const lockDocs = body?.op === 'attachAnchorCrop' ? ['annotations', 'changes'] : ['changes'];
+  return acquireProjectDocsLock(projectReal, lockDocs, () => runWithChangesWriteContext({ withInternalWrite, projectDir: projectReal }, async () => {
+    const [annotationsRes, canvasRes] = await Promise.all([readOptionalDoc(annotationsFile), readOptionalDoc(canvasFile)]);
+    const canvas = canvasRes?.data ?? null;
+    let annotations = annotationsRes?.data ?? null;
+    const result = await saveChangesWithEtag({
+      changesFile, projectId, expectedEtag,
+      mutator: (/** @type {any} */ current) => applyDraftOperation(
+        syncDocumentWithAnnotations(current, { projectId, canvas, annotations, now }),
+        body,
+        { projectId, canvas, now, reject },
+      ),
+    });
+    if (body.op === 'attachAnchorCrop' && typeof body.anchorId === 'string' && body.anchorId.trim() && body.cropRef?.id) {
+      await withLockedAnnotations(annotationsFile, async (/** @type {any} */ annotationsDoc) => {
+        const { changed, doc: updatedAnn } = attachCropRefToAnnotations(annotationsDoc, { anchorId: body.anchorId.trim(), cropRef: body.cropRef });
+        if (changed) {
+          annotationsDoc.items = updatedAnn.items;
+          annotations = updatedAnn;
+        }
+      }).catch(error => logChangesError('mutateChangeSheetDrafts-attachAnchorCrop', error));
+    }
+    const hydratedItems = hydrateItemsForView(result.data, annotations, { connectedAgents });
+    return { projectId, etag: result.etag, stat: result.stat ?? null, data: { ...result.data, items: hydratedItems }, summary: summarizeView(hydratedItems, result.data.batches) };
+  }));
 }
 
 const {
@@ -271,15 +200,8 @@ export { notifyChanges, retryBatchDelivery, supersedeUnconfirmedBatch, resumePen
 
 /** @param {Record<string, any>} [opts] */
 export async function verifyChangeItems({
-  projectDir,
-  profileDir,
-  expectedEtag,
-  body = {},
-  hostAdapter = null,
-  askUserHub = null,
-  connectedAgents = [],
-  presenceHub = null,
-  now = new Date().toISOString(),
+  projectDir, profileDir, expectedEtag, body = {}, hostAdapter = null, askUserHub = null,
+  connectedAgents = [], presenceHub = null, withInternalWrite = null, now = new Date().toISOString(),
 } = {}) {
   assertNoForbiddenCanvasFields(body);
   const { projectId: reqProjectId, itemIds, verifiedBy = 'user', allowPending = false } = body;
@@ -290,10 +212,8 @@ export async function verifyChangeItems({
   assertProjectMatches(reqProjectId, projectId);
   await readSafeProfile({ projectReal, profileDir, projectId });
 
-  const [annotationsRes, canvasRes] = await Promise.all([
-    readOptionalDoc(annotationsFile),
-    readOptionalDoc(canvasFile),
-  ]);
+  return acquireProjectDocsLock(projectReal, ['annotations', 'changes'], () => runWithChangesWriteContext({ withInternalWrite, projectDir: projectReal }, async () => {
+  const [annotationsRes, canvasRes] = await Promise.all([readOptionalDoc(annotationsFile), readOptionalDoc(canvasFile)]);
   const annotations = annotationsRes?.data ?? null;
   const canvas = canvasRes?.data ?? null;
   const idSet = new Set(itemIds);
@@ -388,20 +308,28 @@ export async function verifyChangeItems({
 
   const hydratedItems = hydrateItemsForView(result.data, nextAnnotations, { connectedAgents });
   return {
-    projectId,
-    verifiedIds,
-    etag: result.etag,
+    projectId, verifiedIds, etag: result.etag, stat: result.stat ?? null,
     ...(acceptanceNotifications.length ? { acceptanceNotifications } : {}),
-    data: { ...result.data, items: hydratedItems },
-    summary: summarizeView(hydratedItems, result.data.batches),
+    data: { ...result.data, items: hydratedItems }, summary: summarizeView(hydratedItems, result.data.batches),
   };
+  }));
 }
 
+const recoveryDeps = {
+  reject, assertNoForbiddenCanvasFields, assertSafeProjectDir, assertProjectMatches, readSafeProfile,
+  readOptionalDoc, retryAtomicChanges, saveChangesWithEtag, withLockedAnnotations, syncCommentResolutions,
+  syncDocumentWithAnnotations, readDeliveryReceipt, saveDeliveryReceipt, hydrateItemsForView, summarizeView,
+};
+
 export async function markChangeItemsHandled(/** @type {Record<string, any>} */ opts = {}) {
-  return runMarkChangeItemsHandled(
-    { reject, assertSafeProjectDir, retryAtomicChanges, readOptionalDoc, syncCommentResolutions, readDeliveryReceipt, saveDeliveryReceipt, hydrateItemsForView, summarizeView },
-    opts,
-  );
+  return runWithChangesWriteContext({ withInternalWrite: opts.withInternalWrite ?? null, projectDir: opts.projectDir }, () =>
+    runMarkChangeItemsHandled(recoveryDeps, opts));
+}
+
+export async function forceDismissChangeItems(/** @type {Record<string, any>} */ opts = {}) {
+  return acquireProjectDocsLock(opts.projectDir, ['annotations', 'changes'], () =>
+    runWithChangesWriteContext({ withInternalWrite: opts.withInternalWrite ?? null, projectDir: opts.projectDir }, () =>
+      runForceDismissChangeItems(recoveryDeps, opts)));
 }
 
 /** @param {Record<string, any>} [opts] */
@@ -425,10 +353,7 @@ export async function recallChangeItems({
   assertProjectMatches(reqProjectId, projectId);
   await readSafeProfile({ projectReal, profileDir, projectId });
 
-  const [annotationsRes, canvasRes] = await Promise.all([
-    readOptionalDoc(annotationsFile),
-    readOptionalDoc(canvasFile),
-  ]);
+  const [annotationsRes, canvasRes] = await Promise.all([readOptionalDoc(annotationsFile), readOptionalDoc(canvasFile)]);
   const annotations = annotationsRes?.data ?? null;
   const canvas = canvasRes?.data ?? null;
   const targetSet = new Set(itemIds);
@@ -554,9 +479,10 @@ export async function recallChangeItems({
   }
 
   const hydratedItems = hydrateItemsForView(result.data, annotations, { connectedAgents });
+  /** @type {Record<string, any>} */
   const deliveries = await readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(error => {
     logChangesError('recallChangeItems-readAllReceipts', error);
-    return {};
+    return /** @type {Record<string, any>} */ ({});
   });
   /** @type {any[]} */ const rollbackResults = [];
   for (const { batch, emptied } of touchedBatches) {
@@ -635,6 +561,8 @@ const { agentGetChanges, agentAckChanges, agentReportChanges } = createChangesMc
   attachSharedStyleGuidance,
   readBatchTimestamps,
   readBatchKey,
+  acquireProjectDocsLock,
+  runWithChangesWriteContext,
 });
 
 export { agentGetChanges, agentAckChanges, agentReportChanges };
@@ -643,18 +571,36 @@ const { readChangesJsonBody, parseChangesIfMatch, assertBrowserWriteAuthorized }
 
 export { readChangesJsonBody, parseChangesIfMatch, assertBrowserWriteAuthorized };
 
-export const handleChangesRequest = createChangesHttpHandler({
-  ChangesError,
-  reject,
-  readChangesJsonBody,
-  parseChangesIfMatch,
-  assertBrowserWriteAuthorized,
-  loadChangeSheet,
-  mutateChangeSheetDrafts,
-  notifyChanges,
-  retryBatchDelivery,
-  supersedeUnconfirmedBatch,
-  recallChangeItems,
-  verifyChangeItems,
-  markChangeItemsHandled,
+const baseHandleChangesRequest = createChangesHttpHandler({
+  ChangesError, reject, readChangesJsonBody, parseChangesIfMatch, assertBrowserWriteAuthorized,
+  loadChangeSheet, mutateChangeSheetDrafts, notifyChanges, retryBatchDelivery,
+  supersedeUnconfirmedBatch, recallChangeItems, verifyChangeItems, markChangeItemsHandled, forceDismissChangeItems,
 });
+
+/** @param {any} request @param {Record<string, any>} opts */
+export async function handleChangesRequest(request, opts = {}) {
+  return runWithChangesWriteContext({
+    withInternalWrite: opts.withInternalWrite ?? null,
+    projectDir: opts.projectDir ?? null,
+    onMutated: opts.onMutated ?? null,
+  }, async () => {
+    const ctx = getChangesWriteContext();
+    const rawOnMutated = opts.onMutated;
+    const wrappedOnMutated = typeof rawOnMutated === 'function'
+      ? (/** @type {any} */ info) => {
+          if (info && typeof info === 'object' && typeof info.doc === 'string') {
+            const stat = info.stat ?? (info.etag ? ctx?.recordedStats?.get(info.etag) ?? null : null);
+            const ann = info.checkAnnotations ? ctx?.recordedStats?.get('__last_annotations__') : null;
+            return rawOnMutated({
+              ...info,
+              stat,
+              ...(ann ? { annotationsEtag: ann.etag, annotationsStat: ann.stat } : {}),
+            });
+          }
+          return rawOnMutated(info);
+        }
+      : null;
+    if (ctx) ctx.onMutated = wrappedOnMutated;
+    return baseHandleChangesRequest(request, { ...opts, onMutated: wrappedOnMutated });
+  });
+}

@@ -58,8 +58,14 @@
   text-align: left;
   cursor: pointer;
 }
-.agent-avatar-popover-item:hover {
+.agent-avatar-popover-item:hover:not([data-target-selected="true"], [data-selected="true"]) {
   background: var(--fill-hover);
+}
+.agent-avatar-popover-list[data-has-pill="true"] .agent-avatar-popover-item:hover:not([data-target-selected="true"], [data-selected="true"]) {
+  background: transparent;
+}
+.agent-avatar-popover-item[data-target-selected="true"] {
+  background: var(--fill-selected);
 }
 .agent-avatar-popover-meta {
   display: flex;
@@ -111,8 +117,11 @@
   min-block-size: 30px;
   padding: 5px var(--spacing-2);
 }
-.agent-hover-popover-row:hover {
+.agent-hover-popover-row:hover:not([data-selected="true"]) {
   background: var(--fill-hover);
+}
+.agent-hover-popover-list[data-has-pill="true"] .agent-hover-popover-row:hover:not([data-selected="true"]) {
+  background: transparent;
 }
 .agent-hover-popover-title {
   flex: 1;
@@ -269,6 +278,9 @@
 .agent-bind-picker-option:hover:not([data-bound="true"]) {
   background: var(--fill-hover);
 }
+.agent-bind-picker-list[data-has-pill="true"] .agent-bind-picker-option:hover:not([data-bound="true"]) {
+  background: transparent;
+}
 .agent-bind-picker-option[data-bound="true"] {
   background: var(--fill-selected);
 }
@@ -295,6 +307,9 @@
 }
 .agent-link-candidate:hover:not(:disabled, [data-selected="true"]) {
   background: var(--fill-hover);
+}
+.agent-link-panel-list[data-has-pill="true"] .agent-link-candidate:hover:not(:disabled, [data-selected="true"]) {
+  background: transparent;
 }
 .agent-link-candidate[data-selected="true"] {
   background: var(--fill-selected);
@@ -359,6 +374,9 @@
 }
 .agent-send-picker-item[data-target-selected="true"] {
   background: var(--fill-selected);
+}
+[data-has-pill="true"] .agent-send-picker-item:hover:not([data-target-selected="true"], [data-selected="true"]) {
+  background: transparent;
 }
 .agent-send-picker-check {
   display: inline-flex;

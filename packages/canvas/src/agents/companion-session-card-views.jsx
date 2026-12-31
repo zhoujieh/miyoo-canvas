@@ -11,7 +11,7 @@ import {
   Markdown,
 } from '../ui/rich-controls';
 import { Glyph } from '../ui/icons';
-import { VoiceInlineTextEditor } from '../ui/voice-inline-editor';
+import { VoiceInlineStatusAction, VoiceInlineTextEditor } from '../ui/voice-inline-editor';
 import { VoiceMicIcon, VoicePill, VoiceWaveStrip } from '../ui/voice-pill';
 import { CompanionContextDrawer, renderCompanionComposerBody } from '../ui/companion-composer';
 import { relativeAnnotationTime } from '../review/annotation-time.mjs';
@@ -335,6 +335,7 @@ export function renderCompanionSessionComposerView(/** @type {any} */ {
             ),
             actions: (
               <>
+                {isInlineVoice ? <VoiceInlineStatusAction isFinalizingAsr={Boolean(voiceField?.isFinalizingAsr)} isPolishing={Boolean(voiceField?.isPolishing)} canUndoPolish={Boolean(voiceField?.canUndoPolish)} canRetry={Boolean(voiceField?.canRetry)} onUndoPolish={() => voiceField?.undoPolish?.()} onRetry={() => voiceField?.retryLastCapture?.()} /> : null}
                 {hasVoiceTrigger ? (
                   <IconButton
                     size="sm"
@@ -344,7 +345,7 @@ export function renderCompanionSessionComposerView(/** @type {any} */ {
                     tooltip={isInlineListening ? '暂停语音输入（可随时改字续录）' : '中文语音追问'}
                     data-testid="companion-followup-voice-trigger"
                     data-recording={isInlineListening ? 'true' : undefined}
-                    icon={<VoiceMicIcon active={isInlineListening} size={18} levels={voice?.levels} />}
+                    icon={<VoiceMicIcon active={isInlineListening} size={18} levels={voice?.levels} telemetryStore={voice?.telemetryStore} />}
                     isDisabled={ui.sending || voicePhase === 'summarizing'}
                     onClick={onToggleVoice}
                   />
@@ -365,6 +366,7 @@ export function renderCompanionSessionComposerView(/** @type {any} */ {
                 testId="companion-followup-voice-pill"
                 elapsedMs={voice?.state?.elapsedMs ?? voiceElapsedMs}
                 levels={voice?.levels}
+                telemetryStore={voice?.telemetryStore}
                 warned={Boolean(voice?.state?.warned)}
                 confirmCancel={Boolean(voice?.state?.confirmCancel)}
                 onStop={() => { void voice?.stopAndSummarize?.(); }}
@@ -407,22 +409,16 @@ export function renderCompanionSessionComposerView(/** @type {any} */ {
                     if (ui.composerPickerOpen) dispatchUi({ type: 'SET_FIELD', key: 'composerPickerOpen', value: false });
                     voiceField?.editorHandlers?.onPointerDown?.(event);
                   }}
-                  onPaste={(/** @type {any} */ event) => voiceField?.editorHandlers?.onPaste?.(event)}
-                  onCut={(/** @type {any} */ event) => voiceField?.editorHandlers?.onCut?.(event)}
+                  onPaste={voiceField?.editorHandlers?.onPaste}
+                  onCut={voiceField?.editorHandlers?.onCut}
+                  onCompositionStart={voiceField?.editorHandlers?.onCompositionStart}
+                  onCompositionEnd={voiceField?.editorHandlers?.onCompositionEnd}
                   onClick={inputCaretChange ? emitCaretChange : undefined}
-                  onFocus={(/** @type {any} */ event) => {
-                    dispatchUi({ type: 'SET_FIELD', key: 'inputFocused', value: true });
-                    if (ui.composerPickerOpen) dispatchUi({ type: 'SET_FIELD', key: 'composerPickerOpen', value: false });
-                    if (inputCaretChange) emitCaretChange(event);
-                  }}
+                  onFocus={(/** @type {any} */ event) => { dispatchUi({ type: 'SET_FIELD', key: 'inputFocused', value: true }); if (ui.composerPickerOpen) dispatchUi({ type: 'SET_FIELD', key: 'composerPickerOpen', value: false }); if (inputCaretChange) emitCaretChange(event); }}
                   onBlur={() => dispatchUi({ type: 'SET_FIELD', key: 'inputFocused', value: false })}
-                  onSelect={(/** @type {any} */ event) => {
-                    voiceField?.editorHandlers?.onSelect?.(event);
-                    if (inputCaretChange) emitCaretChange(event);
-                    else slash.handleInputSelect(event);
-                  }}
+                  onSelect={(/** @type {any} */ event) => { voiceField?.editorHandlers?.onSelect?.(event); if (inputCaretChange) emitCaretChange(event); else slash.handleInputSelect(event); }}
                 />
-                {isInlineListening && <VoiceWaveStrip elapsedMs={voice?.state?.elapsedMs ?? voiceElapsedMs} levels={voice?.levels} warned={Boolean(voice?.state?.warned)} />}
+                {isInlineListening && <VoiceWaveStrip elapsedMs={voice?.state?.elapsedMs ?? voiceElapsedMs} levels={voice?.levels} telemetryStore={voice?.telemetryStore} warned={Boolean(voice?.state?.warned)} />}
               </div>
             ) : (
               <textarea

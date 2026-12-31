@@ -175,9 +175,9 @@ html[data-input-modality="keyboard"] .bm-section-toggle:focus-visible {
   top: 0;
   left: 0;
   z-index: 0;
-  background: color-mix(in srgb, var(--bm-ink) 5.5%, transparent);
+  background: var(--fill-hover);
   pointer-events: none;
-  will-change: transform;
+  will-change: transform, width, height, opacity;
 }
 .bm-nav[data-has-pill="true"] .bm-item-row:not([data-active="true"]):hover::before {
   opacity: 0;

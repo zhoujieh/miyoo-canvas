@@ -75,6 +75,11 @@ export function createChangesHttpHelpers({ reject }) {
   return { readChangesJsonBody, parseChangesIfMatch, assertBrowserWriteAuthorized };
 }
 
+const POST_ONLY_PATHS = new Set([
+  '/api/changes/notify', '/api/changes/retry', '/api/changes/supersede',
+  '/api/changes/recall', '/api/changes/verify', '/api/changes/mark-handled', '/api/changes/force-dismiss',
+]);
+
 /** @param {any} deps */
 export function createChangesHttpHandler(deps) {
   const {
@@ -91,6 +96,7 @@ export function createChangesHttpHandler(deps) {
     recallChangeItems,
     verifyChangeItems,
     markChangeItemsHandled,
+    forceDismissChangeItems,
   } = deps;
 
   /**
@@ -158,37 +164,18 @@ export function createChangesHttpHandler(deps) {
 
       if (pathname === '/api/changes/supersede' && request.method === 'POST') {
         assertBrowserWriteAuthorized(request, origin, { forbidAgentHeader: true, verifyPageToken, requirePageToken });
-        const expectedEtag = parseChangesIfMatch(request.headers['if-match']);
-        const body = await readChangesJsonBody(request);
         const result = await supersedeUnconfirmedBatch({
-          projectDir,
-          profileDir,
-          expectedEtag,
-          body,
-          hostAdapter,
-          serverInstanceId,
-          connectedAgents,
-          presenceHub,
-          onMutated,
-          onDirectSettled,
+          projectDir, profileDir, expectedEtag: parseChangesIfMatch(request.headers['if-match']),
+          body: await readChangesJsonBody(request), hostAdapter, serverInstanceId, connectedAgents, presenceHub, onMutated, onDirectSettled,
         });
         onMutated?.({ doc: 'changes', etag: result?.etag, patch: { op: 'supersede' } });
         return { status: result.statusCode, body: result };
       }
-
       if (pathname === '/api/changes/recall' && request.method === 'POST') {
         assertBrowserWriteAuthorized(request, origin, { forbidAgentHeader: true, verifyPageToken, requirePageToken });
-        const expectedEtag = parseChangesIfMatch(request.headers['if-match']);
-        const body = await readChangesJsonBody(request);
         const result = await recallChangeItems({
-          projectDir,
-          profileDir,
-          expectedEtag,
-          body,
-          hostAdapter,
-          serverInstanceId,
-          connectedAgents,
-          presenceHub,
+          projectDir, profileDir, expectedEtag: parseChangesIfMatch(request.headers['if-match']),
+          body: await readChangesJsonBody(request), hostAdapter, serverInstanceId, connectedAgents, presenceHub,
         });
         onMutated?.({ doc: 'changes', etag: result?.etag, patch: { op: 'recall', recalledIds: result?.recalledIds ?? [] } });
         return { status: result.statusCode, body: result };
@@ -205,17 +192,20 @@ export function createChangesHttpHandler(deps) {
 
       if (pathname === '/api/changes/mark-handled' && request.method === 'POST') {
         assertBrowserWriteAuthorized(request, origin, { forbidAgentHeader: true, verifyPageToken, requirePageToken });
-        const expectedEtag = parseChangesIfMatch(request.headers['if-match']);
-        const body = await readChangesJsonBody(request);
-        const result = await markChangeItemsHandled({ projectDir, profileDir, expectedEtag, body, connectedAgents, presenceHub });
+        const result = await markChangeItemsHandled({ projectDir, profileDir, expectedEtag: parseChangesIfMatch(request.headers['if-match']), body: await readChangesJsonBody(request), connectedAgents, presenceHub });
         onMutated?.({ doc: 'changes', etag: result?.etag, patch: { op: 'mark-handled' } });
         return { status: 200, body: result };
       }
-
+      if (pathname === '/api/changes/force-dismiss' && request.method === 'POST') {
+        assertBrowserWriteAuthorized(request, origin, { forbidAgentHeader: true, verifyPageToken, requirePageToken });
+        const result = await forceDismissChangeItems({ projectDir, profileDir, expectedEtag: parseChangesIfMatch(request.headers['if-match']), body: await readChangesJsonBody(request), connectedAgents, presenceHub });
+        onMutated?.({ doc: 'changes', etag: result?.etag, patch: { op: 'force-dismiss', dismissedIds: result?.dismissedIds ?? [] }, checkAnnotations: true });
+        return { status: 200, body: result };
+      }
       if (pathname === '/api/changes') {
         return { status: 405, headers: { Allow: 'GET, PATCH' }, body: { message: '请求方法不受支持' } };
       }
-      if (['/api/changes/notify', '/api/changes/retry', '/api/changes/supersede', '/api/changes/recall', '/api/changes/verify', '/api/changes/mark-handled'].includes(pathname)) {
+      if (POST_ONLY_PATHS.has(pathname)) {
         return { status: 405, headers: { Allow: 'POST' }, body: { message: '请求方法不受支持' } };
       }
       return { status: 404, body: { message: '修改单路径不存在' } };

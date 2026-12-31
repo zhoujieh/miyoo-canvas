@@ -171,14 +171,16 @@ test('[业务] bridge #49/#130L: 页面输入框焦点保护，非输入态单�
     metrics: { x: 100, y: 80, sx: 0.5, sy: 0.5, dpr: 2, clip: { left: 0, top: 0, right: 1200, bottom: 900 } },
   });
 
-  // 1. 非编辑焦点下：单键 Z（含松开 z-up）转发缩放快捷键，Cmd+Z 不误转单键 z，V 正常转发
-  const zEv = b.emitWindow('keydown', { key: 'z', code: 'KeyZ', target: b.elements.normalBtn });
+  // 1. 预览态非交互元素（如 body）焦点下：单键 Z（含松开 z-up）冒泡转发缩放快捷键，Cmd+Z 不误转单键 z，V 正常转发；按钮焦点下不抢键
+  const zOnBtn = b.emitWindow('keydown', { key: 'z', code: 'KeyZ', target: b.elements.normalBtn });
+  assert.equal(zOnBtn.defaultPrevented, false);
+  const zEv = b.emitWindow('keydown', { key: 'z', code: 'KeyZ', target: b.documentObj.body });
   assert.equal(zEv.defaultPrevented, true);
   assert.equal(b.signals.filter(m => m.type === 'shortcut').at(-1).key, 'z');
-  b.emitWindow('keyup', { key: 'z', code: 'KeyZ', target: b.elements.normalBtn });
+  b.emitWindow('keyup', { key: 'z', code: 'KeyZ', target: b.documentObj.body });
   assert.equal(b.signals.filter(m => m.type === 'shortcut').at(-1).key, 'z-up');
-  assert.equal(b.emitWindow('keydown', { key: 'z', code: 'KeyZ', metaKey: true, target: b.elements.normalBtn }).defaultPrevented, false);
-  assert.equal(b.emitWindow('keydown', { key: 'v', code: 'KeyV', target: b.elements.normalBtn }).defaultPrevented, true);
+  assert.equal(b.emitWindow('keydown', { key: 'z', code: 'KeyZ', metaKey: true, target: b.documentObj.body }).defaultPrevented, false);
+  assert.equal(b.emitWindow('keydown', { key: 'v', code: 'KeyV', target: b.documentObj.body }).defaultPrevented, true);
   assert.equal(b.signals.filter(m => m.type === 'shortcut').at(-1).key, 'v');
 
   // 2. 在 edit 模式下将焦点放到各类输入框时，空格/V/C/Z/Backspace 全部放行给输入框
@@ -625,20 +627,45 @@ test('[业务] #154 selectorOf 对包含大量 StyleX 原子类的节点生成�
   assert.ok(reply.result.selector.length < 100);
 });
 
-test('[业务] bridge #169: preview 模式下 iframe 获焦按 Escape 穿透上报 shortcut，编辑态/对话框保持原有语义', async () => {
+test('[业务] bridge #169/P0-8: 预览态零捕获抢键，<div role="dialog"> 按 Escape 与 <button> 按 Tab/Space 不被吞，空白焦点且无浮层时冒泡转发', async () => {
   const b = gestureBridge();
   await b.send({ type: 'init' });
   await b.request('canvas-metrics', {
     active: true,
     metrics: { x: 100, y: 80, sx: 0.5, sy: 0.5, dpr: 2, clip: { left: 0, top: 0, right: 1200, bottom: 900 } },
   });
-  const escBtn = b.emitWindow('keydown', { key: 'Escape', code: 'Escape', target: b.elements.normalBtn });
-  assert.equal(escBtn.defaultPrevented, true);
+
+  // 1. 预览态焦点在 <button> 或 <input>：Tab / Space / Escape 均不拦截、不上报画布快捷键
+  for (const [key, code] of [['Tab', 'Tab'], [' ', 'Space'], ['Escape', 'Escape']]) {
+    const ev = b.emitWindow('keydown', { key, code, target: b.elements.normalBtn });
+    assert.equal(ev.defaultPrevented, false, `<button> 上按 ${key} 不得被拦截`);
+  }
+  assert.equal(b.emitWindow('keydown', { key: 'Escape', code: 'Escape', target: b.elements.textInput }).defaultPrevented, false);
+  assert.equal(b.signals.filter(m => m.type === 'shortcut' || m.type === 'space').length, 0);
+
+  // 2. 预览态空白非交互焦点且无浮层：Escape 冒泡上报 shortcut
+  const escBody = b.emitWindow('keydown', { key: 'Escape', code: 'Escape', target: b.documentObj.body });
+  assert.equal(escBody.defaultPrevented, true);
   assert.equal(b.signals.filter(m => m.type === 'shortcut').at(-1)?.key, 'escape');
 
-  const escInput = b.emitWindow('keydown', { key: 'Escape', code: 'Escape', target: b.elements.textInput });
-  assert.equal(escInput.defaultPrevented, true);
-  assert.equal(b.signals.filter(m => m.type === 'shortcut').length, 2);
+  // 3. 页面存在 <div role="dialog" aria-modal="true"> 打开浮层时：预览态按 Escape 零拦截，留给业务弹窗关闭
+  const modal = b.documentObj.createElement('div');
+  modal.setAttribute('role', 'dialog');
+  modal.setAttribute('aria-modal', 'true');
+  b.documentObj.body.append(modal);
+  const origQsa = b.documentObj.querySelectorAll;
+  b.documentObj.querySelectorAll = sel => (sel.includes('[role="dialog"]') ? [modal] : origQsa(sel));
+  const beforeDialogEsc = b.signals.filter(m => m.type === 'shortcut').length;
+  const escInModal = b.emitWindow('keydown', { key: 'Escape', code: 'Escape', target: b.documentObj.body });
+  assert.equal(escInModal.defaultPrevented, false);
+  assert.equal(b.signals.filter(m => m.type === 'shortcut').length, beforeDialogEsc);
+
+  // 4. 切换到 edit 态后：保持原有捕获接管行为 100% 不变
+  b.documentObj.querySelectorAll = origQsa;
+  await b.request('setCanvasTool', { tool: 'edit' });
+  const editEscInput = b.emitWindow('keydown', { key: 'Escape', code: 'Escape', target: b.elements.textInput });
+  assert.equal(editEscInput.defaultPrevented, true);
+  assert.equal(b.signals.filter(m => m.type === 'shortcut').at(-1)?.key, 'escape');
 });
 
 test('[业务] bridge：HELLO 消息上报 containerBound 状态（有容器 true / 退化无容器 false）（#182）', () => {

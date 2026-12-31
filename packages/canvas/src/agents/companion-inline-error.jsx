@@ -1,6 +1,6 @@
 // @ts-check
 import React, { useEffect, useMemo, useState } from 'react';
-import { Button, Card, HStack, IconButton, Text } from '../ui/controls';
+import { Button, Card, HStack, IconButton, Text } from '../ui/workspace-controls';
 import { Glyph } from '../ui/icons';
 import {
   filterOnlineBots,
@@ -330,14 +330,49 @@ export function useTerminalBatchStreamSync(/** @type {any} */ {
 
 const VERIFY_CONFIRM_COPY = '请确认此改动是否验收通过？';
 
+const IN_FLIGHT_ACTION_STATUSES = new Set(['notified', 'acked', 'queued', 'processing']);
+const FAILED_ACTION_STATUSES = new Set(['error', 'failed', 'delivery_failed', 'returned', 'rejected']);
+
+function isInFlightChangeItem(/** @type {any} */ item) {
+  return Boolean(
+    item && (
+      IN_FLIGHT_ACTION_STATUSES.has(item.status)
+      || IN_FLIGHT_ACTION_STATUSES.has(item.unifiedState)
+      || item.activeBatchId
+    ),
+  );
+}
+
 /**
- * 兜底清除非待验态或孤立改动项（评论走删除、样式走删草稿/已交付、其余走验收消除）。
+ * 兜底清除非待验态或孤立改动项（进行中条目与 prompt 优先走强制终止清除，评论走删除、样式走删草稿/已交付、其余走验收消除）。
  */
 export async function dismissCompanionItem(/** @type {any} */ item, /** @type {any} */ {
   review = null, changeSheet = null, stateRef = null, activeFocusPin = null,
   shouldDismissAfterVerify = null, onDismissPin = null, onFallbackVerify = null,
+  showTransientStatus = null, getLastError = null,
 } = {}) {
   if (!item?.id) return false;
+  const inFlight = isInFlightChangeItem(item);
+  const runForceDismiss = async () => {
+    if (typeof changeSheet?.forceDismissItems !== 'function') {
+      showTransientStatus?.('当前无法终止并清除该条目，请刷新页面后重试', 0);
+      return false;
+    }
+    const ok = await changeSheet.forceDismissItems([item.id]);
+    if (ok === false) {
+      const errMsg = getLastError?.() || changeSheet?.getLastError?.() || '';
+      showTransientStatus?.(errMsg || '终止并清除失败，请刷新页面后重试', 0);
+      return false;
+    }
+    if (ok && shouldDismissAfterVerify?.({ state: stateRef?.current, focusPin: activeFocusPin, verifiedItemId: item.id })) {
+      onDismissPin?.();
+    }
+    return Boolean(ok);
+  };
+
+  if (inFlight) {
+    return runForceDismiss();
+  }
   if (item.kind === 'comment' && item.annotationId && review?.requestDelete) {
     review.requestDelete({ id: item.annotationId });
     return true;
@@ -345,16 +380,21 @@ export async function dismissCompanionItem(/** @type {any} */ item, /** @type {a
   if (item.kind === 'style' && changeSheet?.deleteStyleItem) {
     const allowDelivered = Boolean((item.deliveredRevision ?? 0) > 0 || item.status !== 'pending');
     const ok = await changeSheet.deleteStyleItem(item.id, { allowDelivered });
+    if (ok === false) {
+      const errMsg = getLastError?.() || changeSheet?.getLastError?.() || '';
+      showTransientStatus?.(errMsg || '清除失败，请刷新页面后重试', 0);
+      return false;
+    }
     if (ok && shouldDismissAfterVerify?.({ state: stateRef?.current, focusPin: activeFocusPin, verifiedItemId: item.id })) {
       onDismissPin?.();
     }
-    return ok;
+    return Boolean(ok);
+  }
+  if (item.kind === 'prompt' && typeof changeSheet?.forceDismissItems === 'function') {
+    return runForceDismiss();
   }
   return onFallbackVerify ? onFallbackVerify(item) : false;
 }
-
-const IN_FLIGHT_ACTION_STATUSES = new Set(['notified', 'acked', 'queued', 'processing']);
-const FAILED_ACTION_STATUSES = new Set(['error', 'failed', 'delivery_failed', 'returned', 'rejected']);
 
 export function resolveChangeItemActionCopy(/** @type {any} */ item, /** @type {any} */ { canVerify = false } = {}) {
   if (canVerify) return VERIFY_CONFIRM_COPY;
@@ -366,7 +406,7 @@ export function resolveChangeItemActionCopy(/** @type {any} */ item, /** @type {
 }
 
 /**
- * 会话卡内单条改动项的「回到现场 / 验收通过 / 清除」操作行。
+ * 会话卡内单条改动项的「回到现场 / 验收通过 / 清除 / 终止并清除」操作行。
  * 仅在确处待验收态（done/replied 且具备 onVerifyItem）时显示验收提示，其余状态提供准确文案与可清除兜底出口。
  */
 export function ChangeItemActionRow(/** @type {any} */ { item, onRestoreAnchor, onVerifyItem, onDismissItem = null }) {
@@ -375,6 +415,8 @@ export function ChangeItemActionRow(/** @type {any} */ { item, onRestoreAnchor, 
   const isDone = status === 'done' || status === 'replied';
   const canVerify = Boolean(isDone && onVerifyItem);
   const canDismiss = Boolean(!canVerify && onDismissItem);
+  const isInFlight = IN_FLIGHT_ACTION_STATUSES.has(status) || IN_FLIGHT_ACTION_STATUSES.has(item?.unifiedState);
+  const dismissLabel = isInFlight ? '终止并清除' : '清除';
   const labelText = resolveChangeItemActionCopy(item, { canVerify });
   return (
     <Card
@@ -425,7 +467,7 @@ export function ChangeItemActionRow(/** @type {any} */ { item, onRestoreAnchor, 
             <Button
               size="sm"
               variant="ghost"
-              label="清除"
+              label={dismissLabel}
               isLoading={pending}
               data-testid="companion-dismiss-item"
               onClick={async (/** @type {any} */ event) => {

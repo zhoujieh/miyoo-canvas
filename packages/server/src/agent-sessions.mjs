@@ -2,14 +2,16 @@
 import { lstat, mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { sanitizeDisplayName } from '@miyoo/schema/presence';
+import { expectedOrcaAgentId, isPlainObject as isObject, resolveBoardGroupId } from '@miyoo/schema/runtime-primitives';
 import { patch, read, SCHEMA_VERSION, StoreError, write } from './schema-backup.mjs';
 import { validateBotSelection } from './host-bots.mjs';
 import { ORCA_SESSION_ID_RE, sanitizeSessionTitle } from './host-wakeup-bindings.mjs';
 import { createSessionViewHelpers } from './agent-sessions-view.mjs';
-import { expectedOrcaAgentId, isPlainObject as isObject } from './runtime-utils.mjs';
 import { normalizeOrcaSessionId } from './orca-workspace.mjs';
-import { sanitizeDisplayName } from './presence.mjs';
 import { within } from './project-location.mjs';
+
+export { resolveBoardGroupId };
 
 export const AGENT_SESSIONS_FILENAME = 'agent-sessions.json';
 export const UNGROUPED_GROUP_KEY = ':ungrouped';
@@ -253,34 +255,6 @@ export async function mutateAgentSessions({ projectDir, profileDir, projectId, m
     }
   }
   throw new Error('保存会话登记表冲突重试耗尽');
-}
-
-/**
- * 从 `canvas.json` 的 `parent` 链实时解析画板当前所属顶级分组（`groupId`）；未分组画板返回 `null`。
- * 绝不把画板 ID 写入分组绑定表。
- */
-export function resolveBoardGroupId(/** @type {any} */ canvas, /** @type {any} */ sceneId) {
-  if (!isObject(canvas) || typeof sceneId !== 'string' || !sceneId.trim()) return null;
-  const groupIds = new Set((canvas.groups ?? []).map((/** @type {any} */ item) => item?.id).filter(Boolean));
-  const parentById = new Map();
-  for (const list of [canvas.groups, canvas.pages, canvas.scenes]) {
-    for (const item of list ?? []) {
-      if (item?.id && typeof item.parent === 'string' && item.parent.trim()) {
-        parentById.set(item.id, item.parent.trim());
-      }
-    }
-  }
-  let current = sceneId.trim();
-  let topGroup = groupIds.has(current) ? current : null;
-  const visited = new Set([current]);
-  for (let depth = 0; depth < 32; depth += 1) {
-    const parent = parentById.get(current);
-    if (!parent || visited.has(parent)) break;
-    visited.add(parent);
-    if (groupIds.has(parent)) topGroup = parent;
-    current = parent;
-  }
-  return topGroup;
 }
 
 export function getGroupSessionSlot(/** @type {any} */ doc, /** @type {any} */ groupId) {

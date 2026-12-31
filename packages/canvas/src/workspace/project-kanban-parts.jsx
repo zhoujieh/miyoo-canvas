@@ -14,7 +14,7 @@ import {
   MoreMenu as RawMoreMenu,
   StatusDot as RawStatusDot,
   SurfaceCard as RawSurfaceCard,
-} from '../ui/controls';
+} from '../ui/core-controls';
 import { Glyph as RawGlyph } from '../ui/icons';
 import {
   PROJECT_KANBAN_COLUMNS,

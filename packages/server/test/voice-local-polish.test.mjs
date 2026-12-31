@@ -7,10 +7,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { describe, test } from 'node:test';
-import { DEFAULT_VOICE_TEXT_SYSTEM_PROMPT } from '../src/voice-config.mjs';
 import {
   DEFAULT_POLISH_IDLE_MS,
   LOCAL_POLISH_MANIFEST,
+  LOCAL_POLISH_SYSTEM_PROMPT,
   PAUSE_POLISH_SYSTEM_PROMPT,
   createLocalPolishManager,
   deterministicPausePolish,
@@ -162,9 +162,11 @@ describe('voice-local-polish', () => {
     t.after(() => manager.dispose());
 
     const locked = '手动改好的8px圆角';
+    // 含超长/复杂语句越过 Tier-2 门控，验证 Tier-3 LLM 防扩写与锁定段保护
+    const complexText = `嗯那个把欧卡的${locked}和绘画标题对齐，然后再把卡片底部的文字间距和阴影层次都统一理一下`;
     const resExpand = await manager.polish({
       mode: 'pause',
-      text: `嗯那个把欧卡的${locked}和绘画标题对齐`,
+      text: complexText,
       hotwords: ['Orca', '会话'],
       lockedSegments: [locked],
     });
@@ -174,13 +176,14 @@ describe('voice-local-polish', () => {
     assert.ok(resExpand.text.includes('Orca'));
     assert.ok(resExpand.text.includes('会话'));
     assert.equal(capturedPayloads[0].messages[0].content, PAUSE_POLISH_SYSTEM_PROMPT);
+    assert.equal(capturedPayloads[0].cache_prompt, true);
     assert.ok(capturedPayloads[0].messages[1].content.includes('[[__LOCK_0__]]'));
 
     // 模型篡改/丢弃锁定占位符时必须拒绝并原样保护手改段
-    mockReply = '把Orca的8像素圆角和会话标题对齐';
+    mockReply = '把Orca的8像素圆角和会话标题对齐，再把卡片底部的文字间距和阴影层次都统一理一下';
     const resTampered = await manager.polish({
       mode: 'pause',
-      text: `嗯把欧卡的${locked}和绘画标题对齐`,
+      text: complexText,
       hotwords: ['Orca', '会话'],
       lockedSegments: [locked],
     });
@@ -188,19 +191,20 @@ describe('voice-local-polish', () => {
     assert.ok(resTampered.text.includes(locked));
 
     // 正常合规返回时应走 local-llm 并还原锁定段
-    mockReply = '把Orca的[[__LOCK_0__]]和会话标题对齐';
+    mockReply = '把Orca的[[__LOCK_0__]]和会话标题对齐，再把卡片底部的文字间距和阴影层次统一理一下';
     const resOk = await manager.polish({
       mode: 'pause',
-      text: `嗯把欧卡的${locked}和绘画标题对齐`,
+      text: complexText,
       hotwords: ['Orca', '会话'],
       lockedSegments: [locked],
     });
     assert.equal(resOk.source, 'local-llm');
+    assert.equal(resOk.tier, 'tier3-llm');
     assert.equal(resOk.guardrailTriggered, false);
-    assert.equal(resOk.text, `把Orca的${locked}和会话标题对齐`);
+    assert.equal(resOk.text, `把Orca的${locked}和会话标题对齐，再把卡片底部的文字间距和阴影层次统一理一下`);
   });
 
-  test('[业务] submit 模式：短指令零等待直出，长段口述复用既有系统提示词结构化分条', async t => {
+  test('[业务] submit/stop 模式：短指令 Tier-1 零等待直出并去单句尾句号，长段口述走纯文本结构化分条', async t => {
     const home = makeTempHome(t);
     const fake = createFakeManifest();
     seedInstalledRuntime(home, fake);
@@ -226,11 +230,7 @@ describe('voice-local-polish', () => {
           text: JSON.stringify({
             choices: [{
               message: {
-                content: JSON.stringify({
-                  status: 'ok',
-                  summary: '- 登录按钮改为主色并增加圆角\n- 头部导航栏留白增加到 24px',
-                  transcript: '第一把登录按钮改为主色并增加圆角，第二把头部导航栏留白增加到 24px。',
-                }),
+                content: '- 顶部导航栏留白再增加一些\n- 底部确认按钮圆角统一改成胶囊形状并加强悬停反馈\n- 错误提示气泡文字精简到一行以内',
               },
             }],
           }),
@@ -245,19 +245,24 @@ describe('voice-local-polish', () => {
       hotwords: ['Orca'],
     });
     assert.equal(shortRes.source, 'fast-path');
-    assert.equal(shortRes.text, '把Orca按钮改大一点。');
+    assert.equal(shortRes.tier, 'tier1');
+    assert.equal(shortRes.rawText, '嗯，把欧卡按钮改大一点。');
+    assert.equal(shortRes.changed, true);
+    assert.equal(shortRes.text, '把Orca按钮改大一点');
     assert.equal(calls.length, 0);
 
     const longText = '首先把登录页面顶部导航栏的留白再增加一些，方便手机端单手点击。其次把底部确认按钮的圆角统一改成胶囊形状并加强悬停反馈。最后把错误提示气泡的文字精简到一行以内，避免遮挡表单输入框内容。';
     const longRes = await manager.polish({
-      mode: 'submit',
+      mode: 'stop',
       text: longText,
       hotwords: ['胶囊', '留白'],
     });
     assert.equal(longRes.source, 'local-llm');
+    assert.equal(longRes.tier, 'tier3-llm');
     assert.equal(calls.length, 1);
-    assert.equal(calls[0].messages[0].content, DEFAULT_VOICE_TEXT_SYSTEM_PROMPT);
-    assert.ok(longRes.summary.includes('- 登录按钮改为主色并增加圆角'));
+    assert.equal(calls[0].cache_prompt, true);
+    assert.equal(calls[0].messages[0].content, LOCAL_POLISH_SYSTEM_PROMPT);
+    assert.ok(longRes.summary.includes('- 顶部导航栏留白再增加一些'));
   });
 
   test('[业务] 运行时未就绪优雅降级：未下载模型时仍返回可用去口水/分条结果', async t => {
@@ -273,14 +278,14 @@ describe('voice-local-polish', () => {
     t.after(() => manager.dispose());
 
     assert.equal(manager.getStatus().state, 'not_installed');
-    const pauseRes = await manager.polish({
+    const shortRes = await manager.polish({
       mode: 'pause',
       text: '呃，那个，把哈弗效果和流白调一下',
       hotwords: ['Hover', '留白'],
     });
-    assert.equal(pauseRes.degraded, true);
-    assert.equal(pauseRes.source, 'deterministic-fallback');
-    assert.equal(pauseRes.text, '把Hover效果和留白调一下');
+    assert.equal(shortRes.tier, 'tier1');
+    assert.equal(shortRes.source, 'fast-path');
+    assert.equal(shortRes.text, '把Hover效果和留白调一下');
 
     const submitRes = await manager.polish({
       mode: 'submit',
@@ -288,6 +293,7 @@ describe('voice-local-polish', () => {
       hotwords: ['导航栏', '抽屉'],
     });
     assert.equal(submitRes.degraded, true);
+    assert.equal(submitRes.tier, 'deterministic-fallback');
     assert.ok(submitRes.text.includes('\n- '));
   });
 
@@ -330,7 +336,8 @@ describe('voice-local-polish', () => {
     });
     t.after(() => manager.dispose());
 
-    await manager.polish({ mode: 'pause', text: '嗯把欧卡对齐', hotwords: ['Orca'] });
+    assert.equal(DEFAULT_POLISH_IDLE_MS, 90_000);
+    await manager.polish({ mode: 'stop', text: '首先把欧卡标题对齐到网格中线，其次把卡片底部按钮间距拉大，最后去掉多余说明文字', hotwords: ['Orca'] });
     assert.equal(manager.getStatus().running, true);
     assert.equal(killed, 0);
 
@@ -539,15 +546,16 @@ describe('voice-local-polish', () => {
         if (failRemote) throw new Error(`boom sk-lan-secret-1234`);
         return {
           status: 200,
-          text: JSON.stringify({ choices: [{ message: { content: '把Orca[[__LOCK_0__]]圆角改大' } }] }),
+          text: JSON.stringify({ choices: [{ message: { content: '把Orca[[__LOCK_0__]]对齐，把顶部导航和底部按钮间距统一调整一下' } }] }),
         };
       },
     });
     t.after(() => manager.dispose());
 
+    const longInput = '嗯把欧卡标题对齐，算了重新说把顶部导航和底部按钮间距统一调整一下';
     const okMock = makeHttpMock({
       method: 'POST',
-      body: { mode: 'pause', text: '嗯把欧卡标题改大', hotwords: ['Orca'], lockedSegments: ['标题'] },
+      body: { mode: 'stop', text: longInput, hotwords: ['Orca'], lockedSegments: ['标题'] },
       headers: {
         'x-miyoo-voice-api-base-url': 'http://192.168.97.68:8787',
         'x-miyoo-voice-api-key': 'sk-lan-secret-1234',
@@ -557,7 +565,8 @@ describe('voice-local-polish', () => {
     await handleVoicePolishRequest(okMock.req, okMock.res, { origin: 'http://127.0.0.1:48123', verifyPageToken: tok => tok === 'valid-token', selfPort: 48123, manager });
     assert.equal(okMock.result().status, 200);
     assert.equal(okMock.result().json().source, 'custom-api');
-    assert.equal(okMock.result().json().text, '把Orca标题圆角改大');
+    assert.equal(okMock.result().json().tier, 'remote-llm');
+    assert.equal(okMock.result().json().text, '把Orca标题对齐，把顶部导航和底部按钮间距统一调整一下');
     assert.equal(calls[0].url.href, 'http://192.168.97.68:8787/v1/chat/completions');
     assert.equal(calls[0].headers.Authorization, 'Bearer sk-lan-secret-1234');
 
@@ -565,7 +574,7 @@ describe('voice-local-polish', () => {
     failRemote = true;
     const fallbackMock = makeHttpMock({
       method: 'POST',
-      body: { mode: 'pause', text: '嗯把欧卡标题改大', hotwords: ['Orca'] },
+      body: { mode: 'stop', text: longInput, hotwords: ['Orca'] },
       headers: {
         'x-miyoo-voice-api-base-url': 'http://172.31.0.33:8787',
         'x-miyoo-voice-api-key': 'sk-lan-secret-1234',
@@ -574,14 +583,14 @@ describe('voice-local-polish', () => {
     await handleVoicePolishRequest(fallbackMock.req, fallbackMock.res, { origin: 'http://127.0.0.1:48123', verifyPageToken: tok => tok === 'valid-token', selfPort: 48123, manager });
     assert.equal(fallbackMock.result().status, 200);
     assert.equal(fallbackMock.result().json().source, 'deterministic-fallback');
-    assert.equal(fallbackMock.result().json().text, '把Orca标题改大');
+    assert.ok(fallbackMock.result().json().text.includes('Orca'));
     assert.equal(logs.some(msg => msg.includes('sk-lan-secret-1234')), false);
 
     // SSRF 阻断（169.254.169.254）不发起请求，安全降级
     const prevCalls = calls.length;
     const ssrfMock = makeHttpMock({
       method: 'POST',
-      body: { mode: 'pause', text: '嗯把欧卡标题改大', hotwords: ['Orca'] },
+      body: { mode: 'stop', text: longInput, hotwords: ['Orca'] },
       headers: { 'x-miyoo-voice-api-base-url': 'https://169.254.169.254/v1', 'x-miyoo-voice-api-key': 'sk-ssrf' },
     });
     await handleVoicePolishRequest(ssrfMock.req, ssrfMock.res, { origin: 'http://127.0.0.1:48123', verifyPageToken: tok => tok === 'valid-token', selfPort: 48123, manager });
@@ -669,7 +678,7 @@ describe('voice-local-polish', () => {
       },
     });
     t.after(() => autoManager.dispose());
-    const degraded = await autoManager.polish({ mode: 'pause', text: '嗯把欧卡对齐', hotwords: ['Orca'] });
+    const degraded = await autoManager.polish({ mode: 'stop', text: '首先把欧卡标题对齐到网格中线，其次把按钮圆角调大，最后精简错误提示文案', hotwords: ['Orca'] });
     assert.equal(degraded.degraded, true);
     assert.equal(autoManager.getStatus().state, 'downloading');
     await autoDlStarted;

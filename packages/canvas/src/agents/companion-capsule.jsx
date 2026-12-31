@@ -1,14 +1,13 @@
 // @ts-check
-import React, { useEffect, useRef, useState } from 'react';
-import { IconButton, Text } from '../ui/controls';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { ChatSendButton, IconButton, Text } from '../ui/controls';
 import { useCapsuleAutoFocus, useCapsuleFrameTransition } from './companion-capsule-effects';
-import { ChatSendButton } from '../ui/rich-controls';
 import { CompanionInlineError } from './companion-inline-error';
 import { Glyph } from '../ui/icons';
 import { MiyooAvatar } from '../ui/miyoo-avatar';
-import { VoiceInlineTextEditor } from '../ui/voice-inline-editor';
+import { VoiceInlineStatusAction, VoiceInlineTextEditor } from '../ui/voice-inline-editor';
 import { VoiceMicIcon, VoicePill } from '../ui/voice-pill';
-import { createInlineVoiceEditorHandlers, resolveInlineVoiceFieldState } from '../review/use-inline-voice-field.mjs';
+import { createInlineVoiceEditorHandlers, useVoiceFieldState } from '../review/use-inline-voice-field.mjs';
 import {
   CAPSULE_COLLAPSE_HYSTERESIS_PX, CAPSULE_COLLAPSE_HYSTERESIS_RATIO, CAPSULE_MAX_HEIGHT,
   CAPSULE_SINGLE_LINE_HEIGHT, CompanionContextDrawer, estimateCapsuleTextWidthPx,
@@ -17,9 +16,24 @@ import {
 } from '../ui/companion-composer';
 import { AnimatePresence, MOTION_DURATION, MOTION_EASE, SHARED_LAYOUT_SPRING, motion } from '../ui/motion';
 import { isImeComposingKeyEvent } from '../review/annotation-input';
-import { AgentPickerPopover } from './agent-picker-popover';
 import { AgentTargetIcon } from './agent-status-pill';
-import { SlashCommandMenu, useSlashCommandTrigger } from './slash-command-menu';
+import { useSlashCommandTrigger } from './use-slash-command-trigger.mjs';
+
+const AgentPickerPopover = /** @type {import('react').ComponentType<any>} */ (
+  lazy(() => import('./agent-picker-popover').then(m => ({ default: m.AgentPickerPopover })))
+);
+/** @param {any} props */
+function LazyAgentPickerPopover({ open, ...props }) {
+  if (!open) return null;
+  return (
+    <Suspense fallback={null}>
+      <AgentPickerPopover open={open} {...props} />
+    </Suspense>
+  );
+}
+const SlashCommandMenu = /** @type {import('react').ComponentType<any>} */ (
+  lazy(() => import('./slash-command-menu').then(m => ({ default: m.SlashCommandMenu })))
+);
 
 const EMPTY = /** @type {readonly any[]} */ (Object.freeze([]));
 export const CAPSULE_EXPANDED_WIDTH = 368;
@@ -144,7 +158,7 @@ export function CompanionCapsule(/** @type {any} */ {
   const inputRef = useRef(/** @type {any} */ (null));
 
   const isSessionFollowUp = Boolean(pinContext && onExpandSession);
-  const voiceField = resolveInlineVoiceFieldState({ voice, captureIdPrefix, text, legacyVoicePhase: promptVoicePhase });
+  const voiceField = useVoiceFieldState({ voice, captureIdPrefix, text, legacyVoicePhase: promptVoicePhase });
   const isInlineVoice = voiceField.isInlineVoice;
   const isInlineListening = voiceField.isListening;
   const displayComposerText = voiceField.displayText;
@@ -317,6 +331,19 @@ export function CompanionCapsule(/** @type {any} */ {
           }}
         />
       )}
+      {isInlineVoice && (
+        <VoiceInlineStatusAction
+          isFinalizingAsr={voiceField.isFinalizingAsr}
+          isPolishing={voiceField.isPolishing}
+          canUndoPolish={voiceField.canUndoPolish}
+          canRetry={voiceField.canRetry}
+          onUndoPolish={() => {
+            const res = voice?.undoPolish?.();
+            if (res?.changed && typeof res.text === 'string') onChangeText?.(res.text);
+          }}
+          onRetry={() => voice?.retryLastCapture?.()}
+        />
+      )}
       {hasVoiceTrigger && (
         <IconButton
           size="sm"
@@ -326,7 +353,7 @@ export function CompanionCapsule(/** @type {any} */ {
           tooltip={isInlineListening ? '暂停语音输入（可随时改字续录）' : '语音输入'}
           data-testid="companion-voice-trigger"
           data-recording={isInlineListening ? 'true' : undefined}
-          icon={<VoiceMicIcon active={isInlineListening} size={18} levels={voice?.levels} />}
+          icon={<VoiceMicIcon active={isInlineListening} size={18} levels={voice?.levels} telemetryStore={voice?.telemetryStore} />}
           isDisabled={submitting || promptVoicePhase === 'summarizing'}
           onClick={onToggleVoice}
         />
@@ -354,30 +381,35 @@ export function CompanionCapsule(/** @type {any} */ {
       transition={contentFadeTransition}
       onCompositionStart={() => {
         onComposingChange?.(true);
-        if (isInlineListening) voiceHandlers.pauseFromElement(inputRef.current, displayComposerText);
+        voiceHandlers.onCompositionStart({ currentTarget: inputRef.current });
       }}
-      onCompositionEnd={() => onComposingChange?.(false)}
+      onCompositionEnd={() => {
+        onComposingChange?.(false);
+        voiceHandlers.onCompositionEnd();
+      }}
     >
-      <AnimatePresence>
-        {slash.slashOpen && (
-          <SlashCommandMenu
-            key="slash-menu"
-            ref={slash.menuRef}
-            anchorRef={capsuleRef}
-            inputRef={inputRef}
-            items={slash.slashItems}
-            selectedIds={selectedSlashIds}
-            query={slash.query}
-            resetKey={slash.slashSig}
-            placement="top"
-            onSelect={slash.handleChooseSlashItem}
-            onClose={slash.closeSlashMenu}
-          />
-        )}
-      </AnimatePresence>
+      <Suspense fallback={null}>
+        <AnimatePresence>
+          {slash.slashOpen && (
+            <SlashCommandMenu
+              key="slash-menu"
+              ref={slash.menuRef}
+              anchorRef={capsuleRef}
+              inputRef={inputRef}
+              items={slash.slashItems}
+              selectedIds={selectedSlashIds}
+              query={slash.query}
+              resetKey={slash.slashSig}
+              placement="top"
+              onSelect={slash.handleChooseSlashItem}
+              onClose={slash.closeSlashMenu}
+            />
+          )}
+        </AnimatePresence>
+      </Suspense>
 
       {!isSessionFollowUp && (
-        <AgentPickerPopover
+        <LazyAgentPickerPopover
           open={agentPickerOpen}
           anchorRef={capsuleRef}
           triggerSelector='[data-testid="companion-agent-trigger"]'
@@ -469,6 +501,7 @@ export function CompanionCapsule(/** @type {any} */ {
                 testId="companion-voice-pill"
                 elapsedMs={voice?.state?.elapsedMs ?? 0}
                 levels={voice?.levels}
+                telemetryStore={voice?.telemetryStore}
                 warned={Boolean(voice?.state?.warned)}
                 confirmCancel={Boolean(voice?.state?.confirmCancel)}
                 onStop={() => { void voice?.stopAndSummarize?.(); }}
@@ -501,6 +534,8 @@ export function CompanionCapsule(/** @type {any} */ {
                 onPointerDown={voiceHandlers.onPointerDown}
                 onPaste={voiceHandlers.onPaste}
                 onCut={voiceHandlers.onCut}
+                onCompositionStart={voiceHandlers.onCompositionStart}
+                onCompositionEnd={voiceHandlers.onCompositionEnd}
                 onChange={(/** @type {any} */ event) => {
                   const { nextVal, nextCaret } = voiceHandlers.onChange(event);
                   slash.handleInputChange(nextVal, nextCaret);

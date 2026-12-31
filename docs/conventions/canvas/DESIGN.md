@@ -91,7 +91,9 @@ motion:
 - **表面层级清晰**：遵循「画布底 `--colors-canvas` → 面板/卡片 `--colors-surface` → 交互态填充 `--fill-hover` / `--fill-selected` / `--fill-control` → 悬浮毛玻璃 `--glass-surface`」层级；不透明设置侧栏遵循「面板 → 分组卡片 → 控件」三级表面。列表悬停/键盘焦点胶囊（`--fill-hover`）与已选中行底色（`--fill-selected`）分离并存（hover 更浅、select 更深，悬停已选行不叠黑），键盘方向键只移 hover 胶囊、回车才选中；圆角与容器内边距同心配合（悬浮弹层 `22px` 外 + `10px` 边距 → `12px` 内圆角）。
 - **浮层材质全局托管**：所有浮层、抽屉、弹窗、右键菜单与 Tooltip 的毛玻璃、边框与遮罩由全局主题统一控制（集中承载于 `packages/canvas/src/ui/shell.css`），业务侧禁写不透明覆写或独立阴影；设置抽屉使用更通透的 `--glass-drawer-surface` / `--glass-drawer-filter` 并以 `--glass-card-surface` + `--glass-card-border` 衬托分组白卡；在不支持 `backdrop-filter` 或开启 `prefers-reduced-transparency: reduce` 时统一回退为 `--glass-surface-opaque`。
 - **浮层与胶囊单层材质**：胶囊（`ToolCapsule` / `.workspace-topbar` / `.workspace-pill`）内图标一律使用无壳 `ToolButton`，禁止内嵌 `.workspace-pill` 或二次施加毛玻璃与阴影。
-- **0.5px 发丝线规范**：全画布面板容器边框、悬浮/弹层外轮廓与内容分割线统一使用 `--hairline-width: 0.5px`（及引用它的 `--divider-height`）；Tab 选中下划线、2px 选中/焦点强调框、拖拽 hover 2px 提示线与 AI 呼吸光环明确豁免，保持原有粗细。
+- **0.5px 发丝线与 3 级边框层级规范**：全画布面板容器边框、悬浮/弹层外轮廓与水平/通栏分割线统一使用 `--hairline-width: 0.5px`（及引用它的 `--divider-height`），浮窗边框为纯粹 `0.5px` 均匀边框、不加顶部内高光线；两个行内内容之间的竖向短分割条使用 `--divider-short-width: 1px`（如检查器色值栏内竖短条）。颜色按 3 级语义分层：L1 内部分割线 `--edge-weak`（浅 `6%` / 深 `8%`）、L2 常驻面板与卡片外框 `--workspace-card-border`（浅 `10%` / 深 `12%`，`--glass-card-border` 深色对齐 `12%`）、L3 浮窗与弹出面板外框 `--edge-float`（浅 `8%` / 深 `16%`）。Tab 选中下划线、2px 选中/焦点强调框、拖拽 hover 2px 提示线与 AI 呼吸光环明确豁免，保持原有粗细。
+- **控件上下文同形规范（`SearchInput` & `Segmented`）**：与全圆按钮并排（如顶栏、工具条、项目总览页头部）统一使用 `shape="pill"`（`--rounded-full`），保证同行视觉语言一致；在属性面板、表单或弹层内与矩形输入框/下拉框并排（如画板属性面板、样式属性面板、Token 选择器、场景图标选择器）统一使用 `shape="rounded"`（`SearchInput` 为 `--rounded-md` `8px`，属性面板 `Segmented` 外轨 `--rounded-md` `8px`、内边距 `4px`、滑块与选项同心 `--rounded-sm` `4px`）；严禁手写无底色裸 `<input>` 搜索框。
+- **容器场景圆角分级规范**：大面板 / 主浮窗 / 模态弹窗 / 抽屉使用 `--rounded-panel`（`22px`），内项同心 `--rounded-hover-popover-item`（`12px`）；中号功能弹层 `[popover]`（右键菜单 / 下拉列表 / 场景图标选择器 / Token 选择器 / 取色器）与看板抽屉使用 `--rounded-lg`（`12px`），内项同心 `--rounded-hover-card-item`（`8px`）；表单/弹层内常规控件与 Tooltip 使用 `--rounded-md`（`8px`），高密度属性面板微调槽使用 `--rounded-sm`（`4px`）；胶囊悬浮条与顶栏同行控件使用 `--rounded-full` / `--rounded-capsule`（`22px`）。
 
 ### 画布组件库与主题 4 条工程铁律
 
@@ -131,6 +133,11 @@ motion:
 | Tooltip / 选中框 / 对齐线 | 纯透明度淡入淡出，端点不插值 | `--motion-fast` / `--ease-out` |
 
 - **全局 Popover 方向动效**：全站 `<Popover>` 统一经 `ui/controls.jsx` 按 `placement` / `alignment` 自动绑定方向动效令牌（`above` 上浮 / `below` 下落 / `start`/`end` 侧滑，匹配锚点 `transform-origin`），严禁在 `content` 中用 `open &&` 短路卸载内容截断退场动画。
+- **全站动态 Hover 列表规范**：纵列、横排及二维网格选择列表统一复用 `useSlidingHighlight` / `useSlidingHighlightPill` 与 `PopoverListHighlightObserver`（`[popover] :is([role="menu"], [role="listbox"])` 自动接管），全向（X/Y/W/H）弹簧滑动 Hover 胶囊固定用 `--fill-hover`，独立已选态固定用 `--fill-selected`；悬停已选行时胶囊 `opacity: 0` 隐身不叠黑，方向键仅移 Hover 胶囊、回车提交选中；严禁在 `:hover` / `[data-highlighted]` 上错用 `--fill-selected` 或 `--fill-control`（由 `ui-boundary.mjs` 硬控）。
+- **3 套标准浮层打开动画**（统一复用 `@zhoujieh/miyoo-design/motion` `OVERLAY_MOTION_PRESETS`，入场 `180ms ease-out` 首帧 `opacity: 1` 出毛玻璃，退场 `120ms ease-in` 原路淡出，减敏模式退化为短淡入淡出）：
+  - `anchored`（`±6px + scale(0.96 → 1)`，原点贴触发边）：`[popover]`、Agent 选择器、左栏场景弹层、全局设置面板、斜杠命令菜单；
+  - `dockedPanel`（`x: 8px + scale(0.98 → 1)`，原点 `right center`）：画板/样式悬浮检查器 `#canvas-inspector`、修改单浮层 `.change-sheet-popover`；
+  - `modalDialog` / `edgeDrawer`（居中弹窗 `y: 12px + scale(0.97 → 1)`；全高抽屉贴边滑出）：普通 `dialog.ui-dialog`、快捷键指南 `dialog.ui-shortcut-guide`、项目看板抽屉 `dialog.project-board-drawer`。
 
 ## 6. 自动化守卫矩阵
 

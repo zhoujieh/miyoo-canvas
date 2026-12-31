@@ -220,14 +220,44 @@ test('ComponentLibraryPane: 空态、目录态（含推荐条）与详情态渲�
   assert.doesNotMatch(catalogHtml, /<input[^>]*type="search"/);
   assert.doesNotMatch(catalogHtml, /pane-companion-dock-@pane:component-library/);
 
-  // 详情态（无仓内文档）：极简单行操作条 + 无冗余标题/适用卡片/外层卡片包裹 + 兜底 Markdown 直出
-  const detailHtml = renderToStaticMarkup(React.createElement(ComponentLibraryDetail, {
+  // 详情态（有预览内容）：预览优先全高铺满，不渲染 comp-lib-doc-section 与重复标题/外框
+  const previewDetailHtml = renderToStaticMarkup(React.createElement(ComponentLibraryDetail, {
     component: SAMPLE_LIBRARY.components[0],
+    categories: SAMPLE_LIBRARY.categories,
+    allowedFrameOrigins: ['https://demo.example.com:443'],
+    onCopyComponent: () => {},
+  }));
+  assert.match(previewDetailHtml, /data-detail-mode="preview"/);
+  assert.match(previewDetailHtml, /comp-lib-detail--preview/);
+  assert.match(previewDetailHtml, /comp-lib-back-btn/);
+  assert.match(previewDetailHtml, /comp-lib-detail-more-btn/);
+  assert.match(previewDetailHtml, /comp-lib-copy-summary-btn/);
+  assert.doesNotMatch(previewDetailHtml, /data-variant="primary"[^>]*data-testid="comp-lib-copy-summary-btn"|data-testid="comp-lib-copy-summary-btn"[^>]*data-variant="primary"/);
+  assert.doesNotMatch(previewDetailHtml, /comp-lib-open-demo-btn/);
+  assert.match(previewDetailHtml, /data-testid="comp-lib-guidelines"/);
+  assert.match(previewDetailHtml, /data-testid="component-demo-frame" data-full-height="true"/);
+  assert.match(previewDetailHtml, /comp-lib-iframe-wrap--full/);
+  assert.match(previewDetailHtml, /comp-lib-preview-iframe/);
+  assert.doesNotMatch(previewDetailHtml, /side-pane-section-title">预览/);
+  assert.doesNotMatch(previewDetailHtml, /side-pane-card comp-lib-preview/);
+  assert.doesNotMatch(previewDetailHtml, /comp-lib-doc-section/);
+
+  // 详情态（无预览内容且无仓内文档）：自动退化纯 Markdown 兜底直出
+  const docOnlyComponent = {
+    ...SAMPLE_LIBRARY.components[0],
+    previewUrl: undefined,
+    previewDemos: undefined,
+    previewImages: undefined,
+  };
+  const detailHtml = renderToStaticMarkup(React.createElement(ComponentLibraryDetail, {
+    component: docOnlyComponent,
     categories: SAMPLE_LIBRARY.categories,
     allowedFrameOrigins: [],
     onCopyComponent: () => {},
   }));
+  assert.match(detailHtml, /data-detail-mode="doc"/);
   assert.match(detailHtml, /comp-lib-back-btn/);
+  assert.doesNotMatch(detailHtml, /component-demo-frame/);
   assert.doesNotMatch(detailHtml, /comp-lib-copy-split/);
   assert.doesNotMatch(detailHtml, /comp-lib-copy-menu-btn/);
   assert.match(detailHtml, /comp-lib-copy-summary-btn/);
@@ -247,14 +277,15 @@ test('ComponentLibraryPane: 空态、目录态（含推荐条）与详情态渲�
   assert.match(detailHtml, /Props/);
   assert.match(detailHtml, /代码示例/);
 
-  // 详情态（有仓内 Markdown 文档）：直接渲染仓内文档，不重复叠渲染外层 rules/props/usageExample/usageNotes
+  // 详情态（无预览 + 有仓内 Markdown 文档）：直接渲染仓内文档，不重复叠渲染外层 rules/props/usageExample/usageNotes
   const repoDocHtml = renderToStaticMarkup(React.createElement(ComponentLibraryDetail, {
-    component: SAMPLE_LIBRARY.components[0],
+    component: docOnlyComponent,
     categories: SAMPLE_LIBRARY.categories,
     allowedFrameOrigins: [],
     docState: { componentId: 'button', loading: false, error: null, content: '# Button 仓内原文档\n\n仅此一份正文' },
     onCopyComponent: () => {},
   }));
+  assert.match(repoDocHtml, /data-detail-mode="doc"/);
   assert.doesNotMatch(repoDocHtml, /comp-lib-detail-titles/);
   assert.doesNotMatch(repoDocHtml, /comp-lib-decision-grid/);
   assert.doesNotMatch(repoDocHtml, /用法与规范/);
@@ -283,12 +314,14 @@ test('ComponentLibraryPane: 空态、目录态（含推荐条）与详情态渲�
     onCopyComponent: () => {},
     onOpenReference: () => {},
   }));
+  assert.match(sparseDetailHtml, /data-detail-mode="doc"/);
   assert.doesNotMatch(sparseDetailHtml, /component-demo-frame/);
   assert.doesNotMatch(sparseDetailHtml, /comp-lib-preview-placeholder/);
   assert.doesNotMatch(sparseDetailHtml, /暂未补充/);
   assert.doesNotMatch(sparseDetailHtml, /暂未配置/);
   assert.doesNotMatch(sparseDetailHtml, /comp-lib-decision-grid/);
-  assert.match(sparseDetailHtml, /comp-lib-open-doc-btn/);
+  assert.match(sparseDetailHtml, /comp-lib-detail-more-btn/);
+  assert.doesNotMatch(sparseDetailHtml, /comp-lib-open-doc-btn/);
   assert.match(sparseDetailHtml, /同级模块分隔/);
 });
 
@@ -486,10 +519,11 @@ test('PaneCompanionDock (#320): 展开卡无重复输入框、running 无首包�
   assert.equal(withRealTool[0].key, 't1');
 
   // 展开态仅底部胶囊渲染 1 个 <textarea>，展开卡内部 0 个 <textarea>
-  const { PaneCompanionDock, PaneDockExpandedCard } = await loadBundledModule('src/agents/pane-companion-dock.jsx', {
+  const { PaneCompanionDock, PaneDockExpandedCard, preloadCompanionSessionCard } = await loadBundledModule('src/agents/pane-companion-dock.jsx', {
     shimReactDom: true,
     jsx: 'automatic',
   });
+  await preloadCompanionSessionCard();
   const dockHtml = renderToStaticMarkup(React.createElement(PaneCompanionDock, {
     threadKey: '@pane:component-library',
     title: '组件库助手',
@@ -702,5 +736,56 @@ test('component-library (#344): 组件库图标统一为 Component，不与场�
   }));
   assert.match(navHtml, /lucide-component/);
   assert.doesNotMatch(navHtml, /lucide-layers/);
+});
+
+test('component-library: 单组件多 Demo 合并去重、切换胶囊与 fullHeight 渲染', async () => {
+  const { resolveComponentPreviewDemos, resolveComponentPreviewState, ComponentDemoFrame } = await loadBundledModule('src/component-library/component-demo-frame.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const onlySingle = resolveComponentPreviewDemos({ previewUrl: 'https://demo.example.com/btn' });
+  assert.deepEqual(onlySingle.map(d => ({ label: d.label, url: d.url })), [{ label: '默认', url: 'https://demo.example.com/btn' }]);
+
+  const mergedDemos = resolveComponentPreviewDemos({
+    previewUrl: 'https://demo.example.com/btn',
+    previewDemos: [
+      { label: '基础', url: 'https://demo.example.com/btn' },
+      { label: '禁用', url: 'https://demo.example.com/btn-disabled' },
+    ],
+  });
+  assert.deepEqual(mergedDemos.map(d => ({ label: d.label, url: d.url })), [
+    { label: '基础', url: 'https://demo.example.com/btn' },
+    { label: '禁用', url: 'https://demo.example.com/btn-disabled' },
+  ]);
+
+  const multiComp = {
+    name: 'ActionSheet',
+    zhName: '操作面板',
+    previewDemos: [
+      { label: '基础态', url: 'https://demo.example.com/sheet-basic' },
+      { label: '带取消', url: 'https://demo.example.com/sheet-cancel' },
+    ],
+  };
+  const state1 = resolveComponentPreviewState(multiComp, {
+    windowOrigin: 'http://127.0.0.1:4310',
+    allowedFrameOrigins: ['https://demo.example.com:443'],
+    activeDemoIndex: 1,
+  });
+  assert.equal(state1.activeIndex, 1);
+  assert.equal(state1.previewCheck?.url, 'https://demo.example.com/sheet-cancel');
+
+  const tabHtml = renderToStaticMarkup(React.createElement(ComponentDemoFrame, {
+    component: multiComp,
+    windowOrigin: 'http://127.0.0.1:4310',
+    allowedFrameOrigins: ['https://demo.example.com:443'],
+    fullHeight: true,
+    activeDemoIndex: 1,
+  }));
+  assert.match(tabHtml, /data-testid="comp-lib-demo-tabs"/);
+  assert.match(tabHtml, /data-testid="comp-lib-demo-tab-0"/);
+  assert.match(tabHtml, /aria-selected="true" data-active="true" data-testid="comp-lib-demo-tab-1"/);
+  assert.match(tabHtml, /src="https:\/\/demo\.example\.com\/sheet-cancel"/);
+  assert.doesNotMatch(tabHtml, /side-pane-section-title">预览/);
+  assert.doesNotMatch(tabHtml, /side-pane-card comp-lib-preview/);
 });
 

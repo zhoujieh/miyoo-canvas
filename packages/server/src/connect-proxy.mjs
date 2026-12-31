@@ -4,6 +4,7 @@ import { lstat, mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { read, SCHEMA_VERSION, StoreError, validate, validateDocument } from '@miyoo/schema';
 import { patch, write } from './schema-backup.mjs';
+import { acquireProjectDocsLock } from './mutation-coordinator.mjs';
 import { isValidSlug, profileDirFor, projectIdFor, within } from './project-location.mjs';
 import { isPlainObject } from './runtime-utils.mjs';
 
@@ -16,12 +17,7 @@ const MAX_JSON_BODY_BYTES = 16 * 1024;
 const ALLOWED_BODY_KEYS = new Set(['origin', 'url']);
 
 class ConnectProxyError extends Error {
-  /**
-   * @param {number} status
-   * @param {string} code
-   * @param {string} message
-   * @param {Record<string, any>} [extra]
-   */
+  /** @param {number} status @param {string} code @param {string} message @param {Record<string, any>} [extra] */
   constructor(status, code, message, extra = {}) {
     super(message);
     this.status = status;
@@ -30,29 +26,16 @@ class ConnectProxyError extends Error {
   }
 }
 
-/**
- * @param {number} status
- * @param {string} code
- * @param {string} message
- * @param {Record<string, any>} [extra]
- * @returns {never}
- */
+/** @param {number} status @param {string} code @param {string} message @param {Record<string, any>} [extra] @returns {never} */
 function reject(status, code, message, extra) {
   throw new ConnectProxyError(status, code, message, extra);
 }
 
-/**
- * @param {unknown} referer
- * @param {string} origin
- */
+/** @param {unknown} referer @param {string} origin */
 function isValidSameOriginReferer(referer, origin) {
   if (referer === undefined) return true;
   if (typeof referer !== 'string') return false;
-  try {
-    return new URL(referer).origin === origin;
-  } catch {
-    return false;
-  }
+  try { return new URL(referer).origin === origin; } catch { return false; }
 }
 
 /**
@@ -321,27 +304,15 @@ export function matchConnectProxyRoute(subpath) {
 
 /**
  * @param {import('node:http').IncomingMessage} request
- * @param {{ subpath: string, origin: string, meta: any, profileDir?: string | null, miyooHomeDir?: string, verifyPageToken?: ((token: string) => boolean) | null, loadRuntime?: (() => Promise<any>) | null, onMutated?: (() => void) | null }} options
+ * @param {{ subpath: string, origin: string, meta: any, profileDir?: string | null, miyooHomeDir?: string, verifyPageToken?: ((token: string) => boolean) | null, loadRuntime?: (() => Promise<any>) | null, withInternalWrite?: ((docs: string[], fn: () => Promise<any>) => Promise<any>) | null, onMutated?: ((info?: any) => void) | null }} options
  */
 export async function handleConnectProxyRequest(request, {
-  subpath,
-  origin,
-  meta,
-  profileDir,
-  miyooHomeDir,
-  verifyPageToken,
-  loadRuntime,
-  onMutated,
+  subpath, origin, meta, profileDir, miyooHomeDir, verifyPageToken, loadRuntime, withInternalWrite = null, onMutated,
 }) {
   const rawBoardId = matchConnectProxyRoute(subpath);
   if (!rawBoardId) return null;
-
   if (request.method !== 'POST') {
-    return {
-      status: 405,
-      body: { ok: false, code: 'METHOD_NOT_ALLOWED', message: '请求方法不受支持' },
-      headers: { Allow: 'POST' },
-    };
+    return { status: 405, body: { ok: false, code: 'METHOD_NOT_ALLOWED', message: '请求方法不受支持' }, headers: { Allow: 'POST' } };
   }
 
   try {
@@ -453,107 +424,78 @@ export async function handleConnectProxyRequest(request, {
       reject(422, 'CANVAS_INVALID', preflightCanvasErrors.map(item => item.message).join('；'));
     }
 
-    /** @type {string | null} */
-    let serviceId = null;
+    /** @type {string | null} */ let serviceId = null;
     let reusedService = false;
-    /** @type {any} */
-    let savedProfile = null;
-    /** @type {string | null} */
-    let profileEtag = null;
+    /** @type {any} */ let savedProfile = null;
+    /** @type {string | null} */ let profileEtag = null;
+    /** @type {any} */ let profileStat = null;
+    let profileWritten = false;
 
-    await retryConflict(async () => {
-      /** @type {any} */
-      let existing = null;
-      try {
-        existing = await read(profileFile);
-      } catch (error) {
-        if (/** @type {NodeJS.ErrnoException} */ (error)?.code !== 'ENOENT') throw error;
-      }
+    const persistProxyMount = async () => {
+      await retryConflict(async () => {
+        /** @type {any} */ let existing = null;
+        try { existing = await read(profileFile); }
+        catch (error) { if (/** @type {NodeJS.ErrnoException} */ (error)?.code !== 'ENOENT') throw error; }
 
-      if (existing) {
-        const currentProfile = existing.data;
-        if (currentProfile?.id && currentProfile.id !== projectId) {
-          reject(403, 'PROJECT_MISMATCH', '本机 profile.json 的项目 ID 与当前项目不一致');
-        }
-        const matched = findMatchingService(currentProfile.services, boardUrl.origin);
-        if (matched) {
-          if (matched.proxy === false) {
-            reject(409, 'SERVICE_PROXY_DISABLED', '该服务已在 profile.json 显式关闭代理（proxy: false），请手动修改配置后再试');
+        if (existing) {
+          const currentProfile = existing.data;
+          if (currentProfile?.id && currentProfile.id !== projectId) reject(403, 'PROJECT_MISMATCH', '本机 profile.json 的项目 ID 与当前项目不一致');
+          const matched = findMatchingService(currentProfile.services, boardUrl.origin);
+          if (matched) {
+            if (matched.proxy === false) reject(409, 'SERVICE_PROXY_DISABLED', '该服务已在 profile.json 显式关闭代理（proxy: false），请手动修改配置后再试');
+            serviceId = matched.id; reusedService = true; savedProfile = currentProfile; profileEtag = existing.etag; profileStat = null; profileWritten = false;
+            return;
           }
-          serviceId = matched.id;
-          reusedService = true;
-          savedProfile = currentProfile;
-          profileEtag = existing.etag;
+          const written = await patch(profileFile, async draft => {
+            const dup = findMatchingService(draft.services, boardUrl.origin);
+            if (dup) {
+              if (dup.proxy === false) reject(409, 'SERVICE_PROXY_DISABLED', '该服务已在 profile.json 显式关闭代理（proxy: false），请手动修改配置后再试');
+              serviceId = dup.id; reusedService = true;
+            } else {
+              draft.services ??= []; serviceId = allocateServiceId(draft.services, effectiveNumericPort(boardUrl)); reusedService = false;
+              draft.services.push({ id: serviceId, origin: boardUrl.origin });
+            }
+            const structIssues = validateDocument('profile', draft);
+            if (structIssues.length) reject(422, 'PROFILE_INVALID', structIssues.map(item => item.message).join('；'));
+          }, { expectedEtag: existing.etag });
+          savedProfile = written.data; profileEtag = written.etag; profileStat = written.stat ?? null; profileWritten = !reusedService;
           return;
         }
-        const written = await patch(profileFile, async draft => {
-          const dup = findMatchingService(draft.services, boardUrl.origin);
-          if (dup) {
-            if (dup.proxy === false) {
-              reject(409, 'SERVICE_PROXY_DISABLED', '该服务已在 profile.json 显式关闭代理（proxy: false），请手动修改配置后再试');
-            }
-            serviceId = dup.id;
-            reusedService = true;
-          } else {
-            draft.services ??= [];
-            serviceId = allocateServiceId(draft.services, effectiveNumericPort(boardUrl));
-            reusedService = false;
-            draft.services.push({ id: serviceId, origin: boardUrl.origin });
+
+        serviceId = allocateServiceId([], effectiveNumericPort(boardUrl));
+        reusedService = false;
+        const freshProfile = { schema: SCHEMA_VERSION, id: projectId, ...(isValidSlug(meta.slug) ? { slug: meta.slug } : {}), services: [{ id: serviceId, origin: boardUrl.origin }] };
+        const structIssues = validateDocument('profile', freshProfile);
+        if (structIssues.length) reject(422, 'PROFILE_INVALID', structIssues.map(item => item.message).join('；'));
+        const written = await write(profileFile, freshProfile, { expectedEtag: null });
+        savedProfile = written.data; profileEtag = written.etag; profileStat = written.stat ?? null; profileWritten = true;
+      });
+
+      return await retryConflict(async () => {
+        const currentCanvas = await read(canvasFile);
+        return await patch(canvasFile, async draft => {
+          const index = (draft.scenes ?? []).findIndex((/** @type {any} */ item) => item?.id === rawBoardId);
+          if (index < 0) reject(404, 'BOARD_NOT_FOUND', '未找到目标画板');
+          const scene = draft.scenes[index];
+          const liveUrl = parseLoopbackHttpUrl(scene.source?.url);
+          if ((scene.source?.kind !== 'url' && scene.source?.kind !== 'miniapp') || !liveUrl || liveUrl.origin !== boardUrl.origin) {
+            reject(409, 'BOARD_SOURCE_CHANGED', '画板来源在接入期间发生变化，请重试');
           }
-          const structIssues = validateDocument('profile', draft);
-          if (structIssues.length) {
-            reject(422, 'PROFILE_INVALID', structIssues.map(item => item.message).join('；'));
-          }
-        }, { expectedEtag: existing.etag });
-        savedProfile = written.data;
-        profileEtag = written.etag;
-        return;
-      }
+          scene.source = buildProxiedSource(scene.source, /** @type {string} */ (serviceId));
+          const issues = await validate({ canvas: draft, profile: savedProfile }, { origin: 'local', profileDir: profileReal, descDir: descReal, realpath });
+          const canvasErrors = issues.filter(item => item.level === 'error' && item.path.startsWith('/canvas.json'));
+          if (canvasErrors.length) reject(422, 'CANVAS_INVALID', canvasErrors.map(item => item.message).join('；'));
+        }, { expectedEtag: currentCanvas.etag });
+      });
+    };
 
-      serviceId = allocateServiceId([], effectiveNumericPort(boardUrl));
-      reusedService = false;
-      const freshProfile = {
-        schema: SCHEMA_VERSION,
-        id: projectId,
-        ...(isValidSlug(meta.slug) ? { slug: meta.slug } : {}),
-        services: [{ id: serviceId, origin: boardUrl.origin }],
-      };
-      const structIssues = validateDocument('profile', freshProfile);
-      if (structIssues.length) {
-        reject(422, 'PROFILE_INVALID', structIssues.map(item => item.message).join('；'));
-      }
-      const written = await write(profileFile, freshProfile, { expectedEtag: null });
-      savedProfile = written.data;
-      profileEtag = written.etag;
-    });
+    const canvasResult = await acquireProjectDocsLock(projectReal, ['canvas', 'profile'], () => (
+      typeof withInternalWrite === 'function' ? withInternalWrite(['canvas', 'profile'], persistProxyMount) : persistProxyMount()
+    ));
 
-    const canvasResult = await retryConflict(async () => {
-      const currentCanvas = await read(canvasFile);
-      return await patch(canvasFile, async draft => {
-        const index = (draft.scenes ?? []).findIndex((/** @type {any} */ item) => item?.id === rawBoardId);
-        if (index < 0) reject(404, 'BOARD_NOT_FOUND', '未找到目标画板');
-        const scene = draft.scenes[index];
-        const liveUrl = parseLoopbackHttpUrl(scene.source?.url);
-        if ((scene.source?.kind !== 'url' && scene.source?.kind !== 'miniapp') || !liveUrl || liveUrl.origin !== boardUrl.origin) {
-          reject(409, 'BOARD_SOURCE_CHANGED', '画板来源在接入期间发生变化，请重试');
-        }
-        scene.source = buildProxiedSource(scene.source, /** @type {string} */ (serviceId));
-        const issues = await validate(
-          { canvas: draft, profile: savedProfile },
-          { origin: 'local', profileDir: profileReal, descDir: descReal, realpath },
-        );
-        const canvasErrors = issues.filter(item => item.level === 'error' && item.path.startsWith('/canvas.json'));
-        if (canvasErrors.length) {
-          reject(422, 'CANVAS_INVALID', canvasErrors.map(item => item.message).join('；'));
-        }
-      }, { expectedEtag: currentCanvas.etag });
-    });
-
-    if (meta.profileDir !== profileReal) {
-      meta.profileDir = profileReal;
-    }
-
-    onMutated?.();
+    if (meta.profileDir !== profileReal) meta.profileDir = profileReal;
+    if (profileWritten) onMutated?.({ doc: 'profile', etag: profileEtag, stat: profileStat, patch: { op: 'connect-proxy', serviceId } });
+    onMutated?.({ doc: 'canvas', etag: canvasResult.etag, stat: canvasResult.stat ?? null, patch: { op: 'connect-proxy', boardId: rawBoardId, serviceId } });
     const loaded = loadRuntime ? await loadRuntime() : null;
     const serviceSummary = loaded?.routing?.summary?.services?.find((/** @type {any} */ item) => item.id === serviceId);
     const updatedBoard = canvasResult.data.scenes.find((/** @type {any} */ item) => item?.id === rawBoardId);
@@ -563,16 +505,9 @@ export async function handleConnectProxyRequest(request, {
       body: {
         ok: true,
         board: updatedBoard,
-        service: {
-          id: serviceId,
-          origin: boardUrl.origin,
-          proxyOrigin: serviceSummary?.proxyOrigin ?? null,
-        },
+        service: { id: serviceId, origin: boardUrl.origin, proxyOrigin: serviceSummary?.proxyOrigin ?? null },
         reusedService,
-        etags: {
-          canvas: canvasResult.etag,
-          profile: profileEtag,
-        },
+        etags: { canvas: canvasResult.etag, profile: profileEtag },
       },
     };
   } catch (error) {

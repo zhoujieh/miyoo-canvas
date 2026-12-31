@@ -7,6 +7,7 @@ import { SCHEMA_VERSION } from '@miyoo/schema';
 import { createOrcaHostAdapter } from '../src/host-wakeup.mjs';
 import { CANVAS_HOSTNAME } from '../src/control.mjs';
 import { projectIdFor } from '../src/project-location.mjs';
+import { readAllDeliveryReceipts } from '../src/host-wakeup-receipts.mjs';
 import { start } from '../src/server.mjs';
 import {
   agentAckChanges,
@@ -511,7 +512,7 @@ test('[业务] #71 连续直发：未接单前合并入待接单批次不重复�
   assert.equal(second.json.batchId, batch1Id);
   assert.equal(sends.length, 1, '未 ack 前同会话合并入队不应重复唤醒');
   assert.deepEqual(second.json.batch.frozenItems.map(i => i.id), ['comment:c1', 'comment:c2']);
-  const deliveries = JSON.parse(await readFile(path.join(env.profileDir, 'change-deliveries.json'), 'utf8')).deliveries;
+  const deliveries = await readAllDeliveryReceipts({ projectDir: env.projectDir, profileDir: env.profileDir });
   assert.equal(deliveries[batch1Id].payloadHash, second.json.batch.payloadHash);
 
   // Agent 接单 batch1，收到合并后的全部 2 条

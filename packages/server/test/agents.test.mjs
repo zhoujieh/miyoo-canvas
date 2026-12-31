@@ -20,6 +20,8 @@ import { recordRecentProject } from '../src/control.mjs';
 import { sanitizeDisplayName } from '../src/presence.mjs';
 import { projectIdFor } from '../src/project-location.mjs';
 import { start } from '../src/server.mjs';
+import { closeAllLedgers } from '../src/sqlite-ledger.mjs';
+const cleanupTemp = temp => (closeAllLedgers(), rm(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 }));
 
 test('[业务] createAgentRegistry 登记、心跳续期、超时清理与主动注销', () => {
   const snapshots = [];
@@ -105,7 +107,7 @@ test('[隔离] 多项目同开时 /api/agents 严格按项目隔离，且不串�
     await app.close();
     if (oldHome === undefined) delete process.env.MIYOO_HOME;
     else process.env.MIYOO_HOME = oldHome;
-    await rm(temp, { recursive: true, force: true });
+    await cleanupTemp(temp);
   });
 
   const regA = await fetch(`${app.origin}/proj-a/api/agents`, {
@@ -139,7 +141,7 @@ test('[业务] 无需手写 profile.json agentBindings，可直接按已连接 A
   t.after(async () => {
     if (oldHome === undefined) delete process.env.MIYOO_HOME;
     else process.env.MIYOO_HOME = oldHome;
-    await rm(temp, { recursive: true, force: true });
+    await cleanupTemp(temp);
   });
 
   const projectId = projectIdFor(await realpath(proj));
@@ -255,7 +257,7 @@ test('[隔离] M1: 登记防覆盖劫持、租约令牌校验、自定义绑定�
     await app.close();
     if (oldHome === undefined) delete process.env.MIYOO_HOME;
     else process.env.MIYOO_HOME = oldHome;
-    await rm(temp, { recursive: true, force: true });
+    await cleanupTemp(temp);
   });
 
   const postAgent = (body, headers = {}) => fetch(`${app.origin}/${app.slug}/api/agents`, {
@@ -350,7 +352,7 @@ test('[业务] 建议1 & M3: 展示名清洗控制字符，在场与写入强制
     await app.close();
     if (oldHome === undefined) delete process.env.MIYOO_HOME;
     else process.env.MIYOO_HOME = oldHome;
-    await rm(temp, { recursive: true, force: true });
+    await cleanupTemp(temp);
   });
 
   const sessionId = 'orca_session_id:44444444-4444-4444-8444-444444444444';
@@ -456,7 +458,7 @@ test('[业务] M2 & 建议3 & 建议4: 手写绑定与动态会话并存、显�
   t.after(async () => {
     if (oldHome === undefined) delete process.env.MIYOO_HOME;
     else process.env.MIYOO_HOME = oldHome;
-    await rm(temp, { recursive: true, force: true });
+    await cleanupTemp(temp);
   });
 
   // 准备两条不同画板的修改单草稿：cart-ready (有显式 scenes 绑定) 与 cart-empty (无显式绑定，仅 defaultAgent)
@@ -615,7 +617,7 @@ test('[业务] 二次返修1: 动态批次拒绝只带公开 agentId 无会话�
   t.after(async () => {
     if (oldHome === undefined) delete process.env.MIYOO_HOME;
     else process.env.MIYOO_HOME = oldHome;
-    await rm(temp, { recursive: true, force: true });
+    await cleanupTemp(temp);
   });
 
   const projectId = projectIdFor(await realpath(proj));
@@ -761,7 +763,7 @@ test('[业务] 建议2: profile.json 已绑定 agentId 禁止无会话或错会�
     await app.close();
     if (oldHome === undefined) delete process.env.MIYOO_HOME;
     else process.env.MIYOO_HOME = oldHome;
-    await rm(temp, { recursive: true, force: true });
+    await cleanupTemp(temp);
   });
 
   const postAgent = (body, headers = {}) => fetch(`${app.origin}/${app.slug}/api/agents`, {
@@ -831,7 +833,7 @@ test('[持久化] 服务重启与短暂重连后依据持久化画板归属自�
   t.after(async () => {
     if (oldHome === undefined) delete process.env.MIYOO_HOME;
     else process.env.MIYOO_HOME = oldHome;
-    await rm(temp, { recursive: true, force: true });
+    await cleanupTemp(temp);
   });
 
   const projectReal = await realpath(proj);
@@ -1042,7 +1044,7 @@ test('[业务] S1: GET /api/agents 不注入 ownedBoardIds/ownedSceneIds，与 S
     await app.close();
     if (oldHome === undefined) delete process.env.MIYOO_HOME;
     else process.env.MIYOO_HOME = oldHome;
-    await rm(temp, { recursive: true, force: true });
+    await cleanupTemp(temp);
   });
 
   const postRes = await fetch(`${app.origin}/${app.slug}/api/agents`, {
@@ -1069,11 +1071,9 @@ test('[业务] S1: GET /api/agents 不注入 ownedBoardIds/ownedSceneIds，与 S
       const { value, done } = await reader.read();
       if (done) break;
       buf += decoder.decode(value, { stream: true });
-      const match = buf.match(/event: agents\ndata: ([^\n]+)\n/);
-      if (match) {
-        sseAgents = JSON.parse(match[1]).agents;
-        break;
-      }
+      const match = sseAgents === null ? buf.match(/event: agents\ndata: ([^\n]+)\n/) : null;
+      if (match) sseAgents = JSON.parse(match[1]).agents;
+      if (sseAgents !== null && buf.includes('event: safe-area-status\n')) break;
     }
   } finally {
     await reader.cancel();
@@ -1191,7 +1191,7 @@ test('[业务] Issue #95: start({ hostAdapter }) 通过 /api/agents 异步同步
     await app.close();
     if (oldHome === undefined) delete process.env.MIYOO_HOME;
     else process.env.MIYOO_HOME = oldHome;
-    await rm(temp, { recursive: true, force: true });
+    await cleanupTemp(temp);
   });
 
   const postRes = await fetch(`${app.origin}/${app.slug}/api/agents`, {

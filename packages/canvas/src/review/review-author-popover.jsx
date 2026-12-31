@@ -1,36 +1,12 @@
 // @ts-check
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useId, useRef, useState } from 'react';
 import { Glyph } from '../ui/icons';
 import { Button, FormField, FormLayout, HStack, IconButton, Text, TextInput, VStack } from '../ui/controls';
 import { PRESET_PORTRAITS } from './review-portraits.mjs';
-import { AVATAR_ACCEPT, avatarSourceOf, normalizeAuthorName } from './review-author.mjs';
-import { agentDisplayColor } from '../agents/agent-palette.mjs';
+import { AVATAR_ACCEPT, normalizeAuthorName } from './review-author.mjs';
+import { ReviewAvatar } from './review-avatar';
 
-export function ReviewAvatar(/** @type {any} */ { name = '我', avatar, src, size = 28, className, title }) {
-  const resolvedSrc = src ?? avatarSourceOf(avatar, name);
-  const [broken, setBroken] = useState(false);
-
-  useEffect(() => {
-    setBroken(false);
-  }, [resolvedSrc]);
-
-  const initial = Array.from(String(name || '我').trim() || '我')[0];
-  const dimension = `${size}px`;
-  const style = {
-    inlineSize: dimension,
-    blockSize: dimension,
-    '--review-avatar-color': agentDisplayColor({ name }),
-  };
-
-  if (broken || !resolvedSrc) {
-    return <span className={['review-avatar', 'review-avatar-fallback', className].filter(Boolean).join(' ')}
-      style={style} title={title ?? name} aria-hidden="true">{initial}</span>;
-  }
-
-  return <img src={resolvedSrc} alt="" width={size} height={size} draggable={false}
-    className={['review-avatar', 'review-avatar-image', className].filter(Boolean).join(' ')}
-    style={style} title={title ?? name} onError={() => setBroken(true)} />;
-}
+export { ReviewAvatar };
 
 export function ReviewAuthorEditor(/** @type {any} */ {
   profile,

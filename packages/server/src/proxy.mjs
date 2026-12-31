@@ -3,14 +3,14 @@ import { createHash } from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
 import { lookup } from 'node:dns';
-import { Readable } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
+import { Readable, promises as streamPromises } from 'node:stream';
 import { resolveProxyBoardContext } from './proxy-board-context.mjs';
 import { decompressResponseBody, lookupLoopback } from './loopback-http.mjs';
 import { validPreviewId } from './previews.mjs';
 import { isValidSlug } from './project-location.mjs';
 import { summarizeIdentities } from './identities.mjs';
 import { flatServiceSubdomainLabel } from '@miyoo/schema/board-subdomain';
+import { isValidServiceEntryPath, isValidServiceEnv } from '@miyoo/schema/service-login';
 import { isLiveWebLikeSource } from '@miyoo/schema/surface-model';
 import {
   bindPath, bridgePath, containerPayload, detectViewportFitFromHtml,
@@ -44,11 +44,37 @@ import { AUTH_STATE_PATH, buildServiceLoginSummary, handleAuthStateRequest, isVi
 
 export { containerPayload, createSafeAreaCssCache, isHashedImmutableStaticPath, isStaticCacheablePath, mergeVaryHeader, resolveProxyBoardContext, rewriteSafeAreaCss, rewriteSafeAreaHtml };
 
+export const DEFAULT_UPSTREAM_FIRST_BYTE_TIMEOUT_MS = 30_000;
 const maxRewriteBytes = 5 * 1024 * 1024;
 const safeMethods = ['GET', 'HEAD', 'OPTIONS'];
 const loopbackHosts = new Set(['127.0.0.1', 'localhost', '[::1]']);
 const hopHeaders = ['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization',
   'proxy-connection', 'te', 'trailer', 'transfer-encoding', 'upgrade'];
+
+/** @param {any} upstream @param {any} response @param {number} timeoutMs */
+function bindUpstreamFirstByteTimeout(upstream, response, timeoutMs) {
+  if (!(timeoutMs > 0)) return { onResponse() {}, clear() {} };
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let timer = setTimeout(() => {
+    timer = null;
+    upstream.destroy(Object.assign(new Error(`上游服务首包响应超时（${timeoutMs}ms）`), { code: 'ETIMEDOUT', statusCode: 504 }));
+  }, timeoutMs);
+  timer.unref?.();
+  const clear = () => { if (timer !== null) { clearTimeout(timer); timer = null; } };
+  upstream.once('error', clear);
+  upstream.once('close', clear);
+  response.once('close', clear);
+  return {
+    /** @param {any} result @param {boolean} isEventStream @param {boolean} noBody */
+    onResponse(result, isEventStream, noBody) {
+      if (isEventStream || noBody) { clear(); return; }
+      result.once('data', clear);
+      result.once('end', clear);
+      result.once('close', clear);
+    },
+    clear,
+  };
+}
 
 /** @param {string} value */
 function loopbackOrigin(value) {
@@ -129,6 +155,8 @@ export function proxyRuntime(profile, host, previews = [], projectSlug, scenario
         id: service.id, proxy: service.proxy !== false, proxyOrigin: service.proxyOrigin,
         ...(service.proxy === false && { origin: service.origin }),
         ...(typeof service.label === 'string' && { label: service.label }),
+        ...(isValidServiceEntryPath(service.entryPath) ? { entryPath: service.entryPath } : {}),
+        ...(isValidServiceEnv(service.env) ? { env: service.env } : {}),
         ...buildServiceLoginSummary(service),
         visitorAuthCapable: isVisitorAuthCapableService(service),
         originAgentCluster: service.originAgentCluster !== false,
@@ -143,13 +171,14 @@ export function proxyRuntime(profile, host, previews = [], projectSlug, scenario
             fullscreenParam: typeof service.container.fullscreen?.param === 'string' ? service.container.fullscreen.param : undefined,
             clientType: typeof service.container.defaults?.clientType === 'string' ? service.container.defaults.clientType : undefined,
             version: typeof service.container.defaults?.version === 'string' ? service.container.defaults.version : undefined,
-          }
-          : null,
+          } : null,
         themeVia: ['query', 'bridge', 'color-scheme'].includes(service.themeVia) ? service.themeVia : null,
         themeParam: service.themeParam,
         configHash: createHash('sha256').update(JSON.stringify({
           id: service.id, origin: service.origin, proxy: service.proxy !== false,
           label: service.label ?? null, aliases: service.aliases ?? null,
+          entryPath: isValidServiceEntryPath(service.entryPath) ? service.entryPath : null,
+          env: isValidServiceEnv(service.env) ? service.env : null,
           loginPath: service.loginPath ?? null, loggedInCookie: service.loggedInCookie ?? null,
           originAgentCluster: service.originAgentCluster !== false,
           safeAreaRewrite: service.safeAreaRewrite !== false, safeAreaMode: service.safeAreaMode ?? null,
@@ -189,14 +218,8 @@ function resolveBaseProxyTarget(routing, reqHost, previews = routing?.previews ?
         item.expiresAt > now);
       if (!preview) return { kind: 'preview-offline', previewId, baseService };
       return {
-        kind: 'preview',
-        preview,
-        service: {
-          ...baseService,
-          origin: preview.origin,
-          aliases: [],
-          proxyOrigin: preview.proxyOrigin,
-        },
+        kind: 'preview', preview,
+        service: { ...baseService, origin: preview.origin, aliases: [], proxyOrigin: preview.proxyOrigin },
       };
     }
   }
@@ -387,16 +410,7 @@ function responseHeaders(response, target, path, service, policy, filterSetCooki
   return headers;
 }
 
-/**
- * @param {any} request
- * @param {any} target
- * @param {any} service
- * @param {string} [path]
- * @param {boolean} [upgrade]
- * @param {any} [options]
- * @param {any} [identitySession]
- * @param {any} [cookieHooks]
- */
+/** @param {any} request @param {any} target @param {any} service @param {string} [path] @param {boolean} [upgrade] @param {any} [options] @param {any} [identitySession] @param {any} [cookieHooks] */
 function upstreamRequest(request, target, service, path = request.url, upgrade = false, options = {}, identitySession = null, cookieHooks = null) {
   const transport = target.protocol === 'https:' ? https : http;
   const lookupFn = service.upstreamType === 'remote' ? (service.allowPrivateTarget ? lookup : lookupPublicOnly) : lookupLoopback;
@@ -477,9 +491,12 @@ export function proxyRequest(request, response, service, runtime, boardContext =
     const bypassStaticCache = Boolean(boardContext.bypassStaticCache);
     const allowStaticCacheRequest = !bypassStaticCache && isGetOrHead && !matchedRule && !isDocumentOrStyleDest && isStaticCacheablePath(pathname, { rewriteCss: rewriteEnabled });
     const cookieHooks = (boardContext.observeMainRequestCookie || boardContext.mergeInheritedCookies) ? boardContext : null;
+    const rawFirstByteMs = boardContext.firstByteTimeoutMs ?? service.firstByteTimeoutMs ?? runtime?.policy?.firstByteTimeoutMs;
+    const firstByteMs = Number.isFinite(rawFirstByteMs) && rawFirstByteMs >= 0 ? Number(rawFirstByteMs) : DEFAULT_UPSTREAM_FIRST_BYTE_TIMEOUT_MS;
     const upstream = upstreamRequest(request, target, service, upstreamPath, false, { disableConditional: !allowStaticCacheRequest, allowCompression: allowStaticCacheRequest }, boardContext.identitySession, cookieHooks);
+    const firstByteGuard = bindUpstreamFirstByteTimeout(upstream, response, firstByteMs);
     upstream.on('error', fail);
-    upstream.on('upgrade', (_response, socket) => { socket.destroy(); fail(); });
+    upstream.on('upgrade', (_response, socket) => { firstByteGuard.clear(); socket.destroy(); fail(); });
     response.on('close', () => upstream.destroy());
     request.on('error', () => upstream.destroy());
     upstream.on('response', async result => {
@@ -496,6 +513,7 @@ export function proxyRequest(request, response, service, runtime, boardContext =
         const isJson = /^(?:application\/(?:[a-z0-9.+-]+\+)?json|text\/json)(?:\s*;|$)/i.test(contentType);
         const isNonStaticJson = isJson && !/\.map$/i.test(pathname);
         const isEventStream = /^text\/event-stream(?:\s*;|$)/i.test(contentType);
+        firstByteGuard.onResponse(result, isEventStream, request.method === 'HEAD' || [204, 205, 304].includes(status) || Number(result.headers['content-length']) === 0);
         const allowStaticCacheResponse = allowStaticCacheRequest &&
           (status === 200 || status === 304) &&
           !isHtml && !isNonStaticJson && !isEventStream &&
@@ -536,7 +554,7 @@ export function proxyRequest(request, response, service, runtime, boardContext =
           boardContext.onOversized?.(service.id);
           response.writeHead(status, headers);
           response.flushHeaders();
-          await pipeline(result, response);
+          await streamPromises.pipeline(result, response);
           return;
         }
 
@@ -563,7 +581,7 @@ export function proxyRequest(request, response, service, runtime, boardContext =
                 yield rest.value;
               }
             })());
-            await pipeline(replay, response);
+            await streamPromises.pipeline(replay, response);
             return;
           }
           chunks.push(chunk);
@@ -572,20 +590,8 @@ export function proxyRequest(request, response, service, runtime, boardContext =
 
         const rawBuffer = Buffer.concat(chunks);
         if (isPatchRule) {
-          const patched = await applyPostUpstreamMock({
-            rule: matchedRule,
-            mockTag,
-            status,
-            headers,
-            rawBuffer,
-            encoding,
-            decompress: decompressBody,
-            response,
-          });
-          if (patched && !patched.aborted) {
-            response.writeHead(patched.status, patched.headers);
-            response.end(patched.payload);
-          }
+          const patched = await applyPostUpstreamMock({ rule: matchedRule, mockTag, status, headers, rawBuffer, encoding, decompress: decompressBody, response });
+          if (patched && !patched.aborted) response.writeHead(patched.status, patched.headers).end(patched.payload);
           return;
         }
 
@@ -631,21 +637,12 @@ export function proxyRequest(request, response, service, runtime, boardContext =
           boardContext.frames.issue(service.proxyOrigin, { pageViewportFit: detectViewportFitFromHtml(rewritten) });
         if (frame) headers['cache-control'] = 'no-store';
         const effectiveContainer = containerPayload(service, boardContext.context, isPc, boardContext.device);
-        const body = injectBridge(rewritten, headers['content-security-policy'], runtime.canvasOrigin, status >= 400,
-          {
-            safeArea: effectiveSafeArea,
-            safeAreaMode: boardContext.context?.safeAreaMode, safeAreaAdapt: boardContext.context?.safeAreaAdapt,
-            serviceSafeAreaMode: service.safeAreaMode,
-            container: effectiveContainer,
-            isPc,
-            rewriteEnabled: effectiveRewrite,
-            themeParam,
-            frame,
-            reportOnly: headers['content-security-policy-report-only'],
-            phishingMode: boardContext.phishingMode ?? null,
-            surfaceKind: boardContext.surfaceKind ?? null,
-            capsuleSafeArea: effectiveCapsule,
-          });
+        const body = injectBridge(rewritten, headers['content-security-policy'], runtime.canvasOrigin, status >= 400, {
+          safeArea: effectiveSafeArea, safeAreaMode: boardContext.context?.safeAreaMode, safeAreaAdapt: boardContext.context?.safeAreaAdapt,
+          serviceSafeAreaMode: service.safeAreaMode, container: effectiveContainer, isPc, rewriteEnabled: effectiveRewrite, themeParam, frame,
+          reportOnly: headers['content-security-policy-report-only'], phishingMode: boardContext.phishingMode ?? null,
+          surfaceKind: boardContext.surfaceKind ?? null, capsuleSafeArea: effectiveCapsule,
+        });
         headers['content-type'] = 'text/html; charset=utf-8';
         boardContext.applyStorageIsolation?.(headers);
         delete headers['content-encoding'];

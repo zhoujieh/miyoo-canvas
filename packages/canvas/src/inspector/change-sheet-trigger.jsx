@@ -1,10 +1,16 @@
 // @ts-check
-import React, { useMemo } from 'react';
+import React, { useMemo, useSyncExternalStore } from 'react';
 import { AgentPlaceholderGlyph, Glyph } from '../ui/icons';
-import { Button, Tooltip } from '../ui/controls';
-import { Pill } from '../ui';
+import { Button, Tooltip } from '../ui/workspace-controls';
+import { Pill } from '../ui/workspace-ui';
 import { AgentAvatarStack, formatAgentsSummary } from '../agents/agent-status-pill';
 import { formatAgentSessionLabels } from '../agents/agent-target.mjs';
+import { preferencesStore } from '../workspace/preferences.mjs';
+
+const defaultToolbarPos = Object.freeze({ toolbarPosition: 'right' });
+const subscribePrefs = (/** @type {() => void} */ listener) => (preferencesStore ? preferencesStore.subscribe(listener) : () => {});
+const getPrefsSnapshot = () => (preferencesStore ? preferencesStore.getSnapshot() : defaultToolbarPos);
+const getServerPrefsSnapshot = () => defaultToolbarPos;
 
 function agentRecencyScore(/** @type {any} */ agent) {
   for (const field of ['lastActiveAt', 'lastSeenAt', 'updatedAt', 'connectedAt']) {
@@ -45,8 +51,11 @@ export function ChangeSheetToolbarButton(/** @type {any} */ {
   count = 0,
   open = false,
   hasError = false,
+  placement: placementProp = undefined,
   onToggle,
 }) {
+  const prefs = useSyncExternalStore(subscribePrefs, getPrefsSnapshot, getServerPrefsSnapshot);
+  const placement = placementProp ?? (prefs?.toolbarPosition === 'bottom' ? 'above' : 'start');
   if (count <= 0) return null;
   const ariaLabel = hasError ? `修改单 · ${count} 项待重试或未发送` : `修改单 · ${count} 项待发送`;
   const button = (
@@ -74,7 +83,7 @@ export function ChangeSheetToolbarButton(/** @type {any} */ {
   );
 
   return (
-    <Tooltip placement="start" alignment="center" focusTrigger="always" hasHoverIndication={false} content="修改单">
+    <Tooltip placement={placement} alignment="center" focusTrigger="always" hasHoverIndication={false} content="修改单">
       {button}
     </Tooltip>
   );
@@ -91,10 +100,13 @@ export function ChangeSheetTriggerPill(/** @type {any} */ {
   hasHistory = false,
   layout = 'pill',
   recentAgentId = null,
+  placement: placementProp = undefined,
   onToggle,
 }) {
+  const prefs = useSyncExternalStore(subscribePrefs, getPrefsSnapshot, getServerPrefsSnapshot);
   const isConnected = Boolean(connected);
   const isToolbar = layout === 'toolbar';
+  const toolbarPlacement = placementProp ?? (prefs?.toolbarPosition === 'bottom' ? 'above' : 'start');
   const hasChanges = count > 0;
   const labeledAgents = useMemo(() => formatAgentSessionLabels(agents), [agents]);
   const agentCount = labeledAgents.length;
@@ -157,7 +169,7 @@ export function ChangeSheetTriggerPill(/** @type {any} */ {
   );
 
   return (
-    <Tooltip placement={isToolbar ? 'start' : 'above'} alignment={isToolbar ? 'center' : 'start'}
+    <Tooltip placement={isToolbar ? toolbarPlacement : 'above'} alignment={isToolbar ? 'center' : 'start'}
       focusTrigger="always" hasHoverIndication={false} content={tooltipText}>
       {pill}
     </Tooltip>

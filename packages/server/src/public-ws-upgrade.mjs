@@ -153,6 +153,7 @@ export async function handleWsUpgradeRequest({
       const identitySession = resolved.identityId && rt.identityStore
         ? rt.identityStore.prepareUpstream(resolved.identityId, routing.profileIdentities)
         : null;
+      wsRegistry?.track?.(socket, { slug: rt.meta.slug });
       return proxyUpgrade(request, socket, head, resolved.service, routing?.policy, identitySession);
     }
 

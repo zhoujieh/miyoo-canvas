@@ -3,7 +3,7 @@ import React, { useLayoutEffect, useRef, useState } from 'react';
 import { Card, DropdownMenu, IconButton, Text } from '../ui/controls';
 import { Glyph } from '../ui/icons';
 import { useSurfaceShapeMotion } from '../ui/motion';
-import { VoiceInlineTextEditor } from '../ui/voice-inline-editor';
+import { VoiceInlineStatusAction, VoiceInlineTextEditor } from '../ui/voice-inline-editor';
 import { VoiceMicIcon } from '../ui/voice-pill';
 import { AgentTargetIcon } from '../agents/agent-status-pill';
 import { AnnotationInput, handleCommentTextareaKeyDown, measureAnnotationTextarea } from './annotation-input';
@@ -110,6 +110,7 @@ function CommentComposerInlineField({
         insertOffset={voiceField.insertOffset} listening={voiceField.isListening}
         onPointerDown={voiceField.editorHandlers.onPointerDown}
         onCompositionStart={voiceField.editorHandlers.onCompositionStart}
+        onCompositionEnd={voiceField.editorHandlers.onCompositionEnd}
         onCut={voiceField.editorHandlers.onCut}
         onPaste={(/** @type {any} */ event) => { voiceField.editorHandlers.onPaste(event); onPaste?.(event); }}
         onChange={(/** @type {any} */ event) => { voiceField.editorHandlers.onChange(event); }}
@@ -167,6 +168,8 @@ export function CommentComposerBar(/** @type {any} */ {
     else if (formRef && typeof formRef === 'object') formRef.current = node;
   };
   const [wrappedMultiline, setWrappedMultiline] = useState(false);
+  const [finalizingVoice, setFinalizingVoice] = useState(false);
+  const submitLockRef = useRef(false);
   const voiceField = useInlineVoiceField({
     voice, captureIdPrefix, targetKind: voiceTargetKind, replyNoteId: voiceReplyNoteId,
     anchor: voiceAnchor, sceneTabId: voiceSceneTabId, text: String(value ?? ''), onChangeText: onChange,
@@ -176,15 +179,28 @@ export function CommentComposerBar(/** @type {any} */ {
   const trimmed = rawValue.trim();
   const isMultiline = rawValue.length > 0 && (rawValue.includes('\n') || wrappedMultiline);
   useSurfaceShapeMotion(internalFormRef, { isMultiline, enabled: animateShape });
-  const busy = pending || disabled;
-  const needsVoiceFinalize = Boolean(useInlineVoice && (voiceField.isListening || (voiceField.isMyVoiceSession && voice?.live?.hasContent)));
+  const busy = pending || disabled || finalizingVoice;
+  const needsVoiceFinalize = Boolean(useInlineVoice && (
+    voiceField.isListening
+    || voiceField.isFinalizingAsr
+    || voiceField.isPolishing
+    || (voiceField.isMyVoiceSession && voice?.live?.hasContent)
+  ));
   const canSubmit = canSubmitOverride !== undefined
     ? (Boolean(canSubmitOverride) || voiceField.isListening || voiceField.hasContent) && !busy
     : (Boolean(trimmed) || voiceField.isListening || voiceField.hasContent) && trimmed.length <= 2000 && !busy;
   const resolvedPlaceholder = useInlineVoice && voiceField.isListening ? '正在听写…随时改字即暂停' : (placeholder ?? '添加评论…');
   const handleMultilineChange = (/** @type {any} */ next) => { setWrappedMultiline(prev => (prev === next ? prev : next)); onMultilineChange?.(next); };
   const submitWithFinalize = (/** @type {any} */ fn) => {
-    if (needsVoiceFinalize) { void voiceField.finalizeBeforeSubmit(rawValue).then((/** @type {string} */ t) => { if (t) fn(t); }); return; }
+    if (submitLockRef.current || busy) return;
+    if (needsVoiceFinalize) {
+      submitLockRef.current = true;
+      setFinalizingVoice(true);
+      void voiceField.finalizeBeforeSubmit(rawValue)
+        .then((/** @type {string} */ t) => { if (t) fn(t); })
+        .finally(() => { submitLockRef.current = false; setFinalizingVoice(false); });
+      return;
+    }
     fn(trimmed);
   };
   const handleSave = (/** @type {any} */ event) => { event?.preventDefault?.(); if (canSubmit && onSubmit) submitWithFinalize(onSubmit); };
@@ -195,13 +211,24 @@ export function CommentComposerBar(/** @type {any} */ {
   };
   const showInlineMic = Boolean(useInlineVoice && voiceVisible && voice?.availability?.visible);
 
+  const handleDismissWithVoice = () => {
+    if (useInlineVoice && voice?.hasActiveInlineCapture?.() && !voiceField.isListening) {
+      voice.cancelInlineCapture?.();
+      voice.resetLiveDraft?.();
+    } else if (useInlineVoice && voiceField.isListening) {
+      const paused = voice?.pauseForManualEdit?.();
+      if (typeof paused?.text === 'string') onChange?.(paused.text);
+    }
+    onDismiss?.();
+  };
+
   return (
     <form ref={setMergedFormRef} className={['comment-composer-bar', className].filter(Boolean).join(' ')}
       data-testid={testId || undefined} data-multiline={isMultiline ? 'true' : undefined}
       onSubmit={onDirectSubmit ? handleDirect : handleSave} onClick={event => event.stopPropagation()}
       onKeyDown={event => {
         if (useInlineVoice) voiceField.editorHandlers.onKeyDown(event);
-        handleCommentTextareaKeyDown(event, { canSubmit, onSubmit: handleSave, onDirectSubmit: onDirectSubmit ? handleDirect : undefined, canDirectSubmit: canSubmit && Boolean(onDirectSubmit), onDismiss });
+        handleCommentTextareaKeyDown(event, { canSubmit, onSubmit: handleSave, onDirectSubmit: onDirectSubmit ? handleDirect : undefined, canDirectSubmit: canSubmit && Boolean(onDirectSubmit), onDismiss: onDismiss ? handleDismissWithVoice : undefined });
       }}>
       {leading ? <div className="canvas-inline-composer-leading">{leading}</div> : null}
       <div className="canvas-inline-composer-field">
@@ -217,6 +244,16 @@ export function CommentComposerBar(/** @type {any} */ {
       </div>
       <div className="canvas-inline-composer-footer">
         {trailing}
+        {useInlineVoice && (
+          <VoiceInlineStatusAction
+            isFinalizingAsr={voiceField.isFinalizingAsr}
+            isPolishing={voiceField.isPolishing}
+            canUndoPolish={voiceField.canUndoPolish}
+            canRetry={voiceField.canRetry}
+            onUndoPolish={() => voiceField.undoPolish()}
+            onRetry={() => voiceField.retryLastCapture()}
+          />
+        )}
         {showInlineMic && (() => {
           const cleanVoiceId = voiceTargetKind === 'new' && captureIdPrefix.startsWith('comment:new:')
             ? captureIdPrefix.slice('comment:new:'.length).replace(/:$/, '')
@@ -226,7 +263,7 @@ export function CommentComposerBar(/** @type {any} */ {
             <IconButton size="sm" variant="ghost" label={voiceField.isListening ? '暂停语音输入' : (voiceField.isLegacyRecording ? '结束录音' : voiceLabel)}
               tooltip={voiceField.isListening ? '暂停语音输入（可随时改字续录）' : (voiceField.isLegacyRecording ? '结束录音' : voiceLabel)}
               data-testid={voiceTestId} data-recording={micActive ? 'true' : undefined}
-              icon={<VoiceMicIcon active={micActive} size={16} levels={voice?.levels} />}
+              icon={<VoiceMicIcon active={micActive} size={16} levels={voice?.levels} telemetryStore={voice?.telemetryStore} />}
               isDisabled={busy} onClick={() => voiceField.toggleVoice(cleanVoiceId ? { id: cleanVoiceId } : undefined)} />
           );
         })()}

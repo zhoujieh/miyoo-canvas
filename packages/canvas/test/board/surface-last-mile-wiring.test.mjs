@@ -211,7 +211,8 @@ test('[业务] StyleInspector 渲染离线控件树节点时不依赖真实 ifra
 });
 
 test('[业务] DeviceFrame 渲染原生实时交互容器（点击选中激活、零未请求对比条）', async () => {
-  const { DeviceFrame } = await loadBundledModule('src/board/device-frame.jsx', { jsx: 'automatic' });
+  const { DeviceFrame, preloadNativeLiveContainer } = await loadBundledModule('src/board/device-frame.jsx', { jsx: 'automatic' });
+  await preloadNativeLiveContainer();
   const { MiYooProvider, canvasTheme } = await loadBundledModule('src/ui/controls.jsx', { jsx: 'automatic' });
   const board = makeNativeBoard();
   const baseProps = {

@@ -228,6 +228,29 @@ test('拦截 胶囊或顶栏内嵌套 .workspace-pill 与二次毛玻璃/阴影�
   ]);
 });
 
+test('ui-boundary：拦截高特异性 .ui-input 黑名单排除链与散落局部透明补丁，放行单一源头契约', async () => {
+  const okErrors = await withTempSrc({
+    'ui/shell-overlays.css': ':is([data-astryx-theme="canvas"], .ui-anchored-panel, :root) :is(.ui-field, .canvas-comment-input) :is(.ui-input, input, textarea, [role="combobox"]):not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]) { background-color: transparent; background-image: none; border: 0; }\n',
+    'ui/shell-controls.css': '.ui-board-properties .ui-board-select .ui-input { flex: 1; min-inline-size: 0; padding: 0; }\n',
+  }, uiBoundaryViolations);
+  assert.deepEqual(okErrors, []);
+
+  const badErrors = await withTempSrc({
+    'ui/shell-overlays.css': [
+      '.ui-input:not(:has([role="spinbutton"])):not(:is(.canvas-inspector-field, .canvas-annotation-overlay) .ui-input) { background-color: var(--fill-input); }',
+      '.ui-panel-grid .ui-board-select .ui-input { background-color: transparent; }',
+    ].join('\n'),
+    'ui/shell-workbench.css': '.change-sheet-popover .canvas-comment-input .ui-input { background-color: transparent; }\n',
+    'ui/shell-controls.css': '.ui-board-properties .ui-board-select .ui-input { background: transparent; }\n',
+  }, uiBoundaryViolations);
+  assert.deepEqual(badErrors, [
+    'ui/shell-controls.css .ui-board-properties .ui-board-select .ui-input 禁止散落局部透明 .ui-input 补丁（复合输入壳清零须收敛至 ui/shell-overlays.css 单一源头契约）',
+    'ui/shell-overlays.css .ui-input:not(:has([role="spinbutton"])):not(:is(.canvas-inspector-field, .canvas-annotation-overlay) .ui-input) 禁止重新引入高特异性 .ui-input 黑名单排除链（请走 :where(.ui-input) 与单一源头契约）',
+    'ui/shell-overlays.css .ui-panel-grid .ui-board-select .ui-input 禁止散落局部透明 .ui-input 补丁（复合输入壳清零须收敛至 ui/shell-overlays.css 单一源头契约）',
+    'ui/shell-workbench.css .change-sheet-popover .canvas-comment-input .ui-input 禁止散落局部透明 .ui-input 补丁（复合输入壳清零须收敛至 ui/shell-overlays.css 单一源头契约）',
+  ]);
+});
+
 test('ui-boundary：拦截 JS/JSX/TS 内 .astryx-* 规则覆写与 Object.assign 违规内联样式，放行查询与 className 复用', async () => {
   const okErrors = await withTempSrc({
     'inspector/ok-query.jsx': 'export const A = () => <span className="astryx-icon" />;\nexport const q = () => document.querySelector(".astryx-context-menu");\n',

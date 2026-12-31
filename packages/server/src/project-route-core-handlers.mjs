@@ -42,7 +42,8 @@ export async function handleDocumentPatch(ctx, name) {
     return http.json(response, 403, { message: 'Agent 租约令牌缺失或无效' });
   }
   const effectiveProfile = runtime.resolveEffectiveProfileDir(meta);
-  const { status, body, targets, changesMutated, appliedPatch } = await editDocument(request, /** @type {any} */ ({
+  const withInternalWrite = rt.events.withInternalWrite ?? rt.events.stateEngine?.withInternalWrite ?? null;
+  const { status, body, stat, targets, changesMutated, changesEtag, changesStat, appliedPatch } = await editDocument(request, /** @type {any} */ ({
     projectDir: meta.projectDir,
     profileDir: effectiveProfile,
     descDir: rt.descDir,
@@ -53,6 +54,7 @@ export async function handleDocumentPatch(ctx, name) {
     requirePageToken: network.isPublicReview,
     publicActor: network.isPublicReview && publicSession ? { viewerAuthorId: publicSession.viewerAuthorId } : null,
     skipChangesSync: network.isPublicReview,
+    withInternalWrite,
     maxAnnotationItems: options?.maxAnnotationItems,
     maxAnnotationBytes: options?.maxAnnotationBytes,
   }));
@@ -64,6 +66,7 @@ export async function handleDocumentPatch(ctx, name) {
     const mutation = rt.events.notifyMutation({
       doc: name,
       etag: body.etag,
+      stat: stat ?? null,
       patch: appliedPatch ?? null,
     });
     if (!network.isPublicReview && effectiveProfile) {
@@ -97,7 +100,16 @@ export async function handleDocumentPatch(ctx, name) {
     if (boardId) rt.events.agents.recordActivity(effectiveAgentId, { boardId });
   }
   if (changesMutated) {
-    rt.events.notifyChangesUpdated?.({ doc: 'changes' });
+    if (changesEtag) {
+      rt.events.notifyMutation?.({
+        doc: 'changes',
+        etag: changesEtag,
+        stat: changesStat ?? null,
+        patch: { op: 'sync-annotations' },
+      });
+    } else {
+      rt.events.notifyChangesUpdated?.({ doc: 'changes' });
+    }
   }
   const responseBody = network.isPublicReview && body
     ? sanitizePublicEditResponseBody(body, { knownDirs: [meta.projectDir, effectiveProfile].filter(Boolean) })
@@ -105,8 +117,45 @@ export async function handleDocumentPatch(ctx, name) {
   return http.json(response, status, responseBody, status === 413 ? { Connection: 'close' } : undefined);
 }
 
+/** @param {ProjectRouteContext} ctx */
+async function handleCanvasDocGet(ctx) {
+  const { rt, meta, publicSession, deps, shared } = ctx;
+  const { routing, ...data } = await rt.load();
+  await rt.events.layoutGuard.observe(data.etags?.layout ?? null, data.etags?.canvas ?? null);
+  let projectIcon = null;
+  try {
+    projectIcon = await shared.projectIconResolver.resolveMeta({
+      projectDir: meta.projectDir,
+      slug: meta.slug,
+      isPublicReview: deps.network.isPublicReview,
+    });
+  } catch {
+    projectIcon = null;
+  }
+  const payload = buildCanvasApiResponse({
+    data,
+    routing,
+    meta,
+    oversizedServices: rt.events.oversizedServices(),
+    maxMediaBytes: rt.media.maxVideoBytes,
+    voiceRuntime: getServerVoiceRuntimeInfo(/** @type {any} */ ({
+      env: deps.options?.voiceSummarizerOptions?.env ?? process.env,
+      miyooHomeDir: deps.options?.voiceSummarizerOptions?.miyooHomeDir ?? deps.runtime.capturedMiyooHome,
+      serverMode: deps.network.isPublicReview ? 'public-review' : 'local',
+      detectLocalCli: deps.options?.voiceSummarizerOptions?.detectLocalCli,
+    })),
+    browserStt: deps.services.browserSttManager.getCanvasSummary({ isPublicReview: deps.network.isPublicReview }),
+    layoutExternalChange: rt.events.layoutGuard.snapshot(),
+    isPublicReview: deps.network.isPublicReview,
+    session: publicSession,
+    sessionSecret: deps.network.isPublicReview ? deps.cloudConfig.sessionSecret : null,
+    projectIcon,
+  });
+  return deps.http.json(ctx.response, data.canvas ? 200 : 422, payload);
+}
+
 /**
- * 构建核心域路由处理器映射表（按声明式注册表 id 索引）。
+ * 构建核心域路由处理器映射表（按声明式注册表 id 索引）
  * @returns {Record<string, ProjectRouteHandler>}
  */
 export function createCoreRouteHandlers() {
@@ -125,7 +174,29 @@ export function createCoreRouteHandlers() {
       }));
     },
 
-    'frame-context': ctx => ctx.deps.http.send(ctx.response, ctx.deps.services.frames.bind(ctx.request, ctx.origin)),
+    'frame-context': async ctx => {
+      const isPublicReview = Boolean(ctx.deps.network.isPublicReview);
+      /** @type {Set<string> | null} */
+      let allowedServiceIds = null;
+      if (isPublicReview && ctx.request.headers['x-miyoo-frame-override']) {
+        try {
+          const loaded = await ctx.rt.load();
+          allowedServiceIds = new Set(
+            (loaded?.routing?.summary?.services ?? [])
+              .map((/** @type {any} */ svc) => svc?.id)
+              .filter(Boolean),
+          );
+        } catch (error) {
+          // 公开服务清单加载失败时 fail-closed（空集合），拒绝任何 serviceId 覆写
+          console.error(`[miyoo-frame-context] 读取公网服务白名单失败: ${redactOutboundPayload(/** @type {any} */ (error)?.message ?? String(error))}`);
+          allowedServiceIds = new Set();
+        }
+      }
+      return ctx.deps.http.send(
+        ctx.response,
+        ctx.deps.services.frames.bind(ctx.request, ctx.origin, { isPublicReview, allowedServiceIds }),
+      );
+    },
 
     status: async ctx => {
       const { request, response, meta, rt, origin, deps } = ctx;
@@ -271,39 +342,7 @@ export function createCoreRouteHandlers() {
     'canvas-doc': async ctx => {
       if (ctx.request.method === 'PATCH') return await handleDocumentPatch(ctx, 'canvas');
       if (ctx.request.method !== 'GET') return ROUTE_PASS_THROUGH;
-      const { rt, meta, publicSession, deps, shared } = ctx;
-      const { routing, ...data } = await rt.load();
-      await rt.events.layoutGuard.observe(data.etags?.layout ?? null, data.etags?.canvas ?? null);
-      let projectIcon = null;
-      try {
-        projectIcon = await shared.projectIconResolver.resolveMeta({
-          projectDir: meta.projectDir,
-          slug: meta.slug,
-          isPublicReview: deps.network.isPublicReview,
-        });
-      } catch {
-        projectIcon = null;
-      }
-      const payload = buildCanvasApiResponse({
-        data,
-        routing,
-        meta,
-        oversizedServices: rt.events.oversizedServices(),
-        maxMediaBytes: rt.media.maxVideoBytes,
-        voiceRuntime: getServerVoiceRuntimeInfo(/** @type {any} */ ({
-          env: deps.options?.voiceSummarizerOptions?.env ?? process.env,
-          miyooHomeDir: deps.options?.voiceSummarizerOptions?.miyooHomeDir ?? deps.runtime.capturedMiyooHome,
-          serverMode: deps.network.isPublicReview ? 'public-review' : 'local',
-          detectLocalCli: deps.options?.voiceSummarizerOptions?.detectLocalCli,
-        })),
-        browserStt: deps.services.browserSttManager.getCanvasSummary({ isPublicReview: deps.network.isPublicReview }),
-        layoutExternalChange: rt.events.layoutGuard.snapshot(),
-        isPublicReview: deps.network.isPublicReview,
-        session: publicSession,
-        sessionSecret: deps.network.isPublicReview ? deps.cloudConfig.sessionSecret : null,
-        projectIcon,
-      });
-      return deps.http.json(ctx.response, data.canvas ? 200 : 422, payload);
+      return await handleCanvasDocGet(ctx);
     },
 
     'layout-doc': async ctx => {

@@ -233,7 +233,6 @@
   flex: 1;
   min-inline-size: 0;
   padding: 0;
-  background: transparent;
 }
 [data-group-properties] .ui-panel-grid-span-2 {
   grid-column: 1 / -1;
@@ -257,7 +256,6 @@
 }
 .ui-panel-grid .ui-board-select .ui-input {
   padding-inline: 0;
-  background-color: transparent;
 }
 .ui-panel-grid .ui-panel-grid-action.ui-icon-button {
   inline-size: var(--grid-action);
@@ -310,8 +308,14 @@
   cursor: pointer;
   font-variant-numeric: tabular-nums;
 }
-.ui-preset-option[data-highlighted] {
+.ui-preset-option[aria-selected="true"] {
   background: var(--fill-selected);
+}
+.ui-preset-option[data-highlighted]:not([aria-selected="true"]) {
+  background: var(--fill-hover);
+}
+.ui-preset-listbox[data-has-pill="true"] .ui-preset-option:not([aria-selected="true"]):is(:hover, :focus-visible, [data-highlighted]) {
+  background: transparent;
 }
 .ui-panel-grid .canvas-inspector-color-field {
   padding-inline: var(--spacing-xs) var(--spacing-sm);
@@ -335,13 +339,13 @@
   content: '';
   position: absolute;
   inset-inline-start: calc(-1 * var(--spacing-xxs));
-  inline-size: var(--hairline-width);
+  inline-size: var(--divider-short-width);
   block-size: var(--spacing-md);
   background: var(--edge-weak);
 }
 .ui-panel-grid .canvas-inspector-color-field .canvas-inspector-color-alpha::before {
   content: '';
-  inline-size: var(--hairline-width);
+  inline-size: var(--divider-short-width);
   block-size: var(--spacing-md);
   background: var(--edge-weak);
   flex: none;

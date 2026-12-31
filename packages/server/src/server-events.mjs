@@ -11,6 +11,157 @@ import { createPreviewHub } from './previews.mjs';
 import { createDisabledLayoutGuard } from './public-review-guard.mjs';
 import { createProjectStateEngine } from './runtime-state-engine.mjs';
 
+export const SSE_MAX_BACKLOG_BYTES = 512 * 1024;
+export const SSE_DRAIN_TIMEOUT_MS = 15_000;
+export const SSE_HEARTBEAT_INTERVAL_MS = 25_000;
+export const SSE_KEEPALIVE_DELAY_MS = 30_000;
+
+/**
+ * 创建每项目 SSE 有界背压广播中心：
+ * - 每连接有界待发队列 + drain 恢复（告别 write 返回 false 一刀切杀连接）；
+ * - 背压期同 turnId thread-stream 与 presence 折叠最新帧，delta 文档变更严格保序缓冲；
+ * - 单连接积压超 512KB 或 15s 未 drain 判定慢死连接 destroy()；
+ * - 存在活跃客户端时启用单个 25s .unref() `: ping\n\n` 心跳与 TCP keep-alive
+ * @param {Record<string, any>} [opts]
+ */
+export function createSseBroadcastHub({
+  maxBacklogBytes = SSE_MAX_BACKLOG_BYTES,
+  drainTimeoutMs = SSE_DRAIN_TIMEOUT_MS,
+  heartbeatIntervalMs = SSE_HEARTBEAT_INTERVAL_MS,
+  keepAliveDelayMs = SSE_KEEPALIVE_DELAY_MS,
+  onZeroClients = null,
+  setTimer = setTimeout,
+  clearTimer = clearTimeout,
+  setIntervalImpl = setInterval,
+  clearIntervalImpl = clearInterval,
+} = {}) {
+  /** @type {Map<any, any>} */
+  const clients = new Map();
+  /** @type {any} */
+  let heartbeatTimer = null;
+
+  const syncHeartbeat = () => {
+    if (clients.size === 0) {
+      if (heartbeatTimer !== null) { clearIntervalImpl(heartbeatTimer); heartbeatTimer = null; }
+      return;
+    }
+    if (heartbeatTimer === null && heartbeatIntervalMs > 0) {
+      heartbeatTimer = setIntervalImpl(() => {
+        if (clients.size === 0) { syncHeartbeat(); return; }
+        broadcast(': ping\n\n', { coalesceKey: 'ping' });
+      }, heartbeatIntervalMs);
+      heartbeatTimer?.unref?.();
+    }
+  };
+
+  /** @param {any} response @param {boolean} [notifyZero] */
+  const untrackClient = (response, notifyZero = true) => {
+    const state = clients.get(response);
+    if (!state) return;
+    state.closed = true;
+    state.queue.length = 0;
+    state.queuedBytes = 0;
+    if (state.drainTimer !== null) { clearTimer(state.drainTimer); state.drainTimer = null; }
+    response.off?.('drain', state.onDrain) ?? response.removeListener?.('drain', state.onDrain);
+    clients.delete(response);
+    syncHeartbeat();
+    if (notifyZero && clients.size === 0) onZeroClients?.();
+  };
+
+  /** @param {any} state */
+  const evictSlowClient = state => {
+    untrackClient(state.response, true);
+    try { state.response.destroy?.(); } catch { /* 忽略销毁期异常 */ }
+  };
+
+  /** @param {any} state */
+  const armDrainTimer = state => {
+    if (state.drainTimer !== null || !(drainTimeoutMs > 0)) return;
+    state.drainTimer = setTimer(() => {
+      state.drainTimer = null;
+      if (!state.closed && state.backpressured) evictSlowClient(state);
+    }, drainTimeoutMs);
+    state.drainTimer?.unref?.();
+  };
+
+  /** @param {any} state @param {string} message @param {string | null} coalesceKey */
+  const enqueueBacklog = (state, message, coalesceKey) => {
+    if (coalesceKey === 'ping' && state.backpressured) return;
+    const bytes = Buffer.byteLength(message, 'utf8');
+    if (coalesceKey) {
+      const idx = state.queue.findIndex((/** @type {any} */ item) => item.coalesceKey === coalesceKey);
+      if (idx >= 0) {
+        const nextBytes = state.queuedBytes - state.queue[idx].bytes + bytes;
+        if (nextBytes > maxBacklogBytes) { evictSlowClient(state); return; }
+        state.queuedBytes = nextBytes;
+        state.queue[idx] = { message, bytes, coalesceKey };
+        return;
+      }
+    }
+    if (state.queuedBytes + bytes > maxBacklogBytes) { evictSlowClient(state); return; }
+    state.queue.push({ message, bytes, coalesceKey });
+    state.queuedBytes += bytes;
+  };
+
+  /** @param {any} state @param {string} message @param {{ coalesceKey?: string | null } | null} [meta] */
+  const sendToClient = (state, message, meta = null) => {
+    const { response } = state;
+    if (state.closed || response.destroyed || response.writableEnded) { untrackClient(response, true); return; }
+    const coalesceKey = meta?.coalesceKey ?? null;
+    if (state.backpressured || state.queue.length > 0) { enqueueBacklog(state, message, coalesceKey); return; }
+    let ok = true;
+    try { ok = response.write(message); } catch { evictSlowClient(state); return; }
+    if (ok === false) { state.backpressured = true; armDrainTimer(state); }
+  };
+
+  /** @param {string} message @param {{ coalesceKey?: string | null } | null} [meta] */
+  function broadcast(message, meta = null) {
+    for (const state of [...clients.values()]) sendToClient(state, message, meta);
+  }
+
+  /** @param {any} response @param {Array<string | [string, { coalesceKey?: string | null }]>} [initialFrames] */
+  function register(response, initialFrames = []) {
+    const sock = response.socket ?? response.connection ?? null;
+    sock?.setKeepAlive?.(true, keepAliveDelayMs);
+    /** @type {any} */
+    const state = { response, backpressured: false, queue: [], queuedBytes: 0, drainTimer: null, closed: false, onDrain: null };
+    state.onDrain = () => {
+      if (state.closed || response.destroyed || response.writableEnded) { untrackClient(response, true); return; }
+      if (state.drainTimer !== null) { clearTimer(state.drainTimer); state.drainTimer = null; }
+      state.backpressured = false;
+      while (state.queue.length > 0 && !state.closed) {
+        const next = state.queue.shift();
+        if (!next) break;
+        state.queuedBytes = Math.max(0, state.queuedBytes - next.bytes);
+        let ok = true;
+        try { ok = response.write(next.message); } catch { evictSlowClient(state); return; }
+        if (ok === false) { state.backpressured = true; armDrainTimer(state); break; }
+      }
+    };
+    response.on?.('drain', state.onDrain);
+    response.on('close', () => untrackClient(response, true));
+    response.on?.('error', () => evictSlowClient(state));
+    clients.set(response, state);
+    syncHeartbeat();
+    for (const frame of initialFrames) {
+      if (state.closed) break;
+      if (Array.isArray(frame)) sendToClient(state, frame[0], frame[1]);
+      else sendToClient(state, frame, null);
+    }
+  }
+
+  function disconnectAll(notifyZero = false) {
+    for (const response of [...clients.keys()]) {
+      untrackClient(response, false);
+      try { response.end?.(); } catch { /* 忽略关闭期异常 */ }
+    }
+    syncHeartbeat();
+    if (notifyZero) onZeroClients?.();
+  }
+
+  return { broadcast, register, disconnectAll, size: () => clients.size, hasActiveTimer: () => heartbeatTimer !== null };
+}
+
 /**
  * @param {string} descDir
  * @param {Record<string, any>} [options]
@@ -28,15 +179,16 @@ export function createProjectEvents(descDir, {
   resolveSessionTitle = null,
   resolveSessionTitles = null,
   isPublicReview = false,
+  sseOptions = undefined,
 } = {}) {
-  /** @type {Set<any>} */
-  const clients = new Set();
-  /** @param {string} message */
-  const broadcast = message => {
-    for (const client of clients) {
-      if (!client.write(message)) client.destroy();
-    }
-  };
+  /** @type {any} */
+  let sessionsBridge = null;
+  const sseHub = createSseBroadcastHub({
+    ...sseOptions,
+    onZeroClients: () => { if (!isPublicReview) sessionsBridge?.noteClientActivity?.(); },
+  });
+  /** @param {string} message @param {{ coalesceKey?: string | null } | null} [meta] */
+  const broadcast = (message, meta = null) => sseHub.broadcast(message, meta);
 
   /** @param {any} state */
   const presenceEvent = state => 'event: presence\ndata: ' + JSON.stringify(state) + '\n\n';
@@ -49,12 +201,10 @@ export function createProjectEvents(descDir, {
   const askUserEvent = /** @param {any} s */ s => 'event: ask-user\ndata: ' + JSON.stringify(s) + '\n\n';
   const threadStreamEvent = /** @param {any} s */ s => 'event: thread-stream\ndata: ' + JSON.stringify(s) + '\n\n';
   const requirementBoardEvent = /** @param {any} s */ s => 'event: requirement-board\ndata: ' + JSON.stringify(s) + '\n\n';
-  const componentLibrary = createComponentLibraryEventBridge({ descDir, profileDir, resolveProfileDir, miyooHomeDir, isPublicReview, broadcast });
+  const componentLibrary = createComponentLibraryEventBridge({ descDir, profileDir, resolveProfileDir, miyooHomeDir, isPublicReview, broadcast: /** @param {string} m */ m => broadcast(m) });
 
-  const presence = createPresenceHub(/** @param {any} state */ state => broadcast(presenceEvent(state)));
+  const presence = createPresenceHub(/** @param {any} state */ state => broadcast(presenceEvent(state), { coalesceKey: 'presence' }));
   const askUser = createAskUserHub(/** @type {any} */ ({ broadcast: /** @param {any} state */ state => broadcast(askUserEvent(state)) }));
-  /** @type {any} */
-  let sessionsBridge = null;
   const agents = createAgentRegistry(
     () => broadcast(agentsEvent(sessionsBridge ? sessionsBridge.snapshot() : agents.snapshot())),
     /** @type {any} */ ({
@@ -63,7 +213,7 @@ export function createProjectEvents(descDir, {
       onHeartbeat: /** @param {{ agentId: string, sessionId?: string }} payload */ ({ agentId, sessionId }) => sessionsBridge?.handleAgentHeartbeat?.(agentId, sessionId),
       resolveSessionTitle,
       resolveSessionTitles,
-      hasActiveClients: () => clients.size > 0,
+      hasActiveClients: () => sseHub.size() > 0,
     }),
   );
   const hasActiveAgent = () => (presence.snapshot()?.agents?.length ?? 0) > 0 || (agents.snapshot()?.agents?.length ?? 0) > 0;
@@ -83,66 +233,39 @@ export function createProjectEvents(descDir, {
   const notifyChangesUpdated = info => {
     if (!stateEngine) return null;
     if (info && typeof info === 'object' && typeof info.doc === 'string') {
-      const entry = stateEngine.notifyMutation({
-        doc: info.doc,
-        etag: info.etag,
-        patch: info.patch ?? null,
-      });
-      if (info.checkAnnotations) {
-        void stateEngine.checkNow(['annotations'], { source: 'mutation' });
-      }
+      const entry = stateEngine.notifyMutation({ doc: info.doc, etag: info.etag, patch: info.patch ?? null });
+      if (info.checkAnnotations) void stateEngine.checkNow(['annotations'], { source: 'mutation' });
       return entry;
     }
-    void stateEngine.checkNow(
-      ['changes', 'canvas', 'layout', 'annotations', 'profile', 'mocks', 'agentSessions'],
-      { source: 'mutation' },
-    );
+    void stateEngine.checkNow(['changes', 'canvas', 'layout', 'annotations', 'profile', 'mocks', 'agentSessions'], { source: 'mutation' });
     return null;
   };
 
   sessionsBridge = createProjectAgentSessionsBridge({
-    projectDir,
-    descDir,
-    profileDir,
-    projectId,
-    agentRegistry: agents,
-    hostAdapter,
-    directManager,
-    presenceHub: presence,
-    layoutGuard,
-    hasActiveClients: () => clients.size > 0,
+    projectDir, descDir, profileDir, projectId,
+    agentRegistry: agents, hostAdapter, directManager, presenceHub: presence, layoutGuard,
+    hasActiveClients: () => sseHub.size() > 0,
     notifyChangesUpdated,
     broadcastAgents: /** @param {any} state */ state => broadcast(agentsEvent(state)),
   });
 
   stateEngine = createProjectStateEngine({
-    descDir,
-    profileDir,
-    resolveProfileDir,
-    writableDocs: writable,
-    isPublicReview,
+    descDir, profileDir, resolveProfileDir, writableDocs: writable, isPublicReview,
     /** @param {any} event */
     onEvent(event) {
       if (event.doc === 'changes') {
-        if (!isPublicReview) {
-          broadcast(changesEvent({ etag: event.etag, rev: event.rev, delta: event.delta }));
-        }
+        if (!isPublicReview) broadcast(changesEvent({ etag: event.etag, rev: event.rev, delta: event.delta }));
         return;
       }
       if (event.doc === 'agentSessions') {
         if (!isPublicReview) {
-          if (event.source === 'fs-watch') {
-            void disposeQuietly(
-              sessionsBridge.reloadDoc().then(() => broadcast(agentsEvent(sessionsBridge.snapshot()))),
-            );
-          } else {
-            broadcast(agentsEvent(sessionsBridge.snapshot()));
-          }
+          if (event.source === 'fs-watch') void disposeQuietly(sessionsBridge.reloadDoc().then(() => broadcast(agentsEvent(sessionsBridge.snapshot()))));
+          else broadcast(agentsEvent(sessionsBridge.snapshot()));
         }
         return;
       }
       broadcast('data: ' + JSON.stringify(event.ssePayload) + '\n\n');
-      if (!isPublicReview && event.source === 'fs-watch' && clients.size > 0 && (event.doc === 'layout' || event.doc === 'canvas')) {
+      if (!isPublicReview && event.source === 'fs-watch' && sseHub.size() > 0 && (event.doc === 'layout' || event.doc === 'canvas')) {
         void disposeQuietly(layoutGuard.observe(event.etags.layout, event.etags.canvas));
       }
     },
@@ -154,13 +277,7 @@ export function createProjectEvents(descDir, {
   const oversizedSnapshot = () => ({ oversizedServices: [...oversized] });
 
   return {
-    presence,
-    askUser,
-    agents,
-    sessionsBridge,
-    previews,
-    layoutGuard,
-    stateEngine,
+    presence, askUser, agents, sessionsBridge, previews, layoutGuard, stateEngine,
     async prime() {
       await Promise.all([stateEngine.prime(), isPublicReview ? Promise.resolve() : layoutGuard.prime(), componentLibrary.prime()]);
     },
@@ -175,7 +292,8 @@ export function createProjectEvents(descDir, {
     emitThreadStream(payload) {
       if (!payload || typeof payload !== 'object' || isPublicReview) return;
       const { sessionId: _omit, ...pub } = payload;
-      broadcast(threadStreamEvent(pub));
+      const turnKey = typeof pub.turnId === 'string' && pub.turnId.trim() ? `thread-stream:${pub.turnId.trim()}` : null;
+      broadcast(threadStreamEvent(pub), turnKey ? { coalesceKey: turnKey } : null);
     },
     /** @param {any} payload */
     emitRequirementBoard(payload) {
@@ -199,29 +317,24 @@ export function createProjectEvents(descDir, {
       oversized.add(serviceId);
       broadcast(safeAreaEvent(oversizedSnapshot()));
     },
-    clientCount: () => clients.size,
-    disconnectClients() {
-      for (const client of clients) client.end();
-      clients.clear();
-    },
+    clientCount: () => sseHub.size(),
+    disconnectClients: () => sseHub.disconnectAll(false),
     /** @param {any} response */
     connect(response) {
       response.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
-      response.write('data: ' + JSON.stringify(stateEngine.getSsePayload()) + '\n\n');
+      /** @type {Array<string | [string, { coalesceKey?: string | null }]>} */
+      const initialFrames = ['data: ' + JSON.stringify(stateEngine.getSsePayload()) + '\n\n'];
       if (!isPublicReview) {
-        response.write(presenceEvent(presence.snapshot()));
-        response.write(agentsEvent(sessionsBridge.snapshot()));
-        response.write(previewsEvent(previews.snapshot()));
-        response.write(layoutExternalEvent(layoutGuard.snapshot()));
-        const pendingAsks = askUser.listPending();
-        response.write(askUserEvent({ type: 'snapshot', pending: pendingAsks }));
+        initialFrames.push(
+          [presenceEvent(presence.snapshot()), { coalesceKey: 'presence' }],
+          agentsEvent(sessionsBridge.snapshot()),
+          previewsEvent(previews.snapshot()),
+          layoutExternalEvent(layoutGuard.snapshot()),
+          askUserEvent({ type: 'snapshot', pending: askUser.listPending() }),
+        );
       }
-      response.write(safeAreaEvent(oversizedSnapshot()));
-      clients.add(response);
-      response.on('close', () => {
-        clients.delete(response);
-        if (!isPublicReview && clients.size === 0) sessionsBridge.noteClientActivity?.();
-      });
+      initialFrames.push(safeAreaEvent(oversizedSnapshot()));
+      sseHub.register(response, initialFrames);
       if (!isPublicReview) sessionsBridge.noteClientActivity?.();
     },
     close() {
@@ -232,7 +345,7 @@ export function createProjectEvents(descDir, {
       presence.close();
       agents.close();
       previews.close();
-      for (const client of clients) client.end();
+      sseHub.disconnectAll(false);
     },
   };
 }

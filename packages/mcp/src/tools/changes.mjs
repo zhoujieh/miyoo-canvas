@@ -1,8 +1,9 @@
 // @ts-check
 import { realpath } from 'node:fs/promises';
+import { deriveBatchPresence } from '@miyoo/schema/presence';
 import { agentAckChanges, agentGetChanges, agentReportChanges } from '@miyoo/server/changes';
-import { deriveBatchPresence } from '@miyoo/server/presence';
 import { resolveProjectLocation } from '@miyoo/server/project-location';
+import { callMcpFastpath } from '../fastpath-client.mjs';
 import { logMcpStderr } from '../stderr-log.mjs';
 import {
   agentId,
@@ -51,8 +52,41 @@ export const changeTools = [
   }, ['results']),
 ];
 
+/** @param {import('../mcp-types.mjs').McpToolContext} ctx */
+function createOfflineChangePresenceSync(ctx) {
+  return async (/** @type {Record<string, any>} */ info) => {
+    const isBotBatch = typeof info.agentId === 'string' && info.agentId.startsWith('bot:');
+    const effectiveId = isBotBatch ? info.agentId : (ctx.registeredAgentId ?? info.agentId);
+    const isBotIdentity = typeof effectiveId === 'string' && effectiveId.startsWith('bot:');
+    const isDelegatedBotPresence = Boolean(isBotBatch && ctx.registeredAgentId && ctx.registeredAgentId !== info.agentId);
+    const infoName = typeof info.name === 'string' ? info.name.trim() : '';
+    const hasAuthoritativeName = Boolean(infoName && infoName !== effectiveId && (isBotIdentity || infoName !== info.agentId));
+    const preferredName = hasAuthoritativeName
+      ? infoName
+      : (isBotIdentity ? (infoName || effectiveId.slice(0, 40)) : (ctx.getClientDisplayName?.() ?? (infoName || effectiveId.slice(0, 40))));
+    const preferredType = isBotIdentity ? (info.agentType ?? ctx.getClientType?.()) : (ctx.getClientType?.() ?? info.agentType);
+    const derived = info.derived ?? /** @type {any} */ (deriveBatchPresence)({
+      ...info, agentId: effectiveId, name: preferredName, agentType: preferredType,
+    });
+    if (derived.mode === 'clear') {
+      await ctx.enqueuePresence(() => ctx.report({
+        agentId: effectiveId,
+        ...(isDelegatedBotPresence ? { delegatedBotPresence: true, ...(info.batchId ? { batchId: info.batchId } : {}) } : {}),
+      }, true)).catch((/** @type {unknown} */ err) => { logMcpStderr('清理变更光标失败', err); });
+    } else if (derived.payload) {
+      const payload = {
+        ...derived.payload, agentId: effectiveId, name: preferredName,
+        ...(preferredType ? { agentType: preferredType } : {}),
+        ...(info.batchId && !derived.payload.batchId ? { batchId: info.batchId } : {}),
+        ...(isDelegatedBotPresence ? { delegatedBotPresence: true } : {}),
+      };
+      await ctx.enqueuePresence(() => ctx.report(payload, false)).catch((/** @type {unknown} */ err) => { logMcpStderr('上报变更光标失败', err); });
+    }
+  };
+}
+
 /**
- * Dispatch change-sheet MCP tools (`miyoo_get_changes`, `miyoo_ack_changes`, `miyoo_report_changes`).
+ * Dispatch change-sheet MCP tools (`miyoo_get_changes`, `miyoo_ack_changes`, `miyoo_report_changes`)
  * @param {string} toolName
  * @param {Record<string, any>} args
  * @param {import('../mcp-types.mjs').McpToolContext} ctx
@@ -60,6 +94,14 @@ export const changeTools = [
 export async function handleChangeTool(toolName, args, ctx) {
   if (toolName === 'miyoo_get_changes') {
     await ctx.waitForPendingWrite();
+    const fp = await callMcpFastpath({
+      action: 'get_changes',
+      ...(args.agentId !== undefined ? { agentId: args.agentId } : {}),
+      ...(args.batchId !== undefined ? { batchId: args.batchId } : {}),
+      ...(args.projectId !== undefined ? { projectId: args.projectId } : {}),
+      ...(ctx.trustedCaller ? { trustedCaller: ctx.trustedCaller } : {}),
+    }, ctx);
+    if (fp.hit) return fp.data;
     const location = await /** @type {any} */ (resolveProjectLocation)(ctx.project);
     const projectRoot = await realpath(location.root);
     const profileDir = resolveEffectiveProfileDir(projectRoot, ctx.profile, ctx.miyooHomeDir);
@@ -72,53 +114,39 @@ export async function handleChangeTool(toolName, args, ctx) {
       batchId: args.batchId,
     });
   }
+
   const outcome = await ctx.runSerializedWrite(async () => {
+    if (toolName === 'miyoo_ack_changes') {
+      const fp = await callMcpFastpath({
+        action: 'ack_changes',
+        ...(args.agentId !== undefined ? { agentId: args.agentId } : {}),
+        ...(args.batchId !== undefined ? { batchId: args.batchId } : {}),
+        ...(args.projectId !== undefined ? { projectId: args.projectId } : {}),
+        ...(args.payloadHash !== undefined ? { payloadHash: args.payloadHash } : {}),
+        ...(args.note !== undefined ? { note: args.note } : {}),
+        ...(ctx.trustedCaller ? { trustedCaller: ctx.trustedCaller } : {}),
+      }, ctx);
+      if (fp.hit) return { result: fp.data };
+    }
+    if (toolName === 'miyoo_report_changes') {
+      const fp = await callMcpFastpath({
+        action: 'report_changes',
+        ...(args.agentId !== undefined ? { agentId: args.agentId } : {}),
+        ...(args.batchId !== undefined ? { batchId: args.batchId } : {}),
+        ...(args.projectId !== undefined ? { projectId: args.projectId } : {}),
+        results: args.results,
+        ...(ctx.trustedCaller ? { trustedCaller: ctx.trustedCaller } : {}),
+      }, ctx);
+      if (fp.hit) {
+        const location = await /** @type {any} */ (resolveProjectLocation)(ctx.project);
+        return { projectRoot: await realpath(location.root), result: fp.data };
+      }
+    }
+
     const location = await /** @type {any} */ (resolveProjectLocation)(ctx.project);
     const projectRoot = await realpath(location.root);
     const profileDir = resolveEffectiveProfileDir(projectRoot, ctx.profile, ctx.miyooHomeDir);
-    /** @param {Record<string, any>} info */
-    const syncPresence = async info => {
-      const isBotBatch = typeof info.agentId === 'string' && info.agentId.startsWith('bot:');
-      const effectiveId = isBotBatch ? info.agentId : (ctx.registeredAgentId ?? info.agentId);
-      const isBotIdentity = typeof effectiveId === 'string' && effectiveId.startsWith('bot:');
-      const isDelegatedBotPresence = Boolean(
-        isBotBatch && ctx.registeredAgentId && ctx.registeredAgentId !== info.agentId,
-      );
-      const infoName = typeof info.name === 'string' ? info.name.trim() : '';
-      const hasAuthoritativeName = Boolean(
-        infoName
-        && infoName !== effectiveId
-        && (isBotIdentity || infoName !== info.agentId),
-      );
-      const preferredName = hasAuthoritativeName
-        ? infoName
-        : (isBotIdentity ? (infoName || effectiveId.slice(0, 40)) : (ctx.getClientDisplayName?.() ?? (infoName || effectiveId.slice(0, 40))));
-      const preferredType = isBotIdentity
-        ? (info.agentType ?? ctx.getClientType?.())
-        : (ctx.getClientType?.() ?? info.agentType);
-      const derived = info.derived ?? /** @type {any} */ (deriveBatchPresence)({
-        ...info,
-        agentId: effectiveId,
-        name: preferredName,
-        agentType: preferredType,
-      });
-      if (derived.mode === 'clear') {
-        await ctx.enqueuePresence(() => ctx.report({
-          agentId: effectiveId,
-          ...(isDelegatedBotPresence ? { delegatedBotPresence: true, ...(info.batchId ? { batchId: info.batchId } : {}) } : {}),
-        }, true)).catch((/** @type {unknown} */ err) => { logMcpStderr('清理变更光标失败', err); });
-      } else if (derived.payload) {
-        const payload = {
-          ...derived.payload,
-          agentId: effectiveId,
-          name: preferredName,
-          ...(preferredType ? { agentType: preferredType } : {}),
-          ...(info.batchId && !derived.payload.batchId ? { batchId: info.batchId } : {}),
-          ...(isDelegatedBotPresence ? { delegatedBotPresence: true } : {}),
-        };
-        await ctx.enqueuePresence(() => ctx.report(payload, false)).catch((/** @type {unknown} */ err) => { logMcpStderr('上报变更光标失败', err); });
-      }
-    };
+    const syncPresence = createOfflineChangePresenceSync(ctx);
     if (toolName === 'miyoo_ack_changes') {
       return {
         result: await /** @type {any} */ (agentAckChanges)({

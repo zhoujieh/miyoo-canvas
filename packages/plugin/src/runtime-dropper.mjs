@@ -58,7 +58,7 @@ const CORE_RUNTIME_FILES = [
   'canvas-dist/workspace.css',
 ];
 
-const RUNTIME_ENTRYPOINTS = ['mcp-stdio.mjs', 'guide.md', 'schema', 'server', 'canvas-dist', 'version.json'];
+const RUNTIME_ENTRYPOINTS = ['mcp-stdio.mjs', 'guide.md', 'schema', 'stage-kit', 'server', 'canvas-dist', 'version.json'];
 const DEFAULT_KEEP_RELEASES = 3;
 const DEFAULT_RELEASE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
@@ -332,6 +332,9 @@ async function stageRuntimeRelease({
       copyFile(path.join(mcpDist, 'guide.md'), path.join(stagingDir, 'guide.md')),
       ...(manifest ? [copyFile(manifestPath, path.join(stagingDir, 'runtime-manifest.json'))] : []),
       copyDirFiles(path.join(mcpDist, 'schema'), path.join(stagingDir, 'schema')),
+      ...(await existsNonEmptyReadable(path.join(mcpDist, 'stage-kit', 'miyoo-stage-kit.js'))
+        ? [copyDirFiles(path.join(mcpDist, 'stage-kit'), path.join(stagingDir, 'stage-kit'))]
+        : []),
       copyDirFiles(serverDist, path.join(stagingDir, 'server')),
       copyDirFiles(canvasDist, path.join(stagingDir, 'canvas-dist')),
     ]);

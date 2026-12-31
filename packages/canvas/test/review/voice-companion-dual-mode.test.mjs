@@ -16,7 +16,6 @@ import {
   createVoiceRuntimeCoordinator,
   deterministicPausePolishClient,
   extractLockedSegmentOnManualEdit,
-  extractUnconsumedTranscriptDelta,
   insertTextAtOffset,
   mergeConfirmedAndDraft,
   replaceFinalizedSegmentInText,
@@ -206,7 +205,7 @@ test('[业务] voice-companion-model：0.9s 停顿立即确定性转正、异步
   ctrl.schedule('嗯，把欧卡圆角调大');
   assert.equal(timers.size, 1);
   const firstTimer = [...timers.values()][0];
-  assert.equal(firstTimer.ms, 900);
+  assert.equal(firstTimer.ms, 750);
   firstTimer.fn();
   // 停顿到达时立即同步转正确定性结果，不阻塞等待模型回包
   assert.equal(finalized.length, 1);
@@ -263,29 +262,30 @@ test('[业务] voice-companion-model：0.9s 停顿立即确定性转正、异步
   assert.deepEqual(fallbackFinalized, ['保留这段口述文字']);
   assert.deepEqual(fallbackRefined, []);
 
-  // 多停顿累计转写防重复：S1 定稿后，S1S2 仅提取增量 S2
-  assert.equal(extractUnconsumedTranscriptDelta('嗯欧卡把圆角改大', '嗯欧卡'), '把圆角改大');
-  assert.equal(extractUnconsumedTranscriptDelta('嗯欧卡', '嗯欧卡'), '');
-  assert.equal(extractUnconsumedTranscriptDelta('嗯欧卡尔角', '嗯欧卡'), '尔角');
-  const multiFinalized = [];
-  let consumedRaw = '';
-  const multiCtrl = createPausePolishController({
+  // 750ms 停顿走 Pass-2 按段定稿，每次切段各自独立，彻底消灭前缀盲切叠句
+  assert.equal(VOICE_PAUSE_POLISH_MS, 750);
+  const segFinalized = [];
+  const segCalls = [];
+  const segCtrl = createPausePolishController({
     delayMs: VOICE_PAUSE_POLISH_MS,
-    polishFn: async ({ text }) => ({ text: text === '嗯欧卡' ? 'Orca' : text, source: 'local-llm' }),
-    onFinalize: (text, meta) => {
-      if (meta?.rawSnapshot) consumedRaw = meta.rawSnapshot;
-      multiFinalized.push(text);
+    finalizeSegmentFn: async ({ segmentId, draftClause }) => {
+      segCalls.push(segmentId);
+      return { segmentId, text: draftClause === '测试一下' ? '测试一下，' : '看看会不会叠句', empty: false, pass2: true };
     },
+    polishFn: async ({ text }) => ({ text: text.replace(/，$/, ''), source: 'fast-path' }),
+    onFinalize: (text, meta) => segFinalized.push({ text, source: meta.source }),
     setTimer: fn => { fn(); return 1; },
     clearTimer: () => {},
   });
-  multiCtrl.schedule(extractUnconsumedTranscriptDelta('嗯欧卡', consumedRaw), '嗯欧卡');
+  segCtrl.schedule('测试一下');
   await new Promise(resolve => setTimeout(resolve, 0));
-  assert.equal(consumedRaw, '嗯欧卡');
-  multiCtrl.schedule(extractUnconsumedTranscriptDelta('嗯欧卡，把留白加大', consumedRaw), '嗯欧卡，把留白加大');
+  segCtrl.schedule('看看会不会叠句');
   await new Promise(resolve => setTimeout(resolve, 0));
-  assert.deepEqual(multiFinalized, ['欧卡', '把留白加大']);
-  assert.equal(extractUnconsumedTranscriptDelta('嗯欧卡，把留白加大', consumedRaw), '');
+  assert.equal(segCalls.length, 2);
+  assert.deepEqual(segFinalized, [
+    { text: '测试一下，', source: 'pass2' },
+    { text: '看看会不会叠句', source: 'pass2' },
+  ]);
 });
 
 test('[业务] 全站 6 个语音入口 captureId 归属隔离与画布评论内联实时语音/公网降级渲染', async () => {

@@ -4,13 +4,7 @@
     "duplicates"
   ],
   "ignore": [
-    "dist/**",
-    "packages/*/dist/**",
-    ".artifacts/**",
-    "apps/site/**",
-    "probes/**",
-    "examples/**",
-    "assets/**"
+    "apps/site/**"
   ],
   "ignoreExportsUsedInFile": true,
   "workspaces": {
@@ -40,6 +34,9 @@
       "entry": [
         "src/app-entry.jsx",
         "src/workspace.jsx",
+        "src/ui/error-boundary.jsx",
+        "src/component-library/register-component-library.jsx",
+        "src/requirement-board/register-requirement-board.jsx",
         "src/review/voice-browser-stt-worker.mjs",
         "check-verbatim.mjs",
         "audit/*.mjs",
@@ -78,8 +75,7 @@
         "test/**/*.test.mjs"
       ],
       "ignoreDependencies": [
-        "esbuild",
-        "orca"
+        "esbuild"
       ]
     }
   }

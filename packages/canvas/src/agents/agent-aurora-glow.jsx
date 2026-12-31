@@ -3,7 +3,7 @@ import React, { Component, Suspense, lazy, memo, useCallback, useEffect, useMemo
 import '../ui/agent-presence.css';
 
 const PulsingBorder = /** @type {import('react').ComponentType<any>} */ (
-  lazy(() => import('@paper-design/shaders-react').then(m => ({ default: m.PulsingBorder })))
+  lazy(() => import('./pulsing-border-shader.mjs'))
 );
 
 export const DEFAULT_AURORA_COLORS = [

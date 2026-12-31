@@ -228,6 +228,44 @@ test('[业务] container：resolveBoardRuntimeContext 统一推导多端安全�
   assert.equal(pcCtx.stack, false);
   assert.deepEqual(pcCtx.safeArea, { top: 0, right: 0, bottom: 0, left: 0 });
   assert.equal(pcCtx.capsuleSafeArea, null);
+
+  // 单板省略 device，仅在 canvas.defaults.device 声明 desktop 时透传 PC 几何，绝不误判为 390x844 手机端
+  const desktopCanvas = {
+    schema: SCHEMA_VERSION,
+    defaults: { device: 'desktop' },
+    groups: [{ id: 'g-mobile', kind: 'flow', defaults: { device: 'pixel-8' } }],
+    scenes: [
+      { id: 'inherit-pc', source: { kind: 'url', service: 'web', path: '/dashboard' } },
+      { id: 'group-mobile', parent: 'g-mobile', source: { kind: 'url', service: 'web', path: '/m' } },
+      { id: 'custom-kiosk', device: 'wall-kiosk', source: { kind: 'url', service: 'web', path: '/kiosk' } },
+    ],
+  };
+  const inheritedPcA = resolveBoardRuntimeContext({
+    service: { id: 'web', container: { kind: 'app' } },
+    board: desktopCanvas.scenes[0],
+    canvas: desktopCanvas,
+  });
+  assert.equal(inheritedPcA.isPc, true);
+  assert.equal(inheritedPcA.platform, 'pc');
+  assert.equal(inheritedPcA.clientType, undefined);
+  assert.deepEqual(inheritedPcA.viewport, { w: 1440, h: 900 });
+  assert.deepEqual(inheritedPcA.safeArea, { top: 0, right: 0, bottom: 0, left: 0 });
+
+  // 同时兼容第二参数 options.canvas / options.customDevices 以及场景分组级 defaults 覆盖
+  const groupOverrideCtx = resolveBoardRuntimeContext(
+    { service: { id: 'web', container: { kind: 'app' } }, board: desktopCanvas.scenes[1] },
+    { canvas: desktopCanvas },
+  );
+  assert.equal(groupOverrideCtx.isPc, false);
+  assert.equal(groupOverrideCtx.clientType, 'android');
+  assert.deepEqual(groupOverrideCtx.viewport, { w: 412, h: 915 });
+
+  const customDeviceCtx = resolveBoardRuntimeContext(
+    { board: desktopCanvas.scenes[2] },
+    { canvas: desktopCanvas, customDevices: { 'wall-kiosk': { w: 1600, h: 1000 } } },
+  );
+  assert.equal(customDeviceCtx.isPc, true);
+  assert.deepEqual(customDeviceCtx.viewport, { w: 1600, h: 1000 });
 });
 
 test('[业务] safeAreaMode：schema 校验、服务级合并与 resolveEffectiveSafeAreaMode 优先级一致', async () => {

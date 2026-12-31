@@ -90,20 +90,12 @@ export function ensureSafeRuntimeDir(rootDir, relDirSegments = []) {
   mkdirSync(path.dirname(parentDir), { recursive: true });
   const parentStat = lstatSync(parentDir, { throwIfNoEntry: false });
   if (parentStat) {
-    if (parentStat.isSymbolicLink() || !parentStat.isDirectory()) {
-      throw new VoiceRuntimeError(500, 'RUNTIME_SYMLINK_FORBIDDEN', '语音运行时父目录路径不安全');
-    }
-  } else {
-    mkdirSync(parentDir, { recursive: true });
-  }
+    if (parentStat.isSymbolicLink() || !parentStat.isDirectory()) throw new VoiceRuntimeError(500, 'RUNTIME_SYMLINK_FORBIDDEN', '语音运行时父目录路径不安全');
+  } else mkdirSync(parentDir, { recursive: true });
   const rootStat = lstatSync(rootDir, { throwIfNoEntry: false });
   if (rootStat) {
-    if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
-      throw new VoiceRuntimeError(500, 'RUNTIME_UNSAFE_PATH', '语音运行时根目录路径不安全');
-    }
-  } else {
-    mkdirSync(rootDir, { recursive: true });
-  }
+    if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) throw new VoiceRuntimeError(500, 'RUNTIME_UNSAFE_PATH', '语音运行时根目录路径不安全');
+  } else mkdirSync(rootDir, { recursive: true });
   let current = rootDir;
   for (const seg of relDirSegments) {
     if (!seg || seg === '.' || seg === '..' || seg.includes('/') || seg.includes('\\') || seg.includes('\0')) {
@@ -112,12 +104,8 @@ export function ensureSafeRuntimeDir(rootDir, relDirSegments = []) {
     current = path.join(current, seg);
     const stat = lstatSync(current, { throwIfNoEntry: false });
     if (stat) {
-      if (stat.isSymbolicLink() || !stat.isDirectory()) {
-        throw new VoiceRuntimeError(500, 'RUNTIME_SYMLINK_FORBIDDEN', '语音运行时目录禁止符号链接');
-      }
-    } else {
-      mkdirSync(current);
-    }
+      if (stat.isSymbolicLink() || !stat.isDirectory()) throw new VoiceRuntimeError(500, 'RUNTIME_SYMLINK_FORBIDDEN', '语音运行时目录禁止符号链接');
+    } else mkdirSync(current);
   }
   return current;
 }
@@ -345,27 +333,39 @@ export function createIdleProcessReaper({
   now = () => Date.now(), setTimeoutImpl = setTimeout, clearTimeoutImpl = clearTimeout,
 } = {}) {
   const effectiveIdleMs = Number.isFinite(idleTimeoutMs) && idleTimeoutMs >= 0 ? idleTimeoutMs : DEFAULT_VOICE_RUNTIME_IDLE_MS;
-  /** @type {any} */
-  let handle = null;
-  /** @type {Promise<any> | null} */
-  let startPromise = null;
-  /** @type {Promise<boolean> | null} */
-  let stopPromise = null;
-  /** @type {any} */
-  let idleTimer = null;
-  let activeCount = 0;
-  let lastUsedAt = 0;
-  let lastUnloadedAt = 0;
-  let disposed = false;
+  /** @type {any} */ let handle = null;
+  /** @type {(() => void) | null} */ let detachHandleExit = null;
+  /** @type {Promise<any> | null} */ let startPromise = null;
+  /** @type {Promise<boolean> | null} */ let stopPromise = null;
+  /** @type {any} */ let idleTimer = null;
+  let activeCount = 0, lastUsedAt = 0, lastUnloadedAt = 0, unloadEpoch = 0, disposed = false;
 
   const getState = () => ({ running: Boolean(handle), starting: Boolean(startPromise), activeCount, lastUsedAt, lastUnloadedAt, idleTimeoutMs: effectiveIdleMs });
   const emit = () => onStateChange?.(getState());
   const clearTimer = () => { if (idleTimer !== null) { clearTimeoutImpl(idleTimer); idleTimer = null; } };
+  const clearExitWatch = () => { detachHandleExit?.(); detachHandleExit = null; };
+  /** @param {any} target @param {string} reason */
+  const runStop = async (target, reason) => {
+    if (typeof stopProcess === 'function') await stopProcess(target, reason);
+    else if (typeof target?.stop === 'function') await target.stop(reason);
+  };
   const scheduleIdleUnload = () => {
     clearTimer();
     if (disposed || !handle || activeCount > 0 || effectiveIdleMs <= 0) return;
     idleTimer = setTimeoutImpl(() => { idleTimer = null; if (!disposed && handle && activeCount === 0) void unload('idle-timeout'); }, effectiveIdleMs);
     idleTimer?.unref?.();
+  };
+  /** @param {any} next */
+  const watchUnexpectedExit = next => {
+    clearExitWatch();
+    const proc = next?.child ?? (typeof next?.once === 'function' ? next : null);
+    if (typeof proc?.once !== 'function') return;
+    const onExit = () => {
+      if (handle !== next) return;
+      handle = null; detachHandleExit = null; clearTimer(); lastUnloadedAt = now(); emit();
+    };
+    proc.once('exit', onExit);
+    detachHandleExit = () => { proc.off?.('exit', onExit) ?? proc.removeListener?.('exit', onExit); };
   };
 
   async function ensureRunning() {
@@ -374,10 +374,16 @@ export function createIdleProcessReaper({
     if (handle) { lastUsedAt = now(); clearTimer(); return handle; }
     if (startPromise) return await startPromise;
     if (typeof startProcess !== 'function') throw new VoiceRuntimeError(503, 'RUNTIME_RUNNER_MISSING', '未提供本地语音工作进程启动器');
+    const epochAtStart = unloadEpoch;
+    const isStale = () => disposed || unloadEpoch !== epochAtStart;
     startPromise = (async () => {
       try {
-        handle = await startProcess();
-        lastUsedAt = now(); emit(); scheduleIdleUnload();
+        const next = await startProcess({ isDisposed: isStale });
+        if (isStale()) {
+          if (next) await disposeQuietly(() => runStop(next, disposed ? 'dispose' : 'unload'));
+          throw new VoiceRuntimeError(503, 'RUNTIME_DISPOSED', disposed ? '本地语音运行时已销毁' : '本地语音运行时已卸载');
+        }
+        handle = next; watchUnexpectedExit(next); lastUsedAt = now(); emit(); scheduleIdleUnload();
         return handle;
       } finally { startPromise = null; }
     })();
@@ -394,19 +400,15 @@ export function createIdleProcessReaper({
   function touch() { lastUsedAt = now(); if (activeCount === 0) scheduleIdleUnload(); }
 
   async function unload(reason = 'manual') {
-    clearTimer();
+    unloadEpoch += 1; clearTimer();
     if (startPromise) await disposeQuietly(startPromise);
     if (!handle) return false;
     if (stopPromise) return await stopPromise;
     const current = handle;
-    handle = null;
+    handle = null; clearExitWatch();
     stopPromise = (async () => {
-      try {
-        if (typeof stopProcess === 'function') await stopProcess(current, reason);
-        else if (typeof current?.stop === 'function') await current.stop(reason);
-        lastUnloadedAt = now(); emit();
-        return true;
-      } finally { stopPromise = null; }
+      try { await runStop(current, reason); lastUnloadedAt = now(); emit(); return true; }
+      finally { stopPromise = null; }
     })();
     return await stopPromise;
   }
@@ -498,13 +500,7 @@ export function createVoiceRuntimeManager({
     return { allReady: allReady && Boolean(marker), presentBytes, marker };
   }
 
-  /**
-   * @param {string} st
-   * @param {number} bytes
-   * @param {string} file
-   * @param {string} err
-   * @param {boolean} offlineReady
-   */
+  /** @param {string} st @param {number} bytes @param {string} file @param {string} err @param {boolean} offlineReady */
   const formatStatus = (st, bytes, file, err, offlineReady) => ({
     state: st, namespace, modelId, manifestVersion, totalBytes, downloadedBytes: bytes,
     progress: offlineReady ? 1 : (totalBytes > 0 ? Math.max(0, Math.min(1, bytes / totalBytes)) : 0),

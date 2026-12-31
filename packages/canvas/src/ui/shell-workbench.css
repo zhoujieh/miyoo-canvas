@@ -95,8 +95,7 @@ dialog.ui-drawer .ui-panel {
   overflow: hidden;
   pointer-events: none;
 }
-:is(.ui-button, .ui-icon-button,
-  .ui-segmented, .ui-segmented button) {
+:is(.ui-button, .ui-icon-button) {
   border: 0;
 }
 /* 外壳组件的形状与表面。 */
@@ -156,8 +155,14 @@ dialog.ui-drawer .ui-panel {
   color: var(--colors-text-secondary);
   cursor: pointer;
 }
-.scene-icon-picker-item:hover {
+.scene-icon-picker-item:hover:not([data-selected], [aria-selected="true"]) {
   background: var(--fill-hover);
+  color: var(--colors-text);
+}
+.scene-icon-picker-grid[data-has-pill="true"] .scene-icon-picker-item:hover:not([data-selected], [aria-selected="true"]) {
+  background: transparent;
+}
+.scene-icon-picker-item:hover {
   color: var(--colors-text);
 }
 .scene-icon-picker-item[data-selected] {
@@ -212,9 +217,6 @@ dialog.ui-drawer .ui-panel {
 }
 .workspace .workspace-connection.change-sheet-trigger:not(:disabled, [aria-disabled="true"]):hover {
   transform: none;
-}
-.workspace .canvas-controls .change-sheet-trigger[data-layout="toolbar"]:not([aria-expanded="true"]):hover {
-  background-color: transparent;
 }
 .workspace-toast-action.ui-button {
   color: var(--colors-inspect);
@@ -299,11 +301,6 @@ dialog.ui-drawer .ui-panel {
   background: repeating-conic-gradient(var(--colors-border) 0% 25%, var(--colors-surface) 0% 50%)
     0 0 / var(--spacing-2) var(--spacing-2);
 }
-.canvas-token-search {
-  min-block-size: var(--size-element-md);
-  padding-inline: var(--spacing-2);
-  color: var(--colors-text-secondary);
-}
 .canvas-token-option {
   display: flex;
   align-items: center;
@@ -339,12 +336,6 @@ dialog.ui-drawer .ui-panel {
   padding: var(--spacing-sm) var(--spacing-xs);
   background: var(--colors-surface-sunken);
   color: var(--colors-text-secondary);
-}
-.ui-panel-grid .canvas-inspector-color-field .ui-input {
-  background-color: transparent;
-}
-.change-sheet-popover .canvas-comment-input .ui-input {
-  background-color: transparent;
 }
 :is(.canvas-inline-stage, .change-sheet-popover) :is(.canvas-inline-composer, .canvas-inline-reply-bar, .annotation-edit-form, .comment-composer-bar) button[type="submit"]:not(:disabled, [aria-disabled="true"]) {
   background: var(--colors-inspect);

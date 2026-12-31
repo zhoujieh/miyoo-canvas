@@ -1,6 +1,6 @@
 // @ts-check
 import React, { useEffect, useRef, useState } from 'react';
-import { DropdownMenu, IconButton as RawIconButton, Tab, TabList, Tooltip } from '../ui/controls';
+import { DropdownMenu, IconButton as RawIconButton, Tab, TabList, Tooltip } from '../ui/workspace-controls';
 import { Glyph as RawGlyph, MorphGlyph as RawMorphGlyph } from '../ui/icons';
 import { RIGHT_DEFAULT_WIDTH, RIGHT_MAX_WIDTH, RIGHT_MIN_WIDTH } from './workspace-layout-model.mjs';
 
@@ -15,6 +15,7 @@ const MorphGlyph = /** @type {import('react').ComponentType<any>} */ (RawMorphGl
  *   activeTabId?: string | null,
  *   fullscreen?: boolean,
  *   collapsed?: boolean,
+ *   dormant?: boolean,
  *   width?: number,
  *   maxWidth?: number,
  *   registry?: any,
@@ -25,14 +26,13 @@ const MorphGlyph = /** @type {import('react').ComponentType<any>} */ (RawMorphGl
  *   onToggleCollapsed?: (() => void) | null,
  *   onToggleFullscreen?: (() => void) | null,
  *   onResizeWidth?: ((width: number) => void) | null,
- *   renderTabContent?: ((tab: any, state: { active: boolean }) => any) | null,
+ *   renderTabContent?: ((tab: any, state: { active: boolean, paneActive: boolean }) => any) | null,
  * }} props
  */
 export function WorkspaceRightPane({
   tabs = [],
   activeTabId = null,
-  fullscreen = false,
-  collapsed = false,
+  fullscreen = false, collapsed = false, dormant = false,
   width = RIGHT_DEFAULT_WIDTH,
   maxWidth = RIGHT_MAX_WIDTH,
   registry = null,
@@ -105,8 +105,8 @@ export function WorkspaceRightPane({
       data-collapsed={collapsed ? 'true' : undefined}
       data-resizing={resizing ? 'true' : undefined}
       data-testid="workspace-right-pane"
-      aria-hidden={collapsed || undefined}
-      inert={collapsed || undefined}
+      aria-hidden={collapsed || dormant || undefined}
+      inert={collapsed || dormant || undefined}
       style={/** @type {import('react').CSSProperties} */ ({ '--workspace-right-width': `${stableWidth}px` })}
     >
       {!fullscreen && (
@@ -221,6 +221,7 @@ export function WorkspaceRightPane({
       <div className="workspace-right-body">
         {tabs.map(tab => {
           const isActive = tab.id === activeTab.id;
+          const paneActive = Boolean(isActive && !collapsed);
           const def = registry?.get?.(tab.kind) ?? null;
           return (
             <section
@@ -233,8 +234,8 @@ export function WorkspaceRightPane({
               hidden={!isActive}
             >
               {renderTabContent
-                ? renderTabContent(tab, { active: isActive })
-                : (def?.render ? def.render({ tab, active: isActive }) : null)}
+                ? renderTabContent(tab, { active: isActive, paneActive })
+                : (def?.render ? def.render({ tab, active: isActive, paneActive }) : null)}
             </section>
           );
         })}

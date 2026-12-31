@@ -131,6 +131,9 @@ test('SceneEntry 提交改名后立即乐观展示新标题不闪回，服务端
               export const collectVisibleNavSceneIds = () => [];
               export const handleSceneNavKeyDown = () => false;
               export const shouldJumpHighlightPill = () => true;
+              export const useSlidingHighlightPill = () => ({ x: 0, y: 0, width: 0, height: 0, opacity: 0 });
+              export const SlidingHighlightPill = props => ({ type: 'SlidingHighlightPill', props });
+              export const useListSlidingHighlight = () => ({ containerRef: { current: null }, containerProps: {}, pillProps: {}, highlightElement: () => {}, hide: () => {} });
               export const SceneWorkingArcSvg = props => ({ type: 'SceneWorkingArcSvg', props });
               export const MiyooStatusRing = props => ({ type: 'MiyooStatusRing', props });
               export const preloadLucideIcons = () => Promise.resolve({ loaded: false, icons: null, names: [] });
@@ -142,6 +145,7 @@ test('SceneEntry 提交改名后立即乐观展示新标题不闪回，服务端
               export const Popover = props => ({ type: 'Popover', props });
               export const Text = props => ({ type: 'Text', props });
               export const TextInput = props => ({ type: 'TextInput', props });
+              export const SearchInput = props => ({ type: 'SearchInput', props });
               export const ListRow = props => ({ type: 'ListRow', props });
               export const SectionHeader = props => ({ type: 'SectionHeader', props });
               export const ContextMenu = props => ({ type: 'ContextMenu', props });

@@ -20,6 +20,80 @@ function stripTrailingZhPeriod(text: string): string {
 }
 
 const CURATED_RELEASES: Record<string, ChangelogRelease> = {
+  'v0.19.0': {
+    version: 'v0.19.0',
+    date: '2026-12-30',
+    headline: {
+      'zh-CN': '多端体验内嵌容器、动态组件库统一舞台、输入法级语音重构与全站设计系统升级',
+      en: 'Inline multi-device runner, dynamic component stage, IME-grade voice dictation & design system upgrade',
+    },
+    entries: [
+      {
+        kind: 'feature',
+        title: { 'zh-CN': '左栏多端体验内嵌容器', en: 'Inline multi-device runner container' },
+        detail: {
+          'zh-CN': '右栏独立双引擎容器支持原生与多端热切，登录态自动分流不掉帧',
+          en: 'Embedded dual-engine stage container supporting native & web hot switching with smart auth routing',
+        },
+      },
+      {
+        kind: 'feature',
+        title: { 'zh-CN': '动态组件库与统一舞台', en: 'Dynamic component library & unified stage' },
+        detail: {
+          'zh-CN': '支持真实交互示例与参数调节，内置跨源休眠机制保障画布流畅',
+          en: 'Live interactive component demos with prop controls and cross-origin hibernation for smooth canvases',
+        },
+      },
+      {
+        kind: 'feature',
+        title: { 'zh-CN': '语音识别输入法级重构', en: 'IME-grade voice dictation overhaul' },
+        detail: {
+          'zh-CN': '双通道流式上字与停顿高清定稿，支持热词纠错与一步还原原话',
+          en: 'Dual-pass streaming transcription with pause finalization, hotword correction, and single-step undo',
+        },
+      },
+      {
+        kind: 'feature',
+        title: { 'zh-CN': '工具栏底部停靠与菜单', en: 'Bottom-docked toolbar & context menu' },
+        detail: {
+          'zh-CN': '统一五态视觉矩阵，支持底部停靠与右键菜单灵活自定义工具项',
+          en: 'Unified five-state visual matrix with bottom docking and right-click toolbar customization',
+        },
+      },
+      {
+        kind: 'fix',
+        title: { 'zh-CN': '全站胶囊与浮层动效', en: 'Sliding hover capsules & overlay motion' },
+        detail: {
+          'zh-CN': '统一全向滑动悬停胶囊与三套浮层动画，色块及多端背景更克制',
+          en: 'Unified omni-directional sliding hover highlights, three overlay presets, and refined surface tones',
+        },
+      },
+      {
+        kind: 'fix',
+        title: { 'zh-CN': '视觉去高光与统一圆角', en: 'Glare-free borders & unified radii' },
+        detail: {
+          'zh-CN': '升级设计系统至三级边框去高光体系，全局控件收口主题级圆角',
+          en: 'Upgraded the design system to three-tier glare-free borders and consistent theme-level control radii',
+        },
+      },
+      {
+        kind: 'fix',
+        title: { 'zh-CN': '左栏收起态与设置精修', en: 'Collapsed sidebar & settings polish' },
+        detail: {
+          'zh-CN': '统一收起态场景图标与互斥单选中动效，收敛设置面板区块布局',
+          en: 'Unified collapsed scene icons, exclusive selection transitions, and streamlined settings panel layout',
+        },
+      },
+      {
+        kind: 'fix',
+        title: { 'zh-CN': '全量架构收敛与稳定性', en: 'Architecture convergence & stability' },
+        detail: {
+          'zh-CN': '强化多端体验、语音并发与原生流稳定性，全面优化运行态性能',
+          en: 'Hardened runner sessions, voice streaming concurrency, native live teardown, and runtime performance',
+        },
+      },
+    ],
+  },
   'v0.18.0': {
     version: 'v0.18.0',
     date: '2026-12-30',

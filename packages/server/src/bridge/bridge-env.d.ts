@@ -7,6 +7,7 @@ declare global {
     __MIYOO_SAFE_AREA__?: Readonly<{ top: number; right: number; bottom: number; left: number }>;
     navigation?: {
       canGoBack?: boolean;
+      canGoForward?: boolean;
       currentEntry?: { index?: number };
       addEventListener?: (type: string, listener: (event: any) => void, options?: any) => void;
     };
@@ -14,12 +15,6 @@ declare global {
       addEventListener?: (type: string, listener: (event: any) => void) => void;
     };
     [key: string]: any;
-  }
-
-  interface GlobalThis {
-    __miyooClassifyStackNavigation?: any;
-    __miyooValidateExpandTarget?: any;
-    __miyooIsExpandableElement?: any;
   }
 }
 
@@ -75,6 +70,8 @@ export interface BridgeState {
   currentSafeArea: BridgeSafeArea;
   safeAreaMode: 'inset' | 'cover' | undefined;
   safeAreaAdaptCss: string;
+  clientType?: string;
+  version?: string;
   isPc: boolean;
   boardTheme: 'light' | 'dark';
   containerBound: boolean;

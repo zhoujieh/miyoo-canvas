@@ -1,9 +1,8 @@
 // @ts-check
 import path from 'node:path';
-import { read, validateDocument } from '@miyoo/schema';
-import { SURFACE_KINDS, normalizeBoardSurface } from '@miyoo/schema/surface-model';
-import { resolveBoardGroupId } from '@miyoo/server/agent-sessions';
-import { summarizeIdentities } from '@miyoo/server/identities';
+import { read, validateDocumentEnvelope } from '@miyoo/schema';
+import { buildScopedCanvasStateView } from '@miyoo/schema/canvas-mutations';
+import { summarizeIdentities } from '@miyoo/schema/identity-credentials';
 import { loadProjectMocks } from '@miyoo/server/mock-engine';
 import { callMcpFastpath } from '../fastpath-client.mjs';
 import {
@@ -15,21 +14,6 @@ import {
   readOptionalProfile,
   tool,
 } from './common.mjs';
-
-function createEmptySurfaceCounts() {
-  /** @type {Record<string, number>} */
-  const counts = {};
-  for (const kind of SURFACE_KINDS) counts[kind] = 0;
-  return counts;
-}
-
-/** @param {string[]} emptySceneIds */
-function buildWorkflowHint(emptySceneIds) {
-  const autoSurfaceNote = '（小程序与 iOS/Android/Harmony 原生页写完/跑起后自动调 miyoo_capture_surface 点亮或刷新，无需用户提醒上墙）';
-  return emptySceneIds.length
-    ? `新增或重做页面前，先调 miyoo_plan_boards 向空场景（${emptySceneIds.join('、')}）一次摆好 building 空画板，每写完 1 页立刻调 miyoo_upsert_board 传入真实 url 与 x-agent-status="ready" 点亮 1 页${autoSurfaceNote}。`
-    : `新增或重做页面前，先调 miyoo_plan_boards 一次摆好 building 空画板，每写完 1 页立刻调 miyoo_upsert_board 传入真实 url 与 x-agent-status="ready" 点亮 1 页${autoSurfaceNote}。`;
-}
 
 export const getStateTool = tool(
   'miyoo_get_state',
@@ -56,189 +40,25 @@ async function readStateFromFiles(file, args, profileOpt, miyooHomeDir) {
     readOptionalProfile(file.projectRoot, profileOpt, miyooHomeDir),
     loadProjectMocks(path.dirname(canvasFile)),
   ]);
-  checkDiagnostics(validateDocument('canvas', canvas.data));
-  checkDiagnostics(validateDocument('layout', layout.data));
+  checkDiagnostics(validateDocumentEnvelope('canvas', canvas.data));
+  checkDiagnostics(validateDocumentEnvelope('layout', layout.data));
+  const identitySummaries = summarizeIdentities(canvas.data.identities ?? [], profile?.identities ?? {});
 
-  /** @param {Record<string, any>} node */
-  const positionOf = ({ id, parent, title: itemTitle }) => ({
-    id,
-    parent,
-    title: itemTitle,
-    position: Object.hasOwn(layout.data.nodes ?? {}, id) ? layout.data.nodes[id] : null,
-  });
-
-  const { groups = [], pages = [], scenes = [], links = [], identities = [] } = canvas.data;
-  const surfaceCounts = createEmptySurfaceCounts();
-  const boardCountByGroup = new Map();
-  const groupById = new Map(groups.map((/** @type {any} */ g) => [g.id, g]));
-  const sectionCountByScene = new Map();
-
-  for (const group of groups) {
-    const isSection = group.kind === 'section' || Boolean(group.parent);
-    if (isSection && group.parent && groupById.has(group.parent)) {
-      sectionCountByScene.set(group.parent, (sectionCountByScene.get(group.parent) ?? 0) + 1);
-    }
-  }
-
-  for (const board of scenes) {
-    const sKind = normalizeBoardSurface(board).kind;
-    surfaceCounts[sKind] = (surfaceCounts[sKind] ?? 0) + 1;
-    const gid = resolveBoardGroupId(canvas.data, board.id);
-    if (gid) boardCountByGroup.set(gid, (boardCountByGroup.get(gid) ?? 0) + 1);
-  }
-
-  const groupEntries = groups.map((/** @type {any} */ group) => {
-    const isSection = group.kind === 'section' || Boolean(group.parent);
-    const isNavScene = !isSection && group.nav !== false;
-    const boardCount = boardCountByGroup.get(group.id) ?? 0;
-    return {
-      ...positionOf(group),
-      kind: group.kind,
-      nav: group.nav ?? !isSection,
-      role: isNavScene ? 'scene' : 'section',
-      ...(isNavScene ? { boardCount, empty: boardCount === 0 } : {}),
-    };
-  });
-
-  const sceneEntries = groupEntries.filter((/** @type {any} */ group) => group.role === 'scene');
-  const emptySceneIds = sceneEntries.filter((/** @type {any} */ group) => group.empty).map((/** @type {any} */ group) => group.id);
-  const workflowHint = buildWorkflowHint(emptySceneIds);
-
-  if (scope === 'summary') {
-    const services = Array.isArray(profile?.services)
-      ? profile.services.filter(s => s && typeof s.id === 'string').map(s => ({
-          id: s.id,
-          ...(s.label ? { label: s.label } : {}),
-          proxy: s.proxy !== false,
-        }))
-      : [];
-    const mockIds = loadedMocks.summaries.map(m => m?.id).filter(Boolean);
-    const identityIds = identities.map((/** @type {any} */ i) => i?.id).filter(Boolean);
-    return {
-      scope: 'summary',
-      title: canvas.data.title ?? '',
-      sceneCount: sceneEntries.length,
-      sectionCount: groupEntries.length - sceneEntries.length,
-      pageCount: pages.length,
-      boardCount: scenes.length,
-      linkCount: links.length,
-      surfaceCounts,
-      scenes: sceneEntries.map((/** @type {any} */ s) => ({
-        id: s.id,
-        title: s.title,
-        kind: s.kind,
-        boardCount: s.boardCount,
-        empty: s.empty,
-        ...(sectionCountByScene.get(s.id) ? { sectionCount: sectionCountByScene.get(s.id) } : {}),
-      })),
-      emptySceneIds,
-      services,
-      mocks: { count: mockIds.length, ids: mockIds },
-      identities: { count: identityIds.length, ids: identityIds },
-      fastpath: false,
-      workflowHint,
-    };
-  }
-
-  /** @param {any} board
-   * @param {boolean} [includeSurfaceKind] */
-  const formatBoard = (board, includeSurfaceKind = false) => ({
-    ...positionOf(board),
-    source: board.source,
-    ...(includeSurfaceKind && { surfaceKind: normalizeBoardSurface(board).kind }),
-    device: board.device,
-    ...(board.radius !== undefined && { radius: board.radius }),
-    ...(board.theme !== undefined && { theme: board.theme }),
-    ...(board.context !== undefined && { context: board.context }),
-    ...(board.data !== undefined && { data: board.data }),
-    'x-agent-status': board['x-agent-status'],
-    ...(board['x-preview'] !== undefined && { 'x-preview': board['x-preview'] }),
-    ...(board.status !== undefined && { status: board.status }),
-  });
-
-  /** @param {any} link */
-  const formatLink = link => ({
-    id: link.id,
-    from: link.from,
-    to: link.to,
-    kind: link.kind ?? 'navigate',
-    ...(link.label !== undefined && { label: link.label }),
-    ...(link.anchor !== undefined && { anchor: link.anchor }),
-  });
-
-  if (scope === 'scene') {
-    const resolvedSceneId = sceneId || (targetBoardId ? resolveBoardGroupId(canvas.data, targetBoardId) : null);
-    if (!resolvedSceneId && !targetBoardId) {
-      throw new Error('scope="scene" 需要提供 sceneId 或 boardId');
-    }
-    const sceneGroupIds = new Set();
-    if (resolvedSceneId) sceneGroupIds.add(resolvedSceneId);
-    for (const g of groups) {
-      if (g.parent && sceneGroupIds.has(g.parent)) sceneGroupIds.add(g.id);
-    }
-    const matchedGroups = resolvedSceneId ? groupEntries.filter((/** @type {any} */ g) => sceneGroupIds.has(g.id)) : [];
-    const matchedPages = pages.filter((/** @type {any} */ p) => p.parent && sceneGroupIds.has(p.parent));
-    const pageIds = new Set(matchedPages.map((/** @type {any} */ p) => p.id));
-    const matchedBoards = scenes.filter((/** @type {any} */ board) => {
-      if (targetBoardId && board.id === targetBoardId) return true;
-      if (!resolvedSceneId) return false;
-      if (board.parent && (sceneGroupIds.has(board.parent) || pageIds.has(board.parent))) return true;
-      return resolveBoardGroupId(canvas.data, board.id) === resolvedSceneId;
-    });
-    const boardIdSet = new Set(matchedBoards.map((/** @type {any} */ b) => b.id));
-    const matchedLinks = links.filter((/** @type {any} */ l) => boardIdSet.has(l.from) || boardIdSet.has(l.to));
-    const scopedSurfaceCounts = createEmptySurfaceCounts();
-    for (const b of matchedBoards) {
-      const k = normalizeBoardSurface(b).kind;
-      scopedSurfaceCounts[k] = (scopedSurfaceCounts[k] ?? 0) + 1;
-    }
-    return {
-      scope: 'scene',
-      sceneId: resolvedSceneId ?? null,
-      ...(targetBoardId ? { boardId: targetBoardId } : {}),
-      groups: matchedGroups,
-      pages: matchedPages.map(positionOf),
-      boards: matchedBoards.map((/** @type {any} */ b) => formatBoard(b, true)),
-      links: matchedLinks.map(formatLink),
-      surfaceCounts: scopedSurfaceCounts,
-      fastpath: false,
-      workflowHint,
-    };
-  }
-
-  const identitySummaries = summarizeIdentities(identities, profile?.identities ?? {});
-  const filteredBoards = targetBoardId
-    ? scenes.filter((/** @type {any} */ b) => b.id === targetBoardId)
-    : (sceneId ? scenes.filter((/** @type {any} */ b) => resolveBoardGroupId(canvas.data, b.id) === sceneId || b.parent === sceneId) : scenes);
-  const filteredBoardIds = (targetBoardId || sceneId) ? new Set(filteredBoards.map((/** @type {any} */ b) => b.id)) : null;
-  const filteredLinks = filteredBoardIds
-    ? links.filter((/** @type {any} */ l) => filteredBoardIds.has(l.from) || filteredBoardIds.has(l.to))
-    : links;
-
-  return {
-    groups: groupEntries,
-    pages: pages.map(positionOf),
-    boards: filteredBoards.map((/** @type {any} */ b) => formatBoard(b, false)),
-    links: filteredLinks.map(formatLink),
-    surfaceCounts,
-    summary: {
-      sceneCount: sceneEntries.length,
-      boardCount: scenes.length,
-      linkCount: links.length,
-      surfaceCounts,
-    },
-    ...(identitySummaries.length ? { identities: identitySummaries } : {}),
-    ...(loadedMocks.summaries.length ? { mocks: loadedMocks.summaries } : {}),
+  return buildScopedCanvasStateView({
+    canvas: canvas.data,
+    layout: layout.data,
+    profile,
+    mockSummaries: loadedMocks.summaries,
+    identitySummaries,
+    scope,
+    sceneId,
+    boardId: targetBoardId,
     fastpath: false,
-    workflowHint,
-    _workflowHint: workflowHint,
-  };
+  });
 }
 
 /**
- * 执行 `miyoo_get_state`：在线优先走内存直通 `/api/mcp-fastpath`，离线自动回退文件读取。
- */
-/**
+ * 执行 `miyoo_get_state`：在线优先走内存直通 `/api/mcp-fastpath`，离线自动回退文件读取
  * @param {Record<string, any>} args
  * @param {import('../mcp-types.mjs').McpToolContext} ctx
  */

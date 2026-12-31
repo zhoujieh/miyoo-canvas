@@ -1,20 +1,74 @@
 // @ts-check
 import { useLayoutEffect, useRef } from 'react';
-import { animateMotionValue, useMotionValue } from './motion';
+import { animateMotionValue, SLIDING_HIGHLIGHT_SPRING, useMotionValue } from './motion';
 import { resolveNextListIndex, scrollListActiveItemIntoView, shouldJumpHighlightPill } from '../agents/agent-launch-model.mjs';
 
-export { resolveNextListIndex, scrollListActiveItemIntoView, shouldJumpHighlightPill };
+export { resolveNextListIndex, scrollListActiveItemIntoView, shouldJumpHighlightPill, SLIDING_HIGHLIGHT_SPRING };
 
-const PILL_SPRING = Object.freeze({ type: 'spring', stiffness: 580, damping: 42, mass: 0.45 });
+const PILL_SPRING = SLIDING_HIGHLIGHT_SPRING ?? Object.freeze({ type: 'spring', stiffness: 580, damping: 42, mass: 0.45 });
 
 /**
- * 列表平滑滑动高亮背景胶囊 Hook（复用 `shouldJumpHighlightPill` 边缘滚动与首尾回绕直接 jump 防抖）。
+ * 判断列表项是否处于独立已选态（Hover 胶囊落在已选行时须自动隐身不叠黑）。
+ * 注意：不将 `data-active` 默认视作已选态（部分列表如 token-picker 用 `data-active` 表示键盘高亮）。
+ */
+export function isListOptionSelected(/** @type {any} */ element) {
+  if (!element || typeof element.getAttribute !== 'function') return false;
+  const dataSelected = element.getAttribute('data-selected');
+  if (dataSelected !== null && dataSelected !== 'false') return true;
+  if (element.getAttribute('data-bound') === 'true') return true;
+  if (element.getAttribute('data-target-selected') === 'true') return true;
+  return (
+    element.getAttribute('aria-selected') === 'true'
+    || element.getAttribute('aria-pressed') === 'true'
+    || element.getAttribute('aria-checked') === 'true'
+    || element.getAttribute('aria-current') === 'true'
+    || element.getAttribute('aria-current') === 'page'
+  );
+}
+
+/**
+ * 计算目标元素相对容器内容区的位置与尺寸（支持嵌套子元素、横向/二维网格与滚动偏移）。
+ */
+export function measureRelativePillRect(/** @type {any} */ listEl, /** @type {any} */ activeEl) {
+  if (!listEl || !activeEl) return null;
+  if (typeof listEl.getBoundingClientRect === 'function' && typeof activeEl.getBoundingClientRect === 'function') {
+    const listRect = listEl.getBoundingClientRect();
+    const itemRect = activeEl.getBoundingClientRect();
+    if (listRect && itemRect && Number.isFinite(itemRect.width) && Number.isFinite(itemRect.height)) {
+      if (!(itemRect.width > 0 && itemRect.height > 0)) return null;
+      return {
+        left: itemRect.left - listRect.left + (Number.isFinite(listEl.scrollLeft) ? listEl.scrollLeft : 0) - (Number.isFinite(listEl.clientLeft) ? listEl.clientLeft : 0),
+        top: itemRect.top - listRect.top + (Number.isFinite(listEl.scrollTop) ? listEl.scrollTop : 0) - (Number.isFinite(listEl.clientTop) ? listEl.clientTop : 0),
+        width: itemRect.width,
+        height: itemRect.height,
+      };
+    }
+  }
+  if (activeEl.offsetParent !== listEl || !(activeEl.offsetHeight > 0) || !(activeEl.offsetWidth > 0)) {
+    return null;
+  }
+  return {
+    left: Number.isFinite(activeEl.offsetLeft) ? activeEl.offsetLeft : 0,
+    top: activeEl.offsetTop,
+    width: activeEl.offsetWidth,
+    height: activeEl.offsetHeight,
+  };
+}
+
+/**
+ * 列表全向平滑滑动 Hover 高亮背景胶囊 Hook（复用 `@zhoujieh/miyoo-design/motion` 弹簧物理参数）。
+ * - 同时平滑动画 `x`、`y`、`width`、`height` 与 `opacity`，支持纵列、横排与二维网格；
+ * - 悬停在已选行上时自动 `opacity: 0` 隐身不叠黑；
+ * - 边缘滚动与首尾回绕自动 jump 防抖。
  */
 export function useSlidingHighlightPill(/** @type {any} */ {
   listRef,
   activeIndex = 0,
   itemCount = 0,
   selector = '[data-active="true"]',
+  resolveElement = null,
+  isSelected = isListOptionSelected,
+  onSelectedRow = null,
   pad = 4,
   reduced = false,
   resetKey = '',
@@ -26,59 +80,89 @@ export function useSlidingHighlightPill(/** @type {any} */ {
   const w = useMotionValue(0);
   const h = useMotionValue(0);
   const opacity = useMotionValue(0);
-  const trackRef = useRef({ index: null, top: null, scrollTop: 0, resetKey });
+  const trackRef = useRef({ index: /** @type {number | null} */ (null), top: /** @type {number | null} */ (null), left: /** @type {number | null} */ (null), scrollTop: 0, scrollLeft: 0, resetKey });
 
   useLayoutEffect(() => {
     const listEl = listRef?.current;
     if (trackRef.current.resetKey !== resetKey) {
-      trackRef.current = { index: null, top: null, scrollTop: Number.isFinite(listEl?.scrollTop) ? listEl.scrollTop : 0, resetKey };
+      trackRef.current = {
+        index: null,
+        top: null,
+        left: null,
+        scrollTop: Number.isFinite(listEl?.scrollTop) ? listEl.scrollTop : 0,
+        scrollLeft: Number.isFinite(listEl?.scrollLeft) ? listEl.scrollLeft : 0,
+        resetKey,
+      };
     }
-    const clearPill = (/** @type {any} */ scrollTop) => {
+    const clearPill = (/** @type {number} */ scrollTop, /** @type {number} */ scrollLeft) => {
       opacity.jump(0);
       if (listEl?.dataset) delete listEl.dataset.hasPill;
-      trackRef.current = { index: null, top: null, scrollTop, resetKey };
+      trackRef.current = { index: null, top: null, left: null, scrollTop, scrollLeft, resetKey };
     };
     if (!visible || !listEl || itemCount <= 0) {
-      clearPill(Number.isFinite(listEl?.scrollTop) ? listEl.scrollTop : 0);
+      clearPill(
+        Number.isFinite(listEl?.scrollTop) ? listEl.scrollTop : 0,
+        Number.isFinite(listEl?.scrollLeft) ? listEl.scrollLeft : 0,
+      );
       return undefined;
     }
-    let activeAnim = /** @type {any} */ (null);
-    const measure = (/** @type {any} */ allowAnimate, /** @type {any} */ allowScroll) => {
+    /** @type {any[]} */
+    let activeAnims = [];
+    const stopAnims = () => {
+      for (const anim of activeAnims) anim?.stop?.();
+      activeAnims = [];
+    };
+    const measure = (/** @type {boolean} */ allowAnimate, /** @type {boolean} */ allowScroll) => {
       const currentScrollTop = Number.isFinite(listEl.scrollTop) ? listEl.scrollTop : 0;
-      const { prevScrollTop, nextScrollTop } = (autoScroll && allowScroll)
+      const currentScrollLeft = Number.isFinite(listEl.scrollLeft) ? listEl.scrollLeft : 0;
+      const { prevScrollTop, nextScrollTop } = (autoScroll && allowScroll && !resolveElement)
         ? scrollListActiveItemIntoView(listEl, activeIndex, { selector, pad })
         : { prevScrollTop: currentScrollTop, nextScrollTop: currentScrollTop };
-      const activeEl = listEl.querySelector?.(selector);
-      if (!activeEl || activeEl.offsetParent !== listEl || !(activeEl.offsetHeight > 0) || !(activeEl.offsetWidth > 0)) {
-        clearPill(nextScrollTop);
+      const activeEl = typeof resolveElement === 'function'
+        ? resolveElement(listEl)
+        : listEl.querySelector?.(selector);
+      const rect = measureRelativePillRect(listEl, activeEl);
+      if (!activeEl || !rect) {
+        clearPill(nextScrollTop, currentScrollLeft);
         return;
       }
       if (listEl.dataset) listEl.dataset.hasPill = 'true';
-      const nextTop = activeEl.offsetTop;
-      const nextHeight = activeEl.offsetHeight;
-      const nextLeft = Number.isFinite(activeEl.offsetLeft) ? activeEl.offsetLeft : 0;
-      const nextWidth = activeEl.offsetWidth;
+      const selected = typeof onSelectedRow === 'boolean'
+        ? onSelectedRow
+        : (typeof isSelected === 'function' ? Boolean(isSelected(activeEl)) : false);
       const prev = trackRef.current;
-      const jump = !allowAnimate || shouldJumpHighlightPill({
+      const movedX = prev.left !== null && Math.abs(rect.left - prev.left) > 2;
+      const jump = !allowAnimate || (shouldJumpHighlightPill({
         prevIndex: prev.index,
         nextIndex: activeIndex,
         prevTop: prev.top,
-        nextTop,
+        nextTop: rect.top,
         prevScrollTop,
         nextScrollTop,
         reduced,
-      });
-      trackRef.current = { index: activeIndex, top: nextTop, scrollTop: nextScrollTop, resetKey };
-      x.jump(nextLeft);
-      w.jump(nextWidth);
-      h.jump(nextHeight);
-      opacity.jump(1);
-      activeAnim?.stop?.();
-      activeAnim = null;
+      }) && !(movedX && !reduced && prev.index !== null && Math.abs(activeIndex - prev.index) === 1 && Math.abs(nextScrollTop - prevScrollTop) <= 0.5));
+      trackRef.current = {
+        index: activeIndex,
+        top: rect.top,
+        left: rect.left,
+        scrollTop: nextScrollTop,
+        scrollLeft: currentScrollLeft,
+        resetKey,
+      };
+      stopAnims();
+      opacity.jump(selected ? 0 : 1);
       if (jump) {
-        y.jump(nextTop);
+        x.jump(rect.left);
+        y.jump(rect.top);
+        w.jump(rect.width);
+        h.jump(rect.height);
       } else {
-        activeAnim = animateMotionValue(y, nextTop, PILL_SPRING);
+        activeAnims = [
+          animateMotionValue(x, rect.left, PILL_SPRING),
+          animateMotionValue(y, rect.top, PILL_SPRING),
+          animateMotionValue(w, rect.width, PILL_SPRING),
+          animateMotionValue(h, rect.height, PILL_SPRING),
+        ];
       }
     };
     measure(true, true);
@@ -86,9 +170,9 @@ export function useSlidingHighlightPill(/** @type {any} */ {
     ro?.observe(listEl);
     return () => {
       ro?.disconnect?.();
-      activeAnim?.stop?.();
+      stopAnims();
     };
-  }, [listRef, activeIndex, itemCount, selector, pad, reduced, resetKey, visible, autoScroll, x, y, w, h, opacity]);
+  }, [listRef, activeIndex, itemCount, selector, resolveElement, isSelected, onSelectedRow, pad, reduced, resetKey, visible, autoScroll, x, y, w, h, opacity]);
 
   return { x, y, width: w, height: h, opacity };
 }

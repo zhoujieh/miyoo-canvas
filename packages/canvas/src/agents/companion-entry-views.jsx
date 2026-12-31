@@ -1,5 +1,5 @@
 // @ts-check
-import React, { Suspense, lazy, useCallback, useEffect } from 'react';
+import React, { Suspense, useCallback, useEffect, useSyncExternalStore } from 'react';
 import { Glyph } from '../ui/icons';
 import { MOTION_EASE, motion } from '../ui/motion';
 import { isImeComposingKeyEvent } from '../review/annotation-input';
@@ -13,27 +13,29 @@ import { buildSelectedBotDisplayAgent, launchPendingConfigIfNeeded, resolveSubmi
 import { SLASH_ITEM_KINDS } from './slash-command-model.mjs';
 import { CompanionPillButton } from './use-companion-pill-interaction';
 import { COMPANION_STATES, isCompanionDirtyLocked, isCompanionPointerInside, shouldPromptAgentPickOnSubmit } from './companion-entry-model.mjs';
-/** @type {import('react').ComponentType<any> | null} */ let resolvedSessionCard = null;
-/** @type {Promise<{ default: import('react').ComponentType<any> }> | null} */ let sessionCardPreloadPromise = null;
-export const isCompanionSessionCardLoaded = () => Boolean(resolvedSessionCard);
-export const preloadCompanionSessionCard = () => {
-  if (resolvedSessionCard) return Promise.resolve({ default: resolvedSessionCard });
-  if (!sessionCardPreloadPromise) {
-    sessionCardPreloadPromise = import('./companion-session-card')
-      .then((m) => {
-        resolvedSessionCard = m.CompanionSessionCard;
-        return { default: m.CompanionSessionCard };
-      })
-      .catch((err) => {
-        sessionCardPreloadPromise = null;
-        throw err;
-      });
-  }
-  return sessionCardPreloadPromise;
+import {
+  LazyCompanionSessionCard,
+  getResolvedCompanionSessionCard,
+  preloadCompanionSessionCard,
+} from './companion-session-card-loader.mjs';
+export {
+  LazyCompanionSessionCard,
+  getResolvedCompanionSessionCard,
+  preloadCompanionSessionCard,
 };
-const LazyCompanionSessionCard = /** @type {import('react').ComponentType<any>} */ (lazy(preloadCompanionSessionCard));
 const EMPTY = /** @type {readonly any[]} */ (Object.freeze([]));
+const NOOP_SUB = () => () => {};
 const ICON_MORPH_SPRING = { type: /** @type {const} */ ('spring'), stiffness: 460, damping: 28, mass: 0.65 };
+
+/** @param {any} props */
+function LiveCompanionPillButton({ voiceTelemetryStore = null, isVoiceRecording = false, voiceLevels = null, ...rest }) {
+  const liveLevels = useSyncExternalStore(
+    isVoiceRecording && voiceTelemetryStore ? voiceTelemetryStore.subscribe : NOOP_SUB,
+    () => (isVoiceRecording && voiceTelemetryStore ? voiceTelemetryStore.getState().levels : voiceLevels),
+    () => voiceLevels,
+  );
+  return <CompanionPillButton {...rest} isVoiceRecording={isVoiceRecording} voiceLevels={liveLevels} />;
+}
 
 /** 监听全局点击外侧与 Esc 键以收起随行入口。@param {any} params */
 export function useCompanionOutsideDismiss(/** @type {any} */ {
@@ -160,7 +162,7 @@ export function renderCompanionSurfaceBody(/** @type {any} */ {
   handleCardDirtyChange,
   store,
 }) {
-  const SessionCard = resolvedSessionCard ?? LazyCompanionSessionCard;
+  const SessionCard = getResolvedCompanionSessionCard() ?? LazyCompanionSessionCard;
   return (
     <>
       {isPill && (
@@ -185,11 +187,12 @@ export function renderCompanionSurfaceBody(/** @type {any} */ {
             animate={{ opacity: 1, scale: 1, rotate: 0 }}
             transition={reduced ? { duration: 0 } : ICON_MORPH_SPRING}
           >
-            <CompanionPillButton
+            <LiveCompanionPillButton
               pendingAskCount={pendingAskCount}
               connected={connected}
               voiceReady={voiceReady}
               isVoiceRecording={isVoiceRecording}
+              voiceTelemetryStore={voice?.telemetryStore ?? null}
               voiceLevels={voice?.levels ?? null}
               pillAvatarStatus={pillAvatarStatus}
               lookOffset={pillInteraction.lookOffset}
@@ -381,11 +384,11 @@ export function renderCompanionSurfaceBody(/** @type {any} */ {
             restoreNotice={restoreNotice}
             onVerifyItem={onVerifyItem} onDismissItem={onDismissItem}
             onCollapseToComposer={() => {
-              const followupVoice = resolveInlineVoiceFieldState({ voice, captureIdPrefix: 'companion:followup:', text: latestFreeDraftTextRef.current, legacyVoicePhase: promptVoicePhase });
-              const carry = followupVoice.isMyVoiceSession && followupVoice.hasDraft ? followupVoice.displayText : latestFreeDraftTextRef.current;
+              const fv = resolveInlineVoiceFieldState({ voice, captureIdPrefix: 'companion:followup:', text: latestFreeDraftTextRef.current, legacyVoicePhase: promptVoicePhase });
+              let carry = fv.isMyVoiceSession && fv.hasDraft ? fv.displayText : latestFreeDraftTextRef.current;
+              if (fv.isListening) carry = voice?.pauseForManualEdit?.(carry)?.text ?? carry;
               dispatchUi({ type: 'SET_FIELD', key: 'text', value: carry });
-              const nextAnchor = isParkedPinDraft ? { ...state.anchor, draftText: carry } : state.anchor;
-              dispatch({ type: 'OPEN_COMPOSER', anchor: nextAnchor, side: activeSide, locked: true });
+              dispatch({ type: 'OPEN_COMPOSER', anchor: isParkedPinDraft ? { ...state.anchor, draftText: carry } : state.anchor, side: activeSide, locked: true });
             }}
             onClose={handleDismiss}
             onDirtyChange={handleCardDirtyChange}
@@ -459,52 +462,38 @@ export function useCompanionSurfaceActions(/** @type {any} */ {
   const handleSubmit = async (submittedValue = ui.text, options = /** @type {any} */ (null)) => {
     let resolvedText = String(submittedValue ?? ui.text ?? '').trim();
     const shouldFinalizeVoice = shouldFinalizeCompanionVoice(voice, composerCaptureIdPrefix, isVoiceRecording);
-    if (ui.submitting || (!allowEmptySubmit && !resolvedText && !hasPendingStylesToSend && !shouldFinalizeVoice) || !onSubmitPrompt) return;
+    if (/** @type {any} */ (pendingSubmitRef).locked || ui.submitting || (!allowEmptySubmit && !resolvedText && !hasPendingStylesToSend && !shouldFinalizeVoice) || !onSubmitPrompt) return;
+    /** @type {any} */ (pendingSubmitRef).locked = true;
     let overrideAgentId = options?.targetAgentId ?? null;
     const effectiveTarget = overrideAgentId ? { agentId: overrideAgentId } : (activeSelectedBot ?? targetAgent);
-    if (!overrideAgentId && ui.pendingLaunchConfig?.agent && onConfirmLaunch) {
+    try {
+      if (!overrideAgentId && shouldPromptAgentPickOnSubmit({ targetAgent: effectiveTarget, agents, launchState }) && !(ui.pendingLaunchConfig?.agent && onConfirmLaunch)) {
+        if (shouldFinalizeVoice) { const pausedText = voice.pauseForManualEdit?.(resolvedText)?.text?.trim(); if (pausedText) { resolvedText = pausedText; setText(resolvedText); } }
+        pendingSubmitRef.current = resolvedText;
+        dispatchUi({ type: 'SET_FIELD', key: 'hasPendingSubmit', value: true });
+        handleAgentPickerOpenChange(true, { view: Array.isArray(agents) && agents.some((/** @type {any} */ a) => Boolean(a?.canWake)) ? 'sessions' : 'create' });
+        return;
+      }
       dispatchUi({ type: 'SUBMIT_START' });
-      try {
+      if (!overrideAgentId && ui.pendingLaunchConfig?.agent && onConfirmLaunch) {
         const launched = await launchPendingConfigIfNeeded({ pendingLaunchConfig: ui.pendingLaunchConfig, onConfirmLaunch, groupId: sceneId, groupTitle: sceneTitle });
         if (!launched.ok) { lastFailedSubmitRef.current = { kind: 'composer', value: resolvedText, options }; dispatchUi({ type: 'SUBMIT_FAILED', error: { message: launched.message, code: launched.code } }); return; }
         overrideAgentId = launched.agentId; dispatchUi({ type: 'SET_FIELD', key: 'pendingLaunchConfig', value: null }); handleAgentPickerOpenChange(false);
-      } catch (err) {
-        const e = /** @type {any} */ (err);
-        dispatchUi({ type: 'SUBMIT_FAILED', error: { message: e?.message || '拉起新会话失败，请重试', code: e?.code ?? null } });
-        return;
       }
-    } else if (!overrideAgentId && shouldPromptAgentPickOnSubmit({ targetAgent: effectiveTarget, agents, launchState })) {
-      pendingSubmitRef.current = resolvedText;
-      dispatchUi({ type: 'SET_FIELD', key: 'hasPendingSubmit', value: true });
-      handleAgentPickerOpenChange(true, { view: Array.isArray(agents) && agents.some((/** @type {any} */ a) => Boolean(a?.canWake)) ? 'sessions' : 'create' });
-      return;
-    }
-    dispatchUi({ type: 'SUBMIT_START' });
-    let capturedError = /** @type {any} */ (null);
-    try {
-      if (shouldFinalizeVoice) {
-        const finalized = await voice.finalizeForSend?.(resolvedText);
-        resolvedText = String(finalized?.text ?? resolvedText).trim();
-      }
-      if (!allowEmptySubmit && !resolvedText && !hasPendingStylesToSend) {
-        dispatchUi({ type: 'SET_FIELD', key: 'submitting', value: false });
-        return;
-      }
+      let capturedError = /** @type {any} */ (null);
+      if (shouldFinalizeVoice) resolvedText = String((await voice.finalizeForSend?.(resolvedText))?.text ?? resolvedText).trim();
+      if (!allowEmptySubmit && !resolvedText && !hasPendingStylesToSend) { dispatchUi({ type: 'SET_FIELD', key: 'submitting', value: false }); return; }
       const result = await onSubmitPrompt({ text: resolvedText, skills: ui.selectedSkills, preferredMcps: ui.selectedMcps, targetAgentId: overrideAgentId ?? effectiveTarget?.agentId ?? null, anchor: state.anchor, pendingStyleItemIds: state.pendingStyleItemIds ?? EMPTY, onError: (/** @type {any} */ err) => { capturedError = err; } });
       const outcome = resolveSubmitOutcome(result, capturedError);
       if (outcome.ok) {
-        lastFailedSubmitRef.current = null; latestFreeDraftTextRef.current = '';
-        dispatchUi({ type: 'SUBMIT_SUCCEEDED' });
+        lastFailedSubmitRef.current = null; latestFreeDraftTextRef.current = ''; dispatchUi({ type: 'SUBMIT_SUCCEEDED' });
         if (pendingAskCount === 0) dispatch({ type: 'SUBMIT_SUCCESS', ...(isExpandIntent ? { hideAfterSubmit: true } : null) });
-      } else {
-        lastFailedSubmitRef.current = { kind: 'composer', value: resolvedText, options };
-        dispatchUi({ type: 'SUBMIT_FAILED', error: { message: outcome.message, code: outcome.code } });
-      }
+      } else { lastFailedSubmitRef.current = { kind: 'composer', value: resolvedText, options }; dispatchUi({ type: 'SUBMIT_FAILED', error: { message: outcome.message, code: outcome.code } }); }
     } catch (err) {
       const e = /** @type {any} */ (err);
       lastFailedSubmitRef.current = { kind: 'composer', value: resolvedText, options };
       dispatchUi({ type: 'SUBMIT_FAILED', error: { message: e?.message || '发送失败，请稍后重试', code: e?.code ?? null } });
-    }
+    } finally { /** @type {any} */ (pendingSubmitRef).locked = false; }
   };
 
   const handleCapsuleSelectBot = (/** @type {any} */ bot) => {
@@ -541,8 +530,12 @@ export function useCompanionSurfaceActions(/** @type {any} */ {
   }, [isParkedPinDraft, state.anchor?.draftId, ui.submitError, onChangeFreeDraftText, setSubmitError, latestFreeDraftTextRef]);
 
   const handleDismiss = useCallback((opts = /** @type {any} */ (null)) => {
-    if (isCommentDraft) onDismissCommentDraft?.(ui.text);
-    if (isParkedPinDraft && state.anchor?.draftId && !String(isCard ? latestFreeDraftTextRef.current : ui.text).trim() && !hasPendingStylesToSend) void onDeleteDraftPin?.({ anchor: state.anchor, pinId: state.focusPinId, autoReclaimEmpty: true });
+    let pausedText = null;
+    if (isVoiceRecording) pausedText = voice?.pauseForManualEdit?.()?.text ?? null;
+    else if (voice?.hasActiveInlineCapture?.()) { voice.cancelInlineCapture?.(); voice.resetLiveDraft?.(); }
+    const latestText = typeof pausedText === 'string' && pausedText ? (latestFreeDraftTextRef.current = pausedText) : ui.text;
+    if (isCommentDraft) onDismissCommentDraft?.(latestText);
+    if (isParkedPinDraft && state.anchor?.draftId && !String(isCard ? latestFreeDraftTextRef.current : latestText).trim() && !hasPendingStylesToSend) void onDeleteDraftPin?.({ anchor: state.anchor, pinId: state.focusPinId, autoReclaimEmpty: true });
     const hideSceneEntry = Boolean(isSceneEntryAnchor && state.anchor?.preferSceneNavDock);
     if (hideSceneEntry) onDismissSceneEntry?.();
     if (isExpandIntent) onDismissExpandIntent?.();
@@ -550,7 +543,7 @@ export function useCompanionSurfaceActions(/** @type {any} */ {
     submenuOpenRef.current = false; slashOpenRef.current = false;
     dispatchUi({ type: 'RESET_ON_DISMISS' });
     dispatch({ type: 'DISMISS', hideCompletely: Boolean(opts?.hideCompletely || isCommentDraft || hideSceneEntry || isExpandIntent), forceHideAll: Boolean(opts?.forceHideAll) });
-  }, [isCommentDraft, isExpandIntent, isParkedPinDraft, isCard, state.anchor, state.focusPinId, hasPendingStylesToSend, isSceneEntryAnchor, onDismissCommentDraft, onDeleteDraftPin, onDismissSceneEntry, onDismissExpandIntent, onOutsideDismiss, ui.text, dispatch, dispatchUi, submenuOpenRef, slashOpenRef, latestFreeDraftTextRef]);
+  }, [isVoiceRecording, voice, isCommentDraft, isExpandIntent, isParkedPinDraft, isCard, state.anchor, state.focusPinId, hasPendingStylesToSend, isSceneEntryAnchor, onDismissCommentDraft, onDeleteDraftPin, onDismissSceneEntry, onDismissExpandIntent, onOutsideDismiss, ui.text, dispatch, dispatchUi, submenuOpenRef, slashOpenRef, latestFreeDraftTextRef]);
 
   const hasParkedDraftContent = Boolean(String(isCard ? (latestFreeDraftTextRef.current || state.anchor?.draftText || '') : ui.text).trim());
   const canDeleteCurrentDraft = Boolean(onDeleteDraftPin && isPinAnchor && (isParkedPinDraft ? hasParkedDraftContent : (state.anchor?.isUnsentDraft || (focusPin?.lifecycle === PIN_LIFECYCLES.DRAFT && !focusPin?.hasDeliveryError))));

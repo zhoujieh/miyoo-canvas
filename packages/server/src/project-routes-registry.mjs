@@ -23,6 +23,7 @@
  * @property {{ hostAdapter: any, directManager: any, voiceSummarizer: any, browserSttManager: any, frames: any, wsRegistry: any }} services
  * @property {{ capturedMiyooHome: string, serverInstanceId: string, runtimes: Map<string, any>, getOrLoadRuntime: (meta: any) => Promise<any>, resolveEffectiveProfileDir: (meta: any) => string | null, getBoundNetwork: () => any, getHost: () => string, getServerPort: () => number | null }} runtime
  * @property {{ serveHtml: (res: any, opts: any) => Promise<any>, send: (res: any, status: number, body?: any, headers?: Record<string, any>) => any, json: (res: any, status: number, body: any, headers?: Record<string, any>) => any, types: Record<string, string> }} http
+ * @property {any} [domainContainer]
  * @property {Record<string, any>} [options]
  */
 
@@ -33,6 +34,8 @@
  * @property {any} projectIconResolver
  * @property {() => any} getLocalAsrService
  * @property {() => any} getLocalPolishManager
+ * @property {(meta: any) => any} getSurfaceProjectState
+ * @property {(meta: any) => any} getCollabProjectState
  */
 
 /**

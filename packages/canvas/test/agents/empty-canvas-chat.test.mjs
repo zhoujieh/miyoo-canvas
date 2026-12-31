@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 import { measureDomAnchor } from '../../src/agents/companion-anchor-dom.mjs';
 import { createCompanionStreamStore } from '../../src/agents/companion-stream-store.mjs';
+import { shouldShowEmptyCanvasChat } from '../../src/agents/companion-workspace-model.mjs';
 
 function findElementInTree(node, predicate) {
   if (!node || typeof node !== 'object') return null;
@@ -20,7 +21,7 @@ function findElementInTree(node, predicate) {
 }
 
 test('[业务] #241 空画布全局 Chat 入口：0 场景/空画板唯一居中展示且不与 EMPTY_SCENE 随行球双显，有画板即退场、只读隐藏', async () => {
-  const { EmptyCanvasChatLanding, shouldShowEmptyCanvasChat } = await loadBundledModule('src/agents/empty-canvas-chat.jsx', {
+  const { EmptyCanvasChatLanding } = await loadBundledModule('src/agents/empty-canvas-chat.jsx', {
     shimReactDom: true,
     jsx: 'automatic',
   });
@@ -180,7 +181,7 @@ test('[业务] #241 胶囊态与会话卡共享原生语义 CompanionContextDraw
 });
 
 test('[业务] 空画布双空态叠加回归：EmptyCanvasChatLanding 与 Canvas 内置 EmptyState 互斥', async () => {
-  const { shouldShowEmptyCanvasChat, EmptyCanvasChatLanding } = await loadBundledModule('src/agents/empty-canvas-chat.jsx', {
+  const { EmptyCanvasChatLanding } = await loadBundledModule('src/agents/empty-canvas-chat.jsx', {
     shimReactDom: true,
     jsx: 'automatic',
   });

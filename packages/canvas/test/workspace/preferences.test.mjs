@@ -17,6 +17,8 @@ function environment(saved = {}) {
 const defaultVoiceFields = {
   boardGlowEnabled: true,
   companionPillEnabled: false,
+  toolbarPosition: 'right',
+  toolbarDockMagnify: true,
   localVoiceEnabled: true,
   commentDefaultInput: 'text',
   voiceApiConfig: { apiBaseUrl: '', apiKey: '', model: '' },
@@ -162,6 +164,58 @@ test('[持久化] 随行 AI 悬浮球开关默认关闭，开启后写入 datase
   const fallbackStore = createPreferencesStore(corrupted);
   assert.equal(fallbackStore.getSnapshot().companionPillEnabled, false);
   assert.equal(corrupted.document.documentElement.dataset.companionPill, undefined);
+});
+
+test('[持久化] 工具栏位置默认 right，切换 bottom 后写入 dataset 与 localStorage，非法值忽略并可恢复', () => {
+  const browser = environment();
+  const store = createPreferencesStore(browser);
+
+  assert.equal(store.getSnapshot().toolbarPosition, 'right');
+  assert.equal(browser.document.documentElement.dataset.toolbarPosition, 'right');
+
+  store.setToolbarPosition('bottom');
+  assert.equal(store.getSnapshot().toolbarPosition, 'bottom');
+  assert.equal(browser.document.documentElement.dataset.toolbarPosition, 'bottom');
+  assert.equal(browser.localStorage.getItem('miyoo-toolbar-position'), 'bottom');
+
+  store.setToolbarPosition('left');
+  assert.equal(store.getSnapshot().toolbarPosition, 'bottom');
+
+  const restored = createPreferencesStore(browser);
+  assert.equal(restored.getSnapshot().toolbarPosition, 'bottom');
+  assert.equal(browser.document.documentElement.dataset.toolbarPosition, 'bottom');
+
+  restored.setToolbarPosition('right');
+  assert.equal(restored.getSnapshot().toolbarPosition, 'right');
+  assert.equal(browser.document.documentElement.dataset.toolbarPosition, 'right');
+  assert.equal(browser.localStorage.getItem('miyoo-toolbar-position'), 'right');
+
+  const corrupted = environment({ 'miyoo-toolbar-position': 'top' });
+  const fallbackStore = createPreferencesStore(corrupted);
+  assert.equal(fallbackStore.getSnapshot().toolbarPosition, 'right');
+  assert.equal(corrupted.document.documentElement.dataset.toolbarPosition, 'right');
+});
+
+test('[持久化] 工具栏悬停放大默认开启，关闭后持久化并可恢复，非法值回退开启', () => {
+  const browser = environment();
+  const store = createPreferencesStore(browser);
+
+  assert.equal(store.getSnapshot().toolbarDockMagnify, true);
+
+  store.setToolbarDockMagnify(false);
+  assert.equal(store.getSnapshot().toolbarDockMagnify, false);
+  assert.equal(browser.localStorage.getItem('miyoo-toolbar-dock-magnify'), 'false');
+
+  const restored = createPreferencesStore(browser);
+  assert.equal(restored.getSnapshot().toolbarDockMagnify, false);
+
+  restored.setToolbarDockMagnify(true);
+  assert.equal(restored.getSnapshot().toolbarDockMagnify, true);
+  assert.equal(browser.localStorage.getItem('miyoo-toolbar-dock-magnify'), 'true');
+
+  const corrupted = environment({ 'miyoo-toolbar-dock-magnify': 'corrupted' });
+  const fallbackStore = createPreferencesStore(corrupted);
+  assert.equal(fallbackStore.getSnapshot().toolbarDockMagnify, true);
 });
 
 test('[业务] preferences：键盘模态切换 → Space/Enter/Esc 不切 keyboard，Tab 与 pointer 正确切换（#214）', () => {

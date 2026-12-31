@@ -14,25 +14,6 @@ import '../ui/companion-entry.css';
 const EMPTY = /** @type {readonly any[]} */ (Object.freeze([]));
 
 /**
- * 判断是否应在画布中央展示首次启动/空画布全局 Chat 入口：
- * - 公网评审或无协作权限（只读）时严禁渲染可写输入框；
- * - 0 场景（entries.length === 0）或当前场景无画板且无自由元素时展示；
- * - 一旦画布存在任意画板（含 building 占位板）或元素，自动退场交回正常画布随行入口。
- */
-export function shouldShowEmptyCanvasChat(/** @type {any} */ {
-  entries = EMPTY,
-  scene = null,
-  canCollaborateAgent = true,
-  isPublicReview = false,
-} = {}) {
-  if (!canCollaborateAgent || isPublicReview) return false;
-  if (!Array.isArray(entries) || entries.length === 0) return true;
-  const boardCount = Array.isArray(scene?.boards) ? scene.boards.length : 0;
-  const elementCount = Array.isArray(scene?.elements) ? scene.elements.length : 0;
-  return boardCount === 0 && elementCount === 0;
-}
-
-/**
  * 空画布 / 新用户首次启动居中全局 Chat 入口（参考 Astryx ai-chat-landing 结构）：
  * - 直接复用 `CompanionCapsule` 与同一套 `onSubmitPrompt` / `AgentPickerPopover` / `SlashCommandMenu` / 语音 / 就地报错，零重复实现；
  * - 无边框、双主题对称、默认不堆花哨提示词卡片。
@@ -148,46 +129,38 @@ export function EmptyCanvasChatLanding(/** @type {any} */ {
 
   const handleToggleVoice = voiceField.toggleVoice;
 
+  const submitLockRef = useRef(false);
   const handleSubmit = async (submittedValue = text, /** @type {any} */ options = null) => {
     let resolvedText = String(submittedValue ?? text ?? '').trim();
-    if (submitting || (!resolvedText && !voiceField.isListening && !voiceField.hasContent) || !onSubmitPrompt) return;
-    if (voiceField.isListening || voiceField.hasContent) {
-      resolvedText = await voiceField.finalizeBeforeSubmit(resolvedText);
-      if (!resolvedText) return;
-    }
-    let overrideAgentId = options?.targetAgentId ?? null;
-    const effectiveTarget = overrideAgentId ? { agentId: overrideAgentId } : (activeSelectedBot ?? targetAgent);
-    if (!overrideAgentId && pendingLaunchConfig?.agent && onConfirmLaunch) {
-      setSubmitting(true);
-      setSubmitError(null);
-      try {
+    if (submitLockRef.current || submitting || (!resolvedText && !voiceField.isListening && !voiceField.hasContent) || !onSubmitPrompt) return;
+    submitLockRef.current = true;
+    setSubmitting(true);
+    setSubmitError(null);
+    let capturedError = null;
+    try {
+      if (voiceField.isListening || voiceField.isFinalizingAsr || voiceField.isPolishing || voiceField.hasContent) {
+        resolvedText = await voiceField.finalizeBeforeSubmit(resolvedText);
+        if (!resolvedText) return;
+      }
+      let overrideAgentId = options?.targetAgentId ?? null;
+      const effectiveTarget = overrideAgentId ? { agentId: overrideAgentId } : (activeSelectedBot ?? targetAgent);
+      if (!overrideAgentId && pendingLaunchConfig?.agent && onConfirmLaunch) {
         const launched = await launchPendingConfigIfNeeded({ pendingLaunchConfig, onConfirmLaunch, groupId: sceneId, groupTitle: sceneTitle });
         if (!launched.ok) {
           lastFailedSubmitRef.current = { value: resolvedText, options };
           setSubmitError({ message: launched.message, code: launched.code });
-          setSubmitting(false);
           return;
         }
         overrideAgentId = launched.agentId;
         setPendingLaunchConfig(null);
         setAgentPickerOpen(false);
-      } catch (err) {
-        const e = /** @type {any} */ (err);
-        setSubmitError({ message: e?.message || '拉起新会话失败，请重试', code: e?.code ?? null });
-        setSubmitting(false);
+      } else if (!overrideAgentId && shouldPromptAgentPickOnSubmit({ targetAgent: effectiveTarget, agents, launchState })) {
+        pendingSubmitRef.current = resolvedText;
+        setHasPendingSubmit(true);
+        setAgentPickerView(Array.isArray(agents) && agents.some(a => Boolean(a?.canWake)) ? 'sessions' : 'create');
+        setAgentPickerOpen(true);
         return;
       }
-    } else if (!overrideAgentId && shouldPromptAgentPickOnSubmit({ targetAgent: effectiveTarget, agents, launchState })) {
-      pendingSubmitRef.current = resolvedText;
-      setHasPendingSubmit(true);
-      setAgentPickerView(Array.isArray(agents) && agents.some(a => Boolean(a?.canWake)) ? 'sessions' : 'create');
-      setAgentPickerOpen(true);
-      return;
-    }
-    setSubmitting(true);
-    setSubmitError(null);
-    let capturedError = null;
-    try {
       const anchor = { kind: COMPANION_ANCHOR_KINDS.EMPTY_SCENE, sceneId: sceneId ?? ':overview' };
       const result = await onSubmitPrompt({
         text: resolvedText,
@@ -211,6 +184,7 @@ export function EmptyCanvasChatLanding(/** @type {any} */ {
       lastFailedSubmitRef.current = { value: resolvedText, options };
       setSubmitError({ message: e?.message || '发送失败，请稍后重试', code: e?.code ?? null });
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   };

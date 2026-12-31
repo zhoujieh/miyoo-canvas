@@ -1,28 +1,10 @@
 // @ts-check
 import { read } from '@miyoo/schema';
+import { createWebProjectImageBoardWarning, hasProxiedWebService } from '@miyoo/schema/canvas-mutations';
 import { logMcpStderr } from '../stderr-log.mjs';
-import { object, projectFiles, readOptionalProfile } from './common.mjs';
+import { projectFiles, readOptionalProfile } from './common.mjs';
 
-/** @param {any} profile */
-export function hasProxiedWebService(profile) {
-  if (!profile || !Array.isArray(profile.services)) return false;
-  return profile.services.some((/** @type {any} */ service) => (
-    service && service.proxy !== false && service.upstreamType !== 'static'
-  ));
-}
-
-/** @param {any} board @param {any} profile @param {string} scenePath */
-export function createWebProjectImageBoardWarning(board, profile, scenePath) {
-  if (!object(board) || board.source?.kind !== 'image') return null;
-  if (!hasProxiedWebService(profile)) return null;
-  if (board.status === 'draft' || board.context?.['x-image-role'] === 'design-ref') return null;
-  return {
-    level: 'warning',
-    path: `${scenePath}/source/kind`,
-    code: 'WEB_PROJECT_IMAGE_BOARD',
-    message: '当前项目已绑定启用代理的 Web 服务，不建议用 kind: "image" 静态截图冒充真实页面；请优先使用真实 URL 路由（接口态走 miyoo_upsert_mock，前端弹窗态走开发态 Query 直达）。若确为设计参考稿，可设置 status: "draft" 或 context["x-image-role"]: "design-ref" 免除提醒。',
-  };
-}
+export { createWebProjectImageBoardWarning, hasProxiedWebService };
 
 /** @param {any} fpData @param {any[]} ops @param {import('../mcp-types.mjs').McpToolContext} ctx */
 export async function appendFastpathImageBoardWarnings(fpData, ops, ctx) {

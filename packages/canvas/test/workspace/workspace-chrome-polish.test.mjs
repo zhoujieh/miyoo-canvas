@@ -187,7 +187,8 @@ test('[业务] 全屏与右侧收起恢复入口具备柔和克制背景、主�
   assert.equal(btnBase.get('background-color'), 'var(--restore-btn-surface)');
   assert.equal(btnBase.get('inline-size'), 'var(--tool-button-size)');
   assert.equal(btnBase.get('block-size'), 'var(--tool-button-size)');
-  assert.match(btnBase.get('box-shadow') ?? '', /color-mix\(in srgb,\s*var\(--colors-text\) 11%,\s*transparent\)/);
+  assert.match(btnBase.get('box-shadow') ?? '', /0 0 0 var\(--hairline-width\) var\(--edge-float\)/);
+  assert.doesNotMatch(btnBase.get('box-shadow') ?? '', /inset\s+0\s+var\(--hairline-width\)\s+0/);
 
   const distCss = loadDistCss();
   assert.match(distCss, /:root\{[^}]*--restore-btn-surface:\s*rgb\(255 255 255 \/ 78%\)/);
@@ -195,3 +196,66 @@ test('[业务] 全屏与右侧收起恢复入口具备柔和克制背景、主�
   assert.match(distCss, /\.workspace-right-restore-btn\.ui-glass/);
   assert.match(distCss, /\.workspace-fullscreen-restore-btn\.ui-glass:not\(:disabled,\[aria-disabled="?true"?\]\):hover\{[^}]*box-shadow:[^}]*20%/);
 });
+
+test('[业务] 收起态「场景」触发器复用统一 SideNavItem 并联动画布激活态，底部设置项挂载减敏感知位置过渡', async () => {
+  const { WorkspaceLeftNav } = await loadBundledModule('src/workspace/workspace-left-nav.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+
+  const expandedHtml = renderToStaticMarkup(React.createElement(WorkspaceLeftNav, {
+    title: '微购相册',
+    collapsed: false,
+    sceneActive: true,
+    onCreateScene: () => {},
+    serviceLogin: React.createElement('button', { type: 'button', 'data-testid': 'mock-service-login' }, '登录'),
+    globalSettings: React.createElement('button', { type: 'button', 'data-testid': 'mock-avatar' }, '设'),
+  }));
+  const activeRailHtml = renderToStaticMarkup(React.createElement(WorkspaceLeftNav, {
+    title: '微购相册',
+    collapsed: true,
+    sceneActive: true,
+    onCreateScene: () => {},
+    serviceLogin: React.createElement('button', { type: 'button', 'data-testid': 'mock-service-login' }, '登录'),
+    globalSettings: React.createElement('button', { type: 'button', 'data-testid': 'mock-avatar' }, '设'),
+  }));
+  const inactiveRailHtml = renderToStaticMarkup(React.createElement(WorkspaceLeftNav, {
+    title: '微购相册',
+    collapsed: true,
+    sceneActive: false,
+    onCreateScene: () => {},
+  }));
+
+  // 1) 收起态「场景」按钮与「新建」共用 Astryx SideNavItem（相同 astryx-side-nav-item 结构）
+  const newBtnMatch = activeRailHtml.match(/<button[^>]*data-testid="left-nav-new-btn"[^>]*>/);
+  const sceneBtnMatch = activeRailHtml.match(/<button[^>]*data-testid="rail-scenes-trigger"[^>]*>/);
+  assert.ok(newBtnMatch, '应渲染收起态「新建」SideNavItem');
+  assert.ok(sceneBtnMatch, '应渲染收起态「场景」SideNavItem');
+  assert.match(newBtnMatch[0], /workspace-left-new-btn--rail/);
+  assert.match(sceneBtnMatch[0], /workspace-rail-scene-trigger--rail/);
+  assert.doesNotMatch(sceneBtnMatch[0], /ui-icon-btn|astryx-icon-button/);
+  assert.match(sceneBtnMatch[0], /data-active="true"/);
+  assert.match(sceneBtnMatch[0], /aria-current="page"/);
+
+  const inactiveSceneBtnMatch = inactiveRailHtml.match(/<button[^>]*data-testid="rail-scenes-trigger"[^>]*>/);
+  assert.ok(inactiveSceneBtnMatch);
+  assert.doesNotMatch(inactiveSceneBtnMatch[0], /data-active="true"/);
+  assert.doesNotMatch(inactiveSceneBtnMatch[0], /aria-current="page"/);
+
+  // 2) 展开态与收起态底部设置项统一挂载 data-motion-footer 位置过渡容器
+  for (const key of ['collapse', 'theme', 'service-login', 'avatar']) {
+    assert.match(expandedHtml, new RegExp(`data-motion-footer="${key}"`));
+    assert.match(activeRailHtml, new RegExp(`data-motion-footer="${key}"`));
+  }
+  // 3) 展开态展示弱化「场景」分区小标题，收起态隐藏文字标题
+  assert.match(expandedHtml, /data-testid="left-nav-scenes-heading"[^>]*>场景<\/div>/);
+  assert.doesNotMatch(activeRailHtml, /data-testid="left-nav-scenes-heading"/);
+
+  const footerItem = distCssDeclarations('.workspace-left-footer-item');
+  assert.equal(footerItem.get('display'), 'inline-flex');
+  assert.equal(footerItem.get('align-items'), 'center');
+  assert.equal(footerItem.get('justify-content'), 'center');
+  assert.equal(distCssDeclarations('.workspace-rail-scene-region').get('padding-block'), '0');
+  assert.equal(distCssDeclarations('.workspace-left-scenes-heading').get('color'), 'var(--colors-text-tertiary)');
+});
+

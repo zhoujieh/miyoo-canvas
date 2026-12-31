@@ -7,6 +7,14 @@ export type NativeRoute = string;
 
 export type NativeScheme = string;
 
+export interface ProfileNativeApp {
+  bundleId?: string;
+  appId?: string;
+  schemePrefix?: string;
+  deviceId?: string;
+  launchArgs?: string[];
+}
+
 export interface AgentBindingTarget {
   agentId: string;
   label?: string;
@@ -72,6 +80,14 @@ export type Source = {
   kind: 'placeholder';
   reason?: string;
 };
+
+export interface CanvasNativeApp {
+  bundleId?: string;
+  appId?: string;
+  schemePrefix?: string;
+  entryRoute?: string;
+  entryScheme?: string;
+}
 
 export interface CapsuleSafeArea {
   enabled?: boolean;
@@ -308,6 +324,8 @@ export interface ProfileDocument {
     safeAreaRewrite?: boolean;
     safeAreaMode?: string;
     shareCookies?: boolean;
+    entryPath?: string;
+    env?: 'dev' | 'test' | 'staging' | 'prod';
     loginPath?: string;
     loggedInCookie?: string;
     themeVia?: string;
@@ -401,6 +419,11 @@ export interface ProfileDocument {
       note?: string;
       updatedAt?: string;
     }>;
+  nativeApps?: {
+    ios?: ProfileNativeApp;
+    android?: ProfileNativeApp;
+    harmony?: ProfileNativeApp;
+  };
 }
 
 export interface CanvasDocument {
@@ -414,6 +437,11 @@ export interface CanvasDocument {
     container?: Container;
     safeAreaMode?: string;
   }>;
+  nativeApps?: {
+    ios?: CanvasNativeApp;
+    android?: CanvasNativeApp;
+    harmony?: CanvasNativeApp;
+  };
   identities?: Array<{
     id: Id;
     name: string;

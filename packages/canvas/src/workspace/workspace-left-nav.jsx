@@ -8,8 +8,9 @@ import {
   SideNavItem as RawSideNavItem,
   SideNavSection as RawSideNavSection,
   Tooltip as RawTooltip,
-} from '../ui/controls';
+} from '../ui/workspace-controls';
 import { Glyph as RawGlyph, MorphGlyph as RawMorphGlyph } from '../ui/icons';
+import { MOTION_EASE, motion, useReducedMotion } from '../ui/motion';
 import { LeftTopSlot } from './workspace-slots';
 import { ThemeToggle } from './theme-toggle';
 import {
@@ -99,6 +100,64 @@ function useLeftNavResize(fontScale, onWidthChange) {
 }
 
 /**
+ * 左栏底部设置图标行（展开/收起时仅过渡位置不缩放图标，减敏模式下关闭位移动效）。
+ * @param {any} props
+ */
+function LeftNavFooterIcons({
+  collapsed,
+  collapsibleConfig,
+  isPublicReview,
+  serviceLogin,
+  globalSettings,
+}) {
+  const reducedMotion = Boolean(useReducedMotion());
+  const layout = reducedMotion ? false : 'position';
+  const transition = reducedMotion
+    ? { duration: 0 }
+    : { layout: { duration: 0.22, ease: MOTION_EASE.out } };
+  const collapseLabel = collapsed ? '展开侧边栏' : '收起侧边栏';
+  return (
+    <div
+      className="workspace-left-footer-icons"
+      data-collapsed={collapsed || undefined}
+      data-motion-reduced={reducedMotion ? 'true' : undefined}
+      data-testid="left-nav-footer-icons"
+    >
+      <motion.div
+        layout={layout}
+        layoutDependency={collapsed}
+        transition={transition}
+        className="workspace-left-footer-collapse"
+        data-motion-footer="collapse"
+      >
+        <Tooltip content={collapseLabel} placement={collapsed ? 'after' : 'above'} alignment="center" hasHoverIndication={false}>
+          <SideNavCollapseButton collapsible={collapsibleConfig} label={collapseLabel} size="sm">
+            <MorphGlyph kind="sidebar-collapse" name={collapsed ? 'ChevronsRight' : 'ChevronsLeft'} />
+          </SideNavCollapseButton>
+        </Tooltip>
+      </motion.div>
+      {!isPublicReview && (
+        <div className="workspace-left-footer-group">
+          <motion.div layout={layout} layoutDependency={collapsed} transition={transition} className="workspace-left-footer-item" data-motion-footer="theme">
+            <ThemeToggle />
+          </motion.div>
+          {serviceLogin && (
+            <motion.div layout={layout} layoutDependency={collapsed} transition={transition} className="workspace-left-footer-item" data-motion-footer="service-login">
+              {serviceLogin}
+            </motion.div>
+          )}
+          {globalSettings && (
+            <motion.div layout={layout} layoutDependency={collapsed} transition={transition} className="workspace-left-footer-avatar" data-motion-footer="avatar">
+              {globalSettings}
+            </motion.div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
  * 上块左栏固定贴边导航
  * @param {any} props
  */
@@ -124,6 +183,7 @@ export function WorkspaceLeftNav({
   serviceLogin = null,
   globalSettings = null,
   activeSceneTitle = '场景',
+  sceneActive = true,
   children,
 }) {
   const { resizing, setResizing, dragRef } = useLeftNavResize(fontScale, onWidthChange);
@@ -199,30 +259,14 @@ export function WorkspaceLeftNav({
     </>
   ) : null;
 
-  const collapseLabel = collapsed ? '展开侧边栏' : '收起侧边栏';
   const footerIconsNode = (
-    <div className="workspace-left-footer-icons" data-collapsed={collapsed || undefined} data-testid="left-nav-footer-icons">
-      <div className="workspace-left-footer-collapse">
-        <Tooltip content={collapseLabel} placement={collapsed ? 'after' : 'above'} alignment="center" hasHoverIndication={false}>
-          <SideNavCollapseButton
-            collapsible={collapsibleConfig}
-            label={collapseLabel}
-            size="sm"
-          >
-            <MorphGlyph kind="sidebar-collapse" name={collapsed ? 'ChevronsRight' : 'ChevronsLeft'} />
-          </SideNavCollapseButton>
-        </Tooltip>
-      </div>
-      {!isPublicReview && (
-        <div className="workspace-left-footer-group">
-          <ThemeToggle />
-          {serviceLogin}
-          {globalSettings && (
-            <div className="workspace-left-footer-avatar">{globalSettings}</div>
-          )}
-        </div>
-      )}
-    </div>
+    <LeftNavFooterIcons
+      collapsed={collapsed}
+      collapsibleConfig={collapsibleConfig}
+      isPublicReview={isPublicReview}
+      serviceLogin={serviceLogin}
+      globalSettings={globalSettings}
+    />
   );
 
   return (
@@ -242,11 +286,12 @@ export function WorkspaceLeftNav({
       >
         {quickActionsNode}
         {collapsed ? (
-          <CollapsedSceneRail activeSceneTitle={activeSceneTitle}>
+          <CollapsedSceneRail activeSceneTitle={activeSceneTitle} isActive={sceneActive}>
             {children}
           </CollapsedSceneRail>
         ) : (
           <div className="workspace-left-scenes" data-testid="workspace-left-scenes">
+            <div className="workspace-left-scenes-heading" data-testid="left-nav-scenes-heading">场景</div>
             {children}
           </div>
         )}

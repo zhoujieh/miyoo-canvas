@@ -28,7 +28,7 @@ test('右列底部状态栏收窄至 22px、垂直居中、已连接移至右侧
   assert.equal(workspaceBlock.get('--workspace-card-border'), undefined, '主工作区边框统一继承 tokens.css 单一真源');
   assert.doesNotMatch(distCss, /:root\[data-theme=dark\]\s*\.workspace\{/, 'workspace 不再写局部暗色补丁');
   assert.match(distCss, /:root\{[^}]*--workspace-card-border:\s*color-mix\(in srgb,\s*var\(--colors-text\)\s+10%,\s*transparent\)/, '浅色主工作区边框使用 10% 半透明墨黑');
-  assert.match(distCss, /:root\[data-theme=dark\]\{[^}]*--workspace-card-border:\s*color-mix\(in srgb,\s*var\(--colors-text\)\s+9%,\s*transparent\)/, '深色主工作区边框使用 9% 半透明白');
+  assert.match(distCss, /:root\[data-theme=dark\]\{[^}]*--workspace-card-border:\s*color-mix\(in srgb,\s*var\(--colors-text\)\s+12%,\s*transparent\)/, '深色主工作区边框使用 12% 半透明白');
   assert.match(distCss, /--workspace-shell-bg:\s*var\(--canvas-shell-bg,\s*var\(--colors-canvas\)\)/, '外层背景变量通过 --canvas-shell-bg 联动预设');
   assert.equal(workspaceBlock.get('--workspace-shell-bg'), undefined, '.workspace 不应写死遮蔽 --workspace-shell-bg');
   assert.match(distCss, /:root\[data-canvas-bg=sage\]\{[^}]*--canvas-shell-bg:[^;]+;--canvas-bg:[^;]+/);
@@ -734,10 +734,10 @@ test('右侧工具栏首分组包含顶部 Agent 槽位与正下方按需独立�
   const distCss = loadDistCss();
   assert.ok(
     distCssHasRule(
-      /\.canvas-controls\s+\.ui-tool-capsule:has\(\.canvas-dock-slot:hover\)\s+\.canvas-dock-slot:not\(:hover\)\s+\.ui-tool-button>:is\(svg,\.ui-morph-glyph\)/,
+      /\.canvas-controls:not\(\[data-dock-magnify=off\]\)\s+\.ui-tool-capsule:has\(\.canvas-dock-slot:hover\)\s+\.canvas-dock-slot:not\(:hover\)\s+\.ui-tool-button:not\(\[aria-pressed=true\]\):not\(\[aria-expanded=true\]\):not\(:disabled\):not\(\[aria-disabled=true\]\)>:is\(svg,\.ui-morph-glyph\)/,
       /opacity:\.?48/,
     ),
-    '悬停某一个 Dock 入口时，仅弱化未悬停入口的图标子节点，不连带淡化背景与角标',
+    '悬停某一个 Dock 入口时，仅弱化未选中、未展开且非禁用的闲置入口图标',
   );
   assert.doesNotMatch(
     distCss,

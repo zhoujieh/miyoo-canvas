@@ -99,3 +99,31 @@ test('AgentPickerPanel 使用 popLayout 与平滑尺寸过渡容器，在会话�
     'top left',
   );
 });
+
+test('[业务] AgentPickerPopover 未点开（open=false）时不挂载重型内部面板，0 空跑 fetchBots / 0 Portal 渲染', async () => {
+  const { AgentPickerPopover } = await loadBundledModule('src/agents/agent-picker-popover.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const prevDoc = globalThis.document;
+  let fetchBotsCalls = 0;
+  try {
+    globalThis.document = { body: { nodeType: 1 } };
+    const html = renderToStaticMarkup(React.createElement(AgentPickerPopover, {
+      open: false,
+      anchorRef: { current: null },
+      launchState: {
+        available: true,
+        agents: [{ id: 'codex', displayName: 'Codex', brand: 'codex', isDefault: true }],
+        fetchBots: async () => {
+          fetchBotsCalls += 1;
+          return [];
+        },
+      },
+    }));
+    assert.equal(html, '', '未打开时不应渲染 Portal 或内部重面板');
+    assert.equal(fetchBotsCalls, 0, '未打开时不应触发任何 fetchBots 副作用');
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

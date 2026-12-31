@@ -108,7 +108,7 @@ export function DeviceSelector(/** @type {any} */ {
   const radiusOptions = buildBoardRadiusOptions(Number.isFinite(radius) ? radius : null);
 
   return <>
-    <Segmented label="设备类别" layout="fill" className="ui-panel-grid-span-2" options={deviceCategories}
+    <Segmented shape="rounded" label="设备类别" layout="fill" className="ui-panel-grid-span-2" options={deviceCategories}
       value={category} isDisabled={disabled} onChange={onCategory} />
     {showDeviceRow && <div className="ui-board-device-row ui-panel-grid-span-2">
       <Field icon={<Glyph name="Monitor" />} className="ui-board-select">

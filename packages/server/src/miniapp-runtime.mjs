@@ -6,16 +6,9 @@ import path from 'node:path';
 import { read, SCHEMA_VERSION, validateDocument } from '@miyoo/schema';
 import { disposeQuietly, formatErrorMessage, ignoreExpectedError, isExpectedErrorCode } from '@miyoo/schema/errors';
 import {
-  MINIAPP_LOCAL_SERVICE_ID,
-  MINIAPP_RUNTIME_MARKER,
-  MINIAPP_RUNTIME_PACKAGE,
-  MINIAPP_RUNTIME_VERSION,
-  NO_LOGIN_SETUP_FILENAME,
-  buildMiniappBoardPath,
-  inspectMiniappProject,
-  isMiniappRuntimeInstalled,
-  resolveMiniappRuntimePaths,
-  resolveSafeMiniappProjectRoot,
+  MINIAPP_LOCAL_SERVICE_ID, MINIAPP_RUNTIME_MARKER, MINIAPP_RUNTIME_PACKAGE, MINIAPP_RUNTIME_VERSION,
+  NO_LOGIN_SETUP_FILENAME, buildMiniappBoardPath, inspectMiniappProject, isMiniappRuntimeInstalled,
+  resolveMiniappRuntimePaths, resolveSafeMiniappProjectRoot,
 } from './miniapp-sandbox.mjs';
 import { isValidSlug, profileDirFor, projectIdFor, within } from './project-location.mjs';
 import { redactHeadersAndSecrets } from './public-redaction.mjs';
@@ -29,17 +22,11 @@ const logUnexpected = (/** @type {string} */ label, /** @type {unknown} */ error
 };
 
 export {
-  MINIAPP_LOCAL_SERVICE_ID,
-  MINIAPP_RUNTIME_MARKER,
-  MINIAPP_RUNTIME_PACKAGE,
-  MINIAPP_RUNTIME_VERSION,
-  NO_LOGIN_SETUP_FILENAME,
-  buildMiniappBoardPath,
-  inspectMiniappProject,
-  isMiniappRuntimeInstalled,
-  resolveMiniappRuntimePaths,
+  MINIAPP_LOCAL_SERVICE_ID, MINIAPP_RUNTIME_MARKER, MINIAPP_RUNTIME_PACKAGE, MINIAPP_RUNTIME_VERSION,
+  NO_LOGIN_SETUP_FILENAME, buildMiniappBoardPath, inspectMiniappProject, isMiniappRuntimeInstalled, resolveMiniappRuntimePaths,
 };
 
+export const DEFAULT_MINIAPP_IDLE_MS = 15 * 60 * 1000;
 const SERVICE_ID_RE = /^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const RESERVED_SERVICE_IDS = new Set(['canvas', 'www', 'api', 'miyoo']);
 const MAX_STDERR_LINES = 24;
@@ -52,17 +39,16 @@ const DEFAULT_DEVICE_PROFILE = Object.freeze({
   model: 'iPhone 15 Pro', screenWidth: 393, screenHeight: 852, pixelRatio: 3,
   statusBarHeight: 59, safeAreaBottom: 34, system: 'iOS 17.0', platform: 'ios',
 });
+/** @type {Set<any>} */
+const activeMiniappChildren = new Set();
+let miniappExitHookInstalled = false;
 
 const NO_LOGIN_SETUP_SOURCE = `import { defineSetup } from '@open-wxa/wxa-runner-core/setup';
-const rejectUnauthenticated = api => () => {
-  throw new Error('MiYoo 零侵入本地预览未连接微信登录态，已拒绝调用 ' + api + '（禁止伪造凭证）');
-};
+const rejectUnauthenticated = api => () => { throw new Error('MiYoo 零侵入本地预览未连接微信登录态，已拒绝调用 ' + api + '（禁止伪造凭证）'); };
 export default defineSetup({
   mock: {
-    login: rejectUnauthenticated('wx.login'),
-    checkSession: rejectUnauthenticated('wx.checkSession'),
-    getPhoneNumber: rejectUnauthenticated('wx.getPhoneNumber'),
-    getUserProfile: rejectUnauthenticated('wx.getUserProfile'),
+    login: rejectUnauthenticated('wx.login'), checkSession: rejectUnauthenticated('wx.checkSession'),
+    getPhoneNumber: rejectUnauthenticated('wx.getPhoneNumber'), getUserProfile: rejectUnauthenticated('wx.getUserProfile'),
     getUserInfo: rejectUnauthenticated('wx.getUserInfo'),
   },
 });
@@ -73,13 +59,8 @@ import { pathToFileURL } from 'node:url';
 const config = JSON.parse(process.argv[1] || '{}');
 const { DevServer } = await import(pathToFileURL(config.entryFile).href);
 const server = new DevServer({
-  projectPath: config.projectPath,
-  host: '127.0.0.1',
-  port: Number.isInteger(config.port) && config.port >= 0 ? config.port : 0,
-  watch: config.watch !== false,
-  devtoolsLogin: false,
-  setup: config.setupFile,
-  ...(config.device ? { device: config.device } : {}),
+  projectPath: config.projectPath, host: '127.0.0.1', port: Number.isInteger(config.port) && config.port >= 0 ? config.port : 0,
+  watch: config.watch !== false, devtoolsLogin: false, setup: config.setupFile, ...(config.device ? { device: config.device } : {}),
   logger: {
     log: (...a) => process.stderr.write(a.map(String).join(' ') + '\\n'),
     warn: (...a) => process.stderr.write('[warn] ' + a.map(String).join(' ') + '\\n'),
@@ -99,10 +80,7 @@ try {
   const url = await server.start();
   const parsed = new URL(url);
   const pages = server.project.allPages(server.project.readAppJson());
-  process.stdout.write(JSON.stringify({
-    type: 'ready', url, port: Number(parsed.port),
-    appId: server.project.appid || null, baseLibVersion: server.baseLib?.version || null, pages,
-  }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'ready', url, port: Number(parsed.port), appId: server.project.appid || null, baseLibVersion: server.baseLib?.version || null, pages }) + '\\n');
 } catch (err) {
   process.stderr.write((err?.stack || err?.message || String(err)) + '\\n');
   process.exit(1);
@@ -142,16 +120,10 @@ async function assertManagedCacheDir(/** @type {any} */ paths) {
   await assertNoSymlinkDir(paths.rootDir, '小程序运行时根目录');
   const existing = await assertNoSymlinkDir(paths.versionDir, '小程序运行时版本目录');
   if (!existing) return { managed: false, exists: false };
-  if (!within(await realpath(paths.rootDir), await realpath(paths.versionDir))) {
-    throw new Error('小程序运行时版本目录越界');
-  }
+  if (!within(await realpath(paths.rootDir), await realpath(paths.versionDir))) throw new Error('小程序运行时版本目录越界');
   let marker = null;
-  try {
-    marker = await readJsonOptional(paths.markerFile);
-  } catch (error) {
-    if (error instanceof SyntaxError) logUnexpected('运行时标记 JSON 损坏', error);
-    else throw error;
-  }
+  try { marker = await readJsonOptional(paths.markerFile); }
+  catch (error) { if (error instanceof SyntaxError) logUnexpected('运行时标记 JSON 损坏', error); else throw error; }
   if (marker?.managedBy === 'miyoo-canvas' && marker.package === MINIAPP_RUNTIME_PACKAGE && marker.version === paths.version) {
     return { managed: true, exists: true, marker };
   }
@@ -164,9 +136,7 @@ async function ensureManagedDirReady(/** @type {any} */ paths) {
   await mkdir(paths.rootDir, { recursive: true });
   await assertManagedCacheDir(paths);
   await mkdir(paths.versionDir, { recursive: true });
-  if (!within(await realpath(paths.rootDir), await realpath(paths.versionDir))) {
-    throw new Error('小程序运行时版本目录越界');
-  }
+  if (!within(await realpath(paths.rootDir), await realpath(paths.versionDir))) throw new Error('小程序运行时版本目录越界');
 }
 async function writeRuntimeMarker(/** @type {any} */ paths) {
   await writeFile(paths.setupFile, NO_LOGIN_SETUP_SOURCE, 'utf8');
@@ -177,24 +147,13 @@ async function writeRuntimeMarker(/** @type {any} */ paths) {
 /** @param {{ paths: any, spawnImpl?: any, timeoutMs?: number }} params */
 async function defaultInstallRuntime({ paths, spawnImpl = nodeSpawn, timeoutMs = DEFAULT_INSTALL_TIMEOUT_MS }) {
   await ensureManagedDirReady(paths);
-  await writeFile(paths.packageJsonFile, JSON.stringify({
-    name: 'miyoo-miniapp-runtime', private: true, type: 'module',
-    dependencies: { [MINIAPP_RUNTIME_PACKAGE]: paths.version },
-  }, null, 2) + '\n', 'utf8');
+  await writeFile(paths.packageJsonFile, JSON.stringify({ name: 'miyoo-miniapp-runtime', private: true, type: 'module', dependencies: { [MINIAPP_RUNTIME_PACKAGE]: paths.version } }, null, 2) + '\n', 'utf8');
   const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
   const args = ['install', '--no-audit', '--no-fund', '--progress=false', '--save-exact', `${MINIAPP_RUNTIME_PACKAGE}@${paths.version}`];
   await new Promise((resolve, reject) => {
-    /** @type {string[]} */
-    const stderrLines = [];
-    /** @type {string[]} */
-    const stdoutLines = [];
+    const stderrLines = /** @type {string[]} */ ([]), stdoutLines = /** @type {string[]} */ ([]);
     let settled = false;
-    const finish = (/** @type {unknown} */ err = null) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      if (err) reject(err); else resolve(undefined);
-    };
+    const finish = (/** @type {unknown} */ err = null) => { if (!settled) { settled = true; clearTimeout(timer); if (err) reject(err); else resolve(undefined); } };
     const child = spawnImpl(npmCmd, args, { cwd: paths.versionDir, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     const timer = setTimeout(() => {
       disposeQuietly(() => child.kill('SIGTERM'), err => { if (!isExpectedErrorCode(err, ['ESRCH'])) logUnexpected('终止超时 npm 进程失败', err); });
@@ -247,18 +206,13 @@ export async function upsertMiniappLocalService({
   const profileReal = await realpath(target);
   const profileFile = path.join(profileReal, 'profile.json');
   const existing = await ignoreExpectedError(() => read(profileFile), ['ENOENT', 'FILE_MISSING'], null);
-  let saved;
-  let reused = false;
+  let saved, reused = false;
   if (existing) {
     saved = await patch(profileFile, draft => {
       draft.services ??= [];
       const idx = draft.services.findIndex((/** @type {any} */ item) => item?.id === safeId);
-      if (idx >= 0) {
-        reused = true;
-        draft.services[idx] = { ...draft.services[idx], id: safeId, origin: parsedOrigin.origin, label: draft.services[idx].label || label };
-      } else {
-        draft.services.push({ id: safeId, origin: parsedOrigin.origin, label });
-      }
+      if (idx >= 0) { reused = true; draft.services[idx] = { ...draft.services[idx], id: safeId, origin: parsedOrigin.origin, label: draft.services[idx].label || label }; }
+      else draft.services.push({ id: safeId, origin: parsedOrigin.origin, label });
       const issues = validateDocument('profile', draft);
       if (issues.length) throw new Error(`profile.json 校验失败：${issues.map(item => item.message).join('；')}`);
     }, { expectedEtag: existing.etag });
@@ -272,13 +226,10 @@ export async function upsertMiniappLocalService({
 }
 
 function killProcessGroup(/** @type {any} */ child, /** @type {NodeJS.Signals} */ signal) {
-  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  if (!child || (child.exitCode !== null && child.exitCode !== undefined) || (child.signalCode !== null && child.signalCode !== undefined)) return;
   let signaled = false;
   if (process.platform !== 'win32' && child.pid > 0) {
-    disposeQuietly(() => {
-      process.kill(-child.pid, signal);
-      signaled = true;
-    }, err => {
+    disposeQuietly(() => { process.kill(-child.pid, signal); signaled = true; }, err => {
       if (!isExpectedErrorCode(err, ['ESRCH', 'EPERM'])) logUnexpected('向进程组发送信号失败', err);
     });
     if (signaled) return;
@@ -286,6 +237,22 @@ function killProcessGroup(/** @type {any} */ child, /** @type {NodeJS.Signals} *
   disposeQuietly(() => child.kill(signal), err => {
     if (!isExpectedErrorCode(err, ['ESRCH'])) logUnexpected('向子进程发送信号失败', err);
   });
+}
+function trackMiniappChild(/** @type {any} */ child) {
+  if (!child) return () => {};
+  if (!miniappExitHookInstalled) {
+    miniappExitHookInstalled = true;
+    process.once('exit', () => {
+      for (const proc of [...activeMiniappChildren]) {
+        activeMiniappChildren.delete(proc);
+        killProcessGroup(proc, 'SIGKILL');
+      }
+    });
+  }
+  activeMiniappChildren.add(child);
+  const untrack = () => { activeMiniappChildren.delete(child); };
+  child.once?.('exit', untrack);
+  return untrack;
 }
 const rejectInvalidTokens = (/** @type {any} */ request, /** @type {{ verifyControlToken?: any, verifyAgentToken?: any }} */ { verifyControlToken, verifyAgentToken }) => {
   const headers = request?.headers ?? {};
@@ -310,19 +277,98 @@ const normalizeDeviceProfile = (/** @type {any} */ device) => {
   const num = (/** @type {unknown} */ v, /** @type {number} */ fb, min = 1) => { const n = Number(v); return Number.isFinite(n) && n >= min ? n : fb; };
   const str = (/** @type {unknown} */ v, /** @type {string} */ fb) => (typeof v === 'string' && v.trim() ? v.trim() : fb);
   return {
-    model: str(device.model, DEFAULT_DEVICE_PROFILE.model),
+    model: str(device.model, DEFAULT_DEVICE_PROFILE.model), system: str(device.system, DEFAULT_DEVICE_PROFILE.system), platform: str(device.platform, DEFAULT_DEVICE_PROFILE.platform),
     screenWidth: num(device.screenWidth ?? device.w ?? device.width, DEFAULT_DEVICE_PROFILE.screenWidth),
     screenHeight: num(device.screenHeight ?? device.h ?? device.height, DEFAULT_DEVICE_PROFILE.screenHeight),
     pixelRatio: num(device.pixelRatio ?? device.dpr, DEFAULT_DEVICE_PROFILE.pixelRatio),
     statusBarHeight: num(device.statusBarHeight ?? device.top, DEFAULT_DEVICE_PROFILE.statusBarHeight, 0),
     safeAreaBottom: num(device.safeAreaBottom ?? device.bottom, DEFAULT_DEVICE_PROFILE.safeAreaBottom, 0),
-    system: str(device.system, DEFAULT_DEVICE_PROFILE.system),
-    platform: str(device.platform, DEFAULT_DEVICE_PROFILE.platform),
   };
 };
 
 /**
- * 创建独立的小程序本地活页运行时管理器（基于 `@open-wxa/wxa-runner-core@0.12.3`）。
+ * 独立路由处理器（提取至顶层以保持工厂函数职责清晰与复杂度收敛）
+ * @param {Record<string, any>} mgr
+ * @param {any} request
+ * @param {string} subpath
+ * @param {Record<string, any>} [ctx]
+ */
+async function handleMiniappHttpRoute(mgr, request, subpath, ctx = {}) {
+  if (subpath !== '/api/miniapp-runtime' && subpath !== '/miniapp-runtime/health') return null;
+  const { origin, meta, rt, profileDir, isPublicReview = false, readJsonBody, verifyControlToken, verifyAgentToken } = ctx;
+  if (isPublicReview || !mgr.enabled) {
+    return { status: 403, body: { ok: false, code: 'PUBLIC_ROUTE_FORBIDDEN', message: '公网评审模式禁止访问本地小程序运行时接口' } };
+  }
+  const tokenErr = rejectInvalidTokens(request, { verifyControlToken, verifyAgentToken });
+  if (tokenErr) return tokenErr;
+  const method = request.method ?? 'GET';
+  const isHealthPath = subpath === '/miniapp-runtime/health';
+  return enforceZeroTrustRoute(
+    request,
+    {
+      allowedDomains: [TRUST_DOMAINS.LOCAL_OWNER, TRUST_DOMAINS.TRUSTED_AGENT],
+      methods: isHealthPath ? ['GET'] : ['GET', 'POST'],
+      allowFetchSiteNone: method === 'GET', requireOrigin: method === 'POST', redactOutbound: false,
+      publicForbiddenMessage: '公网评审模式禁止访问本地小程序运行时接口',
+      crossSiteMessage: '禁止跨站访问本地小程序运行时接口',
+    },
+    { origin, isPublicReview: false, verifyPageToken: method === 'POST' ? rt?.verifyPageToken : null, verifyControlToken, verifyAgentToken },
+    async () => {
+      const queryMiniappDir = new URL(request.url, origin).searchParams.get('miniappDir') || '';
+      let loaded = null;
+      if (rt?.load) {
+        try { loaded = await rt.load(); } catch (error) { logUnexpected('加载项目配置失败', error); }
+      }
+      const codeRoot = typeof loaded?.profile?.codeRoot === 'string' && loaded.profile.codeRoot.trim() && profileDir
+        ? path.resolve(profileDir, loaded.profile.codeRoot) : meta.projectDir;
+      if (isHealthPath) {
+        const health = await mgr.healthCheck({ projectDir: codeRoot, miniappDir: queryMiniappDir });
+        return { status: health.ok ? 200 : 503, body: health };
+      }
+      if (method === 'GET') {
+        const status = await mgr.getStatus({ projectDir: codeRoot, miniappDir: queryMiniappDir });
+        const service = (loaded?.routing?.summary?.services ?? []).find((/** @type {any} */ item) => item.id === MINIAPP_LOCAL_SERVICE_ID) ?? null;
+        return { status: 200, body: { ...status, service } };
+      }
+      const body = typeof readJsonBody === 'function' ? await readJsonBody(request) : null;
+      if (body !== null && !isPlainObject(body)) return { status: 400, body: { ok: false, code: 'INVALID_BODY', message: '请求体必须是 JSON 对象' } };
+      const payload = body ?? {};
+      const action = typeof payload.action === 'string' ? payload.action : 'start';
+      const miniappDir = typeof payload.miniappDir === 'string' ? payload.miniappDir : queryMiniappDir;
+      try {
+        if (action === 'install') return { status: 200, body: { ok: true, action, ...(await mgr.ensureInstalled({ autoInstall: true })) } };
+        if (action === 'stop') return { status: 200, body: { ok: true, action, ...(await mgr.stopForProject(codeRoot, miniappDir)) } };
+        if (action === 'health') {
+          const health = await mgr.healthCheck({ projectDir: codeRoot, miniappDir });
+          return { status: health.ok ? 200 : 503, body: health };
+        }
+        if (action === 'restart') await mgr.stopForProject(codeRoot, miniappDir);
+        else if (action !== 'start') return { status: 400, body: { ok: false, code: 'INVALID_ACTION', message: `不支持的动作：${action}` } };
+        const session = /** @type {any} */ (await mgr.start({
+          projectDir: codeRoot, ownerProjectDir: meta.projectDir, miniappDir,
+          port: Number.isInteger(payload.port) && payload.port >= 0 ? payload.port : 0,
+          watch: payload.watch !== false, device: payload.device ?? null, autoInstall: payload.autoInstall !== false,
+        }));
+        let service = null;
+        if (payload.registerService !== false) {
+          service = await upsertMiniappLocalService({
+            projectDir: meta.projectDir, profileDir, miyooHomeDir: mgr.miyooHomeDir, slug: meta.slug,
+            serviceId: typeof payload.serviceId === 'string' ? payload.serviceId : MINIAPP_LOCAL_SERVICE_ID,
+            origin: session?.url,
+          });
+          if (meta.profileDir !== service.profileDir) meta.profileDir = service.profileDir;
+          rt?.events?.notifyChangesUpdated?.();
+        }
+        return { status: 200, body: { ok: true, action, session, service, pages: session?.pages ?? [], boardPaths: session?.boardPaths ?? {} } };
+      } catch (error) {
+        return { status: 422, body: { ok: false, code: 'MINIAPP_RUNTIME_FAILED', message: redactHeadersAndSecrets(formatErrorMessage(error)) } };
+      }
+    },
+  );
+}
+
+/**
+ * 创建独立的小程序本地活页运行时管理器（基于 `@open-wxa/wxa-runner-core@0.12.3`）
  */
 /** @param {Record<string, any>} [options] */
 export function createMiniappRuntimeManager(options = {}) {
@@ -330,16 +376,35 @@ export function createMiniappRuntimeManager(options = {}) {
     enabled = true, miyooHomeDir = null, runtimeDir = null, version = MINIAPP_RUNTIME_VERSION,
     allowAutoInstall = true, startupTimeoutMs = DEFAULT_STARTUP_TIMEOUT_MS,
     installTimeoutMs = DEFAULT_INSTALL_TIMEOUT_MS, stopGraceMs = DEFAULT_STOP_GRACE_MS,
-    healthTimeoutMs = DEFAULT_HEALTH_TIMEOUT_MS, spawnImpl = nodeSpawn,
-    installImpl = null, createSessionImpl = null, fetchImpl = (/** @type {Parameters<typeof fetch>} */ ...args) => globalThis.fetch(...args),
+    healthTimeoutMs = DEFAULT_HEALTH_TIMEOUT_MS, idleTimeoutMs = DEFAULT_MINIAPP_IDLE_MS,
+    now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout,
+    spawnImpl = nodeSpawn, installImpl = null, createSessionImpl = null,
+    fetchImpl = (/** @type {Parameters<typeof fetch>} */ ...args) => globalThis.fetch(...args),
   } = options;
+  const effectiveIdleMs = Number.isFinite(idleTimeoutMs) && idleTimeoutMs >= 0 ? Number(idleTimeoutMs) : DEFAULT_MINIAPP_IDLE_MS;
   const paths = resolveMiniappRuntimePaths({ miyooHomeDir, runtimeDir, version });
-  /** @type {Map<string, any>} */
-  const sessions = new Map();
-  /** @type {Map<string, Promise<any>>} */
-  const startingPromises = new Map();
-  /** @type {Promise<void> | null} */
-  let installPromise = null;
+  /** @type {Map<string, any>} */ const sessions = new Map();
+  /** @type {Map<string, Promise<any>>} */ const startingPromises = new Map();
+  /** @type {Promise<void> | null} */ let installPromise = null;
+
+  /** @param {any} session */
+  function attachSessionIdleTimer(session) {
+    /** @type {any} */ let idleTimer = null;
+    const clearIdle = () => { if (idleTimer !== null) { clearTimer(idleTimer); idleTimer = null; } };
+    const touch = () => {
+      session.lastActivityAt = now(); clearIdle();
+      if (effectiveIdleMs <= 0 || session.state !== 'running') return;
+      idleTimer = setTimer(() => {
+        idleTimer = null;
+        if (session.state !== 'running') return;
+        if (now() - session.lastActivityAt >= effectiveIdleMs) void disposeQuietly(() => session.stop(), err => logUnexpected('空闲回收小程序会话失败', err));
+        else touch();
+      }, effectiveIdleMs);
+      idleTimer?.unref?.();
+    };
+    session.touch = touch; session.clearIdle = clearIdle; touch();
+    return session;
+  }
 
   async function sessionKeyFor(/** @type {string} */ projectDir, /** @type {string} */ miniappDir) {
     const baseReal = await realpath(projectDir);
@@ -354,40 +419,43 @@ export function createMiniappRuntimeManager(options = {}) {
       if (!existsSync(paths.setupFile)) await writeFile(paths.setupFile, NO_LOGIN_SETUP_SOURCE, 'utf8');
       return { installed: true, cacheDir: paths.versionDir, version: paths.version, setupFile: paths.setupFile, entryFile: paths.entryFile };
     }
-    if (!autoInstall && !installImpl) {
-      throw new Error(`尚未初始化小程序运行时缓存（${MINIAPP_RUNTIME_PACKAGE}@${paths.version}）`);
-    }
-    installPromise ??= Promise.resolve()
-      .then(async () => {
-        if (installImpl) {
-          await ensureManagedDirReady(paths);
-          await installImpl({ paths, package: MINIAPP_RUNTIME_PACKAGE, version: paths.version });
-          await writeRuntimeMarker(paths);
-          return;
-        }
-        await defaultInstallRuntime({ paths, spawnImpl, timeoutMs: installTimeoutMs });
-      })
-      .finally(() => { installPromise = null; });
+    if (!autoInstall && !installImpl) throw new Error(`尚未初始化小程序运行时缓存（${MINIAPP_RUNTIME_PACKAGE}@${paths.version}）`);
+    installPromise ??= Promise.resolve().then(async () => {
+      if (installImpl) {
+        await ensureManagedDirReady(paths);
+        await installImpl({ paths, package: MINIAPP_RUNTIME_PACKAGE, version: paths.version });
+        await writeRuntimeMarker(paths);
+        return;
+      }
+      await defaultInstallRuntime({ paths, spawnImpl, timeoutMs: installTimeoutMs });
+    }).finally(() => { installPromise = null; });
     await installPromise;
     return { installed: true, cacheDir: paths.versionDir, version: paths.version, setupFile: paths.setupFile, entryFile: paths.entryFile };
   }
 
-  /** @param {{ key: string, projectDir: string, projectPath: string, relDir: string, inspected: any, port: number, watch: boolean, device: any }} params */
-  async function spawnWorkerSession({ key, projectDir, projectPath, relDir, inspected, port, watch, device }) {
+  /** @param {{ key: string, projectDir: string, ownerProjectDir: string, projectPath: string, relDir: string, inspected: any, port: number, watch: boolean, device: any }} params */
+  async function spawnWorkerSession({ key, projectDir, ownerProjectDir, projectPath, relDir, inspected, port, watch, device }) {
     const cfg = { entryFile: paths.entryFile, projectPath, setupFile: paths.setupFile, port: Number.isInteger(port) && port >= 0 ? port : 0, watch: watch !== false, device: normalizeDeviceProfile(device) };
     const child = spawnImpl(process.execPath, ['--input-type=module', '-e', WORKER_SCRIPT, JSON.stringify(cfg)], {
       cwd: paths.versionDir, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32', windowsHide: true,
     });
+    const untrack = trackMiniappChild(child);
     /** @type {string[]} */
     const stderrLines = [];
     let stdoutBuf = '';
+    const terminateChild = async () => {
+      if (child.exitCode !== null || child.signalCode !== null) { untrack(); return; }
+      await new Promise(resolve => {
+        const onExit = () => { clearTimer(forceTimer); untrack(); resolve(undefined); };
+        child.once('exit', onExit); killProcessGroup(child, 'SIGTERM');
+        const forceTimer = setTimer(() => { child.off?.('exit', onExit); killProcessGroup(child, 'SIGKILL'); untrack(); resolve(undefined); }, stopGraceMs);
+        forceTimer?.unref?.();
+      });
+    };
     const ready = await new Promise((resolve, reject) => {
       let settled = false;
-      const done = (/** @type {unknown} */ err, /** @type {any} */ value = undefined) => { if (!settled) { settled = true; clearTimeout(timer); if (err) reject(err); else resolve(value); } };
-      const timer = setTimeout(() => { killProcessGroup(child, 'SIGTERM'); const d = tailBuffer(stderrLines); done(new Error(`启动小程序运行时超时${d ? `：${d}` : ''}`)); }, startupTimeoutMs);
-      timer.unref?.();
-      child.stderr?.on('data', (/** @type {any} */ chunk) => appendLines(stderrLines, chunk));
-      child.stdout?.on('data', (/** @type {any} */ chunk) => {
+      /** @param {any} chunk */
+      const onStdout = chunk => {
         stdoutBuf += String(chunk ?? '');
         const lines = stdoutBuf.split(/\r?\n/);
         stdoutBuf = lines.pop() ?? '';
@@ -397,50 +465,56 @@ export function createMiniappRuntimeManager(options = {}) {
           try {
             const msg = JSON.parse(trimmed);
             if (msg?.type === 'ready' && msg.url && Number.isInteger(msg.port)) { done(null, msg); return; }
-          } catch (error) {
-            if (!(error instanceof SyntaxError)) logUnexpected('解析小程序运行时输出失败', error);
-          }
+          } catch (error) { if (!(error instanceof SyntaxError)) logUnexpected('解析小程序运行时输出失败', error); }
         }
-      });
-      child.once('error', (/** @type {any} */ error) => done(new Error(`拉起小程序运行时子进程失败：${error?.message || String(error)}`)));
-      child.once('exit', (/** @type {any} */ code, /** @type {any} */ signal) => {
+      };
+      const onEarlyErr = (/** @type {any} */ error) => done(new Error(`拉起小程序运行时子进程失败：${error?.message || String(error)}`));
+      const onEarlyExit = (/** @type {any} */ code, /** @type {any} */ signal) => {
         const d = tailBuffer(stderrLines);
         done(new Error(`小程序运行时子进程提前退出（code=${code ?? 'null'} signal=${signal ?? 'none'}）${d ? `：${d}` : ''}`));
-      });
+      };
+      const done = (/** @type {unknown} */ err, /** @type {any} */ value = undefined) => {
+        if (settled) return;
+        settled = true; clearTimer(timer); stdoutBuf = '';
+        child.stdout?.off?.('data', onStdout) ?? child.stdout?.removeListener?.('data', onStdout);
+        child.stdout?.resume?.(); child.off?.('error', onEarlyErr); child.off?.('exit', onEarlyExit);
+        if (err) void terminateChild().finally(() => reject(err)); else resolve(value);
+      };
+      const timer = setTimer(() => { const d = tailBuffer(stderrLines); done(new Error(`启动小程序运行时超时${d ? `：${d}` : ''}`)); }, startupTimeoutMs);
+      timer?.unref?.();
+      child.stderr?.on('data', (/** @type {any} */ chunk) => appendLines(stderrLines, chunk));
+      child.stdout?.on('data', onStdout); child.once('error', onEarlyErr); child.once('exit', onEarlyExit);
     });
     const pages = Array.isArray(ready.pages) && ready.pages.length ? ready.pages : inspected.pages;
+    /** @type {any} */
     const session = {
-      key, projectDir, projectPath, miniappDir: relDir, url: ready.url, port: ready.port, pid: child.pid ?? null,
+      key, projectDir, ownerProjectDir, projectPath, miniappDir: relDir, url: ready.url, port: ready.port, pid: child.pid ?? null,
       appId: ready.appId ?? inspected.appId ?? null, baseLibVersion: ready.baseLibVersion ?? null, pages,
       boardPaths: Object.fromEntries(pages.map((/** @type {string} */ page) => [page, buildMiniappBoardPath(page)])),
-      startedAt: new Date().toISOString(), state: 'running', stderrTail: () => tailBuffer(stderrLines),
+      startedAt: new Date().toISOString(), lastActivityAt: now(), state: 'running', stderrTail: () => tailBuffer(stderrLines),
       stop: async () => {
         if (session.state === 'stopped') return;
         session.state = 'stopping';
-        if (child.exitCode === null && child.signalCode === null) {
-          await new Promise(resolve => {
-            const onExit = () => { clearTimeout(forceTimer); resolve(undefined); };
-            child.once('exit', onExit);
-            killProcessGroup(child, 'SIGTERM');
-            const forceTimer = setTimeout(() => { child.off?.('exit', onExit); killProcessGroup(child, 'SIGKILL'); resolve(undefined); }, stopGraceMs);
-            forceTimer.unref?.();
-          });
-        }
+        session.clearIdle?.();
+        await terminateChild();
         session.state = 'stopped';
         if (sessions.get(key) === session) sessions.delete(key);
       },
     };
-    child.once('exit', () => { session.state = 'stopped'; if (sessions.get(key) === session) sessions.delete(key); });
-    return session;
+    child.once('exit', () => { session.clearIdle?.(); session.state = 'stopped'; untrack(); if (sessions.get(key) === session) sessions.delete(key); });
+    return attachSessionIdleTimer(session);
   }
 
-  /** @param {{ projectDir?: string, codeRoot?: string | null, miniappDir?: string, port?: number, watch?: boolean, device?: any, autoInstall?: boolean }} [params] */
-  async function start({ projectDir = '', codeRoot = null, miniappDir = '', port = 0, watch = true, device = null, autoInstall = allowAutoInstall } = {}) {
+  /** @param {{ projectDir?: string, ownerProjectDir?: string | null, codeRoot?: string | null, miniappDir?: string, port?: number, watch?: boolean, device?: any, autoInstall?: boolean }} [params] */
+  async function start({ projectDir = '', ownerProjectDir = null, codeRoot = null, miniappDir = '', port = 0, watch = true, device = null, autoInstall = allowAutoInstall } = {}) {
     if (!enabled) throw new Error('当前模式已禁用小程序本地运行时');
     const searchBase = codeRoot || projectDir;
     const info = await sessionKeyFor(searchBase, miniappDir);
+    const ownerReal = ownerProjectDir
+      ? await ignoreExpectedError(() => realpath(ownerProjectDir), FS_MISSING_CODES, path.resolve(ownerProjectDir))
+      : info.projectDir;
     const existing = sessions.get(info.key);
-    if (existing?.state === 'running') return toPublicSession(existing);
+    if (existing?.state === 'running') { existing.touch?.(); return toPublicSession(existing); }
     if (startingPromises.has(info.key)) return toPublicSession(await startingPromises.get(info.key));
     const promise = (async () => {
       const inspected = await inspectMiniappProject({ projectDir: searchBase, miniappDir });
@@ -450,17 +524,17 @@ export function createMiniappRuntimeManager(options = {}) {
       if (createSessionImpl) {
         const inj = await createSessionImpl({ key: info.key, projectDir: info.projectDir, projectPath: inspected.projectPath, miniappDir: inspected.relDir, inspected, port, watch, device: normalizeDeviceProfile(device), paths });
         const pages = Array.isArray(inj.pages) && inj.pages.length ? inj.pages : inspected.pages;
-        session = {
-          key: info.key, projectDir: info.projectDir, projectPath: inspected.projectPath, miniappDir: inspected.relDir,
+        session = attachSessionIdleTimer({
+          key: info.key, projectDir: info.projectDir, ownerProjectDir: ownerReal, projectPath: inspected.projectPath, miniappDir: inspected.relDir,
           url: inj.url, port: inj.port ?? Number(new URL(inj.url).port), pid: inj.pid ?? null,
           appId: inj.appId ?? inspected.appId ?? null, baseLibVersion: inj.baseLibVersion ?? null, pages,
           boardPaths: Object.fromEntries(pages.map((/** @type {string} */ page) => [page, buildMiniappBoardPath(page)])),
-          startedAt: new Date().toISOString(), state: 'running', stderrTail: () => '',
-          stop: async () => { if (session.state !== 'stopped') { session.state = 'stopping'; await inj.stop?.(); session.state = 'stopped'; if (sessions.get(info.key) === session) sessions.delete(info.key); } },
-        };
+          startedAt: new Date().toISOString(), lastActivityAt: now(), state: 'running', stderrTail: () => '',
+          stop: async () => { if (session.state !== 'stopped') { session.state = 'stopping'; session.clearIdle?.(); await inj.stop?.(); session.state = 'stopped'; if (sessions.get(info.key) === session) sessions.delete(info.key); } },
+        });
       } else {
         await ensureInstalled({ autoInstall });
-        session = await spawnWorkerSession({ key: info.key, projectDir: info.projectDir, projectPath: inspected.projectPath, relDir: inspected.relDir, inspected, port, watch, device });
+        session = await spawnWorkerSession({ key: info.key, projectDir: info.projectDir, ownerProjectDir: ownerReal, projectPath: inspected.projectPath, relDir: inspected.relDir, inspected, port, watch, device });
       }
       sessions.set(info.key, session);
       return session;
@@ -471,17 +545,34 @@ export function createMiniappRuntimeManager(options = {}) {
 
   const stop = async (/** @type {string} */ key) => { const s = sessions.get(key); if (!s) return { stopped: false }; await s.stop(); return { stopped: true, key }; };
   const stopForProject = async (/** @type {string} */ projectDir, miniappDir = '') => {
-    const info = await ignoreExpectedError(() => sessionKeyFor(projectDir, miniappDir), FS_MISSING_CODES, null);
-    return info ? stop(info.key) : { stopped: false };
+    if (!projectDir) return { stopped: false };
+    if (miniappDir) {
+      const info = await ignoreExpectedError(() => sessionKeyFor(projectDir, miniappDir), FS_MISSING_CODES, null);
+      return info ? stop(info.key) : { stopped: false };
+    }
+    const baseReal = await ignoreExpectedError(() => realpath(projectDir), FS_MISSING_CODES, path.resolve(projectDir));
+    const pendingForProject = [...startingPromises.entries()]
+      .filter(([k]) => k.startsWith(`${baseReal}::`))
+      .map(([, p]) => p);
+    if (pendingForProject.length) await Promise.allSettled(pendingForProject);
+    const matched = [...sessions.values()].filter(s =>
+      s.ownerProjectDir === baseReal || s.projectDir === baseReal || within(baseReal, s.projectDir) || within(baseReal, s.projectPath));
+    if (!matched.length) return { stopped: false };
+    await Promise.all(matched.map(s => disposeQuietly(() => s.stop(), err => logUnexpected('停止项目小程序会话失败', err))));
+    return { stopped: true, ...(matched.length === 1 ? { key: matched[0].key } : {}) };
   };
   /** @type {Promise<any> | null} */
   let stopAllPromise = null;
   const stopAll = async () => {
     if (stopAllPromise) return stopAllPromise;
-    const list = [...sessions.values()];
-    sessions.clear();
-    stopAllPromise = Promise.all(list.map(s => disposeQuietly(() => s.stop(), err => logUnexpected('停止小程序运行时会话失败', err))))
-      .finally(() => { stopAllPromise = null; });
+    stopAllPromise = (async () => {
+      while (startingPromises.size > 0) {
+        await Promise.allSettled([...startingPromises.values()]);
+      }
+      const list = [...sessions.values()];
+      sessions.clear();
+      await Promise.all(list.map(s => disposeQuietly(() => s.stop(), err => logUnexpected('停止小程序运行时会话失败', err))));
+    })().finally(() => { stopAllPromise = null; });
     await stopAllPromise;
   };
 
@@ -493,9 +584,10 @@ export function createMiniappRuntimeManager(options = {}) {
       if (info) session = sessions.get(info.key) ?? null;
     }
     if (!session || session.state !== 'running') return { ok: false, state: 'stopped', error: '小程序本地运行时未启动' };
+    session.touch?.();
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), healthTimeoutMs);
-    timer.unref?.();
+    const timer = setTimer(() => controller.abort(), healthTimeoutMs);
+    timer?.unref?.();
     try {
       const res = await fetchImpl(`${session.url}/__wxa__/app-info.json`, { signal: controller.signal });
       if (!res.ok) return { ok: false, state: 'unhealthy', status: res.status, url: session.url };
@@ -505,7 +597,7 @@ export function createMiniappRuntimeManager(options = {}) {
       return { ok: true, state: 'running', url: session.url, port: session.port, appId: info?.appid ?? session.appId ?? null, baseLibVersion: info?.baseLibVersion ?? session.baseLibVersion ?? null, pageCount: pages.length, pages };
     } catch (error) {
       return { ok: false, state: 'unreachable', url: session.url, error: redactHeadersAndSecrets(formatErrorMessage(error)), stderrTail: redactHeadersAndSecrets(session.stderrTail?.() || '') };
-    } finally { clearTimeout(timer); }
+    } finally { clearTimer(timer); }
   }
 
   /** @param {{ projectDir?: string, codeRoot?: string | null, miniappDir?: string }} [params] */
@@ -518,7 +610,7 @@ export function createMiniappRuntimeManager(options = {}) {
       try {
         inspected = await inspectMiniappProject({ projectDir: base, miniappDir });
         const found = sessions.get((await sessionKeyFor(/** @type {string} */ (base), miniappDir)).key);
-        session = found?.state === 'running' ? toPublicSession(found) : null;
+        if (found?.state === 'running') { found.touch?.(); session = toPublicSession(found); }
       } catch (error) {
         if (!isExpectedErrorCode(error, FS_MISSING_CODES)) logUnexpected('查询小程序项目状态失败', error);
         inspected = null;
@@ -531,110 +623,17 @@ export function createMiniappRuntimeManager(options = {}) {
     };
   }
 
-  async function handleRoute(/** @type {any} */ request, /** @type {string} */ subpath, /** @type {Record<string, any>} */ ctx = {}) {
-    if (subpath !== '/api/miniapp-runtime' && subpath !== '/miniapp-runtime/health') return null;
-    const { origin, meta, rt, profileDir, isPublicReview = false, readJsonBody, verifyControlToken, verifyAgentToken } = ctx;
-    if (isPublicReview || !enabled) {
-      return { status: 403, body: { ok: false, code: 'PUBLIC_ROUTE_FORBIDDEN', message: '公网评审模式禁止访问本地小程序运行时接口' } };
-    }
-    const tokenErr = rejectInvalidTokens(request, { verifyControlToken, verifyAgentToken });
-    if (tokenErr) return tokenErr;
-    const method = request.method ?? 'GET';
-    const isHealthPath = subpath === '/miniapp-runtime/health';
-    return enforceZeroTrustRoute(
-      request,
-      {
-        allowedDomains: [TRUST_DOMAINS.LOCAL_OWNER, TRUST_DOMAINS.TRUSTED_AGENT],
-        methods: isHealthPath ? ['GET'] : ['GET', 'POST'],
-        allowFetchSiteNone: method === 'GET', requireOrigin: method === 'POST', redactOutbound: false,
-        publicForbiddenMessage: '公网评审模式禁止访问本地小程序运行时接口',
-        crossSiteMessage: '禁止跨站访问本地小程序运行时接口',
-      },
-      { origin, isPublicReview: false, verifyPageToken: method === 'POST' ? rt?.verifyPageToken : null, verifyControlToken, verifyAgentToken },
-      async () => {
-        const queryMiniappDir = new URL(request.url, origin).searchParams.get('miniappDir') || '';
-        let loaded = null;
-        if (rt?.load) {
-          try {
-            loaded = await rt.load();
-          } catch (error) {
-            logUnexpected('加载项目配置失败', error);
-          }
-        }
-        const codeRoot = typeof loaded?.profile?.codeRoot === 'string' && loaded.profile.codeRoot.trim() && profileDir
-          ? path.resolve(profileDir, loaded.profile.codeRoot) : meta.projectDir;
-        if (isHealthPath) {
-          const health = await healthCheck({ projectDir: codeRoot, miniappDir: queryMiniappDir });
-          return { status: health.ok ? 200 : 503, body: health };
-        }
-        if (method === 'GET') {
-          const status = await getStatus({ projectDir: codeRoot, miniappDir: queryMiniappDir });
-          const service = (loaded?.routing?.summary?.services ?? []).find((/** @type {any} */ item) => item.id === MINIAPP_LOCAL_SERVICE_ID) ?? null;
-          return { status: 200, body: { ...status, service } };
-        }
-        const body = typeof readJsonBody === 'function' ? await readJsonBody(request) : null;
-        if (body !== null && !isPlainObject(body)) return { status: 400, body: { ok: false, code: 'INVALID_BODY', message: '请求体必须是 JSON 对象' } };
-        const payload = body ?? {};
-        const action = typeof payload.action === 'string' ? payload.action : 'start';
-        const miniappDir = typeof payload.miniappDir === 'string' ? payload.miniappDir : queryMiniappDir;
-        try {
-          if (action === 'install') return { status: 200, body: { ok: true, action, ...(await ensureInstalled({ autoInstall: true })) } };
-          if (action === 'stop') return { status: 200, body: { ok: true, action, ...(await stopForProject(codeRoot, miniappDir)) } };
-          if (action === 'health') {
-            const health = await healthCheck({ projectDir: codeRoot, miniappDir });
-            return { status: health.ok ? 200 : 503, body: health };
-          }
-          if (action === 'restart') await stopForProject(codeRoot, miniappDir);
-          else if (action !== 'start') return { status: 400, body: { ok: false, code: 'INVALID_ACTION', message: `不支持的动作：${action}` } };
-          const session = /** @type {any} */ (await start({
-            projectDir: codeRoot, miniappDir,
-            port: Number.isInteger(payload.port) && payload.port >= 0 ? payload.port : 0,
-            watch: payload.watch !== false, device: payload.device ?? null, autoInstall: payload.autoInstall !== false,
-          }));
-          let service = null;
-          if (payload.registerService !== false) {
-            service = await upsertMiniappLocalService({
-              projectDir: meta.projectDir, profileDir, miyooHomeDir, slug: meta.slug,
-              serviceId: typeof payload.serviceId === 'string' ? payload.serviceId : MINIAPP_LOCAL_SERVICE_ID,
-              origin: session?.url,
-            });
-            if (meta.profileDir !== service.profileDir) meta.profileDir = service.profileDir;
-            rt?.events?.notifyChangesUpdated?.();
-          }
-          return { status: 200, body: { ok: true, action, session, service, pages: session?.pages ?? [], boardPaths: session?.boardPaths ?? {} } };
-        } catch (error) {
-          return { status: 422, body: { ok: false, code: 'MINIAPP_RUNTIME_FAILED', message: redactHeadersAndSecrets(formatErrorMessage(error)) } };
-        }
-      },
-    );
-  }
-
-  return {
-    paths, version: paths.version, ensureInstalled,
+  const mgrApi = {
+    paths, version: paths.version, enabled, miyooHomeDir, ensureInstalled,
     isInstalled: () => Boolean(createSessionImpl) || isMiniappRuntimeInstalled({ miyooHomeDir, runtimeDir, version }),
-    start, stop, stopForProject, stopAll, dispose: () => stopAll(), getStatus, healthCheck, handleRoute,
+    start, stop, stopForProject, stopAll, dispose: () => stopAll(), getStatus, healthCheck,
+    handleRoute: (/** @type {any} */ req, /** @type {string} */ sub, /** @type {Record<string, any>} */ ctx = {}) => handleMiniappHttpRoute(mgrApi, req, sub, ctx),
     listSessions: () => [...sessions.values()].map(toPublicSession),
   };
+  return mgrApi;
 }
 
 /** @type {any} */
 let sharedRuntime = null;
-let sharedExitHookInstalled = false;
-export function getSharedMiniappRuntime(/** @type {Record<string, any>} */ options = {}) {
-  if (!sharedRuntime) {
-    sharedRuntime = createMiniappRuntimeManager(options);
-    if (!sharedExitHookInstalled) {
-      sharedExitHookInstalled = true;
-      process.once('exit', () => {
-        void disposeQuietly(() => sharedRuntime?.stopAll?.(), err => logUnexpected('进程退出回收小程序运行时失败', err));
-      });
-    }
-  }
-  return sharedRuntime;
-}
-export async function disposeSharedMiniappRuntime() {
-  if (!sharedRuntime) return;
-  const current = sharedRuntime;
-  sharedRuntime = null;
-  await current.stopAll();
-}
+export function getSharedMiniappRuntime(/** @type {Record<string, any>} */ options = {}) { return (sharedRuntime ??= createMiniappRuntimeManager(options)); }
+export async function disposeSharedMiniappRuntime() { if (!sharedRuntime) return; const current = sharedRuntime; sharedRuntime = null; await current.stopAll(); }

@@ -10,6 +10,10 @@ import { sameJson } from './shared-utils.mjs';
 import { clearProjectPersistentSnapshots } from '../board/snapshot-store.mjs';
 import { createCapabilityGate } from '../workspace/capabilities.mjs';
 import { companionStreamStore } from '../agents/companion-stream-store.mjs';
+import { sseTopicHub } from './sse-topic-hub.mjs';
+
+export { sseTopicHub };
+/** @typedef {import('@miyoo/schema/document-types').DocumentName} DocumentName @typedef {import('@miyoo/schema/document-types').DocumentSchemaMap} DocumentSchemaMap @typedef {import('@miyoo/schema/document-types').LayoutDocument} LayoutDocument @typedef {import('@miyoo/schema/document-types').CanvasEtagMap} CanvasEtagMap @typedef {import('@miyoo/schema/document-types').CanvasDataSnapshot} CanvasDataSnapshot @typedef {import('@miyoo/schema/document-types').PatchDocumentOptions} PatchDocumentOptions @typedef {import('@miyoo/schema/document-types').PatchDocumentResult} PatchDocumentResult @typedef {import('@miyoo/schema/document-types').PatchDocumentFn} PatchDocumentFn */
 
 export const historyOrder = () => performance.timeOrigin + performance.now();
 
@@ -26,7 +30,8 @@ const sameElementRect = (/** @type {any} */ a, /** @type {any} */ b) => (Boolean
   a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h
 ));
 
-function applyLayoutOverrides(/** @type {any} */ baseData, /** @type {any} */ overrides) {
+/** @param {CanvasDataSnapshot | null | undefined} baseData @param {Record<string, { token: any, value: any }> | null} overrides @returns {CanvasDataSnapshot | null | undefined} */
+function applyLayoutOverrides(baseData, overrides) {
   if (!overrides || !baseData?.layout) return baseData;
   const nodes = { ...baseData.layout.nodes };
   for (const [id, { value }] of Object.entries(overrides)) {
@@ -291,21 +296,19 @@ export function useCanvasData() {
   const [previews, setPreviews] = useState(noPreviews);
   const [oversizedServices, setOversizedServices] = useState(noOversized);
   const [changesEventKey, setChangesEventKey] = useState(0);
-  const [extEvents, setExtEvents] = useState(/** @type {{ reqKey: number, compKey: number, compRec: any }} */ ({ reqKey: 0, compKey: 0, compRec: null }));
-  const { reqKey: requirementBoardEventKey, compKey: componentLibraryEventKey, compRec: componentLibraryRecommendation } = extEvents;
-  const [state, setState] = useState(/** @type {any} */ ({}));
+  const [state, setState] = useState(/** @type {{ data?: CanvasDataSnapshot | null, error?: string }} */ ({}));
   // 乐观布局覆盖：id -> { token, value }，保存成功并刷新后移除；失败则回退并由调用方提示。
-  const [overrides, setOverrides] = useState(/** @type {any} */ (null));
-  const overridesRef = useRef(/** @type {any} */ (null));
+  const [overrides, setOverrides] = useState(/** @type {Record<string, { token: any, value: any }> | null} */ (null));
+  const overridesRef = useRef(/** @type {Record<string, { token: any, value: any }> | null} */ (null));
   overridesRef.current = overrides;
   const layoutQueue = useRef(/** @type {any} */ (null));
   const [connected, setConnected] = useState(false);
   const [authRequired, setAuthRequired] = useState(false);
   const [authError, setAuthError] = useState('');
   const [authPending, setAuthPending] = useState(false);
-  const current = useRef(/** @type {any} */ (null));
+  const current = useRef(/** @type {CanvasDataSnapshot | null} */ (null));
   const staleViewRef = useRef(false);
-  const latestEtags = useRef(/** @type {Record<string, any>} */ ({ canvas: null, layout: null, annotations: null }));
+  const latestEtags = useRef(/** @type {CanvasEtagMap} */ ({ canvas: null, layout: null, annotations: null }));
   const lastStateRevRef = useRef(/** @type {any} */ (null));
   const lastChangesRevRef = useRef(/** @type {any} */ (null));
   const failed = useRef(false);
@@ -341,12 +344,15 @@ export function useCanvasData() {
     setChangesEventKey((/** @type {any} */ prev) => prev + 1);
   }, []);
 
-  const receiveRequirementBoard = useCallback(() => { setExtEvents(prev => ({ ...prev, reqKey: prev.reqKey + 1 })); }, []);
-  const receiveAskUser = useCallback((/** @type {any} */ event) => { try { companionStreamStore.applyAskUserEvent(JSON.parse(event.data)); } catch { /* 忽略格式异常的拍板事件。 */ } }, []);
-  const receiveThreadStream = useCallback((/** @type {any} */ event) => { try { companionStreamStore.applyThreadStreamEvent(JSON.parse(event.data)); } catch { /* 忽略格式异常的对话流式事件。 */ } }, []);
+  const receiveRequirementBoard = useCallback((/** @type {any} */ event) => {
+    let p = null; try { p = event?.data ? JSON.parse(event.data) : null; } catch { /* 忽略异常事件 */ }
+    sseTopicHub.emit('requirement-board', p ?? { kind: 'refresh' });
+  }, []);
+  const receiveAskUser = useCallback((/** @type {any} */ event) => { try { companionStreamStore.applyAskUserEvent(JSON.parse(event.data)); } catch { /* 忽略格式异常的拍板事件 */ } }, []);
+  const receiveThreadStream = useCallback((/** @type {any} */ event) => { try { companionStreamStore.applyThreadStreamEvent(JSON.parse(event.data)); } catch { /* 忽略格式异常的对话流式事件 */ } }, []);
   const receiveComponentLibrary = useCallback((/** @type {any} */ event) => {
-    let rec = null; try { const p = event?.data ? JSON.parse(event.data) : null; if (p?.kind === 'recommendation' && Array.isArray(p.items)) rec = { query: typeof p.query === 'string' ? p.query : '', items: p.items, updatedAt: typeof p.updatedAt === 'string' ? p.updatedAt : new Date().toISOString() }; } catch { /* 忽略格式异常事件 */ }
-    setExtEvents(prev => (rec ? { ...prev, compRec: rec } : { ...prev, compKey: prev.compKey + 1 }));
+    let rec = null; try { const p = event?.data ? JSON.parse(event.data) : null; if (p?.kind === 'recommendation' && Array.isArray(p.items)) rec = { query: typeof p.query === 'string' ? p.query : '', items: p.items, updatedAt: typeof p.updatedAt === 'string' ? p.updatedAt : new Date().toISOString() }; } catch { /* 忽略异常事件 */ }
+    sseTopicHub.emit('component-library', rec ? { kind: 'recommendation', recommendation: rec } : { kind: 'refresh' });
   }, []);
 
   const refresh = useCallback((/** @type {any} */ signal = undefined) => {
@@ -470,7 +476,8 @@ export function useCanvasData() {
   deferredRefresh.current ??= createDeferredRefreshController(() => flushRefreshRef.current());
   const withDeferredRefresh = useCallback((/** @type {any} */ fn) => deferredRefresh.current.run(fn), []);
 
-  async function sendPatch(/** @type {any} */ name, /** @type {any} */ body, /** @type {any} */ etag, /** @type {any} */ options = undefined) {
+  /** @template {DocumentName} K @param {K} name @param {Partial<DocumentSchemaMap[K]> | Record<string, any>} body @param {string | null | undefined} etag @param {PatchDocumentOptions} [options] @returns {Promise<PatchDocumentResult>} */
+  async function sendPatch(name, body, etag, options = undefined) {
     if (!createCapabilityGate(current.current?.runtime).isPatchAllowed(name)) {
       return { ok: false, status: 403, diagnostics: [{ level: 'error', message: '当前模式不允许修改' }] };
     }
@@ -505,7 +512,7 @@ export function useCanvasData() {
     return { ...result, ok: response.ok, status: response.status };
   }
 
-  const getLatestSnapshot = useCallback(() => {
+  const getLatestSnapshot = useCallback(/** @returns {{ data: CanvasDataSnapshot | null, etags: CanvasEtagMap }} */ () => {
     const base = current.current;
     const mergedData = applyLayoutOverrides(base, overridesRef.current);
     const mergedEtags = {
@@ -520,7 +527,7 @@ export function useCanvasData() {
     };
   }, []);
 
-  async function fetchLatestEtag(/** @type {any} */ name) {
+  async function fetchLatestEtag(/** @type {DocumentName | string} */ name) {
     try {
       const response = await fetch(projectUrl('/api/canvas'));
       if (!response.ok) return latestEtags.current?.[name] ?? current.current?.etags?.[name] ?? null;
@@ -535,7 +542,7 @@ export function useCanvasData() {
   }
 
   // 布局乐观写入：串行队列 + 界面立即生效，etag 顶替与外部冲突判断见 layout-save-queue.mjs。
-  function patchLayoutOptimistic(/** @type {any} */ body, /** @type {any} */ etag, /** @type {any} */ baseline) {
+  function patchLayoutOptimistic(/** @type {Partial<LayoutDocument> | Record<string, any>} */ body, /** @type {string | null | undefined} */ etag, /** @type {Record<string, any> | undefined} */ baseline) {
     if (!createCapabilityGate(current.current?.runtime).isPatchAllowed('layout')) {
       return Promise.resolve({ ok: false, status: 403, diagnostics: [{ level: 'error', message: '当前模式不允许修改布局' }] });
     }
@@ -543,11 +550,11 @@ export function useCanvasData() {
       send: (/** @type {any} */ payload, /** @type {any} */ useEtag) => sendPatch('layout', payload, useEtag),
       getLatestEtag: () => current.current?.etags?.layout,
       getLayoutNodes: () => current.current?.layout?.nodes,
-      onOptimistic: (/** @type {any} */ entries, /** @type {any} */ token) => setOverrides((/** @type {any} */ old) => ({
+      onOptimistic: (/** @type {any} */ entries, /** @type {any} */ token) => setOverrides((old) => ({
         ...old,
         ...Object.fromEntries(entries.map((/** @type {any} */ [id, value]) => [id, { token, value }])),
       })),
-      onSettled: (/** @type {any} */ ids, /** @type {any} */ token) => setOverrides((/** @type {any} */ old) => {
+      onSettled: (/** @type {any} */ ids, /** @type {any} */ token) => setOverrides((old) => {
         if (!old) return old;
         const next = { ...old };
         for (const id of ids) if (next[id]?.token === token) delete next[id];
@@ -557,14 +564,11 @@ export function useCanvasData() {
     return layoutQueue.current.enqueue({ nodes: body.nodes, etag, baseline });
   }
 
-  function patchDocument(/** @type {any} */ name, /** @type {any} */ body, /** @type {any} */ etag, /** @type {any} */ options) {
-    if (name === 'layout' && options?.optimistic) return patchLayoutOptimistic(body, etag, options.baseline);
-    return sendPatch(name, body, etag, options);
-  }
-  patchDocument.withDeferredRefresh = withDeferredRefresh;
-  patchDocument.getLatestEtag = (/** @type {any} */ name) => latestEtags.current?.[name] ?? current.current?.etags?.[name] ?? null;
-  patchDocument.fetchLatestEtag = fetchLatestEtag;
-  patchDocument.getLatestSnapshot = getLatestSnapshot;
+  /** @type {PatchDocumentFn} */
+  const patchDocument = Object.assign(
+    (/** @type {DocumentName} */ name, /** @type {any} */ body, /** @type {string | null | undefined} */ etag = undefined, /** @type {PatchDocumentOptions | undefined} */ options = undefined) => (name === 'layout' && options?.optimistic ? patchLayoutOptimistic(body, etag, options.baseline) : sendPatch(name, body, etag, options)),
+    { withDeferredRefresh, getLatestEtag: (/** @type {DocumentName | string} */ name) => latestEtags.current?.[name] ?? current.current?.etags?.[name] ?? null, fetchLatestEtag, getLatestSnapshot },
+  );
 
   const data = useMemo(() => applyLayoutOverrides(state.data, overrides), [state.data, overrides]);
 
@@ -602,7 +606,7 @@ export function useCanvasData() {
   return {
     ...state, data, connected, authRequired, authError, authPending, submitAuthToken,
     agents, connectedAgents, previews, oversizedServices,
-    changesEventKey, requirementBoardEventKey, componentLibraryEventKey, componentLibraryRecommendation, patchDocument, withDeferredRefresh, refresh, getLatestSnapshot,
+    changesEventKey, patchDocument, withDeferredRefresh, refresh, getLatestSnapshot,
   };
 }
 

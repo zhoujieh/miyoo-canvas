@@ -5,7 +5,7 @@ import { Position, ReactFlow, useReactFlowStoreApi, useViewportStore } from '@xy
 import '@xyflow/react/dist/style.css';
 import { createLayerRecovery } from '../board/route-recovery.mjs';
 import { PageRecovery, useAppStackState, useBridgeDocument } from '../board/board-bridge';
-import { IconButton } from '../ui/controls';
+import { IconButton } from '../ui/workspace-controls';
 import { Glyph } from '../ui/icons';
 import { DeviceFrame } from '../board/device-frame';
 import { previewBadge, scenarioBadges } from '../board/board-status.mjs';
@@ -125,12 +125,12 @@ const toIdSet = (/** @type {any} */ value) => (
 /** @type {any[]} */
 const noChangeItems = [];
 
-const BoardNode = memo(function BoardNode(/** @type {any} */ { id, data: board, offscreen, parked = false }) {
+const BoardNode = memo(function BoardNode(/** @type {any} */ { id, data: board, offscreen = false, parked = false }) {
   const flowLinks = useContext(FlowLinksContext);
   const { active = true, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, onPickSurfaceNode = null, selectedNodeId = null, mode, inspecting, hostPick = false, isPublicReview = false, onRetryBoard = null, onResumeInterruptedBoard = null, sources, live, bridges, previews, identities, mocks, canMoveBoards, onHoverBoard, boardGlowEnabled = true } = useContext(BoardStableContext);
   const { selectedSet, inspectedSet, agents, changeBatches, activeGlowBoardIds = null, boardLeads, linkEmphasis, arrivalGlow } = useContext(SelectionStateContext);
   const work = parked ? null : boardWork(board, agents, changeBatches);
-  const showBoardGlow = boardGlowEnabled && !parked && /** @type {any} */ (shouldShowBoardGlow)({ board, work, activeGlowBoardIds });
+  const showBoardGlow = Boolean(active) && !offscreen && boardGlowEnabled && !parked && /** @type {any} */ (shouldShowBoardGlow)({ board, work, activeGlowBoardIds });
   const boardArrival = boardGlowEnabled && !parked && arrivalGlow?.targetBoardId === id ? arrivalGlow : null;
   const preview = previewBadge(board, previews);
   const scenarios = scenarioBadges(board, { identities, mocks });
@@ -207,7 +207,7 @@ const BoardNode = memo(function BoardNode(/** @type {any} */ { id, data: board, 
       <div data-board-surface="" className="board-surface" data-selected={pressed}
         style={{ width: board.w, height: board.h, '--board-radius': board.device.radius + 'px' }}>
         {React.createElement(/** @type {any} */ (DeviceFrame), {
-          board, source, display: effectiveDisplay, selected: pressed, visible: !offscreen,
+          board, source, display: effectiveDisplay, selected: pressed, visible: active && !offscreen,
           interactive: boardInteractive, mode, bridges, isPublicReview, onRetryBoard, onResumeInterruptedBoard,
           selectedNodeId: singlePressed ? (selectedNodeId ?? null) : null,
           onSelectSurfaceNode: offlineUiTreeActive ? handleSelectSurfaceNode : null,

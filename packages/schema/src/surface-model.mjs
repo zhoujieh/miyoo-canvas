@@ -6,6 +6,13 @@
 import { UNGROUPED_ID } from './layout/constants.mjs';
 import { createSceneModel } from './layout/scene-model.mjs';
 import { isSectionGroup } from './layout/section.mjs';
+export {
+  RUNNER_VIRTUAL_BOARD_ID,
+  isRunnerVirtualBoardId,
+  listProjectNativeApps,
+  resolveProjectNativeApp,
+  runnerVirtualBoardId,
+} from './native-apps.mjs';
 
 export const SURFACE_KINDS = Object.freeze(['web', 'miniapp', 'native-app', 'image', 'placeholder']);
 export const SOURCE_KINDS = Object.freeze(['url', 'miniapp', 'native-app', 'image', 'placeholder']);

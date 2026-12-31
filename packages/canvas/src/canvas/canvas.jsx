@@ -1,5 +1,5 @@
 // @ts-check
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
 import { BoardContext } from '../board/board-context';
 import { CanvasAnnotations } from '../review/canvas-review';
@@ -10,24 +10,29 @@ import { broadcastBridgeCommand, useCanvasViewportInput } from './use-canvas-vie
 import { useCanvasBridgeSubscriptions, useCanvasCameraController, useCanvasCommentPointer, useCanvasLiveRuntime, useCanvasNativeLive, useCanvasViewportObserver } from './use-canvas-runtime';
 import { FlowScene } from '../flow/flow-adapter';
 import { useFlowLinks } from '../flow/use-flow-links';
-import { dispatchCanvasDeleteKeydown } from '../review/review-tools';
+import { dispatchCanvasDeleteKeydown } from '../review/review-shortcuts.mjs';
 import { isClientPointInCommentSafeZone } from '../review/review-geometry.mjs';
 import { useCanvasZoomTool } from './use-canvas-zoom-tool';
 import { elementsInMarquee, mergePaintedScene, resolveEffectiveSelection, resolveTextToolbar } from './free-elements-model.mjs';
 import { useFreeElements } from './use-free-elements';
 import { useBoardResize } from './use-board-resize';
 import { useSections } from './use-sections';
-import { FreeTextToolbar } from './free-text-toolbar';
-import { AgentCursorsLayer, useAgentElementBoxes } from '../agents/agent-cursors';
 import { agentInScene, deriveAgentCursors, noAgents } from '../agents/agent-presence';
+
+const FreeTextToolbar = /** @type {import('react').ComponentType<any>} */ (
+  lazy(() => import('./free-text-toolbar').then(m => ({ default: m.FreeTextToolbar })))
+);
+const AgentCursorsLayer = /** @type {import('react').ComponentType<any>} */ (
+  lazy(() => import('../agents/agent-cursors').then(m => ({ default: m.AgentCursorsLayer })))
+);
 import { titleGeometry } from './camera-session.mjs';
 import { canvasAnchorStore } from './canvas-anchor-store.mjs';
 import { canvasCameraStore } from './canvas-camera-store.mjs';
 import { applySelectAll } from './top-level-selection.mjs';
 import { forwardBoardAnnotation, marqueeRect, normalizeSelection, resolveMarqueeHits, sameSelection, screenRectToWorld } from './board-selection.mjs';
-import { createCanvasGestureController } from './gesture-controller.mjs';
-import { EmptyState as _EmptyState } from '../ui';
-import { Button as _Button } from '../ui/controls';
+import { createCanvasGestureController, createCommentPointerStore } from './gesture-controller.mjs';
+import { EmptyState as _EmptyState } from '../ui/workspace-ui';
+import { Button as _Button } from '../ui/workspace-controls';
 import { formatNativePresentationLabel, formatNativeTargetDisplayName } from '../board/native-live-model.mjs';
 
 const EmptyState = /** @type {any} */ (_EmptyState);
@@ -38,20 +43,19 @@ export { dispatchCanvasDeleteKeydown, forwardBoardAnnotation };
 
 const zoomStep = 1.25;
 
-export function Canvas(/** @type {any} */ { data, model, onChooseScene: _onChooseScene, scene, selected, inspectedBoardId, onSelect, onInspectBoard, onUnbridgedEditAttempt, onDeleteSelected, active, overlays, onToggleOverlays, scope, cameraSession, initialView, cameraOrigin, title,
+export const Canvas = React.memo(function Canvas(/** @type {any} */ { data, model, onChooseScene: _onChooseScene, scene, selected, inspectedBoardId, onSelect, onInspectBoard, onUnbridgedEditAttempt, onDeleteSelected, active, overlays, onToggleOverlays, scope, cameraSession, initialView, cameraOrigin, title,
   mode, onMode, review, bridges, runtime, previews = [], mobile, inspecting, boardFocus, isPublicReview = false,
   statusControls: _statusControls, history, propertyHistory = history, styleHistory, historyEngine = null, historyNotice = '', onHelp: _onHelp, agents = noAgents, connectedAgents = noAgents, derivedAgents = null, activeGlowBoardIds = null,
   selectedNodeId = null, onPickSurfaceNode = null,
   changeItems = noAgents, changeBatches = noAgents, hasWakeableAgent = true, canCreateSession = false, directTargetAgent = null, directNeedsAgentPick = false, directLaunchContext = null, directAgents = noAgents, onSelectDirectTargetAgent = null, boardMoves, restoreCanvas, canMoveBoards,
   canWriteAnnotation = true, canCollaborateAgent = true, canManageScenarios = true,
-  cameraControlRef, cameraStore = canvasCameraStore, anchorStore = canvasAnchorStore, worldPinLayer = null, parkedDraftHandlers = null, changeItemsByAnnotationId, suppressedBoardIds = null, suppressEmptyState = false, onMarkVerified, onCompleteComment, onMarkHandled, onRefreshScene = null, refreshingScene = false, onRefreshAll = null, onOpenExternal = null, onExpandElement = null, onExpandBranches = null, expandingElement = false, onResumeInterruptedBoard = null, onFreeCanvasChat = null, agentTrigger = null, changeSheetTrigger = null }) {
-  const selectedList = useMemo(() => normalizeSelection(
-    Array.isArray(selected) ? selected : selected ? [selected] : [],
-  ), [selected]);
+  cameraControlRef, cameraStore = canvasCameraStore, anchorStore = canvasAnchorStore, worldPinLayer = null, parkedDraftHandlers = null, changeItemsByAnnotationId, suppressedBoardIds = null, suppressEmptyState = false, onMarkVerified, onCompleteComment, onMarkHandled, onRefreshScene = null, refreshingScene = false, onRefreshAll = null, onOpenExternal = null, onExpandElement = null, onExpandBranches = null, expandingElement = false, onResumeInterruptedBoard = null, onFreeCanvasChat = null, agentTrigger = null, changeSheetTrigger = null, onOpenCanvasSettings = null }) {
+  const selectedList = useMemo(() => normalizeSelection(Array.isArray(selected) ? selected : selected ? [selected] : []), [selected]);
   const selectedSet = useMemo(() => new Set(selectedList), [selectedList]);
   const primarySelected = selectedList.length === 1 ? selectedList[0] : null;
   const [marquee, setMarquee] = useState(/** @type {any} */ (null));
-  const [pointer, setPointer] = useState(/** @type {any} */ (null));
+  const pointerStore = useMemo(() => createCommentPointerStore(), []);
+  const setPointer = pointerStore.setPointer;
   const [spacePanning, setSpacePanning] = useState(false);
   const [hostPick, setHostPickState] = useState(false);
   const [preview, setPreview] = useState(/** @type {any} */ (null));
@@ -96,7 +100,6 @@ export function Canvas(/** @type {any} */ { data, model, onChooseScene: _onChoos
     if (activeGlowBoardIds instanceof Set) return [...activeGlowBoardIds];
     return null;
   }, [canCollaborateAgent, activeGlowBoardIds]);
-  const elementBoxes = useAgentElementBoxes({ agents: overlays ? sceneAgents : noAgents, scene, bridges, planeRef: area });
 
   const {
     adapter, camera, behavior, clusterZoom, zoomTier, enteringScene,
@@ -122,7 +125,7 @@ export function Canvas(/** @type {any} */ { data, model, onChooseScene: _onChoos
     if (!result.changed) return;
     setSpacePanning(result.active);
     broadcastBridgeCommand(bridges, BRIDGE_COMMANDS.CANVAS_SPACE, { active: result.active }, result.active ? sourceFrame : null);
-  }, [bridges, gestureCtrl]);
+  }, [bridges, gestureCtrl, setPointer]);
 
   const setHostPick = useCallback((/** @type {any} */ next) => {
     const result = gestureCtrl.setHostPick(next);
@@ -141,12 +144,9 @@ export function Canvas(/** @type {any} */ { data, model, onChooseScene: _onChoos
   }, [active, mode, bridges, gestureCtrl]);
 
   useLayoutEffect(() => {
-    if (!active) {
-      stopCamera();
-      cameraStore.setMoving(false);
-      setSpacePan(false);
-    }
-  }, [active, stopCamera, cameraStore, setSpacePan]);
+    pointerStore.syncContext({ area: area.current, active, mode });
+    if (!active) { stopCamera(); cameraStore.setMoving(false); setSpacePan(false); }
+  }, [active, mode, pointerStore, stopCamera, cameraStore, setSpacePan]);
 
   const { sources, live, parkedBoards, boardOrder, updateLive } = useCanvasLiveRuntime({
     active, scene, model, runtime, previews, primarySelected, drafts: styleHistory?.drafts,
@@ -182,7 +182,7 @@ export function Canvas(/** @type {any} */ { data, model, onChooseScene: _onChoos
     }
     if (!switched && !latestRef.current.enteringScene) return;
     latestRef.current.applySceneCamera?.();
-  }, [scene.id, bridges, gestureCtrl, stopCamera]);
+  }, [scene.id, bridges, gestureCtrl, setPointer, stopCamera]);
 
   useCanvasViewportObserver({ active, mobile, area, behavior, fitView, updateLive });
 
@@ -245,7 +245,7 @@ export function Canvas(/** @type {any} */ { data, model, onChooseScene: _onChoos
     if (latestRef.current.previousMarker && !markerDraft && latestRef.current.previousMarker !== review.active) stopCamera();
     latestRef.current.previousMarker = markerDraft;
     setPointer(null);
-  }, [markerDraft, review.active, stopCamera]);
+  }, [markerDraft, review.active, setPointer, stopCamera]);
 
   latestRef.current.onSelectAll = (/** @type {any} */ nextIds) => applySelectAll({
     nextIds,
@@ -401,7 +401,6 @@ export function Canvas(/** @type {any} */ { data, model, onChooseScene: _onChoos
   return <>
     <section ref={area} className="canvas-plane" tabIndex={-1} aria-label={title + ' · 场景画布'} data-mode={mode}
       data-zoom-out={mode === 'zoom' && zoomTool.zoomOutMod ? '' : undefined}
-      data-marker-cursor={Boolean(active && mode === 'comment' && pointer && !pointer.frame) || undefined}
       data-density={zoomTier.density} data-board-titles-hidden={zoomTier.hideTitles || undefined}
       data-marquee={Boolean(marquee) || undefined}
       data-board-move-enabled={canMoveBoards || undefined} data-board-moving={preview?.moving || elementPreview?.hasBoards || sections.hasMovingBoards || undefined}
@@ -462,10 +461,11 @@ export function Canvas(/** @type {any} */ { data, model, onChooseScene: _onChoos
         style={{ left: zoomTool.zoomBox.left, top: zoomTool.zoomBox.top, width: zoomTool.zoomBox.width, height: zoomTool.zoomBox.height }} aria-hidden="true" />}
       {sections.drawPreview && <div className="canvas-section-draw-preview" data-testid="section-draw-preview"
         style={{ left: sections.drawPreview.box.left, top: sections.drawPreview.box.top, width: sections.drawPreview.box.width, height: sections.drawPreview.box.height }} aria-hidden="true" />}
-      {canMoveBoards && toolbarTextIds.length > 0 && <FreeTextToolbar area={area} id={toolbarTextIds[0]} fontSize={toolbarFontSize}
-        hasFixedWidth={toolbarHasFixedWidth} onChange={(/** @type {any} */ value) => { void free.setFontSize(toolbarTextIds, value); }}
-        onResetAutoWidth={() => { void free.resetTextAutoWidth(toolbarTextIds); }} />}
-      {canCollaborateAgent && overlays && <AgentCursorsLayer agents={sceneAgents} scene={paintedScene} elementBoxes={elementBoxes} />}
+      {canMoveBoards && toolbarTextIds.length > 0 && <Suspense fallback={null}><FreeTextToolbar area={area} id={toolbarTextIds[0]} fontSize={toolbarFontSize}
+        hasFixedWidth={toolbarHasFixedWidth} cameraStore={cameraStore} anchorStore={anchorStore}
+        onChange={(/** @type {any} */ value) => { void free.setFontSize(toolbarTextIds, value); }}
+        onResetAutoWidth={() => { void free.resetTextAutoWidth(toolbarTextIds); }} /></Suspense>}
+      {active && canCollaborateAgent && overlays && sceneAgents.length > 0 && <Suspense fallback={null}><AgentCursorsLayer agents={sceneAgents} scene={paintedScene} bridges={bridges} planeRef={area} cameraStore={cameraStore} anchorStore={anchorStore} /></Suspense>}
       {worldPinLayer}
       {pendingNativePrompt ? (
         <div className="native-bridge-prompt" role="status" data-testid="open-native-prompt">
@@ -486,13 +486,13 @@ export function Canvas(/** @type {any} */ { data, model, onChooseScene: _onChoos
       <CanvasToolbar onZoomCommand={runZoomCommand} onCreateGroup={canMoveBoards && model ? () => onMode(mode === 'section' ? 'preview' : 'section') : null} onAutoArrange={canMoveBoards && model && (scene.boards.length || scene.captions.some((/** @type {any} */ c) => c.kind === 'section')) ? () => { void sections.autoArrange(); } : null} autoArrangeLabel={selectedBoardIds.size >= 2 ? '自动整理所选画板' : (selectedBoardIds.size === 0 && selectedList.filter((/** @type {any} */ id) => sections.hasSection(id)).length >= 2 ? '自动整理所选分组' : (selectedList.length === 1 && sections.hasSection(selectedList[0]) ? '自动整理分组' : '自动整理'))} hasBoardSelection={selectedBoardIds.size > 0} canEditCanvas={Boolean(canMoveBoards)} canWriteAnnotation={canWriteAnnotation}
         onFocus={scene.boards.length ? () => follow(scene.boards.find((/** @type {any} */ board) => selectedSet.has(board.id))?.id ?? scene.boards[0].id) : undefined}
         mode={mode} onMode={onMode} spacePanning={spacePanning} mobile={mobile}
-        overlays={overlays} onToggleOverlays={onToggleOverlays} agentTrigger={agentTrigger} changeSheetTrigger={changeSheetTrigger} />
+        overlays={overlays} onToggleOverlays={onToggleOverlays} agentTrigger={agentTrigger} changeSheetTrigger={changeSheetTrigger} onOpenCanvasSettings={onOpenCanvasSettings} />
     </section>
     <CanvasAnnotations scene={paintedScene} review={review} bridges={bridges} area={area}
       visible={Boolean(active && (Boolean(review.voice?.isActive) || Boolean(review.active) || Boolean(review.remove) || Boolean(review.draft && review.draft.targetKind !== 'free-canvas') || Boolean(overlays && Array.isArray(review.parked) && review.parked.some((/** @type {any} */ entry) => entry?.targetKind !== 'free-canvas')) || mode === 'comment' || (!(canCollaborateAgent && !isPublicReview) && mode !== 'edit' && overlays)))}
-      overlays={overlays} hidePassivePins={Boolean(canCollaborateAgent && !isPublicReview)} hideDraftComposer={Boolean(canCollaborateAgent && !isPublicReview)} suppressedBoardIds={suppressedBoardIds} mode={mode} pointer={pointer} hasWakeableAgent={hasWakeableAgent} canCreateSession={canCreateSession} directTargetAgent={directTargetAgent} directNeedsAgentPick={directNeedsAgentPick} directLaunchContext={directLaunchContext} directAgents={directAgents} onSelectDirectTargetAgent={onSelectDirectTargetAgent}
+      overlays={overlays} hidePassivePins={Boolean(canCollaborateAgent && !isPublicReview)} hideDraftComposer={Boolean(canCollaborateAgent && !isPublicReview)} suppressedBoardIds={suppressedBoardIds} mode={mode} pointerStore={pointerStore} hasWakeableAgent={hasWakeableAgent} canCreateSession={canCreateSession} directTargetAgent={directTargetAgent} directNeedsAgentPick={directNeedsAgentPick} directLaunchContext={directLaunchContext} directAgents={directAgents} onSelectDirectTargetAgent={onSelectDirectTargetAgent}
       agents={sceneAgents} changeItemsByAnnotationId={changeItemsByAnnotationId}
       onMarkVerified={onMarkVerified} onCompleteComment={onCompleteComment} onMarkHandled={onMarkHandled}
       onPositionMarker={positionMarker} onZoomCluster={expandCluster} parkedDraftHandlers={parkedDraftHandlers} />
   </>;
-}
+});

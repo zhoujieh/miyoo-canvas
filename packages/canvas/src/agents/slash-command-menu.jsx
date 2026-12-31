@@ -13,25 +13,21 @@ import React, {
 import { Glyph } from '../ui/icons';
 import { OverlayPortal } from '../ui';
 import { canvasTheme } from '../ui/controls';
-import { animateMotionValue, motion, MOTION_DURATION, MOTION_EASE, MOTION_PRESETS, useMotionValue, useReducedMotion } from '../ui/motion';
+import { getOverlayTransition, motion, OVERLAY_MOTION_PRESETS, useReducedMotion } from '../ui/motion';
+import { useSlidingHighlightPill } from '../ui/use-sliding-highlight.mjs';
 import {
-  applySlashSelection,
   clampActiveIndex,
-  filterSlashItems,
   handleSlashKeyDown,
-  parseSlashTrigger,
-  prepareSlashCandidates,
-  shouldHideEmptySlashMenu,
   SLASH_ITEM_KINDS,
 } from './slash-command-model.mjs';
-import { scrollListActiveItemIntoView, shouldJumpHighlightPill } from './agent-launch-model.mjs';
+import { useSlashCommandTrigger } from './use-slash-command-trigger.mjs';
+import { scrollListActiveItemIntoView } from './agent-launch-model.mjs';
 import '../ui/slash-command-menu.css';
 
 const EMPTY = /** @type {readonly any[]} */ (Object.freeze([]));
-const SLASH_HIGHLIGHT_SPRING = Object.freeze({ type: 'spring', stiffness: 580, damping: 42, mass: 0.45 });
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
-export { handleSlashKeyDown };
+export { handleSlashKeyDown, useSlashCommandTrigger };
 
 /**
  * 键盘方向键切换激活项时仅滚动命令列表自身，确保选中行（及首行分组头）始终完全落入可视区。
@@ -125,143 +121,6 @@ const SlashCommandItemRow = memo(function SlashCommandItemRow(/** @type {any} */
 });
 
 /**
- * 共享 `/` 斜杠触发状态与列表检索 Hook（`CompanionCapsule` 与 `CompanionSessionCard` 复用）：
- * - 无 `/` 字符时跳过光标状态同步与触发解析，常规打字零额外重绘；
- * - 键盘上下移动完全收口在 `SlashCommandMenu` 内部，父级胶囊与完整会话卡零重渲染。
- */
-export function useSlashCommandTrigger(/** @type {any} */ {
-  text = '',
-  skills = EMPTY,
-  mcps = EMPTY,
-  slashCandidates = null,
-  inputRef = null,
-  onChangeText = null,
-  onSelectSlashItem = null,
-  onOpenChange = null,
-  enabled = true,
-} = {}) {
-  const [caret, setCaret] = useState(() => (typeof text === 'string' ? text.length : 0));
-  const [dismissedSig, setDismissedSig] = useState('');
-  const menuRef = useRef(/** @type {any} */ (null));
-  const hasSlashChar = Boolean(enabled && typeof text === 'string' && text.includes('/'));
-
-  if (!hasSlashChar && dismissedSig !== '') {
-    setDismissedSig('');
-  }
-
-  const slashTrigger = useMemo(
-    () => (hasSlashChar ? parseSlashTrigger(text, caret) : null),
-    [hasSlashChar, text, caret],
-  );
-  const slashSig = slashTrigger ? `${slashTrigger.start}:${slashTrigger.query}` : '';
-  const slashCandidateOpen = Boolean(slashTrigger && slashSig !== dismissedSig);
-
-  const preparedCandidates = useMemo(
-    () => (slashCandidates || (hasSlashChar ? prepareSlashCandidates({ skills, mcps }) : null)),
-    [slashCandidates, hasSlashChar, skills, mcps],
-  );
-  const slashQuery = slashTrigger?.query ?? null;
-  const slashItems = useMemo(
-    () => (slashCandidateOpen && slashQuery !== null ? filterSlashItems({ skills, mcps, candidates: preparedCandidates, query: slashQuery }) : EMPTY),
-    [slashCandidateOpen, skills, mcps, preparedCandidates, slashQuery],
-  );
-  const slashOpen = slashCandidateOpen && !shouldHideEmptySlashMenu(text, slashTrigger, slashItems.length);
-
-  const onOpenChangeRef = useRef(onOpenChange);
-  onOpenChangeRef.current = onOpenChange;
-  const prevOpenRef = useRef(false);
-
-  useIsomorphicLayoutEffect(() => {
-    if (prevOpenRef.current !== slashOpen) {
-      prevOpenRef.current = slashOpen;
-      onOpenChangeRef.current?.(slashOpen);
-    }
-  }, [slashOpen]);
-
-  useIsomorphicLayoutEffect(() => () => {
-    if (prevOpenRef.current) {
-      prevOpenRef.current = false;
-      onOpenChangeRef.current?.(false);
-    }
-  }, []);
-
-  const handleInputChange = useCallback((/** @type {any} */ nextValue, /** @type {any} */ nextCaret) => {
-    if (typeof nextValue === 'string' && nextValue.includes('/')) {
-      const resolvedCaret = Number.isFinite(nextCaret) ? nextCaret : nextValue.length;
-      setCaret(prev => (prev === resolvedCaret ? prev : resolvedCaret));
-    }
-    setDismissedSig(prev => (prev === '' ? prev : ''));
-  }, []);
-
-  const handleInputSelect = useCallback((/** @type {any} */ event) => {
-    if (!hasSlashChar) return;
-    const nextCaret = event?.currentTarget?.selectionStart;
-    if (Number.isFinite(nextCaret)) {
-      setCaret(prev => (prev === nextCaret ? prev : nextCaret));
-    }
-  }, [hasSlashChar]);
-
-  const closeSlashMenu = useCallback(() => {
-    if (slashSig) setDismissedSig(slashSig);
-  }, [slashSig]);
-
-  const handleChooseSlashItem = useCallback((/** @type {any} */ item) => {
-    if (!item) return;
-    onSelectSlashItem?.(item);
-    if (!slashTrigger) return;
-    const { nextText, nextCaret } = applySlashSelection(text, slashTrigger, item);
-    onChangeText?.(nextText);
-    setCaret(nextCaret);
-    setDismissedSig('');
-    if (typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(() => {
-        const el = inputRef?.current;
-        if (el) {
-          el.focus?.({ preventScroll: true });
-          el.setSelectionRange?.(nextCaret, nextCaret);
-        }
-      });
-    }
-  }, [onSelectSlashItem, slashTrigger, text, onChangeText, inputRef]);
-
-  const handleKeyDown = useCallback((/** @type {any} */ event) => {
-    if (!slashOpen) return false;
-    const handled = menuRef.current
-      ? menuRef.current.handleKeyDown(event)
-      : handleSlashKeyDown(event, {
-          items: slashItems,
-          activeIndex: 0,
-          onSelect: handleChooseSlashItem,
-          onClose: closeSlashMenu,
-        });
-    if (handled) {
-      event.stopPropagation?.();
-      return true;
-    }
-    return false;
-  }, [slashOpen, slashItems, handleChooseSlashItem, closeSlashMenu]);
-
-  return {
-    menuRef,
-    slashOpen,
-    slashSig,
-    slashItems,
-    query: slashTrigger?.query ?? '',
-    handleInputChange,
-    handleInputSelect,
-    handleKeyDown,
-    handleChooseSlashItem,
-    closeSlashMenu,
-  };
-}
-
-/**
- * `/` 斜杠命令浮层菜单，支持按 Skill / MCP 分组展示、选中态高亮与自托管高频键盘导航：
- * - 当未显式传入受控 `activeIndex` 时，内部自治维护 `activeIndex` 并通过 `ref` 暴露 `handleKeyDown`，
- *   连续长按 `ArrowUp` / `ArrowDown` 或鼠标悬停仅重绘受影响的两个菜单项，绝不触发父级胶囊/会话卡重渲染；
- * - 当传入 `anchorRef` 且运行于浏览器环境时，通过 `createPortal(..., document.body)` 脱离父层毛玻璃嵌套。
- */
-/**
  * 统一绑定 `/` 斜杠命令菜单的关闭监听（对齐 `AgentPickerPopover`）：
  * - 菜单外部 `pointerdown` / `contextmenu`（含点击回到输入框本体）立即关闭，且绝不 `preventDefault` 吞掉聚焦；
  * - `focusin` 移出菜单与输入框、`window blur`（点击画板 iframe）、非菜单区 `wheel` 缩放/平移、`Escape` 均立即关闭。
@@ -346,10 +205,6 @@ export const SlashCommandMenu = forwardRef(function SlashCommandMenu(/** @type {
   }
 
   const usePortal = Boolean(portal && anchorRef && typeof document !== 'undefined' && document.body);
-  const highlightY = useMotionValue(0);
-  const highlightH = useMotionValue(0);
-  const highlightOpacity = useMotionValue(0);
-  const highlightTrackRef = useRef({ index: null, top: null, scrollTop: 0 });
   const readAnchorPosition = useCallback(() => {
     if (!usePortal) return null;
     const el = anchorRef?.current;
@@ -457,39 +312,17 @@ export const SlashCommandMenu = forwardRef(function SlashCommandMenu(/** @type {
     liveRef.current.onSelect?.(item);
   }, []);
 
-  useIsomorphicLayoutEffect(() => {
-    const listEl = listRef.current;
-    const { prevScrollTop, nextScrollTop } = scrollListActiveItemIntoView(listEl, safeActiveIndex, { selector: '[data-active="true"]', pad: 4 });
-    const activeEl = listEl?.querySelector?.('[data-active="true"]');
-    if (!listEl || !activeEl || activeEl.offsetParent !== listEl || !(activeEl.offsetHeight > 0)) {
-      highlightOpacity.jump(0);
-      highlightTrackRef.current = { index: null, top: null, scrollTop: nextScrollTop };
-      return undefined;
-    }
-    listEl.dataset.hasPill = 'true';
-    const onSelectedRow = activeEl.getAttribute?.('data-selected') === 'true' || activeEl.dataset?.selected === 'true';
-    const nextTop = activeEl.offsetTop;
-    const nextHeight = activeEl.offsetHeight;
-    const prev = highlightTrackRef.current;
-    const shouldJump = shouldJumpHighlightPill({
-      prevIndex: prev.index,
-      nextIndex: safeActiveIndex,
-      prevTop: prev.top,
-      nextTop,
-      prevScrollTop,
-      nextScrollTop,
-      reduced,
-    });
-    highlightTrackRef.current = { index: /** @type {any} */ (safeActiveIndex), top: nextTop, scrollTop: nextScrollTop };
-    highlightH.jump(nextHeight);
-    highlightOpacity.jump(onSelectedRow ? 0 : 1);
-    if (shouldJump) {
-      highlightY.jump(nextTop);
-      return undefined;
-    }
-    const anim = animateMotionValue(highlightY, nextTop, SLASH_HIGHLIGHT_SPRING);
-    return () => anim?.stop?.();
-  }, [safeActiveIndex, items, reduced, highlightY, highlightH, highlightOpacity]);
+  const slashPill = useSlidingHighlightPill({
+    listRef,
+    activeIndex: safeActiveIndex,
+    itemCount: items.length,
+    selector: '[data-active="true"]',
+    pad: 4,
+    reduced,
+    resetKey: effectiveResetKey,
+    visible: items.length > 0,
+    autoScroll: true,
+  });
 
   const groups = useMemo(() => {
     const sections = /** @type {any[]} */ ([]);
@@ -511,16 +344,19 @@ export const SlashCommandMenu = forwardRef(function SlashCommandMenu(/** @type {
     return sections;
   }, [items]);
 
-  const preset = normalizedPlacement === 'top' ? MOTION_PRESETS.menuAbove : MOTION_PRESETS.menuBelow;
-  // 毛玻璃首帧 opacity: 1 直出，避免 Chromium 在 opacity 过渡期间挂起 backdrop-filter
-  const initialState = reduced ? { opacity: 1, ...preset.to } : { opacity: 1, ...preset.from };
-  const animateState = { opacity: 1, ...preset.to };
-  const exitState = reduced
-    ? { opacity: 0, ...preset.to, transition: { duration: MOTION_DURATION.reduced } }
-    : { opacity: 0, ...preset.from, transition: { duration: 0.08, ease: MOTION_EASE.in } };
-  const transition = reduced
-    ? { duration: MOTION_DURATION.reduced, ease: MOTION_EASE.out }
-    : { duration: MOTION_DURATION.fast, ease: MOTION_EASE.out };
+  const anchoredPreset = OVERLAY_MOTION_PRESETS.anchored;
+  const anchoredOffsetY = normalizedPlacement === 'top' ? anchoredPreset.initial.y : -anchoredPreset.initial.y;
+  const anchoredFrom = { x: anchoredPreset.initial.x, y: anchoredOffsetY, scale: anchoredPreset.initial.scale };
+  const anchoredTo = { x: anchoredPreset.animate.x, y: anchoredPreset.animate.y, scale: anchoredPreset.animate.scale };
+  // 毛玻璃首帧 opacity: 1 直出，入场 180ms ease-out，退场 120ms ease-in
+  const initialState = reduced ? { opacity: 1, ...anchoredTo } : { opacity: 1, ...anchoredFrom };
+  const animateState = { opacity: 1, ...anchoredTo };
+  const exitState = {
+    opacity: 0,
+    ...(reduced ? anchoredTo : anchoredFrom),
+    transition: getOverlayTransition(false, { reduced }),
+  };
+  const transition = getOverlayTransition(true, { reduced });
 
   useEffect(() => {
     if (!onClose) return undefined;
@@ -564,7 +400,7 @@ export const SlashCommandMenu = forwardRef(function SlashCommandMenu(/** @type {
             className="slash-command-active-pill"
             data-testid="slash-command-active-pill"
             aria-hidden="true"
-            style={{ y: highlightY, height: highlightH, opacity: highlightOpacity }}
+            style={{ y: slashPill.y, height: slashPill.height, opacity: slashPill.opacity }}
           />
         )}
         {items.length > 0 ? groups.map(section => (

@@ -2,6 +2,14 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { animate } from 'motion/mini';
 import { animate as animateMotionValue, AnimatePresence, LayoutGroup, motion, useMotionValue, useReducedMotion, useSpring, useTransform } from 'motion/react';
+import {
+  OVERLAY_ENTER_TRANSITION,
+  OVERLAY_EXIT_TRANSITION,
+  OVERLAY_MOTION_PRESETS,
+  SLIDING_HIGHLIGHT_SPRING,
+  useSlidingHighlight,
+} from '@zhoujieh/miyoo-design/motion';
+import { getPanelMotionProps, MOTION_DURATION, MOTION_PRESETS } from './presets.mjs';
 import { BOARD_SWAP_SPRING, createWorldSpringController } from './spring-world.mjs';
 import './motion.css';
 
@@ -11,7 +19,23 @@ export {
   SettingsCategoryStage,
 } from './settings-stack.jsx';
 /** @public */
-export { animateMotionValue, AnimatePresence, BOARD_SWAP_SPRING, createWorldSpringController, LayoutGroup, motion, useMotionValue, useReducedMotion, useSpring, useTransform };
+export {
+  animateMotionValue,
+  AnimatePresence,
+  BOARD_SWAP_SPRING,
+  createWorldSpringController,
+  LayoutGroup,
+  motion,
+  OVERLAY_ENTER_TRANSITION,
+  OVERLAY_EXIT_TRANSITION,
+  OVERLAY_MOTION_PRESETS,
+  SLIDING_HIGHLIGHT_SPRING,
+  useMotionValue,
+  useReducedMotion,
+  useSlidingHighlight,
+  useSpring,
+  useTransform,
+};
 
 export const SHARED_LAYOUT_SPRING = {
   type: 'spring',
@@ -65,64 +89,9 @@ export function SharedLayoutOverlayRoot(/** @type {any} */ { id, className, chil
   );
 }
 
-export const MOTION_DURATION = /** @type {Record<string, any>} */ ({
-  fast: 0.12,
-  base: 0.18,
-  slow: 0.28,
-  exit: 0.12,
-  reduced: 0.06,
-});
-
-export const MOTION_EASE = {
-  out: /** @type {[number, number, number, number]} */ ([0.2, 0.8, 0.2, 1]),
-  in: /** @type {[number, number, number, number]} */ ([0.4, 0, 1, 1]),
-  inOut: /** @type {[number, number, number, number]} */ ([0.4, 0, 0.2, 1]),
-};
-
-export const MOTION_PRESETS = {
-  dialog: { from: { y: 20, scale: 0.985 }, to: { y: 0, scale: 1 } },
-  drawerEnd: { from: { x: '100%' }, to: { x: '0%' } },
-  drawerStart: { from: { x: '-110%' }, to: { x: '0%' } },
-  panelLeft: { from: { x: '-110%' }, to: { x: '0%' } },
-  panelRight: { from: { x: 8 }, to: { x: 0 } },
-  panelFloating: { from: { y: 6, scale: 0.98 }, to: { y: 0, scale: 1 } },
-  sheet: { from: { x: 8, scale: 0.98 }, to: { x: 0, scale: 1 } },
-  menuAbove: { from: { y: 6, scale: 0.96 }, to: { y: 0, scale: 1 } },
-  menuAboveStart: { from: { y: 6, scale: 0.96 }, to: { y: 0, scale: 1 } },
-  menuStart: { from: { x: 6, scale: 0.96 }, to: { x: 0, scale: 1 } },
-  menuBelow: { from: { y: -6, scale: 0.96 }, to: { y: 0, scale: 1 } },
-  tooltip: { from: { y: 2, scale: 0.98 }, to: { y: 0, scale: 1 } },
-};
-
-/**
- * 统一浮层/面板入退场过渡：入场首帧 opacity: 1 直出、仅位移/微缩（180ms ease-out），
- * 退场同步淡出（120ms ease-in）；减敏模式关闭位移与微缩，退化为短淡入淡出。
- */
-export function getOverlayTransition(/** @type {any} */ open, /** @type {any} */ { reduced = false, pace = 'base' } = {}) {
-  if (reduced) {
-    return { duration: MOTION_DURATION.reduced, ease: open ? MOTION_EASE.out : MOTION_EASE.in };
-  }
-  if (open) {
-    return {
-      default: { duration: MOTION_DURATION[pace] ?? MOTION_DURATION.base, ease: MOTION_EASE.out },
-      opacity: { duration: 0 },
-    };
-  }
-  return { duration: MOTION_DURATION.exit, ease: MOTION_EASE.in };
-}
-
-/**
- * 生成由 ui/motion 接管的面板 motion.* props（不抢定位 translate 与拖拽改宽）。
- */
-export function getPanelMotionProps(/** @type {any} */ open, /** @type {any} */ { reduced = false, preset = MOTION_PRESETS.panelRight, pace = 'base' } = {}) {
-  const enter = { opacity: 1, ...preset.to };
-  const exit = reduced ? { opacity: 0, ...preset.to } : { opacity: 0, ...preset.from };
-  return {
-    initial: false,
-    animate: open ? enter : exit,
-    transition: getOverlayTransition(open, { reduced, pace }),
-  };
-}
+export { getOverlayTransition, MOTION_DURATION, MOTION_EASE, MOTION_PRESETS } from './presets.mjs';
+/** @public */
+export { getPanelMotionProps } from './presets.mjs';
 
 /**
  * 受 ui/motion 统一托管入退场的桌面面板容器（首帧 opacity: 1，不抢定位 translate 与拖拽改宽）。

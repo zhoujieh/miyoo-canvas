@@ -2,13 +2,13 @@
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { read, SCHEMA_VERSION, validateDocument } from '@miyoo/schema';
+import { read, SCHEMA_VERSION } from '@miyoo/schema';
 import { SERVICE_ID_PATTERN } from '@miyoo/schema/board-subdomain';
 import { ignoreExpectedError, isExpectedErrorCode } from '@miyoo/schema/errors';
 import { CORE_CREDENTIAL_KEY_TOKENS } from '@miyoo/schema/redaction';
+import { expectedOrcaAgentId, isPlainObject } from '@miyoo/schema/runtime-primitives';
 import { localRequest, readRecentProjects, samePath } from '@miyoo/server/control';
 import { deriveBaseSlug, isValidSlug, profileDirFor, projectIdFor, resolveProjectLocation, resolveSafeLocalProfileDir, within } from '@miyoo/server/project-location';
-import { expectedOrcaAgentId, isPlainObject } from '@miyoo/server/runtime-utils';
 import { logMcpStderr } from '../stderr-log.mjs';
 
 export const MAX_STDIN_LINE_BYTES = 1024 * 1024;
@@ -345,32 +345,17 @@ export function checkDiagnostics(issues) {
 }
 
 /**
- * @param {Record<string, any>} data
- * @param {{ boardId: string, x?: number, y?: number, w?: number, h?: number }} patchPos
- */
-export function updatePosition(data, { boardId: id, x, y, w, h }) {
-  data.nodes ??= {};
-  const position = Object.hasOwn(data.nodes, id) ? data.nodes[id] : { x: 0, y: 0 };
-  data.nodes[id] = {
-    ...position,
-    ...(x !== undefined && { x }),
-    ...(y !== undefined && { y }),
-    ...(w !== undefined && { w }),
-    ...(h !== undefined && { h }),
-  };
-  checkDiagnostics(validateDocument('layout', data));
-  return data;
-}
-
-/**
  * Resolve the project slug currently bound on the running server or local profile.
- * @param {{ project: string, origin: URL, profile?: string, miyooHomeDir?: string }} params
+ * @param {{ project: string, origin: URL, profile?: string, miyooHomeDir?: string, requireReachable?: boolean }} params
  * @returns {Promise<string>}
  */
-export async function resolveBoundSlug({ project, origin, profile, miyooHomeDir }) {
+export async function resolveBoundSlug({ project, origin, profile, miyooHomeDir, requireReachable = false }) {
   const location = await /** @type {any} */ (resolveProjectLocation)(project);
   const projectRoot = location.root;
   const projectsRes = await /** @type {any} */ (localRequest)(origin.href, '/api/projects', { timeoutMs: 1500 });
+  if (!projectsRes && requireReachable) {
+    return '';
+  }
   if (projectsRes?.status === 200 && Array.isArray(projectsRes.json?.projects)) {
     for (const item of projectsRes.json.projects) {
       if (item?.slug && item?.projectDir && await samePath(item.projectDir, projectRoot)) {

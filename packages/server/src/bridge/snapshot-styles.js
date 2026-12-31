@@ -33,8 +33,8 @@ function escapeCssString(value) {
 }
 
 /**
- * 读取样式表规则文本并把 url() 相对样式表自身地址解析为绝对地址；cssRules 不可读时返回 null。
- * 不可读的嵌套 `@import` 保留为绝对地址的 `@import`，交给后续直连补全。
+ * 读取样式表规则文本并把 url() 相对样式表自身地址解析为绝对地址；cssRules 不可读时返回 null
+ * 不可读的嵌套 `@import` 保留为绝对地址的 `@import`，交给后续直连补全
  * @param {any} sheet
  * @param {number} [depth]
  * @returns {string | null}
@@ -81,7 +81,7 @@ function collectUsedFontFamilies(quality) {
       }
       if (used.size >= MAX_USED_FAMILIES) break;
     }
-  } catch { /* 不支持 FontFaceSet 时视为无已用字体。 */ }
+  } catch { /* 不支持 FontFaceSet 时视为无已用字体 */ }
   return used;
 }
 
@@ -100,48 +100,21 @@ function isHttpUrl(url) {
 }
 
 /**
- * 在克隆稿中内联全部样式表（保持原顺序，含 adoptedStyleSheets）：
- * - 跨域读不到的样式表先 CORS 直连，失败放占位 `<style data-miyoo-ext-css>`；
- * - 仅保留页面已加载且被使用的 @font-face，字体转 data URL，失败登记字体占位；
- * - 非字体 url() 统一替换为透明像素（元素实际背景已由计算样式内联）。
  * @param {{
- *   origRoot: Element,
- *   root: Element,
- *   assets: any,
- *   budgetMs: number,
- *   nonce: string,
- *   quality: { unresolvedStyles: number, unresolvedFonts: number, droppedImages?: number },
- *   canvasOrigin?: string | null,
- * }} opts
+ *   base: string,
+ *   resolveExternalUrl: (url: string) => string | null,
+ *   fetchCssEntry: (url: string) => Promise<{ text: string, baseHref: string } | null>,
+ *   fetchCss: (url: string) => Promise<string | null>,
+ *   quality: { unresolvedStyles: number },
+ * }} ctx
  */
-export async function inlineSnapshotStyles({ origRoot, root, assets, budgetMs, nonce, quality, canvasOrigin = null }) {
-  const selector = 'link[rel~="stylesheet"],style';
-  const origNodes = Array.from(origRoot.querySelectorAll(selector));
-  const cloneNodes = Array.from(root.querySelectorAll(selector));
-  const count = Math.min(origNodes.length, cloneNodes.length);
-  const base = documentBase();
-  const pageOrigin = currentPageOrigin();
-  /** @param {string} url */
-  const resolveExternalUrl = url => shouldProxyExternalUrl(url, base, pageOrigin, canvasOrigin);
-  /** @type {(url: string) => Promise<{ text: string, baseHref: string } | null>} */
-  const fetchCssEntry = typeof assets.fetchCssEntry === 'function'
-    ? url => assets.fetchCssEntry(url, budgetMs)
-    : async url => {
-        const css = await assets.fetchCss(url, budgetMs);
-        return typeof css === 'string' ? { text: css, baseHref: url } : null;
-      };
-  /** @param {string} url */
-  const fetchCss = async url => {
-    const entry = await fetchCssEntry(url);
-    return typeof entry?.text === 'string' ? absolutizeCssUrls(entry.text, entry.baseHref || url) : null;
-  };
-
+function createStylesheetEntryLoader({ base, resolveExternalUrl, fetchCssEntry, fetchCss, quality }) {
   /**
    * @param {any} orig
    * @param {any} clone
    * @returns {Promise<{ clone: any, remove?: boolean, text?: string, href?: string, external?: boolean, media?: string }>}
    */
-  const loadEntry = async (orig, clone) => {
+  return async function loadEntry(orig, clone) {
     let text = null;
     let href = '';
     let importBase = base;
@@ -176,17 +149,20 @@ export async function inlineSnapshotStyles({ origRoot, root, assets, budgetMs, n
     }
     return { clone, text, media: orig.getAttribute?.('media') || '' };
   };
+}
 
-  const entries = await Promise.all(Array.from({ length: count }, (_, i) => loadEntry(origNodes[i], cloneNodes[i])));
-  try {
-    for (const sheet of document.adoptedStyleSheets ?? []) {
-      if (sheet?.disabled) continue;
-      const text = readSheetText(sheet);
-      if (text) entries.push({ clone: null, text, media: '' });
-    }
-  } catch { /* adoptedStyleSheets 不可读时忽略。 */ }
-
-  const used = collectUsedFontFamilies(quality);
+/**
+ * @param {{
+ *   entries: Array<{ text?: string }>,
+ *   used: Set<string>,
+ *   assets: any,
+ *   budgetMs: number,
+ *   nonce: string,
+ *   resolveExternalUrl: (url: string) => string | null,
+ *   quality: { unresolvedFonts: number },
+ * }} ctx
+ */
+async function resolveUsedSnapshotFonts({ entries, used, assets, budgetMs, nonce, resolveExternalUrl, quality }) {
   /** @type {Map<string, { value: string } | null>} */
   const fontResults = new Map();
   /** @type {Array<Promise<{ url: string, sameOrigin: boolean, result: any }>>} */
@@ -203,7 +179,11 @@ export async function inlineSnapshotStyles({ origRoot, root, assets, budgetMs, n
       }
       fontResults.set(source.url, null);
       const sameOrigin = isSameOrigin(source.url);
-      fontJobs.push(assets.fetchFont(source.url, { sameOrigin, budgetMs }).then((/** @type {any} */ result) => ({ url: source.url, sameOrigin, result })));
+      fontJobs.push(assets.fetchFont(source.url, { sameOrigin, budgetMs }).then((/** @type {any} */ result) => ({
+        url: source.url,
+        sameOrigin,
+        result,
+      })));
     }
   }
   /** @type {Array<{ token: string, url: string }>} */
@@ -220,6 +200,57 @@ export async function inlineSnapshotStyles({ origRoot, root, assets, budgetMs, n
       quality.unresolvedFonts += 1;
     }
   }
+  return { fontResults, externalFonts };
+}
+
+/**
+ * 在克隆稿中内联全部样式表（保持原顺序，含 adoptedStyleSheets）
+ * @param {{
+ *   origRoot: Element,
+ *   root: Element,
+ *   assets: any,
+ *   budgetMs: number,
+ *   nonce: string,
+ *   quality: { unresolvedStyles: number, unresolvedFonts: number, droppedImages?: number },
+ *   canvasOrigin?: string | null,
+ * }} opts
+ */
+export async function inlineSnapshotStyles({ origRoot, root, assets, budgetMs, nonce, quality, canvasOrigin = null }) {
+  const selector = 'link[rel~="stylesheet"],style';
+  const origNodes = Array.from(origRoot.querySelectorAll(selector));
+  const cloneNodes = Array.from(root.querySelectorAll(selector));
+  const count = Math.min(origNodes.length, cloneNodes.length);
+  const base = documentBase();
+  const pageOrigin = currentPageOrigin();
+  /** @param {string} url */
+  const resolveExternalUrl = url => shouldProxyExternalUrl(url, base, pageOrigin, canvasOrigin);
+  /** @type {(url: string) => Promise<{ text: string, baseHref: string } | null>} */
+  const fetchCssEntry = typeof assets.fetchCssEntry === 'function'
+    ? url => assets.fetchCssEntry(url, budgetMs)
+    : async url => {
+        const css = await assets.fetchCss(url, budgetMs);
+        return typeof css === 'string' ? { text: css, baseHref: url } : null;
+      };
+  /** @param {string} url */
+  const fetchCss = async url => {
+    const entry = await fetchCssEntry(url);
+    return typeof entry?.text === 'string' ? absolutizeCssUrls(entry.text, entry.baseHref || url) : null;
+  };
+
+  const loadEntry = createStylesheetEntryLoader({ base, resolveExternalUrl, fetchCssEntry, fetchCss, quality });
+  const entries = await Promise.all(Array.from({ length: count }, (_, i) => loadEntry(origNodes[i], cloneNodes[i])));
+  try {
+    for (const sheet of document.adoptedStyleSheets ?? []) {
+      if (sheet?.disabled) continue;
+      const text = readSheetText(sheet);
+      if (text) entries.push({ clone: null, text, media: '' });
+    }
+  } catch { /* adoptedStyleSheets 不可读时忽略 */ }
+
+  const used = collectUsedFontFamilies(quality);
+  const { fontResults, externalFonts } = await resolveUsedSnapshotFonts({
+    entries, used, assets, budgetMs, nonce, resolveExternalUrl, quality,
+  });
 
   /** @type {Array<{ token: string, href: string }>} */
   const externalStyles = [];
@@ -251,11 +282,11 @@ export async function inlineSnapshotStyles({ origRoot, root, assets, budgetMs, n
     }
     let text = entry.text;
     if (/@font-face/i.test(text)) {
-      text = rewriteFontFaces(text, face => {
+      text = rewriteFontFaces(text, (/** @type {any} */ face) => {
         if (!used.has(face.family)) return null;
         const source = pickFontSource(face.sources);
         if (!source) return undefined;
-        const locals = face.sources.filter(item => item.local).map(item => item.text);
+        const locals = face.sources.filter((/** @type {any} */ item) => item.local).map((/** @type {any} */ item) => item.text);
         const resolved = fontResults.get(source.url);
         const srcList = resolved ? [...locals, buildFontSrc(resolved.value, source.format)] : locals;
         return srcList.length ? srcList.join(', ') : null;

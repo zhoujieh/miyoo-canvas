@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  NATIVE_SIM_CHANGED_EVENT,
   buildExpandedNativeSceneAndLink,
   clearPendingNativeLaunches,
   consumePendingNativeLaunch,
@@ -11,6 +12,8 @@ import {
   sanitizeOpenNativeMessage,
   setPendingNativeLaunch,
 } from '../../src/board/native-live-model.mjs';
+import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
+import { mountHook } from '../helpers/react-hook-harness.mjs';
 
 test('[业务] open-native-model：载荷校验拦截危险协议与原型污染键', () => {
   assert.deepEqual(
@@ -126,4 +129,138 @@ test('[业务] open-native-model：无画板一键展开生成 native-app 画板
   hub.emit('h5-detail', { route: '/ignored' });
   assert.equal(seen.length, 1);
   assert.deepEqual(seen[0], ['h5-detail', { route: '/goods/share' }]);
+});
+
+test('[业务] useNativeLiveStream：外部停机事件立即中止 MJPEG/轮询会话，且 attach res.json() 后守卫 cancelled', async () => {
+  const { useNativeLiveStream } = await loadBundledModule(
+    'src/board/use-native-live-stream.jsx',
+    { shimReactDom: true, jsx: 'automatic' },
+  );
+
+  const origWindow = globalThis.window;
+  const origFetch = globalThis.fetch;
+  const origCustomEvent = globalThis.CustomEvent;
+  const listeners = new Map();
+  const dispatch = event => {
+    const set = listeners.get(event.type);
+    if (!set) return;
+    for (const fn of [...set]) fn(event);
+  };
+  /** @type {any} */ (globalThis).CustomEvent = class FakeCustomEvent {
+    constructor(type, init) { this.type = type; this.detail = init?.detail; }
+  };
+  /** @type {any} */ (globalThis).window = {
+    location: { pathname: '/', search: '' },
+    addEventListener: (type, fn) => {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener: (type, fn) => { listeners.get(type)?.delete(fn); },
+    dispatchEvent: dispatch,
+  };
+
+  try {
+    // 场景 1：liveActive 期间 MJPEG 建连后收到外部 stop，立即 abort 并阻止 MJPEG 断开后跌入 pollFrame() 死循环
+    const fetchLog = [];
+    let mjpegSignal = null;
+    /** @type {((val: any) => void) | null} */
+    let finishMjpegRead = null;
+    /** @type {any} */ (globalThis).fetch = async (url, init) => {
+      const urlStr = String(url);
+      fetchLog.push({ url: urlStr, method: init?.method || 'GET', body: init?.body });
+      if (init?.method === 'POST') {
+        return { ok: true, status: 200, json: async () => ({ ok: true, deviceName: 'iPhone 15' }) };
+      }
+      if (urlStr.includes('stream=mjpeg')) {
+        mjpegSignal = init?.signal ?? null;
+        return {
+          ok: true,
+          status: 200,
+          body: {
+            getReader: () => ({
+              read: () => new Promise(resolve => { finishMjpegRead = () => resolve({ value: undefined, done: true }); }),
+            }),
+          },
+        };
+      }
+      return { ok: true, status: 204, headers: { get: () => '' }, arrayBuffer: async () => new ArrayBuffer(0) };
+    };
+
+    const frameCache = {
+      etagRef: { current: '' },
+      bumpEpoch: () => {},
+      resetLiveCanvas: () => {},
+      snapshotCanvasOnIdle: () => {},
+      paintJpegBytes: async () => {},
+    };
+    const hook1 = mountHook(() => useNativeLiveStream({
+      board: { id: 'ios-live-1', source: { kind: 'native-app', platform: 'ios' } },
+      liveActive: true,
+      inspectActive: false,
+      nativeTarget: { platform: 'ios', bundleId: 'com.demo.ios' },
+      frameCache,
+      burstUntilRef: { current: 0 },
+      flushPendingTextRef: { current: null },
+      markBurstRef: { current: null },
+    }), []);
+    hook1.flush();
+    await new Promise(r => setTimeout(r, 20));
+    assert.ok(mjpegSignal, '应已发起 MJPEG 实时流连接');
+    assert.equal(mjpegSignal.aborted, false);
+
+    // 派发外部停机事件
+    dispatch(new globalThis.CustomEvent(NATIVE_SIM_CHANGED_EVENT, { detail: { action: 'stop', platform: 'ios' } }));
+    assert.equal(mjpegSignal.aborted, true, '外部 stop 必须立即中止当前流会话的 AbortController');
+
+    const countBeforeDisconnect = fetchLog.length;
+    finishMjpegRead?.();
+    await new Promise(r => setTimeout(r, 30));
+    const pollCallsAfterStop = fetchLog.slice(countBeforeDisconnect).filter(item => item.method === 'GET' && !item.url.includes('stream=mjpeg'));
+    assert.equal(pollCallsAfterStop.length, 0, 'MJPEG 断开后不得跌入 pollFrame() 后台轮询');
+    hook1.render();
+    assert.equal(hook1.result.attachPhase, 'idle');
+    hook1.unmount();
+
+    // 场景 2：attach 的 res.json() 挂起期间收到外部 stop，res.json() 落地后不得回写 live 或启动 MJPEG
+    let mjpegStartedInCase2 = false;
+    /** @type {((val: any) => void) | null} */
+    let resolveAttachJson = null;
+    /** @type {any} */ (globalThis).fetch = async (url, init) => {
+      const urlStr = String(url);
+      if (init?.method === 'POST') {
+        return {
+          ok: true,
+          status: 200,
+          json: () => new Promise(resolve => { resolveAttachJson = () => resolve({ ok: true, deviceName: 'iPhone 15' }); }),
+        };
+      }
+      if (urlStr.includes('stream=mjpeg')) mjpegStartedInCase2 = true;
+      return { ok: true, status: 204, headers: { get: () => '' }, arrayBuffer: async () => new ArrayBuffer(0) };
+    };
+    const hook2 = mountHook(() => useNativeLiveStream({
+      board: { id: 'ios-live-2', source: { kind: 'native-app', platform: 'ios' } },
+      liveActive: true,
+      inspectActive: false,
+      nativeTarget: { platform: 'ios', bundleId: 'com.demo.ios' },
+      frameCache,
+      burstUntilRef: { current: 0 },
+      flushPendingTextRef: { current: null },
+      markBurstRef: { current: null },
+    }), []);
+    hook2.flush();
+    await new Promise(r => setTimeout(r, 15));
+    assert.ok(resolveAttachJson, 'attach 应正等待 res.json()');
+
+    dispatch(new globalThis.CustomEvent(NATIVE_SIM_CHANGED_EVENT, { detail: { action: 'stop', platform: 'ios' } }));
+    resolveAttachJson();
+    await new Promise(r => setTimeout(r, 20));
+    hook2.render();
+    assert.equal(hook2.result.attachPhase, 'idle', 'res.json() 后应命中 cancelled 守卫保持 idle');
+    assert.equal(mjpegStartedInCase2, false, '已取消的会话不得再启动 MJPEG 实时流');
+    hook2.unmount();
+  } finally {
+    globalThis.window = origWindow;
+    globalThis.fetch = origFetch;
+    globalThis.CustomEvent = origCustomEvent;
+  }
 });
