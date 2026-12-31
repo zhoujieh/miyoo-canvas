@@ -1,15 +1,34 @@
 // @ts-check
-import React, { Suspense, lazy } from 'react';
-import { SizeProvider } from '@astryxdesign/core/SizeContext';
-import { MiYooProvider } from '@zhoujieh/miyoo-design/MiYooProvider';
-import { canvasTheme as canvasBootTheme } from '@zhoujieh/miyoo-design/themes/canvas';
+import React, { Suspense, lazy, useEffect } from 'react';
 import { sanitizeDiagnosticText } from './state-view-model.mjs';
-
-export { MiYooProvider, SizeProvider, canvasBootTheme };
 
 const LazyStateView = /** @type {import('react').ComponentType<any>} */ (
   lazy(() => import('./state-view').then(m => ({ default: m.StateView })))
 );
+
+/**
+ * 首屏极简主题变量注入壳：零 MiYooProvider / motion / 全量词表静态依赖，
+ * 仅同步 html 与根容器的 data-theme / data-astryx-theme / color-scheme，确保首屏浅深色零闪烁
+ * @param {{ mode?: string, children?: import('react').ReactNode }} props
+ */
+export function BootThemeShell({ mode, children }) {
+  const resolvedMode = mode === 'dark' ? 'dark' : 'light';
+  useEffect(() => {
+    if (typeof document === 'undefined' || !document.documentElement) return;
+    document.documentElement.dataset.theme = resolvedMode;
+    document.documentElement.dataset.astryxTheme = 'canvas';
+    document.documentElement.style.colorScheme = resolvedMode;
+  }, [resolvedMode]);
+  return (
+    <div
+      data-astryx-theme="canvas"
+      data-theme={resolvedMode}
+      style={{ colorScheme: resolvedMode }}
+    >
+      {children}
+    </div>
+  );
+}
 
 const LOCAL_PATH_RE = /(?:file:\/\/)?\/(?:Users|home|var|private|tmp|opt|etc)\/[^\s):,"']+/gi;
 
@@ -81,16 +100,19 @@ export class BootErrorBoundary extends React.Component {
     const {
       kind = 'canvas-open-failed',
       project,
+      mode,
       isPublicReview,
       onReload = () => window.location.reload(),
       onBackToProjects = () => { window.location.href = '/'; },
     } = this.props;
     const fallbackText = this.state.summary || '界面加载失败，请刷新重试';
+    const resolvedMode = mode === 'dark' ? 'dark' : 'light';
     return (
       <Center axis="both" minHeight="100dvh" padding={4}>
         <Suspense fallback={<Text role="alert">{fallbackText}</Text>}>
           <LazyStateView
             kind={kind}
+            theme={resolvedMode}
             isPublicReview={isPublicReview}
             diagnostic={this.state.summary ? { project, summary: this.state.summary } : (project ? { project } : undefined)}
             onReload={onReload}
