@@ -7,6 +7,7 @@ import { IGNORED_SYSTEM_FILES, walkFiles } from './fs-utils.mjs';
 const defaultRoot = fileURLToPath(new URL('../', import.meta.url));
 const oxlintBin = path.join(defaultRoot, 'node_modules/.bin/oxlint');
 const TARGET_PACKAGES = ['schema', 'server', 'mcp', 'plugin', 'canvas'];
+const EXTRA_TARGET_DIRS = ['packages/mcp/stage-kit', 'packages/plugin/panels'];
 const SOURCE_EXT_RE = /\.(?:mjs|js|jsx|ts|mts|tsx)$/;
 
 const HARD_BLOCK_CODES = new Set([
@@ -51,6 +52,10 @@ function collectTargetDirs(rootDir) {
   const dirs = [];
   for (const pkg of TARGET_PACKAGES) {
     const dir = path.join(rootDir, 'packages', pkg, 'src');
+    if (existsSync(dir)) dirs.push(dir);
+  }
+  for (const rel of EXTRA_TARGET_DIRS) {
+    const dir = path.join(rootDir, rel);
     if (existsSync(dir)) dirs.push(dir);
   }
   return dirs;
@@ -102,11 +107,15 @@ export function collectAstMetrics(rootDir = defaultRoot, configPath = path.join(
     }
   }
 
-  for (const pkg of TARGET_PACKAGES) {
-    const srcDir = path.join(rootDir, 'packages', pkg, 'src');
+  const scanRoots = [
+    ...TARGET_PACKAGES.map(pkg => `packages/${pkg}/src`),
+    ...EXTRA_TARGET_DIRS,
+  ];
+  for (const prefix of scanRoots) {
+    const srcDir = path.join(rootDir, prefix);
     if (!existsSync(srcDir)) continue;
     const files = walkFiles(srcDir, {
-      prefix: `packages/${pkg}/src`,
+      prefix,
       skipNames: IGNORED_SYSTEM_FILES,
       skipDirs: new Set(['dist', 'node_modules', '.git']),
     });

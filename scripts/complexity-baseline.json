@@ -13,12 +13,12 @@
     "maxFnLines": 140
   },
   "summary": {
-    "filesWithBaseline": 216,
+    "filesWithBaseline": 219,
     "byMetric": {
       "effectHooks": 16,
       "imports": 5,
-      "lines": 76,
-      "maxFnLines": 167,
+      "lines": 77,
+      "maxFnLines": 170,
       "maxParams": 59,
       "refHooks": 18,
       "stateHooks": 12
@@ -506,6 +506,16 @@
     },
     "packages/mcp/src/tools/status.mjs": {
       "maxFnLines": 147
+    },
+    "packages/mcp/stage-kit/miyoo-stage-kit.js": {
+      "maxFnLines": 174
+    },
+    "packages/plugin/panels/panel-render.mjs": {
+      "lines": 680,
+      "maxFnLines": 155
+    },
+    "packages/plugin/panels/panel.mjs": {
+      "maxFnLines": 252
     },
     "packages/plugin/src/main.mjs": {
       "lines": 657,

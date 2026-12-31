@@ -6,6 +6,7 @@ import { countLines, IGNORED_SYSTEM_FILES, walkFiles } from './fs-utils.mjs';
 
 const defaultRoot = fileURLToPath(new URL('../', import.meta.url));
 const TARGET_PACKAGES = ['schema', 'server', 'mcp', 'plugin', 'canvas'];
+const EXTRA_TARGET_DIRS = ['packages/mcp/stage-kit', 'packages/plugin/panels'];
 const SOURCE_EXT_RE = /\.(?:mjs|js|jsx|ts|mts|tsx)$/;
 
 export const COMPLEXITY_LIMITS = Object.freeze({
@@ -124,11 +125,15 @@ function collectComplexityMetrics(rootDir = defaultRoot) {
   const metricsByFile = new Map();
   const exceedingByFile = new Map();
 
-  for (const pkg of TARGET_PACKAGES) {
-    const srcDir = path.join(rootDir, 'packages', pkg, 'src');
+  const scanRoots = [
+    ...TARGET_PACKAGES.map(pkg => `packages/${pkg}/src`),
+    ...EXTRA_TARGET_DIRS,
+  ];
+  for (const prefix of scanRoots) {
+    const srcDir = path.join(rootDir, prefix);
     if (!existsSync(srcDir)) continue;
     const files = walkFiles(srcDir, {
-      prefix: `packages/${pkg}/src`,
+      prefix,
       skipNames: IGNORED_SYSTEM_FILES,
       skipDirs: new Set(['dist', 'node_modules', '.git']),
     });
