@@ -45,7 +45,8 @@ function rawHttp(origin, pathname, { method = 'GET', headers = {}, body } = {}) 
       port: Number(url.port),
       path: url.pathname + url.search,
       method,
-      headers: { Host: url.host, ...headers },
+      agent: false,
+      headers: { Host: url.host, Connection: 'close', ...headers },
     }, res => {
       const chunks = [];
       res.on('data', c => chunks.push(c));

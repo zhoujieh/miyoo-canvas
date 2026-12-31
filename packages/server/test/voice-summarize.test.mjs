@@ -48,7 +48,7 @@ function buildMinimalWav() {
 async function fetchPageToken(projectBase) {
   const url = new URL(`${projectBase}/`);
   const { status, html } = await new Promise((resolve, reject) => {
-    const req = http.request({ host: '127.0.0.1', port: Number(url.port), path: url.pathname, method: 'GET', headers: { Host: url.host, 'Sec-Fetch-Dest': 'document', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Site': 'same-origin' } }, res => { const chunks = []; res.on('data', c => chunks.push(c)); res.on('end', () => resolve({ status: res.statusCode, html: Buffer.concat(chunks).toString('utf8') })); });
+    const req = http.request({ host: '127.0.0.1', port: Number(url.port), path: url.pathname, method: 'GET', agent: false, headers: { Host: url.host, Connection: 'close', 'Sec-Fetch-Dest': 'document', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Site': 'same-origin' } }, res => { const chunks = []; res.on('data', c => chunks.push(c)); res.on('end', () => resolve({ status: res.statusCode, html: Buffer.concat(chunks).toString('utf8') })); });
     req.on('error', reject); req.end();
   });
   assert.equal(status, 200); const match = /<meta\s+name="miyoo-page-token"\s+content="([a-f0-9]{64})"/i.exec(html); assert.ok(match, 'HTML 应下发 miyoo-page-token'); return match[1];

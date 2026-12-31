@@ -29,8 +29,10 @@ async function fetchPageToken(baseUrl) {
       port: Number(url.port),
       path: url.pathname,
       method: 'GET',
+      agent: false,
       headers: {
         Host: url.host,
+        Connection: 'close',
         'Sec-Fetch-Dest': 'document',
         'Sec-Fetch-Mode': 'navigate',
         'Sec-Fetch-Site': 'same-origin',

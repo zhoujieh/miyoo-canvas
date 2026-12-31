@@ -55,8 +55,8 @@ async function fetchPageToken(projectBase) {
   const url = new URL(`${projectBase}/`);
   const { status, html } = await new Promise((resolve, reject) => {
     const req = http.request({
-      host: '127.0.0.1', port: Number(url.port), path: url.pathname, method: 'GET',
-      headers: { Host: url.host, 'Sec-Fetch-Dest': 'document', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Site': 'same-origin' },
+      host: '127.0.0.1', port: Number(url.port), path: url.pathname, method: 'GET', agent: false,
+      headers: { Host: url.host, Connection: 'close', 'Sec-Fetch-Dest': 'document', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Site': 'same-origin' },
     }, res => {
       const chunks = [];
       res.on('data', c => chunks.push(c));
