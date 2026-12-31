@@ -23,7 +23,7 @@ import {
 } from 'lucide';
 import { animate } from 'motion/mini';
 import { MorphIcon } from 'morphicons/react';
-import { buildBoardCoverLayout } from '../workspace/project-list-model.mjs';
+import { buildBoardCoverLayout } from './board-cover-layout.mjs';
 import './icons.css';
 
 export const icons = Object.freeze({

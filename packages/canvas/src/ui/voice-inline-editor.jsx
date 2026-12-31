@@ -1,6 +1,6 @@
 // @ts-check
 import React, { useLayoutEffect, useRef } from 'react';
-import { splitTextForInlineRender } from '../review/voice-companion-model.mjs';
+import { splitTextForInlineRender } from '../lib/voice-inline-text.mjs';
 import './voice-pill.css';
 
 /**

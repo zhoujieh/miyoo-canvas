@@ -386,3 +386,28 @@ test('L5 拦截未包裹 MiYooProvider/OverlayPortal 的裸 createPortal，存�
     'workspace/scene-nav.jsx 禁止新增 未包裹 MiYooProvider 的裸 createPortal 调用（发现 1 处）',
   ]);
 });
+
+test('L6 拦截 lib/ 外部目录引用与 ui/ 反向引用业务域，放行 ui -> lib 与白名单三方库', async () => {
+  const okErrors = await withTempSrc({
+    'lib/pure.mjs': "import { useState } from 'react';\nimport { projectUrl } from './project-path.mjs';\nexport { useState, projectUrl };\n",
+    'ui/widget.jsx': "import React from 'react';\nimport { Button } from '@astryxdesign/core/Button';\nimport { projectUrl } from '../lib/project-path.mjs';\nimport { clamp } from '@miyoo/schema/layout';\nexport { React, Button, projectUrl, clamp };\n",
+  }, uiBoundaryViolations);
+  assert.deepEqual(okErrors, []);
+
+  const badErrors = await withTempSrc({
+    'lib/bad-rel.mjs': "import { foo } from '../canvas/project-path.mjs';\nexport { foo };\n",
+    'lib/bad-ui.mjs': "import { bar } from '../ui/icons.jsx';\nexport { bar };\n",
+    'ui/bad-agent.jsx': "import { x } from '../agents/agent-launch-model.mjs';\nexport { x };\n",
+    'ui/bad-review.jsx': "import { y } from '../review/voice-companion-model.mjs';\nexport { y };\n",
+    'ui/bad-workspace.jsx': "import { z } from '../workspace/project-list-model.mjs';\nexport { z };\n",
+    'ui/bad-css.css': "@import '../review/review-inline.css';\n",
+  }, uiBoundaryViolations);
+  assert.deepEqual(badErrors, [
+    'lib/bad-rel.mjs 禁止 lib/ 引用外部目录：../canvas/project-path.mjs',
+    'lib/bad-ui.mjs 禁止 lib/ 引用外部目录：../ui/icons.jsx',
+    'ui/bad-agent.jsx 禁止 ui/ 反向引用业务域：../agents/agent-launch-model.mjs',
+    'ui/bad-css.css 禁止 ui/ 反向引用业务域：../review/review-inline.css',
+    'ui/bad-review.jsx 禁止 ui/ 反向引用业务域：../review/voice-companion-model.mjs',
+    'ui/bad-workspace.jsx 禁止 ui/ 反向引用业务域：../workspace/project-list-model.mjs',
+  ]);
+});

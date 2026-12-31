@@ -1,7 +1,7 @@
 // @ts-check
 import { useLayoutEffect, useRef } from 'react';
 import { animateMotionValue, SLIDING_HIGHLIGHT_SPRING, useMotionValue } from './motion';
-import { resolveNextListIndex, scrollListActiveItemIntoView, shouldJumpHighlightPill } from '../agents/agent-launch-model.mjs';
+import { resolveNextListIndex, scrollListActiveItemIntoView, shouldJumpHighlightPill } from './list-navigation.mjs';
 
 export { resolveNextListIndex, scrollListActiveItemIntoView, shouldJumpHighlightPill, SLIDING_HIGHLIGHT_SPRING };
 
