@@ -14,6 +14,10 @@
     "@miyoo/mcp": {
       "lines": 93.38,
       "branches": 77.01
+    },
+    "@miyoo/canvas": {
+      "lines": 55.59,
+      "branches": 66.51
     }
   }
 }
