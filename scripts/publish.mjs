@@ -22,13 +22,28 @@ export const WHITELIST_FILES = Object.freeze([
   'canvas.json',
   'layout.json',
   'annotations.json',
+  'component-library.json',
+  'requirement-board.json',
+  'metrics-snapshots.json',
 ]);
 
 export const WHITELIST_DIRS = Object.freeze([
   'assets',
+  'frames',
   'mocks',
   'thumbnails',
   'snapshots',
+]);
+
+export const PUBLISHABLE_CANVAS_MANIFEST = Object.freeze({
+  files: WHITELIST_FILES,
+  dirs: WHITELIST_DIRS,
+});
+
+const CREDENTIAL_SCANNED_JSON_FILES = new Set([
+  'component-library.json',
+  'requirement-board.json',
+  'metrics-snapshots.json',
 ]);
 
 export const FORBIDDEN_BASENAMES = new Set([
@@ -92,14 +107,15 @@ async function walkRegularFiles(baseDir, relPrefix, out) {
 }
 
 /**
- * 推前扫描待发布 `canvas.json` 与 `mocks/*.json` 是否含未脱敏凭据或非法身份字段，命中即抛 PublishGuardError 硬阻断。
+ * 推前扫描待发布 `canvas.json`、`mocks/*.json` 及扩展 JSON 描述文件是否含未脱敏凭据或非法身份字段，命中即抛 PublishGuardError 硬阻断。
  */
 export async function scanPublishCredentials(descDir, files) {
   const findings = [];
   for (const rel of files) {
     const isCanvas = rel === 'canvas.json';
     const isMock = rel.startsWith('mocks/') && rel.endsWith('.json');
-    if (!isCanvas && !isMock) continue;
+    const isExtraJson = CREDENTIAL_SCANNED_JSON_FILES.has(rel);
+    if (!isCanvas && !isMock && !isExtraJson) continue;
     let parsed;
     try {
       parsed = JSON.parse(await readFile(path.join(descDir, rel), 'utf8'));
@@ -125,6 +141,10 @@ export async function scanPublishCredentials(descDir, files) {
       }
     } else if (isMock) {
       for (const hit of findRepoCredentials(parsed, '/' + rel, { allowRedactedValue: true, allowHeadersKey: true })) {
+        findings.push({ path: hit.path, code: hit.code });
+      }
+    } else if (isExtraJson) {
+      for (const hit of findRepoCredentials(parsed, '/' + rel)) {
         findings.push({ path: hit.path, code: hit.code });
       }
     }
