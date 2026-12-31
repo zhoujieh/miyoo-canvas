@@ -420,7 +420,13 @@ test('[业务] Token/样式预设分离、3 套浮层打开动画、色块方形
     readSrc('ui/motion/motion.css'),
     readSrc('agents/slash-command-menu.jsx'),
     readSrc('inspector/style-inspector.jsx'),
-    readSrc('ui/primitives.css'),
+    Promise.all([
+      readSrc('ui/primitives/core.css'),
+      readSrc('ui/primitives/toolbar.css'),
+      readSrc('ui/primitives/settings.css'),
+      readSrc('ui/primitives/agent-companion.css'),
+      readSrc('ui/primitives/shell-appearance.css'),
+    ]).then(parts => parts.join('\n')),
     readSrc('runner/runner.css'),
   ]);
 

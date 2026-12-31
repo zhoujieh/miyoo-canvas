@@ -252,6 +252,3 @@ export function renderPinMorphSurface(/** @type {any} */ {
     </motion.div>
   );
 }
-
-/** @public */
-export const PinMorphSurface = renderPinMorphSurface;

@@ -45,8 +45,6 @@ export function estimateComposerTextWidthPx(/** @type {any} */ text, fontSizePx 
   return Math.round(width * 10) / 10;
 }
 
-export const estimateCapsuleTextWidthPx = estimateComposerTextWidthPx;
-
 export function measureTextareaTextWidthPx(/** @type {any} */ el, /** @type {any} */ text) {
   const raw = typeof text === 'string' ? text : '';
   if (!raw) return 0;
@@ -190,8 +188,6 @@ export function resolveComposerMultilineState(/** @type {any} */ {
   const effectiveTextWidth = Number.isFinite(textWidth) ? textWidth : estimateComposerTextWidthPx(raw, 14);
   return effectiveTextWidth > collapseThreshold;
 }
-
-export const resolveCapsuleMultilineState = resolveComposerMultilineState;
 
 /** @param {any} params */
 function applyComposerHeightTransition({ el, textareaAnimRef, appliedRef, animateHeight, isReduced, currentVisualH, nextHeight, effectiveMultiline }) {

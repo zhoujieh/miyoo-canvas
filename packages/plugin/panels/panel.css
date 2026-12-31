@@ -10,19 +10,15 @@
   --miyoo-btn-bg: transparent;
   --miyoo-btn-hover: var(--orca-accent);
   --miyoo-btn-border: var(--orca-border);
-  --miyoo-green: #22c55e;
-  --miyoo-amber: #f59e0b;
-  --miyoo-red: var(--orca-destructive, #ef4444);
+  --miyoo-green: var(--color-success, #388360);
+  --miyoo-amber: var(--color-warning, #B7791F);
+  --miyoo-red: var(--orca-destructive, var(--color-error, #F24822));
 }
 
 html.dark {
-  --miyoo-green: #4ade80;
-  --miyoo-amber: #fbbf24;
-}
-
-html.light {
-  --miyoo-green: #16a34a;
-  --miyoo-amber: #d97706;
+  --miyoo-green: var(--color-success, #4FB285);
+  --miyoo-amber: var(--color-warning, #D9A441);
+  --miyoo-red: var(--orca-destructive, var(--color-error, #FF7050));
 }
 
 @supports (background: color-mix(in srgb, white 5%, black)) {
