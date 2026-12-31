@@ -176,7 +176,7 @@ const sourceValidator = ajv.getSchema(schemas.canvas.$id + '#/$defs/source')
  */
 export function validateSourceStructure(source, at = '/source') {
   if (sourceValidator(source)) return [];
-  return (sourceValidator.errors ?? []).map(/** @param {any} error */ error => issue(
+  return (sourceValidator.errors ?? []).map(/** @param {{ instancePath: string, keyword: string, params: Record<string, string> }} error */ error => issue(
     'error',
     at + error.instancePath + (error.keyword === 'required' ? '/' + pointerPart(error.params.missingProperty) : ''),
     'STRUCTURE_INVALID',

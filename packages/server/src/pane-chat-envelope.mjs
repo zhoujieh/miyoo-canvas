@@ -66,7 +66,7 @@ function appendRunnerPromptContext(headerLines, env) {
  * 注入「组件库」面板实时上下文与服务端安全解析的本地组件源码路径。
  * @param {{
  *   headerLines: string[],
- *   env: Record<string, any> | null,
+ *   env: Record<string, unknown> | null,
  *   descDir: string | null,
  *   profileDir: string | null,
  *   miyooHomeDir: string | undefined,
@@ -91,7 +91,7 @@ async function appendComponentLibraryPromptContext({ headerLines, env, descDir, 
       const state = await readComponentLibraryState({
         descDir, profileDir, miyooHomeDir, isPublicReview: false,
       }).catch((/** @type {unknown} */ error) => { onWarning?.('async-op', error); return null; });
-      const comp = state?.library?.components?.find((/** @type {any} */ c) => c?.id === componentId) ?? null;
+      const comp = state?.library?.components?.find((/** @type {{ id?: string }} */ c) => c?.id === componentId) ?? null;
       if (comp?.sourceFile) headerLines.push(`目标组件源码：${comp.sourceFile}`);
       if (comp?.docFile) headerLines.push(`目标组件文档：${comp.docFile}`);
     }
@@ -100,7 +100,7 @@ async function appendComponentLibraryPromptContext({ headerLines, env, descDir, 
 
 /**
  * 注入「需求看板」面板实时上下文。
- * @param {{ headerLines: string[], env: Record<string, any> | null }} ctx
+ * @param {{ headerLines: string[], env: Record<string, unknown> | null }} ctx
  */
 function appendRequirementBoardPromptContext({ headerLines, env }) {
   const boardTitle = typeof env?.boardTitle === 'string' ? clipPaneText(env.boardTitle, 120) : '';
@@ -118,7 +118,7 @@ function appendRequirementBoardPromptContext({ headerLines, env }) {
  * 按面板 ID 分发上下文格式化器（键与 `@miyoo/schema` 的 `WORKSPACE_PANE_IDS` 同源）。
  * @type {Readonly<Record<string, (ctx: {
  *   headerLines: string[],
- *   env: Record<string, any> | null,
+ *   env: Record<string, unknown> | null,
  *   descDir: string | null,
  *   profileDir: string | null,
  *   miyooHomeDir: string | undefined,

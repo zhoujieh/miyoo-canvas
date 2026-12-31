@@ -36,11 +36,14 @@ function readViewportWidth() {
   return window.innerWidth || 1280;
 }
 
-/** @param {any} activeTab @param {any} registry */
+/**
+ * @param {{ kind?: string } | null} activeTab
+ * @param {{ get?: (kind: string) => { minWidth?: number, maxWidth?: number } | null } | null} registry
+ */
 function resolveActiveRightLimits(activeTab, registry) {
   const def = activeTab?.kind ? (registry?.get?.(activeTab.kind) ?? null) : null;
-  const minWidth = Number.isFinite(def?.minWidth) && def.minWidth > 0 ? Math.round(def.minWidth) : RIGHT_MIN_WIDTH;
-  const maxWidth = Number.isFinite(def?.maxWidth) && def.maxWidth > 0 ? Math.round(def.maxWidth) : RIGHT_MAX_WIDTH;
+  const minWidth = typeof def?.minWidth === 'number' && Number.isFinite(def.minWidth) && def.minWidth > 0 ? Math.round(def.minWidth) : RIGHT_MIN_WIDTH;
+  const maxWidth = typeof def?.maxWidth === 'number' && Number.isFinite(def.maxWidth) && def.maxWidth > 0 ? Math.round(def.maxWidth) : RIGHT_MAX_WIDTH;
   return { minWidth: Math.min(minWidth, maxWidth), maxWidth };
 }
 

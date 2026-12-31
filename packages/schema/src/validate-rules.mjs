@@ -272,9 +272,9 @@ const KNOWN_SOURCE_KIND_SET = new Set(SOURCE_KINDS);
  *   allowUnknownKind?: boolean,
  *   imageBase?: string,
  *   codeBase?: string,
- *   services?: Map<string, any> | null,
+ *   services?: Map<string, Record<string, unknown>> | null,
  *   origins?: Set<string> | null,
- *   profile?: any,
+ *   profile?: Record<string, unknown> | null,
  * }} [options]
  * @returns {{ ok: boolean, issues: import('./validate-schema.mjs').ValidationIssue[], errors: import('./validate-schema.mjs').ValidationIssue[] }}
  */

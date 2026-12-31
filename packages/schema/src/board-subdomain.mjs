@@ -54,14 +54,15 @@ export function isSystemReservedServiceId(value) {
 
 /**
  * 判断服务是否为可面向用户运行/展示的业务服务（过滤 `builtin: true` 与系统保留服务 ID 如 `miyoo-frames`）。
- * @param {any} svc
+ * @param {unknown} svc
  * @returns {boolean}
  */
 export function isUserRunnableService(svc) {
   if (!svc || typeof svc !== 'object') return false;
-  if (svc.builtin === true) return false;
-  if (typeof svc.id !== 'string' || !svc.id.trim()) return false;
-  return !isSystemReservedServiceId(svc.id);
+  const record = /** @type {{ id?: unknown, builtin?: unknown }} */ (svc);
+  if (record.builtin === true) return false;
+  if (typeof record.id !== 'string' || !record.id.trim()) return false;
+  return !isSystemReservedServiceId(record.id);
 }
 
 /**

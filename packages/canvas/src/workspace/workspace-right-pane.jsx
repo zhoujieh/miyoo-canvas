@@ -10,13 +10,17 @@ const MorphGlyph = /** @type {import('react').ComponentType<any>} */ (RawMorphGl
 
 /**
  * 按当前活跃标签扩展声明的 `minWidth` / `maxWidth` 与视口可用上限计算右栏拖拽夹紧区间。
- * @param {{ activeTab?: any, registry?: any, viewportMaxWidth?: number }} [params]
+ * @param {{
+ *   activeTab?: { kind?: string } | null,
+ *   registry?: { get?: (kind: string) => { minWidth?: number, maxWidth?: number } | null } | null,
+ *   viewportMaxWidth?: number,
+ * }} [params]
  * @returns {{ minWidth: number, maxWidth: number }}
  */
 export function resolveActiveRightPaneBounds({ activeTab = null, registry = null, viewportMaxWidth = RIGHT_MAX_WIDTH } = {}) {
   const def = activeTab?.kind ? (registry?.get?.(activeTab.kind) ?? null) : null;
-  const declaredMin = Number.isFinite(def?.minWidth) && def.minWidth > 0 ? Math.round(def.minWidth) : RIGHT_MIN_WIDTH;
-  const declaredMax = Number.isFinite(def?.maxWidth) && def.maxWidth > 0 ? Math.round(def.maxWidth) : RIGHT_MAX_WIDTH;
+  const declaredMin = typeof def?.minWidth === 'number' && Number.isFinite(def.minWidth) && def.minWidth > 0 ? Math.round(def.minWidth) : RIGHT_MIN_WIDTH;
+  const declaredMax = typeof def?.maxWidth === 'number' && Number.isFinite(def.maxWidth) && def.maxWidth > 0 ? Math.round(def.maxWidth) : RIGHT_MAX_WIDTH;
   const viewportCap = Number.isFinite(viewportMaxWidth) && viewportMaxWidth > 0 ? Math.round(viewportMaxWidth) : RIGHT_MAX_WIDTH;
   const maxWidth = Math.max(200, Math.min(declaredMax, viewportCap));
   const minWidth = Math.min(declaredMin, maxWidth);
