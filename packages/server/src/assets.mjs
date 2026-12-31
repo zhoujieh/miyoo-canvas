@@ -5,6 +5,7 @@ import { lstat, mkdir, open, readdir, realpath, unlink, writeFile } from 'node:f
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { cleanupOrphanFramesAndFigmaAssets } from './domains/storage/orphan-frames-cleanup.mjs';
+import { authorizeLocalProtectedRequest } from './domains/security-public/local-trust-auth.mjs';
 import { within } from './project-location.mjs';
 
 const MiB = 1024 ** 2;
@@ -75,19 +76,18 @@ async function readAssetBytes(request) {
  */
 /**
  * @param {import('node:http').IncomingMessage} request
- * @param {{ projectDir: string, descDir: string, origin: string }} context
+ * @param {{ projectDir: string, descDir: string, origin: string, verifyPageToken?: ((token: string) => boolean) | null, verifyControlToken?: ((token: string) => boolean) | null, verifyAgentToken?: ((token: string) => unknown) | null, requirePageToken?: boolean }} context
  */
-export async function uploadCanvasAsset(request, { projectDir, descDir, origin }) {
+export async function uploadCanvasAsset(request, {
+  projectDir, descDir, origin, verifyPageToken = null, verifyControlToken = null, verifyAgentToken = null, requirePageToken = true,
+}) {
   if (request.method !== 'POST') {
     return { status: 405, headers: { Allow: 'POST' }, body: { message: '请求方法不受支持' } };
   }
-  if (request.headers.origin !== origin) {
-    return { status: 403, body: { message: 'Origin 不匹配' } };
-  }
-  const fetchSite = request.headers['sec-fetch-site'];
-  if (fetchSite !== undefined && fetchSite !== 'same-origin' && fetchSite !== 'none') {
-    return { status: 403, body: { message: '跨站请求被拒绝' } };
-  }
+  const auth = authorizeLocalProtectedRequest(request, origin, {
+    verifyControlToken, verifyAgentToken, verifyPageToken, requirePageToken, requireOrigin: true, crossSiteMessage: '跨站请求被拒绝',
+  });
+  if (!auth.ok) return { status: auth.status, body: auth.body };
   const contentType = String(request.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
   const ext = imageTypes.get(contentType);
   if (!ext) {
@@ -229,19 +229,19 @@ export async function cleanupOrphanAssets({
  */
 /**
  * @param {import('node:http').IncomingMessage} request
- * @param {{ projectDir: string, descDir: string, origin: string, load: () => Promise<any>, readJson: (req: import('node:http').IncomingMessage) => Promise<any> }} context
+ * @param {{ projectDir: string, descDir: string, origin: string, load: () => Promise<any>, readJson: (req: import('node:http').IncomingMessage) => Promise<any>, verifyPageToken?: ((token: string) => boolean) | null, verifyControlToken?: ((token: string) => boolean) | null, verifyAgentToken?: ((token: string) => unknown) | null, requirePageToken?: boolean }} context
  */
-export async function handleAssetCleanup(request, { projectDir, descDir, origin, load, readJson }) {
+export async function handleAssetCleanup(request, {
+  projectDir, descDir, origin, load, readJson,
+  verifyPageToken = null, verifyControlToken = null, verifyAgentToken = null, requirePageToken = true,
+}) {
   if (request.method !== 'POST') {
     return { status: 405, headers: { Allow: 'POST' }, body: { message: '请求方法不受支持' } };
   }
-  if (request.headers.origin !== origin) {
-    return { status: 403, body: { message: 'Origin 不匹配' } };
-  }
-  const fetchSite = request.headers['sec-fetch-site'];
-  if (fetchSite !== undefined && fetchSite !== 'same-origin' && fetchSite !== 'none') {
-    return { status: 403, body: { message: '跨站请求被拒绝' } };
-  }
+  const auth = authorizeLocalProtectedRequest(request, origin, {
+    verifyControlToken, verifyAgentToken, verifyPageToken, requirePageToken, requireOrigin: true, crossSiteMessage: '跨站请求被拒绝',
+  });
+  if (!auth.ok) return { status: auth.status, body: auth.body };
   /** @type {any} */
   let payload = {};
   try {
@@ -270,7 +270,7 @@ export async function handleAssetCleanup(request, { projectDir, descDir, origin,
 /**
  * @param {import('node:http').IncomingMessage} request
  * @param {string} subpath
- * @param {{ projectDir: string, descDir: string, origin: string, load: () => Promise<any>, readJson: (req: import('node:http').IncomingMessage) => Promise<any> }} context
+ * @param {{ projectDir: string, descDir: string, origin: string, load: () => Promise<any>, readJson: (req: import('node:http').IncomingMessage) => Promise<any>, verifyPageToken?: ((token: string) => boolean) | null, verifyControlToken?: ((token: string) => boolean) | null, verifyAgentToken?: ((token: string) => unknown) | null, requirePageToken?: boolean }} context
  */
 export function handleAssetsRoute(request, subpath, context) {
   if (subpath === '/api/assets/cleanup') return handleAssetCleanup(request, context);
@@ -330,6 +330,7 @@ export async function serveAsset(response, descDir, parts, { send, types }) {
   response.writeHead(200, {
     'Content-Type': isImage ? type : 'application/octet-stream',
     'Content-Security-Policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+    'Cross-Origin-Resource-Policy': 'same-origin',
     ...(!isImage && { 'Content-Disposition': 'attachment' }),
   });
   await pipeline(handle.createReadStream(), response);

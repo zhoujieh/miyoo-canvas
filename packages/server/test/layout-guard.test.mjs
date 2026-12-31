@@ -152,7 +152,7 @@ test('[隔离] HTTP 路由：无 AI 在线放行外部变动不脏 Git、AI 在�
   // 2) 仅在项目 A 上报活跃 AI 会话：外部直改 A 的已有板并新增 b4 -> 静默保留旧板原位且保留新板坐标，不弹横幅
   const presRes = await fetch(`${app.origin}/${app.slug}/api/presence`, {
     method: 'POST',
-    headers: { Origin: app.origin, 'Content-Type': 'application/json' },
+    headers: { Origin: app.origin, 'X-Miyoo-Control-Token': app.controlToken, 'Content-Type': 'application/json' },
     body: JSON.stringify({ agentId: 'ai-a', name: 'AI A', boardId: 'b1', action: 'editing', ttlMs: 30_000 }),
   });
   assert.equal(presRes.status, 200);
@@ -231,7 +231,7 @@ test('[持久化] 服务端自身 PATCH 新增画板后同步刷新 baseline.can
   // 登记活跃 AI 会话
   const presRes = await fetch(`${app.origin}/${app.slug}/api/presence`, {
     method: 'POST',
-    headers: { Origin: app.origin, 'Content-Type': 'application/json' },
+    headers: { Origin: app.origin, 'X-Miyoo-Control-Token': app.controlToken, 'Content-Type': 'application/json' },
     body: JSON.stringify({ agentId: 'ai-patch', name: 'AI Patch', boardId: 'b1', action: 'editing', ttlMs: 30_000 }),
   });
   assert.equal(presRes.status, 200);
@@ -241,6 +241,7 @@ test('[持久化] 服务端自身 PATCH 新增画板后同步刷新 baseline.can
     method: 'PATCH',
     headers: {
       Origin: app.origin,
+      'X-Miyoo-Control-Token': app.controlToken,
       'Content-Type': 'application/json',
       'If-Match': `"${init.etags.canvas}"`,
     },
@@ -256,6 +257,7 @@ test('[持久化] 服务端自身 PATCH 新增画板后同步刷新 baseline.can
     method: 'PATCH',
     headers: {
       Origin: app.origin,
+      'X-Miyoo-Control-Token': app.controlToken,
       'Content-Type': 'application/json',
       'If-Match': `"${init.etags.layout}"`,
     },

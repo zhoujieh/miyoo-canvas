@@ -16,7 +16,8 @@ import {
   validateMetricsSnapshotsDoc,
   validateRequirementBoard,
 } from '@miyoo/schema/requirement-board';
-import { scrubHostPaths, verifySameOriginAndPageToken } from './security-gateway.mjs';
+import { authorizeLocalProtectedRequest } from './domains/security-public/local-trust-auth.mjs';
+import { scrubHostPaths } from './security-gateway.mjs';
 
 const MAX_BOARD_BODY_BYTES = 512 * 1024;
 const MAX_METRICS_BODY_BYTES = 1024 * 1024;
@@ -146,33 +147,29 @@ export function matchRequirementBoardRoute(subpath) {
 /**
  * @param {any} request
  * @param {string} origin
- * @param {{ isPublicReview?: boolean, verifyPageToken?: any, verifyControlToken?: any }} options
+ * @param {{ isPublicReview?: boolean, verifyPageToken?: any, verifyControlToken?: any, verifyAgentToken?: ((token: string) => unknown) | null }} options
  */
-function authorizeWrite(request, origin, { isPublicReview, verifyPageToken, verifyControlToken }) {
+function authorizeWrite(request, origin, { isPublicReview, verifyPageToken, verifyControlToken, verifyAgentToken }) {
   if (isPublicReview) {
     return {
       status: 403,
       body: { code: 'PUBLIC_FORBIDDEN', message: '公网评审模式只读，禁止修改需求看板' },
     };
   }
-  const controlTokenHeader = request.headers?.['x-miyoo-control-token'];
-  if (typeof controlTokenHeader === 'string' && controlTokenHeader && typeof verifyControlToken === 'function') {
-    if (verifyControlToken(controlTokenHeader)) return null;
-    return {
-      status: 403,
-      body: { code: 'CONTROL_TOKEN_INVALID', message: '控制令牌无效' },
-    };
-  }
-  return verifySameOriginAndPageToken(request, origin, {
+  const auth = authorizeLocalProtectedRequest(request, origin, {
+    verifyControlToken,
+    verifyAgentToken,
     verifyPageToken,
+    requirePageToken: true,
     allowFetchSiteNone: true,
     crossSiteMessage: '禁止跨站修改需求看板',
   });
+  return auth.ok ? null : { status: auth.status, body: auth.body };
 }
 
 /**
  * @param {any} request
- * @param {{ subpath: string, origin: string, descDir: string, isPublicReview?: boolean, verifyPageToken?: any, verifyControlToken?: any, readJson?: any, onUpdated?: any, knownDirs?: string[] }} options
+ * @param {{ subpath: string, origin: string, descDir: string, isPublicReview?: boolean, verifyPageToken?: any, verifyControlToken?: any, verifyAgentToken?: ((token: string) => unknown) | null, readJson?: any, onUpdated?: any, knownDirs?: string[] }} options
  */
 export async function handleRequirementBoardRoute(request, {
   subpath,
@@ -181,6 +178,7 @@ export async function handleRequirementBoardRoute(request, {
   isPublicReview = false,
   verifyPageToken = null,
   verifyControlToken = null,
+  verifyAgentToken = null,
   readJson = null,
   onUpdated = null,
   knownDirs = PUBLIC_HOST_PATH_DIRS,
@@ -197,7 +195,7 @@ export async function handleRequirementBoardRoute(request, {
   }
 
   if (subpath === '/api/requirement-board' && request.method === 'PUT') {
-    const denied = authorizeWrite(request, origin, { isPublicReview, verifyPageToken, verifyControlToken });
+    const denied = authorizeWrite(request, origin, { isPublicReview, verifyPageToken, verifyControlToken, verifyAgentToken });
     if (denied) return denied;
     let payload;
     try {
@@ -220,7 +218,7 @@ export async function handleRequirementBoardRoute(request, {
   }
 
   if (subpath === '/api/requirement-board/metrics' && request.method === 'PUT') {
-    const denied = authorizeWrite(request, origin, { isPublicReview, verifyPageToken, verifyControlToken });
+    const denied = authorizeWrite(request, origin, { isPublicReview, verifyPageToken, verifyControlToken, verifyAgentToken });
     if (denied) return denied;
     let payload;
     try {

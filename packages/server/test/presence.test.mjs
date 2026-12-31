@@ -99,7 +99,11 @@ test('[代理] Presence HTTP/SSE 同步、TTL 清除、请求体与 Host 边界'
   const file = new URL('./fixtures/schema-v0/canvas/canvas.json', import.meta.url);
   const before = await readFile(file);
   const post = ({ headers, ...options }) => json(app, '/api/presence', {
-    method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, ...options,
+    method: 'POST', headers: {
+      'Content-Type': 'application/json',
+      ...(!headers?.Origin && !headers?.['X-Miyoo-Control-Token'] && app.controlToken ? { 'X-Miyoo-Control-Token': app.controlToken } : {}),
+      ...headers,
+    }, ...options,
   });
   const response = await post({ body: JSON.stringify({ ...update, ttlMs: 1000 }) });
   assert.equal(response.status, 200);
@@ -124,7 +128,7 @@ test('[代理] Presence HTTP/SSE 同步、TTL 清除、请求体与 Host 边界'
   wrongHost.resume();
   await post({ body: JSON.stringify(update) });
   assert.equal((await nextPresence())[0].agentId, update.agentId);
-  assert.equal((await json(app, '/api/presence/codex%3A1', { method: 'DELETE' })).status, 200);
+  assert.equal((await json(app, '/api/presence/codex%3A1', { method: 'DELETE', headers: { 'X-Miyoo-Control-Token': app.controlToken } })).status, 200);
   assert.deepEqual(await nextPresence(), []);
   assert.deepEqual(await readFile(file), before);
 });

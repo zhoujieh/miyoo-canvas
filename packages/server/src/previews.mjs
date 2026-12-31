@@ -1,6 +1,7 @@
 // @ts-check
 import { randomBytes } from 'node:crypto';
 import net from 'node:net';
+import { authorizeLocalProtectedRequest } from './domains/security-public/local-trust-auth.mjs';
 import { readJsonBody } from './runtime-utils.mjs';
 
 const maxPreviews = 64;
@@ -202,9 +203,11 @@ function readBody(request) {
  * @param {any} hub
  * @param {any} request
  * @param {string} pathname
- * @param {{ origin: string, host: string, load: () => Promise<any> }} options
+ * @param {{ origin: string, host: string, load: () => Promise<any>, verifyPageToken?: ((token: string) => boolean) | null, verifyControlToken?: ((token: string) => boolean) | null, verifyAgentToken?: ((token: string) => unknown) | null, requirePageToken?: boolean }} options
  */
-export async function handlePreviews(hub, request, pathname, { origin, host, load }) {
+export async function handlePreviews(hub, request, pathname, {
+  origin, host, load, verifyPageToken = null, verifyControlToken = null, verifyAgentToken = null, requirePageToken = true,
+}) {
   const collection = pathname === '/api/previews';
   const allow = collection ? 'GET, POST' : 'DELETE';
   try {
@@ -212,9 +215,10 @@ export async function handlePreviews(hub, request, pathname, { origin, host, loa
     if (!allow.split(', ').includes(request.method)) {
       return { status: 405, body: { message: '请求方法不受支持' }, headers: { Allow: allow } };
     }
-    if (request.headers.origin !== undefined && request.headers.origin !== origin) {
-      throw new PreviewError(403, 'Origin 不匹配');
-    }
+    const auth = authorizeLocalProtectedRequest(request, origin, {
+      verifyControlToken, verifyAgentToken, verifyPageToken, requirePageToken,
+    });
+    if (!auth.ok) return { status: auth.status, body: auth.body };
     if (collection) {
       const body = await readBody(request);
       const { routing } = await load();

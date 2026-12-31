@@ -533,12 +533,12 @@ export function createAgentLaunchHandlers({
     };
   }
 
-  /** @param {any} request @param {string} origin @param {{ verifyPageToken?: any }} [opts] */
-  async function handleLaunch(request, origin, { verifyPageToken } = {}) {
+  /** @param {any} request @param {string} origin @param {{ verifyPageToken?: any, verifyControlToken?: ((token: string) => boolean) | null, verifyAgentToken?: ((token: string) => unknown) | null }} [opts] */
+  async function handleLaunch(request, origin, { verifyPageToken, verifyControlToken = null, verifyAgentToken = null } = {}) {
     if (request.method !== 'POST') {
       return { status: 405, headers: { Allow: 'POST' }, body: { message: '请求方法不受支持' } };
     }
-    assertWriteOrigin(request, origin, { verifyPageToken });
+    assertWriteOrigin(request, origin, { verifyPageToken, verifyControlToken, verifyAgentToken });
     const body = await readJsonBody(request);
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       throw new SessionApiError(422, 'INVALID_BODY', '请求体必须是 JSON 对象');

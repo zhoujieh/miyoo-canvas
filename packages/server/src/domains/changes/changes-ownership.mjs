@@ -137,11 +137,10 @@ export async function migrateChangesOwnershipOnLoad({
 }) {
   if (!changesRes?.data) return { changesRes, projectUuid };
   assertChangesDocOwnership(changesRes.data, { projectUuid, reject });
-  const needsMigration = changesRes.data.projectId !== projectId
-    || (!changesRes.data.projectUuid && Boolean(canvasFile))
-    || Boolean(projectUuid && changesRes.data.projectUuid !== projectUuid);
-  if (!needsMigration) return { changesRes, projectUuid };
-  const ensuredUuid = await ensureCanvasProjectUuidOnDisk({
+  const projectIdDrifted = changesRes.data.projectId !== projectId;
+  const uuidNeedsSync = Boolean(projectUuid && changesRes.data.projectUuid !== projectUuid);
+  if (!projectIdDrifted && !uuidNeedsSync) return { changesRes, projectUuid };
+  const ensuredUuid = projectUuid ?? await ensureCanvasProjectUuidOnDisk({
     projectReal, canvasFile, readOptionalDoc, withInternalWrite,
   });
   assertChangesDocOwnership(changesRes.data, { projectUuid: ensuredUuid, reject });

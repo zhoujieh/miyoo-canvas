@@ -2,7 +2,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { editingEvent } from '../review/review-shortcuts.mjs';
 import { overviewId } from '../workspace/scene-model.mjs';
-import { projectUrl } from './project-path.mjs';
+import { projectUrl, withPageTokenHeaders } from './project-path.mjs';
 import {
   canHandleCanvasPaste,
   clampFreeText,
@@ -47,7 +47,7 @@ export function measureImageFile(/** @type {any} */ file) {
 export async function uploadPastedImage(/** @type {any} */ file) {
   const response = await fetch(projectUrl('/api/assets'), {
     method: 'POST',
-    headers: { 'Content-Type': file.type || 'image/png' },
+    headers: withPageTokenHeaders({ 'Content-Type': file.type || 'image/png' }),
     body: file,
   });
   if (!response.ok) {

@@ -487,7 +487,7 @@ test('[持久化] M2/M3/M4/M5 与 Low-1/Low-3：禁用 body.now 与远端环境�
 
   const explicitDel = await httpJson(app.origin + '/' + app.slug, '/api/annotations', {
     method: 'PATCH',
-    headers: { 'If-Match': `"${canvasForAnn.json.etags.annotations}"` },
+    headers: { 'X-Miyoo-Control-Token': app.controlToken, 'If-Match': `"${canvasForAnn.json.etags.annotations}"` },
     body: { op: 'delete', id: 'c-todelete' },
   });
   assert.equal(explicitDel.status, 200);

@@ -11,7 +11,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import { mkdir, rmdir, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { readJsonBody as defaultReadJsonBody } from '../runtime-utils.mjs';
-import { verifySameOriginAndPageToken } from '../security-gateway.mjs';
+import { authorizeLocalProtectedRequest } from '../domains/security-public/local-trust-auth.mjs';
 import { collectFrameExportPlan, deduplicateSvgNodeIds } from './figma-compiler-gates.mjs';
 import {
   buildFigmaAssetFilename,
@@ -493,12 +493,15 @@ export async function handleFigmaApiRequest(ctx) {
   }
 
   const verifyPageToken = ctx.verifyPageToken ?? ctx.rt?.verifyPageToken ?? null;
-  const originErr = verifySameOriginAndPageToken(request, origin, {
-    allowFetchSiteNone: true,
+  const auth = authorizeLocalProtectedRequest(request, origin, {
+    verifyControlToken: ctx.verifyControlToken ?? null,
+    verifyAgentToken: ctx.verifyAgentToken ?? null,
     verifyPageToken,
+    requirePageToken: true,
+    allowFetchSiteNone: true,
     crossSiteMessage: '禁止跨站访问 Figma 接口',
   });
-  if (originErr) return replyJson(ctx, originErr.status, { ok: false, ...originErr.body });
+  if (!auth.ok) return replyJson(ctx, auth.status, { ok: false, ...auth.body });
 
   const miyooHomeOverride = ctx.miyooHome ?? ctx.deps?.runtime?.capturedMiyooHome;
   const fetchImpl = ctx.fetchImpl;

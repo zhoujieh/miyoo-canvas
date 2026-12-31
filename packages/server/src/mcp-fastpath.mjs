@@ -31,7 +31,7 @@ import { recordLayoutWriteJournal } from './layout-guard.mjs';
 import { loadProjectMocks } from './mock-engine.mjs';
 import { acquireProjectDocsLock } from './mutation-coordinator.mjs';
 import { readRequirementBoardState } from './requirement-board-api.mjs';
-import { verifySameOriginAndPageToken } from './security-gateway.mjs';
+import { authorizeLocalProtectedRequest } from './domains/security-public/local-trust-auth.mjs';
 import { appendOpLog } from './sqlite-ledger.mjs';
 
 const LOOPBACK_ADDRS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
@@ -593,10 +593,8 @@ export async function handleMcpFastpath(request, {
   if (headers.origin !== undefined && headers.origin !== origin) return { status: 403, body: { code: 'ORIGIN_FORBIDDEN', message: 'Origin 来源不匹配' } };
   if (!authedByToken) {
     if (!isLoopback(request)) return { status: 403, body: { code: 'LOCAL_ONLY_FORBIDDEN', message: '仅限本机受控调用 MCP 直通通道' } };
-    const err = verifySameOriginAndPageToken(request, /** @type {string} */ (origin), {
-      allowFetchSiteNone: true, verifyPageToken: rt?.verifyPageToken, crossSiteMessage: '禁止跨站访问 MCP 直通通道',
-    });
-    if (err) return err;
+    const auth = authorizeLocalProtectedRequest(request, /** @type {string} */ (origin), { verifyControlToken, verifyAgentToken, verifyPageToken: rt?.verifyPageToken, requirePageToken: true, allowFetchSiteNone: true, crossSiteMessage: '禁止跨站访问 MCP 直通通道' });
+    if (!auth.ok) return { status: auth.status, body: auth.body };
   }
 
   let body;

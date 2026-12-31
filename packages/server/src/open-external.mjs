@@ -1,5 +1,6 @@
 // @ts-check
 import { spawn } from 'node:child_process';
+import { authorizeLocalProtectedRequest } from './domains/security-public/local-trust-auth.mjs';
 
 const maxBodyBytes = 1024;
 /**
@@ -12,13 +13,24 @@ const failure = (status, message, headers) => ({ status, body: { message }, head
 /**
  * @param {import('node:http').IncomingMessage} request
  * @param {string} origin
- * @param {{ platform?: string, launch?: typeof spawn, basePath?: string }} [options]
+ * @param {{ platform?: string, launch?: typeof spawn, basePath?: string, verifyPageToken?: ((token: string) => boolean) | null, verifyControlToken?: ((token: string) => boolean) | null, verifyAgentToken?: ((token: string) => unknown) | null, requirePageToken?: boolean }} [options]
  */
-export async function handleOpenExternal(request, origin, { platform = process.platform, launch = spawn, basePath = '/' } = {}) {
+export async function handleOpenExternal(request, origin, {
+  platform = process.platform,
+  launch = spawn,
+  basePath = '/',
+  verifyPageToken = null,
+  verifyControlToken = null,
+  verifyAgentToken = null,
+  requirePageToken = true,
+} = {}) {
   const url = new URL(origin);
   if (request.headers.host !== url.host) return failure(421, 'Host 不匹配');
   if (request.method !== 'POST') return failure(405, '请求方法不受支持', { Allow: 'POST' });
-  if (request.headers.origin !== origin) return failure(403, 'Origin 不匹配');
+  const auth = authorizeLocalProtectedRequest(request, origin, {
+    verifyControlToken, verifyAgentToken, verifyPageToken, requirePageToken, requireOrigin: true,
+  });
+  if (!auth.ok) return { status: auth.status, body: auth.body };
   if (request.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
     return failure(415, '请求体必须是 application/json');
   }

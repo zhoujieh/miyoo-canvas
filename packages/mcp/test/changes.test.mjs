@@ -196,7 +196,7 @@ test('[隔离] 隔离端到端验收：项目隔离、未送出草稿拒读、�
   const annEtag = canvasData.json.etags.annotations;
   const replyRes = await httpJson(appA.origin + '/' + appA.slug, '/api/annotations', {
     method: 'PATCH',
-    headers: { 'If-Match': `"${annEtag}"` },
+    headers: { 'X-Miyoo-Control-Token': appA.controlToken, 'If-Match': `"${annEtag}"` },
     body: {
       op: 'reply',
       id: 'c-a1',

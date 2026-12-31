@@ -31,6 +31,15 @@ import {
  * @typedef {import('./project-routes-registry.mjs').ProjectRouteHandler} ProjectRouteHandler
  */
 
+/** @param {ProjectRouteContext} ctx */
+function buildLocalTokenVerifiers(ctx) {
+  return {
+    verifyPageToken: ctx.rt.verifyPageToken,
+    verifyControlToken: (/** @type {string} */ token) => ctx.deps.security.validControlToken(token, ctx.deps.security.controlToken),
+    verifyAgentToken: (/** @type {string} */ token) => ctx.rt.events.agents.getByLeaseToken(token),
+  };
+}
+
 /** @param {any} rt */
 function resolveRtInternalWrite(rt) {
   return rt?.events?.withInternalWrite ?? rt?.events?.stateEngine?.withInternalWrite ?? null;
@@ -78,6 +87,7 @@ async function handleRequirementBoard(ctx) {
     isPublicReview: deps.network.isPublicReview,
     verifyPageToken: rt.verifyPageToken,
     verifyControlToken: (/** @type {any} */ token) => deps.security.validControlToken(token, deps.security.controlToken),
+    verifyAgentToken: (/** @type {string} */ token) => rt.events.agents.getByLeaseToken(token),
     readJson: readJsonBody,
     knownDirs: [meta.projectDir, deps.runtime.resolveEffectiveProfileDir(meta)].filter(Boolean),
     onUpdated: (/** @type {any} */ payload) => rt.events.emitRequirementBoard?.(payload),
@@ -105,6 +115,7 @@ async function handleComponentLibrary(ctx) {
     isPublicReview: deps.network.isPublicReview,
     verifyPageToken: rt.verifyPageToken,
     verifyControlToken: (/** @type {any} */ token) => deps.security.validControlToken(token, deps.security.controlToken),
+    verifyAgentToken: (/** @type {string} */ token) => rt.events.agents.getByLeaseToken(token),
     readJson: readJsonBody,
     recommendations: collabState.componentRecommendations,
     knownDirs: [meta.projectDir, deps.runtime.resolveEffectiveProfileDir(meta)].filter(Boolean),
@@ -252,12 +263,11 @@ export function createCollabRouteHandlers() {
         return deps.http.json(response, 403, { message: 'Agent 租约令牌缺失或无效' });
       }
       const { status, body, headers } = await handlePresence(rt.events.presence, request, subpath, origin, /** @type {any} */ ({
-        overrideAgentId: tokenAgent?.agentId ?? null,
-        defaultName: tokenAgent?.name ?? null,
-        defaultColor: tokenAgent?.color ?? null,
-        defaultAgentType: tokenAgent?.agentType ?? null,
+        overrideAgentId: tokenAgent?.agentId ?? null, defaultName: tokenAgent?.name ?? null,
+        defaultColor: tokenAgent?.color ?? null, defaultAgentType: tokenAgent?.agentType ?? null,
         isProtectedAgentId: (/** @type {string} */ id) => Boolean(rt.events.agents.getRoutingCandidate(id)),
         authorizeDelegatedTarget: (/** @type {any} */ payload, /** @type {string} */ targetId) => authorizeDelegatedPresenceTarget({ tokenAgent, payload, targetId, ctx }),
+        ...buildLocalTokenVerifiers(ctx), authedByAgentToken: Boolean(tokenAgent), requirePageToken: true,
       }));
       if (status === 200 && request.method === 'POST' && body?.agent?.agentId) {
         rt.events.agents.recordActivity(body.agent.agentId, {
@@ -287,19 +297,14 @@ export function createCollabRouteHandlers() {
 
     agents: async ctx => {
       const { status, body, headers } = await ctx.rt.events.sessionsBridge.handleAgentsRoute(
-        ctx.request,
-        ctx.subpath,
-        ctx.origin,
-        { verifyPageToken: ctx.rt.verifyPageToken, readOptionalJson },
+        ctx.request, ctx.subpath, ctx.origin, { ...buildLocalTokenVerifiers(ctx), readOptionalJson },
       );
       return ctx.deps.http.json(ctx.response, status, body, headers);
     },
 
     previews: async ctx => {
       const { status, body, headers } = await handlePreviews(ctx.rt.events.previews, ctx.request, ctx.subpath, {
-        origin: ctx.origin,
-        host: ctx.deps.runtime.getHost(),
-        load: ctx.rt.load,
+        origin: ctx.origin, host: ctx.deps.runtime.getHost(), load: ctx.rt.load, ...buildLocalTokenVerifiers(ctx), requirePageToken: true,
       });
       return ctx.deps.http.json(ctx.response, status, body, headers);
     },
@@ -416,10 +421,8 @@ export function createCollabRouteHandlers() {
 
     'layout-guard': async ctx => {
       const layoutGuardResult = await handleLayoutGuardRoute(ctx.request, {
-        subpath: ctx.subpath,
-        origin: ctx.origin,
-        layoutGuard: ctx.rt.events.layoutGuard,
-        onRestored: ctx.rt.events.notifyChangesUpdated,
+        subpath: ctx.subpath, origin: ctx.origin, layoutGuard: ctx.rt.events.layoutGuard,
+        onRestored: ctx.rt.events.notifyChangesUpdated, ...buildLocalTokenVerifiers(ctx), requirePageToken: true,
       });
       if (!layoutGuardResult) return ROUTE_PASS_THROUGH;
       return ctx.deps.http.json(ctx.response, layoutGuardResult.status, layoutGuardResult.body, layoutGuardResult.headers);

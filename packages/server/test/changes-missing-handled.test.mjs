@@ -125,7 +125,7 @@ test('[业务] R2 可逆 missing 语义：源单条缺席后写入与重启保�
   const canvasInfo = await httpJson(app.origin + '/' + app.slug, '/api/canvas');
   const delApiRes = await httpJson(app.origin + '/' + app.slug, '/api/annotations', {
     method: 'PATCH',
-    headers: { 'If-Match': `"${canvasInfo.json.etags.annotations}"` },
+    headers: { 'X-Miyoo-Control-Token': app.controlToken, 'If-Match': `"${canvasInfo.json.etags.annotations}"` },
     body: { op: 'delete', id: 'c-del-api' },
   });
   assert.equal(delApiRes.status, 200);
@@ -218,7 +218,7 @@ test('[业务] #28 补评重试防重复专项：已完成评论补评重试不�
   const canvasBeforeR1 = await httpJson(app.origin + '/' + app.slug, '/api/canvas');
   const addReply1 = await httpJson(app.origin + '/' + app.slug, '/api/annotations', {
     method: 'PATCH',
-    headers: { 'If-Match': `"${canvasBeforeR1.json.etags.annotations}"` },
+    headers: { 'X-Miyoo-Control-Token': app.controlToken, 'If-Match': `"${canvasBeforeR1.json.etags.annotations}"` },
     body: {
       op: 'reply',
       id: 'c-followup',
@@ -293,7 +293,7 @@ test('[业务] #28 补评重试防重复专项：已完成评论补评重试不�
   const canvasBeforeR2 = await httpJson(app.origin + '/' + app.slug, '/api/canvas');
   const addReply2 = await httpJson(app.origin + '/' + app.slug, '/api/annotations', {
     method: 'PATCH',
-    headers: { 'If-Match': `"${canvasBeforeR2.json.etags.annotations}"` },
+    headers: { 'X-Miyoo-Control-Token': app.controlToken, 'If-Match': `"${canvasBeforeR2.json.etags.annotations}"` },
     body: {
       op: 'reply',
       id: 'c-followup',
@@ -381,7 +381,7 @@ test('[业务] #28 补评重试防重复专项：已完成评论补评重试不�
   const canvasForEdit = await httpJson(app.origin + '/' + app.slug, '/api/canvas');
   const editNoteRes = await httpJson(app.origin + '/' + app.slug, '/api/annotations', {
     method: 'PATCH',
-    headers: { 'If-Match': `"${canvasForEdit.json.etags.annotations}"` },
+    headers: { 'X-Miyoo-Control-Token': app.controlToken, 'If-Match': `"${canvasForEdit.json.etags.annotations}"` },
     body: { op: 'update', id: 'c-edit', changes: { text: '已改版正文' } },
   });
   assert.equal(editNoteRes.status, 200);
@@ -486,7 +486,7 @@ test('[业务] #28 补评重试后无其他改动时全局可投递数为 0 且�
   const cBefore = await httpJson(app.origin + '/' + app.slug, '/api/canvas');
   await httpJson(app.origin + '/' + app.slug, '/api/annotations', {
     method: 'PATCH',
-    headers: { 'If-Match': `"${cBefore.json.etags.annotations}"` },
+    headers: { 'X-Miyoo-Control-Token': app.controlToken, 'If-Match': `"${cBefore.json.etags.annotations}"` },
     body: {
       op: 'reply',
       id: 'c-solo',
@@ -552,10 +552,12 @@ test('[鉴权] #28 Stage B3：正式 agentBindings、禁止并存/命令字段�
   const holder = trackApp(t, await start({ project: env.projectDir, profile: env.profileDir, port: 0, hostAdapter }));
   const app = holder.get();
 
-  // 1) 主画布 HTML 注入 miyoo-page-token；代理子域与 /api/status /api/changes 均不泄露
-  const htmlRes = await fetch(app.origin + '/' + app.slug + '/');
+  // 1) 主画布 HTML 注入 miyoo-page-token（需浏览器文档导航头）；代理子域与 /api/status /api/changes 均不泄露
+  const htmlRes = await httpJson(app.origin + '/' + app.slug, '/', {
+    headers: { 'Sec-Fetch-Dest': 'document', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Site': 'same-origin' },
+  });
   assert.equal(htmlRes.status, 200);
-  const htmlText = await htmlRes.text();
+  const htmlText = htmlRes.text;
   const tokenMatch = /<meta\s+name="miyoo-page-token"\s+content="([a-f0-9]{64})">/i.exec(htmlText);
   assert.ok(tokenMatch, '主画布 HTML 必须注入 64 hex 页面令牌');
   const pageToken = tokenMatch[1];

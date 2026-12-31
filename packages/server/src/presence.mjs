@@ -1,5 +1,6 @@
 // @ts-check
 import { disposeQuietly } from '@miyoo/schema/errors';
+import { authorizeLocalProtectedRequest } from './domains/security-public/local-trust-auth.mjs';
 import {
   deriveBatchPresence,
   isUnfinishedPresenceItem as isUnfinishedItem,
@@ -330,7 +331,7 @@ function readBody(request) {
  * @param {any} request
  * @param {string} pathname
  * @param {string} origin
- * @param {{ overrideAgentId?: string | null, defaultName?: string | null, defaultColor?: string | null, defaultAgentType?: string | null, isProtectedAgentId?: ((id: string) => boolean) | null, authorizeDelegatedTarget?: ((body: any, targetId?: string) => Promise<boolean> | boolean) | null }} [options]
+ * @param {{ overrideAgentId?: string | null, defaultName?: string | null, defaultColor?: string | null, defaultAgentType?: string | null, isProtectedAgentId?: ((id: string) => boolean) | null, authorizeDelegatedTarget?: ((body: any, targetId?: string) => Promise<boolean> | boolean) | null, verifyPageToken?: ((token: string) => boolean) | null, verifyControlToken?: ((token: string) => boolean) | null, authedByAgentToken?: boolean, requirePageToken?: boolean }} [options]
  */
 export async function handlePresence(hub, request, pathname, origin, {
   overrideAgentId = null,
@@ -339,6 +340,10 @@ export async function handlePresence(hub, request, pathname, origin, {
   defaultAgentType = null,
   isProtectedAgentId = null,
   authorizeDelegatedTarget = null,
+  verifyPageToken = null,
+  verifyControlToken = null,
+  authedByAgentToken = false,
+  requirePageToken = true,
 } = {}) {
   const collection = pathname === '/api/presence';
   const allow = collection ? 'GET, POST' : 'DELETE';
@@ -347,9 +352,11 @@ export async function handlePresence(hub, request, pathname, origin, {
     if (!allow.split(', ').includes(request.method)) {
       return { status: 405, body: { message: '请求方法不受支持' }, headers: { Allow: allow } };
     }
-    if (request.headers.origin !== undefined && request.headers.origin !== origin) {
-      throw new PresenceError(403, 'Origin 不匹配');
-    }
+    const auth = authorizeLocalProtectedRequest(request, origin, {
+      verifyControlToken, authedByAgentToken: authedByAgentToken || Boolean(overrideAgentId),
+      verifyPageToken, requirePageToken,
+    });
+    if (!auth.ok) return { status: auth.status, body: auth.body };
     if (collection) {
       const raw = await readBody(request);
       if (overrideAgentId) {

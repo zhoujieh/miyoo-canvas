@@ -26,6 +26,8 @@ async function dispatchFigmaApiRoute(ctx) {
     projectDir: meta?.projectDir,
     profileDir,
     slug: meta?.slug,
+    verifyControlToken: (/** @type {string} */ token) => ctx.deps.security.validControlToken(token, ctx.deps.security.controlToken),
+    verifyAgentToken: (/** @type {string} */ token) => rt?.events?.agents?.getByLeaseToken?.(token) ?? null,
     ...(figmaImportOpts?.fetchImpl ? { fetchImpl: figmaImportOpts.fetchImpl } : {}),
     ...(figmaImportOpts?.sleepImpl ? { sleepImpl: figmaImportOpts.sleepImpl } : {}),
     figmaManager: ctx.shared.getFigmaImportManager(),

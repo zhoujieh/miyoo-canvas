@@ -23,6 +23,7 @@ import {
 } from './agent-sessions.mjs';
 import { handleAgents } from './agents.mjs';
 import { collectBotSessionContext, resolveAuthorizedBot } from './bot-session-leases.mjs';
+import { authorizeLocalProtectedRequest } from './domains/security-public/local-trust-auth.mjs';
 import { assertBrowserWriteAuthorized } from './changes.mjs';
 import { collectBoundAgents, expectedOrcaAgentId } from './host-wakeup.mjs';
 import { syncInferredOrcaPresence } from './orca-presence-observer.mjs';
@@ -56,12 +57,18 @@ class SessionApiError extends Error {
 }
 
 /**
- * 校验浏览器写操作 Origin 与页面令牌。
+ * 校验浏览器写操作 Origin 与页面令牌，或本机受控进程 ControlToken / AgentToken。
  * @param {any} request
  * @param {string} origin
- * @param {{ verifyPageToken?: any }} [opts]
+ * @param {{ verifyPageToken?: any, verifyControlToken?: ((token: string) => boolean) | null, verifyAgentToken?: ((token: string) => unknown) | null }} [opts]
  */
-function assertWriteOrigin(request, origin, { verifyPageToken } = {}) {
+function assertWriteOrigin(request, origin, { verifyPageToken, verifyControlToken = null, verifyAgentToken = null } = {}) {
+  const headers = request?.headers ?? {};
+  if (headers['x-miyoo-control-token'] !== undefined || headers['x-miyoo-agent-token'] !== undefined) {
+    const auth = authorizeLocalProtectedRequest(request, origin, { verifyControlToken, verifyAgentToken, verifyPageToken, requirePageToken: true });
+    if (!auth.ok) throw new SessionApiError(auth.status, auth.body.code, auth.body.message);
+    return;
+  }
   try {
     assertWriteAuthorizedDynamic(request, origin, { forbidAgentHeader: true, verifyPageToken, requirePageToken: true });
   } catch (/** @type {any} */ error) {
@@ -408,12 +415,12 @@ export function createProjectAgentSessionsBridge({
     handleAgentRemoved: presenceSync.handleAgentRemoved,
     reconcileOrphanBuilding: presenceSync.reconcileOrphanBuilding,
     close: presenceSync.close,
-    /** @param {any} request @param {string} subpath @param {string} origin @param {{ verifyPageToken?: any }} [opts] */
-    async handleSessionRoute(request, subpath, origin, { verifyPageToken } = {}) {
+    /** @param {any} request @param {string} subpath @param {string} origin @param {{ verifyPageToken?: any, verifyControlToken?: ((token: string) => boolean) | null, verifyAgentToken?: ((token: string) => unknown) | null }} [opts] */
+    async handleSessionRoute(request, subpath, origin, { verifyPageToken, verifyControlToken = null, verifyAgentToken = null } = {}) {
       try {
         if (subpath === '/api/agents/orca-catalog') return await launchHandlers.handleCatalog(request);
         if (subpath === '/api/agents/orca-models') return await launchHandlers.handleModels(request);
-        if (subpath === '/api/agents/sessions/launch') return await launchHandlers.handleLaunch(request, origin, { verifyPageToken });
+        if (subpath === '/api/agents/sessions/launch' || subpath === '/api/agents/launch') return await launchHandlers.handleLaunch(request, origin, { verifyPageToken, verifyControlToken, verifyAgentToken });
         if (subpath === '/api/agents/orca-candidates') {
           if (request.method !== 'GET') return { status: 405, headers: { Allow: 'GET' }, body: { message: '请求方法不受支持' } };
           const result = await fetchOrcaCandidates({ force: true });
@@ -428,15 +435,15 @@ export function createProjectAgentSessionsBridge({
         throw error;
       }
     },
-    /** @param {any} request @param {string} subpath @param {string} origin @param {{ verifyPageToken?: any, readOptionalJson?: any }} [opts] */
-    async handleAgentsRoute(request, subpath, origin, { verifyPageToken, readOptionalJson } = {}) {
+    /** @param {any} request @param {string} subpath @param {string} origin @param {{ verifyPageToken?: any, verifyControlToken?: ((token: string) => boolean) | null, verifyAgentToken?: ((token: string) => unknown) | null, readOptionalJson?: any }} [opts] */
+    async handleAgentsRoute(request, subpath, origin, { verifyPageToken, verifyControlToken = null, verifyAgentToken = null, readOptionalJson } = {}) {
       if (subpath === '/api/agents/refresh') {
         if (request.method !== 'POST') return { status: 405, headers: { Allow: 'POST' }, body: { message: '请求方法不受支持' } };
         if (request.headers.origin !== undefined && request.headers.origin !== origin) return { status: 403, body: { message: 'Origin 不匹配' } };
         const result = await refreshFromOrca({ force: false });
         return { status: 200, body: { ok: true, ...result, ...snapshot() } };
       }
-      const sessionRes = await this.handleSessionRoute(request, subpath, origin, { verifyPageToken });
+      const sessionRes = await this.handleSessionRoute(request, subpath, origin, { verifyPageToken, verifyControlToken, verifyAgentToken });
       if (sessionRes) return sessionRes;
       if (subpath === '/api/agents' && request.method === 'GET') {
         await reloadDoc();

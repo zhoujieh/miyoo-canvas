@@ -159,6 +159,7 @@ test('[持久化] review-media：音频上传、Range 流式回听、x-transcrip
     method: 'PATCH',
     headers: {
       Origin: origin,
+      'X-Miyoo-Control-Token': server.controlToken,
       'Content-Type': 'application/json',
       'If-Match': initialEtag,
     },
@@ -180,6 +181,7 @@ test('[持久化] review-media：音频上传、Range 流式回听、x-transcrip
     method: 'PATCH',
     headers: {
       Origin: origin,
+      'X-Miyoo-Control-Token': server.controlToken,
       'Content-Type': 'application/json',
       'If-Match': initialEtag,
     },
@@ -223,6 +225,7 @@ test('[持久化] review-media：音频上传、Range 流式回听、x-transcrip
     method: 'PATCH',
     headers: {
       Origin: origin,
+      'X-Miyoo-Control-Token': server.controlToken,
       'Content-Type': 'application/json',
       'If-Match': `"${afterAdd.etag}"`,
     },

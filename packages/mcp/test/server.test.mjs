@@ -17,7 +17,7 @@ test('[MCP] stdio MCP 协议与项目增量写入，并行 Presence 经真实 HT
   await cp(fixture, project, { recursive: true });
   const canvas = path.join(project, 'canvas/canvas.json');
   const layout = path.join(project, 'canvas/layout.json');
-  const app = await start({ project, port: 0, miyooHome });
+  const app = await start({ project, port: 0, lock: true, miyooHome });
   t.after(async () => {
     app.server.closeAllConnections();
     await app.close();
@@ -113,7 +113,7 @@ test('[MCP] MIYOO_PROJECT 与 MIYOO_SERVER 配置下，服务离线仍保存画�
   await cp(fixture, project, { recursive: true });
   const file = path.join(project, 'canvas/layout.json');
   await unlink(file);
-  const app = await start({ project, port: 0, miyooHome });
+  const app = await start({ project, port: 0, lock: true, miyooHome });
   await app.close();
   const c = launch(t, [], { ...process.env, MIYOO_HOME: miyooHome, MIYOO_PROJECT: project, MIYOO_SERVER: app.origin });
   const result = await c.tool('miyoo_upsert_board', { boardId: 'offline-board', x: 15, agentId: 'offline' });

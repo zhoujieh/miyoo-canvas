@@ -518,8 +518,8 @@ test('[MCP] M3 联调: 真实 MCP 登记 + 在场使用同一受信任身份，�
   assert.equal(mergedReady.find(a => a.agentId === id1).working, false);
   assert.equal(mergedReady.find(a => a.agentId === id1).lastBoardId, 'cart-ready');
 
-  const html = await (await fetch(`${app.origin}/${app.slug}/`)).text();
-  const pageToken = /<meta\s+name="miyoo-page-token"\s+content="([a-f0-9]{64})">/i.exec(html)?.[1];
+  const { fetchPageToken } = await import('../../server/test/helpers/fetch-page-token.mjs');
+  const pageToken = await fetchPageToken(app.origin, app.slug);
   assert.ok(pageToken);
 
   const changes0 = await fetch(`${app.origin}/${app.slug}/api/changes`).then(r => r.json());
@@ -1026,7 +1026,7 @@ test('[鉴权] S6: --dev-only 在默认安装端口下跳过自动心跳登记�
   const proj = path.join(temp, 'proj');
   await cp(new URL('../../server/test/fixtures/schema-v0/', import.meta.url), proj, { recursive: true });
 
-  const app = await start({ project: proj, port: 0, miyooHome });
+  const app = await start({ project: proj, port: 0, lock: true, miyooHome });
   t.after(async () => {
     await app.close();
     if (oldHome === undefined) delete process.env.MIYOO_HOME;
@@ -1108,7 +1108,7 @@ test('[鉴权] S6: --dev-only 在默认安装端口下跳过自动心跳登记�
     params: { name: 'miyoo_set_presence', arguments: { agentId: sharedAgentId, name: 'Primary', boardId: 'cart-ready' } },
   });
   assert.equal(presenceRes.result.isError, true);
-  assert.match(presenceRes.result.content[0].text, /403|租约/);
+  assert.match(presenceRes.result.content[0].text, /403|租约|Token/);
   assert.equal(postAgent403s, 0);
   inNoReg.end();
   noRegSrv.close();

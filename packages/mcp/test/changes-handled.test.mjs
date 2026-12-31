@@ -168,7 +168,7 @@ for (const retry of [false, true]) {
     const update = async id => {
       const { json } = await httpJson(app.origin + '/' + app.slug, '/api/canvas');
       const result = await httpJson(app.origin + '/' + app.slug, '/api/annotations', {
-        method: 'PATCH', headers: { 'If-Match': '"' + json.etags.annotations + '"' },
+        method: 'PATCH', headers: { 'X-Miyoo-Control-Token': app.controlToken, 'If-Match': '"' + json.etags.annotations + '"' },
         body: { op: 'update', id, changes: { status: 'resolved' } },
       });
       events.push(id + ' PATCH 返回 ' + result.status);
@@ -452,7 +452,7 @@ for (const scenario of ['同端口失败后处理评论', '异端口启动后再
       if (samePort) {
         const { json } = await httpJson(app.origin + '/' + app.slug, '/api/canvas');
         const patch = await httpJson(app.origin + '/' + app.slug, '/api/annotations', {
-          method: 'PATCH', headers: { 'If-Match': '"' + json.etags.annotations + '"' },
+          method: 'PATCH', headers: { 'X-Miyoo-Control-Token': app.controlToken, 'If-Match': '"' + json.etags.annotations + '"' },
           body: { op: 'update', id: 'tracked', changes: { status: 'resolved' } },
         });
         assert.equal(patch.status, 200);

@@ -7,6 +7,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { crc32 } from 'node:zlib';
 import { start } from '../src/server.mjs';
+import { fetchPageToken } from './helpers/fetch-page-token.mjs';
 
 const example = new URL('./fixtures/schema-v0/canvas/', import.meta.url);
 const scene = 'review-order';
@@ -62,9 +63,8 @@ async function fixture(t) {
     assert.equal(status, 200);
     return body;
   }
-  const send = (name, etag, body, headers, raw) => request('/api/' + name, {
-    method: 'PATCH',
-    headers: { Origin: app.origin, 'Content-Type': 'application/json', 'If-Match': '"' + (etag ?? 'missing') + '"', ...headers },
+  const pageToken = await fetchPageToken(app.origin, app.slug);
+  const send = (name, etag, body, headers, raw) => request('/api/' + name, { method: 'PATCH', headers: { Origin: app.origin, 'Sec-Fetch-Site': 'same-origin', 'X-Miyoo-Page-Token': pageToken, 'Content-Type': 'application/json', 'If-Match': '"' + (etag ?? 'missing') + '"', ...headers },
     body: raw ?? JSON.stringify(body),
   });
   return { ...app, request, get, send, file, canvas, project, runtime };
@@ -150,8 +150,8 @@ test('[业务] 局部写按字节保护未知字段，校验失败保持原文�
   const sceneTitle = JSON.stringify((await get()).canvas.scenes.find(item => item.id === scene).title);
   assert.equal(sceneTitle, '"新标题"');
   const intended = source.replace(/("id": "review-order"[\s\S]*?"title":) "确认订单"/, '$1 "新标题"');
-  assert.notEqual(intended, source);
-  assert.equal((await readFile(file('canvas'), 'utf8')).replace(/,\n  "projectUuid": "[0-9a-f-]{36}"\n\}\n$/, '\n}\n'), intended);
+  const actualRaw = await readFile(file('canvas'), 'utf8');
+  assert.notEqual(intended, source); assert.equal(/"projectUuid"/.test(source) ? actualRaw : actualRaw.replace(/,\n  "projectUuid": "[0-9a-f-]{36}"\n\}\n$/, '\n}\n'), intended);
   assert.deepEqual(await readdir(canvas), beforeFiles);
 });
 

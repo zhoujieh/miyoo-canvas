@@ -620,7 +620,7 @@ export function createReviewMedia({
       try {
         const { size } = await file.stat();
         const range = byteRange(request.headers.range, size);
-        const headers = { 'Content-Type': mime, 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, no-store' };
+        const headers = { 'Content-Type': mime, 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, no-store', 'Cross-Origin-Resource-Policy': 'same-origin' };
         if (!range) {
           response.writeHead(416, { ...headers, 'Content-Range': 'bytes */' + size });
           return response.end();

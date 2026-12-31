@@ -586,7 +586,7 @@ export async function boardSnapshot(request, url, origin, load, snapshots, { slu
       ? snapshots.peek(key) : await snapshots.get(key, input, url.searchParams.get('refresh') === '1', meta);
     if (!body) return { status: 204 };
     return { status: 200, body,
-      headers: { 'Content-Type': 'image/webp' } };
+      headers: { 'Content-Type': 'image/webp', 'Cross-Origin-Resource-Policy': 'same-origin' } };
   } catch {
     return { status: 502 };
   }

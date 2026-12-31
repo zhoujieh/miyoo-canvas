@@ -13,6 +13,7 @@
 import { randomUUID } from 'node:crypto';
 import { disposeQuietly, isExpectedErrorCode } from '@miyoo/schema/errors';
 import { lstat, mkdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
+import { authorizeLocalProtectedRequest } from './domains/security-public/local-trust-auth.mjs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { read, SCHEMA_VERSION, StoreError, validateDocument, write } from './schema-backup.mjs';
@@ -574,17 +575,15 @@ export function createLayoutGuard({ descDir, profileDir = null, extraProfileDirs
 /**
  * 处理 `/api/layout/restore-external` 与 `/api/layout/dismiss-external` 路由。
  */
-/** @param {any} request @param {{ subpath: string, origin: string, layoutGuard: any, onRestored?: (() => void) | null }} opts */
-export async function handleLayoutGuardRoute(request, { subpath, origin, layoutGuard, onRestored = null }) {
-  if (subpath !== '/api/layout/restore-external' && subpath !== '/api/layout/dismiss-external') {
-    return null;
-  }
-  if (request.method !== 'POST') {
-    return { status: 405, body: { message: '请求方法不受支持' }, headers: { Allow: 'POST' } };
-  }
-  if (request.headers.origin !== origin) {
-    return { status: 403, body: { code: 'ORIGIN_FORBIDDEN', message: 'Origin 不匹配' } };
-  }
+/** @param {any} request @param {{ subpath: string, origin: string, layoutGuard: any, onRestored?: (() => void) | null, verifyPageToken?: ((token: string) => boolean) | null, verifyControlToken?: ((token: string) => boolean) | null, verifyAgentToken?: ((token: string) => unknown) | null, requirePageToken?: boolean }} opts */
+export async function handleLayoutGuardRoute(request, {
+  subpath, origin, layoutGuard, onRestored = null,
+  verifyPageToken = null, verifyControlToken = null, verifyAgentToken = null, requirePageToken = true,
+}) {
+  if (subpath !== '/api/layout/restore-external' && subpath !== '/api/layout/dismiss-external') return null;
+  if (request.method !== 'POST') return { status: 405, body: { message: '请求方法不受支持' }, headers: { Allow: 'POST' } };
+  const auth = authorizeLocalProtectedRequest(request, origin, { verifyControlToken, verifyAgentToken, verifyPageToken, requirePageToken, requireOrigin: true });
+  if (!auth.ok) return { status: auth.status, body: auth.body };
   try {
     if (subpath === '/api/layout/restore-external') {
       const res = await layoutGuard.restore();
