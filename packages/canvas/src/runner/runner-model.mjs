@@ -311,14 +311,15 @@ export function resolveInitialRunnerState({ capabilities, isPublicReview = false
 
 /**
  * 计算容器当前场景对应的宿主标识，用于两级切端判定（同宿主热切 vs 跨宿主重载）。
- * @param {{ mode: string, entryId?: string, serviceId?: string | null, serviceContainerKind?: string | null }} target
+ * @param {{ mode: string, entryId?: string, serviceId?: string | null, serviceContainerKind?: string | null, entryHost?: string | null }} target
  */
 export function resolveRunnerHostKey(target) {
   if (!target) return '';
   if (target.mode === 'pc') return 'pc';
   if (target.mode === 'miniapp') return 'miniapp';
   if (target.mode === 'native') return `native:${target.entryId || ''}`;
-  return target.serviceContainerKind === 'app' ? 'browser-app' : 'browser';
+  const isExplicitAppHost = target.entryHost === 'app-ios' || target.entryHost === 'app-android' || target.entryHost === 'app-harmony';
+  return target.serviceContainerKind === 'app' && isExplicitAppHost ? 'browser-app' : 'browser';
 }
 
 /**

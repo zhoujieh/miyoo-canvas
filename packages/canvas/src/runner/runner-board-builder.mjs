@@ -61,13 +61,15 @@ export function stripContainerQueryParams(rawUrl, service = null) {
 }
 
 /**
- * 判定当前 H5/平板场景是否应激活服务声明的 App 容器（保留 JSBridge、容器参数与页面栈）。
+ * 判定当前 H5/平板场景是否应激活服务声明的 App 容器：
+ * 多端体验的 H5 / 平板模式代表真实移动/平板浏览器，默认走 `host: 'browser'`（不注入 App WebView 参数），
+ * 仅当入口显式声明 `app-ios` / `app-android` / `app-harmony` 时才激活 App 容器。
  * @param {{ mode?: string, serviceContainerKind?: string | null, entryHost?: string | null }} params
  */
 function shouldUseRunnerAppContainer({ mode, serviceContainerKind = null, entryHost = null }) {
   return (mode === 'h5' || mode === 'tablet')
     && serviceContainerKind === 'app'
-    && entryHost !== 'browser';
+    && (entryHost === 'app-ios' || entryHost === 'app-android' || entryHost === 'app-harmony');
 }
 
 /**

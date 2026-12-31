@@ -108,11 +108,16 @@ test('[业务] runner-model：两级切端（同宿主热切 vs 跨宿主重载�
   const pcOverride = buildRunnerFrameOverride({ mode: 'pc', serviceId: 'web', serviceContainerKind: 'app' });
   assert.deepEqual(pcOverride, { devicePreset: 'desktop', host: 'pc', orientation: 'landscape', serviceId: 'web' });
 
-  // App 容器服务在 H5/平板模式下省略 host（不硬写 host: 'browser'），入口显式 browser 时才保留 browser
+  // 多端体验 H5/平板默认走真实浏览器宿主（host: 'browser'），不把服务的 App 容器参数硬塞进 H5；
+  // 仅当入口显式声明 app-ios/app-android/app-harmony 时才激活 App 容器
   const appH5Override = buildRunnerFrameOverride({ mode: 'h5', serviceId: 'goods-dev', serviceContainerKind: 'app' });
-  assert.equal('host' in (appH5Override ?? {}), false);
+  assert.equal(appH5Override?.host, 'browser');
   const appTabletOverride = buildRunnerFrameOverride({ mode: 'tablet', serviceId: 'goods-dev', serviceContainerKind: 'app' });
-  assert.equal('host' in (appTabletOverride ?? {}), false);
+  assert.equal(appTabletOverride?.host, 'browser');
+  const explicitAppOverride = buildRunnerFrameOverride({
+    mode: 'h5', serviceId: 'goods-dev', serviceContainerKind: 'app', entryHost: 'app-ios',
+  });
+  assert.equal(explicitAppOverride?.host, 'app-ios');
   const explicitBrowserOverride = buildRunnerFrameOverride({
     mode: 'h5', serviceId: 'goods-dev', serviceContainerKind: 'app', entryHost: 'browser',
   });
@@ -220,7 +225,7 @@ test('[业务] runner-model：应用环境模型不列出平铺画板、支持�
   assert.equal(miniSvcCaps.miniappEntries[0].id, 'svc:wxa-dev');
 });
 
-test('[业务] runner-model：App 容器服务保留 query、PC 模式清理 query、board.theme 默认 light 不随暗黑工作台反色', () => {
+test('[业务] runner-model：H5/PC 模式均清理 App 容器 query 并走真实浏览器宿主，board.theme 默认 light 不随暗黑工作台反色', () => {
   const prevDoc = globalThis.document;
   try {
     /** @type {any} */ (globalThis).document = { documentElement: { dataset: { theme: 'dark' } } };
@@ -262,11 +267,13 @@ test('[业务] runner-model：App 容器服务保留 query、PC 模式清理 que
       data,
       hasLoginCookie: true,
     });
-    assert.equal(h5LoggedIn.board?.context?.host, undefined);
+    assert.equal(h5LoggedIn.board?.context?.host, 'browser');
+    assert.equal(h5LoggedIn.source?.container, undefined);
     assert.equal(h5LoggedIn.board?.theme, 'light');
     assert.match(h5LoggedIn.source?.url ?? '', /\/goods\?/);
-    assert.match(h5LoggedIn.source?.url ?? '', /is_full=1/);
-    assert.match(h5LoggedIn.source?.url ?? '', /client_type=ios/);
+    assert.doesNotMatch(h5LoggedIn.source?.url ?? '', /is_full=1/);
+    assert.doesNotMatch(h5LoggedIn.source?.url ?? '', /client_type=ios/);
+    assert.match(h5LoggedIn.source?.url ?? '', /tab=1/);
 
     const h5LoggedOut = buildRunnerBoardAndSource({
       state: { mode: 'h5', h5Preset: 'iphone-14', orientation: 'portrait', entryId: 'svc:goods-dev' },
