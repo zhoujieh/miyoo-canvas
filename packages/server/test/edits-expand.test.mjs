@@ -127,6 +127,17 @@ test('[业务] addScene 支持 placeholder 占位画板与 x-agent-status，拒�
   });
   assert.equal(placeholderInterrupted.status, 200);
 
+  const frameAdded = await send(placeholderInterrupted.body.etag, {
+    op: 'addScene',
+    scene: {
+      id: 'frame-manual-1',
+      title: 'Frame 1',
+      device: 'iphone-se',
+      source: { kind: 'frame', frameId: 'frame-manual-1', path: 'frames/frame-manual-1.html', origin: 'manual' },
+    },
+  });
+  assert.equal(frameAdded.status, 200);
+
   for (const invalidScene of [
     { id: 'bad-status', title: '非法状态', source: { kind: 'placeholder' }, 'x-agent-status': 'unknown' },
     { id: 'null-status', title: '空状态', source: { kind: 'placeholder' }, 'x-agent-status': null },
@@ -134,8 +145,10 @@ test('[业务] addScene 支持 placeholder 占位画板与 x-agent-status，拒�
     { id: 'mix-service', title: '混带 service', source: { kind: 'placeholder', service: 'shop' } },
     { id: 'mix-path', title: '混带 path', source: { kind: 'placeholder', path: '/x' } },
     { id: 'bad-reason', title: '非法 reason', source: { kind: 'placeholder', reason: 123 } },
+    { id: 'bad-frame-id', title: '非法 frameId', source: { kind: 'frame', frameId: '../escape', path: 'frames/../escape.html' } },
+    { id: 'bad-frame-path', title: '路径不匹配', source: { kind: 'frame', frameId: 'frame-ok1', path: 'frames/frame-other.html' } },
   ]) {
-    const res = await send(placeholderInterrupted.body.etag, { op: 'addScene', scene: invalidScene });
+    const res = await send(frameAdded.body.etag, { op: 'addScene', scene: invalidScene });
     assert.equal(res.status, 422, `应拒绝 ${invalidScene.id}`);
   }
 });

@@ -26,8 +26,29 @@ export function mergeSceneData(target, patchData, at, { object, requireObject, r
 const NEW_LINK_FIELDS = ['id', 'kind', 'from', 'to', 'label', 'labelPosition', 'anchor'];
 const ANCHOR_FIELDS = ['selector', 'text', 'route', 'side', 'point'];
 
+const FRAME_SOURCE_ID_RE = /^frame-[a-z0-9][a-z0-9_-]{1,56}$/;
+const FRAME_ORIGINS = new Set(['manual', 'figma']);
+
 /** @param {any} source @param {string} at @param {any} helpers */
-function validateSceneSource(source, at, { object, requireObject, reject }) {
+function validateFrameSceneSource(source, at, { object, requireObject, reject }) {
+  requireObject(source, ['kind', 'frameId', 'path', 'origin', 'figma'], at, false);
+  if (typeof source.frameId !== 'string' || !FRAME_SOURCE_ID_RE.test(source.frameId)) {
+    reject(422, 'STRUCTURE_INVALID', at + '/frameId', 'frameId 格式无效');
+  }
+  if (source.path !== `frames/${source.frameId}.html`) {
+    reject(422, 'STRUCTURE_INVALID', at + '/path', 'path 必须与 frameId 严格匹配');
+  }
+  if (Object.hasOwn(source, 'origin') && (typeof source.origin !== 'string' || !FRAME_ORIGINS.has(source.origin))) {
+    reject(422, 'STRUCTURE_INVALID', at + '/origin', 'origin 必须是 manual 或 figma');
+  }
+  if (Object.hasOwn(source, 'figma') && !object(source.figma)) {
+    reject(422, 'STRUCTURE_INVALID', at + '/figma', 'figma 元数据必须是对象');
+  }
+}
+
+/** @param {any} source @param {string} at @param {any} helpers */
+function validateSceneSource(source, at, helpers) {
+  const { object, requireObject, reject } = helpers;
   if (!object(source)) reject(422, 'STRUCTURE_INVALID', at, '场景来源必须是对象');
   if (source.kind === 'placeholder') {
     requireObject(source, ['kind', 'reason'], at, false);
@@ -36,8 +57,12 @@ function validateSceneSource(source, at, { object, requireObject, reject }) {
     }
     return;
   }
+  if (source.kind === 'frame') {
+    validateFrameSceneSource(source, at, helpers);
+    return;
+  }
   if (source.kind !== 'url') {
-    reject(422, 'STRUCTURE_INVALID', at + '/kind', '场景来源 kind 必须是 url 或 placeholder');
+    reject(422, 'STRUCTURE_INVALID', at + '/kind', '场景来源 kind 必须是 url、frame 或 placeholder');
   }
   const hasService = Object.hasOwn(source, 'service');
   const hasUrl = Object.hasOwn(source, 'url');
