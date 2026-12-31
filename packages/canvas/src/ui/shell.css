@@ -26,11 +26,11 @@ html[data-input-modality="keyboard"] :is(.ui-button, .ui-icon-button):focus-visi
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
-html[data-input-modality="keyboard"] .ui-input:not(:has([role="spinbutton"])):not(:is(.canvas-inspector-field, .canvas-annotation-overlay) .ui-input):focus-within {
+html[data-input-modality="keyboard"] :where(.ui-input):focus-within {
   outline: 2px solid var(--focus-ring);
   outline-offset: 0;
 }
-html:not([data-input-modality="keyboard"]) .ui-input:not(:has([role="spinbutton"])):not(:is(.canvas-inspector-field, .canvas-annotation-overlay) .ui-input):focus-within {
+html:not([data-input-modality="keyboard"]) :where(.ui-input):focus-within {
   outline: none;
 }
 html[data-input-modality="keyboard"] .ui-shortcut-hint:focus-visible {
@@ -48,18 +48,15 @@ html[data-input-modality="keyboard"] :is(.ui-field, .ui-input, .canvas-token-sea
 :is(.ui-field, .ui-input, .canvas-token-search, .canvas-comment-composer) :is(:focus, :focus-visible) {
   outline: none;
 }
+:is(.ui-field, .canvas-comment-input, .canvas-token-search) .ui-input:focus-within {
+  outline: none;
+}
 html[data-input-modality="keyboard"] .scene-nav-icon-trigger:focus-visible {
   outline: none;
 }
 html[data-input-modality="keyboard"] .scene-icon-picker-item:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
-}
-.canvas-comment-input .ui-input,
-.canvas-comment-input .ui-input:focus-within {
-  border: 0;
-  outline: none;
-  background: transparent;
 }
 html[data-input-modality="keyboard"] .workspace-status-sim:focus-visible,
 html[data-input-modality="keyboard"] .workspace-status-voice:focus-visible,

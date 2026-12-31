@@ -340,12 +340,6 @@ dialog.ui-drawer .ui-panel {
   background: var(--colors-surface-sunken);
   color: var(--colors-text-secondary);
 }
-.ui-panel-grid .canvas-inspector-color-field .ui-input {
-  background-color: transparent;
-}
-.change-sheet-popover .canvas-comment-input .ui-input {
-  background-color: transparent;
-}
 :is(.canvas-inline-stage, .change-sheet-popover) :is(.canvas-inline-composer, .canvas-inline-reply-bar, .annotation-edit-form, .comment-composer-bar) button[type="submit"]:not(:disabled, [aria-disabled="true"]) {
   background: var(--colors-inspect);
   color: var(--colors-on-primary);

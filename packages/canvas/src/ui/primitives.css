@@ -259,7 +259,7 @@ button.ui-section-header {
   color: var(--colors-text);
   font: var(--typography-body);
 }
-.ui-field:has(:disabled, [aria-disabled="true"]) {
+.ui-field:has(:disabled, [aria-disabled="true"], [data-disabled="true"]) {
   background: var(--fill-hover);
   color: var(--colors-text-disabled);
 }
@@ -1409,14 +1409,14 @@ button.agent-avatar-button:hover {
 :is(.ui-button, .ui-icon-button):not(:disabled, [aria-disabled="true"], .workspace-pill):hover {
   box-shadow: none;
 }
-.ui-input:not(:has([role="spinbutton"])):not(:is(.canvas-inspector-field, .canvas-annotation-overlay) .ui-input) {
+:where(.ui-input) {
   border-radius: var(--rounded-md);
   box-shadow: none;
 }
-.ui-input:not(:has([role="spinbutton"])):not(:is(.canvas-inspector-field, .canvas-annotation-overlay) .ui-input) :is(input, textarea, [role="combobox"]) {
+:where(.ui-input) :where(input, textarea, [role="combobox"]) {
   box-shadow: none;
 }
-html:not([data-input-modality="keyboard"]) .ui-input:not(:has([role="spinbutton"])):not(:is(.canvas-inspector-field, .canvas-annotation-overlay) .ui-input):focus-within {
+html:not([data-input-modality="keyboard"]) :where(.ui-input):focus-within {
   box-shadow: none;
 }
 .canvas-inspector-field :is(.ui-input, .ui-input input, .ui-input textarea, .ui-input [role="combobox"]) {
@@ -1597,10 +1597,6 @@ dialog.ui-drawer .ui-panel {
 .canvas-comment-composer {
   border-radius: var(--rounded-md);
 }
-.canvas-comment-input .ui-input,
-.canvas-comment-input .ui-input:focus-within {
-  box-shadow: none;
-}
 .canvas-comment-input textarea {
   box-shadow:none;
 }
@@ -1628,12 +1624,6 @@ dialog.ui-drawer .ui-panel {
 }
 .scene-edge-trigger .scene-edge-mark {
   border-radius: var(--rounded-full);
-}
-.ui-panel-grid .canvas-inspector-color-field .ui-input {
-  box-shadow: none;
-}
-.change-sheet-popover .canvas-comment-input .ui-input {
-  box-shadow: none;
 }
 :is(.canvas-inline-stage, .change-sheet-popover) :is(.canvas-inline-composer, .canvas-inline-reply-bar, .comment-composer-bar) {
   border-radius: var(--rounded-capsule);
@@ -1664,6 +1654,12 @@ dialog.ui-drawer .ui-panel {
 }
 .canvas-free-text-toolbar .canvas-free-text-size .ui-input {
   border-radius: var(--rounded-full);
+  box-shadow: none;
+}
+/* 单层输入表面契约（外轮廓/阴影归 primitives.css）：复合输入壳内嵌套控件统一清零圆角与阴影。 */
+:is(.ui-field, .canvas-comment-input, .canvas-token-search) :is(.ui-input, .ui-input input, .ui-input textarea, .ui-input [role="combobox"], input, textarea, [role="combobox"]),
+:is(.ui-field, .canvas-comment-input, .canvas-token-search) :is(.ui-input, input, textarea, [role="combobox"]):is(:hover, :focus-within, :disabled, [aria-disabled="true"], [data-disabled="true"]) {
+  border-radius: 0;
   box-shadow: none;
 }
 .section-surface {
