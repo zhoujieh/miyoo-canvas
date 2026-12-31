@@ -25,11 +25,12 @@ const Tooltip = /** @type {import('react').ComponentType<any>} */ (RawTooltip);
 const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
 
 /**
- * 通用扩展左栏入口底座（统一处理展开态、48px 窄条折叠 Tooltip 与本地模式右键隐藏）
+ * 通用扩展左栏入口底座（统一处理展开态、48px 窄条折叠 Tooltip、激活态与本地模式右键隐藏）
  * @param {{
  *   descriptor: import('./extension-descriptor.mjs').WorkspaceExtensionDescriptor,
  *   collapsed?: boolean,
  *   isPublicReview?: boolean,
+ *   isActive?: boolean,
  *   onOpen?: (() => void) | null,
  *   onHide?: (() => void) | null,
  * }} props
@@ -38,6 +39,7 @@ export function ExtensionLeftNavEntry({
   descriptor,
   collapsed = false,
   isPublicReview = false,
+  isActive = false,
   onOpen = null,
   onHide = null,
 }) {
@@ -48,6 +50,8 @@ export function ExtensionLeftNavEntry({
     <SideNavItem
       className={[entryClass, collapsed && `${entryClass}-rail`].filter(Boolean).join(' ')}
       data-testid={slot?.testId || `left-nav-${descriptor.id}-btn`}
+      data-active={isActive ? 'true' : undefined}
+      isSelected={isActive}
       icon={<Glyph name={descriptor.icon} size={16} />}
       label={descriptor.label}
       onClick={() => onOpen?.()}
@@ -131,15 +135,17 @@ function useLegacySsePropBridge({
   }, [topicHub, requirementBoardEventKey, componentLibraryEventKey, componentLibraryRecommendation]);
 }
 
-/** @param {{ descriptors: any[], activeOverlayId: string | null, runtimeStore: any, env: any, commandBus: any }} props */
-function ExtensionOverlayHost({ descriptors, activeOverlayId, runtimeStore, env, commandBus }) {
+/** @param {{ descriptors: any[], activeOverlayId: string | null, runtimeStore: any, env: any, commandBus: any, placement?: 'viewport' | 'stage', includeRuntimes?: boolean }} props */
+function ExtensionOverlayHost({ descriptors, activeOverlayId, runtimeStore, env, commandBus, placement = 'viewport', includeRuntimes = true }) {
   return (
     <>
-      {descriptors.map(descriptor => (descriptor.Runtime
+      {includeRuntimes && descriptors.map(descriptor => (descriptor.Runtime
         ? <ExtensionRuntimeMount key={`rt:${descriptor.id}`} descriptor={descriptor} runtimeStore={runtimeStore} env={env} />
         : null))}
       {descriptors.map(descriptor => {
         if (!descriptor.overlay) return null;
+        const overlayPlacement = descriptor.overlay.placement === 'stage' ? 'stage' : 'viewport';
+        if (overlayPlacement !== placement) return null;
         const overlayId = descriptor.overlay.id;
         const open = activeOverlayId === overlayId;
         if (!open) return null;
@@ -189,7 +195,7 @@ function buildExtensionRightPaneRegistry(rightPanes, descriptors, runtimeStore, 
 }
 
 /** @param {any} params */
-function buildExtensionLeftTopSlots({ leftTopSlots, descriptors, isPublicReview, hiddenById, resolveHasContent, onOpen, onHide }) {
+function buildExtensionLeftTopSlots({ leftTopSlots, descriptors, isPublicReview, hiddenById, activeOverlayId, resolveHasContent, onOpen, onHide }) {
   const registry = createLeftTopSlotRegistry(leftTopSlots?.entries?.() ?? []);
   const existingIds = new Set(registry.entries().map(item => item.id));
   for (const descriptor of descriptors) {
@@ -197,6 +203,7 @@ function buildExtensionLeftTopSlots({ leftTopSlots, descriptors, isPublicReview,
     const hasContent = resolveHasContent(descriptor);
     const hidden = Boolean(hiddenById[descriptor.id]);
     if (!shouldShowExtensionLeftEntry(descriptor, { isPublicReview, hidden, hasContent })) continue;
+    const isActive = Boolean(descriptor.overlay && activeOverlayId === descriptor.overlay.id);
     registry.register({
       id: descriptor.id,
       order: descriptor.order,
@@ -206,6 +213,7 @@ function buildExtensionLeftTopSlots({ leftTopSlots, descriptors, isPublicReview,
           descriptor={descriptor}
           collapsed={collapsed}
           isPublicReview={isPublicReview}
+          isActive={isActive}
           onOpen={() => onOpen(descriptor)}
           onHide={isPublicReview ? null : () => onHide(descriptor)}
         />
@@ -299,8 +307,13 @@ export function useWorkspaceExtensions({
     descriptor.deriveHasContent ? Boolean(descriptor.deriveHasContent(env)) : Boolean(hasContentById[descriptor.id])
   ), [env, hasContentById]);
   const handleOpenExtension = useCallback((/** @type {any} */ descriptor) => {
+    const curOverlayId = workspaceStore?.getState?.().activeOverlayId ?? null;
+    if (!descriptor.rightPane && descriptor.overlay && curOverlayId === descriptor.overlay.id) {
+      commandBus?.dispatch(WORKSPACE_COMMANDS.CLOSE_OVERLAY, descriptor.overlay.id);
+      return;
+    }
     dispatchExtensionOpen(descriptor, commandBus);
-  }, [commandBus]);
+  }, [commandBus, workspaceStore]);
   const handleHideExtension = useCallback((/** @type {any} */ descriptor) => {
     setExtensionHidden(descriptor, true);
     dispatchExtensionHideCleanup(descriptor, commandBus);
@@ -310,21 +323,24 @@ export function useWorkspaceExtensions({
     dispatchExtensionOpen(descriptor, commandBus);
   }, [setExtensionHidden, commandBus]);
 
+  const activeOverlayId = useStoreSelector(
+    workspaceStore ?? { getState: () => ({ activeOverlayId: null }), subscribe: () => () => {} },
+    (/** @type {any} */ s) => s?.activeOverlayId ?? null,
+  );
   const resolveLeftTopSlots = useCallback((/** @type {string | undefined} */ _activeTabKind) => (
     buildExtensionLeftTopSlots({
-      leftTopSlots, descriptors, isPublicReview, hiddenById,
+      leftTopSlots, descriptors, isPublicReview, hiddenById, activeOverlayId,
       resolveHasContent, onOpen: handleOpenExtension, onHide: handleHideExtension,
     })
-  ), [leftTopSlots, descriptors, resolveHasContent, hiddenById, isPublicReview, handleOpenExtension, handleHideExtension]);
+  ), [leftTopSlots, descriptors, resolveHasContent, hiddenById, activeOverlayId, isPublicReview, handleOpenExtension, handleHideExtension]);
 
   const addablePaneItems = useMemo(() => buildAddableItems({
     newMenu, rightPaneRegistry, descriptors, isPublicReview, hiddenById,
     hasContentOf: resolveHasContent, onRestore: handleRestoreExtension,
   }), [newMenu, rightPaneRegistry, descriptors, isPublicReview, hiddenById, resolveHasContent, handleRestoreExtension]);
 
-  const activeOverlayId = useStoreSelector(
-    workspaceStore ?? { getState: () => ({ activeOverlayId: null }), subscribe: () => () => {} },
-    (/** @type {any} */ s) => s?.activeOverlayId ?? null,
+  const hasStageOverlay = Boolean(
+    activeOverlayId && descriptors.some((/** @type {any} */ d) => d.overlay?.id === activeOverlayId && d.overlay.placement === 'stage'),
   );
   const overlaysNode = (
     <ExtensionOverlayHost
@@ -333,11 +349,25 @@ export function useWorkspaceExtensions({
       runtimeStore={runtimeStore}
       env={env}
       commandBus={commandBus}
+      placement="viewport"
+      includeRuntimes
     />
   );
+  const stageOverlaysNode = hasStageOverlay ? (
+    <ExtensionOverlayHost
+      descriptors={descriptors}
+      activeOverlayId={activeOverlayId}
+      runtimeStore={runtimeStore}
+      env={env}
+      commandBus={commandBus}
+      placement="stage"
+      includeRuntimes={false}
+    />
+  ) : null;
 
   return {
     rightPaneRegistry, resolveLeftTopSlots, addablePaneItems,
-    activeOverlayId, hasActiveOverlay: Boolean(activeOverlayId), overlaysNode, runtimeStore,
+    activeOverlayId, hasActiveOverlay: Boolean(activeOverlayId), hasStageOverlay,
+    overlaysNode, stageOverlaysNode, runtimeStore,
   };
 }

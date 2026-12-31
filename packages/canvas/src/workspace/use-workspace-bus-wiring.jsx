@@ -109,6 +109,9 @@ function registerWorkspaceBusCommands(commandBus, workspaceStore, latestRef) {
   ), opts);
 
   commandBus.register(WORKSPACE_COMMANDS.ACTIVATE_CANVAS, 10, () => {
+    if (workspaceStore.getState().activeOverlayId) {
+      workspaceStore.setState({ activeOverlayId: null });
+    }
     const l = latestRef.current.layout;
     if (l.rightPane.fullscreen) l.toggleRightFullscreen();
     return true;
@@ -167,6 +170,9 @@ function registerWorkspaceBusCommands(commandBus, workspaceStore, latestRef) {
   ), opts);
   commandBus.register(WORKSPACE_COMMANDS.OPEN_RIGHT_TAB, 10, payload => {
     if (!payload?.kind) return false;
+    if (workspaceStore.getState().activeOverlayId) {
+      workspaceStore.setState({ activeOverlayId: null });
+    }
     latestRef.current.layout.openTab(payload.kind, payload.options);
     return true;
   }, opts);

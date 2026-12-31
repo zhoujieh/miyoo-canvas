@@ -15,6 +15,7 @@ const MorphGlyph = /** @type {import('react').ComponentType<any>} */ (RawMorphGl
  *   activeTabId?: string | null,
  *   fullscreen?: boolean,
  *   collapsed?: boolean,
+ *   dormant?: boolean,
  *   width?: number,
  *   maxWidth?: number,
  *   registry?: any,
@@ -31,8 +32,7 @@ const MorphGlyph = /** @type {import('react').ComponentType<any>} */ (RawMorphGl
 export function WorkspaceRightPane({
   tabs = [],
   activeTabId = null,
-  fullscreen = false,
-  collapsed = false,
+  fullscreen = false, collapsed = false, dormant = false,
   width = RIGHT_DEFAULT_WIDTH,
   maxWidth = RIGHT_MAX_WIDTH,
   registry = null,
@@ -105,8 +105,8 @@ export function WorkspaceRightPane({
       data-collapsed={collapsed ? 'true' : undefined}
       data-resizing={resizing ? 'true' : undefined}
       data-testid="workspace-right-pane"
-      aria-hidden={collapsed || undefined}
-      inert={collapsed || undefined}
+      aria-hidden={collapsed || dormant || undefined}
+      inert={collapsed || dormant || undefined}
       style={/** @type {import('react').CSSProperties} */ ({ '--workspace-right-width': `${stableWidth}px` })}
     >
       {!fullscreen && (

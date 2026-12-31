@@ -1,4 +1,4 @@
-/* 多端体验独立全屏容器样式（严守 DESIGN.md Token 与 ui-boundary 边界，零硬编码色值、零 .astryx-* 覆盖） */
+/* 多端体验右侧画布大卡片内嵌容器样式（严守 DESIGN.md Token 与 ui-boundary 边界，零硬编码色值、零 .astryx-* 覆盖） */
 
 .runner-nav-entry-wrap {
   display: block;
@@ -11,9 +11,9 @@
 }
 
 .runner-overlay {
-  position: fixed;
+  position: absolute;
   inset: 0;
-  z-index: 950;
+  z-index: 20;
   display: flex;
   flex-direction: column;
   background: var(--colors-canvas);
@@ -22,6 +22,7 @@
 }
 
 .runner-topbar {
+  position: relative;
   flex: 0 0 var(--panel-header-height);
   height: var(--panel-header-height);
   display: grid;
@@ -30,6 +31,16 @@
   gap: var(--spacing-md);
   padding: 0 var(--spacing-md);
   background: var(--colors-surface);
+}
+
+.runner-topbar::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 0;
+  height: var(--hairline-width);
+  background: var(--edge-weak);
+  pointer-events: none;
 }
 
 .runner-topbar-left {

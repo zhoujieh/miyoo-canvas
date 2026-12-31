@@ -98,8 +98,7 @@ export function WorkspaceShell({
   canManageChanges,
   changeSheetOpen,
   changeSheetProps,
-  overlaysFooter,
-  children,
+  stageOverlay = null, hasStageOverlay = Boolean(stageOverlay), onCloseStageOverlay = null, overlaysFooter, children,
 }) {
   const [projectBoardOpen, setProjectBoardOpen] = useState(false);
   const [boardState, setBoardState] = useState({ mounted: false, refreshKey: 0 });
@@ -150,7 +149,7 @@ export function WorkspaceShell({
           onCreateScene={onCreateScene}
           onCreateCategory={onCreateCategory}
           paneMenuItems={addablePaneItems}
-          onOpenPane={(/** @type {string} */ kind) => layout.openTab(kind)}
+          onOpenPane={(/** @type {string} */ kind) => { onCloseStageOverlay?.(); layout.openTab(kind); }}
           leftTopSlotRegistry={leftTopSlots}
           serviceLogin={serviceLoginAction}
           globalSettings={globalSettingsTrigger}
@@ -173,18 +172,18 @@ export function WorkspaceShell({
             {!isPublicReview && globalSettingsTrigger}
           </div>
         )}
-        <div className="workspace-unified-card" data-testid="workspace-unified-card">
+        <div className="workspace-unified-card" data-testid="workspace-unified-card" data-stage-overlay={hasStageOverlay ? 'true' : undefined}>
           <section
             className="canvas-scene-slot workspace-canvas-stage"
             id="workspace-panel-canvas"
             aria-label="画布"
             data-hidden-by-right-fullscreen={rightAllowedInViewport && layout.rightOpen && layout.rightPane.fullscreen ? 'true' : undefined}
-            inert={(rightAllowedInViewport && layout.rightOpen && layout.rightPane.fullscreen) || undefined}
+            aria-hidden={hasStageOverlay || undefined} inert={(rightAllowedInViewport && layout.rightOpen && layout.rightPane.fullscreen) || hasStageOverlay || undefined}
           >
             {children}
           </section>
           {!drawerLayout && !layout.canvasFullscreen && rightCollapsed && (
-            <div className="workspace-right-restore" data-testid="workspace-right-restore">
+            <div className="workspace-right-restore" data-testid="workspace-right-restore" aria-hidden={hasStageOverlay || undefined} inert={hasStageOverlay || undefined}>
               <Tooltip content={rightRestoreTooltip} placement="before" alignment="center" hasHoverIndication={false}>
                 <IconButton
                   size="sm"
@@ -203,7 +202,7 @@ export function WorkspaceShell({
               tabs={layout.rightPane.tabs}
               activeTabId={layout.rightPane.activeTabId}
               fullscreen={layout.rightPane.fullscreen}
-              collapsed={rightCollapsed}
+              collapsed={rightCollapsed} dormant={hasStageOverlay}
               width={layout.rightEffectiveWidth}
               maxWidth={layout.rightMaxWidth}
               registry={rightPaneRegistry}
@@ -217,6 +216,7 @@ export function WorkspaceShell({
               renderTabContent={renderRightTabContent}
             />
           )}
+          {stageOverlay}
         </div>
         <StatusBar
           connected={connected}
