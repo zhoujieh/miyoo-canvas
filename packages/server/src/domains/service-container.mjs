@@ -306,6 +306,22 @@ export function createDomainServiceContainer(domains, baseContext = {}) {
     has: name => serverSpecs.has(name),
     /** @param {string} name */
     isActivated: name => serverActive.has(name),
+    /**
+     * 动态登记全局领域服务并纳入 `unloadProject` / `idleTick` / `dispose` 统一生命周期。
+     * @param {string} name
+     * @param {ServiceLifecycleSpec | ((ctx: any) => any)} rawSpec
+     * @param {string} [domainId]
+     */
+    registerServerService(name, rawSpec, domainId = 'runtime') {
+      if (disposed) throw new Error(`领域服务容器已销毁，禁止注册服务 "${name}"`);
+      const trimmed = typeof name === 'string' ? name.trim() : '';
+      if (!trimmed) throw new TypeError('registerServerService 缺少有效服务名');
+      if (serverSpecs.has(trimmed)) return false;
+      const spec = normalizeServiceSpec(domainId, trimmed, rawSpec);
+      serverSpecs.set(trimmed, { domainId, spec });
+      if (!spec.lazy) activateServerServiceEntry(state, trimmed);
+      return true;
+    },
     /** @param {any} metaOrKey @param {string} name */
     getProjectService: (metaOrKey, name) => activateProjectServiceEntry(state, metaOrKey, name).instance,
     /** @param {any} metaOrKey @param {string} name */

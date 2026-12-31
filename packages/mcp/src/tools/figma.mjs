@@ -2,8 +2,9 @@
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createFigmaImportManager } from '@miyoo/server/figma-import';
+import { resolveProjectLocation } from '@miyoo/server/project-location';
 import { callServerHttpFastpath } from '../fastpath-client.mjs';
-import { boardId, boolean, enumeration, projectFiles, tool } from './common.mjs';
+import { boardId, boolean, enumeration, projectFiles, resolveEffectiveProfileDir, tool } from './common.mjs';
 
 const DEFAULT_POLL_INTERVAL_MS = 400;
 const DEFAULT_IMPORT_TIMEOUT_MS = 180_000;
@@ -167,8 +168,15 @@ async function runOfflineFigmaImport(args, ctx) {
   return ctx.runSerializedWrite(async () => {
     const file = await projectFiles(ctx.project);
     const descDir = path.dirname(await file('canvas'));
+    const location = await /** @type {any} */ (resolveProjectLocation)(ctx.project).catch(() => ({ root: path.resolve(ctx.project) }));
+    const projectDir = location.root;
+    const profileDir = resolveEffectiveProfileDir(projectDir, ctx.profile, ctx.miyooHomeDir);
     const started = manager.startImport({
       descDir,
+      projectDir,
+      profileDir,
+      actorKind: 'agent',
+      actorId: ctx.registeredAgentId ?? 'mcp-agent',
       fileKey: inspectData.fileKey,
       scope: selection.scope,
       pageIds: selection.pageIds,
@@ -179,7 +187,7 @@ async function runOfflineFigmaImport(args, ctx) {
       miyooHome: ctx.miyooHomeDir,
     });
     const finalJob = await manager.waitForJob(started.jobId);
-    if (!finalJob || finalJob.status === 'failed') {
+    if (!finalJob || finalJob.status === 'failed' || finalJob.status === 'cancelled') {
       throw new Error(finalJob?.error || finalJob?.message || 'Figma 导入失败');
     }
     return {

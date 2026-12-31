@@ -7,7 +7,7 @@
  */
 
 import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { readJsonBody as defaultReadJsonBody } from '../runtime-utils.mjs';
@@ -24,7 +24,6 @@ import {
   defaultCommitProjectDocs,
   extFromContentType,
   extractImportUnits,
-  readExistingCanvasIds,
   runWithConcurrency,
 } from './figma-import-commit.mjs';
 import { assertValidFileKey, createFigmaRestClient, FigmaApiError } from './figma-rest-client.mjs';
@@ -41,12 +40,46 @@ import { normalizeFigmaNodeId, parseFigmaInput } from './figma-url-clipboard.mjs
 const DEFAULT_JOB_TTL_MS = 10 * 60 * 1000;
 const ASSET_DOWNLOAD_CONCURRENCY = 10;
 
+/** @param {AbortSignal | null | undefined} signal */
+function createImportAbortError(signal) {
+  const msg = signal?.reason instanceof Error
+    ? signal.reason.message
+    : (typeof signal?.reason === 'string' && signal.reason ? signal.reason : 'Figma 导入任务已取消');
+  return Object.assign(new Error(msg), { name: 'AbortError', code: 'FIGMA_IMPORT_ABORTED', status: 499 });
+}
+
+/** @param {AbortSignal | null | undefined} signal */
+function throwIfAborted(signal) {
+  if (signal?.aborted) throw createImportAbortError(signal);
+}
+
+/** @param {unknown} rawDir */
+function normalizeDirPath(rawDir) {
+  if (typeof rawDir !== 'string' || !rawDir.trim()) return null;
+  const resolved = path.resolve(rawDir.trim());
+  try {
+    return realpathSync(resolved);
+  } catch {
+    return resolved;
+  }
+}
+
+/** @param {unknown} descDir @param {unknown} projectDir */
+function resolveJobProjectDir(descDir, projectDir) {
+  const explicit = normalizeDirPath(projectDir);
+  if (explicit) return explicit;
+  const normDesc = normalizeDirPath(descDir);
+  if (!normDesc) return null;
+  return path.basename(normDesc) === 'canvas' ? path.dirname(normDesc) : normDesc;
+}
+
 /**
  * 批量下载并落盘所有 Gate A（SVG）、Gate B（2x PNG）与纯 IMAGE fill 资源。
- * @param {{ client: ReturnType<typeof createFigmaRestClient>, descDir: string, fileKey: string, svgIds: string[], pngIds: string[], imageRefs: string[], job: any, emit: () => void }} params
+ * @param {{ client: ReturnType<typeof createFigmaRestClient>, descDir: string, fileKey: string, svgIds: string[], pngIds: string[], imageRefs: string[], job: any, emit: () => void, signal?: AbortSignal | null }} params
  */
 async function exportAndDownloadAssets(params) {
-  const { client, descDir, fileKey, svgIds, pngIds, imageRefs, job, emit } = params;
+  const { client, descDir, fileKey, svgIds, pngIds, imageRefs, job, emit, signal = null } = params;
+  throwIfAborted(signal);
   const assetsDir = path.join(descDir, 'assets', 'figma');
   const totalAssets = svgIds.length + pngIds.length + imageRefs.length;
 
@@ -75,11 +108,13 @@ async function exportAndDownloadAssets(params) {
     else pendingPngIds.push(id);
   }
 
+  throwIfAborted(signal);
   const [svgUrls, pngUrls, imageFillUrls] = await Promise.all([
     pendingSvgIds.length > 0 ? client.getImageUrls(fileKey, pendingSvgIds, { format: 'svg' }) : Promise.resolve(/** @type {Record<string, string>} */ ({})),
     pendingPngIds.length > 0 ? client.getImageUrls(fileKey, pendingPngIds, { format: 'png', scale: 2 }) : Promise.resolve(/** @type {Record<string, string>} */ ({})),
     imageRefs.length > 0 ? client.getImageFills(fileKey) : Promise.resolve(/** @type {Record<string, string>} */ ({})),
   ]);
+  throwIfAborted(signal);
 
   /** @type {Array<{ kind: 'node' | 'ref', key: string, url: string, fixedExt?: 'svg' | 'png' }>} */
   const tasks = [];
@@ -90,11 +125,14 @@ async function exportAndDownloadAssets(params) {
   }
 
   if (tasks.length === 0) return { assetsByNodeId, imageRefPaths };
+  throwIfAborted(signal);
   await mkdir(assetsDir, { recursive: true });
 
   await runWithConcurrency(tasks, ASSET_DOWNLOAD_CONCURRENCY, async task => {
+    throwIfAborted(signal);
     try {
-      const { buffer, contentType } = await client.downloadBinary(task.url);
+      const { buffer, contentType } = await client.downloadBinary(task.url, signal ? { signal } : {});
+      throwIfAborted(signal);
       const ext = task.fixedExt ?? extFromContentType(contentType);
       const filename = buildFigmaAssetFilename(fileKey, task.key, ext);
       const diskPath = path.join(assetsDir, filename);
@@ -105,6 +143,9 @@ async function exportAndDownloadAssets(params) {
       if (task.kind === 'node') assetsByNodeId[task.key] = relFromFrame;
       else imageRefPaths[task.key] = relFromFrame;
     } catch (dlErr) {
+      if (signal?.aborted || /** @type {any} */ (dlErr)?.code === 'FIGMA_IMPORT_ABORTED' || /** @type {any} */ (dlErr)?.name === 'AbortError') {
+        throw createImportAbortError(signal);
+      }
       const msg = dlErr instanceof Error ? dlErr.message : String(dlErr);
       job.warnings.push(`资源 ${task.key} 下载失败已跳过：${msg}`);
     }
@@ -112,6 +153,7 @@ async function exportAndDownloadAssets(params) {
     emit();
   });
 
+  throwIfAborted(signal);
   return { assetsByNodeId, imageRefPaths };
 }
 
@@ -124,21 +166,24 @@ async function executeImportPipeline(job, ctx) {
   const {
     descDir, fileKey, scope, targetIds, targetSceneId = null,
     importPrototypeLinks = true, pastePoint = null, emit,
-    fetchImpl, sleepImpl, defaultMiyooHome,
+    fetchImpl, sleepImpl, defaultMiyooHome, signal = null,
   } = ctx;
 
   try {
+    throwIfAborted(signal);
     emit();
     const token = ctx.token ?? (await resolveFigmaToken({
       serverMode: ctx.serverMode,
       miyooHome: ctx.miyooHome ?? defaultMiyooHome,
     })).token;
+    throwIfAborted(signal);
     if (!token) throw new FigmaTokenError(401, 'FIGMA_TOKEN_MISSING', '尚未配置 Figma Personal Access Token');
 
     const client = createFigmaRestClient({
       token,
       fetchImpl,
       sleepImpl,
+      signal,
       onRetry: ({ attempt, delayMs }) => {
         job.message = `触发 Figma 限流，第 ${attempt} 次退避等待 ${Math.ceil(delayMs / 1000)}s…`;
         emit();
@@ -146,6 +191,7 @@ async function executeImportPipeline(job, ctx) {
     });
 
     const fetched = await client.getNodes(fileKey, targetIds);
+    throwIfAborted(signal);
     const units = extractImportUnits(fetched.nodes, targetIds, scope);
     const allFrames = units.flatMap(u => [...u.sections.flatMap(s => s.frames), ...u.looseFrames]);
     if (allFrames.length === 0) {
@@ -174,6 +220,7 @@ async function executeImportPipeline(job, ctx) {
       imageRefs: Array.from(allImageRefs),
       job,
       emit,
+      signal,
     });
     for (const [aliasId, repId] of aliasToRepresentative) {
       if (!assetsByNodeId[aliasId] && assetsByNodeId[repId]) {
@@ -181,6 +228,7 @@ async function executeImportPipeline(job, ctx) {
       }
     }
 
+    throwIfAborted(signal);
     const framesDir = path.join(descDir, 'frames');
     await mkdir(framesDir, { recursive: true });
     job.phase = 'compiling_html';
@@ -194,6 +242,7 @@ async function executeImportPipeline(job, ctx) {
     /** @type {Set<string>} */
     const nonSystemFonts = new Set();
     for (const frame of allFrames) {
+      throwIfAborted(signal);
       const frameId = buildSafeFrameId(fileKey, String(frame.id), usedFrameIds);
       const compiled = compileFigmaFrameToHtml(frame, {
         plan: plansByFrameId.get(String(frame.id)),
@@ -202,6 +251,7 @@ async function executeImportPipeline(job, ctx) {
         title: String(frame.name || 'Figma Frame'),
       });
       for (const font of compiled.nonSystemFonts) nonSystemFonts.add(font);
+      throwIfAborted(signal);
       await atomicWriteFile(path.join(framesDir, `${frameId}.html`), compiled.html);
       compiledByFigmaId.set(String(frame.id), { ...compiled, frameId });
       job.completed += 1;
@@ -211,34 +261,58 @@ async function executeImportPipeline(job, ctx) {
       job.warnings.push(`设计稿使用了非系统字体（已自动回退系统字体）：${Array.from(nonSystemFonts).join('、')}`);
     }
 
+    throwIfAborted(signal);
     job.phase = 'committing_canvas';
     job.message = '正在写入画布结构与坐标…';
     emit();
 
-    const existingIds = await readExistingCanvasIds(descDir);
-    const patchData = buildCanvasAndLayoutPatch({
-      units,
-      compiledByFigmaId,
-      fileKey,
-      fileName: fetched.fileName,
-      targetSceneId,
-      importPrototypeLinks: importPrototypeLinks !== false,
-      pastePoint,
-      existingIds,
-    });
+    /** @type {any} */
+    let committedPatchData = null;
+    /** @param {Set<string>} existingIds */
+    const buildPatchInLock = existingIds => {
+      committedPatchData = buildCanvasAndLayoutPatch({
+        units,
+        compiledByFigmaId,
+        fileKey,
+        fileName: fetched.fileName,
+        targetSceneId,
+        importPrototypeLinks: importPrototypeLinks !== false,
+        pastePoint,
+        existingIds,
+      });
+      return committedPatchData;
+    };
 
     const commitFn = typeof ctx.commitProjectDocs === 'function' ? ctx.commitProjectDocs : defaultCommitProjectDocs;
-    await commitFn(descDir, patchData);
+    const commitResult = await commitFn(descDir, buildPatchInLock, {
+      projectDir: ctx.projectDir,
+      profileDir: ctx.profileDir,
+      actorKind: ctx.actorKind,
+      actorId: ctx.actorId,
+      signal,
+    });
+    const finalPatch = commitResult?.patchData ?? committedPatchData ?? { createdSceneIds: [], createdBoardIds: [] };
 
-    job.createdSceneIds = patchData.createdSceneIds;
-    job.createdBoardIds = patchData.createdBoardIds;
+    job.createdSceneIds = finalPatch.createdSceneIds ?? [];
+    job.createdBoardIds = finalPatch.createdBoardIds ?? [];
     job.status = 'completed';
     job.phase = 'done';
     job.completed = allFrames.length;
     job.total = allFrames.length;
-    job.message = `已成功导入 ${patchData.createdBoardIds.length} 个 Frame`;
+    job.message = `已成功导入 ${job.createdBoardIds.length} 个 Frame`;
     emit();
   } catch (err) {
+    const isAborted = Boolean(
+      signal?.aborted
+      || (err && typeof err === 'object' && (/** @type {any} */ (err).code === 'FIGMA_IMPORT_ABORTED' || /** @type {any} */ (err).name === 'AbortError')),
+    );
+    if (isAborted) {
+      job.status = 'cancelled';
+      job.error = err instanceof Error ? err.message : 'Figma 导入任务已取消';
+      job.message = 'Figma 导入任务已取消';
+      emit();
+      return;
+    }
     job.status = 'failed';
     job.error = err instanceof Error ? err.message : String(err);
     job.message = `导入失败：${job.error}`;
@@ -252,11 +326,12 @@ async function executeImportPipeline(job, ctx) {
  */
 export function createFigmaImportManager(options = {}) {
   const jobTtlMs = options.jobTtlMs ?? DEFAULT_JOB_TTL_MS;
-  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  const fetchImpl = options.fetchImpl;
   const sleepImpl = options.sleepImpl;
   const defaultMiyooHome = options.miyooHome;
   /** @type {Map<string, any>} */
   const jobs = new Map();
+  let disposed = false;
 
   function pruneExpiredJobs() {
     const now = Date.now();
@@ -316,6 +391,9 @@ export function createFigmaImportManager(options = {}) {
    * @param {Record<string, any>} params
    */
   function startImport(params) {
+    if (disposed) {
+      throw new FigmaApiError(503, 'FIGMA_MANAGER_DISPOSED', 'Figma 导入服务已关闭，禁止启动新任务');
+    }
     pruneExpiredJobs();
     const fileKey = assertValidFileKey(params.fileKey);
     const scope = params.scope === 'nodes' ? 'nodes' : 'pages';
@@ -326,6 +404,9 @@ export function createFigmaImportManager(options = {}) {
     if (targetIds.length === 0) throw new FigmaApiError(400, 'FIGMA_EMPTY_SELECTION', '请至少选择一个要导入的页面或画板');
 
     const jobId = `figjob-${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
+    const abortController = new AbortController();
+    const normalizedDescDir = normalizeDirPath(params.descDir);
+    const normalizedProjectDir = resolveJobProjectDir(params.descDir, params.projectDir);
     const job = {
       jobId,
       status: 'running',
@@ -338,6 +419,10 @@ export function createFigmaImportManager(options = {}) {
       createdBoardIds: /** @type {string[]} */ ([]),
       error: /** @type {string | null} */ (null),
       updatedAt: Date.now(),
+      _descDir: normalizedDescDir,
+      _projectDir: normalizedProjectDir,
+      _slug: typeof params.slug === 'string' && params.slug.trim() ? params.slug.trim() : null,
+      _abortController: abortController,
       _promise: /** @type {Promise<void> | null} */ (null),
     };
     jobs.set(jobId, job);
@@ -362,6 +447,7 @@ export function createFigmaImportManager(options = {}) {
       fetchImpl,
       sleepImpl,
       defaultMiyooHome,
+      signal: abortController.signal,
     });
     return { ok: true, jobId };
   }
@@ -380,7 +466,68 @@ export function createFigmaImportManager(options = {}) {
     return getJob(jobId);
   }
 
-  return { inspect, startImport, getJob, waitForJob };
+  /**
+   * 取消指定在途任务并等待其安全退出（不落盘）。
+   * @param {string} jobId
+   * @param {string} [reason]
+   */
+  async function abortJob(jobId, reason = 'Figma 导入任务已取消') {
+    const job = jobs.get(jobId);
+    if (!job) return false;
+    if (job.status === 'running' && job._abortController && !job._abortController.signal.aborted) {
+      job._abortController.abort(new Error(reason));
+    }
+    if (job._promise) await Promise.allSettled([job._promise]);
+    return true;
+  }
+
+  /**
+   * 项目卸载时中止属于该项目的所有在途导入任务并等待退出，确保不写盘。
+   * @param {string | Record<string, any> | null | undefined} metaOrDir
+   */
+  async function abortForProject(metaOrDir) {
+    const meta = typeof metaOrDir === 'string'
+      ? { projectDir: metaOrDir }
+      : (metaOrDir && typeof metaOrDir === 'object' ? metaOrDir : {});
+    const targetProjectDir = resolveJobProjectDir(meta.descDir, meta.projectDir);
+    const targetDescDir = normalizeDirPath(meta.descDir);
+    const targetSlug = typeof meta.slug === 'string' && meta.slug.trim() ? meta.slug.trim() : null;
+    /** @type {Promise<void>[]} */
+    const waiting = [];
+    for (const job of jobs.values()) {
+      if (job.status !== 'running') continue;
+      const matched = Boolean(
+        (targetProjectDir && job._projectDir && job._projectDir === targetProjectDir)
+        || (targetDescDir && job._descDir && job._descDir === targetDescDir)
+        || (targetSlug && job._slug && job._slug === targetSlug),
+      );
+      if (!matched) continue;
+      if (job._abortController && !job._abortController.signal.aborted) {
+        job._abortController.abort(new Error('项目已卸载，Figma 导入任务已取消'));
+      }
+      if (job._promise) waiting.push(job._promise);
+    }
+    if (waiting.length > 0) await Promise.allSettled(waiting);
+    return waiting.length;
+  }
+
+  /**
+   * 服务关闭时中止全部在途导入任务并等待退出，确保不落盘。
+   */
+  async function dispose() {
+    disposed = true;
+    /** @type {Promise<void>[]} */
+    const waiting = [];
+    for (const job of jobs.values()) {
+      if (job.status === 'running' && job._abortController && !job._abortController.signal.aborted) {
+        job._abortController.abort(new Error('服务已关闭，Figma 导入任务已取消'));
+      }
+      if (job._promise) waiting.push(job._promise);
+    }
+    if (waiting.length > 0) await Promise.allSettled(waiting);
+  }
+
+  return { inspect, startImport, getJob, waitForJob, abortJob, abortForProject, dispose };
 }
 
 /**
@@ -420,7 +567,7 @@ export async function handleFigmaApiRequest(ctx) {
   if (originErr) return replyJson(ctx, originErr.status, { ok: false, ...originErr.body });
 
   const miyooHomeOverride = ctx.miyooHome ?? ctx.deps?.runtime?.capturedMiyooHome;
-  const fetchImpl = ctx.fetchImpl ?? globalThis.fetch;
+  const fetchImpl = ctx.fetchImpl;
   const readBody = ctx.readJsonBody ?? ((/** @type {any} */ req) => defaultReadJsonBody(req, { maxBytes: 8 * 1024 * 1024 }));
   const manager = ctx.figmaManager ?? ctx.figmaImportManager ?? createFigmaImportManager({ fetchImpl, sleepImpl: ctx.sleepImpl, miyooHome: miyooHomeOverride });
 
@@ -432,7 +579,7 @@ export async function handleFigmaApiRequest(ctx) {
       if (method === 'PUT') {
         const body = await readBody(request);
         const rawToken = typeof body?.token === 'string' ? body.token.trim() : '';
-        const account = await verifyFigmaToken(rawToken, { fetchImpl });
+        const account = await verifyFigmaToken(rawToken, fetchImpl ? { fetchImpl } : {});
         const saved = await saveFigmaToken({ token: rawToken, account, miyooHome: miyooHomeOverride });
         return replyJson(ctx, 200, { ok: true, ...saved });
       }
@@ -463,6 +610,9 @@ export async function handleFigmaApiRequest(ctx) {
       );
       const started = manager.startImport({
         descDir,
+        projectDir: ctx.projectDir ?? ctx.meta?.projectDir,
+        profileDir: ctx.profileDir,
+        slug: ctx.slug ?? ctx.meta?.slug,
         fileKey: body?.fileKey,
         scope: body?.scope,
         pageIds: body?.pageIds,
