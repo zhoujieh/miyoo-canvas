@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { MIYOO_FRAMES_SERVICE_ID } from '@miyoo/schema/board-subdomain';
+import { BUILTIN_FRAMES_SERVICE_ID } from '@miyoo/schema/board-subdomain';
 import { liveSource } from '../src/board/live-budget.mjs';
 import { getSurfaceDriver } from '../src/board/surface-drivers.mjs';
 import { isVisitorLoginBoard } from '../src/workspace/service-login-model.mjs';
@@ -282,8 +282,8 @@ test('[业务] source.kind === "frame" 在画板表面驱动、代理源与登�
 
   // liveSource 路由到内置 miyoo-frames 代理子域并开启 bridgeOrigin
   const services = new Map([
-    [MIYOO_FRAMES_SERVICE_ID, {
-      id: MIYOO_FRAMES_SERVICE_ID,
+    [BUILTIN_FRAMES_SERVICE_ID, {
+      id: BUILTIN_FRAMES_SERVICE_ID,
       proxy: true,
       proxyOrigin: 'http://miyoo-frames.demo.miyoo.localhost:47631',
       origin: 'http://miyoo-frames.demo.miyoo.localhost:47631',
