@@ -54,3 +54,13 @@ test('check-site-sync：反向拦截官网版本落后、日志落后、硬编�
   assert.ok(result.errors.some(e => e.startsWith('SITE_CHANGELOG_DRIFT:')));
   assert.ok(result.errors.some(e => e.startsWith('CHANGELOG_TRAILING_PERIOD:')));
 });
+
+test('check-site-sync：找不到校验器时直接红灯，严禁静默降级通过', async () => {
+  const result = await withFixture({
+    'package.json': JSON.stringify({ version: '0.16.1' }),
+    'CHANGELOG.md': '# 版本更新记录\n\n## v0.16.1 (2026-12-28)\n\n### 优化与修复\n\n- **修复**：正常\n',
+  }, root => checkSiteSync({ root, checkerEntry: path.join(root, 'missing-changelog.js') }));
+
+  assert.equal(result.ok, false);
+  assert.ok(result.errors.some(e => e.startsWith('MISSING_SITE_SYNC_CHECKER:')));
+});
