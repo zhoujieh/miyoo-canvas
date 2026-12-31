@@ -296,7 +296,7 @@ export async function runM2HighFreqWriteLatency({
         const t0 = performance.now();
         const res = await httpJson(`${app.origin}/${app.slug}/api/layout`, {
           method: 'PATCH',
-          headers: { Origin: app.origin, 'Content-Type': 'application/json', 'If-Match': `"${etag}"` },
+          headers: { Origin: app.origin, 'X-Miyoo-Control-Token': app.controlToken, 'Content-Type': 'application/json', 'If-Match': `"${etag}"` },
           body: JSON.stringify({ nodes: { 'board-000': { x: 40 + (i % 50) * 8, y: 80 + (i % 20) * 6 } } }),
         });
         layoutSamples.push(performance.now() - t0);
