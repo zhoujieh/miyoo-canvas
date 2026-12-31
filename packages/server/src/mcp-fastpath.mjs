@@ -582,9 +582,7 @@ export async function handleMcpFastpath(request, {
   let tokenAgent = null;
   let authedByToken = false;
   if (headers['x-miyoo-control-token'] !== undefined) {
-    if (typeof verifyControlToken !== 'function' || !verifyControlToken(headers['x-miyoo-control-token'])) {
-      return { status: 403, body: { code: 'CONTROL_TOKEN_INVALID', message: '控制令牌无效' } };
-    }
+    if (typeof verifyControlToken !== 'function' || !verifyControlToken(headers['x-miyoo-control-token'])) return { status: 403, body: { code: 'CONTROL_TOKEN_INVALID', message: '控制令牌无效' } };
     authedByToken = true;
   }
   if (headers['x-miyoo-agent-token'] !== undefined) {
@@ -592,9 +590,7 @@ export async function handleMcpFastpath(request, {
     if (!tokenAgent) return { status: 403, body: { code: 'AGENT_TOKEN_INVALID', message: 'Agent 租约令牌缺失或无效' } };
     authedByToken = true;
   }
-  if (headers.origin !== undefined && headers.origin !== origin) {
-    return { status: 403, body: { code: 'ORIGIN_FORBIDDEN', message: 'Origin 来源不匹配' } };
-  }
+  if (headers.origin !== undefined && headers.origin !== origin) return { status: 403, body: { code: 'ORIGIN_FORBIDDEN', message: 'Origin 来源不匹配' } };
   if (!authedByToken) {
     if (!isLoopback(request)) return { status: 403, body: { code: 'LOCAL_ONLY_FORBIDDEN', message: '仅限本机受控调用 MCP 直通通道' } };
     const err = verifySameOriginAndPageToken(request, /** @type {string} */ (origin), {
@@ -609,17 +605,10 @@ export async function handleMcpFastpath(request, {
     const e = /** @type {{ status?: number, message?: string }} */ (err);
     return { status: e?.status === 413 ? 413 : 400, body: { code: 'INVALID_BODY', message: e?.message || '请求体解析失败' } };
   }
-  if (!isPlainObject(body) || typeof body.action !== 'string') {
-    return { status: 400, body: { code: 'INVALID_ACTION', message: '缺少必填字段 action' } };
-  }
+  if (!isPlainObject(body) || typeof body.action !== 'string') return { status: 400, body: { code: 'INVALID_ACTION', message: '缺少必填字段 action' } };
   if (body.projectDir !== undefined) {
-    const requestedDir = typeof body.projectDir === 'string' ? body.projectDir.trim() : '';
-    if (!requestedDir || !meta?.projectDir || !(await samePath(requestedDir, meta.projectDir))) {
-      return {
-        status: 409,
-        body: { code: 'PROJECT_MISMATCH', message: '请求目标项目目录与当前画布 slug 绑定路径不一致' },
-      };
-    }
+    const reqDir = typeof body.projectDir === 'string' ? body.projectDir.trim() : '';
+    if (!reqDir || !meta?.projectDir || !(await samePath(reqDir, meta.projectDir))) return { status: 409, body: { code: 'PROJECT_MISMATCH', message: '请求目标项目目录与当前画布 slug 绑定路径不一致' } };
   }
   const actorId = tokenAgent?.agentId ?? (typeof body.agentId === 'string' && body.agentId ? body.agentId : 'mcp-agent');
   const mutCtx = { projectDir: meta?.projectDir, descDir: rt?.descDir, profileDir, rt, body, actorId };

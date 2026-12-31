@@ -148,7 +148,7 @@ export async function callServerHttpFastpath(options, retried = false) {
 export async function callMcpFastpath(payload, ctx, retried = false) {
   let body = payload;
   if (payload && typeof payload === 'object' && payload.projectDir === undefined && ctx?.project) {
-    const location = await /** @type {any} */ (resolveProjectLocation)(ctx.project)
+    const location = await resolveProjectLocation(ctx.project)
       .catch(() => ({ root: path.resolve(ctx.project) }));
     body = { ...payload, projectDir: location.root };
   }

@@ -197,34 +197,26 @@ export function extractImportUnits(nodesMap, requestedIds, scope) {
 }
 
 /**
+ * @typedef {{ groupsToAdd: Array<Record<string, unknown>>, scenesToAdd: Array<Record<string, unknown>>, linksToAdd: Array<Record<string, unknown>>, layoutNodes: Record<string, Record<string, unknown>>, createdSceneIds?: string[], createdBoardIds?: string[] }} FigmaCommitPatch
+ * @typedef {{ data: Record<string, unknown>, etag: string | null, stat?: unknown }} SchemaDocResult
+ * @typedef {{ projectDir?: string | null, profileDir?: string | null, actorKind?: 'human' | 'agent', actorId?: string | null, opType?: string, signal?: AbortSignal | null, withInternalWrite?: ((docs: string[], fn: () => Promise<unknown>) => Promise<unknown>) | null, onCommitted?: ((result: { writtenCanvas: SchemaDocResult, writtenLayout: SchemaDocResult, canvasStat: unknown, layoutStat: unknown, patchData: FigmaCommitPatch }) => number | null | undefined | void | Promise<number | null | undefined | void>) | null, maxConflictRetries?: number, onBeforeWrite?: (() => Promise<void> | void) | null }} CommitProjectDocsOptions
+ */
+
+/**
  * 读取现有 `canvas.json` 对象中已占用的全部 ID 集合。
- * @param {any} doc
+ * @param {Record<string, unknown> | null | undefined} doc
  * @returns {Set<string>}
  */
 export function collectCanvasIdsFromDoc(doc) {
   const taken = new Set();
   if (!doc || typeof doc !== 'object') return taken;
   for (const key of ['groups', 'pages', 'scenes', 'links', 'elements']) {
-    for (const item of doc?.[key] ?? []) {
-      if (item?.id) taken.add(String(item.id));
+    const items = Array.isArray(doc[key]) ? doc[key] : [];
+    for (const item of items) {
+      if (item && typeof item === 'object' && 'id' in item && item.id) taken.add(String(item.id));
     }
   }
   return taken;
-}
-
-/**
- * 读取现有 `canvas.json` 已占用的全部 ID 集合，避免二次导入发生 ID 碰撞。
- * @param {string} descDir
- * @returns {Promise<Set<string>>}
- */
-export async function readExistingCanvasIds(descDir) {
-  const canvasPath = path.join(descDir, 'canvas.json');
-  try {
-    const { data } = await read(canvasPath);
-    return collectCanvasIdsFromDoc(data);
-  } catch {
-    return new Set();
-  }
 }
 
 /** @param {string} filePath */
@@ -232,25 +224,22 @@ async function readStatOptional(filePath) {
   return ignoreExpectedError(() => lstat(filePath), ['ENOENT', 'ENOTDIR'], null);
 }
 
-/** @param {string} canvasPath */
+/** @param {string} canvasPath @returns {Promise<SchemaDocResult>} */
 async function readCanvasDocOptional(canvasPath) {
   try {
-    return await read(canvasPath);
+    return /** @type {SchemaDocResult} */ (await read(canvasPath));
   } catch (err) {
     if (/** @type {NodeJS.ErrnoException} */ (err)?.code === 'ENOENT') {
-      return {
-        data: { schema: SCHEMA_VERSION, groups: [], scenes: [], links: [] },
-        etag: null,
-      };
+      return { data: { schema: SCHEMA_VERSION, groups: [], scenes: [], links: [] }, etag: null };
     }
     throw err;
   }
 }
 
-/** @param {string} layoutPath */
+/** @param {string} layoutPath @returns {Promise<SchemaDocResult>} */
 async function readLayoutDocOptional(layoutPath) {
   try {
-    return await read(layoutPath);
+    return /** @type {SchemaDocResult} */ (await read(layoutPath));
   } catch (err) {
     if (/** @type {NodeJS.ErrnoException} */ (err)?.code === 'ENOENT') {
       return { data: { schema: SCHEMA_VERSION, nodes: {} }, etag: null };
@@ -259,11 +248,11 @@ async function readLayoutDocOptional(layoutPath) {
   }
 }
 
-/** @param {any[]} issues */
+/** @param {Array<{ level?: string, path?: string, message?: string }>} issues */
 function assertNoSchemaErrors(issues) {
-  const errors = (issues ?? []).filter((/** @type {any} */ item) => item?.level === 'error');
+  const errors = (issues ?? []).filter(item => item?.level === 'error');
   if (errors.length > 0) {
-    const detail = errors.map((/** @type {any} */ i) => `${i.path} ${i.message}`).join('\n');
+    const detail = errors.map(i => `${i.path} ${i.message}`).join('\n');
     throw Object.assign(new Error(`Figma 导入文档 Schema 校验失败：${detail}`), {
       status: 400,
       code: 'VALIDATION_ERROR',
@@ -274,7 +263,7 @@ function assertNoSchemaErrors(issues) {
 
 /**
  * 合并 Figma 补丁到 `canvas` 与 `layout` 草稿，并校验新增实体的 Schema 合法性。
- * @param {{ priorCanvas: any, priorLayout: any, patchData: any, descDir: string }} params
+ * @param {{ priorCanvas: Record<string, unknown>, priorLayout: Record<string, unknown>, patchData: FigmaCommitPatch, descDir: string }} params
  */
 async function mergeAndValidateDrafts({ priorCanvas, priorLayout, patchData, descDir }) {
   const draftCanvas = structuredClone(priorCanvas);
@@ -286,18 +275,18 @@ async function mergeAndValidateDrafts({ priorCanvas, priorLayout, patchData, des
   if (!draftLayout.schema) draftLayout.schema = SCHEMA_VERSION;
   if (!draftLayout.nodes || typeof draftLayout.nodes !== 'object') draftLayout.nodes = {};
 
-  draftCanvas.groups.push(...(patchData.groupsToAdd ?? []));
-  draftCanvas.scenes.push(...(patchData.scenesToAdd ?? []));
-  draftCanvas.links.push(...(patchData.linksToAdd ?? []));
-  Object.assign(draftLayout.nodes, patchData.layoutNodes ?? {});
+  /** @type {unknown[]} */ (draftCanvas.groups).push(...(patchData.groupsToAdd ?? []));
+  /** @type {unknown[]} */ (draftCanvas.scenes).push(...(patchData.scenesToAdd ?? []));
+  /** @type {unknown[]} */ (draftCanvas.links).push(...(patchData.linksToAdd ?? []));
+  Object.assign(/** @type {Record<string, unknown>} */ (draftLayout.nodes), patchData.layoutNodes ?? {});
 
   assertNoSchemaErrors(validateDocument('canvas', draftCanvas));
   assertNoSchemaErrors(validateDocument('layout', draftLayout));
 
   const targetIds = new Set([
-    ...(patchData.groupsToAdd ?? []).map((/** @type {any} */ g) => g?.id).filter(Boolean),
-    ...(patchData.scenesToAdd ?? []).map((/** @type {any} */ s) => s?.id).filter(Boolean),
-    ...(patchData.linksToAdd ?? []).map((/** @type {any} */ l) => l?.id).filter(Boolean),
+    ...(patchData.groupsToAdd ?? []).map(g => (typeof g?.id === 'string' ? g.id : '')).filter(Boolean),
+    ...(patchData.scenesToAdd ?? []).map(s => (typeof s?.id === 'string' ? s.id : '')).filter(Boolean),
+    ...(patchData.linksToAdd ?? []).map(l => (typeof l?.id === 'string' ? l.id : '')).filter(Boolean),
     ...Object.keys(patchData.layoutNodes ?? {}),
   ]);
   const allDiagnostics = await validate({ canvas: draftCanvas, layout: draftLayout }, { descDir });
@@ -315,7 +304,7 @@ function assertNotAborted(signal) {
 
 /**
  * 写 `layout.json` 并在遇到 `ETAG_CONFLICT` 时基于最新 `layout.json` 重试合并。
- * @param {{ layoutPath: string, initialDraft: any, initialEtag: string | null, patchData: any, maxRetries: number, signal?: AbortSignal | null }} params
+ * @param {{ layoutPath: string, initialDraft: Record<string, unknown>, initialEtag: string | null, patchData: FigmaCommitPatch, maxRetries: number, signal?: AbortSignal | null }} params
  */
 async function writeLayoutWithCasRetry({ layoutPath, initialDraft, initialEtag, patchData, maxRetries, signal }) {
   let targetLayout = initialDraft;
@@ -323,7 +312,7 @@ async function writeLayoutWithCasRetry({ layoutPath, initialDraft, initialEtag, 
   for (let attempt = 0; ; attempt += 1) {
     assertNotAborted(signal);
     try {
-      const written = await write(layoutPath, targetLayout, { expectedEtag });
+      const written = /** @type {SchemaDocResult} */ (await write(layoutPath, targetLayout, { expectedEtag }));
       const layoutStat = written.stat ?? await readStatOptional(layoutPath);
       return { writtenLayout: written, layoutStat };
     } catch (err) {
@@ -335,7 +324,7 @@ async function writeLayoutWithCasRetry({ layoutPath, initialDraft, initialEtag, 
       const merged = structuredClone(latest.data);
       if (!merged.schema) merged.schema = SCHEMA_VERSION;
       if (!merged.nodes || typeof merged.nodes !== 'object') merged.nodes = {};
-      Object.assign(merged.nodes, patchData.layoutNodes ?? {});
+      Object.assign(/** @type {Record<string, unknown>} */ (merged.nodes), patchData.layoutNodes ?? {});
       assertNoSchemaErrors(validateDocument('layout', merged));
       targetLayout = merged;
       expectedEtag = latest.etag;
@@ -345,17 +334,19 @@ async function writeLayoutWithCasRetry({ layoutPath, initialDraft, initialEtag, 
 
 /**
  * 在写入成功后记录布局写盘日志与 SQLite `op_log`。
- * @param {{ projectDir: string, profileDir: string | null | undefined, actorKind: string, actorId: string, opType: string, rev: number | null, writtenCanvas: any, writtenLayout: any, patchData: any }} params
+ * @param {{ projectDir: string, profileDir: string | null | undefined, actorKind: string, actorId: string, opType: string, rev: number | null, writtenCanvas: SchemaDocResult, writtenLayout: SchemaDocResult, patchData: FigmaCommitPatch }} params
  */
 async function recordCommitLedger({
   projectDir, profileDir, actorKind, actorId, opType, rev, writtenCanvas, writtenLayout, patchData,
 }) {
   if (!profileDir) return;
   const journalSource = actorKind === 'agent' ? 'mcp' : 'figma';
-  await ignoreExpectedError(recordLayoutWriteJournal(profileDir, writtenLayout.etag, journalSource), ['ENOENT', 'ENOTDIR'], null);
-  const boardIds = patchData.createdBoardIds ?? (patchData.scenesToAdd ?? []).map((/** @type {any} */ s) => s?.id).filter(Boolean);
-  const sectionIds = patchData.createdSceneIds ?? (patchData.groupsToAdd ?? []).map((/** @type {any} */ g) => g?.id).filter(Boolean);
-  const linkIds = (patchData.linksToAdd ?? []).map((/** @type {any} */ l) => l?.id).filter(Boolean);
+  if (writtenLayout.etag) {
+    await ignoreExpectedError(recordLayoutWriteJournal(profileDir, writtenLayout.etag, journalSource), ['ENOENT', 'ENOTDIR'], null);
+  }
+  const boardIds = patchData.createdBoardIds ?? (patchData.scenesToAdd ?? []).map(s => String(s?.id ?? '')).filter(Boolean);
+  const sectionIds = patchData.createdSceneIds ?? (patchData.groupsToAdd ?? []).map(g => String(g?.id ?? '')).filter(Boolean);
+  const linkIds = (patchData.linksToAdd ?? []).map(l => String(l?.id ?? '')).filter(Boolean);
   try {
     appendOpLog({
       projectDir,
@@ -379,13 +370,10 @@ async function recordCommitLedger({
 }
 
 /**
- * 统一受控原子合并写入 `canvas.json` 与 `layout.json`：
- * - 走 `acquireProjectDocsLock(['canvas', 'layout'])` 项目字典序锁；
- * - 锁内基于最新 `canvas.json` 计算 ID 并经 `@miyoo/schema` ETag CAS + Schema 校验落盘；
- * - layout 写入失败时自动回滚 `canvas.json`；成功后同步 `appendOpLog`。
+ * 统一受控原子合并写入 `canvas.json` 与 `layout.json`（项目字典序锁 + ETag CAS + Schema 校验 + op_log）。
  * @param {string} descDir
- * @param {((existingIds: Set<string>, docs: { priorCanvas: any, priorLayout: any }) => any) | { groupsToAdd: any[], scenesToAdd: any[], linksToAdd: any[], layoutNodes: Record<string, any>, createdSceneIds?: string[], createdBoardIds?: string[] }} patchOrBuilder
- * @param {{ projectDir?: string | null, profileDir?: string | null, actorKind?: 'human' | 'agent', actorId?: string | null, opType?: string, signal?: AbortSignal | null, withInternalWrite?: ((docs: string[], fn: () => Promise<any>) => Promise<any>) | null, onCommitted?: ((result: { writtenCanvas: any, writtenLayout: any, canvasStat: any, layoutStat: any, patchData: any }) => number | null | undefined | void | Promise<number | null | undefined | void>) | null, maxConflictRetries?: number, onBeforeWrite?: (() => Promise<void> | void) | null }} [options]
+ * @param {((existingIds: Set<string>, docs: { priorCanvas: Record<string, unknown>, priorLayout: Record<string, unknown> }) => FigmaCommitPatch) | FigmaCommitPatch} patchOrBuilder
+ * @param {CommitProjectDocsOptions} [options]
  */
 export async function defaultCommitProjectDocs(descDir, patchOrBuilder, options = {}) {
   const canvasPath = path.join(descDir, 'canvas.json');
@@ -398,14 +386,14 @@ export async function defaultCommitProjectDocs(descDir, patchOrBuilder, options 
   const signal = options.signal ?? null;
 
   const runCommit = async () => {
-    /** @type {any} */ let priorCanvas = null;
+    /** @type {Record<string, unknown>} */ let priorCanvas = {};
     /** @type {string | null} */ let canvasEtag = null;
-    /** @type {any} */ let priorLayout = null;
+    /** @type {Record<string, unknown>} */ let priorLayout = {};
     /** @type {string | null} */ let layoutEtag = null;
-    /** @type {any} */ let patchData = null;
-    /** @type {any} */ let draftLayout = null;
-    /** @type {any} */ let writtenCanvas = null;
-    /** @type {any} */ let canvasStat = null;
+    /** @type {FigmaCommitPatch} */ let patchData = { groupsToAdd: [], scenesToAdd: [], linksToAdd: [], layoutNodes: {} };
+    /** @type {Record<string, unknown>} */ let draftLayout = {};
+    /** @type {SchemaDocResult} */ let writtenCanvas = { data: {}, etag: null };
+    /** @type {unknown} */ let canvasStat = null;
 
     for (let attempt = 0; ; attempt += 1) {
       assertNotAborted(signal);
@@ -425,7 +413,7 @@ export async function defaultCommitProjectDocs(descDir, patchOrBuilder, options 
       assertNotAborted(signal);
 
       try {
-        writtenCanvas = await write(canvasPath, merged.draftCanvas, { expectedEtag: canvasEtag });
+        writtenCanvas = /** @type {SchemaDocResult} */ (await write(canvasPath, merged.draftCanvas, { expectedEtag: canvasEtag }));
         canvasStat = writtenCanvas.stat ?? await readStatOptional(canvasPath);
         break;
       } catch (err) {
@@ -437,8 +425,8 @@ export async function defaultCommitProjectDocs(descDir, patchOrBuilder, options 
       }
     }
 
-    /** @type {any} */ let writtenLayout = null;
-    /** @type {any} */ let layoutStat = null;
+    /** @type {SchemaDocResult} */ let writtenLayout = { data: {}, etag: null };
+    /** @type {unknown} */ let layoutStat = null;
     try {
       ({ writtenLayout, layoutStat } = await writeLayoutWithCasRetry({
         layoutPath,
@@ -449,7 +437,7 @@ export async function defaultCommitProjectDocs(descDir, patchOrBuilder, options 
         signal,
       }));
     } catch (layoutErr) {
-      if (canvasEtag !== null) {
+      if (canvasEtag !== null && writtenCanvas.etag) {
         await ignoreExpectedError(write(canvasPath, priorCanvas, { expectedEtag: writtenCanvas.etag }), ['ETAG_CONFLICT'], null);
       }
       throw layoutErr;
@@ -477,10 +465,10 @@ export async function defaultCommitProjectDocs(descDir, patchOrBuilder, options 
   };
 
   const withInternal = typeof options.withInternalWrite === 'function'
-    ? () => /** @type {any} */ (options.withInternalWrite)(['canvas', 'layout'], runCommit)
+    ? () => /** @type {(docs: string[], fn: () => Promise<unknown>) => Promise<unknown>} */ (options.withInternalWrite)(['canvas', 'layout'], runCommit)
     : runCommit;
 
-  return await acquireProjectDocsLock(projectDir, ['canvas', 'layout'], withInternal);
+  return /** @type {ReturnType<typeof runCommit>} */ (await acquireProjectDocsLock(projectDir, ['canvas', 'layout'], withInternal));
 }
 
 /**

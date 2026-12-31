@@ -168,7 +168,7 @@ async function runOfflineFigmaImport(args, ctx) {
   return ctx.runSerializedWrite(async () => {
     const file = await projectFiles(ctx.project);
     const descDir = path.dirname(await file('canvas'));
-    const location = await /** @type {any} */ (resolveProjectLocation)(ctx.project).catch(() => ({ root: path.resolve(ctx.project) }));
+    const location = await resolveProjectLocation(ctx.project).catch(() => ({ root: path.resolve(ctx.project) }));
     const projectDir = location.root;
     const profileDir = resolveEffectiveProfileDir(projectDir, ctx.profile, ctx.miyooHomeDir);
     const started = manager.startImport({
@@ -188,7 +188,7 @@ async function runOfflineFigmaImport(args, ctx) {
     });
     const finalJob = await manager.waitForJob(started.jobId);
     if (!finalJob || finalJob.status === 'failed' || finalJob.status === 'cancelled') {
-      throw new Error(finalJob?.error || finalJob?.message || 'Figma 导入失败');
+      throw new Error(String(finalJob?.error || finalJob?.message || 'Figma 导入失败'));
     }
     return {
       ok: true,

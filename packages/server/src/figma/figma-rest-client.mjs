@@ -9,9 +9,9 @@
  */
 
 import {
+  createExternalFetchProxy,
   DEFAULT_ALLOWED_PORTS,
   DEFAULT_MAX_REDIRECTS,
-  fetchSafeExternalBinary,
   parseExternalUrl,
   SnapshotFetchError,
 } from '../safe-fetch.mjs';
@@ -354,10 +354,15 @@ async function downloadViaInjectedFetch(fetchImpl, initialUrl, { maxBytes, timeo
 }
 
 /**
+ * @typedef {(hostname: string) => Promise<Array<{ address: string, family: number }>>} SafeDnsLookup
+ * @typedef {(...args: unknown[]) => unknown} SafeConnectionFactory
+ */
+
+/**
  * 流式安全下载切图二进制内容：
  * - 生产路径直接委托 `safe-fetch.mjs` 执行无凭据 HTTPS 逐跳 DNS Pinning 下载；
  * - 单测注入 `fetchImpl` 时同样复用 `safe-fetch.mjs` `parseExternalUrl` + 逐跳 `redirect: 'manual'` 校验。
- * @param {{ fetchImpl: typeof globalThis.fetch | null, lookup?: any, createConnection?: any }} transport
+ * @param {{ fetchImpl: typeof globalThis.fetch | null, lookup?: SafeDnsLookup, createConnection?: SafeConnectionFactory }} transport
  * @param {string} imageUrl
  * @param {{ maxBytes?: number, timeoutMs?: number, maxRedirects?: number, signal?: AbortSignal | null, allowedPorts?: Set<number> }} [options]
  * @returns {Promise<{ buffer: Buffer, contentType: string }>}
@@ -380,17 +385,27 @@ async function figmaDownloadBinary(transport, imageUrl, options = {}) {
     });
   }
 
+  const proxy = createExternalFetchProxy({
+    noun: 'Figma 切图',
+    maxConcurrent: 16,
+    maxRedirects,
+    allowedPorts,
+    ...(transport.lookup ? { lookup: transport.lookup } : {}),
+    ...(transport.createConnection ? { createConnection: transport.createConnection } : {}),
+  });
+  const timeoutController = new AbortController();
+  const timer = setTimeout(() => timeoutController.abort('timeout'), timeoutMs);
+  timer.unref?.();
+  const combinedSignal = signal ? AbortSignal.any([signal, timeoutController.signal]) : timeoutController.signal;
+
   try {
-    const res = await fetchSafeExternalBinary(parsedUrl.toString(), {
-      httpsOnly: true,
+    const res = await proxy.fetchResource(parsedUrl.toString(), combinedSignal, {
+      accept: '*/*',
       maxBytes,
-      timeoutMs,
-      maxRedirects,
-      allowedPorts,
-      noun: 'Figma 切图',
-      signal,
-      ...(transport.lookup ? { lookup: transport.lookup } : {}),
-      ...(transport.createConnection ? { createConnection: transport.createConnection } : {}),
+      /** @param {string} rawMime */
+      classify: rawMime => rawMime || 'application/octet-stream',
+      /** @param {Buffer} _bytes @param {string} rawMime */
+      finalize: (_bytes, rawMime) => rawMime,
     });
     return { buffer: res.body, contentType: res.mime };
   } catch (err) {
@@ -411,12 +426,14 @@ async function figmaDownloadBinary(transport, imageUrl, options = {}) {
       throw new FigmaApiError(502, 'FIGMA_ASSET_NETWORK_ERROR', err.message);
     }
     throw new FigmaApiError(502, 'FIGMA_ASSET_NETWORK_ERROR', '下载 Figma 切图网络异常');
+  } finally {
+    clearTimeout(timer);
   }
 }
 
 /**
  * 创建绑定指定 Token 的 Figma REST 客户端。
- * @param {{ token: string, fetchImpl?: typeof globalThis.fetch, sleepImpl?: (ms: number, signal?: AbortSignal | null) => Promise<void>, apiTimeoutMs?: number, signal?: AbortSignal | null, lookup?: any, createConnection?: any, onRetry?: (info: { attempt: number, delayMs: number, status: number, path: string }) => void }} config
+ * @param {{ token: string, fetchImpl?: typeof globalThis.fetch, sleepImpl?: (ms: number, signal?: AbortSignal | null) => Promise<void>, apiTimeoutMs?: number, signal?: AbortSignal | null, lookup?: SafeDnsLookup, createConnection?: SafeConnectionFactory, onRetry?: (info: { attempt: number, delayMs: number, status: number, path: string }) => void }} config
  */
 export function createFigmaRestClient(config) {
   const token = typeof config?.token === 'string' ? config.token.trim() : '';

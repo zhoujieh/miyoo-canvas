@@ -151,8 +151,8 @@ export function createProjectRequestHandler(rawDeps) {
         miyooHome: deps.runtime.capturedMiyooHome,
         ...(options.figmaImportOptions ?? {}),
       }),
-      onProjectUnload: (svc, meta) => svc?.abortForProject?.(meta),
-      dispose: svc => svc?.dispose?.(),
+      onProjectUnload: (/** @type {ReturnType<typeof createFigmaImportManager>} */ svc, /** @type {Record<string, unknown>} */ meta) => svc?.abortForProject?.(meta),
+      dispose: (/** @type {ReturnType<typeof createFigmaImportManager>} */ svc) => svc?.dispose?.(),
     }, 'figma');
   }
 

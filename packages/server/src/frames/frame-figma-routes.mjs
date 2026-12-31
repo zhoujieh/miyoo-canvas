@@ -30,7 +30,7 @@ async function dispatchFigmaApiRoute(ctx) {
     ...(figmaImportOpts?.sleepImpl ? { sleepImpl: figmaImportOpts.sleepImpl } : {}),
     figmaManager: ctx.shared.getFigmaImportManager(),
     notifyProgress: (/** @type {any} */ ev) => rt?.events?.emitFigmaImportProgress?.(ev),
-    /** @param {string} descDir @param {any} patchOrBuilder @param {Record<string, any>} [commitOpts] */
+    /** @param {string} descDir @param {Parameters<typeof defaultCommitProjectDocs>[1]} patchOrBuilder @param {Parameters<typeof defaultCommitProjectDocs>[2]} [commitOpts] */
     commitProjectDocs: async (descDir, patchOrBuilder, commitOpts = {}) => {
       return await defaultCommitProjectDocs(descDir, patchOrBuilder, {
         ...commitOpts,

@@ -309,7 +309,7 @@ export function createDomainServiceContainer(domains, baseContext = {}) {
     /**
      * 动态登记全局领域服务并纳入 `unloadProject` / `idleTick` / `dispose` 统一生命周期。
      * @param {string} name
-     * @param {ServiceLifecycleSpec | ((ctx: any) => any)} rawSpec
+     * @param {ServiceLifecycleSpec | ((ctx: Record<string, unknown>) => unknown)} rawSpec
      * @param {string} [domainId]
      */
     registerServerService(name, rawSpec, domainId = 'runtime') {

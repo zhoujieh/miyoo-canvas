@@ -91,7 +91,7 @@ function extractUpgradePathname(url) {
  * 本机模式代理子域 WebSocket Upgrade 同源握手校验（防 CSWSH 跨站劫持与测试号凭据泄漏）：
  * 只要携带浏览器 `Origin` 或 `Sec-Fetch-Site` 头，就必须严格满足 `Origin === expectedOrigin`
  * 且禁止 `cross-site` / `same-site` 等非 `same-origin` 来源，违例一律 403。
- * @param {{ request: any, socket: any, expectedOrigin?: string | null }} opts
+ * @param {{ request: { headers?: Record<string, unknown> }, socket: unknown, expectedOrigin?: string | null }} opts
  * @returns {boolean}
  */
 export function verifyLocalProxyUpgradeOrigin({ request, socket, expectedOrigin = null }) {

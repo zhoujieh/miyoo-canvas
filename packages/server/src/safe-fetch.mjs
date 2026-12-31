@@ -46,8 +46,7 @@ export class SnapshotFetchError extends Error {
     super(message);
     this.status = status;
     this.headers = headers;
-    this.retryable = retryable;
-    this.upstreamStatus = upstreamStatus;
+    this.retryable = retryable; this.upstreamStatus = upstreamStatus;
   }
 }
 
@@ -741,65 +740,4 @@ export function createExternalFetchProxy({
   }
 
   return { handle, fetchResource };
-}
-
-/**
- * 复用 `safe-fetch.mjs` 内核执行无凭据外链二进制下载（DNS Pinning + 逐跳重定向复验 + 字节上限 + 超时/取消）。
- * @param {string} rawUrl
- * @param {{
- *   httpsOnly?: boolean,
- *   maxBytes?: number,
- *   timeoutMs?: number,
- *   maxRedirects?: number,
- *   accept?: string,
- *   noun?: string,
- *   signal?: AbortSignal | null,
- *   allowedPorts?: Set<number>,
- *   lookup?: (hostname: string) => Promise<Array<{ address: string, family: number }>>,
- *   createConnection?: any,
- * }} [options]
- * @returns {Promise<{ body: Buffer, mime: string }>}
- */
-export async function fetchSafeExternalBinary(rawUrl, options = {}) {
-  const {
-    httpsOnly = true,
-    maxBytes = DEFAULT_MAX_BYTES,
-    timeoutMs = DEFAULT_TIMEOUT_MS,
-    maxRedirects = DEFAULT_MAX_REDIRECTS,
-    accept = '*/*',
-    noun = '外链资源',
-    signal = null,
-    allowedPorts = httpsOnly ? new Set([443]) : DEFAULT_ALLOWED_PORTS,
-    lookup = defaultLookupAll,
-    createConnection,
-  } = options;
-
-  const proxy = createExternalFetchProxy({
-    noun,
-    maxConcurrent: 16,
-    maxRedirects,
-    allowedPorts,
-    lookup,
-    createConnection,
-  });
-
-  const timeoutController = new AbortController();
-  const timer = setTimeout(() => timeoutController.abort('timeout'), timeoutMs);
-  timer.unref?.();
-  const combinedSignal = signal
-    ? AbortSignal.any([signal, timeoutController.signal])
-    : timeoutController.signal;
-
-  try {
-    return await proxy.fetchResource(rawUrl, combinedSignal, {
-      accept,
-      maxBytes,
-      /** @param {string} rawMime */
-      classify: rawMime => rawMime || 'application/octet-stream',
-      /** @param {Buffer} _bytes @param {string} rawMime */
-      finalize: (_bytes, rawMime) => rawMime,
-    });
-  } finally {
-    clearTimeout(timer);
-  }
 }
