@@ -1,9 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  CHAT_ENABLED_PANE_IDS,
+  PANE_THREAD_KEY_RE,
   SOURCE_KINDS,
+  WORKSPACE_PANE_IDS,
+  buildPaneThreadKey,
   checkSource,
+  isAllowedPaneThreadKey,
   isUserRunnableService,
+  parsePaneThreadKey,
 } from '../src/index.mjs';
 import {
   BUILTIN_FRAMES_SERVICE_ID,
@@ -63,4 +69,25 @@ test('[业务] isUserRunnableService 统一识别并过滤 builtin 与系统保�
   assert.equal(isUserRunnableService(null), false);
   assert.equal(isUserRunnableService({}), false);
   assert.equal(isUserRunnableService({ id: '   ' }), false);
+});
+
+test('[业务] 工作区面板 ID 与 @pane:<id> 线程键单一真源与自动派生正则保持同源', () => {
+  assert.deepEqual(CHAT_ENABLED_PANE_IDS, [
+    WORKSPACE_PANE_IDS.COMPONENT_LIBRARY,
+    WORKSPACE_PANE_IDS.REQUIREMENT_BOARD,
+    WORKSPACE_PANE_IDS.MULTI_DEVICE_RUNNER,
+  ]);
+
+  for (const paneId of CHAT_ENABLED_PANE_IDS) {
+    const key = buildPaneThreadKey(paneId);
+    assert.equal(key, `@pane:${paneId}`);
+    assert.equal(PANE_THREAD_KEY_RE.test(key), true);
+    assert.equal(isAllowedPaneThreadKey(key), true);
+    assert.equal(parsePaneThreadKey(key), paneId);
+  }
+
+  for (const invalid of ['', '@pane:', '@pane:unknown', 'component-library', '@pane:component-library/extra', null]) {
+    assert.equal(isAllowedPaneThreadKey(invalid), false);
+    assert.equal(parsePaneThreadKey(invalid), null);
+  }
 });

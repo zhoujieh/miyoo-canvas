@@ -11,9 +11,10 @@ import { companionStreamStore, useCompanionStreamStore } from '../agents/compani
 import { useDefaultBotTarget } from '../agents/companion-inline-error';
 import { resolvePaneDockSubmitTarget } from '../agents/pane-companion-dock';
 import { SLASH_ITEM_KINDS } from '../agents/slash-command-model.mjs';
+import { WORKSPACE_PANE_IDS, buildPaneThreadKey } from '@miyoo/schema/surface-model';
 import { NATIVE_PLATFORM_LABELS, RUNNER_MODE_LABELS } from './runner-model.mjs';
 
-export const RUNNER_CHAT_THREAD_KEY = '@pane:multi-device-runner';
+export const RUNNER_CHAT_THREAD_KEY = buildPaneThreadKey(WORKSPACE_PANE_IDS.MULTI_DEVICE_RUNNER);
 export const RUNNER_CHAT_WIDTH_STORAGE_KEY = 'miyoo:runner-chat-width';
 export const RUNNER_CHAT_DEFAULT_WIDTH = 440;
 export const RUNNER_CHAT_MIN_WIDTH = 320;

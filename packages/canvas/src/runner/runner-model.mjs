@@ -9,6 +9,7 @@ import { isSystemReservedServiceId, isUserRunnableService } from '@miyoo/schema/
 import {
   NATIVE_PLATFORMS,
   RUNNER_VIRTUAL_BOARD_ID,
+  WORKSPACE_PANE_IDS,
   isLiveWebLikeSource,
   isProxiedServiceSource,
   listProjectNativeApps,
@@ -29,7 +30,7 @@ import {
   stripContainerQueryParams,
 } from './runner-board-builder.mjs';
 
-export const RUNNER_ENTRY_ID = 'multi-device-runner';
+export const RUNNER_ENTRY_ID = WORKSPACE_PANE_IDS.MULTI_DEVICE_RUNNER;
 export const RUNNER_ICON = 'MonitorSmartphone';
 export const RUNNER_ENTRY_ORDER = 7;
 export const RUNNER_HIDDEN_STORAGE_PREFIX = 'miyoo-runner-hidden:';

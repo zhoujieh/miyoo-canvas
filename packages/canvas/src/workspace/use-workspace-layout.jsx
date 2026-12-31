@@ -36,6 +36,14 @@ function readViewportWidth() {
   return window.innerWidth || 1280;
 }
 
+/** @param {any} activeTab @param {any} registry */
+function resolveActiveRightLimits(activeTab, registry) {
+  const def = activeTab?.kind ? (registry?.get?.(activeTab.kind) ?? null) : null;
+  const minWidth = Number.isFinite(def?.minWidth) && def.minWidth > 0 ? Math.round(def.minWidth) : RIGHT_MIN_WIDTH;
+  const maxWidth = Number.isFinite(def?.maxWidth) && def.maxWidth > 0 ? Math.round(def.maxWidth) : RIGHT_MAX_WIDTH;
+  return { minWidth: Math.min(minWidth, maxWidth), maxWidth };
+}
+
 function nextFullscreenOnTab(/** @type {{ active: boolean, rightPeek: boolean }} */ prev) {
   if (!prev.active) return { active: true, rightPeek: false };
   if (prev.rightPeek) return { active: true, rightPeek: false };
@@ -165,19 +173,17 @@ export function useWorkspaceLayout({ storage, rightPaneRegistry, drawerLayout = 
     setRightPane(prev => toggleRightPaneCollapsed(prev));
   }, []);
 
-  const activeRightTab = useMemo(
-    () => rightPane.tabs.find(tab => tab.id === rightPane.activeTabId) ?? rightPane.tabs[0] ?? null,
-    [rightPane.tabs, rightPane.activeTabId],
-  );
+  const activeRightTab = useMemo(() => rightPane.tabs.find(tab => tab.id === rightPane.activeTabId) ?? rightPane.tabs[0] ?? null, [rightPane.tabs, rightPane.activeTabId]);
+  const { minWidth: activeRightMinWidth, maxWidth: activeRightMaxWidth } = resolveActiveRightLimits(activeRightTab, rightPaneRegistry);
 
   const setActiveRightWidth = useCallback((/** @type {number} */ nextWidth) => {
-    const clamped = Math.max(RIGHT_MIN_WIDTH, Math.min(RIGHT_MAX_WIDTH, Math.round(nextWidth)));
+    const clamped = Math.max(activeRightMinWidth, Math.min(activeRightMaxWidth, Math.round(nextWidth)));
     setRightWidthPrefState(prev => {
       if (prev === clamped) return prev;
       writeRightWidthPref(storage, clamped);
       return clamped;
     });
-  }, [storage]);
+  }, [storage, activeRightMinWidth, activeRightMaxWidth]);
 
   const rightHasTabs = rightPane.tabs.length > 0;
   const rightCollapsed = rightHasTabs && Boolean(rightPane.collapsed);
@@ -189,9 +195,9 @@ export function useWorkspaceLayout({ storage, rightPaneRegistry, drawerLayout = 
 
   const metrics = useMemo(() => computeResponsiveLayout({
     viewportWidth, leftCollapsedPref, leftWidthPref, fontScale,
-    rightOpen: rightVisible, rightDefaultWidth: RIGHT_DEFAULT_WIDTH, rightMinWidth: RIGHT_MIN_WIDTH, rightMaxWidth: RIGHT_MAX_WIDTH,
+    rightOpen: rightVisible, rightDefaultWidth: RIGHT_DEFAULT_WIDTH, rightMinWidth: activeRightMinWidth, rightMaxWidth: activeRightMaxWidth,
     rightPreferredWidth: /** @type {any} */ (rightWidthPref), canvasFullscreen, canvasFullscreenRightPeek, rightFullscreen: rightVisible && rightPane.fullscreen, drawerLayout,
-  }), [viewportWidth, leftCollapsedPref, leftWidthPref, fontScale, rightVisible, rightPane.fullscreen, rightWidthPref, canvasFullscreen, canvasFullscreenRightPeek, drawerLayout]);
+  }), [viewportWidth, leftCollapsedPref, leftWidthPref, fontScale, rightVisible, activeRightMinWidth, activeRightMaxWidth, rightPane.fullscreen, rightWidthPref, canvasFullscreen, canvasFullscreenRightPeek, drawerLayout]);
 
   useEffect(() => {
     if (typeof document === 'undefined' || !document.documentElement?.style) return undefined;
