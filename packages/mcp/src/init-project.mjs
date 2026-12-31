@@ -343,16 +343,17 @@ async function inferInitialServices(mainRoot, detected, hasNonWebSurface) {
  *   hasLayout: boolean,
  *   layoutData: Record<string, unknown>,
  *   created: { profile: boolean, canvas: boolean, layout: boolean },
+ *   isBuiltinExample?: boolean,
  * }} opts
  */
 async function writeInitialProjectFiles({
   descDir, profileDir, profileFile, canvasFile, layoutFile,
   hasProfile, profileRead, profileData, initialSlug,
-  hasCanvas, canvasRead, canvasData, hasLayout, layoutData, created,
+  hasCanvas, canvasRead, canvasData, hasLayout, layoutData, created, isBuiltinExample = false,
 }) {
   await mkdir(descDir, { recursive: true });
   await mkdir(profileDir, { recursive: true });
-  await ensureCanvasGitignore(descDir);
+  if (!isBuiltinExample) await ensureCanvasGitignore(descDir);
   if (!hasProfile) {
     await write(profileFile, profileData, { expectedEtag: null });
     created.profile = true;
@@ -362,7 +363,7 @@ async function writeInitialProjectFiles({
   if (!hasCanvas) {
     await write(canvasFile, canvasData, { expectedEtag: null, ensureProjectUuid: true });
     created.canvas = true;
-  } else if (canvasRead && !isValidProjectUuid(canvasRead.data?.projectUuid)) {
+  } else if (!isBuiltinExample && canvasRead && !isValidProjectUuid(canvasRead.data?.projectUuid)) {
     await patch(canvasFile, () => {}, { expectedEtag: canvasRead.etag, ensureProjectUuid: true });
   }
   if (!hasLayout) {
@@ -513,15 +514,15 @@ export async function initProject({
     throw new Error(fatal.map(item => `${item.path} ${item.message}`).join('\n'));
   }
 
+  const isBuiltinExample = await isBuiltinExampleProject(mainRoot);
   await writeInitialProjectFiles({
     descDir, profileDir, profileFile, canvasFile, layoutFile,
     hasProfile, profileRead, profileData, initialSlug,
-    hasCanvas, canvasRead, canvasData, hasLayout, layoutData, created,
+    hasCanvas, canvasRead, canvasData, hasLayout, layoutData, created, isBuiltinExample,
   });
 
   const parsedOrigin = new URL(serverOrigin);
   const port = Number(parsedOrigin.port || process.env.MIYOO_PORT || DEFAULT_SERVER_PORT);
-  const isBuiltinExample = await isBuiltinExampleProject(mainRoot);
   let serverResult = null;
   if (args.startServer !== false) {
     serverResult = await ensureServer({
