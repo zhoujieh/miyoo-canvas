@@ -31,7 +31,7 @@ const PanelHeader = /** @type {import('react').ComponentType<any>} */ (RawPanelH
  *   initialInspectResult?: any,
  *   targetSceneId?: string | null,
  *   pastePoint?: { x: number, y: number } | null,
- *   onJobStarted?: ((jobId: string) => void) | null,
+ *   onJobStarted?: ((jobId: string, payload?: any) => void) | null,
  * }} props
  */
 export function FigmaImportDialog({
@@ -164,7 +164,7 @@ export function FigmaImportDialog({
             pastePoint: pastePoint ?? null,
           };
       const res = await startFigmaImport(payload);
-      onJobStarted?.(res.jobId);
+      onJobStarted?.(res.jobId, payload);
       onClose?.();
     } catch (/** @type {any} */ err) {
       setError(err?.message || '启动导入任务失败');

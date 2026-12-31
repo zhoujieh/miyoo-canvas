@@ -13,6 +13,7 @@ import { Field, Segmented } from '../ui';
 import { SlidingHighlightPill, useListSlidingHighlight } from '../ui/sliding-highlight';
 import { safeRandomUUID } from '@miyoo/schema/uuid';
 import { buildUnitPresets, parseSurfaceLength } from './surface-unit-model.mjs';
+import { FrameAutoSaveBadge, FrameTextEditor } from '../frame/frame-text-editor';
 
 const weights = ['100','200','300','400','500','600','700','800','900'];
 const fontSizePresets = ['10', '11', '12', '13', '14', '15', '16', '18', '20', '24', '28', '32', '36', '48', '64'];
@@ -416,16 +417,18 @@ export function StyleInspector(/** @type {any} */ {
   onExpandElement = null,
   expandingElement = false,
 }) {
-  const { frame, element, selectedPage, refreshed } = styles;
+  const { frame, element, selectedPage, refreshed, isLocalFrame = false } = styles;
   const target = elementDraft(styles.drafts, selectedPage.sceneId, element.selector, selectedPage.route);
-  const canExpand = Boolean(element.expandable && onExpandElement);
+  const canExpand = !isLocalFrame && Boolean(element.expandable && onExpandElement);
   const surfaceUnit = element.unit ?? selectedPage?.unit ?? 'px';
+  const targetKey = frame.documentKey + ':' + element.selector;
 
   return <InspectorPanel title={STYLE_INSPECTOR_TITLE}
     className="canvas-style-inspector" notice={notice} actions={
-    (styles.sharedCount > 1 || canExpand) && (
+    (isLocalFrame || styles.sharedCount > 1 || canExpand) && (
       <HStack gap={0.5} align="center">
-        {styles.sharedCount > 1 && (
+        {isLocalFrame && <FrameAutoSaveBadge saveState={styles.frameSaveState} />}
+        {!isLocalFrame && styles.sharedCount > 1 && (
           <span data-testid="shared-style-count" className="inspector-shared-count">
             {styles.sharedCount}
           </span>
@@ -447,8 +450,8 @@ export function StyleInspector(/** @type {any} */ {
     )
   }>
     <VStack gap={0} data-testid="element-editor">
-      <DraftRefresh styles={styles} />
-      <StyleSections css={false} element={element} surfaceUnit={surfaceUnit} targetKey={frame.documentKey + ':' + element.selector}
+      {isLocalFrame ? <FrameTextEditor element={element} targetKey={targetKey} disabled={refreshed} onCommitText={styles.updateFrameNodeText} /> : <DraftRefresh styles={styles} />}
+      <StyleSections css={false} element={element} surfaceUnit={surfaceUnit} targetKey={targetKey}
         changes={target?.changes ?? []} disabled={refreshed} onRestore={styles.restore}
         onPatch={(/** @type {any} */ patch, /** @type {any} */ group) => styles.edit(selectedPage, element, patch, false, group)}
         onChange={(/** @type {any} */ property, /** @type {any} */ value, /** @type {any} */ group) => styles.edit(selectedPage, element, { [property]: value }, false, group)} />

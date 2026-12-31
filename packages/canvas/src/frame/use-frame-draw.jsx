@@ -45,7 +45,12 @@ export function useFrameDraw({
 
   const readCamera = useCallback(() => {
     const cam = stateRef.current.adapter?.getCamera?.();
-    return cam ?? { x: 0, y: 0, zoom: 1 };
+    if (!cam) return { x: 0, y: 0, zoom: 1 };
+    if (Number.isFinite(cam.zoom)) return cam;
+    const zoom = Number.isFinite(cam.s) && cam.s > 0 ? cam.s : 1;
+    const wx = Number.isFinite(cam.x) ? cam.x : 0;
+    const wy = Number.isFinite(cam.y) ? cam.y : 0;
+    return { x: -wx * zoom, y: -wy * zoom, zoom };
   }, []);
 
   const handlePointerDown = useCallback((/** @type {PointerEvent | any} */ event) => {
@@ -54,7 +59,7 @@ export function useFrameDraw({
     if (gestureRef.current || !event?.isPrimary || event.button !== 0) return false;
     if (event.target?.closest?.(INTERACTIVE_TARGET_SELECTOR)) return false;
     const host = s.area?.current;
-    if (!host) return false;
+    if (!host || host.hasAttribute?.('data-space-pan')) return false;
     const rect = host.getBoundingClientRect();
     const point = { x: event.clientX, y: event.clientY };
     gestureRef.current = {

@@ -23,6 +23,7 @@ import {
   SETTINGS_CATEGORIES,
   THEME_OPTIONS,
   ThemePreviewGraphic,
+  buildFigmaImportSection,
   buildToolbarAppearanceSections,
   defaultPreferencesSnapshot,
   filterOnlineBots,
@@ -548,6 +549,7 @@ export function GlobalSettingsDrawerBody({
       const firstAiIndex = list.findIndex(item => item.categoryId === 'ai-voice');
       if (firstAiIndex >= 0) list.splice(firstAiIndex, 0, botSection, voiceRuntimeSection);
       else list.push(botSection, voiceRuntimeSection);
+      list.push(buildFigmaImportSection({ Glyph }));
     }
 
     return list;

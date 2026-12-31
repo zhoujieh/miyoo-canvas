@@ -28,8 +28,8 @@ const PHASE_LABELS = Object.freeze({
  */
 export function FigmaImportProgress({ job, onDismiss = null, onRetry = null }) {
   const reduced = Boolean(useReducedMotion());
-  const isError = job?.status === 'error' || job?.phase === 'error';
-  const isDone = job?.status === 'done' || job?.phase === 'done';
+  const isError = job?.status === 'error' || job?.status === 'failed' || job?.phase === 'error';
+  const isDone = job?.status === 'done' || job?.status === 'completed' || job?.phase === 'done';
   const total = Number.isFinite(job?.total) && job.total > 0 ? job.total : 0;
   const completed = Number.isFinite(job?.completed) && job.completed >= 0 ? job.completed : 0;
   const percent = total > 0 ? Math.min(100, Math.round((completed / total) * 100)) : (isDone ? 100 : 0);

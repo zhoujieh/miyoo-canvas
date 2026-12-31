@@ -124,6 +124,8 @@ function buildToolbarGroups(/** @type {any} */ {
         onClick={() => onMode(mode === 'comment' ? 'preview' : 'comment')} /></DockSlot>}
     </> },
     ...(hasCreateGroup ? [{ id: 'create', label: '元素', actions: <>
+      {canEditCanvas && <DockSlot><ModeTool label="新建 Frame" shortcut="A" placement={tooltipPlacement} selected={!spacePanning && mode === 'frame'} icon="Frame"
+        onClick={() => onMode(mode === 'frame' ? 'preview' : 'frame')} /></DockSlot>}
       {canEditCanvas && <DockSlot><ModeTool label="文本" shortcut="T" placement={tooltipPlacement} selected={!spacePanning && mode === 'text'} icon="Type"
         onClick={() => onMode(mode === 'text' ? 'preview' : 'text')} /></DockSlot>}
       {onCreateGroup && <DockSlot><ShortcutTooltip label={mode === 'section' ? '退出绘制分组' : '绘制分组'}

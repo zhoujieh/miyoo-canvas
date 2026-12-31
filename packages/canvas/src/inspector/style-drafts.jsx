@@ -6,6 +6,8 @@ import { historyOrder } from '../canvas/canvas-data';
 import { activeDraftPage, clearDeletedStylePreview as clearDeletedStylePreviewOnBridges, collectDraftSnapshots, diffDrafts, historyFrame, hydrateDraftsFromSheet, lookupBoard, nextPlayback, pruneDeliveredDrafts, resetBoardStyles, styleItemDraftKey, unsentDraftMatcher } from './draft-playback.mjs';
 import { stylePageKey, buildHandoff, draftPatch, elementDraft, historyPatch, moveHistory, pageDraft, recordHistory, replaceDraft, sameStylePatch } from './style-handoff-model.mjs';
 import { createStyleClearCommand, createStyleDeleteItemCommand, createStyleEditCommand, createStyleNoteCommand, pruneDeliveredStyleCommands } from '../history/style-commands.mjs';
+import { isLocalFrameBoard } from '../frame/frame-style-persistence.mjs';
+import { useFrameStyleBridge } from '../frame/use-frame-style-bridge';
 import {
   adaptPatchForLiveDom, broadcastSharedStylePatch, buildSurfaceNodeSelection, buildUpdatedPageReplayList,
   computeOfflineSurfaceChanges, emptyHistory, filterHistoryForNextDrafts, mergeRuleMetaIntoChanges,
@@ -377,12 +379,13 @@ export function useStyleDrafts(/** @type {any} */ {
           await replay(sceneId, targetFrame);
         }
         const documentKey = targetFrame.documentKey;
+        const targetBoard = lookupBoard(boards, sceneId) ?? (board?.id === sceneId ? board : null);
+        const targetIsLocalFrame = isLocalFrameBoard(targetBoard);
         const firstProp = Object.keys(patch)[0];
-        const sharedInfo = firstProp && !reset && !reverting
+        const sharedInfo = !targetIsLocalFrame && firstProp && !reset && !reverting
           ? await targetFrame.request(BRIDGE_COMMANDS.RESOLVE_SHARED_STYLE, { selector: target.selector, prop: firstProp }).catch((/** @type {unknown} */ err) => { console.debug?.("[style-drafts] shared style", err); return null; })
           : null;
         const isShared = sharedInfo && (sharedInfo.mode === 'rule' || sharedInfo.mode === 'fallback');
-        const targetBoard = lookupBoard(boards, sceneId) ?? (board?.id === sceneId ? board : null);
         const livePatch = adaptPatchForLiveDom(patch, targetBoard);
         const result = await targetFrame.request(BRIDGE_COMMANDS.APPLY_STYLES, {
           selector: target.selector,
@@ -462,17 +465,23 @@ export function useStyleDrafts(/** @type {any} */ {
           saveHistory(recordHistory(steps.current, { page, target, before, after, group, sharedMeta, order: historyOrder() }));
         }
       }
-      await onSyncDraftChange?.({ page, element: target, beforeDraft: before, afterDraft: after, sharedMeta });
+      const editBoard = lookupBoard(boards, sceneId) ?? (board?.id === sceneId ? board : null);
+      if (!frameBridge.persistEdit(editBoard, target, before, patch, reset)) {
+        await onSyncDraftChange?.({ page, element: target, beforeDraft: before, afterDraft: after, sharedMeta });
+      }
     });
   }
 
   function applyDraftState(/** @type {any} */ { page, target, value, sharedMeta }) {
+    const targetBoard = lookupBoard(boards, page?.sceneId) ?? (board?.id === page?.sceneId ? board : null);
+    const localFrame = isLocalFrameBoard(targetBoard);
+    const currentBefore = localFrame ? elementDraft(saved.current, page.sceneId, target.selector, page.route) : null;
     return runApplyDraftState({
-      page, target, value, sharedMeta,
+      page, target, value, sharedMeta: localFrame ? null : sharedMeta,
       bridges, boards, savedRef: saved, ownersRef: owners, appliedRef: applied, appliedSigRef: appliedSig,
       activeDraftPage, historyFrame, historyPatch, replaceDraft, save, replay, setSharedCount,
-      onUpdateSelection: updateSelection, onSyncDraftChange,
-    });
+      onUpdateSelection: updateSelection, onSyncDraftChange: localFrame ? null : onSyncDraftChange,
+    }).then(() => frameBridge.persistUndo(targetBoard, target, currentBefore, value));
   }
 
   function restore(redo = false) {
@@ -620,14 +629,17 @@ export function useStyleDrafts(/** @type {any} */ {
 
   const clearDeletedStylePreview = (/** @type {any} */ item) => clearDeletedStylePreviewOnBridges({ bridges, boards, item });
 
+  const frameBridge = useFrameStyleBridge({ board, element, bridgeFrame, bridges, historyEngine, sceneScopeId, setSelection, setNotice });
+
   return {
     dismissSelection, inspecting, frame, element, anchorRect, refreshed, reapply, sharedCount,
+    isLocalFrame: frameBridge.isLocalFrame, frameSaveState: frameBridge.saveState, updateFrameNodeText: frameBridge.updateFrameNodeText,
     selectedNodeId, selectSurfaceNode,
     selectParent: () => element?.canSelectParent && bridgeFrame?.request?.(BRIDGE_COMMANDS.CANVAS_SELECT_PARENT),
     handoff, drafts, locate, edit, note, clear, recordDeleteStyleItem, clearDeletedStylePreview, pruneDeliveredForScene, notice,
     pending: engineState ? (pending || engineState.pending) : pending,
     restore,
-    flush: () => Promise.all([queue.current.catch((/** @type {unknown} */ err) => { console.debug?.("[style-drafts] queue", err); }), notePromise.current.catch((/** @type {unknown} */ err) => { console.debug?.("[style-drafts] queue", err); })]),
+    flush: () => Promise.all([queue.current.catch((/** @type {unknown} */ err) => { console.debug?.("[style-drafts] queue", err); }), notePromise.current.catch((/** @type {unknown} */ err) => { console.debug?.("[style-drafts] queue", err); }), frameBridge.flush()]),
     canUndo: engineState ? engineState.canUndo : history.undo.length > 0,
     canRedo: engineState ? engineState.canRedo : history.redo.length > 0,
     undoOrder: /** @type {any} */ (history.undo.at(-1))?.order, redoOrder: /** @type {any} */ (history.redo.at(-1))?.undone,

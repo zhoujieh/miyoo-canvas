@@ -133,6 +133,9 @@ export function usePanelToggles({
   }
 
   function closeInspector() {
+    if (workspaceStore?.getState()?.mode === 'frame') {
+      commandBus?.dispatch(WORKSPACE_COMMANDS.CHANGE_MODE, 'preview');
+    }
     const next = closeInspectorState({ pinned: inspectorPinned, open: inspectorOpen, showingBoard });
     setInspectorPinned(next.pinned);
     setInspectorOpen(next.open);

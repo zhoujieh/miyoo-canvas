@@ -1,4 +1,5 @@
 // @ts-check
+import { detectFigmaClipboardOrUrl } from '../figma/figma-clipboard-detect.mjs';
 import { populateEditorDom, resolveClipboardText } from './free-text-markdown.mjs';
 import {
   applyPendingTextPatch,
@@ -403,6 +404,8 @@ export function shouldStopElementGestureOnMove(/** @type {any} */ gesture, /** @
  */
 export function extractClipboardPayload(/** @type {any} */ clipboardData) {
   if (!clipboardData) return null;
+  const figma = detectFigmaClipboardOrUrl(clipboardData);
+  if (figma) return figma;
   const items = [...(clipboardData.items ?? [])];
   for (const item of items) {
     if (item.kind === 'file' && item.type?.startsWith('image/')) {

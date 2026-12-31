@@ -17,6 +17,7 @@ import { elementsInMarquee, mergePaintedScene, resolveEffectiveSelection, resolv
 import { useFreeElements } from './use-free-elements';
 import { useBoardResize } from './use-board-resize';
 import { useSections } from './use-sections';
+import { FrameDrawPreview, useFrameDraw } from '../frame/use-frame-draw';
 import { agentInScene, deriveAgentCursors, noAgents } from '../agents/agent-presence';
 
 const FreeTextToolbar = /** @type {import('react').ComponentType<any>} */ (
@@ -49,7 +50,7 @@ export const Canvas = React.memo(function Canvas(/** @type {any} */ { data, mode
   selectedNodeId = null, onPickSurfaceNode = null,
   changeItems = noAgents, changeBatches = noAgents, hasWakeableAgent = true, canCreateSession = false, directTargetAgent = null, directNeedsAgentPick = false, directLaunchContext = null, directAgents = noAgents, onSelectDirectTargetAgent = null, boardMoves, restoreCanvas, canMoveBoards,
   canWriteAnnotation = true, canCollaborateAgent = true, canManageScenarios = true,
-  cameraControlRef, cameraStore = canvasCameraStore, anchorStore = canvasAnchorStore, worldPinLayer = null, parkedDraftHandlers = null, changeItemsByAnnotationId, suppressedBoardIds = null, suppressEmptyState = false, onMarkVerified, onCompleteComment, onMarkHandled, onRefreshScene = null, refreshingScene = false, onRefreshAll = null, onOpenExternal = null, onExpandElement = null, onExpandBranches = null, expandingElement = false, onResumeInterruptedBoard = null, onFreeCanvasChat = null, agentTrigger = null, changeSheetTrigger = null, onOpenCanvasSettings = null }) {
+  cameraControlRef, cameraStore = canvasCameraStore, anchorStore = canvasAnchorStore, worldPinLayer = null, parkedDraftHandlers = null, changeItemsByAnnotationId, suppressedBoardIds = null, suppressEmptyState = false, onMarkVerified, onCompleteComment, onMarkHandled, onRefreshScene = null, refreshingScene = false, onRefreshAll = null, onOpenExternal = null, onExpandElement = null, onExpandBranches = null, expandingElement = false, onResumeInterruptedBoard = null, onFreeCanvasChat = null, onCreateFrame = null, onFigmaPaste = null, agentTrigger = null, changeSheetTrigger = null, onOpenCanvasSettings = null }) {
   const selectedList = useMemo(() => normalizeSelection(Array.isArray(selected) ? selected : selected ? [selected] : []), [selected]);
   const selectedSet = useMemo(() => new Set(selectedList), [selectedList]);
   const primarySelected = selectedList.length === 1 ? selectedList[0] : null;
@@ -202,9 +203,10 @@ export const Canvas = React.memo(function Canvas(/** @type {any} */ { data, mode
     onSelect(id, user, options);
   }, [behavior, onSelect]);
 
-  const free = useFreeElements({ active, data, scene, model, mode, onMode, area, adapter, lastPointer: gestureCtrl.lastPointerRef, history, boardMoves, selectedList, selectedSet, suppressBoardClick: gestureCtrl.suppressBoardClickRef, onSelect: select, onElementPreview: setElementPreview, canEditCanvas: Boolean(canMoveBoards) });
+  const free = useFreeElements({ active, data, scene, model, mode, onMode, area, adapter, lastPointer: gestureCtrl.lastPointerRef, history, boardMoves, selectedList, selectedSet, suppressBoardClick: gestureCtrl.suppressBoardClickRef, onSelect: select, onElementPreview: setElementPreview, onFigmaPaste, canEditCanvas: Boolean(canMoveBoards) });
   latestRef.current.free = free;
   latestRef.current.isFreeTextEditing = Boolean(free.editingElementId);
+  const frameDraw = useFrameDraw({ active, mode, area, adapter, onCreateFrame, canEditCanvas: Boolean(canMoveBoards) });
 
   const sections = useSections({ active, data, model, scene, elements: free.geometryScene.elements, mode, onMode, area, camera, adapter, canMoveBoards, selectedList, boardPreview: preview, boardMoves, propertyHistory, suppressBoardClick: gestureCtrl.suppressBoardClickRef, onSelect: select, onInspectSection: onInspectBoard, onStopCamera: stopCamera, onSectionGuides: setSectionGuides });
   latestRef.current.sections = sections;
@@ -303,7 +305,7 @@ export const Canvas = React.memo(function Canvas(/** @type {any} */ { data, mode
     gestureCtrl.markSuppressBoardClick(false);
     if (mode === 'comment') setPointer(null);
     const space = area.current.hasAttribute('data-space-pan');
-    if (zoomTool.handlePointerDown(event, space) || free.handlePointerDown(event, space) ||
+    if (zoomTool.handlePointerDown(event, space) || (mode === 'frame' && !space) || free.handlePointerDown(event, space) ||
         boardResize.handlePointerDown(event, space) || sections.handlePointerDown(event, space)) return;
     const swapHandle = event.target.closest('[data-board-swap-handle]');
     if (swapHandle && !space) { startBoardSwap(event, swapHandle); return; }
@@ -461,6 +463,7 @@ export const Canvas = React.memo(function Canvas(/** @type {any} */ { data, mode
         style={{ left: zoomTool.zoomBox.left, top: zoomTool.zoomBox.top, width: zoomTool.zoomBox.width, height: zoomTool.zoomBox.height }} aria-hidden="true" />}
       {sections.drawPreview && <div className="canvas-section-draw-preview" data-testid="section-draw-preview"
         style={{ left: sections.drawPreview.box.left, top: sections.drawPreview.box.top, width: sections.drawPreview.box.width, height: sections.drawPreview.box.height }} aria-hidden="true" />}
+      <FrameDrawPreview rect={frameDraw.previewRect} />
       {canMoveBoards && toolbarTextIds.length > 0 && <Suspense fallback={null}><FreeTextToolbar area={area} id={toolbarTextIds[0]} fontSize={toolbarFontSize}
         hasFixedWidth={toolbarHasFixedWidth} cameraStore={cameraStore} anchorStore={anchorStore}
         onChange={(/** @type {any} */ value) => { void free.setFontSize(toolbarTextIds, value); }}

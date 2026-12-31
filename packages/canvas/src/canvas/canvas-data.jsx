@@ -354,6 +354,9 @@ export function useCanvasData() {
     let rec = null; try { const p = event?.data ? JSON.parse(event.data) : null; if (p?.kind === 'recommendation' && Array.isArray(p.items)) rec = { query: typeof p.query === 'string' ? p.query : '', items: p.items, updatedAt: typeof p.updatedAt === 'string' ? p.updatedAt : new Date().toISOString() }; } catch { /* 忽略异常事件 */ }
     sseTopicHub.emit('component-library', rec ? { kind: 'recommendation', recommendation: rec } : { kind: 'refresh' });
   }, []);
+  const receiveFigmaImportProgress = useCallback((/** @type {any} */ event) => {
+    try { const p = event?.data ? JSON.parse(event.data) : null; if (p) sseTopicHub.emit('figma-import-progress', p); } catch { /* 忽略格式异常的导入进度事件 */ }
+  }, []);
 
   const refresh = useCallback((/** @type {any} */ signal = undefined) => {
     const revision = ++sequence.current;
@@ -427,6 +430,7 @@ export function useCanvasData() {
     events.addEventListener('thread-stream', receiveThreadStream);
     events.addEventListener('requirement-board', receiveRequirementBoard);
     events.addEventListener('component-library', receiveComponentLibrary);
+    events.addEventListener('figma-import-progress', receiveFigmaImportProgress);
     events.onopen = () => {
       setConnected(true);
       if (deferredRefresh.current?.isDeferred()) {
@@ -440,6 +444,10 @@ export function useCanvasData() {
       resetPresence();
     };
     events.onmessage = (/** @type {any} */ event) => {
+      try {
+        const raw = typeof event.data === 'string' ? JSON.parse(event.data) : null;
+        if (raw?.type === 'figma-import-progress') { sseTopicHub.emit('figma-import-progress', raw); return; }
+      } catch { /* 按常规状态事件处理 */ }
       const payload = parseSseStateEvent(event.data);
       const decision = shouldRefreshForSseEvent({
         payload,
@@ -461,7 +469,7 @@ export function useCanvasData() {
       controller.abort();
       events.close();
     };
-  }, [authRequired, scopeSlug, refresh, receiveAgents, receiveAskUser, receiveChanges, receiveComponentLibrary, receivePresence, receivePreviews, receiveRequirementBoard, receiveSafeAreaStatus, receiveThreadStream, resetPresence]);
+  }, [authRequired, scopeSlug, refresh, receiveAgents, receiveAskUser, receiveChanges, receiveComponentLibrary, receiveFigmaImportProgress, receivePresence, receivePreviews, receiveRequirementBoard, receiveSafeAreaStatus, receiveThreadStream, resetPresence]);
 
   const flushRefresh = useCallback(async () => {
     // An SSE refresh can supersede this request before the saved layout reaches the canvas.

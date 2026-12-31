@@ -1,6 +1,7 @@
 // @ts-check
 import React from 'react';
 import { InspectorPanel as RawInspectorPanel } from '../inspector/inspector-panel';
+import { FramePresetInspector as RawFramePresetInspector } from '../frame/frame-preset-inspector';
 import { DraftRefresh as RawDraftRefresh, StyleInspector as RawStyleInspector } from '../inspector/style-inspector';
 import { BoardProperties as RawBoardProperties } from '../board/board-properties';
 import { BoardScenarioSection as RawBoardScenarioSection } from '../board/board-scenario-section';
@@ -17,6 +18,7 @@ import {
 } from '../canvas/section-model.mjs';
 
 const InspectorPanel = /** @type {import('react').ComponentType<any>} */ (RawInspectorPanel);
+const FramePresetInspector = /** @type {import('react').ComponentType<any>} */ (RawFramePresetInspector);
 const DraftRefresh = /** @type {import('react').ComponentType<any>} */ (RawDraftRefresh);
 const StyleInspector = /** @type {import('react').ComponentType<any>} */ (RawStyleInspector);
 const BoardProperties = /** @type {import('react').ComponentType<any>} */ (RawBoardProperties);
@@ -49,7 +51,15 @@ export function WorkspaceInspector({
   canManageScenarios = true,
   canLoginService = null,
   onLoginService = null,
+  frameCreation = null,
 }) {
+  if (canEditCanvas && mode === 'frame') {
+    return (
+      <InspectorPanel title="新建 Frame" notice={fileError || frameCreation?.notice || history.notice}>
+        <FramePresetInspector onSelectPreset={frameCreation?.createFromPreset} pending={Boolean(frameCreation?.pending)} />
+      </InspectorPanel>
+    );
+  }
   if (canEditCanvas && mode === 'edit' && styles.element) {
     return (
       <StyleInspector
