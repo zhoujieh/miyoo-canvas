@@ -352,6 +352,9 @@ button.workspace-left-project-trigger {
   pointer-events: none;
   z-index: 9;
 }
+.workspace-unified-card[data-stage-overlay="true"]::after {
+  z-index: 21;
+}
 .workspace[data-canvas-fullscreen="true"] .workspace-unified-card,
 .workspace[data-drawer="true"] .workspace-unified-card {
   margin: 0;

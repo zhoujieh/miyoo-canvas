@@ -219,6 +219,7 @@ export const multiDeviceRunnerExtension = defineWorkspaceExtension({
   }).hasAnyContent,
   overlay: {
     id: RUNNER_ENTRY_ID,
+    placement: 'stage',
     render: ({ open, onClose, env }) => (open
       ? React.createElement(
           Suspense,

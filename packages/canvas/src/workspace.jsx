@@ -426,7 +426,7 @@ function Workspace({
       connected={connected} hasAgents={mergedAgents.length > 0} connectedAgents={mergedAgents} agents={workspaceActivity.effectiveAgents}
       slots={slots} statusToast={browserStatus || directPromptToast} projectId={data.scope}
       onOpenVoiceSettings={openVoiceSettings} canManageChanges={capabilities.canManageChanges}
-      changeSheetOpen={changeSheet.open} changeSheetProps={changeSheetProps} overlaysFooter={overlaysFooter}
+      changeSheetOpen={changeSheet.open} changeSheetProps={changeSheetProps} stageOverlay={extensions.stageOverlaysNode} hasStageOverlay={extensions.hasStageOverlay} onCloseStageOverlay={() => commandBus.dispatch(WORKSPACE_COMMANDS.CLOSE_OVERLAY)} overlaysFooter={overlaysFooter}
     >
       {voice.shouldShowBeacon(review.active) && <Suspense fallback={null}><VoiceRecordingBeacon telemetryStore={voice.telemetryStore} elapsedMs={voice.state.elapsedMs} onJumpBack={voice.jumpBack} /></Suspense>}
       {capabilities.canCollaborateAgent && <EmptySceneAgentBanner scene={scene} agents={workspaceActivity.emptySceneAgentsById[current.id]} canCollaborateAgent={capabilities.canCollaborateAgent} />}

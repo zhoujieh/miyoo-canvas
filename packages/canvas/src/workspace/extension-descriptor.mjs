@@ -31,6 +31,7 @@ import { WORKSPACE_COMMANDS } from './workspace-store.mjs';
 /**
  * @typedef {object} ExtensionOverlaySpec
  * @property {string} [id]
+ * @property {'viewport' | 'stage'} [placement]
  * @property {(ctx: { open: boolean, onClose: () => void, payload: any, env: any }) => any} render
  */
 
@@ -101,6 +102,7 @@ export function defineWorkspaceExtension(spec) {
   const overlay = spec.overlay
     ? Object.freeze({
         id: spec.overlay.id || id,
+        placement: spec.overlay.placement === 'stage' ? 'stage' : 'viewport',
         render: spec.overlay.render,
       })
     : null;

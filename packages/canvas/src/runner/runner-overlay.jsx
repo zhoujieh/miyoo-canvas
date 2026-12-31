@@ -2,7 +2,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 import { disposeQuietly } from '@miyoo/schema/errors';
-import { OverlayPortal as RawOverlayPortal, canvasTheme } from '../ui/controls';
 import { MOTION_DURATION, MOTION_EASE, motion, useReducedMotion } from '../ui/motion';
 import {
   subscribeAllBridgeInspections,
@@ -24,7 +23,6 @@ import { RunnerTopbar } from './runner-topbar';
 import { RunnerStageContent } from './runner-stage-content';
 import { useRunnerAuthProbe, useRunnerStageSize } from './use-runner-session';
 
-const OverlayPortal = /** @type {import('react').ComponentType<any>} */ (RawOverlayPortal);
 const STAGE_PADDING_PX = 40;
 
 /** @param {any} capabilities @param {any} prev @param {any} next */
@@ -52,8 +50,9 @@ function bindRunnerEscapeClose({ overlayRef, runnerBridges, onClose }) {
         '[aria-expanded="true"][role="combobox"], [aria-expanded="true"][aria-haspopup="listbox"], [aria-expanded="true"][aria-haspopup="menu"]',
       ),
     );
-    const targetInVisiblePopup = Boolean(targetEl?.closest?.('[role="listbox"], [role="menu"], [popover]:popover-open'));
-    if (overlayPopupOpen || targetInVisiblePopup) return;
+    const targetInVisiblePopup = Boolean(targetEl?.closest?.('[role="listbox"], [role="menu"], [role="dialog"], [popover]:popover-open'));
+    const externalDialogOpen = Boolean(document.querySelector('[role="dialog"][aria-modal="true"]'));
+    if (overlayPopupOpen || targetInVisiblePopup || externalDialogOpen) return;
     event.preventDefault();
     event.stopPropagation();
     onClose();
@@ -69,7 +68,7 @@ function bindRunnerEscapeClose({ overlayRef, runnerBridges, onClose }) {
 }
 
 /**
- * 多端体验独立全屏双引擎容器（经 OverlayPortal 挂载，物理隔离主画布桥接与状态）。
+ * 多端体验右栏画布区内嵌双引擎容器（挂载在 .workspace-unified-card 内，保留左侧边栏可见可交互，物理隔离主画布桥接与状态）。
  * @param {{ open: boolean, data: any, model: any, previews?: any, isPublicReview?: boolean, onClose: () => void }} props
  */
 export function MultiDeviceRunnerOverlay({ open, data, model, previews = null, isPublicReview = false, onClose }) {
@@ -95,45 +94,43 @@ function renderRunnerSessionView({
   runnerPagesRef, frameOverride, hostTag, entry, shellW, shellH,
 }) {
   return (
-    <OverlayPortal theme={canvasTheme}>
-      <motion.div
-        ref={overlayRef} className="runner-overlay" data-testid="multi-device-runner-overlay" data-runner-mode={state.mode}
-        role="dialog" aria-modal="true" aria-label="多端体验"
-        initial={reducedMotion ? { opacity: 1 } : { y: 10 }} animate={{ y: 0, opacity: 1 }}
-        transition={reducedMotion ? { duration: MOTION_DURATION.reduced } : { duration: MOTION_DURATION.base, ease: MOTION_EASE.out }}
-      >
-        <RunnerTopbar
-          state={state} capabilities={capabilities} isPublicReview={isPublicReview}
-          canGoBack={Boolean(activeFrame?.canGoBack || (stackState && stackState.depth > 1))}
-          canGoForward={Boolean(activeFrame?.canGoForward)} stageScale={showingDeviceShell ? stageScale : 1}
-          onBack={() => runnerBridges.back(RUNNER_VIRTUAL_BOARD_ID)} onForward={() => runnerBridges.forward(RUNNER_VIRTUAL_BOARD_ID)}
-          onReload={() => { const f = runnerBridges.get(RUNNER_VIRTUAL_BOARD_ID); if (f) f.reload(); else setState((/** @type {any} */ p) => ({ ...p, reloadSeq: (p.reloadSeq ?? 0) + 1 })); }}
-          onHome={handleHome} onNativeBack={() => nativeActionRef.current?.sendSwipeBack?.()}
-          onNativeHome={() => nativeActionRef.current?.sendKey?.('Home')} onNativeReload={() => nativeActionRef.current?.reload?.()}
-          onChangeMode={(/** @type {string} */ m) => applyStateUpdate((/** @type {any} */ p) => ({ ...p, mode: m }))}
-          onChangeNativePlatform={(/** @type {string} */ pf) => applyStateUpdate((/** @type {any} */ p) => ({ ...p, nativePlatform: pf }))}
-          onChangeEntry={(/** @type {string} */ id) => applyStateUpdate((/** @type {any} */ p) => ({ ...p, entryId: id }))}
-          onChangeH5Preset={(/** @type {string} */ h5Preset) => applyStateUpdate((/** @type {any} */ p) => ({ ...p, h5Preset }))}
-          onChangeTabletPreset={(/** @type {string} */ tabletPreset) => applyStateUpdate((/** @type {any} */ p) => ({ ...p, tabletPreset }))}
-          onToggleOrientation={() => applyStateUpdate((/** @type {any} */ p) => ({ ...p, orientation: p.orientation === 'landscape' ? 'portrait' : 'landscape' }))}
-          onClose={onClose}
-        />
-        <div ref={setStageEl} className={adaptive ? 'runner-stage runner-stage--adaptive' : 'runner-stage'} data-testid="runner-stage">
-          {!authProbing && (
-            <RunnerStageContent
-              state={state} isPublicReview={isPublicReview} hasNativeConfig={hasNativeConfig} board={board} source={source}
-              nativeTarget={nativeTarget} nativePoster={nativePoster} nativeActionRef={nativeActionRef}
-              simStatus={simStatus} loadingSimStatus={loadingSimStatus} onRefreshSimStatus={fetchSimulatorStatus}
-              capabilities={capabilities}
-              onSwitchToWeb={() => applyStateUpdate((/** @type {any} */ p) => ({ ...p, mode: p.mode === 'miniapp' ? 'h5' : (capabilities.hasMiniapp ? 'miniapp' : 'h5') }))}
-              runnerPagesRef={runnerPagesRef} runnerBridges={runnerBridges} frameOverride={frameOverride}
-              frameReloadKey={`${state.reloadSeq ?? 0}:${hostTag}:${entry?.id ?? ''}`}
-              adaptive={adaptive} shellW={shellW} shellH={shellH} stageScale={stageScale}
-            />
-          )}
-        </div>
-      </motion.div>
-    </OverlayPortal>
+    <motion.div
+      ref={overlayRef} className="runner-overlay" data-testid="multi-device-runner-overlay" data-runner-mode={state.mode}
+      role="region" aria-label="多端体验"
+      initial={reducedMotion ? { opacity: 1 } : { y: 10 }} animate={{ y: 0, opacity: 1 }}
+      transition={reducedMotion ? { duration: MOTION_DURATION.reduced } : { duration: MOTION_DURATION.base, ease: MOTION_EASE.out }}
+    >
+      <RunnerTopbar
+        state={state} capabilities={capabilities} isPublicReview={isPublicReview}
+        canGoBack={Boolean(activeFrame?.canGoBack || (stackState && stackState.depth > 1))}
+        canGoForward={Boolean(activeFrame?.canGoForward)} stageScale={showingDeviceShell ? stageScale : 1}
+        onBack={() => runnerBridges.back(RUNNER_VIRTUAL_BOARD_ID)} onForward={() => runnerBridges.forward(RUNNER_VIRTUAL_BOARD_ID)}
+        onReload={() => { const f = runnerBridges.get(RUNNER_VIRTUAL_BOARD_ID); if (f) f.reload(); else setState((/** @type {any} */ p) => ({ ...p, reloadSeq: (p.reloadSeq ?? 0) + 1 })); }}
+        onHome={handleHome} onNativeBack={() => nativeActionRef.current?.sendSwipeBack?.()}
+        onNativeHome={() => nativeActionRef.current?.sendKey?.('Home')} onNativeReload={() => nativeActionRef.current?.reload?.()}
+        onChangeMode={(/** @type {string} */ m) => applyStateUpdate((/** @type {any} */ p) => ({ ...p, mode: m }))}
+        onChangeNativePlatform={(/** @type {string} */ pf) => applyStateUpdate((/** @type {any} */ p) => ({ ...p, nativePlatform: pf }))}
+        onChangeEntry={(/** @type {string} */ id) => applyStateUpdate((/** @type {any} */ p) => ({ ...p, entryId: id }))}
+        onChangeH5Preset={(/** @type {string} */ h5Preset) => applyStateUpdate((/** @type {any} */ p) => ({ ...p, h5Preset }))}
+        onChangeTabletPreset={(/** @type {string} */ tabletPreset) => applyStateUpdate((/** @type {any} */ p) => ({ ...p, tabletPreset }))}
+        onToggleOrientation={() => applyStateUpdate((/** @type {any} */ p) => ({ ...p, orientation: p.orientation === 'landscape' ? 'portrait' : 'landscape' }))}
+        onClose={onClose}
+      />
+      <div ref={setStageEl} className={adaptive ? 'runner-stage runner-stage--adaptive' : 'runner-stage'} data-testid="runner-stage">
+        {!authProbing && (
+          <RunnerStageContent
+            state={state} isPublicReview={isPublicReview} hasNativeConfig={hasNativeConfig} board={board} source={source}
+            nativeTarget={nativeTarget} nativePoster={nativePoster} nativeActionRef={nativeActionRef}
+            simStatus={simStatus} loadingSimStatus={loadingSimStatus} onRefreshSimStatus={fetchSimulatorStatus}
+            capabilities={capabilities}
+            onSwitchToWeb={() => applyStateUpdate((/** @type {any} */ p) => ({ ...p, mode: p.mode === 'miniapp' ? 'h5' : (capabilities.hasMiniapp ? 'miniapp' : 'h5') }))}
+            runnerPagesRef={runnerPagesRef} runnerBridges={runnerBridges} frameOverride={frameOverride}
+            frameReloadKey={`${state.reloadSeq ?? 0}:${hostTag}:${entry?.id ?? ''}`}
+            adaptive={adaptive} shellW={shellW} shellH={shellH} stageScale={stageScale}
+          />
+        )}
+      </div>
+    </motion.div>
   );
 }
 
