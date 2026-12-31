@@ -53,10 +53,13 @@ const ENVELOPE_RULES = Object.freeze({
   },
 });
 
+export const FRAME_ID_PATTERN = /^frame-[a-z0-9][a-z0-9_-]{1,56}$/;
+export const FRAME_PATH_PATTERN = /^frames\/frame-[a-z0-9][a-z0-9_-]{1,56}\.html$/;
+
 /** @type {Record<string, [readonly string[], string | undefined]>} */
 const enums = {
   'group.kind': [['flow', 'state', 'free', 'section'], 'free'],
-  'source.kind': [['url', 'miniapp', 'native-app', 'image', 'placeholder'], 'placeholder'],
+  'source.kind': [['url', 'frame', 'miniapp', 'native-app', 'image', 'placeholder'], 'placeholder'],
   'scene.status': [['draft', 'ready', 'todo', 'deprecated'], 'draft'],
   theme: [['light', 'dark'], 'light'],
   'data.mode': [['real', 'mock'], 'real'],
@@ -447,9 +450,11 @@ export function migrateDocumentToVersion(name, data, targetVersion = SCHEMA_VERS
           return { ...scene, source: { kind: 'placeholder' } };
         }
         if (isPlainObject(scene.source) && scene.source.kind === undefined) {
-          const inferredKind = typeof scene.source.src === 'string'
-            ? 'image'
-            : ((typeof scene.source.service === 'string' || typeof scene.source.url === 'string') ? 'url' : 'placeholder');
+          const inferredKind = typeof scene.source.frameId === 'string'
+            ? 'frame'
+            : typeof scene.source.src === 'string'
+              ? 'image'
+              : ((typeof scene.source.service === 'string' || typeof scene.source.url === 'string') ? 'url' : 'placeholder');
           return { ...scene, source: { kind: inferredKind, ...scene.source } };
         }
         return scene;

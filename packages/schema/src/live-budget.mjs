@@ -1,5 +1,6 @@
 import {
   BOARD_SUBDOMAIN_PREFIX,
+  MIYOO_FRAMES_SERVICE_ID,
   boardNeedsIsolatedSubdomain,
   buildBoardProxyOrigin,
   effectiveBoardIdentityId,
@@ -34,7 +35,23 @@ export function isIsolatedSubdomainSource(source) {
  */
 export function liveSource(board, services, previews = [], scenarios = null) {
   const source = board?.source;
-  if (!source || (source.kind !== 'url' && source.kind !== 'miniapp')) return null;
+  if (!source || (source.kind !== 'url' && source.kind !== 'miniapp' && source.kind !== 'frame')) return null;
+  if (source.kind === 'frame') {
+    if (typeof source.path !== 'string' || !source.path) return null;
+    const service = services.get(MIYOO_FRAMES_SERVICE_ID);
+    if (!service) return null;
+    const origin = service.proxy ? service.proxyOrigin : service.origin;
+    if (!origin) return null;
+    const framePath = source.path.startsWith('/') ? source.path : `/${source.path}`;
+    const url = new URL(origin + framePath);
+    if (url.origin !== origin) return null;
+    return {
+      url: url.href,
+      bridgeOrigin: service.proxy && board.embed?.bridge !== false ? origin : null,
+      ...(service.proxy && board.embed?.bridge === false && { disabledBridgeOrigin: origin }),
+      ...(service.configHash && { configHash: service.configHash }),
+    };
+  }
   if (source.kind === 'miniapp' && !source.url && !(source.service && source.path)) return null;
   if (source.url) return { url: source.url };
   const service = services.get(source.service);

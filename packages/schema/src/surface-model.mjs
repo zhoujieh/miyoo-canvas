@@ -15,7 +15,7 @@ export {
 } from './native-apps.mjs';
 
 export const SURFACE_KINDS = Object.freeze(['web', 'miniapp', 'native-app', 'image', 'placeholder']);
-export const SOURCE_KINDS = Object.freeze(['url', 'miniapp', 'native-app', 'image', 'placeholder']);
+export const SOURCE_KINDS = Object.freeze(['url', 'frame', 'miniapp', 'native-app', 'image', 'placeholder']);
 export const SURFACE_UNITS = Object.freeze(['px', 'rpx', 'pt', 'dp', 'vp']);
 export const NATIVE_PLATFORMS = Object.freeze(['ios', 'android', 'harmony']);
 export const NATIVE_PRESENTATIONS = Object.freeze(['page', 'sheet', 'modal']);
@@ -40,6 +40,10 @@ const SURFACE_KIND_SET = new Set(SURFACE_KINDS);
 export function isLiveWebLikeSource(source) {
   if (!source || typeof source !== 'object') return false;
   if (source.kind === 'url') return true;
+  if (source.kind === 'frame') {
+    return typeof source.frameId === 'string' && source.frameId.length > 0
+      && typeof source.path === 'string' && source.path.length > 0;
+  }
   if (source.kind === 'miniapp') {
     const hasUrl = typeof source.url === 'string' && source.url.length > 0;
     const hasServicePath = typeof source.service === 'string' && source.service.length > 0
@@ -77,7 +81,7 @@ const PLATFORM_DEFAULT_UNIT = Object.freeze({
  * @param {string} [fallback]
  */
 export function normalizeSurfaceKind(kind, fallback = 'placeholder') {
-  if (kind === 'url' || kind === 'web') return 'web';
+  if (kind === 'url' || kind === 'web' || kind === 'frame') return 'web';
   if (typeof kind === 'string' && SURFACE_KIND_SET.has(kind)) return kind;
   return fallback;
 }

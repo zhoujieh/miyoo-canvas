@@ -716,12 +716,66 @@
         },
         {
           "type": "object",
+          "required": [
+            "frameId",
+            "path"
+          ],
+          "properties": {
+            "kind": {
+              "const": "frame"
+            },
+            "frameId": {
+              "type": "string",
+              "pattern": "^frame-[a-z0-9][a-z0-9_-]{1,56}$"
+            },
+            "path": {
+              "type": "string",
+              "pattern": "^frames/frame-[a-z0-9][a-z0-9_-]{1,56}\\.html$"
+            },
+            "origin": {
+              "type": "string",
+              "enum": [
+                "manual",
+                "figma"
+              ]
+            },
+            "figma": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "fileKey": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "nodeId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "fileName": {
+                  "type": "string",
+                  "maxLength": 256
+                },
+                "importedAt": {
+                  "type": "string",
+                  "format": "miyoo-date-time"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
           "properties": {
             "kind": {
               "not": {
                 "anyOf": [
                   {
                     "const": "url"
+                  },
+                  {
+                    "const": "frame"
                   },
                   {
                     "const": "miniapp"

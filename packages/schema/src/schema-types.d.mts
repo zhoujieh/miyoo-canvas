@@ -79,6 +79,17 @@ export type Source = {
 } | {
   kind: 'placeholder';
   reason?: string;
+} | {
+  kind: 'frame';
+  frameId: string;
+  path: string;
+  origin?: 'manual' | 'figma';
+  figma?: {
+    fileKey?: string;
+    nodeId?: string;
+    fileName?: string;
+    importedAt?: string;
+  };
 };
 
 export interface CanvasNativeApp {

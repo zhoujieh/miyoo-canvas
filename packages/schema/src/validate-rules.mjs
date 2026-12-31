@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { isSystemReservedServiceId } from './board-subdomain.mjs';
 import { boardDeclaresAppContext, findContainerPrototypePollution, validateSafeAreaAdapt } from './container.mjs';
 import { pointerPart } from './json.mjs';
 import { devicePresets } from './layout/devices.mjs';
@@ -12,6 +13,8 @@ import {
   checkRepoCredentials,
 } from './validate-credentials.mjs';
 import {
+  FRAME_ID_PATTERN,
+  FRAME_PATH_PATTERN,
   checkFields,
   effectiveEnum,
   httpUrl,
@@ -123,7 +126,11 @@ export function validateProfileSection(ctx, trustedProfileSupplied, project) {
       if (!isPlainObject(service)) continue;
       const at = '/profile.json/services/' + index;
       if (typeof service.id === 'string' && service.id) {
-        if (ctx.services.has(service.id)) ctx.error(at + '/id', 'ID_DUPLICATE', '服务 ID 重复');
+        if (isSystemReservedServiceId(service.id)) {
+          ctx.error(at + '/id', 'SERVICE_ID_RESERVED', '系统保留服务 ID 禁止在 profile.json 中覆盖');
+        } else if (ctx.services.has(service.id)) {
+          ctx.error(at + '/id', 'ID_DUPLICATE', '服务 ID 重复');
+        }
         ctx.services.set(service.id, service);
       }
       registerOrigin(ctx, service.origin, at + '/origin');
@@ -215,6 +222,16 @@ function checkSource(ctx, source, at) {
   checkEnumValue(ctx, 'source.kind', source.kind, at + '/kind');
   if (source.kind === 'image') {
     checkAsset(ctx, source.src, at + '/src', ctx.imageBase, true);
+    return;
+  }
+  if (source.kind === 'frame') {
+    const validId = typeof source.frameId === 'string' && FRAME_ID_PATTERN.test(source.frameId);
+    const validPath = typeof source.path === 'string' && FRAME_PATH_PATTERN.test(source.path);
+    if (!validId) ctx.error(at + '/frameId', 'STRUCTURE_INVALID', 'frameId 格式无效');
+    if (!validPath) ctx.error(at + '/path', 'PATH_ESCAPES_BASE', 'frame 路径必须为 frames/<frameId>.html');
+    if (validId && validPath && source.path !== `frames/${source.frameId}.html`) {
+      ctx.error(at + '/path', 'FRAME_PATH_MISMATCH', 'frame 路径必须与 frameId 一致（frames/<frameId>.html）');
+    }
     return;
   }
   if (source.kind === 'miniapp') {
@@ -312,8 +329,11 @@ export function validateCanvasServicesAndIdentities(ctx) {
     if (!isPlainObject(service)) continue;
     const at = '/canvas.json/services/' + index;
     if (typeof service.id === 'string' && service.id) {
-      if (seenCanvasServices.has(service.id)) ctx.error(at + '/id', 'ID_DUPLICATE', '项目服务容器声明的 ID 重复');
-      else {
+      if (isSystemReservedServiceId(service.id)) {
+        ctx.error(at + '/id', 'SERVICE_ID_RESERVED', '系统保留服务 ID 禁止在 canvas.json 中声明');
+      } else if (seenCanvasServices.has(service.id)) {
+        ctx.error(at + '/id', 'ID_DUPLICATE', '项目服务容器声明的 ID 重复');
+      } else {
         seenCanvasServices.add(service.id);
         if (isPlainObject(service.container)) ctx.canvasServiceContainers.set(service.id, service.container);
       }
