@@ -355,3 +355,5 @@ export function applyExtraPositionsPreview(/** @type {any} */ scene, /** @type {
     }),
   };
 }
+
+export { resolveCanvasProps } from './canvas-bags.mjs';
