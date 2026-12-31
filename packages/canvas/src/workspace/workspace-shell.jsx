@@ -153,7 +153,7 @@ export function WorkspaceShell({
           leftTopSlotRegistry={leftTopSlots}
           serviceLogin={serviceLoginAction}
           globalSettings={globalSettingsTrigger}
-          activeSceneTitle={activeSceneTitle}
+          activeSceneTitle={activeSceneTitle} sceneActive={!hasStageOverlay}
         >
           {scenePanelContent}
         </WorkspaceLeftNav>

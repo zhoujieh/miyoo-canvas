@@ -186,6 +186,13 @@ button.workspace-left-project-trigger {
   overflow-y: auto;
   padding-inline: 0;
 }
+.workspace-left-scenes-heading {
+  padding-inline: var(--spacing-sm);
+  padding-block: var(--spacing-xxs) var(--spacing-xs);
+  font: var(--typography-caption);
+  color: var(--colors-text-tertiary);
+  user-select: none;
+}
 .ui-divider.workspace-left-quick-divider {
   margin-block: 8px;
 }
@@ -214,11 +221,14 @@ button.workspace-left-project-trigger {
   flex: 1 1 0;
   min-inline-size: 0;
 }
+.workspace-left-footer-item,
 .workspace-left-footer-avatar {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: none;
+}
+.workspace-left-footer-avatar {
   margin-inline-start: auto;
 }
 .workspace-left-footer-icons[data-collapsed] {
@@ -286,7 +296,7 @@ button.workspace-left-project-trigger {
   display: flex;
   justify-content: center;
   inline-size: 100%;
-  padding-block: var(--spacing-xxs);
+  padding-block: 0;
 }
 .workspace-rail-scenes-flyout {
   position: fixed;

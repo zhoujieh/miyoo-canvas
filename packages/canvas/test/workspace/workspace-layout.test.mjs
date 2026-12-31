@@ -345,6 +345,18 @@ test('[业务] 左侧菜单视觉大减法：无分组直接平铺不套「场�
   assert.doesNotMatch(flatHtml, /bm-svg|bm-path-base|bm-path-active/, '不得渲染 SVG 树干/分支连线');
   assert.match(flatHtml, /首页/);
   assert.match(flatHtml, /详情/);
+  assert.match(flatHtml, /data-active="true"/);
+  assert.match(flatHtml, /aria-current="true"/);
+  const suppressedHtml = renderToStaticMarkup(React.createElement(Scenes, {
+    scope: 'test-flat',
+    groups: [{ id: 'flat', title: null, flat: true, items: [{ id: 's1', title: '首页', group: 'flow' }, { id: 's2', title: '详情', group: 'flow' }] }],
+    current: { id: 's1' },
+    suppressActive: true,
+    onSwitch: () => {},
+  }));
+  assert.doesNotMatch(suppressedHtml, /data-active="true"/, 'stageOverlay 打开时场景列表不得残留 data-active');
+  assert.doesNotMatch(suppressedHtml, /data-selected="true"/, 'stageOverlay 打开时场景列表不得残留 data-selected');
+  assert.doesNotMatch(suppressedHtml, /aria-current="true"/, 'stageOverlay 打开时场景列表不得残留 aria-current');
 
   const groupedHtml = renderToStaticMarkup(React.createElement(Scenes, {
     scope: 'test-grouped',

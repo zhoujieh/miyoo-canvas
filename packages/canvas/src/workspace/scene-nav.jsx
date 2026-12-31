@@ -416,7 +416,7 @@ export function SceneBranchSection({
 
 /** @param {any} props */
 export function Scenes({
-  scope, groups, current, onSwitch, onPrewarmScene, onRenameGroup, onUpdateGroupIcon, onDeleteGroup,
+  scope, groups, current, suppressActive = false, onSwitch, onPrewarmScene, onRenameGroup, onUpdateGroupIcon, onDeleteGroup,
   onReorderGroups, onRenameCategory, onDeleteCategory, onMoveSceneToCategory,
   editingId: controlledEditingId, onEditingIdChange,
   sceneActivityById = null, categoryActivityById = null, settledSceneIds = null, canCollaborateAgent = true,
@@ -485,7 +485,7 @@ export function Scenes({
   /** @type {import('react').MutableRefObject<{ index: number | null, top: number | null, scrollTop: number }>} */
   const pillTrackRef = useRef({ index: null, top: null, scrollTop: 0 });
   const navPillSuppressed = Boolean(activeDrag || editingId || editingCategoryId);
-  const currentId = current?.id ?? null;
+  const currentId = (suppressActive ? null : current)?.id ?? null;
   const activeNavSceneId = hoverSceneId && visibleSceneIds.includes(hoverSceneId) ? hoverSceneId : (navFocused && currentId ? currentId : null);
   const activeNavIdx = activeNavSceneId ? visibleSceneIds.indexOf(activeNavSceneId) : -1;
   useLayoutEffect(() => {
@@ -686,7 +686,7 @@ export function Scenes({
                   title={group.title} flat={Boolean(group.flat)} items={group.items}
                   expanded={group.flat ? true : !collapsed.includes(group.id)}
                   onToggle={() => setCollapsed(toggleCollapsedGroupId(collapsed, group.id))}
-                  current={current} editingId={editingId} onStartEdit={setEditingId} onEndEdit={() => setEditingId(null)}
+                  current={suppressActive ? null : current} editingId={editingId} onStartEdit={setEditingId} onEndEdit={() => setEditingId(null)}
                   layoutTransition={layoutTransition}
                   onSwitch={onSwitch} onPrewarmScene={onPrewarmScene} onRenameGroup={onRenameGroup} onUpdateGroupIcon={onUpdateGroupIcon} onDeleteGroup={onDeleteGroup}
                   canReorderScene={canDragScenes && (group.items.length > 1 || renderedGroups.length > 1)}
