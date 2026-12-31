@@ -8,7 +8,7 @@ import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { crc32 } from 'node:zlib';
 import { disposeQuietly, ignoreExpectedError } from '@miyoo/schema/errors';
-import { projectScope, within } from './project.mjs';
+import { createReviewMediaDirResolver } from './domains/storage/review-media-dirs.mjs';
 
 const MiB = 1024 ** 2;
 export const DEFAULT_MAX_VIDEO_BYTES = 25 * MiB;
@@ -331,15 +331,9 @@ export function createReviewMedia({
     return next;
   }
 
-  async function directory() {
-    if (await realpath(descDir) !== descDir) throw new MediaError(403, '描述目录必须位于项目内');
-    const root = await resolvedLocation(runtime);
-    const dir = path.join(root, await projectScope(descDir, profileDir));
-    if (within(projectDir, dir) || within(repository, dir) || await resolvedLocation(dir) !== dir) {
-      throw new MediaError(403, '附件目录必须位于独立的本机运行时目录');
-    }
-    return dir;
-  }
+  const { directory, candidateDirectories, openInCandidateDirectories } = createReviewMediaDirResolver({
+    projectDir, descDir, profileDir, runtime, repository, resolvedLocation, openRegular, MediaError,
+  });
 
   /** @param {any} attachments */
   async function sanitize(attachments) {
@@ -354,10 +348,9 @@ export function createReviewMedia({
         const baseMime = normalizeMediaMime(item.mime);
         const spec = MEDIA_MIME_SPECS[baseMime];
         if (!spec || item.kind !== spec.kind) throw new MediaError(422, '附件类型无效');
-        const dir = await directory();
-        const handle = await openRegular(path.join(dir, mediaPath(item.id, spec.ext)));
-        if (!handle) throw new MediaError(422, spec.kind === 'audio' ? '音频尚未上传或已失效' : '视频尚未上传或已失效');
-        await handle.close();
+        const opened = await openInCandidateDirectories(mediaPath(item.id, spec.ext));
+        if (!opened) throw new MediaError(422, spec.kind === 'audio' ? '音频尚未上传或已失效' : '视频尚未上传或已失效');
+        await opened.handle.close();
         const name = typeof item.name === 'string' ? item.name.replace(/[\\/\p{Cc}]/gu, '').trim().slice(0, 120) : '';
         /** @type {Record<string, any>} */
         const cleaned = { id: item.id, kind: spec.kind, name: name || spec.defaultName, mime: spec.mime };
@@ -463,25 +456,27 @@ export function createReviewMedia({
   async function collect(current, previous, { deferRemoved = false } = {}) {
     const live = mediaReferences(current);
     const removed = deferRemoved ? new Map() : mediaReferences(previous);
-    const dir = await directory();
-    const entries = await readdir(dir, { withFileTypes: true }).catch(error => {
-      if (error.code === 'ENOENT') return [];
-      throw error;
-    });
-    await Promise.all(entries.map(async entry => {
-      if (!entry.isFile()) return;
-      const [id, ext, token, suffix, extra] = entry.name.split('.');
-      if (!validId(id) || !ALLOWED_MEDIA_EXTS.has(ext) || (token && (!validId(token) || suffix !== 'tmp' || extra !== undefined))) return;
-      const liveSpec = live.get(id.toLowerCase());
-      if ((!token && entry.name !== mediaPath(id, ext)) || (!token && liveSpec?.ext === ext)) return;
-      const removedSpec = removed.get(id.toLowerCase());
-      const file = path.join(dir, entry.name);
-      try {
-        if ((!token && removedSpec?.ext === ext) || Date.now() - (await lstat(file)).mtimeMs > day) await rm(file, { force: true });
-      } catch (error) {
-        if (/** @type {any} */ (error).code !== 'ENOENT') throw error;
-      }
-    }));
+    const dirs = await candidateDirectories();
+    for (const dir of dirs) {
+      const entries = await readdir(dir, { withFileTypes: true }).catch(error => {
+        if (error.code === 'ENOENT') return [];
+        throw error;
+      });
+      await Promise.all(entries.map(async entry => {
+        if (!entry.isFile()) return;
+        const [id, ext, token, suffix, extra] = entry.name.split('.');
+        if (!validId(id) || !ALLOWED_MEDIA_EXTS.has(ext) || (token && (!validId(token) || suffix !== 'tmp' || extra !== undefined))) return;
+        const liveSpec = live.get(id.toLowerCase());
+        if ((!token && entry.name !== mediaPath(id, ext)) || (!token && liveSpec?.ext === ext)) return;
+        const removedSpec = removed.get(id.toLowerCase());
+        const file = path.join(dir, entry.name);
+        try {
+          if ((!token && removedSpec?.ext === ext) || Date.now() - (await lstat(file)).mtimeMs > day) await rm(file, { force: true });
+        } catch (error) {
+          if (/** @type {any} */ (error).code !== 'ENOENT') throw error;
+        }
+      }));
+    }
   }
 
   /** @param {{ targetIds?: unknown[], protectedIds?: unknown[] }} [options] */
@@ -509,27 +504,29 @@ export function createReviewMedia({
         await annotations.close();
       }
     }
-    const dir = await directory();
-    const entries = await readdir(dir, { withFileTypes: true }).catch(error => {
-      if (error.code === 'ENOENT') return [];
-      throw error;
-    });
-    /** @type {string[]} */
-    const removedIds = [];
-    await Promise.all(entries.map(async entry => {
-      if (!entry.isFile()) return;
-      const [id, ext, token] = entry.name.split('.');
-      if (token || !validId(id) || !ALLOWED_MEDIA_EXTS.has(ext)) return;
-      const normalized = id.toLowerCase();
-      if (!targets.has(normalized) || protectedSet.has(normalized) || live.has(normalized)) return;
-      try {
-        await rm(path.join(dir, entry.name), { force: true });
-        removedIds.push(normalized);
-      } catch (error) {
-        if (/** @type {any} */ (error).code !== 'ENOENT') throw error;
-      }
-    }));
-    return removedIds;
+    const dirs = await candidateDirectories();
+    /** @type {Set<string>} */
+    const removedSet = new Set();
+    for (const dir of dirs) {
+      const entries = await readdir(dir, { withFileTypes: true }).catch(error => {
+        if (error.code === 'ENOENT') return [];
+        throw error;
+      });
+      await Promise.all(entries.map(async entry => {
+        if (!entry.isFile()) return;
+        const [id, ext, token] = entry.name.split('.');
+        if (token || !validId(id) || !ALLOWED_MEDIA_EXTS.has(ext)) return;
+        const normalized = id.toLowerCase();
+        if (!targets.has(normalized) || protectedSet.has(normalized) || live.has(normalized)) return;
+        try {
+          await rm(path.join(dir, entry.name), { force: true });
+          removedSet.add(normalized);
+        } catch (error) {
+          if (/** @type {any} */ (error).code !== 'ENOENT') throw error;
+        }
+      }));
+    }
+    return [...removedSet];
   }
 
   async function readAllLiveMediaRefs() {
@@ -552,13 +549,12 @@ export function createReviewMedia({
 
   /** @param {string} id */
   async function referencedFile(id) {
-    const dir = await directory();
     const refs = await readAllLiveMediaRefs();
     const spec = refs.get(id.toLowerCase());
     if (!spec) return;
-    const handle = await openRegular(path.join(dir, mediaPath(id, spec.ext)));
-    if (!handle) return;
-    return { handle, mime: spec.mime };
+    const opened = await openInCandidateDirectories(mediaPath(id, spec.ext));
+    if (!opened) return;
+    return { handle: opened.handle, mime: spec.mime };
   }
 
   /**
@@ -653,12 +649,10 @@ export function createReviewMedia({
   async function resolveCropPath(id) {
     if (!validId(id)) return null;
     try {
-      const dir = await directory();
-      const target = path.join(dir, mediaPath(id, 'webp'));
-      const handle = await openRegular(target);
-      if (!handle) return null;
-      await handle.close();
-      return target;
+      const opened = await openInCandidateDirectories(mediaPath(id, 'webp'));
+      if (!opened) return null;
+      await opened.handle.close();
+      return opened.filePath;
     } catch {
       return null;
     }

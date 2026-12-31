@@ -12,6 +12,11 @@
     "$schema": {
       "type": "string"
     },
+    "projectUuid": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+      "description": "与本机绝对路径无关的稳定项目标识（UUID），跨电脑或目录改名后保持修改单与媒体附件作用域不漂移。"
+    },
     "title": {
       "type": "string"
     },

@@ -86,7 +86,7 @@ async function applyBatchMutateOffline(file, args, { profileOpt, miyooHomeDir, o
       targetIds: built.targetIds,
       removedIds: built.removedIds,
     });
-    const wCanvas = await write(canvasFile, built.draftCanvas, { expectedEtag: canvasEtag });
+    const wCanvas = await write(canvasFile, built.draftCanvas, { expectedEtag: canvasEtag, ensureProjectUuid: true });
     return {
       priorCanvas: pCanvas,
       initialLayoutEtag: layoutEtag,

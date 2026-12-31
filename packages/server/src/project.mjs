@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { applyOverrides, mergeProfileServicesWithCanvas, read, StoreError, validate } from '@miyoo/schema';
+import { applyOverrides, isValidProjectUuid, mergeProfileServicesWithCanvas, read, StoreError, validate } from '@miyoo/schema';
 import { ignoreExpectedError } from '@miyoo/schema/errors';
 import { proxyRuntime, serviceDiagnostics } from './proxy.mjs';
 import { loadProjectMocks, mocksDirFor } from './mock-engine.mjs';
@@ -156,11 +156,71 @@ async function readIsolatedProfileDocs({ projectDir, descDir, effectiveProfileDi
 }
 
 /**
+ * 读取 `<descDir>/canvas.json` 顶层的稳定项目标识 `projectUuid`（缺失或无效返回 null）。
+ * @param {string} descDir
+ * @returns {Promise<string | null>}
+ */
+export async function readCanvasProjectUuid(descDir) {
+  const canvasFile = path.join(descDir, 'canvas.json');
+  try {
+    const { data } = await readCachedDocument(canvasFile);
+    if (isValidProjectUuid(data?.projectUuid)) {
+      return data.projectUuid.trim().toLowerCase();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 旧双路径哈希作用域（保留用于历史媒体目录兜底与跨机脚本对账）。
  * @param {string} descDir
  * @param {string | undefined | null} [profileDir]
  */
 export async function projectScope(descDir, profileDir) {
   return createHash('sha256').update(JSON.stringify([await realpath(descDir), profileDir && await realpath(profileDir)])).digest('hex');
+}
+
+/**
+ * 评审媒体主作用域：优先使用与路径无关的 `canvas.json#projectUuid`，回退仅按 `realpath(descDir)` 计算（剥离 profileDir 因子）。
+ * @param {string} descDir
+ * @returns {Promise<string>}
+ */
+export async function reviewMediaPrimaryScope(descDir) {
+  const uuid = await readCanvasProjectUuid(descDir);
+  if (uuid) {
+    return createHash('sha256').update(JSON.stringify(['projectUuid', uuid])).digest('hex');
+  }
+  return createHash('sha256').update(JSON.stringify([await realpath(descDir)])).digest('hex');
+}
+
+/**
+ * 评审媒体读/清理回退作用域列表（去重且排除主作用域）：
+ * 1. 单路径 `realpath(descDir)` 哈希（应对补齐 projectUuid 前上传的媒体）；
+ * 2. 旧双路径哈希（带 profileDir）；
+ * 3. 旧双路径哈希（无 profileDir，应对 initProject 前上传或公网拉回的媒体）。
+ * @param {string} descDir
+ * @param {string | undefined | null} [profileDir]
+ * @returns {Promise<string[]>}
+ */
+export async function reviewMediaFallbackScopes(descDir, profileDir) {
+  const primary = await reviewMediaPrimaryScope(descDir);
+  const descReal = await realpath(descDir);
+  /** @type {Set<string>} */
+  const scopes = new Set();
+  const singlePathScope = createHash('sha256').update(JSON.stringify([descReal])).digest('hex');
+  if (singlePathScope !== primary) scopes.add(singlePathScope);
+  if (profileDir) {
+    const profileReal = await ignoreExpectedError(realpath(profileDir), EXPECTED_FS_CODES, null);
+    if (profileReal) {
+      const legacyPair = createHash('sha256').update(JSON.stringify([descReal, profileReal])).digest('hex');
+      if (legacyPair !== primary) scopes.add(legacyPair);
+    }
+  }
+  const legacyNoProfile = createHash('sha256').update(JSON.stringify([descReal, undefined])).digest('hex');
+  if (legacyNoProfile !== primary) scopes.add(legacyNoProfile);
+  return [...scopes];
 }
 
 /**
@@ -290,7 +350,7 @@ export async function loadProject(projectDir, profileDir, replacement, host, pre
     profile: etags.profile,
     mocks: etags.mocks,
   };
-  const scope = await projectScope(descDir, effectiveProfileDir);
+  const scope = await reviewMediaPrimaryScope(descDir);
   const view = applyOverrides(canvas, overrides);
   const rawRoutingProfile = runtimeOptions.isPublicReview ? (runtimeOptions.cloudProfile ?? null) : profile;
   const effectiveRoutingProfile = mergeProfileServicesWithCanvas(rawRoutingProfile, canvas);

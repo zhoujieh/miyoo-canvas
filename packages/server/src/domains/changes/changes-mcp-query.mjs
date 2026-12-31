@@ -101,10 +101,10 @@ export function createAgentGetChanges(deps, auth) {
     hostAdapter = createDefaultHostAdapter(),
     now = new Date().toISOString(),
   } = {}) {
-    const { projectReal, projectId, changesFile } = await assertSafeProjectDir(projectDir);
+    const { projectReal, projectId, projectUuid, changesFile } = await assertSafeProjectDir(projectDir);
     const profile = await readSafeProfile({ projectReal, profileDir, projectId });
     const changesRes = await readOptionalDoc(changesFile);
-    const doc = changesRes?.data ?? emptyChangesDoc(projectId);
+    const doc = changesRes?.data ?? emptyChangesDoc(projectId, projectUuid);
     const dynamicMatch = await findBatchMatch({
       projectDir: projectReal,
       profileDir,
@@ -123,8 +123,8 @@ export function createAgentGetChanges(deps, auth) {
       dynamicMatch,
       hostAdapter,
     });
-    if (doc.projectId !== projectId) {
-      reject(403, 'PROJECT_MISMATCH', '修改单 projectId 与当前工作区不一致');
+    if (doc.projectUuid && projectUuid && String(doc.projectUuid).toLowerCase() !== String(projectUuid).toLowerCase()) {
+      reject(403, 'PROJECT_MISMATCH', '修改单 projectUuid 与当前工作区不一致');
     }
 
     if (batchId !== undefined) {

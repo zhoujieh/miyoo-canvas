@@ -1,7 +1,7 @@
 // @ts-check
-import { lstat, mkdir, readdir, readFile, realpath } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { patch, read, SCHEMA_VERSION, validate, write } from '@miyoo/schema';
+import { isValidProjectUuid, patch, read, SCHEMA_VERSION, validate, write } from '@miyoo/schema';
 import { ignoreExpectedError, isExpectedErrorCode } from '@miyoo/schema/errors';
 import {
   allocateSlugInList,
@@ -35,6 +35,26 @@ import { validateServiceLoginFields } from './tools/service-login-fields.mjs';
 export { inferServiceFromPackageJson, inferWebServicesFromProject };
 
 const MINIAPP_SCRIPT_RE = /\b(?:taro|uni|mp-weixin|weapp)\b/i;
+const CANVAS_GITIGNORE_ENTRIES = Object.freeze(['*.lock', '.miyoo-*', '*.bak.v*']);
+
+/**
+ * 确保 `<project>/canvas/.gitignore` 忽略临时锁文件、写盘临时文件与升级备份文件。
+ * 保留已有内容，仅幂等追加缺失规则；若目标是符号链接则跳过。
+ * @param {string} descDir
+ */
+export async function ensureCanvasGitignore(descDir) {
+  const gitignorePath = path.join(descDir, '.gitignore');
+  const existingStat = await ignoreExpectedError(() => lstat(gitignorePath), MISSING_PATH_CODES, null);
+  if (existingStat && (existingStat.isSymbolicLink() || !existingStat.isFile())) return false;
+  const existingText = existingStat ? await readFile(gitignorePath, 'utf8') : '';
+  const existingLines = new Set(existingText.split(/\r?\n/).map(line => line.trim()).filter(Boolean));
+  const missing = CANVAS_GITIGNORE_ENTRIES.filter(entry => !existingLines.has(entry));
+  if (existingStat && missing.length === 0) return false;
+  const prefix = existingText.length > 0 && !existingText.endsWith('\n') ? `${existingText}\n` : existingText;
+  const header = existingStat ? '' : '# MiYoo Canvas 运行态临时与锁文件（自动维护）\n';
+  await writeFile(gitignorePath, `${prefix}${header}${missing.join('\n')}\n`, 'utf8');
+  return true;
+}
 
 /** @param {string} filePath */
 async function hasJsonWithPagesArray(filePath) {
@@ -306,6 +326,53 @@ async function inferInitialServices(mainRoot, detected, hasNonWebSurface) {
 }
 
 /**
+ * 写入或补齐初始项目文档（profile / canvas / layout 与 canvas/.gitignore）。
+ * @param {{
+ *   descDir: string,
+ *   profileDir: string,
+ *   profileFile: string,
+ *   canvasFile: string,
+ *   layoutFile: string,
+ *   hasProfile: boolean,
+ *   profileRead: { data: Record<string, unknown>, etag: string } | null,
+ *   profileData: Record<string, unknown>,
+ *   initialSlug: string,
+ *   hasCanvas: boolean,
+ *   canvasRead: { data: Record<string, unknown>, etag: string } | null,
+ *   canvasData: Record<string, unknown>,
+ *   hasLayout: boolean,
+ *   layoutData: Record<string, unknown>,
+ *   created: { profile: boolean, canvas: boolean, layout: boolean },
+ * }} opts
+ */
+async function writeInitialProjectFiles({
+  descDir, profileDir, profileFile, canvasFile, layoutFile,
+  hasProfile, profileRead, profileData, initialSlug,
+  hasCanvas, canvasRead, canvasData, hasLayout, layoutData, created,
+}) {
+  await mkdir(descDir, { recursive: true });
+  await mkdir(profileDir, { recursive: true });
+  await ensureCanvasGitignore(descDir);
+  if (!hasProfile) {
+    await write(profileFile, profileData, { expectedEtag: null });
+    created.profile = true;
+  } else if (profileRead && profileRead.data.slug !== initialSlug) {
+    await patch(profileFile, (/** @type {Record<string, unknown>} */ draft) => { draft.slug = initialSlug; }, { expectedEtag: profileRead.etag });
+  }
+  if (!hasCanvas) {
+    await write(canvasFile, canvasData, { expectedEtag: null, ensureProjectUuid: true });
+    created.canvas = true;
+  } else if (canvasRead && !isValidProjectUuid(canvasRead.data?.projectUuid)) {
+    await patch(canvasFile, () => {}, { expectedEtag: canvasRead.etag, ensureProjectUuid: true });
+  }
+  if (!hasLayout) {
+    const written = await write(layoutFile, layoutData, { expectedEtag: null });
+    await recordLayoutWriteJournal(profileDir, written.etag, 'mcp');
+    created.layout = true;
+  }
+}
+
+/**
  * @param {{
  *   workspaceRoot: string,
  *   serverOrigin: string,
@@ -417,8 +484,9 @@ export async function initProject({
         ...(services ? { services } : {}),
       };
 
-  let canvasData = hasCanvas
-    ? (await read(canvasFile)).data
+  const canvasRead = hasCanvas ? await read(canvasFile) : null;
+  let canvasData = canvasRead
+    ? canvasRead.data
     : {
         schema: SCHEMA_VERSION,
         title,
@@ -445,24 +513,11 @@ export async function initProject({
     throw new Error(fatal.map(item => `${item.path} ${item.message}`).join('\n'));
   }
 
-  await mkdir(descDir, { recursive: true });
-  await mkdir(profileDir, { recursive: true });
-
-  if (!hasProfile) {
-    await write(profileFile, profileData, { expectedEtag: null });
-    created.profile = true;
-  } else if (profileRead && profileRead.data.slug !== initialSlug) {
-    await patch(profileFile, (/** @type {any} */ draft) => { draft.slug = initialSlug; }, { expectedEtag: profileRead.etag });
-  }
-  if (!hasCanvas) {
-    await write(canvasFile, canvasData, { expectedEtag: null });
-    created.canvas = true;
-  }
-  if (!hasLayout) {
-    const written = await write(layoutFile, layoutData, { expectedEtag: null });
-    await recordLayoutWriteJournal(profileDir, written.etag, 'mcp');
-    created.layout = true;
-  }
+  await writeInitialProjectFiles({
+    descDir, profileDir, profileFile, canvasFile, layoutFile,
+    hasProfile, profileRead, profileData, initialSlug,
+    hasCanvas, canvasRead, canvasData, hasLayout, layoutData, created,
+  });
 
   const parsedOrigin = new URL(serverOrigin);
   const port = Number(parsedOrigin.port || process.env.MIYOO_PORT || DEFAULT_SERVER_PORT);

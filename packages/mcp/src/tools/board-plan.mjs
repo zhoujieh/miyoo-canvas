@@ -264,7 +264,7 @@ export async function planBoards(file, args, profileOpt, miyooHomeDir, onBoardsW
       targetIds: built.targetIds, canvas: built.draftCanvas, layout: built.draftLayout,
     });
     checkDiagnostics(blockingErrors);
-    const wCanvas = await write(canvasFile, built.draftCanvas, { expectedEtag: canvasEtag });
+    const wCanvas = await write(canvasFile, built.draftCanvas, { expectedEtag: canvasEtag, ensureProjectUuid: true });
     return {
       priorCanvas: pCanvas,
       initialLayoutEtag: layoutEtag,

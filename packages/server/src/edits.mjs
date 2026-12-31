@@ -677,7 +677,7 @@ export async function editDocument(
         if (current.etag !== null) return { status: 409, body: { code: 'ETAG_CONFLICT', ...current } };
         result = await write(file, await mutate({ schema: SCHEMA_VERSION }), { expectedEtag });
       } else {
-        result = await patch(file, mutate, { expectedEtag });
+        result = await patch(file, mutate, { expectedEtag, ensureProjectUuid: name === 'canvas' });
       }
       let finalStat = result.stat ?? null;
       if (name === 'annotations' && ['delete', 'deleteReply'].includes(body.op)) {

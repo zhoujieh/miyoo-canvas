@@ -440,6 +440,7 @@ export interface ProfileDocument {
 export interface CanvasDocument {
   schema: 'miyoo/0';
   $schema?: string;
+  projectUuid?: string;
   title?: string;
   iteration?: string;
   defaults?: Defaults;
@@ -603,6 +604,7 @@ export interface OverridesDocument {
 export interface ChangesDocument {
   schema: 'miyoo/0';
   $schema?: string;
+  projectUuid?: string;
   projectId: string;
   selectedItemId?: string | null;
   items?: Array<{

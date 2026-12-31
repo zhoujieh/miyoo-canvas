@@ -128,7 +128,7 @@ async function commitCanvasAndLayout({
       assertNoErrors(validateDocumentEnvelope('layout', priorLayout));
       draft = await buildDraft({ priorCanvas, priorLayout, profile, devices });
       try {
-        initialWrittenCanvas = await write(canvasFile, draft.draftCanvas, { expectedEtag: canvasEtag });
+        initialWrittenCanvas = await write(canvasFile, draft.draftCanvas, { expectedEtag: canvasEtag, ensureProjectUuid: true });
         writtenCanvas = initialWrittenCanvas;
         canvasStat = initialWrittenCanvas.stat ?? await readStatOptional(canvasFile);
         break;
@@ -415,7 +415,7 @@ async function executeUpsertLinkFastpath({ projectDir, descDir, profileDir, rt, 
       linked = applyUpsertLinkToDraft({ draftCanvas, args: body });
       ({ legacyWarnings } = await validateScopedDocs({ draftCanvas, profile, profileDir, descDir, targetIds: [linked.linkId] }));
       try {
-        written = await write(canvasFile, draftCanvas, { expectedEtag: etag });
+        written = await write(canvasFile, draftCanvas, { expectedEtag: etag, ensureProjectUuid: true });
         break;
       } catch (err) {
         if (/** @type {NodeJS.ErrnoException} */ (err)?.code === 'ETAG_CONFLICT' && attempt < MAX_CONFLICT_RETRIES) {

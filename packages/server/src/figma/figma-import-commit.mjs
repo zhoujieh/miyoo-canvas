@@ -407,7 +407,7 @@ export async function defaultCommitProjectDocs(descDir, patchOrBuilder, options 
       assertNotAborted(signal);
 
       try {
-        writtenCanvas = /** @type {SchemaDocResult} */ (await write(canvasPath, merged.draftCanvas, { expectedEtag: canvasEtag }));
+        writtenCanvas = /** @type {SchemaDocResult} */ (await write(canvasPath, merged.draftCanvas, { expectedEtag: canvasEtag, ensureProjectUuid: true }));
         canvasStat = writtenCanvas.stat ?? await readStatOptional(canvasPath);
         break;
       } catch (err) {

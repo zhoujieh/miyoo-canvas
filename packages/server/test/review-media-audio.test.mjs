@@ -15,6 +15,7 @@ import {
 } from '../src/review-media.mjs';
 import { MAX_TRANSCRIPT_LENGTH } from '../src/edits-annotations.mjs';
 import { collectMediaItems, computeLocalProjectScope, pullFeedback } from '../../../scripts/pull-feedback.mjs';
+import { reviewMediaPrimaryScope } from '../src/project.mjs';
 
 function buildMinimalWebm(docType = 'webm', { includeSegment = true } = {}) {
   const docTypeBytes = Buffer.from(docType, 'ascii');
@@ -229,7 +230,7 @@ test('[持久化] review-media：音频上传、Range 流式回听、x-transcrip
   });
   assert.equal(delRes.status, 200);
 
-  const scope = await computeLocalProjectScope(path.join(projectDir, 'canvas'));
+  const scope = await reviewMediaPrimaryScope(path.join(projectDir, 'canvas'));
   const afterDelete = await readdir(path.join(homeDir, 'review-media', scope));
   assert.equal(afterDelete.includes(`${webmId}.webm`), true, '删评论后暂留磁盘供撤销回放');
   assert.equal(afterDelete.includes(`${m4aId}.m4a`), true, '删评论后暂留磁盘供撤销回放');

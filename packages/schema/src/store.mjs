@@ -30,6 +30,7 @@ import { DOCUMENT_NAMES, migrateDocumentToVersion, SCHEMA_VERSION } from './vali
  *   expectedEtag?: string | null,
  *   targetVersion?: string | number,
  *   maxBackups?: number,
+ *   ensureProjectUuid?: boolean,
  * }} StoreWriteOptions
  */
 
@@ -51,6 +52,7 @@ import { DOCUMENT_NAMES, migrateDocumentToVersion, SCHEMA_VERSION } from './vali
  *   maxBackups?: number,
  *   autoMigrate?: boolean,
  *   docName?: D,
+ *   ensureProjectUuid?: boolean,
  * }} StorePatchOptions
  */
 
@@ -63,6 +65,12 @@ import { DOCUMENT_NAMES, migrateDocumentToVersion, SCHEMA_VERSION } from './vali
 const staleAfterMs = 5_000;
 const lockTimeoutMs = 6_000;
 const tokenPattern = /^[0-9a-f-]{36}$/;
+export const PROJECT_UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** @param {unknown} value @returns {value is string} */
+export function isValidProjectUuid(value) {
+  return typeof value === 'string' && PROJECT_UUID_PATTERN.test(value.trim());
+}
 
 export class StoreError extends Error {
   /**
@@ -327,6 +335,7 @@ function inferDocumentName(filePath) {
  *   maxBackups?: number,
  *   autoMigrate?: boolean,
  *   docName?: import('./schema-types.d.mts').DocumentName | string | null,
+ *   ensureProjectUuid?: boolean,
  * }} [options]
  */
 async function save(
@@ -340,6 +349,7 @@ async function save(
     maxBackups = DEFAULT_MAX_SCHEMA_BACKUPS,
     autoMigrate = false,
     docName = undefined,
+    ensureProjectUuid = false,
   } = {},
 ) {
   if (compare && expectedEtag !== null &&
@@ -352,11 +362,11 @@ async function save(
     if (compare && currentEtag !== expectedEtag) throw conflict(expectedEtag, currentEtag, bytes, incoming);
     const current = bytes && decode(bytes);
     if (current) checkEnvelope(current.data, true, { allowLowerMajor: true, targetVersion });
+    const resolvedDocName = docName ?? inferDocumentName(target);
     let data = incoming;
     if (mutator) {
       if (!current) throw new StoreError('FILE_MISSING', '待修改的描述文件不存在');
       const needsAutoMigrate = Boolean(autoMigrate && compareSchemaVersions(current.data?.schema, targetVersion) === -1);
-      const resolvedDocName = docName ?? inferDocumentName(target);
       let draft = structuredClone(current.data);
       if (needsAutoMigrate) {
         draft = migrateDocumentToVersion(resolvedDocName, draft, targetVersion);
@@ -365,6 +375,19 @@ async function save(
       if (needsAutoMigrate && compareSchemaVersions(data?.schema, targetVersion) === -1) {
         data = migrateDocumentToVersion(resolvedDocName, data, targetVersion);
       }
+    }
+    if (
+      ensureProjectUuid
+      && resolvedDocName === 'canvas'
+      && data
+      && typeof data === 'object'
+      && !Array.isArray(data)
+      && !isValidProjectUuid(data.projectUuid)
+    ) {
+      const preserved = isValidProjectUuid(current?.data?.projectUuid)
+        ? current.data.projectUuid.trim().toLowerCase()
+        : randomUUID();
+      data = { ...data, projectUuid: preserved };
     }
 
     checkEnvelope(data, true, { allowLowerMajor: false, targetVersion });
@@ -418,8 +441,13 @@ async function save(
  * @param {StoreWriteOptions} [options]
  * @returns {Promise<{ data: T, etag: string, raw: string, stat: import('node:fs').Stats | null }>}
  */
-export function write(file, data, { expectedEtag, targetVersion = SCHEMA_VERSION, maxBackups = DEFAULT_MAX_SCHEMA_BACKUPS } = {}) {
-  return save(file, data, expectedEtag, undefined, true, { targetVersion, maxBackups });
+export function write(file, data, {
+  expectedEtag,
+  targetVersion = SCHEMA_VERSION,
+  maxBackups = DEFAULT_MAX_SCHEMA_BACKUPS,
+  ensureProjectUuid = false,
+} = {}) {
+  return save(file, data, expectedEtag, undefined, true, { targetVersion, maxBackups, ensureProjectUuid });
 }
 
 /**
@@ -437,9 +465,16 @@ export function patch(file, mutator, {
   maxBackups = DEFAULT_MAX_SCHEMA_BACKUPS,
   autoMigrate = false,
   docName = undefined,
+  ensureProjectUuid = false,
 } = {}) {
   if (typeof mutator !== 'function') throw new TypeError('mutator 必须是函数');
-  return save(file, undefined, expectedEtag, mutator, true, { targetVersion, maxBackups, autoMigrate, docName });
+  return save(file, undefined, expectedEtag, mutator, true, {
+    targetVersion,
+    maxBackups,
+    autoMigrate,
+    docName,
+    ensureProjectUuid,
+  });
 }
 
 /** @param {unknown} value */
