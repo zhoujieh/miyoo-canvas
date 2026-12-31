@@ -1,6 +1,7 @@
 export {
   ALLOWED_CANVAS_IDENTITY_KEYS,
   applyOverrides,
+  checkSource,
   effectiveEnum,
   findRepoCredentials,
   hasRepoCredentialValue,
@@ -40,6 +41,7 @@ export {
   flatServiceSubdomainLabel,
   isBoardSubdomainLabel,
   isFlatBoardSubdomainLabel,
+  isUserRunnableService,
   parseFlatServiceSubdomainLabel,
   validFlatSlug,
   validServiceId,

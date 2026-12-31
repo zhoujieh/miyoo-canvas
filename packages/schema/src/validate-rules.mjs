@@ -5,7 +5,7 @@ import { pointerPart } from './json.mjs';
 import { devicePresets } from './layout/devices.mjs';
 import { iconNameSet } from './layout/icon-names.mjs';
 import { isValidSceneNavIcon } from './layout/scene-icons.mjs';
-import { isLiveWebLikeSource, isProxiedServiceSource } from './surface-model.mjs';
+import { SOURCE_KINDS, isLiveWebLikeSource, isProxiedServiceSource } from './surface-model.mjs';
 import {
   ALLOWED_CANVAS_IDENTITY_KEYS,
   checkBindingSecurity,
@@ -19,7 +19,9 @@ import {
   effectiveEnum,
   httpUrl,
   isValidServicePath,
+  issue,
   schemas,
+  validateSourceStructure,
 } from './validate-schema.mjs';
 
 /**
@@ -216,7 +218,7 @@ function checkDirectUrlField(ctx, source, at) {
 }
 
 /** @param {ValidationContext} ctx @param {any} source @param {string} at */
-function checkSource(ctx, source, at) {
+function checkSourceInContext(ctx, source, at) {
   if (!source) return;
   const profile = ctx.valid.profile;
   checkEnumValue(ctx, 'source.kind', source.kind, at + '/kind');
@@ -256,6 +258,80 @@ function checkSource(ctx, source, at) {
   if (source.kind !== 'url') return;
   if (source.url !== undefined) checkDirectUrlField(ctx, source, at);
   else if (profile && !ctx.services.has(source.service)) ctx.warning(at + '/service', 'SERVICE_UNREGISTERED', '服务未登记，场景按占位处理');
+}
+
+const KNOWN_SOURCE_KIND_SET = new Set(SOURCE_KINDS);
+
+/**
+ * 校验单个画板 `source` 对象（单一真源：`canvas.schema.json#/$defs/source` 结构校验 + 语义规则校验）。
+ * @param {unknown} source
+ * @param {{
+ *   at?: string,
+ *   allowedKinds?: Iterable<string> | null,
+ *   rejectUnknownFields?: boolean,
+ *   allowUnknownKind?: boolean,
+ *   imageBase?: string,
+ *   codeBase?: string,
+ *   services?: Map<string, any> | null,
+ *   origins?: Set<string> | null,
+ *   profile?: any,
+ * }} [options]
+ * @returns {{ ok: boolean, issues: import('./validate-schema.mjs').ValidationIssue[], errors: import('./validate-schema.mjs').ValidationIssue[] }}
+ */
+export function checkSource(source, options = {}) {
+  const at = typeof options.at === 'string' && options.at ? options.at : '/source';
+  /** @type {import('./validate-schema.mjs').ValidationIssue[]} */
+  const issues = [];
+  const finish = () => {
+    const errors = issues.filter(item => item.level === 'error');
+    return { ok: errors.length === 0, issues, errors };
+  };
+  if (!isPlainObject(source)) {
+    issues.push(issue('error', at, 'STRUCTURE_INVALID', '场景来源必须是对象'));
+    return finish();
+  }
+  const kind = source.kind;
+  if (options.allowedKinds != null) {
+    const allowed = new Set(options.allowedKinds);
+    if (typeof kind !== 'string' || !allowed.has(kind)) {
+      issues.push(issue('error', at + '/kind', 'STRUCTURE_INVALID', `场景来源 kind 必须是 ${[...allowed].join('、')}`));
+      return finish();
+    }
+  } else if (typeof kind !== 'string' || (!options.allowUnknownKind && !KNOWN_SOURCE_KIND_SET.has(kind))) {
+    issues.push(issue('error', at + '/kind', 'STRUCTURE_INVALID', `未知的场景来源类型：${String(kind ?? '')}`));
+    return finish();
+  }
+
+  for (const structural of validateSourceStructure(source, at)) {
+    issues.push(structural);
+  }
+  /** @type {ValidationContext} */
+  const standaloneCtx = {
+    issues,
+    report: (level, p, code, message) => issues.push(issue(level, p, code, message)),
+    error: (p, code, message) => issues.push(issue('error', p, code, message)),
+    warning: (p, code, message) => issues.push(issue('warning', p, code, message)),
+    tasks: [],
+    valid: { profile: options.profile ?? null },
+    parsedDocs: {},
+    services: options.services ?? new Map(),
+    origins: options.origins ?? new Set(),
+    ids: new Map(),
+    identityIds: new Set(),
+    canvasServiceContainers: new Map(),
+    annotationIds: new Set(),
+    allowNonLoopback: true,
+    imageBase: options.imageBase || '/virtual-canvas',
+    codeBase: options.codeBase || '/virtual-project',
+    realpath: undefined,
+  };
+  checkSourceInContext(standaloneCtx, source, at);
+  if (options.rejectUnknownFields) {
+    checkFields(source, schemas.canvas.$defs.source, schemas.canvas, at, (_level, p, code) => {
+      if (code === 'UNKNOWN_FIELD') issues.push(issue('error', p, 'PATCH_INVALID', '补丁字段无效'));
+    });
+  }
+  return finish();
 }
 
 /** @param {ValidationContext} ctx @param {any} scene */
@@ -417,7 +493,7 @@ export function validateCanvasEntitiesAndLayout(ctx) {
     checkEnumValue(ctx, 'theme', scene.theme, at + '/theme');
     checkEnumValue(ctx, 'data.mode', scene.data?.mode, at + '/data/mode');
     checkContext(ctx, scene.context, at + '/context');
-    if (isPlainObject(scene.source)) checkSource(ctx, scene.source, at + '/source');
+    if (isPlainObject(scene.source)) checkSourceInContext(ctx, scene.source, at + '/source');
     checkSceneScenarioData(ctx, scene, at);
     checkSceneHostAndContainer(ctx, scene, at);
     checkAsset(ctx, scene.poster, at + '/poster', ctx.imageBase, true);
@@ -506,7 +582,7 @@ export function validateOverridesSection(ctx) {
     checkEnumValue(ctx, 'scene.status', overlay.status, at + '/status');
     checkEnumValue(ctx, 'theme', overlay.theme, at + '/theme');
     checkDevicePreset(ctx, overlay.device, at + '/device');
-    checkSource(ctx, overlay.source, at + '/source');
+    checkSourceInContext(ctx, overlay.source, at + '/source');
     if (overlay.context) {
       checkFields(overlay.context, schemas.canvas.$defs.context, schemas.canvas, at + '/context', ctx.report);
       checkContext(ctx, overlay.context, at + '/context');

@@ -165,6 +165,24 @@ export const schemas = /** @type {any} */ (Object.fromEntries(DOCUMENT_NAMES.map
 })));
 /** @type {Record<DocumentName, any>} */
 const validators = /** @type {any} */ (Object.fromEntries(DOCUMENT_NAMES.map(name => [name, ajv.getSchema(schemas[name].$id)])));
+const sourceValidator = ajv.getSchema(schemas.canvas.$id + '#/$defs/source')
+  ?? ajv.compile({ $ref: schemas.canvas.$id + '#/$defs/source' });
+
+/**
+ * 使用 `canvas.schema.json#/$defs/source` 校验单个画板来源对象的 JSON Schema 结构。
+ * @param {unknown} source
+ * @param {string} [at]
+ * @returns {ValidationIssue[]}
+ */
+export function validateSourceStructure(source, at = '/source') {
+  if (sourceValidator(source)) return [];
+  return (sourceValidator.errors ?? []).map(/** @param {any} error */ error => issue(
+    'error',
+    at + error.instancePath + (error.keyword === 'required' ? '/' + pointerPart(error.params.missingProperty) : ''),
+    'STRUCTURE_INVALID',
+    '字段不符合 schema 约束（' + error.keyword + '）',
+  ));
+}
 
 /**
  * @param {SchemaVersionCheckOptions | string | number | undefined} options

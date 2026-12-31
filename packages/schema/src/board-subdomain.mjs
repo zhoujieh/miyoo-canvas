@@ -53,6 +53,18 @@ export function isSystemReservedServiceId(value) {
 }
 
 /**
+ * 判断服务是否为可面向用户运行/展示的业务服务（过滤 `builtin: true` 与系统保留服务 ID 如 `miyoo-frames`）。
+ * @param {any} svc
+ * @returns {boolean}
+ */
+export function isUserRunnableService(svc) {
+  if (!svc || typeof svc !== 'object') return false;
+  if (svc.builtin === true) return false;
+  if (typeof svc.id !== 'string' || !svc.id.trim()) return false;
+  return !isSystemReservedServiceId(svc.id);
+}
+
+/**
  * 校验服务 ID 是否合法。
  * 默认拒绝系统保留服务 ID（如 `miyoo-frames`，禁止用户 `profile.json` 覆写）；
  * 系统内部挂载内置服务或解析其代理子域时传入 `{ allowSystem: true }`。
