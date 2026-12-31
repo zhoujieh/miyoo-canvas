@@ -12,6 +12,7 @@ import { handlePatchProject } from '../../server-project-patch.mjs';
 import { handleRegisterProject } from '../../server-registry.mjs';
 import { buildProjectsListPayload, readJsonBodyLimited as readJsonBody } from '../../v14-routes.mjs';
 import { RUNTIME_VERSION } from '../../version.mjs';
+import { createUiStaticCache } from './ui-static-cache.mjs';
 
 /** @type {Record<string, string>} */
 export const STATIC_MIME_TYPES = Object.freeze({
@@ -209,7 +210,7 @@ async function dispatchMainHostRoute(ctx) {
     request, response, pathname, rawSearch, boundNetwork, network, dist, lock,
     controlToken, validControlToken, capturedMiyooHome, primaryMeta, registry,
     publicAdminHandler, handleProjectRequest, serveHtml, listProjectsPayload,
-    getBoundPort, touchActivity, requestClose, send, json,
+    getBoundPort, touchActivity, requestClose, uiStaticCache, send, json,
   } = ctx;
   const { projectsBySlug, syncRegistry, getVisibleMetas } = registry;
 
@@ -252,14 +253,19 @@ async function dispatchMainHostRoute(ctx) {
   }
   if (/^\/ui\/[\w.-]+\.(?:js|css|svg|png|woff2?|ttf)$/.test(pathname)) {
     if (request.method !== 'GET') return send(response, 405, '请求方法不受支持', { Allow: 'GET' });
-    const file = path.join(dist, pathname.slice(4));
-    const body = await readFile(file);
+    const filename = pathname.slice(4);
+    const file = path.join(dist, filename);
     const workerExtra = !network.isPublicReview && pathname === '/ui/voice-stt-worker.js'
       ? " script-src 'self' 'wasm-unsafe-eval';"
       : '';
-    return send(response, 200, body, {
-      'Content-Type': STATIC_MIME_TYPES[path.extname(file)],
-      'Content-Security-Policy': `default-src 'self';${workerExtra} img-src 'self' data: blob: http: https:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`,
+    return uiStaticCache.serveUiAsset({
+      request,
+      response,
+      filePath: file,
+      filename,
+      mimeType: STATIC_MIME_TYPES[path.extname(file)],
+      csp: `default-src 'self';${workerExtra} img-src 'self' data: blob: http: https:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`,
+      send,
     });
   }
 
@@ -295,6 +301,8 @@ export function createServerControlRouteHandler(deps) {
     getBoundNetwork, getHost, getBoundPort, getRelease, touchActivity, requestClose,
     send = sendHttpResponse, json = sendJsonResponse,
   } = deps;
+
+  const uiStaticCache = createUiStaticCache();
 
   const listProjectsPayload = () => buildProjectsListPayload({
     syncRegistry: registry.syncRegistry,
@@ -346,7 +354,7 @@ export function createServerControlRouteHandler(deps) {
         request, response, pathname, rawSearch, boundNetwork, network, dist, lock,
         controlToken, validControlToken, capturedMiyooHome, primaryMeta, registry,
         publicAdminHandler, handleProjectRequest, serveHtml, listProjectsPayload,
-        getBoundPort, touchActivity, requestClose, send, json,
+        getBoundPort, touchActivity, requestClose, uiStaticCache, send, json,
       });
     } catch (error) {
       const err = /** @type {any} */ (error);
