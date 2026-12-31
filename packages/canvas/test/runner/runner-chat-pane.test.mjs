@@ -110,6 +110,8 @@ test('inferNativeDevicePreset maps iPhone/iPad/Android device names to matching 
   assert.equal(inferNativeDevicePreset('ios', 'iPhone 18 Pro'), 'iphone-16-pro');
   assert.equal(inferNativeDevicePreset('ios', 'iPhone 18 Pro Max'), 'iphone-16-pro-max');
   assert.equal(inferNativeDevicePreset('ios', 'iPhone Air'), 'iphone-air');
+  assert.equal(inferNativeDevicePreset('ios', 'iPhone Duo'), 'iphone-duo-outer');
+  assert.equal(inferNativeDevicePreset('ios', 'iPhone Duo 内屏'), 'iphone-duo-unfolded');
   assert.equal(inferNativeDevicePreset('ios', 'iPad mini (A20 Pro)'), 'ipad-mini');
   assert.equal(inferNativeDevicePreset('ios', 'iPad Pro 13-inch (M5)'), 'ipad-pro-13');
   assert.equal(inferNativeDevicePreset('ios', 'iPad Air 11-inch (M4)'), 'ipad-air-11');

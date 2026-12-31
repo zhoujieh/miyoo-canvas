@@ -167,6 +167,7 @@ export function inferNativeDevicePreset(platform, deviceName = '') {
     return 'ipad-air-11';
   }
   if (name.includes('iphone')) {
+    if (name.includes('duo')) return (name.includes('unfold') || name.includes('内屏')) ? 'iphone-duo-unfolded' : 'iphone-duo-outer';
     if (name.includes('max') || name.includes('plus')) return 'iphone-16-pro-max';
     if (name.includes('air')) return 'iphone-air';
     if (name.includes('se')) return 'iphone-se';
