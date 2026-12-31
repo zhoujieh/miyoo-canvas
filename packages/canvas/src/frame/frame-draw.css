@@ -44,7 +44,7 @@
 
 .frame-preset-group-title {
   margin: 0;
-  padding: var(--spacing-xxs) var(--spacing-sm);
+  padding: var(--spacing-xxs) 0;
   font: var(--typography-caption);
   color: var(--colors-text-tertiary);
 }
@@ -53,6 +53,7 @@
   display: flex;
   flex-direction: column;
   gap: 1px;
+  margin-inline: calc(-1 * var(--spacing-sm));
   min-inline-size: 0;
 }
 

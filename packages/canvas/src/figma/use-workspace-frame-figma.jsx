@@ -16,6 +16,7 @@ export { FigmaImportOverlays };
  *   changeMode: any,
  *   chooseScene: any,
  *   selectBoard: any,
+ *   locateBoard?: any,
  *   refreshData: any,
  *   showTransientStatus: any,
  *   canEditCanvas: boolean,
@@ -32,6 +33,7 @@ export function useWorkspaceFrameFigma({
   changeMode,
   chooseScene,
   selectBoard,
+  locateBoard = null,
   refreshData,
   showTransientStatus,
   canEditCanvas,
@@ -39,11 +41,13 @@ export function useWorkspaceFrameFigma({
 }) {
   const frameCreation = useFrameCreation({
     data,
+    model,
     scene,
     current,
     history,
     changeMode,
     onSelect: selectBoard,
+    locateBoard,
     showTransientStatus,
     canEditCanvas,
   });

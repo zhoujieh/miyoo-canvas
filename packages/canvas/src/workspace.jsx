@@ -323,7 +323,7 @@ function Workspace({
     onClearSelection: () => handleSelectBoard(null, true),
   });
   const expandBoard = useExpandBoard(/** @type {any} */ ({ data, model, scene, styles, history, patchDocument, locateBoard, changeMode, showTransientStatus }));
-  const { frameCreation, figmaImport } = useWorkspaceFrameFigma({ data, scene, current, entries, model, history, changeMode, chooseScene, selectBoard: handleSelectBoard, refreshData, showTransientStatus, canEditCanvas: capabilities.canEditCanvas, isPublicReview });
+  const { frameCreation, figmaImport } = useWorkspaceFrameFigma({ data, scene, current, entries, model, history, changeMode, chooseScene, selectBoard: handleSelectBoard, locateBoard, refreshData, showTransientStatus, canEditCanvas: capabilities.canEditCanvas, isPublicReview });
   const companionSuppressedBoardIds = useMemo(() => new Set([...refreshingBoardIds, ...workspaceActivity.activeGlowBoardIds]), [refreshingBoardIds, workspaceActivity.activeGlowBoardIds]);
   const showEmptyCanvasChat = shouldShowEmptyCanvasChat(/** @type {any} */ ({ entries, scene, canCollaborateAgent: capabilities.canCollaborateAgent, isPublicReview }));
   const companion = useCompanionWorkspace(/** @type {any} */ ({
@@ -362,10 +362,8 @@ function Workspace({
   };
   const scenes = <Scenes scope={data.scope} current={current} suppressActive={hasActiveOverlay} onSwitch={handleSwitchSceneNav} onPrewarmScene={(/** @type {any} */ target) => { if (target?.id && target.id !== current.id) void bridges?.prewarmBoardSnapshots?.(model.scene(target.id)?.boards?.map((/** @type {any} */ b) => b.id)); }} onRenameGroup={capabilities.canEditCanvas ? sceneActions.renameScene : undefined} onUpdateGroupIcon={capabilities.canEditCanvas ? sceneActions.updateSceneIcon : undefined} onDeleteGroup={capabilities.canEditCanvas ? sceneActions.deleteScene : undefined} onReorderGroups={capabilities.canEditCanvas ? sceneActions.reorderScenes : undefined} onRenameCategory={capabilities.canEditCanvas ? sceneActions.renameCategory : undefined} onDeleteCategory={capabilities.canEditCanvas ? sceneActions.deleteCategory : undefined} onMoveSceneToCategory={capabilities.canEditCanvas ? sceneActions.moveSceneToCategory : undefined} groups={model.navigation} editingId={sceneActions.editingSceneId} onEditingIdChange={sceneActions.setEditingSceneId} sceneActivityById={workspaceActivity.sceneActivityById} categoryActivityById={workspaceActivity.categoryActivityById} settledSceneIds={workspaceActivity.settledSceneIds} canCollaborateAgent={capabilities.canCollaborateAgent} />;
   const inspectorClose = <ToolButton size={16} label="关闭检查器" icon="X" className="workspace-inspector-close" onClick={closeInspector} />;
-  const inspectorActions = <>
-    {(mode === 'edit' || showingBoard) && <ToolButton size={16} label={inspectorPinned ? '改为跟随画板' : '固定到右侧'} icon={inspectorPinned ? 'PinOff' : 'Pin'} morph="pin" selected={inspectorPinned} onClick={toggleInspectorPin} />}
-    {inspectorClose}
-  </>;
+  const inspectorPin = (mode === 'edit' || showingBoard) ? <ToolButton size={16} label={inspectorPinned ? '改为跟随画板' : '固定到右侧'} icon={inspectorPinned ? 'PinOff' : 'Pin'} morph="pin" selected={inspectorPinned} onClick={toggleInspectorPin} /> : null;
+  const inspectorActions = <>{inspectorPin}{inspectorClose}</>;
   const inspector = hasInspector ? (
     <Suspense fallback={null}>
       <WorkspaceInspector mode={mode} showingBoard={showingBoard} styles={styles} fileError={fileError} history={history} boardMoves={boardMoves} data={data} model={model} bridges={bridges} selected={selected} selectedBoardIds={selectedBoardIds} selectedSection={selectedSection} board={board} sectionItem={sectionItem} titleFocusRequest={titleFocusRequest} expandBoard={expandBoard} frameCreation={frameCreation} canEditCanvas={capabilities.canEditCanvas} canManageScenarios={capabilities.canManageScenarios} canLoginService={serviceLogin.canLoginService} onLoginService={serviceLogin.openLoginModal} />
@@ -399,7 +397,7 @@ function Workspace({
 
   /** @param {any} tab @param {{ active: boolean, paneActive?: boolean }} state */
   function renderRightTabContent(tab, { active, paneActive }) {
-    if (tab.kind === 'inspector') return <div className="workspace-right-inspector" role="complementary" aria-label="检查器"><PanelClose.Provider value={inspectorActions}>{inspector}</PanelClose.Provider></div>;
+    if (tab.kind === 'inspector') return <div className="workspace-right-inspector" role="complementary" aria-label="检查器"><PanelClose.Provider value={inspectorPin}>{inspector}</PanelClose.Provider></div>;
     if (tab.kind === 'changes') return <WorkspaceChangeSheetContent {...changeSheetProps} embedded />;
     const def = rightPaneRegistry.get(tab.kind);
     return def?.render ? def.render({ tab, active, paneActive: paneActive ?? Boolean(active && !layout.rightCollapsed) }) : null;

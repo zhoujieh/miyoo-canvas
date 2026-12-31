@@ -1,5 +1,5 @@
 // @ts-check
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createBlankFrame } from '../figma/figma-api-client.mjs';
 import { collectCanvasItemIds, makeUniqueCanvasId } from '../flow/expand-board-model.mjs';
 import { clampFrameSize, nextFrameTitle, snapToGrid } from './frame-preset-model.mjs';
@@ -36,30 +36,43 @@ export function resolveFramePresetPlacement(scene) {
  * 调用 `POST /api/frames` 生成空白静态 HTML → 经 `history.addScene` 写入画布与坐标（支持 `⌘Z / ⌘⇧Z` 撤销重做）→ 切回 `preview` 并选中。
  * @param {{
  *   data: any,
+ *   model?: any,
  *   scene: any,
  *   current: any,
  *   history: any,
  *   changeMode: (mode: string) => void,
  *   onSelect?: ((id: string, user?: boolean) => void) | null,
+ *   locateBoard?: ((id: string, animate?: boolean) => boolean) | null,
  *   showTransientStatus?: ((msg: string) => void) | null,
  *   canEditCanvas?: boolean,
  * }} params
  */
 export function useFrameCreation({
   data,
+  model = null,
   scene,
   current,
   history,
   changeMode,
   onSelect = null,
+  locateBoard = null,
   showTransientStatus = null,
   canEditCanvas = true,
 }) {
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState('');
+  const [pendingFocusId, setPendingFocusId] = useState(/** @type {string | null} */ (null));
   const busyRef = useRef(false);
-  const latestRef = useRef({ data, scene, current, history, changeMode, onSelect, showTransientStatus, canEditCanvas });
-  latestRef.current = { data, scene, current, history, changeMode, onSelect, showTransientStatus, canEditCanvas };
+  const latestRef = useRef({ data, scene, current, history, changeMode, onSelect, locateBoard, showTransientStatus, canEditCanvas });
+  latestRef.current = { data, scene, current, history, changeMode, onSelect, locateBoard, showTransientStatus, canEditCanvas };
+
+  // 新建 Frame 落盘并进入 model.boards 后，复用既有 locateBoard 平滑将镜头聚焦到新画板
+  useEffect(() => {
+    if (!pendingFocusId || !model?.boards?.has?.(pendingFocusId)) return;
+    const targetId = pendingFocusId;
+    setPendingFocusId(null);
+    locateBoard?.(targetId, true);
+  }, [pendingFocusId, model, locateBoard]);
 
   const createFrame = useCallback(async (/** @type {{ width: number, height: number, x: number, y: number, device?: any, title?: string }} */ spec) => {
     const cur = latestRef.current;
@@ -103,6 +116,7 @@ export function useFrameCreation({
       }
       cur.changeMode('preview');
       cur.onSelect?.(sceneId, true);
+      if (cur.locateBoard) setPendingFocusId(sceneId);
       return sceneId;
     } catch (/** @type {any} */ error) {
       const msg = error?.message || '新建 Frame 失败';
