@@ -9,10 +9,7 @@ import { COMPANION_ANCHOR_KINDS, shouldPromptAgentPickOnSubmit } from './compani
 import { SLASH_ITEM_KINDS } from './slash-command-model.mjs';
 import { companionStreamStore, useCompanionStreamStore } from './companion-stream-store.mjs';
 import { matchesVoiceCapture, useInlineVoiceField } from '../review/use-inline-voice-field.mjs';
-import { shouldShowEmptyCanvasChat } from './companion-workspace-model.mjs';
 import '../ui/companion-entry.css';
-
-export { shouldShowEmptyCanvasChat };
 
 const EMPTY = /** @type {readonly any[]} */ (Object.freeze([]));
 

@@ -11,12 +11,10 @@ export {
   VStack as AstryxVStack,
   Layout,
   LayoutContent,
-  LayoutFooter,
   LayoutHeader,
   LayoutPanel,
 } from '@astryxdesign/core/Layout';
 export { Text as AstryxText, Heading as AstryxHeading } from '@astryxdesign/core/Text';
-export { TextInput as AstryxTextInput } from '@astryxdesign/core/TextInput';
 export { MoreMenu } from '@astryxdesign/core/MoreMenu';
 export { InfoTip } from '@astryxdesign/core/InfoTip';
 export { Toolbar } from '@astryxdesign/core/Toolbar';
@@ -26,9 +24,8 @@ export { EmptyState as LibraryEmptyState } from '@astryxdesign/core/EmptyState';
 export { StatusDot } from '@astryxdesign/core/StatusDot';
 export { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
 export { Tooltip } from '@astryxdesign/core/Tooltip';
-export { MiYooProvider, OverlayPortal, useMiYooTheme } from '@zhoujieh/miyoo-design';
+export { MiYooProvider, OverlayPortal } from '@zhoujieh/miyoo-design';
 export { canvasTheme } from '@zhoujieh/miyoo-design/themes/canvas';
-export { SizeProvider } from '@astryxdesign/core/SizeContext';
 
 /** @param {any} props */
 export function SearchPillInput(/** @type {any} */ { controlClassName, ...props }) {

@@ -16,13 +16,11 @@ import { COMPANION_STATES, isCompanionDirtyLocked, isCompanionPointerInside, sho
 import {
   LazyCompanionSessionCard,
   getResolvedCompanionSessionCard,
-  isCompanionSessionCardLoaded,
   preloadCompanionSessionCard,
 } from './companion-session-card-loader.mjs';
 export {
   LazyCompanionSessionCard,
   getResolvedCompanionSessionCard,
-  isCompanionSessionCardLoaded,
   preloadCompanionSessionCard,
 };
 const EMPTY = /** @type {readonly any[]} */ (Object.freeze([]));

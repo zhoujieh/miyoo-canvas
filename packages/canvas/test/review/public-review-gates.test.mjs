@@ -10,6 +10,7 @@ import {
   derivePublicReviewerDefaults,
   hasConfirmedReviewerEntry,
   loadAuthorProfile,
+  shouldShowReviewerEntry,
 } from '../../src/review/review-author.mjs';
 import { isPresetPortraitId } from '../../src/review/review-portraits.mjs';
 import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
@@ -84,7 +85,6 @@ test('[鉴权] loadAuthorProfile 在公网评论态启用默认昵称与头像�
 });
 
 test('[鉴权] confirmReviewerEntry 按项目 scope 独立记录且 shouldShowReviewerEntry 规则精确', async () => {
-  const { shouldShowReviewerEntry } = await loadBundledModule('src/workspace/public-review-gates.jsx');
   const storage = makeMemoryStorage();
 
   assert.equal(hasConfirmedReviewerEntry(storage, 'scope-a'), false);
