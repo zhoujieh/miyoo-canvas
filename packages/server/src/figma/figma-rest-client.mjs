@@ -5,8 +5,16 @@
  * - `getFileSummary` 使用 `?depth=2` 秒拉 Page/Section/Frame 骨架；
  * - `getNodes` 自动按每批 ≤ 20 个 ID 分片；`getImageUrls` 按每批 ≤ 80 个 ID 合并；
  * - 429 Too Many Requests 按 `Retry-After` 指数退避重试最多 3 次（超过 60s 快速失败）；
- * - 二进制图片下载严格限制 HTTPS、单图 ≤ 10 MiB、20s 超时。
+ * - 二进制图片下载委托 `safe-fetch.mjs` 执行无凭据 HTTPS 逐跳 DNS Pinning 防 SSRF、单图 ≤ 10 MiB、20s 超时。
  */
+
+import {
+  DEFAULT_ALLOWED_PORTS,
+  DEFAULT_MAX_REDIRECTS,
+  fetchSafeExternalBinary,
+  parseExternalUrl,
+  SnapshotFetchError,
+} from '../safe-fetch.mjs';
 
 export const FIGMA_API_ORIGIN = 'https://api.figma.com';
 export const FIGMA_API_BASE = `${FIGMA_API_ORIGIN}/v1`;
@@ -20,13 +28,8 @@ export const MAX_RATE_LIMIT_RETRIES = 3;
 
 const FILE_KEY_RE = /^[A-Za-z0-9_-]{8,128}$/;
 const FRAME_LIKE_TYPES = new Set(['FRAME', 'COMPONENT', 'COMPONENT_SET']);
-const BLOCKED_DOWNLOAD_HOSTS = new Set([
-  'localhost',
-  '127.0.0.1',
-  '0.0.0.0',
-  '::1',
-  'metadata.google.internal',
-]);
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const HTTPS_ONLY_PORTS = new Set([443]);
 
 export class FigmaApiError extends Error {
   /**
@@ -123,42 +126,59 @@ function summarizePageNode(pageNode) {
 }
 
 /**
- * 校验下载图片 URL 为公开 HTTPS 地址，防 SSRF。
+ * 使用 `safe-fetch.mjs` 的 `parseExternalUrl` 统一校验下载 URL 为公开 HTTPS 地址，防 SSRF。
  * @param {string} rawUrl
+ * @param {{ allowedPorts?: Set<number>, isRedirect?: boolean }} [options]
  * @returns {URL}
  */
-function assertSafeDownloadUrl(rawUrl) {
-  let parsed;
+function assertSafeHttpsAssetUrl(rawUrl, { allowedPorts = HTTPS_ONLY_PORTS, isRedirect = false } = {}) {
+  let rawParsed;
   try {
-    parsed = new URL(rawUrl);
+    rawParsed = new URL(rawUrl);
   } catch {
-    throw new FigmaApiError(400, 'FIGMA_INVALID_ASSET_URL', '无效的 Figma 图片资源 URL');
+    throw new FigmaApiError(400, isRedirect ? 'FIGMA_UNSAFE_ASSET_HOST' : 'FIGMA_INVALID_ASSET_URL', '无效的 Figma 图片资源 URL');
   }
-  if (parsed.protocol !== 'https:') {
-    throw new FigmaApiError(400, 'FIGMA_UNSAFE_ASSET_PROTOCOL', 'Figma 资源下载仅允许 HTTPS 协议');
-  }
-  const host = parsed.hostname.toLowerCase().replace(/\.+$/, '');
-  if (
-    !host
-    || BLOCKED_DOWNLOAD_HOSTS.has(host)
-    || host.endsWith('.localhost')
-    || host.endsWith('.local')
-    || host.endsWith('.internal')
-    || /^(?:10\.|127\.|169\.254\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(host)
-  ) {
+  const checkedWithBothPorts = parseExternalUrl(rawUrl, {
+    allowedPorts: new Set([...DEFAULT_ALLOWED_PORTS, ...allowedPorts]),
+  });
+  if (!checkedWithBothPorts) {
     throw new FigmaApiError(400, 'FIGMA_UNSAFE_ASSET_HOST', '禁止从受限内网地址下载图片资源');
   }
-  return parsed;
+  if (rawParsed.protocol !== 'https:') {
+    throw new FigmaApiError(
+      400,
+      isRedirect ? 'FIGMA_UNSAFE_ASSET_HOST' : 'FIGMA_UNSAFE_ASSET_PROTOCOL',
+      'Figma 资源下载仅允许 HTTPS 协议',
+    );
+  }
+  const checkedStrict = parseExternalUrl(rawUrl, { allowedPorts });
+  if (!checkedStrict) {
+    throw new FigmaApiError(400, 'FIGMA_UNSAFE_ASSET_HOST', '禁止从受限端口或内网地址下载图片资源');
+  }
+  return checkedStrict.url;
 }
 
-/** @param {number} ms */
-function defaultSleep(ms) {
-  return new Promise(resolve => setTimeout(resolve, ms));
+/** @param {number} ms @param {AbortSignal | null} [signal] */
+function defaultSleep(ms, signal = null) {
+  if (signal?.aborted) {
+    return Promise.reject(Object.assign(new Error('Figma 请求已取消'), { name: 'AbortError', code: 'FIGMA_IMPORT_ABORTED' }));
+  }
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve(undefined);
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(Object.assign(new Error('Figma 请求已取消'), { name: 'AbortError', code: 'FIGMA_IMPORT_ABORTED' }));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
 }
 
 /**
  * 执行带 429 `Retry-After` 指数退避重试的官方 Figma API GET 请求。
- * @param {{ token: string, fetchImpl: typeof globalThis.fetch, sleepImpl: (ms: number) => Promise<void>, apiTimeoutMs: number, onRetry: ((info: { attempt: number, delayMs: number, status: number, path: string }) => void) | null }} transport
+ * @param {{ token: string, fetchImpl: typeof globalThis.fetch, sleepImpl: (ms: number, signal?: AbortSignal | null) => Promise<void>, apiTimeoutMs: number, signal: AbortSignal | null, onRetry: ((info: { attempt: number, delayMs: number, status: number, path: string }) => void) | null }} transport
  * @param {string} apiPath
  * @returns {Promise<any>}
  */
@@ -172,19 +192,28 @@ async function figmaRequestJson(transport, apiPath) {
   }
 
   for (let attempt = 0; attempt <= MAX_RATE_LIMIT_RETRIES; attempt += 1) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), transport.apiTimeoutMs);
+    if (transport.signal?.aborted) {
+      throw Object.assign(new Error('Figma 请求已取消'), { name: 'AbortError', code: 'FIGMA_IMPORT_ABORTED' });
+    }
+    const timeoutController = new AbortController();
+    const timer = setTimeout(() => timeoutController.abort('timeout'), transport.apiTimeoutMs);
+    const combinedSignal = transport.signal
+      ? AbortSignal.any([transport.signal, timeoutController.signal])
+      : timeoutController.signal;
     let res;
     try {
       res = await transport.fetchImpl(target.toString(), {
         method: 'GET',
         headers: { 'X-Figma-Token': transport.token, Accept: 'application/json' },
         redirect: 'error',
-        signal: controller.signal,
+        signal: combinedSignal,
       });
     } catch (err) {
       clearTimeout(timer);
-      if (err && typeof err === 'object' && 'name' in err && err.name === 'AbortError') {
+      if (transport.signal?.aborted) {
+        throw Object.assign(new Error('Figma 请求已取消'), { name: 'AbortError', code: 'FIGMA_IMPORT_ABORTED' });
+      }
+      if (timeoutController.signal.aborted || (err && typeof err === 'object' && 'name' in err && err.name === 'AbortError')) {
         throw new FigmaApiError(504, 'FIGMA_API_TIMEOUT', '请求 Figma API 超时，请稍后重试');
       }
       throw new FigmaApiError(502, 'FIGMA_NETWORK_ERROR', '连接 Figma API 失败，请检查网络环境');
@@ -201,7 +230,7 @@ async function figmaRequestJson(transport, apiPath) {
       }
       const delayMs = retryAfterSec !== null ? Math.max(200, retryAfterSec * 1000) : 1500 * (2 ** attempt);
       if (transport.onRetry) transport.onRetry({ attempt: attempt + 1, delayMs, status: 429, path: apiPath });
-      await transport.sleepImpl(delayMs);
+      await transport.sleepImpl(delayMs, transport.signal);
       continue;
     }
 
@@ -214,7 +243,7 @@ async function figmaRequestJson(transport, apiPath) {
     if (res.status >= 500 && res.status < 600 && attempt < 2) {
       const delayMs = 1000 * (2 ** attempt);
       if (transport.onRetry) transport.onRetry({ attempt: attempt + 1, delayMs, status: res.status, path: apiPath });
-      await transport.sleepImpl(delayMs);
+      await transport.sleepImpl(delayMs, transport.signal);
       continue;
     }
     if (!res.ok) {
@@ -226,61 +255,96 @@ async function figmaRequestJson(transport, apiPath) {
 }
 
 /**
- * 流式安全下载切图二进制内容（仅 HTTPS，上限 10 MiB，超时 20s）。
- * @param {typeof globalThis.fetch} fetchImpl
- * @param {string} imageUrl
- * @param {{ maxBytes?: number, timeoutMs?: number }} [options]
+ * 读取注入 `fetchImpl` 响应体并执行字节上限约束。
+ * @param {Response} res
+ * @param {number} maxBytes
+ * @param {AbortController} controller
  * @returns {Promise<{ buffer: Buffer, contentType: string }>}
  */
-async function figmaDownloadBinary(fetchImpl, imageUrl, options = {}) {
-  const parsedUrl = assertSafeDownloadUrl(imageUrl);
-  const maxBytes = options.maxBytes ?? MAX_IMAGE_DOWNLOAD_BYTES;
-  const timeoutMs = options.timeoutMs ?? IMAGE_DOWNLOAD_TIMEOUT_MS;
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetchImpl(parsedUrl.toString(), {
-      method: 'GET',
-      redirect: 'follow',
-      signal: controller.signal,
-    });
-    if (!res.ok) {
-      throw new FigmaApiError(res.status, 'FIGMA_ASSET_DOWNLOAD_FAILED', `下载切图失败（HTTP ${res.status}）`);
-    }
-    const contentLength = Number(res.headers?.get?.('content-length'));
-    if (Number.isFinite(contentLength) && contentLength > maxBytes) {
-      throw new FigmaApiError(413, 'FIGMA_ASSET_TOO_LARGE', '单张切图超过 10 MiB 安全上限');
-    }
-
-    const contentType = String(res.headers?.get?.('content-type') ?? 'application/octet-stream');
-    if (res.body && typeof res.body.getReader === 'function') {
-      const reader = res.body.getReader();
-      /** @type {Buffer[]} */
-      const chunks = [];
-      let total = 0;
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (!value) continue;
-        total += value.byteLength;
-        if (total > maxBytes) {
-          controller.abort();
-          throw new FigmaApiError(413, 'FIGMA_ASSET_TOO_LARGE', '单张切图超过 10 MiB 安全上限');
-        }
-        chunks.push(Buffer.from(value));
+async function readBoundedFetchResponse(res, maxBytes, controller) {
+  const contentLength = Number(res.headers?.get?.('content-length'));
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    throw new FigmaApiError(413, 'FIGMA_ASSET_TOO_LARGE', '单张切图超过 10 MiB 安全上限');
+  }
+  const contentType = String(res.headers?.get?.('content-type') ?? 'application/octet-stream');
+  if (res.body && typeof res.body.getReader === 'function') {
+    const reader = res.body.getReader();
+    /** @type {Buffer[]} */
+    const chunks = [];
+    let total = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        controller.abort();
+        throw new FigmaApiError(413, 'FIGMA_ASSET_TOO_LARGE', '单张切图超过 10 MiB 安全上限');
       }
-      return { buffer: Buffer.concat(chunks, total), contentType };
+      chunks.push(Buffer.from(value));
     }
+    return { buffer: Buffer.concat(chunks, total), contentType };
+  }
+  const ab = await res.arrayBuffer();
+  if (ab.byteLength > maxBytes) {
+    throw new FigmaApiError(413, 'FIGMA_ASSET_TOO_LARGE', '单张切图超过 10 MiB 安全上限');
+  }
+  return { buffer: Buffer.from(ab), contentType };
+}
 
-    const ab = await res.arrayBuffer();
-    if (ab.byteLength > maxBytes) {
-      throw new FigmaApiError(413, 'FIGMA_ASSET_TOO_LARGE', '单张切图超过 10 MiB 安全上限');
+/**
+ * 使用注入 `fetchImpl`（单测替身）执行逐跳手动重定向 + `safe-fetch.mjs` URL 校验下载。
+ * @param {typeof globalThis.fetch} fetchImpl
+ * @param {URL} initialUrl
+ * @param {{ maxBytes: number, timeoutMs: number, maxRedirects: number, signal: AbortSignal | null, allowedPorts: Set<number> }} opts
+ */
+async function downloadViaInjectedFetch(fetchImpl, initialUrl, { maxBytes, timeoutMs, maxRedirects, signal, allowedPorts }) {
+  const timeoutController = new AbortController();
+  const timer = setTimeout(() => timeoutController.abort('timeout'), timeoutMs);
+  const combinedSignal = signal
+    ? AbortSignal.any([signal, timeoutController.signal])
+    : timeoutController.signal;
+
+  try {
+    let current = initialUrl;
+    for (let hop = 0; hop <= maxRedirects; hop += 1) {
+      if (signal?.aborted) {
+        throw Object.assign(new Error('Figma 切图下载已取消'), { name: 'AbortError', code: 'FIGMA_IMPORT_ABORTED' });
+      }
+      const res = await fetchImpl(current.toString(), {
+        method: 'GET',
+        redirect: 'manual',
+        signal: combinedSignal,
+      });
+      if (REDIRECT_STATUSES.has(res.status)) {
+        if (hop === maxRedirects) {
+          throw new FigmaApiError(502, 'FIGMA_ASSET_TOO_MANY_REDIRECTS', '下载 Figma 切图重定向次数过多');
+        }
+        const location = res.headers?.get?.('location') ?? '';
+        if (!location) {
+          throw new FigmaApiError(502, 'FIGMA_ASSET_DOWNLOAD_FAILED', '下载 Figma 切图重定向缺少目标地址');
+        }
+        let nextHref;
+        try {
+          nextHref = new URL(location, current).href;
+        } catch {
+          throw new FigmaApiError(400, 'FIGMA_UNSAFE_ASSET_HOST', '下载 Figma 切图重定向目标非法');
+        }
+        current = assertSafeHttpsAssetUrl(nextHref, { allowedPorts, isRedirect: true });
+        continue;
+      }
+      if (!res.ok) {
+        throw new FigmaApiError(res.status, 'FIGMA_ASSET_DOWNLOAD_FAILED', `下载切图失败（HTTP ${res.status}）`);
+      }
+      return await readBoundedFetchResponse(res, maxBytes, timeoutController);
     }
-    return { buffer: Buffer.from(ab), contentType };
+    throw new FigmaApiError(502, 'FIGMA_ASSET_TOO_MANY_REDIRECTS', '下载 Figma 切图重定向次数过多');
   } catch (err) {
     if (err instanceof FigmaApiError) throw err;
-    if (err && typeof err === 'object' && 'name' in err && err.name === 'AbortError') {
+    if (signal?.aborted) {
+      throw Object.assign(new Error('Figma 切图下载已取消'), { name: 'AbortError', code: 'FIGMA_IMPORT_ABORTED' });
+    }
+    if (timeoutController.signal.aborted || (err && typeof err === 'object' && 'name' in err && err.name === 'AbortError')) {
       throw new FigmaApiError(504, 'FIGMA_ASSET_TIMEOUT', '下载 Figma 切图超时');
     }
     throw new FigmaApiError(502, 'FIGMA_ASSET_NETWORK_ERROR', '下载 Figma 切图网络异常');
@@ -290,18 +354,84 @@ async function figmaDownloadBinary(fetchImpl, imageUrl, options = {}) {
 }
 
 /**
+ * 流式安全下载切图二进制内容：
+ * - 生产路径直接委托 `safe-fetch.mjs` 执行无凭据 HTTPS 逐跳 DNS Pinning 下载；
+ * - 单测注入 `fetchImpl` 时同样复用 `safe-fetch.mjs` `parseExternalUrl` + 逐跳 `redirect: 'manual'` 校验。
+ * @param {{ fetchImpl: typeof globalThis.fetch | null, lookup?: any, createConnection?: any }} transport
+ * @param {string} imageUrl
+ * @param {{ maxBytes?: number, timeoutMs?: number, maxRedirects?: number, signal?: AbortSignal | null, allowedPorts?: Set<number> }} [options]
+ * @returns {Promise<{ buffer: Buffer, contentType: string }>}
+ */
+async function figmaDownloadBinary(transport, imageUrl, options = {}) {
+  const allowedPorts = options.allowedPorts ?? HTTPS_ONLY_PORTS;
+  const parsedUrl = assertSafeHttpsAssetUrl(imageUrl, { allowedPorts });
+  const maxBytes = options.maxBytes ?? MAX_IMAGE_DOWNLOAD_BYTES;
+  const timeoutMs = options.timeoutMs ?? IMAGE_DOWNLOAD_TIMEOUT_MS;
+  const maxRedirects = options.maxRedirects ?? DEFAULT_MAX_REDIRECTS;
+  const signal = options.signal ?? null;
+
+  if (transport.fetchImpl) {
+    return await downloadViaInjectedFetch(transport.fetchImpl, parsedUrl, {
+      maxBytes,
+      timeoutMs,
+      maxRedirects,
+      signal,
+      allowedPorts,
+    });
+  }
+
+  try {
+    const res = await fetchSafeExternalBinary(parsedUrl.toString(), {
+      httpsOnly: true,
+      maxBytes,
+      timeoutMs,
+      maxRedirects,
+      allowedPorts,
+      noun: 'Figma 切图',
+      signal,
+      ...(transport.lookup ? { lookup: transport.lookup } : {}),
+      ...(transport.createConnection ? { createConnection: transport.createConnection } : {}),
+    });
+    return { buffer: res.body, contentType: res.mime };
+  } catch (err) {
+    if (err instanceof FigmaApiError) throw err;
+    if (signal?.aborted) {
+      throw Object.assign(new Error('Figma 切图下载已取消'), { name: 'AbortError', code: 'FIGMA_IMPORT_ABORTED' });
+    }
+    if (err instanceof SnapshotFetchError) {
+      if (err.status === 403) throw new FigmaApiError(400, 'FIGMA_UNSAFE_ASSET_HOST', err.message);
+      if (err.status === 413) throw new FigmaApiError(413, 'FIGMA_ASSET_TOO_LARGE', '单张切图超过 10 MiB 安全上限');
+      if (err.status === 504) throw new FigmaApiError(504, 'FIGMA_ASSET_TIMEOUT', '下载 Figma 切图超时');
+      if (err.status === 499) {
+        throw Object.assign(new Error('Figma 切图下载已取消'), { name: 'AbortError', code: 'FIGMA_IMPORT_ABORTED' });
+      }
+      if (err.upstreamStatus) {
+        throw new FigmaApiError(err.upstreamStatus, 'FIGMA_ASSET_DOWNLOAD_FAILED', `下载切图失败（HTTP ${err.upstreamStatus}）`);
+      }
+      throw new FigmaApiError(502, 'FIGMA_ASSET_NETWORK_ERROR', err.message);
+    }
+    throw new FigmaApiError(502, 'FIGMA_ASSET_NETWORK_ERROR', '下载 Figma 切图网络异常');
+  }
+}
+
+/**
  * 创建绑定指定 Token 的 Figma REST 客户端。
- * @param {{ token: string, fetchImpl?: typeof globalThis.fetch, sleepImpl?: (ms: number) => Promise<void>, apiTimeoutMs?: number, onRetry?: (info: { attempt: number, delayMs: number, status: number, path: string }) => void }} config
+ * @param {{ token: string, fetchImpl?: typeof globalThis.fetch, sleepImpl?: (ms: number, signal?: AbortSignal | null) => Promise<void>, apiTimeoutMs?: number, signal?: AbortSignal | null, lookup?: any, createConnection?: any, onRetry?: (info: { attempt: number, delayMs: number, status: number, path: string }) => void }} config
  */
 export function createFigmaRestClient(config) {
   const token = typeof config?.token === 'string' ? config.token.trim() : '';
   if (!token) throw new FigmaApiError(401, 'FIGMA_TOKEN_MISSING', '未配置 Figma Personal Access Token');
 
+  const injectedFetch = typeof config?.fetchImpl === 'function' ? config.fetchImpl : null;
   const transport = {
     token,
-    fetchImpl: config.fetchImpl ?? globalThis.fetch,
+    fetchImpl: injectedFetch ?? globalThis.fetch,
+    injectedFetch,
     sleepImpl: config.sleepImpl ?? defaultSleep,
     apiTimeoutMs: config.apiTimeoutMs ?? DEFAULT_API_TIMEOUT_MS,
+    signal: config.signal ?? null,
+    lookup: config.lookup,
+    createConnection: config.createConnection,
     onRetry: typeof config.onRetry === 'function' ? config.onRetry : null,
   };
 
@@ -376,9 +506,17 @@ export function createFigmaRestClient(config) {
       return result;
     },
 
-    /** @param {string} imageUrl @param {{ maxBytes?: number, timeoutMs?: number }} [options] */
+    /** @param {string} imageUrl @param {{ maxBytes?: number, timeoutMs?: number, maxRedirects?: number, signal?: AbortSignal | null, allowedPorts?: Set<number> }} [options] */
     downloadBinary(imageUrl, options = {}) {
-      return figmaDownloadBinary(transport.fetchImpl, imageUrl, options);
+      return figmaDownloadBinary(
+        {
+          fetchImpl: transport.injectedFetch,
+          lookup: transport.lookup,
+          createConnection: transport.createConnection,
+        },
+        imageUrl,
+        { ...options, signal: options.signal ?? transport.signal },
+      );
     },
   };
 }
