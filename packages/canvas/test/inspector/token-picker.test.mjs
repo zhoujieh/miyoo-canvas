@@ -86,6 +86,14 @@ test('TokenPicker 使用统一 rounded SearchInput，无裸 canvas-token-search�
           contents: 'export const Glyph = props => ({ type: "Glyph", props });',
           loader: 'js',
         }));
+        plugin.onResolve({ filter: /^\.\.\/ui\/sliding-highlight$/ }, () => ({ path: 'mock-sh', namespace: 'mock-sh' }));
+        plugin.onLoad({ filter: /.*/, namespace: 'mock-sh' }, () => ({
+          contents: `
+            export const SlidingHighlightPill = props => ({ type: 'SlidingHighlightPill', props });
+            export const useListSlidingHighlight = () => ({ containerRef: { current: null }, containerProps: { 'data-has-pill': 'true' }, pillProps: {}, highlightElement: () => {}, hide: () => {} });
+          `,
+          loader: 'js',
+        }));
         plugin.onResolve({ filter: /^\.\.\/ui\/controls$/ }, () => ({ path: 'mock-controls', namespace: 'mock-controls' }));
         plugin.onLoad({ filter: /.*/, namespace: 'mock-controls' }, () => ({
           contents: `

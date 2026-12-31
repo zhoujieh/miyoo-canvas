@@ -1,6 +1,7 @@
 // @ts-check
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Glyph } from '../ui/icons';
+import { SlidingHighlightPill, useListSlidingHighlight } from '../ui/sliding-highlight';
 import { Button, HStack, IconButton, Popover, SearchInput, Selector, Text, Tooltip, VStack, useCombobox } from '../ui/controls';
 import { colorProperties, isStyleValue } from './style-handoff-model.mjs';
 
@@ -70,10 +71,24 @@ function TokenOptions(/** @type {any} */ { group, value, heading, propertySelect
     onSelect: reference => onSelect(tokens.get(reference)),
   });
   const { onKeyDown, ...fieldProps } = combobox.getFieldProps();
+  const listboxProps = combobox.getListboxProps();
   const activeId = fieldProps['aria-activedescendant'];
+  const optionHighlight = useListSlidingHighlight({
+    itemSelector: '.canvas-token-option',
+    enabled: items.length > 0,
+  });
+  const { highlightElement: highlightOption, hide: hideOptionHighlight } = optionHighlight;
   useEffect(() => {
-    if (activeId) document.getElementById(activeId)?.scrollIntoView({ block: 'nearest' });
-  }, [activeId]);
+    if (!activeId) {
+      hideOptionHighlight();
+      return;
+    }
+    const activeEl = document.getElementById(activeId);
+    if (activeEl) {
+      activeEl.scrollIntoView({ block: 'nearest' });
+      highlightOption(activeEl);
+    }
+  }, [activeId, highlightOption, hideOptionHighlight]);
 
   return <VStack gap={2} className="canvas-token-picker-body">
     <SearchInput
@@ -100,7 +115,15 @@ function TokenOptions(/** @type {any} */ { group, value, heading, propertySelect
     <div role="status" className="canvas-token-result-status">
       {query.trim() && (items.length ? `${items.length} 个匹配的 Token` : '没有匹配的 Token')}
     </div>
-    {items.length ? <div {...combobox.getListboxProps()} aria-label={group.label + ' Token'} className="canvas-token-options">
+    {items.length ? <div
+      {...listboxProps}
+      {...optionHighlight.containerProps}
+      ref={/** @type {any} */ (optionHighlight.containerRef)}
+      data-sliding-pill-owner="self"
+      aria-label={group.label + ' Token'}
+      className="canvas-token-options ui-popover-pill-host"
+    >
+      <SlidingHighlightPill pillProps={optionHighlight.pillProps} />
       {results.map(section => <div key={section.title || group.property} role="group" aria-label={section.title}>
         {section.title && <Text type="caption" color="secondary" className="canvas-token-group">{section.title}</Text>}
         {section.options.map((/** @type {any} */ option) => {

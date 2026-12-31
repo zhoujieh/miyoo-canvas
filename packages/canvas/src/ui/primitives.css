@@ -1692,10 +1692,26 @@ dialog.ui-drawer .ui-panel {
   box-shadow:none;
 }
 .element-color-swatch {
-  border-radius: var(--rounded-full);
+  border-radius: var(--rounded-sm);
 }
 .canvas-inspector-color-field {
-  border-radius: var(--rounded-md);
+  border-radius: var(--control-radius, var(--rounded-sm));
+}
+.ui-icon-button.canvas-inspector-swatch,
+.ui-icon-button.canvas-inspector-swatch::after {
+  border-radius: max(2px, calc(var(--control-radius, 6px) - var(--control-inset, 3px)));
+}
+.ui-sliding-hover-pill {
+  border-radius: var(--rounded-hover-card-item);
+}
+.ui-sliding-hover-pill--popover {
+  border-radius: var(--rounded-hover-popover-item);
+}
+.ui-sliding-hover-pill--panel {
+  border-radius: var(--rounded-hover-panel-item);
+}
+.ui-sliding-hover-pill--compact {
+  border-radius: var(--rounded-hover-compact);
 }
 .canvas-token-swatch {
   border-radius: var(--rounded-sm);

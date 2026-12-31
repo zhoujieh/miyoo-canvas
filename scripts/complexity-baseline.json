@@ -13,12 +13,12 @@
     "maxFnLines": 140
   },
   "summary": {
-    "filesWithBaseline": 217,
+    "filesWithBaseline": 216,
     "byMetric": {
       "effectHooks": 16,
       "imports": 5,
       "lines": 76,
-      "maxFnLines": 168,
+      "maxFnLines": 167,
       "maxParams": 59,
       "refHooks": 18,
       "stateHooks": 12
@@ -86,8 +86,8 @@
       "stateHooks": 11
     },
     "packages/canvas/src/agents/slash-command-menu.jsx": {
-      "maxFnLines": 289,
-      "refHooks": 8
+      "maxFnLines": 266,
+      "refHooks": 7
     },
     "packages/canvas/src/agents/use-agent-launch.jsx": {
       "maxFnLines": 194
@@ -393,7 +393,7 @@
     },
     "packages/canvas/src/ui/motion/index.jsx": {
       "effectHooks": 13,
-      "lines": 776,
+      "lines": 749,
       "maxFnLines": 200,
       "maxParams": 6,
       "refHooks": 13
@@ -429,14 +429,11 @@
       "refHooks": 7,
       "stateHooks": 7
     },
-    "packages/canvas/src/workspace/scene-icon-picker.jsx": {
-      "maxFnLines": 162
-    },
     "packages/canvas/src/workspace/scene-nav.jsx": {
-      "effectHooks": 7,
-      "lines": 722,
-      "maxFnLines": 305,
-      "refHooks": 13,
+      "effectHooks": 6,
+      "lines": 711,
+      "maxFnLines": 294,
+      "refHooks": 12,
       "stateHooks": 11
     },
     "packages/canvas/src/workspace/service-login-modal.jsx": {
@@ -471,13 +468,13 @@
       "maxFnLines": 146
     },
     "packages/canvas/src/workspace/workspace-left-nav.jsx": {
-      "maxFnLines": 174
+      "maxFnLines": 160
     },
     "packages/canvas/src/workspace/workspace-right-pane.jsx": {
-      "maxFnLines": 217
+      "maxFnLines": 216
     },
     "packages/canvas/src/workspace/workspace-shell.jsx": {
-      "maxFnLines": 202
+      "maxFnLines": 201
     },
     "packages/mcp/src/init-project.mjs": {
       "maxFnLines": 194

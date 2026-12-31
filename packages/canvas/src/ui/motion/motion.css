@@ -9,8 +9,8 @@
   transition: opacity var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out);
 }
 /* 毛玻璃浮层/面板入场保持 opacity: 1 首帧直出，仅保留 transform 位移/微缩过渡，避免 Chromium 在 opacity 0→1 期间挂起 backdrop-filter。 */
-.desktop-panel:not([data-motion-managed]),
-[data-motion-presence]:is(.ui-glass, [data-motion-presence="menu-above"], [data-motion-presence="menu-above-start"], [data-motion-presence="menu-start"], [data-motion-presence="menu-below"], [data-motion-presence="menu-below-start"], [data-motion-presence="sheet"]) {
+:where(.desktop-panel:not([data-motion-managed]),
+[data-motion-presence]:is(.ui-glass, [data-motion-presence="menu-above"], [data-motion-presence="menu-above-start"], [data-motion-presence="menu-start"], [data-motion-presence="menu-below"], [data-motion-presence="menu-below-start"], [data-motion-presence="sheet"])) {
   --motion-from: translateZ(0);
   opacity: 1;
   transform: translateZ(0);
@@ -23,10 +23,12 @@
   --motion-from: translate3d(-8px, 0, 0);
 }
 .desktop-panel--right {
-  --motion-from: translate3d(8px, 0, 0);
+  --motion-from: translate3d(8px, 0, 0) scale(.98);
+  transform-origin: right center;
 }
 .desktop-panel--floating {
-  --motion-from: translateZ(0);
+  --motion-from: translate3d(8px, 0, 0) scale(.98);
+  transform-origin: right center;
 }
 [data-motion-surface] {
   width: 0;
@@ -139,10 +141,12 @@
     transform: var(--motion-from);
   }
 }
-:is([popover][role="tooltip"], dialog.ui-dialog, dialog.ui-drawer) {
+:where([popover][role="tooltip"], dialog.ui-dialog, dialog.ui-drawer) {
   --motion-from: scale(.96);
   --motion-to: translateZ(0);
   --motion-origin: center top;
+}
+:is([popover][role="tooltip"], dialog.ui-dialog, dialog.ui-drawer) {
   opacity: 0;
   transform: var(--motion-from);
   transform-origin: var(--motion-origin);
@@ -215,7 +219,7 @@
   transition: transform var(--motion-base) var(--ease-out);
 }
 :is(dialog.ui-dialog, dialog.ui-drawer) {
-  --motion-from: scale(.97);
+  --motion-from: translateY(12px) scale(.97);
   --motion-origin: center;
   animation: none;
 }
@@ -243,7 +247,7 @@ dialog.ui-drawer.project-board-drawer[open] {
   }
 }
 dialog.ui-dialog.ui-shortcut-guide {
-  --motion-from: translateY(20px) scale(.985);
+  --motion-from: translateY(12px) scale(.97);
   --motion-to: translateY(0) scale(1);
   --motion-origin: center bottom;
   opacity: 0;
@@ -1132,6 +1136,23 @@ dialog:is(.ui-dialog, .ui-drawer):not([open])::backdrop {
 @media (prefers-reduced-motion: reduce) {
   .ui-voice-text-final,
   .ui-voice-text-draft {
+    transition: none;
+  }
+}
+
+.ui-sliding-hover-pill[data-sliding-highlight="popover"] {
+  transition:
+    transform var(--motion-base) cubic-bezier(0.22, 1, 0.36, 1),
+    width var(--motion-base) cubic-bezier(0.22, 1, 0.36, 1),
+    height var(--motion-base) cubic-bezier(0.22, 1, 0.36, 1),
+    opacity var(--motion-fast) var(--ease-out);
+}
+.ui-sliding-hover-pill[data-sliding-highlight="popover"][data-pill-snap="true"] {
+  transition: opacity var(--motion-fast) var(--ease-out);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-sliding-hover-pill[data-sliding-highlight="popover"],
+  .ui-sliding-hover-pill[data-sliding-highlight="popover"][data-pill-snap="true"] {
     transition: none;
   }
 }

@@ -308,8 +308,14 @@
   cursor: pointer;
   font-variant-numeric: tabular-nums;
 }
-.ui-preset-option[data-highlighted] {
+.ui-preset-option[aria-selected="true"] {
   background: var(--fill-selected);
+}
+.ui-preset-option[data-highlighted]:not([aria-selected="true"]) {
+  background: var(--fill-hover);
+}
+.ui-preset-listbox[data-has-pill="true"] .ui-preset-option:not([aria-selected="true"]):is(:hover, :focus-visible, [data-highlighted]) {
+  background: transparent;
 }
 .ui-panel-grid .canvas-inspector-color-field {
   padding-inline: var(--spacing-xs) var(--spacing-sm);

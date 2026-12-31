@@ -155,8 +155,14 @@ dialog.ui-drawer .ui-panel {
   color: var(--colors-text-secondary);
   cursor: pointer;
 }
-.scene-icon-picker-item:hover {
+.scene-icon-picker-item:hover:not([data-selected], [aria-selected="true"]) {
   background: var(--fill-hover);
+  color: var(--colors-text);
+}
+.scene-icon-picker-grid[data-has-pill="true"] .scene-icon-picker-item:hover:not([data-selected], [aria-selected="true"]) {
+  background: transparent;
+}
+.scene-icon-picker-item:hover {
   color: var(--colors-text);
 }
 .scene-icon-picker-item[data-selected] {

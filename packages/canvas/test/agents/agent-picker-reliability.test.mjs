@@ -218,6 +218,8 @@ async function loadStatefulPickerModule() {
             export const animateMotionValue = (mv, to) => { mv.jump(to); return { stop() {} }; };
             export const MOTION_DURATION = { fast: 0.12, base: 0.18, slow: 0.28, exit: 0.12, reduced: 0.06 };
             export const MOTION_EASE = { out: [0.2, 0.8, 0.2, 1], in: [0.4, 0, 1, 1], inOut: [0.4, 0, 0.2, 1] };
+            export const SLIDING_HIGHLIGHT_SPRING = { type: 'spring', stiffness: 580, damping: 42, mass: 0.45 };
+            export const useSlidingHighlight = () => ({ containerRef: { current: null }, containerProps: {}, pillProps: {}, highlightElement: () => {}, hide: () => {} });
           `,
           loader: 'js',
         }));
@@ -716,6 +718,8 @@ test('[业务] useSlidingHighlightPill 首帧零宽降级保留 CSS 选中底色
             const make = init => { let v = init; return { get: () => v, jump: n => { v = n; }, set: n => { v = n; } }; };
             export const useMotionValue = init => make(init);
             export const animateMotionValue = (mv, to) => { mv.jump(to); return { stop() {} }; };
+            export const SLIDING_HIGHLIGHT_SPRING = { type: 'spring', stiffness: 580, damping: 42, mass: 0.45 };
+            export const useSlidingHighlight = () => ({ containerRef: { current: null }, containerProps: {}, pillProps: {}, highlightElement: () => {}, hide: () => {} });
           `,
           loader: 'js',
         }));

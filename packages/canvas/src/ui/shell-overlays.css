@@ -278,15 +278,48 @@ dialog div:has(> :is(h1, h2, h3)) {
 dialog dl > div {
   gap: var(--spacing-xs);
 }
+.ui-popover-pill-host {
+  position: relative;
+}
+.ui-popover-pill-host > :not(.ui-sliding-hover-pill) {
+  position: relative;
+  z-index: 1;
+}
+.ui-sliding-hover-pill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  background: var(--fill-hover);
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  will-change: transform, width, height, opacity;
+}
+.ui-settings-sheet-tablist[data-has-pill="true"] .ui-settings-sheet-tab:hover:not(:disabled):not([data-active="true"], [aria-selected="true"]) {
+  background-color: transparent;
+}
+.ui-settings-sheet-tab[data-active="true"],
+.ui-settings-sheet-tab[aria-selected="true"] {
+  background-color: var(--fill-selected);
+}
+[data-has-pill="true"] .ui-list-row:hover:not(:disabled, [aria-disabled="true"], [data-selected], [data-selected="true"], [aria-selected="true"]) {
+  background: transparent;
+}
 [popover] [role="menu"] [role="menuitem"],
 [popover] :is([role="menu"], [role="listbox"]) [role="option"] {
   font: var(--typography-body);
   color: var(--colors-text);
   padding: var(--spacing-xs) var(--spacing-sm);
 }
-[popover] [role="menu"] [role="menuitem"]:is(:hover, :focus-visible, [data-highlighted]),
+[popover] :is([role="menu"], [role="listbox"]) :is([role="option"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]):is([aria-selected="true"], [data-selected="true"], [aria-checked="true"]) {
+  background: var(--fill-selected);
+}
+[popover] [role="menu"] :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]):not([aria-selected="true"], [data-selected="true"], [aria-checked="true"]):is(:hover, :focus-visible, [data-highlighted]),
 [popover] :is([role="menu"], [role="listbox"]) [role="option"]:not([aria-selected="true"], [data-selected="true"]):is(:hover, :focus-visible, [data-highlighted]) {
   background: var(--fill-hover);
+}
+[popover] [data-has-pill="true"] :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"]):not([aria-selected="true"], [data-selected="true"], [aria-checked="true"]):is(:hover, :focus-visible, [data-highlighted]) {
+  background: transparent;
 }
 .ui-draft-group {
   min-inline-size: 0;

@@ -3,6 +3,7 @@ import { MotionList, Presence } from '../ui/motion';
 import React, { useEffect, useRef, useState } from 'react';
 import { Tooltip } from '../ui/workspace-controls';
 import { AgentBrandGlyph } from '../ui/icons';
+import { SlidingHighlightList } from '../ui/sliding-highlight';
 import { projectUrl } from '../canvas/project-path.mjs';
 import { parseBotAgentId, resolveBotAvatarUrl } from './agent-launch-model.mjs';
 import { agentAction } from './agent-presence';
@@ -226,7 +227,7 @@ export function AgentAvatarStack(/** @type {any} */ {
     </div>
 
     <Presence show={popoverOpen && overflow.length > 0} motion="fast" className="agent-avatar-popover agent-avatar-popover--end ui-glass" role="menu">
-      <div className="agent-avatar-popover-list">
+      <SlidingHighlightList className="agent-avatar-popover-list" itemSelector=".agent-avatar-popover-item">
         {overflow.map((/** @type {any} */ agent) => {
           const color = agentDisplayColor(agent);
           const displayName = agent.displayName || agent.brandLabel;
@@ -256,7 +257,7 @@ export function AgentAvatarStack(/** @type {any} */ {
             </span>
           </button>;
         })}
-      </div>
+      </SlidingHighlightList>
     </Presence>
   </div>;
 }

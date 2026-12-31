@@ -3,6 +3,7 @@ import React, { Suspense, lazy, useCallback, useState } from 'react';
 import { IconButton as RawIconButton, Tooltip as RawTooltip } from '../ui/workspace-controls';
 import { Glyph as RawGlyph } from '../ui/icons';
 import { LiquidGlassDefs, ToolButton as RawToolButton } from '../ui/workspace-ui';
+import { PopoverListHighlightObserver } from '../ui/popover-list-highlight.mjs';
 import { WorkspaceLeftNav } from './workspace-left-nav';
 import { WorkspaceRightPane } from './workspace-right-pane';
 import { StatusBar } from './status-bar';
@@ -121,9 +122,7 @@ export function WorkspaceShell({
   const rightAllowedInViewport = !drawerLayout && (!layout.canvasFullscreen || Boolean(layout.canvasFullscreenRightPeek));
   const rightRestoreTooltip = `展开分屏${layout.activeRightTab?.title ? ` · ${layout.activeRightTab.title}` : ''}${layout.rightPane?.tabs?.length > 1 ? ` (${layout.rightPane.tabs.length})` : ''}`;
   return (
-    <div
-      className="workspace"
-      data-canvas-fullscreen={layout.canvasFullscreen ? 'true' : undefined}
+    <div className="workspace" data-canvas-fullscreen={layout.canvasFullscreen ? 'true' : undefined}
       data-right-open={rightAllowedInViewport && layout.rightOpen ? 'true' : undefined}
       data-right-collapsed={!drawerLayout && !layout.canvasFullscreen && rightCollapsed ? 'true' : undefined}
       data-right-fullscreen={rightAllowedInViewport && layout.rightOpen && layout.rightPane.fullscreen ? 'true' : undefined}
@@ -131,6 +130,7 @@ export function WorkspaceShell({
       data-testid="workspace-root"
       style={/** @type {import('react').CSSProperties} */ ({ '--workspace-left-width': leftWidthCssVar })}
     >
+      <PopoverListHighlightObserver />
       {!drawerLayout && !layout.canvasFullscreen && (
         <WorkspaceLeftNav
           title={projectTitle}

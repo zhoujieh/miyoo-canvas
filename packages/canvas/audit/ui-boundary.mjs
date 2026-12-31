@@ -584,6 +584,53 @@ function splitTopLevelSelectors(rawSelector) {
   return parts.filter(Boolean);
 }
 
+const LIST_HOVER_ITEM_RE = /(?:\[role=["'](?:option|menuitem|menuitemcheckbox|menuitemradio)["']\]|\.ui-preset-option\b|\.canvas-token-option\b|\.scene-icon-picker-item\b|\.ui-list-row\b|\.bm-item(?:-row)?\b|\.slash-command-item\b|\.agent-picker-(?:model|bot|session)-item\b|\.agent-picker-session-row-wrap\b|\.agent-bind-picker-option\b|\.agent-link-candidate\b|\.agent-avatar-popover-item\b|\.agent-hover-popover-row\b|\.agent-send-picker-item\b|\.ui-settings-sheet-tab\b)/;
+const LIST_HOVER_STATE_RE = /:hover\b|\[data-highlighted\b/;
+const FORBIDDEN_HOVER_FILL_RE = /var\(\s*--fill-(?:selected|control)\s*\)/;
+
+function stripNotPseudoArgs(selector) {
+  let out = '';
+  let i = 0;
+  while (i < selector.length) {
+    if (selector.slice(i, i + 5) === ':not(') {
+      let depth = 1;
+      i += 5;
+      while (i < selector.length && depth > 0) {
+        if (selector[i] === '(') depth++;
+        else if (selector[i] === ')') depth--;
+        i++;
+      }
+      continue;
+    }
+    out += selector[i];
+    i++;
+  }
+  return out;
+}
+
+export function listHoverFillViolations(css, relative) {
+  if (relative === 'tokens.css') return [];
+  const found = [];
+  for (const [, rawSelector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const hasForbiddenFill = body.split(';').some(rawDecl => {
+      const colon = rawDecl.indexOf(':');
+      if (colon < 0) return false;
+      const prop = rawDecl.slice(0, colon).trim().toLowerCase();
+      if (prop !== 'background' && prop !== 'background-color') return false;
+      const val = rawDecl.slice(colon + 1);
+      return FORBIDDEN_HOVER_FILL_RE.test(val);
+    });
+    if (!hasForbiddenFill) continue;
+    for (const sel of splitTopLevelSelectors(rawSelector.trim())) {
+      const positiveSel = stripNotPseudoArgs(sel);
+      if (LIST_HOVER_ITEM_RE.test(positiveSel) && LIST_HOVER_STATE_RE.test(positiveSel)) {
+        found.push(`${relative} ${sel} 禁止在选择列表项的 :hover / [data-highlighted] 上错用 --fill-selected 或 --fill-control（须使用 --fill-hover 滑动胶囊与独立已选态分离）`);
+      }
+    }
+  }
+  return found;
+}
+
 export function inputSingleSurfaceViolations(css, relative) {
   const found = [];
   for (const [, rawSelector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
@@ -640,6 +687,7 @@ export async function uiBoundaryViolations(root = sourceRoot) {
       errors.push(...capsuleNestingViolations(source, relative));
       errors.push(...focusRingViolations(css, relative));
       errors.push(...inputSingleSurfaceViolations(css, relative));
+      errors.push(...listHoverFillViolations(css, relative));
       errors.push(...nestedHasViolations(source, relative));
       checkRatchet(errors, {
         count: importantViolations(css, relative).length,

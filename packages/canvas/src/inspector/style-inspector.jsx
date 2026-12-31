@@ -10,6 +10,7 @@ import { TokenPicker, tokenGroups, tokenReference } from './token-picker';
 import { changedFields, defaultInspectorGroups } from '../ui/panel-state.mjs';
 import { usePanelState } from '../ui/use-panel-state';
 import { Field, Segmented } from '../ui';
+import { SlidingHighlightPill, useListSlidingHighlight } from '../ui/sliding-highlight';
 import { safeRandomUUID } from '@miyoo/schema/uuid';
 import { buildUnitPresets, parseSurfaceLength } from './surface-unit-model.mjs';
 
@@ -90,6 +91,64 @@ function LineHeightField(/** @type {any} */ { item, onChange, defaultUnit = 'px'
   </StackItem>;
 }
 
+function PresetListbox(/** @type {any} */ { label, displayValue, unit, onChange, onClose, inputRef }) {
+  const presetHighlight = useListSlidingHighlight({
+    itemSelector: '.ui-preset-option',
+    enabled: true,
+  });
+  return (
+    <div
+      ref={/** @type {any} */ (presetHighlight.containerRef)}
+      {...presetHighlight.containerProps}
+      data-sliding-pill-owner="self"
+      role="listbox"
+      tabIndex={0}
+      aria-label={label + '预设'}
+      className="ui-preset-listbox ui-popover-pill-host"
+      onKeyDown={event => {
+        const items = /** @type {HTMLElement[]} */ ([...event.currentTarget.querySelectorAll('[role="option"]')]);
+        const index = document.activeElement ? items.indexOf(/** @type {HTMLElement} */ (document.activeElement)) : -1;
+        if (event.key === 'ArrowDown') {
+          event.preventDefault();
+          const target = items[index < 0 ? 0 : (index + 1) % items.length];
+          target?.focus();
+          presetHighlight.highlightElement(target ?? null);
+        } else if (event.key === 'ArrowUp') {
+          event.preventDefault();
+          const target = items[index < 0 ? items.length - 1 : (index - 1 + items.length) % items.length];
+          target?.focus();
+          presetHighlight.highlightElement(target ?? null);
+        } else if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          if (index >= 0) items[index].click();
+        }
+      }}
+    >
+      <SlidingHighlightPill pillProps={presetHighlight.pillProps} />
+      {fontSizePresets.map(preset => {
+        const selected = displayValue === preset;
+        return (
+          <div
+            key={preset}
+            role="option"
+            tabIndex={-1}
+            aria-selected={selected}
+            className="ui-preset-option"
+            onClick={() => {
+              onChange(preset, preset + unit);
+              onClose();
+              inputRef.current?.focus();
+            }}
+          >
+            <span>{preset}</span>
+            {selected && <Glyph name="Check" />}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function FontSizeField(/** @type {any} */ { item, onChange, defaultUnit = 'px' }) {
   const parsed = parseSurfaceLength(item.value, defaultUnit);
   const unit = parsed?.unit ?? defaultUnit;
@@ -164,36 +223,19 @@ function FontSizeField(/** @type {any} */ { item, onChange, defaultUnit = 'px' }
         onKeyDown={onKeyDown} />
       <Popover label={item.label + '预设'} placement="below" alignment="end" width={112} padding={1}
         isOpen={open} onOpenChange={setOpen}
-        content={open && <div role="listbox" tabIndex={0} aria-label={item.label + '预设'} className="ui-preset-listbox"
-          onKeyDown={event => {
-            const items = /** @type {HTMLElement[]} */ ([...event.currentTarget.querySelectorAll('[role="option"]')]);
-            const index = document.activeElement ? items.indexOf(/** @type {HTMLElement} */ (document.activeElement)) : -1;
-            if (event.key === 'ArrowDown') {
-              event.preventDefault();
-              items[index < 0 ? 0 : (index + 1) % items.length]?.focus();
-            } else if (event.key === 'ArrowUp') {
-              event.preventDefault();
-              items[index < 0 ? items.length - 1 : (index - 1 + items.length) % items.length]?.focus();
-            } else if (event.key === 'Enter' || event.key === ' ') {
-              event.preventDefault();
-              if (index >= 0) items[index].click();
-            }
-          }}>
-          {fontSizePresets.map(preset => {
-            const selected = displayValue === preset;
-            return <div key={preset} role="option" tabIndex={-1} aria-selected={selected}
-              data-highlighted={selected || undefined} className="ui-preset-option"
-              onClick={() => {
-                setDraft(preset);
-                onChange(preset + unit);
-                setOpen(false);
-                inputRef.current?.focus();
-              }}>
-              <span>{preset}</span>
-              {selected && <Glyph name="Check" />}
-            </div>;
-          })}
-        </div>}>
+        content={open && (
+          <PresetListbox
+            label={item.label}
+            displayValue={displayValue}
+            unit={unit}
+            inputRef={inputRef}
+            onClose={() => setOpen(false)}
+            onChange={(/** @type {string} */ preset, /** @type {string} */ nextValue) => {
+              setDraft(preset);
+              onChange(nextValue);
+            }}
+          />
+        )}>
         <IconButton size="sm" variant="ghost" label={'选择' + item.label + '预设'} isDisabled={item.disabled}
           className="ui-field-dropdown-trigger" icon={<Glyph name="ChevronDown" />} />
       </Popover>

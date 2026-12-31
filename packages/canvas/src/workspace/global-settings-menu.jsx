@@ -6,7 +6,7 @@ import {
   Button as RawButton, HStack, IconButton as RawIconButton, StatusDot as RawStatusDot, Switch as RawSwitch, Text as RawText, TextInput as RawTextInput, VStack, canvasTheme,
 } from '../ui/controls';
 import { Segmented as RawSegmented, SelectableRow as RawSelectableRow, SettingsGroup as RawBaseSettingsGroup, SettingsSheet as RawSettingsSheet } from '../ui';
-import { useEscapeDismiss } from '../ui/use-overlay-dismiss';
+import { useEscapeDismiss } from '../ui/use-overlay-dismiss'; import { SlidingHighlightList } from '../ui/sliding-highlight';
 import { SettingsCategoryStage as RawSettingsCategoryStage } from '../ui/motion';
 import { ReviewAuthorEditor as RawReviewAuthorEditor, ReviewAvatar as RawReviewAvatar } from '../review/review-author-popover';
 import { normalizeAuthorName } from '../review/review-author.mjs';
@@ -648,7 +648,7 @@ export function GlobalSettingsDrawerBody({
   };
 
   const navNode = (
-    <div className="ui-settings-sheet-tablist" role="tablist" aria-orientation="vertical">
+    <SlidingHighlightList className="ui-settings-sheet-tablist" pillClassName="ui-sliding-hover-pill--panel" itemSelector=".ui-settings-sheet-tab" role="tablist" aria-orientation="vertical">
       {categories.map((cat, index) => {
         const selected = cat.id === currentCategory.id;
         return (
@@ -661,7 +661,7 @@ export function GlobalSettingsDrawerBody({
           </button>
         );
       })}
-    </div>
+    </SlidingHighlightList>
   );
 
   return (

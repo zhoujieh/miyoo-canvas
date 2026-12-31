@@ -30,6 +30,7 @@ describe('ui/motion 统一出口与浮层/面板动效预设（#179）', () => {
       preset: motionModule.MOTION_PRESETS.panelFloating,
     });
     assert.equal(floatingOpen.animate.opacity, 1);
+    assert.equal(floatingOpen.animate.x, 0);
     assert.equal(floatingOpen.animate.y, 0);
     assert.equal(floatingOpen.animate.scale, 1);
 
@@ -38,13 +39,22 @@ describe('ui/motion 统一出口与浮层/面板动效预设（#179）', () => {
       preset: motionModule.MOTION_PRESETS.panelFloating,
     });
     assert.equal(floatingClosed.animate.opacity, 0);
-    assert.notEqual(floatingClosed.animate.y, 0, 'floating 态退场保留位移');
+    assert.equal(floatingClosed.animate.x, 8, '悬浮检查器与修改单统一走 dockedPanel x: 8');
+    assert.equal(floatingClosed.animate.y, 0, '悬浮检查器不再单独从下浮出 y: 6');
+    assert.equal(floatingClosed.animate.scale, 0.98);
+    assert.deepEqual(motionModule.MOTION_PRESETS.panelFloating, motionModule.MOTION_PRESETS.sheet);
+    assert.deepEqual(motionModule.MOTION_PRESETS.panelRight, motionModule.MOTION_PRESETS.sheet);
+    assert.equal(motionModule.MOTION_PRESETS.dialog.from.y, 12, '居中弹窗统一 y: 12');
+    assert.equal(motionModule.MOTION_PRESETS.dialog.from.scale, 0.97, '居中弹窗统一 scale: 0.97');
+    assert.equal(motionModule.OVERLAY_MOTION_PRESETS.anchored.initial.y, 6);
+    assert.equal(motionModule.OVERLAY_MOTION_PRESETS.anchored.initial.scale, 0.96);
 
     const floatingReduced = motionModule.getPanelMotionProps(false, {
       reduced: true,
       preset: motionModule.MOTION_PRESETS.panelFloating,
     });
-    assert.equal(floatingReduced.animate.y, 0, '减敏模式下关闭 floating 位移');
+    assert.equal(floatingReduced.animate.x, 0, '减敏模式下关闭 floating x 位移');
+    assert.equal(floatingReduced.animate.y, 0, '减敏模式下关闭 floating y 位移');
     assert.equal(floatingReduced.animate.scale, 1, '减敏模式下关闭 floating 缩放');
     assert.equal(floatingReduced.transition.duration, motionModule.MOTION_DURATION.reduced);
   });
@@ -215,8 +225,10 @@ describe('ui/motion 统一出口与浮层/面板动效预设（#179）', () => {
               export const useLayoutEffect = (...a) => g().useLayoutEffect(...a);
               export const useState = (...a) => g().useState(...a);
               export const useEffect = () => {};
+              export const useCallback = (fn) => fn;
+              export const useMemo = (fn) => fn();
               export const createContext = (v) => ({ Provider: ({ children }) => children, Consumer: () => null, _currentValue: v });
-              export default { useRef, useLayoutEffect, useState, useEffect, createContext };
+              export default { useRef, useLayoutEffect, useState, useEffect, useCallback, useMemo, createContext };
             `,
             loader: 'js',
           }));
@@ -239,6 +251,8 @@ describe('ui/motion 统一出口与浮层/面板动效预设（#179）', () => {
             contents: `
               export const animate = () => ({ stop() {} });
               export const useReducedMotion = () => true;
+              export const useReducedMotionConfig = () => true;
+              export const MotionConfig = ({ children }) => children;
               export const AnimatePresence = ({ children }) => children;
               export const LayoutGroup = ({ children }) => children;
               export const motion = { div: 'motion.div', section: 'motion.section' };

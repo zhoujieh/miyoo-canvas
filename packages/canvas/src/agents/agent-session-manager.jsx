@@ -2,6 +2,7 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { Button, IconButton, Text, Tooltip } from '../ui/workspace-controls';
 import { Glyph } from '../ui/icons';
+import { SlidingHighlightList } from '../ui/sliding-highlight';
 import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
 
 const UNGROUPED_LABEL = '项目默认';
@@ -153,7 +154,7 @@ export function AgentGroupBindMenu(/** @type {any} */ {
         <Text type="caption" color="secondary">绑定到场景</Text>
         <IconButton size="sm" variant="ghost" label="关闭" icon={<Glyph name="X" size={12} />} onClick={onClose} />
       </div>
-      <div className="agent-bind-picker-list">
+      <SlidingHighlightList className="agent-bind-picker-list" itemSelector=".agent-bind-picker-option">
         {options.map(option => {
           const active = boundSet.has(option.id);
           return (
@@ -171,7 +172,7 @@ export function AgentGroupBindMenu(/** @type {any} */ {
             </button>
           );
         })}
-      </div>
+      </SlidingHighlightList>
     </div>
   );
 }
@@ -247,7 +248,7 @@ export function AgentLinkSessionsPanel(/** @type {any} */ {
             <Text type="caption" color="tertiary">暂无未关联的 Orca 会话</Text>
           </div>
         ) : (
-          <div className="agent-link-panel-list" role="radiogroup" aria-label="可关联的 Orca 会话">
+          <SlidingHighlightList className="agent-link-panel-list" pillClassName="ui-sliding-hover-pill--popover" itemSelector=".agent-link-candidate" role="radiogroup" aria-label="可关联的 Orca 会话">
             {availableCandidates.map((/** @type {any} */ item) => {
               const selected = effectiveSelectedId === item.agentId;
               const title = item.title || item.provider || item.agentId;
@@ -278,7 +279,7 @@ export function AgentLinkSessionsPanel(/** @type {any} */ {
                 </button>
               );
             })}
-          </div>
+          </SlidingHighlightList>
         )}
       </div>
       <div className="agent-link-panel-actions">

@@ -133,6 +133,11 @@ motion:
 | Tooltip / 选中框 / 对齐线 | 纯透明度淡入淡出，端点不插值 | `--motion-fast` / `--ease-out` |
 
 - **全局 Popover 方向动效**：全站 `<Popover>` 统一经 `ui/controls.jsx` 按 `placement` / `alignment` 自动绑定方向动效令牌（`above` 上浮 / `below` 下落 / `start`/`end` 侧滑，匹配锚点 `transform-origin`），严禁在 `content` 中用 `open &&` 短路卸载内容截断退场动画。
+- **全站动态 Hover 列表规范**：纵列、横排及二维网格选择列表统一复用 `useSlidingHighlight` / `useSlidingHighlightPill` 与 `PopoverListHighlightObserver`（`[popover] :is([role="menu"], [role="listbox"])` 自动接管），全向（X/Y/W/H）弹簧滑动 Hover 胶囊固定用 `--fill-hover`，独立已选态固定用 `--fill-selected`；悬停已选行时胶囊 `opacity: 0` 隐身不叠黑，方向键仅移 Hover 胶囊、回车提交选中；严禁在 `:hover` / `[data-highlighted]` 上错用 `--fill-selected` 或 `--fill-control`（由 `ui-boundary.mjs` 硬控）。
+- **3 套标准浮层打开动画**（统一复用 `@zhoujieh/miyoo-design/motion` `OVERLAY_MOTION_PRESETS`，入场 `180ms ease-out` 首帧 `opacity: 1` 出毛玻璃，退场 `120ms ease-in` 原路淡出，减敏模式退化为短淡入淡出）：
+  - `anchored`（`±6px + scale(0.96 → 1)`，原点贴触发边）：`[popover]`、Agent 选择器、左栏场景弹层、全局设置面板、斜杠命令菜单；
+  - `dockedPanel`（`x: 8px + scale(0.98 → 1)`，原点 `right center`）：画板/样式悬浮检查器 `#canvas-inspector`、修改单浮层 `.change-sheet-popover`；
+  - `modalDialog` / `edgeDrawer`（居中弹窗 `y: 12px + scale(0.97 → 1)`；全高抽屉贴边滑出）：普通 `dialog.ui-dialog`、快捷键指南 `dialog.ui-shortcut-guide`、项目看板抽屉 `dialog.project-board-drawer`。
 
 ## 6. 自动化守卫矩阵
 

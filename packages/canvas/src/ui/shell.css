@@ -18,9 +18,12 @@ html:is([data-input-modality="keyboard"], [data-a11y="true"]) :is(button, a, sum
   overflow: auto;
   outline: none;
 }
-.ui-preset-option:is(:hover, :focus-visible) {
+.ui-preset-option:not([aria-selected="true"]):is(:hover, :focus-visible) {
   background: var(--fill-hover);
   outline: none;
+}
+.ui-preset-listbox[data-has-pill="true"] .ui-preset-option:not([aria-selected="true"]):is(:hover, :focus-visible) {
+  background: transparent;
 }
 html[data-input-modality="keyboard"] :is(.ui-button, .ui-icon-button):focus-visible {
   outline: 2px solid var(--focus-ring);

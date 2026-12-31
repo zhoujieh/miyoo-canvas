@@ -104,6 +104,9 @@ async function loadMockedSceneModule(entry) {
             export const collectVisibleNavSceneIds = () => [];
             export const handleSceneNavKeyDown = () => false;
             export const shouldJumpHighlightPill = () => true;
+            export const useSlidingHighlightPill = () => ({ x: 0, y: 0, width: 0, height: 0, opacity: 0 });
+            export const SlidingHighlightPill = props => ({ type: 'SlidingHighlightPill', props });
+            export const useListSlidingHighlight = () => ({ containerRef: { current: null }, containerProps: {}, pillProps: {}, highlightElement: () => {}, hide: () => {} });
             export const SceneWorkingArcSvg = props => ({ type: 'SceneWorkingArcSvg', props });
             export const preloadLucideIcons = () => Promise.resolve({ loaded: false, icons: null, names: [] });
             export const useLucideIcons = () => ({ loaded: false, icons: null, names: [] });

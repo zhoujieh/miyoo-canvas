@@ -377,9 +377,12 @@ html[data-input-modality="keyboard"] [role="menu"][aria-label="画板操作"] [r
 }
 .canvas-token-group { display: block; padding: var(--spacing-2) var(--spacing-2) var(--spacing-1); }
 .canvas-token-option-text { flex: 1; min-inline-size: 0; }
-.canvas-token-option[aria-selected="true"] { background: var(--fill-control); }
-.canvas-token-option[data-active], .canvas-token-option:hover {
-  background: var(--fill-control);
+.canvas-token-option[aria-selected="true"] { background: var(--fill-selected); }
+.canvas-token-option:not([aria-selected="true"]):is([data-active], :hover) {
+  background: var(--fill-hover);
+}
+.canvas-token-options[data-has-pill="true"] .canvas-token-option:not([aria-selected="true"]):is([data-active], :hover) {
+  background: transparent;
 }
 .scene-edge-trigger {
   position: absolute; inset: 0 auto 0 0; inline-size: var(--size-element-lg);

@@ -2,6 +2,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { disposeQuietly } from '@miyoo/schema/errors';
 import { Glyph as RawGlyph, preloadLucideIcons, useLucideIcons } from '../ui/icons';
+import { SlidingHighlightPill, useListSlidingHighlight } from '../ui/sliding-highlight';
 import { Button as RawButton, HStack, Popover as RawPopover, SearchInput as RawSearchInput, Text as RawText, VStack } from '../ui/workspace-controls';
 import { buildFullSceneIconCatalog, filterSceneIcons } from './scene-nav-icons.mjs';
 
@@ -14,6 +15,33 @@ const Text = /** @type {import('react').ComponentType<any>} */ (RawText);
 const INITIAL_ICON_BATCH = 96;
 const ICON_BATCH_STEP = 72;
 const SCROLL_PREFETCH_THRESHOLD = 280;
+
+/** @param {{ gridRef: any, visibleItems: any[], currentIcon: string, open: boolean, disabled: boolean, onScroll: any, onPick: (name: string) => void }} props */
+function SceneIconGrid({ gridRef, visibleItems, currentIcon, open, disabled, onScroll, onPick }) {
+  const iconHighlight = useListSlidingHighlight({ itemSelector: '.scene-icon-picker-item', enabled: open && !disabled });
+  return (
+    <div
+      ref={(/** @type {HTMLDivElement | null} */ node) => { gridRef.current = node; iconHighlight.containerRef.current = node; }}
+      {...iconHighlight.containerProps} data-sliding-pill-owner="self"
+      className="scene-icon-picker-grid ui-popover-pill-host" role="listbox" aria-label="图标库" onScroll={onScroll}
+    >
+      <SlidingHighlightPill pillProps={iconHighlight.pillProps} className="ui-sliding-hover-pill--compact" />
+      {visibleItems.map(entry => {
+        const selected = entry.name === currentIcon;
+        const label = entry.label === entry.name ? entry.name : `${entry.label}（${entry.name}）`;
+        return (
+          <button key={entry.name} type="button" role="option" aria-selected={selected}
+            data-selected={selected || undefined} data-icon-name={entry.name}
+            className="scene-icon-picker-item" title={label}
+            aria-label={entry.label === entry.name ? entry.name : `${entry.label} ${entry.name}`}
+            onClick={() => onPick(entry.name)}>
+            <Glyph name={entry.name} size={16} />
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 /** @param {any} event */
 function stopRowEvent(event) {
@@ -125,34 +153,8 @@ export function SceneIconPicker({
             data-testid="scene-icon-search"
           />
           {visibleItems.length > 0 ? (
-            <div
-              ref={gridRef}
-              className="scene-icon-picker-grid"
-              role="listbox"
-              aria-label="图标库"
-              onScroll={handleGridScroll}
-            >
-              {visibleItems.map(entry => {
-                const selected = entry.name === currentIcon;
-                const label = entry.label === entry.name ? entry.name : `${entry.label}（${entry.name}）`;
-                return (
-                  <button
-                    key={entry.name}
-                    type="button"
-                    role="option"
-                    aria-selected={selected}
-                    data-selected={selected || undefined}
-                    data-icon-name={entry.name}
-                    className="scene-icon-picker-item"
-                    title={label}
-                    aria-label={entry.label === entry.name ? entry.name : `${entry.label} ${entry.name}`}
-                    onClick={() => pick(entry.name)}
-                  >
-                    <Glyph name={entry.name} size={16} />
-                  </button>
-                );
-              })}
-            </div>
+            <SceneIconGrid gridRef={gridRef} visibleItems={visibleItems} currentIcon={currentIcon}
+              open={open} disabled={disabled} onScroll={handleGridScroll} onPick={pick} />
           ) : (
             <Text type="caption" color="tertiary" className="scene-icon-picker-empty">未找到匹配图标</Text>
           )}

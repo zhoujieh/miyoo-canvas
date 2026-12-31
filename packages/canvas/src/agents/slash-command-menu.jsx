@@ -13,18 +13,18 @@ import React, {
 import { Glyph } from '../ui/icons';
 import { OverlayPortal } from '../ui';
 import { canvasTheme } from '../ui/controls';
-import { animateMotionValue, motion, MOTION_DURATION, MOTION_EASE, MOTION_PRESETS, useMotionValue, useReducedMotion } from '../ui/motion';
+import { getOverlayTransition, motion, OVERLAY_MOTION_PRESETS, useReducedMotion } from '../ui/motion';
+import { useSlidingHighlightPill } from '../ui/use-sliding-highlight.mjs';
 import {
   clampActiveIndex,
   handleSlashKeyDown,
   SLASH_ITEM_KINDS,
 } from './slash-command-model.mjs';
 import { useSlashCommandTrigger } from './use-slash-command-trigger.mjs';
-import { scrollListActiveItemIntoView, shouldJumpHighlightPill } from './agent-launch-model.mjs';
+import { scrollListActiveItemIntoView } from './agent-launch-model.mjs';
 import '../ui/slash-command-menu.css';
 
 const EMPTY = /** @type {readonly any[]} */ (Object.freeze([]));
-const SLASH_HIGHLIGHT_SPRING = Object.freeze({ type: 'spring', stiffness: 580, damping: 42, mass: 0.45 });
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 export { handleSlashKeyDown, useSlashCommandTrigger };
@@ -205,10 +205,6 @@ export const SlashCommandMenu = forwardRef(function SlashCommandMenu(/** @type {
   }
 
   const usePortal = Boolean(portal && anchorRef && typeof document !== 'undefined' && document.body);
-  const highlightY = useMotionValue(0);
-  const highlightH = useMotionValue(0);
-  const highlightOpacity = useMotionValue(0);
-  const highlightTrackRef = useRef({ index: null, top: null, scrollTop: 0 });
   const readAnchorPosition = useCallback(() => {
     if (!usePortal) return null;
     const el = anchorRef?.current;
@@ -316,39 +312,17 @@ export const SlashCommandMenu = forwardRef(function SlashCommandMenu(/** @type {
     liveRef.current.onSelect?.(item);
   }, []);
 
-  useIsomorphicLayoutEffect(() => {
-    const listEl = listRef.current;
-    const { prevScrollTop, nextScrollTop } = scrollListActiveItemIntoView(listEl, safeActiveIndex, { selector: '[data-active="true"]', pad: 4 });
-    const activeEl = listEl?.querySelector?.('[data-active="true"]');
-    if (!listEl || !activeEl || activeEl.offsetParent !== listEl || !(activeEl.offsetHeight > 0)) {
-      highlightOpacity.jump(0);
-      highlightTrackRef.current = { index: null, top: null, scrollTop: nextScrollTop };
-      return undefined;
-    }
-    listEl.dataset.hasPill = 'true';
-    const onSelectedRow = activeEl.getAttribute?.('data-selected') === 'true' || activeEl.dataset?.selected === 'true';
-    const nextTop = activeEl.offsetTop;
-    const nextHeight = activeEl.offsetHeight;
-    const prev = highlightTrackRef.current;
-    const shouldJump = shouldJumpHighlightPill({
-      prevIndex: prev.index,
-      nextIndex: safeActiveIndex,
-      prevTop: prev.top,
-      nextTop,
-      prevScrollTop,
-      nextScrollTop,
-      reduced,
-    });
-    highlightTrackRef.current = { index: /** @type {any} */ (safeActiveIndex), top: nextTop, scrollTop: nextScrollTop };
-    highlightH.jump(nextHeight);
-    highlightOpacity.jump(onSelectedRow ? 0 : 1);
-    if (shouldJump) {
-      highlightY.jump(nextTop);
-      return undefined;
-    }
-    const anim = animateMotionValue(highlightY, nextTop, SLASH_HIGHLIGHT_SPRING);
-    return () => anim?.stop?.();
-  }, [safeActiveIndex, items, reduced, highlightY, highlightH, highlightOpacity]);
+  const slashPill = useSlidingHighlightPill({
+    listRef,
+    activeIndex: safeActiveIndex,
+    itemCount: items.length,
+    selector: '[data-active="true"]',
+    pad: 4,
+    reduced,
+    resetKey: effectiveResetKey,
+    visible: items.length > 0,
+    autoScroll: true,
+  });
 
   const groups = useMemo(() => {
     const sections = /** @type {any[]} */ ([]);
@@ -370,16 +344,19 @@ export const SlashCommandMenu = forwardRef(function SlashCommandMenu(/** @type {
     return sections;
   }, [items]);
 
-  const preset = normalizedPlacement === 'top' ? MOTION_PRESETS.menuAbove : MOTION_PRESETS.menuBelow;
-  // 毛玻璃首帧 opacity: 1 直出，避免 Chromium 在 opacity 过渡期间挂起 backdrop-filter
-  const initialState = reduced ? { opacity: 1, ...preset.to } : { opacity: 1, ...preset.from };
-  const animateState = { opacity: 1, ...preset.to };
-  const exitState = reduced
-    ? { opacity: 0, ...preset.to, transition: { duration: MOTION_DURATION.reduced } }
-    : { opacity: 0, ...preset.from, transition: { duration: 0.08, ease: MOTION_EASE.in } };
-  const transition = reduced
-    ? { duration: MOTION_DURATION.reduced, ease: MOTION_EASE.out }
-    : { duration: MOTION_DURATION.fast, ease: MOTION_EASE.out };
+  const anchoredPreset = OVERLAY_MOTION_PRESETS.anchored;
+  const anchoredOffsetY = normalizedPlacement === 'top' ? anchoredPreset.initial.y : -anchoredPreset.initial.y;
+  const anchoredFrom = { x: anchoredPreset.initial.x, y: anchoredOffsetY, scale: anchoredPreset.initial.scale };
+  const anchoredTo = { x: anchoredPreset.animate.x, y: anchoredPreset.animate.y, scale: anchoredPreset.animate.scale };
+  // 毛玻璃首帧 opacity: 1 直出，入场 180ms ease-out，退场 120ms ease-in
+  const initialState = reduced ? { opacity: 1, ...anchoredTo } : { opacity: 1, ...anchoredFrom };
+  const animateState = { opacity: 1, ...anchoredTo };
+  const exitState = {
+    opacity: 0,
+    ...(reduced ? anchoredTo : anchoredFrom),
+    transition: getOverlayTransition(false, { reduced }),
+  };
+  const transition = getOverlayTransition(true, { reduced });
 
   useEffect(() => {
     if (!onClose) return undefined;
@@ -423,7 +400,7 @@ export const SlashCommandMenu = forwardRef(function SlashCommandMenu(/** @type {
             className="slash-command-active-pill"
             data-testid="slash-command-active-pill"
             aria-hidden="true"
-            style={{ y: highlightY, height: highlightH, opacity: highlightOpacity }}
+            style={{ y: slashPill.y, height: slashPill.height, opacity: slashPill.opacity }}
           />
         )}
         {items.length > 0 ? groups.map(section => (

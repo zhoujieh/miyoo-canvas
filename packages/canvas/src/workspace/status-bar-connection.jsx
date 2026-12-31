@@ -8,6 +8,7 @@ import {
   VStack,
 } from '../ui/workspace-controls';
 import { ListRow as RawListRow } from '../ui/workspace-ui';
+import { SlidingHighlightList } from '../ui/sliding-highlight';
 import { Glyph as RawGlyph, getBrandAvatarDataUrl } from '../ui/icons';
 import { resolveBotAvatarUrl } from '../agents/agent-launch-model.mjs';
 import { resolveAgentBrand } from '../agents/agent-target.mjs';
@@ -66,7 +67,7 @@ function ServiceConnectionMenu({ open, setOpen, connected, onReload }) {
             <span className="workspace-status-popover-note">未连接本地服务，确认进程运行后刷新</span>
           )}
           <Divider />
-          <VStack gap={0} className="workspace-status-menu-list">
+          <SlidingHighlightList className="workspace-status-menu-list" itemSelector=".ui-list-row">
             <ListRow
               compact
               className="workspace-status-menu-row"
@@ -75,7 +76,7 @@ function ServiceConnectionMenu({ open, setOpen, connected, onReload }) {
               text="刷新页面连接"
               onClick={onReload}
             />
-          </VStack>
+          </SlidingHighlightList>
         </VStack>
       )}
     >

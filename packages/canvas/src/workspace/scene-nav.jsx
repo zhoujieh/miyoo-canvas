@@ -1,12 +1,12 @@
 // @ts-check
-import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { DndContext, DragOverlay, MeasuringStrategy, MouseSensor, TouchSensor, pointerWithin, rectIntersection, useDroppable, useSensor, useSensors } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { Glyph as RawGlyph } from '../ui/icons';
 import { OverlayPortal as RawOverlayPortal } from '../ui/workspace-ui';
 import { ContextMenu as RawContextMenu, SideNavSection as RawSideNavSection, Tooltip as RawTooltip, canvasTheme } from '../ui/workspace-controls';
-import { LayoutGroup, animateMotionValue, motion, reducedMotion, useMotionValue } from '../ui/motion';
-import { collectVisibleNavSceneIds, handleSceneNavKeyDown, shouldJumpHighlightPill } from '../ui/use-sliding-highlight.mjs';
+import { LayoutGroup, motion, reducedMotion } from '../ui/motion';
+import { collectVisibleNavSceneIds, handleSceneNavKeyDown, useSlidingHighlightPill } from '../ui/use-sliding-highlight.mjs';
 import { usePanelState } from '../ui/use-panel-state';
 import { SceneWorkingRing as RawSceneWorkingRing, useDebouncedActivityMap } from '../agents/scene-working-ring';
 import {
@@ -481,37 +481,26 @@ export function Scenes({
   const visibleSceneIds = useMemo(() => collectVisibleNavSceneIds(renderedGroups, collapsed), [renderedGroups, collapsed]);
   const [hoverSceneId, setHoverSceneId] = useState(/** @type {string | null} */ (null));
   const [navFocused, setNavFocused] = useState(false);
-  const pillX = useMotionValue(0), pillY = useMotionValue(0), pillW = useMotionValue(0), pillH = useMotionValue(0), pillOpacity = useMotionValue(0);
-  /** @type {import('react').MutableRefObject<{ index: number | null, top: number | null, scrollTop: number }>} */
-  const pillTrackRef = useRef({ index: null, top: null, scrollTop: 0 });
   const navPillSuppressed = Boolean(activeDrag || editingId || editingCategoryId);
   const currentId = (suppressActive ? null : current)?.id ?? null;
   const activeNavSceneId = hoverSceneId && visibleSceneIds.includes(hoverSceneId) ? hoverSceneId : (navFocused && currentId ? currentId : null);
   const activeNavIdx = activeNavSceneId ? visibleSceneIds.indexOf(activeNavSceneId) : -1;
-  useLayoutEffect(() => {
-    const nav = navRef.current;
-    const menuOpen = Boolean(nav?.querySelector?.('[aria-expanded="true"][aria-haspopup="menu"], [data-context-menu-open="true"]'));
-    if (!nav || navPillSuppressed || menuOpen || activeNavIdx < 0 || !activeNavSceneId) {
-      pillOpacity.jump(0); pillTrackRef.current = { index: null, top: null, scrollTop: nav?.scrollTop ?? 0 };
-      if (nav) delete nav.dataset.hasPill;
-      return undefined;
-    }
-    const row = [...nav.querySelectorAll('.bm-item-row')].find(el => el.getAttribute('data-scene-order-id') === activeNavSceneId);
-    if (!row) { pillOpacity.jump(0); return undefined; }
-    const navRect = nav.getBoundingClientRect(), rowRect = row.getBoundingClientRect();
-    if (!(rowRect.width > 0 && rowRect.height > 0)) { pillOpacity.jump(0); return undefined; }
-    const prevScrollTop = pillTrackRef.current.scrollTop, nextScrollTop = nav.scrollTop ?? 0;
-    const nextX = rowRect.left - navRect.left + (nav.scrollLeft ?? 0), nextTop = rowRect.top - navRect.top + nextScrollTop;
-    const prev = pillTrackRef.current;
-    const jump = shouldJumpHighlightPill(/** @type {any} */ ({ prevIndex: prev.index, nextIndex: activeNavIdx, prevTop: prev.top, nextTop, prevScrollTop, nextScrollTop, reduced: isReduced }));
-    pillTrackRef.current = { index: activeNavIdx, top: nextTop, scrollTop: nextScrollTop };
-    nav.dataset.hasPill = 'true';
-    const onSelectedRow = Boolean(currentId && activeNavSceneId === currentId);
-    pillX.jump(nextX); pillW.jump(rowRect.width); pillH.jump(rowRect.height); pillOpacity.jump(onSelectedRow ? 0 : 1);
-    if (jump) { pillY.jump(nextTop); return undefined; }
-    const anim = animateMotionValue(pillY, nextTop, { type: 'spring', stiffness: 580, damping: 42, mass: 0.45 });
-    return () => anim?.stop?.();
-  }, [activeNavSceneId, activeNavIdx, currentId, navPillSuppressed, isReduced, renderedGroups, collapsed, pillX, pillY, pillW, pillH, pillOpacity]);
+  const resolveActiveNavRow = useCallback((/** @type {any} */ nav) => {
+    if (!nav || !activeNavSceneId) return null;
+    if (nav.querySelector?.('[aria-expanded="true"][aria-haspopup="menu"], [data-context-menu-open="true"]')) return null;
+    return [...nav.querySelectorAll('.bm-item-row')].find(el => el.getAttribute('data-scene-order-id') === activeNavSceneId) ?? null;
+  }, [activeNavSceneId]);
+  const navPillStyle = useSlidingHighlightPill({
+    listRef: navRef,
+    activeIndex: activeNavIdx,
+    itemCount: visibleSceneIds.length,
+    resolveElement: resolveActiveNavRow,
+    onSelectedRow: Boolean(currentId && activeNavSceneId === currentId),
+    reduced: isReduced,
+    resetKey: `${scope ?? ''}:${collapsed.join(',')}`,
+    visible: !navPillSuppressed && activeNavIdx >= 0 && Boolean(activeNavSceneId),
+    autoScroll: false,
+  });
   /** @param {any} event */
   const handleNavKeyDown = event => {
     handleSceneNavKeyDown(event, /** @type {any} */ ({
@@ -673,7 +662,7 @@ export function Scenes({
         if (id !== hoverSceneId) setHoverSceneId(id);
       }}
       onPointerLeave={() => setHoverSceneId(null)}>
-      <motion.div className="bm-hover-pill" data-testid="bm-hover-pill" aria-hidden="true" style={{ x: pillX, y: pillY, width: pillW, height: pillH, opacity: pillOpacity }} />
+      <motion.div className="bm-hover-pill" data-testid="bm-hover-pill" aria-hidden="true" style={navPillStyle} />
       <DndContext sensors={sensors} collisionDetection={sceneNavCollisionDetection}
         measuring={{ droppable: { strategy: MeasuringStrategy.Always } }}
         onDragStart={onDragStart} onDragOver={onDragOver} onDragCancel={onDragCancel} onDragEnd={onDragEnd}>
