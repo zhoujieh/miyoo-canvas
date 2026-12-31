@@ -34,22 +34,28 @@ test('[G1 反向拦截] 在统一写盘模块白名单外直接 writeFile/rename
   await mkdir(path.join(root, 'packages/mcp/src'), { recursive: true });
 
   await writeFile(path.join(root, 'packages/server/src/bad-writer.mjs'), `
-    import { writeFile, rename } from 'node:fs/promises';
+    import { writeFile, rename, copyFile } from 'node:fs/promises';
     import path from 'node:path';
     export async function bad(descDir) {
       const canvasPath = path.join(descDir, 'canvas.json');
       await writeFile(canvasPath, '{}');
       await rename('/tmp/a', path.join(descDir, 'layout.json'));
+      await copyFile('/tmp/src', canvasPath);
+      await atomicWriteJson(path.join(descDir, 'layout.json'), {});
     }
   `);
   await writeFile(path.join(root, 'packages/mcp/src/bad-mcp.mjs'), `
-    export async function badMcp(descDir) {
+    export async function badMcp(descDir, project) {
       await atomicWriteFile(\`\${descDir}/canvas.json\`, '{}');
+      const file = await projectFiles(project);
+      await writeFile(await file('canvas'), '{}');
+      const layoutDocPath = await file('layout');
+      await atomicWriteJson(layoutDocPath, {});
     }
   `);
 
   const errors = checkSingleWriteEntry(root);
-  assert.equal(errors.length, 3, errors.join('\n'));
+  assert.equal(errors.length, 7, errors.join('\n'));
   assert.ok(errors.every(e => e.startsWith('[G1]')));
 });
 
@@ -97,4 +103,29 @@ test('[G3 反向拦截] 白名单外裸 fetch 与缺少同源守卫的 proxyUpgr
   const errors = checkSafeOutboundAndWsOrigin(root);
   assert.ok(errors.some(e => e.includes('[G3]') && e.includes('rogue-fetch.mjs')), errors.join('\n'));
   assert.equal(errors.filter(e => e.includes('public-ws-upgrade.mjs')).length, 2, errors.join('\n'));
+});
+
+test('[G3 反向拦截] 兄弟 if(!isPublicReview) 块内的守卫不得算作公网分支守卫，删掉 acquirePublicProxyUpgrade 必须红灯', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'miyoo-inv-g3-sibling-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(path.join(root, 'packages/server/src'), { recursive: true });
+
+  await writeFile(path.join(root, 'packages/server/src/public-ws-upgrade.mjs'), `
+    export async function handleWsUpgradeRequest({ request, socket, head, resolved, routing, proxyUpgrade, network }) {
+      try {
+        if (!network.isPublicReview) {
+          if (!verifyLocalProxyUpgradeOrigin({ request, socket, expectedOrigin: resolved.service.proxyOrigin })) return;
+          return proxyUpgrade(request, socket, head, resolved.service, routing?.policy, null);
+        }
+        // 故意删掉公网分支的 acquirePublicProxyUpgrade：前面兄弟 if 里的守卫绝不可冒充公网守卫
+        proxyUpgrade(request, socket, head, resolved.service, routing?.policy, null);
+      } catch {
+        socket.destroy();
+      }
+    }
+  `);
+
+  const errors = checkSafeOutboundAndWsOrigin(root);
+  assert.equal(errors.length, 1, errors.join('\n'));
+  assert.ok(errors[0].includes('[G3]') && errors[0].includes('public-ws-upgrade.mjs'));
 });

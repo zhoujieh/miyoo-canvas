@@ -170,10 +170,10 @@ function extractRawAuthorityHost(raw) {
 /**
  * Strictly parse and validate an external http(s) URL (without performing DNS).
  * @param {unknown} raw
- * @param {{ allowedPorts?: Set<number> }} [options]
+ * @param {{ allowedPorts?: Set<number>, maxUrlLength?: number }} [options]
  */
-export function parseExternalUrl(raw, { allowedPorts = DEFAULT_ALLOWED_PORTS } = {}) {
-  if (typeof raw !== 'string' || !raw || raw.length > MAX_URL_LENGTH || UNSAFE_URL_CHARS.test(raw)) {
+export function parseExternalUrl(raw, { allowedPorts = DEFAULT_ALLOWED_PORTS, maxUrlLength = MAX_URL_LENGTH } = {}) {
+  if (typeof raw !== 'string' || !raw || raw.length > maxUrlLength || UNSAFE_URL_CHARS.test(raw)) {
     return null;
   }
   const rawHost = extractRawAuthorityHost(raw);
@@ -603,7 +603,7 @@ export function createExternalFetchProxy({
   maxRedirects = DEFAULT_MAX_REDIRECTS,
   maxConcurrent,
   maxQueue = DEFAULT_MAX_QUEUE,
-  allowedPorts = DEFAULT_ALLOWED_PORTS,
+  allowedPorts = DEFAULT_ALLOWED_PORTS, maxUrlLength = MAX_URL_LENGTH,
   lookup = defaultLookupAll,
   createConnection,
   cache = null,
@@ -616,7 +616,7 @@ export function createExternalFetchProxy({
    * @param {any} profile
    */
   async function fetchResource(rawUrl, signal, profile) {
-    let current = parseExternalUrl(rawUrl, { allowedPorts });
+    let current = parseExternalUrl(rawUrl, { allowedPorts, maxUrlLength });
     if (!current) throw new SnapshotFetchError(403, `${noun}地址不受支持或被拒绝`);
     for (let hop = 0; hop <= maxRedirects; hop++) {
       const pinnedList = await resolvePinnedAddresses(current, lookup, noun);
@@ -650,7 +650,7 @@ export function createExternalFetchProxy({
       if (current.url.protocol === 'https:' && resolvedNext.protocol === 'http:') {
         throw new SnapshotFetchError(403, '禁止从 HTTPS 降级重定向到 HTTP');
       }
-      const next = parseExternalUrl(resolvedNext.href, { allowedPorts });
+      const next = parseExternalUrl(resolvedNext.href, { allowedPorts, maxUrlLength });
       if (!next) throw new SnapshotFetchError(403, `${noun}重定向目标被拒绝`);
       current = next;
     }

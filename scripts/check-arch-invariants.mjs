@@ -30,16 +30,21 @@ export const BARE_FETCH_WHITELIST = Object.freeze({
 });
 
 const CANVAS_SCHEMA_DOC_RE = /(?:^|[/\\])(?:canvas|layout)\.json$/;
+const CANVAS_DOC_HANDLE_ARGS = new Set(['canvas', 'layout']);
 const DIRECT_WRITE_FN_NAMES = new Set([
   'writeFile',
   'writeFileSync',
   'rename',
   'renameSync',
+  'copyFile',
+  'copyFileSync',
   'atomicWriteFile',
+  'atomicWriteJson',
   'atomicWrite',
   'writeAtomic',
   'writeAtomicFile',
 ]);
+const SECOND_ARG_TARGET_FNS = new Set(['rename', 'renameSync', 'copyFile', 'copyFileSync']);
 
 const WS_ORIGIN_GUARD_NAMES = new Set([
   'verifyLocalProxyUpgradeOrigin',
@@ -78,12 +83,26 @@ function getCalleeName(expr) {
 }
 
 /**
- * 判断表达式字面量/拼接是否直接指向 canvas.json 或 layout.json。
+ * 判断表达式是否来自 `projectFiles(...)` 工厂调用（MCP 文档路径解析句柄）。
  * @param {ts.Node | undefined} node
- * @param {Set<string>} trackedVars
  * @returns {boolean}
  */
-function exprTargetsCanvasOrLayout(node, trackedVars) {
+function isProjectFilesFactoryExpr(node) {
+  if (!node) return false;
+  if (ts.isAwaitExpression(node) || ts.isParenthesizedExpression(node) || ts.isAsExpression(node)) {
+    return isProjectFilesFactoryExpr(node.expression);
+  }
+  return ts.isCallExpression(node) && getCalleeName(node.expression) === 'projectFiles';
+}
+
+/**
+ * 判断表达式字面量/拼接或 MCP `file('canvas'|'layout')` 句柄是否指向 canvas.json 或 layout.json。
+ * @param {ts.Node | undefined} node
+ * @param {Set<string>} trackedVars
+ * @param {Set<string>} projectFilesHandles
+ * @returns {boolean}
+ */
+function exprTargetsCanvasOrLayout(node, trackedVars, projectFilesHandles) {
   if (!node) return false;
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
     return CANVAS_SCHEMA_DOC_RE.test(node.text);
@@ -92,21 +111,32 @@ function exprTargetsCanvasOrLayout(node, trackedVars) {
     if (CANVAS_SCHEMA_DOC_RE.test(node.head.text)) return true;
     for (const span of node.templateSpans) {
       if (CANVAS_SCHEMA_DOC_RE.test(span.literal.text)) return true;
-      if (exprTargetsCanvasOrLayout(span.expression, trackedVars)) return true;
+      if (exprTargetsCanvasOrLayout(span.expression, trackedVars, projectFilesHandles)) return true;
     }
     return false;
   }
   if (ts.isIdentifier(node)) {
     return trackedVars.has(node.text);
   }
+  if (ts.isAwaitExpression(node) || ts.isParenthesizedExpression(node) || ts.isAsExpression(node)) {
+    return exprTargetsCanvasOrLayout(node.expression, trackedVars, projectFilesHandles);
+  }
   if (ts.isCallExpression(node)) {
-    return node.arguments.some(arg => exprTargetsCanvasOrLayout(arg, trackedVars));
+    const calleeName = getCalleeName(node.expression);
+    const firstArg = node.arguments[0];
+    if (
+      (projectFilesHandles.has(calleeName) || calleeName === 'file')
+      && firstArg
+      && (ts.isStringLiteral(firstArg) || ts.isNoSubstitutionTemplateLiteral(firstArg))
+      && CANVAS_DOC_HANDLE_ARGS.has(firstArg.text)
+    ) {
+      return true;
+    }
+    return node.arguments.some(arg => exprTargetsCanvasOrLayout(arg, trackedVars, projectFilesHandles));
   }
   if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
-    return exprTargetsCanvasOrLayout(node.left, trackedVars) || exprTargetsCanvasOrLayout(node.right, trackedVars);
-  }
-  if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node)) {
-    return exprTargetsCanvasOrLayout(node.expression, trackedVars);
+    return exprTargetsCanvasOrLayout(node.left, trackedVars, projectFilesHandles)
+      || exprTargetsCanvasOrLayout(node.right, trackedVars, projectFilesHandles);
   }
   return false;
 }
@@ -118,8 +148,8 @@ function exprTargetsCanvasOrLayout(node, trackedVars) {
  * @param {string[]} errors
  */
 function scanFileForDirectCanvasWrites(sf, rel, errors) {
-  /** @param {ts.Node} node @param {Set<string>} scopedVars */
-  const visit = (node, scopedVars) => {
+  /** @param {ts.Node} node @param {Set<string>} scopedVars @param {Set<string>} scopedHandles */
+  const visit = (node, scopedVars, scopedHandles) => {
     const isScopeBoundary = ts.isBlock(node)
       || ts.isFunctionDeclaration(node)
       || ts.isFunctionExpression(node)
@@ -127,9 +157,15 @@ function scanFileForDirectCanvasWrites(sf, rel, errors) {
       || ts.isMethodDeclaration(node)
       || ts.isSourceFile(node);
     const activeVars = isScopeBoundary ? new Set(scopedVars) : scopedVars;
+    const activeHandles = isScopeBoundary ? new Set(scopedHandles) : scopedHandles;
 
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
-      if (exprTargetsCanvasOrLayout(node.initializer, activeVars)) {
+      if (isProjectFilesFactoryExpr(node.initializer)) {
+        activeHandles.add(node.name.text);
+      } else {
+        activeHandles.delete(node.name.text);
+      }
+      if (exprTargetsCanvasOrLayout(node.initializer, activeVars, activeHandles)) {
         activeVars.add(node.name.text);
       } else {
         // 同名内层变量遮蔽外层绑定时，移除外层追踪防止误报
@@ -140,10 +176,10 @@ function scanFileForDirectCanvasWrites(sf, rel, errors) {
     if (ts.isCallExpression(node)) {
       const fnName = getCalleeName(node.expression);
       if (DIRECT_WRITE_FN_NAMES.has(fnName)) {
-        const targetArg = (fnName === 'rename' || fnName === 'renameSync')
+        const targetArg = SECOND_ARG_TARGET_FNS.has(fnName)
           ? node.arguments[1]
           : node.arguments[0];
-        if (exprTargetsCanvasOrLayout(targetArg, activeVars)) {
+        if (exprTargetsCanvasOrLayout(targetArg, activeVars, activeHandles)) {
           errors.push(
             `[G1] ${rel}:${lineOf(sf, node)} 禁止在统一写盘模块外直接调用 ${fnName}() 写入 canvas.json/layout.json，必须走 acquireProjectDocsLock + @miyoo/schema write/patch`,
           );
@@ -151,9 +187,9 @@ function scanFileForDirectCanvasWrites(sf, rel, errors) {
       }
     }
 
-    ts.forEachChild(node, child => visit(child, activeVars));
+    ts.forEachChild(node, child => visit(child, activeVars, activeHandles));
   };
-  visit(sf, new Set());
+  visit(sf, new Set(), new Set());
 }
 
 /**
@@ -349,27 +385,103 @@ export function checkPublishableStaticParity(rootDir = DEFAULT_REPO_ROOT) {
 }
 
 /**
- * 判断语句（或其嵌套条件）是否调用了同源 WS 校验函数（`verifyLocalProxyUpgradeOrigin` / `acquirePublicProxyUpgrade`）。
- * @param {ts.Node} node
+ * 判断纯表达式中是否直接调用同源 WS 守卫（不进入嵌套语句块或闭包体）。
+ * @param {ts.Expression | undefined} expr
  * @returns {boolean}
  */
-function containsWsOriginGuardCall(node) {
-  let found = false;
-  /** @param {ts.Node} child */
-  const visit = child => {
-    if (found) return;
-    if (ts.isCallExpression(child) && WS_ORIGIN_GUARD_NAMES.has(getCalleeName(child.expression))) {
-      found = true;
-      return;
-    }
-    ts.forEachChild(child, visit);
-  };
-  visit(node);
-  return found;
+function exprCallsWsOriginGuard(expr) {
+  if (!expr) return false;
+  if (ts.isCallExpression(expr) && WS_ORIGIN_GUARD_NAMES.has(getCalleeName(expr.expression))) return true;
+  if (ts.isPrefixUnaryExpression(expr)) return exprCallsWsOriginGuard(expr.operand);
+  if (ts.isParenthesizedExpression(expr) || ts.isAwaitExpression(expr) || ts.isAsExpression(expr)) {
+    return exprCallsWsOriginGuard(expr.expression);
+  }
+  return false;
 }
 
 /**
- * 向上查找 `proxyUpgrade(...)` 所在语句链，确认之前已调用同源握手校验守卫。
+ * 判断语句块/语句是否必然通过 `return` 或 `throw` 终止当前控制流。
+ * @param {ts.Statement | undefined} stmt
+ * @returns {boolean}
+ */
+function statementAlwaysExits(stmt) {
+  if (!stmt) return false;
+  if (ts.isReturnStatement(stmt) || ts.isThrowStatement(stmt)) return true;
+  if (ts.isBlock(stmt)) {
+    return stmt.statements.some(s => ts.isReturnStatement(s) || ts.isThrowStatement(s));
+  }
+  return false;
+}
+
+/**
+ * 从 `const x = guard(...)` 或 `x = guard(...)` 提取被赋值的守卫结果变量名。
+ * @param {ts.Statement} stmt
+ * @returns {string | null}
+ */
+function extractAssignedGuardVar(stmt) {
+  if (ts.isVariableStatement(stmt)) {
+    for (const decl of stmt.declarationList.declarations) {
+      if (ts.isIdentifier(decl.name) && exprCallsWsOriginGuard(decl.initializer)) return decl.name.text;
+    }
+  }
+  if (
+    ts.isExpressionStatement(stmt)
+    && ts.isBinaryExpression(stmt.expression)
+    && stmt.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken
+    && ts.isIdentifier(stmt.expression.left)
+    && exprCallsWsOriginGuard(stmt.expression.right)
+  ) {
+    return stmt.expression.left.text;
+  }
+  return null;
+}
+
+/**
+ * 判断 `if (!guardVar) return/throw;` 是否对已赋值的守卫变量执行失败即终止检查。
+ * @param {ts.Statement} stmt
+ * @param {string} varName
+ * @returns {boolean}
+ */
+function isFalsyExitGuardForVar(stmt, varName) {
+  if (!ts.isIfStatement(stmt) || !statementAlwaysExits(stmt.thenStatement)) return false;
+  let cond = stmt.expression;
+  while (ts.isParenthesizedExpression(cond)) cond = cond.expression;
+  return ts.isPrefixUnaryExpression(cond)
+    && cond.operator === ts.SyntaxKind.ExclamationToken
+    && ts.isIdentifier(cond.operand)
+    && cond.operand.text === varName;
+}
+
+/**
+ * 判断单个代码块在 `limitIdx` 之前的直通语句链中是否存在必经的同源握手守卫（严禁把兄弟 `if` 块内的守卫算作外层守卫）。
+ * @param {ts.NodeArray<ts.Statement>} statements
+ * @param {number} limitIdx
+ * @returns {boolean}
+ */
+function blockHasMandatoryWsOriginGuardBefore(statements, limitIdx) {
+  /** @type {Set<string>} */
+  const assignedGuardVars = new Set();
+  for (let i = 0; i < limitIdx; i += 1) {
+    const stmt = statements[i];
+    // 模式 A：if (!verifyLocalProxyUpgradeOrigin(...)) return;
+    if (ts.isIfStatement(stmt) && exprCallsWsOriginGuard(stmt.expression) && statementAlwaysExits(stmt.thenStatement)) {
+      return true;
+    }
+    // 模式 B：releaseWs = acquirePublicProxyUpgrade(...); if (!releaseWs) return;
+    const assigned = extractAssignedGuardVar(stmt);
+    if (assigned) {
+      assignedGuardVars.add(assigned);
+      continue;
+    }
+    for (const varName of assignedGuardVars) {
+      if (isFalsyExitGuardForVar(stmt, varName)) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 向上查找 `proxyUpgrade(...)` 所在代码块链，仅承认同一代码块（或其直通外层块）内必经的同源握手校验守卫。
  * @param {ts.CallExpression} callNode
  * @returns {boolean}
  */
@@ -380,9 +492,7 @@ function hasPrecedingWsOriginGuard(callNode) {
     const parent = current.parent;
     if (parent && ts.isBlock(parent)) {
       const idx = parent.statements.indexOf(/** @type {ts.Statement} */ (current));
-      for (let i = idx - 1; i >= 0; i -= 1) {
-        if (containsWsOriginGuardCall(parent.statements[i])) return true;
-      }
+      if (idx > 0 && blockHasMandatoryWsOriginGuardBefore(parent.statements, idx)) return true;
     }
     if (parent && (ts.isFunctionDeclaration(parent) || ts.isFunctionExpression(parent) || ts.isArrowFunction(parent))) {
       break;

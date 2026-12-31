@@ -39,6 +39,7 @@ async function dispatchFigmaApiRoute(ctx) {
         actorKind: commitOpts.actorKind ?? 'human',
         actorId: commitOpts.actorId ?? 'figma-import',
         withInternalWrite,
+        stateEngine: rt?.events?.stateEngine ?? rt?.events ?? null,
         onCommitted: ({ writtenCanvas, writtenLayout, canvasStat, layoutStat, patchData }) => {
           rt?.events?.layoutGuard?.recordKnownCanvas?.(writtenCanvas.data, writtenCanvas.etag);
           rt?.events?.layoutGuard?.recordKnownWrite?.(writtenLayout.etag, writtenLayout.data, writtenCanvas.data);

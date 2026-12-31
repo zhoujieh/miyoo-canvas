@@ -21,6 +21,7 @@ export const FIGMA_API_BASE = `${FIGMA_API_ORIGIN}/v1`;
 export const MAX_NODES_PER_BATCH = 20;
 export const MAX_IMAGES_PER_BATCH = 80;
 export const MAX_IMAGE_DOWNLOAD_BYTES = 10 * 1024 * 1024;
+export const MAX_FIGMA_ASSET_URL_LENGTH = 8192;
 export const IMAGE_DOWNLOAD_TIMEOUT_MS = 20_000;
 export const DEFAULT_API_TIMEOUT_MS = 25_000;
 export const MAX_RETRY_AFTER_SECONDS = 60;
@@ -140,6 +141,7 @@ function assertSafeHttpsAssetUrl(rawUrl, { allowedPorts = HTTPS_ONLY_PORTS, isRe
   }
   const checkedWithBothPorts = parseExternalUrl(rawUrl, {
     allowedPorts: new Set([...DEFAULT_ALLOWED_PORTS, ...allowedPorts]),
+    maxUrlLength: MAX_FIGMA_ASSET_URL_LENGTH,
   });
   if (!checkedWithBothPorts) {
     throw new FigmaApiError(400, 'FIGMA_UNSAFE_ASSET_HOST', '禁止从受限内网地址下载图片资源');
@@ -151,7 +153,7 @@ function assertSafeHttpsAssetUrl(rawUrl, { allowedPorts = HTTPS_ONLY_PORTS, isRe
       'Figma 资源下载仅允许 HTTPS 协议',
     );
   }
-  const checkedStrict = parseExternalUrl(rawUrl, { allowedPorts });
+  const checkedStrict = parseExternalUrl(rawUrl, { allowedPorts, maxUrlLength: MAX_FIGMA_ASSET_URL_LENGTH });
   if (!checkedStrict) {
     throw new FigmaApiError(400, 'FIGMA_UNSAFE_ASSET_HOST', '禁止从受限端口或内网地址下载图片资源');
   }
@@ -390,6 +392,7 @@ async function figmaDownloadBinary(transport, imageUrl, options = {}) {
     maxConcurrent: 16,
     maxRedirects,
     allowedPorts,
+    maxUrlLength: MAX_FIGMA_ASSET_URL_LENGTH,
     ...(transport.lookup ? { lookup: transport.lookup } : {}),
     ...(transport.createConnection ? { createConnection: transport.createConnection } : {}),
   });

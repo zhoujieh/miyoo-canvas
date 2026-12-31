@@ -126,7 +126,7 @@ export function createCanvasTools({
       await ensureRegistered().catch((/** @type {unknown} */ err) => { logMcpStderr('report 前置注册续期失败', err); return false; });
     }
     const leaseToken = getLeaseToken?.() ?? null;
-    const slug = await resolveBoundSlug({ project, origin, profile, miyooHomeDir }); if (!slug) throw new Error('当前项目尚未绑定到运行中的画布服务');
+    const slug = await resolveBoundSlug({ project, origin, profile, miyooHomeDir, requireReachable: true }); if (!slug) throw new Error('画布服务离线或当前项目尚未绑定到运行中的画布服务（fetch failed）');
     const { endpoint, payload } = buildPresenceReportRequest({ agent, registeredAgentId, slug, remove, clientType: getClientType?.(), clientDisplayName: getClientDisplayName?.() });
     const headers = {
       ...(!remove && { 'Content-Type': 'application/json' }),
@@ -155,7 +155,7 @@ export function createCanvasTools({
   async function requestPreviews(pathname, options = {}, retried = false) {
     if (registeredAgentId && !getLeaseToken?.() && ensureRegistered) await ensureRegistered().catch((/** @type {unknown} */ err) => { logMcpStderr('requestPreviews 前置注册续期失败', err); return false; });
     const headers = await resolvePreviewAuthHeaders({ origin, miyooHomeDir, leaseToken: getLeaseToken?.() ?? null, baseHeaders: options?.headers });
-    const slug = await resolveBoundSlug({ project, origin, profile, miyooHomeDir }); if (!slug) throw new Error('当前项目尚未绑定到运行中的画布服务');
+    const slug = await resolveBoundSlug({ project, origin, profile, miyooHomeDir, requireReachable: true }); if (!slug) throw new Error('画布服务离线或当前项目尚未绑定到运行中的画布服务（fetch failed）');
     const res = await /** @type {any} */ (localRequest)(origin.href, '/' + encodeURIComponent(slug) + pathname, headers ? { ...options, headers } : options);
     if (!res) throw new Error('画布服务未运行或无法连接：' + origin.origin);
     if (res.status === 403 && !retried && registeredAgentId && ensureRegistered && await ensureRegistered(true).catch((/** @type {unknown} */ err) => { logMcpStderr('requestPreviews 强制重注册失败', err); return false; })) return requestPreviews(pathname, options, true);

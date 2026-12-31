@@ -1,7 +1,8 @@
 // @ts-check
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { createFigmaRestClient } from '../src/figma/figma-rest-client.mjs';
+import { createFigmaRestClient, MAX_FIGMA_ASSET_URL_LENGTH } from '../src/figma/figma-rest-client.mjs';
+import { parseExternalUrl } from '../src/safe-fetch.mjs';
 
 describe('figma-rest-client safe-fetch SSRF protection & AbortSignal', () => {
   it('blocks IPv6 loopback [::1], link-local metadata, CGNAT, and 302 redirects to internal/HTTP hosts', async () => {
@@ -91,6 +92,33 @@ describe('figma-rest-client safe-fetch SSRF protection & AbortSignal', () => {
     });
     await assert.rejects(
       () => clientCgnat.downloadBinary('https://rebind-cgnat.example.com/asset.png'),
+      (/** @type {any} */ err) => err.code === 'FIGMA_UNSAFE_ASSET_HOST',
+    );
+  });
+
+  it('allows long AWS STS signed Figma S3 URLs (>2048 chars, up to 8192) while keeping default safe-fetch cap at 2048', async () => {
+    const longToken = 'FwoGZXIvYXdz' + 'A'.repeat(2100);
+    const longSignedUrl = `https://figma-alpha-api.s3.us-west-2.amazonaws.com/images/node-123.png?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Security-Token=${longToken}`;
+    assert.ok(longSignedUrl.length > 2048 && longSignedUrl.length < MAX_FIGMA_ASSET_URL_LENGTH);
+
+    // 其他调用方默认 safe-fetch 上限仍保持 2048 不变
+    assert.equal(parseExternalUrl(longSignedUrl), null);
+
+    // Figma 下载链路放宽到 8192，合法长签名 URL 正常下载
+    const client = createFigmaRestClient({
+      token: 'figd_long_url_1234',
+      fetchImpl: /** @type {any} */ (async rawUrl => {
+        assert.equal(String(rawUrl), longSignedUrl);
+        return new Response(Buffer.from('SIGNED_PNG_OK'), { status: 200, headers: { 'Content-Type': 'image/png' } });
+      }),
+    });
+    const ok = await client.downloadBinary(longSignedUrl);
+    assert.equal(ok.buffer.toString('utf8'), 'SIGNED_PNG_OK');
+
+    // 超出 8192 仍被拒绝
+    const tooLongUrl = `https://figma-alpha-api.s3.us-west-2.amazonaws.com/images/a.png?t=${'B'.repeat(MAX_FIGMA_ASSET_URL_LENGTH)}`;
+    await assert.rejects(
+      () => client.downloadBinary(tooLongUrl),
       (/** @type {any} */ err) => err.code === 'FIGMA_UNSAFE_ASSET_HOST',
     );
   });

@@ -8,7 +8,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, rmdir, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { readJsonBody as defaultReadJsonBody } from '../runtime-utils.mjs';
 import { verifySameOriginAndPageToken } from '../security-gateway.mjs';
@@ -81,14 +81,27 @@ function isImportAbortedError(err, signal) {
   return e.code === 'FIGMA_IMPORT_ABORTED' || e.name === 'AbortError';
 }
 
+/** @param {string[]} createdFiles @param {string[]} createdDirs */
+async function cleanupCreatedArtifacts(createdFiles, createdDirs) {
+  for (let i = createdFiles.length - 1; i >= 0; i -= 1) {
+    try { await unlink(createdFiles[i]); } catch { /* 已不存在时忽略 */ }
+  }
+  for (let i = createdDirs.length - 1; i >= 0; i -= 1) {
+    try { await rmdir(createdDirs[i]); } catch { /* 非空或已删时忽略 */ }
+  }
+}
+
 /**
  * 编译并原子写入全部选中 Frame 的静态 HTML，返回 `figmaId -> compiled` 映射。
- * @param {{ allFrames: Array<Record<string, unknown>>, plansByFrameId: Map<string, unknown>, assetsByNodeId: Record<string, string>, imageRefPaths: Record<string, string>, descDir: string, fileKey: string, job: { phase: string, completed: number, total: number, message: string, warnings: string[] }, emit: () => void, signal?: AbortSignal | null }} params
+ * @param {{ allFrames: Array<Record<string, unknown>>, plansByFrameId: Map<string, unknown>, assetsByNodeId: Record<string, string>, imageRefPaths: Record<string, string>, descDir: string, fileKey: string, job: { phase: string, completed: number, total: number, message: string, warnings: string[] }, emit: () => void, createdFiles: string[], createdDirs: string[], signal?: AbortSignal | null }} params
  */
-async function compileFramesToDisk({ allFrames, plansByFrameId, assetsByNodeId, imageRefPaths, descDir, fileKey, job, emit, signal = null }) {
+async function compileFramesToDisk({ allFrames, plansByFrameId, assetsByNodeId, imageRefPaths, descDir, fileKey, job, emit, createdFiles, createdDirs, signal = null }) {
   throwIfAborted(signal);
   const framesDir = path.join(descDir, 'frames');
-  await mkdir(framesDir, { recursive: true });
+  if (!existsSync(framesDir)) {
+    await mkdir(framesDir, { recursive: true });
+    createdDirs.push(framesDir);
+  }
   job.phase = 'compiling_html';
   job.completed = 0;
   job.total = allFrames.length;
@@ -110,7 +123,10 @@ async function compileFramesToDisk({ allFrames, plansByFrameId, assetsByNodeId, 
     });
     for (const font of compiled.nonSystemFonts) nonSystemFonts.add(font);
     throwIfAborted(signal);
-    await atomicWriteFile(path.join(framesDir, `${frameId}.html`), compiled.html);
+    const framePath = path.join(framesDir, `${frameId}.html`);
+    const existed = existsSync(framePath);
+    await atomicWriteFile(framePath, compiled.html);
+    if (!existed) createdFiles.push(framePath);
     compiledByFigmaId.set(String(frame.id), { ...compiled, frameId });
     job.completed += 1;
     emit();
@@ -123,10 +139,10 @@ async function compileFramesToDisk({ allFrames, plansByFrameId, assetsByNodeId, 
 
 /**
  * 批量下载并落盘所有 Gate A（SVG）、Gate B（2x PNG）与纯 IMAGE fill 资源。
- * @param {{ client: ReturnType<typeof createFigmaRestClient>, descDir: string, fileKey: string, svgIds: string[], pngIds: string[], imageRefs: string[], job: any, emit: () => void, signal?: AbortSignal | null }} params
+ * @param {{ client: ReturnType<typeof createFigmaRestClient>, descDir: string, fileKey: string, svgIds: string[], pngIds: string[], imageRefs: string[], job: any, emit: () => void, createdFiles: string[], createdDirs: string[], signal?: AbortSignal | null }} params
  */
 async function exportAndDownloadAssets(params) {
-  const { client, descDir, fileKey, svgIds, pngIds, imageRefs, job, emit, signal = null } = params;
+  const { client, descDir, fileKey, svgIds, pngIds, imageRefs, job, emit, createdFiles, createdDirs, signal = null } = params;
   throwIfAborted(signal);
   const assetsDir = path.join(descDir, 'assets', 'figma');
   const totalAssets = svgIds.length + pngIds.length + imageRefs.length;
@@ -174,7 +190,14 @@ async function exportAndDownloadAssets(params) {
 
   if (tasks.length === 0) return { assetsByNodeId, imageRefPaths };
   throwIfAborted(signal);
-  await mkdir(assetsDir, { recursive: true });
+  const assetsRoot = path.join(descDir, 'assets');
+  const hadAssetsRoot = existsSync(assetsRoot);
+  const hadFigmaAssets = existsSync(assetsDir);
+  if (!hadFigmaAssets) {
+    await mkdir(assetsDir, { recursive: true });
+    if (!hadAssetsRoot) createdDirs.push(assetsRoot);
+    createdDirs.push(assetsDir);
+  }
 
   await runWithConcurrency(tasks, ASSET_DOWNLOAD_CONCURRENCY, async task => {
     throwIfAborted(signal);
@@ -184,7 +207,10 @@ async function exportAndDownloadAssets(params) {
       const ext = task.fixedExt ?? extFromContentType(contentType);
       const filename = buildFigmaAssetFilename(fileKey, task.key, ext);
       const diskPath = path.join(assetsDir, filename);
-      if (!existsSync(diskPath)) await atomicWriteFile(diskPath, buffer);
+      if (!existsSync(diskPath)) {
+        await atomicWriteFile(diskPath, buffer);
+        createdFiles.push(diskPath);
+      }
       const relFromFrame = `../assets/figma/${filename}`;
       if (task.kind === 'node') assetsByNodeId[task.key] = relFromFrame;
       else imageRefPaths[task.key] = relFromFrame;
@@ -212,6 +238,8 @@ async function executeImportPipeline(job, ctx) {
     importPrototypeLinks = true, pastePoint = null, emit,
     fetchImpl, sleepImpl, defaultMiyooHome, signal = null,
   } = ctx;
+  /** @type {string[]} */ const createdFiles = [];
+  /** @type {string[]} */ const createdDirs = [];
 
   try {
     throwIfAborted(signal);
@@ -251,14 +279,14 @@ async function executeImportPipeline(job, ctx) {
 
     const { uniqueSvgIds, aliasToRepresentative } = deduplicateSvgNodeIds(allFrames, Array.from(allSvgIds));
     const { assetsByNodeId, imageRefPaths } = await exportAndDownloadAssets({
-      client, descDir, fileKey, svgIds: uniqueSvgIds, pngIds: Array.from(allPngIds), imageRefs: Array.from(allImageRefs), job, emit, signal,
+      client, descDir, fileKey, svgIds: uniqueSvgIds, pngIds: Array.from(allPngIds), imageRefs: Array.from(allImageRefs), job, emit, createdFiles, createdDirs, signal,
     });
     for (const [aliasId, repId] of aliasToRepresentative) {
       if (!assetsByNodeId[aliasId] && assetsByNodeId[repId]) assetsByNodeId[aliasId] = assetsByNodeId[repId];
     }
 
     const compiledByFigmaId = await compileFramesToDisk({
-      allFrames, plansByFrameId, assetsByNodeId, imageRefPaths, descDir, fileKey, job, emit, signal,
+      allFrames, plansByFrameId, assetsByNodeId, imageRefPaths, descDir, fileKey, job, emit, createdFiles, createdDirs, signal,
     });
 
     throwIfAborted(signal);
@@ -292,6 +320,7 @@ async function executeImportPipeline(job, ctx) {
     job.message = `已成功导入 ${job.createdBoardIds.length} 个 Frame`;
     emit();
   } catch (err) {
+    await cleanupCreatedArtifacts(createdFiles, createdDirs);
     if (isImportAbortedError(err, signal)) {
       job.status = 'cancelled';
       job.error = err instanceof Error ? err.message : 'Figma 导入任务已取消';

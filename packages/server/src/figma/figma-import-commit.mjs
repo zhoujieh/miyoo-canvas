@@ -4,7 +4,7 @@
  */
 
 import { randomBytes } from 'node:crypto';
-import { lstat, mkdir, rename, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
@@ -199,7 +199,8 @@ export function extractImportUnits(nodesMap, requestedIds, scope) {
 /**
  * @typedef {{ groupsToAdd: Array<Record<string, unknown>>, scenesToAdd: Array<Record<string, unknown>>, linksToAdd: Array<Record<string, unknown>>, layoutNodes: Record<string, Record<string, unknown>>, createdSceneIds?: string[], createdBoardIds?: string[] }} FigmaCommitPatch
  * @typedef {{ data: Record<string, unknown>, etag: string | null, stat?: unknown }} SchemaDocResult
- * @typedef {{ projectDir?: string | null, profileDir?: string | null, actorKind?: 'human' | 'agent', actorId?: string | null, opType?: string, signal?: AbortSignal | null, withInternalWrite?: ((docs: string[], fn: () => Promise<unknown>) => Promise<unknown>) | null, onCommitted?: ((result: { writtenCanvas: SchemaDocResult, writtenLayout: SchemaDocResult, canvasStat: unknown, layoutStat: unknown, patchData: FigmaCommitPatch }) => number | null | undefined | void | Promise<number | null | undefined | void>) | null, maxConflictRetries?: number, onBeforeWrite?: (() => Promise<void> | void) | null }} CommitProjectDocsOptions
+ * @typedef {{ checkNow?: (docs: string[], opts?: { source?: string }) => Promise<unknown> | unknown }} CommitStateEngine
+ * @typedef {{ projectDir?: string | null, profileDir?: string | null, actorKind?: 'human' | 'agent', actorId?: string | null, opType?: string, signal?: AbortSignal | null, withInternalWrite?: ((docs: string[], fn: () => Promise<unknown>) => Promise<unknown>) | null, stateEngine?: CommitStateEngine | null, onRollbackConflict?: (() => Promise<unknown> | unknown) | null, onCommitted?: ((result: { writtenCanvas: SchemaDocResult, writtenLayout: SchemaDocResult, canvasStat: unknown, layoutStat: unknown, patchData: FigmaCommitPatch }) => number | null | undefined | void | Promise<number | null | undefined | void>) | null, maxConflictRetries?: number, onBeforeWrite?: (() => Promise<void> | void) | null, onBeforeLayoutWrite?: (() => Promise<void> | void) | null }} CommitProjectDocsOptions
  */
 
 /**
@@ -226,24 +227,18 @@ async function readStatOptional(filePath) {
 
 /** @param {string} canvasPath @returns {Promise<SchemaDocResult>} */
 async function readCanvasDocOptional(canvasPath) {
-  try {
-    return /** @type {SchemaDocResult} */ (await read(canvasPath));
-  } catch (err) {
-    if (/** @type {NodeJS.ErrnoException} */ (err)?.code === 'ENOENT') {
-      return { data: { schema: SCHEMA_VERSION, groups: [], scenes: [], links: [] }, etag: null };
-    }
+  try { return /** @type {SchemaDocResult} */ (await read(canvasPath)); }
+  catch (err) {
+    if (/** @type {NodeJS.ErrnoException} */ (err)?.code === 'ENOENT') return { data: { schema: SCHEMA_VERSION, groups: [], scenes: [], links: [] }, etag: null };
     throw err;
   }
 }
 
 /** @param {string} layoutPath @returns {Promise<SchemaDocResult>} */
 async function readLayoutDocOptional(layoutPath) {
-  try {
-    return /** @type {SchemaDocResult} */ (await read(layoutPath));
-  } catch (err) {
-    if (/** @type {NodeJS.ErrnoException} */ (err)?.code === 'ENOENT') {
-      return { data: { schema: SCHEMA_VERSION, nodes: {} }, etag: null };
-    }
+  try { return /** @type {SchemaDocResult} */ (await read(layoutPath)); }
+  catch (err) {
+    if (/** @type {NodeJS.ErrnoException} */ (err)?.code === 'ENOENT') return { data: { schema: SCHEMA_VERSION, nodes: {} }, etag: null };
     throw err;
   }
 }
@@ -251,14 +246,8 @@ async function readLayoutDocOptional(layoutPath) {
 /** @param {Array<{ level?: string, path?: string, message?: string }>} issues */
 function assertNoSchemaErrors(issues) {
   const errors = (issues ?? []).filter(item => item?.level === 'error');
-  if (errors.length > 0) {
-    const detail = errors.map(i => `${i.path} ${i.message}`).join('\n');
-    throw Object.assign(new Error(`Figma 导入文档 Schema 校验失败：${detail}`), {
-      status: 400,
-      code: 'VALIDATION_ERROR',
-      issues: errors,
-    });
-  }
+  if (!errors.length) return;
+  throw Object.assign(new Error(`Figma 导入文档 Schema 校验失败：${errors.map(i => `${i.path} ${i.message}`).join('\n')}`), { status: 400, code: 'VALIDATION_ERROR', issues: errors });
 }
 
 /**
@@ -289,8 +278,7 @@ async function mergeAndValidateDrafts({ priorCanvas, priorLayout, patchData, des
     ...(patchData.linksToAdd ?? []).map(l => (typeof l?.id === 'string' ? l.id : '')).filter(Boolean),
     ...Object.keys(patchData.layoutNodes ?? {}),
   ]);
-  const allDiagnostics = await validate({ canvas: draftCanvas, layout: draftLayout }, { descDir });
-  const { blockingErrors } = partitionScopedDiagnostics(allDiagnostics, { targetIds });
+  const { blockingErrors } = partitionScopedDiagnostics(await validate({ canvas: draftCanvas, layout: draftLayout }, { descDir }), { targetIds });
   assertNoSchemaErrors(blockingErrors);
   return { draftCanvas, draftLayout };
 }
@@ -313,8 +301,7 @@ async function writeLayoutWithCasRetry({ layoutPath, initialDraft, initialEtag, 
     assertNotAborted(signal);
     try {
       const written = /** @type {SchemaDocResult} */ (await write(layoutPath, targetLayout, { expectedEtag }));
-      const layoutStat = written.stat ?? await readStatOptional(layoutPath);
-      return { writtenLayout: written, layoutStat };
+      return { writtenLayout: written, layoutStat: written.stat ?? await readStatOptional(layoutPath) };
     } catch (err) {
       if (/** @type {NodeJS.ErrnoException} */ (err)?.code !== 'ETAG_CONFLICT' || attempt >= maxRetries) throw err;
       await delay(5 + Math.floor(Math.random() * 12));
@@ -336,37 +323,44 @@ async function writeLayoutWithCasRetry({ layoutPath, initialDraft, initialEtag, 
  * 在写入成功后记录布局写盘日志与 SQLite `op_log`。
  * @param {{ projectDir: string, profileDir: string | null | undefined, actorKind: string, actorId: string, opType: string, rev: number | null, writtenCanvas: SchemaDocResult, writtenLayout: SchemaDocResult, patchData: FigmaCommitPatch }} params
  */
-async function recordCommitLedger({
-  projectDir, profileDir, actorKind, actorId, opType, rev, writtenCanvas, writtenLayout, patchData,
-}) {
+async function recordCommitLedger({ projectDir, profileDir, actorKind, actorId, opType, rev, writtenCanvas, writtenLayout, patchData }) {
   if (!profileDir) return;
-  const journalSource = actorKind === 'agent' ? 'mcp' : 'figma';
-  if (writtenLayout.etag) {
-    await ignoreExpectedError(recordLayoutWriteJournal(profileDir, writtenLayout.etag, journalSource), ['ENOENT', 'ENOTDIR'], null);
-  }
+  if (writtenLayout.etag) await ignoreExpectedError(recordLayoutWriteJournal(profileDir, writtenLayout.etag, actorKind === 'agent' ? 'mcp' : 'figma'), ['ENOENT', 'ENOTDIR'], null);
   const boardIds = patchData.createdBoardIds ?? (patchData.scenesToAdd ?? []).map(s => String(s?.id ?? '')).filter(Boolean);
   const sectionIds = patchData.createdSceneIds ?? (patchData.groupsToAdd ?? []).map(g => String(g?.id ?? '')).filter(Boolean);
   const linkIds = (patchData.linksToAdd ?? []).map(l => String(l?.id ?? '')).filter(Boolean);
   try {
     appendOpLog({
-      projectDir,
-      profileDir,
-      actorKind: actorKind === 'agent' ? 'agent' : 'human',
-      actorId,
-      rev,
-      doc: 'canvas',
-      opType,
+      projectDir, profileDir, actorKind: actorKind === 'agent' ? 'agent' : 'human', actorId, rev, doc: 'canvas', opType,
       sceneId: boardIds[0] ? resolveBoardGroupId(writtenCanvas.data, boardIds[0]) : (sectionIds[0] ?? null),
       footprint: { boardIds, linkIds, sectionIds },
-      command: {
-        action: opType,
-        createdSceneIds: sectionIds,
-        createdBoardIds: boardIds,
-        canvasEtag: writtenCanvas.etag,
-        layoutEtag: writtenLayout.etag,
-      },
+      command: { action: opType, createdSceneIds: sectionIds, createdBoardIds: boardIds, canvasEtag: writtenCanvas.etag, layoutEtag: writtenLayout.etag },
     });
   } catch { /* op_log 异常不阻断主写路径 */ }
+}
+
+/**
+ * layout 落盘失败或被中止时回滚 `canvas.json`（首次建盘则删除半成品；回滚冲突时通知 stateEngine.checkNow 对账）。
+ * @param {{ canvasPath: string, priorCanvas: Record<string, unknown>, canvasEtag: string | null, writtenCanvasEtag: string | null, stateEngine?: CommitStateEngine | null, onRollbackConflict?: (() => Promise<unknown> | unknown) | null }} params
+ */
+async function rollbackCanvasOnLayoutError({ canvasPath, priorCanvas, canvasEtag, writtenCanvasEtag, stateEngine, onRollbackConflict }) {
+  let rollbackConflict = false;
+  if (canvasEtag !== null && writtenCanvasEtag) {
+    try { await write(canvasPath, priorCanvas, { expectedEtag: writtenCanvasEtag }); }
+    catch { rollbackConflict = true; }
+  } else if (canvasEtag === null) {
+    try {
+      const current = await readCanvasDocOptional(canvasPath);
+      if (current.etag !== null && (!writtenCanvasEtag || current.etag === writtenCanvasEtag)) await unlink(canvasPath);
+      else if (current.etag !== null) rollbackConflict = true;
+    } catch (err) {
+      if (/** @type {NodeJS.ErrnoException} */ (err)?.code !== 'ENOENT') rollbackConflict = true;
+    }
+  }
+  if (rollbackConflict) {
+    await onRollbackConflict?.();
+    await stateEngine?.checkNow?.(['canvas', 'layout'], { source: 'mutation' });
+  }
 }
 
 /**
@@ -428,6 +422,7 @@ export async function defaultCommitProjectDocs(descDir, patchOrBuilder, options 
     /** @type {SchemaDocResult} */ let writtenLayout = { data: {}, etag: null };
     /** @type {unknown} */ let layoutStat = null;
     try {
+      if (typeof options.onBeforeLayoutWrite === 'function') await options.onBeforeLayoutWrite();
       ({ writtenLayout, layoutStat } = await writeLayoutWithCasRetry({
         layoutPath,
         initialDraft: draftLayout,
@@ -437,9 +432,14 @@ export async function defaultCommitProjectDocs(descDir, patchOrBuilder, options 
         signal,
       }));
     } catch (layoutErr) {
-      if (canvasEtag !== null && writtenCanvas.etag) {
-        await ignoreExpectedError(write(canvasPath, priorCanvas, { expectedEtag: writtenCanvas.etag }), ['ETAG_CONFLICT'], null);
-      }
+      await rollbackCanvasOnLayoutError({
+        canvasPath,
+        priorCanvas,
+        canvasEtag,
+        writtenCanvasEtag: writtenCanvas.etag,
+        stateEngine: options.stateEngine ?? null,
+        onRollbackConflict: options.onRollbackConflict ?? null,
+      });
       throw layoutErr;
     }
 

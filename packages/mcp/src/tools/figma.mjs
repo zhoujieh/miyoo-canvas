@@ -111,7 +111,7 @@ async function tryServerFigmaImport(args, ctx) {
       errorLabel: 'Figma 导入状态查询返回',
     });
     if (!pollRes.hit) throw new Error('查询 Figma 导入进度时服务端连接中断');
-    const snapshot = pollRes.data;
+    const snapshot = pollRes.data?.job ?? pollRes.data;
     if (snapshot?.status === 'completed') {
       return {
         hit: true,
@@ -130,8 +130,8 @@ async function tryServerFigmaImport(args, ctx) {
         },
       };
     }
-    if (snapshot?.status === 'failed') {
-      throw new Error(snapshot.error || snapshot.message || 'Figma 导入失败');
+    if (snapshot?.status === 'failed' || snapshot?.status === 'cancelled') {
+      throw new Error(snapshot.error || snapshot.message || (snapshot.status === 'cancelled' ? 'Figma 导入任务已取消' : 'Figma 导入失败'));
     }
     await delay(pollMs);
   }

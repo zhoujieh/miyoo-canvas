@@ -362,10 +362,8 @@ export async function resolveBoundSlug({ project, origin, profile, miyooHomeDir,
         return item.slug;
       }
     }
-    // 服务在线但当前路径未命中：requireReachable 或服务已挂载其他项目时严禁按目录名猜 slug 防同名串改
-    if (requireReachable || projectsRes.json.projects.length > 0) {
-      return '';
-    }
+    // 服务在线且已返回项目列表，但当前路径未命中：无论列表是否为空均严禁按目录名猜 slug 防同名串改
+    return '';
   }
   if (requireReachable) {
     return '';

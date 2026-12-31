@@ -426,3 +426,150 @@ test('[生命周期] 服务关闭与项目卸载通过 DomainServiceContainer �
   assert.deepEqual(descCEntries, ['canvas.json'], 'app.close() 中止后不得落盘 frames/assets/layout');
   assert.equal(await readFile(path.join(descC, 'canvas.json'), 'utf8'), initCanvas);
 });
+
+test('[清理] Figma 导入中途 abort 清理新建切图与 Frame HTML；首次建盘 layout 失败删除半成品 canvas.json；回滚冲突调用 stateEngine.checkNow', async t => {
+  const base = await mkdtemp(path.join(os.tmpdir(), 'miyoo-figma-cleanup-'));
+  t.after(() => rm(base, { recursive: true, force: true }));
+
+  // 1) 中途 abort（切图与 Frame HTML 已落盘，提交阶段被取消）-> 清理本次新建的 assets/figma 与 frames/*.html，保留已有缓存文件
+  const descMid = path.join(base, 'mid-abort', 'canvas');
+  const miyooHome = path.join(base, 'miyoo-home');
+  await mkdir(path.join(descMid, 'assets', 'figma'), { recursive: true });
+  await mkdir(miyooHome, { recursive: true, mode: 0o700 });
+  await saveFigmaToken({ token: 'figd_cleanup_token_1234', miyooHome });
+  const preExistingAsset = path.join(descMid, 'assets', 'figma', 'keep-existing.svg');
+  await writeFile(preExistingAsset, '<svg/>');
+
+  const manager = createFigmaImportManager({
+    miyooHome,
+    fetchImpl: /** @type {any} */ (async rawUrl => {
+      const u = new URL(String(rawUrl));
+      if (u.pathname.endsWith('/nodes')) {
+        return new Response(JSON.stringify({
+          name: 'Cleanup File',
+          nodes: {
+            '0:1': {
+              document: {
+                id: '0:1',
+                name: 'Main',
+                type: 'CANVAS',
+                children: [{
+                  id: '20:1',
+                  name: 'Screen',
+                  type: 'FRAME',
+                  absoluteBoundingBox: { x: 0, y: 0, width: 375, height: 812 },
+                  fills: [{ type: 'SOLID', color: { r: 1, g: 1, b: 1, a: 1 } }],
+                  children: [{
+                    id: '20:2',
+                    name: 'Icon',
+                    type: 'VECTOR',
+                    absoluteBoundingBox: { x: 10, y: 10, width: 24, height: 24 },
+                  }],
+                }],
+              },
+            },
+          },
+        }), { status: 200 });
+      }
+      if (u.pathname.includes('/images/')) {
+        return new Response(JSON.stringify({ images: { '20:2': 'https://s3.figma.com/cleanup-icon.svg' } }), { status: 200 });
+      }
+      if (u.hostname === 's3.figma.com') {
+        return new Response('<svg xmlns="http://www.w3.org/2000/svg"></svg>', {
+          status: 200,
+          headers: { 'Content-Type': 'image/svg+xml' },
+        });
+      }
+      return new Response('not found', { status: 404 });
+    }),
+  });
+
+  let releaseCommit = () => {};
+  let resolveCommitEntered = () => {};
+  const commitEntered = new Promise(r => { resolveCommitEntered = r; });
+  const commitGate = new Promise(r => { releaseCommit = r; });
+
+  const started = manager.startImport({
+    descDir: descMid,
+    fileKey: 'CleanKey12345',
+    scope: 'pages',
+    pageIds: ['0:1'],
+    commitProjectDocs: async (d, builder, opts) => {
+      resolveCommitEntered();
+      await commitGate;
+      return defaultCommitProjectDocs(d, builder, opts);
+    },
+  });
+  await commitEntered;
+  // 此时切图与 frames/*.html 已落盘，立刻中止任务
+  releaseCommit();
+  await manager.abortJob(started.jobId, '测试中途取消');
+
+  const abortedSnap = manager.getJob(started.jobId);
+  assert.equal(abortedSnap?.status, 'cancelled');
+  assert.equal(existsSync(path.join(descMid, 'frames')), false, '中途取消应清理新建 frames HTML 及空目录');
+  assert.deepEqual(await readdir(path.join(descMid, 'assets', 'figma')), ['keep-existing.svg'], '应仅删除本次新建切图，保留已有文件');
+  assert.equal(existsSync(path.join(descMid, 'canvas.json')), false, '中止后不应残留 canvas.json');
+
+  // 2) 首次建盘（canvasEtag === null）layout 写失败 -> unlink 半成品 canvas.json
+  const descFirst = path.join(base, 'first-fail', 'canvas');
+  await mkdir(descFirst, { recursive: true });
+  const validPatch = {
+    groupsToAdd: [{ id: 'scene-fig-p1', title: 'Page 1', nav: true }],
+    scenesToAdd: [{
+      id: 'board-fig-f1',
+      title: 'Frame 1',
+      parent: 'scene-fig-p1',
+      device: { w: 375, h: 812 },
+      source: { kind: 'frame', frameId: 'frame-fig-f1', path: 'frames/frame-fig-f1.html' },
+    }],
+    linksToAdd: [],
+    layoutNodes: { 'board-fig-f1': { x: 80, y: 80 } },
+  };
+  await assert.rejects(
+    () => defaultCommitProjectDocs(descFirst, validPatch, {
+      onBeforeLayoutWrite: () => { throw new Error('模拟 layout 落盘失败'); },
+    }),
+    /模拟 layout 落盘失败/,
+  );
+  assert.equal(existsSync(path.join(descFirst, 'canvas.json')), false, '首次建盘 layout 失败应 unlink 半成品 canvas.json');
+  assert.equal(existsSync(path.join(descFirst, 'layout.json')), false);
+
+  // 3) 已有 canvas.json 且 layout 失败同时外部并发改写了 canvas.json 导致回滚冲突 -> 调用 stateEngine.checkNow
+  const descConflict = path.join(base, 'rollback-conflict', 'canvas');
+  await mkdir(descConflict, { recursive: true });
+  await writeFile(path.join(descConflict, 'canvas.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    groups: [],
+    scenes: [],
+    links: [],
+  }, null, 2) + '\n');
+  await writeFile(path.join(descConflict, 'layout.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    nodes: {},
+  }, null, 2) + '\n');
+
+  /** @type {Array<{ docs: string[], opts: unknown }>} */
+  const checkNowCalls = [];
+  await assert.rejects(
+    () => defaultCommitProjectDocs(descConflict, validPatch, {
+      stateEngine: {
+        checkNow: (docs, opts) => { checkNowCalls.push({ docs, opts }); },
+      },
+      onBeforeLayoutWrite: async () => {
+        // 外部进程在 canvas 写入后、layout 失败前抢先改动 canvas.json，令回滚遇到 ETAG_CONFLICT
+        await writeFile(path.join(descConflict, 'canvas.json'), JSON.stringify({
+          schema: SCHEMA_VERSION,
+          title: 'concurrent-external-write',
+          groups: [],
+          scenes: [],
+          links: [],
+        }, null, 2) + '\n');
+        throw new Error('模拟 layout 写入异常');
+      },
+    }),
+    /模拟 layout 写入异常/,
+  );
+  assert.equal(checkNowCalls.length, 1, '回滚冲突后必须触发 stateEngine.checkNow');
+  assert.deepEqual(checkNowCalls[0].docs, ['canvas', 'layout']);
+});

@@ -565,5 +565,23 @@ test('publishProject 同步 frames/ 与三份次级 JSON 并对三份 JSON 执�
       );
       await writeFile(targetFile, original);
     }
+
+    // frames/*.html 含明文凭据或本机绝对路径均被 PublishGuardError 硬阻断
+    const frameFile = path.join(desc, 'frames', 'frame-demo-1.html');
+    const origHtml = await readFile(frameFile, 'utf8');
+    await writeFile(frameFile, '<!doctype html><div>Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.aaa.bbb</div>');
+    await assert.rejects(
+      () => publishProject({ projectDir: localProject, target: path.join(root, 'blocked-frame-cred'), homeDir: localHome }),
+      error => error instanceof PublishGuardError && error.code === 'CREDENTIAL_IN_PUBLISH',
+      'frames HTML 含凭据应被阻断',
+    );
+    const fakeHostPath = ['', 'Users', 'alice', 'secret', 'avatar.png'].join('/');
+    await writeFile(frameFile, `<!doctype html><img src="${fakeHostPath}">`);
+    await assert.rejects(
+      () => publishProject({ projectDir: localProject, target: path.join(root, 'blocked-frame-path'), homeDir: localHome }),
+      error => error instanceof PublishGuardError && error.code === 'CREDENTIAL_IN_PUBLISH',
+      'frames HTML 含本机路径应被阻断',
+    );
+    await writeFile(frameFile, origHtml);
   });
 });
