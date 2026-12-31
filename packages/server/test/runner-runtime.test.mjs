@@ -5,10 +5,16 @@ import test from 'node:test';
 import { createFrameContexts, parseFrameOverrideHeader } from '../src/frame-context.mjs';
 import { proxyRuntime } from '../src/proxy.mjs';
 import { resolveProxyBoardContext } from '../src/proxy-board-context.mjs';
-import { containerPayload } from '../src/proxy-html-inject.mjs';
+import {
+  appContainerStorageIsolationKeys,
+  confirmedFrame,
+  containerPayload,
+  injectBridge,
+} from '../src/proxy-html-inject.mjs';
 import { buildCanvasApiResponse } from '../src/public-review-guard.mjs';
 import { handleSurfaceProjectRoutes } from '../src/server-surfaces-routes.mjs';
 import { createNavigationModule } from '../src/bridge/navigation.js';
+import { installScopedLocalStorage } from '../src/bridge/container-safe-area.js';
 
 function fakeResponse() {
   const res = /** @type {any} */ (new EventEmitter());
@@ -388,3 +394,79 @@ test('[业务] bridge/navigation：publishNavigationState 同步上报 canGoBack
     globalThis.location = prevLocation;
   }
 });
+
+test('[隔离] App 容器 localStorage 隔离：多端体验 H5 浏览器模式清理残留 client_type，App 画板写入不污染同源浏览器视图', () => {
+  const appService = {
+    id: 'goods-dev',
+    proxy: true,
+    proxyOrigin: 'http://goods-dev.demo.miyoo.localhost:48123',
+    container: {
+      kind: 'app',
+      fullscreen: { param: 'navigatorType', value: '2' },
+      query: { client_type: '${clientType}', version: '${version}' },
+      storage: { statusBarStorageKey: '{"statusBarHeight":${top}}' },
+    },
+  };
+  const keys = appContainerStorageIsolationKeys(appService);
+  assert.deepEqual(
+    keys.sort(),
+    ['client_type', 'navigatorType', 'statusBarStorageKey', 'version'],
+  );
+  assert.deepEqual(appContainerStorageIsolationKeys({ id: 'web', container: { kind: 'browser' } }), []);
+
+  // H5 多端体验（host: 'browser'）：不注入 data-miyoo-container，但透出 data-miyoo-storage-isolate
+  const boundBrowser = confirmedFrame(
+    appService,
+    {
+      resolveFrame: (/** @type {string} */ id, /** @type {any} */ override) => resolveProxyBoardContext(
+        { canvas: { scenes: [] } }, appService, null, '/static/index.html', null, id, override,
+      ),
+    },
+    '__runner__',
+    { devicePreset: 'iphone-14', host: 'browser', orientation: 'portrait', safeAreaMode: 'cover', serviceId: 'goods-dev' },
+  );
+  assert.equal(boundBrowser?.container, null);
+  assert.deepEqual(boundBrowser?.storageIsolateKeys?.slice().sort(), ['client_type', 'navigatorType', 'statusBarStorageKey', 'version']);
+
+  const injected = injectBridge('<!doctype html><html><head></head><body></body></html>', null, 'http://miyoo.localhost:48123', false, {
+    frame: { nonce: 'n1', release: 'r1' },
+  });
+  const finalHtml = injected.finish(boundBrowser);
+  assert.doesNotMatch(finalHtml, /data-miyoo-container=/);
+  assert.match(finalHtml, /data-miyoo-storage-isolate=/);
+
+  // 模拟浏览器同源 localStorage 已残留旧 App 画板写入的 client_type='ios'
+  const prevWindow = globalThis.window;
+  const prevStorage = globalThis.Storage;
+  try {
+    const rawMap = new Map([['client_type', 'ios'], ['token', 'keep-me']]);
+    class FakeStorage {
+      /** @param {string} k */ getItem(k) { return rawMap.has(k) ? rawMap.get(k) ?? null : null; }
+      /** @param {string} k @param {string} v */ setItem(k, v) { rawMap.set(k, String(v)); }
+      /** @param {string} k */ removeItem(k) { rawMap.delete(k); }
+    }
+    const localStorage = new FakeStorage();
+    /** @type {any} */ (globalThis).Storage = FakeStorage;
+    /** @type {any} */ (globalThis).window = { localStorage };
+
+    installScopedLocalStorage(new Set(keys), 'browser:__runner__', { clearUnscoped: true });
+    assert.equal(localStorage.getItem('client_type'), null, '浏览器模式不得读到残留 client_type=ios');
+    assert.equal(rawMap.has('client_type'), false, '残留未隔离的 client_type 应被同步清理');
+    assert.equal(localStorage.getItem('token'), 'keep-me', '登录态等无关业务 key 必须原样保留');
+
+    // App 画板写入的 client_type 隔离到各自作用域，不再污染原始 client_type
+    /** @type {any} */ (globalThis).Storage = FakeStorage;
+    FakeStorage.prototype.getItem = function getItem(k) { return rawMap.has(k) ? rawMap.get(k) ?? null : null; };
+    FakeStorage.prototype.setItem = function setItem(k, v) { rawMap.set(k, String(v)); };
+    FakeStorage.prototype.removeItem = function removeItem(k) { rawMap.delete(k); };
+    installScopedLocalStorage(new Set(keys), 'board-app-1', { clearUnscoped: false });
+    localStorage.setItem('client_type', 'ios');
+    assert.equal(localStorage.getItem('client_type'), 'ios');
+    assert.equal(rawMap.has('client_type'), false, 'App 画板写入 client_type 不得污染全局未隔离键');
+    assert.equal(rawMap.get('__miyoo_b_board-app-1:client_type'), 'ios');
+  } finally {
+    globalThis.window = prevWindow;
+    globalThis.Storage = prevStorage;
+  }
+});
+

@@ -209,6 +209,28 @@ export function detectViewportFitFromHtml(html) {
 }
 
 /**
+ * 提取 App 容器服务声明的查询参数与本地存储键，供桥脚本隔离 App 画板与同源 H5/平板/PC 浏览器视图，
+ * 防止主画布 App 画板写入的 `client_type`/`version` 等 localStorage 键反向污染非 App 视图。
+ * @param {any} service
+ * @returns {string[]}
+ */
+export function appContainerStorageIsolationKeys(service) {
+  const config = service?.container;
+  if (!config || typeof config !== 'object' || Array.isArray(config) || config.kind !== 'app') return [];
+  /** @type {Set<string>} */
+  const keys = new Set();
+  if (config.storage && typeof config.storage === 'object' && !Array.isArray(config.storage)) {
+    for (const key of Object.keys(config.storage)) if (key) keys.add(key);
+  }
+  if (config.query && typeof config.query === 'object' && !Array.isArray(config.query)) {
+    for (const key of Object.keys(config.query)) if (key) keys.add(key);
+  }
+  if (typeof config.fullscreen?.param === 'string' && config.fullscreen.param) keys.add(config.fullscreen.param);
+  if (typeof config.presentation?.param === 'string' && config.presentation.param) keys.add(config.presentation.param);
+  return [...keys];
+}
+
+/**
  * 容器适配器：把画板模拟成真实 App 容器。服务配置声明做法，画板 context 里的 clientType / version 提供取值。
  * @param {any} service
  * @param {any} context
@@ -287,6 +309,14 @@ function capsuleStyleTag(capsule, styleNonce) {
   return '<style id="miyoo-capsule-style"' + (styleNonce ? ' nonce="' + escapeAttribute(styleNonce) + '"' : '') + '>:root{' + capVars + '}</style>';
 }
 
+/** @param {any} bound @param {any} frame @param {string[] | null} fallbackKeys */
+function formatStorageIsolateAttr(bound, frame, fallbackKeys) {
+  const keys = bound ? bound.storageIsolateKeys : (!frame ? fallbackKeys : null);
+  return Array.isArray(keys) && keys.length
+    ? ' data-miyoo-storage-isolate="' + escapeAttribute(JSON.stringify(keys)) + '"'
+    : '';
+}
+
 /**
  * @param {string} html
  * @param {any} csp
@@ -297,19 +327,10 @@ function capsuleStyleTag(capsule, styleNonce) {
  */
 export function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) {
   const {
-    safeArea,
-    safeAreaMode = undefined,
-    safeAreaAdapt = undefined,
-    serviceSafeAreaMode = undefined,
-    container = null,
-    isPc = false,
-    rewriteEnabled = true,
-    themeParam = '',
-    frame = null,
-    phishingMode = null,
-    loadError = null,
-    surfaceKind = null,
-    capsuleSafeArea = null, scriptNonce: explicitScriptNonce = null,
+    safeArea, safeAreaMode = undefined, safeAreaAdapt = undefined, serviceSafeAreaMode = undefined,
+    container = null, isPc = false, rewriteEnabled = true, themeParam = '', frame = null,
+    phishingMode = null, loadError = null, surfaceKind = null,
+    capsuleSafeArea = null, scriptNonce: explicitScriptNonce = null, storageIsolateKeys = null,
   } = options;
   const pageViewportFit = detectViewportFitFromHtml(html);
   const scriptPolicies = [csp, options.reportOnly].filter(Boolean).flat();
@@ -380,6 +401,7 @@ export function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) 
       (rewrite ? '' : ' data-miyoo-safe-area-rewrite="false"') +
       (bound ? ' data-miyoo-board="' + escapeAttribute(bound.boardId) + '"' : '') +
       (bound?.container ? ' data-miyoo-container="' + escapeAttribute(JSON.stringify(bound.container)) + '"' : '') +
+      formatStorageIsolateAttr(bound, frame, storageIsolateKeys) +
       (bound?.stack ? ' data-miyoo-stack="true"' : '') +
       (effectiveSurface === 'miniapp' ? ' data-miyoo-surface="miniapp"' : '') +
       (!pc && effectiveCapsule?.enabled ? ' data-miyoo-capsule="' + escapeAttribute(JSON.stringify(effectiveCapsule)) + '"' : '') +
@@ -457,6 +479,7 @@ export function confirmedFrame(service, boardContext, id, override = null) {
     declaredSafeAreaMode,
     rewriteEnabled: service.safeAreaRewrite !== false && !frame.isPc,
     container,
+    storageIsolateKeys: appContainerStorageIsolationKeys(service),
     stack: !frame.isPc && frame.stack === true,
   };
 }

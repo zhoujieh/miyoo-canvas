@@ -48,17 +48,25 @@ export function syncSafeAreaAdaptStyle(state, script) {
 }
 
 /**
+ * 隔离 App 容器声明的参数与存储键，避免主画布 App 画板写入的 `client_type`/`version` 等
+ * 污染同源下的 H5 / 平板 / PC 浏览器视图（或反之）。
  * @param {Set<string>} isolatedKeys
- * @param {string} boardId
+ * @param {string} scopeId
+ * @param {{ clearUnscoped?: boolean }} [options]
  */
-export function installScopedLocalStorage(isolatedKeys, boardId) {
-  if (!isolatedKeys.size || typeof Storage !== 'function') return;
+export function installScopedLocalStorage(isolatedKeys, scopeId, { clearUnscoped = false } = {}) {
+  if (!isolatedKeys.size || !scopeId || typeof Storage !== 'function') return;
   try {
     const nativeLocal = window.localStorage;
-    const prefix = '__miyoo_b_' + boardId + ':';
+    const prefix = '__miyoo_b_' + scopeId + ':';
     const origGet = Storage.prototype.getItem;
     const origSet = Storage.prototype.setItem;
     const origRemove = Storage.prototype.removeItem;
+    if (clearUnscoped) {
+      for (const key of isolatedKeys) {
+        try { origRemove.call(nativeLocal, key); } catch { /* 忽略单键清理异常 */ }
+      }
+    }
     /**
      * @param {Storage} target
      * @param {string} key

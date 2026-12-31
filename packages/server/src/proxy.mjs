@@ -13,7 +13,7 @@ import { flatServiceSubdomainLabel } from '@miyoo/schema/board-subdomain';
 import { isValidServiceEntryPath, isValidServiceEnv } from '@miyoo/schema/service-login';
 import { isLiveWebLikeSource } from '@miyoo/schema/surface-model';
 import {
-  bindPath, bridgePath, containerPayload, detectViewportFitFromHtml,
+  appContainerStorageIsolationKeys, bindPath, bridgePath, containerPayload, detectViewportFitFromHtml,
   directive,
   finishFrame,
   injectBridge,
@@ -641,7 +641,7 @@ export function proxyRequest(request, response, service, runtime, boardContext =
           safeArea: effectiveSafeArea, safeAreaMode: boardContext.context?.safeAreaMode, safeAreaAdapt: boardContext.context?.safeAreaAdapt,
           serviceSafeAreaMode: service.safeAreaMode, container: effectiveContainer, isPc, rewriteEnabled: effectiveRewrite, themeParam, frame,
           reportOnly: headers['content-security-policy-report-only'], phishingMode: boardContext.phishingMode ?? null,
-          surfaceKind: boardContext.surfaceKind ?? null, capsuleSafeArea: effectiveCapsule,
+          surfaceKind: boardContext.surfaceKind ?? null, capsuleSafeArea: effectiveCapsule, storageIsolateKeys: appContainerStorageIsolationKeys(service),
         });
         headers['content-type'] = 'text/html; charset=utf-8';
         boardContext.applyStorageIsolation?.(headers);
