@@ -1,6 +1,13 @@
 // @ts-check
-import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
+import { projectUrl, withPageTokenHeaders } from '../lib/project-path.mjs';
 import { filterLaunchableAgents } from './agent-launch-model.mjs';
+import {
+  AGENTS_API,
+  buildAgentsBotsPath,
+  buildOrcaCatalogPath,
+  buildOrcaModelsPath,
+  isApiRelativePath,
+} from './agents-api.mjs';
 
 export function readPageAuthHeaders(/** @type {any} */ extra = {}) {
   return withPageTokenHeaders(extra);
@@ -33,8 +40,7 @@ export function createOrcaAgentCatalogAdapter(/** @type {any} */ {
     /** @param {{ force?: boolean }} [opts] */
     async fetchCatalog(/** @type {any} */ { force = false } = {}) {
       try {
-        const qs = force ? '?force=1' : '';
-        const response = await fetchImpl(resolveUrl(`/api/agents/orca-catalog${qs}`));
+        const response = await fetchImpl(resolveUrl(buildOrcaCatalogPath({ force })));
         const data = await readJsonOrEmpty(response);
         const agents = filterLaunchableAgents(data?.agents);
         const rawDefault = data?.defaultAgentId ?? null;
@@ -73,8 +79,7 @@ export function createOrcaAgentCatalogAdapter(/** @type {any} */ {
     async fetchModels(/** @type {any} */ agentId, /** @type {any} */ { force = false } = {}) {
       if (!agentId) return { ok: true, models: [], message: '' };
       try {
-        const qs = `agent=${encodeURIComponent(agentId)}${force ? '&force=1' : ''}`;
-        const response = await fetchImpl(resolveUrl(`/api/agents/orca-models?${qs}`));
+        const response = await fetchImpl(resolveUrl(buildOrcaModelsPath(agentId, { force })));
         const data = await readJsonOrEmpty(response);
         if (!response.ok || data?.ok === false) {
           return {
@@ -101,7 +106,7 @@ export function createOrcaAgentCatalogAdapter(/** @type {any} */ {
 
     async launchSession(/** @type {any} */ payload = {}) {
       try {
-        const response = await fetchImpl(resolveUrl('/api/agents/sessions/launch'), {
+        const response = await fetchImpl(resolveUrl(AGENTS_API.sessionsLaunch), {
           method: 'POST',
           headers: getHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify(payload),
@@ -140,8 +145,7 @@ export function createOrcaAgentCatalogAdapter(/** @type {any} */ {
       if (!force && botsInflight) return botsInflight;
       const run = (async () => {
         try {
-          const qs = force ? '?force=1' : '';
-          const response = await fetchImpl(resolveUrl(`/api/agents/bots${qs}`), {
+          const response = await fetchImpl(resolveUrl(buildAgentsBotsPath({ force })), {
             headers: getHeaders(),
           });
           const data = await readJsonOrEmpty(response);
@@ -149,7 +153,7 @@ export function createOrcaAgentCatalogAdapter(/** @type {any} */ {
             ? data.bots
               .filter((/** @type {any} */ item) => item && typeof item.id === 'string')
               .map((/** @type {any} */ item) => (
-                typeof item.avatarUrl === 'string' && item.avatarUrl.startsWith('/api/')
+                isApiRelativePath(item.avatarUrl)
                   ? { ...item, avatarUrl: resolveUrl(item.avatarUrl) }
                   : item
               ))
@@ -187,7 +191,7 @@ export function createOrcaAgentCatalogAdapter(/** @type {any} */ {
 
     async selectBot(/** @type {any} */ payload = {}) {
       try {
-        const response = await fetchImpl(resolveUrl('/api/agents/bots/select'), {
+        const response = await fetchImpl(resolveUrl(AGENTS_API.botsSelect), {
           method: 'POST',
           headers: getHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify(payload),

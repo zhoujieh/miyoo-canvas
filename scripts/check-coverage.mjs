@@ -10,6 +10,11 @@ export const CORE_PACKAGES = Object.freeze([
   { name: '@miyoo/schema', dir: 'packages/schema', extraArgs: ['--import', '../../scripts/test-guard-miyoo-home.mjs'] },
   { name: '@miyoo/server', dir: 'packages/server', extraArgs: ['--import', '../../scripts/test-guard-miyoo-home.mjs'] },
   { name: '@miyoo/mcp', dir: 'packages/mcp', extraArgs: ['--import', '../../scripts/test-guard-miyoo-home.mjs'] },
+  {
+    name: '@miyoo/canvas',
+    dir: 'packages/canvas',
+    extraArgs: ['--enable-source-maps', '--import', '../../scripts/test-guard-miyoo-home.mjs', 'test/**/*.test.mjs'],
+  },
 ]);
 
 function round2(value) {

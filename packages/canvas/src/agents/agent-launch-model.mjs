@@ -1,6 +1,8 @@
 // @ts-check
-import { projectUrl } from '../canvas/project-path.mjs';
+import { projectUrl } from '../lib/project-path.mjs';
+import { resolveNextListIndex, scrollListActiveItemIntoView, shouldJumpHighlightPill } from '../lib/list-navigation.mjs';
 import { resolveAgentBrand } from './agent-target.mjs';
+import { buildBotAvatarPath, isApiRelativePath } from './agents-api.mjs';
 
 export const AGENT_LAUNCH_PREF_KEY = 'miyoo:agent-launch-pref:v1';
 export const BOT_PICKER_PREF_KEY = 'miyoo:bot-picker-pref:v1';
@@ -39,13 +41,13 @@ export function parseBotAgentId(/** @type {any} */ agentId) {
 export function deriveBotAvatarApiPath(/** @type {any} */ agent) {
   const parsed = parseBotAgentId(agent?.agentId);
   if (parsed) {
-    return `/api/agents/bots/avatar?host=${encodeURIComponent(parsed.host)}&id=${encodeURIComponent(parsed.id)}`;
+    return buildBotAvatarPath(parsed.host, parsed.id);
   }
   if ((agent?.kind === 'bot' || agent?.connectionMode === 'bot') && typeof agent?.botId === 'string' && agent.botId.trim()) {
     const host = typeof agent?.host === 'string' && agent.host.trim()
       ? agent.host.trim().toLowerCase()
       : (typeof agent?.agentType === 'string' && agent.agentType.trim() ? agent.agentType.trim().toLowerCase() : 'orca');
-    return `/api/agents/bots/avatar?host=${encodeURIComponent(host)}&id=${encodeURIComponent(agent.botId.trim())}`;
+    return buildBotAvatarPath(host, agent.botId.trim());
   }
   return null;
 }
@@ -69,7 +71,7 @@ export function sanitizeBotAvatarUrl(/** @type {any} */ rawUrl, /** @type {any} 
   if (typeof rawUrl !== 'string') return null;
   const trimmed = rawUrl.trim();
   if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return null;
-  if (trimmed.startsWith('/api/')) return projectUrl(trimmed, pathname);
+  if (isApiRelativePath(trimmed)) return projectUrl(trimmed, pathname);
   if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed;
   if (SAFE_DATA_IMAGE_RE.test(trimmed)) return trimmed;
   try {
@@ -633,47 +635,7 @@ export function bindAgentPickerDismissListeners(/** @type {any} */ {
   };
 }
 
-/**
- * 循环计算列表键盘导航（ArrowDown / ArrowUp）的下一个高亮索引。
- */
-export function resolveNextListIndex(/** @type {any} */ currentIndex, /** @type {any} */ key, /** @type {any} */ count) {
-  if (!Number.isFinite(count) || count <= 0) return 0;
-  if (!Number.isFinite(currentIndex) || currentIndex < 0) {
-    if (key === 'ArrowDown') return 0;
-    if (key === 'ArrowUp') return count - 1;
-    return 0;
-  }
-  const safe = currentIndex < count ? currentIndex : 0;
-  if (key === 'ArrowDown') return (safe + 1) % count;
-  if (key === 'ArrowUp') return (safe - 1 + count) % count;
-  return safe;
-}
-
-/**
- * 判断列表高亮背景胶囊是否应跳过位移动画直接 `jump`（根治边缘滚动与首尾回绕抖动）：
- * - 首次定位或 reduced-motion → jump；
- * - 列表发生了滚动（`Math.abs(nextScrollTop - prevScrollTop) > 0.5`）→ jump；
- * - 跨首尾回绕或非相邻跳转（`|nextIndex - prevIndex| > 1`）→ jump；
- * - 屏幕坐标相对变化极小（`<= 2px`）→ jump；
- * - 仅在列表未滚动且可视区内相邻移动时播放平滑滑移动画。
- */
-export function shouldJumpHighlightPill(/** @type {any} */ {
-  prevIndex = null,
-  nextIndex = 0,
-  prevTop = null,
-  nextTop = 0,
-  prevScrollTop = 0,
-  nextScrollTop = 0,
-  reduced = false,
-} = {}) {
-  if (reduced || prevIndex === null || prevTop === null) return true;
-  if (Math.abs(nextScrollTop - prevScrollTop) > 0.5) return true;
-  if (Math.abs(nextIndex - prevIndex) > 1) return true;
-  if (Math.abs((nextTop - nextScrollTop) - (prevTop - prevScrollTop)) <= 2) return true;
-  return false;
-}
-
-export { scrollListActiveItemIntoView } from './agent-list-scroll.mjs';
+export { resolveNextListIndex, scrollListActiveItemIntoView, shouldJumpHighlightPill };
 
 /** 统一解析 AgentPickerPopover / AgentPickerPanel 的实际生效视图。 */
 export function resolveEffectivePickerView(/** @type {any} */ { view = 'create', linkOpen = false, hasActions = false, sessionCount = 0, botCount = 0, hasBots = false, canCreate = true } = {}) {

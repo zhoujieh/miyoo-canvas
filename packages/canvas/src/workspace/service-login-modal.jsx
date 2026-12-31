@@ -2,7 +2,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BRIDGE_CHANNEL, BRIDGE_HOST_TYPES, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 import { disposeQuietly } from '@miyoo/schema/errors';
-import { projectUrl } from '../canvas/project-path.mjs';
+import { projectUrl } from '../lib/project-path.mjs';
 import { PanelHeader as RawPanelHeader, PanelShell as RawPanelShell, SpotlightGuide as RawSpotlightGuide, ToolButton as RawToolButton } from '../ui';
 import { Dialog as RawDialog, Tooltip } from '../ui/controls';
 import { MOTION_PRESETS, getOverlayTransition, motion, useReducedMotion } from '../ui/motion';

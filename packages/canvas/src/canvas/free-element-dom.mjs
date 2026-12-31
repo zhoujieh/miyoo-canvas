@@ -2,7 +2,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { editingEvent } from '../review/review-shortcuts.mjs';
 import { overviewId } from '../workspace/scene-model.mjs';
-import { projectUrl, withPageTokenHeaders } from './project-path.mjs';
+import { projectUrl, withPageTokenHeaders } from '../lib/project-path.mjs';
 import {
   canHandleCanvasPaste,
   clampFreeText,

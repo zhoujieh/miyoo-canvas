@@ -1,6 +1,6 @@
 // @ts-check
 import { commitLayoutOrRollback, commitLayoutWithRetry, withDeferredDualWrite } from '../canvas/dual-write.mjs';
-import { sameJson as same } from '../canvas/shared-utils.mjs';
+import { sameJson as same } from '../lib/shared-utils.mjs';
 import { coordinateOf, rectOf } from './footprint.mjs';
 
 /** @param {any} params */

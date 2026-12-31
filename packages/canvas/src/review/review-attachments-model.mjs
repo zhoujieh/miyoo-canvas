@@ -1,14 +1,15 @@
 // @ts-check
 import { useEffect, useRef, useState } from 'react';
 import { safeRandomUUID } from '@miyoo/schema/uuid';
-import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
+import { projectUrl, withPageTokenHeaders } from '../lib/project-path.mjs';
+import { buildAnnotationMediaPath } from './voice-api.mjs';
 
 const MiB = 1024 ** 2;
 export const DEFAULT_MAX_VIDEO_BYTES = 25 * MiB;
 const imageTypes = ['image/png', 'image/jpeg'];
 export const videoType = 'video/mp4';
 export const attachmentAccept = [...imageTypes, videoType].join(',');
-export const mediaURL = (/** @type {any} */ id) => projectUrl('/api/annotations/media?id=' + encodeURIComponent(id));
+export const mediaURL = (/** @type {any} */ id) => projectUrl(buildAnnotationMediaPath(id));
 export const audioMediaUrl = (/** @type {any} */ id) => mediaURL(id);
 export const attachmentsOf = (/** @type {any} */ item) => Array.isArray(item?.['x-attachments'])
   ? item['x-attachments'].filter(entry => entry && (entry.kind === 'image' || entry.kind === 'video'))

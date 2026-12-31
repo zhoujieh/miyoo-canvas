@@ -1,9 +1,12 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { once } from 'node:events';
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { WORKSPACE_CSS_IMPORTS } from '../packages/canvas/build.mjs';
 import { loadBundledModule } from '../packages/canvas/test/helpers/esbuild-test-helper.mjs';
 
 const canvasRequire = createRequire(path.resolve(fileURLToPath(new URL('../packages/canvas/package.json', import.meta.url))));
@@ -356,6 +359,331 @@ async function runOrphanAndActionRowCheck() {
   };
 }
 
+const CHROME_CANDIDATES = [
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  '/Applications/Chromium.app/Contents/MacOS/Chromium',
+  '/usr/bin/google-chrome',
+  '/usr/bin/google-chrome-stable',
+  '/usr/bin/chromium',
+  '/usr/bin/chromium-browser',
+];
+
+async function findChromeExecutable() {
+  const candidates = process.env.MIYOO_CHROME !== undefined
+    ? [process.env.MIYOO_CHROME].filter(Boolean)
+    : CHROME_CANDIDATES;
+  for (const executable of candidates) {
+    try {
+      await access(executable);
+      return executable;
+    } catch {
+      // 尝试下一路径
+    }
+  }
+  return null;
+}
+
+async function collectRegisteredCssFingerprints() {
+  const canvasDir = path.join(ROOT_DIR, 'packages', 'canvas');
+  const fingerprints = [];
+  for (const spec of WORKSPACE_CSS_IMPORTS) {
+    if (!spec.startsWith('./src/')) continue;
+    if (spec === './src/tokens.css' || spec === './src/workspace.css') continue;
+    const cssPath = path.join(canvasDir, spec);
+    const cssText = await readFile(cssPath, 'utf8');
+    const clean = cssText.replace(/\/\*[\s\S]*?\*\//g, '');
+    // 提取该样式表中首个顶层类选择器（排除 @import/@media 块和裸标签），用于真实浏览器 CSSOM 存在性验证
+    let picked = null;
+    for (const [, rawSel] of clean.matchAll(/(?:^|[}\s])(\.[a-z][a-z0-9_-]{3,})(?=[\s,:{.[>~+])/gi)) {
+      if (rawSel === '.workspace' || rawSel === '.canvas-plane') continue;
+      picked = rawSel;
+      break;
+    }
+    if (picked) fingerprints.push({ file: spec, classSelector: picked });
+  }
+  return fingerprints;
+}
+
+async function waitUntil(probe, label, timeoutMs = 3000) {
+  const deadline = performance.now() + timeoutMs;
+  while (performance.now() < deadline) {
+    const val = await probe();
+    if (val) return val;
+    await delay(25);
+  }
+  throw new Error(`等待超时：${label}`);
+}
+
+async function runDistCanvasCdpSmokeCheck() {
+  const chromeBin = await findChromeExecutable();
+  if (!chromeBin) {
+    return {
+      name: 'dist-canvas-cdp-smoke',
+      ok: true,
+      skipped: true,
+      detail: 'SKIPPED: 未检测到本机 Chrome/Chromium（可设置 MIYOO_CHROME），已明确跳过无头浏览器真产物冒烟',
+    };
+  }
+
+  const tempRoot = await mkdtemp(path.join(tmpdir(), 'miyoo-dist-cdp-smoke-'));
+  const miyooHome = path.join(tempRoot, 'home');
+  const projectDir = path.join(tempRoot, 'smoke-proj');
+  const chromeProfile = path.join(tempRoot, 'chrome-profile');
+  await mkdir(path.join(projectDir, 'canvas'), { recursive: true });
+  await mkdir(miyooHome, { recursive: true });
+  await mkdir(chromeProfile, { recursive: true });
+  await writeFile(path.join(projectDir, 'canvas', 'canvas.json'), JSON.stringify({
+    schema: 'miyoo/0',
+    project: { name: 'smoke-proj' },
+    groups: [{ id: 'main', title: '主流程' }],
+    scenes: [{ id: 'b-smoke', title: '冒烟页', group: 'main', source: { kind: 'placeholder' } }],
+  }, null, 2), 'utf8');
+
+  let serverChild = null;
+  let chromeChild = null;
+  let socket = null;
+  let serverTail = '';
+  let chromeTail = '';
+  try {
+    serverChild = spawn(
+      process.execPath,
+      [SERVER_ENTRY, '--project', projectDir, '--port', '0'],
+      {
+        cwd: ROOT_DIR,
+        env: { ...process.env, MIYOO_HOME: miyooHome, MIYOO_IDLE_MS: '60000' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    );
+    const { hostHeader } = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`冒烟服务启动超时：${serverTail.slice(-300)}`)), 10_000);
+      const onData = chunk => {
+        serverTail = (serverTail + String(chunk)).slice(-2000);
+        const match = serverTail.match(/http:\/\/(127\.0\.0\.1|miyoo\.localhost|localhost):(\d+)/);
+        if (!match) return;
+        const port = Number(match[2]);
+        if (FORBIDDEN_PORTS.has(port)) {
+          clearTimeout(timer);
+          reject(new Error(`检测到禁止端口 ${port}`));
+          return;
+        }
+        clearTimeout(timer);
+        resolve({ hostHeader: `${match[1]}:${port}` });
+      };
+      serverChild.stdout?.on('data', onData);
+      serverChild.stderr?.on('data', onData);
+      serverChild.once('error', err => { clearTimeout(timer); reject(err); });
+      serverChild.once('exit', code => { clearTimeout(timer); reject(new Error(`冒烟服务提前退出 code=${code}：${serverTail.slice(-300)}`)); });
+    });
+
+    const fingerprints = await collectRegisteredCssFingerprints();
+    const smokeStart = performance.now();
+    chromeChild = spawn(chromeBin, [
+      '--headless=new',
+      '--disable-gpu',
+      '--no-first-run',
+      '--no-default-browser-check',
+      '--disable-background-networking',
+      '--remote-debugging-port=0',
+      `--user-data-dir=${chromeProfile}`,
+      'about:blank',
+    ], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const chromeExited = once(chromeChild, 'exit');
+    chromeChild.stdout?.on('data', chunk => { chromeTail = (chromeTail + String(chunk)).slice(-2000); });
+    chromeChild.stderr?.on('data', chunk => { chromeTail = (chromeTail + String(chunk)).slice(-2000); });
+
+    const cdpPort = await waitUntil(async () => {
+      if (chromeChild.exitCode !== null) {
+        throw new Error(`无头 Chrome 提前退出 code=${chromeChild.exitCode}：${chromeTail.slice(-300)}`);
+      }
+      const raw = await readFile(path.join(chromeProfile, 'DevToolsActivePort'), 'utf8').catch(() => '');
+      return raw.split('\n')[0]?.trim() || '';
+    }, 'Chrome CDP 端口', 6000);
+
+    const targets = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json();
+    const pageTarget = targets.find(t => t.type === 'page') ?? targets[0];
+    if (!pageTarget?.webSocketDebuggerUrl) {
+      throw new Error('未获取到 Chrome CDP 页面目标');
+    }
+    socket = new WebSocket(pageTarget.webSocketDebuggerUrl);
+    await new Promise((resolve, reject) => {
+      socket.addEventListener('open', resolve, { once: true });
+      socket.addEventListener('error', reject, { once: true });
+    });
+
+    let serial = 0;
+    const pending = new Map();
+    const consoleErrors = [];
+    const pageErrors = [];
+    socket.addEventListener('message', ({ data }) => {
+      const msg = JSON.parse(String(data));
+      if (msg.method === 'Runtime.exceptionThrown') {
+        pageErrors.push(msg.params?.exceptionDetails?.exception?.description || msg.params?.exceptionDetails?.text || 'Runtime.exceptionThrown');
+      }
+      if (msg.method === 'Runtime.consoleAPICalled' && msg.params?.type === 'error') {
+        consoleErrors.push((msg.params.args ?? []).map(a => a.value ?? a.description ?? '').join(' '));
+      }
+      if (msg.method === 'Log.entryAdded' && msg.params?.entry?.level === 'error') {
+        consoleErrors.push(msg.params.entry.text || 'Log.error');
+      }
+      const entry = pending.get(msg.id);
+      if (!entry) return;
+      pending.delete(msg.id);
+      clearTimeout(entry.timer);
+      if (msg.error) entry.reject(new Error(msg.error.message));
+      else entry.resolve(msg.result);
+    });
+    const call = (method, params = {}) => new Promise((resolve, reject) => {
+      const id = ++serial;
+      const timer = setTimeout(() => { pending.delete(id); reject(new Error(`CDP 超时：${method}`)); }, 5000);
+      pending.set(id, { resolve, reject, timer });
+      socket.send(JSON.stringify({ id, method, params }));
+    });
+    const evaluate = async (fn, ...args) => {
+      const reply = await call('Runtime.evaluate', {
+        expression: `(${fn.toString()})(...${JSON.stringify(args)})`,
+        returnByValue: true,
+        awaitPromise: true,
+      });
+      if (reply.exceptionDetails) {
+        throw new Error(reply.exceptionDetails.exception?.description ?? reply.exceptionDetails.text);
+      }
+      return reply.result?.value;
+    };
+
+    await call('Runtime.enable');
+    await call('Page.enable');
+    await call('Log.enable');
+    await call('Page.addScriptToEvaluateOnNewDocument', {
+      source: `window.__miyooCspViolations = [];
+document.addEventListener('securitypolicyviolation', event => {
+  window.__miyooCspViolations.push({
+    violatedDirective: event.violatedDirective || '',
+    effectiveDirective: event.effectiveDirective || '',
+    blockedURI: event.blockedURI || '',
+  });
+}, true);`,
+    });
+
+    const targetUrl = `http://${hostHeader}/smoke-proj/`;
+    await call('Page.navigate', { url: targetUrl });
+    await waitUntil(() => evaluate(() => Boolean(document.querySelector('.workspace') && document.querySelector('.canvas-plane'))), '构建产物画布首屏渲染', 3000);
+
+    const report = await evaluate(cssFingerprints => {
+      const rootStyle = getComputedStyle(document.documentElement);
+      const workspaceEl = document.querySelector('.workspace');
+      const leftShellEl = document.querySelector('.workspace-left-shell');
+      const planeEl = document.querySelector('.canvas-plane');
+      const wsStyle = workspaceEl ? getComputedStyle(workspaceEl) : null;
+      const leftStyle = leftShellEl ? getComputedStyle(leftShellEl) : null;
+      const planeRect = planeEl ? planeEl.getBoundingClientRect() : null;
+
+      // 探针节点验证关键懒加载/浮层特性 CSS 计算样式真实生效
+      const probeSpecs = [
+        { cls: 'frame-draw-preview', checks: { position: 'absolute', pointerEvents: 'none' } },
+        { cls: 'figma-token-card', checks: { display: 'flex', flexDirection: 'column' } },
+        { cls: 'runner-overlay', checks: { position: 'absolute', zIndex: '20' } },
+        { cls: 'ui-voice-pill', checks: { display: 'flex', height: '28px' } },
+      ];
+      const probeFailures = [];
+      const host = workspaceEl || document.body;
+      for (const spec of probeSpecs) {
+        const el = document.createElement('div');
+        el.className = spec.cls;
+        host.appendChild(el);
+        const cs = getComputedStyle(el);
+        for (const [prop, expected] of Object.entries(spec.checks)) {
+          if (cs[prop] !== expected) {
+            probeFailures.push(`.${spec.cls} ${prop}=${cs[prop]} (预期 ${expected})`);
+          }
+        }
+        el.remove();
+      }
+
+      // 扫描真实加载的 document.styleSheets CSSOM，确认每条已登记样式表均未静默剥离
+      const selectorTexts = [];
+      const collectRules = rules => {
+        for (const rule of rules ?? []) {
+          if (typeof rule.selectorText === 'string') selectorTexts.push(rule.selectorText);
+          if (rule.cssRules) collectRules(rule.cssRules);
+        }
+      };
+      for (const sheet of document.styleSheets) {
+        try { collectRules(sheet.cssRules); } catch { /* 忽略不可读跨域样式表 */ }
+      }
+      const joinedSelectors = selectorTexts.join('\n');
+      const missingRegisteredCss = [];
+      for (const item of cssFingerprints) {
+        if (!joinedSelectors.includes(item.classSelector)) {
+          missingRegisteredCss.push(`${item.file} (${item.classSelector})`);
+        }
+      }
+
+      return {
+        colorsCanvas: rootStyle.getPropertyValue('--colors-canvas').trim(),
+        colorsSurface: rootStyle.getPropertyValue('--colors-surface').trim(),
+        wsDisplay: wsStyle?.display || '',
+        wsOverflow: wsStyle?.overflow || '',
+        wsBg: wsStyle?.backgroundColor || '',
+        leftPosition: leftStyle?.position || '',
+        planeWidth: planeRect?.width ?? 0,
+        stylesheetCount: document.styleSheets.length,
+        probeFailures,
+        missingRegisteredCss,
+        cspViolations: Array.isArray(window.__miyooCspViolations) ? window.__miyooCspViolations : [],
+      };
+    }, fingerprints);
+
+    const elapsedMs = Math.round(performance.now() - smokeStart);
+    await call('Browser.close').catch(() => {});
+    if (!report.colorsCanvas || !report.colorsSurface) {
+      throw new Error(`核心主题 Token 未生效：--colors-canvas="${report.colorsCanvas}", --colors-surface="${report.colorsSurface}"`);
+    }
+    if (report.wsDisplay !== 'flex' || report.wsOverflow !== 'hidden' || report.wsBg === 'rgba(0, 0, 0, 0)') {
+      throw new Error(`.workspace 计算样式异常：display=${report.wsDisplay}, overflow=${report.wsOverflow}, bg=${report.wsBg}`);
+    }
+    if (report.leftPosition !== 'relative' || !(report.planeWidth > 0)) {
+      throw new Error(`画布壳层布局异常：leftPosition=${report.leftPosition}, planeWidth=${report.planeWidth}`);
+    }
+    if (report.probeFailures.length > 0) {
+      throw new Error(`特性样式计算值失效：${report.probeFailures.join('; ')}`);
+    }
+    if (report.missingRegisteredCss.length > 0) {
+      throw new Error(`构建产物缺失已登记样式表：${report.missingRegisteredCss.join(', ')}`);
+    }
+    if (pageErrors.length > 0) {
+      throw new Error(`浏览器运行时未捕获异常：${pageErrors.join(' | ')}`);
+    }
+    if (consoleErrors.length > 0) {
+      throw new Error(`检测到 console.error：${consoleErrors.join(' | ')}`);
+    }
+    if (report.cspViolations.length > 0) {
+      throw new Error(`检测到 securitypolicyviolation：${JSON.stringify(report.cspViolations)}`);
+    }
+    if (elapsedMs > 3000) {
+      throw new Error(`真产物无头冒烟耗时超预算：${elapsedMs}ms > 3000ms`);
+    }
+
+    return {
+      name: 'dist-canvas-cdp-smoke',
+      ok: true,
+      detail: `${targetUrl} 加载与计算样式通过（${fingerprints.length} 份已登记 CSS 全部生效，0 console.error，0 CSP 违规，耗时 ${elapsedMs}ms）`,
+    };
+  } finally {
+    socket?.close();
+    if (chromeChild && chromeChild.exitCode === null) {
+      chromeChild.kill('SIGTERM');
+      await Promise.race([once(chromeChild, 'exit').catch(() => {}), delay(1500)]);
+      if (chromeChild.exitCode === null) chromeChild.kill('SIGKILL');
+    }
+    if (serverChild && serverChild.exitCode === null && !serverChild.killed) {
+      serverChild.kill('SIGTERM');
+      await Promise.race([once(serverChild, 'exit').catch(() => {}), delay(1500)]);
+      if (serverChild.exitCode === null) serverChild.kill('SIGKILL');
+    }
+    await rm(tempRoot, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 async function main() {
   const sha = readGitSha(false);
   const shortSha = readGitSha(true);
@@ -363,6 +691,7 @@ async function main() {
   const checks = [];
   for (const runner of [
     { name: 'server-boot-polluted-env', fn: runServerBootCheck },
+    { name: 'dist-canvas-cdp-smoke', fn: runDistCanvasCdpSmokeCheck },
     { name: 'bot-home-chat-resolve-polluted-env', fn: runBotHomeChatResolveCheck },
     { name: 'bot-send-probe-polluted-env', fn: runBotSendProbeCheck },
     { name: 'agent-send-clean-env-no-sender-terminal', fn: runAgentSendCleanEnvCheck },
@@ -391,7 +720,8 @@ async function main() {
   await writeFile(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`, 'utf8');
   console.log(`verify:runtime ${passed ? 'PASS' : 'FAIL'} receipt=${receiptPath}`);
   for (const c of checks) {
-    console.log(`- [${c.ok ? 'PASS' : 'FAIL'}] ${c.name}: ${c.detail}`);
+    const badge = c.skipped ? 'SKIP' : (c.ok ? 'PASS' : 'FAIL');
+    console.log(`- [${badge}] ${c.name}: ${c.detail}`);
   }
   if (!passed) process.exit(1);
 }

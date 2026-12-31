@@ -411,3 +411,5 @@ export function useOpenExternalBrowser({ currentId, clearBrowserStatus, showTran
     }
   }, [currentId, clearBrowserStatus, showTransientStatus]);
 }
+
+export { useCanvasBags } from '../canvas/canvas-bags.mjs';

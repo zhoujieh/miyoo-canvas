@@ -2,7 +2,7 @@
 import React, { Suspense, lazy } from 'react';
 import { Drawer as RawDrawer, Text as RawText } from '../ui/controls';
 import { PanelClose, PanelHeader as RawPanelHeader, PanelShell as RawPanelShell } from '../ui';
-import { projectSlugFromLocation } from '../canvas/project-path.mjs';
+import { projectSlugFromLocation } from '../lib/project-path.mjs';
 import { WorkspaceChangeSheetLayer } from './workspace-change-sheet';
 
 const ProjectKanbanBoard = lazy(() => import('./project-list').then(m => ({ default: m.ProjectKanbanBoard })));

@@ -2,6 +2,7 @@ import { build } from 'esbuild';
 import { readdir, readFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
+import { apiPathRatchetViolations, layeringImportViolations } from './layering-boundary.mjs';
 
 const sourceRoot = fileURLToPath(new URL('../src/', import.meta.url));
 const packageImport = pkg => new RegExp(`^(?:${pkg})(?:/|$)`);
@@ -666,17 +667,22 @@ export async function uiBoundaryViolations(root = sourceRoot) {
           errors.push(relative + ' ' + boundary.message);
         }
       }
+      errors.push(...layeringImportViolations(relative, paths));
+      errors.push(...apiPathRatchetViolations(source, relative));
       errors.push(...astryxJsOverrideViolations(source, relative));
     }
     if (relative.endsWith('.css')) {
       const css = source.replace(/\/\*[\s\S]*?\*\//g, '');
+      const cssImports = [];
       for (const [, specifier] of css.matchAll(/@import\s+(?:url\(\s*)?['"]?([^'"\s)]+)/gi)) {
+        cssImports.push(specifier);
         for (const boundary of libraryBoundaries) {
           if (!boundary.allowed(relative) && boundary.pattern.test(specifier)) {
             errors.push(relative + ' ' + boundary.message);
           }
         }
       }
+      errors.push(...layeringImportViolations(relative, cssImports));
       const astryxCount = css.match(astryxClassSelector)?.length ?? 0;
       checkRatchet(errors, {
         count: astryxCount,

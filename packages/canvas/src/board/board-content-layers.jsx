@@ -5,7 +5,7 @@ import { Button as _Button, Text as _Text } from '../ui/workspace-controls';
 import { StateView as _StateView } from '../ui/workspace-ui';
 import { openBoardInNewTab, resolveBoardOpenUrl } from './board-open-url.mjs';
 import { boardLoadDeadline, boardLoadLabels, boardSlowAfter } from './board-status.mjs';
-import { projectUrl } from '../canvas/project-path.mjs';
+import { projectUrl } from '../lib/project-path.mjs';
 import {
   formatBoardSourceLabel,
   getSurfaceDriver,

@@ -1,6 +1,6 @@
 // @ts-check
 import { WORKSPACE_PANE_IDS, buildPaneThreadKey } from '@miyoo/schema/surface-model';
-import { projectUrl } from '../canvas/project-path.mjs';
+import { projectUrl } from '../lib/project-path.mjs';
 
 export const COMPONENT_LIBRARY_PANE_KIND = WORKSPACE_PANE_IDS.COMPONENT_LIBRARY;
 export const COMPONENT_LIBRARY_TITLE = '组件库';

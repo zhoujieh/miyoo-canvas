@@ -1,5 +1,5 @@
 // @ts-check
-import { readPageToken, withPageTokenHeaders } from '../canvas/project-path.mjs';
+import { readPageToken, withPageTokenHeaders } from '../lib/project-path.mjs';
 export { readPageToken };
 
 export const TRANSPARENT_PIXEL =

@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { disposeQuietly } from '@miyoo/schema/errors';
 import { createHistoryEngine } from './history-engine.mjs';
-import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
+import { projectUrl, withPageTokenHeaders } from '../lib/project-path.mjs';
 import { collectImageAssetSrcs } from '../canvas/free-elements-model.mjs';
 
 const NOTICE_TIMEOUT_MS = 8000;

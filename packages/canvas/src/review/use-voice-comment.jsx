@@ -1,6 +1,7 @@
 // @ts-check
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
-import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
+import { projectUrl, withPageTokenHeaders } from '../lib/project-path.mjs';
+import { VOICE_API, buildAnnotationMediaPath } from './voice-api.mjs';
 import { safeRandomUUID } from '@miyoo/schema/uuid';
 import { useStoreSelector } from '../lib/create-store.mjs';
 import { preferencesStore } from '../workspace/preferences.mjs';
@@ -17,13 +18,7 @@ import {
 } from './voice-comment-model.mjs';
 import { useVoiceInlineSession } from './use-voice-inline-session';
 import { createVoiceTelemetryStore } from './voice-inline-session-helpers.mjs';
-import {
-  finalizeBrowserDictation,
-  handleBrowserDictationError,
-  isBrowserDictationSupported,
-  shouldAutoFinalizeDictationOnEnd,
-  startBrowserDictation,
-} from './voice-speech-recognition.mjs';
+import { finalizeBrowserDictation, handleBrowserDictationError, isBrowserDictationSupported, shouldAutoFinalizeDictationOnEnd, startBrowserDictation } from './voice-speech-recognition.mjs';
 
 const DEFAULT_PREFS = Object.freeze({
   commentDefaultInput: 'text',
@@ -130,7 +125,7 @@ export function useVoiceComment(/** @type {any} */ {
       /** @type {any} */ let outcome;
       if (!availability.configured && /** @type {string} */ (effectiveBrowserSttState) === 'ready') {
         const transcript = await browserSttClient.transcribe(snapshot.audioBlob, {
-          assetBaseUrl: projectUrl('/api/voice/stt-browser/asset/'),
+          assetBaseUrl: projectUrl(VOICE_API.sttBrowserAssetBase),
           signal: controller.signal,
         });
         const cleaned = String(transcript || '').trim();
@@ -155,12 +150,12 @@ export function useVoiceComment(/** @type {any} */ {
           serverMode,
           voiceApiConfig: prefs?.voiceApiConfig,
           voiceSummarizeProtocol,
-          url: projectUrl('/api/voice/summarize'),
+          url: projectUrl(VOICE_API.summarize),
           transcodeToWav: transcodeAudioBlobToWav,
           browserSttState: effectiveBrowserSttState,
           preferBrowserStt,
           transcribeInBrowser: (/** @type {any} */ blob, /** @type {any} */ opts) => browserSttClient.transcribe(blob, {
-            assetBaseUrl: projectUrl('/api/voice/stt-browser/asset/'),
+            assetBaseUrl: projectUrl(VOICE_API.sttBrowserAssetBase),
             signal: opts?.signal,
           }),
           onAudioUnsupportedDetected: () => {
@@ -214,7 +209,7 @@ export function useVoiceComment(/** @type {any} */ {
 
       // 提炼成功后依次上传原声并原子落盘为正式评论
       const audioId = safeRandomUUID();
-      const uploadRes = await fetch(projectUrl('/api/annotations/media?id=' + encodeURIComponent(audioId)), {
+      const uploadRes = await fetch(projectUrl(buildAnnotationMediaPath(audioId)), {
         method: 'POST',
         headers: withPageTokenHeaders({ 'Content-Type': baseMime }),
         body: snapshot.audioBlob,

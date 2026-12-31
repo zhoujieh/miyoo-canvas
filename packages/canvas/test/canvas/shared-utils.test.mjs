@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { clamp, getSafeStorage, sameJson } from '../../src/canvas/shared-utils.mjs';
+import { clamp, getSafeStorage, sameJson } from '../../src/lib/shared-utils.mjs';
 
 test('[业务] shared-utils：sameJson 保持 JSON.stringify 相等语义', () => {
   assert.equal(sameJson({ a: 1, b: [2, 3] }, { a: 1, b: [2, 3] }), true);

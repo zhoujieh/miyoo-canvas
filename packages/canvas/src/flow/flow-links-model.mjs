@@ -1,5 +1,5 @@
 // @ts-check
-import { clamp, sameJson as same } from '../canvas/shared-utils.mjs';
+import { clamp, sameJson as same } from '../lib/shared-utils.mjs';
 
 /**
  * 计算连线高亮与降噪强调集：

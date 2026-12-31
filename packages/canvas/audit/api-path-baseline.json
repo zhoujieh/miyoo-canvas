@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "description": "packages/canvas/src 非 *-api.mjs / *-api-client.mjs 文件中散落 '/api/' 字面量只降不升棘轮基线（新文件上限 0）",
+  "files": {
+    "board/board-bridge-connect.mjs": 1,
+    "board/board-context.jsx": 2,
+    "board/direct-board-connect.mjs": 1,
+    "board/snapshot-controller.mjs": 1,
+    "board/snapshot-external-queue.mjs": 2,
+    "board/use-live-content-snapshot.jsx": 1,
+    "board/use-native-live-stream.jsx": 4,
+    "canvas/canvas-data.jsx": 5,
+    "canvas/free-element-dom.mjs": 1,
+    "canvas/use-canvas-runtime.jsx": 1,
+    "component-library/use-component-library.jsx": 2,
+    "history/use-canvas-history.jsx": 2,
+    "requirement-board/use-requirement-board.jsx": 1,
+    "runner/runner-overlay.jsx": 1,
+    "workspace/project-list.jsx": 2,
+    "workspace/service-login-modal.jsx": 1,
+    "workspace/status-bar.jsx": 2,
+    "workspace/use-board-refresh.jsx": 1,
+    "workspace/use-service-login.jsx": 1,
+    "workspace/use-workspace-bus-wiring.jsx": 1,
+    "workspace/workspace-left-nav-parts.jsx": 1
+  }
+}

@@ -3,7 +3,7 @@ import { boardLocalPosition, sameBoardPosition } from '../canvas/canvas-guides.m
 import { executePropertyRestore, planPropertyRestore, restoredSceneIds } from '../canvas/property-history.mjs';
 import { mergeSectionAutoExpand } from '../canvas/section-history.mjs';
 import { collectImageAssetSrcs } from '../canvas/free-elements-model.mjs';
-import { sameJson as same } from '../canvas/shared-utils.mjs';
+import { sameJson as same } from '../lib/shared-utils.mjs';
 import { coordinateOf, formatConflictMessage, rectOf } from './footprint.mjs';
 
 /** @param {any} a @param {any} b */

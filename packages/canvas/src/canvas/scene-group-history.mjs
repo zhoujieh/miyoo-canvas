@@ -2,7 +2,7 @@
 import { createSceneModel, nodeRectOf } from '@miyoo/schema/layout';
 import { commitLayoutOrRollback } from './dual-write.mjs';
 import { clearSessionOriginParents, freezeUnplacedScopeNodes } from './section-scope-freeze.mjs';
-import { sameJson as same } from './shared-utils.mjs';
+import { sameJson as same } from '../lib/shared-utils.mjs';
 
 function runAtomicDualWrite(/** @type {any} */ patchDocument, /** @type {any} */ hasLayoutPatch, /** @type {any} */ fn) {
   if (hasLayoutPatch && typeof patchDocument?.withDeferredRefresh === 'function') {

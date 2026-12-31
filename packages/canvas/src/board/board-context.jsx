@@ -16,7 +16,7 @@ import { useBridgeUpdates } from './board-bridge';
 import { openBoardInNewTab, resolveBoardOpenUrl } from './board-open-url.mjs';
 import { notifyBoardReloadEpoch } from '../workspace/use-board-refresh';
 import { buildScenarioDataPatch } from './board-scenario-model.mjs';
-import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
+import { projectUrl, withPageTokenHeaders } from '../lib/project-path.mjs';
 import {
   NATIVE_LIVE_RELOAD_EVENT,
   NATIVE_LIVE_TREE_UPDATED_EVENT,

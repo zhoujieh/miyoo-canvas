@@ -1,7 +1,7 @@
 // @ts-check
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { disposeQuietly } from '@miyoo/schema/errors';
-import { isPageTokenError, projectUrl, refreshPageToken, withPageTokenHeaders } from '../canvas/project-path.mjs';
+import { isPageTokenError, projectUrl, refreshPageToken, withPageTokenHeaders } from '../lib/project-path.mjs';
 import {
   NATIVE_BURST_POLL_MS,
   NATIVE_IDLE_POLL_MS,

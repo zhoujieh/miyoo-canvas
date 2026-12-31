@@ -1,7 +1,8 @@
 // @ts-check
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { disposeQuietly } from '@miyoo/schema/errors';
-import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
+import { projectUrl, withPageTokenHeaders } from '../lib/project-path.mjs';
+import { VOICE_API } from '../review/voice-api.mjs';
 import { defaultAgentCatalogAdapter } from '../agents/agent-catalog-adapter.mjs';
 import {
   buildSelectBotPayload,
@@ -197,6 +198,8 @@ async function requestRuntimeJson(subpath, { method = 'GET', body, fetchImpl = g
   }
 }
 
+export const VOICE_PREPARE_PATHS = Object.freeze([VOICE_API.streamPrepare, VOICE_API.polishPrepare]);
+
 /**
  * @param {string} scopeKey
  * @param {{ fetchImpl?: typeof fetch, useDefaultCache?: boolean }} [options]
@@ -207,8 +210,8 @@ async function fetchVoiceStatusesShared(scopeKey, { fetchImpl = undefined, useDe
   }
   const reqFetch = fetchImpl ?? globalThis.fetch;
   const task = Promise.all([
-    requestRuntimeJson('/api/voice/stream/status', { fetchImpl: reqFetch }),
-    requestRuntimeJson('/api/voice/polish/status', { fetchImpl: reqFetch }),
+    requestRuntimeJson(VOICE_API.streamStatus, { fetchImpl: reqFetch }),
+    requestRuntimeJson(VOICE_API.polishStatus, { fetchImpl: reqFetch }),
   ]).then(([nextStream, nextPolish]) => {
     /** @type {Record<string, any>} */
     const cachePatch = {};
@@ -233,8 +236,8 @@ async function fetchVoiceStatusesShared(scopeKey, { fetchImpl = undefined, useDe
 export async function prepareLocalVoiceShared(scopeKey, { fetchImpl = undefined, useDefaultCache = true } = {}) {
   const reqFetch = fetchImpl ?? globalThis.fetch;
   const [nextStream, nextPolish] = await Promise.all([
-    requestRuntimeJson('/api/voice/stream/prepare', { method: 'POST', body: {}, fetchImpl: reqFetch }),
-    requestRuntimeJson('/api/voice/polish/prepare', { method: 'POST', body: {}, fetchImpl: reqFetch }),
+    requestRuntimeJson(VOICE_API.streamPrepare, { method: 'POST', body: {}, fetchImpl: reqFetch }),
+    requestRuntimeJson(VOICE_API.polishPrepare, { method: 'POST', body: {}, fetchImpl: reqFetch }),
   ]);
   /** @type {Record<string, any>} */
   const cachePatch = {};

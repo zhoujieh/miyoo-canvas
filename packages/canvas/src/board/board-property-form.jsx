@@ -2,7 +2,7 @@
 import React, { useId, useState } from 'react';
 import { Glyph as _Glyph } from '../ui/icons';
 import { IconButton as _IconButton, Selector as _Selector, Text as _Text, VStack, redoKeys, undoKeys } from '../ui/controls';
-import { sameJson as same } from '../canvas/shared-utils.mjs';
+import { sameJson as same } from '../lib/shared-utils.mjs';
 import { ShortcutTooltip as _ShortcutTooltip } from '../workspace/shortcut-tooltip';
 import { deviceGeometry, resolveBoardDefaults } from './devices.mjs';
 import { DeviceSelector } from './device-selector';
