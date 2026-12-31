@@ -17,6 +17,7 @@ export const RUNNER_CHAT_MIN_WIDTH = 320;
 export const RUNNER_CHAT_MAX_WIDTH = 760;
 const RUNNER_STAGE_MIN_WIDTH = 320;
 
+/** @public */
 export { hasInFlightPaneTurn as hasInFlightRunnerTurn };
 
 const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);

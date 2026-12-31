@@ -282,6 +282,7 @@
 - `packages/canvas/src/agents/companion-inline-error.jsx`
 - `packages/canvas/src/agents/use-companion-pill-interaction.jsx`
 - `packages/canvas/src/agents/use-companion-workspace.jsx`
+- `packages/canvas/src/agents/use-pane-thread-controller.mjs`
 - `packages/canvas/src/agents/slash-command-model.mjs`
 - `packages/canvas/src/agents/slash-command-menu.jsx`
 - `packages/canvas/src/review/unified-avatar-pin-model.mjs`
@@ -572,7 +573,8 @@
 - `packages/canvas/src/figma/figma-token-card.jsx`
 - `packages/canvas/src/figma/figma.css`
 - `packages/canvas/src/figma/use-figma-import-controller.jsx`
-- `packages/canvas/src/figma/use-workspace-frame-figma.jsx`
+- `packages/canvas/src/workspace/use-workspace-frame-figma.jsx`
+- `packages/canvas/src/frame/frame-api-client.mjs`
 - `packages/canvas/src/frame/frame-draw.css`
 - `packages/canvas/src/frame/frame-preset-inspector.jsx`
 - `packages/canvas/src/frame/frame-preset-model.mjs`

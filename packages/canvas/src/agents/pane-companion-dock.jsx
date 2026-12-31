@@ -27,6 +27,7 @@ import './pane-companion-dock.css';
 
 /** @public */
 export { preloadCompanionSessionCard, shouldAutoCollapsePaneDock };
+/** @public */
 export { resolvePaneThreadSubmitTarget as resolvePaneDockSubmitTarget };
 
 const CompanionCapsule = /** @type {import('react').ComponentType<any>} */ (RawCompanionCapsule);
