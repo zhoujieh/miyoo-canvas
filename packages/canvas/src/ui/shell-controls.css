@@ -333,13 +333,13 @@
   content: '';
   position: absolute;
   inset-inline-start: calc(-1 * var(--spacing-xxs));
-  inline-size: var(--hairline-width);
+  inline-size: var(--divider-short-width);
   block-size: var(--spacing-md);
   background: var(--edge-weak);
 }
 .ui-panel-grid .canvas-inspector-color-field .canvas-inspector-color-alpha::before {
   content: '';
-  inline-size: var(--hairline-width);
+  inline-size: var(--divider-short-width);
   block-size: var(--spacing-md);
   background: var(--edge-weak);
   flex: none;

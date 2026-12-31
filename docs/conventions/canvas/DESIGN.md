@@ -91,7 +91,7 @@ motion:
 - **表面层级清晰**：遵循「画布底 `--colors-canvas` → 面板/卡片 `--colors-surface` → 交互态填充 `--fill-hover` / `--fill-selected` / `--fill-control` → 悬浮毛玻璃 `--glass-surface`」层级；不透明设置侧栏遵循「面板 → 分组卡片 → 控件」三级表面。列表悬停/键盘焦点胶囊（`--fill-hover`）与已选中行底色（`--fill-selected`）分离并存（hover 更浅、select 更深，悬停已选行不叠黑），键盘方向键只移 hover 胶囊、回车才选中；圆角与容器内边距同心配合（悬浮弹层 `22px` 外 + `10px` 边距 → `12px` 内圆角）。
 - **浮层材质全局托管**：所有浮层、抽屉、弹窗、右键菜单与 Tooltip 的毛玻璃、边框与遮罩由全局主题统一控制（集中承载于 `packages/canvas/src/ui/shell.css`），业务侧禁写不透明覆写或独立阴影；设置抽屉使用更通透的 `--glass-drawer-surface` / `--glass-drawer-filter` 并以 `--glass-card-surface` + `--glass-card-border` 衬托分组白卡；在不支持 `backdrop-filter` 或开启 `prefers-reduced-transparency: reduce` 时统一回退为 `--glass-surface-opaque`。
 - **浮层与胶囊单层材质**：胶囊（`ToolCapsule` / `.workspace-topbar` / `.workspace-pill`）内图标一律使用无壳 `ToolButton`，禁止内嵌 `.workspace-pill` 或二次施加毛玻璃与阴影。
-- **0.5px 发丝线规范**：全画布面板容器边框、悬浮/弹层外轮廓与内容分割线统一使用 `--hairline-width: 0.5px`（及引用它的 `--divider-height`）；Tab 选中下划线、2px 选中/焦点强调框、拖拽 hover 2px 提示线与 AI 呼吸光环明确豁免，保持原有粗细。
+- **0.5px 发丝线与 3 级边框层级规范**：全画布面板容器边框、悬浮/弹层外轮廓与水平/通栏分割线统一使用 `--hairline-width: 0.5px`（及引用它的 `--divider-height`），浮窗边框为纯粹 `0.5px` 均匀边框、不加顶部内高光线；两个行内内容之间的竖向短分割条使用 `--divider-short-width: 1px`（如检查器色值栏内竖短条）。颜色按 3 级语义分层：L1 内部分割线 `--edge-weak`（浅 `6%` / 深 `8%`）、L2 常驻面板与卡片外框 `--workspace-card-border`（浅 `10%` / 深 `12%`，`--glass-card-border` 深色对齐 `12%`）、L3 浮窗与弹出面板外框 `--edge-float`（浅 `8%` / 深 `16%`）。Tab 选中下划线、2px 选中/焦点强调框、拖拽 hover 2px 提示线与 AI 呼吸光环明确豁免，保持原有粗细。
 
 ### 画布组件库与主题 4 条工程铁律
 

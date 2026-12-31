@@ -72,7 +72,12 @@ function checkTokens(text) {
     assert.equal(theme.get('--glass-surface'), theme === base ? 'rgb(250 250 252 / 92%)' : 'rgb(24 24 28 / 92%)', 'glass-surface');
     assert.equal(theme.get('--glass-drawer-surface'), 'var(--surface-floating-bg)', 'glass-drawer-surface');
     assert.equal(theme.get('--glass-card-surface'), 'var(--surface-card-bg)', 'glass-card-surface');
-    assert.equal(theme.get('--glass-card-border'), theme === base ? 'rgb(24 24 27 / 6%)' : 'rgb(255 255 255 / 9%)', 'glass-card-border');
+    assert.equal(theme.get('--glass-card-border'), theme === base ? 'rgb(24 24 27 / 6%)' : 'rgb(255 255 255 / 12%)', 'glass-card-border');
+    assert.equal(theme.get('--workspace-card-border'), theme === base
+      ? 'color-mix(in srgb, var(--colors-text) 10%, transparent)'
+      : 'color-mix(in srgb, var(--colors-text) 12%, transparent)', 'workspace-card-border');
+    assert.equal(theme.get('--edge-weak'), theme === base ? 'rgb(24 24 27 / 6%)' : 'rgb(255 255 255 / 8%)', 'edge-weak');
+    assert.equal(theme.get('--edge-float'), theme === base ? 'rgb(24 24 27 / 8%)' : 'rgb(255 255 255 / 16%)', 'edge-float');
     assert.equal(theme.get('--glass-drawer-filter'), 'var(--surface-floating-filter)', 'glass-drawer-filter');
     for (const [key, light, night] of [['hover', 7, 14], ['selected', 14, 24], ['control', 18, 28]]) {
       assert.equal(theme.get('--fill-' + key), 'rgb(120 120 128 / ' + (theme === base ? light : night) + '%)', key);
@@ -129,7 +134,8 @@ const pairedThemeTokens = [
   '--fill-hover', '--fill-selected', '--fill-control', '--fill-input', '--fill-input-hover', '--edge-input', '--fill-thumb',
   '--glass-surface-opaque', '--glass-surface', '--glass-card-surface', '--glass-card-border',
   '--liquid-glass-surface', '--liquid-glass-shadow', '--liquid-glass-bubble-bg', '--liquid-glass-bubble-shadow',
-  '--edge-weak', '--edge-highlight', '--edge-scroll', '--glass-shadow-popup', '--pin-elevation',
+  '--edge-weak', '--edge-float', '--edge-scroll', '--glass-shadow-popup', '--pin-elevation',
+  '--surface-elevation-float',
 ];
 
 function relativeLuminance(hex) {
@@ -235,6 +241,35 @@ test('.board-title-row 定高绑定 var(--field-height)，防止画板标题行�
   };
   check(workspace);
   assert.throws(() => check(workspace + '.board-title-row{block-size:24px;}'), assert.AssertionError);
+});
+
+test('3 级边框层级、0.5px 浮窗外框与移除顶部高光契约', () => {
+  const themeSection = source.split('@supports')[0];
+  const light = declarations(themeSection, ':root');
+  const dark = declarations(themeSection, ':root[data-theme="dark"]');
+
+  assert.equal(light.get('--hairline-width'), '0.5px');
+  assert.equal(light.get('--divider-short-width'), '1px');
+  assert.equal(light.get('--elevation-outline'), 'var(--edge-float)');
+
+  for (const [label, theme] of [['light', light], ['dark', dark]]) {
+    for (const token of ['--liquid-glass-shadow', '--surface-elevation-float']) {
+      const val = theme.get(token) ?? '';
+      assert.match(val, /0 0 0 var\(--hairline-width\) var\(--edge-float\)/, `${label} ${token} 必须包含 0.5px --edge-float 外框`);
+      assert.doesNotMatch(val, /inset\s+0\s+var\(--hairline-width\)\s+0/, `${label} ${token} 禁止包含顶部内高光线`);
+    }
+    assert.doesNotMatch(theme.get('--liquid-glass-bubble-shadow') ?? '', /inset\s+0\s+var\(--hairline-width\)\s+0/, `${label} --liquid-glass-bubble-shadow 禁止包含顶部内高光线`);
+  }
+  assert.match(light.get('--elevation-float') ?? '', /0 0 0 var\(--hairline-width\) var\(--edge-float\)/);
+  assert.doesNotMatch(light.get('--elevation-float') ?? '', /inset\s+0\s+var\(--hairline-width\)\s+0/);
+
+  assert.doesNotMatch(source, /--edge-highlight\b/, 'tokens.css 不得残留 --edge-highlight');
+  assert.doesNotMatch(primitives, /--edge-highlight\b/, 'primitives.css 不得残留 --edge-highlight');
+
+  const distCss = readFileSync(new URL('../../dist/workspace.css', import.meta.url), 'utf8');
+  assert.doesNotMatch(distCss, /--edge-highlight\b/, 'dist/workspace.css 不得残留 --edge-highlight');
+  assert.match(distCss, /:root\{[^}]*--edge-float:\s*rgb\(24 24 27 \/ 8%\)/, 'dist 浅色 --edge-float 应为 8%');
+  assert.match(distCss, /:root\[data-theme=dark\]\{[^}]*--edge-float:\s*rgb\(255 255 255 \/ 16%\)/, 'dist 深色 --edge-float 应为 16%');
 });
 
 test('世界锚点层层级低于左右侧栏、Chat 圆角继承裁切与 14px 输入字阶守卫', () => {

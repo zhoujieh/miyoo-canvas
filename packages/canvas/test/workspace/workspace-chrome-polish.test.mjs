@@ -187,7 +187,8 @@ test('[业务] 全屏与右侧收起恢复入口具备柔和克制背景、主�
   assert.equal(btnBase.get('background-color'), 'var(--restore-btn-surface)');
   assert.equal(btnBase.get('inline-size'), 'var(--tool-button-size)');
   assert.equal(btnBase.get('block-size'), 'var(--tool-button-size)');
-  assert.match(btnBase.get('box-shadow') ?? '', /color-mix\(in srgb,\s*var\(--colors-text\) 11%,\s*transparent\)/);
+  assert.match(btnBase.get('box-shadow') ?? '', /0 0 0 var\(--hairline-width\) var\(--edge-float\)/);
+  assert.doesNotMatch(btnBase.get('box-shadow') ?? '', /inset\s+0\s+var\(--hairline-width\)\s+0/);
 
   const distCss = loadDistCss();
   assert.match(distCss, /:root\{[^}]*--restore-btn-surface:\s*rgb\(255 255 255 \/ 78%\)/);
