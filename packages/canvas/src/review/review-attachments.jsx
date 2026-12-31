@@ -9,23 +9,20 @@ import {
   attachmentsOf,
   audioAttachmentsOf,
   audioMediaUrl,
-  formatVideoSizeLimit,
   mediaURL,
   prepareAttachment,
   submitAttachments,
-  useReplyDrafts,
 } from './review-attachments-model.mjs';
 
+/** @public */
 export {
   DEFAULT_MAX_VIDEO_BYTES,
   attachmentAccept,
   attachmentsOf,
   audioAttachmentsOf,
   audioMediaUrl,
-  formatVideoSizeLimit,
   prepareAttachment,
   submitAttachments,
-  useReplyDrafts,
 };
 
 export function AttachmentChips(/** @type {any} */ { attachments, onPreview, onRemove, disabled }) {

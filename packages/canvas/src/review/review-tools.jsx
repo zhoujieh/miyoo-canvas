@@ -12,11 +12,10 @@ import {
   dispatchReviewKeydown,
   editingEvent,
   isTextInputEvent,
-  openLayer,
   resolvePlatformShortcutGroups,
-  useReviewShortcuts,
 } from './review-shortcuts.mjs';
 
+/** @public */
 export {
   SHORTCUT_GROUPS,
   composingEvent,
@@ -25,9 +24,7 @@ export {
   dispatchReviewKeydown,
   editingEvent,
   isTextInputEvent,
-  openLayer,
   resolvePlatformShortcutGroups,
-  useReviewShortcuts,
 };
 
 export function ShortcutRowList(/** @type {any} */ { shortcuts, className = 'ui-shortcut-list' }) {

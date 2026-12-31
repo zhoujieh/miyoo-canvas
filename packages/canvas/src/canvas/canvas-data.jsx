@@ -10,9 +10,9 @@ import { sameJson } from './shared-utils.mjs';
 import { clearProjectPersistentSnapshots } from '../board/snapshot-store.mjs';
 import { createCapabilityGate } from '../workspace/capabilities.mjs';
 import { companionStreamStore } from '../agents/companion-stream-store.mjs';
-import { createSseTopicHub, sseTopicHub } from './sse-topic-hub.mjs';
+import { sseTopicHub } from './sse-topic-hub.mjs';
 
-export { createSseTopicHub, sseTopicHub };
+export { sseTopicHub };
 /** @typedef {import('@miyoo/schema/document-types').DocumentName} DocumentName @typedef {import('@miyoo/schema/document-types').DocumentSchemaMap} DocumentSchemaMap @typedef {import('@miyoo/schema/document-types').LayoutDocument} LayoutDocument @typedef {import('@miyoo/schema/document-types').CanvasEtagMap} CanvasEtagMap @typedef {import('@miyoo/schema/document-types').CanvasDataSnapshot} CanvasDataSnapshot @typedef {import('@miyoo/schema/document-types').PatchDocumentOptions} PatchDocumentOptions @typedef {import('@miyoo/schema/document-types').PatchDocumentResult} PatchDocumentResult @typedef {import('@miyoo/schema/document-types').PatchDocumentFn} PatchDocumentFn */
 
 export const historyOrder = () => performance.timeOrigin + performance.now();
