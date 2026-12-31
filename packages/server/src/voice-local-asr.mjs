@@ -101,8 +101,8 @@ export function isVoiceAsrPlatformSupported(platform = process.platform, arch = 
   return platform === 'darwin' && arch === 'arm64';
 }
 
-/** 停顿切段 Pass-2 定稿 + 重置流式上下文。 @param {any} session @param {{ pass2: any, logger: any, segmentId?: string }} ctx */
-async function runAsrFinalizeSegment(session, { pass2, logger, segmentId }) {
+/** 停顿切段 Pass-2 定稿 + 重置流式上下文。 @param {any} session @param {{ pass2: any, logger: any, segmentId?: string, isSessionAlive?: () => boolean, isDisposed?: () => boolean }} ctx */
+async function runAsrFinalizeSegment(session, { pass2, logger, segmentId, isSessionAlive, isDisposed }) {
   const chunks = session.segmentChunks;
   const hadSpeech = session.segmentHasSpeech;
   const fallbackPartial = session.partialText;
@@ -114,11 +114,20 @@ async function runAsrFinalizeSegment(session, { pass2, logger, segmentId }) {
   session.segmentHasSpeech = false;
   session.partialText = '';
   session.segmentSeq = nextSegSeq;
-  try { session.runner = await session.worker.openSession({ sampleRate: session.sampleRate, format: session.format }); }
-  catch (err) { session.runner = oldRunner; logger?.error?.(`[miyoo-voice-asr] 切段重置流式上下文失败: ${/** @type {any} */ (err)?.message || 'unknown'}`); }
+  try {
+    const nextRunner = await session.worker.openSession({ sampleRate: session.sampleRate, format: session.format });
+    if (typeof isSessionAlive === 'function' && !isSessionAlive()) {
+      await Promise.resolve(nextRunner?.cancel?.()).catch(() => {});
+    } else {
+      session.runner = nextRunner;
+    }
+  } catch (err) {
+    session.runner = oldRunner;
+    logger?.error?.(`[miyoo-voice-asr] 切段重置流式上下文失败: ${/** @type {any} */ (err)?.message || 'unknown'}`);
+  }
 
   const pcm = concatFloat32Chunks(chunks);
-  if (!hadSpeech || pcm.length === 0) {
+  if (!hadSpeech || pcm.length === 0 || isDisposed?.()) {
     if (oldRunner && oldRunner !== session.runner) void oldRunner.cancel?.();
     return { sessionId: session.id, segmentId: resolvedSegId, text: '', empty: true, pass2: false, isFinal: true };
   }
@@ -300,6 +309,7 @@ export function createVoiceLocalAsrService({
 
   /** @type {Map<string, any>} */
   const sessions = new Map();
+  let disposed = false;
 
   function sweepExpiredSessions() {
     const cutoff = now() - SESSION_TTL_MS;
@@ -362,6 +372,13 @@ export function createVoiceLocalAsrService({
     } catch (err) {
       reaper.release();
       throw err;
+    }
+    if (disposed || sessions.size >= MAX_ACTIVE_SESSIONS) {
+      await Promise.resolve(runner?.cancel?.()).catch(() => {});
+      reaper.release();
+      throw disposed
+        ? new VoiceRuntimeError(503, 'ASR_DISPOSED', '本地流式语音服务已停止')
+        : new VoiceRuntimeError(429, 'ASR_TOO_MANY_SESSIONS', '并发流式听写会话过多，请稍后重试');
     }
     const sessionId = randomBytes(12).toString('hex');
     sessions.set(sessionId, {
@@ -457,7 +474,13 @@ export function createVoiceLocalAsrService({
     const session = getSessionOrThrow(sessionId);
     session.lastActivityAt = now();
     reaper.touch();
-    return await runAsrFinalizeSegment(session, { pass2, logger, segmentId });
+    return await runAsrFinalizeSegment(session, {
+      pass2,
+      logger,
+      segmentId,
+      isSessionAlive: () => !disposed && sessions.get(session.id) === session,
+      isDisposed: () => disposed,
+    });
   }
 
   /** @param {{ sessionId?: string }} [opts] */
@@ -495,6 +518,7 @@ export function createVoiceLocalAsrService({
   }
 
   async function dispose() {
+    disposed = true;
     for (const [id, session] of sessions.entries()) {
       sessions.delete(id);
       await session.runner?.cancel?.();

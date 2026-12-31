@@ -98,6 +98,7 @@ function startNativeStreamSession(params) {
     paintJpegBytes,
     setAttach,
     onCleanupFlush,
+    sessionStopRef,
   } = params;
 
   let cancelled = false;
@@ -106,6 +107,13 @@ function startNativeStreamSession(params) {
   let phaseTimer = 0;
   const controller = new AbortController();
   const isCancelled = () => cancelled;
+  const stopLocalStream = () => {
+    cancelled = true;
+    clearTimeout(timer);
+    clearTimeout(phaseTimer);
+    controller.abort();
+  };
+  if (sessionStopRef) sessionStopRef.current = stopLocalStream;
   const { startMjpegStream } = createNativeFrameStreamers({
     boardId, etagRef, burstUntilRef, paintJpegBytes, signal: controller.signal, isCancelled, setTimer: (/** @type {any} */ t) => { timer = t; },
   });
@@ -119,7 +127,7 @@ function startNativeStreamSession(params) {
       );
       if (!cancelled && !attachSettled && res.ok) {
         const data = await res.json().then((/** @type {any} */ v) => v, () => null);
-        if (data && (data.phase === 'booting_simulator' || data.phase === 'launching_app')) {
+        if (!cancelled && !attachSettled && data && (data.phase === 'booting_simulator' || data.phase === 'launching_app')) {
           setAttach((/** @type {any} */ prev) => ({
             ...prev,
             phase: data.phase,
@@ -151,6 +159,7 @@ function startNativeStreamSession(params) {
       if (cancelled) return;
       if (res.ok) {
         const payload = await res.json().then((/** @type {any} */ v) => v, () => null);
+        if (cancelled) return;
         setAttach((/** @type {any} */ prev) => ({
           ...prev,
           phase: 'live',
@@ -180,20 +189,19 @@ function startNativeStreamSession(params) {
     });
 
   return () => {
-    cancelled = true;
+    const wasCancelled = cancelled;
+    stopLocalStream();
+    if (sessionStopRef?.current === stopLocalStream) sessionStopRef.current = null;
     onCleanupFlush();
-    clearTimeout(timer);
-    clearTimeout(phaseTimer);
-    controller.abort();
-    // 仅在已完成附着进入实时流后才通知 detach；开机/启动中失焦不中断后台开机
-    if (attachSettled) {
+    // 仅在已完成附着进入实时流且非外部停机中止后才通知 detach；开机/启动中失焦不中断后台开机
+    if (attachSettled && !wasCancelled) {
       void disposeQuietly(postNativeLive({ action: 'detach', boardId }, { keepalive: true }));
     }
   };
 }
 
 /** @param {any} params */
-function bindNativeLiveWindowEvents({ boardId, platform, liveActive, metaRef, resetLiveCanvas, setRetryNonce, setLiveUiTree, setAttach }) {
+function bindNativeLiveWindowEvents({ boardId, platform, liveActive, metaRef, sessionStopRef, resetLiveCanvas, setRetryNonce, setLiveUiTree, setAttach }) {
   if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined;
   const myPlatform = platform ? String(platform).toLowerCase() : '';
   const onLaunch = (/** @type {any} */ event) => {
@@ -225,6 +233,8 @@ function bindNativeLiveWindowEvents({ boardId, platform, liveActive, metaRef, re
     if (event?.detail?.action !== 'stop') return;
     const stoppedPlatform = event.detail?.platform ? String(event.detail.platform).toLowerCase() : '';
     if (stoppedPlatform && myPlatform && stoppedPlatform !== myPlatform) return;
+    sessionStopRef?.current?.();
+    if (sessionStopRef) sessionStopRef.current = null;
     resetLiveCanvas();
     setAttach(IDLE_ATTACH);
   };
@@ -260,6 +270,7 @@ export function useNativeLiveStream({
 
   const { etagRef, bumpEpoch, resetLiveCanvas, snapshotCanvasOnIdle, paintJpegBytes } = frameCache;
 
+  const sessionStopRef = useRef(/** @type {(() => void) | null} */ (null));
   const metaRef = useRef(/** @type {any} */ ({
     forceReloadNext: false,
     pendingLaunch: null,
@@ -275,6 +286,7 @@ export function useNativeLiveStream({
       platform: board?.source?.platform,
       liveActive,
       metaRef,
+      sessionStopRef,
       resetLiveCanvas,
       setRetryNonce,
       setLiveUiTree,
@@ -316,6 +328,7 @@ export function useNativeLiveStream({
       burstUntilRef,
       paintJpegBytes,
       setAttach,
+      sessionStopRef,
       onCleanupFlush: () => {
         flushPendingTextRef.current?.();
         resetLiveCanvas();

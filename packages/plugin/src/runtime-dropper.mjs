@@ -58,7 +58,7 @@ const CORE_RUNTIME_FILES = [
   'canvas-dist/workspace.css',
 ];
 
-const RUNTIME_ENTRYPOINTS = ['mcp-stdio.mjs', 'guide.md', 'schema', 'server', 'canvas-dist', 'version.json'];
+const RUNTIME_ENTRYPOINTS = ['mcp-stdio.mjs', 'guide.md', 'schema', 'stage-kit', 'server', 'canvas-dist', 'version.json'];
 const DEFAULT_KEEP_RELEASES = 3;
 const DEFAULT_RELEASE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 

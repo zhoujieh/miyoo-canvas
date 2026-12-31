@@ -1,8 +1,13 @@
 // @ts-check
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { hasNavigatedAwayFromLogin } from '@miyoo/schema/service-login';
 import { fetchServiceAuthState, subscribeBoardAuthRequired } from '../workspace/service-login-model.mjs';
-import { RUNNER_VIRTUAL_BOARD_ID, resolveRunnerEffectiveLogin } from './runner-model.mjs';
+import {
+  RUNNER_VIRTUAL_BOARD_ID,
+  isRunnerOnLoginRoute,
+  resolveRunnerEffectiveLogin,
+  resolveRunnerStartPath,
+} from './runner-model.mjs';
 
 const AUTH_PROBE_TIMEOUT_MS = 1500;
 
@@ -91,11 +96,21 @@ export function useRunnerAuthProbe({ mode, entry, service, runnerBridges, active
     }
   }, [serviceId, entry?.loginPath, activeRoute, hasLoginCookie, setSessionLogin]);
 
+  const authGuardRef = useRef({ hasLoginCookie, activeRoute, entry });
+  authGuardRef.current = { hasLoginCookie, activeRoute, entry };
+
   useEffect(() => {
     if (!runnerBridges || !serviceId || !entry?.loginPath) return undefined;
     return subscribeBoardAuthRequired(runnerBridges, (/** @type {string} */ boardId) => {
       if (boardId !== RUNNER_VIRTUAL_BOARD_ID) return;
+      const latest = authGuardRef.current;
+      const bridgeRoute = typeof runnerBridges.get?.(RUNNER_VIRTUAL_BOARD_ID)?.state?.route === 'string'
+        ? runnerBridges.get(RUNNER_VIRTUAL_BOARD_ID).state.route
+        : latest.activeRoute;
+      const alreadyUnauthenticated = latest.hasLoginCookie === false
+        || isRunnerOnLoginRoute({ entry: latest.entry, currentRoute: bridgeRoute });
       setSessionLogin(serviceId, false);
+      if (alreadyUnauthenticated) return;
       onAuthExpired?.();
     });
   }, [runnerBridges, serviceId, entry?.loginPath, setSessionLogin, onAuthExpired]);
@@ -109,4 +124,23 @@ export function useRunnerAuthProbe({ mode, entry, service, runnerBridges, active
 
   const probing = Boolean(shouldProbe && sessionOverride === null && authState.key !== probeKey);
   return { probing, hasLoginCookie, refreshAuth, setSessionLogin };
+}
+
+/**
+ * 按 `entryId + hostTag + reloadSeq` 冻结已挂载会话的初始 `startPath`，
+ * 避免登录成功后 `hasLoginCookie` 翻转改写 `source.url` 导致 `<LiveContent>` 卸载销毁存活 iframe。
+ * @param {{ sessionKey: string, entry: any, hasLoginCookie: boolean | null, probing?: boolean }} params
+ * @returns {string}
+ */
+export function useRunnerFrozenStartPath({ sessionKey, entry, hasLoginCookie, probing = false }) {
+  const frozenRef = useRef(/** @type {{ key: string, startPath: string }} */ ({ key: '', startPath: '' }));
+  const computedStartPath = resolveRunnerStartPath({ entry, hasLoginCookie });
+  if (!entry || !sessionKey || probing) {
+    if (frozenRef.current.key) frozenRef.current = { key: '', startPath: '' };
+    return computedStartPath;
+  }
+  if (frozenRef.current.key !== sessionKey) {
+    frozenRef.current = { key: sessionKey, startPath: computedStartPath };
+  }
+  return frozenRef.current.startPath;
 }

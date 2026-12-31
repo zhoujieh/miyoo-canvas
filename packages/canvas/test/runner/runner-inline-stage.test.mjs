@@ -3,7 +3,7 @@ import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { distCssDeclarations, loadDistCss } from '../helpers/dist-css-contract.mjs';
-import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
+import { buildAndStop, canvasRoot, createNodeBundlePlugin, loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 import { mountHook } from '../helpers/react-hook-harness.mjs';
 import { createCommandBus } from '../../src/lib/command-bus.mjs';
 import {
@@ -289,4 +289,128 @@ test('[业务] 构建产物 CSS：.runner-overlay 内嵌铺满右侧大卡片，
 
   const distCss = loadDistCss();
   assert.doesNotMatch(distCss, /\.runner-overlay\{[^}]*position:\s*fixed/);
+});
+
+test('[业务] runner 会话：登录态翻转冻结初始 startPath 不卸载 iframe，且登录页 401 不触发无限重载', async () => {
+  const result = await buildAndStop({
+    absWorkingDir: canvasRoot,
+    stdin: {
+      contents: `
+        export { useRunnerAuthProbe, useRunnerFrozenStartPath } from './src/runner/use-runner-session.jsx';
+        export { emitBoardAuthRequired } from './src/workspace/service-login-model.mjs';
+        export {
+          RUNNER_VIRTUAL_BOARD_ID,
+          buildRunnerBoardAndSource,
+          discoverRunnerCapabilities,
+        } from './src/runner/runner-model.mjs';
+      `,
+      resolveDir: canvasRoot,
+      loader: 'js',
+    },
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'node',
+    jsx: 'automatic',
+    plugins: [createNodeBundlePlugin({ shimReactDom: true })],
+    loader: { '.jsx': 'jsx', '.css': 'empty', '.svg': 'dataurl' },
+  });
+  const mod = await import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text, 'utf8').toString('base64')}`);
+
+  const data = {
+    runtime: {
+      services: [{
+        id: 'shop-dev',
+        label: '微购主站',
+        entryPath: '/home',
+        loginPath: '/login',
+        hasLoggedInCookieCheck: true,
+        proxyOrigin: 'http://shop-dev.demo.localhost:48123',
+        proxy: true,
+      }],
+    },
+    view: { scenes: [] },
+  };
+  const capabilities = mod.discoverRunnerCapabilities({ data, isPublicReview: false });
+  const entry = capabilities.webEntries[0];
+
+  // P1-1：按 entryId + hostTag + reloadSeq 冻结初始 startPath，避免登录成功后改写 source.url 强行卸载 iframe
+  let freezeProps = { sessionKey: 'svc:shop-dev:browser:0', entry, hasLoginCookie: null, probing: true };
+  const freezeHook = mountHook(() => mod.useRunnerFrozenStartPath(freezeProps), []);
+  // probing 期间不冻结
+  assert.equal(freezeHook.result, '/home');
+
+  // 探测完成判定未登录：冻结为 /login
+  freezeProps = { sessionKey: 'svc:shop-dev:browser:0', entry, hasLoginCookie: false, probing: false };
+  freezeHook.render();
+  assert.equal(freezeHook.result, '/login');
+  const beforeLogin = mod.buildRunnerBoardAndSource({
+    state: { mode: 'h5', entryId: entry.id },
+    capabilities,
+    data,
+    hasLoginCookie: false,
+    startPathOverride: freezeHook.result,
+  });
+
+  // 登录成功翻转 hasLoginCookie -> true，但同一会话（entryId + hostTag + reloadSeq 不变）冻结的 startPath 与 source.url 保持不变
+  freezeProps = { sessionKey: 'svc:shop-dev:browser:0', entry, hasLoginCookie: true, probing: false };
+  freezeHook.render();
+  assert.equal(freezeHook.result, '/login');
+  const afterLogin = mod.buildRunnerBoardAndSource({
+    state: { mode: 'h5', entryId: entry.id },
+    capabilities,
+    data,
+    hasLoginCookie: true,
+    startPathOverride: freezeHook.result,
+  });
+  assert.equal(afterLogin.source?.url, beforeLogin.source?.url, '登录态翻转不应改写 source.url 触发 iframe 卸载重建');
+
+  // 显式重载（reloadSeq + 1）后解除冻结并按最新登录态切到 /home
+  freezeProps = { sessionKey: 'svc:shop-dev:browser:1', entry, hasLoginCookie: true, probing: false };
+  freezeHook.render();
+  assert.equal(freezeHook.result, '/home');
+  freezeHook.unmount();
+
+  // P1-2：登录页自身探活 401（hasLoginCookie === false 或路由停在 loginPath）跳过 onAuthExpired 重载
+  let expiredCount = 0;
+  let currentBridgeRoute = '/login?from=home';
+  const fakeBridges = {
+    get: id => (id === mod.RUNNER_VIRTUAL_BOARD_ID ? { state: { route: currentBridgeRoute } } : null),
+  };
+  let probeProps = {
+    mode: 'h5',
+    entry,
+    service: { id: 'shop-dev', hasLoggedInCookieCheck: false },
+    runnerBridges: fakeBridges,
+    activeRoute: '/login?from=home',
+    onAuthExpired: () => { expiredCount += 1; },
+  };
+  const authHook = mountHook(() => mod.useRunnerAuthProbe(probeProps), []);
+  authHook.flush();
+
+  // 1) 当前处于 loginPath 时收到 401：仅标记未登录，绝不触发 onAuthExpired 重载
+  mod.emitBoardAuthRequired(fakeBridges, mod.RUNNER_VIRTUAL_BOARD_ID);
+  authHook.render();
+  assert.equal(expiredCount, 0);
+  assert.equal(authHook.result.hasLoginCookie, false);
+
+  // 2) 处于未登录态（hasLoginCookie === false）且尚未拿到路由时收到 401：同样不触发重载
+  currentBridgeRoute = '';
+  probeProps = { ...probeProps, activeRoute: null };
+  authHook.render();
+  mod.emitBoardAuthRequired(fakeBridges, mod.RUNNER_VIRTUAL_BOARD_ID);
+  assert.equal(expiredCount, 0);
+
+  // 3) 登录后跳离登录页进入业务路由 /orders，再收到真实 401：必须触发 1 次 onAuthExpired 重载回落登录页
+  currentBridgeRoute = '/orders';
+  probeProps = { ...probeProps, activeRoute: '/orders' };
+  authHook.render();
+  authHook.flush();
+  authHook.render();
+  assert.equal(authHook.result.hasLoginCookie, true);
+  mod.emitBoardAuthRequired(fakeBridges, mod.RUNNER_VIRTUAL_BOARD_ID);
+  authHook.render();
+  assert.equal(expiredCount, 1);
+  assert.equal(authHook.result.hasLoginCookie, false);
+  authHook.unmount();
 });

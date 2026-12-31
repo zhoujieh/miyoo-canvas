@@ -198,7 +198,7 @@ function buildNativeRunnerTarget({ state, capabilities, data, defaultBoardTheme 
  * 为当前多端体验状态合成虚拟 `board` 与 `source`（供 `DeviceFrame` / `NativeLiveContainer` 直接消费）。
  * @param {any} params
  */
-export function buildRunnerBoardAndSource({ state, capabilities, data, previews = null, stageSize = { w: 1280, h: 800 }, hasLoginCookie = null }) {
+export function buildRunnerBoardAndSource({ state, capabilities, data, previews = null, stageSize = { w: 1280, h: 800 }, hasLoginCookie = null, startPathOverride = null }) {
   const mode = state?.mode ?? 'h5';
   const defaultBoardTheme = data?.canvas?.defaults?.theme === 'dark' ? 'dark' : 'light';
 
@@ -246,7 +246,7 @@ export function buildRunnerBoardAndSource({ state, capabilities, data, previews 
       data?.devices,
     );
 
-  const startPath = resolveRunnerStartPath({ entry, hasLoginCookie });
+  const startPath = normalizeSafeRelativePath(startPathOverride) || resolveRunnerStartPath({ entry, hasLoginCookie });
   const rawSourceSpec = entry.serviceId
     ? { kind: mode === 'miniapp' ? 'miniapp' : 'url', service: entry.serviceId, path: startPath }
     : { kind: mode === 'miniapp' ? 'miniapp' : 'url', url: entry.url };

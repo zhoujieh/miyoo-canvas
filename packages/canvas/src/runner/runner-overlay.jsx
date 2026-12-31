@@ -21,7 +21,7 @@ import {
 } from './runner-model.mjs';
 import { RunnerTopbar } from './runner-topbar';
 import { RunnerStageContent } from './runner-stage-content';
-import { useRunnerAuthProbe, useRunnerStageSize } from './use-runner-session';
+import { useRunnerAuthProbe, useRunnerFrozenStartPath, useRunnerStageSize } from './use-runner-session';
 
 const STAGE_PADDING_PX = 40;
 
@@ -190,9 +190,15 @@ function MultiDeviceRunnerSession({ data, model, previews, isPublicReview, onClo
     mode: state.mode, entry: activeEntry, service: currentService, runnerBridges, activeRoute, onAuthExpired: triggerReload,
   });
 
+  const hostTag = state.mode === 'pc' ? 'pc' : (state.mode === 'miniapp' ? 'miniapp' : (currentService?.container?.kind === 'app' ? 'app' : 'browser'));
+  const runnerSessionKey = activeEntry ? `${activeEntry.id}:${hostTag}:${state.reloadSeq ?? 0}` : '';
+  const frozenStartPath = useRunnerFrozenStartPath({
+    sessionKey: runnerSessionKey, entry: activeEntry, hasLoginCookie, probing: authProbing,
+  });
+
   const { board, source, nativeTarget, appConfig, nativePoster, entry, adaptive } = useMemo(
-    () => buildRunnerBoardAndSource({ state, capabilities, data, previews, stageSize, hasLoginCookie }),
-    [state, capabilities, data, previews, stageSize, hasLoginCookie],
+    () => buildRunnerBoardAndSource({ state, capabilities, data, previews, stageSize, hasLoginCookie, startPathOverride: frozenStartPath }),
+    [state, capabilities, data, previews, stageSize, hasLoginCookie, frozenStartPath],
   );
   const frameOverride = useMemo(
     () => buildRunnerFrameOverride({
@@ -234,7 +240,6 @@ function MultiDeviceRunnerSession({ data, model, previews, isPublicReview, onClo
   const stackState = runnerBridges.getStack(RUNNER_VIRTUAL_BOARD_ID);
   const hasNativeConfig = Boolean(appConfig && (appConfig.bundleId || appConfig.appId || appConfig.entryScheme || appConfig.entryRoute));
   const showingDeviceShell = state.mode === 'native' ? (!isPublicReview && hasNativeConfig && Boolean(board)) : Boolean(board && source);
-  const hostTag = state.mode === 'pc' ? 'pc' : (state.mode === 'miniapp' ? 'miniapp' : (currentService?.container?.kind === 'app' ? 'app' : 'browser'));
 
   return renderRunnerSessionView({
     overlayRef, reducedMotion, state, capabilities, isPublicReview, activeFrame, stackState,

@@ -303,4 +303,125 @@ describe('voice-polish-rules 四级分层纠偏与 LCS 实词防篡改护栏', (
     assert.equal(res.guardrailTriggered, true);
     assert.equal(res.text, '把圆角调大一点');
   });
+
+  test('[业务] 停顿切段并发停录/取消/销毁：服务端立即释放挂起 WS 槽位，客户端等待切段完成不丢末段 Pass-2 稿', async t => {
+    const home = makeTempDir(t);
+    const manifest = [{ key: 'model/a.bin', size: 3, sha256: 'a'.repeat(64), license: 'Apache-2.0', urls: ['https://github.com/a/b'] }];
+    const verDir = path.join(home, 'voice-runtime', 'asr', 'v-race-test');
+    mkdirSync(path.join(verDir, 'model'), { recursive: true });
+    writeFileSync(path.join(verDir, 'model', 'a.bin'), 'abc');
+    writeFileSync(path.join(verDir, '.ready.json'), JSON.stringify({ manifestVersion: 'v-race-test', ok: true }));
+
+    const createdRunners = [];
+    let openCount = 0;
+    /** @type {((runner: any) => void) | null} */
+    let resolveDelayedOpen = null;
+    const pass2 = createVoicePass2Service({
+      miyooHomeDir: home,
+      asrVersionDir: verDir,
+      platformSupported: true,
+      startWorker: async () => ({
+        pid: 43211,
+        async decode() { return { text: '末段高清稿', empty: false, event: '<|Speech|>' }; },
+        async stop() {},
+      }),
+    });
+    const asr = createVoiceLocalAsrService({
+      miyooHomeDir: home,
+      manifest,
+      manifestVersion: 'v-race-test',
+      platformSupported: true,
+      pass2Service: pass2,
+      startWorker: async () => ({
+        pid: 43212,
+        async openSession() {
+          openCount += 1;
+          const idx = openCount;
+          const makeRunner = () => {
+            const r = {
+              id: idx,
+              cancelled: false,
+              async pushChunk() { return { text: '流式草稿' }; },
+              async finish() { return { text: '流式草稿' }; },
+              async cancel() { this.cancelled = true; },
+            };
+            createdRunners.push(r);
+            return r;
+          };
+          if (idx === 2) {
+            return await new Promise(resolve => { resolveDelayedOpen = () => resolve(makeRunner()); });
+          }
+          return makeRunner();
+        },
+        async stop() {},
+      }),
+    });
+    t.after(() => asr.dispose());
+
+    const started = await asr.startSession({ sampleRate: 16000, format: 'pcm_f32le' });
+    const toneB64 = Buffer.from(makeToneSamples(1600, 0.2).buffer).toString('base64');
+    await asr.pushChunk({ sessionId: started.sessionId, format: 'pcm_f32le', audioBase64: toneB64 });
+
+    // 触发停顿切段，使其挂起在 openSession()
+    const finSegPromise = asr.finalizeSegment({ sessionId: started.sessionId, segmentId: 'seg-race' });
+    await new Promise(r => setTimeout(r, 10));
+    // 切段挂起期间并发 cancelSession 删除会话
+    await asr.cancelSession({ sessionId: started.sessionId });
+    assert.equal(createdRunners[0].cancelled, true);
+
+    // 此时挂起的 openSession 才返回新 runner，必须立即被 cancel() 不泄漏 WS 槽位
+    assert.ok(resolveDelayedOpen, '第二次 openSession 应处于挂起态');
+    resolveDelayedOpen();
+    const segRes = await finSegPromise;
+    assert.equal(createdRunners.length, 2);
+    assert.equal(createdRunners[1].cancelled, true, '死会话挂起的 openSession 新建 runner 必须立即 cancel');
+    assert.equal(segRes.text, '末段高清稿');
+
+    // 客户端：finalizeSegment 在途时并发 finish()，必须等 finalize_segment 返回后再发 finish
+    const actionLog = [];
+    /** @type {((val: any) => void) | null} */
+    let resolveFinalizeFetch = null;
+    const client = createVoiceLocalStreamClient({
+      fetchImpl: async (_url, init) => {
+        const body = JSON.parse(init.body);
+        actionLog.push(body.action);
+        if (body.action === 'start') {
+          return { ok: true, status: 200, json: async () => ({ sessionId: 'cli-s1' }) };
+        }
+        if (body.action === 'chunk') {
+          return { ok: true, status: 200, json: async () => ({ text: '草稿句', empty: false, isFinal: false }) };
+        }
+        if (body.action === 'finalize_segment') {
+          return await new Promise(resolve => {
+            resolveFinalizeFetch = () => resolve({
+              ok: true,
+              status: 200,
+              json: async () => ({ segmentId: body.segmentId, text: '末段高清定稿', empty: false, pass2: true, isFinal: true }),
+            });
+          });
+        }
+        if (body.action === 'finish') {
+          return { ok: true, status: 200, json: async () => ({ text: '', empty: true, isFinal: true, alreadyFinalized: true }) };
+        }
+        return { ok: true, status: 200, json: async () => ({ status: 'cancelled', empty: true, text: '' }) };
+      },
+    });
+    await client.start();
+    await client.pushAudioChunk(makeToneSamples(1600, 0.2));
+
+    const segCall = client.finalizeSegment({ segmentId: 'seg-tail' });
+    await new Promise(r => setTimeout(r, 10));
+    // 停顿切段尚在途中时点击停录/发送
+    const finishCall = client.finish();
+    await new Promise(r => setTimeout(r, 10));
+    assert.deepEqual(actionLog, ['start', 'chunk', 'finalize_segment'], 'finalize_segment 完成前不得抢发 finish');
+
+    assert.ok(resolveFinalizeFetch);
+    resolveFinalizeFetch();
+    const [segDone, finishDone] = await Promise.all([segCall, finishCall]);
+    assert.equal(segDone.text, '末段高清定稿');
+    assert.equal(segDone.pass2, true);
+    assert.deepEqual(actionLog, ['start', 'chunk', 'finalize_segment', 'finish']);
+    assert.equal(finishDone.alreadyFinalized, true);
+  });
 });

@@ -138,7 +138,7 @@ function toTypedPcmSamples(samples, chunkFormat) {
 
 /** 停顿切段执行器（顶层函数以控制工厂函数体量）。 @param {any} st @param {any} opts */
 async function executeFinalizeSegment(st, { segmentId, signal } = {}) {
-  await st.drainPending();
+  await st.drainPending({ includeFinalize: false });
   const sessionId = st.activeSessionId;
   if (!sessionId) return { segmentId: segmentId || '', text: '', empty: true, pass2: false, isFinal: true };
   const buffered = st.segmentRetainedChunks;
@@ -153,7 +153,14 @@ async function executeFinalizeSegment(st, { segmentId, signal } = {}) {
       const recovered = await recoverBufferedPcmViaPass2(buffered, { sampleRate, chunkFormat, fetchImpl, doc, baseUrl, signal });
       const reopened = await requestStreamApi('/api/voice/stream/session', { method: 'POST', body: { action: 'start', sampleRate, format: chunkFormat }, fetchImpl, doc, baseUrl, signal })
         .catch((/** @type {unknown} */ err) => { console.debug?.('[voice-stream] reopen', err); return null; });
-      if (reopened?.sessionId) st.activeSessionId = reopened.sessionId;
+      if (reopened?.sessionId) {
+        if (st.activeSessionId === sessionId) {
+          st.activeSessionId = reopened.sessionId;
+        } else {
+          void requestStreamApi('/api/voice/stream/session', { method: 'POST', body: { action: 'cancel', sessionId: reopened.sessionId }, fetchImpl, doc, baseUrl })
+            .catch((/** @type {unknown} */ err) => { console.debug?.('[voice-stream] reopen-cancel', err); });
+        }
+      }
       const text = typeof recovered?.text === 'string' ? recovered.text.trim() : '';
       return { segmentId: segmentId || '', text, empty: Boolean(recovered?.empty || !text), pass2: Boolean(recovered?.pass2), isFinal: true };
     } catch {
@@ -215,7 +222,7 @@ export function createVoiceLocalStreamClient(/** @type {any} */ {
   const st = {
     activeSessionId: null, lastFailedSessionId: null, lastPartialText: '',
     retainedChunks: [], retainedSampleCount: 0, segmentRetainedChunks: [],
-    isStreaming: false, queuedChunks: [], inflightDrain: null, transientStreamError: null,
+    isStreaming: false, queuedChunks: [], inflightDrain: null, inflightFinalize: null, transientStreamError: null,
     cfg: { fetchImpl, doc, baseUrl, sampleRate, chunkFormat, onPartial, onFinal, onEmpty, onError },
     setStreaming(/** @type {boolean} */ next) { st.isStreaming = next; onStatus?.(next ? 'listening' : 'idle'); },
     drainPending,
@@ -280,14 +287,34 @@ export function createVoiceLocalStreamClient(/** @type {any} */ {
     return startDrainLoop(signal);
   }
 
-  async function drainPending() {
-    while (st.inflightDrain) await st.inflightDrain.catch((/** @type {unknown} */ err) => { console.debug?.('[voice-stream] drain', err); });
+  async function drainPending({ includeFinalize = true } = {}) {
+    while (st.inflightDrain || (includeFinalize && st.inflightFinalize)) {
+      if (st.inflightDrain) {
+        await st.inflightDrain.catch((/** @type {unknown} */ err) => { console.debug?.('[voice-stream] drain', err); });
+      }
+      if (includeFinalize && st.inflightFinalize) {
+        await st.inflightFinalize.catch((/** @type {unknown} */ err) => { console.debug?.('[voice-stream] finalize', err); });
+      }
+    }
     if (st.queuedChunks.length > 0 && st.activeSessionId && !st.transientStreamError) {
       await startDrainLoop(undefined).catch((/** @type {unknown} */ err) => { console.debug?.('[voice-stream] drain', err); });
+      if (includeFinalize && st.inflightFinalize) {
+        await drainPending({ includeFinalize });
+      }
     }
   }
 
-  const finalizeSegment = (/** @type {any} */ opts) => executeFinalizeSegment(st, opts);
+  function finalizeSegment(/** @type {any} */ opts) {
+    const prev = st.inflightFinalize;
+    const run = (async () => {
+      if (prev) await prev.catch((/** @type {unknown} */ err) => { console.debug?.('[voice-stream] prev-finalize', err); });
+      return await executeFinalizeSegment(st, opts);
+    })();
+    st.inflightFinalize = run;
+    return run.finally(() => {
+      if (st.inflightFinalize === run) st.inflightFinalize = null;
+    });
+  }
   const finish = (/** @type {any} */ opts) => executeFinishStream(st, opts);
 
   async function cancel() {
