@@ -8,7 +8,7 @@ import {
   deleteFrameHtml,
   isValidFrameId,
   readFrameHtml,
-} from '../../src/frames/frame-html-store.mjs';
+} from '../src/frames/frame-html-store.mjs';
 
 async function createTempDescDir() {
   return mkdtemp(path.join(os.tmpdir(), 'miyoo-frame-store-'));

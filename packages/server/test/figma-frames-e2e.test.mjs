@@ -4,7 +4,6 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { parseHTML } from 'linkedom';
 import { SCHEMA_VERSION } from '@miyoo/schema';
 import { flatServiceSubdomainLabel, BUILTIN_FRAMES_SERVICE_ID } from '@miyoo/schema/board-subdomain';
 import { buildSafeSelector } from '../src/bridge/anchor-fingerprint.js';
@@ -617,16 +616,63 @@ test('[安全] public-redaction 对 figd_ Figma PAT 与 X-Figma-Token 头完整�
   );
 });
 
+function makeFakeElement({ tagName = 'DIV', id = '', attrs = {}, text = '', parent = null } = {}) {
+  const attrMap = new Map(Object.entries(attrs));
+  if (id) attrMap.set('id', id);
+  const styleValues = new Map();
+  let textVal = text;
+  const el = {
+    nodeType: 1,
+    isConnected: true,
+    tagName,
+    localName: tagName.toLowerCase(),
+    id,
+    className: '',
+    classList: [],
+    parentElement: parent,
+    children: [],
+    childNodes: [],
+    get textContent() { return textVal; },
+    set textContent(v) { textVal = String(v ?? ''); },
+    get innerText() { return textVal; },
+    getAttribute: name => (attrMap.has(name) ? attrMap.get(name) : null),
+    hasAttribute: name => attrMap.has(name),
+    matches: sel => {
+      const m = /^\[([^=\]]+)="([^"]*)"\]$/.exec(sel);
+      if (m) return attrMap.get(m[1]) === m[2];
+      if (sel.startsWith('#')) return id === sel.slice(1);
+      return false;
+    },
+    style: {
+      getPropertyValue: prop => styleValues.get(prop) ?? '',
+      setProperty: (prop, val) => { styleValues.set(prop, String(val)); },
+      removeProperty: prop => { styleValues.delete(prop); },
+    },
+    getBoundingClientRect: () => ({ x: 10, y: 20, width: 120, height: 32, left: 10, top: 20, right: 130, bottom: 52 }),
+    getClientRects: () => [{ x: 10, y: 20, width: 120, height: 32 }],
+  };
+  if (textVal) el.childNodes.push({ nodeType: 3, textContent: textVal, nodeValue: textVal });
+  if (parent) {
+    parent.children.push(el);
+    parent.childNodes.push(el);
+  }
+  return el;
+}
+
 test('[桥接] anchor-fingerprint / selection-describe / styles-inline-patch：最高优先级 data-miyoo-node 与安全叶子文案编辑', () => {
-  const { window, document } = parseHTML(`<!doctype html>
-    <html><body>
-      <div data-miyoo-node="root" id="frame-root">
-        <div data-miyoo-node="n-card" id="card-1">
-          <span data-miyoo-node="n-12_34" id="buy-btn" data-testid="buy-cta">立即购买</span>
-          <span data-miyoo-node="bad&quot;][x" id="fallback-id">非法属性</span>
-        </div>
-      </div>
-    </body></html>`);
+  const root = makeFakeElement({ tagName: 'DIV', id: 'frame-root', attrs: { 'data-miyoo-node': 'root' } });
+  const card = makeFakeElement({ tagName: 'DIV', id: 'card-1', attrs: { 'data-miyoo-node': 'n-card' }, parent: root });
+  const cta = makeFakeElement({ tagName: 'SPAN', id: 'buy-btn', attrs: { 'data-miyoo-node': 'n-12_34', 'data-testid': 'buy-cta' }, text: '立即购买', parent: card });
+  const bad = makeFakeElement({ tagName: 'SPAN', id: 'fallback-id', attrs: { 'data-miyoo-node': 'bad"][x' }, text: '非法属性', parent: card });
+  const all = [root, card, cta, bad];
+  const document = {
+    body: root,
+    documentElement: root,
+    getElementById: id => all.find(el => el.id === id) ?? null,
+    querySelector: sel => all.find(el => el.matches(sel)) ?? null,
+    querySelectorAll: sel => all.filter(el => el.matches(sel)),
+  };
+  const window = { document, innerWidth: 1440, innerHeight: 900, scrollX: 0, scrollY: 0 };
 
   const prevDoc = globalThis.document;
   const prevWin = globalThis.window;
@@ -638,13 +684,6 @@ test('[桥接] anchor-fingerprint / selection-describe / styles-inline-patch：�
     getPropertyValue: prop => el.style?.getPropertyValue?.(prop) ?? '',
   });
   try {
-    const cta = document.getElementById('buy-btn');
-    const card = document.getElementById('card-1');
-    const bad = document.getElementById('fallback-id');
-    for (const el of [cta, card, bad]) {
-      el.getBoundingClientRect = () => ({ x: 10, y: 20, width: 120, height: 32, left: 10, top: 20, right: 130, bottom: 52 });
-      el.getClientRects = () => [{ x: 10, y: 20, width: 120, height: 32 }];
-    }
 
     // 1) buildSafeSelector 最高优先级命中合法 data-miyoo-node（优先于 #id 与 data-testid）
     assert.equal(buildSafeSelector(cta), '[data-miyoo-node="n-12_34"]');

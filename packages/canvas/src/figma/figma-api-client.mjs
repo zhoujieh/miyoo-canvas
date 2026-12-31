@@ -40,6 +40,7 @@ export function patchFrameHtml(frameId, ops, options = {}) {
 
 /**
  * 删除本地 HTML Frame（DELETE /api/frames/:frameId）
+ * @public
  * @param {string} frameId
  * @param {RequestJsonOptions} [options]
  */

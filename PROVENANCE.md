@@ -564,6 +564,22 @@
 - `packages/server/src/bridge/status-color-math.js`
 - `packages/server/src/bridge/styles-inline-patch.js`
 - `packages/server/src/bridge/styles-rule-winner.js`
+- `packages/canvas/src/figma/figma-api-client.mjs`
+- `packages/canvas/src/figma/figma-clipboard-detect.mjs`
+- `packages/canvas/src/figma/figma-import-dialog.jsx`
+- `packages/canvas/src/figma/figma-import-progress.jsx`
+- `packages/canvas/src/figma/figma-token-card.jsx`
+- `packages/canvas/src/figma/figma.css`
+- `packages/canvas/src/figma/use-figma-import-controller.jsx`
+- `packages/canvas/src/figma/use-workspace-frame-figma.jsx`
+- `packages/canvas/src/frame/frame-draw.css`
+- `packages/canvas/src/frame/frame-preset-inspector.jsx`
+- `packages/canvas/src/frame/frame-preset-model.mjs`
+- `packages/canvas/src/frame/frame-style-persistence.mjs`
+- `packages/canvas/src/frame/frame-text-editor.jsx`
+- `packages/canvas/src/frame/use-frame-creation.jsx`
+- `packages/canvas/src/frame/use-frame-draw.jsx`
+- `packages/canvas/src/frame/use-frame-style-bridge.jsx`
 
 服务端图片二进制尺寸校验和 MP4 容器、引用与回收逻辑参考来源 `src/review-storage/review-images.mjs` 与 `src/review-storage/review-videos.mjs`，实现于 `packages/server/src/review-media.mjs`。本仓的评注坐标投影使用页面桥状态，固定水滴钉和悬浮卡结构参考来源 `src/review-tools.jsx`。修改单把本仓 Astryx 差异卡和交接弹窗接到原面板的标题栏和固定底栏。端到端测试使用本机生成的六帧 H.264 视频。
 

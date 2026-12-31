@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import test from 'node:test';
-import { createBlankFrameHtml } from '../../src/frames/frame-html-store.mjs';
+import { createBlankFrameHtml } from '../src/frames/frame-html-store.mjs';
 import {
   BUILTIN_FRAMES_SERVICE_ID,
   buildFrameCspHeader,
@@ -12,8 +12,8 @@ import {
   createBuiltinFramesStaticService,
   isAllowedFrameStaticPath,
   resolveFrameStaticFile,
-} from '../../src/frames/frame-static-service.mjs';
-import { handleFramesApiRequest } from '../../src/frames/frames-api-handler.mjs';
+} from '../src/frames/frame-static-service.mjs';
+import { handleFramesApiRequest } from '../src/frames/frames-api-handler.mjs';
 
 function createMockRequest(method, url, headers = {}, jsonBody = undefined) {
   const chunks = jsonBody === undefined ? [] : [Buffer.from(JSON.stringify(jsonBody), 'utf8')];

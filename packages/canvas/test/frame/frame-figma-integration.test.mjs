@@ -1,20 +1,20 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { BUILTIN_FRAMES_SERVICE_ID } from '@miyoo/schema/board-subdomain';
-import { liveSource } from '../src/board/live-budget.mjs';
-import { getSurfaceDriver } from '../src/board/surface-drivers.mjs';
-import { isVisitorLoginBoard } from '../src/workspace/service-login-model.mjs';
+import { liveSource } from '../../src/board/live-budget.mjs';
+import { getSurfaceDriver } from '../../src/board/surface-drivers.mjs';
+import { isVisitorLoginBoard } from '../../src/workspace/service-login-model.mjs';
 import {
   dispatchReviewKeydown,
   resolvePlatformShortcutGroups,
-} from '../src/review/review-shortcuts.mjs';
+} from '../../src/review/review-shortcuts.mjs';
 import {
   VIEWER_CAPABILITIES,
   createCapabilityGate,
   filterShortcutGroups,
-} from '../src/workspace/capabilities.mjs';
-import { extractClipboardPayload } from '../src/canvas/free-elements-model.mjs';
-import { handleFreeElementPasteEvent } from '../src/canvas/free-element-dom.mjs';
+} from '../../src/workspace/capabilities.mjs';
+import { extractClipboardPayload } from '../../src/canvas/free-elements-model.mjs';
+import { handleFreeElementPasteEvent } from '../../src/canvas/free-element-dom.mjs';
 import {
   applyLocalFrameTextEdit,
   buildFrameEditStyleMap,
@@ -23,8 +23,8 @@ import {
   extractFrameNodeId,
   isLeafTextFrameElement,
   isLocalFrameBoard,
-} from '../src/frame/frame-style-persistence.mjs';
-import { resolveBoardInteractive } from '../src/canvas/board-selection.mjs';
+} from '../../src/frame/frame-style-persistence.mjs';
+import { resolveBoardInteractive } from '../../src/canvas/board-selection.mjs';
 
 function makeKeyEvent(overrides = {}) {
   let prevented = false;

@@ -13,7 +13,7 @@ import {
   resolveFigmaTokenPath,
   saveFigmaToken,
   verifyFigmaToken,
-} from '../../src/figma/figma-token-store.mjs';
+} from '../src/figma/figma-token-store.mjs';
 
 /** @type {string[]} */
 const tempDirs = [];
