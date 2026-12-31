@@ -1,7 +1,7 @@
 // @ts-check
 import { disposeQuietly } from '@miyoo/schema/errors';
 import { isFrameStyleWritebackBoard } from '../board/surface-drivers.mjs';
-import { patchFrameHtml } from '../figma/figma-api-client.mjs';
+import { patchFrameHtml } from './frame-api-client.mjs';
 
 export const FRAME_PATCH_DEBOUNCE_MS = 180;
 const FRAME_NODE_ID_RE = /^(?:root|n-[a-zA-Z0-9_-]{1,80})$/;

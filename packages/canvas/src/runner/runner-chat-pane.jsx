@@ -1,16 +1,12 @@
 // @ts-check
-import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { requestJsonResponse } from '../lib/request-json.mjs';
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Glyph as RawGlyph } from '../ui/icons';
 import {
   LazyCompanionSessionCard,
   getResolvedCompanionSessionCard,
-  preloadCompanionSessionCard,
 } from '../agents/companion-session-card-loader.mjs';
-import { companionStreamStore, useCompanionStreamStore } from '../agents/companion-stream-store.mjs';
-import { useDefaultBotTarget } from '../agents/companion-inline-error';
-import { resolvePaneDockSubmitTarget } from '../agents/pane-companion-dock';
-import { SLASH_ITEM_KINDS } from '../agents/slash-command-model.mjs';
+import { companionStreamStore } from '../agents/companion-stream-store.mjs';
+import { hasInFlightPaneTurn, usePaneThreadController } from '../agents/use-pane-thread-controller.mjs';
 import { WORKSPACE_PANE_IDS, buildPaneThreadKey } from '@miyoo/schema/surface-model';
 import { NATIVE_PLATFORM_LABELS, RUNNER_MODE_LABELS } from './runner-model.mjs';
 
@@ -20,16 +16,8 @@ export const RUNNER_CHAT_DEFAULT_WIDTH = 440;
 export const RUNNER_CHAT_MIN_WIDTH = 320;
 export const RUNNER_CHAT_MAX_WIDTH = 760;
 const RUNNER_STAGE_MIN_WIDTH = 320;
-const RUNNER_INFLIGHT_SYNC_MS = 4000;
-const INFLIGHT_TURN_STATUSES = new Set(['running', 'streaming', 'pending']);
 
-/**
- * 判断多端体验聊天线程中是否存在仍在处理中的轮次（用于开启低频兜底对账）。
- * @param {readonly any[]} turns
- */
-export function hasInFlightRunnerTurn(turns) {
-  return Array.isArray(turns) && turns.some(t => t && INFLIGHT_TURN_STATUSES.has(t.status));
-}
+export { hasInFlightPaneTurn as hasInFlightRunnerTurn };
 
 const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
 const EMPTY = /** @type {readonly any[]} */ (Object.freeze([]));
@@ -206,141 +194,9 @@ function useRunnerChatResize({ storage, onResizingChange = null }) {
 }
 
 /**
- * 管理多端体验右侧聊天栏的线程预热、斜杠选择与 `/api/threads` 发送逻辑。
- * @param {{
- *   contextEnvelope: Record<string, any>,
- *   isPublicReview: boolean,
- *   canCollaborateAgent: boolean,
- *   collab: any,
- *   storage: any,
- *   store: any,
- * }} params
- */
-function useRunnerChatController({ contextEnvelope, isPublicReview, canCollaborateAgent, collab, storage, store }) {
-  const [chatUi, setChatUi] = useState(/** @type {{
-    selectedSkills: string[],
-    selectedMcps: string[],
-    submitError: string,
-    submitErrorCode: string | null,
-  }} */ ({
-    selectedSkills: [], selectedMcps: [], submitError: '', submitErrorCode: null,
-  }));
-  const lastFailedRef = useRef(/** @type {{ text: string, options: any } | null} */ (null));
-
-  const capabilities = useCompanionStreamStore((/** @type {any} */ s) => s.capabilities, store);
-  const turns = useCompanionStreamStore((/** @type {any} */ s) => s.turnsByScene[RUNNER_CHAT_THREAD_KEY] ?? EMPTY, store);
-  const hasInFlight = hasInFlightRunnerTurn(turns);
-  const targetAgent = collab?.targetAgent ?? null;
-  const launchState = collab?.launchState ?? null;
-  const selectedBot = collab?.selectedBot;
-
-  const isBotControlled = selectedBot !== undefined;
-  const { defaultBot } = useDefaultBotTarget({
-    launchState, storage, sceneId: RUNNER_CHAT_THREAD_KEY,
-    enabled: !isBotControlled && !isPublicReview && canCollaborateAgent,
-  });
-  const activeSelectedBot = isBotControlled
-    ? selectedBot
-    : (targetAgent?.kind === 'bot' ? targetAgent : defaultBot);
-  const effectiveTargetAgent = activeSelectedBot ?? targetAgent;
-
-  const syncRunnerThreads = useCallback(() => {
-    if (isPublicReview || !canCollaborateAgent) return;
-    void store.loadSceneThreads({
-      sceneId: RUNNER_CHAT_THREAD_KEY,
-      sceneGroupId: RUNNER_CHAT_THREAD_KEY,
-      anchorId: RUNNER_CHAT_THREAD_KEY,
-      isPublicReview,
-    });
-  }, [isPublicReview, canCollaborateAgent, store]);
-
-  useEffect(() => {
-    if (isPublicReview || !canCollaborateAgent) return undefined;
-    void preloadCompanionSessionCard().catch((/** @type {unknown} */ err) => {
-      console.debug?.('[runner-chat] 预热会话卡失败', err);
-    });
-    syncRunnerThreads();
-    const onResume = () => {
-      if (typeof document === 'undefined' || document.visibilityState === 'visible') syncRunnerThreads();
-    };
-    window.addEventListener('online', onResume);
-    document.addEventListener('visibilitychange', onResume);
-    return () => {
-      window.removeEventListener('online', onResume);
-      document.removeEventListener('visibilitychange', onResume);
-    };
-  }, [isPublicReview, canCollaborateAgent, syncRunnerThreads]);
-
-  useEffect(() => {
-    if (isPublicReview || !canCollaborateAgent || !hasInFlight) return undefined;
-    const timer = setInterval(syncRunnerThreads, RUNNER_INFLIGHT_SYNC_MS);
-    return () => clearInterval(timer);
-  }, [isPublicReview, canCollaborateAgent, hasInFlight, syncRunnerThreads]);
-
-  const selectedSlashIds = useMemo(
-    () => new Set([
-      ...chatUi.selectedSkills.map(id => `${SLASH_ITEM_KINDS.SKILL}:${id}`),
-      ...chatUi.selectedMcps.map(id => `${SLASH_ITEM_KINDS.MCP}:${id}`),
-    ]),
-    [chatUi.selectedSkills, chatUi.selectedMcps],
-  );
-
-  const handleSelectSlashItem = useCallback((/** @type {any} */ item) => {
-    if (!item?.id) return;
-    const key = item.kind === SLASH_ITEM_KINDS.MCP ? 'selectedMcps' : 'selectedSkills';
-    setChatUi(prev => (prev[key].includes(item.id) ? prev : { ...prev, [key]: [...prev[key], item.id] }));
-  }, []);
-
-  const handleSendFollowUp = useCallback(async (/** @type {string} */ rawText, /** @type {any} */ options = null) => {
-    const trimmed = String(rawText ?? '').trim();
-    if (!trimmed || isPublicReview) return false;
-    setChatUi(prev => (prev.submitError ? { ...prev, submitError: '', submitErrorCode: null } : prev));
-    try {
-      const { targetAgentId, targetBotId } = resolvePaneDockSubmitTarget({
-        launchedAgentId: options?.targetAgentId ?? null, options, activeSelectedBot, effectiveTargetAgent,
-      });
-      const { ok, payload } = await requestJsonResponse('/api/threads', {
-        method: 'POST', withPageToken: true,
-        body: {
-          threadKey: RUNNER_CHAT_THREAD_KEY, displayText: trimmed, contextEnvelope,
-          deliveryMode: 'steer', targetAgentId, targetBotId,
-          selectedSkills: chatUi.selectedSkills, selectedMcps: chatUi.selectedMcps,
-        },
-      });
-      if (!ok) {
-        lastFailedRef.current = { text: trimmed, options };
-        setChatUi(prev => ({ ...prev, submitError: payload?.message || '发送失败，请重试', submitErrorCode: payload?.code ?? null }));
-        return false;
-      }
-      lastFailedRef.current = null;
-      if (payload?.turnId) {
-        store.upsertSceneTurns(RUNNER_CHAT_THREAD_KEY, [{
-          turnId: payload.turnId, agentId: payload.agentId ?? targetAgentId ?? targetBotId,
-          anchorIds: [RUNNER_CHAT_THREAD_KEY],
-          messages: [{ index: 0, id: null, role: 'user', kind: 'message', text: trimmed, ts: new Date().toISOString() }],
-          replyExcerpt: '', status: 'running', source: 'runner-direct',
-          createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
-        }], { merge: true });
-      }
-      return true;
-    } catch {
-      lastFailedRef.current = { text: trimmed, options };
-      setChatUi(prev => ({ ...prev, submitError: '发送失败，请检查服务连接', submitErrorCode: 'NETWORK_ERROR' }));
-      return false;
-    }
-  }, [isPublicReview, activeSelectedBot, effectiveTargetAgent, contextEnvelope, chatUi.selectedSkills, chatUi.selectedMcps, store]);
-
-  return {
-    chatUi, setChatUi, lastFailedRef, capabilities,
-    activeSelectedBot, effectiveTargetAgent, selectedSlashIds,
-    handleSelectSlashItem, handleSendFollowUp,
-  };
-}
-
-/**
  * 多端体验右侧常驻 AI 聊天栏：
  * - 默认 440px，支持左边缘自由拖拽调宽（320–760px，自动记忆）与双击复位；
- * - 上方完整聊天记录，下方固定输入框与标准 Agent/Bot 切换器，消息走 `/api/threads` 专属线程。
+ * - 复用共享 `usePaneThreadController`，仅保留右侧调宽栏布局壳，消息走 `/api/threads` 专属线程。
  * @param {{
  *   contextEnvelope: Record<string, any>,
  *   contextSummary: string,
@@ -365,12 +221,18 @@ export function RunnerChatPane({
   const {
     paneRef, width, resizing, handleResizerPointerDown, handleResizerDoubleClick,
   } = useRunnerChatResize({ storage, onResizingChange });
-  const {
-    chatUi, setChatUi, lastFailedRef, capabilities,
-    activeSelectedBot, effectiveTargetAgent, selectedSlashIds,
-    handleSelectSlashItem, handleSendFollowUp,
-  } = useRunnerChatController({
-    contextEnvelope, isPublicReview, canCollaborateAgent, collab, storage, store,
+  const thread = usePaneThreadController({
+    threadKey: RUNNER_CHAT_THREAD_KEY,
+    contextEnvelope,
+    sourceTag: 'runner-direct',
+    isPublicReview,
+    canCollaborateAgent,
+    targetAgent: collab?.targetAgent ?? null,
+    launchState: collab?.launchState ?? null,
+    storage,
+    selectedBot: collab?.selectedBot,
+    preloadCard: true,
+    store,
   });
 
   if (isPublicReview || !canCollaborateAgent) return null;
@@ -414,34 +276,31 @@ export function RunnerChatPane({
               emptyTitle="多端体验助手已就绪"
               emptyDescription="自动携带当前端型与页面路由，遇到问题直接说"
               agents={collab?.agents ?? EMPTY}
-              activeSession={effectiveTargetAgent}
+              activeSession={thread.effectiveTargetAgent}
               launchState={collab?.launchState ?? null}
               storage={storage}
               canCollaborateAgent={canCollaborateAgent}
               voice={collab?.voice ?? null}
               captureIdPrefix="runner:chat:"
               promptVoiceResult={collab?.promptVoiceResult ?? null}
-              selectedBot={activeSelectedBot}
+              selectedBot={thread.activeSelectedBot}
               onSelectBot={collab?.onSelectBot ?? null}
               onSelectSession={collab?.onSelectSession ?? null}
               onCreateSession={collab?.onConfirmLaunch ?? null}
-              onSendFollowUp={handleSendFollowUp}
-              skills={capabilities?.skills ?? EMPTY}
-              mcps={capabilities?.mcps ?? EMPTY}
-              slashCandidates={capabilities?.slashCandidates ?? null}
-              selectedSkills={chatUi.selectedSkills}
-              selectedMcps={chatUi.selectedMcps}
-              selectedSlashIds={selectedSlashIds}
-              onSelectSlashItem={handleSelectSlashItem}
-              onRemoveSkill={(/** @type {string} */ id) => setChatUi(prev => ({ ...prev, selectedSkills: prev.selectedSkills.filter(x => x !== id) }))}
-              onRemoveMcp={(/** @type {string} */ id) => setChatUi(prev => ({ ...prev, selectedMcps: prev.selectedMcps.filter(x => x !== id) }))}
-              submitError={chatUi.submitError}
-              submitErrorCode={chatUi.submitErrorCode}
-              onRetrySubmit={() => {
-                const failed = lastFailedRef.current;
-                if (failed) void handleSendFollowUp(failed.text, failed.options);
-              }}
-              onClearSubmitError={() => setChatUi(prev => ({ ...prev, submitError: '', submitErrorCode: null }))}
+              onSendFollowUp={thread.sendThreadMessage}
+              skills={thread.capabilities?.skills ?? EMPTY}
+              mcps={thread.capabilities?.mcps ?? EMPTY}
+              slashCandidates={thread.capabilities?.slashCandidates ?? null}
+              selectedSkills={thread.selectedSkills}
+              selectedMcps={thread.selectedMcps}
+              selectedSlashIds={thread.selectedSlashIds}
+              onSelectSlashItem={thread.selectSlashItem}
+              onRemoveSkill={thread.removeSkill}
+              onRemoveMcp={thread.removeMcp}
+              submitError={thread.submitError?.message || ''}
+              submitErrorCode={thread.submitError?.code ?? null}
+              onRetrySubmit={() => thread.retryLastSubmit()}
+              onClearSubmitError={thread.clearSubmitError}
               store={store}
             />
           </Suspense>

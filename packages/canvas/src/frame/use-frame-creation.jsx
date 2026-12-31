@@ -1,6 +1,6 @@
 // @ts-check
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { createBlankFrame } from '../figma/figma-api-client.mjs';
+import { createBlankFrame } from './frame-api-client.mjs';
 import { collectCanvasItemIds, makeUniqueCanvasId } from '../flow/expand-board-model.mjs';
 import { clampFrameSize, nextFrameTitle, resolveFramePresetPlacement } from './frame-preset-model.mjs';
 

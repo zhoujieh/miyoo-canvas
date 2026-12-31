@@ -1,24 +1,24 @@
 // @ts-check
 import { useFrameCreation } from '../frame/use-frame-creation';
-import { FigmaImportOverlays, useFigmaImportController } from './use-figma-import-controller';
+import { FigmaImportOverlays, useFigmaImportController } from '../figma/use-figma-import-controller';
 
 export { FigmaImportOverlays };
 
 /**
- * 统一协调 Workspace 的 Frame 创建与 Figma 导入控制器（收口主干 import 扇出与状态胶水）
+ * 统一协调 Workspace 的 Frame 创建与 Figma 导入控制器（收口主干 import 扇出与状态胶水，切断 figma ↔ frame 互引）
  * @param {{
- *   data: any,
- *   scene: any,
- *   current: any,
- *   entries: any[],
- *   model: any,
- *   history: any,
- *   changeMode: any,
- *   chooseScene: any,
- *   selectBoard: any,
- *   locateBoard?: any,
- *   refreshData: any,
- *   showTransientStatus: any,
+ *   data: unknown,
+ *   scene: unknown,
+ *   current: { id: string },
+ *   entries: unknown[],
+ *   model: unknown,
+ *   history: unknown,
+ *   changeMode: (mode: string) => void,
+ *   chooseScene: (next: { id: string, title?: string }) => void,
+ *   selectBoard: (id: string, user?: boolean) => void,
+ *   locateBoard?: ((id: string, animate?: boolean) => boolean) | null,
+ *   refreshData: () => Promise<unknown>,
+ *   showTransientStatus: (msg: string) => void,
  *   canEditCanvas: boolean,
  *   isPublicReview: boolean,
  * }} params
