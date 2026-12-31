@@ -308,7 +308,7 @@ test('L3 拦截局部暗色主题补丁与双套 Token 混用，放行统一新 
   assert.deepEqual(darkThemePatchBaseline, {});
   assert.deepEqual(dualTokenBaseline, {});
   const okErrors = await withTempSrc({
-    'tokens.css': ':root[data-theme="dark"] { --colors-text: #F4F4F5; --color-text-primary: #F4F4F5; }\n',
+    'tokens.css': ':root[data-theme="dark"] { --colors-text: var(--color-text-primary); --canvas-bg: #141418; }\n',
     'panel/unified.css': '.p { color: var(--color-text-primary); background: var(--surface-card-bg); border-color: var(--status-info-fg); fill: var(--chart-series-1); font: var(--typography-body); }\n',
     'panel/legacy-only.css': '.p { color: var(--colors-text); --local-r: var(--rounded-md); font: var(--typography-body); }\n',
   }, uiBoundaryViolations);
@@ -334,7 +334,7 @@ test('L3 拦截局部暗色主题补丁与双套 Token 混用，放行统一新 
 test('L4 拦截 !important 与可见 border 盒框/硬分割线，放行 0/none/transparent 与白名单选择器', async () => {
   assert.deepEqual(importantBaseline, {});
   const okErrors = await withTempSrc({
-    'tokens.css': ':root { --colors-border: #E4E4E7; }\n',
+    'tokens.css': ':root { --colors-border: var(--color-border); }\n',
     'panel/borderless.css': [
       '.a { border: 0; border-top: none; border-bottom: transparent; border-block-start: 0 solid transparent; border-inline: 1px solid transparent; }',
       '.board-frame { border: 1px solid var(--colors-border); }',
@@ -431,5 +431,39 @@ test('L7 拦截 *-api.mjs / *-api-client.mjs 之外新增或超基线的 /api/ �
   assert.deepEqual(badErrors, [
     `canvas/canvas-data.jsx 散落 '/api/' 路径字面量超出存量棘轮上限（当前 ${cap + 1} 处，上限 ${cap} 处）`,
     "review/new-bad.mjs 禁止在 *-api.mjs / *-api-client.mjs 之外新增 '/api/' 路径字面量（发现 2 处，请收口至所属领域 *-api.mjs）",
+  ]);
+});
+
+test('L8 tokens.css 仅允许白名单画布领域前缀与待上游补齐棘轮使用裸色值，通用色必须引用 miyoo-design', async () => {
+  const okErrors = await withTempSrc({
+    'tokens.css': [
+      ':root {',
+      '  --colors-canvas: var(--color-background-body);',
+      '  --colors-text: var(--color-text-primary);',
+      '  --dialog-backdrop: color-mix(in srgb, var(--colors-black) 22%, transparent);',
+      '  --canvas-bg: #FFFFFF;',
+      '  --colors-device-dark: #1C2026;',
+      '  --flow-link-color: #7C22CE;',
+      '  --fill-thumb: #FFFFFF;',
+      '}',
+    ].join('\n'),
+  }, uiBoundaryViolations);
+  assert.deepEqual(okErrors, []);
+
+  const badErrors = await withTempSrc({
+    'tokens.css': [
+      ':root {',
+      '  --colors-text: #18181B;',
+      '  --fill-hover: rgb(120 120 128 / 7%);',
+      '  --fill-thumb: #FFFFFF;',
+      '  --fill-thumb: #4A4A50;',
+      '  --fill-thumb: #000000;',
+      '}',
+    ].join('\n'),
+  }, uiBoundaryViolations);
+  assert.deepEqual(badErrors, [
+    'tokens.css --colors-text 禁止使用裸色值（请引用 @zhoujieh/miyoo-design 语义令牌，仅白名单画布领域前缀允许裸色）',
+    'tokens.css --fill-hover 禁止使用裸色值（请引用 @zhoujieh/miyoo-design 语义令牌，仅白名单画布领域前缀允许裸色）',
+    'tokens.css --fill-thumb 裸色值超出待上游补齐棘轮上限（当前 3 处，上限 2 处）',
   ]);
 });

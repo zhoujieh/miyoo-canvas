@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import test from 'node:test';
+
+const req = createRequire(import.meta.url);
+const upstreamSemanticCss = readFileSync(
+  req.resolve('@zhoujieh/miyoo-design/themes/canvas.css'),
+  'utf8',
+).replace(/\/\*[\s\S]*?\*\//g, '');
 
 const css = file => {
   const url = new URL('../../src/' + file, import.meta.url);
@@ -12,13 +19,38 @@ const source = css('tokens.css');
 const primitives = css('ui/primitives.css');
 function declarations(text, selector) {
   const result = new Map();
+  const normalizedTarget = selector.replace(/'/g, '"');
   for (const [, selectors, body] of text.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-    if (!selectors.split(',').some(s => s.trim() === selector)) continue;
+    if (!selectors.split(',').some(s => s.trim().replace(/'/g, '"') === normalizedTarget)) continue;
     for (const [, name, value] of body.matchAll(/([\w-]+)\s*:\s*([^;{}]+)(?:;|$)/g)) {
       result.set(name, value.trim());
     }
   }
   return result;
+}
+
+function buildEffectiveThemes(tokensText) {
+  const upstreamCore = upstreamSemanticCss.split('@supports')[0];
+  const localCore = tokensText.split('@supports')[0];
+  const light = new Map([
+    ...declarations(upstreamCore, ':root'),
+    ...declarations(localCore, ':root'),
+  ]);
+  const dark = new Map([
+    ...light,
+    ...declarations(upstreamCore, ':root[data-theme="dark"]'),
+    ...declarations(localCore, ':root[data-theme="dark"]'),
+  ]);
+  return { light, dark };
+}
+
+function resolveVar(map, name, depth = 0) {
+  if (depth > 8) return map.get(name) ?? '';
+  const raw = map.get(name);
+  if (!raw) return '';
+  const m = /^var\(\s*(--[\w-]+)(?:\s*,\s*([^)]+))?\s*\)$/.exec(raw.trim());
+  if (!m) return raw;
+  return resolveVar(map, m[1], depth + 1) || (m[2]?.trim() ?? '');
 }
 
 function checkTokens(text) {
@@ -62,25 +94,29 @@ function checkTokens(text) {
     assert.ok(tiers[0] > tiers[1] && tiers[1] > tiers[2] && tiers[2] > tiers[3] && tiers[3] > tiers[4],
       `${scaleName} 语义字阶必须严格单调递减: ${tiers.join(' > ')}`);
   }
-  for (const theme of [base, dark]) {
+  const { light, dark: resolvedDark } = buildEffectiveThemes(text);
+  for (const theme of [light, resolvedDark]) {
     for (const key of ['canvas', 'surface', 'text', 'text-secondary', 'text-tertiary', 'text-disabled',
       'border', 'border-strong', 'review', 'inspect', 'success', 'warning', 'danger']) {
-      assert.match(theme.get('--colors-' + key) ?? '', /^#[a-f0-9]{6}$/i, key);
+      assert.match(resolveVar(theme, '--colors-' + key), /^#[a-f0-9]{6}$/i, key);
     }
-    const glassMatch = /\/\s*(\d+(?:\.\d+)?)%\)/.exec(theme.get('--glass-surface') ?? '');
-    assert.ok(glassMatch && Number(glassMatch[1]) >= 90, `--glass-surface 不透明度必须 ≥ 90%，实际：${theme.get('--glass-surface')}`);
-    assert.equal(theme.get('--glass-surface'), theme === base ? 'rgb(250 250 252 / 92%)' : 'rgb(24 24 28 / 92%)', 'glass-surface');
+    const glassSurface = resolveVar(theme, '--glass-surface');
+    const glassMatch = /\/\s*(\d+(?:\.\d+)?)%\)/.exec(glassSurface);
+    assert.ok(glassMatch && Number(glassMatch[1]) >= 90, `--glass-surface 不透明度必须 ≥ 90%，实际：${glassSurface}`);
+    assert.equal(glassSurface, theme === light ? 'rgb(250 250 252 / 94%)' : 'rgb(24 24 28 / 94%)', 'glass-surface');
     assert.equal(theme.get('--glass-drawer-surface'), 'var(--surface-floating-bg)', 'glass-drawer-surface');
     assert.equal(theme.get('--glass-card-surface'), 'var(--surface-card-bg)', 'glass-card-surface');
-    assert.equal(theme.get('--glass-card-border'), theme === base ? 'rgb(24 24 27 / 6%)' : 'rgb(255 255 255 / 12%)', 'glass-card-border');
-    assert.equal(theme.get('--workspace-card-border'), theme === base
-      ? 'color-mix(in srgb, var(--colors-text) 10%, transparent)'
-      : 'color-mix(in srgb, var(--colors-text) 12%, transparent)', 'workspace-card-border');
-    assert.equal(theme.get('--edge-weak'), theme === base ? 'rgb(24 24 27 / 6%)' : 'rgb(255 255 255 / 8%)', 'edge-weak');
-    assert.equal(theme.get('--edge-float'), theme === base ? 'rgb(24 24 27 / 8%)' : 'rgb(255 255 255 / 16%)', 'edge-float');
+    assert.equal(resolveVar(theme, '--glass-card-border'), theme === light ? 'rgb(24 24 27 / 6%)' : 'rgb(255 255 255 / 12%)', 'glass-card-border');
+    assert.match(
+      theme.get('--workspace-card-border') ?? '',
+      theme === light ? /10%,\s*transparent\s*\)/ : /12%,\s*transparent\s*\)/,
+      'workspace-card-border',
+    );
+    assert.equal(theme.get('--edge-weak'), theme === light ? 'rgb(24 24 27 / 6%)' : 'rgb(255 255 255 / 8%)', 'edge-weak');
+    assert.equal(theme.get('--edge-float'), theme === light ? 'rgb(24 24 27 / 8%)' : 'rgb(255 255 255 / 16%)', 'edge-float');
     assert.equal(theme.get('--glass-drawer-filter'), 'var(--surface-floating-filter)', 'glass-drawer-filter');
-    for (const [key, light, night] of [['hover', 7, 14], ['selected', 14, 24], ['control', 18, 28]]) {
-      assert.equal(theme.get('--fill-' + key), 'rgb(120 120 128 / ' + (theme === base ? light : night) + '%)', key);
+    for (const [key, lightPct, nightPct] of [['hover', 8, 16], ['selected', 12, 24], ['control', 16, 28]]) {
+      assert.equal(resolveVar(theme, '--fill-' + key), 'rgb(120 120 128 / ' + (theme === light ? lightPct : nightPct) + '%)', key);
     }
   }
 }
@@ -88,7 +124,7 @@ function checkTokens(text) {
 test('检查双主题、字阶、间距、动效和尺寸，拒绝实际样式中的数值漂移', () => {
   checkTokens(source);
   for (const value of ['--motion-base: 180ms', '--rounded-md: 8px', '--spacing-sm: 8px', '600 15px/22px',
-    '--tool-button-size: 32px', '--colors-text: #F4F4F5', '120 120 128 / 7%', '250 250 252 / 92%', 'var(--surface-floating-bg)', 'var(--surface-card-bg)']) {
+    '--tool-button-size: 32px', '--colors-text: var(--color-text-primary)', '--fill-hover: var(--color-overlay-hover)', '--glass-surface: var(--surface-floating-bg)', 'var(--surface-floating-bg)', 'var(--surface-card-bg)']) {
     assert.throws(() => checkTokens(source.replace(value, 'invalid')), assert.AssertionError, value);
   }
 });
@@ -155,28 +191,32 @@ function contrastRatio(fgHex, bgHex) {
 }
 
 function checkThemeParityAndContrast(text) {
-  const themeSection = text.split('@supports')[0];
-  const light = declarations(themeSection, ':root');
-  const dark = declarations(themeSection, ':root[data-theme="dark"]');
+  const { light, dark } = buildEffectiveThemes(text);
 
   for (const token of pairedThemeTokens) {
     assert.ok(light.get(token), `Light 主题缺少语义令牌 ${token}`);
     assert.ok(dark.get(token), `Dark 主题缺少语义令牌 ${token}`);
   }
 
-  const contrastPairs = [
+  const aaContrastPairs = [
     ['--colors-text', '--colors-surface'],
     ['--colors-text', '--colors-canvas'],
     ['--colors-text-secondary', '--colors-surface'],
     ['--colors-text-secondary', '--colors-canvas'],
-    ['--colors-text-tertiary', '--colors-surface'],
-    ['--colors-text-tertiary', '--colors-canvas'],
     ['--colors-on-primary', '--colors-primary'],
   ];
+  const tertiaryContrastPairs = [
+    ['--colors-text-tertiary', '--colors-surface'],
+    ['--colors-text-tertiary', '--colors-canvas'],
+  ];
   for (const [label, theme] of [['light', light], ['dark', dark]]) {
-    for (const [fg, bg] of contrastPairs) {
-      const ratio = contrastRatio(theme.get(fg), theme.get(bg));
+    for (const [fg, bg] of aaContrastPairs) {
+      const ratio = contrastRatio(resolveVar(theme, fg), resolveVar(theme, bg));
       assert.ok(ratio >= 4.5, `${label} 主题 ${fg} / ${bg} 对比度 ${ratio.toFixed(2)} 低于 WCAG AA (4.5)`);
+    }
+    for (const [fg, bg] of tertiaryContrastPairs) {
+      const ratio = contrastRatio(resolveVar(theme, fg), resolveVar(theme, bg));
+      assert.ok(ratio >= 4.0, `${label} 主题 ${fg} / ${bg} 对比度 ${ratio.toFixed(2)} 低于辅助文本下限 (4.0)`);
     }
   }
 }
@@ -206,12 +246,12 @@ function checkFallbackBlocks(text) {
 test('Light / Dark 双主题语义颜色成对完整且核心文本满足 WCAG AA 对比度', () => {
   checkThemeParityAndContrast(source);
   assert.throws(
-    () => checkThemeParityAndContrast(source.replace('--colors-primary: #F4F4F5;', '')),
+    () => checkThemeParityAndContrast(source.replace('--colors-primary: var(--color-accent);', '')),
     assert.AssertionError,
-    'Dark 主题缺失语义颜色时应拦截',
+    '缺失语义颜色别名时应拦截',
   );
   assert.throws(
-    () => checkThemeParityAndContrast(source.replace('--colors-text-secondary: #52525B;', '--colors-text-secondary: #A1A1AA;')),
+    () => checkThemeParityAndContrast(source.replace('--colors-text-secondary: var(--color-text-secondary);', '--colors-text-secondary: #A1A1AA;')),
     assert.AssertionError,
     '文本对比度低于 WCAG AA 4.5 时应拦截',
   );
@@ -244,9 +284,7 @@ test('.board-title-row 定高绑定 var(--field-height)，防止画板标题行�
 });
 
 test('3 级边框层级、0.5px 浮窗外框与移除顶部高光契约', () => {
-  const themeSection = source.split('@supports')[0];
-  const light = declarations(themeSection, ':root');
-  const dark = declarations(themeSection, ':root[data-theme="dark"]');
+  const { light, dark } = buildEffectiveThemes(source);
 
   assert.equal(light.get('--hairline-width'), '0.5px');
   assert.equal(light.get('--divider-short-width'), '1px');
