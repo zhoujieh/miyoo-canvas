@@ -661,7 +661,7 @@ test('[鉴权] serveHtml：本地模式不注入 miyoo-server-mode meta 标签�
   const miyooHome = path.join(tmp, 'home');
   process.env.MIYOO_HOME = miyooHome;
   const projectDir = await createProjectFixture(tmp, 'local-demo', 'Local Demo');
-  const app = await start({ port: 0, lock: false, project: projectDir, home: miyooHome });
+  const app = await start({ port: 0, lock: false, project: projectDir, miyooHome });
   t.after(async () => {
     app.server.closeAllConnections();
     await app.close();

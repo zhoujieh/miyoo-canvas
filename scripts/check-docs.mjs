@@ -213,6 +213,27 @@ export function docGovernanceViolations(rootDir = defaultRoot, { strictLegacy = 
         errors.push(`架构文档超过 ${MAX_ARCHITECTURE_LINES} 行上限（${lines}）：docs/architecture/${rel}`);
       }
     }
+    const archMapPath = path.join(archDir, '架构与功能地图.md');
+    if (existsSync(archMapPath)) {
+      const featuresDir = path.join(archDir, 'features');
+      const archCorpus = [
+        readFileSync(archMapPath, 'utf8'),
+        ...(existsSync(featuresDir)
+          ? walkFiles(featuresDir).filter(f => f.endsWith('.md')).map(f => readFileSync(path.join(featuresDir, f), 'utf8'))
+          : []),
+      ].join('\n');
+      for (const relParent of ['packages/canvas/src', 'packages/server/src/domains']) {
+        const absParent = path.join(rootDir, relParent);
+        if (!existsSync(absParent)) continue;
+        for (const entry of readdirSync(absParent, { withFileTypes: true })) {
+          if (!entry.isDirectory() || IGNORED_SYSTEM_FILES.has(entry.name)) continue;
+          const fullRel = `${relParent}/${entry.name}`;
+          if (!archCorpus.includes(fullRel)) {
+            errors.push(`架构地图未覆盖一级目录：${fullRel}（请在 docs/architecture/架构与功能地图.md 或 features/*.md 中登记）`);
+          }
+        }
+      }
+    }
   }
 
   const activeDocs = [

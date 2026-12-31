@@ -86,8 +86,13 @@ async function stream(app, t) {
 }
 
 test('[代理] Presence HTTP/SSE 同步、TTL 清除、请求体与 Host 边界', async t => {
-  const app = await start({ port: 0, hostAdapter: null });
-  t.after(async () => { app.server.closeAllConnections(); await app.close(); });
+  const miyooHome = await mkdtemp(path.join(os.tmpdir(), 'miyoo-presence-home-'));
+  const app = await start({ port: 0, hostAdapter: null, miyooHome });
+  t.after(async () => {
+    app.server.closeAllConnections();
+    await app.close();
+    await rm(miyooHome, { recursive: true, force: true });
+  });
   const events = await stream(app, t);
   assert.equal((await events()).presence, false);
   assert.deepEqual(await events(), { presence: true, payload: { agents: [] } });

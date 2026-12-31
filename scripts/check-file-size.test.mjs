@@ -152,18 +152,30 @@ test('单向棘轮：--update 只允许下调或移出，严禁新增 key；显�
   assert.ok(tooBig.errors.some(e => e.includes('1200 行硬上限')));
 });
 
-test('排除目录（packages/canvas/audit/、dist/、test/、node_modules/）与 *.test.* 不触发报错', async () => {
-  const errors = await withTempRepo(
+test('audit/ 与新 .css 文件已纳管（超 800 行阻断），排除 dist/、test/、node_modules/ 与 *.test.*', async () => {
+  const okErrors = await withTempRepo(
     {
       [DEFAULT_BASELINE_REL]: { maxLines: 800, tolerance: 0, files: {} },
-      'packages/canvas/audit/huge-audit.mjs': makeLines(1500),
       'packages/canvas/dist/bundle.js': makeLines(2000),
       'packages/server/test/huge.mjs': makeLines(1200),
       'node_modules/some-pkg/index.js': makeLines(3000),
       'scripts/huge.test.mjs': makeLines(1200),
       'packages/plugin/src/small.mjs': makeLines(50),
+      'packages/canvas/src/small.css': makeLines(800),
     },
     dir => fileSizeViolations(dir),
   );
-  assert.deepEqual(errors, []);
+  assert.deepEqual(okErrors, []);
+
+  const badErrors = await withTempRepo(
+    {
+      [DEFAULT_BASELINE_REL]: { maxLines: 800, tolerance: 0, files: {} },
+      'packages/canvas/audit/huge-audit.mjs': makeLines(801),
+      'packages/canvas/src/new-huge.css': makeLines(801),
+    },
+    dir => fileSizeViolations(dir),
+  );
+  assert.equal(badErrors.length, 2);
+  assert.ok(badErrors.some(e => e.includes('packages/canvas/audit/huge-audit.mjs（801 行）')));
+  assert.ok(badErrors.some(e => e.includes('packages/canvas/src/new-huge.css（801 行）')));
 });

@@ -78,13 +78,15 @@ test('[代理] 快照使用配置的来源、尺寸和主题，合并并发并�
 });
 
 test('[代理] 代理 Host 无法调用画布快照接口', async () => {
-  const app = await start({ port: 0 });
+  const miyooHome = await mkdtemp(path.join(tmpdir(), 'miyoo-board-snapshots-home-'));
+  const app = await start({ port: 0, miyooHome });
   try {
     const proxy = app.origin.replace('miyoo.localhost', 'site.test.miyoo.localhost');
     const response = await fetch(proxy + '/api/board-snapshot?id=demo', { method: 'POST', headers: { Origin: app.origin } });
     assert.equal(response.status, 421);
   } finally {
     await app.close();
+    await rm(miyooHome, { recursive: true, force: true });
   }
 });
 

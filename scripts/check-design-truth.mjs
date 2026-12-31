@@ -9,12 +9,30 @@
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+const requireFromRoot = createRequire(import.meta.url);
 const defaultTruthPath = path.join(repoRoot, 'node_modules', '@zhoujieh', 'miyoo-design', 'design-truth.json');
 const skipDirs = new Set(['node_modules', '.git', 'dist', '.next', 'coverage']);
+
+export function resolveBrandTruthEntry(targetRoot = repoRoot) {
+  const candidates = [
+    path.join(path.resolve(targetRoot), 'node_modules', '@zhoujieh', 'miyoo-design', 'bin', 'check-brand-truth.mjs'),
+  ];
+  try {
+    candidates.push(requireFromRoot.resolve('@zhoujieh/miyoo-design/brand-check'));
+  } catch {
+    // 若 createRequire 无法解析，回退到根 node_modules 物理路径检查。
+  }
+  candidates.push(path.join(repoRoot, 'node_modules', '@zhoujieh', 'miyoo-design', 'bin', 'check-brand-truth.mjs'));
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return null;
+}
 
 function sha256(filePath) {
   return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
@@ -88,28 +106,23 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   });
   const errors = [...result.errors];
 
-  const brandCheckEntry = path.join(
-    targetRoot,
-    'apps',
-    'site',
-    'node_modules',
-    '@zhoujieh',
-    'miyoo-design',
-    'bin',
-    'check-brand-truth.mjs',
-  );
   const siteDir = path.join(targetRoot, 'apps', 'site');
-  if (fs.existsSync(brandCheckEntry) && fs.existsSync(siteDir)) {
-    const { checkBrandTruth } = await import(pathToFileURL(brandCheckEntry).href);
-    const brandResult = checkBrandTruth({
-      targetDir: siteDir,
-      truthPath: fs.existsSync(truthPath) ? truthPath : undefined,
-      verifyHashes: true,
-    });
-    if (!brandResult.ok) {
-      for (const v of brandResult.violations ?? []) {
-        const loc = v.file ? (v.line ? `${v.file}:${v.line}` : v.file) : 'apps/site';
-        errors.push(`BRAND_TRUTH(${v.rule ?? 'CHECK'}): ${loc}: ${v.message}`);
+  if (fs.existsSync(siteDir)) {
+    const brandCheckEntry = getArg('--brand-checker') ?? resolveBrandTruthEntry(targetRoot);
+    if (!brandCheckEntry || !fs.existsSync(brandCheckEntry)) {
+      errors.push('MISSING_BRAND_CHECKER: 未找到 @zhoujieh/miyoo-design/bin/check-brand-truth.mjs，严禁静默跳过跨仓品牌门禁');
+    } else {
+      const { checkBrandTruth } = await import(pathToFileURL(brandCheckEntry).href);
+      const brandResult = checkBrandTruth({
+        targetDir: siteDir,
+        truthPath: fs.existsSync(truthPath) ? truthPath : undefined,
+        verifyHashes: true,
+      });
+      if (!brandResult.ok) {
+        for (const v of brandResult.violations ?? []) {
+          const loc = v.file ? (v.line ? `${v.file}:${v.line}` : v.file) : 'apps/site';
+          errors.push(`BRAND_TRUTH(${v.rule ?? 'CHECK'}): ${loc}: ${v.message}`);
+        }
       }
     }
   }
