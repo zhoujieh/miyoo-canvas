@@ -1,5 +1,7 @@
 // @ts-check
+import path from 'node:path';
 import { localRequest } from '@miyoo/server/control';
+import { resolveProjectLocation } from '@miyoo/server/project-location';
 import { resolvePreviewAuthHeaders } from './project-routing.mjs';
 import { logMcpStderr } from './stderr-log.mjs';
 import { resolveBoundSlug } from './tools/common.mjs';
@@ -65,8 +67,9 @@ export async function callServerHttpFastpath(options, retried = false) {
       });
     }
     const originKey = ctx.origin.origin ?? ctx.origin.href;
-    const blockedUntil = offlineOriginUntil.get(originKey) ?? 0;
-    if (blockedUntil > Date.now()) {
+    const projectCacheKey = `${originKey}\0${ctx.project}`;
+    const now = Date.now();
+    if ((offlineOriginUntil.get(originKey) ?? 0) > now || (offlineOriginUntil.get(projectCacheKey) ?? 0) > now) {
       return { hit: false, reason: 'offline' };
     }
     const slug = await resolveBoundSlug({
@@ -77,9 +80,10 @@ export async function callServerHttpFastpath(options, retried = false) {
       requireReachable: true,
     });
     if (!slug) {
-      offlineOriginUntil.set(originKey, Date.now() + OFFLINE_CACHE_TTL_MS);
+      offlineOriginUntil.set(projectCacheKey, Date.now() + OFFLINE_CACHE_TTL_MS);
       return { hit: false, reason: 'offline' };
     }
+    offlineOriginUntil.delete(projectCacheKey);
     const authHeaders = await resolvePreviewAuthHeaders({
       origin: ctx.origin,
       miyooHomeDir: ctx.miyooHomeDir,
@@ -142,11 +146,17 @@ export async function callServerHttpFastpath(options, retried = false) {
  * @returns {Promise<{ hit: true, data: any } | { hit: false, reason: string }>}
  */
 export async function callMcpFastpath(payload, ctx, retried = false) {
+  let body = payload;
+  if (payload && typeof payload === 'object' && payload.projectDir === undefined && ctx?.project) {
+    const location = await resolveProjectLocation(ctx.project)
+      .catch(() => ({ root: path.resolve(ctx.project) }));
+    body = { ...payload, projectDir: location.root };
+  }
   return callServerHttpFastpath({
     ctx,
     method: 'POST',
     subpath: '/api/mcp-fastpath',
-    body: payload,
+    body,
     errorLabel: 'MCP 直通返回',
   }, retried);
 }

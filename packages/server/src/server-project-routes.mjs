@@ -145,7 +145,16 @@ export function createProjectRequestHandler(rawDeps) {
   const { runtime, http, options = {} } = deps;
   const { container, ownsContainer } = resolveRouteDomainContainer(deps);
   let fallbackIconResolver = null;
-  let figmaImportManager = options.figmaImportManager ?? null;
+  if (!container.has('figmaImportManager')) {
+    container.registerServerService('figmaImportManager', {
+      create: () => options.figmaImportManager ?? createFigmaImportManager({
+        miyooHome: deps.runtime.capturedMiyooHome,
+        ...(options.figmaImportOptions ?? {}),
+      }),
+      onProjectUnload: (/** @type {ReturnType<typeof createFigmaImportManager>} */ svc, /** @type {Record<string, unknown>} */ meta) => svc?.abortForProject?.(meta),
+      dispose: (/** @type {ReturnType<typeof createFigmaImportManager>} */ svc) => svc?.dispose?.(),
+    }, 'figma');
+  }
 
   /** @type {ProjectRouteSharedServices} */
   const shared = {
@@ -163,10 +172,7 @@ export function createProjectRequestHandler(rawDeps) {
     getLocalPolishManager: () => container.get('localPolishManager'),
     getSurfaceProjectState: meta => container.getProjectService(meta, 'surfaceProjectState'),
     getCollabProjectState: meta => container.getProjectService(meta, 'collabProjectState'),
-    getFigmaImportManager: () => (figmaImportManager ??= createFigmaImportManager({
-      miyooHome: deps.runtime.capturedMiyooHome,
-      ...(options.figmaImportOptions ?? {}),
-    })),
+    getFigmaImportManager: () => container.get('figmaImportManager'),
   };
 
   const dispatchRoute = createProjectRouteDispatcher(PROJECT_ROUTE_REGISTRY, {

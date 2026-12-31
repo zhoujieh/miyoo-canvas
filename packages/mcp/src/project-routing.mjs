@@ -365,12 +365,10 @@ export function createRegistrationManager({
       const location = await resolveProjectLocation(entry.project);
       const projectId = projectIdFor(location.root);
       const slug = await resolveBoundSlug({
-        project: entry.project,
-        origin: entry.origin,
-        profile: entry.profile,
-        miyooHomeDir: entry.miyooHomeDir,
+        project: entry.project, origin: entry.origin, profile: entry.profile,
+        miyooHomeDir: entry.miyooHomeDir, requireReachable: true,
       });
-      if (!remove && isClosed()) return false;
+      if (!slug || (!remove && isClosed())) return false;
       const endpoint = '/' + encodeURIComponent(slug) + '/api/agents'
         + (remove ? '/' + encodeURIComponent(regAgentId) : '');
       const clientType = getClientType();

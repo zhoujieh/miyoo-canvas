@@ -3,10 +3,6 @@
  * 本地 HTML Frame 与 Figma 导入路由处理器工厂（供 `server-project-routes.mjs` 按注册表 1-to-1 绑定）。
  */
 
-import { stat } from 'node:fs/promises';
-import path from 'node:path';
-import { read as readSchemaDoc } from '@miyoo/schema';
-import { ignoreExpectedError } from '@miyoo/schema/errors';
 import { defaultCommitProjectDocs } from '../figma/figma-import-commit.mjs';
 import { handleFigmaApiRequest } from '../figma/figma-import-service.mjs';
 import { handleFramesApiRequest } from './frames-api-handler.mjs';
@@ -21,37 +17,53 @@ import { handleFramesApiRequest } from './frames-api-handler.mjs';
  * @param {ProjectRouteContext} ctx
  */
 async function dispatchFigmaApiRoute(ctx) {
-  const { rt } = ctx;
+  const { rt, meta } = ctx;
   const withInternalWrite = rt?.events?.withInternalWrite ?? rt?.events?.stateEngine?.withInternalWrite ?? null;
+  const profileDir = ctx.deps.runtime.resolveEffectiveProfileDir?.(meta) ?? null;
   const figmaImportOpts = ctx.deps.options?.figmaImportOptions;
   return await handleFigmaApiRequest({
     ...ctx,
+    projectDir: meta?.projectDir,
+    profileDir,
+    slug: meta?.slug,
     ...(figmaImportOpts?.fetchImpl ? { fetchImpl: figmaImportOpts.fetchImpl } : {}),
     ...(figmaImportOpts?.sleepImpl ? { sleepImpl: figmaImportOpts.sleepImpl } : {}),
     figmaManager: ctx.shared.getFigmaImportManager(),
     notifyProgress: (/** @type {any} */ ev) => rt?.events?.emitFigmaImportProgress?.(ev),
-    /** @param {string} descDir @param {any} patchData */
-    commitProjectDocs: async (descDir, patchData) => {
-      const executeCommit = async () => {
-        await defaultCommitProjectDocs(descDir, patchData);
-        const canvasPath = path.join(descDir, 'canvas.json');
-        const layoutPath = path.join(descDir, 'layout.json');
-        const [canvasRes, layoutRes, canvasStat, layoutStat] = await Promise.all([
-          readSchemaDoc(canvasPath),
-          readSchemaDoc(layoutPath),
-          ignoreExpectedError(stat(canvasPath), ['ENOENT', 'ENOTDIR'], null),
-          ignoreExpectedError(stat(layoutPath), ['ENOENT', 'ENOTDIR'], null),
-        ]);
-        rt?.events?.layoutGuard?.recordKnownPatch?.('canvas', canvasRes.etag, canvasRes.data);
-        rt?.events?.layoutGuard?.recordKnownPatch?.('layout', layoutRes.etag, layoutRes.data);
-        rt?.events?.notifyMutation?.({ doc: 'canvas', etag: canvasRes.etag, stat: canvasStat });
-        rt?.events?.notifyMutation?.({ doc: 'layout', etag: layoutRes.etag, stat: layoutStat });
-      };
-      if (typeof withInternalWrite === 'function') {
-        await withInternalWrite(['canvas', 'layout'], executeCommit);
-      } else {
-        await executeCommit();
-      }
+    /** @param {string} descDir @param {Parameters<typeof defaultCommitProjectDocs>[1]} patchOrBuilder @param {Parameters<typeof defaultCommitProjectDocs>[2]} [commitOpts] */
+    commitProjectDocs: async (descDir, patchOrBuilder, commitOpts = {}) => {
+      return await defaultCommitProjectDocs(descDir, patchOrBuilder, {
+        ...commitOpts,
+        projectDir: meta?.projectDir ?? commitOpts.projectDir,
+        profileDir: profileDir ?? commitOpts.profileDir,
+        actorKind: commitOpts.actorKind ?? 'human',
+        actorId: commitOpts.actorId ?? 'figma-import',
+        withInternalWrite,
+        stateEngine: rt?.events?.stateEngine ?? rt?.events ?? null,
+        onCommitted: ({ writtenCanvas, writtenLayout, canvasStat, layoutStat, patchData }) => {
+          rt?.events?.layoutGuard?.recordKnownCanvas?.(writtenCanvas.data, writtenCanvas.etag);
+          rt?.events?.layoutGuard?.recordKnownWrite?.(writtenLayout.etag, writtenLayout.data, writtenCanvas.data);
+          rt?.events?.layoutGuard?.recordKnownPatch?.('canvas', writtenCanvas.etag, writtenCanvas.data);
+          rt?.events?.layoutGuard?.recordKnownPatch?.('layout', writtenLayout.etag, writtenLayout.data);
+          const canvasMut = rt?.events?.notifyMutation?.({
+            doc: 'canvas',
+            etag: writtenCanvas.etag,
+            stat: canvasStat,
+            patch: {
+              op: 'figma_import',
+              boardIds: patchData.createdBoardIds ?? [],
+              sectionIds: patchData.createdSceneIds ?? [],
+            },
+          });
+          const layoutMut = rt?.events?.notifyMutation?.({
+            doc: 'layout',
+            etag: writtenLayout.etag,
+            stat: layoutStat,
+            patch: { op: 'figma_import', boardIds: patchData.createdBoardIds ?? [] },
+          });
+          return layoutMut?.rev ?? canvasMut?.rev ?? rt?.events?.getRev?.() ?? null;
+        },
+      });
     },
   });
 }

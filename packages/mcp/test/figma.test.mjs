@@ -80,14 +80,14 @@ test('miyoo_import_figma supports inspect and offline deterministic HTML import'
     await mkdir(path.join(projectDir, 'canvas'), { recursive: true });
     await mkdir(miyooHome, { recursive: true, mode: 0o700 });
     await writeFile(path.join(projectDir, 'canvas', 'canvas.json'), JSON.stringify({
-      version: 1,
+      schema: 'miyoo/0',
       title: 'Demo',
       scenes: [],
       groups: [],
       links: [],
     }), 'utf8');
     await writeFile(path.join(projectDir, 'canvas', 'layout.json'), JSON.stringify({
-      version: 1,
+      schema: 'miyoo/0',
       nodes: {},
     }), 'utf8');
     await writeFile(path.join(miyooHome, 'figma.json'), JSON.stringify({
