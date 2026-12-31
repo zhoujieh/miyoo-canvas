@@ -291,7 +291,6 @@
 - `packages/canvas/src/ui/companion-entry.css`
 - `packages/canvas/src/ui/slash-command-menu.css`
 - `packages/canvas/src/ui/companion-session-card.css`
-- `packages/canvas/src/canvas/project-path.mjs`
 - `packages/canvas/src/workspace/project-list.jsx`
 - `packages/canvas/src/workspace/project-list-model.mjs`
 - `packages/canvas/src/workspace/project-kanban-parts.jsx`
@@ -306,7 +305,6 @@
 - `packages/canvas/src/agents/companion-capsule-effects.jsx`
 - `packages/canvas/src/agents/pane-companion-dock-effects.jsx`
 - `packages/canvas/src/agents/use-companion-workspace-effects.jsx`
-- `packages/canvas/src/agents/agent-list-scroll.mjs`
 - `packages/canvas/src/board/snapshot-store.mjs`
 - `packages/canvas/src/board/batch-board-properties.jsx`
 - `packages/canvas/src/workspace/inspector-state.mjs`
@@ -345,7 +343,6 @@
 - `packages/canvas/src/canvas/section-model.mjs`
 - `packages/canvas/src/canvas/section-node.jsx`
 - `packages/canvas/src/canvas/section-scope-freeze.mjs`
-- `packages/canvas/src/canvas/shared-utils.mjs`
 - `packages/canvas/src/canvas/top-level-selection.mjs`
 - `packages/canvas/src/canvas/use-board-resize.jsx`
 - `packages/canvas/src/canvas/use-free-elements.jsx`
@@ -585,6 +582,15 @@
 - `packages/canvas/src/frame/use-frame-style-bridge.jsx`
 - `packages/server/src/domains/kernel/ui-static-cache.mjs`
 - `packages/canvas/src/ui/app-theme-provider.jsx`
+- `packages/canvas/src/lib/project-path.mjs`
+- `packages/canvas/src/lib/shared-utils.mjs`
+- `packages/canvas/src/lib/voice-inline-text.mjs`
+- `packages/canvas/src/ui/board-cover-layout.mjs`
+- `packages/canvas/src/lib/list-navigation.mjs`
+- `packages/canvas/src/canvas/canvas-bags.mjs`
+- `packages/canvas/src/inspector/changes-api.mjs`
+- `packages/canvas/src/agents/agents-api.mjs`
+- `packages/canvas/src/review/voice-api.mjs`
 
 服务端图片二进制尺寸校验和 MP4 容器、引用与回收逻辑参考来源 `src/review-storage/review-images.mjs` 与 `src/review-storage/review-videos.mjs`，实现于 `packages/server/src/review-media.mjs`。本仓的评注坐标投影使用页面桥状态，固定水滴钉和悬浮卡结构参考来源 `src/review-tools.jsx`。修改单把本仓 Astryx 差异卡和交接弹窗接到原面板的标题栏和固定底栏。端到端测试使用本机生成的六帧 H.264 视频。
 

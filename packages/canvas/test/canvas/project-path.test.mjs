@@ -6,7 +6,7 @@ import {
   projectUrl,
   readPageToken,
   withPageTokenHeaders,
-} from '../../src/canvas/project-path.mjs';
+} from '../../src/lib/project-path.mjs';
 
 test('[业务] project-path 按根路径与 /<slug>/ 解析前缀与接口地址', () => {
   assert.equal(projectSlugFromLocation('/'), null);

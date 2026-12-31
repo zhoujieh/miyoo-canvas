@@ -4,7 +4,7 @@ import {
   MAX_SNAPSHOT_FONT_BYTES,
   TRANSPARENT_PIXEL,
 } from '@miyoo/schema/snapshot-css';
-import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
+import { projectUrl, withPageTokenHeaders } from '../lib/project-path.mjs';
 import {
   createExternalImageCache,
   defaultBlobToDataUrl,

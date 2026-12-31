@@ -1,5 +1,7 @@
 // @ts-check
-import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
+import { projectUrl, withPageTokenHeaders } from '../lib/project-path.mjs';
+import { mergeConfirmedAndDraft, splitTextForInlineRender } from '../lib/voice-inline-text.mjs';
+import { VOICE_API } from './voice-api.mjs';
 import { normalizeVoiceApiConfig, preferencesStore } from '../workspace/preferences.mjs';
 import {
   VOICE_PAUSE_POLISH_MS,
@@ -13,28 +15,17 @@ export {
   VOICE_PAUSE_POLISH_MS,
   createPausePolishController,
   deterministicPausePolishClient,
+  mergeConfirmedAndDraft,
   replaceFinalizedSegmentInText,
   resamplePcmLinear,
+  splitTextForInlineRender,
   startLocalStreamPcmCapture,
 };
 export const VOICE_STATUS_CACHE_MS = 30_000;
 export const MAX_VOICE_LOCKED_SEGMENTS = 32;
 export const MAX_VOICE_LOCKED_SEGMENT_LEN = 500;
 
-const CJK_RE = /[\u3400-\u9fff\uf900-\ufaff]/;
-const LEADING_PUNCT_RE = /^[，。、；：！？,.;:!?)）\]】…]/;
 const SENTENCE_BOUNDARY_RE = /[。！？!?；;\n]/;
-
-function needsSpaceBetween(/** @type {any} */ left, /** @type {any} */ right) {
-  if (!left || !right) return false;
-  if (/\s$/.test(left) || /^\s/.test(right)) return false;
-  if (LEADING_PUNCT_RE.test(right)) return false;
-  const lastChar = left[left.length - 1];
-  const firstChar = right[0];
-  if (CJK_RE.test(lastChar) && CJK_RE.test(firstChar)) return false;
-  if (CJK_RE.test(lastChar) || CJK_RE.test(firstChar)) return false;
-  return true;
-}
 
 /**
  * 判断本地语音运行时状态是否需要后台静默触发 `prepare` 下载（兼容 `#234` 的 `idle`+`!offlineReady` 与 `#235` 的 `not_installed`）。
@@ -44,17 +35,6 @@ export function shouldTriggerRuntimePrepare(/** @type {any} */ status) {
   if (status.supported === false || status.state === 'unsupported') return false;
   if (status.state === 'not_installed') return true;
   return status.state === 'idle' && !status.offlineReady;
-}
-
-/**
- * 合并已定稿文本与当前未定稿半句（中英混排智能间距，避免多余空格）。
- */
-export function mergeConfirmedAndDraft(confirmedText = '', activeClause = '') {
-  const confirmed = typeof confirmedText === 'string' ? confirmedText : '';
-  const draft = typeof activeClause === 'string' ? activeClause : '';
-  if (!confirmed) return draft;
-  if (!draft) return confirmed;
-  return needsSpaceBetween(confirmed, draft) ? `${confirmed} ${draft}` : `${confirmed}${draft}`;
 }
 
 /**
@@ -73,32 +53,6 @@ export function insertTextAtOffset(baseText = '', insertText = '', /** @type {an
   const prefix = mergeConfirmedAndDraft(rawBefore, incoming);
   const text = mergeConfirmedAndDraft(prefix, rawAfter);
   return { text, before: rawBefore, after: rawAfter, nextOffset: prefix.length };
-}
-
-/**
- * 构建音字同框双色渲染模型（支持光标位置中段续录时保留后文）。
- */
-export function splitTextForInlineRender(finalText = '', activeClause = '', /** @type {any} */ insertOffset = null) {
-  const base = typeof finalText === 'string' ? finalText : '';
-  const draft = typeof activeClause === 'string' ? activeClause : '';
-  if (!draft) {
-    return { beforeText: base, draftText: '', afterText: '', combinedText: base, hasDraft: false };
-  }
-  const safeOffset = Number.isInteger(insertOffset) && insertOffset >= 0 && insertOffset <= base.length
-    ? insertOffset
-    : base.length;
-  const rawBefore = base.slice(0, safeOffset);
-  const rawAfter = base.slice(safeOffset);
-  const leadGap = needsSpaceBetween(rawBefore, draft) ? ' ' : '';
-  const tailGap = needsSpaceBetween(draft, rawAfter) ? ' ' : '';
-  const draftDisplay = `${leadGap}${draft}${tailGap}`;
-  return {
-    beforeText: rawBefore,
-    draftText: draftDisplay,
-    afterText: rawAfter,
-    combinedText: `${rawBefore}${draftDisplay}${rawAfter}`,
-    hasDraft: Boolean(draft.trim()),
-  };
 }
 
 /**
@@ -253,11 +207,11 @@ export function createVoiceRuntimeCoordinator(/** @type {any} */ {
   }
 
   async function checkAndPrepareStream(/** @type {any} */ opts) {
-    return checkStatus('stream', '/api/voice/stream/status', '/api/voice/stream/prepare', opts);
+    return checkStatus('stream', VOICE_API.streamStatus, VOICE_API.streamPrepare, opts);
   }
 
   async function checkAndPreparePolish(/** @type {any} */ opts) {
-    return checkStatus('polish', '/api/voice/polish/status', '/api/voice/polish/prepare', opts);
+    return checkStatus('polish', VOICE_API.polishStatus, VOICE_API.polishPrepare, opts);
   }
 
   async function requestPolish(/** @type {any} */ { mode = 'pause', text = '', hotwords = [], lockedSegments = [], voiceAutoStructure = true, signal } = {}) {
@@ -271,7 +225,7 @@ export function createVoiceRuntimeCoordinator(/** @type {any} */ {
       if (cfg.apiKey) extraHeaders['X-Miyoo-Voice-Api-Key'] = cfg.apiKey;
       if (cfg.model) extraHeaders['X-Miyoo-Voice-Model'] = cfg.model;
       const resolvedMode = mode === 'submit' || mode === 'stop' ? mode : 'pause';
-      const payload = await requestJson('/api/voice/polish', {
+      const payload = await requestJson(VOICE_API.polish, {
         method: 'POST',
         extraHeaders,
         body: {
@@ -286,7 +240,7 @@ export function createVoiceRuntimeCoordinator(/** @type {any} */ {
       if (payload && typeof payload === 'object') {
         const runtimeState = typeof payload.runtimeState === 'string' ? payload.runtimeState : 'unknown';
         if (shouldTriggerRuntimePrepare({ state: runtimeState, offlineReady: runtimeState === 'ready' })) {
-          triggerPrepareSilently('polish', '/api/voice/polish/prepare');
+          triggerPrepareSilently('polish', VOICE_API.polishPrepare);
         }
         const polished = typeof payload.text === 'string' && payload.text.trim()
           ? payload.text.trim()

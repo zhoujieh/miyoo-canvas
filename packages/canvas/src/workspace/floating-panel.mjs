@@ -1,5 +1,5 @@
 // @ts-check
-import { clamp } from '../canvas/shared-utils.mjs';
+import { clamp } from '../lib/shared-utils.mjs';
 
 /** @typedef {{ left: number, right: number, top: number, bottom: number }} Box */
 

@@ -1,6 +1,6 @@
 // @ts-check
 import { readGuides, writeGuides } from '../canvas/canvas-guides.mjs';
-import { sameJson as same } from '../canvas/shared-utils.mjs';
+import { sameJson as same } from '../lib/shared-utils.mjs';
 import { formatConflictMessage } from './footprint.mjs';
 
 /**

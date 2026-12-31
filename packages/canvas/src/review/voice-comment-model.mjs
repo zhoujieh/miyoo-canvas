@@ -1,12 +1,8 @@
 // @ts-check
-import { withPageTokenHeaders } from '../canvas/project-path.mjs';
+import { withPageTokenHeaders } from '../lib/project-path.mjs';
+import { VOICE_API } from './voice-api.mjs';
 import { hasPersonalVoiceApiConfig, normalizeVoiceApiConfig } from '../workspace/preferences.mjs';
-import {
-  VOICE_CONFIRM_CANCEL_MS,
-  VOICE_MIN_DURATION_MS,
-  VOICE_WARN_DURATION_MS,
-  isOpenAiCompatibleVoiceUrl,
-} from './voice-audio.mjs';
+import { VOICE_CONFIRM_CANCEL_MS, VOICE_MIN_DURATION_MS, VOICE_WARN_DURATION_MS, isOpenAiCompatibleVoiceUrl } from './voice-audio.mjs';
 
 export const VOICE_AUDIO_UNSUPPORTED_MESSAGE = '当前语音接口不支持直接传音频，请更换支持音频的模型接口或在 Safari 中使用';
 export const VOICE_MODEL_DOWNLOADING_MESSAGE = '正在下载离线语音模型…';
@@ -461,7 +457,7 @@ export async function executeVoiceSummarizeFlow(/** @type {any} */ {
   serverMode = 'local',
   voiceApiConfig = null,
   voiceSummarizeProtocol = null,
-  url = '/api/voice/summarize',
+  url = VOICE_API.summarize,
   fetchImpl = fetch,
   transcodeToWav = null,
   browserSttState = 'not_installed',

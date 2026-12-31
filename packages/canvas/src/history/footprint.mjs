@@ -1,5 +1,5 @@
 // @ts-check
-import { sameJson as same } from '../canvas/shared-utils.mjs';
+import { sameJson as same } from '../lib/shared-utils.mjs';
 
 /**
  * 实体 + 字段级精确足迹校验（Entity-Field Footprint）。

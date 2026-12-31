@@ -16,7 +16,7 @@ import {
   planDeleteTopLevelRestore,
   restoredTopLevelIds,
 } from '../history/top-level-delete.mjs';
-import { sameJson as same } from './shared-utils.mjs';
+import { sameJson as same } from '../lib/shared-utils.mjs';
 
 export { executeAddElement, executeAddLink, executeAddScene, executeDeleteElements, executeDeleteLinks, executeDeleteMixed, executeDeleteTopLevel, executeUpdateElement };
 

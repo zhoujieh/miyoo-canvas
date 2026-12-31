@@ -3,8 +3,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
 import { ToolButton as RawToolButton } from '../ui/workspace-ui';
 import { DropdownMenu, Tooltip } from '../ui/workspace-controls';
-import { projectUrl, readPageToken } from '../canvas/project-path.mjs';
-import { getSafeStorage } from '../canvas/shared-utils.mjs';
+import { projectUrl, readPageToken } from '../lib/project-path.mjs';
+import { getSafeStorage } from '../lib/shared-utils.mjs';
 
 const ToolButton = /** @type {import('react').ComponentType<any>} */ (RawToolButton);
 import {

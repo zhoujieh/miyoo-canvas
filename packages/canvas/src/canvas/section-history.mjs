@@ -10,7 +10,7 @@ import {
   sectionContentBounds,
   sectionParentOrigin,
 } from '@miyoo/schema/layout';
-import { sameJson as same } from './shared-utils.mjs';
+import { sameJson as same } from '../lib/shared-utils.mjs';
 import {
   clearSessionOriginParents,
   deleteSessionOriginParent,

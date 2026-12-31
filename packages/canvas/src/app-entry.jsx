@@ -7,7 +7,7 @@ import {
   Center,
   Text as RawText,
 } from './ui/app-shell-boot';
-import { projectSlugFromLocation } from './canvas/project-path.mjs';
+import { projectSlugFromLocation } from './lib/project-path.mjs';
 import { themeStore } from './workspace/theme.mjs';
 import { installInputModalityListeners, preferencesStore } from './workspace/preferences.mjs';
 

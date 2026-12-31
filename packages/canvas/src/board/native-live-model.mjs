@@ -4,7 +4,7 @@
  * 负责激活判定、点击/滑动手势归一化、滚轮转滑动、防泄漏 LRU 帧缓存与世代号快照落盘校验。
  */
 
-import { clamp01 as sharedClamp01 } from '../canvas/shared-utils.mjs';
+import { clamp01 as sharedClamp01 } from '../lib/shared-utils.mjs';
 import { isNativeAppSurface } from './surface-drivers.mjs';
 
 export { isNativeAppSurface };
