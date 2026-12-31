@@ -13,7 +13,7 @@ import { resolvePaneDockSubmitTarget } from '../agents/pane-companion-dock';
 import { SLASH_ITEM_KINDS } from '../agents/slash-command-model.mjs';
 import { NATIVE_PLATFORM_LABELS, RUNNER_MODE_LABELS } from './runner-model.mjs';
 
-export const RUNNER_CHAT_THREAD_KEY = '__multi_device_runner__';
+export const RUNNER_CHAT_THREAD_KEY = '@pane:multi-device-runner';
 export const RUNNER_CHAT_WIDTH_STORAGE_KEY = 'miyoo:runner-chat-width';
 export const RUNNER_CHAT_DEFAULT_WIDTH = 440;
 export const RUNNER_CHAT_MIN_WIDTH = 320;
@@ -52,33 +52,56 @@ export function readSavedRunnerChatWidth(storage) {
 }
 
 /**
- * 构建多端体验当前视图的上下文信封，随聊天消息发给 Agent 以便精准定位页面与端型。
+ * 构建多端体验当前视图的上下文信封，随聊天消息发给 Agent 以便精准定位页面、服务与端型。
  * @param {{
  *   mode?: string,
  *   nativePlatform?: string,
  *   entryLabel?: string,
+ *   serviceId?: string | null,
  *   route?: string | null,
+ *   startPath?: string | null,
+ *   deviceLabel?: string | null,
  *   shellW?: number,
  *   shellH?: number,
  *   orientation?: string,
+ *   nativeApp?: { bundleId?: string, appId?: string, entryRoute?: string, entryScheme?: string } | null,
+ *   authState?: 'logged-in' | 'login-required' | null,
  * }} params
  */
 export function buildRunnerChatContextEnvelope({
   mode = 'h5',
   nativePlatform = '',
   entryLabel = '',
+  serviceId = null,
   route = null,
+  startPath = null,
+  deviceLabel = null,
   shellW = 0,
   shellH = 0,
   orientation = 'portrait',
+  nativeApp = null,
+  authState = null,
 } = {}) {
+  const cleanNativeApp = mode === 'native' && nativeApp && typeof nativeApp === 'object'
+    ? {
+        ...(nativeApp.bundleId ? { bundleId: nativeApp.bundleId } : {}),
+        ...(nativeApp.appId ? { appId: nativeApp.appId } : {}),
+        ...(nativeApp.entryRoute ? { entryRoute: nativeApp.entryRoute } : {}),
+        ...(nativeApp.entryScheme ? { entryScheme: nativeApp.entryScheme } : {}),
+      }
+    : null;
   return {
     source: 'multi-device-runner',
     mode,
     ...(mode === 'native' && nativePlatform ? { nativePlatform } : {}),
     ...(entryLabel ? { entryLabel } : {}),
+    ...(serviceId ? { serviceId } : {}),
     ...(route ? { route } : {}),
+    ...(startPath ? { startPath } : {}),
+    ...(deviceLabel ? { deviceLabel } : {}),
     ...(shellW > 0 && shellH > 0 ? { viewport: { width: shellW, height: shellH, orientation } } : {}),
+    ...(cleanNativeApp && Object.keys(cleanNativeApp).length > 0 ? { nativeApp: cleanNativeApp } : {}),
+    ...(authState ? { authState } : {}),
   };
 }
 
@@ -355,6 +378,8 @@ export function RunnerChatPane({
             <SessionCard
               sceneId={RUNNER_CHAT_THREAD_KEY}
               sceneTitle="多端体验"
+              emptyTitle="多端体验助手已就绪"
+              emptyDescription="自动携带当前端型与页面路由，遇到问题直接说"
               agents={collab?.agents ?? EMPTY}
               activeSession={effectiveTargetAgent}
               launchState={collab?.launchState ?? null}

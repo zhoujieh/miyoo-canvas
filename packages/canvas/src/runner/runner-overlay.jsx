@@ -122,6 +122,30 @@ function resolveRunnerActiveEntry(state, capabilities) {
   return pool.find((/** @type {any} */ item) => item.id === state.entryId) ?? pool[0] ?? null;
 }
 
+/** @param {any} params */
+function deriveRunnerChatContext({ state, entry, activeRoute, frozenStartPath, board, shellW, shellH, appConfig, hasLoginCookie }) {
+  const deviceLabel = board?.device?.label
+    || (state.mode === 'tablet' ? state.tabletPreset : (state.mode === 'h5' ? state.h5Preset : null));
+  const nativeApp = state.mode === 'native' && appConfig
+    ? { bundleId: appConfig.bundleId, appId: appConfig.appId, entryRoute: appConfig.entryRoute, entryScheme: appConfig.entryScheme }
+    : null;
+  const authState = hasLoginCookie === true ? 'logged-in' : (hasLoginCookie === false ? 'login-required' : null);
+  return buildRunnerChatContextEnvelope({
+    mode: state.mode,
+    nativePlatform: state.nativePlatform,
+    entryLabel: entry?.label ?? '',
+    serviceId: entry?.serviceId ?? null,
+    route: activeRoute,
+    startPath: frozenStartPath || entry?.startPath || null,
+    deviceLabel,
+    shellW,
+    shellH,
+    orientation: state.orientation,
+    nativeApp,
+    authState,
+  });
+}
+
 /** @param {any} props */
 function renderRunnerSessionView({
   overlayRef, reducedMotion, state, capabilities, isPublicReview, activeFrame, stackState,
@@ -301,15 +325,10 @@ function MultiDeviceRunnerSession({ data, model, previews, isPublicReview, canCo
   const stackState = runnerBridges.getStack(RUNNER_VIRTUAL_BOARD_ID);
   const hasNativeConfig = Boolean(appConfig && (appConfig.bundleId || appConfig.appId || appConfig.entryScheme || appConfig.entryRoute));
   const showingDeviceShell = state.mode === 'native' ? (!isPublicReview && hasNativeConfig && Boolean(board)) : Boolean(board && source);
-  const chatContextEnvelope = useMemo(() => buildRunnerChatContextEnvelope({
-    mode: state.mode,
-    nativePlatform: state.nativePlatform,
-    entryLabel: entry?.label ?? '',
-    route: activeRoute,
-    shellW,
-    shellH,
-    orientation: state.orientation,
-  }), [state.mode, state.nativePlatform, entry?.label, activeRoute, shellW, shellH, state.orientation]);
+  const chatContextEnvelope = useMemo(
+    () => deriveRunnerChatContext({ state, entry, activeRoute, frozenStartPath, board, shellW, shellH, appConfig, hasLoginCookie }),
+    [state, entry, activeRoute, frozenStartPath, board, shellW, shellH, appConfig, hasLoginCookie],
+  );
   const chatContextSummary = useMemo(() => formatRunnerContextSummary({
     mode: state.mode,
     nativePlatform: state.nativePlatform,

@@ -2,38 +2,48 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 
-test('buildRunnerChatContextEnvelope includes mode, native platform, route and viewport', async () => {
+test('buildRunnerChatContextEnvelope uses @pane:multi-device-runner and captures full runner context', async () => {
   const {
     RUNNER_CHAT_THREAD_KEY,
     buildRunnerChatContextEnvelope,
   } = await loadBundledModule('src/runner/runner-chat-pane.jsx', { shimReactDom: true, jsx: 'automatic' });
 
-  assert.equal(RUNNER_CHAT_THREAD_KEY, '__multi_device_runner__');
+  assert.equal(RUNNER_CHAT_THREAD_KEY, '@pane:multi-device-runner');
 
   const h5Env = buildRunnerChatContextEnvelope({
     mode: 'h5',
     entryLabel: '主应用',
+    serviceId: 'goods-dev',
     route: '/album/list',
+    startPath: '/static/index.html#/home',
+    deviceLabel: 'iPhone 14',
     shellW: 393,
     shellH: 852,
     orientation: 'portrait',
+    authState: 'logged-in',
   });
   assert.deepEqual(h5Env, {
     source: 'multi-device-runner',
     mode: 'h5',
     entryLabel: '主应用',
+    serviceId: 'goods-dev',
     route: '/album/list',
+    startPath: '/static/index.html#/home',
+    deviceLabel: 'iPhone 14',
     viewport: { width: 393, height: 852, orientation: 'portrait' },
+    authState: 'logged-in',
   });
 
   const nativeEnv = buildRunnerChatContextEnvelope({
     mode: 'native',
     nativePlatform: 'ios',
+    nativeApp: { bundleId: 'com.wego.album', entryRoute: '/home' },
   });
   assert.deepEqual(nativeEnv, {
     source: 'multi-device-runner',
     mode: 'native',
     nativePlatform: 'ios',
+    nativeApp: { bundleId: 'com.wego.album', entryRoute: '/home' },
   });
 });
 

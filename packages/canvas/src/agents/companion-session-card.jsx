@@ -128,10 +128,8 @@ export function CompanionSessionCard(/** @type {any} */ {
   onRetrySubmit = null,
   onClearSubmitError = null,
   onAskUserAnswered = null,
-  selectedBot = undefined,
-  onSelectBot = null,
-  renderInlineChips = null,
-  store = companionStreamStore,
+  selectedBot = undefined, onSelectBot = null, renderInlineChips = null,
+  emptyTitle = '本场景热会话已就绪', emptyDescription = '直接描述想修改的界面或体验，回车发送', store = companionStreamStore,
 }) {
   const [ui, dispatchUi] = useReducer(
     reduceSessionCardUi,
@@ -345,7 +343,7 @@ export function CompanionSessionCard(/** @type {any} */ {
   const hasAnyContent = turns.length > 0 || fallbackFocusItems.length > 0 || visibleAsks.length > 0;
   const emptyState = (
     <div className="csc-empty-state" data-testid="companion-session-empty-state">
-      <LibraryEmptyState isCompact headingLevel={4} icon={<Glyph name="MessagesSquare" size={20} />} title="本场景热会话已就绪" description="直接描述想修改的界面或体验，回车发送。" />
+      <LibraryEmptyState isCompact headingLevel={4} icon={<Glyph name="MessagesSquare" size={20} />} title={emptyTitle} description={emptyDescription} />
     </div>
   );
 

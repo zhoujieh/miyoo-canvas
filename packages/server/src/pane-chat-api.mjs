@@ -5,18 +5,18 @@ import path from 'node:path';
 import { readAgentSessions } from './agent-sessions.mjs';
 import { DEFAULT_BOT_MCP_SERVER_NAME, ensureBotToolsOnce } from './bot-lifecycle.mjs';
 import { collectPreferredBotSessionIds } from './bot-session-leases.mjs';
-import { readComponentLibraryState, readLocalMount } from './component-library-store.mjs';
 import { readAllDeliveryReceipts, resolveHostAdapter } from './host-wakeup.mjs';
 import { defaultOrcaDirectManager, dispatchWithMode, normalizeDeliveryMode } from './orca-direct.mjs';
 import { expectedOrcaAgentId } from './runtime-utils.mjs';
+import { buildPanePromptEnvelope, clipPaneText } from './pane-chat-envelope.mjs';
 import { readPaneSessionDelta as readSessionDelta } from './pane-chat-slicer.mjs';
 import { markPaneWatcherActive, markPaneWatcherInactive, reconcileStalePaneTurns } from './pane-chat-reconcile.mjs';
 import { cleanMultilineMarkdown, extractTurnReplyMarkdown, saveThreadTurn } from './thread-store.mjs';
 import { resolveDispatchRouting } from './wakeup-message.mjs';
 
-export { reconcileStalePaneTurns };
-export const PANE_THREAD_KEY_RE = /^@pane:(component-library|requirement-board)$/;
-const MAX_DISPLAY_TEXT_CHARS = 4000, MAX_CONTEXT_TEXT_CHARS = 2400, MAX_WAIT_SEC = 600;
+export { buildPanePromptEnvelope, reconcileStalePaneTurns };
+export const PANE_THREAD_KEY_RE = /^@pane:(component-library|requirement-board|multi-device-runner)$/;
+const MAX_DISPLAY_TEXT_CHARS = 4000, MAX_WAIT_SEC = 600;
 const OBSERVER_BACKOFF_MS = Object.freeze([2000, 4000, 8000, 15000]);
 
 /** @param {unknown} raw */
@@ -43,90 +43,6 @@ function cleanStringIds(list, maxItems = 12) {
     out.push(text);
   }
   return out;
-}
-
-/** @param {string} raw @param {number} maxLen */
-function clipText(raw, maxLen) {
-  const text = String(raw ?? '').replace(/\u0000/g, '').trim();
-  return text.length <= maxLen ? text : `${text.slice(0, maxLen - 1)}…`;
-}
-
-/**
- * 仅在服务端安全读取可选的本机 `repoPath` 与目标组件文件路径，绝不接受客户端传入宿主机路径。
- * @param {{
- *   threadKey: string,
- *   displayText: string,
- *   contextEnvelope?: any,
- *   selectedSkills?: string[],
- *   selectedMcps?: string[],
- *   descDir?: string | null,
- *   profileDir?: string | null,
- *   miyooHomeDir?: string,
- * }} input
- */
-export async function buildPanePromptEnvelope({
-  threadKey,
-  displayText,
-  contextEnvelope = null,
-  selectedSkills = [],
-  selectedMcps = [],
-  descDir = null,
-  profileDir = null,
-  miyooHomeDir = undefined,
-}) {
-  const env = contextEnvelope && typeof contextEnvelope === 'object' && !Array.isArray(contextEnvelope)
-    ? contextEnvelope
-    : null;
-  const headerLines = [
-    `[MiYoo 面板直连会话 · ${threadKey}]`,
-    '说明：本消息来自右侧功能面板底部对话，请直接回复用户（勿写入 canvas/changes.json 或画布大头针）',
-  ];
-
-  if (threadKey === '@pane:component-library') {
-    const view = typeof env?.view === 'string' ? clipText(env.view, 40) : '';
-    const componentId = typeof env?.componentId === 'string' ? clipText(env.componentId, 80) : '';
-    const componentName = typeof env?.componentName === 'string' ? clipText(env.componentName, 120) : '';
-    const category = typeof env?.category === 'string' ? clipText(env.category, 80) : '';
-    if (view) headerLines.push(`当前视图：${view}`);
-    if (category) headerLines.push(`当前分类：${category}`);
-    if (componentId || componentName) {
-      headerLines.push(`当前聚焦组件：${[componentName, componentId ? `(${componentId})` : ''].filter(Boolean).join(' ')}`);
-    }
-
-    const mount = profileDir ? await readLocalMount(profileDir).catch((/** @type {unknown} */ error) => { logPaneChatWarning('async-op', error); return null; }) : null;
-    if (mount?.repoPath) {
-      headerLines.push(`组件库源码仓路径：${mount.repoPath}`);
-      if (descDir && componentId) {
-        const state = await readComponentLibraryState({
-          descDir,
-          profileDir,
-          miyooHomeDir,
-          isPublicReview: false,
-        }).catch((/** @type {unknown} */ error) => { logPaneChatWarning('async-op', error); return null; });
-        const comp = state?.library?.components?.find((/** @type {any} */ c) => c?.id === componentId) ?? null;
-        if (comp?.sourceFile) headerLines.push(`目标组件源码：${comp.sourceFile}`);
-        if (comp?.docFile) headerLines.push(`目标组件文档：${comp.docFile}`);
-      }
-    }
-  } else if (threadKey === '@pane:requirement-board') {
-    const boardTitle = typeof env?.boardTitle === 'string' ? clipText(env.boardTitle, 120) : '';
-    const tab = typeof env?.tab === 'string' ? clipText(env.tab, 40) : '';
-    const sceneTitle = typeof env?.sceneTitle === 'string' ? clipText(env.sceneTitle, 120) : '';
-    const sceneId = typeof env?.sceneId === 'string' ? clipText(env.sceneId, 80) : '';
-    if (boardTitle) headerLines.push(`当前需求看板：${boardTitle}`);
-    if (tab) headerLines.push(`当前页签：${tab}`);
-    if (sceneTitle || sceneId) {
-      headerLines.push(`当前画布场景：${[sceneTitle, sceneId ? `(${sceneId})` : ''].filter(Boolean).join(' ')}`);
-    }
-  }
-
-  if (typeof env?.summary === 'string' && env.summary.trim()) {
-    headerLines.push(`上下文摘要：${clipText(env.summary, MAX_CONTEXT_TEXT_CHARS)}`);
-  }
-  if (selectedSkills.length) headerLines.push(`用户指定技能：${selectedSkills.join(', ')}`);
-  if (selectedMcps.length) headerLines.push(`用户指定 MCP：${selectedMcps.join(', ')}`);
-
-  return `${headerLines.join('\n')}\n\n用户请求：\n${displayText}`;
 }
 
 /** @param {string} projectDir */
@@ -393,9 +309,9 @@ async function parsePaneRequest(request, readJsonBody) {
   }
   const threadKey = typeof body?.threadKey === 'string' ? body.threadKey.trim() : '';
   if (!isAllowedPaneThreadKey(threadKey)) {
-    return { error: { status: 400, body: { code: 'INVALID_THREAD_KEY', message: '仅支持面板直连会话键 @pane:component-library 或 @pane:requirement-board' } } };
+    return { error: { status: 400, body: { code: 'INVALID_THREAD_KEY', message: '仅支持面板直连会话键 @pane:component-library、@pane:requirement-board 或 @pane:multi-device-runner' } } };
   }
-  const displayText = clipText(body?.displayText, MAX_DISPLAY_TEXT_CHARS);
+  const displayText = clipPaneText(body?.displayText, MAX_DISPLAY_TEXT_CHARS);
   if (!displayText) return { error: { status: 400, body: { code: 'EMPTY_PROMPT', message: '请输入发送内容' } } };
   return {
     threadKey,
@@ -493,6 +409,7 @@ export async function handlePostPaneThread({
     descDir: rt?.descDir ?? (meta?.projectDir ? path.join(meta.projectDir, 'canvas') : null),
     profileDir,
     miyooHomeDir,
+    onWarning: logPaneChatWarning,
   });
 
   const preResolvedSessionId = await prepareBotPaneSend({ adapter, routing, miyooHomeDir });
