@@ -2,6 +2,7 @@
 import React, { Suspense, lazy } from 'react';
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
 import { resolveChangeItemLocateAction } from '../agents/use-companion-workspace';
+import { isMiniappSurface } from '../board/surface-drivers.mjs';
 import { hasOfflineSurfaceUiTree } from '../canvas/board-selection.mjs';
 import { waitForFrame } from '../review/canvas-review';
 import { buildSurfaceNodePayload, createSurfaceTreeSession } from '../review/surface-tree-overlay-model.mjs';
@@ -59,8 +60,8 @@ export function createWorkspaceNoteHandlers({ review, changeSheet, changeItemsBy
 
 /** @param {any} board */
 function hasLiveMiniappIframeSource(board) {
-  return board?.source?.kind === 'miniapp'
-    && Boolean(board.source.url || (board.source.service && board.source.path));
+  return isMiniappSurface(board)
+    && Boolean(board.source?.url || (board.source?.service && board.source?.path));
 }
 
 /** @param {any} session @param {any} item */

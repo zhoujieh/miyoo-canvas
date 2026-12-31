@@ -4,11 +4,24 @@ import { access, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { buildPanePromptEnvelope, isAllowedPaneThreadKey } from '../src/pane-chat-api.mjs';
+import { CHAT_ENABLED_PANE_IDS, PANE_THREAD_KEY_RE as SCHEMA_PANE_RE, buildPaneThreadKey } from '@miyoo/schema/surface-model';
+import { PANE_THREAD_KEY_RE, buildPanePromptEnvelope, isAllowedPaneThreadKey } from '../src/pane-chat-api.mjs';
+import { PANE_ENVELOPE_FORMATTERS } from '../src/pane-chat-envelope.mjs';
 import { handleV14ProjectRoute } from '../src/v14-routes.mjs';
 
 const ORIGIN = 'http://127.0.0.1:4310';
 const PAGE_TOKEN = 'test-runner-page-token';
+
+test('[业务] pane-chat-api 正则与 pane-chat-envelope 查表与 @miyoo/schema 面板表严格同源', () => {
+  assert.equal(PANE_THREAD_KEY_RE.source, SCHEMA_PANE_RE.source);
+  assert.deepEqual(
+    Object.keys(PANE_ENVELOPE_FORMATTERS).sort(),
+    [...CHAT_ENABLED_PANE_IDS].sort(),
+  );
+  for (const paneId of CHAT_ENABLED_PANE_IDS) {
+    assert.equal(isAllowedPaneThreadKey(buildPaneThreadKey(paneId)), true);
+  }
+});
 
 test('isAllowedPaneThreadKey and buildPanePromptEnvelope support @pane:multi-device-runner full context', async () => {
   assert.equal(isAllowedPaneThreadKey('@pane:multi-device-runner'), true);

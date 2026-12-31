@@ -2,6 +2,12 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import {
+  CHAT_ENABLED_PANE_IDS,
+  PANE_THREAD_KEY_RE,
+  buildPaneThreadKey,
+  isAllowedPaneThreadKey,
+} from '@miyoo/schema/surface-model';
 import { readAgentSessions } from './agent-sessions.mjs';
 import { DEFAULT_BOT_MCP_SERVER_NAME, ensureBotToolsOnce } from './bot-lifecycle.mjs';
 import { collectPreferredBotSessionIds } from './bot-session-leases.mjs';
@@ -14,15 +20,9 @@ import { markPaneWatcherActive, markPaneWatcherInactive, reconcileStalePaneTurns
 import { cleanMultilineMarkdown, extractTurnReplyMarkdown, saveThreadTurn } from './thread-store.mjs';
 import { resolveDispatchRouting } from './wakeup-message.mjs';
 
-export { buildPanePromptEnvelope, reconcileStalePaneTurns };
-export const PANE_THREAD_KEY_RE = /^@pane:(component-library|requirement-board|multi-device-runner)$/;
+export { PANE_THREAD_KEY_RE, buildPanePromptEnvelope, isAllowedPaneThreadKey, reconcileStalePaneTurns };
 const MAX_DISPLAY_TEXT_CHARS = 4000, MAX_WAIT_SEC = 600;
 const OBSERVER_BACKOFF_MS = Object.freeze([2000, 4000, 8000, 15000]);
-
-/** @param {unknown} raw */
-export function isAllowedPaneThreadKey(raw) {
-  return typeof raw === 'string' && PANE_THREAD_KEY_RE.test(raw.trim());
-}
 
 /** @param {string} scope @param {unknown} error */
 function logPaneChatWarning(scope, error) {
@@ -314,7 +314,8 @@ async function parsePaneRequest(request, readJsonBody) {
   }
   const threadKey = typeof body?.threadKey === 'string' ? body.threadKey.trim() : '';
   if (!isAllowedPaneThreadKey(threadKey)) {
-    return { error: { status: 400, body: { code: 'INVALID_THREAD_KEY', message: '仅支持面板直连会话键 @pane:component-library、@pane:requirement-board 或 @pane:multi-device-runner' } } };
+    const allowedKeys = CHAT_ENABLED_PANE_IDS.map(buildPaneThreadKey).join('、');
+    return { error: { status: 400, body: { code: 'INVALID_THREAD_KEY', message: `仅支持面板直连会话键 ${allowedKeys}` } } };
   }
   const displayText = clipPaneText(body?.displayText, MAX_DISPLAY_TEXT_CHARS);
   if (!displayText) return { error: { status: 400, body: { code: 'EMPTY_PROMPT', message: '请输入发送内容' } } };

@@ -1,8 +1,10 @@
 // @ts-check
 import { sanitizeHttpUrl } from '@miyoo/schema/requirement-board';
+import { WORKSPACE_PANE_IDS, buildPaneThreadKey } from '@miyoo/schema/surface-model';
 
-export const REQUIREMENT_BOARD_PANE_KIND = 'requirement-board';
+export const REQUIREMENT_BOARD_PANE_KIND = WORKSPACE_PANE_IDS.REQUIREMENT_BOARD;
 export const REQUIREMENT_BOARD_TITLE = '需求看板';
+export const REQUIREMENT_BOARD_THREAD_KEY = buildPaneThreadKey(WORKSPACE_PANE_IDS.REQUIREMENT_BOARD);
 export const REQUIREMENT_BOARD_STORAGE_PREFIX = 'miyoo-requirement-board-hidden-v1:';
 
 /** @type {Readonly<Record<string, { label: string, tone: string }>>} */

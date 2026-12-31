@@ -12,6 +12,7 @@ import {
   isValidNativeScheme,
 } from '@miyoo/schema/container';
 import { resolveProjectNativeApp } from '@miyoo/schema/surface-model';
+import { isNativeAppSurface } from './surface-drivers.mjs';
 
 const OPEN_NATIVE_PENDING_TTL_MS = 30_000;
 
@@ -143,7 +144,7 @@ function normalizeTitleKey(/** @type {any} */ raw) {
 }
 
 function isNativeBoard(/** @type {any} */ board) {
-  return board?.source?.kind === 'native-app';
+  return isNativeAppSurface(board);
 }
 
 function matchesNativeTarget(/** @type {any} */ board, /** @type {any} */ payload) {

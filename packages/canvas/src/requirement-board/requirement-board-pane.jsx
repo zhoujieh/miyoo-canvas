@@ -6,6 +6,7 @@ import { AnimatePresence, MOTION_DURATION, MOTION_EASE, motion, useReducedMotion
 import { RequirementBoardEmpty } from './requirement-board-empty';
 import { RequirementBoardMetrics } from './requirement-board-metrics';
 import {
+  REQUIREMENT_BOARD_THREAD_KEY,
   REQUIREMENT_BOARD_TITLE,
   STAGE_LABELS,
   formatShortTime,
@@ -21,7 +22,6 @@ import '../ui/requirement-board.css';
 const Badge = /** @type {import('react').ComponentType<any>} */ (RawBadge);
 const StatusDot = /** @type {import('react').ComponentType<any>} */ (RawStatusDot);
 const PaneCompanionDock = /** @type {import('react').ComponentType<any>} */ (RawPaneCompanionDock);
-const REQUIREMENT_BOARD_THREAD_KEY = '@pane:requirement-board';
 
 /** @param {any} props */
 function RequirementBoardDock({ boardTitle, activeTab, ...rest }) {

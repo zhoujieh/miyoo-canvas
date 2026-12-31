@@ -9,6 +9,25 @@ const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
 const MorphGlyph = /** @type {import('react').ComponentType<any>} */ (RawMorphGlyph);
 
 /**
+ * 按当前活跃标签扩展声明的 `minWidth` / `maxWidth` 与视口可用上限计算右栏拖拽夹紧区间。
+ * @param {{
+ *   activeTab?: { kind?: string } | null,
+ *   registry?: { get?: (kind: string) => { minWidth?: number, maxWidth?: number } | null } | null,
+ *   viewportMaxWidth?: number,
+ * }} [params]
+ * @returns {{ minWidth: number, maxWidth: number }}
+ */
+export function resolveActiveRightPaneBounds({ activeTab = null, registry = null, viewportMaxWidth = RIGHT_MAX_WIDTH } = {}) {
+  const def = activeTab?.kind ? (registry?.get?.(activeTab.kind) ?? null) : null;
+  const declaredMin = typeof def?.minWidth === 'number' && Number.isFinite(def.minWidth) && def.minWidth > 0 ? Math.round(def.minWidth) : RIGHT_MIN_WIDTH;
+  const declaredMax = typeof def?.maxWidth === 'number' && Number.isFinite(def.maxWidth) && def.maxWidth > 0 ? Math.round(def.maxWidth) : RIGHT_MAX_WIDTH;
+  const viewportCap = Number.isFinite(viewportMaxWidth) && viewportMaxWidth > 0 ? Math.round(viewportMaxWidth) : RIGHT_MAX_WIDTH;
+  const maxWidth = Math.max(200, Math.min(declaredMax, viewportCap));
+  const minWidth = Math.min(declaredMin, maxWidth);
+  return { minWidth, maxWidth };
+}
+
+/**
  * 上块右栏统一多标签弹性分屏容器
  * @param {{
  *   tabs?: any[],
@@ -81,8 +100,7 @@ export function WorkspaceRightPane({
   if (!Array.isArray(tabs) || tabs.length === 0) return null;
 
   const activeTab = tabs.find(tab => tab.id === activeTabId) ?? tabs[0];
-  const effectiveMinWidth = RIGHT_MIN_WIDTH;
-  const effectiveMaxWidth = Math.min(RIGHT_MAX_WIDTH, maxWidth);
+  const { minWidth: effectiveMinWidth, maxWidth: effectiveMaxWidth } = resolveActiveRightPaneBounds({ activeTab, registry, viewportMaxWidth: maxWidth });
   const stableWidth = (!collapsed && width > 0)
     ? width
     : (lastExpandedWidthRef.current || RIGHT_DEFAULT_WIDTH);

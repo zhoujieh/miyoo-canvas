@@ -5,8 +5,15 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import {
   SURFACE_DRIVER_KINDS,
   clearLiveAttachDrivers,
+  formatBoardSourceLabel,
   getLiveAttachDriver,
+  getSourcePolicy,
   getSurfaceDriver,
+  hasBoardOfflineUiTree,
+  isFrameStyleWritebackBoard,
+  isMiniappSurface,
+  isNativeAppSurface,
+  isPlaceholderSurface,
   listLiveAttachDrivers,
   listSurfaceDrivers,
   registerLiveAttachDriver,
@@ -15,6 +22,8 @@ import {
   resolveBoardSurfaceContext,
   resolveBoardSurfaceDriver,
   resolveMiniappCapsuleState,
+  resolveUnconnectedBoardDiagnostic,
+  supportsBoardServiceLogin,
   unregisterLiveAttachDriver,
 } from '../../src/board/surface-drivers.mjs';
 import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
@@ -453,4 +462,41 @@ test('[业务] LoadingOverlay 通用蒙层组件覆盖加载态/报错态/隐藏
   }));
   assert.match(containerHtml, /device-native-live/);
   assert.doesNotMatch(containerHtml, /device-native-live-status/);
+});
+
+test('[业务] surface-drivers 细粒度 source 策略表统一收拢标签、样式回写、登录与离线控件树判定', () => {
+  assert.equal(getSourcePolicy('frame').styleWritebackMode, 'frame-html');
+  assert.equal(getSourcePolicy('url').styleWritebackMode, 'change-sheet');
+  assert.equal(isFrameStyleWritebackBoard({ source: { kind: 'frame', frameId: 'frame-a' } }), true);
+  assert.equal(isFrameStyleWritebackBoard({ source: { kind: 'url', url: 'http://127.0.0.1:3000' } }), false);
+
+  assert.equal(formatBoardSourceLabel({ kind: 'url', service: 'shop', path: '/cart' }), 'shop · /cart');
+  assert.equal(formatBoardSourceLabel({ kind: 'frame', frameId: 'frame-1', path: 'frames/frame-1.html' }), 'frames/frame-1.html');
+  assert.equal(formatBoardSourceLabel({ kind: 'miniapp', entryPath: '/pages/home' }), '/pages/home');
+  assert.equal(formatBoardSourceLabel({ kind: 'native-app', route: '/home' }), '/home');
+  assert.equal(formatBoardSourceLabel({ kind: 'image', src: 'assets/a.png' }), 'assets/a.png');
+  assert.equal(formatBoardSourceLabel({ kind: 'placeholder', reason: '待生成' }), '待生成');
+
+  assert.equal(hasBoardOfflineUiTree({ source: { kind: 'native-app', uiTree: { nodes: [] } } }), true);
+  assert.equal(hasBoardOfflineUiTree({ source: { kind: 'miniapp', uiTree: { nodes: [] } } }), true);
+  assert.equal(hasBoardOfflineUiTree({ source: { kind: 'url', uiTree: { nodes: [] } } }), false);
+
+  assert.equal(isNativeAppSurface({ source: { kind: 'native-app' } }), true);
+  assert.equal(isMiniappSurface({ source: { kind: 'miniapp' } }), true);
+  assert.equal(isPlaceholderSurface({ source: { kind: 'placeholder' } }), true);
+  assert.equal(supportsBoardServiceLogin({ kind: 'url', service: 'shop', path: '/' }), true);
+  assert.equal(supportsBoardServiceLogin({ kind: 'frame', frameId: 'frame-1', path: 'frames/frame-1.html' }), false);
+
+  const frameDiag = resolveUnconnectedBoardDiagnostic({
+    id: 'b1', title: 'Frame', source: { kind: 'frame', path: 'frames/frame-1.html' },
+  });
+  assert.equal(frameDiag.stateKind, 'unconnected');
+  assert.equal(frameDiag.diagnostic.filePath, 'frames/frame-1.html');
+  assert.match(frameDiag.diagnostic.summary, /Frame/);
+
+  const imgDiag = resolveUnconnectedBoardDiagnostic({
+    id: 'b2', title: 'Img', source: { kind: 'image', src: 'assets/missing.png' },
+  }, { url: '/assets/missing.png' });
+  assert.equal(imgDiag.stateKind, 'image-failed');
+  assert.equal(imgDiag.canRetry, true);
 });

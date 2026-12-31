@@ -1,6 +1,7 @@
 // @ts-check
 import { disposeQuietly } from '@miyoo/schema/errors';
-import { patchFrameHtml } from '../figma/figma-api-client.mjs';
+import { isFrameStyleWritebackBoard } from '../board/surface-drivers.mjs';
+import { patchFrameHtml } from './frame-api-client.mjs';
 
 export const FRAME_PATCH_DEBOUNCE_MS = 180;
 const FRAME_NODE_ID_RE = /^(?:root|n-[a-zA-Z0-9_-]{1,80})$/;
@@ -14,7 +15,7 @@ const NON_TEXT_TAGS = new Set(['img', 'svg', 'path', 'rect', 'circle', 'line', '
  */
 export function isLocalFrameBoard(board) {
   return Boolean(
-    board?.source?.kind === 'frame'
+    isFrameStyleWritebackBoard(board)
     && typeof board.source.frameId === 'string'
     && board.source.frameId.trim().length > 0,
   );

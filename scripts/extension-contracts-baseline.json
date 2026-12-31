@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "total": 14,
+  "scatteredSourceKind": {
+    "packages/canvas/src/flow/expand-board-model.mjs": 2,
+    "packages/mcp/src/tools/board-plan.mjs": 2,
+    "packages/mcp/src/tools/surface-capture-tool.mjs": 2,
+    "packages/mcp/src/tools/web-image-guard.mjs": 1,
+    "packages/server/src/connect-proxy.mjs": 3,
+    "packages/server/src/orca-presence-observer.mjs": 1,
+    "packages/server/src/proxy-board-context.mjs": 1,
+    "packages/server/src/safe-fetch.mjs": 2
+  }
+}

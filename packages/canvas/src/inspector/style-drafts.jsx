@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { BRIDGE_COMMANDS, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 import { subscribeAllBridgeInspections } from '../board/board-bridge';
+import { hasBoardOfflineUiTree } from '../board/surface-drivers.mjs';
 import { historyOrder } from '../canvas/canvas-data';
 import { activeDraftPage, clearDeletedStylePreview as clearDeletedStylePreviewOnBridges, collectDraftSnapshots, diffDrafts, historyFrame, hydrateDraftsFromSheet, lookupBoard, nextPlayback, pruneDeliveredDrafts, resetBoardStyles, styleItemDraftKey, unsentDraftMatcher } from './draft-playback.mjs';
 import { stylePageKey, buildHandoff, draftPatch, elementDraft, historyPatch, moveHistory, pageDraft, recordHistory, replaceDraft, sameStylePatch } from './style-handoff-model.mjs';
@@ -86,7 +87,7 @@ export function useStyleDrafts(/** @type {any} */ {
     if (!rect || ![rect.x, rect.y, rect.w, rect.h].every(Number.isFinite)) return null;
     return { ...rect, x: rect.x + anchor.scrollX - scrollX, y: rect.y + anchor.scrollY - scrollY };
   }, [anchor, scrollX, scrollY]);
-  const hasOfflineUiTree = Boolean(board?.source?.uiTree && (board.source.kind === 'native-app' || board.source.kind === 'miniapp'));
+  const hasOfflineUiTree = hasBoardOfflineUiTree(board);
   const wantsInspect = active && mode === 'edit' && Boolean(key || hasOfflineUiTree);
   const inspecting = wantsInspect;
   const currentDraft = activeDraftPage(drafts, boardId, bridgeFrame);

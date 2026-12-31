@@ -21,7 +21,7 @@ import {
   NATIVE_LIVE_RELOAD_EVENT,
   NATIVE_LIVE_TREE_UPDATED_EVENT,
   NATIVE_SIM_CHANGED_EVENT,
-  getLatestLiveUiTree,
+  getLatestLiveUiTree, isNativeAppSurface,
   setLatestLiveUiTree,
 } from './native-live-model.mjs';
 import { buildSurfaceNodePayload, createSurfaceTreeSession, hitTestSurfacePoint } from '../review/surface-tree-overlay-model.mjs';
@@ -52,7 +52,7 @@ function emitWindowEvent(/** @type {any} */ name, /** @type {any} */ detail) {
 }
 
 function hitTestNativeContextTarget(/** @type {any} */ boardItem, /** @type {any} */ event, /** @type {any} */ boardEl) {
-  if (!boardItem || boardItem?.source?.kind !== 'native-app' || !boardEl) return null;
+  if (!boardItem || !isNativeAppSurface(boardItem) || !boardEl) return null;
   const host = boardEl.querySelector?.('.device-native-live, .device-screen, .board-image') ?? boardEl;
   const rect = host.getBoundingClientRect?.();
   if (!rect || !(rect.width > 0) || !(rect.height > 0)) return null;
@@ -166,7 +166,7 @@ export function buildBoardContextItems(/** @type {any} */ {
     const inMultiSelection = selectedBoardIds.length >= 2 && selectedBoardIds.includes(menu.boardId);
     const isMulti = inMultiSelection || (selectedBoardIds.length === 0 && selectedBoardCount >= 2);
     const targetBoardIds = inMultiSelection ? selectedBoardIds : [menu.boardId];
-    const isNativeBoard = boardItem?.source?.kind === 'native-app';
+    const isNativeBoard = isNativeAppSurface(boardItem);
     const organizeGroup = [
       ...(onCreateGroup ? [{
         id: 'board-create-group',
@@ -484,7 +484,7 @@ export function BoardContext(/** @type {any} */ {
       const targetBoardItem = boardId && !guideId
         ? (dataRef.current?.canvas?.scenes?.find((/** @type {any} */ scene) => scene.id === boardId) ?? null)
         : null;
-      const nativeTarget = targetBoardItem?.source?.kind === 'native-app'
+      const nativeTarget = isNativeAppSurface(targetBoardItem)
         ? hitTestNativeContextTarget(targetBoardItem, event, boardEl)
         : null;
       flushSync(() => setMenu({ boardId, guideId, sectionId, x: event.clientX, y: event.clientY, expandableElement, nativeTarget }));
