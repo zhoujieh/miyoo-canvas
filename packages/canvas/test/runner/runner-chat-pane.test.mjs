@@ -55,3 +55,28 @@ test('formatRunnerContextSummary prioritizes active route over entry label', asy
     'iOS',
   );
 });
+
+test('clampRunnerChatWidth and readSavedRunnerChatWidth enforce bounds and default 440px', async () => {
+  const {
+    RUNNER_CHAT_DEFAULT_WIDTH,
+    RUNNER_CHAT_MAX_WIDTH,
+    RUNNER_CHAT_MIN_WIDTH,
+    RUNNER_CHAT_WIDTH_STORAGE_KEY,
+    clampRunnerChatWidth,
+    readSavedRunnerChatWidth,
+  } = await loadBundledModule('src/runner/runner-chat-pane.jsx', { shimReactDom: true, jsx: 'automatic' });
+
+  assert.equal(RUNNER_CHAT_DEFAULT_WIDTH, 440);
+  assert.equal(clampRunnerChatWidth(120), RUNNER_CHAT_MIN_WIDTH);
+  assert.equal(clampRunnerChatWidth(1200), RUNNER_CHAT_MAX_WIDTH);
+  assert.equal(clampRunnerChatWidth(680, 900), 580);
+  assert.equal(clampRunnerChatWidth(520, 1400), 520);
+
+  const mem = new Map();
+  const storage = { getItem: (/** @type {string} */ k) => mem.get(k) ?? null };
+  assert.equal(readSavedRunnerChatWidth(storage), 440);
+  mem.set(RUNNER_CHAT_WIDTH_STORAGE_KEY, '540');
+  assert.equal(readSavedRunnerChatWidth(storage), 540);
+  mem.set(RUNNER_CHAT_WIDTH_STORAGE_KEY, '9999');
+  assert.equal(readSavedRunnerChatWidth(storage), RUNNER_CHAT_MAX_WIDTH);
+});

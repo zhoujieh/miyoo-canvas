@@ -14,9 +14,42 @@ import { SLASH_ITEM_KINDS } from '../agents/slash-command-model.mjs';
 import { NATIVE_PLATFORM_LABELS, RUNNER_MODE_LABELS } from './runner-model.mjs';
 
 export const RUNNER_CHAT_THREAD_KEY = '__multi_device_runner__';
+export const RUNNER_CHAT_WIDTH_STORAGE_KEY = 'miyoo:runner-chat-width';
+export const RUNNER_CHAT_DEFAULT_WIDTH = 440;
+export const RUNNER_CHAT_MIN_WIDTH = 320;
+export const RUNNER_CHAT_MAX_WIDTH = 760;
+const RUNNER_STAGE_MIN_WIDTH = 320;
 
 const Glyph = /** @type {import('react').ComponentType<any>} */ (RawGlyph);
 const EMPTY = /** @type {readonly any[]} */ (Object.freeze([]));
+
+/**
+ * 将右侧聊天栏宽度钳制在合理区间内（同时保证左侧设备预览舞台留足最小宽度）。
+ * @param {number} width
+ * @param {number} [containerWidth]
+ */
+export function clampRunnerChatWidth(width, containerWidth = 0) {
+  const dynamicMax = containerWidth > 0
+    ? Math.max(RUNNER_CHAT_MIN_WIDTH, Math.min(RUNNER_CHAT_MAX_WIDTH, Math.floor(containerWidth - RUNNER_STAGE_MIN_WIDTH)))
+    : RUNNER_CHAT_MAX_WIDTH;
+  const numeric = Number.isFinite(width) ? Math.round(width) : RUNNER_CHAT_DEFAULT_WIDTH;
+  return Math.max(RUNNER_CHAT_MIN_WIDTH, Math.min(dynamicMax, numeric));
+}
+
+/**
+ * 从本地存储读取用户上次拖动的聊天栏宽度。
+ * @param {any} storage
+ */
+export function readSavedRunnerChatWidth(storage) {
+  try {
+    const raw = storage?.getItem?.(RUNNER_CHAT_WIDTH_STORAGE_KEY);
+    if (raw == null || raw === '') return RUNNER_CHAT_DEFAULT_WIDTH;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) ? clampRunnerChatWidth(parsed) : RUNNER_CHAT_DEFAULT_WIDTH;
+  } catch {
+    return RUNNER_CHAT_DEFAULT_WIDTH;
+  }
+}
 
 /**
  * 构建多端体验当前视图的上下文信封，随聊天消息发给 Agent 以便精准定位页面与端型。
@@ -59,6 +92,83 @@ export function formatRunnerContextSummary({ mode = 'h5', nativePlatform = '', e
     : (RUNNER_MODE_LABELS[/** @type {keyof typeof RUNNER_MODE_LABELS} */ (mode)] || mode);
   const detail = (typeof route === 'string' && route.trim()) || (typeof entryLabel === 'string' && entryLabel.trim()) || '';
   return detail ? `${modeLabel} · ${detail}` : modeLabel;
+}
+
+/**
+ * 管理右侧聊天栏的自由拖拽调宽、双击复位与宽度持久化（拖拽态透传 `onResizingChange` 防止左侧 iframe 吞指针事件）。
+ * @param {{ storage: any, onResizingChange?: ((resizing: boolean) => void) | null }} params
+ */
+function useRunnerChatResize({ storage, onResizingChange = null }) {
+  const [resizeState, setResizeState] = useState(() => ({
+    width: readSavedRunnerChatWidth(storage),
+    resizing: false,
+  }));
+  const paneRef = useRef(/** @type {HTMLElement | null} */ (null));
+  const cleanupDragRef = useRef(/** @type {(() => void) | null} */ (null));
+  const latestWidthRef = useRef(resizeState.width);
+  latestWidthRef.current = resizeState.width;
+
+  const persistWidth = useCallback((/** @type {number} */ nextWidth) => {
+    try {
+      storage?.setItem?.(RUNNER_CHAT_WIDTH_STORAGE_KEY, String(nextWidth));
+    } catch {
+      // 忽略受限存储写入失败
+    }
+  }, [storage]);
+
+  useEffect(() => {
+    onResizingChange?.(resizeState.resizing);
+    return () => {
+      if (resizeState.resizing) onResizingChange?.(false);
+    };
+  }, [resizeState.resizing, onResizingChange]);
+
+  useEffect(() => () => { cleanupDragRef.current?.(); }, []);
+
+  const handleResizerPointerDown = useCallback((/** @type {any} */ event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    cleanupDragRef.current?.();
+    const containerWidth = paneRef.current?.parentElement?.getBoundingClientRect?.().width ?? 0;
+    const startWidth = Math.round(paneRef.current?.getBoundingClientRect?.().width || latestWidthRef.current);
+    const startX = event.clientX;
+    const onMove = (/** @type {PointerEvent} */ moveEvent) => {
+      const nextWidth = clampRunnerChatWidth(startWidth + (startX - moveEvent.clientX), containerWidth);
+      latestWidthRef.current = nextWidth;
+      setResizeState(prev => (prev.width === nextWidth ? prev : { ...prev, width: nextWidth }));
+    };
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      if (cleanupDragRef.current === cleanup) cleanupDragRef.current = null;
+    };
+    const onUp = () => {
+      cleanup();
+      persistWidth(latestWidthRef.current);
+      setResizeState(prev => (prev.resizing ? { ...prev, resizing: false } : prev));
+    };
+    cleanupDragRef.current = cleanup;
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    setResizeState(prev => ({ ...prev, resizing: true }));
+  }, [persistWidth]);
+
+  const handleResizerDoubleClick = useCallback(() => {
+    const containerWidth = paneRef.current?.parentElement?.getBoundingClientRect?.().width ?? 0;
+    const nextWidth = clampRunnerChatWidth(RUNNER_CHAT_DEFAULT_WIDTH, containerWidth);
+    persistWidth(nextWidth);
+    setResizeState(prev => ({ ...prev, width: nextWidth }));
+  }, [persistWidth]);
+
+  return {
+    paneRef,
+    width: resizeState.width,
+    resizing: resizeState.resizing,
+    handleResizerPointerDown,
+    handleResizerDoubleClick,
+  };
 }
 
 /**
@@ -173,8 +283,8 @@ function useRunnerChatController({ contextEnvelope, isPublicReview, canCollabora
 
 /**
  * 多端体验右侧常驻 AI 聊天栏：
- * - 上方完整聊天记录（含流式回复、工具调用、AskUser 确认卡），下方固定输入框与标准 Agent/Bot 切换器；
- * - 消息走 `/api/threads` 专属线程，绝不污染画布修改单，并自动携带当前预览端型与路由上下文。
+ * - 默认 440px，支持左边缘自由拖拽调宽（320–760px，自动记忆）与双击复位；
+ * - 上方完整聊天记录，下方固定输入框与标准 Agent/Bot 切换器，消息走 `/api/threads` 专属线程。
  * @param {{
  *   contextEnvelope: Record<string, any>,
  *   contextSummary: string,
@@ -183,6 +293,7 @@ function useRunnerChatController({ contextEnvelope, isPublicReview, canCollabora
  *   collab?: any,
  *   storage?: any,
  *   store?: any,
+ *   onResizingChange?: ((resizing: boolean) => void) | null,
  * }} props
  */
 export function RunnerChatPane({
@@ -193,7 +304,11 @@ export function RunnerChatPane({
   collab = null,
   storage = null,
   store = companionStreamStore,
+  onResizingChange = null,
 }) {
+  const {
+    paneRef, width, resizing, handleResizerPointerDown, handleResizerDoubleClick,
+  } = useRunnerChatResize({ storage, onResizingChange });
   const {
     chatUi, setChatUi, lastFailedRef, capabilities,
     activeSelectedBot, effectiveTargetAgent, selectedSlashIds,
@@ -206,55 +321,73 @@ export function RunnerChatPane({
 
   const SessionCard = getResolvedCompanionSessionCard() ?? LazyCompanionSessionCard;
   return (
-    <aside className="runner-chat-pane" data-testid="runner-chat-pane" aria-label="多端体验 AI 聊天">
-      <div className="runner-chat-head">
-        <span className="runner-chat-title">
-          <Glyph name="MessagesSquare" size={14} />
-          <span>AI 协作</span>
-        </span>
-        {contextSummary && (
-          <span className="runner-chat-context" title={contextSummary} data-testid="runner-chat-context">
-            {contextSummary}
+    <aside
+      ref={paneRef}
+      className="runner-chat-pane"
+      data-testid="runner-chat-pane"
+      data-resizing={resizing ? 'true' : undefined}
+      aria-label="多端体验 AI 聊天"
+      style={/** @type {import('react').CSSProperties} */ ({ '--runner-chat-width': `${width}px` })}
+    >
+      <div
+        className="runner-chat-resizer"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="调整 AI 聊天栏宽度"
+        data-testid="runner-chat-resizer"
+        onPointerDown={handleResizerPointerDown}
+        onDoubleClick={handleResizerDoubleClick}
+      />
+      <div className="runner-chat-inner">
+        <div className="runner-chat-head">
+          <span className="runner-chat-title">
+            <Glyph name="MessagesSquare" size={14} />
+            <span>AI 协作</span>
           </span>
-        )}
-      </div>
-      <div className="runner-chat-body">
-        <Suspense fallback={null}>
-          <SessionCard
-            sceneId={RUNNER_CHAT_THREAD_KEY}
-            sceneTitle="多端体验"
-            agents={collab?.agents ?? EMPTY}
-            activeSession={effectiveTargetAgent}
-            launchState={collab?.launchState ?? null}
-            storage={storage}
-            canCollaborateAgent={canCollaborateAgent}
-            voice={collab?.voice ?? null}
-            captureIdPrefix="runner:chat:"
-            promptVoiceResult={collab?.promptVoiceResult ?? null}
-            selectedBot={activeSelectedBot}
-            onSelectBot={collab?.onSelectBot ?? null}
-            onSelectSession={collab?.onSelectSession ?? null}
-            onCreateSession={collab?.onConfirmLaunch ?? null}
-            onSendFollowUp={handleSendFollowUp}
-            skills={capabilities?.skills ?? EMPTY}
-            mcps={capabilities?.mcps ?? EMPTY}
-            slashCandidates={capabilities?.slashCandidates ?? null}
-            selectedSkills={chatUi.selectedSkills}
-            selectedMcps={chatUi.selectedMcps}
-            selectedSlashIds={selectedSlashIds}
-            onSelectSlashItem={handleSelectSlashItem}
-            onRemoveSkill={(/** @type {string} */ id) => setChatUi(prev => ({ ...prev, selectedSkills: prev.selectedSkills.filter(x => x !== id) }))}
-            onRemoveMcp={(/** @type {string} */ id) => setChatUi(prev => ({ ...prev, selectedMcps: prev.selectedMcps.filter(x => x !== id) }))}
-            submitError={chatUi.submitError}
-            submitErrorCode={chatUi.submitErrorCode}
-            onRetrySubmit={() => {
-              const failed = lastFailedRef.current;
-              if (failed) void handleSendFollowUp(failed.text, failed.options);
-            }}
-            onClearSubmitError={() => setChatUi(prev => ({ ...prev, submitError: '', submitErrorCode: null }))}
-            store={store}
-          />
-        </Suspense>
+          {contextSummary && (
+            <span className="runner-chat-context" title={contextSummary} data-testid="runner-chat-context">
+              {contextSummary}
+            </span>
+          )}
+        </div>
+        <div className="runner-chat-body">
+          <Suspense fallback={null}>
+            <SessionCard
+              sceneId={RUNNER_CHAT_THREAD_KEY}
+              sceneTitle="多端体验"
+              agents={collab?.agents ?? EMPTY}
+              activeSession={effectiveTargetAgent}
+              launchState={collab?.launchState ?? null}
+              storage={storage}
+              canCollaborateAgent={canCollaborateAgent}
+              voice={collab?.voice ?? null}
+              captureIdPrefix="runner:chat:"
+              promptVoiceResult={collab?.promptVoiceResult ?? null}
+              selectedBot={activeSelectedBot}
+              onSelectBot={collab?.onSelectBot ?? null}
+              onSelectSession={collab?.onSelectSession ?? null}
+              onCreateSession={collab?.onConfirmLaunch ?? null}
+              onSendFollowUp={handleSendFollowUp}
+              skills={capabilities?.skills ?? EMPTY}
+              mcps={capabilities?.mcps ?? EMPTY}
+              slashCandidates={capabilities?.slashCandidates ?? null}
+              selectedSkills={chatUi.selectedSkills}
+              selectedMcps={chatUi.selectedMcps}
+              selectedSlashIds={selectedSlashIds}
+              onSelectSlashItem={handleSelectSlashItem}
+              onRemoveSkill={(/** @type {string} */ id) => setChatUi(prev => ({ ...prev, selectedSkills: prev.selectedSkills.filter(x => x !== id) }))}
+              onRemoveMcp={(/** @type {string} */ id) => setChatUi(prev => ({ ...prev, selectedMcps: prev.selectedMcps.filter(x => x !== id) }))}
+              submitError={chatUi.submitError}
+              submitErrorCode={chatUi.submitErrorCode}
+              onRetrySubmit={() => {
+                const failed = lastFailedRef.current;
+                if (failed) void handleSendFollowUp(failed.text, failed.options);
+              }}
+              onClearSubmitError={() => setChatUi(prev => ({ ...prev, submitError: '', submitErrorCode: null }))}
+              store={store}
+            />
+          </Suspense>
+        </div>
       </div>
     </aside>
   );

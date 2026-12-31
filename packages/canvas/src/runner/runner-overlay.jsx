@@ -129,7 +129,7 @@ function renderRunnerSessionView({
   applyStateUpdate, onClose, setStageEl, adaptive, authProbing, hasNativeConfig, board,
   source, nativeTarget, nativePoster, simStatus, loadingSimStatus, fetchSimulatorStatus,
   runnerPagesRef, frameOverride, hostTag, entry, shellW, shellH,
-  canCollaborateAgent, chatOpen, onToggleChat, collab, storage, chatContextEnvelope, chatContextSummary,
+  canCollaborateAgent, chatOpen, chatResizing, onToggleChat, onChatResizingChange, collab, storage, chatContextEnvelope, chatContextSummary,
 }) {
   const showChatFeature = !isPublicReview && Boolean(canCollaborateAgent);
   return (
@@ -158,7 +158,12 @@ function renderRunnerSessionView({
         onToggleChat={onToggleChat}
         onClose={onClose}
       />
-      <div className="runner-body" data-testid="runner-body" data-chat-open={showChatFeature && chatOpen ? 'true' : 'false'}>
+      <div
+        className="runner-body"
+        data-testid="runner-body"
+        data-chat-open={showChatFeature && chatOpen ? 'true' : 'false'}
+        data-chat-resizing={chatResizing ? 'true' : undefined}
+      >
         <div ref={setStageEl} className={adaptive ? 'runner-stage runner-stage--adaptive' : 'runner-stage'} data-testid="runner-stage">
           {!authProbing && (
             <RunnerStageContent
@@ -181,6 +186,7 @@ function renderRunnerSessionView({
             canCollaborateAgent={canCollaborateAgent}
             collab={collab}
             storage={storage}
+            onResizingChange={onChatResizingChange}
           />
         )}
       </div>
@@ -195,7 +201,7 @@ function MultiDeviceRunnerSession({ data, model, previews, isPublicReview, canCo
   const [state, setState] = useState(() => ({ ...resolveInitialRunnerState({ capabilities, isPublicReview }), reloadSeq: 0 }));
   const [simStatus, setSimStatus] = useState(/** @type {any} */ (null));
   const [loadingSimStatus, setLoadingSimStatus] = useState(false);
-  const [chatOpen, setChatOpen] = useState(true);
+  const [chatUiState, setChatUiState] = useState({ open: true, resizing: false });
 
   const overlayRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const nativeActionRef = useRef(/** @type {any} */ (null));
@@ -310,7 +316,10 @@ function MultiDeviceRunnerSession({ data, model, previews, isPublicReview, canCo
     entryLabel: entry?.label ?? '',
     route: activeRoute,
   }), [state.mode, state.nativePlatform, entry?.label, activeRoute]);
-  const handleToggleChat = useCallback(() => setChatOpen(prev => !prev), []);
+  const handleToggleChat = useCallback(() => setChatUiState(prev => ({ ...prev, open: !prev.open, resizing: false })), []);
+  const handleChatResizingChange = useCallback((/** @type {boolean} */ resizing) => {
+    setChatUiState(prev => (prev.resizing === resizing ? prev : { ...prev, resizing }));
+  }, []);
 
   return renderRunnerSessionView({
     overlayRef, reducedMotion, state, capabilities, isPublicReview, activeFrame, stackState,
@@ -318,6 +327,8 @@ function MultiDeviceRunnerSession({ data, model, previews, isPublicReview, canCo
     applyStateUpdate, onClose, setStageEl, adaptive, authProbing, hasNativeConfig, board,
     source, nativeTarget, nativePoster, simStatus, loadingSimStatus, fetchSimulatorStatus,
     runnerPagesRef, frameOverride, hostTag, entry, shellW, shellH,
-    canCollaborateAgent, chatOpen, onToggleChat: handleToggleChat, collab, storage, chatContextEnvelope, chatContextSummary,
+    canCollaborateAgent, chatOpen: chatUiState.open, chatResizing: chatUiState.resizing,
+    onToggleChat: handleToggleChat, onChatResizingChange: handleChatResizingChange,
+    collab, storage, chatContextEnvelope, chatContextSummary,
   });
 }

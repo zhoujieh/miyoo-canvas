@@ -99,17 +99,22 @@
   overscroll-behavior: contain;
 }
 
+.runner-body[data-chat-resizing="true"] .runner-stage {
+  pointer-events: none;
+  user-select: none;
+}
+
 .runner-chat-pane {
   position: relative;
-  flex: 0 0 368px;
-  inline-size: 368px;
-  max-inline-size: 42%;
-  min-inline-size: 300px;
+  flex: 0 0 var(--runner-chat-width, 440px);
+  inline-size: var(--runner-chat-width, 440px);
+  max-inline-size: calc(100% - 280px);
+  min-inline-size: 320px;
   min-block-size: 0;
   display: flex;
   flex-direction: column;
   background: var(--workspace-right-pane-bg);
-  overflow: hidden;
+  overflow: visible;
 }
 
 .runner-chat-pane::before {
@@ -121,6 +126,40 @@
   background: var(--edge-weak);
   pointer-events: none;
   z-index: 2;
+}
+
+.runner-chat-resizer {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: -4px;
+  inline-size: 8px;
+  cursor: col-resize;
+  touch-action: none;
+  z-index: 8;
+}
+
+.runner-chat-resizer::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 3px;
+  inline-size: 2px;
+  background: transparent;
+  pointer-events: none;
+}
+
+.runner-chat-resizer:hover::after,
+.runner-chat-pane[data-resizing="true"] .runner-chat-resizer::after {
+  background: var(--colors-review);
+}
+
+.runner-chat-inner {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
 .runner-chat-head {
