@@ -62,7 +62,8 @@
         "test/helpers/*.mjs"
       ],
       "ignoreDependencies": [
-        "esbuild"
+        "esbuild",
+        "linkedom"
       ],
       "ignoreUnresolved": [
         "./server.mjs"
