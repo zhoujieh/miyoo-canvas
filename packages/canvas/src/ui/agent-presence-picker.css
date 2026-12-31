@@ -1,9 +1,3 @@
-.workspace .canvas-controls .agent-toolbar-trigger[data-layout="toolbar"]:is(:hover, [data-hovered]):not([aria-expanded="true"]) {
-  background-color: transparent;
-}
-.workspace .canvas-controls .agent-toolbar-trigger[data-layout="toolbar"][aria-expanded="true"] {
-  background-color: var(--fill-selected);
-}
 .workspace .canvas-controls .agent-toolbar-trigger[data-layout="toolbar"][data-connected="false"]::before {
   content: '';
   position: absolute;

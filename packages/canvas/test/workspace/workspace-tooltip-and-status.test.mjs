@@ -734,10 +734,10 @@ test('右侧工具栏首分组包含顶部 Agent 槽位与正下方按需独立�
   const distCss = loadDistCss();
   assert.ok(
     distCssHasRule(
-      /\.canvas-controls\s+\.ui-tool-capsule:has\(\.canvas-dock-slot:hover\)\s+\.canvas-dock-slot:not\(:hover\)\s+\.ui-tool-button>:is\(svg,\.ui-morph-glyph\)/,
+      /\.canvas-controls:not\(\[data-dock-magnify=off\]\)\s+\.ui-tool-capsule:has\(\.canvas-dock-slot:hover\)\s+\.canvas-dock-slot:not\(:hover\)\s+\.ui-tool-button:not\(\[aria-pressed=true\]\):not\(\[aria-expanded=true\]\):not\(:disabled\):not\(\[aria-disabled=true\]\)>:is\(svg,\.ui-morph-glyph\)/,
       /opacity:\.?48/,
     ),
-    '悬停某一个 Dock 入口时，仅弱化未悬停入口的图标子节点，不连带淡化背景与角标',
+    '悬停某一个 Dock 入口时，仅弱化未选中、未展开且非禁用的闲置入口图标',
   );
   assert.doesNotMatch(
     distCss,

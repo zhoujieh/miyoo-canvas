@@ -33,6 +33,7 @@ async function withMockDom(run) {
     requestAnimationFrame: window.requestAnimationFrame,
     cancelAnimationFrame: window.cancelAnimationFrame,
     matchMedia: window.matchMedia, ResizeObserver: window.ResizeObserver,
+    getComputedStyle: window.getComputedStyle?.bind(window) ?? (() => ({ paddingInlineStart: '0px', paddingLeft: '0px' })),
   };
   for (const [k, v] of Object.entries(nextGlobals)) {
     prev[k] = Object.getOwnPropertyDescriptor(globalThis, k);

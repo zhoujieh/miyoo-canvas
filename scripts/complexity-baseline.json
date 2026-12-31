@@ -13,12 +13,12 @@
     "maxFnLines": 140
   },
   "summary": {
-    "filesWithBaseline": 218,
+    "filesWithBaseline": 217,
     "byMetric": {
       "effectHooks": 16,
       "imports": 5,
       "lines": 76,
-      "maxFnLines": 169,
+      "maxFnLines": 168,
       "maxParams": 59,
       "refHooks": 18,
       "stateHooks": 12
@@ -424,13 +424,10 @@
     },
     "packages/canvas/src/workspace/global-settings-menu.jsx": {
       "effectHooks": 7,
-      "lines": 757,
+      "lines": 755,
       "maxFnLines": 286,
       "refHooks": 7,
       "stateHooks": 7
-    },
-    "packages/canvas/src/workspace/preferences.mjs": {
-      "maxFnLines": 213
     },
     "packages/canvas/src/workspace/scene-icon-picker.jsx": {
       "maxFnLines": 162
