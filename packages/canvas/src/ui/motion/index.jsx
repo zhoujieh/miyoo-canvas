@@ -89,13 +89,9 @@ export function SharedLayoutOverlayRoot(/** @type {any} */ { id, className, chil
   );
 }
 
-export {
-  getOverlayTransition,
-  getPanelMotionProps,
-  MOTION_DURATION,
-  MOTION_EASE,
-  MOTION_PRESETS,
-} from './presets.mjs';
+export { getOverlayTransition, MOTION_DURATION, MOTION_EASE, MOTION_PRESETS } from './presets.mjs';
+/** @public */
+export { getPanelMotionProps } from './presets.mjs';
 
 /**
  * 受 ui/motion 统一托管入退场的桌面面板容器（首帧 opacity: 1，不抢定位 translate 与拖拽改宽）。

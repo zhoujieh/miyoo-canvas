@@ -1,9 +1,9 @@
 // @ts-check
 import { useLayoutEffect, useRef } from 'react';
-import { animateMotionValue, SLIDING_HIGHLIGHT_SPRING, useMotionValue, useSlidingHighlight } from './motion';
+import { animateMotionValue, SLIDING_HIGHLIGHT_SPRING, useMotionValue } from './motion';
 import { resolveNextListIndex, scrollListActiveItemIntoView, shouldJumpHighlightPill } from '../agents/agent-launch-model.mjs';
 
-export { resolveNextListIndex, scrollListActiveItemIntoView, shouldJumpHighlightPill, SLIDING_HIGHLIGHT_SPRING, useSlidingHighlight };
+export { resolveNextListIndex, scrollListActiveItemIntoView, shouldJumpHighlightPill, SLIDING_HIGHLIGHT_SPRING };
 
 const PILL_SPRING = SLIDING_HIGHLIGHT_SPRING ?? Object.freeze({ type: 'spring', stiffness: 580, damping: 42, mass: 0.45 });
 

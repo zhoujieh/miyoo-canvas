@@ -540,7 +540,10 @@
 - `packages/canvas/src/runner/use-runner-session.jsx`
 - `packages/canvas/src/ui/app-shell-boot.jsx`
 - `packages/canvas/src/ui/core-controls.jsx`
+- `packages/canvas/src/ui/motion/presets.mjs`
+- `packages/canvas/src/ui/popover-list-highlight.mjs`
 - `packages/canvas/src/ui/pulsing-border-shader.mjs`
+- `packages/canvas/src/ui/sliding-highlight.jsx`
 - `packages/canvas/src/ui/workspace-controls.jsx`
 - `packages/canvas/src/ui/workspace-ui.jsx`
 - `packages/canvas/src/workspace/builtin-extensions.mjs`

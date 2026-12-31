@@ -3,7 +3,7 @@ import React from 'react';
 import { Button as AstryxButton } from '@astryxdesign/core/Button';
 import { IconButton as AstryxIconButton } from '@astryxdesign/core/IconButton';
 import { TextInput as AstryxTextInput } from '@astryxdesign/core/TextInput';
-import { MiYooProvider, OverlayPortal, SearchInput as MiyooSearchInput } from '@zhoujieh/miyoo-design';
+import { MiYooProvider, SearchInput as MiyooSearchInput } from '@zhoujieh/miyoo-design';
 import { Glyph } from './icons';
 
 export { Badge } from '@astryxdesign/core/Badge';
@@ -26,7 +26,7 @@ export { EmptyState as LibraryEmptyState } from '@astryxdesign/core/EmptyState';
 export { StatusDot } from '@astryxdesign/core/StatusDot';
 export { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
 export { Tooltip } from '@astryxdesign/core/Tooltip';
-export { MiYooProvider, OverlayPortal };
+export { MiYooProvider };
 export { canvasTheme } from '@zhoujieh/miyoo-design/themes/canvas';
 
 /** @param {any} props */
@@ -52,7 +52,7 @@ export function SearchInput(/** @type {any} */ {
   );
 }
 
-/** @param {any} props */
+/** @public @param {any} props */
 export function SearchPillInput(/** @type {any} */ props) {
   return <SearchInput {...props} shape="pill" />;
 }

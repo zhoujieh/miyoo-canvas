@@ -117,7 +117,9 @@ async function runAsrFinalizeSegment(session, { pass2, logger, segmentId, isSess
   try {
     const nextRunner = await session.worker.openSession({ sampleRate: session.sampleRate, format: session.format });
     if (typeof isSessionAlive === 'function' && !isSessionAlive()) {
-      await Promise.resolve(nextRunner?.cancel?.()).catch(() => {});
+      await Promise.resolve(nextRunner?.cancel?.()).catch((err) => {
+        logger?.error?.(`[miyoo-voice-asr] 取消过期切段流式会话失败: ${/** @type {any} */ (err)?.message || 'unknown'}`);
+      });
     } else {
       session.runner = nextRunner;
     }
@@ -224,6 +226,38 @@ function createVoiceAsrHttpHandler(svc, logger) {
   };
 }
 
+/** 创建带 PID 追踪的流式 ASR 空闲回收器。 @param {Record<string, any>} opts */
+function createAsrWorkerReaper({
+  runtime, idleTimeoutMs, startWorker, stopWorker, onWorkerStateChange, now, setTimeoutImpl, clearTimeoutImpl, logger,
+}) {
+  /** @type {number | null} */
+  let workerPid = null;
+  const reaper = createIdleProcessReaper({
+    idleTimeoutMs,
+    startProcess: async (/** @type {any} */ ctx) => {
+      const worker = typeof startWorker === 'function'
+        ? await startWorker({ versionDir: runtime.versionDir(), runtime, isDisposed: ctx?.isDisposed })
+        : await defaultStartSherpaWorker(runtime.versionDir(), { logger, isDisposed: ctx?.isDisposed });
+      workerPid = worker?.pid ?? worker?.child?.pid ?? null;
+      return worker;
+    },
+    stopProcess: async (/** @type {any} */ worker, /** @type {any} */ reason) => {
+      workerPid = null;
+      if (typeof stopWorker === 'function') return await stopWorker(worker, reason);
+      if (typeof worker?.stop === 'function') return await worker.stop(reason);
+      return undefined;
+    },
+    onStateChange: (/** @type {any} */ state) => {
+      if (!state?.running) workerPid = null;
+      onWorkerStateChange?.(state);
+    },
+    now,
+    setTimeoutImpl,
+    clearTimeoutImpl,
+  });
+  return { reaper, getWorkerPid: () => workerPid };
+}
+
 /** 创建本地流式 ASR 服务（流式 Zipformer 灰字 + 按段 SenseVoiceSmall Pass-2 定稿）。 @param {Record<string, any>} [opts] */
 export function createVoiceLocalAsrService({
   miyooHomeDir,
@@ -267,30 +301,8 @@ export function createVoiceLocalAsrService({
     logger,
   });
 
-  /** @type {number | null} */
-  let workerPid = null;
-  const reaper = createIdleProcessReaper({
-    idleTimeoutMs,
-    startProcess: async (/** @type {any} */ ctx) => {
-      const worker = typeof startWorker === 'function'
-        ? await startWorker({ versionDir: runtime.versionDir(), runtime, isDisposed: ctx?.isDisposed })
-        : await defaultStartSherpaWorker(runtime.versionDir(), { logger, isDisposed: ctx?.isDisposed });
-      workerPid = worker?.pid ?? worker?.child?.pid ?? null;
-      return worker;
-    },
-    stopProcess: async (/** @type {any} */ worker, /** @type {any} */ reason) => {
-      workerPid = null;
-      if (typeof stopWorker === 'function') return await stopWorker(worker, reason);
-      if (typeof worker?.stop === 'function') return await worker.stop(reason);
-      return undefined;
-    },
-    onStateChange: (/** @type {any} */ state) => {
-      if (!state?.running) workerPid = null;
-      onWorkerStateChange?.(state);
-    },
-    now,
-    setTimeoutImpl,
-    clearTimeoutImpl,
+  const { reaper, getWorkerPid } = createAsrWorkerReaper({
+    runtime, idleTimeoutMs, startWorker, stopWorker, onWorkerStateChange, now, setTimeoutImpl, clearTimeoutImpl, logger,
   });
 
   const pass2 = pass2Service || createVoicePass2Service({
@@ -333,7 +345,7 @@ export function createVoiceLocalAsrService({
       license: 'Apache-2.0',
       sampleRate: VOICE_ASR_DEFAULT_SAMPLE_RATE,
       workerRunning: worker.running,
-      workerPid: worker.running ? workerPid : null,
+      workerPid: worker.running ? getWorkerPid() : null,
       pass2Available: pass2Status.available,
       pass2Running: pass2Status.running,
       pass2Pid: pass2Status.pid,
@@ -374,7 +386,9 @@ export function createVoiceLocalAsrService({
       throw err;
     }
     if (disposed || sessions.size >= MAX_ACTIVE_SESSIONS) {
-      await Promise.resolve(runner?.cancel?.()).catch(() => {});
+      await Promise.resolve(runner?.cancel?.()).catch((err) => {
+        logger?.error?.(`[miyoo-voice-asr] 取消无效新建流式会话失败: ${/** @type {any} */ (err)?.message || 'unknown'}`);
+      });
       reaper.release();
       throw disposed
         ? new VoiceRuntimeError(503, 'ASR_DISPOSED', '本地流式语音服务已停止')
