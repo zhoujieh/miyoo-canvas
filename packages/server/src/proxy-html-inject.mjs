@@ -11,6 +11,19 @@ import {
   resolveEffectiveSafeAreaMode,
 } from '@miyoo/schema/container';
 import { startFrameLoader } from './frame-loader.mjs';
+import {
+  appContainerQueryParamNames,
+  appContainerStorageIsolationKeys,
+  applyContainerResponseCookieIsolation,
+  stripContainerCookiesForNonAppRequest,
+} from './proxy-container-isolation.mjs';
+
+export {
+  appContainerQueryParamNames,
+  appContainerStorageIsolationKeys,
+  applyContainerResponseCookieIsolation,
+  stripContainerCookiesForNonAppRequest,
+};
 
 const ZERO_SAFE_AREA = Object.freeze({ top: 0, right: 0, bottom: 0, left: 0 });
 
@@ -206,28 +219,6 @@ export function detectViewportFitFromHtml(html) {
     }
   }
   return detected;
-}
-
-/**
- * 提取 App 容器服务声明的查询参数与本地存储键，供桥脚本隔离 App 画板与同源 H5/平板/PC 浏览器视图，
- * 防止主画布 App 画板写入的 `client_type`/`version` 等 localStorage 键反向污染非 App 视图。
- * @param {any} service
- * @returns {string[]}
- */
-export function appContainerStorageIsolationKeys(service) {
-  const config = service?.container;
-  if (!config || typeof config !== 'object' || Array.isArray(config) || config.kind !== 'app') return [];
-  /** @type {Set<string>} */
-  const keys = new Set();
-  if (config.storage && typeof config.storage === 'object' && !Array.isArray(config.storage)) {
-    for (const key of Object.keys(config.storage)) if (key) keys.add(key);
-  }
-  if (config.query && typeof config.query === 'object' && !Array.isArray(config.query)) {
-    for (const key of Object.keys(config.query)) if (key) keys.add(key);
-  }
-  if (typeof config.fullscreen?.param === 'string' && config.fullscreen.param) keys.add(config.fullscreen.param);
-  if (typeof config.presentation?.param === 'string' && config.presentation.param) keys.add(config.presentation.param);
-  return [...keys];
 }
 
 /**

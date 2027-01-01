@@ -63,8 +63,17 @@ export function installScopedLocalStorage(isolatedKeys, scopeId, { clearUnscoped
     const origSet = Storage.prototype.setItem;
     const origRemove = Storage.prototype.removeItem;
     if (clearUnscoped) {
+      const hostParts = (typeof location !== 'undefined' && typeof location.hostname === 'string' ? location.hostname : '').split('.').filter(Boolean);
       for (const key of isolatedKeys) {
         try { origRemove.call(nativeLocal, key); } catch { /* 忽略单键清理异常 */ }
+        try {
+          if (typeof document !== 'undefined') {
+            document.cookie = key + '=; Max-Age=0; Path=/';
+            for (let i = 1; i < hostParts.length; i += 1) {
+              document.cookie = key + '=; Max-Age=0; Path=/; Domain=' + hostParts.slice(i).join('.');
+            }
+          }
+        } catch { /* 沙箱禁用 cookie 时跳过 */ }
       }
     }
     /**

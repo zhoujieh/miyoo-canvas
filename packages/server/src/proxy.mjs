@@ -13,12 +13,12 @@ import { flatServiceSubdomainLabel } from '@miyoo/schema/board-subdomain';
 import { isValidServiceEntryPath, isValidServiceEnv } from '@miyoo/schema/service-login';
 import { isLiveWebLikeSource } from '@miyoo/schema/surface-model';
 import {
-  appContainerStorageIsolationKeys, bindPath, bridgePath, containerPayload, detectViewportFitFromHtml,
+  appContainerStorageIsolationKeys, applyContainerResponseCookieIsolation, bindPath, bridgePath, containerPayload, detectViewportFitFromHtml,
   directive,
   finishFrame,
   injectBridge,
   policies,
-  serveScript,
+  serveScript, stripContainerCookiesForNonAppRequest,
 } from './proxy-html-inject.mjs';
 import { sendProxyFailure } from './proxy-error-page.mjs';
 import {
@@ -324,7 +324,7 @@ function upstreamHeaders(request, service, target, upgrade, options = {}, identi
       headers.referer = target.origin + referer.pathname + stripQueryParamRaw(referer.search, '__miyoo_board') + referer.hash;
     }
   }
-  stripInternalCookiesFromHeaders(headers);
+  stripInternalCookiesFromHeaders(headers); stripContainerCookiesForNonAppRequest(headers, request, service);
   if (upgrade) { headers.connection = 'Upgrade'; headers.upgrade = 'websocket'; }
   return applyIdentityToUpstreamHeaders(headers, identitySession, service, cookieHooks);
 }
@@ -505,7 +505,7 @@ export function proxyRequest(request, response, service, runtime, boardContext =
         const upstreamEtag = typeof result.headers.etag === 'string' ? result.headers.etag.trim() : '';
         const observedCookieChange = result.headers['set-cookie']?.length ? (boardContext.recordSetCookies?.(result.headers['set-cookie']) ?? null) : null;
         const headers = responseHeaders(result, target, upstreamPath, service, runtime.policy, boardContext.filterSetCookies);
-        notifyProxyAuthChanged({ request, responseHeaders: headers, service, runtime, boardContext, observedChanged: observedCookieChange });
+        applyContainerResponseCookieIsolation(headers, request, service); notifyProxyAuthChanged({ request, responseHeaders: headers, service, runtime, boardContext, observedChanged: observedCookieChange });
         if (mockTag && matchedRule?.mode === 'fault') headers['x-miyoo-mock'] = mockTag;
         const contentType = headers['content-type'] ?? '';
         const isHtml = /^text\/html(?:\s*;|$)/i.test(contentType);

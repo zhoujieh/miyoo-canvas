@@ -6,10 +6,13 @@ import { createFrameContexts, parseFrameOverrideHeader } from '../src/frame-cont
 import { proxyRuntime } from '../src/proxy.mjs';
 import { resolveProxyBoardContext } from '../src/proxy-board-context.mjs';
 import {
+  appContainerQueryParamNames,
   appContainerStorageIsolationKeys,
+  applyContainerResponseCookieIsolation,
   confirmedFrame,
   containerPayload,
   injectBridge,
+  stripContainerCookiesForNonAppRequest,
 } from '../src/proxy-html-inject.mjs';
 import { buildCanvasApiResponse } from '../src/public-review-guard.mjs';
 import { handleSurfaceProjectRoutes } from '../src/server-surfaces-routes.mjs';
@@ -468,5 +471,45 @@ test('[隔离] App 容器 localStorage 隔离：多端体验 H5 浏览器模式�
     globalThis.window = prevWindow;
     globalThis.Storage = prevStorage;
   }
+
+  // Cookie 侧隔离：非 App 浏览器请求剥离残留 client_type/version Cookie 并下发 Max-Age=0 过期头；App 请求与业务 token 均不受影响
+  const appSvcWithCookieDomain = { ...appService, cookieDomain: 'shop265.miyoo.localhost', secureCookie: false };
+  assert.deepEqual(appContainerQueryParamNames(appSvcWithCookieDomain).sort(), ['client_type', 'navigatorType', 'version']);
+
+  const h5Req = {
+    url: '/increase/api/v3/user/popup/getPopupTypeH5',
+    headers: {
+      cookie: 'token=keep-token; client_type=ios; version=100; other=1',
+      referer: 'http://album-dev.shop265.miyoo.localhost:48123/static/index.html#/album_home',
+    },
+  };
+  const h5OutHeaders = { cookie: h5Req.headers.cookie };
+  const stripped = stripContainerCookiesForNonAppRequest(h5OutHeaders, h5Req, appSvcWithCookieDomain);
+  assert.deepEqual(stripped.sort(), ['client_type', 'version']);
+  assert.equal(h5OutHeaders.cookie, 'token=keep-token; other=1');
+
+  const h5ResHeaders = {
+    'set-cookie': ['token=fresh-token; Path=/', 'client_type=ios; Path=/'],
+  };
+  applyContainerResponseCookieIsolation(h5ResHeaders, h5Req, appSvcWithCookieDomain);
+  assert.equal(h5ResHeaders['set-cookie'].some(c => c.startsWith('token=fresh-token')), true);
+  assert.equal(h5ResHeaders['set-cookie'].some(c => c === 'client_type=ios; Path=/'), false);
+  assert.equal(h5ResHeaders['set-cookie'].some(c => c === 'client_type=; Max-Age=0; Path=/'), true);
+  assert.equal(h5ResHeaders['set-cookie'].some(c => c === 'client_type=; Max-Age=0; Path=/; Domain=shop265.miyoo.localhost'), true);
+
+  // App 画板请求（Referer 带 client_type=ios&version=5160）不剥离 outgoing Cookie，但上游 Set-Cookie 仍禁止把 client_type 持久化进共享 Cookie 罐
+  const appReq = {
+    url: '/increase/api/v3/user/popup/getPopupTypeH5',
+    headers: {
+      cookie: 'token=keep-token; client_type=ios',
+      referer: 'http://album-dev.shop265.miyoo.localhost:48123/static/index.html?client_type=ios&version=5160#/album_home',
+    },
+  };
+  const appOutHeaders = { cookie: appReq.headers.cookie };
+  assert.deepEqual(stripContainerCookiesForNonAppRequest(appOutHeaders, appReq, appSvcWithCookieDomain), []);
+  assert.equal(appOutHeaders.cookie, 'token=keep-token; client_type=ios');
+  const appResHeaders = { 'set-cookie': ['client_type=ios; Path=/', 'token=app-token; Path=/'] };
+  applyContainerResponseCookieIsolation(appResHeaders, appReq, appSvcWithCookieDomain);
+  assert.deepEqual(appResHeaders['set-cookie'], ['token=app-token; Path=/']);
 });
 
