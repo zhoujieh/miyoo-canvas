@@ -65,21 +65,24 @@ test('stage-kit: 导出 mountMiyooStage 与 parseStageParams 并正确解析 URL
   assert.equal(typeof mountMiyooStage, 'function');
   assert.equal(typeof parseStageParams, 'function');
 
-  assert.deepEqual(parseStageParams(''), { storyId: null, variant: null, theme: null });
-  assert.deepEqual(parseStageParams('?c=button&variant=primary&theme=dark'), {
+  assert.deepEqual(parseStageParams(''), { storyId: null, variant: null, theme: null, tone: null });
+  assert.deepEqual(parseStageParams('?c=button&variant=primary&theme=dark&tone=warm'), {
     storyId: 'button',
     variant: 'primary',
     theme: 'dark',
+    tone: 'warm',
   });
-  assert.deepEqual(parseStageParams('c=toast&theme=light'), {
+  assert.deepEqual(parseStageParams('c=toast&theme=light&tone=sage'), {
     storyId: 'toast',
     variant: null,
     theme: 'light',
+    tone: 'sage',
   });
-  assert.deepEqual(parseStageParams('?c=%20badge%20&theme=sepia'), {
+  assert.deepEqual(parseStageParams('?c=%20badge%20&theme=sepia&tone=neon'), {
     storyId: 'badge',
     variant: null,
     theme: null,
+    tone: null,
   });
 });
 
@@ -183,18 +186,38 @@ test('stage-kit DOM: 多 variant 挂载、四类控件改参重绘、5 旋钮上
   });
 });
 
-test('stage-kit DOM: theme=dark/light/默认值 切换写入 dataset.theme 与 colorScheme', () => {
-  withDom('?c=demo&theme=dark', ({ root, document }) => {
+test('stage-kit DOM: theme/tone 挂载写入 dataset 并动态响应 miyoo-stage:theme 消息，destroy 后停止响应', () => {
+  withDom('?c=demo&theme=dark&tone=warm', ({ window, root, document }) => {
     const handle = mountMiyooStage({ root, stories: [{ id: 'demo', render: () => {} }] });
-    assert.equal(root.querySelector('.miyoo-stage').dataset.theme, 'dark');
+    const stage = root.querySelector('.miyoo-stage');
+    assert.equal(stage.dataset.theme, 'dark');
+    assert.equal(stage.dataset.tone, 'warm');
     assert.equal(document.documentElement.style.colorScheme, 'dark');
+    assert.equal(document.documentElement.dataset.theme, 'dark');
+    assert.equal(document.documentElement.dataset.canvasBg, 'warm');
+
+    const msgEvent = new window.Event('message');
+    msgEvent.data = { type: 'miyoo-stage:theme', theme: 'light', tone: 'sage' };
+    window.dispatchEvent(msgEvent);
+    assert.equal(stage.dataset.theme, 'light');
+    assert.equal(stage.dataset.tone, 'sage');
+    assert.equal(document.documentElement.style.colorScheme, 'light');
+    assert.equal(document.documentElement.dataset.theme, 'light');
+    assert.equal(document.documentElement.dataset.canvasBg, 'sage');
+
     handle.destroy();
+    const afterDestroyEvent = new window.Event('message');
+    afterDestroyEvent.data = { type: 'miyoo-stage:theme', theme: 'dark', tone: 'cool' };
+    window.dispatchEvent(afterDestroyEvent);
+    assert.equal(document.documentElement.dataset.canvasBg, 'sage');
   });
 
-  withDom('?c=demo&theme=invalid', ({ root, document }) => {
+  withDom('?c=demo&theme=invalid&tone=unknown', ({ root, document }) => {
     const handle = mountMiyooStage({ root, stories: [{ id: 'demo', render: () => {} }] });
     assert.equal(root.querySelector('.miyoo-stage').dataset.theme, 'light');
+    assert.equal(root.querySelector('.miyoo-stage').dataset.tone, 'default');
     assert.equal(document.documentElement.style.colorScheme, 'light');
+    assert.equal(document.documentElement.dataset.canvasBg, 'default');
     handle.destroy();
   });
 });

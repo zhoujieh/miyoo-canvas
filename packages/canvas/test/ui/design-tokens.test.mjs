@@ -297,12 +297,13 @@ test('3 级边框层级、0.5px 浮窗外框与移除顶部高光契约', () => 
   assert.equal(light.get('--elevation-outline'), 'var(--edge-float)');
 
   for (const [label, theme] of [['light', light], ['dark', dark]]) {
-    for (const token of ['--liquid-glass-shadow', '--surface-elevation-float']) {
+    assert.equal(theme.get('--liquid-glass-shadow'), 'var(--surface-liquid-glass-shadow)', `${label} --liquid-glass-shadow 应映射上游 --surface-liquid-glass-shadow`);
+    for (const token of ['--surface-liquid-glass-shadow', '--surface-elevation-float']) {
       const val = theme.get(token) ?? '';
       assert.match(val, /0 0 0 var\(--hairline-width\) var\(--edge-float\)/, `${label} ${token} 必须包含 0.5px --edge-float 外框`);
       assert.doesNotMatch(val, /inset\s+0\s+var\(--hairline-width\)\s+0/, `${label} ${token} 禁止包含顶部内高光线`);
     }
-    assert.doesNotMatch(theme.get('--liquid-glass-bubble-shadow') ?? '', /inset\s+0\s+var\(--hairline-width\)\s+0/, `${label} --liquid-glass-bubble-shadow 禁止包含顶部内高光线`);
+    assert.doesNotMatch(theme.get('--surface-liquid-glass-bubble-shadow') ?? '', /inset\s+0\s+var\(--hairline-width\)\s+0/, `${label} --surface-liquid-glass-bubble-shadow 禁止包含顶部内高光线`);
   }
   assert.match(light.get('--elevation-float') ?? '', /0 0 0 var\(--hairline-width\) var\(--edge-float\)/);
   assert.doesNotMatch(light.get('--elevation-float') ?? '', /inset\s+0\s+var\(--hairline-width\)\s+0/);

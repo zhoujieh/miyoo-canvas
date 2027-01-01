@@ -1,5 +1,5 @@
 // @ts-check
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   Badge as RawBadge,
   Button as RawButton,
@@ -8,6 +8,9 @@ import {
 } from '../ui/controls';
 import { Markdown } from '../ui/rich-controls';
 import { Glyph as RawGlyph } from '../ui/icons';
+import { resolveCanvasBgForMode } from '../workspace/canvas-background.mjs';
+import { preferencesStore } from '../workspace/preferences.mjs';
+import { themeStore } from '../workspace/theme.mjs';
 import { ComponentDemoFrame, openExternalDemo, resolveComponentPreviewState } from './component-demo-frame';
 import { sanitizeComponentDocMarkdown } from './component-library-model.mjs';
 
@@ -149,13 +152,16 @@ function ComponentCopyButton({ component, onCopyComponent }) {
   );
 }
 
-/** @returns {'light' | 'dark'} */
-function readCurrentCanvasTheme() {
-  if (typeof document !== 'undefined' && document.documentElement?.dataset?.theme === 'dark') {
-    return 'dark';
-  }
-  return 'light';
-}
+const defaultDetailThemeSnapshot = { preference: 'system', mode: 'light' };
+const defaultDetailPreferencesSnapshot = { canvasBg: 'default' };
+/** @param {() => void} listener */
+const subscribeDetailTheme = listener => (themeStore ? themeStore.subscribe(listener) : () => {});
+const getDetailThemeSnapshot = () => (themeStore ? themeStore.getSnapshot() : defaultDetailThemeSnapshot);
+const getServerDetailThemeSnapshot = () => defaultDetailThemeSnapshot;
+/** @param {() => void} listener */
+const subscribeDetailPreferences = listener => (preferencesStore ? preferencesStore.subscribe(listener) : () => {});
+const getDetailPreferencesSnapshot = () => (preferencesStore ? preferencesStore.getSnapshot() : defaultDetailPreferencesSnapshot);
+const getServerDetailPreferencesSnapshot = () => defaultDetailPreferencesSnapshot;
 
 /** @param {any} source @returns {boolean} */
 function supportsStageDualTheme(source) {
@@ -349,10 +355,18 @@ export function ComponentLibraryDetail({
 }) {
   const defaultViewport = source?.stage?.viewport === 'mobile' ? 'mobile' : 'auto';
   const dualThemeEnabled = supportsStageDualTheme(source);
+  const globalTheme = useSyncExternalStore(subscribeDetailTheme, getDetailThemeSnapshot, getServerDetailThemeSnapshot);
+  const preferences = useSyncExternalStore(subscribeDetailPreferences, getDetailPreferencesSnapshot, getServerDetailPreferencesSnapshot);
+  const globalThemeMode = globalTheme.mode === 'dark' ? 'dark' : 'light';
+  const stageTone = resolveCanvasBgForMode(preferences.canvasBg ?? 'default', globalThemeMode);
   const [activeDemoIndex, setActiveDemoIndex] = useState(0);
   const [detailTab, setDetailTab] = useState(/** @type {'preview' | 'doc'} */ ('preview'));
   const [viewportMode, setViewportMode] = useState(/** @type {'auto' | 'mobile'} */ (defaultViewport));
-  const [stageTheme, setStageTheme] = useState(/** @type {() => 'light' | 'dark'} */ (readCurrentCanvasTheme));
+  const [stageTheme, setStageTheme] = useState(/** @type {'light' | 'dark'} */ (globalThemeMode));
+
+  useEffect(() => {
+    setStageTheme(globalThemeMode);
+  }, [globalThemeMode]);
 
   useEffect(() => {
     setActiveDemoIndex(0);
@@ -422,6 +436,7 @@ export function ComponentLibraryDetail({
               flow={hasGuidelines}
               viewportMode={viewportMode}
               stageTheme={dualThemeEnabled ? stageTheme : null}
+              stageTone={stageTone}
               activeDemoIndex={previewState?.activeIndex ?? 0}
               onSelectDemo={setActiveDemoIndex}
               onOpenReference={onOpenReference}

@@ -31,8 +31,8 @@ test('右列底部状态栏收窄至 22px、垂直居中、已连接移至右侧
   assert.match(distCss, /:root\[data-theme=dark\](?:,[^{]*)?\{[^}]*--workspace-card-border:\s*color-mix\(\s*in srgb,\s*var\(--color-text-primary,[^)]+\)\s+12%,\s*transparent\s*\)/, '深色主工作区边框使用 12% 半透明白');
   assert.match(distCss, /--workspace-shell-bg:\s*var\(--canvas-shell-bg,\s*var\(--colors-canvas\)\)/, '外层背景变量通过 --canvas-shell-bg 联动预设');
   assert.equal(workspaceBlock.get('--workspace-shell-bg'), undefined, '.workspace 不应写死遮蔽 --workspace-shell-bg');
-  assert.match(distCss, /:root\[data-canvas-bg=sage\]\{[^}]*--canvas-shell-bg:[^;]+;--canvas-bg:[^;]+/);
-  assert.match(distCss, /:root\[data-theme=dark\]\[data-canvas-bg=sage\]\{[^}]*--canvas-shell-bg:[^;]+;--canvas-bg:[^;]+/);
+  assert.match(distCss, /:root:not\(\[data-theme=dark\]\)\[data-canvas-bg=sage\][^{]*\[data-astryx-theme=canvas\][^{]*\{[^}]*--canvas-shell-bg:[^;]+;--canvas-bg:[^;]+/);
+  assert.match(distCss, /:root\[data-theme=dark\]\[data-canvas-bg=sage\][^{]*\[data-astryx-theme=canvas\][^{]*\{[^}]*--canvas-shell-bg:[^;]+;--canvas-bg:[^;]+/);
   assert.doesNotMatch(distCss, /charcoal/, '样式产物无残留 charcoal 补丁');
   const cardBlock = distCssDeclarations('.workspace-unified-card');
   assert.equal(cardBlock.get('border'), '0', '主工作区外边框归零，改由顶层内边框承载');

@@ -415,7 +415,7 @@ export function buildBoardContextItems(/** @type {any} */ {
       [
         {
           id: 'canvas-background',
-          label: '画布背景',
+          label: '界面配色',
           icon: 'Palette',
           items: getCanvasBgPresetsForMode(themeMode).map((/** @type {any} */ preset) => ({
             id: 'canvas-bg-' + preset.id,

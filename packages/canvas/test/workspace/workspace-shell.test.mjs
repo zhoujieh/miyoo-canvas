@@ -392,7 +392,8 @@ test('毛玻璃首帧直出与全局 .ui-glass 复用、右侧工具栏 hover �
   assert.equal(distCssDeclarations('.agent-picker-footer').get('background'), 'transparent');
 
   // 3) 右侧工具栏 hover 柔光玻璃：blur(32px) 且去除噪点折射滤镜
-  assert.match(distCss, /--liquid-glass-filter:\s*blur\(32px\)\s+saturate\(1\.75\)/);
+  assert.match(distCss, /--surface-liquid-glass-filter:\s*blur\(32px\)\s+saturate\(1\.75\)/);
+  assert.match(distCss, /--liquid-glass-filter:\s*var\(--surface-liquid-glass-filter\)/);
   assert.doesNotMatch(distCss, /url\(#miyoo-liquid-glass\)/);
   assert.equal(distCssDeclarations('.workspace .canvas-controls .ui-tool-capsule:hover').get('backdrop-filter'), 'var(--liquid-glass-filter)');
 

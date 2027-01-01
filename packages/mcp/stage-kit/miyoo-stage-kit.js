@@ -1,7 +1,44 @@
 // 零依赖确定性组件舞台基座（纯原生 ESM，同进程直接驱动真实组件，零 postMessage）
 
+const VALID_STAGE_TONES = new Set(['default', 'pure', 'soft', 'warm', 'cool', 'sage']);
+
+function normalizeStageTone(raw) {
+  return typeof raw === 'string' && VALID_STAGE_TONES.has(raw) ? raw : null;
+}
+
+function applyStageAppearance(stage, theme, tone) {
+  stage.dataset.theme = theme;
+  stage.dataset.tone = tone;
+  if (typeof document !== 'undefined' && document.documentElement) {
+    if (document.documentElement.style) {
+      document.documentElement.style.colorScheme = theme;
+    }
+    if (document.documentElement.dataset) {
+      document.documentElement.dataset.theme = theme;
+      document.documentElement.dataset.canvasBg = tone;
+    }
+  }
+}
+
+function bindStageThemeListener(stage) {
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
+    return () => {};
+  }
+  const onMessage = event => {
+    const data = event?.data;
+    if (!data || typeof data !== 'object' || data.type !== 'miyoo-stage:theme') return;
+    const nextTheme = data.theme === 'dark' || data.theme === 'light'
+      ? data.theme
+      : (stage.dataset.theme === 'dark' ? 'dark' : 'light');
+    const nextTone = normalizeStageTone(data.tone) || stage.dataset.tone || 'default';
+    applyStageAppearance(stage, nextTheme, nextTone);
+  };
+  window.addEventListener('message', onMessage);
+  return () => window.removeEventListener('message', onMessage);
+}
+
 /**
- * 解析舞台 URL 查询参数：`?c=<storyId>&variant=<id>&theme=<light|dark>`
+ * 解析舞台 URL 查询参数：`?c=<storyId>&variant=<id>&theme=<light|dark>&tone=<default|pure|soft|warm|cool|sage>`
  * @param {string} [search]
  */
 export function parseStageParams(search = '') {
@@ -14,6 +51,7 @@ export function parseStageParams(search = '') {
     storyId: (params.get('c') || '').trim() || null,
     variant: (params.get('variant') || '').trim() || null,
     theme: rawTheme === 'dark' || rawTheme === 'light' ? rawTheme : null,
+    tone: normalizeStageTone(params.get('tone')),
   };
 }
 
@@ -154,10 +192,9 @@ export function mountMiyooStage({ root, stories, defaultStory = '' }) {
   root.innerHTML = '';
   const stage = createEl('div', 'miyoo-stage');
   const theme = params.theme || 'light';
-  stage.dataset.theme = theme;
-  if (typeof document !== 'undefined' && document.documentElement) {
-    document.documentElement.style.colorScheme = theme;
-  }
+  const tone = params.tone || 'default';
+  applyStageAppearance(stage, theme, tone);
+  const unbindTheme = bindStageThemeListener(stage);
   if (isEmbeddedStage(typeof window !== 'undefined' ? window.location.search : '')) {
     stage.dataset.embed = 'true';
   }
@@ -166,7 +203,12 @@ export function mountMiyooStage({ root, stories, defaultStory = '' }) {
     const empty = createEl('div', 'miyoo-stage-empty', '未找到对应组件舞台');
     stage.appendChild(empty);
     root.appendChild(stage);
-    return { destroy: () => { root.innerHTML = ''; } };
+    return {
+      destroy: () => {
+        unbindTheme();
+        root.innerHTML = '';
+      },
+    };
   }
 
   const canvas = createEl('main', 'miyoo-stage-canvas');
@@ -265,6 +307,7 @@ export function mountMiyooStage({ root, stories, defaultStory = '' }) {
       renderStory(null);
     },
     destroy() {
+      unbindTheme();
       if (resizeObserver) {
         resizeObserver.disconnect();
         resizeObserver = null;
