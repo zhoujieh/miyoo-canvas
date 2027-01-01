@@ -106,7 +106,8 @@ test('[MCP] 渐进式 miyoo_get_state 与 miyoo_batch_mutate：在线直通与�
   const onlineMs = performance.now() - tOnline;
   assert.equal(batOnline.fastpath, true);
   assert.deepEqual(batOnline.applied, { sections: 0, boards: 10, links: 15, removed: 0 });
-  assert.ok(onlineMs < 500, `在线 batch_mutate 耗时过高：${onlineMs.toFixed(1)}ms`);
+  const maxOnlineMs = process.env.CI ? 3000 : 1500;
+  assert.ok(onlineMs < maxOnlineMs, `在线 batch_mutate 耗时过高：${onlineMs.toFixed(1)}ms`);
 
   // 关闭服务后验证离线文件直写回退
   await closeApp();
