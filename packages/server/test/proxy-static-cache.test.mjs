@@ -698,7 +698,9 @@ test('[代理] server：POST /<slug>/api/boards/<boardId>/reload-epoch 5s 窗口
     r.end();
   });
 
-  const html = await call(app.port, `/${app.slug}/`, { headers: { Host: canvasHost } });
+  const html = await call(app.port, `/${app.slug}/`, {
+    headers: { Host: canvasHost, 'Sec-Fetch-Dest': 'document', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Site': 'same-origin' },
+  });
   const pageToken = /<meta\s+name="miyoo-page-token"\s+content="([a-f0-9]{64})">/i.exec(html.body)?.[1];
   assert.ok(pageToken);
 

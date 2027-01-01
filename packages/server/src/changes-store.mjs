@@ -2,11 +2,22 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
+import { isValidProjectUuid } from '@miyoo/schema';
 import { formatErrorMessage } from '@miyoo/schema/errors';
+import { appendBatchesToArchive, partitionArchivedBatches } from './domains/changes/changes-archive.mjs';
+import {
+  assertChangesDocOwnership as assertChangesDocOwnershipCore,
+  canvasFileForChanges,
+  derivePersistedBoardOwners,
+  ensureCanvasProjectUuidOnDisk,
+  migrateChangesOwnershipOnLoad,
+  normalizeChangesDocOwnership,
+  readCanvasProjectUuidFromFile,
+} from './domains/changes/changes-ownership.mjs';
 import { applyDraftOperation } from './changes-drafts.mjs';
 import { buildFrozenSnapshotItem } from './changes-prompt.mjs';
 import { BATCH_STATUS, CHANGE_STATUS, commentItemKey, syncCommentResolutions } from './changes-sync.mjs';
-import { FORBIDDEN_HOST_REQUEST_KEYS, readAllDeliveryReceipts, resolveHostAdapter } from './host-wakeup.mjs';
+import { FORBIDDEN_HOST_REQUEST_KEYS, readAllDeliveryReceipts } from './host-wakeup.mjs';
 import { acquireProjectDocsLock, mutateProjectDocument, runPureDocumentMutation } from './mutation-coordinator.mjs';
 import { projectIdFor, within } from './project-location.mjs';
 import { redactHeadersAndSecrets } from './public-proxy-policy.mjs';
@@ -163,15 +174,35 @@ export async function assertSafeProjectDir(/** @type {string} */ projectDir) {
     }
     return file;
   };
+  const canvasFile = await safeFile('canvas');
   return {
     projectReal,
     projectId: projectIdFor(projectReal),
+    projectUuid: await readCanvasProjectUuid(canvasFile),
     descReal,
     changesFile: await safeFile('changes'),
     annotationsFile: await safeFile('annotations'),
-    canvasFile: await safeFile('canvas'),
+    canvasFile,
   };
 }
+
+export { migrateChangesOwnershipOnLoad, normalizeChangesDocOwnership };
+
+/** @param {string} canvasFile */
+export const readCanvasProjectUuid = canvasFile => readCanvasProjectUuidFromFile(canvasFile, readOptionalDoc);
+
+/** @param {{ projectReal: string, canvasFile: string, withInternalWrite?: ((docs: string[], fn: () => Promise<unknown>) => Promise<unknown>) | null }} opts */
+export const ensureCanvasProjectUuid = ({ projectReal, canvasFile, withInternalWrite = null }) =>
+  ensureCanvasProjectUuidOnDisk({
+    projectReal,
+    canvasFile,
+    readOptionalDoc,
+    withInternalWrite: withInternalWrite ?? getChangesWriteContext()?.withInternalWrite ?? null,
+  });
+
+/** @param {Record<string, unknown> | null | undefined} doc @param {{ projectId?: string | null, projectUuid?: string | null }} [opts] */
+export const assertChangesDocOwnership = (doc, { projectId = null, projectUuid = null } = {}) =>
+  assertChangesDocOwnershipCore(doc, { projectId, projectUuid, reject });
 
 /** @param {{ projectReal: string, profileDir?: string | null, projectId: string }} opts */
 export async function readSafeProfile({ projectReal, profileDir, projectId }) {
@@ -208,8 +239,15 @@ export async function readOptionalDoc(file) {
   }
 }
 
-export function emptyChangesDoc(/** @type {string} */ projectId) {
-  return { schema: SCHEMA_VERSION, projectId, selectedItemId: null, items: [], batches: [] };
+export function emptyChangesDoc(/** @type {string} */ projectId, /** @type {string | null} */ projectUuid = null) {
+  return {
+    schema: SCHEMA_VERSION,
+    ...(isValidProjectUuid(projectUuid) ? { projectUuid: projectUuid.trim().toLowerCase() } : {}),
+    projectId,
+    selectedItemId: null,
+    items: [],
+    batches: [],
+  };
 }
 
 export function sanitizeAttachmentSummary(/** @type {any} */ att) {
@@ -234,25 +272,42 @@ function assertValidChangesSchema(/** @type {any} */ doc) {
   }
 }
 
-/** @param {{ changesFile: string, projectId: string, expectedEtag: string | null, mutator: (doc: any) => any, withInternalWrite?: any }} opts */
-export async function saveChangesWithEtag({ changesFile, projectId, expectedEtag, mutator, withInternalWrite = null }) {
+  const resolveUuid = async (/** @type {string} */ changesFile, /** @type {string | null} */ projectUuid) => (
+    isValidProjectUuid(projectUuid) ? projectUuid.trim().toLowerCase() : readCanvasProjectUuid(canvasFileForChanges(changesFile))
+  );
+
+  /** @template {Record<string, unknown>} T @param {T} doc @param {{ changesFile: string, projectId: string, projectUuid: string | null }} info */
+  async function archiveOverflowBatches(doc, { changesFile, projectId, projectUuid }) {
+    const { prunedDoc, overflowBatches } = partitionArchivedBatches(doc);
+    if (overflowBatches.length > 0) {
+      await appendBatchesToArchive({ descDir: path.dirname(changesFile), projectId, projectUuid, batches: overflowBatches });
+    }
+    return prunedDoc;
+  }
+
+/** @param {{ changesFile: string, projectId: string, projectUuid?: string | null, expectedEtag: string | null, mutator: (doc: any) => any, withInternalWrite?: any }} opts */
+export async function saveChangesWithEtag({ changesFile, projectId, projectUuid = null, expectedEtag, mutator, withInternalWrite = null }) {
   const ctx = getChangesWriteContext();
   const internalWrite = withInternalWrite ?? ctx?.withInternalWrite ?? null;
   const projectKey = ctx?.projectDir ?? path.dirname(path.dirname(changesFile));
+  const resolvedUuid = await resolveUuid(changesFile, projectUuid);
   const exec = async () => {
     if (expectedEtag === null) {
       const existing = await readOptionalDoc(changesFile);
       if (existing) throw new StoreError('ETAG_CONFLICT', '修改单文件已存在', { currentEtag: existing.etag });
-      const base = emptyChangesDoc(projectId);
-      const next = (await mutator(base)) ?? base;
+      const base = emptyChangesDoc(projectId, resolvedUuid);
+      const next = normalizeChangesDocOwnership((await mutator(base)) ?? base, { projectId, projectUuid: resolvedUuid });
       assertValidChangesSchema(next);
-      return write(changesFile, next, { expectedEtag: null });
+      const finalDoc = await archiveOverflowBatches(next, { changesFile, projectId, projectUuid: resolvedUuid });
+      return write(changesFile, finalDoc, { expectedEtag: null });
     }
     return patch(changesFile, async current => {
-      if (current.projectId && current.projectId !== projectId) reject(403, 'PROJECT_MISMATCH', 'changes.json 的 projectId 与当前项目不一致');
-      const next = (await mutator(current)) ?? current;
+      assertChangesDocOwnership(current, { projectId, projectUuid: resolvedUuid });
+      const normalizedCurrent = normalizeChangesDocOwnership(current, { projectId, projectUuid: resolvedUuid });
+      const rawNext = (await mutator(normalizedCurrent)) ?? normalizedCurrent;
+      const next = normalizeChangesDocOwnership(rawNext, { projectId, projectUuid: resolvedUuid });
       assertValidChangesSchema(next);
-      return next;
+      return archiveOverflowBatches(next, { changesFile, projectId, projectUuid: resolvedUuid });
     }, { expectedEtag });
   };
   const saved = await acquireProjectDocsLock(projectKey, ['changes'], () => (
@@ -262,42 +317,50 @@ export async function saveChangesWithEtag({ changesFile, projectId, expectedEtag
   return saved;
 }
 
-/** @param {{ changesFile: string, projectId: string, withInternalWrite?: any, mutator: (doc: any, ctx?: any) => any, maxAttempts?: number }} opts */
-export async function mutateAtomicChanges({ changesFile, projectId, withInternalWrite = null, mutator, maxAttempts = 12 }) {
+/** @param {{ changesFile: string, projectId: string, projectUuid?: string | null, withInternalWrite?: any, mutator: (doc: any, ctx?: any) => any, maxAttempts?: number }} opts */
+export async function mutateAtomicChanges({ changesFile, projectId, projectUuid = null, withInternalWrite = null, mutator, maxAttempts = 12 }) {
   const ctx = getChangesWriteContext();
+  const projectKey = ctx?.projectDir ?? path.dirname(path.dirname(changesFile));
+  const internalWrite = withInternalWrite ?? ctx?.withInternalWrite ?? null;
+  const resolvedUuid = await resolveUuid(changesFile, projectUuid);
   const outcome = await mutateProjectDocument({
-    filePath: changesFile,
-    projectKey: ctx?.projectDir ?? path.dirname(path.dirname(changesFile)),
-    docs: ['changes'],
-    withInternalWrite: withInternalWrite ?? ctx?.withInternalWrite ?? null,
-    createInitialDoc: () => emptyChangesDoc(projectId),
-    validateDoc: next => {
-      if (next?.projectId && next.projectId !== projectId) reject(403, 'PROJECT_MISMATCH', 'changes.json 的 projectId 与当前项目不一致');
-      assertValidChangesSchema(next);
-    },
+    filePath: changesFile, projectKey, docs: ['changes'], withInternalWrite: internalWrite, maxAttempts,
+    createInitialDoc: () => emptyChangesDoc(projectId, resolvedUuid),
+    validateDoc: next => { assertChangesDocOwnership(next, { projectId, projectUuid: resolvedUuid }); assertValidChangesSchema(next); },
     mutator: async (current, mCtx) => {
-      if (current?.projectId && current.projectId !== projectId) reject(403, 'PROJECT_MISMATCH', 'changes.json 的 projectId 与当前项目不一致');
-      return mutator(current, mCtx);
+      assertChangesDocOwnership(current, { projectId, projectUuid: resolvedUuid });
+      const step = await mutator(normalizeChangesDocOwnership(current, { projectId, projectUuid: resolvedUuid }), mCtx);
+      if (!step || typeof step !== 'object' || step.abort || !step.nextDoc) return step;
+      const normalized = normalizeChangesDocOwnership(step.nextDoc, { projectId, projectUuid: resolvedUuid });
+      return { ...step, nextDoc: await archiveOverflowBatches(normalized, { changesFile, projectId, projectUuid: resolvedUuid }) };
     },
-    maxAttempts,
   });
   if (outcome?.etag && outcome?.stat) ctx?.recordedStats?.set(outcome.etag, outcome.stat);
   return outcome;
 }
 
-/** @param {{ changesFile: string, projectId: string, mutator: (doc: any) => any, withInternalWrite?: any }} opts */
-export async function retryAtomicChanges({ changesFile, projectId, mutator, withInternalWrite = null }) {
+/** @param {{ changesFile: string, projectId: string, projectUuid?: string | null, mutator: (doc: any) => any, withInternalWrite?: any }} opts */
+export async function retryAtomicChanges({ changesFile, projectId, projectUuid = null, mutator, withInternalWrite = null }) {
   const ctx = getChangesWriteContext();
   const effectiveInternalWrite = withInternalWrite ?? ctx?.withInternalWrite ?? null;
+  const projectKey = ctx?.projectDir ?? path.dirname(path.dirname(changesFile));
+  const resolvedUuid = await resolveUuid(changesFile, projectUuid);
   const result = await runPureDocumentMutation({
-    projectKey: ctx?.projectDir ?? path.dirname(path.dirname(changesFile)),
+    projectKey,
     withInternalWrite: effectiveInternalWrite,
     docs: ['changes'],
     maxAttempts: 12,
     runAttempt: async () => {
       const existing = await readOptionalDoc(changesFile);
       const etag = existing ? existing.etag : null;
-      const saved = await saveChangesWithEtag({ changesFile, projectId, expectedEtag: etag, mutator, withInternalWrite: null });
+      const saved = await saveChangesWithEtag({
+        changesFile,
+        projectId,
+        projectUuid: resolvedUuid,
+        expectedEtag: etag,
+        mutator,
+        withInternalWrite: null,
+      });
       return { persisted: true, doc: saved.data, etag: saved.etag, stat: saved.stat ?? null, decision: null };
     },
   });
@@ -502,80 +565,30 @@ export function assertProjectMatches(/** @type {any} */ requestedProjectId, /** 
 
 /** @param {{ projectDir?: string, serverInstanceId?: any, now?: string }} [opts] */
 export async function reconcileInterruptedBatches({ projectDir, serverInstanceId = null, now = new Date().toISOString() } = {}) {
-  const { projectId, changesFile } = await assertSafeProjectDir(projectDir ?? '');
+  const { projectId, projectUuid, changesFile } = await assertSafeProjectDir(projectDir ?? '');
   const existing = await readOptionalDoc(changesFile);
   if (!existing) return { changed: false, projectId, etag: null, data: null };
-  if (existing.data.projectId && existing.data.projectId !== projectId) reject(403, 'PROJECT_MISMATCH', 'changes.json 所属项目与工作区不一致');
+  assertChangesDocOwnership(existing.data, { projectId, projectUuid });
   const preview = reconcileInFlightDoc(existing.data, { serverInstanceId, now });
   if (!preview.changed) return { changed: false, projectId, etag: existing.etag, data: existing.data };
-  const saved = await retryAtomicChanges({ changesFile, projectId, mutator: current => reconcileInFlightDoc(current, { serverInstanceId, now }).doc });
+  const saved = await retryAtomicChanges({ changesFile, projectId, projectUuid, mutator: current => reconcileInFlightDoc(current, { serverInstanceId, now }).doc });
   return { changed: true, projectId, etag: saved.etag, data: saved.data };
 }
 
-const VALID_OWNER_BATCH_STATUSES = new Set([BATCH_STATUS.NOTIFIED, BATCH_STATUS.ACKED, BATCH_STATUS.DONE]);
-
-/** @param {{ doc?: any, deliveries?: Record<string, any>, hostAdapter?: any }} [opts] */
-export function derivePersistedBoardOwners({ doc, deliveries = {}, hostAdapter = null } = {}) {
-  const adapter = resolveHostAdapter(hostAdapter);
-  const batches = Array.isArray(doc?.batches) ? doc.batches : [];
-  const bestByTarget = new Map();
-
-  for (let index = 0; index < batches.length; index += 1) {
-    const batch = batches[index];
-    if (!batch || typeof batch !== 'object' || !VALID_OWNER_BATCH_STATUSES.has(batch.status)) continue;
-    const receipt = isObject(deliveries) ? deliveries[batch.batchId] : null;
-    const ownerIdentity = adapter.deriveOwnerIdentity({ batch, receipt });
-    const agentId = ownerIdentity?.agentId ?? null;
-    if (!agentId) continue;
-
-    const updatedAt = batch.reportedAt || batch.ackedAt || batch.updatedAt || batch.frozenAt || null;
-    const timestampMs = updatedAt ? (Date.parse(updatedAt) || 0) : 0;
-    const targets = new Set();
-    if (Array.isArray(batch.sceneIds)) {
-      for (const id of batch.sceneIds) {
-        if (typeof id === 'string' && id) targets.add(id);
-      }
-    }
-    for (const fi of batch.frozenItems ?? []) {
-      if (typeof fi?.boardId === 'string' && fi.boardId) targets.add(fi.boardId);
-      if (typeof fi?.sceneId === 'string' && fi.sceneId) targets.add(fi.sceneId);
-    }
-
-    for (const targetId of targets) {
-      const prev = bestByTarget.get(targetId);
-      if (!prev || timestampMs > prev.timestampMs || (timestampMs === prev.timestampMs && index > prev.index)) {
-        bestByTarget.set(targetId, {
-          agentId,
-          extraFields: ownerIdentity?.extraFields ?? null,
-          agentLabel: batch.agentLabel || agentId,
-          batchId: batch.batchId,
-          status: batch.status,
-          updatedAt,
-          timestampMs,
-          index,
-        });
-      }
-    }
-  }
-
-  /** @type {Record<string, any>} */
-  const owners = {};
-  for (const [targetId, entry] of bestByTarget.entries()) {
-    owners[targetId] = {
-      agentId: entry.agentId, ...(entry.extraFields ?? {}), agentLabel: entry.agentLabel,
-      batchId: entry.batchId, status: entry.status, updatedAt: entry.updatedAt,
-    };
-  }
-  return owners;
-}
+export { derivePersistedBoardOwners };
 
 /** @param {{ projectDir?: string, profileDir?: any, hostAdapter?: any }} [opts] */
 export async function readPersistedBoardOwners({ projectDir = '', profileDir, hostAdapter = null } = {}) {
-  const { projectReal, projectId, changesFile } = await assertSafeProjectDir(projectDir ?? '');
+  const { projectReal, projectId, projectUuid, changesFile } = await assertSafeProjectDir(projectDir ?? '');
   const [changesRes, deliveries] = await Promise.all([
     readOptionalDoc(changesFile),
     readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(error => { logChangesStoreError('readPersistedBoardOwners-receipts', error); return {}; }),
   ]);
-  if (!changesRes?.data || (changesRes.data.projectId && changesRes.data.projectId !== projectId)) return {};
+  if (!changesRes?.data) return {};
+  try {
+    assertChangesDocOwnership(changesRes.data, { projectId, projectUuid });
+  } catch {
+    return {};
+  }
   return derivePersistedBoardOwners({ doc: changesRes.data, deliveries, hostAdapter });
 }

@@ -29,6 +29,8 @@ export function mapWatchedFilenameToDocs({ watchKey, filename, trackedWritable, 
         return ['mocks'];
       }
       if (base === 'changes.json') return isPublicReview ? [] : ['changes'];
+      if (base === 'requirement-board.json') return ['requirementBoard'];
+      if (base === 'metrics-snapshots.json') return ['metricsSnapshots'];
       if (base.endsWith('.json')) {
         const stem = base.slice(0, -5);
         if (trackedWritable.includes(stem)) return [stem];

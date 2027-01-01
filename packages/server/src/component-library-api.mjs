@@ -9,7 +9,8 @@ import {
   readComponentLibraryState,
   writeComponentLibraryState,
 } from './component-library-store.mjs';
-import { scrubHostPaths, verifySameOriginAndPageToken } from './security-gateway.mjs';
+import { authorizeLocalProtectedRequest } from './domains/security-public/local-trust-auth.mjs';
+import { scrubHostPaths } from './security-gateway.mjs';
 
 export const COMPONENT_LIBRARY_RECOMMENDATION_TTL_MS = 30 * 60 * 1000;
 const MAX_LIBRARY_BODY_BYTES = 2 * 1024 * 1024;
@@ -202,16 +203,18 @@ export function matchComponentLibraryRoute(subpath) {
     || subpath === '/api/component-library/asset';
 }
 
-/** @param {any} request @param {string} origin @param {{ isPublicReview?: boolean, verifyPageToken?: any, verifyControlToken?: any }} options */
-function authorizeWrite(request, origin, { isPublicReview, verifyPageToken, verifyControlToken }) {
+/** @param {any} request @param {string} origin @param {{ isPublicReview?: boolean, verifyPageToken?: any, verifyControlToken?: any, verifyAgentToken?: ((token: string) => unknown) | null }} options */
+function authorizeWrite(request, origin, { isPublicReview, verifyPageToken, verifyControlToken, verifyAgentToken }) {
   if (isPublicReview) return { status: 403, body: { code: 'PUBLIC_FORBIDDEN', message: '公网评审模式只读，禁止修改组件库' } };
-  const controlTokenHeader = request.headers?.['x-miyoo-control-token'];
-  if (typeof controlTokenHeader === 'string' && controlTokenHeader && typeof verifyControlToken === 'function') {
-    return verifyControlToken(controlTokenHeader)
-      ? null
-      : { status: 403, body: { code: 'CONTROL_TOKEN_INVALID', message: '控制令牌无效' } };
-  }
-  return verifySameOriginAndPageToken(request, origin, { verifyPageToken, allowFetchSiteNone: true, crossSiteMessage: '禁止跨站修改组件库' });
+  const auth = authorizeLocalProtectedRequest(request, origin, {
+    verifyControlToken,
+    verifyAgentToken,
+    verifyPageToken,
+    requirePageToken: true,
+    allowFetchSiteNone: true,
+    crossSiteMessage: '禁止跨站修改组件库',
+  });
+  return auth.ok ? null : { status: auth.status, body: auth.body };
 }
 
 /** @param {any} request @param {string} origin */
@@ -297,6 +300,7 @@ async function handleGetAssetRoute({ request, rawSearch, origin, descDir, profil
  *   isPublicReview?: boolean,
  *   verifyPageToken?: any,
  *   verifyControlToken?: any,
+ *   verifyAgentToken?: ((token: string) => unknown) | null,
  *   readJson?: any,
  *   recommendations?: ReturnType<typeof createComponentLibraryRecommendations> | null,
  *   onUpdated?: ((payload: any) => void) | null,
@@ -306,7 +310,7 @@ async function handleGetAssetRoute({ request, rawSearch, origin, descDir, profil
  */
 export async function handleComponentLibraryRoute(request, {
   subpath, rawSearch = '', origin, descDir, profileDir = null, miyooHomeDir,
-  isPublicReview = false, verifyPageToken = null, verifyControlToken = null,
+  isPublicReview = false, verifyPageToken = null, verifyControlToken = null, verifyAgentToken = null,
   readJson = null, recommendations = null, onUpdated = null,
   onWatchTargetsChanged = null, knownDirs = PUBLIC_HOST_PATH_DIRS,
 }) {
@@ -325,7 +329,7 @@ export async function handleComponentLibraryRoute(request, {
   }
 
   if (subpath === '/api/component-library' && request.method === 'PUT') {
-    const denied = authorizeWrite(request, origin, { isPublicReview, verifyPageToken, verifyControlToken });
+    const denied = authorizeWrite(request, origin, { isPublicReview, verifyPageToken, verifyControlToken, verifyAgentToken });
     if (denied) return denied;
     let payload;
     try { payload = await readJson(request, MAX_LIBRARY_BODY_BYTES); } catch (error) {
@@ -337,7 +341,13 @@ export async function handleComponentLibraryRoute(request, {
       descDir, profileDir, miyooHomeDir, localMount: payload?.localMount, library: payload?.library,
       merge: payload?.merge !== false, removeComponentIds: Array.isArray(payload?.removeComponentIds) ? payload.removeComponentIds : [],
     });
-    if (!result.ok) return { status: 400, body: { code: 'VALIDATION_FAILED', message: result.errors.join('；'), errors: result.errors } };
+    if (!result.ok) {
+      const unsupported = result.code === 'SCHEMA_VERSION_UNSUPPORTED';
+      return {
+        status: unsupported ? 409 : 400,
+        body: { code: unsupported ? 'SCHEMA_VERSION_UNSUPPORTED' : 'VALIDATION_FAILED', message: result.errors.join('；'), errors: result.errors },
+      };
+    }
     if (typeof onWatchTargetsChanged === 'function') {
       const targets = await getComponentLibraryWatchTargets({ descDir, profileDir, miyooHomeDir, isPublicReview: false });
       onWatchTargetsChanged(targets.files);
@@ -350,7 +360,7 @@ export async function handleComponentLibraryRoute(request, {
   }
 
   if (subpath === '/api/component-library/recommend' && request.method === 'POST') {
-    const denied = authorizeWrite(request, origin, { isPublicReview, verifyPageToken, verifyControlToken });
+    const denied = authorizeWrite(request, origin, { isPublicReview, verifyPageToken, verifyControlToken, verifyAgentToken });
     if (denied) return denied;
     let payload;
     try { payload = await readJson(request, MAX_RECOMMEND_BODY_BYTES); } catch (error) {

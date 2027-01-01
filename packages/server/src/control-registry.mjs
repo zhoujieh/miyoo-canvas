@@ -199,6 +199,7 @@ export async function isBuiltinExampleProject(projectDir, { pluginRoot } = {}) {
       candidates.push(
         path.join(trimmedRoot, 'assets', BUNDLED_STARTER_SUBDIR),
         path.join(trimmedRoot, 'examples', BUNDLED_EXAMPLE_SUBDIR),
+        path.join(trimmedRoot, 'packages', 'server', 'test', 'fixtures', BUNDLED_EXAMPLE_SUBDIR),
       );
     }
   }

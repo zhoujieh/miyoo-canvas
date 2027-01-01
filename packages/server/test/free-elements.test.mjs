@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { start } from '../src/server.mjs';
+import { fetchPageToken } from './helpers/fetch-page-token.mjs';
 
 const example = new URL('./fixtures/schema-v0/canvas/', import.meta.url);
 const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x00]);
@@ -35,6 +36,7 @@ async function fixture(t) {
     await rm(temp, { recursive: true, force: true });
   });
 
+  const pageToken = await fetchPageToken(app.origin, app.slug);
   function request(url, { method = 'GET', headers = {}, body } = {}) {
     return new Promise((resolve, reject) => {
       const req = http.request({
@@ -42,7 +44,11 @@ async function fixture(t) {
         port,
         path: '/' + app.slug + url,
         method,
-        headers: { Host: new URL(app.origin).host, ...headers },
+        headers: {
+          Host: new URL(app.origin).host,
+          ...(method !== 'GET' && method !== 'HEAD' ? { 'Sec-Fetch-Site': 'same-origin', 'X-Miyoo-Page-Token': pageToken } : {}),
+          ...headers,
+        },
       }, res => {
         const chunks = [];
         res.on('data', chunk => chunks.push(chunk));

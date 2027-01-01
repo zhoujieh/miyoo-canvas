@@ -19,7 +19,18 @@ export {
   mergeBoardContextPatch,
   normalizeBoardSourceWithServices,
 } from './canvas-mutations.mjs';
-export { mergePatchLayout, patch, read, StoreError, withFileLock, write } from './store.mjs';
+export {
+  isValidProjectUuid,
+  mergePatchLayout,
+  patch,
+  PROJECT_UUID_PATTERN,
+  read,
+  StoreError,
+  withFileLock,
+  withFileLocks,
+  write,
+  writeLockedJson,
+} from './store.mjs';
 export {
   backupBeforeSchemaUpgrade,
   compareSchemaVersions,

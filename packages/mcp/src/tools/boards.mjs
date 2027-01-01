@@ -123,7 +123,7 @@ async function upsertBoardOffline(file, args, profileOpt, miyooHomeDir, onBoardW
     });
     checkDiagnostics(blockingErrors);
     const diagWarnings = collectBoardDiagnosticWarnings({ board: up.board, scenePath: up.scenePath, diagnostics: allDiagnostics, profile });
-    const wCanvas = await write(canvasFile, draftCanvas, { expectedEtag: canvasEtag });
+    const wCanvas = await write(canvasFile, draftCanvas, { expectedEtag: canvasEtag, ensureProjectUuid: true });
     return {
       priorCanvas: pCanvas,
       initialLayoutEtag: layoutEtag,

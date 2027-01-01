@@ -41,11 +41,11 @@ test('[业务] #28 已处理专项：预检失败后处理评论，整批重试�
   const view = async () => (await request()).json;
   const notify = () => request('/notify', { method: 'POST', body: {} });
   const update = async body => {
-    const { origin, slug } = holder.get();
+    const { origin, slug, controlToken } = holder.get();
     const base = origin + '/' + slug;
     const { json } = await httpJson(base, '/api/canvas');
     const response = await httpJson(base, '/api/annotations', {
-      method: 'PATCH', headers: { 'If-Match': '"' + json.etags.annotations + '"' }, body,
+      method: 'PATCH', headers: { 'X-Miyoo-Control-Token': controlToken, 'If-Match': '"' + json.etags.annotations + '"' }, body,
     });
     assert.equal(response.status, 200, response.text);
   };
@@ -123,7 +123,7 @@ test('[业务] #28 已处理专项：预检中转已处理，旧批不可读，�
   const edit = async status => {
     const { json } = await httpJson(origin, '/api/canvas');
     const updated = await httpJson(origin, '/api/annotations', {
-      method: 'PATCH', headers: { 'If-Match': '"' + json.etags.annotations + '"' },
+      method: 'PATCH', headers: { 'X-Miyoo-Control-Token': started.controlToken, 'If-Match': '"' + json.etags.annotations + '"' },
       body: { op: 'update', id: note.id, changes: { status } },
     });
     assert.equal(updated.status, 200, updated.text);

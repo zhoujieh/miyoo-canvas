@@ -38,18 +38,26 @@ const defaultCompareToken = safeEqualText;
 /**
  * Determine whether an incoming project root request should be issued a fresh page token.
  * Blocks non-document / non-navigate / cross-site subresource floods from exhausting active tokens.
+ * 本地模式严格要求 `Sec-Fetch-Dest: document`（或同源 `X-Miyoo-Token-Refresh: 1`），拒绝裸进程套取 PageToken；
+ * 公网评审模式保持既有行为不变（已由公网会话口令守门）。
  * @param {any} request
+ * @param {{ isPublicReview?: boolean }} [options]
  * @returns {boolean}
  */
-export function shouldIssuePageToken(request) {
-  if (!request || request.method !== 'GET') return false;
+export function shouldIssuePageToken(request, { isPublicReview = false } = {}) {
+  if (!request || (request.method !== 'GET' && request.method !== 'HEAD')) return false;
   const headers = request.headers ?? {};
   const fetchSite = String(headers['sec-fetch-site'] ?? '').trim().toLowerCase();
   const fetchDest = String(headers['sec-fetch-dest'] ?? '').trim().toLowerCase();
   const fetchMode = String(headers['sec-fetch-mode'] ?? '').trim().toLowerCase();
+  const fetchUser = String(headers['sec-fetch-user'] ?? '').trim();
   const tokenRefresh = String(headers['x-miyoo-token-refresh'] ?? '').trim() === '1';
   if (tokenRefresh) {
-    if (fetchSite === 'cross-site' || (fetchSite && fetchSite !== 'same-origin')) return false;
+    if (isPublicReview) {
+      if (fetchSite === 'cross-site' || (fetchSite && fetchSite !== 'same-origin')) return false;
+    } else if (fetchSite !== 'same-origin') {
+      return false;
+    }
     const referer = typeof headers.referer === 'string' ? headers.referer.trim() : '';
     if (referer) {
       const reqHost = typeof headers.host === 'string' ? headers.host.trim().toLowerCase() : '';
@@ -64,11 +72,26 @@ export function shouldIssuePageToken(request) {
     const allowedMode = !fetchMode || fetchMode === 'cors' || fetchMode === 'same-origin' || fetchMode === 'navigate';
     return allowedDest && allowedMode;
   }
-  // 浏览器发送 Fetch Metadata 时必然附带 Sec-Fetch-Site/Dest；Node undici fetch 仅发 sec-fetch-mode: cors。
-  if (fetchDest && fetchDest !== 'document') return false;
-  if ((fetchSite || fetchDest) && fetchMode && fetchMode !== 'navigate') return false;
+  if (isPublicReview) {
+    if (fetchDest && fetchDest !== 'document') return false;
+    if ((fetchSite || fetchDest) && fetchMode && fetchMode !== 'navigate') return false;
+    if (fetchSite === 'cross-site') {
+      return fetchDest === 'document' && fetchMode === 'navigate' && fetchUser === '?1';
+    }
+    return true;
+  }
+  // 本地模式：若完全未携带任何 Sec-Fetch-* 头（兼容旧 Safari <16.4 / 内嵌 WebView 导航），
+  // 仅在 Accept 明确包含 text/html 且无跨站 Origin 时放行；一旦携带 Sec-Fetch-* 则严格要求 document 导航。
+  const hasAnySecFetch = Boolean(fetchSite || fetchDest || fetchMode || fetchUser);
+  if (!hasAnySecFetch) {
+    if (headers.origin !== undefined) return false;
+    const accept = String(headers.accept ?? '');
+    return /\btext\/html\b/i.test(accept);
+  }
+  if (fetchDest !== 'document') return false;
+  if (fetchMode && fetchMode !== 'navigate') return false;
   if (fetchSite === 'cross-site') {
-    return fetchDest === 'document' && fetchMode === 'navigate' && String(headers['sec-fetch-user'] ?? '').trim() === '?1';
+    return fetchMode === 'navigate' && fetchUser === '?1';
   }
   return true;
 }

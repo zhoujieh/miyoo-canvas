@@ -23,7 +23,11 @@ function reqJson(app, pathname, { method = 'GET', headers = {}, body, rawPath = 
       port,
       path: rawPath ? pathname : '/' + app.slug + pathname,
       method,
-      headers: { Host: host, ...headers },
+      headers: {
+        Host: host,
+        ...(method !== 'GET' && !headers?.Origin && !headers?.['X-Miyoo-Control-Token'] && app.controlToken ? { 'X-Miyoo-Control-Token': app.controlToken } : {}),
+        ...headers,
+      },
     }, async res => {
       const chunks = [];
       for await (const chunk of res) chunks.push(chunk);

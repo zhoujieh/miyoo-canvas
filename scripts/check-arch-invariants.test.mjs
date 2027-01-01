@@ -59,6 +59,27 @@ test('[G1 反向拦截] 在统一写盘模块白名单外直接 writeFile/rename
   assert.ok(errors.every(e => e.startsWith('[G1]')));
 });
 
+test('[G1 反向拦截] 直接写入 requirement-board/metrics-snapshots/component-library(.local).json 必须红灯', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'miyoo-inv-g1-sec-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(path.join(root, 'packages/server/src'), { recursive: true });
+  await writeFile(path.join(root, 'packages/server/src/bad-secondary.mjs'), `
+    import { writeFile, rename } from 'node:fs/promises';
+    import path from 'node:path';
+    export async function bad(descDir, profileDir) {
+      const { boardFile, metricsFile } = resolveBoardFiles(descDir);
+      await writeFile(boardFile, '{}');
+      await atomicWriteJson(metricsFile, {});
+      await writeFile(path.join(descDir, 'component-library.json'), '{}');
+      await rename('/tmp/x', localMountFilePath(profileDir));
+      await writeFile(path.join(profileDir, 'component-library.local.json'), '{}');
+    }
+  `);
+  const errors = checkSingleWriteEntry(root);
+  assert.equal(errors.length, 5, errors.join('\n'));
+  assert.ok(errors.every(e => e.startsWith('[G1]')));
+});
+
 test('[G2 反向拦截] frame-static-service 新增托管目录忘了加入 publish.mjs 白名单必须红灯', async t => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'miyoo-inv-g2-'));
   t.after(() => rm(root, { recursive: true, force: true }));

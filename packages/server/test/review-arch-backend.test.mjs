@@ -368,7 +368,7 @@ test('[安全] #229 P0-3 & P2-1：ask-user 透传 itemId/sceneId、SSE 建连无
 
   const regRes = await fetch(`${app.origin}/${app.slug}/api/agents`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'X-Miyoo-Control-Token': app.controlToken },
     body: JSON.stringify({ agentId: 'agent-auth-test', name: '鉴权测试助手' }),
   });
   assert.equal(regRes.status, 200);

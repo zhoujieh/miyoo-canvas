@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { start } from '../src/server.mjs';
+import { fetchPageToken } from './helpers/fetch-page-token.mjs';
 
 async function setupServer(t) {
   const dir = await mkdtemp(path.join(tmpdir(), 'miyoo-edits-expand-'));
@@ -46,6 +47,7 @@ async function setupServer(t) {
     await rm(dir, { recursive: true, force: true });
   });
 
+  const pageToken = await fetchPageToken(app.origin, app.slug);
   function request(url, { method = 'GET', headers = {}, body } = {}) {
     return new Promise((resolve, reject) => {
       const payload = body === undefined ? undefined : JSON.stringify(body);
@@ -57,6 +59,7 @@ async function setupServer(t) {
         headers: {
           Host: new URL(app.origin).host,
           Origin: app.origin,
+          ...(method !== 'GET' ? { 'Sec-Fetch-Site': 'same-origin', 'X-Miyoo-Page-Token': pageToken } : {}),
           ...(payload ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } : {}),
           ...headers,
         },

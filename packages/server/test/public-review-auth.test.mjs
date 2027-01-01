@@ -671,7 +671,7 @@ test('[鉴权] serveHtml：本地模式不注入 miyoo-server-mode meta 标签�
   });
   const res = await rawReq(app.port, {
     path: `/${app.slug}/`,
-    headers: { Host: new URL(app.origin).host },
+    headers: { Host: new URL(app.origin).host, 'Sec-Fetch-Dest': 'document', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Site': 'same-origin' },
   });
   assert.equal(res.status, 200);
   assert.match(res.body, /<meta name="miyoo-page-token"/);

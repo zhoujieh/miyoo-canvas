@@ -104,6 +104,8 @@ function createDocStatInspector(ctx) {
     if (trackedWritable.includes(doc) || doc === 'changes') {
       return descDir ? path.join(descDir, `${doc}.json`) : null;
     }
+    if (doc === 'requirementBoard') return descDir ? path.join(descDir, 'requirement-board.json') : null;
+    if (doc === 'metricsSnapshots') return descDir ? path.join(descDir, 'metrics-snapshots.json') : null;
     if (doc === 'profile') {
       const pDir = getEffectiveProfileDir();
       return pDir ? path.join(pDir, 'profile.json') : null;
@@ -280,6 +282,7 @@ export function createProjectStateEngine({
   isPublicReview = false,
   debounceMs = DEFAULT_WATCH_DEBOUNCE_MS,
   maxDeltas = DEFAULT_DELTA_RING_SIZE,
+  initialRev = 0,
   computeMocksEtagFn = computeMocksEtag,
   onEvent = null,
 } = {}) {
@@ -309,7 +312,7 @@ export function createProjectStateEngine({
     return dynamic ?? profileDir ?? null;
   };
 
-  const ring = createStateDeltaRing({ trackedWritable, isPublicReview, ringCapacity: maxDeltas, metrics });
+  const ring = createStateDeltaRing({ trackedWritable, isPublicReview, ringCapacity: maxDeltas, initialRev, metrics });
   const dirWatchers = createStateDirWatchers({
     descDir,
     trackedWritable,

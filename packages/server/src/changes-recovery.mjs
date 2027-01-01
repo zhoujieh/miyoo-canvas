@@ -531,24 +531,15 @@ export async function runMarkChangeItemsHandled(deps, {
   };
 }
 
-/** @param {any} deps @param {{ changesRes?: any, changesFile?: string, projectId?: string, projectDir?: string | null, profileDir?: any, serverInstanceId?: any, now?: string, unackedTimeoutMs?: number, ackedStaleTimeoutMs?: number, presenceHub?: any, directManager?: any }} [opts] */
+/** @param {any} deps @param {{ changesRes?: any, changesFile?: string, projectId?: string, projectUuid?: string | null, projectDir?: string | null, profileDir?: any, serverInstanceId?: any, now?: string, unackedTimeoutMs?: number, ackedStaleTimeoutMs?: number, presenceHub?: any, directManager?: any }} [opts] */
 export async function reconcileAndUnlockChanges(deps, {
-  changesRes,
-  changesFile,
-  projectId,
-  projectDir = null,
-  profileDir = null,
-  serverInstanceId,
-  now,
-  unackedTimeoutMs,
-  ackedStaleTimeoutMs = DEFAULT_ACKED_STALE_TIMEOUT_MS,
-  presenceHub,
-  directManager = defaultOrcaDirectManager,
+  changesRes, changesFile, projectId, projectUuid = null, projectDir = null, profileDir = null,
+  serverInstanceId, now, unackedTimeoutMs, ackedStaleTimeoutMs = DEFAULT_ACKED_STALE_TIMEOUT_MS,
+  presenceHub, directManager = defaultOrcaDirectManager,
 } = {}) {
   if (!changesRes?.data) return { changesRes, autoUnlockedNotice: null };
-  if (changesRes.data.projectId !== projectId) {
-    deps.reject(403, 'PROJECT_MISMATCH', 'changes.json 所属项目与工作区不一致');
-  }
+  if (typeof deps.assertChangesDocOwnership === 'function') deps.assertChangesDocOwnership(changesRes.data, { projectId, projectUuid });
+  else if (changesRes.data.projectUuid && projectUuid && changesRes.data.projectUuid !== projectUuid && changesRes.data.projectId !== projectId) deps.reject(403, 'PROJECT_MISMATCH', 'changes.json 所属项目与工作区不一致');
   const checkStale = deps.reconcileInFlightDoc(changesRes.data, { serverInstanceId });
   const checkExpiredUnacked = applyExpiredUnackedUnlock(checkStale.doc, { now, unackedTimeoutMs, directManager });
   const checkExpiredAcked = applyExpiredAckedUnlock(checkExpiredUnacked.doc, { now, ackedStaleTimeoutMs, directManager, presenceHub });
@@ -565,6 +556,7 @@ export async function reconcileAndUnlockChanges(deps, {
   const nextRes = await deps.retryAtomicChanges({
     changesFile,
     projectId,
+    projectUuid,
     mutator: (/** @type {any} */ current) => {
       const r1 = deps.reconcileInFlightDoc(current, { serverInstanceId }).doc;
       const r2 = applyExpiredUnackedUnlock(r1, { now, unackedTimeoutMs, directManager });

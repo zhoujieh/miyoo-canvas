@@ -4,6 +4,8 @@ import { constants } from 'node:fs';
 import { lstat, mkdir, open, readdir, realpath, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
+import { cleanupOrphanFramesAndFigmaAssets } from './domains/storage/orphan-frames-cleanup.mjs';
+import { authorizeLocalProtectedRequest } from './domains/security-public/local-trust-auth.mjs';
 import { within } from './project-location.mjs';
 
 const MiB = 1024 ** 2;
@@ -74,19 +76,18 @@ async function readAssetBytes(request) {
  */
 /**
  * @param {import('node:http').IncomingMessage} request
- * @param {{ projectDir: string, descDir: string, origin: string }} context
+ * @param {{ projectDir: string, descDir: string, origin: string, verifyPageToken?: ((token: string) => boolean) | null, verifyControlToken?: ((token: string) => boolean) | null, verifyAgentToken?: ((token: string) => unknown) | null, requirePageToken?: boolean }} context
  */
-export async function uploadCanvasAsset(request, { projectDir, descDir, origin }) {
+export async function uploadCanvasAsset(request, {
+  projectDir, descDir, origin, verifyPageToken = null, verifyControlToken = null, verifyAgentToken = null, requirePageToken = true,
+}) {
   if (request.method !== 'POST') {
     return { status: 405, headers: { Allow: 'POST' }, body: { message: '请求方法不受支持' } };
   }
-  if (request.headers.origin !== origin) {
-    return { status: 403, body: { message: 'Origin 不匹配' } };
-  }
-  const fetchSite = request.headers['sec-fetch-site'];
-  if (fetchSite !== undefined && fetchSite !== 'same-origin' && fetchSite !== 'none') {
-    return { status: 403, body: { message: '跨站请求被拒绝' } };
-  }
+  const auth = authorizeLocalProtectedRequest(request, origin, {
+    verifyControlToken, verifyAgentToken, verifyPageToken, requirePageToken, requireOrigin: true, crossSiteMessage: '跨站请求被拒绝',
+  });
+  if (!auth.ok) return { status: auth.status, body: auth.body };
   const contentType = String(request.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
   const ext = imageTypes.get(contentType);
   if (!ext) {
@@ -142,15 +143,17 @@ function normalizeAssetFileName(src) {
  * 清理 canvas/assets/ 下不再被画布元素引用且不在待恢复撤销栈中的孤儿图片文件。
  */
 /**
- * @param {{ projectDir: string, descDir: string, elements?: any[], protectedSrcs?: string[], targetSrcs?: string[] | null, minAgeMs?: number }} options
+ * @param {{ projectDir: string, descDir: string, scenes?: Array<Record<string, unknown>>, elements?: any[], protectedSrcs?: string[], targetSrcs?: string[] | null, minAgeMs?: number, skipFramesAndFigma?: boolean }} options
  */
 export async function cleanupOrphanAssets({
   projectDir,
   descDir,
+  scenes = [],
   elements = [],
   protectedSrcs = [],
   targetSrcs = null,
   minAgeMs = 5000,
+  skipFramesAndFigma = false,
 }) {
   const project = await realpath(projectDir);
   const expectedDesc = path.join(project, 'canvas');
@@ -158,55 +161,68 @@ export async function cleanupOrphanAssets({
     return { status: 403, body: { message: '项目描述目录无效' } };
   }
   const assetsDir = path.join(expectedDesc, 'assets');
-  let dirStat;
+  let dirStat = null;
   try {
     dirStat = await lstat(assetsDir);
   } catch (error) {
-    if (/** @type {NodeJS.ErrnoException} */ (error)?.code === 'ENOENT') return { status: 200, body: { removed: [] } };
-    throw error;
+    if (/** @type {NodeJS.ErrnoException} */ (error)?.code !== 'ENOENT') throw error;
   }
-  if (dirStat.isSymbolicLink() || !dirStat.isDirectory() || await realpath(assetsDir) !== assetsDir) {
+  if (dirStat && (dirStat.isSymbolicLink() || !dirStat.isDirectory() || await realpath(assetsDir) !== assetsDir)) {
     return { status: 403, body: { message: '素材目录路径无效' } };
   }
 
-  const referenced = new Set();
-  for (const el of elements ?? []) {
-    if (el?.kind === 'image') {
-      const name = normalizeAssetFileName(el.src);
-      if (name) referenced.add(name);
-    }
-  }
-  const protectedNames = new Set();
-  for (const src of protectedSrcs ?? []) {
-    const name = normalizeAssetFileName(src);
-    if (name) protectedNames.add(name);
-  }
-
-  const targeted = Array.isArray(targetSrcs);
-  /** @type {string[]} */
-  const candidates = targeted
-    ? [...new Set(targetSrcs.map(normalizeAssetFileName).filter(/** @type {(v: string | null) => v is string} */ (v => v !== null)))]
-    : (await readdir(assetsDir, { withFileTypes: true }))
-      .filter(entry => entry.isFile() && entry.name.startsWith('pasted-'))
-      .map(entry => entry.name);
-
-  const now = Date.now();
   /** @type {string[]} */
   const removed = [];
-  for (const fileName of candidates) {
-    if (referenced.has(fileName) || protectedNames.has(fileName)) continue;
-    const target = path.join(assetsDir, fileName);
-    let stat;
-    try {
-      stat = await lstat(target);
-    } catch (error) {
-      if (/** @type {NodeJS.ErrnoException} */ (error)?.code === 'ENOENT') continue;
-      throw error;
+  if (dirStat) {
+    const referenced = new Set();
+    for (const el of elements ?? []) {
+      if (el?.kind === 'image') {
+        const name = normalizeAssetFileName(el.src);
+        if (name) referenced.add(name);
+      }
     }
-    if (stat.isSymbolicLink() || !stat.isFile()) continue;
-    if (!targeted && minAgeMs > 0 && now - stat.mtimeMs < minAgeMs) continue;
-    await unlink(target);
-    removed.push('assets/' + fileName);
+    const protectedNames = new Set();
+    for (const src of protectedSrcs ?? []) {
+      const name = normalizeAssetFileName(src);
+      if (name) protectedNames.add(name);
+    }
+
+    const targeted = Array.isArray(targetSrcs);
+    /** @type {string[]} */
+    const candidates = targeted
+      ? [...new Set(targetSrcs.map(normalizeAssetFileName).filter(/** @type {(v: string | null) => v is string} */ (v => v !== null)))]
+      : (await readdir(assetsDir, { withFileTypes: true }))
+        .filter(entry => entry.isFile() && entry.name.startsWith('pasted-'))
+        .map(entry => entry.name);
+
+    const now = Date.now();
+    for (const fileName of candidates) {
+      if (referenced.has(fileName) || protectedNames.has(fileName)) continue;
+      const target = path.join(assetsDir, fileName);
+      let stat;
+      try {
+        stat = await lstat(target);
+      } catch (error) {
+        if (/** @type {NodeJS.ErrnoException} */ (error)?.code === 'ENOENT') continue;
+        throw error;
+      }
+      if (stat.isSymbolicLink() || !stat.isFile()) continue;
+      if (!targeted && minAgeMs > 0 && now - stat.mtimeMs < minAgeMs) continue;
+      await unlink(target);
+      removed.push('assets/' + fileName);
+    }
+  }
+
+  if (!skipFramesAndFigma) {
+    const extraRemoved = await cleanupOrphanFramesAndFigmaAssets({
+      expectedDesc,
+      scenes,
+      elements,
+      protectedSrcs,
+      targetSrcs,
+      minAgeMs,
+    });
+    removed.push(...extraRemoved);
   }
   return { status: 200, body: { removed } };
 }
@@ -216,19 +232,20 @@ export async function cleanupOrphanAssets({
  */
 /**
  * @param {import('node:http').IncomingMessage} request
- * @param {{ projectDir: string, descDir: string, origin: string, load: () => Promise<any>, readJson: (req: import('node:http').IncomingMessage) => Promise<any> }} context
+ * @param {{ projectDir: string, descDir: string, origin: string, load: () => Promise<any>, readJson: (req: import('node:http').IncomingMessage) => Promise<any>, verifyPageToken?: ((token: string) => boolean) | null, verifyControlToken?: ((token: string) => boolean) | null, verifyAgentToken?: ((token: string) => unknown) | null, requirePageToken?: boolean, hasActiveFigmaImport?: (() => boolean) | boolean }} context
  */
-export async function handleAssetCleanup(request, { projectDir, descDir, origin, load, readJson }) {
+export async function handleAssetCleanup(request, {
+  projectDir, descDir, origin, load, readJson,
+  verifyPageToken = null, verifyControlToken = null, verifyAgentToken = null, requirePageToken = true,
+  hasActiveFigmaImport = false,
+}) {
   if (request.method !== 'POST') {
     return { status: 405, headers: { Allow: 'POST' }, body: { message: '请求方法不受支持' } };
   }
-  if (request.headers.origin !== origin) {
-    return { status: 403, body: { message: 'Origin 不匹配' } };
-  }
-  const fetchSite = request.headers['sec-fetch-site'];
-  if (fetchSite !== undefined && fetchSite !== 'same-origin' && fetchSite !== 'none') {
-    return { status: 403, body: { message: '跨站请求被拒绝' } };
-  }
+  const auth = authorizeLocalProtectedRequest(request, origin, {
+    verifyControlToken, verifyAgentToken, verifyPageToken, requirePageToken, requireOrigin: true, crossSiteMessage: '跨站请求被拒绝',
+  });
+  if (!auth.ok) return { status: auth.status, body: auth.body };
   /** @type {any} */
   let payload = {};
   try {
@@ -241,12 +258,25 @@ export async function handleAssetCleanup(request, { projectDir, descDir, origin,
     payload = {};
   }
   const loaded = await load();
+  const mergedScenes = [
+    ...(Array.isArray(loaded?.canvas?.scenes) ? loaded.canvas.scenes : []),
+    ...(Array.isArray(loaded?.view?.scenes) ? loaded.view.scenes : []),
+  ];
+  const mergedElements = [
+    ...(Array.isArray(loaded?.canvas?.elements) ? loaded.canvas.elements : []),
+    ...(Array.isArray(loaded?.view?.elements) ? loaded.view.elements : []),
+  ];
+  const activeFigmaImport = typeof hasActiveFigmaImport === 'function'
+    ? Boolean(hasActiveFigmaImport())
+    : Boolean(hasActiveFigmaImport);
   return cleanupOrphanAssets({
     projectDir,
     descDir,
-    elements: loaded?.canvas?.elements ?? [],
+    scenes: mergedScenes,
+    elements: mergedElements,
     protectedSrcs: Array.isArray(payload?.protectedSrcs) ? payload.protectedSrcs : [],
     targetSrcs: Array.isArray(payload?.targetSrcs) ? payload.targetSrcs : null,
+    skipFramesAndFigma: activeFigmaImport,
   });
 }
 
@@ -256,7 +286,7 @@ export async function handleAssetCleanup(request, { projectDir, descDir, origin,
 /**
  * @param {import('node:http').IncomingMessage} request
  * @param {string} subpath
- * @param {{ projectDir: string, descDir: string, origin: string, load: () => Promise<any>, readJson: (req: import('node:http').IncomingMessage) => Promise<any> }} context
+ * @param {{ projectDir: string, descDir: string, origin: string, load: () => Promise<any>, readJson: (req: import('node:http').IncomingMessage) => Promise<any>, verifyPageToken?: ((token: string) => boolean) | null, verifyControlToken?: ((token: string) => boolean) | null, verifyAgentToken?: ((token: string) => unknown) | null, requirePageToken?: boolean, hasActiveFigmaImport?: (() => boolean) | boolean }} context
  */
 export function handleAssetsRoute(request, subpath, context) {
   if (subpath === '/api/assets/cleanup') return handleAssetCleanup(request, context);
@@ -316,6 +346,7 @@ export async function serveAsset(response, descDir, parts, { send, types }) {
   response.writeHead(200, {
     'Content-Type': isImage ? type : 'application/octet-stream',
     'Content-Security-Policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+    'Cross-Origin-Resource-Policy': 'same-origin',
     ...(!isImage && { 'Content-Disposition': 'attachment' }),
   });
   await pipeline(handle.createReadStream(), response);

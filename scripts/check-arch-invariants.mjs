@@ -29,7 +29,18 @@ export const BARE_FETCH_WHITELIST = Object.freeze({
   'packages/server/src/board-snapshots.mjs': '内联浏览器帧回传脚本字符串（非服务端对外请求）',
 });
 
-const CANVAS_SCHEMA_DOC_RE = /(?:^|[/\\])(?:canvas|layout)\.json$/;
+const CANVAS_SCHEMA_DOC_RE = /(?:^|[/\\])(?:canvas|layout|requirement-board|metrics-snapshots|component-library(?:\.local)?)\.json$/;
+const PROTECTED_FILENAME_CONSTANTS = new Set([
+  'REQUIREMENT_BOARD_FILENAME',
+  'METRICS_SNAPSHOTS_FILENAME',
+  'COMPONENT_LIBRARY_FILENAME',
+  'COMPONENT_LIBRARY_LOCAL_FILENAME',
+]);
+const PROTECTED_PATH_FACTORY_FNS = new Set([
+  'snapshotFilePath',
+  'localMountFilePath',
+  'resolveBoardFiles',
+]);
 const CANVAS_DOC_HANDLE_ARGS = new Set(['canvas', 'layout']);
 const DIRECT_WRITE_FN_NAMES = new Set([
   'writeFile',
@@ -116,13 +127,14 @@ function exprTargetsCanvasOrLayout(node, trackedVars, projectFilesHandles) {
     return false;
   }
   if (ts.isIdentifier(node)) {
-    return trackedVars.has(node.text);
+    return trackedVars.has(node.text) || PROTECTED_FILENAME_CONSTANTS.has(node.text);
   }
   if (ts.isAwaitExpression(node) || ts.isParenthesizedExpression(node) || ts.isAsExpression(node)) {
     return exprTargetsCanvasOrLayout(node.expression, trackedVars, projectFilesHandles);
   }
   if (ts.isCallExpression(node)) {
     const calleeName = getCalleeName(node.expression);
+    if (PROTECTED_PATH_FACTORY_FNS.has(calleeName)) return true;
     const firstArg = node.arguments[0];
     if (
       (projectFilesHandles.has(calleeName) || calleeName === 'file')
@@ -159,17 +171,23 @@ function scanFileForDirectCanvasWrites(sf, rel, errors) {
     const activeVars = isScopeBoundary ? new Set(scopedVars) : scopedVars;
     const activeHandles = isScopeBoundary ? new Set(scopedHandles) : scopedHandles;
 
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
-      if (isProjectFilesFactoryExpr(node.initializer)) {
-        activeHandles.add(node.name.text);
-      } else {
-        activeHandles.delete(node.name.text);
-      }
-      if (exprTargetsCanvasOrLayout(node.initializer, activeVars, activeHandles)) {
-        activeVars.add(node.name.text);
-      } else {
-        // 同名内层变量遮蔽外层绑定时，移除外层追踪防止误报
-        activeVars.delete(node.name.text);
+    if (ts.isVariableDeclaration(node) && node.initializer) {
+      if (ts.isIdentifier(node.name)) {
+        if (isProjectFilesFactoryExpr(node.initializer)) {
+          activeHandles.add(node.name.text);
+        } else {
+          activeHandles.delete(node.name.text);
+        }
+        if (exprTargetsCanvasOrLayout(node.initializer, activeVars, activeHandles)) {
+          activeVars.add(node.name.text);
+        } else {
+          // 同名内层变量遮蔽外层绑定时，移除外层追踪防止误报
+          activeVars.delete(node.name.text);
+        }
+      } else if (ts.isObjectBindingPattern(node.name) && exprTargetsCanvasOrLayout(node.initializer, activeVars, activeHandles)) {
+        for (const el of node.name.elements) {
+          if (ts.isIdentifier(el.name)) activeVars.add(el.name.text);
+        }
       }
     }
 
@@ -181,7 +199,7 @@ function scanFileForDirectCanvasWrites(sf, rel, errors) {
           : node.arguments[0];
         if (exprTargetsCanvasOrLayout(targetArg, activeVars, activeHandles)) {
           errors.push(
-            `[G1] ${rel}:${lineOf(sf, node)} 禁止在统一写盘模块外直接调用 ${fnName}() 写入 canvas.json/layout.json，必须走 acquireProjectDocsLock + @miyoo/schema write/patch`,
+            `[G1] ${rel}:${lineOf(sf, node)} 禁止在统一写盘模块外直接调用 ${fnName}() 写入受保护 JSON（canvas/layout/requirement-board/metrics-snapshots/component-library），必须走 @miyoo/schema 跨进程锁写入`,
           );
         }
       }

@@ -13,6 +13,7 @@ export function normalizeStateDocKey(doc) {
  *   trackedWritable: string[],
  *   isPublicReview?: boolean,
  *   ringCapacity?: number,
+ *   initialRev?: number,
  *   metrics: { diskReads: number, statChecks: number, mutations: number, externalChanges: number },
  * }} options
  */
@@ -20,6 +21,7 @@ export function createStateDeltaRing({
   trackedWritable,
   isPublicReview = false,
   ringCapacity = DEFAULT_DELTA_RING_SIZE,
+  initialRev = 0,
   metrics,
 }) {
   const cap = Math.max(16, Number(ringCapacity) || DEFAULT_DELTA_RING_SIZE);
@@ -37,7 +39,7 @@ export function createStateDeltaRing({
     if (!Object.hasOwn(etags, doc)) etags[doc] = null;
   }
 
-  let rev = 0;
+  let rev = Number.isInteger(initialRev) && initialRev > 0 ? initialRev : 0;
   /** @type {any} */
   let lastDelta = null;
   /** @type {any[]} */

@@ -445,7 +445,7 @@ test('[业务] #101 HTTP API：新建会话写 agent-sessions.json（不写 prof
     // 7. MCP 连上后按 sessionId 平滑合并为同一正式 Agent 记录（无重复头像、launching 清除）
     const regRes = await fetch(`${base}/api/agents`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-Miyoo-Control-Token': app.controlToken },
       body: JSON.stringify({
         agentId: expectedAgentId,
         agentType: 'antigravity',

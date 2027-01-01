@@ -11,7 +11,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import { mkdir, rmdir, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { readJsonBody as defaultReadJsonBody } from '../runtime-utils.mjs';
-import { verifySameOriginAndPageToken } from '../security-gateway.mjs';
+import { authorizeLocalProtectedRequest } from '../domains/security-public/local-trust-auth.mjs';
 import { collectFrameExportPlan, deduplicateSvgNodeIds } from './figma-compiler-gates.mjs';
 import {
   buildFigmaAssetFilename,
@@ -459,9 +459,16 @@ export function createFigmaImportManager(options = {}) {
   const abortJob = async (jobId, reason = 'Figma 导入任务已取消') => (await abortMatchingJobs(jobs, j => j.jobId === jobId, reason)) > 0;
   /** @param {string | Record<string, unknown> | null | undefined} metaOrDir */
   const abortForProject = metaOrDir => abortMatchingJobs(jobs, j => jobMatchesProjectMeta(j, metaOrDir), '项目已卸载，Figma 导入任务已取消');
+  /** @param {string | Record<string, unknown> | null | undefined} metaOrDir */
+  const hasActiveImportForProject = metaOrDir => {
+    for (const job of jobs.values()) {
+      if (job.status === 'running' && jobMatchesProjectMeta(job, metaOrDir)) return true;
+    }
+    return false;
+  };
   const dispose = async () => { disposed = true; await abortMatchingJobs(jobs, () => true, '服务已关闭，Figma 导入任务已取消'); };
 
-  return { inspect, startImport, getJob, waitForJob, abortJob, abortForProject, dispose };
+  return { inspect, startImport, getJob, waitForJob, abortJob, abortForProject, hasActiveImportForProject, dispose };
 }
 
 /**
@@ -493,12 +500,15 @@ export async function handleFigmaApiRequest(ctx) {
   }
 
   const verifyPageToken = ctx.verifyPageToken ?? ctx.rt?.verifyPageToken ?? null;
-  const originErr = verifySameOriginAndPageToken(request, origin, {
-    allowFetchSiteNone: true,
+  const auth = authorizeLocalProtectedRequest(request, origin, {
+    verifyControlToken: ctx.verifyControlToken ?? null,
+    verifyAgentToken: ctx.verifyAgentToken ?? null,
     verifyPageToken,
+    requirePageToken: true,
+    allowFetchSiteNone: true,
     crossSiteMessage: '禁止跨站访问 Figma 接口',
   });
-  if (originErr) return replyJson(ctx, originErr.status, { ok: false, ...originErr.body });
+  if (!auth.ok) return replyJson(ctx, auth.status, { ok: false, ...auth.body });
 
   const miyooHomeOverride = ctx.miyooHome ?? ctx.deps?.runtime?.capturedMiyooHome;
   const fetchImpl = ctx.fetchImpl;

@@ -1,34 +1,24 @@
 // @ts-check
 import { formatErrorMessage } from '@miyoo/schema/errors';
 import {
-  handleAcceptanceVerified,
-  isBotOwnedBatch,
-  rollbackBotCheckpoint,
+  handleAcceptanceVerified, isBotOwnedBatch, rollbackBotCheckpoint,
 } from './bot-lifecycle.mjs';
 import { createChangesDelivery } from './changes-delivery.mjs';
 import {
-  applyDraftOperation,
-  attachSharedStyleGuidance,
-  buildSharedStyleGuidance,
-  projectIdPattern,
-  resolveStyleItemId,
-  sceneIdPattern,
-  styleItemKey,
+  applyDraftOperation, attachSharedStyleGuidance, buildSharedStyleGuidance,
+  projectIdPattern, resolveStyleItemId, sceneIdPattern, styleItemKey,
 } from './changes-drafts.mjs';
 import { createChangesHttpHandler, createChangesHttpHelpers } from './changes-http.mjs';
 import { createChangesMcpHandlers } from './changes-mcp.mjs';
 import { attachCropRefToAnnotations } from './changes-prompt.mjs';
 import {
-  DEFAULT_ACKED_STALE_TIMEOUT_MS,
-  DEFAULT_UNACKED_TIMEOUT_MS,
-  reconcileAndUnlockChanges,
-  runForceDismissChangeItems,
-  runMarkChangeItemsHandled,
+  DEFAULT_ACKED_STALE_TIMEOUT_MS, DEFAULT_UNACKED_TIMEOUT_MS,
+  reconcileAndUnlockChanges, runForceDismissChangeItems, runMarkChangeItemsHandled,
 } from './changes-recovery.mjs';
 import {
-  activeInFlightDeliveries, assertNoForbiddenCanvasFields, assertProjectMatches, assertSafeProjectDir,
-  ChangesError, derivePersistedBoardOwners, emptyChangesDoc, getChangesWriteContext, lockBatchInFlightMutation,
-  makeFrozenSnapshotItem, markAnnotationRemovedInChanges, persistCommentResolutions, readBatchKey, readBatchTimestamps,
+  activeInFlightDeliveries, assertChangesDocOwnership, assertNoForbiddenCanvasFields, assertProjectMatches, assertSafeProjectDir,
+  ChangesError, derivePersistedBoardOwners, emptyChangesDoc, ensureCanvasProjectUuid, getChangesWriteContext, lockBatchInFlightMutation,
+  makeFrozenSnapshotItem, markAnnotationRemovedInChanges, migrateChangesOwnershipOnLoad, normalizeChangesDocOwnership, persistCommentResolutions, readBatchKey, readBatchTimestamps,
   readOptionalDoc, readPersistedBoardOwners, readSafeProfile, reconcileInFlightDoc, reconcileInterruptedBatches,
   reject, restoreItemFromNotSentBatch, retryAtomicChanges, runWithChangesWriteContext, saveChangesWithEtag,
   syncAnnotationStatusEdit, unmarkAnnotationRemovedInChanges, withLockedAnnotations,
@@ -63,12 +53,18 @@ export async function loadChangeSheet({
 } = {}) {
   return runWithChangesWriteContext({ withInternalWrite, onMutated, projectDir }, async () => {
     const ctx = getChangesWriteContext();
-    const { projectReal, projectId, changesFile, annotationsFile, canvasFile } = await assertSafeProjectDir(projectDir);
+    const { projectReal, projectId, projectUuid: initialProjectUuid, changesFile, annotationsFile, canvasFile } = await assertSafeProjectDir(projectDir);
     let changesRes = await readOptionalDoc(changesFile);
     const beforeEtag = changesRes?.etag ?? null;
+    const migrated = await migrateChangesOwnershipOnLoad({
+      changesRes, changesFile, canvasFile, projectReal, projectId, projectUuid: initialProjectUuid,
+      readOptionalDoc, retryAtomicChanges, reject, withInternalWrite: ctx?.withInternalWrite ?? null,
+    });
+    changesRes = migrated.changesRes;
+    const projectUuid = migrated.projectUuid;
     const reconciledRes = await reconcileAndUnlockChanges(
-      { reject, reconcileInFlightDoc, retryAtomicChanges },
-      { changesRes, changesFile, projectId, projectDir: projectReal, profileDir, serverInstanceId, now, unackedTimeoutMs, ackedStaleTimeoutMs, presenceHub, directManager },
+      { reject, assertChangesDocOwnership, reconcileInFlightDoc, retryAtomicChanges },
+      { changesRes, changesFile, projectId, projectUuid, projectDir: projectReal, profileDir, serverInstanceId, now, unackedTimeoutMs, ackedStaleTimeoutMs, presenceHub, directManager },
     );
     changesRes = reconciledRes.changesRes;
     const autoUnlockedNotice = reconciledRes.autoUnlockedNotice;
@@ -81,9 +77,10 @@ export async function loadChangeSheet({
         return {};
       }),
     ]);
-    let rawDoc = changesRes?.data ?? emptyChangesDoc(projectId);
+    let rawDoc = changesRes?.data ?? emptyChangesDoc(projectId, projectUuid);
     let annotations = annotationsRes?.data ?? null;
-    if (rawDoc.projectId !== projectId) reject(403, 'PROJECT_MISMATCH', 'changes.json 所属项目与工作区不一致');
+    assertChangesDocOwnership(rawDoc, { projectId, projectUuid });
+    rawDoc = normalizeChangesDocOwnership(rawDoc, { projectId, projectUuid });
     if (syncCommentResolutions(rawDoc, annotations, new Date().toISOString()) !== rawDoc) {
       changesRes = await persistCommentResolutions({ projectId, changesFile, annotationsFile, withInternalWrite: ctx?.withInternalWrite ?? null });
       rawDoc = changesRes.data;
@@ -130,16 +127,17 @@ export async function mutateChangeSheetDrafts({
   if (Object.hasOwn(body, 'status') || Object.hasOwn(body, 'batches') || Object.hasOwn(body, 'deliveredRevision')) {
     reject(403, 'STATUS_FORBIDDEN', '草稿接口禁止直接修改核验或交付状态');
   }
-  const { projectReal, projectId, changesFile, annotationsFile, canvasFile } = await assertSafeProjectDir(projectDir);
+  const { projectReal, projectId, projectUuid: initialProjectUuid, changesFile, annotationsFile, canvasFile } = await assertSafeProjectDir(projectDir);
   assertProjectMatches(body.projectId, projectId);
   await readSafeProfile({ projectReal, profileDir, projectId });
+  const projectUuid = initialProjectUuid ?? await ensureCanvasProjectUuid({ projectReal, canvasFile, withInternalWrite });
   const lockDocs = body?.op === 'attachAnchorCrop' ? ['annotations', 'changes'] : ['changes'];
   return acquireProjectDocsLock(projectReal, lockDocs, () => runWithChangesWriteContext({ withInternalWrite, projectDir: projectReal }, async () => {
     const [annotationsRes, canvasRes] = await Promise.all([readOptionalDoc(annotationsFile), readOptionalDoc(canvasFile)]);
     const canvas = canvasRes?.data ?? null;
     let annotations = annotationsRes?.data ?? null;
     const result = await saveChangesWithEtag({
-      changesFile, projectId, expectedEtag,
+      changesFile, projectId, projectUuid, expectedEtag,
       mutator: (/** @type {any} */ current) => applyDraftOperation(
         syncDocumentWithAnnotations(current, { projectId, canvas, annotations, now }),
         body,

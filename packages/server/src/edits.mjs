@@ -15,6 +15,7 @@ import {
   DEFAULT_MAX_ANNOTATION_BYTES,
   DEFAULT_MAX_ANNOTATION_ITEMS,
 } from './edits-annotations.mjs';
+import { authorizeLocalProtectedRequest } from './domains/security-public/local-trust-auth.mjs';
 import { redactHeadersAndSecrets } from './public-proxy-policy.mjs';
 import { sanitizePublicEditResponseBody } from './public-review-guard.mjs';
 import { readJsonBody } from './runtime-utils.mjs';
@@ -625,24 +626,23 @@ async function latest(/** @type {string} */ file) {
   }
 }
 
-/** @param {any} request @param {{ projectDir: string, profileDir: string | null | undefined, descDir: string, name: string, origin: string, media: any, verifyPageToken?: any, requirePageToken?: boolean, publicActor?: any, skipChangesSync?: boolean, withInternalWrite?: any, events?: any, maxAnnotationItems?: number, maxAnnotationBytes?: number }} opts */
-export async function editDocument(
-  request,
-  {
-    projectDir, profileDir, descDir, name, origin, media, verifyPageToken = null, requirePageToken = false,
-    publicActor = null, skipChangesSync = false, withInternalWrite = null, events = null,
-    maxAnnotationItems = DEFAULT_MAX_ANNOTATION_ITEMS, maxAnnotationBytes = DEFAULT_MAX_ANNOTATION_BYTES,
-  },
-) {
+/** @param {any} request @param {{ projectDir: string, profileDir: string | null | undefined, descDir: string, name: string, origin: string, media: any, verifyPageToken?: any, verifyControlToken?: ((token: string) => boolean) | null, authedByAgentToken?: boolean, requirePageToken?: boolean, isPublicReview?: boolean, publicActor?: any, skipChangesSync?: boolean, withInternalWrite?: any, events?: any, maxAnnotationItems?: number, maxAnnotationBytes?: number }} opts */
+export async function editDocument(request, {
+  projectDir, profileDir, descDir, name, origin, media, verifyPageToken = null, verifyControlToken = null,
+  authedByAgentToken = false, requirePageToken = true, isPublicReview = false,
+  publicActor = null, skipChangesSync = false, withInternalWrite = null, events = null,
+  maxAnnotationItems = DEFAULT_MAX_ANNOTATION_ITEMS, maxAnnotationBytes = DEFAULT_MAX_ANNOTATION_BYTES,
+}) {
   let file;
-  const internalWrite = typeof withInternalWrite === 'function'
-    ? withInternalWrite
-    : (events?.withInternalWrite ?? events?.stateEngine?.withInternalWrite ?? null);
+  const internalWrite = typeof withInternalWrite === 'function' ? withInternalWrite : (events?.withInternalWrite ?? events?.stateEngine?.withInternalWrite ?? null);
   try {
-    if (request.headers.origin !== origin) reject(403, 'ORIGIN_FORBIDDEN', '', 'Origin 不匹配');
     if (!writable.includes(name)) reject(403, 'PATH_FORBIDDEN', '', '不能写入此路径');
-    if (name === 'annotations') {
-      assertAnnotationWriteAuth(request, { verifyPageToken, requirePageToken, reject });
+    if (isPublicReview) {
+      if (request.headers.origin !== origin) reject(403, 'ORIGIN_FORBIDDEN', '', 'Origin 不匹配');
+      if (name === 'annotations') assertAnnotationWriteAuth(request, { verifyPageToken, requirePageToken, reject });
+    } else {
+      const auth = authorizeLocalProtectedRequest(request, origin, { verifyControlToken, authedByAgentToken, verifyPageToken, requirePageToken, requireOrigin: true });
+      if (!auth.ok) reject(auth.status, auth.body.code, '', auth.body.message);
     }
     if (!/^application\/json(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?$/i.test(request.headers['content-type'] ?? '')) {
       reject(415, 'CONTENT_TYPE_UNSUPPORTED', '', '请求体必须是 application/json');
@@ -677,7 +677,7 @@ export async function editDocument(
         if (current.etag !== null) return { status: 409, body: { code: 'ETAG_CONFLICT', ...current } };
         result = await write(file, await mutate({ schema: SCHEMA_VERSION }), { expectedEtag });
       } else {
-        result = await patch(file, mutate, { expectedEtag });
+        result = await patch(file, mutate, { expectedEtag, ensureProjectUuid: name === 'canvas' });
       }
       let finalStat = result.stat ?? null;
       if (name === 'annotations' && ['delete', 'deleteReply'].includes(body.op)) {

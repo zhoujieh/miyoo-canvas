@@ -47,7 +47,7 @@ async function makeFixture(boardCount = 20, sceneCount = 4) {
 
 test('[MCP] 渐进式 miyoo_get_state 与 miyoo_batch_mutate：在线直通与离线回退一致性', { timeout: 15000 }, async t => {
   const { project, miyooHome } = await makeFixture(150, 15);
-  const app = await start({ project, port: 0, miyooHome });
+  const app = await start({ project, port: 0, lock: true, miyooHome });
   let closed = false;
   const closeApp = async () => {
     if (closed) return;

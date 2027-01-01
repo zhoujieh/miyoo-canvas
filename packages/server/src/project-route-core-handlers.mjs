@@ -17,7 +17,7 @@ import { handlePublicSyncAnnotations } from './public-sync.mjs';
 import { ROUTE_PASS_THROUGH } from './project-routes-registry.mjs';
 import { redactOutboundPayload, verifySameOriginAndPageToken } from './security-gateway.mjs';
 import { shouldIssuePageToken } from './snapshot-image.mjs';
-import { appendOpLog } from './sqlite-ledger.mjs';
+import { appendOpLog, getLedgerStatusDiagnostics } from './sqlite-ledger.mjs';
 import { readJsonBodyLimited as readJsonBody } from './v14-routes.mjs';
 import { RUNTIME_VERSION } from './version.mjs';
 import { handleVoiceStreamRequest } from './voice-local-asr.mjs';
@@ -52,7 +52,10 @@ export async function handleDocumentPatch(ctx, name) {
     origin,
     media: rt.media,
     verifyPageToken: rt.verifyPageToken,
-    requirePageToken: network.isPublicReview,
+    verifyControlToken: (/** @type {string} */ token) => deps.security.validControlToken(token, deps.security.controlToken),
+    authedByAgentToken: Boolean(tokenAgent),
+    requirePageToken: true,
+    isPublicReview: network.isPublicReview,
     publicActor: network.isPublicReview && publicSession ? { viewerAuthorId: publicSession.viewerAuthorId } : null,
     skipChangesSync: network.isPublicReview,
     withInternalWrite,
@@ -210,19 +213,14 @@ export function createCoreRouteHandlers() {
       const data = await rt.load().catch((/** @type {any} */ error) => ({
         diagnostics: [{ level: 'error', path: '/', code: 'LOAD_ERROR', message: redactOutboundPayload(error.message) }],
       }));
+      const effectiveProfile = deps.runtime.resolveEffectiveProfileDir(meta) ?? null;
+      const ledgerDiags = deps.network.isPublicReview ? [] : getLedgerStatusDiagnostics({ projectDir: meta.projectDir, profileDir: effectiveProfile });
       return deps.http.json(response, 200, {
-        ok: true,
-        version: RUNTIME_VERSION,
-        pid: process.pid,
-        port: deps.runtime.getServerPort(),
-        origin,
-        slug: meta.slug,
-        projectDir: meta.projectDir,
-        profileDir: deps.runtime.resolveEffectiveProfileDir(meta) ?? null,
-        projectId: meta.projectId,
+        ok: true, version: RUNTIME_VERSION, pid: process.pid, port: deps.runtime.getServerPort(), origin,
+        slug: meta.slug, projectDir: meta.projectDir, profileDir: effectiveProfile, projectId: meta.projectId,
         boardCount: data.canvas?.scenes?.length ?? 0,
         services: (data.routing?.summary?.services ?? []).filter(isUserRunnableService),
-        diagnostics: redactOutboundPayload(data.diagnostics ?? []),
+        diagnostics: redactOutboundPayload([...(data.diagnostics ?? []), ...ledgerDiags]),
         frameHandshake: deps.services.frames.stats(),
       });
     },
@@ -277,14 +275,14 @@ export function createCoreRouteHandlers() {
     },
 
     'open-external': async ctx => {
-      /** @type {any} */
-      const res = await handleOpenExternal(ctx.request, ctx.origin, { basePath: ctx.projectBase });
-      return ctx.deps.http.json(ctx.response, res.status, res.body, res.headers);
+      const verifyControlToken = (/** @type {string} */ t) => ctx.deps.security.validControlToken(t, ctx.deps.security.controlToken);
+      const verifyAgentToken = (/** @type {string} */ t) => ctx.rt.events.agents.getByLeaseToken(t);
+      const res = await handleOpenExternal(ctx.request, ctx.origin, { basePath: ctx.projectBase, verifyPageToken: ctx.rt.verifyPageToken, verifyControlToken, verifyAgentToken, requirePageToken: true });
+      return ctx.deps.http.json(ctx.response, res.status, res.body, 'headers' in res ? res.headers : undefined);
     },
 
     'annotations-media': async ctx => await ctx.rt.media.handle(ctx.request, ctx.response, ctx.origin, {
-      verifyPageToken: ctx.rt.verifyPageToken,
-      requirePageToken: ctx.deps.network.isPublicReview,
+      verifyPageToken: ctx.rt.verifyPageToken, requirePageToken: ctx.deps.network.isPublicReview,
     }),
 
     'voice-summarize': async ctx => await ctx.deps.services.voiceSummarizer.handle(ctx.request, ctx.response, {
@@ -329,15 +327,14 @@ export function createCoreRouteHandlers() {
     },
 
     'assets-api': async ctx => {
-      /** @type {any} */
+      const verifyControlToken = (/** @type {string} */ t) => ctx.deps.security.validControlToken(t, ctx.deps.security.controlToken);
+      const verifyAgentToken = (/** @type {string} */ t) => ctx.rt.events.agents.getByLeaseToken(t);
+      const hasActiveFigmaImport = () => Boolean(ctx.shared?.getFigmaImportManager?.()?.hasActiveImportForProject?.({ projectDir: ctx.meta.projectDir, descDir: ctx.rt.descDir, slug: ctx.meta.slug }));
       const res = await handleAssetsRoute(ctx.request, ctx.subpath, {
-        projectDir: ctx.meta.projectDir,
-        descDir: ctx.rt.descDir,
-        origin: ctx.origin,
-        load: ctx.rt.load,
-        readJson: readJsonBody,
+        projectDir: ctx.meta.projectDir, descDir: ctx.rt.descDir, origin: ctx.origin, load: ctx.rt.load, readJson: readJsonBody,
+        verifyPageToken: ctx.rt.verifyPageToken, verifyControlToken, verifyAgentToken, requirePageToken: true, hasActiveFigmaImport,
       });
-      return ctx.deps.http.json(ctx.response, res.status, res.body, res.headers);
+      return ctx.deps.http.json(ctx.response, res.status, res.body, 'headers' in res ? res.headers : undefined);
     },
 
     'canvas-doc': async ctx => {
@@ -375,7 +372,7 @@ export function createCoreRouteHandlers() {
       const { routing, ...data } = await ctx.rt.load();
       const baseSources = await ctx.rt.events.buildFrameSources(routing ? frameSources(data, routing) : "'none'");
       const sources = ctx.boundNetwork.buildFrameSrcCsp(baseSources, ctx.meta.slug);
-      const pageToken = shouldIssuePageToken(ctx.request) ? ctx.rt.issuePageToken() : null;
+      const pageToken = shouldIssuePageToken(ctx.request, { isPublicReview: ctx.deps.network.isPublicReview }) ? ctx.rt.issuePageToken() : null;
       return await ctx.deps.http.serveHtml(ctx.response, {
         pageToken,
         sources,

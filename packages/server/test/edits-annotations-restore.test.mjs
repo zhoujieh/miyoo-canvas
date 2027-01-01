@@ -58,7 +58,7 @@ test('[撤销] edits-annotations：原子 restore 与 restoreReply 原位插回�
   const patchAnn = async (etag, body) => {
     const res = await fetch(`${projectBase}/api/annotations`, {
       method: 'PATCH',
-      headers: { Origin: origin, 'Content-Type': 'application/json', 'If-Match': `"${etag ?? 'missing'}"` },
+      headers: { Origin: origin, 'X-Miyoo-Control-Token': server.controlToken, 'Content-Type': 'application/json', 'If-Match': `"${etag ?? 'missing'}"` },
       body: JSON.stringify(body),
     });
     return { status: res.status, body: await res.json() };

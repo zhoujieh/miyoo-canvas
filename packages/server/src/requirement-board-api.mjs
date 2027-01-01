@@ -1,12 +1,14 @@
 // @ts-check
-import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { disposeQuietly } from '@miyoo/schema/errors';
+import { withFileLock, writeLockedJson } from '@miyoo/schema';
 import {
   METRICS_SNAPSHOTS_FILENAME,
   REQUIREMENT_BOARD_FILENAME,
+  REQUIREMENT_BOARD_SCHEMA_VERSION,
+  SCHEMA_VERSION_UNSUPPORTED_CODE,
   createEmptyMetricsDoc,
+  isUnsupportedRequirementSchemaVersion,
   mergeRequirementBoard,
   normalizeMetricsSnapshotsDoc,
   normalizeRequirementBoard,
@@ -14,7 +16,8 @@ import {
   validateMetricsSnapshotsDoc,
   validateRequirementBoard,
 } from '@miyoo/schema/requirement-board';
-import { scrubHostPaths, verifySameOriginAndPageToken } from './security-gateway.mjs';
+import { authorizeLocalProtectedRequest } from './domains/security-public/local-trust-auth.mjs';
+import { scrubHostPaths } from './security-gateway.mjs';
 
 const MAX_BOARD_BODY_BYTES = 512 * 1024;
 const MAX_METRICS_BODY_BYTES = 1024 * 1024;
@@ -39,19 +42,14 @@ async function readJsonIfExists(filePath) {
   }
 }
 
-/** @param {string} filePath @param {any} value */
-async function atomicWriteJson(filePath, value) {
-  const dir = path.dirname(filePath);
-  await mkdir(dir, { recursive: true });
-  const tempFile = path.join(dir, `.${path.basename(filePath)}.${randomUUID()}.tmp`);
-  const content = `${JSON.stringify(value, null, 2)}\n`;
-  try {
-    await writeFile(tempFile, content, 'utf8');
-    await rename(tempFile, filePath);
-  } catch (error) {
-    await disposeQuietly(unlink(tempFile));
-    throw error;
-  }
+/** @param {string} label @param {number} version */
+function unsupportedSchemaResult(label, version) {
+  return {
+    ok: false,
+    code: SCHEMA_VERSION_UNSUPPORTED_CODE,
+    data: null,
+    errors: [`${label} schemaVersion (${version}) 高于当前支持版本 (${REQUIREMENT_BOARD_SCHEMA_VERSION})，仅允许只读访问`],
+  };
 }
 
 /**
@@ -92,15 +90,21 @@ export async function readRequirementBoardState(descDir) {
  */
 export async function writeRequirementBoard(descDir, rawBoard, { merge = false, now } = {}) {
   const { boardFile } = resolveBoardFiles(descDir);
-  let candidate = rawBoard;
-  if (merge) {
+  await mkdir(path.dirname(boardFile), { recursive: true });
+  return withFileLock(boardFile, async () => {
     const existing = await readJsonIfExists(boardFile);
-    candidate = mergeRequirementBoard(existing, rawBoard, { now });
-  }
-  const checked = validateRequirementBoard(candidate, { now });
-  if (!checked.ok) return checked;
-  await atomicWriteJson(boardFile, checked.data);
-  return checked;
+    if (isUnsupportedRequirementSchemaVersion(existing)) {
+      return unsupportedSchemaResult('需求看板', existing.schemaVersion);
+    }
+    if (isUnsupportedRequirementSchemaVersion(rawBoard)) {
+      return unsupportedSchemaResult('需求看板', rawBoard.schemaVersion);
+    }
+    const candidate = merge ? mergeRequirementBoard(existing, rawBoard, { now }) : rawBoard;
+    const checked = validateRequirementBoard(candidate, { now });
+    if (!checked.ok) return checked;
+    await writeLockedJson(boardFile, checked.data, { holdLock: false });
+    return checked;
+  });
 }
 
 /**
@@ -110,20 +114,29 @@ export async function writeRequirementBoard(descDir, rawBoard, { merge = false, 
  */
 export async function writeMetricsSnapshots(descDir, payload, { now } = {}) {
   const { metricsFile } = resolveBoardFiles(descDir);
-  if (payload && typeof payload === 'object' && payload.snapshot !== undefined) {
+  await mkdir(path.dirname(metricsFile), { recursive: true });
+  return withFileLock(metricsFile, async () => {
     const existing = await readJsonIfExists(metricsFile);
-    const updated = upsertMetricsSnapshotInDoc(existing, payload.snapshot, { now });
-    if (!updated.ok) return updated;
-    await atomicWriteJson(metricsFile, updated.data);
-    return updated;
-  }
-  const candidate = Array.isArray(payload?.snapshots)
-    ? { schemaVersion: 1, updatedAt: now ? now() : new Date().toISOString(), snapshots: payload.snapshots }
-    : payload;
-  const checked = validateMetricsSnapshotsDoc(candidate, { now });
-  if (!checked.ok) return checked;
-  await atomicWriteJson(metricsFile, checked.data);
-  return checked;
+    if (isUnsupportedRequirementSchemaVersion(existing)) {
+      return unsupportedSchemaResult('指标快照', existing.schemaVersion);
+    }
+    if (payload && typeof payload === 'object' && payload.snapshot !== undefined) {
+      const updated = upsertMetricsSnapshotInDoc(existing, payload.snapshot, { now });
+      if (!updated.ok) return updated;
+      await writeLockedJson(metricsFile, updated.data, { holdLock: false });
+      return updated;
+    }
+    if (isUnsupportedRequirementSchemaVersion(payload)) {
+      return unsupportedSchemaResult('指标快照', payload.schemaVersion);
+    }
+    const candidate = Array.isArray(payload?.snapshots)
+      ? { schemaVersion: 1, updatedAt: now ? now() : new Date().toISOString(), snapshots: payload.snapshots }
+      : payload;
+    const checked = validateMetricsSnapshotsDoc(candidate, { now });
+    if (!checked.ok) return checked;
+    await writeLockedJson(metricsFile, checked.data, { holdLock: false });
+    return checked;
+  });
 }
 
 /** @param {string} subpath */
@@ -134,33 +147,29 @@ export function matchRequirementBoardRoute(subpath) {
 /**
  * @param {any} request
  * @param {string} origin
- * @param {{ isPublicReview?: boolean, verifyPageToken?: any, verifyControlToken?: any }} options
+ * @param {{ isPublicReview?: boolean, verifyPageToken?: any, verifyControlToken?: any, verifyAgentToken?: ((token: string) => unknown) | null }} options
  */
-function authorizeWrite(request, origin, { isPublicReview, verifyPageToken, verifyControlToken }) {
+function authorizeWrite(request, origin, { isPublicReview, verifyPageToken, verifyControlToken, verifyAgentToken }) {
   if (isPublicReview) {
     return {
       status: 403,
       body: { code: 'PUBLIC_FORBIDDEN', message: '公网评审模式只读，禁止修改需求看板' },
     };
   }
-  const controlTokenHeader = request.headers?.['x-miyoo-control-token'];
-  if (typeof controlTokenHeader === 'string' && controlTokenHeader && typeof verifyControlToken === 'function') {
-    if (verifyControlToken(controlTokenHeader)) return null;
-    return {
-      status: 403,
-      body: { code: 'CONTROL_TOKEN_INVALID', message: '控制令牌无效' },
-    };
-  }
-  return verifySameOriginAndPageToken(request, origin, {
+  const auth = authorizeLocalProtectedRequest(request, origin, {
+    verifyControlToken,
+    verifyAgentToken,
     verifyPageToken,
+    requirePageToken: true,
     allowFetchSiteNone: true,
     crossSiteMessage: '禁止跨站修改需求看板',
   });
+  return auth.ok ? null : { status: auth.status, body: auth.body };
 }
 
 /**
  * @param {any} request
- * @param {{ subpath: string, origin: string, descDir: string, isPublicReview?: boolean, verifyPageToken?: any, verifyControlToken?: any, readJson?: any, onUpdated?: any, knownDirs?: string[] }} options
+ * @param {{ subpath: string, origin: string, descDir: string, isPublicReview?: boolean, verifyPageToken?: any, verifyControlToken?: any, verifyAgentToken?: ((token: string) => unknown) | null, readJson?: any, onUpdated?: any, knownDirs?: string[] }} options
  */
 export async function handleRequirementBoardRoute(request, {
   subpath,
@@ -169,6 +178,7 @@ export async function handleRequirementBoardRoute(request, {
   isPublicReview = false,
   verifyPageToken = null,
   verifyControlToken = null,
+  verifyAgentToken = null,
   readJson = null,
   onUpdated = null,
   knownDirs = PUBLIC_HOST_PATH_DIRS,
@@ -185,7 +195,7 @@ export async function handleRequirementBoardRoute(request, {
   }
 
   if (subpath === '/api/requirement-board' && request.method === 'PUT') {
-    const denied = authorizeWrite(request, origin, { isPublicReview, verifyPageToken, verifyControlToken });
+    const denied = authorizeWrite(request, origin, { isPublicReview, verifyPageToken, verifyControlToken, verifyAgentToken });
     if (denied) return denied;
     let payload;
     try {
@@ -197,14 +207,18 @@ export async function handleRequirementBoardRoute(request, {
     const rawBoard = payload?.board && typeof payload.board === 'object' ? payload.board : payload;
     const result = await writeRequirementBoard(descDir, rawBoard, { merge: payload?.merge === true });
     if (!result.ok) {
-      return { status: 400, body: { code: 'VALIDATION_FAILED', message: result.errors.join('；'), errors: result.errors } };
+      const unsupported = /** @type {{ code?: string }} */ (result).code === SCHEMA_VERSION_UNSUPPORTED_CODE;
+      return {
+        status: unsupported ? 409 : 400,
+        body: { code: unsupported ? SCHEMA_VERSION_UNSUPPORTED_CODE : 'VALIDATION_FAILED', message: result.errors.join('；'), errors: result.errors },
+      };
     }
     onUpdated?.({ kind: 'board', updatedAt: result.data.updatedAt });
     return { status: 200, body: { ok: true, board: result.data } };
   }
 
   if (subpath === '/api/requirement-board/metrics' && request.method === 'PUT') {
-    const denied = authorizeWrite(request, origin, { isPublicReview, verifyPageToken, verifyControlToken });
+    const denied = authorizeWrite(request, origin, { isPublicReview, verifyPageToken, verifyControlToken, verifyAgentToken });
     if (denied) return denied;
     let payload;
     try {
@@ -215,7 +229,11 @@ export async function handleRequirementBoardRoute(request, {
     }
     const result = await writeMetricsSnapshots(descDir, payload);
     if (!result.ok) {
-      return { status: 400, body: { code: 'VALIDATION_FAILED', message: result.errors.join('；'), errors: result.errors } };
+      const unsupported = /** @type {{ code?: string }} */ (result).code === SCHEMA_VERSION_UNSUPPORTED_CODE;
+      return {
+        status: unsupported ? 409 : 400,
+        body: { code: unsupported ? SCHEMA_VERSION_UNSUPPORTED_CODE : 'VALIDATION_FAILED', message: result.errors.join('；'), errors: result.errors },
+      };
     }
     const snapshot = 'snapshot' in result ? /** @type {any} */ (result).snapshot : undefined;
     onUpdated?.({

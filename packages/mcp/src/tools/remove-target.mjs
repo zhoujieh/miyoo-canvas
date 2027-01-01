@@ -87,7 +87,7 @@ export async function removeTarget(file, args, profileOpt, miyooHomeDir, onRemov
     });
     checkDiagnostics(blockingErrors);
 
-    const wCanvas = await write(canvasFile, draftCanvas, { expectedEtag: canvasEtag });
+    const wCanvas = await write(canvasFile, draftCanvas, { expectedEtag: canvasEtag, ensureProjectUuid: true });
     return {
       priorCanvas: pCanvas,
       initialLayoutEtag: layoutEtag,
