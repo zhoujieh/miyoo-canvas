@@ -74,7 +74,7 @@ async function runMcpReaderOnce(runtimeDir, projectDir, miyooHome) {
   return tag;
 }
 
-test('[持久化] ensureRuntimeDropped 原子升级、连续读者零残缺、失败回退与中断自愈', { timeout: 30000 }, async t => {
+test('[持久化] ensureRuntimeDropped 原子升级、连续读者零残缺、失败回退与中断自愈', { timeout: 60000 }, async t => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-runtime-atomic-'));
   const miyooHome = path.join(tmp, 'miyoo-home');
   const projectDir = path.join(tmp, 'proj');

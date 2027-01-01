@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -62,11 +63,15 @@ export function parseLcovSummary(lcovText, pkgDir) {
 
 export function collectPackageCoverage(rootDir, pkgSpec) {
   const pkgDir = path.join(rootDir, pkgSpec.dir);
+  const concurrency = Math.max(1, Math.min(4, availableParallelism()));
   const args = [
     '--test',
-    '--test-concurrency=4',
+    `--test-concurrency=${concurrency}`,
     '--experimental-test-coverage',
     '--test-reporter=lcov',
+    '--test-reporter-destination=stdout',
+    '--test-reporter=spec',
+    '--test-reporter-destination=stderr',
     ...pkgSpec.extraArgs,
   ];
   let stdout = '';
@@ -78,7 +83,7 @@ export function collectPackageCoverage(rootDir, pkgSpec) {
       maxBuffer: 64 * 1024 * 1024,
     });
   } catch (error) {
-    const stderrTail = String(error.stderr ?? '').trim().split(/\r?\n/).slice(-12).join('\n');
+    const stderrTail = String(error.stderr ?? '').trim().split(/\r?\n/).slice(-30).join('\n');
     throw new Error(`${pkgSpec.name} 覆盖率采集失败（退出码 ${error.status ?? 'unknown'}）${stderrTail ? `：\n${stderrTail}` : ''}`);
   }
   return parseLcovSummary(stdout, pkgDir);
