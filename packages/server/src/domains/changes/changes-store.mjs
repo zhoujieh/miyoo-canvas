@@ -191,11 +191,13 @@ export { migrateChangesOwnershipOnLoad, normalizeChangesDocOwnership };
 /** @param {string} canvasFile */
 export const readCanvasProjectUuid = canvasFile => readCanvasProjectUuidFromFile(canvasFile, readOptionalDoc);
 
-/** @param {{ projectReal: string, canvasFile: string, withInternalWrite?: ((docs: string[], fn: () => Promise<unknown>) => Promise<unknown>) | null }} opts */
-export const ensureCanvasProjectUuid = ({ projectReal, canvasFile, withInternalWrite = null }) =>
+/** @param {{ projectReal: string, canvasFile: string, profileDir?: string | null, miyooHomeDir?: string | null, withInternalWrite?: ((docs: string[], fn: () => Promise<unknown>) => Promise<unknown>) | null }} opts */
+export const ensureCanvasProjectUuid = ({ projectReal, canvasFile, profileDir = null, miyooHomeDir = null, withInternalWrite = null }) =>
   ensureCanvasProjectUuidOnDisk({
     projectReal,
     canvasFile,
+    profileDir,
+    miyooHomeDir,
     readOptionalDoc,
     withInternalWrite: withInternalWrite ?? getChangesWriteContext()?.withInternalWrite ?? null,
   });

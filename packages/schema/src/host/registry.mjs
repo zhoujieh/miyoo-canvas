@@ -6,7 +6,9 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { disposeQuietly, formatErrorMessage, ignoreExpectedError, isExpectedErrorCode } from '../errors.mjs';
-import { allocateSlugInList, isValidSlug, projectIdFor, recentProjectsFilePath } from './location.mjs';
+import { isValidProjectUuid } from '../uuid.mjs';
+import { allocateSlugInList, hasValidCanvasProject, isValidSlug, projectIdFor, recentProjectsFilePath } from './location.mjs';
+import { resolveRelocatedRecentProjectWithDeps, resolveValidatedManagedProfileDir, syncRecentProjectUuidWithDeps } from './registry-relocation.mjs';
 import { normalizeSlashes, pidAlive } from './process.mjs';
 import { DEFAULT_PROJECT_STAGE, applyProjectStageUpdate, isValidProjectStage, normalizeProjectStage, normalizeStageOrder } from './project-stage.mjs';
 import { redactHostText } from './redact.mjs';
@@ -212,16 +214,17 @@ const normalizeIteration = value => (typeof value === 'string' && value.trim() ?
 
 /** @param {string | null | undefined} projectDir */
 async function readCanvasMeta(projectDir) {
-  if (!projectDir) return { title: null, iteration: null };
+  if (!projectDir) return { title: null, iteration: null, projectUuid: null };
   try {
     const parsed = await readJsonFileOptional(path.join(projectDir, 'canvas', 'canvas.json'), '读取项目 canvas.json');
     return {
       title: typeof parsed?.title === 'string' && parsed.title.trim() ? parsed.title.trim() : null,
       iteration: normalizeIteration(parsed?.iteration),
+      projectUuid: isValidProjectUuid(parsed?.projectUuid) ? parsed.projectUuid.trim().toLowerCase() : null,
     };
   } catch (error) {
     if (!isExpectedErrorCode(error, FS_MISSING_CODES)) logUnexpected('读取项目标题失败', error);
-    return { title: null, iteration: null };
+    return { title: null, iteration: null, projectUuid: null };
   }
 }
 
@@ -361,6 +364,7 @@ export async function readRecentProjects({ miyooHomeDir } = {}) {
         projectId: typeof item.projectId === 'string' && item.projectId.trim()
           ? item.projectId.trim()
           : projectIdFor(path.resolve(projectDir)),
+        projectUuid: isValidProjectUuid(item.projectUuid) ? item.projectUuid.trim().toLowerCase() : null,
         projectDir,
         profileDir: typeof item.profileDir === 'string' && item.profileDir.trim() ? item.profileDir : null,
         title: typeof item.title === 'string' && item.title.trim() ? item.title.trim() : null,
@@ -452,8 +456,18 @@ export async function cleanRecentProjects({ miyooHomeDir, pluginRoot } = {}) {
   }));
 }
 
-/** @param {{ projectDir?: string, profileDir?: string | null, projectId?: string, slug?: string, title?: string, miyooHomeDir?: string, pluginRoot?: string }} [options] */
-export function recordRecentProject({ projectDir, profileDir = null, projectId, slug, title, miyooHomeDir, pluginRoot } = {}) {
+/** @param {{ projectDir?: string | null, projectUuid?: string | null, miyooHomeDir?: string }} [options] */
+export const resolveRelocatedRecentProject = (options = {}) => resolveRelocatedRecentProjectWithDeps({
+  ...options, readRecentProjects, readCanvasMeta, samePath,
+});
+
+/** @param {{ projectDir?: string | null, projectUuid?: string | null, miyooHomeDir?: string }} [options] */
+export const syncRecentProjectUuid = (options = {}) => syncRecentProjectUuidWithDeps({
+  ...options, version: RECENT_PROJECTS_VERSION, enqueueRecentWrite, withRegistryLock, readRecentProjects, writeAtomically: writeRecentProjectsAtomically, samePath,
+});
+
+/** @param {{ projectDir?: string, profileDir?: string | null, projectId?: string, projectUuid?: string | null, slug?: string, title?: string, miyooHomeDir?: string, pluginRoot?: string }} [options] */
+export function recordRecentProject({ projectDir, profileDir = null, projectId, projectUuid = null, slug, title, miyooHomeDir, pluginRoot } = {}) {
   return enqueueRecentWrite(() => withRegistryLock(miyooHomeDir, async ({ verifyLock }) => {
     if (!projectDir || typeof projectDir !== 'string' || !projectDir.trim()) return null;
     if (await isBuiltinExampleProject(projectDir, { pluginRoot })) return null;
@@ -461,9 +475,11 @@ export function recordRecentProject({ projectDir, profileDir = null, projectId, 
     const resolvedProjectDir = await ignoreExpectedError(() => realpath(projectDir), FS_MISSING_CODES, path.resolve(projectDir));
     if (await isBuiltinExampleProject(resolvedProjectDir, { pluginRoot })) return null;
 
-    const resolvedProfileDir = profileDir
-      ? await ignoreExpectedError(() => realpath(profileDir), FS_MISSING_CODES, path.resolve(profileDir))
-      : null;
+    const canvasMeta = await readCanvasMeta(resolvedProjectDir);
+    const resolvedProjectUuid = isValidProjectUuid(projectUuid)
+      ? projectUuid.trim().toLowerCase()
+      : canvasMeta.projectUuid;
+
     const resolvedProjectId = typeof projectId === 'string' && projectId.trim()
       ? projectId.trim()
       : projectIdFor(resolvedProjectDir);
@@ -477,6 +493,22 @@ export function recordRecentProject({ projectDir, profileDir = null, projectId, 
       if (!matched && await samePath(item.projectDir, resolvedProjectDir)) matched = item;
       else if (!(await isBuiltinExampleProject(item.projectDir, { pluginRoot }))) restRaw.push(item);
     }
+    if (!matched && resolvedProjectUuid) {
+      for (let i = 0; i < restRaw.length; i += 1) {
+        const candidate = restRaw[i];
+        if (candidate.projectUuid !== resolvedProjectUuid) continue;
+        if (await hasValidCanvasProject(candidate.projectDir)) continue;
+        matched = candidate;
+        restRaw.splice(i, 1);
+        break;
+      }
+    }
+
+    const explicitProfileDir = profileDir
+      ? await ignoreExpectedError(() => realpath(profileDir), FS_MISSING_CODES, path.resolve(profileDir))
+      : null;
+    const resolvedProfileDir = explicitProfileDir
+      ?? (matched?.profileDir ? await resolveValidatedManagedProfileDir(matched.profileDir, miyooHomeDir) : null);
 
     /** @type {import('./project-stage.mjs').RecentProjectRecord[]} */
     const rest = [];
@@ -504,7 +536,6 @@ export function recordRecentProject({ projectDir, profileDir = null, projectId, 
       profileSlug,
       matchedSlug: matched?.slug,
     });
-    const canvasMeta = await readCanvasMeta(resolvedProjectDir);
     const resolvedTitle = (typeof title === 'string' && title.trim() ? title.trim() : null)
       ?? canvasMeta.title
       ?? matched?.title
@@ -514,6 +545,7 @@ export function recordRecentProject({ projectDir, profileDir = null, projectId, 
     const entry = {
       slug: resolvedSlug,
       projectId: resolvedProjectId,
+      projectUuid: resolvedProjectUuid ?? (isValidProjectUuid(matched?.projectUuid) ? matched.projectUuid.trim().toLowerCase() : null),
       projectDir: resolvedProjectDir,
       profileDir: resolvedProfileDir,
       title: resolvedTitle,

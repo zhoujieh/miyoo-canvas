@@ -326,7 +326,7 @@ function upstreamHeaders(request, service, target, upgrade, options = {}, identi
   }
   stripInternalCookiesFromHeaders(headers); stripContainerCookiesForNonAppRequest(headers, request, service);
   if (upgrade) { headers.connection = 'Upgrade'; headers.upgrade = 'websocket'; }
-  return applyIdentityToUpstreamHeaders(headers, identitySession, service, cookieHooks);
+  applyIdentityToUpstreamHeaders(headers, identitySession, service, cookieHooks); stripInternalCookiesFromHeaders(headers); stripContainerCookiesForNonAppRequest(headers, request, service); return headers;
 }
 
 /** @param {any} request @param {any} service */

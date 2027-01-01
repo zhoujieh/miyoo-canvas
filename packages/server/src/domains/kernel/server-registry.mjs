@@ -16,6 +16,7 @@ import {
   isBuiltinExampleProject,
   normalizeProjectStage,
   readRecentProjects,
+  resolveRelocatedRecentProject,
   samePath,
   verifyLockHolder,
 } from './control.mjs';
@@ -114,6 +115,31 @@ function resolveMetaStageFields(stage, stageOrder, existingMeta) {
   };
 }
 
+/**
+ * @param {{ rawProfileDir: unknown, projectId: string, resolvedDir: string, canvasJson: Record<string, unknown> | null, capturedMiyooHome: string, isPublicReview: boolean }} opts
+ */
+async function resolveRegisterProfileAndRelocation({ rawProfileDir, projectId, resolvedDir, canvasJson, capturedMiyooHome, isPublicReview }) {
+  let effectiveProfileDir = rawProfileDir === undefined ? undefined : (rawProfileDir === null ? null : path.resolve(/** @type {string} */ (rawProfileDir)));
+  if (effectiveProfileDir === undefined) {
+    const candidate = profileDirFor(projectId, capturedMiyooHome);
+    effectiveProfileDir = ignoreExpectedError(() => {
+      accessSync(path.join(candidate, 'profile.json'), constants.R_OK);
+      return candidate;
+    }, ['ENOENT', 'ENOTDIR'], undefined);
+  }
+  const relocated = !isPublicReview
+    ? await resolveRelocatedRecentProject({
+        projectDir: resolvedDir,
+        projectUuid: typeof canvasJson?.projectUuid === 'string' ? canvasJson.projectUuid : null,
+        miyooHomeDir: capturedMiyooHome,
+      })
+    : null;
+  if (effectiveProfileDir === undefined && relocated?.profileDir) {
+    effectiveProfileDir = relocated.profileDir;
+  }
+  return { effectiveProfileDir, relocated };
+}
+
 /** @param {Record<string, any>} deps */
 export function createProjectRegistryManager({
   network, cloudConfig, capturedMiyooHome, serverInstanceId, hostAdapter, directManager,
@@ -200,16 +226,11 @@ export function createProjectRegistryManager({
     const run = async () => {
       const resolvedDir = await ignoreExpectedError(() => realpath(rawDir), ['ENOENT', 'ENOTDIR'], path.resolve(rawDir));
       const projectId = projectIdFor(resolvedDir);
-      let effectiveProfileDir = rawProfileDir === undefined ? undefined : (rawProfileDir === null ? null : path.resolve(rawProfileDir));
-      if (effectiveProfileDir === undefined) {
-        const candidate = profileDirFor(projectId, capturedMiyooHome);
-        effectiveProfileDir = ignoreExpectedError(() => {
-          accessSync(path.join(candidate, 'profile.json'), constants.R_OK);
-          return candidate;
-        }, ['ENOENT', 'ENOTDIR'], undefined);
-      }
-      const profileJson = effectiveProfileDir ? await readOptionalJson(path.join(effectiveProfileDir, 'profile.json')) : null;
       const canvasJson = await readOptionalJson(path.join(resolvedDir, 'canvas', 'canvas.json'));
+      const { effectiveProfileDir, relocated } = await resolveRegisterProfileAndRelocation({
+        rawProfileDir, projectId, resolvedDir, canvasJson, capturedMiyooHome, isPublicReview: Boolean(network.isPublicReview),
+      });
+      const profileJson = effectiveProfileDir ? await readOptionalJson(path.join(effectiveProfileDir, 'profile.json')) : null;
       const profileSlug = isValidSlug(profileJson?.slug) ? profileJson.slug : null;
       const resolvedTitle = (typeof explicitTitle === 'string' && explicitTitle.trim() ? explicitTitle.trim() : null)
         ?? (typeof canvasJson?.title === 'string' && canvasJson.title.trim() ? canvasJson.title.trim() : null)
@@ -220,9 +241,11 @@ export function createProjectRegistryManager({
       /** @type {any} */
       let existingMeta = null;
       for (const candidate of projectsBySlug.values()) {
-        if (await samePath(candidate.projectDir, resolvedDir)) {
-          existingMeta = candidate;
-          break;
+        if (await samePath(candidate.projectDir, resolvedDir)) { existingMeta = candidate; break; }
+      }
+      if (!existingMeta && relocated?.matchedBy === 'projectUuid' && relocated.entry?.projectDir) {
+        for (const candidate of projectsBySlug.values()) {
+          if (await samePath(candidate.projectDir, relocated.entry.projectDir)) { existingMeta = candidate; break; }
         }
       }
 
@@ -230,7 +253,7 @@ export function createProjectRegistryManager({
       const resolvedSlug = allocateSlugInList(resolvedDir, others, {
         explicitSlug,
         profileSlug,
-        matchedSlug: existingMeta?.slug,
+        matchedSlug: existingMeta?.slug ?? relocated?.slug,
       });
 
       if (existingMeta && existingMeta.slug !== resolvedSlug) {
@@ -354,6 +377,7 @@ export function createProjectRegistryManager({
         isPublicReview: network.isPublicReview,
         sessionSecret: network.isPublicReview ? cloudConfig.sessionSecret : null,
         cloudProfile: network.isPublicReview ? buildCloudProfile(cloudProject, meta.slug, descDir) : null,
+        miyooHomeDir: capturedMiyooHome,
       });
       mockHitTracker.syncEtag(data.etags?.mocks ?? null);
       if (network.useFlatSubdomains && data.routing) flatBoardRoutes.sync(meta.slug, data.routing);

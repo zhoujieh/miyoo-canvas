@@ -671,8 +671,7 @@ export async function prepareMiniappSurface({
   const boardPath = buildMiniappBoardPath(configInfo.entryPath);
   if (!url && !(resolvedService && resolvedPath) && detected && autoStartRuntime && searchBase) {
     try {
-      const runtimeUrl = new URL('./miniapp-runtime.mjs', import.meta.url).href;
-      const runtimeMod = await import(runtimeUrl);
+      const runtimeMod = await import('./miniapp-runtime.mjs');
       const manager = runtimeManager ?? runtimeMod.getSharedMiniappRuntime({ miyooHomeDir });
       runtimeSession = await manager.start({
         projectDir: searchBase,

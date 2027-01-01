@@ -636,4 +636,3 @@ export function createMiniappRuntimeManager(options = {}) {
 /** @type {any} */
 let sharedRuntime = null;
 export function getSharedMiniappRuntime(/** @type {Record<string, any>} */ options = {}) { return (sharedRuntime ??= createMiniappRuntimeManager(options)); }
-export async function disposeSharedMiniappRuntime() { if (!sharedRuntime) return; const current = sharedRuntime; sharedRuntime = null; await current.stopAll(); }

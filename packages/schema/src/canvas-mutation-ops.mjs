@@ -392,7 +392,8 @@ export function applyCascadeRemoveToDraft({ draftCanvas, draftLayout, args }) {
     return { removedKind, removedNodeIds: new Set([id]), removedBoardIds: [], removedSectionIds: [], removedLinkIds: [], removedElementIds: [id], layoutMutated };
   }
   if (removedKind === 'pages') {
-    const hasChildren = [...draftCanvas.groups, ...draftCanvas.pages, ...draftCanvas.scenes].some((/** @type {any} */ item) => item?.parent === id);
+    const hasChildren = [...draftCanvas.groups, ...draftCanvas.pages, ...draftCanvas.scenes].some((/** @type {any} */ item) => item?.parent === id)
+      || draftCanvas.elements.some((/** @type {{ scene?: string, parent?: string }} */ el) => (el?.scene ?? el?.parent) === id);
     if (hasChildren && cascade !== true) throw mutationError('该页面下存在子节点，删除需显式传入 cascade: true 确认', 400);
   }
   const removedNodeIds = new Set([id]);
@@ -410,10 +411,19 @@ export function applyCascadeRemoveToDraft({ draftCanvas, draftLayout, args }) {
   }
   const removedSectionIds = draftCanvas.groups.filter((/** @type {any} */ g) => removedNodeIds.has(g?.id)).map((/** @type {any} */ g) => g.id);
   const removedBoardIds = draftCanvas.scenes.filter((/** @type {any} */ s) => removedNodeIds.has(s?.id)).map((/** @type {any} */ s) => s.id);
+  const removedElementIds = draftCanvas.elements
+    .filter((/** @type {{ id?: string, scene?: string, parent?: string }} */ el) => {
+      const owner = el?.scene ?? el?.parent;
+      return Boolean(owner && removedNodeIds.has(owner));
+    })
+    .map((/** @type {{ id?: string }} */ el) => el.id)
+    .filter(Boolean);
+  for (const elId of removedElementIds) removedNodeIds.add(elId);
   const removedLinkIds = draftCanvas.links.filter((/** @type {any} */ l) => removedNodeIds.has(l?.from) || removedNodeIds.has(l?.to)).map((/** @type {any} */ l) => l.id);
   draftCanvas.groups = draftCanvas.groups.filter((/** @type {any} */ g) => !removedNodeIds.has(g?.id));
   draftCanvas.pages = draftCanvas.pages.filter((/** @type {any} */ p) => !removedNodeIds.has(p?.id));
   draftCanvas.scenes = draftCanvas.scenes.filter((/** @type {any} */ s) => !removedNodeIds.has(s?.id));
+  draftCanvas.elements = draftCanvas.elements.filter((/** @type {{ id?: string }} */ el) => !removedNodeIds.has(el?.id ?? ''));
   draftCanvas.links = draftCanvas.links.filter((/** @type {any} */ l) => !removedNodeIds.has(l?.from) && !removedNodeIds.has(l?.to));
 
   let layoutMutated = false;
@@ -424,7 +434,7 @@ export function applyCascadeRemoveToDraft({ draftCanvas, draftLayout, args }) {
     delete draftLayout.view.focus;
     layoutMutated = true;
   }
-  return { removedKind, removedNodeIds, removedBoardIds, removedSectionIds, removedLinkIds, removedElementIds: [], layoutMutated };
+  return { removedKind, removedNodeIds, removedBoardIds, removedSectionIds, removedLinkIds, removedElementIds, layoutMutated };
 }
 
 /** @param {{ draftCanvas: Record<string, unknown>, draftLayout: Record<string, unknown>, args: Record<string, unknown> }} params */

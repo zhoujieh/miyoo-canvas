@@ -340,3 +340,138 @@ test('[T2-P1-1] ensureCanvasGitignore 保留既有规则且幂等补齐缺失项
   // 再次调用应无变更
   assert.equal(await ensureCanvasGitignore(dir), false);
 });
+
+test('[回归][P1] 老项目补齐 projectUuid 后未先读媒体即移动目录，仍可读历史媒体且保留 profileDir/登录态/slug', async t => {
+  const { recordRecentProject, resolveRelocatedRecentProject } = await import('../src/domains/kernel/control.mjs');
+  const { profileDirFor, recentProjectsFilePath } = await import('../src/domains/kernel/project-location.mjs');
+
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-reloc-profile-')));
+  const miyooHomeDir = path.join(root, 'miyoo-home');
+  const projectOld = path.join(root, 'ws-old', 'legacy-shop');
+  const projectNew = path.join(root, 'ws-new', 'moved-shop');
+  const descOld = path.join(projectOld, 'canvas');
+  await mkdir(descOld, { recursive: true });
+  await mkdir(path.dirname(projectNew), { recursive: true });
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const oldProjectId = projectIdFor(projectOld);
+  const oldProfileDir = profileDirFor(oldProjectId, miyooHomeDir);
+  await mkdir(oldProfileDir, { recursive: true, mode: 0o700 });
+  const profilePayload = {
+    schema: SCHEMA_VERSION,
+    id: oldProjectId,
+    slug: 'my-custom-shop',
+    services: [{ id: 'web', origin: 'http://127.0.0.1:41999' }],
+  };
+  await writeFile(path.join(oldProfileDir, 'profile.json'), JSON.stringify(profilePayload, null, 2) + '\n');
+  await writeFile(path.join(oldProfileDir, 'login-state.json'), JSON.stringify({ loggedIn: true, note: 'keep-me' }));
+
+  // 无 projectUuid 的老项目 canvas.json + 旧 changes.json + 旧双路径哈希媒体
+  await writeFile(path.join(descOld, 'canvas.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    title: '老项目搬迁测试',
+    scenes: [{ id: 'home', title: '首页', source: { kind: 'placeholder' } }],
+  }, null, 2) + '\n');
+  await writeFile(path.join(descOld, 'changes.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    projectId: oldProjectId,
+    items: [],
+    batches: [],
+  }, null, 2) + '\n');
+
+  const legacyMediaId = randomUUID();
+  const legacyScope = await projectScope(descOld, oldProfileDir);
+  const legacyMediaDir = path.join(miyooHomeDir, 'review-media', legacyScope);
+  await mkdir(legacyMediaDir, { recursive: true });
+  await writeFile(path.join(legacyMediaDir, `${legacyMediaId}.webp`), WEBP_TINY, { mode: 0o640 });
+  await writeFile(path.join(descOld, 'annotations.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    items: [{
+      id: 'ann-reloc',
+      scene: 'home',
+      point: { x: 0.3, y: 0.3 },
+      text: '搬迁前媒体',
+      status: 'open',
+      'x-anchor': { cropRef: { id: legacyMediaId, mime: 'image/webp' } },
+    }],
+  }, null, 2) + '\n');
+
+  await recordRecentProject({
+    projectDir: projectOld,
+    profileDir: oldProfileDir,
+    slug: 'my-custom-shop',
+    miyooHomeDir,
+  });
+
+  // 1) 启动服务，仅调用 GET /api/changes 触发补齐 projectUuid（不提前读取媒体）
+  const appOld = await start({
+    project: projectOld,
+    profile: oldProfileDir,
+    miyooHome: miyooHomeDir,
+    port: 0,
+    lock: false,
+  });
+  let appOldClosed = false;
+  t.after(async () => { if (!appOldClosed) await appOld.close(); });
+  const changesRes = await httpJson(`${appOld.origin}/${appOld.slug}`, '/api/changes');
+  assert.equal(changesRes.status, 200);
+  const migratedCanvas = JSON.parse(await readFile(path.join(descOld, 'canvas.json'), 'utf8'));
+  assert.ok(isValidProjectUuid(migratedCanvas.projectUuid));
+  await appOld.close();
+  appOldClosed = true;
+
+  // 2) 直接把目录移动到新路径，且不传 profile 重启
+  await rename(projectOld, projectNew);
+  const appNew = await start({
+    project: projectNew,
+    miyooHome: miyooHomeDir,
+    port: 0,
+    lock: false,
+  });
+  t.after(() => appNew.close());
+
+  // ① 历史评审媒体未提前打开过，搬迁后依然 200 可读
+  const mediaRes = await fetch(`${appNew.origin}/${appNew.slug}/api/annotations/media?id=${legacyMediaId}`);
+  assert.equal(mediaRes.status, 200);
+  assert.deepEqual(Buffer.from(await mediaRes.arrayBuffer()), WEBP_TINY);
+
+  // ② profileDir、profile.json 配置、登录态文件、自定义 slug 均完整保留
+  assert.equal(appNew.profileDir, oldProfileDir);
+  assert.equal(appNew.slug, 'my-custom-shop');
+  const savedProfile = JSON.parse(await readFile(path.join(appNew.profileDir, 'profile.json'), 'utf8'));
+  assert.deepEqual(savedProfile, profilePayload);
+  const savedLogin = JSON.parse(await readFile(path.join(appNew.profileDir, 'login-state.json'), 'utf8'));
+  assert.deepEqual(savedLogin, { loggedIn: true, note: 'keep-me' });
+
+  // 3) recordRecentProject 继承旧 profileDir/slug 并更新 projectDir 为新路径
+  const recorded = await recordRecentProject({ projectDir: projectNew, miyooHomeDir });
+  assert.equal(recorded?.slug, 'my-custom-shop');
+  assert.equal(recorded?.profileDir, oldProfileDir);
+  assert.equal(recorded?.projectUuid, migratedCanvas.projectUuid);
+  const recentRaw = JSON.parse(await readFile(recentProjectsFilePath(miyooHomeDir), 'utf8'));
+  assert.equal(recentRaw.projects.length, 1);
+  assert.equal(recentRaw.projects[0].projectDir, projectNew);
+
+  // 4) 安全边界：位于 miyooHome/projects/ 之外的 profileDir 不予继承
+  const externalProfile = path.join(root, 'outside-profile');
+  await mkdir(externalProfile, { recursive: true });
+  const fakeUuid = randomUUID();
+  const fakeHome = path.join(root, 'fake-home');
+  await mkdir(fakeHome, { recursive: true });
+  await writeFile(recentProjectsFilePath(fakeHome), JSON.stringify({
+    version: 1,
+    projects: [{
+      slug: 'ext-proj',
+      projectId: 'ext-12345678',
+      projectUuid: fakeUuid,
+      projectDir: path.join(root, 'gone-proj'),
+      profileDir: externalProfile,
+    }],
+  }));
+  const rejected = await resolveRelocatedRecentProject({
+    projectDir: projectNew,
+    projectUuid: fakeUuid,
+    miyooHomeDir: fakeHome,
+  });
+  assert.equal(rejected?.profileDir, null);
+});

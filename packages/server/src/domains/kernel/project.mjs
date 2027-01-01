@@ -7,10 +7,12 @@ import { ignoreExpectedError } from '@miyoo/schema/errors';
 import { proxyRuntime, serviceDiagnostics } from '../proxy-snapshot/proxy.mjs';
 import { loadProjectMocks, mocksDirFor } from '../surfaces/mock-engine.mjs';
 import { projectIdFor, within } from './project-location.mjs';
-export { within };
+import { migrateLegacyReviewMedia } from './review-media-migrate.mjs';
+export { migrateLegacyReviewMedia, within };
 
 const MAX_HOT_DOC_CACHE = 512;
 const MAX_BASE_DIAG_CACHE = 64;
+const MAX_MIGRATED_MEDIA_CACHE = 512;
 const EXPECTED_FS_CODES = ['ENOENT', 'ENOTDIR', 'EACCES', 'ELOOP'];
 /** @type {Map<string, any>} */
 const hotDocumentCache = new Map();
@@ -18,6 +20,8 @@ const hotDocumentCache = new Map();
 const baseNonLayoutDiagCache = new Map();
 /** @type {Map<string, any>} */
 const layoutOnlyDiagCache = new Map();
+/** @type {Set<string>} */
+const migratedLegacyMediaKeys = new Set();
 
 /**
  * @param {Map<string, any>} map
@@ -223,6 +227,21 @@ export async function reviewMediaFallbackScopes(descDir, profileDir) {
   return [...scopes];
 }
 
+/** @param {string} descDir @param {{ projectUuid?: unknown } | null | undefined} canvas @param {string | undefined} effectiveProfileDir @param {{ isPublicReview?: boolean, miyooHomeDir?: string }} runtimeOptions */
+async function maybeMigrateLegacyMediaOnce(descDir, canvas, effectiveProfileDir, runtimeOptions) {
+  if (runtimeOptions.isPublicReview || !isValidProjectUuid(canvas?.projectUuid) || !runtimeOptions.miyooHomeDir) return;
+  const uuid = canvas.projectUuid.trim().toLowerCase();
+  const migrateKey = `${descDir}|${uuid}|${effectiveProfileDir ?? ''}|${runtimeOptions.miyooHomeDir}`;
+  if (migratedLegacyMediaKeys.has(migrateKey)) return;
+  if (migratedLegacyMediaKeys.size >= MAX_MIGRATED_MEDIA_CACHE) migratedLegacyMediaKeys.clear();
+  migratedLegacyMediaKeys.add(migrateKey);
+  try {
+    await migrateLegacyReviewMedia(descDir, { projectUuid: uuid, profileDir: effectiveProfileDir ?? null, homeDir: runtimeOptions.miyooHomeDir });
+  } catch {
+    // 迁移失败不阻断正常加载，后续仍由回退作用域兜底读取
+  }
+}
+
 /**
  * @param {string} projectDir
  * @param {string | undefined | null} [profileDir]
@@ -342,7 +361,7 @@ export async function loadProject(projectDir, profileDir, replacement, host, pre
 
   const diagnostics = await collect(documents);
   if (diagnostics.some(item => item.level === 'error')) return { diagnostics };
-
+  await maybeMigrateLegacyMediaOnce(descDir, canvas, effectiveProfileDir, runtimeOptions);
   const publicEtags = {
     canvas: etags.canvas,
     layout: etags.layout,

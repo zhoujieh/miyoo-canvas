@@ -20,6 +20,7 @@ import {
 } from '../surfaces/mock-engine.mjs';
 import { collectManagedHeaderNames, formatCookieHeader, parseCookieString, applySetCookieToJar } from '../security-public/identities.mjs';
 import { isNonAuthNoiseCookieName } from './proxy-auth-state.mjs';
+import { appContainerQueryParamNames, filterSetCookiesByExcludedNames, toExcludedCookieNameSet } from './proxy-container-isolation.mjs';
 import { filterUpstreamSetCookies, stripInternalMiyooCookies } from '../security-public/public-auth.mjs';
 import {
   checkPublicProxyWriteGate,
@@ -188,19 +189,16 @@ export function createMainCookieMirror({ maxServices = 32, maxCookies = 64, maxB
     if (!serviceId) return null;
     let jar = jars.get(serviceId);
     if (!jar) {
-      if (jars.size >= maxServices) {
-        const oldestKey = jars.keys().next().value;
-        if (oldestKey !== undefined) jars.delete(oldestKey);
-      }
-      jar = new Map();
-      jars.set(serviceId, jar);
+      if (jars.size >= maxServices) { const oldestKey = jars.keys().next().value; if (oldestKey !== undefined) jars.delete(oldestKey); }
+      jar = new Map(); jars.set(serviceId, jar);
     }
     return jar;
   }
   return {
-    /** @param {string} serviceId @param {string} rawCookieHeader */
-    observeRequestCookie(serviceId, rawCookieHeader) {
+    /** @param {string} serviceId @param {string} rawCookieHeader @param {Iterable<string> | null} [excludedNames] */
+    observeRequestCookie(serviceId, rawCookieHeader, excludedNames = null) {
       if (!serviceId || typeof rawCookieHeader !== 'string') return false;
+      const excluded = toExcludedCookieNameSet(excludedNames);
       const cleaned = stripInternalMiyooCookies(rawCookieHeader);
       const parsed = cleaned ? parseCookieString(cleaned) : null;
       const jar = parsed?.size ? getOrCreateJar(serviceId) : null;
@@ -208,25 +206,21 @@ export function createMainCookieMirror({ maxServices = 32, maxCookies = 64, maxB
       let changed = false, currentBytes = 0;
       for (const [k, v] of jar) currentBytes += Buffer.byteLength(k, 'utf8') + Buffer.byteLength(v, 'utf8') + 2;
       for (const [name, value] of parsed) {
+        if (excluded?.has(name)) continue;
         const hasExisting = jar.has(name), prevVal = hasExisting ? jar.get(name) : null;
         if ((hasExisting && prevVal === value) || (!hasExisting && jar.size >= maxCookies)) continue;
         const prevBytes = hasExisting ? Buffer.byteLength(name, 'utf8') + Buffer.byteLength(prevVal ?? '', 'utf8') + 2 : 0;
         const nextBytes = Buffer.byteLength(name, 'utf8') + Buffer.byteLength(value, 'utf8') + 2;
         if (currentBytes - prevBytes + nextBytes > maxBytes) continue;
-        currentBytes = currentBytes - prevBytes + nextBytes;
-        jar.set(name, value);
-        changed = true;
+        currentBytes = currentBytes - prevBytes + nextBytes; jar.set(name, value); changed = true;
       }
       return changed;
     },
-    /** @param {string} serviceId @param {any} rawSetCookies */
-    observeSetCookies(serviceId, rawSetCookies) {
+    /** @param {string} serviceId @param {any} rawSetCookies @param {Iterable<string> | null} [excludedNames] */
+    observeSetCookies(serviceId, rawSetCookies, excludedNames = null) {
       if (!serviceId || !rawSetCookies) return false;
-      const list = Array.isArray(rawSetCookies) ? rawSetCookies : [rawSetCookies];
-      const safe = filterUpstreamSetCookies(list);
-      if (!safe.length) return false;
-      const jar = getOrCreateJar(serviceId);
-      return applySetCookieToJar(/** @type {Map<string, string>} */ (jar), safe, { maxCookies, maxBytes });
+      const safe = filterSetCookiesByExcludedNames(filterUpstreamSetCookies(Array.isArray(rawSetCookies) ? rawSetCookies : [rawSetCookies]), excludedNames);
+      return safe.length ? applySetCookieToJar(/** @type {Map<string, string>} */ (getOrCreateJar(serviceId)), safe, { maxCookies, maxBytes }) : false;
     },
     /** @param {string} serviceId @param {string | undefined | null} boardCookieHeader */
     mergeWithMirror(serviceId, boardCookieHeader) {
@@ -299,6 +293,7 @@ export function buildScenarioProxyContext({
     resolved?.service?.shareCookies !== false;
   const isMainPreviewDomain = canUseMainCookieMirror && !resolved?.board;
   const shouldInheritMainCookies = canUseMainCookieMirror && Boolean(resolved?.board) && Boolean(resolved?.mockId);
+  const containerCookieNames = canUseMainCookieMirror ? appContainerQueryParamNames(resolved?.service) : [];
 
   return {
     effectiveIdentityId,
@@ -307,7 +302,7 @@ export function buildScenarioProxyContext({
     phishingMode: resolvePublicPhishingMode({ isPublicReview, service: resolved?.service, isScenarioOnly }),
     identitySession,
     observeMainRequestCookie: isMainPreviewDomain
-      ? /** @param {string} rawCookie */ rawCookie => mainCookieMirror.observeRequestCookie(resolved.service.id, rawCookie)
+      ? /** @param {string} rawCookie */ rawCookie => mainCookieMirror.observeRequestCookie(resolved.service.id, rawCookie, containerCookieNames)
       : null,
     mergeInheritedCookies: shouldInheritMainCookies
       ? /** @param {string | undefined | null} boardCookie */ boardCookie => mainCookieMirror.mergeWithMirror(resolved.service.id, boardCookie)
@@ -319,7 +314,7 @@ export function buildScenarioProxyContext({
           return identityStore.recordSetCookies(effectiveIdentityId, safe, routing?.profileIdentities, visitorScope);
         }
       : (isMainPreviewDomain
-          ? /** @param {any} setCookies */ setCookies => mainCookieMirror.observeSetCookies(resolved.service.id, setCookies)
+          ? /** @param {any} setCookies */ setCookies => mainCookieMirror.observeSetCookies(resolved.service.id, setCookies, containerCookieNames)
           : null),
     filterSetCookies: isPublicReview
       ? /** @param {any} rawSetCookies @param {any} rewriteSetCookie */ (rawSetCookies, rewriteSetCookie) => filterPublicProxyResponseSetCookies(rawSetCookies, {

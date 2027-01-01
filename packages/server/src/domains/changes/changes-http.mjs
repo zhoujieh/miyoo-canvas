@@ -140,7 +140,7 @@ export function createChangesHttpHandler(deps) {
         if (!isValidSameOriginReferer(request.headers.referer, origin)) {
           reject(403, 'ORIGIN_FORBIDDEN', 'Referer 来源不匹配');
         }
-        const data = await loadChangeSheet({ projectDir, profileDir, serverInstanceId, connectedAgents, hostAdapter, presenceHub, directManager });
+        const data = await loadChangeSheet({ projectDir, profileDir, miyooHomeDir, serverInstanceId, connectedAgents, hostAdapter, presenceHub, directManager });
         return { status: 200, body: data };
       }
 

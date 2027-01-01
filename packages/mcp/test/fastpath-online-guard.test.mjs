@@ -109,6 +109,7 @@ test('[守卫] 在线画布服务存活时 503 与超时仅重试 1 次并报 SE
     miyooHomeDir: miyooHome,
     fastpathTimeoutMs: 120,
     fastpathBusyRetryDelayMs: 20,
+    isCanvasServerPid: () => true,
     runSerializedWrite: (/** @type {() => Promise<any>} */ fn) => fn(),
   });
 
@@ -193,4 +194,138 @@ test('[守卫] 无存活服务锁且端口离线时仍正常走离线直写', as
   assert.equal(/** @type {any} */ (res).board?.id, 'offline-written');
   const saved = JSON.parse(await readFile(canvasPath, 'utf8'));
   assert.ok(saved.scenes.some((/** @type {any} */ s) => s.id === 'offline-written'));
+});
+
+test('[回归][P1] PID 被非画布进程复用时不误判 503 SERVER_BUSY', async t => {
+  const { project, miyooHome, canvasPath } = await createProjectFixture(t);
+  const srv = http.createServer((req, res) => {
+    if (req.url === '/api/projects') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ projects: [{ slug: 'proj', projectDir: project }] }));
+      return;
+    }
+    res.writeHead(503, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ message: 'unavailable' }));
+  });
+  await new Promise(resolve => srv.listen(0, '127.0.0.1', () => resolve(undefined)));
+  t.after(() => new Promise(resolve => srv.close(() => resolve(undefined))));
+  const port = /** @type {import('node:net').AddressInfo} */ (srv.address()).port;
+  const lockPath = lockFilePath(port, miyooHome);
+  await mkdir(path.dirname(lockPath), { recursive: true });
+  // process.pid 存活但并非画布 server.mjs，模拟 OS PID 复用
+  await writeFile(lockPath, JSON.stringify({ pid: process.pid, port, projectDir: project, slug: 'proj' }));
+
+  const ctx = /** @type {any} */ ({
+    project,
+    origin: new URL(`http://127.0.0.1:${port}`),
+    miyooHomeDir: miyooHome,
+    fastpathTimeoutMs: 120,
+    fastpathBusyRetryDelayMs: 10,
+    runSerializedWrite: (/** @type {() => Promise<any>} */ fn) => fn(),
+  });
+  const res = await handleBoardTool('miyoo_upsert_board', {
+    boardId: 'pid-reused-ok',
+    title: 'PID 复用不误拦',
+    parent: 'scene-core',
+    source: { kind: 'placeholder' },
+  }, ctx);
+  assert.equal(/** @type {any} */ (res).board?.id, 'pid-reused-ok');
+  const saved = JSON.parse(await readFile(canvasPath, 'utf8'));
+  assert.ok(saved.scenes.some((/** @type {any} */ s) => s.id === 'pid-reused-ok'));
+});
+
+test('[回归][P1] 显式 --server 指向开发预览端口自动推导 ~/.miyoo-dev 与端口', async () => {
+  const { DEFAULT_DEV_PORT, resolveMcpServerTarget } = await import('../src/tools/status.mjs');
+  const { DEFAULT_SERVER_PORT } = await import('@miyoo/server/project-location');
+  const fakeHome = path.join(os.tmpdir(), 'miyoo-fake-home-dev');
+  const devTarget = await resolveMcpServerTarget({
+    server: `http://miyoo.localhost:${DEFAULT_DEV_PORT}`,
+    homeDir: fakeHome,
+  });
+  assert.equal(devTarget.port, DEFAULT_DEV_PORT);
+  assert.equal(devTarget.isDevPreview, true);
+  assert.equal(devTarget.miyooHomeDir, path.join(fakeHome, '.miyoo-dev'));
+
+  const prodTarget = await resolveMcpServerTarget({
+    server: `http://miyoo.localhost:${DEFAULT_SERVER_PORT}`,
+    homeDir: fakeHome,
+  });
+  assert.equal(prodTarget.port, DEFAULT_SERVER_PORT);
+  assert.equal(prodTarget.isDevPreview, false);
+  assert.equal(prodTarget.miyooHomeDir, null);
+
+  const customHome = path.join(os.tmpdir(), 'miyoo-custom-home');
+  const overrideTarget = await resolveMcpServerTarget({
+    server: `http://miyoo.localhost:${DEFAULT_DEV_PORT}`,
+    miyooHome: customHome,
+    homeDir: fakeHome,
+  });
+  assert.equal(overrideTarget.miyooHomeDir, path.resolve(customHome));
+});
+
+test('[回归][P1] 存活服务返回非业务 403 时禁止旁路写盘，且 figma/scenarios 写路径补齐守卫', async t => {
+  const { project, miyooHome, canvasPath } = await createProjectFixture(t);
+  const { handleFigmaTool } = await import('../src/tools/figma.mjs');
+  const { handleScenarioTool } = await import('../src/tools/scenarios.mjs');
+  let reRegisterCalls = 0;
+  const srv = http.createServer((req, res) => {
+    if (req.url === '/api/projects') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ projects: [{ slug: 'proj', projectDir: project }] }));
+      return;
+    }
+    res.writeHead(403, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ message: 'token mismatch' }));
+  });
+  await new Promise(resolve => srv.listen(0, '127.0.0.1', () => resolve(undefined)));
+  t.after(() => new Promise(resolve => srv.close(() => resolve(undefined))));
+  const port = /** @type {import('node:net').AddressInfo} */ (srv.address()).port;
+  const lockPath = lockFilePath(port, miyooHome);
+  await mkdir(path.dirname(lockPath), { recursive: true });
+  await writeFile(lockPath, JSON.stringify({ pid: process.pid, port, projectDir: project, slug: 'proj' }));
+  const canvasBefore = await readFile(canvasPath, 'utf8');
+
+  const ctx = /** @type {any} */ ({
+    project,
+    origin: new URL(`http://127.0.0.1:${port}`),
+    miyooHomeDir: miyooHome,
+    registeredAgentId: 'agent-1',
+    getLeaseToken: () => 'stale-lease',
+    ensureRegistered: async () => { reRegisterCalls += 1; return false; },
+    isCanvasServerPid: () => true,
+    fastpathTimeoutMs: 200,
+    runSerializedWrite: (/** @type {() => Promise<any>} */ fn) => fn(),
+  });
+
+  // 1) 普通写操作遇到非业务 403 且重注册失败 -> 抛 403，严禁旁路写盘
+  await assert.rejects(
+    () => handleBoardTool('miyoo_upsert_board', {
+      boardId: 'should-not-bypass-403',
+      title: '不应旁路',
+      parent: 'scene-core',
+      source: { kind: 'placeholder' },
+    }, ctx),
+    err => /** @type {any} */ (err)?.status === 403 && /禁止绕过在线服务/.test(String(err?.message ?? '')),
+  );
+  assert.equal(reRegisterCalls, 1);
+  assert.equal(await readFile(canvasPath, 'utf8'), canvasBefore);
+
+  // 2) figma import 写路径遇到存活服务 403 -> 抛 403，不回退本地
+  await assert.rejects(
+    () => handleFigmaTool('miyoo_import_figma', {
+      url: 'https://www.figma.com/design/Key12345678/Demo',
+    }, ctx),
+    err => /** @type {any} */ (err)?.status === 403,
+  );
+
+  // 3) scenarios record_mock 写路径遇到存活服务 403 -> 抛 403，不回退本地
+  await assert.rejects(
+    () => handleScenarioTool('miyoo_record_mock', {
+      mockId: 'empty-cart',
+      path: '/api/cart',
+      serviceId: 'web',
+    }, ctx),
+    err => /** @type {any} */ (err)?.status === 403,
+  );
+  assert.equal(await readFile(canvasPath, 'utf8'), canvasBefore);
 });

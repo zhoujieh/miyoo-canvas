@@ -21,6 +21,7 @@ import {
   isBroadSystemOrHomeDir,
   isBuiltinExampleProject,
   isCanvasServerPid,
+  isManagedProfileDir,
   isValidProjectStage,
   isValidSlug,
   legacyLockFilePath,
@@ -46,10 +47,12 @@ import {
   recordRecentProject,
   redactHostText,
   resolveProjectLocation,
+  resolveRelocatedRecentProject,
   resolveSafeCwd,
   runtimeDir,
   samePath,
   statusMatchesTargetPort,
+  syncRecentProjectUuid,
   truncateSlug,
   updateRecentProjectStage,
   within,
@@ -302,6 +305,76 @@ test('[Schema/Host] registry & project-stage：recent-projects 读写清理、�
 
     await writeFile(regFile, '{corrupt json');
     assert.deepEqual((await readRecentProjects({ miyooHomeDir: tmp })).projects, []);
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('[Schema/Host] registry-relocation：projectUuid 同步、目录搬迁继承与安全边界校验', async () => {
+  const { rename } = await import('node:fs/promises');
+  const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-schema-host-reloc-'));
+  try {
+    const mh = path.join(tmp, 'home');
+    const oldDir = path.join(tmp, 'old-proj');
+    const movedDir = path.join(tmp, 'moved-proj');
+    const cloneDir = path.join(tmp, 'clone-proj');
+    const uuid = '11111111-2222-4333-8444-555555555555';
+    await mkdir(path.join(oldDir, 'canvas'), { recursive: true });
+    await writeFile(path.join(oldDir, 'canvas', 'canvas.json'), JSON.stringify({ schema: 'miyoo/0', title: 'MovedApp' }));
+    const oldProf = profileDirFor(projectIdFor(oldDir), mh);
+    await mkdir(oldProf, { recursive: true });
+    await writeFile(path.join(oldProf, 'profile.json'), JSON.stringify({ schema: 'miyoo/0', slug: 'keep-slug' }));
+
+    assert.equal(isManagedProfileDir(oldProf, mh), true);
+    assert.equal(isManagedProfileDir(path.join(mh, 'projects'), mh), false);
+    assert.equal(isManagedProfileDir(path.join(tmp, 'outside'), mh), false);
+    assert.equal(isManagedProfileDir('relative/path', mh), false);
+    assert.equal(await resolveRelocatedRecentProject({ projectDir: '', miyooHomeDir: mh }), null);
+    assert.equal(await syncRecentProjectUuid({ projectDir: oldDir, projectUuid: 'bad', miyooHomeDir: mh }), null);
+    assert.equal(await syncRecentProjectUuid({ projectDir: oldDir, projectUuid: uuid, miyooHomeDir: mh }), null);
+
+    await recordRecentProject({ projectDir: oldDir, profileDir: oldProf, slug: 'keep-slug', miyooHomeDir: mh });
+    assert.equal(await resolveRelocatedRecentProject({ projectDir: movedDir, miyooHomeDir: mh }), null);
+
+    const synced = await syncRecentProjectUuid({ projectDir: oldDir, projectUuid: uuid.toUpperCase(), miyooHomeDir: mh });
+    assert.equal(synced?.projectUuid, uuid);
+    const syncedAgain = await syncRecentProjectUuid({ projectDir: oldDir, projectUuid: uuid, miyooHomeDir: mh });
+    assert.equal(syncedAgain?.projectUuid, uuid);
+    assert.equal(await syncRecentProjectUuid({ projectDir: movedDir, projectUuid: uuid, miyooHomeDir: mh }), null);
+
+    const byPath = await resolveRelocatedRecentProject({ projectDir: oldDir, miyooHomeDir: mh });
+    assert.equal(byPath?.matchedBy, 'path');
+    assert.equal(byPath?.slug, 'keep-slug');
+
+    // 原目录仍存在时（clone 场景），拒绝按 projectUuid 劫持
+    await mkdir(path.join(cloneDir, 'canvas'), { recursive: true });
+    await writeFile(path.join(cloneDir, 'canvas', 'canvas.json'), JSON.stringify({ schema: 'miyoo/0', projectUuid: uuid }));
+    assert.equal(await resolveRelocatedRecentProject({ projectDir: cloneDir, miyooHomeDir: mh }), null);
+
+    // 真实移动目录后，按 projectUuid 继承 profileDir 与 slug，并拒绝目录外/软链 profileDir
+    await rename(oldDir, movedDir);
+    await writeFile(path.join(movedDir, 'canvas', 'canvas.json'), JSON.stringify({ schema: 'miyoo/0', projectUuid: uuid }));
+    const byUuid = await resolveRelocatedRecentProject({ projectDir: movedDir, miyooHomeDir: mh });
+    assert.equal(byUuid?.matchedBy, 'projectUuid');
+    assert.equal(byUuid?.slug, 'keep-slug');
+    assert.ok(byUuid?.profileDir);
+
+    const updated = await recordRecentProject({ projectDir: movedDir, miyooHomeDir: mh });
+    assert.equal(updated?.slug, 'keep-slug');
+    assert.equal(updated?.profileDir, byUuid?.profileDir);
+    assert.equal(updated?.projectUuid, uuid);
+
+    const symProf = path.join(mh, 'projects', 'sym-proj-12345678');
+    const outsideProf = path.join(tmp, 'outside-prof');
+    await mkdir(outsideProf, { recursive: true });
+    await symlink(outsideProf, symProf);
+    const uuid2 = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    await writeFile(recentProjectsFilePath(mh), JSON.stringify({
+      version: 1,
+      projects: [{ projectDir: path.join(tmp, 'gone-sym'), projectUuid: uuid2, profileDir: symProf, slug: 'sym-slug' }],
+    }));
+    const symMatch = await resolveRelocatedRecentProject({ projectDir: movedDir, projectUuid: uuid2, miyooHomeDir: mh });
+    assert.equal(symMatch?.profileDir, null);
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }

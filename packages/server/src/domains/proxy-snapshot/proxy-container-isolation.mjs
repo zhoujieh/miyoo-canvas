@@ -143,3 +143,25 @@ export function applyContainerResponseCookieIsolation(headers, request, service)
   if (filtered.length) headers['set-cookie'] = filtered;
   else delete headers['set-cookie'];
 }
+
+/** @param {Iterable<string> | null | undefined} excludedNames */
+export function toExcludedCookieNameSet(excludedNames) {
+  if (!excludedNames) return null;
+  const set = excludedNames instanceof Set ? excludedNames : new Set(excludedNames);
+  return set.size ? set : null;
+}
+
+/** @param {string} rawSetCookie */
+export function extractCookieNameFromHeader(rawSetCookie) {
+  if (typeof rawSetCookie !== 'string') return '';
+  const first = rawSetCookie.split(';', 1)[0];
+  const eq = first.indexOf('=');
+  return (eq >= 0 ? first.slice(0, eq) : first).trim();
+}
+
+/** @param {string[]} setCookies @param {Iterable<string> | null | undefined} excludedNames */
+export function filterSetCookiesByExcludedNames(setCookies, excludedNames) {
+  const excluded = toExcludedCookieNameSet(excludedNames);
+  if (!excluded) return setCookies;
+  return setCookies.filter(cookie => !excluded.has(extractCookieNameFromHeader(cookie)));
+}

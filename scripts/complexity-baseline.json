@@ -13,12 +13,12 @@
     "maxFnLines": 140
   },
   "summary": {
-    "filesWithBaseline": 216,
+    "filesWithBaseline": 215,
     "byMetric": {
       "effectHooks": 16,
       "imports": 5,
-      "lines": 76,
-      "maxFnLines": 168,
+      "lines": 75,
+      "maxFnLines": 167,
       "maxParams": 59,
       "refHooks": 18,
       "stateHooks": 12
@@ -504,9 +504,6 @@
     "packages/mcp/src/tools/services.mjs": {
       "lines": 625
     },
-    "packages/mcp/src/tools/status.mjs": {
-      "maxFnLines": 147
-    },
     "packages/plugin/panels/panel-render.mjs": {
       "lines": 680,
       "maxFnLines": 155
@@ -633,7 +630,6 @@
       "maxFnLines": 193
     },
     "packages/server/src/domains/changes/changes.mjs": {
-      "lines": 604,
       "maxFnLines": 216
     },
     "packages/server/src/domains/changes/edits-annotations.mjs": {
@@ -677,7 +673,7 @@
     },
     "packages/server/src/domains/kernel/server-registry.mjs": {
       "imports": 24,
-      "maxFnLines": 332
+      "maxFnLines": 330
     },
     "packages/server/src/domains/proxy-snapshot/board-snapshots.mjs": {
       "maxFnLines": 188,
@@ -699,7 +695,7 @@
       "maxParams": 5
     },
     "packages/server/src/domains/proxy-snapshot/proxy-scenarios.mjs": {
-      "lines": 688,
+      "lines": 683,
       "maxParams": 5
     },
     "packages/server/src/domains/proxy-snapshot/proxy.mjs": {
@@ -777,8 +773,8 @@
       "maxFnLines": 406
     },
     "packages/server/src/domains/surfaces/surface-capture.mjs": {
-      "lines": 752,
-      "maxFnLines": 150
+      "lines": 751,
+      "maxFnLines": 149
     },
     "packages/server/src/domains/surfaces/surface-doctor-plans.mjs": {
       "lines": 604,

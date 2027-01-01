@@ -11,6 +11,7 @@ export {
   findNearestCanvasProjectRoot,
   hasValidCanvasProject,
   isBroadSystemOrHomeDir,
+  isManagedProfileDir,
   isValidSlug,
   legacyLockFilePath,
   legacyProbeLockFilePath,

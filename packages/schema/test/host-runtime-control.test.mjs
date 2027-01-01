@@ -380,3 +380,64 @@ test('[Schema/Host] control：verifyLockHolder、stopRunningServer、stopLegacyP
     await rm(tmp, { recursive: true, force: true });
   }
 });
+
+test('[回归][P1] ensureProjectServer 等待 unref 子进程启动期间保持事件循环活跃不静默早退', async t => {
+  const { spawn } = await import('node:child_process');
+  const { pathToFileURL } = await import('node:url');
+  const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-boot-ref-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const projDir = path.join(tmp, 'proj');
+  await mkdir(path.join(projDir, 'canvas'), { recursive: true });
+  await writeFile(path.join(projDir, 'canvas', 'canvas.json'), JSON.stringify({ schema: 'miyoo/0', scenes: [] }));
+
+  let statusHits = 0;
+  const srv = http.createServer((req, res) => {
+    const addr = srv.address();
+    if (req.url === '/api/status') {
+      statusHits += 1;
+      // 前 3 次探测未就绪（含启动前探测），迫使 ensureProjectServer 进入 spawnAndAwaitServer 的 delay(50) 轮询
+      if (statusHits <= 3) {
+        res.writeHead(503).end();
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, pid: process.pid, port: addr.port, version: '0.19.0', projects: [] }));
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  await new Promise(resolve => srv.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => srv.close(resolve)));
+  const port = srv.address().port;
+
+  const hostUrl = new URL('../src/host.mjs', import.meta.url).href;
+  const script = `
+    import { EventEmitter } from 'node:events';
+    import { ensureProjectServer } from ${JSON.stringify(hostUrl)};
+    const res = await ensureProjectServer({
+      projectDir: ${JSON.stringify(projDir)},
+      port: ${port},
+      serverScript: '/tmp/fake-server.mjs',
+      extraEnv: { MIYOO_HOME: ${JSON.stringify(tmp)} },
+      bootTimeoutMs: 2500,
+      spawnImpl: () => {
+        const fake = new EventEmitter();
+        fake.pid = 0;
+        fake.unref = () => {};
+        return fake;
+      },
+    });
+    console.log(JSON.stringify({ action: res.action }));
+  `;
+  const result = await new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ['--input-type=module', '-e', script], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', c => { stdout += c; });
+    child.stderr.on('data', c => { stderr += c; });
+    child.on('error', reject);
+    child.on('close', code => resolve({ code, stdout: stdout.trim(), stderr: stderr.trim() }));
+  });
+  assert.equal(result.code, 0, `子进程退出异常 stderr=${result.stderr}`);
+  assert.ok(result.stdout.includes('"action":"started"'), `事件循环不应在服务就绪前静默早退 stdout=${result.stdout}`);
+});

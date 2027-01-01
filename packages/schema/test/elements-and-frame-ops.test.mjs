@@ -172,3 +172,42 @@ test('[schema] canvas-state-view 三态输出 elements/elementCount 与 isFrameS
   assert.equal(isFrameSource({ kind: 'url', url: 'https://example.com' }), false);
   assert.equal(isFrameSource(null), false);
 });
+
+test('[回归][P1] applyCascadeRemoveToDraft 级联删分组/页面同步清理归属 elements 及 layout.nodes', () => {
+  const draftCanvas = {
+    schema: 'miyoo/0',
+    groups: [
+      { id: 'sec-del', title: '待删分组', kind: 'section' },
+      { id: 'sec-child', title: '子分组', kind: 'section', parent: 'sec-del' },
+      { id: 'sec-keep', title: '保留分组', kind: 'section' },
+    ],
+    pages: [],
+    scenes: [{ id: 'b-del', parent: 'sec-del', source: { kind: 'placeholder' } }],
+    links: [],
+    elements: [
+      { id: 'el-by-scene', kind: 'text', scene: 'sec-del', text: '归属 scene' },
+      { id: 'el-by-parent', kind: 'text', parent: 'sec-child', text: '归属子分组 parent' },
+      { id: 'el-keep', kind: 'text', scene: 'sec-keep', text: '保留便签' },
+    ],
+  };
+  const draftLayout = {
+    schema: 'miyoo/0',
+    nodes: {
+      'sec-del': { x: 0, y: 0 },
+      'sec-child': { x: 20, y: 20 },
+      'b-del': { x: 40, y: 40 },
+      'el-by-scene': { x: 10, y: 10 },
+      'el-by-parent': { x: 30, y: 30 },
+      'el-keep': { x: 500, y: 500 },
+    },
+  };
+  const res = applyCascadeRemoveToDraft({ draftCanvas, draftLayout, args: { id: 'sec-del', targetType: 'group', cascade: true } });
+  assert.deepEqual(res.removedElementIds.sort(), ['el-by-parent', 'el-by-scene']);
+  assert.equal(res.removedNodeIds.has('el-by-scene'), true);
+  assert.equal(res.removedNodeIds.has('el-by-parent'), true);
+  assert.deepEqual(draftCanvas.elements.map(e => e.id), ['el-keep']);
+  assert.equal(draftLayout.nodes['el-by-scene'], undefined);
+  assert.equal(draftLayout.nodes['el-by-parent'], undefined);
+  assert.deepEqual(draftLayout.nodes['el-keep'], { x: 500, y: 500 });
+  assert.equal(res.layoutMutated, true);
+});

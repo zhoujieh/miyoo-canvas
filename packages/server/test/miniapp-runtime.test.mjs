@@ -364,3 +364,20 @@ test('[隔离] miniapp-runtime：ready 后移除启动 stdout 监听、支持空
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('[回归][P1] surface-capture 经 esbuild 打包后 dist/server.mjs 内含 miniapp-runtime 且可从隔离目录加载', async t => {
+  const { buildServer } = await import('../build.mjs');
+  await buildServer();
+  const distDir = path.resolve(new URL('../dist', import.meta.url).pathname);
+  const distServer = await readFile(path.join(distDir, 'server.mjs'), 'utf8');
+  assert.match(distServer, /miyoo-miniapp-runtime/);
+  assert.match(distServer, /\/miniapp-runtime\/health/);
+  assert.doesNotMatch(distServer, /import\(["']\.\/miniapp-runtime\.mjs["']\)/);
+  const isoDir = await mkdtemp(path.join(tmpdir(), 'miyoo-dist-iso-'));
+  t.after(() => rm(isoDir, { recursive: true, force: true }));
+  const { cp } = await import('node:fs/promises');
+  await cp(distDir, isoDir, { recursive: true });
+  const { pathToFileURL } = await import('node:url');
+  const mod = await import(pathToFileURL(path.join(isoDir, 'server.mjs')).href);
+  assert.equal(typeof mod.start, 'function');
+});

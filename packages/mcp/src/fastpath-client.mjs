@@ -1,7 +1,7 @@
 // @ts-check
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { localRequest, pidAlive, portFromOrigin, readServerLock, samePath } from '@miyoo/server/control';
+import { isCanvasServerPid, localRequest, pidAlive, portFromOrigin, readServerLock, samePath } from '@miyoo/server/control';
 import { resolveProjectLocation } from '@miyoo/server/project-location';
 import { resolvePreviewAuthHeaders } from './project-routing.mjs';
 import { logMcpStderr } from './stderr-log.mjs';
@@ -40,6 +40,7 @@ const offlineOriginUntil = new Map();
  *   ensureRegistered?: ((force?: boolean) => Promise<boolean>) | null,
  *   fastpathTimeoutMs?: number,
  *   fastpathBusyRetryDelayMs?: number,
+ *   isCanvasServerPid?: ((pid: number) => Promise<boolean> | boolean) | null,
  * }} FastpathContext
  */
 
@@ -86,10 +87,14 @@ async function inspectAliveServerLock(ctx) {
     return { alive: false, port: 0, pid: null, projectMatched: false };
   }
   const lock = await readServerLock(port, ctx?.miyooHomeDir);
-  if (!lock || !pidAlive(lock.pid)) {
+  if (!lock || typeof lock.pid !== 'number' || !pidAlive(lock.pid)) {
     return { alive: false, port, pid: null, projectMatched: false };
   }
   if (typeof lock.port === 'number' && lock.port !== port) {
+    return { alive: false, port, pid: null, projectMatched: false };
+  }
+  const checkCanvasPid = typeof ctx?.isCanvasServerPid === 'function' ? ctx.isCanvasServerPid : isCanvasServerPid;
+  if (!(await checkCanvasPid(lock.pid))) {
     return { alive: false, port, pid: null, projectMatched: false };
   }
   let projectMatched = false;
@@ -258,6 +263,14 @@ export async function callServerHttpFastpath(options, retried = false, busyRetri
       }
       if (BUSINESS_403_CODES.has(errCode)) {
         throw buildHttpStatusError(res, errorLabel);
+      }
+      if (forbidOfflineWhenAlive) {
+        const lockInfo = await inspectAliveServerLock(ctx);
+        if (lockInfo.alive) {
+          const err = buildHttpStatusError(res, errorLabel);
+          err.message = `画布服务（端口 ${lockInfo.port}）鉴权拒绝（HTTP 403）：${err.message}；已禁止绕过在线服务直写画布文件`;
+          throw err;
+        }
       }
       return { hit: false, reason: 'forbidden' };
     }

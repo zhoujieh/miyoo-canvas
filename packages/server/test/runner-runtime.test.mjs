@@ -513,3 +513,95 @@ test('[隔离] App 容器 localStorage 隔离：多端体验 H5 浏览器模式�
   assert.deepEqual(appResHeaders['set-cookie'], ['token=app-token; Path=/']);
 });
 
+test('[回归][P1] mainCookieMirror 与 b-- 子域 H5 Mock 画板隔离 client_type/version', async t => {
+  const { buildScenarioProxyContext, createMainCookieMirror } = await import('../src/domains/proxy-snapshot/proxy-scenarios.mjs');
+  const { proxyRequest } = await import('../src/domains/proxy-snapshot/proxy.mjs');
+  const http = await import('node:http');
+  const { once } = await import('node:events');
+
+  const receivedCookies = [];
+  const upstream = http.createServer((req, res) => {
+    receivedCookies.push({ url: req.url, cookie: req.headers.cookie ?? '' });
+    res.writeHead(200, {
+      'Content-Type': 'application/json',
+      'Set-Cookie': ['client_type=ios; Path=/', 'version=5160; Path=/', 'sid=fresh-sid; Path=/'],
+    });
+    res.end(JSON.stringify({ ok: true }));
+  });
+  upstream.listen(0, '127.0.0.1');
+  await once(upstream, 'listening');
+  t.after(() => new Promise(resolve => upstream.close(resolve)));
+  const upstreamPort = upstream.address().port;
+  const upstreamOrigin = `http://127.0.0.1:${upstreamPort}`;
+  const service = {
+    id: 'album-dev',
+    origin: upstreamOrigin,
+    proxyOrigin: 'http://album-dev.shop.miyoo.localhost:49999',
+    container: { kind: 'app', query: { client_type: 'ios', version: '5160' } },
+  };
+  const mirror = createMainCookieMirror();
+  const mainCtx = buildScenarioProxyContext({
+    resolved: { service, board: null, mockId: null, identityId: null },
+    routing: { profileIdentities: {}, mocks: new Map() },
+    identityStore: null,
+    traffic: null,
+    mainCookieMirror: mirror,
+    isPublicReview: false,
+  });
+
+  // 1) 主域 App 请求带 client_type/version，响应下发 client_type/version/sid
+  assert.equal(mainCtx.observeMainRequestCookie('token=keep-tok; client_type=ios; version=5160'), true);
+  assert.equal(mainCtx.recordSetCookies(['client_type=ios; Path=/', 'version=5160; Path=/', 'sid=fresh-sid; Path=/']), true);
+  const mergedDirect = mirror.mergeWithMirror('album-dev', 'other=1');
+  assert.ok(mergedDirect?.includes('token=keep-tok'));
+  assert.ok(mergedDirect?.includes('sid=fresh-sid'));
+  assert.equal(mergedDirect?.includes('client_type='), false, 'mainCookieMirror 写入侧必须过滤 client_type');
+  assert.equal(mergedDirect?.includes('version='), false, 'mainCookieMirror 写入侧必须过滤 version');
+
+  // 2) 即使 mirror 被外部预污染了 client_type/version，b-- 子域 H5 Mock 画板经 proxyRequest 转发上游后也不得泄露
+  mirror.observeRequestCookie('album-dev', 'client_type=ios; version=5160; polluted=1');
+  const h5Ctx = buildScenarioProxyContext({
+    resolved: { service, board: { id: 'h5-mock-board' }, mockId: 'empty-state', identityId: null },
+    routing: { profileIdentities: {}, mocks: new Map() },
+    identityStore: null,
+    traffic: null,
+    mainCookieMirror: mirror,
+    isPublicReview: false,
+  });
+  const proxySrv = http.createServer((req, res) => {
+    proxyRequest(
+      req,
+      res,
+      { ...service, proxyOrigin: 'http://b--h5-mock-board.album-dev.shop.miyoo.localhost:49999' },
+      { policy: {}, canvasOrigin: 'http://miyoo.localhost:49999' },
+      {
+        ...h5Ctx,
+        isPc: true,
+        safeArea: { top: 0, right: 0, bottom: 0, left: 0 },
+        rewriteEnabled: false,
+        canBind: false,
+      },
+    );
+  });
+  proxySrv.listen(0, '127.0.0.1');
+  await once(proxySrv, 'listening');
+  t.after(() => new Promise(resolve => proxySrv.close(resolve)));
+  const proxyPort = proxySrv.address().port;
+
+  const h5Res = await fetch(`http://127.0.0.1:${proxyPort}/api/h5-check`, {
+    headers: {
+      Host: 'b--h5-mock-board.album-dev.shop.miyoo.localhost:49999',
+      Cookie: 'client_type=ios; version=5160; browser_only=yes',
+    },
+  });
+  assert.equal(h5Res.status, 200);
+  await h5Res.text();
+  assert.equal(receivedCookies.length, 1);
+  const sentCookie = receivedCookies[0].cookie;
+  assert.ok(sentCookie.includes('token=keep-tok'));
+  assert.ok(sentCookie.includes('sid=fresh-sid'));
+  assert.ok(sentCookie.includes('browser_only=yes'));
+  assert.equal(sentCookie.includes('client_type='), false, 'b-- 子域 H5 Mock 发往上游的 Cookie 严禁含 client_type');
+  assert.equal(sentCookie.includes('version='), false, 'b-- 子域 H5 Mock 发往上游的 Cookie 严禁含 version');
+});
+

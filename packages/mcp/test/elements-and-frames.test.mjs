@@ -149,4 +149,13 @@ test('[MCP] miyoo_get_state 读出自由元素与 elementCount，miyoo_batch_mut
   const offState = await callOffline('miyoo_get_state', { scope: 'summary' });
   assert.equal(offState.fastpath, false);
   assert.equal(offState.elementCount, 3); // note-a1, note-new, note-off
+
+  // 5) miyoo_remove 支持 targetType: 'element' 删除自由元素及其坐标
+  const { removeTool } = await import('../src/tools/remove-target.mjs');
+  assert.ok(removeTool.inputSchema.properties.targetType.enum.includes('element'));
+  const removedEl = await callOffline('miyoo_remove', { id: 'note-off', targetType: 'element' });
+  assert.equal(removedEl.removed.id, 'note-off');
+  assert.equal(removedEl.removed.type, 'elements');
+  const layoutAfter = JSON.parse(await readFile(path.join(project, 'canvas/layout.json'), 'utf8'));
+  assert.equal(layoutAfter.nodes?.['note-off'], undefined);
 });

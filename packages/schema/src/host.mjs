@@ -12,6 +12,7 @@ export {
   findNearestCanvasProjectRoot,
   hasValidCanvasProject,
   isBroadSystemOrHomeDir,
+  isManagedProfileDir,
   isValidSlug,
   legacyLockFilePath,
   legacyProbeLockFilePath,
@@ -75,7 +76,9 @@ export {
   isBuiltinExampleProject,
   readRecentProjects,
   recordRecentProject,
+  resolveRelocatedRecentProject,
   samePath,
+  syncRecentProjectUuid,
   updateRecentProjectStage,
   withRegistryLock,
 } from './host/registry.mjs';

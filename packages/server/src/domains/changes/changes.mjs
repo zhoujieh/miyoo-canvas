@@ -46,7 +46,7 @@ export {
 
 /** @param {Record<string, any>} [opts] */
 export async function loadChangeSheet({
-  projectDir, profileDir, serverInstanceId = null, connectedAgents = [], hostAdapter = null,
+  projectDir, profileDir, miyooHomeDir = null, serverInstanceId = null, connectedAgents = [], hostAdapter = null,
   now = new Date().toISOString(), unackedTimeoutMs = DEFAULT_UNACKED_TIMEOUT_MS,
   ackedStaleTimeoutMs = DEFAULT_ACKED_STALE_TIMEOUT_MS, presenceHub = null, directManager = defaultOrcaDirectManager,
   withInternalWrite = null, onMutated = null,
@@ -58,6 +58,7 @@ export async function loadChangeSheet({
     const beforeEtag = changesRes?.etag ?? null;
     const migrated = await migrateChangesOwnershipOnLoad({
       changesRes, changesFile, canvasFile, projectReal, projectId, projectUuid: initialProjectUuid,
+      profileDir, miyooHomeDir,
       readOptionalDoc, retryAtomicChanges, reject, withInternalWrite: ctx?.withInternalWrite ?? null,
     });
     changesRes = migrated.changesRes;
@@ -130,7 +131,7 @@ export async function mutateChangeSheetDrafts({
   const { projectReal, projectId, projectUuid: initialProjectUuid, changesFile, annotationsFile, canvasFile } = await assertSafeProjectDir(projectDir);
   assertProjectMatches(body.projectId, projectId);
   await readSafeProfile({ projectReal, profileDir, projectId });
-  const projectUuid = initialProjectUuid ?? await ensureCanvasProjectUuid({ projectReal, canvasFile, withInternalWrite });
+  const projectUuid = initialProjectUuid ?? await ensureCanvasProjectUuid({ projectReal, canvasFile, profileDir, withInternalWrite });
   const lockDocs = body?.op === 'attachAnchorCrop' ? ['annotations', 'changes'] : ['changes'];
   return acquireProjectDocsLock(projectReal, lockDocs, () => runWithChangesWriteContext({ withInternalWrite, projectDir: projectReal }, async () => {
     const [annotationsRes, canvasRes] = await Promise.all([readOptionalDoc(annotationsFile), readOptionalDoc(canvasFile)]);
@@ -177,8 +178,7 @@ const {
   assertProjectMatches,
   assertNoForbiddenCanvasFields,
   readSafeProfile,
-  readOptionalDoc,
-  saveChangesWithEtag,
+  readOptionalDoc, ensureCanvasProjectUuid, saveChangesWithEtag,
   retryAtomicChanges,
   lockBatchInFlightMutation,
   withLockedAnnotations,
@@ -549,18 +549,8 @@ export async function recallChangeItems({
 }
 
 const { agentGetChanges, agentAckChanges, agentReportChanges } = createChangesMcpHandlers({
-  reject,
-  assertSafeProjectDir,
-  assertProjectMatches,
-  readSafeProfile,
-  readOptionalDoc,
-  emptyChangesDoc,
-  retryAtomicChanges,
-  attachSharedStyleGuidance,
-  readBatchTimestamps,
-  readBatchKey,
-  acquireProjectDocsLock,
-  runWithChangesWriteContext,
+  reject, assertSafeProjectDir, assertProjectMatches, readSafeProfile, readOptionalDoc, emptyChangesDoc,
+  retryAtomicChanges, attachSharedStyleGuidance, readBatchTimestamps, readBatchKey, acquireProjectDocsLock, runWithChangesWriteContext,
 });
 
 export { agentGetChanges, agentAckChanges, agentReportChanges };

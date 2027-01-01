@@ -108,7 +108,7 @@ export function createChangesDelivery(deps) {
     CHANGE_STATUS, BATCH_STATUS, sceneIdPattern, projectIdPattern, reject,
     activeInFlightDeliveries, readBatchTimestamps, readBatchKey,
     assertSafeProjectDir, assertProjectMatches, assertNoForbiddenCanvasFields,
-    readSafeProfile, readOptionalDoc, retryAtomicChanges, lockBatchInFlightMutation,
+    readSafeProfile, readOptionalDoc, ensureCanvasProjectUuid, retryAtomicChanges, lockBatchInFlightMutation,
     reconcileInFlightDoc, syncDocumentWithAnnotations, syncCommentResolutions,
     selectDeliverableItems, makeFrozenSnapshotItem, restoreItemFromNotSentBatch,
     hydrateItemsForView, summarizeView, buildSharedStyleGuidance, derivePersistedBoardOwners,
@@ -271,8 +271,8 @@ export function createChangesDelivery(deps) {
     _skipSplitCheck = false, _availableBots = undefined,
   } = {}) {
     validateNotifyRequestBody(body, { assertNoForbiddenCanvasFields, projectIdPattern, sceneIdPattern, reject });
-    const { projectReal, projectId, changesFile, annotationsFile, canvasFile } = await assertSafeProjectDir(projectDir);
-    assertProjectMatches(body.projectId, projectId);
+    const { projectReal, projectId, projectUuid: initialProjectUuid, changesFile, annotationsFile, canvasFile } = await assertSafeProjectDir(projectDir); assertProjectMatches(body.projectId, projectId);
+    if (!initialProjectUuid && typeof ensureCanvasProjectUuid === 'function') await ensureCanvasProjectUuid({ projectReal, canvasFile, profileDir, miyooHomeDir });
     const [profile, deliveries, preCanvasRes] = await Promise.all([
       readSafeProfile({ projectReal, profileDir, projectId }),
       readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(catchDelivery('notifyChanges-readAllReceipts', {})),

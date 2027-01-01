@@ -12,6 +12,9 @@ import {
   DEFAULT_MAX_SCHEMA_BACKUPS,
 } from './schema-backup.mjs';
 import { DOCUMENT_NAMES, migrateDocumentToVersion, SCHEMA_VERSION } from './validate-schema.mjs';
+import { isValidProjectUuid, PROJECT_UUID_PATTERN } from './uuid.mjs';
+
+export { isValidProjectUuid, PROJECT_UUID_PATTERN };
 
 /**
  * @typedef {import('./schema-types.d.mts').DocumentName} DocumentName
@@ -65,12 +68,6 @@ import { DOCUMENT_NAMES, migrateDocumentToVersion, SCHEMA_VERSION } from './vali
 const staleAfterMs = 5_000;
 const lockTimeoutMs = 6_000;
 const tokenPattern = /^[0-9a-f-]{36}$/;
-export const PROJECT_UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/** @param {unknown} value @returns {value is string} */
-export function isValidProjectUuid(value) {
-  return typeof value === 'string' && PROJECT_UUID_PATTERN.test(value.trim());
-}
 
 export class StoreError extends Error {
   /**

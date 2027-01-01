@@ -58,6 +58,7 @@ async function tryServerFigmaImport(args, ctx) {
     body: { url },
     timeoutMs: 30_000,
     errorLabel: 'Figma 预检接口返回',
+    forbidOfflineWhenAlive: args.action !== 'inspect',
   });
   if (!inspectRes.hit) return { hit: false };
 
@@ -93,6 +94,7 @@ async function tryServerFigmaImport(args, ctx) {
     },
     timeoutMs: 30_000,
     errorLabel: 'Figma 导入启动接口返回',
+    forbidOfflineWhenAlive: true,
   });
   if (!startRes.hit) return { hit: false };
 

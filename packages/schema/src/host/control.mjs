@@ -22,7 +22,7 @@ import {
   statusMatchesTargetPort,
 } from './process.mjs';
 import { buildSanitizedOrcaEnv, redactHostText } from './redact.mjs';
-import { readRecentProjects, recordRecentProject, samePath } from './registry.mjs';
+import { recordRecentProject, resolveRelocatedRecentProject } from './registry.mjs';
 
 const CONTROL_STDERR_TAIL_LIMIT = 2000;
 export const LEGACY_CANVAS_HOSTNAME = 'canvas.localhost';
@@ -248,11 +248,11 @@ export async function stopRunningServer({ origin, lock, port: explicitPort, miyo
 
 /** @param {string} projectDir @param {string | undefined} miyooHomeDir @returns {Promise<string | undefined>} */
 async function findRecentSlugForProject(projectDir, miyooHomeDir) {
-  const existingRecent = await readRecentProjects({ miyooHomeDir }).catch(() => ({ projects: [] }));
-  for (const item of existingRecent.projects) {
-    if (await samePath(item.projectDir, projectDir)) return item.slug ?? undefined;
-  }
-  return undefined;
+  const matched = await resolveRelocatedRecentProject({ projectDir, miyooHomeDir }).catch((/** @type {unknown} */ err) => {
+    logUnexpected('查询项目登记表短名失败', err);
+    return null;
+  });
+  return matched?.slug ?? undefined;
 }
 
 /**
@@ -395,7 +395,7 @@ async function spawnAndAwaitServer({
         return { action: hadRunningServer ? 'repointed' : 'started', status: next, origin, ...(registryWarning && { registryWarning }) };
       }
       if (spawnFailure) continue;
-      await Promise.race([delay(50, undefined, { ref: false }), earlyExitSignal]);
+      await Promise.race([delay(50), earlyExitSignal]);
     }
     await terminateUnlockedBootChild({ child, port, miyooHomeDir, killGraceMs: bootKillGraceMs });
     const tail = readStderrTail();

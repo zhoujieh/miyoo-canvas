@@ -3,6 +3,8 @@ import path from 'node:path';
 import { isValidProjectUuid } from '@miyoo/schema';
 import { BATCH_STATUS } from './changes-sync.mjs';
 import { resolveHostAdapter } from '../agents-host/host-wakeup.mjs';
+import { syncRecentProjectUuid } from '../kernel/control.mjs';
+import { migrateLegacyReviewMedia } from '../kernel/review-media-migrate.mjs';
 import { acquireProjectDocsLock } from '../storage/mutation-coordinator.mjs';
 import { isPlainObject as isObject } from '../kernel/runtime-utils.mjs';
 import { patch } from '../storage/schema-backup.mjs';
@@ -28,15 +30,20 @@ export async function readCanvasProjectUuidFromFile(canvasFile, readOptionalDoc)
  * @param {{
  *   projectReal: string,
  *   canvasFile: string,
+ *   profileDir?: string | null,
+ *   miyooHomeDir?: string | null,
  *   readOptionalDoc: (file: string) => Promise<{ data?: Record<string, unknown>, etag?: string } | null>,
  *   withInternalWrite?: ((docs: string[], fn: () => Promise<unknown>) => Promise<unknown>) | null,
  * }} opts
  * @returns {Promise<string | null>}
  */
-export async function ensureCanvasProjectUuidOnDisk({ projectReal, canvasFile, readOptionalDoc, withInternalWrite = null }) {
+export async function ensureCanvasProjectUuidOnDisk({
+  projectReal, canvasFile, profileDir = null, miyooHomeDir = null, readOptionalDoc, withInternalWrite = null,
+}) {
   const existingUuid = await readCanvasProjectUuidFromFile(canvasFile, readOptionalDoc);
   if (existingUuid) return existingUuid;
-  return /** @type {Promise<string | null>} */ (acquireProjectDocsLock(projectReal, ['canvas'], async () => {
+  let newlyBackfilledUuid = null;
+  const resolvedUuid = await /** @type {Promise<string | null>} */ (acquireProjectDocsLock(projectReal, ['canvas'], async () => {
     const exec = async () => {
       for (let attempt = 0; attempt < 6; attempt += 1) {
         const current = await readOptionalDoc(canvasFile);
@@ -47,7 +54,11 @@ export async function ensureCanvasProjectUuidOnDisk({ projectReal, canvasFile, r
         try {
           const saved = await patch(canvasFile, () => {}, { expectedEtag: current.etag ?? null, ensureProjectUuid: true });
           const nextUuid = /** @type {Record<string, unknown>} */ (saved?.data)?.projectUuid;
-          return isValidProjectUuid(nextUuid) ? nextUuid.trim().toLowerCase() : null;
+          if (isValidProjectUuid(nextUuid)) {
+            newlyBackfilledUuid = nextUuid.trim().toLowerCase();
+            return newlyBackfilledUuid;
+          }
+          return null;
         } catch (error) {
           if (/** @type {NodeJS.ErrnoException} */ (error)?.code === 'ETAG_CONFLICT' && attempt < 5) continue;
           throw error;
@@ -57,6 +68,27 @@ export async function ensureCanvasProjectUuidOnDisk({ projectReal, canvasFile, r
     };
     return typeof withInternalWrite === 'function' ? withInternalWrite(['canvas'], exec) : exec();
   }));
+  if (newlyBackfilledUuid) {
+    try {
+      await migrateLegacyReviewMedia(path.dirname(canvasFile), {
+        projectUuid: newlyBackfilledUuid,
+        profileDir,
+        homeDir: miyooHomeDir,
+      });
+    } catch {
+      // 迁移失败不阻断补齐主流程，读取侧仍有回退作用域兜底
+    }
+    try {
+      await syncRecentProjectUuid({
+        projectDir: projectReal,
+        projectUuid: newlyBackfilledUuid,
+        miyooHomeDir: miyooHomeDir ?? undefined,
+      });
+    } catch {
+      // 登记表同步失败不阻断补齐主流程
+    }
+  }
+  return resolvedUuid;
 }
 
 /**
@@ -131,6 +163,8 @@ export function normalizeChangesDocOwnership(doc, { projectId, projectUuid = nul
  *   projectReal: string,
  *   projectId: string,
  *   projectUuid: string | null,
+ *   profileDir?: string | null,
+ *   miyooHomeDir?: string | null,
  *   readOptionalDoc: (file: string) => Promise<{ data?: Record<string, unknown>, etag?: string } | null>,
  *   retryAtomicChanges: (opts: { changesFile: string, projectId: string, projectUuid?: string | null, mutator: (doc: Record<string, unknown>) => unknown, withInternalWrite?: ((docs: string[], fn: () => Promise<unknown>) => Promise<unknown>) | null }) => Promise<{ data?: Record<string, unknown>, etag?: string | null }>,
  *   reject: (status: number, code: string, message: string) => never,
@@ -139,15 +173,17 @@ export function normalizeChangesDocOwnership(doc, { projectId, projectUuid = nul
  */
 export async function migrateChangesOwnershipOnLoad({
   changesRes, changesFile, canvasFile, projectReal, projectId, projectUuid,
+  profileDir = null, miyooHomeDir = null,
   readOptionalDoc, retryAtomicChanges, reject, withInternalWrite = null,
 }) {
   if (!changesRes?.data) return { changesRes, projectUuid };
   assertChangesDocOwnership(changesRes.data, { projectId, projectUuid, reject });
   const projectIdDrifted = changesRes.data.projectId !== projectId;
   const uuidNeedsSync = Boolean(projectUuid && changesRes.data.projectUuid !== projectUuid);
-  if (!projectIdDrifted && !uuidNeedsSync) return { changesRes, projectUuid };
+  const missingProjectUuid = !projectUuid;
+  if (!projectIdDrifted && !uuidNeedsSync && !missingProjectUuid) return { changesRes, projectUuid };
   const ensuredUuid = projectUuid ?? await ensureCanvasProjectUuidOnDisk({
-    projectReal, canvasFile, readOptionalDoc, withInternalWrite,
+    projectReal, canvasFile, profileDir, miyooHomeDir, readOptionalDoc, withInternalWrite,
   });
   assertChangesDocOwnership(changesRes.data, { projectId, projectUuid: ensuredUuid, reject });
   const preview = normalizeChangesDocOwnership(changesRes.data, { projectId, projectUuid: ensuredUuid });

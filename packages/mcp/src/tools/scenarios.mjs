@@ -13,7 +13,7 @@ import { isProxiedServiceSource } from '@miyoo/schema/surface-model';
 import { requestLoopbackEndpoint } from '@miyoo/server/loopback-http';
 import { ignoreExpectedError } from '@miyoo/schema/errors';
 import { projectIdFor, resolveProjectLocation, resolveSafeLocalProfileDir, within } from '@miyoo/server/project-location';
-import { callServerHttpFastpath } from '../fastpath-client.mjs';
+import { callMcpFastpath, callServerHttpFastpath } from '../fastpath-client.mjs';
 import { logMcpStderr } from '../stderr-log.mjs';
 import {
   deleteMockProfile,
@@ -152,10 +152,27 @@ async function resolveSafeLocalProfileTarget({ project, profile, miyooHomeDir })
 /** @param {string} canvasFile
  * @param {string} mockId
  * @param {string[]} boardIds
- * @param {{ unmount?: boolean }} [options] */
-async function mountMockToBoards(canvasFile, mockId, boardIds, { unmount = false } = {}) {
+ * @param {{ unmount?: boolean, ctx?: import('../mcp-types.mjs').McpToolContext | null }} [options] */
+async function mountMockToBoards(canvasFile, mockId, boardIds, { unmount = false, ctx = null } = {}) {
   const ids = [...new Set(boardIds ?? [])];
   if (!unmount && !ids.length) return [];
+  if (ctx?.origin) {
+    let targetIds = ids;
+    if (unmount) {
+      const stateFp = await callMcpFastpath({ action: 'get_state', scope: 'full' }, ctx);
+      const scenes = stateFp.hit ? (stateFp.data?.boards ?? stateFp.data?.scenes ?? []) : ((await read(canvasFile)).data.scenes ?? []);
+      targetIds = scenes.filter((/** @type {{ id?: string, data?: { mock?: string } }} */ s) => s?.data?.mock === mockId).map((/** @type {{ id?: string }} */ s) => String(s.id ?? '')).filter(Boolean);
+      if (!targetIds.length) return [];
+    }
+    const fp = await callMcpFastpath({
+      action: 'batch_mutate',
+      ops: targetIds.map(targetId => ({
+        tool: 'miyoo_upsert_board',
+        args: { boardId: targetId, mock: unmount ? null : mockId },
+      })),
+    }, ctx);
+    if (fp.hit) return targetIds;
+  }
   /** @type {string[]} */
   const mounted = [];
   await retryConflict(async () => {
@@ -370,7 +387,7 @@ async function handleUpsertMock(args, ctx) {
 
   if (args.delete === true) {
     const deleted = await deleteMockProfile(descDir, mockId);
-    const unmountedBoards = await mountMockToBoards(canvasFile, mockId, [], { unmount: true });
+    const unmountedBoards = await mountMockToBoards(canvasFile, mockId, [], { unmount: true, ctx });
     return { deleted, mockId, unmountedBoards };
   }
 
@@ -387,7 +404,7 @@ async function handleUpsertMock(args, ctx) {
     rules,
   });
   const mountedBoards = Array.isArray(boardIds) && boardIds.length
-    ? await mountMockToBoards(canvasFile, mockId, boardIds)
+    ? await mountMockToBoards(canvasFile, mockId, boardIds, { ctx })
     : [];
   return {
     mock: saved.profile,
@@ -430,6 +447,7 @@ async function handleRecordMock(args, ctx) {
     timeoutMs: 12_000,
     rethrowNotFound: args.fromRecent === true,
     errorLabel: '录制接口返回',
+    forbidOfflineWhenAlive: true,
   });
   if (remoteRecord.hit && remoteRecord.data?.ok) {
     result = remoteRecord.data;
@@ -502,7 +520,7 @@ async function handleRecordMock(args, ctx) {
   }
 
   const toMount = [...(boardIds ?? []), ...(mount && targetBoardId ? [targetBoardId] : [])];
-  const mountedBoards = toMount.length ? await mountMockToBoards(canvasFile, mockId, toMount) : [];
+  const mountedBoards = toMount.length ? await mountMockToBoards(canvasFile, mockId, toMount, { ctx }) : [];
   return {
     relativePath: result.relativePath,
     mock: result.mock,

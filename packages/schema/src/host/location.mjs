@@ -173,6 +173,20 @@ export function profileDirFor(projectId, overrideHome) {
   return path.join(miyooHome(overrideHome), 'projects', projectId);
 }
 
+/**
+ * 校验候选配置目录是否位于 `<miyooHome>/projects/` 子目录内（不含 projects 根目录本身）。
+ * @param {unknown} candidateDir
+ * @param {string | undefined} [overrideHome]
+ * @returns {boolean}
+ */
+export function isManagedProfileDir(candidateDir, overrideHome) {
+  if (typeof candidateDir !== 'string' || !candidateDir.trim() || !path.isAbsolute(candidateDir)) return false;
+  const projectsRoot = path.resolve(miyooHome(overrideHome), 'projects');
+  const resolved = path.resolve(candidateDir);
+  if (resolved === projectsRoot) return false;
+  return within(projectsRoot, resolved);
+}
+
 const BROAD_SYSTEM_DIRS = new Set([
   '/tmp', '/private/tmp', '/var', '/private/var', '/Users', '/home',
   '/Volumes', '/opt', '/etc', '/private/etc', '/usr',
