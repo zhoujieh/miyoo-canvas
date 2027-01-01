@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { apiPathBaseline } from '../../audit/layering-boundary.mjs';
+import { tokensMissingDesignTokensBaseline } from '../../audit/css-token-boundary.mjs';
 import {
   astryxSelectorBaseline,
   darkThemePatchBaseline,
@@ -434,17 +435,19 @@ test('L7 拦截 *-api.mjs / *-api-client.mjs 之外新增或超基线的 /api/ �
   ]);
 });
 
-test('L8 tokens.css 仅允许白名单画布领域前缀与待上游补齐棘轮使用裸色值，通用色必须引用 miyoo-design', async () => {
+test('L8 tokens.css 通用令牌裸色豁免已清零，仅允许白名单画布领域前缀使用裸色值', async () => {
+  assert.deepEqual(tokensMissingDesignTokensBaseline, {}, 'tokensMissingDesignTokensBaseline 应保持空对象（0 裸色豁免）');
+
   const okErrors = await withTempSrc({
     'tokens.css': [
       ':root {',
       '  --colors-canvas: var(--color-background-body);',
       '  --colors-text: var(--color-text-primary);',
+      '  --fill-thumb: var(--surface-thumb-bg);',
       '  --dialog-backdrop: color-mix(in srgb, var(--colors-black) 22%, transparent);',
       '  --canvas-bg: #FFFFFF;',
       '  --colors-device-dark: #1C2026;',
       '  --flow-link-color: #7C22CE;',
-      '  --fill-thumb: #FFFFFF;',
       '}',
     ].join('\n'),
   }, uiBoundaryViolations);
@@ -456,14 +459,12 @@ test('L8 tokens.css 仅允许白名单画布领域前缀与待上游补齐棘轮
       '  --colors-text: #18181B;',
       '  --fill-hover: rgb(120 120 128 / 7%);',
       '  --fill-thumb: #FFFFFF;',
-      '  --fill-thumb: #4A4A50;',
-      '  --fill-thumb: #000000;',
       '}',
     ].join('\n'),
   }, uiBoundaryViolations);
   assert.deepEqual(badErrors, [
     'tokens.css --colors-text 禁止使用裸色值（请引用 @zhoujieh/miyoo-design 语义令牌，仅白名单画布领域前缀允许裸色）',
     'tokens.css --fill-hover 禁止使用裸色值（请引用 @zhoujieh/miyoo-design 语义令牌，仅白名单画布领域前缀允许裸色）',
-    'tokens.css --fill-thumb 裸色值超出待上游补齐棘轮上限（当前 3 处，上限 2 处）',
+    'tokens.css --fill-thumb 禁止使用裸色值（请引用 @zhoujieh/miyoo-design 语义令牌，仅白名单画布领域前缀允许裸色）',
   ]);
 });

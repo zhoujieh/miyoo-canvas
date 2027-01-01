@@ -210,19 +210,25 @@ export function resolveSafeComponentPreviewUrl(
   return { status: 'embeddable', url: parsed.href, origin: normalizedTargetOrigin };
 }
 
+const STAGE_TONE_IDS = new Set(['default', 'pure', 'soft', 'warm', 'cool', 'sage']);
+
 /**
- * 安全向舞台预览 URL 写入 `theme=light|dark` 查询参数，完整保留既有 query 与 `#hash`；非法 URL 原样返回。
+ * 安全向舞台预览 URL 写入 `theme=light|dark` 与可选 `tone=<preset>` 查询参数，完整保留既有 query 与 `#hash`；非法 URL 原样返回。
  * @param {string} rawUrl
  * @param {string | null | undefined} theme
+ * @param {string | null | undefined} [tone]
  * @returns {string}
  */
-export function appendStageThemeParam(rawUrl, theme) {
+export function appendStageThemeParam(rawUrl, theme, tone = null) {
   if (typeof rawUrl !== 'string' || !rawUrl) return rawUrl;
-  if (theme !== 'light' && theme !== 'dark') return rawUrl;
+  const hasTheme = theme === 'light' || theme === 'dark';
+  const hasTone = typeof tone === 'string' && STAGE_TONE_IDS.has(tone);
+  if (!hasTheme && !hasTone) return rawUrl;
   try {
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return rawUrl;
-    parsed.searchParams.set('theme', theme);
+    if (hasTheme) parsed.searchParams.set('theme', theme);
+    if (hasTone) parsed.searchParams.set('tone', tone);
     return parsed.href;
   } catch {
     return rawUrl;

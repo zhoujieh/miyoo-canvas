@@ -13,23 +13,8 @@ export const TOKENS_DOMAIN_COLOR_PREFIXES = Object.freeze([
   '--colors-review-guide',
 ]);
 
-// tokens.css 暂待 @zhoujieh/miyoo-design 补齐的通用令牌裸色值只降不升棘轮（待上游补齐后逐项清零）。
-export const tokensMissingDesignTokensBaseline = Object.freeze({
-  '--fill-thumb': 2,
-  '--colors-black': 1,
-  '--colors-white': 1,
-  '--colors-on-accent': 1,
-  '--colors-mask-solid': 1,
-  '--colors-shade-dark': 1,
-  '--colors-shade-light': 1,
-  '--glass-card-border': 1,
-  '--liquid-glass-surface': 2,
-  '--liquid-glass-shadow': 2,
-  '--liquid-glass-bubble-bg': 2,
-  '--liquid-glass-bubble-shadow': 2,
-  '--edge-scroll': 1,
-  '--edge-shadow-soft': 1,
-});
+// tokens.css 通用令牌裸色值已全部收口至 @zhoujieh/miyoo-design 真源，0 裸色豁免。
+export const tokensMissingDesignTokensBaseline = Object.freeze({});
 
 // ui/primitives/*.css 选择器级外观白名单（替代整文件豁免：仅登记原语与组件命名空间允许声明 border-radius / box-shadow）。
 export const PRIMITIVE_APPEARANCE_SELECTOR_ALLOWLIST = /^(?:html\b|dialog\b|button\b|\[popover\]|\[role="tooltip"\]|\[data-(?:theme|font-size|control-density|input-modality|canvas-bg|motion-surface)\b|:(?:is|where)\(|\.(?:ui-|global-settings-|workspace|canvas-|agent-|bm-|companion-|csc-|miyoo-|service-login-|slash-command-|spotlight-|voice-|comp-lib-|comp-spec-|pane-dock-|req-board-|req-empty-|scene-|section-surface|scenario-board|side-pane-|board-|change-sheet-|review-|annotation-|desktop-panel|effort-elastic-|element-color-|empty-canvas-|empty-scene-|unified-avatar-|project-board-|runner-|figma-|inspector-|device-|flow-link))/;

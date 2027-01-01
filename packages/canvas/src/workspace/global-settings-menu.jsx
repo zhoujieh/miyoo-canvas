@@ -152,6 +152,28 @@ export function useGlobalSettingsSections({
         ),
       },
       {
+        id: 'canvas-bg', categoryId: 'appearance', groupId: 'appearance-display', groupLabel: '外观',
+        label: '界面配色', icon: <Glyph name="Palette" size={14} />,
+        content: (
+          <div className="global-settings-row">
+            <span id={canvasBgControlId} className="global-settings-field-label">界面配色</span>
+            <div role="radiogroup" aria-labelledby={canvasBgControlId} className="global-settings-bg-row" data-testid="global-settings-canvas-bg">
+              {canvasBgPresets.map(preset => {
+                const selected = activeCanvasBg === preset.id;
+                return (
+                  <button key={preset.id} type="button" role="radio" aria-checked={selected}
+                    aria-label={preset.label} title={preset.label}
+                    data-selected={selected ? 'true' : undefined} data-bg={preset.id}
+                    data-canvas-bg-swatch={preset.id}
+                    className="global-settings-graphic-option global-settings-bg-option"
+                    onClick={() => preferencesStore?.setCanvasBg(preset.id)} />
+                );
+              })}
+            </div>
+          </div>
+        ),
+      },
+      {
         id: 'font-size', categoryId: 'appearance', groupId: 'appearance-display', groupLabel: '外观',
         label: '字体大小', icon: <Glyph name="Type" size={14} />,
         content: (
@@ -168,28 +190,6 @@ export function useGlobalSettingsSections({
                     onClick={() => preferencesStore?.setFontSize(option.value)}>
                     <span className={`global-settings-font-sample global-settings-font-sample--${option.value}`} aria-hidden="true">Aa</span>
                   </button>
-                );
-              })}
-            </div>
-          </div>
-        ),
-      },
-      {
-        id: 'canvas-bg', categoryId: 'appearance', groupId: 'appearance-canvas', groupLabel: '画布',
-        label: '画布背景', icon: <Glyph name="Palette" size={14} />,
-        content: (
-          <div className="global-settings-row">
-            <span id={canvasBgControlId} className="global-settings-field-label">背景</span>
-            <div role="radiogroup" aria-labelledby={canvasBgControlId} className="global-settings-bg-row" data-testid="global-settings-canvas-bg">
-              {canvasBgPresets.map(preset => {
-                const selected = activeCanvasBg === preset.id;
-                return (
-                  <button key={preset.id} type="button" role="radio" aria-checked={selected}
-                    aria-label={preset.label} title={preset.label}
-                    data-selected={selected ? 'true' : undefined} data-bg={preset.id}
-                    data-canvas-bg-swatch={preset.id}
-                    className="global-settings-graphic-option global-settings-bg-option"
-                    onClick={() => preferencesStore?.setCanvasBg(preset.id)} />
                 );
               })}
             </div>

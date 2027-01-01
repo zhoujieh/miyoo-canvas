@@ -73,9 +73,11 @@ describe('全局设置单层面板、快捷键编排、渲染隔离与语音运�
       return null;
     }
     renderToStaticMarkup(React.createElement(Probe));
-    assert.ok(sections.some(s => s.id === 'theme' && s.categoryId === 'appearance'));
-    assert.ok(sections.some(s => s.id === 'font-size' && s.categoryId === 'appearance'));
-    assert.ok(sections.some(s => s.id === 'canvas-bg' && s.categoryId === 'appearance'));
+    assert.ok(sections.some(s => s.id === 'theme' && s.categoryId === 'appearance' && s.groupId === 'appearance-display'));
+    assert.ok(sections.some(s => s.id === 'canvas-bg' && s.categoryId === 'appearance' && s.groupId === 'appearance-display' && s.label === '界面配色'));
+    assert.ok(sections.some(s => s.id === 'font-size' && s.categoryId === 'appearance' && s.groupId === 'appearance-display'));
+    const appearanceIds = sections.filter(s => s.groupId === 'appearance-display').map(s => s.id);
+    assert.deepEqual(appearanceIds, ['theme', 'canvas-bg', 'font-size']);
     assert.ok(sections.some(s => s.id === 'hide-device-notch' && s.categoryId === 'appearance'));
     assert.ok(sections.some(s => s.id === 'board-glow' && s.categoryId === 'appearance' && s.groupId === 'appearance-canvas'));
     assert.ok(sections.some(s => s.id === 'companion-pill' && s.categoryId === 'appearance' && s.groupId === 'appearance-canvas'));
