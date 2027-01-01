@@ -18,9 +18,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { disposeQuietly, ignoreExpectedError, isExpectedErrorCode } from '@miyoo/schema/errors';
-import { pidAlive } from '@miyoo/server/control';
-import { runtimeDir } from '@miyoo/server/project-location';
-import { RUNTIME_VERSION } from '@miyoo/server/version';
+import { pidAlive, runtimeDir } from '@miyoo/schema/host';
+import { PLUGIN_VERSION as RUNTIME_VERSION } from './plugin-version.mjs';
 import { logPluginError } from './plugin-log.mjs';
 import { compareSemver } from './update-helper.mjs';
 

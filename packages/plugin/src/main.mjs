@@ -10,13 +10,13 @@ import {
   fetchServerStatus,
   findSystemNode,
   isBuiltinExampleProject,
+  miyooHome,
+  resolveProjectLocation,
+  resolveSafeCwd,
   samePath,
   stopRunningServer,
-} from '@miyoo/server/control';
-import { diagnoseSurfaceEnvironment } from '@miyoo/server/surface-doctor';
-import { miyooHome, resolveProjectLocation } from '@miyoo/server/project-location';
-import { resolveSafeCwd } from '@miyoo/server/runtime-utils';
-import { RUNTIME_VERSION } from '@miyoo/server/version';
+} from '@miyoo/schema/host';
+import { PLUGIN_VERSION as RUNTIME_VERSION } from './plugin-version.mjs';
 import {
   checkRemoteLatestVersion,
   DEFAULT_PLUGIN_KEY,
@@ -42,6 +42,7 @@ import {
 } from './panel-state-helper.mjs';
 import {
   createServerController,
+  fetchEnvironmentReport,
   readActiveWorkspace,
   resolveInitialTarget,
   SERVER_PORT,
@@ -515,7 +516,7 @@ export default async function activate(orca, activateOptions = {}) {
           return null;
         }),
       ]);
-      const candidates = [workspace?.path, status?.projectDir].filter((item) => typeof item === 'string' && item.length > 0);
+      const candidates = [workspace?.path, status?.projectDir].filter(/** @returns {item is string} */ (item) => typeof item === 'string' && item.length > 0);
       /** @type {string | null} */
       let projectDir = null;
       for (const candidate of candidates) {
@@ -536,17 +537,12 @@ export default async function activate(orca, activateOptions = {}) {
           break;
         }
       }
-      const report = await diagnoseSurfaceEnvironment({ projectDir: /** @type {any} */ (projectDir) });
-      return {
-        ok: true,
-        checkedAt: Date.now(),
-        projectName: projectDir ? path.basename(projectDir) : null,
-        surfaces: report.surfaces,
-        autoActions: report.autoActions,
-        consentActions: report.consentActions,
-        manualGuides: report.manualGuides,
-        redLines: report.redLines.rules,
-      };
+      return fetchEnvironmentReport({
+        origin: effectiveOrigin,
+        port: effectivePort,
+        online: Boolean(status?.ok),
+        projectDir,
+      });
     });
 
     orca.panels.handle('miyoo.runUpdate', async (/** @type {{ targetVersion?: unknown } | undefined} */ input) => {

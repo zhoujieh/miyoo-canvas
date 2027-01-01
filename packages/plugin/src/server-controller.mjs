@@ -5,14 +5,19 @@ import { formatErrorMessage, ignoreExpectedError, isExpectedErrorCode } from '@m
 import {
   canvasOriginFor,
   cleanRecentProjects,
+  DEFAULT_SERVER_PORT,
   ensureProjectServer,
   fetchServerStatus,
   isBuiltinExampleProject,
+  localRequest,
+  miyooHome,
+  profileDirFor,
+  projectIdFor,
   readRecentProjects,
   readServerLock,
-} from '@miyoo/server/control';
-import { DEFAULT_SERVER_PORT, miyooHome, profileDirFor, projectIdFor, resolveProjectLocation } from '@miyoo/server/project-location';
-import { RUNTIME_VERSION } from '@miyoo/server/version';
+  resolveProjectLocation,
+} from '@miyoo/schema/host';
+import { PLUGIN_VERSION as RUNTIME_VERSION } from './plugin-version.mjs';
 import { logPluginError } from './plugin-log.mjs';
 import { PLUGIN_ROOT } from './runtime-dropper.mjs';
 import { formatStatusBarState } from './update-helper.mjs';
@@ -234,6 +239,13 @@ export async function resolveInitialTarget(orca, pluginRoot, port = SERVER_PORT,
  *   extraEnv?: Record<string, string>,
  *   getUpdateState?: (() => { latestVersion?: string | null, hasUpdate?: boolean }) | null,
  * }} [options]
+ * @returns {{
+ *   port: number,
+ *   origin: string,
+ *   ensureServerRunning: () => Promise<Record<string, unknown>>,
+ *   checkAndRestartIfNeeded: () => Promise<Record<string, unknown>>,
+ *   refreshStatusBar: () => Promise<Record<string, unknown> | null>,
+ * }}
  */
 export function createServerController({
   orca = null,
@@ -306,5 +318,45 @@ export function createServerController({
     ensureServerRunning,
     checkAndRestartIfNeeded,
     refreshStatusBar,
+  };
+}
+
+/**
+ * 在线通过本地画布服务获取完整多端体检，服务离线时返回轻量离线提示结构。
+ * @param {{ origin: string, port: number, online: boolean, projectDir: string | null }} params
+ * @returns {Promise<Record<string, unknown>>}
+ */
+export async function fetchEnvironmentReport({ origin, port, online, projectDir }) {
+  if (online) {
+    const lock = await readServerLock(port);
+    const query = projectDir ? `?projectDir=${encodeURIComponent(projectDir)}` : '';
+    const res = await localRequest(origin, `/api/environment${query}`, {
+      headers: lock?.token ? { 'X-Miyoo-Control-Token': String(lock.token) } : {},
+      timeoutMs: 8000,
+    });
+    if (res?.status === 200 && res.json?.surfaces) return res.json;
+  }
+  return {
+    ok: true,
+    offline: true,
+    checkedAt: Date.now(),
+    projectName: projectDir ? path.basename(projectDir) : null,
+    surfaces: {
+      web: { status: 'missing', summary: '本地画布服务未启动，请先启动画布服务后重新体检' },
+      miniapp: { status: 'missing', summary: '等待本地画布服务启动后在线体检' },
+      ios: { status: 'missing', summary: '等待本地画布服务启动后在线体检' },
+      android: { status: 'missing', summary: '等待本地画布服务启动后在线体检' },
+      harmony: { status: 'missing', summary: '等待本地画布服务启动后在线体检' },
+    },
+    autoActions: [],
+    consentActions: [],
+    manualGuides: [
+      {
+        title: '启动本地画布服务以执行完整多端体检',
+        why: '插件侧已剥离离线子进程探测，完整环境体检由本机画布服务统一执行',
+        steps: ['在插件面板点击「打开画布」或「重启服务」启动本地画布服务', '服务就绪后再点击「重新体检」'],
+      },
+    ],
+    redLines: [],
   };
 }

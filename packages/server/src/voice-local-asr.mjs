@@ -228,7 +228,7 @@ function createVoiceAsrHttpHandler(svc, logger) {
 
 /** 创建带 PID 追踪的流式 ASR 空闲回收器。 @param {Record<string, any>} opts */
 function createAsrWorkerReaper({
-  runtime, idleTimeoutMs, startWorker, stopWorker, onWorkerStateChange, now, setTimeoutImpl, clearTimeoutImpl, logger,
+  runtime, idleTimeoutMs, startWorker, stopWorker, onWorkerStateChange, now, setTimeoutImpl, clearTimeoutImpl, logger, subprocessSupervisor,
 }) {
   /** @type {number | null} */
   let workerPid = null;
@@ -237,7 +237,7 @@ function createAsrWorkerReaper({
     startProcess: async (/** @type {any} */ ctx) => {
       const worker = typeof startWorker === 'function'
         ? await startWorker({ versionDir: runtime.versionDir(), runtime, isDisposed: ctx?.isDisposed })
-        : await defaultStartSherpaWorker(runtime.versionDir(), { logger, isDisposed: ctx?.isDisposed });
+        : await defaultStartSherpaWorker(runtime.versionDir(), { logger, isDisposed: ctx?.isDisposed, subprocessSupervisor });
       workerPid = worker?.pid ?? worker?.child?.pid ?? null;
       return worker;
     },
@@ -283,7 +283,7 @@ export function createVoiceLocalAsrService({
   now = () => Date.now(),
   setTimeoutImpl = setTimeout,
   clearTimeoutImpl = clearTimeout,
-  logger = console,
+  logger = console, subprocessSupervisor = null,
 } = {}) {
   const runtime = createVoiceRuntimeManager({
     miyooHomeDir,
@@ -302,7 +302,7 @@ export function createVoiceLocalAsrService({
   });
 
   const { reaper, getWorkerPid } = createAsrWorkerReaper({
-    runtime, idleTimeoutMs, startWorker, stopWorker, onWorkerStateChange, now, setTimeoutImpl, clearTimeoutImpl, logger,
+    runtime, idleTimeoutMs, startWorker, stopWorker, onWorkerStateChange, now, setTimeoutImpl, clearTimeoutImpl, logger, subprocessSupervisor,
   });
 
   const pass2 = pass2Service || createVoicePass2Service({

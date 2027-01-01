@@ -21,6 +21,7 @@
     "./element-anchor": "./src/element-anchor.mjs",
     "./errors": "./src/errors.mjs",
     "./feedback-report": "./src/feedback-report.mjs",
+    "./host": "./src/host.mjs",
     "./identity-credentials": "./src/identity-credentials.mjs",
     "./layout": "./src/layout/index.mjs",
     "./layout/spatial-index": "./src/layout/spatial-index.mjs",

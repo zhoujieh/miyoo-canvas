@@ -378,7 +378,7 @@ export function createMiniappRuntimeManager(options = {}) {
     installTimeoutMs = DEFAULT_INSTALL_TIMEOUT_MS, stopGraceMs = DEFAULT_STOP_GRACE_MS,
     healthTimeoutMs = DEFAULT_HEALTH_TIMEOUT_MS, idleTimeoutMs = DEFAULT_MINIAPP_IDLE_MS,
     now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout,
-    spawnImpl = nodeSpawn, installImpl = null, createSessionImpl = null,
+    spawnImpl = nodeSpawn, installImpl = null, createSessionImpl = null, subprocessSupervisor = null,
     fetchImpl = (/** @type {Parameters<typeof fetch>} */ ...args) => globalThis.fetch(...args),
   } = options;
   const effectiveIdleMs = Number.isFinite(idleTimeoutMs) && idleTimeoutMs >= 0 ? Number(idleTimeoutMs) : DEFAULT_MINIAPP_IDLE_MS;
@@ -439,7 +439,7 @@ export function createMiniappRuntimeManager(options = {}) {
     const child = spawnImpl(process.execPath, ['--input-type=module', '-e', WORKER_SCRIPT, JSON.stringify(cfg)], {
       cwd: paths.versionDir, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32', windowsHide: true,
     });
-    const untrack = trackMiniappChild(child);
+    const untrack = (() => { const u = trackMiniappChild(child), s = subprocessSupervisor?.trackProcess?.(child, { label: `miniapp-runtime:${path.basename(ownerProjectDir || projectDir || 'app')}`, kind: 'miniapp-runtime', scope: ownerProjectDir ? { projectDir: ownerProjectDir } : 'server', detached: process.platform !== 'win32', killGraceMs: stopGraceMs }); return () => { u(); s?.untrack?.(); }; })();
     /** @type {string[]} */
     const stderrLines = [];
     let stdoutBuf = '';

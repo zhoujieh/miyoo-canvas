@@ -95,7 +95,7 @@ export function createCanvasShellRenderer({ dist, isPublicReview, send = sendHtt
 async function handleRootStatusRequest(ctx) {
   const {
     request, response, boundNetwork, primaryMeta, getOrLoadRuntime,
-    resolveEffectiveProfileDir, listProjectsPayload, getBoundPort, send, json,
+    resolveEffectiveProfileDir, listProjectsPayload, getBoundPort, subprocessSupervisor, send, json,
   } = ctx;
   if (request.method !== 'GET') return send(response, 405, '请求方法不受支持', { Allow: 'GET' });
   const originErr = verifySameOriginAndPageToken(request, boundNetwork.origin, {
@@ -113,6 +113,9 @@ async function handleRootStatusRequest(ctx) {
       }))
     : { diagnostics: [] };
   const projects = await listProjectsPayload();
+  const subprocesses = typeof subprocessSupervisor?.getSnapshot === 'function'
+    ? subprocessSupervisor.getSnapshot()
+    : { activeCount: 0, active: [], recentFailures: [] };
   return json(response, 200, {
     ok: true,
     version: RUNTIME_VERSION,
@@ -127,15 +130,54 @@ async function handleRootStatusRequest(ctx) {
     services: (data.routing?.summary?.services ?? []).filter(isUserRunnableService),
     diagnostics: redactOutboundPayload(data.diagnostics ?? []),
     projects,
+    subprocesses,
+  });
+}
+
+/** @param {Record<string, any>} ctx */
+async function handleEnvironmentDoctorRequest(ctx) {
+  const {
+    request, response, rawSearch, boundNetwork, network, controlToken, validControlToken,
+    primaryMeta, send, json,
+  } = ctx;
+  if (network.isPublicReview) {
+    return json(response, 403, { ok: false, code: 'PUBLIC_ROUTE_FORBIDDEN', message: '公网评审模式禁止访问该接口' });
+  }
+  if (request.method !== 'GET') return send(response, 405, '请求方法不受支持', { Allow: 'GET' });
+  const hasControlToken = request.headers.origin === undefined
+    && request.headers['sec-fetch-site'] === undefined
+    && validControlToken(request.headers['x-miyoo-control-token'], controlToken);
+  if (!hasControlToken) {
+    const originErr = verifySameOriginAndPageToken(request, boundNetwork.origin, {
+      allowFetchSiteNone: true,
+      crossSiteMessage: '禁止跨站访问环境体检接口',
+    });
+    if (originErr) return json(response, originErr.status, originErr.body);
+  }
+  const queryProjectDir = rawSearch ? new URLSearchParams(rawSearch).get('projectDir') : null;
+  const projectDir = (typeof queryProjectDir === 'string' && queryProjectDir.trim())
+    ? queryProjectDir.trim()
+    : (primaryMeta?.projectDir ?? null);
+  const { diagnoseSurfaceEnvironment } = await import('../../surface-doctor.mjs');
+  const report = await diagnoseSurfaceEnvironment({ projectDir: projectDir ?? undefined });
+  return json(response, 200, {
+    ok: true,
+    checkedAt: Date.now(),
+    projectName: projectDir ? path.basename(projectDir) : null,
+    surfaces: report.surfaces,
+    autoActions: report.autoActions,
+    consentActions: report.consentActions,
+    manualGuides: report.manualGuides,
+    redLines: report.redLines.rules,
   });
 }
 
 /** @param {string} normalizedControlPath @param {Record<string, any>} ctx */
 async function tryHandleControlApiRoute(normalizedControlPath, ctx) {
   const {
-    request, response, boundNetwork, network, lock, controlToken, validControlToken,
+    request, response, rawSearch, boundNetwork, network, lock, controlToken, validControlToken,
     capturedMiyooHome, primaryMeta, registry, listProjectsPayload, getBoundPort,
-    requestClose, send, json,
+    subprocessSupervisor, requestClose, send, json,
   } = ctx;
   const {
     projectsBySlug, resolveEffectiveProfileDir, reconcileProject,
@@ -145,7 +187,14 @@ async function tryHandleControlApiRoute(normalizedControlPath, ctx) {
   if (normalizedControlPath === '/api/status') {
     await handleRootStatusRequest({
       request, response, boundNetwork, primaryMeta, getOrLoadRuntime,
-      resolveEffectiveProfileDir, listProjectsPayload, getBoundPort, send, json,
+      resolveEffectiveProfileDir, listProjectsPayload, getBoundPort, subprocessSupervisor, send, json,
+    });
+    return true;
+  }
+  if (normalizedControlPath === '/api/environment') {
+    await handleEnvironmentDoctorRequest({
+      request, response, rawSearch, boundNetwork, network, controlToken, validControlToken,
+      primaryMeta, send, json,
     });
     return true;
   }
@@ -210,7 +259,7 @@ async function dispatchMainHostRoute(ctx) {
     request, response, pathname, rawSearch, boundNetwork, network, dist, lock,
     controlToken, validControlToken, capturedMiyooHome, primaryMeta, registry,
     publicAdminHandler, handleProjectRequest, serveHtml, listProjectsPayload,
-    getBoundPort, touchActivity, requestClose, uiStaticCache, send, json,
+    getBoundPort, subprocessSupervisor, touchActivity, requestClose, uiStaticCache, send, json,
   } = ctx;
   const { projectsBySlug, syncRegistry, getVisibleMetas } = registry;
 
@@ -224,9 +273,9 @@ async function dispatchMainHostRoute(ctx) {
     : pathname;
 
   if (await tryHandleControlApiRoute(normalizedControlPath, {
-    request, response, boundNetwork, network, lock, controlToken, validControlToken,
+    request, response, rawSearch, boundNetwork, network, lock, controlToken, validControlToken,
     capturedMiyooHome, primaryMeta, registry, listProjectsPayload, getBoundPort,
-    requestClose, send, json,
+    subprocessSupervisor, requestClose, send, json,
   })) {
     return;
   }
@@ -296,7 +345,7 @@ async function dispatchMainHostRoute(ctx) {
 export function createServerControlRouteHandler(deps) {
   const {
     network, dist, lock, controlToken, validControlToken, capturedMiyooHome,
-    primaryMeta, registry, frames, boardCountCache, publicAdminHandler,
+    primaryMeta, registry, frames, boardCountCache, subprocessSupervisor, publicAdminHandler,
     handleProjectRequest, proxyDispatcher, serveHtml,
     getBoundNetwork, getHost, getBoundPort, getRelease, touchActivity, requestClose,
     send = sendHttpResponse, json = sendJsonResponse,
@@ -354,7 +403,7 @@ export function createServerControlRouteHandler(deps) {
         request, response, pathname, rawSearch, boundNetwork, network, dist, lock,
         controlToken, validControlToken, capturedMiyooHome, primaryMeta, registry,
         publicAdminHandler, handleProjectRequest, serveHtml, listProjectsPayload,
-        getBoundPort, touchActivity, requestClose, uiStaticCache, send, json,
+        getBoundPort, subprocessSupervisor, touchActivity, requestClose, uiStaticCache, send, json,
       });
     } catch (error) {
       const err = /** @type {any} */ (error);

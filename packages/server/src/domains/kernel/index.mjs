@@ -15,12 +15,18 @@ import {
   STATIC_MIME_TYPES,
 } from './server-control-routes.mjs';
 import { createServerProxyDispatcher } from './server-proxy-dispatch.mjs';
+import { createSubprocessSupervisor } from './subprocess-supervisor.mjs';
 
 export const kernelDomain = defineDomain({
   id: 'kernel',
   serverServices: {
     projectIconResolver: {
       create: ctx => ctx.options?.projectIconResolver ?? createProjectIconResolver(ctx.options?.projectIconOptions),
+    },
+    subprocessSupervisor: {
+      create: ctx => ctx.options?.subprocessSupervisor ?? createSubprocessSupervisor(),
+      onProjectUnload: (sup, meta) => sup?.unloadProject?.(meta),
+      dispose: sup => sup?.dispose?.(),
     },
   },
 });
@@ -33,6 +39,7 @@ export {
   createProjectRequestHandler,
   createServerControlRouteHandler,
   createServerProxyDispatcher,
+  createSubprocessSupervisor,
   DEFAULT_SERVER_PORT,
   ensureSafeProcessCwd,
   isBuiltinExampleProject,

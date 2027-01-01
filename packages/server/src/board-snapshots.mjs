@@ -102,8 +102,8 @@ export function mountAppEntry({ origin, slug, id, url, bridgeOrigin, width, heig
   return true;
 }
 
-/** @param {{ spawnImpl?: typeof spawn, executablePath?: string, killGraceMs?: number, logger?: any }} [opts] */
-export async function launchRenderer({ spawnImpl = spawn, executablePath = undefined, killGraceMs = BROWSER_CLOSE_KILL_MS, logger = console } = {}) {
+/** @param {{ spawnImpl?: typeof spawn, executablePath?: string, killGraceMs?: number, logger?: any, subprocessSupervisor?: { trackProcess?: (...args: unknown[]) => { untrack?: () => void } } | null }} [opts] */
+export async function launchRenderer({ spawnImpl = spawn, executablePath = undefined, killGraceMs = BROWSER_CLOSE_KILL_MS, logger = console, subprocessSupervisor = null } = {}) {
   let executable = executablePath;
   if (!executable) {
     const candidates = [process.env.MIYOO_CHROME, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
@@ -118,6 +118,7 @@ export async function launchRenderer({ spawnImpl = spawn, executablePath = undef
     '--disable-background-networking', '--remote-debugging-pipe',
     ...(process.platform === 'linux' ? ['--disable-dev-shm-usage'] : []), '--user-data-dir=' + profile, 'about:blank'];
   const chrome = /** @type {any} */ (spawnImpl(executable, chromeArgs, { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] }));
+  const supervised = subprocessSupervisor?.trackProcess?.(chrome, { label: 'board-snapshot-chrome', kind: 'snapshot-browser', scope: 'server', killGraceMs });
   let stderrTail = '';
   if (chrome.stderr) {
     chrome.stderr.setEncoding?.('utf8');
@@ -135,6 +136,7 @@ export async function launchRenderer({ spawnImpl = spawn, executablePath = undef
   const [input, output] = chrome.stdio.slice(3);
   const stopped = new Promise(resolve => chrome.once('close', resolve)).then(async () => {
     closed = true;
+    supervised?.untrack?.();
     const tail = stderrTail.trim();
     rejectAllPending(tail ? `快照浏览器已关闭: ${tail}` : '快照浏览器已关闭');
     await rm(profile, { recursive: true, force: true });
@@ -271,14 +273,16 @@ export async function launchRenderer({ spawnImpl = spawn, executablePath = undef
 
 /**
  * 创建服务级共享单 BrowserRenderer（多项目共用同一无头 Chrome，空闲 3 分钟自动关闭，下次按需重拉）
- * @param {{ launch?: () => Promise<any>, idleMs?: number, setTimer?: typeof setTimeout, clearTimer?: typeof clearTimeout }} [options]
+ * @param {{ launch?: () => Promise<any>, subprocessSupervisor?: { trackProcess?: (...args: unknown[]) => { untrack?: () => void } } | null, idleMs?: number, setTimer?: typeof setTimeout, clearTimer?: typeof clearTimeout }} [options]
  */
 export function createSharedBrowserRenderer({
-  launch = launchRenderer,
+  launch,
+  subprocessSupervisor = null,
   idleMs = SHARED_BROWSER_IDLE_MS,
   setTimer = setTimeout,
   clearTimer = clearTimeout,
 } = {}) {
+  const effectiveLaunch = launch ?? (() => launchRenderer({ subprocessSupervisor }));
   /** @type {Promise<any> | undefined} */ let renderer;
   /** @type {any} */ let idleTimer;
   let activeCount = 0, closed = false;
@@ -304,11 +308,11 @@ export function createSharedBrowserRenderer({
       activeCount += 1;
       clearIdle();
       try {
-        const current = (renderer ??= launch());
+        const current = (renderer ??= effectiveLaunch());
         let browser = await current.catch(err => { if (renderer === current) renderer = undefined; throw err; });
         if (closed) throw new Error('快照服务已关闭');
         if (browser.closed) {
-          const relaunch = launch();
+          const relaunch = effectiveLaunch();
           renderer = relaunch;
           browser = await relaunch.catch(err => { if (renderer === relaunch) renderer = undefined; throw err; });
           if (closed) throw new Error('快照服务已关闭');

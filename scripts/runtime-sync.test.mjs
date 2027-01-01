@@ -7,8 +7,8 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_SERVER_PORT } from '@miyoo/server/project-location';
 import { RUNTIME_VERSION } from '@miyoo/server/version';
-import { ensureRuntimeDropped } from '../packages/plugin/src/runtime-dropper.mjs';
-import { compareSemver } from '../packages/plugin/src/update-helper.mjs';
+import { ensureRuntimeDropped } from '@miyoo/plugin/runtime-dropper';
+import { compareSemver } from '@miyoo/plugin/update-helper';
 import {
   collectRunningProjects,
   defaultVerifyGitSource,

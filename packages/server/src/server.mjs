@@ -334,6 +334,7 @@ export async function start(options = {}) {
   server = http.createServer(createServerControlRouteHandler({
     network, dist, lock, controlToken, validControlToken: safeEqualText, capturedMiyooHome,
     primaryMeta, registry, frames, boardCountCache: domainContainer.get('boardCountCache'),
+    subprocessSupervisor: domainContainer.get('subprocessSupervisor'),
     publicAdminHandler, handleProjectRequest, proxyDispatcher, serveHtml,
     getBoundNetwork: () => state.boundNetwork, getHost: () => state.host,
     getBoundPort: () => {
