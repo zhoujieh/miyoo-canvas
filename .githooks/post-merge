@@ -1,0 +1,6 @@
+#!/bin/sh
+# 合并回 main 后自动回收无活跃 worktree 挂载的已合并本地分支（兜底 Orca 后台自动回收子工作区留下的空分支）
+if [ -f "$HOME/.orca/shared/scripts/prune-merged-branches.mjs" ]; then
+  node "$HOME/.orca/shared/scripts/prune-merged-branches.mjs" || true
+fi
+exit 0
