@@ -1,1 +1,0 @@
-function t(r,e){return`${r}: ${e}`}function c(r,e,...n){}function a(){let r=new Set;return(e,n,o=n)=>{}}function i(r,e,...n){console.error(t(r,e),...n)}var s=new Set;function u(r,e,n,...o){}export{c as a,a as b,i as c,u as d};

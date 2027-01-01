@@ -1,5 +1,5 @@
 // src/update-runner.mjs
-import { execFile } from "node:child_process";
+import { execFile as execFile3 } from "node:child_process";
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -71,37 +71,6 @@ function formatErrorMessage(error, fallback = "\u672A\u77E5\u9519\u8BEF") {
   return text && text !== "[object Object]" ? text : fallback;
 }
 
-// ../server/src/runtime-utils.mjs
-import { homedir } from "node:os";
-
-// ../server/src/node-runtime.mjs
-import { accessSync, constants, readdirSync, realpathSync, statSync } from "node:fs";
-
-// ../server/src/version.mjs
-var MIN_NODE_VERSION = "22.13.0";
-var MIN_NODE_ENGINE = `>=${MIN_NODE_VERSION}`;
-
-// ../server/src/node-runtime.mjs
-function isReadableDir(dirPath) {
-  if (typeof dirPath !== "string" || !dirPath.trim()) return false;
-  try {
-    if (!statSync(dirPath).isDirectory()) return false;
-    accessSync(dirPath, constants.R_OK | constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-// ../server/src/runtime-utils.mjs
-function resolveSafeCwd(preferredDir, fallbackDir = homedir()) {
-  if (typeof preferredDir === "string" && isReadableDir(preferredDir)) return preferredDir;
-  if (isReadableDir(fallbackDir)) return fallbackDir;
-  const home = homedir();
-  if (isReadableDir(home)) return home;
-  return void 0;
-}
-
 // ../schema/src/redaction.mjs
 var CORE_CREDENTIAL_KEY_TOKENS = Object.freeze([
   "password",
@@ -166,6 +135,67 @@ var CORE_SENSITIVE_KEY_EXACT = Object.freeze([
 var CORE_JWT_RE = /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/;
 var CORE_KNOWN_TOKEN_RE = /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b|\bsk-[A-Za-z0-9_-]{20,}\b|\bAKIA[0-9A-Z]{16}\b/;
 var CORE_URL_USERINFO_RE = /https?:\/\/[^/\s@]+:[^/\s@]+@/i;
+
+// ../schema/src/host/redact.mjs
+var KNOWN_TOKEN_RE = new RegExp(CORE_KNOWN_TOKEN_RE.source, "g");
+var URL_USERINFO_RE = new RegExp(CORE_URL_USERINFO_RE.source.replace("https?:\\/\\/", "(https?:\\/\\/)"), "gi");
+var STRIPPED_ORCA_PARENT_ENV_KEYS = Object.freeze([
+  "ORCA_AGENT_SESSION_ID",
+  "ORCA_SESSION_ID",
+  "ORCA_TERMINAL_HANDLE",
+  "ORCA_DISPATCH_ID",
+  "ORCA_RUN_ID",
+  "ORCA_BOT_ID",
+  "ORCA_BOT_TOOLS_TOKEN",
+  "ORCA_AGENT_SESSION_SPAWN_TOKEN",
+  "ORCA_STRUCTURED_SESSION",
+  "ORCA_CHAT_SCRATCH_DIR"
+]);
+
+// ../schema/src/host/location.mjs
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+
+// ../schema/src/board-subdomain.mjs
+var BUILTIN_FRAMES_SERVICE_ID = "miyoo-frames";
+var RESERVED_SERVICE_IDS = Object.freeze(/* @__PURE__ */ new Set(["canvas", "www", "api", "miyoo"]));
+var SYSTEM_RESERVED_SERVICE_IDS = Object.freeze(/* @__PURE__ */ new Set([BUILTIN_FRAMES_SERVICE_ID]));
+
+// ../schema/src/host/location.mjs
+var execFileAsync = promisify(execFile);
+
+// ../schema/src/host/node-runtime.mjs
+import { accessSync, constants, readdirSync, realpathSync, statSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+function isReadableDir(dirPath) {
+  if (typeof dirPath !== "string" || !dirPath.trim()) return false;
+  try {
+    if (!statSync(dirPath).isDirectory()) return false;
+    accessSync(dirPath, constants.R_OK | constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function resolveSafeCwd(preferredDir, fallbackDir = homedir()) {
+  if (typeof preferredDir === "string" && isReadableDir(preferredDir)) return preferredDir;
+  if (isReadableDir(fallbackDir)) return fallbackDir;
+  const home = homedir();
+  if (isReadableDir(home)) return home;
+  return void 0;
+}
+
+// ../schema/src/host/process.mjs
+import { execFile as execFile2 } from "node:child_process";
+import { promisify as promisify2 } from "node:util";
+var execFileAsync2 = promisify2(execFile2);
+
+// ../schema/src/host/project-stage.mjs
+var PROJECT_STAGES = Object.freeze(["todo", "in-progress", "in-review", "done"]);
+var PROJECT_STAGE_SET = new Set(PROJECT_STAGES);
+
+// ../schema/src/host/registry.mjs
+var recentWriteQueue = Promise.resolve();
 
 // src/plugin-log.mjs
 var GLOBAL_URL_USERINFO_RE = new RegExp(CORE_URL_USERINFO_RE.source, "gi");
@@ -274,7 +304,7 @@ function parseArgs(argv) {
   }
   return out;
 }
-function execOrcaUpdate(cmd, pluginKey, { cwd, execFileImpl = execFile } = {}) {
+function execOrcaUpdate(cmd, pluginKey, { cwd, execFileImpl = execFile3 } = {}) {
   const safeCwd = resolveSafeCwd(cwd);
   const execOpts = {
     timeout: 12e4,
@@ -304,7 +334,7 @@ async function writeReceiptAtomic(receiptPath, payload) {
   await writeFile(tmpPath, JSON.stringify(payload, null, 2) + "\n", "utf8");
   await rename(tmpPath, receiptPath);
 }
-async function runDetachedUpdate({ pluginKey, receiptPath, fromVersion = null, targetVersion = null, cwd, execFileImpl = execFile }) {
+async function runDetachedUpdate({ pluginKey, receiptPath, fromVersion = null, targetVersion = null, cwd, execFileImpl = execFile3 }) {
   let execResult = await execOrcaUpdate("orca", pluginKey, { cwd, execFileImpl });
   if (execResult.enoent) {
     execResult = await execOrcaUpdate(ORCA_FALLBACK, pluginKey, { cwd, execFileImpl });

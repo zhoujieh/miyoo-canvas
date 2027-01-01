@@ -12,6 +12,11 @@
     "$schema": {
       "type": "string"
     },
+    "projectUuid": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+      "description": "与本机绝对路径无关的稳定项目标识（UUID），跨电脑或目录改名后保持修改单与媒体附件作用域不漂移。"
+    },
     "title": {
       "type": "string"
     },
@@ -141,6 +146,18 @@
             "type": "number",
             "minimum": 0,
             "maximum": 64
+          },
+          "fill": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^(?:#[0-9a-fA-F]{3,8}|rgba?\\([0-9.,\\s%]+\\)|transparent)$"
+          },
+          "stroke": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^(?:#[0-9a-fA-F]{3,8}|rgba?\\([0-9.,\\s%]+\\)|transparent)$"
           },
           "defaults": {
             "$ref": "#/$defs/defaults"
@@ -716,12 +733,66 @@
         },
         {
           "type": "object",
+          "required": [
+            "frameId",
+            "path"
+          ],
+          "properties": {
+            "kind": {
+              "const": "frame"
+            },
+            "frameId": {
+              "type": "string",
+              "pattern": "^frame-[a-z0-9][a-z0-9_-]{1,56}$"
+            },
+            "path": {
+              "type": "string",
+              "pattern": "^frames/frame-[a-z0-9][a-z0-9_-]{1,56}\\.html$"
+            },
+            "origin": {
+              "type": "string",
+              "enum": [
+                "manual",
+                "figma"
+              ]
+            },
+            "figma": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "fileKey": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "nodeId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "fileName": {
+                  "type": "string",
+                  "maxLength": 256
+                },
+                "importedAt": {
+                  "type": "string",
+                  "format": "miyoo-date-time"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
           "properties": {
             "kind": {
               "not": {
                 "anyOf": [
                   {
                     "const": "url"
+                  },
+                  {
+                    "const": "frame"
                   },
                   {
                     "const": "miniapp"

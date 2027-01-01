@@ -1,1 +1,0 @@
-import{a as t}from"/ui/chunk-ILUCQWQT.js";import{a as p}from"/ui/chunk-R3FNAQHC.js";import{b as c}from"/ui/chunk-ZDI7JC25.js";var o=c(p(),1);var e=t("SizeContext",1,null);e.displayName="SizeContext";function x(r,i="md"){let n=(0,o.use)(e);return r??n??i}var d=e.Provider;export{x as a,d as b};
