@@ -2,6 +2,8 @@
 import { ensureProjectServer as ensureHostProjectServer } from '@miyoo/schema/host';
 import { RUNTIME_VERSION } from './version.mjs';
 
+export { migrateLegacyReviewMedia } from './review-media-migrate.mjs';
+
 export {
   allocateSlugInList,
   CANVAS_HOSTNAME,

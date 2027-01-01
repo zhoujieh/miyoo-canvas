@@ -1,5 +1,4 @@
 // @ts-check
-import { accessSync, constants } from 'node:fs';
 import { lstat, mkdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -16,13 +15,18 @@ import {
   isBuiltinExampleProject,
   normalizeProjectStage,
   readRecentProjects,
-  resolveRelocatedRecentProject,
   samePath,
   verifyLockHolder,
 } from './control.mjs';
 import { createIdentityStore } from '../security-public/identities.mjs';
 import { createMockHitTracker, createTrafficRecorder } from '../surfaces/mock-engine.mjs';
 import { loadProject } from './project.mjs';
+import {
+  ensureProjectUuidOnLoad,
+  readOptionalJson,
+  resolveEffectiveProfileDirForMeta,
+  resolveRegisterProfileAndRelocation,
+} from './project-relocation-reconcile.mjs';
 import {
   isValidSlug,
   lockFilePath,
@@ -38,7 +42,6 @@ import { createProjectEvents } from './server-events.mjs';
 import { createSnapshotExternalProxies } from '../proxy-snapshot/snapshot-asset.mjs';
 import { createPageTokenStore } from '../proxy-snapshot/snapshot-image.mjs';
 import { closeLedger } from '../storage/sqlite-ledger.mjs';
-import { readOptionalJsonFile as readOptionalJson } from './v14-routes.mjs';
 
 /** @param {string} label */
 const logServerCleanupError = label => /** @param {unknown} error */ error => {
@@ -115,31 +118,6 @@ function resolveMetaStageFields(stage, stageOrder, existingMeta) {
   };
 }
 
-/**
- * @param {{ rawProfileDir: unknown, projectId: string, resolvedDir: string, canvasJson: Record<string, unknown> | null, capturedMiyooHome: string, isPublicReview: boolean }} opts
- */
-async function resolveRegisterProfileAndRelocation({ rawProfileDir, projectId, resolvedDir, canvasJson, capturedMiyooHome, isPublicReview }) {
-  let effectiveProfileDir = rawProfileDir === undefined ? undefined : (rawProfileDir === null ? null : path.resolve(/** @type {string} */ (rawProfileDir)));
-  if (effectiveProfileDir === undefined) {
-    const candidate = profileDirFor(projectId, capturedMiyooHome);
-    effectiveProfileDir = ignoreExpectedError(() => {
-      accessSync(path.join(candidate, 'profile.json'), constants.R_OK);
-      return candidate;
-    }, ['ENOENT', 'ENOTDIR'], undefined);
-  }
-  const relocated = !isPublicReview
-    ? await resolveRelocatedRecentProject({
-        projectDir: resolvedDir,
-        projectUuid: typeof canvasJson?.projectUuid === 'string' ? canvasJson.projectUuid : null,
-        miyooHomeDir: capturedMiyooHome,
-      })
-    : null;
-  if (effectiveProfileDir === undefined && relocated?.profileDir) {
-    effectiveProfileDir = relocated.profileDir;
-  }
-  return { effectiveProfileDir, relocated };
-}
-
 /** @param {Record<string, any>} deps */
 export function createProjectRegistryManager({
   network, cloudConfig, capturedMiyooHome, serverInstanceId, hostAdapter, directManager,
@@ -161,15 +139,7 @@ export function createProjectRegistryManager({
   /** @type {Set<string>} */
   const reconciledProjects = new Set();
 
-  /** @param {any} meta @returns {string | undefined} */
-  const resolveEffectiveProfileDir = meta => {
-    if (meta.profileDir !== undefined && meta.profileDir !== null) return meta.profileDir;
-    const candidate = profileDirFor(meta.projectId, capturedMiyooHome);
-    return ignoreExpectedError(() => {
-      accessSync(path.join(candidate, 'profile.json'), constants.R_OK);
-      return candidate;
-    }, ['ENOENT', 'ENOTDIR'], undefined);
-  };
+  const resolveEffectiveProfileDir = (/** @type {any} */ meta) => resolveEffectiveProfileDirForMeta(meta, capturedMiyooHome);
 
   /**
    * @param {any} meta
@@ -226,7 +196,8 @@ export function createProjectRegistryManager({
     const run = async () => {
       const resolvedDir = await ignoreExpectedError(() => realpath(rawDir), ['ENOENT', 'ENOTDIR'], path.resolve(rawDir));
       const projectId = projectIdFor(resolvedDir);
-      const canvasJson = await readOptionalJson(path.join(resolvedDir, 'canvas', 'canvas.json'));
+      const canvasFile = path.join(resolvedDir, 'canvas', 'canvas.json');
+      const canvasJson = await readOptionalJson(canvasFile);
       const { effectiveProfileDir, relocated } = await resolveRegisterProfileAndRelocation({
         rawProfileDir, projectId, resolvedDir, canvasJson, capturedMiyooHome, isPublicReview: Boolean(network.isPublicReview),
       });
@@ -248,6 +219,9 @@ export function createProjectRegistryManager({
           if (await samePath(candidate.projectDir, relocated.entry.projectDir)) { existingMeta = candidate; break; }
         }
       }
+
+      const resolvedIsBuiltin = isBuiltin ?? existingMeta?.isBuiltin ?? await isBuiltinExampleProject(resolvedDir);
+      await ensureProjectUuidOnLoad({ projectDir: resolvedDir, canvasFile, canvasJson, profileDir: effectiveProfileDir ?? null, miyooHomeDir: capturedMiyooHome, isPublicReview: Boolean(network.isPublicReview), isBuiltin: resolvedIsBuiltin });
 
       const others = [...projectsBySlug.values()].filter(item => item !== existingMeta);
       const resolvedSlug = allocateSlugInList(resolvedDir, others, {
@@ -272,7 +246,7 @@ export function createProjectRegistryManager({
         profileDir: effectiveProfileDir ?? null,
         title: resolvedTitle,
         iteration: resolvedIteration,
-        isBuiltin: isBuiltin ?? existingMeta?.isBuiltin ?? await isBuiltinExampleProject(resolvedDir),
+        isBuiltin: resolvedIsBuiltin,
         lastUsedAt: lastUsedAt ?? existingMeta?.lastUsedAt ?? null,
         ...resolveMetaStageFields(stage, stageOrder, existingMeta),
         profileId: typeof profileJson?.id === 'string' ? profileJson.id : projectId,
@@ -371,7 +345,9 @@ export function createProjectRegistryManager({
     const load = async () => {
       const cloudProject = cloudConfig.projects.get(meta.slug) ?? null;
       if (network.isPublicReview) wsRegistry.disconnectStale(meta.slug, cloudProject);
-      const data = await loadProject(meta.projectDir, resolveEffectiveProfileDir(meta), undefined, getHost(), events.previews.active(), meta.slug, {
+      const effectiveProfileDir = resolveEffectiveProfileDir(meta);
+      await ensureProjectUuidOnLoad({ projectDir: meta.projectDir, canvasFile: path.join(descDir, 'canvas.json'), profileDir: effectiveProfileDir ?? null, miyooHomeDir: capturedMiyooHome, isPublicReview: Boolean(network.isPublicReview), isBuiltin: Boolean(meta.isBuiltin), label: '加载画布补齐 projectUuid 失败' });
+      const data = await loadProject(meta.projectDir, effectiveProfileDir, undefined, getHost(), events.previews.active(), meta.slug, {
         publicProtocol: network.publicProtocol,
         flatSubdomains: network.useFlatSubdomains,
         isPublicReview: network.isPublicReview,
@@ -566,7 +542,7 @@ export async function handleRegisterProject(ctx) {
     try {
       meta = await registerMeta({
         projectDir: body.projectDir,
-        profileDir: body.profileDir ?? null,
+        profileDir: body.profileDir ?? undefined,
         slug: body.slug,
         title: body.title,
       });

@@ -404,6 +404,7 @@ test('[生命周期] 服务关闭与项目卸载通过 DomainServiceContainer �
     },
   });
 
+  const canvasBeforeImport = await readFile(path.join(descC, 'canvas.json'), 'utf8');
   const pageToken = await fetchPageToken(app.origin, app.slug);
   const hostHeader = new URL(app.origin).host;
   const resC = await rawReq(app.port, {
@@ -424,7 +425,7 @@ test('[生命周期] 服务关闭与项目卸载通过 DomainServiceContainer �
   assert.equal(signalC?.aborted, true, 'app.close() 应通过 DomainServiceContainer 中止在途 Figma 导入');
   const descCEntries = await readdir(descC);
   assert.deepEqual(descCEntries, ['canvas.json'], 'app.close() 中止后不得落盘 frames/assets/layout');
-  assert.equal(await readFile(path.join(descC, 'canvas.json'), 'utf8'), initCanvas);
+  assert.equal(await readFile(path.join(descC, 'canvas.json'), 'utf8'), canvasBeforeImport);
 });
 
 test('[清理] Figma 导入中途 abort 清理新建切图与 Frame HTML；首次建盘 layout 失败删除半成品 canvas.json；回滚冲突调用 stateEngine.checkNow', async t => {

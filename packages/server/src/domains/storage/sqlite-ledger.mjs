@@ -40,12 +40,7 @@ function logLedgerWarning(scope, error) {
 
 /** @param {string} raw @param {any} fallback @param {string | null} scope */
 function parseJsonWithWarning(raw, fallback, scope) {
-  try {
-    return JSON.parse(raw);
-  } catch (error) {
-    if (scope) logLedgerWarning(scope, error);
-    return fallback;
-  }
+  try { return JSON.parse(raw); } catch (error) { if (scope) logLedgerWarning(scope, error); return fallback; }
 }
 
 /** @param {unknown} error */
@@ -64,18 +59,10 @@ function isReadonlyOpenError(error) {
   return msg.includes('readonly') || msg.includes('read-only') || msg.includes('unable to open database file') || msg.includes('attempt to write a readonly database');
 }
 
-/**
- * 轻量 SQLite BUSY 重试（配合 150ms busy_timeout 避免阻塞 Node 主循环数秒）
- * @template T
- * @param {() => T} fn
- * @param {number} [maxAttempts]
- * @returns {T}
- */
+/** @template T @param {() => T} fn @param {number} [maxAttempts] @returns {T} */
 function withSqliteRetry(fn, maxAttempts = 3) {
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-    try {
-      return fn();
-    } catch (error) {
+    try { return fn(); } catch (error) {
       if (isBusyError(error) && attempt < maxAttempts - 1) continue;
       throw error;
     }
@@ -651,6 +638,22 @@ function checkAndBindReceiptsProjectId(ledger, projectId) {
   if (!bound) ledger.stmts.setMeta.run('receipts_project_id', projectId);
 }
 
+/** @param {{ projectDir?: string | null, profileDir?: string | null, projectId?: string | null }} [params] */
+export function rebindLedgerReceiptsProjectId({ projectDir = null, profileDir = null, projectId = null } = {}) {
+  const nextProjectId = typeof projectId === 'string' ? projectId.trim() : '';
+  if (!profileDir || !nextProjectId) return { updated: false, previousProjectId: null, projectId: null };
+  const probed = probeExistingProfileLedger({ projectDir, profileDir });
+  if (!probed || (!probed.hasDb && !probed.hasLegacyRec)) return { updated: false, previousProjectId: null, projectId: nextProjectId };
+  const ledger = openLedger({ projectDir, profileDir, create: false });
+  if (!ledger) return { updated: false, previousProjectId: null, projectId: nextProjectId };
+  return runInTransaction(ledger, () => {
+    const bound = ledger.stmts.getMeta.get('receipts_project_id')?.value ?? null;
+    if (!bound || bound === nextProjectId) return { updated: false, previousProjectId: bound, projectId: nextProjectId };
+    ledger.stmts.setMeta.run('receipts_project_id', nextProjectId);
+    return { updated: true, previousProjectId: bound, projectId: nextProjectId };
+  });
+}
+
 /** @param {{ projectDir?: string | null, profileDir?: string | null, projectId?: string | null, receipt: any, maxReceipts?: number }} params */
 export function upsertLedgerDeliveryReceipt({
   projectDir = null, profileDir = null, projectId = null, receipt, maxReceipts = DEFAULT_MAX_DELIVERY_RECEIPTS,
@@ -717,12 +720,10 @@ export function getLedgerDeliveryReceipt({ projectDir = null, profileDir = null,
     return row?.receipt_json ? parseJsonWithWarning(row.receipt_json, null, 'getLedgerDeliveryReceipt-parse') : null;
   });
 }
-
 /** @param {{ projectDir?: string | null, profileDir?: string | null }} [params] */
 export function listLedgerDeliveryReceipts({ projectDir = null, profileDir = null } = {}) {
   return withExistingLedgerRead({ projectDir, profileDir }, {}, stmts => {
-    /** @type {Record<string, any>} */
-    const map = {};
+    /** @type {Record<string, any>} */ const map = {};
     for (const row of stmts.listReceipts.all()) {
       if (!row?.batch_id || !row.receipt_json) continue;
       const parsed = parseJsonWithWarning(row.receipt_json, null, `listLedgerDeliveryReceipts-parse(${row.batch_id})`);

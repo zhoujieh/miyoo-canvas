@@ -8,8 +8,10 @@ import {
   canvasOriginFor,
   ensureProjectServer,
   isBuiltinExampleProject,
+  migrateLegacyReviewMedia,
   readRecentProjects,
   samePath,
+  syncRecentProjectUuid,
 } from '@miyoo/server/control';
 import { recordLayoutWriteJournal } from '@miyoo/server/layout-guard';
 import {
@@ -325,31 +327,12 @@ async function inferInitialServices(mainRoot, detected, hasNonWebSurface) {
   return { inferred, inferredCandidates, services: inferredList.length ? inferredList : null, warning };
 }
 
-/**
- * 写入或补齐初始项目文档（profile / canvas / layout 与 canvas/.gitignore）。
- * @param {{
- *   descDir: string,
- *   profileDir: string,
- *   profileFile: string,
- *   canvasFile: string,
- *   layoutFile: string,
- *   hasProfile: boolean,
- *   profileRead: { data: Record<string, unknown>, etag: string } | null,
- *   profileData: Record<string, unknown>,
- *   initialSlug: string,
- *   hasCanvas: boolean,
- *   canvasRead: { data: Record<string, unknown>, etag: string } | null,
- *   canvasData: Record<string, unknown>,
- *   hasLayout: boolean,
- *   layoutData: Record<string, unknown>,
- *   created: { profile: boolean, canvas: boolean, layout: boolean },
- *   isBuiltinExample?: boolean,
- * }} opts
- */
+/** @param {{ mainRoot: string, descDir: string, profileDir: string, profileFile: string, canvasFile: string, layoutFile: string, hasProfile: boolean, profileRead: { data: Record<string, unknown>, etag: string } | null, profileData: Record<string, unknown>, initialSlug: string, hasCanvas: boolean, canvasRead: { data: Record<string, unknown>, etag: string } | null, canvasData: Record<string, unknown>, hasLayout: boolean, layoutData: Record<string, unknown>, created: { profile: boolean, canvas: boolean, layout: boolean }, isBuiltinExample?: boolean, miyooHomeDir?: string }} opts */
 async function writeInitialProjectFiles({
-  descDir, profileDir, profileFile, canvasFile, layoutFile,
+  mainRoot, descDir, profileDir, profileFile, canvasFile, layoutFile,
   hasProfile, profileRead, profileData, initialSlug,
-  hasCanvas, canvasRead, canvasData, hasLayout, layoutData, created, isBuiltinExample = false,
+  hasCanvas, canvasRead, canvasData, hasLayout, layoutData, created,
+  isBuiltinExample = false, miyooHomeDir,
 }) {
   await mkdir(descDir, { recursive: true });
   await mkdir(profileDir, { recursive: true });
@@ -364,7 +347,35 @@ async function writeInitialProjectFiles({
     await write(canvasFile, canvasData, { expectedEtag: null, ensureProjectUuid: true });
     created.canvas = true;
   } else if (!isBuiltinExample && canvasRead && !isValidProjectUuid(canvasRead.data?.projectUuid)) {
-    await patch(canvasFile, () => {}, { expectedEtag: canvasRead.etag, ensureProjectUuid: true });
+    let backfilledUuid = null;
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      const current = attempt === 0 ? canvasRead : await read(canvasFile);
+      if (isValidProjectUuid(current?.data?.projectUuid)) {
+        backfilledUuid = current.data.projectUuid.trim().toLowerCase();
+        break;
+      }
+      try {
+        const saved = await patch(canvasFile, () => {}, { expectedEtag: current?.etag ?? null, ensureProjectUuid: true });
+        const nextUuid = /** @type {Record<string, unknown>} */ (saved?.data)?.projectUuid;
+        if (isValidProjectUuid(nextUuid)) backfilledUuid = nextUuid.trim().toLowerCase();
+        break;
+      } catch (error) {
+        if (/** @type {NodeJS.ErrnoException} */ (error)?.code === 'ETAG_CONFLICT' && attempt < 5) continue;
+        throw error;
+      }
+    }
+    if (backfilledUuid) {
+      try {
+        await migrateLegacyReviewMedia(descDir, { projectUuid: backfilledUuid, profileDir, homeDir: miyooHomeDir ?? null });
+      } catch (error) {
+        logMcpStderr('迁移旧评审媒体失败', error);
+      }
+      try {
+        await syncRecentProjectUuid({ projectDir: mainRoot, projectUuid: backfilledUuid, miyooHomeDir });
+      } catch (error) {
+        logMcpStderr('同步登记表 projectUuid 失败', error);
+      }
+    }
   }
   if (!hasLayout) {
     const written = await write(layoutFile, layoutData, { expectedEtag: null });
@@ -516,9 +527,9 @@ export async function initProject({
 
   const isBuiltinExample = await isBuiltinExampleProject(mainRoot);
   await writeInitialProjectFiles({
-    descDir, profileDir, profileFile, canvasFile, layoutFile,
+    mainRoot, descDir, profileDir, profileFile, canvasFile, layoutFile,
     hasProfile, profileRead, profileData, initialSlug,
-    hasCanvas, canvasRead, canvasData, hasLayout, layoutData, created, isBuiltinExample,
+    hasCanvas, canvasRead, canvasData, hasLayout, layoutData, created, isBuiltinExample, miyooHomeDir,
   });
 
   const parsedOrigin = new URL(serverOrigin);

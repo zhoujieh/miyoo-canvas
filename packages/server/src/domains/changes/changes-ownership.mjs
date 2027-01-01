@@ -3,7 +3,7 @@ import path from 'node:path';
 import { isValidProjectUuid } from '@miyoo/schema';
 import { BATCH_STATUS } from './changes-sync.mjs';
 import { resolveHostAdapter } from '../agents-host/host-wakeup.mjs';
-import { syncRecentProjectUuid } from '../kernel/control.mjs';
+import { isBuiltinExampleProject, syncRecentProjectUuid } from '../kernel/control.mjs';
 import { migrateLegacyReviewMedia } from '../kernel/review-media-migrate.mjs';
 import { acquireProjectDocsLock } from '../storage/mutation-coordinator.mjs';
 import { isPlainObject as isObject } from '../kernel/runtime-utils.mjs';
@@ -176,7 +176,15 @@ export async function migrateChangesOwnershipOnLoad({
   profileDir = null, miyooHomeDir = null,
   readOptionalDoc, retryAtomicChanges, reject, withInternalWrite = null,
 }) {
-  if (!changesRes?.data) return { changesRes, projectUuid };
+  if (!changesRes?.data) {
+    if (!projectUuid && !(await isBuiltinExampleProject(projectReal))) {
+      const ensuredUuid = await ensureCanvasProjectUuidOnDisk({
+        projectReal, canvasFile, profileDir, miyooHomeDir, readOptionalDoc, withInternalWrite,
+      });
+      return { changesRes, projectUuid: ensuredUuid };
+    }
+    return { changesRes, projectUuid };
+  }
   assertChangesDocOwnership(changesRes.data, { projectId, projectUuid, reject });
   const projectIdDrifted = changesRes.data.projectId !== projectId;
   const uuidNeedsSync = Boolean(projectUuid && changesRes.data.projectUuid !== projectUuid);

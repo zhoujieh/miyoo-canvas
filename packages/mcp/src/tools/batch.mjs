@@ -10,7 +10,11 @@ import {
   validateBoardUiTree,
 } from '@miyoo/schema/canvas-mutations';
 import { disposeQuietly } from '@miyoo/schema/errors';
-import { materializeBatchFrameSources } from '@miyoo/server/figma-import';
+import {
+  collectFrameEtagsMap,
+  commitPreparedFrames,
+  prepareBatchFrameSources,
+} from '@miyoo/server/figma-import';
 import { recordLayoutWriteJournal } from '@miyoo/server/layout-guard';
 import { callMcpFastpath } from '../fastpath-client.mjs';
 import { logMcpStderr } from '../stderr-log.mjs';
@@ -67,20 +71,16 @@ async function applyBatchMutateOffline(file, args, { profileOpt, miyooHomeDir, o
   const journalDir = await resolveSafeJournalDir(file.projectRoot, profileOpt, miyooHomeDir);
   const devices = profile?.devices ?? {};
 
-  /** @type {Awaited<ReturnType<typeof materializeBatchFrameSources>> | null} */
-  let frameMaterialized = null;
-  const { priorCanvas, initialLayoutEtag, initialDraft, writtenCanvas } = await retryConflict(async () => {
+  const { priorCanvas, initialLayoutEtag, initialDraft, writtenCanvas, committedFrames } = await retryConflict(async () => {
     const { data: pCanvas, etag: canvasEtag } = await read(canvasFile);
     const { data: pLayout, etag: layoutEtag } = await readLayout(layoutFile);
     checkDiagnostics(validateDocumentEnvelope('canvas', pCanvas));
     checkDiagnostics(validateDocumentEnvelope('layout', pLayout));
-    if (!frameMaterialized) {
-      frameMaterialized = await materializeBatchFrameSources(descDir, ops, { priorCanvas: pCanvas, projectDir: file.projectRoot });
-    }
+    const prepared = await prepareBatchFrameSources(descDir, ops, { priorCanvas: pCanvas });
     const built = buildBatchMutationDraft({
       priorCanvas: pCanvas,
       priorLayout: pLayout,
-      ops: frameMaterialized.ops,
+      ops: prepared.ops,
       options: { profile, devices, ownerAgentId },
     });
     const legacyWarnings = await validateOfflineBatchDocs({
@@ -92,12 +92,27 @@ async function applyBatchMutateOffline(file, args, { profileOpt, miyooHomeDir, o
       targetIds: built.targetIds,
       removedIds: built.removedIds,
     });
-    const wCanvas = await write(canvasFile, built.draftCanvas, { expectedEtag: canvasEtag, ensureProjectUuid: true });
+    const committed = prepared.pendingFrames.length
+      ? await commitPreparedFrames(descDir, prepared.pendingFrames, { projectDir: file.projectRoot })
+      : null;
+    let wCanvas;
+    try {
+      wCanvas = await write(canvasFile, built.draftCanvas, { expectedEtag: canvasEtag, ensureProjectUuid: true });
+    } catch (canvasErr) {
+      if (committed) {
+        await disposeQuietly(
+          () => committed.rollback(),
+          err => logMcpStderr('回滚批量 Frame HTML 失败', err),
+        );
+      }
+      throw canvasErr;
+    }
     return {
       priorCanvas: pCanvas,
       initialLayoutEtag: layoutEtag,
       initialDraft: { ...built, warnings: [...built.warnings, ...legacyWarnings] },
       writtenCanvas: wCanvas,
+      committedFrames: committed,
     };
   });
 
@@ -141,6 +156,12 @@ async function applyBatchMutateOffline(file, args, { profileOpt, miyooHomeDir, o
         return w;
       });
     } catch (layoutErr) {
+      if (committedFrames) {
+        await disposeQuietly(
+          () => committedFrames.rollback(),
+          err => logMcpStderr('回滚批量 Frame HTML 失败', err),
+        );
+      }
       await disposeQuietly(
         () => write(canvasFile, priorCanvas, { expectedEtag: writtenCanvas.etag }),
         err => logMcpStderr('回滚 canvas.json 失败', err),
@@ -150,6 +171,7 @@ async function applyBatchMutateOffline(file, args, { profileOpt, miyooHomeDir, o
     if (writtenLayout && journalDir) await recordLayoutWriteJournal(journalDir, writtenLayout.etag, 'mcp');
   }
 
+  const frameEtags = collectFrameEtagsMap(committedFrames?.frameResults ?? []);
   return {
     ok: true,
     fastpath: false,
@@ -160,6 +182,7 @@ async function applyBatchMutateOffline(file, args, { profileOpt, miyooHomeDir, o
       canvas: writtenCanvas.etag,
       layout: writtenLayout ? writtenLayout.etag : finalLayoutEtag,
     },
+    ...(frameEtags ? { frameEtags } : {}),
   };
 }
 

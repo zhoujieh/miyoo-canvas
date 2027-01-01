@@ -271,9 +271,11 @@ test('[持久化] connect-proxy 鉴权、安全边界、未点击前不静默修
     body: { origin: 'http://127.0.0.1:5999' },
   })).json.code, 'ORIGIN_MISMATCH');
 
-  // 确认以上所有拦截请求都未改写 profile.json 或 canvas.json。
+  // 确认以上所有拦截请求都未改写 profile.json 或 canvas.json（允许服务加载时自动补齐 projectUuid）。
   assert.deepEqual(await readJson(profileFile), initialProfile);
-  assert.deepEqual(await readJson(canvasFile), initialCanvas);
+  const actualCanvas = await readJson(canvasFile);
+  delete actualCanvas.projectUuid;
+  assert.deepEqual(actualCanvas, initialCanvas);
 
   // 3) 合法请求确认接入：原子写 profile.json + canvas.json + 立即路由生效并注入 bridge.js。
   const ok = await rawRequest(app.origin, endpoint, {

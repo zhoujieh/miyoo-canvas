@@ -15,7 +15,11 @@ import { iconNames } from '@miyoo/schema/layout';
 import { BUILDING_LEASE_TTL_MS, DONE_LINGER_TTL_MS, sanitizeDisplayName } from '@miyoo/schema/presence';
 import { resolveBoardGroupId } from '@miyoo/schema/runtime-primitives';
 import { autoBindSessionGroup } from '@miyoo/server/agent-sessions';
-import { materializeBoardFrameSource } from '@miyoo/server/figma-import';
+import {
+  collectFrameEtagsMap,
+  commitPreparedFrames,
+  prepareBoardFrameSource,
+} from '@miyoo/server/figma-import';
 import { recordLayoutWriteJournal } from '@miyoo/server/layout-guard';
 import { projectIdFor, resolveProjectLocation } from '@miyoo/server/project-location';
 import { callMcpFastpath } from '../fastpath-client.mjs';
@@ -90,19 +94,15 @@ async function upsertBoardOffline(file, args, profileOpt, miyooHomeDir, onBoardW
   const journalDir = await resolveSafeJournalDir(file.projectRoot, profileOpt, miyooHomeDir);
   const devices = profile?.devices ?? {};
 
-  /** @type {Awaited<ReturnType<typeof materializeBoardFrameSource>> | null} */
-  let frameMaterialized = null;
-  const { priorCanvas, initialLayoutEtag, built, writtenCanvas } = await retryConflict(async () => {
+  const { priorCanvas, initialLayoutEtag, built, writtenCanvas, committedFrames } = await retryConflict(async () => {
     const { data: pCanvas, etag: canvasEtag } = await read(canvasFile);
     const { data: pLayout, etag: layoutEtag } = await readLayout(layoutFile);
     checkDiagnostics(validateDocumentEnvelope('canvas', pCanvas));
     checkDiagnostics(validateDocumentEnvelope('layout', pLayout));
 
     const existingBoard = (/** @type {Array<{ id?: string, source?: Record<string, unknown> }>} */ (pCanvas.scenes ?? [])).find(s => s?.id === id) ?? null;
-    if (!frameMaterialized) {
-      frameMaterialized = await materializeBoardFrameSource(descDir, args, { existingBoard, projectDir: file.projectRoot });
-    }
-    const effectiveArgs = frameMaterialized.args;
+    const prepared = await prepareBoardFrameSource(descDir, args, { existingBoard });
+    const effectiveArgs = prepared.args;
 
     const draftCanvas = structuredClone(pCanvas);
     const draftLayout = structuredClone(pLayout);
@@ -132,12 +132,27 @@ async function upsertBoardOffline(file, args, profileOpt, miyooHomeDir, onBoardW
     });
     checkDiagnostics(blockingErrors);
     const diagWarnings = collectBoardDiagnosticWarnings({ board: up.board, scenePath: up.scenePath, diagnostics: allDiagnostics, profile });
-    const wCanvas = await write(canvasFile, draftCanvas, { expectedEtag: canvasEtag, ensureProjectUuid: true });
+    const committed = prepared.pendingFrame
+      ? await commitPreparedFrames(descDir, [prepared.pendingFrame], { projectDir: file.projectRoot })
+      : null;
+    let wCanvas;
+    try {
+      wCanvas = await write(canvasFile, draftCanvas, { expectedEtag: canvasEtag, ensureProjectUuid: true });
+    } catch (canvasErr) {
+      if (committed) {
+        await disposeQuietly(
+          () => committed.rollback(),
+          err => logMcpStderr('回滚单板 Frame HTML 失败', err),
+        );
+      }
+      throw canvasErr;
+    }
     return {
       priorCanvas: pCanvas,
       initialLayoutEtag: layoutEtag,
       built: { draftCanvas, draftLayout, layoutChanged, layoutOps, up, targetIds, warnings: [...up.warnings, ...diagWarnings, ...legacyWarnings] },
       writtenCanvas: wCanvas,
+      committedFrames: committed,
     };
   });
 
@@ -161,6 +176,12 @@ async function upsertBoardOffline(file, args, profileOpt, miyooHomeDir, onBoardW
         return write(layoutFile, realigned.draftLayout, { expectedEtag: latestLayout.etag });
       });
     } catch (layoutErr) {
+      if (committedFrames) {
+        await disposeQuietly(
+          () => committedFrames.rollback(),
+          err => logMcpStderr('回滚单板 Frame HTML 失败', err),
+        );
+      }
       await disposeQuietly(
         () => write(canvasFile, priorCanvas, { expectedEtag: writtenCanvas.etag }),
         err => logMcpStderr('回滚单板 canvas.json 失败', err),
@@ -175,8 +196,12 @@ async function upsertBoardOffline(file, args, profileOpt, miyooHomeDir, onBoardW
     placedIntoGroup: built.up.placedIntoGroup,
     transitionedToReady: built.up.transitionedToReady,
   });
+  const frameResults = committedFrames?.frameResults ?? [];
+  const frameEtags = collectFrameEtagsMap(frameResults);
   return {
     board: finalBoard,
+    ...(frameResults[0]?.etag ? { frameEtag: frameResults[0].etag } : {}),
+    ...(frameEtags ? { frameEtags } : {}),
     ...(writtenLayout && built.up.layoutMutated && Object.hasOwn(writtenLayout.data.nodes ?? {}, id) ? { position: writtenLayout.data.nodes[id] } : {}),
     ...(built.warnings.length ? { warnings: built.warnings } : {}),
     ...(finalBoard?.['x-agent-status'] === 'building' ? {

@@ -159,3 +159,110 @@ test('[MCP] miyoo_get_state 读出自由元素与 elementCount，miyoo_batch_mut
   const layoutAfter = JSON.parse(await readFile(path.join(project, 'canvas/layout.json'), 'utf8'));
   assert.equal(layoutAfter.nodes?.['note-off'], undefined);
 });
+
+test('[回归][P1] 离线 batch.mjs 与 boards.mjs 两阶段 Frame 事务：失败零写脏零残留，成功透出 frameEtags', { timeout: 15000 }, async t => {
+  const { project, miyooHome } = await makeProject();
+  t.after(async () => {
+    closeAllLedgers();
+    await rm(project, { recursive: true, force: true });
+    await rm(miyooHome, { recursive: true, force: true });
+  });
+
+  const callOffline = createCanvasTools({ project, server: 'http://127.0.0.1:1', miyooHomeDir: miyooHome });
+  const framesDir = path.join(project, 'canvas', 'frames');
+
+  // 1) 离线单板成功创建 Frame，透出 frameEtag 与 frameEtags
+  const htmlV1 = '<!DOCTYPE html><html><body><div data-miyoo-node="root">V1</div></body></html>';
+  const singleOk = await callOffline('miyoo_upsert_board', {
+    boardId: 'board-frame-v1',
+    title: '离线单板 V1',
+    parent: 'scene-a',
+    source: { kind: 'frame', frameId: 'frame-existing-off', html: htmlV1 },
+  });
+  assert.equal(singleOk.board.id, 'board-frame-v1');
+  assert.ok(singleOk.frameEtag);
+  assert.equal(singleOk.frameEtags?.['frame-existing-off'], singleOk.frameEtag);
+  assert.equal(await readFile(path.join(framesDir, 'frame-existing-off.html'), 'utf8'), htmlV1);
+
+  // 2) 离线 batch_mutate 后序 op/校验失败：新建 Frame 不残留、已有 Frame 不被写脏
+  const htmlV2 = '<!DOCTYPE html><html><body><div data-miyoo-node="root">DIRTY-V2</div></body></html>';
+  await assert.rejects(
+    () => callOffline('miyoo_batch_mutate', {
+      ops: [
+        {
+          tool: 'upsert_board',
+          args: {
+            boardId: 'board-frame-should-not-exist',
+            title: '不应落盘',
+            parent: 'scene-a',
+            source: { kind: 'frame', frameId: 'frame-ghost-batch', html: '<!DOCTYPE html><html><body>Ghost</body></html>' },
+          },
+        },
+        {
+          tool: 'upsert_board',
+          args: {
+            boardId: 'board-frame-v1',
+            source: { kind: 'frame', frameId: 'frame-existing-off', html: htmlV2 },
+          },
+        },
+        {
+          tool: 'upsert_link',
+          args: { from: 'board-frame-v1', to: 'nonexistent-target-board', label: '非法连线' },
+        },
+      ],
+    }),
+  );
+  await assert.rejects(() => readFile(path.join(framesDir, 'frame-ghost-batch.html'), 'utf8'), { code: 'ENOENT' });
+  assert.equal(await readFile(path.join(framesDir, 'frame-existing-off.html'), 'utf8'), htmlV1);
+
+  // 3) 离线单板校验失败（不存在的 parent）：新建 Frame 不残留、已有 Frame 不被写脏
+  await assert.rejects(
+    () => callOffline('miyoo_upsert_board', {
+      boardId: 'board-frame-bad-parent',
+      title: '非法父容器',
+      parent: 'nonexistent-parent-scene',
+      source: { kind: 'frame', frameId: 'frame-ghost-single', html: '<!DOCTYPE html><html><body>GhostSingle</body></html>' },
+    }),
+  );
+  await assert.rejects(() => readFile(path.join(framesDir, 'frame-ghost-single.html'), 'utf8'), { code: 'ENOENT' });
+
+  await assert.rejects(
+    () => callOffline('miyoo_upsert_board', {
+      boardId: 'board-frame-v1',
+      parent: 'nonexistent-parent-scene',
+      source: { kind: 'frame', frameId: 'frame-existing-off', html: htmlV2 },
+    }),
+  );
+  assert.equal(await readFile(path.join(framesDir, 'frame-existing-off.html'), 'utf8'), htmlV1);
+
+  // 4) 离线 batch_mutate 合法提交多帧，透出完整 frameEtags
+  const htmlB1 = '<!DOCTYPE html><html><body><div data-miyoo-node="root">Batch-1</div></body></html>';
+  const htmlB2 = '<!DOCTYPE html><html><body><div data-miyoo-node="root">Batch-2</div></body></html>';
+  const batchOk = await callOffline('miyoo_batch_mutate', {
+    ops: [
+      {
+        tool: 'upsert_board',
+        args: {
+          boardId: 'board-batch-f1',
+          title: '批量 Frame 1',
+          parent: 'scene-b',
+          source: { kind: 'frame', frameId: 'frame-batch-ok-1', html: htmlB1 },
+        },
+      },
+      {
+        tool: 'upsert_board',
+        args: {
+          boardId: 'board-batch-f2',
+          title: '批量 Frame 2',
+          parent: 'scene-b',
+          source: { kind: 'frame', frameId: 'frame-batch-ok-2', html: htmlB2 },
+        },
+      },
+    ],
+  });
+  assert.equal(batchOk.fastpath, false);
+  assert.ok(batchOk.frameEtags?.['frame-batch-ok-1']);
+  assert.ok(batchOk.frameEtags?.['frame-batch-ok-2']);
+  assert.equal(await readFile(path.join(framesDir, 'frame-batch-ok-1.html'), 'utf8'), htmlB1);
+  assert.equal(await readFile(path.join(framesDir, 'frame-batch-ok-2.html'), 'utf8'), htmlB2);
+});

@@ -324,28 +324,3 @@ export async function readBoardFrameEtags(descDir, scenes) {
   }));
   return out;
 }
-
-/**
- * 校验并落盘画板 `source.kind === 'frame'` 对应的 HTML 文件，返回合规的 `canvas.json` source 与 ETag。
- * @param {string} descDir
- * @param {Record<string, unknown>} boardArgs
- * @param {{ existingBoard?: { source?: Record<string, unknown> } | null, projectDir?: string | null }} [opts]
- */
-export async function materializeBoardFrameSource(descDir, boardArgs, { existingBoard = null, projectDir = null } = {}) {
-  const { args, pendingFrame } = await prepareBoardFrameSource(descDir, boardArgs, { existingBoard });
-  if (!pendingFrame) return { args, frameResult: null };
-  const { frameResults } = await commitPreparedFrames(descDir, [pendingFrame], { projectDir });
-  return { args, frameResult: frameResults[0] ?? null };
-}
-
-/**
- * 批量校验并落盘 `ops` 中全部 `upsert_board` 的 `source.kind === 'frame'` HTML 文件。
- * @param {string} descDir
- * @param {Array<{ tool: string, args: Record<string, unknown> }>} ops
- * @param {{ priorCanvas?: { scenes?: Array<{ id?: string, source?: Record<string, unknown> }> } | null, projectDir?: string | null }} [opts]
- */
-export async function materializeBatchFrameSources(descDir, ops, { priorCanvas = null, projectDir = null } = {}) {
-  const { ops: normalizedOps, pendingFrames } = await prepareBatchFrameSources(descDir, ops, { priorCanvas });
-  const { frameResults } = await commitPreparedFrames(descDir, pendingFrames, { projectDir });
-  return { ops: normalizedOps, frameResults };
-}
