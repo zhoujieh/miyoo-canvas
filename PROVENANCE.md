@@ -530,6 +530,7 @@
 - `packages/canvas/src/board/use-native-live-input.jsx`
 - `packages/canvas/src/board/use-native-live-stream.jsx`
 - `packages/canvas/src/canvas/sse-topic-hub.mjs`
+- `packages/canvas/src/review/canvas-review-helpers.mjs`
 - `packages/canvas/src/review/review-attachments-model.mjs`
 - `packages/canvas/src/review/review-avatar.jsx`
 - `packages/canvas/src/review/review-shortcuts.mjs`
