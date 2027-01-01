@@ -194,6 +194,30 @@ async function handleOpLogGet(ctx) {
   return deps.http.json(response, 200, { ok: true, rev: rt?.events?.getRev?.() ?? 0, items });
 }
 
+/** @param {ProjectRouteContext} ctx */
+async function handleStatusGet(ctx) {
+  const { request, response, meta, rt, origin, deps } = ctx;
+  if (request.method !== 'GET') return deps.http.send(response, 405, '请求方法不受支持', { Allow: 'GET' });
+  const originErr = verifySameOriginAndPageToken(request, origin, {
+    allowFetchSiteNone: true,
+    crossSiteMessage: '禁止跨站访问状态接口',
+  });
+  if (originErr) return deps.http.json(response, originErr.status, originErr.body);
+  const data = await rt.load().catch((/** @type {any} */ error) => ({
+    diagnostics: [{ level: 'error', path: '/', code: 'LOAD_ERROR', message: redactOutboundPayload(error.message) }],
+  }));
+  const effectiveProfile = deps.runtime.resolveEffectiveProfileDir(meta) ?? null;
+  const ledgerDiags = deps.network.isPublicReview ? [] : getLedgerStatusDiagnostics({ projectDir: meta.projectDir, profileDir: effectiveProfile });
+  return deps.http.json(response, 200, {
+    ok: true, version: RUNTIME_VERSION, pid: process.pid, port: deps.runtime.getServerPort(), origin,
+    slug: meta.slug, projectDir: meta.projectDir, profileDir: effectiveProfile, projectId: meta.projectId,
+    boardCount: data.canvas?.scenes?.length ?? 0,
+    services: (data.routing?.summary?.services ?? []).filter(isUserRunnableService),
+    diagnostics: redactOutboundPayload([...(data.diagnostics ?? []), ...ledgerDiags]),
+    frameHandshake: deps.services.frames.stats(),
+  });
+}
+
 /**
  * 构建核心域路由处理器映射表（按声明式注册表 id 索引）
  * @returns {Record<string, ProjectRouteHandler>}
@@ -239,28 +263,7 @@ export function createCoreRouteHandlers() {
       );
     },
 
-    status: async ctx => {
-      const { request, response, meta, rt, origin, deps } = ctx;
-      if (request.method !== 'GET') return deps.http.send(response, 405, '请求方法不受支持', { Allow: 'GET' });
-      const originErr = verifySameOriginAndPageToken(request, origin, {
-        allowFetchSiteNone: true,
-        crossSiteMessage: '禁止跨站访问状态接口',
-      });
-      if (originErr) return deps.http.json(response, originErr.status, originErr.body);
-      const data = await rt.load().catch((/** @type {any} */ error) => ({
-        diagnostics: [{ level: 'error', path: '/', code: 'LOAD_ERROR', message: redactOutboundPayload(error.message) }],
-      }));
-      const effectiveProfile = deps.runtime.resolveEffectiveProfileDir(meta) ?? null;
-      const ledgerDiags = deps.network.isPublicReview ? [] : getLedgerStatusDiagnostics({ projectDir: meta.projectDir, profileDir: effectiveProfile });
-      return deps.http.json(response, 200, {
-        ok: true, version: RUNTIME_VERSION, pid: process.pid, port: deps.runtime.getServerPort(), origin,
-        slug: meta.slug, projectDir: meta.projectDir, profileDir: effectiveProfile, projectId: meta.projectId,
-        boardCount: data.canvas?.scenes?.length ?? 0,
-        services: (data.routing?.summary?.services ?? []).filter(isUserRunnableService),
-        diagnostics: redactOutboundPayload([...(data.diagnostics ?? []), ...ledgerDiags]),
-        frameHandshake: deps.services.frames.stats(),
-      });
-    },
+    status: handleStatusGet,
 
     'project-icon': async ctx => await serveProjectIcon(ctx.request, ctx.response, {
       projectDir: ctx.meta.projectDir,

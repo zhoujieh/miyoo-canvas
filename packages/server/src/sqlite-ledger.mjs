@@ -626,17 +626,11 @@ export function listOpLog({
 export function getOpLogSince(firstArg = {}, secondArg = {}) {
   const opts = typeof firstArg === 'number' ? { ...secondArg, sinceRev: firstArg } : (firstArg ?? {});
   const { projectDir = null, profileDir = null, sinceRev, rev, actorKind = null, includeUndone = true, limit = 500 } = opts;
-  const baselineRev = Number.isFinite(Number(sinceRev ?? rev)) ? Number(sinceRev ?? rev) : 0;
   const ledger = openLedger({ projectDir, profileDir });
-  const clauses = ['rev > ?'];
-  const params = [baselineRev];
-  if (actorKind) { clauses.push('actor_kind = ?'); params.push(actorKind); }
-  if (!includeUndone) clauses.push('undone = 0');
-  const whereClause = clauses.join(' AND ');
-  const maxRows = Math.max(1, Math.min(2000, Number(limit) || 500));
-  const sql = `SELECT * FROM op_log WHERE ${whereClause} ORDER BY rev ASC, op_id ASC LIMIT ?`;
-  const stmt = getCachedDynamicStmt(ledger, `opSince:${whereClause}`, sql);
-  return stmt.all(...params, maxRows).map(parseOpRow).filter(Boolean);
+  return queryOpLogSinceSql(ledger.db, {
+    sinceRev: sinceRev ?? rev ?? 0, actorKind, includeUndone, limit, maxLimit: 2000,
+    prepareStmt: (key, sql) => getCachedDynamicStmt(ledger, key, sql), parseJson: parseJsonWithWarning,
+  });
 }
 /** @param {{ projectDir?: string | null, profileDir?: string | null, projectId?: string | null, miyooHomeDir?: string, sinceRev?: number, actorKind?: string | null, includeUndone?: boolean, limit?: number }} [opts] */
 export function readOpLogSince({ projectDir = null, profileDir = null, projectId = null, miyooHomeDir = undefined, sinceRev = 0, actorKind = null, includeUndone = true, limit = 200 } = {}) {

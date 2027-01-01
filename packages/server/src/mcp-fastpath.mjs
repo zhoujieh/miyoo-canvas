@@ -211,16 +211,13 @@ async function commitCanvasAndLayout({
       ? rt?.events?.notifyMutation?.({ doc: 'layout', etag: writtenLayout.etag, stat: layoutStat, patch: { op: opType, boardIds } })
       : null;
     const rev = layoutMut?.rev ?? canvasMut?.rev ?? rt?.events?.getRev?.() ?? null;
-    const touchedSet = new Set([...boardIds, ...sectionIds, ...elementIds]);
-    const frozenLayoutIds = (/** @type {Array<{ kind?: string, nodes?: Record<string, unknown> }>} */ (draft.layoutOps ?? []))
-      .filter(op => op?.kind === 'pin_nodes')
-      .flatMap(op => Object.keys(op.nodes ?? {})).filter(id => !touchedSet.has(id));
     recordAgentFastpathOp({
       projectDir, profileDir, rt, actorId, rev, doc: 'canvas', opType, label,
       sceneId: boardIds[0] ? resolveBoardGroupId(writtenCanvas.data, boardIds[0]) : (sectionIds[0] ?? null),
       footprint: { boardIds, linkIds, sectionIds, ...(elementIds.length ? { elementIds } : {}) },
       command: { action: opType, ...(draft.applied ? { applied: draft.applied } : {}), canvasEtag: writtenCanvas.etag, ...(writtenLayout && { layoutEtag: writtenLayout.etag }) },
-      priorCanvas, nextCanvas: writtenCanvas.data, priorLayout, nextLayout: writtenLayout ? writtenLayout.data : priorLayout, frozenLayoutIds,
+      priorCanvas, nextCanvas: writtenCanvas.data, priorLayout, nextLayout: writtenLayout ? writtenLayout.data : priorLayout,
+      layoutOps: draft.layoutOps, touchedIds: [...boardIds, ...sectionIds, ...elementIds],
     });
     return { draft, writtenCanvas, writtenLayout, finalLayoutEtag, rev };
   }));

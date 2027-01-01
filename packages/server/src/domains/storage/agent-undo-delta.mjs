@@ -156,15 +156,28 @@ export function formatAgentOpLabel(opType, customLabel = null) {
  *   priorLayout?: { nodes?: Record<string, unknown> } | null,
  *   nextLayout?: { nodes?: Record<string, unknown> } | null,
  *   frozenLayoutIds?: Iterable<string>,
+ *   layoutOps?: Array<{ kind?: string, nodes?: Record<string, unknown> }>,
+ *   touchedIds?: Iterable<string>,
  * }} params
  */
 export function recordAgentFastpathOp(params) {
   const {
     projectDir = null, profileDir = null, rt = null, actorId = 'mcp-agent', rev = null,
     doc = 'canvas', opType, label = null, sceneId = null, footprint = null, command = {},
-    priorCanvas = null, nextCanvas = null, priorLayout = null, nextLayout = null, frozenLayoutIds = [],
+    priorCanvas = null, nextCanvas = null, priorLayout = null, nextLayout = null,
+    frozenLayoutIds = null, layoutOps = null, touchedIds = null,
   } = params;
-  const undoDelta = buildAgentReversibleDelta({ priorCanvas, nextCanvas, priorLayout, nextLayout, frozenLayoutIds });
+  const resolvedFrozen = frozenLayoutIds
+    ? [...frozenLayoutIds]
+    : (() => {
+        if (!Array.isArray(layoutOps) || !layoutOps.length) return [];
+        const touchedSet = new Set(touchedIds ?? []);
+        return layoutOps
+          .filter(op => op?.kind === 'pin_nodes')
+          .flatMap(op => Object.keys(op.nodes ?? {}))
+          .filter(id => !touchedSet.has(id));
+      })();
+  const undoDelta = buildAgentReversibleDelta({ priorCanvas, nextCanvas, priorLayout, nextLayout, frozenLayoutIds: resolvedFrozen });
   const resolvedLabel = formatAgentOpLabel(opType, label);
   const fullCommand = {
     ...command,

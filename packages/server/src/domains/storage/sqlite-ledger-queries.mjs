@@ -132,13 +132,15 @@ export function queryLedgerThreadTurnsSql(db, {
 }
 
 /**
- * 在 SQL 层按 `rev > ?` 增量拉取 `op_log`（支持只读库直查）。
+ * 在 SQL 层按 `rev > ?` 增量拉取 `op_log`（支持只读库直查与可选动态 Statement 缓存）。
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {{
  *   sinceRev?: number,
  *   actorKind?: string | null,
  *   includeUndone?: boolean,
  *   limit?: number,
+ *   maxLimit?: number,
+ *   prepareStmt?: ((cacheKey: string, sql: string) => { all: (...args: (string | number)[]) => unknown[] }) | null,
  *   parseJson: (raw: string, fallback: unknown, scope: string | null) => unknown,
  * }} opts
  */
@@ -147,6 +149,8 @@ export function queryOpLogSinceSql(db, {
   actorKind = null,
   includeUndone = true,
   limit = 200,
+  maxLimit = 500,
+  prepareStmt = null,
   parseJson,
 }) {
   const baselineRev = Number.isFinite(Number(sinceRev)) ? Math.max(0, Math.floor(Number(sinceRev))) : 0;
@@ -154,14 +158,16 @@ export function queryOpLogSinceSql(db, {
   const clauses = ['rev > ?'];
   /** @type {(string | number)[]} */
   const params = [baselineRev];
-  if (actorKind === 'agent' || actorKind === 'human') {
+  if (actorKind) {
     clauses.push('actor_kind = ?');
     params.push(actorKind);
   }
   if (!includeUndone) clauses.push('undone = 0');
-  const maxRows = Math.max(1, Math.min(500, Number(limit) || 200));
-  const sql = `SELECT * FROM op_log WHERE ${clauses.join(' AND ')} ORDER BY rev ASC, op_id ASC LIMIT ?`;
-  const rows = /** @type {Array<Record<string, unknown>>} */ (db.prepare(sql).all(...params, maxRows));
+  const whereClause = clauses.join(' AND ');
+  const maxRows = Math.max(1, Math.min(maxLimit, Number(limit) || 200));
+  const sql = `SELECT * FROM op_log WHERE ${whereClause} ORDER BY rev ASC, op_id ASC LIMIT ?`;
+  const stmt = prepareStmt ? prepareStmt(`opSince:${whereClause}`, sql) : db.prepare(sql);
+  const rows = /** @type {Array<Record<string, unknown>>} */ (stmt.all(...params, maxRows));
   return rows.map(row => ({
     opId: Number(row.op_id),
     rev: Number(row.rev),

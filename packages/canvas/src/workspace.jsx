@@ -193,8 +193,7 @@ function Workspace({
 
   const canvasHistory = useCanvasHistory({
     getLatestSnapshot: () => patchDocument.getLatestSnapshot?.() ?? { data, etags: data.etags ?? {} },
-    patchDocument,
-    canEditCanvas: capabilities.canEditCanvas, canWriteAnnotation: capabilities.canWriteAnnotation, isPublicReview,
+    patchDocument, canEditCanvas: capabilities.canEditCanvas, canWriteAnnotation: capabilities.canWriteAnnotation, isPublicReview,
     onAfterRestore: command => {
       const targetScene = resolveRestoreSceneTarget({ command, currentId: current.id, entries, sceneBoards: scene?.boards ?? [], model });
       if (targetScene) chooseScene(targetScene);
