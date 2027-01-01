@@ -332,22 +332,22 @@ test('[鉴权] voice-summarize：全局并发信号量（maxConcurrent=1, maxQue
 
   const p1 = post();
   await waitForEnterCount(1);
+  // p1 占满运行位后并发发 p2/p3：先入队者等待，后到者立即命中并发上限 429
   const p2 = post();
-  // p2 正在排队，发 p3 应立即命中并发上限 429（最多重试数次等 p2 入队）
-  let r3;
-  for (let i = 0; i < 10; i += 1) {
-    r3 = await post();
-    if (r3.status === 429) break;
-  }
-  assert.equal(r3.status, 429);
-
+  const p3 = post();
+  const firstDone = await Promise.race([
+    p2.then(res => ({ key: 'p2', res })),
+    p3.then(res => ({ key: 'p3', res })),
+  ]);
+  assert.equal(firstDone.res.status, 429);
+  const queued = firstDone.key === 'p2' ? p3 : p2;
   waiters.shift()();
   const r1 = await p1;
   assert.equal(r1.status, 200);
   await waitForEnterCount(2);
   waiters.shift()();
-  const r2 = await p2;
-  assert.equal(r2.status, 200);
+  const rQueued = await queued;
+  assert.equal(rQueued.status, 200);
 });
 
 test('[鉴权] voice-summarize：公网评审模式禁用个人 API 配置并强制单 IP 6 次/分限流 → 403 与 429', async t => {
