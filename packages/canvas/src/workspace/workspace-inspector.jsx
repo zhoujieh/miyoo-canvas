@@ -49,8 +49,6 @@ export function WorkspaceInspector({
   expandBoard,
   canEditCanvas = true,
   canManageScenarios = true,
-  canLoginService = null,
-  onLoginService = null,
   frameCreation = null,
 }) {
   if (canEditCanvas && mode === 'frame') {
@@ -113,8 +111,6 @@ export function WorkspaceInspector({
           history={history}
           focusTitleRequest={titleFocusRequest}
           canManageScenarios={canManageScenarios}
-          canLoginService={canLoginService}
-          onLoginService={onLoginService}
         />}
         {!canEditCanvas && canManageScenarios && <BoardScenarioSection
           key={'scenario:' + selected}
