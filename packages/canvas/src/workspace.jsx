@@ -367,7 +367,7 @@ function Workspace({
   const inspectorActions = <>{inspectorPin}{inspectorClose}</>;
   const inspector = hasInspector ? (
     <Suspense fallback={null}>
-      <WorkspaceInspector mode={mode} showingBoard={showingBoard} styles={styles} fileError={fileError} history={history} boardMoves={boardMoves} data={data} model={model} bridges={bridges} selected={selected} selectedBoardIds={selectedBoardIds} selectedSection={selectedSection} board={board} sectionItem={sectionItem} titleFocusRequest={titleFocusRequest} expandBoard={expandBoard} frameCreation={frameCreation} canEditCanvas={capabilities.canEditCanvas} canManageScenarios={capabilities.canManageScenarios} canLoginService={serviceLogin.canLoginService} onLoginService={serviceLogin.openLoginModal} />
+      <WorkspaceInspector mode={mode} showingBoard={showingBoard} styles={styles} fileError={fileError} history={history} boardMoves={boardMoves} data={data} model={model} bridges={bridges} selected={selected} selectedBoardIds={selectedBoardIds} selectedSection={selectedSection} board={board} sectionItem={sectionItem} titleFocusRequest={titleFocusRequest} expandBoard={expandBoard} frameCreation={frameCreation} canEditCanvas={capabilities.canEditCanvas} canManageScenarios={capabilities.canManageScenarios} />
     </Suspense>
   ) : null;
   const scenePanelContent = <div className="workspace-scene-directory">{entries.length === 0 ? <EmptyScenesGuide canEditCanvas={capabilities.canEditCanvas} onCreateScene={sceneActions.createScene} /> : scenes}</div>;

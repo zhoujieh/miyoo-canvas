@@ -202,7 +202,7 @@ test('[业务] ServiceLoginFooter 含无障碍隐藏 label 并保存后收起；
   tree = renderFooter(props);
   assert.equal(findAll(tree, el => el.props?.['data-testid'] === 'service-login-settings-form').length, 0);
 
-  // 真实渲染 BoardProperties，断言登录服务按钮携带 ui-panel-grid-span-2 占满整行
+  // 真实渲染 BoardProperties，断言单画板属性面板不再渲染重复的登录服务按钮
   const bpExtras = [
     'export const Selector = () => null;',
     'export const Switch = () => null;',
@@ -236,11 +236,9 @@ test('[业务] ServiceLoginFooter 含无障碍隐藏 label 并保存后收起；
     id: 'b1',
     boards: new Map([['b1', { id: 'b1', w: 390, h: 844, device: { kind: 'phone', orientation: 'portrait', isPc: false } }]]),
     history: { pending: false, save: async () => ({ ok: true }), report: () => {} },
-    canLoginService: () => true,
-    onLoginService: () => {},
   }));
-  assert.match(bpHtml, /class="ui-panel-grid-span-2"[^>]*data-testid="board-login-service"|data-testid="board-login-service"[^>]*class="ui-panel-grid-span-2"/);
-  assert.match(bpHtml, /data-icon="LogIn"[^>]*data-testid="board-login-service"|data-testid="board-login-service"[^>]*data-icon="LogIn"/);
+  assert.doesNotMatch(bpHtml, /board-login-service/);
+  assert.doesNotMatch(bpHtml, /登录服务/);
 });
 
 test('[业务] ServiceLoginModal：顶栏仅保留新标签与关闭按钮，公网评审底栏仅保留完成刷新按钮', async () => {
