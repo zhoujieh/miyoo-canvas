@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
-import { CANVAS_HOSTNAME } from '../../src/control.mjs';
+import { CANVAS_HOSTNAME } from '../../src/domains/kernel/control.mjs';
 
 export const appOrigin = `https://app--proj.${CANVAS_HOSTNAME}:47631`;
 export const source = await readFile(new URL('../../dist/bridge.js', import.meta.url), 'utf8');

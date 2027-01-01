@@ -2,14 +2,14 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import zlib from 'node:zlib';
-import { extractTopLevelGuidsFromKiwi } from '../src/figma/fig-kiwi-guids.mjs';
+import { extractTopLevelGuidsFromKiwi } from '../src/domains/surfaces/figma/fig-kiwi-guids.mjs';
 import {
   extractFigmetaFromHtml,
   normalizeFigmaNodeId,
   parseFigmaClipboardHtml,
   parseFigmaUrl,
-} from '../src/figma/figma-url-clipboard.mjs';
-import { decompressFigKiwiChunk, decompressZstdFallback } from '../src/figma/zstd-mini-decompress.mjs';
+} from '../src/domains/surfaces/figma/figma-url-clipboard.mjs';
+import { decompressFigKiwiChunk, decompressZstdFallback } from '../src/domains/surfaces/figma/zstd-mini-decompress.mjs';
 
 /**
  * 编码无符号变长整数（Kiwi LEB128）。

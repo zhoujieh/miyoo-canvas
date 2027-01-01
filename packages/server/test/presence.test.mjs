@@ -15,10 +15,10 @@ import {
   deriveBatchPresence,
   handlePresence,
   reconcileZombiePresence,
-} from '../src/presence.mjs';
+} from '../src/domains/collab/presence.mjs';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { createAgentRegistry, expectedOrcaAgentId } from '../src/agents.mjs';
-import { agentAckChanges, loadChangeSheet, notifyChanges, recallChangeItems } from '../src/changes.mjs';
+import { createAgentRegistry, expectedOrcaAgentId } from '../src/domains/agents-host/agents.mjs';
+import { agentAckChanges, loadChangeSheet, notifyChanges, recallChangeItems } from '../src/domains/changes/changes.mjs';
 
 const update = { agentId: 'codex:1', name: 'Codex · 首页', boardId: 'review-order', x: 0.4, y: 0 };
 const originMismatch = 'http://outside.invalid';

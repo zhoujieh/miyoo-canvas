@@ -139,8 +139,8 @@ async function runServerBootCheck() {
 
 async function runBotHomeChatResolveCheck() {
   const probeScript = [
-    "import { createOrcaHostAdapter } from './packages/server/src/host-wakeup.mjs';",
-    "import { createOrcaCliOps, tryParseOrcaJson } from './packages/server/src/orca-workspace.mjs';",
+    "import { createOrcaHostAdapter } from './packages/server/src/domains/agents-host/host-wakeup.mjs';",
+    "import { createOrcaCliOps, tryParseOrcaJson } from './packages/server/src/domains/agents-host/orca-workspace.mjs';",
     'const adapter = createOrcaHostAdapter();',
     'const cli = createOrcaCliOps();',
     'const listed = await adapter.listBots({ force: true });',
@@ -169,8 +169,8 @@ async function runBotHomeChatResolveCheck() {
 
 async function runBotSendProbeCheck() {
   const probeScript = [
-    "import { createOrcaHostAdapter } from './packages/server/src/host-wakeup.mjs';",
-    "import { buildSanitizedOrcaEnv, STRIPPED_ORCA_PARENT_ENV_KEYS } from './packages/server/src/orca-workspace.mjs';",
+    "import { createOrcaHostAdapter } from './packages/server/src/domains/agents-host/host-wakeup.mjs';",
+    "import { buildSanitizedOrcaEnv, STRIPPED_ORCA_PARENT_ENV_KEYS } from './packages/server/src/domains/agents-host/orca-workspace.mjs';",
     'const cleanEnv = buildSanitizedOrcaEnv(process.env);',
     'const leaked = STRIPPED_ORCA_PARENT_ENV_KEYS.filter(k => k in cleanEnv);',
     "const res = await createOrcaHostAdapter().sendToBot({ targetAddress: 'bot:__nonexistent_probe__', subject: 'probe', text: 'probe' });",
@@ -200,7 +200,7 @@ async function runBotSendProbeCheck() {
 
 async function runAgentSendCleanEnvCheck() {
   const probeScript = [
-    "import { createOrcaHostAdapter } from './packages/server/src/host-wakeup.mjs';",
+    "import { createOrcaHostAdapter } from './packages/server/src/domains/agents-host/host-wakeup.mjs';",
     "const res = await createOrcaHostAdapter().send({ sessionId: 'orca_session_id:00000000-0000-0000-0000-000000000000', text: 'probe' });",
     'console.log(JSON.stringify({ res }));',
   ].join('\n');

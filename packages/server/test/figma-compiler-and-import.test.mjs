@@ -5,10 +5,10 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
-import { collectFrameExportPlan } from '../src/figma/figma-compiler-gates.mjs';
-import { compileFigmaFrameToHtml } from '../src/figma/figma-html-compiler.mjs';
-import { createFigmaImportManager, handleFigmaApiRequest } from '../src/figma/figma-import-service.mjs';
-import { saveFigmaToken } from '../src/figma/figma-token-store.mjs';
+import { collectFrameExportPlan } from '../src/domains/surfaces/figma/figma-compiler-gates.mjs';
+import { compileFigmaFrameToHtml } from '../src/domains/surfaces/figma/figma-html-compiler.mjs';
+import { createFigmaImportManager, handleFigmaApiRequest } from '../src/domains/surfaces/figma/figma-import-service.mjs';
+import { saveFigmaToken } from '../src/domains/surfaces/figma/figma-token-store.mjs';
 
 /** @type {string[]} */
 const tempDirs = [];

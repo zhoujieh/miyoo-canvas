@@ -16,9 +16,9 @@ import {
   resolveSnapshotConcurrency,
   resolveSnapshotTtlMs,
   SHARED_BROWSER_IDLE_MS,
-} from '../src/board-snapshots.mjs';
-import { projectIdFor } from '../src/project-location.mjs';
-import { proxyRuntime } from '../src/proxy.mjs';
+} from '../src/domains/proxy-snapshot/board-snapshots.mjs';
+import { projectIdFor } from '../src/domains/kernel/project-location.mjs';
+import { proxyRuntime } from '../src/domains/proxy-snapshot/proxy.mjs';
 import { start } from '../src/server.mjs';
 
 const host = 'miyoo.localhost:47631';

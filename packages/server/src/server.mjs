@@ -19,13 +19,13 @@ import {
   createServerControlRouteHandler,
   createServerProxyDispatcher,
   DEFAULT_SERVER_PORT,
+  EFFECTIVE_RUNTIME_VERSION,
   ensureSafeProcessCwd,
   isBuiltinExampleProject,
   isMainEntry,
   kernelDomain,
   miyooHome,
   resolveProjectLocation,
-  RUNTIME_VERSION,
   safeEqualText,
   sendHttpResponse,
   sendJsonResponse,
@@ -203,7 +203,7 @@ async function bindAndActivateServer(ctx) {
     state.host = state.boundNetwork.host;
     state.release = lock
       ? await acquireLock(state.boundPort, {
-          version: RUNTIME_VERSION, projectDir: primaryMeta?.projectDir ?? null,
+          version: EFFECTIVE_RUNTIME_VERSION, projectDir: primaryMeta?.projectDir ?? null,
           profileDir: primaryMeta?.profileDir ?? null, projectId: primaryMeta?.projectId ?? null,
           slug: primaryMeta?.slug ?? null, token: controlToken,
         }, capturedMiyooHome)
@@ -316,6 +316,7 @@ export async function start(options = {}) {
 
   const publicAdminHandler = createPublicAdminHandler({
     network, cloudConfig, rateLimiter, capturedMiyooHome,
+    trustProxy: cloudConfig.trustProxy !== false,
     projectsBySlug: registry.projectsBySlug, runtimes: registry.runtimes, wsRegistry,
     getBoundNetwork: () => state.boundNetwork, send: sendHttpResponse, json: sendJsonResponse,
   });

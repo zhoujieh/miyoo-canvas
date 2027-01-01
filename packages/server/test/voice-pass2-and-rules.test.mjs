@@ -14,19 +14,19 @@ import {
   joinPass2ChunkTexts,
   resolvePass2AssetPaths,
   splitPcmForPass2,
-} from '../src/voice-local-asr-pass2.mjs';
+} from '../src/domains/voice/voice-local-asr-pass2.mjs';
 import {
   analyzePcmSilence,
   createVoiceLocalAsrService,
-} from '../src/voice-local-asr.mjs';
+} from '../src/domains/voice/voice-local-asr.mjs';
 import {
   applyDeterministicSelfCorrections,
   applyLcsContentGuardrail,
   runTier1Polish,
   selectTopHotwords,
   shouldEscalateToLlm,
-} from '../src/voice-polish-rules.mjs';
-import { createLocalPolishManager } from '../src/voice-local-polish.mjs';
+} from '../src/domains/voice/voice-polish-rules.mjs';
+import { createLocalPolishManager } from '../src/domains/voice/voice-local-polish.mjs';
 
 function makeTempDir(t) {
   const dir = mkdtempSync(path.join(tmpdir(), 'miyoo-voice-p0-test-'));

@@ -6,13 +6,13 @@ import path from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { upsertAgentSession } from '../src/agent-sessions.mjs';
+import { upsertAgentSession } from '../src/domains/agents-host/agent-sessions.mjs';
 import { installReplayWriteGuard } from '../src/bridge/anchor-replay.js';
-import { mutateChangeSheetDrafts, notifyChanges } from '../src/changes.mjs';
-import { createOrcaDirectManager } from '../src/orca-direct.mjs';
-import { projectIdFor } from '../src/project-location.mjs';
-import { listThreadTurns, readThreadTurn } from '../src/thread-store.mjs';
-import { resolveItemRouting } from '../src/wakeup-message.mjs';
+import { mutateChangeSheetDrafts, notifyChanges } from '../src/domains/changes/changes.mjs';
+import { createOrcaDirectManager } from '../src/domains/agents-host/orca-direct.mjs';
+import { projectIdFor } from '../src/domains/kernel/project-location.mjs';
+import { listThreadTurns, readThreadTurn } from '../src/domains/storage/thread-store.mjs';
+import { resolveItemRouting } from '../src/domains/agents-host/wakeup-message.mjs';
 
 async function setupWorkspace(t) {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'miyoo-229-fix-')));
@@ -244,7 +244,7 @@ test('[业务] #229 返修 P2：预检与直发失败回滚收敛 running 轮次
 
   // 3) thread-store SQLite WAL 跨进程并发写入：双子进程各写 6 轮，不丢任何一项
   const execFileAsync = promisify(execFile);
-  const threadStoreUrl = new URL('../src/thread-store.mjs', import.meta.url).href;
+  const threadStoreUrl = new URL('../src/domains/storage/thread-store.mjs', import.meta.url).href;
   const workerCode = `
     import { saveThreadTurn } from ${JSON.stringify(threadStoreUrl)};
     const [prefix, projectDir, profileDir, projectId] = process.argv.slice(1);

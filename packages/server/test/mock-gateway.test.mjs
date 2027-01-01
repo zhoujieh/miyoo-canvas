@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createMockGateway } from '../src/mock-gateway.mjs';
+import { createMockGateway } from '../src/domains/surfaces/mock-gateway.mjs';
 
 const profile = {
   id: 'shop-edge',

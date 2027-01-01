@@ -8,8 +8,8 @@
 - 跨源只读 `miyoo-frames` 静态托管域（禁脚本 CSP、逐级 `lstat` 禁软链）
 
 ## 核心入口
-- 服务端 Figma：`packages/server/src/figma/figma-import-service.mjs`、`packages/server/src/figma/figma-import-commit.mjs`、`packages/server/src/figma/figma-html-compiler.mjs`
-- 服务端 Frame：`packages/server/src/frames/frame-static-service.mjs`、`packages/server/src/frames/frame-override-patcher.mjs`、`packages/server/src/frames/frame-figma-routes.mjs`
+- 服务端 Figma：`packages/server/src/domains/surfaces/figma/figma-import-service.mjs`、`packages/server/src/domains/surfaces/figma/figma-import-commit.mjs`、`packages/server/src/domains/surfaces/figma/figma-html-compiler.mjs`
+- 服务端 Frame：`packages/server/src/domains/surfaces/frames/frame-static-service.mjs`、`packages/server/src/domains/surfaces/frames/frame-override-patcher.mjs`、`packages/server/src/domains/surfaces/frames/frame-figma-routes.mjs`
 - 画布 Figma：`packages/canvas/src/figma/figma-import-dialog.jsx`、`packages/canvas/src/figma/use-figma-import-controller.jsx`
 - 画布 Frame：`packages/canvas/src/frame/use-frame-draw.jsx`、`packages/canvas/src/frame/use-frame-creation.jsx`、`packages/canvas/src/frame/frame-preset-inspector.jsx`
 

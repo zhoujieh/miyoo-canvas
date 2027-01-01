@@ -8,8 +8,8 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { isValidProjectUuid, SCHEMA_VERSION, write } from '@miyoo/schema';
 import { ensureCanvasGitignore, initProject } from '../../mcp/src/init-project.mjs';
-import { projectScope, reviewMediaPrimaryScope } from '../src/project.mjs';
-import { projectIdFor } from '../src/project-location.mjs';
+import { projectScope, reviewMediaPrimaryScope } from '../src/domains/kernel/project.mjs';
+import { projectIdFor } from '../src/domains/kernel/project-location.mjs';
 import { start } from '../src/server.mjs';
 
 const WEBP_TINY = Buffer.from([

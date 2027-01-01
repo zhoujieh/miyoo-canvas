@@ -6,10 +6,10 @@ import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { serve } from '../src/server.mjs';
-import { expectedOrcaAgentId } from '../../server/src/agents.mjs';
+import { expectedOrcaAgentId } from '../../server/src/domains/agents-host/agents.mjs';
 import { start } from '../../server/src/server.mjs';
-import { hashDeliveryPayload } from '../../server/src/host-wakeup.mjs';
-import { profileDirFor, projectIdFor } from '../../server/src/project-location.mjs';
+import { hashDeliveryPayload } from '../../server/src/domains/agents-host/host-wakeup.mjs';
+import { profileDirFor, projectIdFor } from '../../server/src/domains/kernel/project-location.mjs';
 import { isolateProcessAgentEnv } from './helpers/test-utils.mjs';
 
 async function sendRpc(input, output, message) {

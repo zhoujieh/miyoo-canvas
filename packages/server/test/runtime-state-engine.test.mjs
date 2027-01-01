@@ -6,9 +6,9 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { createProjectStateEngine } from '../src/runtime-state-engine.mjs';
+import { createProjectStateEngine } from '../src/domains/storage/runtime-state-engine.mjs';
 import { start } from '../src/server.mjs';
-import { buildProjectsListPayload, clearBoardCountCache } from '../src/v14-routes.mjs';
+import { buildProjectsListPayload, clearBoardCountCache } from '../src/domains/kernel/v14-routes.mjs';
 
 const require = createRequire(import.meta.url);
 const cjsFsPromises = require('node:fs/promises');

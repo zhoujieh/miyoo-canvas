@@ -20,10 +20,10 @@ import {
   readServerLock,
   stopRunningServer,
   verifyLockHolder,
-} from '../src/control.mjs';
-import { lockFilePath } from '../src/project-location.mjs';
+} from '../src/domains/kernel/control.mjs';
+import { lockFilePath } from '../src/domains/kernel/project-location.mjs';
 import { start } from '../src/server.mjs';
-import { RUNTIME_VERSION } from '../src/version.mjs';
+import { RUNTIME_VERSION } from '../src/domains/kernel/version.mjs';
 
 const fixture = new URL('./fixtures/schema-v0/', import.meta.url);
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));

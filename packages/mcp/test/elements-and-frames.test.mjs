@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { start } from '@miyoo/server';
-import { closeAllLedgers } from '../../server/src/sqlite-ledger.mjs';
+import { closeAllLedgers } from '../../server/src/domains/storage/sqlite-ledger.mjs';
 import { createCanvasTools } from '../src/server.mjs';
 
 const fixture = new URL('../../server/test/fixtures/schema-v0/', import.meta.url);

@@ -8,20 +8,20 @@ import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { buildCanvasApiResponse, checkPublicProjectRoute } from '../src/public-review-guard.mjs';
+import { buildCanvasApiResponse, checkPublicProjectRoute } from '../src/domains/security-public/public-review-guard.mjs';
 import { start } from '../src/server.mjs';
 import {
   BROWSER_STT_MANIFEST,
   BROWSER_STT_MANIFEST_VERSION,
   BROWSER_STT_TOTAL_BYTES,
   isAllowedBrowserSttHost,
-} from '../src/voice-browser-stt-manifest.mjs';
+} from '../src/domains/voice/voice-browser-stt-manifest.mjs';
 import {
   createBrowserSttManager,
   isTunFakeIp,
   resolveBrowserSttPinnedAddresses,
   validateBrowserSttUrl,
-} from '../src/voice-browser-stt.mjs';
+} from '../src/domains/voice/voice-browser-stt.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 

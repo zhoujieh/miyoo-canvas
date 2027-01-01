@@ -4,14 +4,14 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
-import { readServerLock } from '../src/control.mjs';
-import { createNativeSurfaceRegistry } from '../src/native-surfaces.mjs';
-import { proxyRuntime } from '../src/proxy.mjs';
-import { SnapshotFetchError, assertBoardInProject } from '../src/safe-fetch.mjs';
+import { readServerLock } from '../src/domains/kernel/control.mjs';
+import { createNativeSurfaceRegistry } from '../src/domains/surfaces/native-surfaces.mjs';
+import { proxyRuntime } from '../src/domains/proxy-snapshot/proxy.mjs';
+import { SnapshotFetchError, assertBoardInProject } from '../src/domains/proxy-snapshot/safe-fetch.mjs';
 import { start } from '../src/server.mjs';
-import { createProjectRequestHandler } from '../src/server-project-routes.mjs';
-import { handleSurfaceProjectRoutes } from '../src/server-surfaces-routes.mjs';
-import { closeAllLedgers } from '../src/sqlite-ledger.mjs';
+import { createProjectRequestHandler } from '../src/domains/kernel/server-project-routes.mjs';
+import { handleSurfaceProjectRoutes } from '../src/domains/kernel/server-surfaces-routes.mjs';
+import { closeAllLedgers } from '../src/domains/storage/sqlite-ledger.mjs';
 
 const fixture = new URL('./fixtures/schema-v0/', import.meta.url);
 

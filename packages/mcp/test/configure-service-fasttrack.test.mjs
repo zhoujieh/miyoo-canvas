@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { profileDirFor, projectIdFor } from '../../server/src/project-location.mjs';
+import { profileDirFor, projectIdFor } from '../../server/src/domains/kernel/project-location.mjs';
 import { createCanvasTools } from '../src/server.mjs';
 
 async function setupProjectFixture(t, services = []) {

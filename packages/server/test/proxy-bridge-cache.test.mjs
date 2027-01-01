@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { start } from '../src/server.mjs';
-import { proxyRuntime, resolveProxyBoardContext, rewriteSafeAreaCss, rewriteSafeAreaHtml, rewriteSetCookie } from '../src/proxy.mjs';
+import { proxyRuntime, resolveProxyBoardContext, rewriteSafeAreaCss, rewriteSafeAreaHtml, rewriteSetCookie } from '../src/domains/proxy-snapshot/proxy.mjs';
 
 const example = new URL('./fixtures/schema-v0/canvas/', import.meta.url);
 

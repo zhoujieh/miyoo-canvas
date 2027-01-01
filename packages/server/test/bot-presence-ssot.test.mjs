@@ -4,26 +4,26 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { createAgentRegistry, expectedOrcaAgentId } from '../src/agents.mjs';
-import { createProjectAgentSessionsBridge } from '../src/agent-sessions-api.mjs';
+import { createAgentRegistry, expectedOrcaAgentId } from '../src/domains/agents-host/agents.mjs';
+import { createProjectAgentSessionsBridge } from '../src/domains/agents-host/agent-sessions-api.mjs';
 import {
   agentAckChanges,
   agentReportChanges,
   loadChangeSheet,
   notifyChanges,
-} from '../src/changes.mjs';
-import { buildBotAgentId } from '../src/host-bots.mjs';
-import { ORCA_ADAPTER_CAPABILITIES } from '../src/host-wakeup-adapter.mjs';
-import { hashDeliveryText, readDeliveryReceipt } from '../src/host-wakeup-receipts.mjs';
-import { syncInferredOrcaPresence } from '../src/orca-presence-observer.mjs';
+} from '../src/domains/changes/changes.mjs';
+import { buildBotAgentId } from '../src/domains/agents-host/host-bots.mjs';
+import { ORCA_ADAPTER_CAPABILITIES } from '../src/domains/agents-host/host-wakeup-adapter.mjs';
+import { hashDeliveryText, readDeliveryReceipt } from '../src/domains/agents-host/host-wakeup-receipts.mjs';
+import { syncInferredOrcaPresence } from '../src/domains/agents-host/orca-presence-observer.mjs';
 import {
   ANNOUNCE_WRITE_TTL_MS,
   DONE_LINGER_TTL_MS,
   announceWrite,
   createPresenceHub,
   deriveAggregatedBatchPresence,
-} from '../src/presence.mjs';
-import { projectIdFor } from '../src/project-location.mjs';
+} from '../src/domains/collab/presence.mjs';
+import { projectIdFor } from '../src/domains/kernel/project-location.mjs';
 import { start } from '../src/server.mjs';
 import { handleChangeTool } from '../../mcp/src/tools/changes.mjs';
 

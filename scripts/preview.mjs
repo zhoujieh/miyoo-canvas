@@ -4,8 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { readRecentProjects } from '../packages/server/src/control.mjs';
-import { DEFAULT_SERVER_PORT } from '../packages/server/src/project-location.mjs';
+import { readRecentProjects } from '../packages/server/src/domains/kernel/control.mjs';
+import { DEFAULT_SERVER_PORT } from '../packages/server/src/domains/kernel/project-location.mjs';
 import { start } from '../packages/server/src/server.mjs';
 
 export const INSTALLED_PORT = DEFAULT_SERVER_PORT;

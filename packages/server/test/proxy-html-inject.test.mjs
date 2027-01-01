@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { detectViewportFitFromHtml, injectBridge } from '../src/proxy-html-inject.mjs';
+import { detectViewportFitFromHtml, injectBridge } from '../src/domains/proxy-snapshot/proxy-html-inject.mjs';
 
 const PLAIN_HTML = '<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><h1>Hi</h1></body></html>';
 const COVER_HTML = '<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"></head><body><h1>Hi</h1></body></html>';

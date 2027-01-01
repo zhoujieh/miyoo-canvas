@@ -84,13 +84,13 @@ test('[G2 反向拦截] frame-static-service 新增托管目录忘了加入 publ
   const root = await mkdtemp(path.join(os.tmpdir(), 'miyoo-inv-g2-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(path.join(root, 'scripts'), { recursive: true });
-  await mkdir(path.join(root, 'packages/server/src/frames'), { recursive: true });
+  await mkdir(path.join(root, 'packages/server/src/domains/surfaces/frames'), { recursive: true });
 
   await writeFile(path.join(root, 'scripts/publish.mjs'), `
     export const WHITELIST_FILES = Object.freeze(['canvas.json', 'layout.json']);
     export const WHITELIST_DIRS = Object.freeze(['assets', 'frames']);
   `);
-  await writeFile(path.join(root, 'packages/server/src/frames/frame-static-service.mjs'), `
+  await writeFile(path.join(root, 'packages/server/src/domains/surfaces/frames/frame-static-service.mjs'), `
     export function parseAllowedFrameStaticPath(segments) {
       if (segments[0] === 'frames') return { relativePath: \`frames/\${segments[1]}\` };
       if (segments[0] === 'fonts') return { relativePath: \`fonts/\${segments[1]}\` };
@@ -105,14 +105,14 @@ test('[G2 反向拦截] frame-static-service 新增托管目录忘了加入 publ
 test('[G3 反向拦截] 白名单外裸 fetch 与缺少同源守卫的 proxyUpgrade 必须红灯', async t => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'miyoo-inv-g3-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  await mkdir(path.join(root, 'packages/server/src'), { recursive: true });
+  await mkdir(path.join(root, 'packages/server/src/domains/security-public'), { recursive: true });
 
   await writeFile(path.join(root, 'packages/server/src/rogue-fetch.mjs'), `
     export async function download(url) {
       return await fetch(url);
     }
   `);
-  await writeFile(path.join(root, 'packages/server/src/public-ws-upgrade.mjs'), `
+  await writeFile(path.join(root, 'packages/server/src/domains/security-public/public-ws-upgrade.mjs'), `
     export async function handleWsUpgradeRequest({ request, socket, head, resolved, routing, proxyUpgrade, network }) {
       if (!network.isPublicReview) {
         return proxyUpgrade(request, socket, head, resolved.service, routing?.policy, null);
@@ -129,9 +129,9 @@ test('[G3 反向拦截] 白名单外裸 fetch 与缺少同源守卫的 proxyUpgr
 test('[G3 反向拦截] 兄弟 if(!isPublicReview) 块内的守卫不得算作公网分支守卫，删掉 acquirePublicProxyUpgrade 必须红灯', async t => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'miyoo-inv-g3-sibling-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  await mkdir(path.join(root, 'packages/server/src'), { recursive: true });
+  await mkdir(path.join(root, 'packages/server/src/domains/security-public'), { recursive: true });
 
-  await writeFile(path.join(root, 'packages/server/src/public-ws-upgrade.mjs'), `
+  await writeFile(path.join(root, 'packages/server/src/domains/security-public/public-ws-upgrade.mjs'), `
     export async function handleWsUpgradeRequest({ request, socket, head, resolved, routing, proxyUpgrade, network }) {
       try {
         if (!network.isPublicReview) {

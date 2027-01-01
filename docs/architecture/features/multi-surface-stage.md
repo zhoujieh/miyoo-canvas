@@ -10,8 +10,8 @@
 ## 核心入口
 - 多端体验：`packages/canvas/src/runner/runner-overlay.jsx`、`packages/canvas/src/runner/use-runner-session.jsx`、`packages/canvas/src/runner/runner-chat-pane.jsx`
 - 面板 Chat：`packages/canvas/src/agents/pane-companion-dock.jsx`、`packages/canvas/src/agents/agent-picker-popover.jsx`
-- 动态组件库与舞台：`packages/canvas/src/component-library/register-component-library.jsx`、`packages/server/src/component-library-store.mjs`、`packages/mcp/stage-kit/miyoo-stage-kit.js`
-- 需求看板：`packages/canvas/src/requirement-board/register-requirement-board.jsx`、`packages/server/src/requirement-board-api.mjs`
+- 动态组件库与舞台：`packages/canvas/src/component-library/register-component-library.jsx`、`packages/server/src/domains/collab/component-library-store.mjs`、`packages/mcp/stage-kit/miyoo-stage-kit.js`
+- 需求看板：`packages/canvas/src/requirement-board/register-requirement-board.jsx`、`packages/server/src/domains/collab/requirement-board-api.mjs`
 
 ## 怎么验
 - `node --test --import ./scripts/test-guard-miyoo-home.mjs packages/mcp/test/stage-kit.test.mjs`

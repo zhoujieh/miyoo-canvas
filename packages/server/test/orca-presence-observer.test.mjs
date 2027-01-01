@@ -6,22 +6,22 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { createAgentRegistry, expectedOrcaAgentId } from '../src/agents.mjs';
-import { createProjectAgentSessionsBridge } from '../src/agent-sessions-api.mjs';
-import { matchProjectOrcaSessions } from '../src/orca-workspace.mjs';
+import { createAgentRegistry, expectedOrcaAgentId } from '../src/domains/agents-host/agents.mjs';
+import { createProjectAgentSessionsBridge } from '../src/domains/agents-host/agent-sessions-api.mjs';
+import { matchProjectOrcaSessions } from '../src/domains/agents-host/orca-workspace.mjs';
 import {
   inferOrcaSessionTargets,
   reconcileOrphanBuildingBoards,
   syncInferredOrcaPresence,
-} from '../src/orca-presence-observer.mjs';
+} from '../src/domains/agents-host/orca-presence-observer.mjs';
 import {
   BUILDING_LEASE_MAX_AGE_MS,
   BUILDING_LEASE_TTL_MS,
   DONE_LINGER_TTL_MS,
   createPresenceHub,
-} from '../src/presence.mjs';
-import { findNearestCanvasProjectRoot, resolveProjectLocation } from '../src/project-location.mjs';
-import { buildCanvasApiResponse } from '../src/public-review-guard.mjs';
+} from '../src/domains/collab/presence.mjs';
+import { findNearestCanvasProjectRoot, resolveProjectLocation } from '../src/domains/kernel/project-location.mjs';
+import { buildCanvasApiResponse } from '../src/domains/security-public/public-review-guard.mjs';
 
 const execFileAsync = promisify(execFile);
 

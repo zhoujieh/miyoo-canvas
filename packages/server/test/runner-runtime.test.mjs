@@ -2,9 +2,9 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import test from 'node:test';
-import { createFrameContexts, parseFrameOverrideHeader } from '../src/frame-context.mjs';
-import { proxyRuntime } from '../src/proxy.mjs';
-import { resolveProxyBoardContext } from '../src/proxy-board-context.mjs';
+import { createFrameContexts, parseFrameOverrideHeader } from '../src/domains/proxy-snapshot/frame-context.mjs';
+import { proxyRuntime } from '../src/domains/proxy-snapshot/proxy.mjs';
+import { resolveProxyBoardContext } from '../src/domains/proxy-snapshot/proxy-board-context.mjs';
 import {
   appContainerQueryParamNames,
   appContainerStorageIsolationKeys,
@@ -13,9 +13,9 @@ import {
   containerPayload,
   injectBridge,
   stripContainerCookiesForNonAppRequest,
-} from '../src/proxy-html-inject.mjs';
-import { buildCanvasApiResponse } from '../src/public-review-guard.mjs';
-import { handleSurfaceProjectRoutes } from '../src/server-surfaces-routes.mjs';
+} from '../src/domains/proxy-snapshot/proxy-html-inject.mjs';
+import { buildCanvasApiResponse } from '../src/domains/security-public/public-review-guard.mjs';
+import { handleSurfaceProjectRoutes } from '../src/domains/kernel/server-surfaces-routes.mjs';
 import { createNavigationModule } from '../src/bridge/navigation.js';
 import { installScopedLocalStorage } from '../src/bridge/container-safe-area.js';
 

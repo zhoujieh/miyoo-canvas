@@ -7,8 +7,8 @@ import {
   classifyProxyErrorCode,
   renderProxyErrorHtml,
   sanitizeProxyErrorSummary,
-} from '../src/proxy-error-page.mjs';
-import { proxyRequest, proxyRuntime } from '../src/proxy.mjs';
+} from '../src/domains/proxy-snapshot/proxy-error-page.mjs';
+import { proxyRequest, proxyRuntime } from '../src/domains/proxy-snapshot/proxy.mjs';
 
 test('[代理] buildProxyErrorMetadata 脱敏凭据并在公网模式下隐藏全部本机端口与内部路径', () => {
   const err = Object.assign(

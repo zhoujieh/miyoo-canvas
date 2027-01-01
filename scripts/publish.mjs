@@ -5,7 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { ALLOWED_CANVAS_IDENTITY_KEYS, findRepoCredentials, hasRepoCredentialValue, patch, read, SCHEMA_VERSION, StoreError, write } from '@miyoo/schema';
-import { findUnpulledAnnotations } from '../packages/server/src/public-sync.mjs';
+import { findUnpulledAnnotations } from '../packages/server/src/domains/security-public/public-sync.mjs';
 import {
   buildSyncWatermark,
   computeLocalProjectScope,

@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { readAllDeliveryReceipts } from '../../server/src/host-wakeup-receipts.mjs';
-import { projectIdFor } from '../../server/src/project-location.mjs';
+import { readAllDeliveryReceipts } from '../../server/src/domains/agents-host/host-wakeup-receipts.mjs';
+import { projectIdFor } from '../../server/src/domains/kernel/project-location.mjs';
 import { start } from '../../server/src/server.mjs';
 import { cleanMcpEnv, httpJson, launchMcp } from './helpers/mcp-changes-harness.mjs';
 

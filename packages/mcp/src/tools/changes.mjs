@@ -65,7 +65,7 @@ function createOfflineChangePresenceSync(ctx) {
       ? infoName
       : (isBotIdentity ? (infoName || effectiveId.slice(0, 40)) : (ctx.getClientDisplayName?.() ?? (infoName || effectiveId.slice(0, 40))));
     const preferredType = isBotIdentity ? (info.agentType ?? ctx.getClientType?.()) : (ctx.getClientType?.() ?? info.agentType);
-    const derived = info.derived ?? /** @type {any} */ (deriveBatchPresence)({
+    const derived = info.derived ?? deriveBatchPresence({
       ...info, agentId: effectiveId, name: preferredName, agentType: preferredType,
     });
     if (derived.mode === 'clear') {
@@ -102,10 +102,10 @@ export async function handleChangeTool(toolName, args, ctx) {
       ...(ctx.trustedCaller ? { trustedCaller: ctx.trustedCaller } : {}),
     }, ctx);
     if (fp.hit) return fp.data;
-    const location = await /** @type {any} */ (resolveProjectLocation)(ctx.project);
+    const location = await resolveProjectLocation(ctx.project);
     const projectRoot = await realpath(location.root);
     const profileDir = resolveEffectiveProfileDir(projectRoot, ctx.profile, ctx.miyooHomeDir);
-    return /** @type {any} */ (agentGetChanges)({
+    return agentGetChanges({
       projectDir: projectRoot,
       profileDir,
       agentId: args.agentId,
@@ -138,18 +138,18 @@ export async function handleChangeTool(toolName, args, ctx) {
         ...(ctx.trustedCaller ? { trustedCaller: ctx.trustedCaller } : {}),
       }, ctx);
       if (fp.hit) {
-        const location = await /** @type {any} */ (resolveProjectLocation)(ctx.project);
+        const location = await resolveProjectLocation(ctx.project);
         return { projectRoot: await realpath(location.root), result: fp.data };
       }
     }
 
-    const location = await /** @type {any} */ (resolveProjectLocation)(ctx.project);
+    const location = await resolveProjectLocation(ctx.project);
     const projectRoot = await realpath(location.root);
     const profileDir = resolveEffectiveProfileDir(projectRoot, ctx.profile, ctx.miyooHomeDir);
     const syncPresence = createOfflineChangePresenceSync(ctx);
     if (toolName === 'miyoo_ack_changes') {
       return {
-        result: await /** @type {any} */ (agentAckChanges)({
+        result: await agentAckChanges({
           projectDir: projectRoot,
           profileDir,
           agentId: args.agentId,
@@ -165,7 +165,7 @@ export async function handleChangeTool(toolName, args, ctx) {
     if (toolName === 'miyoo_report_changes') {
       return {
         projectRoot,
-        result: await /** @type {any} */ (agentReportChanges)({
+        result: await agentReportChanges({
           projectDir: projectRoot,
           profileDir,
           agentId: args.agentId,

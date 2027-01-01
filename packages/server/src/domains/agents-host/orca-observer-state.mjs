@@ -1,8 +1,8 @@
 // @ts-check
 import { disposeQuietly } from '@miyoo/schema/errors';
-import { recordSessionTurn } from '../../agent-sessions.mjs';
-import { settleDirectPresence } from '../../orca-direct-queue.mjs';
-import { extractTurnReplyMarkdown, saveThreadTurn } from '../../thread-store.mjs';
+import { recordSessionTurn } from './agent-sessions.mjs';
+import { settleDirectPresence } from './orca-direct-queue.mjs';
+import { extractTurnReplyMarkdown, saveThreadTurn } from '../storage/thread-store.mjs';
 import {
   buildDirectFailureMessage,
   catchDirectNull,

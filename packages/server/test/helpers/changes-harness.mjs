@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { projectIdFor } from '../../src/project-location.mjs';
+import { projectIdFor } from '../../src/domains/kernel/project-location.mjs';
 
 export async function setupIsolatedProject(t, { profileOverrides, annotations } = {}) {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-changes-srv-')));

@@ -128,7 +128,7 @@ export const scenarioTools = [
 /** @param {{ project: string, profile?: string, miyooHomeDir?: string }} params */
 /** @param {{ project: string, profile?: string, miyooHomeDir?: string }} params */
 async function resolveSafeLocalProfileTarget({ project, profile, miyooHomeDir }) {
-  const location = await /** @type {any} */ (resolveProjectLocation)(project);
+  const location = await resolveProjectLocation(project);
   const projectReal = await realpath(location.root);
   const projectId = projectIdFor(projectReal);
   const rawProfileDir = resolveEffectiveProfileDir(projectReal, profile, miyooHomeDir);
@@ -196,7 +196,7 @@ async function directLoopbackFetch({ origin, method, reqPath, cred }) {
   if (cookies) headers.cookie = cookies;
   for (const [k, v] of normalizeCredentialHeaders(cred?.headers)) headers[k] = v;
 
-  return /** @type {any} */ (requestLoopbackEndpoint)({
+  return requestLoopbackEndpoint({
     origin,
     method,
     reqPath,
@@ -453,7 +453,7 @@ async function handleRecordMock(args, ctx) {
     }
     const cred = resolvedIdentityId ? profile?.identities?.[resolvedIdentityId] : null;
     const fetched = await directLoopbackFetch({ origin: service.origin, method, reqPath, cred });
-    const sanitized = /** @type {any} */ (sanitizeRecordedResponse)({
+    const sanitized = sanitizeRecordedResponse({
       status: fetched.status,
       headers: fetched.headers,
       body: fetched.bodyBuffer,

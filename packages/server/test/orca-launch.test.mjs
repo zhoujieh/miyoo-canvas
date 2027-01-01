@@ -4,10 +4,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { expectedOrcaAgentId } from '../src/agents.mjs';
-import { buildBudgetedLaunchChangePrompt } from '../src/agent-launch-api.mjs';
-import { AGENT_SESSIONS_FILENAME, readAgentSessions } from '../src/agent-sessions.mjs';
-import { createOrcaHostAdapter } from '../src/host-wakeup.mjs';
+import { expectedOrcaAgentId } from '../src/domains/agents-host/agents.mjs';
+import { buildBudgetedLaunchChangePrompt } from '../src/domains/agents-host/agent-launch-api.mjs';
+import { AGENT_SESSIONS_FILENAME, readAgentSessions } from '../src/domains/agents-host/agent-sessions.mjs';
+import { createOrcaHostAdapter } from '../src/domains/agents-host/host-wakeup.mjs';
 import {
   formatSceneChatTitle,
   parseAgentModelsPayload,
@@ -16,8 +16,8 @@ import {
   VALID_ORCA_EFFORT_RE,
   VALID_ORCA_MODEL_RE,
   VALID_ORCA_OPERATION_RE,
-} from '../src/orca-launch.mjs';
-import { projectIdFor } from '../src/project-location.mjs';
+} from '../src/domains/agents-host/orca-launch.mjs';
+import { projectIdFor } from '../src/domains/kernel/project-location.mjs';
 import { start } from '../src/server.mjs';
 import { fetchPageToken } from './helpers/fetch-page-token.mjs';
 

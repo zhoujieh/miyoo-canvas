@@ -5,8 +5,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
 import { createCanvasTools } from '../src/server.mjs';
-import { getGroupSessionId, readAgentSessions } from '../../server/src/agent-sessions.mjs';
-import { projectIdFor } from '../../server/src/project-location.mjs';
+import { getGroupSessionId, readAgentSessions } from '../../server/src/domains/agents-host/agent-sessions.mjs';
+import { projectIdFor } from '../../server/src/domains/kernel/project-location.mjs';
 
 test('[MCP] #129 MCP miyoo_upsert_board 创建新分组与首次落板自动绑定，绝不抢占已有绑定', async t => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-autobind-')));

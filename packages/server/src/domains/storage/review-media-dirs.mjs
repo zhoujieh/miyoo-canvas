@@ -1,8 +1,24 @@
 // @ts-check
-import { constants } from 'node:fs';
+import { constants, existsSync } from 'node:fs';
 import { copyFile, link, mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { reviewMediaFallbackScopes, reviewMediaPrimaryScope, within } from '../../project.mjs';
+import { fileURLToPath } from 'node:url';
+import { reviewMediaFallbackScopes, reviewMediaPrimaryScope, within } from '../kernel/project.mjs';
+
+/**
+ * 向上探测仓库根目录（兼容源码 `src/domains/<d>/` 与打包产物 `dist/` 双目录深度）。
+ * @param {string} metaUrl
+ */
+export function resolveRepositoryRoot(metaUrl) {
+  let dir = path.dirname(fileURLToPath(metaUrl));
+  for (let depth = 0; depth < 6; depth += 1) {
+    if (existsSync(path.join(dir, 'packages', 'server', 'package.json'))) return dir;
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return fileURLToPath(new URL('../../../', metaUrl));
+}
 
 /**
  * 校验并解析单个评审媒体作用域目录，防止路径穿越回项目仓库或代码库目录。

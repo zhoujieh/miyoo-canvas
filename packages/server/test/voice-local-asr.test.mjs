@@ -26,7 +26,7 @@ import {
   defaultStartSherpaWorker,
   handleVoiceStreamRequest,
   isEmptyOrNoiseTranscript,
-} from '../src/voice-local-asr.mjs';
+} from '../src/domains/voice/voice-local-asr.mjs';
 import {
   DEFAULT_VOICE_RUNTIME_IDLE_MS,
   createIdleProcessReaper,
@@ -34,7 +34,7 @@ import {
   isAllowedVoiceRuntimeHost,
   resolveVoiceRuntimePinnedAddresses,
   validateVoiceRuntimeUrl,
-} from '../src/voice-runtime-manager.mjs';
+} from '../src/domains/voice/voice-runtime-manager.mjs';
 
 const publicLookup = async () => [{ address: '93.184.216.34', family: 4 }];
 const TEST_TOKEN = 'test-page-token-234';

@@ -167,7 +167,7 @@ async function upsertBoardOffline(file, args, profileOpt, miyooHomeDir, onBoardW
       );
       throw layoutErr;
     }
-    if (writtenLayout && journalDir) await /** @type {any} */ (recordLayoutWriteJournal)(journalDir, writtenLayout.etag, 'mcp');
+    if (writtenLayout && journalDir) await recordLayoutWriteJournal(journalDir, writtenLayout.etag, 'mcp');
   }
 
   const finalBoard = writtenCanvas.data.scenes.find((/** @type {any} */ b) => b.id === id) ?? built.up.board;
@@ -299,9 +299,9 @@ export async function handleBoardTool(toolName, args, ctx) {
   });
 
   if (toolName === 'miyoo_upsert_board' && placedIntoGroup && resolvedGroupId && ctx.trustedCaller?.sessionId) {
-    const projectRoot = writtenProjectRoot ?? await realpath((await /** @type {any} */ (resolveProjectLocation)(ctx.project)).root);
+    const projectRoot = writtenProjectRoot ?? await realpath((await resolveProjectLocation(ctx.project)).root);
     const profileDir = resolveEffectiveProfileDir(projectRoot, ctx.profile, ctx.miyooHomeDir);
-    await /** @type {any} */ (autoBindSessionGroup)({
+    await autoBindSessionGroup({
       projectDir: projectRoot, profileDir, projectId: projectIdFor(projectRoot), sessionId: ctx.trustedCaller.sessionId,
       agentId: ctx.registeredAgentId ?? null, groupId: resolvedGroupId, origin: 'mcp',
       provider: ctx.getClientType?.() ?? null, label: sanitizeDisplayName(args.agentName, 40) ?? ctx.getClientDisplayName?.() ?? null,

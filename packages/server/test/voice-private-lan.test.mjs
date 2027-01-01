@@ -5,13 +5,13 @@ import { EventEmitter } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { createLocalPolishManager } from '../src/voice-local-polish.mjs';
+import { createLocalPolishManager } from '../src/domains/voice/voice-local-polish.mjs';
 import {
   buildOpenAiChatTargetUrl,
   buildUpstreamPayload,
   isRfc1918PrivateIpv4,
   validateAndPinVoiceEndpoint,
-} from '../src/voice-summarize.mjs';
+} from '../src/domains/voice/voice-summarize.mjs';
 
 test('[鉴权] voice-private-lan：RFC1918 私网 IPv4 边界判定、自定义 HTTP/HTTPS 放行与 SSRF 红线（#299）', async () => {
   for (const okIp of ['10.0.0.5', '172.16.0.1', '172.31.0.33', '192.168.97.68']) {

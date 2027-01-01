@@ -1,4 +1,4 @@
-import { projectIdFor } from '../../server/src/project-location.mjs';
+import { projectIdFor } from '@miyoo/server/project-location';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';

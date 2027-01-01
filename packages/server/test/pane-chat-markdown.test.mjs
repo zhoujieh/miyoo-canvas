@@ -5,9 +5,9 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { profileDirFor } from '../src/project-location.mjs';
-import { handleV14ProjectRoute } from '../src/v14-routes.mjs';
-import { cleanMultilineMarkdown, extractTurnReplyExcerpt, extractTurnReplyMarkdown } from '../src/thread-store.mjs';
+import { profileDirFor } from '../src/domains/kernel/project-location.mjs';
+import { handleV14ProjectRoute } from '../src/domains/kernel/v14-routes.mjs';
+import { cleanMultilineMarkdown, extractTurnReplyExcerpt, extractTurnReplyMarkdown } from '../src/domains/storage/thread-store.mjs';
 
 const ORIGIN = 'http://127.0.0.1:4310';
 const PAGE_TOKEN = 'test-page-token';

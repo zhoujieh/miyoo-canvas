@@ -292,7 +292,7 @@ export async function planBoards(file, args, profileOpt, miyooHomeDir, onBoardsW
       });
       if (writtenLayout) {
         layoutNodes = writtenLayout.data.nodes ?? {};
-        if (journalDir) await /** @type {any} */ (recordLayoutWriteJournal)(journalDir, writtenLayout.etag, 'mcp');
+        if (journalDir) await recordLayoutWriteJournal(journalDir, writtenLayout.etag, 'mcp');
       }
     } catch (layoutErr) {
       await disposeQuietly(
@@ -355,11 +355,11 @@ export async function handlePlanBoards(args, ctx) {
 
   const groupIds = planMeta?.placedGroupIds ?? [];
   if (groupIds.length && ctx.trustedCaller?.sessionId) {
-    const projectRoot = writtenProjectRoot ?? await realpath((await /** @type {any} */ (resolveProjectLocation)(ctx.project)).root);
+    const projectRoot = writtenProjectRoot ?? await realpath((await resolveProjectLocation(ctx.project)).root);
     const profileDir = resolveEffectiveProfileDir(projectRoot, ctx.profile, ctx.miyooHomeDir);
     const displayLabel = sanitizeDisplayName(args.agentName, 40) ?? ctx.getClientDisplayName?.() ?? null;
     for (const groupId of groupIds) {
-      await /** @type {any} */ (autoBindSessionGroup)({
+      await autoBindSessionGroup({
         projectDir: projectRoot, profileDir, projectId: projectIdFor(projectRoot),
         sessionId: ctx.trustedCaller.sessionId, agentId: ctx.registeredAgentId ?? null,
         groupId, origin: 'mcp', provider: ctx.getClientType?.() ?? null, label: displayLabel,

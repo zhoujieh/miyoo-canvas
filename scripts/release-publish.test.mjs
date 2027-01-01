@@ -53,9 +53,9 @@ function createVersionFixture(rootDir, version = '1.0.0') {
   for (const [rel, data] of pkgFiles) {
     writeJson(path.join(rootDir, rel), data);
   }
-  mkdirSync(path.join(rootDir, 'packages/server/src'), { recursive: true });
+  mkdirSync(path.join(rootDir, 'packages/server/src/domains/kernel'), { recursive: true });
   writeFileSync(
-    path.join(rootDir, 'packages/server/src/version.mjs'),
+    path.join(rootDir, 'packages/server/src/domains/kernel/version.mjs'),
     `export const RUNTIME_VERSION = '${version}';\n`,
     'utf8',
   );

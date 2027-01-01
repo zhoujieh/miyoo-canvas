@@ -4,16 +4,16 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { createOrcaHostAdapter } from '../src/host-wakeup.mjs';
-import { CANVAS_HOSTNAME } from '../src/control.mjs';
-import { projectIdFor } from '../src/project-location.mjs';
+import { createOrcaHostAdapter } from '../src/domains/agents-host/host-wakeup.mjs';
+import { CANVAS_HOSTNAME } from '../src/domains/kernel/control.mjs';
+import { projectIdFor } from '../src/domains/kernel/project-location.mjs';
 import { start } from '../src/server.mjs';
 import {
   agentAckChanges,
   agentGetChanges,
   agentReportChanges,
   notifyChanges,
-} from '../src/changes.mjs';
+} from '../src/domains/changes/changes.mjs';
 import { httpJson, setupIsolatedProject, trackApp } from './helpers/changes-harness.mjs';
 
 test('[业务] R2 可逆 missing 语义：源单条缺席后写入与重启保留验证/批次并可同 ID 回归恢复 vs 显式删除不可逆且绝不复活', async t => {

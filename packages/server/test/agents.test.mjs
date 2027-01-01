@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { createAgentRegistry, expectedOrcaAgentId } from '../src/agents.mjs';
-import { createOrcaHostAdapter, extractOrcaSessionTitle } from '../src/host-wakeup.mjs';
+import { createAgentRegistry, expectedOrcaAgentId } from '../src/domains/agents-host/agents.mjs';
+import { createOrcaHostAdapter, extractOrcaSessionTitle } from '../src/domains/agents-host/host-wakeup.mjs';
 import {
   agentAckChanges,
   agentGetChanges,
@@ -15,12 +15,12 @@ import {
   mutateChangeSheetDrafts,
   notifyChanges,
   retryBatchDelivery,
-} from '../src/changes.mjs';
-import { recordRecentProject } from '../src/control.mjs';
-import { sanitizeDisplayName } from '../src/presence.mjs';
-import { projectIdFor } from '../src/project-location.mjs';
+} from '../src/domains/changes/changes.mjs';
+import { recordRecentProject } from '../src/domains/kernel/control.mjs';
+import { sanitizeDisplayName } from '../src/domains/collab/presence.mjs';
+import { projectIdFor } from '../src/domains/kernel/project-location.mjs';
 import { start } from '../src/server.mjs';
-import { closeAllLedgers } from '../src/sqlite-ledger.mjs';
+import { closeAllLedgers } from '../src/domains/storage/sqlite-ledger.mjs';
 const cleanupTemp = temp => (closeAllLedgers(), rm(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 }));
 
 test('[业务] createAgentRegistry 登记、心跳续期、超时清理与主动注销', () => {

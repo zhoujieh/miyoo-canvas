@@ -5,10 +5,10 @@ import {
   DELEGABLE_CLAIM_STATUSES,
   selectBatchMatchCandidates,
   tryMatchDelegatedBatch,
-} from '../../changes-delegation.mjs';
-import { BATCH_STATUS } from '../../changes-sync.mjs';
-import { readDeliveryReceipt, resolveHostAdapter } from '../../host-wakeup.mjs';
-import { redactHeadersAndSecrets } from '../../public-proxy-policy.mjs';
+} from './changes-delegation.mjs';
+import { BATCH_STATUS } from './changes-sync.mjs';
+import { readDeliveryReceipt, resolveHostAdapter } from '../agents-host/host-wakeup.mjs';
+import { redactHeadersAndSecrets } from '../security-public/public-proxy-policy.mjs';
 
 /**
  * @param {string} scope

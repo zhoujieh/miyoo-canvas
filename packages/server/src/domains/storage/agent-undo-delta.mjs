@@ -1,6 +1,6 @@
 // @ts-check
 import { deepEqualJson } from '@miyoo/schema/canvas-mutations';
-import { appendOpLog } from '../../sqlite-ledger.mjs';
+import { appendOpLog } from './sqlite-ledger.mjs';
 
 export const MAX_AGENT_UNDO_DELTA_BYTES = 128 * 1024;
 const CANVAS_DELTA_COLLECTIONS = Object.freeze(['groups', 'pages', 'scenes', 'links', 'elements']);

@@ -20,9 +20,9 @@ import {
   VOICE_ASR_MANIFEST_VERSION,
   createVoiceLocalAsrService,
   isVoiceAsrPlatformSupported,
-} from '../packages/server/src/voice-local-asr.mjs';
-import { createLocalPolishManager } from '../packages/server/src/voice-local-polish.mjs';
-import { applyLcsContentGuardrail } from '../packages/server/src/voice-polish-rules.mjs';
+} from '../packages/server/src/domains/voice/voice-local-asr.mjs';
+import { createLocalPolishManager } from '../packages/server/src/domains/voice/voice-local-polish.mjs';
+import { applyLcsContentGuardrail } from '../packages/server/src/domains/voice/voice-polish-rules.mjs';
 
 const SAMPLE_RATE = VOICE_ASR_DEFAULT_SAMPLE_RATE;
 const BYTES_PER_SAMPLE = 2;

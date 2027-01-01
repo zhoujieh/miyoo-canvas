@@ -20,9 +20,9 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { forcePublicAnnotationTrust, patch, read, SCHEMA_VERSION, StoreError, write } from '@miyoo/schema';
-import { DELETED_ANNOTATIONS_KEY, DELETED_REPLIES_KEY } from '../packages/server/src/edits-annotations.mjs';
-import { profileDirFor, projectIdFor, resolveProjectLocation } from '../packages/server/src/project-location.mjs';
-import { MEDIA_MIME_SPECS, normalizeMediaMime } from '../packages/server/src/review-media.mjs';
+import { DELETED_ANNOTATIONS_KEY, DELETED_REPLIES_KEY } from '../packages/server/src/domains/changes/edits-annotations.mjs';
+import { profileDirFor, projectIdFor, resolveProjectLocation } from '../packages/server/src/domains/kernel/project-location.mjs';
+import { MEDIA_MIME_SPECS, normalizeMediaMime } from '../packages/server/src/domains/storage/review-media.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -47,7 +47,7 @@ export function computeProjectScopeFromPaths(descDir, profileDir) {
 }
 
 /**
- * 与 `packages/server/src/project.mjs` 的 `projectScope` 完全一致的本机作用域哈希。
+ * 与 `packages/server/src/domains/kernel/project.mjs` 的 `projectScope` 完全一致的本机作用域哈希。
  */
 export async function computeLocalProjectScope(descDir, profileDir) {
   const normalizedProfile = normalizeOptionalDir(profileDir);

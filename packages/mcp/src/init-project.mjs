@@ -401,7 +401,7 @@ export async function initProject({
     await assertSafeRelativeSubpath(targetBase, args.canvasDir, { exactName: 'canvas' });
   }
 
-  const location = await /** @type {any} */ (resolveProjectLocation)(targetBase, { preferNearestCanvas: false });
+  const location = await resolveProjectLocation(targetBase, { preferNearestCanvas: false });
   const mainRoot = location.root;
   if (await isMiyooSourceRepoRoot(mainRoot) || await isMiyooSourceRepoRoot(targetBase)) {
     throw new Error(

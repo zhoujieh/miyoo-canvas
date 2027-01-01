@@ -4,7 +4,7 @@ import http from 'node:http';
 import { mkdtemp, access, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { lockFilePath } from '../src/project-location.mjs';
+import { lockFilePath } from '../src/domains/kernel/project-location.mjs';
 import { start } from '../src/server.mjs';
 
 test('app.close() 在存在活跃 HTTP 长连接时 1500ms 内完成关服并释放端口与锁文件', async () => {

@@ -2,15 +2,15 @@
 import { disposeQuietly } from '@miyoo/schema/errors';
 import { isPlainObject } from '@miyoo/schema/runtime-primitives';
 import { isRunnerVirtualBoardId } from '@miyoo/schema/surface-model';
-import { sanitizeNativeParams, sanitizeOverrideRoute, sanitizeOverrideScheme } from '../../native-live-helpers.mjs';
-import { resolveVirtualRunnerNativeBoard } from '../../runner-native-target.mjs';
+import { sanitizeNativeParams, sanitizeOverrideRoute, sanitizeOverrideScheme } from './native-live-helpers.mjs';
+import { resolveVirtualRunnerNativeBoard } from './runner-native-target.mjs';
 import {
   autoPrepareSurface,
   cleanupSurfaceResources,
   openIosSimulatorWindow,
   probeNativeSimulators,
-} from '../../surface-doctor.mjs';
-import { DEVICE_ID_RE } from '../../surface-doctor-plans.mjs';
+} from './surface-doctor.mjs';
+import { DEVICE_ID_RE } from './surface-doctor-plans.mjs';
 
 const SIMULATOR_STATUS_CACHE_TTL_MS = 15_000;
 const VALID_SIM_PLATFORMS = new Set(['ios', 'android']);

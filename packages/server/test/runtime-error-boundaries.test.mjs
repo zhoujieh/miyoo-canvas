@@ -8,13 +8,13 @@ import {
   cleanRecentProjects,
   ensureProjectServer,
   readRecentProjects,
-} from '../src/control.mjs';
-import { createIdbCompanionPool } from '../src/idb-companion-client.mjs';
-import { createMiniappRuntimeManager } from '../src/miniapp-runtime.mjs';
-import { createNativeLiveSessionManager } from '../src/native-live-session.mjs';
-import { lockFilePath, recentProjectsFilePath } from '../src/project-location.mjs';
-import { acquireLock } from '../src/server-registry.mjs';
-import { diagnoseSurfaceEnvironment } from '../src/surface-doctor.mjs';
+} from '../src/domains/kernel/control.mjs';
+import { createIdbCompanionPool } from '../src/domains/surfaces/idb-companion-client.mjs';
+import { createMiniappRuntimeManager } from '../src/domains/surfaces/miniapp-runtime.mjs';
+import { createNativeLiveSessionManager } from '../src/domains/surfaces/native-live-session.mjs';
+import { lockFilePath, recentProjectsFilePath } from '../src/domains/kernel/project-location.mjs';
+import { acquireLock } from '../src/domains/kernel/server-registry.mjs';
+import { diagnoseSurfaceEnvironment } from '../src/domains/surfaces/surface-doctor.mjs';
 
 function captureConsoleErrors(fn) {
   const original = console.error;

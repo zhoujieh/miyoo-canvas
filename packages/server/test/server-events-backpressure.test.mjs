@@ -9,16 +9,16 @@ import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { describe, test } from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { ensureProjectServer } from '../src/control.mjs';
-import { projectIdFor } from '../src/project-location.mjs';
-import { proxyRequest, proxyRuntime } from '../src/proxy.mjs';
+import { ensureProjectServer } from '../src/domains/kernel/control.mjs';
+import { projectIdFor } from '../src/domains/kernel/project-location.mjs';
+import { proxyRequest, proxyRuntime } from '../src/domains/proxy-snapshot/proxy.mjs';
 import {
   SSE_HEARTBEAT_INTERVAL_MS,
   SSE_KEEPALIVE_DELAY_MS,
   SSE_MAX_BACKLOG_BYTES,
   createProjectEvents,
   createSseBroadcastHub,
-} from '../src/server-events.mjs';
+} from '../src/domains/kernel/server-events.mjs';
 import { start } from '../src/server.mjs';
 
 async function makeTempDir(t, prefix = 'miyoo-p06-') {

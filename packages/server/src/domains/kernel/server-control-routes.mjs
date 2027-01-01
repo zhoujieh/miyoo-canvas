@@ -2,16 +2,16 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { isUserRunnableService } from '@miyoo/schema/board-subdomain';
-import { enforcePublicRootAccess } from '../../public-auth.mjs';
-import { redactHeadersAndSecrets } from '../../public-proxy-policy.mjs';
+import { enforcePublicRootAccess } from '../security-public/public-auth.mjs';
+import { redactHeadersAndSecrets } from '../security-public/public-proxy-policy.mjs';
 import {
   redactOutboundPayload,
   verifySameOriginAndPageToken,
-} from '../../security-gateway.mjs';
-import { handlePatchProject } from '../../server-project-patch.mjs';
-import { handleRegisterProject } from '../../server-registry.mjs';
-import { buildProjectsListPayload, readJsonBodyLimited as readJsonBody } from '../../v14-routes.mjs';
-import { RUNTIME_VERSION } from '../../version.mjs';
+} from '../security-public/security-gateway.mjs';
+import { handlePatchProject } from './server-project-patch.mjs';
+import { handleRegisterProject } from './server-registry.mjs';
+import { buildProjectsListPayload, readJsonBodyLimited as readJsonBody } from './v14-routes.mjs';
+import { EFFECTIVE_RUNTIME_VERSION } from './version.mjs';
 import { createUiStaticCache } from './ui-static-cache.mjs';
 
 /** @type {Record<string, string>} */
@@ -32,7 +32,7 @@ export const STATIC_MIME_TYPES = Object.freeze({
   '.ico': 'image/x-icon',
 });
 
-/** @type {import('../../server-types-b.d.mts').SendFn} */
+/** @type {import('./server-types-b.d.mts').SendFn} */
 export const sendHttpResponse = (response, status, body, headers = {}) => {
   const hasContentType = Object.keys(headers).some(key => key.toLowerCase() === 'content-type');
   const nextHeaders = typeof body === 'string' && !hasContentType
@@ -42,7 +42,7 @@ export const sendHttpResponse = (response, status, body, headers = {}) => {
   response.end(body);
 };
 
-/** @type {import('../../server-types-b.d.mts').JsonFn} */
+/** @type {import('./server-types-b.d.mts').JsonFn} */
 export const sendJsonResponse = (response, status, body, headers) => sendHttpResponse(
   response,
   status,
@@ -61,7 +61,7 @@ function formatFrameOriginMeta(rawSources) {
 
 /**
  * 创建画布首页 HTML 壳渲染器（注入 PageToken 与 CSP meta）
- * @param {{ dist: string, isPublicReview: boolean, send?: import('../../server-types-b.d.mts').SendFn }} opts
+ * @param {{ dist: string, isPublicReview: boolean, send?: import('./server-types-b.d.mts').SendFn }} opts
  */
 export function createCanvasShellRenderer({ dist, isPublicReview, send = sendHttpResponse }) {
   /** @param {any} response @param {{ pageToken?: string | null, sources?: string, connectSources?: string | null }} [opts] */
@@ -118,7 +118,7 @@ async function handleRootStatusRequest(ctx) {
     : { activeCount: 0, active: [], recentFailures: [] };
   return json(response, 200, {
     ok: true,
-    version: RUNTIME_VERSION,
+    version: EFFECTIVE_RUNTIME_VERSION,
     pid: process.pid,
     port: getBoundPort(),
     origin: boundNetwork.origin,
@@ -158,7 +158,7 @@ async function handleEnvironmentDoctorRequest(ctx) {
   const projectDir = (typeof queryProjectDir === 'string' && queryProjectDir.trim())
     ? queryProjectDir.trim()
     : (primaryMeta?.projectDir ?? null);
-  const { diagnoseSurfaceEnvironment } = await import('../../surface-doctor.mjs');
+  const { diagnoseSurfaceEnvironment } = await import('../surfaces/surface-doctor.mjs');
   const report = await diagnoseSurfaceEnvironment({ projectDir: projectDir ?? undefined });
   return json(response, 200, {
     ok: true,
@@ -235,7 +235,7 @@ async function tryHandleControlApiRoute(normalizedControlPath, ctx) {
     await handleRegisterProject({
       request, response, send, json, readJsonBody,
       lock, controlToken, validControlToken,
-      boundPort: getBoundPort(), capturedMiyooHome, runtimeVersion: RUNTIME_VERSION,
+      boundPort: getBoundPort(), capturedMiyooHome, runtimeVersion: EFFECTIVE_RUNTIME_VERSION,
       primaryMeta, projectsBySlug, syncRegistry, registerMeta, reconcileProject,
     });
     return true;

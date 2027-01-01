@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { CANVAS_HOSTNAME } from '../src/control.mjs';
+import { CANVAS_HOSTNAME } from '../src/domains/kernel/control.mjs';
 import { start } from '../src/server.mjs';
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';

@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { CHAT_ENABLED_PANE_IDS, PANE_THREAD_KEY_RE as SCHEMA_PANE_RE, buildPaneThreadKey } from '@miyoo/schema/surface-model';
-import { PANE_THREAD_KEY_RE, buildPanePromptEnvelope, isAllowedPaneThreadKey } from '../src/pane-chat-api.mjs';
-import { PANE_ENVELOPE_FORMATTERS } from '../src/pane-chat-envelope.mjs';
-import { handleV14ProjectRoute } from '../src/v14-routes.mjs';
+import { PANE_THREAD_KEY_RE, buildPanePromptEnvelope, isAllowedPaneThreadKey } from '../src/domains/collab/pane-chat-api.mjs';
+import { PANE_ENVELOPE_FORMATTERS } from '../src/domains/collab/pane-chat-envelope.mjs';
+import { handleV14ProjectRoute } from '../src/domains/kernel/v14-routes.mjs';
 
 const ORIGIN = 'http://127.0.0.1:4310';
 const PAGE_TOKEN = 'test-runner-page-token';

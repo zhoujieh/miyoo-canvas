@@ -20,18 +20,18 @@ import {
   resolveBoardGroupId,
   unlinkAgentSession,
   upsertAgentSession,
-} from '../src/agent-sessions.mjs';
-import { createProjectAgentSessionsBridge } from '../src/agent-sessions-api.mjs';
-import { createAgentRegistry } from '../src/agents.mjs';
-import { createOrcaHostAdapter, expectedOrcaAgentId } from '../src/host-wakeup.mjs';
-import { createPresenceHub } from '../src/presence.mjs';
-import { projectIdFor } from '../src/project-location.mjs';
+} from '../src/domains/agents-host/agent-sessions.mjs';
+import { createProjectAgentSessionsBridge } from '../src/domains/agents-host/agent-sessions-api.mjs';
+import { createAgentRegistry } from '../src/domains/agents-host/agents.mjs';
+import { createOrcaHostAdapter, expectedOrcaAgentId } from '../src/domains/agents-host/host-wakeup.mjs';
+import { createPresenceHub } from '../src/domains/collab/presence.mjs';
+import { projectIdFor } from '../src/domains/kernel/project-location.mjs';
 import { start } from '../src/server.mjs';
-import { resolveItemRouting } from '../src/wakeup-message.mjs';
+import { resolveItemRouting } from '../src/domains/agents-host/wakeup-message.mjs';
 import { fetchPageToken } from './helpers/fetch-page-token.mjs';
 
 const execFileAsync = promisify(execFile);
-const agentSessionsModuleUrl = new URL('../src/agent-sessions.mjs', import.meta.url).href;
+const agentSessionsModuleUrl = new URL('../src/domains/agents-host/agent-sessions.mjs', import.meta.url).href;
 
 function httpJson(origin, pathname, { method = 'GET', headers = {}, body } = {}) {
   return new Promise((resolve, reject) => {

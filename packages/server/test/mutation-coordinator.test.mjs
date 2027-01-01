@@ -3,10 +3,10 @@ import { chmod, mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { mutateProjectDocument, runPureDocumentMutation } from '../src/mutation-coordinator.mjs';
-import { createOrcaDirectManager } from '../src/orca-direct.mjs';
-import { createProjectStateEngine } from '../src/runtime-state-engine.mjs';
-import { read, SCHEMA_VERSION, StoreError, write } from '../src/schema-backup.mjs';
+import { mutateProjectDocument, runPureDocumentMutation } from '../src/domains/storage/mutation-coordinator.mjs';
+import { createOrcaDirectManager } from '../src/domains/agents-host/orca-direct.mjs';
+import { createProjectStateEngine } from '../src/domains/storage/runtime-state-engine.mjs';
+import { read, SCHEMA_VERSION, StoreError, write } from '../src/domains/storage/schema-backup.mjs';
 import {
   closeAllLedgers,
   getLedgerDeliveryReceipt,
@@ -14,7 +14,7 @@ import {
   openLedger,
   upsertLedgerDeliveryReceipt,
   upsertLedgerThreadTurn,
-} from '../src/sqlite-ledger.mjs';
+} from '../src/domains/storage/sqlite-ledger.mjs';
 
 async function createTempWorkspace(prefix) {
   const root = await mkdtemp(path.join(os.tmpdir(), prefix));

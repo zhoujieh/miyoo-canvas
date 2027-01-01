@@ -188,7 +188,7 @@ export const componentLibraryTools = [
 
 /** @param {string} project */
 async function resolveProjectLocations(project) {
-  const location = await /** @type {any} */ (resolveProjectLocation)(project);
+  const location = await resolveProjectLocation(project);
   const projectRoot = await realpath(location.root);
   return { projectRoot, descDir: path.join(projectRoot, 'canvas') };
 }
@@ -266,7 +266,7 @@ async function handleUpsertComponentLibrary(args, ctx) {
     }
     if (Array.isArray(removeComponentIds) && removeComponentIds.length > 0) body.removeComponentIds = removeComponentIds;
     const remote = await callServerHttpFastpath({
-      ctx, method: 'PUT', subpath: '/api/component-library', body, errorLabel: '组件库接口返回',
+      ctx, method: 'PUT', subpath: '/api/component-library', body, errorLabel: '组件库接口返回', forbidOfflineWhenAlive: true,
     });
     if (remote.hit) {
       mode = 'server';

@@ -9,8 +9,8 @@
 
 ## 核心入口
 - MCP 服务与工具：`packages/mcp/src/server.mjs`、`packages/mcp/src/tools/get-state.mjs`、`packages/mcp/src/tools/batch.mjs`、`packages/mcp/src/tools/changes.mjs`
-- 内存直通：`packages/mcp/src/fastpath-client.mjs`、`packages/server/src/mcp-fastpath.mjs`
-- 内桥与热会话：`packages/schema/src/bridge-messages.mjs`、`packages/server/src/bridge/index.js`、`packages/canvas/src/board/board-bridge.jsx`、`packages/server/src/native-live-session.mjs`
+- 内存直通：`packages/mcp/src/fastpath-client.mjs`、`packages/server/src/domains/kernel/mcp-fastpath.mjs`
+- 内桥与热会话：`packages/schema/src/bridge-messages.mjs`、`packages/server/src/bridge/index.js`、`packages/canvas/src/board/board-bridge.jsx`、`packages/server/src/domains/surfaces/native-live-session.mjs`
 
 ## 怎么验
 - `node --test packages/mcp/test/server.test.mjs packages/mcp/test/batch-and-state.test.mjs packages/server/test/mcp-fastpath.test.mjs`

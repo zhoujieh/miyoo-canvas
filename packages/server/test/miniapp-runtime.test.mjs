@@ -17,7 +17,7 @@ import {
   isMiniappRuntimeInstalled,
   resolveMiniappRuntimePaths,
   upsertMiniappLocalService,
-} from '../src/miniapp-runtime.mjs';
+} from '../src/domains/surfaces/miniapp-runtime.mjs';
 
 function makeFakeChild({ stdoutLines = [], stderrLines = [], exitCode = 0, autoExit = true } = {}) {
   const child = new EventEmitter();

@@ -4,9 +4,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { read, SCHEMA_VERSION, write } from '@miyoo/schema';
-import { createLayoutGuard, diffLayoutBoardPositions, recordLayoutWriteJournal } from '../src/layout-guard.mjs';
+import { createLayoutGuard, diffLayoutBoardPositions, recordLayoutWriteJournal } from '../src/domains/storage/layout-guard.mjs';
 import { start } from '../src/server.mjs';
-import { projectIdFor, profileDirFor } from '../src/project-location.mjs';
+import { projectIdFor, profileDirFor } from '../src/domains/kernel/project-location.mjs';
 
 const readJson = async file => JSON.parse(await readFile(file, 'utf8'));
 

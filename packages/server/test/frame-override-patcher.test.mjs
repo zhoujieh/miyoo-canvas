@@ -3,8 +3,8 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { createBlankFrameHtml, readFrameHtml } from '../src/frames/frame-html-store.mjs';
-import { patchFrameHtml } from '../src/frames/frame-override-patcher.mjs';
+import { createBlankFrameHtml, readFrameHtml } from '../src/domains/surfaces/frames/frame-html-store.mjs';
+import { patchFrameHtml } from '../src/domains/surfaces/frames/frame-override-patcher.mjs';
 
 async function setupFrameWithNodes(htmlBody) {
   const descDir = await mkdtemp(path.join(os.tmpdir(), 'miyoo-frame-patch-'));

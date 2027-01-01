@@ -3,10 +3,10 @@ import { cp, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { createAgentRegistry, expectedOrcaAgentId } from '../src/agents.mjs';
-import { createAgentSessionsPresenceSync } from '../src/agent-sessions-sync.mjs';
-import { buildGenericCoordinatorRules } from '../src/bot-lifecycle.mjs';
-import { collectBotSessionContext, collectPreferredBotSessionIds } from '../src/bot-session-leases.mjs';
+import { createAgentRegistry, expectedOrcaAgentId } from '../src/domains/agents-host/agents.mjs';
+import { createAgentSessionsPresenceSync } from '../src/domains/agents-host/agent-sessions-sync.mjs';
+import { buildGenericCoordinatorRules } from '../src/domains/agents-host/bot-lifecycle.mjs';
+import { collectBotSessionContext, collectPreferredBotSessionIds } from '../src/domains/agents-host/bot-session-leases.mjs';
 import {
   agentAckChanges,
   agentGetChanges,
@@ -14,15 +14,15 @@ import {
   BATCH_STATUS,
   CHANGE_STATUS,
   loadChangeSheet,
-} from '../src/changes.mjs';
-import { buildBotAgentId, createOrcaBotOps, selectBotProjectChat } from '../src/host-bots.mjs';
-import { ORCA_ADAPTER_CAPABILITIES } from '../src/host-wakeup-adapter.mjs';
-import { readDeliveryReceipt, saveDeliveryReceipt } from '../src/host-wakeup-receipts.mjs';
-import { syncInferredOrcaPresence } from '../src/orca-presence-observer.mjs';
-import { createPresenceHub, handlePresence } from '../src/presence.mjs';
-import { projectIdFor } from '../src/project-location.mjs';
+} from '../src/domains/changes/changes.mjs';
+import { buildBotAgentId, createOrcaBotOps, selectBotProjectChat } from '../src/domains/agents-host/host-bots.mjs';
+import { ORCA_ADAPTER_CAPABILITIES } from '../src/domains/agents-host/host-wakeup-adapter.mjs';
+import { readDeliveryReceipt, saveDeliveryReceipt } from '../src/domains/agents-host/host-wakeup-receipts.mjs';
+import { syncInferredOrcaPresence } from '../src/domains/agents-host/orca-presence-observer.mjs';
+import { createPresenceHub, handlePresence } from '../src/domains/collab/presence.mjs';
+import { projectIdFor } from '../src/domains/kernel/project-location.mjs';
 import { start } from '../src/server.mjs';
-import { formatWakeupBatchMessage } from '../src/wakeup-message.mjs';
+import { formatWakeupBatchMessage } from '../src/domains/agents-host/wakeup-message.mjs';
 import { handleChangeTool } from '../../mcp/src/tools/changes.mjs';
 
 const BOT_UUID = '36ca9738-aaaa-4bbb-8ccc-111122223333';

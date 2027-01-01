@@ -213,7 +213,7 @@ export const requirementBoardTools = [
 
 /** @param {string} project */
 async function resolveProjectDescDir(project) {
-  const location = await /** @type {any} */ (resolveProjectLocation)(project);
+  const location = await resolveProjectLocation(project);
   const projectRoot = await realpath(location.root);
   return path.join(projectRoot, 'canvas');
 }
@@ -237,7 +237,7 @@ export async function handleRequirementBoardTool(toolName, args, ctx) {
       const { merge = true, project: _project, ...boardPatch } = args;
       const remote = await callServerHttpFastpath({
         ctx, method: 'PUT', subpath: '/api/requirement-board',
-        body: { board: boardPatch, merge: merge !== false }, errorLabel: '需求看板接口返回',
+        body: { board: boardPatch, merge: merge !== false }, errorLabel: '需求看板接口返回', forbidOfflineWhenAlive: true,
       });
       if (remote.hit) return { ok: true, mode: 'server', board: remote.data.board };
       const descDir = await resolveProjectDescDir(ctx.project);
@@ -249,7 +249,7 @@ export async function handleRequirementBoardTool(toolName, args, ctx) {
     if (toolName === 'miyoo_upsert_metrics_snapshot') {
       const remote = await callServerHttpFastpath({
         ctx, method: 'PUT', subpath: '/api/requirement-board/metrics',
-        body: { snapshot: args.snapshot }, errorLabel: '需求看板指标接口返回',
+        body: { snapshot: args.snapshot }, errorLabel: '需求看板指标接口返回', forbidOfflineWhenAlive: true,
       });
       if (remote.hit) {
         return {

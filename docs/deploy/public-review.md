@@ -55,6 +55,7 @@
    - `sessionSecret`：**必填**，用于 HMAC 签发项目级评审会话 Cookie 与匿名归属 Cookie（至少 16 位高熵随机串，缺失或仍为占位符时服务端启动即 fail-fast 报错）。可使用 `openssl rand -hex 32` 生成。
    - `syncToken`：独立的发布同步令牌（支持顶层全局或单项目覆盖，严禁与 `viewToken`/`reviewToken` 相同），仅用于 `scripts/publish.mjs` 调用 `GET/PUT /<slug>/api/sync/annotations` 执行持锁 CAS 写入。可使用 `openssl rand -hex 32` 生成。
    - `maxMediaBytes`：公网模式单文件 MP4 上传上限（字节），默认 `52428800`（50 MiB），支持顶层与单项目覆盖；同时保留单项目 500 MiB 媒体总配额。
+   - `trustProxy`：可选布尔值（默认 `true`，适配本机 Caddy 七层反代按最右端 `X-Forwarded-For` 限流）；**严禁在 `trustProxy: true` 下使用裸四层 TCP 隧道（如 `frp`/L4 转发）直连服务端**，非受信七层反代场景必须显式设为 `false` 以忽略 `X-Forwarded-For` 并按底层 socket `remoteAddress` 限流。
    - `viewToken`：只读访问令牌（`<REPLACE_WITH_VIEW_TOKEN>`）
    - `reviewToken`：允许评论/回复令牌（`<REPLACE_WITH_REVIEW_TOKEN>`）
    - `credentialsFile` / `projects.<slug>.identities`：预配测试号种子凭据仅保存在受控配置文件或外部机密文件中（绝不写入 `canvas.json` 或参与 `publish.mjs` 同步），结构为 `{ cookies, headers }`。所有字符串值均支持 `"$ENV:VAR_NAME"` 从进程环境变量（如 systemd `EnvironmentFile`）读取，缺失或为空串时启动直接报错退出。

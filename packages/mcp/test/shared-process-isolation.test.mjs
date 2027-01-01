@@ -7,8 +7,8 @@ import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { canvasOriginFor } from '../../server/src/control.mjs';
-import { lockFilePath, profileDirFor, projectIdFor, runtimeDir } from '../../server/src/project-location.mjs';
+import { canvasOriginFor } from '../../server/src/domains/kernel/control.mjs';
+import { lockFilePath, profileDirFor, projectIdFor, runtimeDir } from '../../server/src/domains/kernel/project-location.mjs';
 import { start } from '../../server/src/server.mjs';
 import { extractCallProject, targetKeyOf } from '../src/project-routing.mjs';
 import {

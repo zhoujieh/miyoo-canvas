@@ -6,8 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { SCHEMA_VERSION } from '@miyoo/schema';
 import { start } from '../src/server.mjs';
-import { applyAnnotationEdit, DELETED_ANNOTATIONS_KEY, DELETED_REPLIES_KEY } from '../src/edits-annotations.mjs';
-import { markAnnotationRemovedInChanges, unmarkAnnotationRemovedInChanges, loadChangeSheet, mutateChangeSheetDrafts } from '../src/changes.mjs';
+import { applyAnnotationEdit, DELETED_ANNOTATIONS_KEY, DELETED_REPLIES_KEY } from '../src/domains/changes/edits-annotations.mjs';
+import { markAnnotationRemovedInChanges, unmarkAnnotationRemovedInChanges, loadChangeSheet, mutateChangeSheetDrafts } from '../src/domains/changes/changes.mjs';
 
 function makeAudioWebm() {
   const docType = Buffer.concat([Buffer.from([0x42, 0x82, 0x84]), Buffer.from('webm', 'ascii')]);
@@ -249,7 +249,7 @@ test('[鉴权] edits-annotations：x-replies 结构校验、公网 add 禁带回
 test('[鉴权] review-media：公网模式禁用客户端 ?action=cleanup 返回 403 并保留待撤销媒体', async t => {
   const { projectDir, home } = await createTempProject(t);
   const { realpath } = await import('node:fs/promises');
-  const { createReviewMedia } = await import('../src/review-media.mjs');
+  const { createReviewMedia } = await import('../src/domains/storage/review-media.mjs');
   const realProject = await realpath(projectDir);
   const realHome = await realpath(home);
   const media = createReviewMedia({ descDir: path.join(realProject, 'canvas'), projectDir: realProject, homeDir: realHome });

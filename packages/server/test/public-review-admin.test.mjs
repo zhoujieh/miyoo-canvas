@@ -4,9 +4,9 @@ import { chmod, mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/pr
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { loadCloudConfig } from '../src/cloud-config.mjs';
-import { isValidSlug } from '../src/project-location.mjs';
-import { ADMIN_SESSION_COOKIE_NAME } from '../src/public-admin.mjs';
+import { loadCloudConfig } from '../src/domains/security-public/cloud-config.mjs';
+import { isValidSlug } from '../src/domains/kernel/project-location.mjs';
+import { ADMIN_SESSION_COOKIE_NAME } from '../src/domains/security-public/public-admin.mjs';
 import { start } from '../src/server.mjs';
 
 function rawReq(port, { method = 'GET', path: reqPath = '/', headers = {}, body = null } = {}) {

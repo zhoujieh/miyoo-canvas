@@ -2,8 +2,8 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { readServerLock } from '../../../server/src/control.mjs';
-import { projectIdFor } from '../../../server/src/project-location.mjs';
+import { readServerLock } from '../../../server/src/domains/kernel/control.mjs';
+import { projectIdFor } from '../../../server/src/domains/kernel/project-location.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';

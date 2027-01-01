@@ -1,6 +1,6 @@
 // @ts-check
-import { createSharedBrowserRenderer } from '../../board-snapshots.mjs';
-import { createFrameContexts } from '../../frame-context.mjs';
+import { createSharedBrowserRenderer } from './board-snapshots.mjs';
+import { createFrameContexts } from './frame-context.mjs';
 import { defineDomain } from '../service-container.mjs';
 
 export const proxySnapshotDomain = defineDomain({
