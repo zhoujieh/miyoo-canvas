@@ -28,6 +28,7 @@
     "./live-budget": "./src/live-budget.mjs",
     "./mock-sanitizer": "./src/mock-sanitizer.mjs",
     "./presence": "./src/presence.mjs",
+    "./realtime-events": "./src/realtime-events.mjs",
     "./redaction": "./src/redaction.mjs",
     "./requirement-board": "./src/requirement-board.mjs",
     "./runtime-primitives": "./src/runtime-primitives.mjs",

@@ -60,6 +60,16 @@ const CORE_RUNTIME_FILES = [
 const RUNTIME_ENTRYPOINTS = ['mcp-stdio.mjs', 'guide.md', 'schema', 'stage-kit', 'server', 'canvas-dist', 'version.json'];
 const DEFAULT_KEEP_RELEASES = 3;
 const DEFAULT_RELEASE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_LOCAL_RELEASE_MAX_AGE_MS = 20 * 60 * 1000;
+
+/**
+ * 判断释放目录或版本号是否属于本地开发同步副本（含 `-local.`）
+ * @param {unknown} nameOrVersion
+ * @returns {boolean}
+ */
+function isLocalDevRelease(nameOrVersion) {
+  return typeof nameOrVersion === 'string' && nameOrVersion.includes('-local.');
+}
 
 /**
  * @param {unknown} name
@@ -182,12 +192,13 @@ async function atomicSymlink(target, linkPath, type = undefined) {
 /**
  * @param {string} runtime
  * @param {string} activeReleaseName
- * @param {{ keepReleases?: number, releaseMaxAgeMs?: number }} [options]
+ * @param {{ keepReleases?: number, releaseMaxAgeMs?: number, localReleaseMaxAgeMs?: number }} [options]
  * @returns {Promise<void>}
  */
 async function cleanupRuntimeLeftovers(runtime, activeReleaseName, {
   keepReleases = DEFAULT_KEEP_RELEASES,
   releaseMaxAgeMs = DEFAULT_RELEASE_MAX_AGE_MS,
+  localReleaseMaxAgeMs = DEFAULT_LOCAL_RELEASE_MAX_AGE_MS,
 } = {}) {
   const now = Date.now();
   const topEntries = await ignoreExpectedError(
@@ -236,7 +247,8 @@ async function cleanupRuntimeLeftovers(runtime, activeReleaseName, {
   for (const item of releaseEntries) {
     if (item.name === activeReleaseName || item.name === activeFromLink) continue;
     if (recentNames.has(item.name)) continue;
-    if (now - item.mtimeMs >= releaseMaxAgeMs) {
+    const maxAgeMs = isLocalDevRelease(item.name) ? localReleaseMaxAgeMs : releaseMaxAgeMs;
+    if (now - item.mtimeMs >= maxAgeMs) {
       await disposeQuietly(
         () => rm(item.full, { recursive: true, force: true }),
         (err) => logPluginError(`清理历史运行时版本失败 (${item.name})`, err),
@@ -379,6 +391,7 @@ async function stageRuntimeRelease({
  *   commit?: string,
  *   keepReleases?: number,
  *   releaseMaxAgeMs?: number,
+ *   localReleaseMaxAgeMs?: number,
  * }} [options]
  * @returns {Promise<{ runtime: string, updated: boolean, version: string, release?: string, skippedReason?: string }>}
  */
@@ -403,6 +416,7 @@ export async function ensureRuntimeDropped(pluginRoot = PLUGIN_ROOT, options = {
   const commit = typeof options.commit === 'string' && options.commit.trim() ? options.commit.trim() : null;
   const keepReleases = options.keepReleases ?? DEFAULT_KEEP_RELEASES;
   const releaseMaxAgeMs = options.releaseMaxAgeMs ?? DEFAULT_RELEASE_MAX_AGE_MS;
+  const localReleaseMaxAgeMs = options.localReleaseMaxAgeMs ?? DEFAULT_LOCAL_RELEASE_MAX_AGE_MS;
 
   const discoveredFiles = [
     ...await listRelativeFiles(mcpDist, '', new Set(['runtime-manifest.json'])),
@@ -499,6 +513,6 @@ export async function ensureRuntimeDropped(pluginRoot = PLUGIN_ROOT, options = {
     await atomicSymlink(target, path.join(runtime, name), linkType);
   }
 
-  await cleanupRuntimeLeftovers(runtime, releaseName, { keepReleases, releaseMaxAgeMs });
+  await cleanupRuntimeLeftovers(runtime, releaseName, { keepReleases, releaseMaxAgeMs, localReleaseMaxAgeMs });
   return { runtime, updated: true, version: targetVersion, release: releaseName };
 }

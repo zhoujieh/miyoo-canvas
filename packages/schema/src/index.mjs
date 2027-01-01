@@ -87,6 +87,12 @@ export {
   normalizeViewportFit,
 } from './bridge-messages.mjs';
 export {
+  MCP_FASTPATH_ACTIONS,
+  REALTIME_SSE_EVENTS,
+  isKnownMcpFastpathAction,
+  isKnownRealtimeSseEvent,
+} from './realtime-events.mjs';
+export {
   BUILTIN_CONTAINER_TEMPLATE_VARS,
   CONTAINER_MATCH_VALUES,
   FORBIDDEN_PROTOTYPE_KEYS,

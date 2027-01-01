@@ -1,4 +1,6 @@
 // @ts-check
+import { REALTIME_SSE_EVENTS } from '@miyoo/schema/realtime-events';
+
 /**
  * 轻量 SSE 主题分发器（subscribe / emit），让扩展模块按需直连订阅事件，避免触发顶层 useCanvasData 重渲染
  */
@@ -49,7 +51,7 @@ export const sseTopicHub = createSseTopicHub();
 export function forwardFigmaImportSseEvent(event) {
   try {
     const payload = event?.data ? JSON.parse(event.data) : null;
-    if (payload) sseTopicHub.emit('figma-import-progress', payload);
+    if (payload) sseTopicHub.emit(REALTIME_SSE_EVENTS.FIGMA_IMPORT_PROGRESS, payload);
   } catch { /* 忽略格式异常的导入进度事件 */ }
 }
 
@@ -60,7 +62,7 @@ export function forwardFigmaImportSseEvent(event) {
 export function forwardOpLogSseEvent(event) {
   try {
     const payload = event?.data ? JSON.parse(event.data) : null;
-    if (payload) sseTopicHub.emit('op-log', payload);
+    if (payload) sseTopicHub.emit(REALTIME_SSE_EVENTS.OP_LOG, payload);
   } catch { /* 忽略格式异常的操作日志事件 */ }
 }
 
@@ -71,21 +73,21 @@ export function forwardOpLogSseEvent(event) {
 export function forwardFrameSseEvent(event) {
   try {
     const payload = event?.data ? JSON.parse(event.data) : null;
-    if (payload) sseTopicHub.emit('frame', payload);
+    if (payload) sseTopicHub.emit(REALTIME_SSE_EVENTS.FRAME, payload);
   } catch { /* 忽略格式异常的 Frame 变更事件 */ }
 }
 
 /** @param {EventSource} events */
 export function bindTopicSseEvents(events) {
-  events.addEventListener('figma-import-progress', forwardFigmaImportSseEvent);
-  events.addEventListener('op-log', forwardOpLogSseEvent);
-  events.addEventListener('frame', forwardFrameSseEvent);
+  events.addEventListener(REALTIME_SSE_EVENTS.FIGMA_IMPORT_PROGRESS, forwardFigmaImportSseEvent);
+  events.addEventListener(REALTIME_SSE_EVENTS.OP_LOG, forwardOpLogSseEvent);
+  events.addEventListener(REALTIME_SSE_EVENTS.FRAME, forwardFrameSseEvent);
 }
 
 /** @param {{ rev?: number | null, delta?: unknown } | null} payload */
 export function emitSseStateRev(payload) {
   if (payload && payload.rev !== null && Number.isFinite(payload.rev)) {
-    sseTopicHub.emit('state-rev', { rev: payload.rev, hasDelta: Boolean(payload.delta) });
+    sseTopicHub.emit(REALTIME_SSE_EVENTS.STATE_REV, { rev: payload.rev, hasDelta: Boolean(payload.delta) });
   }
 }
 
@@ -97,8 +99,8 @@ export function emitSseStateRev(payload) {
 export function tryForwardFigmaProgressMessage(rawData) {
   try {
     const raw = typeof rawData === 'string' ? JSON.parse(rawData) : null;
-    if (raw?.type === 'figma-import-progress') {
-      sseTopicHub.emit('figma-import-progress', raw);
+    if (raw?.type === REALTIME_SSE_EVENTS.FIGMA_IMPORT_PROGRESS) {
+      sseTopicHub.emit(REALTIME_SSE_EVENTS.FIGMA_IMPORT_PROGRESS, raw);
       return true;
     }
   } catch { /* 按常规状态事件处理 */ }
