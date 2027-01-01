@@ -92,14 +92,45 @@ export function satisfiesSemverRange(version, range) {
   });
 }
 
+function resolveBundledConstString(text, ident) {
+  const escaped = ident.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const decl = new RegExp(`(?:\\b(?:var|const|let)\\s+|,)\\s*${escaped}\\s*=\\s*['"]([^'"]+)['"]`).exec(text);
+  return decl ? decl[1] : null;
+}
+
+function extractFunctionBody(text, fnName) {
+  const fnEsc = fnName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const head = new RegExp(`\\bfunction\\s+${fnEsc}\\s*\\([^)]*\\)\\s*\\{`).exec(text);
+  if (!head) return null;
+  let depth = 1;
+  let idx = head.index + head[0].length;
+  const limit = Math.min(text.length, idx + 2000);
+  while (idx < limit && depth > 0) {
+    const ch = text[idx];
+    if (ch === '{') depth += 1;
+    else if (ch === '}') depth -= 1;
+    idx += 1;
+  }
+  return depth === 0 ? text.slice(head.index + head[0].length, idx - 1) : null;
+}
+
 function extractBundledVersion(text, usageRegex) {
   const usage = usageRegex.exec(text);
   if (!usage) return null;
   const ref = usage[1];
   if (/^['"]/.test(ref)) return ref.slice(1, -1);
+  const direct = resolveBundledConstString(text, ref);
+  if (direct) return direct;
   const escaped = ref.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const decl = new RegExp(`(?:\\b(?:var|const|let)\\s+|,)\\s*${escaped}\\s*=\\s*['"]([^'"]+)['"]`).exec(text);
-  return decl ? decl[1] : null;
+  const callInit = new RegExp(`(?:\\b(?:var|const|let)\\s+|,)\\s*${escaped}\\s*=\\s*([A-Za-z_$][\\w$]*)\\s*\\(\\s*\\)`).exec(text);
+  if (!callInit) return null;
+  const body = extractFunctionBody(text, callInit[1]);
+  if (!body) return null;
+  const returnMatches = [...body.matchAll(/\breturn\s+([A-Za-z_$][\w$]*|['"][^'"]+['"])\s*(?:;|$)/g)];
+  const lastReturn = returnMatches.at(-1)?.[1];
+  if (!lastReturn) return null;
+  if (/^['"]/.test(lastReturn)) return lastReturn.slice(1, -1);
+  return resolveBundledConstString(text, lastReturn);
 }
 
 function resolveExpectedVersion(entries, preferredVersion) {
@@ -212,7 +243,7 @@ export function repoConventionViolations(rootDir = defaultRoot, { checkDist = fa
   }
 
   const pluginPath = path.join(rootDir, 'orca-plugin.json');
-  const versionJsPath = path.join(rootDir, 'packages/server/src/version.mjs');
+  const versionJsPath = path.join(rootDir, 'packages/server/src/domains/kernel/version.mjs');
   if (existsSync(pluginPath)) {
     const plugin = readJson(pluginPath);
     if (plugin.id !== 'miyoo-canvas') errors.push(`orca-plugin.json id 必须为 miyoo-canvas，实际为 ${plugin.id}`);
@@ -238,13 +269,13 @@ export function repoConventionViolations(rootDir = defaultRoot, { checkDist = fa
     const versionText = readFileSync(versionJsPath, 'utf8');
     const vMatch = /RUNTIME_VERSION\s*=\s*['"]([^'"]+)['"]/.exec(versionText);
     if (vMatch) {
-      versionEntries.push({ label: 'packages/server/src/version.mjs (RUNTIME_VERSION)', version: vMatch[1] });
+      versionEntries.push({ label: 'packages/server/src/domains/kernel/version.mjs (RUNTIME_VERSION)', version: vMatch[1] });
     } else {
-      errors.push('packages/server/src/version.mjs 缺少有效的 RUNTIME_VERSION 常量');
+      errors.push('packages/server/src/domains/kernel/version.mjs 缺少有效的 RUNTIME_VERSION 常量');
     }
     const minNodeMatch = /MIN_NODE_VERSION\s*=\s*['"]([^'"]+)['"]/.exec(versionText);
     if (minNodeMatch && rootPkg?.engines?.node && `>=${minNodeMatch[1]}` !== rootPkg.engines.node) {
-      errors.push(`packages/server/src/version.mjs MIN_NODE_VERSION (${minNodeMatch[1]}) 与根 package.json engines.node (${rootPkg.engines.node}) 不一致`);
+      errors.push(`packages/server/src/domains/kernel/version.mjs MIN_NODE_VERSION (${minNodeMatch[1]}) 与根 package.json engines.node (${rootPkg.engines.node}) 不一致`);
     }
   }
   const checkNodePath = path.join(rootDir, 'scripts/check-node-version.mjs');

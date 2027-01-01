@@ -1,6 +1,6 @@
 // @ts-check
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { projectUrl } from '../canvas/project-path.mjs';
+import { projectUrl } from '../lib/project-path.mjs';
 import { boardLoadDeadline, boardSlowAfter, resolveSnapshotFetchPlan } from './board-status.mjs';
 import { decodeAndCommitSnapshotBlob } from './snapshot-pipeline.mjs';
 import { scheduleSnapshotFetch, snapshotRequestQueue } from './snapshot-request-queue.mjs';

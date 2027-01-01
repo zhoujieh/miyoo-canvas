@@ -15,7 +15,6 @@ import { formatErrorMessage } from '@miyoo/schema/errors';
  * @property {string} id
  * @property {Readonly<Record<string, Readonly<Required<ServiceLifecycleSpec>>>>} serverServices
  * @property {Readonly<Record<string, Readonly<Required<ServiceLifecycleSpec>>>>} projectServices
- * @property {((ctx: any) => Record<string, any>) | Record<string, any> | null} projectRoutes
  */
 
 /**
@@ -61,7 +60,6 @@ function normalizeServiceMap(domainId, rawMap) {
  *   id: string,
  *   serverServices?: Record<string, ServiceLifecycleSpec | ((ctx: any) => any)>,
  *   projectServices?: Record<string, ServiceLifecycleSpec | ((ctx: any) => any)>,
- *   projectRoutes?: ((ctx: any) => Record<string, any>) | Record<string, any> | null,
  * }} spec
  * @returns {DomainDefinition}
  */
@@ -72,7 +70,6 @@ export function defineDomain(spec) {
     id,
     serverServices: normalizeServiceMap(id, spec.serverServices),
     projectServices: normalizeServiceMap(id, spec.projectServices),
-    projectRoutes: spec.projectRoutes ?? null,
   });
 }
 
@@ -110,15 +107,12 @@ function indexRegisteredDomains(domains) {
   const serverSpecs = new Map();
   /** @type {Map<string, { domainId: string, spec: Readonly<Required<ServiceLifecycleSpec>> }>} */
   const projectSpecs = new Map();
-  /** @type {DomainDefinition[]} */
-  const normalizedDomains = [];
   const seenDomains = new Set();
 
   for (const rawDomain of domains) {
     const domain = rawDomain?.serverServices && rawDomain?.projectServices ? rawDomain : defineDomain(rawDomain);
     if (seenDomains.has(domain.id)) throw new TypeError(`重复注册领域 "${domain.id}"`);
     seenDomains.add(domain.id);
-    normalizedDomains.push(domain);
     for (const [name, spec] of Object.entries(domain.serverServices)) {
       if (serverSpecs.has(name)) throw new TypeError(`重复注册全局服务 "${name}"（领域 "${domain.id}"）`);
       serverSpecs.set(name, { domainId: domain.id, spec });
@@ -128,7 +122,7 @@ function indexRegisteredDomains(domains) {
       projectSpecs.set(name, { domainId: domain.id, spec });
     }
   }
-  return { serverSpecs, projectSpecs, normalizedDomains };
+  return { serverSpecs, projectSpecs };
 }
 
 /** @param {Record<string, any>} state @param {string} name @returns {{ instance: any, level: number }} */
@@ -245,21 +239,6 @@ async function runContainerIdleTick(state, now) {
   }
 }
 
-/** @param {{ domains: readonly DomainDefinition[], baseContext: Record<string, any>, routeCtx: Record<string, any>, container: any }} opts */
-function collectDomainProjectRoutes({ domains, baseContext, routeCtx, container }) {
-  /** @type {Record<string, any>} */
-  const merged = {};
-  for (const d of domains) {
-    if (!d.projectRoutes) continue;
-    const map = typeof d.projectRoutes === 'function' ? d.projectRoutes({ ...baseContext, ...routeCtx, container }) : d.projectRoutes;
-    for (const [routeId, handler] of Object.entries(map ?? {})) {
-      if (Object.hasOwn(merged, routeId)) throw new TypeError(`项目路由 "${routeId}" 在多个领域重复声明`);
-      merged[routeId] = handler;
-    }
-  }
-  return merged;
-}
-
 /**
  * 创建统一领域服务生命周期容器（管理 create / onProjectUnload / onIdleTick / dispose）
  * @param {readonly DomainDefinition[]} domains
@@ -273,7 +252,7 @@ export function createDomainServiceContainer(domains, baseContext = {}) {
         console.error(`[miyoo-domain] ${scope}: ${formatErrorMessage(err)}`);
       };
 
-  const { serverSpecs, projectSpecs, normalizedDomains } = indexRegisteredDomains(domains);
+  const { serverSpecs, projectSpecs } = indexRegisteredDomains(domains);
   /** @type {Map<string, { instance: any, level: number }>} */
   const serverActive = new Map();
   /** @type {string[]} */
@@ -306,6 +285,22 @@ export function createDomainServiceContainer(domains, baseContext = {}) {
     has: name => serverSpecs.has(name),
     /** @param {string} name */
     isActivated: name => serverActive.has(name),
+    /**
+     * 动态登记全局领域服务并纳入 `unloadProject` / `idleTick` / `dispose` 统一生命周期。
+     * @param {string} name
+     * @param {ServiceLifecycleSpec | ((ctx: Record<string, unknown>) => unknown)} rawSpec
+     * @param {string} [domainId]
+     */
+    registerServerService(name, rawSpec, domainId = 'runtime') {
+      if (disposed) throw new Error(`领域服务容器已销毁，禁止注册服务 "${name}"`);
+      const trimmed = typeof name === 'string' ? name.trim() : '';
+      if (!trimmed) throw new TypeError('registerServerService 缺少有效服务名');
+      if (serverSpecs.has(trimmed)) return false;
+      const spec = normalizeServiceSpec(domainId, trimmed, rawSpec);
+      serverSpecs.set(trimmed, { domainId, spec });
+      if (!spec.lazy) activateServerServiceEntry(state, trimmed);
+      return true;
+    },
     /** @param {any} metaOrKey @param {string} name */
     getProjectService: (metaOrKey, name) => activateProjectServiceEntry(state, metaOrKey, name).instance,
     /** @param {any} metaOrKey @param {string} name */
@@ -353,13 +348,6 @@ export function createDomainServiceContainer(domains, baseContext = {}) {
       serverOrder.length = 0;
       await settleReverseByLevel(tasks, reportError, 'dispose');
     },
-    /** @param {any} [routeCtx] */
-    collectProjectRoutes: (routeCtx = {}) => collectDomainProjectRoutes({
-      domains: normalizedDomains,
-      baseContext,
-      routeCtx,
-      container,
-    }),
   };
 
   for (const [name, { spec }] of serverSpecs) {

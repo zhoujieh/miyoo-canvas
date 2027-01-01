@@ -1,6 +1,6 @@
 // @ts-check
 import { disposeQuietly } from '@miyoo/schema/errors';
-import { projectUrl } from '../canvas/project-path.mjs';
+import { projectUrl } from '../lib/project-path.mjs';
 import { boardIdFromSnapshotKey, createSnapshotCache } from './snapshot-cache.mjs';
 import { createExternalImageCache } from './snapshot-capture.mjs';
 import {

@@ -63,6 +63,28 @@ async function readDevLock(filePath) {
 }
 
 /**
+ * @param {{ explicitServer: string, devPort: number, devHomeDir: string, explicitHome: string | null, explicitProfile: string | null }} opts
+ */
+function resolveExplicitServerTarget({ explicitServer, devPort, devHomeDir, explicitHome, explicitProfile }) {
+  const parsedUrl = URL.parse(explicitServer);
+  const parsedPort = parsedUrl
+    ? (parsedUrl.port ? Number(parsedUrl.port) : (parsedUrl.protocol === 'https:' ? 443 : 80))
+    : null;
+  const validPort = parsedPort !== null && Number.isInteger(parsedPort) && parsedPort >= 1 && parsedPort <= 65535
+    ? parsedPort
+    : null;
+  const isDevPreview = validPort === devPort;
+  return {
+    server: explicitServer,
+    port: validPort,
+    isDevPreview,
+    miyooHomeDir: explicitHome ?? (isDevPreview ? devHomeDir : null),
+    profileDir: explicitProfile,
+    reason: 'explicit-server',
+  };
+}
+
+/**
  * 解析 MCP 连接目标：
  * 1) 显式 --server / MIYOO_SERVER / MIYOO_PORT 优先；
  * 2) 未传时仅当未隔离 MIYOO_HOME（或已指向 ~/.miyoo-dev）且 ~/.miyoo-dev 开发预览 47632
@@ -100,18 +122,9 @@ export async function resolveMcpServerTarget({
   const explicitServer = typeof server === 'string' && server.trim() ? server.trim() : null;
   const explicitProfile = typeof profile === 'string' && profile.trim() ? path.resolve(profile.trim()) : null;
   const explicitHome = typeof miyooHome === 'string' && miyooHome.trim() ? path.resolve(miyooHome.trim()) : null;
-  if (explicitServer) {
-    return {
-      server: explicitServer,
-      port: null,
-      isDevPreview: false,
-      miyooHomeDir: explicitHome,
-      profileDir: explicitProfile,
-      reason: 'explicit-server',
-    };
-  }
-
   const devHomeDir = path.join(homeDir, '.miyoo-dev');
+  if (explicitServer) return resolveExplicitServerTarget({ explicitServer, devPort, devHomeDir, explicitHome, explicitProfile });
+
   const rawPort = typeof miyooPort === 'number'
     ? String(miyooPort)
     : (typeof miyooPort === 'string' && miyooPort.trim() ? miyooPort.trim() : null);
@@ -240,7 +253,7 @@ export function shouldAutoRegisterAgent({ devOnly = false, target } = {}) {
 
 /** @param {{ project: string, origin: URL, profile?: string, miyooHomeDir?: string }} params */
 async function getStatus({ project, origin, profile, miyooHomeDir }) {
-  const location = await /** @type {any} */ (resolveProjectLocation)(project);
+  const location = await resolveProjectLocation(project);
   const projectId = projectIdFor(location.root);
   const profileDir = resolveEffectiveProfileDir(location.root, profile, miyooHomeDir);
   const descDir = path.join(location.root, 'canvas');

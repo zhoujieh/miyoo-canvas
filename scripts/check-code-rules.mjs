@@ -1,6 +1,6 @@
 import { buildSync } from 'esbuild';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { builtinModules } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -28,7 +28,7 @@ export const PACKAGE_DAG_ALLOWLIST = Object.freeze({
   canvas: new Set(['schema']),
   server: new Set(['schema']),
   mcp: new Set(['schema', 'server']),
-  plugin: new Set(['schema', 'server']),
+  plugin: new Set(['schema']),
 });
 
 const NODE_BUILTINS = new Set([
@@ -61,6 +61,27 @@ function findEsbuildOutputTextMatchViolations(code, rel) {
     return [`[行为测试] 禁止借 esbuild outputFiles[0].text 做正则或 includes 匹配绕过源码断言（仅允许 base64 动态执行/渲染）：${rel}`];
   }
   return [];
+}
+
+const SERVER_SRC_ALLOWED_ROOT_FILES = new Set(['server.mjs']);
+const SERVER_SRC_ALLOWED_ROOT_DIRS = new Set(['bridge', 'domains']);
+const IGNORED_OS_ENTRIES = new Set(['.DS_Store', 'Thumbs.db']);
+
+export function findServerRootLayoutViolations(rootDir) {
+  const serverSrcDir = path.join(rootDir, 'packages/server/src');
+  if (!existsSync(serverSrcDir)) return [];
+  const errors = [];
+  for (const entry of readdirSync(serverSrcDir, { withFileTypes: true })) {
+    if (IGNORED_OS_ENTRIES.has(entry.name)) continue;
+    if (entry.isDirectory()) {
+      if (!SERVER_SRC_ALLOWED_ROOT_DIRS.has(entry.name)) {
+        errors.push(`[服务端目录收口] packages/server/src/ 禁止新增未登记顶层目录，请归入 domains/<domain>/：packages/server/src/${entry.name}/`);
+      }
+    } else if (!SERVER_SRC_ALLOWED_ROOT_FILES.has(entry.name)) {
+      errors.push(`[服务端目录收口] packages/server/src/ 根目录除 server.mjs 外禁止平铺文件，请归入 domains/<domain>/：packages/server/src/${entry.name}`);
+    }
+  }
+  return errors;
 }
 
 export function findBareQueryFocusViolations(code, rel) {
@@ -271,6 +292,7 @@ function parsePackageName(spec) {
 
 const NODE_ONLY_SCHEMA_SPECS = new Set([
   '@miyoo/schema',
+  '@miyoo/schema/host',
   '@miyoo/schema/store',
   '@miyoo/schema/validate',
   '@miyoo/schema/validate-schema',
@@ -498,6 +520,41 @@ export function checkCodeRules(
 
   // 1e) Dead subpath check for packages/server/package.json#exports
   errors.push(...findDeadServerExportSubpaths(rootDir));
+
+  // 1e-layout) Enforce packages/server/src/ root closure (only server.mjs, bridge/, domains/)
+  errors.push(...findServerRootLayoutViolations(rootDir));
+
+  // 1f) Ensure every workspace & root scripts.test invoking `node --test` loads test-guard-miyoo-home.mjs
+  const guardPkgRels = new Set(['package.json', ...INTERNAL_PKGS.map(pkg => `packages/${pkg}/package.json`)]);
+  const rootPkgJsonPath = path.join(rootDir, 'package.json');
+  if (existsSync(rootPkgJsonPath)) {
+    try {
+      const rootPkgJson = JSON.parse(readFileSync(rootPkgJsonPath, 'utf8'));
+      for (const ws of rootPkgJson.workspaces ?? []) {
+        guardPkgRels.add(`${String(ws).replace(/\/$/, '')}/package.json`);
+      }
+    } catch {
+      // Invalid package.json is handled elsewhere.
+    }
+  }
+  const testGuardRe = /\bnode\s+--test\b[^\n;&|]*--import(?:=|\s+)[^\s;&|]*test-guard-miyoo-home\.mjs/;
+  for (const pkgRel of [...guardPkgRels].sort()) {
+    const pkgFull = path.join(rootDir, pkgRel);
+    if (!existsSync(pkgFull)) continue;
+    let pkgJson;
+    try {
+      pkgJson = JSON.parse(readFileSync(pkgFull, 'utf8'));
+    } catch {
+      continue;
+    }
+    const testScript = pkgJson?.scripts?.test;
+    if (typeof testScript !== 'string') continue;
+    for (const seg of testScript.split(/&&|\|\||;|\n/)) {
+      if (/\bnode\s+--test\b/.test(seg) && !testGuardRe.test(seg)) {
+        errors.push(`[测试隔离守卫] ${pkgRel} 的 scripts.test 调用 node --test 缺少 --import test-guard-miyoo-home.mjs`);
+      }
+    }
+  }
 
   const nextDeepImports = [];
   const nextCircularDeps = [];

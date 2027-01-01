@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
 import { start as startServer } from '../../server/src/server.mjs';
-import { profileDirFor, projectIdFor } from '../../server/src/project-location.mjs';
+import { profileDirFor, projectIdFor } from '../../server/src/domains/kernel/project-location.mjs';
 import { createCanvasTools } from '../src/server.mjs';
 import { FEEDBACK_NEW_ISSUE_BASE, FEEDBACK_REPO, redactSensitiveText } from '../src/tools/feedback.mjs';
 
@@ -206,6 +206,7 @@ test('[鉴权] #36 完整反馈生成：采集运行态诊断、脱敏、输出�
     miyooHomeDir,
   });
 
+  const canvasBeforeFeedback = await readFile(path.join(descDir, 'canvas.json'), 'utf8');
   const macPath = '/' + 'Users' + '/tester/biz-repo/src/main.ts';
   const result = await call('miyoo_report_feedback', {
     category: 'bug',
@@ -246,7 +247,7 @@ test('[鉴权] #36 完整反馈生成：采集运行态诊断、脱敏、输出�
   }
 
   // 验证未修改业务项目仓库代码
-  assert.equal(await readFile(path.join(descDir, 'canvas.json'), 'utf8'), canvasRaw);
+  assert.equal(await readFile(path.join(descDir, 'canvas.json'), 'utf8'), canvasBeforeFeedback);
 });
 
 test('[隔离] #36 多项目隔离：feedback 仅采集当前目标项目状态，绝不串味泄漏其他项目的服务或诊断', async t => {

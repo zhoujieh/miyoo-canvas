@@ -17,8 +17,10 @@ import { validateUiNodeTree } from './ui-node-tree.mjs';
 
 const LINK_KINDS = new Set(['navigate', 'state', 'data', 'event']);
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+const ELEMENT_ID_RE = /^[a-z][a-z0-9_-]{1,63}$/;
+const MAX_ELEMENT_TEXT_LEN = 20000;
 const REMOVE_TARGET_MAP = /** @type {Readonly<Record<string, string>>} */ (
-  Object.freeze({ board: 'scenes', link: 'links', group: 'groups', page: 'pages' })
+  Object.freeze({ board: 'scenes', link: 'links', group: 'groups', page: 'pages', element: 'elements' })
 );
 
 /**
@@ -215,7 +217,7 @@ function applyBoardFieldMutations({ board, base, fields, contextPatch, preview, 
     if (mock === null) delete nextData.mock; else if (mock !== undefined) nextData.mock = mock;
     if (Object.keys(nextData).length) board.data = nextData; else delete board.data;
   }
-  const isLive = ['url', 'miniapp', 'native-app'].includes(fields.source?.kind);
+  const isLive = ['url', 'miniapp', 'native-app', 'frame'].includes(fields.source?.kind);
   if ((base['x-agent-status'] === 'building' || base['x-agent-status'] === 'interrupted')
       && fields['x-agent-status'] === undefined && isLive) {
     board['x-agent-status'] = 'ready';
@@ -373,18 +375,25 @@ export function applyCascadeRemoveToDraft({ draftCanvas, draftLayout, args }) {
   const { id, targetType, cascade = false } = args ?? {};
   if (typeof id !== 'string' || !id) throw mutationError('remove 缺少 id', 400);
   if (targetType !== undefined && !Object.hasOwn(REMOVE_TARGET_MAP, targetType)) throw mutationError(`不支持的删除目标类型：${String(targetType)}`, 400);
-  draftCanvas.groups ??= []; draftCanvas.pages ??= []; draftCanvas.scenes ??= []; draftCanvas.links ??= []; draftLayout.nodes ??= {};
+  draftCanvas.groups ??= []; draftCanvas.pages ??= []; draftCanvas.scenes ??= []; draftCanvas.links ??= []; draftCanvas.elements ??= []; draftLayout.nodes ??= {};
 
-  const collections = targetType ? [REMOVE_TARGET_MAP[targetType]] : ['scenes', 'links', 'pages', 'groups'];
+  const collections = targetType ? [REMOVE_TARGET_MAP[targetType]] : ['scenes', 'links', 'elements', 'pages', 'groups'];
   const removedKind = collections.find(col => draftCanvas[col].some((/** @type {any} */ item) => item?.id === id));
   if (!removedKind) throw mutationError(`找不到要删除的目标：${id}`, 404, 'NOT_FOUND');
   if (removedKind === 'groups' && cascade !== true) throw mutationError('删除分组需显式传入 cascade: true 确认，默认拒绝', 400);
   if (removedKind === 'links') {
     draftCanvas.links = draftCanvas.links.filter((/** @type {any} */ l) => l?.id !== id);
-    return { removedKind, removedNodeIds: new Set(), removedBoardIds: [], removedSectionIds: [], removedLinkIds: [id], layoutMutated: false };
+    return { removedKind, removedNodeIds: new Set(), removedBoardIds: [], removedSectionIds: [], removedLinkIds: [id], removedElementIds: [], layoutMutated: false };
+  }
+  if (removedKind === 'elements') {
+    draftCanvas.elements = (/** @type {Array<{ id?: string }>} */ (draftCanvas.elements)).filter(el => el?.id !== id);
+    let layoutMutated = false;
+    if (Object.hasOwn(draftLayout.nodes, id)) { delete draftLayout.nodes[id]; layoutMutated = true; }
+    return { removedKind, removedNodeIds: new Set([id]), removedBoardIds: [], removedSectionIds: [], removedLinkIds: [], removedElementIds: [id], layoutMutated };
   }
   if (removedKind === 'pages') {
-    const hasChildren = [...draftCanvas.groups, ...draftCanvas.pages, ...draftCanvas.scenes].some((/** @type {any} */ item) => item?.parent === id);
+    const hasChildren = [...draftCanvas.groups, ...draftCanvas.pages, ...draftCanvas.scenes].some((/** @type {any} */ item) => item?.parent === id)
+      || draftCanvas.elements.some((/** @type {{ scene?: string, parent?: string }} */ el) => (el?.scene ?? el?.parent) === id);
     if (hasChildren && cascade !== true) throw mutationError('该页面下存在子节点，删除需显式传入 cascade: true 确认', 400);
   }
   const removedNodeIds = new Set([id]);
@@ -402,10 +411,19 @@ export function applyCascadeRemoveToDraft({ draftCanvas, draftLayout, args }) {
   }
   const removedSectionIds = draftCanvas.groups.filter((/** @type {any} */ g) => removedNodeIds.has(g?.id)).map((/** @type {any} */ g) => g.id);
   const removedBoardIds = draftCanvas.scenes.filter((/** @type {any} */ s) => removedNodeIds.has(s?.id)).map((/** @type {any} */ s) => s.id);
+  const removedElementIds = draftCanvas.elements
+    .filter((/** @type {{ id?: string, scene?: string, parent?: string }} */ el) => {
+      const owner = el?.scene ?? el?.parent;
+      return Boolean(owner && removedNodeIds.has(owner));
+    })
+    .map((/** @type {{ id?: string }} */ el) => el.id)
+    .filter(Boolean);
+  for (const elId of removedElementIds) removedNodeIds.add(elId);
   const removedLinkIds = draftCanvas.links.filter((/** @type {any} */ l) => removedNodeIds.has(l?.from) || removedNodeIds.has(l?.to)).map((/** @type {any} */ l) => l.id);
   draftCanvas.groups = draftCanvas.groups.filter((/** @type {any} */ g) => !removedNodeIds.has(g?.id));
   draftCanvas.pages = draftCanvas.pages.filter((/** @type {any} */ p) => !removedNodeIds.has(p?.id));
   draftCanvas.scenes = draftCanvas.scenes.filter((/** @type {any} */ s) => !removedNodeIds.has(s?.id));
+  draftCanvas.elements = draftCanvas.elements.filter((/** @type {{ id?: string }} */ el) => !removedNodeIds.has(el?.id ?? ''));
   draftCanvas.links = draftCanvas.links.filter((/** @type {any} */ l) => !removedNodeIds.has(l?.from) && !removedNodeIds.has(l?.to));
 
   let layoutMutated = false;
@@ -416,5 +434,111 @@ export function applyCascadeRemoveToDraft({ draftCanvas, draftLayout, args }) {
     delete draftLayout.view.focus;
     layoutMutated = true;
   }
-  return { removedKind, removedNodeIds, removedBoardIds, removedSectionIds, removedLinkIds, layoutMutated };
+  return { removedKind, removedNodeIds, removedBoardIds, removedSectionIds, removedLinkIds, removedElementIds, layoutMutated };
+}
+
+/** @param {{ draftCanvas: Record<string, unknown>, draftLayout: Record<string, unknown>, args: Record<string, unknown> }} params */
+export function applyUpsertElementToDraft({ draftCanvas, draftLayout, args }) {
+  const id = args?.elementId ?? args?.id;
+  if (typeof id !== 'string' || !ELEMENT_ID_RE.test(id)) {
+    throw mutationError('自由元素 ID 无效（须匹配 ^[a-z][a-z0-9_-]{1,63}$）', 400);
+  }
+  const elements = /** @type {Array<Record<string, unknown>>} */ (Array.isArray(draftCanvas.elements) ? draftCanvas.elements : (draftCanvas.elements = []));
+  const layoutNodes = /** @type {Record<string, unknown>} */ (isPlainRecord(draftLayout.nodes) ? draftLayout.nodes : (draftLayout.nodes = {}));
+  for (const col of ['groups', 'pages', 'scenes', 'links']) {
+    const list = /** @type {Array<{ id?: string }>} */ (Array.isArray(draftCanvas[col]) ? draftCanvas[col] : []);
+    if (list.some(item => item?.id === id)) {
+      throw mutationError(`自由元素 ID 与已有对象冲突：${id}`, 400, 'ID_DUPLICATE');
+    }
+  }
+  const idx = elements.findIndex(el => el?.id === id);
+  const prev = idx >= 0 ? elements[idx] : null;
+  const kind = args.kind ?? prev?.kind;
+  if (kind !== 'text' && kind !== 'image') {
+    throw mutationError('自由元素 kind 必须是 text 或 image', 400);
+  }
+  /** @type {Record<string, unknown>} */
+  const next = prev ? { ...prev, id, kind } : { id, kind };
+  const rawScene = args.scene !== undefined ? args.scene : args.parent;
+  if (rawScene === null) delete next.scene;
+  else if (rawScene !== undefined) {
+    if (typeof rawScene !== 'string' || !rawScene.trim()) throw mutationError('自由元素 scene 必须为非空字符串或 null', 400);
+    next.scene = rawScene.trim();
+  }
+  if (args.text !== undefined) {
+    if (typeof args.text !== 'string' || args.text.length > MAX_ELEMENT_TEXT_LEN) {
+      throw mutationError(`自由文本内容须为不超过 ${MAX_ELEMENT_TEXT_LEN} 字的字符串`, 400);
+    }
+    next.text = args.text;
+  }
+  if (args.fontSize === null) delete next.fontSize;
+  else if (args.fontSize !== undefined) {
+    if (typeof args.fontSize !== 'number' || !Number.isFinite(args.fontSize) || args.fontSize < 8 || args.fontSize > 256) {
+      throw mutationError('自由文本 fontSize 必须在 8 到 256 之间', 400);
+    }
+    next.fontSize = args.fontSize;
+  }
+  for (const field of ['color', 'alt']) {
+    if (args[field] === null) delete next[field];
+    else if (args[field] !== undefined) {
+      if (typeof args[field] !== 'string') throw mutationError(`自由元素 ${field} 必须是字符串或 null`, 400);
+      next[field] = args[field];
+    }
+  }
+  if (args.src !== undefined) {
+    if (typeof args.src !== 'string' || !args.src.trim()) throw mutationError('图片自由元素 src 必须为非空字符串', 400);
+    next.src = args.src.trim();
+  }
+  for (const dim of ['naturalWidth', 'naturalHeight']) {
+    if (args[dim] === null) delete next[dim];
+    else if (args[dim] !== undefined) {
+      if (typeof args[dim] !== 'number' || !Number.isFinite(args[dim]) || args[dim] <= 0) {
+        throw mutationError(`图片自由元素 ${dim} 必须是正数`, 400);
+      }
+      next[dim] = args[dim];
+    }
+  }
+  if (kind === 'text' && typeof next.text !== 'string') throw mutationError('文本自由元素缺少 text 字段', 400);
+  if (kind === 'image' && (typeof next.src !== 'string' || !next.src)) throw mutationError('图片自由元素缺少 src 字段', 400);
+
+  const hasPos = args.x !== undefined || args.y !== undefined || args.w !== undefined || args.h !== undefined;
+  if (hasPos) {
+    for (const axis of ['x', 'y']) {
+      if (args[axis] !== undefined && (typeof args[axis] !== 'number' || !Number.isFinite(args[axis]))) {
+        throw mutationError(`自由元素 ${axis} 必须是有限数字`, 400);
+      }
+    }
+    for (const dim of ['w', 'h']) {
+      if (args[dim] !== undefined && (typeof args[dim] !== 'number' || !Number.isFinite(args[dim]) || args[dim] <= 0)) {
+        throw mutationError(`自由元素 ${dim} 必须是正数`, 400);
+      }
+    }
+  }
+
+  if (idx < 0) elements.push(next); else elements[idx] = next;
+
+  let layoutMutated = false;
+  /** @type {Record<string, unknown> | null} */
+  let layoutOp = null;
+  if (hasPos) {
+    const patchPos = { x: args.x, y: args.y, w: args.w, h: args.h };
+    setLayoutNodePosition(draftLayout, id, patchPos);
+    layoutMutated = true;
+    layoutOp = { kind: 'upsert_element', elementId: id, patchPos };
+  }
+  return { elementId: id, element: next, position: Object.hasOwn(layoutNodes, id) ? layoutNodes[id] : null, layoutMutated, layoutOp };
+}
+
+/** @param {{ draftCanvas: Record<string, unknown>, draftLayout: Record<string, unknown>, args: Record<string, unknown> }} params */
+export function applyRemoveElementToDraft({ draftCanvas, draftLayout, args }) {
+  const id = args?.elementId ?? args?.id;
+  if (typeof id !== 'string' || !id) throw mutationError('remove_element 缺少 id / elementId', 400);
+  const elements = /** @type {Array<{ id?: string }>} */ (Array.isArray(draftCanvas.elements) ? draftCanvas.elements : (draftCanvas.elements = []));
+  const layoutNodes = /** @type {Record<string, unknown>} */ (isPlainRecord(draftLayout.nodes) ? draftLayout.nodes : (draftLayout.nodes = {}));
+  const exists = elements.some(el => el?.id === id);
+  if (!exists) throw mutationError(`找不到要删除的自由元素：${id}`, 404, 'NOT_FOUND');
+  draftCanvas.elements = elements.filter(el => el?.id !== id);
+  let layoutMutated = false;
+  if (Object.hasOwn(layoutNodes, id)) { delete layoutNodes[id]; layoutMutated = true; }
+  return { elementId: id, removedNodeIds: new Set([id]), layoutMutated };
 }

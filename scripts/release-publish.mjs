@@ -191,13 +191,19 @@ function checkLocalTagState(rootDir, version, runGit, targetCommit = null) {
   return { tagName, exists: true, matchesTarget, tagCommit, targetCommit };
 }
 
-function getPrepareGateCommands() {
-  return [
+function getPrepareGateCommands(rootDir = defaultRoot) {
+  const cmds = [
     ['npm', ['run', 'build']],
     ['npm', ['test']],
-    ['npm', ['run', 'lint']],
+    ['npm', ['run', 'lint:full']],
+    ['npm', ['run', 'check:coverage']],
     ['npm', ['run', 'check:conventions:dist']],
   ];
+  if (existsSync(path.join(rootDir, 'apps', 'site', 'vite.config.ts'))) {
+    cmds.push(['npm', ['--prefix', 'apps/site', 'run', 'typecheck']]);
+    cmds.push(['npm', ['--prefix', 'apps/site', 'run', 'build']]);
+  }
+  return cmds;
 }
 
 export function validateSiteSyncForRelease(rootDir, version) {
@@ -265,7 +271,7 @@ export function runPrepareStage({
     throw new Error('当前处于游离 HEAD 状态，请先切换到版本分支或 main');
   }
 
-  const gateCommands = getPrepareGateCommands();
+  const gateCommands = getPrepareGateCommands(resolvedRoot);
   const plan = [
     `bumpReleaseVersion(${version})`,
     ...gateCommands.map(([cmd, args]) => `${cmd} ${args.join(' ')}`),

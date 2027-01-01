@@ -1,7 +1,7 @@
 // @ts-check
 import { useLayoutEffect, useRef } from 'react';
 import { animateMotionValue, SLIDING_HIGHLIGHT_SPRING, useMotionValue } from './motion';
-import { resolveNextListIndex, scrollListActiveItemIntoView, shouldJumpHighlightPill } from '../agents/agent-launch-model.mjs';
+import { resolveNextListIndex, scrollListActiveItemIntoView, shouldJumpHighlightPill } from '../lib/list-navigation.mjs';
 
 export { resolveNextListIndex, scrollListActiveItemIntoView, shouldJumpHighlightPill, SLIDING_HIGHLIGHT_SPRING };
 
@@ -36,11 +36,18 @@ export function measureRelativePillRect(/** @type {any} */ listEl, /** @type {an
     const itemRect = activeEl.getBoundingClientRect();
     if (listRect && itemRect && Number.isFinite(itemRect.width) && Number.isFinite(itemRect.height)) {
       if (!(itemRect.width > 0 && itemRect.height > 0)) return null;
+      const scaleX = (Number.isFinite(listEl.offsetWidth) && listEl.offsetWidth > 0 && listRect.width > 0)
+        ? (listRect.width / listEl.offsetWidth)
+        : 1;
+      const scaleY = (Number.isFinite(listEl.offsetHeight) && listEl.offsetHeight > 0 && listRect.height > 0)
+        ? (listRect.height / listEl.offsetHeight)
+        : 1;
+      const roundPx = (/** @type {number} */ value) => Math.round(value * 100) / 100;
       return {
-        left: itemRect.left - listRect.left + (Number.isFinite(listEl.scrollLeft) ? listEl.scrollLeft : 0) - (Number.isFinite(listEl.clientLeft) ? listEl.clientLeft : 0),
-        top: itemRect.top - listRect.top + (Number.isFinite(listEl.scrollTop) ? listEl.scrollTop : 0) - (Number.isFinite(listEl.clientTop) ? listEl.clientTop : 0),
-        width: itemRect.width,
-        height: itemRect.height,
+        left: roundPx((itemRect.left - listRect.left) / scaleX + (Number.isFinite(listEl.scrollLeft) ? listEl.scrollLeft : 0) - (Number.isFinite(listEl.clientLeft) ? listEl.clientLeft : 0)),
+        top: roundPx((itemRect.top - listRect.top) / scaleY + (Number.isFinite(listEl.scrollTop) ? listEl.scrollTop : 0) - (Number.isFinite(listEl.clientTop) ? listEl.clientTop : 0)),
+        width: roundPx(itemRect.width / scaleX),
+        height: roundPx(itemRect.height / scaleY),
       };
     }
   }

@@ -4,13 +4,13 @@ import {
   assertDelegatedExecutorUncontested,
   persistReceiptExecutorUpdate,
   resolveDelegatedExecutorSid,
-} from '../../changes-delegation.mjs';
-import { BATCH_STATUS, CHANGE_STATUS, syncCommentResolutions } from '../../changes-sync.mjs';
-import { createDefaultHostAdapter, readDeliveryReceipt } from '../../host-wakeup.mjs';
-import { normalizeOrcaSessionId } from '../../orca-workspace.mjs';
-import { syncAggregatedBatchPresence } from '../../presence-batch.mjs';
-import { readThreadTurn, saveThreadTurn } from '../../thread-store.mjs';
-import { resolveAutoBatchIdForAck } from '../../wakeup-message.mjs';
+} from './changes-delegation.mjs';
+import { BATCH_STATUS, CHANGE_STATUS, syncCommentResolutions } from './changes-sync.mjs';
+import { createDefaultHostAdapter, readDeliveryReceipt } from '../agents-host/host-wakeup.mjs';
+import { normalizeOrcaSessionId } from '../agents-host/orca-workspace.mjs';
+import { syncAggregatedBatchPresence } from '../collab/presence-batch.mjs';
+import { readThreadTurn, saveThreadTurn } from '../storage/thread-store.mjs';
+import { resolveAutoBatchIdForAck } from '../agents-host/wakeup-message.mjs';
 import {
   allocateFallbackTurnId,
   buildUserMessagesFromFrozenItems,

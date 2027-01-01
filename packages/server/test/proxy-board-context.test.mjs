@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveProxyBoardContext } from '../src/proxy-board-context.mjs';
+import { resolveProxyBoardContext } from '../src/domains/proxy-snapshot/proxy-board-context.mjs';
 
 const service = {
   id: 'shop-web',

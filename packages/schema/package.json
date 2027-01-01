@@ -1,6 +1,6 @@
 {
   "name": "@miyoo/schema",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -21,12 +21,14 @@
     "./element-anchor": "./src/element-anchor.mjs",
     "./errors": "./src/errors.mjs",
     "./feedback-report": "./src/feedback-report.mjs",
+    "./host": "./src/host.mjs",
     "./identity-credentials": "./src/identity-credentials.mjs",
     "./layout": "./src/layout/index.mjs",
     "./layout/spatial-index": "./src/layout/spatial-index.mjs",
     "./live-budget": "./src/live-budget.mjs",
     "./mock-sanitizer": "./src/mock-sanitizer.mjs",
     "./presence": "./src/presence.mjs",
+    "./realtime-events": "./src/realtime-events.mjs",
     "./redaction": "./src/redaction.mjs",
     "./requirement-board": "./src/requirement-board.mjs",
     "./runtime-primitives": "./src/runtime-primitives.mjs",
@@ -43,7 +45,7 @@
   },
   "files": ["schema", "src"],
   "scripts": {
-    "test": "node --test"
+    "test": "node --test --import ../../scripts/test-guard-miyoo-home.mjs"
   },
   "dependencies": {
     "ajv": "8.20.0"

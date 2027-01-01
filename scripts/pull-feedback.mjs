@@ -20,13 +20,14 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { forcePublicAnnotationTrust, patch, read, SCHEMA_VERSION, StoreError, write } from '@miyoo/schema';
-import { DELETED_ANNOTATIONS_KEY, DELETED_REPLIES_KEY } from '../packages/server/src/edits-annotations.mjs';
-import { profileDirFor, projectIdFor, resolveProjectLocation } from '../packages/server/src/project-location.mjs';
-import { MEDIA_MIME_SPECS, normalizeMediaMime } from '../packages/server/src/review-media.mjs';
+import { DELETED_ANNOTATIONS_KEY, DELETED_REPLIES_KEY } from '../packages/server/src/domains/changes/edits-annotations.mjs';
+import { profileDirFor, projectIdFor, resolveProjectLocation } from '../packages/server/src/domains/kernel/project-location.mjs';
+import { MEDIA_MIME_SPECS, normalizeMediaMime } from '../packages/server/src/domains/storage/review-media.mjs';
 
 const execFileAsync = promisify(execFile);
 
 export const UUID_PATTERN = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
+export const ALLOWED_MEDIA_EXTS = new Set(Object.values(MEDIA_MIME_SPECS).map(spec => spec.ext));
 import { normalizeOptionalDir, sha256 } from './fs-utils.mjs';
 
 export const SYNC_STATE_SCHEMA = 'miyoo/sync-state/v0';
@@ -46,7 +47,7 @@ export function computeProjectScopeFromPaths(descDir, profileDir) {
 }
 
 /**
- * 与 `packages/server/src/project.mjs` 的 `projectScope` 完全一致的本机作用域哈希。
+ * 与 `packages/server/src/domains/kernel/project.mjs` 的 `projectScope` 完全一致的本机作用域哈希。
  */
 export async function computeLocalProjectScope(descDir, profileDir) {
   const normalizedProfile = normalizeOptionalDir(profileDir);
@@ -165,12 +166,24 @@ function normalizeAnnotationsDoc(doc) {
 }
 
 /**
- * 收集标注与回复中全部需跨机同步的媒体附件（视频 .mp4、音频 .webm / .m4a）。
+ * 收集标注与回复中全部需跨机同步的媒体附件（视频 .mp4、音频 .webm / .m4a、落点裁剪图 .webp）。
  */
 export function collectMediaItems(annotationsDoc) {
   const byId = new Map();
   const items = Array.isArray(annotationsDoc?.items) ? annotationsDoc.items : [];
+  const cropSpec = MEDIA_MIME_SPECS['image/webp'];
   for (const item of items) {
+    if (cropSpec) {
+      for (const anchorCandidate of [item?.['x-anchor'], item?.anchor]) {
+        const cropId = anchorCandidate?.cropRef?.id;
+        if (typeof cropId === 'string' && UUID_PATTERN.test(cropId)) {
+          const id = cropId.toLowerCase();
+          if (!byId.has(id)) {
+            byId.set(id, { id, ext: cropSpec.ext, kind: cropSpec.kind, mime: cropSpec.mime });
+          }
+        }
+      }
+    }
     const replies = Array.isArray(item?.['x-replies']) ? item['x-replies'] : [];
     for (const entry of [item, ...replies]) {
       const attachments = Array.isArray(entry?.['x-attachments']) ? entry['x-attachments'] : [];
@@ -458,7 +471,7 @@ export async function remapAndCopyMedia({
     const rawId = typeof rawEntry === 'string' ? rawEntry : rawEntry?.id;
     const ext = typeof rawEntry === 'string' ? 'mp4' : (rawEntry?.ext || 'mp4');
     if (typeof rawId !== 'string' || !UUID_PATTERN.test(rawId)) continue;
-    if (!['mp4', 'webm', 'm4a'].includes(ext)) continue;
+    if (!ALLOWED_MEDIA_EXTS.has(ext)) continue;
     const id = rawId.toLowerCase();
     const fileName = `${id}.${ext}`;
     const found = await locateRemoteMediaFile(remoteMediaRoot, remoteScope, fileName);

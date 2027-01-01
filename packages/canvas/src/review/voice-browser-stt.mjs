@@ -1,6 +1,7 @@
 // @ts-check
-import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
+import { projectUrl, withPageTokenHeaders } from '../lib/project-path.mjs';
 import { decodeAudioBlobToPcm16k } from './voice-audio.mjs';
+import { VOICE_API } from './voice-api.mjs';
 
 export const BROWSER_STT_WORKER_URL = '/ui/voice-stt-worker.js';
 export const BROWSER_STT_IDLE_TTL_MS = 3 * 60 * 1000;
@@ -84,19 +85,19 @@ async function requestBrowserSttApi(/** @type {any} */ subpath, /** @type {any} 
 }
 
 export function fetchBrowserSttStatus(/** @type {any} */ opts) {
-  return requestBrowserSttApi('/api/voice/stt-browser/status', { ...opts, method: 'GET' });
+  return requestBrowserSttApi(VOICE_API.sttBrowserStatus, { ...opts, method: 'GET' });
 }
 
 export function startBrowserSttDownload(/** @type {any} */ opts) {
-  return requestBrowserSttApi('/api/voice/stt-browser/download', { ...opts, method: 'POST' });
+  return requestBrowserSttApi(VOICE_API.sttBrowserDownload, { ...opts, method: 'POST' });
 }
 
 export function cancelBrowserSttDownload(/** @type {any} */ opts) {
-  return requestBrowserSttApi('/api/voice/stt-browser/cancel', { ...opts, method: 'POST' });
+  return requestBrowserSttApi(VOICE_API.sttBrowserCancel, { ...opts, method: 'POST' });
 }
 
 export function clearBrowserSttCache(/** @type {any} */ opts) {
-  return requestBrowserSttApi('/api/voice/stt-browser/cache', { ...opts, method: 'DELETE' });
+  return requestBrowserSttApi(VOICE_API.sttBrowserCache, { ...opts, method: 'DELETE' });
 }
 
 /**
@@ -177,7 +178,7 @@ export function createBrowserSttClient(/** @type {any} */ {
   }
 
   async function transcribe(/** @type {any} */ audioBlob, /** @type {any} */ {
-    assetBaseUrl = projectUrl('/api/voice/stt-browser/asset/'),
+    assetBaseUrl = projectUrl(VOICE_API.sttBrowserAssetBase),
     language = 'auto',
     signal,
     timeoutMs = transcribeTimeoutMs,

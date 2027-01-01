@@ -22,10 +22,10 @@ import {
 
 export const removeTool = tool(
   'miyoo_remove',
-  '删除画板、连线、页面或分组。删除分组必须传 cascade: true 显式确认。',
+  '删除画板、连线、自由元素、页面或分组。删除分组必须传 cascade: true 显式确认。',
   {
     id: boardId,
-    targetType: enumeration('board', 'link', 'group', 'page'),
+    targetType: enumeration('board', 'link', 'group', 'page', 'element'),
     cascade: boolean,
     agentId,
     agentName: name,
@@ -87,7 +87,7 @@ export async function removeTarget(file, args, profileOpt, miyooHomeDir, onRemov
     });
     checkDiagnostics(blockingErrors);
 
-    const wCanvas = await write(canvasFile, draftCanvas, { expectedEtag: canvasEtag });
+    const wCanvas = await write(canvasFile, draftCanvas, { expectedEtag: canvasEtag, ensureProjectUuid: true });
     return {
       priorCanvas: pCanvas,
       initialLayoutEtag: layoutEtag,

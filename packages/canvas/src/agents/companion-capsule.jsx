@@ -10,8 +10,8 @@ import { VoiceMicIcon, VoicePill } from '../ui/voice-pill';
 import { createInlineVoiceEditorHandlers, useVoiceFieldState } from '../review/use-inline-voice-field.mjs';
 import {
   CAPSULE_COLLAPSE_HYSTERESIS_PX, CAPSULE_COLLAPSE_HYSTERESIS_RATIO, CAPSULE_MAX_HEIGHT,
-  CAPSULE_SINGLE_LINE_HEIGHT, CompanionContextDrawer, estimateCapsuleTextWidthPx,
-  measureCapsuleTextareaHeight, renderCompanionComposerBody, resolveCapsuleMultilineState,
+  CAPSULE_SINGLE_LINE_HEIGHT, CompanionContextDrawer, estimateComposerTextWidthPx,
+  measureCapsuleTextareaHeight, renderCompanionComposerBody, resolveComposerMultilineState,
   shouldInitialComposerMultiline, useComposerMultiline,
 } from '../ui/companion-composer';
 import { AnimatePresence, MOTION_DURATION, MOTION_EASE, SHARED_LAYOUT_SPRING, motion } from '../ui/motion';
@@ -47,9 +47,9 @@ export {
   CAPSULE_COLLAPSE_HYSTERESIS_RATIO,
   CAPSULE_MAX_HEIGHT,
   CAPSULE_SINGLE_LINE_HEIGHT,
-  estimateCapsuleTextWidthPx,
+  estimateComposerTextWidthPx,
   measureCapsuleTextareaHeight,
-  resolveCapsuleMultilineState,
+  resolveComposerMultilineState,
   shouldInitialComposerMultiline,
 };
 

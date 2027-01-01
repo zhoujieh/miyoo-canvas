@@ -4,10 +4,10 @@ import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { CANVAS_HOSTNAME } from '../src/control.mjs';
-import { profileDirFor, projectIdFor } from '../src/project-location.mjs';
+import { CANVAS_HOSTNAME } from '../src/domains/kernel/control.mjs';
+import { profileDirFor, projectIdFor } from '../src/domains/kernel/project-location.mjs';
 import { start } from '../src/server.mjs';
-import { parseLoopbackHttpUrl } from '../src/connect-proxy.mjs';
+import { parseLoopbackHttpUrl } from '../src/domains/proxy-snapshot/connect-proxy.mjs';
 
 const readJson = async file => JSON.parse(await readFile(file, 'utf8'));
 
@@ -155,7 +155,9 @@ test('[持久化] connect-proxy 鉴权、安全边界、未点击前不静默修
   const beforeCanvasRes = await fetch(`${app.origin}/${app.slug}/api/canvas`);
   assert.equal(beforeCanvasRes.status, 200);
   const beforeCanvas = await beforeCanvasRes.json();
-  assert.equal(beforeCanvas.runtime.services.length, 1);
+  const nonBuiltinServices = beforeCanvas.runtime.services.filter(svc => svc.id !== 'miyoo-frames');
+  assert.equal(nonBuiltinServices.length, 1);
+  assert.equal(beforeCanvas.runtime.services.some(svc => svc.id === 'miyoo-frames'), true);
 
   const pageToken = await fetchPageToken(app.origin, app.slug);
   const endpoint = `/${app.slug}/api/boards/local-checkout/connect-proxy`;
@@ -269,9 +271,11 @@ test('[持久化] connect-proxy 鉴权、安全边界、未点击前不静默修
     body: { origin: 'http://127.0.0.1:5999' },
   })).json.code, 'ORIGIN_MISMATCH');
 
-  // 确认以上所有拦截请求都未改写 profile.json 或 canvas.json。
+  // 确认以上所有拦截请求都未改写 profile.json 或 canvas.json（允许服务加载时自动补齐 projectUuid）。
   assert.deepEqual(await readJson(profileFile), initialProfile);
-  assert.deepEqual(await readJson(canvasFile), initialCanvas);
+  const actualCanvas = await readJson(canvasFile);
+  delete actualCanvas.projectUuid;
+  assert.deepEqual(actualCanvas, initialCanvas);
 
   // 3) 合法请求确认接入：原子写 profile.json + canvas.json + 立即路由生效并注入 bridge.js。
   const ok = await rawRequest(app.origin, endpoint, {
@@ -468,7 +472,7 @@ test('[代理] S3 与 N2：canvas 预检失败时不写入 profile.json，且仓
   await assert.rejects(() => access(expectedProfileFile), { code: 'ENOENT' }, 'S3 预检失败后不得创建或遗留 profile.json');
 
   // N2：profileDir 指向仓库内尚未存在的嵌套子目录时，必须先 realpath 拒绝且不能创建目录。
-  const { handleConnectProxyRequest } = await import('../src/connect-proxy.mjs');
+  const { handleConnectProxyRequest } = await import('../src/domains/proxy-snapshot/connect-proxy.mjs');
   const nestedInRepo = path.join(project, 'uncreated-profile-dir', 'nested');
   const n2Res = await handleConnectProxyRequest({
     method: 'POST',

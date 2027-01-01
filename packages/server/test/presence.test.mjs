@@ -15,10 +15,10 @@ import {
   deriveBatchPresence,
   handlePresence,
   reconcileZombiePresence,
-} from '../src/presence.mjs';
+} from '../src/domains/collab/presence.mjs';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { createAgentRegistry, expectedOrcaAgentId } from '../src/agents.mjs';
-import { agentAckChanges, loadChangeSheet, notifyChanges, recallChangeItems } from '../src/changes.mjs';
+import { createAgentRegistry, expectedOrcaAgentId } from '../src/domains/agents-host/agents.mjs';
+import { agentAckChanges, loadChangeSheet, notifyChanges, recallChangeItems } from '../src/domains/changes/changes.mjs';
 
 const update = { agentId: 'codex:1', name: 'Codex · 首页', boardId: 'review-order', x: 0.4, y: 0 };
 const originMismatch = 'http://outside.invalid';
@@ -86,15 +86,24 @@ async function stream(app, t) {
 }
 
 test('[代理] Presence HTTP/SSE 同步、TTL 清除、请求体与 Host 边界', async t => {
-  const app = await start({ port: 0, hostAdapter: null });
-  t.after(async () => { app.server.closeAllConnections(); await app.close(); });
+  const miyooHome = await mkdtemp(path.join(os.tmpdir(), 'miyoo-presence-home-'));
+  const app = await start({ port: 0, hostAdapter: null, miyooHome });
+  t.after(async () => {
+    app.server.closeAllConnections();
+    await app.close();
+    await rm(miyooHome, { recursive: true, force: true });
+  });
   const events = await stream(app, t);
   assert.equal((await events()).presence, false);
   assert.deepEqual(await events(), { presence: true, payload: { agents: [] } });
   const file = new URL('./fixtures/schema-v0/canvas/canvas.json', import.meta.url);
   const before = await readFile(file);
   const post = ({ headers, ...options }) => json(app, '/api/presence', {
-    method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, ...options,
+    method: 'POST', headers: {
+      'Content-Type': 'application/json',
+      ...(!headers?.Origin && !headers?.['X-Miyoo-Control-Token'] && app.controlToken ? { 'X-Miyoo-Control-Token': app.controlToken } : {}),
+      ...headers,
+    }, ...options,
   });
   const response = await post({ body: JSON.stringify({ ...update, ttlMs: 1000 }) });
   assert.equal(response.status, 200);
@@ -119,7 +128,7 @@ test('[代理] Presence HTTP/SSE 同步、TTL 清除、请求体与 Host 边界'
   wrongHost.resume();
   await post({ body: JSON.stringify(update) });
   assert.equal((await nextPresence())[0].agentId, update.agentId);
-  assert.equal((await json(app, '/api/presence/codex%3A1', { method: 'DELETE' })).status, 200);
+  assert.equal((await json(app, '/api/presence/codex%3A1', { method: 'DELETE', headers: { 'X-Miyoo-Control-Token': app.controlToken } })).status, 200);
   assert.deepEqual(await nextPresence(), []);
   assert.deepEqual(await readFile(file), before);
 });

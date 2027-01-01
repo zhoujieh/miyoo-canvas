@@ -7,8 +7,8 @@ import {
   createFrameContexts,
   DEFAULT_FRAME_CONTEXT_LIFETIME,
   DEFAULT_FRAME_CONTEXT_TIMEOUT,
-} from '../src/frame-context.mjs';
-import { startFrameLoader } from '../src/frame-loader.mjs';
+} from '../src/domains/proxy-snapshot/frame-context.mjs';
+import { startFrameLoader } from '../src/domains/proxy-snapshot/frame-loader.mjs';
 
 const canvas = 'http://canvas.example';
 const origin = 'http://proxy.example';

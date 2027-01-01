@@ -100,10 +100,10 @@ function buildToolbarMenuItems(/** @type {any} */ {
 }
 
 function buildToolbarGroups(/** @type {any} */ {
-  agentTrigger, changeSheetTrigger, canEditCanvas, canWriteAnnotation, onCreateGroup, onAutoArrange, autoArrangeLabel,
+  agentTrigger, changeSheetTrigger, onUndoAgent, undoAgentPending, canEditCanvas, canWriteAnnotation, onCreateGroup, onAutoArrange, autoArrangeLabel,
   spacePanning, mode, mobile, onMode, onZoomCommand, onFocus, overlays, overlaysLabel, onToggleOverlays, tooltipPlacement,
 }) {
-  const hasTopGroup = Boolean(agentTrigger || changeSheetTrigger);
+  const hasTopGroup = Boolean(agentTrigger || changeSheetTrigger || onUndoAgent);
   const hasCreateGroup = Boolean(canEditCanvas || onCreateGroup);
   return [
     ...(hasTopGroup ? [{
@@ -112,6 +112,12 @@ function buildToolbarGroups(/** @type {any} */ {
       actions: <>
         {agentTrigger ? <DockSlot>{agentTrigger}</DockSlot> : null}
         {changeSheetTrigger ? <DockSlot>{changeSheetTrigger}</DockSlot> : null}
+        {onUndoAgent ? <DockSlot>
+          <Tooltip focusTrigger="always" hasHoverIndication={false} placement={tooltipPlacement} content="撤销 AI 改动">
+            <ToolButton label="撤销 AI 改动" icon="Undo2" disabled={Boolean(undoAgentPending)}
+              data-testid="toolbar-undo-agent" onClick={onUndoAgent} />
+          </Tooltip>
+        </DockSlot> : null}
       </>,
     }] : []),
     { id: 'mode', label: '模式', actions: <>
@@ -124,6 +130,8 @@ function buildToolbarGroups(/** @type {any} */ {
         onClick={() => onMode(mode === 'comment' ? 'preview' : 'comment')} /></DockSlot>}
     </> },
     ...(hasCreateGroup ? [{ id: 'create', label: '元素', actions: <>
+      {canEditCanvas && <DockSlot><ModeTool label="新建画板" shortcut="A" placement={tooltipPlacement} selected={!spacePanning && mode === 'frame'} icon="Frame"
+        onClick={() => onMode(mode === 'frame' ? 'preview' : 'frame')} /></DockSlot>}
       {canEditCanvas && <DockSlot><ModeTool label="文本" shortcut="T" placement={tooltipPlacement} selected={!spacePanning && mode === 'text'} icon="Type"
         onClick={() => onMode(mode === 'text' ? 'preview' : 'text')} /></DockSlot>}
       {onCreateGroup && <DockSlot><ShortcutTooltip label={mode === 'section' ? '退出绘制分组' : '绘制分组'}
@@ -187,6 +195,8 @@ export function CanvasToolbar(/** @type {any} */ {
   autoArrangeLabel = '自动整理',
   agentTrigger = null,
   changeSheetTrigger = null,
+  onUndoAgent = null,
+  undoAgentPending = false,
   canEditCanvas = true,
   canWriteAnnotation = true,
   toolbarPosition: toolbarPositionProp = undefined,
@@ -229,7 +239,7 @@ export function CanvasToolbar(/** @type {any} */ {
     isBottom, magnify, overlays, setToolbarPosition, setToolbarDockMagnify, onToggleOverlays, onOpenCanvasSettings,
   }), [isBottom, magnify, overlays, setToolbarPosition, setToolbarDockMagnify, onToggleOverlays, onOpenCanvasSettings]);
   const groups = buildToolbarGroups({
-    agentTrigger, changeSheetTrigger, canEditCanvas, canWriteAnnotation, onCreateGroup, onAutoArrange, autoArrangeLabel,
+    agentTrigger, changeSheetTrigger, onUndoAgent, undoAgentPending, canEditCanvas, canWriteAnnotation, onCreateGroup, onAutoArrange, autoArrangeLabel,
     spacePanning, mode, mobile, onMode, onZoomCommand, onFocus, overlays, overlaysLabel, onToggleOverlays, tooltipPlacement,
   });
   return <section ref={dockRef} className="canvas-controls" data-viewport-edge={isBottom ? 'bottom' : 'right'}

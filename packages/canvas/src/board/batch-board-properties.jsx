@@ -16,7 +16,7 @@ import { planArrangedNodesWithSectionExpand } from '../history/canvas-commands.m
 import { categoryForDevice, defaultDeviceForCategory, deviceSelectorCategory } from './devices.mjs';
 import { DeviceSelector } from './device-selector';
 import { deviceValue } from './board-properties';
-import { sameJson as same } from '../canvas/shared-utils.mjs';
+import { sameJson as same } from '../lib/shared-utils.mjs';
 
 const IconButton = /** @type {any} */ (_IconButton);
 const Field = /** @type {any} */ (_Field);

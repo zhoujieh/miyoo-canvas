@@ -1,5 +1,5 @@
 // @ts-check
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button as RawButton, IconButton as RawIconButton, Tooltip as RawTooltip } from '../ui/controls';
 import { Glyph as RawGlyph } from '../ui/icons';
 import {
@@ -261,12 +261,12 @@ function ComponentDemoSectionCard({ title, rawDocUrl, onOpenReference, canOpenEx
 
 /**
  * 组件安全预览框（严守 P0-2）：无内容直接返回 null，失活超过 3000ms 自动休眠卸载跨源 iframe，重新激活时无缝恢复
- * @param {{ component: any, paneActive?: boolean, hibernateDelayMs?: number, allowedFrameOrigins?: string[], documentFrameSources?: string[] | null, windowOrigin?: string | null, fullHeight?: boolean, flow?: boolean, viewportMode?: 'auto' | 'mobile', stageTheme?: 'light' | 'dark' | null, activeDemoIndex?: number, onSelectDemo?: ((idx: number) => void) | null, onOpenReference?: ((url: string, title?: string) => void) | null }} props
+ * @param {{ component: any, paneActive?: boolean, hibernateDelayMs?: number, allowedFrameOrigins?: string[], documentFrameSources?: string[] | null, windowOrigin?: string | null, fullHeight?: boolean, flow?: boolean, viewportMode?: 'auto' | 'mobile', stageTheme?: 'light' | 'dark' | null, stageTone?: string | null, activeDemoIndex?: number, onSelectDemo?: ((idx: number) => void) | null, onOpenReference?: ((url: string, title?: string) => void) | null }} props
  */
 export function ComponentDemoFrame({
   component, paneActive = true, hibernateDelayMs = DEMO_IFRAME_HIBERNATE_MS,
   allowedFrameOrigins = [], documentFrameSources = undefined, windowOrigin = null,
-  fullHeight = false, flow = false, viewportMode = 'auto', stageTheme = null,
+  fullHeight = false, flow = false, viewportMode = 'auto', stageTheme = null, stageTone = null,
   activeDemoIndex = undefined, onSelectDemo = null, onOpenReference = null,
 }) {
   const [localDemoIndex, setLocalDemoIndex] = useState(0);
@@ -286,12 +286,30 @@ export function ComponentDemoFrame({
   );
 
   const isMobileViewport = viewportMode === 'mobile';
-  const resolvedIframeSrc = previewCheck?.url && stageTheme
-    ? appendStageThemeParam(previewCheck.url, stageTheme)
+  const resolvedIframeSrc = previewCheck?.url && (stageTheme || stageTone)
+    ? appendStageThemeParam(previewCheck.url, stageTheme, stageTone)
     : (previewCheck?.url || '');
   const { measuredHeight, shouldMountIframe } = useDemoIframeRuntime({
     paneActive, hibernateDelayMs, hasEmbed, resolvedIframeSrc, flow, viewportMode, iframeRef,
   });
+
+  const syncStageAppearance = useCallback(() => {
+    const win = iframeRef.current?.contentWindow;
+    if (!win || typeof win.postMessage !== 'function') return;
+    const currentThemeMode = typeof document !== 'undefined' && document.documentElement?.dataset?.theme === 'dark' ? 'dark' : 'light';
+    try {
+      win.postMessage({
+        type: 'miyoo-stage:theme',
+        theme: stageTheme || currentThemeMode,
+        tone: stageTone || 'default',
+      }, '*');
+    } catch { /* 忽略跨源 iframe 尚未就绪时的消息异常 */ }
+  }, [stageTheme, stageTone]);
+
+  useEffect(() => {
+    if (!shouldMountIframe) return;
+    syncStageAppearance();
+  }, [shouldMountIframe, syncStageAppearance]);
 
   if (!hasContent) return null;
 
@@ -316,6 +334,7 @@ export function ComponentDemoFrame({
           referrerPolicy="no-referrer"
           sandbox="allow-scripts allow-same-origin"
           loading="lazy"
+          onLoad={syncStageAppearance}
         />
       ) : null}
     </div>

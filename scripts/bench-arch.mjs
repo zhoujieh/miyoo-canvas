@@ -16,7 +16,7 @@ import { parseArgs } from 'node:util';
 import { SCHEMA_VERSION, validateDocument } from '@miyoo/schema';
 import { projectIdFor } from '@miyoo/server/project-location';
 import { routeAllEdges } from '../packages/canvas/src/flow/edge-routing.mjs';
-import { saveThreadTurn } from '../packages/server/src/thread-store.mjs';
+import { saveThreadTurn } from '../packages/server/src/domains/storage/thread-store.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('../', import.meta.url));
 const SERVER_ENTRY = path.join(REPO_ROOT, 'packages', 'server', 'src', 'server.mjs');
@@ -296,7 +296,7 @@ export async function runM2HighFreqWriteLatency({
         const t0 = performance.now();
         const res = await httpJson(`${app.origin}/${app.slug}/api/layout`, {
           method: 'PATCH',
-          headers: { Origin: app.origin, 'Content-Type': 'application/json', 'If-Match': `"${etag}"` },
+          headers: { Origin: app.origin, 'X-Miyoo-Control-Token': app.controlToken, 'Content-Type': 'application/json', 'If-Match': `"${etag}"` },
           body: JSON.stringify({ nodes: { 'board-000': { x: 40 + (i % 50) * 8, y: 80 + (i % 20) * 6 } } }),
         });
         layoutSamples.push(performance.now() - t0);

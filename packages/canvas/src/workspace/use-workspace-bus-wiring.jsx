@@ -402,6 +402,7 @@ export function useOpenExternalBrowser({ currentId, clearBrowserStatus, showTran
     try {
       const { ok, payload: result } = await requestJsonResponse('/api/open-external', {
         method: 'POST',
+        withPageToken: true,
         body: { scene: currentId === overviewId ? '.' : currentId ?? '' },
       });
       if (!ok) showTransientStatus(result.message || '无法打开系统浏览器');
@@ -410,3 +411,5 @@ export function useOpenExternalBrowser({ currentId, clearBrowserStatus, showTran
     }
   }, [currentId, clearBrowserStatus, showTransientStatus]);
 }
+
+export { useCanvasBags } from '../canvas/canvas-bags.mjs';

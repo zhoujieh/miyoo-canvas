@@ -1,9 +1,10 @@
 // @ts-check
-import { projectUrl } from '../canvas/project-path.mjs';
+import { WORKSPACE_PANE_IDS, buildPaneThreadKey } from '@miyoo/schema/surface-model';
+import { projectUrl } from '../lib/project-path.mjs';
 
-export const COMPONENT_LIBRARY_PANE_KIND = 'component-library';
+export const COMPONENT_LIBRARY_PANE_KIND = WORKSPACE_PANE_IDS.COMPONENT_LIBRARY;
 export const COMPONENT_LIBRARY_TITLE = '组件库';
-export const COMPONENT_LIBRARY_THREAD_KEY = '@pane:component-library';
+export const COMPONENT_LIBRARY_THREAD_KEY = buildPaneThreadKey(WORKSPACE_PANE_IDS.COMPONENT_LIBRARY);
 export const COMPONENT_LIBRARY_DEFAULT_WIDTH = 680;
 export const COMPONENT_LIBRARY_MIN_WIDTH = 420;
 export const COMPONENT_LIBRARY_MAX_WIDTH = 1120;
@@ -209,19 +210,25 @@ export function resolveSafeComponentPreviewUrl(
   return { status: 'embeddable', url: parsed.href, origin: normalizedTargetOrigin };
 }
 
+const STAGE_TONE_IDS = new Set(['default', 'pure', 'soft', 'warm', 'cool', 'sage']);
+
 /**
- * 安全向舞台预览 URL 写入 `theme=light|dark` 查询参数，完整保留既有 query 与 `#hash`；非法 URL 原样返回。
+ * 安全向舞台预览 URL 写入 `theme=light|dark` 与可选 `tone=<preset>` 查询参数，完整保留既有 query 与 `#hash`；非法 URL 原样返回。
  * @param {string} rawUrl
  * @param {string | null | undefined} theme
+ * @param {string | null | undefined} [tone]
  * @returns {string}
  */
-export function appendStageThemeParam(rawUrl, theme) {
+export function appendStageThemeParam(rawUrl, theme, tone = null) {
   if (typeof rawUrl !== 'string' || !rawUrl) return rawUrl;
-  if (theme !== 'light' && theme !== 'dark') return rawUrl;
+  const hasTheme = theme === 'light' || theme === 'dark';
+  const hasTone = typeof tone === 'string' && STAGE_TONE_IDS.has(tone);
+  if (!hasTheme && !hasTone) return rawUrl;
   try {
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return rawUrl;
-    parsed.searchParams.set('theme', theme);
+    if (hasTheme) parsed.searchParams.set('theme', theme);
+    if (hasTone) parsed.searchParams.set('tone', tone);
     return parsed.href;
   } catch {
     return rawUrl;

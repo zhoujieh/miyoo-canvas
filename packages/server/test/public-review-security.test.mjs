@@ -7,10 +7,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { buildBoardProxyOrigin, flatServiceSubdomainLabel } from '@miyoo/schema/board-subdomain';
-import { loadCloudConfig, lookupPublicOnly } from '../src/cloud-config.mjs';
-import { projectScope } from '../src/project.mjs';
-import { proxyUpgrade } from '../src/proxy.mjs';
-import { acquirePublicProxyUpgrade } from '../src/public-auth.mjs';
+import { loadCloudConfig, lookupPublicOnly } from '../src/domains/security-public/cloud-config.mjs';
+import { projectScope } from '../src/domains/kernel/project.mjs';
+import { proxyUpgrade } from '../src/domains/proxy-snapshot/proxy.mjs';
+import { acquirePublicProxyUpgrade } from '../src/domains/security-public/public-auth.mjs';
 import { start } from '../src/server.mjs';
 import { BLOCKED_PUBLIC_PROJECT_ROUTES } from './helpers/public-review-blocked-routes.mjs';
 

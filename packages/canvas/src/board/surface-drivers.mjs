@@ -24,8 +24,11 @@ const DEFAULT_DRIVER_SPECS = Object.freeze([
     usesIframe: true,
     usesCurtain: true,
     supportsUiTree: false,
+    supportsOfflineUiTree: false,
     supportsCapsule: false,
     supportsLiveAttach: false,
+    hideChromeBars: false,
+    supportsSafeAreaAdapt: true,
     renderMode: 'live',
   }),
   Object.freeze({
@@ -34,8 +37,11 @@ const DEFAULT_DRIVER_SPECS = Object.freeze([
     usesIframe: true,
     usesCurtain: true,
     supportsUiTree: true,
+    supportsOfflineUiTree: true,
     supportsCapsule: true,
     supportsLiveAttach: true,
+    hideChromeBars: false,
+    supportsSafeAreaAdapt: false,
     renderMode: 'miniapp',
   }),
   Object.freeze({
@@ -44,8 +50,11 @@ const DEFAULT_DRIVER_SPECS = Object.freeze([
     usesIframe: false,
     usesCurtain: false,
     supportsUiTree: true,
+    supportsOfflineUiTree: true,
     supportsCapsule: false,
     supportsLiveAttach: true,
+    hideChromeBars: true,
+    supportsSafeAreaAdapt: false,
     renderMode: 'native-container',
   }),
   Object.freeze({
@@ -54,8 +63,11 @@ const DEFAULT_DRIVER_SPECS = Object.freeze([
     usesIframe: false,
     usesCurtain: false,
     supportsUiTree: false,
+    supportsOfflineUiTree: false,
     supportsCapsule: false,
     supportsLiveAttach: false,
+    hideChromeBars: true,
+    supportsSafeAreaAdapt: false,
     renderMode: 'image',
   }),
   Object.freeze({
@@ -64,11 +76,81 @@ const DEFAULT_DRIVER_SPECS = Object.freeze([
     usesIframe: false,
     usesCurtain: false,
     supportsUiTree: false,
+    supportsOfflineUiTree: false,
     supportsCapsule: false,
     supportsLiveAttach: false,
+    hideChromeBars: false,
+    supportsSafeAreaAdapt: false,
     renderMode: 'placeholder',
   }),
 ]);
+
+/**
+ * @typedef {{
+ *   kind?: string,
+ *   url?: string,
+ *   service?: string,
+ *   path?: string,
+ *   frameId?: string,
+ *   entryPath?: string,
+ *   appId?: string,
+ *   route?: string,
+ *   scheme?: string,
+ *   bundleId?: string,
+ *   src?: string,
+ *   reason?: string,
+ *   uiTree?: unknown,
+ * }} BoardSourceLike
+ * @typedef {{ id?: string, title?: string, source?: BoardSourceLike | null }} BoardLike
+ */
+
+/**
+ * 细粒度 `source.kind` 策略表（承载 URL/本地 Frame/小程序/原生/静态图/占位的前端展示、回写与登录策略）。
+ */
+const SOURCE_POLICIES = Object.freeze({
+  url: Object.freeze({
+    kind: 'url',
+    surfaceKind: 'web',
+    styleWritebackMode: 'change-sheet',
+    supportsServiceLogin: true,
+    formatLabel: (/** @type {BoardSourceLike} */ source) => source.url ?? (`${source.service ?? ''} · ${source.path ?? ''}`),
+  }),
+  frame: Object.freeze({
+    kind: 'frame',
+    surfaceKind: 'web',
+    styleWritebackMode: 'frame-html',
+    supportsServiceLogin: false,
+    formatLabel: (/** @type {BoardSourceLike} */ source) => source.path ?? source.frameId ?? '',
+  }),
+  miniapp: Object.freeze({
+    kind: 'miniapp',
+    surfaceKind: 'miniapp',
+    styleWritebackMode: 'change-sheet',
+    supportsServiceLogin: true,
+    formatLabel: (/** @type {BoardSourceLike} */ source) => source.entryPath ?? source.appId ?? source.service ?? '',
+  }),
+  'native-app': Object.freeze({
+    kind: 'native-app',
+    surfaceKind: 'native-app',
+    styleWritebackMode: 'change-sheet',
+    supportsServiceLogin: false,
+    formatLabel: (/** @type {BoardSourceLike} */ source) => source.route ?? source.scheme ?? source.bundleId ?? '',
+  }),
+  image: Object.freeze({
+    kind: 'image',
+    surfaceKind: 'image',
+    styleWritebackMode: 'none',
+    supportsServiceLogin: false,
+    formatLabel: (/** @type {BoardSourceLike} */ source) => source.src,
+  }),
+  placeholder: Object.freeze({
+    kind: 'placeholder',
+    surfaceKind: 'placeholder',
+    styleWritebackMode: 'none',
+    supportsServiceLogin: false,
+    formatLabel: (/** @type {BoardSourceLike} */ source) => source.reason,
+  }),
+});
 
 const surfaceDrivers = new Map();
 const liveAttachDrivers = new Map();
@@ -254,5 +336,86 @@ export function resolveMiniappCapsuleState(/** @type {any} */ board, /** @type {
     hasCollision: collisions.length > 0,
     collisionCount: collisions.length,
     viewport: effectiveViewport,
+  };
+}
+
+/**
+ * 读取细粒度 `source.kind` 策略（兼容传入 `board`、`source` 或原始 `kind` 字符串）。
+ * @param {BoardLike | BoardSourceLike | string | null | undefined} boardOrSourceOrKind
+ */
+export function getSourcePolicy(boardOrSourceOrKind) {
+  let rawKind = 'placeholder';
+  if (typeof boardOrSourceOrKind === 'string') {
+    rawKind = boardOrSourceOrKind;
+  } else if (boardOrSourceOrKind && typeof boardOrSourceOrKind === 'object') {
+    const asBoard = /** @type {BoardLike} */ (boardOrSourceOrKind);
+    const asSource = /** @type {BoardSourceLike} */ (boardOrSourceOrKind);
+    rawKind = asBoard.source?.kind ?? asSource.kind ?? 'placeholder';
+  }
+  return SOURCE_POLICIES[/** @type {keyof typeof SOURCE_POLICIES} */ (rawKind)] ?? SOURCE_POLICIES.placeholder;
+}
+
+/** @param {BoardSourceLike | null | undefined} source */
+export function formatBoardSourceLabel(source) {
+  if (!source) return '';
+  return getSourcePolicy(source).formatLabel(source);
+}
+
+/** @param {BoardLike | null | undefined} board */
+export function isFrameStyleWritebackBoard(board) {
+  return getSourcePolicy(board).styleWritebackMode === 'frame-html';
+}
+
+/** @param {BoardLike | null | undefined} board */
+export function hasBoardOfflineUiTree(board) {
+  return Boolean(board?.source?.uiTree && getSurfaceDriver(board?.source?.kind).supportsOfflineUiTree);
+}
+
+/** @param {BoardLike | null | undefined} board */
+export function isNativeAppSurface(board) {
+  return getSurfaceDriver(board?.source?.kind).kind === 'native-app';
+}
+
+/** @param {BoardLike | null | undefined} board */
+export function isMiniappSurface(board) {
+  return getSurfaceDriver(board?.source?.kind).kind === 'miniapp';
+}
+
+/** @param {BoardLike | null | undefined} board */
+export function isPlaceholderSurface(board) {
+  return getSurfaceDriver(board?.source?.kind).kind === 'placeholder';
+}
+
+/** @param {BoardSourceLike | null | undefined} source */
+export function supportsBoardServiceLogin(source) {
+  return Boolean(
+    source
+    && getSourcePolicy(source).supportsServiceLogin
+    && typeof source.service === 'string'
+    && source.service.length > 0
+    && source.url === undefined,
+  );
+}
+
+/**
+ * 生成未连接/回退静态态画板的诊断视图信息（收拢 image/frame/placeholder 分支）。
+ * @param {BoardLike | null | undefined} board
+ * @param {{ url?: string | null }} [opts]
+ */
+export function resolveUnconnectedBoardDiagnostic(board, { url = null } = {}) {
+  const policy = getSourcePolicy(board);
+  const isImage = policy.kind === 'image';
+  const isFrame = policy.styleWritebackMode === 'frame-html';
+  return {
+    stateKind: isImage ? 'image-failed' : 'unconnected',
+    canRetry: isImage,
+    diagnostic: {
+      boardTitle: board?.title,
+      boardId: board?.id,
+      filePath: isImage ? (board?.source?.src ?? '') : (isFrame ? (board?.source?.path ?? '') : ''),
+      summary: isImage
+        ? (url ? '图片资源加载失败' : '图片路径无效或不在项目素材目录中')
+        : (isFrame ? '本地 Frame 静态服务尚未就绪' : (board?.source?.reason || '尚未配置有效的页面地址')),
+    },
   };
 }

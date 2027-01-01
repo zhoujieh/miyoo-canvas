@@ -36,16 +36,18 @@ const COMPOSER_MAX_HEIGHT = 120;
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 /** @param {any} params */
-function useSessionCardFocusScroll({ layoutRef, settledScrollKindRef, prevFocusKeyRef, sceneId, focusTurnId, focusItemIds, focusKey, turnsLength, changeItemsLength }) {
+function useSessionCardFocusScroll({ layoutRef, settledScrollKindRef, prevFocusKeyRef, sceneId, focusTurnId, focusItemIds, focusKey, turnsLength, changeItemsLength, tailTurnSig = '' }) {
   useIsomorphicLayoutEffect(() => { settledScrollKindRef.current = null; }, [sceneId, settledScrollKindRef]);
   useIsomorphicLayoutEffect(() => {
     const container = layoutRef.current;
     if (!container) return;
     const hasFocusTarget = Boolean(focusTurnId || focusItemIds.length > 0);
-    if (focusKey !== prevFocusKeyRef.current) {
-      prevFocusKeyRef.current = focusKey;
+    const prevKey = typeof prevFocusKeyRef.current === 'string' ? prevFocusKeyRef.current : '';
+    const [prevFocus, prevTail = ''] = prevKey.split('\u0001');
+    if (focusKey !== prevFocus) {
       if (hasFocusTarget || settledScrollKindRef.current === null) settledScrollKindRef.current = null;
     }
+    prevFocusKeyRef.current = `${focusKey}\u0001${tailTurnSig}`;
     if (hasFocusTarget) {
       const matched = resolveCompanionFocusScrollTarget(container, { focusTurnId, focusItemIds });
       if (!matched) return;
@@ -54,10 +56,17 @@ function useSessionCardFocusScroll({ layoutRef, settledScrollKindRef, prevFocusK
       settledScrollKindRef.current = matched.kind;
       return;
     }
-    if (settledScrollKindRef.current !== null || turnsLength === 0) return;
-    container.scrollTop = container.scrollHeight;
-    settledScrollKindRef.current = 'bottom';
-  }, [layoutRef, settledScrollKindRef, prevFocusKeyRef, sceneId, focusTurnId, focusItemIds, focusKey, turnsLength, changeItemsLength]);
+    if (turnsLength === 0) return;
+    if (settledScrollKindRef.current === null) {
+      container.scrollTop = container.scrollHeight;
+      settledScrollKindRef.current = 'bottom';
+      return;
+    }
+    if (tailTurnSig && tailTurnSig !== prevTail) {
+      const distToBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
+      if (distToBottom <= 180) container.scrollTop = container.scrollHeight;
+    }
+  }, [layoutRef, settledScrollKindRef, prevFocusKeyRef, sceneId, focusTurnId, focusItemIds, focusKey, turnsLength, changeItemsLength, tailTurnSig]);
 
   useEffect(() => {
     if ((!focusTurnId && !focusItemIds.length) || typeof requestAnimationFrame !== 'function') return undefined;
@@ -128,10 +137,8 @@ export function CompanionSessionCard(/** @type {any} */ {
   onRetrySubmit = null,
   onClearSubmitError = null,
   onAskUserAnswered = null,
-  selectedBot = undefined,
-  onSelectBot = null,
-  renderInlineChips = null,
-  store = companionStreamStore,
+  selectedBot = undefined, onSelectBot = null, renderInlineChips = null,
+  emptyTitle = '本场景热会话已就绪', emptyDescription = '直接描述想修改的界面或体验，回车发送', store = companionStreamStore,
 }) {
   const [ui, dispatchUi] = useReducer(
     reduceSessionCardUi,
@@ -226,9 +233,11 @@ export function CompanionSessionCard(/** @type {any} */ {
   const focusItemIdsKey = focusItemIds.join('\0');
   const focusKey = `${focusTurnId || ''}\n${focusItemIdsKey}`;
 
+  const lastTurn = turns.length > 0 ? turns[turns.length - 1] : null;
   useSessionCardFocusScroll({
-    layoutRef, settledScrollKindRef, prevFocusKeyRef, sceneId, focusTurnId,
-    focusItemIds, focusKey, turnsLength: turns.length, changeItemsLength: changeItems.length,
+    layoutRef, settledScrollKindRef, prevFocusKeyRef, sceneId, focusTurnId, focusItemIds, focusKey,
+    turnsLength: turns.length, changeItemsLength: changeItems.length,
+    tailTurnSig: lastTurn ? `${turns.length}:${lastTurn.turnId}:${lastTurn.status}:${(lastTurn.replyExcerpt || '').length}:${(streamingByTurn[lastTurn.turnId]?.text || '').length}` : '',
   });
 
   const itemsByTurnId = useMemo(() => groupItemsByTurnId(changeItems, ui.verifiedItemIds), [changeItems, ui.verifiedItemIds]);
@@ -345,7 +354,7 @@ export function CompanionSessionCard(/** @type {any} */ {
   const hasAnyContent = turns.length > 0 || fallbackFocusItems.length > 0 || visibleAsks.length > 0;
   const emptyState = (
     <div className="csc-empty-state" data-testid="companion-session-empty-state">
-      <LibraryEmptyState isCompact headingLevel={4} icon={<Glyph name="MessagesSquare" size={20} />} title="本场景热会话已就绪" description="直接描述想修改的界面或体验，回车发送。" />
+      <LibraryEmptyState isCompact headingLevel={4} icon={<Glyph name="MessagesSquare" size={20} />} title={emptyTitle} description={emptyDescription} />
     </div>
   );
 

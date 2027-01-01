@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
-import { setBotSelection } from '../src/agent-sessions.mjs';
-import { createAskUserHub } from '../src/ask-user.mjs';
+import { setBotSelection } from '../src/domains/agents-host/agent-sessions.mjs';
+import { createAskUserHub } from '../src/domains/collab/ask-user.mjs';
 import {
   buildAutoFixPrompt,
   buildGenericCoordinatorRules,
@@ -19,7 +19,7 @@ import {
   resolveBotMcpCommand,
   rollbackBotCheckpoint,
   sanitizePreviewError,
-} from '../src/bot-lifecycle.mjs';
+} from '../src/domains/agents-host/bot-lifecycle.mjs';
 import {
   agentAckChanges,
   agentReportChanges,
@@ -28,11 +28,11 @@ import {
   notifyChanges,
   recallChangeItems,
   verifyChangeItems,
-} from '../src/changes.mjs';
-import { extractOrcaBotToolNames } from '../src/host-bots.mjs';
-import { createOrcaHostAdapter, resolveHostAdapter } from '../src/host-wakeup.mjs';
-import { projectIdFor } from '../src/project-location.mjs';
-import { formatWakeupBatchMessage } from '../src/wakeup-message.mjs';
+} from '../src/domains/changes/changes.mjs';
+import { extractOrcaBotToolNames } from '../src/domains/agents-host/host-bots.mjs';
+import { createOrcaHostAdapter, resolveHostAdapter } from '../src/domains/agents-host/host-wakeup.mjs';
+import { projectIdFor } from '../src/domains/kernel/project-location.mjs';
+import { formatWakeupBatchMessage } from '../src/domains/agents-host/wakeup-message.mjs';
 
 const execFileAsync = promisify(execFile);
 

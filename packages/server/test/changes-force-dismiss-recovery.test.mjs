@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createPresenceHub } from '../src/presence.mjs';
-import { readDeliveryReceipt } from '../src/host-wakeup.mjs';
-import { readThreadTurn, saveThreadTurn } from '../src/thread-store.mjs';
+import { createPresenceHub } from '../src/domains/collab/presence.mjs';
+import { readDeliveryReceipt } from '../src/domains/agents-host/host-wakeup.mjs';
+import { readThreadTurn, saveThreadTurn } from '../src/domains/storage/thread-store.mjs';
 import { start } from '../src/server.mjs';
 import {
   agentAckChanges,
@@ -11,12 +11,12 @@ import {
   markChangeItemsHandled,
   mutateChangeSheetDrafts,
   notifyChanges,
-} from '../src/changes.mjs';
+} from '../src/domains/changes/changes.mjs';
 import {
   DEFAULT_ACKED_STALE_TIMEOUT_MS,
   applyExpiredAckedUnlock,
   applyMarkItemsHandled,
-} from '../src/changes-recovery.mjs';
+} from '../src/domains/changes/changes-recovery.mjs';
 import { httpJson, setupIsolatedProject, trackApp } from './helpers/changes-harness.mjs';
 
 test('[业务] force-dismiss：acked prompt 单步终止清除，同步清理批次/回执/presence/thread_turns 并释放排队下一批', async t => {

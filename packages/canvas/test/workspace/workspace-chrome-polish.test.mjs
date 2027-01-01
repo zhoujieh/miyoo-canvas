@@ -191,8 +191,8 @@ test('[业务] 全屏与右侧收起恢复入口具备柔和克制背景、主�
   assert.doesNotMatch(btnBase.get('box-shadow') ?? '', /inset\s+0\s+var\(--hairline-width\)\s+0/);
 
   const distCss = loadDistCss();
-  assert.match(distCss, /:root\{[^}]*--restore-btn-surface:\s*rgb\(255 255 255 \/ 78%\)/);
-  assert.match(distCss, /:root\[data-theme="?dark"?\]\{[^}]*--restore-btn-surface:\s*color-mix\(in srgb,\s*var\(--colors-surface\) 91%,\s*var\(--colors-text\) 9%\)/);
+  assert.match(distCss, /:root(?:,[^{]*)?\{[^}]*--restore-btn-surface:\s*color-mix\(in srgb,\s*var\(--colors-surface\) 78%,\s*transparent\)/);
+  assert.match(distCss, /:root\[data-theme="?dark"?\](?:,[^{]*)?\{[^}]*--restore-btn-surface:\s*color-mix\(in srgb,\s*var\(--colors-surface\) 91%,\s*var\(--colors-text\) 9%\)/);
   assert.match(distCss, /\.workspace-right-restore-btn\.ui-glass/);
   assert.match(distCss, /\.workspace-fullscreen-restore-btn\.ui-glass:not\(:disabled,\[aria-disabled="?true"?\]\):hover\{[^}]*box-shadow:[^}]*20%/);
 });

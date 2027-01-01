@@ -4,8 +4,8 @@ import net from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, test } from 'node:test';
-import { ensureProjectServer, stopRunningServer } from '../src/control.mjs';
-import { RUNTIME_VERSION } from '../src/version.mjs';
+import { ensureProjectServer, stopRunningServer } from '../src/domains/kernel/control.mjs';
+import { RUNTIME_VERSION } from '../src/domains/kernel/version.mjs';
 import {
   compareNodeVersions,
   findSystemNode,
@@ -13,7 +13,7 @@ import {
   MIN_NODE_VERSION,
   parseNodeVersion,
   resolveNeutralCwd,
-} from '../src/node-runtime.mjs';
+} from '../src/domains/kernel/node-runtime.mjs';
 
 /**
  * 分配本机空闲临时端口。

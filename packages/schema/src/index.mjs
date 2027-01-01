@@ -1,6 +1,7 @@
 export {
   ALLOWED_CANVAS_IDENTITY_KEYS,
   applyOverrides,
+  checkSource,
   effectiveEnum,
   findRepoCredentials,
   hasRepoCredentialValue,
@@ -18,7 +19,18 @@ export {
   mergeBoardContextPatch,
   normalizeBoardSourceWithServices,
 } from './canvas-mutations.mjs';
-export { mergePatchLayout, patch, read, StoreError, withFileLock, write } from './store.mjs';
+export {
+  isValidProjectUuid,
+  mergePatchLayout,
+  patch,
+  PROJECT_UUID_PATTERN,
+  read,
+  StoreError,
+  withFileLock,
+  withFileLocks,
+  write,
+  writeLockedJson,
+} from './store.mjs';
 export {
   backupBeforeSchemaUpgrade,
   compareSchemaVersions,
@@ -40,6 +52,7 @@ export {
   flatServiceSubdomainLabel,
   isBoardSubdomainLabel,
   isFlatBoardSubdomainLabel,
+  isUserRunnableService,
   parseFlatServiceSubdomainLabel,
   validFlatSlug,
   validServiceId,
@@ -73,6 +86,12 @@ export {
   isKnownBridgePageType,
   normalizeViewportFit,
 } from './bridge-messages.mjs';
+export {
+  MCP_FASTPATH_ACTIONS,
+  REALTIME_SSE_EVENTS,
+  isKnownMcpFastpathAction,
+  isKnownRealtimeSseEvent,
+} from './realtime-events.mjs';
 export {
   BUILTIN_CONTAINER_TEMPLATE_VARS,
   CONTAINER_MATCH_VALUES,
@@ -150,20 +169,27 @@ export {
   stripPublicAnchorFields,
 } from './element-anchor.mjs';
 export {
+  CHAT_ENABLED_PANE_IDS,
   DEFAULT_LOGICAL_VIEWPORT_WIDTH,
   DEFAULT_MINIAPP_CAPSULE,
   DEFAULT_MINIAPP_DESIGN_WIDTH,
   NATIVE_PLATFORMS,
+  PANE_THREAD_KEY_PREFIX,
+  PANE_THREAD_KEY_RE,
   RUNNER_VIRTUAL_BOARD_ID,
   SOURCE_KINDS,
   SURFACE_KINDS,
   SURFACE_UNITS,
+  WORKSPACE_PANE_IDS,
+  buildPaneThreadKey,
   convertSurfaceUnit,
+  isAllowedPaneThreadKey,
   isRunnerVirtualBoardId,
   listProjectNativeApps,
   normalizeBoardSurface,
   normalizeNativePlatform,
   normalizeSurfaceKind,
+  parsePaneThreadKey,
   resolveProjectNativeApp,
   runnerVirtualBoardId,
   surfaceUnitForBoard,

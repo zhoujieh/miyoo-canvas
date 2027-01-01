@@ -10,6 +10,7 @@ import {
   isRepoCredentialKey,
 } from './validate-credentials.mjs';
 import {
+  checkSource,
   overrideKeys,
   registerCanvasIds,
   validateAnnotationsAndChanges,
@@ -38,6 +39,7 @@ import {
 
 export {
   ALLOWED_CANVAS_IDENTITY_KEYS,
+  checkSource,
   effectiveEnum,
   findRepoCredentials,
   hasRepoCredentialValue,

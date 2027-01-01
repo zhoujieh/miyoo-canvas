@@ -5,9 +5,11 @@
  * 舞台等比缩放计算与虚拟运行态 board/source/override 导出。
  */
 
+import { isSystemReservedServiceId, isUserRunnableService } from '@miyoo/schema/board-subdomain';
 import {
   NATIVE_PLATFORMS,
   RUNNER_VIRTUAL_BOARD_ID,
+  WORKSPACE_PANE_IDS,
   isLiveWebLikeSource,
   isProxiedServiceSource,
   listProjectNativeApps,
@@ -28,7 +30,7 @@ import {
   stripContainerQueryParams,
 } from './runner-board-builder.mjs';
 
-export const RUNNER_ENTRY_ID = 'multi-device-runner';
+export const RUNNER_ENTRY_ID = WORKSPACE_PANE_IDS.MULTI_DEVICE_RUNNER;
 export const RUNNER_ICON = 'MonitorSmartphone';
 export const RUNNER_ENTRY_ORDER = 7;
 export const RUNNER_HIDDEN_STORAGE_PREFIX = 'miyoo-runner-hidden:';
@@ -130,7 +132,7 @@ function collectWebEntries(services, boards) {
   /** @type {any[]} */
   const webEntries = [];
   for (const svc of services) {
-    if (!svc?.id) continue;
+    if (!isUserRunnableService(svc)) continue;
     if (!((svc.proxy !== false && svc.proxyOrigin) || svc.origin)) continue;
     webEntries.push(buildServiceAppEntry(svc, 'web', '/'));
   }
@@ -168,7 +170,7 @@ function collectMiniappEntries(services, serviceMap, boards) {
   const miniappEntries = [];
   const seenKeys = new Set();
   for (const svc of services) {
-    if (!svc?.id || svc.container?.kind !== 'miniapp') continue;
+    if (!isUserRunnableService(svc) || svc.container?.kind !== 'miniapp') continue;
     if (!((svc.proxy !== false && svc.proxyOrigin) || svc.origin)) continue;
     const key = `svc:${svc.id}`;
     if (seenKeys.has(key)) continue;
@@ -180,7 +182,7 @@ function collectMiniappEntries(services, serviceMap, boards) {
     if (src?.kind !== 'miniapp' || !isLiveWebLikeSource(src)) continue;
     if (isProxiedServiceSource(src)) {
       const svc = serviceMap.get(src.service);
-      if (!svc) continue;
+      if (!isUserRunnableService(svc)) continue;
       const key = `svc:${svc.id}`;
       if (seenKeys.has(key)) continue;
       seenKeys.add(key);
@@ -219,6 +221,7 @@ function collectUnboundServiceIds(boards, serviceMap) {
   for (const board of boards) {
     const src = board?.source;
     if (!isProxiedServiceSource(src)) continue;
+    if (isSystemReservedServiceId(src.service)) continue;
     const svc = serviceMap.get(src.service);
     const hasEndpoint = Boolean(svc && ((svc.proxy !== false && svc.proxyOrigin) || svc.origin));
     if (!hasEndpoint && !seen.has(src.service)) {
@@ -235,7 +238,8 @@ function collectUnboundServiceIds(boards, serviceMap) {
  * @param {{ data?: any, model?: any, isPublicReview?: boolean }} [params]
  */
 export function discoverRunnerCapabilities({ data = null, model = null, isPublicReview = false } = {}) {
-  const services = Array.isArray(data?.runtime?.services) ? data.runtime.services : [];
+  const services = (Array.isArray(data?.runtime?.services) ? data.runtime.services : [])
+    .filter(isUserRunnableService);
   const serviceMap = new Map(services.map((/** @type {any} */ s) => [s.id, s]));
   const boards = collectAllBoards(data, model);
   const { nativeApps, nativeByPlatform, nativePosterByPlatform } = collectNativeCapabilities(data, boards, isPublicReview);
@@ -303,14 +307,15 @@ export function resolveInitialRunnerState({ capabilities, isPublicReview = false
 
 /**
  * 计算容器当前场景对应的宿主标识，用于两级切端判定（同宿主热切 vs 跨宿主重载）。
- * @param {{ mode: string, entryId?: string, serviceId?: string | null, serviceContainerKind?: string | null }} target
+ * @param {{ mode: string, entryId?: string, serviceId?: string | null, serviceContainerKind?: string | null, entryHost?: string | null }} target
  */
 export function resolveRunnerHostKey(target) {
   if (!target) return '';
   if (target.mode === 'pc') return 'pc';
   if (target.mode === 'miniapp') return 'miniapp';
   if (target.mode === 'native') return `native:${target.entryId || ''}`;
-  return target.serviceContainerKind === 'app' ? 'browser-app' : 'browser';
+  const isExplicitAppHost = target.entryHost === 'app-ios' || target.entryHost === 'app-android' || target.entryHost === 'app-harmony';
+  return target.serviceContainerKind === 'app' && isExplicitAppHost ? 'browser-app' : 'browser';
 }
 
 /**

@@ -22,6 +22,19 @@ export {
 export const COMPONENT_LIBRARY_SCHEMA_VERSION = 1;
 export const COMPONENT_LIBRARY_FILENAME = 'component-library.json';
 export const COMPONENT_LIBRARY_LOCAL_FILENAME = 'component-library.local.json';
+export const COMPONENT_LIBRARY_SCHEMA_UNSUPPORTED_CODE = 'SCHEMA_VERSION_UNSUPPORTED';
+
+/**
+ * 判断组件库文档的 schemaVersion 是否高于当前客户端支持版本。
+ * @param {unknown} raw
+ * @param {number} [maxSupported]
+ * @returns {boolean}
+ */
+export function isUnsupportedComponentLibrarySchemaVersion(raw, maxSupported = COMPONENT_LIBRARY_SCHEMA_VERSION) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+  const ver = /** @type {{ schemaVersion?: unknown }} */ (raw).schemaVersion;
+  return typeof ver === 'number' && Number.isFinite(ver) && ver > maxSupported;
+}
 
 export const COMPONENT_RULE_SEVERITIES = Object.freeze(['error', 'warn']);
 export const COMPONENT_PROMPT_MODES = Object.freeze(['summary', 'select', 'fix']);
@@ -358,6 +371,14 @@ export function normalizeComponentLibrary(raw, { now = () => new Date().toISOStr
   if (!isPlainObject(raw)) {
     return strict ? { ok: false, data: null, errors: ['组件库配置必须是 JSON 对象'] } : createEmptyComponentLibrary();
   }
+  if (isUnsupportedComponentLibrarySchemaVersion(raw) && strict) {
+    return {
+      ok: false,
+      code: COMPONENT_LIBRARY_SCHEMA_UNSUPPORTED_CODE,
+      data: null,
+      errors: [`组件库 schemaVersion (${raw.schemaVersion}) 高于当前支持版本 (${COMPONENT_LIBRARY_SCHEMA_VERSION})，仅允许只读访问`],
+    };
+  }
   /** @type {string[]} */
   const errors = [];
   const source = normalizeSource(raw.source, errors, { strict, now });
@@ -370,7 +391,10 @@ export function normalizeComponentLibrary(raw, { now = () => new Date().toISOStr
     .slice(0, COMPONENT_LIBRARY_LIMITS.maxComponents)
     .map((/** @type {any} */ item, /** @type {number} */ i) => normalizeComponent(item, i, errors, { strict, now })).filter(Boolean));
   const revision = Number.isInteger(raw.revision) && raw.revision >= 0 ? raw.revision : 0;
-  const doc = { schemaVersion: COMPONENT_LIBRARY_SCHEMA_VERSION, revision, source, categories, components };
+  const resolvedSchemaVersion = isUnsupportedComponentLibrarySchemaVersion(raw)
+    ? raw.schemaVersion
+    : COMPONENT_LIBRARY_SCHEMA_VERSION;
+  const doc = { schemaVersion: resolvedSchemaVersion, revision, source, categories, components };
   if (strict) return errors.length > 0 ? { ok: false, data: null, errors } : { ok: true, data: doc, errors: [] };
   return doc;
 }

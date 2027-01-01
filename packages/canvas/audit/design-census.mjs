@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { projectIdFor } from '../../server/src/project-location.mjs';
+import { projectIdFor } from '@miyoo/server/project-location';
 import { start } from '../../server/src/server.mjs';
 import { hoverDesignLink, runDesignStates, runLinkZoomStates, runSelectionLabelZoomStates, sampleOriginalGlassEdges, states } from './design-states.mjs';
 import { agentPalette } from '../src/agents/agent-palette.mjs';

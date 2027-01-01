@@ -24,7 +24,6 @@ const {
   AgentAuroraGlow,
   BOARD_AURORA_GLOW_PRESET,
   DEFAULT_AURORA_COLORS,
-  DEFAULT_RAINBOW_STOPS,
   OFFICIAL_PULSING_BORDER_DEFAULTS,
   resolvePulsingBorderPreset,
   supportsWebGL2,
@@ -302,7 +301,6 @@ test('Issue #69: 基于修改单推导光标、多条目逐条切换、元素流
 
 test('[业务] Issue #132 / #130S: PulsingBorder 品牌紫蓝系收敛、透明底与无 WebGL 优雅降级', () => {
   assert.deepEqual(DEFAULT_AURORA_COLORS, ['#9533ec', '#009bff', '#b684ff']);
-  assert.deepEqual(DEFAULT_RAINBOW_STOPS, DEFAULT_AURORA_COLORS);
   assert.equal(supportsWebGL2(), false);
 
   const inactiveHtml = renderToStaticMarkup(React.createElement(AgentAuroraGlow, { active: false, variant: 'board' }));

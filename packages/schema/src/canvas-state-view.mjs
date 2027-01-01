@@ -66,6 +66,50 @@ function summarizeServices(profileServices, routingServices) {
     }));
 }
 
+/** @param {Record<string, unknown>} el @param {Record<string, unknown>} nodes */
+function formatCanvasElement(el, nodes) {
+  return {
+    id: el.id,
+    kind: el.kind,
+    ...(el.scene !== undefined ? { scene: el.scene } : {}),
+    ...(el.text !== undefined ? { text: el.text } : {}),
+    ...(el.fontSize !== undefined ? { fontSize: el.fontSize } : {}),
+    ...(el.color !== undefined ? { color: el.color } : {}),
+    ...(el.src !== undefined ? { src: el.src } : {}),
+    ...(el.alt !== undefined ? { alt: el.alt } : {}),
+    ...(el.naturalWidth !== undefined ? { naturalWidth: el.naturalWidth } : {}),
+    ...(el.naturalHeight !== undefined ? { naturalHeight: el.naturalHeight } : {}),
+    position: typeof el.id === 'string' && Object.hasOwn(nodes, el.id) ? nodes[el.id] : null,
+  };
+}
+
+/** @param {Record<string, unknown>} b @param {Record<string, unknown>} nodes @param {boolean} includeSurfaceKind */
+function formatCanvasBoard(b, nodes, includeSurfaceKind) {
+  const id = typeof b.id === 'string' ? b.id : '';
+  return {
+    id: b.id, parent: b.parent, title: b.title, position: id && Object.hasOwn(nodes, id) ? nodes[id] : null,
+    source: b.source,
+    ...(includeSurfaceKind && { surfaceKind: normalizeBoardSurface(b).kind }),
+    device: b.device,
+    ...(b.radius !== undefined && { radius: b.radius }),
+    ...(b.theme !== undefined && { theme: b.theme }),
+    ...(b.context !== undefined && { context: b.context }),
+    ...(b.data !== undefined && { data: b.data }),
+    'x-agent-status': b['x-agent-status'],
+    ...(b['x-preview'] !== undefined && { 'x-preview': b['x-preview'] }),
+    ...(b.status !== undefined && { status: b.status }),
+  };
+}
+
+/** @param {Record<string, unknown>} l */
+function formatCanvasLink(l) {
+  return {
+    id: l.id, from: l.from, to: l.to, kind: l.kind ?? 'navigate',
+    ...(l.label !== undefined && { label: l.label }),
+    ...(l.anchor !== undefined && { anchor: l.anchor }),
+  };
+}
+
 /**
  * 依据 `scope: 'summary' | 'scene' | 'full'` 生成渐进式画布状态响应（零 IO 纯函数）
  * @param {{ canvas?: any, layout?: any, profile?: any, routingServices?: any, mockSummaries?: any[], identitySummaries?: any[], scope?: string, sceneId?: string, boardId?: string, etags?: any, rev?: any, fastpath?: boolean }} params
@@ -75,7 +119,7 @@ export function buildScopedCanvasStateView({
   identitySummaries = [], scope, sceneId, boardId, etags = null, rev = null, fastpath = true,
 }) {
   const nodes = isPlainObject(layout?.nodes) ? layout.nodes : {};
-  const { groups = [], pages = [], scenes = [], links = [], identities = [] } = canvas;
+  const { groups = [], pages = [], scenes = [], links = [], elements = [], identities = [] } = canvas;
   const posOf = (/** @type {any} */ { id, parent, title }) => ({
     id, parent, title, position: Object.hasOwn(nodes, id) ? nodes[id] : null,
   });
@@ -123,7 +167,7 @@ export function buildScopedCanvasStateView({
       scope: 'summary', title: canvas.title ?? '',
       ...(typeof canvas.iteration === 'string' && canvas.iteration.trim() ? { iteration: canvas.iteration.trim() } : {}),
       sceneCount: sceneEntries.length, sectionCount: groupEntries.length - sceneEntries.length,
-      pageCount: pages.length, boardCount: scenes.length, linkCount: links.length,
+      pageCount: pages.length, boardCount: scenes.length, linkCount: links.length, elementCount: elements.length,
       surfaceCounts,
       scenes: sceneEntries.map((/** @type {any} */ s) => ({
         id: s.id, title: s.title, kind: s.kind, boardCount: s.boardCount, empty: s.empty,
@@ -134,24 +178,6 @@ export function buildScopedCanvasStateView({
       ...meta,
     };
   }
-
-  const formatBoard = (/** @type {any} */ b, includeSurfaceKind = false) => ({
-    ...posOf(b), source: b.source,
-    ...(includeSurfaceKind && { surfaceKind: normalizeBoardSurface(b).kind }),
-    device: b.device,
-    ...(b.radius !== undefined && { radius: b.radius }),
-    ...(b.theme !== undefined && { theme: b.theme }),
-    ...(b.context !== undefined && { context: b.context }),
-    ...(b.data !== undefined && { data: b.data }),
-    'x-agent-status': b['x-agent-status'],
-    ...(b['x-preview'] !== undefined && { 'x-preview': b['x-preview'] }),
-    ...(b.status !== undefined && { status: b.status }),
-  });
-  const formatLink = (/** @type {any} */ l) => ({
-    id: l.id, from: l.from, to: l.to, kind: l.kind ?? 'navigate',
-    ...(l.label !== undefined && { label: l.label }),
-    ...(l.anchor !== undefined && { anchor: l.anchor }),
-  });
 
   if (scope === 'scene') {
     const resolvedSceneId = sceneId || (boardId ? resolveCanvasBoardGroupId(canvas, boardId) : null);
@@ -166,6 +192,9 @@ export function buildScopedCanvasStateView({
     const matchedBoards = scenes.filter((/** @type {any} */ b) => (boardId && b.id === boardId)
       || (resolvedSceneId && ((b.parent && (groupIds.has(b.parent) || pageIds.has(b.parent))) || resolveCanvasBoardGroupId(canvas, b.id) === resolvedSceneId)));
     const idSet = new Set(matchedBoards.map((/** @type {any} */ b) => b.id));
+    const matchedElements = resolvedSceneId
+      ? (/** @type {Array<Record<string, unknown>>} */ (elements)).filter(el => (typeof el?.scene === 'string' && groupIds.has(el.scene)) || (typeof el?.parent === 'string' && groupIds.has(el.parent)))
+      : [];
     const scopedCounts = emptySurfaceCounts();
     for (const b of matchedBoards) {
       const k = normalizeBoardSurface(b).kind;
@@ -174,8 +203,9 @@ export function buildScopedCanvasStateView({
     return {
       scope: 'scene', sceneId: resolvedSceneId ?? null, ...(boardId ? { boardId } : {}),
       groups: matchedGroups, pages: matchedPages.map(posOf),
-      boards: matchedBoards.map((/** @type {any} */ b) => formatBoard(b, true)),
-      links: links.filter((/** @type {any} */ l) => idSet.has(l.from) || idSet.has(l.to)).map(formatLink),
+      boards: matchedBoards.map((/** @type {any} */ b) => formatCanvasBoard(b, nodes, true)),
+      links: links.filter((/** @type {any} */ l) => idSet.has(l.from) || idSet.has(l.to)).map(formatCanvasLink),
+      elements: matchedElements.map(el => formatCanvasElement(el, nodes)),
       surfaceCounts: scopedCounts, ...meta,
     };
   }
@@ -185,13 +215,21 @@ export function buildScopedCanvasStateView({
     : (sceneId ? scenes.filter((/** @type {any} */ b) => resolveCanvasBoardGroupId(canvas, b.id) === sceneId || b.parent === sceneId) : scenes);
   const filterSet = (boardId || sceneId) ? new Set(filteredBoards.map((/** @type {any} */ b) => b.id)) : null;
   const filteredLinks = filterSet ? links.filter((/** @type {any} */ l) => filterSet.has(l.from) || filterSet.has(l.to)) : links;
+  const fullGroupIds = sceneId ? new Set([sceneId]) : null;
+  if (fullGroupIds) {
+    for (const g of groups) if (g.parent && fullGroupIds.has(g.parent)) fullGroupIds.add(g.id);
+  }
+  const filteredElements = fullGroupIds
+    ? (/** @type {Array<Record<string, unknown>>} */ (elements)).filter(el => (typeof el?.scene === 'string' && fullGroupIds.has(el.scene)) || (typeof el?.parent === 'string' && fullGroupIds.has(el.parent)))
+    : (boardId ? [] : /** @type {Array<Record<string, unknown>>} */ (elements));
 
   return {
     groups: groupEntries, pages: pages.map(posOf),
-    boards: filteredBoards.map((/** @type {any} */ b) => formatBoard(b, false)),
-    links: filteredLinks.map(formatLink),
+    boards: filteredBoards.map((/** @type {any} */ b) => formatCanvasBoard(b, nodes, false)),
+    links: filteredLinks.map(formatCanvasLink),
+    elements: filteredElements.map(el => formatCanvasElement(el, nodes)),
     surfaceCounts,
-    summary: { sceneCount: sceneEntries.length, boardCount: scenes.length, linkCount: links.length, surfaceCounts },
+    summary: { sceneCount: sceneEntries.length, boardCount: scenes.length, linkCount: links.length, elementCount: elements.length, surfaceCounts },
     ...(identitySummaries.length ? { identities: identitySummaries } : {}),
     ...(mockSummaries.length ? { mocks: mockSummaries } : {}),
     ...meta, _workflowHint: workflowHint,

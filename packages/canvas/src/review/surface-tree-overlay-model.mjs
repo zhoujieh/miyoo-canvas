@@ -5,7 +5,7 @@
  */
 
 import { normalizeElementAnchor, sanitizeSourceRef } from '@miyoo/schema/element-anchor';
-import { clamp01 as sharedClamp01 } from '../canvas/shared-utils.mjs';
+import { clamp01 as sharedClamp01 } from '../lib/shared-utils.mjs';
 import {
   DEFAULT_LOGICAL_VIEWPORT_WIDTH,
   DEFAULT_MINIAPP_DESIGN_WIDTH,

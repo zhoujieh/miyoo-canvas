@@ -1,6 +1,7 @@
 // @ts-check
 import { safeRandomUUID } from '@miyoo/schema/uuid';
-import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
+import { projectUrl, withPageTokenHeaders } from '../lib/project-path.mjs';
+import { buildAnnotationMediaPath } from './voice-api.mjs';
 
 const WEBP_DATA_URL_PREFIX = 'data:image/webp;base64,';
 const MAX_CROP_BYTES = 16 * 1024;
@@ -48,7 +49,7 @@ export async function uploadAnchorCrop(/** @type {any} */ {
   if (!doFetch) return null;
 
   const id = idGenerator();
-  const uploadUrl = urlBuilder(`/api/annotations/media?id=${encodeURIComponent(id)}`);
+  const uploadUrl = urlBuilder(buildAnnotationMediaPath(id));
   const response = await doFetch(uploadUrl, {
     method: 'POST',
     headers: headerBuilder({ 'Content-Type': 'image/webp' }),
@@ -76,7 +77,7 @@ export function resolveCropRefUrl(/** @type {any} */ cropRef, urlBuilder = proje
     return cropRef.url.trim();
   }
   if (typeof cropRef.id === 'string' && cropRef.id.trim()) {
-    return urlBuilder(`/api/annotations/media?id=${encodeURIComponent(cropRef.id.trim())}`);
+    return urlBuilder(buildAnnotationMediaPath(cropRef.id.trim()));
   }
   if (typeof cropRef.dataUrl === 'string' && cropRef.dataUrl.startsWith('data:image/')) {
     return cropRef.dataUrl;

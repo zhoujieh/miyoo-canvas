@@ -1,19 +1,19 @@
 // @ts-check
 import { disposeQuietly } from '@miyoo/schema/errors';
 import { isPlainObject as isObject } from '@miyoo/schema/runtime-primitives';
-import { recordSessionTurn } from '../../agent-sessions.mjs';
+import { recordSessionTurn } from '../agents-host/agent-sessions.mjs';
 import {
   assertDelegatedExecutorUncontested,
   persistReceiptExecutorUpdate,
   resolveDelegatedExecutorSid,
-} from '../../changes-delegation.mjs';
-import { releaseQueuedBatchesForAgent } from '../../changes-recovery.mjs';
-import { BATCH_STATUS, CHANGE_STATUS, syncDocumentWithAnnotations } from '../../changes-sync.mjs';
-import { createDefaultHostAdapter, readDeliveryReceipt } from '../../host-wakeup.mjs';
-import { normalizeOrcaSessionId } from '../../orca-workspace.mjs';
-import { syncAggregatedBatchPresence } from '../../presence-batch.mjs';
-import { readThreadTurn, saveThreadTurn } from '../../thread-store.mjs';
-import { resolveAutoBatchIdForReport } from '../../wakeup-message.mjs';
+} from './changes-delegation.mjs';
+import { releaseQueuedBatchesForAgent } from './changes-recovery.mjs';
+import { BATCH_STATUS, CHANGE_STATUS, syncDocumentWithAnnotations } from './changes-sync.mjs';
+import { createDefaultHostAdapter, readDeliveryReceipt } from '../agents-host/host-wakeup.mjs';
+import { normalizeOrcaSessionId } from '../agents-host/orca-workspace.mjs';
+import { syncAggregatedBatchPresence } from '../collab/presence-batch.mjs';
+import { readThreadTurn, saveThreadTurn } from '../storage/thread-store.mjs';
+import { resolveAutoBatchIdForReport } from '../agents-host/wakeup-message.mjs';
 import {
   allocateFallbackTurnId,
   buildUserMessagesFromFrozenItems,

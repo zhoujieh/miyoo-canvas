@@ -1,16 +1,18 @@
 // @ts-check
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { enforcePublicRootAccess } from '../../public-auth.mjs';
-import { redactHeadersAndSecrets } from '../../public-proxy-policy.mjs';
+import { isUserRunnableService } from '@miyoo/schema/board-subdomain';
+import { enforcePublicRootAccess } from '../security-public/public-auth.mjs';
+import { redactHeadersAndSecrets } from '../security-public/public-proxy-policy.mjs';
 import {
   redactOutboundPayload,
   verifySameOriginAndPageToken,
-} from '../../security-gateway.mjs';
-import { handlePatchProject } from '../../server-project-patch.mjs';
-import { handleRegisterProject } from '../../server-registry.mjs';
-import { buildProjectsListPayload, readJsonBodyLimited as readJsonBody } from '../../v14-routes.mjs';
-import { RUNTIME_VERSION } from '../../version.mjs';
+} from '../security-public/security-gateway.mjs';
+import { handlePatchProject } from './server-project-patch.mjs';
+import { handleRegisterProject } from './server-registry.mjs';
+import { buildProjectsListPayload, readJsonBodyLimited as readJsonBody } from './v14-routes.mjs';
+import { EFFECTIVE_RUNTIME_VERSION } from './version.mjs';
+import { createUiStaticCache } from './ui-static-cache.mjs';
 
 /** @type {Record<string, string>} */
 export const STATIC_MIME_TYPES = Object.freeze({
@@ -30,7 +32,7 @@ export const STATIC_MIME_TYPES = Object.freeze({
   '.ico': 'image/x-icon',
 });
 
-/** @type {import('../../server-types-b.d.mts').SendFn} */
+/** @type {import('./server-types-b.d.mts').SendFn} */
 export const sendHttpResponse = (response, status, body, headers = {}) => {
   const hasContentType = Object.keys(headers).some(key => key.toLowerCase() === 'content-type');
   const nextHeaders = typeof body === 'string' && !hasContentType
@@ -40,7 +42,7 @@ export const sendHttpResponse = (response, status, body, headers = {}) => {
   response.end(body);
 };
 
-/** @type {import('../../server-types-b.d.mts').JsonFn} */
+/** @type {import('./server-types-b.d.mts').JsonFn} */
 export const sendJsonResponse = (response, status, body, headers) => sendHttpResponse(
   response,
   status,
@@ -59,7 +61,7 @@ function formatFrameOriginMeta(rawSources) {
 
 /**
  * 创建画布首页 HTML 壳渲染器（注入 PageToken 与 CSP meta）
- * @param {{ dist: string, isPublicReview: boolean, send?: import('../../server-types-b.d.mts').SendFn }} opts
+ * @param {{ dist: string, isPublicReview: boolean, send?: import('./server-types-b.d.mts').SendFn }} opts
  */
 export function createCanvasShellRenderer({ dist, isPublicReview, send = sendHttpResponse }) {
   /** @param {any} response @param {{ pageToken?: string | null, sources?: string, connectSources?: string | null }} [opts] */
@@ -93,7 +95,7 @@ export function createCanvasShellRenderer({ dist, isPublicReview, send = sendHtt
 async function handleRootStatusRequest(ctx) {
   const {
     request, response, boundNetwork, primaryMeta, getOrLoadRuntime,
-    resolveEffectiveProfileDir, listProjectsPayload, getBoundPort, send, json,
+    resolveEffectiveProfileDir, listProjectsPayload, getBoundPort, subprocessSupervisor, send, json,
   } = ctx;
   if (request.method !== 'GET') return send(response, 405, '请求方法不受支持', { Allow: 'GET' });
   const originErr = verifySameOriginAndPageToken(request, boundNetwork.origin, {
@@ -111,9 +113,12 @@ async function handleRootStatusRequest(ctx) {
       }))
     : { diagnostics: [] };
   const projects = await listProjectsPayload();
+  const subprocesses = typeof subprocessSupervisor?.getSnapshot === 'function'
+    ? subprocessSupervisor.getSnapshot()
+    : { activeCount: 0, active: [], recentFailures: [] };
   return json(response, 200, {
     ok: true,
-    version: RUNTIME_VERSION,
+    version: EFFECTIVE_RUNTIME_VERSION,
     pid: process.pid,
     port: getBoundPort(),
     origin: boundNetwork.origin,
@@ -122,18 +127,57 @@ async function handleRootStatusRequest(ctx) {
     profileDir: primaryMeta ? resolveEffectiveProfileDir(primaryMeta) ?? null : null,
     projectId: primaryMeta?.projectId ?? null,
     boardCount: data.canvas?.scenes?.length ?? 0,
-    services: data.routing?.summary?.services ?? [],
+    services: (data.routing?.summary?.services ?? []).filter(isUserRunnableService),
     diagnostics: redactOutboundPayload(data.diagnostics ?? []),
     projects,
+    subprocesses,
+  });
+}
+
+/** @param {Record<string, any>} ctx */
+async function handleEnvironmentDoctorRequest(ctx) {
+  const {
+    request, response, rawSearch, boundNetwork, network, controlToken, validControlToken,
+    primaryMeta, send, json,
+  } = ctx;
+  if (network.isPublicReview) {
+    return json(response, 403, { ok: false, code: 'PUBLIC_ROUTE_FORBIDDEN', message: '公网评审模式禁止访问该接口' });
+  }
+  if (request.method !== 'GET') return send(response, 405, '请求方法不受支持', { Allow: 'GET' });
+  const hasControlToken = request.headers.origin === undefined
+    && request.headers['sec-fetch-site'] === undefined
+    && validControlToken(request.headers['x-miyoo-control-token'], controlToken);
+  if (!hasControlToken) {
+    const originErr = verifySameOriginAndPageToken(request, boundNetwork.origin, {
+      allowFetchSiteNone: true,
+      crossSiteMessage: '禁止跨站访问环境体检接口',
+    });
+    if (originErr) return json(response, originErr.status, originErr.body);
+  }
+  const queryProjectDir = rawSearch ? new URLSearchParams(rawSearch).get('projectDir') : null;
+  const projectDir = (typeof queryProjectDir === 'string' && queryProjectDir.trim())
+    ? queryProjectDir.trim()
+    : (primaryMeta?.projectDir ?? null);
+  const { diagnoseSurfaceEnvironment } = await import('../surfaces/surface-doctor.mjs');
+  const report = await diagnoseSurfaceEnvironment({ projectDir: projectDir ?? undefined });
+  return json(response, 200, {
+    ok: true,
+    checkedAt: Date.now(),
+    projectName: projectDir ? path.basename(projectDir) : null,
+    surfaces: report.surfaces,
+    autoActions: report.autoActions,
+    consentActions: report.consentActions,
+    manualGuides: report.manualGuides,
+    redLines: report.redLines.rules,
   });
 }
 
 /** @param {string} normalizedControlPath @param {Record<string, any>} ctx */
 async function tryHandleControlApiRoute(normalizedControlPath, ctx) {
   const {
-    request, response, boundNetwork, network, lock, controlToken, validControlToken,
+    request, response, rawSearch, boundNetwork, network, lock, controlToken, validControlToken,
     capturedMiyooHome, primaryMeta, registry, listProjectsPayload, getBoundPort,
-    requestClose, send, json,
+    subprocessSupervisor, requestClose, send, json,
   } = ctx;
   const {
     projectsBySlug, resolveEffectiveProfileDir, reconcileProject,
@@ -143,7 +187,14 @@ async function tryHandleControlApiRoute(normalizedControlPath, ctx) {
   if (normalizedControlPath === '/api/status') {
     await handleRootStatusRequest({
       request, response, boundNetwork, primaryMeta, getOrLoadRuntime,
-      resolveEffectiveProfileDir, listProjectsPayload, getBoundPort, send, json,
+      resolveEffectiveProfileDir, listProjectsPayload, getBoundPort, subprocessSupervisor, send, json,
+    });
+    return true;
+  }
+  if (normalizedControlPath === '/api/environment') {
+    await handleEnvironmentDoctorRequest({
+      request, response, rawSearch, boundNetwork, network, controlToken, validControlToken,
+      primaryMeta, send, json,
     });
     return true;
   }
@@ -184,7 +235,7 @@ async function tryHandleControlApiRoute(normalizedControlPath, ctx) {
     await handleRegisterProject({
       request, response, send, json, readJsonBody,
       lock, controlToken, validControlToken,
-      boundPort: getBoundPort(), capturedMiyooHome, runtimeVersion: RUNTIME_VERSION,
+      boundPort: getBoundPort(), capturedMiyooHome, runtimeVersion: EFFECTIVE_RUNTIME_VERSION,
       primaryMeta, projectsBySlug, syncRegistry, registerMeta, reconcileProject,
     });
     return true;
@@ -208,7 +259,7 @@ async function dispatchMainHostRoute(ctx) {
     request, response, pathname, rawSearch, boundNetwork, network, dist, lock,
     controlToken, validControlToken, capturedMiyooHome, primaryMeta, registry,
     publicAdminHandler, handleProjectRequest, serveHtml, listProjectsPayload,
-    getBoundPort, touchActivity, requestClose, send, json,
+    getBoundPort, subprocessSupervisor, touchActivity, requestClose, uiStaticCache, send, json,
   } = ctx;
   const { projectsBySlug, syncRegistry, getVisibleMetas } = registry;
 
@@ -222,9 +273,9 @@ async function dispatchMainHostRoute(ctx) {
     : pathname;
 
   if (await tryHandleControlApiRoute(normalizedControlPath, {
-    request, response, boundNetwork, network, lock, controlToken, validControlToken,
+    request, response, rawSearch, boundNetwork, network, lock, controlToken, validControlToken,
     capturedMiyooHome, primaryMeta, registry, listProjectsPayload, getBoundPort,
-    requestClose, send, json,
+    subprocessSupervisor, requestClose, send, json,
   })) {
     return;
   }
@@ -251,14 +302,19 @@ async function dispatchMainHostRoute(ctx) {
   }
   if (/^\/ui\/[\w.-]+\.(?:js|css|svg|png|woff2?|ttf)$/.test(pathname)) {
     if (request.method !== 'GET') return send(response, 405, '请求方法不受支持', { Allow: 'GET' });
-    const file = path.join(dist, pathname.slice(4));
-    const body = await readFile(file);
+    const filename = pathname.slice(4);
+    const file = path.join(dist, filename);
     const workerExtra = !network.isPublicReview && pathname === '/ui/voice-stt-worker.js'
       ? " script-src 'self' 'wasm-unsafe-eval';"
       : '';
-    return send(response, 200, body, {
-      'Content-Type': STATIC_MIME_TYPES[path.extname(file)],
-      'Content-Security-Policy': `default-src 'self';${workerExtra} img-src 'self' data: blob: http: https:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`,
+    return uiStaticCache.serveUiAsset({
+      request,
+      response,
+      filePath: file,
+      filename,
+      mimeType: STATIC_MIME_TYPES[path.extname(file)],
+      csp: `default-src 'self';${workerExtra} img-src 'self' data: blob: http: https:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`,
+      send,
     });
   }
 
@@ -289,11 +345,13 @@ async function dispatchMainHostRoute(ctx) {
 export function createServerControlRouteHandler(deps) {
   const {
     network, dist, lock, controlToken, validControlToken, capturedMiyooHome,
-    primaryMeta, registry, frames, boardCountCache, publicAdminHandler,
+    primaryMeta, registry, frames, boardCountCache, subprocessSupervisor, publicAdminHandler,
     handleProjectRequest, proxyDispatcher, serveHtml,
     getBoundNetwork, getHost, getBoundPort, getRelease, touchActivity, requestClose,
     send = sendHttpResponse, json = sendJsonResponse,
   } = deps;
+
+  const uiStaticCache = createUiStaticCache();
 
   const listProjectsPayload = () => buildProjectsListPayload({
     syncRegistry: registry.syncRegistry,
@@ -345,7 +403,7 @@ export function createServerControlRouteHandler(deps) {
         request, response, pathname, rawSearch, boundNetwork, network, dist, lock,
         controlToken, validControlToken, capturedMiyooHome, primaryMeta, registry,
         publicAdminHandler, handleProjectRequest, serveHtml, listProjectsPayload,
-        getBoundPort, touchActivity, requestClose, send, json,
+        getBoundPort, subprocessSupervisor, touchActivity, requestClose, uiStaticCache, send, json,
       });
     } catch (error) {
       const err = /** @type {any} */ (error);

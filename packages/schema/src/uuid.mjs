@@ -3,6 +3,13 @@
  * 在局域网明文 HTTP 等非安全上下文下，浏览器会隐藏 crypto.randomUUID；
  * 优先调用 crypto.randomUUID()，不可用时基于 crypto.getRandomValues() 生成标准 v4 UUID。
  */
+export const PROJECT_UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** @param {unknown} value @returns {value is string} */
+export function isValidProjectUuid(value) {
+  return typeof value === 'string' && PROJECT_UUID_PATTERN.test(value.trim());
+}
+
 export function safeRandomUUID() {
   const c = globalThis.crypto;
   if (typeof c?.randomUUID === 'function') {

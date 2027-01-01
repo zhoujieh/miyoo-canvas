@@ -198,6 +198,26 @@ export const componentLibraryExtension = defineWorkspaceExtension({
   },
 });
 
+/** @param {{ open: boolean, onClose?: (() => void) | null, env: any }} props */
+function ConnectedMultiDeviceRunnerOverlay({ open, onClose, env }) {
+  const collab = useReactivePaneCollabContext(env.workspaceStore, RUNNER_ENTRY_ID);
+  return React.createElement(
+    Suspense,
+    { fallback: null },
+    React.createElement(MultiDeviceRunnerOverlay, {
+      open,
+      data: env.data,
+      model: env.model,
+      previews: env.previews,
+      isPublicReview: env.isPublicReview,
+      canCollaborateAgent: Boolean(env.capabilities?.canCollaborateAgent),
+      collab,
+      storage: env.storage,
+      onClose: onClose ?? (() => env.commandBus?.dispatch(WORKSPACE_COMMANDS.CLOSE_OVERLAY, RUNNER_ENTRY_ID)),
+    }),
+  );
+}
+
 export const multiDeviceRunnerExtension = defineWorkspaceExtension({
   id: RUNNER_ENTRY_ID,
   label: RUNNER_TITLE,
@@ -221,18 +241,7 @@ export const multiDeviceRunnerExtension = defineWorkspaceExtension({
     id: RUNNER_ENTRY_ID,
     placement: 'stage',
     render: ({ open, onClose, env }) => (open
-      ? React.createElement(
-          Suspense,
-          { fallback: null },
-          React.createElement(MultiDeviceRunnerOverlay, {
-            open,
-            data: env.data,
-            model: env.model,
-            previews: env.previews,
-            isPublicReview: env.isPublicReview,
-            onClose: onClose ?? (() => env.commandBus?.dispatch(WORKSPACE_COMMANDS.CLOSE_OVERLAY, RUNNER_ENTRY_ID)),
-          }),
-        )
+      ? React.createElement(ConnectedMultiDeviceRunnerOverlay, { open, onClose, env })
       : null),
   },
 });

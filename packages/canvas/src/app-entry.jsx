@@ -3,21 +3,44 @@ import React, { Suspense, lazy, useEffect, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   BootErrorBoundary as RawErrorBoundary,
+  BootThemeShell,
   Center,
-  MiYooProvider,
-  SizeProvider,
   Text as RawText,
-  canvasBootTheme,
 } from './ui/app-shell-boot';
-import { projectSlugFromLocation } from './canvas/project-path.mjs';
+import { projectSlugFromLocation } from './lib/project-path.mjs';
 import { themeStore } from './workspace/theme.mjs';
 import { installInputModalityListeners, preferencesStore } from './workspace/preferences.mjs';
 
 const Text = /** @type {import('react').ComponentType<any>} */ (RawText);
 const ErrorBoundary = /** @type {import('react').ComponentType<any>} */ (RawErrorBoundary);
 
-const ProjectListPage = lazy(() => import('./workspace/project-list').then(m => ({ default: m.ProjectListPage })));
-const CanvasApp = lazy(() => import('./workspace').then(m => ({ default: m.CanvasApp })));
+const ProjectListPage = lazy(async () => {
+  const [{ AppThemeProvider }, { ProjectListPage: Page }] = await Promise.all([
+    import('./ui/app-theme-provider'),
+    import('./workspace/project-list'),
+  ]);
+  return {
+    default: /** @param {{ mode: string, fontSize: string }} props */ ({ mode, fontSize }) => (
+      <AppThemeProvider mode={mode} fontSize={fontSize}>
+        <Page />
+      </AppThemeProvider>
+    ),
+  };
+});
+
+const CanvasApp = lazy(async () => {
+  const [{ AppThemeProvider }, { CanvasApp: Page }] = await Promise.all([
+    import('./ui/app-theme-provider'),
+    import('./workspace'),
+  ]);
+  return {
+    default: /** @param {{ mode: string, fontSize: string }} props */ ({ mode, fontSize }) => (
+      <AppThemeProvider mode={mode} fontSize={fontSize}>
+        <Page />
+      </AppThemeProvider>
+    ),
+  };
+});
 
 const defaultThemeSnap = { mode: 'light', preference: 'system' };
 const defaultPrefSnap = { fontSize: 'standard' };
@@ -37,21 +60,20 @@ function App() {
   );
   const slug = projectSlugFromLocation();
   useEffect(() => { preferencesStore?.reconcileThemeMode?.(mode); }, [mode]);
+  const resolvedMode = mode === 'dark' ? 'dark' : 'light';
   const fallback = (
     <Center axis="both" minHeight="100dvh" padding={4}>
       <Text role="status">{slug ? '正在读取场景…' : '正在加载项目列表…'}</Text>
     </Center>
   );
   return (
-    <MiYooProvider theme={canvasBootTheme} mode={mode === 'dark' ? 'dark' : 'light'}>
-      <SizeProvider value={fontSize === 'standard' ? 'md' : 'lg'}>
-        <ErrorBoundary kind={slug ? 'canvas-open-failed' : 'project-list-failed'} project={slug}>
-          <Suspense fallback={fallback}>
-            {slug ? <CanvasApp /> : <ProjectListPage />}
-          </Suspense>
-        </ErrorBoundary>
-      </SizeProvider>
-    </MiYooProvider>
+    <BootThemeShell mode={resolvedMode}>
+      <ErrorBoundary kind={slug ? 'canvas-open-failed' : 'project-list-failed'} project={slug} mode={resolvedMode}>
+        <Suspense fallback={fallback}>
+          {slug ? <CanvasApp mode={resolvedMode} fontSize={fontSize} /> : <ProjectListPage mode={resolvedMode} fontSize={fontSize} />}
+        </Suspense>
+      </ErrorBoundary>
+    </BootThemeShell>
   );
 }
 

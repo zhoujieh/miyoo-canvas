@@ -8,8 +8,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { readAllDeliveryReceipts, readDeliveryReceipt, receiptStoreHooks } from '../../server/src/host-wakeup-receipts.mjs';
-import { projectIdFor } from '../../server/src/project-location.mjs';
+import { readAllDeliveryReceipts, readDeliveryReceipt, receiptStoreHooks } from '../../server/src/domains/agents-host/host-wakeup-receipts.mjs';
+import { projectIdFor } from '../../server/src/domains/kernel/project-location.mjs';
 import { start } from '../../server/src/server.mjs';
 import { cleanMcpEnv, httpJson, launchMcp, ownerFixture } from './helpers/mcp-changes-harness.mjs';
 
@@ -46,7 +46,7 @@ test('[隔离] #28 已处理专项：已入单评论转 resolved，混合通知�
       return { ok: true, accepted: true, requestId: 'req-' + calls.length };
     },
   };
-  const app = await start({ project, profile, port: 0, hostAdapter });
+  const app = await start({ project, profile, port: 0, lock: true, hostAdapter });
   t.after(async () => {
     app.server.closeAllConnections();
     await app.close();
@@ -156,7 +156,7 @@ for (const retry of [false, true]) {
         return { ok: true, accepted: true, requestId: 'req-' + calls.length };
       },
     };
-    const app = await start({ project, profile, port: 0, hostAdapter });
+    const app = await start({ project, profile, port: 0, lock: true, hostAdapter });
     t.after(async () => {
       app.server.closeAllConnections();
       await app.close();
@@ -168,7 +168,7 @@ for (const retry of [false, true]) {
     const update = async id => {
       const { json } = await httpJson(app.origin + '/' + app.slug, '/api/canvas');
       const result = await httpJson(app.origin + '/' + app.slug, '/api/annotations', {
-        method: 'PATCH', headers: { 'If-Match': '"' + json.etags.annotations + '"' },
+        method: 'PATCH', headers: { 'X-Miyoo-Control-Token': app.controlToken, 'If-Match': '"' + json.etags.annotations + '"' },
         body: { op: 'update', id, changes: { status: 'resolved' } },
       });
       events.push(id + ' PATCH 返回 ' + result.status);
@@ -452,7 +452,7 @@ for (const scenario of ['同端口失败后处理评论', '异端口启动后再
       if (samePort) {
         const { json } = await httpJson(app.origin + '/' + app.slug, '/api/canvas');
         const patch = await httpJson(app.origin + '/' + app.slug, '/api/annotations', {
-          method: 'PATCH', headers: { 'If-Match': '"' + json.etags.annotations + '"' },
+          method: 'PATCH', headers: { 'X-Miyoo-Control-Token': app.controlToken, 'If-Match': '"' + json.etags.annotations + '"' },
           body: { op: 'update', id: 'tracked', changes: { status: 'resolved' } },
         });
         assert.equal(patch.status, 200);
@@ -601,7 +601,7 @@ for (const outcome of ['acked', 'done', 'superseded']) {
           : { ok: true, accepted: true, requestId: 'req-new-batch' };
       },
     };
-    const app = await start({ project, profile, port: 0, hostAdapter });
+    const app = await start({ project, profile, port: 0, lock: true, hostAdapter });
     t.after(async () => {
       app.server.closeAllConnections();
       await app.close();

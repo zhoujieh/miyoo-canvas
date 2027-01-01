@@ -12,17 +12,17 @@ import { ReviewAuthorEditor as RawReviewAuthorEditor, ReviewAvatar as RawReviewA
 import { normalizeAuthorName } from '../review/review-author.mjs';
 import { ShortcutRowList as RawShortcutRowList, composingEvent, detectMacPlatform, resolvePlatformShortcutGroups } from '../review/review-tools';
 import { INITIAL_BROWSER_STT_STATUS, browserSttStore, describeBrowserSttStatus } from '../review/voice-browser-stt.mjs';
-import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
+import { projectUrl, withPageTokenHeaders } from '../lib/project-path.mjs';
 import { getCanvasBgPresetsForMode, resolveCanvasBgForMode } from './canvas-background.mjs';
 import { filterShortcutGroups } from './capabilities.mjs';
 import { preferencesStore } from './preferences.mjs';
 import { themeStore } from './theme.mjs';
-import { useGlobalSettingsRuntime } from './global-settings-runtime.mjs';
+import { VOICE_PREPARE_PATHS, useGlobalSettingsRuntime } from './global-settings-runtime.mjs';
 import {
   FONT_SIZE_OPTIONS,
   SETTINGS_CATEGORIES,
   THEME_OPTIONS,
-  ThemePreviewGraphic,
+  ThemePreviewGraphic, buildFigmaImportSection,
   buildToolbarAppearanceSections,
   defaultPreferencesSnapshot,
   filterOnlineBots,
@@ -71,7 +71,7 @@ const getServerBrowserSttSnapshot = () => /** @type {any} */ (INITIAL_BROWSER_ST
 function prewarmLocalVoiceSilently() {
   if (typeof globalThis.fetch !== 'function') return;
   const headers = withPageTokenHeaders({ 'Content-Type': 'application/json' });
-  for (const subpath of ['/api/voice/stream/prepare', '/api/voice/polish/prepare']) {
+  for (const subpath of VOICE_PREPARE_PATHS) {
     void disposeQuietly(globalThis.fetch(projectUrl(subpath), { method: 'POST', headers, body: '{}' }));
   }
 }
@@ -152,6 +152,28 @@ export function useGlobalSettingsSections({
         ),
       },
       {
+        id: 'canvas-bg', categoryId: 'appearance', groupId: 'appearance-display', groupLabel: '外观',
+        label: '界面配色', icon: <Glyph name="Palette" size={14} />,
+        content: (
+          <div className="global-settings-row">
+            <span id={canvasBgControlId} className="global-settings-field-label">界面配色</span>
+            <div role="radiogroup" aria-labelledby={canvasBgControlId} className="global-settings-bg-row" data-testid="global-settings-canvas-bg">
+              {canvasBgPresets.map(preset => {
+                const selected = activeCanvasBg === preset.id;
+                return (
+                  <button key={preset.id} type="button" role="radio" aria-checked={selected}
+                    aria-label={preset.label} title={preset.label}
+                    data-selected={selected ? 'true' : undefined} data-bg={preset.id}
+                    data-canvas-bg-swatch={preset.id}
+                    className="global-settings-graphic-option global-settings-bg-option"
+                    onClick={() => preferencesStore?.setCanvasBg(preset.id)} />
+                );
+              })}
+            </div>
+          </div>
+        ),
+      },
+      {
         id: 'font-size', categoryId: 'appearance', groupId: 'appearance-display', groupLabel: '外观',
         label: '字体大小', icon: <Glyph name="Type" size={14} />,
         content: (
@@ -168,28 +190,6 @@ export function useGlobalSettingsSections({
                     onClick={() => preferencesStore?.setFontSize(option.value)}>
                     <span className={`global-settings-font-sample global-settings-font-sample--${option.value}`} aria-hidden="true">Aa</span>
                   </button>
-                );
-              })}
-            </div>
-          </div>
-        ),
-      },
-      {
-        id: 'canvas-bg', categoryId: 'appearance', groupId: 'appearance-canvas', groupLabel: '画布',
-        label: '画布背景', icon: <Glyph name="Palette" size={14} />,
-        content: (
-          <div className="global-settings-row">
-            <span id={canvasBgControlId} className="global-settings-field-label">背景</span>
-            <div role="radiogroup" aria-labelledby={canvasBgControlId} className="global-settings-bg-row" data-testid="global-settings-canvas-bg">
-              {canvasBgPresets.map(preset => {
-                const selected = activeCanvasBg === preset.id;
-                return (
-                  <button key={preset.id} type="button" role="radio" aria-checked={selected}
-                    aria-label={preset.label} title={preset.label}
-                    data-selected={selected ? 'true' : undefined} data-bg={preset.id}
-                    data-canvas-bg-swatch={preset.id}
-                    className="global-settings-graphic-option global-settings-bg-option"
-                    onClick={() => preferencesStore?.setCanvasBg(preset.id)} />
                 );
               })}
             </div>
@@ -546,8 +546,8 @@ export function GlobalSettingsDrawerBody({
       };
 
       const firstAiIndex = list.findIndex(item => item.categoryId === 'ai-voice');
-      if (firstAiIndex >= 0) list.splice(firstAiIndex, 0, botSection, voiceRuntimeSection);
-      else list.push(botSection, voiceRuntimeSection);
+      if (firstAiIndex >= 0) list.splice(firstAiIndex, 0, botSection, voiceRuntimeSection); else list.push(botSection, voiceRuntimeSection);
+      list.push(buildFigmaImportSection({ Glyph }));
     }
 
     return list;

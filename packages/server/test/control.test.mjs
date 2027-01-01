@@ -21,7 +21,7 @@ import {
   recordRecentProject,
   stopLegacyProbeIfPresent,
   stopRunningServer,
-} from '../src/control.mjs';
+} from '../src/domains/kernel/control.mjs';
 import {
   legacyLockFilePath,
   legacyProbeLockFilePath,
@@ -29,9 +29,9 @@ import {
   profileDirFor,
   projectIdFor,
   recentProjectsFilePath,
-} from '../src/project-location.mjs';
+} from '../src/domains/kernel/project-location.mjs';
 import { acquireLock, start } from '../src/server.mjs';
-import { RUNTIME_VERSION } from '../src/version.mjs';
+import { RUNTIME_VERSION } from '../src/domains/kernel/version.mjs';
 
 const fixture = new URL('./fixtures/schema-v0/', import.meta.url);
 const serverScript = fileURLToPath(new URL('../src/server.mjs', import.meta.url));

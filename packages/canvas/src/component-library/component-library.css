@@ -272,13 +272,13 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  background: var(--fill-hover);
+  background: color-mix(in srgb, var(--colors-border) 34%, var(--colors-surface));
   overflow: hidden;
   min-inline-size: 0;
 }
 
 .comp-lib-card:hover {
-  background: var(--fill-selected);
+  background: color-mix(in srgb, var(--colors-border-strong) 44%, var(--colors-surface));
 }
 
 .comp-lib-card-main {
@@ -300,7 +300,7 @@
   justify-content: center;
   inline-size: 100%;
   block-size: 92px;
-  background: color-mix(in srgb, var(--colors-text) 5%, var(--workspace-canvas-background));
+  background: color-mix(in srgb, var(--colors-canvas) 62%, var(--colors-border));
   overflow: hidden;
 }
 
@@ -573,9 +573,9 @@
   justify-content: center;
   inline-size: 100%;
   min-inline-size: 0;
-  padding: 0;
+  padding: var(--spacing-md);
   box-sizing: border-box;
-  background: transparent;
+  background: var(--fill-hover);
   overflow: hidden;
 }
 
@@ -600,7 +600,7 @@
   inline-size: 100%;
   block-size: clamp(340px, 44vh, 480px);
   max-block-size: none;
-  background: transparent;
+  background: var(--colors-surface);
   overflow: hidden;
 }
 
@@ -637,7 +637,7 @@
   inline-size: 100%;
   aspect-ratio: 16 / 9;
   max-block-size: 360px;
-  background: color-mix(in srgb, var(--colors-text) 6%, var(--workspace-canvas-background));
+  background: color-mix(in srgb, var(--colors-canvas) 62%, var(--colors-border));
   overflow: hidden;
   display: flex;
   align-items: center;
@@ -700,9 +700,9 @@
 
 /* 极简低对比单色几何组件封面（纯 HTML/CSS、零边框、零阴影、零彩色、亮暗双主题自适应） */
 .comp-spec-stage {
-  --comp-spec-t1: color-mix(in srgb, var(--colors-text) 5%, transparent);
-  --comp-spec-t2: color-mix(in srgb, var(--colors-text) 11%, transparent);
-  --comp-spec-t3: color-mix(in srgb, var(--colors-text) 22%, transparent);
+  --comp-spec-t1: color-mix(in srgb, var(--colors-border-strong) 54%, transparent);
+  --comp-spec-t2: color-mix(in srgb, var(--colors-text-tertiary) 28%, var(--colors-border-strong));
+  --comp-spec-t3: color-mix(in srgb, var(--colors-text-secondary) 52%, var(--colors-border-strong));
   display: flex;
   align-items: center;
   justify-content: center;

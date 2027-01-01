@@ -4,10 +4,12 @@
  * 复用 @zhoujieh/miyoo-design/site 的 checkSiteChangelogSync 校验规则。
  */
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+const requireFromRoot = createRequire(import.meta.url);
 
 /**
  * 将 `## v0.16.1 (2026-12-28)` 归一化为 `## [0.16.1] - 2026-12-28`，
@@ -20,42 +22,32 @@ export function normalizeChangelogHeadings(markdown) {
   );
 }
 
-function fallbackCheckSiteChangelogSync({ pkgVersion, changelogMarkdown, siteVersion }) {
-  const norm = v => String(v).trim().replace(/^v/i, '');
-  const normalized = normalizeChangelogHeadings(changelogMarkdown);
-  const match = normalized.match(/^##\s+\[?([^\]\s]+)\]?(?:\s*[-–—]\s*\d{4}-\d{2}-\d{2})?\s*$/m);
-  const latest = match ? norm(match[1]) : null;
-  const errors = [];
-  if (!latest) {
-    errors.push('CHANGELOG.md 中未解析到任何正式版本条目');
-  } else if (latest !== norm(pkgVersion)) {
-    errors.push(`CHANGELOG.md 最新版本 (${latest}) 与 package.json (${norm(pkgVersion)}) 不一致`);
+async function loadSyncChecker(rootDir, overrideEntry) {
+  const candidates = [];
+  if (overrideEntry !== undefined) {
+    candidates.push(overrideEntry);
+  } else {
+    candidates.push(
+      path.join(rootDir, 'node_modules', '@zhoujieh', 'miyoo-design', 'dist', 'site', 'changelog.js'),
+    );
+    try {
+      const truthFile = requireFromRoot.resolve('@zhoujieh/miyoo-design/design-truth.json');
+      candidates.push(path.join(path.dirname(truthFile), 'dist', 'site', 'changelog.js'));
+    } catch {
+      // 回退到根仓 node_modules 物理路径检查，缺失时直接红灯。
+    }
+    candidates.push(
+      path.join(repoRoot, 'node_modules', '@zhoujieh', 'miyoo-design', 'dist', 'site', 'changelog.js'),
+    );
   }
-  if (siteVersion !== undefined && norm(siteVersion) !== norm(pkgVersion)) {
-    errors.push(`站点展示版本 (${norm(siteVersion)}) 与 package.json (${norm(pkgVersion)}) 不一致`);
-  }
-  return { ok: errors.length === 0, latestChangelogVersion: latest, errors };
-}
-
-async function loadSyncChecker(rootDir) {
-  const pkgEntry = path.join(
-    rootDir,
-    'apps',
-    'site',
-    'node_modules',
-    '@zhoujieh',
-    'miyoo-design',
-    'dist',
-    'site',
-    'changelog.js',
-  );
-  if (fs.existsSync(pkgEntry)) {
+  for (const pkgEntry of candidates) {
+    if (!pkgEntry || !fs.existsSync(pkgEntry)) continue;
     const mod = await import(pathToFileURL(pkgEntry).href);
     if (typeof mod.checkSiteChangelogSync === 'function') {
       return mod.checkSiteChangelogSync;
     }
   }
-  return fallbackCheckSiteChangelogSync;
+  return null;
 }
 
 function extractTopChangelogSection(markdown) {
@@ -79,7 +71,7 @@ function findTrailingZhPeriodsInTopSection(markdown) {
   return hits;
 }
 
-export async function checkSiteSync({ root = repoRoot, expectedVersion } = {}) {
+export async function checkSiteSync({ root = repoRoot, expectedVersion, checkerEntry } = {}) {
   const absRoot = path.resolve(root);
   const pkgPath = path.join(absRoot, 'package.json');
   const changelogPath = path.join(absRoot, 'CHANGELOG.md');
@@ -105,7 +97,19 @@ export async function checkSiteSync({ root = repoRoot, expectedVersion } = {}) {
     sitePkgVersion = sitePkg.version;
   }
 
-  const checkFn = await loadSyncChecker(absRoot);
+  const checkFn = await loadSyncChecker(absRoot, checkerEntry);
+  if (typeof checkFn !== 'function') {
+    return {
+      ok: false,
+      pkgVersion,
+      sitePkgVersion,
+      latestChangelogVersion: null,
+      errors: [
+        ...errors,
+        'MISSING_SITE_SYNC_CHECKER: 未找到 @zhoujieh/miyoo-design/dist/site/changelog.js（checkSiteChangelogSync），严禁静默降级通过',
+      ],
+    };
+  }
   const syncResult = checkFn({
     pkgVersion,
     changelogMarkdown: normalizeChangelogHeadings(changelogMarkdown),

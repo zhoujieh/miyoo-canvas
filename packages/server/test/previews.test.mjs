@@ -6,9 +6,9 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test, mock } from 'node:test';
-import { boardSnapshot, createBoardSnapshots } from '../src/board-snapshots.mjs';
-import { createPreviewHub, validPreviewId } from '../src/previews.mjs';
-import { frameSources, proxyRuntime } from '../src/proxy.mjs';
+import { boardSnapshot, createBoardSnapshots } from '../src/domains/proxy-snapshot/board-snapshots.mjs';
+import { createPreviewHub, validPreviewId } from '../src/domains/kernel/previews.mjs';
+import { frameSources, proxyRuntime } from '../src/domains/proxy-snapshot/proxy.mjs';
 import { start } from '../src/server.mjs';
 
 const example = new URL('./fixtures/schema-v0/canvas/', import.meta.url);
@@ -23,7 +23,11 @@ function reqJson(app, pathname, { method = 'GET', headers = {}, body, rawPath = 
       port,
       path: rawPath ? pathname : '/' + app.slug + pathname,
       method,
-      headers: { Host: host, ...headers },
+      headers: {
+        Host: host,
+        ...(method !== 'GET' && !headers?.Origin && !headers?.['X-Miyoo-Control-Token'] && app.controlToken ? { 'X-Miyoo-Control-Token': app.controlToken } : {}),
+        ...headers,
+      },
     }, async res => {
       const chunks = [];
       for await (const chunk of res) chunks.push(chunk);

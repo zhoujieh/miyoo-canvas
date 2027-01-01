@@ -2,7 +2,8 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { projectIdFor } from '../../../server/src/project-location.mjs';
+import { readServerLock } from '../../../server/src/domains/kernel/control.mjs';
+import { projectIdFor } from '../../../server/src/domains/kernel/project-location.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -64,9 +65,26 @@ export function launchMcp(t, cli, env) {
   return { rpc, tool };
 }
 
-export function httpJson(origin, pathname, { method = 'GET', headers = {}, body } = {}) {
+export async function httpJson(origin, pathname, { method = 'GET', headers = {}, body } = {}) {
+  const parsed = new URL(origin);
+  const lowerKeys = new Set(Object.keys(headers).map(k => k.toLowerCase()));
+  const skipAutoToken = method === 'GET'
+    || lowerKeys.has('x-miyoo-control-token')
+    || lowerKeys.has('x-miyoo-agent-token')
+    || lowerKeys.has('x-miyoo-page-token')
+    || lowerKeys.has('x-miyoo-agent')
+    || lowerKeys.has('x-miyoo-mcp')
+    || lowerKeys.has('sec-fetch-site')
+    || lowerKeys.has('origin');
+  let autoControlToken = null;
+  if (!skipAutoToken) {
+    const portNum = Number(parsed.port);
+    if (Number.isInteger(portNum) && portNum > 0) {
+      const lock = await readServerLock(portNum).catch(() => null);
+      if (typeof lock?.token === 'string' && lock.token) autoControlToken = lock.token;
+    }
+  }
   return new Promise((resolve, reject) => {
-    const parsed = new URL(origin);
     const basePath = parsed.pathname.replace(/\/$/, '');
     const req = http.request({
       host: '127.0.0.1',
@@ -78,6 +96,7 @@ export function httpJson(origin, pathname, { method = 'GET', headers = {}, body 
         Host: parsed.host,
         Connection: 'close',
         ...(method !== 'GET' && { Origin: parsed.origin }),
+        ...(autoControlToken && { 'X-Miyoo-Control-Token': autoControlToken }),
         ...(body !== undefined && { 'Content-Type': 'application/json' }),
         ...headers,
       },

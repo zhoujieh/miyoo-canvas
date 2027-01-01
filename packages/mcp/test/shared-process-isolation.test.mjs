@@ -7,8 +7,8 @@ import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { canvasOriginFor } from '../../server/src/control.mjs';
-import { lockFilePath, profileDirFor, projectIdFor, runtimeDir } from '../../server/src/project-location.mjs';
+import { canvasOriginFor } from '../../server/src/domains/kernel/control.mjs';
+import { lockFilePath, profileDirFor, projectIdFor, runtimeDir } from '../../server/src/domains/kernel/project-location.mjs';
 import { start } from '../../server/src/server.mjs';
 import { extractCallProject, targetKeyOf } from '../src/project-routing.mjs';
 import {
@@ -249,7 +249,7 @@ test('[MCP][隔离] 共享进程支持 roots/list 与 roots/list_changed 动态�
   await cp(new URL('../../server/test/fixtures/schema-v0/', import.meta.url), projB, { recursive: true });
 
   process.env.MIYOO_HOME = miyooHome;
-  const app = await start({ project: projA, port: 0, miyooHome });
+  const app = await start({ project: projA, port: 0, lock: true, miyooHome });
   const installedPort = Number(new URL(app.origin).port);
   t.after(async () => {
     await app.close();
@@ -355,16 +355,16 @@ test('[MCP][隔离] 单共享进程内按 project 参数分别路由到 47631 �
 
   // 启动模拟安装版服务（47631 角色）托管 shop265
   process.env.MIYOO_HOME = installedHome;
-  const installedApp = await start({ project: shopProject, port: 0, miyooHome: installedHome });
+  const installedApp = await start({ project: shopProject, port: 0, lock: true, miyooHome: installedHome });
   const installedPort = Number(new URL(installedApp.origin).port);
 
   // 启动模拟开发预览服务（47632 角色）托管 miyoo-demo 与独立 profileDir
   process.env.MIYOO_HOME = devHomeDir;
-  const devApp = await start({ project: demoProject, profile: demoProfile, port: 0, miyooHome: devHomeDir });
+  const devApp = await start({ project: demoProject, profile: demoProfile, port: 0, lock: true, miyooHome: devHomeDir });
   const devPort = Number(new URL(devApp.origin).port);
 
   await mkdir(runtimeDir(devHomeDir), { recursive: true });
-  await writeFile(lockFilePath(devPort, devHomeDir), JSON.stringify({ port: devPort, pid: process.pid }));
+  await writeFile(lockFilePath(devPort, devHomeDir), JSON.stringify({ port: devPort, pid: process.pid, token: devApp.controlToken }));
 
   // 为 shop265 准备独立 profile.json，验证 profileDir 隔离
   const shopRootReal = await realpath(shopProject);
@@ -522,7 +522,7 @@ test('[MCP][隔离] 同仓经软链、子目录与 worktree 访问时复用同�
   await symlink(repoDir, linkDir);
 
   process.env.MIYOO_HOME = miyooHome;
-  const app = await start({ project: repoDir, port: 0, miyooHome });
+  const app = await start({ project: repoDir, port: 0, lock: true, miyooHome });
   t.after(async () => {
     await app.close();
     if (oldHome === undefined) delete process.env.MIYOO_HOME;

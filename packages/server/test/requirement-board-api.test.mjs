@@ -4,9 +4,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { checkPublicProjectRoute } from '../src/public-review-guard.mjs';
-import { handleRequirementBoardRoute } from '../src/requirement-board-api.mjs';
-import { readJsonBodyLimited } from '../src/v14-routes.mjs';
+import { checkPublicProjectRoute } from '../src/domains/security-public/public-review-guard.mjs';
+import { handleRequirementBoardRoute } from '../src/domains/collab/requirement-board-api.mjs';
+import { readJsonBodyLimited } from '../src/domains/kernel/v14-routes.mjs';
 
 async function startFixtureServer({ isPublicReview = false } = {}) {
   const descDir = await mkdtemp(path.join(tmpdir(), 'miyoo-req-board-'));

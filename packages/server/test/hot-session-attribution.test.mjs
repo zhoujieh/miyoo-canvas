@@ -13,18 +13,18 @@ import {
   recordSessionTurn,
   summarizeGroupSessions,
   upsertAgentSession,
-} from '../src/agent-sessions.mjs';
-import { createAskUserHub } from '../src/ask-user.mjs';
-import { mutateChangeSheetDrafts, notifyChanges } from '../src/changes.mjs';
-import { createOrcaDirectManager } from '../src/orca-direct.mjs';
-import { projectIdFor } from '../src/project-location.mjs';
+} from '../src/domains/agents-host/agent-sessions.mjs';
+import { createAskUserHub } from '../src/domains/collab/ask-user.mjs';
+import { mutateChangeSheetDrafts, notifyChanges } from '../src/domains/changes/changes.mjs';
+import { createOrcaDirectManager } from '../src/domains/agents-host/orca-direct.mjs';
+import { projectIdFor } from '../src/domains/kernel/project-location.mjs';
 import {
   MAX_RESUME_CAPSULE_CHARS,
   buildResumeCapsule,
   listThreadTurns,
   silentResumeOrcaSession,
-} from '../src/thread-store.mjs';
-import { formatWakeupBatchMessage } from '../src/wakeup-message.mjs';
+} from '../src/domains/storage/thread-store.mjs';
+import { formatWakeupBatchMessage } from '../src/domains/agents-host/wakeup-message.mjs';
 
 async function createTempWorkspace() {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'miyoo-v14-m2-')));

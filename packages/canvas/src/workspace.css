@@ -25,8 +25,8 @@
   inset: 0;
   pointer-events: auto;
   box-sizing: border-box;
-  background-color: color-mix(in srgb, var(--colors-text) 3%, transparent);
-  border: var(--board-outline-idle, 1px) solid color-mix(in srgb, var(--colors-border-strong) 80%, transparent);
+  background-color: var(--section-fill, color-mix(in srgb, var(--colors-text) 3%, transparent));
+  border: var(--board-outline-idle, 1px) solid var(--section-stroke, color-mix(in srgb, var(--colors-border-strong) 80%, transparent));
 }
 .section-surface[data-section-move-handle="surface"] {
   cursor: grab;

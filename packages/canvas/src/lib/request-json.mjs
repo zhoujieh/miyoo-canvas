@@ -1,5 +1,5 @@
 // @ts-check
-import { isPageTokenError, projectUrl, refreshPageToken, withPageTokenHeaders } from '../canvas/project-path.mjs';
+import { isPageTokenError, projectUrl, refreshPageToken, withPageTokenHeaders } from './project-path.mjs';
 
 export { isPageTokenError };
 

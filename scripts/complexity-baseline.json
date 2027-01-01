@@ -13,11 +13,11 @@
     "maxFnLines": 140
   },
   "summary": {
-    "filesWithBaseline": 216,
+    "filesWithBaseline": 215,
     "byMetric": {
       "effectHooks": 16,
       "imports": 5,
-      "lines": 76,
+      "lines": 75,
       "maxFnLines": 167,
       "maxParams": 59,
       "refHooks": 18,
@@ -30,7 +30,7 @@
       "maxFnLines": 214
     },
     "packages/canvas/src/agents/agent-catalog-adapter.mjs": {
-      "maxFnLines": 206
+      "maxFnLines": 203
     },
     "packages/canvas/src/agents/agent-cursors.jsx": {
       "effectHooks": 9,
@@ -39,7 +39,7 @@
       "refHooks": 10
     },
     "packages/canvas/src/agents/agent-launch-model.mjs": {
-      "lines": 742
+      "lines": 704
     },
     "packages/canvas/src/agents/agent-picker-views.jsx": {
       "lines": 513,
@@ -53,7 +53,7 @@
       "maxFnLines": 490
     },
     "packages/canvas/src/agents/companion-entry-model.mjs": {
-      "lines": 767,
+      "lines": 766,
       "maxFnLines": 229
     },
     "packages/canvas/src/agents/companion-entry-views.jsx": {
@@ -165,8 +165,8 @@
       "maxFnLines": 256
     },
     "packages/canvas/src/canvas/canvas-data.jsx": {
-      "lines": 617,
-      "maxFnLines": 318,
+      "lines": 609,
+      "maxFnLines": 310,
       "maxParams": 5,
       "refHooks": 15,
       "stateHooks": 13
@@ -181,7 +181,7 @@
     "packages/canvas/src/canvas/canvas.jsx": {
       "effectHooks": 7,
       "imports": 28,
-      "maxFnLines": 453
+      "maxFnLines": 450
     },
     "packages/canvas/src/canvas/free-element-node.jsx": {
       "lines": 514,
@@ -278,7 +278,7 @@
       "maxFnLines": 181
     },
     "packages/canvas/src/history/use-canvas-history.jsx": {
-      "maxFnLines": 145
+      "maxFnLines": 142
     },
     "packages/canvas/src/inspector/canvas-inspector-controls.jsx": {
       "effectHooks": 6,
@@ -297,8 +297,8 @@
     },
     "packages/canvas/src/inspector/style-drafts.jsx": {
       "effectHooks": 9,
-      "lines": 636,
-      "maxFnLines": 610,
+      "lines": 628,
+      "maxFnLines": 600,
       "maxParams": 5,
       "refHooks": 16,
       "stateHooks": 8
@@ -326,8 +326,8 @@
       "maxFnLines": 220
     },
     "packages/canvas/src/review/canvas-review.jsx": {
-      "lines": 790,
-      "maxFnLines": 670,
+      "lines": 630,
+      "maxFnLines": 512,
       "stateHooks": 12
     },
     "packages/canvas/src/review/inline-review.jsx": {
@@ -348,7 +348,7 @@
     },
     "packages/canvas/src/review/use-voice-comment.jsx": {
       "effectHooks": 6,
-      "lines": 602,
+      "lines": 597,
       "maxFnLines": 563,
       "refHooks": 14
     },
@@ -362,7 +362,7 @@
       "maxFnLines": 157
     },
     "packages/canvas/src/review/voice-comment-model.mjs": {
-      "lines": 684,
+      "lines": 680,
       "maxFnLines": 227
     },
     "packages/canvas/src/review/voice-companion-model.mjs": {
@@ -387,13 +387,13 @@
       "refHooks": 10
     },
     "packages/canvas/src/ui/miyoo-avatar.jsx": {
-      "lines": 798,
+      "lines": 795,
       "maxFnLines": 357,
       "maxParams": 7
     },
     "packages/canvas/src/ui/motion/index.jsx": {
       "effectHooks": 13,
-      "lines": 749,
+      "lines": 745,
       "maxFnLines": 200,
       "maxParams": 6,
       "refHooks": 13
@@ -410,7 +410,7 @@
     },
     "packages/canvas/src/workspace.jsx": {
       "imports": 54,
-      "maxFnLines": 385
+      "maxFnLines": 377
     },
     "packages/canvas/src/workspace/branched-menu-geometry.mjs": {
       "maxParams": 5
@@ -449,7 +449,7 @@
       "maxFnLines": 146
     },
     "packages/canvas/src/workspace/use-panel-toggles.jsx": {
-      "maxFnLines": 201,
+      "maxFnLines": 200,
       "stateHooks": 12
     },
     "packages/canvas/src/workspace/use-selection-mode.jsx": {
@@ -462,28 +462,28 @@
       "effectHooks": 5
     },
     "packages/canvas/src/workspace/use-workspace-layout.jsx": {
-      "maxFnLines": 173
+      "maxFnLines": 171
     },
     "packages/canvas/src/workspace/workspace-change-sheet.jsx": {
       "maxFnLines": 146
     },
     "packages/canvas/src/workspace/workspace-left-nav.jsx": {
-      "maxFnLines": 160
+      "maxFnLines": 159
     },
     "packages/canvas/src/workspace/workspace-right-pane.jsx": {
-      "maxFnLines": 216
+      "maxFnLines": 215
     },
     "packages/canvas/src/workspace/workspace-shell.jsx": {
       "maxFnLines": 201
     },
     "packages/mcp/src/init-project.mjs": {
-      "maxFnLines": 194
+      "maxFnLines": 182
     },
     "packages/mcp/src/project-routing.mjs": {
-      "maxFnLines": 144
+      "maxFnLines": 142
     },
     "packages/mcp/src/server.mjs": {
-      "lines": 613,
+      "lines": 610,
       "maxFnLines": 334
     },
     "packages/mcp/src/stdio-transport.mjs": {
@@ -504,15 +504,16 @@
     "packages/mcp/src/tools/services.mjs": {
       "lines": 625
     },
-    "packages/mcp/src/tools/status.mjs": {
-      "maxFnLines": 147
+    "packages/plugin/panels/panel-render.mjs": {
+      "lines": 680,
+      "maxFnLines": 155
+    },
+    "packages/plugin/panels/panel.mjs": {
+      "maxFnLines": 252
     },
     "packages/plugin/src/main.mjs": {
-      "lines": 657,
-      "maxFnLines": 462
-    },
-    "packages/schema/src/bridge-messages.mjs": {
-      "lines": 785
+      "lines": 653,
+      "maxFnLines": 457
     },
     "packages/schema/src/container.mjs": {
       "lines": 669
@@ -547,7 +548,7 @@
       "maxParams": 9
     },
     "packages/schema/src/requirement-board.mjs": {
-      "lines": 616
+      "lines": 608
     },
     "packages/schema/src/store.mjs": {
       "maxParams": 6
@@ -564,251 +565,247 @@
     "packages/schema/src/validate-schema.mjs": {
       "maxParams": 5
     },
-    "packages/server/src/agent-launch-api.mjs": {
+    "packages/server/src/domains/agents-host/agent-launch-api.mjs": {
       "maxFnLines": 470
     },
-    "packages/server/src/agent-sessions-api.mjs": {
+    "packages/server/src/domains/agents-host/agent-sessions-api.mjs": {
       "maxFnLines": 350
     },
-    "packages/server/src/agent-sessions-sync.mjs": {
+    "packages/server/src/domains/agents-host/agent-sessions-sync.mjs": {
       "maxFnLines": 262
     },
-    "packages/server/src/agent-sessions-view.mjs": {
+    "packages/server/src/domains/agents-host/agent-sessions-view.mjs": {
       "maxFnLines": 149
     },
-    "packages/server/src/agent-sessions.mjs": {
+    "packages/server/src/domains/agents-host/agent-sessions.mjs": {
       "lines": 758
     },
-    "packages/server/src/agents-bots-api.mjs": {
+    "packages/server/src/domains/agents-host/agents-bots-api.mjs": {
       "maxFnLines": 218
     },
-    "packages/server/src/agents.mjs": {
+    "packages/server/src/domains/agents-host/agents.mjs": {
       "maxFnLines": 328,
       "maxParams": 5
     },
-    "packages/server/src/ask-user.mjs": {
-      "maxFnLines": 208
-    },
-    "packages/server/src/board-snapshots.mjs": {
-      "maxFnLines": 188,
-      "maxParams": 6
-    },
-    "packages/server/src/changes-delivery-retry.mjs": {
-      "maxFnLines": 558
-    },
-    "packages/server/src/changes-delivery-settle.mjs": {
-      "maxFnLines": 442
-    },
-    "packages/server/src/changes-delivery.mjs": {
-      "maxFnLines": 376
-    },
-    "packages/server/src/changes-drafts.mjs": {
-      "maxFnLines": 231
-    },
-    "packages/server/src/changes-http.mjs": {
-      "maxFnLines": 170
-    },
-    "packages/server/src/changes-prompt.mjs": {
-      "maxFnLines": 188
-    },
-    "packages/server/src/changes-sync.mjs": {
-      "maxFnLines": 193
-    },
-    "packages/server/src/changes.mjs": {
-      "lines": 606,
-      "maxFnLines": 216
-    },
-    "packages/server/src/cloud-config.mjs": {
-      "lines": 715,
-      "maxFnLines": 171
-    },
-    "packages/server/src/connect-proxy.mjs": {
-      "maxFnLines": 231
-    },
-    "packages/server/src/edits-annotations.mjs": {
-      "maxFnLines": 222
-    },
-    "packages/server/src/edits-expand.mjs": {
-      "maxParams": 5
-    },
-    "packages/server/src/edits-groups.mjs": {
-      "maxParams": 6
-    },
-    "packages/server/src/edits.mjs": {
-      "lines": 787,
-      "maxFnLines": 262
-    },
-    "packages/server/src/frame-loader.mjs": {
-      "maxFnLines": 175
-    },
-    "packages/server/src/host-bots.mjs": {
+    "packages/server/src/domains/agents-host/host-bots.mjs": {
       "lines": 726,
       "maxFnLines": 335
     },
-    "packages/server/src/host-wakeup.mjs": {
+    "packages/server/src/domains/agents-host/host-wakeup.mjs": {
       "maxFnLines": 192
     },
-    "packages/server/src/idb-companion-client.mjs": {
-      "lines": 686,
-      "maxFnLines": 331,
-      "maxParams": 6
-    },
-    "packages/server/src/identities.mjs": {
-      "maxFnLines": 309
-    },
-    "packages/server/src/layout-guard.mjs": {
-      "lines": 604,
-      "maxFnLines": 340
-    },
-    "packages/server/src/mcp-fastpath.mjs": {
-      "lines": 675
-    },
-    "packages/server/src/miniapp-runtime.mjs": {
-      "lines": 639,
-      "maxFnLines": 261
-    },
-    "packages/server/src/mock-engine.mjs": {
-      "lines": 659
-    },
-    "packages/server/src/mock-gateway.mjs": {
-      "maxFnLines": 198
-    },
-    "packages/server/src/native-live-device.mjs": {
-      "maxFnLines": 334
-    },
-    "packages/server/src/native-live-session.mjs": {
-      "maxFnLines": 408
-    },
-    "packages/server/src/node-runtime.mjs": {
-      "maxFnLines": 152
-    },
-    "packages/server/src/orca-direct-queue.mjs": {
+    "packages/server/src/domains/agents-host/orca-direct-queue.mjs": {
       "maxFnLines": 202
     },
-    "packages/server/src/orca-launch.mjs": {
+    "packages/server/src/domains/agents-host/orca-launch.mjs": {
       "lines": 654,
       "maxFnLines": 327
     },
-    "packages/server/src/orca-workspace.mjs": {
+    "packages/server/src/domains/agents-host/orca-workspace.mjs": {
       "lines": 795
     },
-    "packages/server/src/presence.mjs": {
+    "packages/server/src/domains/agents-host/wakeup-message.mjs": {
+      "lines": 744,
+      "maxFnLines": 155
+    },
+    "packages/server/src/domains/changes/changes-delivery-retry.mjs": {
+      "maxFnLines": 558
+    },
+    "packages/server/src/domains/changes/changes-delivery-settle.mjs": {
+      "maxFnLines": 442
+    },
+    "packages/server/src/domains/changes/changes-delivery.mjs": {
+      "maxFnLines": 376
+    },
+    "packages/server/src/domains/changes/changes-drafts.mjs": {
+      "maxFnLines": 231
+    },
+    "packages/server/src/domains/changes/changes-http.mjs": {
+      "maxFnLines": 159
+    },
+    "packages/server/src/domains/changes/changes-prompt.mjs": {
+      "maxFnLines": 188
+    },
+    "packages/server/src/domains/changes/changes-sync.mjs": {
+      "maxFnLines": 193
+    },
+    "packages/server/src/domains/changes/changes.mjs": {
+      "maxFnLines": 216
+    },
+    "packages/server/src/domains/changes/edits-annotations.mjs": {
+      "maxFnLines": 222
+    },
+    "packages/server/src/domains/changes/edits-expand.mjs": {
+      "maxParams": 5
+    },
+    "packages/server/src/domains/changes/edits-groups.mjs": {
+      "maxParams": 6
+    },
+    "packages/server/src/domains/changes/edits.mjs": {
+      "lines": 786,
+      "maxFnLines": 261
+    },
+    "packages/server/src/domains/collab/ask-user.mjs": {
+      "maxFnLines": 208
+    },
+    "packages/server/src/domains/collab/presence.mjs": {
       "maxFnLines": 263,
       "maxParams": 5
     },
-    "packages/server/src/project-route-collab-handlers.mjs": {
-      "maxFnLines": 186
+    "packages/server/src/domains/kernel/mcp-fastpath.mjs": {
+      "lines": 671
     },
-    "packages/server/src/project-route-core-handlers.mjs": {
-      "maxFnLines": 225
+    "packages/server/src/domains/kernel/project-route-collab-handlers.mjs": {
+      "maxFnLines": 179
     },
-    "packages/server/src/project.mjs": {
+    "packages/server/src/domains/kernel/project-route-core-handlers.mjs": {
+      "maxFnLines": 199
+    },
+    "packages/server/src/domains/kernel/project.mjs": {
       "maxFnLines": 145,
       "maxParams": 7
     },
-    "packages/server/src/proxy-auth-state.mjs": {
+    "packages/server/src/domains/kernel/server-events.mjs": {
+      "maxFnLines": 182
+    },
+    "packages/server/src/domains/kernel/server-project-routes.mjs": {
       "maxParams": 5
     },
-    "packages/server/src/proxy-board-context.mjs": {
+    "packages/server/src/domains/kernel/server-registry.mjs": {
+      "imports": 24,
+      "maxFnLines": 330
+    },
+    "packages/server/src/domains/proxy-snapshot/board-snapshots.mjs": {
+      "maxFnLines": 188,
       "maxParams": 6
     },
-    "packages/server/src/proxy-html-inject.mjs": {
+    "packages/server/src/domains/proxy-snapshot/connect-proxy.mjs": {
+      "maxFnLines": 231
+    },
+    "packages/server/src/domains/proxy-snapshot/frame-loader.mjs": {
+      "maxFnLines": 175
+    },
+    "packages/server/src/domains/proxy-snapshot/proxy-auth-state.mjs": {
       "maxParams": 5
     },
-    "packages/server/src/proxy-scenarios.mjs": {
-      "lines": 688,
+    "packages/server/src/domains/proxy-snapshot/proxy-board-context.mjs": {
+      "maxParams": 6
+    },
+    "packages/server/src/domains/proxy-snapshot/proxy-html-inject.mjs": {
       "maxParams": 5
     },
-    "packages/server/src/proxy.mjs": {
+    "packages/server/src/domains/proxy-snapshot/proxy-scenarios.mjs": {
+      "lines": 683,
+      "maxParams": 5
+    },
+    "packages/server/src/domains/proxy-snapshot/proxy.mjs": {
       "imports": 21,
       "lines": 715,
       "maxFnLines": 224,
       "maxParams": 8
     },
-    "packages/server/src/public-admin-page.mjs": {
-      "maxFnLines": 465
-    },
-    "packages/server/src/public-admin.mjs": {
-      "lines": 673,
-      "maxFnLines": 370
-    },
-    "packages/server/src/public-auth.mjs": {
-      "lines": 781,
-      "maxFnLines": 215
-    },
-    "packages/server/src/public-sync.mjs": {
-      "maxFnLines": 164
-    },
-    "packages/server/src/review-media.mjs": {
-      "lines": 677,
-      "maxFnLines": 374
-    },
-    "packages/server/src/safe-area-rewrite.mjs": {
+    "packages/server/src/domains/proxy-snapshot/safe-area-rewrite.mjs": {
       "maxParams": 6
     },
-    "packages/server/src/safe-fetch.mjs": {
+    "packages/server/src/domains/proxy-snapshot/safe-fetch.mjs": {
       "lines": 743,
       "maxFnLines": 177
     },
-    "packages/server/src/scenarios-api.mjs": {
-      "maxFnLines": 382
+    "packages/server/src/domains/proxy-snapshot/scenarios-api.mjs": {
+      "maxFnLines": 372
     },
-    "packages/server/src/server-events.mjs": {
-      "maxFnLines": 183
-    },
-    "packages/server/src/server-project-routes.mjs": {
-      "maxParams": 5
-    },
-    "packages/server/src/server-registry.mjs": {
-      "imports": 24,
-      "maxFnLines": 332
-    },
-    "packages/server/src/sqlite-ledger.mjs": {
-      "lines": 740
-    },
-    "packages/server/src/static-upstream.mjs": {
-      "lines": 738,
+    "packages/server/src/domains/proxy-snapshot/static-upstream.mjs": {
+      "lines": 735,
       "maxFnLines": 156,
       "maxParams": 6
     },
-    "packages/server/src/surface-capture.mjs": {
-      "lines": 752,
-      "maxFnLines": 150
+    "packages/server/src/domains/security-public/cloud-config.mjs": {
+      "lines": 707,
+      "maxFnLines": 171
     },
-    "packages/server/src/surface-doctor-plans.mjs": {
-      "lines": 609,
+    "packages/server/src/domains/security-public/identities.mjs": {
+      "maxFnLines": 309
+    },
+    "packages/server/src/domains/security-public/public-admin-page.mjs": {
+      "maxFnLines": 465
+    },
+    "packages/server/src/domains/security-public/public-admin.mjs": {
+      "lines": 673,
+      "maxFnLines": 370
+    },
+    "packages/server/src/domains/security-public/public-auth.mjs": {
+      "lines": 781,
+      "maxFnLines": 215
+    },
+    "packages/server/src/domains/security-public/public-sync.mjs": {
+      "maxFnLines": 164
+    },
+    "packages/server/src/domains/storage/layout-guard.mjs": {
+      "lines": 603,
+      "maxFnLines": 340
+    },
+    "packages/server/src/domains/storage/review-media.mjs": {
+      "lines": 670,
+      "maxFnLines": 368
+    },
+    "packages/server/src/domains/storage/sqlite-ledger.mjs": {
+      "lines": 734
+    },
+    "packages/server/src/domains/surfaces/idb-companion-client.mjs": {
+      "lines": 686,
+      "maxFnLines": 331,
       "maxParams": 6
     },
-    "packages/server/src/surface-doctor.mjs": {
+    "packages/server/src/domains/surfaces/miniapp-runtime.mjs": {
+      "lines": 639,
+      "maxFnLines": 261
+    },
+    "packages/server/src/domains/surfaces/mock-engine.mjs": {
+      "lines": 659
+    },
+    "packages/server/src/domains/surfaces/mock-gateway.mjs": {
+      "maxFnLines": 198
+    },
+    "packages/server/src/domains/surfaces/native-live-device.mjs": {
+      "maxFnLines": 334
+    },
+    "packages/server/src/domains/surfaces/native-live-session.mjs": {
+      "maxFnLines": 406
+    },
+    "packages/server/src/domains/surfaces/surface-capture.mjs": {
+      "lines": 751,
+      "maxFnLines": 149
+    },
+    "packages/server/src/domains/surfaces/surface-doctor-plans.mjs": {
+      "lines": 604,
+      "maxParams": 6
+    },
+    "packages/server/src/domains/surfaces/surface-doctor.mjs": {
       "lines": 771,
       "maxFnLines": 352
     },
-    "packages/server/src/voice-browser-stt.mjs": {
+    "packages/server/src/domains/voice/voice-browser-stt.mjs": {
       "lines": 725,
       "maxFnLines": 384
     },
-    "packages/server/src/voice-config.mjs": {
+    "packages/server/src/domains/voice/voice-config.mjs": {
       "lines": 635
     },
-    "packages/server/src/voice-local-asr.mjs": {
-      "maxFnLines": 304
+    "packages/server/src/domains/voice/voice-local-asr.mjs": {
+      "maxFnLines": 299
     },
-    "packages/server/src/voice-local-polish.mjs": {
+    "packages/server/src/domains/voice/voice-local-polish.mjs": {
       "lines": 730,
       "maxFnLines": 215
     },
-    "packages/server/src/voice-runtime-manager.mjs": {
+    "packages/server/src/domains/voice/voice-runtime-manager.mjs": {
       "lines": 648,
       "maxFnLines": 228,
       "maxParams": 5
     },
-    "packages/server/src/voice-summarize.mjs": {
+    "packages/server/src/domains/voice/voice-summarize.mjs": {
       "lines": 779,
       "maxFnLines": 211
-    },
-    "packages/server/src/wakeup-message.mjs": {
-      "lines": 744,
-      "maxFnLines": 155
     }
   }
 }

@@ -30,7 +30,7 @@ import {
   upsertChangeItem,
   upsertStyleChanges,
 } from '../../src/inspector/change-sheet-model.mjs';
-import { resolveUnifiedChangeItemState as resolveServerUnifiedChangeItemState } from '../../../server/src/changes.mjs';
+import { resolveUnifiedChangeItemState as resolveServerUnifiedChangeItemState } from '@miyoo/server/changes';
 import { canvasRoot, loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 import { cartPage, checkoutButton, validBindings } from '../helpers/change-sheet-harness.mjs';
 

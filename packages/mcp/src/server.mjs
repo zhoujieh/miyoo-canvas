@@ -126,15 +126,12 @@ export function createCanvasTools({
       await ensureRegistered().catch((/** @type {unknown} */ err) => { logMcpStderr('report 前置注册续期失败', err); return false; });
     }
     const leaseToken = getLeaseToken?.() ?? null;
-    const slug = await resolveBoundSlug({ project, origin, profile, miyooHomeDir });
+    const slug = await resolveBoundSlug({ project, origin, profile, miyooHomeDir, requireReachable: true }); if (!slug) throw new Error('画布服务离线或当前项目尚未绑定到运行中的画布服务（fetch failed）');
     const { endpoint, payload } = buildPresenceReportRequest({ agent, registeredAgentId, slug, remove, clientType: getClientType?.(), clientDisplayName: getClientDisplayName?.() });
-    const headers = {
-      ...(!remove && { 'Content-Type': 'application/json' }),
-      ...(leaseToken && { 'X-Miyoo-Agent-Token': leaseToken }),
-    };
+    const headers = await resolvePreviewAuthHeaders({ origin, miyooHomeDir, leaseToken, baseHeaders: !remove ? { 'Content-Type': 'application/json' } : undefined });
     const response = await fetch(new URL(endpoint, origin), {
       method: remove ? 'DELETE' : 'POST',
-      ...(Object.keys(headers).length && { headers }),
+      ...(headers && Object.keys(headers).length && { headers }),
       ...(payload !== undefined && { body: JSON.stringify(payload) }),
       redirect: 'error',
       signal: AbortSignal.timeout(2000),
@@ -155,11 +152,11 @@ export function createCanvasTools({
   async function requestPreviews(pathname, options = {}, retried = false) {
     if (registeredAgentId && !getLeaseToken?.() && ensureRegistered) await ensureRegistered().catch((/** @type {unknown} */ err) => { logMcpStderr('requestPreviews 前置注册续期失败', err); return false; });
     const headers = await resolvePreviewAuthHeaders({ origin, miyooHomeDir, leaseToken: getLeaseToken?.() ?? null, baseHeaders: options?.headers });
-    const slug = await resolveBoundSlug({ project, origin, profile, miyooHomeDir });
-    const res = await /** @type {any} */ (localRequest)(origin.href, '/' + encodeURIComponent(slug) + pathname, headers ? { ...options, headers } : options);
+    const slug = await resolveBoundSlug({ project, origin, profile, miyooHomeDir, requireReachable: true }); if (!slug) throw new Error('画布服务离线或当前项目尚未绑定到运行中的画布服务（fetch failed）');
+    const res = await localRequest(origin.href, '/' + encodeURIComponent(slug) + pathname, headers ? { ...options, headers } : options);
     if (!res) throw new Error('画布服务未运行或无法连接：' + origin.origin);
     if (res.status === 403 && !retried && registeredAgentId && ensureRegistered && await ensureRegistered(true).catch((/** @type {unknown} */ err) => { logMcpStderr('requestPreviews 强制重注册失败', err); return false; })) return requestPreviews(pathname, options, true);
-    if (res.status < 200 || res.status >= 300) throw new Error(res.json?.message ?? '预览服务返回 HTTP ' + res.status);
+    if (!res.status || res.status < 200 || res.status >= 300) throw new Error(typeof res.json?.message === 'string' ? res.json.message : '预览服务返回 HTTP ' + (res.status ?? 0));
     return res.json ?? {};
   }
 

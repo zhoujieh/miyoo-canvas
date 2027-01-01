@@ -108,11 +108,16 @@ test('[业务] runner-model：两级切端（同宿主热切 vs 跨宿主重载�
   const pcOverride = buildRunnerFrameOverride({ mode: 'pc', serviceId: 'web', serviceContainerKind: 'app' });
   assert.deepEqual(pcOverride, { devicePreset: 'desktop', host: 'pc', orientation: 'landscape', serviceId: 'web' });
 
-  // App 容器服务在 H5/平板模式下省略 host（不硬写 host: 'browser'），入口显式 browser 时才保留 browser
+  // 多端体验 H5/平板默认走真实浏览器宿主（host: 'browser'），不把服务的 App 容器参数硬塞进 H5；
+  // 仅当入口显式声明 app-ios/app-android/app-harmony 时才激活 App 容器
   const appH5Override = buildRunnerFrameOverride({ mode: 'h5', serviceId: 'goods-dev', serviceContainerKind: 'app' });
-  assert.equal('host' in (appH5Override ?? {}), false);
+  assert.equal(appH5Override?.host, 'browser');
   const appTabletOverride = buildRunnerFrameOverride({ mode: 'tablet', serviceId: 'goods-dev', serviceContainerKind: 'app' });
-  assert.equal('host' in (appTabletOverride ?? {}), false);
+  assert.equal(appTabletOverride?.host, 'browser');
+  const explicitAppOverride = buildRunnerFrameOverride({
+    mode: 'h5', serviceId: 'goods-dev', serviceContainerKind: 'app', entryHost: 'app-ios',
+  });
+  assert.equal(explicitAppOverride?.host, 'app-ios');
   const explicitBrowserOverride = buildRunnerFrameOverride({
     mode: 'h5', serviceId: 'goods-dev', serviceContainerKind: 'app', entryHost: 'browser',
   });
@@ -220,7 +225,7 @@ test('[业务] runner-model：应用环境模型不列出平铺画板、支持�
   assert.equal(miniSvcCaps.miniappEntries[0].id, 'svc:wxa-dev');
 });
 
-test('[业务] runner-model：App 容器服务保留 query、PC 模式清理 query、board.theme 默认 light 不随暗黑工作台反色', () => {
+test('[业务] runner-model：H5/PC 模式均清理 App 容器 query 并走真实浏览器宿主，board.theme 默认 light 不随暗黑工作台反色', () => {
   const prevDoc = globalThis.document;
   try {
     /** @type {any} */ (globalThis).document = { documentElement: { dataset: { theme: 'dark' } } };
@@ -262,11 +267,13 @@ test('[业务] runner-model：App 容器服务保留 query、PC 模式清理 que
       data,
       hasLoginCookie: true,
     });
-    assert.equal(h5LoggedIn.board?.context?.host, undefined);
+    assert.equal(h5LoggedIn.board?.context?.host, 'browser');
+    assert.equal(h5LoggedIn.source?.container, undefined);
     assert.equal(h5LoggedIn.board?.theme, 'light');
     assert.match(h5LoggedIn.source?.url ?? '', /\/goods\?/);
-    assert.match(h5LoggedIn.source?.url ?? '', /is_full=1/);
-    assert.match(h5LoggedIn.source?.url ?? '', /client_type=ios/);
+    assert.doesNotMatch(h5LoggedIn.source?.url ?? '', /is_full=1/);
+    assert.doesNotMatch(h5LoggedIn.source?.url ?? '', /client_type=ios/);
+    assert.match(h5LoggedIn.source?.url ?? '', /tab=1/);
 
     const h5LoggedOut = buildRunnerBoardAndSource({
       state: { mode: 'h5', h5Preset: 'iphone-14', orientation: 'portrait', entryId: 'svc:goods-dev' },
@@ -412,3 +419,85 @@ test('[业务] native-live-model：persistCanvasSnapshotWithEpoch 单调世代�
   assert.deepEqual(committed, ['blob:frame-1']);
   assert.deepEqual(revoked, []);
 });
+
+test('[业务] runner-model：过滤内置只读保留服务（miyoo-frames / builtin），不混入多端体验环境列表也不触发 403', () => {
+  // 1) 仅有内置 miyoo-frames（如新立项未绑定业务服务）：多端体验无 Web 能力，入口隐藏且不生成指向 miyoo-frames 的虚拟页
+  const builtinOnlyData = {
+    runtime: {
+      services: [
+        {
+          id: 'miyoo-frames',
+          builtin: true,
+          proxy: true,
+          proxyOrigin: 'http://miyoo-frames.shop280.miyoo.localhost:48123',
+        },
+        {
+          id: 'miyoo-frames',
+          proxy: true,
+          proxyOrigin: 'http://miyoo-frames.shop280.miyoo.localhost:48123',
+        },
+      ],
+    },
+    view: {
+      scenes: [
+        { id: 'f1', title: '设计稿', source: { kind: 'frame', frameId: 'f1' } },
+      ],
+    },
+  };
+  const builtinOnlyCaps = discoverRunnerCapabilities({ data: builtinOnlyData, isPublicReview: false });
+  assert.deepEqual(builtinOnlyCaps.webEntries, []);
+  assert.deepEqual(builtinOnlyCaps.miniappEntries, []);
+  assert.deepEqual(builtinOnlyCaps.unboundServiceIds, []);
+  assert.equal(builtinOnlyCaps.hasWeb, false);
+  assert.equal(builtinOnlyCaps.hasAnyContent, false);
+  assert.equal(shouldShowRunnerEntry({ isPublicReview: false, hidden: false, hasContent: builtinOnlyCaps.hasAnyContent }), false);
+  const emptyBuilt = buildRunnerBoardAndSource({
+    state: { mode: 'h5', entryId: 'svc:miyoo-frames' },
+    capabilities: builtinOnlyCaps,
+    data: builtinOnlyData,
+  });
+  assert.equal(emptyBuilt.board, null);
+  assert.equal(emptyBuilt.source, null);
+
+  // 2) 业务服务 + 内置 miyoo-frames / 其他 builtin 服务共存：只保留真实业务环境
+  const mixedData = {
+    runtime: {
+      services: [
+        {
+          id: 'miyoo-frames',
+          builtin: true,
+          proxy: true,
+          proxyOrigin: 'http://miyoo-frames.shop277.miyoo.localhost:48123',
+        },
+        {
+          id: 'internal-assets',
+          builtin: true,
+          proxy: true,
+          proxyOrigin: 'http://internal-assets.shop277.miyoo.localhost:48123',
+          container: { kind: 'miniapp' },
+        },
+        {
+          id: 'goods-dev',
+          label: '微购商品发布页 H5 本地开发 (8083)',
+          proxy: true,
+          proxyOrigin: 'http://goods-dev.shop277.miyoo.localhost:48123',
+        },
+      ],
+    },
+    view: {
+      scenes: [
+        { id: 'b-frame-ref', title: '异常引用', source: { kind: 'url', service: 'miyoo-frames', path: '/' } },
+      ],
+    },
+  };
+  const mixedCaps = discoverRunnerCapabilities({ data: mixedData, isPublicReview: false });
+  assert.deepEqual(mixedCaps.webEntries.map(e => e.serviceId), ['goods-dev']);
+  assert.deepEqual(mixedCaps.miniappEntries, []);
+  assert.deepEqual(mixedCaps.unboundServiceIds, []);
+  assert.equal(mixedCaps.serviceMap.has('miyoo-frames'), false);
+  assert.equal(mixedCaps.serviceMap.has('internal-assets'), false);
+  const initState = resolveInitialRunnerState({ capabilities: mixedCaps, isPublicReview: false });
+  assert.equal(initState.mode, 'h5');
+  assert.equal(initState.entryId, 'svc:goods-dev');
+});
+

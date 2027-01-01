@@ -4,16 +4,16 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { createOrcaHostAdapter, readAllDeliveryReceipts } from '../src/host-wakeup.mjs';
-import { CANVAS_HOSTNAME } from '../src/control.mjs';
-import { projectIdFor } from '../src/project-location.mjs';
+import { createOrcaHostAdapter, readAllDeliveryReceipts } from '../src/domains/agents-host/host-wakeup.mjs';
+import { CANVAS_HOSTNAME } from '../src/domains/kernel/control.mjs';
+import { projectIdFor } from '../src/domains/kernel/project-location.mjs';
 import { start } from '../src/server.mjs';
 import {
   agentAckChanges,
   agentGetChanges,
   agentReportChanges,
   notifyChanges,
-} from '../src/changes.mjs';
+} from '../src/domains/changes/changes.mjs';
 import { httpJson, setupIsolatedProject, trackApp } from './helpers/changes-harness.mjs';
 
 test('[持久化] H2 真实 Orca JSON 包装格式检测、未确认批 supersede（带 If-Match 与确认）及防重复重放', async t => {
@@ -487,7 +487,7 @@ test('[持久化] M2/M3/M4/M5 与 Low-1/Low-3：禁用 body.now 与远端环境�
 
   const explicitDel = await httpJson(app.origin + '/' + app.slug, '/api/annotations', {
     method: 'PATCH',
-    headers: { 'If-Match': `"${canvasForAnn.json.etags.annotations}"` },
+    headers: { 'X-Miyoo-Control-Token': app.controlToken, 'If-Match': `"${canvasForAnn.json.etags.annotations}"` },
     body: { op: 'delete', id: 'c-todelete' },
   });
   assert.equal(explicitDel.status, 200);

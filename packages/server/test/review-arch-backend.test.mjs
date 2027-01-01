@@ -5,8 +5,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { read, SCHEMA_VERSION, validateDocument } from '@miyoo/schema';
-import { getGroupSessionId, readAgentSessions, upsertAgentSession } from '../src/agent-sessions.mjs';
-import { createAskUserHub } from '../src/ask-user.mjs';
+import { getGroupSessionId, readAgentSessions, upsertAgentSession } from '../src/domains/agents-host/agent-sessions.mjs';
+import { createAskUserHub } from '../src/domains/collab/ask-user.mjs';
 import { installReplayWriteGuard, scheduleAsyncCropCapture } from '../src/bridge/anchor-replay.js';
 import {
   agentAckChanges,
@@ -15,9 +15,9 @@ import {
   mutateChangeSheetDrafts,
   notifyChanges,
   resumePendingDirectWaits,
-} from '../src/changes.mjs';
-import { createOrcaDirectManager } from '../src/orca-direct.mjs';
-import { projectIdFor } from '../src/project-location.mjs';
+} from '../src/domains/changes/changes.mjs';
+import { createOrcaDirectManager } from '../src/domains/agents-host/orca-direct.mjs';
+import { projectIdFor } from '../src/domains/kernel/project-location.mjs';
 import { start } from '../src/server.mjs';
 import {
   computeMessageCursor,
@@ -27,7 +27,7 @@ import {
   silentResumeOrcaSession,
   sliceIncrementalMessages,
   THREADS_INDEX_FILENAME,
-} from '../src/thread-store.mjs';
+} from '../src/domains/storage/thread-store.mjs';
 
 async function setupWorkspace(t) {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'miyoo-229-')));
@@ -368,7 +368,7 @@ test('[安全] #229 P0-3 & P2-1：ask-user 透传 itemId/sceneId、SSE 建连无
 
   const regRes = await fetch(`${app.origin}/${app.slug}/api/agents`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'X-Miyoo-Control-Token': app.controlToken },
     body: JSON.stringify({ agentId: 'agent-auth-test', name: '鉴权测试助手' }),
   });
   assert.equal(regRes.status, 200);

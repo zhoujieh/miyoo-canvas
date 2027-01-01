@@ -6,17 +6,17 @@ import { Readable } from 'node:stream';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { read, SCHEMA_VERSION, validateDocument } from '@miyoo/schema';
-import { getGroupSessionId, readAgentSessions, upsertAgentSession } from '../src/agent-sessions.mjs';
-import { createAskUserHub } from '../src/ask-user.mjs';
+import { getGroupSessionId, readAgentSessions, upsertAgentSession } from '../src/domains/agents-host/agent-sessions.mjs';
+import { createAskUserHub } from '../src/domains/collab/ask-user.mjs';
 import { installReplayWriteGuard } from '../src/bridge/anchor-replay.js';
-import { mutateChangeSheetDrafts, notifyChanges } from '../src/changes.mjs';
-import { editDocument } from '../src/edits.mjs';
-import { createOrcaDirectManager } from '../src/orca-direct.mjs';
-import { projectIdFor } from '../src/project-location.mjs';
-import { sanitizePublicEditResponseBody } from '../src/public-review-guard.mjs';
-import { createReviewMedia } from '../src/review-media.mjs';
-import { saveThreadTurn } from '../src/thread-store.mjs';
-import { handleV14ProjectRoute } from '../src/v14-routes.mjs';
+import { mutateChangeSheetDrafts, notifyChanges } from '../src/domains/changes/changes.mjs';
+import { editDocument } from '../src/domains/changes/edits.mjs';
+import { createOrcaDirectManager } from '../src/domains/agents-host/orca-direct.mjs';
+import { projectIdFor } from '../src/domains/kernel/project-location.mjs';
+import { sanitizePublicEditResponseBody } from '../src/domains/security-public/public-review-guard.mjs';
+import { createReviewMedia } from '../src/domains/storage/review-media.mjs';
+import { saveThreadTurn } from '../src/domains/storage/thread-store.mjs';
+import { handleV14ProjectRoute } from '../src/domains/kernel/v14-routes.mjs';
 
 const bridgeSource = await readFile(new URL('../dist/bridge.js', import.meta.url), 'utf8');
 
@@ -699,7 +699,7 @@ test('[业务] P1-5②：嵌套 iframe 执行 RESTORE_ANCHOR_V2 使用 14000ms �
 });
 
 test('[业务] P1-3② & P1-4②：upsertStyle 持久化 ElementAnchorV2 + point 且 attachAnchorCrop 写回 cropRef', async () => {
-  const { applyPromptDraftOperation, extractStyleAnchorFields } = await import('../src/changes-prompt.mjs');
+  const { applyPromptDraftOperation, extractStyleAnchorFields } = await import('../src/domains/changes/changes-prompt.mjs');
   const styleFields = extractStyleAnchorFields({
     anchor: {
       version: 2,

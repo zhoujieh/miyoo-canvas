@@ -15,7 +15,7 @@ import {
   parseVoiceSummarizeResponse,
   resolveServerVoiceConfig,
   validateAndPinVoiceEndpoint,
-} from '../src/voice-summarize.mjs';
+} from '../src/domains/voice/voice-summarize.mjs';
 
 const FIXTURE_CANVAS_DIR = new URL('./fixtures/schema-v0/canvas/', import.meta.url);
 
@@ -46,12 +46,12 @@ function buildMinimalWav() {
 }
 
 async function fetchPageToken(projectBase) {
-  const res = await fetch(`${projectBase}/`);
-  assert.equal(res.status, 200);
-  const html = await res.text();
-  const match = /<meta\s+name="miyoo-page-token"\s+content="([a-f0-9]{64})"/i.exec(html);
-  assert.ok(match, 'HTML 应下发 miyoo-page-token');
-  return match[1];
+  const url = new URL(`${projectBase}/`);
+  const { status, html } = await new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port: Number(url.port), path: url.pathname, method: 'GET', agent: false, headers: { Host: url.host, Connection: 'close', 'Sec-Fetch-Dest': 'document', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Site': 'same-origin' } }, res => { const chunks = []; res.on('data', c => chunks.push(c)); res.on('end', () => resolve({ status: res.statusCode, html: Buffer.concat(chunks).toString('utf8') })); });
+    req.on('error', reject); req.end();
+  });
+  assert.equal(status, 200); const match = /<meta\s+name="miyoo-page-token"\s+content="([a-f0-9]{64})"/i.exec(html); assert.ok(match, 'HTML 应下发 miyoo-page-token'); return match[1];
 }
 
 async function setupLocalServer(t, voiceSummarizerOptions = {}) {
@@ -332,22 +332,22 @@ test('[鉴权] voice-summarize：全局并发信号量（maxConcurrent=1, maxQue
 
   const p1 = post();
   await waitForEnterCount(1);
+  // p1 占满运行位后并发发 p2/p3：先入队者等待，后到者立即命中并发上限 429
   const p2 = post();
-  // p2 正在排队，发 p3 应立即命中并发上限 429（最多重试数次等 p2 入队）
-  let r3;
-  for (let i = 0; i < 10; i += 1) {
-    r3 = await post();
-    if (r3.status === 429) break;
-  }
-  assert.equal(r3.status, 429);
-
+  const p3 = post();
+  const firstDone = await Promise.race([
+    p2.then(res => ({ key: 'p2', res })),
+    p3.then(res => ({ key: 'p3', res })),
+  ]);
+  assert.equal(firstDone.res.status, 429);
+  const queued = firstDone.key === 'p2' ? p3 : p2;
   waiters.shift()();
   const r1 = await p1;
   assert.equal(r1.status, 200);
   await waitForEnterCount(2);
   waiters.shift()();
-  const r2 = await p2;
-  assert.equal(r2.status, 200);
+  const rQueued = await queued;
+  assert.equal(rQueued.status, 200);
 });
 
 test('[鉴权] voice-summarize：公网评审模式禁用个人 API 配置并强制单 IP 6 次/分限流 → 403 与 429', async t => {

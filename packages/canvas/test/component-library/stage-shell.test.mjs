@@ -16,21 +16,29 @@ const STAGE_COMPONENT = {
   whenNotToUse: ['纯跳转'],
 };
 
-test('appendStageThemeParam: 保留既有 query 与 hash 并安全覆写 theme', () => {
+test('appendStageThemeParam: 保留既有 query 与 hash 并安全覆写 theme 与 tone', () => {
   assert.equal(
     appendStageThemeParam('https://demo.example.com/stage?c=button&theme=light#top', 'dark'),
     'https://demo.example.com/stage?c=button&theme=dark#top',
   );
   assert.equal(
-    appendStageThemeParam('https://demo.example.com/stage?c=toast', 'light'),
-    'https://demo.example.com/stage?c=toast&theme=light',
+    appendStageThemeParam('https://demo.example.com/stage?c=toast', 'light', 'warm'),
+    'https://demo.example.com/stage?c=toast&theme=light&tone=warm',
   );
-  assert.equal(appendStageThemeParam('not-a-valid-url', 'dark'), 'not-a-valid-url');
-  assert.equal(appendStageThemeParam('javascript:alert(1)', 'dark'), 'javascript:alert(1)');
-  assert.equal(appendStageThemeParam('https://demo.example.com/stage', 'sepia'), 'https://demo.example.com/stage');
+  assert.equal(
+    appendStageThemeParam('https://demo.example.com/stage?c=toast', null, 'sage'),
+    'https://demo.example.com/stage?c=toast&tone=sage',
+  );
+  assert.equal(
+    appendStageThemeParam('https://demo.example.com/stage?c=toast', 'dark', 'invalid-tone'),
+    'https://demo.example.com/stage?c=toast&theme=dark',
+  );
+  assert.equal(appendStageThemeParam('not-a-valid-url', 'dark', 'cool'), 'not-a-valid-url');
+  assert.equal(appendStageThemeParam('javascript:alert(1)', 'dark', 'cool'), 'javascript:alert(1)');
+  assert.equal(appendStageThemeParam('https://demo.example.com/stage', 'sepia', 'unknown'), 'https://demo.example.com/stage');
 });
 
-test('ComponentDemoFrame: 支持真实 375px 移动端居中画框与 theme 透传', async () => {
+test('ComponentDemoFrame: 支持真实 375px 移动端居中画框与 theme + tone 透传', async () => {
   const { ComponentDemoFrame } = await loadBundledModule('src/component-library/component-demo-frame.jsx', {
     shimReactDom: true,
     jsx: 'automatic',
@@ -43,11 +51,12 @@ test('ComponentDemoFrame: 支持真实 375px 移动端居中画框与 theme 透�
     fullHeight: true,
     viewportMode: 'mobile',
     stageTheme: 'dark',
+    stageTone: 'warm',
   }));
   assert.match(mobileThemedHtml, /comp-lib-iframe-stage/);
   assert.match(mobileThemedHtml, /comp-lib-iframe-wrap--mobile/);
   assert.match(mobileThemedHtml, /data-viewport="mobile"/);
-  assert.match(mobileThemedHtml, /src="https:\/\/demo\.example\.com\/stage\?c=button&amp;theme=dark#demo"/);
+  assert.match(mobileThemedHtml, /src="https:\/\/demo\.example\.com\/stage\?c=button&amp;theme=dark&amp;tone=warm#demo"/);
 });
 
 test('ComponentLibraryDetail: 极简顶栏收归更多菜单、正反例按需渲染与无多余套壳', async () => {

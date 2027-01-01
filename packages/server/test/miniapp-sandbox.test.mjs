@@ -7,7 +7,7 @@ import {
   buildMiniAppCapsuleMeta,
   buildMiniAppSandboxEnv,
   buildMiniAppUnitConfig,
-} from '../src/miniapp-sandbox.mjs';
+} from '../src/domains/surfaces/miniapp-sandbox.mjs';
 
 test('[沙箱] miniapp-sandbox：默认 750rpx 双向换算与容器环境变量生成', () => {
   const board = {

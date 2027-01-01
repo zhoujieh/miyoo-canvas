@@ -219,7 +219,7 @@ async function cleanupOrphanedSnapshots({ projectRoot, canvasFile, boardId: targ
  * @param {{ projectRoot: string, boardId: string, deviceId?: string, route?: string, bundleId?: string, appId?: string, scheme?: string, launchArgs?: any, uiTree?: any, contentHash?: boolean }} params */
 async function captureNativeSurfaceByMode(mode, { projectRoot, boardId: targetBoardId, deviceId, route, bundleId, appId, scheme, launchArgs, uiTree, contentHash = true }) {
   if (mode === 'ios-simulator') {
-    return /** @type {any} */ (captureIosSimulatorSurface)({
+    return captureIosSimulatorSurface({
       projectDir: projectRoot,
       boardId: targetBoardId,
       deviceId,
@@ -232,7 +232,7 @@ async function captureNativeSurfaceByMode(mode, { projectRoot, boardId: targetBo
     });
   }
   if (mode === 'android-adb') {
-    return /** @type {any} */ (captureAndroidAdbSurface)({
+    return captureAndroidAdbSurface({
       projectDir: projectRoot,
       boardId: targetBoardId,
       deviceId,
@@ -245,7 +245,7 @@ async function captureNativeSurfaceByMode(mode, { projectRoot, boardId: targetBo
     });
   }
   if (mode === 'harmony-hdc') {
-    return /** @type {any} */ (captureHarmonyHdcSurface)({
+    return captureHarmonyHdcSurface({
       projectDir: projectRoot,
       boardId: targetBoardId,
       deviceId,
@@ -442,7 +442,7 @@ export async function handleSurfaceCaptureTool(toolName, args, ctx) {
       args.autoStartRuntime === true
       || (args.autoStartRuntime !== false && (Boolean(ctx.miniappRuntime) || isMiniappRuntimeInstalled({ miyooHomeDir: ctx.miyooHomeDir })))
     );
-    captured = await /** @type {any} */ (prepareMiniappSurface)({
+    captured = await prepareMiniappSurface({
       projectDir: file.projectRoot,
       codeRoot: effectiveCodeRoot,
       miniappDir: args.miniappDir,

@@ -2,8 +2,8 @@
 import { watch } from 'node:fs';
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { AGENT_SESSIONS_FILENAME } from '../../agent-sessions.mjs';
-import { mocksDirFor } from '../../mock-engine.mjs';
+import { AGENT_SESSIONS_FILENAME } from '../agents-host/agent-sessions.mjs';
+import { mocksDirFor } from '../surfaces/mock-engine.mjs';
 import { normalizeStateDocKey } from './state-delta-ring.mjs';
 
 export const DEFAULT_WATCH_DEBOUNCE_MS = 25;
@@ -29,6 +29,8 @@ export function mapWatchedFilenameToDocs({ watchKey, filename, trackedWritable, 
         return ['mocks'];
       }
       if (base === 'changes.json') return isPublicReview ? [] : ['changes'];
+      if (base === 'requirement-board.json') return ['requirementBoard'];
+      if (base === 'metrics-snapshots.json') return ['metricsSnapshots'];
       if (base.endsWith('.json')) {
         const stem = base.slice(0, -5);
         if (trackedWritable.includes(stem)) return [stem];

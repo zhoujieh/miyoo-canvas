@@ -1,15 +1,15 @@
 // @ts-check
-import { assertValidPublicSessionSecret, loadCloudConfig } from '../../cloud-config.mjs';
-import { createPublicAdminHandler } from '../../public-admin.mjs';
-import { createFlatBoardRouteIndex, parsePublicPort, resolveServerNetworkConfig } from '../../public-host.mjs';
-import { redactHeadersAndSecrets } from '../../public-proxy-policy.mjs';
-import { createPublicWsRegistry } from '../../public-ws-upgrade.mjs';
-import { createRateLimiter } from '../../rate-limit.mjs';
+import { assertValidPublicSessionSecret, loadCloudConfig } from './cloud-config.mjs';
+import { createPublicAdminHandler } from './public-admin.mjs';
+import { createFlatBoardRouteIndex, parsePublicPort, resolveServerNetworkConfig } from './public-host.mjs';
+import { redactHeadersAndSecrets } from './public-proxy-policy.mjs';
+import { createPublicWsRegistry } from './public-ws-upgrade.mjs';
+import { createRateLimiter } from './rate-limit.mjs';
 import {
   enforceZeroTrustRoute,
   redactOutboundPayload,
   TRUST_DOMAINS,
-} from '../../security-gateway.mjs';
+} from './security-gateway.mjs';
 import { defineDomain } from '../service-container.mjs';
 
 export const securityPublicDomain = defineDomain({

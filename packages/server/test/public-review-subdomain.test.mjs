@@ -12,8 +12,8 @@ import {
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { start } from '../src/server.mjs';
-import { proxyRuntime, rewriteSetCookie } from '../src/proxy.mjs';
-import { parsePublicPort, resolveServerNetworkConfig } from '../src/public-host.mjs';
+import { proxyRuntime, rewriteSetCookie } from '../src/domains/proxy-snapshot/proxy.mjs';
+import { parsePublicPort, resolveServerNetworkConfig } from '../src/domains/security-public/public-host.mjs';
 
 function rawHttpRequest(port, { method = 'GET', path: reqPath = '/', headers = {}, body = null } = {}) {
   return new Promise((resolve, reject) => {

@@ -76,10 +76,53 @@ export function renderGuide(text, tools) {
   return text;
 }
 
+const BANNED_INTRUSION_PATTERNS = [
+  { re: /微调业务(?:项目|代码|文件)/, label: '允许微调业务项目/代码/文件' },
+  { re: /微调工程/, label: '允许微调工程配置' },
+  { re: /(?:严禁|绝不)静默(?:修改|改动)(?:我的)?业务/, label: '仅禁“静默”修改业务代码（暗示询问后可为画布改业务代码）' },
+  { re: /开发态前端弹窗走轻量\s*URL\s*Query\s*直达/, label: '无前置条件诱导新增 URL Query 弹窗后门' },
+];
+
+export function verifyZeroBusinessIntrusionContract() {
+  const targets = [
+    ['packages/mcp/guide.md', new URL('../packages/mcp/guide.md', import.meta.url)],
+    ['packages/mcp/src/tool-registry.mjs', new URL('../packages/mcp/src/tool-registry.mjs', import.meta.url)],
+    ['packages/mcp/src/init-project.mjs', new URL('../packages/mcp/src/init-project.mjs', import.meta.url)],
+    ['packages/plugin/panels/panel-render.mjs', new URL('../packages/plugin/panels/panel-render.mjs', import.meta.url)],
+    ['packages/server/src/domains/surfaces/surface-doctor.mjs', new URL('../packages/server/src/domains/surfaces/surface-doctor.mjs', import.meta.url)],
+    ['packages/server/src/domains/surfaces/surface-doctor-plans.mjs', new URL('../packages/server/src/domains/surfaces/surface-doctor-plans.mjs', import.meta.url)],
+    ['packages/server/src/domains/surfaces/surface-capture.mjs', new URL('../packages/server/src/domains/surfaces/surface-capture.mjs', import.meta.url)],
+  ];
+  const contents = new Map();
+  for (const [rel, url] of targets) {
+    const src = readFileSync(url, 'utf8');
+    contents.set(rel, src);
+    for (const { re, label } of BANNED_INTRUSION_PATTERNS) {
+      if (re.test(src)) {
+        throw new Error(`[zero-business-intrusion] ${rel} 检测到业务改码豁免口子（${label}），画布展示与采集必须 100% 严禁改动业务代码`);
+      }
+    }
+  }
+  if (!/严禁为画布展示修改真实业务代码/.test(contents.get('packages/mcp/guide.md'))) {
+    throw new Error('[zero-business-intrusion] packages/mcp/guide.md 缺少置顶「严禁为画布展示修改真实业务代码」铁律');
+  }
+  if (!/严禁为画布展示修改业务代码/.test(contents.get('packages/mcp/src/tool-registry.mjs'))) {
+    throw new Error('[zero-business-intrusion] packages/mcp/src/tool-registry.mjs SERVER_INSTRUCTIONS 缺少「严禁为画布展示修改业务代码」铁律');
+  }
+  const panelSrc = contents.get('packages/plugin/panels/panel-render.mjs');
+  if (!/CONNECT_AI_PROMPT[\s\S]*?严禁为画布展示修改任何业务代码/.test(panelSrc) || !/PREPARE_SURFACES_PROMPT[\s\S]*?严禁为画布展示或运行模拟器修改我的任何业务代码/.test(panelSrc)) {
+    throw new Error('[zero-business-intrusion] packages/plugin/panels/panel-render.mjs 协作提示词缺少严禁修改业务代码护栏');
+  }
+  if (!/neverModifyBusinessCodeForCanvas:\s*true/.test(contents.get('packages/server/src/domains/surfaces/surface-doctor-plans.mjs'))) {
+    throw new Error('[zero-business-intrusion] surface-doctor-plans.mjs RED_LINE_POLICY 缺少 neverModifyBusinessCodeForCanvas: true');
+  }
+}
+
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const { tools } = readContract(new URL('../packages/mcp/src/server.mjs', import.meta.url));
   const text = readFileSync(guide, 'utf8');
   const generated = renderGuide(text, tools);
   if (process.argv.includes('--write')) writeFileSync(guide, generated);
   else if (generated !== text) throw new Error('说明书与工具定义不一致，请运行 npm run generate:guide 后重新构建');
+  verifyZeroBusinessIntrusionContract();
 }

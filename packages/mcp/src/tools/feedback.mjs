@@ -53,7 +53,7 @@ async function collectSanitizedDiagnostics({ project, origin, profile, miyooHome
   let localProfile = null;
   if (project) {
     try {
-      const location = await /** @type {any} */ (resolveProjectLocation)(project);
+      const location = await resolveProjectLocation(project);
       projectReal = location.root;
       projectId = projectIdFor(projectReal);
       const profileDir = resolveEffectiveProfileDir(/** @type {string} */ (projectReal), profile, miyooHomeDir);

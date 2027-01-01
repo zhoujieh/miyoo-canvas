@@ -5,7 +5,9 @@ export {
 } from './canvas-context-ops.mjs';
 export {
   applyCascadeRemoveToDraft,
+  applyRemoveElementToDraft,
   applyUpsertBoardToDraft,
+  applyUpsertElementToDraft,
   applyUpsertLinkToDraft,
   collectBoardDiagnosticWarnings,
   computePinnedUnplacedNodes,

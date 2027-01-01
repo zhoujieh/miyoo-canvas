@@ -180,11 +180,19 @@ test('场景导航模型移除全部场景与硬编码三分类，纯画布 Sect
   assert.equal(sceneNavHtml.includes('全部场景'), false, '左侧场景菜单必须彻底移除全部场景入口（#160 返修）');
   assert.equal(sceneNavHtml.includes('scene-nav-overview-item'), false);
 
-  const groupPropsHtml = renderToStaticMarkup(React.createElement(GroupProperties, {
-    id: 'g1',
-    data: { canvas: { groups: [{ id: 'g1', title: '分组', kind: 'flow' }] } },
-    history: { pending: false, updateGroup: async () => ({ ok: true }) },
-  }));
+  const savedCss = globalThis.CSS;
+  globalThis.CSS = { supports: () => true };
+  let groupPropsHtml = '';
+  try {
+    groupPropsHtml = renderToStaticMarkup(React.createElement(GroupProperties, {
+      id: 'g1',
+      data: { canvas: { groups: [{ id: 'g1', title: '分组', kind: 'flow' }] } },
+      history: { pending: false, updateGroup: async () => ({ ok: true }) },
+    }));
+  } finally {
+    if (savedCss === undefined) delete globalThis.CSS;
+    else globalThis.CSS = savedCss;
+  }
   assert.equal(groupPropsHtml.includes('交互状态展示'), false, 'Section 属性面板必须移除 kind 类型下拉框');
   assert.equal(groupPropsHtml.includes('kindOptions'), false);
 });
@@ -384,7 +392,8 @@ test('毛玻璃首帧直出与全局 .ui-glass 复用、右侧工具栏 hover �
   assert.equal(distCssDeclarations('.agent-picker-footer').get('background'), 'transparent');
 
   // 3) 右侧工具栏 hover 柔光玻璃：blur(32px) 且去除噪点折射滤镜
-  assert.match(distCss, /--liquid-glass-filter:\s*blur\(32px\)\s+saturate\(1\.75\)/);
+  assert.match(distCss, /--surface-liquid-glass-filter:\s*blur\(32px\)\s+saturate\(1\.75\)/);
+  assert.match(distCss, /--liquid-glass-filter:\s*var\(--surface-liquid-glass-filter\)/);
   assert.doesNotMatch(distCss, /url\(#miyoo-liquid-glass\)/);
   assert.equal(distCssDeclarations('.workspace .canvas-controls .ui-tool-capsule:hover').get('backdrop-filter'), 'var(--liquid-glass-filter)');
 

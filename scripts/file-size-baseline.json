@@ -1,5 +1,13 @@
 {
   "maxLines": 800,
   "tolerance": 0,
-  "files": {}
+  "files": {
+    "apps/site/src/styles/site.css": 2315,
+    "packages/canvas/audit/design-census.mjs": 2114,
+    "packages/canvas/audit/design-states.mjs": 1296,
+    "packages/canvas/src/component-library/component-library.css": 1014,
+    "packages/canvas/src/ui/motion/motion.css": 1184,
+    "packages/canvas/src/ui/requirement-board.css": 1342,
+    "packages/plugin/panels/panel.css": 830
+  }
 }

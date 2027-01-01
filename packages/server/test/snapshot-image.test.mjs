@@ -5,7 +5,7 @@ import { connect as netConnect, Socket } from 'node:net';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
 import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib';
-import { proxyRuntime } from '../src/proxy.mjs';
+import { proxyRuntime } from '../src/domains/proxy-snapshot/proxy.mjs';
 import {
   createPageTokenStore,
   createSnapshotImageProxy,
@@ -13,7 +13,7 @@ import {
   matchesImageSignature,
   parseExternalImageUrl,
   shouldIssuePageToken,
-} from '../src/snapshot-image.mjs';
+} from '../src/domains/proxy-snapshot/snapshot-image.mjs';
 
 const host = 'miyoo.localhost:47631';
 const origin = 'http://' + host;
@@ -287,8 +287,9 @@ test('[代理] createPageTokenStore 采用 LRU 保活活跃令牌，shouldIssueP
   assert.equal(store.verify(t2), false);
   assert.equal(store.verify(t3), true);
 
-  assert.equal(shouldIssuePageToken({ method: 'GET', headers: {} }), true);
-  assert.equal(shouldIssuePageToken({ method: 'GET', headers: { 'sec-fetch-mode': 'cors' } }), true);
+  assert.equal(shouldIssuePageToken({ method: 'GET', headers: {} }), false);
+  assert.equal(shouldIssuePageToken({ method: 'GET', headers: { 'sec-fetch-mode': 'cors' } }), false);
+  assert.equal(shouldIssuePageToken({ method: 'GET', headers: {} }, { isPublicReview: true }), true);
   assert.equal(shouldIssuePageToken({ method: 'GET', headers: { 'sec-fetch-site': 'same-origin', 'sec-fetch-mode': 'cors' } }), false);
   assert.equal(shouldIssuePageToken({ method: 'GET', headers: { 'sec-fetch-site': 'same-origin', 'sec-fetch-dest': 'document', 'sec-fetch-mode': 'navigate' } }), true);
   assert.equal(shouldIssuePageToken({ method: 'GET', headers: { 'sec-fetch-site': 'cross-site', 'sec-fetch-dest': 'document', 'sec-fetch-mode': 'navigate', 'sec-fetch-user': '?1' } }), true);
@@ -297,7 +298,7 @@ test('[代理] createPageTokenStore 采用 LRU 保活活跃令牌，shouldIssueP
   assert.equal(shouldIssuePageToken({ method: 'GET', headers: { 'sec-fetch-site': 'same-origin', 'sec-fetch-dest': 'empty' } }), false);
   assert.equal(shouldIssuePageToken({ method: 'POST', headers: {} }), false);
 
-  // 显式携带 X-Miyoo-Token-Refresh: 1 的同源续签请求放行，跨站/错 Referer/子资源继续拦截
+  // 显式携带 X-Miyoo-Token-Refresh: 1 的同源续签请求放行，跨站/错 Referer/子资源/无 Sec-Fetch-Site 的裸请求拦截
   assert.equal(shouldIssuePageToken({
     method: 'GET',
     headers: {
@@ -325,7 +326,7 @@ test('[代理] createPageTokenStore 采用 LRU 保活活跃令牌，shouldIssueP
       'sec-fetch-dest': 'empty',
       'sec-fetch-mode': 'cors',
     },
-  }), true);
+  }), false);
   assert.equal(shouldIssuePageToken({
     method: 'GET',
     headers: {

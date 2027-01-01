@@ -10,20 +10,22 @@ import {
   getLedgerDeliveryReceipt,
   getLedgerThreadTurn,
   getOpLogSince,
+  getPersistedStateRev,
   listLedgerDeliveryReceipts,
   listLedgerThreadTurns,
   listOpLog,
   markOpLogUndone,
   openLedger,
+  persistStateRev,
   upsertLedgerDeliveryReceipt,
   upsertLedgerThreadTurn,
-} from '../src/sqlite-ledger.mjs';
+} from '../src/domains/storage/sqlite-ledger.mjs';
 import {
   compactOldTurns,
   listThreadTurns,
   readThreadTurn,
   saveThreadTurn,
-} from '../src/thread-store.mjs';
+} from '../src/domains/storage/thread-store.mjs';
 
 async function setupDirs(t, prefix = 'miyoo-sqlite-') {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), prefix)));
@@ -274,4 +276,30 @@ test('[隔离] sqlite-ledger：无 profileDir 且缓存未命中时 openLedger(c
   assert.equal(cached?.mode, 'memory');
   const hit = getLedgerThreadTurn({ projectDir: coldProjectDir, profileDir: null, turnId: 'turn_mem_hit' });
   assert.equal(hit?.replyExcerpt, '内存缓存命中');
+});
+
+test('[持久化] sqlite-ledger：state_rev 持久化到 ledger_meta 且关闭重开后严格单调不回退', async t => {
+  const { projectDir, profileDir } = await setupDirs(t, 'miyoo-sqlite-staterev-');
+  assert.equal(getPersistedStateRev({ projectDir, profileDir }), 0);
+
+  assert.equal(persistStateRev({ projectDir, profileDir, rev: 12 }), 12);
+  assert.equal(persistStateRev({ projectDir, profileDir, rev: 5 }), 12);
+
+  closeLedger({ projectDir, profileDir });
+  assert.equal(getPersistedStateRev({ projectDir, profileDir }), 12);
+
+  const op = appendOpLog({
+    projectDir,
+    profileDir,
+    actorKind: 'agent',
+    actorId: 'a1',
+    rev: 3,
+    doc: 'canvas',
+    opType: 'upsert_board',
+    command: { ok: true },
+  });
+  assert.equal(op.rev, 13);
+
+  closeLedger({ projectDir, profileDir });
+  assert.equal(getPersistedStateRev({ projectDir, profileDir }), 13);
 });

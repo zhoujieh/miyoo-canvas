@@ -26,6 +26,7 @@ export const CROSS_PACKAGE_SUBPATH_ALLOWLIST = Object.freeze({
     '@miyoo/server/changes',
     '@miyoo/server/component-library-store',
     '@miyoo/server/control',
+    '@miyoo/server/figma-import',
     '@miyoo/server/layout-guard',
     '@miyoo/server/loopback-http',
     '@miyoo/server/mock-engine',
@@ -39,13 +40,9 @@ export const CROSS_PACKAGE_SUBPATH_ALLOWLIST = Object.freeze({
   plugin: new Set([
     '@miyoo/schema/document-types',
     '@miyoo/schema/errors',
+    '@miyoo/schema/host',
     '@miyoo/schema/redaction',
     '@miyoo/schema/schema-types',
-    '@miyoo/server/control',
-    '@miyoo/server/project-location',
-    '@miyoo/server/runtime-utils',
-    '@miyoo/server/surface-doctor',
-    '@miyoo/server/version',
   ]),
 });
 

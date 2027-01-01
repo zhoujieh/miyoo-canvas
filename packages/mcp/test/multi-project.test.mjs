@@ -18,15 +18,15 @@ import {
   recordRecentProject,
   samePath,
   stopRunningServer,
-} from '../../server/src/control.mjs';
+} from '../../server/src/domains/kernel/control.mjs';
 import {
   lockFilePath,
   profileDirFor,
   projectIdFor,
   recentProjectsFilePath,
   truncateSlug,
-} from '../../server/src/project-location.mjs';
-import { RUNTIME_VERSION } from '../../server/src/version.mjs';
+} from '../../server/src/domains/kernel/project-location.mjs';
+import { RUNTIME_VERSION } from '../../server/src/domains/kernel/version.mjs';
 import { start } from '../../server/src/server.mjs';
 import { initProject } from '../src/init-project.mjs';
 import { createCanvasTools } from '../src/server.mjs';
@@ -139,7 +139,7 @@ test('[持久化] Issue #43 遗留 a/c：多进程并发写登记表不丢更新
   );
 
   // 并发 6 个独立 Node 子进程同时写同一个 recent-projects.json。
-  const controlUrl = new URL('../../server/src/control.mjs', import.meta.url).href;
+  const controlUrl = new URL('../../server/src/domains/kernel/control.mjs', import.meta.url).href;
   const children = dirs.map(dir => spawn(process.execPath, [
     '--input-type=module',
     '-e',
@@ -274,9 +274,8 @@ test('[隔离] Issue #43 多项目同开与隔离：列表页、双项目互不�
   assert.equal(prevResA.previews.length, 1);
   assert.equal(prevResB.previews.length, 0);
 
-  const htmlA = await (await fetch(`${origin}/alpha-shop/`)).text();
-  const tokenA = /<meta\s+name="miyoo-page-token"\s+content="([a-f0-9]{64})">/i.exec(htmlA)?.[1];
-  assert.ok(tokenA);
+  const { fetchPageToken } = await import('../../server/test/helpers/fetch-page-token.mjs');
+  const tokenA = await fetchPageToken(origin, 'alpha-shop');
   const crossWrite = await fetch(`${origin}/beta-admin/api/changes/notify`, {
     method: 'POST',
     headers: { Origin: origin, 'Content-Type': 'application/json', 'X-Miyoo-Page-Token': tokenA },
@@ -287,9 +286,7 @@ test('[隔离] Issue #43 多项目同开与隔离：列表页、双项目互不�
   assert.equal(crossBody.code, 'PAGE_TOKEN_INVALID');
 
   // 同项目令牌 B->B 对照：可以通过令牌校验进入业务校验（非 403 PAGE_TOKEN_INVALID）。
-  const htmlB = await (await fetch(`${origin}/beta-admin/`)).text();
-  const tokenB = /<meta\s+name="miyoo-page-token"\s+content="([a-f0-9]{64})">/i.exec(htmlB)?.[1];
-  assert.ok(tokenB);
+  const tokenB = await fetchPageToken(origin, 'beta-admin');
   const sameWrite = await fetch(`${origin}/beta-admin/api/changes/notify`, {
     method: 'POST',
     headers: { Origin: origin, 'Content-Type': 'application/json', 'X-Miyoo-Page-Token': tokenB },
@@ -331,7 +328,7 @@ test('[隔离] Issue #43 多项目同开与隔离：列表页、双项目互不�
 test('[持久化] B1: 登记表在无锁与陈旧死锁下，16 进程并发 8 轮写入零丢失', { timeout: 60000 }, async t => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-stale-lock-race-'));
   t.after(() => rm(tmp, { recursive: true, force: true }));
-  const controlUrl = new URL('../../server/src/control.mjs', import.meta.url).href;
+  const controlUrl = new URL('../../server/src/domains/kernel/control.mjs', import.meta.url).href;
 
   for (let round = 0; round < 8; round++) {
     const miyooHome = path.join(tmp, `home-${round}`);

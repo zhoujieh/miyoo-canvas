@@ -9,19 +9,19 @@ import {
   clearLocalSttCache,
   getServerVoiceRuntimeInfo,
   resolveServerSttConfig,
-} from '../src/voice-config.mjs';
+} from '../src/domains/voice/voice-config.mjs';
 import {
   buildMultipartFormData,
   buildWhisperTargetUrl,
   defaultExecFilePromise,
   transcribeViaHttpWhisper,
   transcribeViaLocalCli,
-} from '../src/voice-stt.mjs';
+} from '../src/domains/voice/voice-stt.mjs';
 import {
   defaultPinnedRequest,
   scrubVoiceText,
   validateAndPinVoiceEndpoint,
-} from '../src/voice-summarize.mjs';
+} from '../src/domains/voice/voice-summarize.mjs';
 
 const FIXTURE_CANVAS_DIR = new URL('./fixtures/schema-v0/canvas/', import.meta.url);
 
@@ -52,9 +52,20 @@ function buildMinimalWav() {
 }
 
 async function fetchPageToken(projectBase) {
-  const res = await fetch(`${projectBase}/`);
-  assert.equal(res.status, 200);
-  const html = await res.text();
+  const url = new URL(`${projectBase}/`);
+  const { status, html } = await new Promise((resolve, reject) => {
+    const req = http.request({
+      host: '127.0.0.1', port: Number(url.port), path: url.pathname, method: 'GET', agent: false,
+      headers: { Host: url.host, Connection: 'close', 'Sec-Fetch-Dest': 'document', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Site': 'same-origin' },
+    }, res => {
+      const chunks = [];
+      res.on('data', c => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, html: Buffer.concat(chunks).toString('utf8') }));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+  assert.equal(status, 200);
   const match = /<meta\s+name="miyoo-page-token"\s+content="([a-f0-9]{64})"/i.exec(html);
   assert.ok(match, 'HTML 应下发 miyoo-page-token');
   return match[1];

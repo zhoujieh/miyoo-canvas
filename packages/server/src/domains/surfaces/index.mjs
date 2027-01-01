@@ -1,9 +1,9 @@
 // @ts-check
-import { createMiniappRuntimeManager } from '../../miniapp-runtime.mjs';
-import { createMockHitTracker, createTrafficRecorder } from '../../mock-engine.mjs';
-import { createMockGateway } from '../../mock-gateway.mjs';
-import { createNativeLiveSessionManager } from '../../native-live-session.mjs';
-import { createNativeSurfaceRegistry } from '../../native-surfaces.mjs';
+import { createMiniappRuntimeManager } from './miniapp-runtime.mjs';
+import { createMockHitTracker, createTrafficRecorder } from './mock-engine.mjs';
+import { createMockGateway } from './mock-gateway.mjs';
+import { createNativeLiveSessionManager } from './native-live-session.mjs';
+import { createNativeSurfaceRegistry } from './native-surfaces.mjs';
 import { defineDomain } from '../service-container.mjs';
 import { createSimulatorStatusCache } from './surfaces-simulators-live.mjs';
 
@@ -11,7 +11,11 @@ export const surfacesDomain = defineDomain({
   id: 'surfaces',
   serverServices: {
     nativeLive: {
-      create: ctx => (ctx.network?.isPublicReview ? null : createNativeLiveSessionManager()),
+      create: ctx => (ctx.network?.isPublicReview
+        ? null
+        : createNativeLiveSessionManager({
+            subprocessSupervisor: ctx.container?.has?.('subprocessSupervisor') ? ctx.get('subprocessSupervisor') : null,
+          })),
       dispose: svc => {
         svc?.dispose?.();
       },
@@ -21,6 +25,7 @@ export const surfacesDomain = defineDomain({
         ? null
         : createMiniappRuntimeManager({
             miyooHomeDir: ctx.capturedMiyooHome,
+            subprocessSupervisor: ctx.container?.has?.('subprocessSupervisor') ? ctx.get('subprocessSupervisor') : null,
             ...ctx.options?.miniappRuntimeOptions,
           })),
       onProjectUnload: (svc, meta) => svc?.stopForProject?.(meta?.projectDir),

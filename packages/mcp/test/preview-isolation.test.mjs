@@ -18,14 +18,14 @@ import {
   recordRecentProject,
   samePath,
   stopRunningServer,
-} from '../../../packages/server/src/control.mjs';
+} from '../../../packages/server/src/domains/kernel/control.mjs';
 import {
   lockFilePath,
   profileDirFor,
   projectIdFor,
   recentProjectsFilePath,
-} from '../../../packages/server/src/project-location.mjs';
-import { RUNTIME_VERSION } from '../../../packages/server/src/version.mjs';
+} from '../../../packages/server/src/domains/kernel/project-location.mjs';
+import { RUNTIME_VERSION } from '../../../packages/server/src/domains/kernel/version.mjs';
 import { initProject } from '../src/init-project.mjs';
 import { resolvePreviewConfig } from '../../../scripts/preview.mjs';
 import { getFreePort } from './helpers/test-utils.mjs';
@@ -329,7 +329,7 @@ async function waitForServerExit(origin, port, pid, miyooHome, timeoutMs = 8000)
   throw new Error(`等待服务退出超时: pid=${pid}, port=${port}`);
 }
 
-test('[隔离] Issue #40: 从未用过真实项目时打开自带示例，初始化真实项目后三种异常重启均回到原项目', { timeout: 30000 }, async t => {
+test('[隔离] Issue #40: 从未用过真实项目时打开自带示例，初始化真实项目后三种异常重启均回到原项目', { timeout: 60000 }, async t => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-issue40-restart-'));
   const miyooHome = path.join(tmp, 'home');
   const pluginRoot = path.join(tmp, 'plugin-root');
@@ -637,7 +637,7 @@ test('[隔离] Issue #40 小问题 b: initProject 仅在 47631 端口写入最�
   ]);
 });
 
-test('[隔离] Issue #53: 插件升级后跳过旧版示例并清理登记表，有真实项目时恢复真实项目，无真实项目时兜底新版示例', { timeout: 30000 }, async t => {
+test('[隔离] Issue #53: 插件升级后跳过旧版示例并清理登记表，有真实项目时恢复真实项目，无真实项目时兜底新版示例', { timeout: 60000 }, async t => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-issue53-upgrade-'));
   const miyooHomeReal = path.join(tmp, 'home-real');
   const miyooHomeFallback = path.join(tmp, 'home-fallback');

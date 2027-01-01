@@ -1,5 +1,6 @@
 // @ts-check
 import React from 'react';
+import { FigmaTokenCard } from '../figma/figma-token-card';
 
 export const SETTINGS_CATEGORIES = Object.freeze([
   Object.freeze({ id: 'appearance', label: '外观与画布', icon: 'SlidersHorizontal' }),
@@ -63,6 +64,23 @@ export function buildToolbarAppearanceSections({
       ),
     },
   ];
+}
+
+/** @param {{ Glyph: import('react').ComponentType<any> }} opts */
+export function buildFigmaImportSection({ Glyph }) {
+  return {
+    id: 'figma-token',
+    categoryId: 'ai-voice',
+    groupId: 'design-import-figma',
+    groupLabel: '设计导入（Figma）',
+    label: '设计导入（Figma）',
+    icon: <Glyph name="FileCode2" size={14} />,
+    content: (
+      <div className="global-settings-block" data-testid="global-settings-figma-import">
+        <FigmaTokenCard embedded />
+      </div>
+    ),
+  };
 }
 
 export const defaultPreferencesSnapshot = Object.freeze({

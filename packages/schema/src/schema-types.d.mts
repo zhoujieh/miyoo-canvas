@@ -79,6 +79,17 @@ export type Source = {
 } | {
   kind: 'placeholder';
   reason?: string;
+} | {
+  kind: 'frame';
+  frameId: string;
+  path: string;
+  origin?: 'manual' | 'figma';
+  figma?: {
+    fileKey?: string;
+    nodeId?: string;
+    fileName?: string;
+    importedAt?: string;
+  };
 };
 
 export interface CanvasNativeApp {
@@ -429,6 +440,7 @@ export interface ProfileDocument {
 export interface CanvasDocument {
   schema: 'miyoo/0';
   $schema?: string;
+  projectUuid?: string;
   title?: string;
   iteration?: string;
   defaults?: Defaults;
@@ -456,6 +468,8 @@ export interface CanvasDocument {
     navIcon?: string;
     category?: string;
     radius?: number;
+    fill?: string;
+    stroke?: string;
     defaults?: Defaults;
     parent?: Id | null | '';
   }>;
@@ -590,6 +604,7 @@ export interface OverridesDocument {
 export interface ChangesDocument {
   schema: 'miyoo/0';
   $schema?: string;
+  projectUuid?: string;
   projectId: string;
   selectedItemId?: string | null;
   items?: Array<{

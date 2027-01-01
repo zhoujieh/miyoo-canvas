@@ -6,8 +6,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
 import { start as startServer } from '../src/server.mjs';
-import { profileDirFor, projectIdFor } from '../src/project-location.mjs';
-import { handleServiceLoginConfigRequest } from '../src/service-login-config.mjs';
+import { profileDirFor, projectIdFor } from '../src/domains/kernel/project-location.mjs';
+import { handleServiceLoginConfigRequest } from '../src/domains/proxy-snapshot/service-login-config.mjs';
 import { fetchPageToken } from './helpers/fetch-page-token.mjs';
 
 function rawRequest(origin, targetPath, { method = 'POST', headers = {}, body = '' } = {}) {

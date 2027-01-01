@@ -4,9 +4,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { read, SCHEMA_VERSION, write } from '@miyoo/schema';
-import { createLayoutGuard, diffLayoutBoardPositions, recordLayoutWriteJournal } from '../src/layout-guard.mjs';
+import { createLayoutGuard, diffLayoutBoardPositions, recordLayoutWriteJournal } from '../src/domains/storage/layout-guard.mjs';
 import { start } from '../src/server.mjs';
-import { projectIdFor, profileDirFor } from '../src/project-location.mjs';
+import { projectIdFor, profileDirFor } from '../src/domains/kernel/project-location.mjs';
 
 const readJson = async file => JSON.parse(await readFile(file, 'utf8'));
 
@@ -119,7 +119,7 @@ test('[隔离] HTTP 路由：无 AI 在线放行外部变动不脏 Git、AI 在�
   const app = await start({
     project: projA.project,
     port: 0,
-    miyooHomeDir: projA.miyooHome,
+    miyooHome: projA.miyooHome,
   });
   t.after(() => app.close());
 
@@ -152,7 +152,7 @@ test('[隔离] HTTP 路由：无 AI 在线放行外部变动不脏 Git、AI 在�
   // 2) 仅在项目 A 上报活跃 AI 会话：外部直改 A 的已有板并新增 b4 -> 静默保留旧板原位且保留新板坐标，不弹横幅
   const presRes = await fetch(`${app.origin}/${app.slug}/api/presence`, {
     method: 'POST',
-    headers: { Origin: app.origin, 'Content-Type': 'application/json' },
+    headers: { Origin: app.origin, 'X-Miyoo-Control-Token': app.controlToken, 'Content-Type': 'application/json' },
     body: JSON.stringify({ agentId: 'ai-a', name: 'AI A', boardId: 'b1', action: 'editing', ttlMs: 30_000 }),
   });
   assert.equal(presRes.status, 200);
@@ -221,7 +221,7 @@ test('[持久化] 服务端自身 PATCH 新增画板后同步刷新 baseline.can
   const app = await start({
     project: proj.project,
     port: 0,
-    miyooHomeDir: proj.miyooHome,
+    miyooHome: proj.miyooHome,
   });
   t.after(() => app.close());
 
@@ -231,7 +231,7 @@ test('[持久化] 服务端自身 PATCH 新增画板后同步刷新 baseline.can
   // 登记活跃 AI 会话
   const presRes = await fetch(`${app.origin}/${app.slug}/api/presence`, {
     method: 'POST',
-    headers: { Origin: app.origin, 'Content-Type': 'application/json' },
+    headers: { Origin: app.origin, 'X-Miyoo-Control-Token': app.controlToken, 'Content-Type': 'application/json' },
     body: JSON.stringify({ agentId: 'ai-patch', name: 'AI Patch', boardId: 'b1', action: 'editing', ttlMs: 30_000 }),
   });
   assert.equal(presRes.status, 200);
@@ -241,6 +241,7 @@ test('[持久化] 服务端自身 PATCH 新增画板后同步刷新 baseline.can
     method: 'PATCH',
     headers: {
       Origin: app.origin,
+      'X-Miyoo-Control-Token': app.controlToken,
       'Content-Type': 'application/json',
       'If-Match': `"${init.etags.canvas}"`,
     },
@@ -256,6 +257,7 @@ test('[持久化] 服务端自身 PATCH 新增画板后同步刷新 baseline.can
     method: 'PATCH',
     headers: {
       Origin: app.origin,
+      'X-Miyoo-Control-Token': app.controlToken,
       'Content-Type': 'application/json',
       'If-Match': `"${init.etags.layout}"`,
     },

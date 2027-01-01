@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { projectScope as serverProjectScope } from '../packages/server/src/project.mjs';
+import { projectScope as serverProjectScope } from '../packages/server/src/domains/kernel/project.mjs';
 import { start as startServer } from '../packages/server/src/server.mjs';
 import { pullFeedback } from './pull-feedback.mjs';
 import {
@@ -523,5 +523,65 @@ test('publishProject 严禁推送 cloud-config.json/credentials.json，并在推
     );
     // 确认未写入远端目标
     await assert.rejects(() => stat(path.join(targetProject, 'canvas', 'canvas.json')));
+  });
+});
+
+test('publishProject 同步 frames/ 与三份次级 JSON 并对三份 JSON 执行推前凭据扫描', async () => {
+  await withTempDir(async root => {
+    const localProject = path.join(root, 'local-proj');
+    const localHome = path.join(root, 'local-home');
+    const targetProject = path.join(root, 'remote-proj');
+    const desc = path.join(localProject, 'canvas');
+
+    await seedLocalProject(localProject);
+    await mkdir(localHome, { recursive: true });
+    await mkdir(path.join(desc, 'frames'), { recursive: true });
+    await writeFile(path.join(desc, 'frames', 'frame-demo-1.html'), '<!doctype html><div>demo</div>\n');
+    await writeFile(path.join(desc, 'component-library.json'), JSON.stringify({ schemaVersion: 1, components: [] }, null, 2));
+    await writeFile(path.join(desc, 'requirement-board.json'), JSON.stringify({ schemaVersion: 1, items: [] }, null, 2));
+    await writeFile(path.join(desc, 'metrics-snapshots.json'), JSON.stringify({ schemaVersion: 1, snapshots: [] }, null, 2));
+
+    const files = await collectPublishFiles(desc);
+    assert.ok(files.includes('frames/frame-demo-1.html'));
+    assert.ok(files.includes('component-library.json'));
+    assert.ok(files.includes('requirement-board.json'));
+    assert.ok(files.includes('metrics-snapshots.json'));
+
+    await publishProject({ projectDir: localProject, target: targetProject, homeDir: localHome });
+    assert.equal(await readFile(path.join(targetProject, 'canvas', 'frames', 'frame-demo-1.html'), 'utf8'), '<!doctype html><div>demo</div>\n');
+    assert.ok(await stat(path.join(targetProject, 'canvas', 'component-library.json')));
+    assert.ok(await stat(path.join(targetProject, 'canvas', 'requirement-board.json')));
+    assert.ok(await stat(path.join(targetProject, 'canvas', 'metrics-snapshots.json')));
+
+    // 任一新增次级 JSON 含未脱敏凭据均被 PublishGuardError 阻断
+    for (const badFile of ['component-library.json', 'requirement-board.json', 'metrics-snapshots.json']) {
+      const targetFile = path.join(desc, badFile);
+      const original = await readFile(targetFile, 'utf8');
+      await writeFile(targetFile, JSON.stringify({ schemaVersion: 1, apiToken: 'sk-live-secret-token-123456' }));
+      await assert.rejects(
+        () => publishProject({ projectDir: localProject, target: path.join(root, `blocked-${badFile}`), homeDir: localHome }),
+        error => error instanceof PublishGuardError && error.code === 'CREDENTIAL_IN_PUBLISH',
+        `${badFile} 含凭据应被阻断`,
+      );
+      await writeFile(targetFile, original);
+    }
+
+    // frames/*.html 含明文凭据或本机绝对路径均被 PublishGuardError 硬阻断
+    const frameFile = path.join(desc, 'frames', 'frame-demo-1.html');
+    const origHtml = await readFile(frameFile, 'utf8');
+    await writeFile(frameFile, '<!doctype html><div>Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.aaa.bbb</div>');
+    await assert.rejects(
+      () => publishProject({ projectDir: localProject, target: path.join(root, 'blocked-frame-cred'), homeDir: localHome }),
+      error => error instanceof PublishGuardError && error.code === 'CREDENTIAL_IN_PUBLISH',
+      'frames HTML 含凭据应被阻断',
+    );
+    const fakeHostPath = ['', 'Users', 'alice', 'secret', 'avatar.png'].join('/');
+    await writeFile(frameFile, `<!doctype html><img src="${fakeHostPath}">`);
+    await assert.rejects(
+      () => publishProject({ projectDir: localProject, target: path.join(root, 'blocked-frame-path'), homeDir: localHome }),
+      error => error instanceof PublishGuardError && error.code === 'CREDENTIAL_IN_PUBLISH',
+      'frames HTML 含本机路径应被阻断',
+    );
+    await writeFile(frameFile, origHtml);
   });
 });

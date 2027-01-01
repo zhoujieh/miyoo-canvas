@@ -1,7 +1,7 @@
 // @ts-check
 import { createHash, randomUUID } from 'node:crypto';
 import { lstatSync } from 'node:fs';
-import { link, lstat, open, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
+import { link, lstat, mkdir, open, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -12,6 +12,9 @@ import {
   DEFAULT_MAX_SCHEMA_BACKUPS,
 } from './schema-backup.mjs';
 import { DOCUMENT_NAMES, migrateDocumentToVersion, SCHEMA_VERSION } from './validate-schema.mjs';
+import { isValidProjectUuid, PROJECT_UUID_PATTERN } from './uuid.mjs';
+
+export { isValidProjectUuid, PROJECT_UUID_PATTERN };
 
 /**
  * @typedef {import('./schema-types.d.mts').DocumentName} DocumentName
@@ -30,6 +33,7 @@ import { DOCUMENT_NAMES, migrateDocumentToVersion, SCHEMA_VERSION } from './vali
  *   expectedEtag?: string | null,
  *   targetVersion?: string | number,
  *   maxBackups?: number,
+ *   ensureProjectUuid?: boolean,
  * }} StoreWriteOptions
  */
 
@@ -51,6 +55,7 @@ import { DOCUMENT_NAMES, migrateDocumentToVersion, SCHEMA_VERSION } from './vali
  *   maxBackups?: number,
  *   autoMigrate?: boolean,
  *   docName?: D,
+ *   ensureProjectUuid?: boolean,
  * }} StorePatchOptions
  */
 
@@ -261,6 +266,61 @@ export async function withFileLock(file, fn) {
   return withLock(file, () => fn());
 }
 
+/**
+ * 按规范路径字典序依次获取多把跨进程文件锁，避免并发双写死锁或锁目标错位。
+ * @template T
+ * @param {readonly (string | null | undefined)[]} files
+ * @param {() => Promise<T>} fn
+ * @returns {Promise<T>}
+ */
+export async function withFileLocks(files, fn) {
+  /** @type {string[]} */
+  const normalized = [];
+  for (const raw of files) {
+    if (typeof raw !== 'string' || !raw.trim()) continue;
+    await mkdir(path.dirname(raw), { recursive: true });
+    const parent = await realpath(path.dirname(raw));
+    normalized.push(path.join(parent, path.basename(raw)));
+  }
+  const ordered = [...new Set(normalized)].sort();
+  /** @param {number} idx @returns {Promise<T>} */
+  const acquire = idx => (idx >= ordered.length ? fn() : withLock(ordered[idx], () => acquire(idx + 1)));
+  return acquire(0);
+}
+
+/**
+ * 通用受保护 JSON 原子写入原语：持跨进程文件锁（默认）执行 `open('wx') + fsync + rename`。
+ * 若外层已通过 `withFileLock` / `withFileLocks` 持有目标锁，可传 `{ holdLock: false }` 避免重入。
+ * @param {string} file
+ * @param {unknown} value
+ * @param {{ mode?: number, holdLock?: boolean }} [options]
+ * @returns {Promise<{ raw: string, etag: string }>}
+ */
+export async function writeLockedJson(file, value, { mode = 0o600, holdLock = true } = {}) {
+  await mkdir(path.dirname(file), { recursive: true });
+  const raw = `${JSON.stringify(value, null, 2)}\n`;
+  /** @param {string} target @param {string} temporary */
+  const persist = async (target, temporary) => {
+    try {
+      const handle = await open(temporary, 'wx', mode);
+      try {
+        await handle.writeFile(raw, 'utf8');
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      await rename(temporary, target);
+    } finally {
+      await unlinkIfPresent(temporary);
+    }
+    return { raw, etag: etagOf(raw) };
+  };
+  if (holdLock) return withLock(file, persist);
+  const parent = await realpath(path.dirname(file));
+  const target = path.join(parent, path.basename(file));
+  return persist(target, tempFile(target, randomUUID()));
+}
+
 /** @param {string} file */
 async function currentBytes(file) {
   try {
@@ -327,6 +387,7 @@ function inferDocumentName(filePath) {
  *   maxBackups?: number,
  *   autoMigrate?: boolean,
  *   docName?: import('./schema-types.d.mts').DocumentName | string | null,
+ *   ensureProjectUuid?: boolean,
  * }} [options]
  */
 async function save(
@@ -340,6 +401,7 @@ async function save(
     maxBackups = DEFAULT_MAX_SCHEMA_BACKUPS,
     autoMigrate = false,
     docName = undefined,
+    ensureProjectUuid = false,
   } = {},
 ) {
   if (compare && expectedEtag !== null &&
@@ -352,11 +414,11 @@ async function save(
     if (compare && currentEtag !== expectedEtag) throw conflict(expectedEtag, currentEtag, bytes, incoming);
     const current = bytes && decode(bytes);
     if (current) checkEnvelope(current.data, true, { allowLowerMajor: true, targetVersion });
+    const resolvedDocName = docName ?? inferDocumentName(target);
     let data = incoming;
     if (mutator) {
       if (!current) throw new StoreError('FILE_MISSING', '待修改的描述文件不存在');
       const needsAutoMigrate = Boolean(autoMigrate && compareSchemaVersions(current.data?.schema, targetVersion) === -1);
-      const resolvedDocName = docName ?? inferDocumentName(target);
       let draft = structuredClone(current.data);
       if (needsAutoMigrate) {
         draft = migrateDocumentToVersion(resolvedDocName, draft, targetVersion);
@@ -365,6 +427,19 @@ async function save(
       if (needsAutoMigrate && compareSchemaVersions(data?.schema, targetVersion) === -1) {
         data = migrateDocumentToVersion(resolvedDocName, data, targetVersion);
       }
+    }
+    if (
+      ensureProjectUuid
+      && resolvedDocName === 'canvas'
+      && data
+      && typeof data === 'object'
+      && !Array.isArray(data)
+      && !isValidProjectUuid(data.projectUuid)
+    ) {
+      const preserved = isValidProjectUuid(current?.data?.projectUuid)
+        ? current.data.projectUuid.trim().toLowerCase()
+        : randomUUID();
+      data = { ...data, projectUuid: preserved };
     }
 
     checkEnvelope(data, true, { allowLowerMajor: false, targetVersion });
@@ -418,8 +493,13 @@ async function save(
  * @param {StoreWriteOptions} [options]
  * @returns {Promise<{ data: T, etag: string, raw: string, stat: import('node:fs').Stats | null }>}
  */
-export function write(file, data, { expectedEtag, targetVersion = SCHEMA_VERSION, maxBackups = DEFAULT_MAX_SCHEMA_BACKUPS } = {}) {
-  return save(file, data, expectedEtag, undefined, true, { targetVersion, maxBackups });
+export function write(file, data, {
+  expectedEtag,
+  targetVersion = SCHEMA_VERSION,
+  maxBackups = DEFAULT_MAX_SCHEMA_BACKUPS,
+  ensureProjectUuid = false,
+} = {}) {
+  return save(file, data, expectedEtag, undefined, true, { targetVersion, maxBackups, ensureProjectUuid });
 }
 
 /**
@@ -437,9 +517,16 @@ export function patch(file, mutator, {
   maxBackups = DEFAULT_MAX_SCHEMA_BACKUPS,
   autoMigrate = false,
   docName = undefined,
+  ensureProjectUuid = false,
 } = {}) {
   if (typeof mutator !== 'function') throw new TypeError('mutator 必须是函数');
-  return save(file, undefined, expectedEtag, mutator, true, { targetVersion, maxBackups, autoMigrate, docName });
+  return save(file, undefined, expectedEtag, mutator, true, {
+    targetVersion,
+    maxBackups,
+    autoMigrate,
+    docName,
+    ensureProjectUuid,
+  });
 }
 
 /** @param {unknown} value */

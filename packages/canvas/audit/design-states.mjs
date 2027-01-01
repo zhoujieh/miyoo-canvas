@@ -1,8 +1,8 @@
-import { projectIdFor } from '../../server/src/project-location.mjs';
+import { projectIdFor } from '@miyoo/server/project-location';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
+import http, { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { build } from "esbuild";
 import path from 'node:path';
@@ -708,9 +708,9 @@ async function runDesignSession(output, inspect, selected, {
         ...(performanceFixture?.policy && { policy: { liveBudget: performanceFixture.policy } }),
       })),
     ]);
-    app = await start({ port: 0, project, profile });
-    blank = await start({ port: 0, project: empty });
-    const tools = createCanvasTools({ project, server: app.origin, agentId: null, sessionId: null });
+    const auditHome = path.join(temporary, 'miyoo-home');
+    app = await start({ port: 0, lock: true, miyooHome: auditHome, project, profile }); blank = await start({ port: 0, lock: true, miyooHome: auditHome, project: empty });
+    const tools = createCanvasTools({ project, server: app.origin, miyooHomeDir: auditHome, agentId: null, sessionId: null }); const fetchPageHtml = targetUrl => new Promise((resolve, reject) => { const u = new URL(targetUrl); http.request({ host: '127.0.0.1', port: Number(u.port), path: u.pathname + u.search, method: 'GET', agent: false, headers: { Host: u.host, Connection: 'close', Accept: 'text/html', 'Sec-Fetch-Dest': 'document', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Site': 'same-origin' } }, res => { const chunks = []; res.on('data', c => chunks.push(c)); res.on('end', () => resolve(Buffer.concat(chunks).toString('utf8'))); }).on('error', reject).end(); });
     const apps = await Promise.all([app, blank].map(async server => {
       const response = await fetch(server.origin + '/' + server.slug + '/api/canvas');
       const data = await response.json();
@@ -736,7 +736,7 @@ async function runDesignSession(output, inspect, selected, {
         ] });
         await b.call("Page.setBypassCSP", { enabled: true });
         // 用生产页面机位把同一对互连端口放在视口中央，400% 单独加载探针脚本。
-        const html = await (await fetch(origin)).text();
+        const html = await fetchPageHtml(origin + '/');
         const probeURL = "http://127.0.0.1:" + upstream.address().port + "/link-zoom.js";
         for (const zoom of linkZooms) {
           await b.call("Page.navigate", { url: origin + "/link-zoom-fixture" });
@@ -769,7 +769,7 @@ async function runDesignSession(output, inspect, selected, {
           { name: "prefers-reduced-motion", value: "reduce" }, { name: "prefers-color-scheme", value: theme },
         ] });
         await b.call("Page.setBypassCSP", { enabled: true });
-        const html = await (await fetch(origin)).text();
+        const html = await fetchPageHtml(origin + '/');
         const probeURL = "http://127.0.0.1:" + upstream.address().port + "/link-zoom.js";
         for (const zoom of selectionLabelZooms) {
           await b.call("Page.navigate", { url: origin + "/selection-label-zoom-fixture" });

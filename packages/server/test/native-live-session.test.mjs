@@ -3,8 +3,8 @@ import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { writeFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { createNativeLiveSessionManager, isMostlyBlankLiveFrame } from '../src/native-live-session.mjs';
-import { handleSurfaceProjectRoutes } from '../src/server-surfaces-routes.mjs';
+import { createNativeLiveSessionManager, isMostlyBlankLiveFrame } from '../src/domains/surfaces/native-live-session.mjs';
+import { handleSurfaceProjectRoutes } from '../src/domains/kernel/server-surfaces-routes.mjs';
 
 function makePng(width = 1179, height = 2556, byte = 0x10) {
   const buf = Buffer.alloc(33, byte);

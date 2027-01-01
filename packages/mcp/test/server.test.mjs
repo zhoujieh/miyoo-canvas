@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { computeAutoPosition } from '../src/layout-helper.mjs';
-import { stopRunningServer } from '../../server/src/control.mjs';
+import { stopRunningServer } from '../../server/src/domains/kernel/control.mjs';
 import { start } from '../../server/src/server.mjs';
-import { RUNTIME_VERSION } from '../../server/src/version.mjs';
+import { RUNTIME_VERSION } from '../../server/src/domains/kernel/version.mjs';
 import { getFreePort, readJson } from './helpers/test-utils.mjs';
 import { cleanAnonEnv, eventReader, launch, schemaV0Fixture as fixture } from './helpers/mcp-server-harness.mjs';
 
@@ -17,7 +17,7 @@ test('[MCP] stdio MCP 协议与项目增量写入，并行 Presence 经真实 HT
   await cp(fixture, project, { recursive: true });
   const canvas = path.join(project, 'canvas/canvas.json');
   const layout = path.join(project, 'canvas/layout.json');
-  const app = await start({ project, port: 0, miyooHome });
+  const app = await start({ project, port: 0, lock: true, miyooHome });
   t.after(async () => {
     app.server.closeAllConnections();
     await app.close();
@@ -58,7 +58,7 @@ test('[MCP] stdio MCP 协议与项目增量写入，并行 Presence 经真实 HT
     'miyoo_get_changes',
     'miyoo_ack_changes',
     'miyoo_report_changes', 'miyoo_report_feedback', 'miyoo_ask_user', 'miyoo_get_requirement_board', 'miyoo_upsert_requirement_board', 'miyoo_upsert_metrics_snapshot',
-    'miyoo_get_component_library', 'miyoo_upsert_component_library',
+    'miyoo_get_component_library', 'miyoo_upsert_component_library', 'miyoo_import_figma',
   ]);
   const prior = await c.tool('miyoo_get_state', {});
   assert.ok(prior.groups.length && prior.pages.length && prior.boards.length);
@@ -113,7 +113,7 @@ test('[MCP] MIYOO_PROJECT 与 MIYOO_SERVER 配置下，服务离线仍保存画�
   await cp(fixture, project, { recursive: true });
   const file = path.join(project, 'canvas/layout.json');
   await unlink(file);
-  const app = await start({ project, port: 0, miyooHome });
+  const app = await start({ project, port: 0, lock: true, miyooHome });
   await app.close();
   const c = launch(t, [], { ...process.env, MIYOO_HOME: miyooHome, MIYOO_PROJECT: project, MIYOO_SERVER: app.origin });
   const result = await c.tool('miyoo_upsert_board', { boardId: 'offline-board', x: 15, agentId: 'offline' });

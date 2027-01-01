@@ -53,7 +53,7 @@ test('正常 bump：CLI 一次性同步全部 7 处与 package-lock.json workspa
     const mcpPkg = await readJson(path.join(dir, 'packages/mcp/package.json'));
     const pluginPkg = await readJson(path.join(dir, 'packages/plugin/package.json'));
     const plugin = await readJson(path.join(dir, 'orca-plugin.json'));
-    const versionJs = await readFile(path.join(dir, 'packages/server/src/version.mjs'), 'utf8');
+    const versionJs = await readFile(path.join(dir, 'packages/server/src/domains/kernel/version.mjs'), 'utf8');
     const afterLock = await readJson(path.join(dir, 'package-lock.json'));
 
     assert.equal(rootPkg.version, targetVersion);
@@ -64,7 +64,8 @@ test('正常 bump：CLI 一次性同步全部 7 处与 package-lock.json workspa
     assert.equal(mcpPkg.version, targetVersion);
     assert.equal(mcpPkg.dependencies['@miyoo/schema'], targetVersion);
     assert.equal(pluginPkg.version, targetVersion);
-    assert.equal(pluginPkg.dependencies['@miyoo/server'], targetVersion);
+    assert.equal(pluginPkg.dependencies['@miyoo/schema'], targetVersion);
+    assert.equal(pluginPkg.dependencies['@miyoo/server'], undefined);
     assert.equal(plugin.version, targetVersion);
     assert.ok(versionJs.includes(`RUNTIME_VERSION = '${targetVersion}'`));
 
@@ -75,7 +76,8 @@ test('正常 bump：CLI 一次性同步全部 7 处与 package-lock.json workspa
     }
     assert.equal(afterLock.packages['packages/server'].dependencies['@miyoo/schema'], targetVersion);
     assert.equal(afterLock.packages['packages/mcp'].dependencies['@miyoo/schema'], targetVersion);
-    assert.equal(afterLock.packages['packages/plugin'].dependencies['@miyoo/server'], targetVersion);
+    assert.equal(afterLock.packages['packages/plugin'].dependencies['@miyoo/schema'], targetVersion);
+    assert.equal(afterLock.packages['packages/plugin'].dependencies['@miyoo/server'], undefined);
     // 第三方依赖版本号碰巧与当前版本相同时，绝不能被误改。
     assert.deepEqual(afterLock.packages['node_modules/styleq'], styleqBefore);
 
@@ -169,10 +171,10 @@ test('任一文件版本漂移（7 处源码、lock 与 dist 产物）均能被�
       expectIncludes: ['packages/plugin/package.json version', 'npm run release:bump'],
     },
     {
-      name: 'packages/plugin/package.json @miyoo/server 依赖',
+      name: 'packages/plugin/package.json @miyoo/schema 依赖',
       relPath: 'packages/plugin/package.json',
-      mutate: raw => raw.replace(/"@miyoo\/server"\s*:\s*"[^"]+"/, '"@miyoo/server": "9.9.9"'),
-      expectIncludes: ['packages/plugin/package.json dependencies["@miyoo/server"]', 'npm run release:bump'],
+      mutate: raw => raw.replace(/"@miyoo\/schema"\s*:\s*"[^"]+"/, '"@miyoo/schema": "9.9.9"'),
+      expectIncludes: ['packages/plugin/package.json dependencies["@miyoo/schema"]', 'npm run release:bump'],
     },
     {
       name: 'orca-plugin.json version',
@@ -181,10 +183,10 @@ test('任一文件版本漂移（7 处源码、lock 与 dist 产物）均能被�
       expectIncludes: ['orca-plugin.json version', 'npm run release:bump'],
     },
     {
-      name: 'packages/server/src/version.mjs RUNTIME_VERSION',
-      relPath: 'packages/server/src/version.mjs',
+      name: 'packages/server/src/domains/kernel/version.mjs RUNTIME_VERSION',
+      relPath: 'packages/server/src/domains/kernel/version.mjs',
       mutate: () => "export const RUNTIME_VERSION = '9.9.9';\n",
-      expectIncludes: ['packages/server/src/version.mjs', 'npm run release:bump'],
+      expectIncludes: ['packages/server/src/domains/kernel/version.mjs', 'npm run release:bump'],
     },
     {
       name: 'package-lock.json workspace version',

@@ -1,7 +1,7 @@
 // @ts-check
 import { execFile } from 'node:child_process';
 import { formatErrorMessage } from '@miyoo/schema/errors';
-import { resolveSafeCwd } from '@miyoo/server/runtime-utils';
+import { resolveSafeCwd } from '@miyoo/schema/host';
 
 /**
  * @typedef {Object} ExecResult

@@ -432,9 +432,9 @@ function checkBridgeSources(rootDir, errors) {
 }
 
 function checkServerConsumers(rootDir, errors) {
-  const loaderPath = path.join(rootDir, 'packages/server/src/frame-loader.mjs');
+  const loaderPath = path.join(rootDir, 'packages/server/src/domains/proxy-snapshot/frame-loader.mjs');
   if (!existsSync(loaderPath)) {
-    errors.push('缺少 packages/server/src/frame-loader.mjs');
+    errors.push('缺少 packages/server/src/domains/proxy-snapshot/frame-loader.mjs');
   } else {
     const loaderText = readFileSync(loaderPath, 'utf8');
     if (!loaderText.includes(`'${BRIDGE_CHANNEL}'`)) errors.push('frame-loader.mjs 缺少 BRIDGE_CHANNEL');
@@ -443,9 +443,9 @@ function checkServerConsumers(rootDir, errors) {
     }
   }
 
-  const snapshotPath = path.join(rootDir, 'packages/server/src/board-snapshots.mjs');
+  const snapshotPath = path.join(rootDir, 'packages/server/src/domains/proxy-snapshot/board-snapshots.mjs');
   if (!existsSync(snapshotPath)) {
-    errors.push('缺少 packages/server/src/board-snapshots.mjs');
+    errors.push('缺少 packages/server/src/domains/proxy-snapshot/board-snapshots.mjs');
   } else {
     const snapshotText = readFileSync(snapshotPath, 'utf8');
     if (!snapshotText.includes(`'${BRIDGE_CHANNEL}'`)) errors.push('board-snapshots.mjs 缺少 BRIDGE_CHANNEL');

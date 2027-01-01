@@ -15,7 +15,9 @@ const DIRECT_LABEL_PATTERN = /^[a-z][a-z0-9-]{1,59}$/;
 const VALID_SUBDOMAIN_LABEL_PATTERN = /^b--[a-z0-9]+(?:-[a-z0-9]+)*(?:--[0-9a-f]{10})?$/;
 const FLAT_BOARD_LABEL_PATTERN = /^b--[0-9a-f]{12}$/;
 export const SERVICE_ID_PATTERN = /^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const BUILTIN_FRAMES_SERVICE_ID = 'miyoo-frames';
 export const RESERVED_SERVICE_IDS = Object.freeze(new Set(['canvas', 'www', 'api', 'miyoo']));
+export const SYSTEM_RESERVED_SERVICE_IDS = Object.freeze(new Set([BUILTIN_FRAMES_SERVICE_ID]));
 export const SLUG_PATTERN = /^(?!xn-)(?!.*--)[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 /**
@@ -46,13 +48,38 @@ function stableHash12(input) {
 }
 
 /** @param {unknown} value */
-export function validServiceId(value) {
+export function isSystemReservedServiceId(value) {
+  return typeof value === 'string' && SYSTEM_RESERVED_SERVICE_IDS.has(value);
+}
+
+/**
+ * 判断服务是否为可面向用户运行/展示的业务服务（过滤 `builtin: true` 与系统保留服务 ID 如 `miyoo-frames`）。
+ * @param {unknown} svc
+ * @returns {boolean}
+ */
+export function isUserRunnableService(svc) {
+  if (!svc || typeof svc !== 'object') return false;
+  const record = /** @type {{ id?: unknown, builtin?: unknown }} */ (svc);
+  if (record.builtin === true) return false;
+  if (typeof record.id !== 'string' || !record.id.trim()) return false;
+  return !isSystemReservedServiceId(record.id);
+}
+
+/**
+ * 校验服务 ID 是否合法。
+ * 默认拒绝系统保留服务 ID（如 `miyoo-frames`，禁止用户 `profile.json` 覆写）；
+ * 系统内部挂载内置服务或解析其代理子域时传入 `{ allowSystem: true }`。
+ * @param {unknown} value
+ * @param {{ allowSystem?: boolean }} [options]
+ */
+export function validServiceId(value, options = {}) {
   return typeof value === 'string' &&
     value.length >= 2 &&
     value.length <= 30 &&
     !value.includes('--') &&
     SERVICE_ID_PATTERN.test(value) &&
-    !RESERVED_SERVICE_IDS.has(value);
+    !RESERVED_SERVICE_IDS.has(value) &&
+    (options.allowSystem === true || !SYSTEM_RESERVED_SERVICE_IDS.has(value));
 }
 
 /** @param {unknown} value */
@@ -69,7 +96,7 @@ export function validFlatSlug(value) {
  * @param {unknown} slug
  */
 export function flatServiceSubdomainLabel(serviceId, slug) {
-  if (!validServiceId(serviceId) || !validFlatSlug(slug)) return null;
+  if (!validServiceId(serviceId, { allowSystem: true }) || !validFlatSlug(slug)) return null;
   const label = `${FLAT_SERVICE_SUBDOMAIN_PREFIX}${serviceId}--${slug}`;
   return label.length <= 63 ? label : null;
 }
@@ -86,7 +113,7 @@ export function parseFlatServiceSubdomainLabel(label) {
   const parts = rest.split('--');
   if (parts.length !== 2) return null;
   const [serviceId, slug] = parts;
-  if (!validServiceId(serviceId) || !validFlatSlug(slug)) return null;
+  if (!validServiceId(serviceId, { allowSystem: true }) || !validFlatSlug(slug)) return null;
   return { serviceId, slug };
 }
 

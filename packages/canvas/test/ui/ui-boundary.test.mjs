@@ -3,6 +3,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { apiPathBaseline } from '../../audit/layering-boundary.mjs';
+import { tokensMissingDesignTokensBaseline } from '../../audit/css-token-boundary.mjs';
 import {
   astryxSelectorBaseline,
   darkThemePatchBaseline,
@@ -272,24 +274,24 @@ test('ui-boundary：拦截 JS/JSX/TS 内 .astryx-* 规则覆写与 Object.assign
   ]);
 });
 
-test('L1 棘轮与按需豁免：存量已清零，motion.css 仅豁免过渡/keyframes，primitives.css 仅豁免外轮廓，其余 ui/ 零容忍', async () => {
+test('L1 棘轮与选择器/属性级白名单：存量已清零，motion.css 仅白名单动效，primitives/*.css 仅白名单外轮廓，其余 ui/ 零容忍', async () => {
   assert.deepEqual(uiStyleBaseline, {});
   const okErrors = await withTempSrc({
-    'ui/motion/motion.css': '@keyframes pop { to { opacity: 1; } }\n.m { transition: opacity 120ms; }\n',
-    'ui/primitives.css': '.ui-card { border-radius: var(--rounded-md); box-shadow: none; }\n',
+    'ui/motion/motion.css': '@keyframes ui-pop { to { opacity: 1; } }\n.ui-card { transition: opacity 120ms; }\n',
+    'ui/primitives/core.css': '.ui-card { border-radius: var(--rounded-md); box-shadow: none; }\n',
     'ui/clean.css': '.c { color: var(--colors-text); }\n',
   }, uiBoundaryViolations);
   assert.deepEqual(okErrors, []);
 
   const badErrors = await withTempSrc({
-    'ui/motion/motion.css': '.m-0 { border-radius: 4px; }\n',
-    'ui/primitives.css': '.p-0 { transition: opacity 120ms; }\n',
+    'ui/motion/motion.css': '@keyframes rogue-pop { to { opacity: 1; } }\n.ui-card { transition: all 120ms; }\n.rogue-m { transition: opacity 120ms; }\n.ui-m { border-radius: 4px; }\n',
+    'ui/primitives/core.css': '.ui-p { transition: opacity 120ms; }\n.rogue-card { border-radius: var(--rounded-md); }\n',
     'ui/new-leak.css': '.leak { color: #123456; }\n',
   }, uiBoundaryViolations);
   assert.deepEqual(badErrors, [
-    'ui/motion/motion.css 禁止新增 ui/ 样式外观/颜色字面量/过渡与 keyframes 违例（发现 1 处）',
+    'ui/motion/motion.css 禁止新增 ui/ 样式外观/颜色字面量/过渡与 keyframes 违例（发现 4 处）',
     'ui/new-leak.css 禁止新增 ui/ 样式外观/颜色字面量/过渡与 keyframes 违例（发现 1 处）',
-    'ui/primitives.css 禁止新增 ui/ 样式外观/颜色字面量/过渡与 keyframes 违例（发现 1 处）',
+    'ui/primitives/core.css 禁止新增 ui/ 样式外观/颜色字面量/过渡与 keyframes 违例（发现 2 处）',
   ]);
 });
 
@@ -307,7 +309,7 @@ test('L3 拦截局部暗色主题补丁与双套 Token 混用，放行统一新 
   assert.deepEqual(darkThemePatchBaseline, {});
   assert.deepEqual(dualTokenBaseline, {});
   const okErrors = await withTempSrc({
-    'tokens.css': ':root[data-theme="dark"] { --colors-text: #F4F4F5; --color-text-primary: #F4F4F5; }\n',
+    'tokens.css': ':root[data-theme="dark"] { --colors-text: var(--color-text-primary); --canvas-bg: #141418; }\n',
     'panel/unified.css': '.p { color: var(--color-text-primary); background: var(--surface-card-bg); border-color: var(--status-info-fg); fill: var(--chart-series-1); font: var(--typography-body); }\n',
     'panel/legacy-only.css': '.p { color: var(--colors-text); --local-r: var(--rounded-md); font: var(--typography-body); }\n',
   }, uiBoundaryViolations);
@@ -333,7 +335,7 @@ test('L3 拦截局部暗色主题补丁与双套 Token 混用，放行统一新 
 test('L4 拦截 !important 与可见 border 盒框/硬分割线，放行 0/none/transparent 与白名单选择器', async () => {
   assert.deepEqual(importantBaseline, {});
   const okErrors = await withTempSrc({
-    'tokens.css': ':root { --colors-border: #E4E4E7; }\n',
+    'tokens.css': ':root { --colors-border: var(--color-border); }\n',
     'panel/borderless.css': [
       '.a { border: 0; border-top: none; border-bottom: transparent; border-block-start: 0 solid transparent; border-inline: 1px solid transparent; }',
       '.board-frame { border: 1px solid var(--colors-border); }',
@@ -384,5 +386,85 @@ test('L5 拦截未包裹 MiYooProvider/OverlayPortal 的裸 createPortal，存�
     'panel/new-raw-portal.jsx 禁止新增 未包裹 MiYooProvider 的裸 createPortal 调用（发现 1 处）',
     'panel/new-raw-target.tsx 禁止新增 未包裹 MiYooProvider 的裸 createPortal 调用（发现 1 处）',
     'workspace/scene-nav.jsx 禁止新增 未包裹 MiYooProvider 的裸 createPortal 调用（发现 1 处）',
+  ]);
+});
+
+test('L6 拦截 lib/ 外部目录引用与 ui/ 反向引用业务域，放行 ui -> lib 与白名单三方库', async () => {
+  const okErrors = await withTempSrc({
+    'lib/pure.mjs': "import { useState } from 'react';\nimport { projectUrl } from './project-path.mjs';\nexport { useState, projectUrl };\n",
+    'ui/widget.jsx': "import React from 'react';\nimport { Button } from '@astryxdesign/core/Button';\nimport { projectUrl } from '../lib/project-path.mjs';\nimport { clamp } from '@miyoo/schema/layout';\nexport { React, Button, projectUrl, clamp };\n",
+  }, uiBoundaryViolations);
+  assert.deepEqual(okErrors, []);
+
+  const badErrors = await withTempSrc({
+    'lib/bad-rel.mjs': "import { foo } from '../canvas/project-path.mjs';\nexport { foo };\n",
+    'lib/bad-ui.mjs': "import { bar } from '../ui/icons.jsx';\nexport { bar };\n",
+    'ui/bad-agent.jsx': "import { x } from '../agents/agent-launch-model.mjs';\nexport { x };\n",
+    'ui/bad-review.jsx': "import { y } from '../review/voice-companion-model.mjs';\nexport { y };\n",
+    'ui/bad-workspace.jsx': "import { z } from '../workspace/project-list-model.mjs';\nexport { z };\n",
+    'ui/bad-css.css': "@import '../review/review-inline.css';\n",
+  }, uiBoundaryViolations);
+  assert.deepEqual(badErrors, [
+    'lib/bad-rel.mjs 禁止 lib/ 引用外部目录：../canvas/project-path.mjs',
+    'lib/bad-ui.mjs 禁止 lib/ 引用外部目录：../ui/icons.jsx',
+    'ui/bad-agent.jsx 禁止 ui/ 反向引用业务域：../agents/agent-launch-model.mjs',
+    'ui/bad-css.css 禁止 ui/ 反向引用业务域：../review/review-inline.css',
+    'ui/bad-review.jsx 禁止 ui/ 反向引用业务域：../review/voice-companion-model.mjs',
+    'ui/bad-workspace.jsx 禁止 ui/ 反向引用业务域：../workspace/project-list-model.mjs',
+  ]);
+});
+
+test('L7 拦截 *-api.mjs / *-api-client.mjs 之外新增或超基线的 /api/ 字面量，放行领域 API 模块与注释', async () => {
+  const okErrors = await withTempSrc({
+    'review/demo-api.mjs': "export const URL = '/api/review/demo';\n",
+    'figma/demo-api-client.mjs': "export const URL = `/api/figma/${'1'}`;\n",
+    'review/comment-only.mjs': "// '/api/should-ignore'\nexport const ok = true;\n",
+  }, uiBoundaryViolations);
+  assert.deepEqual(okErrors, []);
+
+  const cap = apiPathBaseline['canvas/canvas-data.jsx'];
+  assert.ok(Number.isInteger(cap) && cap > 0, '基线应记录存量文件上限');
+  const overLines = Array.from({ length: cap + 1 }, (_, i) => `export const u${i} = '/api/test/${i}';`).join('\n');
+  const badErrors = await withTempSrc({
+    'review/new-bad.mjs': "export const url = '/api/review/leak';\nexport const tpl = `/api/review/${1}`;\n",
+    'canvas/canvas-data.jsx': overLines + '\n',
+  }, uiBoundaryViolations);
+  assert.deepEqual(badErrors, [
+    `canvas/canvas-data.jsx 散落 '/api/' 路径字面量超出存量棘轮上限（当前 ${cap + 1} 处，上限 ${cap} 处）`,
+    "review/new-bad.mjs 禁止在 *-api.mjs / *-api-client.mjs 之外新增 '/api/' 路径字面量（发现 2 处，请收口至所属领域 *-api.mjs）",
+  ]);
+});
+
+test('L8 tokens.css 通用令牌裸色豁免已清零，仅允许白名单画布领域前缀使用裸色值', async () => {
+  assert.deepEqual(tokensMissingDesignTokensBaseline, {}, 'tokensMissingDesignTokensBaseline 应保持空对象（0 裸色豁免）');
+
+  const okErrors = await withTempSrc({
+    'tokens.css': [
+      ':root {',
+      '  --colors-canvas: var(--color-background-body);',
+      '  --colors-text: var(--color-text-primary);',
+      '  --fill-thumb: var(--surface-thumb-bg);',
+      '  --dialog-backdrop: color-mix(in srgb, var(--colors-black) 22%, transparent);',
+      '  --canvas-bg: #FFFFFF;',
+      '  --colors-device-dark: #1C2026;',
+      '  --flow-link-color: #7C22CE;',
+      '}',
+    ].join('\n'),
+  }, uiBoundaryViolations);
+  assert.deepEqual(okErrors, []);
+
+  const badErrors = await withTempSrc({
+    'tokens.css': [
+      ':root {',
+      '  --colors-text: #18181B;',
+      '  --fill-hover: rgb(120 120 128 / 7%);',
+      '  --fill-thumb: #FFFFFF;',
+      '}',
+    ].join('\n'),
+  }, uiBoundaryViolations);
+  assert.deepEqual(badErrors, [
+    'tokens.css --colors-text 禁止使用裸色值（请引用 @zhoujieh/miyoo-design 语义令牌，仅白名单画布领域前缀允许裸色）',
+    'tokens.css --fill-hover 禁止使用裸色值（请引用 @zhoujieh/miyoo-design 语义令牌，仅白名单画布领域前缀允许裸色）',
+    'tokens.css --fill-thumb 禁止使用裸色值（请引用 @zhoujieh/miyoo-design 语义令牌，仅白名单画布领域前缀允许裸色）',
   ]);
 });

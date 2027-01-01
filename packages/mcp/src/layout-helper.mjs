@@ -15,9 +15,9 @@ export const DEVICE_PRESETS = devicePresets;
 
 export { resolveBoardSize };
 
-/** @param {Record<string, any>} options */
+/** @param {Parameters<typeof sharedComputeAutoPosition>[0]} options */
 export function computeAutoPosition(options) {
-  return /** @type {any} */ (sharedComputeAutoPosition)({
+  return sharedComputeAutoPosition({
     colGap: COL_GAP,
     rowGap: ROW_GAP,
     headingHeight: HEADING_HEIGHT,

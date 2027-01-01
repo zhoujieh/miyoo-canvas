@@ -1,0 +1,114 @@
+/* Frame 预设检查器与画布拖拽拉框预览样式（仅布局定位与 CSS 变量引用，零硬编码外观值） */
+
+.frame-draw-preview {
+  position: absolute;
+  pointer-events: none;
+  z-index: 8;
+  box-sizing: border-box;
+  background:
+    repeating-linear-gradient(90deg, var(--colors-inspect) 0 6px, transparent 6px 10px) 0 0 / 100% 1.5px no-repeat,
+    repeating-linear-gradient(90deg, var(--colors-inspect) 0 6px, transparent 6px 10px) 0 100% / 100% 1.5px no-repeat,
+    repeating-linear-gradient(0deg, var(--colors-inspect) 0 6px, transparent 6px 10px) 0 0 / 1.5px 100% no-repeat,
+    repeating-linear-gradient(0deg, var(--colors-inspect) 0 6px, transparent 6px 10px) 100% 0 / 1.5px 100% no-repeat,
+    color-mix(in srgb, var(--colors-inspect) 10%, transparent);
+}
+
+.frame-draw-size-pill {
+  position: absolute;
+  inset-block-start: calc(100% + var(--spacing-xs));
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  padding: var(--spacing-xxs) var(--spacing-sm);
+  background: var(--colors-inspect);
+  color: var(--colors-on-accent);
+  font: var(--typography-caption);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.frame-inspector {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+  min-inline-size: 0;
+}
+
+.frame-preset-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xxs);
+  min-inline-size: 0;
+}
+
+.frame-preset-group-title {
+  margin: 0;
+  padding: var(--spacing-xxs) 0;
+  font: var(--typography-caption);
+  color: var(--colors-text-tertiary);
+}
+
+.frame-preset-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-inline: calc(-1 * var(--spacing-sm));
+  min-inline-size: 0;
+}
+
+.frame-preset-row {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-md);
+  inline-size: 100%;
+  min-block-size: 32px;
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border: 0;
+  background: transparent;
+  color: var(--colors-text);
+  text-align: start;
+  cursor: pointer;
+  min-inline-size: 0;
+}
+
+.frame-preset-row:active:not(:disabled) {
+  background: var(--fill-selected);
+}
+
+.frame-preset-row:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.frame-preset-name {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--typography-body-sm);
+  color: var(--colors-text);
+}
+
+.frame-preset-size {
+  flex: none;
+  font: var(--typography-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--colors-text-tertiary);
+  white-space: nowrap;
+}
+
+.frame-inspector-panel {
+  inset-block-start: var(--spacing-md);
+  inset-inline-end: calc(var(--tool-button-size) + var(--spacing-xl) + var(--spacing-md));
+  inline-size: 280px;
+  max-block-size: calc(100% - 2 * var(--spacing-md));
+}
+
+.frame-inspector-panel > .workspace-inspector {
+  inline-size: 100%;
+}

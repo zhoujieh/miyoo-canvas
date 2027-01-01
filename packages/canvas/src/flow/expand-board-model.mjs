@@ -1,5 +1,5 @@
 // @ts-check
-import { clamp01 as sharedClamp01 } from '../canvas/shared-utils.mjs';
+import { clamp01 as sharedClamp01 } from '../lib/shared-utils.mjs';
 import {
   attachContextMenuExpandableElement,
   consumeContextMenuExpandableElement,

@@ -3,8 +3,8 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { buildDirectFailureMessage } from '../src/orca-direct.mjs';
-import { persistInitialRunningTurn, listThreadTurns } from '../src/thread-store.mjs';
+import { buildDirectFailureMessage } from '../src/domains/agents-host/orca-direct.mjs';
+import { persistInitialRunningTurn, listThreadTurns } from '../src/domains/storage/thread-store.mjs';
 
 test('[业务] #130Y：buildDirectFailureMessage 输出大白话原因与动作，persistInitialRunningTurn 不裸露 [page-index]', async () => {
   assert.equal(buildDirectFailureMessage('refused'), '当前会话拒绝了本次请求，已退回待发送，请换个会话重试');

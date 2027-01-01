@@ -1,8 +1,10 @@
 // @ts-check
+import { isEditableLeafTextElement } from './selection-describe.js';
 import { STYLE_PROPERTIES } from './styles-rule-winner.js';
 
 const TOKEN_REFERENCE_RE = /^var\((--[a-z\d_-]+)\)$/i;
 const UNSAFE_VALUE_RE = /[;\\\x00-\x1f\x7f]|\/\*|(?:url|attr|image|expression)\s*\(|javascript\s*:/i;
+const MAX_PATCH_TEXT_LENGTH = 10000;
 
 /** @type {Record<string, string[]>} */
 export const SHORTHAND_PARTS = {
@@ -157,14 +159,25 @@ function isValidPatchValue(computed, css, value) {
  */
 export function applyInlineStylePatch(ctx, opts) {
   const { originals, modified, styleEntries, cleanURL, find, describe, renderOverlay } = ctx;
-  const { selector, patch = {}, reset = false } = opts.payload;
+  const { selector, patch = {}, reset = false, textContent: topLevelText } = /** @type {any} */ (opts.payload);
   const element = opts.element === undefined ? find(selector) : opts.element;
   const replay = Boolean(opts.replay);
   const overwritten = opts.overwritten ?? [];
 
   if (!element?.style) return null;
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('样式草稿格式无效');
-  const entries = Object.entries(patch);
+  const hasPatchText = Object.hasOwn(patch, 'textContent');
+  const hasTextUpdate = hasPatchText || topLevelText !== undefined;
+  const nextTextValue = hasPatchText ? patch.textContent : topLevelText;
+  if (hasTextUpdate) {
+    if (nextTextValue !== null && (typeof nextTextValue !== 'string' || nextTextValue.length > MAX_PATCH_TEXT_LENGTH)) {
+      throw new Error('文案内容格式或长度无效');
+    }
+    if (!isEditableLeafTextElement(element, { allowEmpty: true })) {
+      throw new Error('仅支持编辑纯文本叶子节点');
+    }
+  }
+  const entries = Object.entries(patch).filter(([prop]) => prop !== 'textContent');
   const style = element.style;
   const computed = getComputedStyle(element);
   for (const [prop, value] of entries) {
@@ -172,11 +185,14 @@ export function applyInlineStylePatch(ctx, opts) {
       throw new Error('样式值或属性无效：' + prop);
     }
   }
-  const { tracked, inline, source } = originals.get(element) ?? {
+  const existingOrig = originals.get(element);
+  const { tracked, inline, source } = existingOrig ?? {
     tracked: new Map(),
     inline: new Map(),
     source: element.getAttribute('style'),
   };
+  /** @type {{ before: string, value: string } | null} */
+  let textState = existingOrig?.textState ?? null;
   for (const family of overwritten) {
     const baseline = inline.get(family);
     const prior = new Map(baseline.declarations.map((/** @type {[string, string, string]} */ [name, value, priority]) => [name, [value, priority]]));
@@ -218,15 +234,35 @@ export function applyInlineStylePatch(ctx, opts) {
     }
     if (!group.some(([prop]) => tracked.has(prop))) inline.delete(family);
   }
-  if (tracked.size) {
+  if (reset) {
+    if (textState) {
+      element.textContent = textState.before;
+      textState = null;
+    }
+  } else if (hasTextUpdate) {
+    if (nextTextValue === null) {
+      if (textState) {
+        element.textContent = textState.before;
+        textState = null;
+      }
+    } else {
+      const beforeText = textState ? textState.before : (element.textContent ?? '');
+      element.textContent = nextTextValue;
+      textState = nextTextValue === beforeText ? null : { before: beforeText, value: nextTextValue };
+    }
+  }
+  if (tracked.size || textState) {
     const expected = new Map([...inline].map(([family, { names }]) =>
       [family, names.map((/** @type {string} */ name) => [name, style.getPropertyValue(name), style.getPropertyPriority(name)])]));
-    originals.set(element, { tracked, inline, source, expected });
+    originals.set(element, { tracked, inline, source, expected, textState });
     if (!replay) {
       styleEntries.set(selector, {
         element,
         route: cleanURL(),
-        properties: Object.fromEntries([...tracked].map(([prop, info]) => [prop, info.value])),
+        properties: {
+          ...Object.fromEntries([...tracked].map(([prop, info]) => [prop, info.value])),
+          ...(textState ? { textContent: textState.value } : {}),
+        },
       });
     }
     modified.add(element);
@@ -238,17 +274,26 @@ export function applyInlineStylePatch(ctx, opts) {
   renderOverlay();
   if (replay) return undefined;
   const snapshot = describe(element, selector);
+  const styleChanges = [...tracked].map(([prop, { before, value }]) => {
+    const token = TOKEN_REFERENCE_RE.exec(value.trim());
+    return {
+      prop,
+      before,
+      after: snapshot.styles[prop].computed,
+      value,
+      ...(token && { token: { reference: token[0], value: computed.getPropertyValue(token[1]).trim() } }),
+    };
+  });
+  if (textState) {
+    styleChanges.push({
+      prop: 'textContent',
+      before: textState.before,
+      after: element.textContent ?? '',
+      value: textState.value,
+    });
+  }
   return {
     element: snapshot,
-    changes: [...tracked].map(([prop, { before, value }]) => {
-      const token = TOKEN_REFERENCE_RE.exec(value.trim());
-      return {
-        prop,
-        before,
-        after: snapshot.styles[prop].computed,
-        value,
-        ...(token && { token: { reference: token[0], value: computed.getPropertyValue(token[1]).trim() } }),
-      };
-    }),
+    changes: styleChanges,
   };
 }

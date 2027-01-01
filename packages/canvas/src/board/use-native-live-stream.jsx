@@ -1,7 +1,7 @@
 // @ts-check
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { disposeQuietly } from '@miyoo/schema/errors';
-import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
+import { isPageTokenError, projectUrl, refreshPageToken, withPageTokenHeaders } from '../lib/project-path.mjs';
 import {
   NATIVE_BURST_POLL_MS,
   NATIVE_IDLE_POLL_MS,
@@ -23,10 +23,32 @@ const IDLE_ATTACH = /** @type {{ phase: string, message: string, deviceName: str
   error: '',
 }));
 
+/**
+ * 发起带页面令牌的 `/api/native-live` 请求；服务端重启导致 403 `PAGE_TOKEN_INVALID` 时自动续签并重试 1 次。
+ * @param {string} subpath
+ * @param {{ method?: string, headers?: Record<string, string>, body?: string, keepalive?: boolean, signal?: AbortSignal }} [opts]
+ */
+async function fetchNativeLiveWithRefresh(subpath, { method = 'GET', headers = {}, body, keepalive = false, signal } = {}) {
+  const url = projectUrl(subpath);
+  const run = () => fetch(url, {
+    method,
+    headers: withPageTokenHeaders(headers),
+    ...(body !== undefined ? { body } : {}),
+    keepalive,
+    signal,
+  });
+  const res = await run();
+  if (keepalive || res.status !== 403) return res;
+  const payload = await res.clone().json().then((/** @type {any} */ v) => v, () => null);
+  if (!isPageTokenError(res.status, payload)) return res;
+  const refreshed = await refreshPageToken();
+  return refreshed ? run() : res;
+}
+
 export function postNativeLive(/** @type {any} */ body, /** @type {any} */ { keepalive = false, signal } = {}) {
-  return fetch(projectUrl('/api/native-live'), {
+  return fetchNativeLiveWithRefresh('/api/native-live', {
     method: 'POST',
-    headers: withPageTokenHeaders({ 'Content-Type': 'application/json' }),
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
     keepalive,
     signal,
@@ -38,10 +60,9 @@ function createNativeFrameStreamers({ boardId, etagRef, burstUntilRef, paintJpeg
   async function pollFrame() {
     if (isCancelled()) return;
     try {
-      const headers = withPageTokenHeaders(etagRef.current ? { 'If-None-Match': `"${etagRef.current}"` } : {});
-      const res = await fetch(
-        projectUrl(`/api/native-live?boardId=${encodeURIComponent(boardId)}`),
-        { method: 'GET', headers, signal },
+      const res = await fetchNativeLiveWithRefresh(
+        `/api/native-live?boardId=${encodeURIComponent(boardId)}`,
+        { method: 'GET', headers: etagRef.current ? { 'If-None-Match': `"${etagRef.current}"` } : {}, signal },
       );
       if (!isCancelled() && res.status === 200) {
         const nextEtag = res.headers.get('X-Miyoo-Frame-Hash') || res.headers.get('ETag')?.replace(/^"|"$/g, '') || '';
@@ -60,9 +81,9 @@ function createNativeFrameStreamers({ boardId, etagRef, burstUntilRef, paintJpeg
 
   async function startMjpegStream() {
     try {
-      const res = await fetch(
-        projectUrl(`/api/native-live?boardId=${encodeURIComponent(boardId)}&stream=mjpeg`),
-        { method: 'GET', headers: withPageTokenHeaders(), signal },
+      const res = await fetchNativeLiveWithRefresh(
+        `/api/native-live?boardId=${encodeURIComponent(boardId)}&stream=mjpeg`,
+        { method: 'GET', signal },
       );
       if (!res.ok || !res.body?.getReader) {
         if (!isCancelled()) void pollFrame();
@@ -121,9 +142,9 @@ function startNativeStreamSession(params) {
   async function pollAttachPhase() {
     if (cancelled || attachSettled) return;
     try {
-      const res = await fetch(
-        projectUrl(`/api/native-live?boardId=${encodeURIComponent(boardId)}&status=1`),
-        { method: 'GET', headers: withPageTokenHeaders(), signal: controller.signal },
+      const res = await fetchNativeLiveWithRefresh(
+        `/api/native-live?boardId=${encodeURIComponent(boardId)}&status=1`,
+        { method: 'GET', signal: controller.signal },
       );
       if (!cancelled && !attachSettled && res.ok) {
         const data = await res.json().then((/** @type {any} */ v) => v, () => null);

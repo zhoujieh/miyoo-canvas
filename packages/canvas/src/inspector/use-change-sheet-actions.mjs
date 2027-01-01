@@ -3,6 +3,7 @@ import { useCallback } from 'react';
 import { canReplyToItem, canVerifyItem, nextUnverifiedItemId, sameReviewVersion } from './change-sheet-model.mjs';
 import { serializeAvatarExtension } from '../review/review-author.mjs';
 import { requestJson, requestJsonResponse } from '../lib/request-json.mjs';
+import { CHANGES_API } from './changes-api.mjs';
 import { safeRandomUUID } from '@miyoo/schema/uuid';
 
 /** @param {any} opts */
@@ -86,7 +87,7 @@ export function useChangeSheetDeliveryActions(/** @type {any} */ {
     try {
       return await enqueue(async () => {
         const current = payloadRef.current ?? await fetchChanges();
-        const result = await requestJson('/api/changes/notify', {
+        const result = await requestJson(CHANGES_API.notify, {
           method: 'POST',
           withPageToken: true,
           body: {
@@ -141,7 +142,7 @@ export function useChangeSheetDeliveryActions(/** @type {any} */ {
     const ids = Array.isArray(itemIds) ? itemIds.filter(Boolean) : [itemIds].filter(Boolean);
     if (!ids.length) return false;
     return enqueue(() => postChangesWithEtagRetry({
-      url: '/api/changes/recall', itemIds: ids, payloadRef, etagRef, fetchChanges, applyServerPayload, onError: setError,
+      url: CHANGES_API.recall, itemIds: ids, payloadRef, etagRef, fetchChanges, applyServerPayload, onError: setError,
     }));
   }, [enqueue, fetchChanges, applyServerPayload, etagRef, payloadRef, setError]);
 
@@ -153,7 +154,7 @@ export function useChangeSheetDeliveryActions(/** @type {any} */ {
     try {
       return await enqueue(async () => {
         const current = payloadRef.current ?? await fetchChanges();
-        const result = await requestJson('/api/changes/retry', {
+        const result = await requestJson(CHANGES_API.retry, {
           method: 'POST',
           withPageToken: true,
           body: { projectId: current.projectId, batchId },
@@ -180,7 +181,7 @@ export function useChangeSheetDeliveryActions(/** @type {any} */ {
       return await enqueue(async () => {
         const current = payloadRef.current ?? await fetchChanges();
         const etag = etagRef.current ?? 'missing';
-        const result = await requestJson('/api/changes/supersede', {
+        const result = await requestJson(CHANGES_API.supersede, {
           method: 'POST',
           etag,
           withPageToken: true,
@@ -230,7 +231,7 @@ export function useChangeSheetDeliveryActions(/** @type {any} */ {
           }
         }
         const etag = etagRef.current ?? 'missing';
-        return requestJson('/api/changes/verify', {
+        return requestJson(CHANGES_API.verify, {
           method: 'POST',
           etag,
           withPageToken: true,
@@ -258,7 +259,7 @@ export function useChangeSheetDeliveryActions(/** @type {any} */ {
         const nextFocus = nextUnverifiedItemId(result.data?.items ?? [], ids[0]);
         applyServerPayload({ ...(payloadRef.current ?? {}), ...result });
         if (nextFocus && result.data) {
-          const selectRes = await requestJsonResponse('/api/changes', /** @type {any} */ ({
+          const selectRes = await requestJsonResponse(CHANGES_API.root, /** @type {any} */ ({
             method: 'PATCH',
             etag: etagRef.current ?? 'missing',
             withPageToken: true,
@@ -289,7 +290,7 @@ export function useChangeSheetDeliveryActions(/** @type {any} */ {
       try {
         const current = await fetchChanges();
         const etag = etagRef.current ?? 'missing';
-        const result = await requestJson('/api/changes/mark-handled', {
+        const result = await requestJson(CHANGES_API.markHandled, {
           method: 'POST',
           etag,
           withPageToken: true,
@@ -362,7 +363,7 @@ export function useChangeSheetDeliveryActions(/** @type {any} */ {
     const ids = Array.isArray(itemIds) ? itemIds.filter(Boolean) : [itemIds].filter(Boolean);
     if (!ids.length) return false;
     return enqueue(() => postChangesWithEtagRetry({
-      url: '/api/changes/force-dismiss',
+      url: CHANGES_API.forceDismiss,
       itemIds: ids,
       fallbackError: '终止并清除失败，请稍后重试',
       payloadRef,

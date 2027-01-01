@@ -140,9 +140,6 @@ export function computeAvatarLookOffset(/** @type {any} */ {
   };
 }
 
-/** @public */
-export const computeMiyooLookOffset = computeAvatarLookOffset;
-
 /**
  * 解析不同工作状态下的 MiYoo 形象 8 态分层动效参数（含 6 态 IP 表情与 2 态原生声纹竖条变形）。
  */

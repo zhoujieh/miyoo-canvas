@@ -157,7 +157,7 @@ export function useSelectionMode({
         boardId: board?.id,
       }));
     } else {
-      setInspectorVisibility({ showingBoard: false, open: false });
+      setInspectorVisibility({ showingBoard: false, open: next === 'frame' });
       setDirectPrompt(null);
     }
     setMode(next);

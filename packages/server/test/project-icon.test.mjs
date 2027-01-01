@@ -10,8 +10,8 @@ import {
   MAX_DATA_URL_IMAGE_BYTES,
   parseOrcaRepoIcon,
   serveProjectIcon,
-} from '../src/project-icon.mjs';
-import { checkPublicProjectRoute } from '../src/public-review-guard.mjs';
+} from '../src/domains/kernel/project-icon.mjs';
+import { checkPublicProjectRoute } from '../src/domains/security-public/public-review-guard.mjs';
 import { start } from '../src/server.mjs';
 
 const PNG_1X1 = Buffer.from(

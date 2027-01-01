@@ -1,8 +1,8 @@
 // @ts-check
-import { createBrowserSttManager } from '../../voice-browser-stt.mjs';
-import { createVoiceLocalAsrService } from '../../voice-local-asr.mjs';
-import { createLocalPolishManager } from '../../voice-local-polish.mjs';
-import { createVoiceSummarizer } from '../../voice-summarize.mjs';
+import { createBrowserSttManager } from './voice-browser-stt.mjs';
+import { createVoiceLocalAsrService } from './voice-local-asr.mjs';
+import { createLocalPolishManager } from './voice-local-polish.mjs';
+import { createVoiceSummarizer } from './voice-summarize.mjs';
 import { defineDomain } from '../service-container.mjs';
 
 export const voiceDomain = defineDomain({
@@ -28,6 +28,7 @@ export const voiceDomain = defineDomain({
         ? null
         : createVoiceLocalAsrService({
             miyooHomeDir: ctx.capturedMiyooHome,
+            subprocessSupervisor: ctx.container?.has?.('subprocessSupervisor') ? ctx.get('subprocessSupervisor') : null,
             ...ctx.options?.voiceLocalAsrOptions,
           })),
       dispose: svc => svc?.dispose?.(),
@@ -37,6 +38,7 @@ export const voiceDomain = defineDomain({
         ? null
         : createLocalPolishManager({
             miyooHomeDir: ctx.capturedMiyooHome,
+            subprocessSupervisor: ctx.container?.has?.('subprocessSupervisor') ? ctx.get('subprocessSupervisor') : null,
             ...ctx.options?.voiceLocalPolishOptions,
           })),
       dispose: mgr => {

@@ -79,7 +79,7 @@ export function RunnerStageContent({
             <div className="device-screen" data-device={board.device.kind} data-board-theme={board.theme} data-surface-kind="native-app" style={{ width: shellW, height: shellH }}>
               <Suspense fallback={null}>
                 <NativeContainer
-                  key={`${board.id}:${state.nativePlatform}`}
+                  key={`${board.id}:${state.nativePlatform}:${nativeTarget?.deviceId || 'auto'}`}
                   board={board}
                   posterUrl={posterUrl}
                   rawSrc={nativePoster || ''}

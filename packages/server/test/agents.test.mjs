@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { createAgentRegistry, expectedOrcaAgentId } from '../src/agents.mjs';
-import { createOrcaHostAdapter, extractOrcaSessionTitle } from '../src/host-wakeup.mjs';
+import { createAgentRegistry, expectedOrcaAgentId } from '../src/domains/agents-host/agents.mjs';
+import { createOrcaHostAdapter, extractOrcaSessionTitle } from '../src/domains/agents-host/host-wakeup.mjs';
 import {
   agentAckChanges,
   agentGetChanges,
@@ -15,12 +15,12 @@ import {
   mutateChangeSheetDrafts,
   notifyChanges,
   retryBatchDelivery,
-} from '../src/changes.mjs';
-import { recordRecentProject } from '../src/control.mjs';
-import { sanitizeDisplayName } from '../src/presence.mjs';
-import { projectIdFor } from '../src/project-location.mjs';
+} from '../src/domains/changes/changes.mjs';
+import { recordRecentProject } from '../src/domains/kernel/control.mjs';
+import { sanitizeDisplayName } from '../src/domains/collab/presence.mjs';
+import { projectIdFor } from '../src/domains/kernel/project-location.mjs';
 import { start } from '../src/server.mjs';
-import { closeAllLedgers } from '../src/sqlite-ledger.mjs';
+import { closeAllLedgers } from '../src/domains/storage/sqlite-ledger.mjs';
 const cleanupTemp = temp => (closeAllLedgers(), rm(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 }));
 
 test('[业务] createAgentRegistry 登记、心跳续期、超时清理与主动注销', () => {
@@ -112,7 +112,7 @@ test('[隔离] 多项目同开时 /api/agents 严格按项目隔离，且不串�
 
   const regA = await fetch(`${app.origin}/proj-a/api/agents`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'X-Miyoo-Control-Token': app.controlToken },
     body: JSON.stringify({ agentId: 'agent-a', name: 'Claude', projectId: idA }),
   });
   assert.equal(regA.status, 200);
@@ -120,7 +120,7 @@ test('[隔离] 多项目同开时 /api/agents 严格按项目隔离，且不串�
   // 试图用 projectId B 登记到 project A 应被拒绝
   const cross = await fetch(`${app.origin}/proj-a/api/agents`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'X-Miyoo-Control-Token': app.controlToken },
     body: JSON.stringify({ agentId: 'agent-b', name: 'Gemini', projectId: idB }),
   });
   assert.equal(cross.status, 403);
@@ -262,7 +262,7 @@ test('[隔离] M1: 登记防覆盖劫持、租约令牌校验、自定义绑定�
 
   const postAgent = (body, headers = {}) => fetch(`${app.origin}/${app.slug}/api/agents`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...headers },
+    headers: { 'Content-Type': 'application/json', ...(!headers['X-Miyoo-Agent-Token'] ? { 'X-Miyoo-Control-Token': app.controlToken } : {}), ...headers },
     body: JSON.stringify(body),
   });
 
@@ -361,14 +361,14 @@ test('[业务] 建议1 & M3: 展示名清洗控制字符，在场与写入强制
   // 含控制字符的名称被清洗；纯控制字符被拒绝
   const badNameRes = await fetch(`${app.origin}/${app.slug}/api/agents`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'X-Miyoo-Control-Token': app.controlToken },
     body: JSON.stringify({ agentId: trustedId, name: '\u0000\n  ', sessionId, projectId }),
   });
   assert.equal(badNameRes.status, 422);
 
   const regRes = await fetch(`${app.origin}/${app.slug}/api/agents`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'X-Miyoo-Control-Token': app.controlToken },
     body: JSON.stringify({ agentId: trustedId, agentType: 'claude\ncode', name: '  Claude\u202e\n  Bot ', sessionId, projectId }),
   });
   assert.equal(regRes.status, 200);
@@ -768,7 +768,7 @@ test('[业务] 建议2: profile.json 已绑定 agentId 禁止无会话或错会�
 
   const postAgent = (body, headers = {}) => fetch(`${app.origin}/${app.slug}/api/agents`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Origin: app.origin, ...headers },
+    headers: { 'Content-Type': 'application/json', Origin: app.origin, ...(!headers['X-Miyoo-Agent-Token'] ? { 'X-Miyoo-Control-Token': app.controlToken } : {}), ...headers },
     body: JSON.stringify(body),
   });
 
@@ -1049,7 +1049,7 @@ test('[业务] S1: GET /api/agents 不注入 ownedBoardIds/ownedSceneIds，与 S
 
   const postRes = await fetch(`${app.origin}/${app.slug}/api/agents`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Origin: app.origin },
+    headers: { 'Content-Type': 'application/json', Origin: app.origin, 'X-Miyoo-Control-Token': app.controlToken },
     body: JSON.stringify({ agentId: dynAgentId, agentType: 'claude-code', name: 'Claude', sessionId: sess, projectId }),
   });
   assert.equal(postRes.status, 200);
@@ -1196,7 +1196,7 @@ test('[业务] Issue #95: start({ hostAdapter }) 通过 /api/agents 异步同步
 
   const postRes = await fetch(`${app.origin}/${app.slug}/api/agents`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Origin: app.origin },
+    headers: { 'Content-Type': 'application/json', Origin: app.origin, 'X-Miyoo-Control-Token': app.controlToken },
     body: JSON.stringify({ agentId, agentType: 'antigravity', name: 'Antigravity', sessionId: sess, projectId }),
   });
   assert.equal(postRes.status, 200);

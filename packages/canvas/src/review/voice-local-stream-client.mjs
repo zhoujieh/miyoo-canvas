@@ -1,5 +1,6 @@
 // @ts-check
-import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
+import { projectUrl, withPageTokenHeaders } from '../lib/project-path.mjs';
+import { VOICE_API } from './voice-api.mjs';
 
 export const VOICE_STREAM_SAMPLE_RATE = 16_000;
 export const VOICE_STREAM_DEFAULT_CHUNK_MS = 180;
@@ -93,11 +94,11 @@ async function requestStreamApi(/** @type {any} */ subpath, /** @type {any} */ {
 }
 
 export function fetchVoiceStreamStatus(/** @type {any} */ opts) {
-  return requestStreamApi('/api/voice/stream/status', { ...opts, method: 'GET' });
+  return requestStreamApi(VOICE_API.streamStatus, { ...opts, method: 'GET' });
 }
 
 export function prepareVoiceStreamRuntime(/** @type {any} */ opts) {
-  return requestStreamApi('/api/voice/stream/prepare', { ...opts, method: 'POST', body: {} });
+  return requestStreamApi(VOICE_API.streamPrepare, { ...opts, method: 'POST', body: {} });
 }
 
 /** 将内存中尚未定稿的 PCM 通过新会话一次性送服务端 Pass-2 兜底定稿。 */
@@ -106,16 +107,16 @@ async function recoverBufferedPcmViaPass2(/** @type {any[]} */ chunks, /** @type
   const merged = mergeTypedChunks(chunks, opts.chunkFormat);
   if (!merged.length) return { empty: true, text: '', isFinal: true, pass2: false };
   const { sampleRate, chunkFormat, fetchImpl, doc, baseUrl, signal } = opts;
-  const started = await requestStreamApi('/api/voice/stream/session', { method: 'POST', body: { action: 'start', sampleRate, format: chunkFormat }, fetchImpl, doc, baseUrl, signal });
+  const started = await requestStreamApi(VOICE_API.streamSession, { method: 'POST', body: { action: 'start', sampleRate, format: chunkFormat }, fetchImpl, doc, baseUrl, signal });
   const sid = started.sessionId;
   try {
     for (let off = 0; off < merged.length; off += MAX_FALLBACK_POST_SAMPLES) {
       const slice = merged.subarray(off, Math.min(merged.length, off + MAX_FALLBACK_POST_SAMPLES));
-      await requestStreamApi('/api/voice/stream/session', { method: 'POST', body: { action: 'chunk', sessionId: sid, format: chunkFormat, audioBase64: encodeSamplesToBase64(slice, chunkFormat) }, fetchImpl, doc, baseUrl, signal });
+      await requestStreamApi(VOICE_API.streamSession, { method: 'POST', body: { action: 'chunk', sessionId: sid, format: chunkFormat, audioBase64: encodeSamplesToBase64(slice, chunkFormat) }, fetchImpl, doc, baseUrl, signal });
     }
-    return await requestStreamApi('/api/voice/stream/session', { method: 'POST', body: { action: 'finish', sessionId: sid }, fetchImpl, doc, baseUrl, signal });
+    return await requestStreamApi(VOICE_API.streamSession, { method: 'POST', body: { action: 'finish', sessionId: sid }, fetchImpl, doc, baseUrl, signal });
   } catch (err) {
-    void requestStreamApi('/api/voice/stream/session', { method: 'POST', body: { action: 'cancel', sessionId: sid }, fetchImpl, doc, baseUrl })
+    void requestStreamApi(VOICE_API.streamSession, { method: 'POST', body: { action: 'cancel', sessionId: sid }, fetchImpl, doc, baseUrl })
       .catch((/** @type {unknown} */ cancelErr) => { console.debug?.('[voice-stream] recovery-cancel', cancelErr); });
     throw err;
   }
@@ -151,13 +152,13 @@ async function executeFinalizeSegment(st, { segmentId, signal } = {}) {
     st.queuedChunks = [];
     try {
       const recovered = await recoverBufferedPcmViaPass2(buffered, { sampleRate, chunkFormat, fetchImpl, doc, baseUrl, signal });
-      const reopened = await requestStreamApi('/api/voice/stream/session', { method: 'POST', body: { action: 'start', sampleRate, format: chunkFormat }, fetchImpl, doc, baseUrl, signal })
+      const reopened = await requestStreamApi(VOICE_API.streamSession, { method: 'POST', body: { action: 'start', sampleRate, format: chunkFormat }, fetchImpl, doc, baseUrl, signal })
         .catch((/** @type {unknown} */ err) => { console.debug?.('[voice-stream] reopen', err); return null; });
       if (reopened?.sessionId) {
         if (st.activeSessionId === sessionId) {
           st.activeSessionId = reopened.sessionId;
         } else {
-          void requestStreamApi('/api/voice/stream/session', { method: 'POST', body: { action: 'cancel', sessionId: reopened.sessionId }, fetchImpl, doc, baseUrl })
+          void requestStreamApi(VOICE_API.streamSession, { method: 'POST', body: { action: 'cancel', sessionId: reopened.sessionId }, fetchImpl, doc, baseUrl })
             .catch((/** @type {unknown} */ err) => { console.debug?.('[voice-stream] reopen-cancel', err); });
         }
       }
@@ -169,7 +170,7 @@ async function executeFinalizeSegment(st, { segmentId, signal } = {}) {
       return { segmentId: segmentId || '', text: '', empty: true, pass2: false, isFinal: true };
     }
   }
-  const data = await requestStreamApi('/api/voice/stream/session', { method: 'POST', body: { action: 'finalize_segment', sessionId, segmentId }, fetchImpl, doc, baseUrl, signal });
+  const data = await requestStreamApi(VOICE_API.streamSession, { method: 'POST', body: { action: 'finalize_segment', sessionId, segmentId }, fetchImpl, doc, baseUrl, signal });
   const text = typeof data?.text === 'string' ? data.text.trim() : '';
   const empty = Boolean(data?.empty || !text);
   return { ...data, segmentId: data?.segmentId || segmentId || '', text: empty ? '' : text, empty, isFinal: true };
@@ -188,12 +189,12 @@ async function executeFinishStream(st, { signal } = {}) {
   try {
     let data;
     if (st.transientStreamError) {
-      void requestStreamApi('/api/voice/stream/session', { method: 'POST', body: { action: 'cancel', sessionId }, fetchImpl, doc, baseUrl })
+      void requestStreamApi(VOICE_API.streamSession, { method: 'POST', body: { action: 'cancel', sessionId }, fetchImpl, doc, baseUrl })
         .catch((/** @type {unknown} */ err) => { console.debug?.('[voice-stream] cancel-stale', err); });
       data = await recoverBufferedPcmViaPass2(buffered.length ? buffered : st.retainedChunks, { sampleRate, chunkFormat, fetchImpl, doc, baseUrl, signal });
       st.transientStreamError = null;
     } else {
-      data = await requestStreamApi('/api/voice/stream/session', { method: 'POST', body: { action: 'finish', sessionId }, fetchImpl, doc, baseUrl, signal });
+      data = await requestStreamApi(VOICE_API.streamSession, { method: 'POST', body: { action: 'finish', sessionId }, fetchImpl, doc, baseUrl, signal });
     }
     st.setStreaming(false);
     st.lastFailedSessionId = null;
@@ -247,11 +248,11 @@ export function createVoiceLocalStreamClient(/** @type {any} */ {
     if (st.activeSessionId) await cancel().catch((/** @type {unknown} */ err) => { console.debug?.('[voice-stream]', err); });
     else if (st.lastFailedSessionId) {
       const staleId = st.lastFailedSessionId; st.lastFailedSessionId = null;
-      await requestStreamApi('/api/voice/stream/session', { method: 'POST', body: { action: 'cancel', sessionId: staleId }, fetchImpl, doc, baseUrl }).catch((/** @type {unknown} */ err) => { console.debug?.('[voice-stream]', err); });
+      await requestStreamApi(VOICE_API.streamSession, { method: 'POST', body: { action: 'cancel', sessionId: staleId }, fetchImpl, doc, baseUrl }).catch((/** @type {unknown} */ err) => { console.debug?.('[voice-stream]', err); });
     }
     if (clearRetained) resetRetainedBuffer(); else st.segmentRetainedChunks = [];
     st.queuedChunks = []; st.inflightDrain = null; st.transientStreamError = null; st.lastPartialText = '';
-    const data = await requestStreamApi('/api/voice/stream/session', { method: 'POST', body: { action: 'start', sampleRate, format: chunkFormat }, fetchImpl, doc, baseUrl, signal });
+    const data = await requestStreamApi(VOICE_API.streamSession, { method: 'POST', body: { action: 'start', sampleRate, format: chunkFormat }, fetchImpl, doc, baseUrl, signal });
     st.activeSessionId = data.sessionId;
     st.setStreaming(true);
     return data;
@@ -265,7 +266,7 @@ export function createVoiceLocalStreamClient(/** @type {any} */ {
         const merged = mergeTypedChunks(st.queuedChunks.splice(0, st.queuedChunks.length), chunkFormat);
         if (!merged.length) continue;
         try {
-          const data = await requestStreamApi('/api/voice/stream/session', { method: 'POST', body: { action: 'chunk', sessionId: st.activeSessionId, format: chunkFormat, audioBase64: encodeSamplesToBase64(merged, chunkFormat) }, fetchImpl, doc, baseUrl, signal });
+          const data = await requestStreamApi(VOICE_API.streamSession, { method: 'POST', body: { action: 'chunk', sessionId: st.activeSessionId, format: chunkFormat, audioBase64: encodeSamplesToBase64(merged, chunkFormat) }, fetchImpl, doc, baseUrl, signal });
           lastRes = data;
           if (typeof data?.text === 'string' && data.text !== st.lastPartialText) { st.lastPartialText = data.text; onPartial?.(data.text, data); }
         } catch (err) { st.transientStreamError = err; onError?.(err, { canRetry: hasRetryableAudio(), transient: true }); break; }
@@ -322,7 +323,7 @@ export function createVoiceLocalStreamClient(/** @type {any} */ {
     st.activeSessionId = null; st.lastFailedSessionId = null; st.queuedChunks = []; st.transientStreamError = null;
     st.setStreaming(false);
     if (!sessionId) return { status: 'cancelled', empty: true, text: '' };
-    return await requestStreamApi('/api/voice/stream/session', { method: 'POST', body: { action: 'cancel', sessionId }, fetchImpl, doc, baseUrl })
+    return await requestStreamApi(VOICE_API.streamSession, { method: 'POST', body: { action: 'cancel', sessionId }, fetchImpl, doc, baseUrl })
       .catch((/** @type {unknown} */ err) => { console.debug?.('[voice-stream] cancel', err); return { status: 'cancelled', empty: true, text: '' }; });
   }
 

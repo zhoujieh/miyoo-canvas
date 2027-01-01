@@ -510,8 +510,8 @@ test('[业务] companion-entry（#130K）：368px 舒展胶囊、展开保留极
     CAPSULE_EXPANDED_WIDTH,
     CAPSULE_SINGLE_ROW_HEIGHT,
     CompanionCapsule,
-    estimateCapsuleTextWidthPx,
-    resolveCapsuleMultilineState,
+    estimateComposerTextWidthPx,
+    resolveComposerMultilineState,
     resolveLeadingIconMorph,
   } = await loadBundledModule('src/agents/companion-capsule.jsx', {
     shimReactDom: true,
@@ -634,25 +634,25 @@ test('[业务] companion-entry（#130K）：368px 舒展胶囊、展开保留极
   assert.doesNotMatch(reducedMorphHtml, /data-testid="companion-morph-ghost-avatar"/);
 
   // 3) 单行 ⇄ 多行防震荡滞回：进入多行变宽后绝不在临界字数反跳单行，删至显著低于阈值或清空才平稳回归
-  assert.equal(resolveCapsuleMultilineState({ prevMultiline: true, text: '', measuredMulti: false, singleLineWidth: 224 }), false);
-  assert.equal(resolveCapsuleMultilineState({ prevMultiline: false, text: 'a\nb', measuredMulti: false, singleLineWidth: 224 }), true);
-  assert.equal(resolveCapsuleMultilineState({ prevMultiline: false, text: '刚好折行文本', measuredMulti: true, singleLineWidth: 224 }), true);
+  assert.equal(resolveComposerMultilineState({ prevMultiline: true, text: '', measuredMulti: false, singleLineWidth: 224 }), false);
+  assert.equal(resolveComposerMultilineState({ prevMultiline: false, text: 'a\nb', measuredMulti: false, singleLineWidth: 224 }), true);
+  assert.equal(resolveComposerMultilineState({ prevMultiline: false, text: '刚好折行文本', measuredMulti: true, singleLineWidth: 224 }), true);
   assert.equal(
-    resolveCapsuleMultilineState({ prevMultiline: true, text: '刚好折行进入多行的文本', measuredMulti: false, singleLineWidth: 224, textWidth: 218 }),
+    resolveComposerMultilineState({ prevMultiline: true, text: '刚好折行进入多行的文本', measuredMulti: false, singleLineWidth: 224, textWidth: 218 }),
     true,
     '变宽后刚进入多行的临界文本保持 multiline 绝不震荡回弹',
   );
   assert.equal(
-    resolveCapsuleMultilineState({ prevMultiline: true, text: '删去少量字符仍靠近阈值', measuredMulti: false, singleLineWidth: 224, textWidth: 196 }),
+    resolveComposerMultilineState({ prevMultiline: true, text: '删去少量字符仍靠近阈值', measuredMulti: false, singleLineWidth: 224, textWidth: 196 }),
     true,
     '滞回死区内继续保持 multiline',
   );
   assert.equal(
-    resolveCapsuleMultilineState({ prevMultiline: true, text: '短句', measuredMulti: false, singleLineWidth: 224, textWidth: 140 }),
+    resolveComposerMultilineState({ prevMultiline: true, text: '短句', measuredMulti: false, singleLineWidth: 224, textWidth: 140 }),
     false,
     '明显低于单行回退阈值后平稳回到单行',
   );
-  assert.ok(estimateCapsuleTextWidthPx('中文宽度估算', 16) > estimateCapsuleTextWidthPx('abcdef', 16));
+  assert.ok(estimateComposerTextWidthPx('中文宽度估算', 16) > estimateComposerTextWidthPx('abcdef', 16));
 
   // 4) + 弹窗迁移为顶层 Portal AgentPickerPopover（above + start + 8px 锚边），且单行稳态释放高度锁定
   let capturedPopover = null;

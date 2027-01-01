@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { SCHEMA_VERSION, validate } from '@miyoo/schema';
-import { projectScope as serverProjectScope } from '../packages/server/src/project.mjs';
-import { profileDirFor, projectIdFor } from '../packages/server/src/project-location.mjs';
+import { projectScope as serverProjectScope } from '../packages/server/src/domains/kernel/project.mjs';
+import { profileDirFor, projectIdFor } from '../packages/server/src/domains/kernel/project-location.mjs';
 import {
   computeLocalProjectScope,
   computeProjectScopeFromPaths,
@@ -50,7 +50,7 @@ test('computeProjectScopeFromPaths 与服务端 projectScope 算法严格一致'
     const descReal = await realpath(descDir);
     const profileReal = await realpath(profileDir);
 
-    const serverProjectSrc = await readFile(new URL('../packages/server/src/project.mjs', import.meta.url), 'utf8');
+    const serverProjectSrc = await readFile(new URL('../packages/server/src/domains/kernel/project.mjs', import.meta.url), 'utf8');
     assert.match(
       serverProjectSrc,
       /createHash\('sha256'\)\.update\(JSON\.stringify\(\[await realpath\(descDir\), profileDir && await realpath\(profileDir\)\]\)\)\.digest\('hex'\)/,
@@ -600,5 +600,53 @@ test('[安全] P0-2①：pull-feedback mergeAnnotations 合入远端新增标注
   assert.equal(item['x-anchor']['x-trust-domain'], 'public');
   assert.equal(item['x-anchor'].sourceHint, undefined);
   assert.equal(item['x-anchor'].trail[0].replayable, false);
+});
+
+test('pullFeedback 同步 .webp 锚点裁剪图与 review-media 合法扩展名集合一致', async () => {
+  await withTempDir(async root => {
+    const localProject = path.join(root, 'local-proj');
+    const remoteProject = path.join(root, 'remote-proj');
+    const localHome = path.join(root, 'local-home');
+    const remoteHome = path.join(root, 'remote-home');
+    const CROP_ID = '33333333-3333-4333-8333-333333333333';
+
+    await mkdir(path.join(localProject, 'canvas'), { recursive: true });
+    await mkdir(path.join(remoteProject, 'canvas'), { recursive: true });
+    await mkdir(localHome, { recursive: true });
+    await mkdir(remoteHome, { recursive: true });
+
+    const remoteScope = 'a'.repeat(64);
+    const remoteMediaDir = path.join(remoteHome, 'review-media', remoteScope);
+    await mkdir(remoteMediaDir, { recursive: true });
+    const fakeWebp = Buffer.from('RIFF\x10\x00\x00\x00WEBPVP8 fake-crop');
+    await writeFile(path.join(remoteMediaDir, `${CROP_ID}.webp`), fakeWebp);
+
+    await writeFile(path.join(remoteProject, 'canvas', 'annotations.json'), JSON.stringify({
+      schema: SCHEMA_VERSION,
+      items: [{
+        id: 'ann-webp-1',
+        scene: 'home',
+        point: { x: 0.3, y: 0.4 },
+        text: '带 WebP 锚点截图',
+        status: 'open',
+        'x-anchor': {
+          version: 2,
+          cropRef: { id: CROP_ID, mime: 'image/webp', w: 64, h: 64 },
+        },
+      }],
+    }, null, 2));
+
+    const res = await pullFeedback({
+      projectDir: localProject,
+      remote: remoteProject,
+      homeDir: localHome,
+      remoteHome,
+      remoteScope,
+    });
+    assert.deepEqual(res.media.copied, [CROP_ID]);
+    assert.deepEqual(res.media.missing, []);
+    const copiedBytes = await readFile(path.join(localHome, 'review-media', res.localScope, `${CROP_ID}.webp`));
+    assert.deepEqual(copiedBytes, fakeWebp);
+  });
 });
 

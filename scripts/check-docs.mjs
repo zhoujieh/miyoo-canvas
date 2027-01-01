@@ -213,6 +213,27 @@ export function docGovernanceViolations(rootDir = defaultRoot, { strictLegacy = 
         errors.push(`架构文档超过 ${MAX_ARCHITECTURE_LINES} 行上限（${lines}）：docs/architecture/${rel}`);
       }
     }
+    const archMapPath = path.join(archDir, '架构与功能地图.md');
+    if (existsSync(archMapPath)) {
+      const featuresDir = path.join(archDir, 'features');
+      const archCorpus = [
+        readFileSync(archMapPath, 'utf8'),
+        ...(existsSync(featuresDir)
+          ? walkFiles(featuresDir).filter(f => f.endsWith('.md')).map(f => readFileSync(path.join(featuresDir, f), 'utf8'))
+          : []),
+      ].join('\n');
+      for (const relParent of ['packages/canvas/src', 'packages/server/src/domains']) {
+        const absParent = path.join(rootDir, relParent);
+        if (!existsSync(absParent)) continue;
+        for (const entry of readdirSync(absParent, { withFileTypes: true })) {
+          if (!entry.isDirectory() || IGNORED_SYSTEM_FILES.has(entry.name)) continue;
+          const fullRel = `${relParent}/${entry.name}`;
+          if (!archCorpus.includes(fullRel)) {
+            errors.push(`架构地图未覆盖一级目录：${fullRel}（请在 docs/architecture/架构与功能地图.md 或 features/*.md 中登记）`);
+          }
+        }
+      }
+    }
   }
 
   const activeDocs = [
@@ -269,7 +290,7 @@ export function docGovernanceViolations(rootDir = defaultRoot, { strictLegacy = 
     // 已登记的 MIYOO_* 环境变量（含 #28 新增：AGENT_ID/ORCA_SESSION_ID 用于 MCP 修改单调用者身份，PROFILE 指定配置目录，E2E_SHOT_DIR 指定 E2E 截图输出目录；#157 新增公网评审台参数）
     const registered = new Set(['HOME', 'PROJECT', 'SERVER', 'PORT', 'IDLE_MS', 'CANVAS_DIST',
       'CHROME', 'CHROME_PATH', 'SNAPSHOT_CONCURRENCY', 'SNAPSHOT_TTL_MS', 'DECOUPLE_WORDLIST', 'FILL_CONTROL_OVERRIDE',
-      'AGENT_ID', 'ORCA_SESSION_ID', 'PROFILE', 'E2E_SHOT_DIR',
+      'AGENT_ID', 'ORCA_SESSION_ID', 'PROFILE', 'E2E_SHOT_DIR', 'FIGMA_TOKEN',
       'BASE_DOMAIN', 'PUBLIC_PROTOCOL', 'PUBLIC_PORT', 'BIND_HOST', 'SERVER_MODE', 'CLOUD_CONFIG',
       'SESSION_SECRET', 'SYNC_TOKEN', 'PUBLIC_ADMIN_TOKEN',
       'VOICE_API_BASE_URL', 'VOICE_API_KEY', 'VOICE_MODEL', 'VOICE_SYSTEM_PROMPT', 'VOICE_ALLOW_NO_KEY', 'VOICE_PREFER_STT',

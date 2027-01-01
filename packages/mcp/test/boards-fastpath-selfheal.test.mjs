@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { projectIdFor } from '../../server/src/project-location.mjs';
+import { projectIdFor } from '../../server/src/domains/kernel/project-location.mjs';
 import { start } from '../../server/src/server.mjs';
-import { closeAllLedgers, listOpLog } from '../../server/src/sqlite-ledger.mjs';
+import { closeAllLedgers, listOpLog } from '../../server/src/domains/storage/sqlite-ledger.mjs';
 import { createCanvasTools } from '../src/server.mjs';
 import { handleComponentLibraryTool } from '../src/tools/component-library.mjs';
 

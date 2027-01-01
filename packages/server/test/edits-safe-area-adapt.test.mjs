@@ -23,7 +23,7 @@ test('[业务] edits：context.safeAreaAdapt 校验 422 拦截、合法写入与
   const { address, port } = app.server.address();
   const host = new URL(app.origin).host;
   const req = (method, url, headers = {}, body = undefined) => new Promise((resolve, reject) => {
-    const r = http.request({ host: address, port, path: '/' + app.slug + url, method, headers: { Host: host, Origin: app.origin, ...headers } }, res => {
+    const r = http.request({ host: address, port, path: '/' + app.slug + url, method, headers: { Host: host, Origin: app.origin, ...(method !== 'GET' ? { 'X-Miyoo-Control-Token': app.controlToken } : {}), ...headers } }, res => {
       const chunks = [];
       res.on('data', c => chunks.push(c));
       res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(Buffer.concat(chunks).toString()) }));

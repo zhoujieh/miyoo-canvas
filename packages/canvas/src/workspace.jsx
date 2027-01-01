@@ -1,6 +1,6 @@
 // @ts-check
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Center, LayoutPanel as RawLayoutPanel, Text as RawText } from './ui/workspace-controls';
+import { Center, LayoutPanel as RawLayoutPanel, PanelClose, Text as RawText, ToolButton as RawToolButton } from './ui/workspace-ui';
 import { Canvas as RawCanvas } from './canvas/canvas';
 import { BACK_BOUNDARY_NOTICE, useBoardBridges } from './board/board-bridge';
 import { useBoardMoves, useCanvasData } from './canvas/canvas-data';
@@ -33,9 +33,8 @@ import { countChangeSheetEntryItems, hasChangeSheetDeliveryFallback, isChangeShe
 import { ChangeSheetToolbarButton as RawChangeSheetToolbarButton } from './inspector/change-sheet-trigger';
 import { useChangeSheet } from './inspector/use-change-sheet';
 import { useStyleDrafts } from './inspector/style-drafts';
-import { PanelClose, ToolButton as RawToolButton } from './ui/workspace-ui';
 import { MOTION_PRESETS, MotionPanel as RawMotionPanel } from './ui/motion';
-import { projectSlugFromLocation } from './canvas/project-path.mjs';
+import { projectSlugFromLocation } from './lib/project-path.mjs';
 import { resolveRestoreSceneTarget, resolveSceneEntryById } from './workspace/scene-navigation-model.mjs';
 import { EmptyScenesGuide } from './workspace/empty-scenes-guide';
 import { WorkspaceChangeSheetContent, createWorkspaceNoteHandlers, locateWorkspaceChangeItem } from './workspace/workspace-change-sheet';
@@ -48,10 +47,12 @@ import { useAgentSelection } from './workspace/use-agent-selection';
 import { createCapabilityGate } from './workspace/capabilities.mjs';
 import { confirmReviewerEntry, hasConfirmedReviewerEntry, shouldShowReviewerEntry } from './review/review-author.mjs';
 import { useExpandBoard } from './flow/use-expand-board';
+import { FigmaImportOverlays, useWorkspaceFrameFigma } from './workspace/use-workspace-frame-figma';
 import { WORKSPACE_COMMANDS, createWorkspaceStore } from './workspace/workspace-store.mjs';
 import {
   clearWorkspaceSelectedChangeItem,
   dispatchWorkspaceComment,
+  useCanvasBags,
   useOpenExternalBrowser,
   useWorkspaceBusWiring,
   useWorkspaceRightTabSync,
@@ -81,12 +82,13 @@ function storage() { try { return window.localStorage; } catch { return undefine
 function sessionStorageSafe() { try { return window.sessionStorage; } catch { return undefined; } }
 
 /** @param {any} props */
-function WorkspaceOverlaysFooter({ helpOpen, setHelpOpen, capabilities, serviceLogin, overlaysNode, reviewerEntryOpen, setReviewerEntryOpen, review, scope }) {
+function WorkspaceOverlaysFooter({ helpOpen, setHelpOpen, capabilities, serviceLogin, overlaysNode, figmaImport, reviewerEntryOpen, setReviewerEntryOpen, review, scope }) {
   return (
     <>
       {helpOpen && <Suspense fallback={null}><ShortcutGuide open={helpOpen} setOpen={setHelpOpen} capabilities={capabilities} /></Suspense>}
       {(serviceLogin.guideOpen || Boolean(serviceLogin.activeService)) && <Suspense fallback={null}><ServiceLoginOverlay login={serviceLogin} /></Suspense>}
       {overlaysNode}
+      <FigmaImportOverlays controller={figmaImport} />
       {reviewerEntryOpen && (
         <Suspense fallback={null}>
           <PublicReviewerEntryDialog isOpen profile={review.authorProfile} defaultName={review.defaultAuthorName}
@@ -191,7 +193,7 @@ function Workspace({
 
   const canvasHistory = useCanvasHistory({
     getLatestSnapshot: () => patchDocument.getLatestSnapshot?.() ?? { data, etags: data.etags ?? {} },
-    canEditCanvas: capabilities.canEditCanvas, canWriteAnnotation: capabilities.canWriteAnnotation, isPublicReview,
+    patchDocument, canEditCanvas: capabilities.canEditCanvas, canWriteAnnotation: capabilities.canWriteAnnotation, isPublicReview,
     onAfterRestore: command => {
       const targetScene = resolveRestoreSceneTarget({ command, currentId: current.id, entries, sceneBoards: scene?.boards ?? [], model });
       if (targetScene) chooseScene(targetScene);
@@ -228,7 +230,7 @@ function Workspace({
   }));
 
   const hasInspector = capabilities.canEditCanvas
-    ? (mode === 'edit' ? (Boolean(styles.element) || (showingBoard && (Boolean(board) || Boolean(sectionItem)))) : (mode === 'preview' && (Boolean(board) || Boolean(sectionItem) || selectedBoardIds.length >= 2)))
+    ? (mode === 'frame' || (mode === 'edit' ? (Boolean(styles.element) || (showingBoard && (Boolean(board) || Boolean(sectionItem)))) : (mode === 'preview' && (Boolean(board) || Boolean(sectionItem) || selectedBoardIds.length >= 2))))
     : (capabilities.canManageScenarios && mode === 'preview' && Boolean(board) && Boolean(selected));
   const inspectorVisible = hasInspector && inspectorOpen && (mode !== 'preview' || showingBoard) && (mode !== 'edit' || Boolean(styles.element) || showingBoard);
   const floating = !inspectorPinned && !drawerLayout && (mode === 'edit' || showingBoard || !inspectorOpen);
@@ -322,6 +324,7 @@ function Workspace({
     onClearSelection: () => handleSelectBoard(null, true),
   });
   const expandBoard = useExpandBoard(/** @type {any} */ ({ data, model, scene, styles, history, patchDocument, locateBoard, changeMode, showTransientStatus }));
+  const { frameCreation, figmaImport } = useWorkspaceFrameFigma({ data, scene, current, entries, model, history, changeMode, chooseScene, selectBoard: handleSelectBoard, locateBoard, refreshData, showTransientStatus, canEditCanvas: capabilities.canEditCanvas, isPublicReview });
   const companionSuppressedBoardIds = useMemo(() => new Set([...refreshingBoardIds, ...workspaceActivity.activeGlowBoardIds]), [refreshingBoardIds, workspaceActivity.activeGlowBoardIds]);
   const showEmptyCanvasChat = shouldShowEmptyCanvasChat(/** @type {any} */ ({ entries, scene, canCollaborateAgent: capabilities.canCollaborateAgent, isPublicReview }));
   const companion = useCompanionWorkspace(/** @type {any} */ ({
@@ -360,13 +363,11 @@ function Workspace({
   };
   const scenes = <Scenes scope={data.scope} current={current} suppressActive={hasActiveOverlay} onSwitch={handleSwitchSceneNav} onPrewarmScene={(/** @type {any} */ target) => { if (target?.id && target.id !== current.id) void bridges?.prewarmBoardSnapshots?.(model.scene(target.id)?.boards?.map((/** @type {any} */ b) => b.id)); }} onRenameGroup={capabilities.canEditCanvas ? sceneActions.renameScene : undefined} onUpdateGroupIcon={capabilities.canEditCanvas ? sceneActions.updateSceneIcon : undefined} onDeleteGroup={capabilities.canEditCanvas ? sceneActions.deleteScene : undefined} onReorderGroups={capabilities.canEditCanvas ? sceneActions.reorderScenes : undefined} onRenameCategory={capabilities.canEditCanvas ? sceneActions.renameCategory : undefined} onDeleteCategory={capabilities.canEditCanvas ? sceneActions.deleteCategory : undefined} onMoveSceneToCategory={capabilities.canEditCanvas ? sceneActions.moveSceneToCategory : undefined} groups={model.navigation} editingId={sceneActions.editingSceneId} onEditingIdChange={sceneActions.setEditingSceneId} sceneActivityById={workspaceActivity.sceneActivityById} categoryActivityById={workspaceActivity.categoryActivityById} settledSceneIds={workspaceActivity.settledSceneIds} canCollaborateAgent={capabilities.canCollaborateAgent} />;
   const inspectorClose = <ToolButton size={16} label="关闭检查器" icon="X" className="workspace-inspector-close" onClick={closeInspector} />;
-  const inspectorActions = <>
-    {(mode === 'edit' || showingBoard) && <ToolButton size={16} label={inspectorPinned ? '改为跟随画板' : '固定到右侧'} icon={inspectorPinned ? 'PinOff' : 'Pin'} morph="pin" selected={inspectorPinned} onClick={toggleInspectorPin} />}
-    {inspectorClose}
-  </>;
+  const inspectorPin = (mode === 'edit' || showingBoard) ? <ToolButton size={16} label={inspectorPinned ? '改为跟随画板' : '固定到右侧'} icon={inspectorPinned ? 'PinOff' : 'Pin'} morph="pin" selected={inspectorPinned} onClick={toggleInspectorPin} /> : null;
+  const inspectorActions = <>{inspectorPin}{inspectorClose}</>;
   const inspector = hasInspector ? (
     <Suspense fallback={null}>
-      <WorkspaceInspector mode={mode} showingBoard={showingBoard} styles={styles} fileError={fileError} history={history} boardMoves={boardMoves} data={data} model={model} bridges={bridges} selected={selected} selectedBoardIds={selectedBoardIds} selectedSection={selectedSection} board={board} sectionItem={sectionItem} titleFocusRequest={titleFocusRequest} expandBoard={expandBoard} canEditCanvas={capabilities.canEditCanvas} canManageScenarios={capabilities.canManageScenarios} canLoginService={serviceLogin.canLoginService} onLoginService={serviceLogin.openLoginModal} />
+      <WorkspaceInspector mode={mode} showingBoard={showingBoard} styles={styles} fileError={fileError} history={history} boardMoves={boardMoves} data={data} model={model} bridges={bridges} selected={selected} selectedBoardIds={selectedBoardIds} selectedSection={selectedSection} board={board} sectionItem={sectionItem} titleFocusRequest={titleFocusRequest} expandBoard={expandBoard} frameCreation={frameCreation} canEditCanvas={capabilities.canEditCanvas} canManageScenarios={capabilities.canManageScenarios} />
     </Suspense>
   ) : null;
   const scenePanelContent = <div className="workspace-scene-directory">{entries.length === 0 ? <EmptyScenesGuide canEditCanvas={capabilities.canEditCanvas} onCreateScene={sceneActions.createScene} /> : scenes}</div>;
@@ -375,6 +376,19 @@ function Workspace({
   const globalSettingsRef = useRef(null);
   const globalSettingsAnchorRef = useRef(null);
   const openVoiceSettings = useCallback(() => globalSettingsRef.current?.openCategory?.('ai-voice'), []);
+  const openCanvasSettings = useCallback(() => globalSettingsRef.current?.openCategory?.('appearance'), []);
+  const canvasBags = useCanvasBags({
+    review, overlays, toggleOverlays, suppressedAnnotationBoardIds, changeItemsByAnnotationId,
+    capabilities, isPublicReview, handleVerifyNote, handleCompleteNote, handleCanvasMarkHandled,
+    companion, agents, connectedAgents, workspaceActivity, changeSheet, hasWakeableAgent, agentLaunch,
+    commentTargetAgent, commentNeedsAgentPick, directLaunchContext, mergedAgents, emptyAgents: EMPTY_AGENTS,
+    handleSelectTargetAgent, changeSheetTrigger, selectedList, inspectorOpen, showingBoard, selected,
+    selectedSection, handleCanvasSelect, handleUnbridgedEditAttempt, handleCanvasDeleteSelected, inspectBoard,
+    styles, boardMoves, restoreCanvas, history, canvasHistory, cameraSession, current, model, data,
+    cameraOrigin: cameraOrigin.current, cameraControlRef, boardFocus, showEmptyCanvasChat, chooseScene,
+    refreshCurrentScene, refreshingScene, refreshData, showOpenExternal, handleOpenExternal, expandBoard,
+    frameCreation, figmaImport, openHelp, openCanvasSettings,
+  });
   const globalSettingsTrigger = (
     <div ref={globalSettingsAnchorRef} className="workspace-top-action-chip" data-testid="comment-author-chip">
       <Suspense fallback={null}><GlobalSettingsMenu profile={review.authorProfile}
@@ -397,7 +411,7 @@ function Workspace({
 
   /** @param {any} tab @param {{ active: boolean, paneActive?: boolean }} state */
   function renderRightTabContent(tab, { active, paneActive }) {
-    if (tab.kind === 'inspector') return <div className="workspace-right-inspector" role="complementary" aria-label="检查器"><PanelClose.Provider value={inspectorActions}>{inspector}</PanelClose.Provider></div>;
+    if (tab.kind === 'inspector') return <div className="workspace-right-inspector" role="complementary" aria-label="检查器"><PanelClose.Provider value={inspectorPin}>{inspector}</PanelClose.Provider></div>;
     if (tab.kind === 'changes') return <WorkspaceChangeSheetContent {...changeSheetProps} embedded />;
     const def = rightPaneRegistry.get(tab.kind);
     return def?.render ? def.render({ tab, active, paneActive: paneActive ?? Boolean(active && !layout.rightCollapsed) }) : null;
@@ -406,7 +420,7 @@ function Workspace({
   const overlaysFooter = (
     <WorkspaceOverlaysFooter
       helpOpen={helpOpen} setHelpOpen={setHelpOpen} capabilities={capabilities} serviceLogin={serviceLogin}
-      overlaysNode={extensions.overlaysNode} reviewerEntryOpen={reviewerEntryOpen}
+      overlaysNode={extensions.overlaysNode} figmaImport={figmaImport} reviewerEntryOpen={reviewerEntryOpen}
       setReviewerEntryOpen={setReviewerEntryOpen} review={review} scope={data.scope}
     />
   );
@@ -415,8 +429,8 @@ function Workspace({
     <WorkspaceShell
       title={title} projectTitle={rawTitle} projectIteration={iteration} projectIcon={data.projectIcon ?? null} layout={layout} drawerLayout={drawerLayout}
       isPublicReview={isPublicReview} navigation={navigation} setNavigation={setNavigation} toggleScenePanel={toggleScenePanel}
-      onCreateScene={capabilities.canEditCanvas ? sceneActions.createScene : null}
-      onCreateCategory={capabilities.canEditCanvas ? sceneActions.createCategory : null}
+      onCreateScene={capabilities.canEditCanvas ? sceneActions.createScene : null} onCreateCategory={capabilities.canEditCanvas ? sceneActions.createCategory : null}
+      onImportFigma={capabilities.canEditCanvas && !isPublicReview ? () => figmaImport.openDialog() : null}
       addablePaneItems={addablePaneItems} leftTopSlots={extensions.resolveLeftTopSlots(layout.activeRightTab?.kind)}
       serviceLoginAction={serviceLogin.headerAction} globalSettingsTrigger={globalSettingsTrigger}
       activeSceneTitle={current.title} scenePanelContent={scenePanelContent} scenesEmpty={entries.length === 0}
@@ -448,35 +462,15 @@ function Workspace({
           />
         </Suspense>
       )}
-      <Canvas data={data} model={model} onChooseScene={chooseScene} scene={scene} agents={agents} connectedAgents={connectedAgents} derivedAgents={workspaceActivity.effectiveAgents} activeGlowBoardIds={workspaceActivity.activeGlowBoardIds}
-        changeItems={changeSheet.state.items} changeBatches={workspaceActivity.effectiveChangeBatches} selected={selectedList}
-        inspectedBoardId={inspectorOpen && showingBoard ? (selectedList.length >= 2 ? selectedList : (selected ?? selectedSection)) : null}
-        onSelect={handleCanvasSelect} onUnbridgedEditAttempt={handleUnbridgedEditAttempt} onDeleteSelected={handleCanvasDeleteSelected}
-        onInspectBoard={capabilities.canEditCanvas || capabilities.canManageScenarios ? inspectBoard : undefined} title={current.title}
-        active={canvasActive} suppressEmptyState={showEmptyCanvasChat} overlays={overlays} onToggleOverlays={toggleOverlays}
-        isPublicReview={capabilities.serverMode === 'public-review'} suppressedBoardIds={suppressedAnnotationBoardIds}
-        mode={mode} onMode={changeMode} review={review} bridges={bridges} runtime={data.runtime} previews={previews}
-        inspecting={styles.inspecting} selectedNodeId={styles.selectedNodeId} onPickSurfaceNode={styles.selectSurfaceNode} boardFocus={boardFocus}
-        mobile={drawerLayout} cameraControlRef={cameraControlRef} worldPinLayer={companion.worldPinLayer} parkedDraftHandlers={companion.parkedDraftHandlers}
-        changeItemsByAnnotationId={changeItemsByAnnotationId}
-        hasWakeableAgent={capabilities.canCollaborateAgent && hasWakeableAgent} canCreateSession={capabilities.canCollaborateAgent && agentLaunch.available}
-        directTargetAgent={capabilities.canCollaborateAgent ? commentTargetAgent : null} directNeedsAgentPick={capabilities.canCollaborateAgent && commentNeedsAgentPick} directLaunchContext={capabilities.canCollaborateAgent ? directLaunchContext : null} directAgents={capabilities.canCollaborateAgent ? mergedAgents : EMPTY_AGENTS} onSelectDirectTargetAgent={capabilities.canCollaborateAgent ? handleSelectTargetAgent : null}
-        onMarkVerified={capabilities.canManageAnnotation ? handleVerifyNote : undefined} onCompleteComment={capabilities.canManageAnnotation ? handleCompleteNote : undefined}
-        onMarkHandled={capabilities.canManageChanges && capabilities.canManageAnnotation ? handleCanvasMarkHandled : undefined}
-        onRefreshScene={refreshCurrentScene} refreshingScene={refreshingScene} onRefreshAll={refreshData}
-        onOpenExternal={showOpenExternal ? handleOpenExternal : null}
-        onExpandElement={capabilities.canEditCanvas ? expandBoard.expandSelectedElement : null}
-        onExpandBranches={capabilities.canEditCanvas ? expandBoard.expandElementBranches : null}
-        expandingElement={expandBoard.expanding}
-        onResumeInterruptedBoard={capabilities.canCollaborateAgent ? companion.handleResumeInterruptedBoard : null}
-        onFreeCanvasChat={capabilities.canCollaborateAgent && !isPublicReview ? companion.openFreeCanvasChat : null}
-        history={styles.element ? styles : history} propertyHistory={history} styleHistory={styles} historyEngine={canvasHistory.engine} historyNotice={canvasHistory.notice} onHelp={openHelp}
-        scope={data.scope} cameraSession={cameraSession} boardMoves={boardMoves} restoreCanvas={restoreCanvas} canMoveBoards={capabilities.canEditCanvas}
-        canWriteAnnotation={capabilities.canWriteAnnotation} canCollaborateAgent={capabilities.canCollaborateAgent} canManageScenarios={capabilities.canManageScenarios}
-        cameraOrigin={cameraOrigin.current} initialView={current.id === model.initialGroup ? data.layout?.view : undefined}
-        changeSheetTrigger={changeSheetTrigger} onOpenCanvasSettings={() => globalSettingsRef.current?.openCategory?.('appearance')} />
+      <Canvas
+        data={data} model={model} scene={scene} title={current.title} scope={data.scope}
+        active={canvasActive} mobile={drawerLayout} isPublicReview={isPublicReview}
+        runtime={data.runtime} previews={previews} bridges={bridges} mode={mode} onMode={changeMode}
+        reviewBag={canvasBags.reviewBag} collabBag={canvasBags.collabBag} inspectorBag={canvasBags.inspectorBag}
+        historyBag={canvasBags.historyBag} viewportBag={canvasBags.viewportBag} actionsBag={canvasBags.actionsBag}
+      />
       {!drawerLayout && hasInspector && !inspectorPinned && (
-        <MotionPanel id="canvas-inspector" panelRef={inspectorRef} className="desktop-panel desktop-panel--floating" preset={MOTION_PRESETS.panelFloating} visible={inspectorVisible && !floatingHidden}>
+        <MotionPanel id="canvas-inspector" panelRef={inspectorRef} className={mode === 'frame' ? 'desktop-panel frame-inspector-panel' : 'desktop-panel desktop-panel--floating'} preset={MOTION_PRESETS.panelFloating} visible={inspectorVisible && !floatingHidden}>
           <LayoutPanel padding={0} isScrollable={false} role="complementary" label="检查器" className="desktop-panel-surface workspace-inspector">
             <PanelClose.Provider value={inspectorActions}>{inspector}</PanelClose.Provider>
           </LayoutPanel>

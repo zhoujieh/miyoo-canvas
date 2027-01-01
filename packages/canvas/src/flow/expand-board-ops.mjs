@@ -1,5 +1,5 @@
 // @ts-check
-import { sameJson } from '../canvas/shared-utils.mjs';
+import { sameJson } from '../lib/shared-utils.mjs';
 
 export const EXPAND_NO_NAVIGATION_NOTICE = '当前元素未触发页面跳转';
 export const EXPAND_BLOCKED_NOTICE = '不支持展开跨域或不安全协议链接';

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { expectedOrcaAgentId as agentsExpectedOrcaAgentId } from '../src/agents.mjs';
+import { expectedOrcaAgentId as agentsExpectedOrcaAgentId } from '../src/domains/agents-host/agents.mjs';
 import {
   agentAckChanges,
   agentGetChanges,
@@ -15,22 +15,22 @@ import {
   markChangeItemsHandled,
   notifyChanges,
   verifyChangeItems,
-} from '../src/changes.mjs';
-import { resolveDispatchRouting } from '../src/changes-delivery.mjs';
+} from '../src/domains/changes/changes.mjs';
+import { resolveDispatchRouting } from '../src/domains/changes/changes-delivery.mjs';
 import {
   formatWakeupBatchMessage,
   isAgentIdleFromPreflight,
   resolveAutoBatchIdForAck,
   resolveAutoBatchIdForReport,
-} from '../src/wakeup-message.mjs';
+} from '../src/domains/agents-host/wakeup-message.mjs';
 import {
   createOrcaHostAdapter,
   expectedOrcaAgentId,
   FORBIDDEN_HOST_REQUEST_KEYS,
   resolveHostAdapter,
-} from '../src/host-wakeup.mjs';
-import { createPresenceHub } from '../src/presence.mjs';
-import { projectIdFor } from '../src/project-location.mjs';
+} from '../src/domains/agents-host/host-wakeup.mjs';
+import { createPresenceHub } from '../src/domains/collab/presence.mjs';
+import { projectIdFor } from '../src/domains/kernel/project-location.mjs';
 
 async function setupIsolatedDeliveryEnv(t) {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-delivery-boundary-')));

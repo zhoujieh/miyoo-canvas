@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { buildBoardProxyOrigin, flatServiceSubdomainLabel } from '@miyoo/schema/board-subdomain';
 import { getPhishingHintCopy, installPhishingHint } from '../src/bridge/phishing-hint.js';
-import { loadCloudConfig } from '../src/cloud-config.mjs';
+import { loadCloudConfig } from '../src/domains/security-public/cloud-config.mjs';
 import {
   applySetCookieToJar,
   createIdentityStore,
@@ -15,7 +15,7 @@ import {
   DEFAULT_IDENTITY_STORE_LIMITS,
   DEFAULT_VISITOR_KEY,
   summarizeIdentities,
-} from '../src/identities.mjs';
+} from '../src/domains/security-public/identities.mjs';
 import {
   buildLogoutCookieHeaders,
   deriveVisitorKey,
@@ -28,17 +28,17 @@ import {
   sessionCookieNameFor,
   stripInternalMiyooCookies,
   verifySessionCookie,
-} from '../src/public-auth.mjs';
+} from '../src/domains/security-public/public-auth.mjs';
 import {
   checkPublicProxyWsWriteGate,
   isDeniedWritePath,
   normalizeDenyCheckPath,
   redactHeadersAndSecrets,
   resolvePublicPhishingMode,
-} from '../src/public-proxy-policy.mjs';
-import { createPublicWsRegistry } from '../src/public-ws-upgrade.mjs';
-import { checkPublicProjectRoute } from '../src/public-review-guard.mjs';
-import { createRateLimiter } from '../src/rate-limit.mjs';
+} from '../src/domains/security-public/public-proxy-policy.mjs';
+import { createPublicWsRegistry } from '../src/domains/security-public/public-ws-upgrade.mjs';
+import { checkPublicProjectRoute } from '../src/domains/security-public/public-review-guard.mjs';
+import { createRateLimiter } from '../src/domains/security-public/rate-limit.mjs';
 import { start } from '../src/server.mjs';
 import { cookiePairHeader, createPublicCredTestApp, deriveTestSigningKey, rawReq, signTestPayload } from './helpers/public-review-harness.mjs';
 

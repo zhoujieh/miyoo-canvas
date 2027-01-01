@@ -1,15 +1,17 @@
 // @ts-check
-import { lstat, mkdir, readdir, readFile, realpath } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { patch, read, SCHEMA_VERSION, validate, write } from '@miyoo/schema';
+import { isValidProjectUuid, patch, read, SCHEMA_VERSION, validate, write } from '@miyoo/schema';
 import { ignoreExpectedError, isExpectedErrorCode } from '@miyoo/schema/errors';
 import {
   allocateSlugInList,
   canvasOriginFor,
   ensureProjectServer,
   isBuiltinExampleProject,
+  migrateLegacyReviewMedia,
   readRecentProjects,
   samePath,
+  syncRecentProjectUuid,
 } from '@miyoo/server/control';
 import { recordLayoutWriteJournal } from '@miyoo/server/layout-guard';
 import {
@@ -35,6 +37,26 @@ import { validateServiceLoginFields } from './tools/service-login-fields.mjs';
 export { inferServiceFromPackageJson, inferWebServicesFromProject };
 
 const MINIAPP_SCRIPT_RE = /\b(?:taro|uni|mp-weixin|weapp)\b/i;
+const CANVAS_GITIGNORE_ENTRIES = Object.freeze(['*.lock', '.miyoo-*', '*.bak.v*']);
+
+/**
+ * 确保 `<project>/canvas/.gitignore` 忽略临时锁文件、写盘临时文件与升级备份文件。
+ * 保留已有内容，仅幂等追加缺失规则；若目标是符号链接则跳过。
+ * @param {string} descDir
+ */
+export async function ensureCanvasGitignore(descDir) {
+  const gitignorePath = path.join(descDir, '.gitignore');
+  const existingStat = await ignoreExpectedError(() => lstat(gitignorePath), MISSING_PATH_CODES, null);
+  if (existingStat && (existingStat.isSymbolicLink() || !existingStat.isFile())) return false;
+  const existingText = existingStat ? await readFile(gitignorePath, 'utf8') : '';
+  const existingLines = new Set(existingText.split(/\r?\n/).map(line => line.trim()).filter(Boolean));
+  const missing = CANVAS_GITIGNORE_ENTRIES.filter(entry => !existingLines.has(entry));
+  if (existingStat && missing.length === 0) return false;
+  const prefix = existingText.length > 0 && !existingText.endsWith('\n') ? `${existingText}\n` : existingText;
+  const header = existingStat ? '' : '# MiYoo Canvas 运行态临时与锁文件（自动维护）\n';
+  await writeFile(gitignorePath, `${prefix}${header}${missing.join('\n')}\n`, 'utf8');
+  return true;
+}
 
 /** @param {string} filePath */
 async function hasJsonWithPagesArray(filePath) {
@@ -305,6 +327,63 @@ async function inferInitialServices(mainRoot, detected, hasNonWebSurface) {
   return { inferred, inferredCandidates, services: inferredList.length ? inferredList : null, warning };
 }
 
+/** @param {{ mainRoot: string, descDir: string, profileDir: string, profileFile: string, canvasFile: string, layoutFile: string, hasProfile: boolean, profileRead: { data: Record<string, unknown>, etag: string } | null, profileData: Record<string, unknown>, initialSlug: string, hasCanvas: boolean, canvasRead: { data: Record<string, unknown>, etag: string } | null, canvasData: Record<string, unknown>, hasLayout: boolean, layoutData: Record<string, unknown>, created: { profile: boolean, canvas: boolean, layout: boolean }, isBuiltinExample?: boolean, miyooHomeDir?: string }} opts */
+async function writeInitialProjectFiles({
+  mainRoot, descDir, profileDir, profileFile, canvasFile, layoutFile,
+  hasProfile, profileRead, profileData, initialSlug,
+  hasCanvas, canvasRead, canvasData, hasLayout, layoutData, created,
+  isBuiltinExample = false, miyooHomeDir,
+}) {
+  await mkdir(descDir, { recursive: true });
+  await mkdir(profileDir, { recursive: true });
+  if (!isBuiltinExample) await ensureCanvasGitignore(descDir);
+  if (!hasProfile) {
+    await write(profileFile, profileData, { expectedEtag: null });
+    created.profile = true;
+  } else if (profileRead && profileRead.data.slug !== initialSlug) {
+    await patch(profileFile, (/** @type {Record<string, unknown>} */ draft) => { draft.slug = initialSlug; }, { expectedEtag: profileRead.etag });
+  }
+  if (!hasCanvas) {
+    await write(canvasFile, canvasData, { expectedEtag: null, ensureProjectUuid: true });
+    created.canvas = true;
+  } else if (!isBuiltinExample && canvasRead && !isValidProjectUuid(canvasRead.data?.projectUuid)) {
+    let backfilledUuid = null;
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      const current = attempt === 0 ? canvasRead : await read(canvasFile);
+      if (isValidProjectUuid(current?.data?.projectUuid)) {
+        backfilledUuid = current.data.projectUuid.trim().toLowerCase();
+        break;
+      }
+      try {
+        const saved = await patch(canvasFile, () => {}, { expectedEtag: current?.etag ?? null, ensureProjectUuid: true });
+        const nextUuid = /** @type {Record<string, unknown>} */ (saved?.data)?.projectUuid;
+        if (isValidProjectUuid(nextUuid)) backfilledUuid = nextUuid.trim().toLowerCase();
+        break;
+      } catch (error) {
+        if (/** @type {NodeJS.ErrnoException} */ (error)?.code === 'ETAG_CONFLICT' && attempt < 5) continue;
+        throw error;
+      }
+    }
+    if (backfilledUuid) {
+      try {
+        await migrateLegacyReviewMedia(descDir, { projectUuid: backfilledUuid, profileDir, homeDir: miyooHomeDir ?? null });
+      } catch (error) {
+        logMcpStderr('迁移旧评审媒体失败', error);
+      }
+      try {
+        await syncRecentProjectUuid({ projectDir: mainRoot, projectUuid: backfilledUuid, miyooHomeDir });
+      } catch (error) {
+        logMcpStderr('同步登记表 projectUuid 失败', error);
+      }
+    }
+  }
+  if (!hasLayout) {
+    const written = await write(layoutFile, layoutData, { expectedEtag: null });
+    await recordLayoutWriteJournal(profileDir, written.etag, 'mcp');
+    created.layout = true;
+  }
+}
+
 /**
  * @param {{
  *   workspaceRoot: string,
@@ -333,7 +412,7 @@ export async function initProject({
     await assertSafeRelativeSubpath(targetBase, args.canvasDir, { exactName: 'canvas' });
   }
 
-  const location = await /** @type {any} */ (resolveProjectLocation)(targetBase, { preferNearestCanvas: false });
+  const location = await resolveProjectLocation(targetBase, { preferNearestCanvas: false });
   const mainRoot = location.root;
   if (await isMiyooSourceRepoRoot(mainRoot) || await isMiyooSourceRepoRoot(targetBase)) {
     throw new Error(
@@ -417,8 +496,9 @@ export async function initProject({
         ...(services ? { services } : {}),
       };
 
-  let canvasData = hasCanvas
-    ? (await read(canvasFile)).data
+  const canvasRead = hasCanvas ? await read(canvasFile) : null;
+  let canvasData = canvasRead
+    ? canvasRead.data
     : {
         schema: SCHEMA_VERSION,
         title,
@@ -445,28 +525,15 @@ export async function initProject({
     throw new Error(fatal.map(item => `${item.path} ${item.message}`).join('\n'));
   }
 
-  await mkdir(descDir, { recursive: true });
-  await mkdir(profileDir, { recursive: true });
-
-  if (!hasProfile) {
-    await write(profileFile, profileData, { expectedEtag: null });
-    created.profile = true;
-  } else if (profileRead && profileRead.data.slug !== initialSlug) {
-    await patch(profileFile, (/** @type {any} */ draft) => { draft.slug = initialSlug; }, { expectedEtag: profileRead.etag });
-  }
-  if (!hasCanvas) {
-    await write(canvasFile, canvasData, { expectedEtag: null });
-    created.canvas = true;
-  }
-  if (!hasLayout) {
-    const written = await write(layoutFile, layoutData, { expectedEtag: null });
-    await recordLayoutWriteJournal(profileDir, written.etag, 'mcp');
-    created.layout = true;
-  }
+  const isBuiltinExample = await isBuiltinExampleProject(mainRoot);
+  await writeInitialProjectFiles({
+    mainRoot, descDir, profileDir, profileFile, canvasFile, layoutFile,
+    hasProfile, profileRead, profileData, initialSlug,
+    hasCanvas, canvasRead, canvasData, hasLayout, layoutData, created, isBuiltinExample, miyooHomeDir,
+  });
 
   const parsedOrigin = new URL(serverOrigin);
   const port = Number(parsedOrigin.port || process.env.MIYOO_PORT || DEFAULT_SERVER_PORT);
-  const isBuiltinExample = await isBuiltinExampleProject(mainRoot);
   let serverResult = null;
   if (args.startServer !== false) {
     serverResult = await ensureServer({
@@ -506,7 +573,7 @@ export async function initProject({
     needsConfirmation,
     ...(serverResult && { server: serverResult }),
     nextStep: hasNonWebSurface
-      ? '画布骨架已就绪（已检测到多端工程）。采集原生或小程序前请先调 miyoo_doctor({ action: "diagnose" }) 检查环境并严格遵守三档授权红线（自动拉起/关停模拟器不碰业务代码，装工具或微调工程前必先征得用户同意，权限与凭证按指引请人协助）；完成后再按端自动上墙。'
-      : '画布骨架已就绪。后续用户直接提功能或改页面需求时（无需用户提醒上墙），请自动按工程端型同步对应画板：Web 用 miyoo_upsert_board 填真实 url，小程序调 miyoo_capture_surface(mode="miniapp")，原生 App 跑起模拟器/真机后调 miyoo_capture_surface 抓图上墙（禁止一次铺满老项目）。',
+      ? '画布骨架已就绪（已检测到多端工程）。采集原生或小程序前请先调 miyoo_doctor({ action: "diagnose" }) 检查环境并严格遵守零侵入红线（全程严禁为上画布展示或运行模拟器修改任何业务代码与工程配置；本机白名单工具补装必先征得用户同意，权限与凭证按指引请人协助）；完成后再按端自动上墙。'
+      : '画布骨架已就绪。仅连接画布或把已有页面摆上墙走查时严禁修改任何业务代码与工程配置；后续用户明确提业务功能或改页面需求时（无需用户提醒上墙），自动按工程端型同步对应画板：Web 用 miyoo_upsert_board 填真实 url，小程序调 miyoo_capture_surface(mode="miniapp")，原生 App 跑起模拟器/真机后调 miyoo_capture_surface 抓图上墙（禁止一次铺满老项目）。',
   };
 }

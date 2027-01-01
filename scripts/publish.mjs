@@ -4,8 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
-import { ALLOWED_CANVAS_IDENTITY_KEYS, findRepoCredentials, patch, read, SCHEMA_VERSION, StoreError, write } from '@miyoo/schema';
-import { findUnpulledAnnotations } from '../packages/server/src/public-sync.mjs';
+import { ALLOWED_CANVAS_IDENTITY_KEYS, findRepoCredentials, hasRepoCredentialValue, patch, read, SCHEMA_VERSION, StoreError, write } from '@miyoo/schema';
+import { findUnpulledAnnotations } from '../packages/server/src/domains/security-public/public-sync.mjs';
 import {
   buildSyncWatermark,
   computeLocalProjectScope,
@@ -22,14 +22,31 @@ export const WHITELIST_FILES = Object.freeze([
   'canvas.json',
   'layout.json',
   'annotations.json',
+  'component-library.json',
+  'requirement-board.json',
+  'metrics-snapshots.json',
 ]);
 
 export const WHITELIST_DIRS = Object.freeze([
   'assets',
+  'frames',
   'mocks',
   'thumbnails',
   'snapshots',
 ]);
+
+export const PUBLISHABLE_CANVAS_MANIFEST = Object.freeze({
+  files: WHITELIST_FILES,
+  dirs: WHITELIST_DIRS,
+});
+
+const CREDENTIAL_SCANNED_JSON_FILES = new Set([
+  'component-library.json',
+  'requirement-board.json',
+  'metrics-snapshots.json',
+]);
+
+const FRAME_HTML_HOST_PATH_RE = /(?:file:\/\/\/[^\s"'`<>)]+|(?:\/(?:Users|home|srv|var|tmp|private|etc|opt|root|Volumes)\/[^\s"'`<>)]+)|(?:[A-Za-z]:\\[^\s"'`<>)]+))/;
 
 export const FORBIDDEN_BASENAMES = new Set([
   'profile.json',
@@ -92,14 +109,26 @@ async function walkRegularFiles(baseDir, relPrefix, out) {
 }
 
 /**
- * 推前扫描待发布 `canvas.json` 与 `mocks/*.json` 是否含未脱敏凭据或非法身份字段，命中即抛 PublishGuardError 硬阻断。
+ * 推前扫描待发布 `canvas.json`、`mocks/*.json`、`frames/*.html` 及扩展 JSON 描述文件是否含未脱敏凭据、本机绝对路径或非法身份字段，命中即抛 PublishGuardError 硬阻断。
  */
 export async function scanPublishCredentials(descDir, files) {
   const findings = [];
   for (const rel of files) {
     const isCanvas = rel === 'canvas.json';
     const isMock = rel.startsWith('mocks/') && rel.endsWith('.json');
-    if (!isCanvas && !isMock) continue;
+    const isExtraJson = CREDENTIAL_SCANNED_JSON_FILES.has(rel);
+    const isFrameHtml = rel.startsWith('frames/') && (rel.endsWith('.html') || rel.endsWith('.htm'));
+    if (!isCanvas && !isMock && !isExtraJson && !isFrameHtml) continue;
+    if (isFrameHtml) {
+      const htmlText = await readFile(path.join(descDir, rel), 'utf8');
+      if (hasRepoCredentialValue(htmlText)) {
+        findings.push({ path: '/' + rel, code: 'CREDENTIAL_IN_FRAME_HTML' });
+      }
+      if (FRAME_HTML_HOST_PATH_RE.test(htmlText)) {
+        findings.push({ path: '/' + rel, code: 'HOST_PATH_IN_FRAME_HTML' });
+      }
+      continue;
+    }
     let parsed;
     try {
       parsed = JSON.parse(await readFile(path.join(descDir, rel), 'utf8'));
@@ -125,6 +154,10 @@ export async function scanPublishCredentials(descDir, files) {
       }
     } else if (isMock) {
       for (const hit of findRepoCredentials(parsed, '/' + rel, { allowRedactedValue: true, allowHeadersKey: true })) {
+        findings.push({ path: hit.path, code: hit.code });
+      }
+    } else if (isExtraJson) {
+      for (const hit of findRepoCredentials(parsed, '/' + rel)) {
         findings.push({ path: hit.path, code: hit.code });
       }
     }

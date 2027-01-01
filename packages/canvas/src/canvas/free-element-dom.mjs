@@ -2,7 +2,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { editingEvent } from '../review/review-shortcuts.mjs';
 import { overviewId } from '../workspace/scene-model.mjs';
-import { projectUrl } from './project-path.mjs';
+import { projectUrl, withPageTokenHeaders } from '../lib/project-path.mjs';
 import {
   canHandleCanvasPaste,
   clampFreeText,
@@ -47,7 +47,7 @@ export function measureImageFile(/** @type {any} */ file) {
 export async function uploadPastedImage(/** @type {any} */ file) {
   const response = await fetch(projectUrl('/api/assets'), {
     method: 'POST',
-    headers: { 'Content-Type': file.type || 'image/png' },
+    headers: withPageTokenHeaders({ 'Content-Type': file.type || 'image/png' }),
     body: file,
   });
   if (!response.ok) {
@@ -122,11 +122,29 @@ export async function handleFreeElementPasteEvent(/** @type {any} */ event, /** 
     hasOpenLayer: openLayerPresent(),
     isEditing: editingEvent(event),
   })) return;
-  const payload = extractClipboardPayload(event.clipboardData);
+  const payload = /** @type {any} */ (extractClipboardPayload(event.clipboardData));
   if (!payload) return;
   event.preventDefault();
 
-  const viewport = current.area.current;
+  const viewport = current.area?.current;
+  if (payload.kind === 'figma-clipboard' || payload.kind === 'figma-url') {
+    const pastePoint = viewport && current.adapter?.getCamera
+      ? resolvePasteWorldPoint({
+        pointer: current.lastPointer?.current,
+        viewportRect: viewport.getBoundingClientRect(),
+        camera: current.adapter.getCamera(),
+      })
+      : null;
+    current.onFigmaPaste?.({
+      kind: payload.kind,
+      url: payload.kind === 'figma-url' ? payload.url : '',
+      clipboardHtml: payload.kind === 'figma-clipboard' ? payload.clipboardHtml : '',
+      pastePoint: pastePoint ? { x: Math.round(pastePoint.x), y: Math.round(pastePoint.y) } : null,
+      targetSceneId: current.scene?.id && current.scene.id !== overviewId ? current.scene.id : null,
+    });
+    return;
+  }
+
   if (!viewport || !current.history) return;
   if (current.history.pending) {
     setPasteNotice('正在保存上一次修改，请稍后再粘贴。');

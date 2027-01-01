@@ -1,6 +1,6 @@
 // @ts-check
-import { createSharedBrowserRenderer } from '../../board-snapshots.mjs';
-import { createFrameContexts } from '../../frame-context.mjs';
+import { createSharedBrowserRenderer } from './board-snapshots.mjs';
+import { createFrameContexts } from './frame-context.mjs';
 import { defineDomain } from '../service-container.mjs';
 
 export const proxySnapshotDomain = defineDomain({
@@ -13,7 +13,10 @@ export const proxySnapshotDomain = defineDomain({
       },
     },
     sharedSnapshotRenderer: {
-      create: ctx => ctx.options?.sharedSnapshotRenderer ?? createSharedBrowserRenderer(ctx.options?.sharedSnapshotRendererOptions),
+      create: ctx => ctx.options?.sharedSnapshotRenderer ?? createSharedBrowserRenderer({
+        subprocessSupervisor: ctx.container?.has?.('subprocessSupervisor') ? ctx.get('subprocessSupervisor') : null,
+        ...ctx.options?.sharedSnapshotRendererOptions,
+      }),
       dispose: renderer => renderer?.close?.(),
     },
   },

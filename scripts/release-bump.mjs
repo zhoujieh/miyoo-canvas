@@ -12,10 +12,10 @@ export const VERSION_SOURCE_FILES = [
   { relPath: 'packages/canvas/package.json', type: 'json', schemaDep: true },
   { relPath: 'packages/server/package.json', type: 'json', schemaDep: true },
   { relPath: 'packages/mcp/package.json', type: 'json', schemaDep: true, serverDep: true },
-  { relPath: 'packages/plugin/package.json', type: 'json', schemaDep: true, serverDep: true },
+  { relPath: 'packages/plugin/package.json', type: 'json', schemaDep: true },
   { relPath: 'orca-plugin.json', type: 'json' },
   { relPath: 'apps/site/package.json', type: 'json' },
-  { relPath: 'packages/server/src/version.mjs', type: 'runtime-version' },
+  { relPath: 'packages/server/src/domains/kernel/version.mjs', type: 'runtime-version' },
 ];
 
 export const WORKSPACE_DIRS = [
@@ -95,7 +95,7 @@ function updatePackageLock(raw, targetVersion, workspaceDirs) {
 function updateRuntimeVersion(raw, targetVersion) {
   const pattern = /(export\s+const\s+RUNTIME_VERSION\s*=\s*)(['"])[^'"]*\2/;
   if (!pattern.test(raw)) {
-    throw new Error('packages/server/src/version.mjs 缺少 RUNTIME_VERSION 声明');
+    throw new Error('packages/server/src/domains/kernel/version.mjs 缺少 RUNTIME_VERSION 声明');
   }
   return raw.replace(pattern, `$1$2${targetVersion}$2`);
 }

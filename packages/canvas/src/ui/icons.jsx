@@ -7,12 +7,12 @@ import {
   AlignEndHorizontal, AlignEndVertical, AlignHorizontalSpaceBetween,
   AlignJustify, AlignLeft, AlignRight, AlignStartHorizontal,
   AlignStartVertical, AlignVerticalSpaceBetween, ArrowDown, ArrowDownUp, ArrowLeft, ArrowLeftRight, ArrowRight,
-  BarChart3, Bell, BetweenHorizontalStart, Bold, Bookmark, BookOpen, Briefcase, Calendar, Camera, ChevronDown as StepperChevron, ChevronsLeft, ChevronsRight, CircleHelp, ClipboardCheck, Cloud, Code, Compass, Component, Cpu, createLucideIcon, CreditCard, Crosshair,
-  Database, Download, Eraser, Eye, FileText, Film, Flag, Focus, Folder, FolderOpen, Gift, Globe, Hand, Heart, Home, ImagePlus, Info, Layers, LayoutGrid, Link, Link2, List, ListTodo,
+  BarChart3, Bell, BetweenHorizontalStart, Bold, Bookmark, BookOpen, Briefcase, Calendar, Camera, ChevronDown as StepperChevron, ChevronsLeft, ChevronsRight, CircleAlert, CircleCheck, CircleHelp, ClipboardCheck, Cloud, Code, Compass, Component, Cpu, createLucideIcon, CreditCard, Crosshair,
+  Database, Download, Eraser, Eye, FileCode2, FileText, Film, Flag, Focus, Folder, FolderOpen, Frame, Gift, Globe, Hand, Heart, Home, ImagePlus, Info, KeyRound, Layers, LayoutGrid, Link, Link2, List, ListTodo,
   LockKeyhole, LogIn, Mail, MapPin, Maximize2, MessageSquare, MessageSquarePlus, MessagesSquare, Mic, MicOff, Minimize2, Minus, Monitor, MonitorSmartphone, Moon, MousePointer2, Music, Navigation,
   Package, PaintBucket, PaintbrushVertical, Palette, PanelLeft, PanelLeftClose, PanelLeftOpen, PanelRight, Paperclip, Pause, Pencil, Phone, PictureInPicture2, Pin, PinOff, Play, Plug, Plus,
   RectangleHorizontal, RectangleVertical, Redo2, RefreshCw, Rocket, RotateCcw, Scan, SendHorizontal, SeparatorHorizontal, SeparatorVertical, Settings, Share, Shield, ShoppingBag, ShoppingCart, SlidersHorizontal, Smartphone, Sparkles, SquareDashed,
-  SquareSquare, Star, Store, Sun, Tablet, Tags, Terminal, Ticket, Trash2, Tv, Type, Undo2, Upload, User, Users, Video, Wallet, Wifi, WifiOff, Workflow, Zap,
+  SquareSquare, Star, Store, Sun, Tablet, Tags, Terminal, Ticket, Trash2, TriangleAlert, Tv, Type, Undo2, Upload, User, Users, Video, Wallet, Wifi, WifiOff, Workflow, Zap,
 } from 'lucide-react';
 import {
   Check, ChevronDown, ChevronRight, ChevronsLeft as ChevronsLeftData, ChevronsRight as ChevronsRightData,
@@ -23,7 +23,7 @@ import {
 } from 'lucide';
 import { animate } from 'motion/mini';
 import { MorphIcon } from 'morphicons/react';
-import { buildBoardCoverLayout } from '../workspace/project-list-model.mjs';
+import { buildBoardCoverLayout } from './board-cover-layout.mjs';
 import './icons.css';
 
 export const icons = Object.freeze({
@@ -130,7 +130,7 @@ function LazyGlyph(/** @type {any} */ { name, size, className, ref }) {
     className={className} data-glyph={name} data-glyph-size={size} />;
 }
 
-const uiOnlyIcons = /** @type {Record<string, any>} */ (Object.freeze({ LogIn, Mic, MicOff, Pause, Play, WifiOff }));
+const uiOnlyIcons = /** @type {Record<string, any>} */ (Object.freeze({ CircleAlert, CircleCheck, FileCode2, Frame, KeyRound, LogIn, Mic, MicOff, Pause, Play, TriangleAlert, WifiOff }));
 
 /** @param {any} props */
 export function Glyph(/** @type {any} */ { name, size = 16, className, ref }) {

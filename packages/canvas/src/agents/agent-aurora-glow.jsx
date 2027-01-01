@@ -12,9 +12,6 @@ export const DEFAULT_AURORA_COLORS = [
   '#b684ff',
 ];
 
-/** @public */
-export const DEFAULT_RAINBOW_STOPS = DEFAULT_AURORA_COLORS;
-
 export const OFFICIAL_PULSING_BORDER_DEFAULTS = Object.freeze({
   colors: DEFAULT_AURORA_COLORS,
   colorBack: 'rgba(0,0,0,0)',

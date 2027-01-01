@@ -135,7 +135,6 @@ describe('MiyooAvatar 状态动效与减敏降级（#130 / #130K）', () => {
       AVATAR_LOOK_SPRINGS,
       AVATAR_EYE_PATHS,
       computeAvatarLookOffset,
-      computeMiyooLookOffset,
       resolveMiyooAvatarMotion,
     } = await loadBundledModule('src/ui/miyoo-avatar.jsx', {
       shimReactDom: true,
@@ -143,7 +142,6 @@ describe('MiyooAvatar 状态动效与减敏降级（#130 / #130K）', () => {
     });
 
     assert.equal(AVATAR_LOOK_RADIUS_PX, 180);
-    assert.equal(computeMiyooLookOffset, computeAvatarLookOffset, '保持 computeMiyooLookOffset 导出别名兼容');
     assert.ok(AVATAR_STATUSES.includes('dragging'));
 
     // 天线弹簧刚度/阻尼慢于眼睛与脸部，形成晚半拍次级惯性轻摆
@@ -161,19 +159,19 @@ describe('MiyooAvatar 状态动效与减敏降级（#130 / #130K）', () => {
 
     // 180px 视线追随：175px 仍处于感知半径内，185px 超出后平滑回中
     const center = { x: 400, y: 300 };
-    const rightLook = computeMiyooLookOffset({ pointer: { x: 575, y: 300 }, center });
+    const rightLook = computeAvatarLookOffset({ pointer: { x: 575, y: 300 }, center });
     assert.equal(rightLook.active, true);
     assert.equal(rightLook.x, 1);
     assert.equal(rightLook.y, 0);
 
-    const nearLook = computeMiyooLookOffset({ pointer: { x: 438, y: 300 }, center });
+    const nearLook = computeAvatarLookOffset({ pointer: { x: 438, y: 300 }, center });
     assert.equal(nearLook.active, true);
     assert.ok(nearLook.x > 0 && nearLook.x < 1);
 
-    const farLook = computeMiyooLookOffset({ pointer: { x: 585, y: 300 }, center });
+    const farLook = computeAvatarLookOffset({ pointer: { x: 585, y: 300 }, center });
     assert.deepEqual(farLook, { x: 0, y: 0, active: false });
 
-    const reducedLook = computeMiyooLookOffset({ pointer: { x: 440, y: 310 }, center, reduced: true });
+    const reducedLook = computeAvatarLookOffset({ pointer: { x: 440, y: 310 }, center, reduced: true });
     assert.deepEqual(reducedLook, { x: 0, y: 0, active: false });
 
     // dragging：速度倾斜钳位 ±18deg + 果冻拉伸 + 天线反向后仰飘动

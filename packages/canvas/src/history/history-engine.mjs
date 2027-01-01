@@ -204,10 +204,10 @@ export function createHistoryEngine({
 
   /**
    * @param {boolean} [redo]
-   * @param {{ actorKind?: string }} [options]
+   * @param {{ actorKind?: string, actorFilter?: string }} [options]
    */
   function step(redo = false, options = {}) {
-    const actorFilter = options?.actorKind === 'all' ? 'all' : normalizeActorKind(options?.actorKind);
+    const actorFilter = (options?.actorKind ?? options?.actorFilter) === 'all' ? 'all' : normalizeActorKind(options?.actorKind ?? options?.actorFilter);
     return enqueue(async () => {
       const stack = redo ? future : past;
       if (!stack.length) return { ok: false, reason: 'empty' };

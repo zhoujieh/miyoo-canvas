@@ -1,6 +1,6 @@
 // @ts-check
-import { createOrcaHostAdapter } from '../../host-wakeup.mjs';
-import { createOrcaDirectManager } from '../../orca-direct.mjs';
+import { createOrcaHostAdapter } from './host-wakeup.mjs';
+import { createOrcaDirectManager } from './orca-direct.mjs';
 import { defineDomain } from '../service-container.mjs';
 
 export const agentsHostDomain = defineDomain({

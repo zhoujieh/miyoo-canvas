@@ -65,3 +65,15 @@ test('反向拦截 4：新建 .jsx 漏写 useEffect 依赖被 react/exhaustive-d
   assert.equal(result.ok, false);
   assert.ok(result.errors.some(e => e.includes('bad-hook.jsx') && e.includes('react/exhaustive-deps')), JSON.stringify(result.errors));
 });
+
+test('反向拦截 5：stage-kit 与 panels 纳入 AST 与静默吞错扫描', async () => {
+  const result = await withSandbox({
+    'scripts/ast-lint-baseline.json': { version: 1, files: {} },
+    'packages/mcp/stage-kit/bad-stage.js': 'export const run = () => Promise.resolve().catch(() => {});\n',
+    'packages/plugin/panels/bad-panel.mjs': 'export function run(x) { try { return x(); } catch {} }\n',
+  }, dir => checkAstLint({ rootDir: dir }));
+
+  assert.equal(result.ok, false);
+  assert.ok(result.errors.some(e => e.includes('packages/mcp/stage-kit/bad-stage.js') && e.includes('silent-promise-catch')), JSON.stringify(result.errors));
+  assert.ok(result.errors.some(e => e.includes('packages/plugin/panels/bad-panel.mjs') && e.includes('no-empty')), JSON.stringify(result.errors));
+});

@@ -6,9 +6,9 @@ import { Readable } from 'node:stream';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 import test from 'node:test';
-import { applyAnnotationEdit } from '../src/edits-annotations.mjs';
-import { buildCanvasApiResponse } from '../src/public-review-guard.mjs';
-import { createReviewMedia, validWebp } from '../src/review-media.mjs';
+import { applyAnnotationEdit } from '../src/domains/changes/edits-annotations.mjs';
+import { buildCanvasApiResponse } from '../src/domains/security-public/public-review-guard.mjs';
+import { createReviewMedia, validWebp } from '../src/domains/storage/review-media.mjs';
 
 const bridgeSource = await readFile(new URL('../dist/bridge.js', import.meta.url), 'utf8');
 
@@ -550,7 +550,7 @@ test('[业务] 左上角跨页气泡单步下钻：到目标页后绝不回跳�
 });
 
 test('[业务] 上下文路由链接触发 <dialog> 弹窗回放、多关闭弹窗可见性过滤、aria-modal 遮挡与 upsertPrompt 坐标系隔离', async () => {
-  const { applyPromptDraftOperation } = await import('../src/changes-prompt.mjs');
+  const { applyPromptDraftOperation } = await import('../src/domains/changes/changes-prompt.mjs');
   let modalOpen = false;
   let cardClicks = 0;
 

@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { start } from '../src/server.mjs';
-import { frameSources, proxyRuntime, stripQueryParamRaw } from '../src/proxy.mjs';
+import { frameSources, proxyRuntime, stripQueryParamRaw } from '../src/domains/proxy-snapshot/proxy.mjs';
 
 const example = new URL('./fixtures/schema-v0/canvas/', import.meta.url);
 const protocolKey = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
@@ -349,7 +349,7 @@ test('[鉴权] Issue #55: 反代子域下业务 /<模块>/api/ 路径原样转�
   // 2) 预览子域同样转发业务 /<模块>/api/...。
   const previewReg = await f.request(`/${f.app.slug}/api/previews`, {
     method: 'POST',
-    headers: { Host: f.canvasHost, 'Content-Type': 'application/json' },
+    headers: { Host: f.canvasHost, 'X-Miyoo-Control-Token': f.app.controlToken, 'Content-Type': 'application/json' },
     body: JSON.stringify({ previewId: 'wt-api', serviceId: 'shop-web', origin: f.origin }),
   });
   assert.equal(previewReg.status, 200);
@@ -484,7 +484,7 @@ test('[鉴权] Refs #57: 模拟开启 Host/Origin 校验的 WDS 经反代子域�
   // 2) 预览子域：同样将 Host/Origin 改写为上游地址并握手成功。
   const previewReg = await f.request(`/${f.app.slug}/api/previews`, {
     method: 'POST',
-    headers: { Host: f.canvasHost, 'Content-Type': 'application/json' },
+    headers: { Host: f.canvasHost, 'X-Miyoo-Control-Token': f.app.controlToken, 'Content-Type': 'application/json' },
     body: JSON.stringify({ previewId: 'wt-wds', serviceId: 'shop-web', origin: f.origin }),
   });
   assert.equal(previewReg.status, 200);
@@ -634,7 +634,7 @@ test('[隔离] 同项目 Cookie 共享策略、单服务关闭共享、跨项目
   // 2) 同项目内子工作树预览服务继承共享域 <slug>.miyoo.localhost。
   const prevReg = await fetch(app.origin + '/shopa/api/previews', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'X-Miyoo-Control-Token': app.controlToken, 'Content-Type': 'application/json' },
     body: JSON.stringify({ previewId: 'wt-1', serviceId: 'app', origin: upPreview, agentName: 'Codex', label: 'wt-1' }),
   });
   assert.equal(prevReg.status, 200);

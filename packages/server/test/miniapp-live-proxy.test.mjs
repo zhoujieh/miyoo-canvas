@@ -5,11 +5,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
-import { handleConnectProxyRequest } from '../src/connect-proxy.mjs';
-import { createFrameContexts } from '../src/frame-context.mjs';
-import { frameSources, proxyRequest, proxyRuntime, resolveProxyBoardContext, resolveProxyTarget } from '../src/proxy.mjs';
-import { injectBridge } from '../src/proxy-html-inject.mjs';
-import { projectIdFor } from '../src/project-location.mjs';
+import { handleConnectProxyRequest } from '../src/domains/proxy-snapshot/connect-proxy.mjs';
+import { createFrameContexts } from '../src/domains/proxy-snapshot/frame-context.mjs';
+import { frameSources, proxyRequest, proxyRuntime, resolveProxyBoardContext, resolveProxyTarget } from '../src/domains/proxy-snapshot/proxy.mjs';
+import { injectBridge } from '../src/domains/proxy-snapshot/proxy-html-inject.mjs';
+import { projectIdFor } from '../src/domains/kernel/project-location.mjs';
 
 test('[Server] miniapp 活页画板打通反向代理上下文、胶囊变量注入、CSP 与 b-- 子域隔离', () => {
   const profile = {

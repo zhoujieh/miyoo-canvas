@@ -6,15 +6,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { start } from '../src/server.mjs';
-import { LOCAL_CAPABILITIES, PUBLIC_COMMENTER_CAPABILITIES, PUBLIC_VIEWER_CAPABILITIES } from '../src/public-review-guard.mjs';
+import { LOCAL_CAPABILITIES, PUBLIC_COMMENTER_CAPABILITIES, PUBLIC_VIEWER_CAPABILITIES } from '../src/domains/security-public/public-review-guard.mjs';
 import {
   issueSessionCookie,
   reviewerCookieNameFor,
   sessionCookieNameFor,
   verifySessionCookie,
-} from '../src/public-auth.mjs';
-import { DEFAULT_MAX_VIDEO_BYTES, DEFAULT_PUBLIC_MAX_VIDEO_BYTES } from '../src/review-media.mjs';
-import { createRateLimiter, extractClientIp } from '../src/rate-limit.mjs';
+} from '../src/domains/security-public/public-auth.mjs';
+import { DEFAULT_MAX_VIDEO_BYTES, DEFAULT_PUBLIC_MAX_VIDEO_BYTES } from '../src/domains/storage/review-media.mjs';
+import { createRateLimiter, extractClientIp } from '../src/domains/security-public/rate-limit.mjs';
 
 function rawReq(port, { method = 'GET', path: reqPath = '/', headers = {}, body = null } = {}) {
   return new Promise((resolve, reject) => {
@@ -661,7 +661,7 @@ test('[鉴权] serveHtml：本地模式不注入 miyoo-server-mode meta 标签�
   const miyooHome = path.join(tmp, 'home');
   process.env.MIYOO_HOME = miyooHome;
   const projectDir = await createProjectFixture(tmp, 'local-demo', 'Local Demo');
-  const app = await start({ port: 0, lock: false, project: projectDir, home: miyooHome });
+  const app = await start({ port: 0, lock: false, project: projectDir, miyooHome });
   t.after(async () => {
     app.server.closeAllConnections();
     await app.close();
@@ -671,7 +671,7 @@ test('[鉴权] serveHtml：本地模式不注入 miyoo-server-mode meta 标签�
   });
   const res = await rawReq(app.port, {
     path: `/${app.slug}/`,
-    headers: { Host: new URL(app.origin).host },
+    headers: { Host: new URL(app.origin).host, 'Sec-Fetch-Dest': 'document', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Site': 'same-origin' },
   });
   assert.equal(res.status, 200);
   assert.match(res.body, /<meta name="miyoo-page-token"/);

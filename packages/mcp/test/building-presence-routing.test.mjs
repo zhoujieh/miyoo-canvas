@@ -79,7 +79,7 @@ test('[MCP] boards：多 building 占位板并存、单板转 url 局部结算�
   }, null, 2));
   const proj = await realpath(projRaw);
 
-  const app = await start({ project: proj, port: 0, miyooHome });
+  const app = await start({ project: proj, port: 0, lock: true, miyooHome });
   t.after(async () => {
     app.server.closeAllConnections();
     await app.close();

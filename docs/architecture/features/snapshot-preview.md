@@ -8,9 +8,9 @@
 - 实时视口调度与隔离本地预览（`47632` 开发预览与 `47631` 安装版严格隔离）。
 
 ## 核心入口
-- 快照与外链代理：`packages/server/src/board-snapshots.mjs`、`packages/server/src/safe-fetch.mjs`、`packages/server/src/snapshot-image.mjs`、`packages/server/src/snapshot-asset.mjs`、`packages/server/src/external-fetch-cache.mjs`
+- 快照与外链代理：`packages/server/src/domains/proxy-snapshot/board-snapshots.mjs`、`packages/server/src/domains/proxy-snapshot/safe-fetch.mjs`、`packages/server/src/domains/proxy-snapshot/snapshot-image.mjs`、`packages/server/src/domains/proxy-snapshot/snapshot-asset.mjs`、`packages/server/src/domains/proxy-snapshot/external-fetch-cache.mjs`
 - 实时与快照调度：`packages/canvas/src/board/live-scheduler.mjs`、`packages/canvas/src/board/snapshot-controller.mjs`
-- 本地预览与守护：`scripts/preview.mjs`、`packages/server/src/control.mjs`
+- 本地预览与守护：`scripts/preview.mjs`、`packages/server/src/domains/kernel/control.mjs`
 
 ## 怎么验
 - `node --test packages/server/test/board-snapshots.test.mjs packages/server/test/snapshot-image.test.mjs`

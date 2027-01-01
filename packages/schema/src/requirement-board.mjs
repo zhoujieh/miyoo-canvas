@@ -1,6 +1,27 @@
 export const REQUIREMENT_BOARD_SCHEMA_VERSION = 1;
 export const REQUIREMENT_BOARD_FILENAME = 'requirement-board.json';
 export const METRICS_SNAPSHOTS_FILENAME = 'metrics-snapshots.json';
+export const SCHEMA_VERSION_UNSUPPORTED_CODE = 'SCHEMA_VERSION_UNSUPPORTED';
+
+/**
+ * 判断次级文档（需求看板 / 指标快照）的 schemaVersion 是否高于当前客户端支持版本。
+ * @param {unknown} raw
+ * @param {number} [maxSupported]
+ * @returns {boolean}
+ */
+export function isUnsupportedRequirementSchemaVersion(raw, maxSupported = REQUIREMENT_BOARD_SCHEMA_VERSION) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+  const ver = /** @type {{ schemaVersion?: unknown }} */ (raw).schemaVersion;
+  return typeof ver === 'number' && Number.isFinite(ver) && ver > maxSupported;
+}
+
+/** @param {string} label @param {{ schemaVersion?: unknown }} raw */
+function unsupportedVersionError(label, raw) {
+  return {
+    ok: false, code: SCHEMA_VERSION_UNSUPPORTED_CODE, data: null,
+    errors: [`${label} schemaVersion (${raw.schemaVersion}) 高于当前支持版本 (${REQUIREMENT_BOARD_SCHEMA_VERSION})，仅允许只读访问`],
+  };
+}
 
 export const REQUIREMENT_BOARD_STAGES = Object.freeze(['draft', 'review', 'dev', 'launched', 'retro']);
 export const SCOPE_ITEM_STATUSES = Object.freeze(['planned', 'in-progress', 'done', 'deferred']);
@@ -14,24 +35,12 @@ export const CHART_TONES = Object.freeze(['baseline', 'target', 'current', 'acce
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const CTRL_SINGLE_LINE_RE = /[\u0000-\u001f\u007f]+/g;
 const CTRL_MULTI_LINE_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]+/g;
-const MAX_GOALS = 20;
-const MAX_OVERVIEW_MARKDOWN = 64000;
-const MAX_SCOPE_ITEMS = 80;
-const MAX_TRACKING = 120;
-const MAX_REFERENCES = 60;
-const MAX_SNAPSHOTS = 40;
-const MAX_KPIS = 40;
-const MAX_CHARTS = 30;
-const MAX_CATEGORIES = 60;
-const MAX_SERIES = 8;
-const MAX_CHART_ITEMS = 40;
-const MAX_DETAIL_ROWS = 120;
-const MAX_DETAIL_ROW_KEYS = 20;
+const MAX_GOALS = 20, MAX_OVERVIEW_MARKDOWN = 64000, MAX_SCOPE_ITEMS = 80, MAX_TRACKING = 120, MAX_REFERENCES = 60;
+const MAX_SNAPSHOTS = 40, MAX_KPIS = 40, MAX_CHARTS = 30, MAX_CATEGORIES = 60, MAX_SERIES = 8, MAX_CHART_ITEMS = 40;
+const MAX_DETAIL_ROWS = 120, MAX_DETAIL_ROW_KEYS = 20;
 
 /** @param {unknown} value @returns {value is Record<string, any>} */
-function isPlainObject(value) {
-  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
-}
+const isPlainObject = value => Boolean(value && typeof value === 'object' && !Array.isArray(value));
 
 /** @param {any} value @returns {any} */
 function stripForbiddenKeys(value) {
@@ -39,31 +48,18 @@ function stripForbiddenKeys(value) {
   if (!isPlainObject(value)) return value;
   /** @type {Record<string, any>} */
   const clean = {};
-  for (const [key, entry] of Object.entries(value)) {
-    if (!FORBIDDEN_KEYS.has(key)) clean[key] = stripForbiddenKeys(entry);
-  }
+  for (const [key, entry] of Object.entries(value)) if (!FORBIDDEN_KEYS.has(key)) clean[key] = stripForbiddenKeys(entry);
   return clean;
 }
 
-/**
- * @param {unknown} raw
- * @param {number} maxLength
- * @param {{ multiline?: boolean }} [options]
- */
+/** @param {unknown} raw @param {number} maxLength @param {{ multiline?: boolean }} [options] */
 function cleanText(raw, maxLength, { multiline = false } = {}) {
   if (typeof raw !== 'string') return '';
-  const stripped = raw
-    .replace(multiline ? CTRL_MULTI_LINE_RE : CTRL_SINGLE_LINE_RE, multiline ? '' : ' ')
-    .trim();
-  if (stripped.length <= maxLength) return stripped;
-  return stripped.slice(0, maxLength);
+  const stripped = raw.replace(multiline ? CTRL_MULTI_LINE_RE : CTRL_SINGLE_LINE_RE, multiline ? '' : ' ').trim();
+  return stripped.length <= maxLength ? stripped : stripped.slice(0, maxLength);
 }
 
-/**
- * @param {unknown} raw
- * @param {number} maxLength
- * @param {{ multiline?: boolean }} [options]
- */
+/** @param {unknown} raw @param {number} maxLength @param {{ multiline?: boolean }} [options] */
 function cleanOptionalText(raw, maxLength, options) {
   const value = cleanText(raw, maxLength, options);
   return value || undefined;
@@ -261,11 +257,8 @@ function dedupeById(items) {
 export function normalizeRequirementBoard(raw, { now = () => new Date().toISOString(), strict = false } = {}) {
   /** @type {string[]} */
   const errors = [];
-  if (!isPlainObject(raw)) {
-    return strict
-      ? { ok: false, data: null, errors: ['需求看板必须是 JSON 对象'] }
-      : null;
-  }
+  if (!isPlainObject(raw)) return strict ? { ok: false, data: null, errors: ['需求看板必须是 JSON 对象'] } : null;
+  if (strict && isUnsupportedRequirementSchemaVersion(raw)) return unsupportedVersionError('需求看板', raw);
   const title = cleanText(raw.title, 120);
   if (!title) {
     errors.push('title 不能为空');
@@ -304,7 +297,8 @@ export function normalizeRequirementBoard(raw, { now = () => new Date().toISOStr
 
   /** @type {Record<string, any>} */
   const doc = {
-    schemaVersion: REQUIREMENT_BOARD_SCHEMA_VERSION, updatedAt: cleanIsoDate(raw.updatedAt, now()),
+    schemaVersion: isUnsupportedRequirementSchemaVersion(raw) ? raw.schemaVersion : REQUIREMENT_BOARD_SCHEMA_VERSION,
+    updatedAt: cleanIsoDate(raw.updatedAt, now()),
     title, overview, tracking, references,
   };
   const iteration = cleanOptionalText(raw.iteration, 64);
@@ -544,11 +538,8 @@ function trimSnapshotsPreservingAnchors(list) {
  * @returns {any}
  */
 export function normalizeMetricsSnapshotsDoc(raw, { now = () => new Date().toISOString(), strict = false } = {}) {
-  if (!isPlainObject(raw)) {
-    return strict
-      ? { ok: false, data: null, errors: ['指标快照文件必须是 JSON 对象'] }
-      : createEmptyMetricsDoc();
-  }
+  if (!isPlainObject(raw)) return strict ? { ok: false, data: null, errors: ['指标快照文件必须是 JSON 对象'] } : createEmptyMetricsDoc();
+  if (strict && isUnsupportedRequirementSchemaVersion(raw)) return unsupportedVersionError('指标快照', raw);
   /** @type {string[]} */
   const errors = [];
   const rawList = Array.isArray(raw.snapshots) ? raw.snapshots : [];
@@ -576,7 +567,7 @@ export function normalizeMetricsSnapshotsDoc(raw, { now = () => new Date().toISO
   }
   trimSnapshotsPreservingAnchors(snapshots);
   const doc = {
-    schemaVersion: REQUIREMENT_BOARD_SCHEMA_VERSION,
+    schemaVersion: isUnsupportedRequirementSchemaVersion(raw) ? raw.schemaVersion : REQUIREMENT_BOARD_SCHEMA_VERSION,
     updatedAt: snapshots.length > 0 ? cleanIsoDate(raw.updatedAt, now()) : (raw.updatedAt ? cleanIsoDate(raw.updatedAt, null) : null),
     snapshots,
   };
@@ -600,6 +591,7 @@ export function validateMetricsSnapshotsDoc(raw, options = {}) {
  * @param {{ now?: () => string }} [options]
  */
 export function upsertMetricsSnapshotInDoc(existingDoc, rawSnapshot, { now = () => new Date().toISOString() } = {}) {
+  if (isUnsupportedRequirementSchemaVersion(existingDoc)) return { ...unsupportedVersionError('指标快照', existingDoc), snapshot: null };
   const checked = normalizeMetricsSnapshot(rawSnapshot, { now, strict: true });
   if (!checked.ok) return checked;
   const base = normalizeMetricsSnapshotsDoc(existingDoc, { now, strict: false });

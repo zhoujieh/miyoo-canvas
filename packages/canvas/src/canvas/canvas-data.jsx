@@ -4,15 +4,16 @@ import { useAgentPresence } from '../agents/agent-presence';
 import { boardLocalPosition, sameBoardPosition, setBoardMove } from './canvas-guides.mjs';
 import { createDeferredRefreshController } from './deferred-refresh.mjs';
 import { createLayoutSaveQueue } from './layout-save-queue.mjs';
-import { projectSlugFromLocation, projectUrl } from './project-path.mjs';
+import { projectSlugFromLocation, projectUrl } from '../lib/project-path.mjs';
 import { requestJsonResponse } from '../lib/request-json.mjs';
-import { sameJson } from './shared-utils.mjs';
+import { sameJson } from '../lib/shared-utils.mjs';
 import { clearProjectPersistentSnapshots } from '../board/snapshot-store.mjs';
+import { clearFrameEtags, syncFrameEtags } from '../frame/frame-api-client.mjs';
 import { createCapabilityGate } from '../workspace/capabilities.mjs';
 import { companionStreamStore } from '../agents/companion-stream-store.mjs';
-import { sseTopicHub } from './sse-topic-hub.mjs';
+import { bindTopicSseEvents, emitSseStateRev, handleCanvasSseOpen, sseTopicHub, tryForwardFigmaProgressMessage } from './sse-topic-hub.mjs';
 
-export { sseTopicHub };
+export { handleCanvasSseOpen, sseTopicHub };
 /** @typedef {import('@miyoo/schema/document-types').DocumentName} DocumentName @typedef {import('@miyoo/schema/document-types').DocumentSchemaMap} DocumentSchemaMap @typedef {import('@miyoo/schema/document-types').LayoutDocument} LayoutDocument @typedef {import('@miyoo/schema/document-types').CanvasEtagMap} CanvasEtagMap @typedef {import('@miyoo/schema/document-types').CanvasDataSnapshot} CanvasDataSnapshot @typedef {import('@miyoo/schema/document-types').PatchDocumentOptions} PatchDocumentOptions @typedef {import('@miyoo/schema/document-types').PatchDocumentResult} PatchDocumentResult @typedef {import('@miyoo/schema/document-types').PatchDocumentFn} PatchDocumentFn */
 
 export const historyOrder = () => performance.timeOrigin + performance.now();
@@ -374,9 +375,8 @@ export function useCanvasData() {
         if (sequence.current !== revision) return;
         setAuthRequired(false);
         setAuthError('');
-        if (data?.etags && typeof data.etags === 'object') {
-          latestEtags.current = { ...latestEtags.current, ...data.etags };
-        }
+        if (data?.etags && typeof data.etags === 'object') latestEtags.current = { ...latestEtags.current, ...data.etags };
+        if (data?.frameEtags && typeof data.frameEtags === 'object') syncFrameEtags(data.frameEtags);
         if (deferredRefresh.current?.isDeferred()) {
           deferredRefresh.current.markDirty();
           return;
@@ -414,8 +414,9 @@ export function useCanvasData() {
     const controller = new AbortController();
     lastStateRevRef.current = null;
     lastChangesRevRef.current = null;
-    // 切换项目或重建 SSE 前同步清空上一项目的流式与拍板缓存，避免卸载旧 Workspace 时误清刚抵达的新快照
+    // 切换项目或重建 SSE 前同步清空上一项目的流式、拍板与 Frame ETag 缓存，避免卸载旧 Workspace 时误清刚抵达的新快照
     companionStreamStore.reset();
+    clearFrameEtags();
     if (authRequired) return () => controller.abort();
     const events = new EventSource(projectUrl('/api/events'));
     events.addEventListener('presence', receivePresence);
@@ -427,27 +428,17 @@ export function useCanvasData() {
     events.addEventListener('thread-stream', receiveThreadStream);
     events.addEventListener('requirement-board', receiveRequirementBoard);
     events.addEventListener('component-library', receiveComponentLibrary);
-    events.onopen = () => {
-      setConnected(true);
-      if (deferredRefresh.current?.isDeferred()) {
-        deferredRefresh.current.markDirty();
-        return;
-      }
-      void refresh(controller.signal);
-    };
-    events.onerror = () => {
-      setConnected(false);
-      resetPresence();
-    };
+    bindTopicSseEvents(events);
+    events.onopen = () => handleCanvasSseOpen({
+      isReconnect: lastStateRevRef.current !== null, setConnected,
+      isDeferred: () => Boolean(deferredRefresh.current?.isDeferred()), markDirty: () => deferredRefresh.current?.markDirty(), refreshCanvas: () => refresh(controller.signal),
+    });
+    events.onerror = () => { setConnected(false); resetPresence(); };
     events.onmessage = (/** @type {any} */ event) => {
+      if (tryForwardFigmaProgressMessage(event.data)) return;
       const payload = parseSseStateEvent(event.data);
-      const decision = shouldRefreshForSseEvent({
-        payload,
-        lastRev: lastStateRevRef.current,
-        currentEtags: current.current?.etags,
-        failed: failed.current,
-        staleView: staleViewRef.current,
-      });
+      emitSseStateRev(payload);
+      const decision = shouldRefreshForSseEvent({ payload, lastRev: lastStateRevRef.current, currentEtags: current.current?.etags, failed: failed.current, staleView: staleViewRef.current });
       lastStateRevRef.current = decision.nextRev;
       if (!decision.refresh) return;
       if (deferredRefresh.current?.isDeferred()) {

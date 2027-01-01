@@ -6,7 +6,7 @@ import test from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
 import { start } from '@miyoo/server';
 import { profileDirFor, projectIdFor } from '@miyoo/server/project-location';
-import { closeAllLedgers } from '../../server/src/sqlite-ledger.mjs';
+import { closeAllLedgers } from '../../server/src/domains/storage/sqlite-ledger.mjs';
 import { createCanvasTools } from '../src/server.mjs';
 
 async function makeProject(t, services = []) {
@@ -108,7 +108,7 @@ test('[MCP] #298 WEB_PROJECT_IMAGE_BOARD：upsert 与 batch 离线/在线双路�
   assert.equal(offWarns.length, 1);
 
   // 6) batch_mutate 在线 fastpath 告警 + 免误报
-  const app = await start({ project: projectDir, profile: profileDir, port: 0, miyooHome: miyooHomeDir });
+  const app = await start({ project: projectDir, profile: profileDir, port: 0, lock: true, miyooHome: miyooHomeDir });
   t.after(() => app.close().catch(() => {}));
   const onlineCall = createCanvasTools({ project: projectDir, server: app.origin, profile: profileDir, miyooHomeDir });
   const batchOn = await onlineCall('miyoo_batch_mutate', {

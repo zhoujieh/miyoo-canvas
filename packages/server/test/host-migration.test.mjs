@@ -20,10 +20,10 @@ import {
   readServerLock,
   stopRunningServer,
   verifyLockHolder,
-} from '../src/control.mjs';
-import { lockFilePath } from '../src/project-location.mjs';
+} from '../src/domains/kernel/control.mjs';
+import { lockFilePath } from '../src/domains/kernel/project-location.mjs';
 import { start } from '../src/server.mjs';
-import { RUNTIME_VERSION } from '../src/version.mjs';
+import { RUNTIME_VERSION } from '../src/domains/kernel/version.mjs';
 
 const fixture = new URL('./fixtures/schema-v0/', import.meta.url);
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
@@ -166,7 +166,7 @@ test('[持久化] 服务端严格校验 miyoo.localhost 整串，拒绝旧域名
   // 注册一个 P23b 预览二级子域，验证新域名后缀下的预览路由。
   const regRes = await rawRequest(port, '/' + app.slug + '/api/previews', {
     method: 'POST',
-    headers: { Host: validHost, 'Content-Type': 'application/json' },
+    headers: { Host: validHost, 'X-Miyoo-Control-Token': app.controlToken, 'Content-Type': 'application/json' },
     body: JSON.stringify({ previewId: 'wt-a', serviceId: 'shop-web', origin: upstreamOrigin }),
   });
   assert.equal(regRes.status, 200);
@@ -397,6 +397,6 @@ test('[持久化] 防回潮：packages/（含 plugin）与 README.md 中除旧�
   }
 
   assert.equal(hits.length, 1, `仅允许控制端旧主机名常量定义处出现 ${legacyNeedle}，实际命中: ${JSON.stringify(hits, null, 2)}`);
-  assert.equal(hits[0].rel, 'packages/server/src/control.mjs');
+  assert.equal(hits[0].rel, 'packages/schema/src/host/control.mjs');
   assert.equal(hits[0].text, `export const LEGACY_CANVAS_HOSTNAME = '${legacyNeedle}';`);
 });

@@ -427,9 +427,25 @@ export function createContainerModule(env, state, deps = {}) {
     left: box.deviceSafeArea.left,
     ...box.containerVars,
   });
-  installScopedLocalStorage(new Set(
-    isAppContainer && boardId && container?.storage && typeof container.storage === 'object' ? Object.keys(container.storage) : [],
-  ), boardId);
+  /** @type {Set<string>} */
+  const isolatedKeys = new Set();
+  try {
+    const rawIsolate = script?.dataset.miyooStorageIsolate && JSON.parse(script.dataset.miyooStorageIsolate);
+    if (Array.isArray(rawIsolate)) {
+      for (const k of rawIsolate) if (typeof k === 'string' && k) isolatedKeys.add(k);
+    }
+  } catch { /* 忽略格式异常的隔离键列表 */ }
+  if (isAppContainer) {
+    if (container?.storage && typeof container.storage === 'object') {
+      for (const k of Object.keys(container.storage)) if (k) isolatedKeys.add(k);
+    }
+    if (container?.query && typeof container.query === 'object') {
+      for (const k of Object.keys(container.query)) if (k) isolatedKeys.add(k);
+    }
+    if (fullscreenParam) isolatedKeys.add(fullscreenParam);
+  }
+  const storageScopeId = isAppContainer ? (boardId || '') : (isolatedKeys.size ? 'browser:' + (boardId || 'page') : '');
+  installScopedLocalStorage(isolatedKeys, storageScopeId, { clearUnscoped: !isAppContainer });
 
   const tplSync = createContainerTemplateSync({
     env, state, container, isAppContainer, fullscreenParam, fullscreenValue, getContainerValues,

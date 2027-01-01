@@ -1,5 +1,5 @@
 // @ts-check
-import { projectSlugFromLocation } from '../canvas/project-path.mjs';
+import { projectSlugFromLocation } from '../lib/project-path.mjs';
 import { boardIdFromSnapshotKey } from './snapshot-cache.mjs';
 
 export const SNAPSHOT_STORE_DB_NAME = 'miyoo-board-snapshots';

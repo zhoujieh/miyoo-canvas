@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 import test from 'node:test';
-import { startFrameLoader } from '../src/frame-loader.mjs';
-import { CANVAS_HOSTNAME } from '../src/control.mjs';
+import { startFrameLoader } from '../src/domains/proxy-snapshot/frame-loader.mjs';
+import { CANVAS_HOSTNAME } from '../src/domains/kernel/control.mjs';
 import { appOrigin, bridge, gestureBridge, source, style } from './helpers/bridge-harness.mjs';
 
 test('[业务] resolveSharedStyle 判定语义类规则、防护项（工具类/裸标签/通配符/行内）与跨域降级，applyStyles 同步并保留主元素返回值', async () => {

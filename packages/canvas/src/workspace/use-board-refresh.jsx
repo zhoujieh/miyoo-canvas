@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
 import { disposeQuietly } from '@miyoo/schema/errors';
-import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
+import { projectUrl, withPageTokenHeaders } from '../lib/project-path.mjs';
 import { buildRefreshAcceptanceSnapshot } from '../inspector/change-sheet-model.mjs';
 import { createDebouncedSceneRefresher, createDoneItemTracker } from '../inspector/use-change-sheet';
 import { clearDoneStyleRulesOnBridges } from '../review/unified-avatar-pins';

@@ -78,6 +78,20 @@
   min-inline-size: 0;
 }
 
+.runner-native-device-selector {
+  max-inline-size: 210px;
+  min-inline-size: 0;
+}
+
+.runner-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: row;
+  overflow: hidden;
+}
+
 .runner-stage {
   flex: 1 1 auto;
   min-height: 0;
@@ -88,6 +102,125 @@
   padding: var(--spacing-lg);
   overflow: hidden;
   overscroll-behavior: contain;
+}
+
+.runner-body[data-chat-resizing="true"] .runner-stage {
+  pointer-events: none;
+  user-select: none;
+}
+
+.runner-chat-pane {
+  position: relative;
+  flex: 0 0 var(--runner-chat-width, 440px);
+  inline-size: var(--runner-chat-width, 440px);
+  max-inline-size: calc(100% - 280px);
+  min-inline-size: 320px;
+  min-block-size: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--workspace-right-pane-bg);
+  overflow: visible;
+}
+
+.runner-chat-pane::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  inline-size: var(--hairline-width);
+  background: var(--edge-weak);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.runner-chat-resizer {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: -4px;
+  inline-size: 8px;
+  cursor: col-resize;
+  touch-action: none;
+  z-index: 8;
+}
+
+.runner-chat-resizer::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 3px;
+  inline-size: 2px;
+  background: transparent;
+  pointer-events: none;
+}
+
+.runner-chat-resizer:hover::after,
+.runner-chat-pane[data-resizing="true"] .runner-chat-resizer::after {
+  background: var(--colors-review);
+}
+
+.runner-chat-inner {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.runner-chat-head {
+  position: relative;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  min-block-size: 36px;
+  padding: 0 var(--spacing-md);
+}
+
+.runner-chat-head::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 0;
+  block-size: var(--hairline-width);
+  background: var(--edge-weak);
+  pointer-events: none;
+}
+
+.runner-chat-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  font: var(--typography-label);
+  color: var(--colors-text);
+  flex: none;
+}
+
+.runner-chat-context {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--typography-caption);
+  color: var(--colors-text-tertiary);
+}
+
+.runner-chat-body {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.runner-chat-body .companion-session-card.csc-root {
+  flex: 1 1 auto;
+  block-size: 100%;
+  min-block-size: 0;
+  max-block-size: none;
+  background: transparent;
 }
 
 .runner-stage--adaptive {

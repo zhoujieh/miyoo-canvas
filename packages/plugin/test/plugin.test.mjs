@@ -16,7 +16,7 @@ import { categorizeReleaseNotes, loadPluginChangelog, parseChangelogEntries } fr
 import { ensureServerForOpen, extractCliError, runExec } from '../src/canvas-open-helper.mjs';
 import { runDetachedUpdate } from '../src/update-runner.mjs';
 import { writeClipboardText } from '../src/clipboard-helper.mjs';
-import { findSystemNode, isBuiltinExampleProject } from '@miyoo/server/control';
+import { findSystemNode, isBuiltinExampleProject } from '@miyoo/schema/host';
 
 const pkgRoot = fileURLToPath(new URL('..', import.meta.url));
 const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
@@ -40,12 +40,14 @@ test('resolvePluginRoot 同时兼容源码包路径与精简发布布局', async
   }
 });
 
-test('packages/plugin 源码不再使用相对路径直连服务端内部文件', async () => {
+test('packages/plugin 彻底脱离 @miyoo/server 依赖并通过 @miyoo/schema/host 消费宿主机原语', async () => {
+  const pkgJson = JSON.parse(await readFile(path.join(pkgRoot, 'package.json'), 'utf8'));
+  assert.equal(pkgJson.dependencies?.['@miyoo/server'], undefined);
+  assert.equal(pkgJson.devDependencies?.['@miyoo/server'], undefined);
   const mainSource = await readFile(path.join(pkgRoot, 'src', 'main.mjs'), 'utf8');
   assert.doesNotMatch(mainSource, /\.\.\/.*packages\/server\/src/);
-  assert.match(mainSource, /from\s+['"]@miyoo\/server\/control['"]/);
-  assert.match(mainSource, /from\s+['"]@miyoo\/server\/project-location['"]/);
-  assert.match(mainSource, /from\s+['"]@miyoo\/server\/version['"]/);
+  assert.doesNotMatch(mainSource, /from\s+['"]@miyoo\/server(?:\/|['"])/);
+  assert.match(mainSource, /from\s+['"]@miyoo\/schema\/host['"]/);
 });
 
 test('构建后的 plugin/dist 产物可在无 node_modules 的隔离目录独立导入执行', async () => {
@@ -381,7 +383,7 @@ test('HTML 面板 panel.mjs 包含双场景提示词、与 README 一致及统�
   const readmeSource = await readFile(path.join(repoRoot, 'README.md'), 'utf8');
 
   const expectedConnectPrompt =
-    '请调用 miyoo-canvas 的 miyoo_guide，帮我把当前项目连接到 MiYoo 画板（未初始化则先初始化），并告知当前画板状态。';
+    '请调用 miyoo-canvas 的 miyoo_guide，帮我把当前项目无侵入连接到 MiYoo 画板（未初始化则先初始化，全程严禁为画布展示修改任何业务代码与工程配置），并告知当前画板状态。';
   const expectedInstallPrompt =
     '请帮我安装 MiYoo Canvas 插件：1) 先检查 Orca 版本（需 ≥ 1.4.276）与 Node 版本（需 ≥ 22.13）；2) 执行 `orca plugin install zhoujieh/miyoo-canvas`；3) 若返回 `approval_required` 授权确认提示，必须先用大白话向我解释所需权限并征得我同意，得到同意后再带 `--approve` 重跑，绝不要静默通过授权；4) 执行 `orca plugin list` 核对安装状态；5) 安装成功后提醒我新开 Agent 会话以加载 MiYoo 工具，并告诉我下一句可直接发：「用 MiYoo 画布看看我的项目」。若失败请按以下常见原因自查并告知我：Node 版本低于 22.13、端口 47631 被占用、或尚未完成授权确认。';
 
@@ -389,6 +391,8 @@ test('HTML 面板 panel.mjs 包含双场景提示词、与 README 一致及统�
   assert.equal(panelMod.INSTALL_PLUGIN_PROMPT, expectedInstallPrompt, 'INSTALL_PLUGIN_PROMPT 应与预期一致');
   assert.ok(readmeSource.includes(expectedInstallPrompt), 'README.md 应包含与 panel.mjs 完全一致的通用安装插件提示词');
   assert.ok(typeof panelMod.PREPARE_SURFACES_PROMPT === 'string' && panelMod.PREPARE_SURFACES_PROMPT.length > 0, 'panel.mjs 应导出多端整备提示词');
+  assert.match(panelMod.PREPARE_SURFACES_PROMPT, /严禁为画布展示或运行模拟器修改我的任何业务代码/);
+  assert.doesNotMatch(panelMod.PREPARE_SURFACES_PROMPT, /微调业务/);
 
   // 服务名与端口拆分
   assert.deepEqual(

@@ -6,10 +6,10 @@ import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { serve } from '../src/server.mjs';
-import { expectedOrcaAgentId } from '../../server/src/agents.mjs';
+import { expectedOrcaAgentId } from '../../server/src/domains/agents-host/agents.mjs';
 import { start } from '../../server/src/server.mjs';
-import { hashDeliveryPayload } from '../../server/src/host-wakeup.mjs';
-import { profileDirFor, projectIdFor } from '../../server/src/project-location.mjs';
+import { hashDeliveryPayload } from '../../server/src/domains/agents-host/host-wakeup.mjs';
+import { profileDirFor, projectIdFor } from '../../server/src/domains/kernel/project-location.mjs';
 import { isolateProcessAgentEnv } from './helpers/test-utils.mjs';
 
 async function sendRpc(input, output, message) {
@@ -143,7 +143,7 @@ test('[MCP] Issue #69: MCP 只读查询不亮光标，接单/逐项回执自动�
     }],
   }, null, 2));
 
-  const app = await start({ project: proj, port: 0, miyooHomeDir: miyooHome });
+  const app = await start({ project: proj, port: 0, lock: true, miyooHome });
   t.after(async () => {
     app.server.closeAllConnections?.();
     await app.close();
@@ -276,7 +276,7 @@ test('[MCP] miyoo_set_presence：支持 targets[] / boardIds[] 多目标并兼�
   await cp(new URL('../../server/test/fixtures/schema-v0/', import.meta.url), projRaw, { recursive: true });
   const proj = await realpath(projRaw);
 
-  const app = await start({ project: proj, port: 0, miyooHomeDir: miyooHome });
+  const app = await start({ project: proj, port: 0, lock: true, miyooHome });
   t.after(async () => {
     app.server.closeAllConnections?.();
     await app.close();
@@ -378,7 +378,7 @@ test('[MCP] miyoo_upsert_board/link/remove：增量合并、ready 转 2.5s done 
   await cp(new URL('../../server/test/fixtures/schema-v0/', import.meta.url), projRaw, { recursive: true });
   const proj = await realpath(projRaw);
 
-  const app = await start({ project: proj, port: 0, miyooHomeDir: miyooHome });
+  const app = await start({ project: proj, port: 0, lock: true, miyooHome });
   t.after(async () => {
     app.server.closeAllConnections?.();
     await app.close();

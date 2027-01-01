@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { deriveBoardPointFromAnchor } from '@miyoo/schema/element-anchor';
 import { deriveSheetSummary, hydrateServerChangeSheet, sameStyleRoute, styleReplyKey } from './change-sheet-model.mjs';
 import { readJsonResponse, requestJson } from '../lib/request-json.mjs';
+import { CHANGES_API } from './changes-api.mjs';
 import { safeRandomUUID } from '@miyoo/schema/uuid';
 import {
   buildStyleDiffChanges,
@@ -69,7 +70,7 @@ export function useChangeSheet(/** @type {any} */ {
 
   const fetchChanges = useCallback(async () => {
     try {
-      const payload = await requestJson('/api/changes');
+      const payload = await requestJson(CHANGES_API.root);
       setLoadError('');
       applyServerPayload(payload);
       return payload;
@@ -124,7 +125,7 @@ export function useChangeSheet(/** @type {any} */ {
       const etag = etagRef.current ?? 'missing';
       const body = buildBody(current);
       if (!body) return current;
-      return requestJson('/api/changes', {
+      return requestJson(CHANGES_API.root, {
         method: 'PATCH',
         etag,
         withPageToken: true,
@@ -276,7 +277,7 @@ export function useChangeSheet(/** @type {any} */ {
       && !item.activeBatchId);
     for (const item of pendingStyles) {
       const etag = etagRef.current ?? 'missing';
-      const updated = await requestJson('/api/changes', {
+      const updated = await requestJson(CHANGES_API.root, {
         method: 'PATCH',
         etag,
         withPageToken: true,

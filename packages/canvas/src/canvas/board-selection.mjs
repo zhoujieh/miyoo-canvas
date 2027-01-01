@@ -1,4 +1,6 @@
 // @ts-check
+import { hasBoardOfflineUiTree, isNativeAppSurface } from '../board/surface-drivers.mjs';
+export { isNativeAppSurface };
 import { boardBounds } from '../flow/edge-routing.mjs';
 import {
   boardAlignment,
@@ -500,10 +502,7 @@ export function spaceBoards(/** @type {any} */ boards, /** @type {any} */ { hori
 }
 
 export function hasOfflineSurfaceUiTree(/** @type {any} */ board) {
-  return Boolean(
-    board?.source?.uiTree
-    && (board.source.kind === 'native-app' || board.source.kind === 'miniapp'),
-  );
+  return hasBoardOfflineUiTree(board);
 }
 
 /**
@@ -527,7 +526,7 @@ export function resolveBoardInteractive(/** @type {any} */ {
   mode = 'preview',
 } = {}) {
   if (!active) return false;
-  if (mode === 'section' || mode === 'zoom') return false;
+  if (mode === 'section' || mode === 'zoom' || mode === 'frame') return false;
   if (hasOfflineUiTree && !liveSurface) {
     if (mode === 'comment' || mode === 'edit' || hostPick || singlePressed) return true;
   }

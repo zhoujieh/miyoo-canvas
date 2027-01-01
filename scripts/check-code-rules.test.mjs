@@ -57,7 +57,7 @@ test('check-code-rules：esbuild metafile 硬拦 DAG 违规、幽灵依赖（含
     'packages/schema/package.json': { name: '@miyoo/schema', dependencies: {} },
     'packages/server/package.json': { name: '@miyoo/server', dependencies: { '@miyoo/schema': '0.1.0' } },
     'packages/schema/src/ok.mjs': "import path from 'node:path';\nexport { path };\n",
-    'packages/server/src/ok.mjs': "import { foo } from '@miyoo/schema';\nexport { foo };\n",
+    'packages/server/src/domains/kernel/ok.mjs': "import { foo } from '@miyoo/schema';\nexport { foo };\n",
   }, dir => codeRuleViolations(dir));
   assert.deepEqual(ok, []);
 });
@@ -109,7 +109,7 @@ test('check-code-rules：拦截超 800 行测试、硬编码 schemaVersion、源
 test('check-code-rules：单向棘轮（--update 严禁新增 key 或上调阈值，仅允许下调/清零；--allow-new-exemption 才可新增）', async () => {
   const baselineWithEntry = JSON.stringify({
     maxTestLines: 800,
-    deepImports: ['packages/server/src/legacy.mjs -> ../../canvas/src/legacy.mjs'],
+    deepImports: ['packages/server/src/domains/kernel/legacy.mjs -> ../../../../canvas/src/legacy.mjs'],
     oversizedTests: {
       'packages/server/test/legacy.test.mjs': 850,
       'packages/server/test/shrunk.test.mjs': 900,
@@ -120,8 +120,8 @@ test('check-code-rules：单向棘轮（--update 严禁新增 key 或上调阈�
 
   await withTempRepo({
     'scripts/code-rules-baseline.json': baselineWithEntry,
-    'packages/server/src/legacy.mjs': "import { a } from '../../canvas/src/legacy.mjs';\nexport { a };\n",
-    'packages/server/src/new-deep.mjs': "import { b } from '../../schema/src/new.mjs';\nexport { b };\n",
+    'packages/server/src/domains/kernel/legacy.mjs': "import { a } from '../../../../canvas/src/legacy.mjs';\nexport { a };\n",
+    'packages/server/src/domains/kernel/new-deep.mjs': "import { b } from '../../../../schema/src/new.mjs';\nexport { b };\n",
     'packages/server/test/legacy.test.mjs': lines(851),
     'packages/server/test/shrunk.test.mjs': lines(820),
     'packages/server/test/new-big.test.mjs': lines(810),
@@ -135,7 +135,7 @@ test('check-code-rules：单向棘轮（--update 严禁新增 key 或上调阈�
     assert.ok(res.errors.some(e => e.includes('[单测体量]') && e.includes('new-big.test.mjs')));
 
     const saved = JSON.parse(await readFile(path.join(dir, 'scripts/code-rules-baseline.json'), 'utf8'));
-    assert.deepEqual(saved.deepImports, ['packages/server/src/legacy.mjs -> ../../canvas/src/legacy.mjs']);
+    assert.deepEqual(saved.deepImports, ['packages/server/src/domains/kernel/legacy.mjs -> ../../../../canvas/src/legacy.mjs']);
     assert.deepEqual(saved.oversizedTests, {
       'packages/server/test/legacy.test.mjs': 850,
       'packages/server/test/shrunk.test.mjs': 820,
@@ -147,7 +147,7 @@ test('check-code-rules：单向棘轮（--update 严禁新增 key 或上调阈�
     assert.ok(!resAllow.errors.some(e => e.includes('new-deep.mjs')));
     assert.ok(!resAllow.errors.some(e => e.includes('new-big.test.mjs')));
     const savedAllow = JSON.parse(await readFile(path.join(dir, 'scripts/code-rules-baseline.json'), 'utf8'));
-    assert.ok(savedAllow.deepImports.includes('packages/server/src/new-deep.mjs -> ../../schema/src/new.mjs'));
+    assert.ok(savedAllow.deepImports.includes('packages/server/src/domains/kernel/new-deep.mjs -> ../../../../schema/src/new.mjs'));
     assert.equal(savedAllow.oversizedTests['packages/server/test/new-big.test.mjs'], 810);
     assert.equal(savedAllow.oversizedTests['packages/server/test/legacy.test.mjs'], 850);
   });
@@ -305,19 +305,31 @@ test('反向拦截 7：knip.json 完整覆盖 5 个工作区及动态入口且�
 test('反向拦截 8（门禁 ①a）：跨包子路径白名单拦截 @miyoo/mcp 与 @miyoo/plugin 未授权跨包导入', async () => {
   const bad = await withTempRepo({
     'scripts/code-rules-baseline.json': emptyBaseline,
+    'packages/canvas/package.json': { name: '@miyoo/canvas', dependencies: { '@miyoo/schema': '0.1.0' } },
+    'packages/canvas/src/bad-host.mjs': "import { miyooHome } from '@miyoo/schema/host';\nexport { miyooHome };\n",
     'packages/mcp/package.json': { name: '@miyoo/mcp', dependencies: { '@miyoo/schema': '0.1.0', '@miyoo/server': '0.1.0' } },
-    'packages/plugin/package.json': { name: '@miyoo/plugin', dependencies: { '@miyoo/schema': '0.1.0', '@miyoo/server': '0.1.0' } },
+    'packages/plugin/package.json': { name: '@miyoo/plugin', dependencies: { '@miyoo/schema': '0.1.0' } },
     'packages/mcp/src/rogue.mjs': "import { secret } from '@miyoo/server/internal-secret';\nexport { secret };\n",
-    'packages/plugin/src/rogue.mjs': "import { mock } from '@miyoo/server/mock-engine';\nexport { mock };\n",
-    'packages/plugin/src/ok.mjs': "import { RUNTIME_VERSION } from '@miyoo/server/version';\nexport { RUNTIME_VERSION };\n",
+    'packages/plugin/src/rogue.mjs': "import { m } from '@miyoo/schema/canvas-mutations';\nexport { m };\n",
+    'packages/plugin/src/rogue-server.mjs': "import { RUNTIME_VERSION } from '@miyoo/server/version';\nexport { RUNTIME_VERSION };\n",
+    'packages/plugin/src/ok.mjs': "import { miyooHome } from '@miyoo/schema/host';\nexport { miyooHome };\n",
   }, dir => codeRuleViolations(dir));
+
+  assert.ok(
+    bad.some(e => e.includes('packages/canvas/src/bad-host.mjs') && e.includes('@miyoo/schema/host')),
+    JSON.stringify(bad),
+  );
 
   assert.ok(
     bad.some(e => e.includes('[跨包子路径白名单]') && e.includes('packages/mcp/src/rogue.mjs') && e.includes('@miyoo/server/internal-secret')),
     JSON.stringify(bad),
   );
   assert.ok(
-    bad.some(e => e.includes('[跨包子路径白名单]') && e.includes('packages/plugin/src/rogue.mjs') && e.includes('@miyoo/server/mock-engine')),
+    bad.some(e => e.includes('[跨包子路径白名单]') && e.includes('packages/plugin/src/rogue.mjs') && e.includes('@miyoo/schema/canvas-mutations')),
+    JSON.stringify(bad),
+  );
+  assert.ok(
+    bad.some(e => e.includes('[包依赖 DAG]') && e.includes('packages/plugin/src/rogue-server.mjs') && e.includes('@miyoo/server/version')),
     JSON.stringify(bad),
   );
   assert.ok(
@@ -341,14 +353,14 @@ test('反向拦截 9（门禁 ①b）：拦截对 @miyoo/schema* / @miyoo/server
     }),
     'packages/server/package.json': { name: '@miyoo/server', dependencies: { '@miyoo/schema': '0.1.0' } },
     'packages/mcp/package.json': { name: '@miyoo/mcp', dependencies: { '@miyoo/schema': '0.1.0', '@miyoo/server': '0.1.0' } },
-    'packages/server/src/new-cast.mjs': "import { read } from '@miyoo/schema';\nexport const run = () => /** @type {any} */ (read)('a');\n",
-    'packages/server/src/ok-local.mjs': "import { read } from '@miyoo/schema';\nconst local = () => 1;\nexport const ok = () => /** @type {any} */ (local)() && read('a');\n",
+    'packages/server/src/domains/kernel/new-cast.mjs': "import { read } from '@miyoo/schema';\nexport const run = () => /** @type {any} */ (read)('a');\n",
+    'packages/server/src/domains/kernel/ok-local.mjs': "import { read } from '@miyoo/schema';\nconst local = () => 1;\nexport const ok = () => /** @type {any} */ (local)() && read('a');\n",
     'packages/mcp/src/ratchet-grow.mjs': "import { localRequest } from '@miyoo/server/control';\nexport const a = () => /** @type {any} */ (localRequest)();\nexport const b = () => /** @type {any} */ (localRequest)();\n",
     'packages/mcp/src/ratchet-cleared.mjs': "import { localRequest } from '@miyoo/server/control';\nexport const a = () => localRequest();\n",
   }, dir => codeRuleViolations(dir));
 
   assert.ok(
-    bad.some(e => e.includes('[跨包裸 any 强转]') && e.includes('packages/server/src/new-cast.mjs') && e.includes('read@L2')),
+    bad.some(e => e.includes('[跨包裸 any 强转]') && e.includes('packages/server/src/domains/kernel/new-cast.mjs') && e.includes('read@L2')),
     JSON.stringify(bad),
   );
   assert.ok(
@@ -360,7 +372,7 @@ test('反向拦截 9（门禁 ①b）：拦截对 @miyoo/schema* / @miyoo/server
     JSON.stringify(bad),
   );
   assert.ok(
-    !bad.some(e => e.includes('packages/server/src/ok-local.mjs')),
+    !bad.some(e => e.includes('packages/server/src/domains/kernel/ok-local.mjs')),
     JSON.stringify(bad),
   );
 });
@@ -387,6 +399,51 @@ test('反向拦截 10（门禁 ②）：packages/server/package.json#exports 存
   );
   assert.ok(
     !bad.some(e => e.includes('./control')),
+    JSON.stringify(bad),
+  );
+});
+
+test('反向拦截 11：根或 workspace scripts.test 调用 node --test 缺 test-guard-miyoo-home.mjs 时拦截', async () => {
+  const bad = await withTempRepo({
+    'scripts/code-rules-baseline.json': emptyBaseline,
+    'package.json': {
+      name: 'miyoo-canvas',
+      workspaces: ['packages/server', 'packages/mcp'],
+      scripts: { test: 'node --test scripts/*.test.mjs' },
+    },
+    'packages/server/package.json': {
+      name: '@miyoo/server',
+      scripts: { test: 'node build.mjs && node --test' },
+    },
+    'packages/mcp/package.json': {
+      name: '@miyoo/mcp',
+      scripts: { test: 'node --test --import ../../scripts/test-guard-miyoo-home.mjs' },
+    },
+  }, dir => codeRuleViolations(dir));
+
+  assert.ok(bad.some(e => e.includes('[测试隔离守卫]') && e.includes('package.json')), JSON.stringify(bad));
+  assert.ok(bad.some(e => e.includes('[测试隔离守卫]') && e.includes('packages/server/package.json')), JSON.stringify(bad));
+  assert.ok(!bad.some(e => e.includes('packages/mcp/package.json')), JSON.stringify(bad));
+});
+
+test('反向拦截 12：packages/server/src/ 根目录除 server.mjs、bridge/、domains/ 外禁止平铺源码或未登记目录', async () => {
+  const bad = await withTempRepo({
+    'scripts/code-rules-baseline.json': emptyBaseline,
+    'packages/server/package.json': { name: '@miyoo/server', dependencies: {} },
+    'packages/server/src/server.mjs': 'export const ok = true;\n',
+    'packages/server/src/bridge/index.js': 'export const bridge = true;\n',
+    'packages/server/src/domains/kernel/index.mjs': 'export const kernel = true;\n',
+    'packages/server/src/temp-illegal.mjs': 'export const nope = 1;\n',
+    'packages/server/src/stray-dir/foo.mjs': 'export const nope2 = 2;\n',
+  }, dir => codeRuleViolations(dir));
+
+  assert.equal(bad.length, 2, JSON.stringify(bad));
+  assert.ok(
+    bad.some(e => e.includes('[服务端目录收口]') && e.includes('packages/server/src/temp-illegal.mjs')),
+    JSON.stringify(bad),
+  );
+  assert.ok(
+    bad.some(e => e.includes('[服务端目录收口]') && e.includes('packages/server/src/stray-dir/')),
     JSON.stringify(bad),
   );
 });

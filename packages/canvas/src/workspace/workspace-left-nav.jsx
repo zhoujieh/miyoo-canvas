@@ -39,6 +39,7 @@ const MorphGlyph = /** @type {import('react').ComponentType<any>} */ (RawMorphGl
  * @param {{
  *   onCreateScene?: (() => any) | null,
  *   onCreateCategory?: (() => any) | null,
+ *   onImportFigma?: (() => any) | null,
  *   paneItems?: any[],
  *   onOpenPane?: ((kind: string) => void) | null,
  * }} [options]
@@ -46,12 +47,14 @@ const MorphGlyph = /** @type {import('react').ComponentType<any>} */ (RawMorphGl
 export function buildLeftNewMenuItems({
   onCreateScene = null,
   onCreateCategory = null,
+  onImportFigma = null,
   paneItems = [],
   onOpenPane = null,
 } = {}) {
   const primary = [
     ...(onCreateScene ? [{ id: 'create-scene', label: '新建场景', icon: <Glyph name="Plus" />, onClick: onCreateScene }] : []),
     ...(onCreateCategory ? [{ id: 'create-category', label: '新建分组', icon: <Glyph name="Folder" />, onClick: onCreateCategory }] : []),
+    ...(onImportFigma ? [{ id: 'import-figma', label: '导入 Figma 设计稿…', icon: <Glyph name="FileCode2" />, onClick: onImportFigma }] : []),
   ];
   const secondary = (Array.isArray(paneItems) ? paneItems : []).map(item => ({
     id: `open-pane:${item.kind ?? item.id}`,
@@ -176,7 +179,7 @@ export function WorkspaceLeftNav({
   projectBoardOpen = false,
   onOpenProjectBoard = null,
   onCreateScene = null,
-  onCreateCategory = null,
+  onCreateCategory = null, onImportFigma = null,
   paneMenuItems = [],
   onOpenPane = null,
   leftTopSlotRegistry = null,
@@ -197,8 +200,7 @@ export function WorkspaceLeftNav({
   const newMenuItems = isPublicReview
     ? []
     : buildLeftNewMenuItems({
-      onCreateScene,
-      onCreateCategory,
+      onCreateScene, onCreateCategory, onImportFigma,
       paneItems: paneMenuItems,
       onOpenPane,
     });

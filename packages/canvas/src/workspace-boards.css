@@ -201,7 +201,8 @@
 .canvas-plane[data-density="overview"] .agent-board-badge { display: none; }
 .board-surface {
   position: relative; isolation: isolate; overflow: hidden; background: var(--colors-device-light);
-  border-radius: var(--board-radius); outline: var(--board-outline-idle, 1px) solid var(--colors-border-strong);
+  border-radius: var(--board-radius); clip-path: inset(0 round var(--board-radius, 0px));
+  outline: var(--board-outline-idle, 1px) solid var(--colors-border-strong);
 }
 .board-hit-target { position: absolute; inset: 0; border: 0; background: transparent; cursor: pointer; }
 .board-multi-drag-layer { z-index: 2; }
@@ -212,7 +213,7 @@
 }
 .device-screen {
   position: absolute; inset: 0 auto auto 0; transform-origin: top left;
-  overflow: hidden;
+  overflow: hidden; border-radius: inherit;
   background: var(--colors-device-light); color: var(--colors-device-dark);
 }
 .device-content { position: relative; width: 100%; height: 100%; overflow: hidden; background: var(--colors-device-light); }

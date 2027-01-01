@@ -1,6 +1,6 @@
 {
   "name": "@miyoo/server",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -10,26 +10,30 @@
   "main": "./src/server.mjs",
   "exports": {
     ".": "./src/server.mjs",
-    "./agent-sessions": "./src/agent-sessions.mjs",
-    "./changes": "./src/changes.mjs",
-    "./component-library-store": "./src/component-library-store.mjs",
-    "./control": "./src/control.mjs",
-    "./layout-guard": "./src/layout-guard.mjs",
-    "./loopback-http": "./src/loopback-http.mjs",
-    "./mock-engine": "./src/mock-engine.mjs",
-    "./project-location": "./src/project-location.mjs",
-    "./requirement-board-api": "./src/requirement-board-api.mjs",
-    "./runtime-utils": "./src/runtime-utils.mjs",
-    "./surface-capture": "./src/surface-capture.mjs",
-    "./surface-doctor": "./src/surface-doctor.mjs",
-    "./version": "./src/version.mjs"
+    "./agent-sessions": "./src/domains/agents-host/agent-sessions.mjs",
+    "./changes": "./src/domains/changes/changes.mjs",
+    "./component-library-store": "./src/domains/collab/component-library-store.mjs",
+    "./control": "./src/domains/kernel/control.mjs",
+    "./figma-import": "./src/domains/surfaces/figma/figma-import-service.mjs",
+    "./layout-guard": "./src/domains/storage/layout-guard.mjs",
+    "./loopback-http": "./src/domains/kernel/loopback-http.mjs",
+    "./mock-engine": "./src/domains/surfaces/mock-engine.mjs",
+    "./project-location": "./src/domains/kernel/project-location.mjs",
+    "./requirement-board-api": "./src/domains/collab/requirement-board-api.mjs",
+    "./runtime-utils": "./src/domains/kernel/runtime-utils.mjs",
+    "./surface-capture": "./src/domains/surfaces/surface-capture.mjs",
+    "./surface-doctor": "./src/domains/surfaces/surface-doctor.mjs",
+    "./version": "./src/domains/kernel/version.mjs"
   },
-  "files": ["src", "dist"],
+  "files": [
+    "src",
+    "dist"
+  ],
   "scripts": {
     "build": "node build.mjs",
-    "test": "node build.mjs && node --test"
+    "test": "node build.mjs && node --test --import ../../scripts/test-guard-miyoo-home.mjs"
   },
   "dependencies": {
-    "@miyoo/schema": "0.19.0"
+    "@miyoo/schema": "0.20.0"
   }
 }

@@ -36,7 +36,7 @@ if [ "${#targets[@]}" -eq 0 ]; then
   exit 0
 fi
 
-tar -czf "${tmp_archive}" -C "${MIYOO_ROOT}" "${targets[@]}"
+tar --exclude='*.lock' --exclude='.miyoo-*' -czf "${tmp_archive}" -C "${MIYOO_ROOT}" "${targets[@]}"
 mv "${tmp_archive}" "${final_archive}"
 chmod 0640 "${final_archive}"
 

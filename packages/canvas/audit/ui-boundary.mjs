@@ -2,6 +2,20 @@ import { build } from 'esbuild';
 import { readdir, readFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
+import { apiPathRatchetViolations, layeringImportViolations } from './layering-boundary.mjs';
+import {
+  collectCssStyleViolations,
+  tokensBareColorViolations,
+} from './css-token-boundary.mjs';
+
+export {
+  MOTION_KEYFRAMES_ALLOWLIST,
+  MOTION_SELECTOR_ALLOWLIST,
+  PRIMITIVE_APPEARANCE_SELECTOR_ALLOWLIST,
+  TOKENS_DOMAIN_COLOR_PREFIXES,
+  tokensBareColorViolations,
+  tokensMissingDesignTokensBaseline,
+} from './css-token-boundary.mjs';
 
 const sourceRoot = fileURLToPath(new URL('../src/', import.meta.url));
 const packageImport = pkg => new RegExp(`^(?:${pkg})(?:/|$)`);
@@ -666,17 +680,22 @@ export async function uiBoundaryViolations(root = sourceRoot) {
           errors.push(relative + ' ' + boundary.message);
         }
       }
+      errors.push(...layeringImportViolations(relative, paths));
+      errors.push(...apiPathRatchetViolations(source, relative));
       errors.push(...astryxJsOverrideViolations(source, relative));
     }
     if (relative.endsWith('.css')) {
       const css = source.replace(/\/\*[\s\S]*?\*\//g, '');
+      const cssImports = [];
       for (const [, specifier] of css.matchAll(/@import\s+(?:url\(\s*)?['"]?([^'"\s)]+)/gi)) {
+        cssImports.push(specifier);
         for (const boundary of libraryBoundaries) {
           if (!boundary.allowed(relative) && boundary.pattern.test(specifier)) {
             errors.push(relative + ' ' + boundary.message);
           }
         }
       }
+      errors.push(...layeringImportViolations(relative, cssImports));
       const astryxCount = css.match(astryxClassSelector)?.length ?? 0;
       checkRatchet(errors, {
         count: astryxCount,
@@ -695,7 +714,9 @@ export async function uiBoundaryViolations(root = sourceRoot) {
         relative,
         label: '!important 声明',
       });
-      if (relative !== 'tokens.css') {
+      if (relative === 'tokens.css') {
+        errors.push(...tokensBareColorViolations(css, paint, relative));
+      } else {
         checkRatchet(errors, {
           count: fontTokenViolations(css, relative).length,
           baseline: fontTokenBaseline,
@@ -736,26 +757,13 @@ export async function uiBoundaryViolations(root = sourceRoot) {
     }
     if (!relative.endsWith('.css') || relative === 'tokens.css' || relative === 'flow/flow-links.css') continue;
     const css = source.replace(/\/\*[\s\S]*?\*\//g, '');
-    const styleViolations = [];
-    const exemptMotion = relative === 'ui/motion/motion.css';
-    const exemptAppearance = relative === 'ui/primitives.css';
-    if (!exemptMotion) {
-      for (const [, property] of css.matchAll(motionDeclaration)) {
-        styleViolations.push(relative + ' 使用 ' + property);
-      }
-      if (keyframes.test(css)) styleViolations.push(relative + ' 使用 @keyframes');
-    }
-    for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-      const parts = selector.trim().split(/,(?![^()]*\))/);
-      const original = parts.every(part => originalSelectors.some(item => item.selector.test(part.trim())));
-      if (original) continue;
-      if (!exemptAppearance && appearance.test(body)) {
-        styleViolations.push(relative + ' ' + selector.trim() + ' 使用 ' + body.match(appearance)[1]);
-      }
-      if (body.split(';').some(declaration => paint.test(declaration.split(':').slice(1).join(':')))) {
-        styleViolations.push(relative + ' ' + selector.trim() + ' 使用颜色字面量');
-      }
-    }
+    const styleViolations = collectCssStyleViolations(css, relative, {
+      appearance,
+      keyframes,
+      motionDeclaration,
+      originalSelectors,
+      paint,
+    });
     if (relative.startsWith('ui/')) {
       checkRatchet(errors, {
         count: styleViolations.length,

@@ -108,8 +108,8 @@ export function DeviceFrame(/** @type {any} */ {
     : (contentLayout.isInset
       ? (bottomBg ? (appearance?.bottomTone ?? defaultTone) : defaultTone)
       : (appearance?.bottomTone ?? defaultTone));
-  const hideChromeBars = surfaceInfo.kind === 'native-app' || surfaceInfo.kind === 'image';
-  const showMiniappCapsule = surfaceInfo.kind === 'miniapp' && surfaceInfo.driver.supportsCapsule && !board.device.isPc;
+  const hideChromeBars = Boolean(surfaceInfo.driver.hideChromeBars);
+  const showMiniappCapsule = surfaceInfo.driver.supportsCapsule && !board.device.isPc;
 
   const AnyText = /** @type {any} */ (Text);
   const screenStyle = fillContainer

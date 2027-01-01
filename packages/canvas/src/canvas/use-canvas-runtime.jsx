@@ -14,7 +14,7 @@ import { SCENE_FIT_CEILING, applySceneSwitchCamera, defaultCamera, fitSceneCamer
 import { broadcastBridgeCommand } from './use-canvas-viewport-input';
 import { shouldDeselectOnBridgeEscape } from './board-selection.mjs';
 import { isClientPointInCommentSafeZone } from '../review/review-geometry.mjs';
-import { projectSlugFromLocation, projectUrl, withPageTokenHeaders } from './project-path.mjs';
+import { projectSlugFromLocation, projectUrl, withPageTokenHeaders } from '../lib/project-path.mjs';
 import {
   NATIVE_LIVE_LAUNCH_EVENT,
   NATIVE_SIM_CHANGED_EVENT,

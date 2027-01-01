@@ -49,7 +49,7 @@ export function useFreeElements(/** @type {any} */ {
   selectedSet = null,
   suppressBoardClick = null,
   onSelect,
-  onElementPreview,
+  onElementPreview, onFigmaPaste = null,
   canEditCanvas = true,
 }) {
   const scene = useMeasuredTextScene(rawScene);
@@ -62,7 +62,7 @@ export function useFreeElements(/** @type {any} */ {
   const frameRef = useRef(0);
 
   const latestRef = useRef(/** @type {any} */ ({}));
-  latestRef.current = { active, data, scene, model, mode, onMode, area, adapter, lastPointer, history, boardMoves, selectedList, selectedSet, suppressBoardClick, onSelect, draftElement, canEditCanvas };
+  latestRef.current = { active, data, scene, model, mode, onMode, area, adapter, lastPointer, history, boardMoves, selectedList, selectedSet, suppressBoardClick, onSelect, onFigmaPaste, draftElement, canEditCanvas };
 
   const clearDraftSelection = useCallback(() => setDraftSelected(false), []);
 

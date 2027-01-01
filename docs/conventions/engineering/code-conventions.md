@@ -5,7 +5,7 @@
 ## 1. 公共能力与复用
 - **先搜再写**：新增常量表、正则、校验、请求辅助前，先全仓搜索是否已有同类实现；已有则复用，不得手写平行副本。同一段逻辑出现第 2 处时评估抽取，出现第 3 处必须抽取。**抽取必须不改变现有行为**，并先补齐能证明行为一致的单测。
 - **公共能力放哪层**：零 Node/DOM 依赖、且被 ≥ 2 个包使用的常量、校验与算法，下沉到 `@miyoo/schema`；仅 `scripts/` 内共用的放 `scripts/` 内共享模块；仅前端共用的放 `packages/canvas/src/` 对应领域目录。
-- **单一来源**：以下内容只允许一份实现——敏感键与凭据脱敏词表、服务 ID 保留字与格式、禁止的代理/身份头名单、页面令牌读取与注入（前端统一经 `packages/canvas/src/canvas/project-path.mjs` 的 `readPageToken` / `withPageTokenHeaders`，不再各自读 `meta` 标签拼头）。
+- **单一来源**：以下内容只允许一份实现——敏感键与凭据脱敏词表、服务 ID 保留字与格式、禁止的代理/身份头名单、页面令牌读取与注入（前端统一经 `packages/canvas/src/lib/project-path.mjs` 的 `readPageToken` / `withPageTokenHeaders`，不再各自读 `meta` 标签拼头）。
 
 ## 2. 跨包依赖边界（已由 `npm run check:code-rules` 硬控）
 - `@miyoo/schema` 不得依赖其他内部包（尤其不得反向 import `packages/canvas` / `server` / `mcp` / `plugin`）。

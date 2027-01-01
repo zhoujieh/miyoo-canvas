@@ -27,9 +27,11 @@ test('[MCP] miyoo_doctor 已注册并支持只读体检、工具补装硬锁与�
     assert.equal(diag.ok, true);
     assert.equal(diag.action, 'diagnose');
     assert.ok(diag.detectedSurfaces.includes('miniapp'));
+    assert.equal(diag.redLines.neverModifyBusinessCodeForCanvas, true);
     assert.equal(diag.redLines.neverModifyBusinessCodeSilently, true);
     assert.equal(diag.redLines.neverFabricateCredentialsOrBypassAuth, true);
-    assert.equal(diag.projectConsentProtocol.requiresExplicitConsent, true);
+    assert.equal(diag.projectConsentProtocol.forbidBusinessCodeEditsForCanvas, true);
+    assert.doesNotMatch(diag.projectConsentProtocol.rule, /微调业务/);
     assert.ok(diag.surfaces.web && diag.surfaces.miniapp && diag.surfaces.ios && diag.surfaces.android && diag.surfaces.harmony);
 
     // 未带 confirm + planHash 必须被拦截（不会真正安装任何软件）

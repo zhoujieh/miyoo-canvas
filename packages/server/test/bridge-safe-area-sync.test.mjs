@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { createContainerModule } from '../src/bridge/container.js';
-import { createFrameContexts } from '../src/frame-context.mjs';
-import { serveScript } from '../src/proxy-html-inject.mjs';
+import { createFrameContexts } from '../src/domains/proxy-snapshot/frame-context.mjs';
+import { serveScript } from '../src/domains/proxy-snapshot/proxy-html-inject.mjs';
 
 test('[业务] bridge/container：cover→inset→cover 切换完整同步 script.dataset、#miyoo-safe-style、全局安全区与 storage', () => {
   const savedWindow = globalThis.window;

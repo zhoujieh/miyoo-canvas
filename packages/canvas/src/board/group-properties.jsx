@@ -3,14 +3,52 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { Selector as _Selector, VStack } from '../ui/controls';
 import { Glyph as _Glyph } from '../ui/icons';
 import { Field as _Field } from '../ui';
-import { InspectorSection as _InspectorSection } from '../inspector/canvas-inspector-controls';
+import { ColorField as _ColorField, InspectorSection as _InspectorSection } from '../inspector/canvas-inspector-controls';
 import { SECTION_DEFAULT_RADIUS } from '../canvas/section-model.mjs';
 import { usePanelState } from '../ui/use-panel-state';
 
 const Selector = /** @type {any} */ (_Selector);
 const Glyph = /** @type {any} */ (_Glyph);
 const Field = /** @type {any} */ (_Field);
+const ColorField = /** @type {any} */ (_ColorField);
 const InspectorSection = /** @type {any} */ (_InspectorSection);
+
+/**
+ * 分组（Section）自定义填充色与边框色编辑行（复用样式检查器 ColorField 原语）
+ * @param {{ id: string, fill?: string, stroke?: string, pending: boolean, onCommitColor: (key: 'fill' | 'stroke', value: string | null) => void }} props
+ */
+function SectionColorFields({ id, fill, stroke, pending, onCommitColor }) {
+  return (
+    <>
+      <div className="ui-panel-grid-span-2">
+        <ColorField
+          item={{
+            label: '填充色',
+            value: typeof fill === 'string' && fill ? fill : 'transparent',
+            changed: Boolean(fill),
+            disabled: pending,
+            targetKey: `section:${id}:fill`,
+          }}
+          onChange={(/** @type {string} */ next) => onCommitColor('fill', next)}
+          onRestore={fill ? () => onCommitColor('fill', null) : undefined}
+        />
+      </div>
+      <div className="ui-panel-grid-span-2">
+        <ColorField
+          item={{
+            label: '边框色',
+            value: typeof stroke === 'string' && stroke ? stroke : 'transparent',
+            changed: Boolean(stroke),
+            disabled: pending,
+            targetKey: `section:${id}:stroke`,
+          }}
+          onChange={(/** @type {string} */ next) => onCommitColor('stroke', next)}
+          onRestore={stroke ? () => onCommitColor('stroke', null) : undefined}
+        />
+      </div>
+    </>
+  );
+}
 
 export const SECTION_RADIUS_PRESETS = [0, 8, 12, 16, 24, 32, 48, 64];
 
@@ -94,6 +132,11 @@ export function GroupProperties(/** @type {any} */ {
     await history.updateGroup(id, { radius: parsed });
   }
 
+  async function commitColor(/** @type {'fill' | 'stroke'} */ key, /** @type {string | null} */ nextValue) {
+    const normalized = nextValue === null ? null : String(nextValue).trim();
+    if (!history.pending && normalized !== (item[key] ?? null)) await history.updateGroup(id, { [key]: normalized });
+  }
+
   return (
     <div ref={rootRef} className="inspector-fields ui-board-properties" data-group-properties={id}>
       <VStack gap={0}>
@@ -147,6 +190,13 @@ export function GroupProperties(/** @type {any} */ {
                 onChange={(/** @type {any} */ next) => { void commitRadius(next); }}
               />
             </Field>
+            <SectionColorFields
+              id={id}
+              fill={item.fill}
+              stroke={item.stroke}
+              pending={Boolean(history.pending)}
+              onCommitColor={(key, value) => { void commitColor(key, value); }}
+            />
           </InspectorSection>
         </form>
       </VStack>

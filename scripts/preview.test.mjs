@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { projectIdFor, recentProjectsFilePath } from '../packages/server/src/project-location.mjs';
+import { projectIdFor, recentProjectsFilePath } from '../packages/server/src/domains/kernel/project-location.mjs';
 import { STARTER_PROJECT_DIR, resolveDefaultProject } from './preview.mjs';
 
 const repo = fileURLToPath(new URL('../', import.meta.url));

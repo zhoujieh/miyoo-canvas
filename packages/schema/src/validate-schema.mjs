@@ -53,10 +53,13 @@ const ENVELOPE_RULES = Object.freeze({
   },
 });
 
+export const FRAME_ID_PATTERN = /^frame-[a-z0-9][a-z0-9_-]{1,56}$/;
+export const FRAME_PATH_PATTERN = /^frames\/frame-[a-z0-9][a-z0-9_-]{1,56}\.html$/;
+
 /** @type {Record<string, [readonly string[], string | undefined]>} */
 const enums = {
   'group.kind': [['flow', 'state', 'free', 'section'], 'free'],
-  'source.kind': [['url', 'miniapp', 'native-app', 'image', 'placeholder'], 'placeholder'],
+  'source.kind': [['url', 'frame', 'miniapp', 'native-app', 'image', 'placeholder'], 'placeholder'],
   'scene.status': [['draft', 'ready', 'todo', 'deprecated'], 'draft'],
   theme: [['light', 'dark'], 'light'],
   'data.mode': [['real', 'mock'], 'real'],
@@ -162,6 +165,24 @@ export const schemas = /** @type {any} */ (Object.fromEntries(DOCUMENT_NAMES.map
 })));
 /** @type {Record<DocumentName, any>} */
 const validators = /** @type {any} */ (Object.fromEntries(DOCUMENT_NAMES.map(name => [name, ajv.getSchema(schemas[name].$id)])));
+const sourceValidator = ajv.getSchema(schemas.canvas.$id + '#/$defs/source')
+  ?? ajv.compile({ $ref: schemas.canvas.$id + '#/$defs/source' });
+
+/**
+ * 使用 `canvas.schema.json#/$defs/source` 校验单个画板来源对象的 JSON Schema 结构。
+ * @param {unknown} source
+ * @param {string} [at]
+ * @returns {ValidationIssue[]}
+ */
+export function validateSourceStructure(source, at = '/source') {
+  if (sourceValidator(source)) return [];
+  return (sourceValidator.errors ?? []).map(/** @param {{ instancePath: string, keyword: string, params: Record<string, string> }} error */ error => issue(
+    'error',
+    at + error.instancePath + (error.keyword === 'required' ? '/' + pointerPart(error.params.missingProperty) : ''),
+    'STRUCTURE_INVALID',
+    '字段不符合 schema 约束（' + error.keyword + '）',
+  ));
+}
 
 /**
  * @param {SchemaVersionCheckOptions | string | number | undefined} options
@@ -447,9 +468,11 @@ export function migrateDocumentToVersion(name, data, targetVersion = SCHEMA_VERS
           return { ...scene, source: { kind: 'placeholder' } };
         }
         if (isPlainObject(scene.source) && scene.source.kind === undefined) {
-          const inferredKind = typeof scene.source.src === 'string'
-            ? 'image'
-            : ((typeof scene.source.service === 'string' || typeof scene.source.url === 'string') ? 'url' : 'placeholder');
+          const inferredKind = typeof scene.source.frameId === 'string'
+            ? 'frame'
+            : typeof scene.source.src === 'string'
+              ? 'image'
+              : ((typeof scene.source.service === 'string' || typeof scene.source.url === 'string') ? 'url' : 'placeholder');
           return { ...scene, source: { kind: inferredKind, ...scene.source } };
         }
         return scene;

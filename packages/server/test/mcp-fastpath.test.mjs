@@ -5,12 +5,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { readServerLock } from '../src/control.mjs';
-import { handleMcpFastpath } from '../src/mcp-fastpath.mjs';
-import { createOrcaDirectManager } from '../src/orca-direct.mjs';
+import { readServerLock } from '../src/domains/kernel/control.mjs';
+import { handleMcpFastpath } from '../src/domains/kernel/mcp-fastpath.mjs';
+import { createOrcaDirectManager } from '../src/domains/agents-host/orca-direct.mjs';
 import { start } from '../src/server.mjs';
-import { closeAllLedgers, listOpLog } from '../src/sqlite-ledger.mjs';
-import { listThreadTurns } from '../src/thread-store.mjs';
+import { closeAllLedgers, listOpLog } from '../src/domains/storage/sqlite-ledger.mjs';
+import { listThreadTurns } from '../src/domains/storage/thread-store.mjs';
 
 const require = createRequire(import.meta.url);
 const cjsFsPromises = require('node:fs/promises');
@@ -119,14 +119,14 @@ test('[安全] /api/mcp-fastpath 拦截公网评审、非法方法、伪造令�
   );
   assert.equal(crossSite.status, 403);
 
-  // [P2-1] 无令牌回退分支：放行无浏览器头本机 CLI，阻断缺或错 PageToken 的同源浏览器脚本
+  // [T2-P1-6] 无令牌回退分支：无浏览器头的裸本地进程（无 ControlToken / AgentToken）必须 403，缺或错 PageToken 同源请求同样 403
   const rtWithPageToken = { verifyPageToken: tok => tok === 'page-tok-ok' };
   const cliLoopback = await handleMcpFastpath(
     { method: 'POST', headers: {}, socket: { remoteAddress: '127.0.0.1' } },
     { origin: 'http://miyoo.localhost:1234', rt: rtWithPageToken, readJsonBody: async () => ({}) },
   );
-  assert.equal(cliLoopback.status, 400);
-  assert.equal(cliLoopback.body.code, 'INVALID_ACTION');
+  assert.equal(cliLoopback.status, 403);
+  assert.equal(cliLoopback.body.code, 'LOCAL_TOKEN_REQUIRED');
 
   const sameOriginNoPageTok = await handleMcpFastpath(
     {
@@ -249,8 +249,8 @@ test('[直通] 150 板渐进式 get_state(summary/scene/full) 与单事务 batch
   assert.deepEqual(batRes.json.applied, { sections: 1, boards: 10, links: 15, removed: 0 });
   assert.ok(elapsedMs < 500, `batch_mutate 应快速完成，实际 ${elapsedMs.toFixed(1)}ms`);
 
-  // 验证 SSE 首帧增量即为 mutation batch_mutate（无 fs-watch 抢跑帧）
-  const sseText = await readSseUntil(reader, text => text.includes('data: '));
+  // 验证 SSE 增量包含 mutation batch_mutate（无 fs-watch 抢跑帧）
+  const sseText = await readSseUntil(reader, text => text.includes('batch_mutate'));
   assert.match(sseText, /batch_mutate/);
   assert.doesNotMatch(sseText, /"source":"fs-watch"/);
 

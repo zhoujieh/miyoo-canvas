@@ -15,6 +15,11 @@ import { iconNames } from '@miyoo/schema/layout';
 import { BUILDING_LEASE_TTL_MS, DONE_LINGER_TTL_MS, sanitizeDisplayName } from '@miyoo/schema/presence';
 import { resolveBoardGroupId } from '@miyoo/schema/runtime-primitives';
 import { autoBindSessionGroup } from '@miyoo/server/agent-sessions';
+import {
+  collectFrameEtagsMap,
+  commitPreparedFrames,
+  prepareBoardFrameSource,
+} from '@miyoo/server/figma-import';
 import { recordLayoutWriteJournal } from '@miyoo/server/layout-guard';
 import { projectIdFor, resolveProjectLocation } from '@miyoo/server/project-location';
 import { callMcpFastpath } from '../fastpath-client.mjs';
@@ -89,11 +94,15 @@ async function upsertBoardOffline(file, args, profileOpt, miyooHomeDir, onBoardW
   const journalDir = await resolveSafeJournalDir(file.projectRoot, profileOpt, miyooHomeDir);
   const devices = profile?.devices ?? {};
 
-  const { priorCanvas, initialLayoutEtag, built, writtenCanvas } = await retryConflict(async () => {
+  const { priorCanvas, initialLayoutEtag, built, writtenCanvas, committedFrames } = await retryConflict(async () => {
     const { data: pCanvas, etag: canvasEtag } = await read(canvasFile);
     const { data: pLayout, etag: layoutEtag } = await readLayout(layoutFile);
     checkDiagnostics(validateDocumentEnvelope('canvas', pCanvas));
     checkDiagnostics(validateDocumentEnvelope('layout', pLayout));
+
+    const existingBoard = (/** @type {Array<{ id?: string, source?: Record<string, unknown> }>} */ (pCanvas.scenes ?? [])).find(s => s?.id === id) ?? null;
+    const prepared = await prepareBoardFrameSource(descDir, args, { existingBoard });
+    const effectiveArgs = prepared.args;
 
     const draftCanvas = structuredClone(pCanvas);
     const draftLayout = structuredClone(pLayout);
@@ -105,7 +114,7 @@ async function upsertBoardOffline(file, args, profileOpt, miyooHomeDir, onBoardW
     if (pinned) { Object.assign(draftLayout.nodes, pinned); layoutChanged = true; layoutOps.push({ kind: 'pin_nodes', nodes: pinned }); }
 
     const up = applyUpsertBoardToDraft({
-      draftCanvas, draftLayout, args, options: { profile, devices, ownerAgentId, strictSingleBoard: true },
+      draftCanvas, draftLayout, args: effectiveArgs, options: { profile, devices, ownerAgentId, strictSingleBoard: true },
     });
     if (up.layoutMutated) layoutChanged = true;
     if (up.layoutOp) layoutOps.push(up.layoutOp);
@@ -123,12 +132,27 @@ async function upsertBoardOffline(file, args, profileOpt, miyooHomeDir, onBoardW
     });
     checkDiagnostics(blockingErrors);
     const diagWarnings = collectBoardDiagnosticWarnings({ board: up.board, scenePath: up.scenePath, diagnostics: allDiagnostics, profile });
-    const wCanvas = await write(canvasFile, draftCanvas, { expectedEtag: canvasEtag });
+    const committed = prepared.pendingFrame
+      ? await commitPreparedFrames(descDir, [prepared.pendingFrame], { projectDir: file.projectRoot })
+      : null;
+    let wCanvas;
+    try {
+      wCanvas = await write(canvasFile, draftCanvas, { expectedEtag: canvasEtag, ensureProjectUuid: true });
+    } catch (canvasErr) {
+      if (committed) {
+        await disposeQuietly(
+          () => committed.rollback(),
+          err => logMcpStderr('回滚单板 Frame HTML 失败', err),
+        );
+      }
+      throw canvasErr;
+    }
     return {
       priorCanvas: pCanvas,
       initialLayoutEtag: layoutEtag,
       built: { draftCanvas, draftLayout, layoutChanged, layoutOps, up, targetIds, warnings: [...up.warnings, ...diagWarnings, ...legacyWarnings] },
       writtenCanvas: wCanvas,
+      committedFrames: committed,
     };
   });
 
@@ -152,13 +176,19 @@ async function upsertBoardOffline(file, args, profileOpt, miyooHomeDir, onBoardW
         return write(layoutFile, realigned.draftLayout, { expectedEtag: latestLayout.etag });
       });
     } catch (layoutErr) {
+      if (committedFrames) {
+        await disposeQuietly(
+          () => committedFrames.rollback(),
+          err => logMcpStderr('回滚单板 Frame HTML 失败', err),
+        );
+      }
       await disposeQuietly(
         () => write(canvasFile, priorCanvas, { expectedEtag: writtenCanvas.etag }),
         err => logMcpStderr('回滚单板 canvas.json 失败', err),
       );
       throw layoutErr;
     }
-    if (writtenLayout && journalDir) await /** @type {any} */ (recordLayoutWriteJournal)(journalDir, writtenLayout.etag, 'mcp');
+    if (writtenLayout && journalDir) await recordLayoutWriteJournal(journalDir, writtenLayout.etag, 'mcp');
   }
 
   const finalBoard = writtenCanvas.data.scenes.find((/** @type {any} */ b) => b.id === id) ?? built.up.board;
@@ -166,8 +196,12 @@ async function upsertBoardOffline(file, args, profileOpt, miyooHomeDir, onBoardW
     placedIntoGroup: built.up.placedIntoGroup,
     transitionedToReady: built.up.transitionedToReady,
   });
+  const frameResults = committedFrames?.frameResults ?? [];
+  const frameEtags = collectFrameEtagsMap(frameResults);
   return {
     board: finalBoard,
+    ...(frameResults[0]?.etag ? { frameEtag: frameResults[0].etag } : {}),
+    ...(frameEtags ? { frameEtags } : {}),
     ...(writtenLayout && built.up.layoutMutated && Object.hasOwn(writtenLayout.data.nodes ?? {}, id) ? { position: writtenLayout.data.nodes[id] } : {}),
     ...(built.warnings.length ? { warnings: built.warnings } : {}),
     ...(finalBoard?.['x-agent-status'] === 'building' ? {
@@ -212,8 +246,9 @@ export const boardTools = [
       anyOf: [
         { type: 'object', maxDepth: 4, maxProperties: 16, maxItems: 16, maxBytes: 4096, maxStringLength: 1024 },
         { type: 'object', additionalProperties: true, required: ['kind'], maxDepth: 8, maxProperties: 32, maxItems: 128, maxBytes: 65536, maxStringLength: 1024, properties: { kind: enumeration('miniapp', 'native-app') } },
+        { type: 'object', additionalProperties: true, required: ['kind'], maxDepth: 4, maxProperties: 16, maxItems: 16, maxBytes: 524288, maxStringLength: 524288, properties: { kind: enumeration('frame') } },
       ],
-      description: '画板源，支持 url、miniapp（含 entryPath/appId/uiTree）、native-app（含 platform/route/uiTree）、image 与 placeholder。',
+      description: '画板源，支持 url、frame（本地 HTML Frame，可传 frameId/html/expectedEtag 安全落盘至 canvas/frames/<frameId>.html）、miniapp（含 entryPath/appId/uiTree）、native-app（含 platform/route/uiTree）、image 与 placeholder。',
     },
     device: deviceSchema,
     radius: radiusSchema,
@@ -289,9 +324,9 @@ export async function handleBoardTool(toolName, args, ctx) {
   });
 
   if (toolName === 'miyoo_upsert_board' && placedIntoGroup && resolvedGroupId && ctx.trustedCaller?.sessionId) {
-    const projectRoot = writtenProjectRoot ?? await realpath((await /** @type {any} */ (resolveProjectLocation)(ctx.project)).root);
+    const projectRoot = writtenProjectRoot ?? await realpath((await resolveProjectLocation(ctx.project)).root);
     const profileDir = resolveEffectiveProfileDir(projectRoot, ctx.profile, ctx.miyooHomeDir);
-    await /** @type {any} */ (autoBindSessionGroup)({
+    await autoBindSessionGroup({
       projectDir: projectRoot, profileDir, projectId: projectIdFor(projectRoot), sessionId: ctx.trustedCaller.sessionId,
       agentId: ctx.registeredAgentId ?? null, groupId: resolvedGroupId, origin: 'mcp',
       provider: ctx.getClientType?.() ?? null, label: sanitizeDisplayName(args.agentName, 40) ?? ctx.getClientDisplayName?.() ?? null,

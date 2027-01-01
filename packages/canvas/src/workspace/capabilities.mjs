@@ -47,7 +47,7 @@ export function createCapabilityGate(runtime = null) {
   /** @param {string} targetMode */
   function canChangeMode(targetMode) {
     if (targetMode === 'preview' || targetMode === 'zoom') return true;
-    if (targetMode === 'edit' || targetMode === 'text' || targetMode === 'section') return canEditCanvas;
+    if (targetMode === 'edit' || targetMode === 'text' || targetMode === 'section' || targetMode === 'frame') return canEditCanvas;
     if (targetMode === 'comment') return canWriteAnnotation;
     return false;
   }
@@ -89,6 +89,7 @@ export function createCapabilityGate(runtime = null) {
 }
 
 const EDIT_SHORTCUT_LABELS = new Set([
+  '新建画板',
   '元素编辑',
   '文本工具',
   '点选元素',

@@ -4,7 +4,10 @@
  * 负责激活判定、点击/滑动手势归一化、滚轮转滑动、防泄漏 LRU 帧缓存与世代号快照落盘校验。
  */
 
-import { clamp01 as sharedClamp01 } from '../canvas/shared-utils.mjs';
+import { clamp01 as sharedClamp01 } from '../lib/shared-utils.mjs';
+import { isNativeAppSurface } from './surface-drivers.mjs';
+
+export { isNativeAppSurface };
 
 export {
   buildExpandedNativeSceneAndLink,
@@ -48,7 +51,7 @@ export function findScenePrewarmBoard(/** @type {any} */ scene, /** @type {any} 
   if (isPublicReview || !Array.isArray(scene?.boards)) return null;
   return scene.boards.find((/** @type {any} */ board) => (
     board?.id
-    && board?.source?.kind === 'native-app'
+    && isNativeAppSurface(board)
     && board?.source?.liveAttach?.interactive !== false
   )) ?? null;
 }
@@ -123,7 +126,7 @@ export function shouldActivateNativeLive(/** @type {any} */ {
   isPublicReview = false,
 } = {}) {
   if (isPublicReview || !selected || !visible || !interactive || mode !== 'preview') return false;
-  if (board?.source?.kind !== 'native-app') return false;
+  if (!isNativeAppSurface(board)) return false;
   if (board?.source?.liveAttach?.interactive === false) return false;
   return true;
 }

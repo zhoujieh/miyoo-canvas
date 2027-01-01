@@ -6,9 +6,9 @@ import {
   createProjectRouteDispatcher,
   createPublicProjectRouteChecker,
   defineProjectRoute,
-} from '../src/project-routes-registry.mjs';
-import { checkPublicProjectRoute } from '../src/public-review-guard.mjs';
-import { createProjectRequestHandler } from '../src/server-project-routes.mjs';
+} from '../src/domains/kernel/project-routes-registry.mjs';
+import { checkPublicProjectRoute } from '../src/domains/security-public/public-review-guard.mjs';
+import { createProjectRequestHandler } from '../src/domains/kernel/server-project-routes.mjs';
 
 const ALL_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
 

@@ -13,8 +13,8 @@ import {
   readRecentProjects,
   recordRecentProject,
   stopRunningServer,
-} from '../src/control.mjs';
-import { lockFilePath } from '../src/project-location.mjs';
+} from '../src/domains/kernel/control.mjs';
+import { lockFilePath } from '../src/domains/kernel/project-location.mjs';
 import { start } from '../src/server.mjs';
 
 const fixture = fileURLToPath(new URL('./fixtures/schema-v0/', import.meta.url));

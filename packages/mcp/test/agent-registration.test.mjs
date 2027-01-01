@@ -13,11 +13,11 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { resolveMcpServerTarget, serve, shouldAutoRegisterAgent } from '../src/server.mjs';
-import { expectedOrcaAgentId } from '../../server/src/agents.mjs';
+import { expectedOrcaAgentId } from '../../server/src/domains/agents-host/agents.mjs';
 import { start } from '../../server/src/server.mjs';
-import { canvasOriginFor } from '../../server/src/control.mjs';
+import { canvasOriginFor } from '../../server/src/domains/kernel/control.mjs';
 import { mergeConnectedAndPresence, selectChangeSheetTarget } from '../../canvas/src/agents/agent-target.mjs';
-import { lockFilePath, profileDirFor, projectIdFor } from '../../server/src/project-location.mjs';
+import { lockFilePath, profileDirFor, projectIdFor } from '../../server/src/domains/kernel/project-location.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -46,7 +46,7 @@ test('[MCP] MCP initialize 读取 clientInfo.name 并登记、心跳续期，std
   const proj = path.join(temp, 'proj');
   await cp(new URL('../../server/test/fixtures/schema-v0/', import.meta.url), proj, { recursive: true });
 
-  const app = await start({ project: proj, port: 0 });
+  const app = await start({ project: proj, port: 0, lock: true });
   t.after(async () => {
     await app.close();
     if (oldHome === undefined) delete process.env.MIYOO_HOME;
@@ -124,7 +124,7 @@ test('[MCP] 无受信任调用方身份（resolveTrustedCaller 为 null）时不
   const proj = path.join(temp, 'proj');
   await cp(new URL('../../server/test/fixtures/schema-v0/', import.meta.url), proj, { recursive: true });
 
-  const app = await start({ project: proj, port: 0 });
+  const app = await start({ project: proj, port: 0, lock: true });
   t.after(async () => {
     await app.close();
     for (const [k, v] of Object.entries(savedEnv)) {
@@ -167,7 +167,7 @@ test('[MCP] Worker git worktree 归属主项目可登记，无关项目不串项
   await execFileAsync('git', ['commit', '-m', 'init'], { cwd: mainRepo });
   await execFileAsync('git', ['worktree', 'add', '-b', 'feat', worktreeDir], { cwd: mainRepo });
 
-  const app = await start({ project: mainRepo, port: 0 });
+  const app = await start({ project: mainRepo, port: 0, lock: true });
   t.after(async () => {
     await app.close();
     if (oldHome === undefined) delete process.env.MIYOO_HOME;
@@ -317,7 +317,7 @@ test('[MCP] 建议6: stdin 在初始心跳 POST 在途时关闭，仍等待完�
   const proj = path.join(temp, 'proj');
   await cp(new URL('../../server/test/fixtures/schema-v0/', import.meta.url), proj, { recursive: true });
 
-  const app = await start({ project: proj, port: 0 });
+  const app = await start({ project: proj, port: 0, lock: true });
   let delayedFirstPost = false;
   let postInFlightResolve = null;
   const postInFlightStarted = new Promise(resolve => { postInFlightResolve = resolve; });
@@ -335,7 +335,7 @@ test('[MCP] 建议6: stdin 在初始心跳 POST 在途时关闭，仍等待完�
         await delay(150);
       }
     }
-    const headers = { ...req.headers, host: new URL(app.origin).host };
+    const headers = { ...req.headers, host: new URL(app.origin).host, 'x-miyoo-control-token': app.controlToken };
     delete headers['content-length'];
     const upstream = await fetch(new URL(req.url, app.origin), {
       method: req.method,
@@ -404,7 +404,7 @@ test('[MCP] M3 联调: 真实 MCP 登记 + 在场使用同一受信任身份，�
       return { ok: true, requestId: `m3-${delivered.length}` };
     },
   };
-  const app = await start({ project: proj, port: 0, hostAdapter });
+  const app = await start({ project: proj, port: 0, lock: true, hostAdapter });
 
   const s1 = 'orca_session_id:88888888-8888-4888-8888-888888888888';
   const s2 = 'orca_session_id:99999999-9999-4999-8999-999999999999';
@@ -518,8 +518,8 @@ test('[MCP] M3 联调: 真实 MCP 登记 + 在场使用同一受信任身份，�
   assert.equal(mergedReady.find(a => a.agentId === id1).working, false);
   assert.equal(mergedReady.find(a => a.agentId === id1).lastBoardId, 'cart-ready');
 
-  const html = await (await fetch(`${app.origin}/${app.slug}/`)).text();
-  const pageToken = /<meta\s+name="miyoo-page-token"\s+content="([a-f0-9]{64})">/i.exec(html)?.[1];
+  const { fetchPageToken } = await import('../../server/test/helpers/fetch-page-token.mjs');
+  const pageToken = await fetchPageToken(app.origin, app.slug);
   assert.ok(pageToken);
 
   const changes0 = await fetch(`${app.origin}/${app.slug}/api/changes`).then(r => r.json());
@@ -831,7 +831,7 @@ test('[MCP] M1: 仓内子项目（.demo/project）由开发预览托管时，仓
   await execFileAsync('git', ['worktree', 'add', '-b', 'feat-m1', worktreeDir], { cwd: repoRoot });
 
   process.env.MIYOO_HOME = devHomeDir;
-  const app = await start({ project: demoProject, profile: demoProfile, port: 0, miyooHome: devHomeDir });
+  const app = await start({ project: demoProject, profile: demoProfile, port: 0, lock: true, miyooHome: devHomeDir });
   t.after(async () => {
     await app.close();
     if (oldHome === undefined) delete process.env.MIYOO_HOME;
@@ -846,7 +846,7 @@ test('[MCP] M1: 仓内子项目（.demo/project）由开发预览托管时，仓
   const otherSubdirReal = await realpath(otherSubdir);
   const lockPath = lockFilePath(devPort, devHomeDir);
   await mkdir(path.dirname(lockPath), { recursive: true });
-  await writeFile(lockPath, JSON.stringify({ port: devPort, pid: process.pid, projectDir: demoProjectReal }));
+  await writeFile(lockPath, JSON.stringify({ port: devPort, pid: process.pid, projectDir: demoProjectReal, token: app.controlToken }));
 
   // 场景 1: 仓根打开会话，真实请求 47632 /api/status 并命中 .demo/project
   const rootResolved = await resolveMcpServerTarget({
@@ -1026,7 +1026,7 @@ test('[鉴权] S6: --dev-only 在默认安装端口下跳过自动心跳登记�
   const proj = path.join(temp, 'proj');
   await cp(new URL('../../server/test/fixtures/schema-v0/', import.meta.url), proj, { recursive: true });
 
-  const app = await start({ project: proj, port: 0, miyooHome });
+  const app = await start({ project: proj, port: 0, lock: true, miyooHome });
   t.after(async () => {
     await app.close();
     if (oldHome === undefined) delete process.env.MIYOO_HOME;
@@ -1041,7 +1041,7 @@ test('[鉴权] S6: --dev-only 在默认安装端口下跳过自动心跳登记�
   const projectId = projectIdFor(projectReal);
   const primaryRes = await fetch(`${app.origin}/${app.slug}/api/agents`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Origin: app.origin },
+    headers: { 'Content-Type': 'application/json', Origin: app.origin, 'X-Miyoo-Control-Token': app.controlToken },
     body: JSON.stringify({ agentId: sharedAgentId, agentType: 'claude-code', name: 'Primary', sessionId: sharedSession, projectId }),
   });
   assert.equal(primaryRes.status, 200);
@@ -1108,7 +1108,7 @@ test('[鉴权] S6: --dev-only 在默认安装端口下跳过自动心跳登记�
     params: { name: 'miyoo_set_presence', arguments: { agentId: sharedAgentId, name: 'Primary', boardId: 'cart-ready' } },
   });
   assert.equal(presenceRes.result.isError, true);
-  assert.match(presenceRes.result.content[0].text, /403|租约/);
+  assert.match(presenceRes.result.content[0].text, /403|租约|Token/);
   assert.equal(postAgent403s, 0);
   inNoReg.end();
   noRegSrv.close();
