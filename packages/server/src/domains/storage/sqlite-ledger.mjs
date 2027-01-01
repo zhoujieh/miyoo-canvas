@@ -1,11 +1,13 @@
 // @ts-check
-import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { disposeQuietly, formatErrorMessage, ignoreExpectedError } from '@miyoo/schema/errors';
 import {
   clearLedgerReadonlyFallback, ensureLedgerUserVersion, getLedgerStatusDiagnostics,
-  LEDGER_DEGRADED_DIAG_CODE, LEDGER_USER_VERSION, queryLedgerThreadTurnsSql, queryOpLogSinceSql, recordLedgerReadonlyFallback,
+  LEDGER_DEGRADED_DIAG_CODE, LEDGER_USER_VERSION, parseOpLogRow, parsePositiveInt, persistStateRevSql,
+  queryLedgerThreadTurnsSql, queryOpLogSinceSql, readPersistedStateRevSql,
+  recordLedgerReadonlyFallback, STATE_REV_META_KEY,
 } from './sqlite-ledger-queries.mjs';
 import { profileDirFor, within } from '../kernel/project-location.mjs';
 import { redactHeadersAndSecrets } from '../security-public/public-proxy-policy.mjs';
@@ -449,6 +451,7 @@ function withExistingLedgerRead({ projectDir = null, profileDir = null }, fallba
     try {
       roDb = new DatabaseSync(probed.dbCandidate, { readOnly: true });
       return fn({
+        getMeta: roDb.prepare('SELECT value FROM ledger_meta WHERE key = ?'),
         getTurn: roDb.prepare('SELECT payload_json FROM thread_turns WHERE turn_id = ?'),
         maxOpRev: roDb.prepare('SELECT COALESCE(MAX(rev), 0) AS maxRev FROM op_log'),
         getReceipt: roDb.prepare('SELECT receipt_json FROM delivery_receipts WHERE batch_id = ?'),
@@ -538,37 +541,31 @@ export function compactLedgerThreadTurns({ projectDir = null, profileDir = null,
 
 /** @param {{ projectDir?: string | null, profileDir?: string | null }} [params] */
 export function getMaxOpLogRev({ projectDir = null, profileDir = null } = {}) {
+  try { return withExistingLedgerRead({ projectDir, profileDir }, 0, stmts => parsePositiveInt(stmts.maxOpRev?.get()?.maxRev)); }
+  catch (error) { logLedgerWarning('getMaxOpLogRev', error); return 0; }
+}
+/** @param {{ projectDir?: string | null, profileDir?: string | null }} [params] */
+export function getPersistedStateRev({ projectDir = null, profileDir = null } = {}) {
+  try { return withExistingLedgerRead({ projectDir, profileDir }, 0, readPersistedStateRevSql); }
+  catch (error) { logLedgerWarning('getPersistedStateRev', error); return 0; }
+}
+/** @param {{ projectDir?: string | null, profileDir?: string | null, rev: number }} params */
+export function persistStateRev({ projectDir = null, profileDir = null, rev }) {
+  const targetRev = parsePositiveInt(rev);
+  if (!targetRev || !profileDir || (projectDir && !existsSync(projectDir))) return 0;
   try {
-    return withExistingLedgerRead({ projectDir, profileDir }, 0, stmts => Number(stmts.maxOpRev?.get()?.maxRev ?? 0));
-  } catch (error) {
-    logLedgerWarning('getMaxOpLogRev', error);
-    return 0;
-  }
+    const existing = ledgerCache.get(resolveSafeLedgerTarget({ projectDir, profileDir }).cacheKey);
+    if (existing && existing.mode !== 'memory' && !ignoreExpectedError(() => statSync(existing.dbPath), EXPECTED_FS_ABSENT_CODES, null)) {
+      disposeQuietly(() => existing.db.close()); ledgerCache.delete(existing.cacheKey); return 0;
+    }
+    const l = openLedger({ projectDir, profileDir });
+    return runInTransaction(l, () => persistStateRevSql(l.stmts, targetRev));
+  } catch (error) { logLedgerWarning('persistStateRev', error); return 0; }
 }
-
 /** @param {Record<string, any>} [params] */
-export function listLedgerThreadTurns({
-  projectDir = null, profileDir = null, normSessionId = null, cleanAgentId = null,
-  allowedSessionIds = null, anchorId = null, itemId = null, limit = 50,
-} = {}) {
-  return withExistingLedgerRead({ projectDir, profileDir }, [], (_stmts, db) => queryLedgerThreadTurnsSql(db, {
-    normSessionId, cleanAgentId, allowedSessionIds, anchorId, itemId, limit, parseJson: parseJsonWithWarning,
-  }));
+export function listLedgerThreadTurns({ projectDir = null, profileDir = null, normSessionId = null, cleanAgentId = null, allowedSessionIds = null, anchorId = null, itemId = null, limit = 50 } = {}) {
+  return withExistingLedgerRead({ projectDir, profileDir }, [], (_stmts, db) => queryLedgerThreadTurnsSql(db, { normSessionId, cleanAgentId, allowedSessionIds, anchorId, itemId, limit, parseJson: parseJsonWithWarning }));
 }
-
-/** @param {any} row */
-function parseOpRow(row) {
-  if (!row) return null;
-  const command = parseJsonWithWarning(row.command_json, row.command_json, null);
-  const footprint = row.footprint_json ? parseJsonWithWarning(row.footprint_json, null, 'parseOpRow-footprint') : null;
-  return {
-    opId: Number(row.op_id), rev: Number(row.rev), actorKind: row.actor_kind,
-    actorId: row.actor_id ?? null, doc: row.doc, opType: row.op_type ?? null,
-    sceneId: row.scene_id ?? null, footprint, command,
-    undone: Boolean(row.undone), createdAt: row.created_at,
-  };
-}
-
 /** @param {Record<string, any>} [params] */
 export function appendOpLog({
   projectDir = null, profileDir = null, actorKind = 'human', actorId = null, rev = null,
@@ -584,12 +581,14 @@ export function appendOpLog({
   const cap = Math.max(10, Number(maxOps) || DEFAULT_MAX_OP_LOG);
 
   const { assignedOpId, assignedRev } = runInTransaction(ledger, () => {
-    const currentMax = Number(ledger.stmts.maxOpRev.get()?.maxRev ?? 0);
-    const nextRev = Number.isInteger(rev) && rev > currentMax ? rev : (currentMax + 1);
+    const opMax = parsePositiveInt(ledger.stmts.maxOpRev.get()?.maxRev);
+    const metaRev = parsePositiveInt(ledger.stmts.getMeta.get(STATE_REV_META_KEY)?.value);
+    const nextRev = Number.isInteger(rev) && rev > opMax && rev >= metaRev ? rev : (Math.max(opMax, metaRev) + 1);
     const res = ledger.stmts.insertOp.run(
       nextRev, actorKind, actorId ?? null, String(doc || 'canvas'),
       opType ?? null, sceneId ?? null, footprintJson, commandJson, createdAt,
     );
+    persistStateRevSql(ledger.stmts, nextRev);
     const total = Number(ledger.stmts.countOps.get()?.cnt ?? 0);
     if (total > cap) ledger.stmts.pruneOldOps.run(total - cap);
     return { assignedOpId: Number(res.lastInsertRowid), assignedRev: nextRev };
@@ -619,7 +618,7 @@ export function listOpLog({
   const maxRows = Math.max(1, Math.min(1000, Number(limit) || 100));
   const sql = `SELECT * FROM (SELECT * FROM op_log ${whereSql} ORDER BY op_id DESC LIMIT ?) ORDER BY op_id ASC`;
   const stmt = getCachedDynamicStmt(ledger, `listOp:${whereSql}`, sql);
-  return stmt.all(...params, maxRows).map(parseOpRow).filter(Boolean);
+  return stmt.all(...params, maxRows).map((/** @type {Record<string, unknown>} */ row) => parseOpLogRow(row, parseJsonWithWarning)).filter(Boolean);
 }
 
 /** @param {any} [firstArg] @param {Record<string, any>} [secondArg] */

@@ -8,6 +8,16 @@ import { pipeline } from 'node:stream/promises';
 import { crc32 } from 'node:zlib';
 import { disposeQuietly, ignoreExpectedError } from '@miyoo/schema/errors';
 import { createReviewMediaDirResolver, resolveRepositoryRoot } from './review-media-dirs.mjs';
+import {
+  LIVE_MEDIA_REF_FILES,
+  MEDIA_MIME_SPECS,
+  mediaReferences,
+  normalizeMediaMime,
+  readMediaRefsFromFiles,
+  SECONDARY_MEDIA_REF_FILES,
+} from './review-media-refs.mjs';
+
+export { MEDIA_MIME_SPECS, mediaReferences, normalizeMediaMime };
 
 const MiB = 1024 ** 2;
 export const DEFAULT_MAX_VIDEO_BYTES = 25 * MiB;
@@ -22,23 +32,8 @@ const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{1
 const validId = id => typeof id === 'string' && uuid.test(id);
 const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const sofMarkers = new Set([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf]);
-/** @param {unknown} value @returns {any[]} */
-const list = value => Array.isArray(value) ? value : [];
 
-/** @type {Readonly<Record<string, Readonly<{ kind: string, mime: string, ext: string, defaultName: string }>>>} */
-export const MEDIA_MIME_SPECS = Object.freeze({
-  'video/mp4': Object.freeze({ kind: 'video', mime: 'video/mp4', ext: 'mp4', defaultName: '视频.mp4' }),
-  'audio/webm': Object.freeze({ kind: 'audio', mime: 'audio/webm', ext: 'webm', defaultName: '语音.webm' }),
-  'audio/mp4': Object.freeze({ kind: 'audio', mime: 'audio/mp4', ext: 'm4a', defaultName: '语音.m4a' }),
-  'image/webp': Object.freeze({ kind: 'crop', mime: 'image/webp', ext: 'webp', defaultName: '落点裁剪.webp' }),
-});
 const ALLOWED_MEDIA_EXTS = new Set(Object.values(MEDIA_MIME_SPECS).map(spec => spec.ext));
-
-/** @param {unknown} raw @returns {string} */
-export function normalizeMediaMime(raw) {
-  if (typeof raw !== 'string') return '';
-  return raw.split(';', 1)[0].trim().toLowerCase();
-}
 
 /** @param {string} id @param {string} [ext] */
 const mediaPath = (id, ext = 'mp4') => id.toLowerCase() + '.' + ext;
@@ -207,30 +202,6 @@ export function validMediaBytes(bytes, mime) {
   if (baseMime === 'audio/mp4') return validAudioMp4(bytes);
   if (baseMime === 'image/webp') return validWebp(bytes);
   return false;
-}
-
-/** @param {any} data */
-function mediaReferences(data) {
-  /** @type {Map<string, any>} */
-  const refs = new Map();
-  for (const item of list(data?.items)) {
-    for (const anchorCandidate of [item?.['x-anchor'], item?.anchor]) {
-      const cropId = anchorCandidate?.cropRef?.id;
-      if (validId(cropId)) {
-        refs.set(cropId.toLowerCase(), MEDIA_MIME_SPECS['image/webp']);
-      }
-    }
-    for (const entry of [item, ...list(item?.['x-replies'])]) {
-      for (const attachment of list(entry?.['x-attachments'])) {
-        if (!validId(attachment?.id)) continue;
-        const spec = MEDIA_MIME_SPECS[normalizeMediaMime(attachment.mime)];
-        if (spec && attachment.kind === spec.kind) {
-          refs.set(attachment.id.toLowerCase(), spec);
-        }
-      }
-    }
-  }
-  return refs;
 }
 
 /** @param {string} file */
@@ -447,6 +418,8 @@ export function createReviewMedia({
     }
   }
 
+  const readAllLiveMediaRefs = () => readMediaRefsFromFiles(descDir, LIVE_MEDIA_REF_FILES, openRegular);
+
   /**
    * @param {any} current
    * @param {any} previous
@@ -454,6 +427,9 @@ export function createReviewMedia({
    */
   async function collect(current, previous, { deferRemoved = false } = {}) {
     const live = mediaReferences(current);
+    for (const [k, v] of await readMediaRefsFromFiles(descDir, SECONDARY_MEDIA_REF_FILES, openRegular)) {
+      live.set(k, v);
+    }
     const removed = deferRemoved ? new Map() : mediaReferences(previous);
     const dirs = await candidateDirectories();
     for (const dir of dirs) {
@@ -491,18 +467,7 @@ export function createReviewMedia({
         .filter(id => typeof id === 'string' && validId(id))
         .map(id => /** @type {string} */ (id).toLowerCase()),
     );
-    let live = new Map();
-    const annotations = await openRegular(path.join(descDir, 'annotations.json'));
-    if (annotations) {
-      try {
-        const data = JSON.parse(await annotations.readFile('utf8'));
-        live = mediaReferences(data);
-      } catch (error) {
-        if (!(error instanceof SyntaxError)) throw error;
-      } finally {
-        await annotations.close();
-      }
-    }
+    const live = await readAllLiveMediaRefs();
     const dirs = await candidateDirectories();
     /** @type {Set<string>} */
     const removedSet = new Set();
@@ -526,24 +491,6 @@ export function createReviewMedia({
       }));
     }
     return [...removedSet];
-  }
-
-  async function readAllLiveMediaRefs() {
-    /** @type {Map<string, any>} */
-    const refs = new Map();
-    for (const fileName of ['annotations.json', 'changes.json']) {
-      const handle = await openRegular(path.join(descDir, fileName));
-      if (!handle) continue;
-      try {
-        const data = JSON.parse(await handle.readFile('utf8'));
-        for (const [k, v] of mediaReferences(data)) refs.set(k, v);
-      } catch (error) {
-        if (!(error instanceof SyntaxError)) throw error;
-      } finally {
-        await handle.close();
-      }
-    }
-    return refs;
   }
 
   /** @param {string} id */

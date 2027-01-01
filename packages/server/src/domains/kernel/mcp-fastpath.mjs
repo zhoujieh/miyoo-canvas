@@ -33,7 +33,10 @@ import { acquireProjectDocsLock } from '../storage/mutation-coordinator.mjs';
 import { readRequirementBoardState } from '../collab/requirement-board-api.mjs';
 import { authorizeLocalProtectedRequest } from '../security-public/local-trust-auth.mjs';
 import { notifyFastpathFrameResults, recordAgentFastpathOp } from '../storage/agent-undo-delta.mjs';
-import { materializeBatchFrameSources, materializeBoardFrameSource } from '../surfaces/frames/frame-html-store.mjs';
+import {
+  collectFrameEtagsMap, commitPreparedFrames, hasPendingFrameOps, isBoardFramePayload,
+  prepareBatchFrameSources, prepareBoardFrameSource,
+} from '../surfaces/frames/frame-html-transaction.mjs';
 
 const LOOPBACK_ADDRS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const MAX_CONFLICT_RETRIES = 8;
@@ -77,10 +80,9 @@ async function readLayoutSafe(/** @type {string} */ layoutFile) {
 async function runWithRtInternalWrite(rt, docNames, fn) {
   const withWrite = rt?.events?.withInternalWrite ?? rt?.events?.stateEngine?.withInternalWrite ?? null;
   if (typeof withWrite === 'function') return withWrite(docNames, fn);
-  const stateEngine = rt?.events?.stateEngine ?? rt?.events ?? null;
-  stateEngine?.beginInternalWrite?.(docNames);
-  try { return await fn(); }
-  finally { stateEngine?.endInternalWrite?.(docNames); }
+  const se = rt?.events?.stateEngine ?? rt?.events ?? null;
+  se?.beginInternalWrite?.(docNames);
+  try { return await fn(); } finally { se?.endInternalWrite?.(docNames); }
 }
 
 /** @param {{ draftCanvas: any, draftLayout?: any, profile: any, profileDir: any, descDir: string, targetIds?: Iterable<string>, removedIds?: Iterable<string> }} params */
@@ -106,21 +108,23 @@ function summarizeRelayScenes(canvas) {
 }
 
 /**
- * 在有序多文档锁与 withInternalWrite 保护下提交 canvas + layout 双文档，支持 layout 冲突对齐最新 canvas 与回滚防失步
- * @param {{ projectDir: string, descDir: string, profileDir: any, rt: any, actorId: string, opType: string, label?: string | null, buildDraft: (ctx: { priorCanvas: any, priorLayout: any, profile: any, devices: any }) => Promise<any>, realignLayout: (ctx: { latestCanvas: any, latestLayout: any, draft: any, profile: any, devices: any }) => Promise<any> }} params
+ * 在有序多文档锁与 withInternalWrite 保护下提交 canvas + layout（及可选 frames）文档，支持失败原子回滚防写脏
+ * @param {{ projectDir: string, descDir: string, profileDir: any, rt: any, actorId: string, opType: string, label?: string | null, lockFrames?: boolean, buildDraft: (ctx: { priorCanvas: any, priorLayout: any, profile: any, devices: any }) => Promise<any>, realignLayout: (ctx: { latestCanvas: any, latestLayout: any, draft: any, profile: any, devices: any }) => Promise<any> }} params
  */
 async function commitCanvasAndLayout({
-  projectDir, descDir, profileDir, rt, actorId, opType, label = null, buildDraft, realignLayout,
+  projectDir, descDir, profileDir, rt, actorId, opType, label = null, lockFrames = false, buildDraft, realignLayout,
 }) {
   const canvasFile = path.join(descDir, 'canvas.json');
   const layoutFile = path.join(descDir, 'layout.json');
   const profile = await readProfileSafe(profileDir);
   const devices = profile?.devices ?? {};
   const stateEngine = rt?.events?.stateEngine ?? rt?.events ?? null;
+  const lockDocs = lockFrames ? ['canvas', 'layout', 'frames'] : ['canvas', 'layout'];
 
-  return acquireProjectDocsLock(projectDir || descDir, ['canvas', 'layout'], () => runWithRtInternalWrite(rt, ['canvas', 'layout'], async () => {
+  return acquireProjectDocsLock(projectDir || descDir, lockDocs, () => runWithRtInternalWrite(rt, ['canvas', 'layout'], async () => {
     /** @type {any} */ let priorCanvas, /** @type {any} */ canvasEtag, /** @type {any} */ priorLayout, /** @type {any} */ layoutEtag;
     /** @type {any} */ let draft, /** @type {any} */ initialWrittenCanvas, /** @type {any} */ writtenCanvas, /** @type {any} */ canvasStat;
+    /** @type {Awaited<ReturnType<typeof commitPreparedFrames>> | null} */ let committedFrames = null;
 
     for (let attempt = 0; ; attempt += 1) {
       ({ data: priorCanvas, etag: canvasEtag } = await read(canvasFile));
@@ -128,16 +132,15 @@ async function commitCanvasAndLayout({
       assertNoErrors(validateDocumentEnvelope('canvas', priorCanvas));
       assertNoErrors(validateDocumentEnvelope('layout', priorLayout));
       draft = await buildDraft({ priorCanvas, priorLayout, profile, devices });
+      committedFrames = draft.pendingFrames?.length ? await commitPreparedFrames(descDir, draft.pendingFrames, { projectDir }) : null;
       try {
         initialWrittenCanvas = await write(canvasFile, draft.draftCanvas, { expectedEtag: canvasEtag, ensureProjectUuid: true });
         writtenCanvas = initialWrittenCanvas;
         canvasStat = initialWrittenCanvas.stat ?? await readStatOptional(canvasFile);
         break;
       } catch (err) {
-        if (/** @type {NodeJS.ErrnoException} */ (err)?.code === 'ETAG_CONFLICT' && attempt < MAX_CONFLICT_RETRIES) {
-          await delay(5 + Math.floor(Math.random() * 12));
-          continue;
-        }
+        if (committedFrames) { try { await committedFrames.rollback(); } catch { /* 忽略回滚清理异常 */ } committedFrames = null; }
+        if (/** @type {NodeJS.ErrnoException} */ (err)?.code === 'ETAG_CONFLICT' && attempt < MAX_CONFLICT_RETRIES) { await delay(5 + Math.floor(Math.random() * 12)); continue; }
         throw err;
       }
     }
@@ -165,10 +168,7 @@ async function commitCanvasAndLayout({
             assertNoErrors(validateDocumentEnvelope('canvas', latestCanvas.data));
             assertNoErrors(validateDocumentEnvelope('layout', latestLayout.data));
             const realigned = await realignLayout({ latestCanvas: latestCanvas.data, latestLayout: latestLayout.data, draft, profile, devices });
-            if (latestCanvas.etag !== writtenCanvas.etag) {
-              writtenCanvas = latestCanvas;
-              canvasStat = await readStatOptional(canvasFile);
-            }
+            if (latestCanvas.etag !== writtenCanvas.etag) { writtenCanvas = latestCanvas; canvasStat = await readStatOptional(canvasFile); }
             draft = { ...draft, ...realigned };
             expectedLayoutEtag = latestLayout.etag;
             finalLayoutEtag = latestLayout.etag;
@@ -176,6 +176,7 @@ async function commitCanvasAndLayout({
           }
         }
       } catch (layoutErr) {
+        if (committedFrames) { try { await committedFrames.rollback(); } catch { /* 忽略回滚清理异常 */ } committedFrames = null; }
         try {
           const restored = await write(canvasFile, priorCanvas, { expectedEtag: initialWrittenCanvas.etag });
           const restoredStat = restored.stat ?? await readStatOptional(canvasFile);
@@ -200,7 +201,8 @@ async function commitCanvasAndLayout({
     if (writtenLayout && profileDir) await recordLayoutWriteJournal(profileDir, writtenLayout.etag, 'mcp');
     rt?.events?.layoutGuard?.recordKnownCanvas?.(writtenCanvas.data, writtenCanvas.etag);
     if (writtenLayout) rt?.events?.layoutGuard?.recordKnownWrite?.(writtenLayout.etag, writtenLayout.data, writtenCanvas.data);
-    notifyFastpathFrameResults(rt, draft.frameResults);
+    const committedFrameResults = committedFrames?.frameResults ?? draft.frameResults ?? [];
+    notifyFastpathFrameResults(rt, committedFrameResults);
 
     const { boardIds = [], linkIds = [], sectionIds = [], elementIds = [] } = draft;
     const canvasMut = rt?.events?.notifyMutation?.({
@@ -217,26 +219,25 @@ async function commitCanvasAndLayout({
       footprint: { boardIds, linkIds, sectionIds, ...(elementIds.length ? { elementIds } : {}) },
       command: { action: opType, ...(draft.applied ? { applied: draft.applied } : {}), canvasEtag: writtenCanvas.etag, ...(writtenLayout && { layoutEtag: writtenLayout.etag }) },
       priorCanvas, nextCanvas: writtenCanvas.data, priorLayout, nextLayout: writtenLayout ? writtenLayout.data : priorLayout,
-      layoutOps: draft.layoutOps, touchedIds: [...boardIds, ...sectionIds, ...elementIds],
+      frameDiffs: committedFrames?.frameDiffs ?? null, layoutOps: draft.layoutOps, touchedIds: [...boardIds, ...sectionIds, ...elementIds],
     });
-    return { draft, writtenCanvas, writtenLayout, finalLayoutEtag, rev };
+    return { draft, writtenCanvas, writtenLayout, finalLayoutEtag, rev, frameResults: committedFrameResults };
   }));
 }
 
 /** @param {{ projectDir: string, descDir: string, profileDir: any, rt: any, body: any, actorId: string }} params */
 export async function executeBatchMutate({ projectDir, descDir, profileDir, rt, body, actorId }) {
   const ops = collectBatchMutationOps(body);
-  /** @type {Awaited<ReturnType<typeof materializeBatchFrameSources>> | null} */ let frameMaterialized = null;
-  const { draft, writtenCanvas, writtenLayout, finalLayoutEtag, rev } = await commitCanvasAndLayout({
-    projectDir, descDir, profileDir, rt, actorId, opType: 'batch_mutate', label: body.label ?? null,
+  const { draft, writtenCanvas, writtenLayout, finalLayoutEtag, rev, frameResults } = await commitCanvasAndLayout({
+    projectDir, descDir, profileDir, rt, actorId, opType: 'batch_mutate', label: body.label ?? null, lockFrames: hasPendingFrameOps(ops),
     buildDraft: async ({ priorCanvas, priorLayout, profile, devices }) => {
-      if (!frameMaterialized) frameMaterialized = await materializeBatchFrameSources(descDir, ops, { priorCanvas, projectDir });
-      const built = buildBatchMutationDraft({ priorCanvas, priorLayout, ops: frameMaterialized.ops, options: { profile, devices, ownerAgentId: actorId } });
+      const prepared = await prepareBatchFrameSources(descDir, ops, { priorCanvas });
+      const built = buildBatchMutationDraft({ priorCanvas, priorLayout, ops: prepared.ops, options: { profile, devices, ownerAgentId: actorId } });
       const { legacyWarnings } = await validateScopedDocs({
         draftCanvas: built.draftCanvas, draftLayout: built.draftLayout, profile, profileDir, descDir,
         targetIds: built.targetIds, removedIds: built.removedIds,
       });
-      return { ...built, frameResults: frameMaterialized.frameResults, warnings: [...built.warnings, ...legacyWarnings] };
+      return { ...built, pendingFrames: prepared.pendingFrames, warnings: [...built.warnings, ...legacyWarnings] };
     },
     realignLayout: async ({ latestCanvas, latestLayout, draft: prevDraft, profile, devices }) => {
       const realigned = realignBatchLayoutDraft({ latestCanvas, latestLayout, draft: prevDraft, options: { profile, devices } });
@@ -247,22 +248,22 @@ export async function executeBatchMutate({ projectDir, descDir, profileDir, rt, 
       return realigned;
     },
   });
+  const frameEtags = collectFrameEtagsMap(frameResults);
   return {
     ok: true, fastpath: true, applied: draft.applied, results: draft.results,
     ...(draft.warnings.length ? { warnings: draft.warnings } : {}),
     etags: { canvas: writtenCanvas.etag, layout: writtenLayout ? writtenLayout.etag : finalLayoutEtag },
-    rev,
+    ...(frameEtags ? { frameEtags } : {}), rev,
   };
 }
 
 /** @param {{ projectDir: string, descDir: string, profileDir: any, rt: any, body: any, actorId: string }} params */
 async function executeSingleBoardFastpath({ projectDir, descDir, profileDir, rt, body, actorId }) {
-  /** @type {Awaited<ReturnType<typeof materializeBoardFrameSource>> | null} */ let frameMaterialized = null;
-  const { draft, writtenCanvas, writtenLayout } = await commitCanvasAndLayout({
-    projectDir, descDir, profileDir, rt, actorId, opType: 'upsert_board', label: body.label ?? null,
+  const { draft, writtenCanvas, writtenLayout, frameResults } = await commitCanvasAndLayout({
+    projectDir, descDir, profileDir, rt, actorId, opType: 'upsert_board', label: body.label ?? null, lockFrames: isBoardFramePayload(body),
     buildDraft: async ({ priorCanvas, priorLayout, profile, devices }) => {
       const existingBoard = (/** @type {Array<{ id?: string, source?: Record<string, unknown> }>} */ (priorCanvas.scenes ?? [])).find(s => s?.id === body.boardId) ?? null;
-      if (!frameMaterialized) frameMaterialized = await materializeBoardFrameSource(descDir, body, { existingBoard, projectDir });
+      const prepared = await prepareBoardFrameSource(descDir, body, { existingBoard });
       const draftCanvas = structuredClone(priorCanvas);
       const draftLayout = structuredClone(priorLayout);
       const hadPriorNodes = priorLayout?.nodes !== undefined;
@@ -272,7 +273,7 @@ async function executeSingleBoardFastpath({ projectDir, descDir, profileDir, rt,
       /** @type {any[]} */ const layoutOps = [];
       if (pinned) { Object.assign(draftLayout.nodes, pinned); layoutChanged = true; layoutOps.push({ kind: 'pin_nodes', nodes: pinned }); }
       const up = applyUpsertBoardToDraft({
-        draftCanvas, draftLayout, args: frameMaterialized.args, options: { profile, devices, ownerAgentId: actorId, strictSingleBoard: true },
+        draftCanvas, draftLayout, args: prepared.args, options: { profile, devices, ownerAgentId: actorId, strictSingleBoard: true },
       });
       if (up.layoutMutated) layoutChanged = true;
       if (up.layoutOp) layoutOps.push(up.layoutOp);
@@ -285,7 +286,7 @@ async function executeSingleBoardFastpath({ projectDir, descDir, profileDir, rt,
       const diagWarnings = collectBoardDiagnosticWarnings({ board: up.board, scenePath: up.scenePath, diagnostics: allDiagnostics, profile });
       return {
         draftCanvas, draftLayout, layoutChanged, layoutOps, up,
-        frameResults: frameMaterialized.frameResult ? [frameMaterialized.frameResult] : [],
+        pendingFrames: prepared.pendingFrame ? [prepared.pendingFrame] : [],
         warnings: [...up.warnings, ...diagWarnings, ...legacyWarnings],
         boardIds: [up.boardId], linkIds: [], sectionIds: up.createdSectionIds, targetIds, removedIds: [],
       };
@@ -302,17 +303,11 @@ async function executeSingleBoardFastpath({ projectDir, descDir, profileDir, rt,
   const finalBoard = (writtenCanvas.data.scenes ?? []).find((/** @type {any} */ b) => b.id === id) ?? draft.up.board;
   const resolvedGroupId = resolveBoardGroupId(writtenCanvas.data, id);
   return {
-    board: finalBoard,
+    board: finalBoard, ...(frameResults[0]?.etag ? { frameEtag: frameResults[0].etag } : {}),
     ...(writtenLayout && draft.up.layoutMutated && Object.hasOwn(writtenLayout.data.nodes ?? {}, id) ? { position: writtenLayout.data.nodes[id] } : {}),
     ...(draft.warnings.length ? { warnings: draft.warnings } : {}),
-    ...(finalBoard?.['x-agent-status'] === 'building' ? {
-      pendingReady: true,
-      nextRequiredAction: `页面代码与路由完成后，请再次调用 miyoo_upsert_board(boardId="${id}", source={kind:"url",...}, "x-agent-status"="ready") 完成收口`,
-    } : {}),
-    _meta: {
-      resolvedGroupId, placedIntoGroup: draft.up.placedIntoGroup,
-      transitionedToReady: draft.up.transitionedToReady, scenes: summarizeRelayScenes(writtenCanvas.data),
-    },
+    ...(finalBoard?.['x-agent-status'] === 'building' ? { pendingReady: true, nextRequiredAction: `页面代码与路由完成后，请再次调用 miyoo_upsert_board(boardId="${id}", source={kind:"url",...}, "x-agent-status"="ready") 完成收口` } : {}),
+    _meta: { resolvedGroupId, placedIntoGroup: draft.up.placedIntoGroup, transitionedToReady: draft.up.transitionedToReady, scenes: summarizeRelayScenes(writtenCanvas.data) },
   };
 }
 

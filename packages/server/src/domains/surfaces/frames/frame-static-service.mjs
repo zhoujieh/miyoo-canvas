@@ -5,11 +5,11 @@
  */
 
 import { randomBytes } from 'node:crypto';
-import { lstat, realpath } from 'node:fs/promises';
+import { lstat, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { BUILTIN_FRAMES_SERVICE_ID } from '@miyoo/schema/board-subdomain';
 import { within } from '../../kernel/project-location.mjs';
-import { FRAME_ID_RE } from './frame-html-store.mjs';
+import { computeFrameEtag, FRAME_ID_RE } from './frame-html-store.mjs';
 
 export { BUILTIN_FRAMES_SERVICE_ID };
 
@@ -262,9 +262,16 @@ export async function resolveBuiltinStaticRequest(service, rawPath) {
   }
   const kind = resolved.kind === 'figma-asset' ? 'figma-asset' : 'frame-html';
   const bridgeNonce = kind === 'frame-html' ? randomBytes(16).toString('base64url') : null;
-  const headers = typeof service.buildResponseHeaders === 'function'
+  let frameEtag = null;
+  if (kind === 'frame-html') {
+    try {
+      frameEtag = computeFrameEtag(await readFile(resolved.filePath));
+    } catch { /* 读取竞态忽略 */ }
+  }
+  const baseHeaders = typeof service.buildResponseHeaders === 'function'
     ? service.buildResponseHeaders({ kind, ...(bridgeNonce ? { nonce: bridgeNonce } : {}) })
     : {};
+  const headers = frameEtag ? { ...baseHeaders, etag: frameEtag } : baseHeaders;
   return {
     ok: true,
     target: { kind: 'file', filePath: resolved.filePath, stat: resolved.stat },

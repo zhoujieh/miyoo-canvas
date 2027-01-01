@@ -597,4 +597,4 @@ export async function handleFigmaApiRequest(ctx) {
   }
 }
 
-export { materializeBatchFrameSources, materializeBoardFrameSource } from '../frames/frame-html-store.mjs';
+export { materializeBatchFrameSources, materializeBoardFrameSource } from '../frames/frame-html-transaction.mjs';

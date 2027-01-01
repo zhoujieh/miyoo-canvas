@@ -4,7 +4,7 @@
  */
 
 import { isUserRunnableService } from '@miyoo/schema/board-subdomain';
-import { handleAssetsRoute, serveAsset } from '../storage/assets.mjs';
+import { handleAssetsRoute, readBoardFrameEtags, serveAsset } from '../storage/assets.mjs';
 import { boardSnapshot } from '../proxy-snapshot/board-snapshots.mjs';
 import { editDocument } from '../changes/edits.mjs';
 import { handleOpenExternal } from './open-external.mjs';
@@ -155,6 +155,9 @@ async function handleCanvasDocGet(ctx) {
     sessionSecret: deps.network.isPublicReview ? deps.cloudConfig.sessionSecret : null,
     projectIcon,
   });
+  if (!deps.network.isPublicReview && data?.canvas?.scenes) {
+    /** @type {Record<string, unknown>} */ (payload).frameEtags = await readBoardFrameEtags(rt.descDir, data.canvas.scenes);
+  }
   return deps.http.json(ctx.response, data.canvas ? 200 : 422, payload);
 }
 

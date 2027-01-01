@@ -15,6 +15,8 @@ import {
   createBlankFrameHtml,
   deleteFrameHtml,
   isValidFrameId,
+  readFrameHtml,
+  upsertFrameHtml,
 } from './frame-html-store.mjs';
 import { patchFrameHtml } from './frame-override-patcher.mjs';
 
@@ -82,14 +84,16 @@ function decodeFrameIdSegment(rawSegment) {
 /**
  * 广播 Frame 变更至状态引擎并记入 SQLite op_log（异常不阻断主响应）。
  * @param {any} ctx
- * @param {{ op: string, frameId: string, path?: string | null, etag?: string | null, deleted?: boolean, actorKind: 'human' | 'agent', actorId: string }} info
+ * @param {{ op: string, action?: string, frameId: string, path?: string | null, etag?: string | null, deleted?: boolean, actorKind: 'human' | 'agent', actorId: string }} info
  */
 function recordFrameMutationEvent(ctx, info) {
+  const action = info.action ?? (info.op === 'frame_create' ? 'created' : info.op === 'frame_delete' ? 'deleted' : info.op === 'frame_restore' ? 'restored' : 'updated');
   const mutation = ctx.rt?.events?.notifyMutation?.({
     doc: 'frame',
     etag: info.etag ?? null,
     patch: {
       op: info.op,
+      action,
       frameId: info.frameId,
       ...(info.path ? { path: info.path } : {}),
       ...(info.deleted !== undefined ? { deleted: info.deleted } : {}),
@@ -120,6 +124,41 @@ function recordFrameMutationEvent(ctx, info) {
 }
 
 /**
+ * 处理 `PATCH /api/frames/:frameId`（支持节点样式/文本增量补丁与 `op: 'restore_html'` 全量恢复）。
+ * @param {{ request?: { headers?: Record<string, unknown>, body?: unknown } }} ctx
+ * @param {{ descDir: string, projectKey: string, frameId: string, actorKind: 'human' | 'agent', actorId: string }} meta
+ */
+async function handleFramePatchRequest(ctx, { descDir, projectKey, frameId, actorKind, actorId }) {
+  const body = await readJsonOrDefault(ctx.request, MAX_PATCH_BODY_BYTES, false);
+  const rawIfMatch = ctx.request?.headers?.['if-match'];
+  const headerIfMatch = typeof rawIfMatch === 'string' && rawIfMatch.trim() ? rawIfMatch.trim() : null;
+  const expectedEtag = headerIfMatch ?? (typeof body?.expectedEtag === 'string' && body.expectedEtag.trim() ? body.expectedEtag.trim() : null);
+  if (body?.op === 'restore_html') {
+    if (body.html === null) {
+      const deleted = await acquireProjectDocsLock(projectKey, ['frames'], () => deleteFrameHtml(descDir, frameId));
+      recordFrameMutationEvent(ctx, {
+        op: 'frame_delete', action: 'deleted', frameId: deleted.frameId, etag: null, deleted: deleted.deleted, actorKind, actorId,
+      });
+      sendJson(ctx, 200, { ok: true, frameId: deleted.frameId, deleted: deleted.deleted, etag: null });
+      return;
+    }
+    const restored = await acquireProjectDocsLock(projectKey, ['frames'], () => upsertFrameHtml(descDir, {
+      frameId, html: body.html, ...(expectedEtag ? { expectedEtag } : {}),
+    }));
+    recordFrameMutationEvent(ctx, {
+      op: 'frame_restore', action: 'restored', frameId: restored.frameId, path: restored.path, etag: restored.etag, actorKind, actorId,
+    });
+    sendJson(ctx, 200, { ok: true, frameId: restored.frameId, path: restored.path, etag: restored.etag }, { ETag: restored.etag });
+    return;
+  }
+  const patched = await acquireProjectDocsLock(projectKey, ['frames'], () => patchFrameHtml(descDir, frameId, body, { expectedEtag }));
+  recordFrameMutationEvent(ctx, {
+    op: 'frame_patch', action: 'updated', frameId: patched.frameId, etag: patched.etag, actorKind, actorId,
+  });
+  sendJson(ctx, 200, patched, { ETag: patched.etag });
+}
+
+/**
  * 处理 `/api/frames` 与 `/api/frames/:frameId` 请求。
  * @param {any} ctx
  * @returns {Promise<void>}
@@ -135,7 +174,7 @@ export async function handleFramesApiRequest(ctx) {
     verifyControlToken: ctx.verifyControlToken ?? null,
     verifyAgentToken: ctx.verifyAgentToken ?? null,
     verifyPageToken: rt?.verifyPageToken ?? null,
-    requirePageToken: true,
+    requirePageToken: method !== 'GET',
     allowFetchSiteNone: true,
     crossSiteMessage: '禁止跨站修改本地 Frame',
   });
@@ -202,20 +241,19 @@ export async function handleFramesApiRequest(ctx) {
       return;
     }
 
+    if (method === 'GET') {
+      const frame = await readFrameHtml(descDir, frameId);
+      sendJson(
+        ctx,
+        200,
+        { ok: true, frameId: frame.frameId, path: frame.path, etag: frame.etag, html: frame.html },
+        { ETag: frame.etag },
+      );
+      return;
+    }
+
     if (method === 'PATCH') {
-      const body = await readJsonOrDefault(request, MAX_PATCH_BODY_BYTES, false);
-      const rawIfMatch = request?.headers?.['if-match'];
-      const headerIfMatch = typeof rawIfMatch === 'string' && rawIfMatch.trim() ? rawIfMatch.trim() : null;
-      const expectedEtag = headerIfMatch ?? (typeof body?.expectedEtag === 'string' && body.expectedEtag.trim() ? body.expectedEtag.trim() : null);
-      const patched = await acquireProjectDocsLock(projectKey, ['frames'], () => patchFrameHtml(descDir, frameId, body, { expectedEtag }));
-      recordFrameMutationEvent(ctx, {
-        op: 'frame_patch',
-        frameId: patched.frameId,
-        etag: patched.etag,
-        actorKind,
-        actorId,
-      });
-      sendJson(ctx, 200, patched, { ETag: patched.etag });
+      await handleFramePatchRequest(ctx, { descDir, projectKey, frameId, actorKind, actorId });
       return;
     }
 
@@ -223,6 +261,7 @@ export async function handleFramesApiRequest(ctx) {
       const deleted = await acquireProjectDocsLock(projectKey, ['frames'], () => deleteFrameHtml(descDir, frameId));
       recordFrameMutationEvent(ctx, {
         op: 'frame_delete',
+        action: 'deleted',
         frameId: deleted.frameId,
         etag: null,
         deleted: deleted.deleted,
@@ -236,8 +275,8 @@ export async function handleFramesApiRequest(ctx) {
     sendJson(
       ctx,
       405,
-      { ok: false, code: 'METHOD_NOT_ALLOWED', message: '仅支持 PATCH 或 DELETE /api/frames/:frameId' },
-      { Allow: 'PATCH, DELETE' },
+      { ok: false, code: 'METHOD_NOT_ALLOWED', message: '仅支持 GET、PATCH 或 DELETE /api/frames/:frameId' },
+      { Allow: 'GET, PATCH, DELETE' },
     );
   } catch (error) {
     const err = /** @type {any} */ (error);

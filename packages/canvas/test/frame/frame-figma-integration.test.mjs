@@ -24,6 +24,16 @@ import {
   isLeafTextFrameElement,
   isLocalFrameBoard,
 } from '../../src/frame/frame-style-persistence.mjs';
+import {
+  applyFrameSseEvent,
+  clearFrameEtags,
+  getFrameEtag,
+  patchFrameHtml,
+  setFrameEtag,
+  shouldReloadForFrameSse,
+  syncFrameEtags,
+} from '../../src/frame/frame-api-client.mjs';
+import { forwardFrameSseEvent, sseTopicHub } from '../../src/canvas/sse-topic-hub.mjs';
 import { resolveBoardInteractive } from '../../src/canvas/board-selection.mjs';
 
 function makeKeyEvent(overrides = {}) {
@@ -301,4 +311,84 @@ test('[业务] source.kind === "frame" 在画板表面驱动、代理源与登�
   // frame 模式下禁用画板内容交互（保证画布自由拖拽拉框）
   assert.equal(resolveBoardInteractive({ active: true, liveSurface: true, singlePressed: true, mode: 'frame' }), false);
   assert.equal(resolveBoardInteractive({ active: true, liveSurface: true, singlePressed: true, mode: 'preview' }), true);
+});
+
+test('[并发] Frame ETag 缓存、If-Match 校验、409 冲突刷新与 frame SSE 广播订阅闭环', async () => {
+  clearFrameEtags();
+  syncFrameEtags({ 'frame-cas': 'W/"1-aaa"' });
+  assert.equal(getFrameEtag('frame-cas'), 'W/"1-aaa"');
+
+  // 1) patchFrameHtml 自动携带 If-Match 并在 200 后刷新缓存 ETag
+  const capturedHeaders = [];
+  const resOk = await patchFrameHtml('frame-cas', [{ nodeId: 'root', styles: { color: '#111' } }], {
+    fetchImpl: async (_url, init) => {
+      capturedHeaders.push(init.headers);
+      return new Response(JSON.stringify({ ok: true, frameId: 'frame-cas', etag: 'W/"2-bbb"' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    },
+  });
+  assert.equal(resOk.etag, 'W/"2-bbb"');
+  assert.equal(capturedHeaders[0]['If-Match'], 'W/"1-aaa"');
+  assert.equal(getFrameEtag('frame-cas'), 'W/"2-bbb"');
+
+  // 2) 本端刚保存的 frame_patch SSE 回声不触发冗余 reload；远端新 etag 触发 reload 并更新缓存
+  const receivedSse = [];
+  const reloadFlags = [];
+  const unsub = sseTopicHub.subscribe('frame', ev => {
+    receivedSse.push(ev);
+    reloadFlags.push(shouldReloadForFrameSse(ev));
+  });
+  try {
+    forwardFrameSseEvent({ data: JSON.stringify({ frameId: 'frame-cas', etag: 'W/"2-bbb"', op: 'frame_patch', action: 'updated' }) });
+    forwardFrameSseEvent({ data: JSON.stringify({ frameId: 'frame-cas', etag: 'W/"3-ccc"', op: 'frame_patch', action: 'updated' }) });
+  } finally {
+    unsub();
+  }
+  assert.equal(receivedSse.length, 2);
+  assert.deepEqual(reloadFlags, [false, true]);
+  assert.equal(getFrameEtag('frame-cas'), 'W/"3-ccc"');
+
+  // 3) 409 冲突不静默吞错：刷新缓存为服务端最新 ETag、触发 onConflict 与文本编辑重载
+  setFrameEtag('frame-cas', 'W/"old-stale"');
+  const conflicts = [];
+  const persistence = createFrameStylePersistence({
+    debounceMs: 0,
+    patchFn: async (_id, _ops, opts) => {
+      assert.equal(opts?.expectedEtag, 'W/"old-stale"');
+      const err = Object.assign(new Error('Frame HTML 已被外部修改'), {
+        status: 409,
+        code: 'FRAME_ETAG_CONFLICT',
+        payload: { etag: 'W/"4-latest"' },
+      });
+      throw err;
+    },
+    onConflict: (err, info) => conflicts.push({ err, info }),
+  });
+
+  let reloaded = 0;
+  let notice = '';
+  const textOutcome = await applyLocalFrameTextEdit({
+    persistence,
+    board: { id: 'b-cas', source: { kind: 'frame', frameId: 'frame-cas', path: 'frames/frame-cas.html' } },
+    element: { selector: '[data-miyoo-node="n-1"]', miyooNodeId: 'n-1', text: '旧文案', hasDirectText: true, tag: 'p' },
+    bridgeFrame: { reload: () => { reloaded += 1; } },
+    nextText: '新文案',
+    setNotice: msg => { notice = msg; },
+  });
+  assert.equal(textOutcome.ok, false);
+  assert.equal(textOutcome.conflict, true);
+  assert.equal(conflicts.length, 1);
+  assert.equal(conflicts[0].info.currentEtag, 'W/"4-latest"');
+  assert.equal(getFrameEtag('frame-cas'), 'W/"4-latest"');
+  assert.equal(reloaded, 1);
+  assert.match(notice, /外部修改/);
+
+  // 4) deleted SSE 清理缓存
+  const delMeta = applyFrameSseEvent({ frameId: 'frame-cas', deleted: true, action: 'deleted' });
+  assert.equal(delMeta?.shouldReload, true);
+  assert.equal(getFrameEtag('frame-cas'), null);
+  persistence.dispose();
+  clearFrameEtags();
 });

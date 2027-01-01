@@ -5,8 +5,11 @@ import { lstat, mkdir, open, readdir, realpath, unlink, writeFile } from 'node:f
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { cleanupOrphanFramesAndFigmaAssets } from './orphan-frames-cleanup.mjs';
+import { readBoardFrameEtags } from '../surfaces/frames/frame-html-transaction.mjs';
 import { authorizeLocalProtectedRequest } from '../security-public/local-trust-auth.mjs';
 import { within } from '../kernel/project-location.mjs';
+
+export { readBoardFrameEtags };
 
 const MiB = 1024 ** 2;
 const maxAssetBytes = 10 * MiB;
