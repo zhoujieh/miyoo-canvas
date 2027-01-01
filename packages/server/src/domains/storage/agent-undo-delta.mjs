@@ -33,12 +33,40 @@ function normalizeLayoutNode(node) {
 }
 
 /**
- * 计算 Agent 画布/布局变更的最小实体级可逆差量（before / after），控制在安全大小上限内。
+ * 归一化并去重合并 Frame HTML 变更差量（同一 frameId 保留首次 beforeHtml 与末次 afterHtml，过滤无变化项）。
+ * @param {Array<{ frameId?: unknown, path?: unknown, beforeHtml?: unknown, afterHtml?: unknown }> | null | undefined} frameDiffs
+ * @returns {Array<{ frameId: string, path?: string, beforeHtml: string | null, afterHtml: string | null }>}
+ */
+function normalizeFrameDiffs(frameDiffs) {
+  if (!Array.isArray(frameDiffs) || !frameDiffs.length) return [];
+  /** @type {Map<string, { frameId: string, path?: string, beforeHtml: string | null, afterHtml: string | null }>} */
+  const byId = new Map();
+  for (const item of frameDiffs) {
+    if (!item || typeof item !== 'object') continue;
+    const frameId = typeof item.frameId === 'string' && item.frameId.trim() ? item.frameId.trim() : '';
+    if (!frameId) continue;
+    const beforeHtml = typeof item.beforeHtml === 'string' ? item.beforeHtml : null;
+    const afterHtml = typeof item.afterHtml === 'string' ? item.afterHtml : null;
+    const relPath = typeof item.path === 'string' && item.path.trim() ? item.path.trim() : undefined;
+    const prev = byId.get(frameId);
+    byId.set(frameId, {
+      frameId,
+      ...(relPath ? { path: relPath } : (prev?.path ? { path: prev.path } : {})),
+      beforeHtml: prev ? prev.beforeHtml : beforeHtml,
+      afterHtml,
+    });
+  }
+  return [...byId.values()].filter(entry => entry.beforeHtml !== entry.afterHtml);
+}
+
+/**
+ * 计算 Agent 画布/布局/Frame HTML 变更的最小实体级可逆差量（before / after），控制在安全大小上限内。
  * @param {{
  *   priorCanvas?: Record<string, unknown> | null,
  *   nextCanvas?: Record<string, unknown> | null,
  *   priorLayout?: { nodes?: Record<string, unknown> } | null,
  *   nextLayout?: { nodes?: Record<string, unknown> } | null,
+ *   frameDiffs?: Array<{ frameId?: unknown, path?: unknown, beforeHtml?: unknown, afterHtml?: unknown }> | null,
  *   frozenLayoutIds?: Iterable<string>,
  *   maxBytes?: number,
  * }} params
@@ -48,6 +76,7 @@ export function buildAgentReversibleDelta({
   nextCanvas = null,
   priorLayout = null,
   nextLayout = null,
+  frameDiffs = null,
   frozenLayoutIds = [],
   maxBytes = MAX_AGENT_UNDO_DELTA_BYTES,
 }) {
@@ -100,7 +129,10 @@ export function buildAgentReversibleDelta({
     }
   }
 
-  if (!hasCollectionDiff && !hasLayoutDiff) return null;
+  const normalizedFrames = normalizeFrameDiffs(frameDiffs);
+  const hasFrameDiff = normalizedFrames.length > 0;
+
+  if (!hasCollectionDiff && !hasLayoutDiff && !hasFrameDiff) return null;
 
   const frozenList = [...new Set(Array.from(frozenLayoutIds ?? []).filter(id => typeof id === 'string' && id))];
   const delta = {
@@ -115,6 +147,7 @@ export function buildAgentReversibleDelta({
           },
         }
       : {}),
+    ...(hasFrameDiff ? { frames: normalizedFrames } : {}),
   };
 
   if (Buffer.byteLength(JSON.stringify(delta), 'utf8') > maxBytes) {
@@ -155,6 +188,7 @@ export function formatAgentOpLabel(opType, customLabel = null) {
  *   nextCanvas?: Record<string, unknown> | null,
  *   priorLayout?: { nodes?: Record<string, unknown> } | null,
  *   nextLayout?: { nodes?: Record<string, unknown> } | null,
+ *   frameDiffs?: Array<{ frameId?: unknown, path?: unknown, beforeHtml?: unknown, afterHtml?: unknown }> | null,
  *   frozenLayoutIds?: Iterable<string>,
  *   layoutOps?: Array<{ kind?: string, nodes?: Record<string, unknown> }>,
  *   touchedIds?: Iterable<string>,
@@ -165,7 +199,7 @@ export function recordAgentFastpathOp(params) {
     projectDir = null, profileDir = null, rt = null, actorId = 'mcp-agent', rev = null,
     doc = 'canvas', opType, label = null, sceneId = null, footprint = null, command = {},
     priorCanvas = null, nextCanvas = null, priorLayout = null, nextLayout = null,
-    frozenLayoutIds = null, layoutOps = null, touchedIds = null,
+    frameDiffs = null, frozenLayoutIds = null, layoutOps = null, touchedIds = null,
   } = params;
   const resolvedFrozen = frozenLayoutIds
     ? [...frozenLayoutIds]
@@ -177,7 +211,13 @@ export function recordAgentFastpathOp(params) {
           .flatMap(op => Object.keys(op.nodes ?? {}))
           .filter(id => !touchedSet.has(id));
       })();
-  const undoDelta = buildAgentReversibleDelta({ priorCanvas, nextCanvas, priorLayout, nextLayout, frozenLayoutIds: resolvedFrozen });
+  const undoDelta = buildAgentReversibleDelta({
+    priorCanvas, nextCanvas, priorLayout, nextLayout, frameDiffs, frozenLayoutIds: resolvedFrozen,
+  });
+  const frameIds = normalizeFrameDiffs(frameDiffs).map(f => f.frameId);
+  const mergedFootprint = frameIds.length
+    ? { ...(footprint ?? {}), frameIds: [...new Set([...(Array.isArray(footprint?.frameIds) ? footprint.frameIds : []), ...frameIds])] }
+    : footprint;
   const resolvedLabel = formatAgentOpLabel(opType, label);
   const fullCommand = {
     ...command,
@@ -190,7 +230,7 @@ export function recordAgentFastpathOp(params) {
     try {
       recorded = appendOpLog({
         projectDir, profileDir, actorKind: 'agent', actorId: actorId ?? 'mcp-agent', rev,
-        doc, opType, sceneId, footprint, command: fullCommand,
+        doc, opType, sceneId, footprint: mergedFootprint, command: fullCommand,
       });
     } catch { /* op_log 异常不阻断主写路径 */ }
   }
@@ -206,7 +246,7 @@ export function recordAgentFastpathOp(params) {
         opType,
         label: resolvedLabel,
         sceneId,
-        footprint,
+        footprint: mergedFootprint,
         command: fullCommand,
         createdAt: typeof recorded?.createdAt === 'string' ? recorded.createdAt : new Date().toISOString(),
       });
@@ -227,7 +267,12 @@ export function notifyFastpathFrameResults(rt, frameResults) {
     rt?.events?.notifyMutation?.({
       doc: 'frame',
       etag: fr.etag,
-      patch: { op: fr.created ? 'frame_create' : 'frame_patch', frameId: fr.frameId, path: fr.path },
+      patch: {
+        op: fr.created ? 'frame_create' : 'frame_patch',
+        action: fr.created ? 'created' : 'updated',
+        frameId: fr.frameId,
+        path: fr.path,
+      },
     });
   }
 }

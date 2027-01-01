@@ -3,6 +3,7 @@ import { boardLocalPosition, sameBoardPosition } from '../canvas/canvas-guides.m
 import { executePropertyRestore, planPropertyRestore, restoredSceneIds } from '../canvas/property-history.mjs';
 import { mergeSectionAutoExpand } from '../canvas/section-history.mjs';
 import { collectImageAssetSrcs } from '../canvas/free-elements-model.mjs';
+import { restoreFrameHtml } from '../frame/frame-api-client.mjs';
 import { sameJson as same } from '../lib/shared-utils.mjs';
 import { checkLayoutNodes, coordinateOf, formatConflictMessage, rectOf, stripFrozenLayoutNodes } from './footprint.mjs';
 
@@ -363,23 +364,92 @@ export function createPropertyHistoryCommand({
 }
 
 /**
- * 将服务端 `op_log` 中 Agent 画布/布局变更记录封装为 `actorKind: 'agent'` 的可逆历史命令：
+ * 从 Agent `undoDelta` 中收集关联的贴图与本地 Frame 资产路径，防止历史栈存活期间被 `/api/assets/cleanup` 误删。
+ * @param {{
+ *   collections?: Record<string, Array<{ before?: { item?: Record<string, unknown> } | null, after?: { item?: Record<string, unknown> } | null }>>,
+ *   frames?: Array<{ frameId?: string, path?: string }>,
+ * } | null | undefined} undoDelta
+ * @returns {string[]}
+ */
+function extractAgentDeltaAssetSrcs(undoDelta) {
+  if (!undoDelta || typeof undoDelta !== 'object') return [];
+  /** @type {Record<string, unknown>[]} */
+  const elements = [];
+  /** @type {Record<string, unknown>[]} */
+  const scenes = [];
+  const collections = undoDelta.collections && typeof undoDelta.collections === 'object' ? undoDelta.collections : null;
+  if (collections) {
+    for (const entry of collections.elements ?? []) {
+      if (entry?.before?.item) elements.push(entry.before.item);
+      if (entry?.after?.item) elements.push(entry.after.item);
+    }
+    for (const entry of collections.scenes ?? []) {
+      if (entry?.before?.item) scenes.push(entry.before.item);
+      if (entry?.after?.item) scenes.push(entry.after.item);
+    }
+  }
+  const refs = new Set(collectImageAssetSrcs(/** @type {Parameters<typeof collectImageAssetSrcs>[0]} */ (elements)));
+  collectSceneAssetRefs(scenes, refs);
+  for (const frame of undoDelta.frames ?? []) {
+    if (typeof frame?.frameId === 'string' && /^[a-z0-9][a-z0-9_-]{1,63}$/i.test(frame.frameId)) {
+      refs.add(`frames/${frame.frameId}.html`);
+    }
+    collectSceneSourceRef(frame?.path, refs);
+  }
+  return [...refs];
+}
+
+/**
+ * 按顺序恢复或还原 Agent 差量中的本地 Frame HTML 文件。
+ * @param {Array<{ frameId: string, beforeHtml?: string | null, afterHtml?: string | null }>} frameDeltas
+ * @param {(frameId: string, html: string | null) => Promise<unknown>} restoreFrame
+ * @param {boolean} redo
+ */
+async function applyAgentFrameDeltas(frameDeltas, restoreFrame, redo) {
+  let lastRes = null;
+  for (const fd of frameDeltas) {
+    const targetHtml = redo ? (fd.afterHtml ?? null) : (fd.beforeHtml ?? null);
+    try {
+      lastRes = await restoreFrame(fd.frameId, targetHtml);
+    } catch (error) {
+      const err = /** @type {{ status?: number, message?: string }} */ (error);
+      return {
+        ok: false,
+        conflict: err?.status === 409,
+        message: err?.message || '还原 AI Frame 内容失败，请重试',
+      };
+    }
+  }
+  return { ok: true, result: lastRes };
+}
+
+/**
+ * 将服务端 `op_log` 中 Agent 画布/布局/Frame HTML 变更记录封装为 `actorKind: 'agent'` 的可逆历史命令：
  * - 足迹校验仅比对 Agent 实际触碰的实体与非被动固化布局节点，不阻塞也不覆盖人类对无关画板的操作；
- * - 撤销/重做通过 `PATCH /api/canvas { op: 'applyEntityDelta' }` 与 `PATCH /api/layout` 精确落盘。
- * @param {{ op: Record<string, unknown>, patchDocument: Record<string, unknown> & ((name: string, body: Record<string, unknown>, etag?: string | null) => Promise<Record<string, unknown>>) }} params
+ * - 撤销/重做通过 `PATCH /api/canvas { op: 'applyEntityDelta' }`、`PATCH /api/layout` 与 `PATCH /api/frames/:frameId { op: 'restore_html' }` 精确落盘；
+ * - 收集关联贴图与 Frame 资源路径至 `assetSrcs`，避免历史栈存续期间被资产清理误删。
+ * @param {{
+ *   op: Record<string, unknown>,
+ *   patchDocument: Record<string, unknown> & ((name: string, body: Record<string, unknown>, etag?: string | null) => Promise<Record<string, unknown>>),
+ *   restoreFrame?: (frameId: string, html: string | null) => Promise<unknown>,
+ * }} params
  * @returns {Record<string, unknown> | null}
  */
-export function createAgentOpCommand({ op, patchDocument }) {
+export function createAgentOpCommand({ op, patchDocument, restoreFrame = restoreFrameHtml }) {
   const command = /** @type {Record<string, unknown> | undefined} */ (op?.command);
-  const undoDelta = /** @type {{ truncated?: boolean, collections?: Record<string, Array<{ id: string, before?: { index?: number, item?: Record<string, unknown> } | null, after?: { index?: number, item?: Record<string, unknown> } | null }>>, layout?: { before?: Record<string, unknown>, after?: Record<string, unknown>, frozenLayoutIds?: string[] } } | undefined} */ (command?.undoDelta);
+  const undoDelta = /** @type {{ truncated?: boolean, collections?: Record<string, Array<{ id: string, before?: { index?: number, item?: Record<string, unknown> } | null, after?: { index?: number, item?: Record<string, unknown> } | null }>>, layout?: { before?: Record<string, unknown>, after?: Record<string, unknown>, frozenLayoutIds?: string[] }, frames?: Array<{ frameId: string, path?: string, beforeHtml: string | null, afterHtml: string | null }> } | undefined} */ (command?.undoDelta);
   if (!undoDelta || typeof undoDelta !== 'object' || undoDelta.truncated) return null;
   const collections = undoDelta.collections && typeof undoDelta.collections === 'object' ? undoDelta.collections : null;
   const layoutDelta = undoDelta.layout && typeof undoDelta.layout === 'object' ? undoDelta.layout : null;
-  if (!collections && !layoutDelta) return null;
+  const frameDeltas = Array.isArray(undoDelta.frames) && undoDelta.frames.length > 0
+    ? undoDelta.frames.filter(item => item && typeof item.frameId === 'string' && item.frameId)
+    : null;
+  if (!collections && !layoutDelta && (!frameDeltas || frameDeltas.length === 0)) return null;
 
   const label = String(op?.label || command?.label || 'AI 画布修改');
   const footprint = /** @type {{ boardIds?: string[] } | undefined} */ (op?.footprint);
   const boardIds = Array.isArray(footprint?.boardIds) ? footprint.boardIds : [];
+  const assetSrcs = extractAgentDeltaAssetSrcs(undoDelta);
 
   /** @param {{ data?: { canvas?: Record<string, unknown>, layout?: { nodes?: Record<string, unknown> }, etags?: Record<string, string | null> }, etags?: Record<string, string | null> }} snapshot @param {{ redo: boolean }} ctx */
   function validate(snapshot, { redo }) {
@@ -478,6 +548,11 @@ export function createAgentOpCommand({ op, patchDocument }) {
         }
         lastRes = layoutRes;
       }
+      if (frameDeltas && frameDeltas.length > 0) {
+        const frameRes = await applyAgentFrameDeltas(frameDeltas, restoreFrame, redo);
+        if (!frameRes.ok) return frameRes;
+        lastRes = frameRes.result;
+      }
       return { ok: true, result: lastRes };
     };
 
@@ -494,6 +569,7 @@ export function createAgentOpCommand({ op, patchDocument }) {
     label,
     sceneScopeId: op?.sceneId ?? null,
     focusTarget: boardIds.length ? { boardIds } : null,
+    ...(assetSrcs.length ? { assetSrcs } : {}),
     validate,
     undo: (/** @type {{ snapshot?: Record<string, unknown>, getSnapshot?: () => Record<string, unknown> }} */ ctx) => apply({ ...ctx, redo: false }),
     redo: (/** @type {{ snapshot?: Record<string, unknown>, getSnapshot?: () => Record<string, unknown> }} */ ctx) => apply({ ...ctx, redo: true }),

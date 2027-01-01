@@ -14,6 +14,7 @@ export function normalizeStateDocKey(doc) {
  *   isPublicReview?: boolean,
  *   ringCapacity?: number,
  *   initialRev?: number,
+ *   onRevChange?: ((rev: number, meta: { doc: string, etag: string | null, source: string }) => void) | null,
  *   metrics: { diskReads: number, statChecks: number, mutations: number, externalChanges: number },
  * }} options
  */
@@ -22,6 +23,7 @@ export function createStateDeltaRing({
   isPublicReview = false,
   ringCapacity = DEFAULT_DELTA_RING_SIZE,
   initialRev = 0,
+  onRevChange = null,
   metrics,
 }) {
   const cap = Math.max(16, Number(ringCapacity) || DEFAULT_DELTA_RING_SIZE);
@@ -85,6 +87,7 @@ export function createStateDeltaRing({
     if (source === 'mutation') metrics.mutations += 1;
     else metrics.externalChanges += 1;
     rev += 1;
+    onRevChange?.(rev, { doc, etag: etag ?? null, source });
     const entry = {
       rev,
       doc,

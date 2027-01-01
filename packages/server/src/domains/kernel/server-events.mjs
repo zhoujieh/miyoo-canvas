@@ -1,4 +1,6 @@
 // @ts-check
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 import { disposeQuietly } from '@miyoo/schema/errors';
 import { createAgentRegistry } from '../agents-host/agents.mjs';
 import { createProjectAgentSessionsBridge } from '../agents-host/agent-sessions-api.mjs';
@@ -10,7 +12,7 @@ import { createPresenceHub } from '../collab/presence.mjs';
 import { createPreviewHub } from './previews.mjs';
 import { createDisabledLayoutGuard } from '../security-public/public-review-guard.mjs';
 import { createProjectStateEngine } from '../storage/runtime-state-engine.mjs';
-import { getMaxOpLogRev } from '../storage/sqlite-ledger.mjs';
+import { getPersistedStateRev, LEDGER_FILENAME, persistStateRev } from '../storage/sqlite-ledger.mjs';
 
 export const SSE_MAX_BACKLOG_BYTES = 512 * 1024;
 export const SSE_DRAIN_TIMEOUT_MS = 15_000;
@@ -180,12 +182,55 @@ function formatNamedSse(name, data) {
 /** @param {(message: string) => void} broadcast @param {boolean} isPublicReview @param {{ rev?: number, etag?: string | null, patch?: Record<string, unknown> | null, ssePayload?: unknown }} event */
 function broadcastFrameStateEvent(broadcast, isPublicReview, event) {
   if (!isPublicReview) {
+    const op = typeof event.patch?.op === 'string' ? event.patch.op : 'frame_update';
+    const action = typeof event.patch?.action === 'string'
+      ? event.patch.action
+      : (op === 'frame_create' ? 'created' : op === 'frame_delete' ? 'deleted' : op === 'frame_restore' ? 'restored' : 'updated');
     broadcast(formatNamedSse('frame', {
-      rev: event.rev, etag: event.etag ?? null, op: event.patch?.op ?? 'frame_update', frameId: event.patch?.frameId ?? null,
-      ...(event.patch?.path ? { path: event.patch.path } : {}), ...(event.patch?.deleted !== undefined ? { deleted: event.patch.deleted } : {}),
+      rev: event.rev,
+      etag: event.etag ?? null,
+      op,
+      action,
+      frameId: event.patch?.frameId ?? null,
+      ...(event.patch?.path ? { path: event.patch.path } : {}),
+      ...(event.patch?.deleted !== undefined ? { deleted: event.patch.deleted } : {}),
     }));
   }
   broadcast('data: ' + JSON.stringify(event.ssePayload) + '\n\n');
+}
+
+/**
+ * 构造 `stateEngine` 所需的持久化 `initialRev` 与 `onRevChange` 单调落盘回调。
+ * @param {{ isPublicReview: boolean, descDir: string, projectDir: string | null, profileDir: string | null, layoutJournalDir?: string | null, resolveProfileDir: (() => string | null | undefined) | null }} opts
+ */
+function buildStateRevPersistenceOptions({ isPublicReview, descDir, projectDir, profileDir, layoutJournalDir = null, resolveProfileDir }) {
+  if (isPublicReview) return { initialRev: 0, onRevChange: null };
+  const resolveActiveProfile = () => (typeof resolveProfileDir === 'function' ? resolveProfileDir() : undefined)
+    ?? profileDir
+    ?? layoutJournalDir
+    ?? null;
+  const initialProfile = resolveActiveProfile();
+  let sawProfileDir = Boolean(initialProfile && existsSync(initialProfile));
+  let sawProfileJson = Boolean(initialProfile && existsSync(path.join(initialProfile, 'profile.json')));
+  let sawLedgerDb = Boolean(initialProfile && existsSync(path.join(initialProfile, LEDGER_FILENAME)));
+  let stopped = false;
+  return {
+    initialRev: initialProfile ? getPersistedStateRev({ projectDir, profileDir: initialProfile }) : 0,
+    onRevChange: (/** @type {number} */ nextRev, /** @type {{ doc?: string, etag?: string | null, source?: string } | undefined} */ meta) => {
+      if (stopped || (meta?.source === 'fs-watch' && meta?.etag === null) || (descDir && !existsSync(descDir))) return;
+      const activeProfile = resolveActiveProfile();
+      if (!activeProfile) return;
+      const profileExists = existsSync(activeProfile);
+      const dbPath = path.join(activeProfile, LEDGER_FILENAME);
+      if ((sawProfileDir && !profileExists) || (sawLedgerDb && !existsSync(dbPath))) { stopped = true; return; }
+      if (sawProfileJson && !existsSync(path.join(activeProfile, 'profile.json'))) return;
+      const persisted = persistStateRev({ projectDir, profileDir: activeProfile, rev: nextRev });
+      if (!persisted) { stopped = true; return; }
+      if (existsSync(activeProfile)) sawProfileDir = true;
+      if (existsSync(path.join(activeProfile, 'profile.json'))) sawProfileJson = true;
+      if (existsSync(dbPath)) sawLedgerDb = true;
+    },
+  };
 }
 
 /**
@@ -277,7 +322,7 @@ export function createProjectEvents(descDir, {
 
   stateEngine = createProjectStateEngine({
     descDir, profileDir, resolveProfileDir, writableDocs: writable, isPublicReview,
-    initialRev: !isPublicReview && profileDir ? getMaxOpLogRev({ projectDir, profileDir }) : 0,
+    ...buildStateRevPersistenceOptions({ isPublicReview, descDir, projectDir, profileDir, layoutJournalDir, resolveProfileDir }),
     /** @param {any} event */
     onEvent(event) {
       if (event.doc === 'changes') { if (!isPublicReview) broadcast(changesEvent({ etag: event.etag, rev: event.rev, delta: event.delta })); return; }

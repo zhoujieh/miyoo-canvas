@@ -329,7 +329,7 @@ export const PROJECT_ROUTE_REGISTRY = Object.freeze([
   defineProjectRoute({ id: 'mcp-fastpath', methods: ['POST'], pattern: '/api/mcp-fastpath', publicPolicy: 'deny' }),
 
   // ── 本地 HTML Frame 与 Figma 导入（公网评审模式物理禁止） ──
-  defineProjectRoute({ id: 'frames-api', methods: ['POST', 'PATCH', 'DELETE'], pattern: { basePrefix: '/api/frames' }, publicPolicy: 'deny' }),
+  defineProjectRoute({ id: 'frames-api', methods: ['GET', 'POST', 'PATCH', 'DELETE'], pattern: { basePrefix: '/api/frames' }, publicPolicy: 'deny' }),
   defineProjectRoute({ id: 'figma-token', methods: ['GET', 'PUT', 'DELETE'], pattern: '/api/figma/token', publicPolicy: 'deny' }),
   defineProjectRoute({ id: 'figma-import', methods: ['GET', 'POST'], pattern: { basePrefix: ['/api/figma/inspect', '/api/figma/import'] }, publicPolicy: 'deny' }),
 

@@ -7,7 +7,16 @@ import { test } from 'node:test';
 import { createSceneModel } from '@miyoo/schema/layout';
 import { start } from '../src/server.mjs';
 import { checkPublicProjectRoute } from '../src/domains/security-public/public-review-guard.mjs';
-import { closeAllLedgers } from '../src/domains/storage/sqlite-ledger.mjs';
+import { buildAgentReversibleDelta } from '../src/domains/storage/agent-undo-delta.mjs';
+import { closeAllLedgers, getPersistedStateRev } from '../src/domains/storage/sqlite-ledger.mjs';
+import {
+  commitPreparedFrames,
+  prepareBatchFrameSources,
+} from '../src/domains/surfaces/frames/frame-html-transaction.mjs';
+import {
+  createBuiltinFramesStaticService,
+  resolveBuiltinStaticRequest,
+} from '../src/domains/surfaces/frames/frame-static-service.mjs';
 import { createHistoryEngine } from '../../canvas/src/history/history-engine.mjs';
 import { createAgentOpCommand, createBoardMoveCommand } from '../../canvas/src/history/canvas-commands.mjs';
 
@@ -275,4 +284,282 @@ test('[Server+History] Agent fastpath 变更可单独撤销并保留人类拖拽
   assert.equal(conflictUndo.reason, 'conflict');
   const finalCanvas = JSON.parse(await readFile(path.join(project, 'canvas/canvas.json'), 'utf8'));
   assert.equal(finalCanvas.scenes.find(s => s.id === 'board-3')?.title, '人类定稿');
+});
+
+test('[Server] Frame batch_mutate 校验失败原子零写脏、GET /api/frames/:frameId 与静态 ETag、frame SSE 广播', { timeout: 15000 }, async t => {
+  const { project, miyooHome } = await createTempProject();
+  const app = await start({ project, port: 0, lock: true, miyooHome });
+  t.after(async () => {
+    await app.close().catch(() => {});
+    closeAllLedgers();
+    await rm(project, { recursive: true, force: true });
+    await rm(miyooHome, { recursive: true, force: true });
+  });
+
+  const slug = app.slug;
+  const pageToken = await fetchPageToken(app.origin, slug);
+  const localHeaders = {
+    'content-type': 'application/json',
+    origin: app.origin,
+    'x-miyoo-control-token': app.controlToken,
+  };
+  const browserHeaders = {
+    'content-type': 'application/json',
+    origin: app.origin,
+    'sec-fetch-site': 'same-origin',
+    'x-miyoo-page-token': pageToken,
+  };
+
+  // 1) 公网路由策略继续物理禁止 GET/POST/PATCH/DELETE /api/frames
+  assert.equal(checkPublicProjectRoute('GET', '/api/frames/frame-a').allowed, false);
+  assert.equal(checkPublicProjectRoute('PATCH', '/api/frames/frame-a').allowed, false);
+
+  // 2) 先创建一个已有 Frame 画板
+  const v1Html = '<!DOCTYPE html><html><head><style id="miyoo-frame-overrides" data-miyoo-json="{}"></style></head><body><div data-miyoo-node="root">V1</div></body></html>';
+  const createRes = await fetch(`${app.origin}/${slug}/api/mcp-fastpath`, {
+    method: 'POST',
+    headers: localHeaders,
+    body: JSON.stringify({
+      action: 'upsert_board',
+      boardId: 'board-frame-1',
+      title: 'Frame V1',
+      parent: 'scene-main',
+      x: 420,
+      y: 0,
+      source: { kind: 'frame', frameId: 'frame-atomic-1', html: v1Html },
+    }),
+  });
+  assert.equal(createRes.status, 200);
+  const createBody = await createRes.json();
+  assert.ok(typeof createBody.frameEtag === 'string' && createBody.frameEtag.startsWith('W/"'));
+
+  // 3) GET /api/frames/:frameId 与 GET /api/canvas 均透出一致的 frameEtag，静态服务 resolveBuiltinStaticRequest 亦返回 ETag 头
+  const getFrameRes = await fetch(`${app.origin}/${slug}/api/frames/frame-atomic-1`, { headers: browserHeaders });
+  assert.equal(getFrameRes.status, 200);
+  assert.equal(getFrameRes.headers.get('etag'), createBody.frameEtag);
+  const getFrameBody = await getFrameRes.json();
+  assert.equal(getFrameBody.etag, createBody.frameEtag);
+  assert.equal(getFrameBody.html, v1Html);
+
+  const canvasRes = await fetch(`${app.origin}/${slug}/api/canvas`);
+  assert.equal(canvasRes.status, 200);
+  const canvasPayload = await canvasRes.json();
+  assert.equal(canvasPayload.frameEtags?.['frame-atomic-1'], createBody.frameEtag);
+
+  const staticSvc = createBuiltinFramesStaticService(path.join(project, 'canvas'));
+  const staticResolved = await resolveBuiltinStaticRequest(staticSvc, '/frames/frame-atomic-1.html');
+  assert.equal(staticResolved.ok, true);
+  if (staticResolved.ok) assert.equal(staticResolved.headers.etag, createBody.frameEtag);
+
+  // 4) batch_mutate 前序 op 改写已有 Frame + 新建 Frame，后序 op 校验失败 → 磁盘零写脏（已有帧保持 V1，新建帧不存在）
+  const dirtyHtml = '<!DOCTYPE html><html><body><div data-miyoo-node="root">DIRTY</div></body></html>';
+  const failBatchRes = await fetch(`${app.origin}/${slug}/api/mcp-fastpath`, {
+    method: 'POST',
+    headers: localHeaders,
+    body: JSON.stringify({
+      action: 'batch_mutate',
+      ops: [
+        { tool: 'upsert_board', args: { boardId: 'board-frame-1', title: 'Dirty', parent: 'scene-main', source: { kind: 'frame', frameId: 'frame-atomic-1', html: dirtyHtml } } },
+        { tool: 'upsert_board', args: { boardId: 'board-frame-2', title: 'New', parent: 'scene-main', source: { kind: 'frame', frameId: 'frame-atomic-new', html: dirtyHtml } } },
+        { tool: 'upsert_link', args: { from: 'nonexistent-board-x', to: 'nonexistent-board-y' } },
+      ],
+    }),
+  });
+  assert.notEqual(failBatchRes.status, 200);
+  const afterFailV1 = await readFile(path.join(project, 'canvas/frames/frame-atomic-1.html'), 'utf8');
+  assert.equal(afterFailV1, v1Html, 'batch_mutate 失败后已有 Frame HTML 必须保持原样');
+  await assert.rejects(() => readFile(path.join(project, 'canvas/frames/frame-atomic-new.html'), 'utf8'));
+
+  // 5) commitPreparedFrames 多帧写盘中途失败（第 2 帧 ETag 冲突）→ 第 1 帧新建被逆序删除回滚
+  const descDir = path.join(project, 'canvas');
+  const prepared = await prepareBatchFrameSources(descDir, [
+    { tool: 'upsert_board', args: { boardId: 'b-rb1', source: { kind: 'frame', frameId: 'frame-rb-new', html: dirtyHtml } } },
+    { tool: 'upsert_board', args: { boardId: 'board-frame-1', source: { kind: 'frame', frameId: 'frame-atomic-1', html: dirtyHtml, expectedEtag: createBody.frameEtag } } },
+  ]);
+  // 模拟准备后磁盘发生并发更新导致第 2 帧提交期 ETag 冲突
+  await writeFile(path.join(descDir, 'frames/frame-atomic-1.html'), `${v1Html}\n<!-- ext -->`, 'utf8');
+  await assert.rejects(
+    () => commitPreparedFrames(descDir, prepared.pendingFrames, { projectDir: project }),
+    err => err.status === 409 && err.code === 'FRAME_ETAG_CONFLICT',
+  );
+  await assert.rejects(() => readFile(path.join(descDir, 'frames/frame-rb-new.html'), 'utf8'), '第 1 帧新建文件必须被逆序删除回滚');
+  // 恢复 v1Html 供后续验证
+  await writeFile(path.join(descDir, 'frames/frame-atomic-1.html'), v1Html, 'utf8');
+
+  // 6) 订阅真实 SSE 流，确认 MCP fastpath 写 Frame 广播 event: frame（含 frameId/etag/action）
+  const sseEvents = [];
+  const sseDone = new Promise((resolve, reject) => {
+    const url = new URL(`${app.origin}/${slug}/api/events`);
+    const req = http.get({
+      host: '127.0.0.1',
+      port: Number(url.port),
+      path: url.pathname,
+      headers: { Host: url.host },
+    }, res => {
+      let buf = '';
+      res.on('data', chunk => {
+        buf += chunk.toString('utf8');
+        const frames = buf.split('\n\n');
+        buf = frames.pop() ?? '';
+        for (const raw of frames) {
+          if (raw.includes('event: frame')) {
+            const dataLine = raw.split('\n').find(l => l.startsWith('data: '));
+            if (dataLine) sseEvents.push(JSON.parse(dataLine.slice(6)));
+            req.destroy();
+            resolve(undefined);
+          }
+        }
+      });
+    });
+    req.on('error', err => { if (sseEvents.length > 0) resolve(undefined); else reject(err); });
+    setTimeout(() => { req.destroy(); resolve(undefined); }, 4000);
+  });
+
+  await new Promise(r => setTimeout(r, 80));
+  const v2Html = '<!DOCTYPE html><html><head><style id="miyoo-frame-overrides" data-miyoo-json="{}"></style></head><body><div data-miyoo-node="root">V2</div></body></html>';
+  const updRes = await fetch(`${app.origin}/${slug}/api/mcp-fastpath`, {
+    method: 'POST',
+    headers: localHeaders,
+    body: JSON.stringify({
+      action: 'upsert_board',
+      boardId: 'board-frame-1',
+      title: 'Frame V1',
+      parent: 'scene-main',
+      source: { kind: 'frame', frameId: 'frame-atomic-1', html: v2Html },
+    }),
+  });
+  assert.equal(updRes.status, 200);
+  await sseDone;
+  assert.ok(sseEvents.some(ev => ev.frameId === 'frame-atomic-1' && ev.action === 'updated' && typeof ev.etag === 'string'));
+});
+
+test('[Server+History] AI 仅改 Frame HTML 可生成 undoDelta 并完整撤销/重做，且服务重启后 state_rev 单调递增', { timeout: 15000 }, async t => {
+  const { project, miyooHome } = await createTempProject();
+  let app = await start({ project, port: 0, lock: true, miyooHome });
+  t.after(async () => {
+    await app?.close().catch(() => {});
+    closeAllLedgers();
+    await rm(project, { recursive: true, force: true });
+    await rm(miyooHome, { recursive: true, force: true });
+  });
+
+  // 1) buildAgentReversibleDelta 纯 Frame HTML 差异校验与截断保护
+  const pureFrameDelta = buildAgentReversibleDelta({
+    priorCanvas: { scenes: [] },
+    nextCanvas: { scenes: [] },
+    priorLayout: { nodes: {} },
+    nextLayout: { nodes: {} },
+    frameDiffs: [{ frameId: 'frame-only', path: 'frames/frame-only.html', beforeHtml: '<div>A</div>', afterHtml: '<div>B</div>' }],
+  });
+  assert.ok(pureFrameDelta && !pureFrameDelta.truncated);
+  assert.deepEqual(pureFrameDelta.frames, [{ frameId: 'frame-only', path: 'frames/frame-only.html', beforeHtml: '<div>A</div>', afterHtml: '<div>B</div>' }]);
+  const truncatedDelta = buildAgentReversibleDelta({
+    frameDiffs: [{ frameId: 'frame-big', beforeHtml: 'a', afterHtml: 'x'.repeat(200) }],
+    maxBytes: 64,
+  });
+  assert.equal(truncatedDelta?.truncated, true);
+
+  const slug = app.slug;
+  const pageToken = await fetchPageToken(app.origin, slug);
+  const localHeaders = {
+    'content-type': 'application/json',
+    origin: app.origin,
+    'x-miyoo-control-token': app.controlToken,
+  };
+  const browserHeaders = {
+    'content-type': 'application/json',
+    origin: app.origin,
+    'sec-fetch-site': 'same-origin',
+    'x-miyoo-page-token': pageToken,
+  };
+
+  // 2) 创建初始 Frame 画板
+  const htmlV1 = '<!DOCTYPE html><html><head><style id="miyoo-frame-overrides" data-miyoo-json="{}"></style></head><body><div data-miyoo-node="root">OLD</div></body></html>';
+  const htmlV2 = '<!DOCTYPE html><html><head><style id="miyoo-frame-overrides" data-miyoo-json="{}"></style></head><body><div data-miyoo-node="root">NEW</div></body></html>';
+  const createBoardRes = await fetch(`${app.origin}/${slug}/api/mcp-fastpath`, {
+    method: 'POST',
+    headers: localHeaders,
+    body: JSON.stringify({
+      action: 'upsert_board',
+      boardId: 'board-frame-undo',
+      title: 'Frame Undo',
+      parent: 'scene-main',
+      x: 420,
+      y: 0,
+      source: { kind: 'frame', frameId: 'frame-undo-1', html: htmlV1 },
+    }),
+  });
+  assert.equal(createBoardRes.status, 200);
+
+  const beforeOpLog = await fetch(`${app.origin}/${slug}/api/op-log?sinceRev=0&actorKind=agent`, {
+    headers: { origin: app.origin },
+  }).then(r => r.json());
+  const baselineRev = beforeOpLog.rev;
+
+  // 3) AI 仅修改既有 Frame HTML（canvas.json 与 layout.json 均无差异）
+  const htmlOnlyRes = await fetch(`${app.origin}/${slug}/api/mcp-fastpath`, {
+    method: 'POST',
+    headers: localHeaders,
+    body: JSON.stringify({
+      action: 'upsert_board',
+      boardId: 'board-frame-undo',
+      title: 'Frame Undo',
+      parent: 'scene-main',
+      source: { kind: 'frame', frameId: 'frame-undo-1', html: htmlV2 },
+    }),
+  });
+  assert.equal(htmlOnlyRes.status, 200);
+  assert.equal(await readFile(path.join(project, 'canvas/frames/frame-undo-1.html'), 'utf8'), htmlV2);
+
+  const opLogAfter = await fetch(`${app.origin}/${slug}/api/op-log?sinceRev=${baselineRev}&actorKind=agent`, {
+    headers: { origin: app.origin },
+  }).then(r => r.json());
+  const htmlOnlyOp = opLogAfter.items.find(item => item.command?.undoDelta?.frames?.some(f => f.frameId === 'frame-undo-1'));
+  assert.ok(htmlOnlyOp, '纯 Frame HTML 改动必须产出含 frames 的 undoDelta');
+  assert.equal(htmlOnlyOp.command.undoDelta.collections, undefined);
+  assert.equal(htmlOnlyOp.command.undoDelta.layout, undefined);
+
+  // 4) 通过 createAgentOpCommand + historyEngine 撤销与重做 Frame HTML
+  const canvasData = await fetch(`${app.origin}/${slug}/api/canvas`).then(r => r.json());
+  const engine = createHistoryEngine({ getSnapshot: () => ({ data: canvasData, etags: canvasData.etags }) });
+  const cmd = createAgentOpCommand({
+    op: htmlOnlyOp,
+    patchDocument: async () => ({ ok: true }),
+    restoreFrame: async (frameId, html) => {
+      const r = await fetch(`${app.origin}/${slug}/api/frames/${encodeURIComponent(frameId)}`, {
+        method: 'PATCH',
+        headers: browserHeaders,
+        body: JSON.stringify({ op: 'restore_html', html }),
+      });
+      const body = await r.json();
+      if (!r.ok) throw Object.assign(new Error(body.message || 'restore failed'), { status: r.status });
+      return body;
+    },
+  });
+  assert.ok(cmd);
+  assert.ok(cmd.assetSrcs.includes('frames/frame-undo-1.html'));
+  engine.push(cmd, { actorKind: 'agent' });
+
+  const undoRes = await engine.undo({ actorKind: 'agent' });
+  assert.equal(undoRes.ok, true);
+  assert.equal(await readFile(path.join(project, 'canvas/frames/frame-undo-1.html'), 'utf8'), htmlV1);
+
+  const redoRes = await engine.redo({ actorKind: 'agent' });
+  assert.equal(redoRes.ok, true);
+  assert.equal(await readFile(path.join(project, 'canvas/frames/frame-undo-1.html'), 'utf8'), htmlV2);
+
+  // 5) 服务重启后 state_rev 持久化单调递增不回退
+  const revBeforeRestart = (await fetch(`${app.origin}/${slug}/api/op-log?sinceRev=0`, {
+    headers: { origin: app.origin },
+  }).then(r => r.json())).rev;
+  assert.ok(revBeforeRestart > 0);
+  await app.close();
+  closeAllLedgers();
+
+  app = await start({ project, port: 0, lock: true, miyooHome });
+  const revAfterRestart = (await fetch(`${app.origin}/${app.slug}/api/op-log?sinceRev=0`, {
+    headers: { origin: app.origin },
+  }).then(r => r.json())).rev;
+  assert.ok(revAfterRestart >= revBeforeRestart, `重启后 rev (${revAfterRestart}) 不得低于重启前 (${revBeforeRestart})`);
+  assert.ok(getPersistedStateRev({ projectDir: project, profileDir: app.profileDir ?? null }) >= 0);
 });

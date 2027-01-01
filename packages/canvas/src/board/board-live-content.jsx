@@ -10,6 +10,7 @@ import { resolveSnapshotTaskPriority } from './snapshot-pipeline.mjs';
 import { LayerCover, imageUrl, useLiveLoadStatus } from './board-content-layers';
 import { useLiveContentSnapshotFetch, useLiveContentSnapshotState } from './use-live-content-snapshot';
 import { useLiveContentCapture } from './use-live-content-capture';
+import { useFrameSseReload } from '../frame/use-frame-style-bridge';
 
 const noopSubscribe = () => () => {};
 function selectLayerStackSignature(/** @type {any} */ bridges, /** @type {any} */ ctx) {
@@ -202,6 +203,7 @@ export function LiveContent(/** @type {any} */ {
   const deviceSafeArea = useMemo(() => ({ top, right, bottom, left }), [top, right, bottom, left]);
   const poster = board.poster && !posterBroken ? imageUrl(board.poster) : null;
   useEffect(() => setPosterBroken(false), [board.poster]);
+  useFrameSseReload({ board, bridges, onFallbackReload: () => setLiveAttempt((/** @type {number} */ value) => value + 1) });
 
   const stack = useAppStackState(bridges, board.id);
   const pages = /** @type {any} */ (useContext(PageRecovery));

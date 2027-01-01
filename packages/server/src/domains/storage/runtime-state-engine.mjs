@@ -283,6 +283,7 @@ export function createProjectStateEngine({
   debounceMs = DEFAULT_WATCH_DEBOUNCE_MS,
   maxDeltas = DEFAULT_DELTA_RING_SIZE,
   initialRev = 0,
+  onRevChange = null,
   computeMocksEtagFn = computeMocksEtag,
   onEvent = null,
 } = {}) {
@@ -312,7 +313,10 @@ export function createProjectStateEngine({
     return dynamic ?? profileDir ?? null;
   };
 
-  const ring = createStateDeltaRing({ trackedWritable, isPublicReview, ringCapacity: maxDeltas, initialRev, metrics });
+  const ring = createStateDeltaRing({
+    trackedWritable, isPublicReview, ringCapacity: maxDeltas, initialRev, metrics,
+    onRevChange: typeof onRevChange === 'function' ? (nextRev, meta) => { if (!disposed) onRevChange(nextRev, meta); } : null,
+  });
   const dirWatchers = createStateDirWatchers({
     descDir,
     trackedWritable,

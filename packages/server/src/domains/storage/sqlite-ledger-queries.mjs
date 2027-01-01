@@ -131,6 +131,65 @@ export function queryLedgerThreadTurnsSql(db, {
   return parsed;
 }
 
+export const STATE_REV_META_KEY = 'state_rev';
+
+/** @param {unknown} raw */
+export function parsePositiveInt(raw) {
+  const num = Number(raw);
+  return Number.isFinite(num) && num > 0 ? Math.floor(num) : 0;
+}
+
+/**
+ * 读取持久化单调 `state_rev`（取 `max(ledger_meta.state_rev, max(op_log.rev), 0)`）。
+ * @param {{ getMeta?: { get: (k: string) => { value?: unknown } | undefined }, maxOpRev?: { get: () => { maxRev?: unknown } | undefined } }} stmts
+ */
+export function readPersistedStateRevSql(stmts) {
+  const metaRev = parsePositiveInt(stmts.getMeta?.get(STATE_REV_META_KEY)?.value);
+  const opRev = parsePositiveInt(stmts.maxOpRev?.get()?.maxRev);
+  return Math.max(metaRev, opRev, 0);
+}
+
+/**
+ * 单调写入 `ledger_meta.state_rev`（只升不降）。
+ * @param {{ getMeta: { get: (k: string) => { value?: unknown } | undefined }, setMeta: { run: (k: string, v: string) => unknown }, maxOpRev: { get: () => { maxRev?: unknown } | undefined } }} stmts
+ * @param {number} targetRev
+ */
+export function persistStateRevSql(stmts, targetRev) {
+  const metaRev = parsePositiveInt(stmts.getMeta.get(STATE_REV_META_KEY)?.value);
+  const opRev = parsePositiveInt(stmts.maxOpRev.get()?.maxRev);
+  const nextRev = Math.max(targetRev, metaRev, opRev);
+  if (nextRev > metaRev) {
+    stmts.setMeta.run(STATE_REV_META_KEY, String(nextRev));
+  }
+  return nextRev;
+}
+
+/**
+ * 解析单条 `op_log` 数据库行。
+ * @param {Record<string, unknown> | null | undefined} row
+ * @param {(raw: string, fallback: unknown, scope: string | null) => unknown} parseJson
+ */
+export function parseOpLogRow(row, parseJson) {
+  if (!row) return null;
+  const command = parseJson(String(row.command_json ?? ''), row.command_json, null);
+  const footprint = typeof row.footprint_json === 'string' && row.footprint_json
+    ? parseJson(row.footprint_json, null, 'parseOpRow-footprint')
+    : null;
+  return {
+    opId: Number(row.op_id),
+    rev: Number(row.rev),
+    actorKind: row.actor_kind,
+    actorId: row.actor_id ?? null,
+    doc: row.doc,
+    opType: row.op_type ?? null,
+    sceneId: row.scene_id ?? null,
+    footprint,
+    command,
+    undone: Boolean(row.undone),
+    createdAt: row.created_at,
+  };
+}
+
 /**
  * 在 SQL 层按 `rev > ?` 增量拉取 `op_log`（支持只读库直查与可选动态 Statement 缓存）。
  * @param {import('node:sqlite').DatabaseSync} db

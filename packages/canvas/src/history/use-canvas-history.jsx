@@ -60,9 +60,9 @@ function collectLiveAnnotationMediaIds(annotations) {
 
 /**
  * 订阅在线 Agent `op-log` SSE 事件及断线补拉，按 `rev` 去重构造成可逆 `actorKind: 'agent'` 历史步骤。
- * @param {{ engine: ReturnType<typeof createHistoryEngine>, patchRef: { current: unknown } }} params
+ * @param {{ engine: ReturnType<typeof createHistoryEngine>, patchRef: { current: unknown }, topicHub?: typeof sseTopicHub }} params
  */
-function subscribeAgentOpLogToHistory({ engine, patchRef }) {
+export function subscribeAgentOpLogToHistory({ engine, patchRef, topicHub = sseTopicHub }) {
   /** @type {number | null} */
   let baselineRev = null;
   let lastAgentRev = 0;
@@ -86,16 +86,20 @@ function subscribeAgentOpLogToHistory({ engine, patchRef }) {
     engine.push(cmd, { actorKind: 'agent' });
   };
 
-  const offStateRev = sseTopicHub.subscribe('state-rev', payload => {
+  const offStateRev = topicHub.subscribe('state-rev', payload => {
     const rev = Number(payload?.rev);
     if (!Number.isFinite(rev) || rev < 0) return;
     if (baselineRev === null) {
       baselineRev = payload?.hasDelta ? Math.max(0, rev - 1) : rev;
       lastAgentRev = Math.max(lastAgentRev, baselineRev);
+    } else if (rev < baselineRev || rev < lastAgentRev) {
+      baselineRev = payload?.hasDelta ? Math.max(0, rev - 1) : rev;
+      lastAgentRev = baselineRev;
+      seenRevs.clear();
     }
   });
-  const offOpLog = sseTopicHub.subscribe('op-log', ingestAgentOp);
-  const offSseOpen = sseTopicHub.subscribe('sse-open', payload => {
+  const offOpLog = topicHub.subscribe('op-log', ingestAgentOp);
+  const offSseOpen = topicHub.subscribe('sse-open', payload => {
     if (disposed || !payload?.reconnect || baselineRev === null || typeof fetch !== 'function') return;
     const since = Math.max(baselineRev, lastAgentRev);
     void disposeQuietly(

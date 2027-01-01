@@ -1,5 +1,7 @@
 // @ts-check
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { sseTopicHub } from '../canvas/sse-topic-hub.mjs';
+import { shouldReloadForFrameSse } from './frame-api-client.mjs';
 import {
   applyLocalFrameTextEdit,
   buildFrameEditStyleMap,
@@ -10,6 +12,33 @@ import {
 } from './frame-style-persistence.mjs';
 
 export { isLocalFrameBoard };
+
+/**
+ * 订阅远端 `frame` SSE 更新事件：当所属本地 Frame HTML 发生外部变更或历史恢复时刷新 iframe 与快照缓存。
+ * @param {{
+ *   board: { id?: string, source?: { kind?: string, frameId?: string } | null } | null | undefined,
+ *   bridges: { invalidateSnapshots?: (id: string) => void, invalidateSnapshot?: (id: string) => void, get?: (id: string) => { reload?: () => void } | null } | null | undefined,
+ *   onFallbackReload?: () => void,
+ * }} params
+ */
+export function useFrameSseReload({ board, bridges, onFallbackReload }) {
+  const localFrameId = isLocalFrameBoard(board) ? /** @type {string} */ (board?.source?.frameId) : null;
+  const boardId = typeof board?.id === 'string' ? board.id : '';
+  const fallbackRef = useRef(onFallbackReload);
+  fallbackRef.current = onFallbackReload;
+
+  useEffect(() => {
+    if (!localFrameId || !boardId) return undefined;
+    return sseTopicHub.subscribe('frame', (/** @type {{ frameId?: string, etag?: string | null, op?: string, action?: string, deleted?: boolean } | null | undefined} */ payload) => {
+      if (!payload || payload.frameId !== localFrameId || !shouldReloadForFrameSse(payload)) return;
+      bridges?.invalidateSnapshots?.(boardId);
+      bridges?.invalidateSnapshot?.(boardId);
+      const mounted = bridges?.get?.(boardId);
+      if (mounted?.reload) mounted.reload();
+      else fallbackRef.current?.();
+    });
+  }, [localFrameId, boardId, bridges]);
+}
 
 /**
  * 本地 HTML Frame 样式与文本直存桥接 Hook（封装在 `src/frame/` 以保持 `style-drafts.jsx` 薄挂载）
@@ -48,7 +77,21 @@ export function useFrameStyleBridge({
           latestRef.current.bridges?.invalidateSnapshot?.(boardId);
         }
       },
-      onError: err => latestRef.current.setNotice?.(err?.message || '保存 Frame 修改失败'),
+      onConflict: (err, { boardId }) => {
+        if (boardId) {
+          latestRef.current.bridges?.invalidateSnapshots?.(boardId);
+          latestRef.current.bridges?.invalidateSnapshot?.(boardId);
+          latestRef.current.bridges?.get?.(boardId)?.reload?.();
+        }
+        const message = err instanceof Error ? err.message : (/** @type {{ message?: string } | null | undefined} */ (err)?.message);
+        latestRef.current.setNotice?.(message || '画板内容已被外部修改，已刷新最新画面，请重新编辑');
+      },
+      onError: (err, info) => {
+        if (!info?.conflict) {
+          const message = err instanceof Error ? err.message : (/** @type {{ message?: string } | null | undefined} */ (err)?.message);
+          latestRef.current.setNotice?.(message || '保存 Frame 修改失败');
+        }
+      },
     });
   }
 

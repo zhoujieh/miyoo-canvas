@@ -9,6 +9,7 @@ import { SCHEMA_VERSION } from '@miyoo/schema';
 import { start } from '../src/server.mjs';
 import {
   DEFAULT_MAX_AUDIO_BYTES,
+  mediaReferences,
   normalizeMediaMime,
   validAudioMp4,
   validWebm,
@@ -308,4 +309,164 @@ test('[持久化] pull-feedback：跨机拉回音频附件与 x-transcript → �
   const pulled = localDoc.items.find(i => i.id === 'a-remote-voice');
   assert.equal(pulled['x-transcript'], '标题再改大两个像素');
   assert.equal(pulled['x-attachments'].length, 2);
+});
+
+function buildMinimalWebp() {
+  // Minimal valid RIFF....WEBPVP8 header (24 bytes)
+  const buf = Buffer.alloc(24);
+  buf.write('RIFF', 0, 4, 'ascii');
+  buf.writeUInt32LE(16, 4);
+  buf.write('WEBP', 8, 4, 'ascii');
+  buf.write('VP8 ', 12, 4, 'ascii');
+  buf.writeUInt32LE(4, 16);
+  return buf;
+}
+
+test('[持久化] review-media：mediaReferences 扫描 frozenItems 且删除原评论后 changes/archive 媒体仍 200 并受 cleanup 保护', async t => {
+  const cropId = randomUUID();
+  const audioId = randomUUID();
+  const replyAudioId = randomUUID();
+  const archiveCropId = randomUUID();
+  const archiveAudioId = randomUUID();
+  const orphanAudioId = randomUUID();
+
+  // 1) 单元测试：mediaReferences 同时覆盖 items 与 batches[].frozenItems（含 anchor/x-anchor cropRef 与 attachments/x-attachments/replies）
+  const scanned = mediaReferences({
+    items: [],
+    batches: [{
+      batchId: 'batch-1',
+      frozenItems: [{
+        id: 'chg-1',
+        anchor: { cropRef: { id: cropId } },
+        attachments: [{ id: audioId, kind: 'audio', mime: 'audio/webm' }],
+        replies: [{ id: 'r1', attachments: [{ id: replyAudioId, kind: 'audio', mime: 'audio/mp4' }] }],
+      }],
+    }],
+  });
+  assert.equal(scanned.get(cropId.toLowerCase())?.ext, 'webp');
+  assert.equal(scanned.get(audioId.toLowerCase())?.ext, 'webm');
+  assert.equal(scanned.get(replyAudioId.toLowerCase())?.ext, 'm4a');
+
+  // 2) 端到端 HTTP 验证：上传媒体 → 删除原评论（annotations.json 清空）→ 仅 changes.json 与 changes.archive.json 持有冻结引用
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'miyoo-frozen-media-'));
+  const projectDir = path.join(tmp, 'proj');
+  const homeDir = path.join(tmp, 'home');
+  const descDir = await createMinimalProject(projectDir);
+
+  const prevHome = process.env.MIYOO_HOME;
+  process.env.MIYOO_HOME = homeDir;
+  let server;
+  try {
+    server = await start({ project: projectDir, port: 0 });
+  } finally {
+    if (prevHome === undefined) delete process.env.MIYOO_HOME;
+    else process.env.MIYOO_HOME = prevHome;
+  }
+  t.after(async () => {
+    await server.close();
+    await rm(tmp, { recursive: true, force: true });
+  });
+  const origin = server.origin;
+  const projectBase = `${origin}/${server.slug}`;
+
+  const pageUrl = new URL(`${projectBase}/`);
+  const pageHtml = await new Promise((resolve, reject) => {
+    const req = http.request({
+      host: '127.0.0.1',
+      port: Number(pageUrl.port),
+      path: pageUrl.pathname,
+      method: 'GET',
+      agent: false,
+      headers: { Host: pageUrl.host, Connection: 'close', 'Sec-Fetch-Dest': 'document', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Site': 'same-origin' },
+    }, res => {
+      const chunks = [];
+      res.on('data', c => chunks.push(c));
+      res.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+  const tokenMatch = /<meta\s+name="miyoo-page-token"\s+content="([a-f0-9]{64})"/i.exec(pageHtml);
+  assert.ok(tokenMatch?.[1]);
+  const authHeaders = {
+    Origin: origin,
+    'Sec-Fetch-Site': 'same-origin',
+    'X-Miyoo-Page-Token': tokenMatch[1],
+  };
+
+  const webpBytes = buildMinimalWebp();
+  const webmBytes = buildMinimalWebm('webm');
+  const m4aBytes = buildMinimalAudioMp4({ fragmented: true });
+
+  for (const [id, mime, bytes] of [
+    [cropId, 'image/webp', webpBytes],
+    [audioId, 'audio/webm', webmBytes],
+    [replyAudioId, 'audio/mp4', m4aBytes],
+    [archiveCropId, 'image/webp', webpBytes],
+    [archiveAudioId, 'audio/webm', webmBytes],
+    [orphanAudioId, 'audio/webm', webmBytes],
+  ]) {
+    const up = await fetch(`${projectBase}/api/annotations/media?id=${id}`, {
+      method: 'POST',
+      headers: { ...authHeaders, 'Content-Type': mime },
+      body: bytes,
+    });
+    assert.equal(up.status, 200, `上传 ${id} 应成功`);
+  }
+
+  // 原评论已从 annotations.json 删除，仅保留在 changes.json 与 changes.archive.json 的 frozenItems 中
+  await writeFile(path.join(descDir, 'annotations.json'), JSON.stringify({ schema: SCHEMA_VERSION, items: [] }, null, 2));
+  await writeFile(path.join(descDir, 'changes.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    items: [],
+    batches: [{
+      batchId: 'batch-live',
+      status: 'done',
+      frozenItems: [{
+        id: 'chg-live-1',
+        kind: 'comment',
+        anchor: { cropRef: { id: cropId } },
+        attachments: [{ id: audioId, kind: 'audio', mime: 'audio/webm' }],
+        replies: [{ id: 'rep-1', attachments: [{ id: replyAudioId, kind: 'audio', mime: 'audio/mp4' }] }],
+      }],
+    }],
+  }, null, 2));
+  await writeFile(path.join(descDir, 'changes.archive.json'), JSON.stringify({
+    schemaVersion: 1,
+    batches: [{
+      batchId: 'batch-arch',
+      status: 'done',
+      frozenItems: [{
+        id: 'chg-arch-1',
+        kind: 'comment',
+        'x-anchor': { cropRef: { id: archiveCropId } },
+        'x-attachments': [{ id: archiveAudioId, kind: 'audio', mime: 'audio/webm' }],
+      }],
+    }],
+  }, null, 2));
+
+  // 读取全部冻结/归档媒体均返回 200（非 404）
+  for (const id of [cropId, audioId, replyAudioId, archiveCropId, archiveAudioId]) {
+    const res = await fetch(`${projectBase}/api/annotations/media?id=${id}`);
+    assert.equal(res.status, 200, `冻结/归档引用媒体 ${id} 应仍可读`);
+  }
+
+  // 触发 cleanup：传入全部 ID，仅真正孤儿 orphanAudioId 可被删除，冻结/归档引用全部受保护
+  const cleanupRes = await fetch(`${projectBase}/api/annotations/media?action=cleanup`, {
+    method: 'POST',
+    headers: { ...authHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      targetIds: [cropId, audioId, replyAudioId, archiveCropId, archiveAudioId, orphanAudioId],
+      protectedIds: [],
+    }),
+  });
+  assert.equal(cleanupRes.status, 200);
+  const cleanupBody = await cleanupRes.json();
+  assert.deepEqual(cleanupBody.removed, [orphanAudioId.toLowerCase()]);
+
+  // cleanup 之后冻结与归档媒体依然 200 可读
+  for (const id of [cropId, audioId, replyAudioId, archiveCropId, archiveAudioId]) {
+    const res = await fetch(`${projectBase}/api/annotations/media?id=${id}`);
+    assert.equal(res.status, 200, `cleanup 后冻结/归档引用媒体 ${id} 仍应可读`);
+  }
 });

@@ -1,7 +1,7 @@
 // @ts-check
 import { disposeQuietly } from '@miyoo/schema/errors';
 import { isFrameStyleWritebackBoard } from '../board/surface-drivers.mjs';
-import { patchFrameHtml } from './frame-api-client.mjs';
+import { getFrameEtag, patchFrameHtml, setFrameEtag } from './frame-api-client.mjs';
 
 export const FRAME_PATCH_DEBOUNCE_MS = 180;
 const FRAME_NODE_ID_RE = /^(?:root|n-[a-zA-Z0-9_-]{1,80})$/;
@@ -196,17 +196,20 @@ function scheduleBucketFlush(bucket, immediate, debounceMs, flushFn) {
 }
 
 /**
- * 执行单次 Frame 补丁落盘并通知所有等待方
+ * 执行单次 Frame 补丁落盘并通知所有等待方（携带 If-Match 并发保护并处理 409/412 冲突）
  * @param {{
  *   frameId: string,
  *   boardId: string | null,
- *   ops: Array<Record<string, any>>,
- *   resolvers: Array<(res: any) => void>,
+ *   ops: Array<Record<string, unknown>>,
+ *   resolvers: Array<(res: unknown) => void>,
  *   isDisposed: () => boolean,
- *   patchFn: (frameId: string, ops: Array<Record<string, any>>) => Promise<any>,
- *   onSaved: any,
- *   onError: any,
- *   onStateChange: any,
+ *   patchFn: (frameId: string, ops: Array<Record<string, unknown>>, options?: { expectedEtag?: string | null }) => Promise<Record<string, unknown>>,
+ *   getEtag?: ((frameId: string) => string | null) | null,
+ *   setEtag?: ((frameId: string, etag: string | null, opts?: { localPatch?: boolean }) => void) | null,
+ *   onSaved: ((info: { frameId: string, boardId: string | null, ops: Array<Record<string, unknown>>, result: Record<string, unknown> }) => void) | null,
+ *   onConflict?: ((error: unknown, info: { frameId: string, boardId: string | null, ops: Array<Record<string, unknown>>, currentEtag: string | null }) => void) | null,
+ *   onError: ((error: unknown, info: { frameId: string, boardId: string | null, ops: Array<Record<string, unknown>>, conflict?: boolean, currentEtag?: string | null }) => void) | null,
+ *   onStateChange: ((state: 'idle' | 'saving' | 'saved' | 'error') => void) | null,
  * }} params
  */
 async function executeFramePatchTask({
@@ -216,7 +219,10 @@ async function executeFramePatchTask({
   resolvers,
   isDisposed,
   patchFn,
+  getEtag = getFrameEtag,
+  setEtag = setFrameEtag,
   onSaved,
+  onConflict = null,
   onError,
   onStateChange,
 }) {
@@ -226,17 +232,30 @@ async function executeFramePatchTask({
     return cancelled;
   }
   onStateChange?.('saving');
+  const expectedEtag = getEtag?.(frameId) ?? null;
   try {
-    const result = await patchFn(frameId, ops);
+    const result = await patchFn(frameId, ops, expectedEtag ? { expectedEtag } : undefined);
+    if (typeof result?.etag === 'string' && result.etag) {
+      setEtag?.(frameId, result.etag, { localPatch: true });
+    }
     onStateChange?.('saved');
     onSaved?.({ frameId, boardId, ops, result });
     const payload = { ok: true, result, ops };
     for (const resolve of resolvers) resolve(payload);
     return payload;
   } catch (error) {
+    const err = /** @type {{ status?: number, code?: string, payload?: { etag?: unknown } }} */ (error);
+    const conflict = err?.status === 409 || err?.status === 412 || err?.code === 'FRAME_ETAG_CONFLICT';
+    const currentEtag = typeof err?.payload?.etag === 'string' && err.payload.etag ? err.payload.etag : null;
+    if (conflict && currentEtag) {
+      setEtag?.(frameId, currentEtag);
+    }
     onStateChange?.('error');
-    onError?.(error, { frameId, boardId, ops });
-    const payload = { ok: false, error, ops };
+    if (conflict) {
+      onConflict?.(error, { frameId, boardId, ops, currentEtag });
+    }
+    onError?.(error, { frameId, boardId, ops, conflict, currentEtag });
+    const payload = { ok: false, error, conflict, currentEtag, ops };
     for (const resolve of resolvers) resolve(payload);
     return payload;
   }
@@ -245,17 +264,23 @@ async function executeFramePatchTask({
 /**
  * 创建按 `frameId` 隔离的 180ms 防抖批量落盘队列（串行执行 `PATCH /api/frames/:frameId` 防并发覆盖）
  * @param {{
- *   patchFn?: ((frameId: string, ops: Array<Record<string, any>>) => Promise<any>),
+ *   patchFn?: ((frameId: string, ops: Array<Record<string, unknown>>, options?: { expectedEtag?: string | null }) => Promise<Record<string, unknown>>),
+ *   getEtag?: ((frameId: string) => string | null) | null,
+ *   setEtag?: ((frameId: string, etag: string | null, opts?: { localPatch?: boolean }) => void) | null,
  *   debounceMs?: number,
- *   onSaved?: ((info: { frameId: string, boardId: string | null, ops: Array<Record<string, any>>, result: any }) => void) | null,
- *   onError?: ((error: any, info: { frameId: string, boardId: string | null, ops: Array<Record<string, any>> }) => void) | null,
+ *   onSaved?: ((info: { frameId: string, boardId: string | null, ops: Array<Record<string, unknown>>, result: Record<string, unknown> }) => void) | null,
+ *   onConflict?: ((error: unknown, info: { frameId: string, boardId: string | null, ops: Array<Record<string, unknown>>, currentEtag: string | null }) => void) | null,
+ *   onError?: ((error: unknown, info: { frameId: string, boardId: string | null, ops: Array<Record<string, unknown>>, conflict?: boolean, currentEtag?: string | null }) => void) | null,
  *   onStateChange?: ((state: 'idle' | 'saving' | 'saved' | 'error') => void) | null,
  * }} [options]
  */
 export function createFrameStylePersistence({
   patchFn = patchFrameHtml,
+  getEtag = getFrameEtag,
+  setEtag = setFrameEtag,
   debounceMs = FRAME_PATCH_DEBOUNCE_MS,
   onSaved = null,
+  onConflict = null,
   onError = null,
   onStateChange = null,
 } = {}) {
@@ -292,7 +317,10 @@ export function createFrameStylePersistence({
       resolvers,
       isDisposed: () => disposed,
       patchFn,
+      getEtag,
+      setEtag,
       onSaved,
+      onConflict,
       onError,
       onStateChange,
     }));
@@ -396,6 +424,11 @@ export async function applyLocalFrameTextEdit({
       immediate: true,
     });
     if (!res?.ok) {
+      if (res?.conflict) {
+        bridgeFrame?.reload?.();
+        setNotice?.(res?.error?.message || '画板内容已被外部修改，已刷新最新画面，请重新编辑');
+        return { ok: false, conflict: true };
+      }
       setNotice?.(res?.error?.message || '保存 Frame 文本失败');
       return { ok: false };
     }
