@@ -52,6 +52,9 @@ test('[Server] diagnoseSurfaceEnvironment 识别三档状态、补装 planHash �
 
     assert.equal(report.ok, true);
     assert.equal(report.redLines, RED_LINE_POLICY);
+    assert.equal(report.redLines.neverModifyBusinessCodeForCanvas, true);
+    assert.equal(report.projectConsentProtocol.forbidBusinessCodeEditsForCanvas, true);
+    assert.doesNotMatch(report.projectConsentProtocol.rule, /微调业务/);
     assert.equal(report.surfaces.web.status, 'needs_consent');
     assert.equal(report.surfaces.ios.status, 'auto_fixable');
     assert.equal(report.surfaces.android.status, 'manual_required');

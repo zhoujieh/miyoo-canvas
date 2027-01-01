@@ -781,7 +781,7 @@
       "maxFnLines": 150
     },
     "packages/server/src/domains/surfaces/surface-doctor-plans.mjs": {
-      "lines": 606,
+      "lines": 604,
       "maxParams": 6
     },
     "packages/server/src/domains/surfaces/surface-doctor.mjs": {

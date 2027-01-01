@@ -436,8 +436,8 @@ export async function diagnoseSurfaceEnvironment({
     consentActions,
     manualGuides,
     projectConsentProtocol: {
-      rule: '若需为模拟器运行/未登录直达页面微调业务项目文件，必须先用 miyoo_ask_user 向用户列出「改哪些文件、改几行、是否影响正式逻辑、抓完是否还原」，仅在用户明确同意后才可改动；若用户拒绝，退回请用户在设备手动点到目标页，仅做无侵入抓图上墙。',
-      requiresExplicitConsent: true,
+      rule: '严禁为模拟器运行、未登录直达或画布展示修改任何业务项目代码与工程配置（连询问改码适配也禁止）；若无法直达目标页，直接退回请用户在设备手动点到目标页做无侵入抓图上墙，或如实返回阻塞原因。',
+      forbidBusinessCodeEditsForCanvas: true,
     },
     resourcePolicy: {
       serialSingleSurface: true,

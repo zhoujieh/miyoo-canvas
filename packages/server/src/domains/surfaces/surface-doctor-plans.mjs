@@ -20,13 +20,11 @@ export const BUNDLE_ID_RE = /^[A-Za-z0-9._-]{2,128}$/;
 export const ANDROID_EMULATOR_RE = /^emulator-\d+$/;
 
 export const RED_LINE_POLICY = Object.freeze({
-  neverModifyBusinessCodeSilently: true,
-  neverFabricateCredentialsOrBypassAuth: true,
-  neverWriteProjectOutsideCanvasDir: true,
-  singleSurfaceSerialExecution: true,
-  requireExplicitUserConsentForToolsAndProjectEdits: true,
+  neverModifyBusinessCodeForCanvas: true, neverModifyBusinessCodeSilently: true,
+  neverFabricateCredentialsOrBypassAuth: true, neverWriteProjectOutsideCanvasDir: true,
+  singleSurfaceSerialExecution: true, requireExplicitUserConsentForTools: true,
   rules: Object.freeze([
-    '绝不静默修改业务项目代码或工程配置；任何调试/模拟适配须先列清改动文件、行数、影响与还原方式并取得用户明确同意。',
+    '严禁为画布展示、多端采集或模拟器运行修改任何业务项目代码与工程配置（禁止提议改码适配）；若模拟器或页面无法直达，直接退回请用户手动打开目标页做无侵入抓图或如实返回阻塞原因。',
     '绝不伪造登录态、账号、令牌、签名或私有授权文件，也绝不删除鉴权逻辑绕过登录。',
     '画布数据与截图仅写入项目 canvas/ 目录；临时公共镜像配置仅允许放系统临时目录并在完成后立即清理。',
     '多端一次只激活一台共享模拟器，交互中点击哪块画板就接管哪块，空闲后自动休眠释放内存与 CPU。',

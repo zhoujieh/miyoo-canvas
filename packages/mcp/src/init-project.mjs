@@ -562,7 +562,7 @@ export async function initProject({
     needsConfirmation,
     ...(serverResult && { server: serverResult }),
     nextStep: hasNonWebSurface
-      ? '画布骨架已就绪（已检测到多端工程）。采集原生或小程序前请先调 miyoo_doctor({ action: "diagnose" }) 检查环境并严格遵守三档授权红线（自动拉起/关停模拟器不碰业务代码，装工具或微调工程前必先征得用户同意，权限与凭证按指引请人协助）；完成后再按端自动上墙。'
-      : '画布骨架已就绪。后续用户直接提功能或改页面需求时（无需用户提醒上墙），请自动按工程端型同步对应画板：Web 用 miyoo_upsert_board 填真实 url，小程序调 miyoo_capture_surface(mode="miniapp")，原生 App 跑起模拟器/真机后调 miyoo_capture_surface 抓图上墙（禁止一次铺满老项目）。',
+      ? '画布骨架已就绪（已检测到多端工程）。采集原生或小程序前请先调 miyoo_doctor({ action: "diagnose" }) 检查环境并严格遵守零侵入红线（全程严禁为上画布展示或运行模拟器修改任何业务代码与工程配置；本机白名单工具补装必先征得用户同意，权限与凭证按指引请人协助）；完成后再按端自动上墙。'
+      : '画布骨架已就绪。仅连接画布或把已有页面摆上墙走查时严禁修改任何业务代码与工程配置；后续用户明确提业务功能或改页面需求时（无需用户提醒上墙），自动按工程端型同步对应画板：Web 用 miyoo_upsert_board 填真实 url，小程序调 miyoo_capture_surface(mode="miniapp")，原生 App 跑起模拟器/真机后调 miyoo_capture_surface 抓图上墙（禁止一次铺满老项目）。',
   };
 }

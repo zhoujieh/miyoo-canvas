@@ -332,7 +332,7 @@ export async function captureIosSimulatorSurface({
   const { stdout: listOut } = await runCmd(execFileImpl, 'xcrun', ['simctl', 'list', 'devices', 'booted', '-j']);
   const booted = parseIosSimctlDevices(listOut);
   const target = safeId ? (booted.find(d => d.id === safeId) ?? { id: safeId, name: safeId }) : booted[0];
-  if (!target) throw new Error('未检测到已启动的 iOS 模拟器，请先调用 miyoo_doctor({ action: "diagnose" }) 或 auto_prepare 自动拉起，或查看 manualGuides（严禁静默修改业务代码）');
+  if (!target) throw new Error('未检测到已启动的 iOS 模拟器，请先调用 miyoo_doctor({ action: "diagnose" }) 或 auto_prepare 自动拉起，或查看 manualGuides（严禁为画布采集修改业务代码）');
 
   const localImg = path.join(os.tmpdir(), `miyoo-ios-cap-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.png`);
   let shotBuf;
@@ -417,7 +417,7 @@ export async function captureAndroidAdbSurface({
   const { stdout: devOut } = await runCmd(execFileImpl, 'adb', ['devices', '-l']);
   const devices = parseAdbDevices(devOut);
   const target = safeId ? (devices.find(d => d.id === safeId) ?? { id: safeId, name: safeId }) : devices[0];
-  if (!target) throw new Error('未检测到已连接的 Android 设备/模拟器，请先调用 miyoo_doctor({ action: "diagnose" }) 检查设备授权与可用 AVD，或按 manualGuides 在手机上确认 USB 调试授权（严禁静默修改业务代码）');
+  if (!target) throw new Error('未检测到已连接的 Android 设备/模拟器，请先调用 miyoo_doctor({ action: "diagnose" }) 检查设备授权与可用 AVD，或按 manualGuides 在手机上确认 USB 调试授权（严禁为画布采集修改业务代码）');
 
   const base = ['-s', target.id];
   const { stdout: shotBuf } = await runCmd(execFileImpl, 'adb', [...base, 'exec-out', 'screencap', '-p'], { encoding: 'buffer' });
@@ -524,7 +524,7 @@ export async function captureHarmonyHdcSurface({
   const { stdout: listOut } = await runCmd(execFileImpl, 'hdc', ['list', 'targets']);
   const targets = parseHdcTargets(listOut);
   const target = safeId ? (targets.find(d => d.id === safeId) ?? { id: safeId, name: safeId }) : targets[0];
-  if (!target) throw new Error('未检测到已连接的 HarmonyOS 设备/模拟器，请先调用 miyoo_doctor({ action: "diagnose" }) 查看 manualGuides 指引完成连接与授权（严禁静默修改业务代码）');
+  if (!target) throw new Error('未检测到已连接的 HarmonyOS 设备/模拟器，请先调用 miyoo_doctor({ action: "diagnose" }) 查看 manualGuides 指引完成连接与授权（严禁为画布采集修改业务代码）');
 
   const base = ['-t', target.id];
   const remoteImg = '/data/local/tmp/miyoo-cap.jpeg';
