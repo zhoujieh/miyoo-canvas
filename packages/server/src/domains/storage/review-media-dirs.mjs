@@ -1,5 +1,6 @@
 // @ts-check
-import { realpath } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { copyFile, link, mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { reviewMediaFallbackScopes, reviewMediaPrimaryScope, within } from '../../project.mjs';
 
@@ -62,12 +63,37 @@ export function createReviewMediaDirResolver({
     return dirs;
   }
 
+  /** @param {string} srcPath @param {string} primaryDir @param {string} fileName */
+  async function lazyMigrateToPrimary(srcPath, primaryDir, fileName) {
+    const targetPath = path.join(primaryDir, fileName);
+    if (targetPath === srcPath) return;
+    try {
+      await mkdir(primaryDir, { recursive: true, mode: 0o700 });
+      try {
+        await link(srcPath, targetPath);
+      } catch (err) {
+        const code = /** @type {NodeJS.ErrnoException} */ (err)?.code;
+        if (code === 'EEXIST') return;
+        await copyFile(srcPath, targetPath, constants.COPYFILE_EXCL);
+      }
+    } catch {
+      // 惰性迁移失败不阻断正常读取
+    }
+  }
+
   /** @param {string} fileName */
   async function openInCandidateDirectories(fileName) {
-    for (const dir of await candidateDirectories()) {
-      const filePath = path.join(dir, fileName);
+    const dirs = await candidateDirectories();
+    const primaryDir = dirs[0];
+    for (let i = 0; i < dirs.length; i += 1) {
+      const filePath = path.join(dirs[i], fileName);
       const handle = await openRegular(filePath);
-      if (handle) return { handle, filePath };
+      if (handle) {
+        if (i > 0 && primaryDir) {
+          await lazyMigrateToPrimary(filePath, primaryDir, fileName);
+        }
+        return { handle, filePath };
+      }
     }
     return null;
   }

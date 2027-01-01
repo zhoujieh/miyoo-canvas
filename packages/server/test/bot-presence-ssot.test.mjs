@@ -75,7 +75,7 @@ test('[鉴权] Issue #302: bot:orca:<id> 可携真实 sessionId 注册、多会�
     headers: {
       'Content-Type': 'application/json',
       Origin: app.origin,
-      ...(token ? { 'X-Miyoo-Agent-Token': token } : {}),
+      ...(token ? { 'X-Miyoo-Agent-Token': token } : { 'X-Miyoo-Control-Token': app.controlToken }),
     },
     body: JSON.stringify(body),
   });

@@ -11,6 +11,7 @@ import {
 } from './bot-session-leases.mjs';
 import { resolveBotAvatarUrlForAgent } from './host-bots.mjs';
 import { expectedOrcaAgentId, ORCA_SESSION_ID_RE, sanitizeSessionTitle } from './host-wakeup.mjs';
+import { authorizeLocalProtectedRequest } from './domains/security-public/local-trust-auth.mjs';
 import { sanitizeDisplayName, validAgentId } from './presence.mjs';
 import { readJsonBody } from './runtime-utils.mjs';
 
@@ -486,8 +487,15 @@ function readBody(/** @type {any} */ request) {
   }));
 }
 
-/** @param {any} registry @param {any} request @param {string} pathname @param {string} origin @param {{ allowCustomSession?: any, resolveBoundAgent?: any }} [opts] */
-export async function handleAgents(registry, request, pathname, origin, { allowCustomSession = null, resolveBoundAgent = null } = {}) {
+/** @param {any} registry @param {any} request @param {string} pathname @param {string} origin @param {{ allowCustomSession?: any, resolveBoundAgent?: any, verifyPageToken?: ((token: string) => boolean) | null, verifyControlToken?: ((token: string) => boolean) | null, verifyAgentToken?: ((token: string) => unknown) | null, requirePageToken?: boolean }} [opts] */
+export async function handleAgents(registry, request, pathname, origin, {
+  allowCustomSession = null,
+  resolveBoundAgent = null,
+  verifyPageToken = null,
+  verifyControlToken = null,
+  verifyAgentToken = null,
+  requirePageToken = true,
+} = {}) {
   const collection = pathname === '/api/agents';
   const allow = collection ? 'GET, POST' : 'DELETE';
   try {
@@ -497,9 +505,13 @@ export async function handleAgents(registry, request, pathname, origin, { allowC
     if (!allow.split(', ').includes(request.method)) {
       return { status: 405, body: { message: '请求方法不受支持' }, headers: { Allow: allow } };
     }
-    if (request.headers.origin !== undefined && request.headers.origin !== origin) {
-      throw new AgentRegistryError(403, 'Origin 不匹配');
-    }
+    const auth = authorizeLocalProtectedRequest(request, origin, {
+      verifyControlToken,
+      verifyAgentToken: verifyAgentToken ?? ((/** @type {string} */ tok) => registry?.getByLeaseToken?.(tok) ?? null),
+      verifyPageToken,
+      requirePageToken,
+    });
+    if (!auth.ok) return { status: auth.status, body: auth.body };
     const rawToken = request.headers['x-miyoo-agent-token'];
     const leaseToken = typeof rawToken === 'string' ? rawToken : null;
     if (collection) {

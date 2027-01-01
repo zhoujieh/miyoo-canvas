@@ -53,6 +53,35 @@ function labelForPropertyEntry(entry) {
   }
 }
 
+/** @param {unknown} raw @param {Set<string>} out */
+function collectSceneSourceRef(raw, out) {
+  if (typeof raw !== 'string') return;
+  const cleaned = raw.trim().replace(/^\.\//, '');
+  if (!cleaned) return;
+  if (/^frames\/[a-zA-Z0-9._-]+\.html$/.test(cleaned)) out.add(cleaned);
+  else if (/^assets\/figma\/[a-zA-Z0-9._-]+$/.test(cleaned)) out.add(cleaned);
+  else if (/^assets\/[a-zA-Z0-9._-]+$/.test(cleaned)) out.add(cleaned);
+}
+
+/** @param {unknown[]} scenes @param {Set<string>} [out] */
+export function collectSceneAssetRefs(scenes, out = new Set()) {
+  for (const rawItem of scenes ?? []) {
+    const wrapped = /** @type {{ item?: unknown, source?: unknown } | null} */ (rawItem && typeof rawItem === 'object' ? rawItem : null);
+    const scene = /** @type {{ source?: Record<string, unknown> } | null} */ (wrapped?.item && typeof wrapped.item === 'object' ? wrapped.item : wrapped);
+    const source = scene?.source;
+    if (!source || typeof source !== 'object') continue;
+    if (typeof source.frameId === 'string' && /^[a-z0-9][a-z0-9_-]{1,63}$/i.test(source.frameId)) {
+      out.add(`frames/${source.frameId}.html`);
+    }
+    collectSceneSourceRef(source.path, out);
+    collectSceneSourceRef(source.htmlPath, out);
+    collectSceneSourceRef(source.src, out);
+    collectSceneSourceRef(source.snapshotSrc, out);
+    collectSceneSourceRef(source.url, out);
+  }
+  return out;
+}
+
 /** @param {any} entry */
 function extractEntryAssetSrcs(entry) {
   if (!entry) return [];
@@ -64,7 +93,15 @@ function extractEntryAssetSrcs(entry) {
   if (Array.isArray(entry.groupElements)) {
     for (const item of entry.groupElements) elements.push(item?.item ?? item);
   }
-  return [...collectImageAssetSrcs(elements)];
+  const refs = new Set(collectImageAssetSrcs(elements));
+  const scenes = [];
+  if (entry.scene) scenes.push(entry.scene);
+  if (Array.isArray(entry.scenes)) scenes.push(...entry.scenes);
+  if (Array.isArray(entry.groupScenes)) scenes.push(...entry.groupScenes);
+  if (Array.isArray(entry.before?.scenes)) scenes.push(...entry.before.scenes);
+  if (Array.isArray(entry.after?.scenes)) scenes.push(...entry.after.scenes);
+  collectSceneAssetRefs(scenes, refs);
+  return [...refs];
 }
 
 /**

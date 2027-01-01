@@ -101,7 +101,7 @@ test('[隔离] 隔离端到端验收：项目隔离、未送出草稿拒读、�
     },
   };
 
-  let appA = await start({ project: projectA, profile: profileDirA, port: 0, hostAdapter: fakeHostAdapter });
+  let appA = await start({ project: projectA, profile: profileDirA, port: 0, lock: true, hostAdapter: fakeHostAdapter });
   const closeA = async () => {
     if (appA) {
       appA.server.closeAllConnections();
@@ -286,7 +286,7 @@ test('[隔离] 隔离端到端验收：项目隔离、未送出草稿拒读、�
 
   // 7) 重启服务后，两项 verified 状态及两批记录完整保留
   await closeA();
-  appA = await start({ project: projectA, profile: profileDirA, port: 0, hostAdapter: fakeHostAdapter });
+  appA = await start({ project: projectA, profile: profileDirA, port: 0, lock: true, hostAdapter: fakeHostAdapter });
   const afterRestart = await httpJson(appA.origin + '/' + appA.slug, '/api/changes');
   assert.equal(afterRestart.json.summary.verified, 2);
   assert.equal(afterRestart.json.data.batches.length, 2);
@@ -378,8 +378,8 @@ test('[隔离] 双真实运行服务与双真实 stdio MCP 进程隔离、M1 可
     async send() { return { ok: true, accepted: true, requestId: 'req-b-confirmed' }; },
   };
 
-  let appA = await start({ project: projectA, profile: customProfileA, port: 0, hostAdapter: fakeHostA });
-  let appB = await start({ project: projectB, profile: profileDirB, port: 0, hostAdapter: fakeHostB });
+  let appA = await start({ project: projectA, profile: customProfileA, port: 0, lock: true, hostAdapter: fakeHostA });
+  let appB = await start({ project: projectB, profile: profileDirB, port: 0, lock: true, hostAdapter: fakeHostB });
   const closeAll = async () => {
     for (const app of [appA, appB]) {
       if (app) {
@@ -488,7 +488,7 @@ test('[隔离] 双真实运行服务与双真实 stdio MCP 进程隔离、M1 可
   // 重启 A 服务后，确认 superseded 批与已完成状态均保留，B 服务仍不受影响
   appA.server.closeAllConnections();
   await appA.close();
-  appA = await start({ project: projectA, profile: customProfileA, port: 0, hostAdapter: fakeHostA });
+  appA = await start({ project: projectA, profile: customProfileA, port: 0, lock: true, hostAdapter: fakeHostA });
 
   const viewARestart = await httpJson(appA.origin + '/' + appA.slug, '/api/changes');
   assert.equal(viewARestart.json.data.items.find(i => i.id === 'comment:ca-1').status, 'done');

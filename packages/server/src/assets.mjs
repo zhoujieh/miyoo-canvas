@@ -143,7 +143,7 @@ function normalizeAssetFileName(src) {
  * 清理 canvas/assets/ 下不再被画布元素引用且不在待恢复撤销栈中的孤儿图片文件。
  */
 /**
- * @param {{ projectDir: string, descDir: string, scenes?: Array<Record<string, unknown>>, elements?: any[], protectedSrcs?: string[], targetSrcs?: string[] | null, minAgeMs?: number }} options
+ * @param {{ projectDir: string, descDir: string, scenes?: Array<Record<string, unknown>>, elements?: any[], protectedSrcs?: string[], targetSrcs?: string[] | null, minAgeMs?: number, skipFramesAndFigma?: boolean }} options
  */
 export async function cleanupOrphanAssets({
   projectDir,
@@ -153,6 +153,7 @@ export async function cleanupOrphanAssets({
   protectedSrcs = [],
   targetSrcs = null,
   minAgeMs = 5000,
+  skipFramesAndFigma = false,
 }) {
   const project = await realpath(projectDir);
   const expectedDesc = path.join(project, 'canvas');
@@ -212,15 +213,17 @@ export async function cleanupOrphanAssets({
     }
   }
 
-  const extraRemoved = await cleanupOrphanFramesAndFigmaAssets({
-    expectedDesc,
-    scenes,
-    elements,
-    protectedSrcs,
-    targetSrcs,
-    minAgeMs,
-  });
-  removed.push(...extraRemoved);
+  if (!skipFramesAndFigma) {
+    const extraRemoved = await cleanupOrphanFramesAndFigmaAssets({
+      expectedDesc,
+      scenes,
+      elements,
+      protectedSrcs,
+      targetSrcs,
+      minAgeMs,
+    });
+    removed.push(...extraRemoved);
+  }
   return { status: 200, body: { removed } };
 }
 
@@ -229,11 +232,12 @@ export async function cleanupOrphanAssets({
  */
 /**
  * @param {import('node:http').IncomingMessage} request
- * @param {{ projectDir: string, descDir: string, origin: string, load: () => Promise<any>, readJson: (req: import('node:http').IncomingMessage) => Promise<any>, verifyPageToken?: ((token: string) => boolean) | null, verifyControlToken?: ((token: string) => boolean) | null, verifyAgentToken?: ((token: string) => unknown) | null, requirePageToken?: boolean }} context
+ * @param {{ projectDir: string, descDir: string, origin: string, load: () => Promise<any>, readJson: (req: import('node:http').IncomingMessage) => Promise<any>, verifyPageToken?: ((token: string) => boolean) | null, verifyControlToken?: ((token: string) => boolean) | null, verifyAgentToken?: ((token: string) => unknown) | null, requirePageToken?: boolean, hasActiveFigmaImport?: (() => boolean) | boolean }} context
  */
 export async function handleAssetCleanup(request, {
   projectDir, descDir, origin, load, readJson,
   verifyPageToken = null, verifyControlToken = null, verifyAgentToken = null, requirePageToken = true,
+  hasActiveFigmaImport = false,
 }) {
   if (request.method !== 'POST') {
     return { status: 405, headers: { Allow: 'POST' }, body: { message: '请求方法不受支持' } };
@@ -254,13 +258,25 @@ export async function handleAssetCleanup(request, {
     payload = {};
   }
   const loaded = await load();
+  const mergedScenes = [
+    ...(Array.isArray(loaded?.canvas?.scenes) ? loaded.canvas.scenes : []),
+    ...(Array.isArray(loaded?.view?.scenes) ? loaded.view.scenes : []),
+  ];
+  const mergedElements = [
+    ...(Array.isArray(loaded?.canvas?.elements) ? loaded.canvas.elements : []),
+    ...(Array.isArray(loaded?.view?.elements) ? loaded.view.elements : []),
+  ];
+  const activeFigmaImport = typeof hasActiveFigmaImport === 'function'
+    ? Boolean(hasActiveFigmaImport())
+    : Boolean(hasActiveFigmaImport);
   return cleanupOrphanAssets({
     projectDir,
     descDir,
-    scenes: loaded?.canvas?.scenes ?? [],
-    elements: loaded?.canvas?.elements ?? [],
+    scenes: mergedScenes,
+    elements: mergedElements,
     protectedSrcs: Array.isArray(payload?.protectedSrcs) ? payload.protectedSrcs : [],
     targetSrcs: Array.isArray(payload?.targetSrcs) ? payload.targetSrcs : null,
+    skipFramesAndFigma: activeFigmaImport,
   });
 }
 
@@ -270,7 +286,7 @@ export async function handleAssetCleanup(request, {
 /**
  * @param {import('node:http').IncomingMessage} request
  * @param {string} subpath
- * @param {{ projectDir: string, descDir: string, origin: string, load: () => Promise<any>, readJson: (req: import('node:http').IncomingMessage) => Promise<any>, verifyPageToken?: ((token: string) => boolean) | null, verifyControlToken?: ((token: string) => boolean) | null, verifyAgentToken?: ((token: string) => unknown) | null, requirePageToken?: boolean }} context
+ * @param {{ projectDir: string, descDir: string, origin: string, load: () => Promise<any>, readJson: (req: import('node:http').IncomingMessage) => Promise<any>, verifyPageToken?: ((token: string) => boolean) | null, verifyControlToken?: ((token: string) => boolean) | null, verifyAgentToken?: ((token: string) => unknown) | null, requirePageToken?: boolean, hasActiveFigmaImport?: (() => boolean) | boolean }} context
  */
 export function handleAssetsRoute(request, subpath, context) {
   if (subpath === '/api/assets/cleanup') return handleAssetCleanup(request, context);

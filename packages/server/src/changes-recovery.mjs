@@ -539,7 +539,7 @@ export async function reconcileAndUnlockChanges(deps, {
 } = {}) {
   if (!changesRes?.data) return { changesRes, autoUnlockedNotice: null };
   if (typeof deps.assertChangesDocOwnership === 'function') deps.assertChangesDocOwnership(changesRes.data, { projectId, projectUuid });
-  else if (changesRes.data.projectUuid && projectUuid && changesRes.data.projectUuid !== projectUuid) deps.reject(403, 'PROJECT_MISMATCH', 'changes.json 所属项目与工作区不一致');
+  else if (changesRes.data.projectUuid && projectUuid && changesRes.data.projectUuid !== projectUuid && changesRes.data.projectId !== projectId) deps.reject(403, 'PROJECT_MISMATCH', 'changes.json 所属项目与工作区不一致');
   const checkStale = deps.reconcileInFlightDoc(changesRes.data, { serverInstanceId });
   const checkExpiredUnacked = applyExpiredUnackedUnlock(checkStale.doc, { now, unackedTimeoutMs, directManager });
   const checkExpiredAcked = applyExpiredAckedUnlock(checkExpiredUnacked.doc, { now, ackedStaleTimeoutMs, directManager, presenceHub });

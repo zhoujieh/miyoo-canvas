@@ -45,11 +45,12 @@ const defaultCompareToken = safeEqualText;
  * @returns {boolean}
  */
 export function shouldIssuePageToken(request, { isPublicReview = false } = {}) {
-  if (!request || request.method !== 'GET') return false;
+  if (!request || (request.method !== 'GET' && request.method !== 'HEAD')) return false;
   const headers = request.headers ?? {};
   const fetchSite = String(headers['sec-fetch-site'] ?? '').trim().toLowerCase();
   const fetchDest = String(headers['sec-fetch-dest'] ?? '').trim().toLowerCase();
   const fetchMode = String(headers['sec-fetch-mode'] ?? '').trim().toLowerCase();
+  const fetchUser = String(headers['sec-fetch-user'] ?? '').trim();
   const tokenRefresh = String(headers['x-miyoo-token-refresh'] ?? '').trim() === '1';
   if (tokenRefresh) {
     if (isPublicReview) {
@@ -75,15 +76,22 @@ export function shouldIssuePageToken(request, { isPublicReview = false } = {}) {
     if (fetchDest && fetchDest !== 'document') return false;
     if ((fetchSite || fetchDest) && fetchMode && fetchMode !== 'navigate') return false;
     if (fetchSite === 'cross-site') {
-      return fetchDest === 'document' && fetchMode === 'navigate' && String(headers['sec-fetch-user'] ?? '').trim() === '?1';
+      return fetchDest === 'document' && fetchMode === 'navigate' && fetchUser === '?1';
     }
     return true;
   }
-  // 本地模式仅向浏览器文档导航请求（Sec-Fetch-Dest: document）签发 PageToken，拒绝无 Fetch Metadata 的裸本地请求。
+  // 本地模式：若完全未携带任何 Sec-Fetch-* 头（兼容旧 Safari <16.4 / 内嵌 WebView 导航），
+  // 仅在 Accept 明确包含 text/html 且无跨站 Origin 时放行；一旦携带 Sec-Fetch-* 则严格要求 document 导航。
+  const hasAnySecFetch = Boolean(fetchSite || fetchDest || fetchMode || fetchUser);
+  if (!hasAnySecFetch) {
+    if (headers.origin !== undefined) return false;
+    const accept = String(headers.accept ?? '');
+    return /\btext\/html\b/i.test(accept);
+  }
   if (fetchDest !== 'document') return false;
   if (fetchMode && fetchMode !== 'navigate') return false;
   if (fetchSite === 'cross-site') {
-    return fetchMode === 'navigate' && String(headers['sec-fetch-user'] ?? '').trim() === '?1';
+    return fetchMode === 'navigate' && fetchUser === '?1';
   }
   return true;
 }

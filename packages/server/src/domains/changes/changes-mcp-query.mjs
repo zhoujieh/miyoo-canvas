@@ -123,7 +123,12 @@ export function createAgentGetChanges(deps, auth) {
       dynamicMatch,
       hostAdapter,
     });
-    if (doc.projectUuid && projectUuid && String(doc.projectUuid).toLowerCase() !== String(projectUuid).toLowerCase()) {
+    if (
+      doc.projectUuid
+      && projectUuid
+      && String(doc.projectUuid).toLowerCase() !== String(projectUuid).toLowerCase()
+      && doc.projectId !== projectId
+    ) {
       reject(403, 'PROJECT_MISMATCH', '修改单 projectUuid 与当前工作区不一致');
     }
 

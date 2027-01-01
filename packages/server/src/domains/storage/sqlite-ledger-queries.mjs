@@ -101,32 +101,22 @@ export function queryLedgerThreadTurnsSql(db, {
     params.push(...allowedList);
   }
   if (anchorId) {
-    clauses.push('anchor_ids_json LIKE ?');
-    params.push(`%${anchorId}%`);
+    clauses.push('json_valid(anchor_ids_json) AND EXISTS (SELECT 1 FROM json_each(thread_turns.anchor_ids_json) WHERE json_each.value = ?)');
+    params.push(anchorId);
   }
   if (itemId) {
-    clauses.push('item_ids_json LIKE ?');
-    params.push(`%${itemId}%`);
+    clauses.push('json_valid(item_ids_json) AND EXISTS (SELECT 1 FROM json_each(thread_turns.item_ids_json) WHERE json_each.value = ?)');
+    params.push(itemId);
   }
 
   const whereSql = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
-  const hasJsonFilter = Boolean(anchorId || itemId);
-  const fetchLimit = hasJsonFilter ? Math.min(500, Math.max(maxItems * 4, 200)) : maxItems;
   const sql = `SELECT turn_id, session_id, agent_id, item_ids_json, anchor_ids_json, payload_json, created_at FROM thread_turns ${whereSql} ORDER BY created_at DESC, rowid DESC LIMIT ?`;
-  const rows = /** @type {Array<Record<string, unknown>>} */ (db.prepare(sql).all(...params, fetchLimit));
+  const rows = /** @type {Array<Record<string, unknown>>} */ (db.prepare(sql).all(...params, maxItems));
 
   /** @type {Array<Record<string, unknown>>} */
   const matchedDesc = [];
   for (const row of rows) {
     if (!row?.turn_id) continue;
-    if (anchorId) {
-      const anchors = parseJson(String(row.anchor_ids_json || '[]'), null, 'listLedgerThreadTurns-anchors');
-      if (!Array.isArray(anchors) || !anchors.includes(anchorId)) continue;
-    }
-    if (itemId) {
-      const items = parseJson(String(row.item_ids_json || '[]'), null, 'listLedgerThreadTurns-items');
-      if (!Array.isArray(items) || !items.includes(itemId)) continue;
-    }
     matchedDesc.push(row);
     if (matchedDesc.length >= maxItems) break;
   }

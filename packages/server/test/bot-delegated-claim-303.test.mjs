@@ -399,7 +399,7 @@ test('[支柱二] 受托 Worker 调 MCP 工具时将光标折叠到 bot: 主体�
   const register = async (agentId, sessionId, name) => {
     const r = await fetch(`${app.origin}/${app.slug}/api/agents`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Origin: app.origin },
+      headers: { 'Content-Type': 'application/json', Origin: app.origin, 'X-Miyoo-Control-Token': app.controlToken },
       body: JSON.stringify({ agentId, sessionId, name, projectId }),
     });
     assert.equal(r.status, 200);

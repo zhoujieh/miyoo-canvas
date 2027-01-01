@@ -30,7 +30,7 @@ test('[MCP] #71 stdio MCP：未接单合并入队、接单后连发排队（now:
       return { ok: true, accepted: true, requestId: 'mcp-71-' + sends.length };
     },
   };
-  const app = await start({ project, profile, port: 0, hostAdapter });
+  const app = await start({ project, profile, port: 0, lock: true, hostAdapter });
   t.after(async () => {
     app.server.closeAllConnections();
     await app.close();
@@ -162,7 +162,7 @@ test('[MCP] #71 M1/S3 MCP 端到端：get 后直发新建排队批次，payloadH
       return { ok: true, accepted: true, requestId: 'mcp-m1-' + sends.length };
     },
   };
-  const app = await start({ project, profile, port: 0, hostAdapter });
+  const app = await start({ project, profile, port: 0, lock: true, hostAdapter });
   t.after(async () => {
     app.server.closeAllConnections();
     await app.close();
@@ -269,7 +269,7 @@ test('[MCP] #7 MCP get/ack 与直发唤醒为共享样式条目实时附加 shar
       return { ok: true, accepted: true, requestId: 'mcp-shared-' + sends.length };
     },
   };
-  const app = await start({ project, profile, port: 0, hostAdapter });
+  const app = await start({ project, profile, port: 0, lock: true, hostAdapter });
   t.after(async () => {
     app.server.closeAllConnections();
     await app.close();
@@ -363,7 +363,7 @@ test('[MCP] #105 阶段2：MCP 工具不传 batchId/agentId 时按会话身份�
     async inspectSession() { return { ok: true, verified: true }; },
     async send() { return { ok: true, accepted: true, requestId: 'req-auto-1' }; },
   };
-  const app = await start({ project, profile, port: 0, hostAdapter });
+  const app = await start({ project, profile, port: 0, lock: true, hostAdapter });
   t.after(async () => {
     app.server.closeAllConnections();
     await app.close();

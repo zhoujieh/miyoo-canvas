@@ -85,10 +85,26 @@ test('[T2-P1-6] 本机信任边界：裸请求禁签 PageToken、无令牌敏感
   });
   const prefix = `/${app.slug}`;
 
-  // 1) 非 Sec-Fetch-Dest: document 的裸请求不再签发 PageToken
+  // 1) 非 Sec-Fetch-Dest: document 的裸请求不再签发 PageToken；旧 Safari/WebView（无 Sec-Fetch-* 且 Accept 明确含 text/html 且无 Origin）兼容签发
   const bareIndex = await rawHttp(app.origin, `${prefix}/`);
   assert.equal(bareIndex.status, 200);
   assert.doesNotMatch(bareIndex.text, /name="miyoo-page-token"/i, '裸 CLI 请求首页不得下发 PageToken');
+
+  const bareCurlAccept = await rawHttp(app.origin, `${prefix}/`, { headers: { Accept: '*/*' } });
+  assert.equal(bareCurlAccept.status, 200);
+  assert.doesNotMatch(bareCurlAccept.text, /name="miyoo-page-token"/i, 'Accept: */* 裸请求不得下发 PageToken');
+
+  const legacySafariNav = await rawHttp(app.origin, `${prefix}/`, {
+    headers: { Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' },
+  });
+  assert.equal(legacySafariNav.status, 200);
+  assert.match(legacySafariNav.text, /name="miyoo-page-token"/i, '无 Sec-Fetch-* 且 Accept 含 text/html 的旧 WebView/Safari 导航应签发 PageToken');
+
+  const legacyWithOrigin = await rawHttp(app.origin, `${prefix}/`, {
+    headers: { Accept: 'text/html', Origin: 'https://evil.example' },
+  });
+  assert.equal(legacyWithOrigin.status, 200);
+  assert.doesNotMatch(legacyWithOrigin.text, /name="miyoo-page-token"/i, '携带 Origin 的请求不得经旧导航分支签发 PageToken');
 
   const bareRefresh = await rawHttp(app.origin, `${prefix}/`, { headers: { 'X-Miyoo-Token-Refresh': '1' } });
   assert.equal(bareRefresh.status, 200);
@@ -101,6 +117,15 @@ test('[T2-P1-6] 本机信任边界：裸请求禁签 PageToken、无令牌敏感
   // 2) 无浏览器 Sec-Fetch-* 头且无 ControlToken/AgentToken 的裸本地进程访问全部高危与写路由均返 403
   /** @type {Array<[string, string, string | Buffer | undefined, Record<string, string>?]>} */
   const bareBlockedCases = [
+    ['POST', `${prefix}/api/agents`, JSON.stringify({ agentId: 'rogue-agent', name: 'Rogue' }), { 'Content-Type': 'application/json' }],
+    ['DELETE', `${prefix}/api/agents/rogue-agent`, undefined, {}],
+    ['POST', `${prefix}/api/frames`, JSON.stringify({ title: 'Rogue Frame' }), { 'Content-Type': 'application/json' }],
+    ['PATCH', `${prefix}/api/frames/frame-test01`, JSON.stringify({ ops: [] }), { 'Content-Type': 'application/json' }],
+    ['DELETE', `${prefix}/api/frames/frame-test01`, undefined, {}],
+    ['POST', `${prefix}/api/identities`, JSON.stringify({ id: 'vip', name: 'VIP' }), { 'Content-Type': 'application/json' }],
+    ['PUT', `${prefix}/api/mocks/m1`, JSON.stringify({ rules: [] }), { 'Content-Type': 'application/json' }],
+    ['PATCH', `${prefix}/api/changes`, JSON.stringify({ op: 'upsertStyle' }), { 'Content-Type': 'application/json', 'If-Match': '"missing"' }],
+    ['POST', `${prefix}/api/changes/notify`, JSON.stringify({}), { 'Content-Type': 'application/json' }],
     ['POST', `${prefix}/api/mcp-fastpath`, JSON.stringify({ action: 'get_state' }), { 'Content-Type': 'application/json' }],
     ['POST', `${prefix}/api/agents/launch`, JSON.stringify({}), { 'Content-Type': 'application/json' }],
     ['POST', `${prefix}/api/agents/sessions/launch`, JSON.stringify({}), { 'Content-Type': 'application/json' }],
@@ -127,6 +152,11 @@ test('[T2-P1-6] 本机信任边界：裸请求禁签 PageToken、无令牌敏感
   const browserNoTokenHeaders = { Origin: app.origin, 'Sec-Fetch-Site': 'same-origin' };
   /** @type {Array<[string, string, string | Buffer, Record<string, string>?]>} */
   const missingPageTokenCases = [
+    ['POST', `${prefix}/api/agents`, JSON.stringify({ agentId: 'browser-no-tok', name: 'NoTok' }), { 'Content-Type': 'application/json' }],
+    ['POST', `${prefix}/api/frames`, JSON.stringify({ title: 'NoTok Frame' }), { 'Content-Type': 'application/json' }],
+    ['POST', `${prefix}/api/identities`, JSON.stringify({ id: 'vip', name: 'VIP' }), { 'Content-Type': 'application/json' }],
+    ['PATCH', `${prefix}/api/changes`, JSON.stringify({ op: 'upsertStyle' }), { 'Content-Type': 'application/json', 'If-Match': '"missing"' }],
+    ['POST', `${prefix}/api/changes/notify`, JSON.stringify({}), { 'Content-Type': 'application/json' }],
     ['PATCH', `${prefix}/api/canvas`, JSON.stringify({ scene: 'home', changes: { title: 'NoTok' } }), { 'Content-Type': 'application/json', 'If-Match': '"missing"' }],
     ['PATCH', `${prefix}/api/layout`, JSON.stringify({ nodes: { home: { x: 1, y: 2 } } }), { 'Content-Type': 'application/json', 'If-Match': '"missing"' }],
     ['POST', `${prefix}/api/assets`, PNG_1X1, { 'Content-Type': 'image/png' }],
@@ -140,7 +170,29 @@ test('[T2-P1-6] 本机信任边界：裸请求禁签 PageToken、无令牌敏感
     assert.equal(res.status, 403, `缺 PageToken 浏览器请求 ${method} ${route} 必须返回 403，实际 ${res.status}: ${res.text}`);
   }
 
-  // 4) 出示合法 ControlToken 访问 /api/mcp-fastpath、/api/presence 正常放行
+  // 4) 出示合法 ControlToken 访问 /api/agents（首次注册拿 leaseToken）、续租与注销、以及 /api/mcp-fastpath 均正常放行
+  const agentRegOk = await rawHttp(app.origin, `${prefix}/api/agents`, {
+    method: 'POST',
+    headers: { 'X-Miyoo-Control-Token': app.controlToken, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ agentId: 'trusted-agent-1', name: 'Trusted' }),
+  });
+  assert.equal(agentRegOk.status, 200, agentRegOk.text);
+  const leaseToken = String(agentRegOk.json?.leaseToken ?? '');
+  assert.ok(leaseToken.length >= 32, '带 ControlToken 首次注册应签发 leaseToken');
+
+  const agentRenewOk = await rawHttp(app.origin, `${prefix}/api/agents`, {
+    method: 'POST',
+    headers: { 'X-Miyoo-Agent-Token': leaseToken, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ agentId: 'trusted-agent-1', name: 'Trusted' }),
+  });
+  assert.equal(agentRenewOk.status, 200, agentRenewOk.text);
+
+  const agentDelOk = await rawHttp(app.origin, `${prefix}/api/agents/trusted-agent-1`, {
+    method: 'DELETE',
+    headers: { 'X-Miyoo-Agent-Token': leaseToken },
+  });
+  assert.equal(agentDelOk.status, 200, agentDelOk.text);
+
   const fastpathOk = await rawHttp(app.origin, `${prefix}/api/mcp-fastpath`, {
     method: 'POST',
     headers: { 'X-Miyoo-Control-Token': app.controlToken, 'Content-Type': 'application/json' },

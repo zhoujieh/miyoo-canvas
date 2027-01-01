@@ -329,9 +329,10 @@ export function createCoreRouteHandlers() {
     'assets-api': async ctx => {
       const verifyControlToken = (/** @type {string} */ t) => ctx.deps.security.validControlToken(t, ctx.deps.security.controlToken);
       const verifyAgentToken = (/** @type {string} */ t) => ctx.rt.events.agents.getByLeaseToken(t);
+      const hasActiveFigmaImport = () => Boolean(ctx.shared?.getFigmaImportManager?.()?.hasActiveImportForProject?.({ projectDir: ctx.meta.projectDir, descDir: ctx.rt.descDir, slug: ctx.meta.slug }));
       const res = await handleAssetsRoute(ctx.request, ctx.subpath, {
         projectDir: ctx.meta.projectDir, descDir: ctx.rt.descDir, origin: ctx.origin, load: ctx.rt.load, readJson: readJsonBody,
-        verifyPageToken: ctx.rt.verifyPageToken, verifyControlToken, verifyAgentToken, requirePageToken: true,
+        verifyPageToken: ctx.rt.verifyPageToken, verifyControlToken, verifyAgentToken, requirePageToken: true, hasActiveFigmaImport,
       });
       return ctx.deps.http.json(ctx.response, res.status, res.body, 'headers' in res ? res.headers : undefined);
     },

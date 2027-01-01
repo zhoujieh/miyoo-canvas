@@ -380,13 +380,13 @@ export function createRegistrationManager({
         projectId,
         ttlMs: agentTtlMs,
       });
-      const headers = {
-        ...(!remove && { 'Content-Type': 'application/json' }),
-        ...(entry.leaseToken && { 'X-Miyoo-Agent-Token': entry.leaseToken }),
-      };
+      const controlHeaders = await resolvePreviewAuthHeaders({
+        origin: entry.origin, miyooHomeDir: entry.miyooHomeDir, leaseToken: null, baseHeaders: !remove ? { 'Content-Type': 'application/json' } : undefined,
+      });
+      const headers = { ...(controlHeaders ?? {}), ...(entry.leaseToken ? { 'X-Miyoo-Agent-Token': entry.leaseToken } : {}) };
       const response = await fetch(new URL(endpoint, entry.origin), {
         method: remove ? 'DELETE' : 'POST',
-        ...(Object.keys(headers).length && { headers }),
+        ...(headers && Object.keys(headers).length && { headers }),
         ...(body !== undefined && { body }),
         redirect: 'error',
         signal: AbortSignal.timeout(remove ? 1000 : 2000),

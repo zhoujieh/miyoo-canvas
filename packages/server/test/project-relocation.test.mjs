@@ -281,20 +281,49 @@ test('[T2-P1-1] 存量 slug-hash8 修改单与旧双路径哈希媒体平滑迁�
   assert.equal(migratedChanges.projectUuid, migratedCanvas.projectUuid);
   assert.equal(migratedChanges.projectId, currentProjectId);
 
-  // 存量旧双路径哈希媒体兜底读取 200
+  // 存量旧双路径哈希媒体兜底读取 200，且惰性硬链/复制到主 projectUuid 目录
   const mediaRes = await fetch(`${base}/api/annotations/media?id=${legacyMediaId}`);
   assert.equal(mediaRes.status, 200);
   assert.deepEqual(Buffer.from(await mediaRes.arrayBuffer()), WEBP_TINY);
 
-  // 故意把另一个项目的 projectUuid 塞入 changes.json：仍严格 403 PROJECT_MISMATCH
+  // [P1-3] 双机各自首写再 git pull（同 projectId 但不同 projectUuid）：自动对齐为 canvas.json 的 projectUuid 而非 403
+  const peerUuid = randomUUID();
+  await writeFile(path.join(descDir, 'changes.json'), JSON.stringify({
+    ...migratedChanges,
+    projectId: currentProjectId,
+    projectUuid: peerUuid,
+  }, null, 2) + '\n');
+  const alignedRes = await httpJson(base, '/api/changes');
+  assert.equal(alignedRes.status, 200);
+  const alignedChanges = JSON.parse(await readFile(path.join(descDir, 'changes.json'), 'utf8'));
+  assert.equal(alignedChanges.projectUuid, migratedCanvas.projectUuid);
+
+  // 真正的异项目（projectUuid 与 projectId 均不匹配）：仍严格 403 PROJECT_MISMATCH
   const foreignUuid = randomUUID();
   await writeFile(path.join(descDir, 'changes.json'), JSON.stringify({
     ...migratedChanges,
+    projectId: 'other-foreign-deadbeef',
     projectUuid: foreignUuid,
   }, null, 2) + '\n');
   const mismatchRes = await httpJson(base, '/api/changes');
   assert.equal(mismatchRes.status, 403);
   assert.equal(mismatchRes.json.code, 'PROJECT_MISMATCH');
+
+  // [P1-3] 恢复合法 changes.json 后将项目目录整体改名并重启，历史旧哈希媒体因已惰性迁移至 projectUuid 主目录仍返回 200
+  await writeFile(path.join(descDir, 'changes.json'), JSON.stringify(alignedChanges, null, 2) + '\n');
+  await app.close();
+  const renamedDir = path.join(root, 'moved-repo-v2');
+  await rename(projectDir, renamedDir);
+  const appRenamed = await start({
+    project: renamedDir,
+    miyooHome: miyooHomeDir,
+    port: 0,
+    lock: false,
+  });
+  t.after(() => appRenamed.close());
+  const mediaAfterRename = await fetch(`${appRenamed.origin}/${appRenamed.slug}/api/annotations/media?id=${legacyMediaId}`);
+  assert.equal(mediaAfterRename.status, 200);
+  assert.deepEqual(Buffer.from(await mediaAfterRename.arrayBuffer()), WEBP_TINY);
 });
 
 test('[T2-P1-1] ensureCanvasGitignore 保留既有规则且幂等补齐缺失项', async t => {

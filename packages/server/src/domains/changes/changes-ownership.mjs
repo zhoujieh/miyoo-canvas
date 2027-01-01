@@ -60,16 +60,22 @@ export async function ensureCanvasProjectUuidOnDisk({ projectReal, canvasFile, r
 }
 
 /**
- * 校验 `changes.json` 归属：双方均含合法 `projectUuid` 且不等时拒写；存量无 `projectUuid` 允许平滑迁移。
+ * 校验 `changes.json` 归属：
+ * - 若双方均含合法 `projectUuid` 且不等：当 `doc.projectId === projectId`（同目录双机各自首写再 git pull）时允许平滑对齐为 `canvas.json` 的 UUID；
+ * - 仅当 `projectUuid` 与 `projectId` 均不匹配时才硬抛 `403 PROJECT_MISMATCH`；
+ * - 存量无 `projectUuid` 的旧文档允许平滑迁移。
  * @param {Record<string, unknown> | null | undefined} doc
- * @param {{ projectUuid?: string | null, reject: (status: number, code: string, message: string) => never }} opts
+ * @param {{ projectId?: string | null, projectUuid?: string | null, reject: (status: number, code: string, message: string) => never }} opts
  */
-export function assertChangesDocOwnership(doc, { projectUuid = null, reject }) {
+export function assertChangesDocOwnership(doc, { projectId = null, projectUuid = null, reject }) {
   if (!doc || typeof doc !== 'object') return;
   const docUuid = isValidProjectUuid(doc.projectUuid) ? doc.projectUuid.trim().toLowerCase() : null;
   const targetUuid = isValidProjectUuid(projectUuid) ? projectUuid.trim().toLowerCase() : null;
   if (docUuid && targetUuid && docUuid !== targetUuid) {
-    reject(403, 'PROJECT_MISMATCH', 'changes.json 的 projectUuid 与当前项目不一致');
+    const sameProjectPath = Boolean(projectId && doc.projectId === projectId);
+    if (!sameProjectPath) {
+      reject(403, 'PROJECT_MISMATCH', 'changes.json 的 projectUuid 与当前项目不一致');
+    }
   }
 }
 
@@ -136,14 +142,14 @@ export async function migrateChangesOwnershipOnLoad({
   readOptionalDoc, retryAtomicChanges, reject, withInternalWrite = null,
 }) {
   if (!changesRes?.data) return { changesRes, projectUuid };
-  assertChangesDocOwnership(changesRes.data, { projectUuid, reject });
+  assertChangesDocOwnership(changesRes.data, { projectId, projectUuid, reject });
   const projectIdDrifted = changesRes.data.projectId !== projectId;
   const uuidNeedsSync = Boolean(projectUuid && changesRes.data.projectUuid !== projectUuid);
   if (!projectIdDrifted && !uuidNeedsSync) return { changesRes, projectUuid };
   const ensuredUuid = projectUuid ?? await ensureCanvasProjectUuidOnDisk({
     projectReal, canvasFile, readOptionalDoc, withInternalWrite,
   });
-  assertChangesDocOwnership(changesRes.data, { projectUuid: ensuredUuid, reject });
+  assertChangesDocOwnership(changesRes.data, { projectId, projectUuid: ensuredUuid, reject });
   const preview = normalizeChangesDocOwnership(changesRes.data, { projectId, projectUuid: ensuredUuid });
   if (preview === changesRes.data) return { changesRes, projectUuid: ensuredUuid };
   const saved = await retryAtomicChanges({

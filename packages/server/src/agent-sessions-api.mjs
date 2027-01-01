@@ -458,7 +458,7 @@ export function createProjectAgentSessionsBridge({
       /** @param {string} agentId */
       const resolveBoundAgent = agentId => resolveProfileBoundAgent({ profileDir, projectId, agentId, readOptionalJson });
       const res = await handleAgentsDynamic(agentRegistry, request, subpath, origin, {
-        resolveBoundAgent,
+        resolveBoundAgent, verifyPageToken, verifyControlToken, verifyAgentToken, requirePageToken: true,
         allowCustomSession: (/** @type {string} */ agentId) => resolveAuthorizedBot({ agentId, hostAdapter, cachedDoc, projectDir, profileDir, onError: logSessionError }),
       });
       if (res.status === 200 && subpath === '/api/agents' && request.method === 'POST') broadcastAgents?.(snapshot());

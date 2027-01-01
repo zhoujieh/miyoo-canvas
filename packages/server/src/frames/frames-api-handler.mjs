@@ -7,7 +7,7 @@
  * 强制校验同源与 PageToken（复用 `verifySameOriginAndPageToken`）。
  */
 
-import { verifySameOriginAndPageToken } from '../security-gateway.mjs';
+import { authorizeLocalProtectedRequest } from '../domains/security-public/local-trust-auth.mjs';
 import { readJsonBodyLimited } from '../v14-routes.mjs';
 import {
   createBlankFrameHtml,
@@ -89,13 +89,16 @@ export async function handleFramesApiRequest(ctx) {
     ? subpath
     : String(request?.url ?? '').split('?')[0];
 
-  const originErr = verifySameOriginAndPageToken(request, origin, {
+  const auth = authorizeLocalProtectedRequest(request, origin, {
+    verifyControlToken: ctx.verifyControlToken ?? null,
+    verifyAgentToken: ctx.verifyAgentToken ?? null,
     verifyPageToken: rt?.verifyPageToken ?? null,
+    requirePageToken: true,
     allowFetchSiteNone: true,
     crossSiteMessage: '禁止跨站修改本地 Frame',
   });
-  if (originErr) {
-    sendJson(ctx, originErr.status, originErr.body);
+  if (!auth.ok) {
+    sendJson(ctx, auth.status, { ok: false, ...auth.body });
     return;
   }
 

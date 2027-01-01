@@ -18,6 +18,7 @@ import {
   loadProjectMocks,
   saveMockProfile,
 } from './mock-engine.mjs';
+import { authorizeLocalProtectedRequest } from './domains/security-public/local-trust-auth.mjs';
 import { sanitizeRecordedResponse } from './mock-sanitizer.mjs';
 
 const MAX_RECORD_BYTES = 2 * 1024 * 1024;
@@ -32,24 +33,21 @@ const RECORD_HOP_BY_HOP_HEADERS = new Set([
 /**
  * @param {any} request
  * @param {string} origin
- * @param {((token: string) => boolean) | null | undefined} verifyPageToken
+ * @param {{ verifyPageToken?: ((token: string) => boolean) | null, verifyControlToken?: ((token: string) => boolean) | null, verifyAgentToken?: ((token: string) => unknown) | null }} verifiers
  * @param {boolean} [mutating]
  */
-function checkSameOrigin(request, origin, verifyPageToken, mutating = false) {
+function checkSameOrigin(request, origin, { verifyPageToken = null, verifyControlToken = null, verifyAgentToken = null }, mutating = false) {
+  if (mutating) {
+    const auth = authorizeLocalProtectedRequest(request, origin, {
+      verifyControlToken, verifyAgentToken, verifyPageToken, requirePageToken: true,
+      allowFetchSiteNone: true, crossSiteMessage: '禁止跨站访问场景接口',
+    });
+    return auth.ok ? null : { status: auth.status, body: { ok: false, ...auth.body } };
+  }
   const fetchSite = request.headers['sec-fetch-site'];
-  if (fetchSite !== undefined && fetchSite !== 'same-origin' && fetchSite !== 'none') {
-    return { status: 403, body: { ok: false, message: '禁止跨站访问场景接口' } };
-  }
+  if (fetchSite !== undefined && fetchSite !== 'same-origin' && fetchSite !== 'none') return { status: 403, body: { ok: false, message: '禁止跨站访问场景接口' } };
   const reqOrigin = request.headers.origin;
-  if (reqOrigin !== undefined && reqOrigin !== origin) {
-    return { status: 403, body: { ok: false, message: '请求来源不匹配' } };
-  }
-  if (mutating && (reqOrigin !== undefined || fetchSite !== undefined) && typeof verifyPageToken === 'function') {
-    const token = request.headers['x-miyoo-page-token'];
-    if (!verifyPageToken(token)) {
-      return { status: 403, body: { ok: false, message: '页面令牌缺失或无效' } };
-    }
-  }
+  if (reqOrigin !== undefined && reqOrigin !== origin) return { status: 403, body: { ok: false, message: '请求来源不匹配' } };
   return null;
 }
 
@@ -214,21 +212,11 @@ export function matchScenariosRoute(subpath) {
  * @param {Record<string, any>} options
  */
 export async function handleScenariosRequest(request, {
-  subpath,
-  origin,
-  meta,
-  descDir,
-  profileDir,
-  miyooHomeDir,
-  identityStore,
-  traffic,
-  verifyPageToken,
-  readJson,
-  load,
-  onMutated,
+  subpath, origin, meta, descDir, profileDir, miyooHomeDir, identityStore, traffic,
+  verifyPageToken, verifyControlToken = null, verifyAgentToken = null, readJson, load, onMutated,
 }) {
   const mutating = !['GET', 'HEAD'].includes(request.method);
-  const authError = checkSameOrigin(request, origin, verifyPageToken, mutating);
+  const authError = checkSameOrigin(request, origin, { verifyPageToken, verifyControlToken, verifyAgentToken }, mutating);
   if (authError) return authError;
 
   try {

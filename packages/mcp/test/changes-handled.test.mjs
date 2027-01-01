@@ -46,7 +46,7 @@ test('[隔离] #28 已处理专项：已入单评论转 resolved，混合通知�
       return { ok: true, accepted: true, requestId: 'req-' + calls.length };
     },
   };
-  const app = await start({ project, profile, port: 0, hostAdapter });
+  const app = await start({ project, profile, port: 0, lock: true, hostAdapter });
   t.after(async () => {
     app.server.closeAllConnections();
     await app.close();
@@ -156,7 +156,7 @@ for (const retry of [false, true]) {
         return { ok: true, accepted: true, requestId: 'req-' + calls.length };
       },
     };
-    const app = await start({ project, profile, port: 0, hostAdapter });
+    const app = await start({ project, profile, port: 0, lock: true, hostAdapter });
     t.after(async () => {
       app.server.closeAllConnections();
       await app.close();
@@ -601,7 +601,7 @@ for (const outcome of ['acked', 'done', 'superseded']) {
           : { ok: true, accepted: true, requestId: 'req-new-batch' };
       },
     };
-    const app = await start({ project, profile, port: 0, hostAdapter });
+    const app = await start({ project, profile, port: 0, lock: true, hostAdapter });
     t.after(async () => {
       app.server.closeAllConnections();
       await app.close();

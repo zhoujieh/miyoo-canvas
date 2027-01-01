@@ -13,16 +13,15 @@ import { applyDeepPatch, matchGlobPath, saveMockProfile } from '../src/mock-engi
 
 const exampleCanvas = new URL('./fixtures/schema-v0/canvas', import.meta.url);
 
+const scenarioTokens = new Map();
 function httpRequest(port, reqPath, { method = 'GET', headers = {}, body } = {}) {
+  const lower = new Set(Object.keys(headers).map(k => k.toLowerCase()));
+  const autoToken = method !== 'GET' && method !== 'HEAD' && !lower.has('x-miyoo-control-token') && !lower.has('x-miyoo-page-token') && !lower.has('sec-fetch-site') && (!lower.has('origin') || headers.Origin === `http://miyoo.localhost:${port}`) ? scenarioTokens.get(port) : null;
   return new Promise((resolve, reject) => {
-    const req = http.request({ host: '127.0.0.1', port, path: reqPath, method, headers }, res => {
+    const req = http.request({ host: '127.0.0.1', port, path: reqPath, method, agent: false, headers: { Connection: 'close', ...(autoToken ? { 'X-Miyoo-Control-Token': autoToken } : {}), ...headers } }, res => {
       const chunks = [];
       res.on('data', chunk => chunks.push(chunk));
-      res.once('end', () => resolve({
-        status: res.statusCode,
-        headers: res.headers,
-        body: Buffer.concat(chunks).toString('utf8'),
-      }));
+      res.once('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString('utf8') }));
     });
     req.on('error', reject);
     if (body !== undefined) req.write(body);
@@ -93,6 +92,7 @@ async function createScenarioFixture(t, handler) {
     await rm(dir, { recursive: true, force: true });
   });
 
+  if (app.controlToken) scenarioTokens.set(app.port, app.controlToken);
   const canvasHost = `miyoo.localhost:${app.port}`;
   const serviceHost = `shop-web.shop.${canvasHost}`;
   const boardHost = boardId => `b--${boardId}.${serviceHost}`;

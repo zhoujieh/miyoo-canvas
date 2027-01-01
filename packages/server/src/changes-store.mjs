@@ -200,9 +200,9 @@ export const ensureCanvasProjectUuid = ({ projectReal, canvasFile, withInternalW
     withInternalWrite: withInternalWrite ?? getChangesWriteContext()?.withInternalWrite ?? null,
   });
 
-/** @param {Record<string, unknown> | null | undefined} doc @param {{ projectId?: string, projectUuid?: string | null }} [opts] */
-export const assertChangesDocOwnership = (doc, { projectUuid = null } = {}) =>
-  assertChangesDocOwnershipCore(doc, { projectUuid, reject });
+/** @param {Record<string, unknown> | null | undefined} doc @param {{ projectId?: string | null, projectUuid?: string | null }} [opts] */
+export const assertChangesDocOwnership = (doc, { projectId = null, projectUuid = null } = {}) =>
+  assertChangesDocOwnershipCore(doc, { projectId, projectUuid, reject });
 
 /** @param {{ projectReal: string, profileDir?: string | null, projectId: string }} opts */
 export async function readSafeProfile({ projectReal, profileDir, projectId }) {

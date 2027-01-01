@@ -1,6 +1,7 @@
 // @ts-check
 import { StoreError } from '@miyoo/schema';
 import { defaultOrcaDirectManager } from './orca-direct.mjs';
+import { authorizeLocalProtectedRequest } from './domains/security-public/local-trust-auth.mjs';
 import { isSameOriginUrl as isValidSameOriginReferer } from './security-gateway.mjs';
 
 const MiB = 1024 ** 2;
@@ -36,12 +37,35 @@ export function createChangesHttpHelpers({ reject }) {
     return match[1] === 'missing' ? null : match[1];
   }
 
-  /** @param {any} request @param {string} origin @param {{ forbidAgentHeader?: boolean, verifyPageToken?: any, requirePageToken?: boolean }} [opts] */
+  /** @param {any} request @param {string} origin @param {{ forbidAgentHeader?: boolean, verifyPageToken?: any, verifyControlToken?: ((token: string) => boolean) | null, verifyAgentToken?: ((token: string) => unknown) | null, requirePageToken?: boolean }} [opts] */
   function assertBrowserWriteAuthorized(request, origin, {
     forbidAgentHeader = false,
     verifyPageToken,
-    requirePageToken = false,
+    verifyControlToken = null,
+    verifyAgentToken = null,
+    requirePageToken = true,
   } = {}) {
+    if (forbidAgentHeader && (
+      request.headers['x-miyoo-agent'] !== undefined
+      || request.headers['x-miyoo-mcp'] !== undefined
+    )) {
+      reject(403, 'AGENT_HEADER_FORBIDDEN', 'Agent 身份头无权触发人工通知或核验操作');
+    }
+    const headers = request.headers ?? {};
+    const hasControlOrAgent = headers['x-miyoo-control-token'] !== undefined
+      || (!forbidAgentHeader && headers['x-miyoo-agent-token'] !== undefined);
+    if (hasControlOrAgent) {
+      const auth = authorizeLocalProtectedRequest(request, origin, {
+        verifyControlToken,
+        verifyAgentToken: forbidAgentHeader ? null : verifyAgentToken,
+        allowAgentToken: !forbidAgentHeader,
+        verifyPageToken,
+        requirePageToken,
+        forbidAgentHeaders: forbidAgentHeader,
+      });
+      if (!auth.ok) reject(auth.status, auth.body.code, auth.body.message);
+      return;
+    }
     if (request.headers.origin !== origin) {
       reject(403, 'ORIGIN_FORBIDDEN', 'Origin 不匹配');
     }
@@ -51,12 +75,6 @@ export function createChangesHttpHelpers({ reject }) {
     }
     if (!isValidSameOriginReferer(request.headers.referer, origin)) {
       reject(403, 'ORIGIN_FORBIDDEN', 'Referer 来源不匹配');
-    }
-    if (forbidAgentHeader && (
-      request.headers['x-miyoo-agent'] !== undefined
-      || request.headers['x-miyoo-mcp'] !== undefined
-    )) {
-      reject(403, 'AGENT_HEADER_FORBIDDEN', 'Agent 身份头无权触发人工通知或核验操作');
     }
     const hasBrowserSignals = fetchSite !== undefined
       || request.headers['sec-fetch-mode'] !== undefined
@@ -104,27 +122,16 @@ export function createChangesHttpHandler(deps) {
    */
   /** @param {any} request @param {Record<string, any>} opts */
   return async function handleChangesRequest(request, {
-    pathname,
-    origin,
-    projectDir,
-    profileDir,
-    hostAdapter,
-    serverInstanceId = null,
-    verifyPageToken,
-    requirePageToken = false,
-    onMutated,
-    onDirectSettled = null,
-    hasActiveSseClients = null,
-    onObserverUpdate = null,
-    onSessionReplaced = null,
-    media = null,
-    connectedAgents = [],
-    presenceHub = null,
-    askUserHub = null,
-    miyooHomeDir = null,
-    directManager = defaultOrcaDirectManager,
+    pathname, origin, projectDir, profileDir, hostAdapter, serverInstanceId = null,
+    verifyPageToken, verifyControlToken = null, verifyAgentToken = null, requirePageToken = true,
+    onMutated, onDirectSettled = null, hasActiveSseClients = null, onObserverUpdate = null,
+    onSessionReplaced = null, media = null, connectedAgents = [], presenceHub = null,
+    askUserHub = null, miyooHomeDir = null, directManager = defaultOrcaDirectManager,
   }) {
     try {
+      const authOpts = (/** @type {boolean} */ forbidAgentHeader) => ({
+        forbidAgentHeader, verifyPageToken, verifyControlToken, verifyAgentToken, requirePageToken,
+      });
       if (pathname === '/api/changes' && request.method === 'GET') {
         const fetchSite = request.headers['sec-fetch-site'];
         if (fetchSite !== undefined && fetchSite !== 'same-origin' && fetchSite !== 'none') {
@@ -138,7 +145,7 @@ export function createChangesHttpHandler(deps) {
       }
 
       if (pathname === '/api/changes' && request.method === 'PATCH') {
-        assertBrowserWriteAuthorized(request, origin, { verifyPageToken, requirePageToken });
+        assertBrowserWriteAuthorized(request, origin, authOpts(false));
         const expectedEtag = parseChangesIfMatch(request.headers['if-match']);
         const body = await readChangesJsonBody(request);
         const result = await mutateChangeSheetDrafts({ projectDir, profileDir, expectedEtag, body, connectedAgents });
@@ -147,7 +154,7 @@ export function createChangesHttpHandler(deps) {
       }
 
       if (pathname === '/api/changes/notify' && request.method === 'POST') {
-        assertBrowserWriteAuthorized(request, origin, { forbidAgentHeader: true, verifyPageToken, requirePageToken });
+        assertBrowserWriteAuthorized(request, origin, authOpts(true));
         const body = await readChangesJsonBody(request);
         const result = await notifyChanges({ projectDir, profileDir, body, hostAdapter, serverInstanceId, connectedAgents, presenceHub, onMutated, onDirectSettled, hasActiveSseClients, onObserverUpdate, onSessionReplaced, media, directManager, miyooHomeDir });
         onMutated?.({ doc: 'changes', etag: result?.etag, patch: { op: 'notify', batchId: result?.batchId ?? null } });
@@ -155,7 +162,7 @@ export function createChangesHttpHandler(deps) {
       }
 
       if (pathname === '/api/changes/retry' && request.method === 'POST') {
-        assertBrowserWriteAuthorized(request, origin, { forbidAgentHeader: true, verifyPageToken, requirePageToken });
+        assertBrowserWriteAuthorized(request, origin, authOpts(true));
         const body = await readChangesJsonBody(request);
         const result = await retryBatchDelivery({ projectDir, profileDir, body, hostAdapter, serverInstanceId, connectedAgents, presenceHub, onMutated, onDirectSettled, hasActiveSseClients, onObserverUpdate, media, directManager });
         onMutated?.({ doc: 'changes', etag: result?.etag, patch: { op: 'retry', batchId: result?.batchId ?? null } });
@@ -163,7 +170,7 @@ export function createChangesHttpHandler(deps) {
       }
 
       if (pathname === '/api/changes/supersede' && request.method === 'POST') {
-        assertBrowserWriteAuthorized(request, origin, { forbidAgentHeader: true, verifyPageToken, requirePageToken });
+        assertBrowserWriteAuthorized(request, origin, authOpts(true));
         const result = await supersedeUnconfirmedBatch({
           projectDir, profileDir, expectedEtag: parseChangesIfMatch(request.headers['if-match']),
           body: await readChangesJsonBody(request), hostAdapter, serverInstanceId, connectedAgents, presenceHub, onMutated, onDirectSettled,
@@ -172,7 +179,7 @@ export function createChangesHttpHandler(deps) {
         return { status: result.statusCode, body: result };
       }
       if (pathname === '/api/changes/recall' && request.method === 'POST') {
-        assertBrowserWriteAuthorized(request, origin, { forbidAgentHeader: true, verifyPageToken, requirePageToken });
+        assertBrowserWriteAuthorized(request, origin, authOpts(true));
         const result = await recallChangeItems({
           projectDir, profileDir, expectedEtag: parseChangesIfMatch(request.headers['if-match']),
           body: await readChangesJsonBody(request), hostAdapter, serverInstanceId, connectedAgents, presenceHub,
@@ -182,7 +189,7 @@ export function createChangesHttpHandler(deps) {
       }
 
       if (pathname === '/api/changes/verify' && request.method === 'POST') {
-        assertBrowserWriteAuthorized(request, origin, { forbidAgentHeader: true, verifyPageToken, requirePageToken });
+        assertBrowserWriteAuthorized(request, origin, authOpts(true));
         const expectedEtag = parseChangesIfMatch(request.headers['if-match']);
         const body = await readChangesJsonBody(request);
         const result = await verifyChangeItems({ projectDir, profileDir, expectedEtag, body, hostAdapter, askUserHub, connectedAgents, presenceHub });
@@ -191,13 +198,13 @@ export function createChangesHttpHandler(deps) {
       }
 
       if (pathname === '/api/changes/mark-handled' && request.method === 'POST') {
-        assertBrowserWriteAuthorized(request, origin, { forbidAgentHeader: true, verifyPageToken, requirePageToken });
+        assertBrowserWriteAuthorized(request, origin, authOpts(true));
         const result = await markChangeItemsHandled({ projectDir, profileDir, expectedEtag: parseChangesIfMatch(request.headers['if-match']), body: await readChangesJsonBody(request), connectedAgents, presenceHub });
         onMutated?.({ doc: 'changes', etag: result?.etag, patch: { op: 'mark-handled' } });
         return { status: 200, body: result };
       }
       if (pathname === '/api/changes/force-dismiss' && request.method === 'POST') {
-        assertBrowserWriteAuthorized(request, origin, { forbidAgentHeader: true, verifyPageToken, requirePageToken });
+        assertBrowserWriteAuthorized(request, origin, authOpts(true));
         const result = await forceDismissChangeItems({ projectDir, profileDir, expectedEtag: parseChangesIfMatch(request.headers['if-match']), body: await readChangesJsonBody(request), connectedAgents, presenceHub });
         onMutated?.({ doc: 'changes', etag: result?.etag, patch: { op: 'force-dismiss', dismissedIds: result?.dismissedIds ?? [] }, checkAnnotations: true });
         return { status: 200, body: result };

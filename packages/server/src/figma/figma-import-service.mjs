@@ -459,9 +459,16 @@ export function createFigmaImportManager(options = {}) {
   const abortJob = async (jobId, reason = 'Figma 导入任务已取消') => (await abortMatchingJobs(jobs, j => j.jobId === jobId, reason)) > 0;
   /** @param {string | Record<string, unknown> | null | undefined} metaOrDir */
   const abortForProject = metaOrDir => abortMatchingJobs(jobs, j => jobMatchesProjectMeta(j, metaOrDir), '项目已卸载，Figma 导入任务已取消');
+  /** @param {string | Record<string, unknown> | null | undefined} metaOrDir */
+  const hasActiveImportForProject = metaOrDir => {
+    for (const job of jobs.values()) {
+      if (job.status === 'running' && jobMatchesProjectMeta(job, metaOrDir)) return true;
+    }
+    return false;
+  };
   const dispose = async () => { disposed = true; await abortMatchingJobs(jobs, () => true, '服务已关闭，Figma 导入任务已取消'); };
 
-  return { inspect, startImport, getJob, waitForJob, abortJob, abortForProject, dispose };
+  return { inspect, startImport, getJob, waitForJob, abortJob, abortForProject, hasActiveImportForProject, dispose };
 }
 
 /**

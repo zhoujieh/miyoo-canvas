@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { cleanupOrphanAssets } from '../src/assets.mjs';
+import { cleanupOrphanAssets, handleAssetCleanup } from '../src/assets.mjs';
 import { saveChangesWithEtag } from '../src/changes-store.mjs';
 import { readComponentLibraryState, writeComponentLibraryState, writeLocalMount } from '../src/component-library-store.mjs';
 import { CHANGES_ARCHIVE_FILENAME, DEFAULT_MAX_RETAINED_TERMINAL_BATCHES } from '../src/domains/changes/changes-archive.mjs';
@@ -307,4 +307,141 @@ test('[T2-P1-2] cleanupOrphanAssets 统一清扫孤儿 frames/*.html 与 assets/
   // 存活 frame 和被存活 frame 引用的 figma 切图均完好保留
   assert.ok((await readFile(liveFrame, 'utf8')).includes('used-icon.png'));
   assert.deepEqual(await readFile(usedFigmaImg), Buffer.from([1, 2, 3]));
+});
+
+test('[P2-2] listLedgerThreadTurns 使用 json_each 精确匹配含双引号与通配符的 itemId', async t => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-ledger-quote-')));
+  const projectDir = path.join(root, 'proj');
+  const profileDir = path.join(root, 'profile');
+  await mkdir(path.join(projectDir, 'canvas'), { recursive: true });
+  await mkdir(profileDir, { recursive: true });
+  t.after(async () => {
+    closeLedger({ projectDir, profileDir });
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const quotedId = 'style:home::[data-id="hero_100%"]::color';
+  const decoyId = 'style:home::[data-id="hero_1000"]::color';
+  upsertLedgerThreadTurn({
+    projectDir,
+    profileDir,
+    payload: { turnId: 'turn-quoted', itemIds: [quotedId], anchorIds: [], createdAt: '2026-01-01T00:00:01.000Z', updatedAt: '2026-01-01T00:00:01.000Z', reply: 'ok' },
+  });
+  upsertLedgerThreadTurn({
+    projectDir,
+    profileDir,
+    payload: { turnId: 'turn-decoy', itemIds: [decoyId], anchorIds: [], createdAt: '2026-01-01T00:00:02.000Z', updatedAt: '2026-01-01T00:00:02.000Z', reply: 'decoy' },
+  });
+
+  const hits = listLedgerThreadTurns({ projectDir, profileDir, itemId: quotedId, limit: 10 });
+  assert.deepEqual(hits.map(h => /** @type {{ turnId: string }} */ (h).turnId), ['turn-quoted']);
+});
+
+test('[P1-2] 超 50 批已结单归档时保护仍关联待人工验收条目的批次不被提前移出', async t => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-archive-verify-')));
+  const projectDir = path.join(root, 'proj');
+  const descDir = path.join(projectDir, 'canvas');
+  await mkdir(descDir, { recursive: true });
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const projectId = projectIdFor(projectDir);
+  await writeFile(path.join(descDir, 'canvas.json'), JSON.stringify({ schema: SCHEMA_VERSION, title: 'Pending Verify Archive' }, null, 2) + '\n');
+  const changesFile = path.join(descDir, 'changes.json');
+
+  // 最早的第 1 批（batch-pending-verify）虽然 status='done' 且 item.activeBatchId=null，但关联条目仍待人工验收（status='done', 未 verified）
+  const pendingItem = {
+    id: 'comment:c-awaiting-verify',
+    kind: 'comment',
+    projectId,
+    sceneId: 'home',
+    status: 'done',
+    activeBatchId: null,
+    revision: 1,
+    deliveredRevision: 1,
+  };
+  const pendingVerifyBatch = {
+    batchId: 'batch-pending-verify',
+    projectId,
+    agentId: 'bot:orca:wego',
+    status: 'done',
+    payloadHash: 'c'.repeat(64),
+    itemIds: [pendingItem.id],
+    frozenItems: [{ id: pendingItem.id, kind: 'comment', sceneId: 'home', revision: 1 }],
+    frozenAt: '2026-01-01T00:00:00.000Z',
+  };
+  const extraDoneBatches = Array.from({ length: DEFAULT_MAX_RETAINED_TERMINAL_BATCHES + 3 }, (_, idx) => ({
+    batchId: `batch-old-${String(idx + 1).padStart(3, '0')}`,
+    projectId,
+    agentId: 'agent-1',
+    status: 'done',
+    payloadHash: 'd'.repeat(64),
+    itemIds: [],
+    frozenItems: [],
+    frozenAt: `2026-01-01T01:${String(idx).padStart(2, '0')}:00.000Z`,
+  }));
+
+  const saved = await saveChangesWithEtag({
+    changesFile,
+    projectId,
+    expectedEtag: null,
+    mutator: doc => ({ ...doc, items: [pendingItem], batches: [pendingVerifyBatch, ...extraDoneBatches] }),
+  });
+
+  // 待验收批次绝不被归档，必须保留在主文件 changes.json 中
+  assert.ok(saved.data.batches.some((/** @type {{ batchId: string }} */ b) => b.batchId === 'batch-pending-verify'));
+  const archive = JSON.parse(await readFile(path.join(descDir, CHANGES_ARCHIVE_FILENAME), 'utf8'));
+  assert.equal(archive.batches.some((/** @type {{ batchId: string }} */ b) => b.batchId === 'batch-pending-verify'), false);
+  assert.equal(archive.batches.length, 3);
+});
+
+test('[P1-1] handleAssetCleanup 保护 overrides(view.scenes) 引用并在在途 Figma 导入时跳过 frames/figma 清扫', async t => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-cleanup-guard-')));
+  const projectDir = path.join(root, 'proj');
+  const descDir = path.join(projectDir, 'canvas');
+  const framesDir = path.join(descDir, 'frames');
+  const figmaDir = path.join(descDir, 'assets', 'figma');
+  await mkdir(framesDir, { recursive: true });
+  await mkdir(figmaDir, { recursive: true });
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const oldDate = new Date(Date.now() - 60_000);
+  const overrideFrame = path.join(framesDir, 'frame-override.html');
+  const inflightFrame = path.join(framesDir, 'frame-inflight.html');
+  const inflightFigma = path.join(figmaDir, 'inflight.png');
+  for (const f of [overrideFrame, inflightFrame, inflightFigma]) {
+    await writeFile(f, 'content');
+    await utimes(f, oldDate, oldDate);
+  }
+
+  const fakeOrigin = 'http://miyoo.localhost:49999';
+  const fakeReq = /** @type {import('node:http').IncomingMessage} */ (/** @type {unknown} */ ({
+    method: 'POST',
+    headers: { origin: fakeOrigin, 'x-miyoo-control-token': 'ok' },
+  }));
+  // 1) 在途 Figma 导入任务运行中：跳过 frames 与 figma 孤儿清扫
+  const skipped = await handleAssetCleanup(fakeReq, {
+    projectDir,
+    descDir,
+    origin: fakeOrigin,
+    verifyControlToken: tok => tok === 'ok',
+    hasActiveFigmaImport: () => true,
+    readJson: async () => ({}),
+    load: async () => ({ canvas: { scenes: [], elements: [] }, view: { scenes: [{ id: 'b-ov', source: { kind: 'frame', frameId: 'frame-override', path: 'frames/frame-override.html' } }], elements: [] } }),
+  });
+  assert.equal(skipped.status, 200);
+  assert.deepEqual(skipped.body.removed, []);
+
+  // 2) 导入结束后：仅清扫真正孤儿（inflight），保留 overrides(view.scenes) 引用的 frame-override.html
+  const swept = await handleAssetCleanup(fakeReq, {
+    projectDir,
+    descDir,
+    origin: fakeOrigin,
+    verifyControlToken: tok => tok === 'ok',
+    hasActiveFigmaImport: () => false,
+    readJson: async () => ({}),
+    load: async () => ({ canvas: { scenes: [], elements: [] }, view: { scenes: [{ id: 'b-ov', source: { kind: 'frame', frameId: 'frame-override', path: 'frames/frame-override.html' } }], elements: [] } }),
+  });
+  assert.equal(swept.status, 200);
+  assert.deepEqual(swept.body.removed.sort(), ['assets/figma/inflight.png', 'frames/frame-inflight.html']);
+  assert.equal(await readFile(overrideFrame, 'utf8'), 'content');
 });

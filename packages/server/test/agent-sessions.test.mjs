@@ -243,6 +243,7 @@ test('[业务] #129 动态计算画板分组、多对一合法、非抢占自动
   // sess1 建立实时 MCP 心跳后：按 sessionId 去重为 1 条，connectionMode 升级为 'mcp'
   const mcpReg = await httpJson(app.origin + '/' + app.slug, '/api/agents', {
     method: 'POST',
+    headers: { 'X-Miyoo-Control-Token': app.controlToken },
     body: { agentId: expectedOrcaAgentId(sess1), agentType: 'claude', name: 'Claude', sessionId: sess1, projectId },
   });
   assert.equal(mcpReg.status, 200);

@@ -2,10 +2,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { disposeQuietly } from '@miyoo/schema/errors';
 import { createHistoryEngine } from './history-engine.mjs';
+import { collectSceneAssetRefs } from './canvas-commands.mjs';
 import { projectUrl, withPageTokenHeaders } from '../lib/project-path.mjs';
 import { collectImageAssetSrcs } from '../canvas/free-elements-model.mjs';
 
 const NOTICE_TIMEOUT_MS = 8000;
+
+/** @param {{ elements?: unknown[], scenes?: unknown[] } | null | undefined} canvas */
+function collectActiveCanvasAssetSrcs(canvas) {
+  const active = new Set(collectImageAssetSrcs(/** @type {Parameters<typeof collectImageAssetSrcs>[0]} */ (canvas?.elements ?? [])));
+  collectSceneAssetRefs(canvas?.scenes ?? [], active);
+  return active;
+}
 
 /** @param {any[]} entries */
 function collectCommandAssetSrcs(entries) {
@@ -125,7 +133,7 @@ export function useCanvasHistory({
 
         const evictedAssets = collectCommandAssetSrcs(evicted);
         if (evictedAssets.size > 0) {
-          const activeAssets = collectImageAssetSrcs(snap?.data?.canvas?.elements ?? []);
+          const activeAssets = collectActiveCanvasAssetSrcs(snap?.data?.canvas);
           const protectedAssets = collectCommandAssetSrcs(remainingAll);
           const toRemove = [...evictedAssets].filter(src => !activeAssets.has(src) && !protectedAssets.has(src));
           if (toRemove.length > 0) {
@@ -166,7 +174,7 @@ export function useCanvasHistory({
 
       const historyAssets = collectCommandAssetSrcs(all);
       if (historyAssets.size > 0) {
-        const activeAssets = collectImageAssetSrcs(snap?.data?.canvas?.elements ?? []);
+        const activeAssets = collectActiveCanvasAssetSrcs(snap?.data?.canvas);
         const orphanAssets = [...historyAssets].filter(src => !activeAssets.has(src));
         if (orphanAssets.length > 0) {
           requestAssetCleanup(orphanAssets, [], { keepalive: true });

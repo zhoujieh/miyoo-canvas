@@ -73,14 +73,32 @@ export async function setupIsolatedProject(t, { profileOverrides, annotations } 
   return { root, projectDir, descDir, miyooHome, profileDir, projectId };
 }
 
+const trackedControlTokens = new Map();
+
 export function httpJson(origin, pathname, { method = 'GET', headers = {}, body, originHeader, hostHeader } = {}) {
   return new Promise((resolve, reject) => {
     const parsed = new URL(origin);
     const resolvedOriginHeader = originHeader === undefined ? parsed.origin : originHeader;
     const basePath = parsed.pathname.replace(/\/$/, '');
+    const lowerKeys = new Set(Object.keys(headers).map(k => k.toLowerCase()));
+    const hasExplicitAuthOrBrowser = lowerKeys.has('x-miyoo-control-token')
+      || lowerKeys.has('x-miyoo-agent-token')
+      || lowerKeys.has('x-miyoo-page-token')
+      || lowerKeys.has('sec-fetch-site')
+      || lowerKeys.has('sec-fetch-mode')
+      || lowerKeys.has('referer')
+      || lowerKeys.has('x-miyoo-agent')
+      || lowerKeys.has('x-miyoo-mcp')
+      || originHeader !== undefined
+      || hostHeader !== undefined;
+    const autoControlToken = method !== 'GET' && !hasExplicitAuthOrBrowser
+      ? trackedControlTokens.get(parsed.origin)
+      : null;
     const reqHeaders = {
       Host: hostHeader ?? parsed.host,
+      Connection: 'close',
       ...(resolvedOriginHeader !== null && method !== 'GET' ? { Origin: resolvedOriginHeader } : {}),
+      ...(autoControlToken ? { 'X-Miyoo-Control-Token': autoControlToken } : {}),
       ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
       ...headers,
     };
@@ -89,6 +107,7 @@ export function httpJson(origin, pathname, { method = 'GET', headers = {}, body,
       port: Number(parsed.port),
       path: basePath + pathname,
       method,
+      agent: false,
       headers: reqHeaders,
     }, res => {
       const chunks = [];
@@ -107,8 +126,16 @@ export function httpJson(origin, pathname, { method = 'GET', headers = {}, body,
 
 export function trackApp(t, initialApp) {
   let current = initialApp;
+  const register = app => {
+    if (app?.origin && app?.controlToken) trackedControlTokens.set(app.origin, app.controlToken);
+  };
+  const unregister = app => {
+    if (app?.origin) trackedControlTokens.delete(app.origin);
+  };
+  register(current);
   t.after(async () => {
     if (current) {
+      unregister(current);
       current.server.closeAllConnections();
       await current.close();
       current = null;
@@ -118,10 +145,12 @@ export function trackApp(t, initialApp) {
     get: () => current,
     async replace(nextApp) {
       if (current) {
+        unregister(current);
         current.server.closeAllConnections();
         await current.close();
       }
       current = nextApp;
+      register(current);
       return current;
     },
   };

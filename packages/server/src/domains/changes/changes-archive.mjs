@@ -29,11 +29,36 @@ export function partitionArchivedBatches(doc, { maxRetainedTerminal = DEFAULT_MA
 
   /** @type {Set<string>} */
   const referencedBatchIds = new Set();
+  /** @type {Set<string>} */
+  const pendingVerificationItemIds = new Set();
   const items = Array.isArray(doc?.items) ? doc.items : [];
   for (const item of items) {
-    const activeId = item && typeof item === 'object' ? /** @type {{ activeBatchId?: unknown }} */ (item).activeBatchId : null;
-    if (typeof activeId === 'string' && activeId) referencedBatchIds.add(activeId);
+    if (!item || typeof item !== 'object') continue;
+    const rec = /** @type {{ id?: unknown, activeBatchId?: unknown, status?: unknown, verified?: unknown }} */ (item);
+    if (typeof rec.activeBatchId === 'string' && rec.activeBatchId) referencedBatchIds.add(rec.activeBatchId);
+    const id = typeof rec.id === 'string' ? rec.id : '';
+    const status = typeof rec.status === 'string' ? rec.status : '';
+    const isVerified = status === 'verified' || rec.verified === true;
+    const isCancelledTerminal = status === 'cancelled' || status === 'dismissed';
+    if (id && !isVerified && !isCancelledTerminal) pendingVerificationItemIds.add(id);
   }
+
+  /** @param {Record<string, unknown>} batch */
+  const batchHasPendingItem = batch => {
+    if (pendingVerificationItemIds.size === 0) return false;
+    if (Array.isArray(batch.frozenItems)) {
+      for (const fi of batch.frozenItems) {
+        const fid = fi && typeof fi === 'object' ? /** @type {{ id?: unknown }} */ (fi).id : null;
+        if (typeof fid === 'string' && pendingVerificationItemIds.has(fid)) return true;
+      }
+    }
+    if (Array.isArray(batch.itemIds)) {
+      for (const iid of batch.itemIds) {
+        if (typeof iid === 'string' && pendingVerificationItemIds.has(iid)) return true;
+      }
+    }
+    return false;
+  };
 
   /** @type {number[]} */
   const archivableIndices = [];
@@ -44,6 +69,7 @@ export function partitionArchivedBatches(doc, { maxRetainedTerminal = DEFAULT_MA
     const batchId = typeof batch.batchId === 'string' ? batch.batchId : '';
     if (!TERMINAL_BATCH_STATUSES.has(status)) continue;
     if (batchId && referencedBatchIds.has(batchId)) continue;
+    if (batchHasPendingItem(batch)) continue;
     archivableIndices.push(i);
   }
 

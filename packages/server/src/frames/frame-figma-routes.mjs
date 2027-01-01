@@ -84,7 +84,11 @@ export function createFramesFigmaRouteHandlers() {
           message: '公网评审模式禁止修改本地 Frame',
         });
       }
-      return await handleFramesApiRequest(ctx);
+      return await handleFramesApiRequest({
+        ...ctx,
+        verifyControlToken: (/** @type {string} */ token) => ctx.deps.security.validControlToken(token, ctx.deps.security.controlToken),
+        verifyAgentToken: (/** @type {string} */ token) => ctx.rt?.events?.agents?.getByLeaseToken?.(token) ?? null,
+      });
     },
     'figma-token': async ctx => await dispatchFigmaApiRoute(ctx),
     'figma-import': async ctx => await dispatchFigmaApiRoute(ctx),
