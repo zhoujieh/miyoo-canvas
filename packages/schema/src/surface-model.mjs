@@ -62,6 +62,11 @@ export function isLiveWebLikeSource(source) {
   return false;
 }
 
+/** @param {unknown} source @returns {source is { kind: 'frame', [key: string]: unknown }} */
+export function isFrameSource(source) {
+  return Boolean(source && typeof source === 'object' && !Array.isArray(source) && /** @type {Record<string, unknown>} */ (source).kind === 'frame');
+}
+
 /**
  * 判断画板来源是否为经画布代理登记服务（`service + path` 且无绝对 `url`）的活页来源。
  * @param {any} source

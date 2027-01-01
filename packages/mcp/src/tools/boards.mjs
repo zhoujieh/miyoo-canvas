@@ -15,6 +15,7 @@ import { iconNames } from '@miyoo/schema/layout';
 import { BUILDING_LEASE_TTL_MS, DONE_LINGER_TTL_MS, sanitizeDisplayName } from '@miyoo/schema/presence';
 import { resolveBoardGroupId } from '@miyoo/schema/runtime-primitives';
 import { autoBindSessionGroup } from '@miyoo/server/agent-sessions';
+import { materializeBoardFrameSource } from '@miyoo/server/figma-import';
 import { recordLayoutWriteJournal } from '@miyoo/server/layout-guard';
 import { projectIdFor, resolveProjectLocation } from '@miyoo/server/project-location';
 import { callMcpFastpath } from '../fastpath-client.mjs';
@@ -89,11 +90,19 @@ async function upsertBoardOffline(file, args, profileOpt, miyooHomeDir, onBoardW
   const journalDir = await resolveSafeJournalDir(file.projectRoot, profileOpt, miyooHomeDir);
   const devices = profile?.devices ?? {};
 
+  /** @type {Awaited<ReturnType<typeof materializeBoardFrameSource>> | null} */
+  let frameMaterialized = null;
   const { priorCanvas, initialLayoutEtag, built, writtenCanvas } = await retryConflict(async () => {
     const { data: pCanvas, etag: canvasEtag } = await read(canvasFile);
     const { data: pLayout, etag: layoutEtag } = await readLayout(layoutFile);
     checkDiagnostics(validateDocumentEnvelope('canvas', pCanvas));
     checkDiagnostics(validateDocumentEnvelope('layout', pLayout));
+
+    const existingBoard = (/** @type {Array<{ id?: string, source?: Record<string, unknown> }>} */ (pCanvas.scenes ?? [])).find(s => s?.id === id) ?? null;
+    if (!frameMaterialized) {
+      frameMaterialized = await materializeBoardFrameSource(descDir, args, { existingBoard, projectDir: file.projectRoot });
+    }
+    const effectiveArgs = frameMaterialized.args;
 
     const draftCanvas = structuredClone(pCanvas);
     const draftLayout = structuredClone(pLayout);
@@ -105,7 +114,7 @@ async function upsertBoardOffline(file, args, profileOpt, miyooHomeDir, onBoardW
     if (pinned) { Object.assign(draftLayout.nodes, pinned); layoutChanged = true; layoutOps.push({ kind: 'pin_nodes', nodes: pinned }); }
 
     const up = applyUpsertBoardToDraft({
-      draftCanvas, draftLayout, args, options: { profile, devices, ownerAgentId, strictSingleBoard: true },
+      draftCanvas, draftLayout, args: effectiveArgs, options: { profile, devices, ownerAgentId, strictSingleBoard: true },
     });
     if (up.layoutMutated) layoutChanged = true;
     if (up.layoutOp) layoutOps.push(up.layoutOp);
@@ -212,8 +221,9 @@ export const boardTools = [
       anyOf: [
         { type: 'object', maxDepth: 4, maxProperties: 16, maxItems: 16, maxBytes: 4096, maxStringLength: 1024 },
         { type: 'object', additionalProperties: true, required: ['kind'], maxDepth: 8, maxProperties: 32, maxItems: 128, maxBytes: 65536, maxStringLength: 1024, properties: { kind: enumeration('miniapp', 'native-app') } },
+        { type: 'object', additionalProperties: true, required: ['kind'], maxDepth: 4, maxProperties: 16, maxItems: 16, maxBytes: 524288, maxStringLength: 524288, properties: { kind: enumeration('frame') } },
       ],
-      description: '画板源，支持 url、miniapp（含 entryPath/appId/uiTree）、native-app（含 platform/route/uiTree）、image 与 placeholder。',
+      description: '画板源，支持 url、frame（本地 HTML Frame，可传 frameId/html/expectedEtag 安全落盘至 canvas/frames/<frameId>.html）、miniapp（含 entryPath/appId/uiTree）、native-app（含 platform/route/uiTree）、image 与 placeholder。',
     },
     device: deviceSchema,
     radius: radiusSchema,

@@ -7,10 +7,14 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { lstat, mkdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { isFrameSource } from '@miyoo/schema/surface-model';
+import { acquireProjectDocsLock } from '../mutation-coordinator.mjs';
 import { within } from '../project-location.mjs';
 
 export const FRAME_ID_RE = /^frame-[a-z0-9][a-z0-9_-]{1,56}$/;
 export const FRAMES_DIR_NAME = 'frames';
+export const MAX_FRAME_HTML_BYTES = 512 * 1024;
+const FRAME_REL_PATH_RE = /^frames\/(frame-[a-z0-9][a-z0-9_-]{1,56})\.html$/;
 
 const MIN_FRAME_WIDTH = 100;
 const MAX_FRAME_WIDTH = 4096;
@@ -74,6 +78,29 @@ export function computeFrameEtag(content) {
   const buf = typeof content === 'string' ? Buffer.from(content, 'utf8') : content;
   const hash = createHash('sha256').update(buf).digest('hex').slice(0, 16);
   return `W/"${buf.length.toString(16)}-${hash}"`;
+}
+
+/** @param {string} raw */
+function normalizeEtagToken(raw) {
+  const trimmed = raw.trim();
+  const withoutWeak = trimmed.startsWith('W/') || trimmed.startsWith('w/') ? trimmed.slice(2).trim() : trimmed;
+  return withoutWeak.replace(/^"(.*)"$/, '$1');
+}
+
+/**
+ * 校验请求携带的 If-Match / expectedEtag 是否匹配当前 Frame ETag。
+ * @param {unknown} expectedEtag
+ * @param {string} currentEtag
+ */
+export function matchesFrameEtag(expectedEtag, currentEtag) {
+  if (typeof expectedEtag !== 'string' || !expectedEtag.trim()) return true;
+  const raw = expectedEtag.trim();
+  if (raw === '*') return true;
+  const target = normalizeEtagToken(currentEtag);
+  return raw.split(',').some(part => {
+    const token = part.trim();
+    return token === '*' || token === currentEtag || normalizeEtagToken(token) === target;
+  });
 }
 
 /**
@@ -238,7 +265,7 @@ export function buildBlankFrameHtml({ title, width, height, background } = {}) {
  * 创建空白 HTML Frame 并原子写盘至 `canvas/frames/<frameId>.html`。
  * @param {string} descDir
  * @param {{ frameId?: string, title?: string, width?: number, height?: number, background?: string }} [options]
- * @returns {Promise<{ frameId: string, path: string }>}
+ * @returns {Promise<{ frameId: string, path: string, etag: string }>}
  */
 export async function createBlankFrameHtml(descDir, options = {}) {
   const frameId = options.frameId !== undefined ? options.frameId : generateFrameId();
@@ -246,7 +273,129 @@ export async function createBlankFrameHtml(descDir, options = {}) {
   await mkdir(resolved.framesDir, { recursive: true });
   const html = buildBlankFrameHtml(options);
   await atomicWriteFile(resolved.filePath, html);
-  return { frameId: resolved.frameId, path: resolved.relativePath };
+  return { frameId: resolved.frameId, path: resolved.relativePath, etag: computeFrameEtag(html) };
+}
+
+/**
+ * 创建或覆写指定 HTML Frame，强校验 frameId、HTML 大小上限、可选 expectedEtag CAS 并原子写盘。
+ * @param {string} descDir
+ * @param {{ frameId?: string, html?: string, title?: string, width?: number, height?: number, background?: string, expectedEtag?: string | null }} [options]
+ * @returns {Promise<{ frameId: string, path: string, etag: string, created: boolean, updated: boolean }>}
+ */
+export async function upsertFrameHtml(descDir, options = {}) {
+  const frameId = options.frameId !== undefined ? options.frameId : generateFrameId();
+  if (options.html !== undefined) {
+    if (typeof options.html !== 'string' || !options.html.trim()) {
+      throw createFrameStoreError(400, 'FRAME_HTML_INVALID', 'Frame html 必须为非空字符串');
+    }
+    if (Buffer.byteLength(options.html, 'utf8') > MAX_FRAME_HTML_BYTES) {
+      throw createFrameStoreError(413, 'FRAME_HTML_TOO_LARGE', `Frame HTML 大小超过上限（${MAX_FRAME_HTML_BYTES} 字节）`);
+    }
+  }
+  const resolved = await resolveFrameHtmlPath(descDir, frameId, { mustExist: false });
+  let existingEtag = null;
+  if (resolved.exists) {
+    const existingHtml = await readFile(resolved.filePath, 'utf8');
+    existingEtag = computeFrameEtag(existingHtml);
+    if (typeof options.expectedEtag === 'string' && options.expectedEtag.trim() && !matchesFrameEtag(options.expectedEtag, existingEtag)) {
+      throw Object.assign(
+        createFrameStoreError(409, 'FRAME_ETAG_CONFLICT', 'Frame HTML 已被外部修改，请刷新后重试'),
+        { currentEtag: existingEtag },
+      );
+    }
+    if (options.html === undefined) {
+      return { frameId: resolved.frameId, path: resolved.relativePath, etag: existingEtag, created: false, updated: false };
+    }
+  }
+  await mkdir(resolved.framesDir, { recursive: true });
+  const finalHtml = options.html !== undefined ? options.html : buildBlankFrameHtml(options);
+  await atomicWriteFile(resolved.filePath, finalHtml);
+  return {
+    frameId: resolved.frameId,
+    path: resolved.relativePath,
+    etag: computeFrameEtag(finalHtml),
+    created: !resolved.exists,
+    updated: resolved.exists,
+  };
+}
+
+/**
+ * 校验并落盘画板 `source.kind === 'frame'` 对应的 HTML 文件，返回合规的 `canvas.json` source 与 ETag。
+ * @param {string} descDir
+ * @param {Record<string, unknown>} boardArgs
+ * @param {{ existingBoard?: { source?: Record<string, unknown> } | null, projectDir?: string | null }} [opts]
+ */
+export async function materializeBoardFrameSource(descDir, boardArgs, { existingBoard = null, projectDir = null } = {}) {
+  const src = boardArgs?.source;
+  if (!isFrameSource(src)) {
+    return { args: boardArgs, frameResult: null };
+  }
+  let targetFrameId = null;
+  if (src.frameId !== undefined) {
+    if (!isValidFrameId(src.frameId)) {
+      throw createFrameStoreError(400, 'FRAME_ID_INVALID', `frameId 格式无效（须匹配 ${FRAME_ID_RE}）`);
+    }
+    targetFrameId = src.frameId;
+  } else if (typeof src.path === 'string') {
+    const m = FRAME_REL_PATH_RE.exec(src.path);
+    if (!m) throw createFrameStoreError(400, 'FRAME_PATH_INVALID', 'frame path 格式无效（须为 frames/frame-*.html）');
+    targetFrameId = m[1];
+  } else if (isFrameSource(existingBoard?.source) && isValidFrameId(existingBoard.source.frameId)) {
+    targetFrameId = existingBoard.source.frameId;
+  } else {
+    targetFrameId = generateFrameId(typeof boardArgs.boardId === 'string' ? boardArgs.boardId : 'frame');
+  }
+
+  const expectedRelPath = `${FRAMES_DIR_NAME}/${targetFrameId}.html`;
+  if (src.path !== undefined && src.path !== expectedRelPath) {
+    throw createFrameStoreError(400, 'FRAME_PATH_MISMATCH', `frame path 必须与 frameId 对应（期望 ${expectedRelPath}）`);
+  }
+
+  const deviceObj = typeof boardArgs.device === 'object' && boardArgs.device && !Array.isArray(boardArgs.device)
+    ? /** @type {{ w?: number, h?: number }} */ (boardArgs.device)
+    : null;
+  const frameResult = await acquireProjectDocsLock(projectDir || descDir, ['frames'], () => upsertFrameHtml(descDir, {
+    frameId: targetFrameId,
+    ...(src.html !== undefined ? { html: /** @type {string} */ (src.html) } : {}),
+    ...(typeof boardArgs.title === 'string' ? { title: boardArgs.title } : {}),
+    ...(deviceObj ? { width: deviceObj.w, height: deviceObj.h } : {}),
+    ...(typeof src.expectedEtag === 'string' ? { expectedEtag: src.expectedEtag } : {}),
+  }));
+
+  const normalizedSource = {
+    kind: 'frame',
+    frameId: frameResult.frameId,
+    path: frameResult.path,
+    origin: src.origin === 'figma' ? 'figma' : 'manual',
+    ...(src.figma && typeof src.figma === 'object' ? { figma: src.figma } : {}),
+  };
+  return { args: { ...boardArgs, source: normalizedSource }, frameResult };
+}
+
+/**
+ * 批量校验并落盘 `ops` 中全部 `upsert_board` 的 `source.kind === 'frame'` HTML 文件。
+ * @param {string} descDir
+ * @param {Array<{ tool: string, args: Record<string, unknown> }>} ops
+ * @param {{ priorCanvas?: { scenes?: Array<{ id?: string, source?: Record<string, unknown> }> } | null, projectDir?: string | null }} [opts]
+ */
+export async function materializeBatchFrameSources(descDir, ops, { priorCanvas = null, projectDir = null } = {}) {
+  const scenesById = new Map((priorCanvas?.scenes ?? []).map(s => [s?.id, s]));
+  /** @type {Array<{ tool: string, args: Record<string, unknown> }>} */
+  const normalizedOps = [];
+  /** @type {Array<{ boardId: string, frameId: string, path: string, etag: string, created: boolean, updated: boolean }>} */
+  const frameResults = [];
+  for (const op of ops) {
+    const norm = op.tool.startsWith('miyoo_') ? op.tool : `miyoo_${op.tool}`;
+    if (norm === 'miyoo_upsert_board' && isFrameSource(op.args?.source)) {
+      const existingBoard = typeof op.args.boardId === 'string' ? (scenesById.get(op.args.boardId) ?? null) : null;
+      const { args: nextArgs, frameResult } = await materializeBoardFrameSource(descDir, op.args, { existingBoard, projectDir });
+      normalizedOps.push({ tool: op.tool, args: nextArgs });
+      if (frameResult) frameResults.push({ boardId: String(op.args.boardId ?? ''), ...frameResult });
+      continue;
+    }
+    normalizedOps.push(op);
+  }
+  return { ops: normalizedOps, frameResults };
 }
 
 /**

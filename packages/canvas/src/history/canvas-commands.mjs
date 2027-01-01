@@ -4,7 +4,7 @@ import { executePropertyRestore, planPropertyRestore, restoredSceneIds } from '.
 import { mergeSectionAutoExpand } from '../canvas/section-history.mjs';
 import { collectImageAssetSrcs } from '../canvas/free-elements-model.mjs';
 import { sameJson as same } from '../lib/shared-utils.mjs';
-import { coordinateOf, formatConflictMessage, rectOf } from './footprint.mjs';
+import { checkLayoutNodes, coordinateOf, formatConflictMessage, rectOf, stripFrozenLayoutNodes } from './footprint.mjs';
 
 /** @param {any} a @param {any} b */
 const sameRect = (a, b) => (Boolean(a) === Boolean(b)) && (!a || (
@@ -359,5 +359,143 @@ export function createPropertyHistoryCommand({
       onRestore?.(restoredSceneIds(entry, true), entry, true);
       return { ok: true, result: res };
     },
+  };
+}
+
+/**
+ * 将服务端 `op_log` 中 Agent 画布/布局变更记录封装为 `actorKind: 'agent'` 的可逆历史命令：
+ * - 足迹校验仅比对 Agent 实际触碰的实体与非被动固化布局节点，不阻塞也不覆盖人类对无关画板的操作；
+ * - 撤销/重做通过 `PATCH /api/canvas { op: 'applyEntityDelta' }` 与 `PATCH /api/layout` 精确落盘。
+ * @param {{ op: Record<string, unknown>, patchDocument: Record<string, unknown> & ((name: string, body: Record<string, unknown>, etag?: string | null) => Promise<Record<string, unknown>>) }} params
+ * @returns {Record<string, unknown> | null}
+ */
+export function createAgentOpCommand({ op, patchDocument }) {
+  const command = /** @type {Record<string, unknown> | undefined} */ (op?.command);
+  const undoDelta = /** @type {{ truncated?: boolean, collections?: Record<string, Array<{ id: string, before?: { index?: number, item?: Record<string, unknown> } | null, after?: { index?: number, item?: Record<string, unknown> } | null }>>, layout?: { before?: Record<string, unknown>, after?: Record<string, unknown>, frozenLayoutIds?: string[] } } | undefined} */ (command?.undoDelta);
+  if (!undoDelta || typeof undoDelta !== 'object' || undoDelta.truncated) return null;
+  const collections = undoDelta.collections && typeof undoDelta.collections === 'object' ? undoDelta.collections : null;
+  const layoutDelta = undoDelta.layout && typeof undoDelta.layout === 'object' ? undoDelta.layout : null;
+  if (!collections && !layoutDelta) return null;
+
+  const label = String(op?.label || command?.label || 'AI 画布修改');
+  const footprint = /** @type {{ boardIds?: string[] } | undefined} */ (op?.footprint);
+  const boardIds = Array.isArray(footprint?.boardIds) ? footprint.boardIds : [];
+
+  /** @param {{ data?: { canvas?: Record<string, unknown>, layout?: { nodes?: Record<string, unknown> }, etags?: Record<string, string | null> }, etags?: Record<string, string | null> }} snapshot @param {{ redo: boolean }} ctx */
+  function validate(snapshot, { redo }) {
+    const data = snapshot?.data;
+    if (!data?.canvas) {
+      return { ok: false, conflict: true, label, message: formatConflictMessage(label, '画布数据不可用') };
+    }
+    if (collections) {
+      for (const [col, entries] of Object.entries(collections)) {
+        if (!Array.isArray(entries) || !entries.length) continue;
+        const currentList = /** @type {Array<{ id?: string }>} */ (Array.isArray(data.canvas[col]) ? data.canvas[col] : []);
+        for (const entry of entries) {
+          const expected = redo ? (entry?.before?.item ?? null) : (entry?.after?.item ?? null);
+          const actual = currentList.find(item => item?.id === entry?.id) ?? null;
+          if (!same(actual, expected)) {
+            return { ok: false, conflict: true, label, message: formatConflictMessage(label) };
+          }
+        }
+      }
+    }
+    if (layoutDelta) {
+      const expectedNodes = redo ? layoutDelta.before : layoutDelta.after;
+      const check = checkLayoutNodes(data.layout?.nodes, expectedNodes, {
+        frozenLayoutIds: layoutDelta.frozenLayoutIds,
+        label,
+      });
+      if (!check.ok) return check;
+    }
+    return { ok: true };
+  }
+
+  /** @param {{ snapshot?: { data?: { etags?: Record<string, string | null> }, etags?: Record<string, string | null> }, getSnapshot?: () => { etags?: Record<string, string | null> }, redo: boolean }} ctx */
+  async function apply({ snapshot, getSnapshot, redo }) {
+    /** @type {Record<string, Array<{ id: string, index: number | null, item: Record<string, unknown> | null }>>} */
+    const canvasPatchCollections = {};
+    if (collections) {
+      for (const [col, entries] of Object.entries(collections)) {
+        if (!Array.isArray(entries) || !entries.length) continue;
+        canvasPatchCollections[col] = entries.map(entry => {
+          const side = redo ? entry.after : entry.before;
+          return {
+            id: entry.id,
+            index: Number.isInteger(side?.index) ? /** @type {number} */ (side?.index) : null,
+            item: side?.item ? structuredClone(side.item) : null,
+          };
+        });
+      }
+    }
+    const hasCanvasPatch = Object.keys(canvasPatchCollections).length > 0;
+
+    /** @type {Record<string, unknown> | null} */
+    let layoutPatchNodes = null;
+    if (layoutDelta) {
+      const rawTarget = redo ? layoutDelta.after : layoutDelta.before;
+      const rawPrev = redo ? layoutDelta.before : layoutDelta.after;
+      const stripped = stripFrozenLayoutNodes(rawTarget, layoutDelta.frozenLayoutIds);
+      if (stripped && Object.keys(stripped).length > 0) {
+        layoutPatchNodes = Object.fromEntries(
+          Object.entries(stripped).map(([id, target]) => [id, toNodePatch(target, rawPrev?.[id] ?? null)]),
+        );
+      }
+    }
+
+    const execute = async () => {
+      let lastRes = null;
+      if (hasCanvasPatch) {
+        const canvasEtag = getSnapshot?.()?.etags?.canvas ?? snapshot?.etags?.canvas ?? snapshot?.data?.etags?.canvas ?? null;
+        const canvasRes = await patchDocument('canvas', { op: 'applyEntityDelta', collections: canvasPatchCollections }, canvasEtag);
+        if (!canvasRes?.ok) {
+          const diags = /** @type {Array<{ message?: string }> | undefined} */ (canvasRes?.diagnostics);
+          return {
+            ok: false,
+            conflict: canvasRes?.status === 409,
+            result: canvasRes,
+            message: diags?.[0]?.message || '撤销 AI 改动失败，请重试',
+          };
+        }
+        lastRes = canvasRes;
+      }
+      if (layoutPatchNodes && Object.keys(layoutPatchNodes).length > 0) {
+        let layoutEtag = getSnapshot?.()?.etags?.layout ?? snapshot?.etags?.layout ?? snapshot?.data?.etags?.layout ?? null;
+        let layoutRes = await patchDocument('layout', { nodes: layoutPatchNodes }, layoutEtag);
+        const fetchLatestEtag = /** @type {((doc: string) => Promise<string | null>) | undefined} */ (patchDocument.fetchLatestEtag);
+        if (!layoutRes?.ok && layoutRes?.status === 409 && typeof fetchLatestEtag === 'function') {
+          layoutEtag = await fetchLatestEtag('layout');
+          layoutRes = await patchDocument('layout', { nodes: layoutPatchNodes }, layoutEtag);
+        }
+        if (!layoutRes?.ok) {
+          const diags = /** @type {Array<{ message?: string }> | undefined} */ (layoutRes?.diagnostics);
+          return {
+            ok: false,
+            conflict: layoutRes?.status === 409,
+            result: layoutRes,
+            message: diags?.[0]?.message || '还原 AI 布局改动失败，请重试',
+          };
+        }
+        lastRes = layoutRes;
+      }
+      return { ok: true, result: lastRes };
+    };
+
+    const withDeferred = /** @type {((fn: () => Promise<Record<string, unknown>>) => Promise<Record<string, unknown>>) | undefined} */ (patchDocument.withDeferredRefresh);
+    return typeof withDeferred === 'function' ? withDeferred(execute) : execute();
+  }
+
+  return {
+    domain: 'agentOp',
+    kind: typeof op?.opType === 'string' ? op.opType : 'agent_op',
+    actorKind: 'agent',
+    opRev: op?.rev ?? null,
+    opId: op?.opId ?? null,
+    label,
+    sceneScopeId: op?.sceneId ?? null,
+    focusTarget: boardIds.length ? { boardIds } : null,
+    validate,
+    undo: (/** @type {{ snapshot?: Record<string, unknown>, getSnapshot?: () => Record<string, unknown> }} */ ctx) => apply({ ...ctx, redo: false }),
+    redo: (/** @type {{ snapshot?: Record<string, unknown>, getSnapshot?: () => Record<string, unknown> }} */ ctx) => apply({ ...ctx, redo: true }),
   };
 }

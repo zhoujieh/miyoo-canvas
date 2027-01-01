@@ -6,7 +6,7 @@ import { patch, read, SCHEMA_VERSION, StoreError, write } from './schema-backup.
 import { loadProject } from './project.mjs';
 import { markAnnotationRemovedInChanges, syncAnnotationStatusEdit, unmarkAnnotationRemovedInChanges } from './changes.mjs';
 import { acquireProjectDocsLock } from './mutation-coordinator.mjs';
-import { applyAddLink, applyAddScene, mergeSceneData } from './edits-expand.mjs';
+import { applyAddLink, applyAddScene, applyEntityDelta, mergeSceneData } from './edits-expand.mjs';
 import { applyGroupOp, GROUP_OPS, resolveDefaultsTarget } from './edits-groups.mjs';
 import {
   applyAnnotationEdit,
@@ -295,12 +295,11 @@ function editCanvas(/** @type {any} */ data, /** @type {any} */ body) {
     applyGroupOp(data, body, { object, reject, requireObject, requireId, assignFields, collectCanvasIds, removeScenesById, resolveRestoredItems, restoreScenesPayload });
     return;
   }
-  requireObject(body, ['scene', 'link', 'changes', 'defaults', 'defaultsGroup', 'scenes', 'op', 'ids', 'sceneIds', 'elementIds', 'links', 'variants', 'element', 'elements', 'id'], '/canvas.json');
+  requireObject(body, ['scene', 'link', 'changes', 'defaults', 'defaultsGroup', 'scenes', 'op', 'ids', 'sceneIds', 'elementIds', 'links', 'variants', 'element', 'elements', 'id', 'collections'], '/canvas.json');
   const hasScene = Object.hasOwn(body, 'scene'), hasLink = Object.hasOwn(body, 'link');
   const hasDefaults = Object.hasOwn(body, 'defaults'), hasScenes = Object.hasOwn(body, 'scenes'), hasOp = Object.hasOwn(body, 'op');
-  if (Object.hasOwn(body, 'defaultsGroup') && !hasDefaults) {
-    reject(422, 'PATCH_INVALID', '/canvas.json/defaultsGroup', 'defaultsGroup 必须与 defaults 一起提供');
-  }
+  if (Object.hasOwn(body, 'defaultsGroup') && !hasDefaults) reject(422, 'PATCH_INVALID', '/canvas.json/defaultsGroup', 'defaultsGroup 必须与 defaults 一起提供');
+  if (hasOp && body.op === 'applyEntityDelta') { applyEntityDelta(data, body, { object, requireObject, requireId, reject }); return; }
 
   if (hasOp) {
     const allowScene = body.op === 'addScene';

@@ -191,6 +191,19 @@ test('[业务] CanvasToolbar 右侧/底部 Tooltip 方向自适应且右键菜�
     assert.deepEqual(magnifyChanges, [true]);
     assert.equal(overlayToggles, 1);
     assert.equal(openedSettings, 1);
+
+    // 3) 无 AI 改动时不显示「撤销 AI 改动」，传入 onUndoAgent 时显示极简撤销按钮
+    assert.doesNotMatch(rightHtml, /aria-label="撤销 AI 改动"/);
+    const withAgentUndoHtml = renderToStaticMarkup(React.createElement(CanvasToolbar, {
+      onZoomCommand: () => {},
+      onFocus: () => {},
+      mode: 'preview',
+      onMode: () => {},
+      overlays: true,
+      onToggleOverlays: () => {},
+      onUndoAgent: () => {},
+    }));
+    assert.match(withAgentUndoHtml, /aria-label="撤销 AI 改动"/);
   } finally {
     delete globalThis.__TOOLBAR_SPY__;
     cleanup();

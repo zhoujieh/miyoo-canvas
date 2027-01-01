@@ -8,6 +8,8 @@
  */
 
 import { authorizeLocalProtectedRequest } from '../domains/security-public/local-trust-auth.mjs';
+import { acquireProjectDocsLock } from '../mutation-coordinator.mjs';
+import { appendOpLog } from '../sqlite-ledger.mjs';
 import { readJsonBodyLimited } from '../v14-routes.mjs';
 import {
   createBlankFrameHtml,
@@ -78,6 +80,46 @@ function decodeFrameIdSegment(rawSegment) {
 }
 
 /**
+ * 广播 Frame 变更至状态引擎并记入 SQLite op_log（异常不阻断主响应）。
+ * @param {any} ctx
+ * @param {{ op: string, frameId: string, path?: string | null, etag?: string | null, deleted?: boolean, actorKind: 'human' | 'agent', actorId: string }} info
+ */
+function recordFrameMutationEvent(ctx, info) {
+  const mutation = ctx.rt?.events?.notifyMutation?.({
+    doc: 'frame',
+    etag: info.etag ?? null,
+    patch: {
+      op: info.op,
+      frameId: info.frameId,
+      ...(info.path ? { path: info.path } : {}),
+      ...(info.deleted !== undefined ? { deleted: info.deleted } : {}),
+    },
+  });
+  const profileDir = ctx.profileDir ?? ctx.deps?.runtime?.resolveEffectiveProfileDir?.(ctx.meta) ?? null;
+  if (!profileDir) return;
+  try {
+    appendOpLog(/** @type {any} */ ({
+      projectDir: ctx.projectDir ?? ctx.meta?.projectDir ?? null,
+      profileDir,
+      actorKind: info.actorKind,
+      actorId: info.actorId,
+      rev: mutation?.rev ?? ctx.rt?.events?.getRev?.() ?? null,
+      doc: 'frame',
+      opType: info.op,
+      sceneId: null,
+      footprint: { frameIds: [info.frameId] },
+      command: {
+        op: info.op,
+        frameId: info.frameId,
+        ...(info.path ? { path: info.path } : {}),
+        ...(info.etag !== undefined ? { etag: info.etag } : {}),
+        ...(info.deleted !== undefined ? { deleted: info.deleted } : {}),
+      },
+    }));
+  } catch { /* op_log 写入异常不阻断主写路径 */ }
+}
+
+/**
  * 处理 `/api/frames` 与 `/api/frames/:frameId` 请求。
  * @param {any} ctx
  * @returns {Promise<void>}
@@ -107,6 +149,11 @@ export async function handleFramesApiRequest(ctx) {
     sendJson(ctx, 500, { ok: false, code: 'DESC_DIR_MISSING', message: '项目描述目录未就绪' });
     return;
   }
+  const projectKey = ctx.projectDir ?? ctx.meta?.projectDir ?? descDir;
+  const authedAgent = /** @type {{ agentId?: string } | null | undefined} */ (auth.agent);
+  const isAgentActor = Boolean(authedAgent || request?.headers?.['x-miyoo-agent-token'] || request?.headers?.['x-miyoo-mcp'] !== undefined);
+  const actorKind = isAgentActor ? 'agent' : 'human';
+  const actorId = authedAgent?.agentId ?? (isAgentActor ? 'mcp-agent' : 'local-owner');
 
   try {
     if (normalizedPath === '/api/frames') {
@@ -119,14 +166,27 @@ export async function handleFramesApiRequest(ctx) {
         sendJson(ctx, 400, { ok: false, code: 'BODY_INVALID', message: '请求体必须是 JSON 对象' });
         return;
       }
-      const created = await createBlankFrameHtml(descDir, {
+      const created = await acquireProjectDocsLock(projectKey, ['frames'], () => createBlankFrameHtml(descDir, {
         ...(body.frameId !== undefined ? { frameId: body.frameId } : {}),
         ...(body.title !== undefined ? { title: body.title } : {}),
         ...(body.width !== undefined ? { width: body.width } : {}),
         ...(body.height !== undefined ? { height: body.height } : {}),
         ...(body.background !== undefined ? { background: body.background } : {}),
+      }));
+      recordFrameMutationEvent(ctx, {
+        op: 'frame_create',
+        frameId: created.frameId,
+        path: created.path,
+        etag: created.etag,
+        actorKind,
+        actorId,
       });
-      sendJson(ctx, 201, { ok: true, frameId: created.frameId, path: created.path });
+      sendJson(
+        ctx,
+        201,
+        { ok: true, frameId: created.frameId, path: created.path, etag: created.etag },
+        { ETag: created.etag },
+      );
       return;
     }
 
@@ -144,13 +204,31 @@ export async function handleFramesApiRequest(ctx) {
 
     if (method === 'PATCH') {
       const body = await readJsonOrDefault(request, MAX_PATCH_BODY_BYTES, false);
-      const patched = await patchFrameHtml(descDir, frameId, body);
-      sendJson(ctx, 200, patched);
+      const rawIfMatch = request?.headers?.['if-match'];
+      const headerIfMatch = typeof rawIfMatch === 'string' && rawIfMatch.trim() ? rawIfMatch.trim() : null;
+      const expectedEtag = headerIfMatch ?? (typeof body?.expectedEtag === 'string' && body.expectedEtag.trim() ? body.expectedEtag.trim() : null);
+      const patched = await acquireProjectDocsLock(projectKey, ['frames'], () => patchFrameHtml(descDir, frameId, body, { expectedEtag }));
+      recordFrameMutationEvent(ctx, {
+        op: 'frame_patch',
+        frameId: patched.frameId,
+        etag: patched.etag,
+        actorKind,
+        actorId,
+      });
+      sendJson(ctx, 200, patched, { ETag: patched.etag });
       return;
     }
 
     if (method === 'DELETE') {
-      const deleted = await deleteFrameHtml(descDir, frameId);
+      const deleted = await acquireProjectDocsLock(projectKey, ['frames'], () => deleteFrameHtml(descDir, frameId));
+      recordFrameMutationEvent(ctx, {
+        op: 'frame_delete',
+        frameId: deleted.frameId,
+        etag: null,
+        deleted: deleted.deleted,
+        actorKind,
+        actorId,
+      });
       sendJson(ctx, 200, { ok: true, frameId: deleted.frameId, deleted: deleted.deleted });
       return;
     }
@@ -162,15 +240,20 @@ export async function handleFramesApiRequest(ctx) {
       { Allow: 'PATCH, DELETE' },
     );
   } catch (error) {
-    const status = typeof (/** @type {any} */ (error)?.status) === 'number'
-      ? /** @type {any} */ (error).status
-      : 500;
-    const code = typeof (/** @type {any} */ (error)?.code) === 'string'
-      ? /** @type {any} */ (error).code
+    const err = /** @type {any} */ (error);
+    const status = typeof err?.status === 'number' ? err.status : 500;
+    const code = typeof err?.code === 'string'
+      ? err.code
       : (status === 413 ? 'PAYLOAD_TOO_LARGE' : 'INTERNAL_ERROR');
     const message = status >= 500
       ? '本地 Frame 处理失败'
-      : String(/** @type {any} */ (error)?.message ?? '请求处理失败');
-    sendJson(ctx, status, { ok: false, code, message });
+      : String(err?.message ?? '请求处理失败');
+    const currentEtag = typeof err?.currentEtag === 'string' ? err.currentEtag : null;
+    sendJson(
+      ctx,
+      status,
+      { ok: false, code, message, ...(currentEtag ? { etag: currentEtag } : {}) },
+      currentEtag ? { ETag: currentEtag } : undefined,
+    );
   }
 }

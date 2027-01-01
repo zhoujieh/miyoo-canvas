@@ -2,7 +2,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { disposeQuietly } from '@miyoo/schema/errors';
 import { createHistoryEngine } from './history-engine.mjs';
-import { collectSceneAssetRefs } from './canvas-commands.mjs';
+import { collectSceneAssetRefs, createAgentOpCommand } from './canvas-commands.mjs';
+import { buildAgentOpLogPath } from '../agents/agents-api.mjs';
+import { sseTopicHub } from '../canvas/sse-topic-hub.mjs';
 import { projectUrl, withPageTokenHeaders } from '../lib/project-path.mjs';
 import { collectImageAssetSrcs } from '../canvas/free-elements-model.mjs';
 
@@ -57,11 +59,92 @@ function collectLiveAnnotationMediaIds(annotations) {
 }
 
 /**
+ * 订阅在线 Agent `op-log` SSE 事件及断线补拉，按 `rev` 去重构造成可逆 `actorKind: 'agent'` 历史步骤。
+ * @param {{ engine: ReturnType<typeof createHistoryEngine>, patchRef: { current: unknown } }} params
+ */
+function subscribeAgentOpLogToHistory({ engine, patchRef }) {
+  /** @type {number | null} */
+  let baselineRev = null;
+  let lastAgentRev = 0;
+  /** @type {Set<number>} */
+  const seenRevs = new Set();
+  let disposed = false;
+
+  /** @param {Record<string, unknown>} entry */
+  const ingestAgentOp = entry => {
+    if (disposed || !entry || entry.actorKind !== 'agent' || !patchRef.current) return;
+    const rev = Number(entry.rev);
+    if (!Number.isFinite(rev) || rev <= 0 || seenRevs.has(rev)) return;
+    if (baselineRev !== null && rev <= baselineRev) return;
+    const cmd = createAgentOpCommand({
+      op: entry,
+      patchDocument: /** @type {Parameters<typeof createAgentOpCommand>[0]['patchDocument']} */ (patchRef.current),
+    });
+    if (!cmd) return;
+    seenRevs.add(rev);
+    lastAgentRev = Math.max(lastAgentRev, rev);
+    engine.push(cmd, { actorKind: 'agent' });
+  };
+
+  const offStateRev = sseTopicHub.subscribe('state-rev', payload => {
+    const rev = Number(payload?.rev);
+    if (!Number.isFinite(rev) || rev < 0) return;
+    if (baselineRev === null) {
+      baselineRev = payload?.hasDelta ? Math.max(0, rev - 1) : rev;
+      lastAgentRev = Math.max(lastAgentRev, baselineRev);
+    }
+  });
+  const offOpLog = sseTopicHub.subscribe('op-log', ingestAgentOp);
+  const offSseOpen = sseTopicHub.subscribe('sse-open', payload => {
+    if (disposed || !payload?.reconnect || baselineRev === null || typeof fetch !== 'function') return;
+    const since = Math.max(baselineRev, lastAgentRev);
+    void disposeQuietly(
+      fetch(projectUrl(buildAgentOpLogPath(since)))
+        .then(res => (res.ok ? res.json() : null))
+        .then(body => {
+          if (disposed || !Array.isArray(body?.items)) return;
+          for (const item of body.items) ingestAgentOp(item);
+        }),
+    );
+  });
+  return () => {
+    disposed = true;
+    offStateRev();
+    offOpLog();
+    offSseOpen();
+  };
+}
+
+/**
+ * 历史条目淘汰时的资产/媒体延迟清理逻辑（抽离至模块顶层以保持 Hook 简洁）。
+ * @param {{ evicted: unknown[], remaining: { past?: unknown[], future?: unknown[] } | null | undefined, snap: Record<string, unknown> | null | undefined, requestAssetCleanup: (targets: string[] | undefined, protectedSrcs: string[]) => void, requestMediaCleanup: (targets: string[] | undefined, protectedIds: string[]) => void }} params
+ */
+function cleanupEvictedHistoryResources({ evicted, remaining, snap, requestAssetCleanup, requestMediaCleanup }) {
+  const remainingAll = [...(remaining?.past ?? []), ...(remaining?.future ?? [])];
+  const data = /** @type {{ canvas?: { elements?: unknown[], scenes?: unknown[] }, annotations?: unknown } | undefined} */ (snap?.data);
+  const evictedAssets = collectCommandAssetSrcs(evicted);
+  if (evictedAssets.size > 0) {
+    const activeAssets = collectActiveCanvasAssetSrcs(data?.canvas);
+    const protectedAssets = collectCommandAssetSrcs(remainingAll);
+    const toRemove = [...evictedAssets].filter(src => !activeAssets.has(src) && !protectedAssets.has(src));
+    if (toRemove.length > 0) requestAssetCleanup(toRemove, [...protectedAssets]);
+  }
+  const evictedMedia = collectCommandMediaIds(evicted);
+  if (evictedMedia.size > 0) {
+    const activeMedia = collectLiveAnnotationMediaIds(data?.annotations);
+    const protectedMedia = collectCommandMediaIds(remainingAll);
+    const toRemove = [...evictedMedia].filter(id => !activeMedia.has(id) && !protectedMedia.has(id));
+    if (toRemove.length > 0) requestMediaCleanup(toRemove, [...protectedMedia]);
+  }
+}
+
+/**
  * 统一画布撤销栈 React Hook：
  * - 持有唯一 createHistoryEngine 实例（内存态，刷新清空）；
  * - 负责跨场景自动切回来源场景、冲突/错误提示（8 秒自动消失）、淘汰回调与 pagehide keepalive 资产/媒体延迟清理。
  * @param {{
  *   getLatestSnapshot?: () => any,
+ *   patchDocument?: unknown,
  *   onAfterRestore?: ((command: any, meta: any) => any) | null,
  *   canEditCanvas?: boolean,
  *   canWriteAnnotation?: boolean,
@@ -70,6 +153,7 @@ function collectLiveAnnotationMediaIds(annotations) {
  */
 export function useCanvasHistory({
   getLatestSnapshot,
+  patchDocument = null,
   onAfterRestore = null,
   canEditCanvas = true,
   canWriteAnnotation = true,
@@ -79,6 +163,8 @@ export function useCanvasHistory({
   const [noticeKey, setNoticeKey] = useState(0);
   const snapshotRef = useRef(getLatestSnapshot);
   snapshotRef.current = getLatestSnapshot;
+  const patchRef = useRef(patchDocument);
+  patchRef.current = patchDocument;
   const afterRestoreRef = useRef(onAfterRestore);
   afterRestoreRef.current = onAfterRestore;
   const capsRef = useRef({ canEditCanvas, canWriteAnnotation, isPublicReview });
@@ -128,28 +214,9 @@ export function useCanvasHistory({
         await afterRestoreRef.current?.(command, meta);
       },
       onEvict: (/** @type {any[]} */ evicted, /** @type {{ past?: any[], future?: any[] }} */ remaining) => {
-        const snap = snapshotRef.current?.();
-        const remainingAll = [...(remaining?.past ?? []), ...(remaining?.future ?? [])];
-
-        const evictedAssets = collectCommandAssetSrcs(evicted);
-        if (evictedAssets.size > 0) {
-          const activeAssets = collectActiveCanvasAssetSrcs(snap?.data?.canvas);
-          const protectedAssets = collectCommandAssetSrcs(remainingAll);
-          const toRemove = [...evictedAssets].filter(src => !activeAssets.has(src) && !protectedAssets.has(src));
-          if (toRemove.length > 0) {
-            requestAssetCleanup(toRemove, [...protectedAssets]);
-          }
-        }
-
-        const evictedMedia = collectCommandMediaIds(evicted);
-        if (evictedMedia.size > 0) {
-          const activeMedia = collectLiveAnnotationMediaIds(snap?.data?.annotations);
-          const protectedMedia = collectCommandMediaIds(remainingAll);
-          const toRemove = [...evictedMedia].filter(id => !activeMedia.has(id) && !protectedMedia.has(id));
-          if (toRemove.length > 0) {
-            requestMediaCleanup(toRemove, [...protectedMedia]);
-          }
-        }
+        cleanupEvictedHistoryResources({
+          evicted, remaining, snap: snapshotRef.current?.(), requestAssetCleanup, requestMediaCleanup,
+        });
       },
     });
   }
@@ -157,7 +224,18 @@ export function useCanvasHistory({
   const engine = engineRef.current;
   const [state, setState] = useState(() => engine.getState());
 
-  useEffect(() => engine.subscribe(setState), [engine]);
+  useEffect(() => {
+    const unsubState = engine.subscribe(setState);
+    const unsubAgent = canEditCanvas && !isPublicReview
+      ? subscribeAgentOpLogToHistory({ engine, patchRef })
+      : null;
+    return () => {
+      unsubState();
+      unsubAgent?.();
+    };
+  }, [engine, canEditCanvas, isPublicReview]);
+
+  const undoAgent = useCallback(() => engine.undo({ actorKind: 'agent' }), [engine]);
 
   useEffect(() => {
     const snap = snapshotRef.current?.();
@@ -199,6 +277,7 @@ export function useCanvasHistory({
     state,
     canUndo: state.canUndo,
     canRedo: state.canRedo,
+    agentStepCount: state.agentStepCount,
     pending: state.pending,
     notice,
     showNotice,
@@ -206,6 +285,7 @@ export function useCanvasHistory({
     push: engine.push,
     runAndPush: engine.runAndPush,
     undo: engine.undo,
+    undoAgent,
     redo: engine.redo,
     restore: engine.restore,
     pruneWhere: engine.pruneWhere,

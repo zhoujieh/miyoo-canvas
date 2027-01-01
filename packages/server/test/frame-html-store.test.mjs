@@ -25,12 +25,12 @@ test('createBlankFrameHtml writes escaped HTML5 document and supports read/delet
       background: '#f5f5f5',
     });
 
-    assert.deepEqual(created, {
-      frameId: 'frame-home-hero',
-      path: 'frames/frame-home-hero.html',
-    });
+    assert.equal(created.frameId, 'frame-home-hero');
+    assert.equal(created.path, 'frames/frame-home-hero.html');
+    assert.ok(typeof created.etag === 'string' && created.etag.startsWith('W/"'));
 
     const loaded = await readFrameHtml(descDir, 'frame-home-hero');
+    assert.equal(loaded.etag, created.etag);
     assert.equal(loaded.frameId, 'frame-home-hero');
     assert.equal(loaded.path, 'frames/frame-home-hero.html');
     assert.ok(loaded.etag.startsWith('W/"'));

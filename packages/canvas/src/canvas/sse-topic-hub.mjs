@@ -54,6 +54,42 @@ export function forwardFigmaImportSseEvent(event) {
 }
 
 /**
+ * 转发具名 `op-log` SSE 事件到主题总线
+ * @param {{ data?: string }} event
+ */
+export function forwardOpLogSseEvent(event) {
+  try {
+    const payload = event?.data ? JSON.parse(event.data) : null;
+    if (payload) sseTopicHub.emit('op-log', payload);
+  } catch { /* 忽略格式异常的操作日志事件 */ }
+}
+
+/**
+ * 转发具名 `frame` SSE 事件到主题总线
+ * @param {{ data?: string }} event
+ */
+export function forwardFrameSseEvent(event) {
+  try {
+    const payload = event?.data ? JSON.parse(event.data) : null;
+    if (payload) sseTopicHub.emit('frame', payload);
+  } catch { /* 忽略格式异常的 Frame 变更事件 */ }
+}
+
+/** @param {EventSource} events */
+export function bindTopicSseEvents(events) {
+  events.addEventListener('figma-import-progress', forwardFigmaImportSseEvent);
+  events.addEventListener('op-log', forwardOpLogSseEvent);
+  events.addEventListener('frame', forwardFrameSseEvent);
+}
+
+/** @param {{ rev?: number | null, delta?: unknown } | null} payload */
+export function emitSseStateRev(payload) {
+  if (payload && payload.rev !== null && Number.isFinite(payload.rev)) {
+    sseTopicHub.emit('state-rev', { rev: payload.rev, hasDelta: Boolean(payload.delta) });
+  }
+}
+
+/**
  * 若默认 `message` SSE 载荷为 `figma-import-progress`，转发并返回 `true`
  * @param {unknown} rawData
  * @returns {boolean}

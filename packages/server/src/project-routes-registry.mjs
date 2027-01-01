@@ -325,6 +325,7 @@ export const PROJECT_ROUTE_REGISTRY = Object.freeze([
     publicPolicy: 'deny',
   }),
   defineProjectRoute({ id: 'layout-guard', methods: ['POST'], pattern: ['/api/layout/restore-external', '/api/layout/dismiss-external'], publicPolicy: 'deny' }),
+  defineProjectRoute({ id: 'op-log', methods: ['GET'], pattern: '/api/op-log', publicPolicy: 'deny' }),
   defineProjectRoute({ id: 'mcp-fastpath', methods: ['POST'], pattern: '/api/mcp-fastpath', publicPolicy: 'deny' }),
 
   // ── 本地 HTML Frame 与 Figma 导入（公网评审模式物理禁止） ──

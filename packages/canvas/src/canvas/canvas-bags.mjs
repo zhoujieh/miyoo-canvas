@@ -63,7 +63,7 @@ import { useMemo } from 'react';
  *   boardMoves: unknown,
  *   restoreCanvas: unknown,
  *   history: unknown,
- *   canvasHistory: { engine?: unknown, notice?: unknown },
+ *   canvasHistory: { engine?: unknown, notice?: unknown, agentStepCount?: number, pending?: boolean, undoAgent?: unknown },
  *   cameraSession: unknown,
  *   current: { id?: unknown },
  *   model: { initialGroup?: unknown },
@@ -298,13 +298,19 @@ function useHistoryBag(p) {
   const styleHistory = p.styles;
   const historyEngine = p.canvasHistory.engine;
   const historyNotice = p.canvasHistory.notice;
+  const agentStepCount = p.canvasHistory.agentStepCount ?? 0;
+  const undoAgentPending = Boolean(p.canvasHistory.pending);
+  const onUndoAgent = p.canvasHistory.undoAgent ?? null;
   return useMemo(() => ({
     history: activeHistory,
     propertyHistory,
     styleHistory,
     historyEngine,
     historyNotice,
-  }), [activeHistory, propertyHistory, styleHistory, historyEngine, historyNotice]);
+    agentStepCount,
+    undoAgentPending,
+    onUndoAgent,
+  }), [activeHistory, propertyHistory, styleHistory, historyEngine, historyNotice, agentStepCount, undoAgentPending, onUndoAgent]);
 }
 
 /**
@@ -470,6 +476,9 @@ export function resolveCanvasProps(props, { noAgents, canvasCameraStore, canvasA
     styleHistory: pickProp(historyBag, props, 'styleHistory'),
     historyEngine: pickProp(historyBag, props, 'historyEngine', null),
     historyNotice: pickProp(historyBag, props, 'historyNotice', ''),
+    agentStepCount: pickProp(historyBag, props, 'agentStepCount', 0),
+    undoAgentPending: pickProp(historyBag, props, 'undoAgentPending', false),
+    onUndoAgent: pickProp(historyBag, props, 'onUndoAgent', null),
     cameraSession: pickProp(viewportBag, props, 'cameraSession'),
     initialView: pickProp(viewportBag, props, 'initialView'),
     cameraOrigin: pickProp(viewportBag, props, 'cameraOrigin'),

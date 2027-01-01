@@ -130,3 +130,55 @@ export function queryLedgerThreadTurnsSql(db, {
   }
   return parsed;
 }
+
+/**
+ * 在 SQL 层按 `rev > ?` 增量拉取 `op_log`（支持只读库直查与可选动态 Statement 缓存）。
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {{
+ *   sinceRev?: number,
+ *   actorKind?: string | null,
+ *   includeUndone?: boolean,
+ *   limit?: number,
+ *   maxLimit?: number,
+ *   prepareStmt?: ((cacheKey: string, sql: string) => { all: (...args: (string | number)[]) => unknown[] }) | null,
+ *   parseJson: (raw: string, fallback: unknown, scope: string | null) => unknown,
+ * }} opts
+ */
+export function queryOpLogSinceSql(db, {
+  sinceRev = 0,
+  actorKind = null,
+  includeUndone = true,
+  limit = 200,
+  maxLimit = 500,
+  prepareStmt = null,
+  parseJson,
+}) {
+  const baselineRev = Number.isFinite(Number(sinceRev)) ? Math.max(0, Math.floor(Number(sinceRev))) : 0;
+  /** @type {string[]} */
+  const clauses = ['rev > ?'];
+  /** @type {(string | number)[]} */
+  const params = [baselineRev];
+  if (actorKind) {
+    clauses.push('actor_kind = ?');
+    params.push(actorKind);
+  }
+  if (!includeUndone) clauses.push('undone = 0');
+  const whereClause = clauses.join(' AND ');
+  const maxRows = Math.max(1, Math.min(maxLimit, Number(limit) || 200));
+  const sql = `SELECT * FROM op_log WHERE ${whereClause} ORDER BY rev ASC, op_id ASC LIMIT ?`;
+  const stmt = prepareStmt ? prepareStmt(`opSince:${whereClause}`, sql) : db.prepare(sql);
+  const rows = /** @type {Array<Record<string, unknown>>} */ (stmt.all(...params, maxRows));
+  return rows.map(row => ({
+    opId: Number(row.op_id),
+    rev: Number(row.rev),
+    actorKind: row.actor_kind,
+    actorId: row.actor_id ?? null,
+    doc: row.doc,
+    opType: row.op_type ?? null,
+    sceneId: row.scene_id ?? null,
+    footprint: typeof row.footprint_json === 'string' && row.footprint_json ? parseJson(row.footprint_json, null, 'readOpLogSince-footprint') : null,
+    command: typeof row.command_json === 'string' ? parseJson(row.command_json, row.command_json, 'readOpLogSince-command') : null,
+    undone: Boolean(row.undone),
+    createdAt: row.created_at,
+  }));
+}
