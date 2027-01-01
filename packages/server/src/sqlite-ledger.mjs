@@ -5,9 +5,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { disposeQuietly, formatErrorMessage, ignoreExpectedError } from '@miyoo/schema/errors';
 import {
   clearLedgerReadonlyFallback, ensureLedgerUserVersion, getLedgerStatusDiagnostics,
-  LEDGER_DEGRADED_DIAG_CODE, LEDGER_USER_VERSION, queryLedgerThreadTurnsSql, recordLedgerReadonlyFallback,
+  LEDGER_DEGRADED_DIAG_CODE, LEDGER_USER_VERSION, queryLedgerThreadTurnsSql, queryOpLogSinceSql, recordLedgerReadonlyFallback,
 } from './domains/storage/sqlite-ledger-queries.mjs';
-import { within } from './project-location.mjs';
+import { profileDirFor, within } from './project-location.mjs';
 import { redactHeadersAndSecrets } from './public-proxy-policy.mjs';
 import { isPlainObject as isObject } from './runtime-utils.mjs';
 
@@ -638,7 +638,11 @@ export function getOpLogSince(firstArg = {}, secondArg = {}) {
   const stmt = getCachedDynamicStmt(ledger, `opSince:${whereClause}`, sql);
   return stmt.all(...params, maxRows).map(parseOpRow).filter(Boolean);
 }
-
+/** @param {{ projectDir?: string | null, profileDir?: string | null, projectId?: string | null, miyooHomeDir?: string, sinceRev?: number, actorKind?: string | null, includeUndone?: boolean, limit?: number }} [opts] */
+export function readOpLogSince({ projectDir = null, profileDir = null, projectId = null, miyooHomeDir = undefined, sinceRev = 0, actorKind = null, includeUndone = true, limit = 200 } = {}) {
+  const effectiveProfile = profileDir ?? (projectId ? profileDirFor(projectId, miyooHomeDir) : null);
+  return effectiveProfile ? withExistingLedgerRead({ projectDir, profileDir: effectiveProfile }, [], (_stmts, db) => queryOpLogSinceSql(db, { sinceRev, actorKind, includeUndone, limit, parseJson: parseJsonWithWarning })) : [];
+}
 /** @param {{ projectDir?: string | null, profileDir?: string | null, opId?: number, undone?: boolean }} [params] */
 export function markOpLogUndone({ projectDir = null, profileDir = null, opId, undone = true } = {}) {
   const ledger = openLedger({ projectDir, profileDir });

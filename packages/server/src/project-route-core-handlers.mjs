@@ -17,7 +17,7 @@ import { handlePublicSyncAnnotations } from './public-sync.mjs';
 import { ROUTE_PASS_THROUGH } from './project-routes-registry.mjs';
 import { redactOutboundPayload, verifySameOriginAndPageToken } from './security-gateway.mjs';
 import { shouldIssuePageToken } from './snapshot-image.mjs';
-import { appendOpLog, getLedgerStatusDiagnostics } from './sqlite-ledger.mjs';
+import { appendOpLog, getLedgerStatusDiagnostics, readOpLogSince } from './sqlite-ledger.mjs';
 import { readJsonBodyLimited as readJsonBody } from './v14-routes.mjs';
 import { RUNTIME_VERSION } from './version.mjs';
 import { handleVoiceStreamRequest } from './voice-local-asr.mjs';
@@ -158,12 +158,49 @@ async function handleCanvasDocGet(ctx) {
   return deps.http.json(ctx.response, data.canvas ? 200 : 422, payload);
 }
 
+/** @param {ProjectRouteContext} ctx */
+async function handleOpLogGet(ctx) {
+  const { request, response, meta, rt, origin, rawSearch, deps } = ctx;
+  if (deps.network.isPublicReview) {
+    return deps.http.json(response, 403, { ok: false, code: 'PUBLIC_ROUTE_FORBIDDEN', message: '公网评审模式禁止访问本地操作日志' });
+  }
+  if (request.method !== 'GET') {
+    return deps.http.send(response, 405, '请求方法不受支持', { Allow: 'GET' });
+  }
+  const originErr = verifySameOriginAndPageToken(request, origin, {
+    allowFetchSiteNone: true,
+    crossSiteMessage: '禁止跨站访问操作日志',
+  });
+  if (originErr) return deps.http.json(response, originErr.status, originErr.body);
+  const query = new URLSearchParams(typeof rawSearch === 'string' && rawSearch.startsWith('?') ? rawSearch.slice(1) : (rawSearch ?? ''));
+  const rawSince = Number(query.get('sinceRev') ?? 0);
+  const sinceRev = Number.isFinite(rawSince) && rawSince >= 0 ? Math.floor(rawSince) : 0;
+  const rawActor = query.get('actorKind');
+  const actorKind = rawActor === 'agent' || rawActor === 'human' ? rawActor : null;
+  const includeUndone = query.get('includeUndone') !== 'false' && query.get('includeUndone') !== '0';
+  const rawLimit = Number(query.get('limit') ?? 100);
+  const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(500, Math.floor(rawLimit)) : 100;
+  const effectiveProfile = deps.runtime.resolveEffectiveProfileDir(meta) ?? null;
+  const items = readOpLogSince({
+    projectDir: meta.projectDir,
+    profileDir: effectiveProfile,
+    projectId: meta?.projectId ?? null,
+    miyooHomeDir: deps.runtime.capturedMiyooHome,
+    sinceRev,
+    actorKind,
+    includeUndone,
+    limit,
+  });
+  return deps.http.json(response, 200, { ok: true, rev: rt?.events?.getRev?.() ?? 0, items });
+}
+
 /**
  * 构建核心域路由处理器映射表（按声明式注册表 id 索引）
  * @returns {Record<string, ProjectRouteHandler>}
  */
 export function createCoreRouteHandlers() {
   return {
+    'op-log': handleOpLogGet,
     'sync-annotations': async ctx => {
       const { request, response, meta, rt, deps } = ctx;
       if (!deps.network.isPublicReview) return ROUTE_PASS_THROUGH;

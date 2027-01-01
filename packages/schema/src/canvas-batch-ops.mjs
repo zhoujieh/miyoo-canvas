@@ -1,7 +1,9 @@
 // @ts-check
 import {
   applyCascadeRemoveToDraft,
+  applyRemoveElementToDraft,
   applyUpsertBoardToDraft,
+  applyUpsertElementToDraft,
   applyUpsertLinkToDraft,
   computePinnedUnplacedNodes,
   computeStandardAutoPosition,
@@ -18,7 +20,7 @@ export const MAX_BATCH_MUTATE_OPS = 64;
 /** @param {Record<string, any>} body */
 export function collectBatchMutationOps(body) {
   /** @type {Array<{ tool: string, args: Record<string, any> }>} */ const ops = [];
-  for (const [key, toolName] of [['sections', 'miyoo_upsert_section'], ['boards', 'miyoo_upsert_board'], ['links', 'miyoo_upsert_link']]) {
+  for (const [key, toolName] of [['sections', 'miyoo_upsert_section'], ['boards', 'miyoo_upsert_board'], ['links', 'miyoo_upsert_link'], ['elements', 'miyoo_upsert_element']]) {
     if (Array.isArray(body?.[key])) {
       for (const item of body[key]) {
         if (!isPlainRecord(item)) throw mutationError(`${key} 项必须是对象`, 400);
@@ -34,7 +36,7 @@ export function collectBatchMutationOps(body) {
       ops.push({ tool: item.tool, args: item.args });
     }
   }
-  if (!ops.length) throw mutationError('batch_mutate 至少需要 1 项操作（ops / boards / links / sections）', 400);
+  if (!ops.length) throw mutationError('batch_mutate 至少需要 1 项操作（ops / boards / links / sections / elements）', 400);
   if (ops.length > MAX_BATCH_MUTATE_OPS) throw mutationError(`单次 batch_mutate 最多支持 ${MAX_BATCH_MUTATE_OPS} 项操作`, 400);
   return ops;
 }
@@ -68,6 +70,7 @@ export function buildBatchMutationDraft({ priorCanvas, priorLayout, ops, options
   const draftCanvas = structuredClone(priorCanvas);
   const draftLayout = structuredClone(priorLayout);
   const hadPriorNodes = priorLayout?.nodes !== undefined;
+  const hadPriorElements = priorCanvas?.elements !== undefined;
   draftCanvas.groups ??= []; draftCanvas.pages ??= []; draftCanvas.scenes ??= []; draftCanvas.links ??= []; draftLayout.nodes ??= {};
 
   /** @type {Array<Record<string, any>>} */ const layoutOps = [];
@@ -76,9 +79,10 @@ export function buildBatchMutationDraft({ priorCanvas, priorLayout, ops, options
   if (pinned) { Object.assign(draftLayout.nodes, pinned); layoutChanged = true; layoutOps.push({ kind: 'pin_nodes', nodes: pinned }); }
 
   /** @type {any[]} */ const results = [], /** @type {any[]} */ warnings = [];
-  /** @type {string[]} */ const rawBoardIds = [], /** @type {string[]} */ rawLinkIds = [], /** @type {string[]} */ rawSectionIds = [];
+  /** @type {string[]} */ const rawBoardIds = [], /** @type {string[]} */ rawLinkIds = [], /** @type {string[]} */ rawSectionIds = [], /** @type {string[]} */ rawElementIds = [];
   /** @type {Set<string>} */ const targetIds = new Set(), /** @type {Set<string>} */ removedIds = new Set();
   const applied = { sections: 0, boards: 0, links: 0, removed: 0 };
+  let appliedElements = 0;
 
   for (const op of ops) {
     const toolName = op.tool.startsWith('miyoo_') ? op.tool : `miyoo_${op.tool}`;
@@ -107,11 +111,30 @@ export function buildBatchMutationDraft({ priorCanvas, priorLayout, ops, options
       applied.links += 1; results.push({ tool: toolName, linkId: linked.linkId });
       continue;
     }
+    if (toolName === 'miyoo_upsert_element') {
+      const upEl = applyUpsertElementToDraft({ draftCanvas, draftLayout, args: opArgs });
+      if (upEl.layoutMutated) layoutChanged = true;
+      if (upEl.layoutOp) layoutOps.push(upEl.layoutOp);
+      rawElementIds.push(upEl.elementId); targetIds.add(upEl.elementId); removedIds.delete(upEl.elementId);
+      appliedElements += 1;
+      results.push({ tool: toolName, elementId: upEl.elementId, element: upEl.element, position: upEl.position });
+      continue;
+    }
+    if (toolName === 'miyoo_remove_element') {
+      const remEl = applyRemoveElementToDraft({ draftCanvas, draftLayout, args: opArgs });
+      if (remEl.layoutMutated) layoutChanged = true;
+      if (remEl.removedNodeIds.size) layoutOps.push({ kind: 'remove_nodes', nodeIds: [...remEl.removedNodeIds] });
+      rawElementIds.push(remEl.elementId); removedIds.add(remEl.elementId); targetIds.delete(remEl.elementId);
+      applied.removed += 1;
+      results.push({ tool: toolName, removedId: remEl.elementId });
+      continue;
+    }
     if (toolName === 'miyoo_remove') {
       const removed = applyCascadeRemoveToDraft({ draftCanvas, draftLayout, args: opArgs });
       if (removed.layoutMutated) layoutChanged = true;
       if (removed.removedNodeIds.size) layoutOps.push({ kind: 'remove_nodes', nodeIds: [...removed.removedNodeIds] });
       rawBoardIds.push(...removed.removedBoardIds); rawSectionIds.push(...removed.removedSectionIds); rawLinkIds.push(...removed.removedLinkIds);
+      if (removed.removedElementIds?.length) rawElementIds.push(...removed.removedElementIds);
       removedIds.add(opArgs.id);
       for (const nid of removed.removedNodeIds) removedIds.add(nid);
       for (const lid of removed.removedLinkIds) removedIds.add(lid);
@@ -122,12 +145,16 @@ export function buildBatchMutationDraft({ priorCanvas, priorLayout, ops, options
     throw mutationError(`batch_mutate 不支持的操作工具：${op.tool}`, 400);
   }
 
+  if (!hadPriorElements && Array.isArray(draftCanvas.elements) && draftCanvas.elements.length === 0) delete draftCanvas.elements;
   if (!hadPriorNodes && Object.keys(draftLayout.nodes).length === 0) delete draftLayout.nodes;
   if (layoutChanged && deepEqualJson(draftLayout, priorLayout)) layoutChanged = false;
 
   return {
-    draftCanvas, draftLayout, layoutChanged, layoutOps, applied, results, warnings,
+    draftCanvas, draftLayout, layoutChanged, layoutOps,
+    applied: appliedElements > 0 ? { ...applied, elements: appliedElements } : applied,
+    results, warnings,
     boardIds: [...new Set(rawBoardIds)], linkIds: [...new Set(rawLinkIds)], sectionIds: [...new Set(rawSectionIds)],
+    elementIds: [...new Set(rawElementIds)],
     targetIds: [...targetIds], removedIds: [...removedIds],
   };
 }
@@ -161,6 +188,12 @@ export function realignBatchLayoutDraft({ latestCanvas, latestLayout, draft, opt
       }
       continue;
     }
+    if (op.kind === 'upsert_element') {
+      if ((/** @type {Array<{ id?: string }>} */ (latestCanvas.elements ?? [])).some(el => el?.id === op.elementId)) {
+        setLayoutNodePosition(nextLayout, op.elementId, op.patchPos);
+      }
+      continue;
+    }
     if (op.kind === 'place_board') {
       const board = (latestCanvas.scenes ?? []).find((/** @type {any} */ b) => b?.id === op.boardId);
       if (!board) continue;
@@ -188,8 +221,10 @@ export function realignBatchLayoutDraft({ latestCanvas, latestLayout, draft, opt
 
   if (!hadPriorNodes && Object.keys(nextLayout.nodes).length === 0) delete nextLayout.nodes;
   const layoutChanged = !deepEqualJson(nextLayout, latestLayout);
-  const results = (draft.results ?? []).map((/** @type {any} */ r) => (
-    r?.tool === 'miyoo_upsert_board' && r.boardId ? { ...r, position: nextLayout.nodes?.[r.boardId] ?? null } : r
-  ));
+  const results = (draft.results ?? []).map((/** @type {any} */ r) => {
+    if (r?.tool === 'miyoo_upsert_board' && r.boardId) return { ...r, position: nextLayout.nodes?.[r.boardId] ?? null };
+    if (r?.tool === 'miyoo_upsert_element' && r.elementId) return { ...r, position: nextLayout.nodes?.[r.elementId] ?? null };
+    return r;
+  });
   return { draftLayout: nextLayout, layoutChanged, results };
 }

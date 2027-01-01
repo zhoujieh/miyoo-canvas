@@ -10,6 +10,7 @@ import {
   validateBoardUiTree,
 } from '@miyoo/schema/canvas-mutations';
 import { disposeQuietly } from '@miyoo/schema/errors';
+import { materializeBatchFrameSources } from '@miyoo/server/figma-import';
 import { recordLayoutWriteJournal } from '@miyoo/server/layout-guard';
 import { callMcpFastpath } from '../fastpath-client.mjs';
 import { logMcpStderr } from '../stderr-log.mjs';
@@ -66,15 +67,20 @@ async function applyBatchMutateOffline(file, args, { profileOpt, miyooHomeDir, o
   const journalDir = await resolveSafeJournalDir(file.projectRoot, profileOpt, miyooHomeDir);
   const devices = profile?.devices ?? {};
 
+  /** @type {Awaited<ReturnType<typeof materializeBatchFrameSources>> | null} */
+  let frameMaterialized = null;
   const { priorCanvas, initialLayoutEtag, initialDraft, writtenCanvas } = await retryConflict(async () => {
     const { data: pCanvas, etag: canvasEtag } = await read(canvasFile);
     const { data: pLayout, etag: layoutEtag } = await readLayout(layoutFile);
     checkDiagnostics(validateDocumentEnvelope('canvas', pCanvas));
     checkDiagnostics(validateDocumentEnvelope('layout', pLayout));
+    if (!frameMaterialized) {
+      frameMaterialized = await materializeBatchFrameSources(descDir, ops, { priorCanvas: pCanvas, projectDir: file.projectRoot });
+    }
     const built = buildBatchMutationDraft({
       priorCanvas: pCanvas,
       priorLayout: pLayout,
-      ops,
+      ops: frameMaterialized.ops,
       options: { profile, devices, ownerAgentId },
     });
     const legacyWarnings = await validateOfflineBatchDocs({
@@ -164,13 +170,15 @@ const batchOpSchema = {
   maxDepth: 10,
   maxProperties: 32,
   maxItems: 128,
-  maxBytes: 65536,
-  maxStringLength: 4096,
+  maxBytes: 524288,
+  maxStringLength: 262144,
   properties: {
     tool: enumeration(
       'miyoo_upsert_board', 'upsert_board',
       'miyoo_upsert_link', 'upsert_link',
       'miyoo_upsert_section', 'upsert_section',
+      'miyoo_upsert_element', 'upsert_element',
+      'miyoo_remove_element', 'remove_element',
       'miyoo_remove', 'remove',
     ),
     args: {
@@ -179,8 +187,8 @@ const batchOpSchema = {
       maxDepth: 9,
       maxProperties: 32,
       maxItems: 128,
-      maxBytes: 65536,
-      maxStringLength: 4096,
+      maxBytes: 524288,
+      maxStringLength: 262144,
     },
   },
 };
@@ -188,24 +196,28 @@ const batchOpSchema = {
 export const batchTools = [
   tool(
     'miyoo_batch_mutate',
-    '单事务原子批量修改画布：一次调用合并执行多块画板（支持 web/miniapp/native-app 含 uiTree）、多条连线 links 与分区 sections 创建或点亮。仅 1 次锁、1 次校验、1 次 canvas.json/layout.json 写盘；服务在线时直通内存状态引擎 0ms 推送 SSE 并写 SQLite op_log（actor_kind="agent"），离线自动回退单事务文件直写。',
+    '单事务原子批量修改画布：一次调用合并执行多块画板（支持 web/frame/miniapp/native-app 含 uiTree）、多条连线 links、分区 sections 与自由元素 elements（文本便签/参考贴图）增删改。仅 1 次锁、1 次校验、1 次 canvas.json/layout.json 写盘；服务在线时直通内存状态引擎 0ms 推送 SSE 并写 SQLite op_log（actor_kind="agent"），离线自动回退单事务文件直写。',
     {
       ops: {
         type: 'array', minItems: 1, maxItems: MAX_BATCH_MUTATE_OPS, maxDepth: 11,
-        maxProperties: 64, maxBytes: 262144, maxStringLength: 4096, items: batchOpSchema,
-        description: `按顺序执行的原子操作列表（1–${MAX_BATCH_MUTATE_OPS} 项），每项形如 { tool: "miyoo_upsert_board"|"miyoo_upsert_link"|"miyoo_upsert_section"|"miyoo_remove", args: {...} }。`,
+        maxProperties: 64, maxBytes: 524288, maxStringLength: 262144, items: batchOpSchema,
+        description: `按顺序执行的原子操作列表（1–${MAX_BATCH_MUTATE_OPS} 项），每项形如 { tool: "miyoo_upsert_board"|"miyoo_upsert_link"|"miyoo_upsert_section"|"miyoo_upsert_element"|"miyoo_remove_element"|"miyoo_remove", args: {...} }。`,
       },
       sections: {
         type: 'array', maxItems: 32, maxDepth: 4, maxProperties: 16, maxBytes: 32768, maxStringLength: 512,
         description: '可选便捷数组：批量新增或更新分区（先于 boards 执行）。',
       },
       boards: {
-        type: 'array', maxItems: 32, maxDepth: 10, maxProperties: 32, maxBytes: 196608, maxStringLength: 1024,
-        description: '可选便捷数组：批量新增或更新画板（支持 web/miniapp/native-app 含 uiTree）。',
+        type: 'array', maxItems: 32, maxDepth: 10, maxProperties: 32, maxBytes: 524288, maxStringLength: 262144,
+        description: '可选便捷数组：批量新增或更新画板（支持 web/frame/miniapp/native-app 含 uiTree）。',
       },
       links: {
         type: 'array', maxItems: 64, maxDepth: 5, maxProperties: 16, maxBytes: 65536, maxStringLength: 512,
         description: '可选便捷数组：批量新增或更新连线。',
+      },
+      elements: {
+        type: 'array', maxItems: 64, maxDepth: 4, maxProperties: 16, maxBytes: 131072, maxStringLength: 20480,
+        description: '可选便捷数组：批量新增或更新自由元素（text 便签 / image 参考贴图及 x/y/w/h）。',
       },
       agentId,
       agentName: name,
@@ -232,6 +244,7 @@ export async function handleBatchTool(toolName, args, ctx) {
       ...(args.sections !== undefined ? { sections: args.sections } : {}),
       ...(args.boards !== undefined ? { boards: args.boards } : {}),
       ...(args.links !== undefined ? { links: args.links } : {}),
+      ...(args.elements !== undefined ? { elements: args.elements } : {}),
       ...(effectiveAgentId ? { agentId: effectiveAgentId } : {}),
       ...(args.agentName ? { agentName: args.agentName } : {}),
       ...(args.label ? { label: args.label } : {}),

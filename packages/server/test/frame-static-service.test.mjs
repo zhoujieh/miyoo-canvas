@@ -183,11 +183,12 @@ test('handleFramesApiRequest enforces same-origin + page token and serves POST/P
       origin,
     });
     assert.equal(createRes.state.status, 201);
-    assert.deepEqual(JSON.parse(createRes.state.bodyText), {
-      ok: true,
-      frameId: 'frame-api-1',
-      path: 'frames/frame-api-1.html',
-    });
+    const createdBody = JSON.parse(createRes.state.bodyText);
+    assert.equal(createdBody.ok, true);
+    assert.equal(createdBody.frameId, 'frame-api-1');
+    assert.equal(createdBody.path, 'frames/frame-api-1.html');
+    assert.ok(typeof createdBody.etag === 'string' && createdBody.etag.startsWith('W/"'));
+    assert.equal(createRes.state.headers.ETag, createdBody.etag);
 
     // 4. PATCH /api/frames/:frameId 正常覆写
     const patchRes = createMockResponse();

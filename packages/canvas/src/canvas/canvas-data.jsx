@@ -10,7 +10,7 @@ import { sameJson } from '../lib/shared-utils.mjs';
 import { clearProjectPersistentSnapshots } from '../board/snapshot-store.mjs';
 import { createCapabilityGate } from '../workspace/capabilities.mjs';
 import { companionStreamStore } from '../agents/companion-stream-store.mjs';
-import { forwardFigmaImportSseEvent, sseTopicHub, tryForwardFigmaProgressMessage } from './sse-topic-hub.mjs';
+import { bindTopicSseEvents, emitSseStateRev, sseTopicHub, tryForwardFigmaProgressMessage } from './sse-topic-hub.mjs';
 
 export { sseTopicHub };
 /** @typedef {import('@miyoo/schema/document-types').DocumentName} DocumentName @typedef {import('@miyoo/schema/document-types').DocumentSchemaMap} DocumentSchemaMap @typedef {import('@miyoo/schema/document-types').LayoutDocument} LayoutDocument @typedef {import('@miyoo/schema/document-types').CanvasEtagMap} CanvasEtagMap @typedef {import('@miyoo/schema/document-types').CanvasDataSnapshot} CanvasDataSnapshot @typedef {import('@miyoo/schema/document-types').PatchDocumentOptions} PatchDocumentOptions @typedef {import('@miyoo/schema/document-types').PatchDocumentResult} PatchDocumentResult @typedef {import('@miyoo/schema/document-types').PatchDocumentFn} PatchDocumentFn */
@@ -427,22 +427,18 @@ export function useCanvasData() {
     events.addEventListener('thread-stream', receiveThreadStream);
     events.addEventListener('requirement-board', receiveRequirementBoard);
     events.addEventListener('component-library', receiveComponentLibrary);
-    events.addEventListener('figma-import-progress', forwardFigmaImportSseEvent);
+    bindTopicSseEvents(events);
     events.onopen = () => {
       setConnected(true);
-      if (deferredRefresh.current?.isDeferred()) {
-        deferredRefresh.current.markDirty();
-        return;
-      }
+      sseTopicHub.emit('sse-open', { reconnect: lastStateRevRef.current !== null });
+      if (deferredRefresh.current?.isDeferred()) { deferredRefresh.current.markDirty(); return; }
       void refresh(controller.signal);
     };
-    events.onerror = () => {
-      setConnected(false);
-      resetPresence();
-    };
+    events.onerror = () => { setConnected(false); resetPresence(); };
     events.onmessage = (/** @type {any} */ event) => {
       if (tryForwardFigmaProgressMessage(event.data)) return;
       const payload = parseSseStateEvent(event.data);
+      emitSseStateRev(payload);
       const decision = shouldRefreshForSseEvent({ payload, lastRev: lastStateRevRef.current, currentEtags: current.current?.etags, failed: failed.current, staleView: staleViewRef.current });
       lastStateRevRef.current = decision.nextRev;
       if (!decision.refresh) return;

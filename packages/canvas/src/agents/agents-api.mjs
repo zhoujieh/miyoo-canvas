@@ -19,6 +19,7 @@ export const AGENTS_API = Object.freeze({
   refresh: '/api/agents/refresh',
   threads: '/api/threads',
   agentCapabilities: '/api/agent-capabilities',
+  opLog: '/api/op-log',
 });
 
 /**
@@ -79,4 +80,13 @@ export function buildThreadsPath(query = '') {
  */
 export function buildAskUserAnswerPath(askId) {
   return `/api/ask-user/${encodeURIComponent(askId)}/answer`;
+}
+
+/**
+ * @param {number} sinceRev
+ * @returns {string}
+ */
+export function buildAgentOpLogPath(sinceRev) {
+  const safeRev = Number.isFinite(sinceRev) && sinceRev >= 0 ? Math.floor(sinceRev) : 0;
+  return `${AGENTS_API.opLog}?actorKind=agent&includeUndone=false&sinceRev=${safeRev}`;
 }

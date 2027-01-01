@@ -5,6 +5,7 @@
 
 import { defaultCommitProjectDocs } from '../figma/figma-import-commit.mjs';
 import { handleFigmaApiRequest } from '../figma/figma-import-service.mjs';
+import { profileDirFor } from '../project-location.mjs';
 import { handleFramesApiRequest } from './frames-api-handler.mjs';
 
 /**
@@ -84,8 +85,12 @@ export function createFramesFigmaRouteHandlers() {
           message: '公网评审模式禁止修改本地 Frame',
         });
       }
+      const resolvedProfileDir = ctx.deps.runtime.resolveEffectiveProfileDir?.(ctx.meta)
+        ?? (ctx.meta?.projectId ? profileDirFor(ctx.meta.projectId, ctx.deps.runtime.capturedMiyooHome) : null);
       return await handleFramesApiRequest({
         ...ctx,
+        projectDir: ctx.meta?.projectDir ?? null,
+        profileDir: resolvedProfileDir,
         verifyControlToken: (/** @type {string} */ token) => ctx.deps.security.validControlToken(token, ctx.deps.security.controlToken),
         verifyAgentToken: (/** @type {string} */ token) => ctx.rt?.events?.agents?.getByLeaseToken?.(token) ?? null,
       });

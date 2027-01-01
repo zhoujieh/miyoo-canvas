@@ -596,3 +596,5 @@ export async function handleFigmaApiRequest(ctx) {
     return replyJson(ctx, status, { ok: false, message: err instanceof Error ? err.message : 'Figma 接口处理异常' });
   }
 }
+
+export { materializeBatchFrameSources, materializeBoardFrameSource } from '../frames/frame-html-store.mjs';

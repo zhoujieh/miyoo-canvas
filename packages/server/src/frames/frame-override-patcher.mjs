@@ -13,6 +13,7 @@ import {
   computeFrameEtag,
   createFrameStoreError,
   escapeHtml,
+  matchesFrameEtag,
   resolveFrameHtmlPath,
   unescapeHtmlAttr,
 } from './frame-html-store.mjs';
@@ -284,24 +285,33 @@ async function withFrameLock(lockKey, task) {
 }
 
 /**
- * 原子覆写指定 Frame HTML 的节点样式与叶子纯文本。
+ * 原子覆写指定 Frame HTML 的节点样式与叶子纯文本（可选 If-Match / expectedEtag CAS 保护）。
  * @param {string} descDir
  * @param {string} frameId
- * @param {{ ops: Array<{ nodeId: string, styles?: Record<string, string | null>, text?: string }> }} payload
+ * @param {{ ops: Array<{ nodeId: string, styles?: Record<string, string | null>, text?: string }>, expectedEtag?: string | null }} payload
+ * @param {{ expectedEtag?: string | null }} [options]
  * @returns {Promise<{ ok: true, frameId: string, etag: string }>}
  */
-export async function patchFrameHtml(descDir, frameId, payload) {
+export async function patchFrameHtml(descDir, frameId, payload, options = {}) {
   if (!payload || typeof payload !== 'object' || !Array.isArray(payload.ops)) {
     throw createFrameStoreError(422, 'PATCH_OPS_INVALID', '请求体必须包含 ops 数组');
   }
   if (payload.ops.length === 0 || payload.ops.length > MAX_OPS_PER_PATCH) {
     throw createFrameStoreError(422, 'PATCH_OPS_RANGE', `ops 数量必须在 1 到 ${MAX_OPS_PER_PATCH} 之间`);
   }
+  const expectedEtag = options?.expectedEtag ?? payload.expectedEtag ?? null;
   const normalizedOps = payload.ops.map((op, index) => normalizePatchOp(op, index));
   const resolved = await resolveFrameHtmlPath(descDir, frameId, { mustExist: true });
 
   return withFrameLock(resolved.filePath, async () => {
     let html = await readFile(resolved.filePath, 'utf8');
+    const currentEtag = computeFrameEtag(html);
+    if (typeof expectedEtag === 'string' && expectedEtag.trim() && !matchesFrameEtag(expectedEtag, currentEtag)) {
+      throw Object.assign(
+        createFrameStoreError(409, 'FRAME_ETAG_CONFLICT', 'Frame HTML 已被外部修改，请刷新后重试'),
+        { currentEtag },
+      );
+    }
     const overrides = parseExistingOverrides(html);
     let stylesTouched = false;
 

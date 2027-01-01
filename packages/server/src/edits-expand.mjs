@@ -164,3 +164,61 @@ export function applyAddScene(data, body, helpers) {
     data.links.push(structuredClone(body.link));
   }
 }
+
+const ENTITY_DELTA_COLLECTIONS = ['groups', 'pages', 'scenes', 'links', 'elements'];
+
+/**
+ * 原子应用多集合实体级差量恢复（供撤销/重做 Agent 改动使用，完整 Schema 校验由 `editDocument` 兜底）。
+ * @param {Record<string, unknown>} data
+ * @param {Record<string, unknown>} body
+ * @param {{ object: (v: unknown) => boolean, requireObject: (v: unknown, fields: string[], at: string) => void, requireId: (v: unknown, at: string) => void, reject: (status: number, code: string, at: string, msg: string) => never }} helpers
+ */
+export function applyEntityDelta(data, body, helpers) {
+  const { object, requireObject, requireId, reject } = helpers;
+  requireObject(body, ['op', 'collections'], '/canvas.json');
+  if (!object(body.collections)) reject(422, 'PATCH_INVALID', '/canvas.json/collections', 'collections 必须是对象');
+  const collections = /** @type {Record<string, unknown>} */ (body.collections);
+  requireObject(collections, ENTITY_DELTA_COLLECTIONS, '/canvas.json/collections');
+  const keys = Object.keys(collections);
+  if (!keys.length) reject(422, 'PATCH_INVALID', '/canvas.json/collections', 'collections 不能为空');
+
+  for (const col of keys) {
+    const rawEntries = collections[col];
+    if (!Array.isArray(rawEntries)) reject(422, 'PATCH_INVALID', `/canvas.json/${col}`, '集合差量必须是数组');
+    const entries = /** @type {unknown[]} */ (rawEntries);
+    if (data[col] !== undefined && !Array.isArray(data[col])) {
+      reject(422, 'STRUCTURE_INVALID', `/canvas.json/${col}`, '现有集合格式无效');
+    }
+    const list = /** @type {Array<{ id?: string }>} */ (Array.isArray(data[col]) ? data[col] : (data[col] = []));
+    const toRemove = new Set();
+    /** @type {Array<{ id: string, index: number | null, item: Record<string, unknown> }>} */
+    const toUpsert = [];
+    for (const rawEntry of entries) {
+      if (!object(rawEntry)) reject(422, 'PATCH_INVALID', `/canvas.json/${col}`, '差量条目必须是对象');
+      const entry = /** @type {Record<string, unknown>} */ (rawEntry);
+      requireObject(entry, ['id', 'index', 'item'], `/canvas.json/${col}`);
+      requireId(entry.id, `/canvas.json/${col}/id`);
+      const entryId = /** @type {string} */ (entry.id);
+      if (entry.item === null) {
+        toRemove.add(entryId);
+      } else {
+        const entryItem = /** @type {Record<string, unknown>} */ (entry.item);
+        if (!object(entryItem) || entryItem.id !== entryId) {
+          reject(422, 'PATCH_INVALID', `/canvas.json/${col}`, '差量条目 item 必须是与 id 匹配的对象');
+        }
+        const idx = typeof entry.index === 'number' && Number.isInteger(entry.index) && entry.index >= 0 ? entry.index : null;
+        toUpsert.push({ id: entryId, index: idx, item: structuredClone(entryItem) });
+      }
+    }
+    if (toRemove.size) {
+      data[col] = list.filter(item => !toRemove.has(item?.id));
+    }
+    const targetList = /** @type {Array<{ id?: string }>} */ (data[col]);
+    toUpsert.sort((a, b) => (a.index ?? Number.MAX_SAFE_INTEGER) - (b.index ?? Number.MAX_SAFE_INTEGER));
+    for (const entry of toUpsert) {
+      const existingIdx = targetList.findIndex(item => item?.id === entry.id);
+      if (existingIdx >= 0) targetList[existingIdx] = entry.item;
+      else targetList.splice(entry.index === null ? targetList.length : Math.min(entry.index, targetList.length), 0, entry.item);
+    }
+  }
+}

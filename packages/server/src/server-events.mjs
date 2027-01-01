@@ -172,6 +172,22 @@ function createFigmaProgressEmitter(broadcast, isPublicReview) {
   };
 }
 
+/** @param {string} name @param {Record<string, unknown>} data */
+function formatNamedSse(name, data) {
+  return `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
+}
+
+/** @param {(message: string) => void} broadcast @param {boolean} isPublicReview @param {{ rev?: number, etag?: string | null, patch?: Record<string, unknown> | null, ssePayload?: unknown }} event */
+function broadcastFrameStateEvent(broadcast, isPublicReview, event) {
+  if (!isPublicReview) {
+    broadcast(formatNamedSse('frame', {
+      rev: event.rev, etag: event.etag ?? null, op: event.patch?.op ?? 'frame_update', frameId: event.patch?.frameId ?? null,
+      ...(event.patch?.path ? { path: event.patch.path } : {}), ...(event.patch?.deleted !== undefined ? { deleted: event.patch.deleted } : {}),
+    }));
+  }
+  broadcast('data: ' + JSON.stringify(event.ssePayload) + '\n\n');
+}
+
 /**
  * @param {string} descDir
  * @param {Record<string, any>} [options]
@@ -265,6 +281,7 @@ export function createProjectEvents(descDir, {
     /** @param {any} event */
     onEvent(event) {
       if (event.doc === 'changes') { if (!isPublicReview) broadcast(changesEvent({ etag: event.etag, rev: event.rev, delta: event.delta })); return; }
+      if (event.doc === 'frame') { broadcastFrameStateEvent(broadcast, isPublicReview, event); return; }
       if (event.doc === 'requirementBoard' || event.doc === 'metricsSnapshots') { broadcast(requirementBoardEvent({ kind: event.doc === 'metricsSnapshots' ? 'metrics' : 'board', updatedAt: new Date().toISOString() })); return; }
       if (event.doc === 'agentSessions') {
         if (!isPublicReview) {
@@ -294,9 +311,7 @@ export function createProjectEvents(descDir, {
     /** @param {any} payload */
     notifyMutation: payload => stateEngine.notifyMutation(payload),
     withInternalWrite: stateEngine.withInternalWrite, notifyChangesUpdated,
-    /** @param {number} sinceRev */
-    getDeltaSince: sinceRev => stateEngine.getDeltaSince(sinceRev),
-    getRev: () => stateEngine.getRev(),
+    getDeltaSince: (/** @type {number} */ sinceRev) => stateEngine.getDeltaSince(sinceRev), getRev: () => stateEngine.getRev(),
     /** @param {any} payload */
     emitThreadStream(payload) {
       if (!payload || typeof payload !== 'object' || isPublicReview) return;
@@ -314,6 +329,7 @@ export function createProjectEvents(descDir, {
       }));
     },
     emitFigmaImportProgress: createFigmaProgressEmitter(broadcast, isPublicReview),
+    emitOpLog: (/** @type {Record<string, unknown>} */ payload) => { if (payload && typeof payload === 'object' && !isPublicReview) broadcast(formatNamedSse('op-log', payload)); },
     emitComponentLibrary: (/** @type {any} */ payload) => componentLibrary.emit(payload),
     /** @param {string[]} files */
     rebindComponentLibraryWatchers: files => componentLibrary.rebind(files),

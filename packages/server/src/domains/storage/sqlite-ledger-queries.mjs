@@ -130,3 +130,49 @@ export function queryLedgerThreadTurnsSql(db, {
   }
   return parsed;
 }
+
+/**
+ * 在 SQL 层按 `rev > ?` 增量拉取 `op_log`（支持只读库直查）。
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {{
+ *   sinceRev?: number,
+ *   actorKind?: string | null,
+ *   includeUndone?: boolean,
+ *   limit?: number,
+ *   parseJson: (raw: string, fallback: unknown, scope: string | null) => unknown,
+ * }} opts
+ */
+export function queryOpLogSinceSql(db, {
+  sinceRev = 0,
+  actorKind = null,
+  includeUndone = true,
+  limit = 200,
+  parseJson,
+}) {
+  const baselineRev = Number.isFinite(Number(sinceRev)) ? Math.max(0, Math.floor(Number(sinceRev))) : 0;
+  /** @type {string[]} */
+  const clauses = ['rev > ?'];
+  /** @type {(string | number)[]} */
+  const params = [baselineRev];
+  if (actorKind === 'agent' || actorKind === 'human') {
+    clauses.push('actor_kind = ?');
+    params.push(actorKind);
+  }
+  if (!includeUndone) clauses.push('undone = 0');
+  const maxRows = Math.max(1, Math.min(500, Number(limit) || 200));
+  const sql = `SELECT * FROM op_log WHERE ${clauses.join(' AND ')} ORDER BY rev ASC, op_id ASC LIMIT ?`;
+  const rows = /** @type {Array<Record<string, unknown>>} */ (db.prepare(sql).all(...params, maxRows));
+  return rows.map(row => ({
+    opId: Number(row.op_id),
+    rev: Number(row.rev),
+    actorKind: row.actor_kind,
+    actorId: row.actor_id ?? null,
+    doc: row.doc,
+    opType: row.op_type ?? null,
+    sceneId: row.scene_id ?? null,
+    footprint: typeof row.footprint_json === 'string' && row.footprint_json ? parseJson(row.footprint_json, null, 'readOpLogSince-footprint') : null,
+    command: typeof row.command_json === 'string' ? parseJson(row.command_json, row.command_json, 'readOpLogSince-command') : null,
+    undone: Boolean(row.undone),
+    createdAt: row.created_at,
+  }));
+}

@@ -32,7 +32,8 @@ import { loadProjectMocks } from './mock-engine.mjs';
 import { acquireProjectDocsLock } from './mutation-coordinator.mjs';
 import { readRequirementBoardState } from './requirement-board-api.mjs';
 import { authorizeLocalProtectedRequest } from './domains/security-public/local-trust-auth.mjs';
-import { appendOpLog } from './sqlite-ledger.mjs';
+import { notifyFastpathFrameResults, recordAgentFastpathOp } from './domains/storage/agent-undo-delta.mjs';
+import { materializeBatchFrameSources, materializeBoardFrameSource } from './frames/frame-html-store.mjs';
 
 const LOOPBACK_ADDRS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const MAX_CONFLICT_RETRIES = 8;
@@ -106,10 +107,10 @@ function summarizeRelayScenes(canvas) {
 
 /**
  * 在有序多文档锁与 withInternalWrite 保护下提交 canvas + layout 双文档，支持 layout 冲突对齐最新 canvas 与回滚防失步
- * @param {{ projectDir: string, descDir: string, profileDir: any, rt: any, actorId: string, opType: string, buildDraft: (ctx: { priorCanvas: any, priorLayout: any, profile: any, devices: any }) => Promise<any>, realignLayout: (ctx: { latestCanvas: any, latestLayout: any, draft: any, profile: any, devices: any }) => Promise<any> }} params
+ * @param {{ projectDir: string, descDir: string, profileDir: any, rt: any, actorId: string, opType: string, label?: string | null, buildDraft: (ctx: { priorCanvas: any, priorLayout: any, profile: any, devices: any }) => Promise<any>, realignLayout: (ctx: { latestCanvas: any, latestLayout: any, draft: any, profile: any, devices: any }) => Promise<any> }} params
  */
 async function commitCanvasAndLayout({
-  projectDir, descDir, profileDir, rt, actorId, opType, buildDraft, realignLayout,
+  projectDir, descDir, profileDir, rt, actorId, opType, label = null, buildDraft, realignLayout,
 }) {
   const canvasFile = path.join(descDir, 'canvas.json');
   const layoutFile = path.join(descDir, 'layout.json');
@@ -199,30 +200,28 @@ async function commitCanvasAndLayout({
     if (writtenLayout && profileDir) await recordLayoutWriteJournal(profileDir, writtenLayout.etag, 'mcp');
     rt?.events?.layoutGuard?.recordKnownCanvas?.(writtenCanvas.data, writtenCanvas.etag);
     if (writtenLayout) rt?.events?.layoutGuard?.recordKnownWrite?.(writtenLayout.etag, writtenLayout.data, writtenCanvas.data);
+    notifyFastpathFrameResults(rt, draft.frameResults);
 
-    const { boardIds = [], linkIds = [], sectionIds = [] } = draft;
+    const { boardIds = [], linkIds = [], sectionIds = [], elementIds = [] } = draft;
     const canvasMut = rt?.events?.notifyMutation?.({
       doc: 'canvas', etag: writtenCanvas.etag, stat: canvasStat,
-      patch: { op: opType, ...(draft.applied ? { applied: draft.applied } : {}), boardIds, linkIds, sectionIds },
+      patch: { op: opType, ...(draft.applied ? { applied: draft.applied } : {}), boardIds, linkIds, sectionIds, ...(elementIds.length ? { elementIds } : {}) },
     });
     const layoutMut = writtenLayout
-      ? rt?.events?.notifyMutation?.({
-          doc: 'layout', etag: writtenLayout.etag, stat: layoutStat,
-          patch: { op: opType, boardIds },
-        })
+      ? rt?.events?.notifyMutation?.({ doc: 'layout', etag: writtenLayout.etag, stat: layoutStat, patch: { op: opType, boardIds } })
       : null;
     const rev = layoutMut?.rev ?? canvasMut?.rev ?? rt?.events?.getRev?.() ?? null;
-    if (profileDir) {
-      try {
-        appendOpLog(/** @type {any} */ ({
-          projectDir, profileDir, actorKind: 'agent', actorId: actorId ?? 'mcp-agent', rev,
-          doc: 'canvas', opType,
-          sceneId: boardIds[0] ? resolveBoardGroupId(writtenCanvas.data, boardIds[0]) : (sectionIds[0] ?? null),
-          footprint: { boardIds, linkIds, sectionIds },
-          command: { action: opType, ...(draft.applied ? { applied: draft.applied } : {}), canvasEtag: writtenCanvas.etag, ...(writtenLayout && { layoutEtag: writtenLayout.etag }) },
-        }));
-      } catch { /* op_log 异常不阻断主写路径 */ }
-    }
+    const touchedSet = new Set([...boardIds, ...sectionIds, ...elementIds]);
+    const frozenLayoutIds = (/** @type {Array<{ kind?: string, nodes?: Record<string, unknown> }>} */ (draft.layoutOps ?? []))
+      .filter(op => op?.kind === 'pin_nodes')
+      .flatMap(op => Object.keys(op.nodes ?? {})).filter(id => !touchedSet.has(id));
+    recordAgentFastpathOp({
+      projectDir, profileDir, rt, actorId, rev, doc: 'canvas', opType, label,
+      sceneId: boardIds[0] ? resolveBoardGroupId(writtenCanvas.data, boardIds[0]) : (sectionIds[0] ?? null),
+      footprint: { boardIds, linkIds, sectionIds, ...(elementIds.length ? { elementIds } : {}) },
+      command: { action: opType, ...(draft.applied ? { applied: draft.applied } : {}), canvasEtag: writtenCanvas.etag, ...(writtenLayout && { layoutEtag: writtenLayout.etag }) },
+      priorCanvas, nextCanvas: writtenCanvas.data, priorLayout, nextLayout: writtenLayout ? writtenLayout.data : priorLayout, frozenLayoutIds,
+    });
     return { draft, writtenCanvas, writtenLayout, finalLayoutEtag, rev };
   }));
 }
@@ -230,15 +229,17 @@ async function commitCanvasAndLayout({
 /** @param {{ projectDir: string, descDir: string, profileDir: any, rt: any, body: any, actorId: string }} params */
 export async function executeBatchMutate({ projectDir, descDir, profileDir, rt, body, actorId }) {
   const ops = collectBatchMutationOps(body);
+  /** @type {Awaited<ReturnType<typeof materializeBatchFrameSources>> | null} */ let frameMaterialized = null;
   const { draft, writtenCanvas, writtenLayout, finalLayoutEtag, rev } = await commitCanvasAndLayout({
-    projectDir, descDir, profileDir, rt, actorId, opType: 'batch_mutate',
+    projectDir, descDir, profileDir, rt, actorId, opType: 'batch_mutate', label: body.label ?? null,
     buildDraft: async ({ priorCanvas, priorLayout, profile, devices }) => {
-      const built = buildBatchMutationDraft({ priorCanvas, priorLayout, ops, options: { profile, devices, ownerAgentId: actorId } });
+      if (!frameMaterialized) frameMaterialized = await materializeBatchFrameSources(descDir, ops, { priorCanvas, projectDir });
+      const built = buildBatchMutationDraft({ priorCanvas, priorLayout, ops: frameMaterialized.ops, options: { profile, devices, ownerAgentId: actorId } });
       const { legacyWarnings } = await validateScopedDocs({
         draftCanvas: built.draftCanvas, draftLayout: built.draftLayout, profile, profileDir, descDir,
         targetIds: built.targetIds, removedIds: built.removedIds,
       });
-      return { ...built, warnings: [...built.warnings, ...legacyWarnings] };
+      return { ...built, frameResults: frameMaterialized.frameResults, warnings: [...built.warnings, ...legacyWarnings] };
     },
     realignLayout: async ({ latestCanvas, latestLayout, draft: prevDraft, profile, devices }) => {
       const realigned = realignBatchLayoutDraft({ latestCanvas, latestLayout, draft: prevDraft, options: { profile, devices } });
@@ -259,9 +260,12 @@ export async function executeBatchMutate({ projectDir, descDir, profileDir, rt, 
 
 /** @param {{ projectDir: string, descDir: string, profileDir: any, rt: any, body: any, actorId: string }} params */
 async function executeSingleBoardFastpath({ projectDir, descDir, profileDir, rt, body, actorId }) {
+  /** @type {Awaited<ReturnType<typeof materializeBoardFrameSource>> | null} */ let frameMaterialized = null;
   const { draft, writtenCanvas, writtenLayout } = await commitCanvasAndLayout({
-    projectDir, descDir, profileDir, rt, actorId, opType: 'upsert_board',
+    projectDir, descDir, profileDir, rt, actorId, opType: 'upsert_board', label: body.label ?? null,
     buildDraft: async ({ priorCanvas, priorLayout, profile, devices }) => {
+      const existingBoard = (/** @type {Array<{ id?: string, source?: Record<string, unknown> }>} */ (priorCanvas.scenes ?? [])).find(s => s?.id === body.boardId) ?? null;
+      if (!frameMaterialized) frameMaterialized = await materializeBoardFrameSource(descDir, body, { existingBoard, projectDir });
       const draftCanvas = structuredClone(priorCanvas);
       const draftLayout = structuredClone(priorLayout);
       const hadPriorNodes = priorLayout?.nodes !== undefined;
@@ -271,7 +275,7 @@ async function executeSingleBoardFastpath({ projectDir, descDir, profileDir, rt,
       /** @type {any[]} */ const layoutOps = [];
       if (pinned) { Object.assign(draftLayout.nodes, pinned); layoutChanged = true; layoutOps.push({ kind: 'pin_nodes', nodes: pinned }); }
       const up = applyUpsertBoardToDraft({
-        draftCanvas, draftLayout, args: body, options: { profile, devices, ownerAgentId: actorId, strictSingleBoard: true },
+        draftCanvas, draftLayout, args: frameMaterialized.args, options: { profile, devices, ownerAgentId: actorId, strictSingleBoard: true },
       });
       if (up.layoutMutated) layoutChanged = true;
       if (up.layoutOp) layoutOps.push(up.layoutOp);
@@ -284,6 +288,7 @@ async function executeSingleBoardFastpath({ projectDir, descDir, profileDir, rt,
       const diagWarnings = collectBoardDiagnosticWarnings({ board: up.board, scenePath: up.scenePath, diagnostics: allDiagnostics, profile });
       return {
         draftCanvas, draftLayout, layoutChanged, layoutOps, up,
+        frameResults: frameMaterialized.frameResult ? [frameMaterialized.frameResult] : [],
         warnings: [...up.warnings, ...diagWarnings, ...legacyWarnings],
         boardIds: [up.boardId], linkIds: [], sectionIds: up.createdSectionIds, targetIds, removedIds: [],
       };
@@ -408,9 +413,11 @@ async function executeUpsertLinkFastpath({ projectDir, descDir, profileDir, rt, 
   const profile = await readProfileSafe(profileDir);
   return acquireProjectDocsLock(projectDir || descDir, ['canvas'], () => runWithRtInternalWrite(rt, ['canvas'], async () => {
     /** @type {any} */ let linked, /** @type {any} */ written, /** @type {any[]} */ legacyWarnings = [];
+    let savedPriorCanvas = null;
     for (let attempt = 0; ; attempt += 1) {
       const { data: priorCanvas, etag } = await read(canvasFile);
       assertNoErrors(validateDocumentEnvelope('canvas', priorCanvas));
+      savedPriorCanvas = priorCanvas;
       const draftCanvas = structuredClone(priorCanvas);
       linked = applyUpsertLinkToDraft({ draftCanvas, args: body });
       ({ legacyWarnings } = await validateScopedDocs({ draftCanvas, profile, profileDir, descDir, targetIds: [linked.linkId] }));
@@ -430,17 +437,13 @@ async function executeUpsertLinkFastpath({ projectDir, descDir, profileDir, rt, 
     const mut = rt?.events?.notifyMutation?.({
       doc: 'canvas', etag: written.etag, stat, patch: { op: 'upsert_link', linkIds: [linked.linkId] },
     });
-    const rev = mut?.rev ?? rt?.events?.getRev?.() ?? null;
-    if (profileDir) {
-      try {
-        appendOpLog(/** @type {any} */ ({
-          projectDir, profileDir, actorKind: 'agent', actorId, rev, doc: 'canvas', opType: 'upsert_link',
-          sceneId: resolveBoardGroupId(written.data, linked.link.from),
-          footprint: { boardIds: [linked.link.from, linked.link.to], linkIds: [linked.linkId], sectionIds: [] },
-          command: { action: 'upsert_link', linkId: linked.linkId, canvasEtag: written.etag },
-        }));
-      } catch { /* op_log 异常不阻断主写路径 */ }
-    }
+    recordAgentFastpathOp({
+      projectDir, profileDir, rt, actorId, rev: mut?.rev ?? rt?.events?.getRev?.() ?? null, doc: 'canvas', opType: 'upsert_link',
+      label: body.label ?? null, sceneId: resolveBoardGroupId(written.data, linked.link.from),
+      footprint: { boardIds: [linked.link.from, linked.link.to], linkIds: [linked.linkId], sectionIds: [] },
+      command: { action: 'upsert_link', linkId: linked.linkId, canvasEtag: written.etag },
+      priorCanvas: savedPriorCanvas, nextCanvas: written.data,
+    });
     return { link: linked.link, ...(legacyWarnings.length ? { warnings: legacyWarnings } : {}) };
   }));
 }
@@ -463,9 +466,11 @@ async function executeArrangeSectionFastpath({ projectDir, descDir, profileDir, 
     const { data: canvas } = await read(canvasFile);
     assertNoErrors(validateDocumentEnvelope('canvas', canvas));
     /** @type {any} */ let plan, /** @type {any} */ written = null, /** @type {any} */ layoutEtag = null;
+    let savedPriorLayout = null;
     for (let attempt = 0; ; attempt += 1) {
       const current = await readLayoutSafe(layoutFile);
       assertNoErrors(validateDocumentEnvelope('layout', current.data));
+      savedPriorLayout = current.data;
       plan = planArrangeSections({ canvas, layout: current.data, devices: profile?.devices ?? {}, sectionIds, fitOnly });
       layoutEtag = current.etag;
       if (!plan.changed) break;
@@ -490,15 +495,12 @@ async function executeArrangeSectionFastpath({ projectDir, descDir, profileDir, 
       const mut = rt?.events?.notifyMutation?.({
         doc: 'layout', etag: written.etag, stat, patch: { op: 'arrange_section', sectionIds },
       });
-      if (profileDir) {
-        try {
-          appendOpLog(/** @type {any} */ ({
-            projectDir, profileDir, actorKind: 'agent', actorId, rev: mut?.rev ?? rt?.events?.getRev?.() ?? null,
-            doc: 'layout', opType: 'arrange_section', sceneId: sectionIds[0] ?? null,
-            footprint: { boardIds: [], linkIds: [], sectionIds }, command: { action: 'arrange_section', fitOnly, sectionIds, layoutEtag },
-          }));
-        } catch { /* op_log 异常不阻断主写路径 */ }
-      }
+      recordAgentFastpathOp({
+        projectDir, profileDir, rt, actorId, rev: mut?.rev ?? rt?.events?.getRev?.() ?? null, doc: 'layout', opType: 'arrange_section',
+        label: body.label ?? null, sceneId: sectionIds[0] ?? null, footprint: { boardIds: [], linkIds: [], sectionIds },
+        command: { action: 'arrange_section', fitOnly, sectionIds, layoutEtag },
+        priorLayout: savedPriorLayout, nextLayout: written.data,
+      });
     }
     return {
       ok: true, fitOnly: plan.fitOnly, changed: plan.changed, totalMovedBoards: plan.totalMovedBoards,
@@ -574,7 +576,7 @@ async function executeChangesFastpath({ body, headers, tokenAgent, authedByToken
 /** @param {any} request @param {Record<string, any>} [opts] */
 export async function handleMcpFastpath(request, {
   origin, meta, rt, profileDir, miyooHomeDir = null, hostAdapter = null, serverPort = null,
-  isPublicReview = false, readJsonBody, verifyControlToken = null, verifyAgentToken = null, maxBytes = 512 * 1024,
+  isPublicReview = false, readJsonBody, verifyControlToken = null, verifyAgentToken = null, maxBytes = 1024 * 1024,
 } = {}) {
   if (isPublicReview) return { status: 403, body: { code: 'PUBLIC_FORBIDDEN', message: '公网评审模式禁止访问 MCP 直通通道' } };
   if (request.method !== 'POST') return { status: 405, headers: { Allow: 'POST' }, body: { message: '请求方法不受支持' } };
