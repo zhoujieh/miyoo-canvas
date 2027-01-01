@@ -6,11 +6,11 @@ import path from 'node:path';
 import test from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
 import { start } from '../src/server.mjs';
-import { projectIdFor } from '../src/project-location.mjs';
-import { createMockHitTracker, saveMockProfile, validateMockProfileIssues } from '../src/mock-engine.mjs';
-import { buildScenarioProxyContext, createMainCookieMirror } from '../src/proxy-scenarios.mjs';
-import { buildCloudProfile, loadCloudConfig } from '../src/cloud-config.mjs';
-import { proxyRequest, proxyRuntime } from '../src/proxy.mjs';
+import { projectIdFor } from '../src/domains/kernel/project-location.mjs';
+import { createMockHitTracker, saveMockProfile, validateMockProfileIssues } from '../src/domains/surfaces/mock-engine.mjs';
+import { buildScenarioProxyContext, createMainCookieMirror } from '../src/domains/proxy-snapshot/proxy-scenarios.mjs';
+import { buildCloudProfile, loadCloudConfig } from '../src/domains/security-public/cloud-config.mjs';
+import { proxyRequest, proxyRuntime } from '../src/domains/proxy-snapshot/proxy.mjs';
 
 const exampleCanvas = new URL('./fixtures/schema-v0/canvas', import.meta.url);
 

@@ -1,6 +1,6 @@
 // @ts-check
-import { BATCH_STATUS } from '../../changes-sync.mjs';
-import { createDefaultHostAdapter, markDeliveryBatchesRead } from '../../host-wakeup.mjs';
+import { BATCH_STATUS } from './changes-sync.mjs';
+import { createDefaultHostAdapter, markDeliveryBatchesRead } from '../agents-host/host-wakeup.mjs';
 
 const READABLE_BATCH_STATUSES = new Set([
   BATCH_STATUS.SENDING,

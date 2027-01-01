@@ -3,17 +3,17 @@ import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { createAskUserHub } from '../src/ask-user.mjs';
+import { createAskUserHub } from '../src/domains/collab/ask-user.mjs';
 import {
   TRUST_DOMAINS,
   createZeroTrustRouteGuard,
   redactOutboundPayload,
   resolveTrustDomain,
   verifySameOriginAndPageToken,
-} from '../src/security-gateway.mjs';
-import { closeAllLedgers } from '../src/sqlite-ledger.mjs';
-import { saveThreadTurn } from '../src/thread-store.mjs';
-import { handleV14ProjectRoute } from '../src/v14-routes.mjs';
+} from '../src/domains/security-public/security-gateway.mjs';
+import { closeAllLedgers } from '../src/domains/storage/sqlite-ledger.mjs';
+import { saveThreadTurn } from '../src/domains/storage/thread-store.mjs';
+import { handleV14ProjectRoute } from '../src/domains/kernel/v14-routes.mjs';
 
 test('[鉴权] security-gateway：信任域解析严格区分 local-owner / trusted-agent / public-reviewer 且公网禁提权', () => {
   const verifyAgentToken = tok => tok === 'valid-agent-lease';

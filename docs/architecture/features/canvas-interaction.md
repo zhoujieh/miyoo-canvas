@@ -10,7 +10,7 @@
 ## 核心入口
 - 工作区与画布：`packages/canvas/src/workspace.jsx`、`packages/canvas/src/canvas/canvas.jsx`、`packages/canvas/src/canvas/board-selection.mjs`
 - 撤销引擎：`packages/canvas/src/history/history-engine.mjs`
-- 自由元素：`packages/canvas/src/canvas/use-free-elements.jsx`、`packages/canvas/src/canvas/free-element-node.jsx`、`packages/server/src/assets.mjs`
+- 自由元素：`packages/canvas/src/canvas/use-free-elements.jsx`、`packages/canvas/src/canvas/free-element-node.jsx`、`packages/server/src/domains/storage/assets.mjs`
 - 修改单与评审浮层：`packages/canvas/src/review/canvas-review.jsx`、`packages/canvas/src/inspector/unified-change-sheet.jsx`、`packages/canvas/src/inspector/style-inspector.jsx`
 
 ## 怎么验

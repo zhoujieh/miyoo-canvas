@@ -3,7 +3,7 @@ import { spawn as nodeSpawn } from 'node:child_process';
 import path from 'node:path';
 import { disposeQuietly } from '@miyoo/schema/errors';
 import { pidAlive } from '@miyoo/schema/host';
-import { redactHeadersAndSecrets } from '../../public-redaction.mjs';
+import { redactHeadersAndSecrets } from '../security-public/public-redaction.mjs';
 
 const DEFAULT_KILL_GRACE_MS = 1500;
 const DEFAULT_STDERR_MAX_LINES = 20;

@@ -6,7 +6,7 @@ import {
   getLiveAttachDriver,
   registerLiveAttachDriver,
   unregisterLiveAttachDriver,
-} from '../src/native-surfaces.mjs';
+} from '../src/domains/surfaces/native-surfaces.mjs';
 
 test('[沙箱] native-surfaces：UiNodeTree 空间索引缓存、命中测试与 LRU 驱逐', () => {
   const registry = createNativeSurfaceRegistry({ maxCachedTrees: 2, cellSize: 32 });

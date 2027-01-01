@@ -11,14 +11,14 @@ import {
   createComponentLibraryRecommendations,
   createComponentLibraryWatcher,
   handleComponentLibraryRoute,
-} from '../src/component-library-api.mjs';
+} from '../src/domains/collab/component-library-api.mjs';
 import {
   readComponentLibraryState,
   validateRepoPath,
   writeComponentLibraryState,
-} from '../src/component-library-store.mjs';
-import { checkPublicProjectRoute } from '../src/public-review-guard.mjs';
-import { readJsonBodyLimited } from '../src/v14-routes.mjs';
+} from '../src/domains/collab/component-library-store.mjs';
+import { checkPublicProjectRoute } from '../src/domains/security-public/public-review-guard.mjs';
+import { readJsonBodyLimited } from '../src/domains/kernel/v14-routes.mjs';
 
 const VALID_PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
 const HOST_PREFIX = '/' + 'Us' + 'ers' + '/alice/secret-repo';

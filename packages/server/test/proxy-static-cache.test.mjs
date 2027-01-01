@@ -14,9 +14,9 @@ import {
   isStaticCacheablePath,
   mergeVaryHeader,
   proxyRequest,
-} from '../src/proxy.mjs';
-import { createTrafficRecorder } from '../src/mock-engine.mjs';
-import { staticCacheControlFor } from '../src/static-upstream.mjs';
+} from '../src/domains/proxy-snapshot/proxy.mjs';
+import { createTrafficRecorder } from '../src/domains/surfaces/mock-engine.mjs';
+import { staticCacheControlFor } from '../src/domains/proxy-snapshot/static-upstream.mjs';
 
 const example = fileURLToPath(new URL('./fixtures/schema-v0/canvas/', import.meta.url));
 

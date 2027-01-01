@@ -20,13 +20,13 @@ export const UNIFIED_CANVAS_WRITE_WHITELIST = Object.freeze(new Set([]));
 
 /** G3: 允许在 packages/server/src 中出现 fetch / globalThis.fetch 的登记白名单及原因 */
 export const BARE_FETCH_WHITELIST = Object.freeze({
-  'packages/server/src/safe-fetch.mjs': '外链安全抓取内核自身',
-  'packages/server/src/figma/figma-rest-client.mjs': '固定官方 https://api.figma.com/v1/* + redirect:error；切图下载已委托 safe-fetch.mjs',
-  'packages/server/src/figma/figma-token-store.mjs': '固定官方 https://api.figma.com/v1/me + redirect:error',
-  'packages/server/src/miniapp-runtime.mjs': '本机回环小程序开发工具 RPC',
+  'packages/server/src/domains/proxy-snapshot/safe-fetch.mjs': '外链安全抓取内核自身',
+  'packages/server/src/domains/surfaces/figma/figma-rest-client.mjs': '固定官方 https://api.figma.com/v1/* + redirect:error；切图下载已委托 safe-fetch.mjs',
+  'packages/server/src/domains/surfaces/figma/figma-token-store.mjs': '固定官方 https://api.figma.com/v1/me + redirect:error',
+  'packages/server/src/domains/surfaces/miniapp-runtime.mjs': '本机回环小程序开发工具 RPC',
   'packages/server/src/bridge/login-monitor.js': '注入浏览器页面的同源脚本（非服务端对外请求）',
-  'packages/server/src/public-admin-page.mjs': '内联浏览器管理页前端脚本字符串（非服务端对外请求）',
-  'packages/server/src/board-snapshots.mjs': '内联浏览器帧回传脚本字符串（非服务端对外请求）',
+  'packages/server/src/domains/security-public/public-admin-page.mjs': '内联浏览器管理页前端脚本字符串（非服务端对外请求）',
+  'packages/server/src/domains/proxy-snapshot/board-snapshots.mjs': '内联浏览器帧回传脚本字符串（非服务端对外请求）',
 });
 
 const CANVAS_SCHEMA_DOC_RE = /(?:^|[/\\])(?:canvas|layout|requirement-board|metrics-snapshots|component-library(?:\.local)?)\.json$/;
@@ -356,7 +356,7 @@ export function checkPublishableStaticParity(rootDir = DEFAULT_REPO_ROOT) {
   const fileSet = new Set(whitelistFiles);
 
   // 1) 对账 frame-static-service.mjs 全部托管静态目录
-  const frameStaticPath = path.join(rootDir, 'packages/server/src/frames/frame-static-service.mjs');
+  const frameStaticPath = path.join(rootDir, 'packages/server/src/domains/surfaces/frames/frame-static-service.mjs');
   if (existsSync(frameStaticPath)) {
     const hostedDirs = extractFrameStaticHostedDirs(parseFileAst(frameStaticPath));
     if (hostedDirs.size === 0) {
@@ -371,9 +371,9 @@ export function checkPublishableStaticParity(rootDir = DEFAULT_REPO_ROOT) {
 
   // 2) 对账服务端其余本地可访问 canvas 资产目录（assets / thumbnails / snapshots / mocks）
   const serverDirSources = [
-    { rel: 'packages/server/src/assets.mjs', dirs: ['assets', 'thumbnails'] },
-    { rel: 'packages/server/src/board-snapshots.mjs', dirs: ['snapshots'] },
-    { rel: 'packages/server/src/mock-engine.mjs', dirs: ['mocks'] },
+    { rel: 'packages/server/src/domains/storage/assets.mjs', dirs: ['assets', 'thumbnails'] },
+    { rel: 'packages/server/src/domains/proxy-snapshot/board-snapshots.mjs', dirs: ['snapshots'] },
+    { rel: 'packages/server/src/domains/surfaces/mock-engine.mjs', dirs: ['mocks'] },
   ];
   for (const spec of serverDirSources) {
     if (!existsSync(path.join(rootDir, spec.rel))) continue;
@@ -560,19 +560,19 @@ export function checkSafeOutboundAndWsOrigin(rootDir = DEFAULT_REPO_ROOT) {
       scanFetch(sf);
     }
 
-    if (rel === 'packages/server/src/figma/figma-rest-client.mjs') {
+    if (rel === 'packages/server/src/domains/surfaces/figma/figma-rest-client.mjs') {
       const rawText = sf.getFullText();
-      if (!rawText.includes('../safe-fetch.mjs')) {
-        errors.push('[G3] packages/server/src/figma/figma-rest-client.mjs 必须委托 safe-fetch.mjs 下载切图');
+      if (!rawText.includes('../../proxy-snapshot/safe-fetch.mjs')) {
+        errors.push('[G3] packages/server/src/domains/surfaces/figma/figma-rest-client.mjs 必须委托 safe-fetch.mjs 下载切图');
       }
       if (/BLOCKED_DOWNLOAD_HOSTS/.test(rawText) || /redirect\s*:\s*['"]follow['"]/.test(rawText)) {
-        errors.push('[G3] packages/server/src/figma/figma-rest-client.mjs 禁止自建主机黑名单或 redirect: "follow"');
+        errors.push('[G3] packages/server/src/domains/surfaces/figma/figma-rest-client.mjs 禁止自建主机黑名单或 redirect: "follow"');
       }
     }
   }
 
   // 检查 public-ws-upgrade.mjs：每个 proxyUpgrade(...) 必须在同源校验之后
-  const wsUpgradePath = path.join(rootDir, 'packages/server/src/public-ws-upgrade.mjs');
+  const wsUpgradePath = path.join(rootDir, 'packages/server/src/domains/security-public/public-ws-upgrade.mjs');
   if (existsSync(wsUpgradePath)) {
     const sf = parseFileAst(wsUpgradePath);
     let proxyUpgradeCalls = 0;
@@ -582,7 +582,7 @@ export function checkSafeOutboundAndWsOrigin(rootDir = DEFAULT_REPO_ROOT) {
         proxyUpgradeCalls += 1;
         if (!hasPrecedingWsOriginGuard(node)) {
           errors.push(
-            `[G3] packages/server/src/public-ws-upgrade.mjs:${lineOf(sf, node)} proxyUpgrade() 调用前缺少同源握手校验（verifyLocalProxyUpgradeOrigin / acquirePublicProxyUpgrade）`,
+            `[G3] packages/server/src/domains/security-public/public-ws-upgrade.mjs:${lineOf(sf, node)} proxyUpgrade() 调用前缺少同源握手校验（verifyLocalProxyUpgradeOrigin / acquirePublicProxyUpgrade）`,
           );
         }
       }
@@ -590,7 +590,7 @@ export function checkSafeOutboundAndWsOrigin(rootDir = DEFAULT_REPO_ROOT) {
     };
     checkWs(sf);
     if (proxyUpgradeCalls === 0) {
-      errors.push('[G3] packages/server/src/public-ws-upgrade.mjs 未检测到 proxyUpgrade 调用，请检查门禁规则');
+      errors.push('[G3] packages/server/src/domains/security-public/public-ws-upgrade.mjs 未检测到 proxyUpgrade 调用，请检查门禁规则');
     }
   }
 

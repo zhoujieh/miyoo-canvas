@@ -9,7 +9,7 @@ import {
   buildCloudProfile,
   loadCloudConfig,
   parseControlledRemoteTarget,
-} from '../src/cloud-config.mjs';
+} from '../src/domains/security-public/cloud-config.mjs';
 import {
   buildCanvasApiResponse,
   checkPublicProjectRoute,
@@ -17,10 +17,10 @@ import {
   LOCAL_CAPABILITIES,
   PUBLIC_COMMENTER_CAPABILITIES,
   PUBLIC_VIEWER_CAPABILITIES,
-} from '../src/public-review-guard.mjs';
+} from '../src/domains/security-public/public-review-guard.mjs';
 import { BLOCKED_PUBLIC_PROJECT_ROUTES } from './helpers/public-review-blocked-routes.mjs';
-import { proxyRequest, proxyRuntime } from '../src/proxy.mjs';
-import { createFrameContexts } from '../src/frame-context.mjs';
+import { proxyRequest, proxyRuntime } from '../src/domains/proxy-snapshot/proxy.mjs';
+import { createFrameContexts } from '../src/domains/proxy-snapshot/frame-context.mjs';
 
 function httpCall(port, { method = 'GET', path: reqPath = '/', headers = {}, body = null } = {}) {
   return new Promise((resolve, reject) => {

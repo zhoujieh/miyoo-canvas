@@ -1,11 +1,11 @@
 // @ts-check
 import path from 'node:path';
 import { isValidProjectUuid } from '@miyoo/schema';
-import { BATCH_STATUS } from '../../changes-sync.mjs';
-import { resolveHostAdapter } from '../../host-wakeup.mjs';
-import { acquireProjectDocsLock } from '../../mutation-coordinator.mjs';
-import { isPlainObject as isObject } from '../../runtime-utils.mjs';
-import { patch } from '../../schema-backup.mjs';
+import { BATCH_STATUS } from './changes-sync.mjs';
+import { resolveHostAdapter } from '../agents-host/host-wakeup.mjs';
+import { acquireProjectDocsLock } from '../storage/mutation-coordinator.mjs';
+import { isPlainObject as isObject } from '../kernel/runtime-utils.mjs';
+import { patch } from '../storage/schema-backup.mjs';
 
 /**
  * 读取 `canvas.json` 顶层的稳定项目标识 `projectUuid`（缺失或无效返回 null）。

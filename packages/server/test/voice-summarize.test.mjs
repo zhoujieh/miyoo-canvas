@@ -15,7 +15,7 @@ import {
   parseVoiceSummarizeResponse,
   resolveServerVoiceConfig,
   validateAndPinVoiceEndpoint,
-} from '../src/voice-summarize.mjs';
+} from '../src/domains/voice/voice-summarize.mjs';
 
 const FIXTURE_CANVAS_DIR = new URL('./fixtures/schema-v0/canvas/', import.meta.url);
 

@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
 import { start as startServer } from '../../server/src/server.mjs';
-import { profileDirFor, projectIdFor } from '../../server/src/project-location.mjs';
+import { profileDirFor, projectIdFor } from '../../server/src/domains/kernel/project-location.mjs';
 import { createCanvasTools } from '../src/server.mjs';
 import { configureService } from '../src/tools/services.mjs';
 

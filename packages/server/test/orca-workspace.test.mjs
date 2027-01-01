@@ -3,8 +3,8 @@ import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { ensureSafeProcessCwd, resolveSafeCwd } from '../src/runtime-utils.mjs';
-import { createOrcaHostAdapter } from '../src/host-wakeup.mjs';
+import { ensureSafeProcessCwd, resolveSafeCwd } from '../src/domains/kernel/runtime-utils.mjs';
+import { createOrcaHostAdapter } from '../src/domains/agents-host/host-wakeup.mjs';
 import {
   bareOrcaSessionId,
   buildSanitizedOrcaEnv,
@@ -21,7 +21,7 @@ import {
   sanitizeOrcaCliErrorMessage,
   STRIPPED_ORCA_PARENT_ENV_KEYS,
   VALID_ORCA_REQUEST_ID_RE,
-} from '../src/orca-workspace.mjs';
+} from '../src/domains/agents-host/orca-workspace.mjs';
 
 test('[业务] #129 软链接工作区 realpath 归一化匹配：准确拿到 Orca worktreeId 与 --worktree 选择器', async t => {
   const root = await mkdtemp(path.join(tmpdir(), 'miyoo-orca-wt-'));

@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { SCHEMA_VERSION, validate } from '@miyoo/schema';
-import { projectScope as serverProjectScope } from '../packages/server/src/project.mjs';
-import { profileDirFor, projectIdFor } from '../packages/server/src/project-location.mjs';
+import { projectScope as serverProjectScope } from '../packages/server/src/domains/kernel/project.mjs';
+import { profileDirFor, projectIdFor } from '../packages/server/src/domains/kernel/project-location.mjs';
 import {
   computeLocalProjectScope,
   computeProjectScopeFromPaths,
@@ -50,7 +50,7 @@ test('computeProjectScopeFromPaths 与服务端 projectScope 算法严格一致'
     const descReal = await realpath(descDir);
     const profileReal = await realpath(profileDir);
 
-    const serverProjectSrc = await readFile(new URL('../packages/server/src/project.mjs', import.meta.url), 'utf8');
+    const serverProjectSrc = await readFile(new URL('../packages/server/src/domains/kernel/project.mjs', import.meta.url), 'utf8');
     assert.match(
       serverProjectSrc,
       /createHash\('sha256'\)\.update\(JSON\.stringify\(\[await realpath\(descDir\), profileDir && await realpath\(profileDir\)\]\)\)\.digest\('hex'\)/,

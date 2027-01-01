@@ -5,12 +5,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { readServerLock } from '../src/control.mjs';
-import { handleMcpFastpath } from '../src/mcp-fastpath.mjs';
-import { createOrcaDirectManager } from '../src/orca-direct.mjs';
+import { readServerLock } from '../src/domains/kernel/control.mjs';
+import { handleMcpFastpath } from '../src/domains/kernel/mcp-fastpath.mjs';
+import { createOrcaDirectManager } from '../src/domains/agents-host/orca-direct.mjs';
 import { start } from '../src/server.mjs';
-import { closeAllLedgers, listOpLog } from '../src/sqlite-ledger.mjs';
-import { listThreadTurns } from '../src/thread-store.mjs';
+import { closeAllLedgers, listOpLog } from '../src/domains/storage/sqlite-ledger.mjs';
+import { listThreadTurns } from '../src/domains/storage/thread-store.mjs';
 
 const require = createRequire(import.meta.url);
 const cjsFsPromises = require('node:fs/promises');

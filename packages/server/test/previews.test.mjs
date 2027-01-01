@@ -6,9 +6,9 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test, mock } from 'node:test';
-import { boardSnapshot, createBoardSnapshots } from '../src/board-snapshots.mjs';
-import { createPreviewHub, validPreviewId } from '../src/previews.mjs';
-import { frameSources, proxyRuntime } from '../src/proxy.mjs';
+import { boardSnapshot, createBoardSnapshots } from '../src/domains/proxy-snapshot/board-snapshots.mjs';
+import { createPreviewHub, validPreviewId } from '../src/domains/kernel/previews.mjs';
+import { frameSources, proxyRuntime } from '../src/domains/proxy-snapshot/proxy.mjs';
 import { start } from '../src/server.mjs';
 
 const example = new URL('./fixtures/schema-v0/canvas/', import.meta.url);

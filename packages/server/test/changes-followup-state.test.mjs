@@ -4,17 +4,17 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { createOrcaHostAdapter } from '../src/host-wakeup.mjs';
-import { CANVAS_HOSTNAME } from '../src/control.mjs';
-import { projectIdFor } from '../src/project-location.mjs';
-import { readAllDeliveryReceipts } from '../src/host-wakeup-receipts.mjs';
+import { createOrcaHostAdapter } from '../src/domains/agents-host/host-wakeup.mjs';
+import { CANVAS_HOSTNAME } from '../src/domains/kernel/control.mjs';
+import { projectIdFor } from '../src/domains/kernel/project-location.mjs';
+import { readAllDeliveryReceipts } from '../src/domains/agents-host/host-wakeup-receipts.mjs';
 import { start } from '../src/server.mjs';
 import {
   agentAckChanges,
   agentGetChanges,
   agentReportChanges,
   notifyChanges,
-} from '../src/changes.mjs';
+} from '../src/domains/changes/changes.mjs';
 import { httpJson, setupIsolatedProject, trackApp } from './helpers/changes-harness.mjs';
 
 test('[业务] #28 已处理专项：预检失败后处理评论，整批重试失效，补评与重启不复活，明确重开只生效一次', async t => {

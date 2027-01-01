@@ -5,16 +5,16 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { describe, test } from 'node:test';
-import { defaultStartPass2Worker } from '../src/voice-local-asr-pass2.mjs';
-import { defaultStartSherpaWorker } from '../src/voice-local-asr-worker.mjs';
-import { createVoiceLocalAsrService } from '../src/voice-local-asr.mjs';
-import { createLocalPolishManager } from '../src/voice-local-polish.mjs';
-import { createIdleProcessReaper } from '../src/voice-runtime-manager.mjs';
+import { defaultStartPass2Worker } from '../src/domains/voice/voice-local-asr-pass2.mjs';
+import { defaultStartSherpaWorker } from '../src/domains/voice/voice-local-asr-worker.mjs';
+import { createVoiceLocalAsrService } from '../src/domains/voice/voice-local-asr.mjs';
+import { createLocalPolishManager } from '../src/domains/voice/voice-local-polish.mjs';
+import { createIdleProcessReaper } from '../src/domains/voice/voice-runtime-manager.mjs';
 import {
   SIDECAR_STDERR_RING_BYTES,
   attachSidecarStderr,
   getTrackedSidecarCount,
-} from '../src/voice-sidecar-process.mjs';
+} from '../src/domains/voice/voice-sidecar-process.mjs';
 
 function makeTempDir(t) {
   const dir = mkdtempSync(path.join(tmpdir(), 'miyoo-voice-sidecar-'));

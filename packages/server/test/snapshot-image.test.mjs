@@ -5,7 +5,7 @@ import { connect as netConnect, Socket } from 'node:net';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
 import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib';
-import { proxyRuntime } from '../src/proxy.mjs';
+import { proxyRuntime } from '../src/domains/proxy-snapshot/proxy.mjs';
 import {
   createPageTokenStore,
   createSnapshotImageProxy,
@@ -13,7 +13,7 @@ import {
   matchesImageSignature,
   parseExternalImageUrl,
   shouldIssuePageToken,
-} from '../src/snapshot-image.mjs';
+} from '../src/domains/proxy-snapshot/snapshot-image.mjs';
 
 const host = 'miyoo.localhost:47631';
 const origin = 'http://' + host;

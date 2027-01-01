@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { containerPayload, resolveProxyBoardContext } from '../src/proxy.mjs';
+import { containerPayload, resolveProxyBoardContext } from '../src/domains/proxy-snapshot/proxy.mjs';
 
 test('[代理] containerPayload + resolveProxyBoardContext：首帧按优先级自动推断 clientType 且不误注入浏览器/PC（#227）', () => {
   const service = {

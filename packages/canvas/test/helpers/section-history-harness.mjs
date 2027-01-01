@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { applyGroupOp, GROUP_OPS } from '../../../server/src/edits-groups.mjs';
+import { applyGroupOp, GROUP_OPS } from '../../../server/src/domains/changes/edits-groups.mjs';
 
 export function createHarness(initialCanvas, initialLayout = { schema: 'miyoo/0', nodes: {} }) {
   let etagSeq = 1;

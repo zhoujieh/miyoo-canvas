@@ -18,14 +18,14 @@ import {
   recordRecentProject,
   samePath,
   stopRunningServer,
-} from '../../../packages/server/src/control.mjs';
+} from '../../../packages/server/src/domains/kernel/control.mjs';
 import {
   lockFilePath,
   profileDirFor,
   projectIdFor,
   recentProjectsFilePath,
-} from '../../../packages/server/src/project-location.mjs';
-import { RUNTIME_VERSION } from '../../../packages/server/src/version.mjs';
+} from '../../../packages/server/src/domains/kernel/project-location.mjs';
+import { RUNTIME_VERSION } from '../../../packages/server/src/domains/kernel/version.mjs';
 import { initProject } from '../src/init-project.mjs';
 import { resolvePreviewConfig } from '../../../scripts/preview.mjs';
 import { getFreePort } from './helpers/test-utils.mjs';

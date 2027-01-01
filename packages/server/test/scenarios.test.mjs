@@ -6,10 +6,10 @@ import path from 'node:path';
 import test from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
 import { start } from '../src/server.mjs';
-import { loadProject } from '../src/project.mjs';
-import { projectIdFor, resolveSafeLocalProfileDir } from '../src/project-location.mjs';
-import { sanitizeRecordedResponse } from '../src/mock-sanitizer.mjs';
-import { applyDeepPatch, matchGlobPath, saveMockProfile } from '../src/mock-engine.mjs';
+import { loadProject } from '../src/domains/kernel/project.mjs';
+import { projectIdFor, resolveSafeLocalProfileDir } from '../src/domains/kernel/project-location.mjs';
+import { sanitizeRecordedResponse } from '../src/domains/surfaces/mock-sanitizer.mjs';
+import { applyDeepPatch, matchGlobPath, saveMockProfile } from '../src/domains/surfaces/mock-engine.mjs';
 
 const exampleCanvas = new URL('./fixtures/schema-v0/canvas', import.meta.url);
 
@@ -570,7 +570,7 @@ test('[业务] P0-1: profile 路径祖先 realpath 防护拒绝符号链接穿�
   );
 
   // 7) scenarios-api.mjs GET /api/identities 与 POST /api/mocks/record 读路径拦截文件级符号链接
-  const { handleScenariosRequest } = await import('../src/scenarios-api.mjs');
+  const { handleScenariosRequest } = await import('../src/domains/proxy-snapshot/scenarios-api.mjs');
   const apiGet = await handleScenariosRequest(
     { method: 'GET', headers: { host: '127.0.0.1:47631', 'sec-fetch-site': 'same-origin' } },
     {

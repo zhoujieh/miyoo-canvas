@@ -1,6 +1,6 @@
 // @ts-check
-import { createAgentCapabilitiesService } from '../../agent-capabilities.mjs';
-import { createComponentLibraryRecommendations } from '../../component-library-api.mjs';
+import { createAgentCapabilitiesService } from './agent-capabilities.mjs';
+import { createComponentLibraryRecommendations } from './component-library-api.mjs';
 import { defineDomain } from '../service-container.mjs';
 import { createBoardCountCache } from './board-count-cache.mjs';
 

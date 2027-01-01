@@ -11,8 +11,8 @@ import {
   discoverAgentCapabilities,
   isSafeCapabilityId,
   sanitizeCapabilityDescription,
-} from '../src/agent-capabilities.mjs';
-import { checkPublicProjectRoute } from '../src/public-review-guard.mjs';
+} from '../src/domains/collab/agent-capabilities.mjs';
+import { checkPublicProjectRoute } from '../src/domains/security-public/public-review-guard.mjs';
 
 test('[安全] 闸门 1+3：Parse-and-Drop 密钥零泄漏 + 剔除 miyoo-canvas* + 标识符白名单与防注入截断', async () => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'miyoo-cap-g1-')));

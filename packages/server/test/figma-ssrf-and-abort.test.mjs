@@ -1,8 +1,8 @@
 // @ts-check
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { createFigmaRestClient, MAX_FIGMA_ASSET_URL_LENGTH } from '../src/figma/figma-rest-client.mjs';
-import { parseExternalUrl } from '../src/safe-fetch.mjs';
+import { createFigmaRestClient, MAX_FIGMA_ASSET_URL_LENGTH } from '../src/domains/surfaces/figma/figma-rest-client.mjs';
+import { parseExternalUrl } from '../src/domains/proxy-snapshot/safe-fetch.mjs';
 
 describe('figma-rest-client safe-fetch SSRF protection & AbortSignal', () => {
   it('blocks IPv6 loopback [::1], link-local metadata, CGNAT, and 302 redirects to internal/HTTP hosts', async () => {

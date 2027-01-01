@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 import test from 'node:test';
-import { startFrameLoader } from '../src/frame-loader.mjs';
-import { CANVAS_HOSTNAME } from '../src/control.mjs';
+import { startFrameLoader } from '../src/domains/proxy-snapshot/frame-loader.mjs';
+import { CANVAS_HOSTNAME } from '../src/domains/kernel/control.mjs';
 import { appOrigin, bridge, gestureBridge, layerHistoryBridge, source, stackBridge, style } from './helpers/bridge-harness.mjs';
 
 test('[业务] bridge #49: 默认 V 态支持 Cmd 悬停拾取与 Cmd+Click 拦截跳转进入编辑，普通点击仅命中连线入口时跳转', async () => {

@@ -6,8 +6,8 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { createSceneModel } from '@miyoo/schema/layout';
 import { start } from '../src/server.mjs';
-import { checkPublicProjectRoute } from '../src/public-review-guard.mjs';
-import { closeAllLedgers } from '../src/sqlite-ledger.mjs';
+import { checkPublicProjectRoute } from '../src/domains/security-public/public-review-guard.mjs';
+import { closeAllLedgers } from '../src/domains/storage/sqlite-ledger.mjs';
 import { createHistoryEngine } from '../../canvas/src/history/history-engine.mjs';
 import { createAgentOpCommand, createBoardMoveCommand } from '../../canvas/src/history/canvas-commands.mjs';
 

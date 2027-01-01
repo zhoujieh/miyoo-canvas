@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { projectIdFor } from '../../server/src/project-location.mjs';
+import { projectIdFor } from '../../server/src/domains/kernel/project-location.mjs';
 import { createCanvasTools } from '../src/server.mjs';
 
 const exampleCanvas = new URL('../../server/test/fixtures/schema-v0/canvas', import.meta.url);

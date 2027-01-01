@@ -44,7 +44,7 @@ test('拦截 包名不合规、非 kebab-case 文件名、本机路径泄漏、�
     '.gitignore': 'node_modules/\n',
     'package.json': { name: 'miyoo-canvas', version: '0.0.0', type: 'module', engines: { node: '>=22.13.0' }, workspaces: ['packages/canvas'] },
     'packages/canvas/package.json': { name: 'wrong-name', version: '0.2.0', type: 'module' },
-    'packages/server/src/version.mjs': "export const RUNTIME_VERSION = '0.9.9';\n",
+    'packages/server/src/domains/kernel/version.mjs': "export const RUNTIME_VERSION = '0.9.9';\n",
     'packages/server/src/bad-api.mjs': `const r = '/api/badRoute';\n` + ['const d = mkdtemp', `(path.join(tmpdir(), 'other-'));\n`].join(''),
     'packages/mcp/src/server.mjs': "const tools = [tool('bad_tool', 'x')];\nconst prompts = [{ name: 'miyoo_init' }];\n",
     'orca-plugin.json': {
@@ -81,7 +81,7 @@ test('拦截 包名不合规、非 kebab-case 文件名、本机路径泄漏、�
     '.gitignore': '.artifacts/\n.miyoo-local/\n/docs/local/\npackages/*/dist/\n',
     'package.json': { name: 'miyoo-canvas', version: '0.1.0', type: 'module', engines: { node: '>=22.13.0' }, workspaces: ['packages/canvas'] },
     'packages/canvas/package.json': { name: '@miyoo/canvas', version: '0.1.0', type: 'module', engines: { node: '>=22.13.0' } },
-    'packages/server/src/version.mjs': "export const RUNTIME_VERSION = '0.1.0';\n",
+    'packages/server/src/domains/kernel/version.mjs': "export const RUNTIME_VERSION = '0.1.0';\n",
     'packages/server/src/good-api.mjs': "const r = '/api/board-snapshot';\nconst d = mkdtemp(path.join(tmpdir(), 'miyoo-tmp-'));\n",
     'packages/mcp/src/server.mjs': "const tools = [tool('miyoo_status', 'x')];\nconst prompts = [{ name: 'init' }];\n",
     'orca-plugin.json': {
@@ -283,7 +283,7 @@ test('check-repo-conventions：拦截子包 engines.node 与最低 Node 常量�
     '.gitignore': '.artifacts/\n.miyoo-local/\n/docs/local/\npackages/*/dist/\n',
     'package.json': { name: 'miyoo-canvas', version: '0.1.0', type: 'module', engines: { node: '>=22.13.0' }, workspaces: ['packages/server'] },
     'packages/server/package.json': { name: '@miyoo/server', version: '0.1.0', type: 'module', engines: { node: '>=20.0.0' } },
-    'packages/server/src/version.mjs': "export const RUNTIME_VERSION = '0.1.0';\nexport const MIN_NODE_VERSION = '20.0.0';\n",
+    'packages/server/src/domains/kernel/version.mjs': "export const RUNTIME_VERSION = '0.1.0';\nexport const MIN_NODE_VERSION = '20.0.0';\n",
     'scripts/check-node-version.mjs': 'export var MIN_NODE_MAJOR = 20;\nexport var MIN_NODE_MINOR = 0;\n',
   }, dir => repoConventionViolations(dir));
   assert.ok(bad.some(e => e.includes('packages/server/package.json engines.node')));

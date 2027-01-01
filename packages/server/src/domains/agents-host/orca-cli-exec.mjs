@@ -1,18 +1,18 @@
 // @ts-check
 import { formatErrorMessage } from '@miyoo/schema/errors';
-import { resolveHostAdapter } from '../../host-wakeup.mjs';
+import { resolveHostAdapter } from './host-wakeup.mjs';
 import {
   createConcurrencyLimiter,
   sanitizeOrcaCliErrorMessage,
-} from '../../orca-workspace.mjs';
-import { redactHeadersAndSecrets } from '../../public-proxy-policy.mjs';
+} from './orca-workspace.mjs';
+import { redactHeadersAndSecrets } from '../security-public/public-proxy-policy.mjs';
 import {
   computeMessageCursor,
   extractSessionMessages,
   extractTurnReplyExcerpt,
   hasCursorAnchorMatch,
   sliceIncrementalMessages,
-} from '../../thread-store.mjs';
+} from '../storage/thread-store.mjs';
 
 export const ORCA_DIRECT_WAIT_TIMEOUT_SEC = 600;
 export const ORCA_DIRECT_MAX_WAIT_ROUNDS = 12;

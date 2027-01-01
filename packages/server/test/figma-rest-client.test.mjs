@@ -1,7 +1,7 @@
 // @ts-check
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { createFigmaRestClient, parseRetryAfterSeconds } from '../src/figma/figma-rest-client.mjs';
+import { createFigmaRestClient, parseRetryAfterSeconds } from '../src/domains/surfaces/figma/figma-rest-client.mjs';
 
 describe('figma-rest-client', () => {
   it('fetches depth=2 file summary and counts frames (including inside sections) and sections', async () => {

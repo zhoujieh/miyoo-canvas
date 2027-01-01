@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { createOrcaAgentCatalogAdapter } from '../../canvas/src/agents/agent-catalog-adapter.mjs';
-import { handleAgentsBotsRoute } from '../src/agents-bots-api.mjs';
-import { getBotSelection, readAgentSessions, setBotSelection } from '../src/agent-sessions.mjs';
+import { handleAgentsBotsRoute } from '../src/domains/agents-host/agents-bots-api.mjs';
+import { getBotSelection, readAgentSessions, setBotSelection } from '../src/domains/agents-host/agent-sessions.mjs';
 import {
   DEFAULT_BOT_AVATAR_MAX_BYTES,
   buildBotAgentId,
@@ -14,11 +14,11 @@ import {
   normalizeBotDescriptor,
   readSafeLocalBotAvatar,
   validateBotSelection,
-} from '../src/host-bots.mjs';
-import { createOrcaHostAdapter, hashDeliveryText, resolveHostAdapter } from '../src/host-wakeup.mjs';
-import { createOrcaDirectManager, dispatchWithMode, normalizeDeliveryMode } from '../src/orca-direct.mjs';
-import { checkPublicProjectRoute } from '../src/public-review-guard.mjs';
-import { formatWakeupBatchMessage, resolveDispatchPlan, resolveItemRouting } from '../src/wakeup-message.mjs';
+} from '../src/domains/agents-host/host-bots.mjs';
+import { createOrcaHostAdapter, hashDeliveryText, resolveHostAdapter } from '../src/domains/agents-host/host-wakeup.mjs';
+import { createOrcaDirectManager, dispatchWithMode, normalizeDeliveryMode } from '../src/domains/agents-host/orca-direct.mjs';
+import { checkPublicProjectRoute } from '../src/domains/security-public/public-review-guard.mjs';
+import { formatWakeupBatchMessage, resolveDispatchPlan, resolveItemRouting } from '../src/domains/agents-host/wakeup-message.mjs';
 
 const TINY_PNG = Buffer.from(
   '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360f8cf0000000501010018dd8db40000000049454e44ae426082',

@@ -8,7 +8,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { stopRunningServer } from '../../../packages/server/src/control.mjs';
+import { stopRunningServer } from '../../../packages/server/src/domains/kernel/control.mjs';
 import { ensureRuntimeDropped, parseTempRuntimeOwnerPid } from '../../plugin/src/main.mjs';
 import { getFreePort } from './helpers/test-utils.mjs';
 

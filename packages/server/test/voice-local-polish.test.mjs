@@ -19,7 +19,7 @@ import {
   isWithinPauseLengthGuardrail,
   validatePolishDownloadUrl,
   waitForPolishHealth,
-} from '../src/voice-local-polish.mjs';
+} from '../src/domains/voice/voice-local-polish.mjs';
 
 function makeTempHome(t) {
   const dir = mkdtempSync(path.join(tmpdir(), 'miyoo-voice-polish-test-'));

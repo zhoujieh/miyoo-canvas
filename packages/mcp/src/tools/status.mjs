@@ -240,7 +240,7 @@ export function shouldAutoRegisterAgent({ devOnly = false, target } = {}) {
 
 /** @param {{ project: string, origin: URL, profile?: string, miyooHomeDir?: string }} params */
 async function getStatus({ project, origin, profile, miyooHomeDir }) {
-  const location = await /** @type {any} */ (resolveProjectLocation)(project);
+  const location = await resolveProjectLocation(project);
   const projectId = projectIdFor(location.root);
   const profileDir = resolveEffectiveProfileDir(location.root, profile, miyooHomeDir);
   const descDir = path.join(location.root, 'canvas');

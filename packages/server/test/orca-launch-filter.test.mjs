@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { createOrcaHostAdapter } from '../src/host-wakeup.mjs';
+import { createOrcaHostAdapter } from '../src/domains/agents-host/host-wakeup.mjs';
 
 test('[业务] orca-launch：正向实证准入（仅 ok===true 且非空模型入列）并随 getLaunchCapability 直接返回 modelsByAgent', async () => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-orca-positive-')));

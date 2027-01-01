@@ -2,7 +2,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { withFileLock, writeLockedJson } from '@miyoo/schema';
-import { BATCH_STATUS } from '../../changes-sync.mjs';
+import { BATCH_STATUS } from './changes-sync.mjs';
 
 export const CHANGES_ARCHIVE_FILENAME = 'changes.archive.json';
 export const DEFAULT_MAX_RETAINED_TERMINAL_BATCHES = 50;

@@ -22,7 +22,7 @@ import {
   resolveUpdatePrecheck,
 } from '../packages/plugin/src/update-helper.mjs';
 import { runExec } from '../packages/plugin/src/main.mjs';
-import { isBuiltinExampleProject } from '../packages/server/src/control.mjs';
+import { isBuiltinExampleProject } from '../packages/server/src/domains/kernel/control.mjs';
 
 const runnerScript = fileURLToPath(new URL('../packages/plugin/src/update-runner.mjs', import.meta.url));
 

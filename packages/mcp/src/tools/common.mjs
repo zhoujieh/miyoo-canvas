@@ -250,7 +250,7 @@ export function checkArguments(schema, args) {
  * @param {string} rawProject
  */
 export async function projectFiles(rawProject) {
-  const location = await /** @type {any} */ (resolveProjectLocation)(rawProject);
+  const location = await resolveProjectLocation(rawProject);
   const projectReal = await realpath(location.root);
   const directory = path.join(projectReal, 'canvas');
   const dirEntry = await ignoreExpectedError(() => lstat(directory), 'ENOENT', null);
@@ -345,29 +345,44 @@ export function checkDiagnostics(issues) {
 }
 
 /**
+ * 查询运行中画布服务 `/api/projects` 并区分已绑定、未绑定与服务不可达/5xx。
+ * @param {{ project: string, origin: URL, timeoutMs?: number }} params
+ * @returns {Promise<{ status: 'bound', slug: string, httpStatus: 200 } | { status: 'unbound', slug: '', httpStatus: 200 } | { status: 'server_error' | 'unreachable', slug: '', httpStatus: number }>}
+ */
+export async function resolveBoundSlugWithStatus({ project, origin, timeoutMs = 1500 }) {
+  const location = await resolveProjectLocation(project);
+  const projectRoot = location.root;
+  const projectsRes = await localRequest(origin.href, '/api/projects', { timeoutMs });
+  if (!projectsRes) {
+    return { status: 'unreachable', slug: '', httpStatus: 0 };
+  }
+  const httpStatus = typeof projectsRes.status === 'number' ? projectsRes.status : 0;
+  if (httpStatus === 200 && Array.isArray(projectsRes.json?.projects)) {
+    for (const item of projectsRes.json.projects) {
+      if (item?.slug && item?.projectDir && await samePath(item.projectDir, projectRoot)) {
+        return { status: 'bound', slug: item.slug, httpStatus: 200 };
+      }
+    }
+    // 服务在线且已返回项目列表，但当前路径未命中：无论列表是否为空均严禁按目录名猜 slug 防同名串改
+    return { status: 'unbound', slug: '', httpStatus: 200 };
+  }
+  if (httpStatus >= 500) {
+    return { status: 'server_error', slug: '', httpStatus };
+  }
+  return { status: 'unreachable', slug: '', httpStatus };
+}
+
+/**
  * Resolve the project slug currently bound on the running server or local profile.
  * @param {{ project: string, origin: URL, profile?: string, miyooHomeDir?: string, requireReachable?: boolean }} params
  * @returns {Promise<string>}
  */
 export async function resolveBoundSlug({ project, origin, profile, miyooHomeDir, requireReachable = false }) {
-  const location = await /** @type {any} */ (resolveProjectLocation)(project);
+  const probed = await resolveBoundSlugWithStatus({ project, origin });
+  if (probed.status === 'bound') return probed.slug;
+  if (probed.status === 'unbound' || requireReachable) return '';
+  const location = await resolveProjectLocation(project);
   const projectRoot = location.root;
-  const projectsRes = await /** @type {any} */ (localRequest)(origin.href, '/api/projects', { timeoutMs: 1500 });
-  if (!projectsRes && requireReachable) {
-    return '';
-  }
-  if (projectsRes?.status === 200 && Array.isArray(projectsRes.json?.projects)) {
-    for (const item of projectsRes.json.projects) {
-      if (item?.slug && item?.projectDir && await samePath(item.projectDir, projectRoot)) {
-        return item.slug;
-      }
-    }
-    // 服务在线且已返回项目列表，但当前路径未命中：无论列表是否为空均严禁按目录名猜 slug 防同名串改
-    return '';
-  }
-  if (requireReachable) {
-    return '';
-  }
   const profileDir = resolveEffectiveProfileDir(projectRoot, profile, miyooHomeDir);
   try {
     const profileData = (await read(path.join(profileDir, 'profile.json'))).data;
@@ -383,7 +398,7 @@ export async function resolveBoundSlug({ project, origin, profile, miyooHomeDir,
       return item.slug;
     }
   }
-  return /** @type {any} */ (deriveBaseSlug)(projectRoot);
+  return deriveBaseSlug(projectRoot);
 }
 
 /** @param {unknown} raw */
@@ -431,7 +446,7 @@ export function resolveRegisteredAgentId(trustedCaller) {
   if (!trustedCaller) return null;
   if (trustedCaller.agentId) return trustedCaller.agentId;
   if (trustedCaller.sessionId) {
-    return /** @type {any} */ (expectedOrcaAgentId)(trustedCaller.sessionId);
+    return expectedOrcaAgentId(trustedCaller.sessionId);
   }
   return null;
 }

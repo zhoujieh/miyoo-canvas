@@ -1,8 +1,8 @@
 // @ts-check
-import { createBrowserSttManager } from '../../voice-browser-stt.mjs';
-import { createVoiceLocalAsrService } from '../../voice-local-asr.mjs';
-import { createLocalPolishManager } from '../../voice-local-polish.mjs';
-import { createVoiceSummarizer } from '../../voice-summarize.mjs';
+import { createBrowserSttManager } from './voice-browser-stt.mjs';
+import { createVoiceLocalAsrService } from './voice-local-asr.mjs';
+import { createLocalPolishManager } from './voice-local-polish.mjs';
+import { createVoiceSummarizer } from './voice-summarize.mjs';
 import { defineDomain } from '../service-container.mjs';
 
 export const voiceDomain = defineDomain({

@@ -1,9 +1,9 @@
 // @ts-check
-import { proxyRequest, proxyUpgrade, resolveProxyBoardContext, resolveProxyTarget } from '../../proxy.mjs';
-import { buildScenarioProxyContext } from '../../proxy-scenarios.mjs';
-import { handleLegacyProxyRedirect } from '../../public-host.mjs';
-import { authorizePublicProxyHttp } from '../../public-proxy-policy.mjs';
-import { handleWsUpgradeRequest } from '../../public-ws-upgrade.mjs';
+import { proxyRequest, proxyUpgrade, resolveProxyBoardContext, resolveProxyTarget } from '../proxy-snapshot/proxy.mjs';
+import { buildScenarioProxyContext } from '../proxy-snapshot/proxy-scenarios.mjs';
+import { handleLegacyProxyRedirect } from '../security-public/public-host.mjs';
+import { authorizePublicProxyHttp } from '../security-public/public-proxy-policy.mjs';
+import { handleWsUpgradeRequest } from '../security-public/public-ws-upgrade.mjs';
 
 const FORBIDDEN_PROXY_API_PATH_RE = /^\/api\/(?:annotations\/media|open-external|board-snapshot|snapshot-(?:image|asset)|status|shutdown)$|^\/api\/(?:projects|changes|previews|boards|services|identities|mocks|component-library|requirement-board)(?:\/|$)|^\/[a-z0-9-]+\/api\/(?:boards\/|services(?:\/|$)|identities(?:\/|$)|mocks(?:\/|$)|component-library(?:\/|$)|requirement-board(?:\/|$)|snapshot-(?:image|asset)$|project-icon$)/;
 
@@ -21,8 +21,8 @@ const FORBIDDEN_PROXY_API_PATH_RE = /^\/api\/(?:annotations\/media|open-external
  *   getHost: () => string | undefined,
  *   getRelease: () => any,
  *   touchActivity: () => void,
- *   send: import('../../server-types-b.d.mts').SendFn,
- *   json: import('../../server-types-b.d.mts').JsonFn,
+ *   send: import('./server-types-b.d.mts').SendFn,
+ *   json: import('./server-types-b.d.mts').JsonFn,
  *   options?: Record<string, any>,
  * }} deps
  */
@@ -73,6 +73,7 @@ export function createServerProxyDispatcher(deps) {
             projectConfig: cloudConfig.projects.get(rt.meta.slug) ?? null,
             globalSecret: cloudConfig.sessionSecret,
             rateLimiter,
+            trustProxy: cloudConfig.trustProxy !== false,
             send,
             json,
           })

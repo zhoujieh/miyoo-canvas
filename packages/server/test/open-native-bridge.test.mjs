@@ -11,10 +11,10 @@ import {
   sanitizeNativeParams,
   sanitizeOverrideRoute,
   sanitizeOverrideScheme,
-} from '../src/native-live-helpers.mjs';
-import { createNativeLiveSessionManager } from '../src/native-live-session.mjs';
-import { handleSurfaceProjectRoutes } from '../src/server-surfaces-routes.mjs';
-import { captureIosSimulatorSurface } from '../src/surface-capture.mjs';
+} from '../src/domains/surfaces/native-live-helpers.mjs';
+import { createNativeLiveSessionManager } from '../src/domains/surfaces/native-live-session.mjs';
+import { handleSurfaceProjectRoutes } from '../src/domains/kernel/server-surfaces-routes.mjs';
+import { captureIosSimulatorSurface } from '../src/domains/surfaces/surface-capture.mjs';
 
 function makePng(width = 1179, height = 2556, byte = 0x10) {
   const buf = Buffer.alloc(33, byte);

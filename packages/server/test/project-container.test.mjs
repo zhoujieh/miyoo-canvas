@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { loadProject } from '../src/project.mjs';
+import { loadProject } from '../src/domains/kernel/project.mjs';
 
 test('[业务] loadProject：合并项目级 container 且本机 profile.json 优先覆盖（#181）', async t => {
   const base = await mkdtemp(path.join(tmpdir(), 'miyoo-project-container-'));

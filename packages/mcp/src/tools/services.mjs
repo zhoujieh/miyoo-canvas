@@ -281,7 +281,7 @@ async function resolveNearestExistingAncestor(targetPath) {
 
 /** @param {{ project: string, profile?: string, miyooHomeDir?: string }} params */
 async function resolveSafeProfileTarget({ project, profile, miyooHomeDir }) {
-  const location = await /** @type {any} */ (resolveProjectLocation)(project);
+  const location = await resolveProjectLocation(project);
   const projectReal = await realpath(location.root);
   const projectId = projectIdFor(projectReal);
   const descDir = path.join(projectReal, 'canvas');

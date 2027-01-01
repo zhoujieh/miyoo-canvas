@@ -12,7 +12,7 @@ import {
   SCHEMA_VERSION,
   StoreError,
   write,
-} from '../src/schema-backup.mjs';
+} from '../src/domains/storage/schema-backup.mjs';
 
 test('[业务] parseSchemaVersion 与 compareSchemaVersions 正确解析并比较 miyoo/N、semver 与整数版本', () => {
   assert.deepEqual(parseSchemaVersion('miyoo/0'), { family: 'miyoo', parts: [0], tag: 'miyoo-0' });

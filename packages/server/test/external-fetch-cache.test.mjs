@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createExternalFetchCache } from '../src/external-fetch-cache.mjs';
-import { SnapshotFetchError } from '../src/safe-fetch.mjs';
+import { createExternalFetchCache } from '../src/domains/proxy-snapshot/external-fetch-cache.mjs';
+import { SnapshotFetchError } from '../src/domains/proxy-snapshot/safe-fetch.mjs';
 
 const result = (text, mime = 'text/css') => ({ kind: 'resource', mime, body: Buffer.from(text) });
 

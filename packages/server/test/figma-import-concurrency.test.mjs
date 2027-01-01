@@ -7,13 +7,13 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { read as readSchemaDoc, SCHEMA_VERSION } from '@miyoo/schema';
-import { readServerLock } from '../src/control.mjs';
+import { readServerLock } from '../src/domains/kernel/control.mjs';
 import { createDomainServiceContainer, defineDomain } from '../src/domains/service-container.mjs';
-import { buildCanvasAndLayoutPatch, defaultCommitProjectDocs } from '../src/figma/figma-import-commit.mjs';
-import { createFigmaImportManager } from '../src/figma/figma-import-service.mjs';
-import { saveFigmaToken } from '../src/figma/figma-token-store.mjs';
+import { buildCanvasAndLayoutPatch, defaultCommitProjectDocs } from '../src/domains/surfaces/figma/figma-import-commit.mjs';
+import { createFigmaImportManager } from '../src/domains/surfaces/figma/figma-import-service.mjs';
+import { saveFigmaToken } from '../src/domains/surfaces/figma/figma-token-store.mjs';
 import { start } from '../src/server.mjs';
-import { closeAllLedgers, listOpLog } from '../src/sqlite-ledger.mjs';
+import { closeAllLedgers, listOpLog } from '../src/domains/storage/sqlite-ledger.mjs';
 import { fetchPageToken } from './helpers/fetch-page-token.mjs';
 
 /**

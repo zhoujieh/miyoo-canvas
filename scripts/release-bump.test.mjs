@@ -53,7 +53,7 @@ test('正常 bump：CLI 一次性同步全部 7 处与 package-lock.json workspa
     const mcpPkg = await readJson(path.join(dir, 'packages/mcp/package.json'));
     const pluginPkg = await readJson(path.join(dir, 'packages/plugin/package.json'));
     const plugin = await readJson(path.join(dir, 'orca-plugin.json'));
-    const versionJs = await readFile(path.join(dir, 'packages/server/src/version.mjs'), 'utf8');
+    const versionJs = await readFile(path.join(dir, 'packages/server/src/domains/kernel/version.mjs'), 'utf8');
     const afterLock = await readJson(path.join(dir, 'package-lock.json'));
 
     assert.equal(rootPkg.version, targetVersion);
@@ -183,10 +183,10 @@ test('任一文件版本漂移（7 处源码、lock 与 dist 产物）均能被�
       expectIncludes: ['orca-plugin.json version', 'npm run release:bump'],
     },
     {
-      name: 'packages/server/src/version.mjs RUNTIME_VERSION',
-      relPath: 'packages/server/src/version.mjs',
+      name: 'packages/server/src/domains/kernel/version.mjs RUNTIME_VERSION',
+      relPath: 'packages/server/src/domains/kernel/version.mjs',
       mutate: () => "export const RUNTIME_VERSION = '9.9.9';\n",
-      expectIncludes: ['packages/server/src/version.mjs', 'npm run release:bump'],
+      expectIncludes: ['packages/server/src/domains/kernel/version.mjs', 'npm run release:bump'],
     },
     {
       name: 'package-lock.json workspace version',

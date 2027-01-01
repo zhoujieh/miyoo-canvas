@@ -6,17 +6,17 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
-import { setBotSelection } from '../src/agent-sessions.mjs';
+import { setBotSelection } from '../src/domains/agents-host/agent-sessions.mjs';
 import {
   clearBotToolsMemo,
   handleAcceptanceVerified,
   readBotLifecycleState,
-} from '../src/bot-lifecycle.mjs';
+} from '../src/domains/agents-host/bot-lifecycle.mjs';
 import {
   evaluateBatchDeliveryPlan,
   resolveEffectiveDeliveryMode,
   validateNotifyRequestBody,
-} from '../src/changes-delivery-planner.mjs';
+} from '../src/domains/changes/changes-delivery-planner.mjs';
 import {
   agentAckChanges,
   agentReportChanges,
@@ -24,10 +24,10 @@ import {
   mutateChangeSheetDrafts,
   notifyChanges,
   verifyChangeItems,
-} from '../src/changes.mjs';
-import { normalizeBotDescriptor } from '../src/host-bots.mjs';
-import { createOrcaHostAdapter, resolveHostAdapter } from '../src/host-wakeup.mjs';
-import { projectIdFor } from '../src/project-location.mjs';
+} from '../src/domains/changes/changes.mjs';
+import { normalizeBotDescriptor } from '../src/domains/agents-host/host-bots.mjs';
+import { createOrcaHostAdapter, resolveHostAdapter } from '../src/domains/agents-host/host-wakeup.mjs';
+import { projectIdFor } from '../src/domains/kernel/project-location.mjs';
 
 const execFileAsync = promisify(execFile);
 

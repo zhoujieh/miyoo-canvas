@@ -9,8 +9,8 @@ import {
   readRecentProjects,
   recordRecentProject,
   updateRecentProjectStage,
-} from '../src/control.mjs';
-import { recentProjectsFilePath } from '../src/project-location.mjs';
+} from '../src/domains/kernel/control.mjs';
+import { recentProjectsFilePath } from '../src/domains/kernel/project-location.mjs';
 import { start } from '../src/server.mjs';
 
 const fixture = new URL('./fixtures/schema-v0/', import.meta.url);

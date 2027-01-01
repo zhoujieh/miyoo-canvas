@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { start } from '../src/server.mjs';
-import { frameSources, proxyRuntime, stripQueryParamRaw } from '../src/proxy.mjs';
+import { frameSources, proxyRuntime, stripQueryParamRaw } from '../src/domains/proxy-snapshot/proxy.mjs';
 
 const example = new URL('./fixtures/schema-v0/canvas/', import.meta.url);
 const protocolKey = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';

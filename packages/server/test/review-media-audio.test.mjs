@@ -12,10 +12,10 @@ import {
   normalizeMediaMime,
   validAudioMp4,
   validWebm,
-} from '../src/review-media.mjs';
-import { MAX_TRANSCRIPT_LENGTH } from '../src/edits-annotations.mjs';
+} from '../src/domains/storage/review-media.mjs';
+import { MAX_TRANSCRIPT_LENGTH } from '../src/domains/changes/edits-annotations.mjs';
 import { collectMediaItems, computeLocalProjectScope, pullFeedback } from '../../../scripts/pull-feedback.mjs';
-import { reviewMediaPrimaryScope } from '../src/project.mjs';
+import { reviewMediaPrimaryScope } from '../src/domains/kernel/project.mjs';
 
 function buildMinimalWebm(docType = 'webm', { includeSegment = true } = {}) {
   const docTypeBytes = Buffer.from(docType, 'ascii');

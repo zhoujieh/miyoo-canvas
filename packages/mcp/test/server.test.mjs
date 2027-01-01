@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { computeAutoPosition } from '../src/layout-helper.mjs';
-import { stopRunningServer } from '../../server/src/control.mjs';
+import { stopRunningServer } from '../../server/src/domains/kernel/control.mjs';
 import { start } from '../../server/src/server.mjs';
-import { RUNTIME_VERSION } from '../../server/src/version.mjs';
+import { RUNTIME_VERSION } from '../../server/src/domains/kernel/version.mjs';
 import { getFreePort, readJson } from './helpers/test-utils.mjs';
 import { cleanAnonEnv, eventReader, launch, schemaV0Fixture as fixture } from './helpers/mcp-server-harness.mjs';
 

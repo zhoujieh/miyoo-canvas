@@ -4,11 +4,11 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { createAgentRegistry } from '../src/agents.mjs';
-import { createProjectAgentSessionsBridge } from '../src/agent-sessions-api.mjs';
-import { expectedOrcaAgentId } from '../src/host-wakeup.mjs';
-import { reconcileOrphanBuildingBoards } from '../src/orca-presence-observer.mjs';
-import { BUILDING_LEASE_TTL_MS, createPresenceHub } from '../src/presence.mjs';
+import { createAgentRegistry } from '../src/domains/agents-host/agents.mjs';
+import { createProjectAgentSessionsBridge } from '../src/domains/agents-host/agent-sessions-api.mjs';
+import { expectedOrcaAgentId } from '../src/domains/agents-host/host-wakeup.mjs';
+import { reconcileOrphanBuildingBoards } from '../src/domains/agents-host/orca-presence-observer.mjs';
+import { BUILDING_LEASE_TTL_MS, createPresenceHub } from '../src/domains/collab/presence.mjs';
 
 test('[业务] 批量骨架 building 租期提升至 180_000ms，会话异常退出自动收口僵尸占位板并保留可恢复标记', async t => {
   assert.equal(BUILDING_LEASE_TTL_MS, 180_000);

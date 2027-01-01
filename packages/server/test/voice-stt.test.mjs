@@ -9,19 +9,19 @@ import {
   clearLocalSttCache,
   getServerVoiceRuntimeInfo,
   resolveServerSttConfig,
-} from '../src/voice-config.mjs';
+} from '../src/domains/voice/voice-config.mjs';
 import {
   buildMultipartFormData,
   buildWhisperTargetUrl,
   defaultExecFilePromise,
   transcribeViaHttpWhisper,
   transcribeViaLocalCli,
-} from '../src/voice-stt.mjs';
+} from '../src/domains/voice/voice-stt.mjs';
 import {
   defaultPinnedRequest,
   scrubVoiceText,
   validateAndPinVoiceEndpoint,
-} from '../src/voice-summarize.mjs';
+} from '../src/domains/voice/voice-summarize.mjs';
 
 const FIXTURE_CANVAS_DIR = new URL('./fixtures/schema-v0/canvas/', import.meta.url);
 

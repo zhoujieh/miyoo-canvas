@@ -3,7 +3,7 @@ import {
   handleChangesRequest,
   reconcileInterruptedBatches,
   resumePendingDirectWaits,
-} from '../../changes.mjs';
+} from './changes.mjs';
 import { defineDomain } from '../service-container.mjs';
 
 export const changesDomain = defineDomain({

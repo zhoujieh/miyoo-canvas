@@ -2,8 +2,8 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { isMainEntry } from '../packages/server/src/runtime-utils.mjs';
-import { parseAutoUiTreeInput, stageSnapshotAsset } from '../packages/server/src/surface-capture.mjs';
+import { isMainEntry } from '../packages/server/src/domains/kernel/runtime-utils.mjs';
+import { parseAutoUiTreeInput, stageSnapshotAsset } from '../packages/server/src/domains/surfaces/surface-capture.mjs';
 import { createCanvasTools, resolveMcpServerTarget } from '../packages/mcp/src/server.mjs';
 
 const HELP_TEXT = `用法：npm run capture -- [选项]

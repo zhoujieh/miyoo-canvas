@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { boardSnapshot, createBoardSnapshots } from '../src/board-snapshots.mjs';
-import { proxyRuntime } from '../src/proxy.mjs';
-import { createMainCookieMirror } from '../src/proxy-scenarios.mjs';
+import { boardSnapshot, createBoardSnapshots } from '../src/domains/proxy-snapshot/board-snapshots.mjs';
+import { proxyRuntime } from '../src/domains/proxy-snapshot/proxy.mjs';
+import { createMainCookieMirror } from '../src/domains/proxy-snapshot/proxy-scenarios.mjs';
 
 const host = 'miyoo.localhost:47631';
 const origin = 'http://' + host;

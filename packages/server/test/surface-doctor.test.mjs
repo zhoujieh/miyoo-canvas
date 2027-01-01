@@ -12,7 +12,7 @@ import {
   openIosSimulatorWindow,
   probeNativeSimulators,
   RED_LINE_POLICY,
-} from '../src/surface-doctor.mjs';
+} from '../src/domains/surfaces/surface-doctor.mjs';
 
 test('[Server] diagnoseSurfaceEnvironment 识别三档状态、补装 planHash 与人工协助指引', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'miyoo-doctor-test-'));

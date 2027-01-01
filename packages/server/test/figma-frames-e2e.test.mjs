@@ -9,17 +9,17 @@ import { flatServiceSubdomainLabel, BUILTIN_FRAMES_SERVICE_ID } from '@miyoo/sch
 import { buildSafeSelector } from '../src/bridge/anchor-fingerprint.js';
 import { describeElement } from '../src/bridge/selection-describe.js';
 import { applyInlineStylePatch } from '../src/bridge/styles-inline-patch.js';
-import { CANVAS_HOSTNAME } from '../src/control.mjs';
-import { createBlankFrameHtml } from '../src/frames/frame-html-store.mjs';
-import { createFramesFigmaRouteHandlers } from '../src/frames/frame-figma-routes.mjs';
-import { createCollabRouteHandlers } from '../src/project-route-collab-handlers.mjs';
-import { createCoreRouteHandlers } from '../src/project-route-core-handlers.mjs';
+import { CANVAS_HOSTNAME } from '../src/domains/kernel/control.mjs';
+import { createBlankFrameHtml } from '../src/domains/surfaces/frames/frame-html-store.mjs';
+import { createFramesFigmaRouteHandlers } from '../src/domains/surfaces/frames/frame-figma-routes.mjs';
+import { createCollabRouteHandlers } from '../src/domains/kernel/project-route-collab-handlers.mjs';
+import { createCoreRouteHandlers } from '../src/domains/kernel/project-route-core-handlers.mjs';
 import {
   PROJECT_ROUTE_REGISTRY,
   createProjectRouteDispatcher,
-} from '../src/project-routes-registry.mjs';
-import { redactHeadersAndSecrets } from '../src/public-redaction.mjs';
-import { checkPublicProjectRoute } from '../src/public-review-guard.mjs';
+} from '../src/domains/kernel/project-routes-registry.mjs';
+import { redactHeadersAndSecrets } from '../src/domains/security-public/public-redaction.mjs';
+import { checkPublicProjectRoute } from '../src/domains/security-public/public-review-guard.mjs';
 import { start } from '../src/server.mjs';
 import { fetchPageToken } from './helpers/fetch-page-token.mjs';
 

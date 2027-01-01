@@ -18,15 +18,15 @@ import {
   recordRecentProject,
   samePath,
   stopRunningServer,
-} from '../../server/src/control.mjs';
+} from '../../server/src/domains/kernel/control.mjs';
 import {
   lockFilePath,
   profileDirFor,
   projectIdFor,
   recentProjectsFilePath,
   truncateSlug,
-} from '../../server/src/project-location.mjs';
-import { RUNTIME_VERSION } from '../../server/src/version.mjs';
+} from '../../server/src/domains/kernel/project-location.mjs';
+import { RUNTIME_VERSION } from '../../server/src/domains/kernel/version.mjs';
 import { start } from '../../server/src/server.mjs';
 import { initProject } from '../src/init-project.mjs';
 import { createCanvasTools } from '../src/server.mjs';
@@ -139,7 +139,7 @@ test('[持久化] Issue #43 遗留 a/c：多进程并发写登记表不丢更新
   );
 
   // 并发 6 个独立 Node 子进程同时写同一个 recent-projects.json。
-  const controlUrl = new URL('../../server/src/control.mjs', import.meta.url).href;
+  const controlUrl = new URL('../../server/src/domains/kernel/control.mjs', import.meta.url).href;
   const children = dirs.map(dir => spawn(process.execPath, [
     '--input-type=module',
     '-e',
@@ -328,7 +328,7 @@ test('[隔离] Issue #43 多项目同开与隔离：列表页、双项目互不�
 test('[持久化] B1: 登记表在无锁与陈旧死锁下，16 进程并发 8 轮写入零丢失', { timeout: 60000 }, async t => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-stale-lock-race-'));
   t.after(() => rm(tmp, { recursive: true, force: true }));
-  const controlUrl = new URL('../../server/src/control.mjs', import.meta.url).href;
+  const controlUrl = new URL('../../server/src/domains/kernel/control.mjs', import.meta.url).href;
 
   for (let round = 0; round < 8; round++) {
     const miyooHome = path.join(tmp, `home-${round}`);

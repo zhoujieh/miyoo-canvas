@@ -13,11 +13,11 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { resolveMcpServerTarget, serve, shouldAutoRegisterAgent } from '../src/server.mjs';
-import { expectedOrcaAgentId } from '../../server/src/agents.mjs';
+import { expectedOrcaAgentId } from '../../server/src/domains/agents-host/agents.mjs';
 import { start } from '../../server/src/server.mjs';
-import { canvasOriginFor } from '../../server/src/control.mjs';
+import { canvasOriginFor } from '../../server/src/domains/kernel/control.mjs';
 import { mergeConnectedAndPresence, selectChangeSheetTarget } from '../../canvas/src/agents/agent-target.mjs';
-import { lockFilePath, profileDirFor, projectIdFor } from '../../server/src/project-location.mjs';
+import { lockFilePath, profileDirFor, projectIdFor } from '../../server/src/domains/kernel/project-location.mjs';
 
 const execFileAsync = promisify(execFile);
 

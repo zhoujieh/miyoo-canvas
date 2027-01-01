@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { boardSnapshot } from '../src/board-snapshots.mjs';
+import { boardSnapshot } from '../src/domains/proxy-snapshot/board-snapshots.mjs';
 import { start } from '../src/server.mjs';
 import { fetchPageToken } from './helpers/fetch-page-token.mjs';
 

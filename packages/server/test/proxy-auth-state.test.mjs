@@ -3,15 +3,15 @@ import http from 'node:http';
 import test from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
 import { createLoginMonitor } from '../src/bridge/login-monitor.js';
-import { loadCloudConfig } from '../src/cloud-config.mjs';
-import { proxyRequest, proxyRuntime } from '../src/proxy.mjs';
+import { loadCloudConfig } from '../src/domains/security-public/cloud-config.mjs';
+import { proxyRequest, proxyRuntime } from '../src/domains/proxy-snapshot/proxy.mjs';
 import {
   buildAuthStateConnectSrc,
   buildServiceLoginSummary,
   handleAuthStateRequest,
   shouldNotifyAuthChanged,
-} from '../src/proxy-auth-state.mjs';
-import { buildCanvasApiResponse } from '../src/public-review-guard.mjs';
+} from '../src/domains/proxy-snapshot/proxy-auth-state.mjs';
+import { buildCanvasApiResponse } from '../src/domains/security-public/public-review-guard.mjs';
 
 function createMockResponse() {
   let statusCode = null;

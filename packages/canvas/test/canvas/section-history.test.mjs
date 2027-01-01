@@ -15,7 +15,7 @@ import { SECTION_PADDING, SECTION_TOP_INSET } from '../../src/canvas/section-mod
 import { executePropertyCommit, executePropertyRestore } from '../../src/canvas/property-history.mjs';
 import { createSceneModel } from '../../src/workspace/scene-model.mjs';
 import { createDeferredRefreshController } from '../../src/canvas/deferred-refresh.mjs';
-import { applyGroupOp, GROUP_OPS } from '../../../server/src/edits-groups.mjs';
+import { applyGroupOp, GROUP_OPS } from '../../../server/src/domains/changes/edits-groups.mjs';
 import { resolveLatestEtag } from '../../src/canvas/dual-write.mjs';
 import { validate } from '../../../schema/src/index.mjs';
 import { createHarness } from '../helpers/section-history-harness.mjs';

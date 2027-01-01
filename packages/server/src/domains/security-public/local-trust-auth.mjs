@@ -1,5 +1,5 @@
 // @ts-check
-import { verifySameOriginAndPageToken } from '../../security-gateway.mjs';
+import { verifySameOriginAndPageToken } from './security-gateway.mjs';
 
 /**
  * 判断请求是否携带浏览器 Fetch Metadata 头（`Sec-Fetch-Site` 或 `Sec-Fetch-Dest`）。

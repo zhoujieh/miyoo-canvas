@@ -9,12 +9,12 @@ import { Readable } from 'node:stream';
 import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { createExternalFetchCache } from '../src/external-fetch-cache.mjs';
-import { projectIdFor } from '../src/project-location.mjs';
-import { proxyRuntime } from '../src/proxy.mjs';
+import { createExternalFetchCache } from '../src/domains/proxy-snapshot/external-fetch-cache.mjs';
+import { projectIdFor } from '../src/domains/kernel/project-location.mjs';
+import { proxyRuntime } from '../src/domains/proxy-snapshot/proxy.mjs';
 import { start } from '../src/server.mjs';
-import { createSnapshotAssetProxy, detectFontMime } from '../src/snapshot-asset.mjs';
-import { createSnapshotImageProxy } from '../src/snapshot-image.mjs';
+import { createSnapshotAssetProxy, detectFontMime } from '../src/domains/proxy-snapshot/snapshot-asset.mjs';
+import { createSnapshotImageProxy } from '../src/domains/proxy-snapshot/snapshot-image.mjs';
 import { fetchPageToken } from './helpers/fetch-page-token.mjs';
 
 const host = 'miyoo.localhost:47631';

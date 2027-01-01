@@ -17,13 +17,13 @@ import {
   openLedger,
   upsertLedgerDeliveryReceipt,
   upsertLedgerThreadTurn,
-} from '../src/sqlite-ledger.mjs';
+} from '../src/domains/storage/sqlite-ledger.mjs';
 import {
   compactOldTurns,
   listThreadTurns,
   readThreadTurn,
   saveThreadTurn,
-} from '../src/thread-store.mjs';
+} from '../src/domains/storage/thread-store.mjs';
 
 async function setupDirs(t, prefix = 'miyoo-sqlite-') {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), prefix)));

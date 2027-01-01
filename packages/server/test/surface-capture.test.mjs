@@ -19,7 +19,7 @@ import {
   probeSurfaceEnvironment,
   readImageDimensions,
   stageSnapshotAsset,
-} from '../src/surface-capture.mjs';
+} from '../src/domains/surfaces/surface-capture.mjs';
 
 function makePngBuffer(width = 1179, height = 2556) {
   const buf = Buffer.alloc(33);

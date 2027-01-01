@@ -11,8 +11,8 @@ const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 function createRepoFixture() {
   const tmp = mkdtempSync(path.join(os.tmpdir(), 'miyoo-bridge-contract-'));
   cpSync(path.join(repoRoot, 'packages/server/src/bridge'), path.join(tmp, 'packages/server/src/bridge'), { recursive: true });
-  cpSync(path.join(repoRoot, 'packages/server/src/frame-loader.mjs'), path.join(tmp, 'packages/server/src/frame-loader.mjs'));
-  cpSync(path.join(repoRoot, 'packages/server/src/board-snapshots.mjs'), path.join(tmp, 'packages/server/src/board-snapshots.mjs'));
+  cpSync(path.join(repoRoot, 'packages/server/src/domains/proxy-snapshot/frame-loader.mjs'), path.join(tmp, 'packages/server/src/domains/proxy-snapshot/frame-loader.mjs'));
+  cpSync(path.join(repoRoot, 'packages/server/src/domains/proxy-snapshot/board-snapshots.mjs'), path.join(tmp, 'packages/server/src/domains/proxy-snapshot/board-snapshots.mjs'));
   cpSync(path.join(repoRoot, 'packages/canvas/src'), path.join(tmp, 'packages/canvas/src'), { recursive: true });
   return tmp;
 }

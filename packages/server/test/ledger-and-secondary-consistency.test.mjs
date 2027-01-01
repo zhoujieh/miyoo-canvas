@@ -5,13 +5,13 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { cleanupOrphanAssets, handleAssetCleanup } from '../src/assets.mjs';
-import { saveChangesWithEtag } from '../src/changes-store.mjs';
-import { readComponentLibraryState, writeComponentLibraryState, writeLocalMount } from '../src/component-library-store.mjs';
+import { cleanupOrphanAssets, handleAssetCleanup } from '../src/domains/storage/assets.mjs';
+import { saveChangesWithEtag } from '../src/domains/changes/changes-store.mjs';
+import { readComponentLibraryState, writeComponentLibraryState, writeLocalMount } from '../src/domains/collab/component-library-store.mjs';
 import { CHANGES_ARCHIVE_FILENAME, DEFAULT_MAX_RETAINED_TERMINAL_BATCHES } from '../src/domains/changes/changes-archive.mjs';
-import { projectIdFor } from '../src/project-location.mjs';
-import { readRequirementBoardState, writeMetricsSnapshots, writeRequirementBoard } from '../src/requirement-board-api.mjs';
-import { createProjectStateEngine } from '../src/runtime-state-engine.mjs';
+import { projectIdFor } from '../src/domains/kernel/project-location.mjs';
+import { readRequirementBoardState, writeMetricsSnapshots, writeRequirementBoard } from '../src/domains/collab/requirement-board-api.mjs';
+import { createProjectStateEngine } from '../src/domains/storage/runtime-state-engine.mjs';
 import { start } from '../src/server.mjs';
 import {
   appendOpLog,
@@ -24,7 +24,7 @@ import {
   listLedgerThreadTurns,
   openLedger,
   upsertLedgerThreadTurn,
-} from '../src/sqlite-ledger.mjs';
+} from '../src/domains/storage/sqlite-ledger.mjs';
 
 test('[T2-P1-2] op_log 重启播种 rev 单调递增、SQL user_version 与 listLedgerThreadTurns SQL 分页', async t => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-ledger-t2-')));

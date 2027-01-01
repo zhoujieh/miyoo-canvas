@@ -7,7 +7,7 @@ import {
   buildSanitizedDiagnosticsSummary,
   validateAndRedactFeedbackArgs,
 } from '@miyoo/schema/feedback-report';
-import { RUNTIME_VERSION } from '../../version.mjs';
+import { RUNTIME_VERSION } from '../kernel/version.mjs';
 
 /** @param {string | null | undefined} profileDir */
 async function readFeedbackProfileSafe(profileDir) {

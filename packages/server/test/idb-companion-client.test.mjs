@@ -4,7 +4,7 @@ import http2 from 'node:http2';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { createIdbCompanionPool } from '../src/idb-companion-client.mjs';
+import { createIdbCompanionPool } from '../src/domains/surfaces/idb-companion-client.mjs';
 
 function encodeVarint(n) {
   let v = BigInt(n);

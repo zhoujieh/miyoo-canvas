@@ -153,10 +153,10 @@ export function createCanvasTools({
     if (registeredAgentId && !getLeaseToken?.() && ensureRegistered) await ensureRegistered().catch((/** @type {unknown} */ err) => { logMcpStderr('requestPreviews 前置注册续期失败', err); return false; });
     const headers = await resolvePreviewAuthHeaders({ origin, miyooHomeDir, leaseToken: getLeaseToken?.() ?? null, baseHeaders: options?.headers });
     const slug = await resolveBoundSlug({ project, origin, profile, miyooHomeDir, requireReachable: true }); if (!slug) throw new Error('画布服务离线或当前项目尚未绑定到运行中的画布服务（fetch failed）');
-    const res = await /** @type {any} */ (localRequest)(origin.href, '/' + encodeURIComponent(slug) + pathname, headers ? { ...options, headers } : options);
+    const res = await localRequest(origin.href, '/' + encodeURIComponent(slug) + pathname, headers ? { ...options, headers } : options);
     if (!res) throw new Error('画布服务未运行或无法连接：' + origin.origin);
     if (res.status === 403 && !retried && registeredAgentId && ensureRegistered && await ensureRegistered(true).catch((/** @type {unknown} */ err) => { logMcpStderr('requestPreviews 强制重注册失败', err); return false; })) return requestPreviews(pathname, options, true);
-    if (res.status < 200 || res.status >= 300) throw new Error(res.json?.message ?? '预览服务返回 HTTP ' + res.status);
+    if (!res.status || res.status < 200 || res.status >= 300) throw new Error(typeof res.json?.message === 'string' ? res.json.message : '预览服务返回 HTTP ' + (res.status ?? 0));
     return res.json ?? {};
   }
 

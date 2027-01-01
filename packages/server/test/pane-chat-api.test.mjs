@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { mkdir } from 'node:fs/promises';
-import { writeComponentLibraryState } from '../src/component-library-store.mjs';
-import { handleV14ProjectRoute } from '../src/v14-routes.mjs';
+import { writeComponentLibraryState } from '../src/domains/collab/component-library-store.mjs';
+import { handleV14ProjectRoute } from '../src/domains/kernel/v14-routes.mjs';
 
 const ORIGIN = 'http://127.0.0.1:4310';
 const PAGE_TOKEN = 'test-page-token';
@@ -505,7 +505,7 @@ test('POST /api/threads (#301): 默认走 steer、显式 enqueue 仍尊重，且
 });
 
 test('POST /api/threads (#320): sendToBot 提取嵌套 receipt/mutation requestId 并正常启动回复监听推送 replied', async t => {
-  const { createOrcaHostAdapter } = await import('../src/host-wakeup.mjs');
+  const { createOrcaHostAdapter } = await import('../src/domains/agents-host/host-wakeup.mjs');
   const ws = await createTempWorkspace();
   t.after(() => rm(ws.root, { recursive: true, force: true }));
 
@@ -616,7 +616,7 @@ test('POST /api/threads (#320): sendToBot 提取嵌套 receipt/mutation requestI
 });
 
 test('GET /api/threads (#327): 孤儿 running 轮次自动自愈（补齐回复/超时收敛/保护活跃 watcher）', async t => {
-  const { saveThreadTurn, listThreadTurns } = await import('../src/thread-store.mjs');
+  const { saveThreadTurn, listThreadTurns } = await import('../src/domains/storage/thread-store.mjs');
   const ws = await createTempWorkspace();
   t.after(() => rm(ws.root, { recursive: true, force: true }));
 
@@ -749,7 +749,7 @@ test('GET /api/threads (#327): 孤儿 running 轮次自动自愈（补齐回复/
   assert.equal(postRes.status, 200);
   const activeTurnId = postRes.body.turnId;
   // 人工把 createdAt 改老，验证仅靠 activePaneWatchers 即可保护不被误收敛
-  const { reconcileStalePaneTurns } = await import('../src/pane-chat-api.mjs');
+  const { reconcileStalePaneTurns } = await import('../src/domains/collab/pane-chat-api.mjs');
   const activeTurnList = await listThreadTurns({ projectDir: ws.projectDir, profileDir: ws.profileDir, anchorId: threadKey });
   const activeTurn = activeTurnList.find(item => item.turnId === activeTurnId);
   assert.ok(activeTurn);

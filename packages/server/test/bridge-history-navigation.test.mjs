@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 import test from 'node:test';
-import { startFrameLoader } from '../src/frame-loader.mjs';
-import { CANVAS_HOSTNAME } from '../src/control.mjs';
+import { startFrameLoader } from '../src/domains/proxy-snapshot/frame-loader.mjs';
+import { CANVAS_HOSTNAME } from '../src/domains/kernel/control.mjs';
 import { appOrigin, bridge, layerHistoryBridge, linkBridge, source, stackBridge, style } from './helpers/bridge-harness.mjs';
 
 test('[业务] 无 window.navigation 时通过 history.state.__miyooLayerSeq 精确追踪 pushState、前进后退与 hash 返回次数', async () => {

@@ -6,7 +6,7 @@ import test from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
 import { start } from '@miyoo/server';
 import { profileDirFor, projectIdFor } from '@miyoo/server/project-location';
-import { closeAllLedgers } from '../../server/src/sqlite-ledger.mjs';
+import { closeAllLedgers } from '../../server/src/domains/storage/sqlite-ledger.mjs';
 import { createCanvasTools } from '../src/server.mjs';
 
 async function makeProject(t, services = []) {

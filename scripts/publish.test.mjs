@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { projectScope as serverProjectScope } from '../packages/server/src/project.mjs';
+import { projectScope as serverProjectScope } from '../packages/server/src/domains/kernel/project.mjs';
 import { start as startServer } from '../packages/server/src/server.mjs';
 import { pullFeedback } from './pull-feedback.mjs';
 import {
