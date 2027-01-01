@@ -13,11 +13,11 @@
     "maxFnLines": 140
   },
   "summary": {
-    "filesWithBaseline": 217,
+    "filesWithBaseline": 216,
     "byMetric": {
       "effectHooks": 16,
       "imports": 5,
-      "lines": 77,
+      "lines": 76,
       "maxFnLines": 168,
       "maxParams": 59,
       "refHooks": 18,
@@ -326,8 +326,8 @@
       "maxFnLines": 220
     },
     "packages/canvas/src/review/canvas-review.jsx": {
-      "lines": 790,
-      "maxFnLines": 670,
+      "lines": 630,
+      "maxFnLines": 512,
       "stateHooks": 12
     },
     "packages/canvas/src/review/inline-review.jsx": {
@@ -517,9 +517,6 @@
     "packages/plugin/src/main.mjs": {
       "lines": 653,
       "maxFnLines": 457
-    },
-    "packages/schema/src/bridge-messages.mjs": {
-      "lines": 785
     },
     "packages/schema/src/container.mjs": {
       "lines": 669
