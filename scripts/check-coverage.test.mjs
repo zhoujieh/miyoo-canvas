@@ -22,6 +22,38 @@ test('parseLcovSummary 仅统计目标包 src/ 下的行与分支覆盖率', () 
   assert.equal(summary.branches, 75);
 });
 
+test('parseLcovSummary 跨多次记录合并同一 SF 文件的 DA 与 BRDA 取并集，不受顺序抖动影响', () => {
+  const recA = [
+    'SF:src/shared.mjs',
+    'DA:1,1',
+    'DA:2,1',
+    'DA:3,0',
+    'DA:4,0',
+    'BRDA:2,0,0,1',
+    'BRDA:2,0,1,0',
+    'end_of_record',
+  ].join('\n');
+  const recB = [
+    'SF:src/shared.mjs',
+    'DA:1,0',
+    'DA:2,0',
+    'DA:3,2',
+    'DA:4,0',
+    'BRDA:2,0,0,0',
+    'BRDA:2,0,1,3',
+    'end_of_record',
+  ].join('\n');
+  const ab = parseLcovSummary(`${recA}\n${recB}`, '/tmp/miyoo-fake-pkg');
+  const ba = parseLcovSummary(`${recB}\n${recA}`, '/tmp/miyoo-fake-pkg');
+  assert.deepEqual(ab, ba);
+  assert.equal(ab.linesHit, 3);
+  assert.equal(ab.linesFound, 4);
+  assert.equal(ab.lines, 75);
+  assert.equal(ab.branchesHit, 2);
+  assert.equal(ab.branchesFound, 2);
+  assert.equal(ab.branches, 100);
+});
+
 test('compareCoverage 在容差 0.5% 内放行，跌破阈值时精准报错拦截', () => {
   const baseline = {
     tolerance: 0.5,

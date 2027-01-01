@@ -13,6 +13,11 @@ let cleanupRegistered = false;
 
 function getProcessCacheDir() {
   if (processCacheDir) return processCacheDir;
+  const managedRoot = process.env.TEST_CANVAS_BUNDLE_DIR;
+  if (managedRoot) {
+    processCacheDir = mkdtempSync(path.join(realpathSync(managedRoot), `pid-${process.pid}-`));
+    return processCacheDir;
+  }
   processCacheDir = mkdtempSync(path.join(realpathSync(tmpdir()), `miyoo-canvas-bundle-${process.pid}-`));
   if (!cleanupRegistered) {
     cleanupRegistered = true;
