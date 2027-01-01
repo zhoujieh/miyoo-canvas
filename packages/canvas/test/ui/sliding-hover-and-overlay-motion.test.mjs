@@ -452,3 +452,78 @@ test('[业务] Token/样式预设分离、3 套浮层打开动画、色块方形
   assert.match(runnerCss, /\.runner-overlay\s*\{[^}]*background:\s*var\(--workspace-canvas-background,\s*var\(--canvas-bg,\s*var\(--workspace-stage-bg\)\)\);/);
   assert.match(runnerCss, /\.runner-topbar\s*\{[^}]*background:\s*var\(--workspace-right-pane-bg\);/);
 });
+
+test('[业务] scale(0.96) 入场首帧下 measureItemInList 与 measureRelativePillRect 还原未缩放本地 CSS 像素', async () => {
+  const { createPopoverListHighlightController } = await loadPopoverController();
+  const { doc, win, makeEl } = createFakeDom();
+  const ctrl = createPopoverListHighlightController({ doc, win });
+  const scale = 0.96;
+  try {
+    const popover = makeEl({ attrs: { popover: 'manual' } });
+    popover._open = true;
+    // offsetWidth/offsetHeight 为未缩放本地尺寸，getBoundingClientRect() 为 scale(0.96) 后的视觉尺寸
+    const listbox = makeEl({
+      attrs: { role: 'listbox' },
+      rect: { left: 100, top: 200, width: 216 * scale, height: 120 * scale },
+    });
+    listbox.offsetWidth = 216;
+    listbox.offsetHeight = 120;
+    const opt = makeEl({
+      attrs: { role: 'option', 'aria-selected': 'false', 'data-highlighted': '' },
+      rect: { left: 100 + 4 * scale, top: 200 + 4 * scale, width: 208 * scale, height: 32 * scale },
+    });
+    listbox.appendChild(opt);
+    popover.appendChild(listbox);
+
+    doc.dispatch('toggle', { target: popover, newState: 'open' });
+    const pill = listbox.children[0];
+    assert.equal(pill.style.opacity, '1');
+    assert.equal(pill.style.width, '208px');
+    assert.equal(pill.style.height, '32px');
+    assert.equal(pill.style.transform, 'translate3d(4px, 4px, 0)');
+  } finally {
+    ctrl.destroy();
+  }
+
+  // 直接验证 measureRelativePillRect 在 scale(0.96) 下同样还原未缩放坐标与宽高
+  const built = await buildAndStop({
+    absWorkingDir: canvasRoot,
+    entryPoints: ['src/ui/use-sliding-highlight.mjs'],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'node',
+    plugins: [{
+      name: 'scale-pill-mock',
+      setup(plugin) {
+        plugin.onResolve({ filter: /^react$/ }, () => ({ path: 'mr', namespace: 'mr' }));
+        plugin.onLoad({ filter: /.*/, namespace: 'mr' }, () => ({
+          contents: 'export const useRef = v => ({ current: v }); export const useLayoutEffect = () => {};',
+          loader: 'js',
+        }));
+        plugin.onResolve({ filter: /\.\/motion$/ }, () => ({ path: 'mm', namespace: 'mm' }));
+        plugin.onLoad({ filter: /.*/, namespace: 'mm' }, () => ({
+          contents: 'export const useMotionValue = v => ({ get: () => v, jump() {}, set() {} }); export const animateMotionValue = () => ({ stop() {} }); export const SLIDING_HIGHLIGHT_SPRING = {}; export const useSlidingHighlight = () => ({});',
+          loader: 'js',
+        }));
+      },
+    }],
+  });
+  const mod = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);
+  const measured = mod.measureRelativePillRect(
+    {
+      offsetWidth: 216,
+      offsetHeight: 120,
+      scrollLeft: 0,
+      scrollTop: 0,
+      clientLeft: 0,
+      clientTop: 0,
+      getBoundingClientRect: () => ({ left: 100, top: 200, width: 216 * scale, height: 120 * scale }),
+    },
+    {
+      getBoundingClientRect: () => ({ left: 100 + 4 * scale, top: 200 + 4 * scale, width: 208 * scale, height: 32 * scale }),
+    },
+  );
+  assert.deepEqual(measured, { left: 4, top: 4, width: 208, height: 32 });
+});
+

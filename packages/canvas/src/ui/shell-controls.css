@@ -229,10 +229,29 @@
 .ui-board-orientation-btn {
   flex: none;
 }
+.ui-panel-grid .ui-field.ui-board-select,
+.ui-board-properties .ui-field.ui-board-select {
+  position: relative;
+  padding-inline: 0;
+}
+.ui-field.ui-board-select > .ui-field-prefix {
+  position: absolute;
+  inset-inline-start: var(--spacing-sm);
+  pointer-events: none;
+  z-index: 1;
+}
+.ui-field.ui-board-select > :not(.ui-field-prefix, .ui-field-unit) {
+  flex: 1 1 0;
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+.ui-panel-grid .ui-board-select .ui-input,
 .ui-board-properties .ui-board-select .ui-input {
   flex: 1;
+  inline-size: 100%;
   min-inline-size: 0;
-  padding: 0;
+  padding-block: 0;
+  padding-inline: calc(var(--spacing-sm) + var(--field-prefix) + var(--spacing-xs)) var(--spacing-sm);
 }
 [data-group-properties] .ui-panel-grid-span-2 {
   grid-column: 1 / -1;
@@ -253,9 +272,6 @@
   padding-inline: var(--spacing-sm);
   padding-block: 0;
   gap: var(--spacing-xs);
-}
-.ui-panel-grid .ui-board-select .ui-input {
-  padding-inline: 0;
 }
 .ui-panel-grid .ui-panel-grid-action.ui-icon-button {
   inline-size: var(--grid-action);
