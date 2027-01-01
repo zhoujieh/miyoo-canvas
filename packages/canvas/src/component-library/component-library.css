@@ -573,9 +573,9 @@
   justify-content: center;
   inline-size: 100%;
   min-inline-size: 0;
-  padding: 0;
+  padding: var(--spacing-md);
   box-sizing: border-box;
-  background: color-mix(in srgb, var(--colors-text) 4%, var(--workspace-canvas-background));
+  background: var(--fill-hover);
   overflow: hidden;
 }
 
@@ -600,7 +600,7 @@
   inline-size: 100%;
   block-size: clamp(340px, 44vh, 480px);
   max-block-size: none;
-  background: var(--workspace-canvas-background);
+  background: var(--colors-surface);
   overflow: hidden;
 }
 
