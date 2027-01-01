@@ -397,6 +397,6 @@ test('[持久化] 防回潮：packages/（含 plugin）与 README.md 中除旧�
   }
 
   assert.equal(hits.length, 1, `仅允许控制端旧主机名常量定义处出现 ${legacyNeedle}，实际命中: ${JSON.stringify(hits, null, 2)}`);
-  assert.equal(hits[0].rel, 'packages/server/src/control.mjs');
+  assert.equal(hits[0].rel, 'packages/schema/src/host/control.mjs');
   assert.equal(hits[0].text, `export const LEGACY_CANVAS_HOSTNAME = '${legacyNeedle}';`);
 });

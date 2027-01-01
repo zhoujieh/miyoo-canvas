@@ -1,23 +1,24 @@
 // @ts-check
 import { timingSafeEqual } from 'node:crypto';
 import { realpathSync } from 'node:fs';
-import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { disposeQuietly } from '@miyoo/schema/errors';
 import { expectedOrcaAgentId, isPlainObject } from '@miyoo/schema/runtime-primitives';
 import {
   compareNodeVersions,
+  ensureSafeProcessCwd,
   findSystemNode,
-  isReadableDir,
   isSupportedNodeVersion,
   MIN_NODE_VERSION,
   parseNodeVersion,
   resolveNeutralCwd,
-} from './node-runtime.mjs';
+  resolveSafeCwd,
+} from '@miyoo/schema/host';
 
 export {
   compareNodeVersions,
+  ensureSafeProcessCwd,
   expectedOrcaAgentId,
   findSystemNode,
   isPlainObject,
@@ -25,47 +26,8 @@ export {
   MIN_NODE_VERSION,
   parseNodeVersion,
   resolveNeutralCwd,
+  resolveSafeCwd,
 };
-
-/**
- * 解析可用的子进程 cwd：优先使用调用方传入且存在可读的目录，否则回退 fallbackDir（默认 homedir()）。
- * @param {string | undefined | null} preferredDir
- * @param {string} [fallbackDir]
- * @returns {string | undefined}
- */
-export function resolveSafeCwd(preferredDir, fallbackDir = homedir()) {
-  if (typeof preferredDir === 'string' && isReadableDir(preferredDir)) return preferredDir;
-  if (isReadableDir(fallbackDir)) return fallbackDir;
-  const home = homedir();
-  if (isReadableDir(home)) return home;
-  return undefined;
-}
-
-/**
- * 校验当前进程 cwd 是否有效；失效时自动切换至 fallbackDir（默认 homedir()），兜底异常不阻断启动。
- * @param {string} [fallbackDir]
- * @param {{ getCwd?: () => string, chdir?: (dir: string) => void }} [options]
- * @returns {{ changed: boolean, cwd: string | null }}
- */
-export function ensureSafeProcessCwd(
-  fallbackDir = homedir(),
-  { getCwd = () => process.cwd(), chdir = dir => process.chdir(dir) } = {},
-) {
-  try {
-    const current = getCwd();
-    if (isReadableDir(current)) return { changed: false, cwd: current };
-  } catch {
-    // 当前工作目录已被清理或不可访问，继续尝试回退到安全目录。
-  }
-  const target = resolveSafeCwd(fallbackDir, homedir());
-  if (!target) return { changed: false, cwd: null };
-  try {
-    chdir(target);
-    return { changed: true, cwd: target };
-  } catch {
-    return { changed: false, cwd: null };
-  }
-}
 
 /**
  * 常量时间字符串比对：任一参数非字符串或长度不一致时返回 `false`。

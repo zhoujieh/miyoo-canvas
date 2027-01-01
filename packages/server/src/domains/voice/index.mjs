@@ -28,6 +28,7 @@ export const voiceDomain = defineDomain({
         ? null
         : createVoiceLocalAsrService({
             miyooHomeDir: ctx.capturedMiyooHome,
+            subprocessSupervisor: ctx.container?.has?.('subprocessSupervisor') ? ctx.get('subprocessSupervisor') : null,
             ...ctx.options?.voiceLocalAsrOptions,
           })),
       dispose: svc => svc?.dispose?.(),
@@ -37,6 +38,7 @@ export const voiceDomain = defineDomain({
         ? null
         : createLocalPolishManager({
             miyooHomeDir: ctx.capturedMiyooHome,
+            subprocessSupervisor: ctx.container?.has?.('subprocessSupervisor') ? ctx.get('subprocessSupervisor') : null,
             ...ctx.options?.voiceLocalPolishOptions,
           })),
       dispose: mgr => {

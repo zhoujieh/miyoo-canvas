@@ -4,7 +4,7 @@ import { mkdir, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { disposeQuietly, formatErrorMessage } from '@miyoo/schema/errors';
-import { resolveSafeCwd } from '@miyoo/server/runtime-utils';
+import { resolveSafeCwd } from '@miyoo/schema/host';
 import { logPluginError } from './plugin-log.mjs';
 import { formatLegacyPluginMigrationMessage, isLegacyPluginKey, parseOrcaUpdateOutput } from './update-helper.mjs';
 

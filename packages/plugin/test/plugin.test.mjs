@@ -16,7 +16,7 @@ import { categorizeReleaseNotes, loadPluginChangelog, parseChangelogEntries } fr
 import { ensureServerForOpen, extractCliError, runExec } from '../src/canvas-open-helper.mjs';
 import { runDetachedUpdate } from '../src/update-runner.mjs';
 import { writeClipboardText } from '../src/clipboard-helper.mjs';
-import { findSystemNode, isBuiltinExampleProject } from '@miyoo/server/control';
+import { findSystemNode, isBuiltinExampleProject } from '@miyoo/schema/host';
 
 const pkgRoot = fileURLToPath(new URL('..', import.meta.url));
 const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
@@ -40,12 +40,14 @@ test('resolvePluginRoot 同时兼容源码包路径与精简发布布局', async
   }
 });
 
-test('packages/plugin 源码不再使用相对路径直连服务端内部文件', async () => {
+test('packages/plugin 彻底脱离 @miyoo/server 依赖并通过 @miyoo/schema/host 消费宿主机原语', async () => {
+  const pkgJson = JSON.parse(await readFile(path.join(pkgRoot, 'package.json'), 'utf8'));
+  assert.equal(pkgJson.dependencies?.['@miyoo/server'], undefined);
+  assert.equal(pkgJson.devDependencies?.['@miyoo/server'], undefined);
   const mainSource = await readFile(path.join(pkgRoot, 'src', 'main.mjs'), 'utf8');
   assert.doesNotMatch(mainSource, /\.\.\/.*packages\/server\/src/);
-  assert.match(mainSource, /from\s+['"]@miyoo\/server\/control['"]/);
-  assert.match(mainSource, /from\s+['"]@miyoo\/server\/project-location['"]/);
-  assert.match(mainSource, /from\s+['"]@miyoo\/server\/version['"]/);
+  assert.doesNotMatch(mainSource, /from\s+['"]@miyoo\/server(?:\/|['"])/);
+  assert.match(mainSource, /from\s+['"]@miyoo\/schema\/host['"]/);
 });
 
 test('构建后的 plugin/dist 产物可在无 node_modules 的隔离目录独立导入执行', async () => {

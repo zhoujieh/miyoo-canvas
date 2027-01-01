@@ -408,18 +408,18 @@ function terminatePolishEntry(entry, { graceMs, setTimer, clearTimer }) {
 
 /** @param {Record<string, any>} ctx */
 async function launchAndProbePolishProcess(ctx) {
-  const { disk, allocatePort, spawnImpl, waitReadyImpl, isAborted, logger, setEntry, clearIfMatch, terminateEntry } = ctx;
+  const { disk, allocatePort, spawnImpl, waitReadyImpl, isAborted, logger, setEntry, clearIfMatch, terminateEntry, subprocessSupervisor } = ctx;
   const port = await allocatePort();
   if (isAborted()) return null;
   const proc = spawnImpl(disk.binaryPath, [
     '-m', disk.modelPath, '--host', '127.0.0.1', '--port', String(port),
     '-c', '2048', '-ngl', '99', '--threads', '4', '--no-webui',
   ], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+  const untrackSidecar = trackSidecarProcess(proc);
+  const supervised = subprocessSupervisor?.trackProcess?.(proc, { label: 'voice-local-polish', kind: 'voice-polish', scope: 'server' });
   const entry = {
-    proc,
-    port,
-    exited: false,
-    untrack: trackSidecarProcess(proc),
+    proc, port, exited: false,
+    untrack: () => { untrackSidecar(); supervised?.untrack?.(); },
     stderrCap: attachLlamaStartupStderr(proc, { logger }),
   };
   setEntry(entry);
@@ -466,7 +466,7 @@ export function createLocalPolishManager({
   autoStartDownload = true, platform = process.platform, arch = process.arch, lookupAll,
   downloadRequestImpl = defaultPinnedHttpsStream, extractArchiveImpl = defaultExtractArchive, isAllowedHost = isAllowedPolishHost,
   allocatePort = defaultAllocatePort, spawnImpl = nodeSpawn, chatRequestImpl = defaultLoopbackChatRequest,
-  remoteRequestImpl = defaultPinnedRequest, remoteTimeoutMs = undefined,
+  remoteRequestImpl = defaultPinnedRequest, remoteTimeoutMs = undefined, subprocessSupervisor = null,
   waitReadyImpl = waitForPolishHealth, killGraceMs = SIDECAR_KILL_GRACE_MS,
   setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now, logger = console,
 } = {}) {
@@ -631,7 +631,7 @@ export function createLocalPolishManager({
     startPromise = (async () => {
       try {
         const entry = await launchAndProbePolishProcess({
-          disk, allocatePort, spawnImpl, waitReadyImpl, isAborted, logger, terminateEntry,
+          disk, allocatePort, spawnImpl, waitReadyImpl, isAborted, logger, terminateEntry, subprocessSupervisor,
           setEntry: (/** @type {any} */ next) => { childEntry = next; },
           isCurrentEntry: (/** @type {any} */ target) => childEntry === target,
           clearIfMatch: (/** @type {any} */ target) => {

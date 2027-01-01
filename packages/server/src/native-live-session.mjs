@@ -1,5 +1,6 @@
 // @ts-check
 import { spawn } from 'node:child_process';
+import path from 'node:path';
 import { disposeQuietly, formatErrorMessage, isExpectedErrorCode } from '@miyoo/schema/errors';
 import { normalizeNativePlatform } from '@miyoo/schema/surface-model';
 import { createIdbCompanionPool } from './idb-companion-client.mjs';
@@ -52,6 +53,17 @@ function syncSessionViewerCount(session) {
   session.viewerCount = attachedBase + streams;
 }
 
+/** @param {(...args: unknown[]) => unknown} spawnImpl @param {{ trackProcess?: (...args: unknown[]) => unknown } | null} subprocessSupervisor */
+function wrapNativeSpawn(spawnImpl, subprocessSupervisor) {
+  if (!subprocessSupervisor) return spawnImpl;
+  return (/** @type {unknown[]} */ ...callArgs) => {
+    const child = spawnImpl(...callArgs);
+    const opts = /** @type {{ detached?: boolean } | undefined} */ (callArgs[2]);
+    subprocessSupervisor.trackProcess?.(child, { label: `native-live:${path.basename(String(callArgs[0] || 'child'))}`, kind: 'native-live', scope: 'server', detached: Boolean(opts?.detached) });
+    return child;
+  };
+}
+
 /**
  * 每平台单共享模拟器/真机实时交互会话管理器。
  * - 同一平台最多只维持 1 个活跃会话，切换画板时复用同一台设备并自动卸载前一画板；
@@ -62,6 +74,7 @@ function syncSessionViewerCount(session) {
  *   execFileImpl?: any,
  *   spawnImpl?: any,
  *   companionPool?: any,
+ *   subprocessSupervisor?: { trackProcess?: (...args: unknown[]) => unknown } | null,
  *   idleHibernateMs?: number,
  *   checkIntervalMs?: number,
  *   waitReadyTimeoutMs?: number,
@@ -70,7 +83,7 @@ function syncSessionViewerCount(session) {
  * }} [options]
  */
 export function createNativeLiveSessionManager({
-  execFileImpl, spawnImpl = spawn, companionPool,
+  execFileImpl, spawnImpl = spawn, companionPool, subprocessSupervisor = null,
   idleHibernateMs = DEFAULT_IDLE_HIBERNATE_MS, checkIntervalMs = 60_000,
   waitReadyTimeoutMs, waitReadyPollMs = IOS_LAUNCH_READY_POLL_MS, frameReadyCheck,
 } = {}) {
@@ -86,9 +99,7 @@ export function createNativeLiveSessionManager({
   const inflightAttachByPlatform = new Map();
   /** @type {Map<string, string>} */
   const boardTargetState = new Map();
-  const iosCompanion = companionPool !== undefined
-    ? companionPool
-    : (execFileImpl ? null : createCompanionPoolDynamic({ spawnImpl }));
+  const iosCompanion = companionPool !== undefined ? companionPool : (execFileImpl ? null : createCompanionPoolDynamic({ spawnImpl: wrapNativeSpawn(spawnImpl, subprocessSupervisor) }));
   /** @type {Map<() => void, string>} */
   const activeStreamClosers = new Map();
   /** @param {string} label @returns {(err: unknown) => void} */

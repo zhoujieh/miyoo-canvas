@@ -293,7 +293,7 @@ export async function createSherpaWsSession(wsUrl, {
   };
 }
 
-/** @param {string} versionDir @param {{ spawnImpl?: any, logger?: any, allocatePortImpl?: () => Promise<number>, readyTimeoutMs?: number, killGraceMs?: number, isDisposed?: () => boolean }} [opts] */
+/** @param {string} versionDir @param {{ spawnImpl?: any, logger?: any, allocatePortImpl?: () => Promise<number>, readyTimeoutMs?: number, killGraceMs?: number, isDisposed?: () => boolean, subprocessSupervisor?: { trackProcess?: (...args: unknown[]) => { untrack?: () => void } } | null }} [opts] */
 export function defaultStartSherpaWorker(versionDir, {
   spawnImpl = spawn,
   logger = console,
@@ -301,6 +301,7 @@ export function defaultStartSherpaWorker(versionDir, {
   readyTimeoutMs = 12_000,
   killGraceMs = SIDECAR_KILL_GRACE_MS,
   isDisposed = () => false,
+  subprocessSupervisor = null,
 } = {}) {
   return (async () => {
     const paths = resolveSherpaPaths(versionDir);
@@ -316,7 +317,17 @@ export function defaultStartSherpaWorker(versionDir, {
     ], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
     let exited = false;
     /** @type {any} */ let spawnError = null;
-    const untrack = trackSidecarProcess(child);
+    const untrackSidecar = trackSidecarProcess(child);
+    const supervised = subprocessSupervisor?.trackProcess?.(child, {
+      label: 'voice-local-asr',
+      kind: 'voice-asr',
+      scope: 'server',
+      killGraceMs,
+    });
+    const untrack = () => {
+      untrackSidecar();
+      supervised?.untrack?.();
+    };
     const stderrCap = attachSidecarStderr(child, {
       tag: 'miyoo-voice-asr',
       prefix: '本地流式语音进程',

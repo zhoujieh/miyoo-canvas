@@ -11,8 +11,8 @@ import {
 } from '@miyoo/server/control';
 import { DEFAULT_SERVER_PORT, runtimeDir } from '@miyoo/server/project-location';
 import { RUNTIME_VERSION } from '@miyoo/server/version';
-import { ensureRuntimeDropped } from '../packages/plugin/src/runtime-dropper.mjs';
-import { parseSemver } from '../packages/plugin/src/update-helper.mjs';
+import { ensureRuntimeDropped } from '@miyoo/plugin/runtime-dropper';
+import { parseSemver } from '@miyoo/plugin/update-helper';
 
 const defaultRoot = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 const FORBIDDEN_DEV_PORT = 47632;
