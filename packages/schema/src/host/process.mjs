@@ -5,42 +5,25 @@ import { lstat, readFile } from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { ignoreExpectedError } from '@miyoo/schema/errors';
-import {
-  DEFAULT_SERVER_PORT,
-  legacyLockFilePath,
-  lockFilePath,
-} from './project-location.mjs';
-import { findSystemNode } from './runtime-utils.mjs';
-
-export { findSystemNode };
+import { ignoreExpectedError } from '../errors.mjs';
+import { DEFAULT_SERVER_PORT, legacyLockFilePath, lockFilePath } from './location.mjs';
 
 const execFileAsync = promisify(execFile);
 
 const VALUE_NODE_FLAGS = new Set([
-  '-r', '--require',
-  '--import',
-  '--loader', '--experimental-loader',
-  '--env-file', '--env-file-if-optional',
-  '-C', '--conditions',
-  '--input-type',
-  '--title',
-  '--redirect-warnings',
-  '--diagnostic-dir',
-  '--report-dir',
-  '--heapsnapshot-signal',
-  '--watch-path',
-  '--disable-proto',
-  '--openssl-config',
-  '--icu-data-dir',
-  '--cpu-prof-dir', '--cpu-prof-name',
-  '--heap-prof-dir', '--heap-prof-name',
-  '--permission-fs-read', '--permission-fs-write',
+  '-r', '--require', '--import', '--loader', '--experimental-loader',
+  '--env-file', '--env-file-if-optional', '-C', '--conditions', '--input-type',
+  '--title', '--redirect-warnings', '--diagnostic-dir', '--report-dir',
+  '--heapsnapshot-signal', '--watch-path', '--disable-proto', '--openssl-config',
+  '--icu-data-dir', '--cpu-prof-dir', '--cpu-prof-name', '--heap-prof-dir',
+  '--heap-prof-name', '--permission-fs-read', '--permission-fs-write',
   '--allow-fs-read', '--allow-fs-write',
 ]);
 
 const ENTRY_SUFFIX_RE = /(?:^|\/)(?:packages\/server\/(?:(?:src|dist)\/)?server\.mjs|runtime\/(?:(?:current|releases\/[^/]+)\/)?server\/server\.mjs)$/;
 const LEGACY_ENTRY_SUFFIX_RE = /(?:^|\/)(?:packages\/server\/(?:(?:src|dist)\/)?server\.mjs|runtime\/(?:(?:current|releases\/[^/]+)\/)?server\/server\.mjs|server\/probe-server\.mjs)$/;
+
+export const CANVAS_HOSTNAME = 'miyoo.localhost';
 
 /** @param {string} value */
 export function normalizeSlashes(value) {
@@ -132,9 +115,7 @@ function scriptRemainderFromArgsLine(argsLine, execPath) {
     if (!rest.startsWith('-')) return rest;
     const spaceIdx = rest.search(/\s/);
     const tok = spaceIdx === -1 ? rest : rest.slice(0, spaceIdx);
-    if (tok === '--') {
-      return spaceIdx === -1 ? '' : rest.slice(spaceIdx + 1).trimStart();
-    }
+    if (tok === '--') return spaceIdx === -1 ? '' : rest.slice(spaceIdx + 1).trimStart();
     if (tok === '-' || isNonScriptNodeFlag(tok)) return '';
     rest = spaceIdx === -1 ? '' : rest.slice(spaceIdx + 1).trimStart();
     if (!tok.includes('=') && VALUE_NODE_FLAGS.has(tok)) {
@@ -212,8 +193,19 @@ export async function lockFileExists(port = DEFAULT_SERVER_PORT, miyooHomeDir) {
 }
 
 /**
+ * @typedef {Record<string, unknown> & {
+ *   pid?: number,
+ *   port?: number,
+ *   token?: string,
+ *   projectDir?: string,
+ *   profileDir?: string | null,
+ * }} ServerLockRecord
+ */
+
+/**
  * @param {number} [port]
  * @param {string} [miyooHomeDir]
+ * @returns {Promise<ServerLockRecord | null>}
  */
 export async function readServerLock(port = DEFAULT_SERVER_PORT, miyooHomeDir) {
   try {
@@ -223,7 +215,10 @@ export async function readServerLock(port = DEFAULT_SERVER_PORT, miyooHomeDir) {
   }
 }
 
-/** @param {string} [miyooHomeDir] */
+/**
+ * @param {string} [miyooHomeDir]
+ * @returns {Promise<ServerLockRecord | null>}
+ */
 export async function readLegacyServerLock(miyooHomeDir) {
   try {
     return JSON.parse(await readFile(legacyLockFilePath(miyooHomeDir), 'utf8'));
@@ -235,13 +230,13 @@ export async function readLegacyServerLock(miyooHomeDir) {
 /**
  * @param {string} origin
  * @param {string} pathname
- * @param {{ method?: string, headers?: Record<string, string>, body?: any, hostHeader?: string, timeoutMs?: number }} [options]
- * @returns {Promise<{ status: number | undefined, json: any, text: string } | null>}
+ * @param {{ method?: string, headers?: Record<string, string>, body?: unknown, hostHeader?: string, timeoutMs?: number }} [options]
+ * @returns {Promise<{ status: number | undefined, json: (ServerStatusPayload & Record<string, unknown>) | null, text: string } | null>}
  */
 export function localRequest(origin, pathname, { method = 'GET', headers = {}, body, hostHeader, timeoutMs = 1500 } = {}) {
   return new Promise(resolve => {
     let settled = false;
-    /** @param {{ status: number | undefined, json: any, text: string } | null} value */
+    /** @param {{ status: number | undefined, json: (ServerStatusPayload & Record<string, unknown>) | null, text: string } | null} value */
     const finish = value => {
       if (settled) return;
       settled = true;
@@ -287,12 +282,46 @@ export function localRequest(origin, pathname, { method = 'GET', headers = {}, b
 }
 
 /**
+ * @typedef {{
+ *   slug?: string | null,
+ *   projectDir?: string,
+ *   profileDir?: string | null,
+ *   projectId?: string,
+ *   title?: string | null,
+ *   iteration?: string | null,
+ *   stage?: string,
+ *   stageOrder?: number | null,
+ *   boardCount?: number,
+ *   lastUsedAt?: string | null,
+ *   isBuiltin?: boolean,
+ * }} StatusProjectEntry
+ *
+ * @typedef {{
+ *   ok?: boolean,
+ *   version?: string,
+ *   pid?: number,
+ *   port?: number,
+ *   origin?: string,
+ *   slug?: string | null,
+ *   projectDir?: string | null,
+ *   profileDir?: string | null,
+ *   projectId?: string | null,
+ *   boardCount?: number,
+ *   services?: Array<{ id?: string, configHash?: string, [key: string]: unknown }>,
+ *   diagnostics?: unknown[],
+ *   projects?: StatusProjectEntry[],
+ *   subprocesses?: Record<string, unknown>,
+ * }} ServerStatusPayload
+ */
+
+/**
  * @param {string} origin
  * @param {{ timeoutMs?: number }} [options]
+ * @returns {Promise<ServerStatusPayload | null>}
  */
 export async function fetchServerStatus(origin, { timeoutMs = 1500 } = {}) {
   const res = await localRequest(origin, '/api/status', { timeoutMs });
-  return res?.status === 200 ? res.json : null;
+  return res?.status === 200 ? /** @type {ServerStatusPayload | null} */ (res.json) : null;
 }
 
 /**
@@ -356,8 +385,6 @@ export async function isCanvasServerPid(pid, { allowLegacyProbe = false } = {}) 
   }
 }
 
-export const CANVAS_HOSTNAME = 'miyoo.localhost';
-
 /**
  * @param {number} port
  * @param {string} [hostname]
@@ -367,7 +394,7 @@ export function canvasOriginFor(port, hostname = CANVAS_HOSTNAME) {
 }
 
 /**
- * @param {any} status
+ * @param {Record<string, unknown> | null | undefined} status
  * @param {number} targetPort
  */
 export function statusMatchesTargetPort(status, targetPort) {
@@ -375,7 +402,7 @@ export function statusMatchesTargetPort(status, targetPort) {
   return status.port === targetPort;
 }
 
-/** @param {any} status */
+/** @param {Record<string, unknown> | null | undefined} status */
 export function isValidStatusPayload(status) {
   return Boolean(status?.ok && Number.isSafeInteger(status.pid));
 }

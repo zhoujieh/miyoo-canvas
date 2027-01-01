@@ -11,7 +11,11 @@ export const surfacesDomain = defineDomain({
   id: 'surfaces',
   serverServices: {
     nativeLive: {
-      create: ctx => (ctx.network?.isPublicReview ? null : createNativeLiveSessionManager()),
+      create: ctx => (ctx.network?.isPublicReview
+        ? null
+        : createNativeLiveSessionManager({
+            subprocessSupervisor: ctx.container?.has?.('subprocessSupervisor') ? ctx.get('subprocessSupervisor') : null,
+          })),
       dispose: svc => {
         svc?.dispose?.();
       },
@@ -21,6 +25,7 @@ export const surfacesDomain = defineDomain({
         ? null
         : createMiniappRuntimeManager({
             miyooHomeDir: ctx.capturedMiyooHome,
+            subprocessSupervisor: ctx.container?.has?.('subprocessSupervisor') ? ctx.get('subprocessSupervisor') : null,
             ...ctx.options?.miniappRuntimeOptions,
           })),
       onProjectUnload: (svc, meta) => svc?.stopForProject?.(meta?.projectDir),

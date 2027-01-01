@@ -305,19 +305,31 @@ test('反向拦截 7：knip.json 完整覆盖 5 个工作区及动态入口且�
 test('反向拦截 8（门禁 ①a）：跨包子路径白名单拦截 @miyoo/mcp 与 @miyoo/plugin 未授权跨包导入', async () => {
   const bad = await withTempRepo({
     'scripts/code-rules-baseline.json': emptyBaseline,
+    'packages/canvas/package.json': { name: '@miyoo/canvas', dependencies: { '@miyoo/schema': '0.1.0' } },
+    'packages/canvas/src/bad-host.mjs': "import { miyooHome } from '@miyoo/schema/host';\nexport { miyooHome };\n",
     'packages/mcp/package.json': { name: '@miyoo/mcp', dependencies: { '@miyoo/schema': '0.1.0', '@miyoo/server': '0.1.0' } },
-    'packages/plugin/package.json': { name: '@miyoo/plugin', dependencies: { '@miyoo/schema': '0.1.0', '@miyoo/server': '0.1.0' } },
+    'packages/plugin/package.json': { name: '@miyoo/plugin', dependencies: { '@miyoo/schema': '0.1.0' } },
     'packages/mcp/src/rogue.mjs': "import { secret } from '@miyoo/server/internal-secret';\nexport { secret };\n",
-    'packages/plugin/src/rogue.mjs': "import { mock } from '@miyoo/server/mock-engine';\nexport { mock };\n",
-    'packages/plugin/src/ok.mjs': "import { RUNTIME_VERSION } from '@miyoo/server/version';\nexport { RUNTIME_VERSION };\n",
+    'packages/plugin/src/rogue.mjs': "import { m } from '@miyoo/schema/canvas-mutations';\nexport { m };\n",
+    'packages/plugin/src/rogue-server.mjs': "import { RUNTIME_VERSION } from '@miyoo/server/version';\nexport { RUNTIME_VERSION };\n",
+    'packages/plugin/src/ok.mjs': "import { miyooHome } from '@miyoo/schema/host';\nexport { miyooHome };\n",
   }, dir => codeRuleViolations(dir));
+
+  assert.ok(
+    bad.some(e => e.includes('packages/canvas/src/bad-host.mjs') && e.includes('@miyoo/schema/host')),
+    JSON.stringify(bad),
+  );
 
   assert.ok(
     bad.some(e => e.includes('[跨包子路径白名单]') && e.includes('packages/mcp/src/rogue.mjs') && e.includes('@miyoo/server/internal-secret')),
     JSON.stringify(bad),
   );
   assert.ok(
-    bad.some(e => e.includes('[跨包子路径白名单]') && e.includes('packages/plugin/src/rogue.mjs') && e.includes('@miyoo/server/mock-engine')),
+    bad.some(e => e.includes('[跨包子路径白名单]') && e.includes('packages/plugin/src/rogue.mjs') && e.includes('@miyoo/schema/canvas-mutations')),
+    JSON.stringify(bad),
+  );
+  assert.ok(
+    bad.some(e => e.includes('[包依赖 DAG]') && e.includes('packages/plugin/src/rogue-server.mjs') && e.includes('@miyoo/server/version')),
     JSON.stringify(bad),
   );
   assert.ok(

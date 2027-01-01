@@ -151,9 +151,9 @@
   --typography-micro: 500 10px/14px var(--typography-family);
   --typography-caption-letter-spacing: .02em;
   --typography-mono-sm: 400 11px/14px var(--typography-mono-family);
-  --typography-font-sample-standard: 600 14px/1 var(--typography-family);
-  --typography-font-sample-large: 600 20px/1 var(--typography-family);
-  --typography-font-sample-xlarge: 600 28px/1 var(--typography-family);
+  --typography-font-sample-standard: 500 12px/1 var(--typography-family);
+  --typography-font-sample-large: 600 14.5px/1 var(--typography-family);
+  --typography-font-sample-xlarge: 600 17px/1 var(--typography-family);
   --typography-page-title: 600 20px/28px var(--typography-family);
   --typography-kpi-value: 700 28px/34px var(--typography-numeric-family);
   --typography-doc-h1: 600 18px/26px var(--typography-family);

@@ -85,8 +85,9 @@
 }
 .global-settings-graphic-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  justify-content: end;
+  grid-template-columns: repeat(3, 72px);
+  gap: 8px;
   padding: 4px;
 }
 .global-settings-toolbar-position {
@@ -132,7 +133,7 @@
   box-shadow: 0 0 0 2px var(--surface-card-bg), 0 0 0 4px var(--colors-primary);
 }
 .global-settings-theme-option {
-  block-size: 46px;
+  block-size: 36px;
 }
 .global-settings-theme-option:hover:not([data-selected="true"]) {
   opacity: 0.9;
@@ -158,8 +159,8 @@
 .global-settings-theme-rail {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding: 6px 4px;
+  gap: 2.5px;
+  padding: 5px 3px;
 }
 .global-settings-theme-scene--light .global-settings-theme-rail {
   background: var(--theme-preview-light-shell);
@@ -192,17 +193,17 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  padding: 6px;
+  gap: 3px;
+  padding: 4px;
 }
 .global-settings-theme-board {
-  inline-size: 20px;
-  block-size: 24px;
+  inline-size: 16px;
+  block-size: 19px;
   border-radius: var(--rounded-sm);
 }
 .global-settings-theme-board--secondary {
-  inline-size: 14px;
-  block-size: 18px;
+  inline-size: 11px;
+  block-size: 14px;
 }
 .global-settings-theme-scene--light .global-settings-theme-board,
 .global-settings-theme-half--light .global-settings-theme-board {
@@ -217,7 +218,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 6px 4px;
+  padding: 4px 3px;
 }
 .global-settings-theme-half--light {
   background: var(--theme-preview-light-canvas);
@@ -231,7 +232,7 @@
   justify-content: center;
 }
 .global-settings-font-option {
-  block-size: 42px;
+  block-size: 36px;
   background: var(--surface-card-subtle);
   color: var(--colors-text-secondary);
 }

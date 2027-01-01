@@ -13,7 +13,10 @@ export const proxySnapshotDomain = defineDomain({
       },
     },
     sharedSnapshotRenderer: {
-      create: ctx => ctx.options?.sharedSnapshotRenderer ?? createSharedBrowserRenderer(ctx.options?.sharedSnapshotRendererOptions),
+      create: ctx => ctx.options?.sharedSnapshotRenderer ?? createSharedBrowserRenderer({
+        subprocessSupervisor: ctx.container?.has?.('subprocessSupervisor') ? ctx.get('subprocessSupervisor') : null,
+        ...ctx.options?.sharedSnapshotRendererOptions,
+      }),
       dispose: renderer => renderer?.close?.(),
     },
   },

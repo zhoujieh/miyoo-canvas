@@ -28,7 +28,7 @@ export const PACKAGE_DAG_ALLOWLIST = Object.freeze({
   canvas: new Set(['schema']),
   server: new Set(['schema']),
   mcp: new Set(['schema', 'server']),
-  plugin: new Set(['schema', 'server']),
+  plugin: new Set(['schema']),
 });
 
 const NODE_BUILTINS = new Set([
@@ -271,6 +271,7 @@ function parsePackageName(spec) {
 
 const NODE_ONLY_SCHEMA_SPECS = new Set([
   '@miyoo/schema',
+  '@miyoo/schema/host',
   '@miyoo/schema/store',
   '@miyoo/schema/validate',
   '@miyoo/schema/validate-schema',
